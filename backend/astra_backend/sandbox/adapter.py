@@ -174,13 +174,17 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             return
         mark = mark or float(pos.get("mark_price") or pos["entry_price"])
         notional = float(pos["amount"]) * float(pos["ct_val"]) * mark
-        side = str(pos.get("posSide") or "net").lower()
-        if side == "net":
+        funding_side = str(pos.get("posSide") or "net").lower()
+        if funding_side == "net":
             signed_size = float(pos.get("size_signed") or 0.0)
             if not signed_size:
                 return
-            side = "long" if signed_size > 0.0 else "short"
-        pnl = (-notional if side == "long" else notional) * rate
+            is_long = signed_size > 0.0
+        else:
+            is_long = {"long": True, "short": False}.get(funding_side)
+            if is_long is None:
+                return
+        pnl = (-notional if is_long else notional) * rate
         self.cash += pnl
         pos["funding_paid_usd"] = float(pos.get("funding_paid_usd", 0.0)) + pnl
 
