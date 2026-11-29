@@ -47,13 +47,6 @@ onMounted(loadChannels);
       </div>
     </template>
 
-    <!-- 核心定位金句 -->
-    <div class="card-flat p-3 mb-3 border-l-2 border-[var(--ds-color-brand)] bg-[var(--astra-brand-bg)]">
-      <p class="text-xs italic leading-relaxed text-[var(--ink-1)]">
-        {{ t('dash.about.pitch') }}
-      </p>
-    </div>
-
     <!-- 架构 -->
     <div class="card-flat p-3.5">
       <p class="section-title mb-2 !text-sm">
@@ -75,7 +68,6 @@ onMounted(loadChannels);
       <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
       <ExternalLink class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
     </a>
-    <p class="mt-1.5 text-center text-xs" style="color: var(--ink-3)">{{ t('dash.about.repo.starHint') }}</p>
 
     <!-- 自有官网：品牌主页（自有域名，不依赖任何第三方托管） -->
     <a

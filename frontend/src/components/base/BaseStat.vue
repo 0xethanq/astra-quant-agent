@@ -94,7 +94,7 @@ const toneVar = {
   font-style: italic;
   font-weight: 700;
   line-height: 1;
-  transition: all var(--dur-fast);
+  transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 /* 批 18：可见圆点保持 13px（不破坏指标行节奏），命中区用透明伪元素撑到 25px */
 .kpi-hint::after {

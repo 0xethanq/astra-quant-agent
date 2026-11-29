@@ -93,7 +93,7 @@ function actionsOf(c: any): { inst: string; dir: string; conf: number; label?: s
 <template>
   <div class="w-full">
     <!-- 无边框舒展页头 + 留白间距遥测 -->
-    <div class="mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+    <div class="mb-7 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
       <div class="flex items-baseline gap-3">
         <h1 class="text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
           {{ t('dash.radar.title') }}
@@ -133,13 +133,12 @@ function actionsOf(c: any): { inst: string; dir: string; conf: number; label?: s
             <button type="button"
               v-for="c in grp.items"
               :key="c.time"
-              class="group flex w-full cursor-pointer items-start gap-5 border-b border-[var(--line-3)] px-6 py-4 text-left transition-colors last:border-b-0 hover:bg-[var(--surface-2)]/50"
+              class="group flex w-full cursor-pointer items-start gap-5 border-b border-[var(--line-3)] px-6 py-5 text-left transition-colors last:border-b-0 hover:bg-[var(--surface-2)]/50"
               @click="selected = c"
             >
               <!-- 决策时钟 -->
               <div class="shrink-0 w-16 pt-0.5">
                 <span class="num font-mono text-sm font-bold text-[var(--ink-strong)] block">{{ hm(c) }}</span>
-                <span class="text-4xs text-[var(--ink-3)] block font-mono">BJT</span>
               </div>
 
               <!-- 研判正文与指令 -->
@@ -149,7 +148,7 @@ function actionsOf(c: any): { inst: string; dir: string; conf: number; label?: s
                 </p>
 
                 <!-- 指令与机会 -->
-                <div class="mt-2.5 flex flex-wrap items-center gap-2">
+                <div v-if="actionsOf(c).length" class="mt-3 flex flex-wrap items-center gap-2">
                   <span
                     v-for="a in actionsOf(c)"
                     :key="a.inst + a.dir + (a.label || '')"
@@ -160,10 +159,6 @@ function actionsOf(c: any): { inst: string; dir: string; conf: number; label?: s
                     <span v-if="a.label" class="rounded-xs px-1.5 py-0.5 border text-4xs font-mono font-medium text-[var(--accent)] border-[var(--accent-line)] bg-[var(--accent-bg)]">{{ a.label }}</span>
                     <DirTag v-else :dir="a.dir" />
                     <ConfBadge :value="a.conf" />
-                  </span>
-
-                  <span v-if="!actionsOf(c).length" class="inline-flex items-center rounded-xs px-2 py-0.5 text-4xs text-[var(--ink-3)] font-mono border border-[var(--line-1)] bg-[var(--surface-1)]">
-                    {{ t('dash.radar.detail.waitNote') }}
                   </span>
                 </div>
               </div>

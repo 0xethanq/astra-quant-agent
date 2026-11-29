@@ -72,7 +72,7 @@ const ocoCoverage = computed(() => {
 
 <template>
   <section
-    class="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between pb-1"
+    class="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between pt-1 pb-2"
     :aria-label="t('dash.matrix.kpi.equity')"
   >
     <!-- 左侧主锚点：无框开放式总权益数字大字体 -->
@@ -93,7 +93,7 @@ const ocoCoverage = computed(() => {
     </div>
 
     <!-- 右侧开放式 5 维辅助指标（纯留白间距，零竖线零框线） -->
-    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-8 gap-y-4 xl:gap-x-10">
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-8 gap-y-5 xl:gap-x-12">
       <BaseStat
         :bare="true"
         :label="t('dash.matrix.kpi.todayPnl')"

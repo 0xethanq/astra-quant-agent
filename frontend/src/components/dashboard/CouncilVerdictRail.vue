@@ -24,8 +24,6 @@ const latestCycle = computed<any>(() => {
   return Array.isArray(hist) && hist.length > 0 ? hist[0] : null;
 });
 
-const aiHealth = computed<any>(() => (store.data as any)?.ai_health || null);
-
 const cycleHm = computed(() => {
   if (!latestCycle.value?.time) return '--';
   const d = parseTime(latestCycle.value.time);
@@ -101,40 +99,26 @@ const signals = computed(() => {
 
       <div
         v-else
-        class="clickable flex-1 px-5 pb-4 pt-1 transition-colors hover:bg-[var(--surface-2)]/40"
+        class="clickable flex-1 px-5 pb-5 pt-2 transition-colors hover:bg-[var(--surface-2)]/40"
         tabindex="0"
         @click="emit('open-cycle', latestCycle)"
         @keydown.enter="emit('open-cycle', latestCycle)"
         @keydown.space.prevent="emit('open-cycle', latestCycle)"
       >
-        <div class="flex items-center justify-between gap-2 mb-2 text-4xs font-mono text-[var(--ink-3)]">
-          <span class="uppercase">
-            {{ aiHealth?.council_enabled ? t('dash.matrix.councilRail.councilOn') : t('dash.matrix.councilRail.councilOff') }}
-          </span>
-          <span v-if="aiHealth?.last_council_status?.ran">
-            {{ ((aiHealth.last_council_status.duration_ms || 0) / 1000).toFixed(0) }}s
-          </span>
-        </div>
-
         <p class="text-xs leading-body text-[var(--ink-1)] line-clamp-3 font-sans">
           {{ latestCycle.macro_assessment || t('dash.matrix.councilRail.empty') }}
         </p>
 
-        <div class="mt-3 flex flex-wrap items-center gap-1.5">
-          <template v-if="signals.length">
-            <span
-              v-for="s in signals"
-              :key="s.inst + s.dir"
-              class="inline-flex items-center gap-1.5 rounded border border-[var(--line-3)] bg-[var(--surface-2)] px-2 py-0.5 text-3xs font-mono"
-            >
-              <CryptoLogo :symbol="s.inst" :size="13" />
-              <span class="font-bold text-[var(--ink-strong)]">{{ s.inst }}</span>
-              <DirTag :dir="s.dir" />
-              <ConfBadge v-if="s.conf > 0" :value="s.conf" />
-            </span>
-          </template>
-          <span v-else class="text-4xs font-mono text-[var(--ink-3)]">
-            {{ t('dash.matrix.councilRail.waitMode') }}
+        <div v-if="signals.length" class="mt-3 flex flex-wrap items-center gap-1.5">
+          <span
+            v-for="s in signals"
+            :key="s.inst + s.dir"
+            class="inline-flex items-center gap-1.5 rounded border border-[var(--line-3)] bg-[var(--surface-2)] px-2 py-0.5 text-3xs font-mono"
+          >
+            <CryptoLogo :symbol="s.inst" :size="13" />
+            <span class="font-bold text-[var(--ink-strong)]">{{ s.inst }}</span>
+            <DirTag :dir="s.dir" />
+            <ConfBadge v-if="s.conf > 0" :value="s.conf" />
           </span>
         </div>
       </div>

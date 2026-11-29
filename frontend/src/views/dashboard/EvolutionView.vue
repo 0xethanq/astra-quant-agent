@@ -25,7 +25,6 @@ const statusResolved = computed(() =>
   resolveEvolutionStatus(review.value.change_status, review.value.llm_error)
 );
 
-const statusKey = computed(() => statusResolved.value.key);
 const statusMeta = computed(() => {
   const r = statusResolved.value;
   let label = '--';
@@ -129,16 +128,6 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
           {{ t('dash.evolution.title') }}
         </h1>
       </div>
-
-      <div class="flex items-center gap-2">
-        <span
-          v-if="statusKey"
-          class="rounded-xs px-2.5 py-0.5 border text-3xs font-mono font-bold uppercase"
-          :class="statusMeta.cls"
-        >
-          {{ statusMeta.label }}
-        </span>
-      </div>
     </div>
 
     <DataGate>
@@ -211,9 +200,9 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
               <div
                 v-for="(a, idx) in actions"
                 :key="idx"
-                class="py-3.5 first:pt-1 last:pb-0 flex items-start gap-3 max-w-3xl"
+                class="py-3.5 first:pt-1 last:pb-0 flex items-start gap-2.5 max-w-3xl"
               >
-                <span class="num font-mono font-bold text-xs text-[var(--accent)] shrink-0 mt-0.5">0{{ idx + 1 }}</span>
+                <span class="mt-2 h-1.5 w-1.5 rounded-full bg-[var(--accent)] shrink-0" aria-hidden="true" />
                 <p class="text-xs sm:text-sm text-[var(--ink-1)] leading-body flex-1">{{ actText(a) }}</p>
               </div>
             </div>
@@ -268,7 +257,7 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
               {{ t('dash.evolution.memory.title') }}
             </h2>
 
-            <BaseEmpty v-if="!rules.length" :text="t('dash.evolution.memory.empty')" :desc="t('dash.evolution.memory.desc')" />
+            <BaseEmpty v-if="!rules.length" :text="t('dash.evolution.memory.empty')" />
 
             <div v-else class="divide-y divide-[var(--line-3)]">
               <div

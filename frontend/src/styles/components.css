@@ -57,7 +57,7 @@
   gap: var(--ds-space-3);
   flex-wrap: wrap;
   min-height: 44px;
-  padding: var(--sp-7) var(--sp-8) var(--sp-4);
+  padding: var(--sp-7) var(--sp-8) var(--sp-5);
   border-bottom: 0;
   background-color: transparent;
 }
@@ -308,7 +308,7 @@ textarea.input {
   font-weight: 500;
   letter-spacing: 0.02em;
   white-space: nowrap;
-  transition: border-color var(--dur-fast), background-color var(--dur-fast);
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .badge-up,
 .dsh-pill.up {
@@ -403,7 +403,7 @@ textarea.input {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--dur-fast), color var(--dur-fast);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .seg button:hover:not(.seg-on) {
   color: var(--ds-color-text-primary);
@@ -455,7 +455,7 @@ textarea.input {
   line-height: var(--leading-dense);
 }
 .table tbody tr {
-  transition: background-color var(--dur-fast);
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 .table tbody tr:hover td {
   background-color: var(--ds-color-bg-hover);

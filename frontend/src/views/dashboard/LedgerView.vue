@@ -370,7 +370,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
             <select
               v-model="fMode"
               :aria-label="t('dash.ledger.filters.mode')" 
-              class="h-7 rounded border border-[var(--line-1)] px-2 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
+              class="h-8 rounded border border-[var(--line-1)] px-2.5 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
               style="background-color: var(--surface-2); color: var(--ink-1)"
               @change="page = 1"
             >
@@ -380,7 +380,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
             <select
               v-model="fInst"
               :aria-label="t('dash.ledger.filters.symbol')" 
-              class="h-7 rounded border border-[var(--line-1)] px-2 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
+              class="h-8 rounded border border-[var(--line-1)] px-2.5 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
               style="background-color: var(--surface-2); color: var(--ink-1)"
               @change="page = 1"
             >
@@ -429,7 +429,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                         {{ x.lever }}
                       </span>
                       <span
-                        v-if="x.venue"
+                        v-if="x.venue && String(x.venue).toLowerCase() !== 'okx'"
                         class="rounded px-1 py-0.5 text-3xs font-mono font-semibold border"
                         style="background-color: var(--surface-2); border-color: var(--line-1); color: var(--ink-3)"
                       >
@@ -500,7 +500,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
             </table>
           </div>
 
-          <div class="border-t border-[var(--line-3)] p-2.5">
+          <div class="border-t border-[var(--line-3)] p-3.5">
             <BasePager v-model:page="page" :page-count="pageCount" :total="filtered.length" />
           </div>
         </template>

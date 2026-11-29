@@ -315,7 +315,27 @@ const periods = computed(() => [
 const currentSymbol = ref<string>('BTC')
 const currentPeriod = ref<string>('1H')
 const isLoading = ref<boolean>(false)
+const chartLoading = ref<boolean>(true)
 const chartContainer = ref<HTMLElement | null>(null)
+
+const GHOST_CANDLES = [
+  { wickTop: 54, wickH: 22, bodyTop: 58, bodyH: 11, up: false },
+  { wickTop: 48, wickH: 24, bodyTop: 52, bodyH: 14, up: true },
+  { wickTop: 44, wickH: 20, bodyTop: 48, bodyH: 10, up: true },
+  { wickTop: 46, wickH: 26, bodyTop: 50, bodyH: 15, up: false },
+  { wickTop: 51, wickH: 23, bodyTop: 55, bodyH: 12, up: false },
+  { wickTop: 47, wickH: 25, bodyTop: 51, bodyH: 14, up: true },
+  { wickTop: 40, wickH: 26, bodyTop: 44, bodyH: 16, up: true },
+  { wickTop: 36, wickH: 22, bodyTop: 40, bodyH: 11, up: true },
+  { wickTop: 38, wickH: 24, bodyTop: 42, bodyH: 13, up: false },
+  { wickTop: 42, wickH: 21, bodyTop: 45, bodyH: 11, up: false },
+  { wickTop: 37, wickH: 25, bodyTop: 41, bodyH: 14, up: true },
+  { wickTop: 31, wickH: 27, bodyTop: 35, bodyH: 17, up: true },
+  { wickTop: 28, wickH: 22, bodyTop: 32, bodyH: 12, up: true },
+  { wickTop: 30, wickH: 24, bodyTop: 34, bodyH: 13, up: false },
+  { wickTop: 26, wickH: 25, bodyTop: 30, bodyH: 15, up: true },
+  { wickTop: 22, wickH: 24, bodyTop: 26, bodyH: 13, up: true },
+]
 
 // ==========================================
 // 2. 指标配置中心 (主图与副图严密区分)
@@ -644,6 +664,8 @@ function initChart() {
   // 配置 DataLoader 驱动
   klineChart.setDataLoader({
     getBars: async ({ callback }) => {
+      isLoading.value = true
+      chartLoading.value = candles.value.length === 0
       try {
         // 取数与归一统一走 chartCandles.ts —— 本文件原先有两条**逐字重复**的
         // 取数路径（此处与下方 loadCandles），字段映射完全一样。
@@ -665,6 +687,9 @@ function initChart() {
         }
       } catch (err) {
         console.warn('DataLoader getBars error:', err)
+      } finally {
+        isLoading.value = false
+        chartLoading.value = false
       }
       callback([], false)
     },
@@ -739,7 +764,12 @@ function updateCountdown() {
 // 拉取行情蜡烛数据 (供定时静默刷新使用)
 async function loadCandles(silent = false, resetTime = false) {
   if (!klineChart) return
-  if (!silent) isLoading.value = true
+  if (!silent) {
+    isLoading.value = true
+    if (resetTime || candles.value.length === 0) {
+      chartLoading.value = true
+    }
+  }
 
   try {
     // 取数与归一统一走 chartCandles.ts（与 setDataLoader 的 getBars 同源）
@@ -795,7 +825,10 @@ async function loadCandles(silent = false, resetTime = false) {
   } catch (err) {
     console.warn('Candles fetch fallback:', err)
   } finally {
-    if (!silent) isLoading.value = false
+    if (!silent) {
+      isLoading.value = false
+      chartLoading.value = false
+    }
   }
 }
 
@@ -806,13 +839,15 @@ function selectSymbol(s: string) {
   currentSymbol.value = sym
   emit('select-symbol', sym)
 
-  // 1. 立即清除旧币种的价格线
+  // 1. 立即清除旧币种的价格线与蜡烛快照
   if (entryOverlayId) klineChart?.removeOverlay({ id: entryOverlayId })
   if (slOverlayId) klineChart?.removeOverlay({ id: slOverlayId })
   for (const id of tpOverlayIds) klineChart?.removeOverlay({ id })
   entryOverlayId = null
   slOverlayId = null
   tpOverlayIds = []
+  candles.value = []
+  chartLoading.value = true
 
   // 2. 清空旧数据防止坐标轴跨度被拉扯
   klineChart?.resetData()
@@ -825,6 +860,8 @@ function selectSymbol(s: string) {
 function selectPeriod(p: any) {
   if (p.id === currentPeriod.value) return
   currentPeriod.value = p.id
+  candles.value = []
+  chartLoading.value = true
   klineChart?.setPeriod({ type: p.type, span: p.span })
   loadCandles(false, true)
 }
@@ -1030,7 +1067,7 @@ onUnmounted(() => {
         <div class="indicator-dropdown-container relative">
           <button type="button"
             ref="symbolTrigger"
-            class="flex h-7 cursor-pointer items-center gap-1.5 rounded border-0 bg-[var(--surface-2)] px-2.5 transition-colors hover:bg-[var(--surface-3)]"
+            class="flex h-8 cursor-pointer items-center gap-1.5 rounded border-0 bg-[var(--surface-2)] px-3 transition-colors hover:bg-[var(--surface-3)]"
             :aria-expanded="symbolMenu"
             aria-haspopup="listbox"
             :aria-controls="symbolMenu ? symbolMenuId : undefined"
@@ -1038,7 +1075,7 @@ onUnmounted(() => {
           >
             <CryptoLogo :symbol="currentSymbol" :size="16" />
             <span class="text-xs font-bold" style="color: var(--ink-strong)">{{ currentSymbol }}</span>
-            <span class="text-3xs" style="color: var(--ink-3)">/USDT · {{ t('dash.matrix.chart.perp') }}</span>
+            <span class="text-3xs" style="color: var(--ink-3)">/USDT</span>
             <ChevronDown class="h-3 w-3 transition-transform" :class="symbolMenu && 'rotate-180'" style="color: var(--ink-2)" />
           </button>
           <Transition name="pop">
@@ -1069,16 +1106,13 @@ onUnmounted(() => {
         </div>
 
         <!-- 现价 / 涨跌 / ATR -->
-        <span class="num font-mono text-sm font-bold" style="color: var(--ink-strong)">
+        <span class="num font-mono text-base sm:text-lg font-bold tracking-tight" style="color: var(--ink-strong)">
           {{ currentPrice >= 100 ? currentPrice.toFixed(1) : currentPrice.toFixed(4) }}
         </span>
         <span class="num font-mono text-xs font-semibold"
               :class="liveChangePct === null ? '' : (liveChangePct >= 0 ? 'up' : 'down')">
           <template v-if="liveChangePct === null">--</template>
           <template v-else>{{ liveChangePct >= 0 ? '+' : '' }}{{ liveChangePct.toFixed(2) }}%</template>
-        </span>
-        <span class="hidden md:inline-flex items-center gap-1.5 text-3xs font-mono text-[var(--ink-3)]">
-          <span class="dsh-status-dot active" aria-hidden="true" />{{ t('dash.matrix.chart.live') }}
         </span>
         <span class="t-faint num font-mono hidden text-3xs 2xl:inline">1H ATR {{ currentAtr >= 100 ? '$' + currentAtr.toFixed(1) : (currentAtr * 100).toFixed(2) + '%' }}</span>
       </div>
@@ -1134,7 +1168,6 @@ onUnmounted(() => {
             </button>
             <Transition name="pop">
               <div v-if="showIndicatorMenu" :id="indicatorMenuId" ref="indicatorPanel" tabindex="-1" role="dialog" :aria-label="t('dash.matrix.chart.indicators')" class="outline-none float-panel absolute right-0 top-9 z-[var(--z-float)] max-h-[65vh] w-72 overflow-y-auto p-3 max-md:fixed max-md:inset-x-2 max-md:top-auto max-md:bottom-2 max-md:w-auto max-md:max-h-[70vh]">
-                <p class="t-label mb-2">{{ t('dash.matrix.chart.indicatorHint') }}</p>
                 <p class="t-label mb-1.5">{{ t('dash.matrix.chart.overlays') }}</p>
                 <div class="mb-3 grid grid-cols-2 gap-1.5">
                   <button type="button"
@@ -1224,6 +1257,7 @@ onUnmounted(() => {
       ref="chartContainer"
       class="relative w-full overflow-hidden"
       :class="isFullscreen ? 'flex-1 min-h-0' : (props.chartHeight === '100%' || props.fill) ? 'flex-1 min-h-[340px] xl:min-h-0' : 'min-h-0'"
+      :aria-busy="chartLoading"
       :style="{
         height: isFullscreen ? undefined : ((props.chartHeight === '100%' || props.fill) ? undefined : (props.chartHeight || 'clamp(340px, 60vw, 560px)')),
         touchAction: (isFullscreen || props.wheelZoom) ? 'none' : 'pan-y',
@@ -1239,6 +1273,39 @@ onUnmounted(() => {
           {{ APP_NAME }}
         </span>
       </div>
+
+      <!-- K 线初始/切币加载骨架动画：避免请求返回前只出现孤立分割线 -->
+      <Transition name="fade">
+        <div v-if="chartLoading" class="chart-loader" aria-hidden="true">
+          <div class="chart-loader-track">
+            <div class="chart-loader-sweep" />
+          </div>
+          <div class="chart-loader-grid">
+            <span class="chart-loader-line" />
+            <span class="chart-loader-line" />
+            <span class="chart-loader-line" />
+          </div>
+          <div class="chart-loader-candles">
+            <div
+              v-for="(c, idx) in GHOST_CANDLES"
+              :key="idx"
+              class="chart-loader-col"
+              :style="{ animationDelay: `${idx * 65}ms` }"
+            >
+              <span
+                class="chart-loader-wick"
+                :class="c.up ? 'is-up' : 'is-down'"
+                :style="{ top: `${c.wickTop}%`, height: `${c.wickH}%` }"
+              />
+              <span
+                class="chart-loader-body"
+                :class="c.up ? 'is-up' : 'is-down'"
+                :style="{ top: `${c.bodyTop}%`, height: `${c.bodyH}%` }"
+              />
+            </div>
+          </div>
+        </div>
+      </Transition>
     </div>
 
     <!-- 试算控制台 -->
@@ -1368,6 +1435,107 @@ onUnmounted(() => {
     margin-top: var(--sp-3);
     font-size: var(--text-sm);
     letter-spacing: 0.25em;
+  }
+}
+
+.chart-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background-color: var(--ds-color-bg-surface-card);
+  pointer-events: none;
+  overflow: hidden;
+}
+.chart-loader-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--sp-1);
+  overflow: hidden;
+  background-color: var(--ds-color-bg-surface-2);
+}
+.chart-loader-sweep {
+  width: 38%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent 0%, var(--ds-color-brand) 60%, transparent 100%);
+  animation: chart-loader-sweep 1.25s var(--ease-out) infinite;
+}
+.chart-loader-grid {
+  position: absolute;
+  inset: var(--sp-9) var(--sp-8);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+}
+.chart-loader-line {
+  display: block;
+  width: 100%;
+  height: 1px;
+  background-color: var(--ds-color-border-subtle);
+}
+.chart-loader-candles {
+  position: absolute;
+  inset: var(--sp-8) var(--sp-9);
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: var(--sp-4);
+}
+@media (max-width: 640px) {
+  .chart-loader-candles {
+    inset: var(--sp-6);
+    gap: var(--sp-2);
+  }
+}
+.chart-loader-col {
+  position: relative;
+  height: 100%;
+  animation: chart-candle-breathe 1.6s var(--ease-out) infinite both;
+}
+.chart-loader-wick,
+.chart-loader-body {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.chart-loader-wick {
+  width: var(--sp-1);
+  border-radius: var(--r-pill);
+  background-color: var(--ds-color-border-default);
+}
+.chart-loader-body {
+  width: 56%;
+  min-width: var(--sp-3);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--ds-color-border-default);
+  background-color: var(--ds-color-bg-surface-2);
+}
+.chart-loader-wick.is-up {
+  background-color: var(--up-line);
+}
+.chart-loader-body.is-up {
+  background-color: var(--up-bg);
+  border-color: var(--up-line);
+}
+.chart-loader-wick.is-down {
+  background-color: var(--down-line);
+}
+.chart-loader-body.is-down {
+  background-color: var(--down-bg);
+  border-color: var(--down-line);
+}
+@keyframes chart-loader-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+@keyframes chart-candle-breathe {
+  0%, 100% { opacity: 0.28; transform: scaleY(0.97); }
+  50% { opacity: 0.85; transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chart-loader-sweep,
+  .chart-loader-col {
+    animation: none;
   }
 }
 </style>

@@ -54,12 +54,12 @@ function go(path: string) {
 
 <template>
   <header
-    class="sticky top-0 z-[60] h-14 w-full shrink-0 border-b"
+    class="sticky top-0 z-[60] h-15 w-full shrink-0 border-b"
     style="background-color: var(--surface-header); border-color: var(--line-3); color: var(--ink-1)"
   >
     <div class="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between px-5 sm:px-8">
       <!-- 左侧：品牌 Logo 与字标 + 下划线终端频道导航 -->
-      <div class="flex items-center gap-6 sm:gap-8 min-w-0 h-full">
+      <div class="flex items-center gap-7 sm:gap-9 min-w-0 h-full">
         <!-- 品牌 Logo 与字标 -->
         <RouterLink
           to="/"
@@ -74,12 +74,12 @@ function go(path: string) {
         </RouterLink>
 
         <!-- 桌面端全高下划线导航项 -->
-        <nav class="hidden md:flex items-center gap-1.5 min-w-0 h-full" aria-label="Main Navigation">
+        <nav class="hidden md:flex items-center gap-2 min-w-0 h-full" aria-label="Main Navigation">
           <button
             v-for="tab in publicTabs"
             :key="tab.key"
             type="button"
-            class="relative inline-flex items-center h-full px-2.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+            class="relative inline-flex items-center h-full px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
             :class="activeTabKey === tab.key
               ? 'text-[var(--ink-strong)] font-semibold'
               : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
@@ -88,15 +88,15 @@ function go(path: string) {
           >
             <span>{{ t(tab.labelKey) }}</span>
             <span
-              v-if="activeTabKey === tab.key"
-              class="absolute inset-x-2.5 bottom-0 h-0.5 bg-[var(--ds-color-brand)]"
+              class="absolute inset-x-3 bottom-0 h-0.5 bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
+              :class="activeTabKey === tab.key ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'"
               aria-hidden="true"
             />
           </button>
 
           <button
             type="button"
-            class="relative inline-flex items-center gap-1.5 h-full px-2.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+            class="relative inline-flex items-center gap-1.5 h-full px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
             :class="route.path === '/docs'
               ? 'text-[var(--ink-strong)] font-semibold'
               : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
@@ -106,8 +106,8 @@ function go(path: string) {
             <BookOpen class="h-3.5 w-3.5 opacity-70" />
             <span>{{ t('dash.shell.nav.docs') }}</span>
             <span
-              v-if="route.path === '/docs'"
-              class="absolute inset-x-2.5 bottom-0 h-0.5 bg-[var(--ds-color-brand)]"
+              class="absolute inset-x-3 bottom-0 h-0.5 bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
+              :class="route.path === '/docs' ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'"
               aria-hidden="true"
             />
           </button>
@@ -116,7 +116,7 @@ function go(path: string) {
             :href="SKILLHUB_SITE"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 h-full px-2.5 text-xs font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+            class="inline-flex items-center gap-1 h-full px-3 text-xs font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
             @click="trackEvent('crosslink_click', { target: 'skillhub', placement: 'dashboard_topbar' })"
           >
             <span>{{ t('dash.shell.nav.skills') }}</span>
@@ -127,12 +127,12 @@ function go(path: string) {
       </div>
 
       <!-- 右侧：无边框极简控制动作 + 内联行情心跳 -->
-      <div class="flex items-center gap-1.5 shrink-0">
+      <div class="flex items-center gap-2 shrink-0">
         <DataStatus class="hidden lg:flex mr-2" />
 
         <button
           type="button"
-          class="inline-flex h-7 items-center gap-1.5 rounded-md border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
+          class="inline-flex h-8 items-center gap-1.5 rounded-md border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
           :title="t('dash.about.rebateModal.title')"
           @click="rebateOpen = true; trackEvent('rebate_modal_open', { placement: 'dashboard_topbar' })"
         >
@@ -144,7 +144,7 @@ function go(path: string) {
         <button
           v-if="updateAvailable"
           type="button"
-          class="inline-flex h-7 items-center gap-1.5 rounded-md border-0 px-2 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
+          class="inline-flex h-8 items-center gap-1.5 rounded-md border-0 px-2.5 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
           :title="t('dash.shell.updateTooltip', undefined, { n: behindCount })"
           @click="router.push('/admin/backup?tab=version')"
         >
@@ -155,7 +155,7 @@ function go(path: string) {
 
         <!-- 决策轨迹流入口 -->
         <button type="button"
-          class="inline-flex h-7 items-center gap-1.5 rounded-md border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
+          class="inline-flex h-8 items-center gap-1.5 rounded-md border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
           :title="`${t('dash.shell.trajectoryBtn')} (⌘J)`"
           @click="trajectoryOpen = true"
         >
@@ -169,7 +169,7 @@ function go(path: string) {
           :href="OFFICIAL_REPO"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex h-7 w-7 items-center justify-center rounded-md border-0 text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors"
+          class="inline-flex h-8 w-8 items-center justify-center rounded-md border-0 text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors"
           :title="t('dash.about.repo.visit')"
           :aria-label="t('dash.about.repo.visit')"
           @click="trackEvent('external_click', { target: 'github', placement: 'dashboard_topbar' })"

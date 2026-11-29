@@ -254,7 +254,7 @@ function go(path: string) {
         tabindex="-1"
         class="flex-1 min-w-0 overflow-x-clip outline-none"
       >
-        <div class="mx-auto w-full max-w-[1440px] px-5 sm:px-8 pt-6 pb-20 md:pb-12">
+        <div class="mx-auto w-full max-w-[1440px] px-5 sm:px-8 pt-7 sm:pt-8 pb-24 md:pb-14">
           <!-- 陌生人的第一公里：只在读不到账户数据时出现，就绪即消失 -->
           <FirstRunGuide />
           <KeepAlive :max="5">

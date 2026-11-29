@@ -159,7 +159,7 @@ table {
 @keyframes astra-enter {
   from {
     opacity: 0;
-    transform: translateY(5px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -177,7 +177,7 @@ table {
 @keyframes astra-pop-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    transform: translateY(4px) scale(0.99);
   }
   to {
     opacity: 1;
@@ -186,8 +186,8 @@ table {
 }
 @keyframes astra-slide-in-right {
   from {
-    transform: translateX(20px);
-    opacity: 0.6;
+    transform: translateX(16px);
+    opacity: 0.7;
   }
   to {
     transform: translateX(0);
@@ -206,14 +206,16 @@ table {
 
 /* 页面入场：路由切换时给内容一个轻盈入场 */
 
-.pop-enter-active,
-.pop-leave-active {
+.pop-enter-active {
   transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
+}
+.pop-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .pop-enter-from,
 .pop-leave-to {
   opacity: 0;
-  transform: translateY(6px) scale(0.985);
+  transform: translateY(4px) scale(0.99);
 }
 .fade-enter-active,
 .fade-leave-active {

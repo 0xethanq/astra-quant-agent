@@ -184,10 +184,10 @@ const processedRows = computed(() => {
       </div>
 
       <!-- 搜索与筛选工具栏 -->
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2.5">
         <!-- 搜索输入框 -->
         <div class="relative">
-          <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-[var(--ink-3)]" />
+          <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--ink-3)]" />
           <input
             ref="searchInput"
             v-model="searchQuery"
@@ -196,7 +196,7 @@ const processedRows = computed(() => {
             spellcheck="false"
             :aria-label="t('dash.matrix.searchPlaceholder')"
             :placeholder="t('dash.matrix.searchPlaceholder')"
-            class="h-7 w-52 rounded-md border-0 pl-6 pr-7 text-3xs font-mono transition-colors focus:outline-none focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
+            class="h-8 w-52 rounded-md border-0 pl-7 pr-7 text-3xs font-mono transition-colors focus:outline-none focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
             style="background-color: var(--surface-2); color: var(--ink-1)"
           />
           <kbd
@@ -220,7 +220,7 @@ const processedRows = computed(() => {
               { key: 'wait', label: t('dash.matrix.filterWait') },
             ] as const"
             :key="m.key"
-            class="px-2.5 py-0.5 rounded-xs text-3xs font-medium cursor-pointer transition-colors"
+            class="px-3 py-1 rounded-xs text-3xs font-medium cursor-pointer transition-colors"
             :class="
               filterMode === m.key
                 ? 'bg-[var(--surface-1)] text-[var(--ink-strong)] font-semibold border border-[var(--line-2)]'

@@ -244,7 +244,7 @@ function toggleCoinFilter(sym: string) {
           </header>
 
           <!-- 色调小卡网格（零网格边框） -->
-          <div id="news-sentiment-band" v-show="!isBandCollapsed" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5 px-5 pb-4">
+          <div id="news-sentiment-band" v-show="!isBandCollapsed" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 px-5 pb-5">
             <button
               v-for="c in coins"
               :key="c.sym"
@@ -300,11 +300,6 @@ function toggleCoinFilter(sym: string) {
               </div>
             </button>
           </div>
-
-          <div v-show="!isBandCollapsed" class="px-5 pb-3 text-4xs font-mono text-[var(--ink-3)] flex items-center justify-between">
-            <span>{{ t('dash.news.matrixHint') }}</span>
-            <span v-if="selectedCoin" class="text-[var(--accent)] font-medium">{{ t('dash.news.selectedFilter') }}: ${{ selectedCoin }}</span>
-          </div>
         </div>
 
         <!-- 舆情快讯流 -->
@@ -339,7 +334,7 @@ function toggleCoinFilter(sym: string) {
                   spellcheck="false"
                   :placeholder="t('dash.news.searchPlaceholder')"
                   :aria-label="t('dash.news.searchPlaceholder')"
-                  class="pl-8 pr-6 h-7 text-xs font-mono w-full bg-[var(--surface-2)]/80 rounded-md border-0 focus:outline-none focus:ring-1 focus:ring-[var(--accent)] text-[var(--ink-1)]"
+                  class="pl-8 pr-6 h-8 text-xs font-mono w-full bg-[var(--surface-2)]/80 rounded-md border-0 focus:outline-none focus:ring-1 focus:ring-[var(--accent)] text-[var(--ink-1)]"
                 />
               <button
                 v-if="searchQuery"
@@ -364,7 +359,7 @@ function toggleCoinFilter(sym: string) {
           <article
             v-for="item in filteredNews"
             :key="item.id || item.title"
-            class="px-5 sm:px-6 py-4 transition-colors hover:bg-[var(--surface-2)]/50 flex flex-col gap-2 border-l-2"
+            class="px-5 sm:px-6 py-5 transition-colors hover:bg-[var(--surface-2)]/50 flex flex-col gap-2.5 border-l-2"
             :class="item.importance === 'high' ? 'border-l-[var(--down)] bg-[var(--down-bg)]/10' : 'border-l-transparent hover:border-l-[var(--accent)]'"
           >
             <div class="flex flex-wrap items-center justify-between gap-2 max-w-4xl">
@@ -415,7 +410,7 @@ function toggleCoinFilter(sym: string) {
               </a>
             </div>
 
-            <div class="max-w-4xl space-y-1">
+            <div class="max-w-4xl space-y-1.5">
               <h3 class="text-sm font-semibold text-[var(--ink-strong)] leading-snug">
                 {{ item.title }}
               </h3>
@@ -425,15 +420,6 @@ function toggleCoinFilter(sym: string) {
             </div>
           </article>
         </div>
-
-          <footer
-            v-if="filteredNews.length"
-            class="mt-auto p-3.5 text-center text-3xs text-[var(--ink-3)] font-mono flex items-center justify-center gap-2 border-t border-[var(--line-3)] bg-[var(--surface-1)]"
-          >
-            <span class="h-px w-8 bg-[var(--line-3)]" aria-hidden="true" />
-            <span>{{ t('dash.news.feedEnd') }}</span>
-            <span class="h-px w-8 bg-[var(--line-3)]" aria-hidden="true" />
-          </footer>
         </div>
       </div>
     </DataGate>

@@ -48,13 +48,10 @@ function pick(instId: string) {
 
 <template>
   <div class="w-full">
-    <!-- 轻量无边框顶部标题行（去掉全宽横条线，保留 Focus Mode 入口） -->
-    <div class="flex items-center justify-between gap-2 mb-3">
-      <div class="flex items-center gap-2.5">
-        <h1 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)]">
-          {{ t('dash.matrix.title') }}
-        </h1>
-      </div>
+    <div class="flex items-center justify-end gap-2 mb-3">
+      <h1 class="sr-only">
+        {{ t('dash.matrix.title') }}
+      </h1>
 
       <button type="button"
         class="btn btn-sm h-7 px-2.5 text-3xs font-mono cursor-pointer inline-flex items-center gap-1.5 rounded-md transition-colors"
@@ -89,9 +86,9 @@ function pick(instId: string) {
       </div>
 
       <!-- 舒展留白双区工作台：色调分层区块 + 大间距留白取代硬切线 -->
-      <div v-else class="space-y-6 mt-5">
-        <div class="grid grid-cols-1 gap-5 xl:grid-cols-12 items-stretch">
-          <div class="xl:col-span-8 flex flex-col min-h-[440px] xl:min-h-[640px]">
+      <div v-else class="space-y-6 mt-6">
+        <div class="grid grid-cols-1 gap-6 xl:grid-cols-12 items-stretch">
+          <div class="xl:col-span-8 flex flex-col min-h-[440px] xl:min-h-[660px]">
             <ChartWorkstation
               ref="chart"
               :initial-symbol="initialSymbol"
