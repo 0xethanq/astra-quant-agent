@@ -363,25 +363,50 @@ def run_walk_forward_backtest(
     allow_synthetic: bool = False,
     limit: int = 500,
     n_folds: int = 3,
+    environment: str = "live",
+    require_mark: bool = False,
+    db_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Layer 1 零前视 Walk-Forward 验证入口（禁止静默伪造正弦波数据）。"""
+    """Run Layer 1 with the warehouse's market-matched marks and funding when available."""
+    from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse
     from scripts.backtest.llm_replay import run_deterministic_walk_forward
 
+    if environment not in {"live", "demo"}:
+        raise ValueError("OKX environment must be live or demo")
+    venue = "okx-demo" if environment == "demo" else "okx"
+    strict_marks = require_mark or environment == "demo"
     data: Dict[str, List[List[Any]]] = dict(symbols_candles_1h or {})
+    if data and not strict_marks and db_path is None:
+        return run_deterministic_walk_forward(data, n_folds=n_folds)
+    wh = MarketReplayWarehouse(db_path)
     if not data:
-        from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
-        wh = MarketReplayWarehouse(DEFAULT_DB_PATH)
         for sym in DEFAULT_SYMBOLS:
-            rows = wh.query_candles("okx", sym, "1H", limit=limit)
-            if not rows:
+            rows = wh.query_candles(venue, sym, "1H", limit=limit)
+            if not rows and not strict_marks:
                 fetched = fetch_okx_candles(sym, bar="1H", limit=limit)
                 rows = [[c["ts_ms"], c["open"], c["high"], c["low"], c["close"], c["volume"]] for c in fetched]
             if rows:
                 data[sym] = rows
-    if not data and not allow_synthetic:
-        raise RuntimeError("No historical OKX candles available in warehouse or public API (synthetic fallback disabled)")
-    return run_deterministic_walk_forward(data, n_folds=n_folds)
+    if not data and (strict_marks or not allow_synthetic):
+        raise RuntimeError(f"No historical {venue} trade candles available for the requested replay")
 
+    marks = {}
+    funding = {}
+    for sym, rows in data.items():
+        if not rows:
+            continue
+        stamps = {int(row[0]) for row in rows}
+        a, b = min(stamps), max(stamps)
+        mark_rows = wh.query_candles(f"{venue}-mark", sym, "1H", a, b, limit=-1)
+        if stamps <= {row[0] for row in mark_rows}:
+            marks[sym] = mark_rows
+        elif strict_marks:
+            raise RuntimeError(f"Incomplete aligned {venue} mark candles for {sym}")
+        funding[sym] = wh.query_funding_history(venue, sym, a, b, limit=-1)
+    return run_deterministic_walk_forward(
+        data, n_folds=n_folds, mark_candles=marks if marks and len(marks) == len(data) else None,
+        funding_by_symbol=funding,
+    )
 
 def main():
     parser = argparse.ArgumentParser(description="ASTRA Multi-Asset Quantitative Backtesting & Statistical Engine")
@@ -392,11 +417,17 @@ def main():
     parser.add_argument("--output", default="data/backtest_report.json", help="Path to output json")
     parser.add_argument("--walk-forward", action="store_true", help="Run zero-lookahead walk-forward replay instead of legacy mock backtest")
     parser.add_argument("--no-synthetic", action="store_true", help="Refuse synthetic fallback when warehouse lacks real history")
+    parser.add_argument("--environment", choices=("live", "demo"), default="live")
+    parser.add_argument("--require-mark", action="store_true", help="Require separate aligned mark candles")
+    parser.add_argument("--db", type=Path, default=None, help="Replay warehouse (walk-forward only)")
     args = parser.parse_args()
 
     if args.walk_forward:
         print(f"Executing zero-lookahead walk-forward backtest (bar={args.bar}, allow_synthetic={not args.no_synthetic})...")
-        report = run_walk_forward_backtest(bar=args.bar, allow_synthetic=not args.no_synthetic)
+        report = run_walk_forward_backtest(
+            limit=args.limit, allow_synthetic=not args.no_synthetic, environment=args.environment,
+            require_mark=args.require_mark, db_path=args.db,
+        )
     else:
         print(f"Executing quantitative backtest (mode={args.symbol}, bar={args.bar}, limit={args.limit}, capital={args.capital})...")
         report = run_full_portfolio_backtest(bar=args.bar, limit=args.limit, capital_per_asset=args.capital)

@@ -241,7 +241,12 @@ class WarehouseAndWalkForwardReplayTests(unittest.TestCase):
 
         shadow_log = os.path.join(self.tmpdir, "shadow_eval.jsonl")
         factors = [{"instId": "BTC-USDT-SWAP", "price": 60000.0, "atr": 600.0, "regime": "TRENDING_BULL", "score": 35.0}]
-        cache = {"BTC-USDT-SWAP": {"action": "WAIT", "confidence": 55}}
+        anchors = {"swing_high_1h_15": 64000}
+        cache = {"BTC-USDT-SWAP": {
+            "decision": {"action": "BUY_LONG", "confidence": 81, "entry_price": 60000,
+                         "stop_loss_price": 58500, "take_profit_price": 66000},
+            "market_context": {"price": 60000, "atr": 600, "structural_anchors": anchors},
+        }}
         old_val = os.environ.get("ASTRA_SHADOW_EVAL_ENABLED")
         try:
             os.environ["ASTRA_SHADOW_EVAL_ENABLED"] = "1"
@@ -259,6 +264,10 @@ class WarehouseAndWalkForwardReplayTests(unittest.TestCase):
             snaps = wh.query_market_snapshots("BTC-USDT-SWAP")
             self.assertEqual(len(snaps), 1)
             self.assertEqual(snaps[0]["payload"]["price"], 60000.0)
+            self.assertEqual(snaps[0]["payload"]["structural_anchors"], anchors)
+            self.assertEqual(snaps[0]["payload"]["structure_source"], "model_input")
+            self.assertEqual(snaps[0]["payload"]["entry_comparison"]["baseline"]["entry"], 60000)
+            self.assertIn('"brain_action": "BUY_LONG"', Path(shadow_log).read_text(encoding="utf-8"))
         finally:
             if old_val is None:
                 os.environ.pop("ASTRA_SHADOW_EVAL_ENABLED", None)

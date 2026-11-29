@@ -18,10 +18,12 @@ for _p in (str(ROOT), str(ROOT / "scripts")):
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
 
 
-def _okx_public_json(path: str, params: Dict[str, Any], timeout: float = 8.0) -> List[Any]:
+def _okx_public_json(path: str, params: Dict[str, Any], timeout: float = 8.0, *, simulated: bool = False) -> List[Any]:
     qs = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
     headers = {"User-Agent": "Mozilla/5.0"}
-    for host in ("https://www.okx.com", "https://aws.okx.com"):
+    if simulated:
+        headers["x-simulated-trading"] = "1"
+    for host in ("https://openapi.okx.com", "https://www.okx.com"):
         url = f"{host}{path}?{qs}" if qs else f"{host}{path}"
         try:
             req = urllib.request.Request(url, headers=headers)
@@ -41,6 +43,7 @@ def fetch_paginated_okx_candles(
     *,
     days: int = 90,
     max_pages: int = 120,
+    mark: bool = False,
     request_fn=None,
 ) -> List[List[Any]]:
     """分页拉取 OKX 历史 K 线（时间正序 `[[ts_ms, o, h, l, c, v], ...]`）。"""
@@ -54,23 +57,26 @@ def fetch_paginated_okx_candles(
         params: Dict[str, Any] = {"instId": inst_id, "bar": bar, "limit": 100}
         if after is not None:
             params["after"] = after
-        path = "/api/v5/market/candles" if page == 0 else "/api/v5/market/history-candles"
-        rows = req(path, params)
+        history_path = "/api/v5/market/history-mark-price-candles" if mark else "/api/v5/market/history-candles"
+        recent_path = "/api/v5/market/mark-price-candles" if mark else "/api/v5/market/candles"
+        rows = req(recent_path if page == 0 else history_path, params)
         if not rows and page == 0:
-            rows = req("/api/v5/market/history-candles", params)
+            rows = req(history_path, params)
         if not rows:
             break
         oldest_ts = None
         for c in rows:
             try:
                 ts_ms = int(c[0])
-                rec = [ts_ms, float(c[1]), float(c[2]), float(c[3]), float(c[4]), float(c[5]) if len(c) > 5 else 0.0]
+                oldest_ts = ts_ms if oldest_ts is None else min(oldest_ts, ts_ms)
+                if len(c) >= (6 if mark else 9) and str(c[-1]) != "1":
+                    continue
+                volume = 0.0 if mark or len(c) <= 5 else float(c[5])
+                rec = [ts_ms, float(c[1]), float(c[2]), float(c[3]), float(c[4]), volume]
             except (ValueError, TypeError, IndexError):
                 continue
             seen[ts_ms] = rec
-            if oldest_ts is None or ts_ms < oldest_ts:
-                oldest_ts = ts_ms
-        if oldest_ts is None or oldest_ts <= cutoff_ms or len(rows) < 50:
+        if oldest_ts is None or oldest_ts <= cutoff_ms or str(oldest_ts) == after or len(rows) < 50:
             break
         after = str(oldest_ts)
         time.sleep(0.08)
@@ -123,23 +129,34 @@ def ingest_universe_history(
     bars: Sequence[str] = ("15m", "1H", "4H"),
     days: int = 90,
     include_funding: bool = True,
+    include_mark: bool = False,
+    environment: str = "live",
     request_fn=None,
 ) -> Dict[str, Any]:
     """批量抓取标的池多周期 K 线与资金费率存入本地 SQLite Replay Warehouse。"""
+    if environment not in {"live", "demo"}:
+        raise ValueError("OKX environment must be live or demo")
+    venue = "okx-demo" if environment == "demo" else "okx"
+    if request_fn is None and environment == "demo":
+        def request_fn(path, params):
+            return _okx_public_json(path, params, simulated=True)
     wh = warehouse or MarketReplayWarehouse(DEFAULT_DB_PATH)
     if symbols is None:
         from instrument_pool import load_instruments
         symbols = [item["instId"] for item in load_instruments() if item.get("instId")]
 
-    summary: Dict[str, Any] = {"days": int(days), "symbols": {}}
+    summary: Dict[str, Any] = {"days": int(days), "environment": environment, "symbols": {}}
     for sym in symbols:
         sym_stat: Dict[str, int] = {}
         for bar in bars:
             candles = fetch_paginated_okx_candles(sym, bar=bar, days=days, request_fn=request_fn)
-            sym_stat[f"candles_{bar.lower()}"] = wh.ingest_candles("okx", sym, bar, candles)
+            sym_stat[f"candles_{bar.lower()}"] = wh.ingest_candles(venue, sym, bar, candles)
+            if include_mark:
+                marks = fetch_paginated_okx_candles(sym, bar=bar, days=days, mark=True, request_fn=request_fn)
+                sym_stat[f"marks_{bar.lower()}"] = wh.ingest_candles(f"{venue}-mark", sym, bar, marks)
         if include_funding:
             funding = fetch_okx_funding_history(sym, days=days, request_fn=request_fn)
-            sym_stat["funding"] = wh.ingest_funding_history("okx", sym, funding)
+            sym_stat["funding"] = wh.ingest_funding_history(venue, sym, funding)
         summary["symbols"][sym] = sym_stat
     return summary
 
@@ -150,12 +167,17 @@ def main() -> None:
     parser.add_argument("--bars", default="15m,1H,4H", help="Comma-separated bars")
     parser.add_argument("--symbols", default="", help="Comma-separated instIds (empty = pool)")
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH), help="Warehouse SQLite path")
+    parser.add_argument("--environment", choices=("live", "demo"), default="live")
+    parser.add_argument("--mark-prices", action="store_true", help="Store separate OKX mark-price candles")
     args = parser.parse_args()
 
     wh = MarketReplayWarehouse(Path(args.db))
     syms = [s.strip() for s in args.symbols.split(",") if s.strip()] or None
     bars = [b.strip() for b in args.bars.split(",") if b.strip()]
-    res = ingest_universe_history(wh, symbols=syms, bars=bars, days=args.days)
+    res = ingest_universe_history(
+        wh, symbols=syms, bars=bars, days=args.days,
+        include_mark=args.mark_prices, environment=args.environment,
+    )
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
 

@@ -170,6 +170,7 @@ def run_deterministic_walk_forward(
     symbols_candles_1h: Dict[str, List[List[Any]]],
     *,
     funding_by_symbol: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+    mark_candles: Optional[Dict[str, List[List[Any]]]] = None,
     initial_balance: float = 10000.0,
     risk_per_trade_pct: float = 0.02,
     alpha_entry_threshold: float = 28.0,
@@ -240,13 +241,6 @@ def run_deterministic_walk_forward(
         def _strategy(adapter, ts_ms: int):
             if ts_ms < oos_start_ts:
                 return None
-
-            # Update funding rate if available
-            if funding_by_symbol:
-                for sym, flist in funding_by_symbol.items():
-                    eligible = [f for f in flist if int(f["ts_ms"]) <= ts_ms]
-                    if eligible:
-                        adapter.set_funding_rate(sym, float(eligible[-1]["funding_rate"]))
 
             orders: List[Dict[str, Any]] = []
             open_bases = {p["base"] for p in adapter.positions()}
@@ -320,7 +314,9 @@ def run_deterministic_walk_forward(
                 })
             return orders
 
-        metrics = engine.run_replay(fold_candles, _strategy, bar="1H")
+        metrics = engine.run_replay(
+            fold_candles, _strategy, bar="1H", mark_candles=mark_candles, funding_by_symbol=funding_by_symbol,
+        )
         rank_ic = _spearman_rank_ic(ic_scores, ic_fwds)
         all_oos_scores.extend(ic_scores)
         all_oos_fwd.extend(ic_fwds)
@@ -343,6 +339,9 @@ def run_deterministic_walk_forward(
             "sortino_ratio": metrics.sortino_ratio,
             "avg_r_multiple": metrics.avg_r_multiple,
             "fee_ratio_pct": fee_ratio_pct,
+            "trigger_price_source": metrics.trigger_price_source,
+            "funding_symbols_supplied": metrics.funding_symbols_supplied,
+            "funding_events_used": metrics.funding_events_used,
         })
         all_oos_trades.extend(metrics.trades)
 

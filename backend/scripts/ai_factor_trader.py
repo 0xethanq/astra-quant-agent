@@ -955,25 +955,48 @@ def _archive_snapshot_and_shadow_eval(
         import time as _time
         from pathlib import Path as _Path
         from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse
+        from scripts import risk_constants as rc
+        from scripts.backtest.shadow_entries import build_entry_comparison
 
         ts_ms = int(_time.time() * 1000)
         target_db = _Path(db_path) if db_path else (_Path(DATA_DIR) / "candle_warehouse.db")
         wh = MarketReplayWarehouse(target_db)
         cache = brain_cache if isinstance(brain_cache, dict) else {}
+        environment = current_environment().mode
+        comparisons = {}
         for f in factors_list:
             inst_id = str(f.get("instId") or "")
             if not inst_id:
                 continue
+            evidence = cache.get(inst_id) or {}
+            model = evidence.get("decision") or evidence
+            context = evidence.get("market_context") or {}
+            model_anchors = context.get("structural_anchors")
+            anchors = model_anchors or f.get("structural_anchors")
+            comparison = None
+            if model.get("action") in {"BUY_LONG", "SELL_SHORT"}:
+                comparison = build_entry_comparison(
+                    model, model_anchors or {}, price=context.get("price"), min_rr=rc.MIN_RISK_REWARD_RATIO,
+                    min_stop_atr=rc.minimum_stop_loss_atr_multiplier(),
+                    atr=max(float(context.get("atr") or 0), float(f.get("atr") or 0),
+                            float(f.get("atr_1h") or 0)),
+                    atr_floor_ratio=rc.effective_atr_floor_ratio(f.get("tier")),
+                    precision=f.get("precision", 6),
+                )
+            comparisons[inst_id] = comparison
             compact_payload = {
                 "timestamp": timestamp_full,
+                "environment": environment,
                 "price": f.get("price"),
                 "atr": f.get("atr"),
                 "regime": f.get("regime"),
                 "fundingRate": f.get("fundingRate"),
                 "oiChange24hPct": f.get("oiChange24hPct"),
-                "structural_anchors": f.get("structural_anchors"),
-                "relative_strength": f.get("relative_strength"),
+                "structural_anchors": anchors,
+                "structure_source": "model_input" if model_anchors else "factor" if anchors else None,
+                "relative_strength": context.get("relative_strength") or f.get("relative_strength"),
                 "brain_decision": cache.get(inst_id),
+                "entry_comparison": comparison,
             }
             wh.save_market_snapshot(ts_ms, inst_id, compact_payload)
             summary["archived"] += 1
@@ -986,15 +1009,18 @@ def _archive_snapshot_and_shadow_eval(
             for f in factors_list:
                 inst_id = str(f.get("instId") or "")
                 dec = cache.get(inst_id) if isinstance(cache.get(inst_id), dict) else {}
+                model = dec.get("decision") or dec
                 entries.append({
                     "ts_ms": ts_ms,
+                    "environment": environment,
                     "timestamp": timestamp_full,
                     "instId": inst_id,
                     "price": f.get("price"),
                     "regime": f.get("regime"),
-                    "brain_action": dec.get("action", "WAIT"),
-                    "brain_confidence": dec.get("confidence", 0),
+                    "brain_action": model.get("action", "WAIT"),
+                    "brain_confidence": model.get("confidence", 0),
                     "baseline_score": f.get("score"),
+                    "entry_comparison": comparisons.get(inst_id),
                 })
             with open(log_path, "a", encoding="utf-8") as fh:
                 for row in entries:

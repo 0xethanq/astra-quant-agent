@@ -5,6 +5,7 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from astra_backend.exchanges.base import canonical_base
 from astra_backend.sandbox.adapter import SandboxExchangeAdapter
 
 
@@ -36,6 +37,9 @@ class ReplayMetrics:
     avg_r_multiple: float = 0.0
     equity_curve: List[Dict[str, Any]] = field(default_factory=list)
     trades: List[Dict[str, Any]] = field(default_factory=list)
+    trigger_price_source: str = "last_trade"
+    funding_events_used: int = 0
+    funding_symbols_supplied: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -50,12 +54,14 @@ class PointInTimeReplayEngine:
         maker_fee: float = 0.0002,
         taker_fee: float = 0.0005,
         slippage: float = 0.0002,
+        stop_slippage: Optional[float] = None,
     ) -> None:
         self.adapter = SandboxExchangeAdapter(
             initial_balance=initial_balance,
             maker_fee=maker_fee,
             taker_fee=taker_fee,
             slippage=slippage,
+            stop_slippage=stop_slippage,
         )
 
     def run_replay(
@@ -63,6 +69,9 @@ class PointInTimeReplayEngine:
         symbols_candles: Dict[str, List[List[Any]]],
         strategy_step_fn: Callable[[SandboxExchangeAdapter, int], Optional[List[Dict[str, Any]]]],
         bar: str = "15m",
+        *,
+        mark_candles: Optional[Dict[str, List[List[Any]]]] = None,
+        funding_by_symbol: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     ) -> ReplayMetrics:
         """Run step-by-step point-in-time replay.
 
@@ -73,6 +82,23 @@ class PointInTimeReplayEngine:
         strategy_step_fn: (adapter, current_ts_ms) -> optional order signals
         """
         self.adapter.reset()
+        mark_lookup = None if mark_candles is None else {
+            canonical_base(sym): {int(row[0]): row for row in rows}
+            for sym, rows in mark_candles.items()
+        }
+        settlements = {}
+        for symbol, rows in (funding_by_symbol or {}).items():
+            for row in rows:
+                ts = int(row["ts_ms"])
+                rate = row.get("realized_rate")
+                if rate is None:
+                    rate = row["funding_rate"]
+                rate = float(rate)
+                if ts <= 0 or not math.isfinite(rate):
+                    raise ValueError(f"Invalid funding settlement for {symbol}")
+                settlements[(ts, canonical_base(symbol))] = rate
+        events = [(ts, symbol, settlements[ts, symbol]) for ts, symbol in sorted(settlements)]
+        next_event = 0
 
         # Load full historical buffers into adapter
         for sym, candles in symbols_candles.items():
@@ -84,6 +110,10 @@ class PointInTimeReplayEngine:
         for sym, candles in symbols_candles.items():
             candle_lookup[sym] = {int(c[0]): c for c in candles}
             all_timestamps.update(candle_lookup[sym].keys())
+            if mark_lookup is not None:
+                missing = candle_lookup[sym].keys() - mark_lookup.get(canonical_base(sym), {}).keys()
+                if missing:
+                    raise ValueError(f"Missing {len(missing)} aligned mark candles for {sym}")
 
         sorted_ts = sorted(all_timestamps)
         if not sorted_ts:
@@ -97,6 +127,7 @@ class PointInTimeReplayEngine:
         for ts in sorted_ts:
             # Build current snapshot across active instruments
             snapshot = {}
+            marks = {} if mark_lookup is not None else None
             for sym, lookup in candle_lookup.items():
                 if ts in lookup:
                     c = lookup[ts]
@@ -108,9 +139,15 @@ class PointInTimeReplayEngine:
                         "close": float(c[4]),
                         "volume": float(c[5]) if len(c) > 5 else 0.0,
                     }
+                    if marks is not None and mark_lookup is not None:
+                        mark = mark_lookup[canonical_base(sym)][ts]
+                        marks[sym] = {key: float(value) for key, value in
+                                      zip(("open", "high", "low", "close"), mark[1:5])}
 
-            # 1. Step the exchange clock (matches open orders & triggers SL/TP)
-            self.adapter.step(snapshot)
+            start = next_event
+            while next_event < len(events) and events[next_event][0] <= ts:
+                next_event += 1
+            self.adapter.step(snapshot, mark_snapshot=marks, funding_events=events[start:next_event])
 
             # 2. Invoke strategy (isolated from future data: adapter only returns data <= ts)
             signals = strategy_step_fn(self.adapter, ts)
@@ -126,7 +163,9 @@ class PointInTimeReplayEngine:
                     tp_px = sig.get("take_profit_price") or sig.get("tp_px")
                     sl_px = sig.get("stop_loss_price") or sig.get("sl_px")
 
-                    # Place virtual order
+                    if canonical_base(sym) not in self.adapter._bar_bases:
+                        continue
+
                     self.adapter.place_order(
                         symbol=sym,
                         side=side,
@@ -140,16 +179,11 @@ class PointInTimeReplayEngine:
                         scale_out_ratio=float(sig.get("scale_out_ratio") or 0.35),
                         be_offset_pct=float(sig.get("be_offset_pct") or 0.0030),
                         time_stop_hours=float(sig.get("time_stop_hours") or 0.0),
+                        attached_tp_px=float(tp_px) if tp_px else None,
+                        attached_sl_px=float(sl_px) if sl_px else None,
+                        expires_at_ms=sig.get("expires_at_ms"),
+                        max_hold_ms=sig.get("max_hold_ms"),
                     )
-                    # If protective prices attached, attach them
-                    if tp_px or sl_px:
-                        self.adapter.attach_protective_orders(
-                            symbol=sym,
-                            side=side,
-                            tp_px=float(tp_px) if tp_px else None,
-                            sl_px=float(sl_px) if sl_px else None,
-                            contracts=contracts,
-                        )
 
             # 3. Track Equity Curve & Drawdown
             current_eq = self.adapter.equity
@@ -222,4 +256,7 @@ class PointInTimeReplayEngine:
             avg_r_multiple=avg_r,
             equity_curve=equity_curve,
             trades=trades,
+            trigger_price_source="mark" if mark_candles is not None else "last_trade",
+            funding_events_used=next_event,
+            funding_symbols_supplied=sum(bool(rows) for rows in (funding_by_symbol or {}).values()),
         )

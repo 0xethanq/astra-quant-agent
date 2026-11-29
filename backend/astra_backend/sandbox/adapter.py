@@ -51,6 +51,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         maker_fee: float = 0.0002,
         taker_fee: float = 0.0005,
         slippage: float = 0.0002,
+        stop_slippage: Optional[float] = None,
         environment: str = "sandbox",
         instrument_specs: Optional[Dict[str, Dict[str, Any]]] = None,
         maintenance_margin_rate: float = 0.005,
@@ -62,6 +63,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         self.maker_fee = float(maker_fee)
         self.taker_fee = float(taker_fee)
         self.slippage = float(slippage)
+        self.stop_slippage = float(stop_slippage) if stop_slippage is not None else None
         self.maintenance_margin_rate = max(0.001, float(maintenance_margin_rate))
         self._instrument_specs: Dict[str, Dict[str, Any]] = {}
         if isinstance(instrument_specs, dict):
@@ -92,6 +94,9 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         self._open_orders: Dict[str, Dict[str, Any]] = {}
         self._algo_orders: Dict[str, Dict[str, Any]] = {}
         self._current_candles: Dict[str, Dict[str, Any]] = {}
+        self._mark_candles: Dict[str, Dict[str, Any]] = {}
+        self._bar_bases: set[str] = set()
+        self._applied_funding: set[tuple[str, int]] = set()
         self._candle_history: Dict[str, List[List[Any]]] = {}
         self._funding_rates: Dict[str, float] = {}
         self._trades: List[Dict[str, Any]] = []
@@ -112,64 +117,87 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         sorted_candles = sorted(candles, key=lambda x: int(x[0]))
         self._candle_history[key] = sorted_candles
 
-    def step(self, candle_snapshot: Dict[str, Dict[str, Any]]) -> None:
-        """Advance simulation clock by one bar across active instruments.
+    def step(
+        self, candle_snapshot: Dict[str, Dict[str, Any]], *,
+        mark_snapshot: Optional[Dict[str, Dict[str, Any]]] = None,
+        funding_events: Optional[List[tuple[int, str, float]]] = None,
+    ) -> None:
+        """Advance one bar. Scheduled funding at the open precedes intrabar orders.
 
-        保守撮合序（无未来函数）：
-        1. 先刷新在途持仓：检查强平/止损/移动止损/分批止盈/时间止损；
-        2. 8H 整点结算资金费率；
-        3. 再撮合未成交限价挂单（新成交挂单绝不在同根 K 线共享保护单止盈触发）。
+        Separate market data uses mark OHLC to trigger protection and last-trade
+        close as a market-fill proxy. A matching stop never receives a favorable
+        recovery fill merely because price recovered later in its trigger bar.
         """
-        for sym_or_base, c in candle_snapshot.items():
-            base = canonical_base(sym_or_base)
-            self._current_candles[base] = c
-            ts_val = c.get("ts_ms") if "ts_ms" in c else c.get("ts")
+        now_marks = {canonical_base(s): c for s, c in (mark_snapshot or {}).items()}
+        now_trades = {canonical_base(s): c for s, c in candle_snapshot.items()}
+        self._bar_bases = set(now_trades)
+        for base, c in now_trades.items():
+            ts_val = c.get("ts_ms", c.get("ts"))
             if ts_val is not None:
                 ts_i = int(ts_val)
                 self.sim_time_ms = ts_i if not self._has_sim_ts else max(self.sim_time_ms, ts_i)
                 self._has_sim_ts = True
-            if "funding_rate" in c and c["funding_rate"] is not None:
+            if c.get("funding_rate") is not None:
                 self._funding_rates[base] = float(c["funding_rate"])
 
-        # 1. Check active positions FIRST (Liquidation & SL before BE & TP — zero same-bar lookahead)
+        if funding_events is not None:
+            self._apply_scheduled_funding(funding_events, now_marks or now_trades)
+
+        self._current_candles.update(now_trades)
+        for base in self._bar_bases:
+            if base in now_marks:
+                self._mark_candles[base] = now_marks[base]
+            else:
+                self._mark_candles.pop(base, None)
         self._check_protective_triggers()
-        # 2. Apply 8H funding settlements on surviving positions
-        self._apply_funding_settlement()
-        # 3. Check pending limit orders for fills
+        if funding_events is None:
+            self._apply_funding_settlement()
         self._match_open_orders()
 
+    def _apply_scheduled_funding(self, events, open_candles) -> None:
+        for ts_ms, symbol, rate in events:
+            base = canonical_base(symbol)
+            key = (base, ts_ms)
+            if ts_ms > self.sim_time_ms or key in self._applied_funding:
+                continue
+            self._applied_funding.add(key)
+            self._funding_rates[base] = rate
+            observed = self._mark_candles.get(base) or self._current_candles.get(base, {})
+            bar = open_candles.get(base, observed) if ts_ms == self.sim_time_ms else observed
+            at_open = float(bar.get("open") or 0.0)
+            for pos in self._positions.values():
+                if pos["base"] == base and pos["opened_ts_ms"] < ts_ms:
+                    self._book_funding(pos, rate, at_open)
+
+    def _book_funding(self, pos, rate: float, mark: float = 0.0) -> None:
+        if rate == 0.0:
+            return
+        mark = mark or float(pos.get("mark_price") or pos["entry_price"])
+        notional = float(pos["amount"]) * float(pos["ct_val"]) * mark
+        pnl = (-notional if pos["posSide"].lower() == "long" else notional) * rate
+        self.cash += pnl
+        pos["funding_paid_usd"] = float(pos.get("funding_paid_usd", 0.0)) + pnl
+
     def _apply_funding_settlement(self) -> None:
+        # Compatibility for manual steps with a supplied rate and no event history.
         if self.sim_time_ms <= 0:
             return
-        slot = int(self.sim_time_ms // (8 * 3600 * 1000))
-        if self._last_funding_slot is None:
-            self._last_funding_slot = slot
-            return
-        if slot <= self._last_funding_slot:
-            return
+        slot = self.sim_time_ms // (8 * 3600 * 1000)
+        previous = self._last_funding_slot
         self._last_funding_slot = slot
-        if not self._positions:
-            return
-        for pos in self._positions.values():
-            base = pos["base"]
-            rate = float(self._funding_rates.get(base, 0.0))
-            if rate == 0.0:
-                continue
-            ct_val = float(pos.get("ct_val") or self._ct_val_for(base))
-            mark = float(pos.get("mark_price") or pos.get("entry_price") or 0.0)
-            notional = float(pos["amount"]) * ct_val * mark
-            pos_side = str(pos.get("posSide") or "net").lower()
-            # 正费率：多头付、空头收；负费率相反
-            funding_pnl = (-notional * rate) if pos_side == "long" else (notional * rate)
-            self.cash += funding_pnl
-            pos["funding_paid_usd"] = float(pos.get("funding_paid_usd", 0.0)) + funding_pnl
+        if previous is not None and slot > previous:
+            for pos in self._positions.values():
+                self._book_funding(pos, self._funding_rates.get(pos["base"], 0.0))
 
     def _match_open_orders(self) -> None:
         to_remove = []
         for ord_id, o in list(self._open_orders.items()):
+            if o.get("expires_at_ms") and self.sim_time_ms >= o["expires_at_ms"]:
+                to_remove.append(ord_id)
+                continue
             base = o["base"]
             candle = self._current_candles.get(base)
-            if not candle:
+            if not candle or base not in self._bar_bases:
                 continue
 
             low = float(candle.get("low") or candle.get("close", 0))
@@ -239,6 +267,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 "scale_out_ratio": float(order.get("scale_out_ratio") or 0.35),
                 "be_offset_pct": float(order.get("be_offset_pct") or 0.0030),
                 "time_stop_hours": float(order.get("time_stop_hours") or 0.0),
+                "max_hold_ms": int(order.get("max_hold_ms") or 0),
             }
         else:
             old_amt = curr_pos["amount"]
@@ -249,6 +278,13 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             curr_pos["size_signed"] = new_amt if pos_side == "long" else -new_amt
             curr_pos["margin_locked"] = float(curr_pos.get("margin_locked", 0.0)) + margin_req
             curr_pos["entry_fee"] = float(curr_pos.get("entry_fee", 0.0)) + fee
+
+        if order.get("attached_tp_px") or order.get("attached_sl_px"):
+            for algo in self.list_protective_orders(base):
+                if algo["pos_side"] == pos_side:
+                    algo["state"] = "cancelled"
+            self.attach_protective_orders(base, pos_side, tp_px=order.get("attached_tp_px"),
+                                          sl_px=order.get("attached_sl_px"), contracts=contracts)
 
         self._trades.append({
             "order_id": order["order_id"],
@@ -262,21 +298,44 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "ts_ms": self.sim_time_ms,
         })
 
+    def _protective_fill(self, base: str, level: float, pos_side: str, *, stop=False) -> float:
+        is_long = pos_side == "long"
+        mark = self._mark_candles.get(base)
+        if mark:
+            trade = self._current_candles[base]
+            reference = float(trade["close"])
+            if stop:
+                if (is_long and mark["open"] <= level) or (not is_long and mark["open"] >= level):
+                    reference = min(reference, trade["open"]) if is_long else max(reference, trade["open"])
+                reference = min(reference, level) if is_long else max(reference, level)
+            slip = (self.stop_slippage if self.stop_slippage is not None else 0.0036) if stop else self.slippage
+        else:
+            reference = level
+            slip = self.stop_slippage if stop and self.stop_slippage is not None else self.slippage
+        return reference * (1.0 - slip if is_long else 1.0 + slip)
+
     def _check_protective_triggers(self) -> None:
         to_close = []
         for pos_key, pos in list(self._positions.items()):
             base = pos["base"]
             candle = self._current_candles.get(base)
-            if not candle:
+            if not candle or base not in self._bar_bases:
                 continue
 
-            low = float(candle.get("low") or candle.get("close", 0))
-            high = float(candle.get("high") or candle.get("close", 0))
-            cur_px = float(candle.get("close", 0))
+            trigger = self._mark_candles.get(base, candle)
+            low = float(trigger.get("low") or trigger.get("close", 0))
+            high = float(trigger.get("high") or trigger.get("close", 0))
+            cur_px = float(trigger.get("close", 0))
             pos_side = pos["posSide"].lower()
             entry_px = float(pos["entry_price"])
             amt = float(pos["amount"])
             ct_val = float(pos.get("ct_val") or self._ct_val_for(base))
+
+            max_hold_ms = pos.get("max_hold_ms", 0)
+            if max_hold_ms and self.sim_time_ms >= pos["opened_ts_ms"] + max_hold_ms:
+                factor = 1.0 - self.slippage if pos_side == "long" else 1.0 + self.slippage
+                to_close.append((pos_key, float(candle["open"]) * factor, "MAX_HOLD", None))
+                continue
 
             # Update unrealized pnl
             if pos_side == "long":
@@ -298,7 +357,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 for a in self._algo_orders.values():
                     if a["base"] == base and a.get("pos_side") == pos_side and a.get("state") == "live":
                         a["state"] = "cancelled"
-                to_close.append((pos_key, liq_px, "LIQUIDATION"))
+                to_close.append((pos_key, liq_px, "LIQUIDATION", liq_px))
                 continue
 
             # Find live algo order for this position
@@ -319,11 +378,11 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             # 1) Check STOP LOSS FIRST against current active SL (before updating BE or ratchets on this bar!)
             if pos_side == "long" and sl_px and low <= sl_px:
                 active_algo["state"] = "filled"
-                to_close.append((pos_key, float(sl_px) * (1.0 - self.slippage), "STOP_LOSS"))
+                to_close.append((pos_key, self._protective_fill(base, float(sl_px), pos_side, stop=True), "STOP_LOSS", float(sl_px)))
                 continue
             if pos_side == "short" and sl_px and high >= sl_px:
                 active_algo["state"] = "filled"
-                to_close.append((pos_key, float(sl_px) * (1.0 + self.slippage), "STOP_LOSS"))
+                to_close.append((pos_key, self._protective_fill(base, float(sl_px), pos_side, stop=True), "STOP_LOSS", float(sl_px)))
                 continue
 
             # 2) Partial TP1 (scale out 35% + move SL to fee-covering BE) if configured
@@ -335,7 +394,8 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                     close_amt = amt * ratio
                     rem_amt = amt - close_amt
                     if rem_amt > 0:
-                        self._settle_partial_close(pos, close_amt, tp1_px, exit_reason="SCALE_OUT_TP1")
+                        fill_px = self._protective_fill(base, tp1_px, pos_side) if base in self._mark_candles else tp1_px
+                        self._settle_partial_close(pos, close_amt, fill_px, exit_reason="SCALE_OUT_TP1", trigger_px=tp1_px)
                         pos["scale_out_done"] = True
                         be_off = float(pos.get("be_offset_pct") or 0.0030)
                         be_px = entry_px * (1.0 + be_off) if pos_side == "long" else entry_px * (1.0 - be_off)
@@ -348,11 +408,11 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             # 3) Check TAKE PROFIT 2
             if pos_side == "long" and tp_px and high >= tp_px:
                 active_algo["state"] = "filled"
-                to_close.append((pos_key, float(tp_px) * (1.0 - self.slippage), "TAKE_PROFIT"))
+                to_close.append((pos_key, self._protective_fill(base, float(tp_px), pos_side, stop=False), "TAKE_PROFIT", float(tp_px)))
                 continue
             if pos_side == "short" and tp_px and low <= tp_px:
                 active_algo["state"] = "filled"
-                to_close.append((pos_key, float(tp_px) * (1.0 + self.slippage), "TAKE_PROFIT"))
+                to_close.append((pos_key, self._protective_fill(base, float(tp_px), pos_side, stop=False), "TAKE_PROFIT", float(tp_px)))
                 continue
 
             # 4) Ratcheting Trailing / Fee-covering BE (for next bar!)
@@ -387,25 +447,29 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 cur_move = abs(cur_px - entry_px)
                 if cur_move < atr_e * 0.15:
                     active_algo["state"] = "filled"
-                    exit_p = cur_px * (1.0 - self.slippage) if pos_side == "long" else cur_px * (1.0 + self.slippage)
-                    to_close.append((pos_key, exit_p, "TIME_STOP"))
+                    exit_p = self._protective_fill(base, cur_px, pos_side)
+                    to_close.append((pos_key, exit_p, "TIME_STOP", None))
 
-        for pos_key, exit_px, reason in to_close:
-            self._close_virtual_position(pos_key, exit_px, exit_reason=reason)
+        for pos_key, exit_px, reason, trigger_px in to_close:
+            self._close_virtual_position(pos_key, exit_px, exit_reason=reason, trigger_px=trigger_px)
 
-    def _settle_partial_close(self, pos: Dict[str, Any], close_amt: float, exit_px: float, exit_reason: str = "SCALE_OUT_TP1") -> None:
+    def _settle_partial_close(self, pos: Dict[str, Any], close_amt: float, exit_px: float, exit_reason: str = "SCALE_OUT_TP1", *, trigger_px=None) -> None:
         base = pos["base"]
         pos_side = pos["posSide"].lower()
         entry_px = float(pos["entry_price"])
         ct_val = float(pos.get("ct_val") or self._ct_val_for(base))
         gross_pnl = ((exit_px - entry_px) if pos_side == "long" else (entry_px - exit_px)) * close_amt * ct_val
         fee = close_amt * ct_val * exit_px * self.taker_fee
-        net_pnl = gross_pnl - fee
-        self.cash += net_pnl
+        frac = min(1.0, close_amt / max(1e-9, float(pos["amount"])))
+        entry_fee = float(pos.get("entry_fee", 0.0)) * frac
+        funding_pnl = float(pos.get("funding_paid_usd", 0.0)) * frac
+        pos["entry_fee"] = float(pos.get("entry_fee", 0.0)) - entry_fee
+        pos["funding_paid_usd"] = float(pos.get("funding_paid_usd", 0.0)) - funding_pnl
+        net_pnl = gross_pnl - fee - entry_fee + funding_pnl
+        self.cash += gross_pnl - fee
         init_sl = float(pos.get("initial_sl_px") or 0.0)
         init_risk = abs(entry_px - init_sl) * close_amt * ct_val if init_sl > 0 else 0.0
         r_mult = (net_pnl / init_risk) if init_risk > 0 else 0.0
-        frac = min(1.0, close_amt / max(1e-9, float(pos["amount"])))
         pos["margin_locked"] = float(pos.get("margin_locked", 0.0)) * (1.0 - frac)
         pos["amount"] = float(pos["amount"]) - close_amt
         pos["size_signed"] = pos["amount"] if pos_side == "long" else -pos["amount"]
@@ -415,6 +479,9 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "contracts": close_amt,
             "entry_price": entry_px,
             "exit_price": exit_px,
+            "trigger_price": trigger_px,
+            "entry_fee": entry_fee,
+            "funding_paid_usd": funding_pnl,
             "gross_pnl": gross_pnl,
             "fee": fee,
             "net_pnl": net_pnl,
@@ -424,7 +491,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "ts_ms": self.sim_time_ms,
         })
 
-    def _close_virtual_position(self, pos_key: str, exit_px: float, exit_reason: str = "CLOSE") -> Dict[str, Any]:
+    def _close_virtual_position(self, pos_key: str, exit_px: float, exit_reason: str = "CLOSE", *, trigger_px=None) -> Dict[str, Any]:
         pos = self._positions.pop(pos_key, None)
         if not pos:
             return {}
@@ -436,25 +503,32 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
 
         pnl = ((exit_px - entry_px) if pos_side == "long" else (entry_px - exit_px)) * amt * ct_val
         fee = amt * ct_val * exit_px * self.taker_fee
-        net_pnl = pnl - fee
-        self.cash += net_pnl
+        entry_fee = float(pos.get("entry_fee", 0.0))
+        funding_pnl = float(pos.get("funding_paid_usd", 0.0))
+        net_pnl = pnl - fee - entry_fee + funding_pnl
+        self.cash += pnl - fee
         init_sl = float(pos.get("initial_sl_px") or 0.0)
         init_risk = abs(entry_px - init_sl) * amt * ct_val if init_sl > 0 else 0.0
         r_mult = (net_pnl / init_risk) if init_risk > 0 else 0.0
 
+        for algo in self.list_protective_orders(base):
+            if algo["pos_side"] == pos_side:
+                algo["state"] = "cancelled"
         record = {
             "base": base,
             "pos_side": pos_side,
             "contracts": amt,
             "entry_price": entry_px,
             "exit_price": exit_px,
+            "trigger_price": trigger_px,
+            "entry_fee": entry_fee,
+            "funding_paid_usd": funding_pnl,
             "gross_pnl": pnl,
             "fee": fee,
             "net_pnl": net_pnl,
             "initial_risk_usd": init_risk,
             "r_multiple": r_mult,
             "exit_reason": exit_reason,
-            "funding_paid_usd": float(pos.get("funding_paid_usd", 0.0)),
             "ts_ms": self.sim_time_ms,
         }
         self._trades.append(record)
@@ -473,7 +547,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "venue": "sandbox",
             "inst_id": f"{base}-USDT-SWAP",
             "last": cur_px,
-            "mark_price": cur_px,
+            "mark_price": float(self._mark_candles.get(base, c).get("close") or cur_px),
             "bid": cur_px * 0.9998,
             "ask": cur_px * 1.0002,
             "open_24h": float(c.get("open", cur_px)),
@@ -493,7 +567,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         if not candles:
             c = self._current_candles.get(base)
             if c:
-                return [[self.sim_time_ms, c.get("open"), c.get("high"), c.get("low"), c.get("close"), c.get("volume")]]
+                return [[c.get("ts_ms", c.get("ts", self.sim_time_ms)), c.get("open"), c.get("high"), c.get("low"), c.get("close"), c.get("volume")]]
             return None
 
         # Filter strictly up to sim_time_ms to guarantee ZERO future data leak (Look-Ahead Barrier)
@@ -513,7 +587,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         return {"venue": "sandbox", "bids": bids, "asks": asks}
 
     def fetch_funding_rate(self, symbol: str) -> Optional[float]:
-        return 0.0001  # Standard 0.01% simulated rate
+        return self._funding_rates.get(canonical_base(symbol), 0.0001)
 
     def fetch_top_trader_ratio(self, symbol: str) -> Optional[float]:
         return 1.85
@@ -582,6 +656,10 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "scale_out_ratio": kwargs.get("scale_out_ratio", 0.35),
             "be_offset_pct": kwargs.get("be_offset_pct", 0.0030),
             "time_stop_hours": kwargs.get("time_stop_hours", 0.0),
+            "attached_tp_px": kwargs.get("attached_tp_px"),
+            "attached_sl_px": kwargs.get("attached_sl_px"),
+            "expires_at_ms": kwargs.get("expires_at_ms"),
+            "max_hold_ms": kwargs.get("max_hold_ms"),
         }
 
         if order_type.lower() == "market":

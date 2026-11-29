@@ -199,6 +199,12 @@ def assemble_decision_cache(
             "time_str": time_str,
             "policy_version": p_ver,
             "policy_hash": p_hash,
+            "market_context": {
+                "price": p.get("price"),
+                "atr": p.get("atr_1h") or p.get("atr"),
+                "structural_anchors": p.get("structural_anchors"),
+                "relative_strength": p.get("relative_strength"),
+            },
             "policy_snapshot": {
                 "policy_version": p_ver,
                 "policy_hash": p_hash,
