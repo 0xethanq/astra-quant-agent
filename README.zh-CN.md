@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
-[![Version](https://img.shields.io/badge/Version-v9.2.0-FF5E2B?style=flat-square)](https://astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v9.2.1-FF5E2B?style=flat-square)](https://astraquant.top)
 
 [English](README.md) · **简体中文** · [实盘看板演示 (astraquant.top)](https://astraquant.top) · [配套技能库 (tradeskill.si)](https://tradeskill.si)
 
