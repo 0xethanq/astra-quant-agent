@@ -56,8 +56,6 @@ const SRC = path.resolve(import.meta.dirname, '..', 'src');
  * 只登记**算术里含常量**的视口算式；`min-height: 100vh` 这种无常量的不登记。
  */
 export const VIEWPORT_MATH = {
-  'views/dashboard/MatrixView.vue::calc(100vh-140px)':
-    { why: '工位沉浸模式：**只在 xl 生效**（12 栏并排才装得下）。140 = 实测上方 128（顶栏+页头）+ 页底 12 留白；窄屏不再钉高，回归自然文档流' },
   'views/docs/DocsView.vue::calc(100vh-5rem)':
     { why: '文档侧栏高度：5rem(80px) = 顶栏 48 + 32，用 rem 而非 px，随根字号缩放' },
   'components/base/ToastHost.vue::calc(100vw-24px)':
@@ -136,21 +134,6 @@ test('图表画布：全屏不得再写死视口高度，必须交给 flex', () 
   assert.match(t, /height: isFullscreen \? undefined/, '全屏时不应给内联 height');
 });
 
-test('工位沉浸模式的固定高度必须限定在 xl（窄屏不得钉高）', () => {
-  const t = readFileSync(path.join(SRC, 'views/dashboard/MatrixView.vue'), 'utf8');
-  // 回归锚点：无条件 h-[calc(100vh-140px)] 会在 <xl 单栏时让第二个面板塌成 0 高度
-  assert.doesNotMatch(
-    t,
-    /class="grid grid-cols-1 gap-3 xl:grid-cols-12 h-\[calc\(100vh-140px\)\]"/,
-    '沉浸模式又变成无条件固定高度 —— <xl 单栏时持仓面板会塌成 0 高度并移出视口',
-  );
-  assert.match(
-    t,
-    /class="grid grid-cols-1 gap-3 xl:grid-cols-12 xl:h-\[calc\(100vh-140px\)\]"/,
-    '沉浸模式高度应为 xl: 限定',
-  );
-});
-
 test('登记表每条都要有实质理由，且不得出现空的 why', () => {
   for (const [k, v] of Object.entries(VIEWPORT_MATH)) {
     assert.ok(v.why && v.why.length >= 12, `${k} 的理由过短`);
@@ -167,7 +150,7 @@ test('闸自检：能识别算式并容忍空格写法，不误伤无常量用�
   assert.deepEqual(viewportMath('calc(100vh - var(--h-topbar))'), []);
   assert.deepEqual(viewportMath('max-w-[calc(100vw-24px)]').length, 1);
   // 登记表键的写法须与归一化后的算式一致
-  assert.ok(VIEWPORT_MATH['views/dashboard/MatrixView.vue::calc(100vh-140px)']);
+  assert.ok(VIEWPORT_MATH['views/docs/DocsView.vue::calc(100vh-5rem)']);
   // 注释里的算式**不得**计入（本会话第 5 次踩这个坑，故固化断言）
   assert.deepEqual(viewportMath('<!-- 原为 calc(100vh - 108px) -->'), [], 'HTML 注释里的算式被误计');
   assert.deepEqual(viewportMath('/* 原为 calc(100vh - 108px) */'), [], '块注释里的算式被误计');

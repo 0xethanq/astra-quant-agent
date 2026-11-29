@@ -221,6 +221,7 @@ function posActionBadge(action: string): { label: string; class: string } {
           </div>
 
           <p class="text-xs text-[var(--ink-2)] leading-body">{{ o.reason || o.reasoning || '--' }}</p>
+          <p v-if="o.action === 'BUY_LONG' || o.action === 'SELL_SHORT'" class="text-3xs text-[var(--ink-3)]">{{ t('dash.radar.executionDisclaimer') }}</p>
 
           <!-- 挂单点位：包含分批止盈 TP1 则为 4 列阶梯；否则维持经典 3 列 -->
           <div

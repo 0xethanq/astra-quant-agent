@@ -109,7 +109,9 @@ const signals = computed(() => {
           {{ latestCycle.macro_assessment || t('dash.matrix.councilRail.empty') }}
         </p>
 
-        <div v-if="signals.length" class="mt-3 flex flex-wrap items-center gap-1.5">
+        <p v-if="signals.length" class="mt-3 text-3xs text-[var(--ink-3)]">{{ t('dash.radar.executionDisclaimer') }}</p>
+
+        <div v-if="signals.length" class="mt-1 flex flex-wrap items-center gap-1.5">
           <span
             v-for="s in signals"
             :key="s.inst + s.dir"

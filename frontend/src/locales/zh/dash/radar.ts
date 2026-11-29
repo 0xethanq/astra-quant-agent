@@ -72,6 +72,7 @@ export const zhRadar = {
   },
   macroReview: '市场分析',
   posMgmt: '持仓管理',
+  executionDisclaimer: '模型建议，实际下单以订单状态为准',
   opportunities: '候选机会',
   entry: '入场:',
   stopLoss: '止损:',

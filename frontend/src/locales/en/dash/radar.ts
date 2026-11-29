@@ -66,6 +66,7 @@ export const enRadar = {
   },
   macroReview: 'Market overview',
   posMgmt: 'Position management',
+  executionDisclaimer: 'Model suggestion; check orders for execution status',
   opportunities: 'Opportunities',
   entry: 'Entry:',
   stopLoss: 'Stop:',
