@@ -253,6 +253,48 @@ def get_cache_lock():
 
 
 
+def _fetch_paginated_bills(*, reset_time_str: str, tz_beijing, datetime_mod, max_pages: int = 5):
+    """分页拉取 OKX 近期账单（每页最多 100 条），避免成交笔数多时真实手续费被单页截断。"""
+    ok, first_page, err = _fetch_json(okx_rest.bills, limit=100)
+    if not ok:
+        return False, [], err
+    all_rows = list(first_page) if isinstance(first_page, list) else []
+    if len(all_rows) < 100:
+        return True, all_rows, ""
+    seen_ids = {str(r.get("billId")) for r in all_rows if isinstance(r, dict) and r.get("billId")}
+    cursor = str((all_rows[-1] or {}).get("billId") or "") if isinstance(all_rows[-1], dict) else ""
+    for _ in range(max(0, int(max_pages) - 1)):
+        if not cursor:
+            break
+        # 检查当前末尾时间是否已早于重置基准时间
+        try:
+            last_ts = int((all_rows[-1] or {}).get("ts", 0) or 0) / 1000.0
+            last_dt = datetime_mod.datetime.fromtimestamp(last_ts, tz=tz_beijing).strftime("%Y-%m-%d %H:%M:%S")
+            if reset_time_str and last_dt < reset_time_str:
+                break
+        except Exception:
+            pass
+        p_ok, page, _ = _fetch_json(okx_rest.bills, limit=100, after=cursor)
+        if not p_ok or not isinstance(page, list) or not page:
+            break
+        added = 0
+        for row in page:
+            if not isinstance(row, dict):
+                continue
+            bid = str(row.get("billId") or "")
+            if bid and bid in seen_ids:
+                continue
+            if bid:
+                seen_ids.add(bid)
+            all_rows.append(row)
+            added += 1
+        next_cursor = str((page[-1] or {}).get("billId") or "") if isinstance(page[-1], dict) else ""
+        if len(page) < 100 or added == 0 or not next_cursor or next_cursor == cursor:
+            break
+        cursor = next_cursor
+    return True, all_rows, ""
+
+
 def _load_cross_venue_data() -> dict:
 
     """薄壳：调用时解析门面全局（结构优化阶段 2 / B2）。"""
@@ -332,8 +374,10 @@ def update_cache_cycle():
     # position_view / order_view 收齐，无需再并入任何外所行。
     # 3. Read Reset Initial State（阶段 2·B2 第九刀：迁至 dashboard_payload/reset_state.py）
     reset_time_str, initial_capital_val = _core_read_reset_initial_state(DATA_DIR)
-    # 4. Load Bills and Real Order-Level Ledger
-    bills_ok, bills_data, bills_error = _fetch_json(okx_rest.bills, limit=100)
+    # 4. Load Bills and Real Order-Level Ledger (paginated up to 500 bills to avoid 100-row fee truncation)
+    bills_ok, bills_data, bills_error = _fetch_paginated_bills(
+        reset_time_str=reset_time_str, tz_beijing=tz_beijing, datetime_mod=datetime
+    )
     if not bills_ok:
         source_errors.append(f"bills: {bills_error}")
         bills_data = []

@@ -208,14 +208,53 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     # 错位，且旧代码只有 simulated+okx 才取价，live/外所永远拿不到锚（裸奔真身）。
     _tick_last_raw = None
     _anchor_last = 0.0
+    _exec_spread_pct = 0.0
     try:
-        _tick_last_raw = (fetch_ticker(inst_id) or {}).get("last")
+        _tick_obj = fetch_ticker(inst_id) or {}
+        _tick_last_raw = _tick_obj.get("last")
         if _tick_last_raw:
             _anchor_last = float(_tick_last_raw)
     except Exception as _ae:
         print(f"[价格锚定] warn 现价获取失败，本单跳过锚定/rescale: {_ae}")
 
-    if env.simulated and target_venue == "okx":
+    # 2026-11: 主网因子行情 vs 执行所在真实盘口（如 OKX Demo x-simulated-trading: 1）校验。
+    # 若 okx_rest.ticker 可用，真实执行价、点差及模拟盘偏离一律以实际落单盘口为准；
+    # 偏离主网超阈值直接 fail-closed 拒单，避免按主网价格算 SL/TP 却在孤岛模拟盘成交穿价/扫损。
+    _exec_tick_used = False
+    if target_venue == "okx" and _anchor_last > 0 and callable(getattr(okx_rest, "ticker", None)):
+        try:
+            _exec_tick = okx_rest.ticker(inst_id, env=env)
+            if isinstance(_exec_tick, dict):
+                _exec_last_raw = _exec_tick.get("last")
+                if _exec_last_raw:
+                    _exec_last = float(_exec_last_raw)
+                    _exec_bid = float(_exec_tick.get("bidPx") or 0.0)
+                    _exec_ask = float(_exec_tick.get("askPx") or 0.0)
+                    if _exec_last > 0:
+                        _exec_tick_used = True
+                        if _exec_bid > 0 and _exec_ask >= _exec_bid:
+                            _exec_spread_pct = (_exec_ask - _exec_bid) / _exec_last
+                        # 仅当主网基准现价 _anchor_last 有效时才计算模拟盘偏离（不拿挂单价做基准）
+                        if env.simulated is True and _anchor_last > 0:
+                            _max_drift = float(os.getenv("ASTRA_MAX_VENUE_PRICE_DRIFT_PCT", "0.005") or 0.005)
+                            _max_spread = float(os.getenv("ASTRA_MAX_VENUE_SPREAD_PCT", "0.003") or 0.003)
+                            _drift = abs(_exec_last - _anchor_last) / _anchor_last
+                            if _max_drift > 0 and _drift > _max_drift:
+                                _rej = f"模拟盘现价({_exec_last:g})与主网基准({_anchor_last:g})偏离{_drift*100:.2f}% > {_max_drift*100:.2f}%，拒绝在失真盘口下单"
+                                print(f"[Demo/Venue Drift] 拒单 {inst_id}: {_rej}")
+                                release_signal_reservation(_reservation, "模拟盘行情偏离拒绝")
+                                return False, f"模拟盘行情偏离拒绝: {_rej}"
+                            if _max_spread > 0 and _exec_spread_pct > _max_spread:
+                                _rej = f"模拟盘盘口点差({_exec_spread_pct*100:.2f}%) > {_max_spread*100:.2f}%，流动性过差拒绝下单"
+                                print(f"[Demo/Venue Drift] 拒单 {inst_id}: {_rej}")
+                                release_signal_reservation(_reservation, "盘口点差过大拒绝")
+                                return False, f"盘口点差过大拒绝: {_rej}"
+                        _anchor_last = _exec_last
+                        _tick_last_raw = _exec_last_raw
+        except Exception as _et_exc:
+            print(f"[价格锚定] warn 执行盘口 ticker 获取失败，退回主网锚定: {_et_exc}")
+
+    if env.simulated and target_venue == "okx" and not _exec_tick_used:
         try:
             demo_last = _anchor_last
             if demo_last:
@@ -256,6 +295,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         market_px=_anchor_last,
         is_long=(pos_side == "long"),
         confidence=_smart_conf,
+        spread_pct=_exec_spread_pct,
     )
 
     # 市价单：真实成交价 = 下单一刻的现价，而 `effective_px/tp/sl` 是按**限价挂单

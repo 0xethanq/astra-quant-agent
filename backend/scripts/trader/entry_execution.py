@@ -36,6 +36,7 @@ try:
         COUNTER_4H_MIN_CONFIDENCE,
         RISK_PER_TRADE_EQUITY_RATIO,
         MAX_RISK_PER_TRADE_USDT,
+        effective_atr_floor_ratio,
     )
 except Exception:
     try:
@@ -45,6 +46,7 @@ except Exception:
             COUNTER_4H_MIN_CONFIDENCE,
             RISK_PER_TRADE_EQUITY_RATIO,
             MAX_RISK_PER_TRADE_USDT,
+            effective_atr_floor_ratio,
         )
     except Exception:
         MAX_PORTFOLIO_OPEN_RISK_R = 3.0
@@ -52,6 +54,8 @@ except Exception:
         COUNTER_4H_MIN_CONFIDENCE = 80.0
         RISK_PER_TRADE_EQUITY_RATIO = 0.02
         MAX_RISK_PER_TRADE_USDT = 0.0
+        def effective_atr_floor_ratio(tier: str = "") -> float:
+            return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
 
 try:
     from scripts.trader.sizing import size_for_stop_risk, estimate_portfolio_open_risk_r
@@ -123,6 +127,52 @@ def _is_counter_4h(is_long: bool, f: Dict[str, Any]) -> bool:
     return False
 
 
+def _factor_4h_bias(item: Dict[str, Any]) -> str:
+    """返回单个因子字典的 4H 方向 ('bull' | 'bear' | 'neutral')。"""
+    if not isinstance(item, dict):
+        return "neutral"
+    if item.get("trend_4h_bearish") is True and not item.get("trend_4h_bullish"):
+        return "bear"
+    if item.get("trend_4h_bullish") is True and not item.get("trend_4h_bearish"):
+        return "bull"
+    macro = str(item.get("trend_4h") or item.get("macro_4h") or "").upper()
+    if "BEAR" in macro:
+        return "bear"
+    if "BULL" in macro:
+        return "bull"
+    return "neutral"
+
+
+def _is_macro_leader_counter_trend(
+    is_long: bool,
+    f: Dict[str, Any],
+    all_factors: Optional[List[Dict[str, Any]]],
+) -> Tuple[bool, str]:
+    """联动 BTC/ETH 大盘 4H 方向：防山寨币因局部 4H 滞后在大盘单边熊市里逆势群多。"""
+    flag = str(os.getenv("ASTRA_MACRO_COUNTER_FILTER", "1") or "1").strip().lower()
+    if flag in ("0", "false", "no", "off"):
+        return False, ""
+    if not all_factors:
+        return False, ""
+    inst_id = str((f or {}).get("instId") or "").upper()
+    if inst_id in ("BTC-USDT-SWAP", "ETH-USDT-SWAP"):
+        return False, ""
+    biases: Dict[str, str] = {}
+    for row in all_factors:
+        if not isinstance(row, dict):
+            continue
+        rid = str(row.get("instId") or "").upper()
+        if rid in ("BTC-USDT-SWAP", "ETH-USDT-SWAP"):
+            biases[rid] = _factor_4h_bias(row)
+    btc_bias = biases.get("BTC-USDT-SWAP", "neutral")
+    eth_bias = biases.get("ETH-USDT-SWAP", "neutral")
+    if is_long and btc_bias == "bear" and eth_bias != "bull":
+        return True, "大盘BTC/ETH处于4H空头压制"
+    if not is_long and btc_bias == "bull" and eth_bias != "bear":
+        return True, "大盘BTC/ETH处于4H多头格局"
+    return False, ""
+
+
 def _apply_phase2b_entry_risk_controls(
     *,
     is_long: bool,
@@ -142,9 +192,10 @@ def _apply_phase2b_entry_risk_controls(
     trackers: Optional[Dict[str, Any]],
     is_scale_in: bool = False,
 ) -> Tuple[bool, float, float, str]:
-    """Phase 2B 入场风控前置：逆 4H 过滤缩放 + 组合在途总风险 R 上限 + 1R 止损距离仓位。"""
+    """Phase 2B 入场风控前置：自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 1R仓位。"""
     del is_scale_in
     counter_4h = _is_counter_4h(is_long, f)
+    macro_counter, macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
     if counter_4h and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
         return (
             False,
@@ -152,7 +203,35 @@ def _apply_phase2b_entry_risk_controls(
             0.0,
             f"逆4H大势置信度不足 ({float(ai_conf or 0.0):.1f}% < {COUNTER_4H_MIN_CONFIDENCE:g}%)",
         )
-    risk_scale = float(COUNTER_4H_RISK_SCALE) if counter_4h else 1.0
+    if macro_counter and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
+        return (
+            False,
+            0.0,
+            0.0,
+            f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {COUNTER_4H_MIN_CONFIDENCE:g}%)",
+        )
+    risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
+
+    # 2026-11: 禁止用低于噪声底线的超紧止损诱导 size_for_stop_risk 反比放大仓位与手续费
+    try:
+        _min_sl_mult = float(os.getenv("ASTRA_MIN_STOP_LOSS_ATR_MULT", "1.35") or 0.0)
+    except (TypeError, ValueError):
+        _min_sl_mult = 1.35
+    if _min_sl_mult > 0 and float(limit_px or 0.0) > 0 and float(sl_px or 0.0) > 0:
+        _floor_r = effective_atr_floor_ratio(str((f or {}).get("tier") or ""))
+        _atr_eff = max(
+            float((f or {}).get("atr") or 0.0),
+            float((f or {}).get("atr_1h") or 0.0),
+            float(limit_px) * _floor_r,
+        )
+        _sl_dist = abs(float(limit_px) - float(sl_px))
+        if _atr_eff > 0 and _sl_dist + 1e-9 < _atr_eff * _min_sl_mult:
+            return (
+                False,
+                0.0,
+                0.0,
+                f"止损过窄({_sl_dist/float(limit_px)*100:.2f}% < {_min_sl_mult:g}xATR={_atr_eff*_min_sl_mult/float(limit_px)*100:.2f}%)，禁止超紧止损放大仓位",
+            )
 
     eq = float(usdt_available or 0.0)
     if eq <= 0 or float(limit_px or 0.0) <= 0 or float(sl_px or 0.0) <= 0 or float(ct_val or 0.0) <= 0:

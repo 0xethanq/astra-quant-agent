@@ -140,6 +140,38 @@ class EvolutionAntiPoisoningTests(unittest.TestCase):
         self.assertEqual(kept, [])
         self.assertTrue(any("拒绝小样本自进化规则" in line for line in logs))
 
+    def test_revise_retains_high_health_existing_lesson_when_rewrite_dropped(self):
+        closed_trades = [
+            {"inst": "SOL", "side": "long", "net_pnl": -10.0, "open_time": f"2026-11-2{i} 10:00:00", "snapshot_observability": "DYNAMICS_OBSERVED"}
+            for i in range(4)
+        ] + [
+            {"inst": "BNB", "side": "short", "net_pnl": 10.0, "open_time": f"2026-11-1{i} 10:00:00", "snapshot_observability": "DYNAMICS_OBSERVED"}
+            for i in range(6)
+        ]
+        existing_lessons = [
+            {
+                "id": "l_high",
+                "rule_text": "BEAR_EXHAUSTING+BELOW_VWAP 组合做多全部亏损，禁止入场",
+                "enabled": True,
+                "health_score": 90.0,
+            }
+        ]
+        logs: list[str] = []
+        status, kept = SIE.filter_lessons_by_observable_cohort(
+            "REVISE",
+            [
+                "SOL 满足 BEAR_EXHAUSTING+BELOW_VWAP 时禁止开多",  # only matches 4 SOL longs (<8) -> dropped
+                "所有入场止损宽度必须基于1H ATR 地板设置",              # generic rule matches 10 (>=8) -> kept
+            ],
+            existing_lessons,
+            closed_trades,
+            log_fn=logs.append,
+        )
+        self.assertEqual(status, "REVISE")
+        self.assertIn("所有入场止损宽度必须基于1H ATR 地板设置", kept)
+        self.assertIn("BEAR_EXHAUSTING+BELOW_VWAP 组合做多全部亏损，禁止入场", kept)
+        self.assertTrue(any("保留既有高健康度心法" in line for line in logs))
+
     def test_archive_and_reset_poisoned_state_resets_multipliers_and_clears_small_lessons(self):
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)

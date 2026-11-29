@@ -143,6 +143,19 @@ def _enrich_pkg_structural_anchors(pkg: Dict[str, Any]) -> None:
     try:
         px = float(pkg.get("price") or 0.0)
         atr = float(pkg.get("atr_1h") or pkg.get("atr") or 0.0)
+        if atr > 0 and px > 0:
+            try:
+                from scripts.risk_constants import apply_atr_floor as _apply_atr_floor
+            except ImportError:
+                from risk_constants import apply_atr_floor as _apply_atr_floor
+            _atr_eff = round(_apply_atr_floor(atr, px, str(pkg.get("tier") or "")), 4)
+            if _atr_eff > atr:
+                if float(pkg.get("atr_1h") or 0.0) > 0:
+                    pkg["atr_1h_raw"] = float(pkg.get("atr_1h") or 0.0)
+                    pkg["atr_1h"] = _atr_eff
+                if float(pkg.get("atr") or 0.0) > 0:
+                    pkg["atr"] = _atr_eff
+                atr = _atr_eff
         sl_mult = float(pkg.get("sl_atr_mult") or 2.0)
     except (TypeError, ValueError):
         px, atr, sl_mult = 0.0, 0.0, 2.0
@@ -426,6 +439,10 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     #    `pkg["calculus"]` 只保留**显式不可用**的默认占位 —— 键位不动，
     #    供 calculus_snapshot.json / 台账兜底读取链使用；**不再计算任何东西**。
     pkg["quant_factors"] = load_quant_factor_tiers(inst_id)
+    if item.get("tier"):
+        pkg["tier"] = item.get("tier")
+    if item.get("sl_atr_mult") is not None:
+        pkg["sl_atr_mult"] = item.get("sl_atr_mult")
     _qf_meta = load_quant_factor_meta(inst_id)
     if _qf_meta:
         pkg.update(_qf_meta)

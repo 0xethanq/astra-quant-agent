@@ -997,6 +997,22 @@ def filter_lessons_by_observable_cohort(
         else:
             kept.append(clean)
 
+    if dropped and status == "REVISE":
+        for item in existing_lessons or []:
+            if not isinstance(item, dict) or not item.get("enabled"):
+                continue
+            orig = str(item.get("rule_text") or "").strip()
+            try:
+                hp = float(item.get("health_score") or 0.0)
+            except (TypeError, ValueError):
+                hp = 0.0
+            if orig and hp >= 70.0 and orig not in kept:
+                kept.append(orig)
+                if log_fn:
+                    log_fn(
+                        f"🛡️ REVISE 修订规则未过小样本门槛，保留既有高健康度心法(score={hp:.1f}): {orig[:60]}"
+                    )
+
     if dropped and status == "ADD" and not [t for t in kept if t not in existing_texts]:
         return "NO_CHANGE", list(t for t in existing_texts)
     if dropped and not kept and existing_texts:

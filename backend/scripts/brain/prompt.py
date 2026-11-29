@@ -145,6 +145,29 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             except Exception:
                 pass
     market_lines = []
+    # 全市场大盘广度哨兵（纯内联遍历 packages，兼容隔离 AST exec 单测）
+    _btc_state, _eth_state = "--", "--"
+    _above_vwap, _below_vwap = 0, 0
+    for _bp in packages:
+        _bn = str(_bp.get("name") or _bp.get("instId") or "").upper()
+        _bm4 = str(_bp.get("macro_4h") or "--").split(" ", 1)[0]
+        _bs1 = str(_bp.get("structure_1h") or "--")
+        if _bn.startswith("BTC"):
+            _btc_state = f"{_bm4}/{_bs1}"
+        elif _bn.startswith("ETH"):
+            _eth_state = f"{_bm4}/{_bs1}"
+        _bqf = _bp.get("quant_factors") if isinstance(_bp.get("quant_factors"), dict) else {}
+        _bvp = _bqf.get("volume_profile") if isinstance(_bqf.get("volume_profile"), dict) else {}
+        _bpos = str(_bvp.get("value_area_position") or "")
+        if _bpos == "ABOVE_VWAP":
+            _above_vwap += 1
+        elif _bpos == "BELOW_VWAP":
+            _below_vwap += 1
+    if packages and (_btc_state != "--" or _eth_state != "--" or _above_vwap or _below_vwap):
+        market_lines.append(
+            f"【全市场大盘广度哨兵】BTC={_btc_state} | ETH={_eth_state} | VWAP位置分布: 上方 {_above_vwap} 币 / 下方 {_below_vwap} 币 "
+            f"(⚠️ 当BTC/ETH处于4H空头且多数币位于VWAP下方时，严禁低置信度逆势接飞刀重仓做多)"
+        )
     for p in packages:
         quality = p.get("data_quality", "invalid")
 

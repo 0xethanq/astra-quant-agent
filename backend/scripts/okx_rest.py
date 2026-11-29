@@ -46,7 +46,7 @@ __all__ = [
     "request",
     "place_order", "cancel_order", "amend_order", "close_position",
     "pending_orders", "orders_history", "fills",
-    "position", "positions", "balances", "bills", "positions_history",
+    "position", "positions", "balances", "bills", "positions_history", "ticker",
     "place_algo_oco", "cancel_algo_orders", "amend_algo_sl", "pending_algo_orders",
 ]
 
@@ -643,3 +643,12 @@ def pending_algo_orders(inst_id: str | None = None, *, inst_type: str = "SWAP", 
     if inst_id:
         rows = [row for row in rows if str(row.get("instId") or "") == inst_id]
     return rows
+
+
+def ticker(inst_id: str, *, env: OKXEnvironment | None = None) -> dict[str, Any] | None:
+    """GET /api/v5/market/ticker in the active execution environment (carries
+    ``x-simulated-trading: 1`` automatically when ``env.simulated`` is True).
+    """
+    _required(inst_id, "instId")
+    rows = request("GET", "/api/v5/market/ticker", {"instId": inst_id}, env=env)
+    return rows[0] if rows else None

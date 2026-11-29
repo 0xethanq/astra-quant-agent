@@ -130,6 +130,42 @@ class OKXReadPathTests(unittest.TestCase):
                      '"okx account', '"okx swap', "f\"okx account", "f\"okx swap"):
             self.assertNotIn(dead, src)
 
+    def test_paginated_bills_fetches_across_pages_and_deduplicates(self):
+        freeze_environment(DEMO_ENV)
+        seen_urls = []
+        page1 = [{"billId": f"b{i}", "ts": str(1_795_900_000_000 - i * 1000), "fee": "-1.0"} for i in range(100)]
+        page2 = [page1[-1], {"billId": "b100", "ts": str(1_795_899_000_000), "fee": "-2.5"}]
+
+        def _multi_open(req, timeout=None):
+            seen_urls.append(req.full_url)
+            rows = page2 if "after=b99" in req.full_url else page1
+
+            class _Resp:
+                def read(self):
+                    return json.dumps({"code": "0", "data": rows}).encode("utf-8")
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+            return _Resp()
+
+        import datetime as _dt
+        with patch.object(okx_rest, "urlopen", _multi_open):
+            ok, rows, err = dashboard._fetch_paginated_bills(
+                reset_time_str="2026-01-01 00:00:00",
+                tz_beijing=_dt.timezone(_dt.timedelta(hours=8)),
+                datetime_mod=_dt,
+            )
+        self.assertTrue(ok)
+        self.assertEqual(err, "")
+        self.assertEqual(len(seen_urls), 2)
+        self.assertIn("after=b99", seen_urls[1])
+        self.assertEqual(len(rows), 101)
+        self.assertEqual([r["billId"] for r in rows][-2:], ["b99", "b100"])
+
 
 if __name__ == "__main__":
     unittest.main()

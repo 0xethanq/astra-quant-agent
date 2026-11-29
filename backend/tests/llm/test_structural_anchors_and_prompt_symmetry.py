@@ -137,13 +137,19 @@ class StructuralAnchorsAndPromptSymmetryTests(unittest.TestCase):
         self.assertNotIn("K线(倒序", prompt)
 
     def test_system_prompt_is_symmetric_and_free_of_retired_terms(self):
-        prompt = abt.get_effective_system_prompt(active_profile())
+        prof = active_profile()
+        prompt = abt.get_effective_system_prompt(prof)
         self.assertIn("做多确认", prompt)
         self.assertIn("做空确认", prompt)
         self.assertNotIn("做空额外门槛", prompt)
         self.assertNotIn("做多不设额外门槛", prompt)
         self.assertNotIn("1H 负功率衰竭", prompt)
         self.assertIn("1H 动能反转失效", prompt)
+        self.assertNotIn("持仓 2 根 1H 闭合柱后 MFE < 0.3R", prompt)
+        user_tpl = str(prof.get("trading_user") or "")
+        self.assertNotIn("做空必须先通过入场铁律第三条的四项门槛", user_tpl)
+        self.assertNotIn("2 根 1H K 线后 MFE < 0.3R", user_tpl)
+        self.assertIn("多空对等体制门禁", user_tpl)
 
     def test_decisions_cache_falls_back_to_reasoning_and_sanitizes_funding_rate(self):
         with tempfile.TemporaryDirectory() as tmp:

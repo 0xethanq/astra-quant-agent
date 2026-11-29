@@ -131,5 +131,45 @@ class NotificationFailureTest(Base):
         self.assertTrue(any("云端止损收紧至 95.0" in a for a in self.actions), self.actions)
 
 
+class AiCloseHoldCooldownTest(Base):
+    def _run_close(self, *, mark_px=100.5, conf=86, age_min=30.0, init_sl=105.0, pos_side="short"):
+        self._write(action="CLOSE_MARKET", sl=0.0, confidence=conf)
+        self.trackers = {
+            f"{INST}_{pos_side}": {
+                "entryTs": time.time() - age_min * 60.0,
+                "entryPx": 100.0,
+                "initialStopPx": init_sl,
+            }
+        }
+        closed_calls = []
+        execute_ai_position_management(
+            {INST: {"posSide": pos_side, "venue": "okx", "markPx": mark_px, "pos": 1.0, "avgPx": 100.0}},
+            self.trackers, "2026-11-29 12:00:00", self.actions,
+            ai_position_management_file=str(self.path),
+            ai_tightens_stop=lambda instr, pos: True,
+            close_position_confirmed=lambda *a, **k: (closed_calls.append(a) or True, "ok"),
+            okx_rest=_MockOkx(),
+            venue_registry=None,
+            current_environment=lambda: type("E", (), {"mode": "demo"})(),
+        )
+        return closed_calls
+
+    def test_young_position_with_mild_drawdown_blocks_premature_close_market(self):
+        with patch.dict("os.environ", {"ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": "60", "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE": "92"}):
+            calls = self._run_close(mark_px=100.8, conf=86, age_min=30.0, init_sl=105.0, pos_side="short")
+        self.assertEqual(calls, [], "持仓不足 60m 且风险仅 -0.16R 时不得被 86% CLOSE_MARKET 提前误杀")
+        self.assertTrue(any("拦截早熟AI平仓" in a for a in self.actions), self.actions)
+
+    def test_emergency_confidence_overrides_min_hold_cooldown(self):
+        with patch.dict("os.environ", {"ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": "60", "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE": "92"}):
+            calls = self._run_close(mark_px=100.8, conf=94, age_min=20.0, init_sl=105.0, pos_side="short")
+        self.assertEqual(len(calls), 1, "达到紧急置信度 >=92% 时允许立即离场")
+
+    def test_mature_position_past_cooldown_executes_normal_confidence(self):
+        with patch.dict("os.environ", {"ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": "60", "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE": "92"}):
+            calls = self._run_close(mark_px=100.8, conf=86, age_min=75.0, init_sl=105.0, pos_side="short")
+        self.assertEqual(len(calls), 1, "持仓满 60m 后正常按 85% 门槛执行")
+
+
 if __name__ == "__main__":
     unittest.main()

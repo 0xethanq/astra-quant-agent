@@ -140,7 +140,13 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
                 tr = max(highs_1h[i] - lows_1h[i], abs(highs_1h[i] - closes_1h[i-1]), abs(lows_1h[i] - closes_1h[i-1]))
                 tr_list_1h.append(tr)
             if len(tr_list_1h) >= 14:
-                atr_1h = sum(tr_list_1h[-14:]) / 14
+                atr_1h_raw = sum(tr_list_1h[-14:]) / 14
+                try:
+                    from scripts.risk_constants import apply_atr_floor as _apply_atr_floor
+                except ImportError:
+                    from risk_constants import apply_atr_floor as _apply_atr_floor
+                atr_1h = _apply_atr_floor(atr_1h_raw, factors["price"], str(item.get("tier") or ""))
+                factors["volatility_channel"]["atr_1h_raw"] = round(atr_1h_raw, 4)
                 factors["volatility_channel"]["atr_1h"] = round(atr_1h, 4)
                 if factors["price"] > 0:
                     factors["volatility_channel"]["atr_1h_pct"] = round(atr_1h / factors["price"] * 100, 2)

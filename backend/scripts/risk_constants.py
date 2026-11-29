@@ -207,6 +207,32 @@ def effective_single_asset_margin(usdt_available: float = None) -> float:
     return ratio_cap
 
 
+# ── ATR 分级波动地板（上下游统一口径：execution + factor_library + brain/packages 共用） ──
+ATR_FLOOR_RATIOS: dict[str, float] = {
+    "tier_1_bluechip": 0.005,
+    "tier_2_momentum": 0.008,
+    "tier_3_high_vol": 0.012,
+}
+
+
+def effective_atr_floor_ratio(tier: str = "") -> float:
+    """按标的波动分层返回最小 ATR/价格 比例地板（默认 0.008 = 0.80%）。"""
+    return float(ATR_FLOOR_RATIOS.get(str(tier or "").strip(), 0.008))
+
+
+def apply_atr_floor(atr_1h: float, price: float, tier: str = "", atr_15m: float = 0.0) -> float:
+    """统一执行层与主脑侧 ATR 地板：仅在已有有效正 ATR 时生效，不捏造缺失值。"""
+    raw_1h = float(atr_1h or 0.0)
+    raw_15m = float(atr_15m or 0.0)
+    px = float(price or 0.0)
+    base = max(raw_1h, raw_15m * 1.5)
+    if base <= 0:
+        return 0.0
+    if px <= 0:
+        return base
+    return max(base, px * effective_atr_floor_ratio(tier))
+
+
 def effective_risk_per_trade(pool_risk_usd: float = 0.0, usdt_available: float = None) -> float:
     """单笔基准风险额 = min(绝对封顶, 可用余额 × 比例)；0=不设绝对硬顶，纯按比例。"""
     ratio_cap = max(round(float(usdt_available or 0.0) * RISK_PER_TRADE_EQUITY_RATIO, 4), 0.05) if (usdt_available and usdt_available > 0) else 0.0

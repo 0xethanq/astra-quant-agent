@@ -495,3 +495,48 @@ class LongStopPushBackTest(unittest.TestCase):
         _, _, _, kw = rig.okx.orders[0]
         self.assertLess(kw["attach_sl"], kw["px"], f"SL 要被压回入场下方：{kw}")
 
+
+class _OkxWithTicker(_Okx):
+    def __init__(self, *, exec_ticker, **kw):
+        super().__init__(**kw)
+        self._exec_ticker = exec_ticker
+
+    def ticker(self, inst_id, *, env=None):
+        del inst_id, env
+        return dict(self._exec_ticker)
+
+
+class VenueTickerDriftGateTest(unittest.TestCase):
+    def test_demo_divergence_above_threshold_rejects_and_releases_reservation(self):
+        okx = _OkxWithTicker(exec_ticker={"last": "0.1061", "bidPx": "0.1060", "askPx": "0.1062"})
+        rig = Rig(price=0.11056, tp=0.1150, sl=0.1080, ticker="0.11056", simulated=True, okx=okx)
+        rig.geometry = (True, "", 1.0)
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "limit", "ASTRA_MAX_VENUE_PRICE_DRIFT_PCT": "0.005"}):
+            ok, why = rig.run(venue_ctx={"notional_usdt": 100, "margin_usdt": 50})
+        self.assertFalse(ok)
+        self.assertIn("模拟盘行情偏离拒绝", why)
+        self.assertEqual(okx.orders, [])
+        self.assertEqual(rig.released, [("res-1", "模拟盘行情偏离拒绝")])
+
+    def test_demo_wide_spread_rejects_order(self):
+        okx = _OkxWithTicker(exec_ticker={"last": "100.0", "bidPx": "99.7", "askPx": "100.3"})
+        rig = Rig(price=100.0, tp=105.0, sl=95.0, ticker="100.0", simulated=True, okx=okx)
+        rig.geometry = (True, "", 1.0)
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "limit", "ASTRA_MAX_VENUE_SPREAD_PCT": "0.003"}):
+            ok, why = rig.run(venue_ctx={"notional_usdt": 100, "margin_usdt": 50})
+        self.assertFalse(ok)
+        self.assertIn("盘口点差过大拒绝", why)
+        self.assertEqual(okx.orders, [])
+        self.assertEqual(rig.released, [("res-1", "盘口点差过大拒绝")])
+
+    def test_within_drift_uses_exec_venue_ticker_for_cross_guard(self):
+        # Mainnet=100.2, Demo=100.0 (0.2% drift <= 0.5%); BUY limit 100.6 crosses Demo 100.0 by 0.6% > 0.5%
+        okx = _OkxWithTicker(exec_ticker={"last": "100.0", "bidPx": "99.99", "askPx": "100.01"})
+        rig = Rig(price=100.6, tp=105.0, sl=95.0, ticker="100.2", simulated=True, okx=okx)
+        rig.geometry = (True, "", 1.0)
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "limit", "ASTRA_MAX_PRICE_CROSS_PCT": "0.005"}):
+            ok, why = rig.run(venue_ctx={"notional_usdt": 100, "margin_usdt": 50})
+        self.assertFalse(ok)
+        self.assertIn("穿价幻觉", why)
+        self.assertEqual(okx.orders, [])
+

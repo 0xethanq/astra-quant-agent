@@ -263,7 +263,7 @@ def resolve_effective_order_mode(
         dist = abs(p_px - m_px) / m_px
         is_crossing = (is_long and p_px >= m_px) or (not is_long and p_px <= m_px)
         spread = float(spread_pct or 0.0)
-        if spread > 0.0012 and not is_crossing:
+        if spread > 0.0008 and not is_crossing:
             return "limit"
         if is_crossing or dist <= smart_market_dist_pct or (conf >= smart_market_confidence and dist <= 0.006):
             return "market"
