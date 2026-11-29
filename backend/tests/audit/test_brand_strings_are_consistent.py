@@ -410,7 +410,8 @@ class SiteUrlIsSingleSourceTest(unittest.TestCase):
             self.assertNotIn(stale_url, _read(rel),
                              f"{rel} 里还有旧仓库 URL（改名后是 404 链接）")
         self.assertIn(EXPECTED_REPO, _read("frontend/src/config/version.ts"))
-        self.assertIn(EXPECTED_REPO, _read("astra_backend/routers/system.py"))
+        self.assertIn(f'APP_REPO = "{EXPECTED_REPO}"', _read("astra_backend/version.py"))
+        self.assertRegex(_read("astra_backend/routers/system.py"), r'"url":\s*APP_REPO\b')
 
 
 if __name__ == "__main__":

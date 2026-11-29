@@ -54,6 +54,8 @@
 
 ### L2 HTTP 边界 — `routers/`
 
+`deployment_updates.py` 读取 GitHub 主分支并比较 Docker 镜像的构建提交。
+
 `auth` / `system` / `exchanges` / `risk` / `strategy` / `llm` / `gateway` /
 `agent` / `control_plane` / `dashboard`（含 `plaza` 实盘共享子路由）。**路由层只做参数校验与调用编排，不放业务逻辑。**
 路由瘦身的正确做法是把业务下沉到 `exchanges/`、`execution/`、

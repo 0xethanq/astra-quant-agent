@@ -6,9 +6,10 @@ from typing import Any
 
 import httpx
 
+from astra_backend.version import APP_REPO
 
-REPOSITORY = "https://github.com/0xethanq/astra-quant-agent"
-_API = "https://api.github.com/repos/0xethanq/astra-quant-agent"
+
+_API = "https://api.github.com/repos/" + APP_REPO.removeprefix("https://github.com/")
 _BRANCH = "main"
 _SHA = re.compile(r"[a-f0-9]{40}")
 

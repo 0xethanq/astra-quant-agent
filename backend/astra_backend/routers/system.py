@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlparse
 from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Request
 
-from astra_backend.version import __version__, APP_NAME, get_version
+from astra_backend.version import __version__, APP_NAME, APP_REPO, get_version
 from astra_backend.config import settings, refresh_settings
 from astra_backend.settings_store import update_env
 from astra_backend.account_baseline import load_account_baseline, update_initial_capital
@@ -17,7 +17,7 @@ from astra_backend.dependencies import (
     ROOT, REPO_ROOT, DATA_DIR, SCRIPTS_DIR, STARTED_AT,
     app_attr, admin_auth, require_admin_header, require_superadmin, read_json, script_state,
 )
-from astra_backend.deployment_updates import REPOSITORY, clear_docker_update_cache, docker_update_status
+from astra_backend.deployment_updates import clear_docker_update_cache, docker_update_status
 from astra_backend.schemas import AdminConfigUpdate, UpdateRequest, SystemSetupRequest
 from astra_backend.llm_manager import get_active_llm_runtime, init_llm_providers, save_llm_config
 from astra_gateway import __version__ as GATEWAY_VERSION
@@ -491,7 +491,7 @@ def admin_about(
             {"name": "Gateway Event Runtime", "version": GATEWAY_VERSION},
             {"name": "SQLite", "version": __import__("sqlite3").sqlite_version},
         ],
-        "repository": {"url": REPOSITORY, "branch": update.get("branch", ""), "commit": update.get("local", "")},
+        "repository": {"url": APP_REPO, "branch": update.get("branch", ""), "commit": update.get("local", "")},
         "update": update,
         # 注册/返佣通道（后台「关于」页渲染成可复制入口）。
         # ⚠️ URL 走 settings（可被 OKX_INVITE_URL 覆盖，便于分发副本替换）。
