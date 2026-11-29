@@ -57,7 +57,7 @@ def cache(resource: str, x_astra_admin_token: str | None = Header(default=None),
         raise HTTPException(status_code=404, detail="unknown cache resource")
     if resource == "ledger":
         require_admin_header(x_astra_admin_token, x_astra_session)
-    data = read_json(filename, [] if resource in {"ledger", "brain-history"} else {})
+    data = read_json(filename, [] if resource == "ledger" else {})
     if resource == "brain-history":
         data = with_entry_outcomes(data, DATA_DIR)
     return JSONResponse(data)

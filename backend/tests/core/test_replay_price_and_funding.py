@@ -22,7 +22,8 @@ def test_mark_stop_is_triggered_separately_from_trade_fill_and_settled_before_ex
 
     def strategy(adapter, ts):
         if ts == START:
-            return [{"symbol": "BTC", "side": "sell", "contracts": 1, "sl_px": 102, "order_type": "market"}]
+            return [{"symbol": "BTC", "side": "sell", "pos_side": "net", "contracts": 1,
+                     "sl_px": 102, "order_type": "market"}]
 
     engine = PointInTimeReplayEngine(taker_fee=.001, slippage=0, stop_slippage=.01)
     metrics = engine.run_replay({"BTC": last_rows}, strategy, "1m", mark_candles={"BTC": mark_rows},

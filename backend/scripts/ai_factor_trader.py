@@ -1426,8 +1426,9 @@ def execute_portfolio():
     # 交易时段窗口外（manage_only）：`brain_cache` 必为空 ⇒ 入场扫描只会逐标的打印
     # "本轮无有效新鲜 AI 决策，禁止开仓"然后 continue。既然一个仓位都开不出来，
     # 就不必跑这段循环（它同时省掉一次全标的的信号求值）。
-    entry_scan_ran = not cb_active and pool_is_trustworthy() and not session_restricted
-    if entry_scan_ran:
+    entry_scan_ran = False
+    if not cb_active and pool_is_trustworthy() and not session_restricted:
+        entry_scan_ran = True
         execute_entry_scan(
             all_factors=all_factors,
             brain_cache=brain_cache,

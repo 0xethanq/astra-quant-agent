@@ -141,9 +141,12 @@ def run_shadow_comparison(warehouse, *, start_ts_ms, end_ts_ms, environment="dem
             nonlocal submitted
             signals = []
             positions = {p["base"] for p in adapter.positions()}
+            open_orders = getattr(adapter, "open_orders", None)
+            if open_orders is None:
+                raise TypeError("Shadow replay requires an adapter that reports pending orders")
             for symbol, (comparison, expiry) in plans.get(ts, {}).items():
                 quote = comparison[name]
-                if not quote or canonical_base(symbol) in positions or adapter.open_orders(symbol):
+                if not quote or canonical_base(symbol) in positions or open_orders(symbol):
                     continue
                 submitted += 1
                 signals.append({

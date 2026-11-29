@@ -174,7 +174,13 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             return
         mark = mark or float(pos.get("mark_price") or pos["entry_price"])
         notional = float(pos["amount"]) * float(pos["ct_val"]) * mark
-        pnl = (-notional if pos["posSide"].lower() == "long" else notional) * rate
+        side = str(pos.get("posSide") or "net").lower()
+        if side == "net":
+            signed_size = float(pos.get("size_signed") or 0.0)
+            if not signed_size:
+                return
+            side = "long" if signed_size > 0.0 else "short"
+        pnl = (-notional if side == "long" else notional) * rate
         self.cash += pnl
         pos["funding_paid_usd"] = float(pos.get("funding_paid_usd", 0.0)) + pnl
 
@@ -628,6 +634,9 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         **kwargs: Any,
     ) -> Dict[str, Any]:
         base = canonical_base(symbol)
+        direction = str(pos_side or "net").lower()
+        if direction == "net":
+            direction = "long" if side.lower() == "buy" else "short"
         self._order_counter += 1
         ord_id = f"sb_ord_{self._order_counter}"
         c = self._current_candles.get(base)
@@ -643,7 +652,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "instId": f"{base}-USDT-SWAP",
             "base": base,
             "side": side.lower(),
-            "pos_side": (pos_side or ("long" if side.lower() == "buy" else "short")).lower(),
+            "pos_side": direction,
             "price": exec_price,
             "contracts": float(contracts),
             "order_type": order_type.lower(),
