@@ -9,6 +9,7 @@ export interface UpdateNoticeStatus {
   behind: number;
   ahead: number;
   dirty: boolean;
+  check_ok?: boolean;
   update_available: boolean;
   commits: string[];
   checked_at: number;
@@ -26,6 +27,7 @@ export function useUpdateNotice() {
 
   async function check(force = false) {
     const now = Date.now();
+    if (loading.value) return;
     if (!force && lastChecked.value > 0 && now - lastChecked.value < 300000) {
       return;
     }
@@ -33,7 +35,7 @@ export function useUpdateNotice() {
       loading.value = true;
       const res = await api<UpdateNoticeStatus>('/api/v1/system/update-status');
       if (res) {
-        updateAvailable.value = Boolean(res.update_available);
+        updateAvailable.value = res.check_ok !== false && Boolean(res.update_available);
         behindCount.value = Number(res.behind || 0);
         remoteCommit.value = String(res.remote || '');
         commits.value = Array.isArray(res.commits) ? res.commits : [];

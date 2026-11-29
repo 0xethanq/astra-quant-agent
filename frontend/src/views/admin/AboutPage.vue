@@ -60,6 +60,42 @@ const updateResult = ref<any>(null);
 const showConfirmModal = ref(false);
 const confirmPhrase = ref('');
 
+interface UpdateStatus {
+  deployment?: 'docker';
+  local?: string;
+  remote?: string;
+  branch?: string;
+  behind?: number;
+  ahead?: number;
+  dirty?: boolean;
+  error?: string;
+}
+
+function syncSummary(status?: UpdateStatus) {
+  const ahead = status?.ahead || 0;
+  const behind = status?.behind || 0;
+  const label = status?.error ? 'checkFailed'
+    : !status?.remote ? 'pending'
+    : status.dirty ? 'statusDirty'
+    : ahead && behind ? 'diverged'
+    : behind ? 'behind'
+    : ahead ? 'aheadOnly'
+    : 'upToDate';
+  return {
+    label: t(`admin.about.${label}`, undefined, { n: ahead || behind, ahead, behind }),
+    tone: label === 'upToDate' ? 'is-up' : 'is-warn',
+  };
+}
+
+const status = computed<UpdateStatus | undefined>(() => about.value?.update);
+const sync = computed(() => syncSummary(status.value));
+const docker = computed(() => status.value?.deployment === 'docker');
+const canApply = computed(() => {
+  const current = status.value;
+  return !docker.value && !!current?.remote && !current.error && !current.dirty
+    && !current.ahead && (current.behind || 0) > 0;
+});
+
 // F2：动作类样板（busy + 统一错误出口）。原实现的错误出口是写进 updateResult，
 // 故用 onError 一对一保留，不弹 toast、不改变页面表现。
 const { run: checkUpdate, busy: updateChecking } = useAsyncAction(async () => {
@@ -68,26 +104,19 @@ const { run: checkUpdate, busy: updateChecking } = useAsyncAction(async () => {
   if (about.value) {
     about.value.update = res
   }
-  await load()
-  updateResult.value = res.error
-    // 模板以 .error 键判红（审计①#8）：git 失败回 HTTP 200+error 字段，必须走红分支
-    ? { error: t('admin.about.updateCheckFailed', undefined, { msg: res.error }), data: res }
-    : {
-        ok: true,
-        message: res.behind > 0
-          ? t('admin.about.checkBehind', undefined, { behind: res.behind, remote: res.remote })
-          : t('admin.about.checkUpToDate'),
-        data: res,
-      }
+  updateResult.value = res.error || !res.remote
+    ? { error: res.error || t('admin.about.checkFailed') }
+    : { message: syncSummary(res).label }
 }, { onError: (e) => { updateResult.value = { error: e.message } } })
 
 function openUpdateModal() {
+  if (!canApply.value) return;
   confirmPhrase.value = ''
   showConfirmModal.value = true
 }
 
 const { run: executeUpdate, busy: updateRunning } = useAsyncAction(async () => {
-  if (confirmPhrase.value.trim().toUpperCase() !== 'UPDATE ASTRA') return
+  if (!canApply.value || confirmPhrase.value.trim().toUpperCase() !== 'UPDATE ASTRA') return
   updateResult.value = null
   const res = await api<any>('/api/v1/admin/update', {
     method: 'POST',
@@ -95,8 +124,7 @@ const { run: executeUpdate, busy: updateRunning } = useAsyncAction(async () => {
   })
   showConfirmModal.value = false
   updateResult.value = {
-    ok: true,
-    updated: res.updated,
+    error: res.frontend_built === false ? t('admin.about.buildFailed') : undefined,
     message: res.updated ? t('admin.about.updateSuccess') : t('admin.about.updateNoop'),
     git_output: res.git_output,
     restart_note: res.restart_note,
@@ -104,7 +132,6 @@ const { run: executeUpdate, busy: updateRunning } = useAsyncAction(async () => {
   if (about.value && res.after) {
     about.value.update = res.after
   }
-  await load()
 }, { onError: (e) => { updateResult.value = { error: e.message } } })
 
 const phaseOk = computed(() => confirmPhrase.value.trim().toUpperCase() === 'UPDATE ASTRA');
@@ -124,9 +151,6 @@ const channelRows = computed(() => {
 const bandFacts = computed(() => {
   const a = about.value
   if (!a) return []
-  const behind = a.update?.behind || 0
-  const dirty = Boolean(a.update?.dirty)
-  const ahead = a.update?.ahead || 0
   return [
     {
       icon: Info,
@@ -146,23 +170,15 @@ const bandFacts = computed(() => {
       icon: Terminal,
       label: t('admin.about.bandRuntime'),
       value: a.runtime?.python ? `Python ${a.runtime.python}` : '--',
-      foot: a.update?.branch || 'main',
+      foot: a.update?.branch || '',
       tone: '',
     },
     {
-      icon: dirty ? AlertTriangle : behind > 0 ? ArrowUpRight : CheckCircle2,
+      icon: sync.value.tone === 'is-up' ? CheckCircle2 : AlertTriangle,
       label: t('admin.about.bandSyncGap'),
-      value: dirty
-        ? t('admin.about.statusDirty')
-        : behind > 0
-          ? t('admin.about.behind', undefined, { n: behind })
-          : t('admin.about.upToDate'),
-      foot: dirty
-        ? t('admin.about.dirtyFoot', undefined, { commit: a.update?.local || '--' })
-        : ahead
-          ? t('admin.about.ahead', undefined, { n: ahead })
-          : (a.update?.local || '--'),
-      tone: dirty || behind > 0 ? 'is-warn' : 'is-up',
+      value: sync.value.label,
+      foot: a.update?.local || '--',
+      tone: sync.value.tone,
     },
   ]
 })
@@ -317,14 +333,14 @@ const bandFacts = computed(() => {
         <section class="card">
           <header class="card-head">
             <h2 class="card-title"><ShieldCheck :size="14" />{{ t('admin.about.securityUpdate') }}</h2>
-            <span class="badge badge-accent mono">FF-ONLY</span>
+            <span class="badge badge-accent mono">{{ docker ? 'Docker' : 'FF-ONLY' }}</span>
           </header>
 
           <!-- git 遥测 -->
           <div class="ab-telemetry">
             <div class="ab-tel">
               <span class="label-caps">{{ t('admin.about.currentBranch') }}</span>
-              <span class="ab-tel-v mono">{{ about.update?.branch || 'main' }}</span>
+              <span class="ab-tel-v mono">{{ about.update?.branch || '--' }}</span>
             </div>
             <div class="ab-tel">
               <span class="label-caps">{{ t('admin.about.localCommit') }}</span>
@@ -338,22 +354,16 @@ const bandFacts = computed(() => {
               <span class="label-caps">{{ t('admin.about.syncGap') }}</span>
               <span
                 class="ab-tel-v"
-                :class="about.update?.dirty || (about.update?.behind || 0) > 0 ? 'is-warn' : 'is-up'"
+                :class="sync.tone"
               >
-                {{ about.update?.dirty
-                  ? t('admin.about.statusDirty')
-                  : (about.update?.behind || 0) > 0
-                    ? t('admin.about.behind', undefined, { n: about.update?.behind })
-                    : t('admin.about.upToDate') }}
-                <span v-if="about.update?.ahead && !about.update?.dirty" class="ab-ahead">
-                  {{ t('admin.about.ahead', undefined, { n: about.update.ahead }) }}
-                </span>
-                <span v-else-if="about.update?.dirty" class="ab-ahead text-[var(--warn)] font-normal">
-                  {{ t('admin.about.uncommittedChanges') }}
-                </span>
+                {{ sync.label }}
               </span>
             </div>
           </div>
+
+          <p v-if="status?.error && !updateResult" role="status" class="px-4 text-sm text-[var(--warn)]">
+            {{ status.error }}
+          </p>
 
           <!-- 工作区未提交状态警示 -->
           <div
@@ -399,8 +409,9 @@ const bandFacts = computed(() => {
             </button>
 
             <button type="button"
+              v-if="!docker"
               class="btn btn-primary btn-sm"
-              :disabled="updateChecking || updateRunning"
+              :disabled="updateChecking || updateRunning || !canApply"
               @click="openUpdateModal"
             >
               <Download :size="14" />
@@ -439,7 +450,7 @@ const bandFacts = computed(() => {
 
           <footer class="ab-note">
             <AlertTriangle :size="12" />
-            <span>{{ t('admin.about.safetyNote') }}</span>
+            <span>{{ t(docker ? 'admin.about.dockerNote' : 'admin.about.safetyNote') }}</span>
           </footer>
         </section>
       </template>
@@ -479,7 +490,7 @@ const bandFacts = computed(() => {
         </button>
         <button type="button"
           class="btn btn-primary btn-sm"
-          :disabled="!phaseOk || updateRunning"
+          :disabled="!phaseOk || !canApply || updateRunning"
           @click="executeUpdate"
         >
           <Loader2 v-if="updateRunning" :size="14" class="animate-spin shrink-0" />
@@ -669,12 +680,6 @@ const bandFacts = computed(() => {
 .ab-tel-v.is-warn {
   color: var(--warn);
 }
-.ab-ahead {
-  font-weight: 400;
-  font-size: var(--text-xs);
-  color: var(--ds-color-text-placeholder);
-}
-
 .ab-actions {
   display: flex;
   align-items: center;

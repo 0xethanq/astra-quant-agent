@@ -132,5 +132,6 @@ jobs:
           push: false
           load: false
           tags: astra-quant:ci
+          build-args: ASTRA_BUILD_REVISION=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

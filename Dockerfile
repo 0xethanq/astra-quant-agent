@@ -67,6 +67,10 @@ RUN mkdir -p /app/backend/data /app/backend/logs /app/backend/backups
 # 入口脚本赋予可执行权限
 RUN chmod +x /app/backend/deploy/docker-entrypoint.sh
 
+ARG ASTRA_BUILD_REVISION=""
+LABEL org.opencontainers.image.revision=${ASTRA_BUILD_REVISION}
+RUN printf '%s\n' "$ASTRA_BUILD_REVISION" > /app/.astra-revision
+
 # 暴露 FastAPI 控制面端口
 EXPOSE 8080
 

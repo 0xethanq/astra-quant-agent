@@ -17,6 +17,7 @@ from astra_backend.dependencies import (
     ROOT, REPO_ROOT, DATA_DIR, SCRIPTS_DIR, STARTED_AT,
     app_attr, admin_auth, require_admin_header, require_superadmin, read_json, script_state,
 )
+from astra_backend.deployment_updates import REPOSITORY, clear_docker_update_cache, docker_update_status
 from astra_backend.schemas import AdminConfigUpdate, UpdateRequest, SystemSetupRequest
 from astra_backend.llm_manager import get_active_llm_runtime, init_llm_providers, save_llm_config
 from astra_gateway import __version__ as GATEWAY_VERSION
@@ -156,22 +157,42 @@ def git(command: list[str]) -> str:
     return result.stdout.strip()
 
 
+_DOCKER_REVISION_FILE = REPO_ROOT / ".astra-revision"
+
+
 def update_status() -> dict[str, Any]:
+    if _DOCKER_REVISION_FILE.is_file():
+        try:
+            revision = _DOCKER_REVISION_FILE.read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError):
+            revision = ""
+        return docker_update_status(revision)
     try:
         local = git(["rev-parse", "--short", "HEAD"])
         branch = git(["branch", "--show-current"])
         dirty = bool(git(["status", "--porcelain", "-uno"]))
-        remote = ""
-        behind = ahead = 0
-        try:
-            git(["fetch", "--quiet", "origin", branch])
-            remote = git(["rev-parse", "--short", f"origin/{branch}"])
-            ahead, behind = [int(item) for item in git(["rev-list", "--left-right", "--count", f"HEAD...origin/{branch}"]).split()]
-        except RuntimeError:
-            pass
-        return {"branch": branch, "local": local, "remote": remote, "behind": behind, "ahead": ahead, "dirty": dirty}
     except Exception as exc:
         return {"branch": "", "local": "", "remote": "", "behind": 0, "ahead": 0, "dirty": False, "error": str(exc)}
+    status = {"branch": branch, "local": local, "remote": "", "behind": 0, "ahead": 0, "dirty": dirty}
+    if not branch:
+        return {**status, "error": "当前为分离 HEAD，无法检查分支更新"}
+    try:
+        git(["fetch", "--quiet", "origin", branch])
+        remote = git(["rev-parse", "--short", f"origin/{branch}"])
+        ahead, behind = [int(item) for item in git(["rev-list", "--left-right", "--count", f"HEAD...origin/{branch}"]).split()]
+    except (RuntimeError, ValueError):
+        return {**status, "error": "无法比较远端分支"}
+    return {**status, "remote": remote, "behind": behind, "ahead": ahead}
+
+
+def update_details(status: dict[str, Any]) -> dict[str, Any]:
+    if status.get("deployment") == "docker" or status.get("behind", 0) <= 0 or not status.get("branch"):
+        return status
+    try:
+        log = app_attr("git", git)(["log", f"HEAD..origin/{status['branch']}", "--oneline", "-n", "5"])
+        return {**status, "commits": [line.strip() for line in log.splitlines() if line.strip()]}
+    except (OSError, RuntimeError):
+        return {**status, "commits": []}
 
 
 @router.get("/api/v1/health")
@@ -461,6 +482,7 @@ def admin_about(
     store = GatewayStore(GATEWAY_DB_PATH)
     gw_status = {"version": GATEWAY_VERSION, "running": gw_running, "pid": pid or None, "stats": store.stats(), "event_health": store.event_health(), "scheduler": scheduler_snapshot(store)}
     current_v = get_version()
+    update = update_details(dict(app_attr("update_status", update_status)()))
     return {
         "product": {"name": APP_NAME, "version": current_v, "control_plane": "ASTRA Gateway Runtime", "gateway_version": GATEWAY_VERSION},
         "runtime": {"python": platform.python_version(), "platform": platform.platform(), "backend_pid": os.getpid(), "gateway": gw_status},
@@ -469,8 +491,8 @@ def admin_about(
             {"name": "Gateway Event Runtime", "version": GATEWAY_VERSION},
             {"name": "SQLite", "version": __import__("sqlite3").sqlite_version},
         ],
-        "repository": {"url": "https://github.com/0xethanq/astra-quant-agent", "branch": app_attr("git", git)(["branch", "--show-current"]), "commit": app_attr("git", git)(["rev-parse", "--short", "HEAD"])},
-        "update": dict(app_attr("update_status", update_status)()),
+        "repository": {"url": REPOSITORY, "branch": update.get("branch", ""), "commit": update.get("local", "")},
+        "update": update,
         # 注册/返佣通道（后台「关于」页渲染成可复制入口）。
         # ⚠️ URL 走 settings（可被 OKX_INVITE_URL 覆盖，便于分发副本替换）。
         # **刻意不含经纪商 code**（2026-09 仓库所有者拍板）：它是随订单发出去的归属
@@ -498,25 +520,19 @@ def system_update_status() -> dict[str, Any]:
         st = fn_status()
     except Exception as exc:
         st = {"behind": 0, "ahead": 0, "dirty": False, "error": str(exc)}
-    behind = int(st.get("behind") or 0)
-    commits: list[str] = []
-    if behind > 0 and st.get("branch"):
-        try:
-            fn_git = app_attr("git", git)
-            log_out = fn_git(["log", f"HEAD..origin/{st['branch']}", "--oneline", "-n", "5"])
-            commits = [line.strip() for line in log_out.splitlines() if line.strip()]
-        except Exception:
-            commits = []
+    st = update_details(st)
+    check_ok = bool(st.get("remote") and not st.get("error"))
     result = {
         "version": get_version(),
         "local": st.get("local", ""),
         "remote": st.get("remote", ""),
         "branch": st.get("branch", ""),
-        "behind": behind,
+        "behind": int(st.get("behind") or 0),
         "ahead": int(st.get("ahead") or 0),
         "dirty": bool(st.get("dirty", False)),
-        "update_available": behind > 0,
-        "commits": commits,
+        "check_ok": check_ok,
+        "update_available": check_ok and bool(st.get("behind")) and not bool(st.get("ahead")),
+        "commits": st.get("commits", []),
         "checked_at": int(now),
     }
     _SYSTEM_UPDATE_CACHE = result
@@ -681,17 +697,12 @@ def admin_update_status(
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict[str, Any]:
+    global _SYSTEM_UPDATE_CACHE_TIME
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
-    st = dict(app_attr("update_status", update_status)())
-    if st.get("behind", 0) > 0 and st.get("branch"):
-        try:
-            fn_git = app_attr("git", git)
-            lines = fn_git(["log", f"HEAD..origin/{st['branch']}", "--oneline", "-n", "5"])
-            st["commits"] = [line.strip() for line in lines.splitlines() if line.strip()]
-        except Exception:
-            st["commits"] = []
-    return st
+    clear_docker_update_cache()
+    _SYSTEM_UPDATE_CACHE_TIME = 0
+    return update_details(dict(app_attr("update_status", update_status)()))
 
 
 @router.post("/api/v1/admin/update")
@@ -700,10 +711,13 @@ def update_application(
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict[str, Any]:
+    global _SYSTEM_UPDATE_CACHE_TIME
     refresh_settings()
     actor = require_admin_header(x_astra_admin_token, x_astra_session)
     if payload.confirmation.strip().upper() != "UPDATE ASTRA":
         raise HTTPException(status_code=400, detail="确认短语必须精确为：UPDATE ASTRA")
+    if _DOCKER_REVISION_FILE.is_file():
+        raise HTTPException(status_code=409, detail="Docker 部署由宿主机更新，请通过发布流程重建后端和网关镜像")
     fn_status = app_attr("update_status", update_status)
     fn_git = app_attr("git", git)
     status_before = fn_status()
@@ -718,21 +732,35 @@ def update_application(
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=f"更新失败：{exc}") from exc
     status_after = fn_status()
-    updated = status_before["local"] != status_after.get("local")
+    if not status_after.get("local"):
+        raise HTTPException(status_code=502, detail="已执行代码拉取，但无法读取更新后的提交")
+    updated = status_before["local"] != status_after["local"]
+    frontend_built = None
     if updated:
+        _SYSTEM_UPDATE_CACHE_TIME = 0
         try:
-            subprocess.run(["npm", "run", "build"], cwd=str(REPO_ROOT / "frontend"), timeout=60, check=False)
-        except Exception:
-            pass
+            subprocess.run(["npm", "run", "build"], cwd=str(REPO_ROOT / "frontend"), timeout=60, check=True)
+            frontend_built = True
+        except (OSError, subprocess.SubprocessError):
+            frontend_built = False
+    restart_note = "当前代码已是最新，无需重启服务。"
+    if frontend_built is False:
+        restart_note = "代码已同步，前端构建失败。请先完成前端构建，再重启后台和调度服务。"
+    elif updated:
+        restart_note = "请重启后台和调度服务，让新代码生效。"
     rec_audit = app_attr("audit_record", audit_record)
-    rec_audit("application.update", "success", {"actor": actor.get("username", "admin"), "before": status_before.get("local"), "after": status_after.get("local")})
+    rec_audit("application.update", "partial" if frontend_built is False else "success", {
+        "actor": actor.get("username", "admin"), "before": status_before.get("local"),
+        "after": status_after.get("local"), "frontend_built": frontend_built,
+    })
     return {
         "updated": updated,
         "before": status_before,
         "after": status_after,
         "git_output": output,
+        "frontend_built": frontend_built,
         "restart_required": updated,
-        "restart_note": "请重启 astra-quant 与 astra-scheduler 服务，让新代码接管后台与调度。" if updated else "当前代码已是最新，无需重启服务。",
+        "restart_note": restart_note,
     }
 
 

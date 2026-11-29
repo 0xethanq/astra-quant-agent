@@ -29,9 +29,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import httpx
 from fastapi import HTTPException
 from fastapi.responses import PlainTextResponse
 
+from astra_backend import deployment_updates
 from astra_backend.routers import system as A
 from astra_backend.schemas import AdminConfigUpdate, UpdateRequest
 
@@ -297,7 +299,7 @@ class UpdateStatusTests(_Base):
         self.assertEqual(out, {"branch": "main", "local": "abc123", "remote": "def456",
                                "behind": 2, "ahead": 1, "dirty": False})
 
-    def test_fetch_failure_is_tolerated_without_an_error_key(self):
+    def test_fetch_failure_keeps_local_status_but_reports_unknown_remote(self):
         def _run(cmd):
             if cmd[0] == "fetch":
                 raise RuntimeError("no network")
@@ -310,7 +312,7 @@ class UpdateStatusTests(_Base):
             raise RuntimeError("should not be reached")
         self._start(mock.patch.object(A, "git", mock.Mock(side_effect=_run)))
         out = A.update_status()
-        self.assertNotIn("error", out)
+        self.assertIn("error", out)
         self.assertEqual(out["remote"], "")
         self.assertEqual((out["ahead"], out["behind"]), (0, 0))
         self.assertTrue(out["dirty"])
@@ -320,6 +322,39 @@ class UpdateStatusTests(_Base):
         out = A.update_status()
         self.assertEqual(out["error"], "git missing")
         self.assertEqual(out["local"], "")
+
+    def test_docker_compares_baked_revision_without_running_git(self):
+        revision = "a" * 40
+        remote = "b" * 40
+        self.addCleanup(deployment_updates.clear_docker_update_cache)
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / ".astra-revision"
+            marker.write_text(revision, encoding="ascii")
+            self._start(mock.patch.object(A, "_DOCKER_REVISION_FILE", marker))
+            git = mock.Mock()
+            self._start(mock.patch.object(A, "git", git))
+            client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+                200, json=({"object": {"sha": remote}} if "/git/ref/" in request.url.path
+                           else {"ahead_by": 3, "behind_by": 1})
+            )))
+            with mock.patch.object(deployment_updates.httpx, "Client", return_value=client):
+                out = A.update_status()
+        self.assertEqual((out["deployment"], out["local"], out["remote"]), ("docker", revision[:8], remote[:8]))
+        self.assertEqual((out["ahead"], out["behind"]), (1, 3))
+        git.assert_not_called()
+
+    def test_failed_checkout_comparison_is_not_presented_as_up_to_date(self):
+        self._start(mock.patch.object(A, "_SYSTEM_UPDATE_CACHE", {}))
+        self._start(mock.patch.object(A, "_SYSTEM_UPDATE_CACHE_TIME", 0))
+        client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(503)))
+        with mock.patch.object(deployment_updates.httpx, "Client", return_value=client):
+            update = deployment_updates.docker_update_status("c" * 40)
+        self._start(mock.patch.object(A, "update_status", return_value=update))
+        out = A.system_update_status()
+        self.assertEqual(out["local"], "cccccccc")
+        self.assertFalse(out["check_ok"])
+        self.assertFalse(out["update_available"])
+        self.assertNotIn("error", out)
 
 
 class HealthRouteTests(_Base):
@@ -600,18 +635,16 @@ class AdminOpsRoutesTests(_Base):
         self._start(mock.patch.object(A, "process_running", return_value=True))
         self._start(mock.patch.object(A, "scheduler_snapshot", return_value={"sch": 1}))
         self._start(mock.patch.object(A, "get_version", return_value="9.9.9"))
-        self._start(mock.patch.object(A, "git", side_effect=lambda cmd: {
-            ("branch", "--show-current"): "main",
-            ("rev-parse", "--short", "HEAD"): "abc",
-        }[tuple(cmd)]))
-        self._start(mock.patch.object(A, "update_status", return_value={"behind": 0}))
+        status = {"deployment": "docker", "behind": 0, "branch": "main", "local": "abc"}
+        self._start(mock.patch.object(A, "git", side_effect=FileNotFoundError("git")))
+        self._start(mock.patch.object(A, "update_status", return_value=status))
         out = A.admin_about(x_astra_admin_token="tok")
         self.assertEqual(out["product"]["version"], "9.9.9")
         self.assertTrue(out["runtime"]["gateway"]["running"])
         self.assertEqual(out["runtime"]["gateway"]["pid"], 4242)
         self.assertEqual(out["repository"]["branch"], "main")
         self.assertEqual(out["repository"]["commit"], "abc")
-        self.assertEqual(out["update"], {"behind": 0})
+        self.assertEqual(out["update"], status)
         self.assertEqual(out["security"]["plugin_policy"], "builtin-only")
         self.assertEqual(len(out["components"]), 3)
 
@@ -629,6 +662,17 @@ class AdminOpsRoutesTests(_Base):
 
 
 class UpdateApplicationTests(_Base):
+    def test_docker_declines_in_container_update_even_without_build_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / ".astra-revision"
+            marker.touch()
+            self._start(mock.patch.object(A, "_DOCKER_REVISION_FILE", marker))
+            self.assertEqual(A.update_status()["deployment"], "docker")
+            self.assertIn("error", A.update_status())
+            with self.assertRaises(HTTPException) as ctx:
+                A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"), x_astra_admin_token="tok")
+        self.assertEqual(ctx.exception.status_code, 409)
+
     def test_confirmation_phrase_is_mandatory(self):
         with self.assertRaises(HTTPException) as ctx:
             A.update_application(UpdateRequest(confirmation="update"),
@@ -698,7 +742,7 @@ class UpdateApplicationTests(_Base):
         self.assertFalse(out["restart_required"])
         npm.assert_not_called()
 
-    def test_frontend_build_failure_does_not_fail_the_update(self):
+    def test_frontend_build_failure_is_reported_after_code_sync(self):
         self._start(mock.patch.object(A, "update_status", side_effect=[
             {"branch": "main", "local": "aaaa", "remote": "bbbb", "dirty": False},
             {"branch": "main", "local": "cccc", "remote": "bbbb", "dirty": False}]))
@@ -707,7 +751,10 @@ class UpdateApplicationTests(_Base):
                                       side_effect=OSError("npm 不在 PATH")))
         out = A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"),
                                    x_astra_admin_token="tok")
-        self.assertTrue(out["updated"], "构建失败只吞掉，更新本身已成功")
+        self.assertTrue(out["updated"])
+        self.assertFalse(out["frontend_built"])
+        self.assertIn("构建失败", out["restart_note"])
+        self.assertEqual(self._rec()[1], "partial")
 
     def test_auxiliary_update_status_routes_delegate(self):
         self._start(mock.patch.object(A, "update_status", return_value={"behind": 3}))

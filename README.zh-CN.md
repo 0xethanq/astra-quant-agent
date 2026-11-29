@@ -128,12 +128,14 @@ chmod 600 backend/.env
 python3 backend/scripts/setup_wizard.py
 
 # 构建并启动服务（自动拉起后端 API、行情雷达与通知网关）
-docker compose up -d --build
+ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
 
 启动后访问 `http://127.0.0.1:8080`：
 - 首次访问 `/admin/login` 按指引设置超级管理员账号密码。
 - 在 **模型连接**（`/admin/llm`）添加 API Key 并测试连通，在 **账户与应急**（`/admin/security`）填入 OKX V5 模拟盘三件套即可开始运行。
+
+后台「版本与更新」会比较运行镜像的提交与 GitHub `main`。发布新提交时，请在宿主机使用干净的代码工作区，执行同一构建命令重建后端与网关镜像。
 
 ### 2. 本地源码开发与故障恢复
 

@@ -60,6 +60,10 @@ else
     exit 1
 fi
 
+if git diff --quiet HEAD -- 2>/dev/null; then
+    export ASTRA_BUILD_REVISION="$(git rev-parse HEAD)"
+fi
+
 echo "🚀 Building and starting AstraQuant stack..."
 $COMPOSE_CMD up -d --build
 

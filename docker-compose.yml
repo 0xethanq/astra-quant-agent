@@ -10,6 +10,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        ASTRA_BUILD_REVISION: ${ASTRA_BUILD_REVISION:-}
     image: astraquant:latest
     container_name: astraquant-backend
     restart: unless-stopped
@@ -42,6 +44,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        ASTRA_BUILD_REVISION: ${ASTRA_BUILD_REVISION:-}
     image: astraquant:latest
     container_name: astraquant-gateway
     restart: unless-stopped
