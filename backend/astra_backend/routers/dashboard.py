@@ -18,6 +18,7 @@ import astra_backend.dashboard_cache as dash_app
 from astra_backend.seo import inject_route_seo
 from astra_backend.web_shell import serve_vue_spa, templates
 from .plaza import router as plaza_router
+from scripts.trader.entry_outcomes import with_entry_outcomes
 
 router = APIRouter(tags=["dashboard"])
 router.include_router(plaza_router)
@@ -56,7 +57,10 @@ def cache(resource: str, x_astra_admin_token: str | None = Header(default=None),
         raise HTTPException(status_code=404, detail="unknown cache resource")
     if resource == "ledger":
         require_admin_header(x_astra_admin_token, x_astra_session)
-    return JSONResponse(read_json(filename, {} if resource != "ledger" else []))
+    data = read_json(filename, [] if resource in {"ledger", "brain-history"} else {})
+    if resource == "brain-history":
+        data = with_entry_outcomes(data, DATA_DIR)
+    return JSONResponse(data)
 
 
 @router.get("/api/v1/public/ledger")

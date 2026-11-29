@@ -14,14 +14,22 @@ import BaseEmpty from '../base/BaseEmpty.vue';
 import DirTag from '../base/DirTag.vue';
 import ConfBadge from '../base/ConfBadge.vue';
 import CryptoLogo from './CryptoLogo.vue';
+import EntryExecutionBadge from './EntryExecutionBadge.vue';
+import { useDashboardStore } from '../../stores/dashboard';
+import type { DashboardDecisionCycle, EntryExecution } from '../../types/dashboard';
 
-const props = defineProps<{ cycle: any | null }>();
+const props = defineProps<{ cycle: DashboardDecisionCycle | null }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 const { t } = useI18n();
 const tab = ref('macro');
 
-const c = computed(() => props.cycle || {});
+const store = useDashboardStore();
+const c = computed<Partial<DashboardDecisionCycle>>(() => {
+  const selected = props.cycle;
+  if (!selected) return {};
+  return store.data?.ai_brain_history?.find(row => row.time === selected.time && row.policy_hash === selected.policy_hash) ?? selected;
+});
 
 function promptChars(row: any): number | null {
   const text = row?.ai_last_prompt;
@@ -31,6 +39,11 @@ function promptChars(row: any): number | null {
 }
 
 const opps = computed<any[]>(() => c.value.top_opportunities || []);
+const execution = computed<EntryExecution[]>(() => c.value.entry_execution || []);
+
+function executionFor(opportunity: any): EntryExecution | undefined {
+  return execution.value.find(row => row.instId === opportunity.instId);
+}
 const posMgmt = computed<any[]>(() => c.value.position_management || []);
 const transcript = computed(() => c.value.council_transcript);
 const councilStatus = computed<any>(() => c.value.council_status || null);
@@ -58,13 +71,14 @@ const tabs = computed(() => {
   const items = [
     { key: 'macro', label: t('dash.radar.detail.macro') },
     { key: 'quotes', label: t('dash.radar.detail.quotes'), count: opps.value.length + posMgmt.value.length },
+    { key: 'execution', label: t('dash.radar.execution.title'), count: execution.value.length },
   ];
   if (transcript.value || councilStatus.value) items.push({ key: 'council', label: t('dash.radar.council.title') });
   items.push({ key: 'raw', label: t('dash.radar.detail.raw') });
   return items;
 });
 
-watch(() => props.cycle, () => { tab.value = 'macro'; });
+watch(() => props.cycle?.time, () => { tab.value = execution.value.length ? 'execution' : 'macro'; });
 watch(tabs, (items) => {
   const keys = items.map((i) => i.key);
   if (!keys.includes(tab.value)) tab.value = 'macro';
@@ -221,7 +235,15 @@ function posActionBadge(action: string): { label: string; class: string } {
           </div>
 
           <p class="text-xs text-[var(--ink-2)] leading-body">{{ o.reason || o.reasoning || '--' }}</p>
-          <p v-if="o.action === 'BUY_LONG' || o.action === 'SELL_SHORT'" class="text-3xs text-[var(--ink-3)]">{{ t('dash.radar.executionDisclaimer') }}</p>
+          <button
+            v-if="executionFor(o) || o.action === 'BUY_LONG' || o.action === 'SELL_SHORT' || o.gate_blocked"
+            type="button"
+            class="inline-flex items-center gap-1.5 text-3xs text-[var(--ink-3)]"
+            @click="tab = 'execution'"
+          >
+            {{ t('dash.radar.execution.title') }}
+            <EntryExecutionBadge :status="executionFor(o)?.status ?? 'unknown'" />
+          </button>
 
           <!-- 挂单点位：包含分批止盈 TP1 则为 4 列阶梯；否则维持经典 3 列 -->
           <div
@@ -268,6 +290,58 @@ function posActionBadge(action: string): { label: string; class: string } {
       </div>
 
       <BaseEmpty v-if="!opps.length && !posMgmt.length" :text="t('dash.radar.empty')" />
+    </div>
+
+    <div
+      v-else-if="tab === 'execution'"
+      id="radar-detail-panel-execution"
+      role="tabpanel"
+      tabindex="0"
+      aria-labelledby="radar-detail-tab-execution"
+      class="space-y-2"
+    >
+      <BaseEmpty v-if="!execution.length" :text="t('dash.radar.execution.noRecords')" />
+      <article v-for="row in execution" :key="row.instId" class="dsh-card-sub p-3 space-y-2">
+        <header class="flex flex-wrap items-center gap-2">
+          <CryptoLogo :symbol="row.inst" :size="16" />
+          <strong class="font-mono text-xs text-[var(--ink-strong)]">{{ row.inst }}</strong>
+          <DirTag v-if="dirOf(row.action) !== 'flat'" :dir="dirOf(row.action)" />
+          <EntryExecutionBadge :status="row.status" />
+        </header>
+        <p v-if="row.reason || row.reason_code" class="text-xs leading-body break-words text-[var(--ink-2)]">
+          {{ row.reason || t(`dash.radar.execution.reason.${row.reason_code}`) }}
+        </p>
+        <dl v-if="row.order_id" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-3xs font-mono">
+          <div>
+            <dt class="text-[var(--ink-3)]">{{ t('dash.radar.execution.orderType') }}</dt>
+            <dd>{{ row.order_type ? t(`dash.radar.execution.type.${row.order_type}`, row.order_type) : '—' }}</dd>
+          </div>
+          <div>
+            <dt class="text-[var(--ink-3)]">{{ t('dash.radar.execution.fillSize') }}</dt>
+            <dd>{{ row.filled_size ?? '—' }}</dd>
+          </div>
+          <div v-if="row.average_price">
+            <dt class="text-[var(--ink-3)]">{{ t('dash.radar.execution.averagePrice') }}</dt>
+            <dd>{{ fmtPrice(row.average_price) }}</dd>
+          </div>
+          <div v-if="row.entry_price != null && row.order_type !== 'market'">
+            <dt class="text-[var(--ink-3)]">{{ t('dash.radar.execution.limitPrice') }}</dt>
+            <dd>{{ fmtPrice(row.entry_price) }}</dd>
+          </div>
+          <div v-if="row.stop_loss != null">
+            <dt class="text-[var(--ink-3)]">{{ t('dash.radar.execution.initialStop') }}</dt>
+            <dd>{{ fmtPrice(row.stop_loss) }}</dd>
+          </div>
+          <div v-if="row.take_profit != null">
+            <dt class="text-[var(--ink-3)]">{{ t('dash.radar.execution.initialTarget') }}</dt>
+            <dd>{{ fmtPrice(row.take_profit) }}</dd>
+          </div>
+        </dl>
+        <footer v-if="row.order_id" class="flex flex-wrap gap-x-4 text-3xs text-[var(--ink-3)]">
+          <span>{{ t('dash.radar.execution.orderId', undefined, { id: row.order_id }) }}</span>
+          <span v-if="row.checked_at">{{ t('dash.radar.execution.lastVerified', undefined, { time: fmtDateTime(row.checked_at) }) }}</span>
+        </footer>
+      </article>
     </div>
 
     <!-- 3. 投委会博弈纪要 -->

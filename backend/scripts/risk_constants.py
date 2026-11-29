@@ -215,6 +215,14 @@ ATR_FLOOR_RATIOS: dict[str, float] = {
 }
 
 
+def minimum_stop_loss_atr_multiplier() -> float:
+    """Runtime minimum distance for the initial protective stop."""
+    try:
+        return float(os.getenv("ASTRA_MIN_STOP_LOSS_ATR_MULT", "1.35") or 0.0)
+    except (TypeError, ValueError):
+        return 1.35
+
+
 def effective_atr_floor_ratio(tier: str = "") -> float:
     """按标的波动分层返回最小 ATR/价格 比例地板（默认 0.008 = 0.80%）。"""
     return float(ATR_FLOOR_RATIOS.get(str(tier or "").strip(), 0.008))

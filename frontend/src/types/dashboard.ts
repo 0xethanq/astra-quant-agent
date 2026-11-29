@@ -261,11 +261,39 @@ export interface DashboardResponse {
   review?: any
   ai_trading_memory_md?: string
   factor_library?: any
-  ai_brain_history?: any[]
+  ai_brain_history?: DashboardDecisionCycle[]
   data_health?: any
   state_snapshot?: any
   environment?: 'demo' | 'live'
   /** US-004 · 组合风险占用（预算/已预留/可用余量；未接入时为缺省） */
   portfolio_risk?: PortfolioRiskRow | null
+  [key: string]: any
+}
+
+export type EntryExecutionStatus = 'unknown' | 'blocked' | 'model_blocked' | 'submitted' | 'submit_unverified'
+  | 'pending' | 'partially_filled' | 'filled' | 'canceled'
+
+export interface EntryExecution {
+  instId: string
+  inst: string
+  action: string
+  confidence: number | null
+  status: EntryExecutionStatus
+  reason?: string | null
+  reason_code?: string
+  order_id?: string
+  order_type?: string | null
+  entry_price?: number | null
+  stop_loss?: number | null
+  take_profit?: number | null
+  checked_at?: number
+  filled_size?: string | null
+  average_price?: string | null
+}
+
+export interface DashboardDecisionCycle {
+  time: string
+  policy_hash?: string
+  entry_execution?: EntryExecution[]
   [key: string]: any
 }

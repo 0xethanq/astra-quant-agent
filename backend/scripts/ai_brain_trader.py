@@ -504,6 +504,14 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         _risk_1r_note = f"min({rc.MAX_RISK_PER_TRADE_USDT:g} 绝对封顶, 可用余额 {rc.RISK_PER_TRADE_EQUITY_RATIO:.0%})"
     else:
         _risk_1r_note = f"可用余额 {rc.RISK_PER_TRADE_EQUITY_RATIO:.0%} (纯按比例动态推导，不设绝对金额硬顶)"
+    min_stop_atr = rc.minimum_stop_loss_atr_multiplier()
+    stop_floor = (
+        f"- 初始止损硬下限: 入场价与止损的距离 ≥ {min_stop_atr:g} × max(标的 ATR, 1H ATR, 入场价 × 波动分层地板)。"
+        f"地板比例为 {', '.join(f'{tier}={ratio:.1%}' for tier, ratio in rc.ATR_FLOOR_RATIOS.items())}，"
+        f"缺省 {rc.effective_atr_floor_ratio():.1%}。"
+        "止损放在交易结构失效位之外。若到最近合理止盈位的盈亏比仍不足，输出 WAIT。\n"
+        if min_stop_atr > 0 else ""
+    )
     text = (
         f"【本周期风险预算｜按实际可用余额 {_eq:.2f} USDT 与后台风控配置自适应推导，严禁套用任何固定绝对金额】:\n"
         f"- 常规单笔保证金: {_m_lo} ~ {_m_hi} USDT (可用余额 3%~{_regular_hi_ratio:.0%})\n"
@@ -536,7 +544,8 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         f"- 目标盈亏比 R:R: {max(1.5, float(rc.MIN_RISK_REWARD_RATIO or 0.0)):.1f} ~ {rc.MAX_RISK_REWARD_RATIO:.1f} "
         f"(上限 {rc.MAX_RISK_REWARD_RATIO:.1f}；低于硬底线一律被拒，超出上限执行层自动平滑收窄钳制，防止止盈过远)\n"
         f"- 单笔止盈止损宽度: 基准止损 {rc.STOP_LOSS_ATR_MULT:g}x 1H ATR，最大止盈宽度 ≤ {rc.MAX_TAKE_PROFIT_ATR:g}x 1H ATR (超出上限执行层自动平滑收窄至合理波段)\n"
-        f"- 置信度标定带: {float(rc.MIN_ENTRY_CONFIDENCE or 0.0):.0f}% ~ "
+        + stop_floor
+        + f"- 置信度标定带: {float(rc.MIN_ENTRY_CONFIDENCE or 0.0):.0f}% ~ "
         f"{float(rc.MIN_ENTRY_CONFIDENCE or 0.0) + 8.0:.0f}% "
         f"(下沿=执行层新开仓门禁 {rc.MIN_ENTRY_CONFIDENCE:.0f}%，低于下沿必被物理拦截)\n"
         f"- 新开仓最低置信度门禁: {rc.MIN_ENTRY_CONFIDENCE:g}% (低于此值禁止新开仓)\n"

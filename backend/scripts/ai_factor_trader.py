@@ -88,6 +88,7 @@ from scripts.trader.cloud_protection import (
     sync_cloud_algo_stop as _cloud_protection_sync_stop,
     _live_oco_coverage as _cloud_protection_coverage,
 )
+from scripts.trader.entry_outcomes import record_entry_outcomes, reconcile_entry_outcomes
 from scripts.trader.order_lifecycle import (
     clean_stale_open_orders as _order_lifecycle_clean,
     reconcile_pending_orders as _order_lifecycle_reconcile,
@@ -1349,6 +1350,7 @@ def execute_portfolio():
         prune_trackers=prune_trackers,
         save_trackers=save_trackers    )
 
+    _cancelled_limits = []
     if pending_inst_ids and any(isinstance(x, dict) for x in (all_factors or [])):
         _cancelled_limits = cancel_expired_or_drifted_limit_orders(
             all_factors=all_factors, okx_rest=okx_rest, executed_actions=executed_actions
@@ -1398,7 +1400,8 @@ def execute_portfolio():
     # 交易时段窗口外（manage_only）：`brain_cache` 必为空 ⇒ 入场扫描只会逐标的打印
     # "本轮无有效新鲜 AI 决策，禁止开仓"然后 continue。既然一个仓位都开不出来，
     # 就不必跑这段循环（它同时省掉一次全标的的信号求值）。
-    if not cb_active and pool_is_trustworthy() and not session_restricted:
+    entry_scan_ran = not cb_active and pool_is_trustworthy() and not session_restricted
+    if entry_scan_ran:
         execute_entry_scan(
             all_factors=all_factors,
             brain_cache=brain_cache,
@@ -1454,14 +1457,14 @@ def execute_portfolio():
     # 往里加逻辑会破坏抽取门的不变量；此处只读模块级明细 + 追加一行，零交易语义。
     # 失败一律吞掉：可观测性绝不允许影响交易。
     try:
-        from scripts.trader.entry_execution import ENTRY_DIAGNOSTICS as _entry_diag
+        from scripts.trader.entry_execution import ENTRY_DIAGNOSTICS as _entry_diag, ENTRY_OUTCOMES
         _omitted = 0
         if isinstance(brain_cache, dict):
             _omitted = sum(1 for f in all_factors if f.get("instId") not in brain_cache)
         # 只有在**入场扫描真的跑了**时才写这一行（与上面调用点的守卫同一条件）：
         # 行存在 ⇒ 逐标的裁决已审计；行缺失 ⇒ 本轮根本没扫（熔断/池不可信/非交易时段）。
         # 否则"没有这行"会被误读成"没有观望"，而两者含义完全相反。
-        if not cb_active and pool_is_trustworthy() and not session_restricted:
+        if entry_scan_ran:
             _detail = _format_entry_diagnostics(_entry_diag) or "全标的均未产生观望"
             total_symbols = len(all_factors)
             if _omitted == 0:
@@ -1475,6 +1478,15 @@ def execute_portfolio():
         _entry_diag.clear()
     except Exception as _diag_err:
         print(f"[观望明细] 落盘失败（不影响交易）: {_diag_err}")
+
+    entry_cycles = []
+    try:
+        entry_cycles = record_entry_outcomes(
+            DATA_DIR, decisions=brain_cache if entry_scan_ran else {},
+            outcomes=ENTRY_OUTCOMES if entry_scan_ran else {}, cancellations=_cancelled_limits,
+            env=current_environment(), write_json=_atomic_write_json)
+    except Exception as exc:
+        print(f"[entry outcomes] Could not record cycle: {type(exc).__name__}")
 
     # 4b. 行情取数健康快照（第 137 刀事故的可观测性闭环）：把本轮的取数
     # 失败计数/耗时/最近成功时刻落盘，供后端 `/metrics` 跨进程读取。
@@ -1518,6 +1530,13 @@ def execute_portfolio():
     write_cycle_disclosure_snapshot(
         path=CYCLE_DISCLOSURE_FILE, payload=_disc,
         _atomic_write_json=_atomic_write_json)
+
+    try:
+        reconcile_entry_outcomes(
+            DATA_DIR, cycles=entry_cycles, env=current_environment(), okx_rest=okx_rest,
+            write_json=_atomic_write_json)
+    except Exception as exc:
+        print(f"[entry outcomes] Could not reconcile orders: {type(exc).__name__}")
 
 if __name__ == "__main__":
     if not selected_environment().configured:

@@ -13,14 +13,16 @@ import BaseEmpty from '../base/BaseEmpty.vue';
 import DirTag from '../base/DirTag.vue';
 import ConfBadge from '../base/ConfBadge.vue';
 import CryptoLogo from './CryptoLogo.vue';
+import EntryExecutionBadge from './EntryExecutionBadge.vue';
+import type { DashboardDecisionCycle, EntryExecutionStatus } from '../../types/dashboard';
 
-const emit = defineEmits<{ (e: 'open-cycle', cycle: any): void }>();
+const emit = defineEmits<{ (e: 'open-cycle', cycle: DashboardDecisionCycle): void }>();
 
 const store = useDashboardStore();
 const { t } = useI18n();
 
-const latestCycle = computed<any>(() => {
-  const hist = (store.data as any)?.ai_brain_history;
+const latestCycle = computed(() => {
+  const hist = store.data?.ai_brain_history;
   return Array.isArray(hist) && hist.length > 0 ? hist[0] : null;
 });
 
@@ -32,8 +34,12 @@ const cycleHm = computed(() => {
 
 const signals = computed(() => {
   const c = latestCycle.value;
-  if (!c) return [] as { inst: string; dir: 'long' | 'short' | 'flat'; conf: number }[];
-  const out: { inst: string; dir: 'long' | 'short' | 'flat'; conf: number }[] = [];
+  if (!c) return [];
+  const out: { inst: string; dir: 'long' | 'short' | 'flat'; conf: number; status?: EntryExecutionStatus }[] = [];
+  for (const row of c.entry_execution || []) {
+    out.push({ inst: row.inst, dir: row.action === 'BUY_LONG' ? 'long' : row.action === 'SELL_SHORT' ? 'short' : 'flat',
+      conf: Number(row.confidence ?? 0), status: row.status });
+  }
   for (const m of c.position_management || []) {
     const a = String(m.action || '').toUpperCase();
     if (a && a !== 'WAIT' && a !== 'HOLD') {
@@ -44,13 +50,14 @@ const signals = computed(() => {
       });
     }
   }
-  for (const o of c.top_opportunities || []) {
+  for (const o of c.entry_execution?.length ? [] : (c.top_opportunities || [])) {
     const a = String(o.action || '').toUpperCase();
     if (a === 'BUY_LONG' || a === 'SELL_SHORT') {
       out.push({
         inst: String(o.inst || '').split('-')[0],
         dir: a === 'BUY_LONG' ? 'long' : 'short',
         conf: Number(o.confidence || 0),
+        status: 'unknown',
       });
     }
   }
@@ -109,9 +116,7 @@ const signals = computed(() => {
           {{ latestCycle.macro_assessment || t('dash.matrix.councilRail.empty') }}
         </p>
 
-        <p v-if="signals.length" class="mt-3 text-3xs text-[var(--ink-3)]">{{ t('dash.radar.executionDisclaimer') }}</p>
-
-        <div v-if="signals.length" class="mt-1 flex flex-wrap items-center gap-1.5">
+        <div v-if="signals.length" class="mt-3 flex flex-wrap items-center gap-1.5">
           <span
             v-for="s in signals"
             :key="s.inst + s.dir"
@@ -121,6 +126,7 @@ const signals = computed(() => {
             <span class="font-bold text-[var(--ink-strong)]">{{ s.inst }}</span>
             <DirTag :dir="s.dir" />
             <ConfBadge v-if="s.conf > 0" :value="s.conf" />
+            <EntryExecutionBadge v-if="s.status" :status="s.status" />
           </span>
         </div>
       </div>

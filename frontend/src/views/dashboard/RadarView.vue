@@ -17,6 +17,8 @@ import DirTag from '../../components/base/DirTag.vue';
 import ConfBadge from '../../components/base/ConfBadge.vue';
 import RadarDrawer from '../../components/dashboard/RadarDrawer.vue';
 import CryptoLogo from '../../components/dashboard/CryptoLogo.vue';
+import EntryExecutionBadge from '../../components/dashboard/EntryExecutionBadge.vue';
+import type { DashboardDecisionCycle, EntryExecutionStatus } from '../../types/dashboard';
 
 const store = useDashboardStore();
 const { t } = useI18n();
@@ -35,7 +37,7 @@ const decisionAgeText = computed(() => {
 });
 const decisionAgeWarn = computed(() => (aiHealth.value?.decision_age_seconds ?? 0) > 900);
 
-const selected = ref<any>(null);
+const selected = ref<DashboardDecisionCycle | null>(null);
 
 function timeOf(c: any): Date {
   return parseTime(c.time);
@@ -62,8 +64,12 @@ const grouped = computed(() => {
   return out;
 });
 
-function actionsOf(c: any): { inst: string; dir: string; conf: number; label?: string }[] {
-  const list: { inst: string; dir: string; conf: number; label?: string }[] = [];
+function actionsOf(c: DashboardDecisionCycle) {
+  const list: { inst: string; dir: string; conf: number; label?: string; status?: EntryExecutionStatus }[] = [];
+  for (const row of c.entry_execution || []) {
+    list.push({ inst: row.inst, dir: row.action === 'BUY_LONG' ? 'long' : row.action === 'SELL_SHORT' ? 'short' : 'flat',
+      conf: Number(row.confidence ?? 0), status: row.status });
+  }
   for (const m of c.position_management || []) {
     const a = String(m.action || '').toUpperCase();
     if (a && a !== 'WAIT' && a !== 'HOLD') {
@@ -76,13 +82,14 @@ function actionsOf(c: any): { inst: string; dir: string; conf: number; label?: s
       });
     }
   }
-  for (const o of c.top_opportunities || []) {
+  for (const o of c.entry_execution?.length ? [] : (c.top_opportunities || [])) {
     const a = String(o.action || '').toUpperCase();
     if (a === 'BUY_LONG' || a === 'SELL_SHORT') {
       list.push({
         inst: String(o.inst || '').split('-')[0],
         dir: a === 'BUY_LONG' ? 'long' : 'short',
         conf: Number(o.confidence || 0),
+        status: 'unknown',
       });
     }
   }
@@ -158,7 +165,8 @@ function actionsOf(c: any): { inst: string; dir: string; conf: number; label?: s
                     <span class="num font-mono text-3xs font-bold text-[var(--ink-strong)]">{{ a.inst }}</span>
                     <span v-if="a.label" class="rounded-xs px-1.5 py-0.5 border text-4xs font-mono font-medium text-[var(--accent)] border-[var(--accent-line)] bg-[var(--accent-bg)]">{{ a.label }}</span>
                     <DirTag v-else :dir="a.dir" />
-                    <ConfBadge :value="a.conf" />
+                    <ConfBadge v-if="a.conf > 0" :value="a.conf" />
+                    <EntryExecutionBadge v-if="a.status" :status="a.status" />
                   </span>
                 </div>
               </div>

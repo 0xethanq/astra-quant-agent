@@ -488,6 +488,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
                                f"—— 请提高单笔保证金或改用其他标的")
             size = _okx_size_from_margin
 
+    if isinstance(venue_ctx, dict):
+        venue_ctx["observed_order_type"] = ord_type
     try:
         rows = okx_rest.place_order(
             inst_id, side, f"{size:g}",

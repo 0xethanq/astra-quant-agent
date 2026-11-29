@@ -391,14 +391,14 @@ class SubmittedBracketTest(unittest.TestCase):
         backend = Path(__file__).resolve().parents[2]
         src = (backend / "scripts" / "trader" / "order_submit.py").read_text(encoding="utf-8")
         written = set(re.findall(r"venue_ctx\[\"([a-z_]+)\"\]", src))
-        self.assertEqual(written, {"submitted_px", "submitted_tp", "submitted_sl"},
-                         "下单路径回写的字段名变了 ⇒ 通知会静默退回计划值")
-        # 三价由 entry_execution 直接读
+        self.assertEqual(written, {"submitted_px", "submitted_tp", "submitted_sl", "observed_order_type"},
+                         "下单回写字段必须与通知和执行审计读者一致")
+        # 三价和实际尝试的订单类型由 entry_execution 直接读。
         entry_src = (backend / "scripts" / "trader" / "entry_execution.py").read_text(
             encoding="utf-8")
         for field in written:
             self.assertIn(f'"{field}"', entry_src,
-                          f"读取侧没有取 {field} ⇒ 通知仍是计划值")
+                          f"读取侧没有取 {field}")
 
     def test_display_layer_never_reads_the_contract_count(self):
         """★ 回归闸：展示层不得再读张数。

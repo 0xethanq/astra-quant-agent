@@ -95,12 +95,15 @@ def submitted_bracket(venue_ctx: Any, px: float, tp_px: float,
 #: - `source="model"` 模型主动观望（它自己输出 WAIT）
 #: - `source="gate"`  执行层/物理层拦下了模型的开仓意图
 #: - `source="omitted"` 该标的未出现在模型响应里（契约允许省略，按 fail-closed 兜底）
+ENTRY_OUTCOMES = {}
 ENTRY_DIAGNOSTICS = []          # list[dict]，键见下方说明
 
 
-def _record_entry_diagnostic(name, source, confidence, reason):
+def _record_entry_diagnostic(name, source, confidence, reason, *, inst_id=None):
     """记录一条观望/拦单明细（失败**绝不**影响交易：调用方只写不读）。"""
     try:
+        if inst_id and source == "gate":
+            ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason": str(reason or "")[:300]}
         ENTRY_DIAGNOSTICS.append({
             "name": str(name or "?"),
             "source": str(source or "model"),
@@ -109,6 +112,23 @@ def _record_entry_diagnostic(name, source, confidence, reason):
         })
     except Exception:
         pass
+
+
+def _record_submission(inst_id, accepted, order_ref, venue_ctx):
+    ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
+    if accepted:
+        ENTRY_OUTCOMES[inst_id] = {
+            "status": "submitted", "order_id": str(order_ref),
+            "order_type": ctx.get("observed_order_type"),
+            "entry_price": ctx.get("submitted_px"),
+            "stop_loss": ctx.get("submitted_sl"),
+            "take_profit": ctx.get("submitted_tp"),
+        }
+    elif ctx.get("observed_order_type"):
+        # Transport failures can occur after the exchange receives the order.
+        ENTRY_OUTCOMES[inst_id] = {"status": "submit_unverified", "reason_code": "no_order_confirmation"}
+    else:
+        ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason": str(order_ref or "")[:300]}
 
 
 def _is_counter_4h(is_long: bool, f: Dict[str, Any]) -> bool:
@@ -213,10 +233,9 @@ def _apply_phase2b_entry_risk_controls(
     risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
 
     # 2026-11: 禁止用低于噪声底线的超紧止损诱导 size_for_stop_risk 反比放大仓位与手续费
-    try:
-        _min_sl_mult = float(os.getenv("ASTRA_MIN_STOP_LOSS_ATR_MULT", "1.35") or 0.0)
-    except (TypeError, ValueError):
-        _min_sl_mult = 1.35
+    from scripts.risk_constants import minimum_stop_loss_atr_multiplier
+
+    _min_sl_mult = minimum_stop_loss_atr_multiplier()
     if _min_sl_mult > 0 and float(limit_px or 0.0) > 0 and float(sl_px or 0.0) > 0:
         _floor_r = effective_atr_floor_ratio(str((f or {}).get("tier") or ""))
         _atr_eff = max(
@@ -324,12 +343,16 @@ def execute_entry_scan(*,
         venue_executed_facts):
     # 每轮清空：明细只描述**本轮**（调用方写日志时取走，见 scripts/ai_factor_trader.py）
     ENTRY_DIAGNOSTICS.clear()
+    ENTRY_OUTCOMES.clear()
     for f in all_factors:
+        inst_id = f.get("instId")
         asset_type = f.get("type", "crypto")
         if not is_tradfi_market_liquid(asset_type):
+            ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": "session_closed"}
             continue
 
         if f.get("market_data_valid") is False:
+            ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": "invalid_data"}
             print(f"[行情闸门] {f['name']} 行情数据不完整或指标缺失，禁止开仓")
             continue
 
@@ -386,6 +409,7 @@ def execute_entry_scan(*,
                 "gate",
                 ai_conf,
                 strat_desc,
+                inst_id=inst_id,
             )
             continue
         elif ai_act in ["BUY_LONG", "SELL_SHORT"]:
@@ -404,7 +428,8 @@ def execute_entry_scan(*,
                  else "gate" if ai_decision.get("gate_blocked")
                  else "model"),
                 ai_conf,
-                (ai_decision.get("gate_reason") if ai_decision.get("gate_blocked") else ai_reason))
+                (ai_decision.get("gate_reason") if ai_decision.get("gate_blocked") else ai_reason),
+                inst_id=inst_id)
             continue
 
         # Dynamic Equal-Risk Position Size with AI Custom Margin Allocation
@@ -449,6 +474,7 @@ def execute_entry_scan(*,
             max_size_within_margin=max_size_within_margin)
 
         if actual_sz <= 0:
+            ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": "size_below_minimum"}
             if f.get("size_below_exchange_min") or ai_margin > 0:
                 # 用**最小下单名义**表述（`步长 × 面值 × 现价`）——各币种面值不同，
                 # 张数无法横向比较，钱可以。见 `notifications.money_size_text`。
@@ -472,7 +498,7 @@ def execute_entry_scan(*,
                           f"未达 {MIN_ENTRY_CONFIDENCE:g}% 门禁，宁缺毋滥，拦截入场")
                     _record_entry_diagnostic(
                         f.get("name"), "gate", ai_conf,
-                        f"置信度 {ai_conf:.1f}% < 门禁 {MIN_ENTRY_CONFIDENCE:g}%")
+                        f"置信度 {ai_conf:.1f}% < 门禁 {MIN_ENTRY_CONFIDENCE:g}%", inst_id=inst_id)
 
             # Case B: Strict Pyramiding Scale-In (Existing long position in profit/breakeven)
             elif curr_pos and str(curr_pos.get("side", "")).lower() == "long" and inst_id not in pending_inst_ids:
@@ -527,6 +553,11 @@ def execute_entry_scan(*,
             if allow_entry and entries_blocked:
                 print(f"[挂单对账] fail-closed 拦截 {f['name']} 新增多单下单（本周期对账失败）")
                 allow_entry = False
+                ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": "reconcile_failed"}
+            if not allow_entry and inst_id not in ENTRY_OUTCOMES:
+                reason_code = ("existing_order" if inst_id in pending_inst_ids else
+                               "existing_position" if curr_pos else "position_limit")
+                ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": reason_code}
             if allow_entry:
                 limit_px, tp_px, sl_px = resolve_entry_prices(
                     is_long=True, ai_decision=ai_decision, f=f, prec=prec,
@@ -546,7 +577,7 @@ def execute_entry_scan(*,
                 )
                 if not _p2b_ok:
                     print(f"[Phase2B Risk Guard] 拦截 {f['name']} 做多: {_p2b_reason}")
-                    _record_entry_diagnostic(f.get("name"), "gate", ai_conf, _p2b_reason)
+                    _record_entry_diagnostic(f.get("name"), "gate", ai_conf, _p2b_reason, inst_id=inst_id)
                 else:
                     # US-003 决策面上下文：名义额（选所硬筛/深度需求）+ 保证金估算
                     # （预算预留额）+ 意图号（同一条 AI 决策重投幂等，不重复占预算）
@@ -566,6 +597,7 @@ def execute_entry_scan(*,
                     accepted, order_ref = submit_protected_limit_order(
                         inst_id, _side, _pos_side, actual_sz, limit_px, tp_px, sl_px,
                         venue_ctx=_venue_ctx)
+                    _record_submission(inst_id, accepted, order_ref, _venue_ctx)
                     if accepted:
                         # 通知必须说**实提交值**：市价档下三价已被按现价重锚（见
                         # `submitted_bracket` 的 docstring）；限价档逐位不变。
@@ -635,7 +667,7 @@ def execute_entry_scan(*,
                           f"未达 {MIN_ENTRY_CONFIDENCE:g}% 门禁，宁缺毋滥，拦截入场")
                     _record_entry_diagnostic(
                         f.get("name"), "gate", ai_conf,
-                        f"置信度 {ai_conf:.1f}% < 门禁 {MIN_ENTRY_CONFIDENCE:g}%")
+                        f"置信度 {ai_conf:.1f}% < 门禁 {MIN_ENTRY_CONFIDENCE:g}%", inst_id=inst_id)
 
             # Case B: Strict Pyramiding Scale-In (Existing short position in profit/breakeven)
             elif curr_pos and str(curr_pos.get("side", "")).lower() == "short" and inst_id not in pending_inst_ids:
@@ -682,6 +714,11 @@ def execute_entry_scan(*,
             if allow_entry and entries_blocked:
                 print(f"[挂单对账] fail-closed 拦截 {f['name']} 新增空单下单（本周期对账失败）")
                 allow_entry = False
+                ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": "reconcile_failed"}
+            if not allow_entry and inst_id not in ENTRY_OUTCOMES:
+                reason_code = ("existing_order" if inst_id in pending_inst_ids else
+                               "existing_position" if curr_pos else "position_limit")
+                ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": reason_code}
             if allow_entry:
                 limit_px, tp_px, sl_px = resolve_entry_prices(
                     is_long=False, ai_decision=ai_decision, f=f, prec=prec,
@@ -701,7 +738,7 @@ def execute_entry_scan(*,
                 )
                 if not _p2b_ok:
                     print(f"[Phase2B Risk Guard] 拦截 {f['name']} 做空: {_p2b_reason}")
-                    _record_entry_diagnostic(f.get("name"), "gate", ai_conf, _p2b_reason)
+                    _record_entry_diagnostic(f.get("name"), "gate", ai_conf, _p2b_reason, inst_id=inst_id)
                 else:
                     # US-003 决策面上下文：名义额（选所硬筛/深度需求）+ 保证金估算
                     # （预算预留额）+ 意图号（同一条 AI 决策重投幂等，不重复占预算）
@@ -721,6 +758,7 @@ def execute_entry_scan(*,
                     accepted, order_ref = submit_protected_limit_order(
                         inst_id, _side, _pos_side, actual_sz, limit_px, tp_px, sl_px,
                         venue_ctx=_venue_ctx)
+                    _record_submission(inst_id, accepted, order_ref, _venue_ctx)
                     if accepted:
                         # 通知必须说**实提交值**：市价档下三价已被按现价重锚（见
                         # `submitted_bracket` 的 docstring）；限价档逐位不变。

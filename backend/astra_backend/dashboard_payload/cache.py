@@ -12,6 +12,8 @@ import os
 import tempfile
 from typing import Any, Callable
 
+from scripts.trader.entry_outcomes import with_entry_outcomes
+
 from astra_backend.dashboard_payload.market import _is_meaningful_dashboard_snapshot
 
 __all__ = ["load_persisted_dashboard_cache", "persist_dashboard_cache",
@@ -84,7 +86,7 @@ def _inject_local_data_into_stale(load_factor_lib: Callable[..., Any], load_cros
     if os.path.exists(history_file):
         try:
             with open(history_file, "r", encoding="utf-8") as f:
-                stale["ai_brain_history"] = json.load(f)
+                stale["ai_brain_history"] = with_entry_outcomes(json.load(f), os.path.dirname(history_file))
         except Exception:
             pass
 

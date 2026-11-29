@@ -58,6 +58,7 @@ from astra_backend.dashboard_payload.health import (  # noqa: E402
 from astra_backend.dashboard_payload import read_json, read_text, read_text_lines
 from scripts import okx_rest
 from scripts.instrument_pool import load_instruments
+from scripts.trader.entry_outcomes import with_entry_outcomes
 import os
 import json
 import time
@@ -414,7 +415,7 @@ def update_cache_cycle():
         reset_time_str, initial_capital_val, total_eq, timestamp_full,
     )
     adaptive_cfg = _local["adaptive_cfg"]
-    ai_history_list = _local["ai_history_list"]
+    ai_history_list = with_entry_outcomes(_local["ai_history_list"], DATA_DIR)
     ai_last_prompt_text = _local["ai_last_prompt_text"]
     ai_memory_md_content = _local["ai_memory_md_content"]
     disk_free_gb = _local["disk_free_gb"]
@@ -600,4 +601,3 @@ async def get_overview():
         data,
         headers={"Cache-Control": "public, max-age=1, s-maxage=3, stale-while-revalidate=5"},
     )
-
