@@ -152,6 +152,9 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     只 warn 不闸门——新增开仓路径时必须传 ctx。
     """
     env = current_environment()  # 审计 C2：冻结周期环境单源（同 close 路径）
+    range_plan = venue_ctx.get("demo_range_plan") if isinstance(venue_ctx, dict) else None
+    if range_plan and (not env.simulated or env.mode != "demo"):
+        return False, "震荡区间边缘策略仅允许在 OKX 模拟盘执行"
     _reservation = None
     target_venue = "okx"
     if isinstance(venue_ctx, dict):
@@ -257,6 +260,14 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         except Exception as _et_exc:
             print(f"[价格锚定] warn 执行盘口 ticker 获取失败，退回主网锚定: {_et_exc}")
 
+    if range_plan:
+        if not _exec_tick_used:
+            release_signal_reservation(_reservation, "震荡入场缺少模拟盘口")
+            return False, "震荡限价单缺少 OKX 模拟盘报价"
+        if (side == "buy" and not (0 < _exec_bid <= _exec_ask and _anchor_last > range_plan["anchor"] and price < _exec_ask)
+                or side == "sell" and not (0 < _exec_bid <= _exec_ask and _anchor_last < range_plan["anchor"] and price > _exec_bid)):
+            release_signal_reservation(_reservation, "震荡入场价格边界失效")
+            return False, "震荡限价单已穿过失效位置或可能立即吃单"
     if env.simulated and target_venue == "okx" and not _exec_tick_used:
         try:
             demo_last = _anchor_last
@@ -289,7 +300,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
 
     # 委托订单模式（限价 / 市价 / 智能自适应）。**在此处读**而不是发单前才读：市价单必须先在
     # 这里按现价重锚保护价，才能进下面的几何复验与穿价闸。
-    raw_order_mode = str(os.getenv("ASTRA_ORDER_MODE", "limit")).strip().lower()
+    raw_order_mode = "limit" if range_plan else str(os.getenv("ASTRA_ORDER_MODE", "limit")).strip().lower()
     from scripts.trader.brackets import resolve_effective_order_mode
     _smart_conf = float(venue_ctx.get("confidence", 0.0) or 0.0) if isinstance(venue_ctx, dict) else 0.0
     order_mode = resolve_effective_order_mode(
@@ -361,6 +372,14 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
             atr=_tp_atr, prec=_tp_prec, min_rr=_effective_min_rr)
     except Exception as exc:      # 收窄失败不阻断下单
         print(f"[止盈宽度] warn {inst_id} 收窄失败，按原 TP 发送: {exc}")
+
+    if range_plan:
+        from scripts.backtest.shadow_entries import _payoff
+
+        risk, reward = _payoff(effective_px, effective_sl, effective_tp, 1 if pos_side == "long" else -1)
+        if risk <= 0 or reward < risk * range_plan["min_rr"]:
+            release_signal_reservation(_reservation, "震荡入场扣费后盈亏比不达标")
+            return False, "震荡限价单最终保护价的扣费后盈亏比不达标"
 
     if isinstance(venue_ctx, dict):
         venue_ctx["submitted_px"] = effective_px
@@ -448,7 +467,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
                   f"按账户现档发单（不影响 TP/SL 覆盖）: {lev_exc}")
 
     # `order_mode` 已在本函数前半段读过（市价重锚需要它）；此处只据它选单型与是否带价。
-    ord_type = "market" if order_mode == "market" else "limit"
+    ord_type = "post_only" if range_plan else ("market" if order_mode == "market" else "limit")
     entry_px = None if ord_type == "market" else effective_px
 
     # ── OKX 发单量：从**保证金**换算 ──────────────────────────────────────────

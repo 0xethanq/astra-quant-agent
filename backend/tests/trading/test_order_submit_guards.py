@@ -45,6 +45,30 @@ class _Okx:
         return self._rows
 
 
+class TestDemoRangeOrders(unittest.TestCase):
+    plan = {"demo_range_plan": {"anchor": 92000, "min_rr": 1.8}}
+
+    def test_demo_range_uses_post_only_even_in_market_mode(self):
+        rig = Rig(simulated=True, price=96000, tp=108000, sl=91000, ticker="100000")
+        rig.okx.ticker = lambda _inst, **_kw: {"last": "100000", "bidPx": "99999", "askPx": "100001"}
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "market"}):
+            ok, why = rig.run(venue_ctx=dict(self.plan))
+        self.assertTrue(ok, why)
+        self.assertEqual(rig.okx.orders[0][3]["ord_type"], "post_only")
+        self.assertEqual(rig.okx.orders[0][3]["px"], 96000)
+
+    def test_demo_range_requires_demo_and_a_non_marketable_quote(self):
+        for simulated, book in ((False, None), (True, None), (True, {"last": "99999", "bidPx": "99998", "askPx": "100000"})):
+            with self.subTest(simulated=simulated, book=book):
+                rig = Rig(simulated=simulated)
+                if book:
+                    rig.okx.ticker = lambda _inst, **_kw: book
+                ok, _ = rig.run(venue_ctx=dict(self.plan))
+                self.assertFalse(ok)
+                self.assertFalse(rig.okx.orders)
+                self.assertFalse(rig.okx.leverage_calls)
+
+
 class _Reg:
     def native_symbol_pure(self, base, venue):
         return f"{base}_{venue.upper()}"

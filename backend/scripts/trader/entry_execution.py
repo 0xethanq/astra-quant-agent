@@ -57,6 +57,7 @@ except Exception:
             return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
 
 from scripts.risk_constants import macro_counter_min_confidence, macro_counter_filter_enabled
+from scripts.okx_runtime import current_environment
 
 try:
     from scripts.trader.sizing import size_for_stop_risk, estimate_portfolio_open_risk_r
@@ -302,6 +303,26 @@ def _apply_phase2b_entry_risk_controls(
     return True, capped_sz, out_margin, ""
 
 
+def _demo_range_plan(f, ai_info, decision, *, precision):
+    context = ai_info.get("market_context") or {}
+    regime = context.get("market_regime") or f.get("market_regime")
+    if regime not in {"CHOP", "CHOP_RANGE"}:
+        return None, ""
+    from scripts.backtest.shadow_entries import build_entry_comparison
+    from scripts.risk_constants import MIN_RISK_REWARD_RATIO, minimum_stop_loss_atr_multiplier
+
+    comparison = build_entry_comparison(
+        decision, context.get("structural_anchors") or {}, price=f["price"],
+        min_rr=MIN_RISK_REWARD_RATIO, min_stop_atr=minimum_stop_loss_atr_multiplier(),
+        atr=max(float(context.get("atr") or 0), float(f.get("atr") or 0), float(f.get("atr_1h") or 0)),
+        atr_floor_ratio=effective_atr_floor_ratio(f.get("tier")), precision=precision, market_regime=regime,
+    ) or {}
+    quote = comparison.get("structure_range_edge")
+    if not quote:
+        return None, f"模拟盘震荡入场跳过：{comparison.get('range_edge_reason', 'invalid_model_bracket')}"
+    return {**quote, "anchor": comparison["invalidation_anchor"], "min_rr": comparison["min_net_rr"]}, ""
+
+
 def execute_entry_scan(*,
         all_factors,
         brain_cache,
@@ -435,6 +456,16 @@ def execute_entry_scan(*,
                 (ai_decision.get("gate_reason") if ai_decision.get("gate_blocked") else ai_reason),
                 inst_id=inst_id)
             continue
+
+        range_plan = None
+        if not curr_pos and inst_id not in pending_inst_ids and current_environment().simulated:
+            range_plan, range_reason = _demo_range_plan(f, ai_info, ai_decision, precision=prec)
+            if range_reason:
+                _record_entry_diagnostic(f.get("name"), "gate", ai_conf, range_reason, inst_id=inst_id)
+                continue
+            if range_plan:
+                print(f"[模拟盘震荡候选] {f['name']} {ai_act} 限价={range_plan['entry']:g} "
+                      f"SL={range_plan['stop']:g} TP={range_plan['target']:g}")
 
         # Dynamic Equal-Risk Position Size with AI Custom Margin Allocation
         actual_sz = f["sz"]
@@ -572,6 +603,8 @@ def execute_entry_scan(*,
                     is_long=True, limit_px=limit_px, tp_px=tp_px, sl_px=sl_px,
                     sl_dist=sl_dist, tp_dist=tp_dist, price=f["price"], prec=prec)
 
+                if range_plan:
+                    limit_px, tp_px, sl_px = range_plan["entry"], range_plan["target"], range_plan["stop"]
                 _p2b_ok, actual_sz, _p2b_margin, _p2b_reason = _apply_phase2b_entry_risk_controls(
                     is_long=True, f=f, ai_conf=ai_conf, limit_px=limit_px, sl_px=sl_px,
                     actual_sz=actual_sz, ai_margin=ai_margin, ai_lever=ai_lever,
@@ -598,6 +631,8 @@ def execute_entry_scan(*,
                         inst_lever_cap=_inst_lever_cap, ai_conf=ai_conf, ai_info=ai_info)
                     if isinstance(_venue_ctx, dict):
                         _venue_ctx["atr"] = atr
+                        if range_plan:
+                            _venue_ctx["demo_range_plan"] = range_plan
                     accepted, order_ref = submit_protected_limit_order(
                         inst_id, _side, _pos_side, actual_sz, limit_px, tp_px, sl_px,
                         venue_ctx=_venue_ctx)
@@ -733,6 +768,8 @@ def execute_entry_scan(*,
                     is_long=False, limit_px=limit_px, tp_px=tp_px, sl_px=sl_px,
                     sl_dist=sl_dist, tp_dist=tp_dist, price=f["price"], prec=prec)
 
+                if range_plan:
+                    limit_px, tp_px, sl_px = range_plan["entry"], range_plan["target"], range_plan["stop"]
                 _p2b_ok, actual_sz, _p2b_margin, _p2b_reason = _apply_phase2b_entry_risk_controls(
                     is_long=False, f=f, ai_conf=ai_conf, limit_px=limit_px, sl_px=sl_px,
                     actual_sz=actual_sz, ai_margin=ai_margin, ai_lever=ai_lever,
@@ -759,6 +796,8 @@ def execute_entry_scan(*,
                         inst_lever_cap=_inst_lever_cap, ai_conf=ai_conf, ai_info=ai_info)
                     if isinstance(_venue_ctx, dict):
                         _venue_ctx["atr"] = atr
+                        if range_plan:
+                            _venue_ctx["demo_range_plan"] = range_plan
                     accepted, order_ref = submit_protected_limit_order(
                         inst_id, _side, _pos_side, actual_sz, limit_px, tp_px, sl_px,
                         venue_ctx=_venue_ctx)
