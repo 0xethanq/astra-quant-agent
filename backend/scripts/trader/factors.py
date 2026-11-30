@@ -42,6 +42,7 @@ from astra_backend.execution import (
     effective_risk_per_trade,
     quantize_size,
 )
+from astra_backend.math_utils import safe_float
 
 
 def fetch_single_instrument_data(item, all_positions, usdt_available, *,
@@ -129,7 +130,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                     "side": p.get("posSide", p.get("side", "")),
                     "pos": pos_val,
                     "avgPx": float(p.get("avgPx", 0)),
-                    "markPx": float(p.get("markPx", p.get("last", 0)) or 0),
+                    "markPx": safe_float(p.get("markPx")),
                     "upl": float(p.get("upl", 0)),
                     "uplRatio": float(p.get("uplRatio", 0) or 0),
                     "lever": p.get("lever", "3"),

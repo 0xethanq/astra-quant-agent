@@ -19,6 +19,7 @@ import time
 import unittest
 
 from scripts.trader.position_exit import manage_position_tp_and_trailing
+from scripts.trader.protection import protection_signals
 
 HOUR = 3600
 PROFILES = {"crypto": {"sl_atr_mult": 1.0, "tp_atr_mult": 2.0, "min_profit_ratio": 0.01}}
@@ -146,6 +147,40 @@ class ExitFailureBranchTest(unittest.TestCase):
         ok, detail = manage_position_tp_and_trailing(
             f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions, **rig.kwargs())
         return ok, detail, trackers, key
+
+    def test_hard_stop_uses_okx_mark_price_in_both_directions(self):
+        for side, stop, beyond, inside in (
+            ("long", 69000.0, 68900.0, 69500.0),
+            ("short", 71000.0, 71100.0, 70500.0),
+        ):
+            for public, mark, should_close in ((beyond, inside, False), (inside, beyond, True)):
+                with self.subTest(side=side, public=public, mark=mark):
+                    rig = _Rig(side=side, old_sl=stop)
+                    rig._pos["markPx"] = str(mark)
+                    f = _f(price=public)
+                    key, trackers = rig.trackers(f)
+                    kwargs = {**rig.kwargs(), "protection_signals": protection_signals}
+                    closed, reason = manage_position_tp_and_trailing(
+                        f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions, **kwargs)
+                    self.assertEqual(closed, should_close, reason)
+                    self.assertEqual(len(rig.close_calls), int(should_close))
+                    if not should_close:
+                        self.assertEqual(trackers[key]["trailingStopPx"], stop)
+
+    def test_marks_replace_legacy_public_extrema_and_track_both_directions(self):
+        for side in ("long", "short"):
+            with self.subTest(side=side):
+                rig = _Rig(side=side, old_sl=69000.0 if side == "long" else 71000.0,
+                           high_water=75000.0, low_water=65000.0)
+                f = _f(price=74000.0)
+                key, trackers = rig.trackers(f)
+                for mark in (70200.0, 69800.0):
+                    rig._pos["markPx"] = mark
+                    closed, reason = manage_position_tp_and_trailing(
+                        f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions, **rig.kwargs())
+                    self.assertFalse(closed, reason)
+                self.assertEqual(trackers[key]["highWaterMark"], 70200.0)
+                self.assertEqual(trackers[key]["lowWaterMark"], 69800.0)
 
     # ── 131：硬止损平仓失败 ────────────────────────────────────────────
     def test_hard_stop_close_failure_keeps_the_position_and_says_so(self):

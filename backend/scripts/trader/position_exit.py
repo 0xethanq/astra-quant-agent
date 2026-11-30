@@ -28,6 +28,8 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from astra_backend.math_utils import safe_float
+
 try:                                    # 与 scale_out.py 同源；独立运行时兜底
     from scripts.risk_constants import SCALE_OUT_RATIO
 except Exception:                       # pragma: no cover
@@ -120,7 +122,11 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         return False, "行情无效"
     inst_id = f["instId"]
     name = f["name"]
-    cur_px = f["price"]
+    # OKX's cloud protection is triggered by the account's mark price.
+    mark_px = safe_float(curr_pos.get("markPx"))
+    has_mark = mark_px > 0
+    cur_px = mark_px if has_mark else f["price"]
+    price_source = "mark" if has_mark else "public"
     asset_type = f.get("type", "crypto")
     profile = ASSET_CLASS_PROFILES.get(asset_type, ASSET_CLASS_PROFILES["crypto"])
     sl_atr_mult = float(f.get("sl_atr_mult") or profile["sl_atr_mult"])
@@ -185,8 +191,9 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             "entry_sz": pos_sz,
             "atr_1h": atr_1h_val,
             "scale_out_tp": _freeze_tp1_from_entry(entry_px, atr, is_long, prec, initial_stop_px=_init_sl),
-            "highWaterMark": cur_px,
-            "lowWaterMark": cur_px,
+            "highWaterMark": entry_px,
+            "lowWaterMark": entry_px,
+            "waterMarkSource": price_source,
             "trailingStopPx": _init_sl,
             # 初始止损距离**冻结**（2026-10）：`trailingStopPx` 会被三档棘轮逐级上移，
             # 平仓时已经不是"1R"的基准了。自进化的 MFE/MAE 回吐分析需要**建仓那一刻**
@@ -224,13 +231,16 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     if "entryTs" not in t:
         t["entryTs"] = now_ts
 
-    # Peak Profit Tracking
+    # Do not carry a peak from the public candle into mark-based trailing, or vice versa.
+    if t.get("waterMarkSource", "public") != price_source:
+        t["highWaterMark"] = t["lowWaterMark"] = entry_px
+    t["waterMarkSource"] = price_source
+    t["highWaterMark"] = max(safe_float(t.get("highWaterMark")) or entry_px, cur_px, entry_px)
+    t["lowWaterMark"] = min(safe_float(t.get("lowWaterMark")) or entry_px, cur_px, entry_px)
     if is_long:
-        t["highWaterMark"] = max(t.get("highWaterMark", cur_px), cur_px)
         cur_profit_px = cur_px - entry_px
         peak_profit_px = t["highWaterMark"] - entry_px
     else:
-        t["lowWaterMark"] = min(t.get("lowWaterMark", cur_px), cur_px)
         cur_profit_px = entry_px - cur_px
         peak_profit_px = entry_px - t["lowWaterMark"]
 

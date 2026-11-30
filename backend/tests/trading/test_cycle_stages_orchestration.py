@@ -78,12 +78,8 @@ class UniverseStageTest(unittest.TestCase):
         self.assertEqual(calls["pruned"][1] and calls["pruned"][0], {"keep": 1})
 
     # ── 平仓证据归档（2026-10）─────────────────────────────────────────────
-    def test_closed_position_archives_the_pre_close_tracker_snapshot(self):
-        """★ 核心：追踪器在平仓分支里被 `pop` ⇒ 证据必须在**调用前**留快照。
-
-        判据：归档拿到的 tracker 必须含 `highWaterMark` / `lowWaterMark` /
-        开仓快照，且 `exit_cause` 是**机制返回值**（不是从台账金额猜的）。
-        """
+    def test_closed_position_archives_the_tracker_including_the_exit_cycle_sample(self):
+        """平仓分支删除追踪器后，归档仍包含该轮更新的水位及开仓快照。"""
         calls = {"evidence": [], "trackers_at_save": None}
         trackers = {
             "BTC-USDT-SWAP_long": {
@@ -98,6 +94,7 @@ class UniverseStageTest(unittest.TestCase):
 
         def manage(f, curr_pos, tr, ts, actions):
             # 真实实现对平掉的仓 `trackers.pop(...)`
+            tr["BTC-USDT-SWAP_long"]["lowWaterMark"] = 96.0
             tr.pop("BTC-USDT-SWAP_long", None)
             return True, "已阶梯锁利"
 
@@ -121,7 +118,7 @@ class UniverseStageTest(unittest.TestCase):
         self.assertEqual(rec["exit_cause"], "已阶梯锁利", "离场原因必须是机制返回值")
         snap = rec["tracker"]
         self.assertEqual(snap["highWaterMark"], 108.0, "浮盈极值必须在 pop 之前抓到")
-        self.assertEqual(snap["lowWaterMark"], 97.0)
+        self.assertEqual(snap["lowWaterMark"], 96.0)
         self.assertEqual(snap["initialStopPx"], 95.0)
         self.assertEqual(snap["signal_snapshot"], {"macd_hist": 1.5})
         self.assertEqual(snap["adopted_role"], "trader_trend")

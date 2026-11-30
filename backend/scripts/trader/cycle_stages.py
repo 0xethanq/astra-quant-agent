@@ -76,8 +76,8 @@ def fetch_universe_and_manage_positions(*,
             # 挂到别的仓上。改用**调用前后差集**定位被摘掉的那一条 —— 调用点只关心
             # "谁没了"，不关心 key 怎么拼。
             _keys_before = set(trackers)
-            _snapshot_before = {k: dict(trackers[k]) for k in _keys_before
-                                if isinstance(trackers.get(k), dict)}
+            # Keep the tracker through pop() so evidence includes this cycle's latest price sample.
+            _trackers_before = {k: trackers[k] for k in _keys_before if isinstance(trackers.get(k), dict)}
             # 返回值契约是 `(是否已平, 离场原因)`；但**旧调用方一直丢弃它**，
             # 故桩/替身很可能返回 None。宽容解包：认不出就按"未平仓"处理
             # （宁可不留证据，也不把"没平"错记成"已平"）。
@@ -88,7 +88,7 @@ def fetch_universe_and_manage_positions(*,
             if _closed and len(_removed) == 1:
                 append_close_evidence(
                     build_close_evidence(
-                        tracker=_snapshot_before.get(_removed[0]) or {},
+                        tracker=_trackers_before.get(_removed[0]) or {},
                         position_key=_removed[0],
                         exit_cause=_exit_cause,
                         closed_at=timestamp_full,
