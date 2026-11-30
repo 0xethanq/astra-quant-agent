@@ -973,6 +973,7 @@ def _archive_snapshot_and_shadow_eval(
             context = evidence.get("market_context") or {}
             model_anchors = context.get("structural_anchors")
             anchors = model_anchors or f.get("structural_anchors")
+            regime = context.get("market_regime") or f.get("market_regime") or f.get("regime")
             comparison = None
             if model.get("action") in {"BUY_LONG", "SELL_SHORT"}:
                 comparison = build_entry_comparison(
@@ -981,7 +982,7 @@ def _archive_snapshot_and_shadow_eval(
                     atr=max(float(context.get("atr") or 0), float(f.get("atr") or 0),
                             float(f.get("atr_1h") or 0)),
                     atr_floor_ratio=rc.effective_atr_floor_ratio(f.get("tier")),
-                    precision=f.get("precision", 6),
+                    precision=f.get("precision", 6), market_regime=regime,
                 )
             comparisons[inst_id] = comparison
             compact_payload = {
@@ -989,7 +990,7 @@ def _archive_snapshot_and_shadow_eval(
                 "environment": environment,
                 "price": f.get("price"),
                 "atr": f.get("atr"),
-                "regime": f.get("regime"),
+                "regime": regime,
                 "fundingRate": f.get("fundingRate"),
                 "oiChange24hPct": f.get("oiChange24hPct"),
                 "structural_anchors": anchors,
@@ -1016,7 +1017,8 @@ def _archive_snapshot_and_shadow_eval(
                     "timestamp": timestamp_full,
                     "instId": inst_id,
                     "price": f.get("price"),
-                    "regime": f.get("regime"),
+                    "regime": (dec.get("market_context") or {}).get("market_regime")
+                    or f.get("market_regime") or f.get("regime"),
                     "brain_action": model.get("action", "WAIT"),
                     "brain_confidence": model.get("confidence", 0),
                     "baseline_score": f.get("score"),

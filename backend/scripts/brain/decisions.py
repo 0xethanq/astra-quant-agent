@@ -202,6 +202,7 @@ def assemble_decision_cache(
             "market_context": {
                 "price": p.get("price"),
                 "atr": p.get("atr_1h") or p.get("atr"),
+                "market_regime": p.get("market_regime"),
                 "structural_anchors": p.get("structural_anchors"),
                 "relative_strength": p.get("relative_strength"),
             },

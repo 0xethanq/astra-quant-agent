@@ -18,6 +18,7 @@ FEE = 0.0005
 MARKET_SLIPPAGE = 0.0005
 STOP_SLIPPAGE = 0.0036
 INVALIDATION_BUFFER_ATR = 0.25
+RANGE_EDGE_FRACTION = 0.25
 MINUTE = 60_000
 ENTRY_TTL = 90 * MINUTE
 MAX_HOLD = 240 * MINUTE
@@ -39,7 +40,8 @@ def _payoff(entry, stop, target, direction):
     return risk, reward
 
 
-def build_entry_comparison(decision, anchors, *, price, min_rr, min_stop_atr, atr, atr_floor_ratio, precision):
+def build_entry_comparison(decision, anchors, *, price, min_rr, min_stop_atr, atr, atr_floor_ratio, precision,
+                           market_regime=None):
     """Freeze the model and structural plans from the same point-in-time inputs."""
     action = decision.get("action")
     if action not in {"BUY_LONG", "SELL_SHORT"}:
@@ -66,12 +68,12 @@ def build_entry_comparison(decision, anchors, *, price, min_rr, min_stop_atr, at
     initial = min(direction * entry, direction * price)
     tick_scale = 10 ** min(12, max(0, int(precision)))
 
-    def solve(stop_px, *, invalidation=None):
+    def solve(stop_px, *, invalidation=None, range_edge=None):
         levels = [level for level in obstacles if level > direction * stop_px]
         if not levels or not price:
             return None, "missing_structure_or_price"
         # Re-evaluate the nearest obstacle when a deeper limit crosses a swing.
-        x = initial
+        x = min(initial, range_edge[1]) if range_edge else initial
         stop_fill = stop_px * (1 - direction * STOP_SLIPPAGE)
         while True:
             obstacle = next((level for level in levels if level > x), None)
@@ -85,6 +87,8 @@ def build_entry_comparison(decision, anchors, *, price, min_rr, min_stop_atr, at
             updated = math.floor(min(x, bound) * tick_scale) / tick_scale
             if invalidation is not None and updated <= invalidation:
                 return None, "entry_beyond_invalidation"
+            if range_edge and updated < range_edge[0]:
+                return None, "entry_outside_range"
             if updated <= direction * stop_px:
                 return None, "no_entry_after_costs"
             if not any(updated < level <= x for level in levels):
@@ -101,6 +105,7 @@ def build_entry_comparison(decision, anchors, *, price, min_rr, min_stop_atr, at
 
     legacy, reason = solve(stop)
     structural, structural_reason = None, "missing_invalidation_anchor"
+    stop_px = None
     invalidation = next((level for level in reversed(swing_levels(invalidation_side))
                          if level < direction * entry), None)
     if price and invalidation is not None:
@@ -113,13 +118,26 @@ def build_entry_comparison(decision, anchors, *, price, min_rr, min_stop_atr, at
             structural, structural_reason = solve(stop_px, invalidation=invalidation)
         else:
             structural_reason = "invalid_invalidation_stop"
-    return {
+    result = {
         "baseline": quote(entry, stop, target), "structure": legacy, "reason": reason,
         "structure_invalidation": structural, "invalidation_reason": structural_reason,
         "invalidation_anchor": direction * invalidation if price and invalidation is not None else None,
         "min_net_rr": min_rr,
         "cost_model": {"fee": FEE, "target_slippage": MARKET_SLIPPAGE, "stop_slippage": STOP_SLIPPAGE},
     }
+    if market_regime in {"CHOP", "CHOP_RANGE"}:
+        low, high = (_price(anchors.get(f"swing_{side}_1h_15")) for side in ("low", "high"))
+        edge_plan, edge_reason = None, structural_reason
+        if not 0 < low < high:
+            edge_reason = "missing_range_bounds"
+        elif not low <= price <= high:
+            edge_reason = "price_outside_range"
+        elif stop_px and stop_px > 0 and initial > invalidation:
+            floor = low if direction == 1 else -high
+            edge_plan, edge_reason = solve(stop_px, invalidation=invalidation,
+                                           range_edge=(floor, floor + (high - low) * RANGE_EDGE_FRACTION))
+        result.update(structure_range_edge=edge_plan, range_edge_reason=edge_reason)
+    return result
 
 
 def run_shadow_comparison(warehouse, *, start_ts_ms, end_ts_ms, environment="demo", risk_usdt=100.0,
@@ -127,10 +145,12 @@ def run_shadow_comparison(warehouse, *, start_ts_ms, end_ts_ms, environment="dem
     """Replay two fixed entry policies over the same complete minute windows."""
     if environment not in {"live", "demo"} or not math.isfinite(risk_usdt) or risk_usdt <= 0:
         raise ValueError("Select live/demo and a positive USDT risk budget")
-    if structure_version not in {"legacy", "invalidation"}:
-        raise ValueError("Select legacy or invalidation structure version")
-    structural_key = "structure" if structure_version == "legacy" else "structure_invalidation"
-    reason_key = "reason" if structure_version == "legacy" else "invalidation_reason"
+    versions = {"legacy": ("structure", "reason"),
+                "invalidation": ("structure_invalidation", "invalidation_reason"),
+                "range_edge": ("structure_range_edge", "range_edge_reason")}
+    if structure_version not in versions:
+        raise ValueError("Select legacy, invalidation or range_edge structure version")
+    structural_key, reason_key = versions[structure_version]
     venue = "okx-demo" if environment == "demo" else "okx"
     snapshots = warehouse.query_market_snapshots(start_ts_ms=start_ts_ms, end_ts_ms=end_ts_ms, limit=-1)
     rows = [r for r in snapshots if isinstance(r["payload"], dict) and r["payload"].get("environment") == environment
@@ -150,7 +170,8 @@ def run_shadow_comparison(warehouse, *, start_ts_ms, end_ts_ms, environment="dem
         for row in (r for r in rows if r["symbol"] == symbol):
             comparison = row["payload"]["entry_comparison"]
             if structural_key not in comparison:
-                excluded["missing_policy_version"] += 1
+                exclusion = "outside_recorded_range_cohort" if structure_version == "range_edge" else "missing_policy_version"
+                excluded[exclusion] += 1
                 continue
             # Candle timestamps are opens. The first callback at or after the
             # archived instant submits after that candle, before its successor.
@@ -170,6 +191,9 @@ def run_shadow_comparison(warehouse, *, start_ts_ms, end_ts_ms, environment="dem
         raise ValueError(f"No archived decisions with complete price windows for {structure_version}: {dict(excluded)}")
 
     decisions = sum(map(len, plans.values()))
+    arm_keys = {"baseline": "baseline", "structure": structural_key}
+    if structure_version == "range_edge":
+        arm_keys["structure_invalidation"] = "structure_invalidation"
 
     def run_arm(name, stop_slippage):
         submitted = 0
@@ -181,7 +205,7 @@ def run_shadow_comparison(warehouse, *, start_ts_ms, end_ts_ms, environment="dem
             if open_orders is None:
                 raise TypeError("Shadow replay requires an adapter that reports pending orders")
             for symbol, (comparison, expiry) in plans.get(ts, {}).items():
-                quote = comparison[structural_key if name == "structure" else "baseline"]
+                quote = comparison[arm_keys[name]]
                 if not quote or canonical_base(symbol) in positions or open_orders(symbol):
                     continue
                 submitted += 1
@@ -214,7 +238,7 @@ def run_shadow_comparison(warehouse, *, start_ts_ms, end_ts_ms, environment="dem
         "entry_reasons": dict(reasons),
         "symbols_with_funding_events": sorted(s for s, events in funding.items() if events),
         "execution_model": "mark_trigger_last_trade_close_proxy",
-        "scenarios": {str(bps): {name: run_arm(name, bps / 10000) for name in ("baseline", "structure")}
+        "scenarios": {str(bps): {name: run_arm(name, bps / 10000) for name in arm_keys}
                       for bps in (36, 50, 100)},
     }
 
@@ -233,7 +257,7 @@ def main():
     parser.add_argument("--since", type=_epoch, required=True, help="Interval start, ISO-8601 with offset")
     parser.add_argument("--until", type=_epoch, required=True, help="End of available minute data, ISO-8601 with offset")
     parser.add_argument("--risk-usdt", type=float, default=100.0)
-    parser.add_argument("--structure-version", choices=("legacy", "invalidation"), default="legacy")
+    parser.add_argument("--structure-version", choices=("legacy", "invalidation", "range_edge"), default="legacy")
     args = parser.parse_args()
     try:
         result = run_shadow_comparison(MarketReplayWarehouse(args.db), start_ts_ms=args.since,
