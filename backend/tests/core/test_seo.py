@@ -36,10 +36,11 @@ SAMPLE_HTML = f"""<!doctype html>
 
 
 class SeoInjectionTests(unittest.TestCase):
-    def test_normalize_public_path_maps_doc_aliases_to_docs(self):
+    def test_normalize_public_path_maps_exact_aliases(self):
         self.assertEqual(normalize_public_path("/doc"), "/docs")
         self.assertEqual(normalize_public_path("/doc/"), "/docs")
-        self.assertEqual(normalize_public_path("/docs/architecture"), "/docs")
+        self.assertEqual(normalize_public_path("/docs/architecture"), "/docs/architecture")
+        self.assertEqual(normalize_public_path("/trading?ref=check"), "/")
         self.assertEqual(normalize_public_path("/factors/"), "/factors")
         self.assertEqual(normalize_public_path("/"), "/")
 
@@ -52,12 +53,21 @@ class SeoInjectionTests(unittest.TestCase):
         self.assertIn(f'<meta property="og:url" content="{APP_SITE}/factors"', body)
         self.assertIn(f'<meta property="og:image" content="{APP_SITE}/images/v920_decisions.png"', body)
         self.assertIn(f'<meta name="twitter:image" content="{APP_SITE}/images/v920_decisions.png"', body)
+        self.assertIn("<h1>AI 决策</h1>", body)
+        self.assertIn('href="/docs"', body)
+        self.assertNotIn('href="/trading"', body)
         self.assertEqual(out.headers.get("cache-control"), "no-cache")
         self.assertNotIn("x-robots-tag", out.headers)
         match = re.search(r'<script type="application/ld\+json">(.*?)</script>', body, re.S)
         assert match is not None
         graph_types = {node["@type"] for node in json.loads(match.group(1))["@graph"]}
         self.assertEqual(graph_types, {"WebSite", "WebPage", "BreadcrumbList"})
+
+    def test_trading_alias_matches_the_home_page(self):
+        src = HTMLResponse(SAMPLE_HTML)
+        home = inject_route_seo(src, "/")
+        self.assertEqual(inject_route_seo(src, "/trading").body, home.body)
+        self.assertIn(f'<link rel="canonical" href="{APP_SITE}/"', home.body.decode())
 
     def test_admin_route_sets_noindex_header_and_meta(self):
         src = HTMLResponse(SAMPLE_HTML)
@@ -66,6 +76,7 @@ class SeoInjectionTests(unittest.TestCase):
         self.assertEqual(out.headers.get("x-robots-tag"), NOINDEX_ROBOTS)
         self.assertIn(f'content="{NOINDEX_ROBOTS}"', body)
         self.assertIn("<title>控制台 | AstraQuant</title>", body)
+        self.assertNotIn("<main", body)
 
     def test_non_head_or_file_response_preserves_contract(self):
         plain = HTMLResponse("spa")

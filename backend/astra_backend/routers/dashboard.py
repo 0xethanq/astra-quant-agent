@@ -15,7 +15,7 @@ from astra_backend.dependencies import (
     ROOT, REPO_ROOT, DATA_DIR, VUE_DIST, okx, read_json, require_admin_header,
 )
 import astra_backend.dashboard_cache as dash_app
-from astra_backend.seo import inject_route_seo
+from astra_backend.seo import ROUTE_SPECS, inject_route_seo
 from astra_backend.web_shell import serve_vue_spa, templates
 from .plaza import router as plaza_router
 from scripts.trader.entry_outcomes import with_entry_outcomes
@@ -310,8 +310,7 @@ async def robots_txt():
     if pf.is_file():
         return FileResponse(str(pf), media_type="text/plain", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
     return PlainTextResponse(
-        "User-agent: *\nAllow: /\nAllow: /docs\nAllow: /images/\n"
-        "Disallow: /admin/\nDisallow: /api/\n"
+        "User-agent: *\nAllow: /admin/login$\nDisallow: /admin/\nDisallow: /api/\n"
         f"Sitemap: {APP_SITE}/sitemap.xml\n"
     )
 
@@ -324,7 +323,12 @@ async def sitemap_xml():
     pf = REPO_ROOT / "frontend" / "public" / "sitemap.xml"
     if pf.is_file():
         return FileResponse(str(pf), media_type="application/xml", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
-    return Response(content=f"""<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{APP_SITE}/</loc><priority>1.0</priority></url><url><loc>{APP_SITE}/docs</loc><priority>0.8</priority></url></urlset>""", media_type="application/xml")
+    urls = "".join(f"<url><loc>{APP_SITE}{path}</loc></url>" for path in ROUTE_SPECS)
+    return Response(
+        content='<?xml version="1.0" encoding="UTF-8"?>'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
+        media_type="application/xml",
+    )
 
 
 @router.get("/10cbcaba18b30619ae4325b76fd85fb2.txt", include_in_schema=False)
@@ -374,8 +378,7 @@ def docs_images(img_name: str):
 @router.api_route("/lab", methods=["GET", "HEAD"], include_in_schema=False)
 @router.api_route("/history", methods=["GET", "HEAD"], include_in_schema=False)
 @router.api_route("/docs", methods=["GET", "HEAD"], include_in_schema=False)
-@router.api_route("/docs/{subpath:path}", methods=["GET", "HEAD"], include_in_schema=False)
-def serve_vue_spa_subroutes(request: Request = None, subpath: str = "") -> Response:
+def serve_vue_spa_subroutes(request: Request = None) -> Response:
     route_path = request.url.path if request is not None else "/trading"
     vue_index = VUE_DIST / "index.html"
     if vue_index.is_file():
@@ -418,7 +421,7 @@ def admin_page(subpath: str = "") -> Response:
 # astra_backend/dashboard_cache.py** 的真实路由。现随外壳一起搬到 router：
 #   /favicon.svg  仅此处实现
 #   /             仅此处实现（先给 Vue 壳，dist 缺失时回退 Jinja 模板）
-#   /doc          路由器只注册了 /docs，没有 /doc（线上实测 200），故保留
+#   /doc          旧入口永久跳转至 /docs
 #   /login        前端 router 里 /login 不是公开 tab，实际跳后台登录页
 #                 （线上实测 307 → /admin/login）
 # 注册顺序不变：本 router 在主应用里最后 include，故 / 仍落在所有其他路由之后
@@ -448,13 +451,12 @@ async def index(request: Request):
     )
 
 
-@router.get("/doc", response_class=HTMLResponse, include_in_schema=False)
-async def docs_spa_root(request: Request, subpath: str = ""):
-    """Serve the public system documentation page in Vue SPA."""
-    vue_index_file = os.path.join(str(VUE_DIST), "index.html")
-    if os.path.isfile(vue_index_file):
-        return inject_route_seo(serve_vue_spa(vue_index_file, is_public=True), "/docs", is_public=True)
-    return HTMLResponse("Vue build not found. Run `npm run build` in frontend/.", status_code=503)
+@router.api_route("/doc", methods=["GET", "HEAD"], include_in_schema=False)
+async def docs_spa_root(request: Request):
+    from starlette.responses import RedirectResponse
+
+    query = request.url.query
+    return RedirectResponse(url=f"/docs?{query}" if query else "/docs", status_code=308)
 
 
 @router.get("/login", include_in_schema=False)

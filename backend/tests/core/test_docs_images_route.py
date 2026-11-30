@@ -28,6 +28,9 @@ class DocsImagesRouteTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn("text/html", resp.headers["content-type"])
 
+    def test_unknown_document_path_is_not_found(self):
+        self.assertEqual(self.client.get("/docs/unknown").status_code, 404)
+
     def test_spa_subpages_never_require_img_name_query(self):
         # v7.6.1 回归：/trading 等页面路由曾被堆叠装饰到 docs_image 上，
         # 刷新非主页时 FastAPI 把 img_name 当必填 query 参数返回 422。

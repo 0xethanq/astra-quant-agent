@@ -54,7 +54,7 @@ const sections = [
   { id: 'overview', title: '1. 系统架构与核心工作流', icon: TrendingUp },
   { id: 'dashboard', title: '2. 公开看板：实盘工作台与复盘审计', icon: Terminal },
   { id: 'agent_console', title: '3. 后台控制：AI 助手与 Diff 回滚', icon: Brain },
-  { id: 'strategy_center', title: '4. 策略配置：32 项风控、智能路由与分批止盈', icon: SlidersHorizontal },
+  { id: 'strategy_center', title: '4. 策略配置：48 项风控、智能委托与分批止盈', icon: SlidersHorizontal },
   { id: 'llm_council', title: '5. 模型连接与多席位决策协同', icon: Cpu },
   { id: 'security_okx', title: '6. OKX V5 接入与 DEMO/LIVE 安全隔离', icon: ShieldCheck },
   { id: 'notify_backup', title: '7. 通知网关、自动备份与恢复排障', icon: Layers },
@@ -252,7 +252,7 @@ onUnmounted(() => {
           </div>
 
           <p class="text-xs sm:text-sm leading-body font-sans text-[var(--ink-2)]">
-            <strong>AstraQuant</strong> 是一套私有化部署的 <strong>OKX USDT 永续合约 AI 量化决策与执行系统</strong>。系统以 Python 直接签发 OKX V5 接口请求、基于北京时间（UTC+8）自然日统计账本绩效，将多周期因子计算、大模型交易研判与 32 项硬风控拦截拆解为独立可验证的阶段。
+            <strong>AstraQuant</strong> 是一套私有化部署的 <strong>OKX USDT 永续合约 AI 量化决策与执行系统</strong>。系统通过 OKX V5 接口执行委托，按北京时间（UTC+8）统计账本绩效，并分阶段记录因子计算、模型决策与风控拦截。
           </p>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
@@ -277,7 +277,7 @@ onUnmounted(() => {
             <div class="dsh-card-sub p-4 space-y-2">
               <div class="flex items-center space-x-2 text-xs font-bold text-[var(--ink-strong)]">
                 <ShieldCheck class="w-4 h-4" />
-                <span>32 项物理风控与分批止盈</span>
+                <span>风控参数与分批止盈</span>
               </div>
               <p class="text-3xs text-[var(--ink-2)] leading-body">
                 单笔 1R 预算、最小盈亏比、杠杆上下限、日亏熔断与 DEMO/LIVE 开关全部在 Python 执行层刚性校验；开启 Scale-Out 后可自动分批落袋 TP1 并将止损推至保本。
@@ -412,7 +412,7 @@ onUnmounted(() => {
             <div class="dsh-card-sub p-4 space-y-1.5">
               <div class="text-xs font-bold text-[var(--ink-strong)]">2. Diff 变更提案审批</div>
               <p class="text-3xs text-[var(--ink-2)] leading-body">
-                所有写操作不直接静默落盘，而是输出结构化键值 Diff 提案卡片，明确标出改动前后值与风险提示，由管理员审阅确认。
+                Agent 生成配置提案卡，列出改动前后的值。超级管理员可先预览风控参数的生效值，再确认应用提案。
               </p>
             </div>
             <div class="dsh-card-sub p-4 space-y-1.5">
@@ -449,15 +449,14 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <!-- 4. 策略配置：32 项风控、智能路由与分批止盈 -->
         <section id="strategy_center" class="space-y-4 scroll-mt-14">
           <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 04</span>
-            <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">策略配置：32 项风控、智能路由与分批止盈</h2>
+            <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">策略配置：48 项风控、智能委托与分批止盈</h2>
           </div>
 
           <p class="text-xs sm:text-sm leading-body text-[var(--ink-2)]">
-            <strong>策略配置页</strong>（<code>/admin/strategy</code>）将以往分散的运维面板整合为 5 个标签页，右上角常驻全局<strong>开仓开关</strong>（开启暂停后拦截所有新开仓，已持仓止损/止盈继续守护）：
+            在 <strong>策略配置</strong>（<code>/admin/strategy</code>）的「风控与委托」中，可以编辑并预览 48 项风控参数。模拟盘与实盘读取同一套已保存的策略参数。暂停开仓后，现有仓位的止损和止盈保护继续执行。
           </p>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -624,7 +623,7 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
             <div class="dsh-card-sub p-3 space-y-1">
               <h3 class="font-bold text-[var(--ink-strong)]">Q: 模拟盘 (DEMO) 与实盘 (LIVE) 数据会混用吗？</h3>
               <p class="text-[var(--ink-2)] leading-body">
-                A: 不会。两套环境的密钥、开闸标志与前端环境徽章完全隔离。切换环境时控制面会按所选环境单独鉴权拉取余额与持仓。
+                A: 模拟盘与实盘各自使用独立的账户密钥和执行开关，余额与持仓按当前环境读取。两套环境共用策略中心保存的风控参数。
               </p>
             </div>
             <div class="dsh-card-sub p-3 space-y-1">

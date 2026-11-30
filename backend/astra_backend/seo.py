@@ -1,4 +1,4 @@
-"""Server-side per-route SEO metadata injection and crawler policy headers."""
+"""Server-rendered public page summaries, metadata and crawler policy headers."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -25,6 +25,7 @@ _TW_DESC_RE = re.compile(r'(<meta\s+name=["\']twitter:description["\']\s+content
 _TW_URL_RE = re.compile(r'(<meta\s+name=["\']twitter:url["\']\s+content=["\'])[^"\']*(["\']\s*/?>)', re.I)
 _TW_IMG_RE = re.compile(r'(<meta\s+name=["\']twitter:image["\']\s+content=["\'])[^"\']*(["\']\s*/?>)', re.I)
 _JSONLD_RE = re.compile(r'(<script\s+type=["\']application/ld\+json["\']>\s*)(.*?)(\s*</script>)', re.I | re.S)
+_APP_RE = re.compile(r'(<div\s+id=["\']app["\']>)(\s*)(</div>)', re.I)
 
 
 @dataclass(frozen=True)
@@ -34,15 +35,17 @@ class RouteSeoSpec:
     title: str
     description: str
     image_path: str
+    details: str = ""
 
 
 ROUTE_SPECS: dict[str, RouteSeoSpec] = {
-    "/trading": RouteSeoSpec(
-        path="/trading",
-        name="实盘看板",
-        title="实盘看板 | AstraQuant",
-        description="AstraQuant OKX USDT 永续合约实盘看板：多周期交互 K 线、实时持仓浮盈、盘口深度与自动风控状态实时监控。",
-        image_path="/images/v920_dashboard.png",
+    "/": RouteSeoSpec(
+        path="/",
+        name="OKX 永续合约 AI 量化交易终端",
+        title="AstraQuant | OKX 永续合约 AI 量化交易终端",
+        description="AstraQuant 是自托管的 OKX 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，在后台管理模拟盘与实盘共用的风控参数。",
+        image_path="/images/dashboard_preview.png",
+        details="交易看板展示行情 K 线、持仓盈亏和委托状态。AI 决策页按周期记录模型信号，交易台账汇总已平仓交易与费用。",
     ),
     "/factors": RouteSeoSpec(
         path="/factors",
@@ -74,10 +77,11 @@ ROUTE_SPECS: dict[str, RouteSeoSpec] = {
     ),
     "/docs": RouteSeoSpec(
         path="/docs",
-        name="系统文档",
-        title="系统文档 | AstraQuant",
-        description="AstraQuant v9.2 系统文档：多智能体量化架构、一键部署指南、AI 助手控制面操作说明与安全风控体系。",
+        name="AstraQuant 部署与使用文档",
+        title="AstraQuant 部署与使用文档 | OKX 量化交易",
+        description="了解如何部署 AstraQuant、连接 OKX 模拟盘或实盘、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。",
         image_path="/images/v920_cot_drawer.png",
+        details="文档涵盖 Docker 部署、OKX V5 账户接入、智能委托和分批止盈。策略中心集中管理 48 项风控参数，模拟盘与实盘共用已保存的设置。Agent 提案可先预览生效值，再由超级管理员确认应用。",
     ),
 }
 
@@ -85,14 +89,7 @@ ROUTE_SPECS: dict[str, RouteSeoSpec] = {
 def normalize_public_path(route_path: str) -> str:
     """Normalize public SPA paths so aliases resolve to canonical routes."""
     cleaned = "/" + (route_path or "").strip().split("?", 1)[0].split("#", 1)[0].strip("/")
-    if cleaned == "/":
-        return "/"
-    if cleaned == "/doc" or cleaned.startswith("/doc/") or cleaned.startswith("/docs/"):
-        return "/docs"
-    for candidate in ROUTE_SPECS:
-        if cleaned == candidate or cleaned.startswith(f"{candidate}/"):
-            return candidate
-    return cleaned
+    return {"/doc": "/docs", "/trading": "/"}.get(cleaned, cleaned)
 
 
 def _replace_meta(html: str, pattern: re.Pattern[str], value: str) -> str:
@@ -100,7 +97,7 @@ def _replace_meta(html: str, pattern: re.Pattern[str], value: str) -> str:
     return pattern.sub(lambda m: f"{m.group(1)}{escaped}{m.group(2)}", html, count=1)
 
 
-def _rewrite_jsonld_for_subroute(html: str, spec: RouteSeoSpec, origin: str, canonical: str, og_image: str) -> str:
+def _rewrite_jsonld(html: str, spec: RouteSeoSpec, origin: str, canonical: str, og_image: str) -> str:
     match = _JSONLD_RE.search(html)
     if not match:
         return html
@@ -114,29 +111,47 @@ def _rewrite_jsonld_for_subroute(html: str, spec: RouteSeoSpec, origin: str, can
         node for node in payload["@graph"]
         if not (isinstance(node, dict) and node.get("@type") in ("WebPage", "BreadcrumbList"))
     ]
-    graph.extend([
-        {
-            "@type": "WebPage",
-            "@id": f"{canonical}#webpage",
-            "url": canonical,
-            "name": spec.title,
-            "description": spec.description,
-            "inLanguage": "zh-CN",
-            "isPartOf": {"@id": f"{origin}/#website"},
-            "primaryImageOfPage": {"@type": "ImageObject", "url": og_image},
-        },
-        {
+    graph.append({
+        "@type": "WebPage",
+        "@id": f"{canonical}#webpage",
+        "url": canonical,
+        "name": spec.title,
+        "description": spec.description,
+        "inLanguage": "zh-CN",
+        "isPartOf": {"@id": f"{origin}/#website"},
+        "primaryImageOfPage": {"@type": "ImageObject", "url": og_image},
+    })
+    if spec.path != "/":
+        graph.append({
             "@type": "BreadcrumbList",
             "@id": f"{canonical}#breadcrumb",
             "itemListElement": [
                 {"@type": "ListItem", "position": 1, "name": APP_NAME, "item": f"{origin}/"},
                 {"@type": "ListItem", "position": 2, "name": spec.name, "item": canonical},
             ],
-        },
-    ])
+        })
     payload["@graph"] = graph
     rendered = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", r"<\/")
     return f"{html[:match.start()]}{match.group(1)}{rendered}{match.group(3)}{html[match.end():]}"
+
+
+def _render_public_intro(spec: RouteSeoSpec) -> str:
+    links = [
+        (path, page.name if path != "/" else "交易看板")
+        for path, page in ROUTE_SPECS.items() if path != spec.path
+    ]
+    if spec.path == "/docs":
+        links.extend([
+            ("https://github.com/0xethanq/astra-quant-agent", "GitHub 源码与部署说明"),
+            ("https://tradeskill.si/guides/astraquant-v9-ai-assistant-and-control-plane-guide.html", "TradeSkill 图解教程"),
+        ])
+    items = "".join(f'<li><a href="{escape(url)}">{escape(label)}</a></li>' for url, label in links)
+    details = f"<p>{escape(spec.details)}</p>" if spec.details else ""
+    return (
+        '<main style="max-width:48rem;margin:auto;padding:2rem;font-family:system-ui">'
+        f"<h1>{escape(spec.name)}</h1><p>{escape(spec.description)}</p>{details}"
+        f'<nav aria-label="相关页面"><ul>{items}</ul></nav></main>'
+    )
 
 
 def inject_route_seo(
@@ -164,18 +179,14 @@ def inject_route_seo(
     if not is_public:
         updated = _TITLE_RE.sub(f"<title>控制台 | {escape(APP_NAME)}</title>", html, count=1)
         updated = _replace_meta(updated, _ROBOTS_RE, NOINDEX_ROBOTS)
+        updated = _CANON_RE.sub("", updated, count=1)
         return _clone_html_response(response, updated)
 
-    norm_path = normalize_public_path(route_path)
-    updated = _replace_meta(html, _ROBOTS_RE, PUBLIC_ROBOTS)
-    spec = ROUTE_SPECS.get(norm_path)
+    spec = ROUTE_SPECS.get(normalize_public_path(route_path))
     if spec is None:
-        canonical = f"{origin}/"
-        updated = _replace_meta(updated, _CANON_RE, canonical)
-        updated = _replace_meta(updated, _OG_URL_RE, canonical)
-        updated = _replace_meta(updated, _TW_URL_RE, canonical)
-        return _clone_html_response(response, updated)
+        return response
 
+    updated = _replace_meta(html, _ROBOTS_RE, PUBLIC_ROBOTS)
     canonical = f"{origin}{spec.path}"
     og_image = f"{origin}{spec.image_path}"
     updated = _TITLE_RE.sub(f"<title>{escape(spec.title)}</title>", updated, count=1)
@@ -189,7 +200,8 @@ def inject_route_seo(
     updated = _replace_meta(updated, _TW_DESC_RE, spec.description)
     updated = _replace_meta(updated, _TW_URL_RE, canonical)
     updated = _replace_meta(updated, _TW_IMG_RE, og_image)
-    updated = _rewrite_jsonld_for_subroute(updated, spec, origin, canonical, og_image)
+    updated = _rewrite_jsonld(updated, spec, origin, canonical, og_image)
+    updated = _APP_RE.sub(lambda match: f"{match[1]}{_render_public_intro(spec)}{match[3]}", updated, count=1)
     return _clone_html_response(response, updated)
 
 

@@ -419,15 +419,12 @@ class StaticAssetTests(_Base):
         _run(A.index(request=mock.Mock()))
         self.assertEqual(self.spa.call_args[0][0], str(self.vue / "index.html"))
 
-    def test_docs_spa_root_is_503_without_a_build(self):
-        out = _run(A.docs_spa_root(request=mock.Mock()))
-        self.assertEqual(out.status_code, 503)
-        self.assertIn("npm run build", out.body.decode())
-
-    def test_docs_spa_root_serves_the_shell_when_dist_exists(self):
-        (self.vue / "index.html").write_text("dist", encoding="utf-8")
-        _run(A.docs_spa_root(request=mock.Mock()))
-        self.assertEqual(self.spa.call_args[0][0], str(self.vue / "index.html"))
+    def test_docs_alias_permanently_redirects_and_preserves_query(self):
+        request = mock.Mock()
+        request.url.query = "ref=guide"
+        out = _run(A.docs_spa_root(request=request))
+        self.assertEqual(out.status_code, 308)
+        self.assertEqual(out.headers["location"], "/docs?ref=guide")
 
     def test_login_redirects_to_the_admin_login_page(self):
         out = _run(A.login_redirect(request=mock.Mock()))

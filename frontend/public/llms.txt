@@ -1,18 +1,17 @@
 # AstraQuant v9.2
 
-> AI Multi-Agent Quantitative Cryptocurrency Trading System & OKX Live/Demo Terminal (`https://astraquant.top/`).
+> Self-hosted AI quantitative trading terminal for OKX perpetual futures in demo or live mode.
 
-AstraQuant combines a Vue 3 + TypeScript trading terminal, FastAPI backend, OKX V5 perpetual futures execution runtime, multi-agent Investment Council (`alpha-hunter`, `quant-analyst`, `risk-officer`), 28+ quantitative factor matrix, and strict automated risk guardrails.
+AstraQuant combines a Vue 3 trading terminal, a FastAPI backend, an OKX V5 execution runtime, and a multi-agent Investment Council. Since v9.2.1, demo and live modes read the same 48 saved risk settings. Administrators can edit them in Strategy Config and preview changes proposed by the AI Assistant.
 
 ## Public Pages
 
-- [AstraQuant Live Terminal](https://astraquant.top/): Live OKX USDT-M perpetual trading dashboard, interactive K-line / equity curve, active positions, and account telemetry.
-- [Live Dashboard (/trading)](https://astraquant.top/trading): Real-time market view, position monitoring, and live strategy execution state.
+- [OKX Trading Dashboard](https://astraquant.top/): USDT perpetual futures charts, positions, and account metrics for the connected environment.
 - [AI Decisions & Factor Matrix (/factors)](https://astraquant.top/factors): Multi-agent Investment Council verdicts, Chain-of-Thought trajectories, and quantitative factor radar.
 - [Market Intelligence Feed (/news)](https://astraquant.top/news): Real-time crypto market newsflow, macro catalysts, and AI sentiment impact scores.
 - [Quantitative Strategy Lab (/lab)](https://astraquant.top/lab): Automated strategy review, multi-horizon replay, slippage/fee attribution, and evolution proposals.
 - [Trading Ledger (/history)](https://astraquant.top/history): Closed trade ledger, PnL attribution, funding/commission breakdown, and daily equity curve.
-- [System Documentation (/docs)](https://astraquant.top/docs): Architecture manual, setup guide, API reference, and AI assistant control-plane guide.
+- [Setup and User Documentation](https://astraquant.top/docs): Deployment, OKX demo and live setup, strategy configuration, and AI Assistant permissions.
 
 ## Machine-Readable Endpoints
 
