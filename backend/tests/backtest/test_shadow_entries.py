@@ -34,6 +34,36 @@ def test_shadow_waits_if_nearest_target_requires_stop_below_floor():
     assert plan(anchors={})["reason"] == "missing_structure_or_price"
 
 
+@pytest.mark.parametrize("direction", [1, -1])
+def test_invalidation_plan_sets_an_anchor_before_solving_entry(direction):
+    decision = {"action": "BUY_LONG" if direction > 0 else "SELL_SHORT", "entry_price": 100,
+                "stop_loss_price": 100 - 1.5 * direction, "take_profit_price": 100 + 30 * direction}
+    anchors = {"swing_low_1h_15": 94, "swing_high_1h_15": 106,
+               "swing_low_1h_48": 82, "swing_high_1h_48": 118}
+    # Put the closest favorable obstacle far enough away for the buffered stop.
+    anchors.pop("swing_high_1h_15" if direction > 0 else "swing_low_1h_15")
+    result = build_entry_comparison(decision, anchors, price=100, min_rr=1.8, min_stop_atr=1.35,
+                                    atr=2, atr_floor_ratio=.005, precision=2)
+    assert result["reason"] == "stop_below_minimum"
+    assert result["invalidation_anchor"] == 100 - 6 * direction
+    quote = result["structure_invalidation"]
+    assert quote["stop"] == 100 - 6.5 * direction
+    assert quote["target"] == 100 + 18 * direction
+    assert quote["net_rr"] >= 1.8
+    assert direction * (quote["entry"] - result["invalidation_anchor"]) > 0
+
+
+@pytest.mark.parametrize("spot,min_rr", [(100, 8), (93, 1.8)])
+def test_invalidation_plan_refuses_a_limit_beyond_the_frozen_swing(spot, min_rr):
+    decision = {"action": "BUY_LONG", "entry_price": 100, "stop_loss_price": 92, "take_profit_price": 110}
+    anchors = {"swing_low_1h_15": 94, "swing_low_4h": 80, "swing_high_1h_15": 101}
+    result = build_entry_comparison(decision, anchors, price=spot, min_rr=min_rr, min_stop_atr=1.35,
+                                    atr=2, atr_floor_ratio=.005, precision=2)
+    assert result["invalidation_anchor"] == 94
+    assert result["invalidation_reason"] == "entry_beyond_invalidation"
+    assert result["structure_invalidation"] is None
+
+
 def test_offline_comparison_uses_future_closed_bars_and_reports_stop_stress(tmp_path):
     warehouse = MarketReplayWarehouse(tmp_path / "replay.db")
     ts = 1_700_000_000_000 // MINUTE * MINUTE
@@ -52,6 +82,31 @@ def test_offline_comparison_uses_future_closed_bars_and_reports_stop_stress(tmp_
         assert scenario["structure"]["submitted"] == 1
         assert scenario["structure"]["fills"] == 0
         assert scenario["structure"]["mean_net_r"] is None
+        assert scenario["structure"]["net_r_per_decision"] == 0
+
+
+def test_replay_compares_only_decisions_archived_with_the_selected_policy(tmp_path):
+    warehouse = MarketReplayWarehouse(tmp_path / "replay.db")
+    ts = 1_700_000_000_000 // MINUTE * MINUTE
+    symbol = "BTC-USDT-SWAP"
+    legacy = {k: v for k, v in plan().items() if "invalidation" not in k}
+    current = plan(anchors={"swing_high_1h_15": 115, "swing_low_1h_15": 94})
+    warehouse.save_market_snapshot(ts + 1, symbol, {"environment": "demo", "entry_comparison": legacy})
+    warehouse.save_market_snapshot(ts + MINUTE + 1, symbol, {"environment": "demo", "entry_comparison": current})
+    rows = [[ts + index * MINUTE, 100, 100, 100, 100, 1] for index in range(333)]
+    for venue in ("okx-demo", "okx-demo-mark"):
+        warehouse.ingest_candles(venue, symbol, "1m", rows)
+    result = run_shadow_comparison(warehouse, start_ts_ms=ts, end_ts_ms=rows[-1][0],
+                                   structure_version="invalidation")
+    assert result["decisions"] == 1
+    assert result["excluded"] == {"missing_policy_version": 1}
+    scenario = result["scenarios"]["36"]
+    assert scenario["baseline"]["submitted"] == 1
+    assert scenario["structure"]["submitted"] == 1
+    arm = scenario["structure"]
+    assert arm["fills"] == 1
+    assert arm["net_r_per_decision"] == pytest.approx(arm["net_usdt"] / 100)
+    assert arm["profit_factor"] == 0.0
 
 
 def test_demo_ingest_keeps_mark_bars_and_actual_funding_separate(tmp_path):
