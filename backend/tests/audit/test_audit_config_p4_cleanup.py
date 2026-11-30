@@ -69,7 +69,10 @@ class EnvInjectionTests(_Base):
 
     def test_normal_write_still_works(self):
         self.ss.update_env({"ASTRA_MAX_LEVERAGE": "7.5"})
-        self.assertIn("ASTRA_MAX_LEVERAGE=7.5", self.env_file.read_text(encoding="utf-8"))
+        from astra_backend.trading_settings import read
+
+        self.assertEqual(read(self.ss.trading_settings_path())["ASTRA_MAX_LEVERAGE"], "7.5")
+        self.assertIn("ASTRA_MAX_LEVERAGE=5.0", self.env_file.read_text(encoding="utf-8"))
 
     def test_remove_env_rejects_illegal_key_name(self):
         with self.assertRaises(self.ss.EnvValueError):
@@ -660,6 +663,22 @@ class ConfigEffectMatrixTests(_Base):
         "ASTRA_COUNTER_4H_MIN_CONFIDENCE": ("scripts/trader/entry_execution.py", "COUNTER_4H_MIN_CONFIDENCE"),
         "ASTRA_LIMIT_ORDER_TTL_MINUTES": ("scripts/trader/order_lifecycle.py", "LIMIT_ORDER_TTL_MINUTES"),
         "ASTRA_LIMIT_ORDER_DRIFT_ATR": ("scripts/trader/order_lifecycle.py", "LIMIT_ORDER_DRIFT_ATR"),
+        "ASTRA_MACRO_COUNTER_FILTER": ("scripts/trader/entry_execution.py", "macro_counter_filter_enabled"),
+        "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": ("scripts/trader/entry_execution.py", "macro_counter_min_confidence"),
+        "ASTRA_MIN_STOP_LOSS_ATR_MULT": ("scripts/trader/entry_execution.py", "minimum_stop_loss_atr_multiplier"),
+        "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": ("scripts/trader/position_mgmt.py", "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES"),
+        "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE": ("scripts/trader/position_mgmt.py", "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE"),
+        "ASTRA_SMART_MARKET_DIST_PCT": ("scripts/trader/brackets.py", "ASTRA_SMART_MARKET_DIST_PCT"),
+        "ASTRA_SMART_MARKET_CONFIDENCE": ("scripts/trader/brackets.py", "ASTRA_SMART_MARKET_CONFIDENCE"),
+        "ASTRA_MAX_PRICE_CROSS_PCT": ("scripts/trader/order_submit.py", "ASTRA_MAX_PRICE_CROSS_PCT"),
+        "ASTRA_MAX_PRICE_FAR_PCT": ("scripts/trader/order_submit.py", "ASTRA_MAX_PRICE_FAR_PCT"),
+        "ASTRA_MAX_VENUE_PRICE_DRIFT_PCT": ("scripts/trader/order_submit.py", "ASTRA_MAX_VENUE_PRICE_DRIFT_PCT"),
+        "ASTRA_MAX_VENUE_SPREAD_PCT": ("scripts/trader/order_submit.py", "ASTRA_MAX_VENUE_SPREAD_PCT"),
+        "ASTRA_TP_AMEND_MIN_STEP_ATR": ("scripts/trader/tp_sync.py", "ASTRA_TP_AMEND_MIN_STEP_ATR"),
+        "ASTRA_TP_ALLOW_ADVERSE": ("scripts/trader/tp_sync.py", "ASTRA_TP_ALLOW_ADVERSE"),
+        "ASTRA_SCALE_OUT_LEGS_ENABLED": ("scripts/trader/legs.py", "ASTRA_SCALE_OUT_LEGS_ENABLED"),
+        "ASTRA_SHADOW_EVAL_ENABLED": ("scripts/ai_factor_trader.py", "ASTRA_SHADOW_EVAL_ENABLED"),
+        "ASTRA_NEWS_FRESH_TTL_SECONDS": ("scripts/trader/cycle_stages.py", "ASTRA_NEWS_FRESH_TTL_SECONDS"),
     }
 
     def test_every_knob_has_an_enforcer(self):

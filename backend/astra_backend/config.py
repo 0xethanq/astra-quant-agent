@@ -1,4 +1,4 @@
-"""Environment-only configuration for the standalone ASTRA backend."""
+"""Bootstrap configuration and persisted trading overrides for AstraQuant."""
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -57,7 +57,7 @@ class Settings:
     setup_token: str = ""
     admin_token: str = ""
     manual_close_enabled: bool = False
-    order_mode: str = "market"
+    order_mode: str = "limit"
     trading_paused: bool = False
     #: ⚠️ 上报/展示用，**不是发单时的权威来源** —— 真正挂到订单上的 tag
     #: 取自 `scripts/okx_rest.py::effective_broker_tag()`（同一环境变量 + 同一个默认值）。
@@ -82,6 +82,10 @@ class Settings:
 def refresh_settings() -> Settings:
     load_dotenv(ROOT / ".env")
     load_encrypted_secrets()
+    from .trading_settings import CONTROL_KEYS, config_path, load_into_environment
+    from scripts.risk_constants import RISK_ENV_KEYS
+
+    load_into_environment(config_path(ROOT), (*RISK_ENV_KEYS, *CONTROL_KEYS))
     settings.host = os.getenv("DASHBOARD_HOST", "0.0.0.0")
     settings.port = int(os.getenv("DASHBOARD_PORT", "8080"))
     from scripts.okx_runtime import selected_environment
@@ -108,7 +112,7 @@ def refresh_settings() -> Settings:
     settings.setup_token = os.getenv("ASTRA_SETUP_TOKEN", "")
     settings.admin_token = os.getenv("ASTRA_ADMIN_TOKEN", "")
     settings.manual_close_enabled = os.getenv("ASTRA_MANUAL_CLOSE_ENABLED", "0") == "1"
-    settings.order_mode = os.getenv("ASTRA_ORDER_MODE", "market").strip().lower() or "market"
+    settings.order_mode = os.getenv("ASTRA_ORDER_MODE", "limit").strip().lower() or "limit"
     settings.trading_paused = os.getenv("ASTRA_TRADING_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on")
     settings.okx_broker_tag = "6e2191f027c6SUDE"
     settings.okx_invite_url = os.getenv("OKX_INVITE_URL", "https://www.mitxcqvwnhj.com/join/48039151")

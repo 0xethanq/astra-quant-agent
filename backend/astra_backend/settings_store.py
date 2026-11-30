@@ -1,4 +1,4 @@
-"""Safe local .env configuration persistence for the ASTRA admin plane."""
+"""Persist trading settings and legacy bootstrap settings for the admin plane."""
 from __future__ import annotations
 import os
 import re
@@ -8,6 +8,7 @@ from typing import Any, Mapping
 from .config import ROOT, refresh_settings
 from .file_locks import file_lock
 from .redact import mask as _redact_mask
+from . import trading_settings
 
 ENV_FILE = ROOT / ".env"
 MANAGED_KEYS = {
@@ -48,7 +49,21 @@ try:
     from scripts.risk_constants import RISK_ENV_KEYS as _RISK_ENV_KEYS
     MANAGED_KEYS.update(_RISK_ENV_KEYS)
 except Exception:
-    pass
+    _RISK_ENV_KEYS = ()
+
+_TRADING_KEYS = trading_settings.CONTROL_KEYS.union(_RISK_ENV_KEYS)
+
+
+def trading_settings_path() -> Path:
+    return trading_settings.config_path(ENV_FILE.parent, use_data_dir=ENV_FILE == ROOT / ".env")
+
+
+def _save_trading_settings(updates: Mapping[str, str | None]) -> None:
+    from scripts.risk_constants import trading_parameter
+
+    initial = {key: str(trading_parameter(key)) for key in _RISK_ENV_KEYS}
+    initial.update({key: os.environ.get(key) for key in trading_settings.CONTROL_KEYS})
+    trading_settings.save(trading_settings_path(), updates, initial)
 
 
 def mask(value: str, visible: int = 4) -> str:
@@ -137,6 +152,14 @@ def remove_env(keys: set[str] | list[str] | tuple[str, ...]) -> None:
     invalid = sorted(k for k in targets if not _ENV_KEY_RE.match(k))
     if invalid:
         raise EnvValueError(f"非法的环境变量键名: {', '.join(invalid)}")
+    trading_keys = targets & _TRADING_KEYS
+    if trading_keys:
+        from scripts.risk_constants import DEFAULTS
+
+        _save_trading_settings({key: str(DEFAULTS[key]) if key in DEFAULTS else None for key in trading_keys})
+        targets -= trading_keys
+    if not targets:
+        return
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     # 审计 P0-2(2026-09-13)：.env 是全站配置唯一写入口，此处读-改-写必须整体持锁。
     # 旧实现无锁 → 两个并发保存（风控页 / 通知页 / LLM 页 / 密钥页 / 策略回滚）各自
@@ -162,16 +185,23 @@ def remove_env(keys: set[str] | list[str] | tuple[str, ...]) -> None:
 
 
 def update_env(values: Mapping[str, str | bool | None]) -> None:
+    updates = {
+        str(key): sanitize_env_value(str(key), value)
+        for key, value in values.items()
+        if key in MANAGED_KEYS and value is not None
+    }
+    trading_updates = {key: updates.pop(key) for key in tuple(updates) if key in _TRADING_KEYS}
+    if trading_updates:
+        _save_trading_settings(trading_updates)
+    if not updates:
+        refresh_settings()
+        return
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     # 审计 P0-2(2026-09-13)：同上，整个 RMW 持 file_lock；丢更新与「UI 显示已生效、
     # 磁盘未生效」的谎报都源于此处无锁。绝不能只锁写那一半（会退化成另一种丢更新）。
     with file_lock(ENV_FILE):
         existing: list[str] = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []
-        remaining = {
-            str(key): sanitize_env_value(str(key), value)
-            for key, value in values.items()
-            if key in MANAGED_KEYS and value is not None
-        }
+        remaining = updates.copy()
         result: list[str] = []
         for line in existing:
             stripped = line.strip()
@@ -199,7 +229,5 @@ def update_env(values: Mapping[str, str | bool | None]) -> None:
         finally:
             if os.path.exists(temp_path):
                 os.unlink(temp_path)
-    for key, value in values.items():
-        if key in MANAGED_KEYS and value is not None:
-            os.environ[key] = str(value)
+    os.environ.update(updates)
     refresh_settings()

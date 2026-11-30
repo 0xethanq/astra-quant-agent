@@ -32,13 +32,9 @@ OCO 自动撤掉该腿的 SL，剩余 50% 仍由余仓腿保护。故覆盖率�
 """
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-#: 分批腿模式：off（关）/ live_only（仅实盘）/ always（实盘与模拟盘都挂）。
-LEG_MODE_ENV = "ASTRA_SCALE_OUT_LEG_MODE"
-DEFAULT_LEG_MODE = "always"
-VALID_LEG_MODES = ("off", "live_only", "always")
+from scripts.risk_constants import trading_parameter
 
 #: 腿归属判定容差（触发价的相对误差）。OKX 会按 tickSz 取整，
 #: 用相对容差可以同时覆盖 BTC（tick 0.1）与 SUI（tick 0.0001）。
@@ -49,19 +45,13 @@ TRIGGER_PX_TYPE = "mark"
 
 
 def leg_mode() -> str:
-    """当前腿模式（未知取值一律回落默认，绝不因拼错而静默关掉保护）。"""
-    raw = str(os.getenv(LEG_MODE_ENV, "") or "").strip().lower()
-    return raw if raw in VALID_LEG_MODES else DEFAULT_LEG_MODE
+    """The exchange protection setting applies to both OKX environments."""
+    return "always" if trading_parameter("ASTRA_SCALE_OUT_LEGS_ENABLED") else "off"
 
 
 def legs_enabled(*, simulated: bool = False) -> bool:
-    """本环境是否该挂双腿。"""
-    mode = leg_mode()
-    if mode == "off":
-        return False
-    if mode == "live_only":
-        return not simulated
-    return True
+    """Whether the strategy uses exchange-managed protection legs."""
+    return leg_mode() == "always"
 
 
 def _quantize_down(value: float, step: float) -> float:
@@ -219,7 +209,7 @@ def sync_position_legs(inst_id: str, pos_side: str, size: Any, *,
     否则每轮都会"挂 2 条、撤不掉 3 条"，腿数无界增长。
     """
     if not legs_enabled(simulated=simulated):
-        return False, f"双腿未启用（{LEG_MODE_ENV}={leg_mode()}）"
+        return False, "交易所双腿保护未启用"
 
     pending_stale = list((state or {}).get("leg_stale_ids") or [])
     if pending_stale:

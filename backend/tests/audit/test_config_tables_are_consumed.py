@@ -15,7 +15,7 @@
 ## 判据（三条通道，缺一条就会误报）
 
 1. **直接读**：`os.environ[...]` / `environ.get` / `os.getenv` / `env.get`（dict 传参）/
-   `_env_*` helper 的字面量参数；
+   `_env_*` 或 `trading_parameter` 的字面量参数；
 2. **字面量**出现（表驱动的读写，如 `routers/exchanges.py` 的 `secret_map`）；
 3. **解析器档位链**：凭证键是**动态**取的 ——
    `registry.py::venue_credentials` 按 `[f"{key}_DEMO", f"{key}_TESTNET", f"{key}_SANDBOX", key]`
@@ -131,6 +131,7 @@ def _evidence() -> tuple:
                 short = name.split(".")[-1]
                 receiver = ast.unparse(node.func.value) if isinstance(node.func, ast.Attribute) else ""
                 is_read = (name in ("os.getenv", "getenv", "os.environ.get", "environ.get")
+                           or short == "trading_parameter"
                            or (isinstance(node.func, ast.Attribute) and node.func.attr == "get"
                                and (receiver.endswith("environ")
                                     or receiver.split(".")[-1] in ENV_DICT_RECEIVERS))

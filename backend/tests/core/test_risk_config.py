@@ -129,7 +129,7 @@ class ProcessViewTests(unittest.TestCase):
             out = RC.process_freshness()
         self.assertIsNotNone(out["env_file_mtime"])
         self.assertTrue(out["stale"])
-        self.assertIn("重启", out["note"])
+        self.assertIn("新交易周期", out["note"])
 
     def test_freshness_is_not_stale_for_an_old_env_file(self):
         tmp = Path(tempfile.mkdtemp(prefix="astra-riskcfg-"))
@@ -201,15 +201,19 @@ class EffectiveEngineValuesTests(unittest.TestCase):
         门禁配 68 时却显示「标定带 78%~86%（下沿=门禁 68%）」——
         模型据此以为 68~77 的信号必被物理拦截，主动放弃本可提交的信号。
         """
-        with mock.patch.object(RC, "MIN_ENTRY_CONFIDENCE", 60.0):
+        import scripts.risk_constants as engine
+
+        with mock.patch.object(engine, "MIN_ENTRY_CONFIDENCE", 60.0):
             out = RC.effective_engine_values(pool_size=1)
         self.assertEqual(out["confidence_band"], [60.0, 68.0],
                          "下沿必须跟随门禁配置（宽度固定 8），不得再被抬回 78")
         default_band = RC.effective_engine_values(pool_size=1)["confidence_band"]
-        self.assertEqual(default_band[0], RC.MIN_ENTRY_CONFIDENCE)
+        self.assertEqual(default_band[0], engine.MIN_ENTRY_CONFIDENCE)
         self.assertEqual(default_band[1] - default_band[0], 8.0)
         # 目标 R:R 的下限跟随可配硬底线（2026-10 由 2.2 改为 1.6），不得高于它
-        self.assertGreaterEqual(out["target_rr"], RC.MIN_RISK_REWARD_RATIO)
+        import scripts.risk_constants as engine
+
+        self.assertGreaterEqual(out["target_rr"], engine.MIN_RISK_REWARD_RATIO)
 
 
 class NormalizeTests(unittest.TestCase):

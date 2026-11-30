@@ -45,6 +45,7 @@ export const zhAdminStrategy = {
   riskPhraseLabel: '参数超出常规范围，请输入确认短语',
   riskPhrasePlaceholder: '输入：{phrase}',
   riskSaveBtn: '保存风控参数',
+  riskMacroEntryEffective: '顺标的逆大盘首开生效门槛 {value}%，实盘和模拟盘共用。',
   riskSaving: '正在保存…',
   riskSnapshotTag: '前置快照：{hash}',
 

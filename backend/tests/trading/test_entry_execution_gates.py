@@ -221,24 +221,27 @@ class EntryAcceptedTest(unittest.TestCase):
         self.assertEqual(len(h.notified), 1, "开仓成功要通知")
         self.assertTrue(h.pyramiding == (False, "no") or True)
 
-    def test_macro_counter_demo_entry_reaches_submission_with_reduced_size(self):
-        h = self._brain(conf=74)
-        h.entry_conf_gate = 70
-        h.other_factors = [
-            {**h.factor, "trend_4h_bearish": True},
-            {**h.factor, "instId": "ETH-USDT-SWAP", "name": "ETH", "trend_4h_bearish": True},
-        ]
-        alt = "SOL-USDT-SWAP"
-        h.factor.update(instId=alt, name="SOL", trend_4h_bullish=True)
-        h.brain[alt] = h.brain.pop(INST)
-        demo = okx_runtime.OKXEnvironment("demo", "", "", "")
-        settings = {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_DEMO_MACRO_COUNTER_MIN_CONFIDENCE": "72"}
-        with patch.dict(os.environ, settings), patch.object(okx_runtime, "_FROZEN_ENVIRONMENT", demo):
-            h.run()
-        self.assertEqual(len(h.submitted), 1)
-        args, _ = h.submitted[0]
-        self.assertEqual(args[0], alt)
-        self.assertAlmostEqual(args[3], 0.2)
+    def test_macro_counter_entry_uses_the_same_risk_budget_in_demo_and_live(self):
+        settings = {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": "72"}
+        for mode in ("demo", "live"):
+            h = self._brain(conf=74)
+            h.entry_conf_gate = 70
+            h.other_factors = [
+                {**h.factor, "trend_4h_bearish": True},
+                {**h.factor, "instId": "ETH-USDT-SWAP", "name": "ETH", "trend_4h_bearish": True},
+            ]
+            alt = "SOL-USDT-SWAP"
+            h.factor.update(instId=alt, name="SOL", trend_4h_bullish=True)
+            h.brain[alt] = h.brain.pop(INST)
+            env = okx_runtime.OKXEnvironment(mode, "", "", "")
+            with self.subTest(mode=mode), patch.dict(os.environ, settings), patch.object(
+                okx_runtime, "_FROZEN_ENVIRONMENT", env,
+            ):
+                h.run()
+                self.assertEqual(len(h.submitted), 1)
+                args, _ = h.submitted[0]
+                self.assertEqual(args[0], alt)
+                self.assertAlmostEqual(args[3], 0.2)
 
     def test_notification_carries_the_clamped_leverage_not_a_hardcoded_three(self):
         """审计 D：曾恒写 3 —— 5x 仓实开也只通知「3x 杠杆」（票圈谎报）。"""

@@ -220,6 +220,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     # 2026-11: 主网因子行情 vs 执行所在真实盘口（如 OKX Demo x-simulated-trading: 1）校验。
     # 若 okx_rest.ticker 可用，真实执行价、点差及模拟盘偏离一律以实际落单盘口为准；
     # 偏离主网超阈值直接 fail-closed 拒单，避免按主网价格算 SL/TP 却在孤岛模拟盘成交穿价/扫损。
+    from scripts.risk_constants import trading_parameter
+
     _exec_tick_used = False
     if target_venue == "okx" and _anchor_last > 0 and callable(getattr(okx_rest, "ticker", None)):
         try:
@@ -234,18 +236,19 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
                         _exec_tick_used = True
                         if _exec_bid > 0 and _exec_ask >= _exec_bid:
                             _exec_spread_pct = (_exec_ask - _exec_bid) / _exec_last
-                        # 仅当主网基准现价 _anchor_last 有效时才计算模拟盘偏离（不拿挂单价做基准）
-                        if env.simulated is True and _anchor_last > 0:
-                            _max_drift = float(os.getenv("ASTRA_MAX_VENUE_PRICE_DRIFT_PCT", "0.005") or 0.005)
-                            _max_spread = float(os.getenv("ASTRA_MAX_VENUE_SPREAD_PCT", "0.003") or 0.003)
+                        # 以主网行情为基准，两个执行环境使用同一套阈值。
+                        if _anchor_last > 0:
+                            _max_drift = trading_parameter("ASTRA_MAX_VENUE_PRICE_DRIFT_PCT")
+                            _max_spread = trading_parameter("ASTRA_MAX_VENUE_SPREAD_PCT")
+                            _venue_label = "模拟盘" if env.simulated is True else "实盘"
                             _drift = abs(_exec_last - _anchor_last) / _anchor_last
                             if _max_drift > 0 and _drift > _max_drift:
-                                _rej = f"模拟盘现价({_exec_last:g})与主网基准({_anchor_last:g})偏离{_drift*100:.2f}% > {_max_drift*100:.2f}%，拒绝在失真盘口下单"
+                                _rej = f"{_venue_label}现价({_exec_last:g})与主网基准({_anchor_last:g})偏离{_drift*100:.2f}% > {_max_drift*100:.2f}%，拒绝在失真盘口下单"
                                 print(f"[Demo/Venue Drift] 拒单 {inst_id}: {_rej}")
-                                release_signal_reservation(_reservation, "模拟盘行情偏离拒绝")
-                                return False, f"模拟盘行情偏离拒绝: {_rej}"
+                                release_signal_reservation(_reservation, f"{_venue_label}行情偏离拒绝")
+                                return False, f"{_venue_label}行情偏离拒绝: {_rej}"
                             if _max_spread > 0 and _exec_spread_pct > _max_spread:
-                                _rej = f"模拟盘盘口点差({_exec_spread_pct*100:.2f}%) > {_max_spread*100:.2f}%，流动性过差拒绝下单"
+                                _rej = f"{_venue_label}盘口点差({_exec_spread_pct*100:.2f}%) > {_max_spread*100:.2f}%，流动性过差拒绝下单"
                                 print(f"[Demo/Venue Drift] 拒单 {inst_id}: {_rej}")
                                 release_signal_reservation(_reservation, "盘口点差过大拒绝")
                                 return False, f"盘口点差过大拒绝: {_rej}"
@@ -388,8 +391,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     # 是合法策略（不穿价即放行，OKX 侧 4 分钟超时撤兜底）。_anchor_last 来自上方
     # 单次读价；取价失败不阻断（行情断时黑天鹅哨兵/熔断已另行 fail-closed），但必吼。
     if _anchor_last > 0 and effective_px > 0:
-        _cross_pct = float(os.getenv("ASTRA_MAX_PRICE_CROSS_PCT", "0.005") or 0.005)
-        _far_pct = float(os.getenv("ASTRA_MAX_PRICE_FAR_PCT", "0.50") or 0.50)
+        _cross_pct = trading_parameter("ASTRA_MAX_PRICE_CROSS_PCT")
+        _far_pct = trading_parameter("ASTRA_MAX_PRICE_FAR_PCT")
         if action_type == "BUY_LONG" and effective_px > _anchor_last * (1.0 + _cross_pct):
             _rej = f"入场价穿价幻觉：BUY 限价 {effective_px:g} 高于现价 {_anchor_last:g} 超阈值({max(0.0,(effective_px/_anchor_last-1)*100):.2f}%>{_cross_pct*100:.1f}%)，将即时成交于意外价且 SL 锚点失真"
             print(f"[价格锚定] 拒单 {inst_id}: {_rej}")

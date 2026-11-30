@@ -1001,7 +1001,7 @@ def _archive_snapshot_and_shadow_eval(
             wh.save_market_snapshot(ts_ms, inst_id, compact_payload)
             summary["archived"] += 1
 
-        shadow_on = os.getenv("ASTRA_SHADOW_EVAL_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+        shadow_on = rc.trading_parameter("ASTRA_SHADOW_EVAL_ENABLED")
         if shadow_on:
             log_path = shadow_log_path or os.path.join(DATA_DIR, "shadow_eval_log.jsonl")
             os.makedirs(os.path.dirname(log_path), exist_ok=True)

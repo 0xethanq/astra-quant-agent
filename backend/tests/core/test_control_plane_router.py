@@ -187,6 +187,7 @@ class ControlPlaneRouterTests(unittest.TestCase):
                         "ASTRA_STOP_LOSS_ATR_MULT": 2.5,
                         "ASTRA_MAX_TAKE_PROFIT_ATR": 3.0,
                         "ASTRA_MIN_RISK_REWARD": 2.5,
+                        "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": 74,
                     }
                 },
                 headers=self._auth_headers("admin"),
@@ -194,6 +195,7 @@ class ControlPlaneRouterTests(unittest.TestCase):
             self.assertEqual(r_prev.status_code, 200)
             pdata = r_prev.json()
             self.assertTrue(pdata["valid"])
+            self.assertEqual(pdata["macro_counter_entry_confidence"], 74.0)
             self.assertEqual(pdata["risk_audit"]["status"], "critical")
             self.assertIn("SL_TP_RR_DEADLOCK", [i["code"] for i in pdata["risk_audit"]["issues"]])
 

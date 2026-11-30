@@ -41,6 +41,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                                  close_position_confirmed, okx_rest, venue_registry,
                                  current_environment):
     """Execute only fresh, high-confidence and risk-reducing AI position instructions."""
+    from scripts.risk_constants import trading_parameter
+
     if not os.path.exists(ai_position_management_file):
         return
     try:
@@ -94,8 +96,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 executed_actions.append(f"[{name}] AI平仓置信度{confidence:.0f}<85，拒绝执行")
                 continue
             _cm_tr = trackers.get(f"{inst_id}_{pos_side}")
-            _min_hold_m = float(os.getenv("ASTRA_AI_CLOSE_MIN_HOLD_MINUTES", "0") or 0.0)
-            _emg_conf = float(os.getenv("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE", "92") or 92.0)
+            _min_hold_m = trading_parameter("ASTRA_AI_CLOSE_MIN_HOLD_MINUTES")
+            _emg_conf = trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE")
             if _min_hold_m > 0 and isinstance(_cm_tr, dict) and _cm_tr.get("entryTs"):
                 try:
                     _held_m = (time.time() - float(_cm_tr.get("entryTs") or 0.0)) / 60.0

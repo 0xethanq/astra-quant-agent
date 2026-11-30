@@ -27,12 +27,12 @@
 """
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from scripts.risk_constants import trading_parameter
 
 ALLOW_ADVERSE_ENV = "ASTRA_TP_ALLOW_ADVERSE"
 MIN_STEP_ATR_ENV = "ASTRA_TP_AMEND_MIN_STEP_ATR"
-DEFAULT_MIN_STEP_ATR = 0.25
 MIN_STEP_PRICE_RATIO = 0.001
 
 
@@ -52,7 +52,7 @@ def _round_px(value: Any, px_prec: Any) -> float:
 
 def allow_adverse() -> bool:
     """是否允许把止盈往不利方向改（默认否 —— 行为变更必须显式开关）。"""
-    return str(os.getenv(ALLOW_ADVERSE_ENV, "") or "").strip().lower() in {"1", "true", "yes", "on"}
+    return bool(trading_parameter(ALLOW_ADVERSE_ENV))
 
 
 def min_step(atr: Any, cur_px: Any) -> float:
@@ -65,10 +65,7 @@ def min_step(atr: Any, cur_px: Any) -> float:
         px = float(cur_px or 0.0)
     except (TypeError, ValueError):
         px = 0.0
-    try:
-        mult = float(os.getenv(MIN_STEP_ATR_ENV, "") or DEFAULT_MIN_STEP_ATR)
-    except (TypeError, ValueError):
-        mult = DEFAULT_MIN_STEP_ATR
+    mult = trading_parameter(MIN_STEP_ATR_ENV)
     return max(abs(mult) * atr_v, abs(px) * MIN_STEP_PRICE_RATIO)
 
 

@@ -475,20 +475,15 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         return "[MISSING_CONTEXT:risk_budget]"
     # 动态取单一事实源对象（支持后台热重载与多用例隔离）
     import scripts.risk_constants as rc
-    from scripts.okx_runtime import current_environment
-
-    macro_gate = ""
+    param = rc.trading_parameter
+    macro_gate = "- 大盘逆势过滤已关闭。\n"
     if rc.macro_counter_filter_enabled():
         macro_gate = (
             f"- 逆 BTC/ETH 大盘 4H 的山寨币入场: 置信度 >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}%"
             f"，风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x。"
+            "顺标的自身 4H 趋势的首次开仓"
+            f"可按 {rc.macro_counter_min_confidence():g}% 门槛评估，仍使用上述风险缩放。\n"
         )
-        if current_environment().simulated:
-            macro_gate += (
-                "OKX 模拟盘中，顺标的自身 4H 趋势的首次开仓"
-                f"可按 {rc.demo_macro_counter_min_confidence():g}% 门槛评估，仍使用上述风险缩放。"
-            )
-        macro_gate += "\n"
 
     # 风险预算按「实际可用余额」自适应推导：预设绝不写死绝对金额，避免与小资金账户(如 80U)冲突。
     _eq = float(usdt_available)
@@ -577,6 +572,13 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         + f"- 组合在途风险预算上限: Σ open_risk_R <= {rc.MAX_PORTFOLIO_OPEN_RISK_R:g}R (已保本/锁利仓位计 0R)\n"
         + f"- 逆标的自身 4H 趋势: 置信度 >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}% 且风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x\n"
         + macro_gate
+        + f"- AI 主动平仓冷却 {param('ASTRA_AI_CLOSE_MIN_HOLD_MINUTES'):g} 分钟，紧急豁免门槛 {param('ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE'):g}%。\n"
+        f"- 智能委托看距市价 {param('ASTRA_SMART_MARKET_DIST_PCT'):.2%} 和高置信度 {param('ASTRA_SMART_MARKET_CONFIDENCE'):g}%。"
+        f"限价穿价上限 {param('ASTRA_MAX_PRICE_CROSS_PCT'):.2%}、偏离上限 {param('ASTRA_MAX_PRICE_FAR_PCT'):.2%}。"
+        f"执行盘口偏离上限 {param('ASTRA_MAX_VENUE_PRICE_DRIFT_PCT'):.2%}、点差上限 {param('ASTRA_MAX_VENUE_SPREAD_PCT'):.2%}（盘口两项 0 为关闭）。\n"
+        f"- 止盈调整至少 {param('ASTRA_TP_AMEND_MIN_STEP_ATR'):g}×ATR，"
+        f"收紧止盈目标{'开启' if param('ASTRA_TP_ALLOW_ADVERSE') else '关闭'}，"
+        f"交易所双腿保护{'开启' if param('ASTRA_SCALE_OUT_LEGS_ENABLED') else '关闭'}。\n"
         + f"- 限价挂单生命周期: TTL {rc.LIMIT_ORDER_TTL_MINUTES} 分钟 / 偏离现价 > {rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR 自动撤单"
     )
     if _eq < 200.0:

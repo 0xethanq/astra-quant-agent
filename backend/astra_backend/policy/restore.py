@@ -172,6 +172,7 @@ def restore_archived_policy(resolve_archive_file: Callable[..., Path], root: Pat
                 from astra_backend.settings_store import update_env
                 env_updates = risk_config.normalize(payload["risk_config"])
                 update_env(env_updates)
+                risk_config.reload_risk_constants()
         finally:
             if sys_path_added and scripts_dir in sys.path:
                 try:

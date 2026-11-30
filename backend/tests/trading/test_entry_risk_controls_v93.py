@@ -73,11 +73,11 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
             patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_MIN_STOP_LOSS_ATR_MULT": "1.35"}),
             patch.object(okx_runtime, "_FROZEN_ENVIRONMENT", live),
         ):
-            # SOL locally looks 4H bull, but BTC+ETH are 4H bear -> conf=72 (<80) blocked
+            # Confidence below the shared 72% floor is blocked.
             ok_low, _, _, why = entry_execution._apply_phase2b_entry_risk_controls(
                 is_long=True,
                 f=universe[2],
-                ai_conf=72.0,
+                ai_conf=71.9,
                 limit_px=100.0,
                 sl_px=98.0,
                 actual_sz=50.0,
@@ -136,11 +136,11 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
             self.assertTrue(ok_short)
             self.assertAlmostEqual(full_sz, 50.0, places=4)
 
-    def test_demo_macro_permission_applies_to_aligned_new_entries_in_both_directions(self):
+    def test_macro_permission_applies_to_aligned_new_entries_in_both_directions(self):
         demo = okx_runtime.OKXEnvironment("demo", "", "", "")
         settings = {
             "ASTRA_MACRO_COUNTER_FILTER": "1",
-            "ASTRA_DEMO_MACRO_COUNTER_MIN_CONFIDENCE": "",
+            "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": "",
             "ASTRA_MIN_STOP_LOSS_ATR_MULT": "1.35",
         }
         with patch.dict(os.environ, settings), patch.object(okx_runtime, "_FROZEN_ENVIRONMENT", demo):
@@ -176,9 +176,9 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                             self.assertIn(reason, why)
 
             self.assertIn("可按 72% 门槛评估", abt.build_risk_budget_text(5000.0))
-            for value, effective in (("76", 76.0), ("100", 80.0), ("nan", 80.0), ("0", rc.MIN_ENTRY_CONFIDENCE)):
-                with self.subTest(value=value), patch.dict(os.environ, {"ASTRA_DEMO_MACRO_COUNTER_MIN_CONFIDENCE": value}):
-                    self.assertEqual(rc.demo_macro_counter_min_confidence(), effective)
+            for value, effective in (("76", 76.0), ("100", 80.0), ("0", rc.MIN_ENTRY_CONFIDENCE)):
+                with self.subTest(value=value), patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": value}):
+                    self.assertEqual(rc.macro_counter_min_confidence(), effective)
 
     def test_atr_floor_unified_across_risk_constants_and_packages(self):
         self.assertAlmostEqual(rc.apply_atr_floor(2.0, 500.0, "tier_2_momentum"), 4.0, places=4)

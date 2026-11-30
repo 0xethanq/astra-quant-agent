@@ -100,21 +100,21 @@ class EnvWriteLockTests(_SandboxBase):
 
     def test_concurrent_updates_do_not_lose_config(self):
         with patch.object(Path, "read_text", self._slow_read()):
-            t1 = threading.Thread(target=settings_store.update_env, args=({"ASTRA_MAX_LEVERAGE": "7.0"},))
+            t1 = threading.Thread(target=settings_store.update_env, args=({"LLM_BASE_URL": "https://llm.example"},))
             t2 = threading.Thread(target=settings_store.update_env, args=({"LLM_MODEL": "new-model"},))
             t1.start(); time.sleep(0.05); t2.start(); t1.join(); t2.join()
         final = self.env_file.read_text(encoding="utf-8")
-        self.assertIn("ASTRA_MAX_LEVERAGE=7.0", final, "风控保存被并发写静默丢弃（P0-2 回归）")
+        self.assertIn("LLM_BASE_URL=https://llm.example", final)
         self.assertIn("LLM_MODEL=new-model", final, "通知/模型保存被并发写静默丢弃")
 
     def test_concurrent_update_and_remove_are_serialized(self):
         self.env_file.write_text("ASTRA_MAX_LEVERAGE=5.0\nLLM_MODEL=keep\n", encoding="utf-8")
         with patch.object(Path, "read_text", self._slow_read()):
-            t1 = threading.Thread(target=settings_store.update_env, args=({"ASTRA_MAX_LEVERAGE": "9.0"},))
+            t1 = threading.Thread(target=settings_store.update_env, args=({"LLM_BASE_URL": "https://llm.example"},))
             t2 = threading.Thread(target=settings_store.remove_env, args=({"LLM_MODEL"},))
             t1.start(); time.sleep(0.05); t2.start(); t1.join(); t2.join()
         final = self.env_file.read_text(encoding="utf-8")
-        self.assertIn("ASTRA_MAX_LEVERAGE=9.0", final)
+        self.assertIn("LLM_BASE_URL=https://llm.example", final)
         self.assertNotIn("LLM_MODEL", final)
 
     def test_rmw_holds_process_lock_and_not_only_the_write(self):
@@ -127,8 +127,8 @@ class EnvWriteLockTests(_SandboxBase):
             return real_lock(target)
 
         with patch.object(settings_store, "file_lock", spy):
-            settings_store.update_env({"ASTRA_MAX_LEVERAGE": "6.0"})
-            settings_store.remove_env({"ASTRA_MAX_LEVERAGE"})
+            settings_store.update_env({"LLM_MODEL": "new-model"})
+            settings_store.remove_env({"LLM_MODEL"})
         self.assertEqual(len(entered), 2, "update_env/remove_env 必须各自持锁一次")
         self.assertTrue(all(str(settings_store.ENV_FILE) == e for e in entered))
         source = (ROOT / "astra_backend" / "settings_store.py").read_text(encoding="utf-8")

@@ -56,8 +56,7 @@ except Exception:
         def effective_atr_floor_ratio(tier: str = "") -> float:
             return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
 
-from scripts.okx_runtime import current_environment
-from scripts.risk_constants import demo_macro_counter_min_confidence, macro_counter_filter_enabled
+from scripts.risk_constants import macro_counter_min_confidence, macro_counter_filter_enabled
 
 try:
     from scripts.trader.sizing import size_for_stop_risk, estimate_portfolio_open_risk_r
@@ -226,9 +225,8 @@ def _apply_phase2b_entry_risk_controls(
     if macro_counter:
         macro_min_confidence = COUNTER_4H_MIN_CONFIDENCE
         local_trend = "bull" if is_long else "bear"
-        if (not is_scale_in and not counter_4h and _factor_4h_bias(f) == local_trend
-                and current_environment().simulated):
-            macro_min_confidence = demo_macro_counter_min_confidence()
+        if not is_scale_in and not counter_4h and _factor_4h_bias(f) == local_trend:
+            macro_min_confidence = macro_counter_min_confidence()
         if float(ai_conf or 0.0) < macro_min_confidence:
             return (
                 False,

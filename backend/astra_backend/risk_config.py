@@ -1,10 +1,11 @@
 """后台「风控管理页」的参数 schema、校验与读写辅助。
 
-单一事实源在 scripts/risk_constants.py（执行层 import 时读取 .env 生效）；
+执行层从后台保存的交易配置读取参数；
 本模块只负责：给前端渲染用的元数据、写入前的服务端校验、以及当前生效值读取。
 """
 from __future__ import annotations
 
+import math
 import os
 import time
 from typing import Any, Mapping
@@ -12,18 +13,12 @@ from typing import Any, Mapping
 from scripts.risk_constants import (
     DEFAULTS,
     RISK_ENV_KEYS,
-    MAX_RISK_REWARD_RATIO,
-    MAX_TAKE_PROFIT_ATR,
-    STOP_LOSS_ATR_MULT,
-    MIN_ENTRY_CONFIDENCE,
-    MIN_RISK_REWARD_RATIO,
-    SCALE_OUT_ENABLED,
-    SCALE_OUT_RATIO,
-    SCALE_OUT_TRIGGER_ATR,
     effective_daily_loss_limit,
     effective_max_positions,
     effective_single_asset_margin,
     effective_risk_per_trade,
+    trading_parameter,
+    macro_counter_min_confidence,
 )
 
 # 本进程读取单一事实源（= 读一次 .env）的时刻。后台/worker 是长驻进程：改完 .env 后
@@ -184,6 +179,75 @@ _PARAMS: list[dict[str, Any]] = [
      "type": "float", "min": 0.2, "max": 3.0, "step": 0.1, "unit": "× ATR", "display_scale": 1},
 ]
 
+_EXECUTION_PARAMS = [
+    {"key": "ASTRA_MACRO_COUNTER_FILTER", "group": "per_trade", "tier": "advanced",
+     "label": "启用大盘逆势过滤", "label_en": "Macro Countertrend Filter",
+     "desc": "以 BTC/ETH 4H 方向筛选山寨币的逆势入场。",
+     "type": "int", "min": 0, "max": 1, "step": 1, "unit": "", "display_scale": 1, "control": "switch"},
+    {"key": "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE", "group": "per_trade", "tier": "advanced",
+     "label": "顺标的逆大盘首开最低置信度", "label_en": "Macro Countertrend Initial Entry Confidence",
+     "desc": "模拟盘和实盘共用。仅用于顺标的自身 4H 的首开，实际值受普通开仓和逆 4H 门槛约束。",
+     "type": "float", "min": 0, "max": 100, "step": 1, "unit": "%", "display_scale": 1},
+    {"key": "ASTRA_MIN_STOP_LOSS_ATR_MULT", "group": "stop_loss", "tier": "advanced",
+     "label": "初始止损最小宽度", "label_en": "Minimum Initial Stop Distance",
+     "desc": "初始止损须满足有效 ATR 的最低倍数。0 表示关闭该距离校验。",
+     "type": "float", "min": 0, "max": 10, "step": 0.05, "unit": "× ATR", "display_scale": 1},
+    {"key": "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES", "group": "exit_strategy", "tier": "advanced",
+     "label": "AI 主动平仓冷却", "label_en": "AI Close Minimum Holding Time",
+     "desc": "风险可控时，限制 AI 过早主动平仓。0 表示关闭冷却。",
+     "type": "float", "min": 0, "max": 1440, "step": 5, "unit": "分钟", "display_scale": 1},
+    {"key": "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE", "group": "exit_strategy", "tier": "advanced",
+     "label": "AI 紧急平仓最低置信度", "label_en": "Emergency AI Close Confidence",
+     "desc": "达到该置信度时允许跳过 AI 主动平仓冷却。",
+     "type": "float", "min": 85, "max": 100, "step": 1, "unit": "%", "display_scale": 1},
+    {"key": "ASTRA_SMART_MARKET_DIST_PCT", "group": "per_trade", "tier": "advanced",
+     "label": "智能路由市价距离", "label_en": "Smart Routing Market Distance",
+     "desc": "智能委托模式下，计划价接近执行盘口时采用市价单的距离阈值。",
+     "type": "float", "min": 0, "max": 0.1, "step": 0.0001, "unit": "%", "display_scale": 100},
+    {"key": "ASTRA_SMART_MARKET_CONFIDENCE", "group": "per_trade", "tier": "advanced",
+     "label": "智能路由高置信度阈值", "label_en": "Smart Routing High Confidence",
+     "desc": "智能委托模式下，用于判断能否采用市价单的高置信度阈值。",
+     "type": "float", "min": 0, "max": 100, "step": 1, "unit": "%", "display_scale": 1},
+    {"key": "ASTRA_MAX_PRICE_CROSS_PCT", "group": "per_trade", "tier": "advanced",
+     "label": "限价最大穿价幅度", "label_en": "Maximum Price Crossing",
+     "desc": "限价穿过参考价的幅度超过此值时拒绝入场。",
+     "type": "float", "min": 0, "max": 1, "step": 0.0001, "unit": "%", "display_scale": 100},
+    {"key": "ASTRA_MAX_PRICE_FAR_PCT", "group": "per_trade", "tier": "advanced",
+     "label": "限价最大偏离幅度", "label_en": "Maximum Limit Order Distance",
+     "desc": "限价与参考价距离超过此值时拒绝入场。",
+     "type": "float", "min": 0, "max": 1, "step": 0.001, "unit": "%", "display_scale": 100},
+    {"key": "ASTRA_MAX_VENUE_PRICE_DRIFT_PCT", "group": "per_trade", "tier": "advanced",
+     "label": "执行盘口最大偏离", "label_en": "Maximum Venue Price Drift",
+     "desc": "实际执行盘口相对行情基准的最大允许偏离。0 表示关闭该项校验。",
+     "type": "float", "min": 0, "max": 1, "step": 0.0001, "unit": "%", "display_scale": 100},
+    {"key": "ASTRA_MAX_VENUE_SPREAD_PCT", "group": "per_trade", "tier": "advanced",
+     "label": "执行盘口最大点差", "label_en": "Maximum Venue Spread",
+     "desc": "执行盘口买卖差价相对最新价的上限。0 表示关闭该项校验。",
+     "type": "float", "min": 0, "max": 1, "step": 0.0001, "unit": "%", "display_scale": 100},
+    {"key": "ASTRA_TP_AMEND_MIN_STEP_ATR", "group": "exit_strategy", "tier": "advanced",
+     "label": "止盈调整最小步长", "label_en": "Minimum Take-Profit Amendment",
+     "desc": "按 ATR 计算的最小止盈改动幅度，执行层另有价格比例底线。",
+     "type": "float", "min": 0, "max": 10, "step": 0.05, "unit": "× ATR", "display_scale": 1},
+    {"key": "ASTRA_TP_ALLOW_ADVERSE", "group": "exit_strategy", "tier": "advanced",
+     "label": "允许收紧止盈目标", "label_en": "Allow Closer Take-Profit Target",
+     "desc": "开启后，AI 可在首次分批止盈前把目标移向入场方向。",
+     "type": "int", "min": 0, "max": 1, "step": 1, "unit": "", "display_scale": 1, "control": "switch"},
+    {"key": "ASTRA_SCALE_OUT_LEGS_ENABLED", "group": "exit_strategy", "tier": "advanced",
+     "label": "启用交易所双腿保护", "label_en": "Exchange Scale-Out Protection Legs",
+     "desc": "模拟盘和实盘使用同一个开关。开启后由交易所双腿负责分批保护。",
+     "type": "int", "min": 0, "max": 1, "step": 1, "unit": "", "display_scale": 1, "control": "switch"},
+    {"key": "ASTRA_SHADOW_EVAL_ENABLED", "group": "per_trade", "tier": "advanced",
+     "label": "启用影子评估记录", "label_en": "Record Shadow Evaluation",
+     "desc": "记录策略的离线对照信号。",
+     "type": "int", "min": 0, "max": 1, "step": 1, "unit": "", "display_scale": 1, "control": "switch"},
+    {"key": "ASTRA_NEWS_FRESH_TTL_SECONDS", "group": "per_trade", "tier": "advanced",
+     "label": "新闻风险信号有效期", "label_en": "News Risk Signal Freshness",
+     "desc": "新闻快照可复用的最长时间。0 表示每轮重新抓取。",
+     "type": "float", "min": 0, "max": 86400, "step": 30, "unit": "秒", "display_scale": 1},
+]
+
+_PRESET_PARAMS = tuple(p["key"] for p in _PARAMS)
+_PARAMS.extend(_EXECUTION_PARAMS)
 _INDEX = {p["key"]: p for p in _PARAMS}
 
 # ── 优质预设套件（一键应用；values 为原生单位，必须通过本 schema 校验） ──
@@ -216,7 +280,7 @@ SUITES: list[dict[str, Any]] = [
              "单笔 1R 风险 2%，单币累计集中度上限 30%，盈亏比区间 2.0~3.5，止损冷静期 30 分钟。"
              "当底仓建立可观浮盈后允许顺势追加 1 次，浮盈达 2.0x ATR 时自动平仓 35% 锁定利润并将止损推至成本保本，"
              "日亏 5% 熔断。兼顾收益爆发力与防守底线。",
-     "values": {key: DEFAULTS[key] for key in DEFAULTS}},
+     "values": {key: DEFAULTS[key] for key in _PRESET_PARAMS}},
     {"id": "aggressive", "name": "激进", "tagline": "高频活跃大单边 · 经验交易者专用",
      "desc": "专为追求高周转率与大单边行情的资深交易者打造。杠杆区间放宽至 6x~9.9x，单笔仓位上限提升至 40%，"
              "单笔 1R 风险放大至 4.5%，单币集中度放宽至 48%，盈亏比下限放宽至 1.4:1、上限拉伸至 5.0:1，"
@@ -291,7 +355,7 @@ def high_risk_changes(values: dict[str, Any]) -> list[dict[str, Any]]:
             value = float(values[key])
         except (TypeError, ValueError):
             continue
-        if value < threshold:
+        if not math.isfinite(value) or value < threshold:
             continue
         label = next((p.get("label", key) for p in _PARAMS if p.get("key") == key), key)
         out.append({"key": key, "label": label, "value": value, "threshold": threshold})
@@ -303,19 +367,16 @@ def schema() -> dict[str, Any]:
     params = [
         {**p, "high_risk_at": HIGH_RISK_LIMITS.get(str(p.get("key")))} for p in _PARAMS
     ]
-    return {"groups": GROUPS, "params": params, "high_risk_phrase": HIGH_RISK_PHRASE}
+    return {"groups": GROUPS, "params": params, "high_risk_phrase": HIGH_RISK_PHRASE, "scope": "demo_and_live"}
 
 
 def current_values() -> dict[str, float | int]:
-    """当前生效值（原生单位）：读进程环境变量（update_env 会同步刷新），缺省回退默认值。"""
-    out: dict[str, float | int] = {}
-    for p in _PARAMS:
-        raw = os.environ.get(p["key"], "")
-        try:
-            out[p["key"]] = int(float(raw)) if p["type"] == "int" else float(raw)
-        except (TypeError, ValueError):
-            out[p["key"]] = DEFAULTS[p["key"]]
-    return out
+    """Configured values, including saves from another backend process."""
+    from astra_backend.settings_store import trading_settings_path
+    from astra_backend.trading_settings import read
+
+    values = {**os.environ, **read(trading_settings_path())}
+    return {key: trading_parameter(key, values) for key in RISK_ENV_KEYS}
 
 
 def reload_risk_constants() -> None:
@@ -368,7 +429,7 @@ def process_values() -> dict[str, float | int]:
         "ASTRA_LIMIT_ORDER_TTL_MINUTES": rc.LIMIT_ORDER_TTL_MINUTES,
         "ASTRA_LIMIT_ORDER_DRIFT_ATR": rc.LIMIT_ORDER_DRIFT_ATR,
     }
-    return {key: mapping.get(key, DEFAULTS.get(key, 0)) for key in RISK_ENV_KEYS}
+    return {key: mapping[key] if key in mapping else rc.trading_parameter(key) for key in RISK_ENV_KEYS}
 
 
 def process_freshness() -> dict[str, Any]:
@@ -376,10 +437,13 @@ def process_freshness() -> dict[str, Any]:
     loaded_at = _LOADED_AT
     env_mtime: float | None = None
     try:
-        from astra_backend.settings_store import ENV_FILE  # 惰性导入：避免与设置存储互相牵制
+        from astra_backend.settings_store import ENV_FILE, trading_settings_path
 
-        if os.path.exists(ENV_FILE):
-            env_mtime = os.path.getmtime(ENV_FILE)
+        source = trading_settings_path()
+        if not source.exists():
+            source = ENV_FILE
+        if source.exists():
+            env_mtime = source.stat().st_mtime
     except Exception:
         env_mtime = None
     stale = bool(env_mtime is not None and env_mtime > loaded_at + 1.0)
@@ -388,9 +452,8 @@ def process_freshness() -> dict[str, Any]:
         "env_file_mtime": env_mtime,
         "stale": stale,
         # 陈旧的判定与解释都给出，前端不自行编造文案
-        "note": ("本进程内的风控常量快照早于 .env 的最近一次修改——长驻进程（后台/worker）"
-                 "需重启才同步；交易子进程每周期重启，下一周期即用新值。"
-                 if stale else "本进程快照不早于 .env 最近修改。"),
+        "note": ("本进程的风控快照早于已保存的配置。新交易周期会读取最新配置。"
+                 if stale else "本进程的风控快照与已保存的配置同步。"),
     }
 
 
@@ -413,6 +476,8 @@ def effective_engine_values(usdt_available: float | None = None,
     权益缺失（None）时只给绝对封顶与不依赖权益的量，并把 `usdt_available_used` 显式标为
     None——绝不用 0 代填（缺失≠0）。池容量缺失时同样如实标注，不臆造持仓上限。
     """
+    import scripts.risk_constants as rc
+
     if pool_size is None:
         try:
             from scripts.instrument_pool import load_instruments
@@ -433,18 +498,20 @@ def effective_engine_values(usdt_available: float | None = None,
         "pool_size_used": pool_size,
         # 2026-10：目标 R:R 的下限由硬编码 2.2 改为跟随可配的硬底线 ——
         # 与下方「目标盈亏比 R:R」文案同源，避免"页面显示 1.6、提示词仍说 ≥2.2"。
-        "target_rr": round(max(1.4, float(MIN_RISK_REWARD_RATIO or 0.0)), 2),
-        "max_risk_reward": float(MAX_RISK_REWARD_RATIO),
-        "max_take_profit_atr": float(MAX_TAKE_PROFIT_ATR),
-        "stop_loss_atr_mult": float(STOP_LOSS_ATR_MULT),
+        "target_rr": round(max(1.4, float(rc.MIN_RISK_REWARD_RATIO or 0.0)), 2),
+        "max_risk_reward": float(rc.MAX_RISK_REWARD_RATIO),
+        "max_take_profit_atr": float(rc.MAX_TAKE_PROFIT_ATR),
+        "stop_loss_atr_mult": float(rc.STOP_LOSS_ATR_MULT),
         # 2026-10：标定带下沿 = **实际新开仓门禁**本身。原实现留了 78 硬地板，
         # 于是门禁配 68 时预算文本出现自相矛盾的「标定带 78%~86%（下沿=门禁 68%）」——
         # 模型会以为 68~77 的信号"必被物理拦截"而主动放弃（实测模型置信度带 75~82）。
-        "confidence_band": [float(MIN_ENTRY_CONFIDENCE or 0.0),
-                            float(MIN_ENTRY_CONFIDENCE or 0.0) + 8.0],
-        "scale_out_enabled": bool(SCALE_OUT_ENABLED),
-        "scale_out_ratio": float(SCALE_OUT_RATIO),
-        "scale_out_trigger_atr": float(SCALE_OUT_TRIGGER_ATR),
+        "confidence_band": [float(rc.MIN_ENTRY_CONFIDENCE or 0.0),
+                            float(rc.MIN_ENTRY_CONFIDENCE or 0.0) + 8.0],
+        "scale_out_enabled": bool(rc.SCALE_OUT_ENABLED),
+        "scale_out_ratio": float(rc.SCALE_OUT_RATIO),
+        "scale_out_trigger_atr": float(rc.SCALE_OUT_TRIGGER_ATR),
+        "macro_counter_filter_enabled": rc.macro_counter_filter_enabled(),
+        "macro_counter_entry_confidence": rc.macro_counter_min_confidence(),
         "usdt_available_used": usdt_available,
     }
 
@@ -454,6 +521,8 @@ def _coerce(param: dict[str, Any], value: Any) -> float | int:
         num = float(value)
     except (TypeError, ValueError):
         raise ValueError(f"{param['label']}: 必须是数字，收到 {value!r}")
+    if not math.isfinite(num):
+        raise ValueError(f"{param['label']}: 必须是有限数值")
     if param["type"] == "int":
         num = int(round(num))
     else:
@@ -471,6 +540,7 @@ def normalize(values: Mapping[str, Any]) -> dict[str, str]:
         raise ValueError(f"未知风控参数: {', '.join(sorted(unknown))}")
     parsed: dict[str, float | int] = {}
     errors: list[str] = []
+    before = current_values()
     for key, value in values.items():
         param = _INDEX[key]
         try:
@@ -478,22 +548,22 @@ def normalize(values: Mapping[str, Any]) -> dict[str, str]:
         except ValueError as exc:
             errors.append(str(exc))
     # 跨字段一致性：同向上限不应超过显式配置的总仓上限（0=自动 时由执行层按池容量钳制）
-    total = parsed.get("ASTRA_MAX_CONCURRENT_POSITIONS", current_values().get("ASTRA_MAX_CONCURRENT_POSITIONS", 0))
-    same = parsed.get("ASTRA_MAX_SAME_DIRECTION_POSITIONS", current_values().get("ASTRA_MAX_SAME_DIRECTION_POSITIONS", 3))
+    total = parsed.get("ASTRA_MAX_CONCURRENT_POSITIONS", before["ASTRA_MAX_CONCURRENT_POSITIONS"])
+    same = parsed.get("ASTRA_MAX_SAME_DIRECTION_POSITIONS", before["ASTRA_MAX_SAME_DIRECTION_POSITIONS"])
     if isinstance(total, (int, float)) and total > 0 and isinstance(same, (int, float)) and same > total:
         errors.append(f"同向持仓上限 ({same:g}) 不能高于最高持仓数 ({total:g})")
     # 杠杆区间一致性：下限不得越过上限（执行层虽有读时兜底钳制，配置面必须显式拒绝）
-    lev_min = parsed.get("ASTRA_MIN_LEVERAGE", current_values().get("ASTRA_MIN_LEVERAGE", DEFAULTS["ASTRA_MIN_LEVERAGE"]))
-    lev_max = parsed.get("ASTRA_MAX_LEVERAGE", current_values().get("ASTRA_MAX_LEVERAGE", DEFAULTS["ASTRA_MAX_LEVERAGE"]))
+    lev_min = parsed.get("ASTRA_MIN_LEVERAGE", before["ASTRA_MIN_LEVERAGE"])
+    lev_max = parsed.get("ASTRA_MAX_LEVERAGE", before["ASTRA_MAX_LEVERAGE"])
     if isinstance(lev_min, (int, float)) and isinstance(lev_max, (int, float)) and lev_min > lev_max:
         errors.append(f"杠杆下限 ({lev_min:g}x) 不能高于杠杆上限 ({lev_max:g}x)")
     # 盈亏比区间一致性：底线不得高于上限
-    rr_min = parsed.get("ASTRA_MIN_RISK_REWARD", current_values().get("ASTRA_MIN_RISK_REWARD", DEFAULTS["ASTRA_MIN_RISK_REWARD"]))
-    rr_max = parsed.get("ASTRA_MAX_RISK_REWARD", current_values().get("ASTRA_MAX_RISK_REWARD", DEFAULTS["ASTRA_MAX_RISK_REWARD"]))
+    rr_min = parsed.get("ASTRA_MIN_RISK_REWARD", before["ASTRA_MIN_RISK_REWARD"])
+    rr_max = parsed.get("ASTRA_MAX_RISK_REWARD", before["ASTRA_MAX_RISK_REWARD"])
     if isinstance(rr_min, (int, float)) and isinstance(rr_max, (int, float)) and rr_min > rr_max:
         errors.append(f"最小盈亏比底线 ({rr_min:g}) 不能高于最大盈亏比上限 ({rr_max:g})")
     # 分批止盈触发门槛护栏：不得低于 1.8x ATR，防止首批止盈先于止损被击穿（倒置为赢小输大结构）
-    scale_out_atr = parsed.get("ASTRA_SCALE_OUT_TRIGGER_ATR", current_values().get("ASTRA_SCALE_OUT_TRIGGER_ATR", DEFAULTS["ASTRA_SCALE_OUT_TRIGGER_ATR"]))
+    scale_out_atr = parsed.get("ASTRA_SCALE_OUT_TRIGGER_ATR", before["ASTRA_SCALE_OUT_TRIGGER_ATR"])
     if isinstance(scale_out_atr, (int, float)) and scale_out_atr < 1.8:
         errors.append(f"分批止盈触发门槛 ({scale_out_atr:g}x ATR) 不得低于 1.8x ATR，否则首批止盈在止损之前被击穿，导致盈亏比倒置（赢小输大）")
     if errors:

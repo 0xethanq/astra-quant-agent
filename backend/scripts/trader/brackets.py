@@ -238,16 +238,12 @@ def resolve_effective_order_mode(
     - Deeper pullback quotes fall back to 'limit' maker orders.
     - Missing/invalid live market price fails closed to 'limit'.
     """
+    from scripts.risk_constants import trading_parameter
+
     if smart_market_dist_pct is None:
-        try:
-            smart_market_dist_pct = float(os.getenv("ASTRA_SMART_MARKET_DIST_PCT", "0.0020"))
-        except (TypeError, ValueError):
-            smart_market_dist_pct = 0.0020
+        smart_market_dist_pct = trading_parameter("ASTRA_SMART_MARKET_DIST_PCT")
     if smart_market_confidence is None:
-        try:
-            smart_market_confidence = float(os.getenv("ASTRA_SMART_MARKET_CONFIDENCE", "82.0"))
-        except (TypeError, ValueError):
-            smart_market_confidence = 82.0
+        smart_market_confidence = trading_parameter("ASTRA_SMART_MARKET_CONFIDENCE")
     mode = str(configured_mode or "limit").strip().lower()
     if mode == "market":
         return "market"

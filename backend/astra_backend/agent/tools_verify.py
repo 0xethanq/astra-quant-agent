@@ -327,6 +327,15 @@ def _tool_backtest_risk_comparison(args: Dict[str, Any]) -> Dict[str, Any]:
     candidate_raw = args.get("candidate_risk_values") or {}
     if not isinstance(candidate_raw, dict) or not candidate_raw:
         return {"ok": False, "error": "请提供 candidate_risk_values 用于回测对比"}
+    supported = {"ASTRA_RISK_PER_TRADE_RATIO", "ASTRA_MIN_ENTRY_CONFIDENCE", "ASTRA_MIN_RISK_REWARD"}
+    unsupported = sorted(candidate_raw.keys() - supported)
+    if unsupported:
+        return {
+            "ok": False,
+            "error": "当前回测引擎只模拟单笔 1R 风险、最低开仓置信度和最低盈亏比。",
+            "unsupported_keys": unsupported,
+            "supported_keys": sorted(supported),
+        }
     # 通过同一校验口径先验证候选参数合法性
     normalized = risk_config.normalize(candidate_raw)
     cur_vals = risk_config.current_values()

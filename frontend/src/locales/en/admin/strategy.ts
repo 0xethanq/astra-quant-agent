@@ -45,6 +45,7 @@ export const enAdminStrategy = {
   riskPhraseLabel: 'Risk threshold exceeded — type confirmation phrase',
   riskPhrasePlaceholder: 'Type: {phrase}',
   riskSaveBtn: 'Save risk parameters',
+  riskMacroEntryEffective: 'When aligned with the instrument’s trend, initial entries against the broader market require {value}% confidence in live and demo.',
   riskSaving: 'Saving…',
   riskSnapshotTag: 'Snapshot archived: {hash}',
 

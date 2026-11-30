@@ -37,9 +37,9 @@ def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
     for key, raw_str in normalized_str.items():
         p_meta = schema_by_key.get(key, {})
         val: float | int = int(float(raw_str)) if p_meta.get("type") == "int" else float(raw_str)
-        parsed_updates[key] = val
         prev = before.get(key)
         if prev is None or abs(float(prev) - float(val)) > 1e-9:
+            parsed_updates[key] = val
             scale = float(p_meta.get("display_scale") or 1)
             unit = str(p_meta.get("unit") or "")
             diffs.append({
@@ -56,6 +56,14 @@ def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
     phrase = ""
     phrase_reason = ""
     warnings: List[str] = []
+    candidate = {**before, **parsed_updates}
+    if {"ASTRA_MACRO_COUNTER_MIN_CONFIDENCE", "ASTRA_COUNTER_4H_MIN_CONFIDENCE",
+        "ASTRA_MIN_ENTRY_CONFIDENCE", "ASTRA_MACRO_COUNTER_FILTER"} & parsed_updates.keys():
+        effective = risk_config.macro_counter_min_confidence(candidate)
+        if candidate["ASTRA_MACRO_COUNTER_FILTER"]:
+            warnings.append(f"模拟盘和实盘共用。顺标的逆大盘首开生效门槛为 {effective:g}%。")
+        else:
+            warnings.append("模拟盘和实盘共用。大盘逆势过滤关闭。")
     if high_risk:
         phrase = risk_config.HIGH_RISK_PHRASE
         phrase_reason = "；".join(
@@ -851,7 +859,7 @@ def _propose_ops_action(args: Dict[str, Any]) -> Dict[str, Any]:
 WRITE_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "name": "propose_risk_update",
-        "description": "生成「风控参数/预设套件」变更提案卡片（不直接写盘，须用户点击确认后生效）。",
+        "description": "生成模拟盘与实盘共用的风控变更提案。先读取当前参数，只修改用户指定的设置，由超级管理员确认后生效。",
         "parameters": {
             "type": "object",
             "properties": {

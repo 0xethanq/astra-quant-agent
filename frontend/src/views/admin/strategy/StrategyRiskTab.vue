@@ -45,8 +45,15 @@ const orderModeOptions = computed(() => [
 ]);
 
 const isScaleOutEnabled = computed(() => Boolean(formValues.ASTRA_SCALE_OUT_ENABLED ?? riskState.value?.values?.ASTRA_SCALE_OUT_ENABLED));
+const changedValues = computed(() => Object.fromEntries(
+  Object.entries(formValues).filter(([key, value]) => value !== riskState.value?.values?.[key]),
+));
 
 const activeAudit = computed(() => previewResult.value?.risk_audit || riskState.value?.risk_audit || {});
+const macroEntryConfidence = computed(() => (
+  previewResult.value?.valid ? previewResult.value.macro_counter_entry_confidence
+    : riskState.value?.macro_counter_entry_confidence
+));
 const requiresHighRiskPhrase = computed(() => Boolean(previewResult.value?.high_risk));
 const expectedPhrase = computed(() => String(previewResult.value?.high_risk_phrase || schema.value?.high_risk_phrase || 'HIGH RISK'));
 
@@ -57,7 +64,7 @@ const isPhraseInvalid = computed(() => {
 });
 
 const canSave = computed(() => {
-  if (!props.isSuperadmin || saving.value) return false;
+  if (!props.isSuperadmin || saving.value || !Object.keys(changedValues.value).length) return false;
   if (previewResult.value && previewResult.value.valid === false) return false;
   if (requiresHighRiskPhrase.value) {
     return confirmPhrase.value.trim().toUpperCase() === expectedPhrase.value.toUpperCase();
@@ -69,6 +76,7 @@ watch(
   () => riskState.value?.values,
   (vals) => {
     if (!vals || typeof vals !== 'object') return;
+    for (const key of Object.keys(formValues)) delete formValues[key];
     for (const [k, v] of Object.entries(vals)) {
       formValues[k] = v as number | boolean;
     }
@@ -108,7 +116,7 @@ async function runPreview() {
   try {
     previewResult.value = await api('/api/v1/admin/control-plane/risk/preview', {
       method: 'POST',
-      body: JSON.stringify({ values: { ...formValues } }),
+      body: JSON.stringify({ values: changedValues.value }),
     });
   } catch {
     /* non-blocking preview */
@@ -179,7 +187,7 @@ async function saveRisk() {
     const res = await api('/api/v1/admin/control-plane/risk/save', {
       method: 'POST',
       body: JSON.stringify({
-        values: { ...formValues },
+        values: changedValues.value,
         confirmation: confirmPhrase.value.trim(),
         auto_snapshot: true,
       }),
@@ -303,6 +311,9 @@ async function saveRisk() {
           </span>
         </div>
 
+        <p v-if="macroEntryConfidence != null" class="st-muted">
+          {{ t('admin.strategy.riskMacroEntryEffective', undefined, { value: macroEntryConfidence }) }}
+        </p>
         <p v-if="previewResult?.error" role="alert" class="st-err-line">{{ previewResult.error }}</p>
         <ul v-if="(activeAudit?.issues || []).length" class="st-issue-list">
           <li v-for="iss in activeAudit.issues" :key="iss.code">
@@ -331,7 +342,16 @@ async function saveRisk() {
             <code class="mono st-env-key">{{ param.key }}</code>
           </div>
           <div class="st-input-wrap">
+            <BaseSwitch
+              v-if="param.control === 'switch'"
+              :id="`rk-${param.key}`"
+              :model-value="Boolean(formValues[param.key])"
+              :label="isEn ? (param.label_en || param.label) : param.label"
+              :disabled="!isSuperadmin"
+              @update:model-value="updateDisplayValue(param, $event ? '1' : '0')"
+            />
             <input
+              v-else
               :id="`rk-${param.key}`"
               type="number"
               inputmode="decimal"

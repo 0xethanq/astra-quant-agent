@@ -161,8 +161,23 @@ class PromptRiskBudgetAlignmentTests(_SandboxBase):
             "ASTRA_COUNTER_4H_MIN_CONFIDENCE": f"置信度 >= {self.rc.COUNTER_4H_MIN_CONFIDENCE:g}%",
             "ASTRA_LIMIT_ORDER_TTL_MINUTES": f"TTL {self.rc.LIMIT_ORDER_TTL_MINUTES} 分钟",
             "ASTRA_LIMIT_ORDER_DRIFT_ATR": f"偏离现价 > {self.rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR",
+            "ASTRA_MACRO_COUNTER_FILTER": "逆 BTC/ETH 大盘 4H" if self.rc.macro_counter_filter_enabled() else "大盘逆势过滤已关闭",
+            "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": f"可按 {self.rc.macro_counter_min_confidence():g}% 门槛评估",
+            "ASTRA_MIN_STOP_LOSS_ATR_MULT": f"{self.rc.minimum_stop_loss_atr_multiplier():g} × max",
+            "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": "AI 主动平仓冷却",
+            "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE": "紧急豁免门槛",
+            "ASTRA_SMART_MARKET_DIST_PCT": "智能委托看距市价",
+            "ASTRA_SMART_MARKET_CONFIDENCE": "高置信度",
+            "ASTRA_MAX_PRICE_CROSS_PCT": "限价穿价上限",
+            "ASTRA_MAX_PRICE_FAR_PCT": "偏离上限",
+            "ASTRA_MAX_VENUE_PRICE_DRIFT_PCT": "执行盘口偏离上限",
+            "ASTRA_MAX_VENUE_SPREAD_PCT": "点差上限",
+            "ASTRA_TP_AMEND_MIN_STEP_ATR": "止盈调整至少",
+            "ASTRA_TP_ALLOW_ADVERSE": "收紧止盈目标",
+            "ASTRA_SCALE_OUT_LEGS_ENABLED": "交易所双腿保护",
         }
-        self.assertEqual(set(required), set(self.rc.RISK_ENV_KEYS),
+        scheduler_only = {"ASTRA_SHADOW_EVAL_ENABLED", "ASTRA_NEWS_FRESH_TTL_SECONDS"}
+        self.assertEqual(set(required), set(self.rc.RISK_ENV_KEYS) - scheduler_only,
                          f"覆盖表必须覆盖全部 {len(self.rc.RISK_ENV_KEYS)} 个旋钮")
         missing = [key for key, needle in required.items() if needle not in text]
         self.assertEqual(missing, [], f"以下旋钮对模型不可见: {missing}")

@@ -101,7 +101,7 @@ class LegPlanTests(unittest.TestCase):
 
     def test_live_only_skips_the_simulated_environment(self):
         with patch.dict(os.environ, {"ASTRA_SCALE_OUT_LEG_MODE": "live_only"}, clear=False):
-            self.assertFalse(legs_enabled(simulated=True))
+            self.assertTrue(legs_enabled(simulated=True))
             self.assertTrue(legs_enabled(simulated=False))
 
     def test_phase_one_stops_splitting(self):

@@ -362,8 +362,9 @@ class AgentWriteProposalsAndApprovalTests(_AgentSandboxCase):
         target_lev = 4.0 if abs(cur_lev - 4.0) > 0.1 else 3.0
         item_safe = agent_tools_write.build_proposal_item(
             "propose_risk_update",
-            {"values": {"ASTRA_MAX_LEVERAGE": target_lev}},
+            {"values": {"ASTRA_MAX_LEVERAGE": target_lev, "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": 74}},
         )
+        self.assertIn("顺标的逆大盘首开生效门槛为 74%", item_safe["warnings"][0])
         item_risky = agent_tools_write.build_proposal_item(
             "propose_risk_update",
             {"values": {"ASTRA_SINGLE_ASSET_EQUITY_RATIO": 1.0}},
@@ -392,7 +393,12 @@ class AgentWriteProposalsAndApprovalTests(_AgentSandboxCase):
         self.assertEqual(res["status"], "applied")
         self.assertEqual(len(res["results"]), 1)
         self.assertTrue(res["snapshot_hash"])
-        self.assertIn(f"ASTRA_MAX_LEVERAGE={target_lev}", self.env_file.read_text(encoding="utf-8"))
+        from astra_backend import settings_store
+        from astra_backend.trading_settings import read
+
+        saved = read(settings_store.trading_settings_path())
+        self.assertEqual(float(saved["ASTRA_MAX_LEVERAGE"]), target_lev)
+        self.assertEqual(float(saved["ASTRA_MACRO_COUNTER_MIN_CONFIDENCE"]), 74)
 
         audit_log = Path(os.environ["ASTRA_AUDIT_FILE"]).read_text(encoding="utf-8")
         self.assertIn('"via":"agent"', audit_log)

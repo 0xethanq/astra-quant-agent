@@ -170,6 +170,9 @@ def get_control_plane_state(
             "process_values": risk_config.process_values(),
             "file_vs_process": risk_config.file_vs_process_diff(),
             "risk_audit": risk_config.audit_risk_consistency(r_values),
+            "macro_counter_entry_confidence": (
+                risk_config.macro_counter_min_confidence(r_values) if r_values["ASTRA_MACRO_COUNTER_FILTER"] else None
+            ),
             "suites": risk_config.SUITES,
             "schema": risk_config.schema(),
         },
@@ -379,29 +382,23 @@ def control_plane_risk_preview(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     patch.update(payload.values)
 
-    candidate = {**before, **patch}
     valid = True
     error = ""
     normalized: dict[str, float | int] = dict(before)
     try:
-        norm_strs = risk_config.normalize(candidate if patch else before)
+        norm_strs = risk_config.normalize(patch)
         for k, raw_val in norm_strs.items():
-            normalized[k] = int(float(raw_val)) if isinstance(before.get(k), int) and k in {"ASTRA_MAX_CONCURRENT_POSITIONS", "ASTRA_MAX_SAME_DIRECTION_POSITIONS", "ASTRA_STOP_COOLDOWN_MINUTES", "ASTRA_MAX_SCALE_IN_COUNT", "ASTRA_SCALE_OUT_ENABLED", "ASTRA_LIMIT_ORDER_TTL_MINUTES"} else float(raw_val)
+            normalized[k] = int(raw_val) if isinstance(before[k], int) else float(raw_val)
     except ValueError as exc:
         valid = False
         error = str(exc)
-        for k, v in candidate.items():
-            try:
-                normalized[k] = float(v)
-            except (TypeError, ValueError):
-                pass
 
     high_risk = risk_config.high_risk_changes(patch)
     audit = risk_config.audit_risk_consistency(normalized)
     changed = [
         {"key": k, "before": before.get(k), "after": normalized.get(k)}
         for k in sorted(patch)
-        if k in before and str(before.get(k)) != str(normalized.get(k))
+        if k in before and before[k] != normalized[k]
     ]
     return {
         "valid": valid,
@@ -411,6 +408,9 @@ def control_plane_risk_preview(
         "high_risk_phrase": risk_config.HIGH_RISK_PHRASE if high_risk else "",
         "changed": changed,
         "preview_values": normalized,
+        "macro_counter_entry_confidence": (
+            risk_config.macro_counter_min_confidence(normalized) if normalized["ASTRA_MACRO_COUNTER_FILTER"] else None
+        ),
     }
 
 

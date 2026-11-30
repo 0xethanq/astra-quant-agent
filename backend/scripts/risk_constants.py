@@ -1,7 +1,6 @@
 """ASTRA 执行层风控参数 —— 单一事实源 (Single Source of Truth).
 
-所有硬风控阈值集中在此，按环境变量读取；后台「风控管理页」写入 .env 后，
-交易引擎子进程在下一个巡检周期 import 本模块时自动生效（无需重启）。
+交易进程启动时加载后台保存的风控配置，旧环境变量提供首次迁移的值。
 
 约定：
 - 每个参数的环境变量键以 ASTRA_ 前缀命名，默认值与历史硬编码值完全一致；
@@ -12,14 +11,84 @@
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 from pathlib import Path
+from typing import Mapping
 
 _THIS_DIR = Path(__file__).resolve().parent
 _PROJECT_ROOT = _THIS_DIR.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
+
+# ── 默认值表（供后台风控管理页 schema 引用，键 = 环境变量名） ────
+# 注意：必须是字面量默认值，绝不能引用上面「已按 .env 解析」的常量——
+# 否则后台进程在用户应用过套件后重启，DEFAULTS 会被 .env 污染，
+# 导致「均衡波段」套件写入用户当前值、UI「默认」提示失真。
+DEFAULTS = {
+    "ASTRA_PORTFOLIO_RISK_BUDGET_USDT": 0.0,
+    "ASTRA_MAX_TOTAL_EXPOSURE_USDT": 0.0,
+    "ASTRA_MAX_CONCURRENT_POSITIONS": 0,
+    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 4,
+    "ASTRA_MAX_MARGIN_EQUITY_RATIO": 0.20,
+    "ASTRA_SINGLE_ASSET_EQUITY_RATIO": 0.30,
+    "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": 600.0,
+    "ASTRA_MIN_LEVERAGE": 2.0,
+    "ASTRA_MAX_LEVERAGE": 5.0,
+    "ASTRA_RISK_PER_TRADE_RATIO": 0.02,
+    "ASTRA_MAX_RISK_PER_TRADE_USDT": 0.0,
+    "ASTRA_MIN_RISK_REWARD": 2.0,
+    "ASTRA_MAX_RISK_REWARD": 3.5,
+    "ASTRA_MIN_ENTRY_CONFIDENCE": 68.0,
+    "ASTRA_STOP_LOSS_ATR_MULT": 2.0,
+    "ASTRA_MAX_DAILY_LOSS_USDT": 150.0,
+    "ASTRA_DAILY_LOSS_EQUITY_RATIO": 0.05,
+    "ASTRA_TIME_STOP_HOURS": 4.0,
+    "ASTRA_TIME_STOP_ATR_BAND": 0.15,
+    "ASTRA_STOP_COOLDOWN_MINUTES": 30,
+    "ASTRA_MAX_SCALE_IN_COUNT": 1,
+    "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": 0.008,
+    "ASTRA_MIN_SCALE_IN_CONFIDENCE": 75.0,
+    "ASTRA_SCALE_OUT_ENABLED": 1,
+    "ASTRA_SCALE_OUT_RATIO": 0.35,
+    "ASTRA_SCALE_OUT_TRIGGER_ATR": 2.00,
+    "ASTRA_MAX_TAKE_PROFIT_ATR": 4.20,
+    "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 3.0,
+    "ASTRA_COUNTER_4H_RISK_SCALE": 0.5,
+    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 80.0,
+    "ASTRA_LIMIT_ORDER_TTL_MINUTES": 90,
+    "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.2,
+    "ASTRA_MACRO_COUNTER_FILTER": 1,
+    "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": 72.0,
+    "ASTRA_MIN_STOP_LOSS_ATR_MULT": 1.35,
+    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": 0.0,
+    "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE": 92.0,
+    "ASTRA_SMART_MARKET_DIST_PCT": 0.0020,
+    "ASTRA_SMART_MARKET_CONFIDENCE": 82.0,
+    "ASTRA_MAX_PRICE_CROSS_PCT": 0.005,
+    "ASTRA_MAX_PRICE_FAR_PCT": 0.50,
+    "ASTRA_MAX_VENUE_PRICE_DRIFT_PCT": 0.005,
+    "ASTRA_MAX_VENUE_SPREAD_PCT": 0.003,
+    "ASTRA_TP_AMEND_MIN_STEP_ATR": 0.25,
+    "ASTRA_TP_ALLOW_ADVERSE": 0,
+    "ASTRA_SCALE_OUT_LEGS_ENABLED": 1,
+    "ASTRA_SHADOW_EVAL_ENABLED": 0,
+    "ASTRA_NEWS_FRESH_TTL_SECONDS": 900.0,
+}
+
+RISK_ENV_KEYS = tuple(DEFAULTS.keys())
+
+# ── 单一实例（审计批6）─────────────────────────────────────────────────
+# 本文件既能被 `import risk_constants`（scripts/ 在 sys.path 上，交易脚本走这条）
+# 也能被 `import scripts.risk_constants`（仓库根在 sys.path 上，后端/测试走这条）导入。
+# Python 对这两个名字会创建**两个模块对象**，各自独立读一次 .env，于是"单一事实源"
+# 名不副实：测试 `importlib.reload(risk_constants)` 之后，`scripts.risk_constants` 里
+# 仍是旧值（反向亦然），而 sizing/execution 引用的是后者。
+# 这里把自己同时登记到两个名字下：先执行者胜出，后来者直接命中 sys.modules，不再二次执行。
+for _alias in ("risk_constants", "scripts.risk_constants"):
+    sys.modules.setdefault(_alias, sys.modules[__name__])
+del _alias
 
 # 独立运行（cron/手动）时也要拿到 .env 里的最新风控配置；backend 调度路径下重复加载无害。
 try:
@@ -27,6 +96,35 @@ try:
     _load_dotenv(_PROJECT_ROOT / ".env")
 except Exception:
     pass
+
+
+from astra_backend.trading_settings import CONTROL_KEYS, config_path, load_into_environment
+
+load_into_environment(config_path(_PROJECT_ROOT), (*RISK_ENV_KEYS, *CONTROL_KEYS))
+
+
+def trading_parameter(key: str, values: Mapping[str, str | None] | None = None) -> float | int:
+    """Read the native value, including legacy boolean encodings."""
+    env = os.environ if values is None else values
+    default = DEFAULTS[key]
+    raw = env.get(key)
+    if key == "ASTRA_SCALE_OUT_LEGS_ENABLED" and key not in env:
+        return int(str(env.get("ASTRA_SCALE_OUT_LEG_MODE") or "").strip().lower() != "off")
+    if key in {"ASTRA_MACRO_COUNTER_FILTER", "ASTRA_TP_ALLOW_ADVERSE", "ASTRA_SHADOW_EVAL_ENABLED",
+               "ASTRA_SCALE_OUT_LEGS_ENABLED"}:
+        flag = str(raw or "").strip().lower()
+        if flag in {"1", "true", "yes", "on"}:
+            return 1
+        if flag in {"0", "false", "no", "off"}:
+            return 0
+        return default
+    try:
+        number = float(raw)
+        if math.isfinite(number):
+            return int(number) if isinstance(default, int) else number
+    except (TypeError, ValueError):
+        pass
+    return default
 
 
 def _env_float(key: str, default: float) -> float:
@@ -134,47 +232,6 @@ PORTFOLIO_RISK_BUDGET_USDT = _env_float("ASTRA_PORTFOLIO_RISK_BUDGET_USDT", 0.0)
 # 根本不该发）。
 MAX_TOTAL_EXPOSURE_USDT = _env_float("ASTRA_MAX_TOTAL_EXPOSURE_USDT", 0.0)
 
-# ── 默认值表（供后台风控管理页 schema 引用，键 = 环境变量名） ────
-# 注意：必须是字面量默认值，绝不能引用上面「已按 .env 解析」的常量——
-# 否则后台进程在用户应用过套件后重启，DEFAULTS 会被 .env 污染，
-# 导致「均衡波段」套件写入用户当前值、UI「默认」提示失真。
-DEFAULTS = {
-    "ASTRA_PORTFOLIO_RISK_BUDGET_USDT": 0.0,
-    "ASTRA_MAX_TOTAL_EXPOSURE_USDT": 0.0,
-    "ASTRA_MAX_CONCURRENT_POSITIONS": 0,
-    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 4,
-    "ASTRA_MAX_MARGIN_EQUITY_RATIO": 0.20,
-    "ASTRA_SINGLE_ASSET_EQUITY_RATIO": 0.30,
-    "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": 600.0,
-    "ASTRA_MIN_LEVERAGE": 2.0,
-    "ASTRA_MAX_LEVERAGE": 5.0,
-    "ASTRA_RISK_PER_TRADE_RATIO": 0.02,
-    "ASTRA_MAX_RISK_PER_TRADE_USDT": 0.0,
-    "ASTRA_MIN_RISK_REWARD": 2.0,
-    "ASTRA_MAX_RISK_REWARD": 3.5,
-    "ASTRA_MIN_ENTRY_CONFIDENCE": 68.0,
-    "ASTRA_STOP_LOSS_ATR_MULT": 2.0,
-    "ASTRA_MAX_DAILY_LOSS_USDT": 150.0,
-    "ASTRA_DAILY_LOSS_EQUITY_RATIO": 0.05,
-    "ASTRA_TIME_STOP_HOURS": 4.0,
-    "ASTRA_TIME_STOP_ATR_BAND": 0.15,
-    "ASTRA_STOP_COOLDOWN_MINUTES": 30,
-    "ASTRA_MAX_SCALE_IN_COUNT": 1,
-    "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": 0.008,
-    "ASTRA_MIN_SCALE_IN_CONFIDENCE": 75.0,
-    "ASTRA_SCALE_OUT_ENABLED": 1,
-    "ASTRA_SCALE_OUT_RATIO": 0.35,
-    "ASTRA_SCALE_OUT_TRIGGER_ATR": 2.00,
-    "ASTRA_MAX_TAKE_PROFIT_ATR": 4.20,
-    "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 3.0,
-    "ASTRA_COUNTER_4H_RISK_SCALE": 0.5,
-    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 80.0,
-    "ASTRA_LIMIT_ORDER_TTL_MINUTES": 90,
-    "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.2,
-}
-
-RISK_ENV_KEYS = tuple(DEFAULTS.keys())
-
 
 def effective_max_positions(pool_size: int) -> int:
     """并发持仓上限 = min(配置值或池容量, 池容量)；同向上限再钳制不超过总仓上限。"""
@@ -217,26 +274,25 @@ ATR_FLOOR_RATIOS: dict[str, float] = {
 
 def minimum_stop_loss_atr_multiplier() -> float:
     """Runtime minimum distance for the initial protective stop."""
-    try:
-        return float(os.getenv("ASTRA_MIN_STOP_LOSS_ATR_MULT", "1.35") or 0.0)
-    except (TypeError, ValueError):
-        return 1.35
+    return float(trading_parameter("ASTRA_MIN_STOP_LOSS_ATR_MULT"))
 
 
 def macro_counter_filter_enabled() -> bool:
-    flag = (os.getenv("ASTRA_MACRO_COUNTER_FILTER") or "1").strip().lower()
-    return flag not in {"0", "false", "no", "off"}
+    return bool(trading_parameter("ASTRA_MACRO_COUNTER_FILTER"))
 
 
-def demo_macro_counter_min_confidence() -> float:
-    """Confidence floor for a new DEMO entry aligned with the instrument's 4H trend."""
-    try:
-        confidence = float(os.getenv("ASTRA_DEMO_MACRO_COUNTER_MIN_CONFIDENCE") or "72")
-    except ValueError:
-        return COUNTER_4H_MIN_CONFIDENCE
+def macro_counter_min_confidence(values: Mapping[str, float | int] | None = None) -> float:
+    """Confidence floor for a new entry aligned with the instrument's 4H trend."""
+    if values is None:
+        confidence = trading_parameter("ASTRA_MACRO_COUNTER_MIN_CONFIDENCE")
+        entry_min, counter_min = MIN_ENTRY_CONFIDENCE, COUNTER_4H_MIN_CONFIDENCE
+    else:
+        confidence = values["ASTRA_MACRO_COUNTER_MIN_CONFIDENCE"]
+        entry_min = values["ASTRA_MIN_ENTRY_CONFIDENCE"]
+        counter_min = values["ASTRA_COUNTER_4H_MIN_CONFIDENCE"]
     if not 0.0 <= confidence <= 100.0:
-        return COUNTER_4H_MIN_CONFIDENCE
-    return max(MIN_ENTRY_CONFIDENCE, min(confidence, COUNTER_4H_MIN_CONFIDENCE))
+        return counter_min
+    return max(entry_min, min(confidence, counter_min))
 
 
 def effective_atr_floor_ratio(tier: str = "") -> float:
@@ -264,15 +320,3 @@ def effective_risk_per_trade(pool_risk_usd: float = 0.0, usdt_available: float =
     if ratio_cap > 0:
         return round(min(min(caps), ratio_cap), 4) if caps else ratio_cap
     return min(caps) if caps else 0.0
-
-
-# ── 单一实例（审计批6）─────────────────────────────────────────────────
-# 本文件既能被 `import risk_constants`（scripts/ 在 sys.path 上，交易脚本走这条）
-# 也能被 `import scripts.risk_constants`（仓库根在 sys.path 上，后端/测试走这条）导入。
-# Python 对这两个名字会创建**两个模块对象**，各自独立读一次 .env，于是"单一事实源"
-# 名不副实：测试 `importlib.reload(risk_constants)` 之后，`scripts.risk_constants` 里
-# 仍是旧值（反向亦然），而 sizing/execution 引用的是后者。
-# 这里把自己同时登记到两个名字下：先执行者胜出，后来者直接命中 sys.modules，不再二次执行。
-for _alias in ("risk_constants", "scripts.risk_constants"):
-    sys.modules.setdefault(_alias, sys.modules[__name__])
-del _alias

@@ -450,18 +450,24 @@ def _tool_get_risk_config(args: Dict[str, Any]) -> Dict[str, Any]:
     from astra_backend import risk_config
 
     group = str(args.get("group") or "").strip()
+    raw_keys = args.get("keys")
+    keys = {key for key in raw_keys if isinstance(key, str)} if isinstance(raw_keys, list) else set()
     sc = risk_config.schema()
     params = sc.get("params") or []
     if group:
         params = [p for p in params if p.get("group") == group]
+    if keys:
+        params = [p for p in params if p.get("key") in keys]
+    current = risk_config.current_values()
     return {
+        "scope": sc["scope"],
         "groups": sc.get("groups"),
         "params": params,
         "suites": [
             {"id": s["id"], "name": s["name"], "tagline": s.get("tagline"), "values": s.get("values")}
             for s in risk_config.SUITES
         ],
-        "current_values": risk_config.current_values(),
+        "current_values": {param["key"]: current[param["key"]] for param in params},
         "file_vs_process": risk_config.file_vs_process_diff(),
         "effective_engine_values": risk_config.effective_engine_values(None),
         "high_risk_phrase": risk_config.HIGH_RISK_PHRASE,
@@ -1156,11 +1162,12 @@ READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     },
     {
         "name": "get_risk_config",
-        "description": "查询当前 32 项物理风控参数 schema、预设套件（保守/平衡/激进）、当前值、进程漂移及高危阈值。",
+        "description": "查询模拟盘与实盘共用的风控、订单路由和出场设置，包括可修改项、当前值及生效值。生成变更前用此工具核对参数。",
         "parameters": {
             "type": "object",
             "properties": {
                 "group": {"type": "string", "description": "可选分组过滤：exposure/exit_strategy/per_trade/stop_loss/pyramiding"},
+                "keys": {"type": "array", "items": {"type": "string"}, "description": "可选：仅查看指定参数键"},
             },
         },
     },

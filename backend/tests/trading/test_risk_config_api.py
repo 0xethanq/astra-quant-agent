@@ -141,10 +141,11 @@ class RiskConfigApiTests(unittest.TestCase):
         self.assertEqual(values["ASTRA_MAX_SAME_DIRECTION_POSITIONS"], 5)
         self.assertAlmostEqual(values["ASTRA_MAX_MARGIN_EQUITY_RATIO"], 0.15)
         self.assertAlmostEqual(values["ASTRA_TIME_STOP_HOURS"], 12.0)
-        # .env 沙箱文件与进程环境同步
-        env_text = settings_store.ENV_FILE.read_text(encoding="utf-8")
-        self.assertIn("ASTRA_MAX_SAME_DIRECTION_POSITIONS=5", env_text)
-        self.assertIn("ASTRA_MAX_MARGIN_EQUITY_RATIO=0.15", env_text)
+        from astra_backend.trading_settings import read
+
+        saved = read(settings_store.trading_settings_path())
+        self.assertEqual(saved["ASTRA_MAX_SAME_DIRECTION_POSITIONS"], "5")
+        self.assertEqual(saved["ASTRA_MAX_MARGIN_EQUITY_RATIO"], "0.15")
         self.assertAlmostEqual(float(os.environ["ASTRA_TIME_STOP_HOURS"]), 12.0)
         # GET 再读一致
         again = self.client.get("/api/v1/admin/risk", headers=headers).json()["values"]
@@ -198,8 +199,7 @@ class RiskConfigApiTests(unittest.TestCase):
                                 json={"confirmation": "reset risk"})
         self.assertEqual(good.status_code, 200, good.text)
         self.assertAlmostEqual(good.json()["values"]["ASTRA_MIN_RISK_REWARD"], float(DEFAULTS["ASTRA_MIN_RISK_REWARD"]))
-        self.assertNotIn("ASTRA_MIN_RISK_REWARD", os.environ)
-        self.assertNotIn("ASTRA_MIN_RISK_REWARD", settings_store.ENV_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(float(os.environ["ASTRA_MIN_RISK_REWARD"]), DEFAULTS["ASTRA_MIN_RISK_REWARD"])
 
     # ── 优质预设套件 ──
     def test_suites_exposed_and_valid(self):
@@ -208,8 +208,11 @@ class RiskConfigApiTests(unittest.TestCase):
         suites = body["suites"]
         self.assertEqual({s["id"] for s in suites}, {"conservative", "balanced", "aggressive"})
         from astra_backend.risk_config import normalize
+        preset_keys = set(suites[0]["values"])
+        self.assertLess(preset_keys, RISK_KEYS)
+        self.assertNotIn("ASTRA_MACRO_COUNTER_MIN_CONFIDENCE", preset_keys)
         for s in suites:
-            self.assertEqual(set(s["values"]), RISK_KEYS, f"套件 {s['id']} 未覆盖全部参数")
+            self.assertEqual(set(s["values"]), preset_keys)
             normalize(s["values"])  # 越界会 raise
 
     def test_apply_suite_writes_env_and_explicit_override_wins(self):
@@ -222,7 +225,9 @@ class RiskConfigApiTests(unittest.TestCase):
         self.assertEqual(values["ASTRA_MIN_ENTRY_CONFIDENCE"], 85.0)     # 稳健套件高门禁
         self.assertEqual(values["ASTRA_MAX_LEVERAGE"], 2.0)              # 显式值覆盖套件值
         self.assertEqual(res.json()["applied_suite"], "conservative")
-        self.assertIn("ASTRA_MAX_SCALE_IN_COUNT=0", settings_store.ENV_FILE.read_text(encoding="utf-8"))
+        from astra_backend.trading_settings import read
+
+        self.assertEqual(read(settings_store.trading_settings_path())["ASTRA_MAX_SCALE_IN_COUNT"], "0")
 
     def test_unknown_suite_rejected(self):
         headers = self.login("admin", "InitialAdmin123456")

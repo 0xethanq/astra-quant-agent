@@ -72,6 +72,32 @@ class MaskForwardingTests(unittest.TestCase):
         self.assertEqual(SS.mask.__module__, "astra_backend.settings_store")
 
 
+class TradingSettingsTests(_Base):
+    def test_backend_changes_capture_legacy_values_without_writing_dotenv(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from astra_backend.trading_settings import load_into_environment, read
+
+        original = "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES=60\nASTRA_ADMIN_TOKEN=example-token\n"
+        self._write(original)
+        os.environ["ASTRA_AI_CLOSE_MIN_HOLD_MINUTES"] = "60"
+        os.environ["ASTRA_ADMIN_TOKEN"] = "example-token"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            updates = ({"ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": "74"}, {"ASTRA_ORDER_MODE": "smart"})
+            for task in [pool.submit(SS.update_env, update) for update in updates]:
+                task.result()
+        path = SS.trading_settings_path()
+        saved = read(path)
+        self.assertEqual(saved["ASTRA_MACRO_COUNTER_MIN_CONFIDENCE"], "74")
+        self.assertEqual(saved["ASTRA_ORDER_MODE"], "smart")
+        self.assertEqual(float(saved["ASTRA_AI_CLOSE_MIN_HOLD_MINUTES"]), 60)
+        self.assertNotIn("ASTRA_ADMIN_TOKEN", saved)
+        self.assertEqual(self._read(), original)
+
+        os.environ["ASTRA_MACRO_COUNTER_MIN_CONFIDENCE"] = "81"
+        load_into_environment(path, ("ASTRA_MACRO_COUNTER_MIN_CONFIDENCE",))
+        self.assertEqual(os.environ["ASTRA_MACRO_COUNTER_MIN_CONFIDENCE"], "74")
+
+
 class IsMaskedTests(unittest.TestCase):
     def test_empty_and_none_are_not_masked(self):
         self.assertIs(SS.is_masked(""), False)

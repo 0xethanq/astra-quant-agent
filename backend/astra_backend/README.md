@@ -47,10 +47,14 @@
 ### L1 启动与装配
 
 `app.py`（FastAPI 装配，`include_router` 8 个路由）、`scheduler.py`、
-`spawn.py`、`web_shell.py`、`seo.py`、`config.py`、`settings_store.py`、`version.py`、
+`spawn.py`、`web_shell.py`、`seo.py`、`config.py`、`settings_store.py`、`trading_settings.py`、`version.py`、
 `dependencies.py`、`routers/`。
 
 **这一层不要拆。** 它们是进程入口，改动收益低、回归面是整个服务。
+
+策略配置和 Agent 提案共用 `risk_config.py` 的参数定义。首次保存交易设置时，会把当前值导入
+`data/trading_settings.json`，后续以该文件为准。模拟盘和实盘读取同一份设置，新交易进程在启动时加载。
+策略快照记录风控值，可在后台回滚。部署启动配置和账号凭据按原有路径加载。
 
 ### L2 HTTP 边界 — `routers/`
 

@@ -194,11 +194,10 @@ def preflight_reconcile_and_housekeeping(*,
         harvester_script = os.path.join(WORKSPACE_DIR, "scripts", "news_sentiment_harvester.py")
         if os.path.exists(harvester_script):
             import time as _time
+            from scripts.risk_constants import trading_parameter
+
             news_cache = os.path.join(WORKSPACE_DIR, "data", "news_sentiment.json")
-            try:
-                news_fresh_ttl = float(os.getenv("ASTRA_NEWS_FRESH_TTL_SECONDS", "900") or 900)
-            except (TypeError, ValueError):
-                news_fresh_ttl = 900.0
+            news_fresh_ttl = trading_parameter("ASTRA_NEWS_FRESH_TTL_SECONDS")
             _skip_harvester = False
             if news_fresh_ttl > 0 and os.path.exists(news_cache):
                 try:

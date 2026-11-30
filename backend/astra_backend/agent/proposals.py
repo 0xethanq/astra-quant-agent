@@ -80,7 +80,7 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
             return {"ok": True, "detail": "已重置全部风控参数为出厂基线"}
 
         merged: Dict[str, Any] = {}
-        if payload.get("suite_id"):
+        if payload.get("suite_id") and not payload.get("values"):
             merged.update(risk_config.suite_values(str(payload["suite_id"])))
         if isinstance(payload.get("values"), dict):
             merged.update(payload["values"])
