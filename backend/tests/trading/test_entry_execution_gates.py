@@ -15,9 +15,12 @@
 """
 
 import io
+import os
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
+from scripts import okx_runtime
 from scripts.trader.entry_execution import execute_entry_scan, submitted_bracket
 
 INST = "BTC-USDT-SWAP"
@@ -35,6 +38,7 @@ class Harness:
             "atr": 500.0, "price": 100000.0, "sz": 3.0, "minSz": 0.01, "position": None,
             "risk_per_trade_usd": 50.0, "size_below_exchange_min": False, "max_leverage": 0,
         }
+        self.other_factors = []
         self.brain = {}
         self.tradfi_ok = True
         self.clamp_returns = (5.0, False)
@@ -52,7 +56,7 @@ class Harness:
 
     def run(self):
         kwargs = dict(
-            all_factors=[self.factor], brain_cache=self.brain, cb_active=False,
+            all_factors=[self.factor, *self.other_factors], brain_cache=self.brain, cb_active=False,
             entries_blocked=self.entries_blocked, executed_actions=self.actions,
             pending_inst_ids=set(),
             trackers=self.trackers, usdt_available=1000.0, ASSET_MARGIN_CAP=500.0,
@@ -216,6 +220,25 @@ class EntryAcceptedTest(unittest.TestCase):
         self.assertEqual(h.messages[0][0], "ok")
         self.assertEqual(len(h.notified), 1, "开仓成功要通知")
         self.assertTrue(h.pyramiding == (False, "no") or True)
+
+    def test_macro_counter_demo_entry_reaches_submission_with_reduced_size(self):
+        h = self._brain(conf=74)
+        h.entry_conf_gate = 70
+        h.other_factors = [
+            {**h.factor, "trend_4h_bearish": True},
+            {**h.factor, "instId": "ETH-USDT-SWAP", "name": "ETH", "trend_4h_bearish": True},
+        ]
+        alt = "SOL-USDT-SWAP"
+        h.factor.update(instId=alt, name="SOL", trend_4h_bullish=True)
+        h.brain[alt] = h.brain.pop(INST)
+        demo = okx_runtime.OKXEnvironment("demo", "", "", "")
+        settings = {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_DEMO_MACRO_COUNTER_MIN_CONFIDENCE": "72"}
+        with patch.dict(os.environ, settings), patch.object(okx_runtime, "_FROZEN_ENVIRONMENT", demo):
+            h.run()
+        self.assertEqual(len(h.submitted), 1)
+        args, _ = h.submitted[0]
+        self.assertEqual(args[0], alt)
+        self.assertAlmostEqual(args[3], 0.2)
 
     def test_notification_carries_the_clamped_leverage_not_a_hardcoded_three(self):
         """审计 D：曾恒写 3 —— 5x 仓实开也只通知「3x 杠杆」（票圈谎报）。"""

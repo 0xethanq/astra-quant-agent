@@ -524,7 +524,10 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
             for s in risk_config.SUITES:
                 self.assertIn(k, s["values"])
         self.assertIn("组合在途风险预算上限", budget)
-        self.assertIn("逆 4H 顺势降权约束", budget)
+        self.assertIn(
+            f"逆标的自身 4H 趋势: 置信度 >= {risk_constants.COUNTER_4H_MIN_CONFIDENCE:g}%",
+            budget,
+        )
         self.assertIn("限价挂单生命周期", budget)
 
     def test_tiered_atr_floors(self):

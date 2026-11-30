@@ -13,7 +13,7 @@ for _p in (str(ROOT), str(ROOT / "scripts")):
         sys.path.insert(0, _p)
 
 import scripts.ai_brain_trader as abt
-from scripts import risk_constants as rc
+from scripts import okx_runtime, risk_constants as rc
 from scripts.brain import packages as brain_packages
 from scripts.trader import entry_execution
 
@@ -68,7 +68,11 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
             {"instId": "ETH-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
             {"instId": "SOL-USDT-SWAP", "tier": "tier_2_momentum", "atr": 0.8, "trend_4h_bullish": True, "trend_4h_bearish": False},
         ]
-        with patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_MIN_STOP_LOSS_ATR_MULT": "1.35"}, clear=False):
+        live = okx_runtime.OKXEnvironment("live", "", "", "")
+        with (
+            patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_MIN_STOP_LOSS_ATR_MULT": "1.35"}),
+            patch.object(okx_runtime, "_FROZEN_ENVIRONMENT", live),
+        ):
             # SOL locally looks 4H bull, but BTC+ETH are 4H bear -> conf=72 (<80) blocked
             ok_low, _, _, why = entry_execution._apply_phase2b_entry_risk_controls(
                 is_long=True,
@@ -131,6 +135,50 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
             )
             self.assertTrue(ok_short)
             self.assertAlmostEqual(full_sz, 50.0, places=4)
+
+    def test_demo_macro_permission_applies_to_aligned_new_entries_in_both_directions(self):
+        demo = okx_runtime.OKXEnvironment("demo", "", "", "")
+        settings = {
+            "ASTRA_MACRO_COUNTER_FILTER": "1",
+            "ASTRA_DEMO_MACRO_COUNTER_MIN_CONFIDENCE": "",
+            "ASTRA_MIN_STOP_LOSS_ATR_MULT": "1.35",
+        }
+        with patch.dict(os.environ, settings), patch.object(okx_runtime, "_FROZEN_ENVIRONMENT", demo):
+            for is_long in (True, False):
+                leader_bias = {"trend_4h_bullish": not is_long, "trend_4h_bearish": is_long}
+                leaders = [
+                    {"instId": inst_id, **leader_bias}
+                    for inst_id in ("BTC-USDT-SWAP", "ETH-USDT-SWAP")
+                ]
+                alt = {"instId": "SOL-USDT-SWAP", "atr": 0.8}
+                aligned = {**alt, "trend_4h_bullish": is_long, "trend_4h_bearish": not is_long}
+                args = {
+                    "is_long": is_long, "f": aligned, "ai_conf": 72.0, "limit_px": 100.0,
+                    "sl_px": 98.0 if is_long else 102.0, "actual_sz": 50.0,
+                    "ai_margin": 600.0, "ai_lever": 5.0, "ct_val": 1.0, "step_sz": 0.1,
+                    "min_sz": 0.1, "usdt_available": 5000.0, "asset_margin_cap": 1000.0,
+                    "all_factors": leaders, "trackers": {},
+                }
+                with self.subTest(is_long=is_long):
+                    ok, size, _, _ = entry_execution._apply_phase2b_entry_risk_controls(**args)
+                    self.assertTrue(ok)
+                    self.assertAlmostEqual(size, 25.0)
+                    for change, reason in (
+                        ({"ai_conf": 71.9}, "< 72%"),
+                        ({"is_scale_in": True}, "< 80%"),
+                        ({"f": alt}, "< 80%"),
+                        ({"f": {**alt, **leader_bias}}, "逆4H"),
+                        ({"sl_px": 99.5 if is_long else 100.5}, "止损过窄"),
+                    ):
+                        with self.subTest(change=change):
+                            allowed, _, _, why = entry_execution._apply_phase2b_entry_risk_controls(**(args | change))
+                            self.assertFalse(allowed)
+                            self.assertIn(reason, why)
+
+            self.assertIn("可按 72% 门槛评估", abt.build_risk_budget_text(5000.0))
+            for value, effective in (("76", 76.0), ("100", 80.0), ("nan", 80.0), ("0", rc.MIN_ENTRY_CONFIDENCE)):
+                with self.subTest(value=value), patch.dict(os.environ, {"ASTRA_DEMO_MACRO_COUNTER_MIN_CONFIDENCE": value}):
+                    self.assertEqual(rc.demo_macro_counter_min_confidence(), effective)
 
     def test_atr_floor_unified_across_risk_constants_and_packages(self):
         self.assertAlmostEqual(rc.apply_atr_floor(2.0, 500.0, "tier_2_momentum"), 4.0, places=4)

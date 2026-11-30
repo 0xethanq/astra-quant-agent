@@ -475,6 +475,20 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         return "[MISSING_CONTEXT:risk_budget]"
     # 动态取单一事实源对象（支持后台热重载与多用例隔离）
     import scripts.risk_constants as rc
+    from scripts.okx_runtime import current_environment
+
+    macro_gate = ""
+    if rc.macro_counter_filter_enabled():
+        macro_gate = (
+            f"- 逆 BTC/ETH 大盘 4H 的山寨币入场: 置信度 >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}%"
+            f"，风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x。"
+        )
+        if current_environment().simulated:
+            macro_gate += (
+                "OKX 模拟盘中，顺标的自身 4H 趋势的首次开仓"
+                f"可按 {rc.demo_macro_counter_min_confidence():g}% 门槛评估，仍使用上述风险缩放。"
+            )
+        macro_gate += "\n"
 
     # 风险预算按「实际可用余额」自适应推导：预设绝不写死绝对金额，避免与小资金账户(如 80U)冲突。
     _eq = float(usdt_available)
@@ -561,7 +575,8 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         )
         + f"- 止损后同标的冷静期: {rc.STOP_COOLDOWN_MINUTES} 分钟\n"
         + f"- 组合在途风险预算上限: Σ open_risk_R <= {rc.MAX_PORTFOLIO_OPEN_RISK_R:g}R (已保本/锁利仓位计 0R)\n"
-        + f"- 逆 4H 顺势降权约束: 置信度 >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}% 且风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x\n"
+        + f"- 逆标的自身 4H 趋势: 置信度 >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}% 且风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x\n"
+        + macro_gate
         + f"- 限价挂单生命周期: TTL {rc.LIMIT_ORDER_TTL_MINUTES} 分钟 / 偏离现价 > {rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR 自动撤单"
     )
     if _eq < 200.0:

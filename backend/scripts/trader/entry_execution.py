@@ -26,7 +26,6 @@ for f in all_factors:      # ← 搬走的就是这个循环
 from __future__ import annotations
 
 import json
-import os
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
@@ -56,6 +55,9 @@ except Exception:
         MAX_RISK_PER_TRADE_USDT = 0.0
         def effective_atr_floor_ratio(tier: str = "") -> float:
             return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
+
+from scripts.okx_runtime import current_environment
+from scripts.risk_constants import demo_macro_counter_min_confidence, macro_counter_filter_enabled
 
 try:
     from scripts.trader.sizing import size_for_stop_risk, estimate_portfolio_open_risk_r
@@ -169,8 +171,7 @@ def _is_macro_leader_counter_trend(
     all_factors: Optional[List[Dict[str, Any]]],
 ) -> Tuple[bool, str]:
     """联动 BTC/ETH 大盘 4H 方向：防山寨币因局部 4H 滞后在大盘单边熊市里逆势群多。"""
-    flag = str(os.getenv("ASTRA_MACRO_COUNTER_FILTER", "1") or "1").strip().lower()
-    if flag in ("0", "false", "no", "off"):
+    if not macro_counter_filter_enabled():
         return False, ""
     if not all_factors:
         return False, ""
@@ -213,7 +214,6 @@ def _apply_phase2b_entry_risk_controls(
     is_scale_in: bool = False,
 ) -> Tuple[bool, float, float, str]:
     """Phase 2B 入场风控前置：自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 1R仓位。"""
-    del is_scale_in
     counter_4h = _is_counter_4h(is_long, f)
     macro_counter, macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
     if counter_4h and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
@@ -223,13 +223,19 @@ def _apply_phase2b_entry_risk_controls(
             0.0,
             f"逆4H大势置信度不足 ({float(ai_conf or 0.0):.1f}% < {COUNTER_4H_MIN_CONFIDENCE:g}%)",
         )
-    if macro_counter and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
-        return (
-            False,
-            0.0,
-            0.0,
-            f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {COUNTER_4H_MIN_CONFIDENCE:g}%)",
-        )
+    if macro_counter:
+        macro_min_confidence = COUNTER_4H_MIN_CONFIDENCE
+        local_trend = "bull" if is_long else "bear"
+        if (not is_scale_in and not counter_4h and _factor_4h_bias(f) == local_trend
+                and current_environment().simulated):
+            macro_min_confidence = demo_macro_counter_min_confidence()
+        if float(ai_conf or 0.0) < macro_min_confidence:
+            return (
+                False,
+                0.0,
+                0.0,
+                f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {macro_min_confidence:g}%)",
+            )
     risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
 
     # 2026-11: 禁止用低于噪声底线的超紧止损诱导 size_for_stop_risk 反比放大仓位与手续费

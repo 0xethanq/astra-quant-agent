@@ -223,6 +223,22 @@ def minimum_stop_loss_atr_multiplier() -> float:
         return 1.35
 
 
+def macro_counter_filter_enabled() -> bool:
+    flag = (os.getenv("ASTRA_MACRO_COUNTER_FILTER") or "1").strip().lower()
+    return flag not in {"0", "false", "no", "off"}
+
+
+def demo_macro_counter_min_confidence() -> float:
+    """Confidence floor for a new DEMO entry aligned with the instrument's 4H trend."""
+    try:
+        confidence = float(os.getenv("ASTRA_DEMO_MACRO_COUNTER_MIN_CONFIDENCE") or "72")
+    except ValueError:
+        return COUNTER_4H_MIN_CONFIDENCE
+    if not 0.0 <= confidence <= 100.0:
+        return COUNTER_4H_MIN_CONFIDENCE
+    return max(MIN_ENTRY_CONFIDENCE, min(confidence, COUNTER_4H_MIN_CONFIDENCE))
+
+
 def effective_atr_floor_ratio(tier: str = "") -> float:
     """按标的波动分层返回最小 ATR/价格 比例地板（默认 0.008 = 0.80%）。"""
     return float(ATR_FLOOR_RATIOS.get(str(tier or "").strip(), 0.008))
