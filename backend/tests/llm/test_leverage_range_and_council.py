@@ -29,16 +29,20 @@ class RiskConstantsLeverageRangeTests(unittest.TestCase):
         code = (
             "import sys, types;"
             "_fake = types.ModuleType('astra_backend.config'); _fake.load_dotenv = lambda *a, **k: None;"
-            "_pkg = types.ModuleType('astra_backend'); _pkg.config = _fake;"
-            "sys.modules['astra_backend'] = _pkg; sys.modules['astra_backend.config'] = _fake;"
+            "_fake.settings = types.SimpleNamespace();"
+            "sys.modules['astra_backend.config'] = _fake;"
             "sys.path.insert(0, 'scripts');"
             "import risk_constants as rc;"
             "print(rc.MIN_LEVERAGE, rc.MAX_LEVERAGE, rc.DEFAULTS.get('ASTRA_MIN_LEVERAGE'))"
         )
         import subprocess
+        import tempfile
         base_env = {k: v for k, v in os.environ.items() if not k.startswith("ASTRA_")}
-        r = subprocess.run([sys.executable, "-c", code], env={**base_env, **env},
-                           capture_output=True, text=True, cwd=str(ROOT))
+        with tempfile.TemporaryDirectory() as data_dir:
+            r = subprocess.run([sys.executable, "-c", code],
+                               env={**base_env, **env, "ASTRA_DATA_DIR": data_dir},
+                               capture_output=True, text=True, cwd=str(ROOT))
+        self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
 
     def test_defaults(self):

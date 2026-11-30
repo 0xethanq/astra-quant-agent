@@ -91,6 +91,7 @@ class LegPlanTests(unittest.TestCase):
 
     def test_leg_mode_defaults_to_always_and_unknown_values_do_not_disable_protection(self):
         with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ASTRA_SCALE_OUT_LEGS_ENABLED", None)
             os.environ.pop("ASTRA_SCALE_OUT_LEG_MODE", None)
             self.assertEqual(leg_mode(), "always")
             os.environ["ASTRA_SCALE_OUT_LEG_MODE"] = "typo-mode"
@@ -99,8 +100,9 @@ class LegPlanTests(unittest.TestCase):
             self.assertEqual(leg_mode(), "off")
             os.environ.pop("ASTRA_SCALE_OUT_LEG_MODE", None)
 
-    def test_live_only_skips_the_simulated_environment(self):
+    def test_legacy_live_only_enables_protection_in_both_environments(self):
         with patch.dict(os.environ, {"ASTRA_SCALE_OUT_LEG_MODE": "live_only"}, clear=False):
+            os.environ.pop("ASTRA_SCALE_OUT_LEGS_ENABLED", None)
             self.assertTrue(legs_enabled(simulated=True))
             self.assertTrue(legs_enabled(simulated=False))
 
@@ -223,7 +225,7 @@ class LegSyncTests(unittest.TestCase):
 
     def test_leg_mode_off_does_nothing(self):
         okx = _FakeOkx(self._single_full_leg())
-        with patch.dict(os.environ, {"ASTRA_SCALE_OUT_LEG_MODE": "off"}, clear=False):
+        with patch.dict(os.environ, {"ASTRA_SCALE_OUT_LEG_MODE": "always", "ASTRA_SCALE_OUT_LEGS_ENABLED": "0"}):
             ok, detail = sync_position_legs("SUI-USDT-SWAP", "short", 4731, tp1_px=1.117,
                                            tp2_px=1.07, sl_px=1.18, ratio=0.5, min_sz=1,
                                            prec=0, px_prec=4, okx_rest=okx, state={})
