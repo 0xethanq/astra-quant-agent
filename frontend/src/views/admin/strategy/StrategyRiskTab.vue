@@ -441,7 +441,6 @@ async function saveRisk() {
 }
 .st-suite-card.is-active {
   border-color: var(--accent-line);
-  border-top: 2px solid var(--ds-color-brand);
   background-color: var(--ds-color-brand-subtle);
   box-shadow: var(--ds-shadow-card-hover);
 }

@@ -20,8 +20,6 @@
   border: 1px solid var(--ds-color-border-subtle);
   border-radius: var(--r-card);
   box-shadow: var(--ds-shadow-card);
-  backdrop-filter: blur(var(--ds-blur-glass)) saturate(165%);
-  -webkit-backdrop-filter: blur(var(--ds-blur-glass)) saturate(165%);
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 .card:hover {
@@ -106,7 +104,7 @@
 }
 .dsh-card-sub:hover {
   border-color: var(--ds-color-border-strong);
-  background-color: var(--ds-color-bg-hover);
+  background-color: var(--ds-color-bg-surface-2);
 }
 
 /* =========================================================================
@@ -165,8 +163,6 @@
   border-color: var(--ds-btn-secondary-border);
   color: var(--ds-btn-secondary-text);
   box-shadow: inset 0 1px 0 var(--ds-color-border-subtle);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
 }
 .btn-ghost:hover:not(:disabled) {
   background-color: var(--ds-btn-secondary-hover-bg);
@@ -381,7 +377,7 @@ textarea.input {
   overflow-x: auto;
   scrollbar-width: none;
   padding: 2px;
-  background-color: var(--ds-color-bg-surface-inset);
+  background-color: var(--ds-color-bg-surface-2);
   border: 1px solid var(--ds-color-border-subtle);
   border-radius: var(--r-ctl);
   user-select: none;
@@ -896,8 +892,8 @@ textarea.input {
   border: 1px solid var(--ds-color-border-default);
   border-radius: var(--r-float);
   box-shadow: var(--shadow-float);
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
 }
 /* 浮层内滚动区：独立滚动，滚动链不外溢到页面 */
 .scroll-y {

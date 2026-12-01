@@ -301,7 +301,6 @@ function isPhraseInvalid(phrase: string): boolean {
 <style scoped>
 .ap-card {
   border-color: var(--accent-line);
-  border-top: 2px solid var(--ds-color-brand);
 }
 .ap-head {
   gap: var(--ds-space-3);

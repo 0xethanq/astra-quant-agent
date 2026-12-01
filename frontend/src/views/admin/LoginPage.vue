@@ -311,8 +311,8 @@ async function handleLogin() {
   border-radius: var(--r-card);
   background-color: var(--ds-color-bg-overlay);
   background-image: var(--grad-surface);
-  backdrop-filter: blur(28px) saturate(185%);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   border: 1px solid var(--ds-color-border-default);
   border-top: 2px solid var(--ds-color-brand);
   box-shadow: var(--astra-shadow-dialog);

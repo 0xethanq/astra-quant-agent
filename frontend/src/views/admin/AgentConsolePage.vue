@@ -819,8 +819,8 @@ onBeforeUnmount(() => {
   min-height: 44px;
   border-bottom: 1px solid var(--ds-color-border-subtle);
   background-color: var(--surface-header);
-  backdrop-filter: blur(22px) saturate(175%);
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   flex-wrap: wrap;
 }
 .ag-topbar-left {
@@ -1162,10 +1162,8 @@ onBeforeUnmount(() => {
   padding: var(--ds-space-2) var(--ds-space-3);
   border: 1px solid var(--ds-color-border-default);
   border-radius: var(--r-card);
-  background-color: var(--ds-color-bg-surface-card);
+  background-color: var(--ds-color-bg-surface-1);
   background-image: var(--grad-surface);
-  backdrop-filter: blur(22px) saturate(175%);
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
   box-shadow: var(--ds-shadow-card);
   transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
