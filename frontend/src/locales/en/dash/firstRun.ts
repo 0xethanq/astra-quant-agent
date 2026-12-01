@@ -54,5 +54,5 @@ export const enDashFirstRun = {
   saveAndActivate: 'Save & Activate Trading System',
   saving: 'Saving and activating...',
   saveSuccess: 'Configuration saved! Connecting to venue and updating dashboard...',
-  disclosure: 'This program is free and charges you nothing. The author earns exchange rebates: signing up through the channels above means the exchange shares part of your trading fees with the author. Your own fee rate is unaffected, and orders carry the author\'s broker tag.',
+  disclosure: 'Exchange signup through an invitation and OKX order attribution are separate. Order attribution is off by default and can be enabled under Account Access. The project may receive rebates under exchange rules. Your account fees are set by the exchange.',
 };

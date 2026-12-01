@@ -136,7 +136,7 @@ const { run: executeUpdate, busy: updateRunning } = useAsyncAction(async () => {
 
 const phaseOk = computed(() => confirmPhrase.value.trim().toUpperCase() === 'UPDATE ASTRA');
 
-/** 注册通道：后端 `/api/v1/admin/about` 的 `channels`（链接与 OKX 经纪商 code 都来自接口）。
+/** 注册通道：后端 `/api/v1/admin/about` 的 `channels`（链接来自接口）。
  *  系统已收敛为 OKX 单交易所：这里只渲染 OKX 通道；后端 payload 若仍夹带已下线
  *  交易所的旧条目，按白名单过滤后静默跳过，不抛错。 */
 const CHANNEL_ORDER = ['okx'] as const;

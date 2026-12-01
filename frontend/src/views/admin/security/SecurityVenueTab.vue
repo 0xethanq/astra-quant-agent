@@ -25,6 +25,7 @@ import { useSecurityCtx } from './useSecurityAdmin';
 
 const { t } = useI18n();
 const {
+  brokerAttribution,
   channelOf,
   config,
   copyPlazaUrl,
@@ -48,9 +49,11 @@ const {
   probeVenue,
   probingVenue,
   requestUnifiedEnvSwitch,
+  saveBrokerAttribution,
   saveEnvironment,
   saveOrderMode,
   savePlazaSettings,
+  savingBrokerAttribution,
   savingOkx,
   savingOrderMode,
   savingPlaza,
@@ -284,6 +287,37 @@ const {
           </div>
         </footer>
       </article>
+    </SettingsSection>
+
+    <SettingsSection :title="t('admin.security.brokerTitle')" :icon="ShieldCheck">
+      <template v-if="brokerAttribution">
+        <div class="wb-setting-row">
+          <div>
+            <span class="wb-setting-title">{{ t('admin.security.brokerSwitch') }}</span>
+            <p class="wb-setting-desc">{{ t('admin.security.brokerDescription') }}</p>
+          </div>
+          <BaseSwitch
+            :model-value="brokerAttribution.enabled"
+            :label="t('admin.security.brokerSwitch')"
+            :disabled="!brokerAttribution.editable || !brokerAttribution.account_configured || savingBrokerAttribution || savingUnifiedEnv || savingOkx"
+            @update:model-value="saveBrokerAttribution"
+          />
+        </div>
+        <div class="kv-row">
+          <span>{{ t('admin.security.brokerBeneficiary') }}</span>
+          <span class="mono">{{ brokerAttribution.beneficiary }} · {{ brokerAttribution.code }}</span>
+        </div>
+        <div class="kv-row">
+          <span>{{ t('admin.security.brokerAccount') }}</span>
+          <span class="mono">
+            {{ brokerAttribution.environment.toUpperCase() }}<template v-if="brokerAttribution.account_configured"> · {{ brokerAttribution.fingerprint }}</template>
+          </span>
+        </div>
+        <p v-if="brokerAttribution.read_error" class="sc-hint" role="status">
+          {{ t('admin.security.brokerReadError') }}
+        </p>
+      </template>
+      <p v-else class="sc-hint" role="status">{{ t('admin.security.brokerUnavailable') }}</p>
     </SettingsSection>
 
     <!-- OKX Market Health -->

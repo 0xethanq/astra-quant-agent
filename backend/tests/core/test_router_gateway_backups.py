@@ -799,6 +799,23 @@ class RestoreBackupTests(_BackupBase):
         self.assertTrue((self.root / "data" / "ok.txt").exists())
         self.assertEqual(self._rec()[0][0], "backup.restore")
 
+    def test_archived_okx_consent_cannot_override_local_settings(self):
+        import io
+
+        target = self.root / "data" / BT.CONSENT_FILE
+        target.parent.mkdir(exist_ok=True)
+        target.write_text("{}", encoding="utf-8")
+        payload = b'{"demo": {}}'
+        member = tarfile.TarInfo(f"data/{BT.CONSENT_FILE}")
+        member.size = len(payload)
+        with tarfile.open(self.backups / "broker.tar.gz", "w:gz") as tar:
+            tar.addfile(member, io.BytesIO(payload))
+        result = BT.restore_backup_archive(
+            BackupRestoreRequest(archive_name="broker.tar.gz", confirmation="RESTORE ASTRA"),
+            x_astra_session="s")
+        self.assertEqual(result["restored_count"], 0)
+        self.assertEqual(target.read_text(encoding="utf-8"), "{}")
+
     def test_absolute_member_path_is_rejected(self):
         import io
         info = tarfile.TarInfo("/etc/evil")

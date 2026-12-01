@@ -137,16 +137,6 @@ def runtime_overview() -> dict[str, Any]:
     }
 
 
-def _effective_broker_tag() -> str:
-    """透传 `scripts.okx_rest.effective_broker_tag()`（懒导入）。
-
-    后台「关于」页展示的经纪商 code 必须与**实发订单上的 tag 同源** ——
-    页面显示一个值、订单带另一个值，正是"以为带着 tag 其实没带"这类事故的温床。
-    """
-    from scripts import okx_rest
-    return okx_rest.effective_broker_tag()
-
-
 def git(command: list[str]) -> str:
     try:
         result = subprocess.run(["git", *command], cwd=ROOT, text=True, capture_output=True, timeout=30)
@@ -495,8 +485,7 @@ def admin_about(
         "update": update,
         # 注册/返佣通道（后台「关于」页渲染成可复制入口）。
         # ⚠️ URL 走 settings（可被 OKX_INVITE_URL 覆盖，便于分发副本替换）。
-        # **刻意不含经纪商 code**（2026-09 仓库所有者拍板）：它是随订单发出去的归属
-        # 标识，不出现在任何用户看得到的界面上 —— 摆出来等于邀请别人照着改。
+        # Order attribution is managed separately in the OKX account settings.
         "channels": {
             "okx": {"name": "OKX", "invite_url": settings.okx_invite_url},
         },
@@ -828,10 +817,7 @@ def _invite_code(url: str) -> str:
 def _channel_payload() -> list[dict[str, Any]]:
     """OKX 系统官方通道的载荷。
 
-    ⚠️ **刻意不含经纪商 code**（2026-09，仓库所有者拍板）：那个值要跟订单一起发出去，
-    是归属标识，**不该出现在任何用户看得到的界面上** —— 摆出来等于邀请别人照着改。
-    订单带不带 tag 与它显示与否**无关**：`okx_rest._with_broker_tag` 是唯一出口，
-    无条件挂载（不看账户、不看 demo/live）。此前那个"管理员版"接口即因此删除。
+    订单经纪商归属在 OKX 账户设置中单独管理。
     """
     channels = _build_channels(CHANNEL_SPECS)
     return channels

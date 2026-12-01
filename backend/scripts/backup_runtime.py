@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from astra_backend.okx_broker import CONSENT_FILE
 from backup_upload import (
     calculate_sha256 as _up_calculate_sha256,
     upload_baidu as _up_upload_baidu,
@@ -48,6 +49,7 @@ MAGIC = b"ASTRAGCM"
 #: 何时可删：确认不再有任何旧魔数归档存在之后。
 LEGACY_MAGIC = b"R20GCM2\x00"
 MANDATORY_EXCLUDES = (
+    f"data/{CONSENT_FILE}", f"data/.{CONSENT_FILE}.lock",
     ".git/**", ".env", ".okx/**", ".bypy/**", "backups/**", "*/backups/**", "logs/**",
     "data/astra_admin.db*", "data/admin_auth.db*", "data/*.enc", "data/.*_key", "data/credentials/**",
     # 审计修复A3(2026-09-13)：凭证的第二落盘——LLM 明文键嵌在业务 JSON 里，

@@ -386,6 +386,12 @@ class CreateArchiveTests(_Sandbox):
         self.assertFalse(any("astra_admin.db" in n for n in names), "admin 库禁入")
         self.assertFalse(any("llm_models.json" in n for n in names), "审计A3：LLM 明文键禁入")
 
+    def test_broker_consent_is_not_portable(self):
+        (self.root / "data" / br.CONSENT_FILE).write_text("{}", encoding="utf-8")
+        path, _ = br.create_archive(self._job(), "20260101_0000")
+        with tarfile.open(path) as archive:
+            self.assertNotIn(f"data/{br.CONSENT_FILE}", archive.getnames())
+
     def test_job_level_excludes_are_applied(self):
         path, _ = br.create_archive(self._job(exclude=["data/kept.json"]), "20260101_0000")
         with tarfile.open(path) as tf:

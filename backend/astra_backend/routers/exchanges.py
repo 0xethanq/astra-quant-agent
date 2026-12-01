@@ -2,9 +2,11 @@
 from __future__ import annotations
 import json
 import time
-from typing import Any
+from typing import Any, Literal
 from fastapi import APIRouter, Header, HTTPException, Query
+from pydantic import BaseModel, StrictBool
 
+from astra_backend import okx_broker
 from astra_backend.config import settings, refresh_settings
 from astra_backend.settings_store import update_env
 from astra_backend.audit import record as audit_record
@@ -416,6 +418,54 @@ def admin_okx_runtime(x_astra_session: str | None = Header(default=None, alias="
     if not mode_configured:
         payload["not_ready_reason"] = "未配置 OKX API Key：请在后台「账户接入」填入当前档位（DEMO/LIVE）的 API Key / Secret Key / Passphrase 三件套；未配置时系统禁止一切交易。"
     return payload
+
+
+class OkxBrokerAttributionUpdate(BaseModel):
+    enabled: StrictBool
+    environment: Literal["demo", "live"]
+    fingerprint: str
+    code: str
+    beneficiary: str
+
+
+@router.get("/api/v1/admin/okx/broker-attribution")
+def read_okx_broker_attribution(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    actor = require_admin_header(x_astra_session=x_astra_session)
+    from scripts.okx_runtime import current_environment
+
+    return {**okx_broker.status(current_environment()), "editable": actor["role"] == "superadmin"}
+
+
+@router.put("/api/v1/admin/okx/broker-attribution")
+def update_okx_broker_attribution(
+    payload: OkxBrokerAttributionUpdate,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    actor = require_superadmin(x_astra_session)
+    from scripts.okx_runtime import current_environment
+
+    env = current_environment()
+    if payload.environment != env.mode:
+        raise HTTPException(status_code=409, detail="OKX environment changed. Reload the account settings.")
+    if payload.enabled and (
+        not env.configured
+        or payload.fingerprint != env.fingerprint
+        or payload.code != okx_broker.PROJECT_CODE
+        or payload.beneficiary != okx_broker.BENEFICIARY
+    ):
+        raise HTTPException(status_code=409, detail="OKX account or beneficiary changed. Review the account settings.")
+    result = okx_broker.save(env, payload.enabled)
+    app_attr("audit_record", audit_record)("okx.broker_attribution.update", "success", {
+        "actor": actor["username"],
+        "environment": env.mode,
+        "fingerprint": env.fingerprint,
+        "enabled": result["enabled"],
+        "code": result["code"],
+        "beneficiary": result["beneficiary"],
+    })
+    return {**result, "editable": True}
 
 
 @router.get("/api/v1/admin/okx/account-snapshot")

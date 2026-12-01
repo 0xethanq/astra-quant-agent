@@ -14,6 +14,17 @@ import {
 
 export type SecurityTabKey = 'venues' | 'pool' | 'emergency';
 
+interface OkxBrokerAttribution {
+  environment: 'demo' | 'live';
+  account_configured: boolean;
+  fingerprint: string;
+  code: string;
+  beneficiary: string;
+  enabled: boolean;
+  editable: boolean;
+  read_error: boolean;
+}
+
 export function useSecurityAdmin() {
   const toast = useToast();
   const { ask } = useConfirm();
@@ -23,6 +34,8 @@ export function useSecurityAdmin() {
 
   const config = ref<any>(null);
   const runtime = ref<any>(null);
+  const brokerAttribution = ref<OkxBrokerAttribution | null>(null);
+  const savingBrokerAttribution = ref(false);
   const channels = ref<any[]>([]);
   const channelOf = (key: string) => channels.value.find((c) => c.key === key) || null;
 
@@ -119,12 +132,14 @@ export function useSecurityAdmin() {
     loading.value = true;
     loadError.value = '';
     try {
-      const [cfg, rt] = await Promise.all([
+      const [cfg, rt, broker] = await Promise.all([
         api('/api/v1/admin/config'),
         api('/api/v1/admin/okx/runtime?refresh=1').catch(() => null),
+        api('/api/v1/admin/okx/broker-attribution').catch(() => null),
       ]);
       config.value = cfg;
       applyRuntime(rt);
+      brokerAttribution.value = broker;
       if (cfg?.editable?.okx_environment) {
         okxCredViewLive.value = cfg.editable.okx_environment === 'live';
       }
@@ -203,6 +218,38 @@ export function useSecurityAdmin() {
       toast.err(t('admin.security.errSaveFailed', undefined, { msg: e.message }));
     } finally {
       savingUnifiedEnv.value = false;
+    }
+  }
+
+  async function saveBrokerAttribution(enabled: boolean) {
+    const current = brokerAttribution.value;
+    if (!current?.editable || savingBrokerAttribution.value || (enabled && !current.account_configured)) return;
+    savingBrokerAttribution.value = true;
+    try {
+      if (enabled && !await ask({
+        title: t('admin.security.brokerConfirmTitle'),
+        desc: t('admin.security.brokerConfirmDesc', undefined, {
+          beneficiary: current.beneficiary,
+          code: current.code,
+          environment: current.environment.toUpperCase(),
+          account: current.fingerprint,
+        }),
+      })) return;
+
+      const { environment, fingerprint, code, beneficiary } = current;
+      const result = await api('/api/v1/admin/okx/broker-attribution', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled, environment, fingerprint, code, beneficiary }),
+      });
+      if (brokerAttribution.value === current) {
+        brokerAttribution.value = result;
+      }
+      toast.ok(t('admin.security.brokerSaved'));
+    } catch (e: any) {
+      toast.err(t('admin.security.errSaveFailed', undefined, { msg: e.message }));
+      brokerAttribution.value = await api('/api/v1/admin/okx/broker-attribution').catch(() => null);
+    } finally {
+      savingBrokerAttribution.value = false;
     }
   }
 
@@ -551,6 +598,7 @@ export function useSecurityAdmin() {
     activeTab,
     auth,
     bandFacts,
+    brokerAttribution,
     capitalAmountOk,
     capitalConfirm,
     capitalConfirmOk,
@@ -597,11 +645,13 @@ export function useSecurityAdmin() {
     probingVenue,
     requestUnifiedEnvSwitch,
     runtime,
+    saveBrokerAttribution,
     saveCapital,
     saveEnvironment,
     saveManualClose,
     saveOrderMode,
     savePlazaSettings,
+    savingBrokerAttribution,
     savingCapital,
     savingOkx,
     savingOrderMode,

@@ -19,6 +19,7 @@ from astra_backend.dependencies import ROOT, SCRIPTS_DIR, BACKUP_LOG_FILE, requi
 from astra_backend.schemas import BackupRequest, BackupRestoreRequest, SimpleBackupUpdateRequest, BackupCredentialUpdateRequest, BackupJobCreateRequest, BackupJobUpdateRequest, BackupJobRunRequest, BackupJobImportRequest, BackupVerifyRequest, BackupMethodsUpdate
 from astra_backend.backup_store import create_job as create_backup_job, delete_job as delete_backup_job, export_job as export_backup_job, get_job as get_backup_job, import_job as import_backup_job, list_jobs as list_backup_jobs, load_backup_methods, save_backup_methods, update_job as update_backup_job, validate_backup_job
 from astra_backend.backup_secrets import credential_status as backup_credential_status, save_credentials as save_backup_credentials
+from astra_backend.okx_broker import CONSENT_FILE
 from astra_backend.routers.gateway._shared import _get_root
 
 from fastapi import APIRouter
@@ -537,6 +538,8 @@ def restore_backup_archive(payload: BackupRestoreRequest, x_astra_admin_token: s
 
             extract_kwargs = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
             for member in members:
+                if Path(member.name).name in {CONSENT_FILE, f'.{CONSENT_FILE}.lock'}:
+                    continue
                 tar.extract(member, path=_get_root(), **extract_kwargs)
                 restored_files.append(member.name)
     finally:

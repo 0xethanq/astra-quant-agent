@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
 import astra_backend.app as api
+from astra_backend import okx_broker
 import astra_backend.config as config
 import astra_backend.okx_client as client_module
 import astra_backend.okx_trade_service as trade
@@ -26,6 +27,7 @@ class UnifiedPrivateChannelTests(unittest.TestCase):
         self.root = isolate_config(self)
         self.env_file = self.root / '.env'
         self.patch(runtime, 'ROOT', self.root)
+        self.patch(okx_broker, 'ROOT', self.root)
         self.patch(config, 'ROOT', self.root)
         self.patch(secrets, 'load_secrets', lambda: {})
         self.patch(config, 'load_encrypted_secrets', lambda: None)
@@ -119,8 +121,16 @@ class UnifiedPrivateChannelTests(unittest.TestCase):
         self.public.assert_not_called()
 
     def test_snapshot_and_entire_close_capture_one_environment(self):
+        self._assert_emergency_close(False)
+
+    def test_opted_in_emergency_close_keeps_the_authorized_account_tag(self):
+        self._assert_emergency_close(True)
+
+    def _assert_emergency_close(self, attribution_enabled):
         self.configure(self.keys())
         env = runtime.current_environment()
+        if attribution_enabled:
+            okx_broker.save(env, True)
         position = {'instId': 'BTC-USDT-SWAP', 'posSide': 'long', 'pos': '1', 'posId': 'P', 'mgnMode': 'cross'}
         closed = False
         def http(request, timeout=None):
@@ -142,11 +152,10 @@ class UnifiedPrivateChannelTests(unittest.TestCase):
             if path.endswith('/close-position'):
                 body = json.loads(request.data)
                 self.assertIs(body['autoCxl'], True)
-                # 2026-09：应急一键平仓也必须带经纪商 tag。此前本路径自己拼请求体、
-                # 绕过了 `_with_broker_tag` ⇒ 后台平掉的那些仓不计经纪商归属
-                # （OKX「经纪商指引」把「市价全平」明确列为需带 Broker code 的产单端点）。
-                self.assertEqual(body.get('tag'), rest.DEFAULT_OKX_BROKER_TAG,
-                                 "应急平仓漏了经纪商 tag —— 这批成交拿不到返佣")
+                if attribution_enabled:
+                    self.assertEqual(body.get('tag'), okx_broker.PROJECT_CODE)
+                else:
+                    self.assertNotIn('tag', body)
                 closed = True
             if path.endswith('/cancel-algos'):
                 self.assertEqual(json.loads(request.data), [{'algoId': 'A', 'instId': position['instId']}])
@@ -164,6 +173,39 @@ class UnifiedPrivateChannelTests(unittest.TestCase):
                 trade.fast_close_confirmed(p['close_token'], p['close_confirmation'])
             self.assertEqual(len(self.requests), count)
         self.public.assert_not_called()
+
+    def test_broker_opt_in_requires_current_account_and_explicit_confirmation(self):
+        self.configure(self.keys())
+        url = '/api/v1/admin/okx/broker-attribution'
+        self.assertEqual(self.client.get(url).status_code, 401)
+        state = self.client.get(url, headers=self.headers).json()
+        self.assertIs(state['enabled'], False)
+        payload = {key: state[key] for key in ('environment', 'fingerprint', 'beneficiary', 'code')}
+        payload['enabled'] = True
+        self.assertEqual(self.client.put(url, json=payload).status_code, 401)
+        api.admin_auth.create_user('operator', 'FakeOperatorPassword123', 'admin')
+        login = self.client.post('/api/v1/admin/auth/login', json={
+            'username': 'operator', 'password': 'FakeOperatorPassword123'})
+        self.assertEqual(login.status_code, 200)
+        operator = {'X-Astra-Session': login.json()['session_token']}
+        self.assertIs(self.client.get(url, headers=operator).json()['editable'], False)
+        self.assertEqual(self.client.put(url, headers=operator, json=payload).status_code, 403)
+        for change in ({'fingerprint': 'stale'}, {'code': 'other'}, {'enabled': 'true'}):
+            response = self.client.put(url, headers=self.headers, json={**payload, **change})
+            self.assertIn(response.status_code, (409, 422), response.text)
+        response = self.client.put(url, headers=self.headers, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(response.json()['enabled'], True)
+        self.assertEqual(okx_broker.effective_tag(runtime.current_environment()), state['code'])
+        self.configure(self.keys('live'))
+        self.assertIs(self.client.get(url, headers=self.headers).json()['enabled'], False)
+        self.assertEqual(self.client.put(url, headers=self.headers, json=payload).status_code, 409)
+        self.configure(self.keys())
+        response = self.client.put(url, headers=self.headers, json={**payload, 'enabled': False})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(response.json()['enabled'], False)
+        self.assertIsNone(okx_broker.effective_tag(runtime.current_environment()))
+        self.assertEqual(self.requests, [])
 
     def test_public_reads_unsigned_without_key(self):
         with patch.object(client_module, 'urlopen', side_effect=lambda req, **kw: (

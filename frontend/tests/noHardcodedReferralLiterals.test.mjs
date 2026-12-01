@@ -7,7 +7,7 @@
  *
  * | 位置 | 角色 |
  * |---|---|
- * | `scripts/okx_rest.py` | **权威**：随每笔订单发出的经纪商 tag |
+ * | `astra_backend/okx_broker.py` | 权威：用户授权后使用的经纪商码 |
  * | `astra_backend/config.py` | 权威：三条邀请链接（环境变量可覆盖） |
  * | `dashboard/AboutModal.vue` | 副本：用户可见的通道卡（硬编码） |
  * | `views/admin/SecurityPage.vue` | 副本：后台凭证页的 code 与注册按钮（硬编码） |
@@ -17,7 +17,7 @@
  * 也就是"钱进别人账上"。后端改了、环境变量覆盖了，界面却纹丝不动，最要命。
  *
  * 现约定：**前端只渲染后端出值**（`/api/v1/referral-channels` 公开版，
- * `/api/v1/admin/referral-channels` 管理员版）。本门把"再写回字面量"按住。
+ * `/api/v1/admin/okx/broker-attribution` 账户归属状态）。本门把"再写回字面量"按住。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -72,7 +72,7 @@ test('前端不得硬编码经纪商 code', () => {
     }
   }
   assert.deepEqual(bad, [],
-    '经纪商 code 必须由后端出值（`/api/v1/admin/referral-channels` 的 broker_code，'
+    '经纪商 code 必须由后端出值（`/api/v1/admin/okx/broker-attribution` 的 code，'
     + '与实发订单上的 tag 同源）。前端写死一份 = 又一个会漂移的副本：\n  ' + bad.join('\n  '));
 });
 

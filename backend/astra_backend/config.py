@@ -59,14 +59,6 @@ class Settings:
     manual_close_enabled: bool = False
     order_mode: str = "limit"
     trading_paused: bool = False
-    #: ⚠️ 上报/展示用，**不是发单时的权威来源** —— 真正挂到订单上的 tag
-    #: 取自 `scripts/okx_rest.py::effective_broker_tag()`（同一环境变量 + 同一个默认值）。
-    #: 改这里的字面量不会影响发单；展示侧请调那个函数，免得显示值与实发值漂移。
-    # ⚠️ 这里**只是上报用的空壳**，不放取值：经纪商 code 的权威来源是
-    # `scripts/okx_rest.py::DEFAULT_OKX_BROKER_TAG`（真正发单时用它）。此前这里
-    # 抄了一份字面量，是同一对值的又一副本 —— 值抄错/改了一处不生效，正是漂移温床。
-    # 全仓已确认**无任何代码读本字段**（仅定义），故保持为空即不会误导。
-    okx_broker_tag: str = ""
     #: 注册/返佣通道的**展示**用地址（后台「关于」页与开户引导渲染成可复制入口）。
     #: 可用同名环境变量覆盖，便于分发副本时替换成自己的通道。
     okx_invite_url: str = "https://www.mitxcqvwnhj.com/join/48039151"
@@ -114,7 +106,6 @@ def refresh_settings() -> Settings:
     settings.manual_close_enabled = os.getenv("ASTRA_MANUAL_CLOSE_ENABLED", "0") == "1"
     settings.order_mode = os.getenv("ASTRA_ORDER_MODE", "limit").strip().lower() or "limit"
     settings.trading_paused = os.getenv("ASTRA_TRADING_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on")
-    settings.okx_broker_tag = "6e2191f027c6SUDE"
     settings.okx_invite_url = os.getenv("OKX_INVITE_URL", "https://www.mitxcqvwnhj.com/join/48039151")
     settings.okx_invite_url_global = os.getenv("OKX_INVITE_URL_GLOBAL", "https://www.okx.com/join/48039151")
     settings.binance_invite_url = os.getenv("BINANCE_INVITE_URL", "https://www.bsmkweb.net/register?ref=1142479220")

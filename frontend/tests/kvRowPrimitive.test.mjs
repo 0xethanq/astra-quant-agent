@@ -50,8 +50,8 @@ export const KV_ROW_USERS = {
   'views/admin/AboutPage.vue': 5,
   'views/admin/BackupPage.vue': 2,
   'views/admin/llm/ProviderDetailView.vue': 5,
-  // 2026-11：SecurityPage 拆分后 OKX 凭证键值行归属 SecurityVenueTab
-  'views/admin/security/SecurityVenueTab.vue': 1,
+  // OKX 账户档位、经纪商受益方与归属适用账户
+  'views/admin/security/SecurityVenueTab.vue': 3,
 };
 
 /** 允许保留的形态 delta（值=理由）。它们只许写 padding，不许再抄整份形状。 */
@@ -167,8 +167,7 @@ test('必须挂 .kv-row（清册逐文件钉数量）', () => {
     if (actual !== expected) bad.push(`${rel} 应挂 ${expected} 处 kv-row，实测 ${actual} 处`);
   }
   assert.deepEqual(bad, [], `键值行丢了 .kv-row：\n  ${bad.join('\n  ')}`);
-  // 2026-11-28 Agent-First 后台 12→6 精简：AgentsPage / PromptStudioPage 退役，全站现余 13 处（5+2+5+1）
-  assert.equal(total, 13, `全站键值行模板实例应为 13 个（2026-11-28 后台 12→6 精简后），实测 ${total} 个`);
+  assert.equal(total, 15, `全站键值行模板实例应为 15 个，实测 ${total} 个`);
 });
 
 test('被收口的旧类名（ag-kv-row / bk-kv-row / ab-kv-row / ab-comp）都不得回潮', () => {
