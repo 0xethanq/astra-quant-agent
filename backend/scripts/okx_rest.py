@@ -45,7 +45,7 @@ __all__ = [
     "request",
     "place_order", "cancel_order", "amend_order", "close_position",
     "pending_orders", "orders_history", "fills",
-    "position", "positions", "balances", "bills", "positions_history", "ticker",
+    "position", "positions", "balances", "bills", "positions_history", "ticker", "funding_rate",
     "place_algo_oco", "cancel_algo_orders", "amend_algo_sl", "pending_algo_orders",
 ]
 
@@ -621,4 +621,14 @@ def ticker(inst_id: str, *, env: OKXEnvironment | None = None) -> dict[str, Any]
     """
     _required(inst_id, "instId")
     rows = request("GET", "/api/v5/market/ticker", {"instId": inst_id}, env=env)
+    return rows[0] if rows else None
+
+
+def funding_rate(inst_id: str, *, env: OKXEnvironment | None = None) -> dict[str, Any] | None:
+    """GET /api/v5/public/funding-rate in the active execution environment (carries
+    ``x-simulated-trading: 1`` automatically when ``env.simulated`` is True so DEMO
+    funding spikes are never masked by mainnet quotes).
+    """
+    _required(inst_id, "instId")
+    rows = request("GET", "/api/v5/public/funding-rate", {"instId": inst_id}, env=env)
     return rows[0] if rows else None

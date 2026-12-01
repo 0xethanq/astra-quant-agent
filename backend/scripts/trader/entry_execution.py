@@ -194,6 +194,31 @@ def _is_macro_leader_counter_trend(
     return False, ""
 
 
+def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, int]:
+    """判定同标的反向是否在止损后防打脸冷却期内（防硬止损/云端止损后立刻反手遭双杀）。"""
+    try:
+        import sys as _sys
+        from scripts.risk_constants import trading_parameter
+        rev_min = int(trading_parameter("ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES") or 0)
+        if rev_min <= 0 or not inst_id:
+            return False, 0
+        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+        cd_file = getattr(_aft_mod, "STOP_COOLDOWN_FILE", None) if _aft_mod is not None else None
+        if not cd_file:
+            return False, 0
+        from astra_backend.execution.cooldowns import is_in_stop_cooldown as _cd_check
+        opp_side = "short" if is_long else "long"
+        try:
+            env_mode = str(current_environment().mode or "")
+        except Exception:
+            env_mode = ""
+        if _cd_check(inst_id, opp_side, cd_file, rev_min * 60, environment=env_mode or None):
+            return True, rev_min
+    except Exception:
+        return False, 0
+    return False, 0
+
+
 def _apply_phase2b_entry_risk_controls(
     *,
     is_long: bool,
@@ -279,8 +304,12 @@ def _apply_phase2b_entry_risk_controls(
 
     effective_scale = min(risk_scale, rem_r)
     m_cap = float(asset_margin_cap or 0.0)
-    if float(ai_margin or 0.0) > 0:
-        m_cap = min(m_cap, float(ai_margin)) if m_cap > 0 else float(ai_margin)
+    # 2026-12: 首发开仓按确定性 1R 等风险仓位定张数（仅受 asset_margin_cap 封顶），
+    # 不再被 LLM 随意填写的偏小 ai_margin 截断造成不同标的 3x~10x 实际风险失衡；
+    # 金字塔加仓仍尊重 ai_margin 截顶。
+    _scale_margin_cap = float(ai_margin or 0.0) if is_scale_in else 0.0
+    if _scale_margin_cap > 0:
+        m_cap = min(m_cap, _scale_margin_cap) if m_cap > 0 else _scale_margin_cap
 
     sized_sz, _risk_usd, sized_margin = size_for_stop_risk(
         equity_usdt=eq,
@@ -294,12 +323,16 @@ def _apply_phase2b_entry_risk_controls(
         risk_per_trade_ratio=RISK_PER_TRADE_EQUITY_RATIO,
         max_risk_per_trade_usdt=MAX_RISK_PER_TRADE_USDT,
         risk_scale=effective_scale,
-        ai_margin_cap=float(ai_margin or 0.0),
+        ai_margin_cap=_scale_margin_cap,
     )
     if sized_sz <= 0:
         return False, 0.0, 0.0, "按1R止损距离缩放后低于最小下单手数"
-    capped_sz = min(float(actual_sz), sized_sz) if float(actual_sz or 0.0) > 0 else sized_sz
-    out_margin = min(float(ai_margin), sized_margin) if float(ai_margin or 0.0) > 0 else sized_margin
+    if is_scale_in:
+        capped_sz = min(float(actual_sz), sized_sz) if float(actual_sz or 0.0) > 0 else sized_sz
+        out_margin = min(float(ai_margin), sized_margin) if float(ai_margin or 0.0) > 0 else sized_margin
+    else:
+        capped_sz = sized_sz
+        out_margin = sized_margin
     return True, capped_sz, out_margin, ""
 
 
@@ -424,11 +457,21 @@ def execute_entry_scan(*,
             (ai_act == "BUY_LONG" and bool(_cooldown_map.get("long")))
             or (ai_act == "SELL_SHORT" and bool(_cooldown_map.get("short")))
         )
-        if ai_act in ["BUY_LONG", "SELL_SHORT"] and _cd_hit:
+        _rev_cd_hit, _rev_cd_min = (
+            _is_in_whipsaw_reverse_cooldown(inst_id, ai_act == "BUY_LONG")
+            if ai_act in ["BUY_LONG", "SELL_SHORT"] and not _cd_hit and not curr_pos
+            else (False, 0)
+        )
+        if ai_act in ["BUY_LONG", "SELL_SHORT"] and (_cd_hit or _rev_cd_hit):
             action = "HOLD"
-            strat_tag = f"⏸️ 止损冷却拦截({ai_act})"
-            strat_desc = f"【风控冷却拦截】标的发生硬止损尚在冷却期内，拦截 LLM {ai_act}"
-            print(f"[止损冷却拦截] {f['name']} {ai_act} 尚在止损冷却期内，强行置为 HOLD")
+            if _rev_cd_hit and not _cd_hit:
+                strat_tag = f"⏸️ 止损防反手冷却({ai_act})"
+                strat_desc = f"【风控防反手冷却】标的反向刚触发止损({_rev_cd_min}m内)，拦截立即反手 {ai_act}"
+                print(f"[止损防反手冷却] {f['name']} {ai_act} 反向刚止损({_rev_cd_min}m内)，强行置为 HOLD")
+            else:
+                strat_tag = f"⏸️ 止损冷却拦截({ai_act})"
+                strat_desc = f"【风控冷却拦截】标的发生硬止损尚在冷却期内，拦截 LLM {ai_act}"
+                print(f"[止损冷却拦截] {f['name']} {ai_act} 尚在止损冷却期内，强行置为 HOLD")
             _record_entry_diagnostic(
                 f.get("name"),
                 "gate",

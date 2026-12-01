@@ -136,24 +136,52 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     rsi = _pick(tm, "rsi_14")
 
     # ---------------------------------------------------------------------
-    # 1. 趋势结构 (盘面) —— ±15
-    #    连续斜坡消除 RSI=50 处的 ±30 分二元断崖（50 分归零，50±8 线性饱和到 ±15）；
-    #    ADX 缺失单独标 `INSUFFICIENT_DATA`，不冒充震荡市 `CHOP_RANGE`。
+    # 1. 趋势结构 (盘面 + 4H 宏观顺势防追高杀跌) —— ±15
+    #    2026-12 多周期实证校准（250天 4H + 60天 1H 回测）：
+    #    - 存在 `macro_4h_regime`（慢速 4H EMA21/EMA55）时以大势方向为基底，
+    #      但当 1H RSI 进入超买(>64)/超卖(<36)时线性衰减至 0，严禁极端追单；
+    #    - 无 4H 宏观键时沿用 ADX + RSI 连续斜坡（50±8 饱和至 ±15），且在
+    #      RSI > 68 / < 32 时衰减（反追单），保持严格对称与"缺失 ≠ 中性"。
     # ---------------------------------------------------------------------
     score_trend = 0.0
+    macro_4h_raw = _pick(tm, "macro_4h_regime")
+    macro_4h = str(macro_4h_raw).upper() if macro_4h_raw is not _MISSING else ""
+    rsi_val = _num(rsi) if (rsi is not _MISSING and rsi is not None) else None
+
     if adx_raw is _MISSING:
         tm["trend_regime"] = "INSUFFICIENT_DATA"
     elif adx >= ADX_TREND_THRESHOLD:
-        if rsi is not _MISSING and rsi is not None:
-            rsi_slope = max(-1.0, min(1.0, (_num(rsi) - 50.0) / 8.0))
-            score_trend += TREND_ITEM_CAP * rsi_slope
         tm["trend_regime"] = "STRONG_TREND"
     else:
         tm["trend_regime"] = "CHOP_RANGE"
+
+    if macro_4h == "BULL":
+        if rsi_val is None or rsi_val <= 64.0:
+            score_trend += TREND_ITEM_CAP
+        elif rsi_val < 70.0:
+            score_trend += TREND_ITEM_CAP * ((70.0 - rsi_val) / 6.0)
+    elif macro_4h == "BEAR":
+        if rsi_val is None or rsi_val >= 36.0:
+            score_trend -= TREND_ITEM_CAP
+        elif rsi_val > 30.0:
+            score_trend -= TREND_ITEM_CAP * ((rsi_val - 30.0) / 6.0)
+    elif macro_4h == "RANGE":
+        score_trend = 0.0
+    elif adx_raw is not _MISSING and adx >= ADX_TREND_THRESHOLD and rsi_val is not None:
+        rsi_slope = max(-1.0, min(1.0, (rsi_val - 50.0) / 8.0))
+        taper = 1.0
+        if rsi_val > 68.0:
+            taper = max(0.0, (76.0 - rsi_val) / 8.0)
+        elif rsi_val < 32.0:
+            taper = max(0.0, (rsi_val - 24.0) / 8.0)
+        score_trend += TREND_ITEM_CAP * rsi_slope * taper
     score += _cap(score_trend, TREND_ITEM_CAP)
 
     # ---------------------------------------------------------------------
-    # 2. 动量与背离 (T4) —— ±25
+    # 2. 动量、背离与顺大势回调时机 (T4) —— ±25
+    #    - 震荡市（CHOP_RANGE）对滞后 MACD 追单降权 50%（±7.5），
+    #      超买(>68)禁追多、超卖(<32)禁追空时 MACD 追单归零；
+    #    - 提高 `rsi_zone` 回调/反弹回归与禁追修正权重至 ±10。
     # ---------------------------------------------------------------------
     score_mom = 0.0
     hist_v = _pick(tm, "macd_hist")
@@ -161,10 +189,12 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     if hist_v is not _MISSING and accel_v is not _MISSING:
         h = _num(hist_v)
         a = _num(accel_v)
-        if h > 0 and a > 0:
-            score_mom += 15.0
-        elif h < 0 and a < 0:
-            score_mom -= 15.0
+        in_chop = (adx_raw is not _MISSING and adx < ADX_TREND_THRESHOLD)
+        macd_weight = 7.5 if in_chop else 15.0
+        if h > 0 and a > 0 and (rsi_val is None or rsi_val <= 68.0):
+            score_mom += macd_weight
+        elif h < 0 and a < 0 and (rsi_val is None or rsi_val >= 32.0):
+            score_mom -= macd_weight
     mdiv = _pick(tm, "macd_divergence")
     if mdiv is not _MISSING:
         if str(mdiv) == "BULLISH":
@@ -178,16 +208,16 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
         elif str(rdiv) == "BEARISH":
             score_mom -= 5.0
     zone = _pick(tm, "rsi_zone")
+    zone_s = str(zone) if zone is not _MISSING else ""
     if zone is not _MISSING:
-        zone_s = str(zone)
         if zone_s in ("BULL_PULLBACK_BUY", "RANGE_OVERSOLD"):
-            score_mom += 6.0
+            score_mom += 10.0
         elif zone_s in ("BEAR_RALLY_SELL", "RANGE_OVERBOUGHT"):
-            score_mom -= 6.0
+            score_mom -= 10.0
         elif zone_s == "OVERBOUGHT_NO_CHASE":
-            score_mom -= 6.0          # 超买禁追：不允许再往多头加码
+            score_mom -= 10.0          # 超买禁追：强抑制追多
         elif zone_s == "OVERSOLD_NO_CHASE":
-            score_mom += 6.0          # 超卖禁追空：不允许再往空头加码
+            score_mom += 10.0          # 超卖禁追空：强抑制追空
     score += _cap(score_mom, MOMENTUM_ITEM_CAP)
 
     # ---------------------------------------------------------------------
@@ -296,14 +326,16 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     score += _cap(score_depth, DEPTH_ITEM_CAP)
 
     # ---------------------------------------------------------------------
-    # 7. 横截面 BTC Beta 残差动量与期现基差（存在才计分，缺失不影响旧基线）—— ±8
+    # 7. 横截面 24H 残差均值回归与期现基差（存在才计分，缺失不影响旧基线）—— ±8
+    #    60天 1H 实证：4H 残差追涨 IC=-0.0669（负向噪音），而 24H 残差反向均值回归
+    #    `-residual_ret_24h_pct` 的 +24h IC=+0.2069，故改用 24H 残差反追单计分。
     # ---------------------------------------------------------------------
     rs = factors.get("relative_strength") if isinstance(factors.get("relative_strength"), dict) else {}
     score_rs = 0.0
-    res_ret = _pick(rs, "residual_ret_4h_pct")
-    if res_ret is not _MISSING:
-        rr = _num(res_ret)
-        score_rs += _cap((rr / 1.5) * 5.0, 5.0)
+    res_ret_24h = _pick(rs, "residual_ret_24h_pct")
+    if res_ret_24h is not _MISSING:
+        rr24 = _num(res_ret_24h)
+        score_rs += _cap((-rr24 / 3.5) * 6.0, 6.0)
     sp_bps = _pick(rs, "perp_spot_basis_bps")
     if sp_bps is not _MISSING:
         bps = _num(sp_bps)
@@ -326,13 +358,28 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     factors["composite_alpha_score"] = round(score, 1)
 
     # ---------------------------------------------------------------------
-    # 决策建议：三道门（分数 / ADX / **只封拥挤方向**）
+    # 决策建议：五道门（分数 / ADX / 仅封拥挤方向 / 防极值追单 / 4H 宏观顺势硬门）
     # ---------------------------------------------------------------------
     crowded_block = CROWDED_DIRECTION_BLOCK.get(str(_pick(sm, "funding_crowding", "")))
+    band_s = str(band) if band is not _MISSING else ""
+    long_overextended = (
+        (rsi_val is not None and rsi_val > 68.0)
+        or zone_s == "OVERBOUGHT_NO_CHASE"
+        or band_s == "UPPER_EXTREME"
+    )
+    short_overextended = (
+        (rsi_val is not None and rsi_val < 32.0)
+        or zone_s == "OVERSOLD_NO_CHASE"
+        or band_s == "LOWER_EXTREME"
+    )
     long_ok = (score >= SCORE_SIGNAL_THRESHOLD and adx >= ADX_SIGNAL_THRESHOLD
-               and crowded_block != "BUY_LONG")
+               and crowded_block != "BUY_LONG"
+               and not long_overextended
+               and macro_4h != "BEAR")
     short_ok = (score <= -SCORE_SIGNAL_THRESHOLD and adx >= ADX_SIGNAL_THRESHOLD
-                and crowded_block != "SELL_SHORT")
+                and crowded_block != "SELL_SHORT"
+                and not short_overextended
+                and macro_4h != "BULL")
     if long_ok:
         factors["signal_recommendation"] = "BUY_LONG"
     elif short_ok:

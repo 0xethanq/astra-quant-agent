@@ -308,15 +308,25 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
             else:
                 f["structure_1h"] = "CHOP"
     
-    raw_4h = fetch_candles_direct(inst_id, "4H", 25)
+    raw_4h = fetch_candles_direct(inst_id, "4H", 60)
     if raw_4h:
         c_4h = list(reversed(raw_4h))
         closes_4h = [float(c[4]) for c in c_4h]
-        e9_4h = calc_ema(closes_4h, 9)
+        _close_4h = closes_4h[-1]
+        # 2026-12: 统一三态慢速 4H 宏观趋势（优先 EMA21/EMA55 ±0.4% + 收盘确认，
+        # 250天多周期回测 PF 1.54；不足 55 根时回落 EMA9/EMA21 ±0.25%）。
         e21_4h = calc_ema(closes_4h, 21)
-        if e9_4h is not None and e21_4h is not None:
-            f["trend_4h_bullish"] = (e9_4h >= e21_4h)
-            f["trend_4h_bearish"] = (e9_4h <= e21_4h)
+        e55_4h = calc_ema(closes_4h, 55) if len(closes_4h) >= 55 else None
+        if e21_4h is not None and e55_4h is not None and e55_4h > 0:
+            _gap_4h = (e21_4h - e55_4h) / e55_4h
+            f["trend_4h_bullish"] = (_gap_4h >= 0.004 and _close_4h >= e55_4h)
+            f["trend_4h_bearish"] = (_gap_4h <= -0.004 and _close_4h <= e55_4h)
+        else:
+            e9_4h = calc_ema(closes_4h, 9)
+            if e9_4h is not None and e21_4h is not None and e21_4h > 0:
+                _gap_4h = (e9_4h - e21_4h) / e21_4h
+                f["trend_4h_bullish"] = (_gap_4h >= 0.0025 and _close_4h >= e21_4h)
+                f["trend_4h_bearish"] = (_gap_4h <= -0.0025 and _close_4h <= e21_4h)
 
     # 3. Dynamic Multi-Wave Regime Classification (Strict 15M + 1H + 4H Real-Time Alignment)
     # Anti-Inertia Fix: Never classify as BEAR_TREND if short-term 15M is actively reversing upwards (EMA9 > EMA21) or price > 15M EMA21/55

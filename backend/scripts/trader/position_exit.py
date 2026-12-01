@@ -160,6 +160,20 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         # 后续周期覆盖，那时再读就是错的数据 —— 故此处一次性写进追踪器，供
         # `close_evidence` 在平仓归档时取用（单模型时 adopted_role 为 None）。
         _decision_source, _adopted_role = resolve_decision_attribution(inst_id)
+        _policy_ver = str(f.get("policy_version") or "").strip()
+        _policy_hash = str(f.get("policy_hash") or "").strip()
+        if not _policy_ver or not _policy_hash:
+            try:
+                import sys as _sys
+                from scripts.trader.close_evidence import resolve_policy_attribution as _resolve_policy_attr
+                _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                _cache_p = getattr(_aft_mod, "AI_DECISION_CACHE_FILE", None) if _aft_mod is not None else None
+                if _cache_p:
+                    _cv, _ch = _resolve_policy_attr(inst_id, cache_path=_cache_p)
+                    _policy_ver = _policy_ver or _cv
+                    _policy_hash = _policy_hash or _ch
+            except Exception:
+                pass
         _init_pos_side = "long" if is_long else "short"
         _default_sl = round((entry_px - atr * sl_atr_mult) if is_long else (entry_px + atr * sl_atr_mult), prec)
         _default_tp = round((entry_px + max(atr * tp_atr_mult, entry_px * min_profit_ratio)) if is_long else (entry_px - max(atr * tp_atr_mult, entry_px * min_profit_ratio)), prec)
@@ -172,8 +186,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             "instId": inst_id,
             "name": name,
             "side": curr_pos["side"],
-            "policy_version": f.get("policy_version", ""),
-            "policy_hash": f.get("policy_hash", ""),
+            "policy_version": _policy_ver,
+            "policy_hash": _policy_hash,
             "decision_source": _decision_source,
             "adopted_role": _adopted_role,
             "strategy_tag": strat_tag if strat_tag != "⚪ 观望" else ("🌊 顺势回踩" if is_long else "⚡ 阻力抛压"),

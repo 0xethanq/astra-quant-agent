@@ -449,6 +449,33 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     pkg["data_quality"] = "valid" if required_market_data else "invalid"
     _enrich_pkg_structural_anchors(pkg)
 
+    # 2026-12 后置校准（保持退役切点之前代码与搬运基线逐字一致）：
+    # 1) 若因子库已给出慢速 4H EMA21/EMA55 宏观体制，统一对齐 `macro_4h`；
+    _qf_tm = (pkg.get("quant_factors") or {}).get("trend_momentum") if isinstance(pkg.get("quant_factors"), dict) else None
+    _m4_slow = str((_qf_tm or {}).get("macro_4h_regime") or "").upper()
+    if _m4_slow == "BULL":
+        pkg["macro_4h"] = "4H_MACRO_BULL (大级别多头通道)"
+    elif _m4_slow == "BEAR":
+        pkg["macro_4h"] = "4H_MACRO_BEAR (大级别空头承压)"
+    elif _m4_slow == "RANGE":
+        pkg["macro_4h"] = "4H_MACRO_RANGE (大级别区间震荡)"
+    # 2) OKX 模拟盘下核对执行盘资金费率，畸形费率（如 ARB -1.01%/8h）直接透传给主脑，避免被主网费率掩盖。
+    if item.get("type") == "crypto":
+        try:
+            from scripts.okx_runtime import current_environment as _pkg_cur_env
+            _pkg_env = _pkg_cur_env()
+            if getattr(_pkg_env, "simulated", False) and getattr(_pkg_env, "configured", False):
+                from scripts import okx_rest as _pkg_okx_rest
+                if callable(getattr(_pkg_okx_rest, "funding_rate", None)):
+                    _demo_fr_row = _pkg_okx_rest.funding_rate(inst_id, env=_pkg_env)
+                    if isinstance(_demo_fr_row, dict) and _demo_fr_row.get("fundingRate") not in (None, ""):
+                        _demo_fr_pct = round(float(_demo_fr_row["fundingRate"]) * 100, 4)
+                        if abs(_demo_fr_pct - float(pkg.get("fundingRate") or 0.0)) >= 0.03:
+                            pkg["mainnetFundingRate"] = pkg.get("fundingRate")
+                            pkg["fundingRate"] = _demo_fr_pct
+        except Exception:
+            pass
+
     # 标的体制状态（综合 4H 宏观、1H 结构与 1H ADX 趋势强度）
     m4h = str(pkg.get("macro_4h") or "")
     s1h = str(pkg.get("structure_1h") or "")

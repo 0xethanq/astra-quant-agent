@@ -108,10 +108,13 @@ class FieldTest(unittest.TestCase):
     def test_long_strategy_tag(self):
         self.assertEqual(_build(_row(direction="long"))["strategy"], "🌊 顺势做多")
 
-    def test_net_pnl_is_gross_plus_fee(self):
-        t = _build(_row(pnl=500.0, fee=-20.0))
-        self.assertEqual(t["net_pnl"], 480.0)
-        self.assertEqual(t["pnl"], 480.0)
+    def test_net_pnl_is_gross_plus_fee_and_funding(self):
+        t = _build(_row(pnl=500.0, fee=-20.0, fundingFee=0.5))
+        self.assertEqual(t["net_pnl"], 480.5)
+        self.assertEqual(t["pnl"], 480.5)
+        t_bleed = _build(_row(pnl=0.97, fee=-0.74, fundingFee=-13.5653))
+        self.assertEqual(t_bleed["net_pnl"], -13.34)
+        self.assertEqual(t_bleed["pnl"], -13.34)
 
     def test_fees_are_split_in_half(self):
         t = _build(_row(fee=-20.0))
@@ -212,8 +215,8 @@ class MarginTest(unittest.TestCase):
 
     def test_roi_uses_margin(self):
         t = _build(_row(closeTotalPos=10.0, openAvgPx=79000.0, lever="5",
-                        pnl=500.0, fee=-20.0))
-        self.assertEqual(t["roi_pct"], round(480.0 / 1580.0 * 100, 2))
+                        pnl=500.0, fee=-20.0, fundingFee=0.5))
+        self.assertEqual(t["roi_pct"], round(480.5 / 1580.0 * 100, 2))
         self.assertEqual(t["roi"], t["roi_pct"])
 
     def test_roi_zero_when_margin_zero(self):
@@ -400,6 +403,15 @@ class SourceIdentityTest(unittest.TestCase):
         # 实测用户因此以为分批止盈从未生效（09-22~09-29 实际发生 15 次）。
         # 口径说明写在 `build_okx_trade` 的注释里，故此处只登记**代码行**的替换。
         pairs = [
+            (
+                'funding_fee = round(float(h.get("fundingFee") or 0.0), 4)\n',
+                '',
+            ),
+            (
+                'net_pnl = round(gross_pnl + fee, 2)\n',
+                'funding_fee = round(float(h.get("fundingFee") or 0.0), 4)\n'
+                'net_pnl = round(gross_pnl + fee + funding_fee, 2)\n',
+            ),
             (
                 '        if algo_id:\n'
                 '            if net_pnl > 3.0:\n'

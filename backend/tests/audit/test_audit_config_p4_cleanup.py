@@ -679,6 +679,10 @@ class ConfigEffectMatrixTests(_Base):
         "ASTRA_SCALE_OUT_LEGS_ENABLED": ("scripts/trader/legs.py", "ASTRA_SCALE_OUT_LEGS_ENABLED"),
         "ASTRA_SHADOW_EVAL_ENABLED": ("scripts/ai_factor_trader.py", "ASTRA_SHADOW_EVAL_ENABLED"),
         "ASTRA_NEWS_FRESH_TTL_SECONDS": ("scripts/trader/cycle_stages.py", "ASTRA_NEWS_FRESH_TTL_SECONDS"),
+        "ASTRA_MAX_ADVERSE_FUNDING_PCT": ("scripts/trader/order_submit.py", "ASTRA_MAX_ADVERSE_FUNDING_PCT"),
+        "ASTRA_AI_CLOSE_MIN_PROFIT_R": ("scripts/trader/position_mgmt.py", "ASTRA_AI_CLOSE_MIN_PROFIT_R"),
+        "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": ("scripts/trader/entry_execution.py", "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES"),
+        "ASTRA_AI_DECISION_INTERVAL_MINUTES": ("scripts/ai_factor_trader.py", "ASTRA_AI_DECISION_INTERVAL_MINUTES"),
     }
 
     def test_every_knob_has_an_enforcer(self):

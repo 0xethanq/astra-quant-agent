@@ -289,6 +289,28 @@ def resolve_decision_attribution(inst_id, *, cache_path) -> tuple:
     return "single_model", None
 
 
+def resolve_policy_attribution(inst_id, *, cache_path) -> tuple:
+    """从 per-symbol 决策缓存解析 `(policy_version, policy_hash)`。
+
+    Phase 2 追踪器建档早于 Phase 4 入场循环写入 `f["policy_version"]`，
+    若不在建档时回落读决策缓存，所有平仓证据的 `policy_version`/`policy_hash` 都会为空串。
+    """
+    try:
+        with open(cache_path, "r", encoding="utf-8") as handle:
+            cache = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return "", ""
+    if not isinstance(cache, dict):
+        return "", ""
+    entry = cache.get(inst_id)
+    if not isinstance(entry, dict):
+        return "", ""
+    snap = entry.get("policy_snapshot") if isinstance(entry.get("policy_snapshot"), dict) else {}
+    p_ver = str(entry.get("policy_version") or snap.get("policy_version") or "").strip()
+    p_hash = str(entry.get("policy_hash") or snap.get("policy_hash") or "").strip()
+    return p_ver, p_hash
+
+
 def load_close_evidence(path) -> list:
     """读取归档（列表）。文件不存在/损坏 ⇒ 空列表（**绝不**因旁车损坏影响交易）。"""
     if not path:

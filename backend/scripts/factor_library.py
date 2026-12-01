@@ -180,13 +180,33 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
     # 6. OKX 7 梯队量化因子（2026-10 重构：替代原 Pillar 6 的微积分/定积分/概率）
     #    取数全部走公开 REST（T3/T4 纯本地计算），失败即显式降级。
     # =========================================================================
-    trend_hint = "BULL" if factors["chg24h"] > 0 else ("BEAR" if factors["chg24h"] < 0 else "CHOP")
+    closes_4h: List[float] = []
+    highs_4h: List[float] = []
+    lows_4h: List[float] = []
+    macro_4h: Optional[str] = None
+    if closes_1h:
+        try:
+            raw_4h = fetch_candles(inst_id, bar="4H", limit=60) or []
+            if len(raw_4h) >= 6:
+                if (len(raw_4h) > 12 and len(raw_4h[0]) > 8 and str(raw_4h[0][8]) == "0"
+                        and any(len(c) > 8 and str(c[8]) == "1" for c in raw_4h[1:])):
+                    raw_4h = raw_4h[1:]
+                closes_4h = [safe_float(c[4]) for c in reversed(raw_4h)]
+                highs_4h = [safe_float(c[2]) for c in reversed(raw_4h)]
+                lows_4h = [safe_float(c[3]) for c in reversed(raw_4h)]
+                macro_4h = qf.classify_4h_macro_regime(closes_4h)
+                if macro_4h is not None:
+                    factors["trend_momentum"]["macro_4h_regime"] = macro_4h
+        except Exception:
+            pass
+
+    trend_hint = macro_4h or ("BULL" if factors["chg24h"] > 0 else ("BEAR" if factors["chg24h"] < 0 else "CHOP"))
 
     # --- T4 动量确认（1H MACD(12,26,9) + 1H/15M RSI(14) 情境区间 + 顶底背离）---
     if closes_1h:
         qf.apply_momentum_tier(factors, closes_1h=closes_1h,
                                closes_15m=closes_15m, trend=trend_hint,
-                              price=safe_float(factors.get('price')))
+                               price=safe_float(factors.get('price')))
     else:
         # 没有 K 线 ⇒ 显式标缺失（默认值 0.0/RSI 50 会被读成"真实的中性动量"）
         qf.mark_momentum_missing(factors)
@@ -297,21 +317,6 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
 
     # 结构位锚定信息（EMA21/55/200、摆动高低、近3根闭合摘要、候选止损止盈参考区间）
     try:
-        closes_4h: List[float] = []
-        highs_4h: List[float] = []
-        lows_4h: List[float] = []
-        if closes_1h:
-            try:
-                raw_4h = fetch_candles(inst_id, bar="4H", limit=36) or []
-                if len(raw_4h) >= 6:
-                    if (len(raw_4h) > 12 and len(raw_4h[0]) > 8 and str(raw_4h[0][8]) == "0"
-                            and any(len(c) > 8 and str(c[8]) == "1" for c in raw_4h[1:])):
-                        raw_4h = raw_4h[1:]
-                    closes_4h = [safe_float(c[4]) for c in reversed(raw_4h)]
-                    highs_4h = [safe_float(c[2]) for c in reversed(raw_4h)]
-                    lows_4h = [safe_float(c[3]) for c in reversed(raw_4h)]
-            except Exception:
-                pass
         anchors = qf.compute_structural_anchors(
             closes_1h=closes_1h,
             highs_1h=highs_1h,

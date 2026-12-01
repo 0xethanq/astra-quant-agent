@@ -48,7 +48,13 @@ def fetch_universe_and_manage_positions(*,
     _trackers_snapshot = {k: dict(v) for k, v in trackers.items() if isinstance(v, dict)} if isinstance(trackers, dict) else {}
     stale_tracker_count = prune_trackers(trackers, real_pos_dict)
     if stale_tracker_count:
-        # 为在两轮巡检之间由交易所云端 OCO（移动止损/止盈）平仓的持仓补记平仓证据
+        # 为在两轮巡检之间由交易所云端 OCO（移动止损/止盈）平仓的持仓补记平仓证据，
+        # 若判定为云端止损出局（现价位于入场价亏损侧），补记止损冷却以防反手打脸。
+        _px_by_inst = {
+            str(item.get("instId") or ""): float(item.get("price") or 0.0)
+            for item in (all_factors or [])
+            if isinstance(item, dict) and item.get("instId")
+        }
         for k, tr in _trackers_snapshot.items():
             if k not in trackers:
                 try:
@@ -60,6 +66,25 @@ def fetch_universe_and_manage_positions(*,
                             closed_at=timestamp_full,
                         ),
                     )
+                except Exception:
+                    pass
+                try:
+                    _tr_inst = str(tr.get("instId") or k.rsplit("_", 1)[0])
+                    _tr_side = str(tr.get("side") or (k.rsplit("_", 1)[1] if "_" in k else "")).lower()
+                    _tr_ep = float(tr.get("entryPx") or 0.0)
+                    _tr_cur = _px_by_inst.get(_tr_inst, 0.0)
+                    _tr_stop_loss = (
+                        _tr_ep > 0 and _tr_cur > 0 and (
+                            ("long" in _tr_side and _tr_cur < _tr_ep)
+                            or ("short" in _tr_side and _tr_cur > _tr_ep)
+                        )
+                    )
+                    if _tr_stop_loss and _tr_inst and _tr_side in ("long", "short"):
+                        import sys as _sys
+                        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                        _add_cd = getattr(_aft_mod, "add_stop_cooldown", None) if _aft_mod is not None else None
+                        if callable(_add_cd):
+                            _add_cd(_tr_inst, _tr_side, "云端止损冷却")
                 except Exception:
                     pass
         executed_actions.append(f"清理 {stale_tracker_count} 条已失效持仓追踪记录")

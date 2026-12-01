@@ -260,6 +260,30 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         except Exception as _et_exc:
             print(f"[价格锚定] warn 执行盘口 ticker 获取失败，退回主网锚定: {_et_exc}")
 
+    # 2026-12: 执行盘口不利资金费率硬闸门（防止 OKX DEMO 如 ARB -1.01%/8h 或极端行情单期资金费失血）。
+    if target_venue == "okx" and callable(getattr(okx_rest, "funding_rate", None)):
+        _max_adverse_fr = float(trading_parameter("ASTRA_MAX_ADVERSE_FUNDING_PCT") or 0.0)
+        if _max_adverse_fr > 0:
+            try:
+                _fr_row = okx_rest.funding_rate(inst_id, env=env)
+                if isinstance(_fr_row, dict) and _fr_row.get("fundingRate") not in (None, ""):
+                    _exec_fr = float(_fr_row["fundingRate"])
+                    _fr_adverse = (pos_side == "long" and _exec_fr > _max_adverse_fr) or (
+                        pos_side == "short" and _exec_fr < -_max_adverse_fr
+                    )
+                    if _fr_adverse:
+                        _venue_label = "模拟盘" if env.simulated is True else "实盘"
+                        _dir_label = "做多" if pos_side == "long" else "做空"
+                        _rej = (
+                            f"{_venue_label}当期资金费率({_exec_fr*100:+.4f}%/8h)严重不利于{_dir_label}"
+                            f"(阈值 ±{_max_adverse_fr*100:.3f}%)，拒绝开仓以防资金费失血"
+                        )
+                        print(f"[Funding Guard] 拒单 {inst_id}: {_rej}")
+                        release_signal_reservation(_reservation, "资金费率不利拒绝")
+                        return False, f"{_venue_label}资金费率不利拒绝: {_rej}"
+            except Exception as _fr_exc:
+                print(f"[Funding Guard] warn 执行盘口资金费率获取失败（不阻断）: {_fr_exc}")
+
     if range_plan:
         if not _exec_tick_used:
             release_signal_reservation(_reservation, "震荡入场缺少模拟盘口")

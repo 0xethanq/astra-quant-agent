@@ -1286,6 +1286,36 @@ def _format_entry_diagnostics(diag) -> str:
     return " | ".join(parts)
 
 
+def _should_throttle_ai_cadence(now_bj=None):
+    """AI 决策与新开仓周期节流判定（2026-12）。
+
+    默认 `ASTRA_AI_DECISION_INTERVAL_MINUTES=0`（每轮运行，保持单测与默认零干扰）；
+    生产设为 `60` 时，仅在每小时整点 15 分钟窗口内（如 :00 触发）运行 AI 主脑推演与新开仓，
+    其余 15m 槽（:15/:30/:45）返回 `(True, reason)` 降级为 `manage_only`，
+    机械风控（云端 OCO、移动止盈、分批止盈、撤陈旧挂单）照常执行，彻底消除 15m 高频换仓磨损。
+    `ASTRA_SESSION_FORCE=1` 时跳过节流（人工立即运行优先）。
+    """
+    if os.getenv("ASTRA_SESSION_FORCE", "") == "1":
+        return False, ""
+    try:
+        interval = int(float(os.getenv("ASTRA_AI_DECISION_INTERVAL_MINUTES", "0") or 0))
+    except (TypeError, ValueError):
+        interval = 0
+    if interval < 30:
+        return False, ""
+    if now_bj is None:
+        from datetime import timezone, timedelta
+        now_bj = datetime.now(timezone(timedelta(hours=8)))
+    mins_since_day = int(now_bj.hour) * 60 + int(now_bj.minute)
+    if (mins_since_day % interval) >= 15:
+        return True, (
+            f"[决策周期节流] ASTRA_AI_DECISION_INTERVAL_MINUTES={interval}m "
+            f"(当前 {now_bj.strftime('%H:%M')} BJT) -> manage_only"
+            "（本轮跳过 AI 推演与新开仓，仅执行机械止损/移动止盈/云端保护）"
+        )
+    return False, ""
+
+
 # =============================================================================
 # Master Portfolio Execution Loop
 # =============================================================================
@@ -1305,6 +1335,11 @@ def execute_portfolio():
     if _trading_paused:
         print("[TRADING_PAUSED] ASTRA_TRADING_PAUSED=1 -> manage_only（已有持仓止损止盈照常维护，暂停新开仓）")
         session_restricted = True
+    if not session_restricted:
+        _cadence_skip, _cadence_msg = _should_throttle_ai_cadence()
+        if _cadence_skip:
+            print(_cadence_msg)
+            session_restricted = True
 
     # US-002 fail-closed entry gate: without a static V5 API Key for the frozen
     # cycle environment the engine must physically refuse to trade.

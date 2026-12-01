@@ -347,6 +347,8 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             _rs_parts.append(f"BTC_Beta={_rs['btc_beta']}")
         if _rs.get("residual_ret_4h_pct") is not None:
             _rs_parts.append(f"4H特质残差={_rs['residual_ret_4h_pct']:+.2f}%")
+        if _rs.get("residual_ret_24h_pct") is not None:
+            _rs_parts.append(f"24H特质残差={_rs['residual_ret_24h_pct']:+.2f}%")
         if _rs.get("rs_rank") is not None and _rs.get("pool_size"):
             _rs_parts.append(f"RS排名={_rs['rs_rank']}/{_rs['pool_size']}")
         if _rs.get("perp_spot_basis_bps") is not None:

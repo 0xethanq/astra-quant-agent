@@ -104,6 +104,7 @@ __all__ = [
     "apply_microstructure_tier", "apply_volume_profile_tier", "apply_momentum_tier",
     "compute_btc_beta_and_residual", "compute_rv_compression",
     "compute_spot_perp_basis_bps", "assign_cross_sectional_rs_rank",
+    "classify_4h_macro_regime",
 ]
 
 # ---------------------------------------------------------------------------
@@ -593,8 +594,9 @@ def mark_volume_profile_missing(factors: Dict[str, Any]) -> None:
 def classify_rsi_zone(rsi: float, trend: str) -> str:
     """情境自适应 RSI 区间（静态 30/70 在单边趋势里必然失效）。
 
-    - 多头大势：`38~52` 回踩低吸区 / `52~72` 健康运行区 / `>75` 超买禁追区；
-    - 空头大势：`46~62` 反弹做空区 / `28~46` 健康运行区 / `<25` 超卖禁追区；
+    2026-12 实证校准（收紧禁追边界、扩大顺大势回踩/反弹回归带）：
+    - 多头大势：`32~52` 回踩低吸区 / `52~68` 健康运行区 / `>68` 超买禁追区；
+    - 空头大势：`48~68` 反弹做空区 / `32~48` 健康运行区 / `<32` 超卖禁追区；
     - 箱体震荡：`<=32` 超跌区 / `>=68` 超买区 / 其余中性。
     """
     if rsi is None:
@@ -602,19 +604,19 @@ def classify_rsi_zone(rsi: float, trend: str) -> str:
     r = _sf(rsi)
     t = str(trend or "").upper()
     if "BULL" in t:
-        if r > 75.0:
+        if r > 68.0:
             return "OVERBOUGHT_NO_CHASE"
-        if 52.0 <= r <= 72.0:
+        if 52.0 < r <= 68.0:
             return "BULL_HEALTHY"
-        if 38.0 <= r < 52.0:
+        if 32.0 <= r <= 52.0:
             return "BULL_PULLBACK_BUY"
         return "NEUTRAL"
     if "BEAR" in t:
-        if r < 25.0:
+        if r < 32.0:
             return "OVERSOLD_NO_CHASE"
-        if 28.0 <= r <= 46.0:
+        if 32.0 <= r < 48.0:
             return "BEAR_HEALTHY"
-        if 46.0 < r <= 62.0:
+        if 48.0 <= r <= 68.0:
             return "BEAR_RALLY_SELL"
         return "NEUTRAL"
     if r <= 32.0:
@@ -622,6 +624,37 @@ def classify_rsi_zone(rsi: float, trend: str) -> str:
     if r >= 68.0:
         return "RANGE_OVERBOUGHT"
     return "NEUTRAL"
+
+
+def classify_4h_macro_regime(closes_4h: Sequence[float]) -> Optional[str]:
+    """统一三态慢速 4H 宏观趋势（BULL / BEAR / RANGE），数据不足返回 None。
+
+    优先使用 4H EMA21/EMA55（±0.4% 中立带 + 收盘确认，250天多周期回测 PF=1.54）；
+    样本在 21~54 根之间时退化为 EMA9/EMA21（±0.25% 中立带 + 收盘确认）。
+    """
+    c4 = [_sf(v) for v in (closes_4h or []) if _sf(v) > 0]
+    if len(c4) < 21:
+        return None
+    last_c = c4[-1]
+    e21 = _calc_ema_last(c4, 21)
+    if len(c4) >= 55:
+        e55 = _calc_ema_last(c4, 55)
+        if e21 is not None and e55 is not None and e55 > 0:
+            gap = (e21 - e55) / e55
+            if gap >= 0.004 and last_c >= e55:
+                return "BULL"
+            if gap <= -0.004 and last_c <= e55:
+                return "BEAR"
+            return "RANGE"
+    e9 = _calc_ema_last(c4, 9)
+    if e9 is not None and e21 is not None and e21 > 0:
+        gap = (e9 - e21) / e21
+        if gap >= 0.0025 and last_c >= e21:
+            return "BULL"
+        if gap <= -0.0025 and last_c <= e21:
+            return "BEAR"
+        return "RANGE"
+    return None
 
 
 def compute_rsi_factors(closes_1h: Sequence[float], closes_15m: Sequence[float],
@@ -1613,6 +1646,8 @@ def compute_btc_beta_and_residual(
         "btc_beta": None,
         "ret_4h_pct": None,
         "residual_ret_4h_pct": None,
+        "ret_24h_pct": None,
+        "residual_ret_24h_pct": None,
     }
     a = [_sf(c) for c in (asset_closes_1h or []) if _sf(c) > 0]
     b = [_sf(c) for c in (btc_closes_1h or []) if _sf(c) > 0]
@@ -1620,16 +1655,24 @@ def compute_btc_beta_and_residual(
         return out
     ret_a_4h = (a[-1] - a[-1 - horizon_ret]) / a[-1 - horizon_ret] * 100.0
     out["ret_4h_pct"] = round(ret_a_4h, 3)
+    ret_a_24h: Optional[float] = None
+    if len(a) > 24:
+        ret_a_24h = (a[-1] - a[-25]) / a[-25] * 100.0
+        out["ret_24h_pct"] = round(ret_a_24h, 3)
 
     if len(b) <= horizon_ret:
         out["btc_beta"] = 1.0
         out["residual_ret_4h_pct"] = round(ret_a_4h, 3)
+        if ret_a_24h is not None:
+            out["residual_ret_24h_pct"] = round(ret_a_24h, 3)
         return out
 
     # BTC 自身残差动量固定为 0.0（Beta = 1.0）
     if len(a) == len(b) and all(abs(x - y) <= 1e-12 for x, y in zip(a[-6:], b[-6:])):
         out["btc_beta"] = 1.0
         out["residual_ret_4h_pct"] = 0.0
+        if ret_a_24h is not None:
+            out["residual_ret_24h_pct"] = 0.0
         return out
 
     ra = [(a[i] - a[i - 1]) / a[i - 1] for i in range(1, len(a))]
@@ -1652,6 +1695,9 @@ def compute_btc_beta_and_residual(
     ret_b_4h = (b[-1] - b[-1 - horizon_ret]) / b[-1 - horizon_ret] * 100.0
     out["btc_beta"] = round(beta, 3)
     out["residual_ret_4h_pct"] = round(ret_a_4h - beta * ret_b_4h, 3)
+    if ret_a_24h is not None and len(b) > 24:
+        ret_b_24h = (b[-1] - b[-25]) / b[-25] * 100.0
+        out["residual_ret_24h_pct"] = round(ret_a_24h - beta * ret_b_24h, 3)
     return out
 
 

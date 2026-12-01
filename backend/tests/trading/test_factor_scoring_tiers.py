@@ -54,7 +54,7 @@ def _factors(**over):
     f = build_default_factors("BTC-USDT-SWAP", "BTC")
     f.update(over.pop("_top", {}))
     for pillar, values in over.items():
-        f[pillar].update(values)
+        f.setdefault(pillar, {}).update(values)
     return f
 
 
@@ -92,8 +92,10 @@ class TrendItemTest(unittest.TestCase):
             15.0)
 
     def test_item_is_capped(self):
-        got = _score(trend_momentum={"adx_1h": 30.0, "rsi_14": 70.0})
+        got = _score(trend_momentum={"adx_1h": 30.0, "rsi_14": 62.0})
         self.assertEqual(got, TREND_ITEM_CAP)
+        # 反追高：RSI > 68 时趋势追单分衰减，不再给满分
+        self.assertLess(_score(trend_momentum={"adx_1h": 30.0, "rsi_14": 72.0}), TREND_ITEM_CAP)
 
     def test_chop_regime_is_written_when_adx_is_low(self):
         f = _factors(trend_momentum={"adx_1h": 15.0})
@@ -103,8 +105,11 @@ class TrendItemTest(unittest.TestCase):
 
 class MomentumItemTest(unittest.TestCase):
     def test_hist_and_accel_must_agree_in_direction(self):
-        self.assertEqual(_score(trend_momentum={"macd_hist": 1.0, "macd_accel": 1.0}), 15.0)
-        self.assertEqual(_score(trend_momentum={"macd_hist": -1.0, "macd_accel": -1.0}), -15.0)
+        # 趋势市（adx>=22）下 MACD 柱+加速度同向给满 ±15；震荡市（adx<22）阻尼至 ±7.5
+        self.assertEqual(_score(trend_momentum={"adx_1h": 25.0, "rsi_14": 50.0, "macd_hist": 1.0, "macd_accel": 1.0}), 15.0)
+        self.assertEqual(_score(trend_momentum={"adx_1h": 25.0, "rsi_14": 50.0, "macd_hist": -1.0, "macd_accel": -1.0}), -15.0)
+        self.assertEqual(_score(trend_momentum={"adx_1h": 15.0, "macd_hist": 1.0, "macd_accel": 1.0}), 7.5)
+        self.assertEqual(_score(trend_momentum={"adx_1h": 15.0, "macd_hist": -1.0, "macd_accel": -1.0}), -7.5)
         self.assertEqual(_score(trend_momentum={"macd_hist": 1.0, "macd_accel": -1.0}), 0.0)
 
     def test_divergences_add_directional_conviction(self):
@@ -114,11 +119,11 @@ class MomentumItemTest(unittest.TestCase):
         self.assertEqual(_score(trend_momentum={"rsi_divergence": "BEARISH"}), -5.0)
 
     def test_rsi_zone_shifts_conviction(self):
-        self.assertEqual(_score(trend_momentum={"rsi_zone": "BULL_PULLBACK_BUY"}), 6.0)
-        self.assertEqual(_score(trend_momentum={"rsi_zone": "BEAR_RALLY_SELL"}), -6.0)
-        # 超买禁追 ⇒ 抑制做多；超卖禁追 ⇒ 抑制做空
-        self.assertEqual(_score(trend_momentum={"rsi_zone": "OVERBOUGHT_NO_CHASE"}), -6.0)
-        self.assertEqual(_score(trend_momentum={"rsi_zone": "OVERSOLD_NO_CHASE"}), 6.0)
+        self.assertEqual(_score(trend_momentum={"rsi_zone": "BULL_PULLBACK_BUY"}), 10.0)
+        self.assertEqual(_score(trend_momentum={"rsi_zone": "BEAR_RALLY_SELL"}), -10.0)
+        # 超买禁追 ⇒ 强抑制做多；超卖禁追 ⇒ 强抑制做空
+        self.assertEqual(_score(trend_momentum={"rsi_zone": "OVERBOUGHT_NO_CHASE"}), -10.0)
+        self.assertEqual(_score(trend_momentum={"rsi_zone": "OVERSOLD_NO_CHASE"}), 10.0)
 
     def test_item_is_capped(self):
         got = _score(trend_momentum={
@@ -261,11 +266,49 @@ class SignalRecommendationTest(unittest.TestCase):
     def test_chop_blocks_the_signal_even_with_a_high_score(self):
         stack = self._bullish_stack()
         stack["trend_momentum"] = dict(stack["trend_momentum"], adx_1h=10.0)
+        stack["volume_profile"] = {"vwap_extreme_band": "LOWER_VALUE_AREA"}
         f = _factors(**stack)
         score_composite_alpha(f)
         self.assertGreaterEqual(f["composite_alpha_score"], SCORE_SIGNAL_THRESHOLD)
         self.assertEqual(f["signal_recommendation"], "WAIT",
                          "ADX 低于信号门槛时不得推单（这正是震荡绞肉市的入口）")
+
+    def test_macro_4h_blocks_counter_trend_signals(self):
+        bull_stack = self._bullish_stack()
+        bull_stack["trend_momentum"] = dict(bull_stack["trend_momentum"], macro_4h_regime="BEAR")
+        f_long = _factors(**bull_stack)
+        score_composite_alpha(f_long)
+        self.assertEqual(f_long["signal_recommendation"], "WAIT", "4H 空头大势不得推多单接飞刀")
+
+        f_short = _factors(
+            trend_momentum={"adx_1h": 30.0, "rsi_14": 40.0, "macd_hist": -1.0,
+                            "macd_accel": -1.0, "macd_divergence": "BEARISH",
+                            "macro_4h_regime": "BULL"},
+            smart_money_derivatives={"oi_price_quadrant": "SHORT_BUILDUP"},
+            volume_money_flow={"cvd_1h_usd": -5e6, "taker_buy_sell_ratio": 0.7},
+        )
+        score_composite_alpha(f_short)
+        self.assertEqual(f_short["signal_recommendation"], "WAIT", "4H 多头大势不得逆势推空")
+
+    def test_overextended_rsi_or_vwap_blocks_chasing(self):
+        stack = self._bullish_stack()
+        stack["trend_momentum"] = dict(stack["trend_momentum"], rsi_14=72.0)
+        f = _factors(**stack)
+        score_composite_alpha(f)
+        self.assertEqual(f["signal_recommendation"], "WAIT", "1H RSI>68 严禁追多")
+
+        f_short = _factors(
+            trend_momentum={"adx_1h": 30.0, "rsi_14": 28.0, "macd_hist": -1.0,
+                            "macd_accel": -1.0, "macd_divergence": "BEARISH"},
+            smart_money_derivatives={"oi_price_quadrant": "SHORT_BUILDUP"},
+            volume_money_flow={"cvd_1h_usd": -5e6, "taker_buy_sell_ratio": 0.7},
+        )
+        score_composite_alpha(f_short)
+        self.assertEqual(f_short["signal_recommendation"], "WAIT", "1H RSI<32 严禁地板追空")
+
+    def test_residual_24h_mean_reversion_is_symmetric(self):
+        self.assertAlmostEqual(_score(relative_strength={"residual_ret_24h_pct": -3.5}), 6.0, places=4)
+        self.assertAlmostEqual(_score(relative_strength={"residual_ret_24h_pct": 3.5}), -6.0, places=4)
 
     def test_extreme_long_crowding_blocks_only_the_long_side(self):
         """费率极端多头拥挤 ⇒ 封 `BUY_LONG`（不许顺势加码），但反拥挤的空单放行。"""
@@ -445,5 +488,8 @@ class MissingRsiMustNotFabricateADirectionTest(unittest.TestCase):
         self.assertEqual(scoring.score_composite_alpha(f), 0.0)
 
     def test_real_rsi_still_scores_both_directions(self):
-        self.assertEqual(self._score(70.0), 15.0)
-        self.assertEqual(self._score(30.0), -15.0)
+        self.assertEqual(self._score(60.0), 15.0)
+        self.assertEqual(self._score(40.0), -15.0)
+        # 极端超买/超卖（70/30）触发防追单衰减，且保持严格对称
+        self.assertEqual(self._score(70.0), -self._score(30.0))
+        self.assertLess(self._score(70.0), 15.0)

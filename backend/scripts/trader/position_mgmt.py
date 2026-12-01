@@ -96,22 +96,29 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 executed_actions.append(f"[{name}] AI平仓置信度{confidence:.0f}<85，拒绝执行")
                 continue
             _cm_tr = trackers.get(f"{inst_id}_{pos_side}")
-            _min_hold_m = trading_parameter("ASTRA_AI_CLOSE_MIN_HOLD_MINUTES")
-            _emg_conf = trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE")
-            if _min_hold_m > 0 and isinstance(_cm_tr, dict) and _cm_tr.get("entryTs"):
+            _min_hold_m = float(trading_parameter("ASTRA_AI_CLOSE_MIN_HOLD_MINUTES") or 0.0)
+            _min_profit_r = float(trading_parameter("ASTRA_AI_CLOSE_MIN_PROFIT_R") or 0.0)
+            _emg_conf = float(trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE") or 92.0)
+            if isinstance(_cm_tr, dict):
                 try:
-                    _held_m = (time.time() - float(_cm_tr.get("entryTs") or 0.0)) / 60.0
                     _ep = float(_cm_tr.get("entryPx") or position.get("avgPx") or 0.0)
                     _isl = float(_cm_tr.get("initialStopPx") or 0.0)
                     _r_den = abs(_ep - _isl) if (_ep > 0 and _isl > 0) else 0.0
                     _is_long_pos = "long" in str(pos_side).lower()
                     _signed_mv = ((current_px - _ep) if _is_long_pos else (_ep - current_px)) if (_ep > 0 and current_px > 0) else 0.0
                     _cur_r = (_signed_mv / _r_den) if _r_den > 0 else 0.0
-                    if 0.0 <= _held_m < _min_hold_m and confidence < _emg_conf and _cur_r > -0.6:
+                    if _r_den > 0 and _min_profit_r > 0 and 0.0 < _cur_r < _min_profit_r and confidence < _emg_conf:
                         executed_actions.append(
-                            f"[{name}] 持仓仅{_held_m:.0f}m(<{_min_hold_m:g}m)且风险可控({_cur_r:+.2f}R, conf={confidence:.0f}<{_emg_conf:g})，拦截早熟AI平仓"
+                            f"[{name}] 浮盈({_cur_r:+.2f}R)尚未达到AI主动止盈门槛({_min_profit_r:g}R, conf={confidence:.0f}<{_emg_conf:g})，交由云端TP1/TP2与追踪止损兑现"
                         )
                         continue
+                    if _min_hold_m > 0 and _cm_tr.get("entryTs"):
+                        _held_m = (time.time() - float(_cm_tr.get("entryTs") or 0.0)) / 60.0
+                        if 0.0 <= _held_m < _min_hold_m and confidence < _emg_conf and _cur_r > -0.6:
+                            executed_actions.append(
+                                f"[{name}] 持仓仅{_held_m:.0f}m(<{_min_hold_m:g}m)且风险可控({_cur_r:+.2f}R, conf={confidence:.0f}<{_emg_conf:g})，拦截早熟AI平仓"
+                            )
+                            continue
                 except (TypeError, ValueError):
                     pass
             closed, close_detail = close_position_confirmed(inst_id, pos_side, float(position.get("pos", 0) or 0), venue=pos_venue)

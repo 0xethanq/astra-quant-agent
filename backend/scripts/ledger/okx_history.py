@@ -66,7 +66,8 @@ def build_okx_trade(*, h, reset_time, allowed, close_orders, env, tz_bj, id_suff
     close_px = float(h.get("closeAvgPx", 0) or 0)
     gross_pnl = float(h.get("pnl", 0) or 0)
     fee = float(h.get("fee", 0) or 0)
-    net_pnl = round(gross_pnl + fee, 2)
+    funding_fee = round(float(h.get("fundingFee") or 0.0), 4)
+    net_pnl = round(gross_pnl + fee + funding_fee, 2)
     lever = int(float(h.get("lever", "3") or 3))
 
     # Calculate Margin & Real Position Size
@@ -134,8 +135,6 @@ def build_okx_trade(*, h, reset_time, allowed, close_orders, env, tz_bj, id_suff
         else:
             exit_reason = (("🎯 止盈推定（未匹配平仓单）" if net_pnl > 3.0
                             else "🛑 止损出场" if net_pnl < -1.0 else "🛡️ 保本平仓"))
-
-    funding_fee = round(float(h.get("fundingFee") or 0.0), 4)
 
     # 审计 D8：去重键原嵌 u_ts（持仓最后更新时间）——同一笔平仓被 OKX 改写
     # uTime（如补算资金费/结算修正）时 id 漂移，与旧行按 id 去重失败 → 同笔

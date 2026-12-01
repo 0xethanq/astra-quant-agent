@@ -116,18 +116,19 @@ class JsonProseIsRealTests(unittest.TestCase):
                              f"{key} 渲染出占位符（插槽没接上）")
 
     def test_the_trading_system_prompt_carries_the_fast_rhythm_doctrine(self):
-        """出厂口径必须真的是「快节奏·高胜率」而不是残留的旧文案。"""
+        """出厂口径必须体现「正期望优先 · 顺4H大势回调/反弹 · 防极值追单」纪律。"""
         import scripts.ai_brain_trader as abt
         effective = abt.get_effective_system_prompt(pl.active_profile())
-        for anchor in ("胜率优先",
-                       "资金周转优先",
-                       "失效即离场",
+        for anchor in ("正期望优先",
+                       "顺势回踩",
+                       "反追单",
                        "时间止损",
                        "分批止盈",
                        "结构位"):
             self.assertIn(anchor, effective, f"新口径锚点缺失: {anchor}")
-        # 反例：旧口径里"死等远端目标"的取向不该作为主基调出现
+        # 反例：旧口径里导致频繁微利砍单/追高杀跌的指令不该再出现
         self.assertNotIn("让利润奔跑是唯一目标", effective)
+        self.assertNotIn("峰值回撤超 35%", effective)
 
 
 class LockedContractIsEnforcedTests(unittest.TestCase):
