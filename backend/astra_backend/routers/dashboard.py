@@ -79,23 +79,65 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
     data_dir = ROOT / "data"
     ledger_file = data_dir / "trading_ledger.json"
 
-    reset_time = "1970-01-01 00:00:00"
-    if not all_time:
+    def _resolve_configured_reset_time() -> str:
+        rt = "1970-01-01 00:00:00"
         try:
-            reset_time, _ = read_reset_initial_state(str(data_dir))
+            rt, _ = read_reset_initial_state(str(data_dir))
             # 防穿透：若未显式设定 reset_time（或为 1970 占位符），回退至自进化起算时间或环境基线
-            if not reset_time or str(reset_time) <= "2026-01-01 00:00:00":
-                from astra_backend.dashboard_payload.readers import read_json
-                acc_init = read_json(str(data_dir / "account_initial_state.json"), {})
+            if not rt or str(rt) <= "2026-01-01 00:00:00":
+                from astra_backend.dashboard_payload.readers import read_json as _read_json_file
+                acc_init = _read_json_file(str(data_dir / "account_initial_state.json"), {})
                 evo_fallback = str(acc_init.get("evolution_start_time") or os.environ.get("ASTRA_EVOLUTION_START_TIME") or "")
                 if evo_fallback and evo_fallback > "2026-01-01 00:00:00":
-                    reset_time = evo_fallback
+                    rt = evo_fallback
         except Exception:
-            reset_time = "1970-01-01 00:00:00"
+            rt = "1970-01-01 00:00:00"
+        return str(rt or "1970-01-01 00:00:00")
+
+    era_reset_time = _resolve_configured_reset_time()
+    reset_time = "1970-01-01 00:00:00" if all_time else era_reset_time
 
     valid_trades, _ = load_ledger_lifecycle_trades(
         str(ledger_file), str(ROOT), False, reset_time
     )
+
+    # 透明披露全量历史与旧纪元汇总（不删不藏，供前台在“本期新策略”视图下同步展示历史归档摘要）
+    from astra_backend.time_utils import beijing_text as _bj_text
+    all_raw_trades: list[dict[str, Any]] = []
+    if ledger_file.exists():
+        try:
+            loaded_raw = json.loads(ledger_file.read_text(encoding="utf-8"))
+            if isinstance(loaded_raw, list):
+                all_raw_trades = [r for r in loaded_raw if isinstance(r, dict)]
+        except Exception:
+            all_raw_trades = []
+
+    def _summarize_closed(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        c_rows = [r for r in rows if str(r.get("status") or "").lower() == "closed"]
+        wins_n = sum(1 for r in c_rows if float(r.get("net_pnl") or 0.0) > 0)
+        losses_n = len(c_rows) - wins_n
+        return {
+            "closed_count": len(c_rows),
+            "wins": wins_n,
+            "losses": losses_n,
+            "net_pnl": round(sum(float(r.get("net_pnl") or 0.0) for r in c_rows), 2),
+            "fees": round(sum(abs(float(r.get("fee") or 0.0)) for r in c_rows), 2),
+            "funding_fee": round(sum(float(r.get("funding_fee") or 0.0) for r in c_rows), 2),
+        }
+
+    all_time_summary = _summarize_closed(all_raw_trades)
+    era_cut = _bj_text(era_reset_time) if era_reset_time > "2026-01-01 00:00:00" else ""
+    prior_rows = []
+    if era_cut:
+        for r in all_raw_trades:
+            if str(r.get("status") or "").lower() != "closed":
+                continue
+            ct = _bj_text(r.get("close_time"))
+            ot = _bj_text(r.get("open_time"))
+            tt = _bj_text(r.get("time"))
+            if not ((ct and ct >= era_cut) or (ot and ot >= era_cut) or (tt and tt >= era_cut)):
+                prior_rows.append(r)
+    prior_era_summary = _summarize_closed(prior_rows)
 
     journal_by_inst = load_signal_journal_by_inst(str(data_dir))
     trackers = load_position_trackers(str(data_dir))
@@ -150,6 +192,9 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
         "holding_count": holding_count,
         "db_total": db_count,
         "reset_time": reset_time,
+        "era_reset_time": era_reset_time,
+        "all_time_summary": all_time_summary,
+        "prior_era_summary": prior_era_summary,
     }
 
 

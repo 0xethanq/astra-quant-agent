@@ -147,4 +147,9 @@ export const enLedger = {
   scaleOutBadge: 'Scale-Out · Breakeven',
   scaleOutShort: 'Scale-Out',
   scaleOutTitle: 'Partial profit taken; remaining position SL moved to breakeven',
+  eraCycleNotice: 'Showing trades since the {since} strategy upgrade (all prior records are preserved unaltered).',
+  eraPriorArchive: 'Prior-era archive: {n} closed trades · Net PnL {pnl} U',
+  eraViewAllAction: 'View All-Time History',
+  eraAllNotice: 'Showing full all-time history ({n} closed trades, including legacy archive prior to {since}).',
+  eraViewCycleAction: 'Switch to Current Era',
 };

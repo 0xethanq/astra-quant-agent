@@ -18,6 +18,11 @@ class TestPublicLedgerApi(unittest.TestCase):
         self.assertIn("closed_count", data)
         self.assertIn("holding_count", data)
         self.assertIn("db_total", data)
+        self.assertIn("era_reset_time", data)
+        self.assertIn("all_time_summary", data)
+        self.assertIn("prior_era_summary", data)
+        self.assertIsInstance(data["all_time_summary"], dict)
+        self.assertIsInstance(data["prior_era_summary"], dict)
         self.assertIsInstance(data["trades"], list)
         self.assertEqual(data["total"], len(data["trades"]))
         # 不应受常规仪表盘 60 笔硬截断限制

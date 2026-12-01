@@ -148,4 +148,9 @@ export const zhLedger = {
   scaleOutBadge: '分批止盈 · 余仓保本',
   scaleOutShort: '分批止盈',
   scaleOutTitle: '已执行分批止盈，余仓止损已移至保本位',
+  eraCycleNotice: '当前仅统计 {since} 策略升级后的新周期记录（历史记录完整保留，未做删除）。',
+  eraPriorArchive: '旧版历史归档：{n} 笔平仓 · 累计净盈亏 {pnl} U',
+  eraViewAllAction: '查看全部历史（含旧版）',
+  eraAllNotice: '当前展示全部历史记录（共 {n} 笔平仓，含 {since} 策略升级前的旧版归档）。',
+  eraViewCycleAction: '切回新策略周期',
 };

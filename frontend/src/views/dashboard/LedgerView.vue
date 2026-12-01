@@ -24,9 +24,13 @@ const { t } = useI18n();
 const toast = useToast();
 
 const fullTrades = ref<any[]>([]);
+const fullLoaded = ref<boolean>(false);
 const loadingFull = ref<boolean>(false);
 const allTimeScope = ref<boolean>(false);
 const isUserToggle = ref<boolean>(false);
+const eraResetTime = ref<string>('');
+const priorEra = ref<{ closed_count: number; net_pnl: number; wins: number; losses: number } | null>(null);
+const allTimeSummary = ref<{ closed_count: number; net_pnl: number; wins: number; losses: number } | null>(null);
 
 async function loadFullLedger() {
   loadingFull.value = true;
@@ -36,8 +40,18 @@ async function loadFullLedger() {
       const json = await res.json();
       if (Array.isArray(json?.trades)) {
         fullTrades.value = json.trades;
+        fullLoaded.value = true;
+        if (typeof json.era_reset_time === 'string' && json.era_reset_time > '2026-01-01 00:00:00') {
+          eraResetTime.value = json.era_reset_time;
+        }
+        if (json.prior_era_summary && typeof json.prior_era_summary === 'object') {
+          priorEra.value = json.prior_era_summary;
+        }
+        if (json.all_time_summary && typeof json.all_time_summary === 'object') {
+          allTimeSummary.value = json.all_time_summary;
+        }
         if (isUserToggle.value) {
-          const count = json.closed_count || fullTrades.value.length;
+          const count = json.closed_count ?? fullTrades.value.length;
           toast.ok(allTimeScope.value
             ? t('dash.ledger.loadedAll', undefined, { n: count })
             : t('dash.ledger.loadedCycle', undefined, { n: count }));
@@ -71,7 +85,7 @@ watch(allTimeScope, () => {
   loadFullLedger();
 });
 
-const all = computed<any[]>(() => (fullTrades.value.length ? fullTrades.value : ((store.data as any)?.trades || [])));
+const all = computed<any[]>(() => (fullLoaded.value ? fullTrades.value : ((store.data as any)?.trades || [])));
 const perf = computed<any>(() => (store.data as any)?.performance || {});
 
 /* —— 筛选状态 —— */
@@ -133,6 +147,17 @@ const fundingIncome = computed(() => filtered.value.reduce((s, x) => s + Math.ma
 const fundingExpense = computed(() => filtered.value.reduce((s, x) => s + Math.abs(Math.min(0, Number(x.funding_fee) || 0)), 0));
 const wins = computed(() => filtered.value.filter((x) => Number(x.net_pnl) > 0).length);
 const winRate = computed(() => (filtered.value.length ? Math.round((wins.value / filtered.value.length) * 1000) / 10 : null));
+const scopeProfitFactor = computed<number | null>(() => {
+  if (!fullLoaded.value) {
+    return perf.value.profit_factor != null ? Number(perf.value.profit_factor) : null;
+  }
+  const closedRows = filtered.value.filter((x) => String(x.status || '').toLowerCase() !== 'holding');
+  if (!closedRows.length) return null;
+  const grossWin = closedRows.reduce((s, x) => s + Math.max(0, Number(x.net_pnl) || 0), 0);
+  const grossLoss = closedRows.reduce((s, x) => s + Math.abs(Math.min(0, Number(x.net_pnl) || 0)), 0);
+  if (grossLoss <= 0) return grossWin > 0 ? 99.99 : null;
+  return Math.round((grossWin / grossLoss) * 100) / 100;
+});
 
 const detail = ref<any>(null);
 
@@ -280,6 +305,35 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
     </div>
 
     <DataGate>
+      <!-- 透明策略纪元披露条：不删除、不隐藏旧版历史，并列说明起算时间与旧版归档摘要 -->
+      <div
+        v-if="eraResetTime && ((priorEra && priorEra.closed_count > 0) || allTimeScope)"
+        class="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-md border border-[var(--line-1)] bg-[var(--surface-2)] px-3.5 py-2.5 text-2xs font-mono text-[var(--ink-2)]"
+      >
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span v-if="!allTimeScope">
+            {{ t('dash.ledger.eraCycleNotice', undefined, { since: eraResetTime }) }}
+          </span>
+          <span v-else>
+            {{ t('dash.ledger.eraAllNotice', undefined, { n: allTimeSummary?.closed_count ?? filtered.length, since: eraResetTime }) }}
+          </span>
+          <span
+            v-if="!allTimeScope && priorEra && priorEra.closed_count > 0"
+            class="font-semibold"
+            :class="priorEra.net_pnl >= 0 ? 'up' : 'down'"
+          >
+            {{ t('dash.ledger.eraPriorArchive', undefined, { n: priorEra.closed_count, pnl: fmtSigned(priorEra.net_pnl) }) }}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-quiet btn-sm shrink-0 text-3xs font-mono cursor-pointer"
+          @click="toggleScope"
+        >
+          {{ allTimeScope ? t('dash.ledger.eraViewCycleAction') : t('dash.ledger.eraViewAllAction') }}
+        </button>
+      </div>
+
       <!-- 开放式无边框 6 指标 HUD（保持 BaseStat delta-tone 契约） -->
       <div class="mb-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-8 gap-y-4">
         <BaseStat :bare="true" :label="t('dash.ledger.summary.total')" :value="fmtNum(filtered.length, 0)" />
@@ -303,8 +357,8 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
         <BaseStat
           :bare="true"
           :label="t('dash.ledger.summary.pf')"
-          :value="perf.profit_factor != null ? fmtNum(perf.profit_factor, 2) : '--'"
-          :delta="perf.all_trades != null ? t('dash.ledger.summary.pfSource', undefined, { n: perf.all_trades }) : undefined"
+          :value="scopeProfitFactor != null ? fmtNum(scopeProfitFactor, 2) : '--'"
+          :delta="t('dash.ledger.summary.pfSource', undefined, { n: filtered.length })"
           delta-tone="muted"
           :hint="t('dash.ledger.summary.tipPf')"
         />
