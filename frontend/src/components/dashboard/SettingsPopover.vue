@@ -52,7 +52,7 @@ onBeforeUnmount(() => {
   <div class="relative">
     <button type="button"
       ref="trigger"
-      class="btn btn-quiet btn-icon h-8 w-8"
+      class="btn btn-quiet btn-icon h-8 w-8 rounded-lg"
       :aria-expanded="open"
       aria-haspopup="dialog"
       :aria-controls="open ? panelId : undefined"
@@ -60,7 +60,7 @@ onBeforeUnmount(() => {
       :title="t('dash.shell.settings.title')"
       @click="open = !open"
     >
-      <SlidersHorizontal class="h-4 w-4" />
+      <SlidersHorizontal class="h-3.5 w-3.5" />
     </button>
     <Transition name="pop">
       <!-- 批B(2026-09-13)：窄屏防溢出——固定 256px 且无上限高时，小屏横向可能被裁、

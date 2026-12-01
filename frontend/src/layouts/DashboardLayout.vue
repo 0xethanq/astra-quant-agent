@@ -10,7 +10,6 @@ import { useDashboardStore } from '../stores/dashboard';
 import { useI18n } from '../composables/useI18n';
 import { APP_VERSION } from '../config/version';
 import { useUi } from '../composables/useUi';
-import { useHotkeys } from '../composables/useHotkeys';
 import { useLocalStorage } from '../composables/useLocalStorage';
 import { publicTabs } from '../config/nav';
 import FirstRunGuide from '../components/dashboard/FirstRunGuide.vue';
@@ -71,11 +70,6 @@ const navExpanded = computed(() =>
   isNarrow.value ? mobileNavOpen.value : !sidebarCollapsed.value);
 /** 桌面端折叠态（窄屏抽屉永远是完整宽度，标签/分组必须照常显示）。 */
 const navCompact = computed(() => !isNarrow.value && sidebarCollapsed.value);
-
-/* 全局 ⌘J 快捷键呼出轨迹面板 */
-useHotkeys({
-  'mod+j': { handler: () => (trajectoryOpen.value = !trajectoryOpen.value), allowInInput: true },
-});
 
 const activeTab = computed(() => (route.meta?.tab as string) || 'trading');
 

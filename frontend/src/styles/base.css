@@ -84,7 +84,6 @@ textarea {
   letter-spacing: -0.01em;
 }
 code,
-kbd,
 pre,
 .mono {
   font-family: var(--ds-font-mono);

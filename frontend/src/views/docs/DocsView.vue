@@ -689,7 +689,7 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
       <button
         type="button"
         class="absolute top-4 right-4 btn btn-quiet btn-icon text-white hover:bg-white/20"
-        :title="`${t('common.close')} (Esc)`"
+        :title="t('common.close')"
         :aria-label="t('common.close')"
         @click="zoomImage = null"
       >

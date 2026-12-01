@@ -866,19 +866,6 @@ textarea.input {
 /* =========================================================================
    11 · 辅助
    ========================================================================= */
-kbd {
-  display: inline-flex;
-  align-items: center;
-  height: 17px;
-  padding: 0 6px;
-  border: 1px solid var(--ds-color-border-default);
-  border-radius: var(--r-xs);
-  background-color: var(--ds-color-bg-surface-2);
-  color: var(--ds-color-text-placeholder);
-  font-family: var(--ds-font-mono);
-  font-size: var(--text-4xs);
-  line-height: 1;
-}
 .scroll-area {
   overflow-y: auto;
   overscroll-behavior: contain;

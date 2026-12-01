@@ -6,7 +6,7 @@
  * 1. 移动端：轻量汉堡按钮
  * 2. 品牌标识与字标
  * 3. 核心交易频道横向导航选项卡（实盘矩阵 / AI推演 / 市场舆情 / 策略进化 / 交易台账 / 参考文档）
- * 4. 右侧：数据与资金环境状态 + 决策轨迹流 (⌘J) + 偏好设置
+ * 4. 右侧：运行状态 + 快捷操作（返佣 / 运行记录）+ 仓库与偏好设置
  */
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -126,60 +126,68 @@ function go(path: string) {
         </nav>
       </div>
 
-      <!-- 右侧：无边框极简控制动作 + 内联行情心跳 -->
-      <div class="flex items-center gap-2 shrink-0">
-        <DataStatus class="hidden lg:flex mr-2" />
+      <!-- 右侧：运行状态 · 主操作 · 工具图标三段分组，无快捷键徽标干扰 -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <DataStatus class="hidden lg:flex rounded-md bg-[var(--surface-2)]/70 px-2.5 h-8" />
 
-        <button
-          type="button"
-          class="inline-flex h-8 items-center gap-1.5 rounded-md border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
-          :title="t('dash.about.rebateModal.title')"
-          @click="rebateOpen = true; trackEvent('rebate_modal_open', { placement: 'dashboard_topbar' })"
-        >
-          <Gift class="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
-          <span class="hidden sm:inline">{{ t('dash.shell.rebateBtn') }}</span>
-        </button>
+        <span class="hidden lg:block h-3.5 w-px bg-[var(--line-2)] mx-0.5" aria-hidden="true" />
 
-        <!-- 远端新版本更新提醒 -->
-        <button
-          v-if="updateAvailable"
-          type="button"
-          class="inline-flex h-8 items-center gap-1.5 rounded-md border-0 px-2.5 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
-          :title="t('dash.shell.updateTooltip', undefined, { n: behindCount })"
-          @click="router.push('/admin/backup?tab=version')"
-        >
-          <ArrowUpCircle class="h-3.5 w-3.5" />
-          <span class="hidden sm:inline">{{ t('dash.shell.updateAvailable') }}</span>
-          <span class="num text-4xs font-mono">{{ behindCount }}</span>
-        </button>
+        <div class="flex items-center gap-0.5">
+          <button
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
+            :title="t('dash.about.rebateModal.title')"
+            @click="rebateOpen = true; trackEvent('rebate_modal_open', { placement: 'dashboard_topbar' })"
+          >
+            <Gift class="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
+            <span class="hidden sm:inline">{{ t('dash.shell.rebateBtn') }}</span>
+          </button>
 
-        <!-- 决策轨迹流入口 -->
-        <button type="button"
-          class="inline-flex h-8 items-center gap-1.5 rounded-md border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
-          :title="`${t('dash.shell.trajectoryBtn')} (⌘J)`"
-          @click="trajectoryOpen = true"
-        >
-          <Activity class="h-3.5 w-3.5 text-[var(--ds-color-brand)]" />
-          <span class="hidden sm:inline">{{ t('dash.shell.trajectoryBtn') }}</span>
-          <kbd class="hidden sm:inline-flex ml-0.5 text-4xs font-mono text-[var(--ink-3)]">⌘J</kbd>
-        </button>
+          <!-- 远端新版本更新提醒 -->
+          <button
+            v-if="updateAvailable"
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
+            :title="t('dash.shell.updateTooltip', undefined, { n: behindCount })"
+            @click="router.push('/admin/backup?tab=version')"
+          >
+            <ArrowUpCircle class="h-3.5 w-3.5" />
+            <span class="hidden sm:inline">{{ t('dash.shell.updateAvailable') }}</span>
+            <span class="num text-4xs font-mono">{{ behindCount }}</span>
+          </button>
 
-        <!-- 开源代码仓库 -->
-        <a
-          :href="OFFICIAL_REPO"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="inline-flex h-8 w-8 items-center justify-center rounded-md border-0 text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors"
-          :title="t('dash.about.repo.visit')"
-          :aria-label="t('dash.about.repo.visit')"
-          @click="trackEvent('external_click', { target: 'github', placement: 'dashboard_topbar' })"
-        >
-          <Github class="h-3.5 w-3.5" aria-hidden="true" />
-          <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
-        </a>
+          <!-- 运行记录与决策轨迹入口 -->
+          <button
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
+            :title="t('dash.shell.trajectoryBtn')"
+            @click="trajectoryOpen = true"
+          >
+            <Activity class="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
+            <span class="hidden sm:inline">{{ t('dash.shell.trajectoryBtn') }}</span>
+          </button>
+        </div>
 
-        <!-- 偏好设置 -->
-        <SettingsPopover />
+        <span class="h-3.5 w-px bg-[var(--line-2)]" aria-hidden="true" />
+
+        <div class="flex items-center gap-0.5">
+          <!-- 开源代码仓库 -->
+          <a
+            :href="OFFICIAL_REPO"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors"
+            :title="t('dash.about.repo.visit')"
+            :aria-label="t('dash.about.repo.visit')"
+            @click="trackEvent('external_click', { target: 'github', placement: 'dashboard_topbar' })"
+          >
+            <Github class="h-3.5 w-3.5" aria-hidden="true" />
+            <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+          </a>
+
+          <!-- 偏好设置 -->
+          <SettingsPopover />
+        </div>
       </div>
     </div>
   </header>
