@@ -39,7 +39,7 @@ export const enAdminSecurity = {
   credsTitle: 'OKX credentials and capital tier',
   brokerTitle: 'OKX broker attribution',
   brokerSwitch: 'Support AstraQuant through order attribution',
-  brokerDescription: 'Off by default. Turning it on sends the code below with new orders for this account, including protection orders and closes. The project may receive a rebate under OKX rules.',
+  brokerDescription: 'Developing, testing, documenting, and hosting AstraQuant takes ongoing work. Order attribution supports the project and is enabled by default. When enabled, new orders for this account carry the code below, including protection orders and closes. The project may receive a rebate under OKX rules. You can turn it off at any time.',
   brokerBeneficiary: 'Beneficiary and code',
   brokerAccount: 'Environment and account fingerprint',
   brokerConfirmTitle: 'Enable OKX broker attribution?',

@@ -1,4 +1,4 @@
-"""Account-bound consent for optional OKX order attribution."""
+"""User preferences for OKX order attribution."""
 from __future__ import annotations
 
 import json
@@ -21,11 +21,11 @@ def _path() -> Path:
 
 
 def _read(path: Path) -> dict | None:
-    """Missing consent is normal. Unreadable consent is inactive."""
+    """Apply the new default to unconfigured installations; preserve legacy settings."""
     try:
         values = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {}
+        return {"default_enabled": True}
     except (OSError, ValueError, RecursionError):
         return None
     return values if isinstance(values, dict) else None
@@ -36,7 +36,11 @@ def _approval(env: OKXEnvironment) -> dict[str, str]:
 
 
 def _is_active(env: OKXEnvironment, values: dict | None) -> bool:
-    return env.configured and values is not None and values.get(env.mode) == _approval(env)
+    if not env.configured or values is None:
+        return False
+    if env.mode not in values:
+        return values.get("default_enabled") is True
+    return values[env.mode] == _approval(env)
 
 
 def effective_tag(env: OKXEnvironment) -> str | None:
@@ -66,6 +70,6 @@ def save(env: OKXEnvironment, enabled: bool) -> dict:
                 raise ValueError("OKX account is not configured")
             values[env.mode] = _approval(env)
         else:
-            values.pop(env.mode, None)
+            values[env.mode] = {"enabled": False}
         _atomic_write_json(path, values)
         return status(env)

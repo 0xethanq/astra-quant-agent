@@ -129,8 +129,8 @@ class UnifiedPrivateChannelTests(unittest.TestCase):
     def _assert_emergency_close(self, attribution_enabled):
         self.configure(self.keys())
         env = runtime.current_environment()
-        if attribution_enabled:
-            okx_broker.save(env, True)
+        if not attribution_enabled:
+            okx_broker.save(env, False)
         position = {'instId': 'BTC-USDT-SWAP', 'posSide': 'long', 'pos': '1', 'posId': 'P', 'mgnMode': 'cross'}
         closed = False
         def http(request, timeout=None):
@@ -179,9 +179,12 @@ class UnifiedPrivateChannelTests(unittest.TestCase):
         url = '/api/v1/admin/okx/broker-attribution'
         self.assertEqual(self.client.get(url).status_code, 401)
         state = self.client.get(url, headers=self.headers).json()
-        self.assertIs(state['enabled'], False)
+        self.assertIs(state['enabled'], True)
         payload = {key: state[key] for key in ('environment', 'fingerprint', 'beneficiary', 'code')}
         payload['enabled'] = True
+        response = self.client.put(url, headers=self.headers, json={**payload, 'enabled': False})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(response.json()['enabled'], False)
         self.assertEqual(self.client.put(url, json=payload).status_code, 401)
         api.admin_auth.create_user('operator', 'FakeOperatorPassword123', 'admin')
         login = self.client.post('/api/v1/admin/auth/login', json={
@@ -198,7 +201,7 @@ class UnifiedPrivateChannelTests(unittest.TestCase):
         self.assertIs(response.json()['enabled'], True)
         self.assertEqual(okx_broker.effective_tag(runtime.current_environment()), state['code'])
         self.configure(self.keys('live'))
-        self.assertIs(self.client.get(url, headers=self.headers).json()['enabled'], False)
+        self.assertIs(self.client.get(url, headers=self.headers).json()['enabled'], True)
         self.assertEqual(self.client.put(url, headers=self.headers, json=payload).status_code, 409)
         self.configure(self.keys())
         response = self.client.put(url, headers=self.headers, json={**payload, 'enabled': False})

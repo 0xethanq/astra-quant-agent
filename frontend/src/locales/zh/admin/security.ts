@@ -40,7 +40,7 @@ export const zhAdminSecurity = {
   credsTitle: 'OKX 接入凭证与资金档位',
   brokerTitle: 'OKX 经纪商归属',
   brokerSwitch: '通过订单归属支持 AstraQuant',
-  brokerDescription: '默认关闭。开启后本账户的新订单会发送下方归属码，包括保护单和平仓。符合 OKX 条件时，项目方可能获得返佣。',
+  brokerDescription: '开发、测试、文档更新和服务器运行都需要持续投入。订单归属是支持 AstraQuant 的一种方式，默认开启。开启时，本账户的新订单（包括保护单和平仓）会携带下方归属码，符合 OKX 条件时，项目方可能获得返佣。你可以随时关闭。',
   brokerBeneficiary: '受益方与归属码',
   brokerAccount: '适用档位与账户指纹',
   brokerConfirmTitle: '确认开启 OKX 经纪商归属',

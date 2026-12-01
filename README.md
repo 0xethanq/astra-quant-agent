@@ -112,19 +112,23 @@ Closed-Loop Operations (/admin/agent · /lab)
 
 ---
 
-## Optional OKX broker attribution
+## Supporting AstraQuant through OKX order attribution
 
-Earlier versions automatically attached the project's OKX broker code to orders.
-Broker attribution is off by default on both new and upgraded installations.
-A superadmin can opt in under **Account Access → OKX Broker Attribution** after
-reviewing the beneficiary and code. Eligible trading fees may generate a rebate
-for the project under OKX's broker terms. The account signup invitation is separate.
+AstraQuant takes ongoing work to develop, test, document, and host. Thank you
+for supporting the project. OKX order attribution is on by default when there
+is no saved preference. While enabled, new orders carry the project code and
+OKX may pay the project a rebate on eligible trades. The account signup
+invitation is managed separately, and account fees follow OKX rules.
 
-Consent applies to the selected DEMO or LIVE API key and the displayed beneficiary.
-Changing the key or beneficiary requires a new confirmation. Turning attribution off
-omits the order tag on subsequent requests, including protection orders and emergency
-closes. OKX continues to manage orders it has already accepted. Consent is excluded
-from the application's portable backups.
+A superadmin can review the beneficiary and code and turn attribution off at
+any time under **Account Access → OKX Broker Attribution**. DEMO and LIVE
+preferences are separate. Turning it off omits the code on later requests,
+including protection orders and emergency closes. OKX continues to manage
+orders it has already accepted.
+
+Upgrades preserve existing settings, including saved opt-outs. Portable backups
+exclude this preference file. A new installation restored from a backup alone
+starts with the default, so review the setting before trading.
 
 ## Quick Start
 

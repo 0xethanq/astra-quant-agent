@@ -436,28 +436,42 @@ class BrokerAttributionTests(unittest.TestCase):
         ])
         return [json.loads(request.data) for request in requests]
 
-    def test_missing_enabled_and_revoked_consent_reach_all_signed_order_requests(self):
+    def test_default_enabled_and_revoked_preferences_reach_all_signed_order_requests(self):
         for state in (None, True, False):
             with self.subTest(state=state):
                 if state is not None:
                     okx_broker.save(self.env, state)
                 for body in self._order_bodies():
-                    if state:
+                    if state is not False:
                         self.assertEqual(body.get("tag"), okx_broker.PROJECT_CODE)
                     else:
                         self.assertNotIn("tag", body)
 
-    def test_consent_does_not_follow_a_different_key_or_environment(self):
+    def test_explicit_preferences_remain_independent_across_keys_and_environments(self):
         okx_broker.save(self.env, True)
         live = freeze_environment(LIVE_ENV)
-        for body in self._order_bodies():
-            self.assertNotIn("tag", body)
-        okx_broker.save(live, True)
+        self.assertEqual(self._order_bodies()[0]["tag"], okx_broker.PROJECT_CODE)
+        okx_broker.save(live, False)
         freeze_environment({**DEMO_ENV, "OKX_DEMO_API_KEY": "NEW_DEMO_KEY"})
         for body in self._order_bodies():
             self.assertNotIn("tag", body)
         freeze_environment(DEMO_ENV)
         self.assertEqual(self._order_bodies()[0]["tag"], okx_broker.PROJECT_CODE)
+        freeze_environment({**LIVE_ENV, "OKX_LIVE_API_KEY": "NEW_LIVE_KEY"})
+        for body in self._order_bodies():
+            self.assertNotIn("tag", body)
+
+    def test_legacy_empty_preferences_preserve_opt_out(self):
+        path = Path(okx_broker.ROOT) / "data" / okx_broker.CONSENT_FILE
+        path.parent.mkdir()
+        path.write_text("{}", encoding="utf-8")
+        for body in self._order_bodies():
+            self.assertNotIn("tag", body)
+        okx_broker.save(self.env, True)
+        self.assertEqual(self._order_bodies()[0]["tag"], okx_broker.PROJECT_CODE)
+        freeze_environment(LIVE_ENV)
+        for body in self._order_bodies():
+            self.assertNotIn("tag", body)
 
     def test_corrupt_or_mismatched_consent_disables_attribution_without_blocking_orders(self):
         okx_broker.save(self.env, True)
