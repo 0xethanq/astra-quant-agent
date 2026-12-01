@@ -243,14 +243,14 @@ function toggleCoinFilter(sym: string) {
             </div>
           </header>
 
-          <!-- 色调小卡网格（零网格边框） -->
+          <!-- 色调小卡网格 -->
           <div id="news-sentiment-band" v-show="!isBandCollapsed" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 px-5 pb-5">
             <button
               v-for="c in coins"
               :key="c.sym"
               type="button"
-              class="rounded-md px-3.5 py-3 text-left transition-colors cursor-pointer flex flex-col justify-between"
-              :class="selectedCoin === c.sym ? 'bg-[var(--surface-2)] ring-1 ring-inset ring-[var(--accent)]' : 'bg-[var(--surface-2)]/50 hover:bg-[var(--surface-2)]'"
+              class="dsh-card-sub rounded-md px-3.5 py-3 text-left transition-colors cursor-pointer flex flex-col justify-between"
+              :class="selectedCoin === c.sym ? 'bg-[var(--surface-2)] ring-1 ring-inset ring-[var(--accent)] !border-[var(--accent)]' : 'hover:bg-[var(--surface-2)]'"
               :aria-pressed="selectedCoin === c.sym"
               :aria-label="`${c.sym} ${t('dash.news.filterCoin', undefined, { sym: c.sym })}`"
               @click="toggleCoinFilter(c.sym)"
@@ -362,7 +362,7 @@ function toggleCoinFilter(sym: string) {
             class="px-5 sm:px-6 py-5 transition-colors hover:bg-[var(--surface-2)]/50 flex flex-col gap-2.5 border-l-2"
             :class="item.importance === 'high' ? 'border-l-[var(--down)] bg-[var(--down-bg)]/10' : 'border-l-transparent hover:border-l-[var(--accent)]'"
           >
-            <div class="flex flex-wrap items-center justify-between gap-2 max-w-4xl">
+            <div class="flex flex-wrap items-center justify-between gap-2 w-full">
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="num font-mono text-xs font-semibold text-[var(--ink-strong)] whitespace-nowrap">
                   {{ fmtHM(item.timestamp || item.time) }}

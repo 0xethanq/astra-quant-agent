@@ -49,11 +49,11 @@ const { setRef, onKeydown, roving } = useRovingTabs(
       :ref="setRef(idx)"
       type="button"
       role="tab"
-      class="relative shrink-0 px-3 py-2 text-sm font-medium transition-colors cursor-pointer"
+      class="relative shrink-0 rounded-t-md px-3 py-2 text-sm font-medium transition-colors cursor-pointer"
       :class="
         modelValue === it.key
           ? 'text-[var(--ink-strong)]'
-          : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+          : 'text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--ds-color-bg-hover)]'
       "
       :id="baseId ? `${baseId}-tab-${it.key}` : undefined"
       :aria-selected="modelValue === it.key"

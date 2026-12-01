@@ -89,12 +89,12 @@
         嵌套同心圆角由 `calc(外层 - 内边距)` 就地推导（见 `.seg button`），
         不再手写第二个字面值 —— 手写就会出现「外 10 内 6、间距 2」这种
         肉眼可见的偏心。 */
-  --r-xs: 4px;
-  --ds-radius-sm: 6px;
-  --ds-radius-input: 6px;
-  --ds-radius-media: 8px;
-  --ds-radius-panel: 8px;
-  --ds-radius-card: 8px;
+  --r-xs: 6px;
+  --ds-radius-sm: 8px;
+  --ds-radius-input: 8px;
+  --ds-radius-media: 12px;
+  --ds-radius-panel: 14px;
+  --ds-radius-card: 14px;
   --ds-radius-pill: 100px;
 
   /* —— 玻璃磨砂令牌 —— */
@@ -157,7 +157,7 @@
   /* —— 控件尺寸 —— */
   --r-ctl: var(--ds-radius-sm);
   --r-card: var(--ds-radius-card);
-  --r-float: 10px;
+  --r-float: 16px;
   --r-pill: var(--ds-radius-pill);
   --h-sm: 24px;
   --h-md: 30px;
@@ -199,20 +199,21 @@
   --ds-color-text-inverse: #09090b;
 
   --ds-color-bg-page: #0a0a0b;
-  --ds-color-bg-surface-1: #111113;
-  --ds-color-bg-surface-2: #18181b;
-  --ds-color-bg-surface-3: #222226;
-  --ds-color-bg-surface-4: #27272a;
+  --ds-color-bg-surface-1: #121215;
+  --ds-color-bg-surface-2: #18181d;
+  --ds-color-bg-surface-3: #222228;
+  --ds-color-bg-surface-4: #2a2a32;
   --ds-color-bg-surface-5: #3f3f46;
-  --ds-color-bg-overlay: rgba(10, 10, 11, 0.88);
-  --ds-color-bg-surface-raised: #18181b;
+  --ds-color-bg-overlay: rgba(16, 16, 20, 0.86);
+  --ds-color-bg-header: rgba(10, 10, 11, 0.78);
+  --ds-color-bg-surface-raised: #1a1a20;
   --ds-color-bg-hover: rgba(255, 255, 255, 0.04);
   --ds-color-bg-input: #0d0d10;
   --ds-color-bg-input-hover: #141418;
   --ds-color-bg-code: rgba(0, 0, 0, 0.5);
 
-  --ds-color-border-subtle: rgba(255, 255, 255, 0.065);
-  --ds-color-border-default: rgba(255, 255, 255, 0.095);
+  --ds-color-border-subtle: rgba(255, 255, 255, 0.075);
+  --ds-color-border-default: rgba(255, 255, 255, 0.105);
   --ds-color-border-divider: rgba(255, 255, 255, 0.07);
   --ds-color-border-hover: rgba(255, 94, 43, 0.4);
   --ds-color-border-strong: rgba(255, 255, 255, 0.18);
@@ -234,13 +235,13 @@
   --ds-btn-ghost-hover-bg: rgba(255, 255, 255, 0.05);
   --ds-btn-ghost-hover-border: rgba(255, 255, 255, 0.14);
 
-  --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --ds-shadow-card-hover: 0 2px 8px rgba(0, 0, 0, 0.45);
-  --ds-bg-gradient: none;
+  --ds-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px -12px rgba(0, 0, 0, 0.55);
+  --ds-shadow-card-hover: inset 0 1px 0 rgba(255, 255, 255, 0.095), 0 6px 18px -6px rgba(0, 0, 0, 0.58), 0 14px 34px -14px rgba(0, 0, 0, 0.68);
+  --ds-bg-gradient: radial-gradient(ellipse 80% 440px at 50% -120px, rgba(255, 94, 43, 0.075), transparent 72%);
   --ds-color-bg-sidebar: #0a0a0b;
-  /* 浮层阴影：克制单阶边框与轻投影 */
-  --astra-shadow-float: 0 12px 32px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --astra-shadow-dialog: 0 20px 48px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  /* 浮层阴影：克制顶刃微光与深邃投影 */
+  --astra-shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 16px 40px -10px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --astra-shadow-dialog: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 24px 60px -12px rgba(0, 0, 0, 0.84), 0 0 0 1px rgba(255, 255, 255, 0.11);
   --astra-overlay-scrim: rgba(0, 0, 0, 0.76);
 }
 
@@ -263,7 +264,8 @@
   --ds-color-bg-surface-3: #e3e0d8;
   --ds-color-bg-surface-4: #d4d0c7;
   --ds-color-bg-surface-5: #b8b3a8;
-  --ds-color-bg-overlay: rgba(246, 245, 242, 0.9);
+  --ds-color-bg-overlay: rgba(255, 255, 255, 0.90);
+  --ds-color-bg-header: rgba(246, 245, 242, 0.82);
   --ds-color-bg-surface-raised: #ffffff;
   --ds-color-bg-hover: rgba(17, 17, 19, 0.04);
   --ds-color-bg-input: #ffffff;
@@ -293,11 +295,11 @@
   --ds-btn-ghost-hover-bg: rgba(17, 17, 19, 0.05);
   --ds-btn-ghost-hover-border: rgba(17, 17, 19, 0.12);
 
-  --ds-shadow-card: 0 1px 2px rgba(17, 17, 19, 0.04);
-  --ds-shadow-card-hover: 0 2px 6px rgba(17, 17, 19, 0.06);
-  --ds-bg-gradient: none;
-  --astra-shadow-float: 0 12px 32px -6px rgba(17, 17, 19, 0.1), 0 0 0 1px rgba(17, 17, 19, 0.08);
-  --astra-shadow-dialog: 0 20px 48px -10px rgba(17, 17, 19, 0.16), 0 0 0 1px rgba(17, 17, 19, 0.09);
+  --ds-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(17, 17, 19, 0.05), 0 6px 18px -10px rgba(17, 17, 19, 0.07);
+  --ds-shadow-card-hover: inset 0 1px 0 #ffffff, 0 6px 16px -6px rgba(17, 17, 19, 0.09), 0 12px 28px -12px rgba(17, 17, 19, 0.11);
+  --ds-bg-gradient: radial-gradient(ellipse 80% 400px at 50% -120px, rgba(224, 72, 25, 0.05), transparent 72%);
+  --astra-shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 14px 36px -8px rgba(17, 17, 19, 0.12), 0 0 0 1px rgba(17, 17, 19, 0.08);
+  --astra-shadow-dialog: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 24px 56px -12px rgba(17, 17, 19, 0.18), 0 0 0 1px rgba(17, 17, 19, 0.09);
   --astra-overlay-scrim: rgba(17, 17, 19, 0.35);
 }
 
@@ -438,16 +440,18 @@
    ========================================================================= */
 :root,
 :root[data-theme='dark'] {
-  --ds-color-bg-surface-card: #111113;
+  --ds-color-brand-subtle: rgba(255, 94, 43, 0.1);
+  --ds-color-bg-surface-card: #121215;
   --ds-color-bg-surface-inset: #0e0e11;
-  --grad-surface: none;
-  --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --grad-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.034) 0%, rgba(255, 255, 255, 0) 50%);
+  --ds-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px -12px rgba(0, 0, 0, 0.55);
 }
 :root[data-theme='light'] {
+  --ds-color-brand-subtle: rgba(224, 72, 25, 0.08);
   --ds-color-bg-surface-card: #ffffff;
   --ds-color-bg-surface-inset: #f6f5f2;
-  --grad-surface: none;
-  --ds-shadow-card: 0 1px 2px rgba(17, 17, 19, 0.04);
+  --grad-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0) 50%);
+  --ds-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(17, 17, 19, 0.05), 0 6px 18px -10px rgba(17, 17, 19, 0.07);
 }
 
 /* =========================================================================
@@ -457,7 +461,7 @@
 :root {
   /* 画布与分层：动态映射到 --ds-* 规范令牌，自适应浅色与深色主题 */
   --surface-0: var(--ds-color-bg-page);
-  --surface-header: var(--ds-color-bg-overlay);
+  --surface-header: var(--ds-color-bg-header);
   --surface-sidebar: var(--ds-color-bg-sidebar, var(--ds-color-bg-page));
   --surface-1: var(--ds-color-bg-surface-card);
   --surface-2: var(--ds-color-bg-surface-2);

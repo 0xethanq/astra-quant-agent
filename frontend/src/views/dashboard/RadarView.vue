@@ -134,7 +134,7 @@ function actionsOf(c: DashboardDecisionCycle) {
         <BaseEmpty v-if="!history.length" :text="t('dash.radar.empty')" />
         <div v-else>
           <template v-for="grp in grouped" :key="grp.day">
-            <div class="px-6 pt-5 pb-2 text-4xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-3)]">
+            <div class="px-6 py-2.5 bg-[var(--surface-head)] border-b border-[var(--line-3)] text-4xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-3)]">
               {{ grp.day }}
             </div>
             <button type="button"
@@ -149,7 +149,7 @@ function actionsOf(c: DashboardDecisionCycle) {
               </div>
 
               <!-- 研判正文与指令 -->
-              <div class="min-w-0 flex-1 max-w-4xl">
+              <div class="min-w-0 flex-1">
                 <p class="text-xs sm:text-sm text-[var(--ink-1)] leading-body line-clamp-2">
                   {{ c.macro_assessment || t('dash.radar.empty') }}
                 </p>
@@ -159,7 +159,7 @@ function actionsOf(c: DashboardDecisionCycle) {
                   <span
                     v-for="a in actionsOf(c)"
                     :key="a.inst + a.dir + (a.label || '')"
-                    class="dsh-pill !py-0.5"
+                    class="dsh-pill !py-1 !px-2.5 rounded-md"
                   >
                     <CryptoLogo :symbol="a.inst" :size="14" />
                     <span class="num font-mono text-3xs font-bold text-[var(--ink-strong)]">{{ a.inst }}</span>

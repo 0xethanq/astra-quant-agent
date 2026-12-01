@@ -75,7 +75,7 @@ const signals = computed(() => {
         <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)] truncate">
           {{ t('dash.matrix.councilRail.title') }}
         </h2>
-        <span v-if="latestCycle" class="text-4xs font-mono text-[var(--ink-3)] shrink-0 whitespace-nowrap">
+        <span v-if="latestCycle" class="rounded border border-[var(--line-2)] bg-[var(--surface-2)] px-1.5 py-0.5 text-4xs font-mono text-[var(--ink-2)] shrink-0 whitespace-nowrap">
           {{ cycleHm }}
         </span>
       </div>
@@ -120,7 +120,7 @@ const signals = computed(() => {
           <span
             v-for="s in signals"
             :key="s.inst + s.dir"
-            class="inline-flex items-center gap-1.5 rounded border border-[var(--line-3)] bg-[var(--surface-2)] px-2 py-0.5 text-3xs font-mono"
+            class="inline-flex items-center gap-1.5 rounded-md border border-[var(--line-2)] bg-[var(--surface-2)]/80 px-2.5 py-1 text-3xs font-mono"
           >
             <CryptoLogo :symbol="s.inst" :size="13" />
             <span class="font-bold text-[var(--ink-strong)]">{{ s.inst }}</span>

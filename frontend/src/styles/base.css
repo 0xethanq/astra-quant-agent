@@ -22,6 +22,8 @@ html {
 body {
   margin: 0;
   background-color: var(--ds-color-bg-page, #0a0a0b);
+  background-image: var(--ds-bg-gradient);
+  background-repeat: no-repeat;
   color: var(--ds-color-text-secondary);
   font-family: var(--ds-font-body);
   font-size: var(--text-base);

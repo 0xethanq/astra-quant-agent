@@ -301,6 +301,7 @@ function isPhraseInvalid(phrase: string): boolean {
 <style scoped>
 .ap-card {
   border-color: var(--accent-line);
+  border-top: 2px solid var(--ds-color-brand);
 }
 .ap-head {
   gap: var(--ds-space-3);
@@ -408,6 +409,7 @@ function isPhraseInvalid(phrase: string): boolean {
   gap: var(--ds-space-2);
   padding: var(--sp-3) var(--ds-space-3);
   border-radius: var(--r-ctl);
+  border: 1px solid var(--ds-color-border-subtle);
   background-color: var(--ds-color-bg-surface-inset);
   font-size: var(--text-xs);
 }

@@ -131,8 +131,8 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
     </div>
 
     <DataGate>
-      <!-- 开放式无边框 6 指标 HUD（保留 BaseStat delta-tone 契约） -->
-      <div class="mb-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-8 gap-y-4">
+      <!-- 6 指标 HUD（保留 BaseStat delta-tone 契约） -->
+      <div class="dsh-card px-5 py-4 sm:px-6 mb-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-8 gap-y-4">
         <BaseStat
           :bare="true"
           :label="t('dash.evolution.hud.at')"
@@ -180,12 +180,14 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
               <div
                 v-for="(it, idx) in insights"
                 :key="idx"
-                class="py-3.5 first:pt-1 last:pb-0 space-y-1 max-w-3xl"
+                class="py-3.5 first:pt-1 last:pb-0 max-w-3xl"
               >
-                <span v-if="insTitle(it)" class="text-3xs font-bold font-mono text-[var(--accent)] block uppercase">
-                  {{ insTitle(it) }}
-                </span>
-                <p class="text-xs sm:text-sm text-[var(--ink-1)] leading-body font-sans">{{ insBody(it) }}</p>
+                <div class="border-l-2 border-l-[var(--accent)] pl-3.5 space-y-1">
+                  <span v-if="insTitle(it)" class="text-3xs font-bold font-mono text-[var(--accent)] block uppercase">
+                    {{ insTitle(it) }}
+                  </span>
+                  <p class="text-xs sm:text-sm text-[var(--ink-1)] leading-body font-sans">{{ insBody(it) }}</p>
+                </div>
               </div>
             </div>
           </section>

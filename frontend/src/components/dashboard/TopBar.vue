@@ -54,7 +54,7 @@ function go(path: string) {
 
 <template>
   <header
-    class="sticky top-0 z-[60] h-15 w-full shrink-0 border-b"
+    class="sticky top-0 z-[60] h-15 w-full shrink-0 border-b backdrop-blur-md backdrop-saturate-150"
     style="background-color: var(--surface-header); border-color: var(--line-3); color: var(--ink-1)"
   >
     <div class="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between px-5 sm:px-8">
@@ -79,7 +79,7 @@ function go(path: string) {
             v-for="tab in publicTabs"
             :key="tab.key"
             type="button"
-            class="relative inline-flex items-center h-full px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+            class="relative inline-flex items-center h-full px-3 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap hover:bg-[var(--ds-color-bg-hover)]"
             :class="activeTabKey === tab.key
               ? 'text-[var(--ink-strong)] font-semibold'
               : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
@@ -96,7 +96,7 @@ function go(path: string) {
 
           <button
             type="button"
-            class="relative inline-flex items-center gap-1.5 h-full px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+            class="relative inline-flex items-center gap-1.5 h-full px-3 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap hover:bg-[var(--ds-color-bg-hover)]"
             :class="route.path === '/docs'
               ? 'text-[var(--ink-strong)] font-semibold'
               : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
@@ -116,7 +116,7 @@ function go(path: string) {
             :href="SKILLHUB_SITE"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 h-full px-3 text-xs font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+            class="inline-flex items-center gap-1 h-full px-3 rounded-md text-xs font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)] hover:bg-[var(--ds-color-bg-hover)]"
             @click="trackEvent('crosslink_click', { target: 'skillhub', placement: 'dashboard_topbar' })"
           >
             <span>{{ t('dash.shell.nav.skills') }}</span>
@@ -128,7 +128,7 @@ function go(path: string) {
 
       <!-- 右侧：运行状态 · 主操作 · 工具图标三段分组，无快捷键徽标干扰 -->
       <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <DataStatus class="hidden lg:flex rounded-md bg-[var(--surface-2)]/70 px-2.5 h-8" />
+        <DataStatus class="hidden lg:flex rounded-md border border-[var(--line-2)] bg-[var(--surface-1)]/80 px-2.5 h-8" />
 
         <span class="hidden lg:block h-3.5 w-px bg-[var(--line-2)] mx-0.5" aria-hidden="true" />
 

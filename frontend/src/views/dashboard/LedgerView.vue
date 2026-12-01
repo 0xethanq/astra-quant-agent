@@ -334,8 +334,8 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
         </button>
       </div>
 
-      <!-- 开放式无边框 6 指标 HUD（保持 BaseStat delta-tone 契约） -->
-      <div class="mb-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-8 gap-y-4">
+      <!-- 6 指标 HUD（保持 BaseStat delta-tone 契约） -->
+      <div class="dsh-card px-5 py-4 sm:px-6 mb-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-8 gap-y-4">
         <BaseStat :bare="true" :label="t('dash.ledger.summary.total')" :value="fmtNum(filtered.length, 0)" />
         <BaseStat
           :bare="true"
