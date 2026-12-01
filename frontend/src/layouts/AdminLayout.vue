@@ -349,7 +349,6 @@ watch(() => route.path, () => (drawerOpen.value = false));
   width: 216px;
   border-right: 1px solid var(--ds-color-border-default);
   background-color: var(--ds-color-bg-surface-1);
-  background-image: var(--grad-surface);
   transition: width var(--dur-base) var(--ease-out);
 }
 .wb-rail.is-collapsed {
@@ -454,21 +453,10 @@ watch(() => route.path, () => (drawerOpen.value = false));
   color: var(--ds-color-text-primary);
 }
 .wb-item.is-active {
-  background-color: var(--ds-color-bg-surface-2);
+  background-color: var(--astra-brand-bg);
   color: var(--ds-color-text-primary);
   font-weight: 600;
-  border-color: var(--ds-color-border-default);
-  box-shadow: inset 0 1px 0 var(--ds-color-border-subtle);
-}
-.wb-item.is-active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 3px;
-  border-radius: var(--r-pill);
-  background-color: var(--ds-color-brand);
+  border-color: var(--astra-brand-line);
 }
 .wb-item-icon {
   flex-shrink: 0;
@@ -507,7 +495,6 @@ watch(() => route.path, () => (drawerOpen.value = false));
   gap: var(--sp-5);
   padding: var(--ds-space-2) var(--ds-space-3);
   border-radius: var(--r-ctl);
-  border: 1px solid var(--ds-color-border-subtle);
   background-color: var(--ds-color-bg-surface-2);
 }
 .wb-user-avatar {
@@ -579,9 +566,7 @@ watch(() => route.path, () => (drawerOpen.value = false));
   height: var(--h-topbar);
   padding: 0 var(--ds-space-4);
   border-bottom: 1px solid var(--ds-color-border-default);
-  background-color: var(--surface-header);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  background-color: var(--ds-color-bg-page);
   flex-shrink: 0;
 }
 @media (min-width: 768px) {

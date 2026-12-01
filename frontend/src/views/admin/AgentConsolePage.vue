@@ -818,9 +818,7 @@ onBeforeUnmount(() => {
   padding: var(--sp-3) var(--ds-space-4);
   min-height: 44px;
   border-bottom: 1px solid var(--ds-color-border-subtle);
-  background-color: var(--surface-header);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background-color: var(--ds-color-bg-surface-1);
   flex-wrap: wrap;
 }
 .ag-topbar-left {
@@ -980,8 +978,6 @@ onBeforeUnmount(() => {
   border-radius: var(--r-card);
   border: 1px solid var(--ds-color-border-default);
   background-color: var(--ds-color-bg-surface-2);
-  background-image: var(--grad-surface);
-  box-shadow: var(--ds-shadow-card);
 }
 .ag-msg.is-assistant {
   padding: var(--ds-space-2) 0;
@@ -1163,13 +1159,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--ds-color-border-default);
   border-radius: var(--r-card);
   background-color: var(--ds-color-bg-surface-1);
-  background-image: var(--grad-surface);
-  box-shadow: var(--ds-shadow-card);
-  transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
-}
-.ag-composer:focus-within {
-  border-color: var(--ds-color-brand);
-  box-shadow: 0 0 0 3px var(--astra-brand-bg), var(--ds-shadow-card-hover);
+  transition: border-color var(--dur-base) var(--ease-out);
 }
 .ag-composer.is-staged {
   border-color: var(--accent-line);

@@ -66,7 +66,7 @@ onBeforeUnmount(releaseModalFocus);
         :style="{ paddingTop: 'max(10vh, 24px)' }"
         @mousedown.self="closeOnScrim && emit('close')"
       >
-        <div class="fixed inset-0 backdrop-blur-[6px]" style="background-color: var(--overlay-scrim)" aria-hidden="true" />
+        <div class="fixed inset-0" style="background-color: var(--overlay-scrim)" aria-hidden="true" />
         <Transition name="pop" appear>
           <div
             ref="panel"

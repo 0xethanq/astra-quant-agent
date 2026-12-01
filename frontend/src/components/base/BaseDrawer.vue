@@ -38,7 +38,7 @@ onBeforeUnmount(releaseModalFocus);
   <Teleport to="body">
     <Transition name="fade">
       <div v-if="open" class="fixed inset-0" style="z-index: var(--z-drawer)">
-        <div class="absolute inset-0 backdrop-blur-[6px]" style="background-color: var(--overlay-scrim)" @mousedown="closeOnScrim && emit('close')" />
+        <div class="absolute inset-0" style="background-color: var(--overlay-scrim)" @mousedown="closeOnScrim && emit('close')" />
         <Transition name="drawer" appear>
           <aside
             v-if="open"
@@ -50,10 +50,7 @@ onBeforeUnmount(releaseModalFocus);
             class="absolute inset-y-0 right-0 flex flex-col outline-none"
             :style="{
               width: `min(${width}, 96vw)`,
-              backgroundColor: 'var(--ds-color-bg-overlay)',
-              backgroundImage: 'var(--grad-surface)',
-              backdropFilter: 'blur(20px) saturate(150%)',
-              WebkitBackdropFilter: 'blur(20px) saturate(150%)',
+              backgroundColor: 'var(--surface-2)',
               borderLeft: '1px solid var(--line-2)',
               boxShadow: 'var(--shadow-dialog)',
             }"

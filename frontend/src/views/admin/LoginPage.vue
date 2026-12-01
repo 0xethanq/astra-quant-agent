@@ -192,13 +192,6 @@ async function handleLogin() {
   background-color: var(--ds-color-bg-page);
   overflow: hidden;
 }
-.auth-page::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(ellipse 65% 420px at 50% -60px, rgba(255, 94, 43, 0.11), transparent 70%);
-}
 
 /* 顶部操作条 */
 .auth-topbar {
@@ -294,8 +287,6 @@ async function handleLogin() {
 }
 
 .auth-card-wrap {
-  position: relative;
-  z-index: 1;
   width: 100%;
   max-width: 420px;
   display: flex;
@@ -309,13 +300,10 @@ async function handleLogin() {
   width: 100%;
   padding: var(--ds-space-6) var(--ds-space-5);
   border-radius: var(--r-card);
-  background-color: var(--ds-color-bg-overlay);
-  background-image: var(--grad-surface);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  background: var(--ds-color-bg-surface-card);
   border: 1px solid var(--ds-color-border-default);
   border-top: 2px solid var(--ds-color-brand);
-  box-shadow: var(--astra-shadow-dialog);
+  box-shadow: var(--shadow-card);
 }
 
 /* 头部品牌 */
@@ -468,13 +456,13 @@ async function handleLogin() {
   font-size: var(--text-base);
   font-weight: 600;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.28);
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+  box-shadow: none;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 .auth-submit-btn:hover:not(:disabled) {
   background: var(--ds-btn-primary-hover-bg);
   border-color: var(--ds-btn-primary-hover-bg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 18px -6px rgba(255, 94, 43, 0.52);
+  box-shadow: none;
 }
 .auth-submit-btn:disabled {
   opacity: 0.45;

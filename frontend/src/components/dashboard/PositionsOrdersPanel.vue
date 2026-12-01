@@ -101,26 +101,6 @@ function getTp1(p: any): string | null {
   return m ? m[1] : null;
 }
 
-/** 计算持仓当前标记价在 SL→TP 区间内的归一化进度（0% 止损位 → 100% 止盈位）。 */
-function priceProgressPct(p: any): { pct: number; entryPct: number | null } | null {
-  const sl = Number(p?.exchangeSl ?? p?.displayStop);
-  const tp = Number(p?.exchangeTp ?? p?.displayTakeProfit);
-  const mark = Number(p?.markPx ?? p?.last);
-  if (!Number.isFinite(sl) || !Number.isFinite(tp) || !Number.isFinite(mark) || sl <= 0 || tp <= 0 || mark <= 0) {
-    return null;
-  }
-  const isShort = String(p?.side || '').toLowerCase() === 'short';
-  if ((!isShort && tp <= sl) || (isShort && sl <= tp)) return null;
-  const span = tp - sl;
-  if (span === 0) return null;
-  const pct = Math.max(0, Math.min(100, ((mark - sl) / span) * 100));
-  const entry = Number(p?.avgPx);
-  const entryPct = Number.isFinite(entry) && entry > 0
-    ? Math.max(2, Math.min(98, ((entry - sl) / span) * 100))
-    : null;
-  return { pct, entryPct };
-}
-
 /**
  * 挂单规模一律用**保证金**（USDT），后端是唯一权威。
  *
@@ -182,13 +162,12 @@ function orderTooltipText(o: any): string {
     <div v-if="tab === 'positions'" class="flex-1 min-h-0 overflow-x-auto" :class="props.scrollInside ? 'overflow-y-auto' : ''">
       <BaseEmpty v-if="!positions.length" :text="t('dash.matrix.positions.empty')" />
       <div v-else>
-        <!-- 窄容器卡片列表 -->
-        <div class="pop-narrow space-y-2.5 px-3 pb-4">
+        <!-- 窄容器无边框舒展列表行 -->
+        <div class="pop-narrow space-y-1 px-2 pb-3">
           <div
             v-for="p in positions"
             :key="'m-' + p.instId + p.side"
-            class="clickable dsh-card-sub px-3.5 py-3 border-l-2 flex flex-col gap-2"
-            :class="p.side === 'long' ? 'border-l-[var(--up)]' : 'border-l-[var(--down)]'"
+            class="clickable rounded-md px-3 py-2.5 transition-colors hover:bg-[var(--surface-2)]/70 flex flex-col gap-1.5"
             :title="t('dash.matrix.chart.pickHint')"
             tabindex="0"
             @click="emit('pick-symbol', p.instId)"
@@ -259,24 +238,6 @@ function orderTooltipText(o: any): string {
                   <ShieldAlert class="h-3.5 w-3.5" />
                 </span>
               </div>
-            </div>
-
-            <!-- SL -> TP 区间视觉进度条 -->
-            <div
-              v-if="priceProgressPct(p)"
-              class="relative h-1 w-full rounded-full bg-[var(--surface-2)] overflow-hidden"
-              aria-hidden="true"
-            >
-              <div
-                class="h-full rounded-full transition-all"
-                :class="posPnl(p) >= 0 ? 'bg-[var(--up)]' : 'bg-[var(--down)]'"
-                :style="{ width: `${priceProgressPct(p)!.pct}%` }"
-              />
-              <span
-                v-if="priceProgressPct(p)!.entryPct !== null"
-                class="absolute top-0 bottom-0 w-0.5 bg-[var(--ink-strong)] opacity-60"
-                :style="{ left: `${priceProgressPct(p)!.entryPct}%` }"
-              />
             </div>
           </div>
         </div>
@@ -404,12 +365,12 @@ function orderTooltipText(o: any): string {
     <div v-else class="flex-1 min-h-0 overflow-x-auto" :class="props.scrollInside ? 'overflow-y-auto' : ''">
       <BaseEmpty v-if="!orders.length" :text="t('dash.matrix.orders.empty')" />
       <div v-else>
-        <!-- 窄容器卡片挂单列表 -->
-        <div class="pop-narrow space-y-2.5 px-3 pb-4">
+        <!-- 窄容器无边框挂单行 -->
+        <div class="pop-narrow space-y-1 px-2 pb-3">
           <div
             v-for="o in orders"
             :key="'mo-' + o.ordId"
-            class="clickable dsh-card-sub px-3.5 py-3 flex flex-col gap-1.5"
+            class="clickable rounded-md px-3 py-3 transition-colors hover:bg-[var(--surface-2)]/70 flex flex-col gap-1.5"
             :title="t('dash.matrix.chart.pickHint')"
             tabindex="0"
             @click="emit('pick-symbol', o.instId)"

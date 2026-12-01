@@ -192,13 +192,7 @@
   gap: var(--ds-space-4);
   padding: var(--ds-space-3) var(--ds-space-4);
   border-radius: var(--r-ctl);
-  border: 1px solid var(--ds-color-border-subtle);
   background-color: var(--ds-color-bg-surface-inset);
-  transition: border-color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out);
-}
-.wb-toggle-row:hover {
-  border-color: var(--ds-color-border-default);
 }
 
 .wb-toggle-row + .wb-toggle-row {

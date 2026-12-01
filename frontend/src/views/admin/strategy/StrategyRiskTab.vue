@@ -431,18 +431,10 @@ async function saveRisk() {
   border-radius: var(--r-ctl);
   border: 1px solid var(--ds-color-border-subtle);
   background-color: var(--ds-color-bg-surface-inset);
-  background-image: var(--grad-surface);
-  box-shadow: var(--ds-shadow-card);
-  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-}
-.st-suite-card:hover {
-  border-color: var(--ds-color-border-strong);
-  box-shadow: var(--ds-shadow-card-hover);
 }
 .st-suite-card.is-active {
   border-color: var(--accent-line);
   background-color: var(--ds-color-brand-subtle);
-  box-shadow: var(--ds-shadow-card-hover);
 }
 .st-suite-top {
   display: flex;
