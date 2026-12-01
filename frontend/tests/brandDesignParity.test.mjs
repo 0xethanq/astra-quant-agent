@@ -93,6 +93,10 @@ test('克制顶光与磨砂质感：启用顶光渐变/浮层磨砂，严禁翡�
 
   const floatPanelRule = components.match(/\.float-panel\s*\{[\s\S]*?\}/)?.[0] || '';
   assert.ok(floatPanelRule.includes('backdrop-filter'), '.float-panel 需启用克制磨砂');
+  const cardRule = components.match(/\.card,\s*\r?\n\.dsh-card,\s*\r?\n\.section\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.ok(cardRule.includes('backdrop-filter'), '.card / .dsh-card / .section 需启用通透磨砂');
+  const tokens = readFileSync(path.join(SRC, 'styles', 'tokens.css'), 'utf8');
+  assert.ok(tokens.includes('--ds-color-bg-surface-card: rgba('), 'tokens.css 主卡片底色需为半透玻璃态');
   const authCardRule = login.match(/\.auth-card\s*\{[\s\S]*?\}/)?.[0] || '';
   assert.ok(authCardRule.includes('backdrop-filter'), '.auth-card 需启用 Raycast 级磨砂玻璃');
   const wbRailRule = adminLayout.match(/\.wb-rail\s*\{[\s\S]*?\}/)?.[0] || '';

@@ -66,7 +66,7 @@ onBeforeUnmount(releaseModalFocus);
         :style="{ paddingTop: 'max(10vh, 24px)' }"
         @mousedown.self="closeOnScrim && emit('close')"
       >
-        <div class="fixed inset-0 backdrop-blur-[6px]" style="background-color: var(--overlay-scrim)" aria-hidden="true" />
+        <div class="fixed inset-0 backdrop-blur-md" style="background-color: var(--overlay-scrim)" aria-hidden="true" />
         <Transition name="pop" appear>
           <div
             ref="panel"
@@ -75,7 +75,7 @@ onBeforeUnmount(releaseModalFocus);
             :aria-labelledby="title || $slots.title ? titleId : undefined"
             :aria-describedby="desc ? descId : undefined"
             tabindex="-1"
-            class="float-panel relative w-full outline-none"
+            class="float-panel backdrop-blur-2xl relative w-full outline-none"
             :style="{ maxWidth: width, outline: tone === 'danger' ? '1px solid var(--down-line)' : undefined }"
           >
             <!-- 头部 -->

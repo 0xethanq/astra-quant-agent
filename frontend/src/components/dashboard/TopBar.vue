@@ -54,7 +54,7 @@ function go(path: string) {
 
 <template>
   <header
-    class="sticky top-0 z-[60] h-15 w-full shrink-0 border-b backdrop-blur-md backdrop-saturate-150"
+    class="sticky top-0 z-[60] h-15 w-full shrink-0 border-b backdrop-blur-xl backdrop-saturate-180"
     style="background-color: var(--surface-header); border-color: var(--line-3); color: var(--ink-1)"
   >
     <div class="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between px-5 sm:px-8">

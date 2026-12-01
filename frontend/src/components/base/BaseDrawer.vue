@@ -52,8 +52,8 @@ onBeforeUnmount(releaseModalFocus);
               width: `min(${width}, 96vw)`,
               backgroundColor: 'var(--ds-color-bg-overlay)',
               backgroundImage: 'var(--grad-surface)',
-              backdropFilter: 'blur(20px) saturate(150%)',
-              WebkitBackdropFilter: 'blur(20px) saturate(150%)',
+              backdropFilter: 'blur(28px) saturate(180%)',
+              WebkitBackdropFilter: 'blur(28px) saturate(180%)',
               borderLeft: '1px solid var(--line-2)',
               boxShadow: 'var(--shadow-dialog)',
             }"

@@ -580,8 +580,8 @@ watch(() => route.path, () => (drawerOpen.value = false));
   padding: 0 var(--ds-space-4);
   border-bottom: 1px solid var(--ds-color-border-default);
   background-color: var(--surface-header);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
   flex-shrink: 0;
 }
 @media (min-width: 768px) {
