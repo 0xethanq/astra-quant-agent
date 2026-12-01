@@ -27,6 +27,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
+    cssCodeSplit: false,
     chunkSizeWarningLimit: 1000,
     // 2026-09 改为 true：此前是 false，于是每次构建都把**上一版**的哈希 chunk 留在
     // `dist/assets` 里永不清理 —— 实测累积到 76 个 SecurityPage chunk，其中 32 个

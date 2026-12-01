@@ -14,6 +14,25 @@ if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (event) => {
     console.error('[AstraQuant Unhandled Rejection]', event.reason)
   })
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault()
+    try {
+      const key = 'astra_chunk_reload_lock'
+      const attemptsKey = 'astra_chunk_reload_attempts'
+      const lastReload = parseInt(sessionStorage.getItem(key) || '0', 10)
+      const attempts = parseInt(sessionStorage.getItem(attemptsKey) || '0', 10)
+      const now = Date.now()
+      if (now - lastReload > 3000 && attempts < 2) {
+        sessionStorage.setItem(key, String(now))
+        sessionStorage.setItem(attemptsKey, String(attempts + 1))
+        const url = new URL(window.location.href)
+        url.searchParams.set('_v', String(now))
+        window.location.href = url.toString()
+      }
+    } catch {
+      window.location.reload()
+    }
+  })
 }
 
 app.use(createPinia())

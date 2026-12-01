@@ -78,7 +78,7 @@ case "$MODE" in
             exec bash "$ROOT_DIR/scripts/astra_watchdog.sh"
         fi
         echo "✨ [ASTRA] Starting Web Engine & Control Plane on 0.0.0.0:8080..."
-        exec python3 -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080
+        exec python3 -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080 --timeout-keep-alive 75 --backlog 2048
         ;;
     gateway|worker)
         # 同理：网关的死法更隐蔽 —— 后端照常绿着、看板能开，调度却已停。

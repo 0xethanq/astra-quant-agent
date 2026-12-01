@@ -74,11 +74,49 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
     <noscript>
       <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" />
     </noscript>
+    <style>
+      :root, html[data-theme="dark"] { --surface-0: #0a0a0b; --ink-1: #d4d4d8; color-scheme: dark; }
+      html[data-theme="light"] { --surface-0: #f6f5f2; --ink-1: #18181b; color-scheme: light; }
+      html, body { margin: 0; background-color: var(--surface-0); color: var(--ink-1); }
+    </style>
+    <script>
+      (function () {
+        try {
+          var d = document.documentElement;
+          var t = localStorage.getItem('astra_theme_v2') === 'light' ? 'light' : 'dark';
+          d.setAttribute('data-theme', t);
+          d.classList.toggle('light', t === 'light');
+          d.classList.toggle('dark', t !== 'light');
+          d.style.colorScheme = t;
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute('content', t === 'light' ? '#f6f5f2' : '#0a0a0b');
+          if (localStorage.getItem('astra_cvd') === '1') d.setAttribute('data-cvd', 'true');
+        } catch (e) {}
+        document.addEventListener('error', function (ev) {
+          var el = ev.target;
+          if (!el || el.tagName !== 'LINK' || el.rel !== 'stylesheet') return;
+          var raw = el.getAttribute('data-base-href') || el.getAttribute('href') || '';
+          if (!raw || raw.indexOf('/assets/') === -1) return;
+          var n = parseInt(el.getAttribute('data-retry') || '0', 10);
+          if (n >= 3) return;
+          el.setAttribute('data-base-href', raw);
+          el.setAttribute('data-retry', String(n + 1));
+          setTimeout(function () {
+            var next = document.createElement('link');
+            next.rel = 'stylesheet';
+            if (el.crossOrigin) next.crossOrigin = el.crossOrigin;
+            next.setAttribute('data-base-href', raw);
+            next.setAttribute('data-retry', String(n + 1));
+            next.href = raw + (raw.indexOf('?') === -1 ? '?_r=' : '&_r=') + (n + 1);
+            el.parentNode && el.parentNode.insertBefore(next, el.nextSibling);
+          }, [250, 700, 1500][n]);
+        }, true);
+      })();
+    </script>
   </head>
   <body style="background-color: var(--surface-0); color: var(--ink-1)">
     <div id="app"></div>
