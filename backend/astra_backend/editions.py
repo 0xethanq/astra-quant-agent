@@ -116,6 +116,42 @@ EDITIONS: dict[str, EditionSpec] = {
 }
 
 
+def canonical_usdt_base(raw: Any) -> str:
+    """Extract canonical base coin (e.g. 'BTC') from standard USDT swap/spot symbols."""
+    text = str(raw or "").strip().upper()
+    if not text:
+        return ""
+    if ":" in text:
+        text = text.rsplit(":", 1)[-1].strip()
+    if not text or text == "USDT":
+        return ""
+    for suffix in ("-USDT-SWAP", "_USDT", "-USDT", "/USDT"):
+        if text.endswith(suffix):
+            base = text[: -len(suffix)]
+            return base if base.isalnum() else ""
+    if text.endswith("USDT") and len(text) > 4:
+        base = text[:-4]
+        return base if base.isalnum() else ""
+    if text.isalnum() and not text.endswith("USD"):
+        return text
+    return ""
+
+
+def localize_prompt_example_symbols(text: str, edition: EditionSpec | None = None) -> str:
+    """Replace default OKX schema example symbols with the active edition's native format."""
+    if not text:
+        return text
+    ed = edition or get_edition()
+    if ed.venue == "okx":
+        return text
+    btc_src = "-".join(("BTC", "USDT", "SWAP"))
+    eth_src = "-".join(("ETH", "USDT", "SWAP"))
+    return (
+        text.replace(btc_src, ed.format_symbol("BTC"))
+        .replace(eth_src, ed.format_symbol("ETH"))
+    )
+
+
 def get_edition(values: Mapping[str, str] | None = None) -> EditionSpec:
     """Resolve the active edition spec from ``ASTRA_EDITION`` (fail-closed)."""
     raw = (values.get("ASTRA_EDITION") if values is not None else os.getenv("ASTRA_EDITION"))

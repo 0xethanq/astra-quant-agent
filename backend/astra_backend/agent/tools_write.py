@@ -406,8 +406,16 @@ def _propose_instrument_change(args: Dict[str, Any]) -> Dict[str, Any]:
     action = str(args.get("action") or "").strip().lower()
     inst_id = str(args.get("inst_id") or "").strip().upper()
     reason = str(args.get("reason") or "").strip()
-    if not re.fullmatch(r"[A-Z0-9]{2,15}-USDT-SWAP", inst_id):
-        raise ValueError("仅支持标准 USDT 永续合约标识（如 SOL-USDT-SWAP）")
+    try:
+        from astra_backend.editions import get_edition
+        ed = get_edition()
+        if not ed.is_valid_symbol(inst_id):
+            raise ValueError(f"仅支持标准 {ed.display_name} USDT 永续合约标识（如 {ed.format_symbol('SOL')}）")
+    except ValueError:
+        raise
+    except Exception:
+        if not re.fullmatch(r"[A-Z0-9]{2,15}-USDT-SWAP", inst_id):
+            raise ValueError("仅支持标准 USDT 永续合约标识（如 SOL-USDT-SWAP）")
 
     pool = load_instruments()
     if action == "add":
@@ -441,8 +449,13 @@ def _propose_instrument_change(args: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     if action == "remove":
-        if inst_id == "BTC-USDT-SWAP":
-            raise ValueError("BTC-USDT-SWAP 是全局黑天鹅基准，禁止删除")
+        try:
+            from astra_backend.editions import get_edition
+            btc_sym = get_edition().btc_symbol
+        except Exception:
+            btc_sym = "BTC-USDT-SWAP"
+        if inst_id in {btc_sym, "BTC-USDT-SWAP"}:
+            raise ValueError(f"{btc_sym} 是全局黑天鹅基准，禁止删除")
         if len(pool) <= deps.MIN_POOL_SIZE:
             raise ValueError(f"交易池至少保留 {deps.MIN_POOL_SIZE} 个币种")
         if not any(row.get("instId") == inst_id for row in pool):

@@ -450,6 +450,36 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     _enrich_pkg_structural_anchors(pkg)
 
     # 2026-12 后置校准（保持退役切点之前代码与搬运基线逐字一致）：
+    # 0) 非 OKX 专版在降级补采路径下改由 edition-aware market_data_service 补全行情价；
+    if float(pkg.get("price") or 0.0) <= 0.0:
+        try:
+            from astra_backend.editions import active_venue as _pkg_active_venue
+            if _pkg_active_venue("okx") != "okx":
+                try:
+                    from scripts.market_data_service import fetch_ticker as _fetch_ed_ticker
+                except ImportError:
+                    import market_data_service as _mds_mod
+                    _fetch_ed_ticker = _mds_mod.fetch_ticker
+                _ed_t = _fetch_ed_ticker(inst_id)
+                if isinstance(_ed_t, dict) and float(_ed_t.get("last") or 0.0) > 0.0:
+                    pkg["price"] = float(_ed_t.get("last", 0) or 0)
+                    pkg["bidPx"] = float(_ed_t.get("bidPx", pkg["price"]) or pkg["price"])
+                    pkg["askPx"] = float(_ed_t.get("askPx", pkg["price"]) or pkg["price"])
+                    _ed_op = float(_ed_t.get("open24h", 0) or 0)
+                    pkg["chg24h"] = round(((pkg["price"] - _ed_op) / _ed_op * 100) if _ed_op > 0 else 0, 2)
+                    pkg["vol24h"] = round(float(_ed_t.get("vol24h", 0) or 0), 2)
+                    if (
+                        pkg["price"] > 0
+                        and pkg["bidPx"] > 0
+                        and pkg["askPx"] >= pkg["bidPx"]
+                        and len(pkg["recent_15m"]) >= 12
+                        and len(pkg["recent_1h"]) >= 8
+                        and len(pkg["recent_4h"]) >= 6
+                    ):
+                        pkg["data_quality"] = "valid"
+                        _enrich_pkg_structural_anchors(pkg)
+        except Exception:
+            pass
     # 1) 若因子库已给出慢速 4H EMA21/EMA55 宏观体制，统一对齐 `macro_4h`；
     _qf_tm = (pkg.get("quant_factors") or {}).get("trend_momentum") if isinstance(pkg.get("quant_factors"), dict) else None
     _m4_slow = str((_qf_tm or {}).get("macro_4h_regime") or "").upper()

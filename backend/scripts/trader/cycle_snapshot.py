@@ -98,15 +98,20 @@ def build_state_payload(*, timestamp_full, active_pos_count, max_positions, long
 def venue_position_span(*, okx_count, okx_long, okx_short, max_positions):
     """巡检通知与 AI 提示词共用的「持仓构成」一行（2026-09 用户报缺陷后新增）。
 
-    OKX 专用化后系统只有一个场所，故只报 OKX —— 与旧实现"跨所拉不到"时的
-    退化输出**逐字相同**（`持仓 N/max (多L/空S)｜okx N`），区别在于那曾是
-    "未知/漏报"，现在是**真实全量**。
+    单所专用化后系统按当前专版展示活跃场所（OKX / Gate / Binance）。
 
     返回形如：
 
         持仓 7/9 (多4/空3)｜okx 7
 
-    纯函数：不碰网络、不读全局，便于逐条钉住口径。
+    纯函数：不碰网络，按当前 edition 解析场所标签。
     """
+    venue = "okx"
+    try:
+        from astra_backend.editions import active_venue
+
+        venue = active_venue("okx")
+    except Exception:
+        venue = "okx"
     return (f"持仓 {int(okx_count)}/{max_positions} "
-            f"(多{int(okx_long)}/空{int(okx_short)})｜okx {int(okx_count)}")
+            f"(多{int(okx_long)}/空{int(okx_short)})｜{venue} {int(okx_count)}")

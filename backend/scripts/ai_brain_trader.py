@@ -366,6 +366,11 @@ def get_effective_system_prompt(profile: Dict[str, Any] = None, context: Dict[st
     override = read_prompt_override()
     if override:
         effective = f"{effective}\n\n【管理员提示词覆盖层（同样必须遵守上述风控和 JSON 约束）】\n{override}"
+    try:
+        from astra_backend.editions import localize_prompt_example_symbols
+        effective = localize_prompt_example_symbols(effective)
+    except Exception:
+        pass
     return effective
 
 
@@ -754,7 +759,8 @@ def execute_brain_pending_cancels(pending_mgmt_list: List[Any]) -> List[Dict[str
             continue
         p_act = str(p_order.get("action", "")).upper()
         p_ord_id = str(p_order.get("ordId", ""))
-        p_inst_id = str(p_order.get("instId", ""))
+        raw_inst = str(p_order.get("instId", ""))
+        p_inst_id = canonical_position_inst_id(raw_inst) or raw_inst
         p_reason = str(p_order.get("reason", "模型指示撤销该挂单"))
         if p_act == "CANCEL" and p_ord_id and p_inst_id:
             try:

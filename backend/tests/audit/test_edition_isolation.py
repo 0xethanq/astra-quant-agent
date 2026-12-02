@@ -258,6 +258,96 @@ class EditionIsolationTests(unittest.TestCase):
                 self.assertEqual(mv["reporting_venues"], [venue])
                 self.assertIn(venue, mv["asset_distribution"])
 
+    def test_prompt_localization_decision_matching_and_venue_guards(self):
+        from astra_backend.agent import proposals, tools_write
+        from astra_backend.council.consensus import parse_trader_quote_table
+        from scripts import ai_brain_trader as abt
+        from scripts.brain.cycle_parts import normalize_position_management
+        from scripts.brain.decisions import assemble_decision_cache
+        from scripts.trader.cycle_snapshot import venue_position_span
+
+        cases = (
+            ("okx", "BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP"),
+            ("gate", "BTC_USDT", "ETH_USDT", "SOL_USDT"),
+            ("binance", "BTCUSDT", "ETHUSDT", "SOLUSDT"),
+        )
+        for venue, btc_sym, eth_sym, sol_sym in cases:
+            with self.subTest(venue=venue), mock.patch.dict(os.environ, {"ASTRA_EDITION": venue}):
+                sys_prompt = abt.get_effective_system_prompt()
+                self.assertIn(btc_sym, sys_prompt)
+                if venue != "okx":
+                    self.assertNotIn("BTC-USDT-SWAP", sys_prompt)
+                    self.assertNotIn("ETH-USDT-SWAP", sys_prompt)
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    Path(tmp, "asset_multipliers.json").write_text(
+                        '{"multipliers": {"BTC": 1.2, "ETH": 0.8}}', encoding="utf-8"
+                    )
+                    pkgs = [
+                        {"instId": btc_sym, "name": "BTC", "price": 100.0, "data_quality": "valid"},
+                        {"instId": eth_sym, "name": "ETH", "price": 10.0, "data_quality": "valid"},
+                        {"instId": sol_sym, "name": "SOL", "price": 5.0, "data_quality": "valid"},
+                    ]
+                    cache = assemble_decision_cache(
+                        pkgs,
+                        {
+                            btc_sym: {"action": "WAIT", "confidence": 70, "margin_usdt": 100.0, "summary_reason": "native"},
+                            "ETH-USDT-SWAP": {"action": "WAIT", "confidence": 60, "margin_usdt": 100.0, "summary_reason": "alias"},
+                        },
+                        set(),
+                        {},
+                        "2026-12-02 20:00:00",
+                        "macro",
+                        data_dir=tmp,
+                        max_leverage=5.0,
+                        min_leverage=2.0,
+                        safe_float=lambda v, d=0.0: float(v or d),
+                        get_system_version_tag=lambda: "v9",
+                        validate=lambda p, d, a, s: ("WAIT", "", 0.0),
+                    )
+                    self.assertEqual(cache[btc_sym]["decision"]["decision_source"], "model")
+                    self.assertEqual(cache[btc_sym]["decision"]["margin_usdt"], 120.0)
+                    self.assertEqual(cache[eth_sym]["decision"]["decision_source"], "model")
+                    self.assertEqual(cache[eth_sym]["decision"]["margin_usdt"], 80.0)
+                    self.assertEqual(cache[eth_sym]["decision"]["summary_reason"], "alias")
+                    self.assertEqual(cache[sol_sym]["decision"]["decision_source"], "omitted")
+
+                pos_mgmt = normalize_position_management(
+                    [
+                        {"instId": btc_sym, "action": "HOLD", "confidence": 80, "reason": "ok"},
+                        {"instId": "ETH-USDT-SWAP", "action": "UPDATE_SL", "suggested_sl_price": 9.0, "confidence": 85, "reason": "alias"},
+                        {"instId": "DOGE-USDT-SWAP", "action": "CLOSE_MARKET", "confidence": 90, "reason": "unknown"},
+                    ],
+                    {btc_sym, eth_sym},
+                    safe_float=lambda v, d=0.0: float(v or d),
+                )
+                by_id = {row["instId"]: row for row in pos_mgmt}
+                self.assertEqual(set(by_id), {btc_sym, eth_sym})
+                self.assertEqual(by_id[eth_sym]["action"], "UPDATE_SL")
+                self.assertEqual(by_id[eth_sym]["suggested_sl_price"], 9.0)
+
+                span = venue_position_span(okx_count=1, okx_long=1, okx_short=0, max_positions=6)
+                self.assertIn(f"｜{venue} 1", span)
+
+                with mock.patch("scripts.instrument_pool.load_instruments", return_value=[{"instId": btc_sym}, {"instId": eth_sym}]):
+                    with self.assertRaises(ValueError) as prop_ctx:
+                        proposals._apply_single_item(
+                            {"domain": "instrument", "action": "remove", "payload": {"inst_id": btc_sym}},
+                            "admin",
+                        )
+                    self.assertIn(btc_sym, str(prop_ctx.exception))
+                    with self.assertRaises(ValueError) as tw_ctx:
+                        tools_write._propose_instrument_change({"action": "remove", "inst_id": btc_sym, "reason": "test"})
+                    self.assertIn("全局黑天鹅基准", str(tw_ctx.exception))
+
+                quotes = parse_trader_quote_table(f"{btc_sym}: BUY_LONG\n{eth_sym}: WAIT")
+                self.assertEqual({q["symbol"]: q["action"] for q in quotes}, {btc_sym: "BUY_LONG", eth_sym: "WAIT"})
+                table_quotes = parse_trader_quote_table(
+                    f"{btc_sym} | BUY_LONG | 100 | 95 | 115 | 50 | 80 | ok\n"
+                    f"{eth_sym} | WAIT | - | - | - | - | 55 | range"
+                )
+                self.assertEqual({q["symbol"]: q["action"] for q in table_quotes}, {btc_sym: "BUY_LONG", eth_sym: "WAIT"})
+
 
 if __name__ == "__main__":
     unittest.main()

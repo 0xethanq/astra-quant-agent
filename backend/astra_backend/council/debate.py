@@ -121,6 +121,11 @@ def _call_single_trader(resolve_seat: Callable[..., Any],
 
     _bounds = _load_council_risk_bounds()
     _sl_atr = _bounds["sl_atr_mult"]
+    try:
+        from astra_backend.editions import get_edition
+        _btc_sym = get_edition().btc_symbol
+    except Exception:
+        _btc_sym = "BTC-USDT-SWAP"
 
     trader_system_prompt = (
         f"【最高交易宪法与策略纪律】\n"
@@ -145,7 +150,7 @@ def _call_single_trader(resolve_seat: Callable[..., Any],
         f"3. 质询与风控：简要指出其他交易员方案可能带来的资金过载或流动性风险（60字内/标的）。\n\n"
         f"【提案输出格式（强制）】正文分析之后，必须以标准报价单块收尾（每标的一行，无明确结论的标的也必须列 WAIT 行），供 CIO 与执行层逐项横向对比：\n"
         f"标的 | 倾向 | 限价 | 止损 | 止盈 | 拟用保证金(USDT) | 置信度(0-100) | 一句话依据\n"
-        f"示例：BTC-USDT-SWAP | WAIT | - | - | - | - | 55 | 箱体中段乱跳，无概率优势\n\n"
+        f"示例：{_btc_sym} | WAIT | - | - | - | - | 55 | 箱体中段乱跳，无概率优势\n\n"
         f"====================================================\n"
         f"【本席位提交指令】请以你「{role_name}」（提案标识: {proposal_id}）的专业视角，向首席投资官 (CIO) 提交本轮实操审查与作战方案！"
     )
@@ -741,6 +746,11 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
     override_format = cio_resolved["api_format"]
     override_effort = cio_resolved["effort"] or "high"
     cio_temperature = float(cio_spec.get("temperature", 0.2))
+    try:
+        from astra_backend.editions import get_edition
+        _cio_btc_sym = get_edition().btc_symbol
+    except Exception:
+        _cio_btc_sym = "BTC-USDT-SWAP"
 
     cio_system_prompt = (
         f"{original_system_prompt}\n\n"
@@ -759,7 +769,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         f"   - 各席提案末尾附有标准报价单（标的|倾向|限价|止损|止盈|保证金|置信度|依据），请逐项横向对比后再裁决；"
         f"你批复的点位若与被采纳参谋报价单明显偏离，必须在 reasoning 中说明调整原因；\n"
         f"   - 积极裁决原则：只要某席位提交的提案通过价格几何、R:R 硬底线（当前 {_ASTRA_MIN_RR:g}）与【本周期风险预算】核验且结构清晰，优先批准并填写 adopted_role；仅在明确触发硬风控违例或严重证据冲突时才判 WAIT / REJECT_ALL，严禁默认全员驳回消极避战；\n"
-        "   - decisions 必须是标的字典（如 \"BTC-USDT-SWAP\"），且必须完整覆盖标的池全部标的，每个标的必须包含 \"adopted_role\" 字段：\n"
+        f'   - decisions 必须是标的字典（如 "{_cio_btc_sym}"），且必须完整覆盖标的池全部标的，每个标的必须包含 "adopted_role" 字段：\n'
         "     * 采纳某位交易员方案时填写其 role_id（例如 \"trader_trend\"、\"trader_momentum\"、\"trader_quant\"）；\n"
         "     * 全员驳回或无人被采纳时填写 \"REJECT_ALL\" 或 null；\n"
         "   - 在 reasoning 中明确写出你的仲裁依据（如「【CIO批复】采纳交易员 A 对 BTC 稳健回踩买多方案，驳回交易员 B 的追多」或「【CIO批复】驳回全员方案，市场震荡全员空仓 WAIT」）；\n"
@@ -822,8 +832,15 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
     decisions_obj = brain_output.get("decisions")
     by_sym = consensus_data.get("by_symbol") if isinstance(consensus_data, dict) else {}
     if isinstance(decisions_obj, dict) and isinstance(by_sym, dict):
+        try:
+            from astra_backend.editions import canonical_usdt_base as _cio_base
+        except Exception:
+            def _cio_base(raw_sym: Any) -> str:
+                return str(raw_sym or "").strip().upper()
+        _answered_bases = {_cio_base(k) for k in decisions_obj if _cio_base(k)}
         for sym, sym_meta in by_sym.items():
-            if sym not in decisions_obj and isinstance(sym_meta, dict):
+            _sym_base = _cio_base(sym)
+            if sym not in decisions_obj and not (_sym_base and _sym_base in _answered_bases) and isinstance(sym_meta, dict):
                 dom_act = sym_meta.get("dominant_action") or "WAIT"
                 dist_sum = sym_meta.get("distribution_summary") or "无参谋详情"
                 w_conf = int(sym_meta.get("weighted_confidence") or 50)

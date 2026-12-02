@@ -294,6 +294,7 @@ ASTRA_MAX_PRICE_CROSS_PCT=0.005
 ASTRA_MAX_PRICE_FAR_PCT=0.50
 ASTRA_MAX_VENUE_PRICE_DRIFT_PCT=0.005
 ASTRA_MAX_VENUE_SPREAD_PCT=0.003
+ASTRA_AI_DECISION_INTERVAL_MINUTES=60
 ASTRA_LEDGER_SYNC_DISABLED=0
 ASTRA_STANDALONE_GATEWAY=
 ASTRA_DATA_DIR=
@@ -564,6 +565,7 @@ _STANDALONE_CI_TEST_TARGETS = (
     "tests/llm/test_llm_model_health.py",
     "tests/llm/test_llm_multi_provider.py",
     "tests/llm/test_llm_resilience.py",
+    "tests/llm/test_prompt_base_registration.py",
     "tests/llm/test_prompt_import_export.py",
 )
 
@@ -757,6 +759,71 @@ class StandaloneEditionIsolationTests(unittest.TestCase):
             with mock.patch("scripts.okx_runtime.current_environment", return_value=mock.Mock(mode={spec["env_mode"]!r})):
                 mv = _load_multi_venue_portfolio(100.0, 80.0, [], [])
             self.assertEqual(mv["reporting_venues"], [{edition!r}])
+
+    def test_prompt_schema_and_decision_alias_localization(self):
+        from scripts import ai_brain_trader as abt
+        from scripts.brain.cycle_parts import normalize_position_management
+        from scripts.brain.decisions import assemble_decision_cache
+        from scripts.trader.cycle_snapshot import venue_position_span
+
+        okx_btc = "-".join(("BTC", "USDT", "SWAP"))
+        okx_eth = "-".join(("ETH", "USDT", "SWAP"))
+        native_btc = {spec["btc_symbol"]!r}
+        native_eth = {("ETH" + spec["suffix"])!r}
+        native_sol = {("SOL" + spec["suffix"])!r}
+
+        with mock.patch.dict(os.environ, {{"ASTRA_EDITION": {edition!r}}}):
+            sys_prompt = abt.get_effective_system_prompt()
+            self.assertIn(native_btc, sys_prompt)
+            self.assertNotIn(okx_btc, sys_prompt)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                pkgs = [
+                    {{"instId": native_btc, "name": "BTC", "price": 100.0, "data_quality": "valid"}},
+                    {{"instId": native_eth, "name": "ETH", "price": 10.0, "data_quality": "valid"}},
+                    {{"instId": native_sol, "name": "SOL", "price": 5.0, "data_quality": "valid"}},
+                ]
+                cache = assemble_decision_cache(
+                    pkgs,
+                    {{
+                        native_btc: {{"action": "WAIT", "confidence": 75, "summary_reason": "native key"}},
+                        okx_eth: {{"action": "WAIT", "confidence": 65, "summary_reason": "okx alias key"}},
+                    }},
+                    set(),
+                    {{}},
+                    "2026-12-02 20:00:00",
+                    "macro",
+                    data_dir=tmp,
+                    max_leverage=5.0,
+                    min_leverage=2.0,
+                    safe_float=lambda v, d=0.0: float(v or d),
+                    get_system_version_tag=lambda: "v9",
+                    validate=lambda p, d, a, s: ("WAIT", "", 0.0),
+                )
+                self.assertEqual(cache[native_btc]["decision"]["decision_source"], "model")
+                self.assertEqual(cache[native_btc]["decision"]["summary_reason"], "native key")
+                self.assertEqual(cache[native_eth]["decision"]["decision_source"], "model")
+                self.assertEqual(cache[native_eth]["decision"]["summary_reason"], "okx alias key")
+                self.assertEqual(cache[native_sol]["decision"]["decision_source"], "omitted")
+
+            pos_mgmt = normalize_position_management(
+                [
+                    {{"instId": native_btc, "action": "HOLD", "confidence": 80, "reason": "ok"}},
+                    {{"instId": okx_eth, "action": "UPDATE_SL", "suggested_sl_price": 9.5, "confidence": 85, "reason": "alias"}},
+                    {{"instId": "-".join(("DOGE", "USDT", "SWAP")), "action": "CLOSE_MARKET", "confidence": 90, "reason": "unknown"}},
+                ],
+                {{native_btc, native_eth}},
+                safe_float=lambda v, d=0.0: float(v or d),
+            )
+            by_id = {{row["instId"]: row for row in pos_mgmt}}
+            self.assertEqual(set(by_id), {{native_btc, native_eth}})
+            self.assertEqual(by_id[native_btc]["reason"], "ok")
+            self.assertEqual(by_id[native_eth]["action"], "UPDATE_SL")
+            self.assertEqual(by_id[native_eth]["suggested_sl_price"], 9.5)
+
+            span = venue_position_span(okx_count=1, okx_long=1, okx_short=0, max_positions=6)
+            self.assertIn("｜" + {edition!r} + " 1", span)
+            self.assertNotIn("okx", span.lower())
 
 
 if __name__ == "__main__":
@@ -1156,6 +1223,16 @@ def save(env: Any, enabled: bool, venue: str | None = None) -> dict[str, Any]:
     )
 
     _replace_text(
+        backend / "data" / "prompt_library.json",
+        lambda s: s.replace("BTC-USDT-SWAP", "BTC_USDT").replace("ETH-USDT-SWAP", "ETH_USDT"),
+    )
+
+    _replace_text(
+        scripts / "ai_brain_trader.py",
+        lambda s: s.replace('"BTC-USDT-SWAP"', '"BTC_USDT"').replace('"ETH-USDT-SWAP"', '"ETH_USDT"'),
+    )
+
+    _replace_text(
         scripts / "sync_full_ledger.py",
         lambda s: (
             s.replace(
@@ -1492,6 +1569,16 @@ def save(env: Any, enabled: bool, venue: str | None = None) -> dict[str, Any]:
     )
 
     _replace_text(
+        backend / "data" / "prompt_library.json",
+        lambda s: s.replace("BTC-USDT-SWAP", "BTCUSDT").replace("ETH-USDT-SWAP", "ETHUSDT"),
+    )
+
+    _replace_text(
+        scripts / "ai_brain_trader.py",
+        lambda s: s.replace('"BTC-USDT-SWAP"', '"BTCUSDT"').replace('"ETH-USDT-SWAP"', '"ETHUSDT"'),
+    )
+
+    _replace_text(
         scripts / "sync_full_ledger.py",
         lambda s: (
             s.replace(
@@ -1597,6 +1684,7 @@ def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
             "tests/audit/test_edition_isolation.py",
             "tests/audit/test_deployment_scripts_are_sound.py",
             "tests/core/test_dependency_manifest_unchanged.py",
+            "tests/llm/test_prompt_base_registration.py",
         ]
         t_proc = subprocess.run(
             test_cmd,

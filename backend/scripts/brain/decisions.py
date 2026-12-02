@@ -38,6 +38,31 @@ import time
 from typing import Any, Dict, List, Optional
 
 
+def _canonical_usdt_base(raw: Any) -> str:
+    """Extract canonical base coin from standard USDT symbols without colliding with dated/coin-M contracts."""
+    try:
+        from astra_backend.editions import canonical_usdt_base
+        return canonical_usdt_base(raw)
+    except Exception:
+        text = str(raw or "").strip().upper()
+        if not text:
+            return ""
+        if ":" in text:
+            text = text.rsplit(":", 1)[-1].strip()
+        if not text or text == "USDT":
+            return ""
+        for suffix in ("-USDT-SWAP", "_USDT", "-USDT", "/USDT"):
+            if text.endswith(suffix):
+                base = text[: -len(suffix)]
+                return base if base.isalnum() else ""
+        if text.endswith("USDT") and len(text) > 4:
+            base = text[:-4]
+            return base if base.isalnum() else ""
+        if text.isalnum() and not text.endswith("USD"):
+            return text
+        return ""
+
+
 def validate_and_filter_decision(p: Dict[str, Any], d_item: Dict[str, Any], active_inst_ids: set,
                                  active_position_sides: Dict[str, str], *,
                                  safe_float) -> tuple[str, str, float]:
@@ -131,11 +156,34 @@ def assemble_decision_cache(
     p_summary = policy_snapshot.get("summary", "")
 
     standard_cache = {}
+    pkg_id_set = {p["instId"] for p in packages}
+    _base_counts: Dict[str, int] = {}
+    _base_first: Dict[str, str] = {}
+    for p in packages:
+        _b = _canonical_usdt_base(p.get("instId"))
+        if _b:
+            _base_counts[_b] = _base_counts.get(_b, 0) + 1
+            _base_first.setdefault(_b, p["instId"])
+    _unique_base_to_inst = {
+        _b: _iid for _b, _iid in _base_first.items() if _base_counts.get(_b, 0) == 1
+    }
+
+    resolved_decisions: Dict[str, Any] = {}
+    for _k, _v in decisions_dict.items():
+        if _k in pkg_id_set:
+            resolved_decisions[_k] = _v
+    for _k, _v in decisions_dict.items():
+        if _k in pkg_id_set:
+            continue
+        _target = _unique_base_to_inst.get(_canonical_usdt_base(_k))
+        if _target and _target not in resolved_decisions:
+            resolved_decisions[_target] = _v
+
     # 「模型漏答」的标的：按契约（JSON Schema「decisions 只包含有明确结论的标的」）
     # 模型可以省略标的；省略后本函数会给出 WAIT 兜底。**必须**把"省略"与"模型判 WAIT"
     # 区分开 —— 否则看板上两者长得一模一样（都是"观望"），
     # 实测近 50 个周期 300 个槽位里有 85 个（28%）是省略而非裁决。
-    omitted_inst_ids = {p["instId"] for p in packages} - set(decisions_dict)
+    omitted_inst_ids = pkg_id_set - set(resolved_decisions)
     # Load dynamic asset multipliers from self-improvement review if present
     asset_multipliers = {}
     try:
@@ -149,7 +197,7 @@ def assemble_decision_cache(
 
     for p in packages:
         inst_id = p["instId"]
-        d_item = decisions_dict.get(inst_id, {})
+        d_item = resolved_decisions.get(inst_id, {})
         if not isinstance(d_item, dict):
             d_item = {}
         # Smooth field alias normalization (support both standard contract and council desk outputs)
@@ -165,7 +213,7 @@ def assemble_decision_cache(
         raw_margin = safe_float(d_item.get("margin_usdt") or d_item.get("margin_usd", 0.0))
 
         # Dynamically apply self-improvement asset multiplier (e.g. BTC 1.2x, DOGE 0.8x)
-        sym_key = inst_id.split("-")[0] if "-" in inst_id else inst_id
+        sym_key = _canonical_usdt_base(inst_id) or (inst_id.split("-")[0] if "-" in inst_id else inst_id)
         mult = float(asset_multipliers.get(sym_key, asset_multipliers.get(inst_id, 1.0)))
         mult = max(0.5, min(1.5, mult))
         ai_margin = round(raw_margin * mult, 2) if raw_margin > 0 else 0.0

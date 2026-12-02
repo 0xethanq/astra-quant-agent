@@ -116,7 +116,7 @@ def parse_trader_quote_table(proposal_text: str) -> List[Dict[str, Any]]:
     # 若表格未解析出任何标的，尝试备用正则扫描（容错部分模型自由文本表述）
     if not quotes:
         pattern = re.compile(
-            r"([A-Z0-9]{2,10}-USDT(?:-SWAP)?)\s*[:：|]\s*(BUY_LONG|SELL_SHORT|WAIT|做多|做空|观望)",
+            r"([A-Z0-9]{2,10}(?:[-_]?USDT(?:-SWAP)?))\s*[:：|]\s*(BUY_LONG|SELL_SHORT|WAIT|做多|做空|观望)",
             re.IGNORECASE,
         )
         for m in pattern.finditer(proposal_text):

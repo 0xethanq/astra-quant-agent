@@ -168,8 +168,13 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
             return {"ok": True, "detail": f"已新增交易标的 {inst_id}"}
 
         if action == "remove":
-            if inst_id == "BTC-USDT-SWAP":
-                raise ValueError("BTC-USDT-SWAP 不可删除")
+            try:
+                from astra_backend.editions import get_edition
+                btc_sym = get_edition().btc_symbol
+            except Exception:
+                btc_sym = "BTC-USDT-SWAP"
+            if inst_id in {btc_sym, "BTC-USDT-SWAP"}:
+                raise ValueError(f"{btc_sym} 不可删除")
             current = load_instruments()
             if len(current) <= deps.MIN_POOL_SIZE:
                 raise ValueError(f"交易池至少保留 {deps.MIN_POOL_SIZE} 个币种")

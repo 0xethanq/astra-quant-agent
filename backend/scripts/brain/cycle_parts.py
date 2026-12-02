@@ -36,6 +36,31 @@
 """
 
 
+def _canonical_usdt_base(raw) -> str:
+    """Extract canonical base coin from standard USDT symbols without colliding with dated/coin-M contracts."""
+    try:
+        from astra_backend.editions import canonical_usdt_base
+        return canonical_usdt_base(raw)
+    except Exception:
+        text = str(raw or "").strip().upper()
+        if not text:
+            return ""
+        if ":" in text:
+            text = text.rsplit(":", 1)[-1].strip()
+        if not text or text == "USDT":
+            return ""
+        for suffix in ("-USDT-SWAP", "_USDT", "-USDT", "/USDT"):
+            if text.endswith(suffix):
+                base = text[: -len(suffix)]
+                return base if base.isalnum() else ""
+        if text.endswith("USDT") and len(text) > 4:
+            base = text[:-4]
+            return base if base.isalnum() else ""
+        if text.isalnum() and not text.endswith("USD"):
+            return text
+        return ""
+
+
 def normalize_position_management(pos_mgmt_list, active_inst_ids, *, safe_float):
     """把 AI 的 `position_management` 归一并补齐遗漏持仓，返回新的列表。
 
@@ -44,13 +69,30 @@ def normalize_position_management(pos_mgmt_list, active_inst_ids, *, safe_float)
     if not isinstance(pos_mgmt_list, list):
         pos_mgmt_list = []
 
+    _base_counts = {}
+    _base_first = {}
+    for _aid in active_inst_ids or ():
+        _b = _canonical_usdt_base(_aid)
+        if _b:
+            _base_counts[_b] = _base_counts.get(_b, 0) + 1
+            _base_first.setdefault(_b, _aid)
+    _unique_base_to_active = {
+        _b: _aid for _b, _aid in _base_first.items() if _base_counts.get(_b, 0) == 1
+    }
+
     validated = []
     seen_positions = set()
     for item in pos_mgmt_list:
         if not isinstance(item, dict):
             continue
-        inst_id = str(item.get("instId", ""))
-        if inst_id not in active_inst_ids or inst_id in seen_positions:
+        raw_id = str(item.get("instId", ""))
+        if raw_id in active_inst_ids:
+            inst_id = raw_id
+        else:
+            inst_id = _unique_base_to_active.get(_canonical_usdt_base(raw_id), "")
+            if not inst_id:
+                continue
+        if inst_id in seen_positions:
             continue
         seen_positions.add(inst_id)
         action = str(item.get("action", "HOLD")).upper()

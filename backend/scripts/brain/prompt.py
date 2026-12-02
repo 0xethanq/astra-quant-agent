@@ -422,9 +422,20 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                         }
                         if not target_coins and active_positions_detail:
                             for p in active_positions_detail:
-                                inst = str(p.get("instId") or p.get("symbol") or "")
+                                inst = str(p.get("instId") or p.get("symbol") or "").strip().upper()
+                                if ":" in inst:
+                                    inst = inst.rsplit(":", 1)[-1].strip()
+                                for _sfx in ("-USDT-SWAP", "_USDT", "-USDT", "/USDT"):
+                                    if inst.endswith(_sfx):
+                                        inst = inst[:-len(_sfx)]
+                                        break
+                                else:
+                                    if inst.endswith("USDT") and len(inst) > 4:
+                                        inst = inst[:-4]
+                                    elif "-" in inst:
+                                        inst = inst.split("-")[0]
                                 if inst:
-                                    target_coins.add(inst.split("-")[0].upper())
+                                    target_coins.add(inst)
                         selected = select_weighted_news(
                             raw_latest,
                             target_coins=target_coins,
