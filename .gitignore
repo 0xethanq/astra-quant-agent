@@ -108,6 +108,7 @@ trading.html
 OPEN_SOURCE_CONTROL_TODO.md
 CONTROL_PLANE_V2_TODO.md
 !backend/data/.gitkeep
+!backend/data/prompt_library.json
 
 # Live Logs & Backups & PIDs
 logs/
@@ -138,6 +139,7 @@ refined_*.png
 tab_*.png
 current_*.png
 !backend/docs/images/*.png
+!frontend/public/images/*.png
 fix_*.py
 ui_patch.py
 refine_*.py

@@ -739,6 +739,10 @@ def _apply_common_frontend_and_docker(
         lambda s: s.replace("okx_invite_url", invite_key),
     )
     _replace_text(
+        dst / ".gitignore",
+        lambda s: re.sub(r"(?m)^/\.gitattributes\r?\n?", "", s),
+    )
+    _replace_text(
         dst / "Dockerfile",
         lambda s: (
             s.replace("ARG ASTRA_EDITION=okx", f"ARG ASTRA_EDITION={edition}")
@@ -1476,6 +1480,11 @@ def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
     )
     print(proc.stdout.strip())
 
+    assert (dst / "backend" / "data" / "prompt_library.json").is_file(), "Missing backend/data/prompt_library.json"
+    gi_text = (dst / ".gitignore").read_text(encoding="utf-8") if (dst / ".gitignore").is_file() else ""
+    assert "!backend/data/prompt_library.json" in gi_text, ".gitignore must unignore backend/data/prompt_library.json"
+    assert "!frontend/public/images/*.png" in gi_text, ".gitignore must unignore frontend/public/images/*.png"
+
     # Run standalone core/audit/adapter verification tests if pytest is available
     has_pytest = subprocess.run(
         [sys.executable, "-m", "pytest", "--version"],
@@ -1498,6 +1507,13 @@ def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
             text=True,
             check=False,
         )
+        # Clean any runtime test artifacts written under backend/data or caches during verification
+        for extra in (dst / "backend" / "data").iterdir():
+            if extra.name not in (".gitkeep", "prompt_library.json"):
+                if extra.is_dir():
+                    shutil.rmtree(extra)
+                else:
+                    extra.unlink()
         if t_proc.returncode != 0:
             raise AssertionError(
                 f"Exported {edition} pytest verification failed:\n{t_proc.stdout}\n{t_proc.stderr}"
