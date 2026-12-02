@@ -79,7 +79,7 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
     factors = build_default_factors(inst_id, name)
 
     # 1. Ticker & Depth (Orderbook)
-    if venue == "gate":
+    if venue in ("gate", "binance"):
         try:
             t = fetch_ticker(inst_id)
             if isinstance(t, dict) and safe_float(t.get("last")) > 0:

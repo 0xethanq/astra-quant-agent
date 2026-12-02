@@ -62,7 +62,7 @@ fi
 # 3. 初始化默认标的池（如果不存在，避免冷启动阻断）
 if [ ! -f "$ROOT_DIR/data/instrument_pool.json" ]; then
     echo "📋 [Entrypoint] Initializing default instrument pool in data/..."
-    python3 -c "from scripts.instrument_pool import save_instruments, DEFAULT_INSTRUMENTS; save_instruments(DEFAULT_INSTRUMENTS)" 2>/dev/null || true
+    python3 -c "from scripts.instrument_pool import save_instruments, default_instruments_for; save_instruments(default_instruments_for())" 2>/dev/null || true
 fi
 
 MODE="${1:-backend}"
