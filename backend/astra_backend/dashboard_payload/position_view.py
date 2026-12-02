@@ -36,8 +36,26 @@ from __future__ import annotations
 __all__ = ["collect_position_rows"]
 
 
+def _active_edition():
+    try:
+        from astra_backend.editions import get_edition
+
+        return get_edition()
+    except Exception:
+        return None
+
+
+def _base_symbol_name(inst_id: str, edition) -> str:
+    raw = str(inst_id or "")
+    if edition is None or edition.venue == "okx":
+        return raw.replace("-USDT-SWAP", "")
+    if edition.symbol_suffix and raw.endswith(edition.symbol_suffix):
+        return raw[: -len(edition.symbol_suffix)]
+    return raw.replace("-USDT-SWAP", "").replace("_USDT", "")
+
+
 def collect_position_rows(pos_data, positions, trackers, *, load_instruments):
-    """把 OKX 持仓原始行规范化后 append 进 `positions`。
+    """把交易所持仓原始行规范化后 append 进 `positions`。
 
     返回 `(long_count, short_count, total_pos_upl)` 三行累加量的**本段增量**，
     由调用方加到自己的计数器上。
@@ -48,6 +66,8 @@ def collect_position_rows(pos_data, positions, trackers, *, load_instruments):
     long_count = 0
     short_count = 0
     total_pos_upl = 0.0
+    edition = _active_edition()
+    venue_key = edition.venue if edition is not None else "okx"
 
     if isinstance(pos_data, list):
         for p in pos_data:
@@ -132,10 +152,10 @@ def collect_position_rows(pos_data, positions, trackers, *, load_instruments):
                 _env_mode = "demo"
 
             positions.append({
-                "venue": "okx",
-                "exchange": "okx",
+                "venue": venue_key,
+                "exchange": venue_key,
                 "instId": p.get("instId"),
-                "name": p.get("instId", "").replace("-USDT-SWAP", ""),
+                "name": _base_symbol_name(p.get("instId", ""), edition),
                 "posSide": pos_side,
                 "side": pos_side,
                 "pos": p.get("pos"),

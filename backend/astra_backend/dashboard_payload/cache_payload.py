@@ -54,6 +54,15 @@ def is_stale_status(status: object) -> bool:
     return str(status or "").strip().upper() in STALE_STATUSES
 
 
+def _edition_display_name() -> str:
+    try:
+        from astra_backend.editions import get_edition
+
+        return get_edition().display_name
+    except Exception:
+        return "OKX"
+
+
 def build_live_cache_payload(
     _load_cross_venue_data,
     _load_multi_venue_portfolio, _load_portfolio_risk_data, _today_stats_source, _trader_cycle_minutes,
@@ -95,7 +104,7 @@ def build_live_cache_payload(
         "cache_age_seconds": 0,
         "timezone": "Asia/Shanghai",
         "bills_complete": False,
-        "bills_coverage_note": "OKX latest 100 bills; NAV remains the cumulative equity source of truth",
+        "bills_coverage_note": f"{_edition_display_name()} latest 100 bills; NAV remains the cumulative equity source of truth",
         # 批B(2026-09-13)·决策周期单一事实源：前端 DataStatus 曾 write 死 15 分钟
         # 当事实读。此处从网关调度器 JobSpec 取真实周期，取不到给 None（前端不渲染，
         # 宁缺勿假）。trader 周期为代码常量，进程内 memo 一次即可。

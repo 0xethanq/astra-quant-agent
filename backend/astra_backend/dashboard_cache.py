@@ -140,6 +140,29 @@ TARGET_INSTRUMENTS = load_instruments()
 _NOT_READY_TEXT = "OKX API Key 未配置（NOT READY）：交易与账户查询已禁用"
 
 
+def _not_ready_text() -> str:
+    """Return edition-aware NOT READY message while preserving OKX constant contract."""
+    try:
+        from astra_backend.editions import get_edition
+
+        spec = get_edition()
+        if spec.venue == "okx":
+            return _NOT_READY_TEXT
+        return f"{spec.display_name} API Key 未配置（NOT READY）：交易与账户查询已禁用"
+    except Exception:
+        return _NOT_READY_TEXT
+
+
+def _active_edition_venue() -> str:
+    """Return active edition venue key (`okx` | `gate` | `binance`)."""
+    try:
+        from astra_backend.editions import active_venue
+
+        return active_venue()
+    except Exception:
+        return "okx"
+
+
 def _fetch_json(fn, *args, **kwargs):
     """V5 直签查询包装：返回 (ok, data, error)，语义对齐旧子进程查询。
 
@@ -149,7 +172,7 @@ def _fetch_json(fn, *args, **kwargs):
     try:
         return True, fn(*args, **kwargs), ""
     except okx_rest.OKXNotConfigured:
-        return False, None, _NOT_READY_TEXT
+        return False, None, _not_ready_text()
     except Exception as exc:  # RuntimeError(OKX 码+msg)、网络错误等人话暴露
         return False, None, f"{type(exc).__name__}: {exc}"
 
@@ -310,6 +333,7 @@ def update_cache_cycle():
     timestamp_full = now_bj.strftime("%Y-%m-%d %H:%M:%S (北京时间)")
 
     source_errors = []
+    _NOT_READY_TEXT = _not_ready_text()
 
     # Parallel Phase 1: Fetch Balance, Positions, and Maker Orders concurrently
     (_private_not_ready, avail_eq, balance_ok, cash_bal, long_count, orders_data, pending_orders_list, positions, positions_ok, short_count, total_eq, total_pos_upl, trackers, upl_acc) = collect_core_account_state(
@@ -498,20 +522,21 @@ def update_cache_cycle():
     # 看板本不该比提示词更"确定"：既然决策侧已移除，展示侧也一并停算 ——
     # 前端 `TrajectoryPanel` 对 `market_regime` 缺失本来就走 `v-if` 不渲染。
     CACHE_DATA.pop("market_regime", None)
+    _active_venue = _active_edition_venue()
     try:
         from scripts.okx_runtime import current_environment
         _okx_mode = str(current_environment().mode or "demo").lower()
-        # 本仓已收口为 OKX 专用：全站只剩一个档位轴 ⇒ `venue_environments` 只含 okx，
+        # 单所专版下全站只剩一个档位轴 ⇒ `venue_environments` 只含当前版本场所，
         # `is_mixed_environment` 恒 False（单所不可能"混合"）。
         # 键名保留是为了不破坏既有载荷契约。
         CACHE_DATA["environment"] = _okx_mode
-        CACHE_DATA["venue_environments"] = {"okx": _okx_mode}
+        CACHE_DATA["venue_environments"] = {_active_venue: _okx_mode}
         CACHE_DATA["is_mixed_environment"] = False
         if isinstance(CACHE_DATA.get("account"), dict):
             CACHE_DATA["account"]["environment"] = _okx_mode
     except Exception:
         CACHE_DATA["environment"] = "demo"
-        CACHE_DATA["venue_environments"] = {"okx": "demo"}
+        CACHE_DATA["venue_environments"] = {_active_venue: "demo"}
         CACHE_DATA["is_mixed_environment"] = False
     persist_dashboard_cache(CACHE_DATA)
     LAST_CACHE_TIME = time.time()

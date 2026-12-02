@@ -167,6 +167,82 @@ class EditionIsolationTests(unittest.TestCase):
                 about = self._call_admin_about()
                 self.assertEqual(about["channels"], {})
 
+    def test_dashboard_cache_not_ready_and_payload_labels_match_edition(self):
+        import datetime as _dt
+        from astra_backend import dashboard_cache as dc
+        from astra_backend.dashboard_payload.market import _load_multi_venue_portfolio
+        from astra_backend.dashboard_payload.order_view import collect_pending_order_rows
+        from astra_backend.dashboard_payload.position_view import collect_position_rows
+        from astra_backend.portfolio_aggregator import aggregate_venue_accounts
+        from scripts import okx_rest
+
+        cases = (
+            ("gate", "Gate", "BTC_USDT", "demo"),
+            ("binance", "Binance", "BTCUSDT", "testnet"),
+        )
+        tz_bj = _dt.timezone(_dt.timedelta(hours=8))
+        for venue, label, symbol, env_mode in cases:
+            with mock.patch.dict(os.environ, {"ASTRA_EDITION": venue, "ASTRA_TRADING_ENV": env_mode}):
+                msg = dc._not_ready_text()
+                self.assertIn(label, msg)
+                self.assertNotIn("OKX", msg)
+
+                def _boom():
+                    raise okx_rest.OKXNotConfigured("missing")
+
+                ok, data, err = dc._fetch_json(_boom)
+                self.assertFalse(ok)
+                self.assertIsNone(data)
+                self.assertEqual(err, msg)
+                self.assertNotIn("OKX", err)
+
+                with mock.patch.object(dc, "CACHE_DATA", None), \
+                     mock.patch.object(dc, "LAST_CACHE_TIME", 0), \
+                     mock.patch.object(dc, "_is_meaningful_dashboard_snapshot", return_value=False), \
+                     mock.patch.object(dc.okx_rest, "balances", side_effect=okx_rest.OKXNotConfigured("no key")), \
+                     mock.patch.object(dc.okx_rest, "positions", side_effect=okx_rest.OKXNotConfigured("no key")), \
+                     mock.patch.object(dc.okx_rest, "pending_orders", side_effect=okx_rest.OKXNotConfigured("no key")):
+                    dc.update_cache_cycle()
+                    health = dc.CACHE_DATA["data_health"]
+                    self.assertEqual(health["status"], "NOT_READY")
+                    self.assertEqual(health["message"], msg)
+                    self.assertTrue(all(label in e and "OKX" not in e for e in health["errors"]))
+
+                pos_rows = []
+                collect_position_rows(
+                    [{"instId": symbol, "pos": "1", "avgPx": "100", "markPx": "105", "upl": "5"}],
+                    pos_rows,
+                    {},
+                    load_instruments=lambda: [{"instId": symbol, "ctVal": 1.0}],
+                )
+                self.assertEqual(pos_rows[0]["venue"], venue)
+                self.assertEqual(pos_rows[0]["exchange"], venue)
+                self.assertEqual(pos_rows[0]["name"], "BTC")
+
+                ord_rows = []
+                collect_pending_order_rows(
+                    [{"instId": symbol, "ordId": "1", "side": "buy", "posSide": "long", "px": "100", "sz": "1"}],
+                    ord_rows,
+                    tz_beijing=tz_bj,
+                    datetime=_dt,
+                )
+                self.assertEqual(ord_rows[0]["venue"], venue)
+                self.assertEqual(ord_rows[0]["exchange"], venue)
+                self.assertEqual(ord_rows[0]["name"], "BTC")
+
+                agg = aggregate_venue_accounts(
+                    {venue: {"status": "ready", "equity": 100.0, "available": 80.0}},
+                    env_mode,
+                )
+                self.assertEqual(agg["reporting_venues"], [venue])
+                self.assertIn(venue, agg["asset_distribution"])
+                self.assertNotIn("okx", agg["asset_distribution"])
+
+                with mock.patch("scripts.okx_runtime.current_environment", return_value=mock.Mock(mode=env_mode)):
+                    mv = _load_multi_venue_portfolio(100.0, 80.0, [], [])
+                self.assertEqual(mv["reporting_venues"], [venue])
+                self.assertIn(venue, mv["asset_distribution"])
+
 
 if __name__ == "__main__":
     unittest.main()

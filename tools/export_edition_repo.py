@@ -547,16 +547,20 @@ _STANDALONE_CI_TEST_TARGETS = (
 
 _EDITION_TEST_SPEC = {
     "gate": {
+        "display_name": "Gate",
         "btc_symbol": "BTC_USDT",
         "suffix": "_USDT",
         "invite_code": "MCHDBKYF",
+        "env_mode": "demo",
         "bad_symbols": ("BTC-USDT", "BTC_USDT_PERP", "USDT", "BTCUSDT"),
         "forbidden_terms": ("okx", "binance"),
     },
     "binance": {
+        "display_name": "Binance",
         "btc_symbol": "BTCUSDT",
         "suffix": "USDT",
         "invite_code": "1142479220",
+        "env_mode": "testnet",
         "bad_symbols": ("BTC-USDT", "BTC_USDT", "USDT"),
         "forbidden_terms": ("okx", "gate"),
     },
@@ -659,6 +663,67 @@ class StandaloneEditionIsolationTests(unittest.TestCase):
             self.assertEqual(refs.get("partner_channels", []), [])
             about = self._call_admin_about()
             self.assertEqual(about["channels"], {{}})
+
+    def test_dashboard_cache_not_ready_and_payload_labels_match_edition(self):
+        import datetime as _dt
+        from astra_backend import dashboard_cache as dc
+        from astra_backend.dashboard_payload.market import _load_multi_venue_portfolio
+        from astra_backend.dashboard_payload.order_view import collect_pending_order_rows
+        from astra_backend.dashboard_payload.position_view import collect_position_rows
+        from astra_backend.portfolio_aggregator import aggregate_venue_accounts
+        from scripts import okx_rest
+
+        tz_bj = _dt.timezone(_dt.timedelta(hours=8))
+        with mock.patch.dict(os.environ, {{"ASTRA_EDITION": {edition!r}, "ASTRA_TRADING_ENV": {spec["env_mode"]!r}}}):
+            msg = dc._not_ready_text()
+            self.assertIn({spec["display_name"]!r}, msg)
+            for term in {spec["forbidden_terms"]!r}:
+                self.assertNotIn(term, msg.lower())
+
+            with mock.patch.object(dc, "CACHE_DATA", None), \
+                 mock.patch.object(dc, "LAST_CACHE_TIME", 0), \
+                 mock.patch.object(dc, "_is_meaningful_dashboard_snapshot", return_value=False), \
+                 mock.patch.object(dc.okx_rest, "balances", side_effect=okx_rest.OKXNotConfigured("no key")), \
+                 mock.patch.object(dc.okx_rest, "positions", side_effect=okx_rest.OKXNotConfigured("no key")), \
+                 mock.patch.object(dc.okx_rest, "pending_orders", side_effect=okx_rest.OKXNotConfigured("no key")):
+                dc.update_cache_cycle()
+                health = dc.CACHE_DATA["data_health"]
+                self.assertEqual(health["status"], "NOT_READY")
+                self.assertEqual(health["message"], msg)
+                for err in health["errors"]:
+                    self.assertIn({spec["display_name"]!r}, err)
+                    for term in {spec["forbidden_terms"]!r}:
+                        self.assertNotIn(term, err.lower())
+
+            pos_rows = []
+            collect_position_rows(
+                [{{"instId": {spec["btc_symbol"]!r}, "pos": "1", "avgPx": "100", "markPx": "105", "upl": "5"}}],
+                pos_rows,
+                {{}},
+                load_instruments=lambda: [{{"instId": {spec["btc_symbol"]!r}, "ctVal": 1.0}}],
+            )
+            self.assertEqual(pos_rows[0]["venue"], {edition!r})
+            self.assertEqual(pos_rows[0]["name"], "BTC")
+
+            ord_rows = []
+            collect_pending_order_rows(
+                [{{"instId": {spec["btc_symbol"]!r}, "ordId": "1", "side": "buy", "posSide": "long", "px": "100", "sz": "1"}}],
+                ord_rows,
+                tz_beijing=tz_bj,
+                datetime=_dt,
+            )
+            self.assertEqual(ord_rows[0]["venue"], {edition!r})
+            self.assertEqual(ord_rows[0]["name"], "BTC")
+
+            agg = aggregate_venue_accounts(
+                {{{edition!r}: {{"status": "ready", "equity": 100.0, "available": 80.0}}}},
+                {spec["env_mode"]!r},
+            )
+            self.assertEqual(agg["reporting_venues"], [{edition!r}])
+
+            with mock.patch("scripts.okx_runtime.current_environment", return_value=mock.Mock(mode={spec["env_mode"]!r})):
+                mv = _load_multi_venue_portfolio(100.0, 80.0, [], [])
+            self.assertEqual(mv["reporting_venues"], [{edition!r}])
 
 
 if __name__ == "__main__":

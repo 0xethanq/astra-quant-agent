@@ -44,8 +44,26 @@ from __future__ import annotations
 __all__ = ["collect_pending_order_rows"]
 
 
+def _active_edition():
+    try:
+        from astra_backend.editions import get_edition
+
+        return get_edition()
+    except Exception:
+        return None
+
+
+def _clean_order_inst(inst_id: str, edition) -> str:
+    raw = str(inst_id or "")
+    if edition is None or edition.venue == "okx":
+        return raw.replace("-USDT-SWAP", "").replace("-SWAP", "")
+    if edition.symbol_suffix and raw.endswith(edition.symbol_suffix):
+        return raw[: -len(edition.symbol_suffix)]
+    return raw.replace("-USDT-SWAP", "").replace("-SWAP", "").replace("_USDT", "")
+
+
 def collect_pending_order_rows(orders_data, pending_orders_list, *, tz_beijing, datetime):
-    """把 OKX 挂单原始行规范化后 append 进 `pending_orders_list`。
+    """把交易所挂单原始行规范化后 append 进 `pending_orders_list`。
 
     `orders_data` 不是 list 时什么都不做，与原文 `if isinstance(orders_data, list):`
     守卫等价。
@@ -53,13 +71,15 @@ def collect_pending_order_rows(orders_data, pending_orders_list, *, tz_beijing, 
     返回本段追加的行数（便于调用方/测试断言），不影响既有语义。
     """
     added = 0
+    edition = _active_edition()
+    venue_key = edition.venue if edition is not None else "okx"
 
     if isinstance(orders_data, list):
         for o in orders_data:
             c_ts = int(o.get("cTime", 0) or 0) / 1000.0
             c_time_str = datetime.datetime.fromtimestamp(c_ts, tz=tz_beijing).strftime("%m-%d %H:%M:%S") if c_ts > 0 else "--"
             inst_id = o.get("instId", "")
-            inst_clean = inst_id.replace("-USDT-SWAP", "").replace("-SWAP", "")
+            inst_clean = _clean_order_inst(inst_id, edition)
             side_raw = str(o.get("side", "")).lower()
             pos_side = str(o.get("posSide", "net")).lower()
             reduce_only = str(o.get("reduceOnly", "false")).lower() == "true"
@@ -132,8 +152,8 @@ def collect_pending_order_rows(orders_data, pending_orders_list, *, tz_beijing, 
                 _margin_usdt = None
 
             pending_orders_list.append({
-                "venue": "okx",
-                "exchange": "okx",
+                "venue": venue_key,
+                "exchange": venue_key,
                 "ordId": str(o.get("ordId", "")),
                 "name": inst_clean,
                 "inst": inst_clean,

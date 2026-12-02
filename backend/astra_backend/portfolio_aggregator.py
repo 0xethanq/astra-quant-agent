@@ -24,9 +24,14 @@ def aggregate_venue_accounts(venues_dict: Dict[str, Any], environment: str) -> D
     - venues_dict: {"okx": {...}} 各所只读卡片
     - environment: "demo" | "live"
     """
+    from .editions import get_edition
+
+    edition = get_edition()
+    allowed_envs = edition.env_modes
     env = str(environment or "").strip().lower()
-    if env not in ("demo", "live"):
-        raise ValueError(f"environment 必须为 'demo' 或 'live'，收到: {environment!r}")
+    if env not in allowed_envs:
+        allowed_text = " / ".join(repr(m) for m in allowed_envs)
+        raise ValueError(f"environment 必须为 {allowed_text}，收到: {environment!r}")
 
     total_equity = 0.0
     total_available = 0.0
@@ -35,7 +40,7 @@ def aggregate_venue_accounts(venues_dict: Dict[str, Any], environment: str) -> D
     active_venues: List[str] = []
     venue_equities: Dict[str, float] = {}
 
-    target_venues = ("okx",)
+    target_venues = (edition.venue,)
     for v in target_venues:
         card = venues_dict.get(v)
         if not isinstance(card, dict):

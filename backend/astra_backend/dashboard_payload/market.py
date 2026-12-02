@@ -154,10 +154,12 @@ def _load_multi_venue_portfolio(total_eq: float, avail_eq: float, positions: lis
     `portfolio_aggregator.aggregate_venue_accounts` 单点实现，逐字未动。
     """
     try:
+        from astra_backend.editions import active_venue
         from astra_backend.portfolio_aggregator import aggregate_venue_accounts
         env = _global_env_axis()
+        venue_key = active_venue()
         venues_map = {
-            "okx": {
+            venue_key: {
                 "status": "ready" if total_eq > 0 else "unavailable",
                 "equity": total_eq,
                 "available": avail_eq,
