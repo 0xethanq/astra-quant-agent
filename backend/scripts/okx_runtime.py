@@ -35,34 +35,95 @@ class OKXEnvironment:
     passphrase: str
     base_url: str = "https://www.okx.com"
     source: str = "environment"
+    venue: str = "okx"
 
     @property
-    def simulated(self) -> bool: return self.mode == "demo"
+    def simulated(self) -> bool: return self.mode in ("demo", "testnet", "sandbox")
     @property
-    def configured(self) -> bool: return bool(self.api_key and self.secret_key and self.passphrase)
+    def configured(self) -> bool:
+        if self.venue == "okx":
+            return bool(self.api_key and self.secret_key and self.passphrase)
+        return bool(self.api_key and self.secret_key)
     @property
     def fingerprint(self) -> str:
         seed = f"{self.mode}:{self.api_key}".encode()
         return hashlib.sha256(seed).hexdigest()[:12] if self.api_key else f"{self.mode}-not-configured"
     @property
-    def identity(self) -> str: return f"okx:{self.mode}:{self.fingerprint}"
+    def identity(self) -> str: return f"{self.venue}:{self.mode}:{self.fingerprint}"
+
+
+VenueEnvironment = OKXEnvironment
+
+
+def _resolve_venue_base_url(venue: str, mode: str, env: Mapping[str, str]) -> str:
+    override = str(env.get(f"{venue.upper()}_BASE_URL") or "").strip().rstrip("/")
+    if override:
+        return override
+    try:
+        from astra_backend.exchanges import env_profiles
+
+        profile_env = "sandbox" if (venue == "gate" and mode == "demo") else mode
+        pinned = env_profiles.pinned_base_url(venue, profile_env)
+        if pinned:
+            return pinned
+        return env_profiles.get_profile(venue, profile_env).urls[0]
+    except Exception:
+        if venue == "gate":
+            return "https://api-testnet.gateapi.io" if mode == "demo" else "https://api.gateio.ws"
+        if venue == "binance":
+            if mode == "testnet":
+                return "https://testnet.binancefuture.com"
+            return "https://demo-fapi.binance.com" if mode == "demo" else "https://fapi.binance.com"
+        return "https://www.okx.com"
 
 
 def selected_environment(values: Mapping[str, str] | None = None) -> OKXEnvironment:
     env = dict(_load_dotenv() if values is None else values)
-    legacy_simulated = str(env.get("OKX_IS_SIMULATED", "1")).lower() in {"1", "true", "yes"}
-    mode = str(env.get("ASTRA_OKX_ENV") or ("demo" if legacy_simulated else "live")).lower()
-    if mode not in ALLOWED_ENVIRONMENTS: mode = "demo"
-    prefix = "OKX_DEMO" if mode == "demo" else "OKX_LIVE"
-    # A profile is an atomic credential group. A partially entered profile must
-    # never borrow individual fields from a different (legacy) identity.
-    fields = ("API_KEY", "SECRET_KEY", "PASSPHRASE")
-    profile = tuple(str(env.get(f"{prefix}_{field}") or "") for field in fields)
-    legacy = tuple(str(env.get(f"OKX_{field}") or "") for field in fields)
-    api_key, secret_key, passphrase = profile if any(profile) else legacy
-    base_url = str(env.get("OKX_BASE_URL") or "https://www.okx.com").rstrip("/")
-    if base_url != "https://www.okx.com": raise ValueError("OKX REST Base URL 只允许 https://www.okx.com")
-    return OKXEnvironment(mode, api_key, secret_key, passphrase, base_url, "separate-credentials" if env.get(f"{prefix}_API_KEY") else "legacy-shared-key")
+    from astra_backend.editions import get_edition
+
+    edition = get_edition(env if values is not None else None)
+    venue = edition.venue
+    if venue == "okx":
+        legacy_simulated = str(env.get("OKX_IS_SIMULATED", "1")).lower() in {"1", "true", "yes"}
+        mode = str(env.get("ASTRA_OKX_ENV") or ("demo" if legacy_simulated else "live")).lower()
+        if mode not in ALLOWED_ENVIRONMENTS: mode = "demo"
+        prefix = "OKX_DEMO" if mode == "demo" else "OKX_LIVE"
+        # A profile is an atomic credential group. A partially entered profile must
+        # never borrow individual fields from a different (legacy) identity.
+        fields = ("API_KEY", "SECRET_KEY", "PASSPHRASE")
+        profile = tuple(str(env.get(f"{prefix}_{field}") or "") for field in fields)
+        legacy = tuple(str(env.get(f"OKX_{field}") or "") for field in fields)
+        api_key, secret_key, passphrase = profile if any(profile) else legacy
+        base_url = str(env.get("OKX_BASE_URL") or "https://www.okx.com").rstrip("/")
+        if base_url != "https://www.okx.com": raise ValueError("OKX REST Base URL 只允许 https://www.okx.com")
+        return OKXEnvironment(mode, api_key, secret_key, passphrase, base_url, "separate-credentials" if env.get(f"{prefix}_API_KEY") else "legacy-shared-key", venue="okx")
+
+    vupper = venue.upper()
+    mode = str(env.get(edition.env_var_name) or env.get("ASTRA_TRADING_ENV") or "demo").strip().lower()
+    if mode not in edition.env_modes:
+        mode = "demo"
+    tier_tag = "LIVE" if mode == "live" else ("TESTNET" if mode == "testnet" else "DEMO")
+    prefix = f"{vupper}_{tier_tag}"
+    profile = (
+        str(env.get(f"{prefix}_API_KEY") or ""),
+        str(env.get(f"{prefix}_SECRET_KEY") or ""),
+    )
+    if not any(profile) and mode == "demo" and venue == "gate":
+        sandbox_prefix = f"{vupper}_SANDBOX"
+        sandbox_pair = (
+            str(env.get(f"{sandbox_prefix}_API_KEY") or ""),
+            str(env.get(f"{sandbox_prefix}_SECRET_KEY") or ""),
+        )
+        if any(sandbox_pair):
+            profile = sandbox_pair
+    legacy = (
+        str(env.get(f"{vupper}_API_KEY") or ""),
+        str(env.get(f"{vupper}_SECRET_KEY") or ""),
+    )
+    api_key, secret_key = profile if any(profile) else legacy
+    base_url = _resolve_venue_base_url(venue, mode, env)
+    src = "separate-credentials" if env.get(f"{prefix}_API_KEY") else "legacy-shared-key"
+    return OKXEnvironment(mode, api_key, secret_key, "", base_url, src, venue=venue)
 
 
 _FROZEN_ENVIRONMENT: OKXEnvironment | None = None

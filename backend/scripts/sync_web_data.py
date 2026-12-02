@@ -88,7 +88,8 @@ def generate_trading_data():
     env = okx_runtime.current_environment()
     if not env.configured:
         # fail-closed (2026-09-09 CLI removal): never overwrite the web cache with zeros
-        raise okx_rest.OKXNotConfigured("OKX API Key 未配置 — Web 数据同步 fail-closed（保持既有 trading_data.json 不动）")
+        venue_label = str(getattr(env, "venue", "okx") or "okx").upper()
+        raise okx_rest.OKXNotConfigured(f"{venue_label} API Key 未配置 — Web 数据同步 fail-closed（保持既有 trading_data.json 不动）")
 
     tz_bj = datetime.timezone(datetime.timedelta(hours=8))
     now_bj = datetime.datetime.now(tz_bj)

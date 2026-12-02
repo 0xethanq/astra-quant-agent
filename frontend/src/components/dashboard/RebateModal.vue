@@ -11,6 +11,7 @@ import {
   type MirrorRegion,
 } from '../../composables/useReferralChannels';
 import { SKILLHUB_REBATES_URL } from '../../config/version';
+import { editionState } from '../../config/edition';
 import { trackEvent } from '../../utils/analytics';
 
 const { rebateOpen } = useUi();
@@ -21,11 +22,14 @@ const mirror = ref<MirrorRegion>(currentLocale.value === 'zh-CN' ? 'cn' : 'globa
 
 onMounted(loadChannels);
 
+const visible = computed(() => rebateOpen.value && !editionState.strict_promo_mode);
+const isOkxEdition = computed(() => editionState.venue === 'okx');
+
 const allChannels = computed(() => {
-  const combined = [...channels.value, ...partnerChannels.value];
+  const combined = isOkxEdition.value ? [...channels.value, ...partnerChannels.value] : [...channels.value];
   return combined.map((ch) => ({
     ...ch,
-    isApiSupported: ch.key === 'okx',
+    isApiSupported: ch.key === editionState.venue,
     href: resolveChannelUrl(ch, mirror.value),
   }));
 });
@@ -33,7 +37,7 @@ const allChannels = computed(() => {
 
 <template>
   <BaseDialog
-    :open="rebateOpen"
+    :open="visible"
     :title="t('dash.about.rebateModal.title')"
     :desc="t('dash.about.rebateModal.desc')"
     size="md"
@@ -140,12 +144,16 @@ const allChannels = computed(() => {
 
     <div class="mt-3 rounded-md border border-[var(--line-1)] bg-[var(--surface-2)] px-3 py-2 flex items-start gap-2 text-xs text-[var(--ink-2)] leading-relaxed">
       <ShieldCheck class="h-4 w-4 shrink-0 mt-0.5 text-[var(--ink-3)]" aria-hidden="true" />
-      <span>{{ t('dash.about.rebateModal.compatibilityNotice') }}</span>
+      <span>{{
+        isOkxEdition
+          ? t('dash.about.rebateModal.compatibilityNotice')
+          : t('dash.about.rebateModal.venueNotice', undefined, { venue: editionState.display_name })
+      }}</span>
     </div>
 
-    <div class="mt-3 pt-2.5 border-t flex items-center justify-between" style="border-color: var(--line-1)">
+    <div v-if="!editionState.strict_promo_mode" class="mt-3 pt-2.5 border-t flex items-center justify-between" style="border-color: var(--line-1)">
       <a
-        :href="SKILLHUB_REBATES_URL"
+        :href="editionState.tradeskill_url || SKILLHUB_REBATES_URL"
         target="_blank"
         rel="noopener noreferrer"
         class="link text-xs inline-flex items-center gap-1.5"

@@ -5,6 +5,7 @@ export const enAbout = {
   arch: {
     title: 'Core Architectural Pillars',
     stack: 'FastAPI + Vue 3 Trading Workstation · OKX V5 Native Direct Signing',
+    stackVenue: 'FastAPI + Vue 3 Trading Workstation · {api} Native Direct Signing',
     points: [
       '[Model Synergy] Specialized multi-model division of labor (Macro, Trend, Microstructure) to reduce single-model bias',
       '[Data Verification] Ingesting CVD order flow, orderbook depth OBI, options IV skew, and VWAP for structural validation',
@@ -30,6 +31,7 @@ export const enAbout = {
     okxOldUserNote: 'Supports new sign-ups & 180-day dormant user re-binding',
     partnerNote: 'Partner rebate only; system API trading not supported',
     compatibilityNotice: '⚠️ API Compatibility Notice: AstraQuant execution engine currently supports OKX native API only. Binance, Gate.io, and Bitget are community partnership links for fee discounts; direct API trading is not supported for non-OKX venues.',
+    venueNotice: 'API Compatibility Notice: This dedicated edition natively connects to {venue} USDT perpetual futures with deterministic local risk gates and exchange-side stop protection.',
   },
   community: {
     title: 'Ecosystem & Community',

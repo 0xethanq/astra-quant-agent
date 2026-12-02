@@ -130,6 +130,9 @@ def _shared_venue_entry_gate(*, venue: str, asset: str, action: str,
     return False, f"{rejection.get('stage')}: {rejection.get('detail')}"
 
 
+from astra_backend.editions import active_venue as _active_venue
+
+
 def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: float, price: float, tp_px: float, sl_px: float, venue_ctx: Optional[Dict[str, Any]] = None,
     *,
     confirm_signal_reservation,
@@ -154,9 +157,9 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     env = current_environment()  # 审计 C2：冻结周期环境单源（同 close 路径）
     range_plan = venue_ctx.get("demo_range_plan") if isinstance(venue_ctx, dict) else None
     if range_plan and (not env.simulated or env.mode != "demo"):
-        return False, "震荡区间边缘策略仅允许在 OKX 模拟盘执行"
+        return False, "震荡区间边缘策略仅允许在模拟盘执行"
     _reservation = None
-    target_venue = "okx"
+    target_venue = _active_venue()
     if isinstance(venue_ctx, dict):
         # 垃圾数值一律视同"没给"（不许抛）—— `venue_ctx` 可能来自缓存/回填，
         # 一个 "abc" 不该让整轮下单炸掉；缺失即由下游按 0 处理（不可判定）。
@@ -177,9 +180,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         if not _routing["ok"]:
             return False, str(_routing.get("error") or "路由拒绝")
         _reservation = _routing.get("reservation")
-        # 单所（OKX）系统：路由只可能选中 OKX（`VENUE_SUBMITTERS` 亦只有 OKX），
-        # 落单场所恒为 OKX。
-        target_venue = "okx"
+        # 单专版单所系统：落单场所即当前专版。
+        target_venue = str(_routing.get("venue") or _active_venue()).lower()
         venue_ctx.setdefault("target_venue", target_venue)
         venue_ctx.setdefault("venue", target_venue)
     else:
@@ -189,13 +191,13 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     # 环境维合约存在性对账（US-007）：目录拉不到 → fail-open 放行（对账是增强不是闸门）；
     # 已下架/未上市（如 SUI 在 demo 被下架）→ fail-closed 拒单，reason 透传。
     #
-    # inst_id 是 OKX 形态（BTC-USDT-SWAP）；对账前先经 native_symbol_pure 翻译成
-    # 目标所原生合约码（纯元数据，绝不实例化适配器→零出网）。
+    # inst_id 先经 native_symbol_pure 翻译成目标所原生合约码（纯元数据，绝不实例化适配器→零出网）。
     try:
         from astra_backend.exchanges.listing import ensure_contract_listed
         native_contract = venue_registry.native_symbol_pure(
             canonical_base(inst_id), target_venue)
-        _check = ensure_contract_listed(target_venue, "demo" if env.simulated else "live", native_contract)
+        _list_env = str(getattr(env, "mode", "") or ("demo" if env.simulated else "live")).lower()
+        _check = ensure_contract_listed(target_venue, _list_env, native_contract)
         if not _check.ok:
             print(f"[listing gate] 拒绝下单 {inst_id}→{native_contract} ({target_venue}): {_check.reason}")
             release_signal_reservation(_reservation, "合约对账拒绝")
@@ -226,7 +228,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     from scripts.risk_constants import trading_parameter
 
     _exec_tick_used = False
-    if target_venue == "okx" and _anchor_last > 0 and callable(getattr(okx_rest, "ticker", None)):
+    if _anchor_last > 0 and callable(getattr(okx_rest, "ticker", None)):
         try:
             _exec_tick = okx_rest.ticker(inst_id, env=env)
             if isinstance(_exec_tick, dict):
@@ -260,8 +262,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         except Exception as _et_exc:
             print(f"[价格锚定] warn 执行盘口 ticker 获取失败，退回主网锚定: {_et_exc}")
 
-    # 2026-12: 执行盘口不利资金费率硬闸门（防止 OKX DEMO 如 ARB -1.01%/8h 或极端行情单期资金费失血）。
-    if target_venue == "okx" and callable(getattr(okx_rest, "funding_rate", None)):
+    # 2026-12: 执行盘口不利资金费率硬闸门（防止 DEMO 或极端行情单期资金费失血）。
+    if callable(getattr(okx_rest, "funding_rate", None)):
         _max_adverse_fr = float(trading_parameter("ASTRA_MAX_ADVERSE_FUNDING_PCT") or 0.0)
         if _max_adverse_fr > 0:
             try:
@@ -287,12 +289,12 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     if range_plan:
         if not _exec_tick_used:
             release_signal_reservation(_reservation, "震荡入场缺少模拟盘口")
-            return False, "震荡限价单缺少 OKX 模拟盘报价"
+            return False, "震荡限价单缺少模拟盘报价"
         if (side == "buy" and not (0 < _exec_bid <= _exec_ask and _anchor_last > range_plan["anchor"] and price < _exec_ask)
                 or side == "sell" and not (0 < _exec_bid <= _exec_ask and _anchor_last < range_plan["anchor"] and price > _exec_bid)):
             release_signal_reservation(_reservation, "震荡入场价格边界失效")
             return False, "震荡限价单已穿过失效位置或可能立即吃单"
-    if env.simulated and target_venue == "okx" and not _exec_tick_used:
+    if env.simulated and not _exec_tick_used:
         try:
             demo_last = _anchor_last
             if demo_last:

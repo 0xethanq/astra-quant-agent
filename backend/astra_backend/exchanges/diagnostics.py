@@ -21,8 +21,10 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
+from astra_backend.editions import exchange_http_proxy, get_edition
+from . import env_profiles
 from .identity import is_sandbox_environment
 from .registry import venue_credentials, venue_passphrase
 
@@ -33,8 +35,11 @@ def _default_http_call(url: str, method: str = "GET", headers: Optional[Dict[str
                        body: Optional[bytes] = None, timeout: float = 8.0) -> Tuple[int, Dict[str, Any], Dict[str, str]]:
     """标准 HTTP 请求封装；返回 (status_code, json_or_raw_dict, response_headers)。"""
     req = Request(url, data=body, headers=headers or {}, method=method.upper())
+    proxy = exchange_http_proxy()
+    opener = build_opener(ProxyHandler({"http": proxy, "https": proxy})) if proxy else None
     try:
-        with urlopen(req, timeout=timeout) as resp:
+        ctx = opener.open(req, timeout=timeout) if opener else urlopen(req, timeout=timeout)
+        with ctx as resp:
             status = getattr(resp, "status", 200)
             raw = resp.read().decode("utf-8", errors="replace")
             try:
@@ -64,24 +69,17 @@ def diagnose_venue_connection(
     timeout: float = 8.0,
     http_client: Optional[Callable[..., Tuple[int, Dict[str, Any], Dict[str, str]]]] = None,
 ) -> Dict[str, Any]:
-    """诊断指定交易所及环境的连接与凭证有效性。
-
-    入参：
-    - venue: "okx"（唯一受支持场所；其他场所显式拒答）
-    - environment: "live" | "demo" | "testnet" | "sandbox"
-    - api_key/secret_key/passphrase: 显式指定则优先使用（预保存预检）；否则从加密库加载
-    - timeout: 超时秒数
-    - http_client: 可选注入，用于单元测试封闭性
-    """
+    """诊断指定交易所及环境的连接与凭证有效性。"""
     v = str(venue or "").strip().lower()
-    if v != "okx":
+    active_venue = get_edition().venue
+    if v != active_venue:
         return {
             "ok": False,
             "venue": v,
             "environment": environment,
             "authenticated": False,
             "mode": "invalid_venue",
-            "message": f"不支持的交易所：{venue!r}，可用: ['okx']",
+            "message": f"不支持的交易所：{venue!r}，可用: {[active_venue]}",
             "latency_ms": None,
             "details": {},
         }
@@ -111,6 +109,10 @@ def diagnose_venue_connection(
     # 2. 已认证私有端点探测
     t0 = time.monotonic()
     try:
+        if v == "gate":
+            return _diagnose_gate(env, ak, sk, caller, timeout, t0)
+        if v == "binance":
+            return _diagnose_binance(env, ak, sk, caller, timeout, t0)
         return _diagnose_okx(env, is_sandbox, ak, sk, pp, caller, timeout, t0)
     except Exception as exc:
         latency = max(1, round((time.monotonic() - t0) * 1000))
@@ -126,11 +128,34 @@ def diagnose_venue_connection(
         }
 
 
+def _gate_base_url(env: str) -> str:
+    try:
+        return env_profiles.resolve_base_url("gate", env, persist=False)
+    except Exception:
+        return "https://api-testnet.gateapi.io" if is_sandbox_environment(env) else "https://api.gateio.ws"
+
+
+def _binance_base_url(env: str) -> str:
+    try:
+        return env_profiles.resolve_base_url("binance", env, persist=False)
+    except Exception:
+        if str(env).strip().lower() == "testnet":
+            return "https://testnet.binancefuture.com"
+        return "https://demo-fapi.binance.com" if is_sandbox_environment(env) else "https://fapi.binance.com"
+
+
 def _diagnose_public_ping(venue: str, env: str, caller: Callable, timeout: float) -> Dict[str, Any]:
     t0 = time.monotonic()
     try:
-        base_url = OKX_BASE_URL
-        path = "/api/v5/public/time"
+        if venue == "gate":
+            base_url = _gate_base_url(env)
+            path = "/api/v4/futures/usdt/contracts?limit=1"
+        elif venue == "binance":
+            base_url = _binance_base_url(env)
+            path = "/fapi/v1/ping"
+        else:
+            base_url = OKX_BASE_URL
+            path = "/api/v5/public/time"
 
         status, data, _ = caller(f"{base_url}{path}", method="GET", timeout=timeout)
         latency = max(1, round((time.monotonic() - t0) * 1000))
@@ -157,6 +182,101 @@ def _diagnose_public_ping(venue: str, env: str, caller: Callable, timeout: float
             "message": f"{venue.upper()} 公共网络连通失败: {type(exc).__name__} - {str(exc)[:180]}",
             "details": {"error_type": type(exc).__name__},
         }
+
+
+def _diagnose_gate(
+    env: str,
+    ak: str,
+    sk: str,
+    caller: Callable,
+    timeout: float,
+    t0: float,
+) -> Dict[str, Any]:
+    from .gate import GateAdapter
+
+    base_url = _gate_base_url(env)
+    path = "/api/v4/futures/usdt/accounts"
+    ts = str(int(time.time()))
+    sig_str = GateAdapter.sign_string("GET", path, "", "", ts)
+    sign = hmac.new(sk.encode("utf-8"), sig_str.encode("utf-8"), hashlib.sha512).hexdigest()
+    headers = {
+        "KEY": ak,
+        "Timestamp": ts,
+        "SIGN": sign,
+        "Accept": "application/json",
+        "User-Agent": "ASTRA-Diag/1.0",
+    }
+    status, data, _ = caller(f"{base_url}{path}", method="GET", headers=headers, timeout=timeout)
+    latency = max(1, round((time.monotonic() - t0) * 1000))
+    if status == 200 and isinstance(data, dict) and not data.get("label"):
+        return {
+            "ok": True,
+            "venue": "gate",
+            "environment": env,
+            "authenticated": True,
+            "mode": "authenticated",
+            "latency_ms": latency,
+            "message": f"Gate {env.upper()} 凭证鉴权成功，连接正常（延迟 {latency}ms）",
+            "details": {"base_url": base_url, "currency": data.get("currency", "USDT")},
+        }
+    label = str(data.get("label") or status) if isinstance(data, dict) else str(status)
+    msg = str(data.get("message") or f"HTTP {status}") if isinstance(data, dict) else f"HTTP {status}"
+    return {
+        "ok": False,
+        "venue": "gate",
+        "environment": env,
+        "authenticated": False,
+        "mode": "auth_failed",
+        "latency_ms": latency,
+        "message": f"Gate 鉴权失败: [{label}] {msg}",
+        "details": {"status_code": status, "label": label, "msg": msg, "base_url": base_url},
+    }
+
+
+def _diagnose_binance(
+    env: str,
+    ak: str,
+    sk: str,
+    caller: Callable,
+    timeout: float,
+    t0: float,
+) -> Dict[str, Any]:
+    from .binance import BinanceAdapter
+
+    base_url = _binance_base_url(env)
+    path = "/fapi/v3/account"
+    query_str, sig = BinanceAdapter.sign_query({}, sk)
+    headers = {
+        "X-MBX-APIKEY": ak,
+        "Accept": "application/json",
+        "User-Agent": "ASTRA-Diag/1.0",
+    }
+    status, data, _ = caller(f"{base_url}{path}?{query_str}&signature={sig}", method="GET", headers=headers, timeout=timeout)
+    latency = max(1, round((time.monotonic() - t0) * 1000))
+    code = data.get("code") if isinstance(data, dict) else None
+    has_neg_code = code is not None and str(code).lstrip("-").isdigit() and int(code) < 0
+    if status == 200 and isinstance(data, dict) and not has_neg_code:
+        return {
+            "ok": True,
+            "venue": "binance",
+            "environment": env,
+            "authenticated": True,
+            "mode": "authenticated",
+            "latency_ms": latency,
+            "message": f"Binance {env.upper()} 凭证鉴权成功，连接正常（延迟 {latency}ms）",
+            "details": {"base_url": base_url, "can_trade": data.get("canTrade", True)},
+        }
+    msg = str(data.get("msg") or f"HTTP {status}") if isinstance(data, dict) else f"HTTP {status}"
+    return {
+        "ok": False,
+        "venue": "binance",
+        "environment": env,
+        "authenticated": False,
+        "mode": "auth_failed",
+        "latency_ms": latency,
+        "message": f"Binance 鉴权失败: [{code if code is not None else status}] {msg}",
+        "details": {"status_code": status, "code": code, "msg": msg, "base_url": base_url},
+    }
 
 
 def _diagnose_okx(env: str, is_sandbox: bool, ak: str, sk: str, pp: str,

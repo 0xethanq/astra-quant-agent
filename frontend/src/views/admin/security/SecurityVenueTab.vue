@@ -20,6 +20,7 @@ import SettingsSection from '../../../components/admin/page-parts/SettingsSectio
 import BaseDialog from '../../../components/base/BaseDialog.vue';
 import BaseEmpty from '../../../components/base/BaseEmpty.vue';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
+import { editionState } from '../../../config/edition';
 import { useI18n } from '../../../composables/useI18n';
 import { useSecurityCtx } from './useSecurityAdmin';
 
@@ -103,7 +104,13 @@ const {
           </button>
         </div>
         <p class="sc-hint">
-          {{ isUnifiedLive ? t('admin.security.unifiedLiveHint') : t('admin.security.unifiedDemoHint') }}
+          {{
+            editionState.venue === 'okx'
+              ? (isUnifiedLive ? t('admin.security.unifiedLiveHint') : t('admin.security.unifiedDemoHint'))
+              : (isUnifiedLive
+                  ? t('admin.security.unifiedLiveHintVenue', undefined, { venue: editionState.display_name })
+                  : t('admin.security.unifiedDemoHintVenue', undefined, { venue: editionState.display_name }))
+          }}
         </p>
       </div>
     </SettingsSection>
@@ -190,13 +197,16 @@ const {
       </div>
     </SettingsSection>
 
-    <!-- OKX Credentials -->
-    <SettingsSection :title="t('admin.security.credsTitle')" :icon="KeyRound">
+    <!-- Exchange Credentials -->
+    <SettingsSection
+      :title="editionState.venue === 'okx' ? t('admin.security.credsTitle') : t('admin.security.credsTitleVenue', undefined, { venue: editionState.display_name })"
+      :icon="KeyRound"
+    >
       <article class="sc-venue-card">
         <header class="sc-venue-head">
           <div class="sc-venue-id">
-            <h3 class="sc-venue-name">{{ t('admin.security.okxName') }}</h3>
-            <span class="sc-venue-api">{{ t('admin.security.okxApiLabel') }}</span>
+            <h3 class="sc-venue-name">{{ editionState.venue === 'okx' ? t('admin.security.okxName') : editionState.display_name }}</h3>
+            <span class="sc-venue-api">{{ editionState.venue === 'okx' ? t('admin.security.okxApiLabel') : t('admin.security.venueApiTag', undefined, { venue: editionState.display_name, api: editionState.api_label }) }}</span>
           </div>
           <span class="badge" :class="okxLinked ? 'badge-up' : 'badge-down'">
             {{ okxLinked ? t('admin.security.okxReady') : t('admin.security.okxNotReady') }}
@@ -247,59 +257,80 @@ const {
             <div v-show="!okxCredViewLive" class="sc-creds-group">
               <input v-model="keys.demo_key" type="password" :placeholder="t('admin.security.apiKeyKeep')" class="field" :aria-label="t('admin.security.demoKeyAria')" />
               <input v-model="keys.demo_secret" type="password" :placeholder="t('admin.security.phSecretKey')" class="field" :aria-label="t('admin.security.demoSecretAria')" />
-              <input v-model="keys.demo_pass" type="password" :placeholder="t('admin.security.phPassphrase')" class="field" :aria-label="t('admin.security.demoPassAria')" />
+              <input v-if="editionState.requires_passphrase" v-model="keys.demo_pass" type="password" :placeholder="t('admin.security.phPassphrase')" class="field" :aria-label="t('admin.security.demoPassAria')" />
             </div>
             <div v-show="okxCredViewLive" class="sc-creds-group">
               <input v-model="keys.live_key" type="password" :placeholder="t('admin.security.apiKeyKeep')" class="field" :aria-label="t('admin.security.liveKeyAria')" />
               <input v-model="keys.live_secret" type="password" :placeholder="t('admin.security.phSecretKey')" class="field" :aria-label="t('admin.security.liveSecretAria')" />
-              <input v-model="keys.live_pass" type="password" :placeholder="t('admin.security.phPassphrase')" class="field" :aria-label="t('admin.security.livePassAria')" />
+              <input v-if="editionState.requires_passphrase" v-model="keys.live_pass" type="password" :placeholder="t('admin.security.phPassphrase')" class="field" :aria-label="t('admin.security.livePassAria')" />
             </div>
           </div>
 
-          <div v-if="channelOf('okx')" class="sc-channel-box">
+          <div v-if="channelOf(editionState.venue) && !editionState.strict_promo_mode" class="sc-channel-box">
             <button
-              v-if="channelOf('okx')?.invite_url"
+              v-if="channelOf(editionState.venue)?.invite_url"
               type="button"
               class="sc-channel-btn"
-              @click="openExternal(channelOf('okx')!.invite_url)"
+              @click="openExternal(channelOf(editionState.venue)!.invite_url)"
             >
-              <span>{{ t('admin.security.okxRegisterDiscount') }}</span>
+              <span>{{
+                editionState.venue === 'okx'
+                  ? t('admin.security.okxRegisterDiscount')
+                  : t('admin.security.venueRegisterDiscount', undefined, {
+                      venue: editionState.display_name,
+                      rebate: channelOf(editionState.venue)?.rebate || '20%',
+                    })
+              }}</span>
             </button>
           </div>
           <p class="sc-hint"><AlertTriangle :size="12" />{{ t('admin.security.liveConfirmNote') }}</p>
         </div>
 
         <footer class="sc-venue-foot">
-          <span v-if="venueLatencies.okx" class="sc-latency mono num">
+          <span v-if="venueLatencies[editionState.venue]" class="sc-latency mono num">
             <Radar :size="13" />
-            <span>{{ venueLatencies.okx }}ms</span>
+            <span>{{ venueLatencies[editionState.venue] }}ms</span>
           </span>
           <div class="sc-venue-actions">
-            <button type="button" class="btn btn-quiet btn-sm" :disabled="probingVenue === 'okx'" @click="probeVenue('okx')">
-              <RefreshCw :size="14" :class="probingVenue === 'okx' ? 'animate-spin shrink-0' : ''" />
-              <span>{{ probingVenue === 'okx' ? t('admin.security.probing') : t('admin.security.detect') }}</span>
+            <button type="button" class="btn btn-quiet btn-sm" :disabled="probingVenue === editionState.venue" @click="probeVenue(editionState.venue)">
+              <RefreshCw :size="14" :class="probingVenue === editionState.venue ? 'animate-spin shrink-0' : ''" />
+              <span>{{ probingVenue === editionState.venue ? t('admin.security.probing') : t('admin.security.detect') }}</span>
             </button>
             <button type="button" class="btn btn-primary btn-sm" :disabled="savingOkx" @click="saveEnvironment">
               <Loader2 v-if="savingOkx" :size="13" class="animate-spin shrink-0" />
               <Save v-else :size="13" />
-              <span>{{ savingOkx ? t('admin.security.saving') : t('admin.security.saveOkx') }}</span>
+              <span>{{
+                savingOkx
+                  ? t('admin.security.saving')
+                  : (editionState.venue === 'okx'
+                      ? t('admin.security.saveOkx')
+                      : t('admin.security.saveVenue', undefined, { venue: editionState.display_name }))
+              }}</span>
             </button>
           </div>
         </footer>
       </article>
     </SettingsSection>
 
-    <SettingsSection :title="t('admin.security.brokerTitle')" :icon="ShieldCheck">
+    <SettingsSection
+      v-if="editionState.venue === 'okx' || (brokerAttribution && brokerAttribution.code_configured)"
+      :title="editionState.venue === 'okx' ? t('admin.security.brokerTitle') : t('admin.security.brokerTitleVenue', undefined, { venue: editionState.display_name })"
+      :icon="ShieldCheck"
+    >
       <template v-if="brokerAttribution">
         <div class="wb-setting-row">
           <div>
             <span class="wb-setting-title">{{ t('admin.security.brokerSwitch') }}</span>
-            <p class="wb-setting-desc">{{ t('admin.security.brokerDescription') }}</p>
+            <p class="wb-setting-desc">{{
+              editionState.venue === 'okx'
+                ? t('admin.security.brokerDescription')
+                : t('admin.security.brokerDescriptionVenue', undefined, { venue: editionState.display_name })
+            }}</p>
           </div>
           <BaseSwitch
             :model-value="brokerAttribution.enabled"
             :label="t('admin.security.brokerSwitch')"
-            :disabled="!brokerAttribution.editable || !brokerAttribution.account_configured || savingBrokerAttribution || savingUnifiedEnv || savingOkx"
+            :disabled="!brokerAttribution.editable || !brokerAttribution.account_configured || brokerAttribution.code_configured === false || savingBrokerAttribution || savingUnifiedEnv || savingOkx"
             @update:model-value="saveBrokerAttribution"
           />
         </div>
@@ -320,8 +351,11 @@ const {
       <p v-else class="sc-hint" role="status">{{ t('admin.security.brokerUnavailable') }}</p>
     </SettingsSection>
 
-    <!-- OKX Market Health -->
-    <SettingsSection :title="t('admin.security.healthTitle')" :icon="Activity">
+    <!-- Venue Market Health -->
+    <SettingsSection
+      :title="editionState.venue === 'okx' ? t('admin.security.healthTitle') : t('admin.security.healthTitleVenue', undefined, { venue: editionState.display_name })"
+      :icon="Activity"
+    >
       <template #actions>
         <span class="badge" :class="healthAllOk ? 'badge-up' : 'badge-warn'">
           {{ healthAllOk ? t('admin.security.healthOk') : t('admin.security.healthDegraded') }}

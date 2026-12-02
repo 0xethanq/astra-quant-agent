@@ -616,7 +616,7 @@ def query_positions() -> Tuple[bool, List[Dict[str, Any]], str]:
     """壳（第八十六刀搬至 `scripts/trader/venue_query.py`）。"""
     return _venue_query_positions(okx_rest=okx_rest)
 
-def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, venue: str = "okx") -> Tuple[bool, str]:
+def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, venue: Optional[str] = None) -> Tuple[bool, str]:
     """壳（第八十六刀搬至 `scripts/trader/venue_query.py`）。"""
     return _venue_query_close_confirmed(
         inst_id, pos_side, before_size, venue,
@@ -660,9 +660,11 @@ PORTFOLIO_RISK_BUDGET_ENV = "ASTRA_PORTFOLIO_RISK_BUDGET_USDT"
 #: 场所取数健康度可容忍年龄（brain 15min 周期写盘，给 2 个周期 + 余量）
 VENUE_HEALTH_MAX_AGE_S = 1900.0
 
-#: 已接入真实下单实现的场所 → 提交函数。OKX 专用化后只剩 OKX 一个场所。
+from astra_backend.editions import DEFAULT_EDITION as _DEFAULT_EDITION_VENUE
+
+#: 已接入真实下单实现的场所 → 提交函数（默认绑定当前发行版基线，单所单态运行）。
 VENUE_SUBMITTERS: Dict[str, str] = {
-    "okx": "okx_rest.place_order",
+    _DEFAULT_EDITION_VENUE: "okx_rest.place_order",
 }
 
 
@@ -1304,8 +1306,7 @@ def _should_throttle_ai_cadence(now_bj=None):
     if interval < 30:
         return False, ""
     if now_bj is None:
-        from datetime import timezone, timedelta
-        now_bj = datetime.now(timezone(timedelta(hours=8)))
+        now_bj = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
     mins_since_day = int(now_bj.hour) * 60 + int(now_bj.minute)
     if (mins_since_day % interval) >= 15:
         return True, (

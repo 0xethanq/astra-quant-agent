@@ -35,7 +35,7 @@ except ImportError:                                    # pragma: no cover - 包�
     from scripts.market_data_health import note_call, note_failure
 
 
-def _call_kind(method: str, path: str) -> str:
+def _call_kind(method: str, path: str, venue: str = "okx") -> str:
     """把请求路径归一成**有界**的指标 kind（`okx_public_get_ticker` 之类）。
 
     绝不把整条 URL/带参数的路径当标签：那会让基数随调用爆炸（Prometheus 反模式），
@@ -45,7 +45,197 @@ def _call_kind(method: str, path: str) -> str:
     clean = str(path or "").split("?", 1)[0].split("#", 1)[0].rstrip("/")
     tail = clean.rsplit("/", 1)[-1] or "unknown"
     safe = "".join(ch if (ch.isalnum() or ch in "_-") else "_" for ch in tail)
-    return f"okx_public_{method}_{safe}"
+    return f"{venue}_public_{method}_{safe}"
+
+
+def _is_gate_edition() -> bool:
+    try:
+        from astra_backend.editions import get_edition
+
+        return get_edition().venue == "gate"
+    except Exception:
+        return False
+
+
+def _gate_contract(inst_id: str) -> str:
+    try:
+        from astra_backend.exchanges.base import canonical_base
+
+        base = canonical_base(inst_id)
+        if base:
+            return f"{base}_USDT"
+    except Exception:
+        pass
+    return str(inst_id or "").strip().upper()
+
+
+def _gate_proxies() -> Optional[Dict[str, str]]:
+    try:
+        from astra_backend.editions import exchange_http_proxy
+
+        proxy = exchange_http_proxy()
+        return {"http": proxy, "https": proxy} if proxy else None
+    except Exception:
+        return None
+
+
+def _gate_interval(bar: str) -> str:
+    canon = normalize_bar(bar)
+    mapping = {
+        "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m",
+        "1H": "1h", "2H": "2h", "4H": "4h", "6H": "6h", "8H": "8h", "12H": "12h",
+        "1D": "1d", "1W": "7d",
+    }
+    if canon in mapping:
+        return mapping[canon]
+    low = canon.lower()
+    if low == "1w":
+        return "7d"
+    return low
+
+
+def _gate_public_get(path: str, params: Optional[Dict[str, Any]] = None, timeout: float = 4.0) -> Any:
+    """Gate V4 public market REST request with health telemetry and optional HTTP proxy."""
+    session = get_market_session()
+    kind = _call_kind("get", path, venue="gate")
+    url = f"https://api.gateio.ws{path}"
+    started = time.time()
+    try:
+        resp = session.get(url, params=params, timeout=timeout, proxies=_gate_proxies())
+        if resp.status_code == 200:
+            note_call(kind, time.time() - started, ok=True)
+            return resp.json()
+        reason = f"http={resp.status_code}"
+        note_call(kind, time.time() - started, ok=False)
+        note_failure(kind, MarketDataResponseError(reason))
+    except Exception as exc:
+        note_call(kind, time.time() - started, ok=False)
+        note_failure(kind, exc)
+        logger.debug("Gate public GET %s failed: %s", path, exc)
+    return None
+
+
+def _norm_gate_ticker(t: Dict[str, Any]) -> Dict[str, Any]:
+    contract = str(t.get("contract") or "")
+    last_s = str(t.get("last") or "0")
+    try:
+        last = float(last_s or 0.0)
+    except (TypeError, ValueError):
+        last = 0.0
+    try:
+        chg = float(t.get("change_percentage") or 0.0)
+    except (TypeError, ValueError):
+        chg = 0.0
+    if last > 0 and chg > -100.0:
+        open_24h = f"{round(last / (1.0 + chg / 100.0), 8):.8f}".rstrip("0").rstrip(".") or "0"
+    else:
+        open_24h = last_s
+    return {
+        "instId": contract,
+        "instType": "SWAP",
+        "last": last_s,
+        "bidPx": str(t.get("highest_bid") or last_s or "0"),
+        "askPx": str(t.get("lowest_ask") or last_s or "0"),
+        "open24h": open_24h,
+        "high24h": str(t.get("high_24h") or last_s or "0"),
+        "low24h": str(t.get("low_24h") or last_s or "0"),
+        "vol24h": str(t.get("volume_24h") or t.get("volume_24h_base") or "0"),
+        "volCcy24h": str(t.get("volume_24h_quote") or t.get("volume_24h_usd") or "0"),
+        "markPx": str(t.get("mark_price") or last_s or "0"),
+        "indexPx": str(t.get("index_price") or last_s or "0"),
+        "ts": str(int(time.time() * 1000)),
+    }
+
+
+def _is_binance_edition() -> bool:
+    try:
+        from astra_backend.editions import get_edition
+
+        return get_edition().venue == "binance"
+    except Exception:
+        return False
+
+
+def _binance_symbol(inst_id: str) -> str:
+    try:
+        from astra_backend.exchanges.base import canonical_base
+
+        base = canonical_base(inst_id)
+        if base:
+            return f"{base}USDT"
+    except Exception:
+        pass
+    return str(inst_id or "").strip().upper()
+
+
+def _binance_interval(bar: str) -> str:
+    canon = normalize_bar(bar)
+    if canon == "1M":
+        return "1M"
+    mapping = {
+        "1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m",
+        "1H": "1h", "2H": "2h", "4H": "4h", "6H": "6h", "8H": "8h", "12H": "12h",
+        "1D": "1d", "3D": "3d", "1W": "1w",
+    }
+    return mapping.get(canon, canon.lower())
+
+
+def _binance_public_base(path: str, use_live_host: bool = False) -> str:
+    if use_live_host or str(path or "").startswith("/futures/data"):
+        return "https://fapi.binance.com"
+    try:
+        from astra_backend.exchanges.env_profiles import get_profile
+
+        return get_profile("binance").rest_base
+    except Exception:
+        return "https://fapi.binance.com"
+
+
+def _binance_public_get(
+    path: str,
+    params: Optional[Dict[str, Any]] = None,
+    timeout: float = 4.0,
+    *,
+    use_live_host: bool = False,
+) -> Any:
+    """Binance USDⓈ-M public market/analytics REST request with telemetry."""
+    session = get_market_session()
+    kind = _call_kind("get", path, venue="binance")
+    url = f"{_binance_public_base(path, use_live_host=use_live_host)}{path}"
+    started = time.time()
+    try:
+        resp = session.get(url, params=params, timeout=timeout, proxies=_gate_proxies())
+        if resp.status_code == 200:
+            note_call(kind, time.time() - started, ok=True)
+            return resp.json()
+        reason = f"http={resp.status_code}"
+        note_call(kind, time.time() - started, ok=False)
+        note_failure(kind, MarketDataResponseError(reason))
+    except Exception as exc:
+        note_call(kind, time.time() - started, ok=False)
+        note_failure(kind, exc)
+        logger.debug("Binance public GET %s failed: %s", path, exc)
+    return None
+
+
+def _norm_binance_ticker(t: Dict[str, Any]) -> Dict[str, Any]:
+    symbol = str(t.get("symbol") or "").upper()
+    last_s = str(t.get("lastPrice") or "0")
+    return {
+        "instId": symbol,
+        "instType": "SWAP",
+        "last": last_s,
+        "bidPx": str(t.get("bidPrice") or last_s or "0"),
+        "askPx": str(t.get("askPrice") or last_s or "0"),
+        "open24h": str(t.get("openPrice") or last_s or "0"),
+        "high24h": str(t.get("highPrice") or last_s or "0"),
+        "low24h": str(t.get("lowPrice") or last_s or "0"),
+        "vol24h": str(t.get("volume") or "0"),
+        "volCcy24h": str(t.get("quoteVolume") or "0"),
+        "markPx": str(t.get("markPrice") or last_s or "0"),
+        "indexPx": str(t.get("indexPrice") or last_s or "0"),
+        "ts": str(int(t.get("closeTime") or time.time() * 1000)),
+    }
 
 
 class MarketDataResponseError(RuntimeError):
@@ -186,6 +376,20 @@ def _public_post(path: str, payload: Dict[str, Any], timeout: float = 4.0) -> Op
 
 def fetch_ticker(inst_id: str, timeout: float = 3.5) -> Optional[Dict[str, Any]]:
     """Fetch one instrument ticker: www→aws 双域 REST 直连，失败返回 None。"""
+    if _is_binance_edition():
+        symbol = _binance_symbol(inst_id)
+        row = _binance_public_get("/fapi/v1/ticker/24hr", params={"symbol": symbol}, timeout=timeout)
+        if isinstance(row, dict) and row.get("symbol"):
+            return _norm_binance_ticker(row)
+        return None
+    if _is_gate_edition():
+        contract = _gate_contract(inst_id)
+        rows = _gate_public_get("/api/v4/futures/usdt/tickers", params={"contract": contract}, timeout=timeout)
+        if isinstance(rows, list) and rows:
+            item = next((r for r in rows if isinstance(r, dict) and r.get("contract") == contract), rows[0])
+            if isinstance(item, dict):
+                return _norm_gate_ticker(item)
+        return None
     data = _public_get("/api/v5/market/ticker", params={"instId": inst_id}, timeout=timeout)
     if data and data.get("data"):
         return data["data"][0]
@@ -194,6 +398,25 @@ def fetch_ticker(inst_id: str, timeout: float = 3.5) -> Optional[Dict[str, Any]]
 
 def fetch_tickers_bulk(inst_type: str = "SWAP", timeout: float = 4.0) -> Dict[str, Dict[str, Any]]:
     """Fetch all instrument tickers in ONE single network request."""
+    if _is_binance_edition():
+        rows = _binance_public_get("/fapi/v1/ticker/24hr", timeout=timeout)
+        if isinstance(rows, list):
+            out: Dict[str, Dict[str, Any]] = {}
+            for item in rows:
+                if isinstance(item, dict) and item.get("symbol"):
+                    sym = str(item["symbol"]).upper()
+                    out[sym] = _norm_binance_ticker(item)
+            return out
+        return {}
+    if _is_gate_edition():
+        rows = _gate_public_get("/api/v4/futures/usdt/tickers", timeout=timeout)
+        if isinstance(rows, list):
+            out: Dict[str, Dict[str, Any]] = {}
+            for item in rows:
+                if isinstance(item, dict) and item.get("contract"):
+                    out[str(item["contract"])] = _norm_gate_ticker(item)
+            return out
+        return {}
     data = _public_get("/api/v5/market/tickers", params={"instType": inst_type}, timeout=timeout)
     if data and data.get("data"):
         return {item["instId"]: item for item in data["data"] if "instId" in item}
@@ -208,6 +431,53 @@ def fetch_orderbook_depth(inst_id: str, sz: int = 5, timeout: float = 3.5) -> Op
     """Fetch orderbook depth directly via REST. Returns {'bids': [...], 'asks': [...]} —
     双域直连零进程，无备源（深度语义场所间不可比）。
     """
+    if _is_binance_edition():
+        symbol = _binance_symbol(inst_id)
+        req_sz = max(1, int(sz or 5))
+        limit = next((lv for lv in (5, 10, 20, 50, 100, 500, 1000) if lv >= req_sz), 1000)
+        data = _binance_public_get(
+            "/fapi/v1/depth",
+            params={"symbol": symbol, "limit": limit},
+            timeout=timeout,
+        )
+        if isinstance(data, dict) and (data.get("bids") is not None or data.get("asks") is not None):
+            def _norm_bn_levels(levels: Any) -> List[List[str]]:
+                out_lv: List[List[str]] = []
+                for lv in (levels or [])[:req_sz]:
+                    if isinstance(lv, (list, tuple)) and len(lv) >= 2:
+                        out_lv.append([str(lv[0]), str(lv[1])])
+                return out_lv
+
+            return {
+                "bids": _norm_bn_levels(data.get("bids")),
+                "asks": _norm_bn_levels(data.get("asks")),
+                "ts": str(int(data.get("E") or time.time() * 1000)),
+            }
+        return None
+    if _is_gate_edition():
+        contract = _gate_contract(inst_id)
+        limit = max(1, min(int(sz or 5), 50))
+        data = _gate_public_get(
+            "/api/v4/futures/usdt/order_book",
+            params={"contract": contract, "limit": limit},
+            timeout=timeout,
+        )
+        if isinstance(data, dict) and (data.get("bids") is not None or data.get("asks") is not None):
+            def _norm_levels(levels: Any) -> List[List[str]]:
+                out_lv: List[List[str]] = []
+                for lv in levels or []:
+                    if isinstance(lv, dict) and "p" in lv and "s" in lv:
+                        out_lv.append([str(lv["p"]), str(abs(float(lv["s"])))])
+                    elif isinstance(lv, (list, tuple)) and len(lv) >= 2:
+                        out_lv.append([str(lv[0]), str(lv[1])])
+                return out_lv
+
+            return {
+                "bids": _norm_levels(data.get("bids")),
+                "asks": _norm_levels(data.get("asks")),
+                "ts": str(int(time.time() * 1000)),
+            }
+        return None
     data = _public_get("/api/v5/market/books", params={"instId": inst_id, "sz": sz}, timeout=timeout)
     if data and data.get("data"):
         return data["data"][0]
@@ -324,6 +594,10 @@ def fetch_indicators_batch(
     Returns: {"ADX": {"adx": "20.1", ...}, "KDJ": {"k": "...", "d": "...", "j": "..."}, ...}
     """
     bar = normalize_bar(bar)
+    if _is_binance_edition():
+        return _local_math_indicators(_binance_symbol(inst_id), list(indicators), bar)
+    if _is_gate_edition():
+        return _local_math_indicators(_gate_contract(inst_id), list(indicators), bar)
     ind_configs = {ind.upper(): {} for ind in indicators}
     payload = {
         "instId": inst_id,
@@ -373,6 +647,10 @@ def fetch_single_indicator(
     """Fetch or compute a single indicator: MCP REST，失败落纯 Python 本地数学。"""
     key = _indicator_key(indicator)
     bar = normalize_bar(bar)
+    if _is_binance_edition():
+        return _local_math_indicators(_binance_symbol(inst_id), [key], bar).get(key, {})
+    if _is_gate_edition():
+        return _local_math_indicators(_gate_contract(inst_id), [key], bar).get(key, {})
     payload = {
         "instId": inst_id,
         "timeframes": [bar],
@@ -401,7 +679,83 @@ def fetch_candles(
     limit: int = 45,
     timeout: float = 4.0,
 ) -> List[List[str]]:
-    """Fetch candles directly from OKX Official Market REST API with Keep-Alive."""
+    """Fetch candles directly from Official Market REST API with Keep-Alive."""
+    if _is_binance_edition():
+        symbol = _binance_symbol(inst_id)
+        try:
+            b_limit = int(limit)
+        except (TypeError, ValueError):
+            b_limit = 45
+        b_limit = max(1, min(b_limit, 1500))
+        rows = _binance_public_get(
+            "/fapi/v1/klines",
+            params={"symbol": symbol, "interval": _binance_interval(bar), "limit": b_limit},
+            timeout=timeout,
+        )
+        if not isinstance(rows, list) or not rows:
+            return []
+        normalized: List[List[str]] = []
+        for k in rows:
+            if not isinstance(k, (list, tuple)) or len(k) < 8:
+                continue
+            try:
+                ts_ms = int(float(k[0]))
+                vol_s = str(k[5])
+                normalized.append([
+                    str(ts_ms),
+                    str(k[1]),
+                    str(k[2]),
+                    str(k[3]),
+                    str(k[4]),
+                    vol_s,
+                    vol_s,
+                    str(k[7]),
+                    "1",
+                ])
+            except (IndexError, ValueError, TypeError):
+                continue
+        # OKX consumers assume newest-first (index 0 is latest)
+        normalized.sort(key=lambda r: int(r[0]), reverse=True)
+        return normalized
+    if _is_gate_edition():
+        contract = _gate_contract(inst_id)
+        try:
+            g_limit = int(limit)
+        except (TypeError, ValueError):
+            g_limit = 45
+        g_limit = max(1, min(g_limit, 2000))
+        rows = _gate_public_get(
+            "/api/v4/futures/usdt/candlesticks",
+            params={"contract": contract, "interval": _gate_interval(bar), "limit": g_limit},
+            timeout=timeout,
+        )
+        if not isinstance(rows, list) or not rows:
+            return []
+        normalized: List[List[str]] = []
+        for k in rows:
+            if not isinstance(k, dict):
+                continue
+            try:
+                t_raw = int(float(k["t"]))
+                ts_ms = t_raw if t_raw > 10**12 else t_raw * 1000
+                vol_s = str(k.get("v", "0"))
+                quote_s = str(k.get("sum", vol_s))
+                normalized.append([
+                    str(ts_ms),
+                    str(k["o"]),
+                    str(k["h"]),
+                    str(k["l"]),
+                    str(k["c"]),
+                    vol_s,
+                    vol_s,
+                    quote_s,
+                    "1",
+                ])
+            except (KeyError, ValueError, TypeError):
+                continue
+        # OKX consumers assume newest-first (index 0 is latest)
+        normalized.sort(key=lambda r: int(r[0]), reverse=True)
+        return normalized
     bar = normalize_bar(bar)
     try:
         limit = int(limit)
@@ -424,6 +778,30 @@ def fetch_candles(
 
 def fetch_funding_rate(inst_id: str, timeout: float = 3.5) -> Optional[float]:
     """Fetch current perpetual funding rate as percentage."""
+    if _is_binance_edition():
+        symbol = _binance_symbol(inst_id)
+        data = _binance_public_get("/fapi/v1/premiumIndex", params={"symbol": symbol}, timeout=timeout)
+        if isinstance(data, dict):
+            fr = data.get("lastFundingRate")
+            if fr not in (None, ""):
+                try:
+                    return round(float(fr) * 100.0, 4)
+                except (ValueError, TypeError):
+                    pass
+        return None
+    if _is_gate_edition():
+        contract = _gate_contract(inst_id)
+        data = _gate_public_get(f"/api/v4/futures/usdt/contracts/{contract}", timeout=timeout)
+        if isinstance(data, dict):
+            fr = data.get("funding_rate_indicative")
+            if fr in (None, ""):
+                fr = data.get("funding_rate")
+            if fr not in (None, ""):
+                try:
+                    return round(float(fr) * 100.0, 4)
+                except (ValueError, TypeError):
+                    pass
+        return None
     data = _public_get("/api/v5/public/funding-rate", params={"instId": inst_id}, timeout=timeout)
     if data and data.get("data"):
         try:
@@ -435,6 +813,49 @@ def fetch_funding_rate(inst_id: str, timeout: float = 3.5) -> Optional[float]:
 
 def fetch_open_interest(inst_id: str, timeout: float = 3.5) -> Optional[Dict[str, Any]]:
     """Fetch open interest data."""
+    if _is_binance_edition():
+        symbol = _binance_symbol(inst_id)
+        data = _binance_public_get("/fapi/v1/openInterest", params={"symbol": symbol}, timeout=timeout)
+        if isinstance(data, dict) and data.get("openInterest") is not None:
+            try:
+                oi_coin = float(data.get("openInterest") or 0.0)
+                prem = _binance_public_get(
+                    "/fapi/v1/premiumIndex",
+                    params={"symbol": symbol},
+                    timeout=min(timeout, 2.5),
+                )
+                mark_px = float(prem.get("markPrice") or 0.0) if isinstance(prem, dict) else 0.0
+                oi_usd = oi_coin * mark_px if mark_px > 0 else 0.0
+                return {
+                    "instId": symbol,
+                    "oi": str(data.get("openInterest")),
+                    "oiCcy": str(round(oi_coin, 6)),
+                    "oiUsd": str(round(oi_usd, 2)),
+                    "ts": str(int(data.get("time") or time.time() * 1000)),
+                }
+            except (ValueError, TypeError):
+                return None
+        return None
+    if _is_gate_edition():
+        contract = _gate_contract(inst_id)
+        data = _gate_public_get(f"/api/v4/futures/usdt/contracts/{contract}", timeout=timeout)
+        if isinstance(data, dict) and data.get("name"):
+            try:
+                total_size = float(data.get("total_size") or 0.0)
+                quanto_mult = float(data.get("quanto_multiplier") or 1.0)
+                mark_px = float(data.get("mark_price") or data.get("last_price") or 0.0)
+                oi_coin = total_size * quanto_mult
+                oi_usd = oi_coin * mark_px
+                return {
+                    "instId": contract,
+                    "oi": str(int(total_size)) if float(total_size).is_integer() else str(total_size),
+                    "oiCcy": str(round(oi_coin, 6)),
+                    "oiUsd": str(round(oi_usd, 2)),
+                    "ts": str(int(time.time() * 1000)),
+                }
+            except (ValueError, TypeError):
+                return None
+        return None
     data = _public_get("/api/v5/public/open-interest", params={"instId": inst_id}, timeout=timeout)
     if data and data.get("data"):
         return data["data"][0]

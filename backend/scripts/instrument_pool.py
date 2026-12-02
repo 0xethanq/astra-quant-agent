@@ -81,9 +81,65 @@ DEFAULT_INSTRUMENTS = [
 ]
 
 
+GATE_DEFAULT_INSTRUMENTS = [
+    {"instId": "BTC_USDT", "name": "BTC", "type": "crypto", "ccy": "BTC", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.8, "base_sz": 1, "precision": 1, "ctVal": 0.0001, "tickSz": "0.1", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "ETH_USDT", "name": "ETH", "type": "crypto", "ccy": "ETH", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.8, "base_sz": 1, "precision": 2, "ctVal": 0.01, "tickSz": "0.05", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "SOL_USDT", "name": "SOL", "type": "crypto", "ccy": "SOL", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "DOGE_USDT", "name": "DOGE", "type": "crypto", "ccy": "DOGE", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 5, "ctVal": 10.0, "tickSz": "0.00001", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "SUI_USDT", "name": "SUI", "type": "crypto", "ccy": "SUI", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 4, "ctVal": 1.0, "tickSz": "0.0001", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "ADA_USDT", "name": "ADA", "type": "crypto", "ccy": "ADA", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 4, "ctVal": 10.0, "tickSz": "0.0001", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "XRP_USDT", "name": "XRP", "type": "crypto", "ccy": "XRP", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 4, "ctVal": 10.0, "tickSz": "0.0001", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "BNB_USDT", "name": "BNB", "type": "crypto", "ccy": "BNB", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 2, "ctVal": 0.01, "tickSz": "0.05", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "AVAX_USDT", "name": "AVAX", "type": "crypto", "ccy": "AVAX", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "LINK_USDT", "name": "LINK", "type": "crypto", "ccy": "LINK", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "LTC_USDT", "name": "LTC", "type": "crypto", "ccy": "LTC", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 2, "ctVal": 0.1, "tickSz": "0.01", "minSz": "1", "risk_per_trade_usd": 0.0},
+]
+
+
+BINANCE_DEFAULT_INSTRUMENTS = [
+    {"instId": "BTCUSDT", "name": "BTC", "type": "crypto", "ccy": "BTC", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.8, "base_sz": 1, "precision": 1, "ctVal": 1.0, "tickSz": "0.1", "minSz": "0.001", "risk_per_trade_usd": 0.0},
+    {"instId": "ETHUSDT", "name": "ETH", "type": "crypto", "ccy": "ETH", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.8, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.001", "risk_per_trade_usd": 0.0},
+    {"instId": "SOLUSDT", "name": "SOL", "type": "crypto", "ccy": "SOL", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.1", "risk_per_trade_usd": 0.0},
+    {"instId": "DOGEUSDT", "name": "DOGE", "type": "crypto", "ccy": "DOGE", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 5, "ctVal": 1.0, "tickSz": "0.00001", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "SUIUSDT", "name": "SUI", "type": "crypto", "ccy": "SUI", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 4, "ctVal": 1.0, "tickSz": "0.0001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
+    {"instId": "ADAUSDT", "name": "ADA", "type": "crypto", "ccy": "ADA", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 4, "ctVal": 1.0, "tickSz": "0.0001", "minSz": "1", "risk_per_trade_usd": 0.0},
+    {"instId": "XRPUSDT", "name": "XRP", "type": "crypto", "ccy": "XRP", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 4, "ctVal": 1.0, "tickSz": "0.0001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
+    {"instId": "BNBUSDT", "name": "BNB", "type": "crypto", "ccy": "BNB", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.01", "risk_per_trade_usd": 0.0},
+    {"instId": "AVAXUSDT", "name": "AVAX", "type": "crypto", "ccy": "AVAX", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
+    {"instId": "LINKUSDT", "name": "LINK", "type": "crypto", "ccy": "LINK", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
+    {"instId": "LTCUSDT", "name": "LTC", "type": "crypto", "ccy": "LTC", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 2.2, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.01", "risk_per_trade_usd": 0.0},
+]
+
+
+def default_instruments_for(venue: str | None = None) -> list[dict[str, Any]]:
+    """Return edition-appropriate default instrument pool."""
+    v = str(venue or "").strip().lower()
+    if not v:
+        try:
+            from astra_backend.editions import get_edition
+
+            v = get_edition().venue
+        except Exception:
+            v = "okx"
+    if v == "gate":
+        src = GATE_DEFAULT_INSTRUMENTS
+    elif v == "binance":
+        src = BINANCE_DEFAULT_INSTRUMENTS
+    else:
+        src = DEFAULT_INSTRUMENTS
+    return [dict(item) for item in src]
+
+
 def evaluate_instrument_tier(inst_id: str, name: str = "") -> str:
     """Classify instrument into Tier-1 Bluechip or Tier-2 Momentum."""
-    name_upper = (name or inst_id.split("-")[0]).upper()
+    raw = str(name or inst_id or "").strip()
+    try:
+        from astra_backend.exchanges.base import canonical_base
+
+        base = canonical_base(raw)
+    except Exception:
+        base = raw.split("-")[0].split("_")[0]
+    name_upper = (base or raw).upper()
     if name_upper in ("BTC", "ETH"):
         return "tier_1_bluechip"
     return "tier_2_momentum"
@@ -178,10 +234,27 @@ def _precision(tick_size: str) -> int:
     return len(normalized.split(".", 1)[1]) if "." in normalized else 0
 
 
-def from_okx_instrument(raw: dict[str, Any]) -> dict[str, Any]:
-    inst_id = str(raw.get("instId", "")).upper()
-    base = str(raw.get("baseCcy") or inst_id.split("-", 1)[0]).upper()
-    tick_size = str(raw.get("tickSz") or "0.0001")
+def _fmt_decimal_step(val: Any, default: str = "0.0001") -> str:
+    """Render positive numeric step without scientific notation."""
+    from decimal import Decimal
+
+    try:
+        d = Decimal(str(val))
+        if d <= 0:
+            return default
+        s = format(d.normalize(), "f")
+        return s.rstrip("0").rstrip(".") if "." in s else s
+    except Exception:
+        return default
+
+
+def _build_pool_entry(
+    inst_id: str,
+    base: str,
+    tick_size: str,
+    min_sz: str,
+    ct_val: float,
+) -> dict[str, Any]:
     tier = evaluate_instrument_tier(inst_id, base)
     profile = TIER_PROFILES[tier]
     return {
@@ -194,11 +267,84 @@ def from_okx_instrument(raw: dict[str, Any]) -> dict[str, Any]:
         "sl_atr_mult": profile["sl_atr_mult"],
         "base_sz": 1,
         "precision": _precision(tick_size),
-        "ctVal": float(raw.get("ctVal") or 1.0),
+        "ctVal": float(ct_val or 1.0),
         "tickSz": tick_size,
-        "minSz": str(raw.get("minSz") or "1"),
+        "minSz": min_sz,
         "risk_per_trade_usd": 0.0,
     }
+
+
+def from_okx_instrument(raw: dict[str, Any]) -> dict[str, Any]:
+    inst_id = str(raw.get("instId", "")).upper()
+    base = str(raw.get("baseCcy") or inst_id.split("-", 1)[0]).upper()
+    tick_size = str(raw.get("tickSz") or "0.0001")
+    return _build_pool_entry(
+        inst_id=inst_id,
+        base=base,
+        tick_size=tick_size,
+        min_sz=str(raw.get("minSz") or "1"),
+        ct_val=float(raw.get("ctVal") or 1.0),
+    )
+
+
+def from_gate_contract(raw: dict[str, Any]) -> dict[str, Any]:
+    inst_id = str(raw.get("name", "")).upper()
+    base = inst_id.split("_", 1)[0] if "_" in inst_id else inst_id
+    tick_size = str(raw.get("order_price_round") or "0.0001")
+    return _build_pool_entry(
+        inst_id=inst_id,
+        base=base,
+        tick_size=tick_size,
+        min_sz=str(raw.get("order_size_min") or "1"),
+        ct_val=float(raw.get("quanto_multiplier") or 1.0),
+    )
+
+
+def from_binance_symbol(raw: dict[str, Any]) -> dict[str, Any]:
+    """Convert raw Binance /fapi/v1/exchangeInfo symbol entry into an instrument-pool item."""
+    inst_id = str(raw.get("symbol") or raw.get("instId") or "").upper()
+    base = str(raw.get("baseAsset") or "").upper()
+    if not base:
+        base = inst_id[:-4] if inst_id.endswith("USDT") and len(inst_id) > 4 else inst_id
+    tick_raw = raw.get("tickSize") or raw.get("tickSz") or "0.0001"
+    min_raw = raw.get("minQty") or raw.get("minSz") or "0.001"
+    for flt in raw.get("filters") or []:
+        if not isinstance(flt, dict):
+            continue
+        ft = flt.get("filterType")
+        if ft == "PRICE_FILTER" and flt.get("tickSize"):
+            tick_raw = flt["tickSize"]
+        elif ft == "LOT_SIZE" and flt.get("minQty"):
+            min_raw = flt["minQty"]
+    return _build_pool_entry(
+        inst_id=inst_id,
+        base=base,
+        tick_size=_fmt_decimal_step(tick_raw, "0.0001"),
+        min_sz=_fmt_decimal_step(min_raw, "0.001"),
+        ct_val=float(raw.get("ctVal") or 1.0),
+    )
+
+
+def from_exchange_spec(spec: Any) -> dict[str, Any]:
+    """Convert canonical InstrumentSpec into an instrument-pool entry."""
+    inst_id = str(getattr(spec, "inst_id", "") or "").upper()
+    base = str(getattr(spec, "base", "") or "").upper()
+    if not base and "-" in inst_id:
+        base = inst_id.split("-", 1)[0]
+    elif not base and "_" in inst_id:
+        base = inst_id.split("_", 1)[0]
+    elif not base and inst_id.endswith("USDT") and len(inst_id) > 4:
+        base = inst_id[:-4]
+    tick_size = _fmt_decimal_step(getattr(spec, "tick_size", 0.0001), "0.0001")
+    min_sz = _fmt_decimal_step(getattr(spec, "min_size", 1.0), "1")
+    ct_val = float(getattr(spec, "ct_val", 1.0) or 1.0)
+    return _build_pool_entry(
+        inst_id=inst_id,
+        base=base or inst_id,
+        tick_size=tick_size,
+        min_sz=min_sz,
+        ct_val=ct_val,
+    )
 
 
 REQUIRED_POOL_FIELDS = ("instId", "name", "ctVal")
@@ -244,32 +390,33 @@ def _validate_pool_items(instruments: list[Any]) -> tuple[list[dict[str, Any]], 
 def load_instruments() -> list[dict[str, Any]]:
     if not POOL_FILE.exists():
         # 首次启动没有池文件：用出厂默认并把状态标成 missing（交易侧不据此开新仓）
+        fallback = default_instruments_for()
         _POOL_STATE.update({"status": "missing", "detail": f"{POOL_FILE} 不存在，已按出厂默认池返回", "dropped": []})
         # 诊断信息走 stderr：stdout 是**数据通道**（子进程探针/脚本输出会被解析），
         # 写进 stdout 会让 `print(DATA_DIR)` 之类的探针输出被这行告警污染
         # （实测 tests/audit/test_production_data_isolation 的端到端探针因此失败）。
-        print(f"[instrument_pool] warn 未找到 {POOL_FILE}，返回出厂默认 {len(DEFAULT_INSTRUMENTS)} 币；"
+        print(f"[instrument_pool] warn 未找到 {POOL_FILE}，返回出厂默认 {len(fallback)} 币；"
               f"交易侧本轮不开新仓（请先在后台保存一次标的池）", file=sys.stderr)
-        return [dict(item) for item in DEFAULT_INSTRUMENTS]
+        return fallback
     try:
         payload = json.loads(POOL_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         _POOL_STATE.update({"status": "corrupt", "detail": f"{POOL_FILE} 解析失败: {exc}", "dropped": []})
         print(f"[instrument_pool] error 标的池文件损坏（{exc}）→ 已退回出厂默认清单仅供展示，"
               f"交易侧本轮不开新仓。请修复或重新保存标的池。", file=sys.stderr)
-        return [dict(item) for item in DEFAULT_INSTRUMENTS]
+        return default_instruments_for()
     instruments = payload.get("instruments", payload) if isinstance(payload, dict) else payload
     if not isinstance(instruments, list) or not instruments:
         _POOL_STATE.update({"status": "empty", "detail": f"{POOL_FILE} 里没有 instruments", "dropped": []})
         print(f"[instrument_pool] error 标的池为空（{POOL_FILE}）→ 交易侧本轮不开新仓", file=sys.stderr)
-        return [dict(item) for item in DEFAULT_INSTRUMENTS]
+        return default_instruments_for()
     kept, dropped = _validate_pool_items(instruments)
     if dropped:
         print(f"[instrument_pool] error 标的池有 {len(dropped)} 项非法，已丢弃: {', '.join(dropped)}", file=sys.stderr)
     if not kept:
         _POOL_STATE.update({"status": "invalid", "detail": f"{POOL_FILE} 全部条目非法", "dropped": dropped})
         print(f"[instrument_pool] error 标的池无一条合法 → 交易侧本轮不开新仓", file=sys.stderr)
-        return [dict(item) for item in DEFAULT_INSTRUMENTS]
+        return default_instruments_for()
     try:
         from scripts.risk_constants import MIN_LEVERAGE as _RC_MIN, MAX_LEVERAGE as _RC_MAX
     except Exception:

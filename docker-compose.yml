@@ -11,6 +11,10 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
+        ASTRA_EDITION: ${ASTRA_EDITION:-okx}
+        ASTRA_SITE_URL: ${ASTRA_SITE_URL:-}
+        ASTRA_REPO_URL: ${ASTRA_REPO_URL:-}
+        ASTRA_STRICT_PROMO_MODE: ${ASTRA_STRICT_PROMO_MODE:-0}
         ASTRA_BUILD_REVISION: ${ASTRA_BUILD_REVISION:-}
     image: astraquant:latest
     container_name: astraquant-backend
@@ -23,6 +27,10 @@ services:
       - PYTHONUNBUFFERED=1
       - PYTHONPATH=/app/backend
       - ASTRA_STANDALONE_GATEWAY=true
+      - ASTRA_EDITION=${ASTRA_EDITION:-okx}
+      - ASTRA_SITE_URL=${ASTRA_SITE_URL:-}
+      - ASTRA_REPO_URL=${ASTRA_REPO_URL:-}
+      - ASTRA_STRICT_PROMO_MODE=${ASTRA_STRICT_PROMO_MODE:-0}
     volumes:
       # 挂载私密配置（读写挂载：支持管理后台直接修改并持久化配置变更）
       - ./backend/.env:/app/backend/.env
@@ -45,6 +53,10 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
+        ASTRA_EDITION: ${ASTRA_EDITION:-okx}
+        ASTRA_SITE_URL: ${ASTRA_SITE_URL:-}
+        ASTRA_REPO_URL: ${ASTRA_REPO_URL:-}
+        ASTRA_STRICT_PROMO_MODE: ${ASTRA_STRICT_PROMO_MODE:-0}
         ASTRA_BUILD_REVISION: ${ASTRA_BUILD_REVISION:-}
     image: astraquant:latest
     container_name: astraquant-gateway
@@ -54,6 +66,10 @@ services:
       - TZ=Asia/Shanghai
       - PYTHONUNBUFFERED=1
       - PYTHONPATH=/app/backend
+      - ASTRA_EDITION=${ASTRA_EDITION:-okx}
+      - ASTRA_SITE_URL=${ASTRA_SITE_URL:-}
+      - ASTRA_REPO_URL=${ASTRA_REPO_URL:-}
+      - ASTRA_STRICT_PROMO_MODE=${ASTRA_STRICT_PROMO_MODE:-0}
     volumes:
       - ./backend/.env:/app/backend/.env
       - ./backend/data:/app/backend/data

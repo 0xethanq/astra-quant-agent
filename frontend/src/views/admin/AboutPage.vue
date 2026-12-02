@@ -42,6 +42,8 @@ import BaseDialog from '../../components/base/BaseDialog.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import { Info, GitBranch, Download, RefreshCw, CheckCircle2, AlertTriangle,
   ShieldCheck, Terminal, Loader2, ArrowUpRight, Link2, ExternalLink, Sparkles } from 'lucide-vue-next';
+import { editionState } from '../../config/edition';
+import { OFFICIAL_REPO } from '../../config/version';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 import CopyButton from '../../components/base/CopyButton.vue';
 
@@ -136,16 +138,14 @@ const { run: executeUpdate, busy: updateRunning } = useAsyncAction(async () => {
 
 const phaseOk = computed(() => confirmPhrase.value.trim().toUpperCase() === 'UPDATE ASTRA');
 
-/** 注册通道：后端 `/api/v1/admin/about` 的 `channels`（链接来自接口）。
- *  系统已收敛为 OKX 单交易所：这里只渲染 OKX 通道；后端 payload 若仍夹带已下线
- *  交易所的旧条目，按白名单过滤后静默跳过，不抛错。 */
-const CHANNEL_ORDER = ['okx'] as const;
+/** 注册通道：仅渲染当前专版所在交易所的通道，遵循严格推广模式。 */
 const channelRows = computed(() => {
+  if (editionState.strict_promo_mode) return [];
   const ch = about.value?.channels || {};
-  return CHANNEL_ORDER
-    .filter((key) => ch[key])
-    .map((key) => ({ key, ...ch[key] }));
+  const activeKey = editionState.venue;
+  return ch[activeKey] ? [{ key: activeKey, ...ch[activeKey] }] : [];
 });
+const repoUrl = computed(() => about.value?.repository?.url || editionState.repo_url || OFFICIAL_REPO);
 
 /** 版本状态带（4 项事实，全部取自 about.product / runtime / update） */
 const bandFacts = computed(() => {
@@ -267,7 +267,7 @@ const bandFacts = computed(() => {
 
             <footer class="ab-block-foot">
               <a
-                href="https://github.com/0xethanq/astra-quant-agent"
+                :href="repoUrl"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="btn btn-primary btn-sm"
@@ -298,7 +298,7 @@ const bandFacts = computed(() => {
         </div>
 
         <!-- ══ 注册通道（横跨两栏）══ -->
-        <section class="card ab-channels">
+        <section v-if="channelRows.length" class="card ab-channels">
           <header class="card-head">
             <h2 class="card-title"><Link2 :size="14" />{{ t('admin.about.channelsTitle') }}</h2>
             <span class="card-sub">{{ t('admin.about.channelsSub') }}</span>

@@ -42,6 +42,7 @@ from astra_backend.execution import (
     effective_risk_per_trade,
     quantize_size,
 )
+from astra_backend.editions import active_venue as _active_venue
 from astra_backend.math_utils import safe_float
 
 
@@ -134,8 +135,8 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                     "upl": float(p.get("upl", 0)),
                     "uplRatio": float(p.get("uplRatio", 0) or 0),
                     "lever": p.get("lever", "3"),
-                    "venue": str(p.get("venue") or p.get("exchange") or "okx").lower(),
-                    "exchange": str(p.get("venue") or p.get("exchange") or "okx").lower(),
+                    "venue": str(p.get("venue") or p.get("exchange") or _active_venue()).lower(),
+                    "exchange": str(p.get("venue") or p.get("exchange") or _active_venue()).lower(),
                     # ⚠️ 单位覆盖（历史外所行容错）：若持仓记录自带该场所的原生单位
                     # （旧多所接管的遗留字段），`pos × ctVal × price` 必须用它自己的
                     # `ctVal`/`minSz`/`precision` —— 沿用 OKX 合约池的面值会把名义额

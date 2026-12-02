@@ -60,33 +60,58 @@ def safe_float(val: Any, default: float = 0.0) -> float:
     return _shared_safe_float(val, default)
 
 
+def _active_venue() -> str:
+    try:
+        from astra_backend.editions import get_edition
+
+        return get_edition().venue
+    except Exception:
+        return "okx"
+
+
 def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str, Any]) -> Dict[str, Any]:
     inst_id = item["instId"]
     name = item["name"]
     ccy = item.get("ccy", "")
     headers = {"User-Agent": "Mozilla/5.0"}
-    
+    venue = _active_venue()
+
     factors = build_default_factors(inst_id, name)
 
     # 1. Ticker & Depth (Orderbook)
-    try:
-        req = urllib.request.Request(f"https://www.okx.com/api/v5/market/ticker?instId={inst_id}", headers=headers)
-        with urllib.request.urlopen(req, timeout=3) as resp:
-            d = json.loads(resp.read().decode("utf-8"))
-            if d.get("code") == "0" and d.get("data"):
-                t = d["data"][0]
+    if venue == "gate":
+        try:
+            t = fetch_ticker(inst_id)
+            if isinstance(t, dict) and safe_float(t.get("last")) > 0:
                 factors["price"] = safe_float(t.get("last"))
                 factors["microstructure"]["bid_px"] = safe_float(t.get("bidPx", factors["price"]))
                 factors["microstructure"]["ask_px"] = safe_float(t.get("askPx", factors["price"]))
                 op = safe_float(t.get("open24h", 0))
                 factors["chg24h"] = round(((factors["price"] - op) / op * 100) if op > 0 else 0.0, 2)
-                
-                # Spread
                 if factors["microstructure"]["ask_px"] > 0 and factors["price"] > 0:
                     spread = factors["microstructure"]["ask_px"] - factors["microstructure"]["bid_px"]
                     factors["microstructure"]["spread_pct"] = round(spread / factors["price"] * 100, 4)
-    except Exception:
-        pass
+        except Exception:
+            pass
+    else:
+        try:
+            req = urllib.request.Request(f"https://www.okx.com/api/v5/market/ticker?instId={inst_id}", headers=headers)
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                d = json.loads(resp.read().decode("utf-8"))
+                if d.get("code") == "0" and d.get("data"):
+                    t = d["data"][0]
+                    factors["price"] = safe_float(t.get("last"))
+                    factors["microstructure"]["bid_px"] = safe_float(t.get("bidPx", factors["price"]))
+                    factors["microstructure"]["ask_px"] = safe_float(t.get("askPx", factors["price"]))
+                    op = safe_float(t.get("open24h", 0))
+                    factors["chg24h"] = round(((factors["price"] - op) / op * 100) if op > 0 else 0.0, 2)
+
+                    # Spread
+                    if factors["microstructure"]["ask_px"] > 0 and factors["price"] > 0:
+                        spread = factors["microstructure"]["ask_px"] - factors["microstructure"]["bid_px"]
+                        factors["microstructure"]["spread_pct"] = round(spread / factors["price"] * 100, 4)
+        except Exception:
+            pass
 
     # 2. Orderbook Depth（T1：Top20 一次取回，同时导出 Top5/Top20 深度比与 OBI）
     depth_data = None
@@ -231,31 +256,73 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
 
     # --- T0.5 订单流（5M/1H CVD、Taker 买卖比、量价背离）---
     if ccy:
-        taker_5m = qf.fetch_taker_volume(ccy, "5m")
-        taker_1h = qf.fetch_taker_volume(ccy, "1H")
-        qf.apply_orderflow_tier(factors, taker_5m=taker_5m, taker_1h=taker_1h,
-                                closes_1h=closes_1h)
-        # 兼容既有消费端（前端/提示词旧的 taker_net_usd 字符串）
-        # ★ 先置缺失：`taker_5m` 取不到时原实现留着默认 "0 U"，
-        #   提示词会显示"5M主动吃单净差=0 U"——那是"零净流"这个**结论**。
-        factors["volume_money_flow"]["taker_net_usd"] = "--"
-        if taker_5m:
-            buy = safe_float(taker_5m[0][2]) if len(taker_5m[0]) > 2 else 0.0
-            sell = safe_float(taker_5m[0][1]) if len(taker_5m[0]) > 1 else 0.0
-            net_diff = buy - sell
-            factors["volume_money_flow"]["taker_net_usd"] = (
-                f"{round(net_diff / 1e4, 1)}万 U" if abs(net_diff) >= 1e4
-                else f"{net_diff:.0f} U")
+        if venue == "gate":
+            qf.apply_orderflow_tier(factors, taker_5m=None, taker_1h=None, closes_1h=closes_1h)
+            factors["volume_money_flow"]["taker_net_usd"] = "--"
+        elif venue == "binance":
+            try:
+                from scripts.factors.venue_derivatives import fetch_binance_taker_volume
+            except ImportError:
+                from factors.venue_derivatives import fetch_binance_taker_volume
+            ref_px = safe_float(factors.get("price"))
+            taker_5m = fetch_binance_taker_volume(inst_id, "5m", 12, price=ref_px)
+            taker_1h = fetch_binance_taker_volume(inst_id, "1H", 12, price=ref_px)
+            qf.apply_orderflow_tier(
+                factors, taker_5m=taker_5m, taker_1h=taker_1h, closes_1h=closes_1h
+            )
+            factors["volume_money_flow"]["taker_net_usd"] = "--"
+            if taker_5m:
+                buy = safe_float(taker_5m[0][2]) if len(taker_5m[0]) > 2 else 0.0
+                sell = safe_float(taker_5m[0][1]) if len(taker_5m[0]) > 1 else 0.0
+                net_diff = buy - sell
+                factors["volume_money_flow"]["taker_net_usd"] = (
+                    f"{round(net_diff / 1e4, 1)}万 U" if abs(net_diff) >= 1e4
+                    else f"{net_diff:.0f} U"
+                )
+        else:
+            taker_5m = qf.fetch_taker_volume(ccy, "5m")
+            taker_1h = qf.fetch_taker_volume(ccy, "1H")
+            qf.apply_orderflow_tier(factors, taker_5m=taker_5m, taker_1h=taker_1h,
+                                    closes_1h=closes_1h)
+            # 兼容既有消费端（前端/提示词旧的 taker_net_usd 字符串）
+            # ★ 先置缺失：`taker_5m` 取不到时原实现留着默认 "0 U"，
+            #   提示词会显示"5M主动吃单净差=0 U"——那是"零净流"这个**结论**。
+            factors["volume_money_flow"]["taker_net_usd"] = "--"
+            if taker_5m:
+                buy = safe_float(taker_5m[0][2]) if len(taker_5m[0]) > 2 else 0.0
+                sell = safe_float(taker_5m[0][1]) if len(taker_5m[0]) > 1 else 0.0
+                net_diff = buy - sell
+                factors["volume_money_flow"]["taker_net_usd"] = (
+                    f"{round(net_diff / 1e4, 1)}万 U" if abs(net_diff) >= 1e4
+                    else f"{net_diff:.0f} U")
 
     # --- T0 衍生品（费率/预测费率/ΔOI/账户多空比/清算脉冲）+ T1.5/T2（BTC/ETH 限定）---
+    venue_deriv_snap: Optional[Dict[str, Any]] = None
     if ccy:
-        ul_y = "-".join(inst_id.split("-")[:2]) if "-" in inst_id else inst_id
-        snapshot = qf.fetch_derivatives_snapshot(ccy, inst_id, ul_y)
-        options_block = basis_block = loan_block = None
-        if ccy in ("BTC", "ETH"):
-            options_block = qf.fetch_option_snapshot(f"{ccy}-USD", ccy) or None
-            basis_block = qf.fetch_quarterly_basis_inputs(ccy) or None
-            loan_block = qf.fetch_loan_rate_snapshot() or None
+        if venue == "gate":
+            try:
+                from scripts.factors.venue_derivatives import fetch_gate_derivatives_snapshot
+            except ImportError:
+                from factors.venue_derivatives import fetch_gate_derivatives_snapshot
+            snapshot = fetch_gate_derivatives_snapshot(ccy, inst_id)
+            venue_deriv_snap = snapshot
+            options_block = basis_block = loan_block = None
+        elif venue == "binance":
+            try:
+                from scripts.factors.venue_derivatives import fetch_binance_derivatives_snapshot
+            except ImportError:
+                from factors.venue_derivatives import fetch_binance_derivatives_snapshot
+            snapshot = fetch_binance_derivatives_snapshot(ccy, inst_id)
+            venue_deriv_snap = snapshot
+            options_block = basis_block = loan_block = None
+        else:
+            ul_y = "-".join(inst_id.split("-")[:2]) if "-" in inst_id else inst_id
+            snapshot = qf.fetch_derivatives_snapshot(ccy, inst_id, ul_y)
+            options_block = basis_block = loan_block = None
+            if ccy in ("BTC", "ETH"):
+                options_block = qf.fetch_option_snapshot(f"{ccy}-USD", ccy) or None
+                basis_block = qf.fetch_quarterly_basis_inputs(ccy) or None
+                loan_block = qf.fetch_loan_rate_snapshot() or None
         price_chg_1h_pct = 0.0
         if len(closes_1h) >= 2 and closes_1h[-2] > 0:
             price_chg_1h_pct = (closes_1h[-1] - closes_1h[-2]) / closes_1h[-2] * 100.0
@@ -306,14 +373,22 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
     if closes_1h:
         rs_blk["_closes_1h"] = closes_1h[-80:]
     if ccy and safe_float(factors.get("price")) > 0:
-        try:
-            idx_rows = qf._public_get("/api/v5/market/index-tickers", {"instId": f"{ccy}-USD"}, 3.0)
-            idx_px = safe_float(idx_rows[0].get("idxPx")) if (idx_rows and isinstance(idx_rows[0], dict)) else 0.0
-            sp_bps = qf.compute_spot_perp_basis_bps(factors["price"], idx_px)
-            if sp_bps is not None:
-                rs_blk["perp_spot_basis_bps"] = sp_bps
-        except Exception:
-            pass
+        if venue in ("gate", "binance"):
+            idx_px = safe_float((venue_deriv_snap or {}).get("index_price"))
+            perp_px = safe_float((venue_deriv_snap or {}).get("mark_price")) or safe_float(factors["price"])
+            if idx_px > 0 and perp_px > 0:
+                sp_bps = qf.compute_spot_perp_basis_bps(perp_px, idx_px)
+                if sp_bps is not None:
+                    rs_blk["perp_spot_basis_bps"] = sp_bps
+        else:
+            try:
+                idx_rows = qf._public_get("/api/v5/market/index-tickers", {"instId": f"{ccy}-USD"}, 3.0)
+                idx_px = safe_float(idx_rows[0].get("idxPx")) if (idx_rows and isinstance(idx_rows[0], dict)) else 0.0
+                sp_bps = qf.compute_spot_perp_basis_bps(factors["price"], idx_px)
+                if sp_bps is not None:
+                    rs_blk["perp_spot_basis_bps"] = sp_bps
+            except Exception:
+                pass
 
     # 结构位锚定信息（EMA21/55/200、摆动高低、近3根闭合摘要、候选止损止盈参考区间）
     try:
@@ -345,18 +420,26 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
     return factors
 
 def update_factor_library() -> Dict[str, Any]:
-    """Fetch and calculate multi-pillar factor library snapshot for 6 instruments."""
-    # 1. Smart Money Pool：通过 OKX Rubik 官方公开统计端点采集
-    #    取数不可用时保持空池 → 优雅缺失化 available=False
+    """Fetch and calculate multi-pillar factor library snapshot."""
+    # 1. Smart Money Pool：仅 OKX Rubik 公开统计提供该维度；其他版本保持 available=False
     try:
-        try:
-            from scripts.factors.smart_money import fetch_smart_money_pool
-        except ImportError:
-            from factors.smart_money import fetch_smart_money_pool
-        smart_money_pool = fetch_smart_money_pool(TARGET_INSTRUMENTS)
-    except Exception as e:
-        print(f"[Factor Library] SmartMoney pool fetch fallback: {e}")
+        from astra_backend.editions import get_edition as _get_edition
+
+        _venue = _get_edition().venue
+    except Exception:
+        _venue = "okx"
+    if _venue != "okx":
         smart_money_pool = {}
+    else:
+        try:
+            try:
+                from scripts.factors.smart_money import fetch_smart_money_pool
+            except ImportError:
+                from factors.smart_money import fetch_smart_money_pool
+            smart_money_pool = fetch_smart_money_pool(TARGET_INSTRUMENTS)
+        except Exception as e:
+            print(f"[Factor Library] SmartMoney pool fetch fallback: {e}")
+            smart_money_pool = {}
 
     # 2. Parallel Factor Computations
     with ThreadPoolExecutor(max_workers=6) as executor:

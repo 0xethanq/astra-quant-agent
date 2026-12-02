@@ -4,6 +4,7 @@ import { useApi } from '../../../composables/useApi';
 import { useConfirm } from '../../../composables/useConfirm';
 import { useI18n } from '../../../composables/useI18n';
 import { useToast } from '../../../composables/useToast';
+import { editionState, loadEdition } from '../../../config/edition';
 import { useAuthStore } from '../../../stores/auth';
 import {
   deriveMxHealthChips,
@@ -15,8 +16,10 @@ import {
 export type SecurityTabKey = 'venues' | 'pool' | 'emergency';
 
 interface OkxBrokerAttribution {
-  environment: 'demo' | 'live';
+  venue?: string;
+  environment: 'demo' | 'testnet' | 'live';
   account_configured: boolean;
+  code_configured?: boolean;
   fingerprint: string;
   code: string;
   beneficiary: string;
@@ -88,9 +91,11 @@ export function useSecurityAdmin() {
   const savingScaleOut = ref(false);
   const venueLatencies = ref<Record<string, number>>({});
   const savingOkx = ref(false);
-  const probingVenue = ref<'' | 'okx'>('');
+  const probingVenue = ref<string>('');
   const savingUnifiedEnv = ref(false);
-  const isUnifiedLive = computed(() => config.value?.editable?.okx_environment === 'live');
+  const isUnifiedLive = computed(
+    () => (config.value?.editable?.venue_environment || config.value?.editable?.okx_environment) === 'live',
+  );
 
   const plazaSettings = ref({
     enabled: false,
@@ -132,16 +137,26 @@ export function useSecurityAdmin() {
     loading.value = true;
     loadError.value = '';
     try {
+      await loadEdition();
+      const rtPath =
+        editionState.venue === 'okx'
+          ? '/api/v1/admin/okx/runtime?refresh=1'
+          : '/api/v1/admin/venue/runtime?refresh=1';
+      const brokerPath =
+        editionState.venue === 'okx'
+          ? '/api/v1/admin/okx/broker-attribution'
+          : '/api/v1/admin/venue/broker-attribution';
       const [cfg, rt, broker] = await Promise.all([
         api('/api/v1/admin/config'),
-        api('/api/v1/admin/okx/runtime?refresh=1').catch(() => null),
-        api('/api/v1/admin/okx/broker-attribution').catch(() => null),
+        api(rtPath).catch(() => null),
+        api(brokerPath).catch(() => null),
       ]);
       config.value = cfg;
       applyRuntime(rt);
       brokerAttribution.value = broker;
-      if (cfg?.editable?.okx_environment) {
-        okxCredViewLive.value = cfg.editable.okx_environment === 'live';
+      const activeEnv = cfg?.editable?.venue_environment || cfg?.editable?.okx_environment;
+      if (activeEnv) {
+        okxCredViewLive.value = activeEnv === 'live';
       }
       if (cfg?.editable?.order_mode) {
         const m = String(cfg.editable.order_mode).trim().toLowerCase();
@@ -184,10 +199,12 @@ export function useSecurityAdmin() {
     if (targetEnv === (isUnifiedLive.value ? 'live' : 'demo')) return;
 
     if (targetEnv === 'live') {
+      const isOkx = editionState.venue === 'okx';
+      const vname = editionState.display_name;
       const _ok = await ask({
-        title: t('admin.security.confirmUnifiedLiveTitle'),
-        desc: t('admin.security.confirmUnifiedLiveDesc'),
-        detail: t('admin.security.confirmUnifiedLiveDetail'),
+        title: isOkx ? t('admin.security.confirmUnifiedLiveTitle') : t('admin.security.confirmUnifiedLiveTitleVenue', undefined, { venue: vname }),
+        desc: isOkx ? t('admin.security.confirmUnifiedLiveDesc') : t('admin.security.confirmUnifiedLiveDescVenue', undefined, { venue: vname }),
+        detail: isOkx ? t('admin.security.confirmUnifiedLiveDetail') : t('admin.security.confirmUnifiedLiveDetailVenue', undefined, { venue: vname }),
         danger: true,
         confirmPhrase: 'LIVE',
         okText: t('common.switchLive'),
@@ -200,15 +217,20 @@ export function useSecurityAdmin() {
 
     savingUnifiedEnv.value = true;
     try {
+      const envPayload =
+        editionState.venue === 'okx'
+          ? { okx_environment: targetEnv }
+          : { venue_environment: targetEnv };
       await api('/api/v1/admin/multi-exchange', {
         method: 'PUT',
-        body: JSON.stringify({ okx_environment: targetEnv }),
+        body: JSON.stringify(envPayload),
       });
       await api('/api/v1/admin/config', {
         method: 'PUT',
-        body: JSON.stringify({ okx_environment: targetEnv }),
+        body: JSON.stringify(envPayload),
       });
       if (config.value?.editable) {
+        config.value.editable.venue_environment = targetEnv;
         config.value.editable.okx_environment = targetEnv;
       }
       okxCredViewLive.value = targetEnv === 'live';
@@ -224,49 +246,74 @@ export function useSecurityAdmin() {
   async function saveBrokerAttribution(enabled: boolean) {
     const current = brokerAttribution.value;
     if (!current?.editable || savingBrokerAttribution.value || (enabled && !current.account_configured)) return;
+    if (enabled && current.code_configured === false) return;
+    const isOkx = editionState.venue === 'okx';
+    const brokerPath = isOkx
+      ? '/api/v1/admin/okx/broker-attribution'
+      : '/api/v1/admin/venue/broker-attribution';
     savingBrokerAttribution.value = true;
     try {
       if (enabled && !await ask({
-        title: t('admin.security.brokerConfirmTitle'),
-        desc: t('admin.security.brokerConfirmDesc', undefined, {
-          beneficiary: current.beneficiary,
-          code: current.code,
-          environment: current.environment.toUpperCase(),
-          account: current.fingerprint,
-        }),
+        title: isOkx
+          ? t('admin.security.brokerConfirmTitle')
+          : t('admin.security.brokerConfirmTitleVenue', undefined, { venue: editionState.display_name }),
+        desc: isOkx
+          ? t('admin.security.brokerConfirmDesc', undefined, {
+              beneficiary: current.beneficiary,
+              code: current.code,
+              environment: current.environment.toUpperCase(),
+              account: current.fingerprint,
+            })
+          : t('admin.security.brokerConfirmDescVenue', undefined, {
+              venue: editionState.display_name,
+              beneficiary: current.beneficiary,
+              code: current.code,
+              environment: current.environment.toUpperCase(),
+              account: current.fingerprint,
+            }),
       })) return;
 
       const { environment, fingerprint, code, beneficiary } = current;
-      const result = await api('/api/v1/admin/okx/broker-attribution', {
+      const result = await api(brokerPath, {
         method: 'PUT',
         body: JSON.stringify({ enabled, environment, fingerprint, code, beneficiary }),
       });
       if (brokerAttribution.value === current) {
         brokerAttribution.value = result;
       }
-      toast.ok(t('admin.security.brokerSaved'));
+      toast.ok(isOkx ? t('admin.security.brokerSaved') : t('admin.security.brokerSavedVenue', undefined, { venue: editionState.display_name }));
     } catch (e: any) {
       toast.err(t('admin.security.errSaveFailed', undefined, { msg: e.message }));
-      brokerAttribution.value = await api('/api/v1/admin/okx/broker-attribution').catch(() => null);
+      brokerAttribution.value = await api(brokerPath).catch(() => null);
     } finally {
       savingBrokerAttribution.value = false;
     }
   }
 
   async function saveEnvironment() {
-    const environment = config.value.editable.okx_environment;
+    const isOkx = editionState.venue === 'okx';
+    const environment = config.value?.editable?.venue_environment || config.value?.editable?.okx_environment || 'demo';
     savingOkx.value = true;
     try {
-      const body: any = { okx_environment: environment };
-      if (keys.value.live_key) body.okx_live_api_key = keys.value.live_key;
-      if (keys.value.live_secret) body.okx_live_secret_key = keys.value.live_secret;
-      if (keys.value.live_pass) body.okx_live_passphrase = keys.value.live_pass;
-      if (keys.value.demo_key) body.okx_demo_api_key = keys.value.demo_key;
-      if (keys.value.demo_secret) body.okx_demo_secret_key = keys.value.demo_secret;
-      if (keys.value.demo_pass) body.okx_demo_passphrase = keys.value.demo_pass;
+      const body: any = isOkx ? { okx_environment: environment } : { venue_environment: environment };
+      if (isOkx) {
+        if (keys.value.live_key) body.okx_live_api_key = keys.value.live_key;
+        if (keys.value.live_secret) body.okx_live_secret_key = keys.value.live_secret;
+        if (keys.value.live_pass) body.okx_live_passphrase = keys.value.live_pass;
+        if (keys.value.demo_key) body.okx_demo_api_key = keys.value.demo_key;
+        if (keys.value.demo_secret) body.okx_demo_secret_key = keys.value.demo_secret;
+        if (keys.value.demo_pass) body.okx_demo_passphrase = keys.value.demo_pass;
+      } else {
+        if (keys.value.live_key) body.venue_live_api_key = keys.value.live_key;
+        if (keys.value.live_secret) body.venue_live_secret_key = keys.value.live_secret;
+        if (editionState.requires_passphrase && keys.value.live_pass) body.venue_live_passphrase = keys.value.live_pass;
+        if (keys.value.demo_key) body.venue_demo_api_key = keys.value.demo_key;
+        if (keys.value.demo_secret) body.venue_demo_secret_key = keys.value.demo_secret;
+        if (editionState.requires_passphrase && keys.value.demo_pass) body.venue_demo_passphrase = keys.value.demo_pass;
+      }
       await api('/api/v1/admin/config', { method: 'PUT', body: JSON.stringify(body) });
       keys.value = { live_key: '', live_secret: '', live_pass: '', demo_key: '', demo_secret: '', demo_pass: '' };
-      toast.ok(t('admin.security.toastOkxCredsSaved'));
+      toast.ok(isOkx ? t('admin.security.toastOkxCredsSaved') : t('admin.security.toastVenueCredsSaved', undefined, { venue: editionState.display_name }));
       await loadAll();
     } catch (e: any) {
       toast.err(t('admin.security.errSaveFailed', undefined, { msg: e.message }));
@@ -310,21 +357,22 @@ export function useSecurityAdmin() {
     }
   }
 
-  async function probeVenue(venue: 'okx') {
+  async function probeVenue(venue: string = editionState.venue) {
     probingVenue.value = venue;
     try {
-      const isDemo = config.value?.editable?.okx_environment === 'demo';
+      const activeEnv = config.value?.editable?.venue_environment || config.value?.editable?.okx_environment;
+      const isDemo = activeEnv === 'demo';
       const env = isDemo ? 'demo' : 'live';
       const payload: Record<string, any> = { venue, environment: env };
 
       if (isDemo) {
         if (keys.value.demo_key.trim()) payload.api_key = keys.value.demo_key.trim();
         if (keys.value.demo_secret.trim()) payload.secret_key = keys.value.demo_secret.trim();
-        if (keys.value.demo_pass.trim()) payload.passphrase = keys.value.demo_pass.trim();
+        if (editionState.requires_passphrase && keys.value.demo_pass.trim()) payload.passphrase = keys.value.demo_pass.trim();
       } else {
         if (keys.value.live_key.trim()) payload.api_key = keys.value.live_key.trim();
         if (keys.value.live_secret.trim()) payload.secret_key = keys.value.live_secret.trim();
-        if (keys.value.live_pass.trim()) payload.passphrase = keys.value.live_pass.trim();
+        if (editionState.requires_passphrase && keys.value.live_pass.trim()) payload.passphrase = keys.value.live_pass.trim();
       }
 
       const res: any = await api('/api/v1/admin/multi-exchange/test-connection', {
@@ -380,7 +428,11 @@ export function useSecurityAdmin() {
     snapshotState.value = t('admin.security.loadingPositions');
     snapshotError.value = false;
     try {
-      const d = await api('/api/v1/admin/okx/account-snapshot');
+      const snapPath =
+        editionState.venue === 'okx'
+          ? '/api/v1/admin/okx/account-snapshot'
+          : '/api/v1/admin/venue/account-snapshot';
+      const d = await api(snapPath);
       snapshot.value = d;
       snapshotState.value = '';
     } catch (e: any) {
@@ -437,7 +489,7 @@ export function useSecurityAdmin() {
           close_token: pos.close_token,
           admin_password: closePassword.value,
           confirmation: closePhraseInput.value.trim().toUpperCase(),
-          venue: pos.venue || 'okx',
+          venue: pos.venue || editionState.venue,
         }),
       });
       toast.ok(t('admin.security.toastCloseConfirmed', undefined, { inst: d.instId, size: d.closed_size }));
@@ -451,7 +503,7 @@ export function useSecurityAdmin() {
         (x: any) =>
           x.instId === pos.instId &&
           (x.posSide || 'net') === (pos.posSide || 'net') &&
-          (x.venue || 'okx') === (pos.venue || 'okx'),
+          (x.venue || editionState.venue) === (pos.venue || editionState.venue),
       );
       if (fresh) closeModal.value = { show: true, pos: fresh };
       else {
@@ -534,7 +586,9 @@ export function useSecurityAdmin() {
 
   const okxLinked = computed(() => deriveOkxLinked(runtime.value));
   const mxHealthChips = computed(() => deriveMxHealthChips(mx.value));
-  const okxEnvText = computed(() => okxEnvTextOf(config.value?.editable?.okx_environment, t));
+  const okxEnvText = computed(() =>
+    okxEnvTextOf(config.value?.editable?.venue_environment || config.value?.editable?.okx_environment, t),
+  );
   const healthAllOk = computed(() => {
     const chips = mxHealthChips.value || [];
     return chips.length > 0 && chips.every((h: any) => h.allOk);
@@ -546,7 +600,10 @@ export function useSecurityAdmin() {
   const bandFacts = computed(() => [
     {
       icon: ShieldCheck,
-      label: t('admin.security.okxApi'),
+      label:
+        editionState.venue === 'okx'
+          ? t('admin.security.okxApi')
+          : t('admin.security.venueApiTag', undefined, { venue: editionState.display_name, api: editionState.api_label }),
       value: okxLinked.value ? t('admin.security.okxReady') : t('admin.security.okxNotReady'),
       foot: envBadge(runtime.value?.environment),
       tone: okxLinked.value ? 'is-up' : 'is-down',

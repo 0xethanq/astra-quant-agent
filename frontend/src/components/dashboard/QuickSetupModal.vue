@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useI18n } from '../../composables/useI18n';
 import { useApi } from '../../composables/useApi';
 import { resolveChannelUrl, useReferralChannels } from '../../composables/useReferralChannels';
+import { editionState } from '../../config/edition';
 import { trackEvent } from '../../utils/analytics';
 import BaseDialog from '../base/BaseDialog.vue';
 import {
@@ -32,11 +33,23 @@ const { channels, load: loadChannels } = useReferralChannels();
 
 onMounted(loadChannels);
 
-const okxChannel = computed(() => channels.value.find((c) => c.key === 'okx') || null);
+const okxChannel = computed(() => channels.value.find((c) => c.key === editionState.venue) || null);
 const okxInviteHref = computed(() =>
-  okxChannel.value
+  okxChannel.value && !editionState.strict_promo_mode
     ? resolveChannelUrl(okxChannel.value, currentLocale.value === 'zh-CN' ? 'cn' : 'global')
     : '',
+);
+const isOkxEdition = computed(() => editionState.venue === 'okx');
+const needsPassphrase = computed(() => editionState.requires_passphrase);
+const wizardDescText = computed(() =>
+  isOkxEdition.value
+    ? t('dash.firstRun.wizardDesc')
+    : t('dash.firstRun.wizardDescVenue', undefined, { venue: editionState.display_name }),
+);
+const wizardStep1Text = computed(() =>
+  isOkxEdition.value
+    ? t('dash.firstRun.wizardStep1')
+    : t('dash.firstRun.wizardStep1Venue', undefined, { venue: editionState.display_name }),
 );
 
 const currentStep = ref(1);
@@ -88,7 +101,7 @@ const parsedInitialCapital = computed<number | undefined>(() => {
 });
 
 async function testOkxConnection() {
-  if (!okxApiKey.value || !okxSecretKey.value || !okxPassphrase.value) {
+  if (!okxApiKey.value || !okxSecretKey.value || (needsPassphrase.value && !okxPassphrase.value)) {
     return;
   }
   testingOkx.value = true;
@@ -97,11 +110,11 @@ async function testOkxConnection() {
     const res = await api<any>('/api/v1/admin/multi-exchange/test-connection', {
       method: 'POST',
       body: JSON.stringify({
-        venue: 'okx',
+        venue: editionState.venue,
         environment: okxEnv.value,
         api_key: okxApiKey.value.trim(),
         secret_key: okxSecretKey.value.trim(),
-        passphrase: okxPassphrase.value.trim(),
+        passphrase: needsPassphrase.value ? okxPassphrase.value.trim() : undefined,
         timeout: 8,
       }),
     });
@@ -154,10 +167,14 @@ async function handleApply() {
     const res = await api<any>('/api/v1/system/setup/apply', {
       method: 'POST',
       body: JSON.stringify({
+        venue_env: okxEnv.value,
+        venue_api_key: okxApiKey.value.trim(),
+        venue_secret_key: okxSecretKey.value.trim(),
+        venue_passphrase: needsPassphrase.value ? okxPassphrase.value.trim() : '',
         okx_env: okxEnv.value,
         okx_api_key: okxApiKey.value.trim(),
         okx_secret_key: okxSecretKey.value.trim(),
-        okx_passphrase: okxPassphrase.value.trim(),
+        okx_passphrase: needsPassphrase.value ? okxPassphrase.value.trim() : '',
         llm_base_url: cfg.baseUrl,
         llm_api_key: llmApiKey.value.trim(),
         llm_model: cfg.model,
@@ -189,7 +206,7 @@ async function handleApply() {
   <BaseDialog
     :open="open"
     :title="t('dash.firstRun.wizardTitle')"
-    :desc="t('dash.firstRun.wizardDesc')"
+    :desc="wizardDescText"
     size="md"
     @close="emit('close')"
   >
@@ -210,7 +227,7 @@ async function handleApply() {
           @click="currentStep = 1"
         >
           <KeyRound class="h-3.5 w-3.5" :class="currentStep === 1 ? 'text-amber-400' : ''" />
-          <span>{{ t('dash.firstRun.wizardStep1') }}</span>
+          <span>{{ wizardStep1Text }}</span>
         </button>
         <button
           type="button"
@@ -264,7 +281,7 @@ async function handleApply() {
               v-model="okxApiKey"
               type="text"
               class="input w-full font-mono text-xs"
-              :placeholder="t('dash.firstRun.keyPlaceholder')"
+              :placeholder="isOkxEdition ? t('dash.firstRun.keyPlaceholder') : t('dash.firstRun.keyPlaceholderVenue', undefined, { venue: editionState.display_name })"
               autocomplete="off"
               spellcheck="false"
             />
@@ -276,12 +293,12 @@ async function handleApply() {
               v-model="okxSecretKey"
               type="password"
               class="input w-full font-mono text-xs"
-              :placeholder="t('dash.firstRun.secretPlaceholder')"
+              :placeholder="isOkxEdition ? t('dash.firstRun.secretPlaceholder') : t('dash.firstRun.secretPlaceholderVenue', undefined, { venue: editionState.display_name })"
               autocomplete="off"
               spellcheck="false"
             />
           </div>
-          <div>
+          <div v-if="needsPassphrase">
             <label class="t-label mb-1 block" for="wiz-okx-pass">Passphrase</label>
             <input
               id="wiz-okx-pass"
@@ -302,10 +319,10 @@ async function handleApply() {
           <div class="min-w-0 space-y-0.5">
             <div class="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-strong)]">
               <Gift class="h-3.5 w-3.5 shrink-0 text-[var(--ds-color-brand)]" aria-hidden="true" />
-              <span>{{ t('dash.firstRun.okxPromoTitle') }}</span>
+              <span>{{ isOkxEdition ? t('dash.firstRun.okxPromoTitle') : t('dash.firstRun.promoTitleVenue', undefined, { venue: editionState.display_name }) }}</span>
             </div>
             <p class="text-xs leading-relaxed text-[var(--ink-2)]">
-              {{ t('dash.firstRun.okxPromoDesc') }}
+              {{ isOkxEdition ? t('dash.firstRun.okxPromoDesc') : t('dash.firstRun.promoDescVenue', undefined, { venue: editionState.display_name }) }}
               <span v-if="okxChannel.code" class="ml-1 font-mono font-semibold text-[var(--ink-strong)]">
                 ({{ t('dash.firstRun.okxPromoCode') }}: {{ okxChannel.code }})
               </span>
@@ -316,9 +333,9 @@ async function handleApply() {
             target="_blank"
             rel="noopener noreferrer"
             class="btn btn-primary btn-sm shrink-0 inline-flex items-center gap-1.5"
-            @click="trackEvent('rebate_click', { exchange: 'okx', placement: 'quick_setup_step1' })"
+            @click="trackEvent('rebate_click', { exchange: editionState.venue, placement: 'quick_setup_step1' })"
           >
-            <span>{{ t('dash.firstRun.okxPromoCta') }}</span>
+            <span>{{ isOkxEdition ? t('dash.firstRun.okxPromoCta') : t('dash.firstRun.promoCtaVenue', undefined, { venue: editionState.display_name }) }}</span>
             <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
             <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
           </a>
@@ -333,7 +350,7 @@ async function handleApply() {
           >
             <Loader2 v-if="testingOkx" class="h-3.5 w-3.5 animate-spin shrink-0" />
             <span v-if="testingOkx">{{ t('dash.firstRun.testingOkx') }}</span>
-            <span v-else>{{ t('dash.firstRun.testOkxBtn') }}</span>
+            <span v-else>{{ isOkxEdition ? t('dash.firstRun.testOkxBtn') : t('dash.firstRun.testBtnVenue', undefined, { venue: editionState.display_name }) }}</span>
           </button>
           <button type="button" class="btn btn-primary btn-sm" @click="currentStep = 2">
             <span>{{ t('common.next') }}</span>
@@ -343,11 +360,19 @@ async function handleApply() {
         <div v-if="okxTestResult" class="text-xs">
           <p v-if="okxTestResult.ok" class="text-emerald-400 flex items-center gap-1.5">
             <CheckCircle2 class="h-3.5 w-3.5" />
-            <span>{{ t('dash.firstRun.testOkxSuccess', undefined, { ms: okxTestResult.latency || 120 }) }}</span>
+            <span>{{
+              isOkxEdition
+                ? t('dash.firstRun.testOkxSuccess', undefined, { ms: okxTestResult.latency || 120 })
+                : t('dash.firstRun.testSuccessVenue', undefined, { venue: editionState.display_name, ms: okxTestResult.latency || 120 })
+            }}</span>
           </p>
           <p v-else class="text-rose-400 flex items-center gap-1.5">
             <AlertTriangle class="h-3.5 w-3.5" />
-            <span>{{ t('dash.firstRun.testOkxFail', undefined, { msg: okxTestResult.msg || '' }) }}</span>
+            <span>{{
+              isOkxEdition
+                ? t('dash.firstRun.testOkxFail', undefined, { msg: okxTestResult.msg || '' })
+                : t('dash.firstRun.testFailVenue', undefined, { venue: editionState.display_name, msg: okxTestResult.msg || '' })
+            }}</span>
           </p>
         </div>
       </div>

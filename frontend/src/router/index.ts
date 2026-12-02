@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from '../composables/useI18n'
 import { allAdminItems } from '../config/nav'
+import { editionState } from '../config/edition'
 
 /**
  * 路由表：path 与后端钉扎路由严格一致（SEO/CF 缓存/test_docs_images_route）。
@@ -212,8 +213,16 @@ export function updateDocumentTitle(to = router.currentRoute.value) {
   } else {
     const matched = PUBLIC_ROUTE_SEO[canonPath]
     if (matched) {
-      seoMeta = matched
-      title = matched.title
+      if (editionState.venue !== 'okx') {
+        seoMeta = {
+          ...matched,
+          title: matched.title.replace(/OKX/g, editionState.display_name),
+          description: matched.description.replace(/OKX/g, editionState.display_name),
+        }
+      } else {
+        seoMeta = matched
+      }
+      title = seoMeta.title
     }
   }
 
@@ -257,6 +266,7 @@ router.afterEach((to) => {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('astra:locale-changed', () => updateDocumentTitle())
+  window.addEventListener('astra:edition-changed', () => updateDocumentTitle())
 }
 
 export default router

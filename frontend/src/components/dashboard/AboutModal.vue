@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /** 关于与社区弹窗：架构 / 仓库 / QQ / LINUX DO / 许可与风险提示 */
-import { onMounted } from 'vue';
+import { computed, onMounted } from 'vue';
 import { Github, ShieldCheck, ExternalLink, Globe, Cpu } from 'lucide-vue-next';
 import BaseDialog from '../base/BaseDialog.vue';
 import CopyButton from '../base/CopyButton.vue';
 import { useUi } from '../../composables/useUi';
 import { useI18n } from '../../composables/useI18n';
 import { useReferralChannels } from '../../composables/useReferralChannels';
+import { editionState } from '../../config/edition';
 import {
   APP_VERSION,
   BRAND_REVISION,
@@ -22,6 +23,22 @@ const { t, tm } = useI18n();
 const QQ_GROUP = '655973677';
 const QQ_PERSONAL = '1090188816';
 const LINUXDO = 'https://linux.do/';
+
+const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
+const siteHref = computed(() => editionState.site_url || OFFICIAL_SITE);
+const siteHost = computed(() => {
+  try {
+    return new URL(siteHref.value).host;
+  } catch {
+    return siteHref.value;
+  }
+});
+const skillsHref = computed(() => editionState.tradeskill_url || SKILLHUB_SITE);
+const archStackText = computed(() =>
+  editionState.venue === 'okx'
+    ? t('dash.about.arch.stack')
+    : t('dash.about.arch.stackVenue', undefined, { api: editionState.api_label }),
+);
 
 // 通道来自后端（公开只读），**不再在前端写死** —— 两份字面量会让
 // "用环境变量替换成自己的通道"能力在用户唯一看得见的地方失效。
@@ -53,7 +70,7 @@ onMounted(loadChannels);
         <ShieldCheck class="h-4 w-4" style="color: var(--accent)" />
         {{ t('dash.about.arch.title') }}
       </p>
-      <p class="mono mb-2 text-xs" style="color: var(--ink-3)">{{ t('dash.about.arch.stack') }}</p>
+      <p class="mono mb-2 text-xs" style="color: var(--ink-3)">{{ archStackText }}</p>
       <ul class="space-y-1.5">
         <li v-for="(p, i) in tm('dash.about.arch.points')" :key="i" class="flex gap-2 text-xs leading-body" style="color: var(--ink-2)">
           <span class="dot dot-up mt-1.5" aria-hidden="true" />{{ p }}
@@ -62,7 +79,7 @@ onMounted(loadChannels);
     </div>
 
     <!-- 仓库 -->
-    <a :href="OFFICIAL_REPO" target="_blank" rel="noopener noreferrer" class="btn btn-primary mt-3 w-full">
+    <a :href="repoHref" target="_blank" rel="noopener noreferrer" class="btn btn-primary mt-3 w-full">
       <Github aria-hidden="true" />
       {{ t('dash.about.repo.visit') }}
       <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
@@ -71,20 +88,21 @@ onMounted(loadChannels);
 
     <!-- 自有官网：品牌主页（自有域名，不依赖任何第三方托管） -->
     <a
-      :href="OFFICIAL_SITE"
+      :href="siteHref"
       target="_blank"
       rel="noopener noreferrer"
       class="btn btn-quiet mt-2 w-full"
     >
       <Globe aria-hidden="true" />
-      astraquant.top
+      {{ siteHost }}
       <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
       <ExternalLink class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
     </a>
 
     <!-- 姊妹项目：TradeSkill AI 加密交易技能中心 -->
     <a
-      :href="SKILLHUB_SITE"
+      v-if="!editionState.strict_promo_mode"
+      :href="skillsHref"
       target="_blank"
       rel="noopener noreferrer"
       class="btn btn-quiet mt-2 w-full"
@@ -126,6 +144,7 @@ onMounted(loadChannels);
       </a>
       <!-- 卡片本体是 div：复制按钮是 <button>，塞进 <a> 里就是交互元素嵌套（a11y 违规）。
            故"打开"与"复制"并排两个控件，各自可聚焦、各自有名字。 -->
+      <template v-if="!editionState.strict_promo_mode">
       <div
         v-for="ch in channels"
         :key="ch.key"
@@ -152,6 +171,7 @@ onMounted(loadChannels);
           <CopyButton :text="ch.invite_url" />
         </div>
       </div>
+      </template>
     </div>
 
     <div class="mt-4 space-y-1 border-t pt-3 text-center" style="border-color: var(--line-1)">

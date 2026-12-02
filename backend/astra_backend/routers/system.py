@@ -8,6 +8,10 @@ from urllib.parse import parse_qs, urlparse
 from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Request
 
+from astra_backend import broker_attribution
+from astra_backend.editions import (
+    active_repo_url, edition_public_payload, get_edition, strict_promo_mode,
+)
 from astra_backend.version import __version__, APP_NAME, APP_REPO, get_version
 from astra_backend.config import settings, refresh_settings
 from astra_backend.settings_store import update_env
@@ -91,11 +95,16 @@ def get_admin_configuration() -> dict[str, str]:
     except Exception:
         pass
 
+    edition = get_edition()
+    venue_label = edition.display_name
+    live_ok = bool(settings.okx_live_configured)
+    demo_ok = bool(settings.okx_demo_configured)
+    sim = bool(settings.okx_simulated)
     return {
-        "交易场所与路由": f"{'模拟盘 DEMO' if settings.okx_simulated else '实盘 LIVE'} · 选所模式: {pref_venue.upper()}",
-        "OKX 当前环境": "模拟盘 DEMO" if settings.okx_simulated else "实盘 LIVE",
-        "OKX 实盘凭证": "已完整配置" if settings.okx_live_configured else "未配置",
-        "OKX 模拟盘凭证": "已配置" if settings.okx_demo_configured else "未配置",
+        "交易场所与路由": f"{'模拟盘 DEMO' if sim else '实盘 LIVE'} · 选所模式: {pref_venue.upper()}",
+        f"{venue_label} 当前环境": "模拟盘 DEMO" if sim else "实盘 LIVE",
+        f"{venue_label} 实盘凭证": "已完整配置" if live_ok else "未配置",
+        f"{venue_label} 模拟盘凭证": "已配置" if demo_ok else "未配置",
         "LLM 决策主脑": model_name,
         "LLM 思考强度": effort,
         "模型委员会": "加权共识机制 (ACTIVE)",
@@ -121,9 +130,15 @@ def runtime_overview() -> dict[str, Any]:
         "files": health_files,
     }
     positions_payload = read_json("position_trackers.json", {})
+    edition = get_edition()
+    venue_ready = (
+        bool(settings.okx_api_key and settings.okx_secret_key and settings.okx_passphrase)
+        if edition.requires_passphrase
+        else bool(settings.okx_api_key and settings.okx_secret_key)
+    )
     return {
         "service": {"version": __version__, "pid": os.getpid(), "uptime_seconds": int(time.time() - STARTED_AT)},
-        "credentials": {"okx": bool(settings.okx_api_key and settings.okx_secret_key and settings.okx_passphrase), "llm": bool(settings.llm_api_key)},
+        "credentials": {edition.venue: venue_ready, "llm": bool(settings.llm_api_key)},
         "configuration": get_admin_configuration(),
         "data_health": health_payload,
         "decisions": decision_summary(),
@@ -185,24 +200,41 @@ def update_details(status: dict[str, Any]) -> dict[str, Any]:
         return {**status, "commits": []}
 
 
+@router.get("/api/v1/system/edition")
+def system_edition() -> dict[str, Any]:
+    """Public read-only metadata for the active AstraQuant edition."""
+    payload = edition_public_payload()
+    payload["broker_code_configured"] = broker_attribution.is_code_configured(payload["venue"])
+    return payload
+
+
 @router.get("/api/v1/health")
 def health() -> dict[str, Any]:
+    edition = get_edition()
     _raw_base = settings.llm_base_url or os.getenv("LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL") or ""
     _host = ""
     try:
         _host = urlparse(_raw_base).netloc if _raw_base else ""
     except Exception:
         _host = ""
+    venue_ready = (
+        bool(settings.okx_api_key and settings.okx_secret_key and settings.okx_passphrase)
+        if edition.requires_passphrase
+        else bool(settings.okx_api_key and settings.okx_secret_key)
+    )
+    creds: dict[str, Any] = {
+        "venue_configured": venue_ready,
+        f"{edition.venue}_configured": venue_ready,
+        "llm_configured": bool(settings.llm_api_key),
+        "simulated_trading": settings.okx_simulated,
+    }
     return {
         "service": "astra-standalone-backend",
+        "edition": edition.venue,
         "version": get_version(),
         "status": "ok",
         "timestamp": int(time.time()),
-        "credentials": {
-            "okx_configured": bool(settings.okx_api_key and settings.okx_secret_key and settings.okx_passphrase),
-            "llm_configured": bool(settings.llm_api_key),
-            "simulated_trading": settings.okx_simulated,
-        },
+        "credentials": creds,
         "data_flow": {
             "llm_endpoint_host": _host or "NOT_CONFIGURED",
             "note": "所有决策提示词（含持仓与权益）仅发送至该主机；系统不内置任何默认第三方中继。",
@@ -330,10 +362,17 @@ def admin_config(x_astra_admin_token: str | None = Header(default=None)) -> dict
     from astra_backend.dependencies import app_attr
     baseline_fn = app_attr("load_account_baseline", load_account_baseline)
     baseline = baseline_fn()
+    edition = get_edition()
     return {
         "authentication_mode": "account-password",
+        "edition": edition.venue,
         "configuration": get_admin_configuration(),
         "editable": {
+            "edition": edition.venue,
+            "venue_environment": settings.okx_environment,
+            "venue_live_configured": settings.okx_live_configured,
+            "venue_demo_configured": settings.okx_demo_configured,
+            "venue_simulated": settings.okx_simulated,
             "okx_environment": settings.okx_environment,
             "okx_live_configured": settings.okx_live_configured,
             "okx_demo_configured": settings.okx_demo_configured,
@@ -357,7 +396,11 @@ def admin_config(x_astra_admin_token: str | None = Header(default=None)) -> dict
 def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     refresh_settings()
     data = payload.model_dump(exclude_none=True)
-    sensitive = any(key.startswith("okx_") or key in ("manual_close_enabled",) for key in data)
+    edition = get_edition()
+    sensitive = any(
+        key.startswith("okx_") or key.startswith("venue_") or key in ("manual_close_enabled",)
+        for key in data
+    )
     if sensitive:
         require_superadmin(x_astra_session)
     else:
@@ -366,7 +409,11 @@ def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | N
         raise HTTPException(status_code=400, detail="LLM Base URL 必须以 http:// 或 https:// 开头")
     if "notification_webhook" in data and data["notification_webhook"] and not data["notification_webhook"].startswith(("https://", "http://")):
         raise HTTPException(status_code=400, detail="Webhook 必须以 http:// 或 https:// 开头")
-    selected_mode = data.get("okx_environment") or ("demo" if data.get("okx_simulated") else "live" if "okx_simulated" in data else None)
+    selected_mode = (
+        data.get("venue_environment")
+        or data.get("okx_environment")
+        or ("demo" if data.get("okx_simulated") else "live" if "okx_simulated" in data else None)
+    )
     if selected_mode and selected_mode != settings.okx_environment:
         import fcntl
         lock_path = DATA_DIR / ".ai_factor_trader.lock"
@@ -375,22 +422,35 @@ def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | N
             try:
                 fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise HTTPException(status_code=409, detail="交易周期正在执行，OKX 环境已冻结；请等待本周期结束后再切换")
+                raise HTTPException(status_code=409, detail=f"交易周期正在执行，{edition.display_name} 环境已冻结；请等待本周期结束后再切换")
             finally:
                 try:
                     fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
                 except OSError:
                     pass
-    secret_values = {
-        "OKX_LIVE_API_KEY": data.get("okx_live_api_key"), "OKX_LIVE_SECRET_KEY": data.get("okx_live_secret_key"), "OKX_LIVE_PASSPHRASE": data.get("okx_live_passphrase"),
-        "OKX_DEMO_API_KEY": data.get("okx_demo_api_key"), "OKX_DEMO_SECRET_KEY": data.get("okx_demo_secret_key"), "OKX_DEMO_PASSPHRASE": data.get("okx_demo_passphrase"),
-        "OKX_API_KEY": data.get("okx_api_key"), "OKX_SECRET_KEY": data.get("okx_secret_key"), "OKX_PASSPHRASE": data.get("okx_passphrase"),
+    vprefix = edition.venue.upper()
+    live_ak = data.get("venue_live_api_key") or data.get("okx_live_api_key")
+    live_sk = data.get("venue_live_secret_key") or data.get("okx_live_secret_key")
+    live_pp = data.get("venue_live_passphrase") or data.get("okx_live_passphrase")
+    demo_ak = data.get("venue_demo_api_key") or data.get("okx_demo_api_key")
+    demo_sk = data.get("venue_demo_secret_key") or data.get("okx_demo_secret_key")
+    demo_pp = data.get("venue_demo_passphrase") or data.get("okx_demo_passphrase")
+    secret_values: dict[str, Any] = {
+        f"{vprefix}_LIVE_API_KEY": live_ak,
+        f"{vprefix}_LIVE_SECRET_KEY": live_sk,
+        f"{vprefix}_DEMO_API_KEY": demo_ak,
+        f"{vprefix}_DEMO_SECRET_KEY": demo_sk,
+        f"{vprefix}_API_KEY": data.get("okx_api_key"),
+        f"{vprefix}_SECRET_KEY": data.get("okx_secret_key"),
         "LLM_API_KEY": data.get("llm_api_key"),
     }
+    if edition.requires_passphrase:
+        secret_values[f"{vprefix}_LIVE_PASSPHRASE"] = live_pp
+        secret_values[f"{vprefix}_DEMO_PASSPHRASE"] = demo_pp
+        secret_values[f"{vprefix}_PASSPHRASE"] = data.get("okx_passphrase")
     save_secrets({key: value for key, value in secret_values.items() if value})
-    env_values = {
-        "ASTRA_OKX_ENV": selected_mode,
-        "OKX_IS_SIMULATED": "1" if selected_mode == "demo" else "0" if selected_mode else None,
+    env_values: dict[str, Any] = {
+        edition.env_var_name: selected_mode,
         "LLM_BASE_URL": data.get("llm_base_url"),
         "LLM_MODEL": data.get("llm_model"),
         "LLM_REASONING_EFFORT": data.get("llm_reasoning_effort"),
@@ -401,6 +461,8 @@ def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | N
         "ASTRA_SCALE_OUT_RATIO": str(data["scale_out_ratio"]) if data.get("scale_out_ratio") is not None else None,
         "ASTRA_SCALE_OUT_TRIGGER_ATR": str(data["scale_out_trigger_atr"]) if data.get("scale_out_trigger_atr") is not None else None,
     }
+    if edition.venue == "okx":
+        env_values["OKX_IS_SIMULATED"] = "1" if selected_mode == "demo" else "0" if selected_mode else None
     update_env(env_values)
     if data.get("order_mode"):
         os.environ["ASTRA_ORDER_MODE"] = data["order_mode"]
@@ -473,22 +535,26 @@ def admin_about(
     gw_status = {"version": GATEWAY_VERSION, "running": gw_running, "pid": pid or None, "stats": store.stats(), "event_health": store.event_health(), "scheduler": scheduler_snapshot(store)}
     current_v = get_version()
     update = update_details(dict(app_attr("update_status", update_status)()))
+    edition = get_edition()
+    channel_attr = f"{edition.venue}_invite_url"
+    channels_map = (
+        {}
+        if strict_promo_mode()
+        else {edition.venue: {"name": edition.display_name, "invite_url": getattr(settings, channel_attr, "")}}
+    )
     return {
-        "product": {"name": APP_NAME, "version": current_v, "control_plane": "ASTRA Gateway Runtime", "gateway_version": GATEWAY_VERSION},
+        "product": {"name": APP_NAME, "version": current_v, "control_plane": "ASTRA Gateway Runtime", "gateway_version": GATEWAY_VERSION, "edition": edition.venue},
         "runtime": {"python": platform.python_version(), "platform": platform.platform(), "backend_pid": os.getpid(), "gateway": gw_status},
         "components": [
             {"name": "FastAPI Control Plane", "version": current_v},
             {"name": "Gateway Event Runtime", "version": GATEWAY_VERSION},
             {"name": "SQLite", "version": __import__("sqlite3").sqlite_version},
         ],
-        "repository": {"url": APP_REPO, "branch": update.get("branch", ""), "commit": update.get("local", "")},
+        "repository": {"url": APP_REPO if edition.venue == "okx" else active_repo_url(), "branch": update.get("branch", ""), "commit": update.get("local", "")},
         "update": update,
         # 注册/返佣通道（后台「关于」页渲染成可复制入口）。
-        # ⚠️ URL 走 settings（可被 OKX_INVITE_URL 覆盖，便于分发副本替换）。
-        # Order attribution is managed separately in the OKX account settings.
-        "channels": {
-            "okx": {"name": "OKX", "invite_url": settings.okx_invite_url},
-        },
+        # ⚠️ URL 走 settings（可被 *_INVITE_URL 覆盖，便于分发副本替换）。
+        "channels": channels_map,
         "security": {"authentication": "PBKDF2-SHA256 + server-side sessions", "session_hours": 12, "plugin_policy": "builtin-only", "prompt_transport": "python-direct"},
     }
 
@@ -539,17 +605,29 @@ def system_setup_apply(
     if admin_auth.has_users():
         require_admin_header(x_astra_admin_token, x_astra_session)
 
+    edition = get_edition()
     env_updates: dict[str, str] = {}
-    is_live = payload.okx_env.lower() == "live"
-    env_updates["ASTRA_OKX_ENV"] = "live" if is_live else "demo"
+    raw_env = (payload.venue_env or payload.okx_env or "demo").strip().lower()
+    env_mode = raw_env if raw_env in edition.env_modes else "demo"
+    env_updates[edition.env_var_name] = env_mode
 
-    prefix = "OKX_LIVE_" if is_live else "OKX_DEMO_"
-    if payload.okx_api_key:
-        env_updates[f"{prefix}API_KEY"] = payload.okx_api_key.strip()
-    if payload.okx_secret_key:
-        env_updates[f"{prefix}SECRET_KEY"] = payload.okx_secret_key.strip()
-    if payload.okx_passphrase:
-        env_updates[f"{prefix}PASSPHRASE"] = payload.okx_passphrase.strip()
+    tier = "LIVE" if env_mode == "live" else ("TESTNET" if env_mode == "testnet" else "DEMO")
+    prefix = f"{edition.venue.upper()}_{tier}_"
+    ak = (payload.venue_api_key if payload.venue_api_key is not None else payload.okx_api_key).strip()
+    sk = (payload.venue_secret_key if payload.venue_secret_key is not None else payload.okx_secret_key).strip()
+    pp = (payload.venue_passphrase if payload.venue_passphrase is not None else payload.okx_passphrase).strip()
+    secret_updates: dict[str, str] = {}
+    if ak:
+        secret_updates[f"{prefix}API_KEY"] = ak
+    if sk:
+        secret_updates[f"{prefix}SECRET_KEY"] = sk
+    if pp and edition.requires_passphrase:
+        secret_updates[f"{prefix}PASSPHRASE"] = pp
+    if secret_updates:
+        if edition.venue == "okx":
+            env_updates.update(secret_updates)
+        else:
+            app_attr("save_secrets", save_secrets)(secret_updates)
 
     if payload.llm_base_url:
         env_updates["LLM_BASE_URL"] = payload.llm_base_url.strip()
@@ -672,7 +750,8 @@ def system_setup_apply(
 
     refresh_settings()
     audit_record("system.setup_wizard", "success", {
-        "env": env_updates.get("ASTRA_OKX_ENV"),
+        "edition": edition.venue,
+        "env": env_updates.get(edition.env_var_name),
         "risk": payload.risk_profile,
         "initial_capital": payload.initial_capital,
     })
@@ -775,6 +854,12 @@ PARTNER_CHANNEL_SPECS = (
     ("bitget", "Bitget", "bitget_invite_url", "bitget_invite_url_global", "15%"),
 )
 
+_EDITION_CHANNEL_SPEC_MAP = {
+    "okx": CHANNEL_SPECS,
+    "gate": (("gate", "Gate", "gate_invite_url", "gate_invite_url_global", "20%"),),
+    "binance": (("binance", "Binance", "binance_invite_url", "binance_invite_url_global", "20%"),),
+}
+
 
 def _build_channels(specs: tuple[tuple[str, str, str, str, str], ...]) -> list[dict[str, str]]:
     refresh_settings()
@@ -815,18 +900,19 @@ def _invite_code(url: str) -> str:
 
 
 def _channel_payload() -> list[dict[str, Any]]:
-    """OKX 系统官方通道的载荷。
-
-    订单经纪商归属在 OKX 账户设置中单独管理。
-    """
-    channels = _build_channels(CHANNEL_SPECS)
-    return channels
+    """当前专版主通道的载荷。"""
+    if strict_promo_mode():
+        return []
+    edition = get_edition()
+    specs = _EDITION_CHANNEL_SPEC_MAP.get(edition.venue, CHANNEL_SPECS)
+    return _build_channels(specs)
 
 
 def _partner_channel_payload() -> list[dict[str, Any]]:
-    """社区生态推广通道载荷（币安 / Gate 等；仅供开户返佣，不作为系统 API 执行渠道）。"""
-    channels = _build_channels(PARTNER_CHANNEL_SPECS)
-    return channels
+    """社区生态推广通道载荷（仅 OKX 主站非严格合规模式下返回）。"""
+    if strict_promo_mode() or get_edition().venue != "okx":
+        return []
+    return _build_channels(PARTNER_CHANNEL_SPECS)
 
 
 @router.get("/api/v1/referral-channels")

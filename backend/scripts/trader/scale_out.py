@@ -19,6 +19,9 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from astra_backend.editions import active_venue as _active_venue
+from astra_backend.exchanges.base import canonical_base
+
 try:
     from scripts.risk_constants import (
         SCALE_OUT_ENABLED,
@@ -60,7 +63,7 @@ def execute_scale_out_if_eligible(
         return False, "行情数据不完整"
 
     inst_id = str(f.get("instId", ""))
-    name = str(f.get("name", inst_id.split("-")[0]))
+    name = str(f.get("name") or canonical_base(inst_id) or inst_id.split("-")[0])
     cur_px = float(f.get("price", 0.0) or 0.0)
     atr = max(float(f.get("atr", 0.0) or 0.0), cur_px * 0.005)
     # ⚠️ 单位纪律：`ctVal`/`minSz`/尺寸精度优先取**持仓记录**上挂的值
@@ -192,12 +195,13 @@ def execute_scale_out_if_eligible(
 
     # 4. 执行定向市价平仓（带有 reduceOnly=True）
     close_side = "sell" if is_long else "buy"
-    pos_venue = str(curr_pos.get("venue") or curr_pos.get("exchange") or "okx").lower()
+    active_venue = _active_venue()
+    pos_venue = str(curr_pos.get("venue") or curr_pos.get("exchange") or active_venue).lower()
     
     order_success = False
     order_detail = ""
 
-    if pos_venue == "okx":
+    if pos_venue == active_venue:
         try:
             # clOrdId 前缀 `SO`（Scale-Out）：台账侧据此把"首批分批止盈"与
             # "AI 主动止盈平仓"分开 —— 旧实现只能按盈亏多少 `net_pnl>3.0` **猜**原因，
@@ -217,20 +221,22 @@ def execute_scale_out_if_eligible(
             order_detail = str(res)
         except Exception as exc:
             order_success = False
-            order_detail = f"OKX分批平仓异常: {exc}"
+            order_detail = f"{active_venue.upper()}分批平仓异常: {exc}"
     else:
-        # 已移除场所的历史持仓：instId 与 OKX 同名，绝不能把它的
-        # instId 交给 OKX 直签接口（平的是别人的仓）。只读留痕跳过，不抛异常、不平仓。
+        if active_venue == "okx":
+            executed_actions.append(
+                f"[{name}] 非 OKX 场所({pos_venue})历史持仓，只读跳过分批止盈（不下发任何交易所指令）")
+            return False, f"非 OKX 场所({pos_venue})，只读跳过"
         executed_actions.append(
-            f"[{name}] 非 OKX 场所({pos_venue})历史持仓，只读跳过分批止盈（不下发任何交易所指令）")
-        return False, f"非 OKX 场所({pos_venue})，只读跳过"
+            f"[{name}] 非 {active_venue.upper()} 场所({pos_venue})历史持仓，只读跳过分批止盈（不下发任何交易所指令）")
+        return False, f"非 {active_venue.upper()} 场所({pos_venue})，只读跳过"
 
     if not order_success:
         executed_actions.append(f"[{name}] ⚠️ 分批止盈市价平仓提交失败: {order_detail}")
         return False, "平仓提交失败"
 
     # 5. 原子级撤销旧 OCO / 保护单，避免超额单量穿仓反向开单与旧止损残留
-    if pos_venue == "okx":
+    if pos_venue == active_venue:
         try:
             pending_algos = okx_rest.pending_algo_orders(inst_id)
             old_algo_ids = [
@@ -249,7 +255,7 @@ def execute_scale_out_if_eligible(
     breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), prec)
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
 
-    if pos_venue == "okx" and ensure_cloud_position_protection and take_profit_px > 0:
+    if pos_venue == active_venue and ensure_cloud_position_protection and take_profit_px > 0:
         try:
             ensure_cloud_position_protection(
                 inst_id, pos_side, remaining_sz, take_profit_px, breakeven_sl
@@ -435,7 +441,8 @@ def _finalize_scale_out_after_leg_fill(
         "ratio": ratio, "entry_sz": entry_sz, "close_sz": close_sz, "remaining_sz": pos_sz,
         "entry_px": entry_px, "exit_px": exit_px, "tp1_px": tp1_px,
         "realized_pnl": round(realized_pnl, 4), "fee": round(fee_val, 4),
-        "breakeven_sl": breakeven_sl, "venue": "okx",
+        "breakeven_sl": breakeven_sl,
+        "venue": str(curr_pos.get("venue") or curr_pos.get("exchange") or _active_venue()).lower(),
     })
 
     if record_trade and close_trade_payload:

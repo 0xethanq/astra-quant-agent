@@ -9,7 +9,16 @@ FROM node:26-slim AS frontend-builder
 
 WORKDIR /build
 
-ENV NODE_ENV=development
+ARG ASTRA_EDITION=okx
+ARG ASTRA_SITE_URL=""
+ARG ASTRA_REPO_URL=""
+ARG ASTRA_STRICT_PROMO_MODE=0
+
+ENV NODE_ENV=development \
+    VITE_ASTRA_EDITION=${ASTRA_EDITION} \
+    ASTRA_SITE_URL=${ASTRA_SITE_URL} \
+    ASTRA_REPO_URL=${ASTRA_REPO_URL} \
+    ASTRA_STRICT_PROMO_MODE=${ASTRA_STRICT_PROMO_MODE}
 
 # 先安装依赖利用 Docker 缓存层
 COPY frontend/package.json frontend/package-lock.json ./
@@ -67,8 +76,17 @@ RUN mkdir -p /app/backend/data /app/backend/logs /app/backend/backups
 # 入口脚本赋予可执行权限
 RUN chmod +x /app/backend/deploy/docker-entrypoint.sh
 
+ARG ASTRA_EDITION=okx
+ARG ASTRA_SITE_URL=""
+ARG ASTRA_REPO_URL=""
+ARG ASTRA_STRICT_PROMO_MODE=0
 ARG ASTRA_BUILD_REVISION=""
-LABEL org.opencontainers.image.revision=${ASTRA_BUILD_REVISION}
+ENV ASTRA_EDITION=${ASTRA_EDITION} \
+    ASTRA_SITE_URL=${ASTRA_SITE_URL} \
+    ASTRA_REPO_URL=${ASTRA_REPO_URL} \
+    ASTRA_STRICT_PROMO_MODE=${ASTRA_STRICT_PROMO_MODE}
+LABEL org.opencontainers.image.revision=${ASTRA_BUILD_REVISION} \
+      org.astraquant.edition=${ASTRA_EDITION}
 RUN printf '%s\n' "$ASTRA_BUILD_REVISION" > /app/.astra-revision
 
 # 暴露 FastAPI 控制面端口

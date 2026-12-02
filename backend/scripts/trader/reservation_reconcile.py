@@ -51,6 +51,14 @@ import time
 from typing import Any, Callable, Dict, Optional, Set
 
 
+def _norm_base(raw_inst: str) -> str:
+    base = str(raw_inst or "").split("-")[0].split("_")[0].upper()
+    for quote in ("USDT", "USDC", "USD"):
+        if base.endswith(quote) and len(base) > len(quote):
+            base = base[: -len(quote)]
+    return base
+
+
 def utc_age_seconds(ts_str: str, now_utc: float) -> float:
     """SQLite CURRENT_TIMESTAMP（UTC 'YYYY-MM-DD HH:MM:SS'）→ 秒龄。
 
@@ -125,11 +133,11 @@ def reconcile_reservation_ledger(
     except Exception as exc:
         print(f"[预留对账] warn 台账不可读，本周期跳过（不强行释放）: {exc}")
         return 0
-    # 同所同环境的真实持仓索引：venue → {base: posSide}（OKX 持仓字典是 instId→p）
+    # 同所同环境的真实持仓索引：venue → {base: posSide}
     live_by_venue: Dict[str, set] = {}
     for inst_id, p in (real_pos_dict or {}).items():
-        v = "okx"  # 主循环持仓字典当前仅 OKX 直签链
-        base = str(inst_id).split("-")[0].upper()
+        v = str(p.get("venue") or "okx").lower() if isinstance(p, dict) else "okx"
+        base = _norm_base(inst_id)
         side = str(p.get("posSide", "net")).lower()
         live_by_venue.setdefault(v, set()).add(f"{base}:{side}")
     # 非 OKX 场所快照——有仓则对应意图必须保留（登记表只剩 OKX ⇒ 今天是空快照，
@@ -157,10 +165,7 @@ def reconcile_reservation_ledger(
     # 调用方可能给原生拼写），且基名匹配对非 USDT 报价合约更稳（见 `QUOTE_ASSUMPTION`）。
     pending_bases = set()
     for _p_inst in pending:
-        _p_base = str(_p_inst).split("-")[0].split("_")[0].upper()
-        for _p_quote in ("USDT", "USDC", "USD"):
-            if _p_base.endswith(_p_quote) and len(_p_base) > len(_p_quote):
-                _p_base = _p_base[: -len(_p_quote)]
+        _p_base = _norm_base(_p_inst)
         if _p_base:
             pending_bases.add(_p_base)
     released_n = 0
@@ -171,7 +176,7 @@ def reconcile_reservation_ledger(
             inst_id = parts[0] if parts else ""
             pos_side = ("long" if "LONG" in intent.upper()
                         else "short" if "SHORT" in intent.upper() else "net")
-            base = inst_id.split("-")[0].upper()
+            base = _norm_base(inst_id)
             venue = str(row.get("venue") or "").lower()
             # ⚠️ 挂单保留判据必须**跨所**（第一百一十五刀修）：原判据只认
             # `venue == "okx" and inst_id in pending`，把其它场所整体排除在"有挂单

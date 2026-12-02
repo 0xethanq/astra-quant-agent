@@ -1,0 +1,1124 @@
+"""Binance USDⓈ-M perpetual normalized REST facade matching ``scripts/okx_rest.py``."""
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Mapping, Sequence
+
+from astra_backend.exchanges.base import canonical_base
+from astra_backend.exchanges.binance import BinanceAPIError, BinanceAdapter
+from astra_backend.math_utils import safe_float
+
+try:
+    from scripts.okx_runtime import OKXEnvironment, current_environment
+except ImportError:  # pragma: no cover - scripts/ on sys.path
+    from okx_runtime import OKXEnvironment, current_environment
+
+logger = logging.getLogger("binance_rest")
+
+_WORKING_TYPE_MAP = {
+    "last": "CONTRACT_PRICE",
+    "mark": "MARK_PRICE",
+    "index": "MARK_PRICE",
+}
+
+
+def _not_configured_exc(msg: str):
+    try:
+        from scripts.okx_rest import OKXNotConfigured
+    except ImportError:
+        from okx_rest import OKXNotConfigured
+    return OKXNotConfigured(msg)
+
+
+def _norm_inst(inst_id: str | None) -> str:
+    if not inst_id:
+        return ""
+    base = canonical_base(inst_id)
+    return f"{base}USDT" if base else str(inst_id).strip().upper()
+
+
+def _resolve_env(env: OKXEnvironment | None = None) -> OKXEnvironment:
+    selected = env or current_environment()
+    if not selected.configured:
+        raise _not_configured_exc(
+            f"Binance {selected.mode.upper()} API Key 未配置：Binance USDⓈ-M 直签是唯一私有通道（fail-closed）"
+        )
+    return selected
+
+
+def _adapter_for(selected: OKXEnvironment) -> BinanceAdapter:
+    return BinanceAdapter(environment=selected.mode)
+
+
+def _working_type(trigger_px_type: str | None) -> str:
+    key = str(trigger_px_type or "mark").strip().lower()
+    return _WORKING_TYPE_MAP.get(key, "MARK_PRICE")
+
+
+def _fmt_num(val: Any) -> str:
+    if val in (None, ""):
+        return ""
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return str(val)
+    txt = f"{f:.12f}".rstrip("0").rstrip(".")
+    return txt or "0"
+
+
+def _normalize_pos_row(raw: Mapping[str, Any]) -> dict[str, Any]:
+    symbol = str(raw.get("symbol") or "")
+    amt = safe_float(raw.get("positionAmt"), 0.0)
+    pside_raw = str(raw.get("positionSide") or "BOTH").strip().upper()
+    if pside_raw in ("LONG", "SHORT"):
+        pos_side = pside_raw.lower()
+    else:
+        pos_side = "long" if amt >= 0 else "short"
+    pos_abs = abs(amt)
+    entry_px = safe_float(raw.get("entryPrice"), 0.0)
+    mark_px = safe_float(raw.get("markPrice"), 0.0)
+    upl = safe_float(raw.get("unRealizedProfit"), 0.0)
+    lever = safe_float(raw.get("leverage"), 1.0) or 1.0
+    notional = abs(safe_float(raw.get("notional"), 0.0))
+    if notional <= 0 and pos_abs > 0 and mark_px > 0:
+        notional = pos_abs * mark_px
+    margin = safe_float(
+        raw.get("positionInitialMargin") or raw.get("initialMargin") or raw.get("isolatedMargin"),
+        0.0,
+    )
+    if margin <= 0 and notional > 0 and lever > 0:
+        margin = notional / lever
+    mgn_mode = "isolated" if "isolat" in str(raw.get("marginType") or "").lower() else "cross"
+    u_ms = int(safe_float(raw.get("updateTime"), 0.0))
+    return {
+        "instId": symbol,
+        "instType": "SWAP",
+        "posId": f"{symbol}_{pos_side}",
+        "posSide": pos_side,
+        "pos": _fmt_num(pos_abs),
+        "availPos": _fmt_num(pos_abs),
+        "avgPx": _fmt_num(entry_px) if entry_px else "0",
+        "markPx": _fmt_num(mark_px) if mark_px else "0",
+        "upl": _fmt_num(upl),
+        "lever": _fmt_num(lever),
+        "margin": _fmt_num(round(margin, 4)),
+        "imr": _fmt_num(round(margin, 4)),
+        "notionalUsd": _fmt_num(round(notional, 4)),
+        "mgnMode": mgn_mode,
+        "liqPx": _fmt_num(raw.get("liquidationPrice")) if safe_float(raw.get("liquidationPrice"), 0.0) > 0 else "",
+        "cTime": str(u_ms),
+        "uTime": str(u_ms),
+        "venue": "binance",
+        "_raw": dict(raw),
+    }
+
+
+def _normalize_order_row(raw: Mapping[str, Any]) -> dict[str, Any]:
+    symbol = str(raw.get("symbol") or "")
+    orig_qty = safe_float(raw.get("origQty"), 0.0)
+    exec_qty = safe_float(raw.get("executedQty"), 0.0)
+    status = str(raw.get("status") or "").strip().upper()
+    if status == "NEW":
+        okx_state = "live"
+    elif status == "PARTIALLY_FILLED":
+        okx_state = "partially_filled"
+    elif status == "FILLED":
+        okx_state = "filled"
+    elif status in ("CANCELED", "CANCELLED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED"):
+        okx_state = "canceled"
+    else:
+        okx_state = status.lower() or "live"
+
+    otype_raw = str(raw.get("type") or raw.get("origType") or "LIMIT").strip().upper()
+    tif = str(raw.get("timeInForce") or "").strip().upper()
+    if otype_raw == "MARKET":
+        ord_type = "market"
+    elif tif == "GTX":
+        ord_type = "post_only"
+    elif tif == "IOC":
+        ord_type = "ioc"
+    else:
+        ord_type = otype_raw.lower()
+
+    side = str(raw.get("side") or "BUY").strip().lower()
+    pside_raw = str(raw.get("positionSide") or "BOTH").strip().upper()
+    is_reduce = bool(raw.get("reduceOnly"))
+    if pside_raw in ("LONG", "SHORT"):
+        pos_side = pside_raw.lower()
+    elif is_reduce:
+        pos_side = "short" if side == "buy" else "long"
+    else:
+        pos_side = "long" if side == "buy" else "short"
+
+    c_ms = int(safe_float(raw.get("time") or raw.get("createTime"), 0.0))
+    u_ms = int(safe_float(raw.get("updateTime") or c_ms, 0.0))
+    return {
+        "instId": symbol,
+        "instType": "SWAP",
+        "ordId": str(raw.get("orderId") or ""),
+        "clOrdId": str(raw.get("clientOrderId") or ""),
+        "side": side,
+        "posSide": pos_side,
+        "ordType": ord_type,
+        "sz": _fmt_num(orig_qty),
+        "accFillSz": _fmt_num(exec_qty),
+        "px": str(raw.get("price") or "0"),
+        "avgPx": str(raw.get("avgPrice") or raw.get("price") or "0"),
+        "reduceOnly": "true" if is_reduce else "false",
+        "state": okx_state,
+        "cTime": str(c_ms),
+        "uTime": str(u_ms),
+        "fee": "0",
+        "pnl": "0",
+        "sCode": "0",
+        "sMsg": "",
+        "venue": "binance",
+    }
+
+
+def balances(ccy: str | None = None, *, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    snap = adapter.account_snapshot(env=selected)
+    raw = snap.get("raw") if isinstance(snap.get("raw"), dict) else {}
+    wallet = safe_float(raw.get("totalWalletBalance"), snap.get("wallet_usdt", 0.0))
+    upl = safe_float(raw.get("totalUnrealizedProfit"), snap.get("unrealized_pnl", 0.0))
+    equity = safe_float(raw.get("totalMarginBalance"), snap.get("equity_usdt", wallet + upl))
+    avail = safe_float(raw.get("availableBalance"), snap.get("available_usdt", 0.0))
+    eq_s = _fmt_num(equity) or "0"
+    wallet_s = _fmt_num(wallet) or "0"
+    avail_s = _fmt_num(avail) or "0"
+    upl_s = _fmt_num(upl) or "0"
+    return [{
+        "totalEq": eq_s,
+        "details": [{
+            "ccy": "USDT",
+            "eq": eq_s,
+            "cashBal": wallet_s,
+            "availEq": avail_s,
+            "availBal": avail_s,
+            "upl": upl_s,
+        }],
+    }]
+
+
+def positions(
+    *,
+    inst_type: str = "SWAP",
+    inst_id: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id) if inst_id else None
+    params = {"symbol": target} if target else None
+    try:
+        raw_rows = adapter.signed_request("GET", "/fapi/v3/positionRisk", params=params, env=selected)
+    except BinanceAPIError as exc:
+        if exc.status == 404:
+            raw_rows = adapter.signed_request("GET", "/fapi/v2/positionRisk", params=params, env=selected)
+        else:
+            raise
+    out: list[dict[str, Any]] = []
+    for row in raw_rows if isinstance(raw_rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        if abs(safe_float(row.get("positionAmt"), 0.0)) < 1e-12:
+            continue
+        norm = _normalize_pos_row(row)
+        if target and norm["instId"] != target:
+            continue
+        out.append(norm)
+    return out
+
+
+def position(
+    inst_id: str,
+    *,
+    inst_type: str = "SWAP",
+    env: OKXEnvironment | None = None,
+) -> dict[str, Any] | None:
+    rows = positions(inst_type=inst_type, inst_id=inst_id, env=env)
+    return rows[0] if rows else None
+
+
+def pending_orders(
+    inst_id: str | None = None,
+    *,
+    inst_type: str = "SWAP",
+    ord_type: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id) if inst_id else None
+    rows = adapter.open_orders(symbol=target, env=selected) if hasattr(adapter, "open_orders") else []
+    normalized = [_normalize_order_row(r) for r in rows]
+    if ord_type:
+        want = str(ord_type).strip().lower()
+        normalized = [r for r in normalized if r.get("ordType") == want]
+    return normalized
+
+
+def _pool_symbols() -> list[str]:
+    try:
+        from scripts.instrument_pool import BINANCE_DEFAULT_INSTRUMENTS, load_instruments
+
+        pool = load_instruments()
+        syms = [
+            _norm_inst(item.get("instId") or item.get("name"))
+            for item in pool
+            if isinstance(item, Mapping)
+        ]
+        if syms:
+            return list(dict.fromkeys(s for s in syms if s))
+        return [str(x["instId"]) for x in BINANCE_DEFAULT_INSTRUMENTS]
+    except Exception:
+        return ["BTCUSDT", "ETHUSDT"]
+
+
+def orders_history(
+    *,
+    inst_type: str = "SWAP",
+    inst_id: str | None = None,
+    state: str | None = None,
+    begin: Any = None,
+    end: Any = None,
+    limit: int = 100,
+    after: str | None = None,
+    before: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    symbols = [_norm_inst(inst_id)] if inst_id else _pool_symbols()
+    per_sym_limit = max(20, int(limit or 100)) if inst_id else min(50, int(limit or 50))
+    rows: list[dict[str, Any]] = []
+    for sym in symbols:
+        if not sym:
+            continue
+        try:
+            batch = adapter.fetch_orders_history(symbol=sym, limit=per_sym_limit, env=selected)
+        except Exception:
+            if inst_id:
+                raise
+            continue
+        rows.extend(_normalize_order_row(r) for r in batch if isinstance(r, Mapping))
+    if state:
+        rows = [r for r in rows if r.get("state") == state]
+    rows.sort(key=lambda r: int(r.get("uTime") or 0), reverse=True)
+    return rows[: int(limit or 100)]
+
+
+def fills(
+    *,
+    inst_type: str = "SWAP",
+    inst_id: str | None = None,
+    begin: Any = None,
+    end: Any = None,
+    limit: int = 100,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    symbols = [_norm_inst(inst_id)] if inst_id else _pool_symbols()
+    out: list[dict[str, Any]] = []
+    for sym in symbols:
+        if not sym:
+            continue
+        try:
+            batch = adapter.fetch_user_trades(symbol=sym, limit=int(limit or 100), env=selected)
+        except Exception:
+            if inst_id:
+                raise
+            continue
+        for r in batch:
+            out.append({
+                "instId": str(r.get("symbol") or sym),
+                "ordId": str(r.get("orderId") or ""),
+                "tradeId": str(r.get("id") or ""),
+                "side": str(r.get("side") or "").lower(),
+                "fillPx": str(r.get("price") or "0"),
+                "fillSz": _fmt_num(abs(safe_float(r.get("qty"), 0.0))),
+                "fee": _fmt_num(-abs(safe_float(r.get("commission"), 0.0))),
+                "ts": str(int(safe_float(r.get("time"), 0.0))),
+                "venue": "binance",
+            })
+    out.sort(key=lambda r: int(r.get("ts") or 0), reverse=True)
+    return out[: int(limit or 100)]
+
+
+def bills(
+    *,
+    inst_type: str | None = None,
+    inst_id: str | None = None,
+    mgn_mode: str | None = None,
+    type: str | None = None,
+    ccy: str | None = None,
+    begin: Any = None,
+    end: Any = None,
+    limit: int = 100,
+    before: str | None = None,
+    after: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id) if inst_id else None
+    rows = adapter.fetch_income(symbol=target, limit=int(limit or 100), env=selected)
+    out = []
+    for r in rows:
+        t_ms = int(safe_float(r.get("time"), 0.0))
+        out.append({
+            "billId": str(r.get("tranId") or f"{t_ms}_{r.get('incomeType')}"),
+            "ccy": str(r.get("asset") or "USDT"),
+            "type": str(r.get("incomeType") or ""),
+            "balChg": str(r.get("income") or "0"),
+            "bal": "0",
+            "ts": str(t_ms),
+            "notes": str(r.get("info") or r.get("symbol") or ""),
+        })
+    return out
+
+
+def positions_history(
+    *,
+    inst_type: str = "SWAP",
+    inst_id: str | None = None,
+    limit: int = 100,
+    after: str | None = None,
+    before: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    """Reconstruct closed-position records from Binance ``/fapi/v1/userTrades`` fills."""
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    end_ms = int(after) if (after and str(after).isdigit()) else None
+
+    if inst_id:
+        symbols = [_norm_inst(inst_id)]
+    else:
+        seen_syms: list[str] = []
+        try:
+            incomes = adapter.fetch_income(income_type="REALIZED_PNL", limit=100, env=selected)
+            for inc in incomes:
+                sym = str(inc.get("symbol") or "").strip().upper()
+                if sym and sym not in seen_syms:
+                    seen_syms.append(sym)
+        except Exception:
+            pass
+        for sym in _pool_symbols():
+            if sym and sym not in seen_syms:
+                seen_syms.append(sym)
+        symbols = seen_syms
+
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for sym in symbols:
+        if not sym:
+            continue
+        try:
+            trades = adapter.fetch_user_trades(
+                symbol=sym,
+                limit=min(500, max(int(limit or 100) * 3, 100)),
+                end_time=(end_ms - 1) if end_ms else None,
+                env=selected,
+            )
+        except Exception:
+            if inst_id:
+                raise
+            continue
+        for tr in trades:
+            rpnl = safe_float(tr.get("realizedPnl"), 0.0)
+            if abs(rpnl) <= 1e-12:
+                continue
+            ts_ms = int(safe_float(tr.get("time"), 0.0))
+            if end_ms is not None and ts_ms >= end_ms:
+                continue
+            oid = str(tr.get("orderId") or tr.get("id") or ts_ms)
+            symbol = str(tr.get("symbol") or sym)
+            key = (symbol, oid)
+            qty = abs(safe_float(tr.get("qty"), 0.0))
+            px = safe_float(tr.get("price"), 0.0)
+            comm = -abs(safe_float(tr.get("commission"), 0.0))
+            pside_raw = str(tr.get("positionSide") or "BOTH").strip().upper()
+            side_raw = str(tr.get("side") or "").strip().upper()
+            if pside_raw in ("LONG", "SHORT"):
+                direction = pside_raw.lower()
+            else:
+                # One-Way mode: closing a long sells; closing a short buys
+                direction = "long" if side_raw == "SELL" else "short"
+
+            bucket = grouped.setdefault(
+                key,
+                {
+                    "symbol": symbol,
+                    "order_id": oid,
+                    "direction": direction,
+                    "qty": 0.0,
+                    "quote": 0.0,
+                    "realized_pnl": 0.0,
+                    "fee": 0.0,
+                    "min_ts": ts_ms,
+                    "max_ts": ts_ms,
+                },
+            )
+            bucket["qty"] += qty
+            bucket["quote"] += qty * px
+            bucket["realized_pnl"] += rpnl
+            bucket["fee"] += comm
+            if ts_ms < bucket["min_ts"]:
+                bucket["min_ts"] = ts_ms
+            if ts_ms > bucket["max_ts"]:
+                bucket["max_ts"] = ts_ms
+
+    out: list[dict[str, Any]] = []
+    for item in grouped.values():
+        qty = item["qty"]
+        close_px = (item["quote"] / qty) if qty > 0 else 0.0
+        rpnl = item["realized_pnl"]
+        if qty > 0 and close_px > 0:
+            if item["direction"] == "long":
+                open_px = max(0.0, close_px - (rpnl / qty))
+            else:
+                open_px = max(0.0, close_px + (rpnl / qty))
+        else:
+            open_px = 0.0
+        u_ms = item["max_ts"]
+        c_ms = item["min_ts"]
+        out.append({
+            "posId": f"{item['symbol']}_{item['order_id']}_{u_ms}",
+            "instId": item["symbol"],
+            "direction": item["direction"],
+            "posSide": item["direction"],
+            "openAvgPx": _fmt_num(round(open_px, 6)) if open_px > 0 else "0",
+            "closeAvgPx": _fmt_num(round(close_px, 6)) if close_px > 0 else "0",
+            "closeTotalPos": _fmt_num(qty),
+            "realizedPnl": _fmt_num(round(rpnl, 6)),
+            "fee": _fmt_num(round(item["fee"], 6)),
+            "fundingFee": "0",
+            "cTime": str(c_ms),
+            "uTime": str(u_ms),
+            "_raw": {
+                "orderId": item["order_id"],
+                "symbol": item["symbol"],
+                "qty": qty,
+                "realizedPnl": rpnl,
+                "commission": item["fee"],
+            },
+        })
+    out.sort(key=lambda r: int(r.get("uTime") or 0), reverse=True)
+    return out[: int(limit or 100)]
+
+
+def set_leverage(
+    inst_id: str,
+    lever: Any,
+    *,
+    mgn_mode: str = "cross",
+    pos_side: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    res = (
+        adapter.set_leverage(target, float(lever), margin_mode=mgn_mode, env=selected)
+        if hasattr(adapter, "set_leverage")
+        else {}
+    )
+    return [res] if isinstance(res, dict) else (list(res) if isinstance(res, list) else [])
+
+
+def ticker(inst_id: str, *, env: OKXEnvironment | None = None) -> dict[str, Any] | None:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    data = adapter.fetch_ticker(target)
+    if not data:
+        return None
+    last = safe_float(data.get("last"), 0.0)
+    return {
+        "instId": target,
+        "last": _fmt_num(last) if last else "0",
+        "bidPx": _fmt_num(data.get("bid")) if data.get("bid") else "",
+        "askPx": _fmt_num(data.get("ask")) if data.get("ask") else "",
+        "open24h": _fmt_num(data.get("open_24h")) if data.get("open_24h") else "",
+        "high24h": _fmt_num(data.get("high_24h")) if data.get("high_24h") else "",
+        "low24h": _fmt_num(data.get("low_24h")) if data.get("low_24h") else "",
+        "ts": str(data.get("ts_ms") or int(time.time() * 1000)),
+        "venue": "binance",
+    }
+
+
+def funding_rate(inst_id: str, *, env: OKXEnvironment | None = None) -> dict[str, Any] | None:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    prem = adapter.fetch_premium_index(target)
+    if not isinstance(prem, dict):
+        return None
+    fr = prem.get("lastFundingRate")
+    return {
+        "instId": target,
+        "fundingRate": str(fr if fr is not None else "0"),
+        "nextFundingRate": str(fr if fr is not None else "0"),
+        "fundingTime": str(int(safe_float(prem.get("nextFundingTime"), 0.0))),
+        "venue": "binance",
+    }
+
+
+def place_order(
+    inst_id: str,
+    side: str,
+    size: Any,
+    *,
+    pos_side: str | None = None,
+    td_mode: str = "cross",
+    ord_type: str = "limit",
+    px: Any = None,
+    cl_ord_id: str | None = None,
+    reduce_only: bool | None = None,
+    target_adj: Any = None,
+    attach_tp: Any = None,
+    attach_sl: Any = None,
+    attach_tp_ord_px: Any = "-1",
+    attach_sl_ord_px: Any = "-1",
+    attach_trigger_px_type: str = "mark",
+    attach_algo_ords: Sequence[Mapping[str, Any]] | None = None,
+    extra: Mapping[str, Any] | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    otype = str(ord_type or "limit").strip().lower()
+    if otype == "market":
+        b_otype, b_tif, price_val = "MARKET", "GTC", None
+    elif otype == "post_only":
+        b_otype, b_tif, price_val = "LIMIT", "GTX", float(px) if px not in (None, "") else None
+    elif otype == "ioc":
+        b_otype, b_tif, price_val = "LIMIT", "IOC", float(px) if px not in (None, "") else None
+    else:
+        b_otype, b_tif, price_val = "LIMIT", "GTC", float(px) if px not in (None, "") else None
+
+    pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "one_way"
+    explicit_pside: str | None = None
+    if pmode == "hedge":
+        if pos_side and str(pos_side).strip().lower() in ("long", "short"):
+            explicit_pside = str(pos_side).strip().upper()
+        else:
+            if reduce_only:
+                explicit_pside = "SHORT" if str(side).lower() in ("buy", "long") else "LONG"
+            else:
+                explicit_pside = "LONG" if str(side).lower() in ("buy", "long") else "SHORT"
+
+    qty_val = safe_float(size, 0.0)
+    res = adapter.place_order(
+        target,
+        side=side,
+        quantity=qty_val,
+        price=price_val,
+        order_type=b_otype,
+        tif=b_tif,
+        position_side=explicit_pside,
+        reduce_only=bool(reduce_only),
+        client_order_id=cl_ord_id or "",
+        env=selected,
+    )
+    oid = str(res.get("orderId") or "")
+    out_row = {
+        "ordId": oid,
+        "clOrdId": str(res.get("clientOrderId") or cl_ord_id or ""),
+        "instId": target,
+        "sCode": "0",
+        "sMsg": "",
+        "status": str(res.get("status") or ""),
+        "venue": "binance",
+    }
+
+    tp_val = attach_tp
+    sl_val = attach_sl
+    if tp_val is None and sl_val is None and attach_algo_ords:
+        leg0 = dict(attach_algo_ords[0])
+        tp_val = leg0.get("tpTriggerPx")
+        sl_val = leg0.get("slTriggerPx")
+
+    is_filled = str(res.get("status") or "").strip().upper() == "FILLED"
+    if is_filled and (tp_val is not None or sl_val is not None) and not reduce_only:
+        inferred_pos_side = str(pos_side or ("long" if str(side).lower() in ("buy", "long") else "short")).lower()
+        close_side = "sell" if inferred_pos_side == "long" else "buy"
+        try:
+            place_algo_oco(
+                target,
+                close_side,
+                qty_val,
+                pos_side=inferred_pos_side,
+                td_mode=td_mode,
+                tp_trigger_px=tp_val or 0,
+                sl_trigger_px=sl_val or 0,
+                trigger_px_type=attach_trigger_px_type,
+                env=selected,
+            )
+        except Exception as exc:
+            logger.warning("Binance post-fill immediate protection failed for %s: %s", target, exc)
+
+    return [out_row]
+
+
+def cancel_order(
+    inst_id: str,
+    ord_id: str,
+    *,
+    cl_ord_id: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    adapter.cancel_order(target, ord_id, client_order_id=cl_ord_id, env=selected)
+    return [{"ordId": str(ord_id), "clOrdId": cl_ord_id or "", "sCode": "0", "sMsg": ""}]
+
+
+def amend_order(
+    inst_id: str,
+    ord_id: str,
+    *,
+    new_px: Any = None,
+    new_sz: Any = None,
+    req_id: str | None = None,
+    req_tx_id: str | None = None,
+    attach_algo_ords: Sequence[Mapping[str, Any]] | None = None,
+    cxl_on_fail: bool | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    existing = adapter.fetch_order(target, ord_id, env=selected) or {}
+    side = str(existing.get("side") or "BUY").upper()
+    qty = new_sz if new_sz is not None else existing.get("origQty")
+    px = new_px if new_px is not None else existing.get("price")
+    if qty in (None, "") or px in (None, ""):
+        raise ValueError("Binance PUT /fapi/v1/order requires both price and quantity")
+    adapter.amend_order(target, ord_id, side=side, quantity=qty, price=px, env=selected)
+    return [{"ordId": str(ord_id), "sCode": "0", "sMsg": ""}]
+
+
+def place_algo_oco(
+    inst_id: str,
+    side: str,
+    size: Any,
+    *,
+    pos_side: str,
+    td_mode: str = "cross",
+    tp_trigger_px: Any,
+    sl_trigger_px: Any,
+    tp_ord_px: Any = "-1",
+    sl_ord_px: Any = "-1",
+    reduce_only: bool = True,
+    cxl_on_close_pos: bool = True,
+    trigger_px_type: str = "mark",
+    extra: Mapping[str, Any] | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    pside = str(pos_side or ("long" if str(side).lower() == "sell" else "short")).lower()
+
+    tp_num = safe_float(tp_trigger_px, 0.0)
+    sl_num = safe_float(sl_trigger_px, 0.0)
+    if tp_num <= 0 and sl_num <= 0:
+        raise ValueError("place_algo_oco requires tp_trigger_px and/or sl_trigger_px")
+
+    req_sz = safe_float(size, 0.0)
+    partial_qty: Any = None
+    if req_sz > 0:
+        try:
+            matching_pos = [
+                p for p in positions(inst_id=target, env=selected)
+                if str(p.get("posSide") or "net").lower() in {pside, "net"}
+            ]
+            if matching_pos:
+                pos_qty = safe_float(matching_pos[0].get("pos"), 0.0)
+                if 0 < req_sz < (pos_qty - 1e-12):
+                    partial_qty = req_sz
+        except Exception:
+            pass
+
+    pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "one_way"
+    placed = adapter.attach_protective_orders(
+        target,
+        pside,
+        tp_px=tp_num if tp_num > 0 else None,
+        sl_px=sl_num if sl_num > 0 else None,
+        working_type=_working_type(trigger_px_type),
+        position_mode=pmode,
+        quantity=partial_qty,
+        env=selected,
+    )
+    sl_id = str(placed.get("sl") or "")
+    tp_id = str(placed.get("tp") or "")
+    algo_id = f"{sl_id}|{tp_id}" if (sl_id and tp_id) else (sl_id or tp_id)
+    return [{
+        "algoId": algo_id,
+        "slAlgoId": sl_id,
+        "tpAlgoId": tp_id,
+        "instId": target,
+        "sCode": "0",
+        "sMsg": "",
+    }]
+
+
+def _infer_algo_role_and_side(
+    raw: Mapping[str, Any],
+    pos_by_key: Mapping[tuple[str, str], float],
+) -> tuple[str, str, float]:
+    symbol = str(raw.get("symbol") or "")
+    pside_raw = str(raw.get("positionSide") or "BOTH").strip().upper()
+    side_raw = str(raw.get("side") or "").strip().upper()
+    otype_raw = str(raw.get("orderType") or raw.get("type") or "").strip().upper()
+
+    if pside_raw in ("LONG", "SHORT"):
+        pos_side = pside_raw.lower()
+    elif side_raw == "SELL":
+        pos_side = "long"
+    elif side_raw == "BUY":
+        pos_side = "short"
+    else:
+        pos_side = "long"
+
+    qty_val = safe_float(raw.get("quantity"), 0.0)
+    covered = abs(qty_val) if qty_val > 0 else pos_by_key.get((symbol, pos_side), 0.0)
+
+    if "TAKE_PROFIT" in otype_raw:
+        kind = "tp"
+    elif "STOP" in otype_raw or "TRAILING" in otype_raw:
+        kind = "sl"
+    else:
+        kind = "sl"
+    return pos_side, kind, covered
+
+
+def pending_algo_orders(
+    inst_id: str | None = None,
+    *,
+    inst_type: str = "SWAP",
+    ord_type: str = "oco",
+    limit: int = 100,
+    before: str | None = None,
+    after: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id) if inst_id else None
+    raw_rows = adapter.fetch_open_algo_orders(target, env=selected)
+    if not raw_rows:
+        return []
+
+    pos_by_key: dict[tuple[str, str], float] = {}
+    try:
+        for p in positions(inst_id=target, env=selected):
+            pos_by_key[(str(p.get("instId") or ""), str(p.get("posSide") or "net").lower())] = safe_float(p.get("pos"), 0.0)
+    except Exception:
+        pass
+
+    buckets: dict[tuple[str, str, float], dict[str, list[dict[str, Any]]]] = {}
+    for row in raw_rows:
+        symbol = str(row.get("symbol") or target or "")
+        pos_side, kind, covered = _infer_algo_role_and_side(row, pos_by_key)
+        aid = str(row.get("algoId") or row.get("clientAlgoId") or "")
+        trig_px = str(row.get("triggerPrice") or "")
+        c_ms = int(safe_float(row.get("createTime"), 0.0))
+        entry = {
+            "id": aid,
+            "px": trig_px,
+            "cTime": c_ms,
+            "symbol": symbol,
+            "qty": safe_float(row.get("quantity"), 0.0),
+            "close_pos": bool(row.get("closePosition")),
+        }
+        group = buckets.setdefault((symbol, pos_side, round(covered, 8)), {"sl": [], "tp": []})
+        if kind == "tp":
+            group["tp"].append(entry)
+        else:
+            group["sl"].append(entry)
+
+    out: list[dict[str, Any]] = []
+    for (symbol, pos_side, covered), group in buckets.items():
+        sl_legs = sorted(group["sl"], key=lambda r: (r["cTime"], r["id"]))
+        tp_legs = sorted(group["tp"], key=lambda r: (r["cTime"], r["id"]))
+        close_side = "sell" if pos_side == "long" else "buy"
+        pair_count = min(len(sl_legs), len(tp_legs))
+        for i in range(pair_count):
+            sl_row = sl_legs[i]
+            tp_row = tp_legs[i]
+            sz_str = _fmt_num(covered) if covered > 0 else "0"
+            out.append({
+                "algoId": f"{sl_row['id']}|{tp_row['id']}",
+                "slAlgoId": sl_row["id"],
+                "tpAlgoId": tp_row["id"],
+                "instId": symbol,
+                "posSide": pos_side,
+                "side": close_side,
+                "ordType": "oco",
+                "sz": sz_str,
+                "actualSz": sz_str,
+                "slTriggerPx": sl_row["px"],
+                "tpTriggerPx": tp_row["px"],
+                "slOrdPx": "-1",
+                "tpOrdPx": "-1",
+                "reduceOnly": "true",
+                "state": "live",
+                "cTime": str(min(sl_row["cTime"], tp_row["cTime"])),
+                "venue": "binance",
+            })
+        for sl_row in sl_legs[pair_count:]:
+            sz_str = _fmt_num(covered) if covered > 0 else "0"
+            out.append({
+                "algoId": sl_row["id"],
+                "slAlgoId": sl_row["id"],
+                "instId": symbol,
+                "posSide": pos_side,
+                "side": close_side,
+                "ordType": "conditional",
+                "sz": sz_str,
+                "actualSz": sz_str,
+                "slTriggerPx": sl_row["px"],
+                "slOrdPx": "-1",
+                "reduceOnly": "true",
+                "state": "live",
+                "cTime": str(sl_row["cTime"]),
+                "venue": "binance",
+            })
+        for tp_row in tp_legs[pair_count:]:
+            sz_str = _fmt_num(covered) if covered > 0 else "0"
+            out.append({
+                "algoId": tp_row["id"],
+                "tpAlgoId": tp_row["id"],
+                "instId": symbol,
+                "posSide": pos_side,
+                "side": close_side,
+                "ordType": "conditional",
+                "sz": sz_str,
+                "actualSz": sz_str,
+                "tpTriggerPx": tp_row["px"],
+                "tpOrdPx": "-1",
+                "reduceOnly": "true",
+                "state": "live",
+                "cTime": str(tp_row["cTime"]),
+                "venue": "binance",
+            })
+    return out
+
+
+def cancel_algo_orders(
+    algo_ids: Sequence[str | Mapping[str, Any]] | str,
+    *,
+    inst_id: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id) if inst_id else None
+    raw_items = [algo_ids] if isinstance(algo_ids, str) else list(algo_ids)
+    results: list[dict[str, Any]] = []
+    for item in raw_items:
+        if isinstance(item, Mapping):
+            raw_id = str(item.get("algoId") or "")
+            item_inst = _norm_inst(item.get("instId")) if item.get("instId") else target
+        else:
+            raw_id = str(item or "")
+            item_inst = target
+        for part_id in (p.strip() for p in raw_id.split("|") if p.strip()):
+            adapter.cancel_algo_order(part_id, symbol=item_inst, env=selected)
+        results.append({"algoId": raw_id, "sCode": "0", "sMsg": ""})
+    return results
+
+
+def amend_algo_sl(
+    algo_id: str,
+    new_sl_trigger_px: Any,
+    *,
+    inst_id: str | None = None,
+    new_sl_ord_px: Any = "-1",
+    new_tp_trigger_px: Any = None,
+    new_tp_ord_px: Any = None,
+    req_id: str | None = None,
+    new_sl_trigger_px_type: str | None = None,
+    new_tp_trigger_px_type: str | None = None,
+    cxl_on_fail: bool | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    """Replace-then-cancel ratchet on ``/fapi/v1/algoOrder`` so protection never drops."""
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    if not target:
+        raise ValueError("Binance amend_algo_sl requires inst_id")
+    parts = [p.strip() for p in str(algo_id or "").split("|") if p.strip()]
+    sl_id = parts[0] if parts else ""
+    tp_id = parts[1] if len(parts) > 1 else ""
+
+    open_algos = adapter.fetch_open_algo_orders(target, env=selected)
+    by_id = {str(r.get("algoId") or r.get("clientAlgoId") or ""): r for r in open_algos}
+    pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "one_way"
+
+    def _infer_side_and_qty(old_id: str) -> tuple[str, Any]:
+        row = by_id.get(old_id)
+        if row:
+            ps_raw = str(row.get("positionSide") or "BOTH").upper()
+            if ps_raw in ("LONG", "SHORT"):
+                inferred_side = ps_raw.lower()
+            else:
+                inferred_side = "long" if str(row.get("side") or "").upper() == "SELL" else "short"
+            q = None if row.get("closePosition") else (safe_float(row.get("quantity"), 0.0) or None)
+            return inferred_side, q
+        pos_rows = positions(inst_id=target, env=selected)
+        if pos_rows:
+            return str(pos_rows[0].get("posSide") or "long").lower(), None
+        return "long", None
+
+    def _replace_leg(old_id: str, new_px: Any, kind: str, px_type: str | None) -> str:
+        pside, qty_override = _infer_side_and_qty(old_id)
+        placed = adapter.place_algo_order(
+            target,
+            pside,
+            trigger_px=float(new_px),
+            kind=kind,
+            working_type=_working_type(px_type or "mark"),
+            quantity=qty_override,
+            position_mode=pmode,
+            env=selected,
+        )
+        new_id = str(placed.get("algoId") or placed.get("clientAlgoId") or "")
+        if new_id and new_id != old_id:
+            try:
+                adapter.cancel_algo_order(old_id, symbol=target, env=selected)
+            except Exception:
+                pass
+        return new_id
+
+    new_sl_id = sl_id
+    if sl_id and new_sl_trigger_px not in (None, "", "0", 0):
+        replaced = _replace_leg(sl_id, new_sl_trigger_px, "sl", new_sl_trigger_px_type)
+        if replaced:
+            new_sl_id = replaced
+
+    new_tp_id = tp_id
+    if tp_id and new_tp_trigger_px not in (None, "", "0", 0):
+        replaced_tp = _replace_leg(tp_id, new_tp_trigger_px, "tp", new_tp_trigger_px_type)
+        if replaced_tp:
+            new_tp_id = replaced_tp
+
+    updated_algo_id = f"{new_sl_id}|{new_tp_id}" if (new_sl_id and new_tp_id) else (new_sl_id or new_tp_id)
+    return [{"algoId": updated_algo_id, "sCode": "0", "sMsg": ""}]
+
+
+def close_position(
+    inst_id: str,
+    pos_side: str = "net",
+    *,
+    td_mode: str = "cross",
+    auto_cxl: bool = True,
+    cl_ord_id: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> list[dict[str, Any]]:
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    want_side = str(pos_side or "net").strip().lower()
+
+    if auto_cxl:
+        try:
+            for ord_row in pending_orders(target, env=selected):
+                o_side = str(ord_row.get("posSide") or "net").lower()
+                if want_side in ("net", o_side):
+                    adapter.cancel_order(target, str(ord_row.get("ordId")), env=selected)
+        except Exception as exc:
+            logger.warning("Binance close_position open-order sweep failed for %s: %s", target, exc)
+        try:
+            for ao in pending_algo_orders(target, env=selected):
+                ao_side = str(ao.get("posSide") or "net").lower()
+                if want_side in ("net", ao_side):
+                    cancel_algo_orders(str(ao.get("algoId")), inst_id=target, env=selected)
+        except Exception as exc:
+            logger.warning("Binance close_position algo-order sweep failed for %s: %s", target, exc)
+
+    pos_rows = positions(inst_id=target, env=selected)
+    if want_side in ("long", "short"):
+        pos_rows = [p for p in pos_rows if str(p.get("posSide") or "net").lower() in {want_side, "net"}]
+    if not pos_rows:
+        return []
+
+    pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "one_way"
+    results: list[dict[str, Any]] = []
+    for p in pos_rows:
+        raw = p.get("_raw") if isinstance(p.get("_raw"), Mapping) else {}
+        pside = str(p.get("posSide") or "long").lower()
+        qty = abs(safe_float(raw.get("positionAmt"), safe_float(p.get("pos"), 0.0)))
+        if qty <= 0:
+            continue
+        close_side = "sell" if pside == "long" else "buy"
+        raw_ps = str(raw.get("positionSide") or "BOTH").upper()
+        use_hedge = pmode == "hedge" or raw_ps in ("LONG", "SHORT")
+        res = adapter.place_order(
+            target,
+            side=close_side,
+            quantity=qty,
+            price=None,
+            order_type="MARKET",
+            position_side=("LONG" if pside == "long" else "SHORT") if use_hedge else None,
+            reduce_only=not use_hedge,
+            client_order_id=cl_ord_id or "",
+            env=selected,
+        )
+        results.append({
+            "instId": target,
+            "posSide": pside,
+            "ordId": str(res.get("orderId") or ""),
+            "sCode": "0",
+            "sMsg": "",
+        })
+    return results
+
+
+def request(
+    method: str,
+    path: str,
+    params: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
+    *,
+    env: OKXEnvironment | None = None,
+    timeout: float = 20,
+) -> list[dict[str, Any]]:
+    """Normalized compatibility dispatcher for legacy callers of ``okx_rest.request``."""
+    selected = _resolve_env(env)
+    m = str(method or "GET").upper()
+    p = dict(params) if isinstance(params, Mapping) else {}
+    inst = p.get("instId") or p.get("symbol")
+    if m == "GET":
+        if path == "/api/v5/account/balance":
+            return balances(ccy=p.get("ccy"), env=selected)
+        if path == "/api/v5/account/positions":
+            return positions(inst_id=inst, env=selected)
+        if path == "/api/v5/trade/orders-pending":
+            return pending_orders(inst_id=inst, env=selected)
+        if path == "/api/v5/trade/orders-history":
+            return orders_history(inst_id=inst, limit=int(p.get("limit") or 100), env=selected)
+        if path == "/api/v5/trade/orders-algo-pending":
+            return pending_algo_orders(inst_id=inst, env=selected)
+        if path == "/api/v5/market/ticker" and inst:
+            t = ticker(str(inst), env=selected)
+            return [t] if t else []
+        if path == "/api/v5/public/funding-rate" and inst:
+            f = funding_rate(str(inst), env=selected)
+            return [f] if f else []
+    adapter = _adapter_for(selected)
+    raw = adapter.signed_request(m, path, params=p or None, timeout=timeout, env=selected)
+    if isinstance(raw, list):
+        return [r for r in raw if isinstance(r, dict)]
+    if isinstance(raw, dict):
+        return [raw]
+    return []

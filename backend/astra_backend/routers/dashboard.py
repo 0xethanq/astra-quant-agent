@@ -9,8 +9,9 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 from astra_backend.config import settings, refresh_settings
+from astra_backend.editions import get_edition
 from astra_backend.time_utils import beijing_day
-from astra_backend.version import APP_SITE
+from astra_backend.version import APP_SITE, active_site_url
 from astra_backend.dependencies import (
     ROOT, REPO_ROOT, DATA_DIR, VUE_DIST, okx, read_json, require_admin_header,
 )
@@ -200,13 +201,18 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
 
 @router.get("/api/v1/market/{inst_id}")
 def market(inst_id: str) -> dict[str, Any]:
-    if not inst_id.endswith("-SWAP"):
-        raise HTTPException(status_code=400, detail="only SWAP instrument ids are accepted")
+    edition = get_edition()
+    if not edition.is_valid_symbol(inst_id):
+        raise HTTPException(status_code=400, detail=f"only {edition.symbol_suffix} instrument ids are accepted")
     try:
-        ticker = okx.ticker(inst_id)
-        return {"instId": inst_id, "ticker": ticker[0] if ticker else {}, "source": "OKX REST"}
+        if edition.venue == "okx":
+            ticker = okx.ticker(inst_id)
+            return {"instId": inst_id, "ticker": ticker[0] if ticker else {}, "source": "OKX REST"}
+        from scripts.market_data_service import fetch_ticker as _fetch_ticker
+        ticker = _fetch_ticker(inst_id) or {}
+        return {"instId": inst_id, "ticker": ticker, "source": f"{edition.display_name} REST"}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"OKX market request failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"{edition.display_name} market request failed: {exc}") from exc
 
 
 @router.get("/api/v1/market/{inst_id}/candles")
@@ -215,8 +221,9 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
-    if not inst_id.endswith("-SWAP"):
-        raise HTTPException(status_code=400, detail="only SWAP instrument ids are accepted")
+    edition = get_edition()
+    if not edition.is_valid_symbol(inst_id):
+        raise HTTPException(status_code=400, detail=f"only {edition.symbol_suffix} instrument ids are accepted")
     try:
         from scripts.market_data_service import normalize_bar as _nb
         bar = _nb(bar)
@@ -226,7 +233,7 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
     if bar not in valid_bars:
         bar = "1H"
     limit = max(10, min(limit, 300))
-    cache_key = f"{inst_id}:{bar}:{limit}"
+    cache_key = f"{inst_id}:{bar}:{limit}" if edition.venue == "okx" else f"{edition.venue}:{inst_id}:{bar}:{limit}"
     now_ts = time.time()
     cached = _CANDLES_CACHE.get(cache_key)
     if cached and (now_ts - cached[0] < 1.0):
@@ -249,7 +256,7 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
                 continue
         if candles:
             _CANDLES_CACHE[cache_key] = (now_ts, candles)
-            return {"instId": inst_id, "bar": bar, "candles": candles, "source": "OKX REST"}
+            return {"instId": inst_id, "bar": bar, "candles": candles, "source": f"{edition.display_name} REST"}
         raise RuntimeError("upstream returned no candles (all fallback levels exhausted)")
     except Exception as exc:
         # 审计 C5（数据诚实）：删除旧「factor_fallback 合成 OHLC 爬升曲线」分支——
@@ -348,27 +355,31 @@ def equity_history(days: int = 14) -> dict[str, Any]:
 
 @router.get("/robots.txt", include_in_schema=False)
 async def robots_txt():
+    edition = get_edition()
+    site_origin = APP_SITE if edition.venue == "okx" else active_site_url()
     f = VUE_DIST / "robots.txt"
-    if f.is_file():
+    if edition.venue == "okx" and f.is_file():
         return FileResponse(str(f), media_type="text/plain", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
     pf = REPO_ROOT / "frontend" / "public" / "robots.txt"
-    if pf.is_file():
+    if edition.venue == "okx" and pf.is_file():
         return FileResponse(str(pf), media_type="text/plain", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
     return PlainTextResponse(
         "User-agent: *\nAllow: /admin/login$\nDisallow: /admin/\nDisallow: /api/\n"
-        f"Sitemap: {APP_SITE}/sitemap.xml\n"
+        f"Sitemap: {site_origin}/sitemap.xml\n"
     )
 
 
 @router.get("/sitemap.xml", include_in_schema=False)
 async def sitemap_xml():
+    edition = get_edition()
+    site_origin = APP_SITE if edition.venue == "okx" else active_site_url()
     f = VUE_DIST / "sitemap.xml"
-    if f.is_file():
+    if edition.venue == "okx" and f.is_file():
         return FileResponse(str(f), media_type="application/xml", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
     pf = REPO_ROOT / "frontend" / "public" / "sitemap.xml"
-    if pf.is_file():
+    if edition.venue == "okx" and pf.is_file():
         return FileResponse(str(pf), media_type="application/xml", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
-    urls = "".join(f"<url><loc>{APP_SITE}{path}</loc></url>" for path in ROUTE_SPECS)
+    urls = "".join(f"<url><loc>{site_origin}{path}</loc></url>" for path in ROUTE_SPECS)
     return Response(
         content='<?xml version="1.0" encoding="UTF-8"?>'
         f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
@@ -390,19 +401,21 @@ async def indexnow_key_txt():
 
 @router.get("/llms.txt", include_in_schema=False)
 async def llms_txt():
+    edition = get_edition()
+    site_origin = APP_SITE if edition.venue == "okx" else active_site_url()
     name = "llms.txt"
     f = VUE_DIST / name
-    if f.is_file():
+    if edition.venue == "okx" and f.is_file():
         return FileResponse(str(f), media_type="text/plain; charset=utf-8", headers={"Cache-Control": "public, max-age=300, s-maxage=3600"})
     pf = REPO_ROOT / "frontend" / "public" / name
-    if pf.is_file():
+    if edition.venue == "okx" and pf.is_file():
         return FileResponse(str(pf), media_type="text/plain; charset=utf-8", headers={"Cache-Control": "public, max-age=300, s-maxage=3600"})
     fallback = (
-        "# AstraQuant\n\n"
-        f"> AI Multi-Agent Quantitative Cryptocurrency Trading System ({APP_SITE}/).\n\n"
-        f"- Home: {APP_SITE}/\n"
-        f"- Sitemap: {APP_SITE}/sitemap.xml\n"
-        f"- Robots: {APP_SITE}/robots.txt\n"
+        f"# AstraQuant ({edition.display_name})\n\n"
+        f"> AI Multi-Agent Quantitative Cryptocurrency Trading System for {edition.display_name} ({site_origin}/).\n\n"
+        f"- Home: {site_origin}/\n"
+        f"- Sitemap: {site_origin}/sitemap.xml\n"
+        f"- Robots: {site_origin}/robots.txt\n"
     )
     return PlainTextResponse(fallback, headers={"Cache-Control": "public, max-age=300, s-maxage=3600"})
 

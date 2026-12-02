@@ -17,6 +17,26 @@ APP_SITE = "https://astraquant.top"
 APP_REPO = "https://github.com/0xethanq/astra-quant-agent"
 
 
+def active_site_url() -> str:
+    """Return the runtime canonical site URL for the active edition."""
+    try:
+        from .editions import active_site_url as _ed_site_url
+
+        return _ed_site_url()
+    except Exception:
+        return APP_SITE
+
+
+def active_repo_url() -> str:
+    """Return the runtime repository URL for the active edition."""
+    try:
+        from .editions import active_repo_url as _ed_repo_url
+
+        return _ed_repo_url()
+    except Exception:
+        return APP_REPO
+
+
 def get_version() -> str:
     """动态读取当前工作区真实声明的版本号。
 

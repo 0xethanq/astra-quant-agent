@@ -35,6 +35,9 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
+from astra_backend.editions import active_venue as _active_venue
+
+
 def query_positions(
                               *,
                               okx_rest) -> Tuple[bool, List[Dict[str, Any]], str]:
@@ -52,19 +55,12 @@ def venue_execution_ready(venue: str, environment: str,
                               venue_registry,
                               current_environment,
                               _BROKEN_VENUES) -> bool:
-    """该所在该资金环境下能否真实下单——一律读 registry/能力表，不写死场所名单。
-
-    - OKX：实盘/模拟盘执行走本 trader 的 V5 直签链路（不经适配器），就绪条件 =
-      当前冻结环境凭证齐备且档位一致；
-    - 其余场所：登记表里已经没有它们（本系统为 OKX 专用），`is_registered` 直接
-      否决；这段按 registry 判定的通用逻辑保留给将来重新登记的新所
-      （`registry.execution_open` 单源判定——开闸即自动成为真候选，无需改这里）。
-    """
+    """该所在该资金环境下能否真实下单——一律读 registry/能力表，不写死场所名单。"""
     key = str(venue or "").strip().lower()
     try:
         if not venue_registry.is_registered(key):
             return False
-        if key == "okx":
+        if key == _active_venue():
             env = current_environment()
             return bool(env.configured) and str(env.mode) == str(environment)
         # 审计(2026-09-13)·坏键所自动摘除：execution_open 只看旗标——旗开着
@@ -104,8 +100,9 @@ def fetch_other_venue_positions(environment: str,
         names = list(venue_registry.registered_venues())
     except Exception as exc:
         return False, {}, f"registry 场所清单不可用: {exc}"
+    active_venue = _active_venue()
     for name in names:
-        if name == "okx":
+        if name == active_venue:
             continue
         if not venue_execution_ready(name, environment):
             continue
@@ -150,20 +147,21 @@ def _venue_health_stamp(
 
 
 
-def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, venue: str = "okx",
+def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, venue: Optional[str] = None,
                               *,
                               okx_rest,
                               current_environment,
                               query_positions,
                               fetch_other_venue_positions) -> Tuple[bool, str]:
     """Close a position and verify at the exchange before changing local state."""
-    target_venue = str(venue or "okx").lower()
-    if target_venue != "okx":
-        # 已移除场所（历史追踪器/台账里的外所行）：本系统不再持有其执行链路。
-        # 只读容错——显式拒绝并留痕，绝不拿 OKX 的接口去平一个外所的仓
-        # （同一 instId 在 OKX 上也存在，误平就是"平了别人的仓"）。
-        return False, (f"{target_venue.upper()} 场所已移除，跳过平仓确认"
-                       f"（只读容错：本系统为 OKX 专用）")
+    active_venue = _active_venue()
+    target_venue = str(venue or active_venue).lower()
+    if target_venue != active_venue:
+        if active_venue == "okx":
+            return False, (f"{target_venue.upper()} 场所已移除，跳过平仓确认"
+                           f"（只读容错：本系统为 OKX 专用）")
+        return False, (f"{target_venue.upper()} 场所非当前专版({active_venue.upper()})，跳过平仓确认"
+                       f"（只读容错）")
 
     # Pre-cancel any conflicting pending/reduce-only orders for this instrument to release available size
     try:

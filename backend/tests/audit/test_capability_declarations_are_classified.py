@@ -52,8 +52,6 @@ UNREAD_ALLOWLIST = {
     "rate_limit_note": "给人读的限频说明；真正的退避在适配器与 `market_data_service` 内部实现",
     "signed_size": "带符号张数是**载荷语义**，由适配器归一成 `size_signed`"
                    "（OKX 原生无符号张数 + side），故声明本身无运行时读者",
-    "supports_attached_tp_sl": "dataclass 注明「先声明后实现」：附带腿的实现落在适配器内部"
-                               "（OKX `attachAlgoOrds`），声明不产生行为",
     "trigger_price_default": "触发价类型由**适配器显式传参**实现（不依赖交易所默认值）"
                              "—— 相关门钉住「必须显式传参」这一点",
     # ---- 多所拆除后新增的四条登记（此前它们的读者在外所适配器里）----
@@ -63,8 +61,6 @@ UNREAD_ALLOWLIST = {
     "native_amend": "声明「该所有无原生改单端点」。多所拆除后唯一的声明者 `okx.py` 声明 "
                     "`False`（无原生改单），而改单切面本身**未实装** ⇒ 没有分支可读；"
                     "字段保留为能力声明（未来实装改单时才会产生读者）",
-    "decimal_amount": "声明「是否支持十进制 `amount`」。那是已移除场所的订单模型语义；"
-                      "唯一声明者 `okx.py` 声明 `False`（张数语义）⇒ 无分支可读",
     "supports_account": "账户面能力声明。本门排除的 `base.py` 用 `_unsupported()` 统一拒绝"
                         "未实装切面，而 OKX 的账户面走 `okx_trade_service` / `okx_rest` 直签"
                         "（不经适配器）⇒ 扫到的文件里没有读者",

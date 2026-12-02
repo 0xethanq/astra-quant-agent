@@ -56,6 +56,7 @@ except Exception:
         def effective_atr_floor_ratio(tier: str = "") -> float:
             return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
 
+from astra_backend.exchanges.base import canonical_base
 from scripts.risk_constants import macro_counter_min_confidence, macro_counter_filter_enabled
 from scripts.okx_runtime import current_environment
 
@@ -176,17 +177,17 @@ def _is_macro_leader_counter_trend(
     if not all_factors:
         return False, ""
     inst_id = str((f or {}).get("instId") or "").upper()
-    if inst_id in ("BTC-USDT-SWAP", "ETH-USDT-SWAP"):
+    if canonical_base(inst_id) in ("BTC", "ETH"):
         return False, ""
     biases: Dict[str, str] = {}
     for row in all_factors:
         if not isinstance(row, dict):
             continue
-        rid = str(row.get("instId") or "").upper()
-        if rid in ("BTC-USDT-SWAP", "ETH-USDT-SWAP"):
-            biases[rid] = _factor_4h_bias(row)
-    btc_bias = biases.get("BTC-USDT-SWAP", "neutral")
-    eth_bias = biases.get("ETH-USDT-SWAP", "neutral")
+        rbase = canonical_base(str(row.get("instId") or ""))
+        if rbase in ("BTC", "ETH"):
+            biases[rbase] = _factor_4h_bias(row)
+    btc_bias = biases.get("BTC", "neutral")
+    eth_bias = biases.get("ETH", "neutral")
     if is_long and btc_bias == "bear" and eth_bias != "bull":
         return True, "大盘BTC/ETH处于4H空头压制"
     if not is_long and btc_bias == "bull" and eth_bias != "bear":

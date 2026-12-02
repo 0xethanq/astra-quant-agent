@@ -61,11 +61,13 @@ def record_open_intent(inst_id: str, side: str, ts_ms: int = None, *,
 
 
 
+from astra_backend.editions import active_venue as _active_venue
+
+
 def record_trade(trade_data, *, LEDGER_JSON_FILE: str, _atomic_write_json,
                  record_trade_sqlite, current_environment, __version__: str):
-    # G10 场所标注：本链路全部为 OKX V5 直签执行，源头补 venue；
-    # setdefault 不覆盖显式值，旧调用方无感。
-    trade_data.setdefault("venue", "okx")
+    # G10 场所标注：按当前专版补默认 venue；setdefault 不覆盖显式值，旧调用方无感。
+    trade_data.setdefault("venue", _active_venue())
     if not isinstance(trade_data, dict):
         return
     if "policy_version" not in trade_data:

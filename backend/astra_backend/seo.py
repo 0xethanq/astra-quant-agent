@@ -7,6 +7,7 @@ import json
 import re
 from fastapi.responses import HTMLResponse, Response
 
+from astra_backend.editions import active_repo_url, active_site_url, get_edition
 from astra_backend.version import APP_NAME, APP_SITE
 
 PUBLIC_ROBOTS = "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
@@ -86,6 +87,36 @@ ROUTE_SPECS: dict[str, RouteSeoSpec] = {
 }
 
 
+def active_route_specs() -> dict[str, RouteSeoSpec]:
+    edition = get_edition()
+    if edition.venue == "okx":
+        return ROUTE_SPECS
+    venue = edition.display_name
+    api_label = edition.api_label
+    return {
+        "/": RouteSeoSpec(
+            path="/",
+            name=f"{venue} 永续合约 AI 量化交易终端",
+            title=f"AstraQuant | {venue} 永续合约 AI 量化交易终端",
+            description=f"AstraQuant 是自托管的 {venue} 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，在后台管理模拟盘与实盘共用的风控参数。",
+            image_path="/images/dashboard_preview.png",
+            details="交易看板展示行情 K 线、持仓盈亏和委托状态。AI 决策页按周期记录模型信号，交易台账汇总已平仓交易与费用。",
+        ),
+        "/factors": ROUTE_SPECS["/factors"],
+        "/news": ROUTE_SPECS["/news"],
+        "/lab": ROUTE_SPECS["/lab"],
+        "/history": ROUTE_SPECS["/history"],
+        "/docs": RouteSeoSpec(
+            path="/docs",
+            name="AstraQuant 部署与使用文档",
+            title=f"AstraQuant 部署与使用文档 | {venue} 量化交易",
+            description=f"了解如何部署 AstraQuant、连接 {venue} 模拟盘或实盘、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。",
+            image_path="/images/v920_cot_drawer.png",
+            details=f"文档涵盖 Docker 部署、{api_label} 账户接入、智能委托和分批止盈。策略中心集中管理物理风控参数，模拟盘与实盘共用已保存的设置。Agent 提案可先预览生效值，再由超级管理员确认应用。",
+        ),
+    }
+
+
 def normalize_public_path(route_path: str) -> str:
     """Normalize public SPA paths so aliases resolve to canonical routes."""
     cleaned = "/" + (route_path or "").strip().split("?", 1)[0].split("#", 1)[0].strip("/")
@@ -107,10 +138,20 @@ def _rewrite_jsonld(html: str, spec: RouteSeoSpec, origin: str, canonical: str, 
         return html
     if not isinstance(payload, dict) or not isinstance(payload.get("@graph"), list):
         return html
+    edition = get_edition()
     graph = [
         node for node in payload["@graph"]
         if not (isinstance(node, dict) and node.get("@type") in ("WebPage", "BreadcrumbList"))
     ]
+    if edition.venue != "okx":
+        for node in graph:
+            if not isinstance(node, dict):
+                continue
+            if node.get("@type") in ("WebSite", "SoftwareApplication"):
+                node["@id"] = f"{origin}/#website" if node.get("@type") == "WebSite" else f"{origin}/#app"
+                node["url"] = f"{origin}/"
+                if "description" in node:
+                    node["description"] = active_route_specs()["/"].description
     graph.append({
         "@type": "WebPage",
         "@id": f"{canonical}#webpage",
@@ -136,14 +177,16 @@ def _rewrite_jsonld(html: str, spec: RouteSeoSpec, origin: str, canonical: str, 
 
 
 def _render_public_intro(spec: RouteSeoSpec) -> str:
+    specs = active_route_specs()
+    edition = get_edition()
     links = [
         (path, page.name if path != "/" else "交易看板")
-        for path, page in ROUTE_SPECS.items() if path != spec.path
+        for path, page in specs.items() if path != spec.path
     ]
     if spec.path == "/docs":
         links.extend([
-            ("https://github.com/0xethanq/astra-quant-agent", "GitHub 源码与部署说明"),
-            ("https://tradeskill.si/guides/astraquant-v9-ai-assistant-and-control-plane-guide.html", "TradeSkill 图解教程"),
+            (active_repo_url(), "GitHub 源码与部署说明"),
+            (edition.docs_guide_url, "TradeSkill 图解教程"),
         ])
     items = "".join(f'<li><a href="{escape(url)}">{escape(label)}</a></li>' for url, label in links)
     details = f"<p>{escape(spec.details)}</p>" if spec.details else ""
@@ -175,14 +218,16 @@ def inject_route_seo(
     if "<head" not in html.lower() or "<title" not in html.lower():
         return response
 
-    origin = (site_url or APP_SITE).rstrip("/")
+    edition = get_edition()
+    default_origin = APP_SITE if edition.venue == "okx" else active_site_url()
+    origin = (site_url or default_origin).rstrip("/")
     if not is_public:
         updated = _TITLE_RE.sub(f"<title>控制台 | {escape(APP_NAME)}</title>", html, count=1)
         updated = _replace_meta(updated, _ROBOTS_RE, NOINDEX_ROBOTS)
         updated = _CANON_RE.sub("", updated, count=1)
         return _clone_html_response(response, updated)
 
-    spec = ROUTE_SPECS.get(normalize_public_path(route_path))
+    spec = active_route_specs().get(normalize_public_path(route_path))
     if spec is None:
         return response
 

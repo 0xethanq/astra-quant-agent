@@ -90,6 +90,7 @@ REGENERABLE_EMPTY = (
     "self_improvement_report.json",
     "snapshots.json",
     "structured_trading_memory.json",
+    "venue_env_profile.json",
 )
 
 #: ⚠️ 这些在**本机**生产里可能根本不存在（"用户不做就没有"的文件），

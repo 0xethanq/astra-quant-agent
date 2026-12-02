@@ -4,6 +4,8 @@ from typing import Any
 from fastapi import APIRouter, Body, Header, HTTPException, Query
 
 from astra_backend.config import settings, refresh_settings
+from astra_backend.editions import get_edition
+from astra_backend.exchanges.base import canonical_base
 from astra_backend.settings_store import update_env, remove_env
 from astra_backend.account_baseline import update_initial_capital, update_reset_time
 from astra_backend.audit import record as audit_record
@@ -33,8 +35,8 @@ HELD_SNAPSHOT_MAX_AGE_S = 90.0
 
 
 def _tracker_keys_for(inst_id: str, trackers: dict[str, Any]) -> list[str]:
-    """真实 tracker key 形如 `BTC-USDT-SWAP_long`（ai_factor_trader 写入）——精确等值永远命中不了。"""
-    coin = inst_id.split("-", 1)[0].upper()
+    """真实 tracker key 形如 `BTC-USDT-SWAP_long` 或 `BTC_USDT_long`（ai_factor_trader 写入）。"""
+    coin = canonical_base(inst_id)
     hits = []
     for key in trackers or {}:
         k = str(key).strip().upper()
@@ -48,7 +50,7 @@ def _live_holdings(inst_id: str) -> tuple[bool, list[str], str]:
 
     返回 (是否持仓, 持仓场所列表, 未知原因)。未知原因非空 = 无法确认持仓，调用方须 fail-closed。
     """
-    coin = inst_id.split("-", 1)[0].upper()
+    coin = canonical_base(inst_id)
     try:
         import astra_backend.dashboard_cache as dashboard_app
         cache = getattr(dashboard_app, "CACHE_DATA", None)
@@ -64,14 +66,15 @@ def _live_holdings(inst_id: str) -> tuple[bool, list[str], str]:
     if isinstance(age, (int, float)) and float(age) > HELD_SNAPSHOT_MAX_AGE_S:
         return False, [], f"持仓快照已过期 {float(age):.0f}s"
     venues = set()
+    active_venue = get_edition().venue
     for item in positions:
         if not isinstance(item, dict):
             continue
         held = str(item.get("instId") or "").strip().upper()
         if not held:
             continue
-        if held == inst_id or held.startswith(f"{coin}-") or held == coin:
-            venues.add(str(item.get("venue") or "okx").strip().lower())
+        if held == inst_id or canonical_base(held) == coin:
+            venues.add(str(item.get("venue") or active_venue).strip().lower())
     return bool(venues), sorted(venues), ""
 
 
@@ -239,6 +242,7 @@ def admin_update_reset_time(payload: ResetTimeUpdate, x_astra_session: str | Non
 def admin_instruments(x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
     refresh_settings()
     require_admin_header(x_astra_admin_token)
+    btc_id = get_edition().btc_symbol
     trackers = read_json("position_trackers.json", {})
     if not isinstance(trackers, dict):
         trackers = {}
@@ -247,7 +251,7 @@ def admin_instruments(x_astra_admin_token: str | None = Header(default=None)) ->
         report = _holdings_report(item["instId"], trackers)
         rows.append({
             **item,
-            "protected": item["instId"] == "BTC-USDT-SWAP",
+            "protected": item["instId"] == btc_id,
             # 审计 P1-5：旧实现在这里拿 inst_id 直接 in trackers（真实键带 _long/_short 后缀）
             # → 恒 False，UI「存在持仓追踪记录，禁止删除」徽标与禁用态永不出现。
             "has_tracker": report["has_tracker"],
@@ -255,7 +259,7 @@ def admin_instruments(x_astra_admin_token: str | None = Header(default=None)) ->
             "held_live": report["held_live"],
             "held_venues": report["held_venues"],
             "holdings_unknown": report["holdings_unknown"],
-            "removable": item["instId"] != "BTC-USDT-SWAP" and not report["held"] and not report["holdings_unknown"],
+            "removable": item["instId"] != btc_id and not report["held"] and not report["holdings_unknown"],
         })
     stale = [row for row in rows if row["holdings_unknown"] and not row["protected"]]
     return {
@@ -274,15 +278,30 @@ def admin_instruments(x_astra_admin_token: str | None = Header(default=None)) ->
 def add_admin_instrument(payload: InstrumentAddRequest, x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
     refresh_settings()
     require_admin_header(x_astra_admin_token)
+    edition = get_edition()
     inst_id = payload.inst_id.upper()
-    try:
-        matches = okx.instruments("SWAP", inst_id)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"OKX 合约校验失败：{exc}") from exc
-    raw = matches[0] if matches else {}
-    if raw.get("instId") != inst_id or raw.get("settleCcy") != "USDT" or raw.get("state") != "live":
-        raise HTTPException(status_code=400, detail="仅允许添加 OKX 在线可交易的 USDT 永续合约")
-    item = from_okx_instrument(raw)
+    if not inst_id.endswith(edition.symbol_suffix):
+        raise HTTPException(status_code=400, detail=f"仅允许添加 {edition.display_name} 在线可交易的 USDT 永续合约（格式 *{edition.symbol_suffix}）")
+    if edition.venue == "okx":
+        try:
+            matches = okx.instruments("SWAP", inst_id)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"OKX 合约校验失败：{exc}") from exc
+        raw = matches[0] if matches else {}
+        if raw.get("instId") != inst_id or raw.get("settleCcy") != "USDT" or raw.get("state") != "live":
+            raise HTTPException(status_code=400, detail="仅允许添加 OKX 在线可交易的 USDT 永续合约")
+        item = from_okx_instrument(raw)
+    else:
+        from astra_backend.exchanges.registry import get_adapter
+        from scripts.instrument_pool import from_exchange_spec
+        try:
+            ad = get_adapter(edition.venue, settings.okx_environment)
+            spec = ad.fetch_instrument_spec(inst_id, refresh=True)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"{edition.display_name} 合约校验失败：{exc}") from exc
+        if not spec or spec.inst_id != inst_id or spec.status != "trading":
+            raise HTTPException(status_code=400, detail=f"仅允许添加 {edition.display_name} 在线可交易的 USDT 永续合约")
+        item = from_exchange_spec(spec)
 
     # 审计 P2-6：load→校验→改→save 整段持锁（旧实现无锁 → 两个并发保存丢标的）；
     # 去重与容量不变量放进锁内，避免"检查通过后另一个请求插进来"。
@@ -314,7 +333,7 @@ def delete_admin_instrument(
     if conf != f"REMOVE {inst_id}":
         audit_record("instrument.remove", "rejected_phrase", {"instId": inst_id, "provided": bool(conf)})
         raise HTTPException(status_code=400, detail=f"必须提供确认短语（精确为：REMOVE {inst_id}）")
-    if inst_id == "BTC-USDT-SWAP":
+    if inst_id == get_edition().btc_symbol:
         raise HTTPException(status_code=403, detail="BTC 是全局黑天鹅哨兵基准，不允许从交易池删除")
     current = load_instruments()
     if len(current) <= MIN_POOL_SIZE:
@@ -347,14 +366,13 @@ def manual_close_position(payload: ManualCloseRequest) -> dict[str, Any]:
     actor = require_superadmin(REQUEST_SESSION.get())
     refresh_settings()
     from scripts.okx_runtime import current_environment
+    edition = get_edition()
     _close_env = current_environment()
-    _close_venue = str(getattr(payload, "venue", "") or "okx").strip().lower()
-    # 本仓已收口为 OKX 专用：外所平仓分支（`close_intent.venue_fast_close`）
-    # 随外所下架一并移除，非 OKX 场所一律 fail-closed 拒绝。
-    if _close_venue != "okx":
+    _close_venue = str(getattr(payload, "venue", "") or edition.venue).strip().lower()
+    if _close_venue != edition.venue:
         raise HTTPException(status_code=400, detail=f"不支持的平仓场所：{_close_venue}")
     if not _close_env.configured:
-        raise HTTPException(status_code=503, detail=f"OKX {_close_env.mode.upper()} 静态 API Key 未配置（系统 NOT READY）：V5 直签是唯一私有通道，禁止后台手动平仓；请先在「账户接入」补齐完整三件套")
+        raise HTTPException(status_code=503, detail=f"{edition.display_name} {_close_env.mode.upper()} 静态 API Key 未配置（系统 NOT READY），禁止后台手动平仓；请先在「账户接入」补齐完整密钥")
     if not settings.manual_close_enabled:
         raise HTTPException(status_code=403, detail="后台手动平仓功能未启用")
     import fcntl

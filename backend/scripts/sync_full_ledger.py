@@ -177,6 +177,27 @@ def _sqlite_traded_names():
         pass
     return names
 
+def _active_venue():
+    try:
+        from astra_backend.editions import get_edition
+
+        return get_edition().venue
+    except Exception:
+        return "okx"
+
+
+def _canonical_base(raw):
+    try:
+        from astra_backend.exchanges.base import canonical_base
+
+        base = canonical_base(raw)
+        if base:
+            return base
+    except Exception:
+        pass
+    return str(raw or "").replace("-USDT-SWAP", "").replace("-USD-SWAP", "").replace("_USDT", "")
+
+
 def allowed_inst_ids(existing_ledger_trades=None):
     """台账重建允许集合 = 当前标的池 ∪ 历史留痕币种。
 
@@ -185,6 +206,7 @@ def allowed_inst_ids(existing_ledger_trades=None):
     台账消失）；持仓中途删币还会让在途仓位在台账里隐身。历史是交易所事实，
     不随池配置消亡；噪声过滤（拦截 ASTRA 从未交易过的手动单）由并集继续保证。
     """
+    venue = _active_venue()
     allowed = {item["instId"] for item in TARGET_INSTRUMENTS}
     names = _sqlite_traded_names()
     for t in (existing_ledger_trades or []):
@@ -204,13 +226,48 @@ def allowed_inst_ids(existing_ledger_trades=None):
         n = n.strip()
         if not n:
             continue
-        allowed.add(n if "-USDT-SWAP" in n or "-USD-SWAP" in n else f"{n}-USDT-SWAP")
+        if venue == "gate":
+            base = _canonical_base(n)
+            allowed.add(f"{base}_USDT" if base else n.upper())
+        elif venue == "binance":
+            base = _canonical_base(n)
+            allowed.add(f"{base}USDT" if base else n.upper())
+        else:
+            allowed.add(n if "-USDT-SWAP" in n or "-USD-SWAP" in n else f"{n}-USDT-SWAP")
     return allowed
 
 def get_ct_val(inst_name):
     for item in TARGET_INSTRUMENTS:
         if item["name"] == inst_name or item["instId"] == inst_name:
             return item["ctVal"]
+    if _active_venue() == "binance":
+        return 1.0
+    if _active_venue() == "gate":
+        base = _canonical_base(inst_name)
+        contract = f"{base}_USDT" if base else str(inst_name).strip().upper()
+        if contract in _CTVAL_CACHE:
+            return _CTVAL_CACHE[contract]
+        try:
+            import urllib.request
+            from astra_backend.editions import exchange_http_proxy
+
+            req = urllib.request.Request(
+                f"https://api.gateio.ws/api/v4/futures/usdt/contracts/{contract}",
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            proxy = exchange_http_proxy()
+            ctx = (
+                urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy})).open(req, timeout=4)
+                if proxy
+                else urllib.request.urlopen(req, timeout=4)
+            )
+            with ctx as resp:
+                row = json.loads(resp.read().decode("utf-8"))
+            ct = float(row.get("quanto_multiplier", 1.0) or 1.0) if isinstance(row, dict) else 1.0
+        except Exception:
+            ct = 1.0
+        _CTVAL_CACHE[contract] = ct
+        return ct
     # 已下架币种回退：查 OKX 公共合约规格（免费、无需鉴权），进程内缓存
     inst_id = inst_name if "-SWAP" in inst_name else f"{inst_name}-USDT-SWAP"
     if inst_id in _CTVAL_CACHE:
@@ -277,7 +334,7 @@ def _holding_row(p, venue, *, env, trackers, tz_bj, allowed, council_by_inst,
                               "size": pos_sz,
                               "side_raw": str(p.get("posSide", p.get("side", "")) or "")})
         return None
-    inst = inst_id.replace("-USDT-SWAP", "")
+    inst = _canonical_base(inst_id)
     side_raw = str(p.get("posSide", p.get("side", ""))).lower()
     side = judge_position_side(
         p=p,
@@ -418,12 +475,15 @@ def build_lifecycle_ledger():
     except Exception:
         council_by_inst = {}
 
+    from scripts.ledger.gate_history import build_gate_trade
+    from scripts.ledger.binance_history import build_binance_trade
+    venue = _active_venue()
     tz_bj = datetime.timezone(datetime.timedelta(hours=8))
 
     env = okx_runtime.current_environment()
 
     if not env.configured:
-        raise okx_rest.OKXNotConfigured("OKX API Key 未配置 — 台账同步 fail-closed（既有 trading_ledger.json 保持不动）")
+        raise okx_rest.OKXNotConfigured(f"{venue.upper()} API Key 未配置 — 台账同步 fail-closed（既有 trading_ledger.json 保持不动）")
 
     pos_history = []
     pos_data = []
@@ -450,26 +510,26 @@ def build_lifecycle_ledger():
                 _history_truncated_in_scope(_ph_trunc, _ph_old, reset_time, tz_bj)
                 or _history_truncated_in_scope(_oh_trunc, _oh_old, reset_time, tz_bj)
             )
-            _mark("okx", "partial" if _okx_trunc else "ok",
+            _mark(venue, "partial" if _okx_trunc else "ok",
                   **({"truncated_at": 100} if _okx_trunc else {}))
         except Exception as _okx_err:
-            _mark("okx", "failed", reason=str(_okx_err)[:200])
-            print(f"[sync_full_ledger] OKX 台账同步跳过: {_okx_err}")
+            _mark(venue, "failed", reason=str(_okx_err)[:200])
+            print(f"[sync_full_ledger] {venue.upper()} 台账同步跳过: {_okx_err}")
 
     trades_lifecycle = []
 
     # Process Active Holding Positions FIRST（批E）
-    # 用户报「台账和活动持仓对不上」根因：本 builder 全源 OKX V5，holding 行只由
-    # okx_rest.positions() 生成；而旧行靠 id 合并续命，OKX 平掉后那条 holding 行
+    # 用户报「台账和活动持仓对不上」根因：本 builder 全源交易所 V5/V4，holding 行只由
+    # okx_rest.positions() 生成；而旧行靠 id 合并续命，平掉后那条 holding 行
     # 永不消失（幽灵持仓）。
     _holding_rows = []
     _unmanaged_live = []           # 被准入清单挡掉的活动持仓（不许静默）
     _UNMANAGED_LIVE.clear()
     _queried_venues = set()
     if _okx_positions_ok:
-        _queried_venues.add("okx")
+        _queried_venues.add(venue)
     for p in pos_data:
-        _row = _holding_row(p, "okx", env=env, trackers=trackers, tz_bj=tz_bj,
+        _row = _holding_row(p, venue, env=env, trackers=trackers, tz_bj=tz_bj,
                             allowed=allowed, council_by_inst=council_by_inst,
                             unmanaged=_unmanaged_live)
         if _row:
@@ -508,10 +568,21 @@ def build_lifecycle_ledger():
         _seq = _pos_id_seen.get(_key, 0)
         _pos_id_seen[_key] = _seq + 1
         _id_suffix = f"_{int(_c_ts)}" + (f"#{_seq}" if _seq else "")
-        _trade = build_okx_trade(
-            h=h, reset_time=reset_time, allowed=allowed, close_orders=close_orders,
-            env=env, tz_bj=tz_bj, id_suffix=_id_suffix,
-            datetime=datetime, get_ct_val=get_ct_val)
+        if venue == "gate":
+            _trade = build_gate_trade(
+                h=h, reset_time=reset_time, allowed=allowed, close_orders=close_orders,
+                env=env, tz_bj=tz_bj, id_suffix=_id_suffix,
+                datetime=datetime, get_ct_val=get_ct_val)
+        elif venue == "binance":
+            _trade = build_binance_trade(
+                h=h, reset_time=reset_time, allowed=allowed, close_orders=close_orders,
+                env=env, tz_bj=tz_bj, id_suffix=_id_suffix,
+                datetime=datetime, get_ct_val=get_ct_val)
+        else:
+            _trade = build_okx_trade(
+                h=h, reset_time=reset_time, allowed=allowed, close_orders=close_orders,
+                env=env, tz_bj=tz_bj, id_suffix=_id_suffix,
+                datetime=datetime, get_ct_val=get_ct_val)
         if _trade is None:
             continue
         trades_lifecycle.append(_trade)

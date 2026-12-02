@@ -19,6 +19,7 @@ import {
   Github,
 } from 'lucide-vue-next';
 import { publicTabs } from '../../config/nav';
+import { editionState } from '../../config/edition';
 import { SKILLHUB_SITE, OFFICIAL_REPO } from '../../config/version';
 import { useI18n } from '../../composables/useI18n';
 import { useUi } from '../../composables/useUi';
@@ -41,6 +42,10 @@ const router = useRouter();
 const { t } = useI18n();
 const { trajectoryOpen, rebateOpen } = useUi();
 const { updateAvailable, behindCount } = useUpdateNotice();
+
+const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
+const skillsHref = computed(() => editionState.tradeskill_url || SKILLHUB_SITE);
+const strictPromo = computed(() => editionState.strict_promo_mode);
 
 const activeTabKey = computed(() => {
   const tabKey = (route.meta?.tab as string) || 'trading';
@@ -113,7 +118,8 @@ function go(path: string) {
           </button>
 
           <a
-            :href="SKILLHUB_SITE"
+            v-if="!strictPromo"
+            :href="skillsHref"
             target="_blank"
             rel="noopener noreferrer"
             class="inline-flex items-center gap-1 h-full px-3 text-xs font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
@@ -134,6 +140,7 @@ function go(path: string) {
 
         <div class="flex items-center gap-0.5">
           <button
+            v-if="!strictPromo"
             type="button"
             class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
             :title="t('dash.about.rebateModal.title')"
@@ -173,7 +180,7 @@ function go(path: string) {
         <div class="flex items-center gap-0.5">
           <!-- 开源代码仓库 -->
           <a
-            :href="OFFICIAL_REPO"
+            :href="repoHref"
             target="_blank"
             rel="noopener noreferrer"
             class="inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors"

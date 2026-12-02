@@ -7,6 +7,8 @@
 |---|---|
 | `base.py` | `ExchangeCapabilities` 能力表 / `InstrumentSpec` / `BaseExchangeAdapter` |
 | `okx.py` | OKX V5 公共行情只读适配器 |
+| `gate.py` | Gate V4 USDT 永续合约适配器 |
+| `binance.py` | Binance USDⓈ-M 永续合约适配器 |
 | `env_profiles.py` | `(venue, environment)` → 端点档单一入口（US-001） |
 | `identity.py` | `AccountKey` 三元身份 (venue, environment, credential fingerprint)（US-002） |
 | `registry.py` | venue 注册表 + 执行门禁 `require_execution()`（双轴开关，US-002） |
@@ -29,6 +31,8 @@ from .identity import (
     credential_fingerprint,
     is_sandbox_environment,
 )
+from .binance import BinanceAdapter
+from .gate import GateAdapter
 from .okx import OKXAdapter, OKXPublicAdapter
 from .registry import (
     ADAPTER_EXECUTION_ENABLED,

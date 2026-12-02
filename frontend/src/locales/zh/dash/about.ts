@@ -6,6 +6,7 @@ export const zhAbout = {
   arch: {
     title: '系统核心架构支柱',
     stack: 'FastAPI + Vue 3 实盘工作台 · OKX V5 原生直签',
+    stackVenue: 'FastAPI + Vue 3 实盘工作台 · {api} 原生直签',
     points: [
       '【模型协同】多模型分工分析（宏观/趋势/盘口微结构），降低单一模型认知偏差',
       '【数据验证】结合 CVD 订单流、深度失衡 OBI、期权隐含波动率与 VWAP 等微观因子综合研判',
@@ -31,6 +32,7 @@ export const zhAbout = {
     okxOldUserNote: '支持新用户开户及 180 天未登录老用户绑定',
     partnerNote: '合作推广返现通道，系统暂不支持该平台 API 直连交易',
     compatibilityNotice: '⚠️ 交易接口兼容性声明：AstraQuant 量化执行引擎目前仅支持直连 OKX 原生 API。Binance、Gate.io 与 Bitget 仅作为社区合作开户推广与手续费返现通道，本系统暂不支持非 OKX 平台的 API 直连下单。',
+    venueNotice: '接口支持说明：本专版执行引擎原生直连 {venue} USDT 永续合约账户，提供确定性本地风控闸门与交易所端止盈止损保护。',
   },
   community: {
     title: '生态与交流',

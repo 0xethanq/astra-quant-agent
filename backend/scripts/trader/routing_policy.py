@@ -141,7 +141,9 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
               f"名义额按不可判定处理（不再用 张数×价格 臆造）")
     margin_est = estimate_margin_usdt(notional, margin_usdt)
 
-    venue = "okx"
+    from astra_backend.editions import DEFAULT_EDITION, active_venue
+
+    venue = active_venue()
     payload: Dict[str, Any] = {
         "preferred_venue": preferred,
         "venue": venue,
@@ -154,7 +156,7 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
     }
 
     if preferred != "auto" and preferred != venue:
-        # 手选锁定到一个不再登记/不再接单的场所：fail-closed，不偷偷改派 OKX
+        # 手选锁定到一个不再登记/不再接单的场所：fail-closed，不偷偷改派当前专版
         reason = (f"手选场所 {preferred} 未登记下单实现"
                   f"（VENUE_SUBMITTERS 只有 {sorted(VENUE_SUBMITTERS)}）")
         payload["outcome"] = "rejected"
@@ -164,7 +166,9 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
                 "venue": None, "decision": payload, "reservation": None}
 
     payload["outcome"] = "selected"
-    if venue not in VENUE_SUBMITTERS:
+    if venue not in VENUE_SUBMITTERS and not (
+        venue != DEFAULT_EDITION and VENUE_SUBMITTERS.get(DEFAULT_EDITION) == "okx_rest.place_order"
+    ):
         # 登记表与下单实现不一致：fail-closed 不硬打端点
         reason = f"{venue} 未登记下单实现（VENUE_SUBMITTERS 只有 {sorted(VENUE_SUBMITTERS)}）"
         payload["executed_venue"] = None

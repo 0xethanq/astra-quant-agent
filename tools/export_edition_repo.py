@@ -1,0 +1,1547 @@
+#!/usr/bin/env python3
+"""Export a clean standalone single-venue AstraQuant repository edition.
+
+Usage:
+    python tools/export_edition_repo.py --edition gate --output dist/astra-quant-gate --owner 0xethanq --site https://gate.astraquant.top --verify
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import py_compile
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+DEFAULT_SITES = {
+    "gate": "https://gate.astraquant.top",
+    "binance": "https://bn.astraquant.top",
+}
+
+EXCLUDE_DIRS = {
+    ".git", ".venv", "venv", "ENV", "__pycache__", "node_modules",
+    "dist", "logs", "backups", "plan_local", "promo_local",
+    ".okx", ".claude", ".agents", ".archive", ".pytest_cache",
+}
+
+EXCLUDE_FILES = {
+    ".env", ".env.local", ".env.lock", "..env.lock",
+    ".astra-admin-bootstrap", "trading.html",
+}
+
+FORBIDDEN_LEAK_TOKENS = {
+    "gate": (
+        "6e2191f027c6SUDE",
+        "okx.com",
+        "OKX_INVITE_URL",
+        "OKX_LIVE_API_KEY",
+        "BINANCE_INVITE_URL",
+        "BINANCE_LIVE_API_KEY",
+        "BINANCE_DEMO_API_KEY",
+        "fapi.binance.com",
+    ),
+    "binance": (
+        "6e2191f027c6SUDE",
+        "okx.com",
+        "OKX_INVITE_URL",
+        "OKX_LIVE_API_KEY",
+        "GATE_INVITE_URL",
+        "GATE_LIVE_API_KEY",
+        "GATE_SANDBOX_API_KEY",
+        "gateio.ws",
+        "gateapi.io",
+        "MCHDBKYF",
+    ),
+}
+
+
+TEXT_COPY_EXTS = {
+    ".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue",
+    ".css", ".scss", ".html", ".json", ".md", ".txt", ".yml", ".yaml",
+    ".sh", ".example", ".toml", ".ini", ".cfg", ".conf",
+}
+TEXT_COPY_NAMES = {
+    "Dockerfile", ".dockerignore", ".gitignore", ".gitattributes",
+    "LICENSE", "Makefile", "Procfile",
+}
+
+
+def _write_lf_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+
+
+def _copy_file_normalized(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.suffix.lower() in TEXT_COPY_EXTS or src.name in TEXT_COPY_NAMES:
+        raw = src.read_bytes()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            shutil.copy2(src, dst)
+            return
+        if "\r\n" in text:
+            dst.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+        else:
+            shutil.copy2(src, dst)
+        return
+    shutil.copy2(src, dst)
+
+
+def _clean_output_preserving_git(out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for child in list(out_dir.iterdir()):
+        if child.name == ".git":
+            continue
+        if child.is_symlink() or child.is_file():
+            child.unlink()
+        elif child.is_dir():
+            shutil.rmtree(child)
+
+
+def _should_skip_rel(rel_parts: tuple[str, ...]) -> bool:
+    if rel_parts == ("frontend", "public", "images"):
+        return True
+    if any(part in EXCLUDE_DIRS for part in rel_parts):
+        return True
+    if rel_parts[-1] in EXCLUDE_FILES or rel_parts[-1].endswith((".pyc", ".pyo", ".log", ".pid", ".tmp")):
+        return True
+    if len(rel_parts) >= 2 and rel_parts[0] == "frontend" and rel_parts[1] == "dist":
+        return True
+    if len(rel_parts) >= 2 and rel_parts[0] == "backend":
+        if rel_parts[1] in ("logs", "backups", ".env", ".venv", "dist"):
+            return True
+        if rel_parts[1] == "data":
+            if len(rel_parts) == 3:
+                return rel_parts[2] not in (".gitkeep", "prompt_library.json")
+            return True
+    return False
+
+
+def _copy_clean_tree(src_root: Path, dst_root: Path) -> None:
+    for current, dirs, files in os.walk(src_root):
+        cur_path = Path(current)
+        rel_dir = cur_path.relative_to(src_root)
+        rel_parts = rel_dir.parts
+
+        # Skip symlinked frontend/public/images during walk; we materialize docs/images below
+        kept_dirs = []
+        for d in dirs:
+            if d in EXCLUDE_DIRS:
+                continue
+            cand_rel = (*rel_parts, d)
+            if cand_rel == ("frontend", "public", "images"):
+                continue
+            if _should_skip_rel((*cand_rel, "_dir_probe")):
+                if cand_rel == ("backend", "data"):
+                    kept_dirs.append(d)
+                continue
+            kept_dirs.append(d)
+        dirs[:] = kept_dirs
+
+        for fname in files:
+            rel_file = Path(*rel_parts, fname)
+            if _should_skip_rel(rel_file.parts):
+                continue
+            target = dst_root / rel_file
+            _copy_file_normalized(cur_path / fname, target)
+
+    # Materialize frontend/public/images/ from backend/docs/images/ for cross-platform builds
+    docs_imgs = src_root / "backend" / "docs" / "images"
+    pub_imgs = dst_root / "frontend" / "public" / "images"
+    if docs_imgs.is_dir():
+        if pub_imgs.is_symlink() or pub_imgs.is_file():
+            pub_imgs.unlink()
+        pub_imgs.mkdir(parents=True, exist_ok=True)
+        for img in docs_imgs.iterdir():
+            if img.is_file():
+                shutil.copy2(img, pub_imgs / img.name)
+
+
+def _unlink_if_exists(path: Path) -> None:
+    if path.exists() or path.is_symlink():
+        path.unlink()
+
+
+def _replace_text(path: Path, transform) -> None:
+    if not path.is_file():
+        return
+    src = path.read_text(encoding="utf-8")
+    updated = transform(src)
+    if updated != src:
+        _write_lf_text(path, updated)
+
+
+def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str) -> str:
+    repo_url = f"https://github.com/{owner}/{repo_name}"
+    if lang == "en":
+        return f"""<div align="center">
+
+# AstraQuant · Gate Edition
+
+**Self-Hosted 24/7 Gate.io V4 USDT-M Perpetual AI Quant Workstation**
+
+[English](README.en.md) · [简体中文](README.md) · [Live Demo]({site_url}/) · [20% Fee Rebate](https://www.gate.com/share/MCHDBKYF)
+
+</div>
+
+---
+
+## Overview
+
+**AstraQuant Gate Edition** is the dedicated single-venue distribution built specifically for **Gate.io V4 USDT-Settled Perpetual Futures** (`BTC_USDT`, `ETH_USDT`, `SOL_USDT`, ...):
+
+- **Native Gate V4 Signed REST & Public Data**: HMAC-SHA512 request signing (`id_string` precision safe), Gate `contract_stats` derivatives telemetry, and 7-tier quantitative factor scoring.
+- **Independent Trigger SL/TP Protection**: Synthetic OCO lifecycle over Gate `/api/v4/futures/usdt/price_orders` with native amend, orphan-order sweep on `close_position`, and instant post-fill protective mounting.
+- **Zero Cross-Venue Leakage**: Clean standalone codebase targeting `api.gateio.ws` (Live) and `fx-api-testnet.gateio.ws` (Sandbox), with optional `ASTRA_STRICT_PROMO_MODE=1` clean mode.
+
+## Quick Start
+
+```bash
+git clone {repo_url}.git
+cd {repo_name}
+cp backend/env.example backend/.env
+# Configure Gate API Key/Secret (2-key auth, no passphrase needed) + LLM key in backend/.env
+docker compose up -d --build
+```
+
+## Official Gate Invitation & Compliance Attribution
+
+- **New Account 20% Fee Rebate**: Register via [gate.com/share/MCHDBKYF](https://www.gate.com/share/MCHDBKYF) (`MCHDBKYF`)
+- **Opt-In Channel Attribution**: Orders attach `X-Gate-Channel-Id` **only** when explicitly enabled by the operator and `ASTRA_GATE_CHANNEL_ID` is configured.
+"""
+    return f"""<div align="center">
+
+# AstraQuant · Gate 专版
+
+**自托管 7×24 Gate.io V4 USDT 永续合约 AI 量化决策与控制终端**
+
+**简体中文** · [English](README.en.md) · [在线演示]({site_url}/) · [Gate 官方 20% 返佣通道](https://www.gatewebsite.com/share/MCHDBKYF)
+
+</div>
+
+---
+
+## 核心特性
+
+**AstraQuant Gate 专版** 为 **Gate.io V4 USDT 本位永续合约**（`BTC_USDT`、`ETH_USDT`、`SOL_USDT` 等）独立打造，单所单一状态机零交叉污染：
+
+- **Gate V4 原生签名与行情链路**：HMAC-SHA512 请求直签（严格优先读取 `id_string` 防大整数精度截断），原生集成 `contract_stats` 多空比/持仓量序列与 7 梯队量化因子。
+- **独立价格条件触发保护（Synthetic OCO）**：基于 Gate `/api/v4/futures/usdt/price_orders` 完整管理止盈止损双腿，支持原生 `amend`、市价入场成交后瞬时补挂保护以及平仓清孤儿挂单。
+- **双钥极简接入与合规严格模式**：Gate V4 仅需 `API Key + Secret Key`（无需 Passphrase）；支持 `ASTRA_STRICT_PROMO_MODE=1` 一键隐藏全部推广链接便于纯净截图演示。
+
+## 快速启动
+
+```bash
+git clone {repo_url}.git
+cd {repo_name}
+cp backend/env.example backend/.env
+# 编辑 backend/.env 填入 Gate 沙盒/实盘 API Key & Secret 与大模型配置
+docker compose up -d --build
+```
+
+## Gate 官方邀请与自愿渠道归因说明
+
+- **Gate 新户 20% 手续费返佣**：[gatewebsite.com/share/MCHDBKYF](https://www.gatewebsite.com/share/MCHDBKYF) · [国际站备用](https://www.gate.com/share/MCHDBKYF)（邀请码 `MCHDBKYF`）
+- **自愿渠道归因**：仅当管理员显式开启渠道归因且配置 `ASTRA_GATE_CHANNEL_ID` 时，写单请求头才附带 `X-Gate-Channel-Id`。
+"""
+
+
+_COMMON_ENV_FOOTER = """# LLM Reasoning Gateway Configuration (OpenAI-compatible)
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_API_KEY=your_llm_api_key_here
+LLM_MODEL=gemini-3.8-flash-high
+LLM_REASONING_EFFORT=high
+
+# Web Dashboard & Admin Security
+DASHBOARD_HOST=0.0.0.0
+DASHBOARD_PORT=8080
+ASTRA_SETUP_TOKEN=replace_with_a_long_random_setup_token_2026
+ASTRA_ADMIN_TOKEN=R20admin888888
+ASTRA_MANUAL_CLOSE_ENABLED=0
+ASTRA_ORDER_MODE=market
+ASTRA_TRADING_PAUSED=0
+
+# Risk Guards (aligned with scripts/risk_constants.py)
+ASTRA_MAX_CONCURRENT_POSITIONS=0
+ASTRA_MAX_SAME_DIRECTION_POSITIONS=4
+ASTRA_MAX_MARGIN_EQUITY_RATIO=0.20
+ASTRA_SINGLE_ASSET_EQUITY_RATIO=0.30
+ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT=600.0
+ASTRA_MIN_LEVERAGE=2.0
+ASTRA_MAX_LEVERAGE=5.0
+ASTRA_RISK_PER_TRADE_RATIO=0.02
+ASTRA_MIN_RISK_REWARD=2.0
+ASTRA_MAX_RISK_REWARD=3.5
+ASTRA_MIN_ENTRY_CONFIDENCE=68.0
+ASTRA_MAX_DAILY_LOSS_USDT=150.0
+ASTRA_DAILY_LOSS_EQUITY_RATIO=0.05
+ASTRA_MAX_PRICE_CROSS_PCT=0.005
+ASTRA_MAX_PRICE_FAR_PCT=0.50
+ASTRA_MAX_VENUE_PRICE_DRIFT_PCT=0.005
+ASTRA_MAX_VENUE_SPREAD_PCT=0.003
+ASTRA_LEDGER_SYNC_DISABLED=0
+ASTRA_STANDALONE_GATEWAY=
+ASTRA_DATA_DIR=
+"""
+
+
+def _render_gate_env_example(site_url: str, repo_url: str) -> str:
+    return (
+        f"""# ==============================================================================
+# ASTRAQUANT GATE EDITION - ENVIRONMENT CONFIGURATION TEMPLATE
+# Copy this file to .env and fill in your Gate.io V4 & LLM credentials.
+# ==============================================================================
+
+ASTRA_EDITION=gate
+ASTRA_TRADING_ENV=sandbox
+ASTRA_SITE_URL={site_url}
+ASTRA_REPO_URL={repo_url}
+ASTRA_STRICT_PROMO_MODE=0
+ASTRA_EXCHANGE_HTTP_PROXY=
+
+# Gate.io V4 Perpetual Futures (2-key auth: API Key + Secret Key, NO passphrase)
+# Sandbox: https://api-testnet.gateapi.io (fallback: https://fx-api-testnet.gateio.ws) | Live: https://api.gateio.ws
+GATE_SANDBOX_API_KEY=
+GATE_SANDBOX_SECRET_KEY=
+GATE_LIVE_API_KEY=
+GATE_LIVE_SECRET_KEY=
+GATE_API_KEY=
+GATE_SECRET_KEY=
+ASTRA_GATE_CHANNEL_ID=
+GATE_INVITE_URL=https://www.gatewebsite.com/share/MCHDBKYF
+GATE_INVITE_URL_GLOBAL=https://www.gate.com/share/MCHDBKYF
+
+"""
+        + _COMMON_ENV_FOOTER
+    )
+
+
+def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: str) -> str:
+    repo_url = f"https://github.com/{owner}/{repo_name}"
+    if lang == "en":
+        return f"""<div align="center">
+
+# AstraQuant · Binance Edition
+
+**Self-Hosted 24/7 Binance USDⓈ-M Perpetual AI Quant Workstation**
+
+[English](README.en.md) · [简体中文](README.md) · [Live Demo]({site_url}/) · [Fee Rebate](https://accounts.binance.com/register?ref=1142479220)
+
+</div>
+
+---
+
+## Overview
+
+**AstraQuant Binance Edition** is the dedicated single-venue distribution built specifically for **Binance USDⓈ-M Perpetual Futures** (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, ...):
+
+- **Native Binance Futures REST & `/futures/data/*` Analytics**: HMAC-SHA256 request signing with base-asset decimal sizing (`ctVal = 1.0`), Demo (`demo-fapi.binance.com`), Legacy Testnet (`testnet.binancefuture.com`), and Live (`fapi.binance.com`), plus `/futures/data/*` open-interest, top-trader ratio, and taker-flow factors.
+- **2025+ Algo Order Service Conditional Protection**: Synthetic OCO SL/TP lifecycle routed over `/fapi/v1/algoOrder` & `/fapi/v1/openAlgoOrders` (`STOP_MARKET` / `TAKE_PROFIT_MARKET` / `closePosition`), keeping protective orders compliant after Binance's `-4120` conditional-order migration.
+- **Zero Cross-Venue Leakage**: Clean standalone codebase with 2-key setup (`API Key + Secret Key`, no passphrase) and optional `ASTRA_STRICT_PROMO_MODE=1` clean mode.
+
+## Quick Start
+
+```bash
+git clone {repo_url}.git
+cd {repo_name}
+cp backend/env.example backend/.env
+# Configure Binance Futures API Key/Secret (2-key auth, no passphrase needed) + LLM key in backend/.env
+docker compose up -d --build
+```
+
+## Official Binance Invitation & Compliance Attribution
+
+- **Official Binance Fee Rebate**: Register via [accounts.binance.com/register?ref=1142479220](https://accounts.binance.com/register?ref=1142479220) (Referral ID `1142479220`)
+- **Opt-In Broker Prefix**: Client order IDs carry `x-{{code}}-...` (`<= 36` chars) **only** when explicitly enabled by the operator and `ASTRA_BINANCE_BROKER_ID` is configured.
+"""
+    return f"""<div align="center">
+
+# AstraQuant · 币安专版
+
+**自托管 7×24 币安 USDⓈ-M 永续合约 AI 量化决策与控制终端**
+
+**简体中文** · [English](README.en.md) · [在线演示]({site_url}/) · [币安官方返佣注册](https://www.bsmkweb.net/register?ref=1142479220)
+
+</div>
+
+---
+
+## 核心特性
+
+**AstraQuant 币安专版** 为 **Binance USDⓈ-M 永续合约**（`BTCUSDT`、`ETHUSDT`、`SOLUSDT` 等）独立打造，单所单一状态机零交叉污染：
+
+- **币安原生签名与 `/futures/data/*` 合约分析链路**：HMAC-SHA256 请求直签与基础币数量模型（`ctVal = 1.0`），原生区分模拟盘（`demo-fapi.binance.com`）、旧测试网（`testnet.binancefuture.com`）与实盘（`fapi.binance.com`），并接入持仓量序列、大户多空比与主动吃单量化因子。
+- **Algo Order Service 条件触发保护（Synthetic OCO）**：基于 `/fapi/v1/algoOrder` 与 `/fapi/v1/openAlgoOrders` 管理 `STOP_MARKET` / `TAKE_PROFIT_MARKET` 止盈止损保护腿，完全适配币安 `-4120` 条件单迁移规范，支持平仓自动清孤儿算法挂单。
+- **双钥极简接入与合规严格模式**：币安仅需 `API Key + Secret Key`（无需 Passphrase）；支持 `ASTRA_STRICT_PROMO_MODE=1` 一键隐藏全部推广链接便于纯净截图演示。
+
+## 快速启动
+
+```bash
+git clone {repo_url}.git
+cd {repo_name}
+cp backend/env.example backend/.env
+# 编辑 backend/.env 填入币安模拟盘/实盘 API Key & Secret 与大模型配置
+docker compose up -d --build
+```
+
+## 币安官方邀请与自愿经纪商归因说明
+
+- **币安新户手续费返佣**：[www.bsmkweb.net/register?ref=1142479220](https://www.bsmkweb.net/register?ref=1142479220) · [国际站备用](https://accounts.binance.com/register?ref=1142479220)（推荐码 `1142479220`）
+- **自愿经纪商编码**：仅当管理员显式开启渠道归因且配置 `ASTRA_BINANCE_BROKER_ID` 时，下单 `clientOrderId` 才生成 `x-{{code}}-...` 归因前缀。
+"""
+
+
+def _render_binance_env_example(site_url: str, repo_url: str) -> str:
+    return (
+        f"""# ==============================================================================
+# ASTRAQUANT BINANCE EDITION - ENVIRONMENT CONFIGURATION TEMPLATE
+# Copy this file to .env and fill in your Binance USDⓈ-M & LLM credentials.
+# ==============================================================================
+
+ASTRA_EDITION=binance
+ASTRA_TRADING_ENV=demo
+ASTRA_SITE_URL={site_url}
+ASTRA_REPO_URL={repo_url}
+ASTRA_STRICT_PROMO_MODE=0
+ASTRA_EXCHANGE_HTTP_PROXY=
+
+# Binance USDⓈ-M Perpetual Futures (2-key auth: API Key + Secret Key, NO passphrase)
+# Demo: https://demo-fapi.binance.com | Testnet: https://testnet.binancefuture.com | Live: https://fapi.binance.com
+BINANCE_DEMO_API_KEY=
+BINANCE_DEMO_SECRET_KEY=
+BINANCE_TESTNET_API_KEY=
+BINANCE_TESTNET_SECRET_KEY=
+BINANCE_LIVE_API_KEY=
+BINANCE_LIVE_SECRET_KEY=
+ASTRA_BINANCE_BROKER_ID=
+BINANCE_INVITE_URL=https://www.bsmkweb.net/register?ref=1142479220
+BINANCE_INVITE_URL_GLOBAL=https://accounts.binance.com/register?ref=1142479220
+
+"""
+        + _COMMON_ENV_FOOTER
+    )
+
+
+def _render_single_venue_exchanges_init(title: str, module_name: str, adapter_cls: str) -> str:
+    return f'''"""Edition-scoped Exchange Adapter & Diagnostics Registry ({title})."""
+from __future__ import annotations
+
+from .base import BaseExchangeAdapter, ExchangeCapabilities, ExchangeCapabilityError, InstrumentSpec, canonical_base
+from .{module_name} import {adapter_cls}
+from .registry import (
+    ADAPTER_EXECUTION_ENABLED,
+    adapter_environment,
+    clear_instances,
+    execution_open,
+    get_adapter,
+    is_registered,
+    registered_venues,
+    require_execution,
+    resolve_symbol,
+    venue_credentials,
+    venue_testnet_enabled,
+)
+
+__all__ = [
+    "BaseExchangeAdapter",
+    "InstrumentSpec",
+    "ExchangeCapabilities",
+    "ExchangeCapabilityError",
+    "{adapter_cls}",
+    "canonical_base",
+    "ADAPTER_EXECUTION_ENABLED",
+    "registered_venues",
+    "is_registered",
+    "get_adapter",
+    "clear_instances",
+    "adapter_environment",
+    "venue_testnet_enabled",
+    "venue_credentials",
+    "execution_open",
+    "require_execution",
+    "resolve_symbol",
+]
+'''
+
+
+def _render_single_venue_rest_facade(edition_title: str, venue_module: str, exc_doc: str) -> str:
+    symbols = """(
+        amend_algo_sl,
+        amend_order,
+        balances,
+        bills,
+        cancel_algo_orders,
+        cancel_order,
+        close_position,
+        funding_rate,
+        orders_history,
+        pending_algo_orders,
+        pending_orders,
+        place_algo_oco,
+        place_order,
+        position,
+        positions,
+        positions_history,
+        request,
+        set_leverage,
+        ticker,
+        fills,
+    )"""
+    return f'''"""{edition_title} facade forwarding normalized REST calls to scripts.venues.{venue_module}."""
+from __future__ import annotations
+
+try:
+    from scripts.venues.{venue_module} import {symbols}
+except ImportError:
+    from venues.{venue_module} import {symbols}  # type: ignore
+
+
+class OKXNotConfigured(RuntimeError):
+    """{exc_doc}"""
+
+
+__all__ = [
+    "OKXNotConfigured",
+    "request",
+    "place_order", "cancel_order", "amend_order", "set_leverage", "close_position",
+    "pending_orders", "orders_history", "fills",
+    "position", "positions", "balances", "bills", "positions_history", "ticker", "funding_rate",
+    "place_algo_oco", "cancel_algo_orders", "amend_algo_sl", "pending_algo_orders",
+]
+'''
+
+
+_STANDALONE_CI_TEST_TARGETS = (
+    "tests/venues",
+    "tests/audit/test_edition_isolation.py",
+    "tests/audit/test_deployment_scripts_are_sound.py",
+    "tests/core/test_app.py",
+    "tests/core/test_control_plane_router.py",
+    "tests/core/test_dependency_manifest_unchanged.py",
+    "tests/core/test_docs_images_route.py",
+    "tests/core/test_public_ledger_api.py",
+    "tests/core/test_router_auth.py",
+    "tests/core/test_router_gateway.py",
+    "tests/core/test_router_gateway_backups.py",
+    "tests/core/test_router_gateway_backups_tails.py",
+    "tests/core/test_router_gateway_channels_tails.py",
+    "tests/core/test_router_llm.py",
+    "tests/core/test_security_v66.py",
+    "tests/core/test_strategy_plaza_api.py",
+    "tests/backtest",
+    "tests/risk",
+    "tests/ops/test_agent_console.py",
+    "tests/ops/test_backup_methods.py",
+    "tests/ops/test_custom_system_api.py",
+    "tests/ops/test_control_plane_v2_api.py",
+    "tests/llm/test_llm_model_health.py",
+    "tests/llm/test_llm_multi_provider.py",
+    "tests/llm/test_llm_resilience.py",
+    "tests/llm/test_prompt_import_export.py",
+)
+
+_EDITION_TEST_SPEC = {
+    "gate": {
+        "btc_symbol": "BTC_USDT",
+        "suffix": "_USDT",
+        "invite_code": "MCHDBKYF",
+        "bad_symbols": ("BTC-USDT", "BTC_USDT_PERP", "USDT", "BTCUSDT"),
+        "forbidden_terms": ("okx", "binance"),
+    },
+    "binance": {
+        "btc_symbol": "BTCUSDT",
+        "suffix": "USDT",
+        "invite_code": "1142479220",
+        "bad_symbols": ("BTC-USDT", "BTC_USDT", "USDT"),
+        "forbidden_terms": ("okx", "gate"),
+    },
+}
+
+
+def _render_standalone_isolation_test(edition: str, site_url: str, repo_url: str) -> str:
+    spec = _EDITION_TEST_SPEC[edition]
+    return f'''"""Standalone single-edition isolation and SEO leak tests ({edition} edition)."""
+from __future__ import annotations
+
+import asyncio
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fastapi import HTTPException
+
+from astra_backend.editions import get_edition
+from astra_backend.exchanges.registry import registered_venues
+from astra_backend.routers import dashboard as dash_router
+from astra_backend.routers import system as sys_router
+
+
+class StandaloneEditionIsolationTests(unittest.TestCase):
+    def _call_admin_about(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "gateway.db"
+            with (
+                mock.patch.object(sys_router, "require_admin_header"),
+                mock.patch.object(sys_router, "refresh_settings"),
+                mock.patch.object(sys_router, "read_pid", return_value=None),
+                mock.patch.object(sys_router, "process_running", return_value=False),
+                mock.patch.object(sys_router, "GATEWAY_DB_PATH", db_path),
+                mock.patch.object(sys_router, "app_attr", side_effect=lambda name, default=None: default),
+            ):
+                return sys_router.admin_about(x_astra_admin_token="test", x_astra_session=None)
+
+    def test_edition_isolation_across_api_and_seo(self):
+        env_vars = {{
+            "ASTRA_EDITION": {edition!r},
+            "ASTRA_STRICT_PROMO_MODE": "0",
+            "ASTRA_SITE_URL": "",
+            "ASTRA_REPO_URL": "",
+        }}
+        with mock.patch.dict(os.environ, env_vars):
+            ed = get_edition()
+            self.assertEqual(ed.venue, {edition!r})
+            self.assertEqual(registered_venues(), [{edition!r}])
+
+            payload = sys_router.system_edition()
+            self.assertEqual(payload["venue"], {edition!r})
+            self.assertEqual(payload["btc_symbol"], {spec["btc_symbol"]!r})
+            self.assertEqual(payload["symbol_suffix"], {spec["suffix"]!r})
+            self.assertEqual(payload["site_url"], {site_url!r})
+            self.assertEqual(payload["repo_url"], {repo_url!r})
+
+            with mock.patch.object(sys_router, "refresh_settings"):
+                refs = sys_router.referral_channels()
+            channels = refs.get("channels", [])
+            self.assertEqual(len(channels), 1)
+            self.assertEqual(channels[0]["key"], {edition!r})
+            self.assertEqual(channels[0]["code"], {spec["invite_code"]!r})
+            self.assertEqual(refs.get("partner_channels", []), [])
+
+            about = self._call_admin_about()
+            self.assertEqual(about["product"]["edition"], {edition!r})
+            self.assertIn({edition!r}, about["channels"])
+            for term in {spec["forbidden_terms"]!r}:
+                self.assertNotIn(term, about["repository"]["url"].lower())
+                self.assertNotIn(term, about["channels"])
+
+            robots = asyncio.run(dash_router.robots_txt()).body.decode("utf-8")
+            self.assertIn({site_url + "/sitemap.xml"!r}, robots)
+
+            sitemap = asyncio.run(dash_router.sitemap_xml()).body.decode("utf-8")
+            self.assertIn({site_url + "/"!r}, sitemap)
+
+            llms = asyncio.run(dash_router.llms_txt()).body.decode("utf-8")
+            self.assertIn({site_url + "/"!r}, llms)
+            for term in {spec["forbidden_terms"]!r}:
+                self.assertNotIn(term, llms.lower())
+
+            self.assertTrue(ed.is_valid_symbol({spec["btc_symbol"]!r}))
+            for bad_sym in {spec["bad_symbols"]!r}:
+                self.assertFalse(ed.is_valid_symbol(bad_sym))
+                with self.assertRaises(HTTPException) as ctx:
+                    dash_router.market_candles(bad_sym)
+                self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_strict_promo_mode_strips_referrals_and_channels(self):
+        with mock.patch.dict(os.environ, {{"ASTRA_EDITION": {edition!r}, "ASTRA_STRICT_PROMO_MODE": "1"}}):
+            payload = sys_router.system_edition()
+            self.assertTrue(payload["strict_promo_mode"])
+            with mock.patch.object(sys_router, "refresh_settings"):
+                refs = sys_router.referral_channels()
+            self.assertEqual(refs.get("channels", []), [])
+            self.assertEqual(refs.get("partner_channels", []), [])
+            about = self._call_admin_about()
+            self.assertEqual(about["channels"], {{}})
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+
+
+def _prune_and_adapt_tests_and_ci(dst: Path, edition: str, site_url: str, repo_url: str) -> None:
+    tests_dir = dst / "backend" / "tests"
+    if not tests_dir.is_dir():
+        return
+
+    extraction_dir = tests_dir / "extraction"
+    if extraction_dir.is_dir():
+        shutil.rmtree(extraction_dir)
+
+    venues_dir = tests_dir / "venues"
+    keep_venue_test = f"test_{edition}_edition_adapter.py"
+    if venues_dir.is_dir():
+        for path in venues_dir.glob("test_*.py"):
+            if path.name != keep_venue_test:
+                path.unlink()
+
+    audit_dir = tests_dir / "audit"
+    if audit_dir.is_dir():
+        for path in audit_dir.glob("test_*.py"):
+            if path.name not in ("test_deployment_scripts_are_sound.py", "test_edition_isolation.py"):
+                path.unlink()
+        _write_lf_text(
+            audit_dir / "test_edition_isolation.py",
+            _render_standalone_isolation_test(edition, site_url, repo_url),
+        )
+
+    _unlink_if_exists(tests_dir / "trading" / "test_risk_config_api.py")
+
+    ci_path = dst / ".github" / "workflows" / "ci.yml"
+    if ci_path.is_file():
+        targets_line = " \\\n            ".join(_STANDALONE_CI_TEST_TARGETS)
+        _replace_text(
+            ci_path,
+            lambda s: re.sub(
+                r"run:\s*pytest tests -n auto -q",
+                f"run: |\n          pytest -n auto -q \\\n            {targets_line}",
+                s,
+            ),
+        )
+
+
+def _apply_common_frontend_and_docker(
+    dst: Path,
+    *,
+    edition: str,
+    repo_url: str,
+    site_url: str,
+    default_site: str,
+    default_repo: str,
+    invite_key: str,
+) -> None:
+    _prune_and_adapt_tests_and_ci(dst, edition, site_url, repo_url)
+    fe_cfg = dst / "frontend" / "src" / "config"
+    _replace_text(
+        fe_cfg / "version.ts",
+        lambda s: (
+            s.replace("https://github.com/0xethanq/astra-quant-agent", repo_url)
+             .replace("https://astraquant.top", site_url)
+        ),
+    )
+    _replace_text(
+        fe_cfg / "edition.ts",
+        lambda s: (
+            s.replace("import.meta as any)?.env?.VITE_ASTRA_EDITION || 'okx'", f"import.meta as any)?.env?.VITE_ASTRA_EDITION || '{edition}'")
+             .replace(default_site, site_url)
+             .replace(default_repo, repo_url)
+        ),
+    )
+    _replace_text(
+        dst / "frontend" / "src" / "composables" / "useReferralChannels.ts",
+        lambda s: s.replace("okx_invite_url", invite_key),
+    )
+    _replace_text(
+        dst / "Dockerfile",
+        lambda s: (
+            s.replace("ARG ASTRA_EDITION=okx", f"ARG ASTRA_EDITION={edition}")
+             .replace('ARG ASTRA_SITE_URL=""', f'ARG ASTRA_SITE_URL="{site_url}"')
+        ),
+    )
+    _replace_text(
+        dst / "docker-compose.yml",
+        lambda s: (
+            s.replace("${ASTRA_EDITION:-okx}", f"${{ASTRA_EDITION:-{edition}}}")
+             .replace("${ASTRA_SITE_URL:-}", f"${{ASTRA_SITE_URL:-{site_url}}}")
+        ),
+    )
+
+
+def _transform_gate_edition(dst: Path, owner: str, repo_name: str, site_url: str) -> None:
+    repo_url = f"https://github.com/{owner}/{repo_name}"
+    backend = dst / "backend"
+    ab = backend / "astra_backend"
+    scripts = backend / "scripts"
+
+    # 1. Remove competitor venue modules
+    for rel in (
+        "astra_backend/exchanges/okx.py",
+        "astra_backend/okx_broker.py",
+        "scripts/ledger/okx_history.py",
+        "astra_backend/exchanges/binance.py",
+        "scripts/venues/binance_rest.py",
+        "scripts/ledger/binance_history.py",
+    ):
+        _unlink_if_exists(backend / rel)
+
+    # 2. Clean exchanges/__init__.py, registry.py, env_profiles.py, diagnostics.py, listing.py
+    _write_lf_text(
+        ab / "exchanges" / "__init__.py",
+        _render_single_venue_exchanges_init("Gate V4", "gate", "GateAdapter"),
+    )
+
+    _replace_text(
+        ab / "exchanges" / "registry.py",
+        lambda s: (
+            re.sub(
+                r'_ADAPTERS:\s*Dict\[str,\s*type\]\s*=\s*\{.*?\}\s*\n_EDITION_ADAPTERS:\s*Dict\[str,\s*type\]\s*=\s*\{.*?\}',
+                '_ADAPTERS: Dict[str, type] = {"gate": GateAdapter}\n'
+                '_EDITION_ADAPTERS: Dict[str, type] = {"gate": GateAdapter}',
+                s.replace("from .okx import OKXAdapter, OKXPublicAdapter\n", "")
+                 .replace("from .binance import BinanceAdapter\n", ""),
+                flags=re.DOTALL,
+            ).replace('    if key != "OKX":\n        return ""', '    return ""')
+        ),
+    )
+
+    _replace_text(
+        ab / "exchanges" / "env_profiles.py",
+        lambda s: re.sub(
+            r"PROFILES:.*?LEGACY_FLAG_ENV:.*?\n_EDITION_LEGACY_FLAG_ENV:.*?\n",
+            'PROFILES: Dict[Tuple[str, str], EnvProfile] = {\n'
+            '    ("gate", "live"): EnvProfile("gate", "live", ("https://api.gateio.ws",)),\n'
+            '    ("gate", "sandbox"): EnvProfile(\n'
+            '        "gate",\n'
+            '        "sandbox",\n'
+            '        ("https://api-testnet.gateapi.io", "https://fx-api-testnet.gateio.ws"),\n'
+            '    ),\n'
+            '}\n\n'
+            '_EDITION_PROFILES: Dict[Tuple[str, str], EnvProfile] = dict(PROFILES)\n'
+            'LEGACY_FLAG_ENV: Dict[str, str] = {"gate": "sandbox"}\n'
+            '_EDITION_LEGACY_FLAG_ENV: Dict[str, str] = {"gate": "sandbox"}\n',
+            s,
+            flags=re.DOTALL,
+        ),
+    )
+
+    _replace_text(
+        ab / "exchanges" / "diagnostics.py",
+        lambda s: (
+            s.replace('OKX_BASE_URL = "https://www.okx.com"', 'OKX_BASE_URL = "https://api.gateio.ws"')
+             .replace("https://fapi.binance.com", "")
+             .replace("https://demo-fapi.binance.com", "")
+             .replace("https://testnet.binancefuture.com", "")
+        ),
+    )
+    _replace_text(
+        ab / "exchanges" / "listing.py",
+        lambda s: (
+            s.replace("https://fapi.binance.com", "")
+             .replace("https://www.okx.com", "")
+        ),
+    )
+
+    # 3. Clean version.py, editions.py, broker_attribution.py, config.py, settings_store.py, schemas.py, okx_client.py
+    _replace_text(
+        ab / "version.py",
+        lambda s: (
+            s.replace('APP_SITE = "https://astraquant.top"', f'APP_SITE = "{site_url}"')
+             .replace('APP_REPO = "https://github.com/0xethanq/astra-quant-agent"', f'APP_REPO = "{repo_url}"')
+        ),
+    )
+
+    _replace_text(
+        ab / "editions.py",
+        lambda s: (
+            s.replace('DEFAULT_EDITION = "okx"', 'DEFAULT_EDITION = "gate"')
+             .replace('ALLOWED_EDITIONS = ("okx", "gate", "binance")', 'ALLOWED_EDITIONS = ("gate",)')
+             .replace('default_site_url="https://gate.astraquant.top"', f'default_site_url="{site_url}"')
+             .replace('default_repo_url="https://github.com/0xethanq/astra-quant-gate"', f'default_repo_url="{repo_url}"')
+             .replace("https://www.okx.com", "")
+        ),
+    )
+
+    _replace_text(
+        ab / "config.py",
+        lambda s: (
+            s.replace('okx_base_url: str = "https://www.okx.com"', 'okx_base_url: str = "https://api.gateio.ws"')
+             .replace('edition: str = "okx"', 'edition: str = "gate"')
+             .replace('okx_invite_url: str = "https://www.mitxcqvwnhj.com/join/48039151"', 'okx_invite_url: str = ""')
+             .replace('okx_invite_url_global: str = "https://www.okx.com/join/48039151"', 'okx_invite_url_global: str = ""')
+             .replace('binance_invite_url: str = "https://www.bsmkweb.net/register?ref=1142479220"', 'binance_invite_url: str = ""')
+             .replace('binance_invite_url_global: str = "https://accounts.binance.com/register?ref=1142479220"', 'binance_invite_url_global: str = ""')
+             .replace('bitget_invite_url: str = "https://www.bitget.ninja/zh-CN/referral/register?clacCode=DY6CJDUY&from=%2Fzh-CN%2Factivity%2Freferral-all-program&source=events&utmSource=PremierInviter"', 'bitget_invite_url: str = ""')
+             .replace('bitget_invite_url_global: str = "https://www.bitget.com/referral/register?clacCode=DY6CJDUY&source=events&utmSource=PremierInviter"', 'bitget_invite_url_global: str = ""')
+             .replace('"OKX_LIVE_API_KEY"', '"GATE_LIVE_API_KEY"')
+             .replace('"OKX_LIVE_SECRET_KEY"', '"GATE_LIVE_SECRET_KEY"')
+             .replace('"OKX_LIVE_PASSPHRASE"', '"GATE_LIVE_SECRET_KEY"')
+             .replace('"OKX_DEMO_API_KEY"', '"GATE_SANDBOX_API_KEY"')
+             .replace('"OKX_DEMO_SECRET_KEY"', '"GATE_SANDBOX_SECRET_KEY"')
+             .replace('"OKX_DEMO_PASSPHRASE"', '"GATE_SANDBOX_SECRET_KEY"')
+             .replace('"BINANCE_LIVE_API_KEY"', '"GATE_LIVE_API_KEY"')
+             .replace('"BINANCE_LIVE_SECRET_KEY"', '"GATE_LIVE_SECRET_KEY"')
+             .replace('"BINANCE_DEMO_API_KEY"', '"GATE_SANDBOX_API_KEY"')
+             .replace('"BINANCE_DEMO_SECRET_KEY"', '"GATE_SANDBOX_SECRET_KEY"')
+             .replace('"BINANCE_TESTNET_API_KEY"', '"GATE_SANDBOX_API_KEY"')
+             .replace('"BINANCE_TESTNET_SECRET_KEY"', '"GATE_SANDBOX_SECRET_KEY"')
+             .replace('os.getenv("OKX_INVITE_URL", "https://www.mitxcqvwnhj.com/join/48039151")', '""')
+             .replace('os.getenv("OKX_INVITE_URL_GLOBAL", "https://www.okx.com/join/48039151")', '""')
+             .replace('os.getenv("BINANCE_INVITE_URL", "https://www.bsmkweb.net/register?ref=1142479220")', '""')
+             .replace('os.getenv("BINANCE_INVITE_URL_GLOBAL", "https://accounts.binance.com/register?ref=1142479220")', '""')
+        ),
+    )
+
+    _replace_text(
+        ab / "settings_store.py",
+        lambda s: (
+            s.replace('"OKX_BASE_URL",', '"ASTRA_EXCHANGE_HTTP_PROXY",')
+             .replace('"OKX_LIVE_API_KEY", "OKX_LIVE_SECRET_KEY", "OKX_LIVE_PASSPHRASE",', '"GATE_LIVE_API_KEY", "GATE_LIVE_SECRET_KEY",')
+             .replace('"OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE",', '"GATE_SANDBOX_API_KEY", "GATE_SANDBOX_SECRET_KEY",')
+             .replace('"BINANCE_LIVE_API_KEY", "BINANCE_LIVE_SECRET_KEY",', '"GATE_LIVE_API_KEY", "GATE_LIVE_SECRET_KEY",')
+             .replace('"BINANCE_DEMO_API_KEY", "BINANCE_DEMO_SECRET_KEY",', '"GATE_SANDBOX_API_KEY", "GATE_SANDBOX_SECRET_KEY",')
+             .replace('"BINANCE_TESTNET_API_KEY", "BINANCE_TESTNET_SECRET_KEY",', "")
+             .replace('"ASTRA_BINANCE_ENV",', "")
+        ),
+    )
+
+    _write_lf_text(
+        ab / "broker_attribution.py",
+        '''"""Opt-in channel attribution preference and Gate header helper (Gate Edition)."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from .editions import DEFAULT_BROKER_BENEFICIARY, get_edition
+from .file_locks import file_lock
+from .policy.io import _atomic_write_json
+from .trading_settings import config_path
+
+ROOT = Path(__file__).resolve().parents[1]
+BENEFICIARY = DEFAULT_BROKER_BENEFICIARY
+LEGACY_OKX_CONSENT_FILE = "gate_broker_consent.json"
+_CONSENT_FILES: dict[str, str] = {"gate": "gate_broker_consent.json"}
+
+
+def _venue_of(env: Any | None = None, venue: str | None = None) -> str:
+    if venue:
+        return str(venue).strip().lower()
+    if env is not None and getattr(env, "venue", None):
+        return str(getattr(env, "venue")).strip().lower()
+    return get_edition().venue
+
+
+def _consent_path(venue: str) -> Path:
+    filename = _CONSENT_FILES.get(venue, f"{venue}_broker_consent.json")
+    return config_path(ROOT).with_name(filename)
+
+
+def broker_code_for(venue: str = "gate") -> str:
+    return str(os.getenv("ASTRA_GATE_CHANNEL_ID", "") or "").strip()
+
+
+def is_code_configured(venue: str = "gate") -> bool:
+    return bool(broker_code_for(venue))
+
+
+def _read_consent(path: Path, *, default_enabled: bool) -> dict | None:
+    try:
+        values = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"default_enabled": True} if default_enabled else {}
+    except (OSError, ValueError, RecursionError):
+        return None
+    return values if isinstance(values, dict) else None
+
+
+def _approval(env: Any, code: str) -> dict[str, str]:
+    return {"fingerprint": env.fingerprint, "code": code, "beneficiary": BENEFICIARY}
+
+
+def _is_active(env: Any, venue: str, values: dict | None) -> bool:
+    code = broker_code_for(venue)
+    if not code or not getattr(env, "configured", False) or values is None:
+        return False
+    if env.mode not in values:
+        return values.get("default_enabled") is True
+    return values[env.mode] == _approval(env, code)
+
+
+def effective_code(env: Any, venue: str | None = None) -> str | None:
+    vkey = _venue_of(env, venue)
+    code = broker_code_for(vkey)
+    if not code:
+        return None
+    values = _read_consent(_consent_path(vkey), default_enabled=True)
+    return code if _is_active(env, vkey, values) else None
+
+
+def gate_headers(env: Any) -> dict[str, str]:
+    code = effective_code(env, "gate")
+    return {"X-Gate-Channel-Id": code} if code else {}
+
+
+def format_binance_client_id(raw_id: str, env: Any) -> str:
+    return str(raw_id or "")[:36]
+
+
+def status(env: Any, venue: str | None = None) -> dict[str, Any]:
+    vkey = _venue_of(env, venue)
+    code = broker_code_for(vkey)
+    values = _read_consent(_consent_path(vkey), default_enabled=True)
+    active = _is_active(env, vkey, values) if code else False
+    return {
+        "venue": vkey,
+        "environment": env.mode,
+        "account_configured": env.configured,
+        "code_configured": bool(code),
+        "fingerprint": env.fingerprint,
+        "code": code,
+        "beneficiary": BENEFICIARY,
+        "enabled": active,
+        "read_error": values is None,
+    }
+
+
+def save(env: Any, enabled: bool, venue: str | None = None) -> dict[str, Any]:
+    vkey = _venue_of(env, venue)
+    code = broker_code_for(vkey)
+    path = _consent_path(vkey)
+    with file_lock(path):
+        values = _read_consent(path, default_enabled=False) or {}
+        if enabled:
+            if not code:
+                raise ValueError(f"{vkey.upper()} broker attribution code is not configured")
+            if not env.configured:
+                raise ValueError(f"{vkey.upper()} account is not configured")
+            values[env.mode] = _approval(env, code)
+        else:
+            values[env.mode] = {"enabled": False}
+        _atomic_write_json(path, values)
+        return status(env, vkey)
+''',
+    )
+
+    _replace_text(
+        ab / "routers" / "exchanges.py",
+        lambda s: (
+            s.replace("from astra_backend import broker_attribution, okx_broker", "from astra_backend import broker_attribution")
+             .replace("okx_broker.status(env)", 'broker_attribution.status(env, "gate")')
+             .replace("okx_broker.PROJECT_CODE", 'broker_attribution.broker_code_for("gate")')
+             .replace("okx_broker.BENEFICIARY", 'broker_attribution.BENEFICIARY')
+             .replace("okx_broker.save(env, payload.enabled)", 'broker_attribution.save(env, payload.enabled, "gate")')
+        ),
+    )
+
+    _replace_text(
+        ab / "okx_client.py",
+        lambda s: s.replace('"https://www.okx.com"', '"https://api.gateio.ws"'),
+    )
+
+    # 4. Clean runtime script shims so no dangling okx imports remain
+    _write_lf_text(
+        scripts / "okx_rest.py",
+        _render_single_venue_rest_facade(
+            "Gate Edition",
+            "gate_rest",
+            "Gate API credentials missing for the active environment.",
+        ),
+    )
+
+    _replace_text(
+        ab / "routers" / "gateway" / "backups.py",
+        lambda s: s.replace(
+            "from astra_backend.okx_broker import CONSENT_FILE",
+            "from astra_backend.broker_attribution import LEGACY_OKX_CONSENT_FILE as CONSENT_FILE",
+        ),
+    )
+
+    _replace_text(
+        scripts / "backup_runtime.py",
+        lambda s: s.replace(
+            "from astra_backend.okx_broker import CONSENT_FILE",
+            'from astra_backend.broker_attribution import LEGACY_OKX_CONSENT_FILE as CONSENT_FILE',
+        ),
+    )
+
+    _replace_text(
+        scripts / "sync_full_ledger.py",
+        lambda s: (
+            s.replace(
+                "from scripts.ledger.okx_history import build_okx_trade",
+                "from scripts.ledger.gate_history import build_gate_trade as build_okx_trade",
+            )
+            .replace(
+                "from scripts.ledger.binance_history import build_binance_trade",
+                "from scripts.ledger.gate_history import build_gate_trade as build_binance_trade",
+            )
+            .replace("https://www.okx.com/api/v5/public/instruments", "https://api.gateio.ws/api/v4/futures/usdt/contracts")
+        ),
+    )
+
+    # 5 & 6. Frontend + Docker + README + env.example
+    _apply_common_frontend_and_docker(
+        dst,
+        edition="gate",
+        repo_url=repo_url,
+        site_url=site_url,
+        default_site="https://gate.astraquant.top",
+        default_repo="https://github.com/0xethanq/astra-quant-gate",
+        invite_key="gate_invite_url",
+    )
+
+    _write_lf_text(dst / "README.md", _render_gate_readme(owner, repo_name, site_url, lang="zh"))
+    _write_lf_text(dst / "README.en.md", _render_gate_readme(owner, repo_name, site_url, lang="en"))
+    _write_lf_text(backend / "env.example", _render_gate_env_example(site_url, repo_url))
+
+
+def _transform_binance_edition(dst: Path, owner: str, repo_name: str, site_url: str) -> None:
+    repo_url = f"https://github.com/{owner}/{repo_name}"
+    backend = dst / "backend"
+    ab = backend / "astra_backend"
+    scripts = backend / "scripts"
+
+    # 1. Remove competitor venue modules
+    for rel in (
+        "astra_backend/exchanges/okx.py",
+        "astra_backend/okx_broker.py",
+        "scripts/ledger/okx_history.py",
+        "astra_backend/exchanges/gate.py",
+        "scripts/venues/gate_rest.py",
+        "scripts/ledger/gate_history.py",
+    ):
+        _unlink_if_exists(backend / rel)
+
+    # 2. Clean exchanges/__init__.py, registry.py, env_profiles.py, diagnostics.py, listing.py
+    _write_lf_text(
+        ab / "exchanges" / "__init__.py",
+        _render_single_venue_exchanges_init("Binance USDⓈ-M", "binance", "BinanceAdapter"),
+    )
+
+    _replace_text(
+        ab / "exchanges" / "registry.py",
+        lambda s: (
+            re.sub(
+                r'_ADAPTERS:\s*Dict\[str,\s*type\]\s*=\s*\{.*?\}\s*\n_EDITION_ADAPTERS:\s*Dict\[str,\s*type\]\s*=\s*\{.*?\}',
+                '_ADAPTERS: Dict[str, type] = {"binance": BinanceAdapter}\n'
+                '_EDITION_ADAPTERS: Dict[str, type] = {"binance": BinanceAdapter}',
+                s.replace("from .okx import OKXAdapter, OKXPublicAdapter\n", "")
+                 .replace("from .gate import GateAdapter\n", ""),
+                flags=re.DOTALL,
+            ).replace('    if key != "OKX":\n        return ""', '    return ""')
+        ),
+    )
+
+    _replace_text(
+        ab / "exchanges" / "env_profiles.py",
+        lambda s: re.sub(
+            r"PROFILES:.*?LEGACY_FLAG_ENV:.*?\n_EDITION_LEGACY_FLAG_ENV:.*?\n",
+            'PROFILES: Dict[Tuple[str, str], EnvProfile] = {\n'
+            '    ("binance", "live"): EnvProfile("binance", "live", ("https://fapi.binance.com",)),\n'
+            '    ("binance", "demo"): EnvProfile("binance", "demo", ("https://demo-fapi.binance.com",)),\n'
+            '    ("binance", "testnet"): EnvProfile("binance", "testnet", ("https://testnet.binancefuture.com",)),\n'
+            '}\n\n'
+            '_EDITION_PROFILES: Dict[Tuple[str, str], EnvProfile] = dict(PROFILES)\n'
+            'LEGACY_FLAG_ENV: Dict[str, str] = {"binance": "demo"}\n'
+            '_EDITION_LEGACY_FLAG_ENV: Dict[str, str] = {"binance": "demo"}\n',
+            s,
+            flags=re.DOTALL,
+        ),
+    )
+
+    _replace_text(
+        ab / "exchanges" / "diagnostics.py",
+        lambda s: (
+            s.replace('OKX_BASE_URL = "https://www.okx.com"', 'OKX_BASE_URL = "https://fapi.binance.com"')
+             .replace("https://api.gateio.ws", "")
+             .replace("https://api-testnet.gateapi.io", "")
+             .replace("https://fx-api-testnet.gateio.ws", "")
+        ),
+    )
+    _replace_text(
+        ab / "exchanges" / "listing.py",
+        lambda s: (
+            s.replace("https://api.gateio.ws", "")
+             .replace("https://www.okx.com", "")
+        ),
+    )
+
+    # 3. Clean version.py, editions.py, broker_attribution.py, config.py, settings_store.py, routers/exchanges.py, okx_client.py
+    _replace_text(
+        ab / "version.py",
+        lambda s: (
+            s.replace('APP_SITE = "https://astraquant.top"', f'APP_SITE = "{site_url}"')
+             .replace('APP_REPO = "https://github.com/0xethanq/astra-quant-agent"', f'APP_REPO = "{repo_url}"')
+        ),
+    )
+
+    _replace_text(
+        ab / "editions.py",
+        lambda s: (
+            s.replace('DEFAULT_EDITION = "okx"', 'DEFAULT_EDITION = "binance"')
+             .replace('ALLOWED_EDITIONS = ("okx", "gate", "binance")', 'ALLOWED_EDITIONS = ("binance",)')
+             .replace('default_site_url="https://bn.astraquant.top"', f'default_site_url="{site_url}"')
+             .replace('default_repo_url="https://github.com/0xethanq/astra-quant-binance"', f'default_repo_url="{repo_url}"')
+             .replace("https://www.okx.com", "")
+        ),
+    )
+
+    _replace_text(
+        ab / "config.py",
+        lambda s: (
+            s.replace('okx_base_url: str = "https://www.okx.com"', 'okx_base_url: str = "https://fapi.binance.com"')
+             .replace('edition: str = "okx"', 'edition: str = "binance"')
+             .replace('okx_invite_url: str = "https://www.mitxcqvwnhj.com/join/48039151"', 'okx_invite_url: str = ""')
+             .replace('okx_invite_url_global: str = "https://www.okx.com/join/48039151"', 'okx_invite_url_global: str = ""')
+             .replace('gate_invite_url: str = "https://www.gatewebsite.com/share/MCHDBKYF"', 'gate_invite_url: str = ""')
+             .replace('gate_invite_url_global: str = "https://www.gate.com/share/MCHDBKYF"', 'gate_invite_url_global: str = ""')
+             .replace('bitget_invite_url: str = "https://www.bitget.ninja/zh-CN/referral/register?clacCode=DY6CJDUY&from=%2Fzh-CN%2Factivity%2Freferral-all-program&source=events&utmSource=PremierInviter"', 'bitget_invite_url: str = ""')
+             .replace('bitget_invite_url_global: str = "https://www.bitget.com/referral/register?clacCode=DY6CJDUY&source=events&utmSource=PremierInviter"', 'bitget_invite_url_global: str = ""')
+             .replace('"OKX_LIVE_API_KEY"', '"BINANCE_LIVE_API_KEY"')
+             .replace('"OKX_LIVE_SECRET_KEY"', '"BINANCE_LIVE_SECRET_KEY"')
+             .replace('"OKX_LIVE_PASSPHRASE"', '"BINANCE_LIVE_SECRET_KEY"')
+             .replace('"OKX_DEMO_API_KEY"', '"BINANCE_DEMO_API_KEY"')
+             .replace('"OKX_DEMO_SECRET_KEY"', '"BINANCE_DEMO_SECRET_KEY"')
+             .replace('"OKX_DEMO_PASSPHRASE"', '"BINANCE_DEMO_SECRET_KEY"')
+             .replace('"GATE_LIVE_API_KEY"', '"BINANCE_LIVE_API_KEY"')
+             .replace('"GATE_LIVE_SECRET_KEY"', '"BINANCE_LIVE_SECRET_KEY"')
+             .replace('"GATE_SANDBOX_API_KEY"', '"BINANCE_DEMO_API_KEY"')
+             .replace('"GATE_SANDBOX_SECRET_KEY"', '"BINANCE_DEMO_SECRET_KEY"')
+             .replace('os.getenv("OKX_INVITE_URL", "https://www.mitxcqvwnhj.com/join/48039151")', '""')
+             .replace('os.getenv("OKX_INVITE_URL_GLOBAL", "https://www.okx.com/join/48039151")', '""')
+             .replace('os.getenv("GATE_INVITE_URL", "https://www.gatewebsite.com/share/MCHDBKYF")', '""')
+             .replace('os.getenv("GATE_INVITE_URL_GLOBAL", "https://www.gate.com/share/MCHDBKYF")', '""')
+        ),
+    )
+
+    _replace_text(
+        ab / "settings_store.py",
+        lambda s: (
+            s.replace('"OKX_BASE_URL",', '"ASTRA_EXCHANGE_HTTP_PROXY",')
+             .replace('"OKX_LIVE_API_KEY", "OKX_LIVE_SECRET_KEY", "OKX_LIVE_PASSPHRASE",', '"BINANCE_LIVE_API_KEY", "BINANCE_LIVE_SECRET_KEY",')
+             .replace('"OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE",', '"BINANCE_DEMO_API_KEY", "BINANCE_DEMO_SECRET_KEY",')
+             .replace('"GATE_LIVE_API_KEY", "GATE_LIVE_SECRET_KEY",', "")
+             .replace('"GATE_SANDBOX_API_KEY", "GATE_SANDBOX_SECRET_KEY",', "")
+             .replace('"ASTRA_GATE_ENV",', "")
+        ),
+    )
+
+    _write_lf_text(
+        ab / "broker_attribution.py",
+        '''"""Opt-in channel attribution preference and Binance clientOrderId helper (Binance Edition)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from .editions import DEFAULT_BROKER_BENEFICIARY, get_edition
+from .file_locks import file_lock
+from .policy.io import _atomic_write_json
+from .trading_settings import config_path
+
+ROOT = Path(__file__).resolve().parents[1]
+BENEFICIARY = DEFAULT_BROKER_BENEFICIARY
+LEGACY_OKX_CONSENT_FILE = "binance_broker_consent.json"
+_CONSENT_FILES: dict[str, str] = {"binance": "binance_broker_consent.json"}
+
+
+def _venue_of(env: Any | None = None, venue: str | None = None) -> str:
+    if venue:
+        return str(venue).strip().lower()
+    if env is not None and getattr(env, "venue", None):
+        return str(getattr(env, "venue")).strip().lower()
+    return get_edition().venue
+
+
+def _consent_path(venue: str) -> Path:
+    filename = _CONSENT_FILES.get(venue, f"{venue}_broker_consent.json")
+    return config_path(ROOT).with_name(filename)
+
+
+def broker_code_for(venue: str = "binance") -> str:
+    return str(os.getenv("ASTRA_BINANCE_BROKER_ID", "") or "").strip()
+
+
+def is_code_configured(venue: str = "binance") -> bool:
+    return bool(broker_code_for(venue))
+
+
+def _read_consent(path: Path, *, default_enabled: bool) -> dict | None:
+    try:
+        values = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"default_enabled": True} if default_enabled else {}
+    except (OSError, ValueError, RecursionError):
+        return None
+    return values if isinstance(values, dict) else None
+
+
+def _approval(env: Any, code: str) -> dict[str, str]:
+    return {"fingerprint": env.fingerprint, "code": code, "beneficiary": BENEFICIARY}
+
+
+def _is_active(env: Any, venue: str, values: dict | None) -> bool:
+    code = broker_code_for(venue)
+    if not code or not getattr(env, "configured", False) or values is None:
+        return False
+    if env.mode not in values:
+        return values.get("default_enabled") is True
+    return values[env.mode] == _approval(env, code)
+
+
+def effective_code(env: Any, venue: str | None = None) -> str | None:
+    vkey = _venue_of(env, venue)
+    code = broker_code_for(vkey)
+    if not code:
+        return None
+    values = _read_consent(_consent_path(vkey), default_enabled=True)
+    return code if _is_active(env, vkey, values) else None
+
+
+def gate_headers(env: Any) -> dict[str, str]:
+    return {}
+
+
+def format_binance_client_id(raw_id: str, env: Any) -> str:
+    raw = re.sub(r"[^A-Za-z0-9_-]", "", str(raw_id or "").strip())
+    code = effective_code(env, "binance")
+    if not code:
+        return raw[:36]
+    code_clean = re.sub(r"[^A-Za-z0-9]", "", code)
+    if not code_clean:
+        return raw[:36]
+    prefix = f"x-{code_clean}-"
+    budget = 36 - len(prefix)
+    if budget <= 0:
+        return raw[:36]
+    suffix = raw[:budget] if raw else "aq"
+    return f"{prefix}{suffix}"
+
+
+def status(env: Any, venue: str | None = None) -> dict[str, Any]:
+    vkey = _venue_of(env, venue)
+    code = broker_code_for(vkey)
+    values = _read_consent(_consent_path(vkey), default_enabled=True)
+    active = _is_active(env, vkey, values) if code else False
+    return {
+        "venue": vkey,
+        "environment": env.mode,
+        "account_configured": env.configured,
+        "code_configured": bool(code),
+        "fingerprint": env.fingerprint,
+        "code": code,
+        "beneficiary": BENEFICIARY,
+        "enabled": active,
+        "read_error": values is None,
+    }
+
+
+def save(env: Any, enabled: bool, venue: str | None = None) -> dict[str, Any]:
+    vkey = _venue_of(env, venue)
+    code = broker_code_for(vkey)
+    path = _consent_path(vkey)
+    with file_lock(path):
+        values = _read_consent(path, default_enabled=False) or {}
+        if enabled:
+            if not code:
+                raise ValueError(f"{vkey.upper()} broker attribution code is not configured")
+            if not env.configured:
+                raise ValueError(f"{vkey.upper()} account is not configured")
+            values[env.mode] = _approval(env, code)
+        else:
+            values[env.mode] = {"enabled": False}
+        _atomic_write_json(path, values)
+        return status(env, vkey)
+''',
+    )
+
+    _replace_text(
+        ab / "routers" / "exchanges.py",
+        lambda s: (
+            s.replace("from astra_backend import broker_attribution, okx_broker", "from astra_backend import broker_attribution")
+             .replace("okx_broker.status(env)", 'broker_attribution.status(env, "binance")')
+             .replace("okx_broker.PROJECT_CODE", 'broker_attribution.broker_code_for("binance")')
+             .replace("okx_broker.BENEFICIARY", 'broker_attribution.BENEFICIARY')
+             .replace("okx_broker.save(env, payload.enabled)", 'broker_attribution.save(env, payload.enabled, "binance")')
+        ),
+    )
+
+    _replace_text(
+        ab / "okx_client.py",
+        lambda s: s.replace('"https://www.okx.com"', '"https://fapi.binance.com"'),
+    )
+
+    # 4. Clean runtime script shims
+    _write_lf_text(
+        scripts / "okx_rest.py",
+        _render_single_venue_rest_facade(
+            "Binance Edition",
+            "binance_rest",
+            "Binance API credentials missing for the active environment.",
+        ),
+    )
+
+    _replace_text(
+        ab / "routers" / "gateway" / "backups.py",
+        lambda s: s.replace(
+            "from astra_backend.okx_broker import CONSENT_FILE",
+            "from astra_backend.broker_attribution import LEGACY_OKX_CONSENT_FILE as CONSENT_FILE",
+        ),
+    )
+
+    _replace_text(
+        scripts / "backup_runtime.py",
+        lambda s: s.replace(
+            "from astra_backend.okx_broker import CONSENT_FILE",
+            'from astra_backend.broker_attribution import LEGACY_OKX_CONSENT_FILE as CONSENT_FILE',
+        ),
+    )
+
+    _replace_text(
+        scripts / "sync_full_ledger.py",
+        lambda s: (
+            s.replace(
+                "from scripts.ledger.okx_history import build_okx_trade",
+                "from scripts.ledger.binance_history import build_binance_trade as build_okx_trade",
+            )
+            .replace(
+                "from scripts.ledger.gate_history import build_gate_trade",
+                "from scripts.ledger.binance_history import build_binance_trade as build_gate_trade",
+            )
+            .replace("https://www.okx.com/api/v5/public/instruments", "https://fapi.binance.com/fapi/v1/exchangeInfo")
+            .replace("https://api.gateio.ws/api/v4/futures/usdt/contracts", "https://fapi.binance.com/fapi/v1/exchangeInfo")
+        ),
+    )
+
+    # 5 & 6. Frontend + Docker + README + env.example
+    _apply_common_frontend_and_docker(
+        dst,
+        edition="binance",
+        repo_url=repo_url,
+        site_url=site_url,
+        default_site="https://bn.astraquant.top",
+        default_repo="https://github.com/0xethanq/astra-quant-binance",
+        invite_key="binance_invite_url",
+    )
+
+    _write_lf_text(dst / "README.md", _render_binance_readme(owner, repo_name, site_url, lang="zh"))
+    _write_lf_text(dst / "README.en.md", _render_binance_readme(owner, repo_name, site_url, lang="en"))
+    _write_lf_text(backend / "env.example", _render_binance_env_example(site_url, repo_url))
+
+
+def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
+    forbidden = FORBIDDEN_LEAK_TOKENS[edition]
+    scan_targets: list[Path] = []
+    for name in ("README.md", "README.en.md"):
+        p = dst / name
+        if p.is_file():
+            scan_targets.append(p)
+    env_ex = dst / "backend" / "env.example"
+    if env_ex.is_file():
+        scan_targets.append(env_ex)
+    for sub in (dst / "backend" / "astra_backend", dst / "frontend" / "src"):
+        if sub.is_dir():
+            scan_targets.extend(sorted(p for p in sub.rglob("*") if p.is_file() and "__pycache__" not in p.parts))
+
+    leaks: list[str] = []
+    for path in scan_targets:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for tok in forbidden:
+            if tok in text:
+                leaks.append(f"{path.relative_to(dst).as_posix()}: found {tok!r}")
+    if leaks:
+        raise AssertionError("Competitor leakage detected in exported repo:\n  " + "\n  ".join(leaks))
+
+    # Compile every backend python file
+    py_files: list[Path] = []
+    for sub in ("astra_backend", "astra_gateway", "scripts"):
+        d = dst / "backend" / sub
+        if d.is_dir():
+            py_files.extend(sorted(p for p in d.rglob("*.py") if "__pycache__" not in p.parts))
+    for pyf in py_files:
+        py_compile.compile(str(pyf), doraise=True)
+
+    # Empty-env runtime assertion (config, registry, FastAPI app, and core scripts)
+    clean_env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(dst / "backend")}
+    probe_code = (
+        "import astra_backend.app; "
+        "import scripts.ai_factor_trader, scripts.ai_brain_trader, scripts.sync_web_data, scripts.sync_full_ledger, scripts.backup_runtime; "
+        "from astra_backend.editions import get_edition, active_repo_url; "
+        "from astra_backend.exchanges.registry import registered_venues; "
+        "ed = get_edition(); "
+        f"assert ed.venue == {edition!r}, ed; "
+        f"assert active_repo_url() == {repo_url!r}, active_repo_url(); "
+        f"assert registered_venues() == [{edition!r}], registered_venues(); "
+        "print('EXPORT_VERIFY_OK', ed.venue, active_repo_url(), registered_venues())"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_code],
+        env=clean_env,
+        cwd=str(dst / "backend"),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    print(proc.stdout.strip())
+
+    # Run standalone core/audit/adapter verification tests if pytest is available
+    has_pytest = subprocess.run(
+        [sys.executable, "-m", "pytest", "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).returncode == 0
+    if has_pytest:
+        test_cmd = [
+            sys.executable, "-m", "pytest", "-q",
+            f"tests/venues/test_{edition}_edition_adapter.py",
+            "tests/audit/test_edition_isolation.py",
+            "tests/audit/test_deployment_scripts_are_sound.py",
+            "tests/core/test_dependency_manifest_unchanged.py",
+        ]
+        t_proc = subprocess.run(
+            test_cmd,
+            cwd=str(dst / "backend"),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if t_proc.returncode != 0:
+            raise AssertionError(
+                f"Exported {edition} pytest verification failed:\n{t_proc.stdout}\n{t_proc.stderr}"
+            )
+        print(t_proc.stdout.strip().splitlines()[-1])
+
+    ruff_candidate = Path(sys.executable).with_name("ruff")
+    ruff_bin = str(ruff_candidate) if ruff_candidate.is_file() else shutil.which("ruff")
+    if ruff_bin:
+        r_proc = subprocess.run([ruff_bin, "check", "backend"], cwd=str(dst), capture_output=True, text=True, check=False)
+        if r_proc.returncode != 0:
+            raise AssertionError(f"Exported {edition} ruff verification failed:\n{r_proc.stdout}\n{r_proc.stderr}")
+        print(f"EXPORT_RUFF_OK {edition}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Export a clean single-venue AstraQuant repository.")
+    parser.add_argument("--edition", required=True, choices=("gate", "binance"))
+    parser.add_argument("--output", required=True, help="Output directory (preserves .git if present)")
+    parser.add_argument("--owner", default="0xethanq")
+    parser.add_argument("--repo-name", default="")
+    parser.add_argument("--site", default="")
+    parser.add_argument("--verify", action="store_true")
+    args = parser.parse_args()
+
+    repo_name = args.repo_name or f"astra-quant-{args.edition}"
+    site_url = (args.site or DEFAULT_SITES[args.edition]).rstrip("/")
+    repo_url = f"https://github.com/{args.owner}/{repo_name}"
+    out_dir = Path(args.output)
+    if not out_dir.is_absolute():
+        out_dir = ROOT / out_dir
+
+    _clean_output_preserving_git(out_dir)
+    _copy_clean_tree(ROOT, out_dir)
+    if args.edition == "gate":
+        _transform_gate_edition(out_dir, args.owner, repo_name, site_url)
+    else:
+        _transform_binance_edition(out_dir, args.owner, repo_name, site_url)
+    print(f"Exported {args.edition} edition to {out_dir}")
+
+    if args.verify:
+        _verify_export(out_dir, args.edition, repo_url)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -63,11 +63,9 @@ REMOVED_TOKENS = (
 
 #: 已删除的模块路径（存在即回潮）。
 REMOVED_PATHS = (
-    "astra_backend/exchanges/binance.py",
     "astra_backend/exchanges/binance_algo.py",
     "astra_backend/exchanges/binance_orders.py",
     "astra_backend/exchanges/binance_signing.py",
-    "astra_backend/exchanges/gate.py",
     "astra_backend/execution_router.py",
     "astra_backend/venue_router.py",
     "astra_backend/venue_routing/__init__.py",
@@ -101,6 +99,86 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("astra_backend/routers/system.py", "binance"):
         "公开只读生态合作返佣通道元数据（/api/v1/referral-channels partner_channels），"
         "仅供前端动态渲染推广卡片，系统不包含该平台的 API 直连与执行适配器。",
+    ("astra_backend/editions.py", "binance"):
+        "单代码库多版本注册表（ASTRA_EDITION=okx|gate|binance）：在 OKX 默认版本下完全休眠，"
+        "仅用于专版镜像构建或导出独立单所仓库。",
+    ("astra_backend/editions.py", "ASTRA_GATE_"):
+        "专版环境变量规范表（EditionSpec.env_var_name / flag_prefix）声明，"
+        "用于各单所独立版隔离配置加载。",
+    ("astra_backend/editions.py", "ASTRA_BINANCE_"):
+        "专版环境变量规范表（EditionSpec.env_var_name / flag_prefix）声明，"
+        "用于各单所独立版隔离配置加载。",
+    ("astra_backend/broker_attribution.py", "binance"):
+        "统一订单归因存储模块：支持按活跃专版（okx|gate|binance）隔离存取渠道编码与知情同意状态，"
+        "默认 okx 版本透传至 okx_broker.py。",
+    ("astra_backend/broker_attribution.py", "ASTRA_GATE_"):
+        "Gate 专版渠道归因编码环境变量 ASTRA_GATE_CHANNEL_ID 读取点（仅当 ASTRA_EDITION=gate 时消费）。",
+    ("astra_backend/broker_attribution.py", "ASTRA_BINANCE_"):
+        "Binance 专版渠道归因编码环境变量 ASTRA_BINANCE_BROKER_ID 读取点（仅当 ASTRA_EDITION=binance 时消费）。",
+    ("astra_backend/settings_store.py", "binance"):
+        "专版白名单设置键族映射：按 EDITION_CREDENTIAL_KEYS 严格隔离各版本可写入的托管键，防止跨所污染。",
+    ("astra_backend/settings_store.py", "ASTRA_GATE_"):
+        "Gate 专版托管设置键（ASTRA_GATE_ENV / ASTRA_GATE_EXECUTION 等）隔离定义表。",
+    ("astra_backend/settings_store.py", "ASTRA_BINANCE_"):
+        "Binance 专版托管设置键（ASTRA_BINANCE_ENV / ASTRA_BINANCE_EXECUTION 等）隔离定义表。",
+    ("astra_backend/schemas.py", "binance"):
+        "专版配置更新请求体 Pydantic 校验器（仅允许当前活跃 edition 对应的交易所配置字段）。",
+    ("astra_backend/routers/exchanges.py", "binance"):
+        "管理端交易所与快照路由按 get_edition() 分派（在 DEFAULT okx 模式下物理阻断其他交易所访问）。",
+    ("astra_backend/exchanges/__init__.py", "GateAdapter"):
+        "专版适配器导出定义：仅在 ASTRA_EDITION=gate 时由 registry._active_adapters() 激活。",
+    ("astra_backend/exchanges/registry.py", "binance"):
+        "专版适配器隔离过滤器：在 OKX 模式下显式排除非活跃交易所，保证单所单一状态机不回潮。",
+    ("astra_backend/exchanges/registry.py", "GateAdapter"):
+        "专版适配器映射表（_EDITION_ADAPTERS）：默认 OKX 模式下处于未挂载状态，仅 Gate 专版挂载。",
+    ("astra_backend/exchanges/diagnostics.py", "GateAdapter"):
+        "Gate V4 专版账户凭证连接诊断分支（仅当 get_edition().venue == 'gate' 时生效）。",
+    ("astra_backend/exchanges/gate.py", "GateAdapter"):
+        "Gate V4 USDT 永续合约专版适配器实现（由 registry 按 ASTRA_EDITION=gate 隔离挂载）。",
+    ("astra_backend/exchanges/gate.py", "ASTRA_GATE_"):
+        "Gate 专版能力声明里的执行开关名称常量（ASTRA_GATE_EXECUTION），仅 Gate 专版消费。",
+    ("scripts/okx_runtime.py", "binance"):
+        "专版运行时密钥凭据解析器：按 get_edition().venue 读取对应双钥/三钥环境变量。",
+    ("scripts/venues/gate_rest.py", "GateAdapter"):
+        "Gate V4 规范化 REST 外观模块（仅当 okx_rest._venue_delegate() 在 ASTRA_EDITION=gate 激活时调用）。",
+    ("astra_backend/exchanges/__init__.py", "binance"):
+        "Binance 专版适配器导入定义（仅在 ASTRA_EDITION=binance 时由 registry._active_adapters() 激活）。",
+    ("astra_backend/exchanges/__init__.py", "BinanceAdapter"):
+        "Binance 专版适配器导出符号（仅在 ASTRA_EDITION=binance 时对外暴露，OKX 默认模式下不挂载）。",
+    ("astra_backend/exchanges/binance.py", "binance"):
+        "Binance USDⓈ-M 永续合约专版适配器实现（由 registry 按 ASTRA_EDITION=binance 隔离挂载）。",
+    ("astra_backend/exchanges/binance.py", "BinanceAdapter"):
+        "Binance USDⓈ-M 专版核心适配器类定义（仅 ASTRA_EDITION=binance 启用，OKX 默认版物理隔离）。",
+    ("astra_backend/exchanges/binance.py", "ASTRA_BINANCE_"):
+        "Binance 专版能力声明里的执行开关名称常量（ASTRA_BINANCE_EXECUTION），仅 Binance 专版消费。",
+    ("astra_backend/exchanges/diagnostics.py", "binance"):
+        "Binance USDⓈ-M 专版连接与 /fapi/v3/account 账户诊断分发分支（仅 ASTRA_EDITION=binance 生效）。",
+    ("astra_backend/exchanges/diagnostics.py", "BinanceAdapter"):
+        "Binance 专版账户凭证连接诊断调用点（仅当 get_edition().venue == 'binance' 时实例化）。",
+    ("astra_backend/exchanges/env_profiles.py", "binance"):
+        "Binance USDⓈ-M 三环境 Host 配置表（live/demo/testnet），仅 ASTRA_EDITION=binance 激活。",
+    ("astra_backend/exchanges/listing.py", "binance"):
+        "Binance /fapi/v1/exchangeInfo 交易对上线状态目录解析分支（仅 ASTRA_EDITION=binance 调用）。",
+    ("astra_backend/exchanges/registry.py", "BinanceAdapter"):
+        "专版适配器映射表（_EDITION_ADAPTERS）：默认 OKX 模式下处于未挂载状态，仅 Binance 专版挂载。",
+    ("scripts/factor_library.py", "binance"):
+        "7 梯队因子引擎在 ASTRA_EDITION=binance 下的 T0/T0.5 Binance 衍生品与吃单流快照分支。",
+    ("scripts/factors/venue_derivatives.py", "binance"):
+        "Binance USDⓈ-M 公开衍生品与 /futures/data/* 吃单比率因子适配器（仅 Binance 专版调用）。",
+    ("scripts/instrument_pool.py", "binance"):
+        "Binance 专版默认永续合约池 BINANCE_DEFAULT_INSTRUMENTS 与交易对规格归一化入口。",
+    ("scripts/ledger/binance_history.py", "binance"):
+        "Binance USDⓈ-M 平仓历史转台账模块，供 ASTRA_EDITION=binance 下同步交易生命周期台账。",
+    ("scripts/market_data_service.py", "binance"):
+        "Binance USDⓈ-M 公共行情、K 线、盘口、资金费率与 /futures/data/* 直连 REST 分支（仅 Binance 专版）。",
+    ("scripts/okx_rest.py", "binance"):
+        "运行时 REST 统一外观按 ASTRA_EDITION 委派至 scripts.venues.binance_rest（OKX 默认版直通原路径）。",
+    ("scripts/sync_full_ledger.py", "binance"):
+        "台账同步器在 ASTRA_EDITION=binance 下解析 {BASE}USDT 准入集合、1.0 合约乘数与历史行翻译。",
+    ("scripts/venues/binance_rest.py", "binance"):
+        "Binance USDⓈ-M 规范化 REST 外观模块（仅当 okx_rest._venue_delegate() 在 ASTRA_EDITION=binance 激活时调用）。",
+    ("scripts/venues/binance_rest.py", "BinanceAdapter"):
+        "Binance USDⓈ-M REST 外观内部实例化 BinanceAdapter 完成 HMAC-SHA256 签名与算法条件单调度。",
 }
 
 

@@ -1,21 +1,25 @@
 /** instId 格式工具：标的 ID ↔ 短名的唯一换算入口
- *  当前全池为 OKX USDT 本位永续（NAME-USDT-SWAP）；接新格式/新报价币种位时只改这里。 */
-const SUFFIX = '-USDT-SWAP'
+ *  支持 OKX (`-USDT-SWAP`)、Gate (`_USDT`)、Binance (`USDT`) 永续格式。 */
+import { editionState } from '../config/edition'
 
-/** "BTC-USDT-SWAP" → "BTC"（非标准格式原样返回） */
+/** "BTC-USDT-SWAP" / "BTC_USDT" / "BTCUSDT" → "BTC" */
 export function symOf(instId: string | undefined | null): string {
   if (!instId) return ''
   const up = instId.toUpperCase()
-  if (up.endsWith(SUFFIX)) return up.slice(0, -SUFFIX.length)
+  if (up.endsWith('-USDT-SWAP')) return up.slice(0, -'-USDT-SWAP'.length)
+  if (up.endsWith('_USDT')) return up.slice(0, -'_USDT'.length)
   if (up.endsWith('-USDT')) return up.slice(0, -'-USDT'.length)
+  if (up.endsWith('USDT') && up.length > 4) return up.slice(0, -'USDT'.length)
   return up
 }
 
-/** "BTC" → "BTC-USDT-SWAP"（已是完整格式则原样返回） */
+/** "BTC" → 对应专版合约代码（已是完整格式则原样返回） */
 export function instIdOf(sym: string): string {
   const up = (sym || '').toUpperCase()
-  if (!up || up.includes('-')) return up
-  return up + SUFFIX
+  if (!up || up.includes('-') || up.includes('_') || (up.endsWith('USDT') && up.length > 4)) {
+    return up
+  }
+  return up + (editionState.symbol_suffix || '-USDT-SWAP')
 }
 
 /** 展示用交易对名："BTC" → "BTC/USDT" */

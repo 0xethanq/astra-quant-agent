@@ -38,13 +38,21 @@ class MultiExchangeUpdate(BaseModel):
     okx_demo_passphrase: str | None = None
     okx_execution: bool | None = None      # ASTRA_OKX_EXECUTION 总开关
     okx_environment: str | None = None     # OKX 资金环境：demo|live
+    venue_live_api_key: str | None = None
+    venue_live_secret_key: str | None = None
+    venue_live_passphrase: str | None = None
+    venue_demo_api_key: str | None = None
+    venue_demo_secret_key: str | None = None
+    venue_demo_passphrase: str | None = None
+    venue_execution: bool | None = None
+    venue_environment: str | None = None
     preferred_venue: str | None = None  # 全局路由首选（合法值见 routing_policy.VALID_PREFERRED_VENUES）
     routing_mode: str | None = None     # 选所路由模式：auto|balanced|split
     confirmation: str = ""               # 变更执行开关必须精确确认短语
 
 
 class VenueTestConnectionRequest(BaseModel):
-    venue: str = Field(..., pattern=r"^okx$")
+    venue: str = Field(..., pattern=r"^(okx|gate|binance)$")
     environment: str = Field(default="live", pattern=r"^(live|demo|testnet|sandbox)$")
     api_key: str | None = None
     secret_key: str | None = None
@@ -53,7 +61,7 @@ class VenueTestConnectionRequest(BaseModel):
 
 
 class AdminConfigUpdate(BaseModel):
-    okx_environment: str | None = Field(default=None, pattern=r"^(demo|live)$")
+    okx_environment: str | None = Field(default=None, pattern=r"^(demo|live|testnet)$")
     okx_live_api_key: str | None = None
     okx_live_secret_key: str | None = None
     okx_live_passphrase: str | None = None
@@ -64,6 +72,13 @@ class AdminConfigUpdate(BaseModel):
     okx_secret_key: str | None = None
     okx_passphrase: str | None = None
     okx_simulated: bool | None = None
+    venue_environment: str | None = Field(default=None, pattern=r"^(demo|live|testnet)$")
+    venue_live_api_key: str | None = None
+    venue_live_secret_key: str | None = None
+    venue_live_passphrase: str | None = None
+    venue_demo_api_key: str | None = None
+    venue_demo_secret_key: str | None = None
+    venue_demo_passphrase: str | None = None
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
@@ -183,7 +198,7 @@ class GatewayReplayRequest(BaseModel):
 
 
 class InstrumentAddRequest(BaseModel):
-    inst_id: str = Field(pattern=r"^[A-Z0-9]{2,15}-USDT-SWAP$")
+    inst_id: str = Field(pattern=r"^[A-Z0-9]{2,15}(?:-USDT-SWAP|_USDT|USDT)$")
 
 
 class InstrumentDeleteRequest(BaseModel):
@@ -464,6 +479,10 @@ class SystemSetupRequest(BaseModel):
     okx_api_key: str = Field(default="")
     okx_secret_key: str = Field(default="")
     okx_passphrase: str = Field(default="")
+    venue_env: str | None = Field(default=None)
+    venue_api_key: str | None = Field(default=None)
+    venue_secret_key: str | None = Field(default=None)
+    venue_passphrase: str | None = Field(default=None)
     llm_base_url: str = Field(default="https://api.deepseek.com/v1")
     llm_api_key: str = Field(default="")
     llm_model: str = Field(default="deepseek-chat")

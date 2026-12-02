@@ -26,6 +26,7 @@ import { KeyRound, BookOpen, Github, ExternalLink, RefreshCw, Sparkles } from 'l
 import { useDashboardStore } from '../../stores/dashboard';
 import { useI18n } from '../../composables/useI18n';
 import { useReferralChannels } from '../../composables/useReferralChannels';
+import { editionState } from '../../config/edition';
 import { OFFICIAL_REPO } from '../../config/version';
 import CopyButton from '../base/CopyButton.vue';
 import QuickSetupModal from './QuickSetupModal.vue';
@@ -42,8 +43,25 @@ const status = computed(() =>
 
 /** 只在"读不到账户数据"时出现；陈旧（STALE）说明早就配好了，不该再教一遍。 */
 const visible = computed(() => status.value === 'NOT_READY' || status.value === 'OFFLINE');
+const isOkxEdition = computed(() => editionState.venue === 'okx');
+const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
+const titleText = computed(() =>
+  isOkxEdition.value
+    ? t('dash.firstRun.title')
+    : t('dash.firstRun.titleVenue', undefined, { venue: editionState.display_name }),
+);
+const disclosureText = computed(() =>
+  isOkxEdition.value
+    ? t('dash.firstRun.disclosure')
+    : t('dash.firstRun.disclosureVenue', undefined, { venue: editionState.display_name }),
+);
 
-const steps = computed(() => tm('dash.firstRun.steps'));
+const steps = computed(() => {
+  if (isOkxEdition.value) return tm('dash.firstRun.steps');
+  const raw = tm('dash.firstRun.stepsNoPassphrase');
+  const list = Array.isArray(raw) ? raw : [];
+  return list.map((s) => String(s).replace(/\{venue\}/g, editionState.display_name));
+});
 </script>
 
 <template>
@@ -56,7 +74,7 @@ const steps = computed(() => tm('dash.firstRun.steps'));
     <header class="mb-2 flex flex-wrap items-center gap-2">
       <KeyRound class="h-4 w-4 shrink-0" style="color: var(--warn)" aria-hidden="true" />
       <h2 id="first-run-title" class="section-title !mb-0 !text-sm" style="color: var(--ink-strong)">
-        {{ t('dash.firstRun.title') }}
+        {{ titleText }}
       </h2>
       <span class="dsh-pill text-3xs" style="color: var(--warn); border-color: var(--warn-line)">
         {{ t('dash.firstRun.badge') }}
@@ -78,7 +96,7 @@ const steps = computed(() => tm('dash.firstRun.steps'));
     </ol>
 
     <!-- 第 1 步就要用到的开户入口：注册通道（后端出值，见 useReferralChannels） -->
-    <div v-if="channels.length" class="mb-3">
+    <div v-if="channels.length && !editionState.strict_promo_mode" class="mb-3">
       <p class="t-label mb-1.5">{{ t('dash.firstRun.channelsTitle') }}</p>
       <div class="flex flex-wrap gap-2">
         <div
@@ -118,7 +136,7 @@ const steps = computed(() => tm('dash.firstRun.steps'));
         {{ t('dash.firstRun.ctaDocs') }}
       </a>
       <a
-        :href="OFFICIAL_REPO"
+        :href="repoHref"
         target="_blank"
         rel="noopener noreferrer"
         class="btn btn-quiet btn-sm"
@@ -134,7 +152,7 @@ const steps = computed(() => tm('dash.firstRun.steps'));
     </div>
 
     <p class="mt-2 text-3xs leading-body" style="color: var(--ink-3)">
-      {{ t('dash.firstRun.disclosure') }}
+      {{ disclosureText }}
     </p>
 
     <!-- 开箱极速接入向导弹窗 -->

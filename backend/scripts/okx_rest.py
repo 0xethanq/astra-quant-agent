@@ -40,6 +40,25 @@ from urllib.request import Request, urlopen
 from astra_backend.okx_broker import effective_tag
 from scripts.okx_runtime import OKXEnvironment, current_environment
 
+
+def _venue_delegate():
+    from astra_backend.editions import get_edition
+
+    venue = get_edition().venue
+    if venue == "gate":
+        try:
+            from scripts.venues import gate_rest
+        except ImportError:
+            from venues import gate_rest
+        return gate_rest
+    if venue == "binance":
+        try:
+            from scripts.venues import binance_rest
+        except ImportError:
+            from venues import binance_rest
+        return binance_rest
+    return None
+
 __all__ = [
     "OKXNotConfigured",
     "request",
@@ -207,6 +226,8 @@ def request(
     """One signed V5 private request. GET params go into the query string and the
     prehash; POST/list bodies are compact JSON and the prehash. Never falls back
     to the removed CLI."""
+    if (vd := _venue_delegate()) is not None:
+        return vd.request(method, path, params, env=env, timeout=timeout)
     selected = env or current_environment()
     if not selected.configured:
         raise OKXNotConfigured(
@@ -319,6 +340,16 @@ def place_order(
     old ``--tpTriggerPx X --tpOrdPx=-1 --slTriggerPx Y --slOrdPx=-1`` CLI flags).
     Callers needing full control pass ``attach_algo_ords``/``extra`` verbatim.
     Result rows carry ``ordId``/``clOrdId``; row ``sCode`` non-zero raises."""
+    if (vd := _venue_delegate()) is not None:
+        return vd.place_order(
+            inst_id, side, size,
+            pos_side=pos_side, td_mode=td_mode, ord_type=ord_type, px=px,
+            cl_ord_id=cl_ord_id, reduce_only=reduce_only, target_adj=target_adj,
+            attach_tp=attach_tp, attach_sl=attach_sl,
+            attach_tp_ord_px=attach_tp_ord_px, attach_sl_ord_px=attach_sl_ord_px,
+            attach_trigger_px_type=attach_trigger_px_type,
+            attach_algo_ords=attach_algo_ords, extra=extra, env=env,
+        )
     params: dict[str, Any] = {
         "instId": inst_id,
         "tdMode": td_mode,
@@ -363,6 +394,8 @@ def place_order(
 
 
 def cancel_order(inst_id: str, ord_id: str, *, cl_ord_id: str | None = None, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
+    if (vd := _venue_delegate()) is not None:
+        return vd.cancel_order(inst_id, ord_id, cl_ord_id=cl_ord_id, env=env)
     return request("POST", "/api/v5/trade/cancel-order", {"instId": inst_id, "ordId": ord_id, "clOrdId": cl_ord_id}, env=env)
 
 
@@ -375,6 +408,8 @@ def set_leverage(inst_id: str, lever: Any, *, mgn_mode: str = "cross",
     强平价按账户旧档计算，风险模型与实况脱节。posSide 省略时该 instId 全模式生效
     （官方行为）；返回 data 行含 lever，sCode 非 0 由 request() 统一抛错。
     """
+    if (vd := _venue_delegate()) is not None and hasattr(vd, "set_leverage"):
+        return vd.set_leverage(inst_id, lever, mgn_mode=mgn_mode, pos_side=pos_side, env=env)
     params: dict[str, Any] = {"instId": inst_id, "lever": str(lever), "mgnMode": mgn_mode}
     if pos_side:
         params["posSide"] = pos_side
@@ -392,6 +427,12 @@ def amend_order(
     req_tx_id remains a Python compatibility alias only; it is never a wire key.
     Acceptance sCode=0 is not final confirmation: consumers must query status.
     """
+    if (vd := _venue_delegate()) is not None:
+        return vd.amend_order(
+            inst_id, ord_id, new_px=new_px, new_sz=new_sz,
+            req_id=req_id, req_tx_id=req_tx_id,
+            attach_algo_ords=attach_algo_ords, cxl_on_fail=cxl_on_fail, env=env,
+        )
     _required(inst_id, "instId")
     _required(ord_id, "ordId")
     if req_id is not None and req_tx_id is not None and req_id != req_tx_id:
@@ -414,6 +455,11 @@ def close_position(
     env: OKXEnvironment | None = None,
 ) -> list[dict[str, Any]]:
     """Market close of the whole position."""
+    if (vd := _venue_delegate()) is not None:
+        return vd.close_position(
+            inst_id, pos_side=pos_side, td_mode=td_mode,
+            auto_cxl=auto_cxl, cl_ord_id=cl_ord_id, env=env,
+        )
     return request("POST", "/api/v5/trade/close-position", {
         "instId": inst_id, "mgnMode": td_mode, "posSide": pos_side, "autoCxl": auto_cxl, "clOrdId": cl_ord_id,
     }, env=env)
@@ -424,6 +470,8 @@ def close_position(
 # ---------------------------------------------------------------------------
 
 def pending_orders(inst_id: str | None = None, *, inst_type: str = "SWAP", ord_type: str | None = None, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
+    if (vd := _venue_delegate()) is not None:
+        return vd.pending_orders(inst_id=inst_id, inst_type=inst_type, ord_type=ord_type, env=env)
     return request("GET", "/api/v5/trade/orders-pending", {"instType": inst_type, "instId": inst_id, "ordType": ord_type}, env=env)
 
 
@@ -438,6 +486,11 @@ def orders_history(*, inst_type: str = "SWAP", inst_id: str | None = None, state
     bills 用的是 billId，两者不要混）。批C(2026-09-13)：原实现只取单页 limit 条，
     台账「触顶 limit=100」告警即源于此。
     """
+    if (vd := _venue_delegate()) is not None:
+        return vd.orders_history(
+            inst_type=inst_type, inst_id=inst_id, state=state, begin=begin,
+            end=end, limit=limit, after=after, before=before, env=env,
+        )
     return request("GET", "/api/v5/trade/orders-history", {
         "instType": inst_type, "instId": inst_id, "state": state, "begin": begin, "end": end,
         "limit": limit, "after": after, "before": before,
@@ -447,6 +500,8 @@ def orders_history(*, inst_type: str = "SWAP", inst_id: str | None = None, state
 def fills(*, inst_type: str = "SWAP", inst_id: str | None = None, begin: Any = None, end: Any = None,
           limit: int = 100, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
     """Recent trade fills (V5 keeps ~3 days here; older history via fills-history)."""
+    if (vd := _venue_delegate()) is not None:
+        return vd.fills(inst_type=inst_type, inst_id=inst_id, begin=begin, end=end, limit=limit, env=env)
     return request("GET", "/api/v5/trade/fills", {
         "instType": inst_type, "instId": inst_id, "begin": begin, "end": end, "limit": limit,
     }, env=env)
@@ -457,16 +512,22 @@ def fills(*, inst_type: str = "SWAP", inst_id: str | None = None, begin: Any = N
 # ---------------------------------------------------------------------------
 
 def positions(*, inst_type: str = "SWAP", inst_id: str | None = None, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
+    if (vd := _venue_delegate()) is not None:
+        return vd.positions(inst_type=inst_type, inst_id=inst_id, env=env)
     return request("GET", "/api/v5/account/positions", {"instType": inst_type, "instId": inst_id}, env=env)
 
 
 def position(inst_id: str, *, inst_type: str = "SWAP", env: OKXEnvironment | None = None) -> dict[str, Any] | None:
     """Single instrument position row (or None). Convenience over ``positions``."""
+    if (vd := _venue_delegate()) is not None:
+        return vd.position(inst_id, inst_type=inst_type, env=env)
     rows = [row for row in positions(inst_type=inst_type, inst_id=inst_id, env=env) if str(row.get("pos") or "0") != "0"]
     return rows[0] if rows else None
 
 
 def balances(ccy: str | None = None, *, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
+    if (vd := _venue_delegate()) is not None:
+        return vd.balances(ccy=ccy, env=env)
     return request("GET", "/api/v5/account/balance", {"ccy": ccy}, env=env)
 
 
@@ -478,6 +539,11 @@ def bills(*, inst_type: str | None = None, inst_id: str | None = None, mgn_mode:
     These are billId cursors, NOT timestamps; begin/end remain time filters.
     Consumers must paginate/deduplicate and use bills-archive for older ranges.
     """
+    if (vd := _venue_delegate()) is not None:
+        return vd.bills(
+            inst_type=inst_type, inst_id=inst_id, mgn_mode=mgn_mode, type=type,
+            ccy=ccy, begin=begin, end=end, limit=limit, before=before, after=after, env=env,
+        )
     if not 1 <= limit <= 100:
         raise ValueError("bills limit must be 1..100")
     return request("GET", "/api/v5/account/bills", {
@@ -498,6 +564,11 @@ def positions_history(*, inst_type: str = "SWAP", inst_id: str | None = None, li
     （台账只能靠旧文件合并续命，重算即丢）。消费端须分页+去重（见
     scripts/sync_full_ledger._fetch_history_paged，边界有重叠）。
     """
+    if (vd := _venue_delegate()) is not None:
+        return vd.positions_history(
+            inst_type=inst_type, inst_id=inst_id, limit=limit,
+            after=after, before=before, env=env,
+        )
     return request("GET", "/api/v5/account/positions-history", {
         "instType": inst_type, "instId": inst_id, "limit": limit,
         "after": after, "before": before,
@@ -527,6 +598,14 @@ def place_algo_oco(
 ) -> list[dict[str, Any]]:
     """POST /api/v5/trade/order-algo with ordType=oco — the cloud TP/SL pair the
     engine ratchets (old ``okx swap algo place --ordType oco --reduceOnly --cxlOnClosePos``)."""
+    if (vd := _venue_delegate()) is not None:
+        return vd.place_algo_oco(
+            inst_id, side, size, pos_side=pos_side, td_mode=td_mode,
+            tp_trigger_px=tp_trigger_px, sl_trigger_px=sl_trigger_px,
+            tp_ord_px=tp_ord_px, sl_ord_px=sl_ord_px,
+            reduce_only=reduce_only, cxl_on_close_pos=cxl_on_close_pos,
+            trigger_px_type=trigger_px_type, extra=extra, env=env,
+        )
     params: dict[str, Any] = {
         "instId": inst_id, "tdMode": td_mode, "side": side, "posSide": pos_side,
         "ordType": "oco", "sz": size,
@@ -555,6 +634,8 @@ def cancel_algo_orders(
     Bare IDs require inst_id. Never guess a product from instType or silently
     split batches (partial success needs explicit caller reconciliation).
     """
+    if (vd := _venue_delegate()) is not None:
+        return vd.cancel_algo_orders(algo_ids, inst_id=inst_id, env=env)
     ids = [algo_ids] if isinstance(algo_ids, str) else list(algo_ids)
     if not 1 <= len(ids) <= 10:
         raise ValueError("cancel-algos requires 1..10 orders per request")
@@ -585,6 +666,15 @@ def amend_algo_sl(
 
     Zero trigger/execution price deletes that TP/SL leg. -1 is market execution.
     """
+    if (vd := _venue_delegate()) is not None:
+        return vd.amend_algo_sl(
+            algo_id, new_sl_trigger_px, inst_id=inst_id,
+            new_sl_ord_px=new_sl_ord_px, new_tp_trigger_px=new_tp_trigger_px,
+            new_tp_ord_px=new_tp_ord_px, req_id=req_id,
+            new_sl_trigger_px_type=new_sl_trigger_px_type,
+            new_tp_trigger_px_type=new_tp_trigger_px_type,
+            cxl_on_fail=cxl_on_fail, env=env,
+        )
     _required(inst_id, "instId")
     _required(algo_id, "algoId")
     if new_tp_trigger_px is not None and new_tp_ord_px is None:
@@ -602,6 +692,11 @@ def pending_algo_orders(inst_id: str | None = None, *, inst_type: str = "SWAP", 
                         limit: int = 100, before: str | None = None, after: str | None = None, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
     """GET /api/v5/trade/orders-algo-pending. ``instId`` is sent to the API and
     additionally filtered locally — older deployments ignored the query filter."""
+    if (vd := _venue_delegate()) is not None:
+        return vd.pending_algo_orders(
+            inst_id=inst_id, inst_type=inst_type, ord_type=ord_type,
+            limit=limit, before=before, after=after, env=env,
+        )
     if not 1 <= limit <= 100:
         raise ValueError("algo pending limit must be 1..100")
     if "," in ord_type and set(ord_type.split(",")) != {"conditional", "oco"}:
@@ -619,6 +714,8 @@ def ticker(inst_id: str, *, env: OKXEnvironment | None = None) -> dict[str, Any]
     """GET /api/v5/market/ticker in the active execution environment (carries
     ``x-simulated-trading: 1`` automatically when ``env.simulated`` is True).
     """
+    if (vd := _venue_delegate()) is not None:
+        return vd.ticker(inst_id, env=env)
     _required(inst_id, "instId")
     rows = request("GET", "/api/v5/market/ticker", {"instId": inst_id}, env=env)
     return rows[0] if rows else None
@@ -629,6 +726,8 @@ def funding_rate(inst_id: str, *, env: OKXEnvironment | None = None) -> dict[str
     ``x-simulated-trading: 1`` automatically when ``env.simulated`` is True so DEMO
     funding spikes are never masked by mainnet quotes).
     """
+    if (vd := _venue_delegate()) is not None:
+        return vd.funding_rate(inst_id, env=env)
     _required(inst_id, "instId")
     rows = request("GET", "/api/v5/public/funding-rate", {"instId": inst_id}, env=env)
     return rows[0] if rows else None

@@ -24,6 +24,7 @@
  */
 import { ref, type Ref } from 'vue';
 import { http } from '../api/http';
+import { editionState } from '../config/edition';
 
 export interface ReferralChannel {
   key: string;
@@ -55,33 +56,42 @@ const partnerChannels: Ref<ReferralChannel[]> = ref([]);
 const loaded = ref(false);
 let inflight: Promise<ReferralChannel[]> | null = null;
 
-/** OKX-only 白名单：后端 payload 可能仍带着已下线交易所的旧条目，
- *  此处按 key / name 双判归一（大小写与空白容错），非 OKX 的一律丢弃。 */
-function isOkxChannel(c: ReferralChannel | null | undefined): boolean {
+function matchesActiveVenue(c: ReferralChannel | null | undefined): boolean {
   if (!c) return false;
+  const active = String(editionState.venue || 'okx').trim().toLowerCase();
   const key = String(c.key || '').trim().toLowerCase();
   const name = String(c.name || '').trim().toLowerCase();
-  return key === 'okx' || name === 'okx';
+  return key === active || name === active;
 }
 
 export function useReferralChannels() {
   async function load(): Promise<ReferralChannel[]> {
     if (loaded.value) return channels.value;
     if (inflight) return inflight;
+    if (editionState.strict_promo_mode) {
+      loaded.value = true;
+      channels.value = [];
+      partnerChannels.value = [];
+      return channels.value;
+    }
     inflight = http<{ channels?: ReferralChannel[]; partner_channels?: ReferralChannel[] }>('/api/v1/referral-channels')
       .then((res) => {
-        // 只保留「真的有地址」的 OKX 通道：其余条目既不渲染也不报错
-        channels.value = (res?.channels || []).filter(
-          (c) => !!(c?.invite_url || c?.global_url) && isOkxChannel(c),
-        );
-        partnerChannels.value = (res?.partner_channels || []).filter(
-          (c) => !!(c?.invite_url || c?.global_url),
-        );
+        if (editionState.strict_promo_mode) {
+          channels.value = [];
+          partnerChannels.value = [];
+        } else {
+          channels.value = (res?.channels || []).filter(
+            (c) => !!(c?.invite_url || c?.global_url) && matchesActiveVenue(c),
+          );
+          partnerChannels.value =
+            editionState.venue === 'okx'
+              ? (res?.partner_channels || []).filter((c) => !!(c?.invite_url || c?.global_url))
+              : [];
+        }
         loaded.value = true;
         return channels.value;
       })
       .catch(() => {
-        // 取不到就保持空 ⇒ 调用方整块不渲染。**不回落写死链接**。
         loaded.value = true;
         channels.value = [];
         partnerChannels.value = [];

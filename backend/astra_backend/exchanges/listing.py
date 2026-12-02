@@ -25,8 +25,9 @@ import time
 import warnings
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
+from astra_backend.editions import exchange_http_proxy, get_edition
 from . import env_profiles
 from .base import ExchangeCapabilityError
 from .identity import is_sandbox_environment
@@ -68,22 +69,53 @@ def _fetch_directory(venue: str, environment: str) -> Dict[str, Dict[str, str]]:
     返回 {合约名(大写): {"state": ...}}。
     网络失败/超时/解析失败抛异常（调用方 fail-open）。
     """
+    active_venue = get_edition().venue
+    if venue != active_venue:
+        raise ExchangeCapabilityError(f"listing gate 未支持的 venue={venue!r}")
     prof = env_profiles.get_profile(venue, environment)
     base_url = env_profiles.resolve_base_url(venue, environment)
 
     headers = {"User-Agent": _UA, "Accept": "application/json"}
-    if venue != "okx":
+    if venue == "gate":
+        path = "/api/v4/futures/usdt/contracts"
+    elif venue == "binance":
+        path = "/fapi/v1/exchangeInfo"
+    elif venue == "okx":
+        path = "/api/v5/public/instruments?instType=SWAP"
+        if prof.simulated_trading:
+            headers["x-simulated-trading"] = "1"
+    else:
         raise ExchangeCapabilityError(f"listing gate 未支持的 venue={venue!r}")
-    path = "/api/v5/public/instruments?instType=SWAP"
-    if prof.simulated_trading:
-        # OKX demo = 同域 + 模拟盘头（env_profiles 结构位）
-        headers["x-simulated-trading"] = "1"
 
     req = Request(base_url + path, headers=headers, method="GET")
-    with urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:
+    proxy = exchange_http_proxy()
+    opener = build_opener(ProxyHandler({"http": proxy, "https": proxy})) if proxy else None
+    ctx = opener.open(req, timeout=_TIMEOUT_SECONDS) if opener else urlopen(req, timeout=_TIMEOUT_SECONDS)
+    with ctx as resp:
         payload = json.loads(resp.read().decode("utf-8"))
 
     directory: Dict[str, Dict[str, str]] = {}
+    if venue == "gate":
+        rows = payload if isinstance(payload, list) else []
+        for inst in rows:
+            if isinstance(inst, dict) and inst.get("name"):
+                state = "delisting" if inst.get("in_delisting") is True else "live"
+                directory[_norm(inst.get("name", ""))] = {"state": state}
+        return directory
+
+    if venue == "binance":
+        rows = payload.get("symbols", []) if isinstance(payload, dict) else []
+        for inst in rows:
+            if not isinstance(inst, dict) or not inst.get("symbol"):
+                continue
+            if str(inst.get("contractType") or "").upper() != "PERPETUAL":
+                continue
+            if str(inst.get("quoteAsset") or "").upper() != "USDT":
+                continue
+            state = "live" if str(inst.get("status") or "").upper() == "TRADING" else str(inst.get("status") or "").lower()
+            directory[_norm(inst.get("symbol", ""))] = {"state": state}
+        return directory
+
     for inst in payload.get("data", []):
         directory[_norm(inst.get("instId", ""))] = {"state": str(inst.get("state", ""))}
     return directory
@@ -134,7 +166,8 @@ def ensure_contract_listed(venue: str, environment: str,
 
     state = info.get("state", "")
     if state != "live":
-        return ListingCheck(ok=False, reason=f"合约已下架：OKX state={state}",
+        label = "OKX" if vkey == "okx" else vkey.upper()
+        return ListingCheck(ok=False, reason=f"合约已下架：{label} state={state}",
                             checked_at=checked_at, source=source)
 
     return ListingCheck(ok=True, reason=None, checked_at=checked_at, source=source)

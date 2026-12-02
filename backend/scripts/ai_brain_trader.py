@@ -318,7 +318,12 @@ def canonical_position_inst_id(raw: Any) -> str:
     if standard and base in pool_by_base:
         return pool_by_base[base]
     if standard:
-        return f"{base}-USDT-SWAP"
+        try:
+            from astra_backend.editions import get_edition
+
+            return get_edition().format_symbol(base)
+        except Exception:
+            return f"{base}-USDT-SWAP"
     return text
 
 

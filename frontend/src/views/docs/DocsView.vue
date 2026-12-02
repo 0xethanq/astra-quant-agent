@@ -4,7 +4,8 @@
  * 包含：双轨工作台布局、左侧目录索引 (TOC) 与滚动高亮、图集放大预览灯箱，
  * 覆盖公开大屏、AI 助手控制台、5 标签策略配置、智能路由与分批止盈、安全隔离及部署排障。
  */
-import { ref, onMounted, onUnmounted, onBeforeUnmount, watch } from 'vue';
+import { computed, ref, onMounted, onUnmounted, onBeforeUnmount, watch } from 'vue';
+import { editionState } from '../../config/edition';
 import { useModalFocus } from '../../composables/useModalFocus';
 import { useRouter } from 'vue-router';
 import {
@@ -50,18 +51,28 @@ const { sync: syncZoomFocus, release: releaseZoomFocus } = useModalFocus(
 watch(() => Boolean(zoomImage.value), syncZoomFocus);
 onBeforeUnmount(releaseZoomFocus);
 
-const sections = [
+const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
+const skillsHref = computed(() => editionState.tradeskill_url || SKILLHUB_SITE);
+const repoSlug = computed(() => {
+  try {
+    const parts = new URL(repoHref.value).pathname.split('/').filter(Boolean);
+    return parts[parts.length - 1] || 'astra-quant-agent';
+  } catch {
+    return 'astra-quant-agent';
+  }
+});
+const sections = computed(() => [
   { id: 'overview', title: '1. 系统架构与核心工作流', icon: TrendingUp },
   { id: 'dashboard', title: '2. 公开看板：实盘工作台与复盘审计', icon: Terminal },
   { id: 'agent_console', title: '3. 后台控制：AI 助手与 Diff 回滚', icon: Brain },
   { id: 'strategy_center', title: '4. 策略配置：48 项风控、智能委托与分批止盈', icon: SlidersHorizontal },
   { id: 'llm_council', title: '5. 模型连接与多席位决策协同', icon: Cpu },
-  { id: 'security_okx', title: '6. OKX V5 接入与 DEMO/LIVE 安全隔离', icon: ShieldCheck },
+  { id: 'security_okx', title: `6. ${editionState.api_label} 接入与 DEMO/LIVE 安全隔离`, icon: ShieldCheck },
   { id: 'notify_backup', title: '7. 通知网关、自动备份与恢复排障', icon: Layers },
   { id: 'deployment', title: '8. Docker 部署与常见配置问题', icon: Server },
   { id: 'license_rider', title: '9. 开源协议与条款说明', icon: Scale },
   { id: 'faq', title: '10. 常见问题与返佣说明 (FAQ)', icon: BookOpen },
-];
+]);
 
 function scrollToSection(id: string) {
   activeSection.value = id;
@@ -77,10 +88,10 @@ function scrollToSection(id: string) {
 
 function onScroll() {
   const scrollPos = window.scrollY + 120;
-  for (let i = sections.length - 1; i >= 0; i--) {
-    const el = document.getElementById(sections[i].id);
+  for (let i = sections.value.length - 1; i >= 0; i--) {
+    const el = document.getElementById(sections.value[i].id);
     if (el && el.offsetTop <= scrollPos) {
-      activeSection.value = sections[i].id;
+      activeSection.value = sections.value[i].id;
       break;
     }
   }
@@ -170,7 +181,7 @@ onUnmounted(() => {
         </button>
 
         <a
-          :href="OFFICIAL_REPO"
+          :href="repoHref"
           target="_blank"
           rel="noopener noreferrer"
           class="btn btn-primary h-7 px-3 text-xs font-medium inline-flex items-center gap-1.5 rounded-md"
@@ -231,7 +242,7 @@ onUnmounted(() => {
         </nav>
 
         <div class="dsh-card-sub mt-6 p-3.5 text-xs space-y-2">
-          <div class="text-3xs uppercase font-bold text-[var(--ink-3)]">OKX AI 量化开源方案</div>
+          <div class="text-3xs uppercase font-bold text-[var(--ink-3)]">{{ editionState.display_name }} AI 量化开源方案</div>
           <div class="font-bold flex items-center justify-between text-[var(--ink-1)]">
             <span>{{ APP_NAME }}</span>
             <span class="font-mono font-bold text-3xs text-[var(--ink-2)]">{{ APP_VERSION }}</span>
@@ -252,7 +263,7 @@ onUnmounted(() => {
           </div>
 
           <p class="text-xs sm:text-sm leading-body font-sans text-[var(--ink-2)]">
-            <strong>AstraQuant</strong> 是一套私有化部署的 <strong>OKX USDT 永续合约 AI 量化决策与执行系统</strong>。系统通过 OKX V5 接口执行委托，按北京时间（UTC+8）统计账本绩效，并分阶段记录因子计算、模型决策与风控拦截。
+            <strong>AstraQuant</strong> 是一套私有化部署的 <strong>{{ editionState.display_name }} USDT 永续合约 AI 量化决策与执行系统</strong>。系统通过 {{ editionState.api_label }} 接口执行委托，按北京时间（UTC+8）统计账本绩效，并分阶段记录因子计算、模型决策与风控拦截。
           </p>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
@@ -328,7 +339,7 @@ onUnmounted(() => {
             <li><strong>实盘看板 (<code>/</code>)</strong>：顶部展示账户总权益、当日已实现盈亏（按 UTC+8）、当前持仓浮盈、多空比、保证金占用与止损保护覆盖率；主图表实时标注进场均价、云端止损价 SL 与两段式分批止盈线 <code>TP1 / TP2</code>，点击右上「试算」可在本地预估单笔强平距离与期望盈亏。</li>
             <li><strong>AI 决策 (<code>/factors</code>)</strong>：按北京时间倒序记录最近推演周期的市场总结与币种信号；点击任意周期条目可在右侧打开<strong>决策详情抽屉</strong>，逐项核对原始提示词长度、市场分析、单币建议与委员会表决理由。</li>
             <li><strong>策略复盘 (<code>/lab</code>)</strong>：展示每批已平仓样本归因摘要（战绩归因、风控审查、节奏审计、动能分析）与当前生效的自进化经验规则。</li>
-            <li><strong>交易台账 (<code>/history</code>) 与 市场快讯 (<code>/news</code>)</strong>：核对每笔成交的开平仓均价、手续费/资金费率净扣、持仓时长与出场归因（如 <code>AI 主动止盈</code>、<code>超时保本</code>、<code>TP1 触发</code>），支持导出 CSV 与查看 OKX 多空比分布及宏观快讯。</li>
+            <li><strong>交易台账 (<code>/history</code>) 与 市场快讯 (<code>/news</code>)</strong>：核对每笔成交的开平仓均价、手续费/资金费率净扣、持仓时长与出场归因（如 <code>AI 主动止盈</code>、<code>超时保本</code>、<code>TP1 触发</code>），支持导出 CSV 与查看 {{ editionState.display_name }} 衍生品结构指标及宏观快讯。</li>
           </ul>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
@@ -471,7 +482,7 @@ onUnmounted(() => {
             <div class="dsh-card-sub p-4 space-y-2">
               <div class="text-xs font-bold text-[var(--ink-strong)]">两段式分批止盈 (Scale-Out TP1/TP2)</div>
               <ul class="text-3xs text-[var(--ink-2)] space-y-1 list-disc pl-4 leading-body">
-                <li>建仓成交后在 OKX 云端自动维护保护单，当价格触发第一目标位 <strong>TP1</strong> 时自动落袋设定比例（默认 <code>35%~50%</code>）。</li>
+                <li>建仓成交后在 {{ editionState.display_name }} 云端自动维护保护单，当价格触发第一目标位 <strong>TP1</strong> 时自动落袋设定比例（默认 <code>35%~50%</code>）。</li>
                 <li>TP1 成交或达到保本 ATR 阈值后，追踪程序自动把剩余仓位的云端止损线移至<strong>开仓均价保本位</strong>，再由 <strong>TP2 / 追踪止盈</strong>吃下后续波段。</li>
               </ul>
             </div>
@@ -533,18 +544,18 @@ onUnmounted(() => {
           </ul>
         </section>
 
-        <!-- 6. OKX V5 接入与 DEMO/LIVE 安全隔离 -->
+        <!-- 6. 交易所接入与 DEMO/LIVE 安全隔离 -->
         <section id="security_okx" class="space-y-4 scroll-mt-14">
           <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 06</span>
-            <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">OKX V5 接入与 DEMO / LIVE 安全隔离</h2>
+            <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ editionState.api_label }} 接入与 DEMO / LIVE 安全隔离</h2>
           </div>
 
           <div class="dsh-card-sub p-4 space-y-2">
             <div class="text-xs font-bold text-[var(--ink-strong)]">推荐上线验证流程（模拟盘优先）</div>
             <ol class="text-3xs text-[var(--ink-2)] list-decimal pl-4 space-y-1.5 leading-body">
-              <li>在 OKX 网页端切换至「模拟交易」，创建一组独立 Demo API Key（权限仅勾选<strong>读取 + 交易</strong>，切勿开启提币）。</li>
-              <li>登录 AstraQuant <code>/admin/security</code>（<strong>账户与应急</strong>），在环境区选择 <code>DEMO（模拟盘）</code>，填入 API Key / Secret Key / Passphrase 并点击「测试连接」验证余额与持仓读取成功。</li>
+              <li>在 {{ editionState.display_name }} 网页端切换至模拟盘 / 测试网，创建一组独立 Demo API Key（权限仅勾选<strong>读取 + 合约交易</strong>，切勿开启提币）。</li>
+              <li>登录 AstraQuant <code>/admin/security</code>（<strong>账户与应急</strong>），在环境区选择 <code>DEMO（模拟盘）</code>，填入 {{ editionState.requires_passphrase ? 'API Key / Secret Key / Passphrase' : 'API Key / Secret Key' }} 并点击「测试连接」验证余额与持仓读取成功。</li>
               <li>至少完整运行 24~48 小时，结合 <code>/admin/agent</code> 与 <code>/lab</code> 检查止损云端挂单、TP1 分批止盈及手续费净额后再考虑小资金切换 <code>LIVE</code> 实盘。</li>
             </ol>
           </div>
@@ -582,8 +593,8 @@ onUnmounted(() => {
             生产环境建议使用官方 <code>docker-compose.yml</code> 启动（Node 26 构建静态资源，Python 3.14 运行控制面与交易调度器，外网建议前置 Nginx / Caddy HTTPS 反代）：
           </p>
 
-          <pre tabindex="0" class="p-4 rounded-lg text-3xs font-mono leading-relaxed overflow-x-auto border bg-[var(--surface-1)] border-[var(--line-1)] text-[var(--ink-1)]"><code>git clone https://github.com/0xethanq/astra-quant-agent.git
-cd astra-quant-agent
+          <pre tabindex="0" class="p-4 rounded-lg text-3xs font-mono leading-relaxed overflow-x-auto border bg-[var(--surface-1)] border-[var(--line-1)] text-[var(--ink-1)]"><code>git clone {{ repoHref }}.git
+cd {{ repoSlug }}
 cp backend/env.example backend/.env &amp;&amp; chmod 600 backend/.env
 docker compose up -d --build
 curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
@@ -592,7 +603,7 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
             <div class="text-xs font-bold text-[var(--ink-strong)]">部署后快速自检项</div>
             <ul class="text-3xs text-[var(--ink-2)] space-y-1 list-disc pl-4 leading-body">
               <li>确认宿主机上 <code>backend/.env</code> 是<strong>文件</strong>而不是目录；若初次直接 <code>docker compose up</code> 导致生成了同名目录，启动脚本会自动报错拦截，按提示删目录并复制 <code>env.example</code> 后重建即可。</li>
-              <li>确认服务器系统时钟已开启 NTP 对时（与 OKX 服务器时间差超过 30s 会触发签名拒收）。</li>
+              <li>确认服务器系统时钟已开启 NTP 对时（与 {{ editionState.display_name }} 服务器时间差过大将触发签名拒收）。</li>
               <li>若使用 Cloudflare / CDN 反代大屏，注意对 <code>/api/*</code> 禁用静态缓存以确保实时权益与持仓毫秒级刷新。</li>
             </ul>
           </div>
@@ -629,17 +640,17 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
             <div class="dsh-card-sub p-3 space-y-1">
               <h3 class="font-bold text-[var(--ink-strong)]">Q: AI 助手或模型请求临时失败时，当前持仓还受保护吗？</h3>
               <p class="text-[var(--ink-2)] leading-body">
-                A: 会。每一笔开仓的止损/止盈单均挂在 OKX 云端条件单上，同时本地追踪循环与日亏熔断独立于 LLM 接口运行；LLM 全链不可用时自动保持 Fail-Closed，仅跳过新开仓。
+                A: 会。每一笔开仓的止损/止盈单均挂在 {{ editionState.display_name }} 云端条件单上，同时本地追踪循环与日亏熔断独立于 LLM 接口运行；LLM 全链不可用时自动保持 Fail-Closed，仅跳过新开仓。
               </p>
             </div>
-            <div class="dsh-card-sub p-3 space-y-1">
-              <h3 class="font-bold text-[var(--ink-strong)]">Q: 如何配合 TradeSkill（Claude Code / Cursor 技能库）与 OKX 20% 手续费返佣？</h3>
+            <div v-if="!editionState.strict_promo_mode" class="dsh-card-sub p-3 space-y-1">
+              <h3 class="font-bold text-[var(--ink-strong)]">Q: 如何配合 TradeSkill（Claude Code / Cursor 技能库）与 {{ editionState.display_name }} 返佣通道？</h3>
               <p class="text-[var(--ink-2)] leading-body">
-                A: 若你想在日常使用 Claude Code、Cursor 或 Codex 对话看盘与手动调单，可访问姊妹开源项目 <strong>TradeSkill (tradeskill.si)</strong> 获取 16 家交易所/DEX 的官方 Skill；同时可在返佣专区绑定 OKX 官方 <strong>20% 永久返佣</strong> 渠道，配合 AstraQuant 的 <code>smart</code> Post-Only 路由显著降低自动交易长期手续费损耗。
+                A: 若你想在日常使用 Claude Code、Cursor 或 Codex 对话看盘与手动调单，可访问姊妹开源项目 <strong>TradeSkill (tradeskill.si)</strong> 获取多交易所/DEX 的官方 Skill；同时可在返佣专区绑定 {{ editionState.display_name }} 官方返佣渠道，配合 AstraQuant 的 <code>smart</code> Post-Only 路由显著降低自动交易长期手续费损耗。
               </p>
               <div class="flex flex-wrap items-center gap-2 pt-1">
                 <a
-                  :href="SKILLHUB_SITE"
+                  :href="skillsHref"
                   target="_blank"
                   rel="noopener noreferrer"
                   class="btn btn-primary btn-sm inline-flex items-center gap-1.5"

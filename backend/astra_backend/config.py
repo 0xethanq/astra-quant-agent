@@ -48,6 +48,13 @@ class Settings:
     okx_live_configured: bool = False
     okx_demo_configured: bool = False
     okx_simulated: bool = True
+    edition: str = "okx"
+    venue_environment: str = "demo"
+    venue_simulated: bool = True
+    venue_live_configured: bool = False
+    venue_demo_configured: bool = False
+    strict_promo_mode: bool = False
+    exchange_http_proxy: str = ""
     llm_base_url: str = "https://api.openai.com/v1"
     llm_api_key: str = ""
     llm_model: str = "gemini-3.7-flash-high"
@@ -81,20 +88,41 @@ def refresh_settings() -> Settings:
     settings.host = os.getenv("DASHBOARD_HOST", "0.0.0.0")
     settings.port = int(os.getenv("DASHBOARD_PORT", "8080"))
     from scripts.okx_runtime import selected_environment
+    from .editions import exchange_http_proxy, get_edition, strict_promo_mode
+
+    edition_spec = get_edition()
+    settings.edition = edition_spec.venue
+    settings.strict_promo_mode = strict_promo_mode()
+    settings.exchange_http_proxy = exchange_http_proxy()
     selected = selected_environment()
     settings.okx_base_url = selected.base_url
     settings.okx_environment = selected.mode
     settings.okx_api_key = selected.api_key
     settings.okx_secret_key = selected.secret_key
     settings.okx_passphrase = selected.passphrase
+    settings.venue_environment = selected.mode
     try:
         from astra_gateway.secrets import load_secrets
         secret_values = load_secrets()
     except Exception: secret_values = {}
     effective = {**os.environ, **secret_values}
-    settings.okx_live_configured = bool(effective.get("OKX_LIVE_API_KEY") and effective.get("OKX_LIVE_SECRET_KEY") and effective.get("OKX_LIVE_PASSPHRASE"))
-    settings.okx_demo_configured = bool(effective.get("OKX_DEMO_API_KEY") and effective.get("OKX_DEMO_SECRET_KEY") and effective.get("OKX_DEMO_PASSPHRASE"))
+    vprefix = edition_spec.venue.upper()
+    if edition_spec.venue == "okx":
+        live_ok = bool(effective.get("OKX_LIVE_API_KEY") and effective.get("OKX_LIVE_SECRET_KEY") and effective.get("OKX_LIVE_PASSPHRASE"))
+        demo_ok = bool(effective.get("OKX_DEMO_API_KEY") and effective.get("OKX_DEMO_SECRET_KEY") and effective.get("OKX_DEMO_PASSPHRASE"))
+    else:
+        live_ok = bool(effective.get(f"{vprefix}_LIVE_API_KEY") and effective.get(f"{vprefix}_LIVE_SECRET_KEY"))
+        demo_ok = bool(
+            (effective.get(f"{vprefix}_DEMO_API_KEY") and effective.get(f"{vprefix}_DEMO_SECRET_KEY"))
+            or (edition_spec.venue == "gate" and effective.get("GATE_SANDBOX_API_KEY") and effective.get("GATE_SANDBOX_SECRET_KEY"))
+            or (edition_spec.venue == "binance" and effective.get("BINANCE_TESTNET_API_KEY") and effective.get("BINANCE_TESTNET_SECRET_KEY"))
+        )
+    settings.okx_live_configured = live_ok
+    settings.okx_demo_configured = demo_ok
     settings.okx_simulated = selected.simulated
+    settings.venue_live_configured = live_ok
+    settings.venue_demo_configured = demo_ok
+    settings.venue_simulated = selected.simulated
     settings.llm_base_url = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
     settings.llm_api_key = os.getenv("LLM_API_KEY", "")
     settings.llm_model = os.getenv("LLM_MODEL", "gemini-3.7-flash-high")

@@ -36,6 +36,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from astra_backend.editions import active_venue as _active_venue
+
 __all__ = ["collect_okx_position_payloads"]
 
 
@@ -54,7 +56,7 @@ def collect_okx_position_payloads(all_factors: List[Dict[str, Any]],
         if not position:
             continue
         position_payload = dict(position)
-        position_payload.setdefault("venue", "okx")
+        position_payload.setdefault("venue", _active_venue())
         tracker = trackers.get(f"{f['instId']}_{position.get('side', '')}", {})
         position_payload["trailingStopPx"] = tracker.get("trailingStopPx")
         position_payload["highWaterMark"] = tracker.get("highWaterMark")

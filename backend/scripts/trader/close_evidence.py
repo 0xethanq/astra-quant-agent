@@ -85,12 +85,15 @@ def exit_cause_label(cause) -> str:
     return "unknown"
 
 
+from astra_backend.exchanges.base import canonical_base
+
+
 def _base_inst(inst_id, name) -> str:
     """标的基名（台账 `inst` 用的就是基名，如 `BTC`）。"""
     base = str(name or "").strip()
     if base:
         return base
-    return str(inst_id or "").replace("-USDT-SWAP", "").strip()
+    return canonical_base(str(inst_id or "")) or str(inst_id or "").replace("-USDT-SWAP", "").strip()
 
 
 def _norm_side(side) -> str:

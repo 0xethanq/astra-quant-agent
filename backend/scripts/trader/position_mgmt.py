@@ -35,6 +35,9 @@ import json
 import os
 import time
 
+from astra_backend.editions import active_venue as _active_venue
+from astra_backend.exchanges.base import canonical_base
+
 
 def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, executed_actions, *,
                                  ai_position_management_file, ai_tightens_stop,
@@ -74,7 +77,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             #
             # 本刀只**如实留痕**、不改任何交易行为；已移除场所的历史持仓同样只留痕跳过。
             if action != "HOLD":
-                _nm = inst_id.replace("-USDT-SWAP", "") or inst_id
+                _nm = canonical_base(inst_id) or inst_id
                 executed_actions.append(
                     f"[{_nm}] AI{action}指令未执行：{inst_id} 不在本路径持仓字典"
                     f"（该字典为 OKX 直签链的真实持仓）")
@@ -82,12 +85,17 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
         if action == "HOLD":
             continue
 
+        active_venue = _active_venue()
         pos_side = str(position.get("posSide", "net")).lower()
-        pos_venue = str(position.get("venue") or position.get("exchange") or "okx").lower()
-        name = inst_id.replace("-USDT-SWAP", "")
-        if pos_venue != "okx":
-            executed_actions.append(
-                f"[{name}] 非 OKX 场所({pos_venue})历史持仓，只读跳过AI持仓管理（不下发任何交易所指令）")
+        pos_venue = str(position.get("venue") or position.get("exchange") or active_venue).lower()
+        name = canonical_base(inst_id) or inst_id
+        if pos_venue != active_venue:
+            if active_venue == "okx":
+                executed_actions.append(
+                    f"[{name}] 非 OKX 场所({pos_venue})历史持仓，只读跳过AI持仓管理（不下发任何交易所指令）")
+            else:
+                executed_actions.append(
+                    f"[{name}] 非 {active_venue.upper()} 场所({pos_venue})历史持仓，只读跳过AI持仓管理（不下发任何交易所指令）")
             continue
         current_px = float(position.get("markPx", position.get("last", 0)) or 0)
 

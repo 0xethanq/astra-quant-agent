@@ -33,12 +33,37 @@ def _create_intent(env: OKXEnvironment, position: dict[str, Any]) -> tuple[str, 
     return token, confirmation
 
 
+def _fetch_positions(env: OKXEnvironment, inst_id: str | None = None) -> list[dict[str, Any]]:
+    if getattr(env, "venue", "okx") == "okx":
+        params: dict[str, Any] = {"instType": "SWAP"}
+        if inst_id:
+            params["instId"] = inst_id
+        return _request("GET", "/api/v5/account/positions", params, env)
+    return okx_rest.positions(inst_id=inst_id, env=env)
+
+
+def _fetch_pending_orders(env: OKXEnvironment, inst_id: str | None = None) -> list[dict[str, Any]]:
+    if getattr(env, "venue", "okx") == "okx":
+        params: dict[str, Any] = {"instType": "SWAP"}
+        if inst_id:
+            params["instId"] = inst_id
+        return _request("GET", "/api/v5/trade/orders-pending", params, env)
+    return okx_rest.pending_orders(inst_id=inst_id, env=env)
+
+
+def _cancel_regular_order(env: OKXEnvironment, inst_id: str, order_id: str) -> Any:
+    if getattr(env, "venue", "okx") == "okx":
+        return _request("POST", "/api/v5/trade/cancel-order", {"instId": inst_id, "ordId": order_id}, env)
+    return okx_rest.cancel_order(inst_id, order_id, env=env)
+
+
 def account_snapshot() -> dict[str, Any]:
     env = current_environment()
     if not env.configured:
-        raise OKXNotConfigured(f"OKX {env.mode.upper()} 静态 API Key 未配置，请在后台「账户接入」配置 V5 API Key（系统 NOT READY，禁止交易）")
-    positions = [p for p in _request("GET", "/api/v5/account/positions", {"instType":"SWAP"}, env) if abs(float(p.get("pos",0) or 0))>1e-12]
-    orders = _request("GET", "/api/v5/trade/orders-pending", {"instType":"SWAP"}, env)
+        venue_label = str(getattr(env, "venue", "okx") or "okx").upper()
+        raise OKXNotConfigured(f"{venue_label} {env.mode.upper()} 静态 API Key 未配置，请在后台「账户接入」配置 API Key（系统 NOT READY，禁止交易）")
+    positions = [p for p in _fetch_positions(env) if abs(float(p.get("pos",0) or 0))>1e-12]
+    orders = _fetch_pending_orders(env)
     public_positions=[]
     for position in positions:
         token, confirmation = _create_intent(env, position)
@@ -63,24 +88,26 @@ def _position_match(positions: list[dict[str, Any]], intent: dict[str, Any]) -> 
 
 def fast_close_confirmed(close_token: str, confirmation: str) -> dict[str, Any]:
     env=current_environment()
-    if not env.configured: raise OKXNotConfigured(f"OKX {env.mode.upper()} 静态 API Key 未配置，请在后台配置 V5 API Key 后重试（禁止应急平仓）")
+    if not env.configured:
+        venue_label = str(getattr(env, "venue", "okx") or "okx").upper()
+        raise OKXNotConfigured(f"{venue_label} {env.mode.upper()} 静态 API Key 未配置，请在后台配置 API Key 后重试（禁止应急平仓）")
     intent=_consume_intent(close_token)
-    if env.identity!=intent["environment_id"]: raise ValueError("OKX 环境或凭证已变化，请刷新当前持仓")
+    if env.identity!=intent["environment_id"]: raise ValueError("交易环境或凭证已变化，请刷新当前持仓")
     if confirmation.strip().upper()!=intent["confirmation"]: raise ValueError(f"确认短语必须精确为：{intent['confirmation']}")
-    target=_position_match(_request("GET","/api/v5/account/positions",{"instType":"SWAP","instId":intent["instId"]},env),intent)
+    target=_position_match(_fetch_positions(env, intent["instId"]),intent)
     if not target: raise ValueError("目标仓位已不存在，请刷新")
     actual=abs(float(target.get("pos",0) or 0)); tolerance=max(1e-12,actual*1e-6)
     if abs(actual-intent["expected_size"])>tolerance: raise ValueError(f"仓位数量已从 {intent['expected_size']} 变化为 {actual}，请刷新")
     target_side=intent["posSide"] if intent["posSide"] in {"long","short"} else ("long" if float(target.get("pos",0) or 0)>0 else "short")
     canceled=[]; cancel_failures=[]
     # Cancel active regular orders
-    for order in _request("GET","/api/v5/trade/orders-pending",{"instType":"SWAP","instId":intent["instId"]},env):
+    for order in _fetch_pending_orders(env, intent["instId"]):
         order_side=str(order.get("posSide") or "net").lower()
         if order_side not in {target_side,"net"}: continue
         order_id=str(order.get("ordId") or "")
         if order_id:
             try:
-                _request("POST","/api/v5/trade/cancel-order",{"instId":intent["instId"],"ordId":order_id},env)
+                _cancel_regular_order(env, intent["instId"], order_id)
                 canceled.append(order_id)
             except Exception as exc:
                 cancel_failures.append(f"{order_id}: {exc}")
@@ -103,14 +130,14 @@ def fast_close_confirmed(close_token: str, confirmation: str) -> dict[str, Any]:
     if cancel_failures:
         raise RuntimeError("平仓前存在无法撤销的同仓位委托：" + "; ".join(cancel_failures))
     close_side = intent["posSide"] if intent["posSide"] in {"long", "short"} else "net"
-    # Route emergency closures through the same signed OKX client as strategy orders.
+    # Route emergency closures through the same signed venue client as strategy orders.
     close_result=okx_rest.close_position(
         intent["instId"], close_side,
         td_mode=str(target.get("mgnMode") or "cross"),
         auto_cxl=True, cl_ord_id=f"astraclose{int(time.time())}", env=env)
     remaining=actual
     for _ in range(10):
-        time.sleep(.7); current=_position_match(_request("GET","/api/v5/account/positions",{"instType":"SWAP","instId":intent["instId"]},env),intent)
+        time.sleep(.7); current=_position_match(_fetch_positions(env, intent["instId"]),intent)
         remaining=abs(float(current.get("pos",0) or 0)) if current else 0.0
         if remaining<=tolerance: break
     if remaining>tolerance: raise RuntimeError(f"平仓请求已受理但仓位未确认归零，剩余 {remaining}；请刷新，禁止重复点击")

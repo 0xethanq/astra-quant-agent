@@ -17,7 +17,10 @@ from __future__ import annotations
 import os
 from typing import Dict, Optional, Tuple
 
+from astra_backend.editions import get_edition
 from .base import BaseExchangeAdapter, ExchangeCapabilityError, canonical_base
+from .binance import BinanceAdapter
+from .gate import GateAdapter
 from .identity import (AccountKey, credential_fingerprint,
                        is_sandbox_environment)
 from .okx import OKXAdapter, OKXPublicAdapter
@@ -25,6 +28,22 @@ from .okx import OKXAdapter, OKXPublicAdapter
 _ADAPTERS: Dict[str, type] = {
     "okx": OKXAdapter,
 }
+_EDITION_ADAPTERS: Dict[str, type] = {
+    "gate": GateAdapter,
+    "binance": BinanceAdapter,
+}
+
+
+def _active_adapters() -> Dict[str, type]:
+    """Return adapter mapping scoped to the active edition (preserving test patches on _ADAPTERS)."""
+    active_venue = get_edition().venue
+    out: Dict[str, type] = {}
+    for k, cls in _ADAPTERS.items():
+        if k == active_venue or k not in ("okx", "gate", "binance"):
+            out[k] = cls
+    if active_venue in _EDITION_ADAPTERS and active_venue not in out:
+        out[active_venue] = _EDITION_ADAPTERS[active_venue]
+    return out
 
 # 经「适配器」下单的场所开闸——单一事实 = 各所能力表 ``adapter_execution_flag`` 声明
 # （okx 实盘执行走 ai_factor_trader 直签链路 → 未声明，恒关）。
@@ -42,23 +61,14 @@ def _env_on(name: str) -> bool:
 def _unsupported_venue(venue: str) -> ExchangeCapabilityError:
     """未登记场所的显式拒绝（fail-closed，绝不静默降级）。"""
     return ExchangeCapabilityError(
-        f"未知交易所 venue={venue!r}，可用: {sorted(_ADAPTERS)}"
+        f"未知交易所 venue={venue!r}，可用: {sorted(_active_adapters())}"
     )
 
 
 def execution_open(venue: str, environment: str = "live") -> bool:
-    """场所执行开闸的统一判定（运行时读 env，支持热切换无需改码）。
-
-    单源判定 = 能力表 ``adapter_execution_flag`` 声明 AND 环境双轴旗标：
-    - 能力表未声明旗标（OKX 实盘执行走 ai_factor_trader 直签链路）→ 结构性恒关，
-      与 env 无关；
-    - 已声明：live 档读声明旗标原样，沙盒档（sandbox/demo/testnet）读
-      ``<前缀>DEMO_EXECUTION`` 变体——打开只放行**模拟盘真实发送**，绝不标示/
-      充当 LIVE 实盘。
-    单参调用 ``execution_open(venue)`` = live 档语义，逐字节兼容旧判定。
-    """
+    """场所执行开闸的统一判定（运行时读 env，支持热切换无需改码）。"""
     key = str(venue or "").strip().lower()
-    cls = _ADAPTERS.get(key)
+    cls = _active_adapters().get(key)
     base_flag = getattr(getattr(cls, "capabilities", None), "adapter_execution_flag", "")
     if not base_flag:
         return False
@@ -70,7 +80,7 @@ def execution_open(venue: str, environment: str = "live") -> bool:
 def _derive_adapter_execution_enabled() -> Dict[str, bool]:
     """由能力表推导兼容映射：仅反映「该所是否声明了 env 开闸路径」。"""
     return {v: bool(getattr(getattr(cls, "capabilities", None),
-                            "adapter_execution_flag", "")) for v, cls in _ADAPTERS.items()}
+                            "adapter_execution_flag", "")) for v, cls in _active_adapters().items()}
 
 
 ADAPTER_EXECUTION_ENABLED.update(_derive_adapter_execution_enabled())
@@ -112,7 +122,7 @@ def get_adapter(venue: str, environment: Optional[str] = None) -> BaseExchangeAd
 
             _INSTANCES["sandbox_instance"] = SandboxExchangeAdapter(environment="sandbox")
         return _INSTANCES["sandbox_instance"]
-    cls = _ADAPTERS.get(key)
+    cls = _active_adapters().get(key)
     if cls is None:
         raise _unsupported_venue(venue)
     env = str(environment or "").strip().lower() or env_profiles.legacy_environment_for(key)
@@ -147,7 +157,7 @@ def venue_credentials(venue: str, environment: Optional[str] = None) -> Tuple[st
     - environment 为 None 时：回退当前默认/通用凭证。
     """
     vkey = str(venue or "").strip().lower()
-    if vkey not in _ADAPTERS:
+    if vkey not in _active_adapters():
         raise _unsupported_venue(venue)
     key = vkey.upper()
     try:
@@ -204,11 +214,11 @@ def venue_passphrase(venue: str, environment: Optional[str] = None) -> str:
 
 
 def registered_venues() -> list:
-    return sorted(_ADAPTERS)
+    return sorted(_active_adapters())
 
 
 def is_registered(venue: str) -> bool:
-    return str(venue or "").strip().lower() in _ADAPTERS
+    return str(venue or "").strip().lower() in _active_adapters()
 
 
 def require_execution(venue: str, environment: Optional[str] = None) -> None:
@@ -242,7 +252,7 @@ def native_symbol_pure(symbol: str, venue: str) -> str:
     用途：选所硬筛等只需「把 canonical 币名转成本所合约码再去 listing 目录对账」，
     不需要任何连接态。未知场所回退 canonical（不抛、不猜所）。
     """
-    cls = _ADAPTERS.get(str(venue or "").strip().lower())
+    cls = _active_adapters().get(str(venue or "").strip().lower())
     template = getattr(getattr(cls, "capabilities", None), "symbol_template", "")
     if not template:
         return canonical_base(symbol)

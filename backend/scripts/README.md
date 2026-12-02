@@ -63,6 +63,7 @@
 | `evolution/` | 演化盾部件 |
 | `ledger/` | 台账同步部件 |
 | `news/` | 新闻采集部件 |
+| `venues/` | 多版本交易所规范化 REST 外观部件 |
 
 > 各子包的**模块清单**写在它自己的 `__init__.py` 里，
 > 并由 `tests/audit/test_directory_docs_current.py` 强制（漏登记必红）。

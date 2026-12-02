@@ -28,6 +28,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from astra_backend.editions import active_venue as _active_venue
 from astra_backend.math_utils import safe_float
 
 try:                                    # 与 scale_out.py 同源；独立运行时兜底
@@ -141,16 +142,18 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     is_long = "long" in curr_pos["side"].lower()
     entry_px = float(curr_pos["avgPx"])
     pos_key = f"{inst_id}_{curr_pos['side']}"
-    pos_venue = str(curr_pos.get("venue") or curr_pos.get("exchange") or "okx").lower()
-    # ⚠️ 只读守卫：已移除场所的历史持仓可能仍留在台账里。它的
-    # instId 与 OKX 同名，**绝不能**把它交给任何 OKX 直签接口 ——
-    # `close_position_confirmed` 不传 venue 就默认 okx，会把同名标的在 OKX 的仓
-    # 平掉（平的是别人的仓，2026-09-28 实盘事故）。故非 OKX 一律留痕跳过，
-    # 不撤台账行、不下发任何交易所指令、更不抛异常。
-    if pos_venue != "okx":
+    active_venue = _active_venue()
+    pos_venue = str(curr_pos.get("venue") or curr_pos.get("exchange") or active_venue).lower()
+    # ⚠️ 只读守卫：非当前专版场所的历史持仓可能仍留在台账里。
+    # 绝不能把它交给当前交易所接口，一律只读留痕跳过。
+    if pos_venue != active_venue:
+        if active_venue == "okx":
+            executed_actions.append(
+                f"[{f['name']}] 非 OKX 场所({pos_venue})历史持仓，只读跳过机械退出（不下发任何交易所指令）")
+            return False, f"非 OKX 场所({pos_venue})，只读跳过"
         executed_actions.append(
-            f"[{f['name']}] 非 OKX 场所({pos_venue})历史持仓，只读跳过机械退出（不下发任何交易所指令）")
-        return False, f"非 OKX 场所({pos_venue})，只读跳过"
+            f"[{f['name']}] 非 {active_venue.upper()} 场所({pos_venue})历史持仓，只读跳过机械退出（不下发任何交易所指令）")
+        return False, f"非 {active_venue.upper()} 场所({pos_venue})，只读跳过"
 
     now_ts = int(time.time())
     if pos_key not in trackers:
@@ -327,7 +330,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         prec=2,
         px_prec=int(f.get("precision", 2) or 2),
         legs_state=t,
-        simulated=pos_venue == "okx" and _is_simulated(),
+        simulated=pos_venue == active_venue and _is_simulated(),
         split_enabled=_split_enabled,
     )
     if not protected:

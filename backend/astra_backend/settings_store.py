@@ -12,6 +12,10 @@ from . import trading_settings
 
 ENV_FILE = ROOT / ".env"
 MANAGED_KEYS = {
+    "ASTRA_EDITION",
+    "ASTRA_TRADING_ENV",
+    "ASTRA_GATE_ENV",
+    "ASTRA_BINANCE_ENV",
     "OKX_BASE_URL",
     "ASTRA_OKX_ENV",
     "OKX_API_KEY",
