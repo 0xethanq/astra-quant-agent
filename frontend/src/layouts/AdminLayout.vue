@@ -22,6 +22,9 @@ import {
   PauseCircle,
   Activity,
   Languages,
+  Github,
+  Cpu,
+  ExternalLink,
 } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useI18n } from '../composables/useI18n';
@@ -31,8 +34,11 @@ import { useUpdateNotice } from '../composables/useUpdateNotice';
 import { useApi } from '../composables/useApi';
 import { useRouteFocus } from '../composables/useRouteFocus';
 import { adminGroups } from '../config/nav';
-import { APP_VERSION } from '../config/version';
+import { editionState } from '../config/edition';
+import { APP_VERSION, OFFICIAL_REPO, SKILLHUB_SITE } from '../config/version';
+import { trackEvent } from '../utils/analytics';
 import BeijingClock from '../components/base/BeijingClock.vue';
+import EditionSwitcher from '../components/dashboard/EditionSwitcher.vue';
 import SkipLink from '../components/base/SkipLink.vue';
 
 const route = useRoute();
@@ -59,6 +65,9 @@ const currentMeta = computed(() => {
 });
 
 const operatorInitial = computed(() => (auth.user?.username || 'A').slice(0, 1).toUpperCase());
+const strictPromo = computed(() => editionState.strict_promo_mode);
+const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
+const skillsGuideHref = computed(() => editionState.docs_guide_url || editionState.tradeskill_url || SKILLHUB_SITE);
 
 function go(path: string) {
   drawerOpen.value = false;
@@ -179,6 +188,35 @@ watch(() => route.path, () => (drawerOpen.value = false));
           </div>
         </div>
 
+        <a
+          v-if="!strictPromo"
+          :href="skillsGuideHref"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="wb-item no-underline"
+          :title="collapsed ? t('dash.shell.nav.guideLink') : undefined"
+          @click="trackEvent('crosslink_click', { target: 'tradeskill_guide', placement: 'admin_sidebar' })"
+        >
+          <Cpu :size="16" class="wb-item-icon" aria-hidden="true" />
+          <span v-if="!collapsed" class="wb-item-text flex-1">TradeSkill · {{ t('dash.shell.nav.guideLink') }}</span>
+          <ExternalLink v-if="!collapsed" :size="13" class="wb-item-icon" aria-hidden="true" />
+          <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+        </a>
+
+        <a
+          :href="repoHref"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="wb-item no-underline"
+          :title="collapsed ? t('dash.about.repo.visit') : undefined"
+          @click="trackEvent('external_click', { target: 'github', placement: 'admin_sidebar' })"
+        >
+          <Github :size="16" class="wb-item-icon" aria-hidden="true" />
+          <span v-if="!collapsed" class="wb-item-text flex-1">GitHub</span>
+          <ExternalLink v-if="!collapsed" :size="13" class="wb-item-icon" aria-hidden="true" />
+          <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+        </a>
+
         <button type="button" class="wb-item wb-item-danger" :title="t('nav.actions.logout')" @click="logout">
           <LogOut :size="16" class="wb-item-icon" />
           <span v-if="!collapsed" class="wb-item-text">{{ t('nav.actions.logout') }}</span>
@@ -215,6 +253,8 @@ watch(() => route.path, () => (drawerOpen.value = false));
         </nav>
 
         <div class="wb-topbar-right">
+          <EditionSwitcher compact />
+
           <button
             v-if="tradingPaused !== null"
             type="button"

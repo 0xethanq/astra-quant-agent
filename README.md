@@ -166,7 +166,16 @@ See [STANDALONE.md](STANDALONE.md) for running Python + Vite without Docker and 
 Looking to query markets or place trades directly inside **Claude Code**, **Cursor**, **Codex**, or **Windsurf**, or reduce OKX perpetual fees?
 
 - **TradeSkill Registry**: [tradeskill.si](https://tradeskill.si) ([GitHub](https://github.com/0xethanq/crypto-trading-skills)) — Official AI skills for 16 exchanges and DEXs.
-- **OKX 20% Permanent Fee Rebate**: Available on [tradeskill.si/en/rebates.html](https://tradeskill.si/en/rebates.html) and inside AstraQuant's `/admin/security` onboarding flow to offset maker/taker execution costs.
+- **OKX 20% Permanent Fee Rebate**: Available on [tradeskill.si/en/rebates.html?venue=okx](https://tradeskill.si/en/rebates.html?venue=okx) and inside AstraQuant's `/admin/security` onboarding flow to offset maker/taker execution costs.
+
+### Sister Single-Venue Editions & Live Terminals
+
+| Edition | Live Terminal | GitHub Repository | TradeSkill Companion |
+| --- | --- | --- | --- |
+| **AstraQuant · OKX V5** | [astraquant.top](https://astraquant.top) | [0xethanq/astra-quant-agent](https://github.com/0xethanq/astra-quant-agent) | [OKX Skills](https://tradeskill.si/en/exchanges/okx.html) · [20% Rebate](https://tradeskill.si/en/rebates.html?venue=okx) |
+| **AstraQuant · Gate V4** | [gate.astraquant.top](https://gate.astraquant.top) | [0xethanq/astra-quant-gate](https://github.com/0xethanq/astra-quant-gate) | [Gate Skills](https://tradeskill.si/en/exchanges/gate.html) · [20% Rebate](https://tradeskill.si/en/rebates.html?venue=gate) |
+| **AstraQuant · Binance USDⓈ-M** | [bn.astraquant.top](https://bn.astraquant.top) | [0xethanq/astra-quant-binance](https://github.com/0xethanq/astra-quant-binance) | [Binance Skills](https://tradeskill.si/en/exchanges/binance.html) · [20% Rebate](https://tradeskill.si/en/rebates.html?venue=binance) |
+| **TradeSkill Hub** | [tradeskill.si](https://tradeskill.si/en/) | [0xethanq/crypto-trading-skills](https://github.com/0xethanq/crypto-trading-skills) | [164 Skills & Calculator](https://tradeskill.si/en/rebates.html) |
 
 ---
 

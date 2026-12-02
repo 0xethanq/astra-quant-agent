@@ -26,6 +26,7 @@ import { useUi } from '../../composables/useUi';
 import { useUpdateNotice } from '../../composables/useUpdateNotice';
 import { trackEvent } from '../../utils/analytics';
 import DataStatus from './DataStatus.vue';
+import EditionSwitcher from './EditionSwitcher.vue';
 import SettingsPopover from './SettingsPopover.vue';
 
 defineProps<{
@@ -63,20 +64,23 @@ function go(path: string) {
     style="background-color: var(--surface-header); border-color: var(--line-3); color: var(--ink-1)"
   >
     <div class="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between px-5 sm:px-8">
-      <!-- 左侧：品牌 Logo 与字标 + 下划线终端频道导航 -->
+      <!-- 左侧：品牌 Logo 与字标 + 专版切换 + 下划线终端频道导航 -->
       <div class="flex items-center gap-7 sm:gap-9 min-w-0 h-full">
-        <!-- 品牌 Logo 与字标 -->
-        <RouterLink
-          to="/"
-          class="flex items-center gap-2 cursor-pointer no-underline transition-opacity hover:opacity-85 shrink-0"
-          style="color: inherit"
-          :aria-label="t('brand.name')"
-        >
-          <img src="/favicon.svg" alt="" class="h-5 w-5 rounded shrink-0" />
-          <span class="font-bold tracking-[-0.03em] text-base text-[var(--ink-strong)]">
-            Astra<span class="text-[var(--ds-color-brand)]">Quant</span>
-          </span>
-        </RouterLink>
+        <div class="flex items-center gap-2 shrink-0">
+          <!-- 品牌 Logo 与字标 -->
+          <RouterLink
+            to="/"
+            class="flex items-center gap-2 cursor-pointer no-underline transition-opacity hover:opacity-85 shrink-0"
+            style="color: inherit"
+            :aria-label="t('brand.name')"
+          >
+            <img src="/favicon.svg" alt="" class="h-5 w-5 rounded shrink-0" />
+            <span class="font-bold tracking-[-0.03em] text-base text-[var(--ink-strong)]">
+              Astra<span class="text-[var(--ds-color-brand)]">Quant</span>
+            </span>
+          </RouterLink>
+          <EditionSwitcher compact />
+        </div>
 
         <!-- 桌面端全高下划线导航项 -->
         <nav class="hidden md:flex items-center gap-2 min-w-0 h-full" aria-label="Main Navigation">

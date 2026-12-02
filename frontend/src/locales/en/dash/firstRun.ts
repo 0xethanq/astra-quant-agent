@@ -20,6 +20,7 @@ export const enDashFirstRun = {
   openChannel: 'Open sign-up page',
   ctaAccount: 'Enter API key',
   ctaDocs: 'Deploy & troubleshooting docs',
+  ctaGuide: 'Illustrated guide',
   ctaRepo: 'Official repo',
   ctaRefresh: 'Check again',
   wizardBtn: 'Setup Wizard',

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 关于与社区弹窗：架构 / 仓库 / QQ / LINUX DO / 许可与风险提示 */
 import { computed, onMounted } from 'vue';
-import { Github, ShieldCheck, ExternalLink, Globe, Cpu } from 'lucide-vue-next';
+import { Github, ShieldCheck, ExternalLink, Globe, Cpu, BookOpen } from 'lucide-vue-next';
 import BaseDialog from '../base/BaseDialog.vue';
 import CopyButton from '../base/CopyButton.vue';
 import { useUi } from '../../composables/useUi';
@@ -34,6 +34,12 @@ const siteHost = computed(() => {
   }
 });
 const skillsHref = computed(() => editionState.tradeskill_url || SKILLHUB_SITE);
+const guideHref = computed(() => editionState.docs_guide_url || '');
+const siblingEditions = computed(() =>
+  editionState.strict_promo_mode || editionState.sibling_editions.length <= 1
+    ? []
+    : editionState.sibling_editions,
+);
 const archStackText = computed(() =>
   editionState.venue === 'okx'
     ? t('dash.about.arch.stack')
@@ -113,6 +119,42 @@ onMounted(loadChannels);
       <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
       <ExternalLink class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
     </a>
+
+    <!-- 图解部署指南 -->
+    <a
+      v-if="guideHref && !editionState.strict_promo_mode"
+      :href="guideHref"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="btn btn-quiet mt-2 w-full"
+      @click="trackEvent('crosslink_click', { target: 'tradeskill_guide', placement: 'about_modal' })"
+    >
+      <BookOpen aria-hidden="true" />
+      {{ t('dash.about.guideVisit') }}
+      <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+      <ExternalLink class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+    </a>
+
+    <!-- 同系列三端单所终端 -->
+    <div v-if="siblingEditions.length" class="mt-3 card-flat p-3">
+      <p class="t-label mb-2">{{ t('dash.about.editionsTitle') }}</p>
+      <div class="grid grid-cols-3 gap-1.5">
+        <a
+          v-for="item in siblingEditions"
+          :key="item.venue"
+          :href="item.site_url"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-sm justify-between text-xs px-2"
+          :class="item.current ? 'btn-primary' : 'btn-quiet'"
+          @click="trackEvent('crosslink_click', { target: `astraquant_${item.venue}`, placement: 'about_modal' })"
+        >
+          <span class="truncate">{{ item.short_label }}</span>
+          <ExternalLink class="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+          <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+        </a>
+      </div>
+    </div>
 
     <!-- 社区 -->
     <div class="mt-3 grid grid-cols-2 gap-2">

@@ -12,11 +12,16 @@ import { APP_VERSION } from '../config/version';
 import { useUi } from '../composables/useUi';
 import { useLocalStorage } from '../composables/useLocalStorage';
 import { publicTabs } from '../config/nav';
+import { editionState } from '../config/edition';
+import { SKILLHUB_SITE } from '../config/version';
+import { trackEvent } from '../utils/analytics';
 import FirstRunGuide from '../components/dashboard/FirstRunGuide.vue';
 import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Cpu,
+  ExternalLink,
   X,
 } from 'lucide-vue-next';
 
@@ -72,6 +77,12 @@ const navExpanded = computed(() =>
 const navCompact = computed(() => !isNarrow.value && sidebarCollapsed.value);
 
 const activeTab = computed(() => (route.meta?.tab as string) || 'trading');
+const strictPromo = computed(() => editionState.strict_promo_mode);
+const skillsHref = computed(() => editionState.tradeskill_url || SKILLHUB_SITE);
+const guideHref = computed(() => editionState.docs_guide_url || '');
+const siblingEditions = computed(() =>
+  strictPromo.value || editionState.sibling_editions.length <= 1 ? [] : editionState.sibling_editions,
+);
 
 watch(activeTab, (v) => {
   store.activeTab = v as any;
@@ -199,6 +210,65 @@ function go(path: string) {
           <BookOpen class="h-4 w-4 shrink-0" />
           <span v-if="!navCompact">{{ t('dash.shell.nav.docs') }}</span>
         </button>
+
+        <template v-if="!strictPromo">
+          <a
+            :href="skillsHref"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-1)] border border-transparent no-underline transition-all"
+            @click="mobileNavOpen = false; trackEvent('crosslink_click', { target: 'skillhub', placement: 'mobile_drawer' })"
+          >
+            <span class="flex items-center gap-2.5 min-w-0">
+              <Cpu class="h-4 w-4 shrink-0 text-[var(--ds-color-brand)]" aria-hidden="true" />
+              <span v-if="!navCompact" class="truncate">{{ t('dash.shell.nav.skills') }} · TradeSkill</span>
+            </span>
+            <ExternalLink v-if="!navCompact" class="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />
+            <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+          </a>
+
+          <a
+            v-if="guideHref"
+            :href="guideHref"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-1)] border border-transparent no-underline transition-all"
+            @click="mobileNavOpen = false; trackEvent('crosslink_click', { target: 'tradeskill_guide', placement: 'mobile_drawer' })"
+          >
+            <span class="flex items-center gap-2.5 min-w-0">
+              <BookOpen class="h-4 w-4 shrink-0 opacity-75" aria-hidden="true" />
+              <span v-if="!navCompact" class="truncate">{{ t('dash.shell.nav.guideLink') }}</span>
+            </span>
+            <ExternalLink v-if="!navCompact" class="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />
+            <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+          </a>
+        </template>
+
+        <template v-if="siblingEditions.length && !navCompact">
+          <div class="my-2.5" />
+          <div class="px-2 py-1 text-3xs font-semibold uppercase tracking-wider text-[var(--ink-3)]">
+            {{ t('dash.shell.nav.editionsTitle') }}
+          </div>
+          <a
+            v-for="item in siblingEditions"
+            :key="item.venue"
+            :href="item.site_url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs no-underline transition-all"
+            :class="item.current
+              ? 'bg-[var(--surface-2)] text-[var(--ink-strong)] font-semibold border border-[var(--line-1)]'
+              : 'text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-1)] border border-transparent'"
+            @click="mobileNavOpen = false; trackEvent('crosslink_click', { target: `astraquant_${item.venue}`, placement: 'mobile_drawer' })"
+          >
+            <span class="truncate">{{ item.api_label }}</span>
+            <span v-if="item.current" class="text-4xs font-mono text-[var(--ds-color-brand)]">
+              {{ t('dash.shell.nav.editionCurrent') }}
+            </span>
+            <ExternalLink v-else class="h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />
+            <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+          </a>
+        </template>
       </div>
 
       <!-- 侧边栏底栏：折叠控制器与关于入口 -->

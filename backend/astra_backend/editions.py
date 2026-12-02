@@ -154,6 +154,52 @@ def strict_promo_mode(values: Mapping[str, str] | None = None) -> bool:
     return str(raw or "0").strip().lower() in ("1", "true", "yes", "on")
 
 
+def showcase_siblings_enabled(values: Mapping[str, str] | None = None) -> bool:
+    """Return True when UI sibling-edition links (OKX/Gate/Binance showcase) are active.
+
+    Standalone gate/binance exports leave this disabled by default so self-hosters
+    retain pure single-venue branding unless ASTRA_SHOWCASE_SIBLINGS=1 is set.
+    """
+    if strict_promo_mode(values):
+        return False
+    raw = (
+        values.get("ASTRA_SHOWCASE_SIBLINGS")
+        if values is not None
+        else os.getenv("ASTRA_SHOWCASE_SIBLINGS")
+    )
+    cleaned = str(raw or "").strip().lower()
+    if cleaned in ("1", "true", "yes", "on"):
+        return True
+    if cleaned in ("0", "false", "no", "off"):
+        return False
+    return get_edition(values).venue == "okx"
+
+
+def sibling_editions_payload(values: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    if not showcase_siblings_enabled(values):
+        return []
+    current = get_edition(values)
+    items: list[dict[str, Any]] = []
+    for venue_key in ("okx", "gate", "binance"):
+        spec = EDITIONS.get(venue_key)
+        if spec is None:
+            continue
+        is_current = spec.venue == current.venue
+        items.append(
+            {
+                "venue": spec.venue,
+                "display_name": spec.display_name,
+                "short_label": spec.short_label,
+                "api_label": spec.api_label,
+                "site_url": active_site_url(values) if is_current else spec.default_site_url,
+                "repo_url": active_repo_url(values) if is_current else spec.default_repo_url,
+                "tradeskill_url": spec.tradeskill_url,
+                "current": is_current,
+            }
+        )
+    return items
+
+
 def exchange_http_proxy(values: Mapping[str, str] | None = None) -> str:
     raw = (values.get("ASTRA_EXCHANGE_HTTP_PROXY") if values is not None else os.getenv("ASTRA_EXCHANGE_HTTP_PROXY"))
     return str(raw or "").strip()
@@ -161,6 +207,7 @@ def exchange_http_proxy(values: Mapping[str, str] | None = None) -> str:
 
 def edition_public_payload(values: Mapping[str, str] | None = None) -> dict[str, Any]:
     edition = get_edition(values)
+    strict = strict_promo_mode(values)
     return {
         "edition": edition.venue,
         "venue": edition.venue,
@@ -177,5 +224,7 @@ def edition_public_payload(values: Mapping[str, str] | None = None) -> dict[str,
         "repo_url": active_repo_url(values),
         "tradeskill_url": edition.tradeskill_url,
         "docs_guide_url": edition.docs_guide_url,
-        "strict_promo_mode": strict_promo_mode(values),
+        "rebates_url": "" if strict else f"https://tradeskill.si/rebates.html?venue={edition.referral_key}",
+        "strict_promo_mode": strict,
+        "sibling_editions": sibling_editions_payload(values),
     }

@@ -53,6 +53,12 @@ onBeforeUnmount(releaseZoomFocus);
 
 const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
 const skillsHref = computed(() => editionState.tradeskill_url || SKILLHUB_SITE);
+const guideHref = computed(() => editionState.docs_guide_url || '');
+const siblingEditions = computed(() =>
+  editionState.strict_promo_mode || editionState.sibling_editions.length <= 1
+    ? []
+    : editionState.sibling_editions,
+);
 const repoSlug = computed(() => {
   try {
     const parts = new URL(repoHref.value).pathname.split('/').filter(Boolean);
@@ -673,6 +679,38 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
                   <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
                   <ExternalLink class="w-3.5 h-3.5" aria-hidden="true" />
                 </a>
+                <a
+                  v-if="guideHref"
+                  :href="guideHref"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-quiet btn-sm inline-flex items-center gap-1.5"
+                  @click="trackEvent('crosslink_click', { target: 'tradeskill_guide', placement: 'docs_faq' })"
+                >
+                  <BookOpen class="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{{ t('dash.shell.nav.guideLink') }}</span>
+                  <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+                  <ExternalLink class="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+              </div>
+              <div v-if="siblingEditions.length" class="pt-2 mt-2 border-t border-[var(--line-1)] space-y-1.5">
+                <p class="text-3xs font-semibold text-[var(--ink-3)]">{{ t('dash.about.editionsTitle') }}</p>
+                <div class="flex flex-wrap items-center gap-2">
+                  <a
+                    v-for="item in siblingEditions"
+                    :key="item.venue"
+                    :href="item.site_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn btn-sm inline-flex items-center gap-1.5"
+                    :class="item.current ? 'btn-primary' : 'btn-quiet'"
+                    @click="trackEvent('crosslink_click', { target: `astraquant_${item.venue}`, placement: 'docs_faq' })"
+                  >
+                    <span>{{ item.api_label }}</span>
+                    <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+                    <ExternalLink class="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                </div>
               </div>
             </div>
           </div>

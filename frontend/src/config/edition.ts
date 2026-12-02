@@ -2,6 +2,17 @@ import { reactive } from 'vue';
 
 export type EditionVenue = 'okx' | 'gate' | 'binance';
 
+export interface SiblingEditionItem {
+  venue: EditionVenue;
+  display_name: string;
+  short_label: string;
+  api_label: string;
+  site_url: string;
+  repo_url: string;
+  tradeskill_url: string;
+  current: boolean;
+}
+
 export interface EditionState {
   edition: EditionVenue;
   venue: EditionVenue;
@@ -18,8 +29,10 @@ export interface EditionState {
   repo_url: string;
   tradeskill_url: string;
   docs_guide_url: string;
+  rebates_url: string;
   strict_promo_mode: boolean;
   broker_code_configured: boolean;
+  sibling_editions: SiblingEditionItem[];
   loaded: boolean;
 }
 
@@ -40,8 +53,10 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     repo_url: 'https://github.com/0xethanq/astra-quant-agent',
     tradeskill_url: 'https://tradeskill.si/exchanges/okx.html',
     docs_guide_url: 'https://tradeskill.si/guides/astraquant-v9-ai-assistant-and-control-plane-guide.html',
+    rebates_url: 'https://tradeskill.si/rebates.html?venue=okx',
     strict_promo_mode: false,
     broker_code_configured: true,
+    sibling_editions: [],
   },
   gate: {
     edition: 'gate',
@@ -59,8 +74,10 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     repo_url: 'https://github.com/0xethanq/astra-quant-gate',
     tradeskill_url: 'https://tradeskill.si/exchanges/gate.html',
     docs_guide_url: 'https://tradeskill.si/guides/astraquant-247-gate-ai-trading-bot.html',
+    rebates_url: 'https://tradeskill.si/rebates.html?venue=gate',
     strict_promo_mode: false,
     broker_code_configured: false,
+    sibling_editions: [],
   },
   binance: {
     edition: 'binance',
@@ -78,8 +95,10 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     repo_url: 'https://github.com/0xethanq/astra-quant-binance',
     tradeskill_url: 'https://tradeskill.si/exchanges/binance.html',
     docs_guide_url: 'https://tradeskill.si/guides/astraquant-247-binance-ai-trading-bot.html',
+    rebates_url: 'https://tradeskill.si/rebates.html?venue=binance',
     strict_promo_mode: false,
     broker_code_configured: false,
+    sibling_editions: [],
   },
 };
 
@@ -123,8 +142,27 @@ function applyEditionPayload(payload: Partial<EditionState> | null | undefined) 
   if (typeof payload.repo_url === 'string' && payload.repo_url) editionState.repo_url = payload.repo_url;
   if (typeof payload.tradeskill_url === 'string' && payload.tradeskill_url) editionState.tradeskill_url = payload.tradeskill_url;
   if (typeof payload.docs_guide_url === 'string' && payload.docs_guide_url) editionState.docs_guide_url = payload.docs_guide_url;
+  if (typeof payload.rebates_url === 'string') editionState.rebates_url = payload.rebates_url;
   if (typeof payload.strict_promo_mode === 'boolean') editionState.strict_promo_mode = payload.strict_promo_mode;
   if (typeof payload.broker_code_configured === 'boolean') editionState.broker_code_configured = payload.broker_code_configured;
+  if (Array.isArray(payload.sibling_editions)) {
+    editionState.sibling_editions = editionState.strict_promo_mode
+      ? []
+      : payload.sibling_editions
+          .filter((item): item is SiblingEditionItem => Boolean(item && typeof item === 'object' && item.site_url))
+          .map((item) => ({
+            venue: (String(item.venue || 'okx').toLowerCase() as EditionVenue),
+            display_name: String(item.display_name || item.venue || ''),
+            short_label: String(item.short_label || item.display_name || item.venue || ''),
+            api_label: String(item.api_label || item.display_name || ''),
+            site_url: String(item.site_url || ''),
+            repo_url: String(item.repo_url || ''),
+            tradeskill_url: String(item.tradeskill_url || ''),
+            current: Boolean(item.current),
+          }));
+  } else if (editionState.strict_promo_mode) {
+    editionState.sibling_editions = [];
+  }
 }
 
 export async function loadEdition(force = false): Promise<EditionState> {

@@ -24,14 +24,28 @@ onMounted(loadChannels);
 
 const visible = computed(() => rebateOpen.value && !editionState.strict_promo_mode);
 const isOkxEdition = computed(() => editionState.venue === 'okx');
+const siblingMap = computed(() =>
+  Object.fromEntries((editionState.sibling_editions || []).map((s) => [s.venue, s])),
+);
+const rebatesFooterHref = computed(
+  () => editionState.rebates_url || editionState.tradeskill_url || SKILLHUB_REBATES_URL,
+);
 
 const allChannels = computed(() => {
   const combined = isOkxEdition.value ? [...channels.value, ...partnerChannels.value] : [...channels.value];
-  return combined.map((ch) => ({
-    ...ch,
-    isApiSupported: ch.key === editionState.venue,
-    href: resolveChannelUrl(ch, mirror.value),
-  }));
+  return combined.map((ch) => {
+    const isApiSupported = ch.key === editionState.venue;
+    const siblingSiteUrl =
+      !isApiSupported && !editionState.strict_promo_mode
+        ? (siblingMap.value[ch.key]?.site_url || '')
+        : '';
+    return {
+      ...ch,
+      isApiSupported,
+      siblingSiteUrl,
+      href: resolveChannelUrl(ch, mirror.value),
+    };
+  });
 });
 </script>
 
@@ -98,7 +112,7 @@ const allChannels = computed(() => {
                 ? 'bg-[var(--astra-brand-bg)] border-[var(--astra-brand-line)] text-[var(--ds-color-brand)] font-semibold'
                 : 'bg-[var(--surface-2)] border-[var(--line-1)] text-[var(--ink-3)]'"
             >
-              {{ ch.isApiSupported ? t('dash.about.rebateModal.okxBadge') : t('dash.about.rebateModal.partnerBadge') }}
+              {{ ch.isApiSupported ? t('dash.about.rebateModal.okxBadge') : (ch.siblingSiteUrl ? t('dash.about.rebateModal.siblingBadge') : t('dash.about.rebateModal.partnerBadge')) }}
             </span>
           </div>
           <span
@@ -110,10 +124,10 @@ const allChannels = computed(() => {
         </div>
 
         <p class="text-xs leading-relaxed" style="color: var(--ink-3)">
-          {{ ch.isApiSupported ? t('dash.about.rebateModal.okxOldUserNote') : t('dash.about.rebateModal.partnerNote') }}
+          {{ ch.isApiSupported ? t('dash.about.rebateModal.okxOldUserNote') : (ch.siblingSiteUrl ? t('dash.about.rebateModal.siblingNote') : t('dash.about.rebateModal.partnerNote')) }}
         </p>
 
-        <div class="flex items-center justify-between gap-2 pt-1">
+        <div class="flex items-center justify-between gap-2 pt-1 flex-wrap">
           <div
             v-if="ch.code"
             class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 bg-[var(--surface-1)]"
@@ -124,6 +138,18 @@ const allChannels = computed(() => {
             <CopyButton :text="ch.code" />
           </div>
           <div class="flex items-center gap-1.5 ml-auto">
+            <a
+              v-if="ch.siblingSiteUrl"
+              :href="ch.siblingSiteUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-sm btn-quiet inline-flex items-center gap-1"
+              @click="trackEvent('crosslink_click', { target: `astraquant_${ch.key}`, placement: 'rebate_modal' })"
+            >
+              <span>{{ t('dash.about.rebateModal.openSibling') }}</span>
+              <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+              <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
             <CopyButton :text="ch.href" />
             <a
               :href="ch.href"
@@ -153,7 +179,7 @@ const allChannels = computed(() => {
 
     <div v-if="!editionState.strict_promo_mode" class="mt-3 pt-2.5 border-t flex items-center justify-between" style="border-color: var(--line-1)">
       <a
-        :href="editionState.tradeskill_url || SKILLHUB_REBATES_URL"
+        :href="rebatesFooterHref"
         target="_blank"
         rel="noopener noreferrer"
         class="link text-xs inline-flex items-center gap-1.5"

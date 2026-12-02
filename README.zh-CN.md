@@ -149,7 +149,16 @@ ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 如果你需要在 **Claude Code**、**Cursor**、**Codex** 或 **Windsurf** 内直接交互式查盘或下单，欢迎配合使用同系列开源技能库：
 
 - **TradeSkill 技能导航**：[tradeskill.si](https://tradeskill.si)（[GitHub](https://github.com/0xethanq/crypto-trading-skills)）—— 收录 16 家主流交易所与 DEX 的官方开源 Agent Skill。
-- **OKX 永久 20% 手续费返佣**：可在 [tradeskill.si/rebates.html](https://tradeskill.si/rebates.html) 或 AstraQuant 后台接入引导中获取，降低自动化合约交易手续费磨损。
+- **OKX 永久 20% 手续费返佣**：可在 [tradeskill.si/rebates.html?venue=okx](https://tradeskill.si/rebates.html?venue=okx) 或 AstraQuant 后台接入引导中获取，降低自动化合约交易手续费磨损。
+
+### 姊妹单所独立版与实盘矩阵
+
+| 专版 | 实盘看板演示 | GitHub 仓库 | TradeSkill 配套导航 |
+| --- | --- | --- | --- |
+| **AstraQuant · OKX V5** | [astraquant.top](https://astraquant.top) | [0xethanq/astra-quant-agent](https://github.com/0xethanq/astra-quant-agent) | [OKX 技能专区](https://tradeskill.si/exchanges/okx.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=okx) |
+| **AstraQuant · Gate V4** | [gate.astraquant.top](https://gate.astraquant.top) | [0xethanq/astra-quant-gate](https://github.com/0xethanq/astra-quant-gate) | [Gate 技能专区](https://tradeskill.si/exchanges/gate.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=gate) |
+| **AstraQuant · Binance USDⓈ-M** | [bn.astraquant.top](https://bn.astraquant.top) | [0xethanq/astra-quant-binance](https://github.com/0xethanq/astra-quant-binance) | [Binance 技能专区](https://tradeskill.si/exchanges/binance.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=binance) |
+| **TradeSkill 技能库** | [tradeskill.si](https://tradeskill.si) | [0xethanq/crypto-trading-skills](https://github.com/0xethanq/crypto-trading-skills) | [164 技能与返佣计算器](https://tradeskill.si/rebates.html) |
 
 ---
 

@@ -73,7 +73,8 @@ test('所有 target="_blank" 外链必须提供「新标签页打开」提示', 
   //   9 → 10：品牌改名 AstraQuant 后，「关于」浮层新增自有官网入口；
   //   10 → 26：全站集成四交易所返佣通道、TopBar/QuickSetup/AboutModal/RebateModal/DocsView/LandingView 与 TradeSkill (tradeskill.si) 生态联动外链。
   //   26 → 18：移除 LandingView.vue（-9 处），TopBar.vue 新增开源仓库外链（+1 处）。
-  assert.equal(total, 18, `target="_blank" 外链数量变化（期望 18，实得 ${total}），请复核本闸覆盖范围`);
+  //   18 → 32：新增 EditionSwitcher（+3）、AdminLayout/DashboardLayout 抽屉与侧栏生态外链（+4）、AboutModal 姊妹终端与指南（+2）、FirstRunGuide 教程外链（+1）、RebateModal 姊妹终端直达（+1）、DocsView 教程与姊妹终端外链（+3）。
+  assert.equal(total, 32, `target="_blank" 外链数量变化（期望 32，实得 ${total}），请复核本闸覆盖范围`);
   assert.deepEqual(bad, [], `以下外链静默开新标签，读屏用户事前无从得知：\n  ${bad.join('\n  ')}`);
 });
 

@@ -15,6 +15,8 @@ export const enAbout = {
   },
   repo: { title: 'Open-Source Repository', visit: 'Visit GitHub Repo', starHint: 'Stars & architectural discussions welcome' },
   skillhubVisit: 'Explore TradeSkill Hub (tradeskill.si)',
+  guideVisit: 'Read Illustrated Deployment & Strategy Guide',
+  editionsTitle: 'AstraQuant Single-Venue Terminals',
   rebateModal: {
     title: 'Official Exchange Rebate Channels',
     desc: 'Register or re-bind a 180-day dormant account to unlock maximum tiered fee rebates at zero extra spread or fee markup.',
@@ -28,9 +30,12 @@ export const enAbout = {
     rebateRateSuffix: 'Fee Rebate',
     okxBadge: 'Native API Supported',
     partnerBadge: 'Partner Promo Only',
+    siblingBadge: 'Dedicated Edition',
     okxOldUserNote: 'Supports new sign-ups & 180-day dormant user re-binding',
-    partnerNote: 'Partner rebate only; system API trading not supported',
-    compatibilityNotice: '⚠️ API Compatibility Notice: AstraQuant execution engine currently supports OKX native API only. Binance, Gate.io, and Bitget are community partnership links for fee discounts; direct API trading is not supported for non-OKX venues.',
+    partnerNote: 'Partner rebate only; direct API trading is not supported here',
+    siblingNote: 'Supported via dedicated single-venue AstraQuant edition, plus permanent 20% fee rebates',
+    openSibling: 'Open Edition',
+    compatibilityNotice: 'Edition Compatibility Notice: This primary instance connects natively to OKX V5. For Gate.io V4 and Binance USDⓈ-M trading, switch to their dedicated standalone AstraQuant editions. Bitget is partner-rebate only.',
     venueNotice: 'API Compatibility Notice: This dedicated edition natively connects to {venue} USDT perpetual futures with deterministic local risk gates and exchange-side stop protection.',
   },
   community: {

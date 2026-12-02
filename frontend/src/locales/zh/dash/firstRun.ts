@@ -20,6 +20,7 @@ export const zhDashFirstRun = {
   openChannel: '打开注册页',
   ctaAccount: '去填 API Key',
   ctaDocs: '部署与排错文档',
+  ctaGuide: '图解部署指南',
   ctaRepo: '官方仓库',
   ctaRefresh: '重新检测',
   wizardBtn: '快速配置向导',

@@ -62,6 +62,8 @@ export const VIEWPORT_MATH = {
     { why: '浮层宽度上限的 12px×2 视口留白；是 max-w 不是高度，偏差不会裁内容' },
   'components/dashboard/SettingsPopover.vue::calc(100vw-24px)':
     { why: '同上：浮层宽度上限的视口留白' },
+  'components/dashboard/EditionSwitcher.vue::calc(100vw-24px)':
+    { why: '同上：专版切换浮层宽度上限的 12px×2 视口留白' },
 };
 
 function vueFiles(dir, out = []) {

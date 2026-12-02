@@ -39,6 +39,9 @@ class EditionIsolationTests(unittest.TestCase):
             self.assertEqual(payload["site_url"], APP_SITE)
             self.assertEqual(payload["repo_url"], APP_REPO)
             self.assertFalse(payload["strict_promo_mode"])
+            self.assertEqual(payload["rebates_url"], "https://tradeskill.si/rebates.html?venue=okx")
+            self.assertEqual(len(payload["sibling_editions"]), 3)
+            self.assertTrue(any(s["venue"] == "okx" and s["current"] for s in payload["sibling_editions"]))
 
             with mock.patch.object(sys_router, "refresh_settings"):
                 refs = sys_router.referral_channels()
@@ -66,8 +69,13 @@ class EditionIsolationTests(unittest.TestCase):
             self.assertEqual(payload["btc_symbol"], "BTC_USDT")
             self.assertEqual(payload["symbol_suffix"], "_USDT")
             self.assertEqual(payload["site_url"], "https://gate.astraquant.top")
+            self.assertEqual(payload["sibling_editions"], [])
+            self.assertEqual(payload["rebates_url"], "https://tradeskill.si/rebates.html?venue=gate")
             self.assertNotIn("okx.com", payload["site_url"])
             self.assertNotIn("okx", payload["repo_url"].lower())
+            with mock.patch.dict(os.environ, {"ASTRA_SHOWCASE_SIBLINGS": "1"}):
+                showcase = sys_router.system_edition()
+                self.assertEqual(len(showcase["sibling_editions"]), 3)
 
             with mock.patch.object(sys_router, "refresh_settings"):
                 refs = sys_router.referral_channels()
@@ -112,9 +120,14 @@ class EditionIsolationTests(unittest.TestCase):
             self.assertEqual(payload["btc_symbol"], "BTCUSDT")
             self.assertEqual(payload["symbol_suffix"], "USDT")
             self.assertEqual(payload["site_url"], "https://bn.astraquant.top")
+            self.assertEqual(payload["sibling_editions"], [])
+            self.assertEqual(payload["rebates_url"], "https://tradeskill.si/rebates.html?venue=binance")
             self.assertNotIn("okx.com", payload["site_url"])
             self.assertNotIn("okx", payload["repo_url"].lower())
             self.assertNotIn("gate", payload["repo_url"].lower())
+            with mock.patch.dict(os.environ, {"ASTRA_SHOWCASE_SIBLINGS": "1"}):
+                showcase = sys_router.system_edition()
+                self.assertEqual(len(showcase["sibling_editions"]), 3)
 
             with mock.patch.object(sys_router, "refresh_settings"):
                 refs = sys_router.referral_channels()
@@ -157,9 +170,11 @@ class EditionIsolationTests(unittest.TestCase):
 
     def test_strict_promo_mode_strips_referrals_and_tradeskill(self):
         for edition in ("gate", "binance"):
-            with mock.patch.dict(os.environ, {"ASTRA_EDITION": edition, "ASTRA_STRICT_PROMO_MODE": "1"}):
+            with mock.patch.dict(os.environ, {"ASTRA_EDITION": edition, "ASTRA_STRICT_PROMO_MODE": "1", "ASTRA_SHOWCASE_SIBLINGS": "1"}):
                 payload = sys_router.system_edition()
                 self.assertTrue(payload["strict_promo_mode"])
+                self.assertEqual(payload["sibling_editions"], [])
+                self.assertEqual(payload["rebates_url"], "")
                 with mock.patch.object(sys_router, "refresh_settings"):
                     refs = sys_router.referral_channels()
                 self.assertEqual(refs.get("channels", []), [])

@@ -28,6 +28,7 @@ import { useI18n } from '../../composables/useI18n';
 import { useReferralChannels } from '../../composables/useReferralChannels';
 import { editionState } from '../../config/edition';
 import { OFFICIAL_REPO } from '../../config/version';
+import { trackEvent } from '../../utils/analytics';
 import CopyButton from '../base/CopyButton.vue';
 import QuickSetupModal from './QuickSetupModal.vue';
 
@@ -45,6 +46,7 @@ const status = computed(() =>
 const visible = computed(() => status.value === 'NOT_READY' || status.value === 'OFFLINE');
 const isOkxEdition = computed(() => editionState.venue === 'okx');
 const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
+const guideHref = computed(() => editionState.docs_guide_url || editionState.tradeskill_url || '');
 const titleText = computed(() =>
   isOkxEdition.value
     ? t('dash.firstRun.title')
@@ -134,6 +136,18 @@ const steps = computed(() => {
       <a href="/docs" class="btn btn-quiet btn-sm">
         <BookOpen class="h-3.5 w-3.5" aria-hidden="true" />
         {{ t('dash.firstRun.ctaDocs') }}
+      </a>
+      <a
+        v-if="guideHref && !editionState.strict_promo_mode"
+        :href="guideHref"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="btn btn-quiet btn-sm"
+        @click="trackEvent('crosslink_click', { target: 'tradeskill_guide', placement: 'first_run_guide' })"
+      >
+        <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
+        <span>{{ t('dash.firstRun.ctaGuide') }}</span>
+        <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
       </a>
       <a
         :href="repoHref"

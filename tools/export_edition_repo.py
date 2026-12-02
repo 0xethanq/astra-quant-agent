@@ -185,7 +185,7 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 
 **Self-Hosted 24/7 Gate.io V4 USDT-M Perpetual AI Quant Workstation**
 
-[English](README.en.md) · [简体中文](README.md) · [Live Demo]({site_url}/) · [20% Fee Rebate](https://www.gate.com/share/MCHDBKYF)
+[English](README.en.md) · [简体中文](README.md) · [Live Demo]({site_url}/) · [20% Fee Rebate](https://www.gate.com/share/MCHDBKYF) · [TradeSkill CLI](https://tradeskill.si/en/exchanges/gate.html)
 
 </div>
 
@@ -213,6 +213,11 @@ docker compose up -d --build
 
 - **New Account 20% Fee Rebate**: Register via [gate.com/share/MCHDBKYF](https://www.gate.com/share/MCHDBKYF) (`MCHDBKYF`)
 - **Opt-In Channel Attribution**: Orders attach `X-Gate-Channel-Id` **only** when explicitly enabled by the operator and `ASTRA_GATE_CHANNEL_ID` is configured.
+
+## Sister Project: TradeSkill CLI & Illustrated Setup Guide
+
+- **Gate CLI & Research Skills**: [TradeSkill Gate Hub](https://tradeskill.si/en/exchanges/gate.html) ([`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)) — Official keyless market intelligence & risk audit skills for Claude Code, Cursor, and Codex.
+- **Step-by-Step Setup & Rebate Walkthrough**: [24/7 Gate AI Trading Bot Guide](https://tradeskill.si/en/guides/astraquant-247-gate-ai-trading-bot.html) · [Rebate Calculator](https://tradeskill.si/en/rebates.html?venue=gate)
 """
     return f"""<div align="center">
 
@@ -220,7 +225,7 @@ docker compose up -d --build
 
 **自托管 7×24 Gate.io V4 USDT 永续合约 AI 量化决策与控制终端**
 
-**简体中文** · [English](README.en.md) · [在线演示]({site_url}/) · [Gate 官方 20% 返佣通道](https://www.gatewebsite.com/share/MCHDBKYF)
+**简体中文** · [English](README.en.md) · [在线演示]({site_url}/) · [Gate 官方 20% 返佣通道](https://www.gatewebsite.com/share/MCHDBKYF) · [TradeSkill 技能库](https://tradeskill.si/exchanges/gate.html)
 
 </div>
 
@@ -248,6 +253,11 @@ docker compose up -d --build
 
 - **Gate 新户 20% 手续费返佣**：[gatewebsite.com/share/MCHDBKYF](https://www.gatewebsite.com/share/MCHDBKYF) · [国际站备用](https://www.gate.com/share/MCHDBKYF)（邀请码 `MCHDBKYF`）
 - **自愿渠道归因**：仅当管理员显式开启渠道归因且配置 `ASTRA_GATE_CHANNEL_ID` 时，写单请求头才附带 `X-Gate-Channel-Id`。
+
+## 姊妹开源技能库：TradeSkill（AI IDE 技能 & 图解教程）
+
+- **Gate 免密投研与 CLI 技能**：[TradeSkill Gate 专区](https://tradeskill.si/exchanges/gate.html)（[`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)），支持直接在 Claude Code / Cursor / Codex 对话看盘与查风险。
+- **专版部署与 20% 返佣指南**：[7×24 Gate AI 量化终端指南](https://tradeskill.si/guides/astraquant-247-gate-ai-trading-bot.html) · [费率返佣计算器](https://tradeskill.si/rebates.html?venue=gate)
 """
 
 
@@ -261,7 +271,7 @@ LLM_REASONING_EFFORT=high
 DASHBOARD_HOST=0.0.0.0
 DASHBOARD_PORT=8080
 ASTRA_SETUP_TOKEN=replace_with_a_long_random_setup_token_2026
-ASTRA_ADMIN_TOKEN=R20admin888888
+ASTRA_ADMIN_TOKEN=AstraAdmin2026_ChangeMe
 ASTRA_MANUAL_CLOSE_ENABLED=0
 ASTRA_ORDER_MODE=market
 ASTRA_TRADING_PAUSED=0
@@ -302,6 +312,7 @@ ASTRA_TRADING_ENV=sandbox
 ASTRA_SITE_URL={site_url}
 ASTRA_REPO_URL={repo_url}
 ASTRA_STRICT_PROMO_MODE=0
+ASTRA_SHOWCASE_SIBLINGS=0
 ASTRA_EXCHANGE_HTTP_PROXY=
 
 # Gate.io V4 Perpetual Futures (2-key auth: API Key + Secret Key, NO passphrase)
@@ -330,7 +341,7 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 
 **Self-Hosted 24/7 Binance USDⓈ-M Perpetual AI Quant Workstation**
 
-[English](README.en.md) · [简体中文](README.md) · [Live Demo]({site_url}/) · [Fee Rebate](https://accounts.binance.com/register?ref=1142479220)
+[English](README.en.md) · [简体中文](README.md) · [Live Demo]({site_url}/) · [Fee Rebate](https://accounts.binance.com/register?ref=1142479220) · [TradeSkill CLI](https://tradeskill.si/en/exchanges/binance.html)
 
 </div>
 
@@ -358,6 +369,11 @@ docker compose up -d --build
 
 - **Official Binance Fee Rebate**: Register via [accounts.binance.com/register?ref=1142479220](https://accounts.binance.com/register?ref=1142479220) (Referral ID `1142479220`)
 - **Opt-In Broker Prefix**: Client order IDs carry `x-{{code}}-...` (`<= 36` chars) **only** when explicitly enabled by the operator and `ASTRA_BINANCE_BROKER_ID` is configured.
+
+## Sister Project: TradeSkill CLI & Illustrated Setup Guide
+
+- **Binance CLI & Research Skills**: [TradeSkill Binance Hub](https://tradeskill.si/en/exchanges/binance.html) ([`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)) — Official keyless market signals, rankings & token audit skills for Claude Code, Cursor, and Codex.
+- **Step-by-Step Setup & Rebate Walkthrough**: [24/7 Binance USDⓈ-M Bot Guide](https://tradeskill.si/en/guides/astraquant-247-binance-ai-trading-bot.html) · [Rebate Calculator](https://tradeskill.si/en/rebates.html?venue=binance)
 """
     return f"""<div align="center">
 
@@ -365,7 +381,7 @@ docker compose up -d --build
 
 **自托管 7×24 币安 USDⓈ-M 永续合约 AI 量化决策与控制终端**
 
-**简体中文** · [English](README.en.md) · [在线演示]({site_url}/) · [币安官方返佣注册](https://www.bsmkweb.net/register?ref=1142479220)
+**简体中文** · [English](README.en.md) · [在线演示]({site_url}/) · [币安官方返佣注册](https://www.bsmkweb.net/register?ref=1142479220) · [TradeSkill 技能库](https://tradeskill.si/exchanges/binance.html)
 
 </div>
 
@@ -393,6 +409,11 @@ docker compose up -d --build
 
 - **币安新户手续费返佣**：[www.bsmkweb.net/register?ref=1142479220](https://www.bsmkweb.net/register?ref=1142479220) · [国际站备用](https://accounts.binance.com/register?ref=1142479220)（推荐码 `1142479220`）
 - **自愿经纪商编码**：仅当管理员显式开启渠道归因且配置 `ASTRA_BINANCE_BROKER_ID` 时，下单 `clientOrderId` 才生成 `x-{{code}}-...` 归因前缀。
+
+## 姊妹开源技能库：TradeSkill（AI IDE 技能 & 图解教程）
+
+- **币安免密投研与 CLI 技能**：[TradeSkill Binance 专区](https://tradeskill.si/exchanges/binance.html)（[`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)），支持在 Claude Code / Cursor / Codex 一键调用行情信号与代币安全审计。
+- **专版部署与 20% 返佣指南**：[Binance 专版 7×24 量化指南](https://tradeskill.si/guides/astraquant-247-binance-ai-trading-bot.html) · [费率返佣计算器](https://tradeskill.si/rebates.html?venue=binance)
 """
 
 
@@ -408,6 +429,7 @@ ASTRA_TRADING_ENV=demo
 ASTRA_SITE_URL={site_url}
 ASTRA_REPO_URL={repo_url}
 ASTRA_STRICT_PROMO_MODE=0
+ASTRA_SHOWCASE_SIBLINGS=0
 ASTRA_EXCHANGE_HTTP_PROXY=
 
 # Binance USDⓈ-M Perpetual Futures (2-key auth: API Key + Secret Key, NO passphrase)
@@ -619,6 +641,15 @@ class StandaloneEditionIsolationTests(unittest.TestCase):
             self.assertEqual(payload["symbol_suffix"], {spec["suffix"]!r})
             self.assertEqual(payload["site_url"], {site_url!r})
             self.assertEqual(payload["repo_url"], {repo_url!r})
+            self.assertEqual(payload["sibling_editions"], [])
+            self.assertEqual(payload["rebates_url"], f"https://tradeskill.si/rebates.html?venue={edition}")
+
+            with mock.patch.dict(os.environ, {{"ASTRA_SHOWCASE_SIBLINGS": "1"}}):
+                showcase_payload = sys_router.system_edition()
+                self.assertEqual(len(showcase_payload["sibling_editions"]), 3)
+                self.assertTrue(
+                    any(item["venue"] == {edition!r} and item["current"] for item in showcase_payload["sibling_editions"])
+                )
 
             with mock.patch.object(sys_router, "refresh_settings"):
                 refs = sys_router.referral_channels()
@@ -654,9 +685,11 @@ class StandaloneEditionIsolationTests(unittest.TestCase):
                 self.assertEqual(ctx.exception.status_code, 400)
 
     def test_strict_promo_mode_strips_referrals_and_channels(self):
-        with mock.patch.dict(os.environ, {{"ASTRA_EDITION": {edition!r}, "ASTRA_STRICT_PROMO_MODE": "1"}}):
+        with mock.patch.dict(os.environ, {{"ASTRA_EDITION": {edition!r}, "ASTRA_STRICT_PROMO_MODE": "1", "ASTRA_SHOWCASE_SIBLINGS": "1"}}):
             payload = sys_router.system_edition()
             self.assertTrue(payload["strict_promo_mode"])
+            self.assertEqual(payload["sibling_editions"], [])
+            self.assertEqual(payload["rebates_url"], "")
             with mock.patch.object(sys_router, "refresh_settings"):
                 refs = sys_router.referral_channels()
             self.assertEqual(refs.get("channels", []), [])
