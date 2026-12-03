@@ -76,12 +76,21 @@ class AdminAuthStore:
         # 改成调用期读模块常量：生产语义逐位不变（默认仍是 DB_PATH），沙箱可重定向。
         self.path = path if path is not None else DB_PATH
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as connection:
-            connection.executescript(SCHEMA)
+        for attempt in range(10):
+            try:
+                with self.connect() as connection:
+                    connection.executescript(SCHEMA)
+                break
+            except sqlite3.OperationalError as exc:
+                msg = str(exc).lower()
+                if ("locked" in msg or "busy" in msg) and attempt < 9:
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                raise
         os.chmod(self.path, 0o600)
 
     def connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=10)
+        connection = sqlite3.connect(self.path, timeout=30)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
