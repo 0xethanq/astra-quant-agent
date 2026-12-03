@@ -683,6 +683,7 @@ class ConfigEffectMatrixTests(_Base):
         "ASTRA_AI_CLOSE_MIN_PROFIT_R": ("scripts/trader/position_mgmt.py", "ASTRA_AI_CLOSE_MIN_PROFIT_R"),
         "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": ("scripts/trader/entry_execution.py", "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES"),
         "ASTRA_AI_DECISION_INTERVAL_MINUTES": ("scripts/ai_factor_trader.py", "ASTRA_AI_DECISION_INTERVAL_MINUTES"),
+        "ASTRA_EVENT_WAKEUP_ENABLED": ("scripts/ai_factor_trader.py", "ASTRA_EVENT_WAKEUP_ENABLED"),
     }
 
     def test_every_knob_has_an_enforcer(self):

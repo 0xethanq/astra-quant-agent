@@ -77,7 +77,8 @@ def scan_factor_triggers(
         })
 
     for inst_id, it in by_inst.items():
-        regime = str(it.get("market_regime") or "")
+        qf = it.get("quant_factors") if isinstance(it.get("quant_factors"), dict) else {}
+        regime = str(it.get("market_regime") or qf.get("market_regime") or "")
         prev_regime = state["last_regimes"].get(inst_id)
         if regime and prev_regime and regime != prev_regime:
             sev = "high" if regime == "VOL_SHOCK_CHAOS" else "medium"
@@ -85,19 +86,40 @@ def scan_factor_triggers(
         if regime:
             state["last_regimes"][inst_id] = regime
 
-        vc = it.get("volatility_channel") if isinstance(it.get("volatility_channel"), dict) else {}
-        mf = it.get("volume_money_flow") if isinstance(it.get("volume_money_flow"), dict) else {}
-        vp = it.get("volume_profile") if isinstance(it.get("volume_profile"), dict) else {}
-        score = float(it.get("composite_alpha_score") or 0.0)
+        tm = (it.get("trend_momentum") if isinstance(it.get("trend_momentum"), dict) else None) or (
+            qf.get("trend_momentum") if isinstance(qf.get("trend_momentum"), dict) else {}
+        )
+        vc = (it.get("volatility_channel") if isinstance(it.get("volatility_channel"), dict) else None) or (
+            qf.get("volatility_channel") if isinstance(qf.get("volatility_channel"), dict) else {}
+        )
+        mf = (it.get("volume_money_flow") if isinstance(it.get("volume_money_flow"), dict) else None) or (
+            qf.get("volume_money_flow") if isinstance(qf.get("volume_money_flow"), dict) else {}
+        )
+        vp = (it.get("volume_profile") if isinstance(it.get("volume_profile"), dict) else None) or (
+            qf.get("volume_profile") if isinstance(qf.get("volume_profile"), dict) else {}
+        )
+        score = float(it.get("composite_alpha_score") or qf.get("composite_alpha_score") or 0.0)
 
-        if regime == "SQUEEZE_BREAKOUT" and abs(score) >= 45.0:
+        if regime == "SQUEEZE_BREAKOUT" and abs(score) >= 40.0:
             _emit(inst_id, "squeeze_breakout", f"压缩突破 score={score:+.1f}", "high")
         if str(vp.get("vwap_extreme_band") or "") in ("UPPER_EXTREME", "LOWER_EXTREME") and str(mf.get("cvd_divergence") or "") in ("BULLISH", "BEARISH"):
             _emit(inst_id, "vwap_cvd_extremes", f"{vp.get('vwap_extreme_band')} + CVD {mf.get('cvd_divergence')}", "medium")
-        if inst_id.startswith("BTC-") and float(vc.get("atr_1h_pct") or 0.0) >= 4.0:
+        if (inst_id.startswith("BTC-") or inst_id.startswith("BTC_") or inst_id == "BTCUSDT") and float(vc.get("atr_1h_pct") or 0.0) >= 4.0:
             _emit(inst_id, "btc_volatility_spike", f"BTC 1H ATR%={vc.get('atr_1h_pct')}", "high")
 
-    # 在途仓位假设失效检查
+        # 顺 4H 大势回踩/反抽黄金区进入唤醒：解决 30m/60m 节流槽内错过最佳回踩/反抽买点
+        macro_4h = str(tm.get("macro_4h_regime") or it.get("trend_4h") or "").upper()
+        rsi_zone = str(tm.get("rsi_zone") or "").upper()
+        px = float(it.get("price") or 0.0)
+        atr_1h = float(it.get("atr_1h") or it.get("atr") or 0.0)
+        vwap = float(vp.get("vwap_24h") or 0.0)
+        near_vwap = (px > 0 and atr_1h > 0 and vwap > 0 and abs(px - vwap) <= 0.75 * atr_1h)
+        if ("BULL" in macro_4h and rsi_zone == "BULL_PULLBACK_BUY" and (near_vwap or score >= 25.0)):
+            _emit(inst_id, "pullback_zone_entered", f"4H多头1H回踩低吸区(score={score:+.1f})", "high")
+        elif ("BEAR" in macro_4h and rsi_zone == "BEAR_RALLY_SELL" and (near_vwap or score <= -25.0)):
+            _emit(inst_id, "pullback_zone_entered", f"4H空头1H反抽高空区(score={score:+.1f})", "high")
+
+    # 在途仓位假设失效 & 浮盈回吐告警检查
     for pos in active_positions or ():
         if not isinstance(pos, dict):
             continue
@@ -109,6 +131,25 @@ def scan_factor_triggers(
             hit = _match_invalidation(card, by_inst[inst_id])
             if hit:
                 _emit(inst_id, "thesis_invalidation", hit, "high")
+        # 盈利回吐告警：MFE >= 0.70R 且已从峰值回吐 >= 0.35R 时唤醒主脑动态止盈/紧跟止损
+        if isinstance(t_row, dict) and inst_id in by_inst:
+            ep = float(t_row.get("entryPx") or pos.get("avgPx") or 0.0)
+            isl = float(t_row.get("initialStopPx") or 0.0)
+            cur_px = float(by_inst[inst_id].get("price") or pos.get("markPx") or 0.0)
+            r_den = abs(ep - isl) if (ep > 0 and isl > 0) else 0.0
+            if r_den > 0 and cur_px > 0:
+                is_long = "long" in side
+                hwm = float(t_row.get("highWaterMark") or ep)
+                lwm = float(t_row.get("lowWaterMark") or ep)
+                peak_r = ((hwm - ep) if is_long else (ep - lwm)) / r_den
+                cur_r = ((cur_px - ep) if is_long else (ep - cur_px)) / r_den
+                if peak_r >= 0.70 and (peak_r - cur_r) >= 0.35 and cur_r > 0.15:
+                    _emit(
+                        inst_id,
+                        "profit_giveback_warning",
+                        f"盈利峰值+{peak_r:.2f}R回吐至+{cur_r:.2f}R，唤醒评估落袋/锁利",
+                        "high",
+                    )
 
     return {
         "should_wake": any(t["severity"] == "high" for t in triggers) or len(triggers) >= 2,

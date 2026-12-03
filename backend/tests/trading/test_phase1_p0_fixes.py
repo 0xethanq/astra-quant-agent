@@ -144,7 +144,8 @@ class Phase1P0FixesTests(unittest.TestCase):
             ensure_cloud_position_protection=_ensure_oco,
         )
         self.assertTrue(ok)
-        self.assertAlmostEqual(captured["sl_px"], 0.1003, places=5)
+        # 保本锁利垫 = max(0.30%*0.10, 0.20*(0.10-0.09)) = 0.002 -> 0.10200（沿用 5 位价格精度）
+        self.assertAlmostEqual(captured["sl_px"], 0.102, places=5)
 
     def test_p0_4_update_sl_tp_keeps_both_sl_and_tp_and_executes_both(self):
         out = normalize_position_management(

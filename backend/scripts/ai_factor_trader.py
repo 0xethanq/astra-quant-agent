@@ -1288,6 +1288,41 @@ def _format_entry_diagnostics(diag) -> str:
     return " | ".join(parts)
 
 
+def _evaluate_event_wakeup(all_factors, all_positions, trackers):
+    """在决策周期节流槽（如 :15/:45）内运行确定性事件扫描，命中高优先级事件则突破节流唤醒主脑。"""
+    try:
+        from scripts.risk_constants import trading_parameter
+        if not int(trading_parameter("ASTRA_EVENT_WAKEUP_ENABLED") or 0):
+            return False, []
+    except Exception:
+        return False, []
+    try:
+        from scripts.trader.trigger_scanner import scan_factor_triggers
+    except ImportError:
+        from trader.trigger_scanner import scan_factor_triggers
+    state_path = os.path.join(DATA_DIR, "trigger_scanner_state.json")
+    prev_state = {}
+    if os.path.exists(state_path):
+        try:
+            with open(state_path, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                prev_state = loaded
+        except Exception:
+            prev_state = {}
+    res = scan_factor_triggers(
+        {"instruments": all_factors or []},
+        active_positions=all_positions,
+        trackers=trackers,
+        prev_state=prev_state,
+    )
+    try:
+        _atomic_write_json(state_path, res.get("state") or {})
+    except Exception:
+        pass
+    return bool(res.get("should_wake")), list(res.get("triggers") or [])
+
+
 def _should_throttle_ai_cadence(now_bj=None):
     """AI 决策与新开仓周期节流判定（2026-12）。
 
@@ -1338,12 +1373,14 @@ def execute_portfolio():
         print("[TRADING_PAUSED] ASTRA_TRADING_PAUSED=1 -> manage_only（已有持仓止损止盈照常维护，暂停新开仓）")
         session_restricted = True
         restriction_label = "开仓总闸暂停"
+    _cadence_throttled = False
     if not session_restricted:
         _cadence_skip, _cadence_msg = _should_throttle_ai_cadence()
         if _cadence_skip:
             print(_cadence_msg)
             session_restricted = True
             restriction_label = "决策周期节流"
+            _cadence_throttled = True
 
     # US-002 fail-closed entry gate: without a static V5 API Key for the frozen
     # cycle environment the engine must physically refuse to trade.
@@ -1438,6 +1475,19 @@ def execute_portfolio():
                 pending_inst_ids = {iid for iid in pending_inst_ids if iid in _still_pending}
             except Exception:
                 pass
+
+    # 2.5 盘中确定性事件驱动唤醒（仅在被周期节流跳过、且非人工暂停/休市时运行，零额外 LLM 成本）
+    if _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
+        _wake_ok, _wake_triggers = _evaluate_event_wakeup(all_factors, all_positions, trackers)
+        if _wake_ok:
+            _trig_summary = "; ".join(
+                f"{t.get('instId', '?')}:{t.get('type', '?')}({t.get('detail', '')})"
+                for t in _wake_triggers[:3]
+            )
+            print(f"[事件唤醒] ⚡ 命中盘中事件触发器 ({_trig_summary}) -> 突破节流立即唤醒 AI 主脑")
+            executed_actions.append(f"[事件唤醒] {_trig_summary}")
+            session_restricted = False
+            restriction_label = "事件唤醒"
 
     # 4. Check Circuit Breaker & Batch AI Brain Scan (Including Active Positions Detail)
     ASSET_MARGIN_CAP, brain_cache, cb_active, cb_reason = scan_risk_gates_and_ai_brain(

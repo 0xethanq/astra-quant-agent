@@ -84,11 +84,11 @@ class ScaleOutExecutionTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(reason, "浮盈未达分批止盈门槛")
         self.mock_okx.place_order.assert_not_called()
-        # 验证未达标时已为操盘手和主脑计算并存入首批止盈位 TP1
+        # 验证未达标时已为操盘手和主脑计算并存入首批止盈位 TP1（基线 1.50×ATR 落袋 45%）
         t = self.sample_trackers["BTC-USDT-SWAP_long"]
-        self.assertEqual(t.get("scale_out_tp"), 82000.0)
-        self.assertIn("首批止盈目标 TP1: 82000", t.get("stage_desc", ""))
-        self.assertIn("达标平35%保本", t.get("stage_desc", ""), "文案必须跟着比例走，不许写死 50%")
+        self.assertEqual(t.get("scale_out_tp"), 81500.0)
+        self.assertIn("首批止盈目标 TP1: 81500", t.get("stage_desc", ""))
+        self.assertIn("达标平45%保本", t.get("stage_desc", ""), "文案必须跟着比例走，不许写死 50%")
 
     def test_insufficient_size_graceful_degrade(self):
         # pos = 0.01, minSz = 0.01 -> 0.01 < 2 * 0.01, cannot split
@@ -181,12 +181,12 @@ class ScaleOutExecutionTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(reason, "首批分批平仓成功")
         
-        # 验证下达平仓市价单（reduceOnly=True，卖出 3.5 张 = 10 × 35%）
+        # 验证下达平仓市价单（reduceOnly=True，卖出 4.5 张 = 10 × 45%）
         # 2026-09-29：平仓单带 clOrdId 前缀 `SO`（Scale-Out）—— 台账侧据此把
         # "首批分批止盈"与"AI 主动止盈平仓"分开（旧实现按盈亏金额猜原因，
         # 于是分批止盈在台账里一直显示成"目标止盈达成"）。
         self.mock_okx.place_order.assert_called_once_with(
-            "BTC-USDT-SWAP", "sell", "3.5",
+            "BTC-USDT-SWAP", "sell", "4.5",
             pos_side="long", td_mode="cross", ord_type="market", reduce_only=True,
             cl_ord_id=ANY,
         )
@@ -194,15 +194,15 @@ class ScaleOutExecutionTests(unittest.TestCase):
         # 验证旧 OCO 被撤销
         self.mock_okx.cancel_algo_orders.assert_called_once_with(["algo_1"], inst_id="BTC-USDT-SWAP")
 
-        # 验证新 OCO 重挂：剩余 6.5 张，保本止损价 80240 (80000 + 0.30%)
+        # 验证新 OCO 重挂：剩余 5.5 张，保本止损价 80240 (80000 + 0.30%)
         self.mock_ensure_oco.assert_called_once_with(
-            "BTC-USDT-SWAP", "long", 6.5, 85000.0, 80240.0
+            "BTC-USDT-SWAP", "long", 5.5, 85000.0, 80240.0
         )
 
         # 验证 tracker 状态变更与金字塔加仓互斥锁定
         t = self.sample_trackers["BTC-USDT-SWAP_long"]
         self.assertEqual(t["scale_out_phase"], 1)
-        self.assertEqual(t["currentSz"], 6.5)
+        self.assertEqual(t["currentSz"], 5.5)
         self.assertEqual(t["scale_count"], 999)
         self.assertEqual(t["trailingStopPx"], 80240.0)
 
@@ -325,13 +325,13 @@ class ScaleOutExecutionTests(unittest.TestCase):
     def test_cycle_parts_scale_out_tp_derivation(self):
         from scripts.brain.cycle_parts import _calculate_scale_out_tp, build_history_record
 
-        # 多头：80000 + 2.0 * 1000 = 82000（基线 2.0×ATR，见 risk_constants）
+        # 多头：80000 + 1.5 * 1000 = 81500（基线 1.50×ATR，见 risk_constants）
         tp_long = _calculate_scale_out_tp(80000.0, "BUY_LONG", 1000.0, precision=2)
-        self.assertEqual(tp_long, 82000.0)
+        self.assertEqual(tp_long, 81500.0)
 
-        # 空头：80000 - 2.0 * 1000 = 78000
+        # 空头：80000 - 1.5 * 1000 = 78500
         tp_short = _calculate_scale_out_tp(80000.0, "SELL_SHORT", 1000.0, precision=2)
-        self.assertEqual(tp_short, 78000.0)
+        self.assertEqual(tp_short, 78500.0)
 
         # WAIT 或无价格返回 None
         self.assertIsNone(_calculate_scale_out_tp(0.0, "WAIT", 1000.0))
@@ -369,7 +369,7 @@ class ScaleOutExecutionTests(unittest.TestCase):
         )
         self.assertEqual(len(rec["top_opportunities"]), 1)
         opp = rec["top_opportunities"][0]
-        self.assertEqual(opp["scale_out_tp"], 82000.0)
+        self.assertEqual(opp["scale_out_tp"], 81500.0)
         self.assertEqual(opp["take_profit_price"], 85000.0)
 
 

@@ -129,6 +129,7 @@ _RISK_KEYS_STATIC = (
     "ASTRA_AI_CLOSE_MIN_PROFIT_R",
     "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES",
     "ASTRA_AI_DECISION_INTERVAL_MINUTES",
+    "ASTRA_EVENT_WAKEUP_ENABLED",
     "ASTRA_TP_AMEND_MIN_STEP_ATR",
     "ASTRA_TP_ALLOW_ADVERSE",
     "ASTRA_SCALE_OUT_LEGS_ENABLED",
@@ -499,7 +500,7 @@ def _install_session_config_sandbox() -> None:
     insts = [{"instId": f"{n}-USDT-SWAP", "name": n, "type": "crypto", "ccy": n,
               "tier": "tier_1_bluechip" if n in ("BTC", "ETH") else "tier_2_momentum",
               "max_leverage": 5 if n in ("BTC", "ETH") else 3,
-              "sl_atr_mult": 2.0 if n in ("BTC", "ETH") else 2.2,
+              "sl_atr_mult": 1.4 if n in ("BTC", "ETH") else 1.6,
               "base_sz": 1, "precision": _meta[n][1], "ctVal": _meta[n][0],
               "tickSz": _meta[n][2], "minSz": _meta[n][3],
               "risk_per_trade_usd": 20.0 if n in ("BTC", "ETH") else 15.0}

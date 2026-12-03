@@ -145,14 +145,13 @@ _PARAMS: list[dict[str, Any]] = [
      "type": "int", "min": 0, "max": 1, "step": 1, "unit": "", "display_scale": 1},
     {"key": "ASTRA_SCALE_OUT_RATIO", "group": "exit_strategy", "tier": "internal",
      "label": "首批平仓止盈比例", "label_en": "Scale-Out Close Ratio",
-     "desc": "第一目标达成时市价落袋的仓位百分比，默认 35%（先落袋三分之一强，剩余仓位博大单边）。",
+     "desc": "第一目标达成时市价落袋的仓位百分比，默认 45%（先落袋近半利润，剩余 55% 主体仓位博波段）。",
      "type": "float", "min": 0.1, "max": 0.9, "step": 0.05, "unit": "%", "display_scale": 100},
     {"key": "ASTRA_SCALE_OUT_TRIGGER_ATR", "group": "exit_strategy", "tier": "internal",
      "label": "分批止盈触发门槛", "label_en": "Scale-Out Trigger Threshold",
-     "desc": "持仓浮盈达到该倍数 × 1H ATR 时启动分批平仓（通常 1.8~2.5x ATR）。"
-             "⚠️ 必须不低于止损的 ATR 倍数（池内主流币 1.8、其余 2.2），否则首批止盈会在止损之前落袋，"
-             "锁定的 R 小于 1 ⇒ 结构上赢小输大（2026-09-30 实测矫正：旧默认 1.20x 只锁 0.6R）。",
-     "type": "float", "min": 1.8, "max": 5.0, "step": 0.1, "unit": "× ATR", "display_scale": 1},
+     "desc": "持仓浮盈达到该倍数 × 1H ATR 时启动分批平仓（默认 1.50x ATR）。"
+             "⚠️ 必须与标的池止损倍数（主流币 1.4、其余 1.6）保持 ≥0.90R 结构比，确保首批落袋不早于止损幅度。",
+     "type": "float", "min": 1.2, "max": 5.0, "step": 0.1, "unit": "× ATR", "display_scale": 1},
     {"key": "ASTRA_MAX_TAKE_PROFIT_ATR", "group": "exit_strategy", "tier": "internal",
      "label": "单笔最大止盈宽度 (×ATR)", "label_en": "Max Take-Profit ATR Band",
      "desc": "单笔止盈单距离入场价的最大 ATR 跨度。超出此倍数的止盈单会被执行层平滑收窄钳制，防止止盈目标过远导致行情反转无法落袋。",
@@ -238,8 +237,12 @@ _EXECUTION_PARAMS = [
      "type": "int", "min": 0, "max": 1440, "step": 5, "unit": "分钟", "display_scale": 1},
     {"key": "ASTRA_AI_DECISION_INTERVAL_MINUTES", "group": "per_trade", "tier": "advanced",
      "label": "AI 决策推演周期", "label_en": "AI Decision Cadence",
-     "desc": "限制 AI 批量决策与新开仓仅在指定分钟边界（如 60=每小时整点）触发，其余 15m 周期仅执行机械风控与云端保护。0 表示每轮运行。",
+     "desc": "限制 AI 批量决策与新开仓仅在指定分钟边界（如 30=每半小时、60=每小时整点）触发，其余 15m 周期仅执行机械风控与事件唤醒。0 表示每轮运行。",
      "type": "int", "min": 0, "max": 240, "step": 15, "unit": "分钟", "display_scale": 1},
+    {"key": "ASTRA_EVENT_WAKEUP_ENABLED", "group": "per_trade", "tier": "advanced",
+     "label": "启用盘中事件驱动唤醒", "label_en": "Event-Driven AI Wakeup",
+     "desc": "开启后，在决策周期节流槽（如 :15/:45）内若确定性因子扫描命中压缩突破、回踩到位、体制切换或盈利回吐告警，立即唤醒 AI 主脑处理，不白等下一整点。",
+     "type": "int", "min": 0, "max": 1, "step": 1, "unit": "", "display_scale": 1, "control": "switch"},
     {"key": "ASTRA_TP_AMEND_MIN_STEP_ATR", "group": "exit_strategy", "tier": "advanced",
      "label": "止盈调整最小步长", "label_en": "Minimum Take-Profit Amendment",
      "desc": "按 ATR 计算的最小止盈改动幅度，执行层另有价格比例底线。",
@@ -271,30 +274,30 @@ SUITES: list[dict[str, Any]] = [
     {"id": "conservative", "name": "保守", "tagline": "本金安全优先 · 严格控制回撤",
      "desc": "适合新手起步、小资金账户或高波动震荡行情。严格将杠杆限制在 2x~3x，单笔仓位最多占用 10% 保证金，"
              "只参与 AI 置信度 ≥85% 的高确定性机会。单笔 1R 风险压降至 1%，单币累计集中度上限 20%，"
-             "最小盈亏比门槛提升至 2.2:1，止损冷静期延长至 60 分钟防反复磨损，禁止加仓，"
+             "最小盈亏比门槛提升至 1.8:1，止损冷静期延长至 60 分钟防反复磨损，禁止加仓，"
              "单日亏损达到 3% 即刻熔断停机，全力保护本金防线。",
      "values": {
          "ASTRA_PORTFOLIO_RISK_BUDGET_USDT": 0.0,
          "ASTRA_MAX_CONCURRENT_POSITIONS": 3, "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 2,
          "ASTRA_MAX_MARGIN_EQUITY_RATIO": 0.10, "ASTRA_SINGLE_ASSET_EQUITY_RATIO": 0.20,
          "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": 300.0, "ASTRA_MIN_LEVERAGE": 2.0, "ASTRA_MAX_LEVERAGE": 3.0,
-         "ASTRA_RISK_PER_TRADE_RATIO": 0.01, "ASTRA_MAX_RISK_PER_TRADE_USDT": 100.0, "ASTRA_MIN_RISK_REWARD": 2.2, "ASTRA_MAX_RISK_REWARD": 3.0,
+         "ASTRA_RISK_PER_TRADE_RATIO": 0.01, "ASTRA_MAX_RISK_PER_TRADE_USDT": 100.0, "ASTRA_MIN_RISK_REWARD": 1.8, "ASTRA_MAX_RISK_REWARD": 2.8,
          "ASTRA_MIN_ENTRY_CONFIDENCE": 85.0,
-         "ASTRA_STOP_LOSS_ATR_MULT": 1.8,
+         "ASTRA_STOP_LOSS_ATR_MULT": 1.6,
          "ASTRA_DAILY_LOSS_EQUITY_RATIO": 0.03, "ASTRA_MAX_DAILY_LOSS_USDT": 100.0,
          "ASTRA_TIME_STOP_HOURS": 12.0, "ASTRA_TIME_STOP_ATR_BAND": 0.10, "ASTRA_STOP_COOLDOWN_MINUTES": 60,
          "ASTRA_MAX_SCALE_IN_COUNT": 0, "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": 0.012, "ASTRA_MIN_SCALE_IN_CONFIDENCE": 85.0,
          "ASTRA_MAX_TOTAL_EXPOSURE_USDT": 600.0,
-         "ASTRA_SCALE_OUT_ENABLED": 1, "ASTRA_SCALE_OUT_RATIO": 0.30, "ASTRA_SCALE_OUT_TRIGGER_ATR": 2.20,
-         "ASTRA_MAX_TAKE_PROFIT_ATR": 4.20,
+         "ASTRA_SCALE_OUT_ENABLED": 1, "ASTRA_SCALE_OUT_RATIO": 0.40, "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.60,
+         "ASTRA_MAX_TAKE_PROFIT_ATR": 3.40,
          "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 2.0, "ASTRA_COUNTER_4H_RISK_SCALE": 0.3,
          "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 85.0, "ASTRA_LIMIT_ORDER_TTL_MINUTES": 60,
-         "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.0,
+         "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.4,
      }},
     {"id": "balanced", "name": "平衡", "tagline": "出厂默认推荐 · 攻守兼备",
      "desc": "系统出厂推荐基准，适合绝大多数常规趋势行情。杠杆自适应在 2x~5x 之间，单笔仓位上限 20%，"
-             "单笔 1R 风险 2%，单币累计集中度上限 30%，盈亏比区间 2.0~3.5，止损冷静期 30 分钟。"
-             "当底仓建立可观浮盈后允许顺势追加 1 次，浮盈达 2.0x ATR 时自动平仓 35% 锁定利润并将止损推至成本保本，"
+             "单笔 1R 风险 2%，单币累计集中度上限 30%，盈亏比区间 1.6~2.8，止损冷静期 30 分钟。"
+             "当底仓建立可观浮盈后允许顺势追加 1 次，浮盈达 1.5x ATR 时自动平仓 45% 锁定利润并将止损推至保本锁利位，"
              "日亏 5% 熔断。兼顾收益爆发力与防守底线。",
      "values": {key: DEFAULTS[key] for key in _PRESET_PARAMS}},
     {"id": "aggressive", "name": "激进", "tagline": "高频活跃大单边 · 经验交易者专用",
@@ -307,18 +310,18 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_MAX_CONCURRENT_POSITIONS": 0, "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 5,
          "ASTRA_MAX_MARGIN_EQUITY_RATIO": 0.40, "ASTRA_SINGLE_ASSET_EQUITY_RATIO": 0.48,
          "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": 0.0, "ASTRA_MIN_LEVERAGE": 6.0, "ASTRA_MAX_LEVERAGE": 9.9,
-         "ASTRA_RISK_PER_TRADE_RATIO": 0.045, "ASTRA_MAX_RISK_PER_TRADE_USDT": 0.0, "ASTRA_MIN_RISK_REWARD": 1.4, "ASTRA_MAX_RISK_REWARD": 5.0,
+         "ASTRA_RISK_PER_TRADE_RATIO": 0.045, "ASTRA_MAX_RISK_PER_TRADE_USDT": 0.0, "ASTRA_MIN_RISK_REWARD": 1.4, "ASTRA_MAX_RISK_REWARD": 3.2,
          "ASTRA_MIN_ENTRY_CONFIDENCE": 65.0,
-         "ASTRA_STOP_LOSS_ATR_MULT": 1.8,
+         "ASTRA_STOP_LOSS_ATR_MULT": 1.4,
          "ASTRA_DAILY_LOSS_EQUITY_RATIO": 0.10, "ASTRA_MAX_DAILY_LOSS_USDT": 500.0,
          "ASTRA_TIME_STOP_HOURS": 8.0, "ASTRA_TIME_STOP_ATR_BAND": 0.15, "ASTRA_STOP_COOLDOWN_MINUTES": 15,
          "ASTRA_MAX_SCALE_IN_COUNT": 2, "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": 0.006, "ASTRA_MIN_SCALE_IN_CONFIDENCE": 65.0,
          "ASTRA_MAX_TOTAL_EXPOSURE_USDT": 50000.0,
-         "ASTRA_SCALE_OUT_ENABLED": 1, "ASTRA_SCALE_OUT_RATIO": 0.35, "ASTRA_SCALE_OUT_TRIGGER_ATR": 2.00,
-         "ASTRA_MAX_TAKE_PROFIT_ATR": 4.20,
+         "ASTRA_SCALE_OUT_ENABLED": 1, "ASTRA_SCALE_OUT_RATIO": 0.45, "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.50,
+         "ASTRA_MAX_TAKE_PROFIT_ATR": 3.40,
          "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 4.5, "ASTRA_COUNTER_4H_RISK_SCALE": 0.7,
          "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 75.0, "ASTRA_LIMIT_ORDER_TTL_MINUTES": 90,
-         "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.2,
+         "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.8,
      }},
 ]
 
@@ -578,10 +581,10 @@ def normalize(values: Mapping[str, Any]) -> dict[str, str]:
     rr_max = parsed.get("ASTRA_MAX_RISK_REWARD", before["ASTRA_MAX_RISK_REWARD"])
     if isinstance(rr_min, (int, float)) and isinstance(rr_max, (int, float)) and rr_min > rr_max:
         errors.append(f"最小盈亏比底线 ({rr_min:g}) 不能高于最大盈亏比上限 ({rr_max:g})")
-    # 分批止盈触发门槛护栏：不得低于 1.8x ATR，防止首批止盈先于止损被击穿（倒置为赢小输大结构）
+    # 分批止盈触发门槛护栏：不得低于 1.2x ATR，防止首批止盈远早于止损被击穿（倒置为赢小输大结构）
     scale_out_atr = parsed.get("ASTRA_SCALE_OUT_TRIGGER_ATR", before["ASTRA_SCALE_OUT_TRIGGER_ATR"])
-    if isinstance(scale_out_atr, (int, float)) and scale_out_atr < 1.8:
-        errors.append(f"分批止盈触发门槛 ({scale_out_atr:g}x ATR) 不得低于 1.8x ATR，否则首批止盈在止损之前被击穿，导致盈亏比倒置（赢小输大）")
+    if isinstance(scale_out_atr, (int, float)) and scale_out_atr < 1.2:
+        errors.append(f"分批止盈触发门槛 ({scale_out_atr:g}x ATR) 不得低于 1.2x ATR，否则首批止盈在止损之前被击穿，导致盈亏比倒置（赢小输大）")
     if errors:
         raise ValueError("；".join(errors))
     return {k: str(v) for k, v in parsed.items()}
@@ -660,7 +663,7 @@ def audit_risk_consistency(values: Mapping[str, Any] | None = None) -> dict[str,
                 "severity": "warning",
                 "title": "分批止盈触发门槛低于止损宽度",
                 "detail": f"分批止盈触发 {scale_out_trig:g}x ATR 小于止损 {sl_atr:g}x ATR，可能形成赢小输大结构。",
-                "recommendation": f"保持 ASTRA_SCALE_OUT_TRIGGER_ATR ≥ {max(1.8, sl_atr):g}。",
+                "recommendation": f"保持 ASTRA_SCALE_OUT_TRIGGER_ATR ≥ {max(1.2, sl_atr):g}。",
             })
         if scale_out_trig > tp_cap_atr:
             issues.append({

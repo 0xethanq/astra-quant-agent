@@ -183,6 +183,7 @@ class PromptRiskBudgetAlignmentTests(_SandboxBase):
             "ASTRA_SHADOW_EVAL_ENABLED",
             "ASTRA_NEWS_FRESH_TTL_SECONDS",
             "ASTRA_AI_DECISION_INTERVAL_MINUTES",
+            "ASTRA_EVENT_WAKEUP_ENABLED",
         }
         self.assertEqual(set(required), set(self.rc.RISK_ENV_KEYS) - scheduler_only,
                          f"覆盖表必须覆盖全部 {len(self.rc.RISK_ENV_KEYS)} 个旋钮")
@@ -397,7 +398,7 @@ class AdminOverrideReachesModelTests(_SandboxBase):
         # ⚠️ 2026-09-30 改钉：原判据 `核心军规` 出自已被删除的代码常量 `_SYSTEM_CORE`。
         # 现在正文只存 `data/prompt_library.json`，故改钉新出厂基线的**分节标题**——
         # 它与 `核心军规` 承担同一职责：证明"布局本身真的生效了"，而不是只剩覆盖层。
-        self.assertIn("持仓耐心、分批止盈与风险截断纪律", effective,
+        self.assertIn("可达止盈、四阶锁利与风险截断纪律", effective,
                       "布局本身必须仍然生效（只读 Schema + JSON 正文模块都要在）")
         self.assertIn("严格 JSON 规范契约与完整输出骨架", effective,
                       "只读 JSON Schema 必须始终在实发提示词里")

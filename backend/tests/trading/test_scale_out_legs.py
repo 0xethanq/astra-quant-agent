@@ -330,8 +330,11 @@ class TpAmendTests(unittest.TestCase):
         self.assertIn("最小步长", why)
 
     def test_allow_adverse_defaults_off(self):
+        # 2026-12 基线：允许 AI 在结构受阻时主动收窄过远 TP2（ASTRA_TP_ALLOW_ADVERSE 默认开启），显式设为 0 可关闭
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("ASTRA_TP_ALLOW_ADVERSE", None)
+            self.assertTrue(allow_adverse())
+        with patch.dict(os.environ, {"ASTRA_TP_ALLOW_ADVERSE": "0"}, clear=False):
             self.assertFalse(allow_adverse())
 
 

@@ -404,20 +404,33 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         if pos_key in trackers: del trackers[pos_key]
         return True, "时间止损"
 
-    # 3. Three-Tier Ratchet Profit-Locking & Momentum Take-Profit Engine
-    # 震荡市敏捷保本：震荡市振幅窄，若达到 0.9x ATR 浮盈（约 0.6R~0.7R），即提前启动保本提损，杜绝浮盈变巨亏
-    # Tier 1: Breakeven Lock at +1.5x ATR (常规) / +0.9x ATR (震荡市敏捷保本)
-    # Tier 2: Solid Wave Profit Lock at +2.2x ATR (~1.6R profit, lock in at least +1.0x ATR profit)
-    # Tier 3: Kinetic Momentum Pullback Exit (Symmetric >= 2.0x ATR peak profit with 0.75x ATR pullback)
-    
+    # 3. Four-Tier Progressive Ratchet Profit-Locking & Momentum Take-Profit Engine
+    # 2026-12 实证优化（根治 MFE 0.55R~0.85R 浮盈回撤直接打满 -1.0R 止损）：
+    # Tier 0.5: Halfway Risk-Cut at +0.55R / +0.85x ATR -> tighten SL from -1.0R to -0.35R
+    # Tier 1:   Agile Breakeven Lock at +0.80R / +1.15x ATR (chop: +0.65R / +0.95x ATR) -> entry ± 0.30%
+    # Tier 2:   Chandelier Wave Profit Lock at +1.25R / +1.75x ATR -> lock >= 0.65x ATR + trail peak - 1.1x ATR
+    # Tier 3:   Kinetic Give-Back Cap at +1.35R / +1.85x ATR -> exit if pullback >= min(0.55x ATR, 40% peak)
     _init_sl = float(t.get("initialStopPx") or 0.0)
     _raw_r = abs(entry_px - _init_sl) if (_init_sl > 0 and entry_px > 0) else 0.0
     _r_unit = min(_raw_r, 3.0 * atr) if _raw_r > 0 else 0.0
-    tier1_breakeven_trigger = max(1.25 * atr, 0.9 * _r_unit) if is_chop_pos else max(1.5 * atr, 1.0 * _r_unit)
-    tier2_lock_trigger = max(2.3 * atr, 1.6 * _r_unit)
-    momentum_tp_trigger = max(2.0 * atr, 1.5 * _r_unit)
-    momentum_pullback_buffer = max(0.75 * atr, 0.5 * _r_unit)
-    
+    if _r_unit > 0:
+        tier0_risk_cut_trigger = max(0.55 * atr, min(0.85 * atr, 0.55 * _r_unit))
+        risk_cut_sl = round(entry_px - 0.35 * _r_unit, prec) if is_long else round(entry_px + 0.35 * _r_unit, prec)
+        tier1_breakeven_trigger = (
+            max(0.75 * atr, min(0.95 * atr, 0.65 * _r_unit))
+            if is_chop_pos
+            else max(0.90 * atr, min(1.15 * atr, 0.80 * _r_unit))
+        )
+        tier2_lock_trigger = max(1.40 * atr, min(1.75 * atr, 1.25 * _r_unit))
+        momentum_tp_trigger = max(1.50 * atr, min(1.85 * atr, 1.35 * _r_unit))
+    else:
+        tier0_risk_cut_trigger = 0.85 * atr
+        risk_cut_sl = round(entry_px - 0.50 * atr, prec) if is_long else round(entry_px + 0.50 * atr, prec)
+        tier1_breakeven_trigger = 0.95 * atr if is_chop_pos else 1.15 * atr
+        tier2_lock_trigger = 1.75 * atr
+        momentum_tp_trigger = 1.85 * atr
+    momentum_pullback_buffer = max(0.35 * atr, min(0.55 * atr, 0.40 * max(peak_profit_px, 0.0)))
+
     if is_long:
         # Dynamic Ratchet Stop Calculation for Long（数学见 scripts/trader/protection.py）
         old_sl = float(t.get("trailingStopPx", 0.0) or 0.0)
@@ -427,7 +440,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             tier1_breakeven_trigger=tier1_breakeven_trigger,
             tier2_lock_trigger=tier2_lock_trigger,
             peak_price=t.get("highWaterMark"),
-            chandelier_atr_mult=1.5,
+            chandelier_atr_mult=1.1,
+            tier0_risk_cut_trigger=tier0_risk_cut_trigger,
+            risk_cut_sl=risk_cut_sl,
+            tier2_lock_atr_mult=0.65,
         )
         if stage_desc:
             t["stage_desc"] = stage_desc
@@ -457,7 +473,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             if pos_key in trackers: del trackers[pos_key]
             return True, "已阶梯锁利"
 
-        # B. Kinetic Momentum Pullback Exit from Peak (Symmetric 2.0x ATR profit with 0.75x ATR pullback)
+        # B. Kinetic Momentum Pullback Exit from Peak
         if peak_profit_px >= momentum_tp_trigger and cur_px <= (t["highWaterMark"] - momentum_pullback_buffer):
             closed, close_detail = close_position_confirmed(inst_id, "long", pos_sz, venue=pos_venue)
             if not closed:
@@ -484,7 +500,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             tier1_breakeven_trigger=tier1_breakeven_trigger,
             tier2_lock_trigger=tier2_lock_trigger,
             peak_price=t.get("lowWaterMark"),
-            chandelier_atr_mult=1.5,
+            chandelier_atr_mult=1.1,
+            tier0_risk_cut_trigger=tier0_risk_cut_trigger,
+            risk_cut_sl=risk_cut_sl,
+            tier2_lock_atr_mult=0.65,
         )
         if stage_desc:
             t["stage_desc"] = stage_desc

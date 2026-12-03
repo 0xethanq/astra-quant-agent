@@ -621,9 +621,9 @@ def mark_volume_profile_missing(factors: Dict[str, Any]) -> None:
 def classify_rsi_zone(rsi: float, trend: str) -> str:
     """情境自适应 RSI 区间（静态 30/70 在单边趋势里必然失效）。
 
-    2026-12 实证校准（收紧禁追边界、扩大顺大势回踩/反弹回归带）：
-    - 多头大势：`32~52` 回踩低吸区 / `52~68` 健康运行区 / `>68` 超买禁追区；
-    - 空头大势：`48~68` 反弹做空区 / `32~48` 健康运行区 / `<32` 超卖禁追区；
+    2026-12 实证优化（破除 4H 强单边 + 1H 超买/超卖双向死锁）：
+    - 多头大势：`32~52` 回踩低吸区 / `52~65` 健康运行区 / `65~78` 顺势限价埋伏区（禁市价追多，允许下方结构位挂回踩限价多单）/ `>78` 极端超买禁追区；
+    - 空头大势：`48~68` 反弹做空区 / `35~48` 健康运行区 / `22~35` 顺势限价埋伏区（禁市价追空，允许上方结构位挂反抽限价空单）/ `<22` 极端超卖禁追区；
     - 箱体震荡：`<=32` 超跌区 / `>=68` 超买区 / 其余中性。
     """
     if rsi is None:
@@ -631,17 +631,21 @@ def classify_rsi_zone(rsi: float, trend: str) -> str:
     r = _sf(rsi)
     t = str(trend or "").upper()
     if "BULL" in t:
-        if r > 68.0:
+        if r > 78.0:
             return "OVERBOUGHT_NO_CHASE"
-        if 52.0 < r <= 68.0:
+        if 65.0 < r <= 78.0:
+            return "BULL_PULLBACK_LIMIT_ZONE"
+        if 52.0 < r <= 65.0:
             return "BULL_HEALTHY"
         if 32.0 <= r <= 52.0:
             return "BULL_PULLBACK_BUY"
         return "NEUTRAL"
     if "BEAR" in t:
-        if r < 32.0:
+        if r < 22.0:
             return "OVERSOLD_NO_CHASE"
-        if 32.0 <= r < 48.0:
+        if 22.0 <= r < 35.0:
+            return "BEAR_PULLBACK_LIMIT_ZONE"
+        if 35.0 <= r < 48.0:
             return "BEAR_HEALTHY"
         if 48.0 <= r <= 68.0:
             return "BEAR_RALLY_SELL"

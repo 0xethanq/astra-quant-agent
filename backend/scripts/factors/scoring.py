@@ -229,10 +229,14 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
             score_mom += 10.0
         elif zone_s in ("BEAR_RALLY_SELL", "RANGE_OVERBOUGHT"):
             score_mom -= 10.0
+        elif zone_s == "BULL_PULLBACK_LIMIT_ZONE":
+            score_mom -= 3.0           # 轻度提示勿市价追高，但保留顺势回踩限价埋伏空间
+        elif zone_s == "BEAR_PULLBACK_LIMIT_ZONE":
+            score_mom += 3.0           # 轻度提示勿市价地板追空，但保留顺势反抽限价埋伏空间
         elif zone_s == "OVERBOUGHT_NO_CHASE":
-            score_mom -= 10.0          # 超买禁追：强抑制追多
+            score_mom -= 10.0          # 极端超买禁追：强抑制追多
         elif zone_s == "OVERSOLD_NO_CHASE":
-            score_mom += 10.0          # 超卖禁追空：强抑制追空
+            score_mom += 10.0          # 极端超卖禁追空：强抑制追空
     score += _cap(score_mom, MOMENTUM_ITEM_CAP)
 
     # ---------------------------------------------------------------------
@@ -393,14 +397,14 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     crowded_block = CROWDED_DIRECTION_BLOCK.get(str(_pick(sm, "funding_crowding", "")))
     band_s = str(band) if band is not _MISSING else ""
     long_overextended = (
-        (rsi_val is not None and rsi_val > 68.0)
+        (rsi_val is not None and rsi_val > 78.0)
         or zone_s == "OVERBOUGHT_NO_CHASE"
-        or band_s == "UPPER_EXTREME"
+        or (band_s == "UPPER_EXTREME" and regime_4state != "TREND_EXPANSION")
     )
     short_overextended = (
-        (rsi_val is not None and rsi_val < 32.0)
+        (rsi_val is not None and rsi_val < 22.0)
         or zone_s == "OVERSOLD_NO_CHASE"
-        or band_s == "LOWER_EXTREME"
+        or (band_s == "LOWER_EXTREME" and regime_4state != "TREND_EXPANSION")
     )
     chop_long_reversion = (
         regime_4state == "CHOP_MEAN_REVERSION"

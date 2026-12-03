@@ -161,7 +161,12 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     _tr_atr = float(_sl_tr.get("atr_1h") or 0)
                     if _tr_atr > 0:
                         _pos_for_sl = {**position, "atr_1h": _tr_atr, "atr": _tr_atr}
-            tightens_risk = ai_tightens_stop(instruction, _pos_for_sl)
+            try:
+                tightens_risk = ai_tightens_stop(
+                    instruction, _pos_for_sl, min_profit_atr=0.80, safe_buffer_atr=0.45
+                )
+            except TypeError:
+                tightens_risk = ai_tightens_stop(instruction, _pos_for_sl)
 
             if not tightens_risk:
                 executed_actions.append(f"[{name}] 浮盈空间不足或与现价缓冲过近({current_px} vs 拟调SL {new_sl})，拒绝过早收紧止损")

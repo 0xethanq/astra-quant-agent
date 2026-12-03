@@ -416,11 +416,11 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertIn(key, trackers)
 
     def test_chop_regime_adaptive_breakeven_trigger(self):
-        """震荡市敏捷保本：浮盈达 1.25x ATR 启动保本（高于 0.9x ATR 以防普通噪音扫保本）。"""
-        # 现价 70050，avgPx 70000，ATR 800。浮盈 0.95*ATR (760) 不应过早推保本
+        """震荡市敏捷保本：浮盈达 0.95x ATR 启动保本，低于 0.70x ATR 噪音不误推保本。"""
+        # 现价 70050，avgPx 70000，ATR 800。浮盈 0.70*ATR (560) 不应过早推保本
         f_chop_noise = _f(price=70050.0, atr=800.0, market_regime="CHOP")
         rig_noise = _Rig(floor=70210.0, stage_desc="🛡️ 保本一档(+0.3%)", old_sl=68000.0,
-                         high_water=70760.0)
+                         high_water=70560.0)
         ok_n, detail_n, _, _ = self._run(rig_noise, f_chop_noise)
         self.assertFalse(ok_n)
 

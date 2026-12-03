@@ -61,12 +61,23 @@ def calibrate_confidence(
     p0 = max(0.05, min(0.95, raw_clamped / 100.0))
 
     rows = ledger_rows if ledger_rows is not None else _load_ledger_rows(ledger_path)
-    matched = [r for r in rows if _match_row(r, setup_type=setup_type, symbol=symbol, regime=regime)]
-    if len(matched) < 3:
-        # 放宽至仅按 regime 或全局闭单样本作为弱参考，仍不足 3 笔时不强行偏移先验
+    match_scope = "exact"
+    if setup_type or symbol:
+        matched = [r for r in rows if _match_row(r, setup_type=setup_type, symbol=symbol, regime=regime)]
+        min_needed = 3
+    else:
+        matched = []
+        min_needed = 3
+    if len(matched) < 3 and regime:
+        # 放宽至仅按 regime 作为弱参考
         matched = [r for r in rows if _match_row(r, setup_type=None, symbol=None, regime=regime)]
-    if len(matched) < 3:
+        min_needed = 5
+        match_scope = "regime"
+    if len(matched) < min_needed:
+        # 全局闭单回退需至少 10 笔有效样本，防止早期极小样本污染新策略置信度
         matched = [r for r in rows if _match_row(r, setup_type=None, symbol=None, regime=None)]
+        min_needed = 10
+        match_scope = "global"
     if not matched:
         return round(raw_clamped, 1)
 
@@ -84,12 +95,18 @@ def calibrate_confidence(
         if pnl > 0:
             wins += 1.0
 
-    if total < 3.0:
+    if total < float(min_needed):
         return round(raw_clamped, 1)
 
     alpha = max(1.0, float(prior_strength or 12.0))
     posterior = (alpha * p0 + wins) / (alpha + total)
-    calibrated = max(35.0, min(95.0, posterior * 100.0))
+    raw_pct = p0 * 100.0
+    post_pct = posterior * 100.0
+    # 仅对弱回退（regime/global）施加 ±10 个百分点限幅，防止旧参数全局亏损压死新策略；
+    # 精确匹配（同 setup_type + symbol + regime）允许完整贝叶斯收缩以熔断连亏型态。
+    if match_scope != "exact":
+        post_pct = max(raw_pct - 10.0, min(raw_pct + 10.0, post_pct))
+    calibrated = max(35.0, min(95.0, post_pct))
     return round(calibrated, 1)
 
 

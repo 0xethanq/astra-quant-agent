@@ -50,19 +50,17 @@ EARLY_TIGHTEN_BUFFER_ATR = 0.7       # 现价与新止损之间须留 0.7x ATR �
 EARLY_TIGHTEN_ATR_FLOOR_RATIO = 0.012  # ATR 缺失时的地板：现价的 1.2%
 
 
-def ai_tightens_stop(instruction, position):
+def ai_tightens_stop(
+    instruction,
+    position,
+    *,
+    min_profit_atr: float = EARLY_TIGHTEN_MIN_PROFIT_ATR,
+    safe_buffer_atr: float = EARLY_TIGHTEN_BUFFER_ATR,
+):
     """AI 持仓指令 `UPDATE_SL` 是否**真的在收紧风险**（返回 bool）。
 
-    原门面 `execute_ai_position_management` 里的内联长空双分支（约 10 行）。
-    **该路径在重构前零测试覆盖**，而它决定"要不要动真实止损单" —— 判定放松
-    就是账户裸奔，收紧方向判反就是自伤。故抽成纯函数并补差分对拍。
-
-    判定要点（原样保留，值不得改）：
-    - `new_sl > 0` 且新止损必须落在 [入场价, 现价] 区间内（长）/ [现价, 入场价]（空）；
-    - 浮盈 >= 1.2x ATR；
-    - 现价与新止损之间 >= 0.7x ATR 呼吸垫（防噪声打到）。
-    - ATR 取 `max(atr_1h, atr, 现价*1.2%)`，缺失时用现价比例兜底。
-    - `posSide` 既不是 long 也不是 short：一律 False（原样保留）。
+    默认阈值保持 `1.2x ATR / 0.7x ATR` 以向后兼容既有对拍门；
+    调用方（如 `position_mgmt.py`）可显式传入更灵敏的 `min_profit_atr` / `safe_buffer_atr`。
     """
     new_sl = float(instruction.get("suggested_sl_price", 0) or 0)
     side = str(position.get("posSide", "net")).lower()
@@ -73,13 +71,13 @@ def ai_tightens_stop(instruction, position):
                   current_px * EARLY_TIGHTEN_ATR_FLOOR_RATIO)
 
     if side == "long":
-        min_profit_reached = (current_px - avg_px) >= EARLY_TIGHTEN_MIN_PROFIT_ATR * atr_val
-        safe_buffer_from_current = (current_px - new_sl) >= EARLY_TIGHTEN_BUFFER_ATR * atr_val
+        min_profit_reached = (current_px - avg_px) >= float(min_profit_atr) * atr_val
+        safe_buffer_from_current = (current_px - new_sl) >= float(safe_buffer_atr) * atr_val
         tightens_risk = (new_sl > 0 and avg_px <= new_sl < current_px
                          and min_profit_reached and safe_buffer_from_current)
     elif side == "short":
-        min_profit_reached = (avg_px - current_px) >= EARLY_TIGHTEN_MIN_PROFIT_ATR * atr_val
-        safe_buffer_from_current = (new_sl - current_px) >= EARLY_TIGHTEN_BUFFER_ATR * atr_val
+        min_profit_reached = (avg_px - current_px) >= float(min_profit_atr) * atr_val
+        safe_buffer_from_current = (new_sl - current_px) >= float(safe_buffer_atr) * atr_val
         tightens_risk = (new_sl > 0 and current_px < new_sl <= avg_px
                          and min_profit_reached and safe_buffer_from_current)
     else:
@@ -90,24 +88,24 @@ def ai_tightens_stop(instruction, position):
 
 def ratcheted_trailing_stop(*, is_long, entry_px, atr, prec, peak_profit_px,
                             old_sl, tier1_breakeven_trigger, tier2_lock_trigger,
-                            peak_price=None, chandelier_atr_mult: float = 0.0):
+                            peak_price=None, chandelier_atr_mult: float = 0.0,
+                            tier0_risk_cut_trigger=None, risk_cut_sl=None,
+                            tier2_lock_atr_mult: float = 1.0):
     """按峰值浮盈把保底止损**单向**推进，返回 `(dynamic_floor_sl, stage_desc)`。
 
-    - 峰值浮盈 >= `tier2_lock_trigger`（2.2x ATR）：锁 1.0x ATR 大波段利润；若传入
+    - 峰值浮盈 >= `tier2_lock_trigger`：锁 `tier2_lock_atr_mult * ATR` 波段利润；若传入
       `peak_price` 与 `chandelier_atr_mult > 0`，进一步按吊灯止损 `peak - mult * ATR`
       持续上移保护利润（与 Tier-2 取更优边界，严格单向不退回）。
-    - 否则若 >= `tier1_breakeven_trigger`（1.5x ATR）：推到保本（+0.20% 成本垫），
-      以覆盖 taker 费。
-    - 两者都不满足：维持原止损（`old_sl`）。
-
-    方向的正确性由 `max`（多）/ `min`（空）保证 —— 止损只能朝有利方向单调推进，
-    绝不后退。返回的 `stage_desc` 仅在"确实推进了（且原止损 > 0）"时才被门面
-    写回 tracker，与原实现的读取时机一致。
+    - 否则若 >= `tier1_breakeven_trigger`：推到保本（±0.30% 成本垫），覆盖双边费用与滑点。
+    - 否则若传入 `tier0_risk_cut_trigger` & `risk_cut_sl` 且 >= `tier0_risk_cut_trigger`：
+      半程减险，单向收紧止损至 `risk_cut_sl`（如 `-0.35R`），大幅削减回撤打损亏损。
+    - 均不满足：维持原止损（`old_sl`）。
     """
     dynamic_floor_sl = old_sl
     stage_desc = None
     if peak_profit_px >= tier2_lock_trigger:
-        locked = round(entry_px + 1.0 * atr, prec) if is_long else round(entry_px - 1.0 * atr, prec)
+        _lock_mult = float(tier2_lock_atr_mult if tier2_lock_atr_mult is not None else 1.0)
+        locked = round(entry_px + _lock_mult * atr, prec) if is_long else round(entry_px - _lock_mult * atr, prec)
         if peak_price is not None and float(chandelier_atr_mult or 0.0) > 0 and float(peak_price or 0.0) > 0:
             _pk = float(peak_price)
             _mult = float(chandelier_atr_mult)
@@ -120,6 +118,15 @@ def ratcheted_trailing_stop(*, is_long, entry_px, atr, prec, peak_profit_px,
             else round(entry_px - 0.0030 * entry_px, prec)
         dynamic_floor_sl = max(dynamic_floor_sl, breakeven) if is_long else min(dynamic_floor_sl, breakeven)
         stage_desc = f"已推保本无风险 (保底止损 {dynamic_floor_sl})"
+    elif (
+        tier0_risk_cut_trigger is not None
+        and risk_cut_sl is not None
+        and float(risk_cut_sl or 0.0) > 0
+        and peak_profit_px >= float(tier0_risk_cut_trigger)
+    ):
+        _rc_sl = round(float(risk_cut_sl), prec)
+        dynamic_floor_sl = max(dynamic_floor_sl, _rc_sl) if is_long else min(dynamic_floor_sl, _rc_sl)
+        stage_desc = f"半程减险收紧止损 (保底止损 {dynamic_floor_sl})"
     return dynamic_floor_sl, stage_desc
 
 

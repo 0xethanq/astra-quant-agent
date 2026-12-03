@@ -80,13 +80,13 @@ def compute_tp1(entry_px: Any, atr: Any, is_long: bool, prec: int = 2,
         tp2_dist = (tp2 - entry) if is_long else (entry - tp2)
         if tp2_dist <= 0:
             return None
-        min_headroom = max(1.45 * r_dist, 1.35 * max(0.9 * atr_eff, entry * 0.004)) if r_dist > 0 else (1.35 * max(0.9 * atr_eff, entry * 0.004))
+        min_headroom = max(1.30 * r_dist, 1.25 * max(0.85 * atr_eff, entry * 0.004)) if r_dist > 0 else (1.25 * max(0.85 * atr_eff, entry * 0.004))
         if tp2_dist < min_headroom:
             return None
         # 为 TP2 腿留出至少 20% 或 0.2% 价格空间，防止 TP1 >= TP2
         max_tp1_dist = max(0.0, min(tp2_dist * 0.80, tp2_dist - entry * 0.002))
         threshold = min(threshold, max_tp1_dist)
-        min_tp1_floor = max(0.9 * r_dist, entry * 0.003) if r_dist > 0 else max(0.9 * atr_eff, entry * 0.003)
+        min_tp1_floor = max(0.85 * r_dist, entry * 0.003) if r_dist > 0 else max(0.85 * atr_eff, entry * 0.003)
         if threshold < min_tp1_floor:
             return None
         cand = round(entry + threshold if is_long else entry - threshold, p)

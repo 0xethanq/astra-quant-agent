@@ -258,8 +258,10 @@ def execute_scale_out_if_eligible(
         except Exception as cxl_exc:
             print(f"[Scale-Out] 清理 {inst_id} 旧OCO异常（由新保护单覆盖）: {cxl_exc}")
 
-    # 6. 计算保本止损线并为剩余仓位重建云端 OCO
-    breakeven_cushion = 0.0030 * entry_px
+    # 6. 计算保本锁利止损线并为剩余仓位重建云端 OCO（至少覆盖 0.30% 成本并锁定 0.20R 净盈利）
+    _init_sl_so = float(t.get("initialStopPx") or 0.0)
+    _r_dist_so = abs(entry_px - _init_sl_so) if (_init_sl_so > 0 and entry_px > 0) else 0.0
+    breakeven_cushion = max(0.0030 * entry_px, 0.20 * _r_dist_so)
     breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
 
@@ -413,7 +415,9 @@ def _finalize_scale_out_after_leg_fill(
     fee_val = (close_fee(close_sz, _cv, exit_px, TAKER_FEE_RATE) if close_fee
                else close_sz * _cv * exit_px * TAKER_FEE_RATE)
 
-    breakeven_cushion = 0.0030 * entry_px
+    _init_sl_leg = float(t.get("initialStopPx") or 0.0)
+    _r_dist_leg = abs(entry_px - _init_sl_leg) if (_init_sl_leg > 0 and entry_px > 0) else 0.0
+    breakeven_cushion = max(0.0030 * entry_px, 0.20 * _r_dist_leg)
     breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
     if ensure_cloud_position_protection and take_profit_px > 0:
