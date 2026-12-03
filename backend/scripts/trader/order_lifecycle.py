@@ -256,6 +256,22 @@ def cancel_expired_or_drifted_limit_orders(
         print(f"[限价单生命周期] {msg}")
         if isinstance(executed_actions, list):
             executed_actions.append(msg)
+        # 立即释放该标的对应的风险预算预留，避免等待 2h 对账 TTL
+        try:
+            import sys as _sys
+            _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+            _res_mgr_fn = getattr(_aft_mod, "reservation_manager", None) if _aft_mod is not None else None
+            _env_fn = getattr(_aft_mod, "current_environment", None) if _aft_mod is not None else None
+            if callable(_res_mgr_fn) and callable(_env_fn):
+                from astra_backend.risk_reservation import STATE_REJECTED
+                _env_mode = str(getattr(_env_fn(), "mode", "") or "")
+                _mgr = _res_mgr_fn()
+                for _row in (_mgr.list_unreleased(_env_mode) or []):
+                    _iid = str(_row.get("intent_id") or "")
+                    if _iid.startswith(f"{inst_id}:") or _iid == str(ord_id):
+                        _mgr.release(str(_row.get("account_key") or ""), _iid, state=STATE_REJECTED)
+        except Exception:
+            pass
         cancelled.append({
             "instId": inst_id,
             "ordId": ord_id,

@@ -68,5 +68,16 @@ def collect_okx_position_payloads(all_factors: List[Dict[str, Any]],
             position_payload["entryTs"] = tracker.get("entryTs")
         if tracker.get("initialStopPx"):
             position_payload["initialStopPx"] = tracker.get("initialStopPx")
+        if isinstance(tracker.get("thesis_card"), dict):
+            position_payload["thesis_card"] = tracker["thesis_card"]
+            if tracker.get("market_regime"):
+                position_payload["entry_regime"] = tracker.get("market_regime")
+            if tracker.get("entry_score") is not None:
+                position_payload["entry_score"] = tracker.get("entry_score")
+            if f.get("market_regime"):
+                position_payload["current_regime"] = f.get("market_regime")
+            _qf_live = f.get("quant_factors") if isinstance(f.get("quant_factors"), dict) else f
+            if _qf_live.get("composite_alpha_score") is not None:
+                position_payload["live_alpha_score"] = _qf_live.get("composite_alpha_score")
         active_pos_list.append(position_payload)
     return active_pos_list

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import time
 import urllib.error
 import urllib.request
@@ -19,6 +20,7 @@ from astra_backend.llm.capabilities import (
     _detect_capabilities,
     _detect_reasoning_type,
 )
+from astra_backend.llm.model_health import is_model_circuit_open, record_runtime_outcome
 from astra_backend.llm.policy import (
     DEFAULT_REQUEST_ATTEMPTS,
     FAILOVER_MAX_TOTAL_WAIT,
@@ -252,6 +254,7 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
     attempts = max(MIN_REQUEST_ATTEMPTS, min(MAX_REQUEST_ATTEMPTS, attempts))
 
     primary = {
+        "id": (runtime.get("id") or target_model) if (not model or model == runtime.get("model")) else target_model,
         "model": target_model,
         "name": runtime.get("name") or target_model,
         "provider_name": runtime.get("provider_name", ""),
@@ -281,51 +284,65 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
     last_timed_out = False
     deadline_hit = False
 
-    for cand_idx, cand in enumerate(candidates):
+    # 运行态熔断过滤：若链路中存在非熔断模型则跳过正在熔断的候选；若全链熔断则保底仍尝试主模型
+    healthy_candidates = [c for c in candidates if not is_model_circuit_open(str(c.get("id") or c.get("model") or ""))]
+    active_candidates = healthy_candidates if healthy_candidates else candidates
+
+    for cand_idx, cand in enumerate(active_candidates):
+        cand_id = str(cand.get("id") or cand.get("model") or "")
         cand_timeout = effective_timeout if cand_idx == 0 else float(cand.get("thinking_timeout") or effective_timeout)
         for attempt in range(attempts):
+            if (time.perf_counter() - call_started) > FAILOVER_MAX_TOTAL_WAIT:
+                deadline_hit = True
+                break
             if attempt > 0:
+                backoff_s = min(8.0, (2.0 ** attempt) * (0.8 + 0.4 * random.random()))
+                time.sleep(backoff_s)
                 if (time.perf_counter() - call_started) > FAILOVER_MAX_TOTAL_WAIT:
                     deadline_hit = True
                     break
-                time.sleep(min(2.0 * attempt, 8.0))
             try:
                 content, reasoning, usage, latency = _attempt_llm_call(
                     cand, messages, temperature, response_format, cand_timeout
                 )
-                if cand_idx > 0:
-                    print(
-                        f"[LLM Failover] ✅ 主模型 {primary['model']} 请求失败，已回退至模型 {cand['model']}"
-                        f"（{cand.get('provider_name') or '备用'} · 第 {cand_idx + 1}/{len(candidates)} 个候选 · 本模型第 {attempt + 1} 次尝试）"
-                    )
-                    on_failover({
-                        "type": "fallback_hit",
-                        "from_model": primary["model"],
-                        "to_model": cand["model"],
-                        "to_provider": cand.get("provider_name", ""),
-                        "attempt": attempt + 1,
-                        "attempts_per_model": attempts,
-                        "chain": " → ".join(c["model"] for c in candidates),
-                        "errors": [f[:220] for f in failures[-6:]],
-                        "elapsed_seconds": round(time.perf_counter() - call_started, 1),
-                        "succeeded": True,
-                    })
+                record_runtime_outcome(cand_id, ok=True)
+                if cand_idx > 0 or active_candidates is not candidates:
+                    if cand["model"] != primary["model"]:
+                        print(
+                            f"[LLM Failover] ✅ 主模型 {primary['model']} 请求失败，已回退至模型 {cand['model']}"
+                            f"（{cand.get('provider_name') or '备用'} · 第 {cand_idx + 1}/{len(active_candidates)} 个候选 · 本模型第 {attempt + 1} 次尝试）"
+                        )
+                        on_failover({
+                            "type": "fallback_hit",
+                            "from_model": primary["model"],
+                            "to_model": cand["model"],
+                            "to_provider": cand.get("provider_name", ""),
+                            "attempt": attempt + 1,
+                            "attempts_per_model": attempts,
+                            "chain": " → ".join(c["model"] for c in active_candidates),
+                            "errors": [f[:220] for f in failures[-6:]],
+                            "elapsed_seconds": round(time.perf_counter() - call_started, 1),
+                            "succeeded": True,
+                        })
                 if ckey and use_cache and cache_ttl > 0:
                     from astra_backend.llm.query_cache import put_cached_query
                     put_cached_query(ckey, cand["model"], cand["base_url"], content, reasoning, usage, latency, cache_ttl)
                 return content, reasoning, usage, latency
             except _LLMHardError as exc:
+                record_runtime_outcome(cand_id, ok=False)
                 failures.append(str(exc))
                 last_error = exc
                 last_timed_out = False
                 break  # 该模型硬故障：不再原地重试，切换下一个回退模型
             except _LLMTransientError as exc:
+                record_runtime_outcome(cand_id, ok=False)
                 failures.append(str(exc))
                 last_error = exc
                 last_timed_out = exc.timed_out
-                if exc.fail_over_now and cand_idx < len(candidates) - 1:
+                if exc.fail_over_now and cand_idx < len(active_candidates) - 1:
                     break  # 504/超时等慢故障：链上有下一个模型立即回退，末位模型仍按次数重试
             except Exception as exc:  # 兜底：任何未分类异常按瞬时处理，绝不让整链崩在第一次
+                record_runtime_outcome(cand_id, ok=False)
                 failures.append(f"模型 {cand['model']} 未预期异常：{type(exc).__name__}: {str(exc)[:200]}")
                 last_error = exc
                 last_timed_out = False

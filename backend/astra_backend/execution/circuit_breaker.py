@@ -230,3 +230,58 @@ def is_circuit_breaker_active(usdt_available: Optional[float] = None, fetch_cand
             return True, f"日亏损风控数据读取失败，安全暂停开仓: {e}"
 
     return False, ""
+
+
+def check_ws_stream_alerts(max_age_seconds: float = 180.0) -> Tuple[bool, str]:
+    """检查常驻 WS 行情旁车实时告警（稳定币脱锚 / BTC 闪崩），保持主熔断孪生结构不被干扰。"""
+    ws_path = DATA_DIR / "market_stream_health.json"
+    if not ws_path.exists():
+        return False, ""
+    try:
+        with open(ws_path, "r", encoding="utf-8") as wf:
+            ws_data = json.load(wf) or {}
+        for al in ws_data.get("alerts") or ():
+            if not isinstance(al, dict):
+                continue
+            al_ts_s = float(al.get("ts_ms") or 0.0) / 1000.0
+            if al_ts_s > 0 and (time.time() - al_ts_s) <= max_age_seconds:
+                return True, f"🚨 WS实时旁车黑天鹅拦截: {al.get('detail') or al.get('type')}"
+    except Exception:
+        pass
+    return False, ""
+
+
+def is_mtm_circuit_breaker_active(
+    usdt_available: Optional[float] = None,
+    fetch_candles_fn=None,
+    *,
+    open_positions: Optional[list] = None,
+    accrued_funding_usdt: float = 0.0,
+) -> Tuple[bool, str]:
+    """增强版风控熔断检查：WS 实时预警 + 常规熔断 + 盯市浮亏(MTM)每日回撤限额。"""
+    ws_hit, ws_reason = check_ws_stream_alerts()
+    if ws_hit:
+        return True, ws_reason
+    active, reason = is_circuit_breaker_active(usdt_available=usdt_available, fetch_candles_fn=fetch_candles_fn)
+    if active:
+        return True, reason
+    if open_positions is not None and LEDGER_JSON_FILE.exists():
+        try:
+            with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
+                ledger = json.load(f)
+            tz_bj = datetime.timezone(datetime.timedelta(hours=8))
+            today_str = datetime.datetime.now(tz_bj).strftime("%Y-%m-%d")
+            try:
+                from scripts.okx_runtime import current_environment
+                _mode = str(current_environment().mode or "")
+            except Exception:
+                _mode = ""
+            from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
+            today_realized = ledger_daily_closed_pnl(ledger, _mode, today_str)
+            today_mtm = compute_mtm_daily_drawdown_usdt(today_realized, open_positions, accrued_funding_usdt=accrued_funding_usdt)
+            _loss_cap = effective_daily_loss_limit(usdt_available)
+            if today_mtm < -_loss_cap:
+                return True, f"今日盯市累计回撤 ({today_mtm:.2f}U) 触及单日风控限额 ({_loss_cap}U)"
+        except Exception as e:
+            return True, f"MTM 日亏损风控读取失败，安全暂停开仓: {e}"
+    return False, ""

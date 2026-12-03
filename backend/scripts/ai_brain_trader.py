@@ -413,7 +413,7 @@ READONLY_OUTPUT_SCHEMA = """==== 【严格 JSON 规范契约与完整输出骨�
       "suggested_sl_price": 0.0,
       "suggested_tp1_price": 0.0,
       "suggested_tp2_price": 0.0,
-      "confidence": 85.0,
+      "confidence": 0.0,
       "reason": "30字内持仓调整原因与动能简述"
     }
   ],
@@ -428,7 +428,7 @@ READONLY_OUTPUT_SCHEMA = """==== 【严格 JSON 规范契约与完整输出骨�
   "decisions": {
     "BTC-USDT-SWAP": {
       "action": "BUY_LONG",
-      "confidence": 85.0,
+      "confidence": 73.5,
       "leverage": 3,
       "margin_usdt": 100.0,
       "entry_price": 79500.0,
@@ -437,11 +437,17 @@ READONLY_OUTPUT_SCHEMA = """==== 【严格 JSON 规范契约与完整输出骨�
       "summary_reason": "顺势回踩支撑企稳限价做多",
       "market_structure": "4H大势多头，1H均线回踩企稳",
       "factor_evidence": "1H MACD柱=45.2加速度+12.8，RSI=61.5，CVD=+680万U，OBI=+28.5%，VWAP上方0.44%，费率0.0036%，R:R=2.5",
-      "volume_and_oi": "量能缩量企稳，主力净流入"
+      "volume_and_oi": "量能缩量企稳，主力净流入",
+      "thesis_card": {
+        "setup_type": "PULLBACK_CONTINUATION",
+        "thesis": "4H多头延续下1H回踩VWAP价值区企稳吸筹",
+        "invalidation_condition": "1H收盘跌破EMA55且CVD持续净流出或4H转BEAR",
+        "expected_horizon_hours": 12
+      }
     },
     "ETH-USDT-SWAP": {
       "action": "SELL_SHORT",
-      "confidence": 85.0,
+      "confidence": 76.0,
       "leverage": 3,
       "margin_usdt": 100.0,
       "entry_price": 2720.0,
@@ -450,13 +456,21 @@ READONLY_OUTPUT_SCHEMA = """==== 【严格 JSON 规范契约与完整输出骨�
       "summary_reason": "顶背离遇阻承压放量做空",
       "market_structure": "4H震荡偏弱，1H反弹遇阻承压",
       "factor_evidence": "1H MACD柱=-8.5加速度-1.2，RSI=68.2，CVD=-420万U，OBI=-35.0%，VWAP下方0.52%，费率0.0082%，R:R=2.0",
-      "volume_and_oi": "反弹缩量受阻，主力净流出"
+      "volume_and_oi": "反弹缩量受阻，主力净流出",
+      "thesis_card": {
+        "setup_type": "MEAN_REVERSION_SHORT",
+        "thesis": "顶背离叠加主动卖盘流出触发阻力区做空",
+        "invalidation_condition": "放量突破前高VAH且4H转BULL",
+        "expected_horizon_hours": 8
+      }
     }
   }
 }
 
 ▍字段审计说明：
-- position_management.action 只允许: "HOLD" | "CLOSE_MARKET" | "UPDATE_SL" | "UPDATE_TP"；严禁微利或持仓未成熟时频繁 CLOSE_MARKET，仅在盈利超过 +1.0R 后出现大幅峰值回撤且 1H 动能反转失效、或持仓成熟且 1H 结构有效破位时输出 CLOSE_MARKET（confidence ≥ 85.0）；action 为 UPDATE_SL 时 suggested_sl_price 填目标价格、否则必须填 0.0；action 为 UPDATE_TP 时 suggested_tp1_price/suggested_tp2_price 填目标止盈价（分批已发生时只填 tp2）、否则两者必须填 0.0；
+- confidence 请按独立胜率概率诚实打分（50~95），严禁套用固定示例数字；
+- thesis_card 为可选结构化建仓卡片，用于后续持仓监控识别入场核心假设与失效触发条件；
+- position_management.action 只允许: "HOLD" | "CLOSE_MARKET" | "UPDATE_SL" | "UPDATE_TP" | "UPDATE_SL_TP"；严禁微利或持仓未成熟时频繁 CLOSE_MARKET，仅在盈利超过 +1.0R 后出现大幅峰值回撤且 1H 动能反转失效、或持仓成熟且 1H 结构有效破位时输出 CLOSE_MARKET（confidence ≥ 85.0）；action 为 UPDATE_SL 或 UPDATE_SL_TP 时 suggested_sl_price 填目标价格、否则必须填 0.0；action 为 UPDATE_TP 或 UPDATE_SL_TP 时 suggested_tp1_price/suggested_tp2_price 填目标止盈价（分批已发生时只填 tp2）、否则两者必须填 0.0；
 - pending_orders_management.action 只允许: "KEEP" | "CANCEL"；挂单已大幅偏离盘口或入场逻辑失效时必须 CANCEL；
 - decisions[标的].action 只允许: "BUY_LONG" | "SELL_SHORT" | "WAIT"；action 为 WAIT 时 entry_price/take_profit_price/stop_loss_price 填 0.0；
 - decisions **必须覆盖标的池全部标的**；无结论也要显式输出 WAIT 并写明缺什么

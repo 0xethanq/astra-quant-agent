@@ -494,6 +494,8 @@ __all__ = [
 
 def _render_single_venue_rest_facade(edition_title: str, venue_module: str, exc_doc: str) -> str:
     symbols = """(
+        _LAST_BALANCE_EQUITY,
+        _record_balance_equity,
         amend_algo_sl,
         amend_order,
         balances,
@@ -502,6 +504,7 @@ def _render_single_venue_rest_facade(edition_title: str, venue_module: str, exc_
         cancel_order,
         close_position,
         funding_rate,
+        last_balance_equity,
         orders_history,
         pending_algo_orders,
         pending_orders,
@@ -535,6 +538,7 @@ __all__ = [
     "pending_orders", "orders_history", "fills",
     "position", "positions", "balances", "bills", "positions_history", "ticker", "funding_rate",
     "place_algo_oco", "cancel_algo_orders", "amend_algo_sl", "pending_algo_orders",
+    "last_balance_equity", "_record_balance_equity", "_LAST_BALANCE_EQUITY",
 ]
 '''
 

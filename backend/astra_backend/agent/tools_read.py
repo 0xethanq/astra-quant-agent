@@ -352,6 +352,11 @@ def _tool_get_trade_performance_and_ledger(args: Dict[str, Any]) -> Dict[str, An
             "net_pnl": r.get("net_pnl") if r.get("net_pnl") is not None else r.get("pnl"),
             "roi_pct": r.get("roi_pct"),
             "exit_reason": r.get("exit_reason"),
+            "exit_cause": r.get("exit_cause"),
+            "mfe_r": r.get("mfe_r"),
+            "mae_r": r.get("mae_r"),
+            "give_back_r": r.get("give_back_r"),
+            "exit_efficiency_pct": r.get("exit_efficiency_pct"),
             "adopted_role": r.get("adopted_role") or (r.get("council") or {}).get("adopted_role"),
         }
         for r in reversed(closed[-limit:])
@@ -1245,7 +1250,30 @@ READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "inspect_evolution_and_shadow",
+        "description": "查看自进化复盘报告（离场质量 MFE/MAE 汇总、影子对照收益提升、币种动态乘数及候选提案队列）。",
+        "parameters": {"type": "object", "properties": {}},
+    },
 ]
+
+
+def _tool_inspect_evolution_and_shadow(args: Dict[str, Any]) -> Dict[str, Any]:
+    _ = args
+    rep = _read_data_json("self_improvement_report.json", {})
+    mults = _read_data_json("asset_multipliers.json", {})
+    queue = _read_data_json("evolution_proposals_queue.json", {})
+    return {
+        "has_report": bool(isinstance(rep, dict) and rep),
+        "change_status": rep.get("change_status") if isinstance(rep, dict) else None,
+        "timestamp": rep.get("timestamp") if isinstance(rep, dict) else None,
+        "exit_quality": rep.get("exit_quality") if isinstance(rep, dict) else None,
+        "shadow_eval": rep.get("shadow_eval") if isinstance(rep, dict) else None,
+        "evidence_coverage_pct": rep.get("evidence_coverage_pct") if isinstance(rep, dict) else None,
+        "asset_multipliers": (mults.get("multipliers") if isinstance(mults, dict) else {}) or {},
+        "evolution_candidate": queue if isinstance(queue, dict) and queue else None,
+    }
+
 
 _READ_HANDLERS = {
     "get_system_overview": _tool_get_system_overview,
@@ -1263,6 +1291,7 @@ _READ_HANDLERS = {
     "audit_strategy_conflicts": _tool_audit_strategy_conflicts,
     "inspect_council_debates": _tool_inspect_council_debates,
     "inspect_order_execution_and_cancels": _tool_inspect_order_execution_and_cancels,
+    "inspect_evolution_and_shadow": _tool_inspect_evolution_and_shadow,
 }
 
 

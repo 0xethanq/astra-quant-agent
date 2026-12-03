@@ -79,6 +79,7 @@ OKX 官方文档原文：*"The data returned will be arranged in an array like t
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import tempfile
@@ -268,11 +269,37 @@ def _cache_get(key: str, ttl: float) -> Any:
     return None
 
 
+_CACHE_BATCH_DEPTH = 0
+_DISK_CACHE_DIRTY = False
+
+
+def begin_cache_batch() -> None:
+    """进入批量写缓存模式：延后到 `flush_disk_cache()` 时一次性原子写盘。"""
+    global _CACHE_BATCH_DEPTH
+    with _CACHE_LOCK:
+        _CACHE_BATCH_DEPTH += 1
+
+
+def flush_disk_cache() -> None:
+    """退出批量缓存模式并在有脏数据时单次写盘。"""
+    global _CACHE_BATCH_DEPTH, _DISK_CACHE_DIRTY
+    with _CACHE_LOCK:
+        _CACHE_BATCH_DEPTH = max(0, _CACHE_BATCH_DEPTH - 1)
+        if _CACHE_BATCH_DEPTH == 0 and _DISK_CACHE_DIRTY and _disk_cache_enabled():
+            _save_disk_cache_locked()
+            _DISK_CACHE_DIRTY = False
+
+
 def _cache_put(key: str, value: Any) -> None:
+    global _DISK_CACHE_DIRTY
     with _CACHE_LOCK:
         _CACHE[key] = (time.time(), value)
         if _disk_cache_enabled():
-            _save_disk_cache_locked()
+            if _CACHE_BATCH_DEPTH > 0:
+                _DISK_CACHE_DIRTY = True
+            else:
+                _save_disk_cache_locked()
+                _DISK_CACHE_DIRTY = False
 
 
 def _reset_cache_for_tests() -> None:
@@ -674,6 +701,8 @@ def compute_rsi_factors(closes_1h: Sequence[float], closes_15m: Sequence[float],
         losses = [-d if d < 0 else 0.0 for d in diffs[-14:]]
         avg_g = sum(gains) / 14
         avg_l = sum(losses) / 14
+        if avg_g == 0.0 and avg_l == 0.0:
+            return 50.0
         rs = (avg_g / avg_l) if avg_l > 0 else 100.0
         return round(100.0 - (100.0 / (1.0 + rs)), 1)
 
@@ -688,8 +717,11 @@ def compute_rsi_factors(closes_1h: Sequence[float], closes_15m: Sequence[float],
         losses = [-d if d < 0 else 0.0 for d in diffs[-14:]]
         avg_g = sum(gains) / 14
         avg_l = sum(losses) / 14
-        rs = (avg_g / avg_l) if avg_l > 0 else 100.0
-        rsi_series.append(100.0 - (100.0 / (1.0 + rs)))
+        if avg_g == 0.0 and avg_l == 0.0:
+            rsi_series.append(50.0)
+        else:
+            rs = (avg_g / avg_l) if avg_l > 0 else 100.0
+            rsi_series.append(100.0 - (100.0 / (1.0 + rs)))
     return {
         "rsi_1h": rsi_1h,
         "rsi_15m": rsi_15m,
@@ -809,6 +841,8 @@ def compute_cvd_factors(taker_rows_5m: Optional[Sequence[Sequence[Any]]],
         buy, sell = _row_delta(taker_rows_1h[0])
         out["cvd_1h_usd"] = round(buy - sell, 2)
         out["taker_buy_sell_ratio"] = round(buy / sell, 4) if sell > 0 else None
+        if (buy + sell) > 0:
+            out["cvd_vol_ratio_1h"] = round((buy - sell) / (buy + sell), 4)
 
     # 量价背离：窗口内价格方向 vs 逐根 CVD 累积方向
     rows = list(reversed(list(taker_rows_1h or [])))
@@ -909,7 +943,8 @@ def summarize_liquidations(liq_details: Optional[Sequence[Dict[str, Any]]],
                            ct_val: float,
                            *,
                            window_hours: float = 4.0,
-                           oi_usd: Optional[float] = None) -> Tuple[Optional[float], Optional[float], str]:
+                           oi_usd: Optional[float] = None,
+                           now_ms: Optional[float] = None) -> Tuple[Optional[float], Optional[float], str]:
     """清算明细 → `(long_liq_usd, short_liq_usd, bias)`。
 
     `posSide=long` 表示**多头被清算**（强制卖出，利空踩踏）；
@@ -932,8 +967,9 @@ def summarize_liquidations(liq_details: Optional[Sequence[Dict[str, Any]]],
                 t_val = _sf(t_raw)
                 if t_val > 0:
                     ts_vals.append(t_val)
-        if ts_vals:
-            cutoff_ms = max(ts_vals) - float(window_hours) * 3600.0 * 1000.0
+        ref_ms = float(now_ms) if (now_ms is not None and _sf(now_ms) > 0) else (max(ts_vals) if ts_vals else 0.0)
+        if ref_ms > 0:
+            cutoff_ms = ref_ms - float(window_hours) * 3600.0 * 1000.0
             rows = [
                 r for r in rows
                 if (_sf(r.get("time") or r.get("ts")) <= 0 or _sf(r.get("time") or r.get("ts")) >= cutoff_ms)
@@ -1056,21 +1092,48 @@ def compute_depth_factors(depth: Optional[Dict[str, Any]], price: float,
 
     rb, rb_levels = _robust(bids)
     ra, ra_levels = _robust(asks)
-    if rb + ra > 0:
-        out["obi_robust_pct"] = round((rb - ra) / (rb + ra) * 100.0, 2)
-    if rb_levels >= 3 and ra_levels >= 3 and rb > 0 and ra > 0:
-        out["depth_reliable"] = True
-        out["depth_note"] = ""
-    else:
-        out["depth_note"] = (
-            f"盘口厚度由单笔可撤挂单支配（多笔档 买{rb_levels}/卖{ra_levels} < 3）"
-            "⇒ OBI 不可作为方向证据")
-
     best_bid = _sf(bids[0][0])
     best_ask = _sf(asks[0][0])
     px = _sf(price) or ((best_bid + best_ask) / 2.0)
     if best_bid > 0 and best_ask > 0 and px > 0:
         out["spread_bps"] = round((best_ask - best_bid) / px * 10000.0, 4)
+
+    has_order_counts = any(len(r) > 3 and _sf(r[3]) > 0 for r in bids[:top_n] + asks[:top_n])
+    if rb + ra > 0:
+        out["obi_robust_pct"] = round((rb - ra) / (rb + ra) * 100.0, 2)
+    if rb_levels >= 3 and ra_levels >= 3 and rb > 0 and ra > 0:
+        out["depth_reliable"] = True
+        out["depth_note"] = ""
+    elif not has_order_counts and px > 0 and len(bids) >= 5 and len(asks) >= 5:
+        # Binance / Gate 等不返回 numOrders 的交易所：使用距离指数衰减加权 OBI 与 ±0.5% 深度质量兜底
+        def _dw_sum(rows: Sequence[Sequence[Any]]) -> Tuple[float, float]:
+            w_sum, usd_50bps = 0.0, 0.0
+            for r in rows[:top_n]:
+                rpx = _sf(r[0])
+                rsz = _sf(r[1])
+                if rpx <= 0 or rsz <= 0:
+                    continue
+                dist = abs(rpx - px) / px
+                w = math.exp(-400.0 * dist)
+                w_sum += rsz * w
+                if dist <= 0.005:
+                    usd_50bps += rsz * rpx
+            return w_sum, usd_50bps
+
+        wb, bid_usd_50 = _dw_sum(bids)
+        wa, ask_usd_50 = _dw_sum(asks)
+        if wb + wa > 0:
+            out["obi_robust_pct"] = round((wb - wa) / (wb + wa) * 100.0, 2)
+        out["depth_usd_50bps"] = round(bid_usd_50 + ask_usd_50, 2)
+        if bid_usd_50 >= 2500.0 and ask_usd_50 >= 2500.0:
+            out["depth_reliable"] = True
+            out["depth_note"] = "distance_weighted"
+        else:
+            out["depth_note"] = "50bps 盘口美元深度不足，距离加权 OBI 暂不作方向证据"
+    else:
+        out["depth_note"] = (
+            f"盘口厚度由单笔可撤挂单支配（多笔档 买{rb_levels}/卖{ra_levels} < 3）"
+            "⇒ OBI 不可作为方向证据")
     return out
 
 
@@ -1597,7 +1660,7 @@ def apply_derivatives_tier(factors: Dict[str, Any], *, snapshot: Dict[str, Any],
     sm["elite_divergence"] = classify_elite_divergence(lsr, elite_acct)
 
     long_liq, short_liq, bias = summarize_liquidations(
-        snapshot.get("liquidation_details"), ct_val, oi_usd=oi_usd)
+        snapshot.get("liquidation_details"), ct_val, oi_usd=oi_usd, now_ms=time.time() * 1000.0)
     if long_liq or short_liq:
         sm["liquidation_long_usd"] = long_liq
         sm["liquidation_short_usd"] = short_liq
@@ -1636,11 +1699,14 @@ def compute_btc_beta_and_residual(
     *,
     lookback_beta: int = 72,
     horizon_ret: int = 4,
+    asset_ts_1h: Optional[Sequence[Any]] = None,
+    btc_ts_1h: Optional[Sequence[Any]] = None,
 ) -> Dict[str, Any]:
     """计算标的相对 BTC 的 1H 滚动 OLS Beta 与正交 4H 残差动量（已收盘口径）。
 
     - `beta = clamp(cov(r_i, r_btc) / var(r_btc), 0.0, 2.5)`
     - `residual_ret_4h_pct = r_asset_4h_pct - beta * r_btc_4h_pct`
+    - 传入 `asset_ts_1h` 与 `btc_ts_1h` 时按时间戳对齐收益率，避免新上币/缺柱索引错位。
     """
     out: Dict[str, Any] = {
         "btc_beta": None,
@@ -1675,14 +1741,33 @@ def compute_btc_beta_and_residual(
             out["residual_ret_24h_pct"] = 0.0
         return out
 
-    ra = [(a[i] - a[i - 1]) / a[i - 1] for i in range(1, len(a))]
-    rb = [(b[i] - b[i - 1]) / b[i - 1] for i in range(1, len(b))]
-    m = min(len(ra), len(rb), max(10, int(lookback_beta)))
+    sa: List[float] = []
+    sb: List[float] = []
+    if (
+        asset_ts_1h is not None
+        and btc_ts_1h is not None
+        and len(asset_ts_1h) == len(asset_closes_1h)
+        and len(btc_ts_1h) == len(btc_closes_1h)
+    ):
+        a_pairs = [(int(_sf(t)), _sf(c)) for t, c in zip(asset_ts_1h, asset_closes_1h) if _sf(c) > 0 and _sf(t) > 0]
+        b_pairs = [(int(_sf(t)), _sf(c)) for t, c in zip(btc_ts_1h, btc_closes_1h) if _sf(c) > 0 and _sf(t) > 0]
+        ra_map = {a_pairs[i][0]: (a_pairs[i][1] - a_pairs[i - 1][1]) / a_pairs[i - 1][1] for i in range(1, len(a_pairs))}
+        rb_map = {b_pairs[i][0]: (b_pairs[i][1] - b_pairs[i - 1][1]) / b_pairs[i - 1][1] for i in range(1, len(b_pairs))}
+        common_ts = sorted(set(ra_map) & set(rb_map))[-max(10, int(lookback_beta)):]
+        sa = [ra_map[t] for t in common_ts]
+        sb = [rb_map[t] for t in common_ts]
+
+    if len(sa) < 10:
+        ra = [(a[i] - a[i - 1]) / a[i - 1] for i in range(1, len(a))]
+        rb = [(b[i] - b[i - 1]) / b[i - 1] for i in range(1, len(b))]
+        m = min(len(ra), len(rb), max(10, int(lookback_beta)))
+        sa = ra[-m:] if m >= 10 else []
+        sb = rb[-m:] if m >= 10 else []
+
+    m = len(sa)
     if m < 10:
         beta = 1.0
     else:
-        sa = ra[-m:]
-        sb = rb[-m:]
         mean_a = sum(sa) / m
         mean_b = sum(sb) / m
         var_b = sum((x - mean_b) ** 2 for x in sb)
@@ -1741,6 +1826,7 @@ def assign_cross_sectional_rs_rank(
 ) -> None:
     """对标的池统一补充 BTC Beta、4H 残差动量及横截面 RS 排名（1 = 最强）。"""
     btc_series = list(btc_closes_1h or [])
+    btc_ts_series: Optional[List[Any]] = None
     if not btc_series:
         for f in instruments_factors:
             nm = str(f.get("name") or f.get("instId") or "").upper()
@@ -1748,21 +1834,31 @@ def assign_cross_sectional_rs_rank(
                 rs_blk = f.get("relative_strength") or {}
                 if isinstance(rs_blk, dict) and rs_blk.get("_closes_1h"):
                     btc_series = list(rs_blk["_closes_1h"])
+                    if rs_blk.get("_closes_1h_ts"):
+                        btc_ts_series = list(rs_blk["_closes_1h_ts"])
                     break
 
     scored_entries: List[Tuple[float, Dict[str, Any]]] = []
     for f in instruments_factors:
         rs = f.setdefault("relative_strength", {})
         closes_raw = rs.pop("_closes_1h", None) or []
+        closes_ts_raw = rs.pop("_closes_1h_ts", None)
         if closes_raw:
             rv_ratio = compute_rv_compression(closes_raw)
             if rv_ratio is not None:
                 rs["rv_ratio_6h_72h"] = rv_ratio
-            beta_res = compute_btc_beta_and_residual(closes_raw, btc_series)
+            beta_res = compute_btc_beta_and_residual(
+                closes_raw,
+                btc_series,
+                asset_ts_1h=closes_ts_raw,
+                btc_ts_1h=btc_ts_series,
+            )
             for k, v in beta_res.items():
                 if v is not None:
                     rs[k] = v
-        res_ret = rs.get("residual_ret_4h_pct")
+        res_ret = rs.get("residual_ret_24h_pct")
+        if res_ret is None:
+            res_ret = rs.get("residual_ret_4h_pct")
         if res_ret is not None:
             scored_entries.append((_sf(res_ret), f))
 

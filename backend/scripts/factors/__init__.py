@@ -21,6 +21,7 @@
 | `candles_15m.py` | `derive_candle_series` / `compute_15m_indicators` / `mark_15m_missing` —— 15M 的 ATR/RSI/VWAP 乖离/量比/OBV（**Pillar 6 微积分段已退场**） | 仅 `safe_float`（2026-10 起注入面收缩为零） |
 | `okx_quant_factors.py` | **7 梯队量化因子引擎**：T0 衍生品／T0.5 订单流／T1 盘口／T1.5 期权／T2 期限／T3 筹码／T4 动量 —— 纯计算 + 带 TTL 缓存的公开 REST 取数 + `apply_*_tier` 装配 | 无（自持 `_public_get` 与 `safe_float`；取数与装配都可单测） |
 | `venue_derivatives.py` | 多版本交易所公开衍生品快照适配器（Gate V4 与 Binance USDⓈ-M `premiumIndex`/`openInterest`/`/futures/data/*`，无数据时诚实返回 `available=False`） | 无（转调 `market_data_service._gate_public_get` / `_binance_public_get`） |
+| `regime.py` | `classify_market_regime` / `compute_pool_macro_overlay` —— 4 态行情体制分类、波动率挤压激活与全池跨资产宏观风险叠加 | **无**（纯计算，不 import 任何取数模块） |
 | `smart_money.py` | `fetch_smart_money_for_symbol` / `fetch_smart_money_pool` —— 大户多空比与聪明钱资金流（OKX Rubik 单源） | 无 |
 
 ### ⚠️ 数理系统退场与剥离（2026-10）

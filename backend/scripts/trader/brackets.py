@@ -30,7 +30,7 @@ AI 可以自己给这三个价（`entry_price` / `take_profit_price` / `stop_los
 `tests/` 里对拍用旧实现副本逐点覆盖等值情形，避免把 `>=` 顺手改成 `>`。
 """
 import os
-from typing import Optional
+from typing import Any, Optional
 
 
 def normalize_bracket_prices(*, is_long, limit_px, tp_px, sl_px, sl_dist, tp_dist,
@@ -265,3 +265,60 @@ def resolve_effective_order_mode(
             return "market"
         return "limit"
     return "limit"
+
+
+def compute_ioc_collar_price(
+    *,
+    is_long: bool,
+    bid_px: float,
+    ask_px: float,
+    market_px: float,
+    atr_pct: float = 0.0,
+    prec: int = 4,
+) -> Optional[float]:
+    """计算带滑点保护围栏的 IOC 限价（防薄盘口市价单扫穿）。
+
+    滑点上限 = `min(0.15%, max(0.04%, 0.25 × ATR%))`；无有效 BBO 时返回 None。
+    """
+    try:
+        bid = float(bid_px or 0.0)
+        ask = float(ask_px or 0.0)
+        mkt = float(market_px or 0.0)
+        atr_p = max(0.0, float(atr_pct or 0.0))
+    except (TypeError, ValueError):
+        return None
+    ref = (ask if is_long else bid) or mkt
+    if ref <= 0:
+        return None
+    slip_cap = min(0.0015, max(0.0004, atr_p * 0.25))
+    raw = ref * (1.0 + slip_cap) if is_long else ref * (1.0 - slip_cap)
+    return round(raw, max(0, int(prec or 4)))
+
+
+def resolve_smart_order_type(
+    raw_order_mode: str,
+    effective_mode: str,
+    *,
+    is_long: bool,
+    planned_px: float,
+    bid_px: float = 0.0,
+    ask_px: float = 0.0,
+    range_plan: Any = None,
+) -> str:
+    """在 `smart` 模式下升级为真正的 Maker(post_only) / 滑点围栏 IOC 混合路由。"""
+    if range_plan:
+        return "post_only"
+    raw = str(raw_order_mode or "limit").strip().lower()
+    eff = str(effective_mode or "limit").strip().lower()
+    if raw == "smart":
+        if eff == "market":
+            if (is_long and float(ask_px or 0.0) > 0) or ((not is_long) and float(bid_px or 0.0) > 0):
+                return "ioc"
+            return "market"
+        # smart 下的回踩挂单：确认不穿越对侧最优价时使用 post_only 锁定 2 bps Maker 费率
+        if (is_long and float(ask_px or 0.0) > 0 and float(planned_px or 0.0) < float(ask_px)) or (
+            (not is_long) and float(bid_px or 0.0) > 0 and float(planned_px or 0.0) > float(bid_px)
+        ):
+            return "post_only"
+        return "limit"
+    return "market" if eff == "market" else "limit"

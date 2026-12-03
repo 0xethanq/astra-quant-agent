@@ -135,6 +135,33 @@ def size_for_stop_risk(
     return float(final_sz), actual_risk_usdt, actual_margin_usdt
 
 
+def resolve_account_equity_usdt(
+    usdt_available: float,
+    *,
+    all_factors: Optional[List[Dict[str, Any]]] = None,
+) -> float:
+    """解析用于 1R 定仓与组合风险分母的账户总权益（U）。
+
+    优先读取最近一次 `okx_rest.balances()` 缓存的 `totalEq` / USDT `eq`；
+    若无近期缓存，则以 `usdt_available + 在途持仓占用保证金` 作为近似总权益，
+    确保不会把被占用的保证金当成"账户缩水"。
+    """
+    avail = max(0.0, float(usdt_available or 0.0))
+    try:
+        try:
+            from scripts import okx_rest as _okx_rest
+        except ImportError:
+            import okx_rest as _okx_rest
+        snap = _okx_rest.last_balance_equity() if hasattr(_okx_rest, "last_balance_equity") else None
+        if isinstance(snap, dict):
+            eq = float(snap.get("total_eq") or snap.get("usdt_eq") or 0.0)
+            if eq > 0:
+                return max(eq, avail)
+    except Exception:
+        pass
+    return avail
+
+
 def estimate_portfolio_open_risk_r(
     *,
     all_factors: Optional[List[Dict[str, Any]]],
@@ -142,8 +169,14 @@ def estimate_portfolio_open_risk_r(
     equity_usdt: float,
     risk_per_trade_ratio: float,
     max_risk_per_trade_usdt: float,
+    pending_inst_ids: Optional[Any] = None,
+    in_cycle_open_risk_r: float = 0.0,
 ) -> float:
-    """估算组合当前在途总下行风险（以 1R 为单位）；已保本/锁利仓位贡献 0R。"""
+    """估算组合当前在途总下行风险（以 1R 为单位）；已保本/锁利仓位贡献 0R。
+
+    若传入 `pending_inst_ids`（尚无持仓的在途开仓挂单）或 `in_cycle_open_risk_r`
+    （同一轮扫描前面已提交的订单），一并计入组合在途风险，防止并发突破 R 上限。
+    """
     eq = float(equity_usdt or 0.0)
     ratio_r = eq * float(risk_per_trade_ratio or 0.0)
     cap_r = float(max_risk_per_trade_usdt or 0.0)
@@ -152,6 +185,7 @@ def estimate_portfolio_open_risk_r(
         return 0.0
 
     total_risk_usdt = 0.0
+    active_pos_insts = set()
     trackers = trackers or {}
     for f in all_factors or []:
         if not isinstance(f, dict):
@@ -166,6 +200,8 @@ def estimate_portfolio_open_risk_r(
         if side not in ("long", "short"):
             continue
         inst_id = str(f.get("instId") or "")
+        if inst_id:
+            active_pos_insts.add(inst_id)
         entry_px = float(pos.get("avgPx") or pos.get("entryPx") or f.get("price") or 0.0)
         ct_val = float(f.get("ctVal") or pos.get("ctVal") or 1.0)
         tr = trackers.get(f"{inst_id}_{side}")
@@ -180,4 +216,9 @@ def estimate_portfolio_open_risk_r(
         downside = max(0.0, entry_px - sl_px) if side == "long" else max(0.0, sl_px - entry_px)
         total_risk_usdt += downside * pos_sz * ct_val
 
+    for p_inst in (pending_inst_ids or ()):
+        if p_inst and str(p_inst) not in active_pos_insts:
+            total_risk_usdt += one_r
+
+    total_risk_usdt += max(0.0, float(in_cycle_open_risk_r or 0.0)) * one_r
     return round(total_risk_usdt / one_r, 3)

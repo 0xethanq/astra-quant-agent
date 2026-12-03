@@ -261,7 +261,8 @@ def normalize_asset_multipliers(*,
     min_sample = 8
     full_sample = 20.0
     # 只统计 DYNAMICS_OBSERVED 下的**完整归并持仓**（scale_out 拆腿与余仓按同开仓时间+方向去重）
-    merged_positions: Dict[str, set] = {}
+    merged_positions: Dict[str, Dict[Tuple[str, str], float]] = {}
+    has_pnl_data = False
     for idx, trade in enumerate(closed_trades or []):
         if not isinstance(trade, dict):
             continue
@@ -275,16 +276,36 @@ def normalize_asset_multipliers(*,
             str(trade.get("position_id") or trade.get("trace_id") or trade.get("open_time") or trade.get("time") or f"idx-{idx}"),
             str(trade.get("side") or "").strip().lower(),
         )
-        merged_positions.setdefault(base, set()).add(pos_key)
+        pnl_raw = trade.get("net_pnl") if trade.get("net_pnl") is not None else trade.get("pnl")
+        if pnl_raw is not None:
+            has_pnl_data = True
+        try:
+            pnl_val = float(pnl_raw or 0.0)
+        except (TypeError, ValueError):
+            pnl_val = 0.0
+        bucket = merged_positions.setdefault(base, {})
+        bucket[pos_key] = bucket.get(pos_key, 0.0) + pnl_val
 
     asset_mults: Dict[str, float] = {}
     for asset in TARGET_INSTRUMENTS:
         sym = str(asset).split("-")[0].strip().upper()
-        n_sym = len(merged_positions.get(sym, set()))
+        pos_map = merged_positions.get(sym, {})
+        n_sym = len(pos_map)
         if n_sym < min_sample:
             asset_mults[asset] = 1.0
             continue
-        raw_val = clamp(raw_asset_mults.get(asset, 1.0), 0.5, 1.5, 1.0)
-        shrunk = 1.0 + (float(raw_val) - 1.0) * min(1.0, float(n_sym) / full_sample)
+        raw_val = float(clamp(raw_asset_mults.get(asset, 1.0), 0.5, 1.5, 1.0))
+        if has_pnl_data and pos_map:
+            pnls = list(pos_map.values())
+            wins = sum(1 for x in pnls if x > 0)
+            avg_abs = sum(abs(x) for x in pnls) / len(pnls)
+            exp_norm = (sum(pnls) / len(pnls)) / avg_abs if avg_abs > 1e-9 else 0.0
+            wr = wins / len(pnls)
+            # 量化目标乘数：胜率>50%且期望>0抬升，反之降档；与 LLM 建议 50/50 混合
+            quant_val = float(clamp(1.0 + 0.5 * exp_norm + 0.4 * (wr - 0.5), 0.5, 1.5, 1.0))
+            blended_val = 0.5 * raw_val + 0.5 * quant_val
+        else:
+            blended_val = raw_val
+        shrunk = 1.0 + (blended_val - 1.0) * min(1.0, float(n_sym) / full_sample)
         asset_mults[asset] = round(float(clamp(shrunk, 0.5, 1.5, 1.0)), 4)
     return asset_mults

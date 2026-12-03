@@ -214,6 +214,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     _tick_last_raw = None
     _anchor_last = 0.0
     _exec_spread_pct = 0.0
+    _exec_bid = 0.0
+    _exec_ask = 0.0
     try:
         _tick_obj = fetch_ticker(inst_id) or {}
         _tick_last_raw = _tick_obj.get("last")
@@ -492,9 +494,37 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
             print(f"[杠杆落地] warn {inst_id} 设档至 {int(_want_lever)}x 失败，"
                   f"按账户现档发单（不影响 TP/SL 覆盖）: {lev_exc}")
 
-    # `order_mode` 已在本函数前半段读过（市价重锚需要它）；此处只据它选单型与是否带价。
-    ord_type = "post_only" if range_plan else ("market" if order_mode == "market" else "limit")
-    entry_px = None if ord_type == "market" else effective_px
+    # `order_mode` 已在本函数前半段读过（市价重锚需要它）；在 `smart` 模式下升级为
+    # 非穿越 post_only（2 bps Maker）+ 急迫单滑点围栏 IOC 限价（防薄盘口扫穿）。
+    from scripts.trader.brackets import compute_ioc_collar_price, resolve_smart_order_type
+    _smart_ord_prec = len(str(_tick_last_raw).split(".")[1]) if "." in str(_tick_last_raw) else 4
+    ord_type = resolve_smart_order_type(
+        raw_order_mode,
+        order_mode,
+        is_long=(pos_side == "long"),
+        planned_px=effective_px,
+        bid_px=_exec_bid,
+        ask_px=_exec_ask,
+        range_plan=range_plan,
+    )
+    if ord_type == "ioc":
+        _atr_val = float(venue_ctx.get("atr") or 0.0) if isinstance(venue_ctx, dict) else 0.0
+        _atr_pct = (_atr_val / _anchor_last) if (_atr_val > 0 and _anchor_last > 0) else 0.0
+        _collar_px = compute_ioc_collar_price(
+            is_long=(pos_side == "long"),
+            bid_px=_exec_bid,
+            ask_px=_exec_ask,
+            market_px=_anchor_last,
+            atr_pct=_atr_pct,
+            prec=_smart_ord_prec,
+        )
+        if _collar_px and _collar_px > 0:
+            entry_px = _collar_px
+        else:
+            ord_type = "market"
+            entry_px = None
+    else:
+        entry_px = None if ord_type == "market" else effective_px
 
     # ── OKX 发单量：从**保证金**换算 ──────────────────────────────────────────
     # 2026-09-28（用户拍板「交易全改成保证金和杠杆」）。

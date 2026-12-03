@@ -1,0 +1,29 @@
+"""测试隔离夹具：防止模块级单周期预算、LLM 熔断状态与余额快照跨用例污染 xdist worker。"""
+from __future__ import annotations
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _reset_module_runtime_state():
+    def _clear():
+        try:
+            from astra_backend.llm import model_health
+            model_health.reset_runtime_circuits()
+        except Exception:
+            pass
+        try:
+            from scripts.trader import entry_execution
+            entry_execution._reset_cycle_budget()
+        except Exception:
+            pass
+        try:
+            from scripts import okx_rest
+            if isinstance(okx_rest._LAST_BALANCE_EQUITY, dict):
+                okx_rest._LAST_BALANCE_EQUITY.clear()
+        except Exception:
+            pass
+
+    _clear()
+    yield
+    _clear()

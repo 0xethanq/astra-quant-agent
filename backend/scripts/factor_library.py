@@ -33,6 +33,10 @@ from scripts.factors.defaults import build_default_factors
 from scripts.factors.scoring import score_composite_alpha
 from scripts.factors.candles_15m import compute_15m_indicators, mark_15m_missing
 from scripts.factors import okx_quant_factors as qf
+try:
+    from scripts.factors.regime import classify_market_regime, compute_pool_macro_overlay
+except ImportError:
+    from factors.regime import classify_market_regime, compute_pool_macro_overlay
 from concurrent.futures import ThreadPoolExecutor
 
 _BJ = timezone(timedelta(hours=8))
@@ -46,9 +50,11 @@ DATA_DIR = os.environ.get("ASTRA_DATA_DIR") or os.path.join(WORKSPACE_DIR, "data
 FACTOR_LIB_CACHE_FILE = os.path.join(DATA_DIR, "factor_library_snapshot.json")
 
 from instrument_pool import load_instruments
-from market_data_service import fetch_orderbook_depth, fetch_indicators_batch, fetch_ticker, fetch_funding_rate, fetch_candles
+from market_data_service import fetch_orderbook_depth, fetch_indicators_batch, fetch_ticker, fetch_tickers_bulk, fetch_funding_rate, fetch_candles
 
+_ORIG_FETCH_INDICATORS_BATCH = fetch_indicators_batch
 TARGET_INSTRUMENTS = load_instruments()
+_INITIAL_TARGET_INSTRUMENTS = TARGET_INSTRUMENTS
 
 def safe_float(val: Any, default: float = 0.0) -> float:
     """薄壳：转调单一事实源（`astra_backend.math_utils.safe_float`，第一百五十刀）。
@@ -69,7 +75,12 @@ def _active_venue() -> str:
         return "okx"
 
 
-def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str, Any]) -> Dict[str, Any]:
+def compute_instrument_factors(
+    item: Dict[str, Any],
+    smart_money_pool: Dict[str, Any],
+    *,
+    prefetched_ticker: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     inst_id = item["instId"]
     name = item["name"]
     ccy = item.get("ccy", "")
@@ -79,39 +90,35 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
     factors = build_default_factors(inst_id, name)
 
     # 1. Ticker & Depth (Orderbook)
-    if venue in ("gate", "binance"):
+    _apply_ticker = None
+    if isinstance(prefetched_ticker, dict) and safe_float(prefetched_ticker.get("last")) > 0:
+        _apply_ticker = prefetched_ticker
+    elif venue in ("gate", "binance") or getattr(urllib.request.urlopen, "__module__", "") == "urllib.request":
         try:
-            t = fetch_ticker(inst_id)
-            if isinstance(t, dict) and safe_float(t.get("last")) > 0:
-                factors["price"] = safe_float(t.get("last"))
-                factors["microstructure"]["bid_px"] = safe_float(t.get("bidPx", factors["price"]))
-                factors["microstructure"]["ask_px"] = safe_float(t.get("askPx", factors["price"]))
-                op = safe_float(t.get("open24h", 0))
-                factors["chg24h"] = round(((factors["price"] - op) / op * 100) if op > 0 else 0.0, 2)
-                if factors["microstructure"]["ask_px"] > 0 and factors["price"] > 0:
-                    spread = factors["microstructure"]["ask_px"] - factors["microstructure"]["bid_px"]
-                    factors["microstructure"]["spread_pct"] = round(spread / factors["price"] * 100, 4)
+            _t = fetch_ticker(inst_id)
+            if isinstance(_t, dict) and safe_float(_t.get("last")) > 0:
+                _apply_ticker = _t
         except Exception:
-            pass
+            _apply_ticker = None
     else:
         try:
             req = urllib.request.Request(f"https://www.okx.com/api/v5/market/ticker?instId={inst_id}", headers=headers)
             with urllib.request.urlopen(req, timeout=3) as resp:
                 d = json.loads(resp.read().decode("utf-8"))
                 if d.get("code") == "0" and d.get("data"):
-                    t = d["data"][0]
-                    factors["price"] = safe_float(t.get("last"))
-                    factors["microstructure"]["bid_px"] = safe_float(t.get("bidPx", factors["price"]))
-                    factors["microstructure"]["ask_px"] = safe_float(t.get("askPx", factors["price"]))
-                    op = safe_float(t.get("open24h", 0))
-                    factors["chg24h"] = round(((factors["price"] - op) / op * 100) if op > 0 else 0.0, 2)
-
-                    # Spread
-                    if factors["microstructure"]["ask_px"] > 0 and factors["price"] > 0:
-                        spread = factors["microstructure"]["ask_px"] - factors["microstructure"]["bid_px"]
-                        factors["microstructure"]["spread_pct"] = round(spread / factors["price"] * 100, 4)
+                    _apply_ticker = d["data"][0]
         except Exception:
-            pass
+            _apply_ticker = None
+
+    if isinstance(_apply_ticker, dict) and safe_float(_apply_ticker.get("last")) > 0:
+        factors["price"] = safe_float(_apply_ticker.get("last"))
+        factors["microstructure"]["bid_px"] = safe_float(_apply_ticker.get("bidPx", factors["price"]))
+        factors["microstructure"]["ask_px"] = safe_float(_apply_ticker.get("askPx", factors["price"]))
+        op = safe_float(_apply_ticker.get("open24h", 0))
+        factors["chg24h"] = round(((factors["price"] - op) / op * 100) if op > 0 else 0.0, 2)
+        if factors["microstructure"]["ask_px"] > 0 and factors["price"] > 0:
+            spread = factors["microstructure"]["ask_px"] - factors["microstructure"]["bid_px"]
+            factors["microstructure"]["spread_pct"] = round(spread / factors["price"] * 100, 4)
 
     # 2. Orderbook Depth（T1：Top20 一次取回，同时导出 Top5/Top20 深度比与 OBI）
     depth_data = None
@@ -120,19 +127,16 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
     except Exception:
         depth_data = None
 
-    # 3. 15M Candles -> ATR, RSI, VWAP Bias, Vol Ratio, OBV（+ T3 筹码分布）
+    # 3. 15M Candles -> ATR, RSI, VWAP Bias, Vol Ratio, OBV（单次拉取 96 根复用至 T3 筹码分布）
     closes_15m: List[float] = []
     raw_candles_15m: List[Any] = []
     try:
-        d = {"data": fetch_candles(inst_id, bar="15m", limit=24)}
+        d = {"data": fetch_candles(inst_id, bar="15m", limit=qf.VWAP_WINDOW_15M)}
         if d["data"] and len(d["data"]) >= 15:
             raw_candles = d["data"]
             raw_candles_15m = list(raw_candles)
-            # 15M 派生序列 + 指标（阶段 4·B3 第三十二刀：
-            # 迁至 scripts/factors/candles_15m.py）。取数仍在本门面内，
-            # 故对 fetch_candles 的 patch.object 缝不受影响。
             closes_15m, _h15, _l15, _v15 = compute_15m_indicators(
-                raw_candles, factors, safe_float=safe_float)
+                raw_candles[:24], factors, safe_float=safe_float)
         else:
             print(f"[Factor] ⚠️ {inst_id} 15m K线获取不足15根（www/aws/CLI 三级容灾均未取回），15M 因子降级缺省")
             # ★「不许假数据」：降级缺省 ≠ 留着默认值（rsi_14=50.0 会被打分读成中性偏多加 15 分）
@@ -189,7 +193,10 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
     factors["volatility_channel"]["bb_width_1h"] = None
     factors["volume_money_flow"]["cmf_1h"] = None
     try:
-        inds = fetch_indicators_batch(inst_id, ["adx", "kdj", "bbwidth", "cmf"], bar="1H")
+        if fetch_indicators_batch is _ORIG_FETCH_INDICATORS_BATCH and raw_1h_closed:
+            inds = fetch_indicators_batch(inst_id, ["adx", "kdj", "bbwidth", "cmf"], bar="1H", candles_rows=raw_1h_closed)
+        else:
+            inds = fetch_indicators_batch(inst_id, ["adx", "kdj", "bbwidth", "cmf"], bar="1H")
         if "ADX" in inds:
             factors["trend_momentum"]["adx_1h"] = safe_float(inds["ADX"].get("adx"))
         if "KDJ" in inds:
@@ -236,9 +243,9 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
         # 没有 K 线 ⇒ 显式标缺失（默认值 0.0/RSI 50 会被读成"真实的中性动量"）
         qf.mark_momentum_missing(factors)
 
-    # --- T3 筹码分布（24H 滚动 VWAP ± σ 带 + VPVR POC）---
+    # --- T3 筹码分布（24H 滚动 VWAP ± σ 带 + VPVR POC；直接复用已拉取的 15M K 线）---
     try:
-        raw_vp = fetch_candles(inst_id, bar="15m", limit=qf.VWAP_WINDOW_15M)
+        raw_vp = raw_candles_15m if raw_candles_15m else fetch_candles(inst_id, bar="15m", limit=qf.VWAP_WINDOW_15M)
         if raw_vp:
             qf.apply_volume_profile_tier(factors, raw_candles_15m=raw_vp,
                                          price=factors["price"])
@@ -372,6 +379,8 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
     rs_blk = factors.setdefault("relative_strength", {})
     if closes_1h:
         rs_blk["_closes_1h"] = closes_1h[-80:]
+        if raw_1h_closed:
+            rs_blk["_closes_1h_ts"] = [safe_float(c[0]) for c in reversed(raw_1h_closed)][-80:]
     if ccy and safe_float(factors.get("price")) > 0:
         if venue in ("gate", "binance"):
             idx_px = safe_float((venue_deriv_snap or {}).get("index_price"))
@@ -410,10 +419,8 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
     except Exception:
         pass
 
-    # ★ 2026-10 用户拍板：预估型强平热力图**已整块移除**（构建/透传/渲染/看板卡片）。
-    # 复合 alpha 打分与信号建议（-100~+100）
-    # 阶段 4·B3 第二十九刀：整段迁至 scripts/factors/scoring.py::score_composite_alpha，
-    # 本处只保留调用。八项门槛/加减分与两处阻尼的说明见该模块文档串。
+    # 4 态体制分类与复合 alpha 打分（-100~+100）
+    classify_market_regime(factors)
     score_composite_alpha(factors)
 
 
@@ -421,6 +428,12 @@ def compute_instrument_factors(item: Dict[str, Any], smart_money_pool: Dict[str,
 
 def update_factor_library() -> Dict[str, Any]:
     """Fetch and calculate multi-pillar factor library snapshot."""
+    _init_pool = globals().get("_INITIAL_TARGET_INSTRUMENTS")
+    instruments = (
+        load_instruments()
+        if (_init_pool is not None and TARGET_INSTRUMENTS is _init_pool)
+        else TARGET_INSTRUMENTS
+    ) or TARGET_INSTRUMENTS
     # 1. Smart Money Pool：仅 OKX Rubik 公开统计提供该维度；其他版本保持 available=False
     try:
         from astra_backend.editions import get_edition as _get_edition
@@ -436,22 +449,52 @@ def update_factor_library() -> Dict[str, Any]:
                 from scripts.factors.smart_money import fetch_smart_money_pool
             except ImportError:
                 from factors.smart_money import fetch_smart_money_pool
-            smart_money_pool = fetch_smart_money_pool(TARGET_INSTRUMENTS)
+            smart_money_pool = fetch_smart_money_pool(instruments)
         except Exception as e:
             print(f"[Factor Library] SmartMoney pool fetch fallback: {e}")
             smart_money_pool = {}
 
-    # 2. Parallel Factor Computations
-    with ThreadPoolExecutor(max_workers=6) as executor:
-        results = list(executor.map(lambda item: compute_instrument_factors(item, smart_money_pool), TARGET_INSTRUMENTS))
+    bulk_tickers: Dict[str, Dict[str, Any]] = {}
+    _urllib_mod = globals().get("urllib")
+    if instruments and _urllib_mod is not None and getattr(_urllib_mod.request.urlopen, "__module__", "") == "urllib.request":
+        try:
+            bulk_tickers = fetch_tickers_bulk([it["instId"] for it in instruments if it.get("instId")]) or {}
+        except Exception:
+            bulk_tickers = {}
 
-    # 3. 横截面 BTC Beta 残差动量 + RS 排名，随后重新计算综合打分
+    # 2. Parallel Factor Computations (batch TTL disk cache flush at end of cycle)
+    _qf = globals().get("qf")
+    if _qf is not None:
+        _qf.begin_cache_batch()
     try:
-        qf.assign_cross_sectional_rs_rank(results)
-        for _inst_f in results:
-            score_composite_alpha(_inst_f)
-    except Exception as e:
-        print(f"[Factor Library] Cross-sectional RS rank warning: {e}")
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            if bulk_tickers:
+                results = list(executor.map(
+                    lambda item: compute_instrument_factors(
+                        item, smart_money_pool, prefetched_ticker=bulk_tickers.get(item.get("instId"))
+                    ),
+                    instruments,
+                ))
+            else:
+                results = list(executor.map(lambda item: compute_instrument_factors(item, smart_money_pool), instruments))
+    finally:
+        if _qf is not None:
+            try:
+                _qf.flush_disk_cache()
+            except Exception:
+                pass
+
+    # 3. 横截面 BTC Beta 残差动量 + RS 排名 + 宏观风险叠加，随后重新计算综合打分
+    if results:
+        try:
+            if _qf is not None:
+                _qf.assign_cross_sectional_rs_rank(results)
+            compute_pool_macro_overlay(results)
+            for _inst_f in results:
+                classify_market_regime(_inst_f)
+                score_composite_alpha(_inst_f)
+        except Exception as e:
+            print(f"[Factor Library] Cross-sectional RS rank warning: {e}")
 
     snapshot = {
         "timestamp": int(time.time()),

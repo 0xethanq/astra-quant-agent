@@ -515,6 +515,12 @@ def load_closed_trades(start_time_override: str | None = None):
                         # `mfe_r`/`mae_r` 需要初始止损距离当 1R 分母，取不到时为 None。
                         "exit_cause": str(t.get("exit_cause") or ""),
                         "exit_reason_source": str(t.get("exit_reason_source") or ""),
+                        "open_px": t.get("open_px"),
+                        "close_px": t.get("close_px"),
+                        "entry_px": t.get("entry_px"),
+                        "initial_stop_px": t.get("initial_stop_px"),
+                        "hold_minutes": t.get("hold_minutes"),
+                        "exit_efficiency_pct": t.get("exit_efficiency_pct"),
                         "mfe_pct": t.get("mfe_pct"),
                         "mae_pct": t.get("mae_pct"),
                         "mfe_r": t.get("mfe_r"),
@@ -684,6 +690,14 @@ def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memo
 """ if existing_memory_md.strip() else "当前长期记忆库为空 (系统初始冷启动状态)"
 
     breakdown_text = _compute_multi_dimensional_breakdown(closed_trades)
+    exit_quality_brief = ""
+    try:
+        from scripts.evolution.exit_quality import analyze_exit_quality, render_exit_quality_brief
+        _eq_analysis = analyze_exit_quality(closed_trades=closed_trades)
+        if isinstance(_eq_analysis, dict) and int(_eq_analysis.get("evidence_rows") or 0) > 0:
+            exit_quality_brief = render_exit_quality_brief(_eq_analysis)
+    except Exception:
+        exit_quality_brief = ""
 
     prompt = f"""======================= 【当前认知复盘基准时间】 =======================
 【复盘基准时间】: {now_bj_str}
@@ -698,6 +712,7 @@ def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memo
 - 当前聚焦标的池: {TARGET_INSTRUMENTS}
 
 {breakdown_text}
+{("\n【离场质量与盈利回吐分析】:\n" + exit_quality_brief + "\n") if exit_quality_brief else ""}
 
 【逐笔历史交易明细 (按时间排序)】:
 {json.dumps(closed_trades, indent=2, ensure_ascii=False)}
@@ -717,7 +732,7 @@ def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memo
     "ETH": 1.0
   }},
   "ai_long_term_memory": [
-    "生效后的完整心法清单：必须原样包含现有全部基准心法（宿主会把省略的基准补回并留痕）；新增条目须有多个独立样本支持；严禁生成与现有心法同名或矛盾的冲突规则；严禁硬编码具体绝对金额（必须以 R、ATR 或风险预算比例表达）；不得覆盖任何硬风控"
+    "生效后的完整心法清单：系统无预设基准心法，仅保留有台账证据支撑的规则；新增条目须有多个独立样本支持；严禁生成与现有心法同名或矛盾的冲突规则；严禁硬编码具体绝对金额（必须以 R、ATR 或风险预算比例表达）；不得覆盖任何硬风控"
   ],
   "memory_overwrites_reason": "说明证据支持何种变更；NO_CHANGE 时明确为何不覆盖旧记忆"
 }}
@@ -1421,6 +1436,33 @@ def run_self_evolution(force: bool = False):
         timestamp_str=timestamp_str,
         total_trades=total_trades,
         win_rate=win_rate    )
+    try:
+        from scripts.evolution.exit_quality import analyze_exit_quality
+        report_payload["exit_quality"] = analyze_exit_quality(closed_trades=closed_trades)
+    except Exception as _eq_rep_exc:
+        log_msg(f"离场质量汇总跳过（不影响复盘）: {_eq_rep_exc}")
+
+    # 5. 闭环回测/影子验证证据注入（仅当 DATA_DIR 下存在真实历史仓时运行，零阻断、离线测试不触发库加载）
+    _wh_db_path = os.path.join(DATA_DIR, "market_replay.db")
+    if os.path.isfile(_wh_db_path):
+        try:
+            from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse
+            from scripts.backtest.shadow_entries import run_shadow_comparison
+            wh = MarketReplayWarehouse(_wh_db_path)
+            now_ms = int(time.time() * 1000)
+            end_ms = now_ms
+            start_ms = end_ms - 14 * 86400 * 1000
+            shadow_res = run_shadow_comparison(wh, start_ts_ms=start_ms, end_ts_ms=end_ms)
+            report_payload["shadow_eval"] = shadow_res
+            if isinstance(shadow_res, dict) and shadow_res.get("delta_expectancy_r", 0.0) > 0.05:
+                cand_q = os.path.join(DATA_DIR, "evolution_proposals_queue.json")
+                atomic_write_json(cand_q, {
+                    "generated_at": timestamp_str,
+                    "source": "shadow_comparison",
+                    "recommendation": shadow_res,
+                })
+        except Exception as _sh_exc:
+            log_msg(f"影子验证评估跳过（不影响复盘）: {_sh_exc}")
 
     atomic_write_json(REPORT_JSON_FILE, report_payload)
 

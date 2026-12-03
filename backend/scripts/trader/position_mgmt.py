@@ -152,10 +152,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             else:
                 executed_actions.append(f"[{name}] AI平仓请求未获交易所确认，仓位保持不变: {close_detail}")
 
-        elif action == "UPDATE_SL":
+        def _apply_sl_update() -> None:
             new_sl = float(instruction.get("suggested_sl_price", 0) or 0)
-            # 反过早收紧判定见 scripts/trader/protection.py::ai_tightens_stop
-            # （判定收紧方向；放松即账户裸奔）。三个阈值常量随函数搬去，值未改。
             _sl_tr = trackers.get(f"{inst_id}_{pos_side}")
             _pos_for_sl = position
             if isinstance(position, dict) and isinstance(_sl_tr, dict):
@@ -167,7 +165,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
 
             if not tightens_risk:
                 executed_actions.append(f"[{name}] 浮盈空间不足或与现价缓冲过近({current_px} vs 拟调SL {new_sl})，拒绝过早收紧止损")
-                continue
+                return
 
             amend_ok = False
             old_sl = 0.0
@@ -175,20 +173,14 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 algo_orders = okx_rest.pending_algo_orders(inst_id)
             except Exception as exc:
                 executed_actions.append(f"[{name}] 云端止损收紧失败，原保护单保持不变（查询异常：{exc}）")
-                continue
-            # 第一百八十六刀：同 cloud_protection —— 净持仓账户的云端单 `posSide` 是
-            # `"net"`，精确相等会永远找不到 ⇒ 只会打印"未找到真实云端止损单"，
-            # 云端止损上移静默不生效。统一为 net 容错。
-            # ⚠️ 2026-09-29：双腿方案下一个持仓挂着 [TP1 腿, 余仓腿] 两条保护单，
-            # 旧实现用 `next(...)` **只挑一条** amend ⇒ 另一条腿保留旧止损
-            # （覆盖率统计照样说 100%，人从面板上看不出来）。此处改为**逐条** amend。
+                return
             live_algos = [o for o in algo_orders
                           if str(o.get("state", "")).lower() == "live"
                           and str(o.get("posSide", "net")).lower() in {pos_side, "net"}
                           and o.get("slTriggerPx")]
             if not live_algos:
                 executed_actions.append(f"[{name}] 未找到真实云端止损单，无法更新")
-                continue
+                return
             old_sl = float(live_algos[0].get("slTriggerPx", 0) or 0)
             failed_legs = []
             for _leg in live_algos:
@@ -211,26 +203,21 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             else:
                 executed_actions.append(f"[{name}] 云端止损更新失败，原保护单保持不变")
 
-        elif action == "UPDATE_TP":
-            # 持仓中调整止盈（2026-09-29）。三条纪律缺一不可：
-            #   ① 认腿靠建仓登记的 leg_algo_ids（不靠比价猜，改错腿 = 半仓错价成交）；
-            #   ② 分批已发生 ⇒ 只允许改 tp2（tp1 那一半已经落袋）；
-            #   ③ 失败**不回写真源**（tracker 只记录真的改成功的价格）。
+        def _apply_tp_update() -> None:
             tracker = trackers.get(f"{inst_id}_{pos_side}")
             if tracker is None:
                 executed_actions.append(f"[{name}] UPDATE_TP 未执行：无持仓跟踪器（无法确定 TP1 与阶段）")
-                continue
+                return
             _is_long = "long" in str(pos_side).lower()
             _phase = int(tracker.get("scale_out_phase", 0) or 0)
             new_tp1 = float(instruction.get("suggested_tp1_price", 0) or 0)
             new_tp2 = float(instruction.get("suggested_tp2_price", 0) or 0)
             if new_tp1 <= 0 and new_tp2 <= 0:
                 executed_actions.append(f"[{name}] UPDATE_TP 未执行：未提供任何有效止盈价")
-                continue
+                return
             if _phase >= 1 and new_tp1 > 0:
                 executed_actions.append(f"[{name}] UPDATE_TP：分批已完成，忽略 tp1（只允许调整 tp2）")
                 new_tp1 = 0.0
-            # 几何硬闸（拒绝而非夹取）：止盈必须仍在"尚未到达"的一侧。
             _tp2_effective = new_tp2 or float(tracker.get("takeProfitPx") or 0.0)
             _geom_msg = ""
             if new_tp2 > 0:
@@ -244,7 +231,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                                  f"{'<' if _is_long else '>'}tp2）")
             if _geom_msg:
                 executed_actions.append(f"[{name}] UPDATE_TP 被拒：{_geom_msg}")
-                continue
+                return
             try:
                 from scripts.trader.tp_sync import sync_cloud_algo_tp
                 _ok, _detail, _applied = sync_cloud_algo_tp(
@@ -257,7 +244,6 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                         (position.get("atr") or position.get("atr_1h") or tracker.get("atr_1h") or 0.0)
                         if isinstance(position, dict) else (tracker.get("atr_1h") or 0.0)
                     ),
-                    # ⚠️ 必须传**价格**精度：张数精度（ARB=0、BTC=1）会把 0.2236 取整成 0.22。
                     cur_px=current_px, px_prec=int(tracker.get("px_prec", 2) or 2),
                 )
             except Exception as exc:
@@ -281,3 +267,11 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     pass
             else:
                 executed_actions.append(f"[{name}] 止盈调整未生效（原挂单与真源保持不变）: {_detail}")
+
+        if action == "UPDATE_SL":
+            _apply_sl_update()
+        elif action == "UPDATE_TP":
+            _apply_tp_update()
+        elif action == "UPDATE_SL_TP":
+            _apply_sl_update()
+            _apply_tp_update()

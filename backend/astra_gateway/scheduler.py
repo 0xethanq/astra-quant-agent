@@ -27,6 +27,7 @@ class JobSpec:
     schedule_key: str = ""
     default_times: tuple[str, ...] = ()
     offset_seconds: int = 0
+    args: tuple[str, ...] = ()
 
 
 JOBS = (
@@ -35,6 +36,8 @@ JOBS = (
     JobSpec("trader", "ai_factor_trader.py", 15 * 60, 1260),
     JobSpec("factor_library", "factor_library.py", 60, 55),
     JobSpec("news", "news_sentiment_harvester.py", 10 * 60, 300, offset_seconds=180),
+    JobSpec("history_ingest", "backtest/ingest_history.py", 6 * 60 * 60, 300, offset_seconds=240,
+            args=("--incremental", "--bars", "1m,15m,1H,4H", "--mark-prices", "--oi-history")),
     # 而 OI 重建本身是 5m 粒度、提示词每 15 分钟才消费一次 ⇒ 10 分钟足够新鲜（引擎侧
     # 30 分钟才算 stale，留 3 倍余量）。超时 300s 给慢网络留头。
     JobSpec("daily_briefing", "daily_summary_and_backup.py", None, 600, "briefing_times", ("08:00", "20:00")),
@@ -136,7 +139,7 @@ class GatewayScheduler:
     def _execute(self, spec: JobSpec) -> None:
         run_id = self.store.begin_job(spec.name)
         try:
-            command = [sys.executable, str(SCRIPTS / spec.script)]
+            command = [sys.executable, str(SCRIPTS / spec.script), *spec.args]
             if spec.schedule_key.startswith("backup_job:"):
                 command.extend(["--job-id", spec.schedule_key.split(":", 1)[1]])
             result = subprocess.run(

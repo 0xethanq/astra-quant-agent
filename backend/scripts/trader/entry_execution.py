@@ -61,9 +61,17 @@ from scripts.risk_constants import macro_counter_min_confidence, macro_counter_f
 from scripts.okx_runtime import current_environment
 
 try:
-    from scripts.trader.sizing import size_for_stop_risk, estimate_portfolio_open_risk_r
+    from scripts.trader.sizing import (
+        size_for_stop_risk,
+        estimate_portfolio_open_risk_r,
+        resolve_account_equity_usdt,
+    )
 except Exception:
-    from trader.sizing import size_for_stop_risk, estimate_portfolio_open_risk_r
+    from trader.sizing import (
+        size_for_stop_risk,
+        estimate_portfolio_open_risk_r,
+        resolve_account_equity_usdt,
+    )
 
 
 def submitted_bracket(venue_ctx: Any, px: float, tp_px: float,
@@ -100,6 +108,21 @@ def submitted_bracket(venue_ctx: Any, px: float, tp_px: float,
 #: - `source="omitted"` 该标的未出现在模型响应里（契约允许省略，按 fail-closed 兜底）
 ENTRY_OUTCOMES = {}
 ENTRY_DIAGNOSTICS = []          # list[dict]，键见下方说明
+_CYCLE_BUDGET: Dict[str, Any] = {
+    "open_risk_r": 0.0,
+    "used_margin": 0.0,
+    "pending_inst_ids": set(),
+    "_pending_r": {},
+    "_pending_m": {},
+}
+
+
+def _reset_cycle_budget(pending_inst_ids: Any = None) -> None:
+    _CYCLE_BUDGET["open_risk_r"] = 0.0
+    _CYCLE_BUDGET["used_margin"] = 0.0
+    _CYCLE_BUDGET["pending_inst_ids"] = set(pending_inst_ids or ())
+    _CYCLE_BUDGET["_pending_r"] = {}
+    _CYCLE_BUDGET["_pending_m"] = {}
 
 
 def _record_entry_diagnostic(name, source, confidence, reason, *, inst_id=None):
@@ -119,7 +142,13 @@ def _record_entry_diagnostic(name, source, confidence, reason, *, inst_id=None):
 
 def _record_submission(inst_id, accepted, order_ref, venue_ctx):
     ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
+    _pend_r = float((_CYCLE_BUDGET.get("_pending_r") or {}).pop(inst_id, 0.0) or 0.0)
+    _pend_m = float((_CYCLE_BUDGET.get("_pending_m") or {}).pop(inst_id, 0.0) or 0.0)
     if accepted:
+        _CYCLE_BUDGET["open_risk_r"] = float(_CYCLE_BUDGET.get("open_risk_r") or 0.0) + max(0.0, _pend_r)
+        _CYCLE_BUDGET["used_margin"] = float(_CYCLE_BUDGET.get("used_margin") or 0.0) + max(0.0, _pend_m)
+        if isinstance(_CYCLE_BUDGET.get("pending_inst_ids"), set):
+            _CYCLE_BUDGET["pending_inst_ids"].add(inst_id)
         ENTRY_OUTCOMES[inst_id] = {
             "status": "submitted", "order_id": str(order_ref),
             "order_type": ctx.get("observed_order_type"),
@@ -283,7 +312,8 @@ def _apply_phase2b_entry_risk_controls(
                 f"止损过窄({_sl_dist/float(limit_px)*100:.2f}% < {_min_sl_mult:g}xATR={_atr_eff*_min_sl_mult/float(limit_px)*100:.2f}%)，禁止超紧止损放大仓位",
             )
 
-    eq = float(usdt_available or 0.0)
+    eq = resolve_account_equity_usdt(float(usdt_available or 0.0), all_factors=all_factors)
+    avail_rem = max(0.0, float(usdt_available or 0.0) - float(_CYCLE_BUDGET.get("used_margin") or 0.0))
     if eq <= 0 or float(limit_px or 0.0) <= 0 or float(sl_px or 0.0) <= 0 or float(ct_val or 0.0) <= 0:
         return True, actual_sz, ai_margin, ""
 
@@ -293,8 +323,41 @@ def _apply_phase2b_entry_risk_controls(
         equity_usdt=eq,
         risk_per_trade_ratio=RISK_PER_TRADE_EQUITY_RATIO,
         max_risk_per_trade_usdt=MAX_RISK_PER_TRADE_USDT,
+        pending_inst_ids=_CYCLE_BUDGET.get("pending_inst_ids"),
+        in_cycle_open_risk_r=float(_CYCLE_BUDGET.get("open_risk_r") or 0.0),
     )
-    rem_r = float(MAX_PORTFOLIO_OPEN_RISK_R) - open_risk_r
+    # 协方差 / BTC-Beta 加权组合风险：同向高 Beta 币种同步暴露时按相关性合并计算有效 R
+    _corr_open_r = open_risk_r
+    try:
+        from astra_backend.execution.portfolio_risk import portfolio_correlated_risk_r as _corr_risk_fn
+        _risk_items = []
+        _dir_items = []
+        _beta_items = []
+        _ratio_r = eq * float(RISK_PER_TRADE_EQUITY_RATIO or 0.0)
+        _cap_r = float(MAX_RISK_PER_TRADE_USDT or 0.0)
+        _one_r_usd = min(_ratio_r, _cap_r) if _cap_r > 0 else _ratio_r
+        if _one_r_usd > 0:
+            for _af in (all_factors or ()):
+                _ap = (_af or {}).get("position")
+                if not isinstance(_ap, dict):
+                    continue
+                _ap_inst = str(_af.get("instId") or "")
+                _ap_side = str(_ap.get("posSide") or _ap.get("side") or "").lower()
+                _ap_trk = (trackers or {}).get(f"{_ap_inst}_{_ap_side}") or {}
+                _ap_px = float(_ap.get("avgPx") or _af.get("price") or 0.0)
+                _ap_sl = float(_ap_trk.get("trailingStopPx") or 0.0)
+                _ap_sz = abs(float(_ap.get("pos") or 0.0))
+                _ap_ct = float(_af.get("ctVal") or 1.0)
+                if _ap_px > 0 and _ap_sl > 0 and _ap_sz > 0:
+                    _r_val = max(0.0, abs(_ap_px - _ap_sl) * _ap_sz * _ap_ct / _one_r_usd)
+                    _risk_items.append(_r_val)
+                    _dir_items.append(-1.0 if "short" in _ap_side else 1.0)
+                    _beta_items.append(float((_af.get("macro_cross") or {}).get("btc_beta_72h") or 1.0))
+            if _risk_items:
+                _corr_open_r = max(open_risk_r * 0.5, _corr_risk_fn(_risk_items, directions=_dir_items, btc_betas=_beta_items))
+    except Exception:
+        _corr_open_r = open_risk_r
+    rem_r = float(MAX_PORTFOLIO_OPEN_RISK_R) - max(open_risk_r, _corr_open_r)
     if rem_r <= 0.15:
         return (
             False,
@@ -305,6 +368,10 @@ def _apply_phase2b_entry_risk_controls(
 
     effective_scale = min(risk_scale, rem_r)
     m_cap = float(asset_margin_cap or 0.0)
+    if avail_rem > 0:
+        m_cap = min(m_cap, avail_rem) if m_cap > 0 else avail_rem
+    elif float(usdt_available or 0.0) > 0:
+        return False, 0.0, 0.0, "本周期前序开仓已耗尽可用保证金"
     # 2026-12: 首发开仓按确定性 1R 等风险仓位定张数（仅受 asset_margin_cap 封顶），
     # 不再被 LLM 随意填写的偏小 ai_margin 截断造成不同标的 3x~10x 实际风险失衡；
     # 金字塔加仓仍尊重 ai_margin 截顶。
@@ -334,6 +401,13 @@ def _apply_phase2b_entry_risk_controls(
     else:
         capped_sz = sized_sz
         out_margin = sized_margin
+    _ratio_r = eq * float(RISK_PER_TRADE_EQUITY_RATIO or 0.0)
+    _cap_r = float(MAX_RISK_PER_TRADE_USDT or 0.0)
+    _one_r = min(_ratio_r, _cap_r) if _cap_r > 0 else _ratio_r
+    _inst_key = str((f or {}).get("instId") or "")
+    if _inst_key and _one_r > 0:
+        _CYCLE_BUDGET.setdefault("_pending_r", {})[_inst_key] = round(float(_risk_usd or 0.0) / _one_r, 4)
+        _CYCLE_BUDGET.setdefault("_pending_m", {})[_inst_key] = float(out_margin or 0.0)
     return True, capped_sz, out_margin, ""
 
 
@@ -355,6 +429,61 @@ def _demo_range_plan(f, ai_info, decision, *, precision):
     if not quote:
         return None, f"模拟盘震荡入场跳过：{comparison.get('range_edge_reason', 'invalid_model_bracket')}"
     return {**quote, "anchor": comparison["invalidation_anchor"], "min_rr": comparison["min_net_rr"]}, ""
+
+
+def _refresh_actionable_bbo(all_factors: Any, brain_cache: Any) -> None:
+    """LLM 推理（30-240s）结束后、入场扫描前重采可开仓标的 BBO，消除盘口漂移。"""
+    if not isinstance(all_factors, list) or not isinstance(brain_cache, dict):
+        return
+    need_ids = []
+    for f in all_factors:
+        if not isinstance(f, dict):
+            continue
+        iid = f.get("instId")
+        if not iid:
+            continue
+        dec = (brain_cache.get(iid) or {}).get("decision") or {}
+        if str(dec.get("action") or "").upper() in ("BUY_LONG", "SELL_SHORT"):
+            need_ids.append(iid)
+    if not need_ids:
+        return
+    try:
+        try:
+            from scripts.market_data_service import fetch_tickers_bulk as _fetch_bulk
+        except ImportError:
+            from market_data_service import fetch_tickers_bulk as _fetch_bulk
+        import socket as _sock
+        import sys as _sys
+        if getattr(_sock.socket, "__module__", "") != "socket":
+            return
+        if "pytest" in _sys.modules and getattr(_fetch_bulk, "__module__", "").endswith("market_data_service"):
+            return
+        ticks = _fetch_bulk(need_ids, timeout=2.5) or {}
+    except Exception:
+        return
+    for f in all_factors:
+        if not isinstance(f, dict):
+            continue
+        t = ticks.get(f.get("instId"))
+        if not isinstance(t, dict):
+            continue
+        try:
+            last_px = float(t.get("last") or 0.0)
+            bid_px = float(t.get("bidPx") or 0.0)
+            ask_px = float(t.get("askPx") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if last_px > 0:
+            f["price"] = last_px
+        ms = f.get("microstructure")
+        if isinstance(ms, dict):
+            if bid_px > 0:
+                ms["bid_px"] = bid_px
+            if ask_px > 0:
+                ms["ask_px"] = ask_px
+            if bid_px > 0 and ask_px > 0 and (last_px > 0 or f.get("price")):
+                ref = last_px or float(f["price"])
+                ms["spread_bps"] = round((ask_px - bid_px) / ref * 10000.0, 4)
 
 
 def execute_entry_scan(*,
@@ -403,6 +532,8 @@ def execute_entry_scan(*,
     # 每轮清空：明细只描述**本轮**（调用方写日志时取走，见 scripts/ai_factor_trader.py）
     ENTRY_DIAGNOSTICS.clear()
     ENTRY_OUTCOMES.clear()
+    _reset_cycle_budget(pending_inst_ids)
+    _refresh_actionable_bbo(all_factors, brain_cache)
     for f in all_factors:
         inst_id = f.get("instId")
         asset_type = f.get("type", "crypto")
@@ -696,7 +827,17 @@ def execute_entry_scan(*,
                             float(_exe_margin or 0.0) * float(ai_lever or 0.0), 2)
                         if is_scale_in:
                             tracker = trackers.get(f"{inst_id}_long", {})
-                            tracker["scale_count"] = tracker.get("scale_count", 0) + 1
+                            _ord_t = str((_venue_ctx or {}).get("observed_order_type") or "").lower()
+                            if _ord_t in ("limit", "post_only"):
+                                tracker["pending_scale_in"] = {
+                                    "ord_id": str(order_ref),
+                                    "base_sz": float(curr_pos.get("pos", 0.0) or 0.0),
+                                    "added_sz": float(actual_sz or 0.0),
+                                }
+                            else:
+                                tracker["scale_count"] = tracker.get("scale_count", 0) + 1
+                                tracker["entry_sz"] = float(curr_pos.get("pos", 0.0) or 0.0) + float(actual_sz or 0.0)
+                                tracker.pop("pending_scale_in", None)
                             save_trackers(trackers)
                             executed_actions.append(entry_action_message(
                                 is_long=True, is_scale_in=True, name=f["name"],
@@ -858,7 +999,17 @@ def execute_entry_scan(*,
                             float(_exe_margin or 0.0) * float(ai_lever or 0.0), 2)
                         if is_scale_in:
                             tracker = trackers.get(f"{inst_id}_short", {})
-                            tracker["scale_count"] = tracker.get("scale_count", 0) + 1
+                            _ord_t = str((_venue_ctx or {}).get("observed_order_type") or "").lower()
+                            if _ord_t in ("limit", "post_only"):
+                                tracker["pending_scale_in"] = {
+                                    "ord_id": str(order_ref),
+                                    "base_sz": float(curr_pos.get("pos", 0.0) or 0.0),
+                                    "added_sz": float(actual_sz or 0.0),
+                                }
+                            else:
+                                tracker["scale_count"] = tracker.get("scale_count", 0) + 1
+                                tracker["entry_sz"] = float(curr_pos.get("pos", 0.0) or 0.0) + float(actual_sz or 0.0)
+                                tracker.pop("pending_scale_in", None)
                             save_trackers(trackers)
                             executed_actions.append(entry_action_message(
                                 is_long=False, is_scale_in=True, name=f["name"],

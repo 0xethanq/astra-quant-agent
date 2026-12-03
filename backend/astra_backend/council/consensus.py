@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -46,13 +47,84 @@ def _parse_int(val: str, default: int = 50) -> int:
         return default
 
 
+def _normalize_action(raw: Any) -> str:
+    act = str(raw or "WAIT").strip().upper()
+    if any(w in act for w in ("BUY", "LONG", "多", "做多")):
+        return "BUY_LONG"
+    if any(w in act for w in ("SELL", "SHORT", "空", "做空")):
+        return "SELL_SHORT"
+    return "WAIT"
+
+
+def _try_parse_json_quotes(proposal_text: str) -> List[Dict[str, Any]]:
+    text = proposal_text.strip()
+    candidates: List[str] = []
+    if text.startswith("{") or text.startswith("["):
+        candidates.append(text)
+    fenced = re.findall(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
+    candidates.extend(fenced)
+    # 尝试末段内嵌 JSON 对象（如顾问附带 {"quotes": [...]} 或 {"decisions": {...}}）
+    m_obj = re.search(r"(\{[\s\S]*\})\s*$", text)
+    if m_obj and m_obj.group(1) not in candidates:
+        candidates.append(m_obj.group(1))
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+        except Exception:
+            continue
+        out: List[Dict[str, Any]] = []
+        seen = set()
+        if isinstance(obj, dict) and isinstance(obj.get("quotes"), list):
+            iterable = obj["quotes"]
+            for q in iterable:
+                if not isinstance(q, dict):
+                    continue
+                sym = str(q.get("symbol") or q.get("instId") or "").strip()
+                if sym and sym not in seen:
+                    seen.add(sym)
+                    out.append({
+                        "symbol": sym,
+                        "action": _normalize_action(q.get("action")),
+                        "limit_price": _parse_float(str(q.get("limit_price") or q.get("entry_price") or "")),
+                        "stop_loss": _parse_float(str(q.get("stop_loss") or q.get("stop_loss_price") or "")),
+                        "take_profit": _parse_float(str(q.get("take_profit") or q.get("take_profit_price") or "")),
+                        "margin": _parse_float(str(q.get("margin") or q.get("margin_usdt") or "")),
+                        "confidence": _parse_int(str(q.get("confidence") or 50)),
+                        "reason": str(q.get("reason") or q.get("thesis") or "")[:160],
+                    })
+        elif isinstance(obj, dict) and isinstance(obj.get("decisions"), dict):
+            for sym, q in obj["decisions"].items():
+                if not isinstance(q, dict):
+                    continue
+                sym_s = str(sym).strip()
+                if sym_s and sym_s not in seen:
+                    seen.add(sym_s)
+                    out.append({
+                        "symbol": sym_s,
+                        "action": _normalize_action(q.get("action")),
+                        "limit_price": _parse_float(str(q.get("entry_price") or q.get("limit_price") or "")),
+                        "stop_loss": _parse_float(str(q.get("stop_loss_price") or q.get("stop_loss") or "")),
+                        "take_profit": _parse_float(str(q.get("take_profit_price") or q.get("take_profit") or "")),
+                        "margin": _parse_float(str(q.get("margin_usdt") or q.get("margin") or "")),
+                        "confidence": _parse_int(str(q.get("confidence") or 50)),
+                        "reason": str(q.get("summary_reason") or q.get("reasoning") or "")[:160],
+                    })
+        if out:
+            return out
+    return []
+
+
 def parse_trader_quote_table(proposal_text: str) -> List[Dict[str, Any]]:
     """从交易员提案文本中提取标准化报价单列表。
 
-    优先通过管道符表格解析；若未包含表格，尝试通过标准正则行解析。
+    优先解析结构化 JSON（quotes/decisions）；无有效 JSON 时回退管道符表格与正则行。
     """
     if not proposal_text or not isinstance(proposal_text, str):
         return []
+
+    json_quotes = _try_parse_json_quotes(proposal_text)
+    if json_quotes:
+        return json_quotes
 
     quotes: List[Dict[str, Any]] = []
     seen_symbols = set()
@@ -219,11 +291,16 @@ def calculate_symbol_consensus(
             agreement_score = round(dom_ratio, 2)
             status = "CONFLICT_SPLIT"
 
-    # 加权平均置信度
+    # 加权平均置信度 & 带符号净方向共识度 Σ(w_i * dir_i * cal_conf_i) / Σ w_i
     weighted_conf_sum = sum(
         detail["confidence"] * detail["weight"] for detail in seat_details
     )
     weighted_confidence = int(round(weighted_conf_sum / total_weight)) if total_weight > 0 else 50
+    signed_sum = 0.0
+    for d in seat_details:
+        sign = 1.0 if d["action"] == "BUY_LONG" else (-1.0 if d["action"] == "SELL_SHORT" else 0.0)
+        signed_sum += float(d["weight"]) * sign * (float(d["confidence"]) / 100.0)
+    net_consensus_score = round(signed_sum / total_weight, 4) if total_weight > 0 else 0.0
 
     # 生成文字摘要 (如: 稳健:多(82) / 动能:多(78) / 量化:多(75))
     dist_parts = []
@@ -238,6 +315,7 @@ def calculate_symbol_consensus(
         "dominant_action": dominant_action,
         "agreement_score": round(agreement_score, 2),
         "weighted_confidence": weighted_confidence,
+        "net_consensus_score": net_consensus_score,
         "status": status,
         "actions_count": actions_count,
         "distribution_summary": distribution_str,

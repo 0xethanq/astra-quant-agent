@@ -118,12 +118,19 @@ def plan_legs(size: Any, tp1_px: Any, tp2_px: Any, sl_px: Any, *,
     ]
 
 
-def leg_payload(leg: Dict[str, Any]) -> Dict[str, Any]:
-    """腿 → OKX `order-algo` 参数（OCO：TP 与 SL 必须同时给）。"""
+def leg_payload(leg: Dict[str, Any], *, limit_tp: Optional[bool] = None) -> Dict[str, Any]:
+    """腿 → OKX `order-algo` 参数（OCO：TP 与 SL 必须同时给；开启限价止盈时挂 Maker TP）。"""
+    import os as _os
+    use_limit_tp = (
+        bool(limit_tp)
+        if limit_tp is not None
+        else (_os.getenv("ASTRA_LIMIT_TP_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"})
+    )
+    tp_ord_px = str(leg["tp"]) if use_limit_tp and float(leg.get("tp") or 0.0) > 0 else "-1"
     return {
         "sz": leg["sz"],
         "tpTriggerPx": leg["tp"],
-        "tpOrdPx": "-1",
+        "tpOrdPx": tp_ord_px,
         "tpTriggerPxType": TRIGGER_PX_TYPE,
         "slTriggerPx": leg["sl"],
         "slOrdPx": "-1",

@@ -222,9 +222,12 @@ def _validate(lessons):
         for key in ("health_score", "ttl_days", "sample_size"):
             if key in item and (type(item[key]) not in (int, float) or not math.isfinite(item[key]) or item[key] < 0):
                 raise MemoryCorruptError(f"Invalid numeric field: {key}")
-        for key in ("category", "created_at", "shield_status"):
+        for key in ("category", "created_at", "shield_status", "status", "rule_type"):
             if key in item and not isinstance(item[key], str):
                 raise MemoryCorruptError(f"Invalid text field: {key}")
+        for list_key in ("symbols", "regimes", "directions"):
+            if list_key in item and not isinstance(item[list_key], list):
+                raise MemoryCorruptError(f"Invalid list field: {list_key}")
         ids.add(item["id"])
     return lessons
 
@@ -276,7 +279,7 @@ def is_lesson_expired(item: Dict[str, Any], now: Optional[datetime.datetime] = N
         return False
 
 
-def render_lessons(lessons):
+def render_lessons(lessons, *, context: Optional[Dict[str, Any]] = None):
     now = datetime.datetime.now(datetime.timezone.utc)
     active = []
     for item in lessons:
@@ -286,12 +289,34 @@ def render_lessons(lessons):
         if is_lesson_expired(item, now):
             continue
         active.append(item)
-    # Capacity limit: strictly select at most top 8 active lessons.
-    # ⚠️ 2026-10（方向 4）：排序键从 `(is_baseline, created_at)` 换成
-    # `lesson_health.rank_lessons` —— 旧键是**"新的赢"**，一条落地后一直亏钱的
-    # 战术心法只要够新就挤掉更有效的旧心法（注入配额只有 8 条）。
-    # 现在：健康分降序 ⇒ 分数相同时才比新旧（基准机制已于 2026-10 整体拆除）。
-    capped_active = rank_lessons(active)[:MAX_INJECTED_LESSONS]
+    # 排序：先按 rank_lessons (health_score desc, created_at desc)；若提供实时上下文，按结构化标签匹配加权，且试用期(probation)最多占 2 席
+    ranked = rank_lessons(active)
+    if isinstance(context, dict) and context:
+        ctx_syms = {str(s).upper() for s in (context.get("symbols") or ()) if s}
+        ctx_regs = {str(r).upper() for r in (context.get("regimes") or ()) if r}
+
+        def _ctx_match_score(it: Dict[str, Any]) -> Tuple[int, float, str]:
+            hit = 0
+            it_syms = {str(s).upper() for s in (it.get("symbols") or ()) if s}
+            it_regs = {str(r).upper() for r in (it.get("regimes") or ()) if r}
+            if ctx_syms and it_syms and (ctx_syms & it_syms):
+                hit += 1
+            if ctx_regs and it_regs and (ctx_regs & it_regs):
+                hit += 2
+            return (hit, float(it.get("health_score") or 0.0), str(it.get("created_at") or ""))
+
+        ranked = sorted(ranked, key=_ctx_match_score, reverse=True)
+
+    capped_active = []
+    probation_count = 0
+    for item in ranked:
+        if item.get("status") == "probation":
+            if probation_count >= 2:
+                continue
+            probation_count += 1
+        capped_active.append(item)
+        if len(capped_active) >= MAX_INJECTED_LESSONS:
+            break
     return "\n".join(f"- {item['rule_text']}" for item in capped_active)
 
 
@@ -321,11 +346,11 @@ def injection_report(lessons) -> Dict[str, Any]:
     }
 
 
-def read_trading_context(legacy_md=None, legacy_json=None):
+def read_trading_context(legacy_md=None, legacy_json=None, *, context: Optional[Dict[str, Any]] = None):
     snapshot = read_memory_snapshot()
     if snapshot["exists"]:
         texts = [i["rule_text"] for i in snapshot["lessons"] if i["enabled"]]
-        return snapshot, render_lessons(snapshot["lessons"]), texts
+        return snapshot, render_lessons(snapshot["lessons"], context=context), texts
     # Compatibility is read-only and only used if the authority does not exist.
     md_path = Path(legacy_md) if legacy_md is not None else AI_MEMORY_MD_FILE
     text = md_path.read_text(encoding="utf-8") if md_path.is_file() else ""
@@ -338,8 +363,8 @@ def read_trading_context(legacy_md=None, legacy_json=None):
     return snapshot, text or "\n".join(f"- {t}" for t in texts), texts
 
 
-def render_trading_memory(legacy_md=None, legacy_json=None):
-    text = read_trading_context(legacy_md, legacy_json)[1]
+def render_trading_memory(legacy_md=None, legacy_json=None, *, context: Optional[Dict[str, Any]] = None):
+    text = read_trading_context(legacy_md, legacy_json, context=context)[1]
     if not text.strip():
         return ""
     return "======================= 【AstraQuant 启发式实战认知与长期记忆】 =======================\n" + text
@@ -435,17 +460,44 @@ def _check_version(snapshot, expected_version):
         raise MemoryConflictError("心法版本已变化，请重新加载后再操作；未覆盖当前数据")
 
 
-def _new_lesson(text, sample_size, category="TACTICAL"):
-    """建档一条新心法。
+def _extract_rule_metadata(text: str) -> Dict[str, Any]:
+    symbols = sorted(set(re.findall(r"\b(BTC|ETH|SOL|DOGE|SUI|AVAX|XRP|BNB|ADA|LINK|OP|ARB|ASTER)\b", text.upper())))
+    regimes = []
+    if any(w in text for w in ("趋势", "突破", "单边")):
+        regimes.append("TREND_EXPANSION")
+    if any(w in text for w in ("震荡", "均值", "箱体")):
+        regimes.append("CHOP_MEAN_REVERSION")
+    if any(w in text for w in ("挤压", "压缩")):
+        regimes.append("SQUEEZE_BREAKOUT")
+    directions = []
+    if any(w in text for w in ("做多", "多头", "低吸")):
+        directions.append("long")
+    if any(w in text for w in ("做空", "空头", "抛压")):
+        directions.append("short")
+    return {
+        "symbols": symbols,
+        "regimes": regimes,
+        "directions": directions,
+        "rule_type": "timing" if any(w in text for w in ("回踩", "突破", "入场")) else "risk",
+    }
 
-    2026-10：`is_baseline` 字段随基准机制整体拆除 —— 新心法不再分"宪法级/战术级"，
-    一律按 TTL 计半衰期、按证据重算健康度。
-    """
-    return {"id": "lesson_" + uuid.uuid4().hex, "category": category,
-            "rule_text": text.strip(), "enabled": True, "health_score": 90.0,
-            "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "ttl_days": 7, "sample_size": sample_size,
-            "shield_status": "PASSED"}
+
+def _new_lesson(text, sample_size, category="TACTICAL", *, initial_status: str = "active", health_score: float = 90.0):
+    """建档一条新心法（支持结构化元标签与初始健康分/试用期标记）。"""
+    meta = _extract_rule_metadata(text)
+    return {
+        "id": "lesson_" + uuid.uuid4().hex,
+        "category": category,
+        "rule_text": text.strip(),
+        "enabled": True,
+        "status": initial_status,
+        "health_score": float(health_score),
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "ttl_days": 7,
+        "sample_size": sample_size,
+        "shield_status": "PASSED",
+        **meta,
+    }
 
 
 def _review_candidates(texts, old, sample_size, strict, change_status=None):

@@ -357,6 +357,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             _rs_parts.append(f"6H/72H波动比={_rs['rv_ratio_6h_72h']}")
         _rs_line = f"\n- 📈 横截面Alpha与基差: " + " | ".join(_rs_parts) if _rs_parts else ""
 
+        _sm_line = ""
         if sm.get('available'):
             _sm_parts = [
                 f"加权做多占比={sm.get('weighted_long_pct')}%",
@@ -369,22 +370,75 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             _sm_win = sm.get('top_win_rate')
             if _sm_win not in (None, "", "--"):
                 _sm_parts.append(str(_sm_win))
-            _sm_line_body = " | ".join(_sm_parts)
-        else:
-            _sm_line_body = (
-                "该项（Top100 加权多空比/净流）无公开 V5 等价接口 ⇒ 本行不构成证据；"
-                "**持仓方向的替代证据见 T0 的「精英账户比 / 精英持仓比 / 精英背离」**"
-                "（OKX 官方 top-trader 端点，真实可得）。禁止臆测填充"
-            )
+            _sm_line = f"\n- 👑 顶级聪明钱 (SmartMoney Top100 加权流): " + " | ".join(_sm_parts)
         info = f"""---------------------------------------------------------
 【{p['name']} ({p['instId']})】| 数据质量: {quality} | 现价: {p['price']} | 24H涨跌: {p['chg24h']}% | 盘口买/卖: {p['bidPx']}/{p['askPx']}
 - 🏛️ 三重滤网宏观结构: 4H宏观大势={(p.get('macro_4h') or '--')} | 1H波段结构={(p.get('structure_1h') or '--')} | 标的体制={regime_desc}{_alpha_tag}
-{tier_block}{_t2_line}{_struct_line}{_rs_line}
-- 👑 顶级聪明钱 (SmartMoney Top100 加权流): {_sm_line_body}"""
+{tier_block}{_t2_line}{_struct_line}{_rs_line}{_sm_line}"""
         _ri_list = _recent_intents_by_inst.get(p.get("instId", ""))
         if _ri_list:
             info += "\n- 📝 近期挂单/开仓意图(4H内): " + " ; ".join(_ri_list[-3:])
         market_lines.append(info)
+
+    if packages:
+        _overlay_parts: List[str] = []
+        _pool_macro = None
+        for _pk in packages:
+            if isinstance(_pk, dict):
+                _pm = _pk.get("macro_overlay") or _pk.get("pool_macro")
+                if isinstance(_pm, dict) and _pm:
+                    _pool_macro = _pm
+                    break
+        if _pool_macro:
+            _skew_str = (
+                f" · BTC_25d偏度={_pool_macro.get('btc_25d_skew'):+.2f}%"
+                if _pool_macro.get("btc_25d_skew") is not None
+                else ""
+            )
+            _overlay_parts.append(
+                f"BTC4H={_pool_macro.get('btc_4h_regime', '--')}"
+                f" · 4H多头广度={_pool_macro.get('pool_bull_pct', '--')}%"
+                f" · 风险基调={_pool_macro.get('macro_risk_tone', '--')}{_skew_str}"
+            )
+        if active_positions_detail:
+            _beta_by_inst = {
+                str(pk.get("instId") or ""): float((pk.get("macro_cross") or {}).get("btc_beta_72h") or 1.0)
+                for pk in packages
+                if isinstance(pk, dict)
+            }
+            _net_beta_usdt = 0.0
+            _tot_notional = 0.0
+            for _ap in active_positions_detail:
+                try:
+                    _ap_inst = str(_ap.get("instId") or "")
+                    _ap_notional = abs(float(_ap.get("notionalUsd") or 0.0))
+                    if _ap_notional <= 0:
+                        _ap_notional = abs(float(_ap.get("pos") or 0.0) * float(_ap.get("markPx") or _ap.get("avgPx") or 0.0))
+                    _ap_dir_str = str(_ap.get("posSide") or _ap.get("side") or "").lower()
+                    _ap_sign = -1.0 if ("short" in _ap_dir_str and _ap_dir_str != "net") else 1.0
+                    _net_beta_usdt += _ap_sign * _ap_notional * _beta_by_inst.get(_ap_inst, 1.0)
+                    _tot_notional += _ap_notional
+                except Exception:
+                    continue
+            if _tot_notional > 0:
+                _overlay_parts.append(f"在途组合净BTC-Beta敞口={_net_beta_usdt:+,.0f} USDT")
+        try:
+            _data_dir = os.path.dirname(str(ai_memory_file)) if ai_memory_file else ""
+            _mult_path = os.path.join(_data_dir, "asset_multipliers.json") if _data_dir else ""
+            if _mult_path and os.path.exists(_mult_path):
+                with open(_mult_path, "r", encoding="utf-8") as _mf:
+                    _mult_map = json.load(_mf) or {}
+                _non_unit = [
+                    f"{k}:{float(v):.2f}x"
+                    for k, v in _mult_map.items()
+                    if isinstance(v, (int, float)) and abs(float(v) - 1.0) > 1e-3
+                ]
+                if _non_unit:
+                    _overlay_parts.append("进化乘数=" + ",".join(_non_unit[:8]))
+        except Exception:
+            pass
+        if _overlay_parts:
+            market_lines.insert(0, "【全池宏观与组合风险摘要】: " + " | ".join(_overlay_parts))
 
     all_market_str = "\n".join(market_lines)
 

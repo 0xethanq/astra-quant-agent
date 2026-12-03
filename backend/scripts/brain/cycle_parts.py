@@ -96,15 +96,15 @@ def normalize_position_management(pos_mgmt_list, active_inst_ids, *, safe_float)
             continue
         seen_positions.add(inst_id)
         action = str(item.get("action", "HOLD")).upper()
-        if action not in {"HOLD", "CLOSE_MARKET", "UPDATE_SL", "UPDATE_TP"}:
+        if action not in {"HOLD", "CLOSE_MARKET", "UPDATE_SL", "UPDATE_TP", "UPDATE_SL_TP"}:
             action = "HOLD"
         confidence = max(0.0, min(100.0, safe_float(item.get("confidence"))))
         suggested_sl = safe_float(item.get("suggested_sl_price"))
-        if action != "UPDATE_SL":
+        if action not in {"UPDATE_SL", "UPDATE_SL_TP"}:
             suggested_sl = 0.0
         suggested_tp1 = safe_float(item.get("suggested_tp1_price"))
         suggested_tp2 = safe_float(item.get("suggested_tp2_price"))
-        if action != "UPDATE_TP":
+        if action not in {"UPDATE_TP", "UPDATE_SL_TP"}:
             suggested_tp1 = 0.0
             suggested_tp2 = 0.0
         validated.append({

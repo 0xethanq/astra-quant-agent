@@ -12,6 +12,14 @@ try:
 except ImportError:  # flat import when scripts/ itself is on sys.path
     from risk_constants import MIN_RISK_REWARD_RATIO, MAX_RISK_REWARD_RATIO
 
+try:
+    from scripts.brain.calibration import net_expected_value_r as _net_expected_value_r
+except ImportError:
+    try:
+        from brain.calibration import net_expected_value_r as _net_expected_value_r
+    except ImportError:
+        _net_expected_value_r = None
+
 
 def validate_quote_geometry_and_rr(
     action: str,
@@ -21,6 +29,8 @@ def validate_quote_geometry_and_rr(
     enforce_max_rr: bool = False,
     confidence: float = 0.0,
     min_rr_floor: float = 0.0,
+    fee_slip_pct: float = 0.0012,
+    calibrated_confidence: float | None = None,
 ) -> Tuple[bool, str, float]:
     """Validates that opening quote prices are positive, finite numbers satisfying
     action-specific geometry, and that the calculated risk-reward ratio meets or exceeds
@@ -69,15 +79,20 @@ def validate_quote_geometry_and_rr(
     effective_floor = max(ABS_MIN_RR, float(min_rr_floor or 0.0))
 
     if rr + 1e-4 < MIN_RISK_REWARD_RATIO:
-        conf_val = float(confidence or 0.0)
-        # 高置信度动态正期望放行：置信度 >= 80% 且期望收益率 E = P*RR - (1-P)*1.0 >= +0.30R，且必须满足绝对安全底线 (>= 1.2R)
+        conf_val = float(calibrated_confidence if calibrated_confidence is not None else (confidence or 0.0))
+        # 高置信度动态正期望放行：采用扣减双边手续费+滑点后的净盈亏比与校准置信度判定 E >= +0.30R
         if conf_val >= 80.0 and rr + 1e-4 >= effective_floor:
             p_win = conf_val / 100.0
-            expected_val = p_win * rr - (1.0 - p_win) * 1.0
-            if expected_val >= 0.30:
-                pass  # 动态正期望放行
+            fee_slip_r = (max(0.0, float(fee_slip_pct or 0.0)) * e / risk) if risk > 0 else 0.0
+            if _net_expected_value_r is not None:
+                rr_net, expected_val = _net_expected_value_r(p_win, rr, fee_slip_r=fee_slip_r)
             else:
-                return False, f"核心风控拦截：盈亏比不足 {MIN_RISK_REWARD_RATIO:.1f} (当前 R:R = {rr:.2f}:1，底线 {MIN_RISK_REWARD_RATIO:.1f}:1)", rr
+                rr_net = max(0.0, rr - fee_slip_r)
+                expected_val = p_win * rr_net - (1.0 - p_win) * 1.0
+            if rr_net > 0.0 and expected_val >= 0.30:
+                pass  # 扣费滑点后动态正期望放行
+            else:
+                return False, f"核心风控拦截：扣费滑点后净期望不足 {MIN_RISK_REWARD_RATIO:.1f} (毛 R:R={rr:.2f}:1, 净 E={expected_val:+.2f}R)", rr
         else:
             return False, f"核心风控拦截：盈亏比不足 {MIN_RISK_REWARD_RATIO:.1f} (当前 R:R = {rr:.2f}:1，底线 {MIN_RISK_REWARD_RATIO:.1f}:1)", rr
 

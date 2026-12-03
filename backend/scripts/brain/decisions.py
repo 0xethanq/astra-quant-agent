@@ -95,7 +95,7 @@ def validate_and_filter_decision(p: Dict[str, Any], d_item: Dict[str, Any], acti
     entry = safe_float(d.get("entry_price"))
     take_profit = safe_float(d.get("take_profit_price"))
     stop_loss = safe_float(d.get("stop_loss_price"))
-    confidence = safe_float(d.get("confidence"))
+    confidence = safe_float(d.get("calibrated_confidence") or d.get("confidence"))
 
     # 遥测用 R:R（与几何判定同一口径；WAIT / 非法报价一律为 0）
     rr = 0.0
@@ -212,6 +212,32 @@ def assemble_decision_cache(
         ai_leverage = int(max(lev_lo, min(lev_hi, round(safe_float(d_item.get("leverage", lev_lo))))))
         raw_margin = safe_float(d_item.get("margin_usdt") or d_item.get("margin_usd", 0.0))
 
+        raw_tc = d_item.get("thesis_card")
+        thesis_card = None
+        if isinstance(raw_tc, dict):
+            thesis_card = {
+                "setup_type": str(raw_tc.get("setup_type") or "GENERAL").strip().upper()[:48],
+                "thesis": str(raw_tc.get("thesis") or d_item.get("summary_reason") or "").strip()[:160],
+                "invalidation_condition": str(raw_tc.get("invalidation_condition") or "").strip()[:160],
+                "expected_horizon_hours": max(0.0, safe_float(raw_tc.get("expected_horizon_hours"), 0.0)),
+            }
+
+        try:
+            try:
+                from scripts.brain.calibration import calibrate_confidence as _calibrate_conf
+            except ImportError:
+                from brain.calibration import calibrate_confidence as _calibrate_conf
+            _ledger_path = os.path.join(str(data_dir), "trading_ledger.json") if data_dir else None
+            calibrated_conf = _calibrate_conf(
+                confidence,
+                setup_type=(thesis_card or {}).get("setup_type"),
+                symbol=inst_id,
+                regime=p.get("market_regime"),
+                ledger_path=_ledger_path,
+            )
+        except Exception:
+            calibrated_conf = confidence
+
         # Dynamically apply self-improvement asset multiplier (e.g. BTC 1.2x, DOGE 0.8x)
         sym_key = _canonical_usdt_base(inst_id) or (inst_id.split("-")[0] if "-" in inst_id else inst_id)
         mult = float(asset_multipliers.get(sym_key, asset_multipliers.get(inst_id, 1.0)))
@@ -225,6 +251,9 @@ def assemble_decision_cache(
         normalized_d_item["stop_loss_price"] = stop_loss
         normalized_d_item["margin_usdt"] = ai_margin
         normalized_d_item["leverage"] = ai_leverage
+        normalized_d_item["calibrated_confidence"] = calibrated_conf
+        if thesis_card:
+            normalized_d_item["thesis_card"] = thesis_card
 
         # `validate` 的契约固定为 4 个位置参数（与本模块的同名函数一致）——
         # 调用方（门面）负责把 `safe_float` curry 进去。这样既保持了
@@ -251,6 +280,7 @@ def assemble_decision_cache(
                 "price": p.get("price"),
                 "atr": p.get("atr_1h") or p.get("atr"),
                 "market_regime": p.get("market_regime"),
+                "composite_alpha_score": (p.get("quant_factors") or {}).get("composite_alpha_score"),
                 "structural_anchors": p.get("structural_anchors"),
                 "relative_strength": p.get("relative_strength"),
             },
@@ -281,12 +311,14 @@ def assemble_decision_cache(
             "decision": {
                 "action": final_action,
                 "confidence": confidence,
+                "calibrated_confidence": calibrated_conf,
                 "leverage": final_leverage,
                 "margin_usdt": final_margin,
                 "entry_price": final_entry,
                 "take_profit_price": final_tp,
                 "stop_loss_price": final_sl,
                 "risk_reward_ratio": f"{rr:.2f} : 1" if rr > 0 else "--",
+                **({"thesis_card": thesis_card} if thesis_card else {}),
                 "summary_reason": rejection_reason or str(d_item.get("summary_reason") or d_item.get("reasoning") or "全市场矩阵综合评估中")[:120],
                 # ── 三态可观测性（2026-10）────────────────────────────────────
                 # 旧实现把「模型主动观望 / 物理层拦单 / 模型漏答」三种情况**全塞进

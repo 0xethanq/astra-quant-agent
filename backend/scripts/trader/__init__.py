@@ -42,6 +42,7 @@
 | `tp_sync.py` | 持仓中调整止盈的**腿感知** amend（认腿靠登记、一次 amend 同带 SL+TP、失败不回写真源、单向律 + 下调开关） | `okx_rest` 调用期注入 |
 | `venue_protection.py` | 保护腿**覆盖核验与归属判定**：`scan_protective_orders` 纯判定（缺口/临期/不可判定）+ `attribute_protective_orders` **逐腿归属**（matched / 旧量腿 / 可归因孤儿 / **归属不可判定**——后者不得自动撤销）+ `read_ledger_rows` 台账取证 | 零门面注入：IO 全部由调用方传 `ad`（子模块 import 期不绑定任何门面名字） |
 | `session.py` | **交易时段闸门**：用户自定义运行窗口的解析与判定（HH:MM 规范化、星期掩码、跨午夜 `[start,end)` 语义、下一切换时刻、覆盖估算）；窗口内 = 全功能，窗口外 = `manage_only`（只做机械风控）/ `off`（完全停跑）。失败方向写死为"配不全 ⇒ 按全天候运行 + 告警"（读不到 ≠ 停实盘） | 无（纯函数；配置由调用方在调用期传入，模块内零 IO、零状态） |
+| `trigger_scanner.py` | **高频事件扫描器**：无 LLM 成本扫描 `factor_library_snapshot.json`，识别体制切换/压缩突破/假设失效事件并按冷却去重唤醒主脑 | 无（纯函数 + 调用期传入快照） |
 
 ## ⛔ 已评估、**结论是不该抽**：`execute_portfolio` 的开仓执行段
 

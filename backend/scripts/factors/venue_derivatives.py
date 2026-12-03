@@ -136,6 +136,9 @@ def fetch_gate_derivatives_snapshot(
             top_size = safe_float(latest.get("top_lsr_size"), 0.0)
             if top_size > 0:
                 snap["elite_position_ratio"] = top_size
+            lsr_taker = safe_float(latest.get("lsr_taker"), 0.0)
+            if lsr_taker > 0:
+                snap["taker_buy_sell_ratio"] = lsr_taker
 
     # 4. Public recent liquidations (best-effort; empty list on quiet testnet/markets)
     liq_rows = _mds._gate_public_get(

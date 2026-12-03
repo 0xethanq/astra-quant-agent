@@ -64,7 +64,7 @@ def execute_scale_out_if_eligible(
 
     inst_id = str(f.get("instId", ""))
     name = str(f.get("name") or canonical_base(inst_id) or inst_id.split("-")[0])
-    cur_px = float(f.get("price", 0.0) or 0.0)
+    cur_px = float(curr_pos.get("markPx") or f.get("price") or 0.0)
     atr = max(float(f.get("atr", 0.0) or 0.0), cur_px * 0.005)
     # ⚠️ 单位纪律：`ctVal`/`minSz`/尺寸精度优先取**持仓记录**上挂的值
     # （`curr_pos`），缺失时才回落 `f[...]`（OKX 合约池口径）⇒ OKX 路径逐位不变。
@@ -238,6 +238,14 @@ def execute_scale_out_if_eligible(
     # 5. 原子级撤销旧 OCO / 保护单，避免超额单量穿仓反向开单与旧止损残留
     if pos_venue == active_venue:
         try:
+            _post_pos = okx_rest.position(inst_id) if hasattr(okx_rest, "position") else None
+            if isinstance(_post_pos, dict) and float(_post_pos.get("pos") or 0.0) > 0:
+                _actual_rem = abs(float(_post_pos.get("pos") or 0.0))
+                if _actual_rem < pos_sz - 1e-12:
+                    remaining_sz = _actual_rem
+        except Exception:
+            pass
+        try:
             pending_algos = okx_rest.pending_algo_orders(inst_id)
             old_algo_ids = [
                 str(o.get("algoId") or "")
@@ -252,7 +260,7 @@ def execute_scale_out_if_eligible(
 
     # 6. 计算保本止损线并为剩余仓位重建云端 OCO
     breakeven_cushion = 0.0030 * entry_px
-    breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), prec)
+    breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
 
     if pos_venue == active_venue and ensure_cloud_position_protection and take_profit_px > 0:

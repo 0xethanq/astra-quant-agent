@@ -62,6 +62,18 @@ def derive_candle_series(raw_candles: List[Any], *, safe_float
     return closes, highs, lows, vols
 
 
+def _strip_unclosed_head(raw_candles: List[Any]) -> Tuple[List[Any], bool]:
+    """仅当首根带 `confirm=="0"` 且后续存在 `confirm=="1"` 已收盘 K 线时剥离未收盘头。"""
+    if (
+        len(raw_candles) > 15
+        and len(raw_candles[0]) > 8
+        and str(raw_candles[0][8]) == "0"
+        and any(len(c) > 8 and str(c[8]) == "1" for c in raw_candles[1:])
+    ):
+        return raw_candles[1:], True
+    return raw_candles, False
+
+
 def compute_15m_indicators(raw_candles: List[Any], factors: Dict[str, Any], *,
                            safe_float) -> Tuple[
                                List[float], List[float], List[float], List[float]]:
@@ -69,7 +81,8 @@ def compute_15m_indicators(raw_candles: List[Any], factors: Dict[str, Any], *,
 
     调用方保证 `raw_candles` 非空且 `len >= 15`（门面里的判断是 `>= 15`）。
     """
-    closes, highs, lows, vols = derive_candle_series(raw_candles, safe_float=safe_float)
+    closed_candles, stripped_head = _strip_unclosed_head(list(raw_candles))
+    closes, highs, lows, vols = derive_candle_series(closed_candles, safe_float=safe_float)
 
     # ATR 14
     tr_list = []
@@ -82,15 +95,18 @@ def compute_15m_indicators(raw_candles: List[Any], factors: Dict[str, Any], *,
         if factors["price"] > 0:
             factors["volatility_channel"]["atr_pct"] = round(atr / factors["price"] * 100, 2)
 
-    # RSI 14
+    # RSI 14（全平零波动时返回 50.0 中性值，不再产出 99.0 假超买）
     diffs = [closes[i] - closes[i-1] for i in range(1, len(closes))]
     gains = [d if d > 0 else 0 for d in diffs]
     losses = [-d if d < 0 else 0 for d in diffs]
     if len(gains) >= 14:
         avg_g = sum(gains[-14:]) / 14
         avg_l = sum(losses[-14:]) / 14
-        rs = (avg_g / avg_l) if avg_l > 0 else 100.0
-        factors["trend_momentum"]["rsi_14"] = round(100.0 - (100.0 / (1.0 + rs)), 1)
+        if avg_g == 0 and avg_l == 0:
+            factors["trend_momentum"]["rsi_14"] = 50.0
+        else:
+            rs = (avg_g / avg_l) if avg_l > 0 else 100.0
+            factors["trend_momentum"]["rsi_14"] = round(100.0 - (100.0 / (1.0 + rs)), 1)
     else:
         # ★ 不足 14 根算不出 RSI ⇒ 显式缺失。默认块的 `rsi_14=50.0` 会被
         #   打分侧读成"中性偏多"（`rsi >= 50 ⇒ +15` 趋势分）—— 那 15 分是假的。
@@ -107,8 +123,13 @@ def compute_15m_indicators(raw_candles: List[Any], factors: Dict[str, Any], *,
         # ★ 成交量合计为 0 或现价无效 ⇒ 算不出 VWAP：显式缺失，不用默认 0.0 或 -100%
         factors["trend_momentum"]["vwap_bias_pct"] = None
 
-    # Vol Ratio（最后一根已收盘的量 vs 它前面 5 根均量；杜绝 vols[-1] 跳动未收盘 K 线把量比拉至 0.03）
-    if len(vols) >= 7:
+    # Vol Ratio（最后一根已收盘的量 vs 它前面 5 根均量）
+    if stripped_head:
+        if len(vols) >= 6:
+            avg_v5 = sum(vols[-6:-1]) / 5
+            if avg_v5 > 0:
+                factors["volume_money_flow"]["vol_ratio_15m"] = round(vols[-1] / avg_v5, 2)
+    elif len(vols) >= 7:
         avg_v5 = sum(vols[-7:-2]) / 5
         if avg_v5 > 0:
             factors["volume_money_flow"]["vol_ratio_15m"] = round(vols[-2] / avg_v5, 2)

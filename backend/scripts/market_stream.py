@@ -93,10 +93,14 @@ def stream_url(venue: str, symbol: str) -> str:
     return VENUE_ENDPOINTS[venue]
 
 
-def subscribe_payload(venue: str, symbol: str) -> Optional[Dict[str, Any]]:
-    """该所的订阅帧。"""
+def subscribe_payload(venue: str, symbol: str,
+                      channels: Sequence[str] = ("tickers",)) -> Optional[Dict[str, Any]]:
+    """该所的订阅帧（支持 `tickers` / `books5` / `trades` 多频道订阅）。"""
     if venue == "okx":
-        return {"op": "subscribe", "args": [{"channel": "tickers", "instId": symbol}]}
+        chans = [str(c).strip() for c in (channels or ("tickers",)) if str(c).strip()]
+        if not chans:
+            chans = ["tickers"]
+        return {"op": "subscribe", "args": [{"channel": ch, "instId": symbol} for ch in chans]}
     raise KeyError(f"未知场所：{venue}")
 
 
@@ -144,10 +148,33 @@ def parse_frame(venue: str, raw: Any, *, now_ms: Optional[int] = None) -> Dict[s
             if event:
                 out["control"] = f"okx {event}"
             arg = payload.get("arg") if isinstance(payload.get("arg"), dict) else {}
+            channel = str(arg.get("channel") or "tickers")
             for row in payload.get("data") or []:
                 if not isinstance(row, dict):
                     continue
-                tick = _tick("okx", row.get("instId") or arg.get("instId"), row.get("last"),
+                inst = row.get("instId") or arg.get("instId")
+                if channel == "books5":
+                    bids = row.get("bids") or []
+                    asks = row.get("asks") or []
+                    b1 = _num(bids[0][0]) if bids and isinstance(bids[0], (list, tuple)) and bids[0] else None
+                    a1 = _num(asks[0][0]) if asks and isinstance(asks[0], (list, tuple)) and asks[0] else None
+                    mid = ((b1 + a1) * 0.5) if (b1 is not None and a1 is not None) else (b1 or a1)
+                    tick = _tick("okx", inst, mid, kind="books5", exchange_ms=row.get("ts"), now_ms=now_ms)
+                    if tick is not None:
+                        tick["bid"] = b1
+                        tick["ask"] = a1
+                        tick["bids5"] = bids[:5]
+                        tick["asks5"] = asks[:5]
+                        out["ticks"].append(tick)
+                    continue
+                if channel == "trades":
+                    tick = _tick("okx", inst, row.get("px"), kind="trade", exchange_ms=row.get("ts"), now_ms=now_ms)
+                    if tick is not None:
+                        tick["side"] = row.get("side")
+                        tick["sz"] = _num(row.get("sz"))
+                        out["ticks"].append(tick)
+                    continue
+                tick = _tick("okx", inst, row.get("last"),
                              kind="ticker", exchange_ms=row.get("ts"), now_ms=now_ms)
                 if tick is None:
                     out["error"] = "okx tickers 帧里没有可解析的 last"
@@ -360,11 +387,136 @@ def probe(*, venues: Sequence[str] = ("okx",),
                                       now_ms=now())
         except Exception as exc:
             health.note_error(venue, f"{type(exc).__name__}: {exc}", now_ms=now())
-    snap = health.snapshot(now_ms=now())
+    cur_ms = now()
+    snap = health.snapshot(now_ms=cur_ms)
     snap["buffers"] = buffer.sizes()
+    snap["alerts"] = evaluate_stream_alerts(buffer, now_ms=cur_ms)
     if snapshot_path:
         snap["written"] = write_snapshot(snapshot_path, snap)
     return snap
+
+
+def evaluate_stream_alerts(
+    buffer: TickBuffer,
+    *,
+    depeg_pct: float = 0.015,
+    btc_crash_pct: float = -3.0,
+    window_ms: int = 900_000,
+    now_ms: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """检查内存流式缓冲中是否存在稳定币脱锚或 BTC 闪崩（<= window_ms）。"""
+    ts = int(now_ms if now_ms is not None else _now_ms())
+    alerts: List[Dict[str, Any]] = []
+    with buffer._lock:
+        snapshot_keys = list(buffer._ticks.keys())
+        by_key = {k: list(buffer._ticks[k]) for k in snapshot_keys}
+
+    for k, series in by_key.items():
+        if not series:
+            continue
+        last_t = series[-1]
+        sym = str(last_t.get("symbol") or "").upper()
+        last_px = float(last_t.get("price") or 0.0)
+        if last_px <= 0:
+            continue
+        if any(st in sym for st in ("USDC-", "USDT-", "DAI-")) and abs(last_px - 1.0) >= float(depeg_pct):
+            alerts.append({
+                "type": "stablecoin_depeg",
+                "symbol": sym,
+                "price": last_px,
+                "ts_ms": ts,
+                "detail": f"稳定币 {sym} 偏离锚定价 {last_px:.4f} (>={depeg_pct*100:.2f}%)",
+            })
+        if sym.startswith("BTC-"):
+            cutoff = ts - max(60_000, int(window_ms))
+            win_pts = [float(x.get("price") or 0.0) for x in series if int(x.get("local_ms") or ts) >= cutoff and float(x.get("price") or 0.0) > 0]
+            if len(win_pts) >= 2:
+                hi = max(win_pts)
+                drop = (last_px - hi) / hi * 100.0
+                if drop <= float(btc_crash_pct):
+                    alerts.append({
+                        "type": "btc_flash_crash",
+                        "symbol": sym,
+                        "price": last_px,
+                        "drop_pct": round(drop, 2),
+                        "ts_ms": ts,
+                        "detail": f"流式监测 BTC {window_ms // 60000}m 窗口回撤 {drop:.2f}%",
+                    })
+    return alerts
+
+
+def run_stream_sidecar(
+    *,
+    symbols: Sequence[str] = ("BTC-USDT-SWAP", "ETH-USDT-SWAP"),
+    channels: Sequence[str] = ("tickers", "books5"),
+    snapshot_path: Optional[str] = None,
+    stop_event: Optional[threading.Event] = None,
+    connect_factory: Any = None,
+    max_reconnects: Optional[int] = None,
+    recv_timeout_s: float = 2.0,
+    flush_interval_s: float = 3.0,
+    now: Any = _now_ms,
+) -> Dict[str, Any]:
+    """常驻自动重连行情流旁车：实时订阅 tickers/books5/trades 并写入健康+预警快照。"""
+    if connect_factory is None:
+        from websockets.sync.client import connect as connect_factory  # type: ignore[no-redef]
+
+    health = StreamHealth()
+    buffer = TickBuffer()
+    reconnects = 0
+    backoff = 1.0
+    last_snap: Dict[str, Any] = {}
+
+    while True:
+        if stop_event is not None and stop_event.is_set():
+            break
+        if max_reconnects is not None and reconnects > int(max_reconnects):
+            break
+        url = stream_url("okx", symbols[0] if symbols else "BTC-USDT-SWAP")
+        try:
+            with connect_factory(url, open_timeout=8, close_timeout=3) as ws:
+                backoff = 1.0
+                for sym in symbols:
+                    pl = subscribe_payload("okx", venue_symbol("okx", sym), channels=channels)
+                    if pl is not None:
+                        ws.send(json.dumps(pl))
+                last_flush = 0.0
+                while stop_event is None or not stop_event.is_set():
+                    try:
+                        raw = ws.recv(timeout=recv_timeout_s)
+                    except TimeoutError:
+                        continue
+                    except Exception:
+                        break
+                    cur_ms = now()
+                    parsed = parse_frame("okx", raw, now_ms=cur_ms)
+                    for tick in parsed["ticks"]:
+                        buffer.put(tick)
+                    health.note_frame("okx", ticks=len(parsed["ticks"]), error=parsed["error"], now_ms=cur_ms)
+                    if snapshot_path and (time.monotonic() - last_flush) >= flush_interval_s:
+                        last_snap = health.snapshot(now_ms=cur_ms)
+                        last_snap["buffers"] = buffer.sizes()
+                        last_snap["alerts"] = evaluate_stream_alerts(buffer, now_ms=cur_ms)
+                        write_snapshot(snapshot_path, last_snap)
+                        last_flush = time.monotonic()
+        except Exception as exc:
+            health.note_error("okx", f"{type(exc).__name__}: {exc}", now_ms=now())
+        reconnects += 1
+        if max_reconnects is not None and reconnects > int(max_reconnects):
+            break
+        if stop_event is not None and stop_event.wait(min(30.0, backoff)):
+            break
+        elif stop_event is None:
+            time.sleep(min(30.0, backoff))
+        backoff = min(30.0, backoff * 2.0)
+
+    final_ms = now()
+    final_snap = health.snapshot(now_ms=final_ms)
+    final_snap["buffers"] = buffer.sizes()
+    final_snap["alerts"] = evaluate_stream_alerts(buffer, now_ms=final_ms)
+    if snapshot_path:
+        final_snap["written"] = write_snapshot(snapshot_path, final_snap)
+    return final_snap
 
 
 def _main(argv: Optional[Sequence[str]] = None) -> int:

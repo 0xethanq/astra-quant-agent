@@ -37,9 +37,17 @@ CIO 模型被要求在每个标的的决策里给出 `adopted_role`（采纳了�
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 
 __all__ = ["build_alias_candidates", "resolve_adopted_role"]
+
+#: 否定/驳回前缀：先剥离「驳回/否决/拒绝/不采纳 + 别名」片段，防止先序子串扫描把驳回对象当成采纳对象。
+_NEGATION_RE = re.compile(
+    r"(?:驳回|否决|拒绝|不采纳|未采纳|淘汰|放弃|reject(?:ed|ing)?|dismiss(?:ed)?|override[sd]?)"
+    r"\s*(?:[:：]?\s*)(?:trader_[a-z_]+|交易员\s*[A-Za-z]|Trader\s+[A-Za-z]|稳健型|动能型|量化型)",
+    re.IGNORECASE,
+)
 
 #: role_id 关键字 → 追加的别名（中文/英文/风格名）。
 #: 顺序即 `reasoning` 文本反查时的试探顺序；键之间是互斥的（`if/elif` 语义）。
@@ -77,8 +85,8 @@ def resolve_adopted_role(dec: Dict[str, Any], roles: Dict[str, Any],
     if ar is None or str(ar).strip() == "" or str(ar).strip().lower() == "none":
         if act == "WAIT":
             return "REJECT_ALL"
-        # Attempt to resolve from reasoning text
-        reasoning_text = str(dec.get("reasoning", ""))
+        # Attempt to resolve from reasoning text (strip explicit rejection clauses first)
+        reasoning_text = _NEGATION_RE.sub(" ", str(dec.get("reasoning", "")))
         for r_k in trader_keys:
             r_name = roles.get(r_k, {}).get("name", "")
             for alias in build_alias_candidates(r_k, r_name):

@@ -596,18 +596,29 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
             round2_budget = max(2.0, min(rem * 0.40, rem - min(CIO_MIN_ARBITRATION_TIME, max(MIN_SAFE_REASONING_TIME, rem * 0.5))))
             with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(trader_keys))) as pool:
                 debate_futures = {}
-                dispute_header = f"【核心争议对抗标的清单】: {', '.join(disputed_symbols)}（多空存在严重方向撕裂）"
+                dispute_header = f"【核心争议对抗标的清单】: {', '.join(disputed_symbols)}（多空存在严重方向撕裂，仅限争议标的辩论）"
+                dispute_bases = {str(s).split("-")[0].strip().upper() for s in disputed_symbols if s}
                 for k in trader_keys:
-                    my_prop = trader_proposals.get(k, {}).get("content", "（该交易员第一轮未提交有效提案）")
+                    raw_my_prop = str(trader_proposals.get(k, {}).get("content", "（该交易员第一轮未提交有效提案）"))
+                    my_lines = [
+                        ln for ln in raw_my_prop.splitlines()
+                        if any(db in ln.upper() for db in dispute_bases) or ln.strip().startswith(("#", "【", "{"))
+                    ]
+                    my_prop = "\n".join(my_lines) if my_lines else raw_my_prop
                     debate_peers_list = [dispute_header]
                     for pk in trader_keys:
                         if pk != k:
                             p_res = trader_proposals.get(pk, {})
                             p_id = p_res.get("proposal_id", f"{pk}_prop")
                             p_name = p_res.get("role_name", pk)
+                            p_raw = str(p_res.get("content", "（未提交）"))
+                            p_lines = [
+                                ln for ln in p_raw.splitlines()
+                                if any(db in ln.upper() for db in dispute_bases) or ln.strip().startswith(("#", "【", "{"))
+                            ]
+                            p_slice = "\n".join(p_lines) if p_lines else p_raw[:800]
                             debate_peers_list.append(
-                                f"=== 【{p_name}】(提案标识: {p_id}) ===\n"
-                                f"{p_res.get('content', '（未提交）')}"
+                                f"=== 【{p_name}】(提案标识: {p_id}) ===\n{p_slice}"
                             )
                     peers_text = "\n\n".join(debate_peers_list)
                     debate_futures[pool.submit(
@@ -731,6 +742,15 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
             f"{consensus_docket}"
         )
 
+    try:
+        from astra_backend.council.attribution import compute_council_seat_performance, format_seat_scorecard
+        _data_root = os.environ.get("ASTRA_DATA_DIR") or "data"
+        _scorecard = format_seat_scorecard(compute_council_seat_performance(_data_root))
+        if _scorecard:
+            docket_content = f"{docket_content}\n\n{_scorecard}"
+    except Exception:
+        pass
+
     # CIO Final Review & Funding Verdict
     rem = deadline - time.time()
     if rem < MIN_SAFE_REASONING_TIME:
@@ -819,7 +839,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         temperature=cio_temperature,
         response_format={"type": "json_object"},
         timeout=cio_timeout,
-        allow_fallback=False,  # CIO 终审同理由登记模型作答；整链失败由上层降级单模型决策
+        allow_fallback=True,  # CIO 终审开启安全回退链，避免单一上游抖动导致整场辩论失败
     )
 
     brain_output = _parse_cio_json_object(content)

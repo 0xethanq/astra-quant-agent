@@ -20,9 +20,12 @@ def _capture_extra_pre_state() -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     try:
         from scripts.instrument_pool import load_instruments
-        out["instruments"] = [i.get("instId") for i in load_instruments() if isinstance(i, dict)]
+        full_pool = [i for i in load_instruments() if isinstance(i, dict)]
+        out["instruments"] = [i.get("instId") for i in full_pool]
+        out["instruments_full"] = full_pool
     except Exception:
         out["instruments"] = []
+        out["instruments_full"] = []
     try:
         from astra_backend.trading_session_store import load_trading_session
         out["trading_session"] = load_trading_session()
@@ -279,7 +282,7 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
             script_path = deps.ROOT / "scripts" / "self_improvement_engine.py"
             if not script_path.is_file():
                 raise ValueError("未找到 self_improvement_engine.py")
-            cp = run_script(script_path, timeout=90, label="agent-evolution", env=dict(os.environ))
+            cp = run_script(script_path, timeout=240, label="agent-evolution", env=dict(os.environ))
             audit_record("agent.ops.evolution", "success" if cp.returncode == 0 else "failed", {"actor": actor, "via": "agent", "rc": cp.returncode})
             if cp.returncode != 0:
                 raise ValueError(f"自进化复盘退出码 {cp.returncode}")
@@ -503,6 +506,15 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
         except Exception:
             pass
 
+    if isinstance(pre.get("instruments_full"), list) and pre["instruments_full"]:
+        try:
+            from scripts.instrument_pool import save_instruments
+
+            save_instruments(pre["instruments_full"])
+            details.append(f"已恢复标的池配置（{len(pre['instruments_full'])} 项）")
+        except Exception:
+            pass
+
     if isinstance(pre.get("evolution_config"), dict) and pre["evolution_config"]:
         try:
             from astra_backend.evolution_config import save_evolution_config
@@ -543,3 +555,25 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
         "details": details,
         "state_summary": build_state_summary(),
     }
+
+
+def ingest_evolution_proposal(store: AgentStore, queue_path: Optional[Path] = None, *, session_id: str = "evolution-auto") -> Optional[Dict[str, Any]]:
+    """将自进化影子评估筛出的待审批候选参数桥接为 AgentStore 审批提案。"""
+    from astra_backend import dependencies as deps
+
+    path = queue_path or (deps.DATA_DIR / "evolution_proposals_queue.json")
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or not payload.get("recommendation"):
+        return None
+    rec = payload["recommendation"]
+    return store.create_proposal(
+        session_id=session_id,
+        title=f"自进化影子验证提升提案 ({payload.get('generated_at') or 'latest'})",
+        summary=f"Shadow eval 净期望提升 {rec.get('delta_expectancy_r', 0):+.3f}R，建议人工审核采纳",
+        items=[],
+    )

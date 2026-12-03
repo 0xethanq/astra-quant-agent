@@ -207,15 +207,11 @@ class RsiTest(unittest.TestCase):
                                f, safe_float=_sf)
         self.assertEqual(f["trend_momentum"]["rsi_14"], 0.0)
 
-    def test_flat_gives_99_by_convention(self):
-        """全平：`avg_g == avg_l == 0` → `avg_l > 0` 不成立 → `rs = 100` → RSI = **99.0**。
-
-        **这是既有约定，既不是"正确"也不是 50** —— 记下来免得后人以为该是 50
-        或 100。（我第一版正是这么以为的，两条都写错。）
-        """
+    def test_flat_gives_50_when_zero_movement(self):
+        """P0-5 修复：全平零波动 K 线（`avg_g == avg_l == 0`）应返回中性 50.0 而非 99.0 假超买。"""
         f = _factors()
         compute_15m_indicators(_series([100.0] * 20, spread=_TIGHT), f, safe_float=_sf)
-        self.assertEqual(f["trend_momentum"]["rsi_14"], 99.0)
+        self.assertEqual(f["trend_momentum"]["rsi_14"], 50.0)
 
     def test_rsi_uses_last_14_diffs(self):
         closes = [100.0] * 6 + [100.0 + i for i in range(1, 15)]
@@ -396,7 +392,7 @@ class WiringTest(unittest.TestCase):
         """**核心**：取数必须留在门面 —— 否则 patch.object 缝断掉。"""
         facade_src = FACADE.read_text(encoding="utf-8")
         mod_src = MODULE.read_text(encoding="utf-8")
-        self.assertIn('fetch_candles(inst_id, bar="15m", limit=24)', facade_src)
+        self.assertIn('fetch_candles(inst_id, bar="15m", limit=qf.VWAP_WINDOW_15M)', facade_src)
         # ⚠️ 用**AST 导入**判定，不用文本：本模块的 docstring **故意**提到
         # `fetch_candles(...)` 作为"这个调用留在门面"的说明。文本匹配会误报
         # （这是本阶段第四次栽在同一处 —— 见 §40.7 的教训）。

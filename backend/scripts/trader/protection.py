@@ -89,10 +89,13 @@ def ai_tightens_stop(instruction, position):
 
 
 def ratcheted_trailing_stop(*, is_long, entry_px, atr, prec, peak_profit_px,
-                            old_sl, tier1_breakeven_trigger, tier2_lock_trigger):
+                            old_sl, tier1_breakeven_trigger, tier2_lock_trigger,
+                            peak_price=None, chandelier_atr_mult: float = 0.0):
     """按峰值浮盈把保底止损**单向**推进，返回 `(dynamic_floor_sl, stage_desc)`。
 
-    - 峰值浮盈 >= `tier2_lock_trigger`（2.2x ATR）：锁 1.0x ATR 大波段利润。
+    - 峰值浮盈 >= `tier2_lock_trigger`（2.2x ATR）：锁 1.0x ATR 大波段利润；若传入
+      `peak_price` 与 `chandelier_atr_mult > 0`，进一步按吊灯止损 `peak - mult * ATR`
+      持续上移保护利润（与 Tier-2 取更优边界，严格单向不退回）。
     - 否则若 >= `tier1_breakeven_trigger`（1.5x ATR）：推到保本（+0.20% 成本垫），
       以覆盖 taker 费。
     - 两者都不满足：维持原止损（`old_sl`）。
@@ -105,6 +108,11 @@ def ratcheted_trailing_stop(*, is_long, entry_px, atr, prec, peak_profit_px,
     stage_desc = None
     if peak_profit_px >= tier2_lock_trigger:
         locked = round(entry_px + 1.0 * atr, prec) if is_long else round(entry_px - 1.0 * atr, prec)
+        if peak_price is not None and float(chandelier_atr_mult or 0.0) > 0 and float(peak_price or 0.0) > 0:
+            _pk = float(peak_price)
+            _mult = float(chandelier_atr_mult)
+            _chand = round(_pk - _mult * atr, prec) if is_long else round(_pk + _mult * atr, prec)
+            locked = max(locked, _chand) if is_long else min(locked, _chand)
         dynamic_floor_sl = max(dynamic_floor_sl, locked) if is_long else min(dynamic_floor_sl, locked)
         stage_desc = f"锁定大波段利润 (保底止损 {dynamic_floor_sl})"
     elif peak_profit_px >= tier1_breakeven_trigger:

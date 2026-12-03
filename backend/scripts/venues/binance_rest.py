@@ -10,9 +10,21 @@ from astra_backend.exchanges.binance import BinanceAPIError, BinanceAdapter
 from astra_backend.math_utils import safe_float
 
 try:
-    from scripts.okx_runtime import OKXEnvironment, current_environment
+    from scripts.okx_runtime import (
+        OKXEnvironment,
+        _LAST_BALANCE_EQUITY,
+        current_environment,
+        last_balance_equity,
+        record_balance_equity as _record_balance_equity,
+    )
 except ImportError:  # pragma: no cover - scripts/ on sys.path
-    from okx_runtime import OKXEnvironment, current_environment
+    from okx_runtime import (
+        OKXEnvironment,
+        _LAST_BALANCE_EQUITY,
+        current_environment,
+        last_balance_equity,
+        record_balance_equity as _record_balance_equity,
+    )
 
 logger = logging.getLogger("binance_rest")
 
@@ -190,7 +202,7 @@ def balances(ccy: str | None = None, *, env: OKXEnvironment | None = None) -> li
     wallet_s = _fmt_num(wallet) or "0"
     avail_s = _fmt_num(avail) or "0"
     upl_s = _fmt_num(upl) or "0"
-    return [{
+    res = [{
         "totalEq": eq_s,
         "details": [{
             "ccy": "USDT",
@@ -201,6 +213,8 @@ def balances(ccy: str | None = None, *, env: OKXEnvironment | None = None) -> li
             "upl": upl_s,
         }],
     }]
+    _record_balance_equity(res)
+    return res
 
 
 def positions(

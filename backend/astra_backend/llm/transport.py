@@ -392,7 +392,16 @@ def _attempt_llm_call(
             and cand.get("api_format", "openai_chat") == "openai_chat"
             and any(kw in err_b.lower() for kw in ["reasoning_effort", "temperature", "response_format", "invalid parameter"])
         ):
-            fb_payload = {"model": cand["model"], "messages": messages}
+            _err_low = err_b.lower()
+            fb_payload = dict(payload)
+            _stripped = False
+            for _opt_key in ("reasoning_effort", "temperature", "response_format"):
+                if _opt_key in _err_low and _opt_key in fb_payload:
+                    fb_payload.pop(_opt_key, None)
+                    _stripped = True
+            if not _stripped or "invalid parameter" in _err_low:
+                for _opt_key in ("reasoning_effort", "temperature", "response_format"):
+                    fb_payload.pop(_opt_key, None)
             fb_req = urllib.request.Request(endpoint, data=json.dumps(fb_payload).encode("utf-8"), headers=headers)
             try:
                 with urllib.request.urlopen(fb_req, timeout=effective_timeout) as fb_resp:

@@ -165,8 +165,12 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         _decision_source, _adopted_role = resolve_decision_attribution(inst_id)
         _policy_ver = str(f.get("policy_version") or "").strip()
         _policy_hash = str(f.get("policy_hash") or "").strip()
-        if not _policy_ver or not _policy_hash:
+        _thesis_card = None
+        _entry_score = None
+        if not _policy_ver or not _policy_hash or _thesis_card is None:
             try:
+                import json as _json
+                import os as _os
                 import sys as _sys
                 from scripts.trader.close_evidence import resolve_policy_attribution as _resolve_policy_attr
                 _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
@@ -175,6 +179,16 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
                     _cv, _ch = _resolve_policy_attr(inst_id, cache_path=_cache_p)
                     _policy_ver = _policy_ver or _cv
                     _policy_hash = _policy_hash or _ch
+                    if _os.path.isfile(_cache_p):
+                        with open(_cache_p, "r", encoding="utf-8") as _cf:
+                            _c_row = (_json.load(_cf) or {}).get(inst_id) or {}
+                        if isinstance(_c_row, dict):
+                            _c_dec = _c_row.get("decision") or {}
+                            _c_ctx = _c_row.get("market_context") or {}
+                            if isinstance(_c_dec.get("thesis_card"), dict):
+                                _thesis_card = _c_dec["thesis_card"]
+                            if _c_ctx.get("composite_alpha_score") is not None:
+                                _entry_score = _c_ctx.get("composite_alpha_score")
             except Exception:
                 pass
         _init_pos_side = "long" if is_long else "short"
@@ -195,6 +209,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             "adopted_role": _adopted_role,
             "strategy_tag": strat_tag if strat_tag != "⚪ 观望" else ("🌊 顺势回踩" if is_long else "⚡ 阻力抛压"),
             "market_regime": f.get("market_regime") or "UNKNOWN",
+            **({"thesis_card": _thesis_card} if _thesis_card else {}),
+            **({"entry_score": _entry_score} if _entry_score is not None else {}),
             "entryPx": entry_px,
             "entryTs": now_ts,
             "entryTime": timestamp_full,
@@ -245,6 +261,18 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         t["policy_version"] = f.get("policy_version")
         t["policy_hash"] = f.get("policy_hash", "")
     t["currentSz"] = pos_sz
+    # 若之前挂过金字塔加仓限价单，仅当持仓实际放大时才递增 scale_count 并刷新 entry_sz/TP1
+    _psi = t.get("pending_scale_in")
+    if isinstance(_psi, dict):
+        _base_sz = safe_float(_psi.get("base_sz"))
+        if _base_sz > 0 and pos_sz > _base_sz + max(1e-9, _base_sz * 0.01):
+            t["scale_count"] = int(t.get("scale_count", 0) or 0) + 1
+            t["entry_sz"] = pos_sz
+            t["entryPx"] = entry_px
+            t["scale_out_tp"] = _freeze_tp1_from_entry(
+                entry_px, atr, is_long, prec, initial_stop_px=t.get("initialStopPx")
+            )
+            t.pop("pending_scale_in", None)
     if "entryTs" not in t:
         t["entryTs"] = now_ts
 
@@ -398,6 +426,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             peak_profit_px=peak_profit_px, old_sl=old_sl,
             tier1_breakeven_trigger=tier1_breakeven_trigger,
             tier2_lock_trigger=tier2_lock_trigger,
+            peak_price=t.get("highWaterMark"),
+            chandelier_atr_mult=1.5,
         )
         if stage_desc:
             t["stage_desc"] = stage_desc
@@ -453,6 +483,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             peak_profit_px=peak_profit_px, old_sl=old_sl,
             tier1_breakeven_trigger=tier1_breakeven_trigger,
             tier2_lock_trigger=tier2_lock_trigger,
+            peak_price=t.get("lowWaterMark"),
+            chandelier_atr_mult=1.5,
         )
         if stage_desc:
             t["stage_desc"] = stage_desc

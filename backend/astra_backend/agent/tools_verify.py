@@ -77,17 +77,56 @@ def _build_live_snapshot_market_context() -> tuple[str, Dict[str, Any]]:
     if not instruments:
         meta["missing"].append("因子快照")
         lines.append("- —（因子快照不可用，禁止臆造行情）")
-    for item in instruments:
-        momentum = item.get("trend_momentum") if isinstance(item.get("trend_momentum"), dict) else {}
-        vol = item.get("volatility_channel") if isinstance(item.get("volatility_channel"), dict) else {}
-        flow = item.get("volume_money_flow") if isinstance(item.get("volume_money_flow"), dict) else {}
-        smart = item.get("smart_money_derivatives") if isinstance(item.get("smart_money_derivatives"), dict) else {}
-        lines.append(
-            f"- {item.get('instId', '—')}: 现价 ${item.get('price', '—')} ({item.get('chg24h', '—')}%), "
-            f"ADX={momentum.get('adx_1h', '—')}, RSI={momentum.get('rsi_14', '—')}, 趋势={momentum.get('trend_regime', '—')}, "
-            f"1H ATR={vol.get('atr_1h', '—')}, CMF={flow.get('cmf_1h', '—')}, "
-            f"聪明钱多头={smart.get('weighted_long_pct', '—')}%"
-        )
+    else:
+        # 优先复用与实盘主脑同一套提示词构建器 `construct_full_market_prompt` 以消除两套提示词漂移
+        try:
+            from scripts import ai_brain_trader as _abt
+            from scripts.brain.prompt import construct_full_market_prompt
+            avail_usdt = None
+            if isinstance(account, dict) and account.get("avail_eq") not in (None, ""):
+                try:
+                    avail_usdt = float(account["avail_eq"])
+                except (TypeError, ValueError):
+                    avail_usdt = None
+            unified_prompt = construct_full_market_prompt(
+                instruments,
+                active_positions_detail=positions,
+                pending_orders_detail=pending,
+                current_time_str=snap_ts,
+                usdt_available=avail_usdt,
+                safe_float=_abt.safe_float,
+                sl_atr_mult_for=_abt._sl_atr_mult_for,
+                build_risk_budget_text=_abt.build_risk_budget_text,
+                active_profile=_abt.active_profile,
+                apply_module_layout=lambda p, prof, slot, desc, context=None: (context or {}).get("market_matrix", ""),
+                system_version=_abt.__version__,
+                ai_memory_md_file=_abt.AI_MEMORY_MD_FILE,
+                ai_memory_file=_abt.AI_MEMORY_FILE,
+                news_sentiment_file=_abt.NEWS_SENTIMENT_FILE,
+                max_leverage=_abt.MAX_LEVERAGE,
+                min_leverage=_abt.MIN_LEVERAGE,
+                max_scale_in_count=_abt.MAX_SCALE_IN_COUNT,
+                min_scale_in_confidence=_abt.MIN_SCALE_IN_CONFIDENCE,
+                max_margin_equity_ratio=_abt.MAX_MARGIN_EQUITY_RATIO,
+            )
+            if unified_prompt and unified_prompt.strip():
+                meta["factor_time"] = snap_ts or None
+                meta["instruments"] = len(instruments)
+                meta["prompt_source"] = "construct_full_market_prompt"
+                return unified_prompt, meta
+        except Exception:
+            pass
+        for item in instruments:
+            momentum = item.get("trend_momentum") if isinstance(item.get("trend_momentum"), dict) else {}
+            vol = item.get("volatility_channel") if isinstance(item.get("volatility_channel"), dict) else {}
+            flow = item.get("volume_money_flow") if isinstance(item.get("volume_money_flow"), dict) else {}
+            smart = item.get("smart_money_derivatives") if isinstance(item.get("smart_money_derivatives"), dict) else {}
+            lines.append(
+                f"- {item.get('instId', '—')}: 现价 ${item.get('price', '—')} ({item.get('chg24h', '—')}%), "
+                f"ADX={momentum.get('adx_1h', '—')}, RSI={momentum.get('rsi_14', '—')}, 趋势={momentum.get('trend_regime', '—')}, "
+                f"1H ATR={vol.get('atr_1h', '—')}, CMF={flow.get('cmf_1h', '—')}, "
+                f"聪明钱多头={smart.get('weighted_long_pct', '—')}%"
+            )
 
     meta["factor_time"] = snap_ts or None
     meta["instruments"] = len(instruments)
@@ -268,13 +307,67 @@ def _run_portfolio_variant(
     risk_values: Dict[str, Any],
     capital_per_asset: float = 10000.0,
 ) -> Dict[str, Any]:
+    """使用零前视 PointInTimeReplayEngine + Walk-Forward 执行真实策略与参数回测对照；短序列兜底 legacy。"""
+    from scripts.backtest.llm_replay import run_deterministic_walk_forward
+
+    risk_pct = float(risk_values.get("ASTRA_RISK_PER_TRADE_RATIO", 0.02))
+    min_rr = float(risk_values.get("ASTRA_MIN_RISK_REWARD", 2.0))
+    min_conf = float(risk_values.get("ASTRA_MIN_ENTRY_CONFIDENCE", 68.0))
+    # 将置信度门槛平滑映射至确定性因子信号分数门限（约 24~55）
+    alpha_thresh = max(20.0, min(55.0, (min_conf - 40.0)))
+
+    # 将 dict 列表规整为 PointInTimeReplayEngine 标准 list[ts, o, h, l, c, vol]
+    sym_rows: Dict[str, List[List[Any]]] = {}
+    for sym, rows in candles_by_symbol.items():
+        converted: List[List[Any]] = []
+        for r in rows:
+            if isinstance(r, (list, tuple)) and len(r) >= 5:
+                converted.append([int(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5] if len(r) > 5 else 0.0)])
+            elif isinstance(r, dict):
+                converted.append([
+                    int(r.get("ts") or 0),
+                    float(r.get("open") or r.get("o") or 0.0),
+                    float(r.get("high") or r.get("h") or 0.0),
+                    float(r.get("low") or r.get("l") or 0.0),
+                    float(r.get("close") or r.get("c") or 0.0),
+                    float(r.get("vol") or 0.0),
+                ])
+        if len(converted) >= 60:
+            sym_rows[sym] = converted
+
+    if sym_rows:
+        wf = run_deterministic_walk_forward(
+            sym_rows,
+            initial_balance=capital_per_asset * len(sym_rows),
+            risk_per_trade_pct=risk_pct,
+            alpha_entry_threshold=alpha_thresh,
+            tp_rr=min_rr,
+            n_folds=3,
+        )
+        oos = wf.get("oos_summary") or {}
+        if int(oos.get("total_trades") or 0) > 0 or wf.get("folds"):
+            return {
+                "engine": "PointInTimeReplayEngine+WalkForward",
+                "portfolio": {
+                    "total_return_pct": round(float(oos.get("total_return_pct", 0.0)), 3),
+                    "win_rate_pct": round(float(oos.get("win_rate_pct", 0.0)), 2),
+                    "profit_factor": round(float(oos.get("profit_factor", 0.0)), 3),
+                    "max_drawdown_pct": round(float(oos.get("max_drawdown_pct", 0.0)), 3),
+                    "sharpe_ratio": round(float(oos.get("sharpe_ratio", 0.0)), 3),
+                    "avg_r_multiple": round(float(oos.get("expectancy_r", 0.0)), 3),
+                    "rank_ic": float(oos.get("rank_ic", 0.0)),
+                    "total_trades": int(oos.get("total_trades", 0)),
+                    "gatekeeper_filtered_count": 0,
+                },
+                "folds": wf.get("folds") or [],
+                "by_symbol": {},
+            }
+
+    # 短样本兜底回落
     from scripts.backtest.metrics import aggregate_portfolio
     from scripts.backtest_engine import BacktestEngine
 
-    risk_pct = float(risk_values.get("ASTRA_RISK_PER_TRADE_RATIO", 0.02))
-    min_conf = float(risk_values.get("ASTRA_MIN_ENTRY_CONFIDENCE", 75.0)) / 100.0
-    min_rr = float(risk_values.get("ASTRA_MIN_RISK_REWARD", 2.0))
-
+    min_conf_ratio = float(risk_values.get("ASTRA_MIN_ENTRY_CONFIDENCE", 75.0)) / 100.0
     asset_results: Dict[str, Any] = {}
     combined_trades: List[Dict[str, Any]] = []
     total_final = 0.0
@@ -285,7 +378,7 @@ def _run_portfolio_variant(
         engine = BacktestEngine(
             initial_capital=capital_per_asset,
             risk_per_trade_pct=risk_pct,
-            min_confidence_gate=min_conf,
+            min_confidence_gate=min_conf_ratio,
             min_rr_gate=min_rr,
         )
         summary = engine.run(candles)
@@ -302,7 +395,7 @@ def _run_portfolio_variant(
         total_gatekeeper_filtered=total_filtered,
         combined_trades=combined_trades,
     )
-    return {"portfolio": portfolio, "by_symbol": asset_results}
+    return {"engine": "legacy_fallback", "portfolio": portfolio, "by_symbol": asset_results}
 
 
 def _tool_backtest_risk_comparison(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -413,7 +506,7 @@ VERIFY_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     },
     {
         "name": "backtest_risk_comparison",
-        "description": "只读回测对比：拉取真实 OKX 历史 K 线，对比当前风控参数与候选风控参数（1R风险/最小置信度/最小盈亏比）的收益率、胜率、最大回撤与 Sharpe 差异。",
+        "description": "只读回测对比：拉取真实 OKX 历史 K 线（或本地 Warehouse），基于零前视 PointInTimeReplayEngine+Walk-Forward 对比当前风控参数与候选风控参数差异。",
         "parameters": {
             "type": "object",
             "required": ["candidate_risk_values"],
@@ -425,11 +518,51 @@ VERIFY_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "walk_forward_backtest",
+        "description": "只读 Layer-1 Walk-Forward 回测验证：评估本地/拉取历史 K 线上各风控参数与因子阈值组合的样本外 Rank IC 与期望收益 R。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "symbols": {"type": "array", "items": {"type": "string"}},
+                "alpha_entry_threshold": {"type": "number", "description": "因子入场阈值（默认 28.0）"},
+                "tp_rr": {"type": "number", "description": "止盈目标盈亏比（默认 2.4）"},
+                "limit": {"type": "integer", "description": "K线数量（60~300，默认180）"},
+            },
+        },
+    },
 ]
+
+
+def _tool_walk_forward_backtest(args: Dict[str, Any]) -> Dict[str, Any]:
+    from scripts.backtest_engine import fetch_okx_candles
+    from scripts.backtest.llm_replay import run_deterministic_walk_forward
+    from scripts.instrument_pool import load_instruments
+
+    raw_symbols = args.get("symbols")
+    symbols = [str(s).strip().upper() for s in raw_symbols if str(s).strip()][:4] if isinstance(raw_symbols, list) and raw_symbols else [str(i.get("instId")) for i in load_instruments()[:3] if i.get("instId")]
+    if not symbols:
+        symbols = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"]
+    limit = max(60, min(int(args.get("limit") or 180), 300))
+    sym_rows: Dict[str, List[List[Any]]] = {}
+    for sym in symbols:
+        c = fetch_okx_candles(sym, bar="1H", limit=limit)
+        if c and len(c) >= 60:
+            sym_rows[sym] = [[int(r["ts"]), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("vol") or 0.0)] if isinstance(r, dict) else list(r) for r in c]
+    if not sym_rows:
+        return {"ok": False, "error": "无法获取 >=60 根历史 1H K 线"}
+    wf = run_deterministic_walk_forward(
+        sym_rows,
+        alpha_entry_threshold=float(args.get("alpha_entry_threshold") or 28.0),
+        tp_rr=float(args.get("tp_rr") or 2.4),
+    )
+    return {"ok": True, "symbols": list(sym_rows.keys()), **wf}
+
 
 _VERIFY_HANDLERS = {
     "dry_run_decision_preview": _tool_dry_run_decision_preview,
     "backtest_risk_comparison": _tool_backtest_risk_comparison,
+    "walk_forward_backtest": _tool_walk_forward_backtest,
 }
 
 

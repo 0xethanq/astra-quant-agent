@@ -38,7 +38,13 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from astra_backend.okx_broker import effective_tag
-from scripts.okx_runtime import OKXEnvironment, current_environment
+from scripts.okx_runtime import (
+    OKXEnvironment,
+    _LAST_BALANCE_EQUITY,
+    current_environment,
+    last_balance_equity,
+    record_balance_equity as _record_balance_equity,
+)
 
 
 def _venue_delegate():
@@ -66,6 +72,7 @@ __all__ = [
     "pending_orders", "orders_history", "fills",
     "position", "positions", "balances", "bills", "positions_history", "ticker", "funding_rate",
     "place_algo_oco", "cancel_algo_orders", "amend_algo_sl", "pending_algo_orders",
+    "last_balance_equity", "_record_balance_equity", "_LAST_BALANCE_EQUITY",
 ]
 
 _ATTRIBUTED_ORDER_PATHS = frozenset({
@@ -527,8 +534,12 @@ def position(inst_id: str, *, inst_type: str = "SWAP", env: OKXEnvironment | Non
 
 def balances(ccy: str | None = None, *, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
     if (vd := _venue_delegate()) is not None:
-        return vd.balances(ccy=ccy, env=env)
-    return request("GET", "/api/v5/account/balance", {"ccy": ccy}, env=env)
+        res = vd.balances(ccy=ccy, env=env)
+        _record_balance_equity(res)
+        return res
+    res = request("GET", "/api/v5/account/balance", {"ccy": ccy}, env=env)
+    _record_balance_equity(res)
+    return res
 
 
 def bills(*, inst_type: str | None = None, inst_id: str | None = None, mgn_mode: str | None = None,

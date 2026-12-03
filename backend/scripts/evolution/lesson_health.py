@@ -202,6 +202,7 @@ def score_cohort(rows) -> Optional[Dict[str, Any]]:
         "net_pnl": round(total, 2),
         "expectancy_norm": round(expectancy_norm, 4),
         "low_confidence": low_confidence,
+        "effective_ttl_days": 21 if (n >= 12 and health >= 75.0) else (4 if health < 58.0 else 10),
     }
 
 
@@ -314,6 +315,13 @@ def refresh_lesson_health(lessons, *, closed_trades,
             fresh["sample_size"] = scored["sample_size"]
             fresh["health_basis"] = scored["basis"]
             fresh["health_scored_at"] = now_str
+            # 健康弹性半衰期 + 试用期晋升：高分高样本延寿至 21d，低分缩至 4d；达 65 分且样本充足退出 probation
+            if "effective_ttl_days" in scored:
+                fresh["ttl_days"] = int(scored["effective_ttl_days"])
+            if fresh.get("status") == "probation" and scored["health_score"] >= 65.0 and scored["sample_size"] >= 8:
+                fresh["status"] = "active"
+            elif fresh.get("enabled", True) and scored["health_score"] < 60.0 and scored["sample_size"] >= min_sample:
+                fresh["status"] = "probation"
             if old_health is None or abs(old_health - scored["health_score"]) >= 0.05:
                 changes.append({
                     "id": fresh.get("id"), "action": "rescore",

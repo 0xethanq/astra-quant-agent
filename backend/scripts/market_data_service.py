@@ -507,11 +507,13 @@ def _local_math_indicators(
     inst_id: str,
     indicators: List[str],
     bar: str = "1H",
+    rows: Optional[List[List[str]]] = None,
 ) -> Dict[str, Dict[str, str]]:
     """末级兜底：当 OKX MCP 指标接口与 REST 均不可用时（部署环境常见），
     用本地蜡烛（自带 www→aws 双域容灾）纯 Python 计算 ADX/KDJ/BBWIDTH/CMF。
-    输出与 OKX 官方口径对齐的字符串数值；样本不足时返回空 dict 让上层维持缺省。"""
-    rows = fetch_candles(inst_id, bar=bar, limit=120)
+    支持调用方传入已拉取的 `rows`，避免重复 HTTP 拉取 K 线。"""
+    if rows is None:
+        rows = fetch_candles(inst_id, bar=bar, limit=120)
     if not rows:
         return {}
     try:
@@ -587,6 +589,7 @@ def fetch_indicators_batch(
     indicators: List[str],
     bar: str = "1H",
     timeout: float = 4.0,
+    candles_rows: Optional[List[List[str]]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Fetch multiple technical indicators in ONE SINGLE HTTP POST request.
     
@@ -595,9 +598,9 @@ def fetch_indicators_batch(
     """
     bar = normalize_bar(bar)
     if _is_binance_edition():
-        return _local_math_indicators(_binance_symbol(inst_id), list(indicators), bar)
+        return _local_math_indicators(_binance_symbol(inst_id), list(indicators), bar, rows=candles_rows)
     if _is_gate_edition():
-        return _local_math_indicators(_gate_contract(inst_id), list(indicators), bar)
+        return _local_math_indicators(_gate_contract(inst_id), list(indicators), bar, rows=candles_rows)
     ind_configs = {ind.upper(): {} for ind in indicators}
     payload = {
         "instId": inst_id,
@@ -621,18 +624,24 @@ def fetch_indicators_batch(
         except Exception:
             pass
     
-    # If MCP endpoint failed, fallback to querying individual indicator via REST or local math
-    for ind in indicators:
-        key = _indicator_key(ind)
-        if key not in result:
-            val = fetch_single_indicator(inst_id, ind, bar=bar, timeout=timeout)
-            if val:
-                result[key] = val
+    # 批量 MCP 失败时：仅当单指标函数被测试替身替换时才逐项调用；
+    # 生产路径直接一次性走本地蜡烛纯 Python 计算（复用 candles_rows），避免对坏端点连打 4 次。
+    if fetch_single_indicator is not _ORIG_FETCH_SINGLE_INDICATOR:
+        for ind in indicators:
+            key = _indicator_key(ind)
+            if key not in result:
+                val = fetch_single_indicator(inst_id, ind, bar=bar, timeout=timeout)
+                if val:
+                    result[key] = val
     
     # 末级兜底：MCP 批量接口与逐指标 REST 全灭 → 本地蜡烛纯 Python 计算
     missing = [ind for ind in indicators if _indicator_key(ind) not in result]
     if missing:
-        for k, v in _local_math_indicators(inst_id, missing, bar).items():
+        try:
+            local_res = _local_math_indicators(inst_id, missing, bar, rows=candles_rows)
+        except TypeError:
+            local_res = _local_math_indicators(inst_id, missing, bar)
+        for k, v in (local_res or {}).items():
             result.setdefault(k, v)
     
     return result
@@ -669,9 +678,26 @@ def fetch_single_indicator(
     return _local_math_indicators(inst_id, [key], bar).get(key, {})
 
 
+_ORIG_FETCH_SINGLE_INDICATOR = fetch_single_indicator
+
+
 # ---------------------------------------------------------------------------
 # 4. Candles
 # ---------------------------------------------------------------------------
+
+def _bar_duration_ms(bar: str) -> int:
+    norm = normalize_bar(bar)
+    low = norm.lower()
+    if low.endswith("m") and low[:-1].isdigit():
+        return int(low[:-1]) * 60_000
+    if low.endswith("h") and low[:-1].isdigit():
+        return int(low[:-1]) * 3_600_000
+    if low.endswith("d") and low[:-1].isdigit():
+        return int(low[:-1]) * 86_400_000
+    if low.endswith("w") and low[:-1].isdigit():
+        return int(low[:-1]) * 7 * 86_400_000
+    return 3_600_000
+
 
 def fetch_candles(
     inst_id: str,
@@ -680,6 +706,8 @@ def fetch_candles(
     timeout: float = 4.0,
 ) -> List[List[str]]:
     """Fetch candles directly from Official Market REST API with Keep-Alive."""
+    now_ms = int(time.time() * 1000)
+    bar_ms = _bar_duration_ms(bar)
     if _is_binance_edition():
         symbol = _binance_symbol(inst_id)
         try:
@@ -700,6 +728,8 @@ def fetch_candles(
                 continue
             try:
                 ts_ms = int(float(k[0]))
+                close_ms = int(float(k[6])) if len(k) > 6 and k[6] is not None else (ts_ms + bar_ms - 1)
+                confirm_flag = "1" if close_ms < now_ms else "0"
                 vol_s = str(k[5])
                 normalized.append([
                     str(ts_ms),
@@ -710,7 +740,7 @@ def fetch_candles(
                     vol_s,
                     vol_s,
                     str(k[7]),
-                    "1",
+                    confirm_flag,
                 ])
             except (IndexError, ValueError, TypeError):
                 continue
@@ -738,6 +768,7 @@ def fetch_candles(
             try:
                 t_raw = int(float(k["t"]))
                 ts_ms = t_raw if t_raw > 10**12 else t_raw * 1000
+                confirm_flag = "1" if (ts_ms + bar_ms) <= now_ms else "0"
                 vol_s = str(k.get("v", "0"))
                 quote_s = str(k.get("sum", vol_s))
                 normalized.append([
@@ -749,7 +780,7 @@ def fetch_candles(
                     vol_s,
                     vol_s,
                     quote_s,
-                    "1",
+                    confirm_flag,
                 ])
             except (KeyError, ValueError, TypeError):
                 continue

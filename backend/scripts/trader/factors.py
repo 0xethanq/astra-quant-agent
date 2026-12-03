@@ -125,6 +125,12 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         if p.get("instId") == inst_id:
             pos_val = float(p.get("pos", 0))
             if pos_val != 0:
+                _pos_ct = float(p["ctVal"]) if p.get("ctVal") else float(item["ctVal"] or 1.0)
+                _pos_avg = float(p.get("avgPx", 0) or 0.0)
+                _pos_lev = max(1.0, float(p.get("lever", 3) or 3.0))
+                _pos_margin = safe_float(p.get("margin") or p.get("imr") or p.get("initialMargin"))
+                if _pos_margin <= 0 and _pos_avg > 0 and _pos_ct > 0:
+                    _pos_margin = round(abs(pos_val) * _pos_ct * _pos_avg / _pos_lev, 4)
                 f["position"] = {
                     "instId": inst_id,
                     "name": name,
@@ -135,6 +141,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                     "upl": float(p.get("upl", 0)),
                     "uplRatio": float(p.get("uplRatio", 0) or 0),
                     "lever": p.get("lever", "3"),
+                    "margin": _pos_margin,
                     "venue": str(p.get("venue") or p.get("exchange") or _active_venue()).lower(),
                     "exchange": str(p.get("venue") or p.get("exchange") or _active_venue()).lower(),
                     # ⚠️ 单位覆盖（历史外所行容错）：若持仓记录自带该场所的原生单位

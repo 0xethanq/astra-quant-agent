@@ -157,8 +157,24 @@ def build_position_lines(active_positions_detail: Optional[List[Dict[str, Any]]]
             if _venue_key not in _orphan_seen:
                 _orphan_seen.add(_venue_key)
                 _prot_txt += _orphan_legs_text(p)
+            _thesis_txt = ""
+            _tc = p.get("thesis_card")
+            if isinstance(_tc, dict):
+                _tc_parts = []
+                if _tc.get("setup_type"):
+                    _tc_parts.append(f"型态={_tc['setup_type']}")
+                if _tc.get("invalidation_condition"):
+                    _tc_parts.append(f"失效条件={_tc['invalidation_condition']}")
+                _e_sc, _c_sc = p.get("entry_score"), p.get("live_alpha_score")
+                _e_rg, _c_rg = p.get("entry_regime"), p.get("current_regime")
+                if _e_sc is not None and _c_sc is not None:
+                    _tc_parts.append(f"Alpha分={_e_sc}→{_c_sc}")
+                if _e_rg and _c_rg and _e_rg != _c_rg:
+                    _tc_parts.append(f"体制迁移={_e_rg}→{_c_rg}")
+                if _tc_parts:
+                    _thesis_txt = " | 入场假设: " + ", ".join(_tc_parts)
             pos_lines.append(
-                f"- {v_badge}标的: {inst_name} | 方向: {side} {p.get('lever', p.get('leverage', '3'))}x | 开仓均价: {p.get('avgPx')} | 当前价: {cur_px} | 浮盈: {p.get('upl')} U (ROI: {round(safe_float(p.get('uplRatio')) * 100, 2)}%){profit_desc}{hold_desc} | 动态止损线: {sl_px} | 目标止盈: {tp_px} | 状态: {stage_desc}{_prot_txt}"
+                f"- {v_badge}标的: {inst_name} | 方向: {side} {p.get('lever', p.get('leverage', '3'))}x | 开仓均价: {p.get('avgPx')} | 当前价: {cur_px} | 浮盈: {p.get('upl')} U (ROI: {round(safe_float(p.get('uplRatio')) * 100, 2)}%){profit_desc}{hold_desc} | 动态止损线: {sl_px} | 目标止盈: {tp_px} | 状态: {stage_desc}{_prot_txt}{_thesis_txt}"
             )
     else:
         pos_lines.append("[MISSING_CONTEXT:account_positions]" if active_positions_detail is None else "当前无任何在途持仓敞口 (100% 现金空仓状态)")

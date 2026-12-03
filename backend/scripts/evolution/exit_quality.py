@@ -68,7 +68,14 @@ def _num(value) -> Optional[float]:
 
 
 def _side(value) -> str:
-    return _SIDE_ALIASES.get(str(value or "").strip().lower(), "")
+    s = str(value or "").strip().lower()
+    if s in _SIDE_ALIASES:
+        return _SIDE_ALIASES[s]
+    if "long" in s or s.startswith("多"):
+        return "long"
+    if "short" in s or s.startswith("空"):
+        return "short"
+    return ""
 
 
 def _pct(values) -> Optional[float]:

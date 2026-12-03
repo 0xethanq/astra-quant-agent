@@ -11,6 +11,7 @@
 | `own_records.py` | **己仓对账**：交易所实况 × 本方台账 holding 行 → 逐仓归属判定（`own` / `stale_closed` 账实不符 / `mismatch` / `untracked` / `ledger_unavailable`）。**`untracked` 与 `ledger_unavailable` 是『不可判定』，绝不是『外部仓』** | 无（台账路径可注入；纯计算） |
 | `cooldowns.py` | **止损冷却单一事实源**：读冷却状态（损坏≠缺失）/ 是否仍在冷却 / 只读展示面 | 无（路径与时长由调用方传入） |
 | `venue_gate.py` | **OKX 入场闸门**：同向敞口拒开 / 持仓模式只读体检 | 无（纯计算；持仓、模式探针由调用方注入，探针可为惰性可调用） |
+| `portfolio_risk.py` | **组合联合风险与 MTM 回撤**：相关性调整在险 `portfolio_correlated_risk_r`、盯市日内净盈亏 `compute_mtm_daily_drawdown_usdt`、资金费率保本线 | 无（纯函数） |
 
 > `venue_gate.py`（2026-09-28 三所平权，现已收口为 OKX 专用）解决的是
 > **同一套闸门被实现两遍、只有一遍接了 OKX**：敞口判据与持仓模式体检原本内联在
@@ -76,6 +77,12 @@ from .risk_gates import (
 from .venue_gate import (
     venue_entry_gate,
 )
+from .portfolio_risk import (
+    portfolio_correlated_risk_r,
+    compute_mtm_daily_drawdown_usdt,
+    funding_drag_pct,
+    funding_aware_breakeven_pct,
+)
 # 结构优化阶段 4·B3 第五十刀：止损冷却的**单一事实源**。
 # `circuit_breaker` 与 `scripts/ai_factor_trader` 的同名函数现在都是转调这里的薄壳。
 from .cooldowns import (
@@ -113,4 +120,8 @@ __all__ = [
     "clamp_margin",
     "check_total_exposure",
     "venue_entry_gate",
+    "portfolio_correlated_risk_r",
+    "compute_mtm_daily_drawdown_usdt",
+    "funding_drag_pct",
+    "funding_aware_breakeven_pct",
 ]

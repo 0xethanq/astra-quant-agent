@@ -4,7 +4,8 @@ import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_ENVIRONMENTS = {"demo", "live"}
@@ -146,3 +147,49 @@ def current_environment(values: Mapping[str, str] | None = None) -> OKXEnvironme
     otherwise the live LIVE/DEMO selection. Signed REST callers must use this
     instead of calling selected_environment() directly."""
     return _FROZEN_ENVIRONMENT or selected_environment(values)
+
+
+_LAST_BALANCE_EQUITY: dict[str, Any] = {}
+
+
+def last_balance_equity(max_age_seconds: float = 180.0) -> dict[str, Any] | None:
+    """Return the most recently observed account equity/available snapshot from ``balances()``."""
+    snap = dict(_LAST_BALANCE_EQUITY)
+    if not snap:
+        return None
+    if max_age_seconds > 0 and (time.time() - float(snap.get("ts") or 0.0)) > max_age_seconds:
+        return None
+    return snap
+
+
+def record_balance_equity(rows: Any) -> None:
+    """Record account total equity / USDT available balance from a normalized balances() payload."""
+    if not isinstance(rows, list) or not rows:
+        return
+    head = rows[0] if isinstance(rows[0], dict) else {}
+    try:
+        total_eq = float(head.get("totalEq") or 0.0)
+    except (TypeError, ValueError):
+        total_eq = 0.0
+    usdt_eq = 0.0
+    usdt_avail = 0.0
+    for d in head.get("details") or []:
+        if isinstance(d, dict) and str(d.get("ccy") or "").upper() == "USDT":
+            try:
+                usdt_eq = float(d.get("eq") or 0.0)
+            except (TypeError, ValueError):
+                usdt_eq = 0.0
+            try:
+                usdt_avail = float(d.get("availBal") or 0.0)
+            except (TypeError, ValueError):
+                usdt_avail = 0.0
+            break
+    eq = total_eq if total_eq > 0 else usdt_eq
+    if eq > 0 or usdt_avail > 0:
+        _LAST_BALANCE_EQUITY.clear()
+        _LAST_BALANCE_EQUITY.update({
+            "ts": time.time(),
+            "total_eq": eq,
+            "usdt_eq": usdt_eq,
+            "usdt_avail": usdt_avail,
+        })

@@ -21,6 +21,9 @@
 """
 from __future__ import annotations
 
+import threading
+import time
+from collections import deque
 from typing import Any, Dict, List, Optional, Sequence
 
 #: 由**协议格式**决定的端点路径。这些值写在条目上不影响行为（transport 会主动清空），
@@ -193,3 +196,61 @@ def dead_model_ids(report: Dict[str, Any]) -> List[str]:
         if codes & DEAD_CODES or (item or {}).get("status") == "dead":
             out.append(str(model_id))
     return out
+
+
+# ── 运行时滑动窗口熔断器（防死模型在连续周期内反复拖垮 120s 预算）───────────────
+_CIRCUIT_LOCK = threading.Lock()
+_CIRCUIT_WINDOWS: Dict[str, deque] = {}
+_CIRCUIT_OPEN_UNTIL: Dict[str, float] = {}
+
+
+def reset_runtime_circuits() -> None:
+    """清空所有运行态熔断计数（主要用于单元测试隔离）。"""
+    with _CIRCUIT_LOCK:
+        _CIRCUIT_WINDOWS.clear()
+        _CIRCUIT_OPEN_UNTIL.clear()
+
+
+def record_runtime_outcome(
+    model_id: str,
+    *,
+    ok: bool,
+    window_size: int = 5,
+    threshold: int = 3,
+    cooldown_s: float = 180.0,
+    now: Optional[float] = None,
+) -> None:
+    """记录单个模型调用成败；连续或滑窗内累计 `threshold` 次失败则短熔断 `cooldown_s` 秒。"""
+    key = str(model_id or "").strip()
+    if not key:
+        return
+    ts = float(now if now is not None else time.monotonic())
+    with _CIRCUIT_LOCK:
+        if ok:
+            _CIRCUIT_WINDOWS.pop(key, None)
+            _CIRCUIT_OPEN_UNTIL.pop(key, None)
+            return
+        win = _CIRCUIT_WINDOWS.get(key)
+        if win is None or win.maxlen != max(1, int(window_size)):
+            win = deque(maxlen=max(1, int(window_size)))
+            _CIRCUIT_WINDOWS[key] = win
+        win.append(ts)
+        if len(win) >= max(1, int(threshold)):
+            _CIRCUIT_OPEN_UNTIL[key] = ts + max(1.0, float(cooldown_s))
+
+
+def is_model_circuit_open(model_id: str, *, now: Optional[float] = None) -> bool:
+    """检查模型当前是否处于运行态熔断冷却窗口内；过期后自动半开恢复。"""
+    key = str(model_id or "").strip()
+    if not key:
+        return False
+    ts = float(now if now is not None else time.monotonic())
+    with _CIRCUIT_LOCK:
+        until = _CIRCUIT_OPEN_UNTIL.get(key)
+        if until is None:
+            return False
+        if ts >= until:
+            _CIRCUIT_OPEN_UNTIL.pop(key, None)
+            _CIRCUIT_WINDOWS.pop(key, None)
+            return False
+        return True

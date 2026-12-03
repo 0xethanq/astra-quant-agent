@@ -127,13 +127,28 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     ms = factors.get("microstructure") if isinstance(factors.get("microstructure"), dict) else {}
     sm = factors.get("smart_money_derivatives") if isinstance(factors.get("smart_money_derivatives"), dict) else {}
     vp = factors.get("volume_profile") if isinstance(factors.get("volume_profile"), dict) else {}
+    rs = factors.get("relative_strength") if isinstance(factors.get("relative_strength"), dict) else {}
 
     adx_raw = _pick(tm, "adx_1h")
     adx = _num(adx_raw)
     # ★ 2026-10「不许假数据」：RSI 缺失时**不许**用 50.0 兜底 ——
     #   50.0 会让下面趋势项凭空加分（趋势分本来就是在判方向，
     #   拿"中性=50"当方向证据是编造）。缺失 ⇒ 本项不计分。
-    rsi = _pick(tm, "rsi_14")
+    rsi_14_raw = _pick(tm, "rsi_14")
+    rsi_1h_raw = _pick(tm, "rsi_1h")
+    _rsi_1h_is_default = (
+        rsi_1h_raw is not _MISSING
+        and _num(rsi_1h_raw) == 50.0
+        and str(tm.get("rsi_zone") or "NEUTRAL") in ("NEUTRAL", "INSUFFICIENT_DATA")
+        and str(tm.get("rsi_divergence") or "NONE") in ("NONE", "INSUFFICIENT_DATA")
+        and str(tm.get("macd_momentum_state") or "NEUTRAL") in ("NEUTRAL", "INSUFFICIENT_DATA")
+    )
+    if rsi_1h_raw is not _MISSING and not _rsi_1h_is_default:
+        rsi = rsi_1h_raw
+    elif rsi_14_raw is not _MISSING:
+        rsi = rsi_14_raw
+    else:
+        rsi = _MISSING
 
     # ---------------------------------------------------------------------
     # 1. 趋势结构 (盘面 + 4H 宏观顺势防追高杀跌) —— ±15
@@ -253,14 +268,25 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
             score_deriv += 4.0
         elif lb == "LONG_CASCADE":         # 多头连环爆仓 ⇒ 短线下行压力
             score_deriv -= 4.0
+    elite_div = _pick(sm, "elite_divergence")
+    if elite_div is not _MISSING:
+        ed = str(elite_div)
+        if ed == "SMART_ACCUMULATION":
+            score_deriv += 4.0
+        elif ed == "RETAIL_TRAP":
+            score_deriv -= 4.0
     score += _cap(score_deriv, DERIVATIVES_ITEM_CAP)
 
     # ---------------------------------------------------------------------
     # 4. 订单流与 CVD 意图 (T0.5) —— ±15
     # ---------------------------------------------------------------------
     score_flow = 0.0
+    cvd_vol_r = _pick(mf, "cvd_vol_ratio_1h")
     cvd_1h = _pick(mf, "cvd_1h_usd")
-    if cvd_1h is not _MISSING:
+    if cvd_vol_r is not _MISSING:
+        # 成交额归一化 CVD 连续得分：|imbalance| >= 0.20 饱和到 ±6 分
+        score_flow += _cap(_num(cvd_vol_r) / 0.20 * 6.0, 6.0)
+    elif cvd_1h is not _MISSING:
         v = _num(cvd_1h)
         if v > 0:
             score_flow += 6.0
@@ -283,8 +309,11 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     score += _cap(score_flow, ORDERFLOW_ITEM_CAP)
 
     # ---------------------------------------------------------------------
-    # 5. 筹码中枢与均值回归 (T3) —— ±12
+    # 5. 筹码中枢与均值回归 (T3) —— ±12（强趋势扩张期弱化逆势 VWAP 惩罚，避免扼杀真突破）
+    #    注：regime 由外部 `classify_market_regime` 预先写入 `factors["market_regime"]`，
+    #    本模块保持零注入面（不 import 其他因子模块）。
     # ---------------------------------------------------------------------
+    regime_4state = str(factors.get("market_regime") or "")
     score_vp = 0.0
     band = _pick(vp, "vwap_extreme_band")
     if band is not _MISSING:
@@ -297,6 +326,8 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
             score_vp += 6.0
         elif b == "UPPER_VALUE_AREA":
             score_vp -= 6.0
+        if regime_4state == "TREND_EXPANSION":
+            score_vp *= 0.5
     score += _cap(score_vp, VALUE_AREA_ITEM_CAP)
 
     # ---------------------------------------------------------------------
@@ -330,7 +361,6 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     #    60天 1H 实证：4H 残差追涨 IC=-0.0669（负向噪音），而 24H 残差反向均值回归
     #    `-residual_ret_24h_pct` 的 +24h IC=+0.2069，故改用 24H 残差反追单计分。
     # ---------------------------------------------------------------------
-    rs = factors.get("relative_strength") if isinstance(factors.get("relative_strength"), dict) else {}
     score_rs = 0.0
     res_ret_24h = _pick(rs, "residual_ret_24h_pct")
     if res_ret_24h is not _MISSING:
@@ -345,8 +375,8 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     score += _cap(score_rs, 8.0)
 
     # ---------------------------------------------------------------------
-    # 阻尼：波动冲击（1H ATR% ≥ 4.0 或短长实现波动率陡增 ≥ 2.2）或流动性恶化（点差 > 15bps）⇒ ×0.8。
-    # 两者同时命中连乘。**费率拥挤不参与阻尼** —— 它走下面的方向性闸门，
+    # 阻尼：波动冲击（1H ATR% ≥ 4.0 或短长实现波动率陡增 ≥ 2.2）或流动性恶化（点差 > 15bps）⇒ ×0.8（单次阻尼）。
+    # **费率拥挤不参与阻尼** —— 它走下面的方向性闸门，
     # 否则"反拥挤"那笔最该做的交易会被连分一起缩掉。
     # ---------------------------------------------------------------------
     atr_pct_1h = _num(_pick(vc, "atr_1h_pct"))
@@ -372,11 +402,25 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
         or zone_s == "OVERSOLD_NO_CHASE"
         or band_s == "LOWER_EXTREME"
     )
-    long_ok = (score >= SCORE_SIGNAL_THRESHOLD and adx >= ADX_SIGNAL_THRESHOLD
+    chop_long_reversion = (
+        regime_4state == "CHOP_MEAN_REVERSION"
+        and band_s == "LOWER_EXTREME"
+        and zone_s in ("RANGE_OVERSOLD", "BULL_PULLBACK_BUY")
+        and adx > 0.0
+        and adx < ADX_SIGNAL_THRESHOLD
+    )
+    chop_short_reversion = (
+        regime_4state == "CHOP_MEAN_REVERSION"
+        and band_s == "UPPER_EXTREME"
+        and zone_s in ("RANGE_OVERBOUGHT", "BEAR_RALLY_SELL")
+        and adx > 0.0
+        and adx < ADX_SIGNAL_THRESHOLD
+    )
+    long_ok = (score >= SCORE_SIGNAL_THRESHOLD and (adx >= ADX_SIGNAL_THRESHOLD or chop_long_reversion)
                and crowded_block != "BUY_LONG"
                and not long_overextended
                and macro_4h != "BEAR")
-    short_ok = (score <= -SCORE_SIGNAL_THRESHOLD and adx >= ADX_SIGNAL_THRESHOLD
+    short_ok = (score <= -SCORE_SIGNAL_THRESHOLD and (adx >= ADX_SIGNAL_THRESHOLD or chop_short_reversion)
                 and crowded_block != "SELL_SHORT"
                 and not short_overextended
                 and macro_4h != "BULL")

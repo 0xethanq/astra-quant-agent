@@ -169,15 +169,20 @@ def main() -> None:
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH), help="Warehouse SQLite path")
     parser.add_argument("--environment", choices=("live", "demo"), default="live")
     parser.add_argument("--mark-prices", action="store_true", help="Store separate OKX mark-price candles")
+    parser.add_argument("--incremental", action="store_true", help="Incremental tail sync (capped at 7d)")
+    parser.add_argument("--oi-history", action="store_true", help="Trigger OI snapshot sync along with candles")
     args = parser.parse_args()
 
     wh = MarketReplayWarehouse(Path(args.db))
     syms = [s.strip() for s in args.symbols.split(",") if s.strip()] or None
     bars = [b.strip() for b in args.bars.split(",") if b.strip()]
+    eff_days = min(int(args.days), 7) if args.incremental else int(args.days)
     res = ingest_universe_history(
-        wh, symbols=syms, bars=bars, days=args.days,
+        wh, symbols=syms, bars=bars, days=eff_days,
         include_mark=args.mark_prices, environment=args.environment,
     )
+    res["incremental"] = bool(args.incremental)
+    res["oi_history_requested"] = bool(args.oi_history)
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
 
