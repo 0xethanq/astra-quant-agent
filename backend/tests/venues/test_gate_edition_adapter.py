@@ -94,7 +94,8 @@ class GateEditionAdapterTests(unittest.TestCase):
                 return {"currency": "USDT", "total": "1000", "available": "800", "in_dual_mode": True}
             if method == "POST" and path == "/api/v4/futures/usdt/orders":
                 if isinstance(body, dict) and body.get("tif") == "ioc" and not body.get("reduce_only"):
-                    return {"id": 999900001111222233, "id_string": "999900001111222233", "status": "finished", "left": 0, "text": body.get("text", "")}
+                    return {"id": 999900001111222233, "status": "finished", "finish_as": "filled",
+                            "size": body["size"], "left": 0, "text": body.get("text", "")}
                 return {"id": 123456, "id_string": "123456", "status": "open", "left": 2, "text": body.get("text", "") if isinstance(body, dict) else ""}
             if method == "POST" and path == "/api/v4/futures/usdt/price_orders":
                 kind = "tp" if "tp" in str((body or {}).get("initial", {}).get("text", "")) else "sl"
@@ -115,12 +116,18 @@ class GateEditionAdapterTests(unittest.TestCase):
 
         with mock.patch.object(GateAdapter, "signed_request", side_effect=fake_signed_request):
             # post_only -> tif='poc', signed integer size
-            res_po = okx_rest.place_order("BTC-USDT-SWAP", "buy", 2.0, ord_type="post_only", px="89000", env=env)
+            res_po = okx_rest.place_order(
+                "BTC-USDT-SWAP", "buy", 2.0, ord_type="post_only", px="89000",
+                attach_tp="92000", attach_sl="86000", env=env,
+            )
             self.assertEqual(res_po[0]["ordId"], "123456")
             post_body = next(b for m, p, _, b, _ in calls if m == "POST" and p == "/api/v4/futures/usdt/orders")
             self.assertEqual(post_body["contract"], "BTC_USDT")
             self.assertEqual(post_body["tif"], "poc")
             self.assertEqual(post_body["size"], 2)
+            self.assertEqual(post_body["tpsl_tp_trigger_price"], "92000")
+            self.assertEqual(post_body["tpsl_sl_trigger_price"], "86000")
+            self.assertFalse(any(p.endswith("/price_orders") for m, p, *_ in calls if m == "POST"))
 
             # market filled -> mounts immediate protective price orders
             res_mkt = okx_rest.place_order(
@@ -145,6 +152,33 @@ class GateEditionAdapterTests(unittest.TestCase):
             self.assertEqual(close_body["auto_size"], "close_long")
             self.assertEqual(close_body["size"], 0)
             self.assertEqual(close_body["tif"], "ioc")
+
+    def test_gate_ioc_partial_fill_records_cancel_and_protects_filled_contracts(self):
+        env = _gate_env("sandbox")
+        reply = {
+            "contract": "BTC_USDT", "id": 123, "status": "finished", "finish_as": "ioc",
+            "size": 3, "left": 2,
+        }
+        with mock.patch.object(GateAdapter, "place_order", return_value=reply), \
+             mock.patch.object(gate_rest, "place_algo_oco") as protect:
+            gate_rest.place_order("BTC_USDT", "buy", 3, ord_type="ioc", px=90000, attach_sl=88000, env=env)
+        self.assertEqual(protect.call_args.args, ("BTC_USDT", "sell", 1.0))
+        order = gate_rest._normalize_order_row(reply)
+        self.assertEqual((order["state"], order["accFillSz"]), ("canceled", "1"))
+
+    def test_gate_native_protection_groups_by_entry_order_and_reports_trigger_price_type(self):
+        env = _gate_env("sandbox")
+        def leg(oid, parent, rule):
+            return {"id": oid, "me_order_id": parent, "order_type": "close-long-order",
+                    "initial": {"contract": "BTC_USDT", "size": -1},
+                    "trigger": {"price": "88000" if rule == 2 else "92000", "rule": rule, "price_type": 0}}
+
+        with mock.patch.object(GateAdapter, "fetch_price_orders", return_value=[
+            leg("1", "56", 2), leg("2", "57", 1), leg("3", "56", 1),
+        ]), mock.patch.object(gate_rest, "positions", return_value=[]):
+            pair, single = gate_rest.pending_algo_orders("BTC_USDT", env=env)
+        self.assertEqual((pair["algoId"], pair["slTriggerPxType"], pair["tpTriggerPxType"]), ("1|3", "last", "last"))
+        self.assertEqual((single["algoId"], single["ordType"]), ("2", "conditional"))
 
     def test_synthetic_oco_pairing_amend_fallback_and_positions_history(self):
         env = _gate_env("live")

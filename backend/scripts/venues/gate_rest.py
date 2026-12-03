@@ -21,6 +21,7 @@ _GATE_PRICE_TYPE_MAP = {
     "mark": 1,
     "index": 2,
 }
+_GATE_PRICE_TYPE_NAMES = {code: name for name, code in _GATE_PRICE_TYPE_MAP.items()}
 
 
 def _not_configured_exc(msg: str):
@@ -122,10 +123,10 @@ def _normalize_order_row(raw: Mapping[str, Any]) -> dict[str, Any]:
     if status == "open":
         okx_state = "partially_filled" if filled > 0 else "live"
     elif status == "finished":
-        if finish_as in ("cancelled", "liquidated", "reduce_only", "ioc", "poc", "fok", "stp") and filled <= 0:
-            okx_state = "canceled"
-        else:
-            okx_state = "filled"
+        fully_filled = finish_as == "filled" or (
+            not finish_as and abs(size_signed) > 0 and raw.get("left") is not None and left_signed == 0
+        )
+        okx_state = "filled" if fully_filled else "canceled"
     else:
         okx_state = status or "live"
     tif = str(raw.get("tif") or "").strip().lower()
@@ -469,6 +470,21 @@ def place_order(
         tif = "gtc"
         price_val = float(px) if px not in (None, "") else None
 
+    tp_val, sl_val = attach_tp, attach_sl
+    if tp_val is None and sl_val is None and attach_algo_ords:
+        leg0 = attach_algo_ords[0]
+        tp_val, sl_val = leg0.get("tpTriggerPx"), leg0.get("slTriggerPx")
+
+    has_protection = not reduce_only and any(safe_float(v, 0.0) > 0 for v in (tp_val, sl_val))
+    # Gate activates order-level protection on fill using the latest trade price.
+    # Market and IOC fills keep the explicitly selected trigger price type below.
+    native_protection = {}
+    if tif in {"gtc", "poc"} and price_val is not None and has_protection:
+        if safe_float(tp_val, 0.0) > 0:
+            native_protection["tp_trigger_price"] = _fmt_num(tp_val)
+        if safe_float(sl_val, 0.0) > 0:
+            native_protection["sl_trigger_price"] = _fmt_num(sl_val)
+
     contracts = safe_float(size, 0.0)
     res = adapter.place_order(
         target,
@@ -479,6 +495,7 @@ def place_order(
         text=cl_ord_id or "",
         reduce_only=bool(reduce_only),
         env=selected,
+        **native_protection,
     )
     oid = str(res.get("id_string") or res.get("id") or "")
     out_row = {
@@ -491,23 +508,15 @@ def place_order(
         "venue": "gate",
     }
 
-    # Gate cannot attach TP/SL to resting orders; mount immediately if already filled (e.g. market/IOC)
-    tp_val = attach_tp
-    sl_val = attach_sl
-    if tp_val is None and sl_val is None and attach_algo_ords:
-        leg0 = dict(attach_algo_ords[0])
-        tp_val = leg0.get("tpTriggerPx")
-        sl_val = leg0.get("slTriggerPx")
-
-    is_filled = str(res.get("status") or "").lower() == "finished" and abs(safe_float(res.get("left"), 0.0)) < 1e-12
-    if is_filled and (tp_val is not None or sl_val is not None) and not reduce_only:
+    filled_contracts = safe_float(_normalize_order_row(res)["accFillSz"], 0.0) if res.get("left") is not None else 0.0
+    if has_protection and not native_protection and filled_contracts > 0:
         inferred_pos_side = str(pos_side or ("long" if str(side).lower() in ("buy", "long") else "short")).lower()
         close_side = "sell" if inferred_pos_side == "long" else "buy"
         try:
             place_algo_oco(
                 target,
                 close_side,
-                contracts,
+                filled_contracts,
                 pos_side=inferred_pos_side,
                 td_mode=td_mode,
                 tp_trigger_px=tp_val or 0,
@@ -645,13 +654,14 @@ def _infer_leg_role_and_side(
     trigger = raw.get("trigger") if isinstance(raw.get("trigger"), Mapping) else {}
     contract = str(initial.get("contract") or "")
     auto_sz = str(initial.get("auto_size") or "").strip().lower()
+    order_type = str(raw.get("order_type") or "").strip().lower()
     raw_size = safe_float(initial.get("size"), 0.0)
     text = str(initial.get("text") or "").lower()
     rule = int(safe_float(trigger.get("rule"), 0))
 
-    if auto_sz == "close_long":
+    if auto_sz == "close_long" or order_type == "close-long-order":
         pos_side = "long"
-    elif auto_sz == "close_short":
+    elif auto_sz == "close_short" or order_type == "close-short-order":
         pos_side = "short"
     elif raw_size < 0:
         pos_side = "long"
@@ -707,7 +717,7 @@ def pending_algo_orders(
     except Exception:
         pass
 
-    buckets: dict[tuple[str, str, float], dict[str, list[dict[str, Any]]]] = {}
+    buckets: dict[tuple[str, str, float, str], dict[str, list[dict[str, Any]]]] = {}
     for row in raw_rows:
         initial = row.get("initial") if isinstance(row.get("initial"), Mapping) else {}
         trigger = row.get("trigger") if isinstance(row.get("trigger"), Mapping) else {}
@@ -720,9 +730,12 @@ def pending_algo_orders(
             "id": oid,
             "px": trig_px,
             "cTime": int(c_sec * 1000) if c_sec > 0 else 0,
-            "price_type": trigger.get("price_type", 0),
+            "price_type": _GATE_PRICE_TYPE_NAMES.get(int(safe_float(trigger.get("price_type"), -1))),
         }
-        group = buckets.setdefault((contract, pos_side, round(covered, 8)), {"sl": [], "tp": []})
+        parent = str(row.get("me_order_id") or "") if row.get("order_type") in {
+            "close-long-order", "close-short-order",
+        } else ""
+        group = buckets.setdefault((contract, pos_side, round(covered, 8), parent), {"sl": [], "tp": []})
         if kind == "tp":
             group["tp"].append(entry)
         elif kind == "sl":
@@ -731,7 +744,7 @@ def pending_algo_orders(
             group["sl"].append(entry)
 
     out: list[dict[str, Any]] = []
-    for (contract, pos_side, covered), group in buckets.items():
+    for (contract, pos_side, covered, _parent), group in buckets.items():
         sl_legs = sorted(group["sl"], key=lambda r: (r["cTime"], r["id"]))
         tp_legs = sorted(group["tp"], key=lambda r: (r["cTime"], r["id"]))
         close_side = "sell" if pos_side == "long" else "buy"
@@ -752,6 +765,8 @@ def pending_algo_orders(
                 "actualSz": sz_str,
                 "slTriggerPx": sl_row["px"],
                 "tpTriggerPx": tp_row["px"],
+                "slTriggerPxType": sl_row["price_type"],
+                "tpTriggerPxType": tp_row["price_type"],
                 "slOrdPx": "-1",
                 "tpOrdPx": "-1",
                 "reduceOnly": "true",
@@ -771,6 +786,7 @@ def pending_algo_orders(
                 "sz": sz_str,
                 "actualSz": sz_str,
                 "slTriggerPx": sl_row["px"],
+                "slTriggerPxType": sl_row["price_type"],
                 "slOrdPx": "-1",
                 "reduceOnly": "true",
                 "state": "live",
@@ -789,6 +805,7 @@ def pending_algo_orders(
                 "sz": sz_str,
                 "actualSz": sz_str,
                 "tpTriggerPx": tp_row["px"],
+                "tpTriggerPxType": tp_row["price_type"],
                 "tpOrdPx": "-1",
                 "reduceOnly": "true",
                 "state": "live",

@@ -116,7 +116,7 @@ class BinanceEditionAdapterTests(unittest.TestCase):
                 tif = (params or {}).get("timeInForce")
                 otype = (params or {}).get("type")
                 if otype == "MARKET" and not (params or {}).get("reduceOnly"):
-                    return {"orderId": "999900001111222233", "clientOrderId": (params or {}).get("newClientOrderId", ""), "status": "FILLED"}
+                    return {"orderId": "999900001111222233", "status": "FILLED", "executedQty": "0.2"}
                 return {"orderId": "123456", "clientOrderId": (params or {}).get("newClientOrderId", ""), "status": "NEW", "timeInForce": tif}
             if method == "POST" and path == "/fapi/v1/algoOrder":
                 kind = "tp" if (params or {}).get("type") == "TAKE_PROFIT_MARKET" else "sl"
@@ -152,6 +152,9 @@ class BinanceEditionAdapterTests(unittest.TestCase):
                 "BTCUSDT", "sell", 0.2, ord_type="market", attach_tp="85000", attach_sl="92000", env=env
             )
             self.assertEqual(res_mkt[0]["status"], "FILLED")
+            market_params = next(p for m, path, p in calls if m == "POST" and path == "/fapi/v1/order"
+                                 and p["type"] == "MARKET")
+            self.assertEqual(market_params["newOrderRespType"], "RESULT")
             algo_posts = [p for m, path, p in calls if m == "POST" and path == "/fapi/v1/algoOrder"]
             self.assertEqual(len(algo_posts), 2)
             self.assertEqual({p["type"] for p in algo_posts}, {"TAKE_PROFIT_MARKET", "STOP_MARKET"})
@@ -181,6 +184,19 @@ class BinanceEditionAdapterTests(unittest.TestCase):
             hedge_p = next(p for m, path, p in calls if m == "POST" and path == "/fapi/v1/order")
             self.assertEqual(hedge_p["positionSide"], "LONG")
             self.assertNotIn("reduceOnly", hedge_p)
+
+    def test_binance_ioc_partial_fill_protects_only_the_executed_quantity(self):
+        env = _binance_env("demo")
+        with mock.patch.object(BinanceAdapter, "detect_position_mode", return_value="one_way"), \
+             mock.patch.object(BinanceAdapter, "place_order", return_value={
+                 "orderId": "123", "status": "EXPIRED", "executedQty": "0.01",
+             }) as place, mock.patch.object(binance_rest, "place_algo_oco") as protect:
+            rows = binance_rest.place_order(
+                "BTCUSDT", "buy", "0.05", ord_type="ioc", px=90000, attach_sl=88000, env=env,
+            )
+        self.assertTrue(place.call_args.kwargs["result_response"])
+        self.assertEqual(protect.call_args.args, ("BTCUSDT", "sell", 0.01))
+        self.assertEqual(rows[0]["ordId"], "123")
 
     def test_synthetic_oco_pairing_sl_ratchet_and_positions_history(self):
         env = _binance_env("live")

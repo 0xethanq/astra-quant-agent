@@ -587,6 +587,7 @@ class BinanceAdapter(BaseExchangeAdapter):
         reduce_only: bool = False,
         client_order_id: str = "",
         *,
+        result_response: bool = False,
         env: Any | None = None,
     ) -> Dict[str, Any]:
         selected = self._resolve_runtime_env(env)
@@ -606,6 +607,8 @@ class BinanceAdapter(BaseExchangeAdapter):
             "quantity": _fmt_decimal(qty_dec),
             "newClientOrderId": attributed_cid,
         }
+        if result_response:
+            params["newOrderRespType"] = "RESULT"
         ps_up = str(position_side or "").strip().upper()
         if ps_up in ("LONG", "SHORT"):
             # Hedge mode uses explicit positionSide and must NOT include reduceOnly

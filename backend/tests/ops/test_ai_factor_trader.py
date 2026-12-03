@@ -597,6 +597,14 @@ class SessionGateTests(_PortfolioHarness):
         self._run()
         self.assertIs(self.calls["disclosure"]["session"], self.MANAGE)
 
+    def test_cadence_skips_ai_with_its_own_log_label(self):
+        self._wire()
+        self._session(self.FULL)
+        self._patch("_should_throttle_ai_cadence", lambda: (True, "cadence"))
+        self._run()
+        self.assertEqual(self.calls["scan"]["restriction_label"], "决策周期节流")
+        self.assertNotIn("entry_scan", self.stages)
+
     def test_off_mode_stops_after_preflight_and_never_touches_positions(self):
         self._wire()
         self._session(self.OFF)

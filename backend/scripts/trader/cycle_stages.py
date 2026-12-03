@@ -398,7 +398,8 @@ def scan_risk_gates_and_ai_brain(*,
         read_cycle_health,
         real_pos_dict,
         save_trackers,
-        session_restricted=False):
+        session_restricted=False,
+        restriction_label="非交易时段"):
     """相位 4 前段：熔断判定 + 单标的保证金上限自适应 + 主脑批量扫描 + 池可信闸。
 
     段内不动控制流（无 return/break）：`executed_actions` 由**原地 append** 回传
@@ -467,8 +468,7 @@ def scan_risk_gates_and_ai_brain(*,
         except Exception as e:
             print(f"[AI Brain Batch Scan Warning] {e}")
     elif not cb_active and session_restricted:
-        # 窗口外：必须留下**一条可检索**的动作行，否则"这一轮为什么什么都没做"在日志里无从解释
-        executed_actions.append("[非交易时段] 跳过 AI 大模型决策与新开仓（机械风控照常）")
+        executed_actions.append(f"[{restriction_label}] 跳过 AI 大模型决策与新开仓（机械风控照常）")
 
     # 审计 P2-11：标的池不可信（文件损坏/为空/条目非法）时，旧实现会拿 10 币出厂默认
     # 清单继续开新仓 —— 管理员删掉的标的会因"文件坏了"重新被交易。这里 fail-closed：

@@ -613,6 +613,12 @@ def place_order(
             else:
                 explicit_pside = "LONG" if str(side).lower() in ("buy", "long") else "SHORT"
 
+    tp_val, sl_val = attach_tp, attach_sl
+    if tp_val is None and sl_val is None and attach_algo_ords:
+        leg0 = attach_algo_ords[0]
+        tp_val, sl_val = leg0.get("tpTriggerPx"), leg0.get("slTriggerPx")
+
+    has_protection = not reduce_only and any(safe_float(v, 0.0) > 0 for v in (tp_val, sl_val))
     qty_val = safe_float(size, 0.0)
     res = adapter.place_order(
         target,
@@ -624,6 +630,7 @@ def place_order(
         position_side=explicit_pside,
         reduce_only=bool(reduce_only),
         client_order_id=cl_ord_id or "",
+        result_response=has_protection and otype in {"market", "ioc"},
         env=selected,
     )
     oid = str(res.get("orderId") or "")
@@ -637,22 +644,15 @@ def place_order(
         "venue": "binance",
     }
 
-    tp_val = attach_tp
-    sl_val = attach_sl
-    if tp_val is None and sl_val is None and attach_algo_ords:
-        leg0 = dict(attach_algo_ords[0])
-        tp_val = leg0.get("tpTriggerPx")
-        sl_val = leg0.get("slTriggerPx")
-
-    is_filled = str(res.get("status") or "").strip().upper() == "FILLED"
-    if is_filled and (tp_val is not None or sl_val is not None) and not reduce_only:
+    filled_qty = safe_float(res.get("executedQty"), 0.0)
+    if has_protection and filled_qty > 0:
         inferred_pos_side = str(pos_side or ("long" if str(side).lower() in ("buy", "long") else "short")).lower()
         close_side = "sell" if inferred_pos_side == "long" else "buy"
         try:
             place_algo_oco(
                 target,
                 close_side,
-                qty_val,
+                filled_qty,
                 pos_side=inferred_pos_side,
                 td_mode=td_mode,
                 tp_trigger_px=tp_val or 0,

@@ -1329,6 +1329,7 @@ def execute_portfolio():
     _session = trading_session_state()
     print(_session_summary(_session))
     session_restricted = _session["mode"] == "manage_only"
+    restriction_label = "非交易时段"
     _trading_paused = (
         os.getenv("ASTRA_TRADING_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on")
         and os.getenv("ASTRA_SESSION_FORCE", "") != "1"
@@ -1336,11 +1337,13 @@ def execute_portfolio():
     if _trading_paused:
         print("[TRADING_PAUSED] ASTRA_TRADING_PAUSED=1 -> manage_only（已有持仓止损止盈照常维护，暂停新开仓）")
         session_restricted = True
+        restriction_label = "开仓总闸暂停"
     if not session_restricted:
         _cadence_skip, _cadence_msg = _should_throttle_ai_cadence()
         if _cadence_skip:
             print(_cadence_msg)
             session_restricted = True
+            restriction_label = "决策周期节流"
 
     # US-002 fail-closed entry gate: without a static V5 API Key for the frozen
     # cycle environment the engine must physically refuse to trade.
@@ -1459,7 +1462,9 @@ def execute_portfolio():
         read_cycle_health=read_cycle_health,
         real_pos_dict=real_pos_dict,
         save_trackers=save_trackers,
-        session_restricted=session_restricted    )
+        session_restricted=session_restricted,
+        restriction_label=restriction_label,
+    )
 
     # 交易时段窗口外（manage_only）：`brain_cache` 必为空 ⇒ 入场扫描只会逐标的打印
     # "本轮无有效新鲜 AI 决策，禁止开仓"然后 continue。既然一个仓位都开不出来，

@@ -574,6 +574,8 @@ class GateAdapter(BaseExchangeAdapter):
         *,
         auto_size: Optional[str] = None,
         close: bool = False,
+        tp_trigger_price: Optional[str] = None,
+        sl_trigger_price: Optional[str] = None,
         env: Any | None = None,
     ) -> Dict[str, Any]:
         inst = self.native_symbol(symbol)
@@ -607,6 +609,12 @@ class GateAdapter(BaseExchangeAdapter):
                 order["size"] = n if long_side else -n
         elif "size" not in order and (close or auto_size):
             order["size"] = 0
+
+        if not (reduce_only or close or auto_size):
+            if tp_trigger_price:
+                order["tpsl_tp_trigger_price"] = tp_trigger_price
+            if sl_trigger_price:
+                order["tpsl_sl_trigger_price"] = sl_trigger_price
 
         data = self.signed_request(
             "POST",
