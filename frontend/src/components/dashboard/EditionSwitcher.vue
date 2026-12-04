@@ -70,7 +70,7 @@ onBeforeUnmount(() => {
       v-if="canSwitch"
       ref="trigger"
       type="button"
-      class="inline-flex min-h-[var(--h-sm)] h-6 items-center gap-1 rounded-md border px-2 text-3xs font-mono font-semibold cursor-pointer transition-colors"
+      class="inline-flex min-h-[var(--h-sm)] h-7 items-center gap-1 rounded-md border px-2 text-xs font-mono font-semibold cursor-pointer transition-colors"
       :class="[
         compact ? 'max-w-[116px]' : '',
         open
@@ -94,7 +94,7 @@ onBeforeUnmount(() => {
 
     <span
       v-else
-      class="inline-flex h-6 items-center rounded-md border px-2 text-3xs font-mono font-medium select-none"
+      class="inline-flex h-7 items-center rounded-md border px-2 text-xs font-mono font-medium select-none"
       style="background-color: var(--surface-2); border-color: var(--line-2); color: var(--ink-3)"
     >
       {{ editionState.api_label }}
@@ -108,7 +108,7 @@ onBeforeUnmount(() => {
         tabindex="-1"
         role="menu"
         :aria-label="t('dash.shell.nav.editionSwitchAria')"
-        class="float-panel absolute start-0 top-8 z-[70] w-64 max-w-[calc(100vw-24px)] p-2 outline-none"
+        class="float-panel absolute start-0 top-9 z-[70] w-64 max-w-[calc(100vw-24px)] p-2 outline-none"
       >
         <p class="form-label px-2 py-1">{{ t('dash.shell.nav.editionsTitle') }}</p>
         <div class="space-y-0.5">

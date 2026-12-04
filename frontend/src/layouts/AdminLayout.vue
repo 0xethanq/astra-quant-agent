@@ -46,6 +46,12 @@ useRouteFocus();
 const collapsed = useLocalStorage('astra_admin_sidebar', false);
 const drawerOpen = ref(false);
 const tradingPaused = ref<boolean | null>(null);
+const stageRef = ref<HTMLElement | null>(null);
+const adminScrolled = ref(false);
+
+function syncAdminScroll() {
+  adminScrolled.value = !isImmersiveAgent.value && (stageRef.value?.scrollTop || 0) > 0;
+}
 
 const currentKey = computed(() => (route.name as string) || 'admin-agent');
 const isImmersiveAgent = computed(() => route.path === '/admin/agent');
@@ -110,7 +116,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('astra:control-plane-changed', onControlPlaneChanged);
 });
 
-watch(() => route.path, () => (drawerOpen.value = false));
+watch(() => route.path, () => {
+  drawerOpen.value = false;
+  stageRef.value?.scrollTo({ top: 0 });
+  adminScrolled.value = false;
+});
 </script>
 
 <template>
@@ -218,8 +228,13 @@ watch(() => route.path, () => (drawerOpen.value = false));
     </aside>
 
     <!-- ═══ 主工位 ═══ -->
-    <div class="wb-stage">
-      <header class="wb-topbar">
+    <div
+      ref="stageRef"
+      class="wb-stage"
+      :class="{ 'scroll-area is-scrollable': !isImmersiveAgent }"
+      @scroll.passive="syncAdminScroll"
+    >
+      <header class="wb-topbar aq-topbar" :class="{ 'is-scrolled': adminScrolled }">
         <button
           type="button"
           class="wb-icon-btn wb-burger"
@@ -311,7 +326,7 @@ watch(() => route.path, () => (drawerOpen.value = false));
       <main
         id="main-content"
         tabindex="-1"
-        class="wb-main scroll-area outline-none"
+        class="wb-main outline-none"
         :class="{ 'is-immersive': isImmersiveAgent }"
       >
         <div class="wb-content">
@@ -399,13 +414,13 @@ watch(() => route.path, () => (drawerOpen.value = false));
   gap: var(--ds-space-2);
   height: var(--h-topbar);
   padding: 0 var(--ds-space-3);
-  border-bottom: 1px solid var(--ds-color-border-subtle);
+  border-bottom: 1px solid transparent;
   flex-shrink: 0;
 }
 .wb-logo {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--r-xs);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-ctl);
   flex-shrink: 0;
 }
 .wb-brand-text {
@@ -416,7 +431,7 @@ watch(() => route.path, () => (drawerOpen.value = false));
   flex: 1;
 }
 .wb-brand-name {
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   font-weight: 600;
   letter-spacing: var(--track-title);
   color: var(--ds-color-text-primary);
@@ -591,15 +606,19 @@ watch(() => route.path, () => (drawerOpen.value = false));
   min-width: 0;
   overflow: hidden;
 }
+.wb-stage.is-scrollable {
+  overflow-y: auto;
+}
 
 .wb-topbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
   height: var(--h-topbar);
   padding: 0 var(--ds-space-4);
-  border-bottom: 1px solid var(--ds-color-border-default);
-  background-color: var(--ds-color-bg-page);
   flex-shrink: 0;
 }
 @media (min-width: 768px) {
@@ -681,7 +700,7 @@ watch(() => route.path, () => (drawerOpen.value = false));
 
 /* 内容区 */
 .wb-main {
-  flex: 1;
+  flex: 1 0 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -735,7 +754,7 @@ watch(() => route.path, () => (drawerOpen.value = false));
   gap: var(--ds-space-2);
   height: var(--h-topbar);
   padding: 0 var(--ds-space-3);
-  border-bottom: 1px solid var(--ds-color-border-default);
+  border-bottom: 1px solid transparent;
   flex-shrink: 0;
 }
 </style>

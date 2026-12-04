@@ -56,8 +56,8 @@ const SRC = path.resolve(import.meta.dirname, '..', 'src');
  * 只登记**算术里含常量**的视口算式；`min-height: 100vh` 这种无常量的不登记。
  */
 export const VIEWPORT_MATH = {
-  'views/docs/DocsView.vue::calc(100vh-5rem)':
-    { why: '文档侧栏高度：5rem(80px) = 顶栏 48 + 32，用 rem 而非 px，随根字号缩放' },
+  'views/docs/DocsView.vue::calc(100vh-6rem)':
+    { why: '文档侧栏高度：6rem(96px) = 72px 顶栏 + 24px 留白，用 rem 而非 px，随根字号缩放' },
   'components/base/ToastHost.vue::calc(100vw-24px)':
     { why: '浮层宽度上限的 12px×2 视口留白；是 max-w 不是高度，偏差不会裁内容' },
   'components/dashboard/SettingsPopover.vue::calc(100vw-24px)':
@@ -152,7 +152,7 @@ test('闸自检：能识别算式并容忍空格写法，不误伤无常量用�
   assert.deepEqual(viewportMath('calc(100vh - var(--h-topbar))'), []);
   assert.deepEqual(viewportMath('max-w-[calc(100vw-24px)]').length, 1);
   // 登记表键的写法须与归一化后的算式一致
-  assert.ok(VIEWPORT_MATH['views/docs/DocsView.vue::calc(100vh-5rem)']);
+  assert.ok(VIEWPORT_MATH['views/docs/DocsView.vue::calc(100vh-6rem)']);
   // 注释里的算式**不得**计入（本会话第 5 次踩这个坑，故固化断言）
   assert.deepEqual(viewportMath('<!-- 原为 calc(100vh - 108px) -->'), [], 'HTML 注释里的算式被误计');
   assert.deepEqual(viewportMath('/* 原为 calc(100vh - 108px) */'), [], '块注释里的算式被误计');

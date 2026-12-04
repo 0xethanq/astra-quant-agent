@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 工作台顶部导航栏：品牌标识、主工作台标签切换、运行状态与全局设置入口 */
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   Activity,
@@ -45,6 +45,20 @@ const activeTabKey = computed(() => {
   return tabKey;
 });
 
+const scrolled = ref(false);
+function onScroll() {
+  scrolled.value = typeof window !== 'undefined' && window.scrollY > 0;
+}
+
+onMounted(() => {
+  onScroll();
+  window.addEventListener('scroll', onScroll, { passive: true });
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onScroll);
+});
+
 function go(path: string) {
   router.push(path);
 }
@@ -52,22 +66,22 @@ function go(path: string) {
 
 <template>
   <header
-    class="sticky top-0 z-[60] min-h-14 w-full shrink-0 border-b"
-    style="background-color: var(--surface-header); border-color: var(--line-3); color: var(--ink-1)"
+    class="sticky top-0 z-[60] aq-topbar min-h-16 sm:min-h-[72px] w-full shrink-0"
+    :class="{ 'is-scrolled': scrolled }"
   >
-    <div class="mx-auto flex h-14 w-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
+    <div class="mx-auto flex h-16 sm:h-[72px] w-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
       <!-- 左侧：品牌 Logo 与字标 + 专版切换 + 下划线终端频道导航 -->
       <div class="flex items-center gap-4 xl:gap-7 min-w-0 flex-1 h-full">
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-2.5 shrink-0">
           <!-- 品牌 Logo 与字标 -->
           <RouterLink
             to="/"
-            class="flex items-center gap-2 cursor-pointer no-underline transition-opacity hover:opacity-85 shrink-0"
+            class="flex items-center gap-2.5 cursor-pointer no-underline transition-opacity hover:opacity-85 shrink-0"
             style="color: inherit"
             :aria-label="t('brand.name')"
           >
-            <img src="/favicon.svg" alt="" class="h-5 w-5 rounded shrink-0" />
-            <span class="font-bold tracking-[-0.03em] text-base text-[var(--ink-strong)]">
+            <img src="/favicon.svg" alt="" class="h-8 w-8 sm:h-9 sm:w-9 rounded-lg shrink-0" />
+            <span class="font-bold tracking-[-0.03em] text-lg text-[var(--ink-strong)]">
               Astra<span class="text-[var(--ds-color-brand)]">Quant</span>
             </span>
           </RouterLink>
@@ -89,7 +103,7 @@ function go(path: string) {
           >
             <span>{{ t(tab.labelKey) }}</span>
             <span
-              class="absolute inset-x-2.5 xl:inset-x-3 bottom-0 h-0.5 bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
+              class="absolute inset-x-2.5 xl:inset-x-3 bottom-3 h-0.5 rounded-full bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
               :class="activeTabKey === tab.key ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'"
               aria-hidden="true"
             />
@@ -107,7 +121,7 @@ function go(path: string) {
             <BookOpen class="h-3.5 w-3.5 opacity-70" />
             <span>{{ t('dash.shell.nav.docs') }}</span>
             <span
-              class="absolute inset-x-2.5 xl:inset-x-3 bottom-0 h-0.5 bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
+              class="absolute inset-x-2.5 xl:inset-x-3 bottom-3 h-0.5 rounded-full bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
               :class="route.path === '/docs' ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'"
               aria-hidden="true"
             />
@@ -128,11 +142,9 @@ function go(path: string) {
         </nav>
       </div>
 
-      <!-- 右侧：运行状态 · 主操作 · 工具图标三段分组，无快捷键徽标干扰 -->
-      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <!-- 右侧：运行状态 · 主操作 · 工具图标三段分组，无分割线干扰 -->
+      <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
         <DataStatus class="hidden xl:flex rounded-md bg-[var(--surface-2)]/70 px-2.5 h-8 whitespace-nowrap" />
-
-        <span class="hidden xl:block h-3.5 w-px bg-[var(--line-2)] mx-0.5" aria-hidden="true" />
 
         <div class="flex items-center gap-0.5">
           <button
@@ -170,8 +182,6 @@ function go(path: string) {
             <span class="hidden sm:inline">{{ t('dash.shell.trajectoryBtn') }}</span>
           </button>
         </div>
-
-        <span class="h-3.5 w-px bg-[var(--line-2)]" aria-hidden="true" />
 
         <div class="flex items-center gap-0.5">
           <!-- 开源代码仓库 -->

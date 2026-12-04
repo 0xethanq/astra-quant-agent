@@ -42,6 +42,7 @@ const { t } = useI18n();
 
 const activeSection = ref('overview');
 const mobileMenuOpen = ref(false);
+const scrolled = ref(false);
 const zoomImage = ref<string | null>(null);
 const zoomPanel = ref<HTMLElement | null>(null);
 const { sync: syncZoomFocus, release: releaseZoomFocus } = useModalFocus(
@@ -93,6 +94,7 @@ function scrollToSection(id: string) {
 }
 
 function onScroll() {
+  scrolled.value = typeof window !== 'undefined' && window.scrollY > 0;
   const scrollPos = window.scrollY + 120;
   for (let i = sections.value.length - 1; i >= 0; i--) {
     const el = document.getElementById(sections.value[i].id);
@@ -124,6 +126,7 @@ watch(mobileMenuOpen, (menu) => {
 });
 
 onMounted(() => {
+  onScroll();
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('scroll', onScroll, { passive: true });
 });
@@ -141,25 +144,24 @@ onUnmounted(() => {
   <div class="min-h-screen font-sans selection:bg-[var(--ds-color-brand)] selection:text-white" style="background-color: var(--surface-0); color: var(--ink-1);">
     <!-- Top Header Navigation -->
     <header
-      class="sticky top-0 z-[var(--z-header)] border-b px-3 sm:px-6 h-14 flex items-center justify-between"
-      style="background-color: var(--surface-header); border-color: var(--line-1);"
+      class="sticky top-0 z-[var(--z-header)] aq-topbar px-4 sm:px-6 min-h-16 sm:min-h-[72px] flex items-center justify-between"
+      :class="{ 'is-scrolled': scrolled }"
     >
-      <div class="flex items-center space-x-2 sm:space-x-3 min-w-0">
+      <div class="flex items-center gap-3 min-w-0">
         <button type="button"
           @click="router.push('/')"
-          class="btn btn-quiet h-7 px-2.5 text-xs font-medium cursor-pointer inline-flex items-center gap-1.5 rounded-md"
+          class="btn btn-quiet h-8 px-2.5 text-xs font-medium cursor-pointer inline-flex items-center gap-1.5 rounded-md"
           :title="t('docs.backTerminal')"
         >
           <ArrowLeft class="w-3.5 h-3.5" />
           <span class="hidden sm:inline">{{ t('docs.backTerminalShort') }}</span>
         </button>
-        <div class="h-4 w-px hidden sm:block shrink-0" style="background-color: var(--line-1);" />
-        <div class="flex items-center space-x-2 min-w-0">
-          <BookOpen class="h-4 w-4 text-[var(--ink-strong)] shrink-0" />
-          <h1 class="font-bold text-xs sm:text-sm tracking-[-0.02em] shrink-0 whitespace-nowrap text-[var(--ink-strong)]">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <img src="/favicon.svg" alt="" class="h-8 w-8 sm:h-9 sm:w-9 rounded-lg shrink-0" />
+          <h1 class="font-bold text-base sm:text-lg tracking-[-0.02em] shrink-0 whitespace-nowrap text-[var(--ink-strong)]">
             {{ APP_NAME }}
           </h1>
-          <span class="font-mono text-3xs text-[var(--ink-3)]">
+          <span class="hidden md:inline font-mono text-3xs text-[var(--ink-3)]">
             {{ APP_VERSION }} 使用教程与系统文档
           </span>
         </div>
@@ -211,7 +213,7 @@ onUnmounted(() => {
       <!-- Left Sticky Sidebar (TOC) -->
       <aside
         id="docs-mobile-drawer"
-        class="w-64 shrink-0 fixed inset-y-14 left-0 z-50 sm:z-30 sm:bg-transparent p-4 sm:p-0 border-r sm:border-r-0 transition-transform duration-200 sm:translate-x-0 sm:sticky sm:top-16 sm:h-[calc(100vh-5rem)] overflow-y-auto"
+        class="w-64 shrink-0 fixed inset-y-16 left-0 z-50 sm:z-30 sm:bg-transparent p-4 sm:p-0 border-r sm:border-r-0 transition-transform duration-200 sm:translate-x-0 sm:sticky sm:top-20 sm:h-[calc(100vh-6rem)] overflow-y-auto"
         :class="mobileMenuOpen ? 'translate-x-0 bg-[var(--surface-1)]' : '-translate-x-full sm:translate-x-0 invisible sm:visible'"
         style="border-color: var(--line-1);"
       >

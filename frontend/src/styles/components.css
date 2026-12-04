@@ -1052,3 +1052,20 @@ textarea.input {
 .insight-card--critical { border-left: 3px solid var(--astra-down); }
 .insight-card--warning { border-left: 3px solid var(--warn); }
 .insight-card--info { border-left: 3px solid var(--ds-color-brand); }
+
+/* 顶栏：静止透明无底部分割线，下拉平滑过渡为 ZCode 风格磨砂玻璃 */
+.aq-topbar {
+  background-color: transparent;
+  border-bottom: 1px solid transparent;
+  color: var(--ink-1);
+  transition:
+    background-color var(--dur-base) var(--ease-out),
+    border-color var(--dur-base) var(--ease-out),
+    backdrop-filter var(--dur-base) var(--ease-out);
+}
+.aq-topbar.is-scrolled {
+  background-color: var(--surface-header-scrolled);
+  border-bottom-color: var(--line-header-scrolled);
+  backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+}

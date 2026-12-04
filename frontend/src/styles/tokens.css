@@ -90,7 +90,7 @@
   /* —— 工作台骨架 —— */
   --w-sidebar: 236px;
   --w-sidebar-collapsed: 56px;
-  --h-topbar: 48px;
+  --h-topbar: 60px;
 
   /* —— 层级 —— */
   --z-header: 40;
@@ -125,6 +125,8 @@
   --ds-color-bg-surface-4: #27272a;
   --ds-color-bg-surface-5: #3f3f46;
   --ds-color-bg-overlay: rgba(10, 10, 11, 0.88);
+  --ds-color-bg-header-scrolled: rgba(10, 10, 11, 0.5);
+  --ds-color-border-header-scrolled: rgba(255, 255, 255, 0.07);
   --ds-color-bg-surface-raised: #18181b;
   --ds-color-bg-hover: rgba(255, 255, 255, 0.04);
   --ds-color-bg-input: #0d0d10;
@@ -180,6 +182,8 @@
   --ds-color-bg-surface-4: #e4e4e7;
   --ds-color-bg-surface-5: #d4d4d8;
   --ds-color-bg-overlay: rgba(255, 255, 255, 0.94);
+  --ds-color-bg-header-scrolled: rgba(255, 255, 255, 0.72);
+  --ds-color-border-header-scrolled: rgba(9, 9, 11, 0.06);
   --ds-color-bg-surface-raised: #ffffff;
   --ds-color-bg-hover: rgba(9, 9, 11, 0.04);
   --ds-color-bg-input: #ffffff;
@@ -331,6 +335,8 @@
   /* 画布与分层 */
   --surface-0: var(--ds-color-bg-page);
   --surface-header: var(--ds-color-bg-overlay);
+  --surface-header-scrolled: var(--ds-color-bg-header-scrolled);
+  --line-header-scrolled: var(--ds-color-border-header-scrolled);
   --surface-sidebar: var(--ds-color-bg-sidebar, var(--ds-color-bg-page));
   --surface-1: var(--ds-color-bg-surface-card);
   --surface-2: var(--ds-color-bg-surface-2);

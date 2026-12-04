@@ -101,6 +101,7 @@ test('扁平精密材质：卡片/侧栏/登录卡去除 backdrop-filter 与翡�
 
 test('兄弟品牌图标、双色字标与主题元信息保持一致', () => {
   const favicon = readFileSync(path.join(FRONTEND, 'public', 'favicon.svg'), 'utf8');
+  const components = readFileSync(path.join(SRC, 'styles', 'components.css'), 'utf8');
   const topBar = readFileSync(path.join(SRC, 'components', 'dashboard', 'TopBar.vue'), 'utf8');
   const adminLayout = readFileSync(path.join(SRC, 'layouts', 'AdminLayout.vue'), 'utf8');
   const indexHtml = readFileSync(path.join(FRONTEND, 'index.html'), 'utf8');
@@ -110,6 +111,9 @@ test('兄弟品牌图标、双色字标与主题元信息保持一致', () => {
   assert.ok(!favicon.includes('10b981') && !favicon.includes('34d399'));
   assert.ok(topBar.includes('Astra<span class="text-[var(--ds-color-brand)]">Quant</span>'));
   assert.ok(topBar.includes('OFFICIAL_REPO'), 'TopBar 需保留精简 GitHub 仓库入口');
+  assert.ok(topBar.includes('aq-topbar') && topBar.includes("'is-scrolled': scrolled"), 'TopBar 需启用 ZCode 滚动磨砂玻璃态');
+  assert.ok(!topBar.includes('border-b'), 'TopBar 不得再保留静态全宽分割线');
+  assert.ok(components.includes('.aq-topbar') && components.includes('border-bottom: 1px solid transparent'), 'components.css 需定义无分割线顶栏基类');
   assert.ok(adminLayout.includes('Astra<span class="text-[var(--ds-color-brand)]">Quant</span>'));
   assert.ok(indexHtml.includes('<meta name="theme-color" content="#0a0a0b"'));
   assert.ok(useTheme.includes('colorScheme') && useTheme.includes('meta[name="theme-color"]'));

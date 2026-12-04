@@ -116,16 +116,8 @@ function isDataDriven(style) {
   return /(width|height|transform|left|right|top|bottom)\s*:/.test(style);
 }
 
-/** 静态判不出来、已人工核实的例外（每条都写清理由，便于将来复核）。 */
-export const LEGIT = [
-  {
-    file: 'components/dashboard/TopBar.vue',
-    styleHas: '--surface-header',
-    why: '顶栏 `<header>` 的 `transition-colors` 服务于**主题切换**：它的 style 引用了 ' +
-      '`--surface-header` / `--line-1` / `--ink-1`，换肤时这些变量变化需要过渡。' +
-      '它不是交互元素，本就不该有 hover。',
-  },
-];
+/** 静态判不出来、已人工核实的例外（TopBar 改用 .aq-topbar 类后已无内联状态过渡，列表清空）。 */
+export const LEGIT = [];
 
 /** 全仓扫描「挂了 transition 却不可能被悬停触发」的内联状态样式。 */
 export function deadInlineTransitions() {
