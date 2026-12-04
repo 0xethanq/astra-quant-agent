@@ -35,7 +35,7 @@ try:
 except Exception:
     __version__ = "7.6.0"
 
-from astra_backend.editions import active_venue as _active_venue
+from astra_backend.editions import EDITIONS as _EDITIONS, active_venue as _active_venue
 from astra_backend.time_utils import beijing_day
 
 # 纯信号逻辑 re-export（保持门面导入契约不变）
@@ -1235,7 +1235,8 @@ def execute_portfolio():
         return None
     (active_pos_count, all_positions, entries_blocked, long_count, pending_inst_ids, real_pos_dict, reserved_long_count, reserved_short_count, reserved_slot_count, short_count, usdt_available) = _phase1
 
-    if _active_venue() in {"gate", "binance"} and not entries_blocked:
+    _venue_spec = _EDITIONS.get(_active_venue())
+    if _venue_spec is not None and not _venue_spec.supports_attached_tp_sl and not entries_blocked:
         from scripts.trader.cloud_protection import cleanup_flat_protection_orders
 
         cleanup_flat_protection_orders(all_positions, pending_inst_ids, okx_rest=okx_rest)

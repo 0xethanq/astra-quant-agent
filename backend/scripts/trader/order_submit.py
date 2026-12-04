@@ -86,7 +86,7 @@ def _shared_venue_entry_gate(*, venue: str, asset: str, action: str,
     return False, f"{rejection.get('stage')}: {rejection.get('detail')}"
 
 
-from astra_backend.editions import active_venue as _active_venue
+from astra_backend.editions import EDITIONS as _EDITIONS, active_venue as _active_venue
 
 
 def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: float, price: float, tp_px: float, sl_px: float, venue_ctx: Optional[Dict[str, Any]] = None,
@@ -343,7 +343,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
 
     try:
         tick = (venue_ctx or {}).get("tick_size")
-        if not tick and target_venue in {"gate", "binance"}:
+        _venue_spec = _EDITIONS.get(target_venue)
+        if not tick and _venue_spec is not None and not _venue_spec.supports_attached_tp_sl:
             tick = instrument_price_tick(inst_id)
         effective_tp = align_protection_price(effective_tp, tick, is_long=pos_side == "long")
         effective_sl = align_protection_price(effective_sl, tick, is_long=pos_side == "long")
