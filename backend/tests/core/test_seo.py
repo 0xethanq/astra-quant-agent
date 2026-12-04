@@ -53,7 +53,11 @@ class SeoInjectionTests(unittest.TestCase):
         self.assertIn(f'<meta property="og:url" content="{APP_SITE}/factors"', body)
         self.assertIn(f'<meta property="og:image" content="{APP_SITE}/images/v920_decisions.png"', body)
         self.assertIn(f'<meta name="twitter:image" content="{APP_SITE}/images/v920_decisions.png"', body)
-        self.assertIn("<h1>AI 决策</h1>", body)
+        body_markup = body.split("<body>", 1)[1]
+        self.assertIn('<div id="app"></div><noscript><main ', body_markup)
+        fallback = body_markup.split("<noscript>", 1)[1].split("</noscript>", 1)[0]
+        self.assertIn("<h1>AI 决策</h1>", fallback)
+        self.assertNotIn("<h1>", body_markup.replace(f"<noscript>{fallback}</noscript>", ""))
         self.assertIn('href="/docs"', body)
         self.assertNotIn('href="/trading"', body)
         self.assertEqual(out.headers.get("cache-control"), "no-cache")

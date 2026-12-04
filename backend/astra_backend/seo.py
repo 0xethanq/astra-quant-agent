@@ -246,7 +246,13 @@ def inject_route_seo(
     updated = _replace_meta(updated, _TW_URL_RE, canonical)
     updated = _replace_meta(updated, _TW_IMG_RE, og_image)
     updated = _rewrite_jsonld(updated, spec, origin, canonical, og_image)
-    updated = _APP_RE.sub(lambda match: f"{match[1]}{_render_public_intro(spec)}{match[3]}", updated, count=1)
+    # The browser can paint the shell before Vue mounts. Keep the fallback out
+    # of the rendered page when scripting is enabled.
+    updated = _APP_RE.sub(
+        lambda match: f"{match[0]}<noscript>{_render_public_intro(spec)}</noscript>",
+        updated,
+        count=1,
+    )
     return _clone_html_response(response, updated)
 
 
