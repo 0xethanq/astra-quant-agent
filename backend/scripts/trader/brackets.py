@@ -7,6 +7,27 @@ import os
 from typing import Any, Optional
 
 
+def instrument_price_tick(inst_id):
+    from scripts.instrument_pool import load_instruments
+
+    return next((row.get("tickSz") for row in load_instruments() if row.get("instId") == inst_id), None)
+
+
+def align_protection_price(price, tick, *, is_long):
+    """Align to the venue grid, without widening the stop or moving TP closer."""
+    from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+
+    if price is None or price == "" or not tick:
+        return price
+    value, step = Decimal(str(price)), Decimal(str(tick))
+    if not step.is_finite() or step <= 0:
+        raise ValueError("invalid instrument price tick")
+    if not value.is_finite() or value < 0:
+        raise ValueError("invalid protection price")
+    rounding = ROUND_CEILING if is_long else ROUND_FLOOR
+    return float((value / step).to_integral_value(rounding=rounding) * step)
+
+
 def normalize_bracket_prices(*, is_long, limit_px, tp_px, sl_px, sl_dist, tp_dist,
                              price, prec):
     """把三价掰成交易所可接受的顺序，返回 `(sl_px, tp_px)`。

@@ -8,7 +8,7 @@ import time
 
 def record_open_intent(inst_id: str, side: str, ts_ms: int = None, *,
                        OPEN_INTENT_FILE: str, OPEN_INTENT_TTL_MS: int,
-                       _atomic_write_json) -> None:
+                       _atomic_write_json, entry_plan=None) -> None:
     """下单成功后记录本地开仓意图，供重启后挂单对账归属使用。"""
     try:
         intents = []
@@ -26,7 +26,10 @@ def record_open_intent(inst_id: str, side: str, ts_ms: int = None, *,
         _side_l = str(side).lower()
         intents = [i for i in intents
                    if not (str(i.get("instId")) == inst_id and str(i.get("side", "")).lower() == _side_l)]
-        intents.append({"instId": inst_id, "side": side, "ts": int(ts_ms or _now_ms)})
+        intent = {"instId": inst_id, "side": side, "ts": int(ts_ms or _now_ms)}
+        if entry_plan:
+            intent["entry_plan"] = entry_plan
+        intents.append(intent)
         # 原子替换写入，避免半截 JSON 导致重启用途判断失真
         _atomic_write_json(OPEN_INTENT_FILE, intents[-200:])
     except Exception as e:

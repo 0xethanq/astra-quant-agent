@@ -102,7 +102,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     fetch_ticker,
     okx_rest,
     quantize_size,
-    venue_registry) -> Tuple[bool, str]:
+    venue_registry,
+    confirm_filled_protection=None) -> Tuple[bool, str]:
     """Submit a protected limit order; acceptance is not treated as a fill.
 
     venue_ctx carries the routing/budget reservation context when called from AI signal
@@ -338,6 +339,18 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     except Exception as exc:      # 收窄失败不阻断下单
         print(f"[止盈宽度] warn {inst_id} 收窄失败，按原 TP 发送: {exc}")
 
+    from scripts.trader.brackets import align_protection_price, instrument_price_tick
+
+    try:
+        tick = (venue_ctx or {}).get("tick_size")
+        if not tick and target_venue in {"gate", "binance"}:
+            tick = instrument_price_tick(inst_id)
+        effective_tp = align_protection_price(effective_tp, tick, is_long=pos_side == "long")
+        effective_sl = align_protection_price(effective_sl, tick, is_long=pos_side == "long")
+    except (ArithmeticError, ValueError, TypeError) as exc:
+        release_signal_reservation(_reservation, "保护价格步长异常")
+        return False, f"保护价格步长异常: {exc}"
+
     if range_plan:
         from scripts.backtest.shadow_entries import _payoff
 
@@ -496,7 +509,33 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     if not order_id:
         release_signal_reservation(_reservation, "交易所未返回可核验订单号")
         return False, "exchange accepted response without a verifiable order id"
-    record_open_intent(inst_id, side)
+    # Keep the accepted order identity even when its separate protection request fails.
+    ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
+    plan = {**(ctx.get("entry_plan") or {}), "order_id": str(order_id),
+            "account": getattr(env, "identity", ""), "stop_loss": effective_sl, "take_profit": effective_tp}
+    if ctx.get("entry_plan") and plan["account"]:
+        record_open_intent(inst_id, side, entry_plan=plan)
+    else:
+        record_open_intent(inst_id, side)
     confirm_signal_reservation(_reservation)
+    status = row.get("protectionStatus") or ("exchange_attached" if target_venue == "okx" else "")
+    if status:
+        detail = str(row.get("protectionError") or "")
+        filled = float(row.get("filledSize") or 0)
+        if confirm_filled_protection and target_venue == "okx" and ord_type in {"market", "ioc"}:
+            try:
+                result = okx_rest.order_details(inst_id, str(order_id))
+                filled = float((result or {}).get("accFillSz") or 0)
+                if not result or (not filled and result.get("state") != "canceled"):
+                    status, detail = "unverified", "已收到开仓单号，成交仍待回查"
+            except Exception as exc:
+                status, detail = "unverified", f"成交数量未确认: {exc}"
+        if confirm_filled_protection and filled > 0:
+            try:
+                status, detail = confirm_filled_protection(
+                    inst_id, pos_side, filled, effective_tp, effective_sl, status, detail)
+            except Exception as exc:
+                status, detail = "unverified", f"保护核验异常: {exc}"
+        ctx.update(protection_status=status, protection_detail=detail)
     return True, str(order_id)
 

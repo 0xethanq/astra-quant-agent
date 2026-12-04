@@ -88,7 +88,9 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     notify_trade_close,
     protection_signals,
     ratcheted_trailing_stop,
-    resolve_decision_attribution):
+    resolve_decision_attribution,
+    load_position_entry_plan=None,
+    verify_trailing_stop=None):
     # 成交净盈亏通知统一由台账同步链路发送，此处保留 notify_trade_close 形参以兼容调用契约
     _ = notify_trade_close
     try:
@@ -135,6 +137,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         return False, f"非 {active_venue.upper()} 场所({pos_venue})，只读跳过"
 
     now_ts = int(time.time())
+    _pos_side = "long" if is_long else "short"
+    _entry_plan = {}
+    if load_position_entry_plan and not (trackers.get(pos_key) or {}).get("dual_engine_setup"):
+        _entry_plan = load_position_entry_plan(inst_id, _pos_side, curr_pos) or {}
     if pos_key not in trackers:
         score, action, reasons, strat_tag, strat_desc = evaluate_asset_signal(f)
         # 建档后首次巡检将决策归因与策略快照写入追踪器，供后续平仓证据归档使用
@@ -143,10 +149,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         _policy_hash = str(f.get("policy_hash") or "").strip()
         _thesis_card = None
         _entry_score = None
-        _dual_setup = str(f.get("dual_engine_setup") or "").strip()
-        _trail_atr_mult = safe_float(f.get("trail_atr_mult"))
-        _cached_atr_4h = _atr_4h_val
-        if not _policy_ver or not _policy_hash or _thesis_card is None or not _dual_setup:
+        _dual_setup = str(_entry_plan.get("dual_engine_setup") or f.get("dual_engine_setup") or "").strip()
+        _trail_atr_mult = safe_float(_entry_plan.get("trail_atr_mult") or f.get("trail_atr_mult"))
+        _cached_atr_4h = safe_float(_entry_plan.get("atr_4h")) or _atr_4h_val
+        if not _policy_ver or not _policy_hash or _thesis_card is None:
             try:
                 import json as _json
                 import os as _os
@@ -168,12 +174,6 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
                                 _thesis_card = _c_dec["thesis_card"]
                             if _c_ctx.get("composite_alpha_score") is not None:
                                 _entry_score = _c_ctx.get("composite_alpha_score")
-                            if not _dual_setup and _c_dec.get("dual_engine_setup"):
-                                _dual_setup = str(_c_dec["dual_engine_setup"]).strip()
-                            if _trail_atr_mult <= 0 and safe_float(_c_dec.get("trail_atr_mult")) > 0:
-                                _trail_atr_mult = safe_float(_c_dec.get("trail_atr_mult"))
-                            if _cached_atr_4h <= 0 and safe_float(_c_dec.get("atr_4h")) > 0:
-                                _cached_atr_4h = safe_float(_c_dec.get("atr_4h"))
             except Exception:
                 pass
         if _dual_setup and _trail_atr_mult <= 0:
@@ -186,8 +186,12 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         _cloud_sl, _cloud_tp = _read_live_cloud_oco_prices(
             inst_id, _init_pos_side, is_long, pos_sz, _float_or_zero=_float_or_zero
         )
-        _init_sl = round(_cloud_sl, prec) if _cloud_sl else _default_sl
-        _init_tp = round(_cloud_tp, prec) if _cloud_tp else _default_tp
+        _plan_sl = safe_float(_entry_plan.get("stop_loss"))
+        _plan_tp = safe_float(_entry_plan.get("take_profit"))
+        _init_sl = _cloud_sl or _plan_sl or _default_sl
+        _init_tp = _cloud_tp or _plan_tp or _default_tp
+        if _plan_sl > 0:
+            _init_sl = max(_init_sl, _plan_sl) if is_long else min(_init_sl, _plan_sl)
         trackers[pos_key] = {
             "instId": inst_id,
             "name": name,
@@ -241,6 +245,11 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         })
 
     t = trackers[pos_key]
+    if not t.get("dual_engine_setup") and _entry_plan.get("dual_engine_setup"):
+        t["dual_engine_setup"] = _entry_plan["dual_engine_setup"]
+        for field in ("trail_atr_mult", "atr_4h"):
+            if safe_float(_entry_plan.get(field)) > 0:
+                t[field] = _entry_plan[field]
     if not float(t.get("atr_1h") or 0):
         t["atr_1h"] = atr_1h_val
     if not float(t.get("atr_4h") or 0) and _atr_4h_val > 0:
@@ -347,6 +356,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         legs_state=t,
         simulated=pos_venue == active_venue and _is_simulated(),
         split_enabled=_split_enabled,
+        **({"reconcile_stop": True} if _chandelier_4h_mode else {}),
     )
     if not protected:
         closed, close_detail = close_position_confirmed(
@@ -367,6 +377,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         trackers.pop(pos_key, None)
         return True, "保护失效安全退出"
     t["cloudProtection"] = {"verifiedAt": timestamp_full, "detail": protection_detail}
+    if _chandelier_4h_mode and "trailing stop read-back pending" in protection_detail:
+        executed_actions.append(f"[{name}] 云端移动止损尚未确认，将继续对账: {hard_stop_px:g}")
 
     pos_regime = str(t.get("market_regime") or f.get("market_regime") or "UNKNOWN")
     is_chop_pos = (pos_regime in ("CHOP", "CHOP_RANGE"))
@@ -419,7 +431,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             close_trade_payload_fn=_close_trade_payload,
             record_trade=record_trade,
             add_stop_cooldown=add_stop_cooldown,
-            sync_cloud_algo_stop=sync_cloud_algo_stop,
+            sync_cloud_algo_stop=verify_trailing_stop or sync_cloud_algo_stop,
             taker_fee_rate=TAKER_FEE_RATE,
         )
 
@@ -645,7 +657,10 @@ def _manage_chandelier_4h_exit(
     safe_side = cur_px <= 0 or (eff_sl < cur_px if is_long else eff_sl > cur_px)
     if improved and step_ok and safe_side:
         t["trailingStopPx"] = eff_sl
-        if old_sl > 0:
-            sync_cloud_algo_stop(inst_id, side_str, eff_sl, reason=t["stage_desc"])
+        synced = sync_cloud_algo_stop(inst_id, side_str, eff_sl, reason=t["stage_desc"])
+        if not synced:
+            executed_actions.append(f"[{name}] 云端移动止损提交未确认，将继续对账: {eff_sl:g}")
+        t.setdefault("cloudProtection", {}).update(
+            detail="trailing stop confirmed" if synced else "trailing stop read-back pending")
     return False, "4H吊灯追踪监控中"
 

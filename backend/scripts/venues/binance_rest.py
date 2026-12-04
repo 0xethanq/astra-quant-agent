@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, Mapping, Sequence
 
@@ -658,7 +659,18 @@ def place_order(
         "venue": "binance",
     }
 
+    if has_protection and oid and otype in {"market", "ioc"} and res.get("executedQty") is None:
+        try:
+            res = adapter.fetch_order(target, oid, env=selected) or res
+        except Exception as exc:
+            out_row.update(protectionStatus="unverified", protectionError=f"成交数量未确认: {exc}")
+            return [out_row]
+    if has_protection and otype in {"market", "ioc"} and res.get("executedQty") is None:
+        out_row.update(protectionStatus="unverified", protectionError="交易所尚未返回成交数量")
+        return [out_row]
     filled_qty = safe_float(res.get("executedQty"), 0.0)
+    if has_protection:
+        out_row.update(protectionStatus="pending_fill", filledSize=filled_qty)
     if has_protection and filled_qty > 0:
         inferred_pos_side = str(pos_side or ("long" if str(side).lower() in ("buy", "long") else "short")).lower()
         close_side = "sell" if inferred_pos_side == "long" else "buy"
@@ -674,7 +686,11 @@ def place_order(
                 trigger_px_type=attach_trigger_px_type,
                 env=selected,
             )
+            out_row["protectionStatus"] = "submitted"
         except Exception as exc:
+            known_rejection = (isinstance(exc, BinanceAPIError) and str(exc.code).startswith("-")
+                               and str(exc.code) not in {"-1006", "-1007"})
+            out_row.update(protectionStatus="failed" if known_rejection else "unverified", protectionError=str(exc))
             logger.warning("Binance post-fill immediate protection failed for %s: %s", target, exc)
 
     return [out_row]
@@ -741,8 +757,11 @@ def place_algo_oco(
     target = _norm_inst(inst_id)
     pside = str(pos_side or ("long" if str(side).lower() == "sell" else "short")).lower()
 
-    tp_num = safe_float(tp_trigger_px, 0.0)
-    sl_num = safe_float(sl_trigger_px, 0.0)
+    from scripts.trader.brackets import align_protection_price, instrument_price_tick
+
+    tick = instrument_price_tick(target)
+    tp_num = align_protection_price(safe_float(tp_trigger_px, 0.0), tick, is_long=pside == "long")
+    sl_num = align_protection_price(safe_float(sl_trigger_px, 0.0), tick, is_long=pside == "long")
     if tp_num <= 0 and sl_num <= 0:
         raise ValueError("place_algo_oco requires tp_trigger_px and/or sl_trigger_px")
 
@@ -842,6 +861,13 @@ def pending_algo_orders(
     buckets: dict[tuple[str, str, float], dict[str, list[dict[str, Any]]]] = {}
     for row in raw_rows:
         symbol = str(row.get("symbol") or target or "")
+        position_side = str(row.get("positionSide") or "BOTH").upper()
+        side = str(row.get("side") or "").upper()
+        order_type = str(row.get("orderType") or row.get("type") or "").upper()
+        reducing = (position_side == "LONG" and side == "SELL") or (position_side == "SHORT" and side == "BUY")
+        reducing = reducing or any(str(row.get(k)).lower() in {"1", "true"} for k in ("reduceOnly", "closePosition"))
+        if not reducing or order_type not in {"STOP_MARKET", "TAKE_PROFIT_MARKET", "STOP", "TAKE_PROFIT"}:
+            continue
         pos_side, kind, covered = _infer_algo_role_and_side(row, pos_by_key)
         aid = str(row.get("algoId") or row.get("clientAlgoId") or "")
         trig_px = str(row.get("triggerPrice") or "")
@@ -853,6 +879,8 @@ def pending_algo_orders(
             "symbol": symbol,
             "qty": safe_float(row.get("quantity"), 0.0),
             "close_pos": bool(row.get("closePosition")),
+            "owned": bool(re.search(r"(?:^|-)astra(?:tp|sl)\d+$", str(row.get("clientAlgoId") or ""))),
+            "price_type": str(row.get("workingType") or "").lower(),
         }
         group = buckets.setdefault((symbol, pos_side, round(covered, 8)), {"sl": [], "tp": []})
         if kind == "tp":
@@ -873,7 +901,9 @@ def pending_algo_orders(
             out.append({
                 "algoId": f"{sl_row['id']}|{tp_row['id']}",
                 "slAlgoId": sl_row["id"],
+                "slOwned": sl_row["owned"],
                 "tpAlgoId": tp_row["id"],
+                "tpOwned": tp_row["owned"],
                 "instId": symbol,
                 "posSide": pos_side,
                 "side": close_side,
@@ -894,6 +924,7 @@ def pending_algo_orders(
             out.append({
                 "algoId": sl_row["id"],
                 "slAlgoId": sl_row["id"],
+                "slOwned": sl_row["owned"],
                 "instId": symbol,
                 "posSide": pos_side,
                 "side": close_side,
@@ -912,6 +943,7 @@ def pending_algo_orders(
             out.append({
                 "algoId": tp_row["id"],
                 "tpAlgoId": tp_row["id"],
+                "tpOwned": tp_row["owned"],
                 "instId": symbol,
                 "posSide": pos_side,
                 "side": close_side,
@@ -980,7 +1012,7 @@ def amend_algo_sl(
     by_id = {str(r.get("algoId") or r.get("clientAlgoId") or ""): r for r in open_algos}
     pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "one_way"
 
-    def _infer_side_and_qty(old_id: str) -> tuple[str, Any]:
+    def _infer_side_and_qty(old_id: str) -> tuple[str, Any, str]:
         row = by_id.get(old_id)
         if row:
             ps_raw = str(row.get("positionSide") or "BOTH").upper()
@@ -988,21 +1020,19 @@ def amend_algo_sl(
                 inferred_side = ps_raw.lower()
             else:
                 inferred_side = "long" if str(row.get("side") or "").upper() == "SELL" else "short"
-            q = None if row.get("closePosition") else (safe_float(row.get("quantity"), 0.0) or None)
-            return inferred_side, q
-        pos_rows = positions(inst_id=target, env=selected)
-        if pos_rows:
-            return str(pos_rows[0].get("posSide") or "long").lower(), None
-        return "long", None
+            full_close = str(row.get("closePosition")).lower() in {"1", "true"}
+            q = None if full_close else (safe_float(row.get("quantity"), 0.0) or None)
+            return inferred_side, q, str(row.get("workingType") or "MARK_PRICE")
+        raise LookupError(f"Binance protection leg {old_id} is no longer open")
 
     def _replace_leg(old_id: str, new_px: Any, kind: str, px_type: str | None) -> str:
-        pside, qty_override = _infer_side_and_qty(old_id)
+        pside, qty_override, working_type = _infer_side_and_qty(old_id)
         placed = adapter.place_algo_order(
             target,
             pside,
             trigger_px=float(new_px),
             kind=kind,
-            working_type=_working_type(px_type or "mark"),
+            working_type=_working_type(px_type) if px_type else working_type,
             quantity=qty_override,
             position_mode=pmode,
             env=selected,
@@ -1011,8 +1041,8 @@ def amend_algo_sl(
         if new_id and new_id != old_id:
             try:
                 adapter.cancel_algo_order(old_id, symbol=target, env=selected)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Binance replaced protection %s but old leg %s remains: %s", new_id, old_id, exc)
         return new_id
 
     new_sl_id = sl_id

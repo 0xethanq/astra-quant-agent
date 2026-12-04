@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, Mapping, Sequence
 
@@ -522,7 +523,19 @@ def place_order(
         "venue": "gate",
     }
 
+    if has_protection and not native_protection and oid and res.get("left") is None:
+        try:
+            res = adapter.fetch_order(oid, env=selected) or res
+        except Exception as exc:
+            out_row.update(protectionStatus="unverified", protectionError=f"成交数量未确认: {exc}")
+            return [out_row]
+    if has_protection and not native_protection and res.get("left") is None:
+        out_row.update(protectionStatus="unverified", protectionError="交易所尚未返回成交数量")
+        return [out_row]
     filled_contracts = safe_float(_normalize_order_row(res)["accFillSz"], 0.0) if res.get("left") is not None else 0.0
+    if has_protection:
+        out_row.update(protectionStatus="exchange_attached" if native_protection else "pending_fill",
+                       filledSize=filled_contracts)
     if has_protection and not native_protection and filled_contracts > 0:
         inferred_pos_side = str(pos_side or ("long" if str(side).lower() in ("buy", "long") else "short")).lower()
         close_side = "sell" if inferred_pos_side == "long" else "buy"
@@ -538,7 +551,10 @@ def place_order(
                 trigger_px_type=attach_trigger_px_type,
                 env=selected,
             )
+            out_row["protectionStatus"] = "submitted"
         except Exception as exc:
+            known_rejection = isinstance(exc, GateAPIError) and 400 <= exc.status < 500 and exc.status != 429
+            out_row.update(protectionStatus="failed" if known_rejection else "unverified", protectionError=str(exc))
             logger.warning("Gate post-fill immediate protection failed for %s: %s", target, exc)
 
     return [out_row]
@@ -614,8 +630,11 @@ def place_algo_oco(
     target = _norm_inst(inst_id)
     pside = str(pos_side or ("long" if str(side).lower() == "sell" else "short")).lower()
 
-    tp_num = safe_float(tp_trigger_px, 0.0)
-    sl_num = safe_float(sl_trigger_px, 0.0)
+    from scripts.trader.brackets import align_protection_price, instrument_price_tick
+
+    tick = instrument_price_tick(target)
+    tp_num = align_protection_price(safe_float(tp_trigger_px, 0.0), tick, is_long=pside == "long")
+    sl_num = align_protection_price(safe_float(sl_trigger_px, 0.0), tick, is_long=pside == "long")
     if tp_num <= 0 and sl_num <= 0:
         raise ValueError("place_algo_oco requires tp_trigger_px and/or sl_trigger_px")
 
@@ -737,6 +756,13 @@ def pending_algo_orders(
         trigger = row.get("trigger") if isinstance(row.get("trigger"), Mapping) else {}
         contract = str(initial.get("contract") or target or "")
         pos_side, kind, covered = _infer_leg_role_and_side(row, pos_by_key)
+        text = str(initial.get("text") or "")
+        owned = bool(re.fullmatch(r"t-astra(?:tp|sl)\d+", text))
+        auto_close = str(initial.get("auto_size") or "") in {"close_long", "close_short"}
+        native_close = row.get("order_type") in {"close-long-order", "close-short-order"}
+        reducing = any(str(initial.get(k)).lower() in {"1", "true"} for k in ("close", "reduce_only"))
+        if kind not in {"tp", "sl"} or not (owned or auto_close or native_close or reducing):
+            continue
         oid = str(row.get("id_string") or row.get("id") or "")
         trig_px = str(trigger.get("price") or "")
         c_sec = safe_float(row.get("create_time"), 0.0)
@@ -745,6 +771,9 @@ def pending_algo_orders(
             "px": trig_px,
             "cTime": int(c_sec * 1000) if c_sec > 0 else 0,
             "price_type": _GATE_PRICE_TYPE_NAMES.get(int(safe_float(trigger.get("price_type"), -1))),
+            "size": abs(safe_float(initial.get("size"), 0.0)) or None,
+            "dual_close": auto_close,
+            "owned": owned,
         }
         parent = str(row.get("me_order_id") or "") if row.get("order_type") in {
             "close-long-order", "close-short-order",
@@ -770,7 +799,11 @@ def pending_algo_orders(
             out.append({
                 "algoId": f"{sl_row['id']}|{tp_row['id']}",
                 "slAlgoId": sl_row["id"],
+                "slOwned": sl_row["owned"],
+                "slOrderSize": sl_row["size"],
+                "slDualClose": sl_row["dual_close"],
                 "tpAlgoId": tp_row["id"],
+                "tpOwned": tp_row["owned"],
                 "instId": contract,
                 "posSide": pos_side,
                 "side": close_side,
@@ -793,6 +826,9 @@ def pending_algo_orders(
             out.append({
                 "algoId": sl_row["id"],
                 "slAlgoId": sl_row["id"],
+                "slOwned": sl_row["owned"],
+                "slOrderSize": sl_row["size"],
+                "slDualClose": sl_row["dual_close"],
                 "instId": contract,
                 "posSide": pos_side,
                 "side": close_side,
@@ -812,6 +848,7 @@ def pending_algo_orders(
             out.append({
                 "algoId": tp_row["id"],
                 "tpAlgoId": tp_row["id"],
+                "tpOwned": tp_row["owned"],
                 "instId": contract,
                 "posSide": pos_side,
                 "side": close_side,
@@ -881,7 +918,7 @@ def amend_algo_sl(
             )
         except GateAPIError as exc:
             logger.warning("Gate price_orders/amend failed on %s (%s); fallback to replace-then-cancel", sl_id, exc)
-            pos_side = "long"
+            pos_side = ""
             target = _norm_inst(inst_id)
             if target:
                 try:
@@ -890,15 +927,21 @@ def amend_algo_sl(
                         if str(r.get("algoId")) == str(algo_id) or str(r.get("slAlgoId")) == sl_id
                     ]
                     if existing:
-                        pos_side = str(existing[0].get("posSide") or "long")
+                        pos_side = str(existing[0].get("posSide") or "")
                 except Exception:
                     pass
+                if pos_side not in {"long", "short"}:
+                    raise
+                old_leg = existing[0]
+                old_type = old_leg.get("slTriggerPxType") or "mark"
                 res = adapter.place_price_order(
                     target,
                     pos_side,
                     trigger_px=float(new_sl_trigger_px),
                     kind="sl",
-                    price_type=sl_px_type if sl_px_type is not None else 0,
+                    price_type=sl_px_type if sl_px_type is not None else _price_type_code(old_type),
+                    size=old_leg.get("slOrderSize"),
+                    position_mode="dual" if old_leg.get("slDualClose") else None,
                     env=selected,
                 )
                 replaced_sl = str(res.get("id") or "")
@@ -907,8 +950,8 @@ def amend_algo_sl(
                 if replaced_sl and replaced_sl != sl_id:
                     try:
                         adapter.cancel_price_order(sl_id, env=selected)
-                    except Exception:
-                        pass
+                    except Exception as cancel_err:
+                        logger.warning("Gate replaced protection %s but old leg %s remains: %s", replaced_sl, sl_id, cancel_err)
             else:
                 raise
 

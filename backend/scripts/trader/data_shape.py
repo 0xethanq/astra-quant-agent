@@ -6,8 +6,11 @@ import re
 import time
 from pathlib import Path
 
+from astra_backend.editions import active_venue
+
 #: 追踪器键约定：`f"{instId}_{side}"`（见 factors/position_universe）
 TRACKER_KEY_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-]*_(long|short)$")
+GATE_TRACKER_KEY_RE = re.compile(r"^[A-Z0-9]+_[A-Z0-9]+_(long|short)$")
 
 
 def validate_intents(raw):
@@ -46,8 +49,9 @@ def validate_trackers(raw):
     if not isinstance(raw, dict):
         return ([f"顶层应为 dict，实为 {type(raw).__name__}："
                  "`load_trackers` 会判为不可读 ⇒ 加仓上限 fail-closed、拒绝覆盖（含水位丢失）"], 0)
+    pattern = GATE_TRACKER_KEY_RE if active_venue() == "gate" else TRACKER_KEY_RE
     for key, t in raw.items():
-        if not TRACKER_KEY_RE.match(str(key)):
+        if not pattern.fullmatch(str(key)):
             bad.append(f"键 {key!r} 不符合 `<instId>_<long|short>` 约定 ⇒ 归属/水位查找会落空")
         if not isinstance(t, dict):
             bad.append(f"{key}: 值应为 dict（实为 {type(t).__name__}）⇒ 下游 `.get` 链会异常")

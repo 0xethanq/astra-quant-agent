@@ -110,6 +110,81 @@ def reconcile_entry_outcomes(data_dir, *, cycles, env, okx_rest, write_json):
         write_json(Path(data_dir) / FILENAME, cycles)
 
 
+def resolve_position_entry_plan(inst_id, pos_side, position, *, account, intents, data_dir, cache_path, okx_rest):
+    """Restore the submitted plan using account, fill time, size and average price."""
+    from astra_backend.math_utils import safe_float
+
+    opened = safe_float(position.get("cTime")) or safe_float(position.get("uTime"))
+    if not account or opened <= 0:
+        return {}
+    side = "buy" if pos_side == "long" else "sell"
+    action = "BUY_LONG" if side == "buy" else "SELL_SHORT"
+    entry_px = safe_float(position.get("avgPx"))
+    current_size = abs(safe_float(position.get("pos")))
+
+    def same_fill(fill_px, fill_size):
+        px = safe_float(fill_px)
+        return (entry_px > 0 and px > 0 and abs(px - entry_px) <= entry_px * 1e-5
+                and safe_float(fill_size) + 1e-9 >= current_size > 0)
+
+    plan_keys = ("dual_engine_setup", "trail_atr_mult", "atr_4h")
+
+    for cycle in _read(Path(data_dir) / FILENAME):
+        if cycle.get("account") != account:
+            continue
+        for row in cycle.get("rows", []):
+            checked_ms = safe_float(row.get("checked_at")) * 1000
+            if (row.get("instId") != inst_id or row.get("action") != action or row.get("status") != "filled"
+                    or abs(checked_ms - opened) > 120_000
+                    or not same_fill(row.get("average_price"), row.get("filled_size"))):
+                continue
+            if row.get("dual_engine_setup"):
+                return row
+            # Older outcome rows did not carry the strategy. The cache must refer to this fill's decision.
+            try:
+                cache = json.loads(Path(cache_path).read_text(encoding="utf-8"))
+                cached = cache.get(inst_id, {})
+                decision = cached.get("decision", {})
+                if cached.get("time_str") == cycle.get("time") and decision.get("action") == action:
+                    return {**row, **{k: decision.get(k) for k in plan_keys}}
+            except (OSError, ValueError, AttributeError):
+                pass
+            for record in _read(Path(data_dir) / "ai_brain_history.json"):
+                if record.get("time") != cycle.get("time") or record.get("policy_hash") != cycle.get("policy_hash"):
+                    continue
+                for decision in record.get("top_opportunities", []):
+                    if decision.get("instId") != inst_id or decision.get("action") != action:
+                        continue
+                    if decision.get("dual_engine_setup"):
+                        return {**row, **{k: decision.get(k) for k in plan_keys}}
+                    # Pre-fix history stored the deterministic engine reason but omitted its metadata.
+                    tag, _, reason = str(decision.get("reason") or "").partition("] ")
+                    if tag in {"[量化通过·AI放行", "[量化通过·AI减半仓"}:
+                        if reason.startswith(("4H收盘突破60柱新高", "4H收盘跌破60柱新低")):
+                            return {**row, "dual_engine_setup": "S4_DONCHIAN_BREAKOUT", "trail_atr_mult": 3.5}
+                        if reason.startswith(("14D多头趋势(", "14D空头趋势(")):
+                            return {**row, "dual_engine_setup": "S5_TREND_PULLBACK", "trail_atr_mult": 3.0}
+                break
+            return row
+
+    for intent in reversed(intents):
+        plan = intent.get("entry_plan") or {}
+        if (intent.get("instId") != inst_id or intent.get("side") != side or plan.get("account") != account
+                or not plan.get("order_id") or not -21_600_000 <= safe_float(intent.get("ts")) - opened <= 30_000):
+            continue
+        try:
+            orders = okx_rest.orders_history(inst_id=inst_id, limit=20)
+        except Exception:
+            return {}
+        for row in orders:
+            if (str(row.get("ordId")) == plan["order_id"]
+                    and abs(safe_float(row.get("uTime")) - opened) <= 120_000
+                    and same_fill(row.get("avgPx"), row.get("accFillSz"))):
+                return plan
+        return {}
+    return {}
+
+
 def with_entry_outcomes(history, data_dir):
     if not isinstance(history, list) or not history:
         return history

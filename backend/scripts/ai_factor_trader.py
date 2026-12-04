@@ -35,6 +35,7 @@ try:
 except Exception:
     __version__ = "7.6.0"
 
+from astra_backend.editions import active_venue as _active_venue
 from astra_backend.time_utils import beijing_day
 
 # 纯信号逻辑 re-export（保持门面导入契约不变）
@@ -455,11 +456,11 @@ RECONCILE_REASON_SIDE_MISMATCH = "方向不一致"
 RECONCILE_REASON_INTENT_STALE = "周期意图已失效"
 
 
-def record_open_intent(inst_id: str, side: str, ts_ms: int = None) -> None:
+def record_open_intent(inst_id: str, side: str, ts_ms: int = None, *, entry_plan=None) -> None:
     return _ledger_writer_intent(inst_id, side, ts_ms,
                                  OPEN_INTENT_FILE=OPEN_INTENT_FILE,
                                  OPEN_INTENT_TTL_MS=OPEN_INTENT_TTL_MS,
-                                 _atomic_write_json=_atomic_write_json)
+                                 _atomic_write_json=_atomic_write_json, entry_plan=entry_plan)
 
 class OpenIntentsUnreadable(RuntimeError):
     """本地开仓意图**存在却读不出来**。"""
@@ -681,7 +682,34 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         fetch_ticker=fetch_ticker,
         okx_rest=okx_rest,
         quantize_size=quantize_size,
-        venue_registry=venue_registry)
+        venue_registry=venue_registry,
+        confirm_filled_protection=_confirm_filled_protection)
+
+
+def _confirm_filled_protection(inst_id, pos_side, size, tp_px, sl_px, status, detail):
+    from scripts.trader.cloud_protection import confirm_filled_entry_protection
+
+    def close_remaining_position(symbol, side, _filled):
+        ok, rows, error = query_positions()
+        if not ok:
+            return False, f"安全平仓前无法核验仓位: {error}"
+        remaining = 0.0
+        for row in rows:
+            if row.get("instId") != symbol:
+                continue
+            size = float(row.get("pos") or 0)
+            actual_side = row.get("posSide")
+            if actual_side == "net":
+                actual_side = "long" if size > 0 else "short"
+            if actual_side == side:
+                remaining += abs(size)
+        if remaining <= 0:
+            return True, "交易所已无同向持仓"
+        return close_position_confirmed(symbol, side, remaining)
+
+    return confirm_filled_entry_protection(
+        inst_id, pos_side, size, tp_px, sl_px, status, detail,
+        okx_rest=okx_rest, close_position_confirmed=close_remaining_position)
 
 
 def _float_or_zero(value: Any) -> float:
@@ -698,13 +726,15 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                                     tp1_px=None, scale_out_ratio: float = 0.5,
                                     leg_min_sz: float = 0.0,
                                     prec: int = 2, px_prec=None, legs_state=None,
-                                    simulated: bool = False, split_enabled: bool = True) -> Tuple[bool, str]:
+                                    simulated: bool = False, split_enabled: bool = True,
+                                    reconcile_stop: bool = False) -> Tuple[bool, str]:
     return _cloud_protection_ensure(
         inst_id, pos_side, size, tp_px, sl_px,
         okx_rest=okx_rest, _live_oco_coverage=_live_oco_coverage,
         tp1_px=tp1_px, scale_out_ratio=scale_out_ratio, leg_min_sz=leg_min_sz,
         prec=prec, px_prec=px_prec,
-        legs_state=legs_state, simulated=simulated, split_enabled=split_enabled)
+        legs_state=legs_state, simulated=simulated, split_enabled=split_enabled,
+        reconcile_stop=reconcile_stop)
 
 def build_signal_snapshot(f: dict) -> dict:
     return _signal_snapshot_build(f, data_dir=DATA_DIR)
@@ -875,8 +905,21 @@ def fetch_single_instrument_data(item, all_positions, usdt_available):
 # =============================================================================
 # Trailing Stop & Risk Management
 # =============================================================================
-def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str = "") -> bool:
-    return _cloud_protection_sync_stop(inst_id, pos_side, new_sl, reason, okx_rest=okx_rest)
+def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str = "", *, verify=False) -> bool:
+    return _cloud_protection_sync_stop(
+        inst_id, pos_side, new_sl, reason, okx_rest=okx_rest, tighten_only=True, verify=verify)
+
+def _load_position_entry_plan(inst_id, pos_side, position):
+    from scripts.trader.entry_outcomes import resolve_position_entry_plan
+
+    try:
+        intents = load_open_intents()
+    except OpenIntentsUnreadable:
+        intents = []
+    return resolve_position_entry_plan(
+        inst_id, pos_side, position, account=current_environment().identity,
+        intents=intents, data_dir=DATA_DIR, cache_path=AI_DECISION_CACHE_FILE, okx_rest=okx_rest)
+
 
 def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, executed_actions):
     try:
@@ -929,7 +972,9 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         notify_trade_close=notify_trade_close,
         protection_signals=protection_signals,
         ratcheted_trailing_stop=ratcheted_trailing_stop,
-        resolve_decision_attribution=resolve_decision_attribution)
+        resolve_decision_attribution=resolve_decision_attribution,
+        load_position_entry_plan=_load_position_entry_plan,
+        verify_trailing_stop=lambda *args, **kwargs: sync_cloud_algo_stop(*args, **kwargs, verify=True))
 
 def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, executed_actions):
     """执行主脑下发的持仓管理指令（实现见 scripts/trader/position_mgmt.py）。"""
@@ -1189,6 +1234,11 @@ def execute_portfolio():
     if _phase1 is None:
         return None
     (active_pos_count, all_positions, entries_blocked, long_count, pending_inst_ids, real_pos_dict, reserved_long_count, reserved_short_count, reserved_slot_count, short_count, usdt_available) = _phase1
+
+    if _active_venue() in {"gate", "binance"} and not entries_blocked:
+        from scripts.trader.cloud_protection import cleanup_flat_protection_orders
+
+        cleanup_flat_protection_orders(all_positions, pending_inst_ids, okx_rest=okx_rest)
 
     # 2. Parallel fetch for the configured crypto universe
     all_factors, executed_actions, trackers = fetch_universe_and_manage_positions(

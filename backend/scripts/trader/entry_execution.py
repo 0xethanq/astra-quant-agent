@@ -129,6 +129,11 @@ def _record_submission(inst_id, accepted, order_ref, venue_ctx):
             "stop_loss": ctx.get("submitted_sl"),
             "take_profit": ctx.get("submitted_tp"),
         }
+        if ctx.get("protection_status"):
+            ENTRY_OUTCOMES[inst_id].update(
+                protection_status=ctx["protection_status"], protection_detail=ctx.get("protection_detail"))
+        if ctx.get("entry_plan"):
+            ENTRY_OUTCOMES[inst_id].update(ctx["entry_plan"])
     elif ctx.get("observed_order_type"):
         # Transport failures can occur after the exchange receives the order.
         ENTRY_OUTCOMES[inst_id] = {"status": "submit_unverified", "reason_code": "no_order_confirmation"}
@@ -799,6 +804,12 @@ def execute_entry_scan(*,
                         inst_lever_cap=_inst_lever_cap, ai_conf=ai_conf, ai_info=ai_info)
                     if isinstance(_venue_ctx, dict):
                         _venue_ctx["atr"] = atr
+                        _venue_ctx["tick_size"] = f.get("tickSz")
+                        if not is_scale_in and f["_dual_engine_setup"]:
+                            _venue_ctx["entry_plan"] = {
+                                key: ai_decision[key] for key in ("dual_engine_setup", "trail_atr_mult", "atr_4h")
+                                if ai_decision.get(key) is not None
+                            }
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
                     accepted, order_ref = submit_protected_limit_order(
@@ -818,6 +829,16 @@ def execute_entry_scan(*,
                         _exe_margin = _exe_margin or _order_margin
                         _exe_notional = _exe_notional or round(
                             float(_exe_margin or 0.0) * float(ai_lever or 0.0), 2)
+                        _protection = (_venue_ctx or {}).get("protection_status")
+                        if _protection in {"unverified", "safety_closed"}:
+                            executed_actions.append(
+                                f"[{f['name']}] 开仓单 {order_ref} 保护异常: {(_venue_ctx or {}).get('protection_detail')}")
+                            pending_inst_ids.add(inst_id)
+                            reserved_slot_count += 1
+                            reserved_long_count += 1
+                            if _protection == "unverified":
+                                entries_blocked = True
+                            continue
                         if is_scale_in:
                             tracker = trackers.get(f"{inst_id}_long", {})
                             _ord_t = str((_venue_ctx or {}).get("observed_order_type") or "").lower()
@@ -972,6 +993,12 @@ def execute_entry_scan(*,
                         inst_lever_cap=_inst_lever_cap, ai_conf=ai_conf, ai_info=ai_info)
                     if isinstance(_venue_ctx, dict):
                         _venue_ctx["atr"] = atr
+                        _venue_ctx["tick_size"] = f.get("tickSz")
+                        if not is_scale_in and f["_dual_engine_setup"]:
+                            _venue_ctx["entry_plan"] = {
+                                key: ai_decision[key] for key in ("dual_engine_setup", "trail_atr_mult", "atr_4h")
+                                if ai_decision.get(key) is not None
+                            }
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
                     accepted, order_ref = submit_protected_limit_order(
@@ -988,6 +1015,16 @@ def execute_entry_scan(*,
                         _exe_margin = _exe_margin or _order_margin
                         _exe_notional = _exe_notional or round(
                             float(_exe_margin or 0.0) * float(ai_lever or 0.0), 2)
+                        _protection = (_venue_ctx or {}).get("protection_status")
+                        if _protection in {"unverified", "safety_closed"}:
+                            executed_actions.append(
+                                f"[{f['name']}] 开仓单 {order_ref} 保护异常: {(_venue_ctx or {}).get('protection_detail')}")
+                            pending_inst_ids.add(inst_id)
+                            reserved_slot_count += 1
+                            reserved_short_count += 1
+                            if _protection == "unverified":
+                                entries_blocked = True
+                            continue
                         if is_scale_in:
                             tracker = trackers.get(f"{inst_id}_short", {})
                             _ord_t = str((_venue_ctx or {}).get("observed_order_type") or "").lower()

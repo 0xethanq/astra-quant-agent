@@ -167,6 +167,9 @@ def build_history_record(*, time_str, policy_version, policy_hash, policy_snapsh
                 "target_entry_price": standard_cache[p["instId"]]["decision"].get("entry_price"),
                 "stop_loss_price": standard_cache[p["instId"]]["decision"].get("stop_loss_price"),
                 "take_profit_price": standard_cache[p["instId"]]["decision"].get("take_profit_price"),
+                **{key: standard_cache[p["instId"]]["decision"][key]
+                   for key in ("dual_engine_setup", "trail_atr_mult", "atr_4h")
+                   if key in standard_cache[p["instId"]]["decision"]},
                 "scale_out_tp": _calculate_scale_out_tp(
                     standard_cache[p["instId"]]["decision"].get("entry_price"),
                     standard_cache[p["instId"]]["decision"].get("action"),
