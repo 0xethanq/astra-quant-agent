@@ -98,6 +98,14 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     f"[{name}] 非 {active_venue.upper()} 场所({pos_venue})历史持仓，只读跳过AI持仓管理（不下发任何交易所指令）")
             continue
         current_px = float(position.get("markPx", position.get("last", 0)) or 0)
+        _ch_4h = bool(int(trading_parameter("ASTRA_CHANDELIER_4H_EXIT") or 0))
+        if _ch_4h:
+            _emg_conf = float(trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE") or 88.0)
+            if not (action == "CLOSE_MARKET" and confidence >= _emg_conf):
+                executed_actions.append(
+                    f"[{name}] 4H吊灯追踪模式已启用，跳过 AI {action} 持仓干预（保留4H吊灯全权保护）"
+                )
+                continue
 
         if action == "CLOSE_MARKET":
             if confidence < 85:

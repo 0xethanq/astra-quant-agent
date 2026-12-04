@@ -111,8 +111,8 @@ _PARAMS: list[dict[str, Any]] = [
      "type": "float", "min": 1.0, "max": 1000000.0, "step": 10.0, "unit": "USDT", "display_scale": 1},
     {"key": "ASTRA_TIME_STOP_HOURS", "group": "stop_loss", "tier": "core",
      "label": "最长持仓时间（时间止损）", "label_en": "Max Hold Time (Time Stop)",
-     "desc": "持仓超过该时长且波幅仍不足横盘带宽时，主动平仓释放保证金与仓位配比。",
-     "type": "float", "min": 0.5, "max": 168.0, "step": 0.5, "unit": "小时", "display_scale": 1},
+     "desc": "持仓超过该时长且波幅仍不足横盘带宽时，主动平仓释放保证金与仓位配比（0 表示禁用）。",
+     "type": "float", "min": 0.0, "max": 360.0, "step": 0.5, "unit": "小时", "display_scale": 1},
     {"key": "ASTRA_TIME_STOP_ATR_BAND", "group": "stop_loss", "tier": "internal",
      "label": "时间止损横盘带宽", "label_en": "Time-Stop ATR Band",
      "desc": "浮盈绝对值小于「该系数 × 1H ATR」才判定为无突破横盘；调大更易触发时间止损。",
@@ -123,8 +123,8 @@ _PARAMS: list[dict[str, Any]] = [
      "type": "int", "min": 0, "max": 1440, "step": 5, "unit": "分钟", "display_scale": 1},
     {"key": "ASTRA_STOP_LOSS_ATR_MULT", "group": "stop_loss", "tier": "internal",
      "label": "单笔基准止损宽度 (×ATR)", "label_en": "Base Stop-Loss ATR Band",
-     "desc": "单笔止损距离入场价的基准 ATR 倍数（通常为 1.8~2.2x ATR），与标的池档位结合确定防插针安全呼吸空间。",
-     "type": "float", "min": 1.0, "max": 4.0, "step": 0.1, "unit": "× ATR", "display_scale": 1},
+     "desc": "单笔止损距离入场价的基准 ATR 倍数（1H 模式 1.5~2.2x ATR，4H 双引擎 2.5~3.0x ATR），与标的池档位结合确定防插针安全呼吸空间。",
+     "type": "float", "min": 1.0, "max": 5.0, "step": 0.1, "unit": "× ATR", "display_scale": 1},
     # ── 组4 顺势金字塔加仓 ──
     {"key": "ASTRA_MAX_SCALE_IN_COUNT", "group": "pyramiding", "tier": "core",
      "label": "单标的最大加仓次数", "label_en": "Max Scale-In Count",
@@ -155,7 +155,7 @@ _PARAMS: list[dict[str, Any]] = [
     {"key": "ASTRA_MAX_TAKE_PROFIT_ATR", "group": "exit_strategy", "tier": "internal",
      "label": "单笔最大止盈宽度 (×ATR)", "label_en": "Max Take-Profit ATR Band",
      "desc": "单笔止盈单距离入场价的最大 ATR 跨度。超出此倍数的止盈单会被执行层平滑收窄钳制，防止止盈目标过远导致行情反转无法落袋。",
-     "type": "float", "min": 1.5, "max": 8.0, "step": 0.1, "unit": "× ATR", "display_scale": 1},
+     "type": "float", "min": 1.5, "max": 25.0, "step": 0.1, "unit": "× ATR", "display_scale": 1},
     {"key": "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R", "group": "exposure", "tier": "core",
      "label": "组合在途净风险上限 (R)", "label_en": "Max Portfolio Open Risk (R)",
      "desc": "所有未保本在途持仓的合计初始下行风险上限（以 1R 为单位）。已提损保本或锁利的仓位记为 0R，超出该上限时抑制新开仓。",
@@ -263,6 +263,18 @@ _EXECUTION_PARAMS = [
      "label": "新闻风险信号有效期", "label_en": "News Risk Signal Freshness",
      "desc": "新闻快照可复用的最长时间。0 表示每轮重新抓取。",
      "type": "float", "min": 0, "max": 86400, "step": 30, "unit": "秒", "display_scale": 1},
+    {"key": "ASTRA_QUANT_VETO_ENABLED", "group": "per_trade", "tier": "core",
+     "label": "启用 4H 量化双引擎+AI否决官", "label_en": "4H Dual-Engine Quant + AI Veto Mode",
+     "desc": "开启后，先由 4H S4突破+S5b回撤双引擎客观扫描信号，无信号零Token跳过；有候选信号时仅召回单模型担任风控否决官（放行/减半/否决）。",
+     "type": "int", "min": 0, "max": 1, "step": 1, "unit": "", "display_scale": 1, "control": "switch"},
+    {"key": "ASTRA_CHANDELIER_4H_EXIT", "group": "exit_strategy", "tier": "core",
+     "label": "启用纯 4H ATR 吊灯追踪退出", "label_en": "Pure 4H Chandelier Trailing Exit",
+     "desc": "开启后，屏蔽 4H 时间止损、45% 提前分批止盈与 1H 四阶棘轮收紧，全仓采用基于 4H ATR 的纯吊灯追踪止损，彻底释放右尾利润。",
+     "type": "int", "min": 0, "max": 1, "step": 1, "unit": "", "display_scale": 1, "control": "switch"},
+    {"key": "ASTRA_EVOLUTION_MIN_TRADES", "group": "stop_loss", "tier": "advanced",
+     "label": "自进化记忆更新最小平仓数", "label_en": "Self-Evolution Min Closed Trades",
+     "desc": "闭单样本数低于该阈值时，自进化只产出统计洞察、强制 NO_CHANGE 不覆盖长期心法库，防止极小样本过拟合（0=不设下限）。",
+     "type": "int", "min": 0, "max": 200, "step": 5, "unit": "笔", "display_scale": 1},
 ]
 
 _PRESET_PARAMS = tuple(p["key"] for p in _PARAMS)
@@ -447,6 +459,9 @@ def process_values() -> dict[str, float | int]:
         "ASTRA_COUNTER_4H_MIN_CONFIDENCE": rc.COUNTER_4H_MIN_CONFIDENCE,
         "ASTRA_LIMIT_ORDER_TTL_MINUTES": rc.LIMIT_ORDER_TTL_MINUTES,
         "ASTRA_LIMIT_ORDER_DRIFT_ATR": rc.LIMIT_ORDER_DRIFT_ATR,
+        "ASTRA_QUANT_VETO_ENABLED": 1 if rc.QUANT_VETO_ENABLED else 0,
+        "ASTRA_CHANDELIER_4H_EXIT": 1 if rc.CHANDELIER_4H_EXIT else 0,
+        "ASTRA_EVOLUTION_MIN_TRADES": rc.EVOLUTION_MIN_TRADES,
     }
     return {key: mapping[key] if key in mapping else rc.trading_parameter(key) for key in RISK_ENV_KEYS}
 

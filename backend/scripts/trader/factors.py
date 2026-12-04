@@ -100,6 +100,15 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         "atr": 0.0,
         "atr_1h": 0.0,
         "atr_15m": 0.0,
+        "atr_4h": 0.0,
+        "atr_4h_pct": None,
+        "rsi_4h": None,
+        "ret_3d_pct": None,
+        "ret_14d_pct": None,
+        "donchian_high_60_4h": None,
+        "donchian_low_60_4h": None,
+        "ema21_4h": None,
+        "ema55_4h": None,
         "atr_pct": None,
         "vol_15m": None,
         "vol_ma20": None,
@@ -316,8 +325,27 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
             else:
                 f["structure_1h"] = "CHOP"
     
-    raw_4h = fetch_candles_direct(inst_id, "4H", 60)
+    raw_4h = fetch_candles_direct(inst_id, "4H", 100)
     if raw_4h:
+        try:
+            from scripts.factors.dual_engine import compute_4h_features as _compute_4h_feats
+        except ImportError:
+            from factors.dual_engine import compute_4h_features as _compute_4h_feats
+        _f4h = _compute_4h_feats(raw_4h, exclude_live_bar=True)
+        if _f4h.get("atr_4h") is not None:
+            f["atr_4h"] = _f4h["atr_4h"]
+        for _fk in (
+            "atr_4h_pct",
+            "rsi_4h",
+            "ret_3d_pct",
+            "ret_14d_pct",
+            "donchian_high_60_4h",
+            "donchian_low_60_4h",
+            "ema21_4h",
+            "ema55_4h",
+        ):
+            if _f4h.get(_fk) is not None:
+                f[_fk] = _f4h[_fk]
         c_4h = list(reversed(raw_4h))
         closes_4h = [float(c[4]) for c in c_4h]
         _close_4h = closes_4h[-1]
@@ -430,8 +458,25 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                 for _item in (_snap.get("instruments") or []):
                     if isinstance(_item, dict) and _item.get("instId") == inst_id:
                         _tm = _item.get("trend_momentum") or {}
+                        _vc = _item.get("volatility_channel") or {}
                         _sm = _item.get("smart_money_derivatives") or {}
                         _rs = _item.get("relative_strength") or {}
+                        if not float(f.get("atr_4h") or 0.0) and _vc.get("atr_4h"):
+                            f["atr_4h"] = _vc.get("atr_4h")
+                        for _fk in ("atr_4h_pct",):
+                            if f.get(_fk) is None and _vc.get(_fk) is not None:
+                                f[_fk] = _vc.get(_fk)
+                        for _fk in (
+                            "rsi_4h",
+                            "ret_3d_pct",
+                            "ret_14d_pct",
+                            "donchian_high_60_4h",
+                            "donchian_low_60_4h",
+                            "ema21_4h",
+                            "ema55_4h",
+                        ):
+                            if f.get(_fk) is None and _tm.get(_fk) is not None:
+                                f[_fk] = _tm.get(_fk)
                         if _tm.get("macd_accel_pct") is not None:
                             f["macd_accel_pct"] = _tm.get("macd_accel_pct")
                         if _sm.get("oi_price_quadrant"):

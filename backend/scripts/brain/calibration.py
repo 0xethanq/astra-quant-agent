@@ -122,7 +122,7 @@ def net_expected_value_r(
     rr = max(0.0, float(rr_gross or 0.0))
     cost_r = max(0.0, float(fee_slip_r or 0.0)) + float(funding_drag_r or 0.0)
     rr_net = max(0.0, rr - cost_r)
-    loss_r = 1.0 + max(0.0, cost_r) * 0.25
+    loss_r = 1.0 + max(0.0, cost_r)
     ev_r = p * rr_net - (1.0 - p) * loss_r
     return rr_net, ev_r
 

@@ -1373,6 +1373,22 @@ def run_self_evolution(force: bool = False):
         if change_status == "NO_CHANGE":
             preserve_existing_memory = True
 
+    try:
+        from scripts.risk_constants import trading_parameter as _evo_tp
+    except ImportError:
+        from risk_constants import trading_parameter as _evo_tp
+    _min_evo_trades = int(_evo_tp("ASTRA_EVOLUTION_MIN_TRADES") or 0)
+    if _min_evo_trades > 0 and total_trades < _min_evo_trades:
+        change_status = "NO_CHANGE"
+        preserve_existing_memory = True
+        _sample_note = (
+            f"【样本门槛保护】当前已平仓样本仅 {total_trades} 笔"
+            f"（低于最小进化门槛 {_min_evo_trades} 笔），仅保留诊断参考，强制 NO_CHANGE 不覆盖长期心法库。"
+        )
+        if _sample_note not in insights:
+            insights.insert(0, _sample_note)
+        log_msg(f"🛡️ 自进化最小样本门槛生效: {total_trades} < {_min_evo_trades} -> 强制 NO_CHANGE")
+
     retired_lessons: List[str] = []
     (preserve_existing_memory, retired_lessons) = apply_memory_review(
         change_status=change_status,

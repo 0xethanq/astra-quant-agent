@@ -71,109 +71,221 @@ def dispatch_llm_and_persist_decisions(*,
         raw_res = None
         brain_output = None
         content = ""
+        skipped_llm = False
+        sys_prompt_used = effective_system_prompt
+        user_prompt_used = prompt
 
-        # Transparent check: is Multi-Agent Council enabled?
-        council_enabled = False
+        quant_veto_enabled = False
         try:
-            from astra_backend.council_manager import load_council_config, execute_council_debate
-            c_cfg = load_council_config()
-            council_enabled = bool(c_cfg.get("enabled"))
+            try:
+                from scripts.risk_constants import trading_parameter as _disp_tp
+            except ImportError:
+                from risk_constants import trading_parameter as _disp_tp
+            quant_veto_enabled = bool(int(_disp_tp("ASTRA_QUANT_VETO_ENABLED") or 0))
         except Exception:
-            council_enabled = False
+            quant_veto_enabled = False
 
-        # 委员会运行状态对前台透明（2026-09-10）：此前静默降级——50 周期 0 成功也
-        # 无处诊断。ran=False 必带降级原因，进 per-symbol 缓存与历史审计。
-        council_status: Dict[str, Any] = {"ran": False, "reason": "未启用（后台投委会开关关闭）"}
-        if council_enabled:
-            council_status = {"ran": False, "reason": "辩论未返回"}
-            print("[AI Brain Council] 🏛️ 多模型委员会已开启，正在启动各专家参谋现场辩论与首席仲裁...")
+        if quant_veto_enabled:
             try:
-                # 审计 P1-4d：席位提示词里的 {{account_balance}}/{{market_matrix}}/{{trading_memory}}
-                # 等占位符此前从不渲染（render_variables 在委员会全文 0 次）→ 模型只看得到花括号。
-                # 这里把本轮真实运行上下文交给委员会，让席位提示词与交易提示词同源渲染。
-                brain_output, council_transcript = execute_council_debate(
-                    market_prompt=prompt,
-                    original_system_prompt=effective_system_prompt,
-                    timeout=float(c_cfg.get("timeout_seconds", 240.0)),
-                    runtime_context=runtime_context,
+                from scripts.factors.dual_engine import evaluate_dual_engine_pool
+                from scripts.brain.veto import (
+                    build_no_candidate_output,
+                    build_veto_prompts,
+                    merge_veto_results,
                 )
-                if brain_output is not None:
-                    content = json.dumps(brain_output, ensure_ascii=False)
-                council_status = {
-                    "ran": True,
-                    "duration_ms": int(council_transcript.get("total_duration_ms") or 0),
-                    "consensus_mode": council_transcript.get("consensus_mode"),
-                    "advisors_ok": sum(
-                        1 for v in (council_transcript.get("advisors") or {}).values()
-                        if isinstance(v, dict) and v.get("status") != "error"
-                    ),
-                    "advisors_total": len(council_transcript.get("advisors") or {}),
+            except ImportError:
+                from factors.dual_engine import evaluate_dual_engine_pool
+                from brain.veto import (
+                    build_no_candidate_output,
+                    build_veto_prompts,
+                    merge_veto_results,
+                )
+            all_signals, veto_candidates, btc_ret_14d = evaluate_dual_engine_pool(packages)
+            if not veto_candidates:
+                council_status: Dict[str, Any] = {
+                    "ran": False,
+                    "reason": "量化双引擎(4H)本轮无候选信号（零Token跳过）",
                 }
-                print(f"[AI Brain Council] ✅ 委员会辩论与终审完成，耗时: {council_status['duration_ms']}ms"
-                      f"（参谋 {council_status['advisors_ok']}/{council_status['advisors_total']} 提案有效）")
-            except Exception as e:
-                council_status = {"ran": False, "reason": f"{type(e).__name__}: {str(e)[:300]}"}
-                print(f"[AI Brain Council] ⚠️ 委员会决策超时或异常: {e}，自动降级为单模型极速决策！")
-                brain_output = None
-
-        if brain_output is None:
-            print(f"[AI Brain Batch] 🚀 正在发起单次全市场大模型宏观决策推演 ({model_name} / {api_format} / 思考上限 {thinking_timeout:.0f}s)...")
-            if execute_llm_request:
-                content, _, usage_dict, _ = execute_llm_request(
-                    messages=[
-                        {"role": "system", "content": effective_system_prompt},
-                        {"role": "user", "content": prompt}
-                    ],
-                    model=model_name,
-                    base_url=base_url,
-                    api_key=api_key,
-                    api_format=api_format,
-                    reasoning_effort=effort,
-                    temperature=0.2,
-                    response_format={"type": "json_object"},
-                    timeout=thinking_timeout,
-                )
-                raw_res = {"usage": usage_dict} if isinstance(usage_dict, dict) else {}
+                brain_output = build_no_candidate_output(all_signals, btc_ret_14d, time_str)
+                content = json.dumps(brain_output, ensure_ascii=False)
+                skipped_llm = True
+                user_prompt_used = f"[4H Quant Scan ZERO CANDIDATES @ {time_str}] BTC_14D={btc_ret_14d}"
+                print(f"[Quant Veto] ⏭️ 4H 双引擎全池零触发 (BTC 14D={btc_ret_14d})，零 Token 跳过大模型调用")
             else:
-                payload = {
-                    "model": model_name,
-                    "messages": [
-                        {"role": "system", "content": effective_system_prompt},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "temperature": 0.2,
-                    "response_format": {"type": "json_object"}
+                council_status = {
+                    "ran": False,
+                    "reason": "量化否决官模式：单模型快速风控终审",
                 }
-                if effort not in ("none", "auto"):
-                    payload["reasoning_effort"] = effort
-                req = urllib.request.Request(
-                    f"{base_url}/chat/completions",
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+                veto_sys, veto_user = build_veto_prompts(
+                    veto_candidates,
+                    all_signals,
+                    packages,
+                    active_inst_ids,
+                    active_position_sides,
+                    btc_ret_14d,
+                    time_str,
                 )
-                with urllib.request.urlopen(req, timeout=thinking_timeout) as resp:
-                    res = json.loads(resp.read().decode("utf-8"))
-                    content = res["choices"][0]["message"]["content"].strip()
-                    raw_res = res
+                sys_prompt_used = veto_sys
+                user_prompt_used = veto_user
+                cand_names = ", ".join(f"{c['name']}:{c['setup_type']}({c['action']})" for c in veto_candidates)
+                print(f"[Quant Veto] 🛡️ 4H 双引擎触发 {len(veto_candidates)} 候选 [{cand_names}] -> 召回 {model_name} 风险否决官...")
+                if execute_llm_request:
+                    content, _, usage_dict, _ = execute_llm_request(
+                        messages=[
+                            {"role": "system", "content": veto_sys},
+                            {"role": "user", "content": veto_user},
+                        ],
+                        model=model_name,
+                        base_url=base_url,
+                        api_key=api_key,
+                        api_format=api_format,
+                        reasoning_effort=effort,
+                        temperature=0.1,
+                        response_format={"type": "json_object"},
+                        timeout=thinking_timeout,
+                    )
+                    raw_res = {"usage": usage_dict} if isinstance(usage_dict, dict) else {}
+                else:
+                    payload = {
+                        "model": model_name,
+                        "messages": [
+                            {"role": "system", "content": veto_sys},
+                            {"role": "user", "content": veto_user},
+                        ],
+                        "temperature": 0.1,
+                        "response_format": {"type": "json_object"},
+                    }
+                    if effort not in ("none", "auto"):
+                        payload["reasoning_effort"] = effort
+                    req = urllib.request.Request(
+                        f"{base_url}/chat/completions",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+                    )
+                    with urllib.request.urlopen(req, timeout=thinking_timeout) as resp:
+                        res = json.loads(resp.read().decode("utf-8"))
+                        content = res["choices"][0]["message"]["content"].strip()
+                        raw_res = res
 
-            if content.startswith("```json"): content = content[7:]
-            if content.startswith("```"): content = content[3:]
-            if content.endswith("```"): content = content[:-3]
-
-            try:
-                brain_output = json.loads(content.strip())
-            except ValueError as parse_error:
-                # 容错修复（2026-09-30，与自进化复盘共用 `repair_json_object`）：
-                # 裸控制字符 / 尾逗号 / 前后散文在模型输出里很常见，而这里解析失败会走到
-                # 外层 except ⇒ `_record_cycle_health("failed")` + 返回 None
-                # ⇒ **整个交易周期没有任何决策**。修不动就抛**原始**错误，
-                # 行为与修复前逐字一致（fail-closed，不新增任何决策语义）。
+                if content.startswith("```json"):
+                    content = content[7:]
+                if content.startswith("```"):
+                    content = content[3:]
+                if content.endswith("```"):
+                    content = content[:-3]
                 try:
-                    brain_output, _repair_report = repair_json_object(content=content)
-                except ValueError:
-                    raise parse_error
-            if not isinstance(brain_output, dict):
-                raise ValueError("LLM response root must be an object")
+                    parsed_veto = json.loads(content.strip())
+                except ValueError as parse_error:
+                    try:
+                        parsed_veto, _repair_report = repair_json_object(content=content)
+                    except ValueError:
+                        raise parse_error
+                if not isinstance(parsed_veto, dict):
+                    raise ValueError("LLM veto response root must be an object")
+                brain_output = merge_veto_results(all_signals, parsed_veto, packages)
+        else:
+            # Transparent check: is Multi-Agent Council enabled?
+            council_enabled = False
+            try:
+                from astra_backend.council_manager import load_council_config, execute_council_debate
+                c_cfg = load_council_config()
+                council_enabled = bool(c_cfg.get("enabled"))
+            except Exception:
+                council_enabled = False
+
+            # 委员会运行状态对前台透明（2026-09-10）：此前静默降级——50 周期 0 成功也
+            # 无处诊断。ran=False 必带降级原因，进 per-symbol 缓存与历史审计。
+            council_status = {"ran": False, "reason": "未启用（后台投委会开关关闭）"}
+            if council_enabled:
+                council_status = {"ran": False, "reason": "辩论未返回"}
+                print("[AI Brain Council] 🏛️ 多模型委员会已开启，正在启动各专家参谋现场辩论与首席仲裁...")
+                try:
+                    # 审计 P1-4d：席位提示词里的 {{account_balance}}/{{market_matrix}}/{{trading_memory}}
+                    # 等占位符此前从不渲染（render_variables 在委员会全文 0 次）→ 模型只看得到花括号。
+                    # 这里把本轮真实运行上下文交给委员会，让席位提示词与交易提示词同源渲染。
+                    brain_output, council_transcript = execute_council_debate(
+                        market_prompt=prompt,
+                        original_system_prompt=effective_system_prompt,
+                        timeout=float(c_cfg.get("timeout_seconds", 240.0)),
+                        runtime_context=runtime_context,
+                    )
+                    if brain_output is not None:
+                        content = json.dumps(brain_output, ensure_ascii=False)
+                    council_status = {
+                        "ran": True,
+                        "duration_ms": int(council_transcript.get("total_duration_ms") or 0),
+                        "consensus_mode": council_transcript.get("consensus_mode"),
+                        "advisors_ok": sum(
+                            1 for v in (council_transcript.get("advisors") or {}).values()
+                            if isinstance(v, dict) and v.get("status") != "error"
+                        ),
+                        "advisors_total": len(council_transcript.get("advisors") or {}),
+                    }
+                    print(f"[AI Brain Council] ✅ 委员会辩论与终审完成，耗时: {council_status['duration_ms']}ms"
+                          f"（参谋 {council_status['advisors_ok']}/{council_status['advisors_total']} 提案有效）")
+                except Exception as e:
+                    council_status = {"ran": False, "reason": f"{type(e).__name__}: {str(e)[:300]}"}
+                    print(f"[AI Brain Council] ⚠️ 委员会决策超时或异常: {e}，自动降级为单模型极速决策！")
+                    brain_output = None
+
+            if brain_output is None:
+                print(f"[AI Brain Batch] 🚀 正在发起单次全市场大模型宏观决策推演 ({model_name} / {api_format} / 思考上限 {thinking_timeout:.0f}s)...")
+                if execute_llm_request:
+                    content, _, usage_dict, _ = execute_llm_request(
+                        messages=[
+                            {"role": "system", "content": effective_system_prompt},
+                            {"role": "user", "content": prompt}
+                        ],
+                        model=model_name,
+                        base_url=base_url,
+                        api_key=api_key,
+                        api_format=api_format,
+                        reasoning_effort=effort,
+                        temperature=0.2,
+                        response_format={"type": "json_object"},
+                        timeout=thinking_timeout,
+                    )
+                    raw_res = {"usage": usage_dict} if isinstance(usage_dict, dict) else {}
+                else:
+                    payload = {
+                        "model": model_name,
+                        "messages": [
+                            {"role": "system", "content": effective_system_prompt},
+                            {"role": "user", "content": prompt}
+                        ],
+                        "temperature": 0.2,
+                        "response_format": {"type": "json_object"}
+                    }
+                    if effort not in ("none", "auto"):
+                        payload["reasoning_effort"] = effort
+                    req = urllib.request.Request(
+                        f"{base_url}/chat/completions",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+                    )
+                    with urllib.request.urlopen(req, timeout=thinking_timeout) as resp:
+                        res = json.loads(resp.read().decode("utf-8"))
+                        content = res["choices"][0]["message"]["content"].strip()
+                        raw_res = res
+
+                if content.startswith("```json"): content = content[7:]
+                if content.startswith("```"): content = content[3:]
+                if content.endswith("```"): content = content[:-3]
+
+                try:
+                    brain_output = json.loads(content.strip())
+                except ValueError as parse_error:
+                    # 容错修复（2026-09-30，与自进化复盘共用 `repair_json_object`）：
+                    # 裸控制字符 / 尾逗号 / 前后散文在模型输出里很常见，而这里解析失败会走到
+                    # 外层 except ⇒ `_record_cycle_health("failed")` + 返回 None
+                    # ⇒ **整个交易周期没有任何决策**。修不动就抛**原始**错误，
+                    # 行为与修复前逐字一致（fail-closed，不新增任何决策语义）。
+                    try:
+                        brain_output, _repair_report = repair_json_object(content=content)
+                    except ValueError:
+                        raise parse_error
+                if not isinstance(brain_output, dict):
+                    raise ValueError("LLM response root must be an object")
         decisions_dict = brain_output.get("decisions", {})
         pos_mgmt_list = brain_output.get("position_management", [])
         macro_summary = str(brain_output.get("macro_assessment", "宏观中性震荡"))[:120]
@@ -217,8 +329,8 @@ def dispatch_llm_and_persist_decisions(*,
 
         # Record durable history for Web Audit
         full_prompt_text = _build_effective_prompt_text(
-            effective_system_prompt=effective_system_prompt, policy_version=policy_version,
-            time_str=time_str, prompt=prompt)
+            effective_system_prompt=sys_prompt_used, policy_version=policy_version,
+            time_str=time_str, prompt=user_prompt_used)
         history_record = _build_history_record(
             time_str=time_str, policy_version=policy_version, policy_hash=policy_hash,
             policy_snapshot=policy_snapshot, policy_summary=policy_summary,
@@ -250,7 +362,8 @@ def dispatch_llm_and_persist_decisions(*,
         atomic_write_json(AI_DECISION_HISTORY_FILE, history_list)
 
         latency = round(time.time() - t0, 2)
-        telemetry.finish("success", raw_res, output_chars=len(content))
+        if not skipped_llm:
+            telemetry.finish("success", raw_res, output_chars=len(content))
         print(f"[AI Brain Batch] ✅ 全标的池({len(packages)} 币种)全景决策完成 (耗时 {latency}s, 宏观基调: {macro_summary})")
         _record_cycle_health("ok")
         return standard_cache

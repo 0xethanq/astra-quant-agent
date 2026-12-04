@@ -43,6 +43,15 @@ def scan_factor_triggers(
     纯确定性、带防抖冷却：相同 `(instId, trigger_type)` 在 `cooldown_s` 内只唤醒一次。
     """
     ts = float(now_ts if now_ts is not None else time.time())
+    _black_swan_only = False
+    try:
+        from scripts.risk_constants import trading_parameter as _trig_tp
+        _black_swan_only = (
+            bool(int(_trig_tp("ASTRA_QUANT_VETO_ENABLED") or 0))
+            or int(_trig_tp("ASTRA_AI_DECISION_INTERVAL_MINUTES") or 0) >= 240
+        )
+    except Exception:
+        _black_swan_only = False
     state: Dict[str, Any] = {
         "last_regimes": dict((prev_state or {}).get("last_regimes") or {}),
         "last_fired": dict((prev_state or {}).get("last_fired") or {}),
@@ -63,6 +72,8 @@ def scan_factor_triggers(
     triggers: List[Dict[str, Any]] = []
 
     def _emit(inst_id: str, ttype: str, detail: str, severity: str = "medium") -> None:
+        if _black_swan_only and ttype not in ("btc_volatility_spike", "thesis_invalidation"):
+            return
         key = f"{inst_id}:{ttype}"
         prev_t = float(state["last_fired"].get(key) or 0.0)
         if (ts - prev_t) < max(0.0, float(cooldown_s)):

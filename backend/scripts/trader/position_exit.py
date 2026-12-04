@@ -118,6 +118,12 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     #     本路径的即时信息由 `executed_actions` 动作行与追踪器承载。
     #     参数保留以维持注入面（门面同名注入 + 既有 patch 面），故显式消费一次。
     _ = notify_trade_close
+    try:
+        from scripts.risk_constants import trading_parameter as _trading_parameter
+    except ImportError:
+        from risk_constants import trading_parameter as _trading_parameter
+    _chandelier_4h_flag = bool(int(_trading_parameter("ASTRA_CHANDELIER_4H_EXIT") or 0))
+    _atr_4h_val = round(float(f.get("atr_4h") or 0.0), 8)
     if not f.get("market_data_valid"):
         executed_actions.append(f"[{f['name']}] 行情数据不完整，保留云端保护并跳过本地移动止盈")
         return False, "行情无效"
@@ -167,7 +173,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         _policy_hash = str(f.get("policy_hash") or "").strip()
         _thesis_card = None
         _entry_score = None
-        if not _policy_ver or not _policy_hash or _thesis_card is None:
+        _dual_setup = str(f.get("dual_engine_setup") or "").strip()
+        _trail_atr_mult = safe_float(f.get("trail_atr_mult"))
+        _cached_atr_4h = _atr_4h_val
+        if not _policy_ver or not _policy_hash or _thesis_card is None or not _dual_setup:
             try:
                 import json as _json
                 import os as _os
@@ -189,10 +198,20 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
                                 _thesis_card = _c_dec["thesis_card"]
                             if _c_ctx.get("composite_alpha_score") is not None:
                                 _entry_score = _c_ctx.get("composite_alpha_score")
+                            if not _dual_setup and _c_dec.get("dual_engine_setup"):
+                                _dual_setup = str(_c_dec["dual_engine_setup"]).strip()
+                            if _trail_atr_mult <= 0 and safe_float(_c_dec.get("trail_atr_mult")) > 0:
+                                _trail_atr_mult = safe_float(_c_dec.get("trail_atr_mult"))
+                            if _cached_atr_4h <= 0 and safe_float(_c_dec.get("atr_4h")) > 0:
+                                _cached_atr_4h = safe_float(_c_dec.get("atr_4h"))
             except Exception:
                 pass
+        if _dual_setup and _trail_atr_mult <= 0:
+            _trail_atr_mult = 3.5 if _dual_setup == "S4_DONCHIAN_BREAKOUT" else 3.0
         _init_pos_side = "long" if is_long else "short"
-        _default_sl = round((entry_px - atr * sl_atr_mult) if is_long else (entry_px + atr * sl_atr_mult), prec)
+        _init_atr_ref = _cached_atr_4h if (_cached_atr_4h > 0 and (_chandelier_4h_flag or _dual_setup)) else atr
+        _init_sl_mult = (3.0 if _dual_setup == "S4_DONCHIAN_BREAKOUT" else (2.5 if _dual_setup else sl_atr_mult))
+        _default_sl = round((entry_px - _init_atr_ref * _init_sl_mult) if is_long else (entry_px + _init_atr_ref * _init_sl_mult), prec)
         _default_tp = round((entry_px + max(atr * tp_atr_mult, entry_px * min_profit_ratio)) if is_long else (entry_px - max(atr * tp_atr_mult, entry_px * min_profit_ratio)), prec)
         _cloud_sl, _cloud_tp = _read_live_cloud_oco_prices(
             inst_id, _init_pos_side, is_long, pos_sz, _float_or_zero=_float_or_zero
@@ -207,10 +226,17 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             "policy_hash": _policy_hash,
             "decision_source": _decision_source,
             "adopted_role": _adopted_role,
-            "strategy_tag": strat_tag if strat_tag != "⚪ 观望" else ("🌊 顺势回踩" if is_long else "⚡ 阻力抛压"),
+            "strategy_tag": (
+                "🚀 S4突破" if _dual_setup == "S4_DONCHIAN_BREAKOUT"
+                else ("🌊 S5b回撤" if _dual_setup == "S5_TREND_PULLBACK"
+                      else (strat_tag if strat_tag != "⚪ 观望" else ("🌊 顺势回踩" if is_long else "⚡ 阻力抛压")))
+            ),
             "market_regime": f.get("market_regime") or "UNKNOWN",
             **({"thesis_card": _thesis_card} if _thesis_card else {}),
             **({"entry_score": _entry_score} if _entry_score is not None else {}),
+            **({"dual_engine_setup": _dual_setup} if _dual_setup else {}),
+            **({"trail_atr_mult": _trail_atr_mult} if _trail_atr_mult > 0 else {}),
+            "atr_4h": _cached_atr_4h,
             "entryPx": entry_px,
             "entryTs": now_ts,
             "entryTime": timestamp_full,
@@ -223,7 +249,9 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             #                不再每轮按当轮 ATR 重算（详见 scripts/trader/tp1.py）。
             "entry_sz": pos_sz,
             "atr_1h": atr_1h_val,
-            "scale_out_tp": _freeze_tp1_from_entry(entry_px, atr, is_long, prec, initial_stop_px=_init_sl),
+            "scale_out_tp": None if (_chandelier_4h_flag or bool(_dual_setup)) else _freeze_tp1_from_entry(
+                entry_px, atr, is_long, prec, initial_stop_px=_init_sl
+            ),
             "highWaterMark": entry_px,
             "lowWaterMark": entry_px,
             "waterMarkSource": price_source,
@@ -251,6 +279,9 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     t = trackers[pos_key]
     if not float(t.get("atr_1h") or 0):
         t["atr_1h"] = atr_1h_val
+    if not float(t.get("atr_4h") or 0) and _atr_4h_val > 0:
+        t["atr_4h"] = _atr_4h_val
+    _chandelier_4h_mode = _chandelier_4h_flag or bool(t.get("dual_engine_setup"))
     # 价格精度**每轮刷新**（来自合约规格，不是冻结决策）：持仓中调止盈要按它取整，
     # 2026-09-29 真机实测混用张数精度把 0.2236 下发成 0.22（差 1.6%）。
     t["px_prec"] = int(f.get("precision", 2) or 2)
@@ -329,7 +360,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     _tp2_px = float(t.get("takeProfitPx") or 0.0)
     _tp1_px = float(t.get("scale_out_tp") or 0.0)
     _split_enabled = False
-    if _tp1_px > 0 and int(t.get("scale_out_phase", 0) or 0) < 1:
+    if not _chandelier_4h_mode and _tp1_px > 0 and int(t.get("scale_out_phase", 0) or 0) < 1:
         try:
             from scripts.trader.tp1 import tp1_geometry_ok, compute_tp1 as _compute_tp1_checked
             _split_enabled = tp1_geometry_ok(_tp1_px, _tp2_px, cur_px, is_long)
@@ -387,8 +418,12 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     # 2. Volatility Time-Stop Exit (持仓超最长持仓时间且缩量横盘 → 时间止损，参数见后台风控管理页)
     hold_duration_sec = now_ts - t["entryTs"]
     # 震荡市紧凑时间止损：若在震荡市入场，2.5 小时无突破即主动释放资金，不空耗 4 小时
-    max_hold_hours = (TIME_STOP_HOURS * 0.625) if is_chop_pos else TIME_STOP_HOURS
-    if hold_duration_sec > max_hold_hours * 3600 and abs(cur_profit_px) < TIME_STOP_ATR_BAND * atr:
+    max_hold_hours = (TIME_STOP_HOURS * 0.625) if (is_chop_pos and not _chandelier_4h_mode) else TIME_STOP_HOURS
+    _time_stop_eligible = (
+        TIME_STOP_HOURS > 0
+        and (not _chandelier_4h_mode or TIME_STOP_HOURS >= 120.0)
+    )
+    if _time_stop_eligible and hold_duration_sec > max_hold_hours * 3600 and abs(cur_profit_px) < TIME_STOP_ATR_BAND * atr:
         closed, close_detail = close_position_confirmed(inst_id, "long" if is_long else "short", pos_sz, venue=pos_venue)
         if not closed:
             executed_actions.append(f"[{name}] 时间止损平仓失败，仓位仍保留: {close_detail}")
@@ -403,6 +438,34 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         ))
         if pos_key in trackers: del trackers[pos_key]
         return True, "时间止损"
+
+    # 2.5 Pure Monotonic 4H Chandelier Trailing Engine (disables 4-tier ratchet/be-lock/4h-chop/TP1)
+    if _chandelier_4h_mode:
+        return _manage_chandelier_4h_exit(
+            inst_id=inst_id,
+            name=name,
+            pos_key=pos_key,
+            pos_venue=pos_venue,
+            is_long=is_long,
+            pos_sz=pos_sz,
+            ct_val=ct_val,
+            cur_px=cur_px,
+            prec=prec,
+            atr=atr,
+            atr_4h=_atr_4h_val,
+            curr_pos=curr_pos,
+            t=t,
+            trackers=trackers,
+            timestamp_full=timestamp_full,
+            executed_actions=executed_actions,
+            close_position_confirmed=close_position_confirmed,
+            close_fee_fn=_close_fee,
+            close_trade_payload_fn=_close_trade_payload,
+            record_trade=record_trade,
+            add_stop_cooldown=add_stop_cooldown,
+            sync_cloud_algo_stop=sync_cloud_algo_stop,
+            taker_fee_rate=TAKER_FEE_RATE,
+        )
 
     # 3. Four-Tier Progressive Ratchet Profit-Locking & Momentum Take-Profit Engine
     # 2026-12 实证优化（根治 MFE 0.55R~0.85R 浮盈回撤直接打满 -1.0R 止损）：
@@ -552,4 +615,82 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             return True, "已移动止盈"
 
     return False, "持仓监控中"
+
+
+def _manage_chandelier_4h_exit(
+    *,
+    inst_id: str,
+    name: str,
+    pos_key: str,
+    pos_venue: Any,
+    is_long: bool,
+    pos_sz: float,
+    ct_val: float,
+    cur_px: float,
+    prec: int,
+    atr: float,
+    atr_4h: float,
+    curr_pos: dict[str, Any],
+    t: dict[str, Any],
+    trackers: dict[str, Any],
+    timestamp_full: str,
+    executed_actions: list[str],
+    close_position_confirmed: Any,
+    close_fee_fn: Any,
+    close_trade_payload_fn: Any,
+    record_trade: Any,
+    add_stop_cooldown: Any,
+    sync_cloud_algo_stop: Any,
+    taker_fee_rate: float,
+) -> tuple[bool, str]:
+    """Pure monotonic 4H ATR Chandelier trailing stop without premature locks or scale-outs."""
+    atr_4h_eff = float(t.get("atr_4h") or atr_4h or 0.0) or (atr * 2.0)
+    default_mult = 3.5 if str(t.get("dual_engine_setup") or "") == "S4_DONCHIAN_BREAKOUT" else 3.0
+    trail_mult = float(t.get("trail_atr_mult") or default_mult)
+    old_sl = float(t.get("trailingStopPx", 0.0) or 0.0)
+    min_step = max(1e-8, 0.05 * atr_4h_eff)
+    t["stage_desc"] = f"4H吊灯追踪({trail_mult:g}×ATR4H)"
+
+    side_str = "long" if is_long else "short"
+    side_cn = "平多" if is_long else "平空"
+    wm = float(t["highWaterMark"] if is_long else t["lowWaterMark"])
+    cand_sl = round(wm - trail_mult * atr_4h_eff if is_long else wm + trail_mult * atr_4h_eff, prec)
+    eff_sl = (max(old_sl, cand_sl) if is_long else min(old_sl, cand_sl)) if old_sl > 0 else cand_sl
+
+    triggered = cur_px > 0 and eff_sl > 0 and (cur_px <= eff_sl if is_long else cur_px >= eff_sl)
+    if triggered:
+        closed, close_detail = close_position_confirmed(inst_id, side_str, pos_sz, venue=pos_venue)
+        if not closed:
+            executed_actions.append(f"[{name}] 4H吊灯追踪{side_cn}失败，仓位仍保留: {close_detail}")
+            return False, "平仓失败"
+        close_fee = close_fee_fn(pos_sz, ct_val, cur_px, taker_fee_rate)
+        pnl_val = curr_pos["upl"]
+        executed_actions.append(f"[{name}] 🎯 触发 4H 吊灯追踪平仓 @ {eff_sl} (净盈亏: {pnl_val:+.2f}U)")
+        wm_verb = "回撤" if is_long else "反弹"
+        wm_label = "最高" if is_long else "最低"
+        record_trade(close_trade_payload_fn(
+            is_long=is_long,
+            timestamp_full=timestamp_full,
+            name=name,
+            action_type="吊灯追踪",
+            side_suffix="4H吊灯追踪平仓",
+            pos_sz=pos_sz,
+            cur_px=cur_px,
+            fee=close_fee,
+            pnl=pnl_val,
+            remark=f"{wm_label} {wm} {wm_verb} {trail_mult:g}×ATR4H 触发吊灯线 {eff_sl}",
+        ))
+        if pnl_val <= 0:
+            add_stop_cooldown(inst_id, side_str, "4H吊灯止损")
+        trackers.pop(pos_key, None)
+        return True, "已4H吊灯追踪平仓"
+
+    improved = (eff_sl > old_sl) if is_long else (old_sl <= 0 or eff_sl < old_sl)
+    step_ok = old_sl <= 0 or abs(eff_sl - old_sl) >= min_step
+    safe_side = cur_px <= 0 or (eff_sl < cur_px if is_long else eff_sl > cur_px)
+    if improved and step_ok and safe_side:
+        t["trailingStopPx"] = eff_sl
+        if old_sl > 0:
+            sync_cloud_algo_stop(inst_id, side_str, eff_sl, reason=t["stage_desc"])
+    return False, "4H吊灯追踪监控中"
 

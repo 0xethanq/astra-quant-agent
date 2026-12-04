@@ -23,6 +23,7 @@
 | `venue_derivatives.py` | 多版本交易所公开衍生品快照适配器（Gate V4 与 Binance USDⓈ-M `premiumIndex`/`openInterest`/`/futures/data/*`，无数据时诚实返回 `available=False`） | 无（转调 `market_data_service._gate_public_get` / `_binance_public_get`） |
 | `regime.py` | `classify_market_regime` / `compute_pool_macro_overlay` —— 4 态行情体制分类、波动率挤压激活与全池跨资产宏观风险叠加 | **无**（纯计算，不 import 任何取数模块） |
 | `smart_money.py` | `fetch_smart_money_for_symbol` / `fetch_smart_money_pool` —— 大户多空比与聪明钱资金流（OKX Rubik 单源） | 无 |
+| `dual_engine.py` | `compute_4h_features` / `evaluate_dual_engine_signal` / `evaluate_dual_engine_pool` —— 4H S4 突破 + S5b 回撤双引擎量化核心 | **无**（纯计算，不 import 任何取数模块） |
 
 ### ⚠️ 数理系统退场与剥离（2026-10）
 

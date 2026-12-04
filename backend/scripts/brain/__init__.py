@@ -22,6 +22,7 @@
 | `dispatch.py` | `dispatch_llm_and_persist_decisions` —— `execute_batch_ai_brain_cycle` **末尾 173 行**：LLM 请求派发 → 决策解析/校验 → 决策缓存·历史·持仓指令三份落盘（flock 包裹）→ 周期健康记录；段内两处 `return` 即函数终返，调用点 `return helper(...)` **直接透传**（B3 第九十八刀） | 门面 `execute_batch_ai_brain_cycle` 尾块（36 项同名注入） |
 | `account_text.py` | `build_position_lines` 在途持仓文本 + `build_pending_order_lines` 在途挂单文本（**三态语义**：`None`=缺上下文 / `[]`=确定空仓 / 非空=逐条） | `prompt.py` 内联段 |
 | `calibration.py` | `calibrate_confidence`（Beta-Binomial 置信度收缩校准）与 `net_expected_value_r`（扣费滑点净期望计算） | 无（纯函数 + 可选台账路径） |
+| `veto.py` | `build_no_candidate_output` / `build_veto_prompts` / `merge_veto_results` —— 4H 量化双引擎+AI风险否决官轻量编排 | 无（纯计算与提示词装配） |
 
 ## 注入面速查（改这些前先看）
 

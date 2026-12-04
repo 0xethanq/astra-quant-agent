@@ -94,6 +94,9 @@ class MoveIsLosslessTest(unittest.TestCase):
             '                        s_vol = float(d["data"][0][1])',
         '                        s_vol = float(d["data"][0][2])':
             '                        b_vol = float(d["data"][0][2])',
+        # v10 4H Dual-Engine 需要 60+ 根 4H 已收盘 K 线以计算 Donchian-60 / 14D 宏观动量
+        '        d = {"data": fetch_candles(inst_id, bar="4H", limit=16)}':
+            '        d = {"data": fetch_candles(inst_id, bar="4H", limit=100)}',
     }
 
     def _normalise(self, lines):

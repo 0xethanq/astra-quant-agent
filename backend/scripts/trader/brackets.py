@@ -88,23 +88,27 @@ def clamp_take_profit_width(*, is_long: bool, limit_px: float, sl_px: float, tp_
         return tp_px
 
     # 动态加载风控常量（支持热重载）
+    _chandelier_4h_active = False
     if max_tp_atr is None or max_rr is None or min_rr is None:
         try:
             from scripts.risk_constants import (
                 MAX_TAKE_PROFIT_ATR as _def_tp_atr,
                 MAX_RISK_REWARD_RATIO as _def_max_rr,
                 MIN_RISK_REWARD_RATIO as _def_min_rr,
+                trading_parameter as _tp_param,
             )
         except ImportError:
             from risk_constants import (
                 MAX_TAKE_PROFIT_ATR as _def_tp_atr,
                 MAX_RISK_REWARD_RATIO as _def_max_rr,
                 MIN_RISK_REWARD_RATIO as _def_min_rr,
+                trading_parameter as _tp_param,
             )
+        _chandelier_4h_active = bool(int(_tp_param("ASTRA_CHANDELIER_4H_EXIT") or 0))
         if max_tp_atr is None:
-            max_tp_atr = _def_tp_atr
+            max_tp_atr = 0.0 if _chandelier_4h_active else _def_tp_atr
         if max_rr is None:
-            max_rr = _def_max_rr
+            max_rr = max(float(_def_max_rr or 0.0), 6.0) if _chandelier_4h_active else _def_max_rr
         if min_rr is None:
             min_rr = _def_min_rr
 

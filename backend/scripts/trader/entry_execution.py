@@ -269,8 +269,13 @@ def _apply_phase2b_entry_risk_controls(
     is_scale_in: bool = False,
 ) -> Tuple[bool, float, float, str]:
     """Phase 2B 入场风控前置：自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 1R仓位。"""
-    counter_4h = _is_counter_4h(is_long, f)
-    macro_counter, macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
+    is_dual_engine = bool((f or {}).get("_dual_engine_setup"))
+    if is_dual_engine:
+        counter_4h = False
+        macro_counter, macro_reason = False, ""
+    else:
+        counter_4h = _is_counter_4h(is_long, f)
+        macro_counter, macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
     if counter_4h and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
         return (
             False,
@@ -291,6 +296,9 @@ def _apply_phase2b_entry_risk_controls(
                 f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {macro_min_confidence:g}%)",
             )
     risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
+    _veto_scale = float((f or {}).get("_veto_risk_scale") or 1.0)
+    if 0.0 < _veto_scale < 1.0:
+        risk_scale *= max(0.25, min(1.0, _veto_scale))
 
     # 2026-11: 禁止用低于噪声底线的超紧止损诱导 size_for_stop_risk 反比放大仓位与手续费
     from scripts.risk_constants import minimum_stop_loss_atr_multiplier
@@ -352,7 +360,13 @@ def _apply_phase2b_entry_risk_controls(
                     _r_val = max(0.0, abs(_ap_px - _ap_sl) * _ap_sz * _ap_ct / _one_r_usd)
                     _risk_items.append(_r_val)
                     _dir_items.append(-1.0 if "short" in _ap_side else 1.0)
-                    _beta_items.append(float((_af.get("macro_cross") or {}).get("btc_beta_72h") or 1.0))
+                    _beta_items.append(
+                        float(
+                            (_af.get("relative_strength") or {}).get("btc_beta")
+                            or (_af.get("macro_cross") or {}).get("btc_beta_72h")
+                            or 1.0
+                        )
+                    )
             if _risk_items:
                 _corr_open_r = max(open_risk_r * 0.5, _corr_risk_fn(_risk_items, directions=_dir_items, btc_betas=_beta_items))
     except Exception:
@@ -409,6 +423,17 @@ def _apply_phase2b_entry_risk_controls(
         _CYCLE_BUDGET.setdefault("_pending_r", {})[_inst_key] = round(float(_risk_usd or 0.0) / _one_r, 4)
         _CYCLE_BUDGET.setdefault("_pending_m", {})[_inst_key] = float(out_margin or 0.0)
     return True, capped_sz, out_margin, ""
+
+
+def _should_skip_demo_range_plan(ai_decision: Optional[Dict[str, Any]]) -> bool:
+    """4H 双引擎或吊灯模式下跳过 15M 震荡区间模拟计划改价。"""
+    if isinstance(ai_decision, dict) and ai_decision.get("dual_engine_setup"):
+        return True
+    try:
+        from scripts.risk_constants import trading_parameter
+        return bool(int(trading_parameter("ASTRA_CHANDELIER_4H_EXIT") or 0))
+    except Exception:
+        return False
 
 
 def _demo_range_plan(f, ai_info, decision, *, precision):
@@ -582,6 +607,8 @@ def execute_entry_scan(*,
         f["ai_confidence"] = ai_conf
         f["policy_version"] = ai_info.get("policy_version", "")
         f["policy_hash"] = ai_info.get("policy_hash", "")
+        f["_dual_engine_setup"] = str(ai_decision.get("dual_engine_setup") or "") if isinstance(ai_decision, dict) else ""
+        f["_veto_risk_scale"] = ai_decision.get("veto_risk_scale", 1.0) if isinstance(ai_decision, dict) else 1.0
 
         # Direct Action Assignment from LLM
         _cooldown_map = f.get("_stop_cooldown") or {}
@@ -633,7 +660,7 @@ def execute_entry_scan(*,
             continue
 
         range_plan = None
-        if not curr_pos and inst_id not in pending_inst_ids and current_environment().simulated:
+        if not curr_pos and inst_id not in pending_inst_ids and current_environment().simulated and not _should_skip_demo_range_plan(ai_decision):
             range_plan, range_reason = _demo_range_plan(f, ai_info, ai_decision, precision=prec)
             if range_reason:
                 _record_entry_diagnostic(f.get("name"), "gate", ai_conf, range_reason, inst_id=inst_id)

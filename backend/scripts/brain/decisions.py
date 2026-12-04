@@ -255,6 +255,10 @@ def assemble_decision_cache(
         if thesis_card:
             normalized_d_item["thesis_card"] = thesis_card
 
+        if d_item.get("dual_engine_setup"):
+            calibrated_conf = confidence
+            normalized_d_item["calibrated_confidence"] = calibrated_conf
+
         # `validate` 的契约固定为 4 个位置参数（与本模块的同名函数一致）——
         # 调用方（门面）负责把 `safe_float` curry 进去。这样既保持了
         # `validate_and_filter_decision` 的公开签名不变，也让本函数无需知道
@@ -320,6 +324,11 @@ def assemble_decision_cache(
                 "risk_reward_ratio": f"{rr:.2f} : 1" if rr > 0 else "--",
                 **({"thesis_card": thesis_card} if thesis_card else {}),
                 "summary_reason": rejection_reason or str(d_item.get("summary_reason") or d_item.get("reasoning") or "全市场矩阵综合评估中")[:120],
+                **{
+                    _dk: d_item[_dk]
+                    for _dk in ("dual_engine_setup", "trail_atr_mult", "atr_4h", "veto_verdict", "veto_risk_scale")
+                    if d_item.get(_dk) is not None
+                },
                 # ── 三态可观测性（2026-10）────────────────────────────────────
                 # 旧实现把「模型主动观望 / 物理层拦单 / 模型漏答」三种情况**全塞进
                 # `summary_reason`**（`rejection_reason or model_summary`），于是看板与

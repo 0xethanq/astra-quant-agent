@@ -354,9 +354,9 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     except Exception as exc:
         print(f"[AI Brain] ⚠️ {inst_id} 1H K线处理异常: {exc}")
 
-    # 4. 4H Candles (recent 16, about 64 hours) & 4H Macro Structure
+    # 4. 4H Candles (recent 100 bars ~= 16.5 days; structural features enriched post-cutoff)
     try:
-        d = {"data": fetch_candles(inst_id, bar="4H", limit=16)}
+        d = {"data": fetch_candles(inst_id, bar="4H", limit=100)}
         if d["data"]:
             raw_4h = d["data"]
             pkg["recent_4h"] = [[float(c[1]), float(c[2]), float(c[3]), float(c[4]), round(float(c[5]), 1)] for c in raw_4h[:8]]
@@ -448,6 +448,22 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         pkg.update(_qf_meta)
     pkg["data_quality"] = "valid" if required_market_data else "invalid"
     _enrich_pkg_structural_anchors(pkg)
+
+    # 2026-12 4H Dual-Engine 因子特征计算（置于退役切点后，保持前缀逐行一致）
+    _raw_4h_full = locals().get("raw_4h")
+    if _raw_4h_full:
+        try:
+            try:
+                from scripts.factors.dual_engine import compute_4h_features as _compute_4h_feats
+            except ImportError:
+                from factors.dual_engine import compute_4h_features as _compute_4h_feats
+            _f4h = _compute_4h_feats(_raw_4h_full, exclude_live_bar=True)
+            pkg["features_4h"] = _f4h
+            for _k4, _v4 in _f4h.items():
+                if _v4 is not None:
+                    pkg[_k4] = _v4
+        except Exception:
+            pass
 
     # 2026-12 后置校准（保持退役切点之前代码与搬运基线逐字一致）：
     # 0) 非 OKX 专版在降级补采路径下改由 edition-aware market_data_service 补全行情价；
@@ -729,5 +745,22 @@ def build_package_from_cached_sources(
                      "relative_strength", "structural_anchors"):
         if snapshot_entry.get(meta_key) is not None:
             pkg[meta_key] = snapshot_entry[meta_key]
+    _features_4h = {
+        "bars_4h": int(tm.get("bars_4h") or 0),
+        "close_4h": tm.get("close_4h"),
+        "atr_4h": vc.get("atr_4h") if vc.get("atr_4h") is not None else prefetched_factor.get("atr_4h"),
+        "atr_4h_pct": vc.get("atr_4h_pct") if vc.get("atr_4h_pct") is not None else prefetched_factor.get("atr_4h_pct"),
+        "rsi_4h": tm.get("rsi_4h") if tm.get("rsi_4h") is not None else prefetched_factor.get("rsi_4h"),
+        "ema21_4h": tm.get("ema21_4h") if tm.get("ema21_4h") is not None else prefetched_factor.get("ema21_4h"),
+        "ema55_4h": tm.get("ema55_4h") if tm.get("ema55_4h") is not None else prefetched_factor.get("ema55_4h"),
+        "ret_3d_pct": tm.get("ret_3d_pct") if tm.get("ret_3d_pct") is not None else prefetched_factor.get("ret_3d_pct"),
+        "ret_14d_pct": tm.get("ret_14d_pct") if tm.get("ret_14d_pct") is not None else prefetched_factor.get("ret_14d_pct"),
+        "donchian_high_60_4h": tm.get("donchian_high_60_4h") if tm.get("donchian_high_60_4h") is not None else prefetched_factor.get("donchian_high_60_4h"),
+        "donchian_low_60_4h": tm.get("donchian_low_60_4h") if tm.get("donchian_low_60_4h") is not None else prefetched_factor.get("donchian_low_60_4h"),
+    }
+    pkg["features_4h"] = _features_4h
+    for _k4, _v4 in _features_4h.items():
+        if _v4 is not None:
+            pkg[_k4] = _v4
     _enrich_pkg_structural_anchors(pkg)
     return pkg

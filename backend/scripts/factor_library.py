@@ -218,8 +218,31 @@ def compute_instrument_factors(
     macro_4h: Optional[str] = None
     if closes_1h:
         try:
-            raw_4h = fetch_candles(inst_id, bar="4H", limit=60) or []
+            raw_4h = fetch_candles(inst_id, bar="4H", limit=100) or []
             if len(raw_4h) >= 6:
+                try:
+                    from scripts.factors.dual_engine import compute_4h_features as _compute_4h_feats
+                except ImportError:
+                    from factors.dual_engine import compute_4h_features as _compute_4h_feats
+                _f4h = _compute_4h_feats(raw_4h, exclude_live_bar=True)
+                if _f4h.get("atr_4h") is not None:
+                    factors["volatility_channel"]["atr_4h"] = _f4h["atr_4h"]
+                if _f4h.get("atr_4h_pct") is not None:
+                    factors["volatility_channel"]["atr_4h_pct"] = _f4h["atr_4h_pct"]
+                for _tk in (
+                    "bars_4h",
+                    "close_4h",
+                    "rsi_4h",
+                    "ema21_4h",
+                    "ema55_4h",
+                    "ret_3d_pct",
+                    "ret_14d_pct",
+                    "donchian_high_60_4h",
+                    "donchian_low_60_4h",
+                ):
+                    if _f4h.get(_tk) is not None:
+                        factors["trend_momentum"][_tk] = _f4h[_tk]
+
                 if (len(raw_4h) > 12 and len(raw_4h[0]) > 8 and str(raw_4h[0][8]) == "0"
                         and any(len(c) > 8 and str(c[8]) == "1" for c in raw_4h[1:])):
                     raw_4h = raw_4h[1:]

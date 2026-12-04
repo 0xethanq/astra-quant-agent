@@ -604,7 +604,9 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         f"- 止盈调整至少 {param('ASTRA_TP_AMEND_MIN_STEP_ATR'):g}×ATR，"
         f"收紧止盈目标{'开启' if param('ASTRA_TP_ALLOW_ADVERSE') else '关闭'}，"
         f"交易所双腿保护{'开启' if param('ASTRA_SCALE_OUT_LEGS_ENABLED') else '关闭'}。\n"
-        + f"- 限价挂单生命周期: TTL {rc.LIMIT_ORDER_TTL_MINUTES} 分钟 / 偏离现价 > {rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR 自动撤单"
+        + f"- 限价挂单生命周期: TTL {rc.LIMIT_ORDER_TTL_MINUTES} 分钟 / 偏离现价 > {rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR 自动撤单\n"
+        + f"- 4H 量化双引擎否决模式: {'已开启 (S4/S5b 确定性信号 + AI 风险否决官)' if param('ASTRA_QUANT_VETO_ENABLED') else '未开启 (全市场 AI 自主决策)'}\n"
+        + f"- 纯 4H 吊灯追踪退出: {'已开启 (全仓 4H ATR 吊灯追踪，禁用提前分批与短线时间止损)' if param('ASTRA_CHANDELIER_4H_EXIT') else '未开启 (沿用 1H 阶梯棘轮)'}"
     )
     if _eq < 200.0:
         text += (
