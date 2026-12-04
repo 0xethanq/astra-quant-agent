@@ -41,6 +41,14 @@ class EditionIsolationTests(unittest.TestCase):
             self.assertFalse(payload["strict_promo_mode"])
             self.assertEqual(payload["rebates_url"], "https://tradeskill.si/rebates.html?venue=okx")
             self.assertEqual(len(payload["sibling_editions"]), 3)
+            self.assertEqual(
+                {s["venue"]: s["site_url"] for s in payload["sibling_editions"]},
+                {
+                    "okx": "https://okx.astraquant.top",
+                    "gate": "https://gate.astraquant.top",
+                    "binance": "https://bn.astraquant.top",
+                },
+            )
             self.assertTrue(any(s["venue"] == "okx" and s["current"] for s in payload["sibling_editions"]))
 
             with mock.patch.object(sys_router, "refresh_settings"):
@@ -94,13 +102,16 @@ class EditionIsolationTests(unittest.TestCase):
             robots = asyncio.run(dash_router.robots_txt()).body.decode("utf-8")
             self.assertIn("https://gate.astraquant.top/sitemap.xml", robots)
             self.assertNotIn("https://astraquant.top/", robots)
+            self.assertNotIn("https://okx.astraquant.top/", robots)
 
             sitemap = asyncio.run(dash_router.sitemap_xml()).body.decode("utf-8")
             self.assertIn("https://gate.astraquant.top/", sitemap)
             self.assertNotIn("https://astraquant.top/", sitemap)
+            self.assertNotIn("https://okx.astraquant.top/", sitemap)
 
             llms = asyncio.run(dash_router.llms_txt()).body.decode("utf-8")
             self.assertIn("https://gate.astraquant.top/", llms)
+            self.assertNotIn("https://okx.astraquant.top/", llms)
             self.assertNotIn("okx", llms.lower())
 
     def test_binance_edition_zero_cross_venue_leakage_across_api_and_seo(self):
@@ -148,15 +159,18 @@ class EditionIsolationTests(unittest.TestCase):
             robots = asyncio.run(dash_router.robots_txt()).body.decode("utf-8")
             self.assertIn("https://bn.astraquant.top/sitemap.xml", robots)
             self.assertNotIn("https://astraquant.top/", robots)
+            self.assertNotIn("https://okx.astraquant.top/", robots)
             self.assertNotIn("https://gate.astraquant.top/", robots)
 
             sitemap = asyncio.run(dash_router.sitemap_xml()).body.decode("utf-8")
             self.assertIn("https://bn.astraquant.top/", sitemap)
             self.assertNotIn("https://astraquant.top/", sitemap)
+            self.assertNotIn("https://okx.astraquant.top/", sitemap)
             self.assertNotIn("https://gate.astraquant.top/", sitemap)
 
             llms = asyncio.run(dash_router.llms_txt()).body.decode("utf-8")
             self.assertIn("https://bn.astraquant.top/", llms)
+            self.assertNotIn("https://okx.astraquant.top/", llms)
             self.assertNotIn("okx", llms.lower())
             self.assertNotIn("gate", llms.lower())
 

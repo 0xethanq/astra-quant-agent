@@ -47,6 +47,16 @@ class GateEditionAdapterTests(unittest.TestCase):
         )
         self._env_patch.start()
         self.addCleanup(self._env_patch.stop)
+        self._resolve_patch = mock.patch(
+            "astra_backend.exchanges.env_profiles.resolve_base_url",
+            side_effect=lambda venue, environment, *a, **k: (
+                "https://fx-api-testnet.gateio.ws"
+                if str(environment).lower() != "live"
+                else "https://api.gateio.ws"
+            ),
+        )
+        self._resolve_patch.start()
+        self.addCleanup(self._resolve_patch.stop)
 
     def test_v4_hmac_sha512_signing_and_id_normalization(self):
         ad = GateAdapter(environment="live")

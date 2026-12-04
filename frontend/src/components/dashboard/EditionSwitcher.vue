@@ -5,9 +5,9 @@
  * - 纯单所精简部署下（sibling_editions <= 1）仅渲染不可交互的紧凑版本徽标，保持零跨所干扰
  */
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue';
-import { BookOpen, Check, ChevronDown, Cpu, ExternalLink } from 'lucide-vue-next';
+import { BookOpen, Check, ChevronDown, Compass, Cpu, ExternalLink } from 'lucide-vue-next';
 import { editionState } from '../../config/edition';
-import { SKILLHUB_SITE } from '../../config/version';
+import { HUB_SITE, SKILLHUB_SITE } from '../../config/version';
 import { usePopoverFocus } from '../../composables/usePopoverFocus';
 import { useI18n } from '../../composables/useI18n';
 import { trackEvent } from '../../utils/analytics';
@@ -143,6 +143,21 @@ onBeforeUnmount(() => {
 
         <div class="mt-2 border-t pt-1.5 space-y-0.5" style="border-color: var(--line-1)">
           <p class="form-label px-2 py-1">{{ t('dash.shell.nav.ecosystemTitle') }}</p>
+          <a
+            :href="HUB_SITE"
+            target="_blank"
+            rel="noopener noreferrer"
+            role="menuitem"
+            class="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs no-underline text-[var(--ink-1)] transition-colors hover:bg-[var(--surface-3)]"
+            @click="open = false; trackEvent('crosslink_click', { target: 'astraquant_hub', placement: 'edition_switcher' })"
+          >
+            <span class="inline-flex items-center gap-1.5 min-w-0 truncate">
+              <Compass class="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" aria-hidden="true" />
+              <span class="truncate">{{ t('dash.shell.nav.hubLink') }}</span>
+            </span>
+            <ExternalLink class="h-3.5 w-3.5 shrink-0 text-[var(--ink-3)]" aria-hidden="true" />
+            <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+          </a>
           <a
             :href="skillsHref"
             target="_blank"

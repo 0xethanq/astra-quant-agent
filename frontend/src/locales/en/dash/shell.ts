@@ -53,6 +53,7 @@ export const enShell = {
     docsTitle: 'System Docs',
     skills: 'Skills',
     guideLink: 'Illustrated Guide',
+    hubLink: 'Terminal Hub · astraquant.top',
     editionSwitchAria: 'Switch AstraQuant terminal edition',
     editionCurrent: 'Current',
     editionsTitle: 'AstraQuant Editions',

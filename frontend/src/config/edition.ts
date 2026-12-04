@@ -49,7 +49,7 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     requires_passphrase: true,
     supports_attached_tp_sl: true,
     env_modes: ['demo', 'live'],
-    site_url: 'https://astraquant.top',
+    site_url: 'https://okx.astraquant.top',
     repo_url: 'https://github.com/0xethanq/astra-quant-agent',
     tradeskill_url: 'https://tradeskill.si/exchanges/okx.html',
     docs_guide_url: 'https://tradeskill.si/guides/astraquant-v9-ai-assistant-and-control-plane-guide.html',

@@ -54,6 +54,7 @@ export const zhShell = {
     docsTitle: '系统文档',
     skills: '技能库',
     guideLink: '图解实战指南',
+    hubLink: '三站导航主页 · astraquant.top',
     editionSwitchAria: '切换 AstraQuant 专版终端',
     editionCurrent: '当前',
     editionsTitle: 'AstraQuant 多所专版',

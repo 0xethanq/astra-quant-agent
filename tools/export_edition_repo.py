@@ -900,7 +900,7 @@ def _apply_common_frontend_and_docker(
         fe_cfg / "version.ts",
         lambda s: (
             s.replace("https://github.com/0xethanq/astra-quant-agent", repo_url)
-             .replace("https://astraquant.top", site_url)
+             .replace("OFFICIAL_SITE = 'https://okx.astraquant.top'", f"OFFICIAL_SITE = '{site_url}'")
         ),
     )
     _replace_text(
@@ -1013,7 +1013,7 @@ def _transform_gate_edition(dst: Path, owner: str, repo_name: str, site_url: str
     _replace_text(
         ab / "version.py",
         lambda s: (
-            s.replace('APP_SITE = "https://astraquant.top"', f'APP_SITE = "{site_url}"')
+            s.replace('APP_SITE = "https://okx.astraquant.top"', f'APP_SITE = "{site_url}"')
              .replace('APP_REPO = "https://github.com/0xethanq/astra-quant-agent"', f'APP_REPO = "{repo_url}"')
         ),
     )
@@ -1350,7 +1350,7 @@ def _transform_binance_edition(dst: Path, owner: str, repo_name: str, site_url: 
     _replace_text(
         ab / "version.py",
         lambda s: (
-            s.replace('APP_SITE = "https://astraquant.top"', f'APP_SITE = "{site_url}"')
+            s.replace('APP_SITE = "https://okx.astraquant.top"', f'APP_SITE = "{site_url}"')
              .replace('APP_REPO = "https://github.com/0xethanq/astra-quant-agent"', f'APP_REPO = "{repo_url}"')
         ),
     )

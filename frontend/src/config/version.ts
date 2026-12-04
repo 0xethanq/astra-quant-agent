@@ -12,7 +12,9 @@ export const APP_NAME_EN = 'AstraQuant'
 export const BRAND_REVISION = '2026.11.29-v921'
 export const OFFICIAL_REPO = 'https://github.com/0xethanq/astra-quant-agent'
 /** 官网（自有域名，canonical/og:url 同源） */
-export const OFFICIAL_SITE = 'https://astraquant.top'
+export const OFFICIAL_SITE = 'https://okx.astraquant.top'
+/** 三站导航聚合主页 */
+export const HUB_SITE = 'https://astraquant.top'
 export const SKILLHUB_SITE = 'https://tradeskill.si'
 export const SKILLHUB_REBATES_URL = 'https://tradeskill.si/rebates.html'
 export const SKILLHUB_REPO = 'https://github.com/0xethanq/crypto-trading-skills'

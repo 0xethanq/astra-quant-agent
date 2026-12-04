@@ -8,9 +8,9 @@
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
-[![Version](https://img.shields.io/badge/Version-v9.2.1-FF5E2B?style=flat-square)](https://astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v9.2.1-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 
-[English](README.md) · **简体中文** · [实盘看板演示 (astraquant.top)](https://astraquant.top) · [配套技能库 (tradeskill.si)](https://tradeskill.si)
+[English](README.md) · **简体中文** · [三站导航主页 (astraquant.top)](https://astraquant.top) · [OKX 实盘终端 (okx.astraquant.top)](https://okx.astraquant.top) · [配套技能库 (tradeskill.si)](https://tradeskill.si)
 
 <br/>
 
@@ -155,9 +155,10 @@ ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 
 | 专版 | 实盘看板演示 | GitHub 仓库 | TradeSkill 配套导航 |
 | --- | --- | --- | --- |
-| **AstraQuant · OKX V5** | [astraquant.top](https://astraquant.top) | [0xethanq/astra-quant-agent](https://github.com/0xethanq/astra-quant-agent) | [OKX 技能专区](https://tradeskill.si/exchanges/okx.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=okx) |
+| **AstraQuant · OKX V5** | [okx.astraquant.top](https://okx.astraquant.top) | [0xethanq/astra-quant-agent](https://github.com/0xethanq/astra-quant-agent) | [OKX 技能专区](https://tradeskill.si/exchanges/okx.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=okx) |
 | **AstraQuant · Gate V4** | [gate.astraquant.top](https://gate.astraquant.top) | [0xethanq/astra-quant-gate](https://github.com/0xethanq/astra-quant-gate) | [Gate 技能专区](https://tradeskill.si/exchanges/gate.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=gate) |
 | **AstraQuant · Binance USDⓈ-M** | [bn.astraquant.top](https://bn.astraquant.top) | [0xethanq/astra-quant-binance](https://github.com/0xethanq/astra-quant-binance) | [Binance 技能专区](https://tradeskill.si/exchanges/binance.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=binance) |
+| **AstraQuant · 三站导航** | [astraquant.top](https://astraquant.top) | [0xethanq/astra-quant-agent](https://github.com/0xethanq/astra-quant-agent) | [三站统一入口](https://astraquant.top) · [TradeSkill](https://tradeskill.si) |
 | **TradeSkill 技能库** | [tradeskill.si](https://tradeskill.si) | [0xethanq/crypto-trading-skills](https://github.com/0xethanq/crypto-trading-skills) | [164 技能与返佣计算器](https://tradeskill.si/rebates.html) |
 
 ---

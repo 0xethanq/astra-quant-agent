@@ -3,4 +3,4 @@ Allow: /admin/login$
 Disallow: /admin/
 Disallow: /api/
 
-Sitemap: https://astraquant.top/sitemap.xml
+Sitemap: https://okx.astraquant.top/sitemap.xml
