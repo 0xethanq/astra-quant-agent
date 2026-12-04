@@ -60,12 +60,12 @@ function go(path: string) {
 
 <template>
   <header
-    class="sticky top-0 z-[60] h-15 w-full shrink-0 border-b"
+    class="sticky top-0 z-[60] min-h-15 w-full shrink-0 border-b"
     style="background-color: var(--surface-header); border-color: var(--line-3); color: var(--ink-1)"
   >
-    <div class="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between px-5 sm:px-8">
+    <div class="mx-auto flex h-15 w-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
       <!-- 左侧：品牌 Logo 与字标 + 专版切换 + 下划线终端频道导航 -->
-      <div class="flex items-center gap-7 sm:gap-9 min-w-0 h-full">
+      <div class="flex items-center gap-4 xl:gap-7 min-w-0 flex-1 h-full">
         <div class="flex items-center gap-2 shrink-0">
           <!-- 品牌 Logo 与字标 -->
           <RouterLink
@@ -82,13 +82,13 @@ function go(path: string) {
           <EditionSwitcher compact />
         </div>
 
-        <!-- 桌面端全高下划线导航项 -->
-        <nav class="hidden md:flex items-center gap-2 min-w-0 h-full" aria-label="Main Navigation">
+        <!-- 桌面端全高下划线导航项（横向溢出安全裁切，避免窄桌面或超长英文标签与右侧控件重叠） -->
+        <nav class="hidden md:flex items-center gap-0.5 xl:gap-1.5 min-w-0 h-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Main Navigation">
           <button
             v-for="tab in publicTabs"
             :key="tab.key"
             type="button"
-            class="relative inline-flex items-center h-full px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+            class="relative inline-flex items-center shrink-0 h-full px-2.5 xl:px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
             :class="activeTabKey === tab.key
               ? 'text-[var(--ink-strong)] font-semibold'
               : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
@@ -97,7 +97,7 @@ function go(path: string) {
           >
             <span>{{ t(tab.labelKey) }}</span>
             <span
-              class="absolute inset-x-3 bottom-0 h-0.5 bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
+              class="absolute inset-x-2.5 xl:inset-x-3 bottom-0 h-0.5 bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
               :class="activeTabKey === tab.key ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'"
               aria-hidden="true"
             />
@@ -105,7 +105,7 @@ function go(path: string) {
 
           <button
             type="button"
-            class="relative inline-flex items-center gap-1.5 h-full px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+            class="relative inline-flex items-center gap-1.5 shrink-0 h-full px-2.5 xl:px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
             :class="route.path === '/docs'
               ? 'text-[var(--ink-strong)] font-semibold'
               : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
@@ -115,7 +115,7 @@ function go(path: string) {
             <BookOpen class="h-3.5 w-3.5 opacity-70" />
             <span>{{ t('dash.shell.nav.docs') }}</span>
             <span
-              class="absolute inset-x-3 bottom-0 h-0.5 bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
+              class="absolute inset-x-2.5 xl:inset-x-3 bottom-0 h-0.5 bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
               :class="route.path === '/docs' ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'"
               aria-hidden="true"
             />
@@ -126,7 +126,7 @@ function go(path: string) {
             :href="skillsHref"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 h-full px-3 text-xs font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+            class="inline-flex items-center gap-1 shrink-0 h-full px-2.5 xl:px-3 text-xs font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
             @click="trackEvent('crosslink_click', { target: 'skillhub', placement: 'dashboard_topbar' })"
           >
             <span>{{ t('dash.shell.nav.skills') }}</span>
@@ -138,9 +138,9 @@ function go(path: string) {
 
       <!-- 右侧：运行状态 · 主操作 · 工具图标三段分组，无快捷键徽标干扰 -->
       <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <DataStatus class="hidden lg:flex rounded-md bg-[var(--surface-2)]/70 px-2.5 h-8" />
+        <DataStatus class="hidden xl:flex rounded-md bg-[var(--surface-2)]/70 px-2.5 h-8 whitespace-nowrap" />
 
-        <span class="hidden lg:block h-3.5 w-px bg-[var(--line-2)] mx-0.5" aria-hidden="true" />
+        <span class="hidden xl:block h-3.5 w-px bg-[var(--line-2)] mx-0.5" aria-hidden="true" />
 
         <div class="flex items-center gap-0.5">
           <button
@@ -201,5 +201,8 @@ function go(path: string) {
         </div>
       </div>
     </div>
+
+    <!-- 全宽三级熔断警示横幅（仅熔断触发时展示，不挤压顶栏导航） -->
+    <DataStatus mode="banner" />
   </header>
 </template>

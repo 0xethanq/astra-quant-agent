@@ -59,6 +59,10 @@ test('熔断原因必须可达且可见（全站唯一呈现熔断的位置）',
     /v-if="breaker\.active && breaker\.reason"[\s\S]{0,200}\{\{ breaker\.reason \}\}/,
     '熔断原因没有直接渲染到页面上',
   );
+  // inline 模式不得内联熔断长原因文本（避免挤压 TopBar 导航）
+  const topBar = readFileSync(path.join(SRC, 'components/dashboard/TopBar.vue'), 'utf8');
+  assert.match(topBar, /<DataStatus\s+mode="banner"\s*\/>/, 'TopBar 必须独立挂载 banner 模式熔断警示条');
+  assert.match(topBar, /<nav[^>]*\boverflow-(?:x-auto|hidden)\b/, 'TopBar 导航区必须具备横向溢出裁切/滚动隔离');
 });
 
 test('失败链的全部错误必须进入 DOM，而不是只留第一条可见', () => {

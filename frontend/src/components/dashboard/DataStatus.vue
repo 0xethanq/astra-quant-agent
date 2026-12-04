@@ -8,6 +8,13 @@ import { useDashboardStore } from '../../stores/dashboard';
 import { useI18n } from '../../composables/useI18n';
 import TimeAgo from '../base/TimeAgo.vue';
 
+const props = withDefaults(defineProps<{
+  /** inline：顶栏紧凑引擎状态；banner：熔断触发时独占顶栏下方整行警示条 */
+  mode?: 'inline' | 'banner';
+}>(), {
+  mode: 'inline',
+});
+
 const store = useDashboardStore();
 const { t } = useI18n();
 
@@ -31,35 +38,7 @@ const cycleMinutes = computed<number | null>(() => {
 </script>
 
 <template>
-  <div class="flex items-center gap-1.5">
-    <!-- 批 73：这是全站**唯一**呈现「三级熔断已生效」的地方，而熔断原因此前只挂在
-         :title 上 —— 一个不可聚焦的 <span>，键盘与触摸根本够不到。
-         熔断是硬性安全停机，操作员必须能当场知道为什么被停。
-         修法三重：① role="alert" 让熔断发生时被读屏器立刻通报；
-         ② tabindex="0" + aria-label 让键盘可达、读屏器读得到完整原因；
-         ③ 桌面端把原因**直接显示出来**（截断），不必悬停。 -->
-    <span
-      v-if="breaker.active"
-      class="dsh-pill text-[var(--down)] border-[var(--down-line)] bg-[var(--down-bg)]"
-      role="alert"
-      tabindex="0"
-      :title="breaker.reason"
-      :aria-label="breaker.reason
-        ? `${t('dash.shell.breaker')}${t('common.punct.colon')}${breaker.reason}`
-        : t('dash.shell.breaker')"
-    >
-      <span class="dsh-status-dot error" aria-hidden="true" />
-      {{ t('dash.shell.breaker') }}
-    </span>
-    <span
-      v-if="breaker.active && breaker.reason"
-      class="hidden max-w-[18rem] truncate align-middle text-3xs md:inline-block"
-      style="color: var(--ink-3)"
-      aria-hidden="true"
-    >
-      {{ breaker.reason }}
-    </span>
-
+  <div v-if="props.mode === 'inline'" class="flex items-center gap-1.5 whitespace-nowrap shrink-0">
     <div
       class="inline-flex items-center gap-1.5 text-3xs font-mono text-[var(--ink-3)]"
     >
@@ -68,6 +47,37 @@ const cycleMinutes = computed<number | null>(() => {
       <span v-if="cycleMinutes">· {{ cycleMinutes }}M</span>
       <span v-if="updated" class="hidden xl:inline">
         · <TimeAgo :time="updated" />
+      </span>
+    </div>
+  </div>
+
+  <!-- 批 73（布局拆分）：熔断原因此前内联在顶栏右侧胶囊，原因文本长达 ~200px+ 时会把左侧导航挤到重叠；
+       拆到顶栏正下方独立整行告警条后，保留全部可达性属性且在所有屏宽下互不遮挡。 -->
+  <div
+    v-else-if="breaker.active"
+    class="w-full border-t"
+    style="background-color: var(--down-bg); border-color: var(--down-line)"
+  >
+    <div class="mx-auto flex w-full max-w-[1440px] items-center gap-2.5 px-5 sm:px-8 py-1.5">
+      <span
+        v-if="breaker.active"
+        class="dsh-pill shrink-0 text-[var(--down)] border-[var(--down-line)] bg-[var(--down-bg)]"
+        role="alert"
+        tabindex="0"
+        :title="breaker.reason"
+        :aria-label="breaker.reason
+          ? `${t('dash.shell.breaker')}${t('common.punct.colon')}${breaker.reason}`
+          : t('dash.shell.breaker')"
+      >
+        <span class="dsh-status-dot error" aria-hidden="true" />
+        {{ t('dash.shell.breaker') }}
+      </span>
+      <span
+        v-if="breaker.active && breaker.reason"
+        class="min-w-0 flex-1 truncate text-3xs leading-snug"
+        style="color: var(--ink-1)"
+      >
+        {{ breaker.reason }}
       </span>
     </div>
   </div>
