@@ -18,6 +18,11 @@ __all__ = [
     "evaluate_dual_engine_pool",
 ]
 
+from scripts.factors.initial_take_profit import (
+    DEFAULT_MIN_NET_RR, confirmed_exit_levels, select_initial_take_profit,
+)
+
+
 SETUP_S4_BREAKOUT = "S4_DONCHIAN_BREAKOUT"
 SETUP_S5_PULLBACK = "S5_TREND_PULLBACK"
 
@@ -27,7 +32,6 @@ S4_TSMOM_BARS = 84        # 14 天 = 84 × 4H
 S4_MOM_MIN_PCT = 3.0
 S4_SL_ATR_MULT = 3.0
 S4_TRAIL_ATR_MULT = 3.5
-S4_TP_R_MULT = 6.0
 S4_BASE_CONFIDENCE = 82.0
 
 S5_TSMOM_MIN_PCT = 4.0
@@ -38,7 +42,6 @@ S5_RSI_SHORT_MIN = 58.0
 S5_BTC_MACRO_GUARD_PCT = 5.0
 S5_SL_ATR_MULT = 2.5
 S5_TRAIL_ATR_MULT = 3.0
-S5_TP_R_MULT = 6.0
 S5_BASE_CONFIDENCE = 80.0
 
 
@@ -201,6 +204,8 @@ def compute_4h_features(
         "ret_14d_pct": None,
         "donchian_high_60_4h": None,
         "donchian_low_60_4h": None,
+        "tp_resistance_4h": [],
+        "tp_support_4h": [],
     }
     if not raw_candles_newest_first:
         return empty
@@ -235,7 +240,10 @@ def compute_4h_features(
         donchian_high = max(window_h)
         donchian_low = min(window_l)
 
+    resistance, support = confirmed_exit_levels(highs, lows, atr_4h)
     return {
+        "tp_resistance_4h": resistance,
+        "tp_support_4h": support,
         "bars_4h": n,
         "close_4h": round(close_4h, 8),
         "atr_4h": round(atr_4h, 8) if atr_4h is not None else None,
@@ -282,6 +290,8 @@ def _extract_features_from_package(pkg: Dict[str, Any]) -> Dict[str, Any]:
             f4.get("donchian_low_60_4h") or pkg.get("donchian_low_60_4h") or tm.get("donchian_low_60_4h")
         ),
     }
+    for key in ("tp_resistance_4h", "tp_support_4h"):
+        merged[key] = next((source[key] for source in (f4, pkg, tm) if source.get(key) is not None), None)
     if merged["ret_14d_pct"] is None and isinstance(pkg.get("recent_4h"), Sequence) and len(pkg["recent_4h"]) >= 85:
         computed = compute_4h_features(pkg["recent_4h"])
         for k, v in computed.items():
@@ -298,10 +308,12 @@ def evaluate_dual_engine_signal(
     btc_ret_14d_pct: Optional[float] = None,
     inst_id: str = "",
     name: str = "",
+    min_net_rr: float = DEFAULT_MIN_NET_RR,
+    max_gross_rr: float = 0.0,
 ) -> Dict[str, Any]:
     """按严格 4H 双引擎规则评估单标的信号（S4 突破优先，S5b 回撤次之）。"""
     px = _sf(price)
-    prec = max(0, int(precision or 2))
+    prec = max(0, int(precision if precision is not None else 2))
     atr_4h = _opt_float(features.get("atr_4h"))
     close_4h = _opt_float(features.get("close_4h"))
     ret_14d = _opt_float(features.get("ret_14d_pct"))
@@ -368,7 +380,6 @@ def evaluate_dual_engine_signal(
         setup_type = SETUP_S4_BREAKOUT
         sl_mult = S4_SL_ATR_MULT
         trail_mult = S4_TRAIL_ATR_MULT
-        tp_r_mult = S4_TP_R_MULT
         conf = S4_BASE_CONFIDENCE
         summary = f"4H收盘突破60柱新高({close_4h:g}>{dc_hi:g})且14D动量{ret_14d:+.1f}%"
         evidence = (
@@ -380,7 +391,6 @@ def evaluate_dual_engine_signal(
         setup_type = SETUP_S4_BREAKOUT
         sl_mult = S4_SL_ATR_MULT
         trail_mult = S4_TRAIL_ATR_MULT
-        tp_r_mult = S4_TP_R_MULT
         conf = S4_BASE_CONFIDENCE
         summary = f"4H收盘跌破60柱新低({close_4h:g}<{dc_lo:g})且14D动量{ret_14d:+.1f}%"
         evidence = (
@@ -409,7 +419,6 @@ def evaluate_dual_engine_signal(
             setup_type = SETUP_S5_PULLBACK
             sl_mult = S5_SL_ATR_MULT
             trail_mult = S5_TRAIL_ATR_MULT
-            tp_r_mult = S5_TP_R_MULT
             conf = S5_BASE_CONFIDENCE
             summary = f"14D多头趋势({ret_14d:+.1f}%)中3D回踩({ret_3d:+.1f}%)+RSI4H={rsi_4h:.1f}"
             evidence = (
@@ -423,7 +432,6 @@ def evaluate_dual_engine_signal(
             setup_type = SETUP_S5_PULLBACK
             sl_mult = S5_SL_ATR_MULT
             trail_mult = S5_TRAIL_ATR_MULT
-            tp_r_mult = S5_TP_R_MULT
             conf = S5_BASE_CONFIDENCE
             summary = f"14D空头趋势({ret_14d:+.1f}%)中3D反抽({ret_3d:+.1f}%)+RSI4H={rsi_4h:.1f}"
             evidence = (
@@ -436,20 +444,19 @@ def evaluate_dual_engine_signal(
         rsi_txt = f"{rsi_4h:.1f}" if rsi_4h is not None else "--"
         return _wait(f"无4H双引擎信号 (14D={ret_14d:+.1f}%, 3D={r3_txt}, RSI4H={rsi_txt})")
 
+    is_long = action == "BUY_LONG"
+    entry_px = round(px, prec)
     sl_dist = sl_mult * atr_4h
-    tp_dist = sl_dist * tp_r_mult
-    if action == "BUY_LONG":
-        sl_px = round(px - sl_dist, prec)
-        tp_px = round(px + tp_dist, prec)
-        if sl_px <= 0:
-            sl_px = round(px * 0.5, prec)
-        if tp_px <= px:
-            tp_px = round(px * 1.15, prec)
-    else:
-        sl_px = round(px + sl_dist, prec)
-        tp_px = max(round(px * 0.1, prec), round(px - tp_dist, prec))
-        if tp_px >= px:
-            tp_px = round(px * 0.85, prec)
+    sl_px = round(px - sl_dist if is_long else px + sl_dist, prec)
+    if is_long and sl_px <= 0:
+        sl_px = round(px * 0.5, prec)
+    levels_key = "tp_resistance_4h" if is_long else "tp_support_4h"
+    tp_plan = {"atr_4h": atr_4h, "levels": features.get(levels_key) or [],
+               "min_net_rr": min_net_rr, "max_gross_rr": max_gross_rr, "precision": prec}
+    target, reason = select_initial_take_profit(entry=entry_px, stop=sl_px, is_long=is_long, plan=tp_plan)
+    if target is None:
+        return _wait(f"{setup_type} 已触发，初始止盈不可用：{reason}")
+    evidence += f"；初始止盈 {target['source']}，净盈亏比 {target['net_rr']:g}R"
 
     return {
         "triggered": True,
@@ -458,9 +465,11 @@ def evaluate_dual_engine_signal(
         "action": action,
         "setup_type": setup_type,
         "confidence": conf,
-        "entry_price": round(px, prec),
+        "entry_price": entry_px,
         "stop_loss_price": sl_px,
-        "take_profit_price": tp_px,
+        "take_profit_price": target["price"],
+        "initial_tp_plan": tp_plan,
+        "initial_tp": target,
         "sl_atr_mult": sl_mult,
         "trail_atr_mult": trail_mult,
         "atr_4h": round(atr_4h, 8),
@@ -472,6 +481,9 @@ def evaluate_dual_engine_signal(
 
 def evaluate_dual_engine_pool(
     packages: Sequence[Dict[str, Any]],
+    *,
+    min_net_rr: float = DEFAULT_MIN_NET_RR,
+    max_gross_rr: float = 0.0,
 ) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]], Optional[float]]:
     """扫描全标的池并返回 `(signals_by_inst, triggered_candidates, btc_ret_14d_pct)`。"""
     feats_by_inst: Dict[str, Dict[str, Any]] = {}
@@ -496,7 +508,9 @@ def evaluate_dual_engine_pool(
         sig = evaluate_dual_engine_signal(
             feats_by_inst.get(inst_id, {}),
             price=_sf(pkg.get("price")),
-            precision=int(pkg.get("precision", 2) or 2),
+            precision=int(pkg["precision"]) if pkg.get("precision") is not None else 2,
+            min_net_rr=min_net_rr,
+            max_gross_rr=max_gross_rr,
             btc_ret_14d_pct=btc_ret_14d,
             inst_id=inst_id,
             name=str(pkg.get("name") or _canonical_base(inst_id) or inst_id),

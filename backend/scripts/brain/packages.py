@@ -714,6 +714,9 @@ def build_package_from_cached_sources(
         "donchian_high_60_4h": tm.get("donchian_high_60_4h") if tm.get("donchian_high_60_4h") is not None else prefetched_factor.get("donchian_high_60_4h"),
         "donchian_low_60_4h": tm.get("donchian_low_60_4h") if tm.get("donchian_low_60_4h") is not None else prefetched_factor.get("donchian_low_60_4h"),
     }
+    for level_key in ("tp_resistance_4h", "tp_support_4h"):
+        levels = prefetched_factor.get(level_key)
+        _features_4h[level_key] = levels if levels is not None else tm.get(level_key)
     pkg["features_4h"] = _features_4h
     for _k4, _v4 in _features_4h.items():
         if _v4 is not None:

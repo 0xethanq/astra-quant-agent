@@ -129,6 +129,28 @@ class Rig:
                 self.price, self.tp, self.sl, venue_ctx=venue_ctx, **params)
 
 
+class InitialTakeProfitExecutionTest(unittest.TestCase):
+    def test_market_reanchor_keeps_the_target_tied_to_absolute_resistance(self):
+        book = Rig(price=100000, sl=95000, tp=116000, ticker="102000")
+        ctx = {"initial_tp_plan": {"atr_4h": 2000, "levels": [116000]}, "tick_size": "0.1"}
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "market", "ASTRA_MIN_RISK_REWARD": "1.6"}):
+            accepted, reason = book.run(venue_ctx=ctx)
+        self.assertTrue(accepted, reason)
+        self.assertEqual(book.okx.orders[0][3]["attach_tp"], 115700)
+        self.assertEqual(ctx["entry_plan"]["initial_tp"]["level"], 116000)
+        self.assertEqual(ctx["submitted_tp"], 115700)
+
+    def test_market_reanchor_rejects_a_target_too_close_after_price_moves(self):
+        book = Rig(price=100000, sl=95000, tp=112000, ticker="104000")
+        ctx = {"initial_tp_plan": {"atr_4h": 2000, "levels": [112000]}, "tick_size": "0.1"}
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "market", "ASTRA_MIN_RISK_REWARD": "1.6"}):
+            accepted, reason = book.run(venue_ctx=ctx)
+        self.assertFalse(accepted)
+        self.assertIn("最近4H阻力", reason)
+        self.assertEqual(book.okx.orders, [])
+        self.assertEqual(book.released, [("res-1", "初始止盈复验拒绝")])
+
+
 class RoutingGateTest(unittest.TestCase):
     def test_routing_refusal_blocks_the_order(self):
         rig = Rig(routing={"ok": False, "error": "预算不足"})

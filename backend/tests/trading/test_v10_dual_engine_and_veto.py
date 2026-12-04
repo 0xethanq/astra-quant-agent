@@ -106,7 +106,8 @@ class DualEngineFeaturesAndSignalsTests(unittest.TestCase):
         self.assertEqual(sig_l["sl_atr_mult"], 3.0)
         self.assertEqual(sig_l["trail_atr_mult"], 3.5)
         self.assertAlmostEqual(sig_l["stop_loss_price"], 106.5)   # 112.5 - 3*2
-        self.assertAlmostEqual(sig_l["take_profit_price"], 148.5) # 112.5 + 6*6
+        self.assertAlmostEqual(sig_l["take_profit_price"], 124.5) # 112.5 + 6×ATR4H
+        self.assertEqual(sig_l["initial_tp"]["source"], "4H波动投影")
 
         feats_short = {
             "bars_4h": 95,
@@ -129,7 +130,7 @@ class DualEngineFeaturesAndSignalsTests(unittest.TestCase):
         self.assertEqual(sig_s["setup_type"], SETUP_S4_BREAKOUT)
         self.assertEqual(sig_s["action"], "SELL_SHORT")
         self.assertAlmostEqual(sig_s["stop_loss_price"], 97.5)
-        self.assertAlmostEqual(sig_s["take_profit_price"], 55.5)
+        self.assertAlmostEqual(sig_s["take_profit_price"], 79.5)
 
     def test_s5b_pullback_and_btc_macro_filter(self):
         feats = {
@@ -156,7 +157,7 @@ class DualEngineFeaturesAndSignalsTests(unittest.TestCase):
         self.assertEqual(sig_ok["sl_atr_mult"], 2.5)
         self.assertEqual(sig_ok["trail_atr_mult"], 3.0)
         self.assertAlmostEqual(sig_ok["stop_loss_price"], 99.0)    # 104 - 2.5*2
-        self.assertAlmostEqual(sig_ok["take_profit_price"], 134.0) # 104 + 6*5
+        self.assertAlmostEqual(sig_ok["take_profit_price"], 116.0) # 104 + 6×ATR4H
 
         # BTC 14D <= -5.0% -> macro filter blocks S5b LONG
         sig_blocked = evaluate_dual_engine_signal(
@@ -463,6 +464,8 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
         self.assertEqual(sol_d["veto_verdict"], "REDUCE")
         self.assertEqual(sol_d["veto_risk_scale"], 0.5)
         self.assertEqual(sol_d["trail_atr_mult"], 3.5)
+        self.assertEqual(sol_d["initial_tp"]["price"], sol_d["take_profit_price"])
+        self.assertGreater(sol_d["initial_tp_plan"]["atr_4h"], 0)
         self.assertEqual(btc_d["action"], "WAIT", "非候选币种绝不允许 AI 凭空开仓")
 
         # 2. VETO downgrades SOL to WAIT

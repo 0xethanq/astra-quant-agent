@@ -125,7 +125,7 @@ def build_veto_prompts(
             f"  信号: {cand.get('action')} | 引擎: {cand.get('setup_type')} | 摘要: {cand.get('summary_reason')}\n"
             f"  价位计划: entry={cand.get('entry_price')}, SL={cand.get('stop_loss_price')} "
             f"({cand.get('sl_atr_mult')}×ATR4H), CloudTP={cand.get('take_profit_price')}, "
-            f"Chandelier={cand.get('trail_atr_mult')}×ATR4H\n"
+            f"Chandelier={cand.get('trail_atr_mult')}×ATR4H；止盈依据={(cand.get('initial_tp') or {}).get('source', '未记录')}\n"
             f"  4H指标: close4H={m.get('close_4h')}, ATR4H={m.get('atr_4h')} ({m.get('atr_4h_pct')}%), "
             f"14D={m.get('ret_14d_pct')}%, 3D={m.get('ret_3d_pct')}%, RSI4H={m.get('rsi_4h')}\n"
             f"  衍生品与盘口: 资金费率={fr}, OI={oi}, 多空比={ls}, 5M净吃单={tk}, 24h涨跌={pkg.get('chg24h', '--')}%"
@@ -259,6 +259,7 @@ def merge_veto_results(
             "atr_4h": atr_4h,
             "veto_verdict": verdict,
             "veto_risk_scale": risk_scale,
+            **{key: sig[key] for key in ("initial_tp_plan", "initial_tp") if key in sig},
             "thesis_card": {
                 "setup_type": setup_type,
                 "thesis": quant_reason[:150],

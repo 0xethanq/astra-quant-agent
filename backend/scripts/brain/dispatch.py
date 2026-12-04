@@ -81,7 +81,11 @@ def dispatch_llm_and_persist_decisions(*,
                     build_veto_prompts,
                     merge_veto_results,
                 )
-            all_signals, veto_candidates, btc_ret_14d = evaluate_dual_engine_pool(packages)
+            all_signals, veto_candidates, btc_ret_14d = evaluate_dual_engine_pool(
+                packages,
+                min_net_rr=float(_disp_tp("ASTRA_MIN_RISK_REWARD")),
+                max_gross_rr=float(_disp_tp("ASTRA_MAX_RISK_REWARD")),
+            )
             if not veto_candidates:
                 council_status: Dict[str, Any] = {
                     "ran": False,

@@ -271,7 +271,8 @@ def assemble_decision_cache(
                 "summary_reason": rejection_reason or str(d_item.get("summary_reason") or d_item.get("reasoning") or "全市场矩阵综合评估中")[:120],
                 **{
                     _dk: d_item[_dk]
-                    for _dk in ("dual_engine_setup", "trail_atr_mult", "atr_4h", "veto_verdict", "veto_risk_scale")
+                    for _dk in ("dual_engine_setup", "trail_atr_mult", "atr_4h", "veto_verdict", "veto_risk_scale",
+                                "initial_tp_plan", "initial_tp")
                     if d_item.get(_dk) is not None
                 },
                 # 显式拆分决策来源与风控拦截状态，summary_reason 保留作为兼容展示摘要

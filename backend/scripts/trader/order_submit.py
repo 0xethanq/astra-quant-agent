@@ -112,6 +112,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     """
     env = current_environment()
     range_plan = venue_ctx.get("demo_range_plan") if isinstance(venue_ctx, dict) else None
+    initial_tp_plan = venue_ctx.get("initial_tp_plan") if isinstance(venue_ctx, dict) else None
     if range_plan and (not env.simulated or env.mode != "demo"):
         return False, "震荡区间边缘策略仅允许在模拟盘执行"
     _reservation = None
@@ -247,6 +248,10 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
                 or side == "sell" and not (0 < _exec_bid <= _exec_ask and _anchor_last < range_plan["anchor"] and price > _exec_bid)):
             release_signal_reservation(_reservation, "震荡入场价格边界失效")
             return False, "震荡限价单已穿过失效位置或可能立即吃单"
+    if (initial_tp_plan is not None and env.simulated and _anchor_last > 0 and price > 0
+            and abs(_anchor_last - price) / price > 0.05):
+        release_signal_reservation(_reservation, "模拟盘与结构位行情偏差过大")
+        return False, "模拟盘与结构位行情偏差超过 5%，初始止盈不可用"
     if env.simulated and not _exec_tick_used:
         try:
             demo_last = _anchor_last
@@ -314,30 +319,32 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         print(f"[市价锚定] {inst_id} 现价={_anchor_last:g} "
               f"计划TP={_plan_tp:g}/SL={_plan_sl:g} → 实提TP={effective_tp:g}/SL={effective_sl:g}")
 
-    # 将实际提交的三价回写到 venue_ctx，供上游通知复用
-    # 止盈宽度平滑收窄（按实际锚定后的 effective_tp 裁剪）
-    try:
-        from scripts.trader.brackets import clamp_take_profit_width
-        _tp_prec = len(str(effective_px).split(".")[1]) if "." in str(effective_px) else 2
-        _tp_atr = 0.0
-        if isinstance(venue_ctx, dict):
-            try:
-                _tp_atr = float(venue_ctx.get("atr") or 0.0)
-            except (TypeError, ValueError):
-                _tp_atr = 0.0
-        _ai_conf = float(venue_ctx.get("confidence", 0.0) or 0.0) if isinstance(venue_ctx, dict) else 0.0
+    # The 4H plan selects its own absolute target after price re-anchoring.
+    if initial_tp_plan is None:
+        # 将实际提交的三价回写到 venue_ctx，供上游通知复用
+        # 止盈宽度平滑收窄（按实际锚定后的 effective_tp 裁剪）
         try:
-            from scripts.risk_constants import COUNTER_4H_MIN_CONFIDENCE
-            _high_conf_gate = float(COUNTER_4H_MIN_CONFIDENCE)
-        except Exception:
-            _high_conf_gate = 80.0
-        _effective_min_rr = 1.2 if _ai_conf >= _high_conf_gate else None
-        effective_tp = clamp_take_profit_width(
-            is_long=(pos_side == "long"),
-            limit_px=effective_px, sl_px=effective_sl, tp_px=effective_tp,
-            atr=_tp_atr, prec=_tp_prec, min_rr=_effective_min_rr)
-    except Exception as exc:      # 收窄失败不阻断下单
-        print(f"[止盈宽度] warn {inst_id} 收窄失败，按原 TP 发送: {exc}")
+            from scripts.trader.brackets import clamp_take_profit_width
+            _tp_prec = len(str(effective_px).split(".")[1]) if "." in str(effective_px) else 2
+            _tp_atr = 0.0
+            if isinstance(venue_ctx, dict):
+                try:
+                    _tp_atr = float(venue_ctx.get("atr") or 0.0)
+                except (TypeError, ValueError):
+                    _tp_atr = 0.0
+            _ai_conf = float(venue_ctx.get("confidence", 0.0) or 0.0) if isinstance(venue_ctx, dict) else 0.0
+            try:
+                from scripts.risk_constants import COUNTER_4H_MIN_CONFIDENCE
+                _high_conf_gate = float(COUNTER_4H_MIN_CONFIDENCE)
+            except Exception:
+                _high_conf_gate = 80.0
+            _effective_min_rr = 1.2 if _ai_conf >= _high_conf_gate else None
+            effective_tp = clamp_take_profit_width(
+                is_long=(pos_side == "long"),
+                limit_px=effective_px, sl_px=effective_sl, tp_px=effective_tp,
+                atr=_tp_atr, prec=_tp_prec, min_rr=_effective_min_rr)
+        except Exception as exc:      # 收窄失败不阻断下单
+            print(f"[止盈宽度] warn {inst_id} 收窄失败，按原 TP 发送: {exc}")
 
     from scripts.trader.brackets import align_protection_price, instrument_price_tick
 
@@ -346,11 +353,67 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         _venue_spec = _EDITIONS.get(target_venue)
         if not tick and _venue_spec is not None and not _venue_spec.supports_attached_tp_sl:
             tick = instrument_price_tick(inst_id)
-        effective_tp = align_protection_price(effective_tp, tick, is_long=pos_side == "long")
+        if initial_tp_plan is None:
+            effective_tp = align_protection_price(effective_tp, tick, is_long=pos_side == "long")
         effective_sl = align_protection_price(effective_sl, tick, is_long=pos_side == "long")
     except (ArithmeticError, ValueError, TypeError) as exc:
         release_signal_reservation(_reservation, "保护价格步长异常")
         return False, f"保护价格步长异常: {exc}"
+
+    # `order_mode` 已在本函数前半段读过（市价重锚需要它）；在 `smart` 模式下升级为
+    # 非穿越 post_only（2 bps Maker）+ 急迫单滑点围栏 IOC 限价（防薄盘口扫穿）。
+    from scripts.trader.brackets import compute_ioc_collar_price, resolve_smart_order_type
+    _smart_ord_prec = len(str(_tick_last_raw).split(".")[1]) if "." in str(_tick_last_raw) else 4
+    ord_type = resolve_smart_order_type(
+        raw_order_mode,
+        order_mode,
+        is_long=(pos_side == "long"),
+        planned_px=effective_px,
+        bid_px=_exec_bid,
+        ask_px=_exec_ask,
+        range_plan=range_plan,
+    )
+    if ord_type == "ioc":
+        _atr_val = float(venue_ctx.get("atr") or 0.0) if isinstance(venue_ctx, dict) else 0.0
+        _atr_pct = (_atr_val / _anchor_last) if (_atr_val > 0 and _anchor_last > 0) else 0.0
+        _collar_px = compute_ioc_collar_price(
+            is_long=(pos_side == "long"),
+            bid_px=_exec_bid,
+            ask_px=_exec_ask,
+            market_px=_anchor_last,
+            atr_pct=_atr_pct,
+            prec=_smart_ord_prec,
+        )
+        if _collar_px and _collar_px > 0:
+            entry_px = _collar_px
+        else:
+            ord_type = "market"
+            entry_px = None
+    else:
+        entry_px = None if ord_type == "market" else effective_px
+
+    if initial_tp_plan is not None:
+        from scripts.factors.initial_take_profit import select_initial_take_profit
+
+        is_long = pos_side == "long"
+        reference_px = entry_px if entry_px is not None else effective_px
+        if ord_type == "market":
+            if is_long and _exec_ask > reference_px:
+                reference_px = _exec_ask
+            if not is_long and 0 < _exec_bid < reference_px:
+                reference_px = _exec_bid
+        target, reason = select_initial_take_profit(
+            entry=reference_px, stop=effective_sl, is_long=is_long, tick_size=tick,
+            plan={**initial_tp_plan,
+                  "min_net_rr": float(trading_parameter("ASTRA_MIN_RISK_REWARD")),
+                  "max_gross_rr": float(trading_parameter("ASTRA_MAX_RISK_REWARD"))},
+        )
+        if target is None:
+            release_signal_reservation(_reservation, "初始止盈复验拒绝")
+            return False, f"初始止盈复验拒绝: {reason}"
+        effective_tp = target["price"]
+        venue_ctx.setdefault("entry_plan", {})["initial_tp"] = target
+        print(f"[初始止盈] {inst_id} {target['source']} TP={effective_tp:g} 净盈亏比={target['net_rr']:g}R")
 
     if range_plan:
         from scripts.backtest.shadow_entries import _payoff
@@ -433,38 +496,6 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         except Exception as lev_exc:
             print(f"[杠杆落地] warn {inst_id} 设档至 {int(_want_lever)}x 失败，"
                   f"按账户现档发单（不影响 TP/SL 覆盖）: {lev_exc}")
-
-    # `order_mode` 已在本函数前半段读过（市价重锚需要它）；在 `smart` 模式下升级为
-    # 非穿越 post_only（2 bps Maker）+ 急迫单滑点围栏 IOC 限价（防薄盘口扫穿）。
-    from scripts.trader.brackets import compute_ioc_collar_price, resolve_smart_order_type
-    _smart_ord_prec = len(str(_tick_last_raw).split(".")[1]) if "." in str(_tick_last_raw) else 4
-    ord_type = resolve_smart_order_type(
-        raw_order_mode,
-        order_mode,
-        is_long=(pos_side == "long"),
-        planned_px=effective_px,
-        bid_px=_exec_bid,
-        ask_px=_exec_ask,
-        range_plan=range_plan,
-    )
-    if ord_type == "ioc":
-        _atr_val = float(venue_ctx.get("atr") or 0.0) if isinstance(venue_ctx, dict) else 0.0
-        _atr_pct = (_atr_val / _anchor_last) if (_atr_val > 0 and _anchor_last > 0) else 0.0
-        _collar_px = compute_ioc_collar_price(
-            is_long=(pos_side == "long"),
-            bid_px=_exec_bid,
-            ask_px=_exec_ask,
-            market_px=_anchor_last,
-            atr_pct=_atr_pct,
-            prec=_smart_ord_prec,
-        )
-        if _collar_px and _collar_px > 0:
-            entry_px = _collar_px
-        else:
-            ord_type = "market"
-            entry_px = None
-    else:
-        entry_px = None if ord_type == "market" else effective_px
 
     # 在交易所边界由已夹取的保证金/杠杆换算实际下单张数（缺失 venue_ctx 时沿用调用方传入张数）
     _okx_size_from_margin = None

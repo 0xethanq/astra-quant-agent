@@ -230,6 +230,8 @@ def compute_instrument_factors(
                     "ret_14d_pct",
                     "donchian_high_60_4h",
                     "donchian_low_60_4h",
+                    "tp_resistance_4h",
+                    "tp_support_4h",
                 ):
                     if _f4h.get(_tk) is not None:
                         factors["trend_momentum"][_tk] = _f4h[_tk]
