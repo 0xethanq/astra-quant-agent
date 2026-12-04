@@ -16,7 +16,6 @@ export const zhAdminAudit = {
   detailTitle: "审计详情",
   close: "关闭",
 
-  // ── 推倒重来新增（批 11）──
   bandTotal: '审计记录',
   bandSuccess: '成功',
   bandFailed: '异常',
@@ -29,8 +28,6 @@ export const zhAdminAudit = {
   rawJson: '原始记录 JSON',
   noMatch: '没有匹配的记录',
 
-  // ── 批 27：行内状态徽章此前直接印后端枚举（success / failed / …），
-  // 与同页 KPI 带的中文「成功 / 异常」自相矛盾。改为查表，未登记的值原样回退。
   status: {
     success: '成功',
     completed: '已完成',
@@ -40,6 +37,5 @@ export const zhAdminAudit = {
     error: '异常',
     confirmed_closed: '已确认平仓',
   },
-  // ── 批 44：筛选分段组名（role=tablist 的可访问名）──
   filtersLabel: '按状态筛选审计记录',
 };

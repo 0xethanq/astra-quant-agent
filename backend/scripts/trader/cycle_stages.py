@@ -1,26 +1,7 @@
-"""execute_portfolio 的阶段函数（B3 抽取·第九十一刀）。
+"""`execute_portfolio` 的周期阶段函数。
 
-从 `scripts/ai_factor_trader.py::execute_portfolio`（294 行）中
-**纯搬家**两段：
-
-| 函数 | 段长 | 原相位 |
-|---|---|---|
-| `fetch_universe_and_manage_positions` | 14 行 | 相位 2-3：并发取标的池因子 + 逐仓追踪止损退出 |
-| `persist_state_and_sync_ledger` | 30 行 | 相位 5-6：面板状态持久化 + 生命周期台账/SQLite 实时同步 |
-| `scan_risk_gates_and_ai_brain` | 50 行 | 相位 4 前段：熔断判定 + 单标的保证金上限自适应 + 主脑批量扫描（LLM 批次 + 持仓全景装配 + AI 健康告警）+ 池可信闸（**无 return；4 项输出**） |
-| `fetch_positions_and_reconcile` | 相位 1：取真实持仓 + 挂单盲区守卫 + 预留对账（**4 处 `return None` = 本周期中止**；11 项输出） |
-| `preflight_reconcile_and_housekeeping` | 26 行 | 相位 0/0a：引擎就绪闸 + 挂单对账 + 陈旧单回收 + 舆情采集（**段内 `return None` = 本周期中止**） |
-
-## 准入判据（沿用第九十刀定式）
-
-两段均 **0 个 `return`、0 个 `break`**；段内写入的外围量要么作为返回值回传，
-要么无人再读（`persist_state_and_sync_ledger` 无输出 ⇒ 纯副作用段）。
-所有自由名（外围局部量 + 门面全局）一律**同名 kw-only 入参** ⇒ 段体 **AST 逐字**。
-
-⚠️ **OKX 专用化**：跨所汇总（外所持仓快照 / 外所挂单枚举 / 外所凭证坏所探测 /
-外所仓位接管 `venue_position_record`）与跨所保护巡检
-（`venue_protection_watchdog_stage` + 防抖状态读写）已随多所执行面整体移除。
-本系统只在 OKX 上持仓；历史/外所行一律**只读容错**（不接管、不清算、不进配额）。
+封装预检对账、持仓核验与预留对账、并行因子扫描与退出追踪、风控闸门与主脑批量扫描，
+以及状态持久化与台账同步；所有外部依赖通过 kw-only 参数注入（OKX 单所执行口径）。
 """
 from __future__ import annotations
 
@@ -91,15 +72,7 @@ def fetch_universe_and_manage_positions(*,
     for f in all_factors:
         curr_pos = f["position"]
         if curr_pos:
-            # 平仓前追踪器快照 + 机制级离场原因归档（2026-10）：
-            # 追踪器在平仓分支里被 `pop`，`highWaterMark`/`lowWaterMark`/开仓快照
-            # 随之消失；而返回值第二项**就是**机制级离场原因，旧实现直接丢弃，
-            # 于是台账只能按盈亏金额猜出场原因（实测 41% 是"止盈推定"）。
-            #
-            # ⚠️ 这里**不自己拼追踪器 key**（`f['instId'] + '_' + curr_pos['side']`）：
-            # 那会与 `position_exit.py` 的拼法重复一份，任一侧漂移就静默错配、证据
-            # 挂到别的仓上。改用**调用前后差集**定位被摘掉的那一条 —— 调用点只关心
-            # "谁没了"，不关心 key 怎么拼。
+            # 通过调用前后 trackers 键差集定位本轮平仓条目，并保存平仓前快照用于机制级离场归档
             _keys_before = set(trackers)
             # Keep the tracker through pop() so evidence includes this cycle's latest price sample.
             _trackers_before = {k: trackers[k] for k in _keys_before if isinstance(trackers.get(k), dict)}
@@ -154,11 +127,11 @@ def persist_state_and_sync_ledger(*,
         executed_actions=executed_actions, all_factors=all_factors,
         evaluate_asset_signal=evaluate_asset_signal)
 
-    # 审计③：原子替换（读者=面板/巡检；旧直写有撕裂窗）。异常语义不变：照旧上抛。
+    # 原子替换（读者=面板/巡检；旧直写有撕裂窗）。异常语义不变：照旧上抛。
     _atomic_write_json(os.path.join(DATA_DIR, "trading_state.json"), state_payload)
 
     # 6. Always Sync Full Lifecycle Ledger and SQLite DB in Realtime
-    # 批E(2026-09-13)·测试封闭闸：这两条 spawn 会重写生产台账/数据库。
+    # 测试封闭闸：这两条 spawn 会重写生产台账/数据库。
     # 测试若在进程内跑一轮交易员巡检（多处如此），就会连带改写 data/trading_ledger.json
     # 与 SQLite——违反「测试不触生产文件」。tests/__init__.py 在任何测试模块导入前置位
     # ASTRA_LEDGER_SYNC_DISABLED=1，下面的模块级快照即 False；生产不设 → 行为不变。
@@ -203,7 +176,7 @@ def preflight_reconcile_and_housekeeping(*,
     now_dt = datetime.datetime.now(tz_bj)
     timestamp_full = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
-    # 0a. US-006 周期级挂单对账：重启/新周期接管或撤销存量挂单（在新增下单之前）
+    # 0a. 周期级挂单对账：接管或撤销存量挂单（在新增下单之前）
     reconcile_ok, reconciled_kept_ord_ids = reconcile_pending_orders(trackers=load_trackers())
     if not reconcile_ok:
         # fail-closed：仅禁止本周期新增下单（不是清库），持仓管理照常执行
@@ -246,14 +219,9 @@ def fetch_positions_and_reconcile(*,
         okx_rest,
         query_positions,
         reconcile_reservation_ledger):
-    """相位 1：取真实持仓 + 挂单盲区统计 + 预留对账。
+    """相位 1：取真实持仓、统计在途挂单并执行预留对账（4 处 `return None` 表示本周期中止）。
 
-    段内 4 处 `return None` 语义 = **本周期中止**（调用点判 None 后 `return None`）。
-    `entries_blocked` 是 **in-out**：原实现只在"跨所读取失败"分支里被置 True，
-    该分支已随多所执行面移除 ⇒ 本段现在原样透传上游（preflight）的值。
-    其余输出在本段内均"必然绑定"（确定赋值分析），无需入参。
-
-    ⚠️ **输入失败语义表**（改动前先读）：
+    输入失败语义表：
 
     | 输入 | 读失败时的行为 | 决策方是否被告知 |
     |---|---|---|
@@ -262,10 +230,6 @@ def fetch_positions_and_reconcile(*,
     | OKX 余额 `balances` | **整周期 abort** | 日志 |
     | 清理存量挂单 `clean_stale_open_orders` | **整周期 abort** | 日志 |
     | OKX 挂单对账（preflight `reconcile_pending_orders`） | `entries_blocked=True`（禁新开仓） | 日志 |
-
-    ⚠️ **OKX 专用化**：跨所持仓快照 / 外所挂单枚举 / 外所凭证坏所探测 / 外所仓位
-    接管（`venue_position_record`）已随多所执行面整体移除——本系统只在 OKX 上持仓，
-    历史外所行只做**只读容错**（不接管、不清算），绝不进配额与敞口。
     """
     positions_ok, all_positions, positions_error = query_positions()
     if not positions_ok:
@@ -323,9 +287,7 @@ def fetch_positions_and_reconcile(*,
     reserved_long_count = long_count + pending_long_count
     reserved_short_count = short_count + pending_short_count
 
-    # 1b. US-010 预留对账：基于本周期刚核验的持仓/挂单实况回笼陈旧占用
-    #     （活仓/在途挂单一律保留；无仓无挂且超 TTL 才 closed——宁慢不错杀）。
-    #     跨所实况旗标不再需要：系统只有一个场所，上面两个枚举就是全量。
+    # 1b. 预留对账：基于本周期核验的持仓/挂单实况清理超 TTL 的陈旧占用
     try:
         reconcile_reservation_ledger(real_pos_dict, pending_inst_ids, _env_mode)
     except Exception as _rc_exc:
@@ -400,18 +362,9 @@ def scan_risk_gates_and_ai_brain(*,
         save_trackers,
         session_restricted=False,
         restriction_label="非交易时段"):
-    """相位 4 前段：熔断判定 + 单标的保证金上限自适应 + 主脑批量扫描 + 池可信闸。
+    """相位 4 前段：熔断判定、单标的保证金上限计算、主脑批量扫描与池可信校验。
 
-    段内不动控制流（无 return/break）：`executed_actions` 由**原地 append** 回传
-    （故只入参、不返回）；`brain_cache` 在段内顶层初始化为 `{}` ⇒ 必然绑定。
-    4 项输出见调用点解包。
-
-    ⚠️ `session_restricted`（2026-09-30 交易时段闸门）：为真时**不叫大模型** ——
-    交易主脑实测占全系统模型消耗的 94%（≈4.2M token/天），窗口外让它继续跑
-    就是纯烧钱。**默认 False** 是刻意的：既有调用点（含各测试的 `_scan_kwargs`）
-    不传它时必须与改造前逐位一致。抑制发生在**本段内部**而不是门面传 `None`：
-    门面调用点受 `test_facade_calls_pass_every_parameter_once_same_name` 约束
-    （每个关键字必须与参数同名、且顺序一致），传三元表达式会当场翻红。
+    `session_restricted` 为真时跳过主脑 LLM 调用以在非交易时段节省开销。
     """
     cb_active, cb_reason = is_circuit_breaker_active(usdt_available)
     # 单标的累计保证金上限按可用余额自适应，与提示词 {{risk_budget}} 同口径
@@ -424,7 +377,7 @@ def scan_risk_gates_and_ai_brain(*,
             pos_desc = "当前系统总" + venue_position_span(
                 okx_count=active_pos_count, okx_long=long_count, okx_short=short_count,
                 max_positions=MAX_CONCURRENT_POSITIONS)
-            # 持仓全景装配（阶段 4·B3 第三十一刀：迁至 scripts/trader/position_universe.py）
+            # 持仓全景装配
             active_pos_list = _collect_okx_position_payloads(all_factors, trackers)
             import inspect as _inspect
             _brain_kwargs = {"usdt_available": usdt_available}
@@ -470,9 +423,7 @@ def scan_risk_gates_and_ai_brain(*,
     elif not cb_active and session_restricted:
         executed_actions.append(f"[{restriction_label}] 跳过 AI 大模型决策与新开仓（机械风控照常）")
 
-    # 审计 P2-11：标的池不可信（文件损坏/为空/条目非法）时，旧实现会拿 10 币出厂默认
-    # 清单继续开新仓 —— 管理员删掉的标的会因"文件坏了"重新被交易。这里 fail-closed：
-    # 只保留持仓风控接管（止损/移动止损/AI 平仓在上面的分支已跑完），不开新仓。
+    # 标的池不可信时强制 fail-closed：仅保留持仓风控接管，禁止开新仓
     if not cb_active and not pool_is_trustworthy():
         _ps = pool_state()
         _pool_warn = (f"⛔ 标的池不可信（{_ps.get('status')}: {_ps.get('detail')}）"
@@ -484,21 +435,7 @@ def scan_risk_gates_and_ai_brain(*,
 
 def data_shape_preflight_stage(*, intents_path, trackers_path,
                                validate_intents_file, validate_trackers_file) -> list:
-    """周期开跑前的**只读形状预检**（第 49 刀）：把"静默忽略"变成"指名道姓"。
-
-    与加载侧的分工（刻意如此）：
-
-    | 侧 | 负责 |
-    |---|---|
-    | 加载侧（`load_open_intents` / `load_trackers`）| **行为**：读不出来 ⇒ fail-closed / 拒绝覆盖 |
-    | 本阶段 | **可见性**：读得到但形状不合规 ⇒ 打印并指出下游后果 |
-
-    ⚠️ 本阶段**只警告、不阻断、不写盘**。它要抓的典型是那些"读得到却会被静默忽略"的
-    形状问题 —— 例如追踪器键名拼写不合约定（`BTC_USDT_long`）会让水位查找落空、
-    状态静默丢失，而不触发任何异常。
-
-    返回违规行列表（调用方只用于展示/测试；不做控制流判定）。
-    """
+    """周期开跑前的只读形状预检：打印并汇总意图与追踪器文件的结构违规条目。"""
     violations = []
     for label, path, checker in (("意图", intents_path, validate_intents_file),
                                  ("追踪器", trackers_path, validate_trackers_file)):
@@ -512,21 +449,7 @@ def data_shape_preflight_stage(*, intents_path, trackers_path,
 
 def cycle_disclosure_payload(*, broken_venues=(), entries_blocked=False,
                             shape_violations=(), session=None) -> dict:
-    """周期披露的**结构化**载荷（第 51 刀）：供"渲染一条行"与"落盘成指标"共用。
-
-    单一事实源：`cycle_disclosure_summary` 只负责把它渲染成一行；
-    `write_cycle_disclosure_snapshot` 只负责把它原子落盘给后端 `/metrics` 读。
-    两处都不再各自解释"什么算跳过" —— 这正是本仓反复吃过的"同一语义两处写"。
-
-    ⚠️ 绝不抛异常（`None` 集合、含 `None` 的列表一律宽容）：报告器不得成为新的
-    单点故障。跨所保护巡检（roadmap G8）已随多所执行面移除 ⇒ `watchdog_*` 三个
-    字段一并删除（`/metrics` 侧用 `.get`，读不到即不发对应计数）。
-
-    ⚠️ `session`（2026-09-30 交易时段闸门）：为 `None` 或 `mode == "full"` 时
-    载荷与 `clean` **逐键不变**（既有测试 `test_clean_cycle` 钉住整行文案）；
-    只有在窗口外降级时才追加 `session_*` 三个键并把 `clean` 置 False ——
-    "没开闸/降级跑"不是错误，但**必须被看见**（与 `entries_blocked` 同一哲学）。
-    """
+    """构造周期披露结构化载荷，供日志行渲染与 `/metrics` 快照落盘共用。"""
     # ⚠️ `str(None)` 是 `"None"`（真值！）—— 旧写法会把列表里的 `None` 渲染成
     # "一所名叫 None 的坏所"，披露行里就多出一条假场所（"UI 不说谎"的反面）。
     # 空串/纯空白同理：不是场所名，不该进披露。
@@ -566,8 +489,7 @@ def cycle_disclosure_summary(payload: dict) -> str:
     if payload.get("entries_blocked"):
         parts.append("对账失败（禁本轮新开仓）")
     if payload.get("session_restricted"):
-        # 2026-09-30：休市降级必须出现在**这一行**里 —— 它每轮都打印、也可检索，
-        # 是"这一轮为什么什么都没做"的唯一常驻线索。
+        # 在常驻周期披露行输出交易时段降级原因
         mode = str(payload.get("session_mode") or "")
         parts.append("时段限制=" + ("完全停跑" if mode == "off" else "只做机械风控"))
     n_bad = int(payload.get("shape_violation_count") or 0)
@@ -580,12 +502,7 @@ def cycle_disclosure_summary(payload: dict) -> str:
 
 
 def write_cycle_disclosure_snapshot(*, path, payload, _atomic_write_json) -> bool:
-    """把披露载荷**原子**落盘给后端 `/metrics` 跨进程读取（第 51 刀）。
-
-    与行情取数健康快照同一路数（worker 写、后端读）；`written_at_ms` 用于算新鲜度，
-    让"很久没更新"与"本轮很干净"在指标上可区分（读不到 ≠ 没有）。
-    失败只返回 False（绝不抛、绝不改变交易行为）。
-    """
+    """将披露载荷原子落盘供后端 `/metrics` 读取（附带 `written_at_ms` 时间戳，失败返回 False）。"""
     import time as _time
     body = dict(payload or {})
     body["written_at_ms"] = int(_time.time() * 1000)

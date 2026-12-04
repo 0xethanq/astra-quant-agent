@@ -1,27 +1,7 @@
-"""开仓扫描执行（execute_portfolio 相位 4 的入场循环）（B3 抽取·第九十刀）。
+"""开仓扫描执行（`execute_portfolio` 相位 4 的入场循环）。
 
-从 `scripts/ai_factor_trader.py::execute_portfolio`（551 行巨函数）中
-**纯搬家**相位 4 的入场 `for` 循环（300 行）：
-
-```
-for f in all_factors:      # ← 搬走的就是这个循环
-    ...
-```
-
-## 为什么这次抽取是安全的（抽取前实测的三条判据）
-
-1. 循环内 **0 个 `return`、0 个 `break`**（仅 4 个 `continue`，随之迁移语义不变）
-   —— 若存在 return/break，搬出函数边界会改变控制流；
-2. 循环携带量只有 3 个计数器（`reserved_long/short/slot_count` 的 `+=`），
-   且它们**在循环之后不再被读** ⇒ 作为入参传入即可，无需回传；
-3. 其余 9 个外围局部量在循环内**只读或原地变更**（list/set/dict 的 append/add/赋值）
-   —— 容器原地变更不入参也生效，但为显式起见一律入参。
-
-## 参数（12 个外围局部量 + 29 个门面全局）
-
-全部**同名传参**（门面调用点写 `name=name`）⇒ 循环体**一字未改**；
-对拍门直接比较 `for` 语句的 AST，**不需要任何归一规则**。
-`ASSET_MARGIN_CAP` 是 `execute_portfolio` 相位 1 算出的自适应上限，同样入参。
+封装入场循环与保护价处理，所有外围状态、配置常量与依赖均通过同名参数传入；
+集合及列表通过原地变更向调用方回传结果。
 """
 from __future__ import annotations
 
@@ -76,7 +56,7 @@ except Exception:
 
 def submitted_bracket(venue_ctx: Any, px: float, tp_px: float,
                       sl_px: float) -> Tuple[float, float, float]:
-    """取**实际提交**给交易所的三价，用于通知（2026-09 缺陷四）。
+    """取**实际提交**给交易所的三价，用于通知。
 
     为什么需要：市价档下 `submit_protected_limit_order` 会先把三价按现价重锚再发单，
     而调用点手里的 `limit_px/tp_px/sl_px` 仍是**计划值**。通知若用计划值，
@@ -95,17 +75,10 @@ def submitted_bracket(venue_ctx: Any, px: float, tp_px: float,
     return px, tp_px, sl_px
 
 
-#: 本轮「观望 / 拦单」明细（2026-10 三态可观测性）。
-#:
-#: 为什么是**模块级可变列表**而不是新入参：`execute_entry_scan` 的 41 项同名入参
-#: 被抽取门按 AST 逐字钉住（`scripts/trader/__init__.py` 的契约表），加一个参数会
-#: 牵动签名快照与多处测试缝；而"每轮清空 + 写日志时取走"本就是**纯副作用**，
-#: 与既有的 `submitted_bracket`（同为本模块内的自由名）同一手法。
-#:
-#: 每条记录：`{"name", "source", "confidence", "reason"}`
-#: - `source="model"` 模型主动观望（它自己输出 WAIT）
-#: - `source="gate"`  执行层/物理层拦下了模型的开仓意图
-#: - `source="omitted"` 该标的未出现在模型响应里（契约允许省略，按 fail-closed 兜底）
+#: 本轮「观望 / 拦单」明细条目（每条包含 name、source、confidence、reason）。
+#: - `source="model"` 模型主动观望
+#: - `source="gate"`  执行层或物理层拦截开仓意图
+#: - `source="omitted"` 该标的未出现在模型响应中（按 fail-closed 兜底）
 ENTRY_OUTCOMES = {}
 ENTRY_DIAGNOSTICS = []          # list[dict]，键见下方说明
 _CYCLE_BUDGET: Dict[str, Any] = {
@@ -300,7 +273,7 @@ def _apply_phase2b_entry_risk_controls(
     if 0.0 < _veto_scale < 1.0:
         risk_scale *= max(0.25, min(1.0, _veto_scale))
 
-    # 2026-11: 禁止用低于噪声底线的超紧止损诱导 size_for_stop_risk 反比放大仓位与手续费
+    # 禁止用低于噪声底线的超紧止损诱导等风险仓位反比放大张数与手续费
     from scripts.risk_constants import minimum_stop_loss_atr_multiplier
 
     _min_sl_mult = minimum_stop_loss_atr_multiplier()
@@ -386,9 +359,7 @@ def _apply_phase2b_entry_risk_controls(
         m_cap = min(m_cap, avail_rem) if m_cap > 0 else avail_rem
     elif float(usdt_available or 0.0) > 0:
         return False, 0.0, 0.0, "本周期前序开仓已耗尽可用保证金"
-    # 2026-12: 首发开仓按确定性 1R 等风险仓位定张数（仅受 asset_margin_cap 封顶），
-    # 不再被 LLM 随意填写的偏小 ai_margin 截断造成不同标的 3x~10x 实际风险失衡；
-    # 金字塔加仓仍尊重 ai_margin 截顶。
+    # 首发开仓按确定性 1R 等风险仓位计算张数（受 asset_margin_cap 封顶）；金字塔加仓尊重 ai_margin 上限
     _scale_margin_cap = float(ai_margin or 0.0) if is_scale_in else 0.0
     if _scale_margin_cap > 0:
         m_cap = min(m_cap, _scale_margin_cap) if m_cap > 0 else _scale_margin_cap
@@ -579,7 +550,7 @@ def execute_entry_scan(*,
         profile = ASSET_CLASS_PROFILES.get(asset_type, ASSET_CLASS_PROFILES["crypto"])
 
         adaptive_cfg = load_adaptive_config()
-        # P2-5：池条目 per-instrument 参数优先（旧实现只认资产类别硬编码）
+        # P2-5：池条目 per-instrument 参数优先
         _inst_profile = instrument_profile(f, asset_type)
         tp_mult = adaptive_cfg.get("tp_atr_mult", _inst_profile.get("tp_atr_mult", 2.2))
         sl_mult = adaptive_cfg.get("sl_atr_mult", _inst_profile.get("sl_atr_mult", 1.3))
@@ -674,8 +645,7 @@ def execute_entry_scan(*,
         ai_margin = float(ai_decision.get("margin_usdt", 0.0) or 0.0)
         ai_lever = float(ai_decision.get("leverage", 3) or 3)
         # 杠杆硬钳制：无论 AI 裁决多激进，执行层都夹在后台风控页配置的区间内
-        # （审计 P2-8：旧实现下限写死 1.0，风控页的 MIN_LEVERAGE 在单所路径不成立）
-        # 审计 P2-5：池条目的 per-instrument max_leverage（tier 派生 3x/5x）此前无人读；
+        # 池条目的 per-instrument max_leverage（tier 派生 3x/5x）此前无人读；
         # 现在它是该标的的硬上限（与全局上限取更严者），并透传给多所路由。
         # 具体夹取顺序见 scripts/trader/leverage.py。
         try:
@@ -744,7 +714,7 @@ def execute_entry_scan(*,
                 pos_avg_px = float(curr_pos.get("avgPx", 0.0) or 0.0)
                 curr_margin = float(curr_pos.get("margin", 0.0) or 0.0)
                 tracker = trackers.get(f"{inst_id}_long", {})
-                # ⚠️ 第一百三十八刀（用户拍板 fail-closed）：**追踪器拿不到该仓 ⇒ 视同已达上限**。
+                # （用户拍板 fail-closed）：**追踪器拿不到该仓 ⇒ 视同已达上限**。
                 # 读失败时 `load_trackers()` 返回标记型空字典 ⇒ 此处必然命中。
                 # 为什么必须这样：`pyramiding_gate` 的「每仓最多加仓 N 次」判据是
                 # `scale_count < max`，缺省 0 会让上限**静默失效**（可反复加仓、过度集中）。
@@ -762,9 +732,7 @@ def execute_entry_scan(*,
                 # 2. Maximum 1 scale-in per position to prevent overconcentration.
                 # 3. Combined margin must not exceed MAX_SINGLE_ASSET_MARGIN.
                 # 4. AI Confidence must be >= 75%.
-                # 5. Momentum & Positioning Gateway（2026-10 重钉）：
-                #    原「微积分加速度 a >= -0.25 且 延续概率 >= 40%」；数理链退场后
-                #    改用 **T4 MACD 柱加速度** ＋ **T0 的 OI 四象限**（可观测、可复核）。
+                # 5. Momentum & Positioning Gateway: 基于 T4 MACD 柱加速度与 T0 OI 四象限校验动能。
                 t4 = f.get("trend_momentum", {}) or {}
                 _raw_pct = t4.get("macd_accel_pct") if t4.get("macd_accel_pct") is not None else f.get("macd_accel_pct")
                 _px_ref = float(f.get("price", 0.0) or 0.0)
@@ -818,9 +786,7 @@ def execute_entry_scan(*,
                     print(f"[Phase2B Risk Guard] 拦截 {f['name']} 做多: {_p2b_reason}")
                     _record_entry_diagnostic(f.get("name"), "gate", ai_conf, _p2b_reason, inst_id=inst_id)
                 else:
-                    # US-003 决策面上下文：名义额（选所硬筛/深度需求）+ 保证金估算
-                    # （预算预留额）+ 意图号（同一条 AI 决策重投幂等，不重复占预算）
-                    # 审计 P0-1：多所路径保证金与 OKX 同尺（AI 计划额 ∩ 张数隐含额 ∩ 权益占比 ∩ 单标的封顶）
+                    # 统一按最小保证金约束与预算上下文校验并装配开仓意图
                     _order_margin = order_margin_gate(
                         _p2b_margin, size=actual_sz, price=limit_px, ct_val=ct_val,
                         leverage=ai_lever, usdt_available=usdt_available)
@@ -877,7 +843,7 @@ def execute_entry_scan(*,
                                         margin_usdt=_exe_margin,
                                         px=limit_px, strat_tag=strat_tag, ai_reason=ai_reason,
                                         tp_px=tp_px, sl_px=sl_px),
-                                    leverage=int(ai_lever),  # 审计D(2026-09-13)：曾恒写 3——5x 仓实开也通知「3x 杠杆」，票圈谎报
+                                    leverage=int(ai_lever),
                                     venue=str((_venue_ctx or {}).get("venue") or "okx").lower(),
                                     notional_usdt=_exe_notional,
                                 )
@@ -896,7 +862,7 @@ def execute_entry_scan(*,
                                         margin_usdt=_exe_margin,
                                         px=limit_px, strat_tag=strat_tag, ai_reason=ai_reason,
                                         tp_px=tp_px, sl_px=sl_px),
-                                    leverage=int(ai_lever),  # 审计D(2026-09-13)：曾恒写 3——5x 仓实开也通知「3x 杠杆」，票圈谎报
+                                    leverage=int(ai_lever),
                                     venue=str((_venue_ctx or {}).get("venue") or "okx").lower(),
                                     notional_usdt=_exe_notional,
                                 )
@@ -927,7 +893,7 @@ def execute_entry_scan(*,
                 pos_avg_px = float(curr_pos.get("avgPx", 0.0) or 0.0)
                 curr_margin = float(curr_pos.get("margin", 0.0) or 0.0)
                 tracker = trackers.get(f"{inst_id}_short", {})
-                # ⚠️ 第一百三十八刀（用户拍板 fail-closed）：**追踪器拿不到该仓 ⇒ 视同已达上限**。
+                # （用户拍板 fail-closed）：**追踪器拿不到该仓 ⇒ 视同已达上限**。
                 # 读失败时 `load_trackers()` 返回标记型空字典 ⇒ 此处必然命中。
                 # 为什么必须这样：`pyramiding_gate` 的「每仓最多加仓 N 次」判据是
                 # `scale_count < max`，缺省 0 会让上限**静默失效**（可反复加仓、过度集中）。
@@ -993,9 +959,7 @@ def execute_entry_scan(*,
                     print(f"[Phase2B Risk Guard] 拦截 {f['name']} 做空: {_p2b_reason}")
                     _record_entry_diagnostic(f.get("name"), "gate", ai_conf, _p2b_reason, inst_id=inst_id)
                 else:
-                    # US-003 决策面上下文：名义额（选所硬筛/深度需求）+ 保证金估算
-                    # （预算预留额）+ 意图号（同一条 AI 决策重投幂等，不重复占预算）
-                    # 审计 P0-1：多所路径保证金与 OKX 同尺（AI 计划额 ∩ 张数隐含额 ∩ 权益占比 ∩ 单标的封顶）
+                    # 统一按最小保证金约束与预算上下文校验并装配开仓意图
                     _order_margin = order_margin_gate(
                         _p2b_margin, size=actual_sz, price=limit_px, ct_val=ct_val,
                         leverage=ai_lever, usdt_available=usdt_available)
@@ -1049,7 +1013,7 @@ def execute_entry_scan(*,
                                         margin_usdt=_exe_margin,
                                         px=limit_px, strat_tag=strat_tag, ai_reason=ai_reason,
                                         tp_px=tp_px, sl_px=sl_px),
-                                    leverage=int(ai_lever),  # 审计D(2026-09-13)：曾恒写 3——5x 仓实开也通知「3x 杠杆」，票圈谎报
+                                    leverage=int(ai_lever),
                                     venue=str((_venue_ctx or {}).get("venue") or "okx").lower(),
                                     notional_usdt=_exe_notional,
                                 )
@@ -1068,7 +1032,7 @@ def execute_entry_scan(*,
                                         margin_usdt=_exe_margin,
                                         px=limit_px, strat_tag=strat_tag, ai_reason=ai_reason,
                                         tp_px=tp_px, sl_px=sl_px),
-                                    leverage=int(ai_lever),  # 审计D(2026-09-13)：曾恒写 3——5x 仓实开也通知「3x 杠杆」，票圈谎报
+                                    leverage=int(ai_lever),
                                     venue=str((_venue_ctx or {}).get("venue") or "okx").lower(),
                                     notional_usdt=_exe_notional,
                                 )

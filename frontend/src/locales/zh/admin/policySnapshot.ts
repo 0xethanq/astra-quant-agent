@@ -4,7 +4,6 @@ export const zhAdminPolicySnapshot = {
   desc: '归档当前策略整包；回滚时逐单元校验，含风控/路由',
   loading: '正在计算并聚合四大策略单元实时指纹...',
   notRecorded: '未记录',
-  // 批 72：拉取成功但尚无快照，此前会误落到「拉取失败 + 网络异常」分支（语义谎报）
   emptySnapshot: '当前还没有策略快照',
   emptySnapshotDesc: '后台尚未生成策略快照；可点击右上角「刷新指纹」重新抓取，或先「归档为策略版本」。',
   btn: {
@@ -95,7 +94,6 @@ export const zhAdminPolicySnapshot = {
     deleteFailed: '删除失败: {msg}',
   },
 
-  // ── 推倒式重构新增（批 5）──
   bandPackageHash: '整包哈希',
   bandPackageHashFoot: '含风控与路由的完整策略标识',
   unitsTitle: '四大策略单元',

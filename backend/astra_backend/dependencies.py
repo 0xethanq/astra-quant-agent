@@ -15,10 +15,7 @@ from astra_backend.admin_auth import AdminAuthStore
 from astra_backend.okx_client import OKXClient
 
 ROOT = Path(__file__).resolve().parents[1]
-#: 仓库根（`frontend/`、`backend/` 的父目录）。2026-11 修复：目录收敛提交
-#: `276ab88b` 把 `frontend/` 移进仓库结构后，多处回退路径仍写成
-#: `ROOT / "frontend"`（= `backend/frontend/`，**永不存在**），干净检出/生产镜像里
-#: `/docs`、`/trading` 直接 500。凡"仓库根下"的路径一律用本常量，不得再用 ROOT 拼。
+#: 仓库根（frontend/ 与 backend/ 的父目录）；仓库根下路径一律基于 REPO_ROOT 构造
 REPO_ROOT = ROOT.parent
 DATA_DIR = ROOT / "data"
 SCRIPTS_DIR = ROOT / "scripts"
@@ -102,8 +99,8 @@ def read_json(filename: str, default: Any) -> Any:
     except FileNotFoundError:
         return default
     except json.JSONDecodeError as exc:
-        # 审计③(2026-09-13)：损坏与缺失从此不同权——返回 default 保持服务不炸，
-        # 但必须在日志吼出来（旧实现同路静默，前端把「数据损坏」渲染成「确实没有」）。
+        # 损坏与缺失从此不同权——返回 default 保持服务不炸，
+        # 但必须在日志吼出来。
         print(f"[read_json] CRITICAL data/{filename} 损坏不可解析，已按默认值降级展示: {exc}",
               file=sys.stderr)
         return default

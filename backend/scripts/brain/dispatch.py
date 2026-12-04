@@ -1,16 +1,7 @@
-"""主脑批次的 LLM 派发与决策落盘（B3 抽取，`ai_brain_trader.py` 尾块）。
+"""主脑批次的 LLM 派发与决策落盘。
 
-从 `scripts/ai_brain_trader.py::execute_batch_ai_brain_cycle`（305 行）中
-**纯搬家**末尾 173 行 `try` 块：LLM 请求 → 决策解析/校验 → 决策缓存、历史、
-持仓指令三份落盘 → 周期健康记录。
-
-## 安全属性（与 trader 域同一套纪律）
-
-- 段体 **AST 逐字**（对拍门 `tests/extraction/test_brain_dispatch_extraction.py`）；
-- 全部自由名（`38` 个：2026-09-30 增 `repair_json_object` 做容错 JSON 解析，
-  修不动仍抛原始错误 ⇒ 行为 fail-closed 不变）**同名 kw-only 入参** ⇒ 门面调用期解析，
-  `patch.object(ai_brain_trader, "assemble_decision_cache", ...)` 这类测试缝照常生效；
-- 段内两处 `return` 即函数终返 ⇒ 调用点 `return helper(...)` 直接透传（无哨兵）。
+覆盖 LLM 请求、决策解析与校验、决策缓存/历史/持仓指令落盘及周期健康记录；
+全部外部依赖由调用方通过 kw-only 参数注入。
 """
 from __future__ import annotations
 
@@ -55,17 +46,7 @@ def dispatch_llm_and_persist_decisions(*,
         time,
         time_str,
         urllib):
-    """主脑批次：LLM 请求派发 → 决策解析归一 → 缓存/历史/持仓指令落盘 → 健康记录。
-
-    原为 `ai_brain_trader.execute_batch_ai_brain_cycle` 末尾的 173 行 `try` 块
-    （**纯搬家**，段体 AST 逐字）。
-
-    ## 为什么调用点是 `return helper(...)`
-
-    该块是函数体**最后一段**，其内部两处 `return`（成功返回 `standard_cache`、
-    异常返回 `None`）就是函数的终返值；连同"正常执行完自然返回 None"的路径，
-    一起透传即可 —— 无需哨兵、无需回传列表。
-    """
+    """主脑批次：LLM 请求派发 → 决策解析归一 → 缓存/历史/持仓指令落盘 → 健康记录。"""
     try:
         t0 = time.time()
         raw_res = None
@@ -193,14 +174,12 @@ def dispatch_llm_and_persist_decisions(*,
             except Exception:
                 council_enabled = False
 
-            # 委员会运行状态对前台透明（2026-09-10）：此前静默降级——50 周期 0 成功也
-            # 无处诊断。ran=False 必带降级原因，进 per-symbol 缓存与历史审计。
             council_status = {"ran": False, "reason": "未启用（后台投委会开关关闭）"}
             if council_enabled:
                 council_status = {"ran": False, "reason": "辩论未返回"}
                 print("[AI Brain Council] 🏛️ 多模型委员会已开启，正在启动各专家参谋现场辩论与首席仲裁...")
                 try:
-                    # 审计 P1-4d：席位提示词里的 {{account_balance}}/{{market_matrix}}/{{trading_memory}}
+                    # 席位提示词里的 {{account_balance}}/{{market_matrix}}/{{trading_memory}}
                     # 等占位符此前从不渲染（render_variables 在委员会全文 0 次）→ 模型只看得到花括号。
                     # 这里把本轮真实运行上下文交给委员会，让席位提示词与交易提示词同源渲染。
                     brain_output, council_transcript = execute_council_debate(
@@ -275,11 +254,7 @@ def dispatch_llm_and_persist_decisions(*,
                 try:
                     brain_output = json.loads(content.strip())
                 except ValueError as parse_error:
-                    # 容错修复（2026-09-30，与自进化复盘共用 `repair_json_object`）：
-                    # 裸控制字符 / 尾逗号 / 前后散文在模型输出里很常见，而这里解析失败会走到
-                    # 外层 except ⇒ `_record_cycle_health("failed")` + 返回 None
-                    # ⇒ **整个交易周期没有任何决策**。修不动就抛**原始**错误，
-                    # 行为与修复前逐字一致（fail-closed，不新增任何决策语义）。
+                    # 容错修复常见 JSON 格式问题；修不动时抛出原始错误以维持 fail-closed
                     try:
                         brain_output, _repair_report = repair_json_object(content=content)
                     except ValueError:
@@ -314,7 +289,7 @@ def dispatch_llm_and_persist_decisions(*,
             council_status=council_status,
         )
 
-        # 审计③(2026-09-13)：整档覆盖与 trader 的 venue-decision 读-改-写互斥
+        # 整档覆盖与 trader 的 venue-decision 读-改-写互斥
         # （astra_backend.file_locks，同锁文件路径即同临界区），防互相回退。
         from astra_backend.file_locks import file_lock
         with file_lock(AI_DECISION_CACHE_FILE):

@@ -22,22 +22,12 @@ DATA_DIR = ROOT / "data"
 NEWS_SENTIMENT_FILE = DATA_DIR / "news_sentiment.json"
 CIRCUIT_BREAKER_FILE = DATA_DIR / "circuit_breaker.json"
 LEDGER_JSON_FILE = DATA_DIR / "trading_ledger.json"
-# 2026-11-17（用户拍板）：系统已收口为 OKX 单所，原“跨所台账同步完整性”闸门
-# 已无对象。`ledger_sync_status.json` 仍由 sync_full_ledger 写入、仍供 data_health
-# 显示 PARTIAL，但**不再参与开仓熔断**：单次同步失败不应停掉整个系统。
-# 审计③(2026-09-13)：文件名分裂修复——旧值（复数 .json）与 trader 活文件
-# stop_cooldown.json（单数）互不可见；若后端接平仓写复数而 trader 消费单数，冷却
-# 静默失效。归一到既成事实文件名（两边 key/schema 本就同构）。
+# stop_cooldown.json 与交易主流程共享同一文件约定
 STOP_COOLDOWN_FILE = DATA_DIR / "stop_cooldown.json"
 
 
 def ledger_daily_closed_pnl(ledger, environment_mode: str, today_str: str) -> float:
-    """审计④1(2026-09-13) 单一事实源：当日已平仓盈亏求和必须带环境轴。
-    台账行自带 environment 标签（sync_full_ledger 写入），demo↔live 切换当天若不
-    过滤，两环境盈亏互相抵消/虚增可让熔断假阴性。规则：
-    - 行环境与当前环境明确不同 → 剔除；
-    - 行缺环境标签（历史旧行）或当前环境拿不到 → 保守计入（宁停不漏，与
-      本模块「不可判定=不放松」纪律一致，绝不静默放宽）。"""
+    """按当前资金环境聚合当日已平仓盈亏（缺少环境标签或当前环境未知时保守计入）。"""
     want = str(environment_mode or "").strip().lower()
     total = 0.0
     for t in ledger:
@@ -56,14 +46,7 @@ def ledger_daily_closed_pnl(ledger, environment_mode: str, today_str: str) -> fl
 
 
 def ledger_today_stats(ledger, environment_mode: str, today_str: str) -> Dict[str, Any]:
-    """审计批7(2026-09-13)·前台「今日已实现」台账口径：前台 KPI 曾从 OKX bills 单所
-    聚合，而台账/熔断早已是各所合并——用户实锤「今日已实现和台账对不上」（当时某外所
-    当日的已实现盈亏前台不可见，且彼时台账又吞过一条腿）。单一事实源：KPI 与熔断共用
-    本函数——net_realized=Σ行pnl 与 ledger_daily_closed_pnl **逐字同式**（fees 已含
-    于行内，funding 单列展示不混入净值，两数从此不可能打架）。行筛选规则与熔断逐字
-    同款（环境轴保守计入、status=closed、北京日）；win/loss 计数沿仪表盘旧口径
-    剔除 |net|<0.01 且 |gross|<0.01 的摩擦尘单。environment_mode 传 "" = 保守全计
-    （与熔断不可判定时纪律一致）。"""
+    """计算当日已实现盈亏与胜负统计（与 ledger_daily_closed_pnl 保持同一环境过滤与尘单口径）。"""
     want = str(environment_mode or "").strip().lower()
     out = {"realized_gross": 0.0, "fees_paid": 0.0, "funding_paid": 0.0,
            "net_realized": 0.0, "win_trades": 0, "loss_trades": 0, "win_rate": 0.0,
@@ -99,13 +82,6 @@ def ledger_today_stats(ledger, environment_mode: str, today_str: str) -> Dict[st
 
 
 def _read_stop_cooldowns_state() -> Tuple[Dict[str, Any], bool]:
-    """薄壳：转调单一事实源，并在调用时解析本模块的 `STOP_COOLDOWN_FILE`。
-
-    结构优化阶段 4·B3 第五十刀：与 `scripts/ai_factor_trader.py` 的同名函数
-    原为等价重复，已收敛到 `astra_backend.execution.cooldowns`。
-
-    (data, corrupt)。损坏≠缺失：corrupt 时 is_in_stop_cooldown fail-closed。
-    """
     return _cooldowns_read_state(STOP_COOLDOWN_FILE)
 
 
@@ -114,7 +90,7 @@ def load_stop_cooldowns() -> Dict[str, Any]:
 
 
 def _atomic_write_json(path, payload) -> None:
-    """审计③：与 trader._atomic_write_json / secrets 同路数（mkstemp+fsync+replace）。"""
+    """与 trader._atomic_write_json / secrets 同路数（mkstemp+fsync+replace）。"""
     import tempfile
     d = str(Path(path).parent)
     fd, tmp = tempfile.mkstemp(prefix="." + Path(path).name + "-", dir=d)
@@ -134,22 +110,11 @@ def _atomic_write_json(path, payload) -> None:
 
 
 def add_stop_cooldown(inst_id: str, side: str, reason: str = "止损冷却") -> None:
-    """薄壳：转调单一事实源（`cooldowns.add_stop_cooldown`，第一百四十八刀）。
-
-    ⚠️ 文件路径与原子写函数都**在调用时**从本模块全局解析（测试会 patch
-    `cb.STOP_COOLDOWN_FILE`；import 期烘焙会让补丁静默失效）。
-    """
     return _cooldowns_add(inst_id, side, STOP_COOLDOWN_FILE, reason=reason,
                           atomic_write_json=_atomic_write_json)
 
 
 def is_in_stop_cooldown(inst_id: str, side: str) -> bool:
-    """薄壳：转调单一事实源（结构优化阶段 4·B3 第五十刀）。
-
-    ⚠️ 冷却时长按全局名在调用时读取（本模块**不在**
-    `pin_baseline_risk_env()` 的重载名单里，故与改动前读 `STOP_COOLDOWN_MINUTES`
-    静态导入名的行为**完全等价**）。
-    """
     return _cooldowns_is_in(inst_id, side, STOP_COOLDOWN_FILE,
                             STOP_COOLDOWN_MINUTES * 60)
 
@@ -210,8 +175,7 @@ def is_circuit_breaker_active(usdt_available: Optional[float] = None, fetch_cand
             return True, f"熔断状态文件损坏，安全暂停开仓: {e}"
 
     if LEDGER_JSON_FILE.exists():
-        # 2026-11-17：台账同步旁车不再参与熔断（单所口径，失败只在 data_health 报
-        # PARTIAL）。这里只保留当日亏损限额这条独立风险闸门。
+        # 日亏损熔断仅基于台账当日盈亏，不因同步状态失败停用开仓
         try:
             with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
                 ledger = json.load(f)
@@ -233,7 +197,7 @@ def is_circuit_breaker_active(usdt_available: Optional[float] = None, fetch_cand
 
 
 def check_ws_stream_alerts(max_age_seconds: float = 180.0) -> Tuple[bool, str]:
-    """检查常驻 WS 行情旁车实时告警（稳定币脱锚 / BTC 闪崩），保持主熔断孪生结构不被干扰。"""
+    """检查常驻 WS 行情旁车的实时告警（稳定币脱锚 / BTC 闪崩）。"""
     ws_path = DATA_DIR / "market_stream_health.json"
     if not ws_path.exists():
         return False, ""

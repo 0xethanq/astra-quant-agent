@@ -1,7 +1,4 @@
-"""ASTRA 交易所适配层（OKX 专用）。
-
-⚠️ 下表带 `.py` 后缀是**刻意的**：`tests/audit/test_directory_docs_current.py`
-把"文档里出现过带后缀的模块名"当作登记凭据。
+"""ASTRA 交易所适配层。
 
 | 模块 | 内容 |
 |---|---|
@@ -9,9 +6,9 @@
 | `okx.py` | OKX V5 公共行情只读适配器 |
 | `gate.py` | Gate V4 USDT 永续合约适配器 |
 | `binance.py` | Binance USDⓈ-M 永续合约适配器 |
-| `env_profiles.py` | `(venue, environment)` → 端点档单一入口（US-001） |
-| `identity.py` | `AccountKey` 三元身份 (venue, environment, credential fingerprint)（US-002） |
-| `registry.py` | venue 注册表 + 执行门禁 `require_execution()`（双轴开关，US-002） |
+| `env_profiles.py` | `(venue, environment)` 端点档单一入口 |
+| `identity.py` | `AccountKey` 三元身份 (venue, environment, credential fingerprint) |
+| `registry.py` | venue 注册表与执行门禁 `require_execution()` |
 | `diagnostics.py` | 场所连通性诊断 |
 | `listing.py` | 上币/交易对目录读取 |
 | `routing_policy.py` | 选所路由策略 |

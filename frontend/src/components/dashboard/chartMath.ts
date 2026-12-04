@@ -1,13 +1,4 @@
-/**
- * K 线工位的纯计算（结构优化阶段 3·F4 抽离）。
- *
- * 这两块原先内嵌在 `ChartWorkstation.vue`（1285 行）里，但都不需要组件上下文：
- * 只吃入参、只返回结果；`symbolPrecision` 甚至**零自由变量**。抽到模块里之后
- * 可被 `vue-tsc` 独立检查，也不再占着组件的体量。
- *
- * `computeRiskReward` 把原先在 computed 内部读的 `store.account` 提到调用点传入；
- * 值完全一样，响应式追踪也仍在 computed 求值期间发生。
- */
+/** K 线盈亏比与价格精度纯计算（availEq 在调用点读取以保持 Vue 响应式追踪） */
 
 export function computeRiskReward(input: {
   entry: number

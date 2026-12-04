@@ -1,17 +1,4 @@
-/**
- * `LlmPage` 的状态与动作（结构优化阶段 3·F3 抽离）。
- *
- * 原 `LlmPage.vue` 是 1762 行：script 636 行 + template 1124 行。这里把
- * **状态与所有与服务端交互的动作**整体搬出来，页面只保留"模板 + 编排"。
- *
- * 抽离方式刻意选**整体搬迁**（不是拆成若干小组件）：这些动作彼此共享
- * `cfg` / `providerForm` / `modelForm` 等状态，拆散会立刻产生大量参数传递；
- * 而整体搬进一个 composable 后，闭包关系原地保留、行为零变化。
- * 模板所需的绑定由页面解构取得（`<script setup>` 顶层绑定对模板可见）。
- *
- * 不在页面里直接写逻辑的收益：这段逻辑不再依赖模板上下文，可被
- * `vue-tsc` 独立检查，也为后续按域再拆（provider / model / failover）留了位置。
- */
+/** LLM 管理页状态与交互动作 composable */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from './useI18n'
 import { useApi } from './useApi'
@@ -41,7 +28,6 @@ const { api } = useApi()
 
 // State
 const cfg = ref<any>(null)
-/** 批 72：配置拉取失败的真实原因（此前只进 console，界面只能显示通用文案） */
 const cfgError = ref('')
 const loading = ref(true)
 const searchQuery = ref('')
@@ -74,10 +60,7 @@ const testResult = ref<any>(null)
 const testLoading = ref(false)
 const testingModelId = ref<string | null>(null)
 
-// ── 模型条目结构自检（2026-09-29）────────────────────────────────────────
-// 后台此前把三条模型并列显示、其中两条是死的（无密钥 / 供应商不存在）却毫无标记，
-// 且 `fallback_model_ids` 为空（等于没有回退）。这里把后端下发的 `model_health`
-// 接到界面：可用性徽标 + 「全部测试」真机自检 + 「清理失效条目」。
+// 模型健康自检（可用性徽标、全量测试与死链清理）
 const testAllLoading = ref(false)
 const testAllResult = ref<any>(null)
 const cleanupLoading = ref(false)
@@ -93,9 +76,7 @@ function healthOf(modelId: string) {
 }
 function providerHealth(prov: any) {
   const rows = (prov?.models || []).map((m: any) => healthOf(m.id)).filter(Boolean)
-  // ⚠️ 刻意不用内联 `return { … }`：`tests/llm/test_frontend_llm_config_baseline.py`
-  // 用非贪婪正则 `return \{(.*?)\n  \}` 解析本模块的**导出面**，多一个内联 return
-  // 对象就会让那道门禁解析到错误的块（实测：导出面被判"缺 7 个键"）。
+  // 先赋给局部变量再返回，保持导出面静态解析兼容性
   const summary = {
     dead: rows.filter((h: any) => h.status === 'dead').length,
     warn: rows.filter((h: any) => h.status === 'warn').length,
@@ -210,8 +191,6 @@ async function saveGlobalSettings() {
 // ----------------- Data Loading -----------------
 async function loadConfig() {
   loading.value = true
-  // 批 72：此前失败只 console.error，真实原因被丢弃 —— 三个消费方页面的错误块
-  // 因此只能显示一句通用的「网络异常」，运维看不到 401/500 之类的真实原因。
   cfgError.value = ''
   try {
     cfg.value = await api('/api/v1/admin/llm/models')
@@ -370,7 +349,6 @@ async function saveProviderConfig() {
 
 async function clearCurrentProviderModels() {
   if (!selectedProvider.value) return
-  // 批C(2026-09-13)：破坏性操作统一走项目确认服务（原生 confirm 在移动端易误触）
   const _ok = await ask({
     title: t('admin.llm.confirmClearProviderTitle'),
     desc: t('admin.llm.confirmClearProviderDesc', undefined, { name: selectedProvider.value.name }),
@@ -392,10 +370,7 @@ async function clearCurrentProviderModels() {
 async function removeProvider() {
   const p = selectedProvider.value
   if (!p || p.is_new) return
-  // 级联提示文案由纯函数 providerDeleteCascadeHint 产出
-  // 批C(2026-09-13)：删供应商可能带走主脑激活模型 → danger + 提示先切换模型
-  // 批2(2026-09-13)：原先这里算出 warn 却从未使用（vue-tsc TS6133），模型联删提示形同丢失，
-  // 现直接并入确认文案，保证「删之前知道会带走什么」。
+  // 级联提示文案随确认弹窗一并展示，告知将连带删除的模型数量
   const cascade = providerDeleteCascadeHint(p, t)
   const _ok = await ask({
     title: t('admin.llm.confirmDeleteProviderTitle'),
@@ -490,8 +465,6 @@ async function importAllFilteredRemoteModels() {
   let successCount = 0
   for (const m of list) {
     try {
-      // ⚠️ 本刀之前这里与 importRemoteModel 各写了一份**逐字相同**的 payload
-      //    字面量（11 个字段的回落链）。现统一走 buildRemoteModelPayload。
       const payload = buildRemoteModelPayload(m, selectedProvider.value, t)
       await api('/api/v1/admin/llm/models', {
         method: 'POST',

@@ -38,10 +38,7 @@ function row(label: string, value: string, cls = '', hint = '') {
   return { label, value, cls, hint };
 }
 
-// ★ 2026-10：MACD 是**价格单位**的量，两位小数会把低价币抹成 -0.00/0.00
-// （实盘：ARB 柱 −1.8e−05、DOGE +9.3e−05，看着像"没有动能"）。
-// ⇒ 主显示改用后端归一化口径「占现价 %」，绝对值放悬停提示里备查。
-// 自适应精度：量级 < 0.01% 时多给一位，避免"零轴穿越附近"又显示成 0.0000%。
+// 主显示使用占现价百分比的归一化 MACD（量级 < 0.01% 时多保留一位小数），绝对值在悬停提示展示
 function macdPct(v: number | null | undefined): string {
   if (v === null || v === undefined) return '--';
   const n = Number(v);
@@ -56,8 +53,7 @@ const snapshot = computed(() => [
   row('OI', asIs(f.value.oiUsd)),
   row('L/S', asIs(f.value.lsRatio)),
 ]);
-// ★ 2026-10：原 calculus 卡（v/a/jerk/impulse）随数理系统退场，
-// 换成 7 梯队里真正会看的三张卡：MACD 动能 / 订单流 / 盘口深度。
+// 渲染 7 梯队中的三组核心卡片：MACD 动能 / 订单流 / 盘口深度
 const momentum = computed(() => [
   row(t('dash.matrix.matrix.col.vel') + ' (1H)', macdPct(f.value.momentum?.macd_hist_pct_1h),
       dirClass(f.value.momentum?.macd_hist_pct_1h),
@@ -111,16 +107,16 @@ const smart = computed(() => [
       </button>
     </template>
 
-    <div class="space-y-4">
+    <div class="divide-y divide-[var(--line-1)]">
       <!-- AI 裁决 -->
-      <div class="card-flat p-3.5">
+      <div class="pb-4">
         <div class="flex flex-wrap items-center gap-2">
           <DirTag :dir="dir" />
           <ConfBadge :value="d.confidence" />
           <span v-if="d.risk_reward_ratio" class="badge num">R:R {{ d.risk_reward_ratio }}</span>
           <span v-if="d.leverage" class="badge num">{{ d.leverage }}x · {{ fmtNum(d.margin_usdt, 0) }} U</span>
         </div>
-        <div v-if="dir !== 'flat'" class="mt-2.5 grid grid-cols-3 gap-2 text-center">
+        <div v-if="dir !== 'flat'" class="mt-3 grid grid-cols-3 gap-2 text-center">
           <div>
             <p class="t-label">{{ t('dash.matrix.matrix.entry') }}</p>
             <p class="num text-sm font-semibold">{{ fmtPrice(d.entry_price) }}</p>
@@ -135,9 +131,8 @@ const smart = computed(() => [
           </div>
         </div>
         <p v-else class="t-muted mt-2 text-xs">{{ t('dash.matrix.matrix.noDecision') }}</p>
-        <p v-if="d.summary_reason || f.reason" class="mt-2.5 border-t pt-2.5 text-xs leading-body" style="color: var(--ink-2); border-color: var(--line-1)">
-          <!-- 2026-10 三态徽章：同样的「观望」文案背后可能是三种完全不同的原因，
-               不标出来就没法判断"系统在等"还是"系统在拦"还是"模型没答"。 -->
+        <p v-if="d.summary_reason || f.reason" class="mt-2.5 text-xs leading-body" style="color: var(--ink-2)">
+          <!-- 三态决策徽章：区分模型观望、风控拦截与响应省略 -->
           <span
             v-if="d.decision_source === 'omitted'"
             class="badge badge-warn mr-1.5 align-middle"
@@ -157,13 +152,13 @@ const smart = computed(() => [
       </div>
 
       <!-- 数据组 -->
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 py-4">
         <div v-for="grp in [
           { title: t('dash.matrix.matrix.market'), items: snapshot },
           { title: t('dash.matrix.matrix.momentum'), items: momentum },
           { title: t('dash.matrix.matrix.orderflow'), items: orderflow },
           { title: t('dash.matrix.matrix.microstructure'), items: bookdepth },
-        ]" :key="grp.title" class="card-flat p-3">
+        ]" :key="grp.title">
           <p class="t-label mb-2">{{ grp.title }}</p>
           <dl class="space-y-1.5">
             <div v-for="r in grp.items" :key="r.label" class="flex items-baseline justify-between gap-3 text-xs">
@@ -175,9 +170,7 @@ const smart = computed(() => [
         </div>
       </div>
 
-      
-
-      <div class="card-flat p-3">
+      <div class="py-4">
         <p class="t-label mb-2">{{ t('dash.news.smart.title') }} · OKX</p>
         <dl class="grid grid-cols-3 gap-2 text-center">
           <div v-for="r in smart" :key="r.label">
@@ -190,7 +183,7 @@ const smart = computed(() => [
       <!-- 推演过程 -->
       <BaseCollapse v-if="Object.keys(tp).length">
         <template #head><span class="text-sm font-medium">{{ t('dash.radar.detail.verdict') }} · thought_process</span></template>
-        <div class="space-y-2.5 p-3.5">
+        <div class="space-y-2.5 py-2">
           <div v-for="(v, k) in tp" :key="k">
             <p class="t-label">{{ k }}</p>
             <p class="text-xs leading-body" style="color: var(--ink-2)">{{ v }}</p>
@@ -200,7 +193,7 @@ const smart = computed(() => [
 
       <BaseCollapse>
         <template #head><span class="text-sm font-medium" style="color: var(--ink-2)">{{ t('dash.radar.detail.raw') }}</span></template>
-        <div class="p-2"><BaseCodeBlock :code="JSON.stringify(factor, null, 2)" max-height="300px" /></div>
+        <div class="pt-1"><BaseCodeBlock :code="JSON.stringify(factor, null, 2)" max-height="300px" /></div>
       </BaseCollapse>
     </div>
   </BaseDrawer>

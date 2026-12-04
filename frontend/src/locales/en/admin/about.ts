@@ -49,7 +49,6 @@ export const enAdminAbout = {
   updateNoop: "The current branch is already up to date.",
   commitsTitle: "Pending Updates (Latest Commits):",
 
-  // ── added by the rebuild (batch 8) ──
   productTitle: 'Product Profile',
   pitchTitle: 'System Positioning',
   pitchBody: 'Autonomous OKX perpetual trading system powered by multi-model analysis and deterministic Python physical risk control.',
@@ -59,7 +58,7 @@ export const enAdminAbout = {
   bandSyncGap: 'Sync gap',
   updateCheckFailed: 'Update check failed: {msg} (cannot tell whether this build is behind; security patches may silently fall out of sync)',
 
-  // ── exchange sign-up channels (2026-09) ──
+  // ── Exchange sign-up channels ──
   channelsTitle: 'Sign-up channels',
   channelsSub: 'Account opening & fee binding',
   channelsLead: 'Registering through the entries below binds that exchange\'s fee rate and rebate; returning users qualify when the exchange\'s win-back conditions are met.',

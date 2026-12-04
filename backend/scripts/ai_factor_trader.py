@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ASTRA High-Alpha Quantitative Multi-Factor Trading Matrix & Execution Engine (AstraQuant v6.8.1)
+ASTRA High-Alpha Quantitative Multi-Factor Trading Matrix & Execution Engine
 Architecture:
 1. Multi-Dimensional Quant Factor Sub-Engine:
    - Trend Momentum: EMA Slope (9/21/55), Multi-Timeframe Alignment (15M, 1H, 4H)
@@ -37,7 +37,7 @@ except Exception:
 
 from astra_backend.time_utils import beijing_day
 
-# 结构优化阶段4·B3：纯信号逻辑已搬入 scripts/trader/signals.py，re-export 保持门面表面不变
+# 纯信号逻辑 re-export（保持门面导入契约不变）
 from scripts.trader.signals import clamp, evaluate_asset_signal as _evaluate_asset_signal  # noqa: F401
 from scripts.trader.reservation_reconcile import (
     utc_age_seconds as _rr_utc_age_seconds,
@@ -94,9 +94,7 @@ from scripts.trader.order_lifecycle import (
     reconcile_pending_orders as _order_lifecycle_reconcile,
     cancel_expired_or_drifted_limit_orders,
 )
-# 交易时段闸门（2026-09-30）：判定是纯函数（子模块），配置读取走 store。
-# 两者都**不在 import 期取值**（除函数引用外无绑定）：配置每个周期重读一次，
-# 与 `risk_constants` 的"子进程重新 import ⇒ .env 改参下轮生效"同一语义。
+# 交易时段闸门（配置每周期重读一次）
 from scripts.trader.session import (
     resolve_session as _session_resolve,
     session_state_summary as _session_summary,
@@ -159,15 +157,13 @@ from scripts.trader.protection import (
     close_trade_payload as _close_trade_payload,
 )
 
-# US-003 决策面接线：选所路由（US-002）与预算原子预留（US-001）以模块绑定名引用，
-# 接线级测试 patch 模块属性即可完全离线（零出网/零凭证/零真实预留库）。
+# 决策面路由与预算预留按模块绑定名引用，支持测试隔离替换
 from astra_backend import risk_reservation
 from astra_backend.exchanges import canonical_base
 from astra_backend.exchanges import registry as venue_registry
 from astra_backend.exchanges import routing_policy
 
-# 必须用 scripts.okx_runtime 包形式：okx_rest 读的是同一模块实例的冻结环境，
-# 裸 okx_runtime 是另一份 _FROZEN_ENVIRONMENT 全局，freeze 周期对其无效（US-002 命门）。
+# 必须以 scripts.okx_runtime 包路径导入，确保与 okx_rest 共享同一个冻结环境状态
 from scripts.okx_runtime import (
     current_environment,
     freeze_environment as freeze_okx_environment,
@@ -218,14 +214,12 @@ DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
 LOGS_DIR = os.path.join(WORKSPACE_DIR, "logs")
 
 LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")
-# 批E(2026-09-13)：周期收尾的台账/DB spawn 总闸（模块导入时快照——测试用
+# 周期收尾的台账/DB spawn 总闸（模块导入时快照——测试用
 # patch.dict(clear=True) 清空环境也抹不掉）。生产不设 ASTRA_LEDGER_SYNC_DISABLED。
 LEDGER_AUTOSYNC_ENABLED = str(os.environ.get("ASTRA_LEDGER_SYNC_DISABLED", "")).strip().lower() not in ("1", "true", "yes")
 LOG_FILE = os.path.join(LOGS_DIR, "ai_factor_trader.log")
 POSITION_TRACKER_FILE = os.path.join(DATA_DIR, "position_trackers.json")
-# 2026-09-16：`SIGNAL_JOURNAL_FILE` 常量已删——它把路径**钉死在导入期**，
-# `patch.object(aft, "DATA_DIR", tmp)` 对它无效，是"测试真写生产"的通道。
-# 信号日记路径现由 `_signal_journal_file()` 调用期解析（见其 docstring）。
+# 信号日记路径由 _signal_journal_file() 在调用期解析 DATA_DIR，避免导入期固定路径
 STOP_COOLDOWN_FILE = os.path.join(DATA_DIR, "stop_cooldown.json")
 CIRCUIT_BREAKER_FILE = os.path.join(DATA_DIR, "circuit_breaker.json")
 NEWS_SENTIMENT_FILE = os.path.join(DATA_DIR, "news_sentiment.json")
@@ -290,8 +284,7 @@ ASSET_CLASS_PROFILES = {
 MAX_CONCURRENT_POSITIONS, MAX_SAME_DIRECTION_POSITIONS = effective_max_positions(len(TARGET_INSTRUMENTS))
 TAKER_FEE_RATE = 0.0005
 MAKER_FEE_RATE = 0.0002 # Limit Order Maker Fee (60% Lower Than Market Taker)
-# 单笔 1R 风险额 / 数量量化 / 可用余额硬顶：**不再本地孪生**（审计批6）。
-# 曾与 astra_backend/execution/sizing.py 逐字重复两份，是「改一处漏一处」的漂移源。
+# 单笔风险额、数量量化与可用余额上限复用 astra_backend.execution 单一实现
 from astra_backend.execution import (
     effective_risk_per_trade,
     max_size_within_margin,
@@ -306,14 +299,7 @@ from astra_backend.execution.cooldowns import (
 
 def order_margin_gate(planned_margin: float, *, size: float, price: float, ct_val: float,
                       leverage: float, usdt_available: float) -> float:
-    """下单保证金闸门（OKX 直签链路）。实现与理由见 scripts/trader/gates.py。
-
-    风控常量在**调用期**读取（`risk_constants` 的 .env 改参由门面重载刷新）。
-    注意：本函数名在**本文件里**出现 3 次（1 定义 + 开多 + 开空），这是计数锚点
-    `tests/audit/test_audit_config_p0_hardening.py::test_both_call_sites_pass_gate_and_equity_cap`
-    所依赖的。不要把本壳改成别名赋值；也不要在注释里写出带左括号的函数名
-    —— 那会把自己也数进去，锚点会以"多了一次"的形式翻红（本轮就踩过这个坑）。
-    """
+    """下单保证金闸门，实现见 scripts/trader/gates.py；风控常量在调用期读取。"""
     return _order_margin_gate_impl(
         planned_margin, size=size, price=price, ct_val=ct_val, leverage=leverage,
         usdt_available=usdt_available,
@@ -332,44 +318,29 @@ def is_tradfi_market_liquid(asset_type: str) -> bool:
     """美股常规交易时段判定。实现见 scripts/trader/gates.py。"""
     return _is_tradfi_market_liquid_impl(asset_type)
 
-# 交易 shell 子进程三件套（结果/字符串/JSON 包装）已随 US-007 全量 REST 迁移删除
-# （2026-09-10）：V5 直签唯一通道见 scripts/okx_rest.py；subprocess 仅保留本地
-# python 脚本调度用途。禁止复活任何 shell=True 的交易所调用。
+# REST 直签统一走 scripts/okx_rest.py，禁止使用 shell=True 调用外部交易所命令
 
 def fetch_candles_direct(inst_id: str, bar: str = "15m", limit: int = 45):
     """Direct fetch from OKX Official Market REST API with Keep-Alive connection pooling."""
     return fetch_candles(inst_id, bar=bar, limit=limit)
 
 class UnreadableTrackers(dict):
-    """**读不出来**的持仓追踪状态（与"文件不存在/真的是空"区分，第一百三十七刀）。
+    """**读不出来**的持仓追踪状态。
 
     它就是个 `dict`（调用方语义不变），只多一个身份标记，供 `save_trackers` 判定：
     **本轮状态不可信 ⇒ 拒绝落盘**。为什么必须有这个标记——
 
     读失败时返回 `{}` 会被下游当成"没有任何在管持仓"，于是：
     - `pyramiding_gate` 的「每仓最多加仓 N 次」判据 `scale_count < max` 拿到
-      `scale_count=0` ⇒ **上限被静默绕过**（可反复加仓，过度集中）；
+    `scale_count=0` ⇒ **上限被静默绕过**（可反复加仓，过度集中）；
     - 一旦某笔加仓成功，调用方会 `tracker["scale_count"] = 1` 再 `save_trackers(trackers)`
-      ⇒ 用这个**近乎空的字典覆盖整个文件** ⇒ 其它持仓的移动止损水位与挂单归属依据
-      **被永久抹掉**（后者会让在场挂单失去 tracker 归属，只能靠意图文件兜底）。
-
-    本刀先堵**破坏性**那一半（拒绝覆盖）；"上限无法核验"那一半如实告警，
-    是否改成 fail-closed（禁本轮加仓）见 `load_trackers` 的 docstring。
+    ⇒ 用这个**近乎空的字典覆盖整个文件** ⇒ 其它持仓的移动止损水位与挂单归属依据
+    **被永久抹掉**（后者会让在场挂单失去 tracker 归属，只能靠意图文件兜底）。
     """
 
 
 def load_trackers():
-    """读持仓追踪。**文件不存在 ⇒ `{}`**（合法空态）；**存在却读不出来 ⇒ `UnreadableTrackers()`**。
-
-    ⚠️ 第一百三十七刀：此前两种"空"都被压成 `{}`（只加了一条 RuntimeWarning）。
-    警告≠安全——返回空字典的**后果**是实打实的：加仓次数上限被静默绕过、
-    且下一笔加仓会把文件覆盖成近乎空 ⇒ 其它持仓水位/归属依据永久丢失
-    （见 `UnreadableTrackers`）。现在把"读不出来"标记出来，由写入侧拒绝覆盖。
-
-    ⚠️ 残留（待拍板）：加仓上限的"无法核验"这一半本刀**只告警不改行为** ——
-    `entry_execution` 的入场循环被 `test_trader_entry_execution_extraction` 以
-    **零归一 AST 逐字**冻结，改它需要先给那道门加"文档化差异"机制（独立一刀）。
-    """
+    """读持仓追踪；文件不存在返回 {}，存在但损坏返回 UnreadableTrackers。"""
     if os.path.exists(POSITION_TRACKER_FILE):
         try:
             with open(POSITION_TRACKER_FILE, "r", encoding="utf-8") as f:
@@ -384,13 +355,8 @@ def load_trackers():
     return {}
 
 def save_trackers(trackers):
-    """落盘持仓追踪（走本文件的原子写：mkstemp+fsync+os.replace）。
-
-    2026-09-16：① 原先 `open("w")` 直覆写 —— 并发读者（面板/对账/下一轮巡检）
-    可能读到半截 JSON，与本文件 `_atomic_write_json` 的既有审计结论相悖；
-    ② 写失败原先静默 pass —— 追踪状态悄悄丢失。现改为原子写 + 失败告警。
-    """
-    # ⚠️ 第一百三十七刀：状态**读不出来**时拒绝覆盖 —— 否则会把其它持仓的
+    """通过原子替换落盘持仓追踪状态，避免并发读写产生半截 JSON。"""
+    # 状态**读不出来**时拒绝覆盖 —— 否则会把其它持仓的
     # 移动止损水位与挂单归属依据永久抹掉（只为一笔记一笔加仓计数）。
     if isinstance(trackers, UnreadableTrackers):
         warnings.warn(
@@ -407,10 +373,7 @@ def save_trackers(trackers):
             RuntimeWarning)
 
 def _atomic_write_json(path, payload):
-    """审计③(2026-09-13)：常驻写者统一原子路数（mkstemp+fsync+os.replace，对齐
-    sync_full_ledger / astra_gateway.secrets）。此前台账/状态/冷却直 open("w") 覆写，
-    并发读者（熔断/日报/备份/面板）可读到半截 JSON：误停开仓、推「0胜0负」假研报、
-    止损冷却静默解除。失败时旧文件原样保全（绝不撕裂）。"""
+    """原子落盘 JSON 文件（mkstemp + fsync + os.replace）。"""
     _dir = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + "-", dir=_dir)
     try:
@@ -429,21 +392,6 @@ def _atomic_write_json(path, payload):
 
 
 def _read_stop_cooldowns_state():
-    """薄壳：转调单一事实源，并在**调用时**解析本模块的 `STOP_COOLDOWN_FILE`。
-
-    结构优化阶段 4·B3 第五十刀：本函数与
-    `astra_backend/execution/circuit_breaker.py` 的同名函数原为等价重复
-    （差在 `os.path.exists` vs `Path.exists`）。已收敛到
-    `astra_backend.execution.cooldowns.read_stop_cooldowns_state`。
-
-    ⚠️ 文件路径**必须**在调用时从本模块全局解析：测试会
-    `patch.object(aft, "STOP_COOLDOWN_FILE", f)`（见
-    `tests/audit/test_audit_batch3_persistence_atomic.py`），import 期烘焙会让补丁静默失效。
-
-    审计③(2026-09-13)：返回 (data, corrupt)。损坏与缺失从此不同权——
-    corrupt=True 时 is_in_stop_cooldown 按「在冷却」fail-closed（旧实现损坏→{}
-    等价于「无冷却」，硬止损后可立即同向重进）；add 拒做 RMW 防覆盖现场。
-    """
     return _cooldowns_read_state(STOP_COOLDOWN_FILE)
 
 
@@ -452,34 +400,16 @@ def load_stop_cooldowns():
     return _cooldowns_load(STOP_COOLDOWN_FILE)
 
 def add_stop_cooldown(inst_id: str, side: str, reason: str = "止损冷却"):
-    """薄壳：转调单一事实源（`cooldowns.add_stop_cooldown`，第一百四十八刀）。
-
-    写入规则（损坏拒绝写回以保全现场 / 落盘失败只告警）只有一处实现；
-    本壳只负责在**调用时**提供本模块的 `STOP_COOLDOWN_FILE` 与 `_atomic_write_json`
-    （测试会 patch 本模块全局；`position_exit` 等抽取模块也把本名字当注入面）。
-    """
     return _cooldowns_add(inst_id, side, STOP_COOLDOWN_FILE, reason=reason,
                           atomic_write_json=_atomic_write_json)
 
 def is_in_stop_cooldown(inst_id: str, side: str) -> bool:
-    """薄壳：转调单一事实源（结构优化阶段 4·B3 第五十刀）。
-
-    ⚠️ 冷却文件与冷却时长都在**调用时**从本模块全局解析 ——
-    测试会 patch `STOP_COOLDOWN_FILE`，且 `risk_test_env.pin_baseline_risk_env()`
-    会重载本模块（它在重载名单里），故按全局名查找是必须的。
-    """
     return _cooldowns_is_in(inst_id, side, STOP_COOLDOWN_FILE,
                             STOP_COOLDOWN_MINUTES * 60)
 
 
-
 def instrument_profile(inst: dict[str, Any], asset_type: str = "crypto") -> dict[str, Any]:
-    """单标的参数解析（审计 P2-5）。
-
-    旧实现：池文件里每条都写了 `max_leverage`/`sl_atr_mult`（TIER_PROFILES 派生），
-    但代码只读硬编码 ASSET_CLASS_PROFILES —— 于是管理页/池文件里的参数是装饰品，
-    而提示词又给出第三套口径（"止损基准 1.5~2.0x 1H ATR"）。现在单一优先级：
-    池条目 per-instrument > 资产类别档 > 代码兜底，三处（提示词/下单/复算）同源。"""
+    """单标的参数解析。"""
     base = dict(ASSET_CLASS_PROFILES.get(asset_type, ASSET_CLASS_PROFILES["crypto"]))
     for key in ("sl_atr_mult", "tp_atr_mult", "trailing_kick_in", "trailing_pullback", "entry_threshold", "min_profit_ratio"):
         raw = (inst or {}).get(key)
@@ -501,15 +431,11 @@ def _run_captured(script, label=None, timeout=15):
     return run_script(script, timeout=t, label=label)
 
 
-# 本进程内被回收枚举实证「凭证已死」的场所集合（审计 2026-09-13：坏键所自动摘除
-# 执行资格，防死在下单阶段白烧信号）。trader 每轮新进程=每轮重探，密钥修好后
-# 下一轮自动恢复，无需人工。OKX 专用化后外所枚举已移除，本集合结构性恒为空，
-# 但保留为 `venue_execution_ready` / `clean_stale_open_orders` 的既有注入面。
+# 凭证失效场所集合（当前单所路径下恒为空，保留供下游注入契约使用）
 _BROKEN_VENUES: set = set()
 
 
 def clean_stale_open_orders(keep_ord_ids: Optional[set] = None) -> Tuple[bool, str]:
-    """壳（第八十四刀搬至 `scripts/trader/order_lifecycle.py`，调用期同名注入）。"""
     return _order_lifecycle_clean(
         keep_ord_ids,
         load_open_intents=load_open_intents,
@@ -520,9 +446,7 @@ def clean_stale_open_orders(keep_ord_ids: Optional[set] = None) -> Tuple[bool, s
         okx_rest=okx_rest,
         venue_registry=venue_registry)
 
-# =============================================================================
-# US-006 重启接管存量挂单——周期级挂单对账
-# =============================================================================
+# 周期级挂单对账与本地开仓意图
 OPEN_INTENT_FILE = os.path.join(DATA_DIR, "open_order_intents.json")
 OPEN_INTENT_TTL_MS = 6 * 3600 * 1000  # 本地开仓意图有效期；超期 → 周期意图已失效
 
@@ -532,32 +456,17 @@ RECONCILE_REASON_INTENT_STALE = "周期意图已失效"
 
 
 def record_open_intent(inst_id: str, side: str, ts_ms: int = None) -> None:
-    """壳（第八十三刀搬至 `scripts/trader/ledger_writer.py`，调用期同名注入）。"""
     return _ledger_writer_intent(inst_id, side, ts_ms,
                                  OPEN_INTENT_FILE=OPEN_INTENT_FILE,
                                  OPEN_INTENT_TTL_MS=OPEN_INTENT_TTL_MS,
-                                 # 第一百三十五刀：落盘改**原子替换**（消灭"写崩留
-                                 # 0 字节/半截 JSON ⇒ 读取侧按孤儿撤单"这一状态）
                                  _atomic_write_json=_atomic_write_json)
 
 class OpenIntentsUnreadable(RuntimeError):
-    """本地开仓意图**存在却读不出来**（与"文件不存在/合法为空"区分，第一百三十四刀）。"""
+    """本地开仓意图**存在却读不出来**。"""
 
 
 def load_open_intents() -> List[Dict[str, Any]]:
-    """读取原始本地开仓意图（不做 TTL 过滤，过期判定交给对账语义分层）。
-
-    ⚠️ 第一百三十四刀：**"读不到"与"没有"必须分开**。此前任何异常都 `return []`，
-    而两个调用方（挂单对账 `reconcile_pending_orders` / 存量挂单回收
-    `clean_stale_open_orders`）拿 `[]` 会让**每一笔**挂单失去归属 ⇒ 按孤儿**撤销**
-    （"撤旧挂新"循环的另一种成因），且 `reconcile_ok` 仍为 True（不 fail-closed）。
-    撤单不可逆 ⇒ 现约定：文件**不存在** ⇒ `[]`（合法空态）；文件存在却
-    **读不出来/结构不对** ⇒ 抛 `OpenIntentsUnreadable`，调用方据此 fail-closed
-    （**不撤任何单** + 禁止本周期新增下单）。
-
-    ⚠️ 残留边界（如实记录）：文件**被删**而此时仍有在场挂单，仍按"没有意图"处理；
-    该场景留给"挂单在场 + 意图文件缺失"的独立判定，本刀不动。
-    """
+    """读取本地开仓意图列表（不做 TTL 过滤，过期判定由对账阶段完成）。"""
     if not os.path.exists(OPEN_INTENT_FILE):
         return []
     try:
@@ -575,7 +484,6 @@ def _order_pos_side(side: str) -> str:
 
 
 def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None, pending: List[Dict[str, Any]] = None) -> Tuple[bool, set]:
-    """壳（第八十四刀搬至 `scripts/trader/order_lifecycle.py`，调用期同名注入）。"""
     return _order_lifecycle_reconcile(
         trackers, now_ms, pending,
         _order_pos_side=_order_pos_side,
@@ -587,37 +495,25 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         RECONCILE_REASON_ORPHAN=RECONCILE_REASON_ORPHAN,
         okx_rest=okx_rest)
 def check_black_swan_sentinel() -> Tuple[bool, str]:
-    """壳（第八十一刀搬至 `scripts/trader/circuit_guard.py`）。
-
-    调用期解析模块全局再注入 —— `patch.object(aft, "NEWS_SENTIMENT_FILE"/
-    "fetch_candles_direct")` 的既有测试面保真。
-    """
     return _circuit_guard_sentinel(
         fetch_candles_direct=fetch_candles_direct,
         news_sentiment_file=NEWS_SENTIMENT_FILE)
 
 
 def is_circuit_breaker_active(usdt_available: float = None):
-    """壳（第八十一刀搬至 `scripts/trader/circuit_guard.py`，同上注入形状）。"""
-    # 注意：行情/情绪文件的注入**不在这里** —— 基线 breaker 经由门面全局
-    # sentinel 间接使用它们；本壳把 sentinel 本身注入（同一 patch 面、更短的路径）。
     return _circuit_guard_breaker(
         usdt_available,
         circuit_breaker_file=CIRCUIT_BREAKER_FILE,
         ledger_json_file=LEDGER_JSON_FILE,
         current_environment=current_environment,
         effective_daily_loss_limit=effective_daily_loss_limit,
-        # 活体接线测试的 patch 面（aft.check_black_swan_sentinel）经此保留
         sentinel_check=check_black_swan_sentinel)
 
 
-
 def query_positions() -> Tuple[bool, List[Dict[str, Any]], str]:
-    """壳（第八十六刀搬至 `scripts/trader/venue_query.py`）。"""
     return _venue_query_positions(okx_rest=okx_rest)
 
 def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, venue: Optional[str] = None) -> Tuple[bool, str]:
-    """壳（第八十六刀搬至 `scripts/trader/venue_query.py`）。"""
     return _venue_query_close_confirmed(
         inst_id, pos_side, before_size, venue,
         okx_rest=okx_rest, current_environment=current_environment,
@@ -639,14 +535,7 @@ def prune_trackers(trackers: Dict[str, Any], real_pos_dict: Dict[str, Any]) -> i
     return removed
 
 
-# =============================================================================
-# US-003 交易决策面接入：手动选所优先 + 可解释评分路由 + 预算原子预留
-# =============================================================================
-# 主脑信号进下单流程**之前**必须先过选所路由与预算预留；任一失败 → 本轮不下单
-# （fail-closed），并把选所证据（含 rejected）随决策 JSON 落盘。
-# 封闭性约定（测试依赖）：risk_reservation / registry / routing_policy /
-# AI_DECISION_CACHE_FILE 全部按**模块绑定名**在本文件引用，逐项 patch 即可
-# 完全离线；本文件绝不直连除 OKX 直签链路以外的下单端点。
+# 交易决策路由与预算预留（依赖按模块绑定名引用，支持测试隔离替换）
 
 AI_DECISION_CACHE_FILE = os.path.join(DATA_DIR, "ai_brain_decisions.json")
 VENUE_HEALTH_FILE = os.path.join(DATA_DIR, "venue_health.json")
@@ -655,7 +544,7 @@ VENUE_HEALTH_FILE = os.path.join(DATA_DIR, "venue_health.json")
 #: 进程内计数器看不到对方（与 venue_health.json 同一套手法）。
 MARKET_DATA_HEALTH_FILE = os.path.join(DATA_DIR, "market_data_health.json")
 CYCLE_DISCLOSURE_FILE = os.path.join(DATA_DIR, "cycle_disclosure.json")
-#: 组合风险预算总上限（US-001 预留层封顶口径；0/未配置 = 只累计台账不封顶）
+#: 组合风险预算总上限（0 或未配置表示只累计台账不封顶）
 PORTFOLIO_RISK_BUDGET_ENV = "ASTRA_PORTFOLIO_RISK_BUDGET_USDT"
 #: 场所取数健康度可容忍年龄（brain 15min 周期写盘，给 2 个周期 + 余量）
 VENUE_HEALTH_MAX_AGE_S = 1900.0
@@ -669,22 +558,18 @@ VENUE_SUBMITTERS: Dict[str, str] = {
 
 
 def portfolio_risk_budget_usdt() -> float:
-    """壳（第八十七刀搬至 `scripts/trader/routing_policy.py`，调用期同名注入）。"""
     return _routing_policy_risk_budget(
         PORTFOLIO_RISK_BUDGET_ENV=PORTFOLIO_RISK_BUDGET_ENV)
 
 def load_preferred_venue() -> str:
-    """壳（第八十七刀搬至 `scripts/trader/routing_policy.py`，调用期同名注入）。"""
     return _routing_policy_load_pref(
         routing_policy=routing_policy)
 
 def load_routing_mode() -> str:
-    """壳（第八十七刀搬至 `scripts/trader/routing_policy.py`，调用期同名注入）。"""
     return _routing_policy_load_mode(
         routing_policy=routing_policy)
 
 def venue_execution_ready(venue: str, environment: str) -> bool:
-    """壳（第八十六刀搬至 `scripts/trader/venue_query.py`）。"""
     return _venue_query_exec_ready(
         venue, environment,
         venue_registry=venue_registry,
@@ -692,22 +577,15 @@ def venue_execution_ready(venue: str, environment: str) -> bool:
         _BROKEN_VENUES=_BROKEN_VENUES)
 
 def fetch_other_venue_positions(environment: str):
-    """壳（第八十六刀搬至 `scripts/trader/venue_query.py`）。"""
     return _venue_query_other_positions(
         environment, venue_registry=venue_registry,
         venue_execution_ready=venue_execution_ready)
 
 def _venue_health_stamp():
-    """壳（第八十六刀搬至 `scripts/trader/venue_query.py`）。"""
     return _venue_query_health_stamp(VENUE_HEALTH_FILE=VENUE_HEALTH_FILE)
 
 def reservation_manager():
-    """US-001 预留层单一台账（默认 data/risk_reservation.db）。
-
-    每次取用都新建实例：RiskReservationManager 无进程内态（逐操作短连接 + 表内
-    幂等），实例化只多一次建表；换来的是**总上限热生效**——get_manager 的默认
-    单例会把首次读到的 limit 钉死，风控页改预算要重启进程才生效。
-    """
+    """获取组合风险预算预留管理器（每次按当前配置限额创建实例，支持热更新）。"""
     budget = portfolio_risk_budget_usdt()
     return risk_reservation.get_manager(
         db_path=risk_reservation.DEFAULT_DB_PATH,
@@ -715,17 +593,12 @@ def reservation_manager():
 
 
 def estimate_margin_usdt(notional_usdt: float, margin_usdt: float = 0.0) -> float:
-    """壳（第八十七刀搬至 `scripts/trader/routing_policy.py`，纯函数）。"""
     return _routing_policy_estimate_margin(notional_usdt, margin_usdt)
 
 def route_and_reserve_signal(inst_id: str, side: str, price: float,
                              notional_usdt: float = 0.0, margin_usdt: float = 0.0,
                              intent_id: str = "", leverage: float = 0.0) -> Dict[str, Any]:
-    """壳（第八十七刀搬至 `scripts/trader/routing_policy.py`，调用期同名注入）。
-
-    ⚠️ 2026-09-28：**不再接收张数** —— 路由层只认钱（保证金/名义额），
-    原生数量只在场所边界出现一次。见 `scripts/trader/routing_policy.py`。
-    """
+    """路由决策并原子预留风险预算（按保证金/名义额口径，详见 scripts/trader/routing_policy.py）。"""
     return _routing_policy_route(
         inst_id, side, price, notional_usdt, margin_usdt, intent_id, leverage,
         estimate_margin_usdt=estimate_margin_usdt,
@@ -738,10 +611,7 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
         risk_reservation=risk_reservation)
 
 def confirm_signal_reservation(reservation: Dict[str, Any]) -> None:
-    """审计④6(2026-09-13)：成交后把预算预留 pending→confirmed（仍占预算直至终态）。
-    旧调用点用 except:pass 吞掉了「confirm 方法不存在」的 AttributeError——每次成交必
-    抛必吞、状态字段永远说谎。现方法已在 RiskReservationManager 补齐；失败仍不阻断
-    交易主流程，但必须可见（预算由 TTL/recovery 兜底对账）。"""
+    """成交后将预算预留状态由 pending 推进至 confirmed；失败仅告警不阻断主流程。"""
     if not isinstance(reservation, dict):
         return
     try:
@@ -752,7 +622,6 @@ def confirm_signal_reservation(reservation: Dict[str, Any]) -> None:
 
 def portfolio_budget_guard(budget_total: float, budget_used: float, margin_est: float,
                            environment: str = "") -> Optional[str]:
-    """壳（第八十七刀搬至 `scripts/trader/routing_policy.py`，纯函数）。"""
     return _routing_policy_budget_guard(budget_total, budget_used, margin_est, environment)
 
 def release_signal_reservation(reservation: Dict[str, Any], reason: str = "") -> None:
@@ -774,11 +643,6 @@ RESERVATION_RECONCILE_TTL_S = 7200.0
 
 
 def _utc_age_seconds(ts_str: str, now_utc: float) -> float:
-    """薄壳：转调 `scripts/trader/reservation_reconcile.py`（第五十八刀）。
-
-    ⚠️ 依赖一律调用期注入（本模块会被 `pin_baseline_risk_env()` 原地 reload，
-    而重载名单**不含子模块**，import 期绑定会读到旧值）。
-    """
     return _rr_utc_age_seconds(ts_str, now_utc)
 
 
@@ -788,15 +652,6 @@ def reconcile_reservation_ledger(real_pos_dict: Dict[str, Any],
                                  ttl_s: float = None,
                                  venue_snapshot: Optional[Dict[str, list]] = None,
                                  venue_snapshot_verified: bool = True) -> int:
-    """薄壳：转调 `scripts/trader/reservation_reconcile.py`（第五十八刀）。
-
-    ⚠️ 位置参数与既有调用**一字未变**（`tests/core/test_reservation_reconcile.py` 用位置参数调用）；
-    第一百二十六刀新增 `venue_snapshot_verified`（默认 True ⇒ 老调用方行为不变）。
-    四个依赖全部在**调用时**注入 —— 尤其 `reservation_manager` 与
-    `fetch_other_venue_positions` 是本模块的模块级名字，测试用
-    `patch.object(trader, …)` 替换它们；若子模块 import 期绑一份，
-    那 9 条用例会当场翻红（且会真的出网）。
-    """
     return _rr_reconcile(
         real_pos_dict,
         pending_inst_ids,
@@ -807,14 +662,12 @@ def reconcile_reservation_ledger(real_pos_dict: Dict[str, Any],
         default_ttl_s=RESERVATION_RECONCILE_TTL_S,
         ttl_s=ttl_s,
         venue_snapshot=venue_snapshot,
-        # 第一百二十六刀：跨所实况**是否核验成功**必须一路传到对账器 ——
-        # 读取失败时 `venue_snapshot` 是空字典，对账器据此会误判"外所无仓无挂"。
+        # 将实况核验标记透传给对账器，避免读取失败时误将未核验场景当作空仓释放预留
         venue_snapshot_verified=venue_snapshot_verified,
     )
 
 
 def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: float, price: float, tp_px: float, sl_px: float, venue_ctx: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:
-    """壳（第八十八刀搬至 `scripts/trader/order_submit.py`，调用期同名注入）。"""
     return _order_submit_protected(
         inst_id, side, pos_side, size, price, tp_px, sl_px, venue_ctx,
         confirm_signal_reservation=confirm_signal_reservation,
@@ -839,7 +692,6 @@ def _float_or_zero(value: Any) -> float:
 
 
 def _live_oco_coverage(orders: List[Dict[str, Any]], pos_side: str) -> float:
-    """壳（第八十五刀搬至 `scripts/trader/cloud_protection.py`）。"""
     return _cloud_protection_coverage(orders, pos_side, _float_or_zero=_float_or_zero)
 
 def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, tp_px: float, sl_px: float,
@@ -847,16 +699,6 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                                     leg_min_sz: float = 0.0,
                                     prec: int = 2, px_prec=None, legs_state=None,
                                     simulated: bool = False, split_enabled: bool = True) -> Tuple[bool, str]:
-    """壳（第八十五刀搬至 `scripts/trader/cloud_protection.py`）。
-
-    2026-09-29：新增分批止盈参数透传（`tp1_px`/`scale_out_ratio`/`legs_state` 等）——
-    **壳必须把新参数原样转发**，否则持仓退出路径传进来的双腿意图会被静默丢弃
-    （表现为 `TypeError: unexpected keyword argument 'tp1_x'`）。
-
-    2026-09-30：`leg_min_sz` 同款补转发。它由 `position_exit` 根据**当前持仓的
-    `minSz`** 传入（而非行情表的 `minSz`，两者可能不同），漏转发会让双腿拆分退回
-    实例最小下单量，实测导致腿量凑不满仓位 → 覆盖率卡在 98.13% → 看板报「1 笔缺失止损」。
-    """
     return _cloud_protection_ensure(
         inst_id, pos_side, size, tp_px, sl_px,
         okx_rest=okx_rest, _live_oco_coverage=_live_oco_coverage,
@@ -865,58 +707,31 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
         legs_state=legs_state, simulated=simulated, split_enabled=split_enabled)
 
 def build_signal_snapshot(f: dict) -> dict:
-    """壳（第八十二刀搬至 `scripts/trader/signal_snapshot.py`）。
-
-    调用期解析 `DATA_DIR` 注入 —— `patch.object(aft, "DATA_DIR", tmp)`
-    的既有专测面保真。
-    """
     return _signal_snapshot_build(f, data_dir=DATA_DIR)
 
-#: 平仓证据归档路径（旁车）。**调用期解析**，与 `_signal_journal_file` 同纪律：
-#: 模块级常量是导入期绑定，`patch.object(aft, "DATA_DIR", tmp)` 对它无效 ——
-#: 测试若不慎触发一次记录就会真写生产 `data/`（`signal_journal.json` 有过前科）。
+#: 平仓证据归档路径（调用期解析 DATA_DIR 以尊重配置隔离）
 def _close_evidence_file() -> str:
     return os.path.join(DATA_DIR, "closed_trade_evidence.json")
 
 def resolve_decision_attribution(inst_id: str) -> tuple:
-    """壳：从 per-symbol 决策缓存解析 `(decision_source, adopted_role)`。
-
-    调用期解析 `AI_DECISION_CACHE_FILE`，令 `patch.object(aft, ...)` 的既有隔离手法生效。
-    """
+    """从 per-symbol 决策缓存解析 (decision_source, adopted_role)。"""
     return _resolve_decision_attribution(inst_id, cache_path=AI_DECISION_CACHE_FILE)
 
 def build_close_evidence(*args, **kwargs):
-    """壳：平仓证据组装（纯计算，实现在 `scripts/trader/close_evidence.py`）。"""
+    """组装平仓证据记录（实现见 scripts/trader/close_evidence.py）。"""
     return _close_evidence_build(*args, **kwargs)
 
 def append_close_evidence(record) -> bool:
-    """壳：平仓证据原子归档（实现在 `scripts/trader/close_evidence.py`）。
-
-    归档路径**调用期**解析（`patch.object(aft, "DATA_DIR", tmp)` 保真）——
-    测试若碰巧触发一次记录，也只会写进沙箱而不是生产 `data/`。
-    """
+    """原子追加平仓证据记录（调用期解析路径，实现见 scripts/trader/close_evidence.py）。"""
     return _close_evidence_append(_close_evidence_file(), record)
 
 def _signal_journal_file() -> str:
-    """**调用期**解析信号日记路径（与 `build_signal_snapshot(data_dir=DATA_DIR)` 同款）。
-
-    2026-09-16 守卫：模块级 `SIGNAL_JOURNAL_FILE` 是**导入期**绑定，
-    `patch.object(aft, "DATA_DIR", tmp)` 这类本仓既有的隔离手法对它无效。
-    历史事故：`test_trader_position_exit_extraction` 未替身 `record_signal_snapshot`
-    时**真写生产**，累计把 249 条夹具（ETH/2500.0/2026-09-07 10:00:00）写进
-    `data/signal_journal.json`（2026-09-16 已清理，备份在 `data/backups/`）。
-    该测试后来补了替身（第八十九刀），但**"能真写生产"这个口子必须一起堵**。
-    """
+    """在调用期解析 signal_journal.json 路径，确保配置隔离重定向生效。"""
     return os.path.join(DATA_DIR, "signal_journal.json")
 
 
 def record_signal_snapshot(snap: dict) -> None:
-    """把开仓时刻的数理快照写入 signal_journal.json，保留最近 500 条供复盘 join。
-
-    2026-09-16：① 路径改为**调用期解析**（见 `_signal_journal_file`），
-    令 `patch.object(aft, "DATA_DIR", tmp)` 真正生效；② 落盘改走本文件的
-    `_atomic_write_json`（并发读者——面板/复盘/日报——不再可能读到半截 JSON）。
-    """
+    """原子追加开仓信号快照到 signal_journal.json，保留最近 500 条供复盘关联。"""
     try:
         journal_file = _signal_journal_file()
         journal = []
@@ -930,7 +745,6 @@ def record_signal_snapshot(snap: dict) -> None:
 
 
 def record_trade(trade_data):
-    """壳（第八十三刀搬至 `scripts/trader/ledger_writer.py`，调用期同名注入）。"""
     return _ledger_writer_trade(
         trade_data,
         LEDGER_JSON_FILE=LEDGER_JSON_FILE,
@@ -1049,11 +863,7 @@ from astra_backend.execution import (
 # 🚀 High-Alpha Multi-Factor Extraction & Quantitative Feature Assembly
 # =============================================================================
 def fetch_single_instrument_data(item, all_positions, usdt_available):
-    """装配单个标的的多因子特征。实现见 scripts/trader/factors.py。
-
-    门面保留同名壳：唯一调用点（execute_portfolio 内 executor.map）以及可能的外部
-    引用都按全局名查找，调用点无需改动。依赖在**调用时**注入 —— 理由见该模块 docstring。
-    """
+    """装配单个标的的多因子特征（实现见 scripts/trader/factors.py，依赖在调用期注入）。"""
     return _fetch_single_instrument_data(
         item, all_positions, usdt_available,
         news_sentiment_file=NEWS_SENTIMENT_FILE,
@@ -1066,11 +876,9 @@ def fetch_single_instrument_data(item, all_positions, usdt_available):
 # Trailing Stop & Risk Management
 # =============================================================================
 def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str = "") -> bool:
-    """壳（第八十五刀搬至 `scripts/trader/cloud_protection.py`）。"""
     return _cloud_protection_sync_stop(inst_id, pos_side, new_sl, reason, okx_rest=okx_rest)
 
 def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, executed_actions):
-    """壳（第八十九刀搬至 `scripts/trader/position_exit.py`，调用期同名注入）。"""
     try:
         from scripts.trader.scale_out import execute_scale_out_if_eligible
         _so_result = execute_scale_out_if_eligible(
@@ -1124,11 +932,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         resolve_decision_attribution=resolve_decision_attribution)
 
 def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, executed_actions):
-    """执行主脑写下的持仓指令。实现与两条安全语义见 scripts/trader/position_mgmt.py。
-
-    注入项**调用期**从门面取值：`AI_POSITION_MANAGEMENT_FILE` 是既有测试缝
-    （测试会 patch 门面属性），其余是执行层函数与配置常量。
-    """
+    """执行主脑下发的持仓管理指令（实现见 scripts/trader/position_mgmt.py）。"""
     return _execute_ai_position_management_impl(
         real_pos_dict, trackers, timestamp_full, executed_actions,
         ai_position_management_file=AI_POSITION_MANAGEMENT_FILE,
@@ -1143,13 +947,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
 # 🧠 AstraQuant Multi-Factor Scoring & Strategy Setup Classifier
 # =============================================================================
 def evaluate_asset_signal(f):
-    """连续多因子量化评分（-5.0 ~ +5.0）。实现见 scripts/trader/signals.py。
-
-    门面保留同名壳：本函数在文件内的 3 处调用点（以及测试里的
-    `ai_factor_trader.evaluate_asset_signal(f)`）都按全局名查找，故调用点无需改动。
-    依赖在**调用时**注入，而不是被子模块 import 期烘焙 —— 详见该模块 docstring
-    （`pin_baseline_risk_env()` 的重载名单不含子模块，import 期绑定会让基线风控测试翻红）。
-    """
+    """连续多因子量化评分（-5.0 ~ +5.0，实现见 scripts/trader/signals.py）。"""
     return _evaluate_asset_signal(
         f,
         asset_class_profiles=ASSET_CLASS_PROFILES,
@@ -1158,36 +956,13 @@ def evaluate_asset_signal(f):
     )
 
 def trading_session_state(now_bj=None):
-    """交易时段闸门的**门面壳**：判定纯函数在 `scripts/trader/session.py`。
-
-    为什么是壳而不是别名：本模块的计数/来源锚点与 `patch.object(门面, 名字)` 测试缝
-    都要求"门面里有一个真正的 def"（见 `scripts/trader/__init__.py` 铁律 2）。
-
-    `ASTRA_SESSION_FORCE=1` ⇒ 强制按 `full` 运行（运维显式意图优先于时段配置）。
-    两个消费者：后台「立即运行」端点（子进程带该变量）与测试。
-
-    配置由 `_load_trading_session()` 在**调用期**读取（每周期一份新配置，
-    所以后台保存后下一轮即生效，无需重启任何进程）。
-    """
+    """解析当前交易时段状态（ASTRA_SESSION_FORCE=1 时强制按 full 运行）。"""
     return _session_resolve(_load_trading_session(), now_bj=now_bj,
                             force=os.getenv("ASTRA_SESSION_FORCE", "") == "1")
 
 
 def _slot_guard_should_skip(now_slot: int) -> bool:
-    """同槽重复触发守卫：**判定 + 记录**（第一百三十六刀从装饰器内联抽出）。
-
-    为什么抽出来：它原先内联在 `single_trader_cycle` 的装饰器里，本会话发现它
-    有两处该钉的语义却**无法单独测试**：
-
-    1. **写必须是原子的**：旧写法 `open(TRADER_SLOT_FILE, "w")` 先截断再写 —— 写崩/
-       断电会留下 0 字节或半截 JSON，而读取分支把它吞进 `except: pass`
-       ⇒ **同槽去重静默失效**（同一 15 分钟槽可能跑两轮，重复处理同一批信号）。
-       现改走本模块既有的 `_atomic_write_json`（失败时旧文件原样保全）。
-    2. **读不到 ≠ 没有状态**：仍**放行**（不因一个状态文件把实盘交易停掉），
-       但必须**吼出来**——旧写法静默 `pass`，损坏时外面看不出任何异常。
-
-    返回 True = 判为同槽重复触发（调用方应 Skip 本周期）。
-    """
+    """同槽重复触发守卫：原子记录并在同 15m 槽短时重复时返回 True。"""
     if os.path.exists(TRADER_SLOT_FILE):
         try:
             with open(TRADER_SLOT_FILE, "r", encoding="utf-8") as f:
@@ -1219,14 +994,7 @@ def single_trader_cycle(func):
             return None
         try:
             now_slot = int(time.time()) // 900
-            # 判定 + 记录走助手（原子写 + 读失败告警；见其 docstring）
-            #
-            # ⚠️ 2026-09-30（交易时段闸门）：`ASTRA_SESSION_FORCE=1`（后台「立即运行」
-            # 与测试用）时**仍然写**槽文件、但**不拦截**本轮。理由：休市周期会提前
-            # return，槽文件却已经写下 ⇒ 紧接着的手工强制运行会被"同槽重复"静默吞掉
-            # （实测的坑：点两次「立即运行」只有第一次有效）。写槽保证下一轮**定时**
-            # 周期仍按同槽去重；跳过拦截保证运维的显式意图不被一个状态文件否掉。
-            # 默认不设该变量 ⇒ 现有行为逐位不变。
+            # ASTRA_SESSION_FORCE=1（后台立即运行）时仅刷新槽文件但不拦截本轮
             if os.getenv("ASTRA_SESSION_FORCE", "") == "1":
                 _atomic_write_json(TRADER_SLOT_FILE,
                                    {"slot": now_slot, "started_at": int(time.time()), "pid": os.getpid()})
@@ -1246,9 +1014,7 @@ def single_trader_cycle(func):
     return wrapped
 
 
-# =============================================================================
-# 观望/拦单明细渲染（2026-10 三态可观测性）
-# =============================================================================
+# 观望与拦单明细渲染
 def _clean_diagnostic_reason(reason: str) -> str:
     """清洗观望原因文本，去除尾部重复冗余的'观望'词缀及标点符号。"""
     if not reason:
@@ -1324,14 +1090,7 @@ def _evaluate_event_wakeup(all_factors, all_positions, trackers):
 
 
 def _should_throttle_ai_cadence(now_bj=None):
-    """AI 决策与新开仓周期节流判定（2026-12）。
-
-    默认 `ASTRA_AI_DECISION_INTERVAL_MINUTES=0`（每轮运行，保持单测与默认零干扰）；
-    生产设为 `60` 时，仅在每小时整点 15 分钟窗口内（如 :00 触发）运行 AI 主脑推演与新开仓，
-    其余 15m 槽（:15/:30/:45）返回 `(True, reason)` 降级为 `manage_only`，
-    机械风控（云端 OCO、移动止盈、分批止盈、撤陈旧挂单）照常执行，彻底消除 15m 高频换仓磨损。
-    `ASTRA_SESSION_FORCE=1` 时跳过节流（人工立即运行优先）。
-    """
+    """AI 决策周期节流判定（ASTRA_AI_DECISION_INTERVAL_MINUTES>=30 时非触发窗口降级为 manage_only）。"""
     if os.getenv("ASTRA_SESSION_FORCE", "") == "1":
         return False, ""
     try:
@@ -1357,10 +1116,7 @@ def _should_throttle_ai_cadence(now_bj=None):
 # =============================================================================
 @single_trader_cycle
 def execute_portfolio():
-    # 0a. 交易时段闸门（2026-09-30）：**在任何网络调用之前**判定，因为它的目的就是省钱。
-    #    窗口内 / 未启用 / ASTRA_SESSION_FORCE=1 ⇒ full（后面逐位照旧）；
-    #    窗口外 ⇒ manage_only（跳过相位 4 的批量主脑调用与新开仓）或 off（相位 0/0a 后退出）。
-    #    ⚠️ 判定本身只读一个本地 JSON + 一个纯函数，失败方向是"按全天候运行 + 告警"。
+    # 0a. 交易时段闸门（在任何网络调用之前读取本地配置判定）
     _session = trading_session_state()
     print(_session_summary(_session))
     session_restricted = _session["mode"] == "manage_only"
@@ -1382,11 +1138,7 @@ def execute_portfolio():
             restriction_label = "决策周期节流"
             _cadence_throttled = True
 
-    # US-002 fail-closed entry gate: without a static V5 API Key for the frozen
-    # cycle environment the engine must physically refuse to trade.
-    # current_environment (not selected_environment): the decorator froze the env
-    # for this cycle and okx_rest reads the same frozen instance — the gate must
-    # judge the very environment the REST channel will sign with.
+    # 使用冻结周期的 current_environment 进行 fail-closed 入场凭证校验
     _preflight = preflight_reconcile_and_housekeeping(
         WORKSPACE_DIR=WORKSPACE_DIR,
         _run_captured=_run_captured,
@@ -1516,9 +1268,7 @@ def execute_portfolio():
         restriction_label=restriction_label,
     )
 
-    # 交易时段窗口外（manage_only）：`brain_cache` 必为空 ⇒ 入场扫描只会逐标的打印
-    # "本轮无有效新鲜 AI 决策，禁止开仓"然后 continue。既然一个仓位都开不出来，
-    # 就不必跑这段循环（它同时省掉一次全标的的信号求值）。
+    # 非交易时段降级为 manage_only 时，brain_cache 必为空，跳过入场扫描
     entry_scan_ran = False
     if not cb_active and pool_is_trustworthy() and not session_restricted:
         entry_scan_ran = True
@@ -1567,15 +1317,7 @@ def execute_portfolio():
             venue_executed_facts=venue_executed_facts,
         )
 
-    # 4a-bis. 观望/拦单明细落盘（2026-10 三态可观测性）。
-    #
-    # 为什么必须单独落一行：`entry_execution._record_entry_diagnostic` 收集到的三态
-    # 此前**根本没有落到任何日志**——`logs/` 全目录搜不到每标的的观望原因，事后只能看
-    # 决策缓存里那一行被三种语义共用的 `summary_reason`。于是"为什么一直观望"无法审计。
-    #
-    # 放在门面（而不是 `persist_state_and_sync_ledger`）的原因：后者是**AST 逐字**抽取段，
-    # 往里加逻辑会破坏抽取门的不变量；此处只读模块级明细 + 追加一行，零交易语义。
-    # 失败一律吞掉：可观测性绝不允许影响交易。
+    # 4a-bis. 入场扫描执行后将逐标的观望/风控拦截明细写入日志（fail-soft）
     try:
         from scripts.trader.entry_execution import ENTRY_DIAGNOSTICS as _entry_diag, ENTRY_OUTCOMES
         _omitted = 0
@@ -1608,9 +1350,7 @@ def execute_portfolio():
     except Exception as exc:
         print(f"[entry outcomes] Could not record cycle: {type(exc).__name__}")
 
-    # 4b. 行情取数健康快照（第 137 刀事故的可观测性闭环）：把本轮的取数
-    # 失败计数/耗时/最近成功时刻落盘，供后端 `/metrics` 跨进程读取。
-    # 只写一个 JSON、失败只返回 False（绝不抛异常、绝不改变交易行为）。
+    # 4b. 落盘行情取数健康快照供 /metrics 读取（fail-soft）
     write_market_data_health_snapshot(path=MARKET_DATA_HEALTH_FILE)
 
     # 4c. Point-in-Time 快照归档与 Layer-3 Shadow Virtual Evaluator（fail-soft）
@@ -1639,8 +1379,7 @@ def execute_portfolio():
         evaluate_asset_signal=evaluate_asset_signal,
         os=os    )
 
-    # 6. 周期披露汇总（第 50/51 刀）：每轮必须留下**一条可检索**的"跳过/未核验"行，
-    #    并把同一份载荷原子落盘给后端 /metrics（跨进程可观测：读不到 ≠ 没有）
+    # 6. 周期披露汇总与 /metrics 快照落盘
     _disc = cycle_disclosure_payload(
         broken_venues=_BROKEN_VENUES,
         entries_blocked=entries_blocked,

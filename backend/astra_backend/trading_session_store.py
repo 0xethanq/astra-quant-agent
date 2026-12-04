@@ -1,26 +1,4 @@
-"""交易时段配置的持久化（`data/trading_session.json`）—— 后台写、交易引擎读。
-
-## 为什么单独一个 store，而不是塞进 `schedule_store`
-
-`schedule_store` 管的是"**通知与维护作业**什么时候跑"（每日简报/自进化/备份），
-这份配置管的是"**实盘交易引擎允不允许跑**"。两者虽然都是"时间"，但后果不同：
-前者漏跑少一条简报，后者漏判会让持仓该管没人管、或多烧 4M token。
-分开落盘也让"时段闸门读的是哪份文件"在排障时一眼可见，不必先分辨
-`notification_schedule.json` 里哪个键属于交易。
-
-## 与 `schedule_store` 一致的两条既有语义（照抄，不重新发明）
-
-1. **缺文件给默认、坏文件也给默认**：`load_*` 永不抛。默认是
-   `scripts/trader/session.py::DEFAULT_SESSION`（`enabled=False`）⇒ 部署后行为逐位不变；
-2. **写入必须原子**：`mkstemp` + `fsync` + `os.replace`（与 `save_schedule` 同路数）。
-   半截 JSON 会让下一轮周期读到"配置损坏" ⇒ 按全天候运行 —— 方向安全，但不该发生。
-
-## 归一化在哪
-
-本模块**只负责读写**，不解释语义：归一化（HH:MM 规范化、星期掩码、模式回落）与判定
-全部在 `scripts/trader/session.py`（纯函数）。这样"后台校验口径"与"运行时判定口径"
-共用同一份实现，不会出现"页面说存进去了、引擎却按另一套理解跑"的分叉。
-"""
+"""交易时段配置持久化（data/trading_session.json）：缺省或损坏时返回默认配置，写入采用原子替换；归一化与判定逻辑位于 scripts/trader/session.py。"""
 from __future__ import annotations
 
 import json

@@ -1,17 +1,4 @@
-"""交易所适配器注册表：场所选择与能力门禁的单一入口（OKX 专用）。
-
-上层（因子聚合 / 执行路由 / 后台配置）只认 venue 字符串；任何执行类请求
-先过 ``require_execution``，未开闸场所 fail-closed 显式拒绝。未登记场所
-（本系统已移除的场所）一律显式拒答，绝不静默返回空值。
-
-凭证与网络档位（US-001 起 = env_profiles 单一入口；US-002 起 = AccountKey 三元键）：
-- ``venue_credentials(venue)``：从加密密钥库读 API Key/Secret（只读行情用不到，
-  执行与更高限频档消费；后台凭证面板负责录入）；
-- 端点档由 ``env_profiles`` 按 (venue, environment) 解析；
-- ``_INSTANCES`` 缓存键 = AccountKey (venue, environment, credential_fingerprint)：
-  同所不同环境、同环境不同凭证代际**永不互串**；密钥轮换后自动重建实例。
-- 执行开闸双轴（US-002）：live 档与沙盒档各自独立，任一缺失 fail-closed。
-"""
+"""交易所适配器注册表：负责按 (venue, environment, credential_fingerprint) 缓存实例并校验执行能力门禁。"""
 from __future__ import annotations
 
 import os
@@ -85,7 +72,7 @@ def _derive_adapter_execution_enabled() -> Dict[str, bool]:
 
 ADAPTER_EXECUTION_ENABLED.update(_derive_adapter_execution_enabled())
 
-#: US-002：缓存键 = AccountKey (venue, environment, credential_fingerprint)
+#: 适配器实例缓存，键为 AccountKey (venue, environment, credential_fingerprint)
 _INSTANCES: Dict[AccountKey, BaseExchangeAdapter] = {}
 
 
@@ -168,9 +155,7 @@ def venue_credentials(venue: str, environment: Optional[str] = None) -> Tuple[st
 
     env = str(environment or "").strip().lower() if environment is not None else ""
     if env:
-        # 审计 A3：按「原子凭证档」解析——key 与 secret 必须同档成对命中，绝不逐
-        # 字段跨档借位（否则不同档的 key 与 secret 会拼成混合身份）。档位优先级链
-        # 保持原契约（含沙盒→generic 优雅回退）。
+        # 按档位优先级原子匹配成对的 API Key 与 Secret（不跨档混用）
         if is_sandbox_environment(env):
             tiers = [f"{key}_DEMO", f"{key}_TESTNET", f"{key}_SANDBOX", key]
         else:

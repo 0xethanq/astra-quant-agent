@@ -288,8 +288,7 @@ def prompt_override(
     try:
         from scripts.ai_brain_trader import SYSTEM_PROMPT, get_effective_system_prompt
         content = PROMPT_OVERRIDE_FILE.read_text(encoding="utf-8") if PROMPT_OVERRIDE_FILE.exists() else ""
-        # 审计 P1-3：这里必须与推演时**同一条代码路径**（模块布局 → 之后追加覆盖层）。
-        # 旧实现返回 SYSTEM_PROMPT + 覆盖层，而推演侧布局会把覆盖层丢掉 —— 接口在骗人。
+        # 这里必须与推演时**同一条代码路径**（模块布局 → 之后追加覆盖层）。
         effective = get_effective_system_prompt()
         return {
             "content": content,

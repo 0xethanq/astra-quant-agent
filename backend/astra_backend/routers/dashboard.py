@@ -49,8 +49,7 @@ def cache(resource: str, x_astra_admin_token: str | None = Header(default=None),
         "ledger": "trading_ledger.json",
         "sentiment": "news_sentiment.json",
         "self-improvement": "self_improvement_report.json",
-        # 审计#1：/api/all 默认只带最近 8 条完整明细，完整历史由此端点按需取
-        # （与 /api/all 同级的公开面——该文件本就是首页时间线的数据源，不含密钥）
+        # 完整历史由本端点按需返回（/api/all 默认仅保留近期摘要）
         "brain-history": "ai_brain_history.json",
     }
     filename = allowed.get(resource)
@@ -259,9 +258,7 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
             return {"instId": inst_id, "bar": bar, "candles": candles, "source": f"{edition.display_name} REST"}
         raise RuntimeError("upstream returned no candles (all fallback levels exhausted)")
     except Exception as exc:
-        # 审计 C5（数据诚实）：删除旧「factor_fallback 合成 OHLC 爬升曲线」分支——
-        # 行情全链失败时渲染形状与真 K 线不可分辨，是「错误数据伪装错误提示」。
-        # 兜底改为：有界陈旧缓存（≤5 分钟，显式 stale_cache+warn）否则空数据+error。
+        # 行情取数失败时优先使用 <=5 分钟陈旧缓存，否则返回空数据与错误信息
         if cached and (now_ts - cached[0] <= 300.0):
             return {"instId": inst_id, "bar": bar, "candles": cached[1], "source": "stale_cache",
                     "cache_age_seconds": round(now_ts - cached[0], 1), "warn": str(exc)}
@@ -304,12 +301,10 @@ def equity_history(days: int = 14) -> dict[str, Any]:
             for r in rows:
                 if not isinstance(r, dict):
                     continue
-                # 审计 C4-1：只认显式结清状态；旧实现给「状态未知但有 close_time」
-                # 的行留了后门（重命名/新增状态会被当已平计入曲线）。
+                # 仅计入显式结清状态的平仓单，避免误统计未结清或非标状态记录
                 if str(r.get("status", "")).strip().lower() not in ("closed", "已平仓", "completed"):
                     continue
-                # 审计 C4-2：环境隔离——demo↔live 切换后旧环境行不再混算进当前曲线；
-                # 无环境列的旧行保留但计数暴露（数据诚实）。
+                # 环境隔离：不同环境（demo/live）的数据不混入当前曲线，缺环境标记的旧行仅作计数暴露
                 row_env = str(r.get("environment") or "").strip().lower()
                 if _env_mode:
                     if row_env and row_env != _env_mode:
@@ -448,10 +443,7 @@ def serve_vue_spa_subroutes(request: Request = None) -> Response:
 @router.get("/admin", include_in_schema=False)
 @router.get("/admin/{subpath:path}", include_in_schema=False)
 def admin_page(subpath: str = "") -> Response:
-    # 审计⑤#6(2026-09-13)：旧实现对一切 /admin/* 无脑回 Vue 壳，把 mount 副本里
-    # 「真实文件优先」分支压死——LegacyRedirect.vue 专门跳转的 /admin/legacy.html
-    # （磁盘真实 126KB 文件）永远打不开且无 404 信号。现真实文件优先（含路径逃逸
-    # 校验），目录/未知子路径仍回 Vue 壳交给前端路由。
+    # 真实静态文件优先（含路径逃逸校验），目录或未匹配路径回退至 Vue SPA 外壳
     if subpath:
         try:
             admin_root = (VUE_DIST / "admin").resolve()
@@ -472,19 +464,7 @@ def admin_page(subpath: str = "") -> Response:
     return inject_route_seo(serve_vue_spa(str(fallback_index), is_public=False), admin_path, is_public=False)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Web 外壳路由（结构优化阶段 2·B2 收尾，从 astra_backend/dashboard_cache.py 迁入）
-#
-# 这四条是阶段 1 拆除 15 条「被本 router 遮蔽、永不命中」的重复注册后，**仅存于
-# astra_backend/dashboard_cache.py** 的真实路由。现随外壳一起搬到 router：
-#   /favicon.svg  仅此处实现
-#   /             仅此处实现（先给 Vue 壳，dist 缺失时回退 Jinja 模板）
-#   /doc          旧入口永久跳转至 /docs
-#   /login        前端 router 里 /login 不是公开 tab，实际跳后台登录页
-#                 （线上实测 307 → /admin/login）
-# 注册顺序不变：本 router 在主应用里最后 include，故 / 仍落在所有其他路由之后
-# （与原先 `mount("/", dashboard_app)` 的位置语义一致）。
-# ─────────────────────────────────────────────────────────────────────────────
+# Web 外壳路由（在主应用中最后挂载，优先级低于前序 API 路由）
 
 @router.get("/favicon.svg", include_in_schema=False)
 async def favicon_svg():

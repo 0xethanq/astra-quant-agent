@@ -41,7 +41,6 @@ import TrajectoryPanel from '../components/dashboard/TrajectoryPanel.vue';
 
 const route = useRoute();
 
-// 批 112：切页后把焦点交给主内容（首次进入不抢，见组合式头注）
 useRouteFocus();
 const router = useRouter();
 const store = useDashboardStore();
@@ -50,11 +49,7 @@ const { aboutOpen, trajectoryOpen } = useUi();
 
 const sidebarCollapsed = useLocalStorage('astra_sidebar_collapsed', false);
 
-/* ── 窄屏导航（2026-09-16 用户反馈修复）────────────────────────────────────
- * 症状：窗口宽度 < 768px（Tailwind md 断点）时左侧栏被 `hidden md:flex` 整体隐藏，
- * 顶栏那个「展开导航栏」按钮因此点了毫无反应 —— 侧栏在窄屏根本不存在，也没有抽屉
- * 兜底。修复：窄屏下把同一套导航变成 off-canvas 抽屉，由**同一个按钮**开合。
- * 桌面端行为完全不变（仍是折叠成 w-16 的窄侧栏，偏好持久化）。 */
+// 窄屏导航抽屉响应监听
 const NARROW_QUERY = '(max-width: 767px)';
 const isNarrow = ref(false);
 const mobileNavOpen = ref(false);
@@ -111,12 +106,8 @@ function go(path: string) {
     class="flex flex-col min-h-screen w-full text-xs"
     style="color: var(--ink-1)"
   >
-    <!-- 键盘用户的第一个 Tab 落点：跳过侧边导航与顶栏动作组直达正文（批 45） -->
     <SkipLink />
-    <!-- 左侧：ASTRA 终端侧边导航栏
-         桌面（md+）= 常驻侧栏（可折叠 236/56）；窄屏 = off-canvas 抽屉（同一元素）
-         层级：遮罩 z-30 < 抽屉 z-50 < 顶栏 z-[60] —— 顶栏必须压在抽屉之上，
-         否则抽屉展开后会把顶栏那颗「展开/收起导航」按钮自己盖住，点不回去。 -->
+    <!-- 移动端抽屉导航（z-50 低于顶栏 z-60，避免展开后遮挡顶栏切换按钮） -->
     <aside
       id="dashboard-sidebar"
       class="flex flex-col shrink-0 border-e transition-transform duration-200 z-50 select-none fixed inset-y-0 left-0 w-[var(--w-sidebar)] md:hidden"
@@ -125,16 +116,7 @@ function go(path: string) {
     >
       <!-- 品牌头部 -->
       <div class="flex h-12 items-center justify-between px-3.5">
-        <!-- 批 43：品牌区此前是 `<div @click>` —— 键盘用户回不到首页，
-             屏幕阅读器也不知道它是链接。改成真 `<RouterLink>`（外观靠 a 的类保留）。
-
-             批 98：**折叠态下这个链接没有可访问名** —— 品牌字由
-             `v-if="!navCompact"` 控制，折叠时整个字标不渲染，链接里只剩下
-             `<img alt="">`（空 alt = 明确声明装饰性）。批 43 的初衷
-             （「屏幕阅读器也知道它是链接」）在折叠态其实落空了。
-             补 `aria-label` 取品牌名：折叠态有名字；展开态可访问名
-             **恰好等于可见字标**，满足 WCAG 2.5.3（Label in Name）。
-             用 `brand.name` 而不是新造键 —— 它已是品牌名的单一事实源。 -->
+        <!-- aria-label 保证折叠态下图标链接仍具可访问名 -->
         <RouterLink
           to="/"
           class="flex items-center gap-2.5 min-w-0 cursor-pointer no-underline transition-opacity hover:opacity-85"

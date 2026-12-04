@@ -18,24 +18,7 @@ from astra_gateway.pidfile import PID_FILE
 
 LOCK_FILE = ROOT / "data" / ".astra_gateway.lock"
 
-#: 存活心跳文件（2026-09）。每轮调度循环写一次当前时间戳。
-#:
-#: ## 为什么需要它
-#:
-#: 容器部署下最危险的单点故障是"**进程还在、循环不转了**"：网关容器照常 Up，
-#: 后端容器也健康（看板能开、数据能看），但调度已死 —— 表现就是"一切正常，就是不下单"，
-#: 用户不会发现。而 Docker 的健康检查只能看进程是否存在，看不出循环死没死。
-#:
-#: ## 为什么判据是"循环心跳"而不是"周期产物够不够新"
-#:
-#: 用户**可以合法关停交易**，那时周期产物（账本/情绪/决策）本就不更新，拿它当存活
-#: 判据会造成**误杀循环**。心跳只反映"调度循环还在转"，与交易开关无关。
-#:
-#: ## 为什么阈值可以很小
-#:
-#: `scheduler.tick()` 把作业提交到线程池后**立即返回**（`subprocess.run` 另有
-#: `spec.timeout_seconds` 兜底），故循环每轮耗时在秒级、空闲时约 1 秒一轮。
-#: 心跳一旦停更，就是循环真的卡住了 —— 90 秒阈值足够宽松也不会误报。
+#: Worker 调度循环存活心跳文件（每轮更新时间戳，供容器健康检查判定调度是否停滞）
 HEARTBEAT_FILE = ROOT / "data" / ".astra_gateway_heartbeat"
 
 #: 心跳写入失败只报第一次，避免磁盘故障时每秒钟刷一条日志。
@@ -76,17 +59,12 @@ def stop(*_: object) -> None:
     RUNNING = False
 
 
-
 #: 作业历史清理周期（worker 启动时清一次，之后每 6 小时一次）。
 PRUNE_INTERVAL_SECONDS = 6 * 3600
 
 
 def _prune_job_history(store: GatewayStore) -> None:
-    """清理过期作业历史（可观测性维护）——**失败绝不能拖垮调度循环**。
-
-    该表按分钟级增长（`factor_library` 每分钟一条）：没有任何清理机制时
-    15 天即 2.2 万行 / 23M（实测）。保留窗口见 `GatewayStore.prune_job_runs`。
-    """
+    """定期清理过期 job_runs 历史记录（失败仅记日志，不中断调度循环）。"""
     try:
         result = store.prune_job_runs()
     except Exception as exc:
@@ -129,9 +107,7 @@ def run() -> None:
     except BlockingIOError:
         log("gateway worker already running; exiting")
         return
-    # 审计风暴修复：抢到锁者自我登记为权威 PID（唯一确知「我持锁」的实体）。
-    # supervisor 旧实现对注定秒退的子进程盲写 PID 文件 → 文件长期指向死 pid，
-    # 活体持锁者反而不可见，每 10s 重生一次（logs/astra_gateway.log 948 条）。
+    # 抢到文件锁的子进程负责写入权威 PID_FILE，确保 supervisor 与锁状态一致
     try:
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
         os.chmod(PID_FILE, 0o600)
@@ -162,18 +138,12 @@ def run() -> None:
     while RUNNING:
         # 存活心跳：只要循环还在转就保持新鲜，供容器看护判定"循环是否卡死"。
         write_heartbeat()
-        # 审计#4(2026-09-13)·tick 饥饿修复：旧循环一次批量领 20 条投递并**串行**
-        # HTTP 发送（webhook 卡死时每发可达超时秒级），期间 scheduler.tick() 无人喂——
-        # 有积压时交易周期任务可被投递重试饿死数分钟。现每轮至多发 1 条，发完立即
-        # 回到循环顶 tick；积压只影响投递速率，不再波及排程。配合 claim_due 租约
-        # 老化（#11），崩溃遗留 processing 行过 120s 也可被本循环重领。
+        # 每轮至多投递 1 条通知任务，避免积压串行重试阻塞 scheduler.tick() 调度节拍
         launched = scheduler.tick()
         for job_name in launched:
             log(f"scheduled job={job_name}")
         try:
-            # 前缀缓存保活：**默认 off**（2026-09-29 实测该组合下预热净亏，见
-            # astra_gateway/cache_warmer.py 的复盘）。off 模式下这里是纯函数调用、
-            # 不发任何网络请求；只有显式设置 ASTRA_CACHE_WARMUP_MODE=jit 才预热。
+            # 缓存预热默认关闭；仅当 ASTRA_CACHE_WARMUP_MODE=jit 时执行预热
             from astra_gateway.cache_warmer import check_and_warmup_cache
             check_and_warmup_cache()
         except Exception:

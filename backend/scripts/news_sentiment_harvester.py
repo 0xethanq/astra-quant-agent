@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """
-Crypto News & Black-Swan Circuit Breaker Harvester (US-002: 多源公开快讯 RSS)
+Crypto News & Black-Swan Circuit Breaker Harvester (Multi-source public RSS).
 Features:
 1. Harvest high-impact crypto news directly from public RSS feeds
-   (CoinDesk + Cointelegraph) over urllib.request — no okxcli dependency.
-   Every source fails soft: one dead feed never blanks the whole intelligence layer.
+   (CoinDesk + Cointelegraph) over urllib.request; every source fails soft.
 2. Aggregate real-time multi-coin social & news sentiment (Bullish vs Bearish Ratio)
 3. Detect Black-Swan / Extreme Macro Events and trigger Automatic Circuit Breaker (30-min opening freeze)
 4. Push critical alerts to QQ Channel
@@ -14,9 +13,9 @@ import os
 import sys as _sys
 from pathlib import Path as _P
 
-# ⚠️ 第七十九刀（实盘 bug 修复）：本脚本**作为子进程被调度器每 10 分钟拉起**
+# （实盘 bug 修复）：本脚本**作为子进程被调度器每 10 分钟拉起**
 # （astra_backend/scheduler.py "news" 任务 / ai_factor_trader 周期 / sync 扇出）。
-# 第四十四刀把纯逻辑外提到 `scripts/news/importance.py` 并在门面顶层
+# 把纯逻辑外提到 `scripts/news/importance.py` 并在门面顶层
 # `from scripts.news.importance import …`，但**没抄 factor_library 同款的
 # sys.path bootstrap** —— 以 `python scripts/news_sentiment_harvester.py`
 # 直跑时 sys.path[0] 是 `scripts/`（repo 根不在路径上）⇒
@@ -28,7 +27,7 @@ _ROOT = _P(__file__).resolve().parents[1]
 if str(_ROOT) not in _sys.path:
     _sys.path.insert(0, str(_ROOT))
 
-# 结构优化阶段 4·B3 第四十四刀：重要度分级与币种识别（纯判断逻辑）
+# 重要度分级与币种识别（纯判断逻辑）
 # 已外提到 `scripts/news/importance.py`。门面**再导出** ——
 # `tests/core/test_news_sentiment_harvester.py` 按门面名直接调用这两个函数。
 from scripts.news.importance import (  # noqa: E402,F401
@@ -74,8 +73,9 @@ CIRCUIT_BREAKER_FILE = os.path.join(DATA_DIR, "circuit_breaker.json")
 
 
 def _atomic_write_json(path, payload):
-    """审计③(2026-09-13)：与 trader/sync_full_ledger 同路数（mkstemp+fsync+replace）。
-    熔断/状态类文件绝不直 open("w")——读者撞半截 JSON 会误停开仓且不自愈。"""
+    """与 trader/sync_full_ledger 同路数（mkstemp+fsync+replace）。
+    熔断/状态类文件绝不直 open("w")——读者撞半截 JSON 会误停开仓且不自愈。
+    """
     fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + "-", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -104,9 +104,7 @@ BLACK_SWAN_PATTERNS = [
     (r"(全面取缔所有加密|宣布比特币非法|宣布数字货币交易非法|爆发核危机|宣战|SEC\s+emergency\s+freeze|exchange\s+halted|major\s+hack.*\$[0-9]{2,}[MB]|protocol\s+exploit.*\$[0-9]{2,}[MB])", "国家级极端不可抗力/重大安全黑天鹅")
 ]
 
-# （US-014 前置）OKX CLI 的 news 抓取通道（run_json_cmd/_news_env/subprocess）已随
-# CLI 移除整体删除；news latest/important/coin-sentiment 无公开 V5 等价接口，
-# 数据源缺失语义见 fetch_and_analyze_news_sentiment() 内注释与 source_available。
+# 快讯数据统一通过公开 RSS 聚合获取，缺失信号语义见 fetch_and_analyze_news_sentiment()
 
 def trigger_circuit_breaker(headline: str, keyword: str):
     tz_bj = datetime.timezone(datetime.timedelta(hours=8))
@@ -122,7 +120,7 @@ def trigger_circuit_breaker(headline: str, keyword: str):
         "action": "暂停新开仓 30 分钟，启动存量持仓保本防御"
     }
     
-    # 审计③(2026-09-13)：原子替换——本文件是全系统熔断写者，读者（trader/后端）
+    # 原子替换——本文件是全系统熔断写者，读者（trader/后端）
     # 撞半截 JSON 即每轮误停开仓。
     _atomic_write_json(CIRCUIT_BREAKER_FILE, cb_data)
         
@@ -134,20 +132,7 @@ def trigger_circuit_breaker(headline: str, keyword: str):
     print(f"🚨 黑天鹅熔断已激活: {headline}")
 
 def is_circuit_breaker_active():
-    """读熔断状态文件 → `(active, info)`（服务于**提示词/展示**）。
-
-    ⚠️ 本函数是 `astra_backend.execution.circuit_breaker` 判定器的**同语义第二份实现**
-    （此处只用于"宏观环境"这一提示词字段，故长期未收敛）。第一百四十六刀修正其中
-    一处**方向相反**的失败语义：
-
-    - 旧实现：文件存在但**读不出来/损坏** ⇒ `except: pass` ⇒ 返回 `(False, {})`
-      = "没在熔断" —— 展示侧借"读不到"报了平安；
-    - 权威模块对**同一情形**返回 **True**（"熔断状态文件损坏，安全暂停开仓"）。
-
-    现改为：损坏/不可读 ⇒ `(False, {"active": False, "unknown": True, "reason": …})`，
-    调用方据此写 **"熔断状态不可判"**，而不是"偏多震荡/偏空承压"（阅读者与模型都不被误导；
-    真正的交易侧熔断仍由权威模块独立 fail-closed 决定，本函数不改任何交易行为）。
-    """
+    """读熔断状态文件 -> (active, info)，损坏/不可读时返回 unknown=True 以提示提示词层，不掩盖异常。"""
     if os.path.exists(CIRCUIT_BREAKER_FILE):
         try:
             with open(CIRCUIT_BREAKER_FILE, "r", encoding="utf-8") as f:
@@ -242,9 +227,7 @@ def fetch_okx_announcements(limit=15) -> list:
                 time_str = datetime.datetime.fromtimestamp(p_time / 1000.0, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S")
                 summary = f"OKX官方通告【{ann_type}】: {title}"
                 items.append({
-                    # 审计 D7：去重 id 禁用 abs(hash())（PYTHONHASHSEED 每进程
-                    # 随机化，重启后同一标题生成新 id → 去重失效重复入库）。
-                    # id 全链按不透明字符串消费（单源核实），改确定性 sha256 前 8 位。
+                    # 使用基于标题的确定性 SHA256 前 8 位生成跨进程一致的去重 ID
                     "id": f"okx-{p_time}-{hashlib.sha256(title.encode('utf-8')).hexdigest()[:8]}",
                     "title": title,
                     "summary": summary,
@@ -262,7 +245,7 @@ def fetch_okx_announcements(limit=15) -> list:
 def fetch_jin10_macro_news(limit=25) -> list:
     """真实 7x24 全球宏观快讯流抓取（华尔街见闻全球快讯 + 新浪财经7x24 + 金十数据热点榜单）。
 
-    时间戳诚信原则（2026-09-18 用户反馈修正）：
+    时间戳诚信原则：
     绝不使用当前时刻 `time.time()` 伪造历史热点文章的发布时间！所有条目必须基于权威接口提供的
     真实时间戳（display_time / create_time / updated_at），确保快讯流时间绝对真实客观。
     """
@@ -380,7 +363,7 @@ def fetch_jin10_macro_news(limit=25) -> list:
 
 #: OKX 官方公告（上币/下架/维护/风控调整类通告）是否进入前台「舆情情报」快讯流。
 #:
-#: 2026-09-16 用户反馈：「舆情页的 OKX 公告没什么鸟用」——这类通告是交易所运营流水账
+# 16 用户反馈：「舆情页的 OKX 公告没什么鸟用」——这类通告是交易所运营流水账
 #: （升级维护、活动、指数成分调整…），对 1H~4H 波段研判零信息量，却固定占掉 15/35 条
 #: 版面，还会把金十宏观要闻挤出首屏与 LLM 提示词的前 6 条快讯摘要。
 #: 故**默认不进展示流**（`latest_news` / 前端快讯卡片 / 来源筛选）。
@@ -395,7 +378,7 @@ def fetch_okx_rubik_sentiment(ccy: str) -> dict:
 
     ⚠️ 本函数**不产出** `mentions`：Rubik 端点是「账户多空比」，与「新闻提及篇数」
     是两件事。旧版在这里硬编码 `"mentions": 100`，导致前台每个币种都显示
-    「100 篇」的凭空数字（2026-09-16 用户反馈）。真实提及数由
+    「100 篇」的凭空数字。真实提及数由
     `fetch_and_analyze_news_sentiment()` 从本轮实际入流的快讯逐条统计后写入。
     """
     c = ccy.upper()
@@ -516,10 +499,7 @@ def fetch_and_analyze_news_sentiment():
                     cb_data["active"] = False
                     _atomic_write_json(CIRCUIT_BREAKER_FILE, cb_data)
             except Exception as _ce:
-                # 审计③(2026-09-13)：旧实现整段 except:pass——文件一旦撕裂，清除路径
-                # 永远解析失败永远无法重写，读者每轮「熔断文件损坏，暂停开仓」直到人工
-                # 删文件（无限期停摆+不自愈）。现损坏直接原子重写为 inactive 自愈：
-                # 能走到这里说明本轮无真实黑天鹅（triggered_threat 为空），清除是安全方向。
+                # 仅在确认无真实黑天鹅威胁时，对已损坏的熔断文件执行原子重写以恢复可用状态
                 print(f"[熔断自愈] circuit_breaker.json 不可解析({_ce!r})，本轮无威胁 → 重写为 inactive")
                 try:
                     _atomic_write_json(CIRCUIT_BREAKER_FILE, {
@@ -628,7 +608,7 @@ def fetch_and_analyze_news_sentiment():
         except Exception:
             pass
 
-    # 4. 币种真实「相关快讯」计数（2026-09-16 用户反馈修复）
+    # 4. 币种真实「相关快讯」计数
     #
     #    这些数字必须**从本轮实际入流的快讯逐条统计**得出：某币在标题/摘要里被识别到
     #    （title/summary 命中或 `coins` 已带），计数 +1；一条都没有就是 0。

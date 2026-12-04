@@ -1,24 +1,4 @@
-"""TP1/TP2 单一真源与几何守卫（2026-09-29 分批止盈实盘化）。
-
-## 为什么需要这个模块
-
-旧实现里 TP1 由 `scale_out.py` **每轮用当轮 ATR 重算**：
-
-    trigger_threshold = SCALE_OUT_TRIGGER_ATR * max(f["atr"], cur_px * 0.005)
-
-而云端挂单是一个**一次性价格**。实盘双腿方案（把首批 50% 作为独立算法腿挂在
-TP1）要求"软件判定的 TP1"与"交易所挂着的 TP1"**逐位相同** —— 否则会出现
-两种坏结局：软件在腿之前市价平掉一半（腿随后触发，多平一次），或腿在软件阈值
-之前成交而软件不认账。故 TP1 在建仓时**冻结**进 tracker（`scale_out_tp`），
-此后所有路径只读不算。
-
-## 几何守卫
-
-双腿必须满足 `现价 < TP1 < TP2`（多单）/ `现价 > TP1 > TP2`（空单）。
-不满足时**必须放弃挂腿**：腿挂到错误一侧要么被 OKX 直接拒（51000 族），
-要么立刻触发变成"开盘即平一半"。守卫生效时软件路径**仍然可跑** ——
-它按浮盈判定，不依赖云端腿。
-"""
+"""TP1/TP2 计算与几何守卫（TP1 在建仓时冻结进 tracker，双腿须满足 现价 < TP1 < TP2 或反向对称）。"""
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
@@ -28,12 +8,12 @@ try:
 except Exception:                                          # pragma: no cover - 独立运行兜底
     SCALE_OUT_TRIGGER_ATR = 1.20
 
-#: ATR 下限：低于现价的 0.5% 视为无效 ATR（与 scale_out 旧口径逐位一致）。
+#: ATR 下限：低于现价的 0.5% 视为无效 ATR。
 MIN_ATR_PRICE_RATIO = 0.005
 
 
 def effective_atr(atr: Any, cur_px: Any) -> float:
-    """`max(atr, 现价×0.5%)` —— 与旧 `scale_out` 的口径保持逐位相同。"""
+    """返回 max(atr, 现价 * 0.5%)。"""
     try:
         base = float(atr or 0.0)
     except (TypeError, ValueError):
@@ -101,11 +81,7 @@ def compute_tp1(entry_px: Any, atr: Any, is_long: bool, prec: int = 2,
 def freeze_tp1(tracker: Dict[str, Any], *, entry_px: Any, atr: Any, is_long: bool,
                prec: int = 2, multiple: Optional[float] = None,
                initial_stop_px: Any = None, tp2_px: Any = None) -> float:
-    """把 TP1 冻结进 tracker（幂等：已有值就用已有值，绝不重算覆盖）。
-
-    ⚠️ 只在**没有值**时计算：一旦挂腿，TP1 就是交易所上的一个真实价格，
-    重算等于偷偷改单（这正是旧实现每轮覆盖 `scale_out_tp` 的问题）。
-    """
+    """把 TP1 冻结进 tracker（幂等：已有值就用已有值，绝不重算覆盖）。"""
     existing = tracker.get("scale_out_tp")
     if existing is not None:
         try:

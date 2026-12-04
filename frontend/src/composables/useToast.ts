@@ -1,23 +1,4 @@
-/**
- * 全局轻提示服务 —— 替换全部手写 bannerMsg/内联横幅
- * 用法：const toast = useToast(); toast.ok('已保存'); toast.err('网络错误', '重试建议文案');
- * 渲染：App.vue 挂 <ToastHost />
- *
- * ## 批 108 修的两个「说了但做不到」的地方
- *
- * 1. **`0 = 不自动消失` 到不了**：原来是 `const ttl = duration || 默认值`，
- *    `0` 是假值 → 传 0 反而拿到默认时长；而且公开 API 只收 `(title, desc)`，
- *    **170 个调用点没有一个能设时长**（`duration` 形参与 `ToastItem.duration`
- *    等于死 API）。现在改成 `duration === undefined ? 默认 : duration`，
- *    并把时长开放到公开 API 上，注释里的承诺才成立。
- * 2. **悬停/聚焦不暂停**：默认 3.2s（错误 6s）到点就走，长一点的消息
- *    （尤其带第二行建议文案的错误）经常读不完。现在鼠标移入或键盘焦点进入
- *    提示区就**暂停倒计时**，移出/离开后按**剩余时间**继续；
- *    暂停期间本该到期的，恢复时立即消失（不会「暂停一下就永久留住」）。
- *
- * 计时器用具名 handle 记录并用 `clearTimeout` 收尾：手动关闭 / 超出同屏上限
- * 被挤掉的条目都会连计时器一起清掉。
- */
+/** 全局轻提示服务（App.vue 挂载 <ToastHost />；支持 duration=0 常驻及悬停/聚焦暂停计时） */
 import { ref, readonly } from 'vue';
 
 export type ToastKind = 'ok' | 'err' | 'warn' | 'info';

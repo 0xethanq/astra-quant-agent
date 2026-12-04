@@ -16,7 +16,6 @@ export const enAdminAudit = {
   detailTitle: "Audit detail",
   close: "Close",
 
-  // ── added by the rebuild (batch 11) ──
   bandTotal: 'Audit records',
   bandSuccess: 'Succeeded',
   bandFailed: 'Abnormal',
@@ -38,6 +37,5 @@ export const enAdminAudit = {
     error: 'Error',
     confirmed_closed: 'Confirmed closed',
   },
-  // ── batch 44: accessible name for the status filter tablist ──
   filtersLabel: 'Filter audit records by status',
 };

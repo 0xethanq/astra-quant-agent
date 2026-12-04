@@ -388,9 +388,8 @@ function isPhraseInvalid(phrase: string): boolean {
 }
 .ap-warnings {
   margin: 0;
-  padding: var(--sp-3) var(--ds-space-3);
-  border: 1px solid var(--warn-line);
-  border-radius: var(--r-ctl);
+  padding: var(--sp-2) var(--ds-space-3);
+  border-left: 2px solid var(--warn);
   background-color: var(--warn-bg);
   color: var(--warn);
   font-size: var(--text-xs);
@@ -406,9 +405,8 @@ function isPhraseInvalid(phrase: string): boolean {
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: var(--ds-space-2);
-  padding: var(--sp-3) var(--ds-space-3);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
   font-size: var(--text-xs);
 }
 .ap-kv-key {
@@ -438,9 +436,8 @@ function isPhraseInvalid(phrase: string): boolean {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  padding: var(--ds-space-3);
-  border: 1px solid var(--warn-line);
-  border-radius: var(--r-ctl);
+  padding: var(--sp-2) var(--ds-space-3);
+  border-left: 2px solid var(--warn);
   background-color: var(--warn-bg);
 }
 .ap-snap-bar {

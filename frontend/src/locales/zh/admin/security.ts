@@ -161,17 +161,14 @@ export const zhAdminSecurity = {
   loadingPositions: '正在读取持仓与挂单…',
   period: '。',
 
-  // ── 推倒重来新增（批 10）──
   bandVenues: '接入场所',
   healthOk: '全部可用',
   healthDegraded: '部分降级',
-  // ── 2026-09-30：健康名单改为「标的池 × 实时行情证据」投影 ──
-  // 快照缺失/过期时标的计入 unknown ⇒ 徽标与提示必须说"未核实"，绝不升级为全绿。
+  // 健康名单由标的池 x 实时行情证据投影，缺失或过期时计入 unverified，不升为全绿
   healthUnknownBadge: '{count} 个未核实',
   healthUnknownNote: '行情快照缺失或已过期，以上数字为未核实（不等于标的故障）；下个巡检周期自动复核。',
   routingEffectiveTitle: '当前生效',
 
-  // ── 批 32：脚本里的 toast / 确认框文案（全文件扫描才看得见）──
   errLoadFailed: '加载失败：{msg}',
   confirmLiveTitle: '切换到 LIVE 实盘环境',
   confirmLiveDesc: '切换后所有交易将以真实资金执行',
@@ -226,21 +223,16 @@ export const zhAdminSecurity = {
   autoCoordDesc: '最优执行模式（纯评分+滞回）：在已就绪的 OKX 中动态比选最佳深度与费率。',
   splitCoordDesc: '资金拆分模式：OKX 内拆单方案随决策证据落盘，执行面按中选档位单笔落地。',
   preferredConflictWarn: '冲突预警：当前已手动锁定【{venue}】，但 OKX 尚未配置当前环境的有效交易凭据或未开启执行权限。主脑信号将因硬筛不通过而全量阻断开仓（fail-closed），建议选择「不手选」或先配置 OKX 凭据。',
-  // ── 批 44：页签栏的组名（role=tablist 的可访问名）──
   tabsLabel: '安全配置视图切换',
-  // ── 批 46：三件套逐项可访问名（原先只有硬编码英文 placeholder，
-  //    中文界面下读屏器念的是 "Secret Key"/"Passphrase"）──
   liveKeyAria: '实盘 API Key',
   liveSecretAria: '实盘 Secret Key',
   livePassAria: '实盘 Passphrase',
   demoKeyAria: '模拟盘 API Key',
   demoSecretAria: '模拟盘 Secret Key',
   demoPassAria: '模拟盘 Passphrase',
-  // ── 批 46：密码框占位符原先写死英文（中文界面里显示 "Secret Key"/"Passphrase"）──
   phSecretKey: 'Secret Key',
   phPassphrase: 'Passphrase',
   phApiSecret: 'API Secret',
-  // ── 批 67：mxForm 六处凭证/短语输入原先只有可见 form-label，没有程序化名称 ──
   instAria: '交易标的 ID',
 
   // 策略广场实盘共享

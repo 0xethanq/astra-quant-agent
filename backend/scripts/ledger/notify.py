@@ -1,36 +1,7 @@
-"""台账同步后的新平仓通知（从 sync_full_ledger.build_lifecycle_ledger 搬出）。
+"""台账同步后的新平仓通知。
 
-判定"新平仓"= id 不在本轮既有已平集合里、且 status == "closed"；本轮
-OKX 生命周期来源逐条通知。
-
-qq_notifier 用**惰性导入**（函数内），保持原语义以免拖慢/拖挂在未配置通知的环境；
-通知失败只打印告警，绝不影响台账落盘（整段在 try 内）。
-
-## ⚠️ 为什么还需要一份**持久化**去重集（2026-09-30）
-
-`existing_closed_ids` 只是**本进程这一轮**读到的"上一版台账里已平的 id"。而
-`sync_full_ledger.py` 有**四个调用点**（trader 周期、后端台账视图、熔断自愈、
-日报备份），彼此是**不同进程**、各自读一遍旧台账 ⇒ 两个进程几乎同时跑时，
-**两边都判定"这是新平仓"**，于是同一笔发两张卡片。真机实测：2026-09-29
-20:34:41 与 20:34:43 两条同 payload、不同 event_id 的 XRP 卡片（相差 2 秒）。
-
-`existing_closed_ids` 另有一个固有弱点：台账行会随行情推进被**重建**（分批腿成交
-先落一条部分平仓行，余仓也平掉后又被**改写**成整笔），于是"同一个 id 的旧值"未必
-能覆盖 —— 实测 2026-09-29 20:38 XRP 真正结清那一行（+39.06U）因为 id 已进"已平
-集合"而**一条通知都没发**。故这里再加两条：
-
-1. `data/close_notify_state.json` —— 持久化记下**已经通知过的台账行 id**，
-   跨进程、跨重启生效（进程内的 `existing_closed_ids` 挡不住并发）；
-2. **余仓还在跑的"部分平仓行"先不发**（见 `_still_open`）：等整笔生命周期走完，
-   用整笔的数字发**一条**。避免"半仓金额 + 整笔金额"两张卡片互相打架。
-
-### 读失败的方向：**宁可重复一次，不可静默漏发**
-
-去重集损坏/不可读 ⇒ 报警并**按空集处理**（照常通知）。理由：把"读不到"当成
-"全都通知过了"会让通知器**永久静音**，用户再也收不到任何平仓卡片 ——
-那是比"多发一条"严重得多的静默失败（本仓红线：读不到 ≠ 没有）。
-
-返回值为空：副作用是外部通知，与本模块纯判定部分不同，故单列一个文件。
+在多进程调用与分批平仓改写场景下，借助 `data/close_notify_state.json` 做跨进程去重，
+并在持仓仍有未结清余仓时暂缓推送部分平仓行；去重集读取失败时按空集处理以避免静音漏发。
 """
 from __future__ import annotations
 
@@ -41,10 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator, List, Set
 
-# ⚠️ 双模导入：本模块既可能以裸名导入（`scripts/` 在 sys.path，交易进程里就是这种），
-# 也可能以 `scripts.ledger.notify` 导入（repo 根在 sys.path，测试与后端里是这种）。
-# 2026-09-30 实测教训：只写裸名导入时，测试路径下 `No module named 'local_lock'`
-# 被最外层 `except` 吞掉 ⇒ **一条通知都发不出去**（静默漏发，最严重的失败方向）。
+# 双模导入：同时兼容 scripts/ 在 sys.path 与仓库根在 sys.path 两种调用环境
 try:  # repo 根在 sys.path
     from scripts.local_lock import local_file_lock  # noqa: E402
 except ImportError:  # scripts/ 在 sys.path
@@ -56,11 +24,7 @@ except ImportError:  # scripts/ 在 sys.path
 ROOT = Path(__file__).resolve().parents[2]
 #: 已通知过的台账行 id（跨进程/跨重启去重）。落 `data/` 下（`data/*.json` 已忽略）。
 CLOSE_NOTIFY_STATE_FILE = ROOT / "data" / "close_notify_state.json"
-#: 生产落点快照（**不随 patch 变化**）：用例拿它比对"生产文件是否被动过"。
-#: ⚠️ 真实事故（2026-09-30 本轮）：本模块刚落地时，两条既有用例没重定向落点，
-#: 一次 `pytest` 就把夹具 id（`new-2`/`g1`）写进了**生产**去重集 —— 与 2026-09-29
-#: 事件流水被灌夹具行是同一类事故。故落点做成模块常量（用例可 patch），
-#: 并把该文件登记进 `tests/__init__.py` 的写保护名单（忘 patch 也拦得住）。
+#: 生产落点快照常量，用于隔离测试重定向与写保护校验。
 _PRODUCTION_STATE_FILE = CLOSE_NOTIFY_STATE_FILE
 #: 只保留最近 N 条 —— 文件不能无限长；台账本身也只有几百行。
 MAX_REMEMBERED = 500
@@ -137,20 +101,7 @@ def _no_lock() -> Iterator[None]:
 
 
 def _still_open(row: dict[str, Any], open_rows: List[dict[str, Any]]) -> bool:
-    """这一行是不是"**同一笔持仓还没走完**"的一部分？
-
-    为什么需要它（2026-09-30）：OKX 的持仓历史是**按 posId 记录、随行情被改写**的 ——
-    分批止盈的首批腿一成交，就会出现一条 `status: closed`、只含那一半的行；余仓
-    随后被单独列为一条 `holding_*` 行。于是同一笔持仓会"先后出现两条 closed 语义"：
-    · 2026-09-29 20:34 XRP：部分行（sz 5.97 / +9.32U）先出现并被通知**两次**；
-    · 20:38 余仓也平掉后，行被**改写**为整笔（sz 11.95 / +39.06U），
-      而它的 id 早已进了"已通知"集合 ⇒ **真正的结清一条都没发**。
-
-    新口径：**同一笔持仓还在跑（存在同 `inst`+`side`+开仓时刻的 holding 行）时，
-    先不发** —— 等它真正走完，用整笔生命周期的数字发一条。这样：
-    ① 不会出现"半仓金额"与"整笔金额"两张互相打架的卡片；
-    ② 余仓结清那一次一定发得出去（id 去重不会把它吃掉，因为它是**唯一**被发的那条）。
-    """
+    """判断该平仓记录是否对应仍在持仓中的同一笔分批交易（若仍在途则暂缓推送卡片）。"""
     inst = row.get("inst")
     side = row.get("side")
     open_time = str(row.get("open_time") or "")

@@ -1,38 +1,10 @@
-"""15M K 线 → 技术指标（结构优化阶段 4·B3 第三十二刀）。
+"""15M K 线技术指标计算（ATR、RSI、VWAP 偏离、量比、OBV）。
 
-原样搬自 `scripts/factor_library.py::compute_instrument_factors` 的
-「15M Candles → ATR, RSI, VWAP Bias, Vol Ratio, OBV」一段。
-
-## 2026-10 变更：Pillar 6（微积分/定积分/概率）整段摘除
-
-原实现紧随其后还有一段"Pillar 6: Calculus, Definite Integrals & Probability
-Theory"，把 15M 的 `closes/highs/lows/vols` 喂给 `calculate_calculus` 并写回
-`factors["calculus_dynamics"] / definite_integrals / probability_theory`。
-该段已随**数理系统整体退场**删除（不再计算、不进提示词、不参与打分；
-三个 Pillar 的键位在 `defaults.py` 里保留为 `retired: True` 的诊断占位）。
-
-于是本模块的注入面**收缩为零**：不再需要 `calculate_calculus` 由调用方传入。
-
-## ⚠️ 本模块**没有**取数依赖（这是刻意的）
-
-`fetch_candles(...)` 留在门面，本模块只吃**已经取回的** `raw_candles`。
-于是：
-
-- **零新增注入面** —— 门面对 `fetch_candles` 的 `patch.object` 缝不受影响；
-- 本模块可以纯函数式地测（喂构造 K 线即可），不需要任何 mock。
-
-## 五处易错点（均原样保留）
-
-1. **K 线是"倒序"的**：`reversed(raw_candles)` 转成时间正序之后再算。
-   OKX 返回 newest-first，若忘了 reverse，ATR/RSI 全部反向计算 —— 而且
-   **不会报错**，只会给出错误的数值。
-2. **索引含义**：`c[2]=high, c[3]=low, c[4]=close, c[5]=volume`。
-   把 2/3 写反（high/low 互换）在 `max(high-low, ...)` 里**看不出来**
-   （绝对值对称），但会让 RSI 的 close 序列错位。
-3. **ATR 是"简单移动平均"不是 Wilder 平滑**：`sum(tr_list[-14:]) / 14`。
-4. **RSI 的 `avg_l == 0` 分支给 `rs = 100.0`**（不是除零）。
-5. **`atr_pct` / `vwap_bias_pct` 都会再除以 `price`**：
-   `price > 0` 与 `v_sum > 0` 是**两道独立的除零守卫**，不能合并。
+仅消费调用方传入的 `raw_candles`，不主动发起行情请求：
+1. OKX K 线为倒序（newest-first），计算前须 `reversed` 转为时间正序；
+2. 字段索引为 `c[2]=high, c[3]=low, c[4]=close, c[5]=volume`；
+3. ATR 采用 14 周期简单移动平均；RSI 在 `avg_l == 0` 时记为 `rs = 100.0`；
+4. `price > 0` 与 `v_sum > 0` 为独立除零守卫。
 """
 
 from __future__ import annotations
@@ -145,15 +117,7 @@ def compute_15m_indicators(raw_candles: List[Any], factors: Dict[str, Any], *,
 
 
 def mark_15m_missing(factors: Dict[str, Any]) -> None:
-    """15M K 线拿不到时，把 15M 派生的因子键**显式标缺失**。
-
-    ⚠️ 2026-10「不许假数据」审计：门面的 15M 分支是
-    `if d["data"] and len(...) >= 15: compute_15m_indicators(...)` **没有 else**
-    ⇒ 取数失败时 `build_default_factors` 的默认值留在原地：
-    `rsi_14=50.0`（打分侧 `rsi >= 50 ⇒ +15` **凭空加 15 分趋势分**）、
-    `vwap_bias_pct=0.0`（"正好贴在 VWAP 上"）、`atr/atr_pct/vol_ratio/obv_flow`。
-    这里与 `okx_quant_factors.mark_momentum_missing` 同纪律：数值 `None`、状态缺失。
-    """
+    """15M K 线不可用时将派生因子显式置为 None，避免保留默认值参与打分。"""
     tm = factors.setdefault("trend_momentum", {})
     for key in ("rsi_14", "vwap_bias_pct", "vol_ratio", "ema21_slope_pct"):
         tm[key] = None

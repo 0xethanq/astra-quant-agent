@@ -1,20 +1,4 @@
-"""AccountKey 身份模型（US-002 · 三所对等化 P0 地基）。
-
-registry 适配器缓存键从 (venue, environment) 升级为 **AccountKey =
-(venue, environment, credential_fingerprint)** 三元身份：
-
-- 同所 live / 沙盒实例并存且互不串台（环境轴隔离，US-001 已有）；
-- **凭证代际隔离**：轮换 API Key 后 fingerprint 变化 → 缓存自然失配 →
-  下次 get_adapter 按新凭证重建实例，旧实例不残留（旧令牌不因缓存被复用）。
-
-fingerprint 风格参照 ``scripts/okx_runtime.py:32-48`` OKXEnvironment：
-``sha256(api_key or 'anon')`` 前 12 位 hex；凭证未配置显式 ANON 哨兵，
-**绝不冒充已认证账户**。指纹是单向摘要，仅用于缓存键与身份比对，
-永不回显到任何 API 响应/日志。
-
-环境轴词表：``SANDBOX_ENVIRONMENTS`` 把 profile 档名（sandbox/demo/testnet）
-归并为「交易所资金环境 = demo」，与执行许可开关的两条轴在此收敛。
-"""
+"""AccountKey 三元身份模型（venue, environment, credential_fingerprint），隔离多环境与密钥轮换缓存。"""
 from __future__ import annotations
 
 import hashlib

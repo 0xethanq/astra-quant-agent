@@ -1,29 +1,7 @@
-"""平仓行 ← 平仓证据 的 join（`scripts/ledger/` 部件，2026-10）。
+"""平仓行与平仓证据的容差匹配关联（`scripts/ledger/` 组件）。
 
-## 这个模块解决什么
-
-台账的**权威来源**是交易所平仓历史（`scripts/ledger/okx_history.py`），它只能拿到
-交易所知道的字段：开平价、张数、手续费、盈亏。而复盘要的两类证据交易所**根本不知道**：
-
-- **开仓那一刻的现场**（7 梯队因子快照）；
-- **这笔单真实是怎么离场的、曾经浮盈到过多少**（MFE/MAE ＋ 机制级离场原因）。
-
-这些只存在于交易进程内存里的追踪器（`position_trackers.json`），并在平仓瞬间被
-`trackers.pop()` 抹掉。`scripts/trader/close_evidence.py` 在 pop 之前把它们钉成旁车
-记录，本模块负责把旁车**按标的＋方向＋开仓时刻**容差 join 回平仓行。
-
-## 设计取舍
-
-- **纯计算、零 I/O**：读盘与写盘留在 `sync_full_ledger`（调用方），本模块只吃列表出列表，
-  于是可以完全离线单测。
-- **只在 `build_lifecycle_ledger` 的"合并后、写盘前"调用**，**绝不碰
-  `build_okx_trade`** —— 那个函数被 `tests/extraction/test_ledger_okx_history_extraction.py`
-  以 AST ＋逐行双重钉死，改它等于把六个历史判定一起置于风险中。
-- **事实与猜测显式分离**：匹配上且离场原因是机制标签 ⇒ `exit_reason_source="mechanism"`；
-  否则 `"inferred"`（沿用交易所侧 clOrdId 匹配/金额启发式）。旧实现把两者混成一句话，
-  于是 41% 的"止盈推定"看起来和"首批分批止盈"一样可信。
-- **绝不覆盖交易所既有字段**：只写台账从来不产出的键（见 `EVIDENCE_FIELDS`）。
-- **一条证据只用一次**：两个平仓行不会共享同一条证据（否则回吐统计会重复计数）。
+将交易进程在平仓瞬间通过 `scripts/trader/close_evidence.py` 写入旁车的开仓因子快照、
+MFE/MAE 与机制级离场原因，按标的、方向与开仓时间容差回填至交易所平仓历史行。
 """
 
 from __future__ import annotations

@@ -1,26 +1,4 @@
-"""OKX 算法单（云端 TP/SL）保护度核验（结构优化阶段 2·B2 第九刀）。
-
-原样搬自 update_cache_cycle 的「Parallel Phase 2」段（51 行）：
-- 就地修改传入的 positions（写 exchangeSl/exchangeTp/protectionStatus 等），
-  并把失败原因 append 进 source_errors —— 两者都是**入参原地改**，故无需回传；
-- fetch_json 与 enrich_risk_fields 由门面注入（分别是 astra_backend/dashboard_cache.py 的
-  `_fetch_json` 与 `enrich_position_risk_fields` —— 后者本身是薄壳，
-  注入它才能让 POSITION_TRACKER_FILE 的 patch 继续生效）；trackers 是调用方局部量；
-- 段内 `else: algo_results = {}` 这支在原文里就是**死赋值**（其后再无使用），
-  照抄保留，不在本刀顺手清理。
-
-## 第一百二十二刀：与生产者**统一契约**（`cloud_oco_verified`）
-
-`cloud_oco_verified` 此前**只有外所聚合路径**会写，OKX 路径从来不写；
-而前端判据是 `p.cloud_oco_verified !== false && p.protectionStatus !== 'unprotected'`
-⇒ **同一个 `partially_protected` 状态在不同来源的行上判罚不一致**
-（缺字段被当成 not-false）。更糟的是 `unknown`（不可判定）在 OKX 行也会被算作已保护。
-
-现统一口径（外所生产者已随外所下架移除，本函数即唯一生产者）：
-`cloud_oco_verified = (protectionStatus == "fully_protected")`，并统一补 `protectionLegs`。
-⇒ 前端**无需改动**即得到一致且更严的判据
-（`partially_protected` / `unknown` 一律不再算"已保护"）。
-"""
+"""OKX 算法单（云端 TP/SL）保护度核验：原地更新 positions 保护字段并将查询异常写入 source_errors。"""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -70,7 +48,7 @@ def collect_algo_protection(positions, source_errors, fetch_json,
             if not algo_ok:
                 source_errors.append(f"algo {position['instId']}: {algo_error}")
                 algo_orders = []
-            # 第一百六十七刀：触发价类型（读失败/无腿/未上报 三态，**不**用默认值顶替）。
+            # 触发价类型（读失败/无腿/未上报 三态，**不**用默认值顶替）。
             # 取数失败时先按"unknown"写，下面有腿时会按选中的腿覆盖。
             position.update(protection_trigger_type_fields([], readable=bool(algo_ok)))
             matching_algos = [
@@ -79,12 +57,7 @@ def collect_algo_protection(positions, source_errors, fetch_json,
                 and str(o.get("posSide", "net")).lower() in {position["posSide"], "net"}
                 and str(o.get("reduceOnly", "true")).lower() in {"true", "1", "yes"}
             ]
-            # ⚠️ 第一百二十刀修正（真机可达的**假阴性**）：`protected_size` 只累加 `sz`，
-            # 于是「整仓平」语义的腿（OKX `closePosition=true`）因为**给不出张数**
-            # 而被算成 0 覆盖 ⇒ 面板/提示词把这笔报成
-            # `partially_protected / 0%`，而交易所那条腿其实**平掉整个仓位**。
-            # 判定与已专测的共享谓词一致（`venue_protection._is_full_close`
-            # 覆盖各所的整仓平语义），不另写一套。
+            # 计算保护覆盖度时，带整仓平语义（closePosition=true）的腿视作全仓覆盖
             _pos_sz = float(position.get("pos_sz") or position.get("pos") or 0)
             _sl_legs = [o for o in matching_algos if o.get("slTriggerPx")]
             full_close = any(_is_full_close(o) for o in _sl_legs)

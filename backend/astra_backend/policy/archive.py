@@ -1,12 +1,4 @@
-"""归档索引读写、归档文件解析与删除。
-
-`load_archive_index` 在无索引或需重建时调用 `_rebuild_index_from_archives` ——
-后者被 tests/core/test_beijing_time_producers.py 的 isolated() 按 AST 钉在门面，
-**不能搬走**（薄壳会因命名空间缺 open/logger 而 NameError）。故由门面薄壳在
-调用时解析后注入；`_resolve_archive_file` / `delete_archived_policy` 同理注入
-门面的 load_archive_index，使整条链都走门面的可打桩绑定。
-结构优化阶段 2（B6 第二刀 b）。
-"""
+"""策略归档索引读写、归档文件解析与删除（索引重建与读取回调由调用方注入）。"""
 from __future__ import annotations
 
 import json
@@ -87,8 +79,7 @@ def save_archive_index(index_data: List[Dict[str, Any]], archive_dir: Optional[P
 def _resolve_archive_file(load_index: Callable[..., List[Dict[str, Any]]], a_dir: Path, key: str) -> Path:
     """按标识解析归档文件：键可以是整包标识（新命名）或四单元 policy_hash（历史命名）。
 
-    审计 P0-3 配套：文件名改由整包标识命名后，删除/回滚都必须经索引解析，否则会出现
-    「索引已删、文件还在」或反过来「文件在、却报 404」的半途状态。
+    删除与回滚统一经索引解析，避免出现「索引已删、文件还在」或「文件在、却报 404」的不一致状态。
     """
     direct = a_dir / f"policy_{key}.json"
     if direct.is_file():

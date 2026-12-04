@@ -1,9 +1,4 @@
-"""市场/组合数据装配（结构优化阶段 2 / B2 第二刀）。
-
-从 astra_backend/dashboard_cache.py 迁出的**无接缝依赖**的一组函数：它们不读 LOG_FILE / AI_*_FILE /
-STATE_JSON_FILE / DATA_DIR / CACHE_DATA 等会被测试 patch 的门面常量，只做纯计算或
-走 scripts.okx_rest，故门面直接重导出即可（无需薄壳）。
-"""
+"""市场与组合资产数据装配（无门面全局依赖的纯计算与只读聚合函数）。"""
 from __future__ import annotations
 
 import os
@@ -33,12 +28,7 @@ _TRADER_CYCLE_MINUTES_MEMO: list = []   # 非 None 才缓存（trader 周期是�
 
 
 def _trader_cycle_minutes():
-    """网关调度器 trader 作业的真实周期（分钟）；不可得返回 None。
-
-    批B(2026-09-13)：前台曾把「决策周期 15 分钟」写死当事实展示（后端降频/改周期后
-    照旧宣称）。单一事实源=调度器 JobSpec，此处读真值；任何异常一律 None，由前端
-    决定不渲染——宁缺勿假。
-    """
+    """读取调度器 trader 作业周期（分钟）；不可得时返回 None。"""
     if _TRADER_CYCLE_MINUTES_MEMO:
         return _TRADER_CYCLE_MINUTES_MEMO[0]
     try:
@@ -68,9 +58,7 @@ def _is_meaningful_dashboard_snapshot(data):
 
 
 def _global_env_axis() -> str:
-    """审计 B2：资金/行情环境轴统一走全站唯一事实源（ASTRA_OKX_ENV → okx_runtime），
-    不再私读遗留 OKX_IS_SIMULATED——两轴失同步时曾把 LIVE 所数据并进 DEMO 板。
-    解析失败保守取 demo（与 okx_runtime 未知档默认一致，绝不抬到 live）。"""
+    """从唯一事实源 scripts.okx_runtime 解析当前环境档位，异常时保守返回 demo。"""
     try:
         from scripts.okx_runtime import current_environment
         return str(current_environment().mode)
@@ -79,17 +67,7 @@ def _global_env_axis() -> str:
 
 
 def _load_portfolio_risk_data() -> dict:
-    """透传组合风险预留层状态给前台三所面板（零网络，纯本地只读）。
-
-    契约对齐（2026-09-11 修复面板恒显「—」）：
-    - 字段名对齐前端 PortfolioRiskRow：total_budget_usdt / reserved_usdt /
-      available_usdt / environment / updated_utc；
-    - 资金环境轴与 _load_multi_venue_portfolio 同源（_global_env_axis →
-      okx_runtime 单源，2026-09-13 审计 B2 起不再读遗留 OKX_IS_SIMULATED）；
-    - 总预算单源 ASTRA_PORTFOLIO_RISK_BUDGET_USDT（与 trader 同口径）；未配置
-      = 无上限模式 → 诚实 None（前端显「—」），绝不编 10000 假预算；
-    - 读层异常不再裸吞成 {}：返回 status=unavailable + 空值结构，error 留痕。
-    """
+    """读取组合风险预留层状态（仅本地只读；未配置总预算时 total_budget_usdt/available 返回 null）。"""
     try:
         budget_raw = str(os.environ.get("ASTRA_PORTFOLIO_RISK_BUDGET_USDT") or "").strip()
         try:
@@ -97,12 +75,7 @@ def _load_portfolio_risk_data() -> dict:
         except ValueError:
             budget_val = 0.0
 
-        # 审计 P1-6(2026-09-13)：env=0 的语义是「引擎不封顶」（risk_constants 自注：派生
-        # 公式只存在于 UI 展示，属展示启发式而非引擎策略）。旧实现在这里编出
-        # max_pos × MAX_SINGLE_ASSET_MARGIN = 8×600 = 4800（异常还兜 5000），前端据此画
-        # 占用率进度条 —— 管理员"以为有 4800 的总闸，实际引擎没有总闸"。
-        # 现在：未配置 → total_budget_usdt/available/utilization 一律 null（前端显「—」），
-        # 派生值只作为展示参考单独返回，绝不冒充预算；Configured 时才给真实数值。
+        # budget_val == 0 时引擎不封顶，derived cap 仅作展示参考，不冒充硬预算
         reference_cap = None
         if budget_val <= 0:
             try:
@@ -147,12 +120,7 @@ def _load_portfolio_risk_data() -> dict:
 
 
 def _load_multi_venue_portfolio(total_eq: float, avail_eq: float, positions: list, orders: list) -> dict:
-    """US-006/US-007：dashboard /api/all 组合资产与权益快照（已收口为 OKX 专用）。
-
-    载荷键名保持 `multi_venue_portfolio` 不变（前端契约），但参与聚合的场所只剩 OKX
-    —— 外所账户面已随外所下架一并移除。聚合公式与「未知≠0」纪律仍由
-    `portfolio_aggregator.aggregate_venue_accounts` 单点实现，逐字未动。
-    """
+    """装配 /api/all 的 multi_venue_portfolio 组合资产与权益快照（委托 portfolio_aggregator 聚合）。"""
     try:
         from astra_backend.editions import active_venue
         from astra_backend.portfolio_aggregator import aggregate_venue_accounts
@@ -169,8 +137,6 @@ def _load_multi_venue_portfolio(total_eq: float, avail_eq: float, positions: lis
         }
         return aggregate_venue_accounts(venues_map, env)
     except Exception as exc:      # noqa: BLE001 - 面板侧不得因一处异常炸掉整个载荷
-        # 第 52 刀：原先静默 `return {}` ⇒ 面板把"多所组合读取失败"渲染成**空组合**
-        # （读者会以为"没有跨所仓位"）。返回空值不变，但必须披露。
         print(f"[面板] warn 多所组合读取失败: {exc!r}（本次将显示为空组合 —— "
               "请勿据此判断\"没有跨所仓位\"）")
         return {}

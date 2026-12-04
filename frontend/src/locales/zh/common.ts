@@ -85,18 +85,14 @@ export const zhCommon = {
     dir: { long: '做多', short: '做空', flat: '观望' },
     conf: { high: '高置信', mid: '中置信', low: '低置信' },
     side: { all: '全部方向', long: '仅多', short: '仅空' },
-    // 批 39：全角标点曾写死在模板里，英文界面因此出现全角冒号/括号。
-    // 改为按语言取值：中文全角；英文半角，且冒号自带一个尾空格（模板不加空格）。
+    // 标点按语言区分全半角，英文冒号自带尾空格
     punct: {
       colon: '：',
       parenOpen: '（',
       parenClose: '）',
       semicolon: '；',
     },
-    // 批 44：语言选择组的可访问名（登录页 role=group）
     language: '界面语言',
-    // 批 45：404 兜底页
-    // 批 45：跳过重复导航块（WCAG 2.4.1）
     skipToContent: '跳到主内容',
     notFound: {
       title: '页面不存在',
@@ -104,8 +100,6 @@ export const zhCommon = {
       home: '回到工作台',
       docs: '查看使用文档',
     },
-    // ── 批 68：外链一律 target="_blank" 静默开新标签，读屏与键盘用户在
-    //    触发前无从得知；补一条视觉隐藏提示（sr-only），不改变视觉排版。
     opensInNewTab: '（在新标签页中打开）',
   },
   status: {
@@ -140,7 +134,4 @@ export const zhCommon = {
     official: 'Official',
     license: 'AGPL-3.0 + Commons Clause',
   },
-  // 批 39：全角标点曾写死在模板里（`}}：{{`、`（{{ ... }}）`），
-  // 英文界面因此出现全角冒号/括号。改为按语言取值：中文用全角，
-  // 英文用半角且冒号带一个尾空格（模板里没有空格）。,
 };

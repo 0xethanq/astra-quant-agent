@@ -48,8 +48,7 @@ const posMgmt = computed<any[]>(() => c.value.position_management || []);
 const transcript = computed(() => c.value.council_transcript);
 const councilStatus = computed<any>(() => c.value.council_status || null);
 
-/* 席位显示名（批 32：此前写死中文，英文模式下漏中文）。键仍是后端 id，
-   未知 id 原样回显，绝不显示空白。 */
+/* 席位显示名查表（未知 id 原样回显） */
 const SEAT_KEYS: Record<string, string> = {
   trader_trend: 'dash.radar.seat.traderTrend',
   trader_momentum: 'dash.radar.seat.traderMomentum',
@@ -92,18 +91,18 @@ function dirOf(a: string): 'long' | 'short' | 'flat' {
 function posActionBadge(action: string): { label: string; class: string } {
   const a = String(action || '').toUpperCase();
   if (a === 'UPDATE_SL') {
-    return { label: '保本移损', class: 'text-[var(--accent)] border-[var(--accent-line)] bg-[var(--accent-bg)]' };
+    return { label: '保本移损', class: 'text-[var(--accent)] bg-[var(--accent-bg)]' };
   }
   if (a === 'CLOSE_MARKET') {
-    return { label: '市价平仓', class: 'text-[var(--warn)] border-[var(--warn-line)] bg-[var(--warn-bg)]' };
+    return { label: '市价平仓', class: 'text-[var(--warn)] bg-[var(--warn-bg)]' };
   }
   if (a === 'HOLD') {
-    return { label: '顺势持有', class: 'text-[var(--ink-2)] border-[var(--line-1)] bg-[var(--surface-2)]' };
+    return { label: '顺势持有', class: 'text-[var(--ink-2)] bg-[var(--surface-3)]' };
   }
   if (a === 'SCALE_OUT' || a === 'PARTIAL_TP') {
-    return { label: '分批锁利', class: 'text-[var(--up)] border-[var(--up-line)] bg-[var(--up-bg)]' };
+    return { label: '分批锁利', class: 'text-[var(--up)] bg-[var(--up-bg)]' };
   }
-  return { label: a || '—', class: 'text-[var(--ink-3)] border-[var(--line-1)] bg-[var(--surface-2)]' };
+  return { label: a || '—', class: 'text-[var(--ink-3)] bg-[var(--surface-3)]' };
 }
 </script>
 
@@ -151,13 +150,13 @@ function posActionBadge(action: string): { label: string; class: string } {
 
       <p
         v-if="councilStatus && !councilStatus.ran && councilStatus.reason"
-        class="dsh-card-sub p-3 text-xs leading-body text-[var(--warn)] border-[var(--warn-line)]"
+        class="border-l-2 border-[var(--warn)] bg-[var(--warn-bg)] pl-3 py-2 text-xs leading-body text-[var(--warn)]"
       >
         {{ t('dash.radar.council.reason') }}{{ t('common.punct.colon') }}{{ councilStatus.reason }}
       </p>
 
       <!-- 宏观综述 -->
-      <div class="dsh-card-sub p-4 text-xs leading-body text-[var(--ink-1)]">
+      <div class="pt-3 border-t border-[var(--line-1)] text-xs leading-body text-[var(--ink-1)]">
         <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)] mb-2">{{ t('dash.radar.macroReview') }}</h4>
         <p class="whitespace-pre-wrap font-sans text-xs leading-body">{{ c.macro_assessment || '--' }}</p>
 
@@ -175,64 +174,67 @@ function posActionBadge(action: string): { label: string; class: string } {
       role="tabpanel"
       tabindex="0"
       aria-labelledby="radar-detail-tab-quotes"
-      class="space-y-3"
+      class="divide-y divide-[var(--line-1)]"
     >
       <!-- 持仓管理指令 -->
-      <div v-if="posMgmt.length" class="space-y-2">
+      <div v-if="posMgmt.length" class="pb-4 space-y-2">
         <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)] flex items-center gap-1.5">
           <Activity class="h-3 w-3 text-[var(--accent)]" />
           {{ t('dash.radar.posMgmt') }}
         </h4>
-        <div
-          v-for="p in posMgmt"
-          :key="p.instId"
-          class="dsh-card-sub p-3 space-y-1.5"
-        >
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="font-mono font-bold text-xs text-[var(--ink-strong)]">{{ p.instId }}</span>
-              <span class="rounded px-1.5 py-0.5 border text-3xs font-mono font-medium" :class="posActionBadge(p.action).class">
-                {{ posActionBadge(p.action).label }}
+        <div class="divide-y divide-[var(--line-1)]">
+          <div
+            v-for="p in posMgmt"
+            :key="p.instId"
+            class="py-3 first:pt-0 last:pb-0 space-y-1.5"
+          >
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span class="font-mono font-bold text-xs text-[var(--ink-strong)]">{{ p.instId }}</span>
+                <span class="rounded-xs px-1.5 py-0.5 text-3xs font-mono font-medium" :class="posActionBadge(p.action).class">
+                  {{ posActionBadge(p.action).label }}
+                </span>
+                <ConfBadge :value="p.confidence" />
+              </div>
+              <span v-if="p.suggested_sl_price > 0" class="text-3xs font-mono text-[var(--down)]">
+                SL: {{ fmtPrice(p.suggested_sl_price) }}
               </span>
-              <ConfBadge :value="p.confidence" />
+              <span v-else class="text-3xs font-mono text-[var(--ink-3)]">{{ p.action }}</span>
             </div>
-            <span v-if="p.suggested_sl_price > 0" class="text-3xs font-mono text-[var(--down)]">
-              SL: {{ fmtPrice(p.suggested_sl_price) }}
-            </span>
-            <span v-else class="text-3xs font-mono text-[var(--ink-3)]">{{ p.action }}</span>
+            <p class="text-xs text-[var(--ink-2)] leading-body">{{ p.reason || p.reasoning || '--' }}</p>
           </div>
-          <p class="text-xs text-[var(--ink-2)] leading-body">{{ p.reason || p.reasoning || '--' }}</p>
         </div>
       </div>
 
       <!-- 潜力机会 Top -->
-      <div v-if="opps.length" class="space-y-2">
+      <div v-if="opps.length" class="pt-4 first:pt-0 space-y-2">
         <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)] flex items-center gap-1.5">
           <Zap class="h-3 w-3 text-[var(--accent)]" />
           {{ t('dash.radar.opportunities') }}
         </h4>
-        <div
-          v-for="o in opps"
-          :key="o.inst"
-          class="dsh-card-sub p-3 space-y-2"
-        >
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <CryptoLogo :symbol="o.inst" :size="16" />
-              <span class="font-mono font-bold text-xs text-[var(--ink-strong)]">{{ o.inst }}</span>
-              <DirTag :dir="dirOf(o.action)" />
-              <ConfBadge :value="o.confidence" />
-              <span
-                v-if="o.scale_out_tp"
-                class="rounded px-1.5 py-0.5 border text-4xs font-mono font-medium text-[var(--accent)] border-[var(--accent-line)] bg-[var(--accent-bg)]"
-              >
-                {{ t('dash.radar.scaleOutTag') }}
+        <div class="divide-y divide-[var(--line-1)]">
+          <div
+            v-for="o in opps"
+            :key="o.inst"
+            class="py-3.5 first:pt-0 last:pb-0 space-y-2"
+          >
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <CryptoLogo :symbol="o.inst" :size="16" />
+                <span class="font-mono font-bold text-xs text-[var(--ink-strong)]">{{ o.inst }}</span>
+                <DirTag :dir="dirOf(o.action)" />
+                <ConfBadge :value="o.confidence" />
+                <span
+                  v-if="o.scale_out_tp"
+                  class="rounded-xs px-1.5 py-0.5 text-4xs font-mono font-medium text-[var(--accent)] bg-[var(--accent-bg)]"
+                >
+                  {{ t('dash.radar.scaleOutTag') }}
+                </span>
+              </div>
+              <span class="rounded-xs px-1.5 py-0.5 text-3xs font-mono text-[var(--ink-2)]" style="background-color: var(--surface-3)">
+                {{ o.suggested_leverage || (o.leverage ? o.leverage + 'x' : '5x') }}
               </span>
             </div>
-            <span class="rounded px-1.5 py-0.5 border text-3xs font-mono text-[var(--ink-2)]" style="background-color: var(--surface-2); border-color: var(--line-1)">
-              {{ o.suggested_leverage || (o.leverage ? o.leverage + 'x' : '5x') }}
-            </span>
-          </div>
 
           <p class="text-xs text-[var(--ink-2)] leading-body">{{ o.reason || o.reasoning || '--' }}</p>
           <button
@@ -248,8 +250,7 @@ function posActionBadge(action: string): { label: string; class: string } {
           <!-- 挂单点位：包含分批止盈 TP1 则为 4 列阶梯；否则维持经典 3 列 -->
           <div
             v-if="o.scale_out_tp"
-            class="grid grid-cols-4 gap-2 pt-2 border-t text-3xs font-mono"
-            style="border-color: var(--line-1)"
+            class="grid grid-cols-4 gap-2 pt-2 text-3xs font-mono"
           >
             <div>
               <span class="text-[var(--ink-3)] block">{{ t('dash.radar.entry') }}</span>
@@ -270,8 +271,7 @@ function posActionBadge(action: string): { label: string; class: string } {
           </div>
           <div
             v-else
-            class="grid grid-cols-3 gap-2 pt-2 border-t text-3xs font-mono"
-            style="border-color: var(--line-1)"
+            class="grid grid-cols-3 gap-2 pt-2 text-3xs font-mono"
           >
             <div>
               <span class="text-[var(--ink-3)] block">{{ t('dash.radar.entry') }}</span>
@@ -286,6 +286,7 @@ function posActionBadge(action: string): { label: string; class: string } {
               <span class="font-bold text-[var(--up)]">{{ fmtPrice(o.take_profit_price) }}</span>
             </div>
           </div>
+          </div>
         </div>
       </div>
 
@@ -298,10 +299,10 @@ function posActionBadge(action: string): { label: string; class: string } {
       role="tabpanel"
       tabindex="0"
       aria-labelledby="radar-detail-tab-execution"
-      class="space-y-2"
+      class="divide-y divide-[var(--line-1)]"
     >
       <BaseEmpty v-if="!execution.length" :text="t('dash.radar.execution.noRecords')" />
-      <article v-for="row in execution" :key="row.instId" class="dsh-card-sub p-3 space-y-2">
+      <article v-for="row in execution" :key="row.instId" class="py-3.5 first:pt-0 last:pb-0 space-y-2">
         <header class="flex flex-wrap items-center gap-2">
           <CryptoLogo :symbol="row.inst" :size="16" />
           <strong class="font-mono text-xs text-[var(--ink-strong)]">{{ row.inst }}</strong>
@@ -366,14 +367,14 @@ function posActionBadge(action: string): { label: string; class: string } {
       </div>
 
       <!-- CIO 仲裁决议 -->
-      <div v-if="arbitrator" class="dsh-card-sub p-3.5 border-[var(--accent)]" style="border-width: 1px">
+      <div v-if="arbitrator" class="pl-3.5 py-1" style="border-style: none none none solid; border-color: var(--accent); border-width: 1px">
         <div class="flex items-center justify-between mb-2">
           <div class="flex items-center gap-2">
             <Scale class="h-4 w-4 text-[var(--accent)]" />
             <span class="text-xs font-bold text-[var(--ink-strong)]">{{ t('dash.radar.cioVerdict') }}</span>
             <span
               v-if="transcript?.adopted_role"
-              class="rounded px-1.5 py-0.5 border text-3xs font-mono text-[var(--up)] border-[var(--up-line)] bg-[var(--up-bg)]"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-mono text-[var(--up)] bg-[var(--up-bg)]"
             >
               {{ t('dash.radar.adopted', undefined, { role: seatLabel(transcript.adopted_role) }) }}
             </span>
@@ -384,35 +385,37 @@ function posActionBadge(action: string): { label: string; class: string } {
       </div>
 
       <!-- 各交易员提案列表 -->
-      <div class="space-y-2">
+      <div class="pt-3 border-t border-[var(--line-1)] space-y-2">
         <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)]">{{ t('dash.radar.seatsIndependent') }}</h4>
-        <div
-          v-for="adv in advisorList"
-          :key="adv.role_id || adv.name"
-          class="dsh-card-sub p-3 space-y-2"
-        >
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="font-mono font-bold text-xs text-[var(--ink-strong)]">{{ seatLabel(adv.role_id || adv.name) }}</span>
-              <span v-if="adv.model_used" class="text-3xs font-mono text-[var(--ink-3)]">({{ adv.model_used }})</span>
-              <span v-if="adv.status === 'error'" role="alert" class="text-3xs px-1.5 py-0.5 rounded bg-[var(--down-bg)] text-[var(--down)]">{{ t('dash.radar.statusDegraded') }}</span>
-              <DirTag v-if="adv.action" :dir="dirOf(adv.action)" />
-              <ConfBadge v-if="adv.confidence" :value="adv.confidence" />
+        <div class="divide-y divide-[var(--line-1)]">
+          <div
+            v-for="adv in advisorList"
+            :key="adv.role_id || adv.name"
+            class="py-3.5 first:pt-0 last:pb-0 space-y-2"
+          >
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span class="font-mono font-bold text-xs text-[var(--ink-strong)]">{{ seatLabel(adv.role_id || adv.name) }}</span>
+                <span v-if="adv.model_used" class="text-3xs font-mono text-[var(--ink-3)]">({{ adv.model_used }})</span>
+                <span v-if="adv.status === 'error'" role="alert" class="text-3xs px-1.5 py-0.5 rounded-xs bg-[var(--down-bg)] text-[var(--down)]">{{ t('dash.radar.statusDegraded') }}</span>
+                <DirTag v-if="adv.action" :dir="dirOf(adv.action)" />
+                <ConfBadge v-if="adv.confidence" :value="adv.confidence" />
+              </div>
+              <span v-if="adv.inst" class="text-3xs font-mono text-[var(--ink-2)]">{{ adv.inst }}</span>
             </div>
-            <span v-if="adv.inst" class="text-3xs font-mono text-[var(--ink-2)]">{{ adv.inst }}</span>
-          </div>
-          <!-- 优先展示方案正文 content，若无则展示 reasoning/view -->
-          <div v-if="adv.status === 'error'" role="alert" class="text-xs text-[var(--down)] bg-[var(--down-bg)]/30 p-2 rounded leading-body whitespace-pre-wrap">
-            {{ adv.content || '--' }}
-          </div>
-          <div v-else class="space-y-1.5">
-            <p v-if="adv.content" class="text-xs text-[var(--ink-1)] leading-body whitespace-pre-wrap font-mono select-text">{{ adv.content }}</p>
-            <p v-else-if="adv.reasoning || adv.view" class="text-xs text-[var(--ink-2)] leading-body whitespace-pre-wrap">{{ adv.reasoning || adv.view }}</p>
-            <p v-else class="text-xs text-[var(--ink-3)] leading-body">--</p>
-            <details v-if="adv.content && adv.reasoning" class="text-3xs text-[var(--ink-3)] pt-1 cursor-pointer">
-              <summary class="hover:text-[var(--accent)] select-none">{{ t('dash.radar.viewReasoning') }}</summary>
-              <div class="mt-1 p-2 rounded bg-[var(--surface-2)] text-xs text-[var(--ink-2)] leading-body whitespace-pre-wrap">{{ adv.reasoning }}</div>
-            </details>
+            <!-- 优先展示方案正文 content，若无则展示 reasoning/view -->
+            <div v-if="adv.status === 'error'" role="alert" class="text-xs text-[var(--down)] border-l-2 border-[var(--down)] pl-3 py-1 leading-body whitespace-pre-wrap">
+              {{ adv.content || '--' }}
+            </div>
+            <div v-else class="space-y-1.5">
+              <p v-if="adv.content" class="text-xs text-[var(--ink-1)] leading-body whitespace-pre-wrap font-mono select-text">{{ adv.content }}</p>
+              <p v-else-if="adv.reasoning || adv.view" class="text-xs text-[var(--ink-2)] leading-body whitespace-pre-wrap">{{ adv.reasoning || adv.view }}</p>
+              <p v-else class="text-xs text-[var(--ink-3)] leading-body">--</p>
+              <details v-if="adv.content && adv.reasoning" class="text-3xs text-[var(--ink-3)] pt-1 cursor-pointer">
+                <summary class="hover:text-[var(--accent)] select-none">{{ t('dash.radar.viewReasoning') }}</summary>
+                <div class="mt-1 pl-3 border-l-2 border-[var(--line-1)] text-xs text-[var(--ink-2)] leading-body whitespace-pre-wrap">{{ adv.reasoning }}</div>
+              </details>
+            </div>
           </div>
         </div>
       </div>

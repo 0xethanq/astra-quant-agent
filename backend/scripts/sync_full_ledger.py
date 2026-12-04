@@ -34,7 +34,7 @@ _UNMANAGED_LIVE: list = []
 # 数据诚实：OKX 单所台账同步状态旁车。fetch 失败只 print-warn 后返回 []，
 # 与「确实没有平仓」在 trading_ledger.json 里不可分辨；旁车记录
 # ok/failed(原因)/truncated，供 data_health 显式 PARTIAL。
-# 2026-11-17 起该旁车**不再参与开仓熔断**（单所口径）。
+# 17 起该旁车**不再参与开仓熔断**（单所口径）。
 _FETCH_STATUS = {}
 
 
@@ -47,20 +47,15 @@ def _mark(venue, status, **extra):
 def _fetch_history_paged(fetch_fn, *, id_field="posId", cursor_field="uTime", limit=100, max_pages=5):
     """OKX 历史接口分页取尽（after=取更早）。
 
-    批C(2026-09-13)：原实现单页 limit 条即止 —— 平仓笔数越 100 后更早记录永远取不到，
     台账只能靠旧 JSON 合并续命（重算/迁移即静默丢历史），data_health 也只能挂一条
     「触顶 limit=100，可能存在截断」的常驻告警。
 
-    ⚠️ 实测校正（demo 实号，2026-09-13）：positions-history 的 after/before **只认毫秒
-    时间戳**——传 posId 直接 `51000 Parameter after error`（官方文档措辞为 "earlier than
-    the requested posId"，与实现不符）。故游标取末条的 uTime，after=向更早回溯。
-
     返回 (rows, truncated)：
-      · 防漏 —— 逐页累加，按 (id, uTime) 去重（实测分页边界有 4 条重叠）；
-      · 防死循环 —— 页未满即取尽；游标不再变旧/零新增（服务端忽略 after 时会把同一页
-        反复返回）立即停；页满且用尽 max_pages 也停；
-      · 诚实 —— 凡「停时仍未证取尽」一律 truncated=True，前台继续显式 PARTIAL，
-        绝不因为「多取了几页」就假称完整。
+    · 防漏 —— 逐页累加，按 (id, uTime) 去重（实测分页边界有 4 条重叠）；
+    · 防死循环 —— 页未满即取尽；游标不再变旧/零新增（服务端忽略 after 时会把同一页
+    反复返回）立即停；页满且用尽 max_pages 也停；
+    · 诚实 —— 凡「停时仍未证取尽」一律 truncated=True，前台继续显式 PARTIAL，
+    绝不因为「多取了几页」就假称完整。
     """
     rows: list = []
     seen: set = set()
@@ -100,7 +95,7 @@ def unmanaged_positions_payload(unmanaged, *, limit: int = UNMANAGED_LIST_MAX):
     """丢弃的活仓 → 旁车载荷（**有界**）：`{"count", "items", "omitted"}`。
 
     有界是硬要求：这个字段会被写进每 15 分钟覆盖的旁车并进面板 source_errors，
-    无界列表会随持仓数无限膨胀（本刀对"标签/列表基数必须有界"的一贯要求）。
+    无界列表会随持仓数无限膨胀。
     计数**必须**是完整数（`count` 不受 `limit` 影响）——报少一条等于没报。
     """
     rows = list(unmanaged or [])
@@ -199,13 +194,7 @@ def _canonical_base(raw):
 
 
 def allowed_inst_ids(existing_ledger_trades=None):
-    """台账重建允许集合 = 当前标的池 ∪ 历史留痕币种。
-
-    修复(2026-09-09)：此前重建仅认当前池，用户从池中删除币种后，下一次同步
-    会把该币种的全部已平仓历史从 trading_ledger.json 抹掉（SQLite 仍在，但页面
-    台账消失）；持仓中途删币还会让在途仓位在台账里隐身。历史是交易所事实，
-    不随池配置消亡；噪声过滤（拦截 ASTRA 从未交易过的手动单）由并集继续保证。
-    """
+    """返回台账重建允许的合约集合（当前标的池与历史留痕币种的并集）。"""
     venue = _active_venue()
     allowed = {item["instId"] for item in TARGET_INSTRUMENTS}
     names = _sqlite_traded_names()
@@ -292,7 +281,6 @@ def _history_truncated_in_scope(truncated, oldest_ms, reset_time, tz_bj):
 
     台账只收 `close_time >= reset_time` 的记录（build 内同判据，见 build_lifecycle_ledger）。
     因此：取到的最早记录若已早于基线，未取尽的部分不可能含在册记录 → 不算截断。
-    批C(2026-09-13)：若无此判定，max_pages 上限会让 data_health 永久挂一条假 PARTIAL
     （实测 500 条时最早到 05-15，而基线是 09-11，台账其实一条不漏），真正的取数失败
     反而淹没在常驻噪声里。
     取不到最早时间（oldest_ms<=0）时保守判为截断。
@@ -324,11 +312,7 @@ def _holding_row(p, venue, *, env, trackers, tz_bj, allowed, council_by_inst,
         return None
     inst_id = p.get("instId", "")
     if inst_id not in allowed:
-        # ⚠️ 2026-09-20 实测：这里曾**静默丢弃**——持仓因不在准入清单而连一行 holding
-        # 都没有；台账于是"看不见"这笔在持敞口，
-        # 而开仓预检又把它当"外部仓"永久拒开（两处都错，且都没人说）。
-        # 现在把丢弃的活仓**记入调用方收集器**（写入同步旁车 + 日志 + 面板 source_errors）：
-        # 仍然**不**把它写进台账（那会改变风险界面语义，须单独拍板），但**不许再无声**。
+        # 持仓不在准入白名单时不写入台账，但记入 unmanaged 收集器供上层显式暴露
         if unmanaged is not None:
             unmanaged.append({"venue": str(venue or ""), "instId": inst_id,
                               "size": pos_sz,
@@ -431,7 +415,6 @@ def build_lifecycle_ledger():
         except Exception:
             pass
 
-    # 审计：防纪元占位符击穿台账（2026-10 修复）
     # 若 reset_time 缺失或为 1970 占位符（<= 2026-01-01），回退至 evolution_start_time
     if not reset_time or str(reset_time) <= "2026-01-01 00:00:00":
         evo_fallback = str(acc.get("evolution_start_time") or os.environ.get("ASTRA_EVOLUTION_START_TIME") or "")
@@ -459,8 +442,7 @@ def build_lifecycle_ledger():
         except Exception:
             pass
 
-    # 投委会溯源（2026-09-10）：持仓行的决策来源徽章来自最新 per-symbol 决策缓存。
-    # 历史平仓行不伪造该数据——开仓当周期的委员会状态从未持久化，缺失就显示缺失。
+    # 持仓行决策来源徽章来自最新 per-symbol 决策缓存，历史平仓行不回填未持久化的委员会状态
     council_by_inst = {}
     try:
         with open(os.path.join(DATA_DIR, "ai_brain_decisions.json"), "r", encoding="utf-8") as f:
@@ -488,13 +470,13 @@ def build_lifecycle_ledger():
     pos_history = []
     pos_data = []
     close_orders = []
-    # 批E：显式记录「活动持仓取数是否成功」——空列表既可能是「确无持仓」也可能是
+    # 显式记录「活动持仓取数是否成功」——空列表既可能是「确无持仓」也可能是
     # 「取数失败」，二者对清理幽灵持仓的含义完全相反（成功才允许清理）。
     _okx_positions_ok = False
 
     if env.configured:
         try:
-            # 批C(2026-09-13)：分页取尽。原单页 limit=100 即止 —— 平仓越 100 笔后更早记录
+            # 分页取尽。原单页 limit=100 即止 —— 平仓越 100 笔后更早记录
             # 永久取不到，且每轮都挂「触顶 limit=100」常驻告警。truncated 仍由分页器诚实给出
             # （取不尽才标），不再用 len>=100 反推。
             pos_history, _ph_trunc = _fetch_history_paged(okx_rest.positions_history, id_field="posId")
@@ -551,7 +533,7 @@ def build_lifecycle_ledger():
             RuntimeWarning)
 
     # Process Official Closed Positions
-    # 审计批7(2026-09-13)·同 posId 多轮往返吞腿修复：PEPE 当日两笔平仓（06:33→10:31
+    # 同 posId 多轮往返吞腿修复：PEPE 当日两笔平仓（06:33→10:31
     # +7.89、15:37→16:30 -18.18）在 OKX positions-history 里**共享同一 posId**
     # (391748010248)——旧 `id=pos_hist_{posId}_{inst}` 撞键，合并进 trades_map 时后者
     # 覆盖前者，一条真实亏损从台账蒸发（前台与台账对不上的根因之一）。id 追加开仓
@@ -621,13 +603,7 @@ def build_lifecycle_ledger():
         reverse=True
     )
 
-    # 平仓证据 join（2026-10）：把"开仓快照＋MFE/MAE＋机制级离场原因＋决策来源"
-    # 从旁车 `closed_trade_evidence.json` 搬进平仓行，并给每一行打上
-    # `exit_reason_source`（`mechanism` = 机制确认 / `inferred` = 交易所侧推断）。
-    #
-    # ⚠️ 刻意放在**合并/排序后、写盘前**，且**不改 `build_okx_trade`** —— 那个函数被
-    # `tests/extraction/test_ledger_okx_history_extraction.py` 以 AST ＋逐行双重钉死，
-    # 在里面加字段等于把六个历史判定一起置于风险中。本步是纯派生，去掉即回滚。
+    # 合并排序后将平仓证据旁车字段 join 回平仓行（放在此处以保持 build_okx_trade 纯净）
     try:
         _evidence_rows = load_close_evidence(CLOSE_EVIDENCE_FILE)
         combined_trades, _evidence_stats = enrich_closed_rows_with_evidence(
@@ -652,14 +628,14 @@ def build_lifecycle_ledger():
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
 
-    # 审计 A2：台账原子写成功后同步落逐所状态旁车（读侧容错缺文件）。
+    # 台账原子写成功后同步写入场所状态旁车（读侧容错缺文件）
     _write_sync_status(env)
 
     notify_newly_closed_trades(
         existing_closed_ids=existing_closed_ids,
         trades_lifecycle=trades_lifecycle    )
 
-    # 批E：trades_lifecycle 现含「OKX 平仓 + OKX 活动持仓」，输出必须分开报。
+    # trades_lifecycle 现含「OKX 平仓 + OKX 活动持仓」，输出必须分开报。
     _okx_closed_n = sum(1 for t in trades_lifecycle if t.get("status") != "holding")
     print(f"✅ Authentic OKX Ledger: {len(combined_trades)} total trades "
           f"(OKX 平仓: {_okx_closed_n}, 活动持仓: {len(_holding_rows)}).")

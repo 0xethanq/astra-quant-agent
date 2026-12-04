@@ -101,18 +101,7 @@ function getTp1(p: any): string | null {
   return m ? m[1] : null;
 }
 
-/**
- * 挂单规模一律用**保证金**（USDT），后端是唯一权威。
- *
- * 后端按 OKX 合约面值与杠杆算好后放进 `margin_usdt`（见
- * `dashboard_payload/order_view.py`）。前端**绝不**自己维护
- * 面值表：那种表一旦与池子漂移，屏幕上就会出现凭空捏造的保证金数字。
- *
- * 2026-09-28 用户拍板：全系统不再用「张」——各币种的合约面值算法都不一样
- * （BTC 一张 0.01 币、XRP 一张 100 币），原生数量既不能跨币种比，量纲也不统一。
- * 故**取不到就显示 `--`，不再回落原生数量**
- * （回落会让同一个面板上不同币种显示不同量纲，正是本次要根治的混乱）。
- */
+/** 挂单规模统一读取后端计算的保证金 margin_usdt（缺失返回 0 显示 `--`，不回退原生张数） */
 function orderMargin(o: any): number {
   const m = Number(o?.margin_usdt);
   return Number.isFinite(m) && m > 0 ? m : 0;
@@ -218,7 +207,7 @@ function orderTooltipText(o: any): string {
                 </span>
                 <span
                   v-if="(p.scaleOutPhase ?? 0) >= 1"
-                  class="rounded px-1.5 py-0.5 text-4xs font-mono font-semibold border text-[var(--up)] border-[var(--up-line)] bg-[var(--up-bg)]"
+                  class="rounded px-1.5 py-0.5 text-4xs font-mono font-semibold text-[var(--up)] bg-[var(--up-bg)]"
                   :title="t('dash.matrix.positions.scaleOutTitle')"
                 >
                   {{ t('dash.matrix.positions.scaleOutPill') }}
@@ -273,7 +262,7 @@ function orderTooltipText(o: any): string {
                 <DirTag :dir="p.side" />
                 <span
                   v-if="(p.scaleOutPhase ?? 0) >= 1"
-                  class="rounded px-1.5 py-0.5 text-3xs font-mono font-semibold border text-[var(--up)] border-[var(--up-line)] bg-[var(--up-bg)]"
+                  class="rounded px-1.5 py-0.5 text-3xs font-mono font-semibold text-[var(--up)] bg-[var(--up-bg)]"
                   :title="t('dash.matrix.positions.scaleOutTitle')"
                 >
                   {{ t('dash.matrix.positions.scaleOutPill') }}
@@ -459,7 +448,7 @@ function orderTooltipText(o: any): string {
               <TimeAgo :time="Number(o.cTime) || o.cTime" />
             </td>
             <td class="text-center">
-              <span class="inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-3xs border border-[var(--line-1)] bg-[var(--surface-2)] text-[var(--ink-2)]">
+              <span class="inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-3xs bg-[var(--surface-2)] text-[var(--ink-2)]">
                 {{ o.state === 'live' ? t('status.waiting') : o.state }}
               </span>
             </td>
@@ -501,22 +490,7 @@ function orderTooltipText(o: any): string {
   }
 }
 
-/* =========================================================================
-   窄/宽两套呈现，按**容器宽度**切换（不是视口宽度）
-   -------------------------------------------------------------------------
-   症状（本次修复）：本面板恒为 xl 栅格的 4/12 栏 —— 1600px 视口下只有
-   436px 宽，2560px 视口下也仅约 664px。而六列持仓表按 `table-layout: auto`
-   自然宽约 630px，于是**表格恒宽于容器**：`.overflow-x-auto` 把它变成横向
-   滚动条，最右侧的「未实现盈亏」「止损/止盈」「云端防线」三列落在可视区之外
-   —— 首屏看不到盈亏与保护价，这是主工位上的功能性缺陷，不只是观感问题。
-
-   根因不是列宽不够，是**切换判据选错了维度**：原实现用视口断点
-   （`sm:hidden` / `hidden sm:block`，640px 视口）。视口 ≥640px 就出表格，
-   可面板宽度由**栅格**决定、与视口并不同步 —— 1600px 视口照样只有 436px。
-   本组件早已声明 `container-type: inline-size`，容器查询才是正确判据。
-
-   阈值 660px：六列（min-width 合计 520 + 左右各 12px 内边距 ×6 = 664）刚好容纳。
-   ========================================================================= */
+/* 按容器宽度（660px 阈值）在紧凑卡片与六列表格间切换 */
 .pop-narrow {
   display: none;
 }

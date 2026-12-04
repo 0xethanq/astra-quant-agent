@@ -24,11 +24,7 @@ OKX_PUBLIC_HOSTS = [
     "https://aws.okx.com",
 ]
 
-# 行情取数可观测性（第 137 刀）：失败计数 + 耗时/成功率。
-# ⚠️ 双拼写铁律：本模块既以顶层名 `market_data_service`（SCRIPTS_DIR 在 sys.path 上，
-# 生产/门面即如此）被导入，也以 `scripts.market_data_service`（仓库根在 sys.path 上，
-# 部分测试即如此）被导入 —— 两种拼写是**不同的模块实例**，故必须写成 try/except 兼容
-# 两种路径（scripts/README.md §双拼写）。
+# 行情取数可观测性：失败计数与耗时统计（兼容顶层模块名与 scripts 包路径双模导入）
 try:
     from market_data_health import note_call, note_failure
 except ImportError:                                    # pragma: no cover - 包导入路径
@@ -239,13 +235,7 @@ def _norm_binance_ticker(t: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class MarketDataResponseError(RuntimeError):
-    """交易所**回了话但没给数据**（HTTP≠200 或 code≠0）。
-
-    它不是 Python 异常，但语义上同样是"这次取数失败"：调用方拿不到数据。
-    第 137 刀的事故里正是这种"没有异常、只是没数据"的情形最难察觉，
-    所以它必须与真异常**进同一本失败账**（否则指标里 failed_calls 与 failures
-    两个口径会对不上，运维一眼看到两个不同的数就会失去信任）。
-    """
+    """交易所返回异常响应（HTTP 非 200 或 code 非 0），计入统一失败账本。"""
 
 DEFAULT_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -335,8 +325,7 @@ def _public_get(path: str, params: Optional[Dict[str, Any]] = None, timeout: flo
             note_call(kind, time.time() - started, ok=False)
             note_failure(kind, MarketDataResponseError(reason))
         except Exception as exc:
-            # 第 137 刀的教训：静默 `except` 会让"现价恒 0 / 30 小时无信号"。
-            # 取值行为一字不变（仍旧吞掉、仍旧换下一个 host），但**必须留痕**。
+            # 记录失败计数与告警并继续尝试下一主机
             note_call(kind, time.time() - started, ok=False)
             note_failure(kind, exc)
             logger.debug("Public GET %s failed on %s: %s", path, base, exc)
@@ -491,13 +480,13 @@ def fetch_orderbook_depth(inst_id: str, sz: int = 5, timeout: float = 3.5) -> Op
 def _indicator_key(name: Any) -> str:
     """指标名的**唯一**规范化形态（大写、去掉 `-` 与 `_`）。
 
-    为什么必须只有一处（第一百八十四刀）：本模块原来有**三种**写法 ——
+    为什么必须只有一处：本模块原来有**三种**写法 ——
     MCP 分支 `ind.upper().replace("-","")`、REST 兜底分支 `ind.upper()`（**保留横杠**）、
     本地计算/单指标 `ind.upper().replace("-","").replace("_","")`。
     ⇒ 同一个指标可能同时存在两种键（`"EMA20"` 与 `"EMA-20"`），后果有两个方向：
-      - **读者取不到**：消费方按一种拼法取值、生产者按另一种存 ⇒ 静默"没有"（读不到≠没有）；
-      - **`missing` 判定失明**：它按去横杠比较，于是 REST 已存 `"EMA-20"` 时仍判为缺失 ⇒
-        每轮都白算一遍本地指标（浪费算力，且可能把同一指标写成两个键）。
+    - **读者取不到**：消费方按一种拼法取值、生产者按另一种存 ⇒ 静默"没有"（读不到≠没有）；
+    - **`missing` 判定失明**：它按去横杠比较，于是 REST 已存 `"EMA-20"` 时仍判为缺失 ⇒
+    每轮都白算一遍本地指标（浪费算力，且可能把同一指标写成两个键）。
     今天线上消费方用的名字（`adx`/`kdj`/`bbwidth`/`cmf`）都不带分隔符，所以没炸 —— 属**潜在**缺陷。
     """
     return str(name or "").upper().replace("-", "").replace("_", "")

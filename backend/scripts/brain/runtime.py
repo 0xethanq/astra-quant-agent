@@ -1,19 +1,7 @@
-"""主脑周期的**前置解析**（B3 抽取，`ai_brain_trader.py` 第四块）。
+"""主脑周期的前置解析（策略快照冻结与 LLM 运行时解析）。
 
-| 函数 | 内容 |
-|---|---|
-| `capture_policy_snapshot` | 决策周期开始处**冻结**策略快照（两级 import 兜底 → 再退化为 `unknown` 常量快照），并派生 `policy_version/hash/summary` |
-| `resolve_llm_runtime` | LLM 运行时解析：环境变量默认 → `get_active_llm_runtime()` 覆盖（含 `api_format`/`base_url`/`api_key`/超时），失败时把 `execute_llm_request` 置 `None` |
-
-## 两处 in-out 语义（"传进去再传出来"）
-
-- `policy_snapshot`：调用方可能**已经**给了快照（参数），此时本块原样不动 ——
-  只按"段内是否赋值"判"必然绑定"会误判，故按 **in-out**；
-- `api_key` / `base_url`：段内 `active_llm.get("base_url") or base_url` 会**读取旧值**，
-  必须把调用方当前值传进来，再随输出返回。
-
-**判据（第九十二刀规则）**：凡"非必然绑定"的输出，**必须**出现在入参里，
-否则未命中分支时 `UnboundLocalError`。段体 **AST 逐字**（对门 `tests/extraction/test_brain_runtime_extraction.py`）。
+`policy_snapshot` 与 `api_key`/`base_url` 采用 in-out 传递语义，未触发覆盖分支时
+保留调用方传入的当前值，全部外部依赖通过 kw-only 参数注入。
 """
 from __future__ import annotations
 

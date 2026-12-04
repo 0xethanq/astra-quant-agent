@@ -61,7 +61,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # 从 Stage 1 复制已编译好的静态资源（FastAPI 会自动在 frontend/dist 挂载）
 COPY --from=frontend-builder /build/dist /app/frontend/dist
 
-# 复制应用代码（2026-10：策略插件系统裁撤 ⇒ 不再拷贝 plugins/）
+# 复制应用代码
 COPY backend/astra_backend/ /app/backend/astra_backend/
 COPY backend/astra_gateway/ /app/backend/astra_gateway/
 COPY backend/scripts/ /app/backend/scripts/

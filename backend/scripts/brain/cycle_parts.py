@@ -1,39 +1,4 @@
-"""主脑周期内的纯组装助手（B3 抽取第四块）。
-
-从 `scripts/ai_brain_trader.py::execute_batch_ai_brain_cycle`（原 350 行）里
-把**两段纯组装**提出来 —— 这个大函数剩下的部分本质是 I/O 编排，不适合整体搬迁，
-但内部这两段是"给输入就出确定结果"的，值得独立并可单测：
-
-| 函数 | 作用 |
-|---|---|
-| `normalize_position_management` | AI 持仓指令的**白名单归一**（原门面 33 行内联） |
-| `build_history_record` | Web 审计历史记录的载荷装配（原门面 28 行内联字典） |
-| `build_effective_prompt_text` | "SYSTEM + 分隔线 + USER" 全文（原门面 2 处内联 f-string） |
-
-## 为什么这三块安全
-
-- **纯函数**：入参全是普通数据，出参是 list / dict / str，不读模块状态、不做 I/O；
-- **只有一个注入依赖** `safe_float`（定义在门面自身，且门面会被
-  `pin_baseline_risk_env()` 原地重载，故必须调用期注入）；
-- 三者都不在任何测试的源码锚点、`split("def ")` 结构断言、`ast.parse(单文件)`
-  节点抽取或 `inspect.getsource` 目标里（已逐条 grep 核对）。
-
-## `normalize_position_management` 的语义（照搬，不得放宽）
-
-1. 非 dict 项直接丢弃；
-2. `instId` 必须**在白名单 `active_inst_ids` 里**，且**同标的只取第一条**；
-3. `action` 只允许 `HOLD` / `CLOSE_MARKET` / `UPDATE_SL` / `UPDATE_TP`，其余一律降级 `HOLD`；
-4. `confidence` 夹到 `[0, 100]`；
-5. `suggested_sl_price` **仅在 `UPDATE_SL` 时才保留**，其余强制 `0.0`；
-   `suggested_tp1_price` / `suggested_tp2_price` **仅在 `UPDATE_TP` 时才保留**，
-   其余强制 `0.0`（防止模型在 HOLD/CLOSE 上夹带价位）；
-   两者**互斥**：各自动作不匹配就清零 —— "既改止损又改止盈"要模型分两条指令表达，
-   执行层才能对每一处变更分别做几何校验与留痕；
-6. `reason` 截断到 120 字符；
-7. **模型遗漏的持仓**按 `sorted()` 补一条安全 `HOLD`（顺序确定，便于审计对拍）。
-
-第 7 条是关键的安全兜底：模型漏答某个在途持仓时，绝不能让它"无人看管"。
-"""
+"""主脑周期内的纯组装助手：持仓指令白名单归一、审计历史载荷装配与完整提示词拼接。"""
 
 
 def _canonical_usdt_base(raw) -> str:
@@ -170,13 +135,7 @@ def _calculate_scale_out_tp(entry_price, action, atr, precision=2):
 def build_history_record(*, time_str, policy_version, policy_hash, policy_snapshot,
                          policy_summary, macro_summary, council_status, ai_last_prompt,
                          pos_mgmt_list, council_transcript, packages, standard_cache):
-    """装配「Web 审计历史」记录（原门面内联 28 行字典）。
-
-    `top_opportunities` 逐标的从 `standard_cache` 取字段；`leverage` 缺省 3、
-    `margin_usdt` 缺省 0.0 —— 与原实现一致（原样保留 `.get(..., default)`
-    与直接下标访问的区别：`action` / `confidence` / `risk_reward_ratio` /
-    `summary_reason` 缺键应抛错，而不是静默填默认值，否则审计会失真）。
-    """
+    """装配 Web 审计历史记录，保留核心决策字段缺键校验。"""
     return {
         "time": time_str,
         "policy_version": policy_version,

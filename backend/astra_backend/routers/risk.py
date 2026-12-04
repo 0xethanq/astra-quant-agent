@@ -29,7 +29,7 @@ from scripts.instrument_pool import from_okx_instrument, load_instruments, mutat
 
 router = APIRouter(tags=["risk"])
 
-# 审计 P1-5(2026-09-13)：持仓快照由 dashboard 后台线程每 2s 刷新；超过此年龄视为"未知"，
+# 持仓快照由 dashboard 后台线程每 2s 刷新；超过此年龄视为"未知"，
 # 未知 ≠ 无持仓（缺失≠0 红线）→ 删除标的这种破坏性操作在未知态必须 fail-closed。
 HELD_SNAPSHOT_MAX_AGE_S = 90.0
 
@@ -100,8 +100,7 @@ def admin_risk_get(equity: float | None = Query(default=None, description="可�
         "schema": risk_config.schema(),
         "suites": risk_config.SUITES,
         "values": risk_config.current_values(),
-        # 审计未完成清单#3：把"引擎此刻真正在用什么"和"下一周期会用什么"并排给出——
-        # P0-2/P1-1 能长期隐身，正是因为页面上只有前者（文件值）没有后者（进程快照）。
+        # 并排返回配置文件值与交易进程当前生效值
         "process_values": risk_config.process_values(),
         "process_freshness": risk_config.process_freshness(),
         "file_vs_process": risk_config.file_vs_process_diff(),
@@ -123,7 +122,7 @@ def admin_risk_update(payload: RiskConfigUpdate, x_astra_session: str | None = H
     merged.update(payload.values)
     if not merged:
         raise HTTPException(status_code=400, detail="没有需要保存的修改")
-    # 审计 P2-9：极端值（单标的占比≥50% / 日亏≥25% 权益 / 杠杆≥10x 等）必须逐字确认，
+    # 极端值（单标的占比≥50% / 日亏≥25% 权益 / 杠杆≥10x 等）必须逐字确认，
     # 否则一次误触即把硬风控放松到接近失效。阈值不是硬上限——显式确认后仍可越过。
     high_risk = risk_config.high_risk_changes(merged)
     if high_risk:
@@ -252,8 +251,6 @@ def admin_instruments(x_astra_admin_token: str | None = Header(default=None)) ->
         rows.append({
             **item,
             "protected": item["instId"] == btc_id,
-            # 审计 P1-5：旧实现在这里拿 inst_id 直接 in trackers（真实键带 _long/_short 后缀）
-            # → 恒 False，UI「存在持仓追踪记录，禁止删除」徽标与禁用态永不出现。
             "has_tracker": report["has_tracker"],
             "tracker_keys": report["tracker_keys"],
             "held_live": report["held_live"],
@@ -303,7 +300,7 @@ def add_admin_instrument(payload: InstrumentAddRequest, x_astra_admin_token: str
             raise HTTPException(status_code=400, detail=f"仅允许添加 {edition.display_name} 在线可交易的 USDT 永续合约")
         item = from_exchange_spec(spec)
 
-    # 审计 P2-6：load→校验→改→save 整段持锁（旧实现无锁 → 两个并发保存丢标的）；
+    # load→校验→改→save 整段持锁；
     # 去重与容量不变量放进锁内，避免"检查通过后另一个请求插进来"。
     def _append(pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if any(row["instId"] == inst_id for row in pool):
@@ -329,7 +326,6 @@ def delete_admin_instrument(
     require_admin_header(x_astra_admin_token, x_astra_session)
     inst_id = inst_id.upper()
     conf = ((payload.confirmation if payload else None) or confirmation or "").strip().upper()
-    # 审计 P1-5：旧实现 `if conf and conf != ...` → 不传短语就免检，确认形同虚设。
     if conf != f"REMOVE {inst_id}":
         audit_record("instrument.remove", "rejected_phrase", {"instId": inst_id, "provided": bool(conf)})
         raise HTTPException(status_code=400, detail=f"必须提供确认短语（精确为：REMOVE {inst_id}）")
@@ -354,7 +350,7 @@ def delete_admin_instrument(
         # 未知 ≠ 无持仓：拒绝而不是放行（破坏性操作 fail-closed）
         audit_record("instrument.remove", "rejected_unknown_holdings", {"instId": inst_id, "reason": report["holdings_unknown"]})
         raise HTTPException(status_code=503, detail=f"无法确认实时持仓（{report['holdings_unknown']}），为防止删掉有持仓的标的而失去风控接管，已拒绝删除；请稍后重试")
-    # 审计 P2-6：删除也在锁内重读整池后再落盘——否则并发保存（例如另一页在改
+    # 删除也在锁内重读整池后再落盘——否则并发保存（例如另一页在改
     # 另一标的的参数）会被这份旧快照整份覆盖。
     updated = mutate_instruments(lambda pool: [item for item in pool if item["instId"] != inst_id])
     audit_record("instrument.remove", "success", {"instId": inst_id, "holdings_cleared": {"tracker_keys": [], "held_live": False}})

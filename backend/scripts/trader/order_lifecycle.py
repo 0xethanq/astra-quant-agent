@@ -1,37 +1,4 @@
-"""挂单生命周期回收与重启接管对账（B3 抽取·trader 瘦身第五刀，第八十四刀）。
-
-从 `scripts/ai_factor_trader.py` **纯搬家**两函数：
-
-| 函数 | 行数 | 职责 |
-|---|---|---|
-| `clean_stale_open_orders` | 40 | 超时挂单回收（OKX）+ 核验/撤销 fail-closed |
-| `reconcile_pending_orders` | 83 | 周期开始的归属对账（追踪器/意图接管，孤儿撤销，fail-closed） |
-
-## 嵌套闭包**随函数整体搬家**（回答 §98 的悬置问题）
-
-`reconcile_pending_orders` 带一个闭包（`_cancel_orphan`），捕获的是
-**函数内局部量**（循环变量 `inst_id`/`ord_id`/`side`）。
-搬家时**闭包形状一字未动** —— 嵌套 `def` 属于函数体，整体搬迁即逐字保持，
-比"外提成模块级 helper + 参数化捕获量"改动更小、语义更稳。
-与 `scripts/trader/order_intent.py` 的"装配段外提"先例规则不同：
-那是**跨函数**同构代码折叠，这是**函数内**闭包随迁，登记区分。
-
-## 同名注入（沿第八十二/八十三刀）
-
-注入 kw 与门面全局同名 ⇒ 函数体逐字零改动，只多签名行。
-`patch.object(aft, "okx_rest"/"load_open_intents"/"_BROKEN_VENUES"/
-"load_instruments"/"current_environment"/"venue_registry")` 的既有 patch 面
-（`tests/audit/test_audit_batch5_d_tails.py`、`test_audit_batch6_live_incidents.py`、
-`test_open_order_reconcile.py`）经门面壳调用期传参保真。
-
-⚠️ 外所下线后 `clean_stale_open_orders` 只回收 OKX。`_BROKEN_VENUES`
-（模块级可变集合）以及 `venue_registry` / `current_environment` /
-`load_instruments` / `load_open_intents` / `OPEN_INTENT_TTL_MS` 仍保留在签名里
-由门面注入，但本函数体已不再枚举外所；`reconcile_pending_orders` 仍使用
-`load_open_intents` / `OPEN_INTENT_TTL_MS`。
-⚠️ 三个 `RECONCILE_REASON_*` 与 `OPEN_INTENT_*` 常量**留在门面**
-（patch 面与文案单一来源），由壳调用期解析后传入。
-"""
+"""挂单生命周期回收（clean_stale_open_orders）与重启接管对账（reconcile_pending_orders，fail-closed）。"""
 from __future__ import annotations
 
 import time
@@ -87,7 +54,6 @@ def clean_stale_open_orders(keep_ord_ids: Optional[set] = None,
     return True, "open orders verified"
 
 
-
 def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None, pending: List[Dict[str, Any]] = None,
                               *,
                               _order_pos_side,
@@ -98,17 +64,11 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
                               RECONCILE_REASON_INTENT_STALE,
                               RECONCILE_REASON_ORPHAN,
                               okx_rest) -> Tuple[bool, set]:
-    """周期开始（新增下单前）对本账户 USDT-SWAP 存量限价挂单做归属对账（US-006）。
+    """周期开始（新增下单前）对本账户 USDT-SWAP 存量限价挂单执行归属对账。
 
-    语义：
-    - 持仓追踪器归属（同合约同方向）→ 接管保留；
-    - 本地开仓意图（决策历史）同合约同方向且未过期 → 接管保留；
-    - 同合约方向不一致 → 撤销（原因=方向不一致）；
-    - 意图存在但超过 TTL → 撤销（原因=周期意图已失效）；
-    - 无任何本地意图可归属 → 撤销（原因=无对应意图）。
-
-    返回 (ok, kept_ord_ids)。ok=False 表示对账自身失败（读取/撤销网络或签名异常）
-    → 调用方必须 fail-closed：本周期禁止新增下单（不是清库）。
+    - 持仓追踪器归属或未过期的同向本地开仓意图 → 接管保留；
+    - 方向冲突、意图超期（> TTL）或无对应本地意图 → 撤销；
+    - 对账读写异常时返回 `(False, ...)` 并 fail-closed 禁止本周期新增下单。
     """
     now_ms = int(now_ms or time.time() * 1000)
     if pending is None:
@@ -123,7 +83,7 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         return False, set()
     if trackers is None:
         trackers = load_trackers()
-    # ⚠️ 第一百三十四刀：读不到意图 ⇒ **fail-closed 且不撤任何单**（理由同上）。
+    # 读不到意图 ⇒ **fail-closed 且不撤任何单**（理由同上）。
     try:
         intents = load_open_intents()
     except Exception as _intents_exc:
@@ -157,11 +117,7 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
             print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} side={side} 原因=追踪器归属")
             kept.add(ord_id)
             continue
-        # 2) 本地开仓意图（决策历史）归属。
-        #    审计(2026-09-13)·PEPE 永动机修复之一：旧 `next(...)` 取**最老**匹配意图——
-        #    当日该标的第一笔意图越过 TTL 后，之后每一轮的新挂单都被误判「周期意图已
-        #    失效」撤销、再被下一轮重新提交（撤旧挂新无限循环，实测 PEPE 10:45~15:15
-        #    六连撤）。现按同标的**最新**意图判归属。
+        # 2) 按同标的最新一条本地开仓意图判定归属
         _same_inst = [i for i in intents if str(i.get("instId")) == inst_id]
         intent = max(_same_inst, key=lambda i: int(i.get("ts", 0) or 0), default=None)
         if intent is not None:

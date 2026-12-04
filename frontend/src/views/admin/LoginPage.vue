@@ -1,16 +1,5 @@
 <script setup lang="ts">
-/**
- * LoginPage.vue · 系统管理员鉴权入口
- * ---------------------------------------------------------------------------
- * 极简高端、通透精致的量化控制台质感（参考 Linear / Apple / Raycast 级工业质感）：
- *   - 居中微发光悬浮毛玻璃工位卡片
- *   - 严谨、专业、克制的排版与信息层级
- *   - 真实高精度控件与平滑交互反馈
- *
- * 行为契约：
- *   auth.login(username, password) → 成功后 router.push('/admin/overview')
- *   失败时呈现 auth.error 提示；提交中禁用并显示「正在验证…」
- */
+/** 系统管理员鉴权登录页（校验后跳转 /admin/overview） */
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -263,7 +252,6 @@ async function handleLogin() {
   font-size: var(--text-xs);
   color: var(--ds-color-text-placeholder);
   cursor: pointer;
-  /* 批 18：热区提到 24px 高（原 29×21 / 22×21） */
   display: inline-flex;
   align-items: center;
   min-height: 24px;
@@ -414,8 +402,7 @@ async function handleLogin() {
   display: flex;
   align-items: center;
 }
-/* 批 97：36px = 右侧 `.auth-eye-btn`（absolute right 6）+ 按钮宽 24 + 间隙 6
-   —— 推导几何，刻意离格。实测按钮 24×24、距右 6。 */
+/* 右侧预留 36px 给密码显隐按钮 .auth-eye-btn */
 .auth-input-pwd-wrap .auth-input {
   padding-right: 36px;
 }

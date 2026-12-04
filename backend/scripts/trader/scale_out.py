@@ -80,10 +80,7 @@ def execute_scale_out_if_eligible(
     if pos_sz <= 0:
         return False, "无持仓"
 
-    # ── 展示口径：一切对外文案只说**钱**（保证金 / 名义额），不说张 ──────────
-    # 用户 2026-09-28 拍板：OKX 的"张"是合约单位，且**各币种的合约面值算法都不一样**
-    # ⇒ 张数不能跨币种比，交易员无法从它判断"这笔占了我多少钱"。张数仍用于
-    # **切分计算**本身（必须），但绝不进入文案。
+    # 对外文案统一使用保证金与名义额（按各币种合约面值换算），不在文案中输出张数
     _lever = float(curr_pos.get("lever", curr_pos.get("leverage", 0.0)) or 0.0) or 1.0
 
     def _margin_of(_sz):
@@ -110,12 +107,7 @@ def execute_scale_out_if_eligible(
     if int(t.get("scale_out_phase", 0) or 0) >= 1:
         return False, "已执行过分批平仓"
 
-    # 1b. 交易所侧 TP1 腿**已成交**的识别（2026-09-29 双腿方案）。
-    #     双腿方案下首批止盈由交易所瞬时执行，本引擎的职责从"平仓"变成"收尾"：
-    #     发现持仓张数掉到 `建仓张数 ×(1−比例)` 及以下 ⇒ 腿已成交，
-    #     于是**不再市价平仓**，只做保本移损 + 台账 + 通知（各一次）。
-    #     旧 tracker 没有 `entry_sz` ⇒ 本轮只补记、不判定（避免把"早已分批过"
-    #     的历史持仓误判成刚成交）。
+    # 1b. 检测交易所侧 TP1 腿是否已成交（持仓张数降至建仓比例以下时直接进入收尾流程）
     px_prec = int(f.get("precision", 2) or 2)
     ratio = max(0.1, min(0.9, float(SCALE_OUT_RATIO or 0.50)))
     try:
@@ -142,9 +134,7 @@ def execute_scale_out_if_eligible(
                 min_sz=min_sz,
             )
 
-    # 2. 计算首批止盈目标价位（TP1）——**冻结**（已有值就用已有值）。
-    #    旧实现每轮用当轮 ATR 重算并覆盖，导致"交易所挂着的 TP1"与"软件判定的
-    #    TP1"随 ATR 漂移而分叉；双腿方案要求两者逐位相同。详见 `tp1.py`。
+    # 2. 计算或复用已冻结的首批止盈目标价位 TP1（与交易所保护腿保持同源，见 tp1.py）
     from scripts.trader.tp1 import freeze_tp1, format_trigger_text
     tp1_px = freeze_tp1(t, entry_px=entry_px, atr=f.get("atr", 0.0), is_long=is_long,
                         prec=px_prec, multiple=float(SCALE_OUT_TRIGGER_ATR or 1.20),
@@ -203,9 +193,7 @@ def execute_scale_out_if_eligible(
 
     if pos_venue == active_venue:
         try:
-            # clOrdId 前缀 `SO`（Scale-Out）：台账侧据此把"首批分批止盈"与
-            # "AI 主动止盈平仓"分开 —— 旧实现只能按盈亏多少 `net_pnl>3.0` **猜**原因，
-            # 于是分批止盈在台账里一直显示成"目标止盈达成"（用户看不出它发生过）。
+            # clOrdId 前缀 SO（Scale-Out），便于台账区分首批分批止盈与常规平仓
             _so_clordid = f"SO{int(time.time())}"
             res = okx_rest.place_order(
                 inst_id,
@@ -317,25 +305,13 @@ def execute_scale_out_if_eligible(
             remark=f"浮盈达到 {trigger_threshold:.2f} 触发首批止盈，锁定现金利润，余仓移损保本",
         ))
 
-    # ⚠️ 2026-09-30（通知单一事实源）：这里**不再**发布 `trade.closed`。
-    #     同一笔分批止盈此前会被**两条独立路径**各发一张卡片：本路径（现场估算，
-    #     且不带手续费/ROI/时长）与台账同步路径（OKX 成交流水口径，带手续费、ROI、
-    #     时长）。实测同一天同一笔出现两条互相矛盾的数字（SUI +28.32 对 +18.11、
-    #     DOGE −35.73 对 −37.71、XRP −30.73 对 −32.63），用户据此认定"数据不对"。
-    #     现在 **只有台账路径**（`sync_full_ledger` → `ledger/notify.py`）发布金额类
-    #     通知 —— 它是唯一握有交易所真实成交价与手续费的口径；本路径的即时信息
-    #     仍通过 `executed_actions` 动作行与追踪器 `stage_desc` 呈现（用户立刻看得到），
-    #     只是不再声称金额。`notify_trade_close` 参数保留以维持注入面（不再调用）。
+    # 成交盈亏通知统一由台账同步链路发送，此处保留 notify_trade_close 形参以兼容调用契约
     _ = notify_trade_close
 
     return True, "首批分批平仓成功"
 
 
-#: 事件流水落点（模块常量：**唯一**，便于用例 patch 到临时目录）。
-#: ⚠️ 真实事故（2026-09-29 本轮）：写成函数内局部路径时，用例无法重定向 ——
-#: 跑一遍测试就往**生产** `data/scale_out_events.jsonl` 里灌进一批夹具行
-#: （`entry_px: 80000 / exit_px: 82000` 这种一眼假的记录），流水失去可信度。
-#: 落成常量后，`patch.object(scale_out, "SCALE_OUT_EVENTS_FILE", tmp)` 即可隔离。
+#: 分批止盈事件流水文件路径（模块级常量，支持测试隔离替换）。
 SCALE_OUT_EVENTS_FILE = Path(__file__).resolve().parents[2] / "data" / "scale_out_events.jsonl"
 #: 生产落点快照（**不随 patch 变化**）：测试防御要拿它比对，否则"patch 到临时目录"
 #: 会被自己判成"仍在写生产"而拒绝。
@@ -343,20 +319,7 @@ _PRODUCTION_EVENTS_FILE = SCALE_OUT_EVENTS_FILE
 
 
 def _append_scale_out_event(record: Dict[str, Any]) -> bool:
-    """把分批止盈事件追加到 `SCALE_OUT_EVENTS_FILE`（只追加，永不重写）。
-
-    为什么单独留一份流水：台账只记"整笔持仓的最终结果"，2026-09-29 实测用户在
-    后台看到的是"目标止盈达成"，**看不出分批发生过**（ARB 那笔前半 +17.09U、
-    余仓保本 +0.00U，被汇总成一行 +21.57U）。这份流水是"分批止盈是否生效"的
-    第一手证据，也是 `/metrics` 的计数来源。
-
-    ⚠️ **测试防御**：这份文件已被登记进 `tests/__init__.py` 的写保护名单
-    （`_PROTECTED_CONFIG_FILES`）—— 用例里若没把 `SCALE_OUT_EVENTS_FILE` patch 到
-    临时目录，`open(..., "a")` 会被测试守卫拦下，日志里留下一行"写入失败"，
-    而**生产流水一个字节都不会动**。本模块不读任何测试专用环境变量（那会把
-    测试的旋钮塞进生产代码，且 `tests/audit/test_env_keys_are_documented.py`
-    要求每个被读取的键都能在 `env.example` 里找到）。
-    """
+    """将分批止盈事件追加写入 `SCALE_OUT_EVENTS_FILE`（只追加，失败仅记录告警）。"""
     try:
         import json as _json
         path = Path(SCALE_OUT_EVENTS_FILE)
@@ -377,19 +340,9 @@ def _finalize_scale_out_after_leg_fill(
     TAKER_FEE_RATE: float, ensure_cloud_position_protection, okx_rest,
     ct_val: float, min_sz: float = 0.01,
 ) -> Tuple[bool, str]:
-    """交易所侧 TP1 腿**已成交**后的收尾（不再市价平仓）。
+    """交易所侧 TP1 腿已成交后的收尾流程（保本移损、余仓保护、台账记录与事件流水写入）。
 
-    与"软件市价平仓"的差别只有一个：成交已经发生，本函数不碰仓位，
-    只做**保本移损 + 余仓保护 + 状态机 + 台账 + 通知 + 流水**。
-
-    ⚠️ `ct_val` 必须由**调用方**传入（它已按"持仓级覆盖 > 合约池"的口径算好）。
-    本函数**不得**再从 `curr_pos` 自取面值：2026-09-30 真机事故的根因就是这里
-    写了 `curr_pos.get("ctVal") or 1.0` —— OKX 持仓记录里**根本没有** `ctVal`
-    （见 `factors.py` 的 `"ctVal": float(p["ctVal"]) if p.get("ctVal") else None`），
-    于是面值静默退化成 1：ETH（面值 0.1）盈亏与手续费被**放大 10×**
-    （+24.33U 报成 +243.28U、手续费 1.02U 报成 10.24U），ARB（面值 10）
-    则被**缩小 10×**（+17.10U 报成 1.84U）。同一 `_cv` 还把"余仓保证金"
-    文案写成 ETH ~2273.85U（真值 ~228U）、ARB ~15.32U（真值 ~151U）。
+    `ct_val` 须由调用方按合约规格传入，禁止回退使用 `curr_pos.get("ctVal")`。
     """
     tp1_px = float(t.get("scale_out_tp") or 0.0)
     # 尺寸精度按 min_sz 派生，绝不用价格精度 px_prec（BTC tickSz=0.1 精度为 1，会把 0.015 张抹成 0）
@@ -472,12 +425,7 @@ def _finalize_scale_out_after_leg_fill(
                     f"余仓保本止损 {breakeven_sl}"),
         ))
 
-    # ⚠️ 2026-09-30（通知单一事实源）：这里**不再**发布 `trade.closed`。
-    #     这是本轮真机事故的现场：本路径用 `tp1_px` 近似成交价、且**当时面值取错**
-    #     （ETH 报 +243.28U / 手续费 10.24U，真值 +24.33U / 1.02U），而台账路径
-    #     稍后（≤1 分钟）会用 OKX 真实成交价发一条正确卡片 ⇒ 用户同时收到两条、
-    #     数字差 10×。金额类通知一律由台账路径发布；本路径的"腿已成交 + 保本移损"
-    #     信息由上面的 `executed_actions` 动作行与追踪器 `stage_desc` 承载。
+    # 成交盈亏通知统一由台账同步链路发送，此处保留 notify_trade_close 形参以兼容调用契约
     _ = notify_trade_close
 
     return True, "首批止盈腿已成交，收尾完成"

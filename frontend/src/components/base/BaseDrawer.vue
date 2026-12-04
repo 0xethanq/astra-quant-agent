@@ -26,7 +26,6 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 
 const panel = ref<HTMLElement | null>(null);
 
-/* 批 42：与 BaseDialog / TrajectoryPanel 共用同一份焦点管理（见 useModalFocus 头注）。 */
 const { sync: syncModalFocus, release: releaseModalFocus } = useModalFocus(panel, () => emit('close'));
 
 watch(() => props.open, syncModalFocus);

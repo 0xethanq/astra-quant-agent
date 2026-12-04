@@ -1,36 +1,4 @@
-/**
- * 一次性取数 + loading / error / 重取（结构优化 F2）。
- *
- * ## 为什么有它
- *
- * 20 个管理页里有 17 个各写一遍同样的样板：
- * ```ts
- * const data = ref<any>(null); const loading = ref(true); const errText = ref('')
- * async function load() {
- *   loading.value = true
- *   try { data.value = await api('/api/v1/xxx'); errText.value = '' }
- *   catch (e: any) { errText.value = e.message }
- *   finally { loading.value = false }
- * }
- * onMounted(load)
- * ```
- * 实测 catch 数量：LlmPage 13、SecurityPage 11、NotifyPage 10、PromptStudioPage 10……
- * 更麻烦的是错误处理策略**各页不一**：有的吞、有的 toast、有的只 console。
- *
- * 本 composable 把这段收成一行，并统一策略：错误一律进 `error`（页面照旧渲染），
- * 是否额外提示由 `onError` 决定。
- *
- * ## 与 `useApi` 的关系
- *
- * `useApi()` 的 `loading`/`error` 是**该实例共享**的（多请求会互相覆盖），
- * 所以各页才要自己再写一份。`useResource` 内部新建一个 `useApi()` 实例，
- * 只做 HTTP，不读它的 loading/error —— 每个资源有自己的状态。
- *
- * ## 竞态
- *
- * `reload()` 用自增序号守卫：慢的旧响应不会覆盖后发的新响应。
- * （旧样板没有这层保护，切标的/连点刷新时会出现"旧数据盖新数据"。）
- */
+/** 一次性或轮询资源拉取 composable（内置递增 seq 防竞态覆盖，每资源独立状态） */
 import { getCurrentScope, onScopeDispose, ref, type Ref } from 'vue'
 import { useApi } from './useApi'
 

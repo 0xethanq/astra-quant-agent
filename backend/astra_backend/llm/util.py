@@ -1,6 +1,5 @@
 """仪表盘/LLM 通用小工具：原子写与密钥打码。
 
-结构优化阶段 2（B4）从 astra_backend/llm_manager.py 迁出，
 llm_manager 保留同名重导出以维持既有导入路径。
 """
 from __future__ import annotations
@@ -34,7 +33,6 @@ def _atomic_write_json(path: Path, data: Any) -> None:
 def mask_secret(value: str, visible: int = 4) -> str:
     """凭证脱敏 —— **转发到单一事实源** `astra_backend.redact.mask`。
 
-    结构优化阶段 4·B3 第四十九刀：与 `astra_backend.settings_store.mask`
     原先各有一份逐字节相同的实现，现已收敛。
 
     ⚠️ 名字**必须**保留在 `astra_backend/llm/util.py` 并继续被

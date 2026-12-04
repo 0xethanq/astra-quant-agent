@@ -1,15 +1,5 @@
 <script setup lang="ts">
-/**
- * AuditPage.vue · 操作审计工位
- * ---------------------------------------------------------------------------
- * 骨架：
- *   共享 PageHeader（治理徽章 + 刷新）
- *   → 审计统计带（记录总数 / 成功 / 异常 / 最近留痕）
- *   → 审计流水日志面板（时间 · 动作 · 状态徽章 · 操作者 + 详情），行点击穿透
- *   → BaseDialog 详情（结构化头部 + 原始 JSON），搜索 + 状态筛选
- *
- * 后端契约（逐字未改）：GET /api/v1/admin/audit?limit=200 → { records:[{timestamp,action,status,detail}] }
- */
+/** 操作审计日志页 */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 import { fmtDateTime } from '../../utils/format';
 import { ref, computed, onMounted } from 'vue'
@@ -76,9 +66,7 @@ function statusIcon(s: string) {
   if (BAD_STATUSES.includes(s)) return Ban
   return HelpCircle
 }
-/** 状态文案：查表本地化，未登记的枚举**原样回退**（不吞数据）。
- *  批 27：此前直接把 `r.status` 印在徽章上，于是同一页 KPI 带写「成功 / 异常」、
- *  表格里却是 `success / failed`，中英混排。 */
+/** 状态文案：查表本地化，未登记枚举原样回退 */
 function statusLabel(s: string): string {
   return t(`admin.audit.status.${s}`, s)
 }
@@ -96,7 +84,6 @@ const FILTERS = computed(() => [
   { key: 'bad' as const, label: t('admin.audit.filterFailed') },
 ])
 
-/* 批 66：状态筛选分段的漫游 tabindex 与方向键导航。 */
 const { setRef: setFilterRef, onKeydown: onFilterKey, roving: filterRoving } = useRovingTabs(
   () => FILTERS.value.length,
   (i) => { statusFilter.value = FILTERS.value[i].key },
@@ -149,7 +136,7 @@ onMounted(load)
       </template>
     </PageHeader>
 
-    <!-- 拉取失败（旧版无错误位：请求抛错时页面停在空白） -->
+    <!-- 列表加载失败错误提示 -->
     <div v-if="loadError && !records.length" role="alert" class="state-block is-error">
       <span class="state-icon"><AlertTriangle :size="17" /></span>
       <p class="state-title">{{ t('common.loadFailed') }}</p>

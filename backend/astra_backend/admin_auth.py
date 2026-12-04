@@ -72,7 +72,7 @@ class AdminAuthStore:
         # ⚠️ 默认值**不能**写成 `path: Path = DB_PATH`：默认参数在**类定义（import）期**
         # 求值并永久绑定，于是测试沙箱重定向 `admin_auth.DB_PATH` 对它**完全无效**
         # ——`astra_backend/dependencies.py:30` 的 import 期 `AdminAuthStore()` 会照样
-        # 连生产 `data/astra_admin.db`（本刀实测：一次全量 pytest 连 6 次）。
+        # 连生产 `data/astra_admin.db`。
         # 改成调用期读模块常量：生产语义逐位不变（默认仍是 DB_PATH），沙箱可重定向。
         self.path = path if path is not None else DB_PATH
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -148,10 +148,7 @@ class AdminAuthStore:
 
     def login(self, username: str, password: str) -> dict[str, Any]:
         now_epoch = int(time.time())
-        # 审计D(2026-09-13)·枚举面收口：旧实现四种失败各发不同文案（停用/锁定倒计时/
-        # 剩余次数/通用）——计时侧信道做了哑元哈希，**文案侧信道却直接标出「该账号
-        # 存在」**，等于送攻击者一份账号名单。现对外一律同一句话；真实原因只进
-        # stderr（IP 级 login_guard 与审计日志不受影响，锁定机制照旧执行）。
+        # 对外统一返回通用错误信息避免账号枚举，真实拒绝原因仅记入 stderr 与审计日志
         generic = "账号或密码错误"
         reason = generic
         failure_message = ""

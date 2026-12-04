@@ -70,28 +70,11 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
 COUNCIL_CONFIG_FILE = DATA_DIR / "council_config.json"
 
-# 审计 P2-14：CIO 裁决最低预算（秒）——唯一会被真正执行的输出
-# 60s 总预算在真实网关 RT（单席 20~250s、参谋并行+CIO 至少两段串行）下必然整体
-# 超时静默降级（50 周期 0 成功实测，2026-09-10）；240s 兼顾决策时效与调度器 600s 硬超时。
-# 审计 P2-13：超时预算单一事实源。旧实现三套默认（schemas 60 / 本模块 240 / 前端 240）
-# 且只有导入路径夹取 → 手改配置文件写 5000 会被原样当预算用，撞上调度器 600s 击杀。
-
-
-
-
-
-
-
-
-
-
-
+# 委员会超时预算常量由 council/policy.py 统一声明，兼顾参谋并发与调度器硬超时。
 
 
 def _locked_council(fn):
-    """装饰器（审计 P2-6）：council_config.json 是 RMW 目标，一次辩论会重写多次；
-    旧实现无锁 → 面板保存与辩论写回互相覆盖（席位提示词丢失的复现路径之一）。
-    使用可重入 file_lock，嵌套 save_council_config 不会自锁。"""
+    """装饰器：council_config.json 是 RMW 目标，一次辩论会重写多次；"""
     @functools.wraps(fn)
     def _wrapper(*args, **kwargs):
         with file_lock(COUNCIL_CONFIG_FILE):
@@ -104,7 +87,7 @@ def _atomic_write_json(file_path: Path, data: Any) -> None:
     temp_dir = file_path.parent
     with tempfile.NamedTemporaryFile("w", dir=temp_dir, delete=False, encoding="utf-8") as tf:
         json.dump(data, tf, ensure_ascii=False, indent=2)
-        # 第一百五十四刀：与另外 5 个原子写辅助统一 —— rename 前 fsync，
+        # 与另外 5 个原子写辅助统一 —— rename 前 fsync，
         # 否则断电可能留下空/截断文件（rename 的原子性管不了数据是否已落盘）
         tf.flush()
         os.fsync(tf.fileno())
@@ -112,17 +95,9 @@ def _atomic_write_json(file_path: Path, data: Any) -> None:
     os.replace(temp_name, file_path)
 
 
-
-
 @_locked_council
 def load_council_config() -> Dict[str, Any]:
-    """读取委员会配置；**绝不**用工厂默认覆盖可解析的用户文件。
-
-    审计 P1-4a：旧实现两道静默覆盖（读闸白名单不匹配 / JSON 损坏）都是
-    `except: pass` → 落到 `_atomic_write_json(default)`，用户自写提示词无声蒸发。
-    现在：可解析 → 原样返回（结构问题只打警告标记，由写闸/UI 提示）；
-    损坏 → 先备份成 `council_config_corrupt_*.json` 再重建默认（留痕可恢复）。
-    """
+    """读取委员会配置；**绝不**用工厂默认覆盖可解析的用户文件。"""
     if COUNCIL_CONFIG_FILE.is_file():
         try:
             with open(COUNCIL_CONFIG_FILE, "r", encoding="utf-8") as f:
@@ -133,7 +108,7 @@ def load_council_config() -> Dict[str, Any]:
                     data["consensus_mode"] = DEFAULT_CONSENSUS_MODE
                 problem = validate_council_roles(data.get("roles"))
                 if problem:
-                    # 保留用户数据，只标记（旧实现在这里直接覆盖成工厂默认）
+                    # 保留用户数据，只标记
                     data["config_warning"] = f"委员会配置结构异常：{problem}；已保留原文件，请在面板补齐仲裁官席位"
                 if _migrate_untouched_preset_prompts(data):
                     data["updated_at"] = datetime.now(_BJ).isoformat(sep=" ", timespec="seconds")
@@ -170,13 +145,13 @@ def save_council_config(config: Dict[str, Any], *, enforce_models: bool = True) 
     if not isinstance(roles, dict) or not roles:
         raise ValueError("委员会至少需要包含角色配置")
 
-    # 审计 P1-4a：读写两侧共用同一校验，杜绝"写得进、读不回"的白名单漂移
+    # 读写两侧共用同一校验，杜绝"写得进、读不回"的白名单漂移
     problem = validate_council_roles(roles)
     if problem:
         if "仲裁官" in problem:
             raise ValueError("委员会必须保留至少一位首席终审仲裁官/交易总监(CIO)！")
         raise ValueError(f"委员会配置不合法：{problem}")
-    # 审计 P1-4b：不允许再写出"查不到就静默回落主脑"的席位绑定
+    # 不允许再写出"查不到就静默回落主脑"的席位绑定
     previous: Dict[str, Any] = {}
     try:
         # 只用真路径读旧配置：隔离执行类测试会把 COUNCIL_CONFIG_FILE 换成 MagicMock，
@@ -219,7 +194,7 @@ def save_council_config(config: Dict[str, Any], *, enforce_models: bool = True) 
     if mode not in VALID_CONSENSUS_MODES:
         mode = DEFAULT_CONSENSUS_MODE
     config["consensus_mode"] = mode
-    # 审计 P2-13：超时预算在任何写入口都夹到 [MIN, MAX]（含直接改文件后保存的路径）
+    # 超时预算在任何写入口都夹到 [MIN, MAX]（含直接改文件后保存的路径）
     config["timeout_seconds"] = clamp_council_timeout(config.get("timeout_seconds", DEFAULT_COUNCIL_TIMEOUT))
 
     config["updated_at"] = datetime.now(_BJ).isoformat(sep=" ", timespec="seconds")
@@ -351,30 +326,18 @@ def import_council_config(payload: Dict[str, Any]) -> Dict[str, Any]:
         "consensus_mode": saved.get("consensus_mode", DEFAULT_CONSENSUS_MODE),
         "timeout_seconds": saved.get("timeout_seconds", DEFAULT_COUNCIL_TIMEOUT),
         "backup_file": backup_file,
-        # 审计 P1-4b：跨机导入里本机没有的模型一律清空（=跟随主脑），并在此点名
+        # 跨机导入里本机没有的模型一律清空（=跟随主脑），并在此点名
         "cleared_model_bindings": saved.get("cleared_model_bindings") or [],
     }
 
 
-
-
-
-
 @_locked_council
 def apply_preset_suite(suite_id: str) -> Dict[str, Any]:
-    """薄壳：调用时解析门面模块全局，使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.council.presets（结构优化阶段 2 / B5 第二刀）。
-    """
     return _core_apply_preset_suite(load_council_config, save_council_config, suite_id)
 
 
 @_locked_council
 def reset_role_template(role_id: str) -> Dict[str, Any]:
-    """薄壳：调用时解析门面模块全局，使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.council.presets（结构优化阶段 2 / B5 第二刀）。
-    """
     return _core_reset_role_template(load_council_config, save_council_config, role_id)
 
 
@@ -386,10 +349,6 @@ def _call_single_trader(
     timeout: float = 20.0,
     runtime_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """薄壳：调用时解析门面模块全局，使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.council.debate（结构优化阶段 2 / B5）。
-    """
     return _core__call_single_trader(resolve_seat_model, role_id, role_spec, market_prompt, master_constitutional_rules, timeout, runtime_context)
 
 
@@ -402,10 +361,6 @@ def _call_single_trader_critique(
     timeout: float = 15.0,
     runtime_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """薄壳：调用时解析门面模块全局，使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.council.debate（结构优化阶段 2 / B5）。
-    """
     return _core__call_single_trader_critique(resolve_seat_model, role_id, role_spec, my_proposal, peer_proposals, master_constitutional_rules, timeout, runtime_context)
 
 
@@ -415,8 +370,4 @@ def execute_council_debate(
     timeout: float = 240.0,
     runtime_context: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """薄壳：调用时解析门面模块全局，使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.council.debate（结构优化阶段 2 / B5）。
-    """
     return _core_execute_council_debate(load_council_config, resolve_seat_model, _call_single_trader, _call_single_trader_critique, market_prompt, original_system_prompt, timeout, runtime_context)

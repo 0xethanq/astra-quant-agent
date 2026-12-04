@@ -43,8 +43,7 @@ router = APIRouter(tags=["llm"])
 def admin_get_llm_models(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     require_admin_header(x_astra_session=x_astra_session)
     payload = load_llm_config(mask_keys=True)
-    # 结构自检随配置一起下发：界面要给每条模型打"可用性徽标"，否则三条并列显示、
-    # 其中两条是死的（无密钥 / 供应商不存在）也看不出来（2026-09-29 实测）。
+    # 附带静态结构自检结果供界面展示各模型可用性状态
     payload["model_health"] = audit_llm_config(payload, SUPPORTED_FORMATS)
     return payload
 

@@ -1,34 +1,6 @@
 <script setup lang="ts">
-/**
- * `embedded`（2026-09-30 后台精简）：本页被吸收为宿主页的一个页签时为真。
- * 宿主页负责大标题与页签标签，本页 PageHeader 降级为紧凑行（说明收起），
- * 但 #actions 里的按钮原样渲染 —— 被吸收页的按钮一个都不能丢。
- */
+/** 策略版本快照与归档回滚页（embedded=true 时作为系统设置子页签渲染） */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
-/**
- * PolicySnapshotPage.vue · 策略版本快照工位
- * ---------------------------------------------------------------------------
- * 骨架（推倒重来）：
- *   旧 = 自带图标的巨型头部卡 + 三格身份条 + **四张各自带彩色图标方块的单元卡**
- *        + 归档版本库 + 手写遮罩归档弹窗
- *   新 = 共享 PageHeader（动作集中）→ 策略身份带（4 项事实，含整包哈希）
- *        → **四大策略单元收进单一面板的 4 行矩阵**（图标中性化、明细横向排布）
- *        → 归档版本库（行式清单 + 空态/骨架）→ BaseDialog 归档对话框
- *
- * 关键结构变化：四张重复了四遍「彩色图标块 + 边框 + 页脚说明框」的单元卡，
- * 改为**一个面板里的四行**，每行按 `单元 | 关键明细(4 项) | 进入` 三段排布。
- * 四个单元的结构因此变成**一份数据驱动的模板**（`units` computed），
- * 而不是四段复制粘贴的模板代码。
- *
- * 后端契约（逐字未改）：
- *   GET    /api/v1/admin/policy/current-snapshot
- *   GET    /api/v1/admin/policy/archives
- *   POST   /api/v1/admin/policy/archive    { name, description }
- *   POST   /api/v1/admin/policy/restore    { policy_hash }
- *   DELETE /api/v1/admin/policy/archive/{hash}
- *
- * ⚠️ 归档标识口径未动：一律优先 `package_hash`，历史归档（无该字段）退回 `policy_hash`。
- */
 import { fmtDateTime, utcStrToBj } from '../../utils/format';
 import { useToast } from '../../composables/useToast';
 import { useConfirm } from '../../composables/useConfirm';
@@ -59,11 +31,7 @@ const deleting = ref<string | null>(null);
 const snapshotData = ref<any>(null);
 const archives = ref<any[]>([]);
 
-/**
- * 归档标识（批1 P0-3）：归档文件按「整包标识」命名，四单元 policy_hash 看不到
- * 风控/路由 —— 只差风控的两个版本会同 policy_hash。展示/回滚/删除/「当前正在运行」
- * 判定一律优先用 package_hash，历史归档（无该字段）退回 policy_hash。
- */
+/** 归档标识优先使用整包 package_hash（涵盖风控与路由变化），旧归档回退至 policy_hash */
 function arcKey(arc: any): string {
   return String(arc?.package_hash || arc?.policy_hash || '');
 }
@@ -185,9 +153,7 @@ function v(x: any): string {
 }
 
 /**
- * 三大策略单元：**一份数据驱动的模板**。
- * 2026-10：`interceptor`（决策插件管线）单元随策略插件系统整套裁撤而移除。
- * tone: 'up' 表示该值属于"守卫已生效"的肯定态，走语义绿。
+ * 三大策略单元定义模板（tone: 'up' 表示守卫已生效的肯定状态）。
  */
 const units = computed(() => {
   const u = snapshotData.value?.snapshot?.units || {};
@@ -428,8 +394,6 @@ onMounted(() => {
       </section>
     </template>
 
-    <!-- 拉取失败：透出真实原因（此前这里显示一句通用的「网络异常」，
-         401/500 之类的真实原因只存在于 toast 里，toast 一消失就无从查起）。 -->
     <BaseEmpty
       v-else-if="errorMsg"
       :text="t('admin.policySnapshot.err.fetchFailed')"
@@ -443,9 +407,7 @@ onMounted(() => {
       </template>
     </BaseEmpty>
 
-    <!-- 批 72：拉取**成功**但后台尚无快照 —— 这是「没有数据」，不是「拉取失败」。
-         此前它落进上面的失败分支，页面会声称「获取策略版本快照失败 + 网络异常」，
-         把一次正常响应谎报成故障，运维会去排查根本不存在的网络问题。 -->
+    <!-- 请求成功但暂无归档快照（与失败分支区分） -->
     <BaseEmpty
       v-else
       :text="t('admin.policySnapshot.emptySnapshot')"
@@ -602,8 +564,6 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap:4px;
-  /* 批 18：原热区 59×17px，低于可点下限；用负外边距抵消内边距，
-     视觉位置不变，命中区变成 24px 高 */
   padding: 4px 8px;
   margin: -4px -8px;
   border-radius: var(--r-xs);

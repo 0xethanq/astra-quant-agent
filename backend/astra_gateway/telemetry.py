@@ -47,11 +47,7 @@ class ModelCallTelemetry:
             or (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
             or (usage.get("input_tokens_details") or {}).get("cached_tokens")
         )
-        # 三态判定（2026-09-29 事故后固化）：**不可判定 ≠ 0**。
-        #   hit        上游明确上报命中（cached > 0）
-        #   miss       上游明确上报了缓存字段但为 0
-        #   unreported 响应体里根本没有缓存字段（如 /chat/completions 无命中时整段省略）
-        # 旧实现把后两者一律打印成「缓存: 0」，导致"还是 0 缓存"既不能证实也不能证伪。
+        # 缓存状态三态判定：hit（cached>0）/ miss（显式上报 0）/ unreported（响应未携带缓存字段）
         cache_reported = bool(usage.get("cache_reported")) or cached_raw is not None
         try:
             cached_tokens = int(cached_raw) if cached_raw is not None else 0

@@ -1,13 +1,4 @@
-/* =========================================================================
-   ASTRA Admin Workbench Design Layer (.wb / .auth-page) · v9.2.0
-   -------------------------------------------------------------------------
-   设计与材质规范：
-     · 严格对齐 Signal Orange (#ff5e2b / #e04819) + Swiss Carbon / Warm Paper
-     · 正文与表单统一 --text-base (14px)；AI 对话与读物 --text-md (15px)
-     · 次级标签与表头可读下限 --text-xs (13px)
-     · 去"框套框"：透明通透 .card-head + 呼吸留白 + 细线分层
-     · 全作用域限定在 .wb 下，保持公开实盘大屏零扰动
-   ========================================================================= */
+/* 后台工作台布局与控件覆盖 (.wb) */
 
 .wb .card-head {
   background-color: transparent;
@@ -77,8 +68,7 @@
   text-transform: none;
 }
 
-.wb .badge,
-.wb .chip {
+.wb .badge {
   height: var(--sp-8);
   padding: 0 var(--sp-3);
   font-size: var(--text-4xs);
@@ -133,7 +123,7 @@
   font-weight: 600;
 }
 
-/* 后台标准两栏设置行与内容面板（供多个 Admin 页复用） */
+/* 后台标准两栏设置行与内容面板 */
 .wb-panel-body {
   padding: var(--ds-space-4);
   display: flex;
@@ -190,13 +180,17 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-4);
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
 }
 
-.wb-toggle-row + .wb-toggle-row {
-  margin-top: var(--ds-space-2);
+.wb-toggle-row:first-child {
+  padding-top: 0;
+}
+
+.wb-toggle-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .wb-toolbar {
@@ -219,7 +213,7 @@
   }
 }
 
-/* BaseTabs 在后台控制台的舒展尺度 */
+/* BaseTabs 后台尺度 */
 .wb .wb-tabs-wrap {
   margin-top: calc(-1 * var(--sp-2));
 }

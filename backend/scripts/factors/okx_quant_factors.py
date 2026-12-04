@@ -1,79 +1,13 @@
-"""OKX 核心量化因子引擎（7 梯队）—— 替代"微积分/定积分/概率论"数理噱头。
+"""OKX 核心量化因子引擎（7 梯队：T0 ~ T4）。
 
-## 为什么新增这个模块
+提供衍生品持仓与费率（T0）、主动订单流 CVD/Taker（T0.5）、盘口 OBI 与深度比（T1）、
+期权微观结构（T1.5）、交割基差与借贷利率（T2）、VWAP/VPVR 筹码分布（T3）及
+MACD/RSI 动量特征（T4）的采集与纯函数计算。
 
-旧因子库的 Pillar 6/7/8 把离散 K 线序列套上连续物理学的导数与积分
-（速度 v、加速度 a、冲量 I、做功 E、偏离面积 A、条件延续概率、高阶矩），
-再让大模型据此裁决多空。实盘复盘显示：这些量**噪音大、滞后、且没有可交易的
-经济学含义** —— 真正决定盈亏的是**资金博弈、清算踩踏、订单流意图与筹码成本中枢**。
-
-本模块落地 `okx_factor_library.md` 的 7 梯队因子，并给出经研究标定的时段与参数：
-
-| 梯队 | 因子分类 | 本模块落地的因子 | 数据来源（**逐个实测过**） |
-|---|---|---|---|
-| T0 | 衍生品持仓与杠杆 | 当期资金费率 / 预测资金费率 / OI 总量 / 1H ΔOI / 全网账户多空比 / **精英账户多空比** / **精英持仓多空头寸比** / 清算脉冲 | OKX 公开 REST |
-| T0.5 | 主动流动性与订单流 | 5M/1H CVD、Taker 买卖比、CVD 量价背离 | OKX Rubik 公开 REST |
-| T1 | 盘口与微观清算结构 | 订单簿失衡度 OBI、Top5/Top20 深度比、有效点差 bps | OKX 公开 REST |
-| T1.5 | 期权微观结构 | ATM IV、25d Risk Reversal 偏度、**Put/Call OI 比** | OKX 公开 REST（仅 BTC/ETH） |
-| T2 | 结构与宏观资金利差 | 季度交割合约基差年化率、杠杆借贷利率 | OKX 公开 REST（仅 BTC/ETH） |
-| T3 | 筹码分布与统计中枢 | 24H 滚动 VWAP、±1σ/±2σ 带、VPVR 筹码密集峰 POC | **本地 K 线计算** |
-| T4 | 动量确认与波动挤压 | 1H MACD(12,26,9) 柱/加速度/顶底背离、1H+15M RSI(14) 动态区间、布林带宽挤压 | **本地 K 线计算** |
-
-### 实测确认的官方端点（2026-10 逐条 curl 验证）
-
-| 用途 | 端点 |
-|---|---|
-| 资金费率（含 `nextFundingRate`） | `/api/v5/public/funding-rate` |
-| OI 快照 | `/api/v5/public/open-interest` |
-| **ΔOI 官方小时序列** | `/api/v5/rubik/stat/contracts/open-interest-history?instId=…&period=1H` → `[ts, oi, oiCcy, oiUsd]` |
-| 全网账户多空比 | `/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=…` |
-| **精英账户多空比** | `/api/v5/rubik/stat/contracts/long-short-account-ratio-contract-top-trader?instId=…` |
-| **精英持仓多空头寸比** | `/api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader?instId=…` |
-| CVD / Taker 比 | `/api/v5/rubik/stat/taker-volume?ccy=…&instType=CONTRACTS` |
-| 清算明细 | `/api/v5/public/liquidation-orders?instType=SWAP&uly=…&state=filled` |
-| **Put/Call OI 比** | `/api/v5/rubik/stat/option/open-interest-volume-ratio?ccy=…` → `[ts, oiRatio, volRatio]` |
-| 期权链（IV / Delta / fwdPx） | `/api/v5/public/opt-summary?instFamily=…` |
-| 季度合约元数据与价格 | `/api/v5/public/instruments?instType=FUTURES&uly=…` + `/api/v5/market/ticker` |
-| 指数价（基差基准） | `/api/v5/market/index-tickers?instId=…` |
-| 杠杆借贷利率 | `/api/v5/public/interest-rate-loan-quota` |
-
-> **列不出来的两项，如实标注**：`Liquidation Heatmap`（清算热力密集区距离）是
-> 第三方由清算数据反推的构造物，OKX 官方不提供；`Max Pain` 需要"按行权价的 OI"
-> 分布接口（`option/open-interest-volume-strike` 实测返回 400，参数口径未公开），
-> 故一律显式返回 `--` + reason，**不用 0 冒充**。
-
-## ⚠️ 顺手修掉一个真缺陷：Taker 买卖列被读反了
-
-OKX 官方文档原文：*"The data returned will be arranged in an array like this:
-`[ts, sellVol, buyVol]`"* —— 即**索引 1 是卖出、索引 2 是买入**。
-旧门面写的是 `b_vol = data[0][1]; s_vol = data[0][2]`，于是提示词里的
-「5M主动吃单净差」**符号整体颠倒**（主动买入被显示成净卖出）。
-本模块按官方口径读取，并由测试钉住。
-
-## 时段与参数标定（研究结论，写在常量里可测）
-
-- **MACD 基准参数 = (12, 26, 9)，跑在 1H**：加密市场 24/7 交易，但过快参数
-  （5,13,3）在日内震荡里频繁假交叉；标准参数是机构共识最强、假信号最少的一档。
-- **RSI(14) 跑 1H 与 15M**：静态 30/70 在单边趋势里必然失效（牛市 RSI 长期
-  65~80，照 70 做空必被扫）。故本模块输出 **情境自适应区间** `rsi_zone`
-  （多头 38~52 低吸区 / 空头 46~62 做空区 / 箱体 32/68 极值区）。
-- **VWAP 窗口 = 24H（96 根 15M）**，价值区 = VWAP ± 1.0σ（约 70% 成交量），
-  统计极值带 = VWAP ± 2.0σ（约 95%）；**VPVR 用 30 个价格桶**取最大成交量桶中点作 POC。
-- **ΔOI 用 OKX `open-interest-volume` 官方小时序列**（不是自己攒快照），
-  与 1H 价格变动组成**衍生品四象限**（真突破 / 空头回补 / 真跌破 / 多头清算）。
-
-## 契约（三条，必须守住）
-
-1. **取数失败 = 显式缺失**：任何接口失败一律回落到默认结构里的 `--` / `available=False`
-   / 中性值，并在 `reason` 里写明原因；**绝不用 0 或 50 冒充真实信号**
-   （那会让前端把"没有数据"渲染成"信号中性"）。
-2. **K 线一律 newest-first 传入**（OKX 原始顺序），模块内部 `reversed` 成时间正序；
-   忘了 reverse 不会报错，只会静默算错 —— 与 `candles_15m.py` 同一约定。
-3. **纯计算与取数分离**：`compute_*` / `classify_*` 全部是离线可测的纯函数；
-   `fetch_*` 才碰网络，并带 TTL 缓存避免同一轮多标的重复打同一个池级接口。
-
-> ⚠️ 本模块**不 import 门面**（`scripts/factor_library.py`），只被门面调用。
-> 门面里的 `patch.object(fetch_candles)` 缝不受影响：K 线仍由门面取回后传进来。
+约定：
+- 取数失败一律返回 `--` / `None` / `available=False`，不以中性值冒充真实信号；
+- 传入 K 线为 newest-first 顺序，计算函数内部转为时间正序；
+- 本模块仅被 `scripts/factor_library.py` 调用，不反向导入调用方以维持单向依赖。
 """
 
 from __future__ import annotations
@@ -523,11 +457,7 @@ def detect_divergence(closes: Sequence[float], oscillator: Sequence[float],
 
 def classify_macd_momentum_state(macd_hist: Optional[float],
                                  macd_accel: Optional[float]) -> str:
-    """MACD 柱与加速度组成的四态动能（供形态与提示词直接引用）。
-
-    ⚠️ 缺失（`None`）⇒ `INSUFFICIENT_DATA`，**不许**退化成 `NEUTRAL`
-    —— 那会被读成"真实的中性动量"（2026-10「不许假数据」审计）。
-    """
+    """MACD 柱与加速度组成的四态动能（输入缺失时返回 INSUFFICIENT_DATA）。"""
     if macd_hist is None or macd_accel is None:
         return "INSUFFICIENT_DATA"
     h = _sf(macd_hist)
@@ -540,24 +470,7 @@ def classify_macd_momentum_state(macd_hist: Optional[float],
 
 
 def compute_macd_factors(closes_1h: Sequence[float], price: float = 0.0) -> Dict[str, Any]:
-    """1H MACD 因子块（柱、加速度、四态、顶底背离）。
-
-    ## 为什么要输出"占现价 %"（2026-10 实盘暴露的展示事故）
-
-    MACD 柱/加速度都是**价格单位**的量：BTC 柱=27.88，而 ARB 柱=−1.8e−05。
-    前端按两位小数渲染 ⇒ ARB/DOGE 显示成 `-0.00 / 0.00`，看上去像"没有动能"
-    （实盘截图就是这样）。而两者其实是同一量级的信息（ARB 柱/价 = −0.0089%）。
-
-    ⇒ 同时给出**归一化**口径 `macd_hist_pct` / `macd_accel_pct`（柱 ÷ 现价 × 100），
-    使 6 个标的可横向比较、且不受价格量级影响。价格缺失（≤0）时归一化键给 `None`
-    —— 与全仓"缺失即缺失"同纪律，不用 0 冒充。
-
-    ⚠️ **K 线不足时不许给 0**（2026-10 实测踩到）：MACD(12,26,9) 需要
-    `slow + signal = 35` 根收盘价；调用方若只取 24 根，原实现会静默返回
-    「柱=0、加速度=0、态=NEUTRAL」—— 那会被下游读成**真实的中性动量**
-    （实盘快照里就是这样：BTC 1H MACD 恒为 0，而 RSI 正常）。
-    现在改为显式缺失：数值键 `None`、状态 `INSUFFICIENT_DATA`。
-    """
+    """计算 1H MACD 因子（含柱、加速度、占现价百分比归一化指标、四态与背离）。"""
     dif, dea, hist = macd_series(closes_1h)
     px = _sf(price)
     if len(hist) < MACD_SLOW + MACD_SIGNAL:
@@ -581,16 +494,7 @@ def compute_macd_factors(closes_1h: Sequence[float], price: float = 0.0) -> Dict
 
 
 def mark_momentum_missing(factors: Dict[str, Any]) -> None:
-    """T4 输入缺失时把 `trend_momentum` 的 MACD/RSI 键**显式标缺失**。
-
-    ⚠️ 2026-10 实盘：调用点原先是 `if closes_1h: apply_momentum_tier(...)`，**没有 else**
-    ⇒ 1H K 线取不到时，`trend_momentum` 会留着 `build_default_factors` 的伪中性默认值
-    （柱=0.0、加速度=0.0、RSI=50.0、态=NEUTRAL）并被下游当成**真实的中性动量**读走
-    （看板上表现为"柱 0.00 / RSI 50"，看着像没动能，其实是没数据）。
-
-    同一个教训在 `compute_macd_factors` 里已经吃过一次（K 线不足 ⇒ 返回 None +
-    `INSUFFICIENT_DATA`）；这里补齐**调用点**那一层。
-    """
+    """T4 输入缺失时将 `trend_momentum` 的 MACD/RSI 键显式标为缺失。"""
     tm = factors.setdefault("trend_momentum", {})
     for key in ("macd_dif", "macd_dea", "macd_hist", "macd_accel",
                 "macd_hist_pct", "macd_accel_pct"):
@@ -619,13 +523,7 @@ def mark_volume_profile_missing(factors: Dict[str, Any]) -> None:
 
 
 def classify_rsi_zone(rsi: float, trend: str) -> str:
-    """情境自适应 RSI 区间（静态 30/70 在单边趋势里必然失效）。
-
-    2026-12 实证优化（破除 4H 强单边 + 1H 超买/超卖双向死锁）：
-    - 多头大势：`32~52` 回踩低吸区 / `52~65` 健康运行区 / `65~78` 顺势限价埋伏区（禁市价追多，允许下方结构位挂回踩限价多单）/ `>78` 极端超买禁追区；
-    - 空头大势：`48~68` 反弹做空区 / `35~48` 健康运行区 / `22~35` 顺势限价埋伏区（禁市价追空，允许上方结构位挂反抽限价空单）/ `<22` 极端超卖禁追区；
-    - 箱体震荡：`<=32` 超跌区 / `>=68` 超买区 / 其余中性。
-    """
+    """情境自适应 RSI 区间（按多头/空头/震荡体制动态划分阈值）。"""
     if rsi is None:
         return "INSUFFICIENT_DATA"      # 缺失不许退化成"中性区间"
     r = _sf(rsi)
@@ -698,7 +596,7 @@ def compute_rsi_factors(closes_1h: Sequence[float], closes_15m: Sequence[float],
         vals = [_sf(c) for c in closes]
         if len(vals) < 15:
             # ★ 原实现返回 50.0 ⇒ 提示词显示"RSI=50.0 (中性)"，而打分侧
-            #   `rsi >= 50 ⇒ +15` 会因此**凭空加 15 分趋势分**（2026-10 审计）。
+            # `rsi >= 50 ⇒ +15` 会因此**凭空加 15 分趋势分**。
             return None
         diffs = [vals[i] - vals[i - 1] for i in range(1, len(vals))]
         gains = [d if d > 0 else 0.0 for d in diffs[-14:]]
@@ -826,8 +724,7 @@ def compute_cvd_factors(taker_rows_5m: Optional[Sequence[Sequence[Any]]],
     行格式（OKX Rubik taker-volume，newest-first）：`[ts, sellVol, buyVol]`
     —— ⚠️ 索引 1 是**卖出**、索引 2 是**买入**，写反不会报错、只会把方向整体颠倒。
     """
-    # ★ 2026-10「不许假数据」：缺失一律 `None`（提示词渲染 `--`），
-    #   不用 0.0/1.0 冒充"零净流/买卖均衡"，也不用 "NONE" 冒充"无背离"。
+    # 缺失字段统一置为 None / INSUFFICIENT_DATA，避免误表示中性净流
     out: Dict[str, Any] = {
         "cvd_5m_usd": None, "cvd_1h_usd": None, "taker_buy_sell_ratio": None,
         "cvd_divergence": "INSUFFICIENT_DATA",
@@ -920,14 +817,7 @@ def classify_derivatives_quadrant(price_chg_pct: Optional[float],
 
 def classify_elite_divergence(retail_ratio: Optional[float],
                               elite_ratio: Optional[float]) -> str:
-    """散户（全网账户比）与**精英账户比**的分歧诊断。
-
-    - 散户 > 1.6 且精英 < 0.95 ⇒ `RETAIL_TRAP`（散户死扛多、主力反手空）；
-    - 散户 < 0.8 且精英 > 1.25 ⇒ `SMART_ACCUMULATION`（散户交筹码、主力吸筹）；
-    - 两者同向 ⇒ `ALIGNED_LONG` / `ALIGNED_SHORT`；
-    - 数据缺失 ⇒ `INSUFFICIENT_DATA`（2026-10 修正：原先返回 `NEUTRAL`，
-      会被读成"已诊断且无分歧"这个**结论**，属于假数据）。
-    """
+    """散户全网账户多空比与精英账户比的分歧诊断（输入缺失时返回 INSUFFICIENT_DATA）。"""
     if retail_ratio is None or elite_ratio is None:
         return "INSUFFICIENT_DATA"
     r = _sf(retail_ratio, 1.0)
@@ -1020,34 +910,10 @@ def annualized_basis_pct(futures_px: float, index_px: float,
 def compute_depth_factors(depth: Optional[Dict[str, Any]], price: float,
                           *, top_n: int = 20,
                           min_multi_order_levels: int = 3) -> Dict[str, Any]:
-    """订单簿失衡度 OBI / Top5 与 Top20 深度比 / 有效点差 bps。
+    """计算订单簿失衡度（原始 Top20 OBI 与过滤单笔可撤挂单后的稳健 `obi_robust_pct`）、深度比与点差 bps。
 
-    ## ⚠️ 2026-10 实测：盘口**触价档**会被单笔可撤挂单支配（但极端失衡本身可能为真）
-
-    连续三次抓 BTC-USDT-SWAP Top20 盘口（间隔 2s），拿到的买一是
-    **574 → 3.44 → 89.6 张**（同一价位、numOrders=1），而买 2~5 档始终
-    不足 5 张 —— 触价档在几秒内跳动两个数量级，OBI 也随之从 +14% 翻到 −94%。
-
-    同一次采样里卖侧却**逐档都厚**（卖一 897 张 n=57、其余多档 75~226 张），
-    全簿合计 买 17.7 张 vs 卖 1786 张 ⇒ **−95%~−98% 的极端 OBI 是真实状态**，
-    不能一律当噪音丢掉。所以这里的处理是"分开看"，而不是"把极端值砍掉"：
-
-    1. `obi_pct`（原始 Top20）与 `depth_ratio_20` 照给（诊断/展示用）；
-    2. **`obi_robust_pct`**：只累计 `numOrders >= min_multi_order_levels` 的档位
-       —— 单笔挂单是可秒撤的报价，不计入"真实厚度"，用来抵消**触价档**
-       被单笔挂单支配带来的抖动；
-    3. `depth_reliable`：两侧各有 ≥3 个多笔档才为 True。为 False（例如全簿
-       只有单笔挂单、或盘口没取回）时，下游（打分/信号）**必须把 OBI 当缺失**，
-       不许当 0 或中性用。
-
-    故本函数改为**双口径**并显式标注可信度：
-
-    1. `obi_pct`（原始 Top20）与 `depth_ratio_20` 仍然给（诊断/展示用）；
-    2. **`obi_robust_pct`**：只统计 `numOrders >= min_multi_order_levels` 的档位
-       —— OKX 每档都返回 `numOrders`，单笔挂单（numOrders=1）是可秒撤的报价，
-       不计入"真实厚度"；
-    3. `depth_reliable`：稳健口径**两侧各有 ≥3 个多笔档**才为 True。
-       为 False 时下游（打分/信号）**必须把 OBI 当作缺失**，不许当 0 或中性用。
+    仅当盘口双侧各具备至少 `min_multi_order_levels` 个多笔档位时标记 `depth_reliable=True`；
+    否则下游应将盘口失衡视为缺失处理。
     """
     # ★ 缺失 ⇒ `None`（提示词渲染 `--`）：1.0 会被读成"买卖深度均衡"、
     #   0.0 会被读成"零失衡"，两者都是**结论**而非缺失。
@@ -1220,8 +1086,7 @@ def compute_options_factors(opt_rows: Optional[Sequence[Dict[str, Any]]],
         "risk_reversal_25d_pct": round(call_25 - put_25, 4)
         if (call_25 > 0 and put_25 > 0) else _NA,
     })
-    # Max Pain：2026-10 起**自算**（官方 strike 端点参数口径未公开，但
-    # `/public/open-interest?instType=OPTION` 给每档 OI，实测 1838 行）。
+    # 基于每档期权持仓量自算 Max Pain
     out.update(compute_max_pain(oi_rows, forward_px=forward_px))
     return out
 
@@ -1229,32 +1094,10 @@ def compute_options_factors(opt_rows: Optional[Sequence[Dict[str, Any]]],
 def compute_max_pain(oi_rows: Optional[Sequence[Dict[str, Any]]],
                      *, forward_px: float = 0.0,
                      min_oi_share: float = 0.20) -> Dict[str, Any]:
-    """从**每档期权的持仓量**自算 Max Pain（最大痛点）。
+    """基于每档期权合约持仓量（`open-interest`）按单日最大买方赔付最小值计算 Max Pain。
 
-    ## 为什么自己算（2026-10 解决"Max Pain 拿不到"的限制）
-
-    官方 `rubik/stat/option/open-interest-volume-strike` 报
-    `Parameter expTime error`（参数口径未公开），而
-    `GET /api/v5/public/open-interest?instType=OPTION&instFamily=BTC-USD`
-    **直接给每张合约的 `oi`**（实测 1838 行）—— 数据其实一直在，只是要自己聚合。
-
-    ## 定义（交易所通行的"最大痛点"）
-
-    对每个候选行权价 `K`，计算**所有到期时为实值的期权总赔付**：
-
-        payout(K) = Σ_{call 行权价<K} (K - strike)·oi_call
-                  + Σ_{put  行权价>K} (strike - K)·oi_put
-
-    `argmin payout(K)` 即 Max Pain —— 该价位下买方总盈利最小（卖方最舒服），
-    常被视为到期前的"价格磁吸位"。
-
-    ## 口径选择
-
-    - 只在**单一到期日**上计算（Max Pain 是到期日概念，跨到期混算是错的）；
-    - 默认取"**持仓量最大的到期日**"，但若最近的到期日持仓已达该值的
-      `min_oi_share`（默认 20%），则优先用最近到期 —— 实盘最近到期的磁吸效应
-      更强，且 OI 太小的远端到期算出来没有意义；
-    - 数据缺失 ⇒ 返回 `max_pain_price = "--"` 并给出原因，**绝不用 0 冒充**。
+    默认选取持仓量最大的到期日；若最近到期日持仓占比达到 `min_oi_share` 则优先采用最近到期。
+    数据缺失时返回 `max_pain_price = "--"` 与原因说明。
     """
     out: Dict[str, Any] = {"max_pain_price": _NA, "max_pain_expiry": _NA,
                            "max_pain_total_oi": None, "max_pain_reason": "期权持仓量未取回"}
@@ -1611,15 +1454,7 @@ def apply_derivatives_tier(factors: Dict[str, Any], *, snapshot: Dict[str, Any],
                           options_block: Optional[Dict[str, Any]] = None,
                           basis_block: Optional[Dict[str, Any]] = None,
                           loan_block: Optional[Dict[str, Any]] = None) -> None:
-    """T0 / T1.5 / T2：衍生品、期权、期限结构写入 `smart_money_derivatives` 等。
-
-    ★ 2026-10「不许假数据」：先把**本梯队会显示的键**全部预置为缺失，再由下面
-    的守卫写真实值。原因：这些守卫是 `if fr is not None:` / `if oi_usd:` 形态，
-    **取数失败时不写入** ⇒ `build_default_factors` 的默认值会留在原地
-    （`funding_crowding="NEUTRAL"`、`oi_price_quadrant="NEUTRAL"`、
-    `liquidation_*_usd=0.0`、`basis_annualized_pct=0.0`…），提示词于是显示
-    "费率不拥挤 / 四象限中性 / 零清算"——三个**假结论**。
-    """
+    """将 T0 衍生品、T1.5 期权与 T2 期限结构因子写入 `smart_money_derivatives` 等分支，未取到字段保持显式缺失。"""
     sm = factors["smart_money_derivatives"]
     for _k in ("funding_rate_pct", "next_funding_rate_pct", "oi_chg_1h_pct",
                "elite_account_ratio", "elite_position_ratio",

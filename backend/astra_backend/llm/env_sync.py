@@ -1,19 +1,4 @@
-"""把生效模型同步到 `.env` 的**纯装配**（B4 收尾，从 `llm/store.py` 搬出）。
-
-| 函数 | 内容 |
-|---|---|
-| `resolve_effective_endpoint` | 解析生效 `base_url` / `api_key` 的**优先级链**：模型自身 → 其供应商（`provider_id` 命中）→ 环境变量（`LLM_BASE_URL` / `OPENAI_BASE_URL`）→ OpenAI 默认；并统一 `rstrip("/")` |
-| `build_env_values` | 组装要写进 `.env` 的值（含 `LLM_THINKING_TIMEOUT` 的 **5s–1800s 夹取**与整值格式归一），并在有 `api_key` 且允许时写密钥存储 |
-
-## 为什么值得单独成函数
-
-这两段是"配置生效"里**唯一有判定规则**的部分（优先级链、夹取、条件写密钥），
-原本夹在 143 行的 `activate_provider_model` 中间，前后都是 IO。
-搬出来后可对**每条优先级**单独设断言；IO（`update_env`/`refresh_settings`）留在门面。
-
-`build_env_values` 里 `save_secrets` 的调用是**注入**的（不在 import 期绑定），
-门面上 `patch.object(store, "save_secrets")` 类接缝照常生效。
-"""
+"""生效模型与 .env 同步配置装配（纯函数；IO 与密钥写入由调用方注入）。"""
 def resolve_effective_endpoint(*,
         config,
         os,

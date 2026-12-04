@@ -1,10 +1,4 @@
-"""持仓追踪器、风险字段补全与因子雷达装配（结构优化阶段 2 / B2 第三刀）。
-
-这些函数都要读被测试 patch/沙箱重定向的路径常量（POSITION_TRACKER_FILE /
-FACTOR_LIBRARY_FILE / AI_DECISIONS_FILE / STATE_JSON_FILE），故按 B4/B5/B6 确立的接缝纪律：
-**门面薄壳在调用时解析门面全局并注入，核心以参数接收** —— 直接重导出会让
-`patch.object(dashboard, "STATE_JSON_FILE", tmp)` 静默失效并读到真实项目文件。
-"""
+"""持仓追踪器、风险字段补全与因子雷达装配（路径常量由调用方在调用期注入）。"""
 from __future__ import annotations
 
 import json
@@ -21,11 +15,7 @@ __all__ = ["load_position_trackers", "enrich_position_risk_fields",
 
 
 def load_position_trackers(tracker_file: str | os.PathLike[str]):
-    """读持仓追踪（面板侧）。第 52 刀起委托 **共享披露读取器**（见 `readers`）。
-
-    行为保持兼容（读不到仍返回 `{}`），但**不再静默**：失败会打一行 warn，
-    让"没有数据"与"读不到"在日志里可区分（面板字段仍旧为空）。
-    """
+    """读取持仓追踪字典，失败时由共享读取器记录告警并返回 {}。"""
     return load_json_dict_disclosed(tracker_file)[0]
 
 
@@ -68,13 +58,7 @@ def enrich_position_risk_fields(tracker_file: str | os.PathLike[str], positions,
             "displayTakeProfit": exchange_tp or tracker_tp or None,
             "stageDesc": position.get("stageDesc") or tracker.get("stage_desc") or "持有监控中",
             "strategyTag": position.get("strategyTag") or tracker.get("strategy_tag") or ("顺势做多" if "long" in side else "逢高做空"),
-            # 第一百九十八刀：把 tracker 里**真实存在**的切分止盈状态接到行上。
-            # 面板 `PositionsOrdersPanel.vue` 一直在读 `scaleOutPhase`/`scaleOutTp`
-            # （`(p.scaleOutPhase ?? 0) >= 1` 决定徽标、`p.scaleOutTp` 决定 TP 显示），
-            # 而这两个键**后端从未发过** ⇒ 徽标永远不亮、TP 永远走别的来源。
-            # 数据就在 tracker 里（`scripts/trader/scale_out.py` 写 `scale_out_phase`/
-            # `scale_out_tp`），只是没被接出来。**缺席即缺席**：tracker 没这项就不写这一项
-            # （不写 0 —— 没有 tracker 的行本来就没有该项，写成 0 等于替它断言"未开始"）。
+            # 仅当 tracker 真实存在切分止盈字段时透传给前端，缺失时不伪造默认值
             **({"scaleOutPhase": int(float(tracker.get("scale_out_phase")))} if str(tracker.get("scale_out_phase", "")).strip() not in ("", "None") else {}),
             **({"scaleOutTp": float(tracker.get("scale_out_tp"))} if str(tracker.get("scale_out_tp", "")).strip() not in ("", "None") else {}),
             "cloudProtectionLastVerified": (tracker.get("cloudProtection") or {}).get("verifiedAt"),
@@ -97,11 +81,7 @@ def _load_local_factor_library(factor_file: str | os.PathLike[str]):
 
 
 def funding_rate_text(lib_item: dict) -> str:
-    """资金费率展示文本：**缺失/None 一律 `--`**，不可拿 0.0 冒充真实值。
-
-    旧实现先取 `.get(..., 0.0)` 再 `:.4f`，字段存在但值为 `null` 时
-    直接 `TypeError: unsupported format string passed to NoneType.__format__`。
-    """
+    """资金费率展示文本：**缺失/None 一律 `--`**，不可拿 0.0 冒充真实值。"""
     raw = (lib_item.get("smart_money_derivatives") or {}).get("funding_rate_pct")
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         return f"{float(raw):.4f}%"
@@ -153,7 +133,7 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
         inst_id = target.get("instId")
         ins = inst_map.get(inst_id) or {}
         lib_item = factor_lib_map.get(inst_id) or {}
-        # 7 梯队因子块（2026-10 起替代原 calculus 块）：逐块取，缺失即空 dict，
+        # 7 梯队因子块：逐块取，缺失即空 dict，
         # 下游一律用 `.get(k)` 读 —— **不给中性默认值冒充真因子**。
         _tm = lib_item.get("trend_momentum") or {}
         _flow = lib_item.get("volume_money_flow") or {}
@@ -169,7 +149,7 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
         v_decision = ai_info.get("venue_decision") or ai_dec.get("venue_decision")
         strategy_val = "🟢 建议做多" if action_val == "BUY_LONG" else ("🔴 建议做空" if action_val == "SELL_SHORT" else "⚪ AI观望")
         score_val = 2.5 if action_val == "BUY_LONG" else (-2.5 if action_val == "SELL_SHORT" else 0.0)
-        # ★「不许假数据」：没有 AI 论述时**不再编**"CHOP (震荡)"这种结构结论
+        # 缺少 AI 论述时不伪造结构结论，保留实况或占位符 "--"
         _mr, _t1 = ins.get("market_regime"), ins.get("trend_1h")
         m_struct = ai_thought.get("market_structure") or (
             f"{_mr} ({_t1})" if (_mr or _t1) else "--")
@@ -179,8 +159,7 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
         chg_val = raw_t.get("chg24h") if raw_t.get("chg24h") is not None else lib_item.get("chg24h")
         raw_ticker_vol = raw_t.get("vol24h")
         price_val = ins.get("price") if ins.get("price") not in (None, "--") else lib_item.get("price", "--")
-        # ★ 2026-10「不许假数据」：缺 `rsi_14` 时**不给 50.0 兜底** —— 看板会把它显示成
-        #   "RSI=50 中性"这个结论；前端 `fmtNum(null)` 本来就会渲染 `--`。
+        # rsi_14 缺失时保留 None，不回落默认值 50.0
         rsi_val = ins.get("rsi") if ins.get("rsi") is not None else lib_item.get("trend_momentum", {}).get("rsi_14")
         adx_val = ai_info.get("adx_1h") if ai_info.get("adx_1h") not in (None, "--") else lib_item.get("trend_momentum", {}).get("adx_1h", "--")
         sm_val = ai_info.get("smart_money") or lib_item.get("smart_money_derivatives", {})
@@ -217,8 +196,7 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
             "atr_1h": lib_item.get("volatility_channel", {}).get("atr_1h"),
             "atr_pct": lib_item.get("volatility_channel", {}).get("atr_1h_pct",
                         lib_item.get("volatility_channel", {}).get("atr_pct")),
-            # ★ 2026-10：原 `calculus` 块（velocity/accel/jerk/impulse）随数理系统退场，
-            # 换成 7 梯队里**前端真正会看**的那几个因子（列在 FactorMatrix/FactorDrawer）。
+            # 前端 FactorMatrix/FactorDrawer 展示的 7 梯队衍生因子分组
             "momentum": {
                 "macd_hist_1h": _tm.get("macd_hist"),
                 "macd_accel_1h": _tm.get("macd_accel"),
@@ -269,8 +247,7 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
             "stop_loss_price": ai_dec.get("stop_loss_price", 0.0),
             "risk_reward_ratio": ai_dec.get("risk_reward_ratio", "--"),
             "reason": reason,
-            # 三态可观测性（2026-10）：与 `scripts/brain/decisions.py` 同源，
-            # 前端据此把「模型主动观望 / 物理层拦单 / 模型漏答」分开显示。
+            # 显式区分决策来源、风控拦截与模型原始说明
             "decision_source": ai_dec.get("decision_source", "model"),
             "gate_blocked": bool(ai_dec.get("gate_blocked", False)),
             "gate_reason": ai_dec.get("gate_reason", ""),

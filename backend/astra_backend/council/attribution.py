@@ -149,7 +149,7 @@ def compute_council_seat_performance(data_dir: Optional[Path | str] = None) -> D
             stat["loss_trades"] += 1
             stat["gross_loss"] = round(stat["gross_loss"] + abs(pnl_val), 2)
 
-    # 2b. 反事实回溯：评估此前历史中未被采纳提案，与同周期之后真实闭单/下周期价格对比
+    # 2b. 反事实回溯：评估过往历史中未被采纳提案，与同周期之后真实闭单/下周期价格对比
     cf_eval: Dict[str, Dict[str, float]] = {}
     if history_file.is_file():
         try:

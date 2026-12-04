@@ -233,9 +233,9 @@ function obsBadge(x: any): string {
 }
 function obsToneCls(x: any): string {
   const tag = obsTag(x);
-  if (tag === 'DYNAMICS_OBSERVED') return 'text-[var(--up)] border-[var(--up-line)] bg-[var(--up-bg)]';
-  if (tag === 'PARTIAL') return 'text-[var(--warn)] border-[var(--warn-line)] bg-[var(--warn-bg)]';
-  return 'text-[var(--ink-3)] border-[var(--line-1)] bg-[var(--surface-2)]';
+  if (tag === 'DYNAMICS_OBSERVED') return 'text-[var(--up)] bg-[var(--up-bg)]';
+  if (tag === 'PARTIAL') return 'text-[var(--warn)] bg-[var(--warn-bg)]';
+  return 'text-[var(--ink-3)] bg-[var(--surface-2)]';
 }
 
 function isScaleOutRow(row: any): boolean {
@@ -252,13 +252,7 @@ const snapshotAudit = computed(() => {
   return { ...counts, total: filtered.value.length, unobservable: counts.PRICE_ONLY + counts.NONE };
 });
 
-/**
- * 载荷截断披露（UI 不说谎）：`/api/all` 瘦身会在 `_meta.omitted.trades` 留痕
- * （`kept` / `total`）。此前前端从不读 `_meta`，34 笔台账被砍到 20 笔时页面
- * 一声不吭 —— 既是少数据，也是把切片当全集渲染。
- * 上限已与台账视图同源（见 `LEDGER_TRADES_MAX`），此处是**最后一道**保证：
- * 台账真超过上限时也必须显式说明，绝不静默少行。
- */
+/** /api/all 台账截断披露（存在省略时显式提示条数，绝不静默截断） */
 const truncation = computed<{ kept: number; total: number } | null>(() => {
   const o = (store.data as any)?._meta?.omitted?.trades;
   const kept = Number(o?.kept);
@@ -477,8 +471,8 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                       <span class="num font-mono font-semibold text-sm text-[var(--ink-strong)]">{{ x.inst }}</span>
                       <DirTag :dir="x.side" />
                       <span
-                        class="rounded px-1.5 py-0.5 text-3xs font-mono border"
-                        style="background-color: var(--surface-2); border-color: var(--line-1); color: var(--ink-2)"
+                        class="rounded px-1.5 py-0.5 text-3xs font-mono"
+                        style="background-color: var(--surface-2); color: var(--ink-2)"
                       >
                         {{ x.lever }}
                       </span>
@@ -489,8 +483,8 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                     >
                       <span
                         v-if="x.venue && String(x.venue).toLowerCase() !== 'okx'"
-                        class="rounded px-1 py-0.5 text-3xs font-mono font-semibold border"
-                        style="background-color: var(--surface-2); border-color: var(--line-1); color: var(--ink-3)"
+                        class="rounded px-1 py-0.5 text-3xs font-mono font-semibold"
+                        style="background-color: var(--surface-2); color: var(--ink-3)"
                       >
                         {{ venueLabel(x.venue) }}
                       </span>
@@ -511,7 +505,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                       <!-- 数理快照异常标记：仅在快照不完整时提示，全部观测到时保持行面干净 -->
                       <span
                         v-if="obsTag(x) !== 'DYNAMICS_OBSERVED'"
-                        class="rounded px-1.5 py-0.5 text-3xs font-medium border"
+                        class="rounded px-1.5 py-0.5 text-3xs font-medium"
                         :class="obsToneCls(x)"
                         :title="`${obsLabel(x)} · ${t('dash.ledger.observability.missingFields')} ${t('dash.ledger.observability.noBackfill')}`"
                       >
@@ -520,7 +514,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                       <!-- 分批止盈状态徽章 -->
                       <span
                         v-if="isScaleOutRow(x)"
-                        class="rounded px-1.5 py-0.5 text-3xs font-mono font-medium border text-[var(--accent)] border-[var(--accent-line)] bg-[var(--accent-bg)]"
+                        class="rounded px-1.5 py-0.5 text-3xs font-mono font-medium text-[var(--accent)] bg-[var(--accent-bg)]"
                         :title="t('dash.ledger.scaleOutTitle')"
                       >
                         {{ t('dash.ledger.scaleOutShort') }}
@@ -578,9 +572,9 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
             <BaseEmpty v-if="!store.logs.length" :text="t('dash.ledger.logs.empty')" />
             <pre
               v-else
-              class="rounded-md p-2.5 font-mono text-3xs leading-body whitespace-pre-wrap select-text"
+              class="py-1 font-mono text-3xs leading-body whitespace-pre-wrap select-text"
               tabindex="0"
-              style="background-color: var(--surface-input); border: 1px solid var(--line-1); color: var(--ink-2)"
+              style="color: var(--ink-2)"
             >{{ store.logs.join('\n') }}</pre>
           </div>
         </BaseCollapse>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""交易台账分片归档（审计「未完成清单」#2）——**默认 dry-run，不会改动任何文件**。
+"""交易台账分片归档（默认 dry-run，不会改动任何文件）。
 
 为什么需要：`data/trading_ledger.json` 是"全量单文件"，所有读者（首页 KPI、自进化复盘、
 SQLite 对账）都整文件读；跑久了它既是读路径瓶颈，也是单点损坏面。SQLite（`data/astra_quant.db`）

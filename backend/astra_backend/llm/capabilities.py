@@ -1,7 +1,6 @@
 """模型能力判定：思维链类型 / 视觉 / API 格式。
 
 纯函数，不读任何模块级常量 —— 因此可安全离开 llm_manager（不破坏测试注入接缝）。
-结构优化阶段 2（B4）。
 """
 from __future__ import annotations
 
@@ -25,7 +24,7 @@ def _detect_reasoning_type(model_id: str) -> str:
         or "qwq" in m
         # qwen3 全系（qwen3.x、qwen-3.x、qwen3-vl 等）为思考模型：
         # 旧规则把所有含 "qwen" 的模型判为 none，导致 qwen3.x 的
-        # reasoning_effort 参数在运行时被静默丢弃（2026-09 用户反馈）。
+        # reasoning_effort 参数在运行时被静默丢弃。
         or "qwen3" in m or "qwen-3" in m
         or "kimi-k3" in m or "kimi-k2.7" in m
         or "glm-5" in m

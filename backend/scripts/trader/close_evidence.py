@@ -1,40 +1,7 @@
-"""平仓时刻**证据归档**（自进化复盘的开仓/离场证据真源，2026-10）。
+"""平仓时刻开仓/离场证据归档。
 
-## 这个模块为什么存在
-
-自进化复盘要回答的问题只有两类：
-
-1. **开仓那一刻现场是什么样**（哪些梯队因子在什么状态）—— 由开仓快照承载；
-2. **这笔单最后是怎么离场的、曾经有多少浮盈被give back** —— 由本模块承载。
-
-而这两样证据在生产里**都在平仓瞬间消失**：
-
-| 证据 | 平仓前在哪 | 平仓后 |
-|---|---|---|
-| 开仓快照（梯队因子） | `position_trackers.json` 的 `signal_snapshot` | 追踪器被 `trackers.pop()` ⇒ **没了** |
-| 最大浮盈/浮亏（MFE/MAE） | 追踪器的 `highWaterMark` / `lowWaterMark` | 同上 ⇒ **没了** |
-| 政策版本溯源 | 追踪器的 `policy_version` / `policy_hash` | 同上 ⇒ **没了** |
-| **真实离场原因** | `manage_position_tp_and_trailing` 的**返回值第二项** | 调用方**丢弃返回值** ⇒ 只剩交易所侧按金额猜 |
-
-后果（实测）：台账 82 笔平仓里 **34 笔（41%）** 出场原因是
-`🎯 止盈推定（未匹配平仓单）`——那是**猜**出来的；而 `阶梯锁利` / `移动止盈` /
-`时间止损` 三个**机制真实发生过**（日志可见）却从未在台账留下痕迹。
-`policy_version` 溯源率 **0/84**。
-
-## 设计
-
-平仓那一刻把追踪器（值快照）＋机制级离场原因＋决策来源写成一条**旁车**记录，
-落 `data/closed_trade_evidence.json`，由 `sync_full_ledger` 在**合并后富化**时
-按 `(标的, 方向, 开仓时刻)` 容差 join 进平仓行。台账历史行**不回填、不重写**
-（读取时派生），删掉本文件即完全回滚。
-
-## 边界（Code is Law）
-
-- **零交易动作**：本模块只组装字典与写盘，不读行情、不下单、不改仓位。
-- **绝不伪造**：R 分母（初始止损距离）取不到就给 `null`，**不用**任何默认值
-  硬凑一个 R —— 一个编造的 1R 会污染整个回吐分析。
-- **fail-soft**：写盘失败只打印，绝不打断交易周期（与 `record_signal_snapshot` 同纪律）。
-- **归因标签只认机制**：`exit_cause` 由**代码返回值**推导，绝不由盈亏金额猜。
+在持仓追踪器移除前快照开仓因子、MFE/MAE、策略版本与机制级 `exit_cause` 并追加写入
+`data/closed_trade_evidence.json`，供台账合入与自进化复盘使用（写盘失败仅记录告警）。
 """
 
 from __future__ import annotations
@@ -150,35 +117,10 @@ def _resolve_side(tracker) -> str:
 
 def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
                          decision_source=None, adopted_role=None) -> dict:
-    """组装一条平仓证据记录（纯函数，零 I/O）。
+    """组装平仓证据字典（纯函数，无 I/O）。
 
-    `tracker` 必须是**平仓前**的追踪器值快照（调用方负责在 `trackers.pop` 之前取）。
-
-    ## 决策来源为什么从追踪器读
-
-    `decision_source` / `adopted_role` 描述的是**建仓那一刻**是谁做的决定
-    （单模型直连 / 投委会 + 采纳席位）。追踪器在**建仓后首次巡检**建立，
-    那一刻 per-symbol 决策缓存里还留着建仓周期的决定，故在**建仓时**钉进追踪器
-    最准确；到平仓时缓存早被后续周期覆盖，再读就是错的。因此这两个字段由
-    `position_exit.py` 在建档时写入，本函数**优先**读追踪器，入参只作兜底。
-
-    ## 浮动盈亏口径（MFE / MAE）——**方向感知**
-
-    追踪器的两个水位是**原始价格**，含义随方向翻转
-    （`position_exit.py`：多头 `highWaterMark` 是浮盈极值、空头 `lowWaterMark` 才是）。
-    若不分方向地取 `highWaterMark` 当浮盈极值，**空头会被整笔读反**
-    （把最痛的那一瞬记成最大浮盈）。
-
-    故本函数统一输出**盈亏口径**（不是价格口径）：
-
-    | 字段 | 含义 | 多头来源 | 空头来源 |
-    |---|---|---|---|
-    | `mfe_pct` / `mfe_r` | 最有利时浮盈（≥0 才好） | `highWaterMark` | `lowWaterMark` |
-    | `mae_pct` / `mae_r` | 最不利时浮亏（≤0 才好） | `lowWaterMark` | `highWaterMark` |
-
-    R 口径：`r_denominator = |entry_px − initial_stop_px|`，即"1R = 初始止损距离"。
-    两个价格任一取不到、或距离 ≤ 0 ⇒ `mfe_r` / `mae_r` 为 `null`（**不硬凑**），
-    但百分比口径 `mfe_pct` / `mae_pct` 仍然给出（它们不依赖止损）。
+    优先从平仓前快照 `tracker` 读取建仓时记录的 `decision_source`/`adopted_role`，
+    按持仓方向统一输出 `mfe_pct`/`mae_pct` 盈亏极值，缺失 1R 分母时 `mfe_r`/`mae_r` 为 `None`。
     """
     tracker = tracker if isinstance(tracker, dict) else {}
     inst_id = tracker.get("instId") or ""

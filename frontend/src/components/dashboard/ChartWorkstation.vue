@@ -175,18 +175,10 @@ registerIndicator({
   shortName: 'VWAP',
   series: 'price',
   precision: 2,
-  // 批 18：图例由 klinecharts 渲染为「shortName + figure.title + 值」，
-  // 原先 title 也是 'VWAP: ' → 图例出现「VWAP VWAP: 97.740」这种重复。
-  // 去掉 figure.title 的前缀，图例变为「VWAP 97.740」。
   figures: [{ key: 'vwap', title: '', type: 'line' }],
   styles: {
-    // ⚠️ 批 13 说明：此处是本仓**唯一**刻意保留的颜色字面量。
-    // `registerIndicator` 在模块求值时执行，而 `tok()` 依赖 document 与已生效的
-    // `data-theme`；此刻取值不可靠。且该色最终落在 canvas（不解析 var()）。
-    // 改这条线色需要目视验证 K 线工位；本仓不装浏览器，目视验证经 harness 的
-    // Playwright MCP 进行。未验证前按 chartStyles.ts 模块头「不动渲染路径」的纪律保留原值。
-    // 事件驱动的重绘会经 getChartStyles() 覆盖大部分指标样式，本值是注册期兜底。
-    lines: [{ style: 'solid', smooth: false, size: 1.5, color: '#06B6D4' }], // 青蓝色
+    // registerIndicator 在模块求值阶段运行（早于 tok() 可用），canvas 回退色，运行时由 getChartStyles() 覆盖
+    lines: [{ style: 'solid', smooth: false, size: 1.5, color: '#06B6D4' }],
   },
   calc: (dataList: KLineData[]) => {
     let cumTypicalVol = 0
@@ -284,8 +276,7 @@ const availableSymbols = computed(() => {
     })
   }
 
-  // 3. 提取全部监控池标的（store.factors 才是 dashboard store 真实暴露的字段；
-  //    此前误写为 store.factorLibrary，恒为 undefined 导致动态标的整段被跳过，标签页永远只剩硬编码兜底）
+  // 3. 提取全部监控池标的
   if (Array.isArray(store.factors)) {
     store.factors.forEach((f: any) => {
       const sym = (f.name || symOf(f.instId))?.replace(/_+$/, '').toUpperCase()
@@ -341,14 +332,11 @@ const GHOST_CANDLES = [
 // 2. 指标配置中心 (主图与副图严密区分)
 // ==========================================
 const showIndicatorMenu = ref<boolean>(false)
-/* 批 104：指标下拉是**非模态**气泡（role=dialog 但无 aria-modal），
-   打开时要把焦点交给面板 —— 此前键盘 Enter 打开后焦点仍停在触发按钮上。 */
 const indicatorTrigger = ref<HTMLElement | null>(null)
 const indicatorPanel = ref<HTMLElement | null>(null)
 usePopoverFocus(indicatorPanel, indicatorTrigger, showIndicatorMenu)
 const symbolMenu = ref<boolean>(false)
 const symbolMenuId = useId()
-/* 批 104：选币下拉同样是气泡，一并接管焦点交接。 */
 const symbolTrigger = ref<HTMLElement | null>(null)
 const symbolPanel = ref<HTMLElement | null>(null)
 usePopoverFocus(symbolPanel, symbolTrigger, symbolMenu)
@@ -386,11 +374,7 @@ const currentAtr = computed(() => {
   if (pct > 0 && px > 0) return (px * pct) / 100
   return 0
 })
-// 涨跌幅：当前蜡烛价格相比其开盘价的实时变化百分比
-// 涨跌幅：当前蜡烛价格相比其开盘价的实时变化百分比。
-// ⚠️ 第一百九十八刀：**读不到就是读不到**。原先没有蜡烛时 `return Number(factorItem.value?.c_1h_ret || 0) * 100`
-// —— 而 `c_1h_ret` 后端**从未发过**（全仓无生产者）⇒ 兜底恒为 0，界面会把"没有行情"渲染成
-// 精确的 "+0.00%"（doctrine：读不到 ≠ 没有）。现改为返回 null，模板据此显示占位。
+// 涨跌幅：当前蜡烛价格相比其开盘价的实时变化百分比；无蜡烛时返回 null 由模板占位
 const liveChangePct = computed<number | null>(() => {
   if (candles.value.length > 0) {
     const last = candles.value[candles.value.length - 1]
@@ -439,9 +423,7 @@ const liveTakeProfit = computed(() => deriveLiveTakeProfit({
   position: activePosition.value, order: activeOrder.value,
 }))
 
-// 分批止盈：同一条仓位的**全部**档位（首批 TP1 + 终点 TP2）。
-// 上面那个单值 computed 仍保留 —— 它喂 `computeRiskReward`（R:R 只按终点算），
-// 也是终点线价位的既有事实源，本改动不移动任何既有线。
+// 分批止盈档位（TP1 + TP2）
 const liveTakeProfits = computed(() => deriveLiveTakeProfits({
   position: activePosition.value,
   order: activeOrder.value,
@@ -462,10 +444,7 @@ const effectiveEntry = computed(() => simMode.value ? simEntryPrice.value : live
 const effectiveSL = computed(() => simMode.value ? simSL.value : liveStopLoss.value)
 const effectiveTP = computed(() => simMode.value ? simTP.value : liveTakeProfit.value)
 
-// 要画的止盈档位。试算模式只有一个目标价（试算面板只让输入一条 TP，无分批），
-// 实盘则把分批档位全画出来。`pct` 与 R:R 面板同口径 —— 试算档直接复用
-// `rewardPct`（`computeRiskReward` 就是用 `effectiveTP` 算的），实盘档已由
-// `deriveLiveTakeProfits` 逐档算好。
+// 止盈线列表（试算模式单条，实盘分批全档位）
 const effectiveTPLevels = computed(() =>
   simMode.value
     ? (simTP.value > 0
@@ -519,12 +498,10 @@ const candleCountdown = ref<string>('00:00')
 // 绘制的价格线 ID 记录
 let entryOverlayId: string | null = null
 let slOverlayId: string | null = null
-// 止盈是**一档一条**（分批建仓有 TP1 / TP2），故用数组；换档或价格变动时
-// 必须把上一批全部移除，否则旧档位会留在图上叠成"幽灵止盈线"。
+// 止盈线按数组记录以便切换标的或档位变更时批量清除
 let tpOverlayIds: string[] = []
 
 function getChartStyles(): any {
-  // 批 13：主题已完全由 tok() 经 --chart-* 主题化色板承载，不再需要传 isDark
   return chartStyles(legendRule, tok)
 }
 
@@ -627,15 +604,7 @@ function initChart() {
   const rightOffset = typeof window !== 'undefined' && window.innerWidth < 640 ? 75 : 95
   klineChart.setOffsetRightDistance(rightOffset)
 
-  // 价格轴保证把自己仓位的那几条线框进可视范围。
-  //
-  // 库自带的范围只统计**可见蜡烛 + 指标**，从不看 overlay（实测 klinecharts
-  // 10.0.3 的 `createRangeImp`）⇒ 远离现价的止盈线会被裁到面板外。真机取证：
-  // TP2 = 1.6708 时轴顶只有 1.6656，换算像素 y = −9px，线建出来了但看不见，
-  // 读者"只看得到一个止盈点"。这里只**扩**不缩，无仓无单时原样返回默认范围。
-  // 只挂在 candle_pane 的价格轴上 —— 成交量面板的量纲是万计，并入价位会把量柱压平。
-  // 入参类型用库导出的 `AxisCreateRangeParams`：回调必须**原样返回 AxisRange**
-  // （`expandRangeToLevels` 是泛型，靠这里的 `defaultRange` 推断出完整类型）。
+  // 价格轴需额外纳入持仓/挂单价格线范围（仅扩展 candle_pane，避免影响成交量量纲）
   function priceLineRange({ defaultRange }: AxisCreateRangeParams) {
     if (!(activePosition.value || activeOrder.value || simMode.value)) return defaultRange
     const levels = [
@@ -667,8 +636,6 @@ function initChart() {
       isLoading.value = true
       chartLoading.value = candles.value.length === 0
       try {
-        // 取数与归一统一走 chartCandles.ts —— 本文件原先有两条**逐字重复**的
-        // 取数路径（此处与下方 loadCandles），字段映射完全一样。
         const { candles: raw, klineList, lastClose } = await fetchCandles(
           currentInstId.value,
           currentPeriod.value,
@@ -722,7 +689,6 @@ function updatePriceLines() {
   const slPx = effectiveSL.value
   const hasPosOrOrder = activePosition.value || activeOrder.value || simMode.value
 
-  // 阶段 3·F4：建线描述符抽到 chartOverlays.ts（纯函数）；此处只负责"怎么画"。
   const plan = planPriceLines({
     entryPx,
     slPx,
@@ -755,7 +721,6 @@ function updatePriceLines() {
 
 // 倒计时
 function updateCountdown() {
-  // 阶段 3·F4：纯算术抽到 chartCountdown.ts。时区仍由本处解析（时间契约留在调用点）。
   const now = new Date()
   const [hr = 0, min = 0, sec = 0] = fmtClock(now).split(':').map(Number)
   candleCountdown.value = countdownLabel(currentPeriod.value, { hr, min, sec })
@@ -772,7 +737,6 @@ async function loadCandles(silent = false, resetTime = false) {
   }
 
   try {
-    // 取数与归一统一走 chartCandles.ts（与 setDataLoader 的 getBars 同源）
     const { candles: raw, klineList, lastClose } = await fetchCandles(
       currentInstId.value,
       currentPeriod.value,
@@ -867,7 +831,6 @@ function selectPeriod(p: any) {
 }
 
 function copySimulationSummary() {
-  // 批 77：剪贴板文案此前硬编码中文 —— 英文界面下用户复制出来是中英混排。
   const text = t('dash.matrix.chart.sim.copySummary', undefined, {
     sym: currentSymbol.value,
     entry: effectiveEntry.value,
@@ -968,11 +931,7 @@ function handleClickOutside(e: MouseEvent) {
   }
 }
 
-/* 批 104：两个下拉此前**只能靠点空白处关**，按 Escape 毫无反应。
-   指标下拉声明的是 `role="dialog"` —— WAI-ARIA 明确要求 Escape 关闭对话框；
-   选币下拉是 listbox，同样应支持 Escape。焦点交还给触发器由 usePopoverFocus 负责。
-   本监听挂在 document 冒泡阶段：模态弹层（useModalFocus）会 stopPropagation，
-   所以模态开着时不会误伤。 */
+// Escape 依次退出全屏或收起气泡下拉（模态框由 useModalFocus stopPropagation 拦截，不会冲突）
 function handleKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
   if (isFullscreen.value) {
@@ -1244,15 +1203,7 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <!-- 图表画布：高度响应式。旧固定 560px 在移动端占满整屏，把持仓面板顶到首屏外
-         且自身吃满手势；改 dvh 自适应。
-         批 84：全屏态原先走 `calc(100vh - 108px)` —— **该魔数既过时又无效**：
-           · 卡片全屏时是 `fixed inset-0` + flex 列，画布带 `flex-1`，
-             `flex-basis: 0%` 会直接覆盖内联 `height`，实测画布高 = 视口 − 真实 chrome；
-           · 而 `108` 与真实 chrome 对不上：顶栏在 1440/1024 宽时是 63px（chrome 65），
-             在 700 宽时换行成 99px（chrome 101）—— 常量在两种方向上都错（偏差 43 / 7）。
-         故删掉该内联高度，全屏一律交给 flex；并让全屏态也拿到 `flex-1 min-h-0`
-         （非 fill 用法在全屏下同样铺满，短视口不会被 `min-h-[340px]` 顶出裁切）。 -->
+    <!-- 图表画布：全屏态由 flex-1 撑满，普通态支持 dvh/props.chartHeight -->
     <div
       ref="chartContainer"
       class="relative w-full overflow-hidden"
@@ -1322,14 +1273,8 @@ onUnmounted(() => {
         </span>
       </div>
 
-      <div class="grid grid-cols-2 gap-2 text-xs lg:grid-cols-4">
-        <div
-          class="flex flex-col justify-between rounded-lg border p-2.5"
-          :style="{
-            backgroundColor: riskRewardMetrics.isRrCompliant ? 'var(--up-bg)' : 'var(--warn-bg)',
-            borderColor: riskRewardMetrics.isRrCompliant ? 'var(--up-line)' : 'var(--warn-line)',
-          }"
-        >
+      <div class="grid grid-cols-2 gap-x-6 gap-y-3 py-1 text-xs lg:grid-cols-4">
+        <div class="flex flex-col justify-between">
           <span class="t-label" :style="{ color: riskRewardMetrics.isRrCompliant ? 'var(--up)' : 'var(--warn)' }">
             {{ riskRewardMetrics.isRrCompliant ? t('dash.matrix.chart.sim.rrOk') : t('dash.matrix.chart.sim.rrLow') }}
           </span>
@@ -1341,7 +1286,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="rounded-lg border p-2.5" style="background-color: var(--surface-2); border-color: var(--line-1)">
+        <div>
           <span class="t-label">{{ t('dash.matrix.chart.sim.atr') }}</span>
           <div class="mt-1 flex items-baseline gap-1.5">
             <span class="num text-lg font-bold" :style="{ color: riskRewardMetrics.isAtrOptimal ? 'var(--accent)' : 'var(--warn)' }">
@@ -1351,7 +1296,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="rounded-lg border p-2.5" style="background-color: var(--surface-2); border-color: var(--line-1)">
+        <div>
           <span class="t-label" style="color: var(--up)">{{ t('dash.matrix.chart.sim.tp') }}</span>
           <div class="mt-1 flex items-baseline gap-1.5">
             <span class="num text-lg font-bold up">+${{ riskRewardMetrics.estProfitUsd.toFixed(2) }}</span>
@@ -1359,7 +1304,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="rounded-lg border p-2.5" style="background-color: var(--surface-2); border-color: var(--line-1)">
+        <div>
           <span class="t-label" style="color: var(--down)">{{ t('dash.matrix.chart.sim.sl') }}</span>
           <div class="mt-1 flex items-baseline gap-1.5">
             <span class="num text-lg font-bold down">-${{ riskRewardMetrics.estRiskUsd.toFixed(2) }}</span>

@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from astra_backend.version import __version__
 
-# ── 结构优化阶段 2（B6）：指纹/规范化/整包标识已迁至 policy/fingerprints.py ──
+# 指纹/规范化/整包标识已迁至 policy/fingerprints.py
 # 门面重导出以保持既有 `from astra_backend.policy_snapshot import X` 不变。
 from astra_backend.policy.capture import (
     capture_full_strategy_package as _core_capture_full_strategy_package,
@@ -67,10 +67,7 @@ from astra_backend.policy.schema import (
     _TEMPLATE_KEYS,
 )
 
-# ── 薄壳（B6）：以下入口在未显式传 root_dir 时回退到模块级 ROOT ──
-# 测试用 `patch.object(policy_snapshot, "ROOT", 沙箱根)` 重定向它。若核心在导入期绑定
-# ROOT，该补丁会**静默失效**并回落到真实项目根（回滚会写生产 data/）—— 故一律在
-# **调用时**解析门面全局 ROOT 后注入核心。公开签名与拆分前逐字一致。
+# 以下入口在未显式传 root_dir 时在调用期解析模块级 ROOT，使测试重定向生效
 
 def extract_prompt_profile_fingerprint(profile: Optional[Dict[str, Any]] = None,
                                        root_dir: Optional[Path] = None) -> Dict[str, Any]:
@@ -105,7 +102,7 @@ logger = logging.getLogger(__name__)
 
 
 # =========================================================================
-# 归档包标识（审计 P0-3，2026-09-13）
+# 归档包标识
 # =========================================================================
 # 病灶：policy_hash 只覆盖 4 个单元（提示词/心法/拦截器/委员会），而归档包实际装 5 个
 # （另含 risk_config），归档文件名却只用 policy_hash 命名 →
@@ -157,10 +154,7 @@ def _rebuild_index_from_archives(a_dir: Path) -> List[Dict[str, Any]]:
 
 
 def load_archive_index(archive_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """薄壳：调用时解析门面模块全局（结构优化阶段 2 / B6 第二刀 b）。"""
     return _core_load_archive_index(_rebuild_index_from_archives, archive_dir)
-
-
 
 
 def archive_current_policy(
@@ -178,7 +172,7 @@ def archive_current_policy(
         package = capture_full_strategy_package(root_dir=root_dir)
         policy_hash = package["policy_hash"]
         policy_version = package["policy_version"]
-        # 审计 P0-3：文件标识改用「整包标识」——policy_hash 看不到 risk_config，
+        # 文件标识改用「整包标识」——policy_hash 看不到 risk_config，
         # 只差风控的两个版本会同名互相覆盖。
         package_hash = package_identity(package.get("package") or {})
 
@@ -231,7 +225,6 @@ archive_policy_snapshot = archive_current_policy
 
 
 def _resolve_archive_file(a_dir: Path, key: str) -> Path:
-    """薄壳：调用时解析门面模块全局（结构优化阶段 2 / B6 第二刀 b）。"""
     return _core__resolve_archive_file(load_archive_index, a_dir, key)
 
 
@@ -240,10 +233,6 @@ def restore_archived_policy(
     archive_dir: Optional[Path] = None,
     root_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """薄壳：调用时解析门面模块全局，使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.policy.restore（结构优化阶段 2 / B6 第二刀）。
-    """
     return _core_restore_archived_policy(_resolve_archive_file, ROOT, policy_hash, archive_dir, root_dir)
 
 
@@ -255,7 +244,6 @@ def delete_archived_policy(
     policy_hash: str,
     archive_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """薄壳：调用时解析门面模块全局（结构优化阶段 2 / B6 第二刀 b）。"""
     return _core_delete_archived_policy(load_archive_index, _resolve_archive_file, policy_hash, archive_dir)
 
 

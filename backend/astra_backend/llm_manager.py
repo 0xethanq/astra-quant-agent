@@ -21,11 +21,7 @@ from urllib.parse import urlparse
 
 from .file_locks import file_lock
 
-# ── 结构优化阶段2（B4）─────────────────────────────────────────────
-# 下列实现已迁往 astra_backend.llm.*，此处保留**同名重导出**，使所有既有导入路径、
-# 属性访问（含测试对 _join_api_path / build_request_spec / _atomic_write_json 等
-# 私有名的直接访问）全部不变。迁移只选「不引用模块常量、也不调用读常量兄弟函数」
-# 的部分，因此不会打断测试以模块常量做注入的接缝。
+# 重导出 astra_backend.llm.* 中的无状态工具函数，保持外部导入兼容
 from astra_backend.llm.capabilities import _detect_api_format, _detect_capabilities, _detect_reasoning_type
 from astra_backend.llm.providers import (
     _join_api_path,
@@ -87,10 +83,6 @@ FAILOVER_EVENTS_FILE = DATA_DIR / "llm_failover_events.json"
 
 
 def init_llm_config() -> Dict[str, Any]:
-    """薄壳：调用时解析 LLM_CONFIG_FILE 模块全局，测试沙箱 patch / 直接赋值必然生效。
-
-    实现已迁往 astra_backend.llm.store.init_llm_config（结构优化阶段 2 / B4）。
-    """
     return _store_init_llm_config(LLM_CONFIG_FILE)
 
 
@@ -100,35 +92,20 @@ init_llm_providers = init_llm_config
 
 
 def save_llm_config(config: Dict[str, Any]) -> None:
-    """唯一配置写入口：调用时解析 LLM_CONFIG_FILE 模块全局，测试沙箱 patch 必然生效。
-
-    审计 P2-6：llm_models.json 同属多进程 RMW 目标（LLM 页保存 / 主脑探活写回 /
-    模型同步脚本）——旧实现只有原子写、没有互斥，两个并发保存会丢一个。"""
+    """唯一配置写入口：调用时解析 LLM_CONFIG_FILE 模块全局，测试沙箱 patch 必然生效。"""
     with file_lock(LLM_CONFIG_FILE):
         _atomic_write_json(LLM_CONFIG_FILE, config)
 
 
 def load_llm_config(mask_keys: bool = True) -> Dict[str, Any]:
-    """薄壳：调用时解析模块全局，测试对 init_llm_config / LLM_CONFIG_FILE 的注入必然生效。
-
-    实现已迁往 astra_backend.llm.store（结构优化阶段 2 / B4）。
-    """
     return _store_load_llm_config(init_llm_config(), mask_keys)
 
 
 def get_active_llm_runtime() -> Dict[str, Any]:
-    """薄壳：调用时解析模块全局，测试对 init_llm_config / LLM_CONFIG_FILE 的注入必然生效。
-
-    实现已迁往 astra_backend.llm.store（结构优化阶段 2 / B4）。
-    """
     return _store_get_active_llm_runtime(init_llm_config())
 
 
 def resolve_model_runtime(model_id: str) -> Optional[Dict[str, Any]]:
-    """薄壳：调用时解析模块全局，测试对 init_llm_config / LLM_CONFIG_FILE 的注入必然生效。
-
-    实现已迁往 astra_backend.llm.store（结构优化阶段 2 / B4）。
-    """
     return _store_resolve_model_runtime(init_llm_config(), model_id)
 
 
@@ -154,17 +131,10 @@ def record_failover_event(entry: Dict[str, Any]) -> None:
 
 
 def recent_failover_events(limit: int = 30) -> List[Dict[str, Any]]:
-    """薄壳：调用时解析门面模块全局（常量与函数），使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.llm（结构优化阶段 2 / B4）。
-    """
     return _core_recent_failover_events(FAILOVER_EVENTS_FILE, limit)
 
 
 def activate_provider_model(provider_id: str, model_id: str, reasoning_effort: Optional[str] = None, thinking_timeout: Optional[float] = None) -> Dict[str, Any]:
-    """薄壳：调用时解析 LLM_CONFIG_FILE 与 init_llm_config 模块全局，
-    使测试对二者的 patch / 直接赋值必然生效。实现已迁往 astra_backend.llm.store
-    （结构优化阶段 2 / B4）。"""
     return _store_activate_provider_model(LLM_CONFIG_FILE, init_llm_config, provider_id, model_id, reasoning_effort, thinking_timeout)
 
 
@@ -175,51 +145,30 @@ def update_llm_settings(
     request_attempts: Optional[int] = None,
     fallback_model_ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """薄壳：调用时解析 LLM_CONFIG_FILE 与 init_llm_config 模块全局，
-    使测试对二者的 patch / 直接赋值必然生效。实现已迁往 astra_backend.llm.store
-    （结构优化阶段 2 / B4）。"""
     return _store_update_llm_settings(LLM_CONFIG_FILE, init_llm_config, active_model_id, reasoning_effort, thinking_timeout, request_attempts, fallback_model_ids)
 
 
 def upsert_model(provider_id: str, model_data: Dict[str, Any]) -> Dict[str, Any]:
-    """薄壳：调用时解析 LLM_CONFIG_FILE 与 init_llm_config 模块全局，
-    使测试对二者的 patch / 直接赋值必然生效。实现已迁往 astra_backend.llm.store
-    （结构优化阶段 2 / B4）。"""
     return _store_upsert_model(LLM_CONFIG_FILE, init_llm_config, provider_id, model_data)
 
 
 def delete_model(provider_id: str, model_id: str) -> bool:
-    """薄壳：调用时解析 LLM_CONFIG_FILE 与 init_llm_config 模块全局，
-    使测试对二者的 patch / 直接赋值必然生效。实现已迁往 astra_backend.llm.store
-    （结构优化阶段 2 / B4）。"""
     return _store_delete_model(LLM_CONFIG_FILE, init_llm_config, provider_id, model_id)
 
 
 def upsert_provider(provider_data: Dict[str, Any]) -> Dict[str, Any]:
-    """薄壳：调用时解析 LLM_CONFIG_FILE 与 init_llm_config 模块全局，
-    使测试对二者的 patch / 直接赋值必然生效。实现已迁往 astra_backend.llm.store
-    （结构优化阶段 2 / B4）。"""
     return _store_upsert_provider(LLM_CONFIG_FILE, init_llm_config, provider_data)
 
 
 def toggle_provider(provider_id: str, enabled: Optional[bool] = None) -> Dict[str, Any]:
-    """薄壳：调用时解析 LLM_CONFIG_FILE 与 init_llm_config 模块全局，
-    使测试对二者的 patch / 直接赋值必然生效。实现已迁往 astra_backend.llm.store
-    （结构优化阶段 2 / B4）。"""
     return _store_toggle_provider(LLM_CONFIG_FILE, init_llm_config, provider_id, enabled)
 
 
 def clear_provider_models(provider_id: str) -> bool:
-    """薄壳：调用时解析 LLM_CONFIG_FILE 与 init_llm_config 模块全局，
-    使测试对二者的 patch / 直接赋值必然生效。实现已迁往 astra_backend.llm.store
-    （结构优化阶段 2 / B4）。"""
     return _store_clear_provider_models(LLM_CONFIG_FILE, init_llm_config, provider_id)
 
 
 def delete_provider(provider_id: str) -> bool:
-    """薄壳：调用时解析 LLM_CONFIG_FILE 与 init_llm_config 模块全局，
-    使测试对二者的 patch / 直接赋值必然生效。实现已迁往 astra_backend.llm.store
-    （结构优化阶段 2 / B4）。"""
     return _store_delete_provider(LLM_CONFIG_FILE, init_llm_config, provider_id)
 
 
@@ -229,10 +178,6 @@ def fetch_remote_models(
     provider_id: Optional[str] = None,
     timeout: float = 12.0,
 ) -> Dict[str, Any]:
-    """薄壳：调用时解析门面模块全局（常量与函数），使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.llm（结构优化阶段 2 / B4）。
-    """
     return _core_fetch_remote_models(init_llm_config, get_active_llm_runtime, base_url, api_key, provider_id, timeout)
 
 
@@ -252,20 +197,12 @@ def execute_llm_request(
     use_cache: bool = False,
     cache_ttl: float = 0.0,
 ) -> Tuple[str, str, Dict[str, Any], int]:
-    """薄壳：调用时解析门面模块全局（常量与函数），使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.llm（结构优化阶段 2 / B4）。
-    """
     if use_cache:
         return _core_execute_llm_request(get_active_llm_runtime, resolve_model_runtime, record_failover_event, messages, model, base_url, api_key, api_format, reasoning_effort, temperature, response_format, timeout, allow_fallback, use_cache=use_cache, cache_ttl=cache_ttl)
     return _core_execute_llm_request(get_active_llm_runtime, resolve_model_runtime, record_failover_event, messages, model, base_url, api_key, api_format, reasoning_effort, temperature, response_format, timeout, allow_fallback)
 
 
 def _lookup_api_path(base_url: str, model_id: str) -> str:
-    """薄壳：调用时解析门面模块全局（常量与函数），使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.llm（结构优化阶段 2 / B4）。
-    """
     return _core__lookup_api_path(init_llm_config, base_url, model_id)
 
 
@@ -279,8 +216,4 @@ def test_llm_connection(
     timeout: float = 15.0,
     api_path: str = "",
 ) -> Dict[str, Any]:
-    """薄壳：调用时解析门面模块全局（常量与函数），使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.llm（结构优化阶段 2 / B4）。
-    """
     return _core_test_llm_connection(init_llm_config, base_url, api_key, model, api_format, reasoning_effort, reasoning_type, timeout, api_path)

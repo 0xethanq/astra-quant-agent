@@ -1,17 +1,4 @@
-"""LLM 配置文档的**归一化与定稿**（B4 收尾抽取，从 `llm/store.py` 搬出）。
-
-| 函数 | 内容 |
-|---|---|
-| `resolve_brain_provider_attribution` | 主脑供应商归属：嵌套持有者为准（显式记录 > 唯一持有 > 顶层扁平缓存），把主脑条目**钉回**其供应商（`models_map` 按 id 去重时，同名模型的 `base_url/api_key` 会静默变成另一家的） |
-| `finalize_config_document` | 韧性配置解析（请求次数夹取 + 回退链去重/截断、脏数据自愈）→ 组装 `config` 文档 → 原子写盘 → 返回 |
-
-## 安全属性
-
-- 段体 **AST 逐字**（对拍门 `tests/extraction/test_llm_store_normalize_extraction.py`）；
-- 自由名**同名 kw-only 入参** ⇒ 调用期解析，`patch.object(store, X)` 类接缝照常生效；
-- `resolve_brain_provider_attribution` 会**原地修改** `flat_models` 里的 dict（设计如此）
-  ⇒ 门里用 `assertIs` 钉住"改的是同一个对象"，防有人改成返回新列表（那是行为变更）。
-"""
+"""LLM 配置文档归属修正与原子定稿（resolve_brain_provider_attribution 原地修改传入字典）。"""
 from __future__ import annotations
 
 import os

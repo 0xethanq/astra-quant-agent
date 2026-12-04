@@ -11,17 +11,7 @@ cd "$ROOT_DIR"
 
 echo "🚀 [AstraQuant] Initializing system environment..."
 
-# 1. 解释器自适应：专用 venv 优先，回退系统 python3
-#    （与 scripts/astra_watchdog.sh 同一范式，2026-09-30 统一）
-#
-#    ⚠️ 旧实现硬要求 PATH 里有 `python3`，没有就 "python3 is not installed" 退出。
-#    但本仓**刻意不依赖全局 Python**（AGENTS.md：所有 Python 命令走 .venv），
-#    实测在只有 .venv、没有全局 python3 的机器上，`./start.sh` 会**直接起不来**，
-#    而它给出的报错还是错的（解释器明明就在 .venv 里）—— 用户看到的是
-#    "依赖装好了却启动不了"，且被指向去装一个本不需要的全局 Python。
-#
-#    注意本脚本下面三处（迁移检查 / 建标的池 / 起服务）此前都写死 `python3`，
-#    同一文件里却有一处已经用了 .venv ⇒ 本身就是不一致的。
+# 1. 解释器自适应：专用 backend/.venv 优先，缺失时回退系统 python3
 PY="${PYTHON_BIN:-}"
 if [ -z "$PY" ]; then
     for cand in "$APP_DIR/.venv/bin/python" "$APP_DIR/.venv/bin/python3"; do
@@ -51,16 +41,7 @@ fi
 mkdir -p "$APP_DIR/data" "$APP_DIR/logs" "$APP_DIR/backups"
 
 # ---------------------------------------------------------------------------
-# 2.5 改名前置检查（fail-closed）：`r20` → `astra` 的运行态数据是否已迁移。
-#
-# 2026-09-27 把内部代号全量改名。**配置契约是硬切**（旧的 `R20_*` 不再被读取），
-# 但运行态数据不能硬切：库名/凭证库/锁/心跳还叫 `r20_*` 时直接启动，
-# 系统会"认不出自己的台账与凭证"—— 表现为**空的持仓台账 + 账户凭证 NOT READY**，
-# 而且不报错、只是安静地用新库跑起来。这是最难排查的一类事故。
-#
-# 故在此 fail-closed：检测到未迁移就停在这里，并把该敲的命令原样打出来。
-# 退出码 3 = 检测到遗留；0 = 无需迁移；其它 = 检查本身出问题（同样停下）。
-# 全新安装与已迁移实例都返回 0，不受影响。
+# 2.5 运行态旧代号数据迁移前置检查（fail-closed）：检测到未迁移的 r20_* 数据时中止启动
 # ---------------------------------------------------------------------------
 if [ -f "$APP_DIR/scripts/migrate_r20_to_astra.py" ]; then
     "$PY" "$APP_DIR/scripts/migrate_r20_to_astra.py" --check || {

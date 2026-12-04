@@ -1,11 +1,5 @@
 <script setup lang="ts">
-/**
- * PageHeader.vue · 控制台页面头部基准件 (v9.2.0)
- * ---------------------------------------------------------------------------
- * · 标准态：24px 负字距大标题 + 14px 清晰说明 + 右对齐动作槽
- * · `compact`：用于 AI 指挥台单行沉浸顶栏（保留 h1 语义与动作区，无多余边距底线）
- * · `embedded`：被吸收为宿主页页签时自动降级为紧凑分节头（保留 actions 插槽）
- */
+/** 控制台页面头部组件（compact：单行紧凑顶栏；embedded：子页签分节头） */
 defineProps<{
   title: string
   description?: string

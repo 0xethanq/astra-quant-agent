@@ -1,20 +1,10 @@
-"""交易所统一适配层（OKX 专用）。
+"""交易所统一适配层基类与能力表声明。
 
-设计原则（源自 plan_local/ASTRA_DEEP_ROADMAP_2026-09.md，对齐 freqtrade/nautilus 模式）：
-
-1. **能力表驱动**：适配器子类 = 一张差异声明字典（ExchangeCapabilities），
-   标的命名、数量语义、触发价默认、限频、附属 TP/SL、大陆 IP 政策全部显式声明。
-2. **显式不支持，永不静默模拟**：未实装的私有切面（下单/账户/保护单）一律抛
-   ``ExchangeCapabilityError`` fail-closed——绝不返回假数据骗过上层。
-3. **对外统一币本位，进 venue 前换算**：上层决策契约只谈「保证金 USDT / 杠杆 /
-   现价」，``quote_qty_to_native()`` 按场所规格折算，且**两条分支都向下取整**：
-   币数语义截断到 step、张数语义 `floor` —— 换算出的名义**永不超出**目标。
-4. **行情与执行分离**（nautilus 模式）：本阶段 OKX 执行走自有直签链路
-   （`okx_rest` / `okx_trade_service`），适配器面提供只读行情与能力声明。
-   本层为 OKX 专用适配器基类。
-
-符号规范：全系统内部 canonical 资产名 = 裸币种（"BTC"）；venue 原生 instId 只在
-适配器边界内存在（OKX "BTC-USDT-SWAP"）。
+设计原则：
+1. 能力表驱动（ExchangeCapabilities）：显式声明合约命名、数量语义、触发价、限频与附属保护单支持。
+2. 显式拒绝不模拟：未实装切面抛出 ExchangeCapabilityError（fail-closed）。
+3. 数量换算统一向下取整：quote_qty_to_native() 按步长或张数向下取整，确保名义额不超限。
+4. 内部统一裸币种规范名（如 "BTC"），交易所原生合约码仅在适配器边界转换。
 """
 from __future__ import annotations
 
@@ -79,7 +69,7 @@ class ExchangeCapabilities:
     # ---- 私有面能力（除 OKX 现状外均为 False）----
     supports_account: bool = False
     supports_orders: bool = False
-    # ---- G9 统一开闸判定（US-009 后收口）：适配器执行的 env 旗标单源声明 ----
+    # ---- 适配器执行开关单源声明 ----
     #: 空 = 经本适配器的执行面未实装/未启用（恒关闸，结构性，非风险开关）；
     #: 非空 = live 档开闸旗标名（sandbox 档自动映射 `<前缀>DEMO_EXECUTION` 变体），
     #: 判定单一入口 registry.execution_open（能力表 AND 环境双轴旗标）。
@@ -135,15 +125,11 @@ class BaseExchangeAdapter:
     base_url: str = ""
     live_url: str = ""
     test_url: str = ""        # 旧单沙盒域声明，仅作未配 profile 场所的兼容兜底
-    environment: str = "live"  # US-001：资金/沙盒档位（live|demo|testnet|sandbox）
+    environment: str = "live"  # 资金/沙盒档位（live|demo|testnet|sandbox）
 
     def __init__(self, session: Optional[requests.Session] = None,
                  environment: Optional[str] = None) -> None:
-        """端点解析（US-001 起）：(venue, environment) → env_profiles 单一入口。
-
-        environment=None → 按旧 ``ASTRA_{VENUE}_TESTNET`` 布尔兼容映射
-        （未声明档的场所维持旧 live/test_url 行为；OKX 无旧沙盒档 ⇒ 恒 live）。
-        """
+        """经 env_profiles 解析 (venue, environment) 端点，未指定时回退兼容环境开关。"""
         from . import env_profiles
         venue_key = str(getattr(self.capabilities, "venue", "") or "").lower()
         env = (str(environment or "").strip().lower()
@@ -244,11 +230,11 @@ class BaseExchangeAdapter:
         - base_asset 语义：币数，向下截断到 step_size；
         - contracts 语义（OKX）：整数张，`floor` 后校验最小张数。
 
-        ⚠️ **两条分支一律向下取整**，故换算出的名义**永不超出**目标（第一百五十三刀）：
+        ⚠️ **两条分支一律向下取整**，故换算出的名义**永不超出**目标：
 
         - 币数分支：`ROUND_DOWN` 截断到 step；
         - 张数分支：`floor`（曾为四舍五入 —— 那会最坏向上多买半张：每张 300U、目标 450U 时
-          1.5 张 ⇒ 2 张 = 600U，**+33%**，直接顶破按笔保证金上限；用户拍板改为 floor）。
+        1.5 张 ⇒ 2 张 = 600U，**+33%**，直接顶破按笔保证金上限；用户拍板改为 floor）。
 
         代价方向相反且可接受：向下取整可能让单子更常低于最小张数而被拒（少下单，不超买）。
         换算失败/低于最小名义价值 → 0.0（调用方据此拒单，fail-closed）。
@@ -273,7 +259,7 @@ class BaseExchangeAdapter:
         per_contract = price * (spec.ct_val or 1.0)
         if per_contract <= 0:
             return 0.0
-        # 向下取整（用户拍板，第一百五十三刀）：张数分支原先四舍五入，最坏**向上多买半张**
+        # 向下取整：张数分支原先四舍五入，最坏**向上多买半张**
         # （每张 300U、目标 450U 时 1.5 张 ⇒ 2 张 = 600U，+33%，直接顶破按笔保证金上限）。
         # 现改为 floor ⇒ 换算名义**永不超出**目标；与**实盘路径**已有的
         # `astra_backend.execution.sizing.quantize_size`（同为 floor）方向一致。

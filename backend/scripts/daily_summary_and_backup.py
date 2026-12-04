@@ -27,7 +27,7 @@ except Exception:
     notify_daily_summary = None
 
 def _run_captured(script, label=None, timeout=15):
-    """审计(2026-09-13)：同解释器子进程 + 非零必吼（旧裸 python3 shell 串=静默死亡）。"""
+    """以当前解释器运行子脚本并在非零退出时记录告警。"""
     from astra_backend.spawn import run_script
     return run_script(script, timeout=timeout, label=label)
 
@@ -67,7 +67,7 @@ def generate_daily_briefing_and_backup():
                 _ledger_unreadable = True
                 trades = []
         except (json.JSONDecodeError, OSError):
-            # 审计③(2026-09-13)：损坏≠「确实没有交易」。旧实现 except:pass 后照发
+            # 损坏≠「确实没有交易」
             # 「0胜0负 +0.00U」假研报——把数据事故渲染成事实主动推送。
             _ledger_unreadable = True
 

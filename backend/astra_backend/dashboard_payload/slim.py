@@ -1,12 +1,4 @@
-"""仪表盘载荷瘦身（只读、幂等）。
-
-从 astra_backend/dashboard_cache.py 原样迁出（结构优化阶段 2 / B2 第一刀）。本函数是**纯函数**：
-入参 dict 与 4 个模块级阈值常量，返回新的顶层字典，不读任何文件、不碰任何全局可变
-状态，因此无需薄壳注入，门面直接重导出即可。
-
-核心语义（搬迁时逐字保留）：省略必须**显式留痕**（`_meta.omitted`），
-缺失一律不用 0 或空值代填 —— 这正是前端「UI 不说谎」的依据。
-"""
+"""仪表盘载荷只读瘦身（幂等截取超长列表，并在 _meta.omitted 中记录被省略条目）。"""
 from __future__ import annotations
 
 from typing import Any
@@ -19,14 +11,7 @@ __all__ = ["slim_payload", "SLIM_HISTORY_FULL_ENTRIES", "SLIM_HISTORY_DROP_KEYS"
 
 SLIM_HISTORY_FULL_ENTRIES = 5      # 保留最近 N 条的完整明细
 SLIM_HISTORY_DROP_KEYS = ("top_opportunities", "position_management", "policy_snapshot")
-#: 台账行上限 —— **与台账视图同一事实源**（`ledger_view.LEDGER_TRADES_MAX`）。
-#:
-#: ⚠️ 2026-09-16 修：此处原为 20，而台账视图本身的上限是 60 —— 默认瘦身把
-#: 34 笔已平仓台账砍到最近 20 笔（`_meta.omitted.trades` 有留痕，但前端从不读），
-#: 台账页于是少 14 行，且「累计平仓/胜率/净盈亏/手续费」全在被砍的切片上聚合。
-#: 瘦身**不得比视图本身更紧**，否则台账页必然少数据；实测代价：34 行 16.4KB vs
-#: 20 行 9.6KB（+6.8KB / 瘦身载荷 233.8KB 的 +2.9%），换来台账页零截断。
-#: 若台账真超过本上限（>60 笔），`_meta.omitted.trades` 仍会留痕，前端据此显式提示。
+#: 瘦身台账保留上限与台账视图 LEDGER_TRADES_MAX 保持一致，超限在 _meta.omitted.trades 留痕
 SLIM_TRADES = LEDGER_TRADES_MAX
 SLIM_LOGS = 20
 

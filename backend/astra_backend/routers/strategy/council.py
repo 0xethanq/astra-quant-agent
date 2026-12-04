@@ -26,7 +26,7 @@ def admin_get_council_config(x_astra_session: str | None = Header(default=None, 
     cfg = load_council_config()
     cfg["available_presets"] = get_available_presets()
     cfg["available_suites"] = get_preset_suites()
-    # 审计 P1-4b：把"席位绑定的模型是否已登记"摊开给 UI（旧版静默回落主脑，页面照旧宣称多模型）
+    # 把"席位绑定的模型是否已登记"摊开给 UI（旧版静默回落主脑，页面照旧宣称多模型）
     cfg["model_health"] = seat_model_health(cfg.get("roles"))
     cfg["model_health_note"] = (
         "席位绑定未登记模型时，该席位由主脑模型代答（载荷带 model_fallback 标记）"
@@ -110,11 +110,7 @@ def admin_test_council_debate(payload: CouncilTestRequest, x_astra_session: str 
         test_market = payload.mock_market_prompt
         context_meta = {"source": "manual_mock", "missing": [], "note": "管理员显式提供的演练文本"}
     else:
-        # 审计 P1-4c：旧实现在这里整套编造（固定时间 2026-09-05、可用资金 1450U、BTC 多单 77200、
-        # 挂单 ord_10283），且按 factor_data[sym] 取值——真实文件结构是
-        # {timestamp,time_str,instruments[]}，于是每个字段都落到 fallback：现价 $0、ADX 22.5、ATR 0。
-        # 而 UI 写着"投委会正在全息审阅资金与行情并组织交易员辩论"。现在只用真实快照，
-        # 缺什么就写"不可用"，不再编任何数字。
+        # 仅使用真实因子与持仓快照，缺失字段标注为不可用
         lines = ["======================= 【推演基准与资金持仓（真实快照）】 ======================="]
         snap_ts = ""
         instruments = []
@@ -207,7 +203,7 @@ def admin_test_council_debate(payload: CouncilTestRequest, x_astra_session: str 
             market_prompt=test_market,
             original_system_prompt=test_sys,
             timeout=float(c_cfg.get("timeout_seconds", 60.0)),
-            # 审计 P1-4d：席位提示词变量用与交易侧同名的上下文渲染（缺值标 MISSING，不吞）
+            # 席位提示词变量用与交易侧同名的上下文渲染（缺值标 MISSING，不吞）
             runtime_context={
                 "market_matrix": test_market,
                 "profile_name": str((c_cfg.get("roles") or {}).get("cio", {}).get("name") or ""),
@@ -218,7 +214,7 @@ def admin_test_council_debate(payload: CouncilTestRequest, x_astra_session: str 
             "status": "ok",
             "brain_output": brain_output,
             "transcript": transcript,
-            # 审计 P1-4c：本次辩论用的上下文到底来自哪里、缺了什么，一并如实返回
+            # 本次辩论用的上下文到底来自哪里、缺了什么，一并如实返回
             "market_context": context_meta,
         }
     except Exception as exc:

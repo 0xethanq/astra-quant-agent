@@ -66,7 +66,6 @@ export const enAdminNotify = {
   requestingTest: 'Requesting test send…',
   sent: 'Sent',
 
-  // ── added by the rebuild (batch 8) ──
   qqTitle: 'QQ bot',
   bandEnabled: 'Channels enabled',
   bandQQ: 'QQ bot',
@@ -77,7 +76,7 @@ export const enAdminNotify = {
   channelsDesc: 'Configure, diagnose and test-send per channel; toggles apply immediately, other fields need Save all channels',
   scheduleTitle: 'Daily quant briefing',
   testLabel: 'Last diagnosis / test',
-  testIdle: 'Not tested',  // ── batch 41: localize strings previously hardcoded in NotifyPage.vue ──
+  testIdle: 'Not tested',
   loadFailed: 'Failed to load notification configuration: {msg}',
   toggleOk: '{channel} channel turned {state}',
   stateOn: 'on',

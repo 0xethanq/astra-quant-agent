@@ -1,37 +1,9 @@
-"""单笔保证金闸门与 TradFi 交易时段判定（B3 抽取第十一块）。
+"""单笔保证金闸门与 TradFi 交易时段判定。
 
-从 `scripts/ai_factor_trader.py` 搬出三个**纯函数**：
-
-| 函数 | 行数 | 作用 |
-|---|---|---|
-| `order_margin_gate` | 32 | OKX 下单保证金闸门 |
-| `equity_margin_cap` | 7 | 权益占比硬顶 |
-| `is_tradfi_market_liquid` | 20 | 美股常规交易时段（BJ 21:30 ~ 次日 04:00） |
-
-## 为什么这三个可以搬
-
-它们**只依赖风控常量**，不读 `order_margin_gate` 之外的任何模块状态。门面保留同名壳、
-在**调用期**把常量传进来 —— 理由同 `prompt.py`：`risk_constants` 的 .env 改参由门面
-重载刷新，子模块 import 期绑定会变成过期快照。
-
-`is_tradfi_market_liquid` 的时间依赖是 `datetime`（标准库、非状态），直接 import。
-
-## 门面侧的锚点为什么不受影响
-
-`tests/audit/test_audit_config_p0_hardening.py:186` 是一条**计数锚点**：
-
-    source.count("order_margin_gate(") == 3   # 1 定义 + 开多 + 开空
-
-它数的是**门面单文件**里的出现次数。三个函数搬走后：
-- 门面仍保留 **1 个同名壳**（`def order_margin_gate(...)` 那行）；
-- 两条调用点都在 `execute_portfolio` 里，**本来就没动**。
-所以计数仍是 3，锚点无需修改 —— 前提是门面壳的**函数名与括号**保持原样，
-不要写成 `order_margin_gate = _order_margin_gate_impl` 这种别名赋值
-（那会让计数掉到 2，锚点翻红，而这是**正确**的告警：说明调用路径被改写了）。
+提供 `order_margin_gate`、`equity_margin_cap` 与 `is_tradfi_market_liquid`，
+全部风控常量在调用期从门面传入，以确保配置重载与测试 patch 生效。
 """
 import datetime
-
-
 
 
 def order_margin_gate(planned_margin: float, *, size: float, price: float, ct_val: float,
@@ -39,7 +11,6 @@ def order_margin_gate(planned_margin: float, *, size: float, price: float, ct_va
                       max_single_asset_margin=None, max_margin_equity_ratio=None) -> float:
     """OKX 下单保证金闸门。
 
-    审计 P0-1(2026-09-13)：下单路径若不引用 `risk_constants`，OKX 路径那套
     「可用余额占比硬顶 / 单标的绝对封顶 / 已夹张数隐含额」就会全部失效
     （配置硬顶 20%、单标的绝对封顶 600U 形同虚设）。
 

@@ -67,7 +67,6 @@ export const zhAdminNotify = {
   requestingTest: '正在请求测试发送…',
   sent: '已发送',
 
-  // ── 推倒重来新增（批 8）──
   qqTitle: 'QQ 机器人',
   bandEnabled: '已开启通道',
   bandQQ: 'QQ 机器人',
@@ -78,7 +77,7 @@ export const zhAdminNotify = {
   channelsDesc: '逐通道配置、诊断与发送测试；开关即时生效，其余字段需点「保存全部通知通道」',
   scheduleTitle: '每日量化简报',
   testLabel: '最近一次诊断 / 测试',
-  testIdle: '未测试',  // ── 批 41：本地化写死文案（原先直接写死在 NotifyPage.vue）──
+  testIdle: '未测试',
   loadFailed: '加载通知配置失败: {msg}',
   toggleOk: '{channel} 通道已成功{state}',
   stateOn: '开启',

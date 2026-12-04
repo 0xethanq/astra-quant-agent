@@ -1,26 +1,7 @@
-"""AI 决策盘口的**杠杆夹取**（B3 抽取第十八块）。
+"""AI 决策盘口的杠杆夹取。
 
-从 `scripts/ai_factor_trader.py::execute_portfolio` 的 per-factor 循环里搬出。
-原实现是一段约 18 行、含两处打印的内联逻辑。
-
-## 这块为什么值得单独成函数
-
-它是"AI 说 20x、实际只准开 5x"这条风控链的**唯一落点**。三件事按固定顺序发生：
-
-1. **配置区间夹取**：把 AI 给的杠杆夹到风控页配置的 `[MIN_LEVERAGE, MAX_LEVERAGE]`。
-   审计 P2-8 记录的缺陷是旧实现**只夹上限**，导致风控页设的下限在市场侧不成立。
-2. **池内单标的收紧**：池条目带 per-instrument `max_leverage`（tier 派生 3x/5x），
-   与全局上限**取更严者**。审计 P2-5 记录的缺陷是这个字段此前**无人读**。
-3. **落档**：把最终值随开仓通知一并透传（旧实现曾恒写 `3`，5x 仓也通知「3x 杠杆」，
-   属票圈谎报）。
-
-顺序很重要：先夹配置区间、再用池值收紧。若反过来，一个低于 `MIN_LEVERAGE` 的
-池值会绕过下限。
-
-## 返回值
-
-`(leverage, tightened)` —— `tightened` 表示是否被池内上限收紧，调用点据此打印
-`[杠杆闸门]` 日志（日志文案留在门面，保持输出逐字不变）。
+按固定顺序执行 `clamp_ai_leverage`：先将杠杆限制在全局 `[MIN_LEVERAGE, MAX_LEVERAGE]` 区间，
+再以池内单标的上限 `inst_lever_cap` 收紧，返回 `(leverage, tightened)`。
 """
 from __future__ import annotations
 

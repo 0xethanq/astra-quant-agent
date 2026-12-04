@@ -1,10 +1,4 @@
-"""LLM 调用链：远端模型列举、单次调用与连通性测试。
-
-**薄壳 + 核心**：门面把「会读模块全局」的兄弟函数（init_llm_config /
-get_active_llm_runtime / resolve_model_runtime / record_failover_event）作为参数注入，
-核心只调用注入的可调用对象 —— 这样测试对门面的 patch / 直接赋值依然生效，
-且核心不 import llm_manager（无循环依赖）。结构优化阶段 2（B4）。
-"""
+"""LLM 调用链：远端模型列举、单次调用与连通性测试（依赖与状态操作由调用方注入，不反向导入 llm_manager）。"""
 from __future__ import annotations
 
 import json

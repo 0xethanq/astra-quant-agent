@@ -1,34 +1,9 @@
-"""持仓保护**双腿**编排（2026-09-29 分批止盈实盘化）。
+"""持仓保护双腿编排（TP1 腿 + 余仓腿）。
 
-## 为什么是双腿而不是 OKX 原生 closeFraction
-
-2026-09-29 真机探针（模拟盘，`POST /api/v5/trade/order-algo`）：
-
-| 形态 | 结果 |
-|---|---|
-| `closeFraction=0.5`（原生分批止盈） | **HTTP 400 `51000 Parameter closeFraction error`** |
-| `closeFraction=0.5 + reduceOnly` | 同样 400 |
-| `sz=1 + reduceOnly + cxlOnClosePos`（对照） | **200 受理** |
-
-即"原生分批止盈在模拟盘不可用"是**真的**；而"多挂一条**带尺寸**的 reduceOnly
-算法腿"两个环境都受理。故本仓用双腿实现首批止盈（TP1 腿 = `ratio×size`，
-余仓腿 = 其余），完全不依赖 closeFraction。
-
-## 关键约束：两条腿都必须是 OCO（同时带 TP 与 SL）
-
-覆盖率统计 `_live_oco_coverage` **只认同时带 `tpTriggerPx` 与 `slTriggerPx`** 的
-reduceOnly 腿。若把 TP1 腿做成"只有 TP"，它会被整条排除 ⇒ 覆盖率看起来只有 50%
-⇒ 保护层以为缺一半、再补一条 ⇒ **超额保护腿**（本仓历史事故形态）。
-双腿各自带同一个 SL 时：SL 先触发 → 两条腿都成交 = 100% 平仓；TP1 先触发 →
-OCO 自动撤掉该腿的 SL，剩余 50% 仍由余仓腿保护。故覆盖率恒为 100%。
-
-## 编排纪律
-
-1. **先挂后撤**：新腿挂上、再撤被替代的旧腿 ⇒ 任何瞬间都有保护（短暂超覆盖，
-   且全部 reduceOnly，物理上不可能反向开仓）；
-2. **幂等**：几何已匹配就什么都不做（每轮巡检都会调用本函数）；
-3. **量化**：`leg1 + leg2` 必须逐位等于持仓张数（按 minSz 步长向下夹取），
-   否则余腿会因 51121 lot size 被拒（本仓历史事故）。
+通过两条带尺寸的 reduceOnly OCO 算法腿实现分批止盈与追踪止损：
+1. 采用先挂后撤顺序，保证任意时刻均存在有效保护；
+2. 几何校验采用容差匹配与总张数覆盖校验以维持幂等；
+3. 按 `minSz` 步长对齐分腿张数以避免交易所拒单。
 """
 from __future__ import annotations
 
@@ -169,20 +144,11 @@ def _close_to(a: Any, b: Any, *, tolerance_ratio: float = MATCH_TOLERANCE_RATIO)
 
 def legs_already_match(rows: Sequence[Dict[str, Any]], plan: Sequence[Dict[str, Any]],
                        pos_side: str, *, size: Any = None, min_sz: float = 0.0) -> bool:
-    """现有腿是否已经**就是**目标双腿 —— 幂等判据。
-
-    ⚠️ 判据是"**TP 价位集合一致 + 张数覆盖当前持仓**"，不是"逐腿张数与计划逐位相等"。
-    2026-09-29 实盘踩到：计划随**当前持仓张数**重算，而持仓张数会因费率/结算/部分平仓
-    产生 ±1 张漂移 ⇒ 逐位比对永远不相等 ⇒ **每轮都重挂双腿**（先挂后撤 = 每 15 分钟
-    给 OKX 打 4 笔单，撞限速且徒增风险窗口）。TP 是腿几何的本质，张数只需"覆盖住"。
-    """
+    """判断现有挂单双腿是否已匹配目标几何与总持仓覆盖（幂等判据）。"""
     live = _live_reduce_only_legs(rows, pos_side)
     if len(live) != len(plan):
         return False
-    # TP 比对用**同一容差**（0.05% 相对）逐一配对，不用位相等：
-    # OKX 回读的触发价是按合约 `tickSz` 回显的，与我们下发的 4 位小数可能差 1 个 tick
-    # （实测 ARB：下发 0.2138、回读 0.2137）。位相等会让"其实已经就位"的腿每轮被判定
-    # 不匹配 ⇒ 先挂后撤无限重挂（2026-09-29 线上实测到）。
+    # TP 比对采用 0.05% 相对容差配对，兼容交易所按 tickSz 回显导致的微小尾差
     remaining = list(live)
     for leg in plan:
         hit = next((row for row in remaining

@@ -84,19 +84,14 @@ export const enCommon = {
     dir: { long: 'Long', short: 'Short', flat: 'Wait' },
     conf: { high: 'High conf.', mid: 'Mid conf.', low: 'Low conf.' },
     side: { all: 'All sides', long: 'Long only', short: 'Short only' },
-    // batch 39: fullwidth punctuation used to be hardcoded in templates and
-    // leaked into the English UI. Values now come per language; the English
-    // colon carries its own trailing space because the template adds none.
+    // Per-locale punctuation; English colon includes its own trailing space
     punct: {
       colon: ': ',
       parenOpen: '(',
       parenClose: ')',
       semicolon: '; ',
     },
-    // batch 44: accessible name for the language picker group
     language: 'Interface language',
-    // batch 45: 404 fallback page
-    // batch 45: bypass repeated nav blocks (WCAG 2.4.1)
     skipToContent: 'Skip to main content',
     notFound: {
       title: 'Page not found',
@@ -104,9 +99,6 @@ export const enCommon = {
       home: 'Back to the workstation',
       docs: 'Read the docs',
     },
-    // ── batch 68: external links silently open a new tab; screen reader and
-    //    keyboard users could not tell before activating. Adds a visually
-    //    hidden hint (sr-only) without changing the visual layout.
     opensInNewTab: '(opens in a new tab)',
   },
   status: {
@@ -141,8 +133,4 @@ export const enCommon = {
     official: 'Official',
     license: 'AGPL-3.0 + Commons Clause',
   },
-  // batch 39: fullwidth punctuation used to be hardcoded in templates
-  // (`}}：{{`, `（{{ ... }}）`), which leaked into the English UI. Values now
-  // come per language: CJK uses fullwidth, English uses ASCII with a trailing
-  // space after the colon (the template adds none).,
 };

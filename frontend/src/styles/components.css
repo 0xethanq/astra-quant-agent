@@ -1,17 +1,6 @@
-/* =========================================================================
-   Components · AstraQuant 专业量化交易终端控件语汇
-   -------------------------------------------------------------------------
-   设计纪律：
-     · 分隔靠精细发丝描边 + 白色 alpha 半透磨砂分层，不靠投影堆叠
-     · 暗色卡片质感来自 inset 1px 顶刃微高光与双倒角，不是外发光
-     · 全站无装饰性杂乱渐变 / 无恶俗 glow / 无低质感点阵背景
-     · 色彩遵循极简低饱和：品牌翡翠绿与衍生品盈亏语义色
-     · 圆角遵循硬件仪器梯度：微件 6 / 控件 10 / 卡片 16 / 浮层 20
-   ========================================================================= */
+/* 共享组件与语义控件样式 */
 
-/* =========================================================================
-   1 · 面板与分层卡片
-   ========================================================================= */
+/* 1. 面板与分层卡片 */
 .card,
 .dsh-card,
 .section {
@@ -79,13 +68,7 @@
   line-height: var(--leading-dense);
 }
 
-/* 批 88：**卡体内**「标题下的说明行」（`<p>` 紧跟标题 / `</header>` 之后）。
-   实测 NotifyPage / PluginsPage / PromptStudioPage 各写一份，前两份**逐字节相同**，
-   第三份只差 `margin-top`（6px vs 4px）。取值取多数决，第三份的 6px 归一到 4px。
-   （2026-09-30 后台精简：PluginsPage 已删除，现存用户为 NotifyPage / PromptStudioPage / RiskPage。）
-   与 `.card-sub` 的区别是**位置与可读性**：`.card-sub` 属于 `.card-head` 副标题
-   （`text-placeholder` + 2px + 1.45 行高），本原件属于正文区的说明段
-   （`text-description` + 4px + 1.6 行高）。 */
+/* 卡片体标题下的说明段（与 .card-head 内的 .card-sub 区分） */
 .panel-desc {
   margin-top: 4px;
   font-size: var(--text-3xs);
@@ -104,10 +87,7 @@
   background-color: var(--ds-color-bg-surface-2);
 }
 
-/* =========================================================================
-   2 · 按钮
-   —— 控件语义：primary = 微锻造主动作；ghost/secondary = 磨砂玻璃；quiet = 纯文字
-   ========================================================================= */
+/* 2. 按钮 */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -190,11 +170,7 @@
   color: #fff;
 }
 
-/* 语义修饰：作用在 ghost / quiet 这类轻量按钮上，只把「文字 + 悬停」转向语义色，
-   不铺满底色（铺满红底是 .btn-danger 的职责）。用于行内危险动作图标按钮，
-   例如「删除该模型」「移除回退项」「恢复备份」。
-   ⚠️ 批 13 补：此前多个页面写了 .is-danger / .is-warn 但样式表里并无定义，
-   这些修饰当时是**静默无效**的（危险动作退化成中性灰），补上后即生效。 */
+/* 行内危险/警告按钮修饰 */
 .btn-quiet.is-danger,
 .btn-ghost.is-danger {
   color: var(--down);
@@ -229,9 +205,7 @@
   width: var(--h-sm);
 }
 
-/* =========================================================================
-   3 · 表单控件
-   ========================================================================= */
+/* 3. 表单控件 */
 .field,
 .input,
 select.input,
@@ -248,8 +222,7 @@ textarea.input {
   outline: none;
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
-/* 批 122：textarea.field 必须恢复 height: auto 与上下 padding，
-   此前只声明了 textarea.input，导致全站使用 class="field" 的 textarea 全部被强制压成 30px 单行缝隙 */
+/* textarea 覆盖单行 .field 的定高 */
 textarea.field,
 textarea.input {
   height: auto;
@@ -272,11 +245,7 @@ textarea.input {
   border-color: var(--ds-color-border-input-focus);
   box-shadow: 0 0 0 3px var(--astra-brand-bg);
 }
-/* —— 复合输入框（无边框 input 嵌在有边框包裹层里）——
-   批 22：全站有 6 个这类输入框（审计/网关/风控/模型连接的搜索与数字输入、
-   席位名内联编辑），它们都写了 `outline: none`（否则框内再套一个环），
-   但包裹层此前**没有任何焦点样式** —— 键盘 Tab 进去完全看不到焦点在哪，
-   鼠标点进去也没有反馈。给包裹层加 .focus-ring，复用 .input:focus 的同一套视觉。 */
+/* 无边框内嵌 input 的外层焦点环 */
 .focus-ring:focus-within {
   border-color: var(--ds-color-border-input-focus);
   box-shadow: 0 0 0 3px var(--astra-brand-bg);
@@ -287,12 +256,8 @@ textarea.input {
   cursor: not-allowed;
 }
 
-/* =========================================================================
-   4 · 徽章 / 胶囊 / 状态点
-   —— 状态一律「小圆点 + 文字」或「低饱和底 + 同色字」，禁止 glow
-   ========================================================================= */
+/* 4. 徽章 / 胶囊 / 状态点 */
 .badge,
-.chip,
 .dsh-pill {
   display: inline-flex;
   align-items: center;
@@ -300,7 +265,7 @@ textarea.input {
   height: 22px;
   padding: 0 var(--ds-space-2);
   border-radius: var(--r-xs);
-  border: 1px solid var(--ds-color-border-default);
+  border: 0;
   background-color: var(--ds-color-bg-surface-2);
   color: var(--ds-color-text-description);
   font-family: var(--ds-font-body);
@@ -308,35 +273,30 @@ textarea.input {
   font-weight: 500;
   letter-spacing: 0.01em;
   white-space: nowrap;
-  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .badge-up,
 .dsh-pill.up {
   color: var(--up);
-  border-color: var(--up-line);
   background-color: var(--up-bg);
 }
 .badge-down,
 .dsh-pill.down {
   color: var(--down);
-  border-color: var(--down-line);
   background-color: var(--down-bg);
 }
 .badge-warn,
 .dsh-pill.warn {
   color: var(--warn);
-  border-color: var(--warn-line);
   background-color: var(--warn-bg);
 }
 .dsh-pill.brand {
   color: var(--brand);
-  border-color: var(--astra-brand-line);
   background-color: var(--astra-brand-bg);
 }
 .dsh-pill.active {
   color: var(--ds-color-text-primary);
-  border-color: var(--ds-color-border-subtle);
-  background-color: var(--ds-color-bg-surface-1);
+  background-color: var(--ds-color-bg-surface-2);
 }
 
 /* 状态点：实心小圆，运行中带呼吸，不用阴影发光 */
@@ -362,14 +322,12 @@ textarea.input {
   background-color: var(--brand);
 }
 
-/* =========================================================================
-   5 · 分段控件与标签页
-   ========================================================================= */
+/* 5. 分段控件 */
 .seg {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  /* 批 114：窄屏/外语下分段条溢出父级时自适应横向滚动，不撑出整页也不被卡片硬切 */
+  /* 窄屏横向滚动防溢出 */
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -388,13 +346,9 @@ textarea.input {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  /* 批 18：22 → 24px，全站分段控件统一到可点下限（此前低于 24px 命中区） */
   height: 24px;
   padding: 0 10px;
-  /* 同心圆角：内层 = 外层 − 容器内边距（10 − 2 = 8）。
-     原来写死 `--r-xs`(6px)：外层 10px、内边距 2px，同心值应是 8px，
-     差这 2px 就是选中态四角那圈肉眼可见的偏心室隔。改用算式推导，
-     以后改 `.seg` 的圆角或内边距，内层自动跟着走，不需要第二个字面值。 */
+  /* 同心圆角：内层 = 外层圆角 - 容器内边距 */
   border-radius: calc(var(--r-ctl) - var(--sp-1));
   border: 1px solid transparent;
   background: transparent;
@@ -422,14 +376,7 @@ textarea.input {
   font-size: var(--text-xs);
 }
 
-/* 批 94：删除已死的 `.tabs` 家族（5 条规则）——
-   全仓没有任何 `class="tabs"`（唯一的近似命中的是 `activeTab` / `tab.key` 这类
-   标识符，以及 i18n 的 `nav.tabs.*` 键）。旧设计遗留，与批 88 删 `.page-head`、
-   批 78 删 `.trace` 同一处理。 */
-
-/* =========================================================================
-   6 · 表格
-   ========================================================================= */
+/* 6. 表格 */
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -471,23 +418,7 @@ textarea.input {
   font-variant-numeric: tabular-nums;
 }
 
-/* 批 90：**键值行**（一行「标签 … 值」，底部分隔线）单一事实源。
-   用「跨文件近似规则聚类」实测出 5 条规则其实是**同一个组件** ——
-   除 padding 外逐字节相同（`display:flex; align-items:center;
-   justify-content:space-between; gap: var(--ds-space-3);
-   border-bottom: 1px solid var(--ds-color-border-default)`）：
-
-   | 规则 | padding | 实测行高 |
-   |---|---|---|
-   | `.ag-kv-row`（AgentsPage，11 个） | 10px 16px | 40px |
-   | `.ab-comp`（AboutPage，3 个） | 10px 16px | 40px |
-   | `.bk-kv-row`（BackupPage，2 个） | **12px** 16px | **44px** ← 离群 |
-   | ~~`.vc-env`（凭证卡，已随「全站收口 OKX」删除）~~ | 8px 12px | 36px |
-   | `.ps-history-row`（PromptStudioPage，v-for） | **10px 0** | — |
-
-   同一个组件在四个页面渲染出 **36 / 40 / 44** 三种行高。
-   取值取多数决（10px / 16px，16 个可见元素中 14 个已是此值），
-   唯一的形态差异留作 delta（见 `.ps-history-row` 的注释）。 */
+/* 键值列表行 */
 .kv-row {
   display: flex;
   align-items: center;
@@ -496,27 +427,12 @@ textarea.input {
   padding: 10px var(--ds-space-4);
   border-bottom: 1px solid var(--ds-color-border-default);
 }
-/* 批 90：末行不画底边框。AgentsPage / BackupPage / AboutPage / PromptStudioPage
-   **各自都写过这一条**（`border-bottom: 0`）—— 收进原件，避免改类名时静默丢掉
-   「末行不封口」的行为（本批实测就丢过一次：三页末行从 0px 变回 1px）。
-   ⚠️ 不要删：删了末行会多一条封口线。 */
+/* 末行不画底边框 */
 .kv-row:last-child {
   border-bottom: 0;
 }
 
-/* =========================================================================
-   7 · 页面骨架
-   -------------------------------------------------------------------------
-   批 88：删除 `.page-head` 家族（`.page-head` / `h1` / `.page-desc` / `.page-actions`，
-   24 行）—— 全站（.vue/.ts/任意扩展名）**零引用**。页头现在统一由
-   `components/admin/PageHeader.vue` 提供（70 处引用），它的说明行是 `.ph-desc`，
-   与已删的 `.page-head .page-desc` 是同角色同字号（`--text-xs` + `text-description`
-   + `max-width: 80ch`），仅 margin-top 6px vs 4px —— 死掉的那份是旧设计的遗留。
-   ========================================================================= */
-
-/* =========================================================================
-   8 · 数据展示
-   ========================================================================= */
+/* 7. 数据展示 */
 
 /* 键值行 */
 .kv {
@@ -539,12 +455,7 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
-/* 批 94：删除已死的 `.meter` 家族（5 条规则）——
-   全仓搜 `meter` 只命中英文单词（如 `para**meter**s`），无任何模板/脚本用法。 */
-
-/* =========================================================================
-   9 · 轨迹与日志面板
-   ========================================================================= */
+/* 8. 轨迹与日志面板 */
 .log-panel {
   background-color: var(--ds-color-bg-surface-inset);
   border: 1px solid var(--ds-color-border-default);
@@ -555,14 +466,7 @@ textarea.input {
   overflow: auto;
 }
 
-/* 批 92：`.log-panel` 的**嵌入式（flush）**变体。
-   实测 6 处用法分两派：
-     · 保留原件外观（1px 边框 + 8px 圆角 + inset 底色）：`.ab-git`、`.rf-list`；
-     · 贴在 `.card` 内部时把自己的边框/圆角/底色全部关掉：4 处。
-   而这 4 处是**各自手写**的，其中 3 处逐条相同
-   （`.ag-calls` / `.au-rows` / `.pv-audit` 都写 `border: 0; border-radius: 0;
-   background-color: transparent;`），第 4 处（`.evo-insight-panel`）**漏掉了圆角**
-   —— 手写重复必然漂移，与批 90 键值行同因。收进原件一个具名变体。 */
+/* 嵌入式无边框变体 */
 .log-panel.is-flush {
   border: 0;
   border-radius: 0;
@@ -580,26 +484,7 @@ textarea.input {
   background-color: var(--ds-color-bg-hover);
 }
 
-/* ---------------------------------------------------------------------------
-   统计带（band）与表单字段栈（field-stack）—— 各一处全站单一事实源
-   ---------------------------------------------------------------------------
-   批 81：两个族各自被 14 个页面重写了一遍。
-
-   `band`：`<section class="card X-band">` 里的响应式网格 ——
-   **14 个文件的 block 逐字节相同**（1 列 → ≥640px 2 列 → ≥1280px 4 列），
-   共 56 条规则。`RiskPage` 的 `.rk-band` 是**另一种刻度**（1 → 2 → 3 → 6 列，
-   因为它有 6 个统计格），故不并入。
-
-   `field-stack`：`<label class="X-field">` 的「标签 + 输入」竖排栈 ——
-   12 个文件同形，但**漂移**出三种写法：
-     · `gap` 有 6px(10 个) / 8px(2 个) 两种；
-     · `min-width: 0` **只有 6 个文件有**，另 6 个没有 —— 缺了它的字段在
-       flex/grid 父级里无法收缩，长内容会顶破容器（与批 80 的 `shrink-0`
-       属同一类"flex 子项不收缩"缺陷）。
-   取多数且更紧凑的一档（6px，与既有 `--sp-3` 刻度一致）并把 `min-width: 0` 补齐。
-   `ProviderListView` 的 `.pv-field` 是**面板**（带 `.pv-field-head` / `-row`），
-   不是表单字段，不并入。
---------------------------------------------------------------------------- */
+/* 统计带网格与表单字段栈 */
 .band {
   display: grid;
   grid-template-columns: 1fr;
@@ -621,29 +506,7 @@ textarea.input {
   min-width: 0;
 }
 
-/* ---------------------------------------------------------------------------
-   统计单元（fact cell）—— 全站单一事实源
-   ---------------------------------------------------------------------------
-   批 79：13 个后台页面各自重写了一份完全同构的「统计单元」——
-   `.X-fact` / `.X-fact-label` / `.X-fact-value` / `.X-fact-foot` / `.X-fact-sub`
-   外加 `:first-child` 与两个媒体的头发丝网格。结构逐字节相同，合计约 150 条
-   规则 / 560 行，散落在 13 个 `<style scoped>` 里。
-
-   更糟的是**字阶已经漂移**：
-     · `.X-fact-value` 8 个页面 `--text-md` / 6 个页面 `--text-lg`；
-     · `.X-fact-foot`  7 个页面 `--text-4xs` / 7 个页面 `--text-3xs`（平局）；
-     · `font-variant-numeric: tabular-nums` 只有 6/14 个页面开着。
-
-   已确认统一到**更紧凑的一档**：数值 `--text-md`(14px) + 脚注 `--text-4xs`(11px)
-   —— 脚注比标签 `--text-3xs`(11.5px) 小一档，层次正确。
-   `tabular-nums` 补全：全站其它数字位（`.table .col-num` / `.kv dd`）本来就开着，
-   统计单元没开会让数字随取值横向抖动。
-   ⚠️ 批 95：原注释还举了 `.stat dd` 为例 —— 该家族（`.stat`/`.stat-label`/
-   `.stat-value`/`.stat-foot`）已被确认零引用并删除，故从举例中去掉。
-
-   页面侧只保留真正的 delta（`RiskPage` 的 `.rk-fact` 是另一种组件 ——
-   单行省略 + 常驻左框，**不**并入本原件）。
---------------------------------------------------------------------------- */
+/* 统计单元 */
 .fact {
   display: flex;
   flex-direction: column;
@@ -709,15 +572,6 @@ textarea.input {
 .fact-foot {
   font-size: var(--text-4xs);
   color: var(--ds-color-text-placeholder);
-  /* 批 91：脚注与数值行的口径对齐（**声明性修正，非可见修复**）。
-     实测 25 条路由：`.fact-value` 含数字 41 处**全部**声明了 tabular-nums，
-     而 `.fact-foot` 含数字 18 处里 7 处没声明 —— 同一个统计单元两行口径不一致
-     （「1 启用」「20 / 200」「65%」「10 ~ 1800 秒」都在脚注行）。
-     ⚠️ 但**本环境下这不会改变任何像素**：离屏探针实测实际渲染字体
-     （Inter 栈）的 `1` 与 `8` 十连宽**本来就相等**（140px vs 140px，差 0），
-     而且 `tabular-nums` 在本浏览器对 Georgia / Times 也**完全无效**
-     （两者差 19.14px / 7.34px，开关该属性前后一模一样）。
-     保留此声明是为了**口径一致 + 换字体时兜底**，不要据此宣称修了抖动。 */
   font-variant-numeric: tabular-nums;
 }
 .fact-foot.is-up {
@@ -727,22 +581,7 @@ textarea.input {
   color: var(--down);
 }
 
-/* ---------------------------------------------------------------------------
-   26px 方形图标盒 —— 全站单一事实源
-   ---------------------------------------------------------------------------
-   批 78：此前 6 个页面各自写了一份**逐字节相同**的 9 属性规则
-   （`.ag-icon` / `.bk-archive-icon` / `.cn-avatar` / `.nf-cat-icon` /
-   `.pl-icon` / `.pol-unit-icon`），另有 1 份危险色变体（`.dz-icon`）。
-   改一次盒径要改 7 个地方，且已经出现漂移（盒内图标 13 / 14 / 15px 三种）。
-
-   现收口为 `.icon-box`：各页模板挂上它，只有差异（危险配色、大号变体）
-   才另写 delta 规则。盒内图标统一 14px —— 多数决，且与 `.btn-sm` 的
-   图标契约同值。
-
-   同时删除本节上方**全站零引用**的死 CSS（`.trace` / `.trace-step` /
-   `.trace-marker` 及其 4 个语义变体，共 48 行）：实测 `src/` 下任何
-   `.vue` / `.ts` 都不引用它们。
---------------------------------------------------------------------------- */
+/* 方形图标盒 */
 .icon-box {
   display: flex;
   align-items: center;
@@ -755,27 +594,18 @@ textarea.input {
   flex-shrink: 0;
 }
 
-/* 批 87：大号 32px 变体。此前供应商列表/详情各自手写了 32px 与 34px 两套
-   （`.pd-avatar`/`.pd-model-icon` 32px、`.pv-avatar` 34px），同一枚字母组合头像
-   在列表与详情里差 2px；尺寸取值收敛到本变体，与 `.state-block .state-icon` 一致。 */
 .icon-box.is-md {
   width: 32px;
   height: 32px;
 }
 
-/* 批 87：字母组合（monogram）盒 —— 内容是文字不是图标，故不加描边以外的图标契约。
-   `.pv-avatar` 曾多带一条 `letter-spacing: 0.02em`，而它的孪生 `.pd-avatar` 没有，
-   同一枚头像在列表与详情里字距不同；现统一为原件的默认字距。 */
 .icon-box.is-mono {
   border: 1px solid var(--ds-color-border-default);
   font-size: var(--text-4xs);
   font-weight: 600;
 }
 
-/* =========================================================================
-   10 · 状态占位：加载 / 空 / 报错
-   —— 三态统一骨架，所有页面共用，禁止各页自造
-   ========================================================================= */
+/* 9. 状态占位：加载 / 空 / 报错 */
 .state-block {
   display: flex;
   flex-direction: column;
@@ -806,14 +636,6 @@ textarea.input {
   max-width: 52ch;
   line-height: var(--leading-body);
 }
-/* 批 80：错误状态块此前**只有卡片外观没有边框** —— 13 个页面各自补了一份
-   三属性 delta（`border` + `border-radius` + `background-color`），
-   另有 3 个页面（SecurityPage / AdminSysPage / DecisionsPage）**什么也没补**，
-   于是同一个错误状态在 13 个页面是带框卡片、在 3 个页面是裸块。
-   其中 DataGate 那份还用着遗留 token `--surface-2`(#1c202b) 而非
-   设计 token `--ds-color-bg-surface-card`(#151821)。
-   现把这三条并入 `.state-block.is-error` 本体，13 份 delta 全部删除，
-   3 个孤儿页随之对齐。 */
 .state-block.is-error {
   border: 1px solid var(--down-line);
   border-radius: var(--r-card);
@@ -856,32 +678,15 @@ textarea.input {
   height: var(--row-h);
   border-radius: 0;
 }
-/* 批 82：骨架的「形状」此前由各页**内联** style 表达（`height: 16px` ×11、
-   `width: 6px; height: 6px; border-radius: 50%`、`width: 24px; height: 24px`），
-   共 13 处绕过 token 的裸 px。与既有 `.skeleton-row` 同一约定收口为形状类；
-   各页仍按需内联 `width: N%`（那是**有意的随机宽度**，不是 token）。 */
 .skeleton-value {
   height: var(--ds-space-4);
 }
 
-/* =========================================================================
-   11 · 辅助
-   ========================================================================= */
+/* 10. 辅助与浮层基础类 */
 .scroll-area {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-
-/* =========================================================================
-   12 · 共享语汇补全
-   -------------------------------------------------------------------------
-   审计发现（2026-09-16）：下列类名被基础组件与页面引用，但在样式表中
-   **从未定义**，长期以无样式裸元素渲染。此处按既有调用点的语义补齐，
-   使对话框 / 抽屉 / 开关 / 代码块 / 状态点 恢复应有的形态。
-   受影响调用点：BaseDialog · BaseDrawer · ToastHost ·
-   ChartWorkstation · BaseSwitch · BaseCodeBlock · PeekDrawer ·
-   ConfirmHost · SettingsPopover · SecurityPage · CouncilPage 等。
-   ========================================================================= */
 
 /* 浮层面板：对话框 / 抽屉 / 下拉 / 通知 */
 .float-panel {
@@ -924,9 +729,7 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
-/* 开关（BaseSwitch：按钮自身即轨道，滑块走 ::after）
-   批 18：20 → 24px 高，对齐控件阶梯（24/30/36）与 WCAG 2.5.8 的 24px 命中下限。
-   全站 23 处开关本体此前都是 34×20，是页面上最小的一类可点目标。 */
+/* 开关（BaseSwitch：按钮自身即轨道，滑块走 ::after） */
 .switch {
   position: relative;
   display: inline-flex;
@@ -942,15 +745,7 @@ textarea.input {
   transition: background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out);
 }
-/* 批 100：全站 16 个开关此前只有「点下去旋钮位移」这一种反馈，悬停毫无变化。
-   补一条极轻的边色变化（既有令牌 `--ds-color-border-hover`），
-   与 `.btn` / `.seg` / `.dsh-log-entry` 一样在悬停时给出可点信号。
-
-   ⚠️ 必须显式写 `:not([aria-checked="true"])`：开着的时候
-   `.switch[aria-checked="true"]` 与本规则**同权重**，靠「谁在后面谁赢」
-   决定结果 —— 行为正确但**依赖书写顺序**，改一处顺序就会静默失效。
-   写成 `:not(...)` 后意图明确，且与全站既有语汇
-   `.seg button:hover:not(.seg-on)` 完全一致：**选中态不因悬停变样**。 */
+/* 显式排除 aria-checked="true"，避免依赖层叠顺序 */
 .switch:hover:not(:disabled):not([aria-checked="true"]) {
   border-color: var(--ds-color-border-hover);
 }
@@ -1013,12 +808,10 @@ textarea.input {
 /* 徽章补充色调 */
 .badge-accent {
   color: var(--brand);
-  border-color: var(--astra-brand-line);
   background-color: var(--astra-brand-bg);
 }
 .badge-info {
   color: var(--info);
-  border-color: var(--info-line);
   background-color: var(--info-bg);
 }
 
@@ -1036,7 +829,7 @@ textarea.input {
   height: 22px;
   padding: 0 var(--ds-space-2);
   border-radius: var(--r-xs);
-  border: 1px solid var(--ds-color-border-default);
+  border: 0;
   background-color: var(--ds-color-bg-surface-2);
   color: var(--ds-color-text-description);
   font-family: var(--ds-font-body);
@@ -1047,29 +840,18 @@ textarea.input {
 }
 .dir-long {
   color: var(--up);
-  border-color: var(--up-line);
   background-color: var(--up-bg);
 }
 .dir-short {
   color: var(--down);
-  border-color: var(--down-line);
   background-color: var(--down-bg);
 }
 .dir-flat {
   color: var(--ds-color-text-description);
-  border-color: var(--ds-color-border-default);
   background-color: var(--ds-color-bg-surface-2);
 }
 
-/* =========================================================================
-   批 28 · 补两个「模板里在用、CSS 里没有」的类
-   -------------------------------------------------------------------------
-   用脚本把「模板静态 class」与「编译产物里的选择器」对差集后发现的真缺陷：
-   `.clickable`（4 处，可点击行）与 `.link`（1 处，关于弹窗的社区外链）
-   在模板里写了、全站却没有任何规则 —— 前者鼠标不变手型，后者就是普通文字。
-   ========================================================================= */
-/* "跳到主内容"（批 45）。默认移出视口（不是 display:none —— 那样不可聚焦），
-   键盘 Tab 到时从左上角滑入，用品牌色描边。 */
+/* 无障碍跳过导航链接（默认移出视口，键盘聚焦滑入） */
 .skip-link {
   position: fixed;
   top: var(--ds-space-2);
@@ -1093,13 +875,7 @@ textarea.input {
   outline-offset: 2px;
 }
 
-/* 可点击行/卡片（批 43）。
- *
- * 这些元素（`<tr>`、`<article>`、`<div>`）此前只有鼠标能操作：没有 `tabindex`，
- * 键盘用户按 Tab 根本到不了，屏幕阅读器也不播报它是可操作的。
- * 现在模板侧补 `tabindex="0"` ＋ `@keydown.enter/space`（见各消费点），
- * 这里只负责**让焦点看得见**：全局 `:focus-visible` 的 `outline-offset: 2px`
- * 在表格行上会画到相邻行里去，故行内负偏移。 */
+/* 可点击行/卡片：使用负 outline-offset 防止焦点框溢出到相邻表格行 */
 .clickable {
   cursor: pointer;
 }
@@ -1114,11 +890,6 @@ textarea.input {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  /* 批 99：命中区补齐 WCAG 2.5.8 的 24×24。
-     原来 `padding: 0` + 12px/16px 行高 → 按钮实测只有 **132×16**，
-     而所在 `th` 高 33px（padding 8px 12px）—— 表头上下各 8px 是**点不到的空白**。
-     用既有的 `--h-sm`（24px，正好是 AA 下限），不再自造数字。
-     代价：表头行 33px → 41px（唯一的可见变化，换来整格可点）。 */
   min-height: var(--h-sm);
   padding: 0;
   border: 0;
@@ -1130,10 +901,6 @@ textarea.input {
   color: inherit;
   cursor: pointer;
 }
-/* 批 100：排序按钮此前**一点 hover 反馈都没有**（实测 computed style 零变化），
-   所在表头是整表唯一入口，用户看不出它可点。用全站既有语汇
-   （`.seg button:hover` 的 `--ds-color-text-primary`）补上。
-   transition 并进上面的基础规则里 —— 同一个类不要开两个块。 */
 .sort-btn:hover {
   color: var(--ds-color-text-primary);
 }
@@ -1153,9 +920,7 @@ textarea.input {
   text-underline-offset: 2px;
 }
 
-/* =========================================================================
-   Agent Copilot Markdown, Unified Diff & Diagnostic Insights (v9.1.0)
-   ========================================================================= */
+/* 11. Agent Copilot Markdown、Diff 与洞察卡片 */
 .ag-md {
   font-size: var(--text-md);
   line-height: 1.7;

@@ -1,29 +1,8 @@
-"""持仓中调整止盈的**腿感知**下发通道（2026-09-29 UPDATE_TP）。
+"""持仓中调整止盈的腿感知下发通道（`UPDATE_TP`）。
 
-## 为什么需要它
-
-`okx_rest.amend_algo_sl` 从一开始就支持 `newTpTriggerPx`，但**全仓没有任何调用点**：
-模型的动作词表只有 `HOLD/CLOSE_MARKET/UPDATE_SL`，tracker 的 `takeProfitPx` 建仓后
-再无写入点。于是"模型按行情调整止盈"这件事三个环节全缺（词表 / 通道 / 真源）。
-
-本模块补的是**通道 + 真源**：
-
-- **认腿**靠建仓时登记的 `leg_algo_ids`（`{tp1: algoId, tp2: algoId}`），
-  不靠"比价猜哪条是 TP1" —— 价格一旦被改，比价就会改错腿（把 TP1 当 TP2 改，
-  半个仓位在错误价位成交）；
-- **一次 amend 同时带 SL 与 TP**（OKX `amend-algos` 支持），避免两腿 SL/TP 不一致；
-- **amend 失败不回写 tracker**：真源必须等于交易所上的真实挂单，
-  否则下一轮 `ensure_cloud_position_protection` 会拿假价重建保护；
-- 分批已发生（`phase=1`）⇒ 只剩余仓腿，只改它。
-
-## 方向纪律（防鞭打）
-
-默认只允许**向有利方向**移动（多单上移、空单下移）且最小步长
-`ASTRA_TP_AMEND_MIN_STEP_ATR × ATR`（默认 0.25×ATR，且不低于现价的 0.1%）——
-模型每 15 分钟改一次、来回改单既会被 OKX 限速，也会让保护层反复重建。
-
-`ASTRA_TP_ALLOW_ADVERSE=1` 时允许**下调**止盈（行情转弱时主动收小目标），
-但**仅限未分批（phase<1）**，并且调用方必须把方向记进台账/通知（标红）。
+按建仓登记的 `leg_algo_ids` 定位对应算法腿并通过 `amend` 同步更新 TP/SL，
+仅在交易所回读确认成功后更新本地 tracker；默认按有利方向步长推进，
+`ASTRA_TP_ALLOW_ADVERSE=1` 时允许在未分批阶段下调止盈。
 """
 from __future__ import annotations
 
@@ -121,16 +100,7 @@ def sync_cloud_algo_tp(inst_id: str, pos_side: str, *, is_long: bool,
                        tracker: Optional[Dict[str, Any]] = None,
                        okx_rest, atr: Any = 0.0, cur_px: Any = 0.0,
                        px_prec: int = 2) -> Tuple[bool, str, Dict[str, float]]:
-    """把新的 TP1/TP2 下发到对应腿；返回 `(是否成功, 说明, 已生效的价格)`。
-
-    ⚠️ `px_prec` 是**价格**精度（不是张数精度）。2026-09-29 真机实测踩到：调用方传了
-    张数精度（ARB = 0/2 位小数）⇒ 0.2236 被下发成 `0.22`（差 1.6%！），而 tracker 记的
-    却是未取整的 0.2236 ⇒ 真源与交易所**分叉**。故参数直接改名为 `px_prec` 以免再混。
-
-    `已生效的价格` 只包含**真的改成功**的那些价位，且以**交易所回读值**为准
-    （OKX 会按合约 `tickSz` 回显触发价，与下发值可能差一个 tick）—— 调用方据此更新
-    tracker，真源恒等于交易所。任何一条腿改失败都返回 False，且**不**更新该价位。
-    """
+    """下发新 TP1/TP2 到对应算法腿（`px_prec` 为价格精度），返回 `(是否成功, 说明, 已生效价格)`。"""
     applied: Dict[str, float] = {}
     try:
         rows = okx_rest.pending_algo_orders(inst_id)

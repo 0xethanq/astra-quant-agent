@@ -1,31 +1,7 @@
-"""信号评分（B3 抽取第一块）。
+"""信号评分（`evaluate_asset_signal` 与 `clamp`）。
 
-从 `scripts/ai_factor_trader.py`（原 3565 行）搬出的 `evaluate_asset_signal`
-与它专用的 `clamp`。
-
-## 为什么是这块
-
-研究文档 B3 要求"只搬纯函数、门面保留被钉字符串、绝不碰 execute_portfolio"。
-逐项核对后本块满足全部条件：
-
-- `evaluate_asset_signal` / `clamp` **不在任何测试的源码锚点或结构 split 断言里**
-  （已把 8 个测试文件的锚点与 `ENFORCERS` 指纹表逐条比对过）；
-- 门面里此函数的 3 处调用点（L2197 / L3169 / L3512）都走**全局名**查找，
-  因此原位置留同名薄壳即可，**调用点一行都不用改**；
-- 紧邻的 `def single_trader_cycle` 未被 split 钉住，
-  且 `execute_portfolio`（含 `# 1a. 跨所封顶`、`# 汇入多所…` 两个被 split 的注释块）不碰。
-
-## 为什么依赖是"注入"而不是 import
-
-`ASSET_CLASS_PROFILES` / `is_in_stop_cooldown` / `load_adaptive_config` 留在门面，
-由门面**每次调用时**传入：
-
-1. `is_in_stop_cooldown` 读 `STOP_COOLDOWN_FILE`，而测试会 patch
-   `ai_factor_trader.STOP_COOLDOWN_FILE` —— 若本模块在 import 期绑死，patch 会失效；
-2. 更隐蔽的一条：`tests/risk_test_env.py::pin_baseline_risk_env()` 只对
-   `risk_constants` / `ai_factor_trader` / `ai_brain_trader` 做**原地 reload**。
-   本模块不在重载名单里，所以**任何在 import 期烘焙的风控值都不会被刷新** ——
-   基线风控测试会随机翻红。注入式调用从结构上消除了这个陷阱。
+计算多因子综合评分并判定交易信号与形态标签；`ASSET_CLASS_PROFILES`、`is_in_stop_cooldown`
+与 `load_adaptive_config` 均在调用期由调用方传入以兼容热重载与测试补丁。
 """
 from astra_backend.math_utils import clamp as _clamp
 
@@ -33,7 +9,6 @@ from astra_backend.math_utils import clamp as _clamp
 def clamp(value, lower, upper, default):
     """把 value 夹到 [lower, upper]；不可比较时返回 default。
 
-    结构优化阶段 4·B3 第五十一刀：本函数与 ``scripts/self_improvement_engine.py`` 的同名函数原为逐字重复，
     已收敛到 `astra_backend.math_utils.clamp`。
 
     ⚠️ 名字保留在本模块：调用点按全局名查找，且 `patch.object(模块, "clamp")`
@@ -71,10 +46,7 @@ def evaluate_asset_signal(f, *, asset_class_profiles, is_in_stop_cooldown, load_
         return 0.0, "HOLD", ["⛔ 标的处于AI避险冷却池中，自进化系统禁止开仓"], "⚪ 避险冷却", f"【自进化干预】{inst_name} 胜率不足或连续止损，已被自动关入冷却池避险"
 
     px = f["price"]
-    # ★ 2026-10「不许假数据」：核心指标缺失 ⇒ **fail-closed**，不再拿"现价当 EMA"、
-    #   "50.0 当 RSI"顶替。旧写法 `f.get("ema9", px)` 会让缺失的 EMA 等于现价，
-    #   于是 `ema9 > ema21 > ema55` 退化成 `px > px > px`；`f.get("rsi", 50.0)` 则让
-    #   "没有 RSI"直接命中做多形态的 38~56 带。缺失必须显式，不得满足任何入场条件。
+    # 核心指标（RSI 与三周期 EMA）任一缺失时直接观望，不以默认值兜底
     _missing_core = [k for k in ("rsi", "ema9", "ema21", "ema55") if f.get(k) is None]
     if _missing_core:
         return (0.0, "HOLD", [f"关键指标缺失: {','.join(_missing_core)}"], "⚪ 观望",
@@ -163,15 +135,7 @@ def evaluate_asset_signal(f, *, asset_class_profiles, is_in_stop_cooldown, load_
     score_sent = max(-0.8, min(0.8, sent_score * 1.5))
 
     # -------------------------------------------------------------------------
-    # 📊 Sub-Factor 5: 7 梯队因子共振（MACD 动量 + 订单流 + 盘口 + 筹码）(-1.5 ~ +1.5)
-    #
-    # 2026-10 重构：原「因果微积分动力学 + 定积分能量学 + 概率论统计风险」
-    # 三块整体退场（用户决策：噱头、无增量信息）。同一"方向证据"意图现由
-    # **可观测、可复核**的 7 梯队因子承载：
-    #   ① T4 动量：MACD 柱与加速度同向 ⇒ 趋势在延续；背离 ⇒ 反转预警（反向扣分）
-    #   ② T0.5 订单流：CVD 与 Taker 买卖比（主动买 − 主动卖）验证"真金白银"方向
-    #   ③ T1 盘口：OBI 失衡度（谁在挂单接货）
-    #   ④ T3 筹码：VWAP 乖离与价值区位置（价格相对成本中枢的偏离）
+    # Sub-Factor 5: 7 梯队因子共振（MACD 动量 + 订单流 + 盘口 + 筹码）(-1.5 ~ +1.5)
     # -------------------------------------------------------------------------
     t4 = f.get("trend_momentum", {}) or {}
     t05 = f.get("volume_money_flow", {}) or {}
@@ -262,8 +226,7 @@ def evaluate_asset_signal(f, *, asset_class_profiles, is_in_stop_cooldown, load_
     strategy_desc = "因子分布中性，无高置信度共振信号"
     reasons = []
 
-    # 波动冲击过滤器（2026-10 由「高 jerk 冲击」改钉 **ATR 冲击 + 点差走阔**）：
-    # 极端波动或流动性抽离时，突破类形态的假信号率显著上升。
+    # 波动冲击与流动性过滤器（1H ATR 冲击或盘口点差走阔时抑制信号）
     atr_pct_now = float(f.get("volatility_channel", {}).get("atr_pct", 0.0) or 0.0)
     spread_now = _num(t1, "spread_bps")
     is_high_jerk_shock = (atr_pct_now >= 4.0 or spread_now >= 15.0)

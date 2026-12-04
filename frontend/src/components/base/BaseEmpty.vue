@@ -1,11 +1,5 @@
 <script setup lang="ts">
-/**
- * BaseEmpty.vue · 空状态基准件
- * ---------------------------------------------------------------------------
- * 统一走 .state-block 三态骨架（加载 / 空 / 报错同骨架，见 components.css 第 10 节）。
- * 修正：重构前 .empty 类在样式表中并不存在，空态一直是无样式的裸文本块。
- * 契约：props（text / desc / icon）与 action 插槽保持向后兼容。
- */
+/** 空状态占位组件（复用 .state-block 骨架，支持 text / desc / icon 与 #action 插槽） */
 import { Inbox } from 'lucide-vue-next';
 import type { Component } from 'vue';
 

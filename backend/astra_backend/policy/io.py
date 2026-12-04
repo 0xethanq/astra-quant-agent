@@ -1,8 +1,4 @@
-"""策略快照的原子写与索引互斥原语。
-
-结构优化阶段 2（B6 第二刀）。`_index_lock` 被 isolated() 作为可注入项提供，
-故门面保留同名重导出即可（archive_current_policy 里的裸引用仍可被 patch）。
-"""
+"""策略快照的原子写与索引互斥原语（门面保留同名重导出以支持运行时打桩）。"""
 from __future__ import annotations
 
 import json
@@ -30,7 +26,7 @@ def _atomic_write_json(file_path: Path, data: Any) -> None:
     file_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=file_path.parent, delete=False, encoding="utf-8") as tf:
         json.dump(data, tf, ensure_ascii=False, indent=2)
-        # 第一百五十四刀：与其余原子写辅助统一（rename 前 fsync）
+        # 与其余原子写辅助统一（rename 前 fsync）
         tf.flush()
         os.fsync(tf.fileno())
         temp_name = tf.name

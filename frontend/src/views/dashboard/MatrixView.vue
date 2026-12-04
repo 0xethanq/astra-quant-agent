@@ -1,12 +1,5 @@
 <script setup lang="ts">
-/**
- * MatrixView.vue · AstraQuant 实盘矩阵核心交易工位
- * 从零重新设计信息层级与工位排布：
- * 1. 资金概览与图表全屏入口
- * 2. 核心指标 HUD 区域（低饱和黑白分层卡片）
- * 3. 首屏直达核心工位：左侧主图表 + 右侧持仓挂单与 OKX 账户
- * 4. 底部 7 梯队微观结构因子矩阵
- */
+/** 实盘矩阵核心交易工位（资金概览、核心指标、主图表/持仓挂单及因子矩阵） */
 import { computed, ref } from 'vue';
 import { useDashboardStore } from '../../stores/dashboard';
 import DataGate from '../../components/dashboard/DataGate.vue';

@@ -1,23 +1,4 @@
-/**
- * K 线样式表（结构优化阶段 3·F4 抽离）。
- *
- * 这是 `ChartWorkstation.vue`（原 1285 行）里最大的一块**纯**逻辑：189 行、
- * 只有 3 个自由变量（`isDark` / `legendRule` / `tok`）。抽出来后既不碰生命周期、
- * 也不碰图表实例，行为可证不变。
- *
- * 刻意**不**连同 `initChart` / `updatePriceLines` / `loadCandles` / `syncIndicators`
- * 一起抽成 `useChartRenderer.ts` / `useChartOverlays.ts`：那条路径持有图表实例，
- * 与 `onMounted`/`onUnmounted`/`watch` 时序强耦合，而前端没有测试、渲染结果
- * 无法自动验证。研究文档 F4 自己也标注了"需人工过一遍 K 线工位" ——
- * 在有人目视验证之前，不动渲染路径。
- *
- * ⚠️ 批 13：自由变量由 3 个降为 **2 个**（`legendRule` / `tok`）。
- * 原先散落在此的 `dark ? A : B` 三元与十六进制字面量已收口到 `tokens.css`
- * 的 `--chart-*` 主题化色板，颜色一律经 `tok()` 在渲染时取解析值。
- * 主题切换的正确性不变：组件侧的 `watch([isDark, cvd])` 仍会在换肤时重跑本函数，
- * 而 `tok()` 读到的是刚更新过的 `data-theme`。canvas 无法解析 `var()`，
- * 故这里**必须**继续用 `tok()`，不能直接写 CSS 变量引用。
- */
+/** K 线样式生成函数（canvas 不解析 var()，颜色经由 tok() 读取 --chart-* 计算值） */
 
 /** 图表网格/蜡烛/指标线的配色与形态，随明暗主题切换 */
 export function chartStyles(

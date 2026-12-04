@@ -1,43 +1,4 @@
-"""发送前三道风控闸门（结构优化阶段 4·B3 第三十八刀）。
-
-原为多所执行入口（已随外所下架移除）的 `open_protected_position` L108–173
-（约 66 行）—— 该函数 293 行里最大的一块**内聚逻辑**；多所执行入口已随外所下架移除。
-
-| 闸门 | 作用 |
-|---|---|
-| `clamp_leverage` | 杠杆夹到 `[MIN_LEVERAGE, min(MAX_LEVERAGE, 池内单标的上限)]` |
-| `clamp_margin` | 单笔保证金夹到三道上限的**最小值**（全局单标的封顶 / 调用方权益顶 / 该所预算） |
-| `check_total_exposure` | 同向名义额合计超限则**拒开**（不是夹）；统计集合已随单所化退化为 OKX 一所 |
-
-## 为什么值得单独成模块
-
-这三道闸门是本模块**唯一**在发送前约束"下多大"的地方，而它们此前埋在 293 行
-编排代码中间、靠缩进区分。抽出来后：
-
-- 每道闸门可以**脱离 adapter / 交易所**单测（全是纯计算 + 一次可选取数）；
-- "闸门到底按哪个上限夹"这件事在签名上就看得见。
-
-## 三处易错点（均原样保留）
-
-1. **杠杆的两端夹取顺序**：先取 `_upper = MAX_LEVERAGE or leverage`，
-   再 `if _inst_cap > 0: _upper = min(_upper, _inst_cap)`，
-   最后 `min(max(leverage, MIN_LEVERAGE or leverage), _upper)`。
-   注意 `MIN_LEVERAGE or leverage` / `MAX_LEVERAGE or leverage`：**配置为 0/None 时
-   退化为"不夹"（用原值）**，不是退化为 0 —— 写成 `MIN_LEVERAGE` 会把杠杆夹成 0。
-2. **保证金上限只取 `> 0` 且有限的那些**（`math.isfinite(c) and c > 0`）。
-   `0` 表示"该上限不可用"，**不参与求最小** —— 否则会把保证金夹成 0。
-3. **敞口超限是"拒"不是"夹"**：`_fail(...)` 早退，绝不静默缩量。
-   注释写明理由："敞口超限意味着不该再开"。
-
-## 失败语义（与调用方约定）
-
-`check_total_exposure` 读不到持仓时**不是** fail-open 也不是抛异常，
-而是返回一个 `_fail("exposure", ...)` 的结果对象 —— 由调用方决定怎么返回。
-本模块不 import 执行入口，`_fail` 由调用方注入（见 `fail_factory` 形参）。
-
-同理 `clamp_*` 的 `print` 文案**原样保留**：它们是运维在日志里定位"为什么这单只开了
-这么多"的依据，措辞不得改动。
-"""
+"""下单前风控闸门（纯函数与可注入 IO）：杠杆钳制 clamp_leverage、保证金上限 clamp_margin 与同向敞口检查 check_total_exposure。"""
 
 from __future__ import annotations
 
@@ -147,32 +108,14 @@ def check_total_exposure(
     except Exception as exc:
         return fail_factory("exposure", f"无法读取持仓以核算跨所敞口: {exc}", venue=venue)
     same_side = 0.0
-    #: 实际贡献同向敞口的**场所**集合（行由调用方打 `venue` 标签）。
-    #: 这是"名字必须与实现相符"的可解释性证据：detail 里直接写明统计了哪些场所，
-    #: 免得再出现"名叫跨所、实际只算一所"（2026-09-20 实测修复的那处）。
+    #: 记录实际贡献同向敞口的场所集合，供风控拒单原因明细展示。
     contributing: List[str] = []
     for row in positions:
         if str(row.get("base") or "").upper() != asset:
             continue
         row_side = str(row.get("side") or "").lower()
         row_action = "buy" if row_side in ("long", "buy") else "sell" if row_side in ("short", "sell") else ""
-        # ⚠️ **修正既有 bug**（结构优化阶段 4·B3 第三十八刀，抽取时发现）：
-        # 调用方传进来的 `action` 是 `decision["action"].upper()`，即
-        # `"BUY_LONG"` / `"SELL_SHORT"`；而 `row_action` 只有 `"buy"` / `"sell"`。
-        # 原实现直接比较两者，**永远不相等** → 每条同向持仓都被 `continue` 跳过 →
-        # `same_side` 恒为 0 → 敞口闸门**从未真正生效过**（是段死代码）。
-        #
-        # 修法：把两侧都归一到小写后比较，并**显式判定多空**（`BUY_LONG` 记 buy、
-        # `SELL_SHORT` 记 sell）。**不改 `action` 本身** —— 它下游还要与
-        # `"BUY_LONG"` 比较来决定 `side`（见 `open_protected_position`）。
-        #
-        # ⚠️ 上面那条"实盘影响：生产未配置 ⇒ 闸门仍然停用"的注释**已于 2026-09-28 作废**：
-        # `.env` 里 `ASTRA_MAX_TOTAL_EXPOSURE_USDT` 现在是 **50000.0（真的配了）**，
-        # 即本闸门**是活的**。同一审计还发现它当时**只挂在非 OKX 的执行入口上**
-        # —— OKX 直签路径不经过该入口就完全不查，而 OKX 的仓又**被算进**
-        # 这个上限。现已收进 `execution/venue_gate.py`，两条执行路径共用
-        # （`tests/audit/test_three_venue_gate_parity.py` 钉住）。
-        # 本仓已收口为 OKX 专用 ⇒ 统计集合随之退化为单所，判据逻辑未动。
+        # 将决策动作与持仓方向统一归一为 buy/sell 后比较，保留原始 action 供下游使用
         _a = str(action or "").lower()
         _want = "buy" if _a in ("buy_long", "buy", "long") else "sell" if _a in ("sell_short", "sell", "short") else ""
         if not _want or row_action != _want:

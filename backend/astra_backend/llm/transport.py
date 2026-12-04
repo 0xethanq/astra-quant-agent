@@ -3,7 +3,6 @@
 纯函数，不读任何模块级常量；TRANSIENT_MARKERS 随本模块一起迁出。
 对 llm_manager 内**会读常量**的函数（init_llm_config / get_active_llm_runtime 等）
 没有任何依赖，故可直接搬迁而不破坏测试注入接缝。
-结构优化阶段 2（B4）。
 """
 from __future__ import annotations
 
@@ -22,8 +21,7 @@ from astra_backend.llm.providers import _join_api_path
 
 # Transient upstream faults (gateway route flaps, bot/rate shields, 5xx) must not
 # silently degrade a trading or self-evolution cycle into NO_CHANGE. Retry with backoff.
-# 注：unknown provider / model_not_found 已移出瞬时名单（2026-09-09 事件复盘）——
-# 网关不认识该模型是轮内持续故障，原地重试只会白白烧掉请求窗口，按硬故障立即换模型。
+# 仅将瞬时网关/限流故障纳入重试名单；model_not_found 等持久性错误立即切换回退模型。
 TRANSIENT_MARKERS = (
     "upstream", "temporarily unavailable", "overloaded", "rate limit",
     "too many requests", "capacity", "busy", "bad gateway", "gateway timeout",
@@ -92,14 +90,7 @@ def _parse_llm_response(target_format: str, res_json: Dict[str, Any]) -> Tuple[s
         content = str(msg.get("content", "")).strip()
         reasoning_content = str(msg.get("reasoning_content") or "").strip()
 
-    # 规范化提取各厂商 Prompt Caching 缓存命中指标（OpenAI, DeepSeek, Claude, Gemini, Qwen）
-    #
-    # 三种形态都要认（2026-09-29 实测）：
-    #   1) Chat Completions：usage.prompt_tokens_details.cached_tokens（且**无命中时该字段整段省略**）
-    #   2) Responses：usage.input_tokens_details.cached_tokens（**始终存在**，0 或 N）—— 本仓生产
-    #      切到 /responses 后靠它把"上游说 0"与"上游什么都没说"分开；
-    #   3) Anthropic Messages：usage.cache_read_input_tokens / cache_creation_input_tokens；
-    #      DeepSeek：prompt_cache_hit_tokens；Gemini 原生：cached_content_token_count。
+    # 兼容提取各厂商 Prompt Caching 命中指标（OpenAI Chat/Responses、Anthropic、DeepSeek、Gemini）
     prompt_details = usage.get("prompt_tokens_details", {}) if isinstance(usage.get("prompt_tokens_details"), dict) else {}
     input_details = usage.get("input_tokens_details", {}) if isinstance(usage.get("input_tokens_details"), dict) else {}
     # ⚠️ 不能用 `a or b or c` 串：**显式的 0 是"上报了 0"，不是"没上报"**。

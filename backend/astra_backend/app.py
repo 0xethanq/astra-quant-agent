@@ -79,13 +79,11 @@ class MemoryUpdateAllRequest(BaseModel):
     expected_version: str | None = Field(default=None, max_length=64)
 
 
-
-
 def require_admin_token(token: str) -> None:
     """⚠️ 本函数**必须**定义在 `app.py`，不能只从 dependencies 导入。
 
     它看起来与 `astra_backend/dependencies.py::require_admin_token` 逐字重复
-    （结构优化阶段 4·B3 第四十七刀曾据此把它删掉），但那份重复是**承重的**：
+    但那份重复是**承重的**：
 
     `tests/test_memory_routes_isolated.py` 用 AST 抽出 `app.py` 的
     **顶层函数/类定义**，再 `exec` 到一个**隔离作用域**里跑内存路由的
@@ -171,7 +169,7 @@ app = FastAPI(
 
 @app.exception_handler(EnvValueError)
 async def _env_value_error_handler(_request, exc: EnvValueError):
-    """审计 P2-7：.env 写入校验失败属客户端输入问题 → 400（而不是裸 500）。"""
+    """.env 写入校验失败属客户端输入问题 → 400（而不是裸 500）。"""
     from fastapi.responses import JSONResponse
     return JSONResponse(status_code=400, content={"detail": str(exc)})
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -212,7 +210,7 @@ def get_admin_memory(x_astra_admin_token: str | None = Header(default=None), x_a
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
     payload = _memory_service_call("admin_memory_view")
-    # 审计 P1-8d：读侧只注入 top-8，但页面把超出的也算"生效中"、文案还写"实时透明注入主脑 Prompt"。
+    # 读侧只注入 top-8，但页面把超出的也算"生效中"、文案还写"实时透明注入主脑 Prompt"。
     # 这里把注入实况摊开：active 多少、实际注入多少、哪些没进提示词。
     try:
         from scripts import evolution_shield as _shield
@@ -240,7 +238,7 @@ def toggle_admin_memory_lesson(lesson_id: str, expected_version: str | None = No
 
 @app.post("/api/v1/admin/memory/reset")
 def reset_admin_memory_lessons(expected_version: str | None = None, x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
-    """**清空心法库**（2026-10 起取代 `/memory/rollback`）。
+    """**清空心法库**。
 
     原端点是"防污染回滚至官方基准心法库"。用户已要求取消全部预设心法，
     故语义改为"清空到空白"，路径与文案同步改 —— 避免"点回滚却被清空"这种
@@ -297,10 +295,7 @@ app.include_router(agent_router)
 app.include_router(control_plane_router)
 app.include_router(dashboard_router)
 
-# 静态资源与 SPA 壳（结构优化阶段 2·B2 收尾）：原先是 "
-# from astra_backend.dashboard_cache import app as dashboard_app; app.mount("/", dashboard_app)"
-# 的双层路由。astra_backend/dashboard_cache.py 已降为纯库（不再持有 FastAPI 实例），
-# 故静态目录直接挂到真正的应用对象上。
+# 静态资源与 SPA 壳挂载
 from astra_backend.web_shell import mount_static_assets  # noqa: E402
 
 mount_static_assets(app)

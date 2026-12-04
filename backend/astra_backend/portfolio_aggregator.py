@@ -1,16 +1,9 @@
-"""单所账户权益聚合与组合风险隔离引擎（US-006）。
+"""账户权益聚合与组合风险计算引擎。
 
-设计原则与铁律：
-1. 严格分区：demo 与 live 两环境绝对物理隔离，严禁跨环境混合相加。
-2. 未知≠0：读不到或非 ready 状态的交易所不计入聚合分母，同时在 reporting_venues 中明确标示参与所。
-3. 纯函数：本模块不持有全局锁或网络 IO，便于端点复用与 100% 封闭单测。
-4. 资产分布与风控利用率：
-   - asset_distribution: 各所在当前环境总权益中的占比 (0.0 ~ 100.0%)
-   - portfolio_risk_utilization: 保证金占用额与利用率百分比，给出 LOW/MEDIUM/HIGH 风险级别。
-
-> 本仓已收口为 OKX 专用：`target_venues` 只剩 `okx`，多所合并语义随之退化为单所。
-> 聚合公式、状态门槛与「未知≠0」纪律**逐字未动**，故 OKX 单所结果与三所时代的
-> OKX 分量逐位一致（其余场所本就不在册）。
+设计原则：
+1. 严格隔离环境：demo 与 live 物理隔离，严禁跨环境相加。
+2. 未知 ≠ 0：非 ready 或缺失数据的交易所不计入聚合分母，并在 reporting_venues 中显式标示。
+3. 纯函数无锁无 IO，便于多端点复用与单元测试。
 """
 from __future__ import annotations
 
@@ -49,11 +42,7 @@ def aggregate_venue_accounts(venues_dict: Dict[str, Any], environment: str) -> D
         if card.get("status") == "ready":
             eq = card.get("equity")
             avail = card.get("available")
-            # 审计⑤(2026-09-13)·门对称：旧实现 eq 与 avail 各判各的——某卡 eq 失效
-            # （缺字段/负数）但 avail 有效时，它不进 reporting_venues 却把 avail
-            # 混进聚合，margin_used=Σeq-Σavail 口径失真（假负值被 max(0,…) 掩盖）。
-            # 一张卡要么整体参与聚合，要么整体不进；avail 缺失但 eq 有效仍按 0 占用
-            # 计入（全额 margin 是保守侧）。
+            # 对称门限：仅当权益有效时才将账户卡计入聚合与可用余额，防止可用余额污染未入账的权益分母
             if eq is not None and isinstance(eq, (int, float)) and eq >= 0:
                 eq_val = float(eq)
                 total_equity += eq_val

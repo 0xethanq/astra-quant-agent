@@ -96,21 +96,20 @@ const allChannels = computed(() => {
       </div>
     </div>
 
-    <div class="mt-3 space-y-2.5">
+    <div class="mt-3 divide-y divide-[var(--line-1)]">
       <div
         v-for="ch in allChannels"
         :key="ch.key"
-        class="card-flat p-3 flex flex-col gap-2.5 border"
-        :class="ch.isApiSupported ? 'border-[var(--astra-brand-line)]' : 'border-[var(--line-1)]'"
+        class="py-3 first:pt-0 last:pb-0 flex flex-col gap-2.5"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-sm font-bold font-mono" style="color: var(--ink-1)">{{ ch.name }}</span>
             <span
-              class="rounded px-2 py-0.5 text-3xs font-mono border"
+              class="rounded px-2 py-0.5 text-3xs font-mono"
               :class="ch.isApiSupported
-                ? 'bg-[var(--astra-brand-bg)] border-[var(--astra-brand-line)] text-[var(--ds-color-brand)] font-semibold'
-                : 'bg-[var(--surface-2)] border-[var(--line-1)] text-[var(--ink-3)]'"
+                ? 'bg-[var(--astra-brand-bg)] text-[var(--ds-color-brand)] font-semibold'
+                : 'bg-[var(--surface-2)] text-[var(--ink-3)]'"
             >
               {{ ch.isApiSupported ? t('dash.about.rebateModal.okxBadge') : (ch.siblingSiteUrl ? t('dash.about.rebateModal.siblingBadge') : t('dash.about.rebateModal.partnerBadge')) }}
             </span>
@@ -130,8 +129,7 @@ const allChannels = computed(() => {
         <div class="flex items-center justify-between gap-2 pt-1 flex-wrap">
           <div
             v-if="ch.code"
-            class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 bg-[var(--surface-1)]"
-            style="border-color: var(--line-2)"
+            class="flex items-center gap-2 rounded-xs px-2.5 py-1 bg-[var(--surface-2)]"
           >
             <span class="text-3xs" style="color: var(--ink-3)">{{ t('dash.about.rebateModal.codeLabel') }}</span>
             <span class="num text-xs font-bold font-mono" style="color: var(--ink-1)">{{ ch.code }}</span>
@@ -168,7 +166,7 @@ const allChannels = computed(() => {
       </div>
     </div>
 
-    <div class="mt-3 rounded-md border border-[var(--line-1)] bg-[var(--surface-2)] px-3 py-2 flex items-start gap-2 text-xs text-[var(--ink-2)] leading-relaxed">
+    <div class="mt-3 border-t border-[var(--line-1)] pt-3 flex items-start gap-2 text-xs text-[var(--ink-2)] leading-relaxed">
       <ShieldCheck class="h-4 w-4 shrink-0 mt-0.5 text-[var(--ink-3)]" aria-hidden="true" />
       <span>{{
         isOkxEdition

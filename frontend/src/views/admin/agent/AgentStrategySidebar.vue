@@ -518,9 +518,8 @@ function isBusy(target: string, itemId?: string): boolean {
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-2);
-  padding: var(--sp-3) var(--sp-5);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
 }
 .ag-toggle-meta {
   display: flex;
@@ -544,9 +543,8 @@ function isBusy(target: string, itemId?: string): boolean {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-5);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
   color: var(--ds-color-text-description);
 }
 .ag-kv-list strong {
@@ -567,9 +565,8 @@ function isBusy(target: string, itemId?: string): boolean {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  padding: var(--sp-3) var(--sp-5);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
   font-size: var(--text-4xs);
 }
 .ag-mod-top {

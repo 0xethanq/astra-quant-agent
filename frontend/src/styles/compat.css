@@ -1,9 +1,6 @@
-/* =========================================================================
-   Compat 桥（迁移期）：把后台旧页面残留的 Tailwind 彩色类与旧语汇类
-   映射到新设计令牌。R5 清理时随旧类名一起移除。
-   ========================================================================= */
+/* 遗留语义类与主题令牌兼容桥 */
 
-/* —— 文字色映射（暗亮双模统一走 token）—— */
+/* 文字色映射 */
 .text-emerald-400, .text-green-300{ color: var(--up); }
 .text-rose-400, .text-red-400, .text-red-300{ color: var(--down); }
 .text-amber-400, .text-yellow-300{ color: var(--warn); }
@@ -18,14 +15,14 @@
 .text-sky-500, .text-blue-500{ color: var(--info); }
 .text-orange-300, .text-orange-500{ color: var(--accent); }
 
-/* —— 背景色映射 —— */
+/* 背景色映射 */
 .bg-emerald-500\/10, .bg-emerald-500\/15, .bg-emerald-500\/20{ background-color: var(--up-bg); }
 .bg-rose-500\/10, .bg-rose-500\/15, .bg-rose-500\/20, .bg-red-500\/10{ background-color: var(--down-bg); }
 .bg-amber-500\/10, .bg-amber-500\/15, .bg-amber-500\/20{ background-color: var(--warn-bg); }
 .bg-sky-500\/10, .bg-blue-500\/10, .bg-cyan-500\/10{ background-color: var(--info-bg); }
 .bg-purple-500\/10{ background-color: color-mix(in srgb, var(--chart-5) 10%, transparent); }
 
-/* —— 边框色映射 —— */
+/* 边框色映射 */
 .border-emerald-500\/20, .border-emerald-500\/25, .border-emerald-500\/30{ border-color: var(--up-line); }
 .border-rose-500\/20, .border-rose-500\/25, .border-rose-500\/30{ border-color: var(--down-line); }
 .border-amber-500\/20, .border-amber-500\/25, .border-amber-500\/30{ border-color: var(--warn-line); }
@@ -39,7 +36,7 @@
 }
 .panel-banner-compact h1, .panel-banner-compact h2{ font-size: var(--text-md); font-weight: 600; color: var(--ink-strong); }
 
-/* 旧后台按钮语汇 → 新按钮（保留类名，重定义外观） */
+/* 后台操作按钮 */
 .btn-admin-primary{
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: var(--h-md); padding: 0 12px; border-radius: var(--r-ctl);

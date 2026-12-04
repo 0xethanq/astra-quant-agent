@@ -1,22 +1,18 @@
 """Web 外壳：静态资源挂载与 SPA 壳渲染。
 
-## 为什么有这个模块
-
 `astra_backend/dashboard_cache.py` 原先**自己** `FastAPI()` 建了一个应用、自己挂静态目录、自己注册
 `/`、`/doc`、`/login`、`/favicon.svg` 四条路由；而 `astra_backend/app.py` 又把这个
 子应用 `mount("/", dashboard_app)` 挂到真正的应用上。于是线上是**双层路由**：
 请求先过 8 个 router，再落进这个子应用。
 
-阶段 1 已经拆掉了 15 条「被 router 遮蔽、永不命中」的重复注册；阶段的收尾（结构优化
-阶段 2·B2 收尾）把剩下的**外壳本身**也搬出来，让 `astra_backend/dashboard_cache.py` 彻底降为纯库
 （只提供 `get_all_data` / `get_overview` / `update_cache_cycle` 等实现，不再持有 app）。
 
 ## 边界
 
 - 本模块只依赖 FastAPI/Starlette 与标准库，不 import `astra_backend.dashboard_cache`，
-  也不被 `astra_backend.dashboard_cache` import（避免又把外壳绑回库文件）。
+也不被 `astra_backend.dashboard_cache` import（避免又把外壳绑回库文件）。
 - 路径常量从本文件位置推导（`parents[1]` = 仓库根），不 import `astra_backend.dependencies`，
-  以免与 config/settings 的导入链互相牵扯。
+以免与 config/settings 的导入链互相牵扯。
 """
 from __future__ import annotations
 
@@ -35,7 +31,6 @@ __all__ = [
 ]
 
 WORKSPACE_DIR = str(Path(__file__).resolve().parents[1])
-# 第 143 刀：dashboard/ 目录并入本包（该常量原先指向仓库根的 dashboard/）
 WEB_ROOT_DIR = str(Path(__file__).resolve().parent)
 VUE_DIST_DIR = os.path.join(os.path.dirname(WORKSPACE_DIR), "frontend", "dist")
 VUE_ASSETS_DIR = os.path.join(VUE_DIST_DIR, "assets")

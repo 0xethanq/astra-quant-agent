@@ -1,19 +1,4 @@
-"""US-001 · 组合风险预算原子预留层 risk_reservation。
-
-设计语义参照 plan_local/THREE_VENUE_COORDINATION_DESIGN.md：
-- §5「合看风险，不混资金」：同环境（AccountKey 维度）一份风险预算，
-  每所账户用自身可用资金约束，组合层再合看 gross exposure；
-- §6「未知状态显式化」：pending/partial/unknown 全额占用，未知结果
-  绝不释放预算；只有确认终态（rejected / closed）才释放。
-
-持久化对齐 scripts/db_manager.py 既有模式：sqlite3 直连、幂等建表、
-逐操作短连接、commit 即落盘。进程重启后 recovery() 从库重建占用视图；
-孤儿预留（无对应开放意图）只标记 pending_cleanup，不自动释放——
-「不能假定本地追踪器消失 = 交易所仓位消失」。
-
-线程安全：模块级 threading.Lock 串行化所有写路径 + BEGIN IMMEDIATE
-事务保证「查总额→插入」原子；不引入任何新依赖。
-"""
+"""组合风险预算原子预留层（SQLite BEGIN IMMEDIATE + threading.Lock 串行写；pending/partial/unknown 均占预算，rejected/closed 释放）。"""
 from __future__ import annotations
 
 import os
@@ -204,10 +189,7 @@ class RiskReservationManager:
         return self.reserve(account_key, intent_id, 0.0, state)
 
     def confirm(self, account_key, intent_id: str) -> dict:
-        """审计④6(2026-09-13)：成交后 pending→confirmed 状态推进（语义糖，镜像
-        release）。confirmed 仍占预算直到终态——这是设计本意（§6 状态机）。
-        trader 旧调用点因本方法从未存在而每次抛 AttributeError 被 except:pass 吞掉，
-        台账状态字段永远说谎。amount 传 0.0 = 保持原预留额不变（见 reserve 差额逻辑）。"""
+        """成交后将预留状态从 pending 推进为 confirmed（传 0.0 保持原预留额不变，仍占预算至终态）。"""
         return self.reserve(account_key, intent_id, 0.0, STATE_CONFIRMED)
 
     # ---- 组合查询 ----
@@ -333,14 +315,7 @@ _default_manager_lock = threading.Lock()
 
 
 def reset_default_manager() -> None:
-    """清掉进程级默认管理器缓存（测试沙箱用）。
-
-    为什么必须有它：`get_manager()` 缓存 `_default_manager`，而**第一次**创建时
-    `DEFAULT_DB_PATH` 早已被求值。沙箱（`tests/config_sandbox.isolate_config`）只重定向
-    **模块常量**，改不动已缓存实例 ⇒ 之前任何一次未沙箱的调用都会把实例**永久钉在
-    生产库**上，之后所有测试都复用这条生产连接（实测：生产 `data/risk_reservation.db`
-    里留有一行 `environment=<MagicMock …>` 的垃圾预留，created_at 2026-09-20 04:59）。
-    """
+    """清空进程级默认管理器缓存，供测试沙箱重定向 DEFAULT_DB_PATH 后重建实例。"""
     global _default_manager
     with _default_manager_lock:
         _default_manager = None

@@ -51,8 +51,6 @@ const cycleMinutes = computed<number | null>(() => {
     </div>
   </div>
 
-  <!-- 批 73（布局拆分）：熔断原因此前内联在顶栏右侧胶囊，原因文本长达 ~200px+ 时会把左侧导航挤到重叠；
-       拆到顶栏正下方独立整行告警条后，保留全部可达性属性且在所有屏宽下互不遮挡。 -->
   <div
     v-else-if="breaker.active"
     class="w-full border-t"

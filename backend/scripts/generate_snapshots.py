@@ -31,7 +31,7 @@ def generate_live_snapshots():
 
     env = okx_runtime.current_environment()
     if not env.configured:
-        # fail-closed (2026-09-09 CLI removal): never flatten snapshots.json without credentials
+        # Fail-closed: never flatten snapshots.json without configured credentials
         raise okx_rest.OKXNotConfigured("OKX API Key 未配置 — 净值快照生成 fail-closed（保持 snapshots.json 不动）")
 
     # Fetch live OKX balance via direct signed V5 REST

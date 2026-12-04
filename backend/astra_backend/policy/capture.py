@@ -1,9 +1,4 @@
-"""策略快照生成与整包抓取。
-
-不引用任何被测试重定向的"留在门面"的符号（只依赖 policy.paths / policy.schema /
-policy.fingerprints 的纯数据与纯函数），故门面直接重导出，无需薄壳。
-结构优化阶段 2（B6 第二刀）。
-"""
+"""策略快照生成与完整策略包抓取。"""
 from __future__ import annotations
 
 import hashlib
@@ -32,11 +27,7 @@ def generate_policy_snapshot(
     council_config: Optional[Dict[str, Any]] = None,
     base_version: str = DEFAULT_BASE_VERSION,
 ) -> Dict[str, Any]:
-    """Generates an immutable snapshot fingerprint across the 3 core strategy units.
-
-    2026-10：策略插件系统（决策插件管线）整套裁撤，`physical_interceptors`
-    单元随之移除 —— 快照现在覆盖「提示词 / 心法 / 模型委员会」三单元。
-    """
+    """Generates an immutable snapshot fingerprint across prompt_profile, evolution_mind, and model_council."""
     prompt_info = extract_prompt_profile_fingerprint(root, prompt_profile, root_dir=root_dir)
     evolution_info = extract_evolution_mind_fingerprint(root, memory_snapshot, root_dir=root_dir)
     council_info = extract_council_fingerprint(council_config, root_dir=root_dir)
@@ -96,11 +87,7 @@ def format_policy_snapshot_summary(snapshot: Dict[str, Any]) -> str:
 
 
 def capture_full_strategy_package(root: Path, root_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """Captures complete runtime data payload across all remaining units for rollback/export.
-
-    2026-10：策略插件系统裁撤 ⇒ 归档单元由 4 个（提示词/心法/插件/委员会）变为
-    3 个（提示词/心法/委员会）+ 风控配置。
-    """
+    """Captures complete runtime data payload across prompt, evolution memory, council, and risk config units."""
     r_dir = root_dir or root
     sys_path_added = False
     scripts_dir = str(r_dir / "scripts")

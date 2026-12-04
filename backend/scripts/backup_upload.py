@@ -1,44 +1,4 @@
-"""备份上传目标：S3 / OSS / WebDAV / 百度网盘（结构优化阶段 4·B3 第五十二刀）。
-
-## 为什么单独成模块
-
-`scripts/backup_runtime.py`（628 行）里有三块职责清晰但混住的内容：
-
-| 簇 | 函数 | 行数 |
-|---|---|---|
-| **上传目标** | `calculate_sha256` + 4 个 `upload_*` + 3 个私有辅助 | 212 行（34%） |
-| 归档与加解密 | `create_archive` / `encrypt_archive` / `decrypt_archive` / `verify_archive` / `_derive_key` | 130 行 |
-| 作业编排 | `run_backup_job` / `deliver_target` / `sqlite_hot_backups` / 保留与清理 | 183 行 |
-
-本模块是**上传目标**簇：它是唯一**不读任何模块级路径常量**的一块
-（实测：`upload_*` 与三个辅助里 `ROOT` / `LOCAL_DIR` / `MANIFEST_DIR` /
-`SQLITE_DIR` / `SCOPE_PATHS` 零出现），故可独立成模块且不影响门面的路径接缝。
-
-## ⚠️ 依赖一律**调用时注入**，不在 import 期绑定
-
-门面 `scripts/backup_runtime.py` 有两个**被测试 patch 的名字**：
-
-1. `patch.object(br, "_urlencoded_json", …)` 与
-   `patch.object(br, "_multipart_upload", …)`
-   （`tests/audit/test_audit_batch5_d_tails.py` 的百度 OAuth 用例）；
-2. `patch.object(backup_runtime, "calculate_sha256", return_value="hash")`
-   （`tests/core/test_open_source_control.py` 的 `run_backup_job` 用例）。
-
-若这些函数在 import 期从本模块取名字，补丁就**静默失效** ——
-属于本仓已实证的"测试写进生产"事故类型。故：
-
-- 本模块内 `upload_s3` 需要算 sha256 时，用**形参** `calculate_sha256`；
-- 四个 `upload_*` 需要读凭证时，用**形参** `_credentials`；
-- `upload_baidu_oauth` 另需 `_urlencoded_json` / `_multipart_upload` 两个形参。
-
-门面保留同名薄壳，在**调用时**解析自己的全局并传入。
-
-## ⚠️ 依赖方向
-
-本模块只依赖标准库 + **函数内延迟导入**的
-`astra_backend.backup_secrets` / `astra_backend.net_security` / `oss2` / `bypy`
-（与搬移前完全一致 —— 这些延迟导入是原样搬过来的，未改成模块级导入）。
-"""
+"""备份上传目标：S3 / OSS / WebDAV / 百度网盘（所有可替换函数与凭证均在调用期注入）。"""
 
 from __future__ import annotations
 
@@ -101,10 +61,7 @@ def upload_baidu_oauth(source: Path, target: dict[str, Any], *,
     refresh_token = creds.get("refresh_token", "")
     if not app_key or not app_secret or not refresh_token:
         raise RuntimeError("百度官方 OAuth 需要 App Key、App Secret 与 Refresh Token")
-    # 审计D(2026-09-13)·凭证不进 query string：旧实现把 client_secret / refresh_token
-    # 拼进 URL 走 GET——OAuth2 token 端点参数一旦入 query 就会被访问日志、代理、
-    # Referer、浏览器历史逐字留存（RFC 6749 §2.3.1 明确要求 client credentials 走
-    # POST body）。百度 token 端点对 POST form 与 GET query 等价受理，纯改道零风险。
+    # OAuth2 token 刷新参数一律通过 POST form body 提交，避免凭证落入 URL query 与访问日志
     token_url = "https://openapi.baidu.com/oauth/2.0/token"
     token = _urlencoded_json(token_url, {
         "grant_type": "refresh_token",

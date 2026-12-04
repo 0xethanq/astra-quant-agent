@@ -33,7 +33,6 @@ export const zhShell = {
     generatedAt: '生成于 {t}',
   },
 
-  // ── 推倒重来新增（批 14）：行情侧数据门三态 ──
   gateLoading: '正在连接行情中枢…',
   gateFailedTitle: '行情数据加载失败',
   gateFailedDesc: '未能从后端取到数据，本页暂无可展示内容。',
@@ -43,9 +42,6 @@ export const zhShell = {
   gateStaleDesc: '当前展示的是 {t} 的最后一次成功快照，数值可能已经过时。',
   gateNoSnapshot: '尚未收到任何行情快照',
 
-  // ── 批 29：壳层此前有 11 处中文写死在模板里（导航分组名、
-  //    折叠按钮 title/aria、关于系统按钮、实时流指示灯 title）。
-  //    英文模式下这些位置仍然是中文，逐条收进语言包。 ──
   trajectoryBtn: '运行记录',
   rebateBtn: '返佣',
   updateAvailable: '发现新版本',

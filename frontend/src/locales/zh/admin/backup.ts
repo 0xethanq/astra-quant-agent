@@ -46,7 +46,6 @@ export const zhAdminBackup = {
   restoreTitle: "恢复此备份到系统",
   emptyArchives: "暂无本地待清归档，可点击「立即备份」生成完整镜像包或「上传备份包」",
 
-  // ── 推倒重来新增（批 11）──
   bandEnabled: '自动灾备',
   bandLocation: '保存位置',
   bandSchedule: '执行时间',
@@ -55,11 +54,9 @@ export const zhAdminBackup = {
   notConfigured: '未配置',
   statusSuccess: '成功',
   statusFailed: '失败',
-  // 批 27：徽章原来直接印后端枚举（success），而同卡片其它字段都是中文。
   statusRunning: '进行中',
   statusPending: '待执行',
   legacyTag: "旧版 bypy 配置",
-  // ── 批 39：本地化写死文案（原先直接写死在 BackupPage.vue）──
   loadFailed: '加载失败：{msg}',
   testFailed: '测试失败：{msg}',
   configSaved: '灾备配置已保存，每天北京时间 {time} 自动执行',

@@ -38,18 +38,7 @@ class _RedirectDenied(urllib.error.HTTPError):
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """审计D(2026-09-13)·重定向 SSFR 兜闸。
-
-    validate_outbound_url 只核**首跳** URL 的主机/IP；而 urllib 默认**自动跟随**
-    3xx——一个首跳合法、却回 302→http://169.254.169.254/（云元数据）或
-    http://127.0.0.1/ 的端点，凭 validate 后即借道打内网（校验时序与真实去向
-    脱节的 TOCTOU）。凭证类出站（备份投递/通知）没有任何场景需要跟随重定向，
-    故对这些链路统一禁跳：遇 3xx 直接抛，交由上层按失败重试/上报。
-
-    残余风险如实记：DNS 重绑定（getaddrinfo 校验与 connect 各自解析）在纯标准库
-    下无法根除，需要自定义 connect/sock 层钉 IP——留待网络层专项，勿以本闸宣称
-    已彻底闭环。
-    """
+    """禁止跟随 HTTP 3xx 重定向的 Handler，防止首跳校验通过后通过重定向转发至内网地址。"""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
         raise _RedirectDenied(newurl, code, f"重定向被安全策略拒绝：{newurl}", headers, fp)

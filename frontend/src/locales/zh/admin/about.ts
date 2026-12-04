@@ -49,7 +49,6 @@ export const zhAdminAbout = {
   updateNoop: "当前分支已是最新。",
   commitsTitle: "待同步更新内容 (最新提交)：",
 
-  // ── 推倒重来新增（批 8）──
   productTitle: '产品信息',
   pitchTitle: '系统定位',
   pitchBody: '结合多大模型分析与确定性 Python 物理风控的 OKX 永续合约自主量化交易系统。',
@@ -59,7 +58,7 @@ export const zhAdminAbout = {
   bandSyncGap: '待同步差额',
   updateCheckFailed: '更新检查失败：{msg}（无法确认是否落后，安全补丁可能静默脱班）',
 
-  // ── 注册/返佣通道（2026-09）──
+  // ── 注册/返佣通道 ──
   channelsTitle: '注册通道',
   channelsSub: '开户与费率绑定入口',
   channelsLead: '经下列入口注册可绑定对应交易所的费率与返佣；老用户满足交易所的召回条件时同样可绑定。',

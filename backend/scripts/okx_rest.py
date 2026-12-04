@@ -1,23 +1,12 @@
 """OKX V5 signed REST client with explicit request contracts.
 
 Official reference: https://www.okx.com/docs-v5/en/
-Algo cancel/amend, ordinary order attached legs and account bills are verified
-against the official request tables (see tests.test_okx_v5_official_contract).
-This client does not claim to replace other legacy signing implementations.
-
-Design contract (mission/okx-cli-removal, US-001):
-- Credentials/environment are resolved exclusively through
-  ``scripts.okx_runtime.current_environment()`` (frozen cycle env first, then the
-  LIVE/DEMO selection). This module never parses .env itself, never shells out to
-  the removed ``okx`` command line and never touches child processes.
-- Fail-closed: any private call with an unconfigured credential group raises
-  ``OKXNotConfigured`` *before* a network request is made.
-- Signature口径 identical to ``astra_backend.okx_trade_service._request``:
-  prehash = timestamp + method + request_path + body, HMAC-SHA256 keyed with the
-  secret then base64; demo mode adds ``x-simulated-trading: 1``.
-- Returns the payload ``data`` list (``[]`` when empty). Envelope ``code`` or row
-  ``sCode`` != 0 raises ``RuntimeError`` carrying the OKX code and msg.
-- Public market data (ticker/candles) stays in scripts/market_data_service.py.
+- Credentials and environment resolve exclusively through ``scripts.okx_runtime.current_environment()``.
+- Private calls fail closed with ``OKXNotConfigured`` before any network request if unconfigured.
+- Requests sign ``timestamp + method + request_path + body`` via HMAC-SHA256 Base64 and set
+  ``x-simulated-trading: 1`` in demo mode.
+- Returns payload ``data`` list; non-zero envelope ``code`` or row ``sCode`` raises ``RuntimeError``.
+- Public market data remains in ``scripts/market_data_service.py``.
 """
 from __future__ import annotations
 
@@ -376,8 +365,7 @@ def place_order(
         params["targetAdj"] = target_adj
     legs = list(attach_algo_ords or [])
     if attach_tp is not None or attach_sl is not None:
-        # 触发价类型**显式发送**（第一百六十六刀，用户拍板：`mark` = 标记价触发）。
-        # 旧实现不发送 ⇒ 依赖交易所默认值（本仓从未核实过那个默认，而它决定"止损会不会
+        # 触发价类型**显式发送**。
         # 被一根插针打掉"）。`mark` 比"最新成交价"抗插针；要 `last`/`index` 可显式传
         # （`_validate_payload` 校验取值域）。修正路径 `amend_algo_sl(new_*_trigger_px_type=...)`
         # 仍可改类型 —— 那会**改变触发语义**，改的人要清楚。
@@ -408,7 +396,7 @@ def cancel_order(inst_id: str, ord_id: str, *, cl_ord_id: str | None = None, env
 
 def set_leverage(inst_id: str, lever: Any, *, mgn_mode: str = "cross",
                  pos_side: str | None = None, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
-    """POST /api/v5/account/set-leverage（审计④5 · 2026-09-13 补缺口）。
+    """POST /api/v5/account/set-leverage。
 
     V5 语义如实：杠杆是**账户级、按 instId+tdMode（双向另分 posSide）**的持久档位，
     不是逐单参数——下单前必须把 AI 裁决的杠杆真正落到档位上，否则保证金占用与
@@ -489,9 +477,7 @@ def orders_history(*, inst_type: str = "SWAP", inst_id: str | None = None, state
     """Last-month filled/partially_filled orders. V5 defaults instType to SPOT,
     hence the explicit SWAP default; for >1 month ranges use orders-history-archive.
 
-    after=更早游标、before=更新游标，均为**毫秒时间戳**（同 positions_history 实测结论；
-    bills 用的是 billId，两者不要混）。批C(2026-09-13)：原实现只取单页 limit 条，
-    台账「触顶 limit=100」告警即源于此。
+    after=更早游标、before=更新游标，均为毫秒时间戳（bills 使用 billId）。
     """
     if (vd := _venue_delegate()) is not None:
         return vd.orders_history(
@@ -567,14 +553,7 @@ def bills(*, inst_type: str | None = None, inst_id: str | None = None, mgn_mode:
 def positions_history(*, inst_type: str = "SWAP", inst_id: str | None = None, limit: int = 100,
                       after: str | None = None, before: str | None = None,
                       env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
-    """平仓历史。分页游标 after/before **只认毫秒时间戳**（实测 2026-09-13：传 posId 报
-    `51000 Parameter after error`，官方文档措辞 "earlier than the requested posId" 与实现
-    不符）；after=取更早（向历史回溯）、before=取更新的记录。
-
-    批C(2026-09-13)：原实现单页 limit 条即止，超过 100 笔平仓后更早的记录永久取不到
-    （台账只能靠旧文件合并续命，重算即丢）。消费端须分页+去重（见
-    scripts/sync_full_ledger._fetch_history_paged，边界有重叠）。
-    """
+    """查询平仓历史。分页游标 after/before 须传入毫秒时间戳；消费端需按边界重叠分页去重。"""
     if (vd := _venue_delegate()) is not None:
         return vd.positions_history(
             inst_type=inst_type, inst_id=inst_id, limit=limit,
@@ -621,7 +600,7 @@ def place_algo_oco(
         "instId": inst_id, "tdMode": td_mode, "side": side, "posSide": pos_side,
         "ordType": "oco", "sz": size,
         "tpTriggerPx": tp_trigger_px, "tpOrdPx": tp_ord_px,
-        # 与入场附着腿同口径（第一百六十六刀，用户拍板 mark）：云端棘轮腿也按标记价触发，
+        # 与入场附着腿同口径：云端棘轮腿也按标记价触发，
         # 否则"入场腿按 mark、云端腿按交易所默认"会让同一条保护在不同阶段表现不一致。
         "tpTriggerPxType": trigger_px_type,
         "slTriggerPx": sl_trigger_px, "slOrdPx": sl_ord_px,

@@ -1,32 +1,8 @@
-"""场所视角的查询与状态判定（B3 抽取·trader 瘦身第七刀，第八十六刀）。
+"""场所视角查询与平仓确认状态判定。
 
-从 `scripts/ai_factor_trader.py` **纯搬家**五函数（163 行）：
-
-| 函数 | 行数 | 职责 |
-|---|---|---|
-| `query_positions` | 7 | OKX 直签查持仓（三态返回：ok/rows/error） |
-| `venue_execution_ready` | 26 | 该所当前是否可执行（登记 + 闸开 + 未在坏所名单） |
-| `fetch_other_venue_positions` | 38 | 非 OKX 且已开闸场所的持仓全景（今天恒为空快照） |
-| `_venue_health_stamp` | 19 | 场所健康观测文件的时间戳/内容读取 |
-| `close_position_confirmed` | 73 | 平仓后**在交易所侧确认**再改本地状态（OKX 专用） |
-
-## 同名注入（沿第八十二～八十五刀）
-
-`okx_rest` / `venue_registry` / `current_environment` / `_BROKEN_VENUES` /
-`VENUE_HEALTH_FILE` / `query_positions` / `fetch_other_venue_positions` /
-`venue_execution_ready` 同名注入 ⇒ 函数体 AST **零例外全等**。
-
-⚠️ 两个**跨模块注入项**（本刀最容易静默失效处）：
-- `position_mgmt.execute_ai_position_management` 收 `close_position_confirmed`；
-- `reservation_reconcile.reconcile_reservation_ledger` 收 `fetch_other_venue_positions`。
-两处均由门面**调用期**解析门面全局 ⇒ 搬为壳后自动拿到壳，`patch.object(trader, …)`
-的既有 patch 面（test_venue_wiring / test_reservation_reconcile）不断。
-
-⚠️ `_BROKEN_VENUES` 按**引用**注入（§99.2 引用语义）：`venue_execution_ready`
-读它、`clean_stale_open_orders` 写它，必须同一个集合对象。
-
-⚠️ **OKX 专用化**：`close_position_confirmed` 的外所平仓分支（原挂在统一执行路由上）
-已随多所执行面删除；非 OKX 场所一律**只读容错**拒绝（绝不拿 OKX 接口去平外所仓）。
+提供 `query_positions`、`venue_execution_ready`、`fetch_other_venue_positions`、
+`_venue_health_stamp` 与 `close_position_confirmed`；依赖及状态集合（含 `_BROKEN_VENUES` 引用）
+均在调用期由门面传入，非活跃场所持仓一律只读拒绝。
 """
 from __future__ import annotations
 
@@ -49,7 +25,6 @@ def query_positions(
     return True, rows, ""
 
 
-
 def venue_execution_ready(venue: str, environment: str,
                               *,
                               venue_registry,
@@ -63,18 +38,13 @@ def venue_execution_ready(venue: str, environment: str,
         if key == _active_venue():
             env = current_environment()
             return bool(env.configured) and str(env.mode) == str(environment)
-        # 审计(2026-09-13)·坏键所自动摘除：execution_open 只看旗标——旗开着
-        # 但密钥已死时仍会以最低费率赢下评分，信号派过去死在下单阶段白白烧掉。
-        # 回收枚举在周期开头已实测凭证生死，认证类失败当场记入 _BROKEN_VENUES
-        # （进程级=每轮重探，密钥修好自动恢复），此处一并否决，让路由把单留给
-        # 真实可执行的场。
+        # 当前周期认证失败记入 _BROKEN_VENUES 的场所不参与可执行路由
         if key in _BROKEN_VENUES:
             return False
         return bool(venue_registry.execution_open(key, environment))
     except Exception as exc:
         print(f"[选所路由] warn 场所 {key} 能力表读取失败，按不可执行处理: {exc}")
         return False
-
 
 
 def fetch_other_venue_positions(environment: str,
@@ -107,20 +77,16 @@ def fetch_other_venue_positions(environment: str,
         if not venue_execution_ready(name, environment):
             continue
         try:
-            # 审计 C3：档位轴必须经 ADAPTER_ENV 唯一映射（与手工 close 同源）——
-            # 无档 get_adapter 走 legacy 布尔→未钉死域，generic LIVE 键被打进
-            # 错误沙盒域正是「跨所封顶每周期 INVALID_KEY 禁开仓」的根因。
+            # 通过 adapter_environment 规范化映射场所环境参数
             from astra_backend.close_intent import adapter_environment as _adapter_env
             ad = venue_registry.get_adapter(name, environment=_adapter_env(name, environment or ""))
             rows = ad.positions() or []
             live = [p for p in rows if abs(float(p.get("size_signed") or 0)) > 1e-12]
             snapshot[name] = live
-            # 审计(2026-09-13)：快照函数被主周期/关闭回读/对账 fallback 多点复用，
-            # 逐仓打印移交给唯一语义拥有者——主周期 1a 封顶块（此处静默=日志不再成倍）。
+            # 保持查询静默，逐仓日志由主周期聚合打印
         except Exception as exc:
             return False, {}, f"{name} 持仓读取失败: {exc}"
     return True, snapshot, ""
-
 
 
 def _venue_health_stamp(
@@ -144,7 +110,6 @@ def _venue_health_stamp(
     except Exception:
         pass
     return None, {}
-
 
 
 def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, venue: Optional[str] = None,
@@ -192,10 +157,7 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
         saw_successful_query = True
         remaining = 0.0
         for position in positions:
-            # 第一百八十六刀：净持仓账户的仓位 `posSide` 是 `"net"`，精确相等匹配不上
-            # ⇒ `remaining` 保持 0.0 ⇒ **在仓位仍然开着的时候宣称"已平仓"**（假成功；
-            # 这是"读不到当成没有"里最危险的一档：调用方会以为已经空仓）。
-            # 与 `scale_out`/`cloud_protection` 同一 convention：`in {pos_side, "net"}`。
+            # 净持仓模式下 posSide 为 "net"，匹配时统一兼容 {pos_side, "net"}
             if (position.get("instId") == inst_id
                     and str(position.get("posSide", "net")).lower() in {pos_side, "net"}):
                 remaining = abs(float(position.get("pos", 0) or 0))

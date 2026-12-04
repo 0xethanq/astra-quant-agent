@@ -335,16 +335,18 @@ onBeforeUnmount(() => {
 .st-win-list {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-2);
+  gap: 0;
 }
 .st-win-row {
   display: flex;
   align-items: flex-end;
   gap: var(--ds-space-3);
   flex-wrap: wrap;
-  padding: var(--ds-space-3);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
+}
+.st-win-row:last-child {
+  border-bottom: 0;
 }
 .st-time-field {
   display: flex;
@@ -361,10 +363,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  padding: var(--ds-space-4);
-  border-radius: var(--r-ctl);
-  border: 1px solid var(--ds-color-border-subtle);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0;
+  border-top: 1px solid var(--ds-color-border-subtle);
 }
 .st-job-top {
   display: flex;
@@ -387,15 +387,17 @@ onBeforeUnmount(() => {
 .st-runs-list {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-2);
+  gap: 0;
 }
 .st-run-row {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  padding: var(--ds-space-3);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
+}
+.st-run-row:last-child {
+  border-bottom: 0;
 }
 .st-run-meta {
   display: flex;

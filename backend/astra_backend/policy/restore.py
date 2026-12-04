@@ -1,10 +1,4 @@
-"""策略包恢复流程。
-
-restore_archived_policy 会调用**必须留在门面**的 `_resolve_archive_file`
-（它又依赖被 isolated() 钉住的 `_rebuild_index_from_archives`），故由薄壳在调用时
-解析后注入；其余依赖（io / fingerprints / capture / schema / paths）都是同包纯模块。
-结构优化阶段 2（B6 第二刀）。
-"""
+"""策略包恢复流程（归档文件路径解析回调由调用方注入）。"""
 from __future__ import annotations
 
 import json
@@ -24,12 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 def _review_restored_lessons(lessons: Any) -> Dict[str, Any]:
-    """回滚落盘前的宪法复核（审计 P1-8b）。
-
-    旧实现只跑 `_validate`（schema），不跑 `audit_proposed_lesson` → 策略回滚是绕过
-    宪法门禁的稳定通道。回滚是管理员的显式恢复动作，不宜因某条心法不合规就整体失败，
-    但必须**留痕并披露**：违规条目一律改标 RESTORED_UNREVIEWED 并在结果里点名。
-    """
+    """回滚落盘前的宪法复核。"""
     report: Dict[str, Any] = {"total": 0, "flagged": [], "marked": 0}
     try:
         from evolution_shield import audit_proposed_lesson
@@ -84,7 +73,7 @@ def restore_archived_policy(resolve_archive_file: Callable[..., Path], root: Pat
     archived_package_hash = str(
         package.get("package_hash") or (package.get("metadata") or {}).get("package_hash") or "")
     # 请求键可能是整包标识（新命名）或策略单元 policy_hash（历史命名）：单元校验必须
-    # 比对**归档自带的** policy_hash，否则新命名归档永远校验不过（审计 P0-3 修复配套）。
+    # 比对**归档自带的** policy_hash，否则新命名归档永远校验不过。
     archived_policy_hash = str(package.get("policy_hash") or policy_hash)
 
     # Pre-restore safety snapshot to prevent partial state on failure
@@ -159,10 +148,7 @@ def restore_archived_policy(resolve_archive_file: Callable[..., Path], root: Pat
                 from astra_backend.council_manager import save_council_config
                 save_council_config(payload["council_config"])
 
-            # 4. Restore Risk Config
-            # 审计 P0-3(2026-09-13)：此处曾宽 except → logger.warning，于是「旧归档含已
-            # 下架风控键 / 值越界」导致风控**整段没恢复**，接口仍返回 status=restored，
-            # 而审计与策略单元哈希都看不见。现改为不吞：异常上抛 → 外层回滚 + 明确报错。
+            # 4. Restore Risk Config（异常上抛由外层触发回滚并明确报错）
             if (
                 "risk_config" in payload
                 and isinstance(payload["risk_config"], dict)
@@ -206,7 +192,7 @@ def restore_archived_policy(resolve_archive_file: Callable[..., Path], root: Pat
             f"策略回滚失败且已恢复原状态: 恢复后哈希 {new_snapshot['policy_hash']} 与目标 {archived_policy_hash} 不一致"
         )
 
-    # 审计 P0-3：策略单元哈希看不到风控/路由——它们恢复失败时上面的校验永远是绿的。
+    # 策略单元哈希看不到风控/路由——它们恢复失败时上面的校验永远是绿的。
     # 现按整包规范化投影逐单元核对，任何「归档里承诺、恢复后没对上」的单元一律判定
     # 恢复失败并回滚（绝不留半套状态），并在报错里点名是哪个单元。
     new_package = capture_full_strategy_package(root, root_dir=r_dir)
@@ -232,7 +218,7 @@ def restore_archived_policy(resolve_archive_file: Callable[..., Path], root: Pat
         "restored_snapshot": new_snapshot,
         "restored_units": [unit for unit in _PACKAGE_UNITS if pkg_payload.get(unit) not in (None, {}, [])],
         "uncovered_risk_keys": extra_risk_keys,
-        # 审计 P1-8b：回滚落盘的心法也过了一遍宪法门禁，违规条目在此点名
+        # 回滚落盘的心法也过了一遍宪法门禁，违规条目在此点名
         "memory_review": memory_review or None,
     }
 

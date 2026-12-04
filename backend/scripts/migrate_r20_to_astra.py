@@ -1,41 +1,14 @@
 #!/usr/bin/env python3
-"""一次性数据迁移：把内部代号 `r20` 留下的运行态文件与密文库键迁到 `astra`。
+"""将历史代号 `r20` 的运行态文件、密文库键名与配置引用迁移至 `astra`。
 
-## 为什么需要它（不做会怎样）
+用法::
 
-2026-09-27 把 `r20` 全量改名 `astra`，**对配置契约是硬切**：`R20_*` 环境变量不再被读取，
-用户必须改自己的 `.env`。但**运行态数据不能硬切** —— 改个文件名不等于数据消失：
+    python scripts/migrate_r20_to_astra.py            # 仅打印计划（默认 dry-run）
+    python scripts/migrate_r20_to_astra.py --apply    # 执行迁移
+    python scripts/migrate_r20_to_astra.py --check    # 检查是否存在遗留
 
-| 文件 | 不改的后果 |
-|---|---|
-| `data/r20_quant.db` | 交易台账认不出来 ⇒ 系统"忘了"自己的历史成交 |
-| `data/r20_admin.db` | 管理员账号消失 ⇒ 进不去后台 |
-| `data/r20_gateway.db` | 事件投递/调度状态归零 |
-| `data/r20_secrets.enc` + `.r20_secret_key` | **加密的交易所凭证打不开** ⇒ 交易所凭证全部 NOT READY |
-| `data/.r20_gateway.lock` / `_heartbeat` / pid | 锁与心跳指向旧路径 ⇒ 监督与存活判据读不到 |
-| `logs/r20_admin_audit.jsonl` | 审计链断代 |
-
-还有一处**不在文件名上**：密文库解密出来的 dict 里，键名本身带旧前缀
-（`R20_ADMIN_TOKEN` / `R20_TELEGRAM_BOT_TOKEN` …）。文件名迁完、键名不改，
-后台 token 之类照样"丢失" —— 本机实测密文库里就有一个 `R20_QQ_CLIENT_SECRET`。
-
-## 用法
-
-```bash
-python scripts/migrate_r20_to_astra.py            # 只打印计划（默认 dry-run）
-python scripts/migrate_r20_to_astra.py --apply    # 真正执行
-python scripts/migrate_r20_to_astra.py --check    # 供启动脚本用：有遗留 ⇒ 退出码 3
-```
-
-退出码：`0` 无需迁移/已完成 · `3` 检测到遗留（需迁移）· `4` 迁移失败。
-
-## 安全设计
-
-- **默认 dry-run**：不加 `--apply` 什么都不动。
-- **只 `os.rename`（同盘原子）**，绝不 `copy+delete`；绝不覆盖已存在的新名文件
-  （两代文件同时在 = 状态不明，宁可停下让人看）。
-- **迁移前后都校验**：SQLite 打开并 `PRAGMA integrity_check`，密文库解密后**逐字节比对**。
-- **幂等**：跑第二遍是 no-op。
+退出码：`0` 无需迁移/已完成 · `3` 检测到遗留 · `4` 迁移失败。
+采用同盘 `os.rename` 原子重命名，不覆盖已存在新名文件，并对 SQLite 与密文库执行完整性校验。
 """
 from __future__ import annotations
 
@@ -93,11 +66,7 @@ SECRET_KEY_PREFIX = ("R20_", "ASTRA_")
 
 MIGRATION_CMD = "python scripts/migrate_r20_to_astra.py --apply"
 
-#: `data/` 下**配置文件**里出现的旧名记号（改文件名改不到它们）。
-#: 本机实测 `data/backup_methods.json` 里 `scope` 写着 `r20_backend`/`r20_gateway`、
-#: `exclude` 写着 `data/r20_admin.db*` —— 两个方向都错：前者指向已不存在的目录
-#: ⇒ 每晚备份**静默漏掉整个后端**；后者不再匹配真实库名 ⇒ 管理员库反而被打进备份。
-#: 这类"改名改不到的配置"比文件本身更危险，因为它不报错、只是悄悄少做一件事。
+#: 同步迁移配置文件内容中的旧目录名与旧数据库路径标记。
 CONFIG_TEXT_TOKENS = (
     ("r20_backend", "astra_backend"),
     ("r20_gateway", "astra_gateway"),
@@ -107,12 +76,7 @@ CONFIG_TEXT_TOKENS = (
     ("data/r20_gateway.sqlite3", "data/astra_gateway.sqlite3"),
     ("r20_secrets.enc", "astra_secrets.enc"),
     (".r20_secret_key", ".astra_secret_key"),
-    # ⚠️ **环境变量名也会出现在配置值里**，而它不会被"改文件名"覆盖到。
-    #    本机实测：`data/backup_methods.json` 的 `encryption.key_env` 写着
-    #    `R20_BACKUP_ENCRYPTION_KEY`，而代码默认值已随改名变成
-    #    `ASTRA_BACKUP_ENCRYPTION_KEY`。加密当前是关的，所以它**今天不报错** ——
-    #    等用户哪天打开备份加密，任务就会去找一个不存在的键并直接失败。
-    #    这类"潜伏到某个开关被打开才炸"的漏迁最难查，必须一并改掉。
+    # 同步迁移配置文件值内嵌的旧环境变量名引用
     ("R20_BACKUP_ENCRYPTION_KEY", "ASTRA_BACKUP_ENCRYPTION_KEY"),
 )
 
@@ -158,14 +122,7 @@ def _plan() -> "list[tuple[Path, Path]]":
 
 
 def _sweep_sidecars(old: Path, new: Path) -> "list[Path]":
-    """把某个库的 `-wal`/`-shm` 跟着主库一起搬，返回实际搬走的路径。
-
-    ⚠️ 必须**在**完整性探针之后调用，不能在算计划时预先列好：
-    `_sqlite_ok()` 会以只读方式打开 WAL 模式的库，而 SQLite 单是打开就会
-    创建 `-shm`（有时还有 0 字节的 `-wal`）。第一版把 sidecar 写进了改名计划，
-    计划却是探针**之前**算的 ⇒ 探针新造出来的 sidecar 不在计划里，被留在原地，
-    变成无主的 `r20_*.db-wal`/`-shm` 孤儿（本机实测，且正是启动前检查抓出来的）。
-    """
+    """将数据库伴随的 `-wal`/`-shm` 文件随主库一并迁移（须在完整性探测之后执行）。"""
     moved = []
     if old.suffix not in (".db", ".sqlite3"):
         return moved
@@ -178,14 +135,7 @@ def _sweep_sidecars(old: Path, new: Path) -> "list[Path]":
 
 
 def _finish() -> int:
-    """迁移的**统一收尾**：第 3 步（配置文本）+ 完成语。
-
-    ⚠️ 为什么必须收敛成一个函数：`apply()` 里有三条提前返回路径
-    （无待迁移 / 密文库未就绪 / 无旧前缀键）。第一版把第 3 步只写在其中一条上，
-    于是走"无旧前缀键"这条路时**配置文本被打印了却根本没写下去**
-    （本机实测：`data/backup_methods.json` 报了 3 处命中，文件却没变）。
-    凡是"必须发生"的步骤，都不能挂在某个分支上。
-    """
+    """执行配置文本迁移与收尾输出（保证所有返回路径均执行第 3 步）。"""
     print("=== 第 3 步：data/ 配置文件里的旧名记号 ===")
     n_cfg = _migrate_config_texts(apply=True)
     print(f"  ✓ 改写 {n_cfg} 个配置文件（原文件留档于 .archive/astra-migration-config-backup/）" if n_cfg
@@ -230,12 +180,7 @@ def _migrate_config_texts(apply: bool) -> int:
 
 
 def _conflicts() -> "list[tuple[Path, Path]]":
-    """两代同名文件**都在**的项。
-
-    实测（2026-09-27）本机就是这样：`data/r20_quant.db` 是**真台账**（234 笔），
-    而 `data/astra_quant.db` 是**跑测试时在真实 data/ 目录里建出来的空库**（124 笔）。
-    这种时候既不能静默覆盖、也不能直接报错了事 —— 必须把两边行数摆出来让人判。
-    """
+    """返回新旧两代文件同时存在的路径对，交由人工确认或 `--supersede-existing` 接管。"""
     out = []
     for old, new in RENAME_PAIRS:
         if old.exists() and new.exists():
@@ -321,9 +266,7 @@ def apply(supersede: bool = False) -> int:
             return 4
         SUPERSEDED_DIR.mkdir(parents=True, exist_ok=True)
         for old, new in conflicts:
-            # ⚠️ "行数"判据只对 SQLite 成立。日志/锁等文本文件按**字节数**比大小 ——
-            #    第一版没区分，把 `logs/astra_gateway.log` 当成"不可读的 SQLite"拒了，
-            #    整个迁移中途停下（本机实测）。
+            # SQLite 文件按行数比较，日志/锁等文本文件回退按字节大小比较
             ro, rn = _row_count(old), _row_count(new)
             if ro is not None and rn is not None:
                 if ro < rn:

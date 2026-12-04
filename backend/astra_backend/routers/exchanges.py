@@ -41,26 +41,7 @@ def _base_symbol(raw: Any) -> str:
 
 
 def project_pool_health(roster: list[Any], cache: Any) -> dict[str, Any]:
-    """把「标的池」与「实时行情证据」投影成健康名单（**唯一**允许的来源）。
-
-    为什么需要这个投影函数（2026-09-30 真机事故）：
-    容灾卡片此前直接读 `data/venue_health.json` 里的 `venues.okx.ok/failed`，而写
-    这份名单的 `scripts/brain/xvenue.py` 早在 2026-09-28 的「OKX 专用化」提交里
-    被删除 ⇒ 名单**冻结**在 9 个标的（含当时已移出池的 UNI），而两个路由只把
-    `avg_ms/testnet/updated_utc` 叠写在旧 blob 上（读-改-写）⇒ 时间戳看着是今天的、
-    名单却是上个月的：面板整天显示 `9/9 币` 全绿，其中还有一个**根本不在池内**的标的。
-
-    纪律（与 `docs/FAILURE_SEMANTICS.md` 的「读不到 ≠ 没有」同源）：
-      1. 名单**只**来自当前标的池（`load_instruments()`），池不可信 ⇒ 返回 `total: 0`
-         并说明原因，**禁止**编造或复用任何旧名单；
-      2. 每个标的只有在「快照新鲜 且 该标的有有效价格」时才计入 `ok`；
-      3. 快照缺失/过期 ⇒ 全部计入 `unknown`（前端渲染"未核实"，**不是**绿）；
-      4. 有名无据（池内有但行情缺行）计入 `failed`，名字与证据必须一一对应。
-
-    证据来自 `dashboard_cache.CACHE_DATA`（零网络：后台线程每 2s 刷新的同一份缓存，
-    也是持仓守卫用的那份），逐标的 `factors[]` 带 `name/instId/price` 与全局
-    `data_health.cache_age_seconds`。
-    """
+    """从当前标的池与实时缓存快照投影生成交易所健康状态（ok/failed/unknown）。"""
     names: list[str] = []
     for item in roster or []:
         if not isinstance(item, dict):
@@ -160,7 +141,7 @@ def _venue_account_unknown(status: str, reason: str) -> dict[str, Any]:
     out: dict[str, Any] = {"status": status, "reason": reason}
     for f in _VENUE_ACCOUNT_FIELDS:
         out[f] = None
-    # 第一百六十九刀：`last_sync_ts` → **`last_sync_ms`**（值一直是毫秒，名字在说谎）。
+    # `last_sync_ts` → **`last_sync_ms`**（值一直是毫秒，名字在说谎）。
     # 本字段只出现在本接口的响应里（不落盘），仓库内无旧名读者；前端 store 已同步改名。
     out["last_sync_ms"] = None
     return out

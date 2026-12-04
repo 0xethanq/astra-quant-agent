@@ -25,8 +25,7 @@ const trigger = ref<HTMLElement | null>(null);
 const panel = ref<HTMLElement | null>(null);
 const panelId = useId();
 
-/* 批 104：这是个**非模态**气泡（无 aria-modal、无遮罩、允许点背景），
-   所以不用 useModalFocus（那会顺带锁滚动 + 困住 Tab），只要焦点交接。 */
+// 非模态气泡：仅做焦点交接，不锁滚动
 const { release: releasePopoverFocus } = usePopoverFocus(panel, trigger, open);
 
 function onDocDown(e: MouseEvent) {
@@ -63,8 +62,6 @@ onBeforeUnmount(() => {
       <SlidersHorizontal class="h-3.5 w-3.5" />
     </button>
     <Transition name="pop">
-      <!-- 批B(2026-09-13)：窄屏防溢出——固定 256px 且无上限高时，小屏横向可能被裁、
-           竖屏矮窗内容够不着。限宽到视口 -24px，并给纵向滚动（对齐 ToastHost 既有约定）。 -->
       <div
         v-if="open"
         :id="panelId"

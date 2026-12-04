@@ -621,17 +621,19 @@ const {
 .sc-venue-card {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--ds-color-border-default);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
-  overflow: hidden;
+  border-top: 1px solid var(--ds-color-border-subtle);
+  padding-top: var(--ds-space-3);
+}
+.sc-venue-card:first-child {
+  border-top: 0;
+  padding-top: 0;
 }
 .sc-venue-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--ds-space-3);
-  padding: var(--sp-5) var(--ds-space-4);
+  padding: var(--sp-3) 0;
   border-bottom: 1px solid var(--ds-color-border-subtle);
 }
 .sc-venue-id {
@@ -662,7 +664,7 @@ const {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-4);
-  padding: var(--ds-space-4);
+  padding: var(--ds-space-4) 0;
 }
 .sc-env-indicator {
   display: flex;
@@ -697,10 +699,8 @@ const {
   }
 }
 .sc-channel-box {
-  padding: var(--sp-3) var(--ds-space-3);
-  border: 1px dashed var(--ds-color-border-default);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 2px solid var(--ds-color-border-strong);
 }
 .sc-channel-btn {
   background: none;
@@ -719,9 +719,8 @@ const {
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-3);
-  padding: var(--ds-space-3) var(--ds-space-4);
+  padding: var(--ds-space-3) 0;
   border-top: 1px solid var(--ds-color-border-subtle);
-  background-color: var(--ds-color-bg-surface-1);
 }
 .sc-latency {
   display: inline-flex;
@@ -739,7 +738,7 @@ const {
 .sc-health {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-2);
+  gap: 0;
 }
 .sc-health-row {
   display: flex;
@@ -747,10 +746,11 @@ const {
   justify-content: space-between;
   gap: var(--ds-space-2);
   padding: var(--ds-space-2) var(--ds-space-3);
-  border: 1px solid var(--ds-color-border-subtle);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
+  border-bottom: 1px solid var(--ds-color-border-subtle);
   font-size: var(--text-base);
+}
+.sc-health-row:last-child {
+  border-bottom: 0;
 }
 .sc-health-name {
   font-weight: 600;
@@ -758,11 +758,11 @@ const {
   text-transform: uppercase;
 }
 .sc-health-row.is-ok {
-  border-color: var(--up-line);
+  border-left: 2px solid var(--up);
   background-color: var(--up-bg);
 }
 .sc-health-row.is-unknown {
-  border-color: var(--warn-line);
+  border-left: 2px solid var(--warn);
   background-color: var(--warn-bg);
 }
 .sc-health-stat {

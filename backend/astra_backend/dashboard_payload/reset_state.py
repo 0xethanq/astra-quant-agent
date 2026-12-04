@@ -1,6 +1,5 @@
-"""重置基准（reset_time / initial_capital）读取（结构优化阶段 2·B2 第九刀）。
+"""重置基准（reset_time / initial_capital）读取。
 
-原样搬自 update_cache_cycle 的「# 3. Read Reset Initial State」段（11 行）。
 data_dir 由门面注入（测试会把 DATA_DIR 指向沙箱）。
 """
 from __future__ import annotations

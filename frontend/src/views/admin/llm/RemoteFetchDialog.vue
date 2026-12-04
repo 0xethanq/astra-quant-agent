@@ -1,15 +1,5 @@
 <script setup lang="ts">
-/**
- * RemoteFetchDialog · 远端模型探测与批量导入
- * ---------------------------------------------------------------------------
- * 骨架（推倒重来）：
- *   旧 = 手写 `fixed inset-0 bg-black/60 backdrop-blur-md` 遮罩 + 自绘面板
- *        + 探测条 + 状态条 + 搜索 + 列表（硬编码 indigo rgba 按钮）
- *   新 = **BaseDialog xl**（自带焦点陷阱 / ESC / 滚动锁）
- *        + 探测条 → 紧凑信息行；列表 → 行式清单；导入按钮走品牌与常规按钮
- *
- * ⚠️ 逻辑模块 `useLlmConfig.ts` / `llmLogic.ts` 未触碰。
- */
+/** 远端模型探测与批量导入对话框（useLlmCtx 提供共享表单状态） */
 import { useI18n } from '../../../composables/useI18n'
 import { useLlmCtx } from './injection'
 import BaseDialog from '../../../components/base/BaseDialog.vue'

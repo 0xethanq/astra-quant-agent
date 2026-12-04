@@ -66,7 +66,7 @@ def _default() -> dict[str, Any]:
     return {"version": 2, "jobs": [_default_job()]}
 
 
-# 审计③(2026-09-13)：损坏 ≠ 空库。旧实现 JSONDecodeError→_default()，随后任一
+# 损坏 ≠ 空库
 # create/update_job 的 RMW 会把「最多 12 个自定义任务 + 凭证引用」以默认档静默
 # 清零。现置标志，写面拒绝以默认为底覆盖。
 _LOAD_WAS_CORRUPT = False

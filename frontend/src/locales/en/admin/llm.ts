@@ -150,7 +150,6 @@ export const enAdminLlm = {
   effortNone: 'Off (none)',
   effortAuto: 'Auto (auto)',
 
-  // ── added by the rebuild (batch 9) ──
   bandProviders: 'Providers registered',
   bandActiveModel: 'Primary model',
   bandTimeout: 'Thinking cap',
@@ -160,7 +159,6 @@ export const enAdminLlm = {
   credentialsTitle: 'Credentials & endpoint',
   noneConfigured: 'Not configured',
 
-  // batch 75: these were hard-coded Chinese, so the English UI showed Chinese.
   providerTypeCompat: 'OpenAI compatible',
   providerGroupCustom: 'Custom',
   providerGroupOther: 'Other',

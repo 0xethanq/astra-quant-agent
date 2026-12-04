@@ -1,20 +1,7 @@
-"""主脑周期的**本地快照落盘**（B3 抽取，`ai_brain_trader.py` 第三块）。
+"""主脑周期的本地快照落盘。
 
-从 `scripts/ai_brain_trader.py::execute_batch_ai_brain_cycle` 搬出两处"写本地快照"：
-
-| 函数 | 内容 |
-|---|---|
-| `update_factor_library_snapshot` | 因子库自更新（`sys.path` 追加 + `factor_library.update_factor_library()`，失败仅告警） |
-| `write_prompt_snapshot` | 实时提示词快照落盘（Web 透明检视用；tmp + replace 原子替换） |
-
-注：原 `write_calculus_snapshot` 已随数理退役链路整体拆除（2026-10）。
-
-## 为什么能安全搬
-
-- 两段**都是纯副作用**（0 个输出、0 个 `return`）—— 失败被各自的 `try/except` 吞掉并打印告警，
-  控制流不依赖它们的产物；
-- 段体 **AST 逐字**（对拍门 `tests/extraction/test_brain_snapshots_extraction.py`）；
-- 全部自由名**同名 kw-only 入参**（`os`/`sys`/`json` 亦按名注入）⇒ 门面调用期解析。
+包含 `update_factor_library_snapshot`（因子库自更新）与 `write_prompt_snapshot`
+（原子替换实时提示词快照），全部外部依赖由调用方通过 kw-only 参数注入。
 """
 from __future__ import annotations
 

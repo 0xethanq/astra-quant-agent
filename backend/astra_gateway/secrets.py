@@ -61,8 +61,7 @@ def _fernet(create: bool = False) -> Fernet | None:
 
 
 class SecretsStoreError(RuntimeError):
-    """密文库存在但不可解读（key 丢失/损坏）。写路径遇到即拒绝，防止
-    『解密失败→按空库合并→覆盖写回』静默团灭全部凭证（审计修复C·2026-09-13）。"""
+    """密文库存在但无法解密（密钥丢失或损坏）；写路径遇到即拒绝，避免以空库覆盖已有凭证。"""
 
 
 _CORRUPT_REPORTED = False

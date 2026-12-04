@@ -381,20 +381,22 @@ onMounted(loadPromptDetails);
 .st-profile-list {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-2);
+  gap: 0;
 }
 .st-profile-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-3);
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-radius: var(--r-ctl);
-  border: 1px solid var(--ds-color-border-subtle);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
+}
+.st-profile-row:last-child {
+  border-bottom: 0;
 }
 .st-profile-row.is-active {
-  border-color: var(--accent-line);
+  border-left: 2px solid var(--ds-color-brand);
+  padding-left: var(--ds-space-3);
   background-color: var(--astra-brand-bg);
 }
 .st-title-line {
@@ -419,10 +421,8 @@ onMounted(loadPromptDetails);
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-radius: var(--r-ctl);
-  border: 1px solid var(--ds-color-border-subtle);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0;
+  border-top: 1px solid var(--ds-color-border-subtle);
 }
 .st-mod-head {
   display: flex;

@@ -30,7 +30,6 @@ export const zhAdminLlm = {
   effort: '思考强度:',
   timeoutLabel: '思考时间上限（秒）',
   validRange: '有效范围: 10 ~ 1800 秒',
-  // 批 26：状态带脚注原来复用下方表单的长提示，同屏出现两次；带内只留短口径。
   validRangeFoot: '10 ~ 1800 秒',
   noFallbackFoot: '未配置',
   secondsUnit: '秒 (s)',
@@ -152,7 +151,6 @@ export const zhAdminLlm = {
   effortNone: '关闭 (none)',
   effortAuto: '自动 (auto)',
 
-  // ── 推倒重来新增（批 9）──
   bandProviders: '在册供应商',
   bandActiveModel: '主脑模型',
   bandTimeout: '思考上限',
@@ -162,7 +160,6 @@ export const zhAdminLlm = {
   credentialsTitle: '凭据与端点',
   noneConfigured: '未配置',
 
-  // ── 批 75：此前硬编码中文，英文界面下会直接显示中文 ──
   providerTypeCompat: 'OpenAI 兼容',
   providerGroupCustom: '自定义',
   providerGroupOther: '其他',

@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict
-# 结构优化阶段 4·B3 第四十八刀：本地锁兜底外提到 `scripts/local_lock.py`。
+# 本地锁兜底外提到 `scripts/local_lock.py`。
 # ⚠️ 双模导入：本模块既可能以裸名导入（`scripts/` 在 sys.path），
 # 也可能以 `scripts.instrument_pool` 导入（repo 根在 sys.path）。
 try:  # repo 根在 sys.path
@@ -15,20 +15,7 @@ except ImportError:  # scripts/ 在 sys.path
     from local_lock import local_file_lock  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-#: ⚠️ 这些路径**必须**是模块级常量，不能写成函数内 `ROOT / "data" / …` 内联拼法。
-#:
-#: 原因（结构优化阶段 4·B3 第七十三刀实测确认）：测试沙箱
-#: `tests/config_sandbox.py::isolate_config` 的重定向**只对模块级 UPPERCASE 常量
-#: 生效**，而且要求该常量能 `relative_to(project / "data")` 成功。
-#: 于是 `ROOT`（指向**仓库根**）本身永远不被重定向，而函数内的
-#: `state_file = ROOT / "data" / "trading_state.json"` 又因是**局部变量**
-#: 根本不在 `vars(module)` 里 —— 两者叠加的结果是：
-#: **跑测试套件会直接覆盖生产 `data/trading_state.json`**（实测 mtime 落在
-#: 套件运行窗口内，且当时无任何 trader 周期）。
-#:
-#: 这与第四十八刀那次事故（`instrument_pool.json` 被写成缺 `instId`/`ctVal`
-#: 导致实盘周期 fail-safe）是**同一机制**。`POOL_FILE` 当初就是模块级常量，
-#: 所以它一直是安全的；其余四个是内联拼法，一直漏。本刀把它们统一提上来。
+# 路径必须保持为模块级 UPPERCASE 常量，以便测试沙箱 isolate_config 统一重定向
 DATA_DIR = ROOT / "data"
 POOL_FILE = DATA_DIR / "instrument_pool.json"
 TRADING_STATE_FILE = DATA_DIR / "trading_state.json"
@@ -349,10 +336,7 @@ def from_exchange_spec(spec: Any) -> dict[str, Any]:
 
 REQUIRED_POOL_FIELDS = ("instId", "name", "ctVal")
 
-# 审计 P2-11(2026-09-13)：池文件坏掉时旧实现静默返回 10 币 DEFAULT_INSTRUMENTS ——
-# 于是管理员删掉的标的会因为"文件坏了"重新出现在交易池里（缺失≠0 的反面：坏掉≠默认）。
-# 现在把状态记在这里，交易侧据此 fail-closed（只做风控接管、不开新仓），而
-# dashboard/后端仍能读到一份可展示的数据，不至于整个 API 起不来。
+# 记录标的池加载状态：异常时交易侧 fail-closed（仅风控接管），面板侧保留空状态展示
 _POOL_STATE: Dict[str, Any] = {"status": "unknown", "detail": "", "dropped": []}
 
 
@@ -367,7 +351,7 @@ def pool_is_trustworthy() -> bool:
 
 
 def _validate_pool_items(instruments: list[Any]) -> tuple[list[dict[str, Any]], list[str]]:
-    """逐项校验：缺必需字段/类型不对的条目丢弃并点名（旧实现是周期中途 KeyError 崩掉）。"""
+    """逐项校验：缺必需字段/类型不对的条目丢弃并点名。"""
     kept: list[dict[str, Any]] = []
     dropped: list[str] = []
     for index, item in enumerate(instruments):
@@ -444,11 +428,11 @@ def load_instruments() -> list[dict[str, Any]]:
 
 
 def _pool_lock():
-    """跨进程互斥（审计 P2-6）：池文件是多进程 RMW 目标（后台路由写、采集脚本写）。
+    """跨进程互斥：池文件是多进程 RMW 目标（后台路由写、采集脚本写）。
     优先用 astra_backend.file_locks（可重入、锁文件同目录），后端不在路径时退化为
     本地 flock —— 绝不在"锁不可用"时静默放行。
 
-    兜底实现已移到 `scripts/local_lock.py`（结构优化阶段 4·B3 第四十八刀）——
+    兜底实现已移到 `scripts/local_lock.py`——
     原手写兜底**不可重入**，而 `mutate_instruments` 会在锁内调
     `save_instruments`（嵌套取锁），走兜底分支会同线程自锁挂死。
     """
@@ -460,11 +444,7 @@ def _pool_lock():
 
 
 def mutate_instruments(mutator):
-    """在锁内完成 load → mutate → save 的整段 RMW（审计 P2-6）。
-
-    旧实现里路由各自 `current = load_instruments(); save_instruments([...])`——
-    两个并发保存（两次点击、页面重试、采集脚本同时跑）基于同一份旧池回写，后写者
-    静默吞掉先写者（丢标的/丢参数）。mutator 接收当前池列表，返回要落盘的新列表。"""
+    """在锁内完成 load → mutate → save 的整段 RMW。"""
     with _pool_lock():
         current = load_instruments()
         updated = mutator([dict(item) for item in current])
@@ -499,9 +479,7 @@ def _write_pool_file(instruments: list[dict[str, Any]]) -> None:
 
 
 def _write_json_atomic(path, payload: Any) -> None:
-    """审计③(2026-09-13)：同步扇出的三个下游文件曾直 write_text——与 trader 周期
-    整档写者并存时，并发读者（面板等）可撞半截 JSON。统一 mkstemp+fsync+replace
-    （与 save_instruments 同款路数）。双写者『丢更新』的单写者协议属批4结构收口。"""
+    """使用 mkstemp + fsync + replace 原子写入下游状态 JSON，避免并发读者读到半截文件。"""
     p = Path(path)
     fd, temp_path = tempfile.mkstemp(prefix="." + p.name + "-", dir=str(p.parent))
     try:
@@ -520,7 +498,7 @@ def _write_json_atomic(path, payload: Any) -> None:
 
 
 def _run_captured(script, label=None, timeout=45, env=None):
-    """审计(2026-09-13)：同解释器子进程 + 非零必吼（旧裸 python3 shell 串=静默死亡）。"""
+    """以当前解释器运行子脚本并在非零退出时记录告警。"""
     from astra_backend.spawn import run_script
     return run_script(script, timeout=timeout, label=label, env=env)
 
@@ -549,12 +527,7 @@ def sync_instruments_state() -> None:
         if inst_id in existing_by_id:
             new_insts.append(existing_by_id[inst_id])
         else:
-            # New coin baseline
-            # ★ 2026-10「不许假数据」：新币基线**只写系统状态**（"观望/等功能接入"），
-            #   **不写任何市场观测值**。原实现写入 rsi=50.0 / vol_ratio=1.0 /
-            #   obv_flow="NEUTRAL" / market_regime="CHOP" / trend="震荡" —— 看板会把
-            #   它们显示成"RSI 中性、量能正常、区间震荡"，而事实是这个币还没取过数。
-            #   市场类字段一律缺失（`None` / `"--"`），由行情与因子引擎随后填充。
+            # New coin baseline: initialize status fields only, leaving market metrics explicitly None
             new_insts.append({
                 "name": target.get("name"),
                 "instId": inst_id,
@@ -636,7 +609,7 @@ def sync_instruments_state() -> None:
     # 5. Run factor_library and news_sentiment in a non-blocking background thread
     import subprocess
     import threading
-    # ⚠️ 第七十六刀：**线程启动前**抓环境快照。
+    # **线程启动前**抓环境快照。
     # 测试沙箱（isolate_config）的 cleanup 只保证在测试方法结束时还原 ——
     # 后台线程真正走到 spawn 可能在那之后，"继承当前环境"就会拿到
     # **已还原的干净环境** ⇒ 子进程写生产 data/（§88 实测窗口）。

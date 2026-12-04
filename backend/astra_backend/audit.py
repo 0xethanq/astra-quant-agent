@@ -11,21 +11,14 @@ AUDIT_FILE = ROOT / "logs" / "astra_admin_audit.jsonl"
 
 
 def _audit_file() -> Path:
-    """调用时解析（审计卫生修复）：此前模块级绑定路径不可重定向，全部
-    TestClient 后台测试把伪造记录直写生产 logs/astra_admin_audit.jsonl（实测
-    >2200 条 testclient 污染）。ASTRA_AUDIT_FILE 环境变量覆盖 + tests/__init__.py
-    统一隔离到临时目录；生产默认路径不变。"""
+    """在调用期解析审计日志路径，支持通过 `ASTRA_AUDIT_FILE` 环境变量覆盖默认位置。"""
     override = os.environ.get("ASTRA_AUDIT_FILE")
     return Path(override) if override else AUDIT_FILE
 
 
 def record(action: str, status: str, detail: dict[str, Any] | None = None,
            ip: str | None = None, user_agent: str | None = None) -> None:
-    """写入一条审计记录。
-
-    ip / user_agent 为新增可观测性字段：此前审计只有 timestamp/action/status/detail，
-    导致「7000+ 次成功登录」这类异常完全无法归因来源。
-    """
+    """写入一条审计记录（包含客户端 `ip` 与 `user_agent` 来源追踪字段）。"""
     target = _audit_file()
     target.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone(timedelta(hours=8)))

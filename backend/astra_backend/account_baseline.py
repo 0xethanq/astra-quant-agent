@@ -57,7 +57,7 @@ def update_initial_capital(initial_capital: float) -> dict[str, Any]:
 
 
 def _write_baseline(capital: float) -> dict[str, Any]:
-    """锁内完成 load → merge → 原子替换（审计 P3-6 家族收口）。"""
+    """锁内完成 load → merge → 原子替换。"""
     previous = load_account_baseline()
     updated = {
         **previous,

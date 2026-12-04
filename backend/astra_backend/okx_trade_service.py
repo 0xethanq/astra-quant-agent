@@ -79,8 +79,7 @@ def _consume_intent(token: str) -> dict[str, Any]:
 
 
 def _position_match(positions: list[dict[str, Any]], intent: dict[str, Any]) -> dict[str, Any] | None:
-    # 第一百八十七刀：缺失默认值统一为 `"net"`（本仓其余 10 处都这么写；此前只有这里用 `""`）。
-    # 缺字段时 `""` 会与 intent 的 `"net"` 配不上 ⇒ 明明有仓位却"匹配不到"（净持仓模式下更易触发）。
+    # 缺失 posSide 时统一按 "net" 匹配，避免净持仓模式下无法命中仓位
     candidates=[p for p in positions if p.get("instId")==intent["instId"] and str(p.get("posSide","net")).lower()==intent["posSide"]]
     if intent["posId"]: candidates=[p for p in candidates if str(p.get("posId", ""))==intent["posId"]]
     return candidates[0] if candidates else None
@@ -144,15 +143,7 @@ def fast_close_confirmed(close_token: str, confirmation: str) -> dict[str, Any]:
     return {"status":"confirmed_closed","environment":env.mode,"instId":intent["instId"],"posSide":intent["posSide"],"closed_size":actual,"canceled_entry_orders":canceled,"close_result":close_result}
 
 
-# =====================================================================
-# US-004 · attachAlgoOrds 保护核验（审计 2026-09-10 §2 OKX / 设计 §0-3、§6）
-# attachAlgoOrds ≠ 受理时即生效的原子保护：官方 attachAlgoClOrdId 说明——普通订单
-# **完全成交后**才提交附带算法单，回执含 failCode/failReason；HTTP 200 或附带字段
-# 存在都不能宣称受保护，必须回读 pending algo 逐腿核验。
-# 2026-08-20 起 post_only/mmp_and_post_only 失败可只收到 canceled 不先 live
-# （Demo 2026-08-10 已生效）：状态机必须接受直接终态，不无限等待 live——本 helper
-# 为纯函数判定，不 sleep 不轮询，等待窗口由上层节奏控制。
-# =====================================================================
+# attachAlgoOrds 附带算法单保护核验（普通订单完全成交后才会生成附带算法单，须回读 pending algo 逐腿核验）
 PROTECTION_STATES = ("PROTECTION_PENDING", "PROTECTED", "UNPROTECTED")
 
 
@@ -188,24 +179,13 @@ def verify_attached_protection(*, inst_id: str, expected_legs: list[dict[str, An
                                attach_rows: list[dict[str, Any]] | None = None,
                                pending_rows: list[dict[str, Any]],
                                main_order_state: str | None = None) -> dict[str, Any]:
-    """主单附带保护腿回读核验。
+    """主单附带保护腿回读核验（expected_legs / attach_rows / pending_rows -> 状态与逐腿明细）。
 
-    expected_legs: 每腿 {"kind","side","sz","x_price"[,"attach_algo_cl_ord_id"]}；
-                   sz 语义 = 主单成交量所需的应覆盖数量。
-    attach_rows:   下单回执中的 attachAlgoOrds 结果行（failCode/failReason 非空 ⇒ 未受理）
-    pending_rows:  回读 pending_algo_orders 的在途条件/OCO 行（账户与合约由
-                   pending_algo_orders 的私有签名通道与本地过滤保证归属——本函数
-                   另钉 instId 一致才允许记 PROTECTED）
-    返回 {"status": 三态之一, "legs": [逐腿判定], "detail": 人话}；HTTP 200 ≠ 受保护。
-    US-004 观察项②收口：数量维度独立短路——回读行存在且 side/触发值匹配但覆盖
-    数量（含多行累加）< 期望 ⇒ **结构性短缺，显式 UNPROTECTED**（与「尚未回读到」
-    区分，供下游自动补挂/告警）；空回读、不可量化行、超量行、多行合计已达期望
-    但非单行精确等中间态一律保守留在 PROTECTION_PENDING（既不升 PROTECTED 也不
-    冤枉成短缺）；failCode 路径维持原判不动。
+    回读行数量累加小于期望时判为结构性短缺（UNPROTECTED）；回执出现 failCode 时判为未创建；
+    非单行精确匹配或中间态保持 PROTECTION_PENDING。HTTP 200 本身不视为受保护。
     """
     if str(main_order_state or "").lower() in ("canceled", "cancelled"):
-        # 直接终态（含 2026-08-20 post_only 不先 live 的 canceled 直达）：主单永不成交，
-        # 附带算法单不会被提交——不存在保护，也无需再等待。
+        # 主单直接终态 canceled（含 post_only/mmp 拒单直达）时永不成交，附带算法单不会提交
         return {"status": "UNPROTECTED", "legs": [{"kind": l.get("kind"), "state": "not_submitted",
                 "reason": "主单已终态 canceled，attachAlgoOrds 永不提交"} for l in expected_legs],
                 "detail": "主单直接终态（canceled），附带保护从未提交——按未保护处理，不等待 live"}
@@ -235,10 +215,7 @@ def verify_attached_protection(*, inst_id: str, expected_legs: list[dict[str, An
                              "failReason": fail[1]})
             any_failed = True
             continue
-        # ② pending 回读逐字段覆盖：合约/方向/触发值/数量。数量维度精判
-        #    （US-004 观察项②）：精确等=protected；side/触发匹配但 sz 小于期望=
-        #    短缺候选行（后面可能仍有精确行救场）；不可量化/超量行保守忽略——
-        #    「行存在但回读未齐」的中间态按原语义留在 pending_readback，注释即此意。
+        # pending 回读逐腿核验（精确匹配 -> protected；数量不足候选 -> shortfall_rows；其余中间态留在 pending_readback）
         hit = None
         shortfall_rows: list[dict[str, Any]] = []
         loose_row = False   # 见过不可量化/超量行：信息不齐时不武断判短缺

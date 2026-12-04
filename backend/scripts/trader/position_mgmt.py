@@ -1,35 +1,9 @@
-"""AI 持仓指令的执行器（B3 抽取第十二块）。
+"""AI 持仓指令执行器。
 
-从 `scripts/ai_factor_trader.py` 搬出 `execute_ai_position_management`（95 行）：
-读取主脑写下的 `ai_position_management.json`，把其中的持仓指令落到交易所。
-
-## 为什么单独成为一块
-
-它是**执行层**里少见的"策略判定 + 云端改单"复合体，且带两条硬安全语义：
-
-1. **CLOSE_MARKET 需置信度 ≥ 85** 才执行（`AI_CLOSE_CONFIDENCE_MIN`）；
-   低于阈值直接拒绝并在 `executed_actions` 里留痕 —— 宁可少平，不可误平。
-2. **UPDATE_SL 必须先过 `ai_tightens_stop`**：只有"确实在收紧"的改单才放行。
-   放松止损 = 账户裸奔，一律拒绝（判定数学见 `scripts/trader/protection.py`）。
-
-另有两条 fail-closed 边界：文件不存在直接返回；指令 **超过 300 秒**视为过期不执行
-（防止用上一轮的陈旧指令操作当前盘面）。
-
-## 注入面（全部调用期）
-
-| 依赖 | 说明 |
-|---|---|
-| `ai_position_management_file` | 门面 `AI_POSITION_MANAGEMENT_FILE`；测试会 patch 门面属性 |
-| `ai_tightens_stop` | 来自 `scripts/trader/protection.py`，同一份判定 |
-| `close_position_confirmed` / `okx_rest` | OKX 直下路径 |
-| `venue_registry` / `current_environment` | 场所上下文（保留在签名中；OKX 单所路径不再走多所适配器） |
-
-全部**调用期注入**：门面会被 `pin_baseline_risk_env()` 原地重载，
-import 期绑定会变成过期快照（`astra_backend/README.md` §5）。
-
-> 平仓置信度阈值 **85 是原实现里的字面量**（不是 `risk_constants` 常量，全仓查无
-> `AI_CLOSE_CONFIDENCE_MIN`）。本次搬运**刻意保持字面量不变** —— 重构不得改业务阈值。
-> 若将来要把它配置化，那是独立的行为变更，需单独评审。
+读取 `ai_position_management.json` 并执行主脑下发的持仓管理指令：
+- `CLOSE_MARKET` 仅在置信度 ≥ 85 时执行；
+- `UPDATE_SL` 须通过 `ai_tightens_stop` 单向收紧校验；
+- 指令超过 300 秒或文件缺失时直接跳过（依赖由门面调用期注入）。
 """
 import json
 import os
@@ -65,17 +39,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
         reason = str(instruction.get("reason", "AI持仓管理"))[:120]
         position = real_pos_dict.get(inst_id)
         if not position:
-            # ⚠️ 第一百一十七刀：旧实现在这里**静默** `continue` —— AI 明明对一笔
-            # **不在本字典**的持仓写了 CLOSE_MARKET / UPDATE_SL，面板与日志里毫无痕迹，
-            # 看起来像"本轮无事可做"（假阴性）。
-            #
-            # 实测（2026-09-20）：AI 指令文件里唯一一条就是 `UNI-USDT-SWAP`（HOLD），
-            # 而它当时并不在本路径持仓字典里；`real_pos_dict` 由
-            # `cycle_stages.fetch_positions_and_reconcile` 用 **OKX 直签链**的
-            # `query_positions()` 构建 ⇒ 不在字典里的持仓**永远**不会被执行，
-            # 这条缺口**实际可达**（只要 AI 把 HOLD 换成 CLOSE_MARKET/UPDATE_SL）。
-            #
-            # 本刀只**如实留痕**、不改任何交易行为；已移除场所的历史持仓同样只留痕跳过。
+            # 对不在真实持仓字典中的非 HOLD 指令记入日志以便可观测
             if action != "HOLD":
                 _nm = canonical_base(inst_id) or inst_id
                 executed_actions.append(

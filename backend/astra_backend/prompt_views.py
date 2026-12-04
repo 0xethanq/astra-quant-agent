@@ -6,12 +6,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 
-# EVOLUTION_USER_TEMPLATE：正文已迁出代码（2026-09-30）—— 提示词只存 `data/prompt_library.json`。
-# 保留空常量是为了**引用稳定**（既有 import 面不因重构而断），不代表"这里有基座"。
+# 提示词正文由 data/prompt_library.json 管理；空常量保留供兼容引用
 EVOLUTION_USER_TEMPLATE = ""
 
-# TRADING_USER_TEMPLATE：正文已迁出代码（2026-09-30）—— 提示词只存 `data/prompt_library.json`。
-# 保留空常量是为了**引用稳定**（既有 import 面不因重构而断），不代表"这里有基座"。
 TRADING_USER_TEMPLATE = ""
 
 

@@ -1,9 +1,4 @@
-"""AI 健康度、交易心法渲染与行情/健康快照装配（结构优化阶段 2 / B2 第四刀）。
-
-这组函数都要读被测试 patch/沙箱重定向的路径（AI_MEMORY_MD_FILE / DATA_DIR /
-AI_DECISIONS_FILE），故同 B4/B5/B6 与前三刀：**门面薄壳调用时解析全局并注入，
-核心以参数接收**。直接重导出会让 patch 静默失效、读到真实项目文件。
-"""
+"""AI 健康度、交易心法渲染与行情/健康快照装配（路径常量由调用方注入）。"""
 from __future__ import annotations
 
 import datetime
@@ -13,7 +8,6 @@ import time
 
 __all__ = ["load_trading_memory_md", "_memory_freshness_note",
            "build_ai_health", "_load_cross_venue_data"]
-
 
 
 def load_trading_memory_md(memory_file: str | os.PathLike[str], data_dir: str | os.PathLike[str], ) -> str:
@@ -68,8 +62,7 @@ def _memory_freshness_note(data_dir: str | os.PathLike[str], ) -> str:
 
 
 def build_ai_health(data_dir: str | os.PathLike[str], ai_history_list):
-    """AI 决策健康度（2026-09-10）：用户反馈"委员会不能正常运行"却无从判断——
-    把决策缓存年龄、委员会开关态、最近周期结果直接摆上推演页，失败可见。"""
+    """汇总决策缓存年龄、委员会开关状态与最近周期执行结果，供前端推演页展示。"""
     out: dict = {}
     try:
         _dec_file = os.path.join(data_dir, "ai_brain_decisions.json")
@@ -96,19 +89,7 @@ def build_ai_health(data_dir: str | os.PathLike[str], ai_history_list):
 
 
 def _load_cross_venue_data(data_dir: str | os.PathLike[str], decisions_file: str | os.PathLike[str], ) -> dict:
-    """US-007：行情/健康快照透传装配（只读，零网络；已收口为 OKX 专用）。
-
-    数据源两路，各自独立兜底，任一缺失/损坏只降级该部分，绝不影响主缓存：
-      1) data/venue_health.json —— 健康徽标(venues/updated_utc/package_count)
-         + brain 逐币快照 symbols；
-      2) data/ai_brain_decisions.json —— 各币 OKX 最新价（`raw_ticker.last`）。
-    by_asset = 两路合并（symbols 优先，决策缓存补缺），键位恒为 {okx_last}，
-    缺值置 ""（前端渲染 "--"）。
-
-    历史外所基差/多空比/资金费字段已随外所下架一并移除。`venues` 与 `symbols`
-    仍**按原样透传**：数据文件不改（历史文件里可能仍有外所行），未知键由读侧忽略
-    —— 只读容忍，绝不因未知场所字段抛错或删数据。
-    """
+    """只读聚合本地 venue_health.json 与 ai_brain_decisions.json，生成行情与健康快照（任一路异常独立降级）。"""
     out = {"updated_utc": "", "package_count": 0, "venues": {}, "symbols": {}, "by_asset": {}}
 
     sym_rows = {}

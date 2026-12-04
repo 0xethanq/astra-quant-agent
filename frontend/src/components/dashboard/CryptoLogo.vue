@@ -1,13 +1,5 @@
 <script setup lang="ts">
-/**
- * 币种真实头像组件（CryptoLogo.vue）
- * ---------------------------------------------------------------------------
- * 极简高可用四层降级：
- *   1. 本地官方高清真实代币图（经 Vite /assets 打包并持久缓存，含真实柴犬 DOGE、真实 PEPE、BTC、ETH 等）
- *   2. 内置官方超清矢量 SVG（本地图未命中或加载异常时秒级承接，绝不掉到单字母）
- *   3. 公开代币 CDN 高清图（针对动态新增的长尾山寨币）
- *   4. 最终兜底首字母微徽标（永不破图）
- */
+/** 币种头像组件（本地高清图 -> 内置 SVG -> CDN -> 首字母兜底） */
 import { computed, ref, watch } from 'vue';
 import { getCryptoLocalUrl, getCryptoSvg, getCryptoCdnUrl, cleanSymbol } from '../../config/cryptoLogos';
 

@@ -1,29 +1,7 @@
-"""多因子提取（B3 抽取第二块）。
+"""多因子提取与单标的因子数据包装配。
 
-从 `scripts/ai_factor_trader.py` 搬出的 `fetch_single_instrument_data`（258 行）——
-每个标的每周期跑一次的因子装配。
-
-## 注入的 4 个依赖及其理由
-
-| 依赖 | 为什么注入而不是 import |
-|---|---|
-| `fetch_candles_direct` | 测试 patch 了 `ai_factor_trader.fetch_candles_direct` |
-| `news_sentiment_file` | 测试 patch 了 `ai_factor_trader.NEWS_SENTIMENT_FILE`（本模块参数去掉 `_FILE` 后缀，语义是"路径值"） |
-| `instrument_profile` | 留在门面（它自身还读 `ASSET_CLASS_PROFILES`，且被测试按门面属性调用） |
-| `load_adaptive_config` | 同上，属于门面里可被替换的配置读取面 |
-
-**通例**：`tests/risk_test_env.py::pin_baseline_risk_env()` 的原地重载名单只有
-`risk_constants` / `ai_factor_trader` / `ai_brain_trader`，**不含任何子模块** ——
-子模块 import 期绑定的任何风控/配置值都不会被刷新，会让基线风控用例随机翻红。
-凡读配置、或读被 patch 路径的东西，一律走调用期注入。
-
-## 可以直接导入的
-
-`calc_*`（6 个）与 `effective_risk_per_trade` / `quantize_size` 都来自
-`astra_backend.execution` —— 与门面**同一个对象**，因此
-`test_audit_config_p1_alignment` 的 `assertIs(getattr(trader, name), getattr(sizing, name))`
-照旧成立。`calculate_multi_timeframe` 与其所属的 `calculus_engine` 已整体删除
-（2026-10：数理链退场，不再有任何调用方）。
+封装 `fetch_single_instrument_data`；`fetch_candles_direct`、`news_sentiment_file`、
+`instrument_profile` 与 `load_adaptive_config` 采用调用期参数注入以兼容配置热重载与测试补丁。
 """
 import json
 import os
@@ -76,12 +54,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         "price": 0.0,
         "change24h": 0.0,
         "vol24h": 0.0,
-        # ★ 2026-10「不许假数据」：以下全部由"看起来合理的值"改为**显式缺失**。
-        #   旧初值把未取到数据的标的说成"RSI 中性 50 / 量能正常 1.0x / 区间震荡 CHOP /
-        #   1H·4H 趋势看多 True"—— 其中 `trend_*_bullish=True` 是**方向性**假值
-        #   （默认偏多），`rsi=50.0` 还恰好落在做多形态的命中带里。
-        #   这些字段现在只有真算出来才有值；没算出来就是 None，由 `market_data_valid`
-        #   闸（本函数结尾）与 `signals.py` 的显式缺失检查 fail-closed。
+        # 市场观测与技术指标初值显式置为 None，由下游 market_data_valid 门禁校验有效性
         "rsi": None,
         "rsi_7": None,
         "ema9": None,
@@ -167,9 +140,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                 break
 
     # 1. Fetch 15M Candles
-    # ★ 2026-10：45 → 60。`ema55` 需要 ≥55 根，取 45 根时它**退化等于现价**
-    #   （见 `calc_ema` 的缺失语义），而 `signals.py` 用 `px >= ema55*0.994`
-    #   判定"顺势回踩"的入场位置 ⇒ 那个条件会恒真。取 60 根后 EMA55 是真指标。
+    # 拉取 60 根 15M K 线以确保 EMA55 具备完整计算窗口
     raw_15m = fetch_candles_direct(inst_id, "15m", 60)
     if raw_15m:
         candles_15m = list(reversed(raw_15m))
@@ -215,15 +186,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         if f["vwap"] is not None and f["vwap"] > 0:
             f["vwap_bias"] = ((f["price"] - f["vwap"]) / f["vwap"]) * 100.0
         
-        # Latest **已闭合** 15M Candle Geometry
-        #
-        # ★ 2026-10 实盘修复：原取 `candles_15m[-1]` —— 那是 OKX 正在形成的**当前根**。
-        #   交易周期固定在 :00/:15/:30/:45 触发，此刻该根刚开盘：开≈收、上下影≈0
-        #   ⇒ `is_bull_candle_15m`/`is_bear_candle_15m` 双双为 False、影线比≈0，
-        #   而 `signals.py` 的形态闸正是"收阳/收阴**或**长影线"（`>= 0.20`/`>= 0.28`）
-        #   ⇒ 三个形态的确认条件在实盘几乎永远不成立。
-        #   条文（【因子证据与决策优先级】）本就要求"必须有**已闭合** K 线给出的确认信号"，
-        #   故改用最近一根**已收盘**的 15M（`[-2]`）；`price` 仍取当前价（那是真实最新价）。
+        # 取最近一根已收盘的 15M K 线计算影线形态（current bar 仅取 price 最新价）
         last_c = candles_15m[-2] if len(candles_15m) >= 2 else candles_15m[-1]
         c_open, c_high, c_low, c_close = float(last_c[1]), float(last_c[2]), float(last_c[3]), float(last_c[4])
         f["bidPx"] = f["price"]
@@ -238,8 +201,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                     f["bidPx"] = float(t_item.get("bidPx", f["price"]) or f["price"])
                     f["askPx"] = float(t_item.get("askPx", f["price"]) or f["price"])
         except Exception as _bbo_err:
-            # 2026-09-16：原先静默 pass —— BBO 取不到时 bid/ask 会悄悄退回最新价，
-            # 限价精度随之降级而无人知道。保留降级（不阻断取数），但必须留痕。
+            # BBO 获取失败时退回最新价并保留显式告警日志
             warnings.warn(
                 f"[factors] {inst_id} BBO 盘口取价失败，bid/ask 退回最新价（限价精度降级）: {_bbo_err!r}",
                 RuntimeWarning)
@@ -250,19 +212,12 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         total_len = max(c_high - c_low, f["price"] * 0.0001)
         lower_wick = min(c_open, c_close) - c_low
         upper_wick = c_high - max(c_open, c_close)
-        # ⚠️ 2026-09-30 与下面 1H 分支同一族（同一份坏数据触发）：`price` 为 0 且
-        # 高低价齐平时 `total_len` 也是 0 ⇒ 除零崩掉整周期。正常行情下 `total_len`
-        # 必然 > 0（价格 > 0 有 0.0001 倍兜底），故这里只挡退化情形、不改任何正常取值。
+        # total_len > 0 守卫：防止价格或高低差退化为 0 时出现除零错误
         if total_len > 0:
             f["lower_wick_ratio"] = lower_wick / total_len
             f["upper_wick_ratio"] = upper_wick / total_len
         
-        # ★ 2026-10 实盘修复（与 `scripts/brain/packages.py` 同一族）：量比必须用
-        #   **已收盘**的那根 15M。交易周期固定在 :00/:15/:30/:45 触发，此刻 OKX 返回的
-        #   `vols[-1]` 是**刚开盘**的当前根（累积量 ≈ 整根的 1%）⇒ 实盘 `vol_ratio`
-        #   长期是 0.01~0.06x，于是 `vol_ratio >= 1.25`（量能子分）与 `>= 1.3`
-        #   （「动量爆发」「空头加速」两个形态）**永远无法命中** —— 等于把量能证据静默关掉。
-        #   现在：最近一根已收盘的量 ÷ 它之前 20 根已收盘均量（排除正在形成的当前根）。
+        # 量比使用最近一根已收盘 15M 成交量对比前 20 根已收盘均量（排除未收盘当前 K 线）
         _closed_vols = vols[:-1]                  # ① 排除正在形成的当前根
         f["vol_15m"] = _closed_vols[-1] if _closed_vols else None
         _baseline = _closed_vols[:-1]             # ② 基线再排除"被比较的那根"本身
@@ -283,7 +238,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         # 1H ATR 14 for Macro Swing Protection
         f["atr_1h"] = calc_atr(c_1h, 14)
         f["atr_15m"] = f["atr"]
-        # ⚠️ 2026-10 审计记录（**未改行为**）：这条 `max(..., price * 0.012)` 是"ATR 下限"，
+        # 这条 `max(..., price * 0.012)` 是"ATR 下限"，
         #   平静行情里它会**主导** —— 实测 6/6 标的（BTC 83k / ETH 2.6k / SOL 118 …）
         #   下限均大于 1H ATR 与 1.5×15M ATR。后果：仓位标定（`raw_dyn_sz` 用 `atr_val`）
         #   与止损宽度实际上按 **价格的固定 1.2%** 而非市场真实波动走。
@@ -295,17 +250,12 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
             from risk_constants import effective_atr_floor_ratio as _atr_floor_fn
         _atr_floor_ratio = _atr_floor_fn(str(item.get("tier") or ""))
         f["atr"] = max(f["atr_1h"], f["atr_15m"] * 1.5, f["price"] * _atr_floor_ratio)
-        # ⚠️ 2026-09-30 真机事故：15M 取数被 OKX **429 限流**时 `f["price"]` 保持默认 0
-        # （15M 分支整段跳过），而 1H 取数成功 ⇒ 走到这里直接 ZeroDivisionError，
-        # **整个交易周期崩掉**（连持仓的追踪止损都不再执行 —— 最危险的失败形态）。
-        # 与上面 15M 分支同一口径：价格不可用时不臆造百分比，交给结尾的
-        # `market_data_valid` 闸（它会 `sz=0` 并让下游跳过该标的）。
+        # 仅在现价 > 0 时计算 atr_pct，否则交由结尾 market_data_valid 门禁拦截
         if f["price"] > 0:
             f["atr_pct"] = (f["atr"] / f["price"]) * 100.0
         
         e9_1h = calc_ema(closes_1h, 9)
         e21_1h = calc_ema(closes_1h, 21)
-        # 审计D(2026-09-13)：e55_1h 死算清除（趋势判定只用 e9/e21；ema55 基线另在 f["ema55"] 生产）
         
         if e9_1h is not None and e21_1h is not None:
             f["trend_1h_bullish"] = (e9_1h >= e21_1h and closes_1h[-1] >= e21_1h * 0.996)
@@ -349,8 +299,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         c_4h = list(reversed(raw_4h))
         closes_4h = [float(c[4]) for c in c_4h]
         _close_4h = closes_4h[-1]
-        # 2026-12: 统一三态慢速 4H 宏观趋势（优先 EMA21/EMA55 ±0.4% + 收盘确认，
-        # 250天多周期回测 PF 1.54；不足 55 根时回落 EMA9/EMA21 ±0.25%）。
+        # 慢速 4H 宏观趋势判定（优先 EMA21/EMA55 ±0.4% 并行收盘确认；样本不足时回退 EMA9/EMA21 ±0.25%）
         e21_4h = calc_ema(closes_4h, 21)
         e55_4h = calc_ema(closes_4h, 55) if len(closes_4h) >= 55 else None
         if e21_4h is not None and e55_4h is not None and e55_4h > 0:
@@ -366,8 +315,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
 
     # 3. Dynamic Multi-Wave Regime Classification (Strict 15M + 1H + 4H Real-Time Alignment)
     # Anti-Inertia Fix: Never classify as BEAR_TREND if short-term 15M is actively reversing upwards (EMA9 > EMA21) or price > 15M EMA21/55
-    # ★ 2026-10：任一输入缺失 ⇒ `market_regime` 保持 **None（未知）**，
-    #   不再"一律 CHOP" —— CHOP 是"已判定为区间震荡"这个**结论**，不能用来兜缺失。
+    # 任一核心趋势输入缺失时保持 market_regime 为 None（未知），不以 CHOP 兜底
     _ema_ready = (f["ema9"] is not None and f["ema21"] is not None and f["price"] > 0)
     _trend_ready = (f["trend_1h_bullish"] is not None or f["trend_1h_bearish"] is not None)
     if _ema_ready and _trend_ready:
@@ -389,9 +337,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                 coins_s = n_data.get("coins_sentiment", {})
                 if name in coins_s:
                     f["sentiment_score"] = float(coins_s[name].get("sentiment_factor_score", 0.0) or 0.0)
-                # 2026-09-16：区分「情绪=0（真中性）」与「情绪面没读到」。
-                # 原先读失败静默 pass，`sentiment_score` 停在默认 0.0 —— 正是
-                # 本仓红线「缺失≠0」的反例：主脑会把"没数据"当"中性"。
+                # 仅在标的命中舆情数据且读取成功时置 sentiment_available=True（区分 0 分中性与缺失）
                 f["sentiment_available"] = bool(name in coins_s)
         except Exception as _sent_err:
             f["sentiment_available"] = False
@@ -399,13 +345,6 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                 f"[factors] {name} 舆情文件读取失败，sentiment_score 保持默认"
                 f"（标记 sentiment_available=False，不得当成中性）: {_sent_err!r}",
                 RuntimeWarning)
-
-    # 5. 已退役：多周期微积分动力学（2026-10 数理链整体退场）
-    #
-    # 2026-10 第二轮：`f["calculus"]` 的**零动力学占位也已删除** —— 用户要求
-    # "系统里不存在的因子一个都不留"。占位键只会让下游误判"只是这次没取到"。
-    # 同一「开仓时刻可观测证据」意图现由 7 梯队因子承载
-    # （见 `scripts/factors/okx_quant_factors.py` 与 `pkg["quant_factors"]`）。
 
     # 6. Dynamic Equal-Risk Position Sizing with AI Self-Evolution Kelly Multipliers
     adaptive_cfg = load_adaptive_config()
@@ -430,9 +369,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         and f["atr"] > 0
         and f.get("bidPx", 0) > 0
         and f.get("askPx", 0) >= f.get("bidPx", 0)
-        # ★ 2026-10：指标必须**真的算出来**才算有效 —— `calc_ema/calc_rsi` 现在
-        #   不足周期返回 None，若闸不查它们，None 会流进 signals/离场链路。
-        #   15M 取 60 根 ⇒ EMA55（需 55）满足；1H 取 35（需 21）、4H 取 25（需 21）满足。
+        # 校验核心指标（RSI / EMA）均已有效产出，避免缺失值流入信号层
         and f["rsi"] is not None
         and f["ema9"] is not None
         and f["ema21"] is not None

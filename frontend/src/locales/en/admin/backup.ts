@@ -46,7 +46,6 @@ export const enAdminBackup = {
   restoreTitle: "Restore this backup to the system",
   emptyArchives: "No local archives yet. Click \"Back up now\" to create a full image package, or \"Upload backup\"",
 
-  // ── added by the rebuild (batch 11) ──
   bandEnabled: 'Auto backup',
   bandLocation: 'Destination',
   bandSchedule: 'Schedule',
@@ -58,7 +57,6 @@ export const enAdminBackup = {
   statusRunning: 'Running',
   statusPending: 'Pending',
   legacyTag: "Legacy bypy config",
-  // ── batch 39: localize strings previously hardcoded in BackupPage.vue ──
   loadFailed: 'Load failed: {msg}',
   testFailed: 'Test failed: {msg}',
   configSaved: 'Disaster-recovery config saved; it runs daily at {time} Beijing time',

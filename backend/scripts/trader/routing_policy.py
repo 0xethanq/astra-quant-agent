@@ -1,33 +1,4 @@
-"""选所路由与组合预算政策（B3 抽取·trader 瘦身第八刀，第八十七刀）。
-
-从 `scripts/ai_factor_trader.py` **纯搬家**八函数（219 行）：
-
-| 函数 | 行数 | 职责 |
-|---|---|---|
-| `load_routing_mode` | 7 | 路由模式（auto/锁定所）读取 |
-| `load_preferred_venue` | 7 | 手选锁定所读取 |
-| `portfolio_risk_budget_usdt` | 5 | 组合风险预算（env `ASTRA_PORTFOLIO_RISK_BUDGET_USDT`，0=不限） |
-| `estimate_margin_usdt` | 6 | 名义额 → 保证金估算 |
-| `portfolio_budget_guard` | 17 | 跨所合算总闸（纯函数，0=不限，fail-closed） |
-| `route_and_reserve_signal` | — | 信号路由 + 预留落账主流程 |
-
-⚠️ **OKX 专用化（多所执行面拆除）**：评分选所（候选装配 / 场所路由 / 选所证据
-落盘）随 `astra_backend` 的多所路由模块与 `scripts/trader/venue_evidence` 的删除
-一并移除 —— 全系统只剩 OKX 一个已登记且已接单的场所，选所退化为「锁定 OKX +
-手选合法性校验」，预算预留与审计③的跨所合算总闸逐位保留。
-
-## 注入（本刀最宽，全部调用期）
-
-`estimate_margin_usdt` / `load_preferred_venue` / `portfolio_budget_guard` /
-`portfolio_risk_budget_usdt` / `reservation_manager` / `VENUE_SUBMITTERS` /
-`current_environment` / `risk_reservation`。
-
-⚠️ **源码锚点已同步**：`tests/audit/test_audit_batch2_risk_gates_live.py::
-test_route_and_reserve_wires_guard` 用 `inspect.getsource(门面函数)` 断言
-"路由必须调用 `portfolio_budget_guard(`"（活线化防漂移锚）。搬壳后门面只剩转发，
-该锚改用 `tests/source_scan.find_function_node`（**优先实现体**）并加反证
-（门面壳文本不得出现该调用）—— 意图不变、防虚 Hits（§97.2 家族）。
-"""
+"""路由政策与组合风险预算控制（纯预算总闸与信号预留落账，依赖由门面调用期注入）。"""
 from __future__ import annotations
 
 import os
@@ -46,7 +17,6 @@ def load_routing_mode(
     return routing_policy.load_routing_mode()
 
 
-
 def load_preferred_venue(
                               *,
                               routing_policy) -> str:
@@ -58,7 +28,6 @@ def load_preferred_venue(
     return routing_policy.load_preferred_venue()
 
 
-
 def portfolio_risk_budget_usdt(
                               *,
                               PORTFOLIO_RISK_BUDGET_ENV) -> float:
@@ -66,7 +35,6 @@ def portfolio_risk_budget_usdt(
         return max(0.0, float(os.getenv(PORTFOLIO_RISK_BUDGET_ENV, "") or 0.0))
     except (TypeError, ValueError):
         return 0.0
-
 
 
 def estimate_margin_usdt(notional_usdt: float, margin_usdt: float = 0.0) -> float:
@@ -77,12 +45,12 @@ def estimate_margin_usdt(notional_usdt: float, margin_usdt: float = 0.0) -> floa
     return round(notional / 3.0, 4)
 
 
-
 def portfolio_budget_guard(budget_total: float, budget_used: float, margin_est: float,
                            environment: str = "") -> Optional[str]:
-    """审计③：跨所合算总闸的可测纯函数。返回 None=放行；返回 str=拒绝理由。
+    """跨所合算总闸的可测纯函数。返回 None=放行；返回 str=拒绝理由。
     语义：budget_total<=0 → 不封顶（保持既有 0=无顶默认）；>0 时按 gross_exposure
-    已占用 + 本笔保证金估算 与总预算比较（1e-9 浮点容差）。"""
+    已占用 + 本笔保证金估算 与总预算比较（1e-9 浮点容差）。
+    """
     try:
         bt = float(budget_total or 0.0)
         bu = float(budget_used or 0.0)
@@ -97,7 +65,6 @@ def portfolio_budget_guard(budget_total: float, budget_used: float, margin_est: 
     return None
 
 
-
 def route_and_reserve_signal(inst_id: str, side: str, price: float,
                              notional_usdt: float = 0.0, margin_usdt: float = 0.0,
                              intent_id: str = "", leverage: float = 0.0,
@@ -110,29 +77,14 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
                               VENUE_SUBMITTERS,
                               current_environment,
                               risk_reservation) -> Dict[str, Any]:
-    """路由 → 执行面接线校验 → 预算原子预留（US-003 决策面前置闸）。
+    """执行场所路由校验与风险预算原子预留；任一步未通过返回 `ok=False`。
 
-    返回 {"ok": bool, "error": str|None, "venue": str|None, "decision": dict,
-          "reservation": dict|None}；任何一步不过 → ok=False，调用方本轮不下单。
-
-    ## OKX 专用化后的"路由"
-
-    系统只剩 OKX 一个已登记**且已接单**的场所（`registered_venues()` 恒为 `["okx"]`），
-    评分选所（候选装配 / 拆单 / 选所证据）已随多所执行面移除 ⇒ 目标场所恒为 OKX。
-    唯一保留的抉择是**手选锁定**：`preferred_venue` 若被锁到一个不再登记的场所，
-    这里 **fail-closed 拒单**，绝不"猜所"改派 OKX —— 与配置面 fail-safe 同族
-    （非法值在 `load_preferred_venue` 就回退 auto 并 warn）。
+    手选锁定至未注册场所时 fail-closed 拒单。
     """
     env = current_environment()
     environment = str(env.mode)
     preferred = load_preferred_venue()
-    # 名义额（**钱**口径，与场所无关）：优先执行层算好的 `notional_usdt`；缺失时按
-    # `margin × leverage` 反推 —— 这两者都是钱，任何场所都成立。
-    #
-    # ⚠️ 2026-09-28：本函数**已不再接收张数**。旧兜底是 `max(0.0, size * price)`，
-    # 漏乘合约面值（`size` 是 OKX 张数，XRP 的 `ctVal=100` ⇒ 差 100 倍），它会流进
-    # `signal["size_usdt"]`，被选所层的 `min_notional` 闸门当成"最小名义额不足"
-    # **误杀合格单**。现在路由层只看钱：原生数量只在场所边界出现一次。
+    # 名义额统一以钱（保证金 × 杠杆）计算，仅在交易所边界按合约面值换算张数
     notional = float(notional_usdt or 0.0)
     if notional <= 0 and float(margin_usdt or 0.0) > 0 and float(leverage or 0.0) > 0:
         notional = float(margin_usdt) * float(leverage)
@@ -190,7 +142,7 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
         return {"ok": False, "error": "预算预留拒绝: 预留层不可用（fail-closed 不下单）",
                 "venue": venue, "decision": payload, "reservation": None}
 
-    # 审计③(2026-09-13)：「组合风险总预算」此前名不副实——reserve 的 sqlite 上限按
+    # 「组合风险总预算」此前名不副实——reserve 的 sqlite 上限按
     # (venue, env, fingerprint) 逐所求和，gross_exposure(environment) 跨所聚合只进证据
     # payload 不参与裁决，多所全开闸时 1000U 预算实际可占用 3000U。现把跨所合算补成
     # 真实总闸（各所子闸保留）。仅显式配置 budget>0 时生效（0=无顶语义不变）。

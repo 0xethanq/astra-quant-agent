@@ -1,31 +1,8 @@
-"""保护腿的**解析 / 覆盖核验 / 归属**共用工具（OKX 与看板共用）。
+"""保护腿解析、覆盖核验与逐腿归属工具集（OKX 与看板共用）。
 
-## 这个模块今天是什么
-
-多所执行面拆除后，本模块**不再是"跨所看门狗"**，而是一组被主链与看板共用的
-保护腿工具（纯函数为主，IO 全部由调用方注入）：
-
-| 函数 | 用途 |
-|---|---|
-| `scan_protective_orders` | 覆盖核验：**纯函数**，无 IO、时间由 `now_s` 入参 |
-| `attribute_protective_orders` | 逐腿归属（本方标签 / 台账证据 / 人工腿不触碰） |
-| `select_legs_to_cancel_after_close` | 平仓后该撤哪些本方腿的判定 |
-| `read_ledger_rows` | 台账取证（只读；结构认不出 ⇒ None，绝不降级成"没有记录"） |
-| `leg_base` / `_row_text` / `trigger_px_type` / `protection_trigger_type_fields` | 腿字段解析（OKX 棘轮 `cloud_protection` 依赖 `_row_text`） |
-| `cancel_protective_leg` / `watchdog_debounce_step` | 撤腿能力探针 / 跨周期防抖纯函数 |
-
-已随多所拆除一并删除：`ensure_venue_protection`、`audit_cross_venue_protection`、
-`cancel_orphan_attributed_legs`、`watchdog_gap_key`（它们只服务外所看门狗）。
-
-## 三条安全铁律（沿用自云端棘轮的既有语义）
-
-1. **不可判定 ≠ 安全**：覆盖范围算不出来时返回 `None` 而不是 `True`，并且**绝不**
-   把自己不认识的腿当成自己的（人工挂的保护单不属于本系统，只登记不触碰）；
-2. **归属不可判定 ⇒ 不碰**：撤错不可逆，只有可证明是本方的腿才允许进入清理候选；
-3. **读不到 ≠ 没有**：读腿/读台账失败一律如实上报，不渲染成"干净"。
-
-> 本模块不读配置、不发请求、不写文件：所有 IO 由调用方（或测试）注入 ——
-> 与 `scripts/trader/` 其余模块同一纪律（子模块不得在 import 期绑定门面名字）。
+核心工具：`scan_protective_orders`（覆盖核验纯函数）、`attribute_protective_orders`（逐腿归属判定）、
+`select_legs_to_cancel_after_close`、`read_ledger_rows` 及保护腿字段解析工具。
+安全约定：覆盖不可判定返回 `None`，归属不可判定不纳入自动清理，读取失败显式上报。
 """
 from __future__ import annotations
 
@@ -173,7 +150,7 @@ def leg_base(row: Dict[str, Any]) -> str:
                       raw.get("symbol"), raw.get("contract")):
         text = str(candidate or "").strip()
         if text:
-            # 第一百八十五刀：不再自己拼一遍归一 —— 委派给唯一实现（见 `_base_of`）。
+            # 不再自己拼一遍归一 —— 委派给唯一实现（见 `_base_of`）。
             from astra_backend.exchanges.base import canonical_base
             return canonical_base(text)
     return ""
@@ -202,17 +179,8 @@ def _leg_position_side(row: Dict[str, Any]) -> Optional[str]:
 
 
 def _to_seconds(value: Optional[float]) -> Optional[float]:
-    """把可能是**毫秒**的时间戳归一成秒。
-
-    ⚠️ 判据必须是 `< 1e11`（秒）而不是 `< 1e9`：epoch 秒本身已经 ~1.79e9，
-    用 1e9 当分界会把"秒"误判成"毫秒"、把时间除以 1000（本模块第一版就这么错过，
-    结果"还剩 7 天"被算成"已过期"）。
-
-    第一百八十八刀：判据与换算**只有一处实现**（`astra_backend.time_utils` 的
-    `EPOCH_MS_THRESHOLD` / `to_seconds` / `to_millis`）；本函数与
-    `dashboard_payload/multi_venue.py` 都已改为委派（此前四处各写一遍）。
-    """
-    # 第一百八十八刀：分界与换算**只有一处实现**（`astra_backend.time_utils`），此处委派。
+    """将可能为毫秒的时间戳统一归一化为秒（`< 1e11` 视为秒）。"""
+    # 分界与换算**只有一处实现**（`astra_backend.time_utils`），此处委派。
     from astra_backend.time_utils import to_seconds
     return to_seconds(value)
 
@@ -390,7 +358,7 @@ def scan_protective_orders(rows: Optional[Sequence[Dict[str, Any]]], *,
                       or row.get("order_id") or row.get("ordId") or ""),
             "kind": kind,
             "trigger_price": _trigger_price(row),
-            # 第一百六十七刀：触发价类型（读不到 ⇒ None，由展示层披露成 unknown）
+            # 触发价类型（读不到 ⇒ None，由展示层披露成 unknown）
             "trigger_px_type": trigger_px_type(row),
         }
         expires_at, exp_state = _expiry(row)
@@ -435,7 +403,7 @@ def scan_protective_orders(rows: Optional[Sequence[Dict[str, Any]]], *,
         coverage_ok = None
     else:
         coverage_ok = missing <= tolerance
-    #: ⚠️ 不能写成 `any(kind == "sl")`：那会把**已过期**的腿算成"有活止损"（本刀实测的假安心）。
+    # ⚠️ 不能写成 `any(kind == "sl")`：那会把**已过期**的腿算成"有活止损"。
     #: 口径：`expiry_state == "never"`（**显式** 0 / GTC ⇒ 明确"撤销前一直有效"）算活；
     #: 到期时间**已过**（absolute/relative 且 <= now）算死；
     #: `unknown`（**取数缺字段**，说不准）**算活但计入 `needs_verify`** —— 交易所列着它，
@@ -464,35 +432,10 @@ def attribute_protective_orders(positions: Optional[Sequence[Dict[str, Any]]],
                                ledger_rows: Optional[Sequence[Dict[str, Any]]] = None,
                                *, tolerance_ratio: float = DEFAULT_TOLERANCE_RATIO
                                ) -> Dict[str, Any]:
-    """逐腿归属：这条保护腿是**给当前哪个仓**挂的？纯判定，无 IO。
+    """逐腿归属判定（纯函数）：按系统标签（`tag`）或台账记录（`ledger`）分类保护腿，不做实际撤单。
 
-    危害（判据，不是"要不要撤"）：
-    1. **虚假安全感**：`scan_protective_orders` 按币种+平仓方向+数量算覆盖 ⇒ 给新仓算覆盖时，
-       旧仓遗留的腿会被算成"已有保护"；
-    2. **会减新仓**：这些腿是 `reduceOnly` 条件单 ⇒ 同币再开仓后，价格触及**旧触发价**时
-       会**真的减掉新仓**的一部分。
-
-    ## 归属证据分三档（诚实区分"证明是我们的"与"看起来像我们的"）
-
-    | evidence | 含义 | 可否自动清理 |
-    |---|---|---|
-    | `tag` | 带本系统标签（`t-astrasl/t-astratp`）⇒ **可证明**是我们的 | ✅ |
-    | `ledger` | 无标签，但台账有**同向同量**记录 ⇒ 高度可能 | ✅ |
-    | `None` | 两者都没有 ⇒ **归属不可判定** | ❌ 绝不自动撤（可能是用户手单） |
-
-    ## 分桶
-
-    | state | 含义 |
-    |---|---|
-    | `matched` | 有活动仓，腿保护它（整仓平腿 或 张数与仓量相符） |
-    | `size_mismatch` | 有活动仓，但张数不符（且非整仓平）⇒ 多半旧仓遗留 |
-    | `side_mismatch` | 有活动仓，但腿保护的是**另一个方向** ⇒ 来自已反手的旧仓 |
-    | `orphan_attributed` | 无活动仓，但证据为 `tag`/`ledger` |
-    | `orphan_unattributed` | 无活动仓且无证据 ⇒ 不可判定 |
-    | `unparsed` | 连币种都读不出的行 ⇒ 单独登记（**不得**伪装成"不可判定孤儿"） |
-    | `foreign` | 无本系统保护腿特征（标签/类型名都不匹配） |
-
-    ⚠️ 本函数**不做任何撤销**；`cleanup_candidates` 只是"若要清理，这些是可归因项"。
+    状态分桶：`matched` / `size_mismatch` / `side_mismatch` / `orphan_attributed` /
+    `orphan_unattributed` / `unparsed` / `foreign`；无证据条目恒不进入 `cleanup_candidates`。
     """
     tol = max(0.0, float(tolerance_ratio or 0.0))
     pos_by_base: Dict[str, Dict[str, Any]] = {}
@@ -503,9 +446,7 @@ def attribute_protective_orders(positions: Optional[Sequence[Dict[str, Any]]],
         base = leg_base({"symbol": p.get("base") or p.get("symbol") or "",
                             "inst_id": p.get("inst_id") or p.get("instId") or ""})
         if base:
-            # 第一百八十三刀：同币**多仓**（对冲模式 / 异常数据）时 `setdefault` 只留第一个
-            # ⇒ 归属会把腿全对到那一个仓位上，另一侧**静默消失**。改为"留首个 + 记数"，
-            # 并在报告里披露 `ambiguous_positions`（读得到却只用一个 ⇒ 必须说出来）。
+            # 同币存在多仓时保留首个持仓并统计数量（供后续歧义披露）
             pos_count_by_base[base] = pos_count_by_base.get(base, 0) + 1
             pos_by_base.setdefault(base, p)
 

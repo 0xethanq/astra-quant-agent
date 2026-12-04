@@ -30,9 +30,7 @@ def merge_lifecycle_trades(*,
         if t.get("id"):
             trades_map[t["id"]] = t
 
-    # 审计 D8 迁移：去重键由 u_ts 换为 posId 后首跑，同一笔持仓的新旧行 id 不同
-    # 会并存双计。对 okx 历史行按 (venue, inst, open_time, close_time) 稳定签名
-    # 撞键——旧键行让位于本轮再生成的新键行；窗口外无法再生的旧行一律不动（防迁移误删）。
+    # 对 OKX 历史行按 (venue, inst, open_time, close_time) 签名去重：用新主键行覆盖旧主键行，保留窗口外历史记录
     def _sig(t):
         return (str(t.get("venue") or ""), str(t.get("inst") or ""),
                 str(t.get("open_time") or ""), str(t.get("close_time") or ""))

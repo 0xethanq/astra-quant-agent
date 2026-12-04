@@ -8,10 +8,7 @@ import { useI18n } from '../../composables/useI18n';
 const { items, dismiss, pause, resume } = useToast();
 const { t } = useI18n();
 
-/* 批 108：鼠标移入 / 键盘焦点进入提示区就暂停倒计时，离开按剩余时间继续 ——
-   长消息（尤其带第二行建议文案的错误）不至于读一半就消失。
-   focusout 会在**内部**两个可聚焦元素之间跳转时也触发，故只在焦点真的
-   离开整个提示区（relatedTarget 不在容器内）时才恢复。 */
+// 焦点离开整个提示栈容器（relatedTarget 移出栈外）时才恢复倒计时
 const stack = ref<HTMLElement | null>(null);
 
 function onFocusOut(e: FocusEvent) {
@@ -68,10 +65,6 @@ const colors = {
 </template>
 
 <style scoped>
-/* 批 93：过渡时长/缓动一律取令牌（--dur-fast/base/slow、--ease-out）。
-   全站 59 条 transition 里 55 条本就用令牌，只有 ToastHost 与 TrajectoryPanel
-   两个文件写了刻度外的字面值（0.18 / 0.2 / 0.22 / 0.24s 与裸 ease）——
-   同一个 toast 的进 / 出 / 移动竟用三个不同时长。已收敛。 */
 .toast-enter-active { transition: transform var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out); }
 .toast-leave-active { transition: all var(--dur-base) var(--ease-out); position: absolute; width: 100%; }
 .toast-enter-from { transform: translateX(24px); opacity: 0; }

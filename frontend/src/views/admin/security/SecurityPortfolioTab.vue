@@ -143,17 +143,13 @@ const {
 .sc-rows {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--ds-color-border-subtle);
-  border-radius: var(--r-ctl);
-  overflow: hidden;
 }
 .sc-row {
   display: grid;
   grid-template-columns: 1.5fr 1.5fr 1fr 1.5fr auto;
   align-items: center;
   gap: var(--ds-space-3);
-  padding: var(--ds-space-3) var(--ds-space-4);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0;
   border-top: 1px solid var(--ds-color-border-subtle);
   font-size: var(--text-base);
 }
@@ -164,7 +160,7 @@ const {
   background-color: var(--ds-color-bg-hover);
 }
 .sc-row-head {
-  background-color: var(--ds-color-bg-surface-1);
+  border-top: 0;
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--ds-color-text-description);

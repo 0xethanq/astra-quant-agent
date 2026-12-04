@@ -72,13 +72,10 @@ def _get_system_version_tag() -> str:
 WORKSPACE_DIR = PROJECT_ROOT
 DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
 from market_data_service import fetch_single_indicator, fetch_ticker, fetch_candles
-# 结构优化阶段4·B3：单标的数据包装配已搬入 scripts/brain/packages.py（门面保留薄壳）
 from scripts.brain.packages import fetch_single_instrument_package as _fetch_single_instrument_package
 from scripts.brain.prompt import (
     construct_full_market_prompt as _construct_full_market_prompt_impl,
 )
-# 第三十刀：在途持仓/挂单文本装配搬入 account_text，按调用期注入（同名参数解析陷阱见
-# construct_full_market_prompt 的 docstring）。
 from scripts.brain.account_text import (
     build_position_lines as _build_position_lines,
     build_pending_order_lines as _build_pending_order_lines,
@@ -94,10 +91,7 @@ from scripts.brain.snapshots import (
 from scripts.brain.dispatch import (
     dispatch_llm_and_persist_decisions,
 )
-# 容错 JSON 解析（2026-09-30）：与自进化复盘共用同一份实现。
-# 动机：模型输出里"字符串内裸换行 / 尾逗号 / 前后散文"极常见，而主脑解析失败会走到
-# 外层 except ⇒ `_record_cycle_health("failed")` + 返回 None ⇒ **整个交易周期没有决策**。
-# 一枚裸换行不该有这个代价。修不动时仍抛异常（fail-closed，行为与修复前一致）。
+# 容错 JSON 解析；解析失败仍抛异常以维持 fail-closed
 from scripts.evolution.review_context import repair_json_object
 from scripts.brain.cycle_parts import (
     normalize_position_management as _normalize_position_management,
@@ -131,10 +125,7 @@ def read_cycle_health() -> dict:
 
 
 def _record_cycle_health(status: str, reason: str = "") -> None:
-    """审计监控面：trader 为 15 分钟短驻进程，内存计数跨轮即失忆——连续失败
-    计数持久化到 data/ai_health.json。04:45 起 14 轮 LLM 停摆但巡检 rc=0 全绿
-    的根因就是失败终态没有任何跨进程可查痕迹。>=2 连续失败由 data_health 降
-    PARTIAL、由 trader 在 executed_actions 显式告警。"""
+    """持久化跨轮 AI 调用健康状态至 `data/ai_health.json`，连续失败时触发状态降级与告警。"""
     prev = read_cycle_health()
     now_iso = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).isoformat()
     if status == "ok":
@@ -173,7 +164,7 @@ from llm_credentials import get_cpa_client_config as _get_cpa_client_config  # n
 
 TARGET_INSTRUMENTS = load_instruments()
 
-try:  # 符号归一（审计 P2-12）：把历史合成 id / 原生命中写法统一成 OKX 形态
+try:  # 符号归一：把历史合成 id / 原生命中写法统一成 OKX 形态
     from astra_backend.exchanges.base import canonical_base as _canonical_base_name
 except Exception:  # pragma: no cover - scripts/ 直接运行时走兜底
     try:
@@ -228,11 +219,6 @@ def single_brain_cycle(func):
 
 
 def safe_float(value: Any, default: float = 0.0) -> float:
-    """薄壳：转调单一事实源（`astra_backend.math_utils.safe_float`，第一百五十刀）。
-
-    语义与既有实现逐条一致（`nan`/`±inf`/不可转 ⇒ `default`；`bool` 按 `float()`）——
-    只是不再各写一份（三份等价实现的漂移代价是"因子与风控静默算出不同的数"）。
-    """
     return _shared_safe_float(value, default)
 
 
@@ -244,12 +230,6 @@ def is_same_direction_scale_request(position_side: str, action: str) -> bool:
 
 
 def get_cpa_client_config() -> Tuple[str, str]:
-    """薄壳：调用时解析门面全局，使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.llm.credentials（结构优化阶段 4·B3 第四十六刀）。
-    ⚠️ `standalone_settings` 必须**在这里**读取后传入 —— 门面全局会被测试
-    patch / 原地 reload，子模块 import 期绑定会读到陈旧副本。
-    """
     return _get_cpa_client_config(standalone_settings)
 
 def read_prompt_override() -> str:
@@ -263,7 +243,7 @@ def read_prompt_override() -> str:
     return ""
 
 
-# 止损基准（审计 P2-5）：池条目 per-instrument 值优先——与 ai_factor_trader.instrument_profile
+# 止损基准：池条目 per-instrument 值优先——与 ai_factor_trader.instrument_profile
 # 同一优先级；TRADFI 等不在池内的标的回落到资产类别档（数值与 ai_factor_trader.
 # ASSET_CLASS_PROFILES 逐项对齐，tests/audit/test_audit_config_p4_cleanup.py 有源码钉守着）。
 _SL_ATR_BY_ASSET_CLASS = {"commodity": 1.3, "index": 1.2, "stock": 1.3, "crypto": 1.4}
@@ -283,7 +263,7 @@ def _prefer_pool_inst(candidate: str, current: str) -> bool:
 
 
 def canonical_position_inst_id(raw: Any) -> str:
-    """跨所持仓符号 → OKX 形态（审计 P2-12，模块级便于直接测试）。
+    """跨所持仓符号 → OKX 形态。
 
     规则：池内币种映射回池内 instId；标准 USDT 永续写法补齐成 OKX 形态；
     其余（日期合约/币本位/不认识的写法）原样保留——绝不假装认识。
@@ -292,12 +272,8 @@ def canonical_position_inst_id(raw: Any) -> str:
     if not text:
         return ""
     bare = text.split(":")[-1]
-    # 第一百八十三刀：这里原本是 `pool_by_base.setdefault(base, iid)` —— **首值优先**，
-    # 于是"同一个币有多个池内合约"时选哪个**取决于 TARGET_INSTRUMENTS 的顺序**（静默的
-    # 任意选择；增删一个条目就会换合约，进而换下单标的）。真机核对：当前 9 个目标合约
-    # **同币重复为 0**，所以这是潜在风险而非现行错误。改成**与顺序无关的确定性优选**：
-    #   1) 优先标准 USDT 永续（`BASE-USDT-SWAP`）；
-    #   2) 其余按字典序取最小。
+    # 这里原本是 `pool_by_base.setdefault(base, iid)` —— **首值优先**，
+    # 按标准化基名确定性优选池内标准 USDT 永续合约（忽略列表顺序）
     pool_by_base: Dict[str, str] = {}
     for item in (TARGET_INSTRUMENTS if isinstance(TARGET_INSTRUMENTS, list) else []):
         iid = str((item or {}).get("instId") or "").strip().upper()
@@ -308,11 +284,7 @@ def canonical_position_inst_id(raw: Any) -> str:
         if current is None or _prefer_pool_inst(iid, current):
             pool_by_base[base] = iid
     base = _canonical_base_name(bare)
-    # 第一百八十五刀：`canonical_base` 修好"非 USDT 计价"的提取后（`BTC-USDC` → `BTC`、
-    # `BTC-USD-SWAP` → `BTC`），**池查找必须加一道"标准形态"闸**，否则币本位/日期合约
-    # 会因为币种相同而被映射到池内的 **USDT 永续**（`BTC-USD-SWAP` → `BTC-USDT-SWAP`）——
-    # 那是**换了下单标的**，直接违背本函数"其余原样保留，绝不假装认识"的契约
-    # （既有用例 `test_unknown_forms_are_preserved_verbatim` 当场判红，救回一刀）。
+    # 仅对标准 USDT 永续形态执行池内映射；币本位或交割合约保持原样不改写下单标的
     standard = bool(base) and bare in (base, f"{base}USDT", f"{base}_USDT",
                                        f"{base}-USDT", f"{base}-USDT-SWAP")
     if standard and base in pool_by_base:
@@ -350,15 +322,7 @@ def _sl_atr_mult_for(package: Dict[str, Any]) -> float:
 
 
 def get_effective_system_prompt(profile: Dict[str, Any] = None, context: Dict[str, Any] = None) -> str:
-    """模型真正收到的 System Prompt = 模块布局(SYSTEM_PROMPT) → **之后**再追加管理员覆盖层。
-
-    审计 P1-3(2026-09-13)：旧实现把覆盖层拼在 SYSTEM_PROMPT 尾部再交给
-    `apply_module_layout(..., "trading_system", ...)`——而该布局只输出被列名的模块，
-    未列名的 base 段（正是这段覆盖层）被直接丢弃，且 fail-closed 只对 trading_user 生效。
-    于是 UI 承诺"下一次 AI 推演循环将自动叠加此提示词覆盖层"，模型却从未收到过。
-    现在覆盖层在布局**之后**拼接，顺序与 UI 呈现一致；接口侧同样调用本函数，
-    保证「看到的」= 「模型收到的」。
-    """
+    """模型真正收到的 System Prompt = 模块布局(SYSTEM_PROMPT) → **之后**再追加管理员覆盖层。"""
     prof = profile if isinstance(profile, dict) and profile else active_profile()
     effective = apply_module_layout(
         SYSTEM_PROMPT, prof, "trading_system", f"{prof.get('name', '稳健')}交易系统提示词模板", context=context
@@ -389,17 +353,8 @@ def fetch_single_instrument_package(item: Dict[str, Any]) -> Dict[str, Any]:
         fetch_single_indicator=fetch_single_indicator,
     )
 
-# ── 只读输出 JSON Schema（代码所有，工坊只读不可改）──────────────────────────
-# 2026-09-30 提示词体系重构（用户批准）：除本 Schema 外，**所有提示词正文已迁出
-# Python**，只存 `data/prompt_library.json`（可在提示词工坊里编辑）。
-#
-# 为什么只留它：Schema 是模型输出的**机器契约** —— 字段名/取值枚举必须与
-# `scripts/brain/dispatch.py` 的解析器逐字对齐，用户改一个字就可能让整轮决策
-# 解析失败（实测一次"字符串裸换行"就足以打掉一个交易周期）。故它归代码所有、
-# 在工坊里标记只读，`validate_profile` 会拒绝任何改动。
-#
-# 标题是**接口**：`data/prompt_library.json` 里那条 `source="base"` 的只读模块
-# 按标题与本常量对齐（`normalize_base_modules` 按标题认亲）。
+# 只读输出 JSON Schema（由代码维护并与 dispatch.py 解析器对齐，提示词工坊只读不可改）
+# READONLY_OUTPUT_SCHEMA_TITLE 与 data/prompt_library.json 的 source="base" 模块按标题对齐。
 READONLY_OUTPUT_SCHEMA_TITLE = "严格 JSON 规范契约与完整输出骨架 (JSON Schema)"
 READONLY_OUTPUT_SCHEMA = """==== 【严格 JSON 规范契约与完整输出骨架 (JSON Schema)】 ====
 你必须直接输出一个严格合法的 JSON 对象，禁止输出任何 Markdown 代码围栏、前缀或额外文字。结构必须严格完全符合以下 JSON Schema 骨架：
@@ -484,12 +439,7 @@ SYSTEM_PROMPT = READONLY_OUTPUT_SCHEMA
 
 
 def build_risk_budget_text(usdt_available: float = None) -> str:
-    """【本周期风险预算】小节（审计 P1-1，2026-09-13）。
-
-    旧实现自己算「权益×5% / 权益×30%」，漏掉了绝对封顶，于是模型看到
-    单标的 1496.82U / 日亏 −249.47U，而引擎执行 `min(600, 1496.82)`=600U、
-    `min(150, 249.47)`=150U（虚高 2.49× / 1.66×）——偏偏 SYSTEM PROMPT 要求模型
-    "一切金额类参数一律以【本周期风险预算】小节为准"，模型据此规划的是不存在的空间。
+    """【本周期风险预算】小节。
 
     现在两个封顶值直接取 `risk_constants.effective_*`（与执行层同一函数对象），
     并把此前对模型完全不可见的 5 个旋钮一并披露：组合风险总预算、并发持仓上限、
@@ -561,7 +511,7 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
             if rc.PORTFOLIO_RISK_BUDGET_USDT > 0 else
             "- 组合风险总预算: 未设上限 (0=引擎不封顶，仅受单标的/同向/并发上限约束)\n"
         )
-        # 审计 P2-1：同向敞口上限现已真执行（下单前入场闸门拒开），
+        # 同向敞口上限现已真执行（下单前入场闸门拒开），
         # 这里必须同源披露，否则"提示词口径 == 代码口径"又多一处例外。
         + (
             f"- 同向敞口上限: {rc.MAX_TOTAL_EXPOSURE_USDT:.2f} USDT (同一标同方向合计名义额，含本单；超出执行层拒开)\n"
@@ -571,7 +521,7 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         + f"- 最长持仓时间: {rc.TIME_STOP_HOURS:g} 小时 (超时且横盘无突破将被时间止损离场；横盘判定带宽 ±{rc.TIME_STOP_ATR_BAND:.0%} ATR)\n"
         f"- 单笔杠杆区间: {rc.MIN_LEVERAGE:g}x ~ {rc.MAX_LEVERAGE:g}x (在区间内按信号强度自主裁决；区间外执行层自动钳制)\n"
         f"- 盈亏比 R:R 硬底线: {rc.MIN_RISK_REWARD_RATIO:.1f} (低于此值的报价执行层物理拒绝；高置信度高期望满足 ≥1.2 绝对底线可弹性放行)\n"
-        # 审计 P3-4：宪法里的"目标 R:R ≥2.2/2.5"与"置信度 78%~88%"是硬编码，
+        # 宪法里的"目标 R:R ≥2.2/2.5"与"置信度 78%~88%"是硬编码，
         # 与可配的硬底线/门禁冲突（稳健套件门禁 85 → 78~88 一带整片必拒）。
         # 目标与标定带统一在此派生，宪法只指向本节。
         f"- 目标盈亏比 R:R: {max(1.5, float(rc.MIN_RISK_REWARD_RATIO or 0.0)):.1f} ~ {rc.MAX_RISK_REWARD_RATIO:.1f} "
@@ -660,7 +610,6 @@ def construct_full_market_prompt(
     )
 
 
-
 def validate_and_filter_decision(p: Dict[str, Any], d_item: Dict[str, Any],
                                  active_inst_ids: set,
                                  active_position_sides: Dict[str, str]) -> tuple[str, str, float]:
@@ -707,18 +656,8 @@ def assemble_decision_cache(
     )
 
 
-
-
 def _pending_order_margin_usdt(o: Dict[str, Any]) -> Optional[float]:
-    """挂单的**保证金**（USDT）。
-
-    用户 2026-09-28 拍板：全系统不再用「张」表达仓位 —— 各币种的合约面值
-    算法都不一样（BTC 一张 0.01 币、XRP 一张 100 币），
-    模型看到"5 张"根本无从判断规模。保证金是唯一跨场所、跨币种可比的量。
-
-    取不到（缺面值/缺杠杆/数值非法）返回 `None`，由文案层写 `--` ——
-    **绝不回落张数**。
-    """
+    """计算挂单所需保证金（USDT），缺失面值或杠杆时返回 None（不回退张数）。"""
     try:
         sz = abs(float(o.get("sz") or 0))
         px = float(o.get("px") or 0)
@@ -742,14 +681,7 @@ def _pending_order_margin_usdt(o: Dict[str, Any]) -> Optional[float]:
 
 
 def fetch_pending_orders_list() -> Optional[List[Dict[str, Any]]]:
-    """拉取交易所当前全部 SWAP 挂单（V5 直签 REST，US-003）。
-
-    行为契约（对齐历史 CLI 挂单查询）：返回列表=成功；查询失败/未配置
-    凭证（OKXNotConfigured）→ 告警并返回 None。fail-closed：绝不回退命令行子进程。
-
-    每笔挂单额外附上 `margin_usdt`（保证金，钱口径）供提示词展示 ——
-    消费方（`brain/account_text.build_pending_order_lines`）不得再显示张数。
-    """
+    """拉取交易所当前 SWAP 挂单并附加保证金估算（fail-closed：失败或未配置时返回 None）。"""
     try:
         fetched = okx_rest.pending_orders()
     except Exception as e:
@@ -764,11 +696,7 @@ def fetch_pending_orders_list() -> Optional[List[Dict[str, Any]]]:
 
 
 def execute_brain_pending_cancels(pending_mgmt_list: List[Any]) -> List[Dict[str, Any]]:
-    """执行 AI 决策的 CANCEL 清单（V5 直签 REST，US-003）。
-
-    仅当撤单真实成功才打印 🛑（旧 CLI 版失败也无条件打印成功，属假告警，已修正）；
-    单笔失败打印 ⚠️ 并继续处理其余项，返回执行日志供测试与审计。
-    """
+    """通过直签 REST 执行 AI 决策的 CANCEL 撤单清单，返回逐笔执行结果。"""
     log: List[Dict[str, Any]] = []
     for p_order in pending_mgmt_list or []:
         if not isinstance(p_order, dict):
@@ -905,7 +833,7 @@ def execute_batch_ai_brain_cycle(
             except (TypeError, ValueError):
                 pass
 
-    # 审计 P2-12：跨所 id 归一（模块级 canonical_position_inst_id，含单元测试）
+    # 跨所 id 归一（模块级 canonical_position_inst_id，含单元测试）
     def _canonical_inst_id(raw: Any) -> str:
         return canonical_position_inst_id(raw)
 
@@ -918,7 +846,6 @@ def execute_batch_ai_brain_cycle(
         for p in active_positions_detail if p.get("instId")
     }
     active_position_sides.pop("", None)
-    # 审计D(2026-09-13)：package_by_id 死构造清除（全函数无消费）
 
     # 为回退补采的包一次性填充 7 梯队因子（免循环重复读盘）
     try:
@@ -948,7 +875,7 @@ def execute_batch_ai_brain_cycle(
     prompt = construct_full_market_prompt(packages, pos_summary, positions_context, pending_orders_detail=pending_orders_list, current_time_str=time_str, usdt_available=usdt_available, runtime_context_out=runtime_context, policy_snapshot=policy_snapshot)
 
     profile = active_profile()
-    # 审计 P1-3：覆盖层由 get_effective_system_prompt 在布局**之后**追加（此前被布局丢弃）
+    # 覆盖层由 get_effective_system_prompt 在布局**之后**追加
     effective_system_prompt = get_effective_system_prompt(profile=profile, context=runtime_context)
 
     # Save Realtime Prompt Snapshot for Web Transparent Inspection

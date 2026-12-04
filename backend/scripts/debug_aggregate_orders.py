@@ -9,7 +9,7 @@ if _REPO_ROOT not in sys.path:
 import scripts.okx_rest as okx_rest
 import scripts.okx_runtime as okx_runtime
 
-# 2026-09-09 OKX CLI 移除：账单直读走 V5 直签 REST；未配置 Key 一律 NOT READY 拒绝。
+# 账单直读走 OKX V5 REST，未配置密钥时直接拒绝执行
 if not okx_runtime.current_environment().configured:
     print("[NOT READY] OKX API Key 未配置 — 调试工具仅支持 V5 直签 REST（fail-closed，无 CLI 回退）")
     raise SystemExit(3)

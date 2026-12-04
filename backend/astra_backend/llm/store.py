@@ -1,9 +1,4 @@
-"""LLM 配置库的读写与规范化（llm_models.json）。
-
-**薄壳 + 核心**（结构优化阶段 2 / B4）：路径常量留在 llm_manager.py，
-由薄壳在调用时解析后传入 —— 测试对该常量的 patch 与直接赋值因此仍然生效。
-本模块不 import llm_manager（无循环依赖）。
-"""
+"""LLM 配置库读写与规范化（路径常量由调用方在调用期注入，不直接导入 llm_manager）。"""
 from __future__ import annotations
 
 import copy

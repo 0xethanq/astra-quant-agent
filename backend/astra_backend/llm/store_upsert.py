@@ -1,14 +1,4 @@
-"""`upsert_model` 的两条**写入路径**（B4 收尾，从 `llm/store.py` 搬出）。
-
-| 函数 | 职责 |
-|---|---|
-| `write_model_into_top_level_list` | 顶层 `config["models"]` 的更新/追加：命中则**原地更新**，否则追加新条目 |
-| `write_model_into_providers_local_list` | 把同一个模型登记进其**供应商本地的 `models` 数组**（同一套命中/追加语义） |
-
-两者 **0 返回值**：结果按引用写进调用方传入的 `models` / `prov`（与 `load_llm_config`
-的两段归一化同风格）。密钥有意**不**快照进模型条目 —— 唯一存放处是供应商，
-读取时由 `init_llm_config` 合并注入（见 `store.py` 内注释），故这里也不带 `api_key`。
-"""
+"""模型写入辅助：原地更新顶层 models 与供应商本地 models 列表（不快照密钥）。"""
 def write_model_into_providers_local_list(*,
         caps,
         ctx_len,

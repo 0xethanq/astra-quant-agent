@@ -1,8 +1,4 @@
-"""委员会名册与席位模型绑定（纯函数，无模块级可变状态）。
-
-这些函数不读 COUNCIL_CONFIG_FILE / DATA_DIR / _LEGACY_PRESET_PROMPT_HASHES，
-故门面**直接重导出**即可，无需薄壳注入。结构优化阶段 2（B5 第二刀）。
-"""
+"""委员会名册与席位模型绑定（纯函数，无模块级可变状态）。"""
 from __future__ import annotations
 
 from typing import Any, Dict, List
@@ -17,7 +13,6 @@ from astra_backend.council.policy import (
 def seat_model_health(roles: Any) -> List[Dict[str, Any]]:
     """逐席位核对 model_id 是否已在模型库登记（供 UI 标注"模型缺失"）。
 
-    审计 P1-4b：线上 4 席里 3 席绑了未登记 id（qwen3.8-flash / deepseek-v4-flash-0731），
     引擎查不到就静默回落主脑 → 页面显示"多模型投委会"，实际只有一个模型在答。
     """
     from astra_backend.llm_manager import load_llm_config
@@ -77,21 +72,14 @@ def validate_seat_model_bindings(roles: Any, previous_roles: Any = None) -> List
 
     返回问题列表（空 = 通过）。只比对 model_id 变化过的席位，管理员点保存不会被历史遗留挡住。
 
-    ## 不可判定 ⇒ **拒绝保存**（第一百四十五刀）
-
-    本函数是**写闸**：它存在的意义就是"判断不了就不放行"。旧实现在模型库**读不出来**时
-    `return []`（= 无问题 ⇒ 放行）—— 写闸在**无法判断**时开门，与自身目的矛盾；
-    注释里那句"只读侧会标记"至多覆盖到运行期回落（主脑代答），覆盖不了"把一个查不到的
-    id 写进配置并在管理页显示为已绑定"。
-
     现约定（对齐 `docs/FAILURE_SEMANTICS.md`）：
 
     - 模型库**读不出来** ⇒ 返回一条问题 ⇒ 调用方（`council_manager.save_council_config`）
-      `raise ValueError` ⇒ **保存被拒**并带上原因；
+    `raise ValueError` ⇒ **保存被拒**并带上原因；
     - 模型库**合法为空**（全新环境尚未登记模型）⇒ 仍 `[]`（此时没有任何绑定可能合法，
-      把首次配置也堵死没有意义）；
+    把首次配置也堵死没有意义）；
     - **导入/套用整包**路径（`enforce_models=False`）按既有语义继续（不整包拒绝），
-      本函数返回的问题在那里只作回报 —— 这是既有的、有意的区分。
+    本函数返回的问题在那里只作回报 —— 这是既有的、有意的区分。
     """
     from astra_backend.llm_manager import load_llm_config
     try:
@@ -120,7 +108,6 @@ def validate_seat_model_bindings(roles: Any, previous_roles: Any = None) -> List
 def validate_council_roles(roles: Any) -> str:
     """读写两侧共用同一套结构校验，返回人话问题描述（"" = 通过）。
 
-    审计 P1-4a(2026-09-13)：旧读闸只认 `trader_trend`/`cio` 两个 id，而写闸认任意
     `is_arbitrator` 席位 → 管理员把 CIO 改名/换成自定义仲裁官后，写入成功、接口返回 ok，
     **下一次读取就把整份配置覆盖成工厂默认**（enabled=false、自写提示词全丢、无备份）。
     现在两侧共用本函数：写闸拒绝、读闸只警告绝不覆盖用户数据。

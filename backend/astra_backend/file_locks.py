@@ -1,4 +1,4 @@
-"""跨进程文件锁（审计③ 2026-09-13）。
+"""跨进程文件锁。
 
 多进程 RMW（读-改-写）同一个小 JSON 时，即使每次写都原子（mkstemp+replace），
 「读最新→改→写最新」仍会互相覆盖丢更新（经典 lost update）。本模块提供与
@@ -6,13 +6,13 @@ scripts/evolution_shield._memory_lock、gateway worker 同路数的 flock 互斥
 锁文件与被保护文件同目录（.名字.lock），锁随内核自动释放，进程崩溃不留死锁。
 
 用法（写者必须包整个 RMW，不能只包写那一半）：
-    from astra_backend.file_locks import file_lock
-    with file_lock(TARGET_JSON_PATH):
-        data = load(...)
-        ...merge...
-        atomic_save(...)
+from astra_backend.file_locks import file_lock
+with file_lock(TARGET_JSON_PATH):
+data = load(...)
+...merge...
+atomic_save(...)
 
-可重入（审计 P2-6，2026-09-13）：同一线程重复进入同一目标文件**不会**死锁
+可重入：同一线程重复进入同一目标文件**不会**死锁
 （`flock` 对同一进程的不同 fd 也会互斥，嵌套调用会自锁）。层数计数归零才真正解锁，
 因此「外层包装整个 RMW、内层 save 再包一次」是安全的。
 """

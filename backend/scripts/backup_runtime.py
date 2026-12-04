@@ -43,25 +43,20 @@ BJ_TZ = timezone(timedelta(hours=8))
 #: ⚠️ 必须与 LEGACY_MAGIC **等长（8 字节）**：头部偏移 salt(16)/nonce(12)/tag(16)
 #:    都由 `len(MAGIC)` 推出，长度一变，老归档就按错误偏移去解。
 MAGIC = b"ASTRAGCM"
-#: 改名前的归档魔数（**只读**）。
-#: 2026-09-27 把内部代号 r20 全量改名 astra；用户手里已经存在的备份归档必须继续能解密，
-#: 否则"改名"会变成"备份全废"。这正是"改名"与"丢数据"的分界线。
-#: 何时可删：确认不再有任何旧魔数归档存在之后。
+#: 兼容解密改名前生成的历史归档魔数（只读）
 LEGACY_MAGIC = b"R20GCM2\x00"
 MANDATORY_EXCLUDES = (
     f"data/{CONSENT_FILE}", f"data/.{CONSENT_FILE}.lock",
     ".git/**", ".env", ".okx/**", ".bypy/**", "backups/**", "*/backups/**", "logs/**",
     "data/astra_admin.db*", "data/admin_auth.db*", "data/*.enc", "data/.*_key", "data/credentials/**",
-    # 审计修复A3(2026-09-13)：凭证的第二落盘——LLM 明文键嵌在业务 JSON 里，
-    # 旧名单（*.enc/.*_key 等文件名模式）挡不住。中期方案：键迁 secrets 后解禁。
+    # 排除包含明文或配置凭据的业务配置文件
     "data/llm_models.json", "data/llm_providers.json",
     "data/*.db-wal", "data/*.db-shm", "**/__pycache__/**", "*.pyc",
 )
 SCOPE_PATHS = {
     "data": ("data",),
     "scripts": ("scripts",),
-    # 第 143 刀：dashboard/ 已并入 astra_backend/。范围名**保持不变**（任务配置里存的就是这个
-    # 字符串，改名即接口破坏），只把路径指向新位置——否则只勾选该范围的任务会静默备份 0 文件。
+    # 保持 "dashboard" 作用域名称稳定，映射至当前后端静态与缓存路径
     "dashboard": ("astra_backend/dashboard_cache.py", "astra_backend/templates", "astra_backend/static"),
     "astra_backend": ("astra_backend",),
     "astra_gateway": ("astra_gateway",),
@@ -80,7 +75,7 @@ def clean_stale_staging(max_age_seconds: int = 3600) -> int:
     now_ts = time.time()
     for item in staging.glob("astra_backup_*"):
         try:
-            # 审计③(2026-09-13)：旧条件 `size==0 或 过期` 会把并发另一个备份任务
+            # 旧条件 `size==0 或 过期` 会把并发另一个备份任务
             # 「刚 mkstemp、还在写」的在途归档当垃圾 unlink。只按年龄清理，
             # 空文件过期后自然被回收，误删窗口关闭。
             if item.is_file() and (now_ts - item.stat().st_mtime > max_age_seconds):
@@ -117,7 +112,7 @@ def retain_local_archive(source: Path, retention: int, destination_dir: Path | N
     destination_dir.mkdir(parents=True, exist_ok=True)
     destination = destination_dir / source.name
     shutil.copy2(source, destination)
-    # 审计③(2026-09-13)：prune 必须按 job 隔离——旧实现对整个目录的 astra_backup_*
+    # prune 必须按 job 隔离
     # 排序截断，任务 B（retention=1）一跑就把任务 A 刚生成的最新归档裁掉，
     # manifest 还报 success（灾备覆盖静默塌陷）。归档名 astra_backup_{safe_id}_{日期}_{时间}，
     # 取前三段作本 job 专属前缀。同时兼容历史前缀 r20_backup_{safe_id}_*。
@@ -173,12 +168,6 @@ def sqlite_hot_backups(timestamp: str, retention: int, destination_dir: Path | N
 
 
 def calculate_sha256(path: Path) -> str:
-    """薄壳：转调 `scripts/backup_upload.py`（结构优化阶段 4·B3 第五十二刀）。
-
-    ⚠️ 本名字**必须**留在门面：`patch.object(backup_runtime, "calculate_sha256")`
-    是既有接缝（`tests/core/test_open_source_control.py`），且门面内
-    `verify_archive` / `run_backup_job` 按全局名调用它。
-    """
     return _up_calculate_sha256(path)
 
 
@@ -336,39 +325,22 @@ def verify_archive(path: Path, expected_sha256: str = "", key_env: str = "") -> 
 
 
 def upload_baidu(source: Path, target: dict[str, Any]) -> dict[str, Any]:
-    """薄壳：转调 `scripts/backup_upload.py`（第五十二刀）。"""
     return _up_upload_baidu(source, target)
 
 
 def _credentials(target: dict[str, Any]) -> dict[str, str]:
-    """薄壳：转调 `scripts/backup_upload.py`（第五十二刀）。
-
-    ⚠️ 保留在本模块：`upload_*` 薄壳在调用时把它作为实参注入共享实现，
-    故这里的全局名仍是被 patch 的目标。
-    """
     return _up_credentials(target)
 
 
 def _urlencoded_json(url: str, data: dict[str, Any] | None = None, timeout: int = 60) -> dict[str, Any]:
-    """薄壳：转调 `scripts/backup_upload.py`（第五十二刀）。
-
-    ⚠️ 本名字**必须**留在门面：`tests/audit/test_audit_batch5_d_tails.py`
-    用 `patch.object(br, "_urlencoded_json", …)` 拦百度 OAuth 的网络调用。
-    """
     return _up_urlencoded_json(url, data, timeout)
 
 
 def _multipart_upload(*args: Any, **kwargs: Any) -> Any:
-    """薄壳：转调 `scripts/backup_upload.py`（第五十二刀）。
-
-    ⚠️ 本名字**必须**留在门面：`tests/audit/test_audit_batch5_d_tails.py`
-    用 `patch.object(br, "_multipart_upload", …)`。
-    """
     return _up_multipart_upload(*args, **kwargs)
 
 
 def upload_baidu_oauth(source: Path, target: dict[str, Any]) -> dict[str, Any]:
-    """薄壳：转调 `scripts/backup_upload.py`（第五十二刀），依赖调用时注入。"""
     return _up_upload_baidu_oauth(
         source, target,
         _credentials=_credentials,
@@ -378,7 +350,6 @@ def upload_baidu_oauth(source: Path, target: dict[str, Any]) -> dict[str, Any]:
 
 
 def upload_s3(source: Path, target: dict[str, Any]) -> dict[str, Any]:
-    """薄壳：转调 `scripts/backup_upload.py`（第五十二刀），依赖调用时注入。"""
     return _up_upload_s3(
         source, target,
         calculate_sha256=calculate_sha256,
@@ -387,12 +358,10 @@ def upload_s3(source: Path, target: dict[str, Any]) -> dict[str, Any]:
 
 
 def upload_oss(source: Path, target: dict[str, Any]) -> dict[str, Any]:
-    """薄壳：转调 `scripts/backup_upload.py`（第五十二刀），依赖调用时注入。"""
     return _up_upload_oss(source, target, _credentials=_credentials)
 
 
 def upload_webdav(source: Path, target: dict[str, Any]) -> dict[str, Any]:
-    """薄壳：转调 `scripts/backup_upload.py`（第五十二刀），依赖调用时注入。"""
     return _up_upload_webdav(source, target, _credentials=_credentials)
 
 

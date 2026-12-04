@@ -221,7 +221,7 @@ def format_news_for_prompt(
 
     for item in selected_items:
         time_raw = str(item.get("time") or "")
-        # 如果是 "2026-09-27 22:29:13"，提取时分 "22:29" 提升提示词密度，其余原样保留
+        # 提取日期时间字符串中的时分 "HH:MM" 以提升提示词密度
         time_display = time_raw.split(" ")[1][:5] if " " in time_raw else (time_raw[:16] if time_raw else "--")
 
         title = str(item.get("title") or "").strip()

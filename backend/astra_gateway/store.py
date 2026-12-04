@@ -74,13 +74,7 @@ CREATE TABLE IF NOT EXISTS model_calls (
 CREATE INDEX IF NOT EXISTS idx_model_calls_caller ON model_calls(caller, id DESC);
 """
 
-#: `model_calls` 的历史补列（2026-09-29 缓存可观测性）。
-#:
-#: 老库已存在且**不能重建**（里面积着全部调用遥测），所以只做
-#: `ALTER TABLE ADD COLUMN` 的幂等补齐；新库由上面的 CREATE TABLE 一次到位。
-#: 之所以要这三列：`cached_tokens` 让"命中多少"可算，`cache_status` 把
-#: 「上游上报未命中」与「上游根本没上报」分开（不可判定 ≠ 0），`usage_keys`
-#: 只留 usage 顶层键名供诊断上游到底报了什么（无任何内容）。
+#: 历史 model_calls 表的幂等补列清单（兼容存量遥测库）
 MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("reasoning_tokens", "INTEGER DEFAULT 0"),
     ("cached_tokens", "INTEGER"),
@@ -141,11 +135,7 @@ class GatewayStore:
         return event.event_id
 
     def claim_due(self, limit: int = 20, lease_seconds: int = 120) -> list[dict[str, Any]]:
-        """领取到点投递；带**租约老化**（审计#11 2026-09-13）：领取同时把
-        next_attempt_at 推到 now+lease，崩溃/被杀遗留的 'processing' 行在租约到期后
-        可被重新领取——旧实现只在进程启动时 recover_processing() 一次性收编，
-        运行中挂掉的行永久卡死（不重启就永不重投）。
-        与慢发送的竞态按 at-least-once 语义容忍（重复投优于永久漏投）。"""
+        """领取到点投递任务并刷新租约到期时间，避免 Worker 异常退出后任务长期滞留 processing。"""
         now_dt = datetime.now(BJ_TZ)
         now = now_dt.strftime("%Y-%m-%d %H:%M:%S")
         lease_until = (now_dt + timedelta(seconds=max(30, lease_seconds))).strftime("%Y-%m-%d %H:%M:%S")
@@ -209,8 +199,7 @@ class GatewayStore:
             return int(cursor.lastrowid)
 
     def recover_stale_job_runs(self) -> int:
-        """审计#12(2026-09-13)：worker 被杀/崩溃时 running 行无人收尾——面板「运行中」
-        永久假亮。新 worker 启动时收编为 interrupted（诚实标注，不冒充 success/failed）。"""
+        """Worker 启动时将历史遗留的 running 作业收编为 interrupted，避免前端长期假亮运行中。"""
         now = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
         with self.connect() as connection:
             cursor = connection.execute(

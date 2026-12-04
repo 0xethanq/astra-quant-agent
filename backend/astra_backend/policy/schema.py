@@ -1,7 +1,4 @@
-"""策略快照的结构常量（包单元、模板键、身份字段、基线版本）。
-
-结构优化阶段 2（B6）。
-"""
+"""策略快照的结构常量（包单元、模板键、身份字段、基线版本）。"""
 from __future__ import annotations
 
 from typing import Any, Dict, List

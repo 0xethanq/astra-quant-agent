@@ -1,26 +1,4 @@
-"""交易所侧云端保护单（OCO / 动态止损棘轮）（B3 抽取·trader 瘦身第六刀，第八十五刀）。
-
-从 `scripts/ai_factor_trader.py` **纯搬家**三函数：
-
-| 函数 | 职责 |
-|---|---|
-| `_live_oco_coverage` | 统计 reduce-only OCO 单覆盖的合约张数 |
-| `ensure_cloud_position_protection` | 校验 100% 云端 OCO 覆盖，补缺口并复验 |
-| `sync_cloud_algo_stop` | 把棘轮动态止损同步到 OKX 云端条件单 |
-
-本模块是 **OKX 直签链专属**：三者都直接吃门面注入的 `okx_rest`
-（`pending_algo_orders` / `place_algo_oco` / `amend_algo_sl`）。
-
-## 同名注入（沿第八十二～八十四刀）
-
-`okx_rest` / `_live_oco_coverage` / `_float_or_zero` 同名注入 ⇒ 函数体
-（含嵌套 def）AST **零例外全等**。`patch.object(aft, "okx_rest", …)` 的既有
-patch 面（batch5_d_tails / batch6 / three_tier_ratchet_and_cloud_sync）
-经门面壳调用期传参保真。
-
-⚠️ `close_position_confirmed`（平仓确认，73 行）**不在本域** —— 它依赖
-`query_positions`，属后续"平仓确认/场所查询"域。
-"""
+"""交易所侧云端保护单（OCO / 动态止损棘轮，所有依赖均在调用期注入）。"""
 from __future__ import annotations
 
 import time
@@ -64,7 +42,6 @@ def _live_oco_coverage(orders: List[Dict[str, Any]], pos_side: str,
     return coverage
 
 
-
 def _lookup_inst_min_sz(inst_id: str) -> float:
     try:
         from scripts.instrument_pool import load_instruments
@@ -88,13 +65,7 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                               legs_state: Optional[Dict[str, Any]] = None,
                               simulated: bool = False,
                               split_enabled: bool = True) -> Tuple[bool, str]:
-    """Verify 100% live cloud OCO coverage, repair any gap, and verify again.
-
-    2026-09-29 增补：覆盖率达标后，若给了 `tp1_px` 且尚未分批
-    （`split_enabled`），把"一条全量腿"升级成 **[TP1 腿, 余仓腿]** 两条 sized 腿，
-    让首批止盈由交易所瞬时执行而不是等 15 分钟巡检。所有成败都**不改变**
-    "覆盖率必须 100%"这一先决条件 —— 拆腿失败时旧保护单原样保留。
-    """
+    """Verify 100% live cloud OCO coverage, repair gaps, and split into TP1/trail legs when eligible."""
     try:
         algo_rows = okx_rest.pending_algo_orders(inst_id)
     except Exception as exc:
@@ -161,7 +132,6 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
     return True, verified_detail
 
 
-
 def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str = "",
                               *,
                               okx_rest) -> bool:
@@ -170,10 +140,7 @@ def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str
     Ensures that once a position reaches Breakeven (Tier 1) or Profit-Lock (Tier 2),
     the cloud trigger order is immediately amended without waiting for the 15-minute LLM cycle.
     """
-    # 修复(2026-09-08)：v7.6 环境重构删除了旧全局 SIMULATED_TRADING，此处残留引用导致
-    # NameError，连续 4 个交易周期崩溃(09-08 18:30~19:15 BJ)。DEMO/LIVE 统一尝试云端
-    # amend：价格一致时幂等跳过；失败仅返回 False，调用方忽略返回值、由本地棘轮兜底，
-    # 与 execute_ai_position_management 内联云端止损上移行为保持一致(演示盘与实盘同构)。
+    # DEMO/LIVE 统一尝试云端条件单止损修改；价格一致时跳过，失败返回 False 由本地棘轮兜底
     try:
         algo_orders = okx_rest.pending_algo_orders(inst_id)
         # 统一为 net 容错，并支持双腿方案（[TP1 腿, 余仓腿]）逐条同步止损

@@ -1,23 +1,4 @@
-"""US-007 环境维合约存在性对账（listing gate，OKX 专用）。
-
-真实案例：OKX demo 已下架 SUI-USDT-SWAP，下单报
-``'Listing canceled for this crypto'``——下单前用本模块按
-(venue, environment) 对**该环境的合约目录**做存在性/状态对账，
-把「已下架/未上市」在发送前拦下。
-
-设计铁律：
-- 纯检查模块：只调公共目录端点（零凭证、零写请求），严禁任何私有端点，
-  绝不真实下单；
-- 缓存 = 进程内 dict，key=(venue, environment)，TTL 600s；
-- 判定：不存在 / OKX state!=live → ok=False + 中文 reason；
-- 拉取失败/超时 → **fail-open** + warn（reason='行情目录不可用，跳过对账'）
-  ——对账是增强不是风控闸门，不阻塞交易；
-- 域名解析复用 env_profiles 单一入口（OKX demo 同域 +
-  ``x-simulated-trading:1`` 头）。
-
-trader 侧接入（下单前调用 ``ensure_contract_listed``）由后续故事完成，
-本文件不触碰 scripts/。
-"""
+"""按 (venue, environment) 校验公共合约目录存在性与上市状态（目录不可用时 fail-open，确认已下架则 fail-closed）。"""
 from __future__ import annotations
 
 import json
@@ -51,7 +32,7 @@ class ListingCheck:
 
 @dataclass(frozen=True)
 class ListingSnapshot:
-    """场所级目录快照（前端「合约目录对账」徽章数据面，US-007 前端配套）。"""
+    """场所级目录快照（前端「合约目录对账」徽章数据面）。"""
     ok: bool                   # False 仅表目录不可用（fail-open 语义：不阻塞）
     reason: Optional[str]
     checked_at: str            # UTC ISO8601（目录不可用时 = 本次判定时刻）

@@ -32,7 +32,6 @@ export const enShell = {
     generatedAt: 'Generated {t}',
   },
 
-  // ── added by the rebuild (batch 14): market-side data gate ──
   gateLoading: 'Connecting to the market hub…',
   gateFailedTitle: 'Failed to load market data',
   gateFailedDesc: 'No data could be fetched from the backend, so this page has nothing to show.',

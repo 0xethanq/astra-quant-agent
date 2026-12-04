@@ -1,24 +1,7 @@
-"""自进化复盘的**上下文装配**（`scripts/evolution/` 部件，从门面搬出）。
+"""自进化复盘的纯函数上下文装配与模型 JSON 容错解析。
 
-| 函数 | 职责 |
-|---|---|
-| `summarize_closed_trades` | 平仓统计汇总（笔数/胜负/胜率/净利/手续费）+ 数理快照可观测性审计摘要 |
-| `build_host_constitution` | **宿主宪章**文本：代码层硬约束，profile 只能调措辞风格，永远无法删改证据纪律与基准心法保护（Code is Law，2026-09-10） |
-| `parse_review_json` | 复盘回复 → `(cleaned, review_json)`：只裁 Markdown 围栏、**不** trim（门面按 `len(cleaned)` 记 `output_chars`）；解析失败**必须上抛** |
-| `repair_json_object` | 容错 JSON 修复（2026-09-30）：取最外层平衡对象 / 转义字符串内裸控制字符 / 删尾逗号；**修不动就抛原错**。与交易主脑 `scripts/brain/dispatch.py` 共用同一份实现 |
-
-## 为什么单独成模块
-
-宿主宪章是**安全语义文本**：它规定"字段缺失不得解读为证据""基准心法不得静默删除"
-"证据不足必须 NO_CHANGE"。埋在 95 行提示词装配里时，改错一行不会有人发现；
-独立成函数后，门可以直接断言四条硬约束**逐条存在**且 `observability_brief` 真的被插值。
-
-`repair_json_object` 为什么也放这里：它是**模型输出容错面**的公共入口 —— 实测一次
-"字符串里裸换行"让整轮复盘零产出（唯一回退模型还欠费 402），而同一类坏输出同样会
-打掉交易主脑一整个周期。放在这里由两侧共用，避免各写一份必然漂移的容错实现。
-
-全部函数都是**纯函数**（零副作用、零模块全局读取 —— 依赖全部显式入参）；
-修复诊断只报**结构化计数**，绝不回传响应正文（与遥测层"不存提示词/响应内容"同纪律）。
+提供 `summarize_closed_trades`、`build_host_constitution`、`parse_review_json` 与
+`repair_json_object`；所有依赖均显式传入，无模块级全局读取或副作用。
 """
 
 
@@ -175,32 +158,9 @@ def _drop_trailing_commas(*, text):
 
 
 def repair_json_object(*, content):
-    """容错解析一个 JSON 对象；**修不动就抛原错**。
+    """容错解析 JSON 对象并提取最外层对象、转义控制字符与移除尾逗号。
 
-    ## 为什么需要它（实测事故 2026-09-30 08:02）
-
-    自进化复盘的真实日志：
-
-    ```
-    Error in LLM evolution review: Invalid control character at: line 26 column 126 (char 1923)
-    ⚠️ 复盘主模型失败（JSONDecodeError…），回退 glm-5.3-flash 重试一次
-    Error in LLM evolution review: LLM 网关返回 HTTP 402（模型 glm-5.3-flash）：余额不足
-    ```
-
-    主模型只错在一处**字符串里的裸换行**，而唯一回退模型欠费 ⇒ 整轮复盘落成
-    `NO_CHANGE` + `insights: []`，用户侧表现为"自进化看起来没更新"。
-    这类错误的修复成本是零，不该消耗掉整轮预算。
-
-    ## 修复次序（每一步都字符串感知）
-
-    1. 前后有散文 ⇒ 取最外层平衡 `{...}`；
-    2. 字符串内的裸控制字符 ⇒ 转义（**这正是本次报错**）；
-    3. `}`/`]` 前的尾逗号 ⇒ 删除；
-    4. `json.loads`；仍失败 ⇒ 抛异常（**绝不吞**，门面靠 `except` 把它变成
-       `__llm_error__` 上报，见 `test_invalid_json_propagates`）。
-
-    返回 `(对象, 诊断)`；解析成功但非对象 ⇒ 归一为 `{}`（与 `parse_review_json` 既有行为一致）。
-    诊断只含结构化计数，**不含任何响应正文**。
+    解析失败时直接抛出解析异常；返回 `(parsed_dict, report)`，报告仅包含结构化计数。
     """
     body = str(content or "").strip()
     report = {"extracted_object": False, "escaped_control_chars": 0, "dropped_trailing_commas": 0}
@@ -232,8 +192,7 @@ def parse_review_json(*,
     try:
         review_json = json.loads(content.strip())
     except ValueError as original_error:
-        # 容错修复（2026-09-30）：模型输出里的裸控制字符 / 尾逗号 / 前后散文。
-        # 修不动 ⇒ 抛**原始**异常：它的行号列号是排障线索，也是既有可观测性契约。
+        # 对常见格式问题尝试容错修复；仍失败时保留原始异常用于排障定位
         try:
             review_json, _repair_report = repair_json_object(content=content)
         except ValueError:

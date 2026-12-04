@@ -1,9 +1,6 @@
 """委员会辩论引擎：单席位调用、互评、提示词渲染与整场辩论编排。
 
-**薄壳 + 核心**：会读门面常量的兄弟函数（load_council_config / resolve_seat_model）
-与**被测试直接 patch 的** _call_single_trader(_critique) 均由门面在调用时解析后注入，
-核心只调用注入的可调用对象 —— 故 patch 依然生效，且本模块不 import council_manager。
-结构优化阶段 2（B5）。
+配置读写、席位解析与单席位调用器由调用方注入，本模块不直接导入 council_manager。
 """
 from __future__ import annotations
 
@@ -74,13 +71,7 @@ def _load_council_risk_bounds() -> Dict[str, float]:
 
 
 def _render_seat_prompt(prompt: str, runtime_context: Optional[Dict[str, Any]]) -> str:
-    """席位提示词变量渲染（审计 P1-4d）。
-
-    旧实现把席位提示词原样塞进 system prompt，线上 4 个席位都带 `{{macro_4h}}` 之类
-    占位符——模型看到的是花括号字面量（render_variables 在委员会全文出现 0 次）。
-    现在走 prompt_library 的同一渲染器：context=None 保持模板原样（预览语义），
-    有 context 时未知变量标 [UNKNOWN_VARIABLE:x]、缺值标 [MISSING_CONTEXT:x]，绝不静默吞。
-    """
+    """席位提示词变量渲染。"""
     if not prompt:
         return ""
     try:
@@ -106,7 +97,7 @@ def _call_single_trader(resolve_seat: Callable[..., Any],
     """Invokes a senior trader role to pitch their complete trade proposal and account review."""
     from astra_backend.llm_manager import execute_llm_request, get_active_llm_runtime, load_llm_config
 
-    # 审计 P1-4b：未登记模型不再静默回落（resolved 里带 registered/fallback 事实）
+    # 未登记模型不再静默回落（resolved 里带 registered/fallback 事实）
     resolved = resolve_seat(role_spec)
     override_model = resolved["model"] or None
     override_url = resolved["base_url"]
@@ -252,7 +243,7 @@ def _call_single_trader_critique(resolve_seat: Callable[..., Any],
     """Invokes a senior trader role to cross-examine peer proposals for hidden risks, timing, or sizing flaws."""
     from astra_backend.llm_manager import execute_llm_request, get_active_llm_runtime, load_llm_config
 
-    # 审计 P1-4b：未登记模型不再静默回落（resolved 里带 registered/fallback 事实）
+    # 未登记模型不再静默回落（resolved 里带 registered/fallback 事实）
     resolved = resolve_seat(role_spec)
     override_model = resolved["model"] or None
     override_url = resolved["base_url"]
@@ -401,7 +392,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
 
     t_start = time.time()
     effective_timeout = max(1.0, float(timeout))
-    # 审计 P2-13：这里只夹**上限**（防手改配置撞调度器 600s 击杀）；
+    # 这里只夹**上限**（防手改配置撞调度器 600s 击杀）；
     # 下限不夹——显式传入极小超时是"立即中止"的既有契约（测试与降级路径依赖它）。
     effective_timeout = min(float(MAX_COUNCIL_TIMEOUT), max(0.0, float(effective_timeout)))
     deadline = t_start + effective_timeout
@@ -439,9 +430,8 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
             )
 
         # Stage 1: Round 1 Independent Proposals
-        # 首轮提案预算：思考型模型出一次带推理链的提案实测需 60~180s，纯比例切分
-        # 在中低总预算下会把它压到 53s 级必死（2026-09-10 05:15 实测），故加 90s 地板。
-        # 审计 P2-14：跨审模式同样为 CIO 预留（两轮之后仍要有裁决时间）
+        # 首轮提案预算（保留 90s 下限，防止思考型模型在中低总预算下被比例切分压至超时）
+        # 跨审模式同样为 CIO 预留（两轮之后仍要有裁决时间）
         cio_reserve = min(CIO_MIN_ARBITRATION_TIME, max(MIN_SAFE_REASONING_TIME * 2.0, rem * 0.35))
         round1_budget = max(2.0, min(max(rem * 0.55, 90.0), rem - cio_reserve))
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(trader_keys))) as pool:
@@ -651,7 +641,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
                 f"Council timeout: remaining time {rem:.2f}s insufficient for standard deliberation (requires >= {MIN_SAFE_REASONING_TIME + 2.0}s)"
             )
 
-        # 审计 P2-14：CIO 是唯一会被执行的输出，必须给它留足预算——旧实现只留
+        # CIO 是唯一会被执行的输出，必须给它留足预算
         # MIN_SAFE_REASONING_TIME(5s)，四席思考型模型吃满后 CIO 只能在几秒内草率定稿。
         cio_reserve = min(CIO_MIN_ARBITRATION_TIME, max(MIN_SAFE_REASONING_TIME, rem * 0.35))
         member_timeout = max(2.0, min(max(rem * 0.55, 90.0), rem - cio_reserve))
@@ -758,7 +748,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
             f"Council deliberation timeout before CIO arbitration: {rem:.2f}s remaining is below safety threshold {MIN_SAFE_REASONING_TIME}s"
         )
 
-    # 审计 P1-4b：仲裁官席位同样不得静默回落（事实进裁决载荷，UI 可标注）
+    # 仲裁官席位同样不得静默回落（事实进裁决载荷，UI 可标注）
     cio_resolved = resolve_seat({**cio_spec, "reasoning_effort": cio_spec.get("reasoning_effort") or "high"})
     override_model = cio_resolved["model"] or None
     override_url = cio_resolved["base_url"]
@@ -847,7 +837,6 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
     brain_output = _parse_cio_json_object(content)
 
     # Post-process & normalize adopted_role in decisions for traceability
-    # （阶段 4·B3 第二十八刀：迁至 council/role_normalizer.py）
     _normalize_cio_adopted_roles(brain_output, roles, trader_keys)
 
     # 若 CIO 返回字典形态 decisions 但遗漏了卷宗内已评估的标的，则按参谋共识摘要兜底补录，避免下游出现"全市场矩阵综合评估中"占位降级

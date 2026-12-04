@@ -11,7 +11,6 @@ export interface AdminUser {
 }
 
 export const useAuthStore = defineStore('auth', () => {
-  // 批 76：错误文案改走 i18n
   const { t } = useI18n()
   const token = ref<string>('')
   const user = ref<AdminUser | null>(null)

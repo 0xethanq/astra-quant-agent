@@ -218,8 +218,6 @@ export const zhMatrix = {
     updated: '快照 {t}',
       },
 
-  // ── 批 29：大盘页此前有 6 处中文写死在模板里（多空过滤标签、工位操作表头、
-  //    两个 title 提示），英文模式下仍是中文。 ──
   filterAll: '全部',
   filterLong: '做多',
   filterShort: '做空',

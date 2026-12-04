@@ -1,27 +1,5 @@
 <script setup lang="ts">
-/**
- * BackupPage.vue · 数据灾备工位
- * ---------------------------------------------------------------------------
- * 骨架（推倒重来）：
- *   旧 = 一行简介 + 蓝色徽章 + 一张大配置卡（4 字段网格 + 内联凭据块）
- *        + 两张卡（最近一次 / 归档表）+ 4 个内联样式按钮
- *        + 色相类（blue-400 / cyan-400 / amber-500 / emerald-500 / zinc-500）
- *   新 = 共享 PageHeader（测试 / 保存 / 立即备份 / 上传 / 刷新）
- *        → **灾备状态带**（自动灾备 / 保存位置 / 执行时间 / 最近一次）
- *        → **灾备配置面板**（4 字段 + 远端凭据分区 + 动作页脚）
- *        → **最近一次灾备** 面板 + **备份归档清单**行式清单
- *
- * 后端契约（逐字未改）：
- *   GET  /api/v1/admin/backups/simple · /api/v1/admin/backup-target-types · /api/v1/admin/backups
- *   PUT  /api/v1/admin/backups/simple                 ← payload() 七字段逐字保留
- *   POST /api/v1/admin/backups/simple/test · /api/v1/admin/backups/run
- *   POST /api/v1/admin/backups/restore · /api/v1/admin/backups/upload
- *   GET  /api/v1/admin/backups/download/{name}?token=  ← **原生 fetch 双通道下载**，逐字保留
- *
- * ⚠️ 高危门禁逐字保留：立即备份需逐字 `BACKUP ASTRA`；恢复需逐字 `RESTORE ASTRA`（覆盖式不可撤销）。
- * ⚠️ 下载/上传走原生 `fetch`（带 `X-Astra-Session` 头、Blob 与降级直链双通道、
- *    FormData 上传）——这些都不经 `api()` 封装，本批**一字未动**。
- */
+/** 数据灾备与系统运维宿主页（含备份归档及策略快照/系统配置/版本更新嵌入式页签） */
 import { fmtDateTime } from '../../utils/format';
 import { useToast } from '../../composables/useToast'
 import { useConfirm } from '../../composables/useConfirm'
@@ -40,14 +18,6 @@ import { useI18n } from '../../composables/useI18n'
 import { useRoute } from 'vue-router'
 const { t } = useI18n()
 
-/**
- * 系统与灾备页签（2026-09-30 后台精简）：本页是宿主页，吸收了两个原独立页面 ——
- *   backup  备份归档（本页原有内容：灾备任务、归档清单、远端凭据）
- *   policy  策略快照与回滚（PolicySnapshotPage；归档/回滚/四单元指纹全部保留）
- *   version 版本与更新（AboutPage；自更新检查/执行/回滚全部保留）
- * 三者同属"可恢复性"：数据能回来、策略能回滚、版本能退回。
- * 旧路径 /admin/policy → ?tab=policy，/admin/about → ?tab=version。
- */
 type BkTab = 'backup' | 'policy' | 'adminsys' | 'version';
 function resolveBkTab(raw: unknown): BkTab {
   const v = Array.isArray(raw) ? raw[0] : raw;
@@ -85,8 +55,7 @@ function fmtBackupTime(latest: any): string {
   if (!raw) return '--'
   return fmtDateTime(raw)
 }
-/** 最近一次备份的状态文案（批 27）：查表本地化，未登记枚举原样回退。
- *  此前徽章直接印后端枚举 `success`，同卡片其它字段却都是中文。 */
+/** 最近一次备份的状态文案（查表本地化，未登记枚举原样回退） */
 function statusLabelOf(s?: string): string {
   if (!s) return t('admin.backup.statusSuccess')
   const key = `admin.backup.status${s.charAt(0).toUpperCase()}${s.slice(1)}`
@@ -177,8 +146,6 @@ async function save() {
 }
 
 async function runNow() {
-  // 批C(2026-09-13)：prompt() → 项目确认服务（移动端 prompt 常被浏览器弱化/难用），
-  // 短语仍由用户逐字输入，与后端 `BACKUP ASTRA` 契约一致。
   const _ok = await ask({
     title: t('admin.backup.runNowTitle'),
     desc: t('admin.backup.runNowDesc'),
@@ -293,8 +260,6 @@ async function onFileSelected(e: Event) {
 
 async function restoreArchive(archiveName: string) {
   const clean = archiveName.split('/').pop() || archiveName
-  // 批C(2026-09-13)：prompt+alert → 项目确认服务。恢复备份是覆盖式破坏操作
-  // （解压覆盖当前配置/历史数据/策略），短语逐字输入，与后端 `RESTORE ASTRA` 契约一致。
   const _ok = await ask({
     title: t('admin.backup.restoreConfirmTitle'),
     desc: t('admin.backup.restoreConfirmDesc', undefined, { file: clean }),
@@ -754,10 +719,8 @@ onMounted(load)
   display: grid;
   grid-template-columns: 1fr;
   gap: var(--ds-space-3);
-  padding: var(--ds-space-3);
-  border: 1px solid var(--ds-color-border-default);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0 0;
+  border-top: 1px solid var(--ds-color-border-subtle);
 }
 @media (min-width: 700px) {
   .bk-creds-grid {

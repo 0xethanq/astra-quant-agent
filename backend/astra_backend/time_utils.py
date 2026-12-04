@@ -8,7 +8,7 @@ import re
 
 BJ_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
 
-#: 秒/毫秒分界（第一百八十八刀）：本仓**唯一**一处。
+# 秒/毫秒分界：本仓**唯一**一处。
 #:
 #: ⚠️ 必须是 `1e11` 而不是 `1e9`：epoch **秒**本身已经 ~1.79e9，用 1e9 当分界会把"秒"
 #: 误判成"毫秒"再除以 1000 —— 结果"还剩 7 天"被算成"已过期"（本仓真实踩过）。
@@ -39,7 +39,7 @@ def parse_beijing(value, *, naive_tz=BJ_TZ):
         if isinstance(value, datetime):
             dt = value
         elif isinstance(value, (int, float)) or re.fullmatch(r"-?\d+(?:\.\d+)?", str(value).strip()):
-            epoch = to_seconds(float(value))     # 第一百八十八刀：委派给唯一分界
+            epoch = to_seconds(float(value))     # 委派给唯一分界
             dt = datetime.fromtimestamp(epoch, timezone.utc)
         else:
             text = str(value).strip()

@@ -36,7 +36,7 @@ class OKXPublicAdapter(BaseExchangeAdapter):
         native_amend=False,
         decimal_amount=False,
         position_modes=("net", "long_short"),
-        # 第一百九十三刀：本仓的下单/保护腿载荷是在**双向（long_short）**账户上核验的
+        # 本仓的下单/保护腿载荷是在**双向（long_short）**账户上核验的
         # （显式 posSide、平仓按腿方向）；净持仓（net）模式未核验 ⇒ 不列为准入模式。
         # 不声明 = 空元组 = 闸不生效（旧状），故这里必须显式声明。
         entry_ready_position_modes=("long_short",),
@@ -185,8 +185,7 @@ class OKXAdapter(OKXPublicAdapter):
     def _get_okx_env(self):
         from scripts.okx_runtime import OKXEnvironment, current_environment
         if self.api_key and self.secret_key and self.passphrase:
-            # 审计 D4：OKXEnvironment 是 frozen dataclass——simulated/configured
-            # 是派生 property，旧写法当构造参数传=一调用即 TypeError（接线即炸）。
+            # OKXEnvironment 的 simulated/configured 为派生属性，仅传入核心构造字段
             return OKXEnvironment(
                 mode=str(self.environment).strip().lower(),
                 api_key=self.api_key,
@@ -200,10 +199,6 @@ class OKXAdapter(OKXPublicAdapter):
 
         端点 `GET /api/v5/account/config`（真机回包 `data[0].posMode`）。永不抛异常、永不改账户
         ——本系统**绝不**调用 `POST /api/v5/account/set-position-mode` 自动切换用户账户模式。
-
-        第一百九十三刀补此洞：此前 OKX 是全仓**唯一没有该探测**的所，而
-        `execution_router` 的模式闸写成"声明了模式**且**有探测方法才体检" ⇒ 对 OKX
-        **整段跳过**——偏偏 OKX 是持仓最多的那个所。现已与其他实现同尺。
         """
         try:
             from scripts import okx_rest
@@ -223,7 +218,7 @@ class OKXAdapter(OKXPublicAdapter):
                 continue
             inst_id = p.get("instId", "")
             base = canonical_base(inst_id)
-            # 审计②#2(2026-09-13)：净持仓模式 posSide="net" 旧实现直接透传 →
+            # 净持仓模式 posSide="net"
             # side 越出 {long,short} 词表且 size_signed=-abs(amt) 把多头显示为负
             # （全仓消费方以 size_signed 符号定方向 → 接线即整所反读）。
             # 规则：仅双向持仓信 posSide；net/缺失一律用 pos 有符号数派生。
@@ -257,7 +252,6 @@ class OKXAdapter(OKXPublicAdapter):
         from scripts import okx_rest
         env = self._get_okx_env()
         inst = self.native_symbol(symbol) if symbol else None
-        # 审计 D4：真实 API 名是 pending_orders（orders_pending 不存在，AttributeError）
         raw_orders = okx_rest.pending_orders(inst_id=inst, env=env)
         out = []
         for o in (raw_orders or []):
@@ -285,27 +279,14 @@ class OKXAdapter(OKXPublicAdapter):
         from scripts import okx_rest
         env = self._get_okx_env()
         inst_id = self.native_symbol(symbol)
-        # 单型：显式传入优先；否则**按有无价格推断**（市价单不带价、限价单必带价）。
-        #
-        # 旧默认写死 `order_type="limit"`：`execution_router` 的市价路径是
-        # `ad.place_order(asset, side, contracts, price=None)` —— 只传价、不传单型，
-        # 于是发出 `ordType=limit` 且 **无 `px`** 的非法请求，被 OKX 直接拒单。
-        # 与适配层既有口径对齐（无价即市价），
-        # 使"只给 price"的调用方在三所行为一致。
-        # 显式传 `order_type` 的调用方（OKX 直下路径恒传）行为逐位不变。
+        # 未传 order_type 时按有无有效价格自动推断 market/limit
         try:
             _has_px = price is not None and float(price) > 0
         except (TypeError, ValueError):
             _has_px = False
         ord_type = (str(order_type).strip().lower() if order_type
                     else ("limit" if _has_px else "market"))
-        # 审计②#3(2026-09-13)双缺陷修复：
-        # ①旧传 sz= —— okx_rest.place_order 形参名是 size，此前每次调用即 TypeError、
-        #   网络零发起（并被关闸掩护，与 orders_pending 同族）；
-        # ②旧默认 buy→long/sell→short —— 净持仓模式下恒发 posSide=long/short 会被
-        #   OKX 拒（51006 族）；双向持仓下「sell 平多」被默认成 posSide=short，等于
-        #   反向开新空仓。现规则：显式 pos_side 原样透传；未显式时不传 posSide（净
-        #   模式默认形态）——双向持仓的调用方必须显式传，绝不猜。
+        # 显式传 pos_side 时校验合法性；net 模式省略 posSide 参数
         if pos_side:
             pos_s = str(pos_side).strip().lower()
             if pos_s not in ("long", "short", "net"):
@@ -325,10 +306,7 @@ class OKXAdapter(OKXPublicAdapter):
 
     def set_leverage(self, symbol: str, leverage: float, margin_mode: str = "cross",
                      pos_side: Optional[str] = None) -> Any:
-        """审计④5(2026-09-13)：补齐适配器契约对称。OKX 杠杆是
-        账户级、按 instId+mgnMode（双向另分 posSide）的持久档位——AI 裁决的杠杆
-        必须落档，否则保证金/强平价按账户旧档算。net 模式省略 posSide（该 instId
-        全模式生效，官方语义）。"""
+        """设置账户级持久杠杆档位（按 instId+mgnMode，net 模式省略 posSide）。"""
         from scripts import okx_rest
         env = self._get_okx_env()
         inst_id = self.native_symbol(symbol)
@@ -347,7 +325,6 @@ class OKXAdapter(OKXPublicAdapter):
         from scripts import okx_rest
         env = self._get_okx_env()
         inst = self.native_symbol(symbol) if symbol else None
-        # 审计 D4：真实 API 名是 pending_algo_orders（list_algo_orders 不存在）
         return okx_rest.pending_algo_orders(inst_id=inst, env=env)
 
     def fast_close_position(self, symbol: str) -> Dict[str, Any]:

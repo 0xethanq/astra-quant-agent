@@ -360,7 +360,7 @@ for _p in _PARAMS:
     _p["default"] = DEFAULTS[_p["key"]]
 
 
-# ── 审计 P2-9：极端值必须二次确认（逐字短语） ─────────────────────
+# 极端值必须二次确认（逐字短语）
 # 风控页此前允许把单标的占比拉到 100%、日亏熔断拉到 50% 权益，一次点击即落盘——
 # 移动端误触就能把硬风控放松到接近失效。超过下表阈值时后端要求 confirmation 逐字
 # 匹配 HIGH RISK，前端弹逐字确认框；阈值本身不是硬上限（管理员仍可显式确认后越过），
@@ -394,7 +394,7 @@ def high_risk_changes(values: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def schema() -> dict[str, Any]:
-    # 审计 P2-9：把"极端值线"随 schema 一起给前端，避免前端再抄一份阈值（漂移源）
+    # 把"极端值线"随 schema 一起给前端，避免前端再抄一份阈值（漂移源）
     params = [
         {**p, "high_risk_at": HIGH_RISK_LIMITS.get(str(p.get("key")))} for p in _PARAMS
     ]
@@ -530,15 +530,12 @@ def effective_engine_values(usdt_available: float | None = None,
         "max_positions": total,
         "max_same_direction": same,
         "pool_size_used": pool_size,
-        # 2026-10：目标 R:R 的下限由硬编码 2.2 改为跟随可配的硬底线 ——
-        # 与下方「目标盈亏比 R:R」文案同源，避免"页面显示 1.6、提示词仍说 ≥2.2"。
+        # 目标 R:R 下限跟随可配硬底线（最低 1.4），与提示词口径保持同源
         "target_rr": round(max(1.4, float(rc.MIN_RISK_REWARD_RATIO or 0.0)), 2),
         "max_risk_reward": float(rc.MAX_RISK_REWARD_RATIO),
         "max_take_profit_atr": float(rc.MAX_TAKE_PROFIT_ATR),
         "stop_loss_atr_mult": float(rc.STOP_LOSS_ATR_MULT),
-        # 2026-10：标定带下沿 = **实际新开仓门禁**本身。原实现留了 78 硬地板，
-        # 于是门禁配 68 时预算文本出现自相矛盾的「标定带 78%~86%（下沿=门禁 68%）」——
-        # 模型会以为 68~77 的信号"必被物理拦截"而主动放弃（实测模型置信度带 75~82）。
+        # 标定带下沿与实际新开仓置信度门槛保持一致
         "confidence_band": [float(rc.MIN_ENTRY_CONFIDENCE or 0.0),
                             float(rc.MIN_ENTRY_CONFIDENCE or 0.0) + 8.0],
         "scale_out_enabled": bool(rc.SCALE_OUT_ENABLED),

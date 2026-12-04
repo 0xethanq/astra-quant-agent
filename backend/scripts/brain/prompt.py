@@ -1,51 +1,12 @@
-"""全市场提示词装配（B3 抽取第五块）。
+"""全市场提示词装配。
 
-从 `scripts/ai_brain_trader.py` 原 L%d-L%d（%d 行）搬出：把本轮所有标的的行情、
-数理基石、账户上下文与策略快照渲染成**发给模型的用户提示词**。
-
-## 注入面（15 项，全部是门面名）
-
-这块的注入面是本阶段最宽的一处 —— 因为它是"装配中心"，本来就要读全局配置。
-逐项列明，**每项都有不得不注入的理由**：
-
-### 被测试缝钉住的（不注入就会静默失效）
-
-| 依赖 | 缝在哪 |
-|---|---|
-| `safe_float` | 门面私有函数；门面会被 `pin_baseline_risk_env()` 原地重载 |
-| `ai_memory_md_file` / `ai_memory_file` | `tests/self_evolution_safety` 按门面名注入 |
-| `news_sentiment_file` | 测试按门面 `NEWS_SENTIMENT_FILE` 注入（本模块参数名去掉 `_FILE`） |
-
-### 必须与执行层同源的风控常量
-
-| 依赖 | 说明 |
-|---|---|
-| `max_leverage` / `min_leverage` | 与交易侧同一 `risk_constants` 事实源 |
-| `max_scale_in_count` / `min_scale_in_confidence` | 金字塔加仓门禁 |
-| `max_margin_equity_ratio` | 权益占比硬顶 |
-
-`risk_constants` 的值在 `.env` 改参后由**门面重载**刷新；子模块 import 期绑定
-就会变成过期快照 —— 这正是 `astra_backend/README.md` §5 的铁律。
-**不是风格问题：提示词里的风控口径与执行层不一致，会让模型按不存在的空间规划。**
-
-### 门面内部函数（保持单一实现）
-
-`sl_atr_mult_for` / `build_risk_budget_text` /
-`active_profile` / `apply_module_layout` / `system_version`。
-
-> `build_risk_budget_text` **留在门面不搬**：它读 22 个 `risk_constants` 常量，
-> 搬出去要么注入 22 个参数、要么破坏重载语义。以 `build_risk_budget_text`
-> 作为**函数**注入，既保住它的重载语义，又让本模块保持"只依赖入参"。
+将各标的的行情、量化因子、账户上下文与策略快照渲染为发给模型的用户提示词；
+所有风险常量、路径与门面辅助函数由调用方按参数注入以保持同源生效。
 """
 import datetime
 import json
 import os
 from typing import Any, Dict, List
-
-# ★ 2026-10 用户拍板：预估型强平热力图**整块移除**（不再生产、不再透传、不再渲染）。
-#   原因：R2 是 OI 重建估算，实测毛/净差 26~356×，绝对金额不可信；它既不在 P0–P3
-#   证据分级里，又缺少可验证的校准样本。移除后提示词的 T0 行仍保留
-#   `smart_money_derivatives` 的**真实**清算脉冲（OKX 口径）。
 
 
 
@@ -58,13 +19,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                              max_scale_in_count=None, min_scale_in_confidence=None,
                              max_margin_equity_ratio=None,
                              _build_position_lines=None, _build_pending_order_lines=None) -> str:
-    # --- 注入项解析 ---------------------------------------------------------
-    # 两种调用方式必须都成立：
-    #   a) 门面薄壳：显式传全部 15 项（生产路径）；
-    #   b) 测试按 AST 抽取本函数体后 exec，只传用户参数 —— 此时从被 exec 的
-    #      globals 里对应名字取值（`tests/llm/test_prompt_rendering_isolated.py` 就是这么做的，
-    #      它的 ns 里注入了 safe_float / 风控常量 / 文件路径 / 门面函数等）。
-    # 因此这里用"同名回退"而不是设默认值：默认值会把解析结果固化成 import 期快照。
+    # 支持门面显式传参及 AST 抽取独立执行时的 globals 同名解析（不用默认参数以免固化导入期快照）
     _g = globals()
 
     def _resolve(_name, _fallback=None):
@@ -172,29 +127,14 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         quality = p.get("data_quality", "invalid")
 
         sm = p.get("smart_money", {})
-        # ★ 交易侧包里的 `adx_1h`/`atr`/`vol_ratio` 初值是 0.0/0.0/1.0（取数失败时不写）
-        #   ⇒ 直接显示会把"没取到"渲染成"ADX=0.0（无趋势）""ATR=0.0""量比=1.0x（正常量）"。
-        #   这里用真值判定：0/None/空一律显示 `--`（真 ADX 与 ATR 不可能为 0）。
+        # 0 / None / 空统一显示为 "--"，避免将缺省初值误读为有效数值
         adx_val = p.get("adx_1h") or "--"
-        # 审计 P2-5：止损基准不再硬编码「1.5~2.0x」——它必须等于真正下单用的那一套
+        # 止损基准不再硬编码「1.5~2.0x」——它必须等于真正下单用的那一套
         # （池条目 per-instrument sl_atr_mult 优先，资产类别档兜底），否则提示词与执行面
         # 又是两份口径（模型以为 1.5~2.0x，实际按 1.4x 下单）。
         sl_atr_desc = f"{sl_atr_mult_for(p):g}x 1H ATR（与执行层同源）"
 
-        # ------------------------------------------------------------------
-        # 2026-10 重构：**彻底移除**原始 K 线与数理噱头，改为 7 梯队量化因子。
-        #
-        # 删掉的是：
-        #   - 15M/1H/4H 倒序原始 K 线浮点数组（每标的 ~32 根 [O,H,L,C,V]）；
-        #   - 「1H三大数理基石硬证据」/「多周期微积分动力学摘要」/「定积分能量学」
-        #     /「概率论与统计风险」/「分周期速度/加速度/冲量」五行。
-        # 换上的 7 梯队因子来自 `pkg["quant_factors"]`（= 因子引擎快照的透传，
-        # 见 `scripts/brain/packages.py::load_quant_factor_tiers`）：
-        # T0 衍生品 / T0.5 订单流 / T1 盘口 / T1.5 期权 / T2 期限 / T3 筹码 / T4 动量。
-        #
-        # ⚠️ 本函数体会被 `tests/llm/test_prompt_rendering_isolated.py` 按 AST
-        #    抽取后隔离 exec —— 故**不得**新增模块级 helper，取值一律内联。
-        # ------------------------------------------------------------------
+        # 组装 7 梯队量化因子上下文（保持内联取值，不新增模块级 helper）
         qf_tiers = p.get("quant_factors") if isinstance(p.get("quant_factors"), dict) else {}
         tm = qf_tiers.get("trend_momentum") if isinstance(qf_tiers.get("trend_momentum"), dict) else {}
         mf = qf_tiers.get("volume_money_flow") if isinstance(qf_tiers.get("volume_money_flow"), dict) else {}
@@ -245,8 +185,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         tier_line_t4 = (
             f"- 📐 T4 动量与形态过滤: 1H RSI(14)={_t(tm, 'rsi_1h', p.get('rsi_1h', '--'))} ({_t(tm, 'rsi_zone')}) "
             f"| 15M RSI(14)={_t(tm, 'rsi_15m', p.get('rsi_15m', '--'))} "
-            # ★ 2026-10：绝对 MACD 是**价格单位**的量（BTC 柱 27.88 vs ARB 柱 −1.8e−05），
-            # 跨标的不可比；方括号里补归一化口径（占现价 %）供模型横向比较。
+            # 补充占现价百分比的归一化 MACD，便于跨标的横向比较
             f"| 1H MACD(12,26,9) 柱={_t(tm, 'macd_hist')}[{_t(tm, 'macd_hist_pct')}%价] "
             f"(加速度={_t(tm, 'macd_accel')}[{_t(tm, 'macd_accel_pct')}%价], "
             f"态={_t(tm, 'macd_momentum_state')}, 背离={_t(tm, 'macd_divergence')}) "
@@ -442,10 +381,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
 
     all_market_str = "\n".join(market_lines)
 
-    # Format Active Positions / Pending Limit Orders
-    # （阶段 4·B3 第三十刀：两段文本装配迁至 scripts/brain/account_text.py。
-    #   经同名回退解析 —— 见本函数开头的注入项解析约定：本函数体会被测试按
-    #   AST 抽取后 exec，故子模块函数也必须**按名解析**而不是直接引用。）
+    # 持仓与挂单文本渲染由 account_text 承担，按调用期注入以兼容 AST 隔离执行测试
     active_pos_text = _build_position_lines(
         active_positions_detail, safe_float=safe_float)
     pending_orders_text = _build_pending_order_lines(
@@ -510,41 +446,13 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
 
     risk_budget_text = build_risk_budget_text(usdt_available)
 
-    # ── 提示词正文已全部迁出代码（2026-09-30 重构，用户批准）──────────────────
-    # 本函数**只负责装配实时数据**；系统/用户提示词的正文（角色、军规、快节奏
-    # 兑现纪律、形态、任务清单、JSON 输出骨架）一律存在 `data/prompt_library.json`
-    # 的 `trading_user` 模块里，由其中的 `{{slot}}` 引用下面这份 `runtime_vars`。
-    #
-    # 因此 `base_text` 传**空串**：`apply_module_layout` 会直接按方案里的模块编排，
-    # 并用 `context=runtime_vars` 渲染插槽。这里不再拼任何提示词文本。
-    #
-    # ⚠️ 历史教训（别退回去）：旧实现把任务清单与**第二份 JSON Schema** 写在这个
-    # f-string 里，与 `SYSTEM_PROMPT` 的契约各存一份 ⇒ 两处漂移，表现就是
-    # "在工坊里改了、实发却没变"。现在 Schema 只有一份（代码所有、工坊只读）。
+    # 提示词正文模板与布局均由 prompt_library 管理，此处仅装配 runtime_vars 插槽变量
     prompt = ""
 
-    # ★ 2026-10 用户拍板：**移除**提示词里的【全市场宏观体制】块。
-    #
-    # 它是**已退役数理系统**的输出（`scripts/calculus_engine.py` →
-    # `scripts/calculus/regime.py`），且缺数据时**凭空编结论**：函数内写死
-    # `atr_pct=1.5` / `adx=20.0` 兜底，而实盘 `calculus` 块已完全不存在
-    # （因子快照里 6 个标的都没有该块）⇒ 其"震荡指数/冲击风险"是用**假零**算出来的，
-    # 却以"当前全市场宏观体制为【X】｜主导方向=Y"的**结论句**进入提示词，且不在
-    # P0–P3 证据分级里。实测：给它一份什么都没有的数据包，它会输出
-    # 「趋势强度=48.1／波动=29.1／震荡=39.7／方向=BULL」。
-    #
-    # 移除后提示词仍保留每个标的的**真实** 4H 宏观结构、ADX、ATR 与 T4 动量，
-    # 方向证据不缺；而"全市场体制"这种跨标的总括，模型可以自己按真实 4H 结构汇总。
     regime_text = ""
     regime_data = None
 
-    # 分节标题现在由 `data/prompt_library.json` 的模块自己承载；而
-    # `render_trading_memory()` 会**前置**同一个标题（那是给 Markdown 镜像用的）。
-    # 不剥掉就会在实发提示词里出现**两遍**同名小节（2026-09-30 在
-    # data/ai_brain_last_prompt.txt 里实测确认过这个重复）。
-    # ⚠️ 刻意写成**行内**逻辑而不是模块级 helper：本函数体会被
-    #    tests/llm/test_prompt_rendering_isolated.py 按 AST 抽取后隔离 exec，
-    #    那个命名空间只注入它已知的名字，模块级 helper 在那里是 NameError。
+    # 剥离 render_trading_memory 自带的标题行，避免与模板模块标题重复（内联以兼容 AST 隔离测试）
     memory_body = memory_lessons.strip()
     if memory_body.startswith("=") and "\n" in memory_body:
         _first, _rest = memory_body.split("\n", 1)

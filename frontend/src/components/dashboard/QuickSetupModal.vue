@@ -314,7 +314,7 @@ async function handleApply() {
 
         <div
           v-if="okxChannel && okxInviteHref"
-          class="rounded-md border border-[var(--line-2)] bg-[var(--surface-2)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+          class="border-t border-[var(--line-1)] pt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
         >
           <div class="min-w-0 space-y-0.5">
             <div class="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-strong)]">

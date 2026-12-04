@@ -1,37 +1,4 @@
-"""决策校验与决策缓存装配（B3 抽取第三块）。
-
-从 `scripts/ai_brain_trader.py` 原 L915-L1062（148 行）搬出：
-
-| 函数 | 作用 |
-|---|---|
-| `validate_and_filter_decision` | 单条决策的**物理校验**（数据完整性 / 反向持仓冲突 / 报价几何与 R:R），返回 (action, reason, rr) |
-| `assemble_decision_cache` | 把 LLM 原始决策装配成落盘缓存（含杠杆夹取、策略快照绑定） |
-
-## 2026-10：策略插件管线整套裁撤
-
-旧实现的 `validate_and_filter_decision` 是一层「执行层门禁 + 可插拔拦截器」
-（`astra_backend/interceptor_manager.py` + `plugins/interceptors/*.py`）。
-该子系统已**整体删除**：大模型决策直通执行，本函数只做物理必然性校验，
-决策缓存里也不再产出 `plugin_tags` / `plugin_adjustments`（永远是空的噪声字段）。
-
-## 为什么这两块一起搬
-
-`assemble_decision_cache` 内部会调用 `validate_and_filter_decision`（同一份语义域），
-一起搬可以避免"跨文件互调"这种最脆的耦合；两者搬走后门面只留薄壳。
-
-## 注入面（都是**既有测试缝**，不是设计洁癖）
-
-| 依赖 | 缝在哪 |
-|---|---|
-| `data_dir`（门面 `DATA_DIR`） | `tests/ops/test_ai_health_sidecar.py:20` `patch.object(abt, "DATA_DIR", …)`；本函数要读 `asset_multipliers.json` |
-| `max_leverage` / `min_leverage` | `tests/llm/test_leverage_range_and_council.py:212` 同时 patch 两个门面名，并断言"模型给 3 被下限抬到 5"—— 夹取必须读到补丁后的值 |
-| `safe_float` | 定义在门面自身（非共享叶子函数），且门面会被 `pin_baseline_risk_env()` 原地重载 |
-| `get_system_version_tag` | 门面私有函数，保持单一实现 |
-| `validate` | 把 `validate_and_filter_decision` 作为参数传入，使两块可独立测试。**契约：4 个位置参数** `(p, d_item, active_inst_ids, active_position_sides)`；门面负责把 `safe_float` curry 进去（保持该函数对外的 4 参签名不变） |
-
-标准库（`json` / `os` / `time`）与 typing 名直接 import —— 它们是稳定叶子，
-不在这批门面 patch 名单里。
-"""
+"""大模型决策物理校验与缓存装配（validate_and_filter_decision / assemble_decision_cache）。"""
 import json
 import os
 import time
@@ -66,25 +33,7 @@ def _canonical_usdt_base(raw: Any) -> str:
 def validate_and_filter_decision(p: Dict[str, Any], d_item: Dict[str, Any], active_inst_ids: set,
                                  active_position_sides: Dict[str, str], *,
                                  safe_float) -> tuple[str, str, float]:
-    """大模型决策落盘前的**物理校验**（2026-10：策略插件管线整套裁撤后）。
-
-    旧实现是「Fail-closed 执行层门禁 + 可插拔拦截器管线」（`interceptor_manager`）。
-    插件系统已整体删除，本函数现在只做四类**物理必然性**检查，其余一律尊重大模型裁决：
-
-    1. **方向词法**：只认 `BUY_LONG` / `SELL_SHORT`，其余按 `WAIT` 处理；
-    2. **行情完整性**：`data_quality != "valid"` ⇒ 宁可不做，绝不拿脏数据下单；
-    3. **同标的反向持仓冲突**：净持仓模式下反向下单会与在途仓对冲；
-    4. **报价几何 / 盈亏比**：委托 `scripts.order_risk.validate_quote_geometry_and_rr`
-       这一**单一事实源**判定（几何不合法交易所会直接 51001 拒单；R:R 门槛取后台
-       风控页配置值，并保留高置信度动态正期望放行）。
-
-    ⚠️ 已**移除**的策略性闸门（开不开单交给大模型自己判断）：置信度死底线
-    （含 DOGE 80% 硬编码）、ADX 体制门禁、4H 宏观逆势一刀切、插件 Mutation 调参。
-
-    ⚠️ 本函数对畸形输入做**类型兜底**后仍 fail-closed（返回 `WAIT`），不再抛异常：
-    旧实现的兜底体写作 `(d_item or {}).get(...)`，`or {}` 只兜住**假值**，
-    真值非 dict（`"junk"` / `42`）会抛 `AttributeError`，让"最后一道防线"自己炸掉。
-    """
+    """大模型决策落盘前的物理校验（方向合法性、数据完整性、反向持仓冲突与报价几何/R:R）。"""
     d = d_item if isinstance(d_item, dict) else {}
     pkg = p if isinstance(p, dict) else {}
 
@@ -205,8 +154,7 @@ def assemble_decision_cache(
         take_profit = safe_float(d_item.get("take_profit_price") or d_item.get("take_profit"))
         stop_loss = safe_float(d_item.get("stop_loss_price") or d_item.get("stop_loss"))
         confidence = max(0.0, min(100.0, safe_float(d_item.get("confidence"))))
-        # 杠杆钳制与后台风控页杠杆区间 [MIN, MAX] 联动（2026-09-10：
-        # 旧版下限钉死 2 且提示词示例 min(3,MAX) 锚定，导致上限配 7 仍单单一律 3x）
+        # 杠杆钳制与运行期风控区间 [MIN_LEVERAGE, MAX_LEVERAGE] 保持一致
         lev_hi = max(1, int(round(max_leverage)))
         lev_lo = max(1, min(int(round(min_leverage)), lev_hi))
         ai_leverage = int(max(lev_lo, min(lev_hi, round(safe_float(d_item.get("leverage", lev_lo))))))
@@ -294,16 +242,13 @@ def assemble_decision_cache(
                 "summary": p_summary,
             },
             "macro_assessment": macro_summary,
-            # 投委会溯源（2026-09-10 前台适配数据契约）：ran/reason + CIO 采纳席位
+            # 投委会溯源（运行状态与 CIO 采纳席位）
             "council": {
                 **(council_status or {"ran": False}),
                 "adopted_role": (d_item or {}).get("adopted_role"),
             },
             "thought_process": {
                 "market_structure": d_item.get("market_structure", "多周期结构中性"),
-                # 2026-10：原「兼容旧契约 `calculus_dynamics`/`math_prob_rationale`」的
-                # 回退分支已删除 —— 那两个字段在模型输出契约里已不存在，留着只会让
-                # 退役词汇继续出现在决策载荷里。现在只认现行的 `factor_evidence`。
                 "factor_evidence": d_item.get(
                     "factor_evidence",
                     "模型未提供具体因子证据（MACD/RSI/CVD/OBI/VWAP）"),
@@ -329,11 +274,7 @@ def assemble_decision_cache(
                     for _dk in ("dual_engine_setup", "trail_atr_mult", "atr_4h", "veto_verdict", "veto_risk_scale")
                     if d_item.get(_dk) is not None
                 },
-                # ── 三态可观测性（2026-10）────────────────────────────────────
-                # 旧实现把「模型主动观望 / 物理层拦单 / 模型漏答」三种情况**全塞进
-                # `summary_reason`**（`rejection_reason or model_summary`），于是看板与
-                # 事后审计都分不清"是模型在等"还是"系统在拦"。此处拆成四个显式字段，
-                # `summary_reason` 保留为**展示用摘要**（三态优先级不变，兼容既有消费者）。
+                # 显式拆分决策来源与风控拦截状态，summary_reason 保留作为兼容展示摘要
                 "decision_source": "omitted" if inst_id in omitted_inst_ids else "model",
                 "gate_blocked": bool(rejection_reason),
                 "gate_reason": rejection_reason,

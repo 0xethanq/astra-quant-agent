@@ -1,5 +1,5 @@
 /**
- * US-007 前端配套 · 合约目录对账徽章 —— 单一事实源（venue 账户卡专用）。
+ * 合约目录对账徽章状态解析（venue 账户卡专用）。
  *
  * 后端契约（GET /api/v1/listing_status，astra_backend/exchanges/listing.py）：
  *   {ok, reason, checked_at, source: 'cache'|'fresh'|'unavailable', listed_count}

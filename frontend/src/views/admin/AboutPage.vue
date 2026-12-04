@@ -1,36 +1,6 @@
 <script setup lang="ts">
-/**
- * `embedded`（2026-09-30 后台精简）：本页被吸收为宿主页的一个页签时为真。
- * 宿主页负责大标题与页签标签，本页 PageHeader 降级为紧凑行（说明收起），
- * 但 #actions 里的按钮原样渲染 —— 被吸收页的按钮一个都不能丢。
- */
+/** 版本与安全更新页（embedded=true 时作为系统设置子页签渲染，隐藏外层说明保留操作区） */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
-/**
- * AboutPage.vue · 版本与安全更新工位
- * ---------------------------------------------------------------------------
- * 骨架（推倒重来）：
- *   旧 = 一行简介 + 徽章 + 两张卡（产品信息 / 组件表）+ 一张更新卡
- *        + **手写 fixed 遮罩确认弹窗**；错误只在 console.error，页面完全不可见
- *   新 = 共享 PageHeader（治理徽章 + 刷新）
- *        → **版本状态带**（系统版本 / 网关控制面 / 运行环境 / 待同步差额）
- *        → **产品信息面板**（kv 行 + 仓库入口）
- *        → **组件版本面板**（行式清单）
- *        → **安全更新面板**（FF-ONLY 徽章 + 4 项 git 遥测 + 动作 + 结果 / git 输出日志面板）
- *        → 确认弹窗改用 BaseDialog（逐字短语 `UPDATE ASTRA` 门禁不变）
- *
- * ⚠️ 修复：`useResource` 的文档声明 `immediate` 默认 true，实现只在传入真值时取数，
- *    本页此前**从不自动加载**；且 onError 只 console.error，页面无任何提示。
- *    现显式 `immediate: true`，并把错误接到可见的失败态（可重试）。
- *
- * 后端契约（逐字未改）：
- *   GET  /api/v1/admin/about
- *   POST /api/v1/admin/update/check
- *   POST /api/v1/admin/update        { confirmation: 'UPDATE ASTRA' }
- *
- * ⚠️ 展示层保留的既有语义：
- *   git 失败会回 HTTP 200 + `error` 字段（审计①#8），故 `res.error` 必须走红分支，
- *   文案强调「安全补丁可能静默脱班」。
- */
 import { ref, computed } from 'vue';
 import { useI18n } from '../../composables/useI18n';
 const { t } = useI18n();
@@ -49,8 +19,7 @@ import CopyButton from '../../components/base/CopyButton.vue';
 
 const { api } = useApi();
 
-// F2：取数样板收成一行。取数失败由下方 `v-if="error && !about"` 的 role="alert"
-// 横幅呈现（批 67 补的通报语义），故此处不再叠一条 toast。
+// 失败提示由模板内联横幅呈现，不重复弹 toast
 const { data: about, loading, error, loaded, reload: load } = useResource<any>('/api/v1/admin/about', {
   immediate: true,
   onError: (e) => console.error(e),
@@ -196,7 +165,7 @@ const bandFacts = computed(() => {
       </template>
     </PageHeader>
 
-    <!-- 取数失败（旧版仅 console.error，页面完全不可见） -->
+    <!-- 数据加载失败错误提示 -->
     <div v-if="error && !about" role="alert" class="state-block is-error">
       <span class="state-icon"><AlertTriangle :size="17" /></span>
       <p class="state-title">{{ t('common.loadFailed') }}</p>
@@ -257,7 +226,7 @@ const bandFacts = computed(() => {
             </div>
 
             <!-- 核心一句话定调 -->
-            <div class="mx-4 mt-3 p-3 rounded-lg border border-[var(--astra-brand-line)] bg-[var(--astra-brand-bg)] text-sm text-[var(--ink-1)] leading-relaxed">
+            <div class="mx-4 mt-3 border-l-2 border-[var(--ds-color-brand)] pl-3 py-1 text-sm text-[var(--ink-1)] leading-relaxed">
               <p class="font-medium text-[var(--ds-color-brand)] mb-1 flex items-center gap-1.5">
                 <Sparkles :size="13" />
                 <span>{{ t('admin.about.pitchTitle') }}</span>
@@ -370,7 +339,7 @@ const bandFacts = computed(() => {
             v-if="about.update?.dirty"
             role="status"
             aria-live="polite"
-            class="mx-4 mb-3 p-3 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-bg)] flex items-start gap-2.5 text-sm text-[var(--warn)] leading-relaxed"
+            class="mx-4 mb-3 border-l-2 border-[var(--warn)] bg-[var(--warn-bg)] px-3 py-2 flex items-start gap-2.5 text-sm text-[var(--warn)] leading-relaxed"
           >
             <AlertTriangle :size="15" class="shrink-0 text-[var(--warn)] mt-0.5" />
             <div>
@@ -382,7 +351,7 @@ const bandFacts = computed(() => {
           <!-- 待更新提交清单（有差额且有 commit 摘要时展示） -->
           <div
             v-if="(about.update?.behind || 0) > 0 && about.update?.commits?.length"
-            class="mx-4 mb-3 p-3 rounded-lg border border-[var(--astra-brand-line)] bg-[var(--astra-brand-bg)] text-sm"
+            class="mx-4 mb-3 border-l-2 border-[var(--ds-color-brand)] pl-3 py-1 text-sm"
           >
             <p class="font-medium text-[var(--ds-color-brand)] mb-1.5 flex items-center gap-1.5">
               <ArrowUpRight :size="14" class="text-[var(--ds-color-brand)]" />
@@ -419,9 +388,7 @@ const bandFacts = computed(() => {
             </button>
           </div>
 
-          <!-- 结果 -->
-          <!-- 批 70：本页刻意不弹 toast（错误出口一一写进 updateResult），
-               所以这块内联结果就是**唯一反馈**，必须自己通报给读屏器。 -->
+          <!-- 更新结果直接在此通报，本页不弹 toast -->
           <div
             v-if="updateResult"
             class="ab-result"
@@ -534,8 +501,6 @@ const bandFacts = computed(() => {
   gap: var(--ds-space-3);
 }
 @media (min-width: 760px) {
-  /* OKX-only：现在只有一条通道，用 auto-fit 让卡片按可用宽度铺开，
-     不再固定三列、白白留下两条空位。 */
   .ab-channels-grid {
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   }
@@ -544,10 +509,8 @@ const bandFacts = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  padding: var(--ds-space-3);
-  border: 1px solid var(--ds-color-border-default);
-  border-radius: var(--r-card);
-  background: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0;
+  border-top: 1px solid var(--ds-color-border-subtle);
   min-width: 0;
 }
 .ab-channel-head {
@@ -621,11 +584,6 @@ const bandFacts = computed(() => {
   display: flex;
   flex-direction: column;
 }
-/* 批 96：此处原有 `.ab-comp:last-child { border-bottom: 0 }`（末行不封口）——
-   批 90 把行本体并入 `.kv-row` 后，该类名已不在模板里，此条成了**死规则**；
-   「末行不封口」的行为现由原件 `.kv-row:last-child` 统一提供。
-   批 90 的判据只拉黑了 `ab-comp"`（带引号）这种**模板用法**，漏掉了
-   **伪类形态的 CSS 规则**；本批把死 CSS 探针扩展到 scoped 样式后由它抓出。 */
 .ab-comp-name {
   font-size: var(--text-base);
   color: var(--ds-color-text-secondary);

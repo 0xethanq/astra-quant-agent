@@ -385,17 +385,18 @@ onMounted(loadEvolutionAndMemory);
 .st-lesson-list {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-2);
+  gap: 0;
 }
 .st-lesson-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-3);
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-radius: var(--r-ctl);
-  border: 1px solid var(--ds-color-border-subtle);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-3) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
+}
+.st-lesson-row:last-child {
+  border-bottom: 0;
 }
 .st-lesson-text {
   font-size: var(--text-base);

@@ -87,7 +87,7 @@ DEFAULTS = {
 
 RISK_ENV_KEYS = tuple(DEFAULTS.keys())
 
-# ── 单一实例（审计批6）─────────────────────────────────────────────────
+# 单一实例
 # 本文件既能被 `import risk_constants`（scripts/ 在 sys.path 上，交易脚本走这条）
 # 也能被 `import scripts.risk_constants`（仓库根在 sys.path 上，后端/测试走这条）导入。
 # Python 对这两个名字会创建**两个模块对象**，各自独立读一次 .env，于是"单一事实源"
@@ -230,18 +230,10 @@ QUANT_VETO_ENABLED = bool(_env_int("ASTRA_QUANT_VETO_ENABLED", 0) > 0)
 CHANDELIER_4H_EXIT = bool(_env_int("ASTRA_CHANDELIER_4H_EXIT", 0) > 0)
 EVOLUTION_MIN_TRADES = _env_int("ASTRA_EVOLUTION_MIN_TRADES", 0)
 
-# 组合风险总预算（USDT，跨所合算的顶层总闸；0 = 不封顶）。
-# 审计⑫(2026-09-13) 注释正名：旧注释承诺「0=自动按持仓上限×单标的封顶派生」，但执行层
-# 从未实现该派生（裸 getenv，0→None→无顶）——派生公式只存在于 dashboard 的 UI 展示，
-# 属展示启发式而非引擎策略。现引擎侧 budget>0 时按 gross_exposure 跨所合算强制。
+# 组合风险总预算（USDT；0 表示不封顶）
 PORTFOLIO_RISK_BUDGET_USDT = _env_float("ASTRA_PORTFOLIO_RISK_BUDGET_USDT", 0.0)
 
-# 跨所同向合并敞口上限（USDT；0 = 不限制）。
-# 审计 P2-1(2026-09-13)：该键自 US-005 起就写在 settings_store.MANAGED_KEYS（后台可写、
-# 可落 .env），但**全仓 0 个读者** —— 设了等于没设，UI 却把它当风控项。现落地为
-# 下单前判定（`scripts/trader/order_submit.py` 的入场闸门）：同向（base 相同且方向
-# 一致）已开仓名义额 + 本单名义额超过本上限即拒开（不夹取——敞口超限意味着这笔
-# 根本不该发）。
+# 同向合并敞口上限（USDT；0 表示不限制；超限将在下单前入场闸门拒绝开仓）
 MAX_TOTAL_EXPOSURE_USDT = _env_float("ASTRA_MAX_TOTAL_EXPOSURE_USDT", 0.0)
 
 
@@ -254,12 +246,7 @@ def effective_max_positions(pool_size: int) -> int:
     return total, same
 
 
-# ── 两个「绝对封顶 ∩ 权益占比」的 min() 口径（审计 P1-1，2026-09-13）──────────
-# 病灶：同一组公式曾存在三份拷贝——ai_factor_trader 本地两份、astra_backend/execution/sizing
-# 两份、而提示词构建器（ai_brain_trader）压根没做 min()，只写「权益×5% / 权益×30%」，
-# 于是模型看到单标的 1496.82U、日亏 −249.47U，引擎实际执行 600U / −150U（虚高 2.49×/1.66×），
-# 而 SYSTEM PROMPT 却要求模型"一切金额以【本周期风险预算】小节为准"。
-# 现收敛到此：引擎、执行面、提示词共用同一函数，任何一处改动全链路同步。
+# 统一「绝对封顶 ∩ 权益占比」限额口径，确保引擎、执行层与提示词一致
 def effective_daily_loss_limit(usdt_available: float = None) -> float:
     """单日亏损熔断线 = min(绝对封顶, 可用余额 5%)，小资金账户自动收紧。"""
     cap = MAX_DAILY_LOSS_USDT

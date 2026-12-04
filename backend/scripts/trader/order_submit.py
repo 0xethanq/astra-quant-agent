@@ -1,27 +1,4 @@
-"""受保护限价单提交（下单主路径）（B3 抽取·trader 瘦身第九刀，第八十八刀）。
-
-从 `scripts/ai_factor_trader.py` **纯搬家** `submit_protected_limit_order`（198 行）。
-
-## 这一刀为什么最敏感
-
-它是唯一真正**落单**的函数：决策面前置闸（预算原子预留）→
-US-007 环境维合约存在性对账 → 价格锚定 → **入场价穿价幻觉闸** → demo rescale
-→ OKX 直签落地。审计④ 的"穿价幻觉拒单/回踩远挂放行"锚点全在本函数体内。
-
-## 同名注入（11 项）
-
-`route_and_reserve_signal` / `confirm_signal_reservation` /
-`release_signal_reservation` / `record_open_intent` / `okx_rest` / `fetch_ticker` /
-`venue_registry` / `canonical_base` / `current_environment` / `MAX_LEVERAGE` /
-`MIN_LEVERAGE` 同名注入 ⇒ 函数体 AST **零例外全等**（`os` 由本模块自 import）。
-
-⚠️ **源码锚点已同步**：`tests/audit/test_audit_batch2_risk_gates_live.py::
-TestPriceSanityAnchor::test_guard_code_landed_in_submit_path` 原用
-`inspect.getsource(aft)`（整门面）扫三段文本并检查**先后顺序**
-（几何复验 < 穿价闸 < 入场闸门）——搬壳后门面里这三段一个都不在，
-锚改为扫**该域**（`tests/source_scan.combined(..., pkg_name="trader")`），
-并先断言实现确实住在 `order_submit.py`，顺序判据原样保留。
-"""
+"""受保护限价单提交（唯一落单主路径，依赖由门面调用期同名注入）。"""
 from __future__ import annotations
 
 import os
@@ -31,28 +8,7 @@ from typing import Any, Dict, Optional, Tuple
 def _shared_venue_entry_gate(*, venue: str, asset: str, action: str,
                              margin_unclamped: float, leverage: float,
                              confidence: float, current_environment) -> Tuple[bool, str]:
-    """跑一遍**入场闸门**（同向敞口 / 持仓模式体检）。
-
-    ## 这个函数在解决什么（2026-09-28 三所平权审计）
-
-    入场闸门（跨所同向敞口 / 持仓模式体检）此前**只长在已移除的统一执行路由里**，
-    而 OKX 直签路径（`okx_rest.place_order`，不经 router）**一个都没有**。于是出现
-    最坏的一种不对称：
-
-        **OKX 的仓占着跨所敞口上限，OKX 的下单却不查上限。**
-
-    加重情节：提示词对主脑写「跨所同向敞口上限 … 超出执行层拒开」
-    （`scripts/ai_brain_trader.build_risk_budget_lines`）—— 走到 OKX 时是**空头支票**。
-
-    ## 判据单源，IO 在此
-
-    判据全部在 `astra_backend/execution/venue_gate.py::venue_entry_gate`。
-
-    ## 失败语义
-
-    取不到闸门本身（import 失败、敞口核算异常）⇒ **拒单**（fail-closed）。
-    "闸门没上线时放行"等于不设防，与本仓 P0 纪律相反。
-    """
+    """执行入场前场所敞口与持仓模式检查；校验依赖或核算异常时按 fail-closed 拒单。"""
     target = str(venue or "").strip().lower()
     try:
         from astra_backend.execution import check_total_exposure as _check_exposure
@@ -149,12 +105,11 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     venue_registry) -> Tuple[bool, str]:
     """Submit a protected limit order; acceptance is not treated as a fill.
 
-    venue_ctx：US-003 决策面上下文（AI 信号入口单必须带）。带上下文 → 先过选所路由
-    + 预算原子预留，任一失败返回 (False, "路由拒绝/预算预留拒绝: <reason>")，本轮
-    不下单；不带上下文 = 非 AI 信号的通用提交（保留 US-007 listing gate 契约），
-    只 warn 不闸门——新增开仓路径时必须传 ctx。
+    venue_ctx carries the routing/budget reservation context when called from AI signal
+    entry paths; non-AI generic callers without venue_ctx still pass through the contract
+    listing gate.
     """
-    env = current_environment()  # 审计 C2：冻结周期环境单源（同 close 路径）
+    env = current_environment()
     range_plan = venue_ctx.get("demo_range_plan") if isinstance(venue_ctx, dict) else None
     if range_plan and (not env.simulated or env.mode != "demo"):
         return False, "震荡区间边缘策略仅允许在模拟盘执行"
@@ -169,8 +124,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
             except (TypeError, ValueError):
                 return 0.0
 
-        # ---- US-003 决策面前置闸：选所路由 + 预算原子预留（失败即本轮不下单）----
-        # 路由层只认**钱**（张数在此不参与任何推导，见 routing_policy 的说明）。
+        # 决策面前置闸：选所路由与预算原子预留（按保证金/名义额口径）
         _routing = route_and_reserve_signal(
             inst_id, side, price,
             notional_usdt=_ctx_num("notional_usdt"),
@@ -188,10 +142,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         print(f"[US-003 决策面] warn {inst_id} 提交未携带 venue_ctx——"
               f"未经选所路由/预算预留，仅限非 AI 信号通用路径")
 
-    # 环境维合约存在性对账（US-007）：目录拉不到 → fail-open 放行（对账是增强不是闸门）；
-    # 已下架/未上市（如 SUI 在 demo 被下架）→ fail-closed 拒单，reason 透传。
-    #
-    # inst_id 先经 native_symbol_pure 翻译成目标所原生合约码（纯元数据，绝不实例化适配器→零出网）。
+    # 合约存在性对账（listing gate）：目录缺失时 fail-open 放行，确认已下架或未上市则 fail-closed 拒单。
+    # inst_id 通过 native_symbol_pure 映射为原生合约码（纯元数据，零网络请求）。
     try:
         from astra_backend.exchanges.listing import ensure_contract_listed
         native_contract = venue_registry.native_symbol_pure(
@@ -209,7 +161,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     effective_tp = tp_px
     effective_sl = sl_px
 
-    # 审计④(2026-09-13)：现价单次读取，demo rescale 与幻觉锚共用——两次读可互相
+    # 现价单次读取，demo rescale 与幻觉锚共用——两次读可互相
     # 错位，且旧代码只有 simulated+okx 才取价，live/外所永远拿不到锚（裸奔真身）。
     _tick_last_raw = None
     _anchor_last = 0.0
@@ -224,9 +176,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     except Exception as _ae:
         print(f"[价格锚定] warn 现价获取失败，本单跳过锚定/rescale: {_ae}")
 
-    # 2026-11: 主网因子行情 vs 执行所在真实盘口（如 OKX Demo x-simulated-trading: 1）校验。
-    # 若 okx_rest.ticker 可用，真实执行价、点差及模拟盘偏离一律以实际落单盘口为准；
-    # 偏离主网超阈值直接 fail-closed 拒单，避免按主网价格算 SL/TP 却在孤岛模拟盘成交穿价/扫损。
+    # 执行盘口现价偏离与点差校验：优先采信实际落单盘口报价，偏离主网超阈值或点差过大时拒单
     from scripts.risk_constants import trading_parameter
 
     _exec_tick_used = False
@@ -264,7 +214,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         except Exception as _et_exc:
             print(f"[价格锚定] warn 执行盘口 ticker 获取失败，退回主网锚定: {_et_exc}")
 
-    # 2026-12: 执行盘口不利资金费率硬闸门（防止 DEMO 或极端行情单期资金费失血）。
+    # 执行盘口不利资金费率硬闸门
     if callable(getattr(okx_rest, "funding_rate", None)):
         _max_adverse_fr = float(trading_parameter("ASTRA_MAX_ADVERSE_FUNDING_PCT") or 0.0)
         if _max_adverse_fr > 0:
@@ -321,7 +271,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
                             if effective_tp >= effective_px:
                                 effective_tp = round(effective_px * 0.96, prec)
         except Exception as _rsc_exc:
-            # ⚠️ 第二百二十九刀：这里原来是**静默 `pass`** —— 沙盒报价重算一旦出 bug，
+            # 这里原来是**静默 `pass`** —— 沙盒报价重算一旦出 bug，
             # 交易照旧发出而**没有任何痕迹**（"算不出来 ≠ 没这回事"）。行为不变
             # （仍按原价/已算出的值提交、仍不阻断），但必须出声。
             print(f"[demo rescale] warn {inst_id} 沙盒报价重算失败，按当前值提交: {_rsc_exc}")
@@ -359,25 +309,12 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
             release_signal_reservation(_reservation, "市价锚定缺现价")
             return False, f"市价锚定拒绝: {_mk_rej}"
         effective_px, effective_tp, effective_sl = _anchored
-        # ⚠️ 审计留痕：**上游拿不到这三个值**。`entry_execution.py` 组装的通知
-        # （`entry_action_message`）用的是**计划价** TP/SL，与交易所实收的保护价不同；
-        # 而 trader 子进程的 stdout 由 gateway 调度器 `capture_output=True` 只留末尾
-        # 2000 字符 ⇒ 这行 print 不保证存活。故它只是**尽力留痕**，权威记录要靠
-        # 「通知里的 TP/SL 是计划值」这一事实本身（已在 notifications 侧文档化）。
+        # 记录市价锚定前后保护价变更日志（上游通知正文沿用计划价）
         print(f"[市价锚定] {inst_id} 现价={_anchor_last:g} "
               f"计划TP={_plan_tp:g}/SL={_plan_sl:g} → 实提TP={effective_tp:g}/SL={effective_sl:g}")
 
-    # 通知复用：把**实际提交**的三价写回 `venue_ctx`（上游 `entry_execution.py`
-    # 组装通知时读它）。市价档重锚后上游手里的 `limit_px/tp_px/sl_px` 已是**计划值**，
-    # 与交易所实收不同 —— 2026-09 实测：ADA 空单通知写 TP=0.24/SL=0.2624，
-    # 交易所实收 TP=0.2391/SL=0.2614（这笔只差 0.4%，因为计划价恰在现价附近）。
-    # 计划价离现价越远偏差越大：计划是回踩挂单时，通知里的止损会落在**真实成交价的
-    # 错误一侧**（多单计划 100000/现价 110000 ⇒ 通知说 SL=95000，实收却是 104500），
-    # 看通知会误以为"止损已被击穿"。故这里无条件回写（限价档即原值，逐位不变）。
-    # ── 止盈宽度平滑收窄 ────────────────────────────────────────────────────
-    # 该夹取此前只长在已移除的统一执行路由里，OKX 直签路径没有 ⇒
-    # 同一条 AI 决策被其它场所收窄、选中 OKX 却不会。现在 OKX 是唯一场所，
-    # 夹取就在这里做一次（锚定后的 `effective_tp`），与实际发单方一致。
+    # 将实际提交的三价回写到 venue_ctx，供上游通知复用
+    # 止盈宽度平滑收窄（按实际锚定后的 effective_tp 裁剪）
     try:
         from scripts.trader.brackets import clamp_take_profit_width
         _tp_prec = len(str(effective_px).split(".")[1]) if "." in str(effective_px) else 2
@@ -431,12 +368,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         release_signal_reservation(_reservation, "核心安全复验拒绝")
         return False, f"最终订单核心安全复验拒绝: {reason}"
 
-    # 审计④(2026-09-13)：LLM 幻觉入场价锚定——几何/R:R 只验 entry/tp/sl 相互关系，
-    # 从不比对现价。危险形态是「穿价」：BUY 限价挂在现价上方 → 即时成交于意外价，
-    # 而配套 SL 触发价锚在幻觉 entry 上、相对真实成交价可能即刻触发 → 开-秒平循环
-    # 放血（demo+okx 有 5% rescale 兜底，live 此前裸奔）。回踩方向的远挂单
-    # 是合法策略（不穿价即放行，OKX 侧 4 分钟超时撤兜底）。_anchor_last 来自上方
-    # 单次读价；取价失败不阻断（行情断时黑天鹅哨兵/熔断已另行 fail-closed），但必吼。
+    # 价格锚定校验：拒绝穿价限价单及显著偏离当前现价的异常报价
     if _anchor_last > 0 and effective_px > 0:
         _cross_pct = trading_parameter("ASTRA_MAX_PRICE_CROSS_PCT")
         _far_pct = trading_parameter("ASTRA_MAX_PRICE_FAR_PCT")
@@ -456,10 +388,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
             release_signal_reservation(_reservation, "价格锚定拒绝")
             return False, f"价格锚定拒绝: {_rej}"
 
-    # ── 入场闸门（同向敞口 / 持仓模式）────────────────────────────────────────
-    # OKX 直签（`okx_rest.place_order`）不经过任何统一执行路由，必须在这里补跑，
-    # 否则就会出现审计发现的那处不对称：**OKX 的仓占着敞口上限、OKX 的下单却不查上限**。
-    # 判据本身在 `astra_backend/execution/venue_gate.py`，此处只备 IO。
+    # 入场闸门：同向敞口与持仓模式校验（实现见 astra_backend/execution/venue_gate.py）
     _gate_ok, _gate_why = _shared_venue_entry_gate(
         venue=target_venue,
         asset=canonical_base(inst_id),
@@ -475,10 +404,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
             release_signal_reservation(_reservation, "入场闸门拒绝")
         return False, f"入场闸门拒绝: {_gate_why}"
 
-    # 审计④5(2026-09-13)：OKX 直下路径从不落 AI 裁决杠杆——张数按 ai_lever 折算，
-    # 但账户档位不变 → 实际保证金/强平价按旧档算，风险模型与实况脱节（净模式或
-    # 10x 旧档可把 3x 计划仓的强平价拉得极近）。best-effort 发单前对齐档位：失败仅
-    # warn 不阻断（保护腿/张数/几何已定，杠杆只影响保证金效率，绝不因此裸奔）。
+    # 发单前按裁决杠杆同步账户持久档位（best-effort，失败仅告警不阻断发单）
     _want_lever = 0.0
     if isinstance(venue_ctx, dict):
         try:
@@ -526,22 +452,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     else:
         entry_px = None if ord_type == "market" else effective_px
 
-    # ── OKX 发单量：从**保证金**换算 ──────────────────────────────────────────
-    # 2026-09-28（用户拍板「交易全改成保证金和杠杆」）。
-    #
-    # 此前 OKX 用的是调用方按【保证金闸门夹取**之前**】算出的张数，而闸门结果
-    # `venue_ctx` 里的 margin_usdt 此前只被已移除的多所路径消费 ⇒ **同一把闸门对
-    # OKX 形同虚设**：AI 计划额 / 权益占比 / 单标的封顶任一小于"张数隐含额"时，
-    # OKX 却仍按夹取前的大张数下单。
-    #
-    # 现在 OKX 在场所边界从钱反推（`quote_qty_to_native` 的 OKX 等价式）：
-    # **意图是钱，原生数量只在边界出现一次**。
-    #
-    # 等价性：闸门**未**夹取时 `margin == size_implied == size×ctVal×px/lever`，
-    # 反推得到同一张数（逐位相同）；夹取时反推得到**更小**的张数 —— 那正是本修法
-    # 的目的（见 `tests/trading/test_okx_margin_derived_size.py` 的网格对拍）。
-    #
-    # `venue_ctx` 缺失（非 AI 通用通路）时保留调用方给的张数：那条路径本就没有保证金。
+    # 在交易所边界由已夹取的保证金/杠杆换算实际下单张数（缺失 venue_ctx 时沿用调用方传入张数）
     _okx_size_from_margin = None
     if isinstance(venue_ctx, dict):
         # 垃圾数值一律视同"没给"（与上方路由段同规则）：不抛，退回调用方给的张数。

@@ -1,12 +1,7 @@
 export interface AccountSummary {
-  // 第一百九十八刀删除：`margin_ratio` / `trend_direction` 全仓**无生产者**（后端从不发、
-  // 前端也没人读）⇒ 类型不该承诺不存在的东西（要恢复请先在后端真的发出来）。
-
   total_eq: number
   avail_eq: number
-  // 该快照取自哪一档（`dashboard_cache.py` 按 OKX 实际档位写入 "demo"/"live"）。
-  // 消费点：`KpiRibbon` 的单所回落闸 —— 快照档位必须与用户所选档位一致，
-  // 否则会把模拟盘余额当成实盘总权益显示。
+  /** 数据快照所属资金环境（demo / live），供 KpiRibbon 单所回落校验 */
   environment?: string
   cash_bal?: number
   upl?: number
@@ -29,8 +24,6 @@ export interface PositionItem {
   lever: string
   margin: string
   margin_usdt?: number
-  // 第一百九十八刀删除 `margin_source`：后端发的键是 **`marginSource`**（驼峰，
-  // 见 dashboard_payload/factors.py），蛇形这份全仓无人读 ⇒ 死声明。
   notional_usdt?: number
   avgPx: string
   last: string
@@ -48,8 +41,7 @@ export interface PositionItem {
   cloud_oco_verified?: boolean
   protectionStatus?: string
   protectionCoveragePct?: number
-  //: 保护腿**触发价类型**（第一百六十七刀后端新增）：`mark`/`last`/`index`；
-  //: `'unknown'` = 腿在但该所未上报；`null`/缺省 = 没有该类腿（≠ 未上报）
+  /** 保护腿触发价类型（mark / last / index；'unknown' 表示已挂单但未上报；null 表示无该腿） */
   protectionSlTriggerPxType?: string | null
   protectionTpTriggerPxType?: string | null
   slTriggerPx?: number | string
@@ -108,12 +100,7 @@ export interface InstrumentFactor {
   stop_loss_price?: number
   risk_reward_ratio?: string
   reason?: string
-  /**
-   * ★ 2026-10 三态可观测性：把「模型主动观望 / 物理层拦单 / 模型漏答」分开。
-   * `decision_source === 'omitted'` = 该标的压根没出现在模型响应里（契约允许省略），
-   * 后端按 fail-closed 兜底为 WAIT —— 它**不是**模型的裁决，展示上必须区分。
-   * 缺字段（旧缓存）按 `model` / `false` 处理，向后兼容。
-   */
+  /** 区分模型裁决('model')与未出现在响应里的默认观望('omitted')，展示层严禁混淆 */
   decision_source?: 'model' | 'omitted'
   gate_blocked?: boolean
   gate_reason?: string
@@ -124,16 +111,11 @@ export interface InstrumentFactor {
   market_regime?: string
   atr_pct?: number
   adx_1h?: number
-  /**
-   * ★ 2026-10：原 `calculus`（velocity/accel/jerk/impulse）随数理系统退场，
-   * 换成 7 梯队里前端真正会看的五块。数值字段缺失为 `null`/`undefined`，
-   * 枚举字段缺失为 `"--"` —— 展示层一律按「未知」渲染，**不得填假 0**。
-   */
+  /** 数值缺失时为 null/undefined，枚举缺失为 "--"，展示层按未知渲染不得填 0 */
   momentum?: {
     macd_hist_1h?: number | null
     macd_accel_1h?: number | null
-    /** ★ 2026-10：归一化口径（占现价 %）。绝对 MACD 是价格单位，两位小数下
-     *  低价币会显示成 -0.00/0.00（看着像"没有动能"）⇒ 展示与排序都用这两个键。 */
+    /** 占现价百分比的归一化 MACD（避免低价币两位小数显示为 0.00） */
     macd_hist_pct_1h?: number | null
     macd_accel_pct_1h?: number | null
     macd_momentum_state?: string
@@ -192,7 +174,7 @@ export interface InstrumentFactor {
     stop_loss_price: number
     risk_reward_ratio: string
     summary_reason: string
-    /** 2026-10 三态：`model` 模型给出裁决 / `omitted` 该标的未出现在模型响应里 */
+    /** 裁决来源：model=模型给出，omitted=模型未覆盖该标的 */
     decision_source?: 'model' | 'omitted'
     /** 物理层是否拦下了模型的开仓意图（拦单时 `gate_reason` 有原文） */
     gate_blocked?: boolean
@@ -210,7 +192,7 @@ export interface InstrumentFactor {
 }
 
 /**
- * US-004 · 账户区组合风险行（/api/all 顶层 portfolio_risk；US-001 预留层口径）。
+ * 账户区组合风险行（/api/all 顶层 portfolio_risk）。
  * 任一字段 null/缺失 = 未知，前端显「--」，严禁填假 0。
  */
 export interface PortfolioRiskRow {
@@ -232,11 +214,6 @@ export interface LLMRuntime {
   reasoning_effort: string
   api_format: string
 }
-
-// ★ 2026-10 已退役：`MarketRegimeData`（全市场宏观体制）随退役数理引擎一并移除。
-//   该块的数据源是已退役的 `calculus_engine`→`calculus/regime.py`，且缺数据时凭空编结论
-//   （写死 `atr_pct=1.5`/`adx=20.0` 兜底；实盘 `calculus` 块已不存在）。提示词与看板
-//   两处都已停用 ⇒ 后端不再签发该字段，前端也不再声明它（跨层契约门会强制两边一致）。
 
 export interface DashboardResponse {
   timestamp: string

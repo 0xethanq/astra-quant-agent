@@ -32,15 +32,7 @@ export function fmtPct(v: number | null | undefined, digits = 2, signed = true):
   return `${signed && n > 0 ? '+' : ''}${n.toFixed(digits)}%`;
 }
 
-/** 价格自适应精度：大数 2 位、小币 4~6 位
- *
- * 批 20：**0 视为「无值」→ `--`**。
- * 旧实现把 0 当普通数字，`abs < 0.01` 落到 6 位精度，于是台账/持仓/矩阵里
- * 缺数据的行渲染成 `0.000000` —— 既占位又像真值（实测 34 笔台账里有多行如此）。
- * 加密资产不存在价格恰为 0 的标的，故 0 与 null / NaN 同档处理。
- * 精度档保持不变：≥1000→2 / ≥10→3 / ≥1→4 / ≥0.01→5 / 其余→6。
- * 该规则由 `tests/format.test.mjs` 钉住。
- */
+/** 价格自适应精度（>=1000 保留 2 位，小币 4~6 位；0 / null / NaN 统一返回 '--'） */
 export function fmtPrice(v: number | string | null | undefined): string {
   const n = Number(v);
   if (!Number.isFinite(n) || n === 0) return '--';
@@ -129,13 +121,7 @@ export function fmtHM(input: TimeInput): string {
   return p ? `${p.hour}:${p.minute}` : '--';
 }
 
-/**
- * 置信度 → 档位（未校准概率不展示裸数字，悬停/详情给原值）。
- *
- * 批 76：原先还返回一个中文 `label`（高/中/低），**全站无人使用** ——
- * `ConfBadge` 一直用 `t('common.conf.<tier>')` 自己取词。
- * 这个死字段是一颗隐雷：将来谁读了它就会在英文界面渲染出中文，故删掉。
- */
+/** 置信度转展示档位（文案由组件经 common.conf.<tier> 本地化） */
 export function confTier(v: number | null | undefined): { tier: 'high' | 'mid' | 'low' } | null {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) return null;

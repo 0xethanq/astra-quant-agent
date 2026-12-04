@@ -31,15 +31,13 @@ class JobSpec:
 
 
 JOBS = (
-    # trader 超时 840→1260s：投委会新预算 240s + 网关故障时单模型内部重试链(~600s)
-    # 最坏 ~1150s，840s 会把整周期腰斩且连降级透明记录都写不出（2026-09-10 05:00 实测）
+    # trader 周期超时留足投委会预算与单模型重连裕度
     JobSpec("trader", "ai_factor_trader.py", 15 * 60, 1260),
     JobSpec("factor_library", "factor_library.py", 60, 55),
     JobSpec("news", "news_sentiment_harvester.py", 10 * 60, 300, offset_seconds=180),
     JobSpec("history_ingest", "backtest/ingest_history.py", 6 * 60 * 60, 300, offset_seconds=240,
             args=("--incremental", "--bars", "1m,15m,1H,4H", "--mark-prices", "--oi-history")),
-    # 而 OI 重建本身是 5m 粒度、提示词每 15 分钟才消费一次 ⇒ 10 分钟足够新鲜（引擎侧
-    # 30 分钟才算 stale，留 3 倍余量）。超时 300s 给慢网络留头。
+    # OI 数据以 5m 粒度重建，每 6 小时增量回填一次即可保持 30m 鲜度门槛以内
     JobSpec("daily_briefing", "daily_summary_and_backup.py", None, 600, "briefing_times", ("08:00", "20:00")),
     JobSpec("self_improvement", "self_improvement_engine.py", None, 1200, "self_improvement_times", ("02:00", "08:00", "14:00", "20:00")),
 )

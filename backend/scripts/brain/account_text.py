@@ -1,43 +1,4 @@
-"""在途持仓 / 挂单的提示词文本渲染（结构优化阶段 4·B3 第三十刀）。
-
-原样搬自 `scripts/brain/prompt.py::construct_full_market_prompt` 的两段文本装配
-（`pos_lines` 28 行 + `pending_lines` 33 行）。
-
-## 这两段在做什么
-
-把账户的**在途持仓**与**在途未成交挂单**渲染成给模型看的文本块。
-两段都有一条**"缺失 vs 空"的三态语义**，这是本刀最要紧的不变量：
-
-| 入参 | 渲染结果 |
-|---|---|
-| `None` | `[MISSING_CONTEXT:...]` —— **上下文没给**（调用方漏传） |
-| `[]`（空列表） | 「当前无任何在途持仓敞口 (100% 现金空仓状态)」—— **确实是空仓** |
-| 非空 | 逐条列举 |
-
-**两者绝不能合并**：`None` 是"我不知道"，`[]` 是"确定没有"。
-把它们渲染成同一句话，模型就会把"上下文缺失"误读成"空仓"，进而放大仓位。
-
-## 四处易错点（均原样保留）
-
-1. **持仓的利润描述是"正反两个分支"**：
-   多头看 `hwm`（历史最高）、空头看 `lwm`（历史最低），
-   且**各有三重合条件**（方向、极值相对开仓价的方位、开仓价 > 0）。
-   两个分支的"回撤"分母**不同**：多头是 `(hwm - entry_px)`，
-   空头是 `(entry_px - lwm)`。
-2. **挂单方向串有 `reduce_only` × 买卖 × 限价/市价 共 8 种组合**，
-   且**非 reduce_only 分支的"买"判据不含 ordType**（`side_raw == "buy"` 即算买多），
-   而"卖"判据含（`ord_type != "market"` 才是限价卖空）。
-   这正是容易写错的地方：`reduce_only` 与普通单的**判定不对称**。
-3. **价格展示有"0 视同未填"**：`px` 为空串**或**字面 `"0"` → 市价单显示「市价」，
-   否则 `--`。
-4. **`int(o.get("cTime", 0) or 0) / 1000.0`**：毫秒转秒，且**先 `or 0`**
-   （`None` 与 `""` 都要能兜住），`<= 0` 时显示 `--`。
-
-## 与门面的分工
-
-`build_position_lines` 需要 `safe_float`（浮点兜底）与 `tz_bj`（挂单时间格式化），
-两者**由调用方传入** —— 不 import 期绑定，见 `astra_backend/README.md` §5。
-"""
+"""在途持仓与挂单的提示词文本渲染（区分 None 上下文缺失与 [] 真实空仓，依赖由调用方注入）。"""
 
 from __future__ import annotations
 
@@ -47,7 +8,7 @@ __all__ = ["build_position_lines", "build_pending_order_lines"]
 
 
 def _orphan_legs_text(p: Dict[str, Any]) -> str:
-    """该所**孤儿保护腿**的提示词片段（第一百七十六刀）。
+    """该所**孤儿保护腿**的提示词片段。
 
     为什么值得告诉模型：孤儿腿是 `reduceOnly` 条件单 —— 同币**再开仓**后，价格触及
     **旧触发价**时会真的减掉新仓。模型据此可以避开"在有旧触发价的币上开新仓"这类坑。
@@ -73,7 +34,7 @@ def _orphan_legs_text(p: Dict[str, Any]) -> str:
                      "：同币再开仓时**可能按旧触发价减仓**，须人工核对")
     if unattributed:
         parts.append(f"归属不可判定 {len(unattributed)} 条（一律不碰）")
-    # 第一百八十一刀：与面板/指标同口径 —— 两种 mismatch 的**语义不同**，必须分开说：
+    # 与面板/指标同口径 —— 两种 mismatch 的**语义不同**，必须分开说：
     # 反向腿保护不了本仓（不计覆盖），量不符的腿却**正在充当覆盖**（归属存疑）。
     if side_mism:
         parts.append(f"方向与本仓不符 {len(side_mism)} 条（**不计入覆盖**；可能是旧仓或手单）")
@@ -111,14 +72,7 @@ def build_position_lines(active_positions_detail: Optional[List[Dict[str, Any]]]
             cur_px = safe_float(p.get('markPx') or p.get('lastPx') or entry_px)
             hwm = safe_float(p.get('highWaterMark', 0))
             lwm = safe_float(p.get('lowWaterMark', 0))
-            # ⚠️ 第一百一十九刀：原写法是 `p.get(k, 默认)` —— **键存在但值为 None 时
-            # 回退不生效**，于是把字面量 `None` / 假的 `--` 喂给模型。
-            # 真机实测（`data/dashboard_last_good.json` 里的一条历史持仓行）：
-            #   `trailingStopPx: None` 而 `trailingSl: 9.025`、`exchangeTp: 8.365`、
-            #   `stage_desc: None` 而 `stageDesc: '云端双腿防护中'`
-            # ⇒ 模型被告知"动态止损线: -- / 目标止盈: -- / 状态: None"，
-            # 而交易所那笔空仓**确实挂着** SL 9.025 + TP 8.365（云端双腿）。
-            # 一律改成 `or` 链：空值继续往真实来源回退，最后才给 `--`。
+            # 依次回退读取保护止损、目标止盈与阶段描述（过滤 None 占位）
             tp_px = p.get('takeProfitPx') or p.get('exchangeTp') or '--'
             stage_desc = p.get('stage_desc') or p.get('stageDesc') or '持有监控中'
 
@@ -150,7 +104,7 @@ def build_position_lines(active_positions_detail: Optional[List[Dict[str, Any]]]
             # 止损线同样走 `or` 链（trailingStopPx → trailingSl → exchangeSl → `--`）
             sl_px = (p.get('trailingStopPx') or p.get('trailingSl')
                      or p.get('exchangeSl') or '--')
-            # 保护判据（第一百一十八刀起面板持仓就带）：让模型的态势认知
+            # 保护判据：让模型的态势认知
             # 与交易所事实一致 —— 缺口要显式说出来，不可判定**不得**含糊成"已保护"。
             _prot_txt = _protection_text(p)
             _venue_key = str(p.get("venue") or "OKX").upper()
@@ -182,7 +136,7 @@ def build_position_lines(active_positions_detail: Optional[List[Dict[str, Any]]]
     return "\n".join(pos_lines)
 
 
-#: 触发价类型 → 中文（第一百六十七刀）。交易所上报什么就说什么，不做二次推断。
+# 触发价类型 → 中文。交易所上报什么就说什么，不做二次推断。
 _TRIGGER_TYPE_TEXT = {"mark": "标记价", "last": "最新成交价", "index": "指数价"}
 
 _PROTECTION_TEXT = {
@@ -210,19 +164,14 @@ def _protection_text(p: Dict[str, Any]) -> str:
     pct = p.get("protectionCoveragePct")
     _has_pct = isinstance(pct, (int, float))
     if status == "partially_protected":
-        # ⚠️ 第一百二十一刀：修我自己上一刀造出的**自相矛盾文案**。
-        # OKX 的判据里 `partially_protected` 的含义是"有匹配腿，但不是满量 SL+TP 双腿"
-        # （`algo_protection`：`fully_protected` 要求同一腿同时有 SL 与 TP）——
-        # 于是"只有满量止损、没有止盈"这种**下行已全覆盖**的仓也会落到这一档，
-        # 而覆盖率是 100% ⇒ 旧文案渲染成「部分保护（覆盖不足） 100%」，自相矛盾。
-        # 现在按覆盖率分开说：满量只缺止盈腿 / 止损只覆盖 X%。
+        # 按实际覆盖率细分部分保护文案（满量只缺止盈腿 / 止损覆盖百分比）
         if _has_pct and float(pct) >= 99.9:
             txt = "部分保护（止损满量但缺止盈腿）"
         elif _has_pct:
             txt = f"部分保护（止损仅覆盖 {float(pct):g}%）"
     elif _has_pct and status != "unprotected":
         txt += f" {float(pct):g}%"
-    # 第一百六十七刀：**按什么价触发**（OKX `slTriggerPxType`）。
+    # **按什么价触发**（OKX `slTriggerPxType`）。
     # 与触发价本身同等重要：按最新成交价触发的止损，一根插针就能打掉；
     # 读不到就说"未上报"（**不填**我们期望的类型，也不假装知道）。
     _sl_type = str(p.get("protectionSlTriggerPxType") or "").strip().lower()
@@ -256,7 +205,6 @@ def build_pending_order_lines(pending_orders_detail: Optional[List[Dict[str, Any
             c_time_str = datetime.datetime.fromtimestamp(c_ts, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S") if c_ts > 0 else "--"
             inst_id = o.get("instId", "")
             side_raw = str(o.get("side", "")).lower()
-            # 审计D(2026-09-13)：死局部清除——pos_side 从未参与下方展示/判定
             reduce_only = str(o.get("reduceOnly", "false")).lower() == "true"
             ord_type = str(o.get("ordType", "limit")).lower()
 
@@ -267,10 +215,7 @@ def build_pending_order_lines(pending_orders_detail: Optional[List[Dict[str, Any
 
             raw_px = str(o.get("px") or "").strip()
             px_val = raw_px if raw_px and raw_px != "0" else ("市价" if ord_type == "market" else "--")
-            # ⚠️ 2026-09-28 口径统一：提示词只说**保证金**（钱），不再说「张」。
-            # 三所数量单位不同、各币种合约面值算法也不同，模型看到"5 张"无从判断规模。
-            # 保证金由上游 `ai_brain_trader.fetch_pending_orders_list` 算好附在
-            # `margin_usdt` 上；取不到就写 `--`，**绝不回落张数**。
+            # 统一使用上游计算的保证金字段（缺失时显示 "--"，不回退张数）
             _m = o.get("margin_usdt")
             try:
                 _m_f = float(_m) if _m is not None else 0.0

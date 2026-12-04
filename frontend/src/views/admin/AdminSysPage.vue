@@ -1,33 +1,6 @@
 <script setup lang="ts">
-/**
- * `embedded`（2026-09-30 后台精简）：本页被吸收为宿主页的一个页签时为真。
- * 宿主页负责大标题与页签标签，本页 PageHeader 降级为紧凑行（说明收起），
- * 但 #actions 里的按钮原样渲染 —— 被吸收页的按钮一个都不能丢。
- */
+/** 管理员账号与权限配置页（embedded=true 时作为子页签渲染；非超管跳过用户列表拉取） */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
-/**
- * AdminSysPage.vue · 管理员账号与权限工位
- * ---------------------------------------------------------------------------
- * 骨架（推倒重来）：
- *   旧 = 一张改密卡 + 一张账号 DataTable 卡（**6 处内联三元样式**）
- *        + **手写 fixed 遮罩新建弹窗** + 非超管的虚线占位块
- *        + 无骨架、无错误态、无空态
- *   新 = 共享 PageHeader（治理徽章 + 刷新）
- *        → **账号状态带**（账号总数 / 正常启用 / 已停用 / 已锁定）
- *        → **修改密码面板**（3 字段 + 会话说明）
- *        → **管理员账号行式清单**（账号 · 角色 · 状态 · 最近登录 · 操作）
- *        → **BaseDialog 新建管理员**
- *
- * 后端契约（逐字未改）：
- *   GET  /api/v1/admin/users                    → { users:[...], current_user_id }
- *   POST /api/v1/admin/users                     { username, password, role }
- *   PUT  /api/v1/admin/users/{id}/password       { current_password, new_password }
- *   PUT  /api/v1/admin/users/{id}/enabled        { enabled }
- *   POST /api/v1/admin/users/{id}/unlock         { confirmation: 'UNLOCK ADMIN {id}' }
- *
- * ⚠️ 权限门禁逐字保留：`load()` 对非超管**直接 return**（不请求）；列表与新建入口同样受 `isSuperadmin` 约束。
- * ⚠️ 输入校验逐字保留：新密码 ≥12 位；创建时账号名 ≥3 位且初始密码 ≥12 位。
- */
 import { fmtDateTime } from '../../utils/format';
 import { useToast } from '../../composables/useToast'
 import { useConfirm } from '../../composables/useConfirm'
@@ -49,7 +22,6 @@ const { api } = useApi()
 const auth = useAuthStore()
 
 const users = ref<any[]>([])
-/** 批 24：账号列表拉取失败的原因（页面上保留错误 + 重试，不再只靠 toast） */
 const loadError = ref('')
 const currentUserId = ref<number>(0)
 // Password form
@@ -68,10 +40,6 @@ const creating = ref(false)
 const createError = ref('')
 const createReady = computed(() => newUsername.value.trim().length >= 3 && newPasswordForCreate.value.length >= 12)
 
-// F2：统一错误出口（error → toast，与原实现一致）。
-// 批 71：原实现的 `loading` 是**死状态**（模板从不渲染，故此前只取 run）。
-// 现在错误块的重试按钮真的需要忙碌态了 —— 不绑会让用户连点两次、
-// 发出两个并发请求，且期间界面毫无反馈 —— 所以把 busy 取回来并绑到按钮上。
 const { run: load, busy: loading } = useAsyncAction(async () => {
   if (!auth.isSuperadmin) return
   loadError.value = ''
@@ -138,7 +106,6 @@ async function toggleEnabled(u: any) {
 }
 
 async function unlockUser(u: any) {
-  // 批C(2026-09-13)：prompt() → 项目确认服务，短语逐字输入（对齐后端 `UNLOCK ADMIN {user_id}`）
   const _ok = await ask({
     title: t('admin.adminsys.msgs.unlockPrompt', undefined, { name: u.username, id: u.id }),
     danger: true,
@@ -278,9 +245,6 @@ onMounted(load)
       <!-- 非超管：无权限视图 -->
       <BaseEmpty v-if="!auth.isSuperadmin" :text="t('admin.adminsys.users.superadminOnly')" :icon="ShieldAlert" />
 
-      <!-- 批 24：取账号列表失败时，此前只弹一个转瞬即逝的 toast，
-           users 保持 []，于是页面显示「暂无管理员账号」——把**接口故障**说成**没有账号**，
-           超管回到这个页面会以为账号被清空了，且没有重试入口。 -->
       <div v-else-if="loadError" role="alert" class="state-block is-error">
         <span class="state-icon"><AlertTriangle :size="17" /></span>
         <p class="state-title">{{ t('common.loadFailed') }}</p>
@@ -401,7 +365,6 @@ onMounted(load)
         <button type="button" class="btn btn-ghost btn-sm" @click="createVisible = false">
           {{ t('admin.adminsys.create.cancel') }}
         </button>
-        <!-- 批 115：表单已挂 @submit.prevent="createUser"，type="submit" 按钮无需再挂 @click，避免单次点击触发两次创建请求 -->
         <button class="btn btn-primary btn-sm" type="submit" form="as-create-form" :disabled="creating || !createReady">
           <Loader2 v-if="creating" :size="13" class="animate-spin shrink-0" />
           <Plus v-else :size="13" />

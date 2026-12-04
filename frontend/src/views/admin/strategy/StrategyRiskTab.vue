@@ -427,13 +427,11 @@ async function saveRisk() {
   flex-direction: column;
   justify-content: space-between;
   gap: var(--ds-space-3);
-  padding: 20px;
-  border-radius: var(--r-ctl);
-  border: 1px solid var(--ds-color-border-subtle);
-  background-color: var(--ds-color-bg-surface-inset);
+  padding: var(--ds-space-4) var(--ds-space-2);
+  border-top: 1px solid var(--ds-color-border-subtle);
 }
 .st-suite-card.is-active {
-  border-color: var(--accent-line);
+  border-top: 2px solid var(--ds-color-brand);
   background-color: var(--astra-brand-bg);
 }
 .st-suite-top {
@@ -491,9 +489,8 @@ async function saveRisk() {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  padding: var(--ds-space-3);
-  border: 1px solid var(--warn-line);
-  border-radius: var(--r-ctl);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-left: 2px solid var(--warn);
   background-color: var(--warn-bg);
 }
 </style>

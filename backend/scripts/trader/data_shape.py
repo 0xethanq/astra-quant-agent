@@ -1,22 +1,4 @@
-"""生产数据产物的**形状校验**（第 49 刀从测试搬进运行时）。
-
-出处与用法见 `docs/FAILURE_SEMANTICS.md`：本模块负责手册里"**读到了、但形状不对**"
-那一半 —— 形状不合规会让下游做错决策，或在**周期中途**抛异常（其后相位整段跳过）。
-
-分两层：
-
-| 层 | 判据 | 后果 |
-|---|---|---|
-| 测试层（`tests/core/test_live_artifact_shape.py`） | 活体文件形状 + 永久负例 | 提交前拦住 |
-| 运行时层（`cycle_stages.data_shape_preflight_stage`） | 周期开跑前**只读预检**并打印 | 运行时**尽早、指名**暴露 |
-
-⚠️ 运行时层刻意**只警告、不阻断**：加载侧的 fail-closed 已经负责行为（意图读不出来 ⇒
-不撤单 + 禁新开仓；追踪器读不出来 ⇒ 拒绝覆盖），预检负责的是**让人看见**那些
-"读得到但会被静默忽略"的形状问题（典型：追踪器键名拼写不合约定 ⇒ 水位静默丢失）。
-
-判据只钉**代码自己保证的结构不变量**（类型/键名/单调性），不钉业务取值；
-每条违规都带**下游后果**，便于直接定位影响面。
-"""
+"""生产数据产物的只读结构校验，供周期预检输出违规条目及影响说明，不阻断运行流程。"""
 from __future__ import annotations
 
 import json
@@ -77,8 +59,7 @@ def validate_trackers(raw):
                            "`int(tracker.get(\"scale_count\", 0))` 会 TypeError（周期中途中断）")
         for num_key in ("trailingStopPx", "highWaterMark", "lowWaterMark",
                         "takeProfitPx", "entryTs",
-                        # 2026-10：初始止损距离**冻结**，是自进化 MFE/MAE 的 1R 分母。
-                        # 非数值会让 `abs(entry - stop)` 抛 TypeError（平仓证据组装中断）。
+                        # initialStopPx 为冻结初始止损价（自进化 MFE/MAE 的 1R 分母）
                         "initialStopPx"):
             if num_key in t and t[num_key] is not None:
                 v = t[num_key]

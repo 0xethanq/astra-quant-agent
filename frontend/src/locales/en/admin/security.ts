@@ -160,12 +160,10 @@ export const enAdminSecurity = {
   loadingPositions: 'Reading positions and orders…',
   period: '.',
 
-  // ── added by the rebuild (batch 10) ──
   bandVenues: 'Venues connected',
   healthOk: 'All available',
   healthDegraded: 'Partially degraded',
-  // 2026-09-30: health roster is projected from instrument pool x live market evidence.
-  // Missing/stale snapshot => symbols count as unknown; never upgraded to green.
+  // Projected from instrument pool x live market evidence; missing/stale -> unknown
   healthUnknownBadge: '{count} unverified',
   healthUnknownNote: 'Market snapshot is missing or stale, so these counts are unverified (not a symbol failure); the next cycle re-checks automatically.',
   routingEffectiveTitle: 'Currently effective',
@@ -224,20 +222,16 @@ export const enAdminSecurity = {
   autoCoordDesc: 'Best execution mode (scoring + hysteresis): dynamically compares depth and fees on the ready OKX venue.',
   splitCoordDesc: 'Split allocation mode: OKX split plans are recorded with decision evidence; execution settles on the chosen tier.',
   preferredConflictWarn: 'Conflict Warning: Manual lock is set to [{venue}], but OKX lacks valid credentials or open execution in the current environment. Decision signals will be blocked (fail-closed). Switch to "No manual preference" or configure OKX first.',
-  // ── batch 44: accessible name for the tablist ──
   tabsLabel: 'Security configuration view switcher',
-  // ── batch 46: per-field accessible names for the credential trios ──
   liveKeyAria: 'Live API key',
   liveSecretAria: 'Live secret key',
   livePassAria: 'Live passphrase',
   demoKeyAria: 'Demo API key',
   demoSecretAria: 'Demo secret key',
   demoPassAria: 'Demo passphrase',
-  // ── batch 46: password placeholders used to be hardcoded English ──
   phSecretKey: 'Secret Key',
   phPassphrase: 'Passphrase',
   phApiSecret: 'API Secret',
-  // ── batch 67: mxForm credential/phrase fields had a visible label but no accessible name ──
   instAria: 'Instrument ID',
 
   // Strategy Plaza Live Sharing

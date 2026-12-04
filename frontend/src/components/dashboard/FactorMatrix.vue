@@ -35,9 +35,7 @@ const filterMode = ref<'all' | 'long' | 'short' | 'wait'>('all');
 
 // 客户端排序状态
 type SortKey = 'name' | 'price' | 'chg24h' | 'macd' | 'macdAccel' | 'adx' | 'ls' | 'conf';
-// ★ 2026-10：MACD 主显示用归一化口径（占现价 %）+ 自适应精度
-// （绝对 MACD 是价格单位：BTC 27.88 vs ARB −1.8e−05，两位小数下低价币=0.00，
-//  看着像"没有动能"；零轴穿越附近再多给一位，避免又变成 0.0000%）
+// 主显示使用占现价百分比的归一化 MACD（量级 < 0.01% 时多保留一位小数）
 function macdPct(v: number | null | undefined): string {
   if (v === null || v === undefined) return '--';
   const n = Number(v);
@@ -48,7 +46,7 @@ function macdPct(v: number | null | undefined): string {
 const sortKey = ref<SortKey | null>(null);
 const sortOrder = ref<'asc' | 'desc'>('desc');
 
-/** `aria-sort`：只有当前排序列报方向（批 43，键盘/读屏可感知排序状态）。 */
+/** 仅当前排序列输出方向，供 aria-sort 无障碍播报 */
 function ariaSortOf(key: string): 'ascending' | 'descending' | 'none' {
   if (sortKey.value !== key) return 'none'
   if (sortOrder.value === 'asc') return 'ascending'
@@ -76,12 +74,12 @@ function actionOf(f: any): string {
 
 function actionMeta(a: string): { cls: string; label: string } {
   if (a === 'BUY_LONG' || a === 'BUY' || a === 'LONG') {
-    return { cls: 'text-[var(--up)] bg-[var(--up-bg)] border-[var(--up-line)]', label: t('common.dir.long') };
+    return { cls: 'text-[var(--up)] bg-[var(--up-bg)]', label: t('common.dir.long') };
   }
   if (a === 'SELL_SHORT' || a === 'SELL' || a === 'SHORT') {
-    return { cls: 'text-[var(--down)] bg-[var(--down-bg)] border-[var(--down-line)]', label: t('common.dir.short') };
+    return { cls: 'text-[var(--down)] bg-[var(--down-bg)]', label: t('common.dir.short') };
   }
-  return { cls: 'text-[var(--ink-2)] bg-[var(--surface-2)] border-[var(--line-1)]', label: t('common.dir.flat') };
+  return { cls: 'text-[var(--ink-2)] bg-[var(--surface-2)]', label: t('common.dir.flat') };
 }
 
 function regimeOf(f: any): string {
@@ -138,9 +136,7 @@ const processedRows = computed(() => {
         case 'name': return factor * String(a.name || '').localeCompare(String(b.name || ''));
         case 'price': valA = Number(a.price || 0); valB = Number(b.price || 0); break;
         case 'chg24h': valA = Number(a.chg24h || 0); valB = Number(b.chg24h || 0); break;
-        // ★ 2026-10：排序键由 calculus 的 v/a 改为 1H MACD 柱与其加速度
-        // ★ 排序用**归一化**口径（占现价 %）：绝对 MACD 是价格单位，
-        // 按它排序等于"BTC 永远第一"，低价币之间根本分不出强弱。
+        // 使用占现价百分比的归一化 1H MACD 柱与加速度进行排序，保证跨币种可比性
         case 'macd': valA = Number(a.momentum?.macd_hist_pct_1h ?? 0); valB = Number(b.momentum?.macd_hist_pct_1h ?? 0); break;
         case 'macdAccel': valA = Number(a.momentum?.macd_accel_pct_1h ?? 0); valB = Number(b.momentum?.macd_accel_pct_1h ?? 0); break;
         case 'adx': valA = Number(a.adx_1h ?? 0); valB = Number(b.adx_1h ?? 0); break;
@@ -204,8 +200,8 @@ const processedRows = computed(() => {
             class="px-3 py-1 rounded-xs text-3xs font-medium cursor-pointer transition-colors"
             :class="
               filterMode === m.key
-                ? 'bg-[var(--surface-1)] text-[var(--ink-strong)] font-semibold border border-[var(--line-2)]'
-                : 'text-[var(--ink-3)] hover:bg-[var(--ds-color-bg-hover)] hover:text-[var(--ink-1)] border border-transparent'
+                ? 'bg-[var(--surface-2)] text-[var(--ink-strong)] font-semibold'
+                : 'text-[var(--ink-3)] hover:bg-[var(--ds-color-bg-hover)] hover:text-[var(--ink-1)]'
             "
             @click="filterMode = m.key"
           >
@@ -344,7 +340,7 @@ const processedRows = computed(() => {
               <td>
                 <div class="flex items-center gap-1.5">
                   <span
-                    class="rounded border px-1.5 py-0.5 text-3xs font-semibold uppercase"
+                    class="rounded px-1.5 py-0.5 text-3xs font-semibold uppercase"
                     :class="actionMeta(actionOf(f)).cls"
                   >
                     {{ actionMeta(actionOf(f)).label }}
@@ -385,7 +381,7 @@ const processedRows = computed(() => {
             </span>
             <div class="flex items-center gap-1">
               <span
-                class="rounded border px-1.5 py-0.5 text-3xs font-semibold uppercase"
+                class="rounded px-1.5 py-0.5 text-3xs font-semibold uppercase"
                 :class="actionMeta(actionOf(f)).cls"
               >
                 {{ actionMeta(actionOf(f)).label }}

@@ -4,7 +4,6 @@ import { useI18n } from '../composables/useI18n'
 import type { DashboardResponse, InstrumentFactor, PositionItem, PendingOrderItem } from '../types/dashboard'
 
 export const useDashboardStore = defineStore('dashboard', () => {
-  // 批 76：回落文案改走 i18n（useI18n 只读模块级 locale ref，在 store 作用域调用是安全的）
   const { t } = useI18n()
   const activeTab = ref<'trading' | 'factors' | 'news' | 'lab' | 'history'>('trading')
   // 性能优化：大型 ~380KB 接口数据整包替换，改用 shallowRef 避免深层递归生成数千个 Proxy 实例，大幅削减 CPU 与 GC 压力
@@ -30,7 +29,6 @@ export const useDashboardStore = defineStore('dashboard', () => {
     }
     return rawFactors.map((f: any) => {
       const lib = libMap.get(f.instId) || {}
-      // ★ 2026-10：原 `lib.calculus_dynamics` 随数理系统退场，改读 7 梯队因子块。
       const tm = lib.trend_momentum || {}
       const flow = lib.volume_money_flow || {}
       const micro = lib.microstructure || {}
@@ -41,8 +39,6 @@ export const useDashboardStore = defineStore('dashboard', () => {
       return {
         ...f,
         adx_1h: f.adx_1h ?? trend.adx_1h,
-        // ATR 只存在于快照的 volatility_channel 中；此前未透出，导致图表头部显示 $0.0
-        // 且风控面板 atrMultiple 恒为 0（永远判定"ATR 非最优"）。
         atr_1h: f.atr_1h ?? vol.atr_1h,
         atr_14: f.atr_14 ?? vol.atr_14,
         atr_pct: f.atr_pct ?? vol.atr_pct ?? vol.atr_1h_pct,
@@ -105,8 +101,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
           stop_loss_price: f.stop_loss_price,
           risk_reward_ratio: f.risk_reward_ratio || f.rr_ratio,
           summary_reason: f.decision?.summary_reason || f.reason,
-          // 三态可观测性（2026-10）：旧载荷没有这几个键 ⇒ 按 model/false 兜底，
-          // 保证老缓存不会把"未知"渲染成"被风控拦了"。
+          // 旧载荷缺字段时默认 model / false，避免误报成风控拦截
           decision_source: f.decision?.decision_source ?? f.decision_source ?? 'model',
           gate_blocked: f.decision?.gate_blocked ?? f.gate_blocked ?? false,
           gate_reason: f.decision?.gate_reason ?? f.gate_reason ?? '',
@@ -122,11 +117,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const logs = computed(() => [...(data.value?.logs || [])].reverse())
   const isStale = computed(() => data.value?.is_stale ?? false)
 
-  // Actions
-  // 批A(2026-09-13)·轮询竞态收口：/api/all 单次 ~387KB，移动弱网下 3s 一轮会堆积
-  // （上发未回又发）且**慢响应迟到可把快响应的新数据覆盖回几秒前**（行情倒跳）。
-  // 三重守卫：① in-flight 互斥——静默轮询遇忙直接跳过本轮；② 递增 seq——仅接受
-  // 发起序号最新的响应落盘；③ 页面隐藏（切后台）暂停轮询，回前台立即补一次。
+  // Actions: in-flight 互斥 + 递增 seq 防慢响应乱序覆盖，页面隐藏时暂停轮询
   let _inflight = false
   let _seq = 0
   let _lastAppliedSeq = 0

@@ -1,10 +1,7 @@
 """4H 双引擎确定性量化信号核心 (`S4_DONCHIAN_BREAKOUT` + `S5_TREND_PULLBACK`)。
 
-两年全样本 Walk-Forward 实证基线（2024-11 ~ 2026-12，7 币种 4H 连续回测，扣 14bps 双边成本 + 资金费率）：
-- 引擎 A (`S4_DONCHIAN_BREAKOUT`): 4H 收盘突破 60 根 Donchian 通道 + 14D TSMOM (> ±3.0%)，
-  初始止损 3.0×ATR4H，纯吊灯追踪 3.5×ATR4H，四个半年窗口全正收益；
-- 引擎 B (`S5_TREND_PULLBACK`): 14D TSMOM (> ±4.0%) + 4H EMA21/55 趋势对齐 + 3D 逆向回撤 (> ±1.5%)
-  + 4H RSI14 回调复位（多 ≤ 42 / 空 ≥ 58）+ BTC 14D 宏观防跌滤网，初始止损 2.5×ATR4H，纯吊灯追踪 3.0×ATR4H。
+- `S4_DONCHIAN_BREAKOUT`: 4H 收盘突破 60 根 Donchian 通道与 14D TSMOM（±3.0%），3.0×ATR4H 初始止损与 3.5×ATR4H 吊灯追踪；
+- `S5_TREND_PULLBACK`: 14D TSMOM（±4.0%）+ 4H EMA21/55 对齐 + 3D 逆向回撤（±1.5%）+ 4H RSI14 复位与 BTC 宏观滤网，2.5×ATR4H 初始止损与 3.0×ATR4H 吊灯追踪。
 
 纯计算模块：零网络 I/O、零文件状态、零交易所硬编码。
 """

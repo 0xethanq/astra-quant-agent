@@ -57,12 +57,6 @@ TARGET_INSTRUMENTS = load_instruments()
 _INITIAL_TARGET_INSTRUMENTS = TARGET_INSTRUMENTS
 
 def safe_float(val: Any, default: float = 0.0) -> float:
-    """薄壳：转调单一事实源（`astra_backend.math_utils.safe_float`，第一百五十刀）。
-
-    本函数与 `scripts/ai_brain_trader.safe_float`、`scripts/calculus/regime._safe_float`
-    原为**三份**逐条等价的实现（按 14 组输入行为对拍一致），现收敛到一处：
-    `nan`/`±inf`/不可转 ⇒ `default`；`bool` 按 `float()` 语义（`True→1.0`）。
-    """
     return _shared_safe_float(val, default)
 
 
@@ -185,9 +179,7 @@ def compute_instrument_factors(
         print(f"[Factor] ⚠️ {inst_id} 1H K线处理异常: {exc}")
 
     # 5. OKX Official Indicators (ADX, KDJ, BBWidth, CMF) via 1 single batch REST call (zero Node CLI fork)
-    # ★ 2026-10「不许假数据」：先把这批键置为缺失，取到才写真值。
-    #   原实现只在 `if "ADX" in inds:` 里写 ⇒ 指标批失败时默认值（0.0）留在原地，
-    #   提示词会显示"ADX=0.0 / CMF=0.0"这类**假读数**（ADX=0 是个结论：无趋势）。
+    # 先置为缺失占位，仅在指标接口成功返回时写入有效数值
     factors["trend_momentum"]["adx_1h"] = None
     factors["trend_momentum"]["kdj_j"] = None
     factors["volatility_channel"]["bb_width_1h"] = None
@@ -209,8 +201,7 @@ def compute_instrument_factors(
         pass
 
     # =========================================================================
-    # 6. OKX 7 梯队量化因子（2026-10 重构：替代原 Pillar 6 的微积分/定积分/概率）
-    #    取数全部走公开 REST（T3/T4 纯本地计算），失败即显式降级。
+    # 6. OKX 7 梯队量化因子（公开 REST 采集 + T3/T4 本地计算，失败显式降级）
     # =========================================================================
     closes_4h: List[float] = []
     highs_4h: List[float] = []

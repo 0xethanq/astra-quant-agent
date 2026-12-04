@@ -23,12 +23,7 @@ const { t } = useI18n();
 const x = computed(() => props.trade || {});
 const holding = computed(() => x.value.status === 'holding');
 
-/** 投委会溯源 */
-/**
- * 席位展示名（批 41）。**完整键路径**查表，与雷达抽屉共用 `dash.radar.seat.*`
- * —— 同一个席位在两处必须同名，此前这里写死中文、雷达抽屉走 locale，
- * 英文界面下台账抽屉显示「A·顺势交易员」。未登记 id 原样透出。
- */
+/** 投委会席位名查表（与雷达抽屉共用 dash.radar.seat.*，未登记 id 原样回显） */
 const SEAT_TEXT_KEY: Record<string, string> = {
   trader_trend: 'dash.radar.seat.traderTrend',
   trader_momentum: 'dash.radar.seat.traderMomentum',
@@ -59,7 +54,7 @@ function feeAbs(v: unknown): string {
 function feeSigned(v: unknown): string {
   const a = feeAbs(v);
   if (a === '--') return '--';
-  // 批 24：0 不加负号 —— 否则「手续费 0」会渲染成 `-0.0000`（负零）
+  // 0 值不加负号，避免渲染为 -0.0000
   return Number(a.replace(/,/g, '')) === 0 ? a : `-${a}`;
 }
 
@@ -115,11 +110,7 @@ const cells = computed(() => [
   { label: t('dash.ledger.col.exit'), value: holding.value ? t('status.running') : fmtPrice(x.value.close_px), cls: holding.value ? 'text-[var(--ink-3)]' : 'text-[var(--ink-strong)]' },
   { label: t('dash.matrix.positions.col.margin'), value: fmtNum(x.value.margin, 2) + ' U', cls: 'text-[var(--ink-strong)]' },
   {
-    // ⚠️ 2026-09-28 用户拍板：台账也**不再显示原生数量**（`x.sz`）。
-    // 各币种的合约面值算法各不相同（BTC 一张 0.01 币、XRP 一张 100 币），
-    // 用户看到的数字既不能跨币种比，量纲也不统一。
-    // 改为**名义价值**（= 保证金 × 杠杆，纯钱、跨币种可比），
-    // 台账行里 `margin`/`lever` 两个字段本来就有，无需改数据结构。
+    // 统一展示名义价值（保证金 × 杠杆），保证跨币种量纲可比
     label: t('dash.ledger.col.qty'),
     value: (() => {
       const m = Number(x.value.margin);
@@ -145,17 +136,17 @@ const cells = computed(() => [
     :subtitle="`${x.strategy || 'Momentum'} · ${x.lever || '10x'}${councilNote ? ' · ' + councilNote : ''}`"
     @close="emit('close')"
   >
-    <div class="space-y-3.5">
+    <div class="divide-y divide-[var(--line-1)]">
       <!-- 订单状态与生命周期总览 -->
-      <div class="dsh-card-sub p-3.5">
-        <div class="flex items-center justify-between gap-2 border-b pb-2.5" style="border-color: var(--line-1)">
+      <div class="pb-4">
+        <div class="flex items-center justify-between gap-2 pb-2.5">
           <div class="flex items-center gap-2">
             <CryptoLogo :symbol="x.inst" :size="20" />
             <span class="text-sm font-bold font-mono text-[var(--ink-strong)]">{{ x.inst }}</span>
             <DirTag :dir="x.side" />
             <span
-              class="rounded px-1.5 py-0.5 border text-3xs font-mono font-semibold"
-              style="background-color: var(--surface-2); border-color: var(--line-1); color: var(--ink-2)"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-mono font-semibold"
+              style="background-color: var(--surface-3); color: var(--ink-2)"
             >
               {{ x.lever || '10x' }}
             </span>
@@ -163,13 +154,13 @@ const cells = computed(() => [
           <div class="flex items-center gap-1.5">
             <span
               v-if="isScaleOut"
-              class="rounded px-1.5 py-0.5 text-3xs font-semibold border text-[var(--accent)] border-[var(--accent-line)] bg-[var(--accent-bg)]"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-semibold text-[var(--accent)] bg-[var(--accent-bg)]"
             >
               {{ t('dash.ledger.scaleOutBadge') }}
             </span>
             <span
-              class="rounded px-1.5 py-0.5 text-3xs font-semibold uppercase border"
-              :class="holding ? 'text-[var(--warn)] border-[var(--warn-line)] bg-[var(--warn-bg)]' : 'text-[var(--ink-2)] border-[var(--line-1)] bg-[var(--surface-2)]'"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-semibold uppercase"
+              :class="holding ? 'text-[var(--warn)] bg-[var(--warn-bg)]' : 'text-[var(--ink-2)] bg-[var(--surface-3)]'"
             >
               {{ holding ? t('status.running') : t('dash.ledger.status.closed') }}
             </span>
@@ -177,7 +168,7 @@ const cells = computed(() => [
         </div>
 
         <!-- 生命周期时间线 -->
-        <div class="mt-3 grid grid-cols-2 gap-3 text-xs">
+        <div class="mt-2 grid grid-cols-2 gap-3 text-xs">
           <div>
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.lifecycle.open') }}</span>
             <span class="num font-mono font-medium text-[var(--ink-1)] mt-0.5 block">{{ fmtDateTime(x.open_time) }}</span>
@@ -198,17 +189,17 @@ const cells = computed(() => [
       </div>
 
       <!-- 数理快照可观测性（证据纪律：明确标注「不可观测」，严禁倒推编造） -->
-      <div class="dsh-card-sub p-3.5 space-y-2.5">
+      <div class="py-4 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)] flex items-center gap-1.5">
             <Activity class="h-3 w-3 text-[var(--accent)]" />
             {{ t('dash.ledger.observability.title') }}
           </h4>
           <span
-            class="rounded px-1.5 py-0.5 text-3xs font-semibold border"
+            class="rounded-xs px-1.5 py-0.5 text-3xs font-semibold"
             :class="obsUnobservable
-              ? 'text-[var(--ink-2)] border-[var(--line-1)] bg-[var(--surface-2)]'
-              : 'text-[var(--up)] border-[var(--up-line)] bg-[var(--up-bg)]'"
+              ? 'text-[var(--ink-2)] bg-[var(--surface-3)]'
+              : 'text-[var(--up)] bg-[var(--up-bg)]'"
           >
             {{ obsLabel }}
           </span>
@@ -228,119 +219,118 @@ const cells = computed(() => [
             {{ t('dash.ledger.observability.observedDesc') }}
           </p>
 
-          <!-- 因子状态徽章带（★ 2026-10：原 regime/power_regime/dynamics_quality/fat_tail
-               均属已退役的数理链，改为现行 7 梯队因子的状态枚举） -->
+          <!-- 因子状态徽章带（7 梯队因子状态枚举） -->
           <div
             v-if="snap.macd_momentum_state || snap.rsi_zone || snap.oi_price_quadrant || snap.funding_crowding"
             class="flex flex-wrap items-center gap-1.5 pt-0.5"
           >
             <span
               v-if="snap.macd_momentum_state"
-              class="rounded px-1.5 py-0.5 border text-3xs font-mono font-medium text-[var(--up)] border-[var(--up-line)] bg-[var(--up-bg)]"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-mono font-medium text-[var(--up)] bg-[var(--up-bg)]"
             >
               MACD: {{ snap.macd_momentum_state }}
             </span>
             <span
               v-if="snap.rsi_zone"
-              class="rounded px-1.5 py-0.5 border text-3xs font-mono font-medium text-[var(--accent)] border-[var(--line-1)] bg-[var(--surface-2)]"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-mono font-medium text-[var(--accent)] bg-[var(--surface-3)]"
             >
               RSI: {{ snap.rsi_zone }}
             </span>
             <span
               v-if="snap.macd_divergence && snap.macd_divergence !== 'NONE'"
-              class="rounded px-1.5 py-0.5 border text-3xs font-mono text-[var(--ink-2)] border-[var(--line-1)] bg-[var(--surface-2)]"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-mono text-[var(--ink-2)] bg-[var(--surface-3)]"
             >
               {{ t('dash.ledger.observability.macdDivergence') }}: {{ snap.macd_divergence }}
             </span>
             <span
               v-if="snap.oi_price_quadrant"
-              class="rounded px-1.5 py-0.5 border text-3xs font-mono text-[var(--ink-2)] border-[var(--line-1)] bg-[var(--surface-2)]"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-mono text-[var(--ink-2)] bg-[var(--surface-3)]"
             >
               {{ t('dash.ledger.observability.oiQuadrant') }}: {{ snap.oi_price_quadrant }}
             </span>
             <span
               v-if="snap.funding_crowding"
-              class="rounded px-1.5 py-0.5 border text-3xs font-mono text-[var(--ink-2)] border-[var(--line-1)] bg-[var(--surface-2)]"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-mono text-[var(--ink-2)] bg-[var(--surface-3)]"
             >
               {{ t('dash.ledger.observability.fundingCrowding') }}: {{ snap.funding_crowding }}
             </span>
             <span
               v-if="snap.value_area_position"
-              class="rounded px-1.5 py-0.5 border text-3xs font-mono text-[var(--ink-2)] border-[var(--line-1)] bg-[var(--surface-2)]"
+              class="rounded-xs px-1.5 py-0.5 text-3xs font-mono text-[var(--ink-2)] bg-[var(--surface-3)]"
             >
               {{ snap.value_area_position }}
             </span>
           </div>
 
-          <!-- 7 梯队因子网格（★ 2026-10 替换原「微积分 + 定积分 + 概率极值」网格） -->
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+          <!-- 7 梯队因子网格 -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 pt-1">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.macdHist') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block" :class="dirClass(snap.macd_hist)">
                 {{ snap.macd_hist != null ? fmtNum(snap.macd_hist, 4) : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.macdAccel') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block" :class="dirClass(snap.macd_accel)">
                 {{ snap.macd_accel != null ? fmtNum(snap.macd_accel, 4) : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.rsi1h') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block text-[var(--ink-strong)]">
                 {{ snap.rsi_1h != null ? fmtNum(snap.rsi_1h, 1) : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.cvd1h') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block" :class="dirClass(snap.cvd_1h_usd)">
                 {{ snap.cvd_1h_usd != null ? fmtUsdt(snap.cvd_1h_usd, 0) : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.takerRatio') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block text-[var(--ink-strong)]">
                 {{ snap.taker_buy_sell_ratio != null ? fmtNum(snap.taker_buy_sell_ratio, 3) : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.obi') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block" :class="dirClass(snap.obi_pct)">
                 {{ snap.obi_pct != null ? fmtNum(snap.obi_pct, 1) + '%' : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.vwapBias') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block" :class="dirClass(snap.vwap_bias_pct)">
                 {{ snap.vwap_bias_pct != null ? fmtNum(snap.vwap_bias_pct, 2) + '%' : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.vpvrPoc') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block text-[var(--ink-strong)]">
                 {{ snap.vpvr_poc != null ? fmtPrice(snap.vpvr_poc) : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.fundingRate') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block text-[var(--ink-strong)]">
                 {{ snap.funding_rate_pct != null ? fmtNum(snap.funding_rate_pct, 4) + '%' : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.oiChange') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block" :class="dirClass(snap.oi_chg_1h_pct)">
                 {{ snap.oi_chg_1h_pct != null ? fmtNum(snap.oi_chg_1h_pct, 3) + '%' : '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.eliteDivergence') }}</span>
               <span class="num font-mono font-bold text-2xs mt-0.5 block text-[var(--ink-strong)]">
                 {{ snap.elite_divergence || '--' }}
               </span>
             </div>
-            <div class="rounded border p-2 bg-[var(--surface-1)] border-[var(--line-1)]">
+            <div class="py-1">
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.observability.basisAnnualized') }}</span>
               <span class="num font-mono font-bold text-xs mt-0.5 block text-[var(--ink-strong)]">
                 {{ snap.basis_annualized_pct != null ? fmtNum(snap.basis_annualized_pct, 3) + '%' : '--' }}
@@ -351,15 +341,15 @@ const cells = computed(() => [
       </div>
 
       <!-- 8 核心财务指标矩阵 -->
-      <div>
-        <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)] mb-1.5">
+      <div class="py-4">
+        <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)] mb-2">
           {{ t('dash.ledger.lifecycle.metricsTitle') }}
         </h4>
-        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
           <div
             v-for="c in cells"
             :key="c.label"
-            class="dsh-card-sub px-3 py-2"
+            class="py-1"
           >
             <p class="text-3xs text-[var(--ink-3)] truncate">{{ c.label }}</p>
             <p class="num font-mono mt-0.5 text-xs font-bold" :class="c.cls">{{ c.value }}</p>
@@ -368,7 +358,7 @@ const cells = computed(() => [
       </div>
 
       <!-- 费用构成明细 -->
-      <div class="dsh-card-sub p-3.5">
+      <div class="py-4">
         <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)] mb-2 flex items-center gap-1.5">
           <Coins class="h-3 w-3 text-[var(--accent)]" />
           {{ t('dash.ledger.lifecycle.feesBreak') }}
@@ -405,7 +395,7 @@ const cells = computed(() => [
       </div>
 
       <!-- 投委会溯源与策略信息 -->
-      <div v-if="x.council || x.strategy" class="dsh-card-sub p-3.5">
+      <div v-if="x.council || x.strategy" class="pt-4">
         <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)] mb-2 flex items-center gap-1.5">
           <Landmark class="h-3 w-3 text-[var(--accent)]" />
           {{ t('dash.ledger.councilSource') }}
@@ -421,7 +411,7 @@ const cells = computed(() => [
               {{ seatLabel(x.council.adopted_role) }}
             </span>
           </div>
-          <div v-if="councilNote" class="text-3xs text-[var(--ink-2)] rounded p-2" style="background-color: var(--surface-2)">
+          <div v-if="councilNote" class="border-l-2 border-[var(--line-2)] pl-3 text-3xs text-[var(--ink-2)]">
             {{ councilNote }}
           </div>
         </div>

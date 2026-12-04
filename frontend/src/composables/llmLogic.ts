@@ -1,34 +1,4 @@
-/**
- * LLM 配置页的**纯逻辑**（结构优化阶段 4·B3 第五十七刀）。
- *
- * ## 为什么抽这里而不是拆成多个 composable
- *
- * `useLlmConfig.ts`（686 行）的 docstring 提过"按 provider / model / failover
- * 三域再拆"。但实测后判断**不能那样拆**：那三域的动作函数都直接读写同一批
- * `ref`（`cfg` / `providerForm` / `modelForm` / `selectedProvider` …），
- * 拆成独立 composable 会各建一份新状态 —— `views/admin/llm/injection.ts`
- * 的注释已经解释过这个陷阱（"看起来能跑、实际全错"）。
- *
- * 故本刀只抽**真正无状态**的那部分：输入进、值出，不碰任何 `ref`。
- * 这些函数与原实现逐字等价，只是把"从 ref 取值"的动作留给调用方。
- *
- * ## 抽出来的最大收益：消掉一处**逐字重复**
- *
- * `importRemoteModel` 与 `importAllFilteredRemoteModels` 里各写了一份
- * **完全相同**的模型 payload 字面量（11 个字段的回落链）。
- * 实测两端字节一致 —— 典型的"改一处漏一处"结构。现统一到
- * `buildRemoteModelPayload()`。
- *
- * ## ⚠️ 行为契约（必须与原实现逐字一致）
- *
- * - `providerIdFromName` 的净化是 `[^a-z0-9_-] → '_'`，**先 trim + 转小写**。
- * - `effortOptions` 的 `max` / `xhigh` 用 **`unshift`** 插到**最前面**
- *   （不是追加），顺序即下拉框顺序。
- * - `supportsExtremeEffort` 的命中词是 `gpt-6`/`gpt-5`/`o3`/`o4`/`ultra`/`max`，
- *   全部对**小写**模型 id 做 `includes`。
- * - `buildRemoteModelPayload` 的 `description` 回落文案是
- *   `'从远端一键自动收录'`（**不是**空串），且 `slice(0, 100)`。
- */
+/** LLM 配置页无状态纯逻辑函数集（由 useLlmConfig 消费） */
 
 /** 推理档位下拉项。`label` 由调用方通过 `labelOf` 注入（保持 i18n 在组件层）。 */
 export interface EffortOption {
@@ -36,13 +6,9 @@ export interface EffortOption {
   label: string
 }
 
-/** 档位全集，顺序即原实现的数组顺序。 */
 const BASE_EFFORTS = ['high', 'medium', 'low', 'minimal', 'none', 'auto'] as const
 
-/** 极致推演档位 —— `unshift` 插到最前。 */
 const EXTREME_EFFORTS = ['max', 'xhigh'] as const
-
-/** i18n key 前缀，与原实现一致。 */
 const EFFORT_KEY: Record<string, string> = {
   high: 'admin.llm.effortHigh',
   medium: 'admin.llm.effortMedium',
@@ -54,11 +20,7 @@ const EFFORT_KEY: Record<string, string> = {
   xhigh: 'admin.llm.effortXhigh',
 }
 
-/**
- * 该模型是否支持极致推演档位（`max` / `xhigh`）。
- *
- * 原注释：支持 GPT-6、GPT-5 以及未来全系前沿具备极值推演能力的旗舰模型。
- */
+/** 判断模型是否支持极致推理档位（max / xhigh）。 */
 export function supportsExtremeEffort(modelId: string | null | undefined): boolean {
   const mid = (modelId || '').toLowerCase()
   return (
@@ -71,15 +33,7 @@ export function supportsExtremeEffort(modelId: string | null | undefined): boole
   )
 }
 
-/**
- * 按模型族给出可选推理档位。
- *
- * ⚠️ 有些档位在后端 `STANDARD_REASONING_EFFORTS` 里存在（`auto`/`minimal`），
- * 下拉框**缺了会让已存这些值的模型无法回显** —— 故全集必须完整。
- *
- * @param modelId 模型 id（会转小写判断）
- * @param labelOf i18n 取值函数（`t`），保持本模块不依赖 vue / i18n
- */
+/** 返回模型可选推理档位列表（需覆盖后端 STANDARD_REASONING_EFFORTS 全集以便回显）。 */
 export function effortOptions(
   modelId: string | null | undefined,
   labelOf: (key: string) => string,
@@ -104,13 +58,7 @@ export function providerIdFromName(name: string | null | undefined): string {
     .replace(/[^a-z0-9_-]/g, '_')
 }
 
-/**
- * 供应商列表按关键词过滤（name / type / group / id，大小写无关）。
- *
- * ⚠️ `p.name` **不加**存在性守卫 —— 与原实现逐字一致（无 name 的供应商会抛错）。
- * 抽离阶段以等价性优先：加守卫是行为变更，属独立决策。
- * 另：无关键词时返回**原数组引用**（不是拷贝），与原实现一致。
- */
+/** 供应商列表按关键词过滤（无关键词时返回原数组引用）。 */
 export function filterProviders(providers: any[] | null | undefined, query: string): any[] {
   if (!providers) return []
   const q = (query || '').trim().toLowerCase()
@@ -147,12 +95,7 @@ export function modelDisplayName(models: any[] | null | undefined, id: string): 
   return `${m.name || m.id}${m.provider_name ? ` · ${m.provider_name}` : ''}`
 }
 
-/**
- * 切换数组里某元素的存在性（有则删、无则加）。
- *
- * ⚠️ **原地修改**（与原实现一致：`splice` / `push` 直接作用于 `ref` 里的数组，
- * 故 vue 能追踪到变化）。返回同一个数组引用。
- */
+/** 原地切换数组元素存在性，保证 Vue 响应式追踪数组变更。 */
 export function toggleInArray(arr: any[], value: any): any[] {
   const idx = arr.indexOf(value)
   if (idx > -1) arr.splice(idx, 1)
@@ -180,13 +123,7 @@ const DEFAULT_PATH: Record<string, string> = {
   openai_chat: '/chat/completions',
 }
 
-/**
- * 切换 `api_format` 时该把 `api_path` 改成什么。
- *
- * ⚠️ 原实现的规则：**只有当前路径是"标准三选一之一"或为空时才改** ——
- * 用户手填的自定义路径不得被覆盖。`response_api_enabled` 则无条件跟随
- * （`claude_messages` / `openai_chat` → false，`openai_responses` → true）。
- */
+/** 切换 api_format 时仅覆盖默认或空的 api_path，保留用户自定义路径。 */
 export function apiFormatEffect(format: string, currentPath: string | null | undefined): ApiFormatEffect {
   const known = Object.values(DEFAULT_PATH)
   const path = currentPath || ''
@@ -198,18 +135,11 @@ export function apiFormatEffect(format: string, currentPath: string | null | und
   }
 }
 
-/**
- * 远端模型 → 收录用的服务端 payload。
- *
- * ⚠️ 这段字面量原先在 `importRemoteModel` 与 `importAllFilteredRemoteModels`
- * 里**各写了一份、逐字相同**（本刀实测确认）。现只此一处。
- */
+/** 将远端模型装配为后端收录 payload。 */
 export function buildRemoteModelPayload(
   m: any,
   provider: any,
-  /** i18n 取值函数（`t`）。与 `effortOptions` 的 `labelOf` 同一约定：
-   *  本模块不依赖 vue / i18n，「从远端一键自动收录」这句**用户可见文案**
-   *  由调用方注入 —— 此前写死中文，英文界面下会直接显示中文。 */
+  /** i18n 取值函数 */
   t: (key: string) => string,
 ): Record<string, any> {
   return {
@@ -236,7 +166,7 @@ export function buildActivatePayload(
   return { model_id: modelId, provider_id: providerId, reasoning_effort: reasoningEffort }
 }
 
-/** 删除供应商确认框里的级联提示（原实现里 `cascade` 变量的拼法）。 */
+/** 删除供应商时关联模型数量的确认提示。 */
 export function providerDeleteCascadeHint(
   provider: any,
   t: (key: string, fallback?: string, params?: Record<string, string | number>) => string,

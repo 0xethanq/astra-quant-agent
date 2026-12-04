@@ -104,10 +104,7 @@ def ensure_worker() -> int:
     if pid: return pid
     if _owned_pid and _is_gateway_worker(_owned_pid):
         return _owned_pid  # 亲生子已活但尚未写完自注册：不重复 spawn
-    # 审计风暴修复：旧实现在 Popen 后盲写 PID 文件——注定因抢锁失败的秒退子
-    # 进程把死 pid 盖进文件，活体持锁者（孤儿/前代）永远不可见 → 每 10s 重生
-    # 风暴。改以 flock 为真相：锁被持有 → 收养 /proc 真身，绝不 spawn；
-    # 锁空闲 → spawn，PID 文件由持锁子进程自我登记（worker.run 权威写入）。
+    # 以文件锁作为唯一真相：锁被持有则收养 /proc 中真实 Worker，否则 spawn 并由子进程自登记 PID
     if _lock_held():
         live = _find_live_worker_pid()
         if live:

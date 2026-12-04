@@ -1,25 +1,13 @@
 <script setup lang="ts">
-/**
- * 下划线选项卡：抽屉/详情页内分区切换
- * ---------------------------------------------------------------------------
- * 批 66：补齐 WAI-ARIA APG Tabs 模式的键盘交互契约。
- *   旧状 = 只有一个 `role="tablist"` 外壳，每个 tab 都落在 Tab 键顺序里，且方向键完全无响应；
- *          键盘用户必须逐个按 Tab 穿过整条选项卡栏才能到达内容区（WCAG 2.1.1 不达标）。
- *   新状 = 漫游 tabindex（仅选中项 tabindex="0"）+ ←/→/Home/End 移动焦点并同步激活，
- *          传入 baseId 时同时产出 aria-controls，与消费端 role="tabpanel" 严格配对。
- */
+/** 选项卡导航：支持漫游 tabindex、方向键/Home/End 导航及可选 aria-controls 配对 */
 import { useRovingTabs } from '../../composables/useRovingTabs';
 
 const props = defineProps<{
   modelValue: string;
   items: { key: string; label: string; count?: number }[];
-  /** 组名（批 110 由可选改**必填**，理由同 BaseSegmented：无名 tablist 读屏只会念"标签列表"）。 */
+  /** tablist 的可访问组名（必填） */
   label: string;
-  /**
-   * 分区 id 前缀（批 66）。传入后每个 tab 会生成 `aria-controls="${baseId}-panel-${key}"`，
-   * 消费端对应面板需声明 `:id="`${baseId}-panel-${key}`"`、`role="tabpanel"`、
-   * `:aria-labelledby="`${baseId}-tab-${key}`"`。不传则不产出 aria-controls（避免指向不存在的 id）。
-   */
+  /** 分区 id 前缀：传入时自动绑定 aria-controls 与 tabpanel 配对 */
   baseId?: string;
 }>();
 
@@ -29,7 +17,7 @@ function select(key: string) {
   emit('update:modelValue', key);
 }
 
-// ←/→ 环绕移动，Home/End 跳首尾；移动焦点的同时激活（APG 自动激活策略）。
+// ←/→ 环绕移动、Home/End 跳首尾，聚焦时自动激活
 const { setRef, onKeydown, roving } = useRovingTabs(
   () => props.items.length,
   (i) => select(props.items[i].key),

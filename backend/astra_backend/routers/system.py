@@ -37,7 +37,7 @@ router = APIRouter(tags=["system"])
 
 ADMIN_LOG_SOURCES = {
     "trader": "ai_factor_trader.log",
-    # 审计①#6(2026-09-13)：astra_backend.log 从无写入方（uvicorn 直起写 uvicorn.log，
+    # astra_backend.log 从无写入方（uvicorn 直起写 uvicorn.log，
     # start.sh/systemd 亦然）——DecisionsPage「后台」页签因此永远空。指向真实文件。
     "backend": "uvicorn.log",
     "scheduler": "astra_gateway.log",
@@ -244,9 +244,7 @@ def health() -> dict[str, Any]:
 
 @router.get("/api/v1/status")
 def status() -> dict[str, Any]:
-    # 审计修复B(2026-09-13)：此端点无鉴权（公开面），旧版整包吐出 position_trackers
-    # （全套止损/止盈/云端OCO参数）与 last_decisions，匿名 curl 即可读仓位底牌。
-    # 前端/脚本零消费者实证后仅保留无害外壳；决策与tracker走各自的鉴权admin面。
+    # 无鉴权公开端点仅返回版本与脚本运行概览，不暴露持仓与决策明细
     return {
         "version": get_version(),
         "mode": "read_only_control_plane",
@@ -330,8 +328,7 @@ def admin_runtime(x_astra_admin_token: str | None = Header(default=None), x_astr
         payload["full_decisions"] = raw_decisions
     else:
         payload["full_decisions"] = []
-    # 审计修复A1(2026-09-13)：get_active_llm_runtime() 返回含明文 api_key/base_url，
-    # 禁止整包入响应——白名单四键（与 dashboard /api/all 同口径），未配置时兜底不 500。
+    # 仅返回白名单安全字段，避免泄露明文 api_key 与内部 base_url
     try:
         _rt = get_active_llm_runtime()
         payload["llm_runtime"] = {
@@ -832,17 +829,7 @@ def update_application(
     }
 
 
-# =====================================================================
-# 注册/返佣通道（**公开只读**，2026-09）
-# =====================================================================
-#
-# 为什么单独开一个**无鉴权**的端点：这条地址是要给**跑这套程序的人**看的
-# （`dashboard/AboutModal` 与首次启动引导），而它此前是**前端硬编码**的
-# （`AboutModal.vue` 里的字面量），与 `config.py` 的 `*_invite_url` 各说各话 ——
-# 于是"用环境变量换成自己的通道"这个能力**对用户可见的那一处完全失效**
-# （改了后端，前端照旧显示旧链接）。现收敛成单一事实源：后端出值，前端只渲染。
-#
-# 公开是安全的：这本就是给人点的邀请链接，不含任何凭证。
+# 公开只读注册与返佣通道配置（由后端统一输出，前端只负责渲染，不含敏感凭证）
 
 CHANNEL_SPECS = (
     ("okx", "OKX", "okx_invite_url", "okx_invite_url_global", "20%"),

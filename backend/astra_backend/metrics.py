@@ -1,51 +1,4 @@
-"""机构级指标中枢：Prometheus 文本 exposition（可观测性 Phase 1 落地）。
-
-## 为什么需要它
-
-系统已有 `logs/*.log`（人读）、`/api/v1/admin/overview`（面板读）与
-`astra_admin_audit.jsonl`（审计读），但**没有机器可抓的时序指标**：Grafana/Prometheus
-接不进来，"今天这根 429 尖峰是什么时候开始的""模型调用耗时是不是在爬"只能靠人翻日志。
-
-## 四条设计约束（都是被历史事故教出来的）
-
-1. **只读、零副作用**：本模块不写任何文件、不改任何配置、不发任何请求，只把**既有
-   运行态事实**翻译成文本；
-2. **每个数据源 fail-soft，且失败必须可见**：某个源读不到时不让整个 `/metrics` 500，
-   而是发一条 `astra_metrics_source_ok{source="…"} 0`。抓取侧既拿到部分数据，又不会被
-   静默骗过 —— "全绿"与"取数挂了"必须可区分（本仓第 137 刀就是静默 `except` 吞掉
-   取数失败导致 30 小时无信号）；
-3. **绝不泄露内容**：模型调用只取**计数/耗时/token 汇总**，不输出 prompt、响应或
-   `prompt_fingerprint`；风控只输出数值旋钮（无凭证、无密钥）；
-4. **取数与渲染分离**：`build_snapshot` 负责取（可注入），`render_prometheus` 是纯函数，
-   故格式与 fail-soft 语义都能被单测钉住。
-
-## 指标清单
-
-| 指标 | 含义 |
-|---|---|
-| `astra_up` | 进程存活（恒 1；抓不到就是 scrape 失败） |
-| `astra_metrics_source_ok{source}` | 各数据源本次取数是否成功（1/0） |
-| `astra_venue_instruments_ok{venue}` / `_failed` | 该所本轮取数成功/失败的标的数 |
-| `astra_venue_latency_avg_ms{venue}` | 该所平均取数延时 |
-| `astra_venue_testnet{venue}` | 该所是否演示盘（1/0；避免把 DEMO 曲线当真金） |
-| `astra_venue_health_updated_timestamp_seconds` | 场所健康快照的写入时刻（判过期用） |
-| `astra_model_calls_total` / `_successful_total` | 大模型调用累计次数/成功次数 |
-| `astra_model_call_duration_ms_avg` | 平均调用耗时 |
-| `astra_model_tokens_total` | 累计 token 消耗（成本观测） |
-| `astra_risk_limit{name}` | 执行层风控生效值（跑得对不对，先看尺子） |
-| `astra_market_data_calls_total{kind}` / `_call_failures_total{kind}` | 行情取数调用次数 / 其中失败次数 |
-| `astra_market_data_latency_p50_seconds{kind}` / `_p95_seconds{kind}` | 取数耗时中位数 / p95（尾延时是卡顿的先行信号） |
-| `astra_market_data_last_success_age_seconds{kind}` | 该 kind 距上次成功的秒数（成功路径永不老化） |
-| `astra_market_data_snapshot_age_seconds` | worker 写的健康快照年龄（worker 断档时会持续变大） |
-
-> 反漂移：新增/改名旋钮时，`astra_risk_limit` 的名字取自本模块 `RISK_LIMIT_NAMES`
-> 单一清单，取不到的键**跳过而不是补 0** —— 编一个不存在的阈值比不报更危险。
->
-> 跨进程说明：行情取数发生在 **worker 进程**（每 15 分钟 respawn），而 `/metrics`
-> 由**后端进程**提供 —— 进程内计数器看不到对方，故走 `data/market_data_health.json`
-> 文件契约（与 `venue_health.json` 同一手法）；快照带 `schema_version`，
-> 版本不认识一律当"没有数据"（`source_ok=0`），绝不用未知字段拼指标。
-"""
+"""Prometheus 指标采集与文本 exposition 渲染（只读、fail-soft、不泄露 prompt 内容）。"""
 from __future__ import annotations
 
 import json
@@ -202,12 +155,7 @@ def collect_market_data_health(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def collect_cycle_disclosure(path: Path) -> Optional[Dict[str, Any]]:
-    """读 worker 写的**周期披露快照**（`data/cycle_disclosure.json`，第 51 刀）。
-
-    缺失/损坏 → None ⇒ 调用方标 `source_ok=0`，且**不发任何计数序列**。
-    这一点是刻意的（对齐本文件既有的"不可判定≠0"先例）：若把"读不到"渲染成
-    `broken_venues=0`，面板会读成"本轮很干净"，而真相是**不知道**。
-    """
+    """读取 worker 写入的周期披露快照（`data/cycle_disclosure.json`）；缺失或损坏返回 None。"""
     try:
         raw = Path(path).read_text(encoding="utf-8")
     except Exception:
@@ -220,15 +168,7 @@ def collect_cycle_disclosure(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def collect_scale_out_events(path: Path) -> Optional[Dict[str, Any]]:
-    """读**分批止盈事件流水**（`data/scale_out_events.jsonl`，交易进程追加写）。
-
-    为什么单独统计：台账只记"整笔持仓的最终结果"，2026-09-29 实测它在后台一直显示
-    "目标止盈达成" —— 分批止盈是否真的发生**看不出来**（09-22~09-29 实际发生 15 次）。
-    这份流水是"分批止盈生效性"的第一手证据。
-
-    文件不存在 → None（调用方标 `source_ok=0`，且**不发**任何计数）：
-    "还没发生过"与"读不到"必须分开。
-    """
+    """读取分批止盈事件流水（data/scale_out_events.jsonl）；文件不可读时返回 None。"""
     try:
         raw = Path(path).read_text(encoding="utf-8")
     except Exception:
@@ -248,12 +188,7 @@ def collect_scale_out_events(path: Path) -> Optional[Dict[str, Any]]:
     for item in rows:
         mode = str(item.get("mode") or "unknown")
         by_mode[mode] = by_mode.get(mode, 0) + 1
-    # ── 口径更正（2026-09-30）─────────────────────────────────────────────
-    # 分批腿收尾曾把合约面值退化成 1（OKX 持仓记录没有 `ctVal`），ETH 的盈亏与
-    # 手续费被放大 10×（+24.33U 报成 +243.28U）、ARB 被缩小 10×（+17.10U 报成
-    # 1.84U）。历史行**不重写**（流水只追加），而是追加 `mode: "correction"` 行，
-    # 这里按 `fixes`（被更正行的 `ts`+`instId`）把原行**净掉**：原行不再计入
-    # `realized_pnl`，改计入 `corrected` 计数（可观测"更正发生过几次"）。
+    # 支持 correction 更正行：通过 fixes 匹配原记录的 (ts, instId) 并扣除原流水数值
     corrected_keys = set()
     for item in rows:
         if str(item.get("mode") or "") != "correction":
@@ -316,7 +251,7 @@ def collect_market_stream_health(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def collect_protection_orphans(cache_payload: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """从**面板缓存**里汇总各所孤儿保护腿（第一百七十六刀）。
+    """从**面板缓存**里汇总各所孤儿保护腿。
 
     为什么要它：孤儿腿（归属明确但已无对应持仓）在同币再开仓时会**按旧触发价减掉新仓**，
     属于"看得见才处理得了"的东西。面板已逐行带 `protectionOrphans`，这里按所去重成一份。
@@ -354,7 +289,7 @@ def collect_protection_orphans(cache_payload: Optional[Dict[str, Any]]) -> Optio
         size_mism = info.get("sizeMismatch") if isinstance(info.get("sizeMismatch"), list) else []
         out[venue] = {"readable": True, "candidates": len(attributed),
                       "unattributed": len(unattributed),
-                      # 第一百八十一刀：方向/量与任何持仓都对不上的腿（此前面板/指标都没提）
+                      # 方向/量与任何持仓都对不上的腿
                       "side_mismatch": len(side_mism),
                       "size_mismatch": len(size_mism),
                       "foreign": foreign if isinstance(foreign, int) else None,
@@ -457,14 +392,7 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
 
 
 def render_prometheus(snapshot: Dict[str, Any]) -> str:
-    """纯函数：快照 → Prometheus 文本 exposition（0.0.4）。
-
-    ⚠️ **每个指标族的 HELP/TYPE 只能出现一次**：Prometheus 文本解析器对同一
-    metric name 的第二条 `# HELP`/`# TYPE` 会**直接报错并丢弃整次抓取**
-    （text format parsing error: second HELP line for metric name）。所以这里先按
-    族聚合样本、再逐族输出 —— 而不是"每条样本前都印一遍 HELP/TYPE"
-    （第一版就是这么写的，本机实跑才抓到）。
-    """
+    """将快照渲染为 Prometheus 0.0.4 文本 exposition（按指标族先聚合后输出，避免重复 HELP/TYPE）。"""
     families: "Dict[str, Dict[str, Any]]" = {}
 
     def emit(name: str, value: Any, labels: Optional[Iterable[Tuple[str, Any]]] = None,
@@ -517,9 +445,7 @@ def render_prometheus(snapshot: Dict[str, Any]) -> str:
          help_text="大模型调用平均耗时（毫秒）")
     emit("astra_model_tokens_total", stats.get("total_tokens"),
          help_text="累计 token 消耗（成本观测）", type_text="counter")
-    # 前缀缓存（2026-09-29）：上游按 ~4092 token 块上报，命中量必须能算，
-    # 而「上游没上报」与「上报为 0」必须分开 —— 故 reporting 计数与命中率各自独立，
-    # 且 `cache_hit_rate is None`（无任何上报样本）时该指标直接不出现。
+    # 前缀缓存指标：仅当存在上游上报样本时输出命中率，避免把未上报混为 0%
     emit("astra_llm_cached_tokens_total", stats.get("cached_tokens_total"),
          help_text="命中前缀缓存的累计 token 数（上游上报口径）", type_text="counter")
     emit("astra_llm_cache_hit_calls_total", stats.get("cache_hit_calls"),
@@ -544,8 +470,7 @@ def render_prometheus(snapshot: Dict[str, Any]) -> str:
         emit("astra_risk_limit", (snapshot.get("risk_limits") or {}).get(name), [("name", name)],
              help_text="执行层风控生效值（与引擎同一常量模块）")
 
-    # 行情取数健康（第 137 刀事故的直接闭环：那次"取数全挂 30 小时零信号"，
-    # 在这里会表现为 calls 停止增长 + failures 上升 + last_success_age 变大）。
+    # 行情取数健康指标（由 worker 进程落盘至 market_data_health.json）
     md = snapshot.get("market_data_health") or {}
 
     def _seconds(value: Any, digits: int = 6) -> Optional[float]:
@@ -614,9 +539,7 @@ def render_prometheus(snapshot: Dict[str, Any]) -> str:
              help_text="本轮生产数据形状违规条数（读得到但形状不对）")
         emit("astra_cycle_disclosure_entries_blocked", 1 if cd.get("entries_blocked") else 0,
              help_text="本轮是否因对账失败禁止新开仓（1=是）")
-        # 交易时段闸门（2026-09-30）：窗口外降级是本轮的**事实**，必须能在面板上看见。
-        # ⚠️ 只在键存在时发：键缺失 = 快照来自旧版本或本轮未评估 ⇒ **不可判定 ≠ 0**
-        # （发 0 会被读成"跑了全功能"，与本文件既有的"不可判定≠0"先例同向）。
+        # 仅在快照显式包含 session_restricted 时输出该指标，缺键不补 0
         if "session_restricted" in cd:
             emit("astra_cycle_session_restricted", 1 if cd.get("session_restricted") else 0,
                  help_text="本轮是否因交易时段窗口外而降级（1=只做机械风控/完全停跑）")

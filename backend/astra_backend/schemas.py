@@ -161,7 +161,7 @@ class LLMFetchModelsRequest(BaseModel):
 class CouncilConfigUpdateRequest(BaseModel):
     enabled: bool
     consensus_mode: str = Field(default="standard")
-    # 审计 P2-13：与 council_manager.MIN/MAX/DEFAULT_COUNCIL_TIMEOUT 同源
+    # 与 council_manager.MIN/MAX/DEFAULT_COUNCIL_TIMEOUT 同源
     # （旧默认 60 与引擎默认 240 不一致，管理员不改这一项时前后端口径就不同）
     timeout_seconds: float = Field(default=240.0, ge=30.0, le=420.0)
     roles: dict[str, Any]
@@ -221,8 +221,7 @@ class PromptOverrideRequest(BaseModel):
 
 
 class PromptLibraryUpdate(BaseModel):
-    # 2026-09-30：出厂预设改为单条 `allpattern_swing`；旧值 stable/aggressive 保留
-    # 以兼容既有前端与脚本（它们会落到 load_library 的兜底，不再指向真实方案）。
+    # 出厂预设为 allpattern_swing；保留 stable/aggressive 以兼容旧客户端请求
     active_style: str = Field(pattern=r"^(allpattern_swing|stable|aggressive|custom)$")
     trading_system: str = Field(default="", max_length=12000)
     trading_user: str = Field(default="", max_length=12000)
@@ -438,7 +437,7 @@ class MemoryUpdateAllRequest(BaseModel):
 class RiskConfigUpdate(BaseModel):
     values: dict[str, Any] = Field(default_factory=dict)
     suite_id: str = ""
-    # 审计 P2-9：越过"极端值"线时须逐字提交 HIGH RISK（前端弹逐字确认框）
+    # 越过"极端值"线时须逐字提交 HIGH RISK（前端弹逐字确认框）
     confirmation: str = ""
 
 

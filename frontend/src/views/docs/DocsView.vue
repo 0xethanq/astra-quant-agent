@@ -320,7 +320,7 @@ onUnmounted(() => {
               <img
                 src="/images/v920_dashboard.png"
                 alt="AstraQuant v9.2 实盘看板主界面"
-                class="w-full rounded-md border border-[var(--line-1)]"
+                class="w-full rounded-xs"
               />
             </button>
             <div class="flex items-center justify-between text-3xs text-[var(--ink-3)] px-1">
@@ -358,7 +358,7 @@ onUnmounted(() => {
                 <img
                   src="/images/v920_decisions.png"
                   alt="AI 决策推演时序流界面"
-                  class="w-full rounded-md border border-[var(--line-1)]"
+                  class="w-full rounded-xs"
                 />
               </button>
               <div class="text-3xs text-[var(--ink-3)]">图 2：AI 决策时序流（/factors）— 按周期追踪建仓、移损与观望信号</div>
@@ -372,7 +372,7 @@ onUnmounted(() => {
                 <img
                   src="/images/v920_cot_drawer.png"
                   alt="决策详情与思维链抽屉"
-                  class="w-full rounded-md border border-[var(--line-1)]"
+                  class="w-full rounded-xs"
                 />
               </button>
               <div class="text-3xs text-[var(--ink-3)]">图 3：点击决策行打开详情抽屉 — 查看完整分析上下文与模型输出</div>
@@ -386,7 +386,7 @@ onUnmounted(() => {
                 <img
                   src="/images/v920_review.png"
                   alt="策略复盘与经验规则页"
-                  class="w-full rounded-md border border-[var(--line-1)]"
+                  class="w-full rounded-xs"
                 />
               </button>
               <div class="text-3xs text-[var(--ink-3)]">图 4：策略复盘页（/lab）— 自动归因统计与自进化规则沉淀</div>
@@ -400,7 +400,7 @@ onUnmounted(() => {
                 <img
                   src="/images/v920_ledger.png"
                   alt="全量平仓交易台账页"
-                  class="w-full rounded-md border border-[var(--line-1)]"
+                  class="w-full rounded-xs"
                 />
               </button>
               <div class="text-3xs text-[var(--ink-3)]">图 5：交易台账页（/history）— 净盈亏、手续费、资金费率与 CSV 导出</div>
@@ -456,7 +456,7 @@ onUnmounted(() => {
               <img
                 src="/images/v920_admin_agent.png"
                 alt="AI 助手控制台与原子变更 Diff 提案卡片"
-                class="w-full rounded-md border border-[var(--line-1)]"
+                class="w-full rounded-xs"
               />
             </button>
             <div class="flex items-center justify-between text-3xs text-[var(--ink-3)] px-1">
@@ -496,16 +496,16 @@ onUnmounted(() => {
 
           <div class="dsh-card-sub p-4 space-y-2">
             <div class="text-xs font-bold text-[var(--ink-strong)]">三大风控预设套件与物理底线</div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-3xs text-[var(--ink-2)]">
-              <div class="p-3 rounded border border-[var(--line-1)] bg-[var(--surface-0)] space-y-1">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-[var(--line-1)] text-3xs text-[var(--ink-2)]">
+              <div class="space-y-1">
                 <div class="font-bold text-[var(--ink-strong)]">保守 (conservative)</div>
                 <p>2x~3x 杠杆，单笔保证金 ≤ 10%，最小盈亏比 ≥ 2.2:1，日亏 3% 触发熔断，禁用顺势加仓。</p>
               </div>
-              <div class="p-3 rounded border border-[var(--ds-color-brand)] bg-[var(--surface-0)] space-y-1">
+              <div class="border-l-2 border-[var(--ds-color-brand)] pl-3 space-y-1">
                 <div class="font-bold text-[var(--ds-color-brand)]">平衡 (balanced · 出厂推荐)</div>
                 <p>2x~5x 杠杆，单笔 1R 2%，仓位上限 20%，2.0:1~3.5:1 R:R，日亏 5% 熔断，默认启用 TP1 分批锁利。</p>
               </div>
-              <div class="p-3 rounded border border-[var(--line-1)] bg-[var(--surface-0)] space-y-1">
+              <div class="space-y-1">
                 <div class="font-bold text-[var(--ink-strong)]">激进 (aggressive)</div>
                 <p>最高 6x~9.9x 杠杆，单笔 1R 4.5%，允许顺势金字塔加仓，10% 日亏熔断，适合波动扩张行情。</p>
               </div>
@@ -521,7 +521,7 @@ onUnmounted(() => {
               <img
                 src="/images/v920_admin_strategy.png"
                 alt="策略配置 5 标签控制面"
-                class="w-full rounded-md border border-[var(--line-1)]"
+                class="w-full rounded-xs"
               />
             </button>
             <div class="flex items-center justify-between text-3xs text-[var(--ink-3)] px-1">

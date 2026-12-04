@@ -1,37 +1,4 @@
-"""回测引擎的**入场装配**与**绩效统计**（结构优化阶段 4·B3 第四十刀）。
-
-两块都搬自 `scripts/backtest_engine.py::BacktestEngine.run`：
-
-| 块 | 原位置 | 行数 | 性质 |
-|---|---|---|---|
-| `build_entry_candidate` | L244–268 | 25 行 | 信号 → 候选开仓（方向/ATR 止损/止盈/张数） |
-| `compute_performance_metrics` | L270–298 | 29 行 | **纯函数**：胜率/盈亏比/夏普/索提诺/卡玛/平均 R |
-
-## 为什么这两块值得单独成模块
-
-- `build_entry_candidate`：把"2.0×ATR 止损 + `rr` 倍止盈 + 风险百分比定张数"
-  这套**仓位公式**从 190 行的循环里提出来，公式本身才看得清、才测得到；
-- `compute_performance_metrics`：**一个纯函数**（输入 trades 与几个标量，
-  输出全部绩效指标），此前埋在主循环后面，只能靠跑完整回测间接验证。
-
-## 四处必须原样保留的"怪"写法
-
-1. **`entry_px` 的滑点是单向有利的**：多头 `×(1+slip)`、空头 `×(1-slip)`
-   —— 与 `lifecycle.py` 里**平仓**滑点（两个方向都往不利滑）**方向相反**。
-   这不是矛盾：开仓滑点按"买贵/卖便宜"记，平仓滑点按"卖便宜/买贵"记，
-   两者都取其**不利**方向。**勿"统一"成同号。**
-2. **`losing` 用 `pnl_usd <= 0`**（不是 `< 0`）：**零盈亏计入亏损**。
-   这会影响 `win_rate` 与 `profit_factor`，是既有口径。
-3. **`profit_factor` 的封顶是 `99.0`**（不是 `inf`）：`gross_loss == 0` 且有盈利时
-   返回 99.0 而非无穷 —— 为了 JSON 可序列化。`sortino` 无下行时同样封 99.0。
-4. **`std_ret` 的下限是 `1e-6`**：`var_ret == 0`（收益全相同）时避免除零，
-   代价是夏普被放大到极大值。原样保留。
-
-## 年化因子 `8760`
-
-`1H` K 线一年 `8760` 根 —— 硬编码在公式里。**不**改成参数、**不**抽成配置
-（那会引入一个无消费者的旋钮，且改变既有产出）。
-"""
+"""回测引擎的入场装配与绩效统计（纯计算；含 1H 年化常数 HOURS_PER_YEAR=8760）。"""
 
 from __future__ import annotations
 
@@ -41,7 +8,7 @@ from typing import Any, Dict, List
 __all__ = ["build_entry_candidate", "compute_performance_metrics",
            "aggregate_portfolio"]
 
-#: 1H K 线年化因子（原实现硬编码，保持原样）
+#: 1H K 线年化因子
 HOURS_PER_YEAR = 8760
 
 
@@ -55,21 +22,7 @@ def build_entry_candidate(
     slippage: float,
     rr: Any = None,
 ) -> Dict[str, Any]:
-    """把一个已过门禁的信号装配成候选开仓 dict（**不**判断名额，由调用方判断）。
-
-    返回的 dict 键与原实现完全一致：`direction` / `entry_time` / `entry_price` /
-    `stop_loss` / `take_profit` / `size`。
-
-    ⚠️ `rr` 是**显式形参**，不是从 `sig` 里现取。原实现里它是**调用方**算好的局部量
-    （`rr = sig.get("rr", 0.0)`，在门禁判定之前），本块只是**读**它。
-    我第一版写成 `sig.get("rr", 0.0)` —— 看起来等价，实则不同：
-    `sig` 若**缺少** `"rr"` 键，`sig.get("rr")` 返回 `None`，
-    `None * float` 会 `TypeError`，而原实现走的是 `0.0`。
-    `rr=None` 时按 `0.0` 处理，与调用方的 `.get("rr", 0.0)` 完全一致。
-
-    ⚠️ `atr` 的缺省是 `close * 0.012`（**不是** 0）：信号没有 ATR 时按收盘价的
-    1.2% 估一个波动率，使 `risk_dist = atr * 2.0` 不为 0、张数可算。
-    """
+    """将已过门禁的信号装配为候选开仓 dict（不判断名额；atr 缺省 close * 0.012，rr=None 按 0.0 处理）。"""
     rr = 0.0 if rr is None else rr
     direction = "LONG" if sig.get("action") == "BUY" else "SHORT"
     atr = sig.get("atr", close * 0.012)
@@ -174,26 +127,7 @@ def aggregate_portfolio(
     total_gatekeeper_filtered: int,
     combined_trades: List[Any],
 ) -> Dict[str, Any]:
-    """把各标的的回测摘要汇总成组合层摘要（纯计算，不改入参）。
-
-    ## 单标量取的是**算术平均**，不是加权
-
-    `sharpe_ratio` / `sortino_ratio` / `calmar_ratio` / `avg_r_multiple` /
-    `profit_factor` 都是 `sum(各标的) / len(symbols)` —— **等权平均**，
-    不是按资金或成交笔数加权。这是既有口径，**勿"改进"**：
-    改成加权会改变产出，且历史上该值只用于粗看。
-
-    ## ⚠️ 除数是 `len(symbols)`，不是 `len(asset_results)`
-
-    原实现用前者。两者在当前调用点**恰好相等**（循环内每个 `sym` 都会写入
-    `asset_results`），但语义不同 —— 故这里**显式接收 `symbols`** 而不是
-    自己数 `asset_results`，以免将来某标的失败被跳过时静默改变分母。
-
-    ## `equity_curve` 与 `recent_trades` 的取法
-
-    - `equity_curve` 固定取 `BTC-USDT-SWAP`（组合曲线用 BTC 代表，既有行为）；
-    - `recent_trades` 取合并列表的**前 15 笔**（不是后 15 笔）。
-    """
+    """将各标的回测摘要汇总为组合层摘要（纯计算；指标取各标的算术均值）。"""
     symbols = list(symbols)
     n = len(symbols)
 

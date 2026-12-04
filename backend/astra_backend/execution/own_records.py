@@ -1,34 +1,10 @@
-"""己仓对账：交易所实况 × 本方台账 holding 行 → 逐仓**归属判定**。
+"""己仓对账：比对交易所实况与本地台账 holding 记录，判定逐仓归属状态。
 
-## 为什么需要它（真实证据，2026-09-20 实盘日志 + 台账，两条都已复现）
-
-1. **某外所空仓**：交易所 `size_signed=-82(short)`，台账有 `holding` 行
-   （venue 字段为当时仍在册的外所）——**是我方持仓**，但开仓预检把它报成
-   「交易所存在非本系统在管既有仓……**外部仓**连坐拒开」（日志 08:00–10:45 反复出现）。
-   根因：多所执行入口 `open_protected_position(own_position=…)` 的 `own_position`
-   **从未被任何生产调用方传入**（唯一生产调用点 `scripts/trader/order_submit.py` 不传），
-   于是 `own_match` 恒 False。（该入口已随外所下架移除，判据保留供 OKX 直签路径复用。）
-2. **账实不符（同尺寸同方向的 closed 行）**：交易所持有 `-2416.7(short)`，
-   而台账里**同尺寸同方向的该行 `status=closed`**（`open_time 2026-09-20 11:33:29`）
-   ——**台账说已平、交易所仍持有** ⇒ 账实不符；系统对一笔在持敞口既是"盲"的
-   （不会走持仓管理），又永久拒开（被当外部仓）。
-
-## 四态判定（互斥，`verdict`）
-
-| verdict | 含义 | 危险度 |
-|---|---|---|
-| `own` | 台账 `holding` 行与交易所实况**一致**（尺寸+方向） | 无（本方在管） |
-| `stale_closed` | 交易所持有，但台账该合约**没有 holding 行**（只有 `closed` 行） | **高**：账实不符，敞口可能无人管理 |
-| `mismatch` | 有该合约 `holding` 行，但尺寸/方向与实况不符 | 中：记录漂移 |
-| `untracked` | 台账该合约**一行都没有** | 中：**归属不可判定** |
-| `ledger_unavailable` | 台账读不到（缺失/损坏） | 中：**归属不可判定**（≠外部仓） |
-
-## 铁律：`untracked` / `ledger_unavailable` **不是**"确认外部仓"
-
-本方记录缺失与"真的是别人的仓"在台账上**无从区分**。故文案必须写「归属不可判定」，
-绝不宣称「外部仓」——本仓把"说谎的诊断"当缺陷类（运维会照着假线索去找不存在的仓）。
-
-本模块**纯计算 + 可注入 IO**：不读环境变量、不打印、不写任何文件。
+判定状态（verdict）：
+- own: 台账 holding 行与实况一致
+- stale_closed: 交易所有仓但台账仅有 closed 行（账实不符）
+- mismatch: holding 行尺寸或方向与实况不符
+- untracked / ledger_unavailable: 归属不可判定（不推定为外部仓）
 """
 from __future__ import annotations
 
@@ -73,7 +49,7 @@ def canonical_inst(raw: Any) -> str:
     s = str(raw or "").strip().upper()
     if not s:
         return ""
-    if ":" in s:                      # 第一百八十九刀：剥场所前缀（历史台账里的 `VENUE:BTC_USDT` → BTC_USDT）
+    if ":" in s:                      # 剥场所前缀（历史台账里的 `VENUE:BTC_USDT` → BTC_USDT）
         s = s.rsplit(":", 1)[1]       # 否则合成 id 会得到 "VENUE:BTC"（与 canonical_base 不一致）
     for sep in ("-", "/", "_"):
         if sep in s:

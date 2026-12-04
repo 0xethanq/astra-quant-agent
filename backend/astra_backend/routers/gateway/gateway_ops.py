@@ -72,9 +72,7 @@ def run_gateway_job(
             "args": [],
             "timeout": 180,
             "label": "AI量化主脑决策",
-            # 2026-09-30：手工点「立即运行」= 运维的**显式意图**，优先于交易时段闸门。
-            # 不设这个变量的话，休市窗口里点按钮只会跑一轮 `manage_only`，
-            # 用户会以为"按钮坏了"（而真正的原因是时段配置）。
+            # 手工触发「立即运行」携带 ASTRA_SESSION_FORCE=1，优先于交易时段闸门
             "env": {"ASTRA_SESSION_FORCE": "1"},
         },
         "factor_library": {
@@ -152,12 +150,7 @@ def run_gateway_job(
 
 @router.get("/api/v1/admin/gateway/trading-session")
 def trading_session_config(x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
-    """交易时段配置读取：**配置 + 当前实时状态 + 覆盖估算**（2026-09-30）。
-
-    为什么 `state` 在服务端算而不是前端自己比时间：判定口径只有一个实现
-    （`scripts/trader/session.py`），前端自己算就会出现"页面说在窗口内、引擎却按窗口外跑"
-    的经典分叉 —— 而这个分叉的代价是 43k token/次。
-    """
+    """读取交易时段配置、当前实时状态与覆盖估算（与 scripts/trader/session.py 共用同一判定口径）。"""
     refresh_settings()
     require_admin_header(x_astra_admin_token)
     raw = load_trading_session()
@@ -176,13 +169,7 @@ def trading_session_config(x_astra_admin_token: str | None = Header(default=None
 @router.put("/api/v1/admin/gateway/trading-session")
 def update_trading_session(payload: TradingSessionUpdate,
                            x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
-    """交易时段配置写入：**先按运行时同一份实现归一化，再落盘**（2026-09-30）。
-
-    校验口径 == 运行口径：`normalize_windows` 同时是引擎侧判定的前置，
-    所以"页面能存进去的"必然是"引擎能正确解释的"。
-    非法输入一律 400 并**不落盘**（宁可让用户看到中文原因，也不要存进一个引擎会
-    静默回落到全天候运行的配置 —— 那等于悄悄多烧 token）。
-    """
+    """交易时段配置写入：先按运行时相同口径归一化校验，再落盘（非法输入返回 400 且不写入）。"""
     refresh_settings()
     require_admin_header(x_astra_admin_token)
 

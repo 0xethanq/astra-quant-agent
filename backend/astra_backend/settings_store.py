@@ -24,7 +24,7 @@ MANAGED_KEYS = {
     "OKX_LIVE_API_KEY", "OKX_LIVE_SECRET_KEY", "OKX_LIVE_PASSPHRASE",
     "OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE",
     "OKX_IS_SIMULATED",
-    # 跨所同向合并敞口上限（US-005 拒开阈值，单位 USDT；已随单所化退化为单所同向）
+    # 同向合并敞口上限（USDT，用于入场闸门判定）
     "ASTRA_MAX_TOTAL_EXPOSURE_USDT",
     "LLM_BASE_URL",
     "LLM_API_KEY",
@@ -71,23 +71,12 @@ def _save_trading_settings(updates: Mapping[str, str | None]) -> None:
 
 
 def mask(value: str, visible: int = 4) -> str:
-    """凭证脱敏 —— **转发到单一事实源** `astra_backend.redact.mask`。
-
-    结构优化阶段 4·B3 第四十九刀：本函数与 `astra_backend.llm.util.mask_secret`
-    原先各有一份**逐字节相同**的实现（`settings_store` 面向后台设置页、
-    `llm.util` 面向 LLM 配置页）。两份都在决定"密钥能露出几个字符"，
-    任何一处改动都会让两侧脱敏强度不一致，故收敛到同一实现。
-
-    ⚠️ 名字**必须**保留在本模块：`tests/audit/test_audit_batch1_credentials_trust_boundary.py`
-    直接 `from astra_backend.settings_store import mask`，且
-    `astra_backend/routers/gateway/notifications.py` 也从这里导入。
-    """
+    """凭证脱敏（转发到 astra_backend.redact.mask，保留导出供路由与测试直接导入）。"""
     return _redact_mask(value, visible)
 
 
 def is_masked(value: str) -> bool:
-    """审计修复A2(2026-09-13)：识别 mask()/mask_url() 的产物（含连续8星或纯星串）。
-    脱敏读↔明文写回环防线：掩码串出现在写请求里一律视为『用户未改动』，绝不落盘。"""
+    """识别 mask()/mask_url() 生成的脱敏字符串（含连续 8 个星号或纯星号串），防止掩码写回覆盖真实凭证。"""
     if not value:
         return False
     v = value.strip()
@@ -116,9 +105,10 @@ class EnvValueError(ValueError):
 
 
 def sanitize_env_value(key: str, value: Any) -> str:
-    """审计 P2-7(2026-09-13)：.env 是"每行一个 KEY=VALUE"的格式，值里出现换行就等于
+    """.env 是"每行一个 KEY=VALUE"的格式，值里出现换行就等于
     追加新键（密钥页/通知页/LLM 页任一输入框都能伪造 `ASTRA_OKX_EXECUTION=1` 这类
-    执行开闸键）。这里统一拒绝换行/NUL，并顺带拒绝控制字符与首尾空白污染。"""
+    执行开闸键）。这里统一拒绝换行/NUL，并顺带拒绝控制字符与首尾空白污染。
+    """
     text = "" if value is None else str(value)
     if any(ch in text for ch in ("\n", "\r", "\0")):
         raise EnvValueError(f"环境变量 {key} 的值不得包含换行或空字符（防止注入新配置键）")
@@ -165,8 +155,7 @@ def remove_env(keys: set[str] | list[str] | tuple[str, ...]) -> None:
     if not targets:
         return
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
-    # 审计 P0-2(2026-09-13)：.env 是全站配置唯一写入口，此处读-改-写必须整体持锁。
-    # 旧实现无锁 → 两个并发保存（风控页 / 通知页 / LLM 页 / 密钥页 / 策略回滚）各自
+    # .env 是全站配置唯一写入口，此处读-改-写必须整体持锁。
     # 基于同一份旧文本回写，后写者静默覆盖先写者；而两者都会改写本进程 os.environ，
     # 于是接口双双返回「已保存」，磁盘却只剩一份。锁文件与被保护文件同目录（flock，
     # 进程崩溃自动释放）。锁只覆盖 RMW，不覆盖 os.environ 同步（后者无 I/O）。
@@ -201,7 +190,7 @@ def update_env(values: Mapping[str, str | bool | None]) -> None:
         refresh_settings()
         return
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
-    # 审计 P0-2(2026-09-13)：同上，整个 RMW 持 file_lock；丢更新与「UI 显示已生效、
+    # 同上，整个 RMW 持 file_lock；丢更新与「UI 显示已生效、
     # 磁盘未生效」的谎报都源于此处无锁。绝不能只锁写那一半（会退化成另一种丢更新）。
     with file_lock(ENV_FILE):
         existing: list[str] = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []

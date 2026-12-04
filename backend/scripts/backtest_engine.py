@@ -23,11 +23,7 @@ import os
 import sys
 import urllib.request
 
-# ⚠️ 第七十九刀（bootstrap 门抓到的同类真雷）：顶层 import `scripts.` 但
-# 此前**无任何仓库根 bootstrap**（下方 L9x 的 insert 只是函数内给
-# `market_data_service` 的 fallback，且目录不是 repo 根）——
-# `python scripts/backtest_engine.py` 直跑必 ModuleNotFoundError。
-# 补 factor_library 同款（幂等）。
+# 确保直接执行 `python scripts/backtest_engine.py` 时仓库根在 sys.path 中
 _BT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _BT_ROOT not in sys.path:
     sys.path.insert(0, _BT_ROOT)
@@ -251,7 +247,7 @@ class BacktestEngine:
                 conf = sig.get("confidence", 0.0)
                 rr = sig.get("rr", 0.0)
 
-                # 回测模拟器自带的入场闸门（独立于生产链路；生产侧插件管线已于 2026-10 裁撤）
+                # 回测模拟器入场置信度与盈亏比阈值过滤
                 if conf < self.min_confidence_gate or rr < self.min_rr_gate:
                     filtered_by_gatekeeper += 1
                     continue

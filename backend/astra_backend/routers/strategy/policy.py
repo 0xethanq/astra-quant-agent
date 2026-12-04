@@ -25,7 +25,7 @@ def admin_get_policy_current_snapshot(
     from astra_backend.policy_snapshot import capture_full_strategy_package, generate_policy_snapshot, package_identity
     try:
         snapshot = generate_policy_snapshot()
-        # 审计 P0-3：四单元 policy_hash 看不到风控/路由——只差风控的两个归档会同 hash，
+        # 四单元 policy_hash 看不到风控/路由——只差风控的两个归档会同 hash，
         # 「● 当前正在运行」若只比 policy_hash 就会同时点亮两个版本（UI 谎报）。
         # 这里补一个整包标识，前端据此精确判定哪一份真的在运行。
         try:
@@ -88,11 +88,7 @@ def admin_restore_policy(
     actor = require_superadmin(x_astra_session)
     from astra_backend.policy_snapshot import restore_archived_policy
     try:
-        # 审计 P0-4(2026-09-13)：此处原写 `payload` 的 hash 属性——PolicyRestoreRequest
-        # 只有 policy_hash 字段（pydantic 不产生该属性），于是**回滚已把 6 个存储全部
-        # 改完之后**在审计行抛 AttributeError，被下方 except 兜成 HTTP 500
-        # 「恢复策略版本失败」：管理员看到失败、系统实际已回滚、policy.restore 审计
-        # 永不落库。改用真实字段并按同族路由补 actor。
+        # 按策略哈希恢复归档配置并记录操作审计
         p_hash = payload.policy_hash or ""
         res = restore_archived_policy(policy_hash=p_hash)
         audit_record("policy.restore", "success", {

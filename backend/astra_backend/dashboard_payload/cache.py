@@ -1,10 +1,4 @@
-"""仪表盘缓存持久化与 STALE 兜底注入（结构优化阶段 2 / B2 第五刀）。
-
-`_inject_local_data_into_stale` 会调用 6 个**同门面**的函数（它们各自也读门面路径
-常量）并直接读 6 个路径文件。为让 `patch.object(dashboard, "LOG_FILE", tmp)` 这类
-打桩继续生效，门面薄壳把**可调用对象**与**路径常量**一并在调用时注入，核心只使用
-注入项 —— 若直接重导出，核心会读到真实项目文件（本阶段反复出现的事故形态）。
-"""
+"""仪表盘缓存持久化与 STALE 降级本地数据注入（路径与读取回调由调用方注入）。"""
 from __future__ import annotations
 
 import json
@@ -18,7 +12,6 @@ from astra_backend.dashboard_payload.market import _is_meaningful_dashboard_snap
 
 __all__ = ["load_persisted_dashboard_cache", "persist_dashboard_cache",
            "_inject_local_data_into_stale"]
-
 
 
 def load_persisted_dashboard_cache(cache_file: str | os.PathLike[str], ):
@@ -59,12 +52,10 @@ def _inject_local_data_into_stale(load_factor_lib: Callable[..., Any], load_cros
     news_sentiment.json and the review report do NOT depend on OKX private API
     and should always reflect their latest on-disk state.
     """
-    # Factor library — 2026-10 起是 **7 梯队因子**的唯一事实源
-    # （trend_momentum / volume_money_flow / microstructure / volume_profile /
-    #  smart_money_derivatives / options_structure；原数理 Pillar 已整体剥离）。
+    # 7 梯队量化因子库
     stale["factor_library"] = load_factor_lib()
 
-    # US-007：行情/健康快照同为本地文件（venue_health + decisions），STALE 下保持新鲜
+    # 行情/健康快照读取自本地文件，在 STALE 模式下仍保持更新
     stale["cross_venue"] = load_cross_venue()
     stale["portfolio_risk"] = load_portfolio_risk()
 

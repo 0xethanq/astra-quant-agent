@@ -1,7 +1,6 @@
 <script setup lang="ts">
 /**
- * TrajectoryPanel.vue · AstraQuant 决策轨迹与执行日志面板
- * 实时白盒化展示多模型委员会决策推演、动力学裁决与底层执行日志
+ * TrajectoryPanel.vue · 决策轨迹与执行日志面板
  */
 import { ref, computed, onBeforeUnmount, watch } from 'vue';
 import { useDashboardStore } from '../../stores/dashboard';
@@ -27,12 +26,6 @@ const emit = defineEmits<{
 const store = useDashboardStore();
 const { t } = useI18n();
 
-/**
- * 批 42：本面板声明了 `role="dialog" aria-modal="true"`，却**一样焦点行为都没有** ——
- * Escape 关不掉（全站唯一关不掉的模态）、Tab 会走到遮罩后的背景页、
- * 打开后焦点仍在顶栏触发按钮上、背景还能滚。改为接上 `useModalFocus`
- * （与 BaseDialog / BaseDrawer 同一份实现）。
- */
 const panel = ref<HTMLElement | null>(null);
 const { sync: syncModalFocus, release: releaseModalFocus } = useModalFocus(panel, () => emit('close'));
 watch(() => props.open, syncModalFocus);
@@ -40,7 +33,6 @@ onBeforeUnmount(releaseModalFocus);
 
 const activeTab = ref<'decisions' | 'logs'>('decisions');
 
-/** 批 66：两个页签的漫游 tabindex 与方向键导航（此前两者都缺）。 */
 const TAB_ORDER: Array<'decisions' | 'logs'> = ['decisions', 'logs'];
 const { setRef: setTabRef, onKeydown: onTabKey, roving: tabRoving } = useRovingTabs(
   () => TAB_ORDER.length,
@@ -65,11 +57,9 @@ const decisionStream = computed(() => {
       confidence: conf,
       price: f.price,
       reason: d.summary_reason || f.reason || t('dash.shell.panel.computing'),
-      // 2026-10 三态：轨迹流里也要能区分「模型观望 / 风控拦单 / 模型漏答」
       decisionSource: d.decision_source ?? f.decision_source ?? 'model',
       gateBlocked: d.gate_blocked ?? f.gate_blocked ?? false,
-      // ★ 2026-10：原 calculus 的 v/a 换成 1H MACD 柱与其加速度
-      // 归一化（占现价 %）：低价币的绝对 MACD 小到看不见（见 matrix 列提示）
+      // 1H MACD 柱与其加速度（按现价 % 归一化）
       macdHist: f.momentum?.macd_hist_pct_1h ?? 0,
       macdAccel: f.momentum?.macd_accel_pct_1h ?? 0,
       velocity: f.momentum?.macd_hist_pct_1h ?? 0,
@@ -101,12 +91,12 @@ const filteredLogs = computed(() => {
 
 function actionBadgeClass(action: string) {
   if (action === 'BUY' || action === 'LONG') {
-    return 'bg-[var(--up-bg)] text-[var(--up)] border-[var(--up-line)]';
+    return 'bg-[var(--up-bg)] text-[var(--up)]';
   }
   if (action === 'SELL' || action === 'SHORT') {
-    return 'bg-[var(--down-bg)] text-[var(--down)] border-[var(--down-line)]';
+    return 'bg-[var(--down-bg)] text-[var(--down)]';
   }
-  return 'bg-[var(--surface-3)] text-[var(--ink-2)] border-[var(--line-1)]';
+  return 'bg-[var(--surface-3)] text-[var(--ink-2)]';
 }
 </script>
 
@@ -172,7 +162,6 @@ function actionBadgeClass(action: string) {
           class="flex items-center justify-between border-b px-4 py-2"
           style="background-color: var(--surface-2); border-color: var(--line-1)"
         >
-          <!-- Tabs（批 44：页签给语义，读屏器才知道"当前在第几个视图"） -->
           <div class="flex items-center gap-1" role="tablist" :aria-label="t('dash.shell.panel.decisionFlow')">
             <button
               type="button"
@@ -250,7 +239,7 @@ function actionBadgeClass(action: string) {
                     {{ item.symbol }}
                   </span>
                   <span
-                    class="rounded border px-1.5 py-0.5 text-3xs font-semibold uppercase"
+                    class="rounded-xs px-1.5 py-0.5 text-3xs font-semibold uppercase"
                     :class="actionBadgeClass(item.action)"
                   >
                     {{ item.action }}
@@ -302,8 +291,8 @@ function actionBadgeClass(action: string) {
 
               <!-- 行3：因子微缩表（1H MACD 柱/加速度 + ADX + 杠杆） -->
               <div
-                class="mt-2.5 flex items-center justify-between rounded px-2 py-1 text-3xs font-mono"
-                style="background-color: var(--surface-head); border: 1px solid var(--line-1); color: var(--ink-2)"
+                class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-3xs font-mono"
+                style="color: var(--ink-2)"
               >
                 <div>{{ t('dash.shell.panel.macdHist') }} <span :class="item.macdHist >= 0 ? 'text-[var(--up)]' : 'text-[var(--down)]'">{{ Number(item.macdHist).toFixed(3) }}</span></div>
                 <div>{{ t('dash.shell.panel.macdAccel') }} <span :class="item.macdAccel >= 0 ? 'text-[var(--up)]' : 'text-[var(--down)]'">{{ Number(item.macdAccel).toFixed(3) }}</span></div>
@@ -319,7 +308,7 @@ function actionBadgeClass(action: string) {
                 <summary class="hover:text-[var(--accent)] select-none font-mono">
                   {{ t('dash.shell.panel.viewCot') }}
                 </summary>
-                <div class="mt-1.5 p-2 rounded border space-y-1.5 text-3xs leading-relaxed font-sans select-text" style="background-color: var(--surface-head); border-color: var(--line-1); color: var(--ink-2)">
+                <div class="mt-2 pl-3 border-l-2 border-[var(--line-1)] space-y-1.5 text-3xs leading-relaxed font-sans select-text" style="color: var(--ink-2)">
                   <div v-if="item.marketStructure">
                     <span class="font-bold font-mono" style="color: var(--ink-strong)">{{ t('dash.shell.panel.structure') }}: </span>
                     <span>{{ item.marketStructure }}</span>
@@ -345,8 +334,7 @@ function actionBadgeClass(action: string) {
 
           <!-- TAB 2: 系统日志流 -->
           <div v-else class="h-full flex flex-col p-4">
-            <!-- 批 68：纯文本滚动区，内部没有任何可聚焦元素 —— 不加 tabindex
-                 键盘用户根本无法滚动这段日志（WCAG 2.1.1）。role="log" 声明其语义。 -->
+            <!-- 纯文本滚动区需 tabindex="0" 支持键盘滚动 -->
             <div
               class="flex-1 overflow-y-auto rounded p-2.5 font-mono text-3xs space-y-1"
               role="log"
@@ -391,9 +379,6 @@ function actionBadgeClass(action: string) {
 </template>
 
 <style scoped>
-/* 批 93：`0.24s cubic-bezier(0.16, 1, 0.3, 1)` 就是 `--dur-slow` + `--ease-out`
-   的字面写法（曲线逐字相同）—— 改用令牌后**时序完全不变**。
-   `.fade-*` 的 `0.2s ease` 一并收到 `--dur-base` + `--ease-out`。 */
 .slide-right-enter-active,
 .slide-right-leave-active {
   transition: transform var(--dur-slow) var(--ease-out);

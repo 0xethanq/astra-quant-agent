@@ -1,19 +1,5 @@
 /**
- * Tab 顺序工具（批 111）。
- *
- * ## 为什么需要它
- *
- * **正数 `tabindex` 会插队**：`tabindex="1"` 的元素排到所有 `tabindex="0"`
- * 之前 —— 包括各页顶部的「跳到主内容」。第三方图表库 klinecharts 恰恰这么干
- * （dist 里就是一行 `this._chartContainer.tabIndex = 1`），于是键盘用户
- * 第一次 Tab 落在**没有名字、没有焦点环**的画布上（实测 895×379、`outline: none`），
- * WCAG 2.4.1 的旁路机制被抢位。`/` 与 `/trading` 两页都能复现。
- *
- * 我们改不了 `node_modules`，所以在**挂载之后**把图表子树里的正数 tabindex
- * 归一化掉。只动正数，`0` 与 `-1` 一律不碰。
- *
- * 抽成独立模块是为了**能被单测**：入参只要求「有 tabIndex、能 querySelectorAll」
- * 这两件事，不需要真实 DOM。
+ * 清除容器及其后代中的正数 tabIndex（防止第三方库设置的 tabIndex="1" 抢在 SkipLink 之前聚焦）。
  */
 
 interface TabIndexHost {

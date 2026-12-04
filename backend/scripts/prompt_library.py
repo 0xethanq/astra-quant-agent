@@ -1,27 +1,8 @@
 """Versioned prompt profile library used directly by Python trading processes.
 
-## 双文件模型（2026-09 改造，起因是一次真实的数据丢失）
-
-方案库分两个文件，**职责不重叠**：
-
-| 文件 | 角色 | git | 谁写 |
-|---|---|---|---|
-| `BASELINE_FILE` `data/prompt_library.json` | 出厂基线 | **跟踪**（随发版更新） | 没人（运行期只读） |
-| `LOCAL_FILE` `data/prompt_library.local.json` | 用户改动 | 忽略（`data/*.json`） | 本模块（唯一写入目标） |
-
-`load_library()` = 基线 ⊕ 本地（**本地优先**）；`save_library()` 只写本地，
-且**只写真差异**（与出厂逐字相同的预设不落本地，好让它继续跟随发版更新）。
-
-### 为什么不这么改不行
-
-改造前只有一个文件，而它**被 git 跟踪**。于是用户一改提示词，工作区就脏了，
-而后台「更新」有一道「工作区存在未提交修改 ⇒ 409 拒绝更新」的闸
-（`astra_backend/routers/system.py`）—— 用户为了更新只能丢弃改动，丢的正是自己的
-提示词；`git pull` 再把仓库版本盖回来。表现出来就是用户报的那句
-「更新后预设提示词覆盖了用户的预设提示词」。
-
-**推论（别再把运行态文件加回 git）**：任何"应用会写 + git 跟踪"的文件都会
-复现同一事故。`data/policy_archives/*` 同批停止跟踪，理由相同。
+采用基线与本地双文件模型：`BASELINE_FILE`（`data/prompt_library.json`）随代码交付并保持只读，
+`LOCAL_FILE`（`data/prompt_library.local.json`）仅保存用户自定义差异；加载时按本地优先合并，
+避免运行时修改污染仓库工作区。
 """
 from __future__ import annotations
 import copy
@@ -38,11 +19,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-# 结构优化阶段 4·B3 第五十三刀：模板编译簇外提到 `scripts/prompt_templates.py`。
+# 模板编译簇外提到 `scripts/prompt_templates.py`。
 # ⚠️ 双模导入：本模块既可能以裸名 `prompt_library` 导入（`scripts/` 在
 # sys.path），也可能以 `scripts.prompt_library` 导入（repo 根在 sys.path）——
 # 后一种情况下裸名 `prompt_templates` **不在** sys.path。
-# （第四十八刀在 local_lock 上踩过同一个坑，被 dashboard 用例当场抓住。）
 try:  # repo 根在 sys.path
     from scripts.prompt_templates import (
         stable_base_module_id as _tpl_stable_base_module_id,
@@ -73,7 +53,7 @@ except ImportError:  # scripts/ 在 sys.path
         pipeline_view as _tpl_pipeline_view,
         append_layer as _tpl_append_layer,
     )
-# 结构优化阶段 4·B3 第四十八刀：本地锁兜底外提到 `scripts/local_lock.py`。
+# 本地锁兜底外提到 `scripts/local_lock.py`。
 # ⚠️ 双模导入：本模块既可能以裸名 `prompt_library` 导入（`scripts/` 在 sys.path），
 # 也可能以 `scripts.prompt_library` 导入（repo 根在 sys.path）——
 # 后一种情况下裸名 `local_lock` **不在** sys.path，直接 import 会
@@ -84,20 +64,9 @@ except ImportError:  # scripts/ 在 sys.path
     from local_lock import local_file_lock  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-#: 出厂基线：随发版更新，**运行时只读**（应用从不写它）。
+#: 出厂基线：随发版更新，运行时只读。
 BASELINE_FILE = ROOT / "data" / "prompt_library.json"
-#: 用户改动：应用**唯一的写入目标**，不纳入 git（`.gitignore` 的 `data/*.json` 已覆盖）。
-#:
-#: 为什么要分成两个文件（2026-09 实测事故）：单文件时代这个数据文件**被 git 跟踪**，
-#: 于是用户一在后台改提示词就把工作区弄脏，而后台「更新」有一道
-#: 「工作区存在未提交修改 ⇒ 409 拒绝更新」的闸（`astra_backend/routers/system.py`）。
-#: 用户为了更新只能丢弃改动 —— 丢弃的正是自己的提示词；`git pull` 再把仓库版本盖回来。
-#: 表现出来就是「更新后预设提示词覆盖了用户的预设提示词」。
-#:
-#: 分成两文件后：基线继续由 git 交付（新部署/新克隆拿得到真正的出厂预设，
-#: 而不是代码里那份**残缺兜底** —— 实测 `evolution_system` 兜底只有 92 字符，
-#: 而基线里有 1049），用户改动落在不跟踪文件里，**永远不会弄脏工作区**，
-#: 也永远不会被 `git pull` 覆盖。
+#: 用户改动：本地配置差异唯一写入目标，不纳入版本控制。
 LOCAL_FILE = ROOT / "data" / "prompt_library.local.json"
 BJ_TZ = timezone(timedelta(hours=8))
 TEMPLATE_KEYS = ("trading_system", "trading_user", "evolution_system", "evolution_user")
@@ -312,17 +281,7 @@ MAX_PROFILE_CHARS = 32_000
 MAX_REVISIONS = 100
 MAX_MODULES_PER_PIPELINE = 40
 
-# ── 代码侧预设：**只有结构，没有提示词正文**（2026-09-30 重构，用户批准）──────────
-# 正文的事实源是 `data/prompt_library.json`（出厂基线，git 跟踪）。
-#
-# ⚠️ 这里曾经是**第三份**文案副本（trading_system 1356 / trading_user 3022 /
-# evolution_* 199 / 790 字符），与 `SYSTEM_PROMPT`、基线文件三方各存一份 ——
-# 改一处另两处不动，表现就是"工坊里改了、实发却没变"。三方副本已收敛为一方。
-#
-# 为什么保留这个 stub 而不是整个删掉：`PRESETS` 的**键集**是"出厂方案 id"的
-# 事实源，被 `all_profiles` / `rollback_profile` / `create_profile` /
-# `save_library` 的 `in PRESETS` 判定使用。留空 pipelines 让它只承担"身份"职责，
-# 不再提供任何文本；文本一律由基线供给（基线缺失时宁可报错，也不静默发空提示词）。
+# 代码侧预设仅保留方案 ID 与元数据骨架，提示词正文统一保存在 data/prompt_library.json。
 PRESETS: dict[str, dict[str, Any]] = {
     'allpattern_swing': {
         'id': 'allpattern_swing',
@@ -411,38 +370,20 @@ def _default() -> dict[str, Any]:
 
 
 def stable_base_module_id(title: str) -> str:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。"""
     return _tpl_stable_base_module_id(title)
 
 
 def _module(module: dict[str, Any], index: int=0) -> dict[str, Any]:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。
-
-    ⚠️ `MAX_TEMPLATE_CHARS` 在**调用时**作为实参传入 —— 它留在门面，
-    故仍可被 patch / 直接赋值；本模块不在 import 期烘焙它。
-    """
     return _tpl_module(module, index, max_template_chars=MAX_TEMPLATE_CHARS)
 
 
-# ── 管线 → 代码基座文本（审计批5 新发现：update_profile 的来源判定缺陷）──────────
+# 管线 → 代码基座文本
 # 旧行为：用扁平文本更新管线时无条件 `text_to_modules(text, "legacy")`——即使提交文本
 # 与代码基座**逐字相同**，8 个模块也会全变成 legacy；下一轮 apply_module_layout 判定
 # "无 base 模块"就把基座整段前置 → 线上提示词翻倍（实测 6454 → 12910 字符）。
-# 这里提供「管线 → 基座文本」注册表 + 逐模块来源对齐：内容与基座逐字相同的模块
-# 恢复 `source="base"`（连同基座 id 与 locked），只有真正被改写的模块才留在 legacy。
-# 同一份代码在两种导入形态下都存在（`scripts.X` 与裸 `X`，见 risk_constants 的同族问题），
-# 这里按「已导入的实例优先 → 点号形态 → 裸名」依次尝试，避免再引入第三份副本。
+# 管线 → 基座文本注册表：按已导入模块优先 → 点号路径 → 裸名顺序解析，兼容双模导入。
 _BASE_TEMPLATE_SOURCES: dict[str, tuple[str, tuple[str, ...]]] = {
-    # 2026-09-30 提示词体系重构（用户批准）：**只有输出 JSON Schema 还是代码基座**，
-    # 其余正文全部搬到 `data/prompt_library.json`（可在工坊编辑）。
-    #
-    # 为什么这里只剩一条：Schema 是模型输出的**机器契约**，字段名/取值枚举必须与
-    # 解析器逐字对齐 —— 让用户在工坊里改它等于把"整轮决策解析失败"变成一次误操作。
-    # 故它由代码所有、工坊里只读（`locked=True`），并由 `validate_profile` 拒绝改动。
-    #
-    # ⚠️ 另外三条管线**刻意没有代码基座**：查不到条目时 `base_template_text` 返回空串
-    # ⇒ `apply_module_layout` 直接按 JSON 里的方案模块编排，不再有"代码基座覆盖存档"
-    # 这条静默路径（那正是旧体系"工坊所见 ≠ 实发"的根源）。
+    # 仅保留交易输出 JSON Schema 为代码侧只读基座；其余正文由 data/prompt_library.json 维护。
     "trading_system": ("READONLY_OUTPUT_SCHEMA",
                        ("scripts.ai_brain_trader", "ai_brain_trader")),
 }
@@ -451,7 +392,7 @@ _BASE_TEMPLATE_CACHE: dict[str, str] = {}
 
 def _base_text_resolver(pipeline: str) -> str:
     """在**调用时**把门面的 `_BASE_TEMPLATE_SOURCES` / `_BASE_TEMPLATE_CACHE`
-    交给 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。
+    交给 `scripts/prompt_templates.py`。
 
     ⚠️ 这两个名字都留在门面：前者是"管线 → 基座来源"注册表（配置面），
     后者是**可变**缓存（门面的 `register_base_template()` 会往里写）。
@@ -472,16 +413,6 @@ def register_base_template(pipeline: str, text: str) -> None:
 
 
 def base_template_text(pipeline: str) -> str:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。
-
-    ⚠️ `_BASE_TEMPLATE_SOURCES` / `_BASE_TEMPLATE_CACHE` 都以**实参**传入，
-    而不是让子模块 import：
-
-    - `_BASE_TEMPLATE_CACHE` 是**可变** dict，且本模块的
-      `register_base_template()` 会往它里面写。子模块若在 import 期绑一份，
-      登记的基座就永远读不到（两处状态分叉）；
-    - `_BASE_TEMPLATE_SOURCES` 是"管线 → 基座来源"注册表，属门面配置面。
-    """
     return _tpl_base_template_text(
         pipeline,
         sources=_BASE_TEMPLATE_SOURCES,
@@ -490,59 +421,47 @@ def base_template_text(pipeline: str) -> str:
 
 
 def align_pipeline_sources(modules: list[dict[str, Any]], pipeline: str) -> list[dict[str, Any]]:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。"""
     return _tpl_align_pipeline_sources(modules, pipeline,
                                        max_template_chars=MAX_TEMPLATE_CHARS,
                                        base_text_resolver=_base_text_resolver)
 
 
 def text_to_modules(text: str, source: str='legacy', locked: bool=False) -> list[dict[str, Any]]:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。"""
     return _tpl_text_to_modules(text, source, locked,
                                 max_template_chars=MAX_TEMPLATE_CHARS)
 
 
 def compile_modules(modules: list[dict[str, Any]]) -> str:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。"""
     return _tpl_compile_modules(modules)
 
 
 def base_template_modules(text: str, pipeline: str) -> list[dict[str, Any]]:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。"""
     return _tpl_base_template_modules(text, pipeline,
                                       max_template_chars=MAX_TEMPLATE_CHARS,
                                       base_text_resolver=_base_text_resolver)
 
 
 def _inherit_module_tags(submitted: list[Any], stored: Any) -> list[Any]:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。"""
     return _tpl__inherit_module_tags(submitted, stored)
 
 
 def normalize_base_modules(modules: list[dict[str, Any]], base_text: str, pipeline: str,
                            canonical_modules: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """基座归一薄壳：把方案里的基座与**现网代码基座**对齐（基座只读 + 缺失回插）。
-
-    `MAX_TEMPLATE_CHARS` 在**调用时**作为实参传入（与 `_module` / `pipeline_view` 同款：
-    它留在门面以便 patch）。
-    """
+    """基座模块归一化转发（调用期传入 MAX_TEMPLATE_CHARS）。"""
     return _tpl_normalize_base_modules(modules, base_text, pipeline,
                                        max_template_chars=MAX_TEMPLATE_CHARS,
                                        canonical_modules=canonical_modules)
 
 
 def demote_edited_base_modules(modules: list[dict[str, Any]], base_text: str, pipeline: str) -> list[dict[str, Any]]:
-    """**保存路径**薄壳：把"被改过的基座模块"降级为 `legacy` 覆盖层（改动才真正生效）。"""
+    """将已修改的基座模块降级为 legacy 覆盖层，确保改动生效。"""
     return _tpl_demote_edited_base_modules(modules, base_text, pipeline,
                                            max_template_chars=MAX_TEMPLATE_CHARS)
 
 
 def _clean_pipelines(raw: Any, legacy: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     source=raw if isinstance(raw,dict) else {}
-    # 审计 P1-2(2026-09-13)：本次提交**没提到**的管线必须原样保留已存定义。
-    # 旧实现在这里用扁平文本 text_to_modules(..., "legacy") 重建 → source 从 base 变
-    # legacy → 下一轮 apply_module_layout 判定「无 base 模块」→ 把 base 整段前置，
-    # 于是「保存心法页」会让交易提示词 6452 → 12906 字符（×2.00，军规/JSON 契约各两遍）。
+    # 本次提交未提及的管线保留已存定义，防止覆盖丢失
     stored_pipelines = legacy.get("pipelines") if isinstance(legacy, dict) else None
     stored_pipelines = stored_pipelines if isinstance(stored_pipelines, dict) else {}
     result={}
@@ -553,14 +472,7 @@ def _clean_pipelines(raw: Any, legacy: dict[str, Any]) -> dict[str, list[dict[st
             modules = stored_pipelines[key]
         else:
             modules=align_pipeline_sources(text_to_modules(str(legacy.get(key) or ""),"legacy"), key)
-        # ⚠️ 基座归**不在**这里做（2026-09-30 实测踩坑）：本条函数是**存储形状**的
-        # 清理器，`import_profile` / `save_library` / 扁平文本重建都经过它。若在此回插
-        # 基座，会把"扁平文本派生的管线"改写成"含基座模块的管线"，
-        # `pipelines[key][0]` 不再是用户那段文本、`resolve_profile` 也改走
-        # compile_modules 重建 ⇒ 用户写的扁平文本被丢弃
-        # （实测 test_custom_profile_roundtrip / test_import_* / test_legacy_storage_* 全红）。
-        # 正解：归一放在**渲染/预览边界**（`apply_module_layout` 与 `pipeline_view`），
-        # 那里拿到的 `base` 就是该管线真正的基座文本。见两处调用点的注释。
+        # 此处仅负责存储结构规整；基座回插与对齐在渲染/预览边界执行（见 apply_module_layout / pipeline_view）
         result[key]=[_module(item,i) for i,item in enumerate(modules[:MAX_MODULES_PER_PIPELINE]) if isinstance(item,dict)]
     return result
 
@@ -645,10 +557,7 @@ def _shipped_profiles(baseline: dict[str, Any]) -> dict[str, Any]:
     兜底只有 92），所以基线在时必须盖住兜底。
     """
     shipped = {pid: _clean_profile(copy.deepcopy(PRESETS[pid]), pid) for pid in PRESETS}
-    # ⚠️ 基线侧**也必须 `_clean_profile`**：传进来的可能是文件原样的 dict，
-    # 而待判定那一侧（`save_library` 收到的 payload）已经规范化过。两边不同归
-    # ⇒ 指纹永远不同 ⇒ **纯净预设定被判成"用户改过"而落进本地**，
-    # 后果是把出厂基线永久钉死在旧版本上（发版改进再也进不来）。
+    # 对基线方案同样执行 _clean_profile 规范化，确保与待校验载荷口径一致
     for pid, prof in (baseline.get("profiles") or {}).items():
         if isinstance(prof, dict):
             shipped[str(pid)] = _clean_profile(copy.deepcopy(prof), str(pid))
@@ -713,16 +622,7 @@ def load_library() -> dict[str, Any]:
 
 
 def _library_lock():
-    """跨进程互斥（审计 P2-6）：提示词方案库是 RMW 目标（管理页多次点击 / 导入 / 回滚 /
-    采集脚本都会 load→改→save）。优先用可重入的后端锁，退化为本地 flock。
-
-    ⚠️ 双文件模型（2026-09）后只锁 `LOCAL_FILE`：基线是**只读**的，没人跟它竞争；
-    真正需要串行化的是"读两侧 → 改 → 写本地"这个 RMW 循环本身。
-
-    兜底实现已移到 `scripts/local_lock.py`（结构优化阶段 4·B3 第四十八刀）——
-    原先两处脚本各手写一份**不可重入**的裸 flock，而调用方存在嵌套
-    （`mutate_instruments` → `save_instruments`），一旦走兜底分支会同线程自锁挂死。
-    """
+    """提示词方案库跨进程互斥锁（优先使用可重入后端文件锁，不可用时回退至 LOCAL_FILE 本地 flock）。"""
     try:
         from astra_backend.file_locks import file_lock
         return file_lock(LOCAL_FILE)
@@ -844,22 +744,7 @@ def validate_profile(profile: dict[str, Any]) -> dict[str, Any]:
                 continue
             for hit in scan_forbidden(value):
                 errors.append(f"{pipeline}/{module.get('title', '模块')}：{hit}")
-        # ── 只读契约模块的**强制一致性**（2026-09-30 重构）────────────────────
-        # 代码基座（= 输出 JSON Schema）在工坊里是只读的：内容不许改、不许禁用。
-        #
-        # ⚠️ 判据是「**标题命中代码基座**」，不是方案里自称的 `locked` 字段 ——
-        # 后者在旧数据里另有含义（"跳过 scan_forbidden 扫描"的豁免位，旧 PRESETS 的
-        # trading_user 插槽载体就带着 locked=True），拿它当只读判据会误伤历史方案。
-        # 代码基座是唯一事实源：命中即只读。
-        #
-        # ⚠️ **缺席不算错**：`normalize_base_modules` 在渲染边界会把缺登记的基座模块
-        # 按规范顺序回插，所以"方案里没有它"最终仍会出现在实发提示词里。若这里要求
-        # 必须提交，新建方案（POST /prompt-profiles）与所有只关心业务模块的导入
-        # 都会被一刀拒绝 —— 那是把"防篡改"做成了"防使用"。
-        #
-        # 为什么必须在**保存路径**校验而不是只靠前端禁用控件：前端只是"不给你点"，
-        # 直接调 API、导入方案、回滚历史都能绕过。Schema 是模型输出的机器契约 ——
-        # 改一个字段名就可能让整轮决策解析失败，这类改动必须在写盘前 fail-closed。
+        # 只读契约模块（代码基座输出的 JSON Schema）按标题匹配校验，防止覆盖编辑或禁用
         canonical_locked = _canonical_locked_modules(pipeline)
         if canonical_locked:
             for module in modules:
@@ -942,10 +827,7 @@ def create_profile(name: str, description: str = "", source_id: str = "allpatter
 def update_profile(profile_id: str, changes: dict[str, Any], note: str = "更新方案") -> dict[str, Any]:
     library = load_library()
     if profile_id in PRESETS and profile_id not in library["profiles"]:
-        # ⚠️ 必须走 `_clean_profile`（与 `get_profile` 同款）：出厂预设是**裸结构**，
-        # 未经读路径归一。若这里直接拿裸预设当 `current`，下面的「未提交管线逐字节
-        # 不变」硬闸会把两侧不同形（裸 vs 归一）判成"静默改写其他管线"当场报错
-        # （2026-09-30 实测：保存 trading_system 时被 trading_user 拦下）。
+        # 出厂预设需先经 _clean_profile 归一化，保证与已保存管线结构口径一致
         current = _clean_profile(copy.deepcopy(PRESETS[profile_id]), profile_id)
         current["editable"] = True
     elif profile_id in library["profiles"]:
@@ -953,10 +835,7 @@ def update_profile(profile_id: str, changes: dict[str, Any], note: str = "更新
     else:
         raise ValueError("提示词方案不存在")
     accepted = {k: v for k, v in changes.items() if k in {"name", "description", "enabled", "editor_mode", "simple_policy", "pipelines", *TEMPLATE_KEYS}}
-    # 审计 P1-2 关键修复：调用方可以只提交一条管线（如心法页只提交 evolution_system），
-    # 此时必须与**已存**管线逐键合并后再清理；否则未提到的管线会被扁平文本重建成
-    # legacy 模块（丢掉 source=base 标签），下一轮 apply_module_layout 判定「无 base 模块」
-    # 就把整段 base 前置 → 该管线提示词翻倍（实测保存心法页后交易提示词 ×2.00）。
+    # 调用方仅提交部分管线时，先与已存管线逐键合并再归一化，防止未提交管线退化为 legacy 导致重复前置 base
     submitted_keys = {k for k in TEMPLATE_KEYS if isinstance((changes.get("pipelines") or {}).get(k), list)}
     if submitted_keys:
         stored_pipelines = current.get("pipelines") if isinstance(current.get("pipelines"), dict) else {}
@@ -964,10 +843,7 @@ def update_profile(profile_id: str, changes: dict[str, Any], note: str = "更新
         for key in submitted_keys:
             # 提交里漏了 source/locked 时从已存同 id/同标题模块继承（见 _inherit_module_tags）
             submitted = _inherit_module_tags(accepted["pipelines"][key], stored_pipelines.get(key))
-            # 基座只读 + 改动落覆盖层（2026-09-30）：读路径的 normalize_base_modules 会把
-            # source=="base" 的内容**无条件治愈成现网基座**，故用户改过的基座必须先在这里
-            # 降级为 legacy；否则改动会在下一次读到时被静默抹掉（问题只是从"运行期丢弃"
-            # 换成"读路径抹除"）。逐字相同/带独有插槽的不降级，照旧跟随发版。
+            # 被用户修改的基座模块须降级为 legacy 覆盖层，避免读路径归一化时被现网基座覆盖
             merged[key] = demote_edited_base_modules(submitted, _base_text_resolver(key), key)
         accepted["pipelines"] = merged
     flat_updates = [key for key in TEMPLATE_KEYS if key in accepted]
@@ -975,7 +851,7 @@ def update_profile(profile_id: str, changes: dict[str, Any], note: str = "更新
     if "pipelines" not in accepted and flat_updates:
         accepted["pipelines"] = copy.deepcopy(current.get("pipelines") or {})
         for key in flat_updates:
-            # 批5：不再无条件标 legacy——与基座逐字相同的模块保留 source=base，
+            # 不再无条件标 legacy——与基座逐字相同的模块保留 source=base，
             # 否则下一次渲染会把基座整段前置（提示词翻倍）。
             accepted["pipelines"][key] = align_pipeline_sources(
                 text_to_modules(str(accepted[key] or ""), "legacy"), key)
@@ -984,10 +860,7 @@ def update_profile(profile_id: str, changes: dict[str, Any], note: str = "更新
     updated = _clean_profile({**current, **accepted, "updated_at": _now()}, profile_id)
     check = validate_profile(updated)
     if not check["valid"]: raise ValueError("；".join(check["errors"]))
-    # 硬闸（审计 P1-2）：本次没提交的管线，保存后渲染文本必须逐字节不变——
-    # 任何「保存 A 页把 B 管线改了」都说明重建路径又复活了（旧实现在此把 B 管线
-    # 全部降级成 legacy，下一轮布局就把 base 前置导致整段翻倍）。
-    # submitted_keys 取自**原始请求**（上面的 merge 已把四条键补齐，不能拿合并后的判）。
+    # 硬闸：未提交管线的渲染文本在保存前后必须保持一致（submitted_keys 取自原始请求）
     for key in TEMPLATE_KEYS:
         if key in submitted_keys: continue
         before = compile_modules((current.get("pipelines") or {}).get(key) or [])
@@ -1212,12 +1085,7 @@ def apply_module_layout(base: str, profile: dict[str, Any], pipeline: str, label
     """
     base_modules = base_template_modules(base, pipeline)
     layout = ((profile.get("pipelines") or {}).get(pipeline) if isinstance(profile.get("pipelines"), dict) else None)
-    # 基座归一（2026-09-30）：把方案里的基座与**本条 base** 对齐后再编排。
-    # 这是"工坊所见 = 实发所见"的**渲染侧**保证：
-    #   · 少了基座登记 ⇒ 按规范顺序回插（不再走下面那条"整段基座前置"的兜底，
-    #     也就不会让工坊看不到整段系统提示词、不会让排序/启停对那几条管线失效）；
-    #   · 陈旧基座快照 ⇒ 治愈为本条 base 的正文（否则工坊显示存档、运行期用现网）。
-    # 放在渲染边界而非存储清理器里：`base` 在这里才是该管线**真正的**基座文本。
+    # 在渲染边界执行基座对齐，保证缺失登记的基座模块回插与内容同步
     if isinstance(layout, list):
         layout = normalize_base_modules(layout, base, pipeline, canonical_modules=base_modules)
     if not isinstance(layout, list) or not any(item.get("source") == "base" for item in layout):
@@ -1252,18 +1120,7 @@ def apply_module_layout(base: str, profile: dict[str, Any], pipeline: str, label
             continue
 
         if pipeline == "trading_user":
-            # ⚠️ 这条"内容不含 {{变量}} 就用基座组"的规则**刻意保留**（2026-09-30 复核）：
-            # 它当初被怀疑是"工坊改动没生效"的元凶，但真正的元凶是**上游**缺少基座登记与
-            # 保存路径不落覆盖层。本规则本身是必需的：`trading_user` 的基座是
-            # `scripts/brain/prompt.py` 逐周期生成的 f-string，一个编辑器可见分节下面
-            # 可能挂着若干**嵌套**的实时值分节（`_trading_user_parent_groups` 把它们并进
-            # `group`）；只有"这一段就是插槽载体"时才该用 `raw_content`，否则会丢掉那些
-            # 嵌套实时值。曾试过改成"存档内容 != 基座组 ⇒ 用存档内容"，
-            # 那会让带嵌套分节的父节只剩父节正文（实测会丢实时值），故**不可**这样改。
-            #
-            # 至于"用户改了这段却没生效"：现在由**保存路径** `demote_edited_base_modules`
-            # 把改动降级为 `legacy`（见上面 1281 分支：非 base 项按自己的正文发出）⇒
-            # 改动照常到达模型，且与本规则不冲突。
+            # 含变量插槽时保留用户自定义正文；不含插槽时按嵌套实时分节组编译输出
             raw_content = str(item.get("content") or "")
             if _VAR_RE.search(raw_content):
                 content = raw_content
@@ -1283,12 +1140,10 @@ def apply_module_layout(base: str, profile: dict[str, Any], pipeline: str, label
 
 
 def pipeline_view(base: str, profile: dict[str, Any], pipeline: str) -> list[dict[str, Any]]:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。"""
     return _tpl_pipeline_view(base, profile, pipeline,
                               max_template_chars=MAX_TEMPLATE_CHARS,
                               base_text_resolver=_base_text_resolver)
 
 
 def append_layer(base: str, layer: str, label: str) -> str:
-    """薄壳：转调 `scripts/prompt_templates.py`（结构优化阶段 4·B3 第五十三刀）。"""
     return _tpl_append_layer(base, layer, label)

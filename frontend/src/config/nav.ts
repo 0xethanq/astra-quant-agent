@@ -26,15 +26,7 @@ export interface NavItem {
   icon: Component;
   /** 命令面板搜索别名（品牌词/旧称/英文） */
   alias?: string;
-  /**
-   * 该导航项对应的页面组件文件名（不含 `.vue`）。
-   *
-   * 为什么把组件名放在这里（2026-09-30）：`AdminLayout` 原先自己维护一份
-   * 手写的 `key → 组件名` 映射用于空闲预取，与本文件**重复且会漂移**。
-   * nav.ts 的自我定位就是"导航元数据单一来源"，故把组件名收进来；
-   * `frontend/tests/absorbedPageTabs.test.mjs` 会逐项断言文件真实存在。
-   * 公开 tab（`publicTabs`）走 `DashboardLayout`，不需要该字段。
-   */
+  /** 该导航项对应的页面组件文件名（不含 .vue），供 AdminLayout 预取与测试校验一致 */
   component?: string;
 }
 
@@ -46,16 +38,7 @@ export const publicTabs: NavItem[] = [
   { key: 'history', labelKey: 'nav.tabs.ledger', path: '/history', icon: ReceiptText, alias: 'ledger history 台账' },
 ];
 
-/**
- * 后台侧栏：**6 项 / 2 组**（Agent-First 精简架构）。
- *
- * ⚠️ 项数必须与命名路由数**双向相等** —— `frontend/tests/routeDocumentTitles.test.mjs`
- * 两个方向都断言（防"导航项指向空气"与"命名路由没有入口"）。
- *
- * 精简原则：
- *   - 高频运维页保留为独立路由，策略/提示词/风控/投委会/自进化统一收口至「AI 指挥台」；
- *   - `AdminSysPage` 并入 `BackupPage` 第四个页签（`?tab=adminsys`），所有历史路由平滑重定向不 404。
- */
+/** 后台侧栏导航分组（项数需与命名路由双向一致） */
 export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] = [
   {
     key: 'command',

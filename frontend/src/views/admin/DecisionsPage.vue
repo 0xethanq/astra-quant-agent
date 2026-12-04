@@ -1,23 +1,6 @@
 <script setup lang="ts">
-/**
- * `embedded`（2026-09-30 后台精简）：本页被吸收为宿主页的一个页签时为真。
- * 宿主页负责大标题与页签标签，本页 PageHeader 降级为紧凑行（说明收起），
- * 但 #actions 里的按钮原样渲染 —— 被吸收页的按钮一个都不能丢。
- */
+/** 系统日志控制台（运行日志流、错误汇聚与 AI 决策卷宗；embedded 时作为子页签隐藏说明保留操作按钮） */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
-/**
- * DecisionsPage.vue · 系统日志控制台 (System Logs Console)
- * ---------------------------------------------------------------------------
- * 职责定位：专注呈现机器与服务的运行状态、异常报错与 AI 决策推演。
- * 1. 运行日志流 (Runtime Stream)：Trader 交易巡检、Backend 后端服务、Scheduler 调度网关三路高频流；
- * 2. 系统报错汇总 (Error Center)：跨源自动聚合全系统的 ERROR / CRITICAL 异常与堆栈；
- * 3. AI 决策卷宗 (AI Decisions)：各大标的的实时推演动作、置信度与思维链归因；
- * 4. 深度联动：提供直达人员操作审计台账 (AuditPage) 的跨域穿透。
- *
- * 后端契约（逐字保留）：
- *   GET /api/v1/admin/logs?source={trader|backend|scheduler}&lines=100
- *   GET /api/v1/admin/runtime
- */
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from '../../composables/useI18n';
@@ -662,7 +645,7 @@ onMounted(() => {
         <!-- 0 报错健康态 -->
         <div
           v-else-if="!criticalIssues.length"
-          class="flex flex-col items-center justify-center p-12 text-center border border-[var(--line-1)] rounded-2xl bg-[var(--surface-head)]"
+          class="flex flex-col items-center justify-center py-12 px-6 text-center"
         >
           <div class="w-12 h-12 rounded-full bg-[var(--up-bg)] flex items-center justify-center mb-3">
             <CheckCircle2 :size="24" class="text-[var(--up)]" />
@@ -682,11 +665,11 @@ onMounted(() => {
         />
 
         <!-- 报错列表 -->
-        <div v-else class="space-y-3">
+        <div v-else class="divide-y divide-[var(--line-1)]">
           <article
             v-for="item in filteredIssues"
             :key="item.key"
-            class="p-4 rounded-xl border border-[var(--down-line)] bg-[var(--down-bg)] flex flex-col gap-2.5 transition-colors"
+            class="py-3.5 first:pt-0 last:pb-0 border-l-2 border-[var(--down)] pl-3 flex flex-col gap-2.5 transition-colors"
           >
             <div class="flex items-center justify-between gap-3 flex-wrap">
               <div class="flex items-center gap-2">
@@ -705,7 +688,7 @@ onMounted(() => {
             <!-- 附加堆栈 (如果有) -->
             <div
               v-if="item.extra && item.extra.length"
-              class="p-2.5 rounded-lg bg-[var(--surface-input)] border border-[var(--line-1)] font-mono text-xs text-[var(--ink-2)] overflow-x-auto whitespace-pre leading-relaxed"
+              class="pl-3 border-l border-[var(--line-1)] font-mono text-xs text-[var(--ink-2)] overflow-x-auto whitespace-pre leading-relaxed"
             >
               <div v-for="(ex, ei) in item.extra" :key="ei">{{ ex }}</div>
             </div>
@@ -795,11 +778,11 @@ onMounted(() => {
           :text="t('admin.decisions.decisionsEmpty')"
         />
 
-        <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div
             v-for="(d, idx) in filteredDecisions"
             :key="idx"
-            class="rounded-xl border border-[var(--line-1)] bg-[var(--surface-2)] p-3.5 flex flex-col justify-between hover:border-[var(--ds-color-border-hover)] transition-colors"
+            class="border-t border-[var(--line-1)] pt-3.5 flex flex-col justify-between transition-colors"
           >
             <div>
               <div class="flex items-center justify-between gap-2 mb-2">

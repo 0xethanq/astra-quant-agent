@@ -1,16 +1,4 @@
-"""OKX 账户凭证连接诊断引擎（US-003）。
-
-支持 OKX 的 LIVE / DEMO（模拟盘）资金环境与凭证验证：
-1. 既有凭证检测（从密钥库读取已加密凭证）
-2. 预保存检测（用户录入 Key/Secret 但尚未提交保存，先做预检验证）
-3. 零凭证回退（只读公共网络与行情端点连通性测试）
-
-封闭三律遵守：
-- 支持依赖注入测试（http_client / urlopen 可 mock）
-- 错误信息全结构化返回，永不抛出 500
-- 严格遵循 OKX V5 鉴权规范
-- 永不在诊断响应中泄露 API Secret 或 Passphrase 明文
-"""
+"""OKX 账户凭证连接诊断引擎，支持 LIVE / DEMO 环境下的既有凭证、预保存凭证与零凭证公共连通性检测。"""
 from __future__ import annotations
 
 import base64

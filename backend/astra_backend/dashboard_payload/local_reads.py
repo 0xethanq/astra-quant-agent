@@ -1,4 +1,4 @@
-"""`update_cache_cycle` 内的本地文件读取块（结构优化阶段 2·B2 第六刀）。
+"""`update_cache_cycle` 内的本地文件读取块。
 
 迁出的是原函数第 8/9/10 段（复盘/自适应配置、快照曲线、新闻与 AI 决策历史）
 外加心法渲染与系统磁盘信息 —— 全部是**本地文件读取 + 纯计算**，不碰网络。
@@ -9,7 +9,6 @@ news_file / last_prompt_file / history_file / factor_file）
 
 **逐字保留的细节**：原代码把 `ai_last_prompt_text` 读了两遍（第 972 行与第 996 行），
 第一遍只用于写进 review_data、第二遍才是载荷里的值。这里照样读两遍，不做"顺手去重"——
-本刀只搬不改。
 """
 from __future__ import annotations
 

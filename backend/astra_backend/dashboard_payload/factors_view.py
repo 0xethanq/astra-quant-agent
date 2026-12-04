@@ -1,4 +1,4 @@
-"""因子雷达装配（结构优化阶段 2·B2 第八刀）。
+"""因子雷达装配。
 
 从 update_cache_cycle 第 6 段迁出；三个输入路径均由门面在调用时注入。
 """
@@ -16,11 +16,7 @@ __all__ = ["build_factors_list"]
 
 
 def build_factors_list(decisions_file, state_file, factor_file, positions, timestamp_full):
-    """由 ai_brain_decisions / trading_state / factor_library 三个本地文件装配因子雷达。
-
-    原样搬自 update_cache_cycle 第 6 段（118 行）。三个路径由门面注入 —— 它们都会被
-    测试 patch / 沙箱重定向。`load_instruments` 走纯导入，无需注入。
-    """
+    """由 ai_brain_decisions / trading_state / factor_library 三个本地文件装配因子雷达。"""
     state_data = {}
     ai_decisions = read_json(decisions_file, {})
 
@@ -49,7 +45,7 @@ def build_factors_list(decisions_file, state_file, factor_file, positions, times
         inst_id = target.get("instId")
         ins = inst_state_map.get(inst_id) or {}
         lib_item = factor_lib_map.get(inst_id) or {}
-        # 7 梯队因子块（2026-10 起替代原 calculus 块）：逐块取，缺失即空 dict，
+        # 7 梯队因子块：逐块取，缺失即空 dict，
         # 下游一律用 `.get(k)` 读 —— **不给中性默认值冒充真因子**。
         _tm = lib_item.get("trend_momentum") or {}
         _flow = lib_item.get("volume_money_flow") or {}
@@ -68,7 +64,7 @@ def build_factors_list(decisions_file, state_file, factor_file, positions, times
         score_val = 2.5 if action_val == "BUY_LONG" else (-2.5 if action_val == "SELL_SHORT" else 0.0)
         vwap_b = float(ins.get("vwap_bias", 0.0) or 0.0)
 
-        # ★「不许假数据」：没有 AI 论述时**不再编**"CHOP (震荡)"这种结构结论
+        # 缺少 AI 论述时不伪造结构结论，保留实况或占位符 "--"
         _mr, _t1 = ins.get("market_regime"), ins.get("trend_1h")
         m_struct = ai_thought.get("market_structure") or (
             f"{_mr} ({_t1})" if (_mr or _t1) else "--")
@@ -84,7 +80,7 @@ def build_factors_list(decisions_file, state_file, factor_file, positions, times
         chg_val = raw_t.get("chg24h") if raw_t.get("chg24h") is not None else lib_item.get("chg24h")
         raw_ticker_vol = raw_t.get("vol24h")
         price_val = ins.get("price") if ins.get("price") not in (None, "--") else lib_item.get("price", "--")
-        # ★「不许假数据」：缺 `rsi_14` 不给 50.0 兜底（那是"中性"这个结论），前端渲染 `--`
+        # rsi_14 缺失时保留 None，前端渲染占位符 "--"
         rsi_val = ins.get("rsi") if ins.get("rsi") is not None else lib_item.get("trend_momentum", {}).get("rsi_14")
         adx_val = ai_info.get("adx_1h") if ai_info.get("adx_1h") not in (None, "--") else lib_item.get("trend_momentum", {}).get("adx_1h", "--")
         sm_val = ai_info.get("smart_money") or lib_item.get("smart_money_derivatives", {})
@@ -123,8 +119,7 @@ def build_factors_list(decisions_file, state_file, factor_file, positions, times
             "adx_1h": adx_val,
             "atr_1h": lib_item.get("volatility_channel", {}).get("atr_1h", 0.0),
             "atr_pct": lib_item.get("volatility_channel", {}).get("atr_1h_pct", lib_item.get("volatility_channel", {}).get("atr_pct", 0.0)),
-            # ★ 2026-10：原 `calculus` 块（velocity/accel/jerk/impulse）随数理系统退场，
-            # 换成 7 梯队里**前端真正会看**的那几个因子（列在 FactorMatrix/FactorDrawer）。
+            # 前端 FactorMatrix / FactorDrawer 展示的 7 梯队衍生因子分组
             "momentum": {
                 "macd_hist_1h": _tm.get("macd_hist"),
                 "macd_accel_1h": _tm.get("macd_accel"),
@@ -145,8 +140,7 @@ def build_factors_list(decisions_file, state_file, factor_file, positions, times
             },
             "microstructure": {
                 "obi_pct": _micro.get("obi_pct"),
-                # ★ 2026-10：多笔档口径 + 可信度标记。前端据此提示"盘口不可信"，
-                #   避免把被单笔可撤挂单支配的 OBI 当成方向证据（见因子引擎文档）。
+                # 多档加权盘口口径与可信度标记，供前端提示盘口可靠性
                 "obi_robust_pct": _micro.get("obi_robust_pct"),
                 "depth_reliable": _micro.get("depth_reliable"),
                 "depth_bias": _micro.get("depth_bias", "NEUTRAL"),
@@ -179,8 +173,7 @@ def build_factors_list(decisions_file, state_file, factor_file, positions, times
             "stop_loss_price": ai_dec.get("stop_loss_price", 0.0),
             "risk_reward_ratio": ai_dec.get("risk_reward_ratio", "--"),
             "reason": reason,
-            # 三态可观测性（2026-10）：与 `scripts/brain/decisions.py` 同源，
-            # 前端据此把「模型主动观望 / 物理层拦单 / 模型漏答」分开显示。
+            # 显式区分决策来源、风控拦截与模型原始说明
             "decision_source": ai_dec.get("decision_source", "model"),
             "gate_blocked": bool(ai_dec.get("gate_blocked", False)),
             "gate_reason": ai_dec.get("gate_reason", ""),

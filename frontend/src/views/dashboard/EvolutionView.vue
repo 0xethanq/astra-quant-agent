@@ -71,9 +71,7 @@ function insBody(it: any): string {
 
 const actions = computed<any[]>(() => review.value.actions_taken || []);
 const snapAudit = computed<any>(() => review.value.snapshot_audit || null);
-// ── 2026-10（方向 1：证据链可观测性）──
-// 报告载荷里的两个覆盖率与缺口清单。它们**由后端从 snapshot_audit 内部派生**
-// （14 入参契约未变），故前端只需读；缺失时整块不渲染（老报告仍能打开）。
+// 证据链可观测性指标（由后端从 snapshot_audit 派生，缺失时隐藏对应模块）
 const evidenceEntryCoverage = computed<number | null>(() => {
   const v = review.value.evidence_coverage_pct;
   return typeof v === 'number' ? v : null;
@@ -93,8 +91,6 @@ const hasEvidenceChain = computed(
 function actText(a: any): string {
   if (typeof a === 'string') return a;
   if (a && typeof a === 'object') {
-    // 批 41：局部变量改名（原为 `t`，把 i18n 的 t 遮蔽了），
-    // 动作前缀的方括号交由语言决定（中文【】/ 英文 []）。
     const body = a.action || a.text || a.content || a.summary || a.description;
     if (body)
       return a.action_type
@@ -214,11 +210,11 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
               {{ t('dash.evolution.evidenceChainTitle') }}
             </h2>
             <div class="grid grid-cols-2 gap-4">
-              <div v-if="evidenceEntryCoverage !== null" class="rounded-md p-3.5 bg-[var(--surface-2)]/50">
+              <div v-if="evidenceEntryCoverage !== null" class="py-1">
                 <div class="text-3xs font-mono text-[var(--ink-3)]">{{ t('dash.evolution.evidenceEntryCoverage') }}</div>
                 <div class="text-xl font-bold font-mono text-[var(--ink-strong)] mt-1">{{ evidenceEntryCoverage }}%</div>
               </div>
-              <div v-if="evidenceExitCoverage !== null" class="rounded-md p-3.5 bg-[var(--surface-2)]/50">
+              <div v-if="evidenceExitCoverage !== null" class="py-1">
                 <div class="text-3xs font-mono text-[var(--ink-3)]">{{ t('dash.evolution.evidenceExitCoverage') }}</div>
                 <div class="text-xl font-bold font-mono text-[var(--ink-strong)] mt-1">{{ evidenceExitCoverage }}%</div>
               </div>
@@ -283,11 +279,11 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
                   {{ t('dash.evolution.memory.dev') }}
                 </span>
               </template>
-              <div class="p-3">
+              <div class="pt-1 pb-2">
                 <pre
-                  class="rounded-md p-3 font-mono text-3xs leading-body whitespace-pre-wrap select-text max-h-96 overflow-y-auto"
+                  class="font-mono text-3xs leading-body whitespace-pre-wrap select-text max-h-96 overflow-y-auto"
                   tabindex="0"
-                  style="background-color: var(--surface-input); color: var(--ink-2)"
+                  style="color: var(--ink-2)"
                 >{{ md }}</pre>
               </div>
             </BaseCollapse>

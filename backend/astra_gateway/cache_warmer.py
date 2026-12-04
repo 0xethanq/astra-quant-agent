@@ -1,35 +1,4 @@
-"""Prompt Cache Warmer（**默认关闭**）：把与生产**逐字节一致**的前缀保持温热。
-
-## 为什么重写（2026-09-29 实测复盘）
-
-旧实现发送的是 `scripts.ai_brain_trader.SYSTEM_PROMPT`（base 版，8165 字符），
-而生产真正发送的是 `get_effective_system_prompt()`（profile 模块布局之后）。
-两者在**第 4460 个字符**处就分歧（模块文本替换）。前缀缓存要求逐字节相同的
-前缀，而上游按 ~4092 token（≈6500 字符）**分块**上报，第一块整块落在分歧点
-之后 ⇒ 探针的前缀**永远匹配不上生产的第一块**，supervisor 日志里 4 条全是
-`缓存: 0/4940`，每 4.5 分钟白烧一次请求。
-
-同一批实测还给出了成本口径：
-
-- 同一份 28.4k 生产形态提示词连发：第 2 次起命中 `24544` tokens（86%）；
-- 缓存寿命只有分钟级（间隔 2 分钟命中、5 分钟已出现过期），而 trader 周期是 15 分钟；
-- 稳定头 7.7k tokens 只拿回 1 块 ≈4076 tokens（占输入 14%、整单约 3%），
-  而任何 ≥ 阈值（介于 5.4k~7.7k token）的预热请求都要为不可缓存的尾巴付全价
-  ⇒ **预热本身比省下的还贵**。
-
-故：默认 `off`（一个请求都不发）。`jit` 只作为**被遥测盯着的实验模式**保留 ——
-它在 trader 槽位前预热一次**真前缀**，并把自身 token 成本记进 `model_calls`
-（`caller=cache_warmer`），让"值不值得"由数据回答，而不是靠猜。
-
-## 环境变量（**每次调用读取**，便于测试与运行期调整）
-
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `ASTRA_CACHE_WARMUP_MODE` | `off` | `off`（默认，不发请求）/ `jit`（槽位前预热） |
-| `ASTRA_CACHE_WARMUP_LEAD_SECONDS` | `90` | jit 模式在槽位开始前多少秒预热 |
-| `ASTRA_CACHE_WARMUP_REPEATS` | `2` | 每次预热发几个请求（实测上游存在双副本） |
-| `ASTRA_CACHE_WARMUP_MAX_MISSES` | `3` | 连续非命中达到该次数即熔断停用 |
-"""
+"""Prompt Cache 预热器（默认 off；设为 ASTRA_CACHE_WARMUP_MODE=jit 时在周期前按真前缀预热并记录 model_calls）。"""
 from __future__ import annotations
 
 import json
@@ -143,10 +112,7 @@ def _log(message: str) -> None:
 
 
 def _check_prefix_drift(system_text: str) -> None:
-    """快照 SYSTEM 段 vs 现网 `get_effective_system_prompt()`：不一致只告警一次。
-
-    这正是本次事故的形状探测器 —— 旧实现预热的前缀与生产前缀分歧却无人知晓。
-    """
+    """快照 SYSTEM 段 vs 现网 `get_effective_system_prompt()`：不一致只告警一次。"""
     global _drift_logged
     if _drift_logged:
         return

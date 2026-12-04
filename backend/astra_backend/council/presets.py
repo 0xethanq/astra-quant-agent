@@ -1,10 +1,4 @@
-"""委员会预设套件与角色模板复位。
-
-apply_preset_suite / reset_role_template 会调用**必须留在门面**的
-load_council_config / save_council_config（测试接缝与 isolated() 钉在门面），
-故由薄壳在调用时解析后注入，核心只调用注入的可调用对象。
-结构优化阶段 2（B5 第二刀）。
-"""
+"""委员会预设套件与角色模板复位（配置读写函数由调用方注入）。"""
 from __future__ import annotations
 
 from typing import Any, Callable, Dict, List

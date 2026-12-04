@@ -116,18 +116,20 @@ const signals = computed(() => {
           {{ latestCycle.macro_assessment || t('dash.matrix.councilRail.empty') }}
         </p>
 
-        <div v-if="signals.length" class="mt-3 flex flex-wrap items-center gap-1.5">
-          <span
+        <div v-if="signals.length" class="mt-2.5 flex flex-col gap-1.5">
+          <div
             v-for="s in signals"
             :key="s.inst + s.dir"
-            class="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-[var(--line-3)] bg-[var(--surface-2)]/50 px-2 py-1 text-3xs"
+            class="flex flex-wrap items-center gap-x-2 gap-y-1 text-3xs"
           >
-            <CryptoLogo :symbol="s.inst" :size="13" />
-            <span class="font-bold text-[var(--ink-strong)]">{{ s.inst }}</span>
+            <span class="inline-flex items-center gap-1.5">
+              <CryptoLogo :symbol="s.inst" :size="13" />
+              <span class="font-bold text-[var(--ink-strong)]">{{ s.inst }}</span>
+            </span>
             <DirTag :dir="s.dir" />
             <ConfBadge v-if="s.conf > 0" :value="s.conf" />
             <EntryExecutionBadge v-if="s.status" :status="s.status" />
-          </span>
+          </div>
         </div>
       </div>
     </div>

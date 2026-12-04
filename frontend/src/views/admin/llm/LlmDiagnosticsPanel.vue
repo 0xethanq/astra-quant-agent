@@ -218,10 +218,7 @@ const reasoningTokenPct = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
-  border: 1px solid var(--ds-color-border-subtle);
+  padding: var(--ds-space-2) 0;
   min-width: 0;
 }
 .ld-stat-label {
@@ -253,11 +250,9 @@ const reasoningTokenPct = computed(() => {
   color: var(--up);
 }
 .ld-breakdown {
-  margin: 0 var(--ds-space-5) var(--ds-space-5);
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-inset);
-  border: 1px solid var(--ds-color-border-subtle);
+  margin: 0 var(--ds-space-5) var(--ds-space-4);
+  padding: var(--ds-space-3) 0 0;
+  border-top: 1px solid var(--ds-color-border-subtle);
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);

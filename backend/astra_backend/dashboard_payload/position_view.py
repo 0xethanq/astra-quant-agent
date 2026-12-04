@@ -1,36 +1,4 @@
-"""OKX 持仓 → 仪表盘持仓行（结构优化阶段 4·B3 第二十二刀）。
-
-原样搬自 `astra_backend/dashboard_cache.py::update_cache_cycle` 的「持仓遍历」段（71 行）。
-
-## 这段在做什么
-
-把 OKX `account/positions` 的一行原始持仓，规范化成前端直接消费的持仓行：
-补齐 `notional_usdt`（名义价值）、`margin_usdt`（保证金）、`roi_pct`、
-`price_change_pct`（价格变动）等**OKX 不直接给、需要推算**的字段，
-并挂上持仓跟踪器（`position_trackers.json`）里的移动止损与阶段描述。
-
-## 四处易错点（均原样保留）
-
-1. **`pos == 0` 跳过**。OKX 会返回「已平但未消解」的零仓行；不跳过会在
-   持仓列表里留下幽灵条目。
-2. **`notional_usdt` 优先用交易所给的 `notionalUsd`**，只有它 ≤ 0 时才回退
-   `张数 × 面值 × 标记价(或开仓价)`。回退公式里 `mark_px if mark_px > 0 else avg_px`
-   这个二级兜底不能省 —— 标记价缺失时用开仓价，否则名义价值会算成 0。
-3. **保证金优先用交易所给的 `imr`**，否则 `名义价值 / 杠杆`。同时输出
-   `marginSource` 说明**这一行到底用了哪个口径** —— 这是前端"这个数字可不可信"
-   的唯一线索，不能省。
-4. **`uplRatio` 直接 ×100 当 ROI**，不用 `upl / margin` 重算。OKX 的 `uplRatio`
-   已是**保证金收益率**，重算会因口径差异产生偏差。
-
-## 与门面的分工
-
-- `positions` 由调用方传入并**原地 append**（与 `algo_protection.py` 同约定 ——
-  该文件的既有注释就是这样描述"入参原地改"的）。
-- 三个计数器（`long_count` / `short_count` / `total_pos_upl`）是**跨行累加**状态，
-  留在门面；本函数只处理单行。
-- `load_instruments` 由调用方注入：门面同名函数会被测试 `patch.object`
-  （见 `tests/ui/test_dashboard_payload_seam.py`），import 期绑定会让补丁失效。
-"""
+"""将交易所原始持仓规范化为仪表盘持仓行并原地追加至 positions（按调用方注入 load_instruments）。"""
 from __future__ import annotations
 
 __all__ = ["collect_position_rows"]
@@ -75,7 +43,7 @@ def collect_position_rows(pos_data, positions, trackers, *, load_instruments):
             if pos_val == 0.0:
                 continue
 
-            # ⚠️ 第一百二十三刀：**净持仓模式**（OKX `posSide="net"`、字段缺失）
+            # **净持仓模式**（OKX `posSide="net"`、字段缺失）
             # 原样透传会连坏两处：
             #   ① 多空计数**两边都不涨**（`"long" in "net"` 为假）⇒ 面板多空数偏小；
             #   ② 下游按"含 long 才算多"判断 ⇒ **净多头被当成空头** ——

@@ -243,14 +243,14 @@ function toggleCoinFilter(sym: string) {
             </div>
           </header>
 
-          <!-- 色调小卡网格（零网格边框） -->
+          <!-- 无框行情情绪网格 -->
           <div id="news-sentiment-band" v-show="!isBandCollapsed" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-3 px-5 pb-5">
             <button
               v-for="c in coins"
               :key="c.sym"
               type="button"
-              class="rounded-md px-3.5 py-3 text-left transition-colors cursor-pointer flex flex-col justify-between"
-              :class="selectedCoin === c.sym ? 'bg-[var(--surface-2)] ring-1 ring-inset ring-[var(--accent)]' : 'bg-[var(--surface-2)]/50 hover:bg-[var(--surface-2)]'"
+              class="rounded-xs px-3 py-2.5 text-left transition-colors cursor-pointer flex flex-col justify-between"
+              :class="selectedCoin === c.sym ? 'bg-[var(--accent-bg)]' : 'hover:bg-[var(--surface-2)]/60'"
               :aria-pressed="selectedCoin === c.sym"
               :aria-label="`${c.sym} ${t('dash.news.filterCoin', undefined, { sym: c.sym })}`"
               @click="toggleCoinFilter(c.sym)"
@@ -370,7 +370,7 @@ function toggleCoinFilter(sym: string) {
 
                 <span
                   v-if="item.importance === 'high'"
-                  class="rounded-xs px-1.5 py-0.5 text-4xs font-mono font-bold uppercase text-[var(--down)] border border-[var(--down-line)] bg-[var(--down-bg)] inline-flex items-center gap-1 shrink-0"
+                  class="rounded-xs px-1.5 py-0.5 text-4xs font-mono font-bold uppercase text-[var(--down)] bg-[var(--down-bg)] inline-flex items-center gap-1 shrink-0"
                 >
                   HIGH
                 </span>
@@ -378,7 +378,7 @@ function toggleCoinFilter(sym: string) {
                 <span
                   v-for="p in (item.platforms || [])"
                   :key="p"
-                  class="dsh-pill max-w-full min-w-0 text-4xs font-mono text-[var(--ink-3)] border-[var(--line-1)] bg-[var(--surface-1)]"
+                  class="dsh-pill max-w-full min-w-0 text-4xs font-mono text-[var(--ink-3)] bg-[var(--surface-2)]"
                 >
                   <span class="truncate min-w-0">{{ p }}</span>
                 </span>
@@ -387,8 +387,8 @@ function toggleCoinFilter(sym: string) {
                   v-for="coin in (item.coins || [])"
                   :key="coin"
                   type="button"
-                  class="rounded-xs px-1.5 py-0.5 text-4xs font-mono font-bold border cursor-pointer transition-colors shrink-0"
-                  :class="selectedCoin === coin ? 'text-[var(--accent)] border-[var(--accent)] bg-[var(--surface-2)]' : 'text-[var(--ink-2)] border-[var(--line-1)] hover:border-[var(--line-2)] hover:text-[var(--ink-strong)]'"
+                  class="rounded-xs px-1.5 py-0.5 text-4xs font-mono font-bold cursor-pointer transition-colors shrink-0"
+                  :class="selectedCoin === coin ? 'text-[var(--accent)] bg-[var(--accent-bg)]' : 'text-[var(--ink-2)] bg-[var(--surface-2)] hover:text-[var(--ink-strong)]'"
                   :aria-pressed="selectedCoin === coin"
                   :aria-label="t('dash.news.filterCoin', undefined, { sym: coin })"
                   @click="toggleCoinFilter(coin)"

@@ -50,16 +50,16 @@ def get_disk_info():
 
 def _load_json_list(path: str, *, default=None):
     """读 JSON 并缓存 —— **同一函数内重复读同一文件**是本文件的既有浪费
-    （第六十二刀修）：`generate_trading_data` 里 `snapshots.json` 与
+    `generate_trading_data` 里 `snapshots.json` 与
     `trading_ledger.json` 各被打开、解析**两次**，第二次完全浪费一次磁盘
     读 + 一次全量 JSON 解析（台账可到数千行）。
 
     ⚠️ 语义与原实现逐条对齐：
     - 每处调用**各自** `try/except`（本函数内不捕获）——
-      原代码是两个独立 try，不能合并成一个 try（那会改变异常传播路径）；
+    原代码是两个独立 try，不能合并成一个 try（那会改变异常传播路径）；
     - 失败/文件缺失一律回落 `default`（原实现是 `pass` 让变量保持初值）；
     - 返回值**不做拷贝**：缓存对象在调用点只读（已逐处确认无 `del`/`append`/
-      `[i]=` 等原地修改）。
+    `[i]=` 等原地修改）。
 
     函数的取值必须**惰性**：原代码只在各自 `os.path.exists(...)` 成立时才读，
     若改成函数一进来就预读，`disk_usage` 的失败顺序会变。
@@ -87,7 +87,7 @@ def generate_trading_data():
     _JSON_CACHE.clear()
     env = okx_runtime.current_environment()
     if not env.configured:
-        # fail-closed (2026-09-09 CLI removal): never overwrite the web cache with zeros
+        # Fail-closed: never overwrite the web cache with zeros
         venue_label = str(getattr(env, "venue", "okx") or "okx").upper()
         raise okx_rest.OKXNotConfigured(f"{venue_label} API Key 未配置 — Web 数据同步 fail-closed（保持既有 trading_data.json 不动）")
 
@@ -188,9 +188,7 @@ def generate_trading_data():
                 t_list = _load_json_list(LEDGER_JSON_FILE, default=[])
                 if t_list:
                     for t in t_list:
-                        # 审计 D5：台账行根本没有 "time" 键（真实键名 close_time）
-                        # ——旧代码 beijing_day(t.get("time")) 恒 None，JSON 兜底
-                        # 分支的当日胜负统计静默归零。同时补结清状态白名单。
+                        # 以 close_time（回退 time）按北京自然日统计当日已结清盈亏
                         if str(t.get("status", "")).strip().lower() not in ("closed", "已平仓", "completed"):
                             continue
                         if beijing_day(t.get("close_time") or t.get("time")) == today_str:
@@ -268,7 +266,7 @@ def generate_trading_data():
             "action": action,
             "confidence": ai_dec.get("confidence"),
             "reason": ai_dec.get("summary_reason", "等待高确定性行情出现"),
-            # 三态可观测性（2026-10）：同源字段，见 scripts/brain/decisions.py
+            # 决策三态可观测性字段（与 scripts/brain/decisions.py 同源）
             "decision_source": ai_dec.get("decision_source", "model"),
             "gate_blocked": bool(ai_dec.get("gate_blocked", False)),
             "gate_reason": ai_dec.get("gate_reason", ""),

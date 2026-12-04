@@ -23,8 +23,7 @@ router = APIRouter(tags=["gateway"])
 
 @router.get("/api/v1/admin/notifications")
 def admin_notifications(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
-    """频道配置读取：嵌套形状 + 凭证脱敏是 NotifyPage 的硬契约（拆分时曾被改写为
-    扁平明文导致整页开关失效 + 明文外泄，2026-09-13 还原 @33cc95d^ 旧契约）。"""
+    """读取全部通知频道配置（嵌套结构 + 凭证字段脱敏）。"""
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
     env = notification_env()
@@ -47,8 +46,7 @@ def admin_update_notifications(
     require_superadmin(x_astra_session)
     current_env = notification_env()
 
-    # 审计修复A2(2026-09-13)：GET 端返回 mask()/mask_url() 脱敏串，前端表单原样回传时
-    # 掩码值=「用户未改动」，一律置 None 跳过写回（readiness 自然回退 current_env）。
+    # 前端回传的掩码占位串视为未改动，跳过写回（保留加密库原值）
     for _mf in ("webhook_url", "wechat_webhook", "feishu_webhook", "feishu_secret", "dingtalk_webhook", "dingtalk_secret", "telegram_bot_token", "qq_client_secret"):
         _mv = getattr(payload, _mf, None)
         if _mv is not None and is_masked(_mv):
@@ -129,9 +127,7 @@ def admin_update_notifications(
         "ASTRA_NOTIFY_QQ_ENABLED": "1" if eff_qq else "0",
     })
 
-    # 审计修复A2补充(2026-09-13)：对称性——toggle 把凭证写加密库(save_secrets)且 remove_env，
-    # 而整页 PUT 曾把含密钥 webhook URL/token 明文落 .env（update_env），形成第二落盘。
-    # 现同 toggle 一样分流：密钥性字段进密文库并从 env 拔除，env 只留开关与非敏感 ID。
+    # 与 toggle 对称：敏感字段写入加密凭证库并从 .env 移除，.env 仅保留开关与非敏感 ID
     _secrets_put = {}
     for _attr, _key in (("webhook_url", "ASTRA_NOTIFICATION_WEBHOOK"),
                         ("wechat_webhook", "ASTRA_WECHAT_WEBHOOK"),

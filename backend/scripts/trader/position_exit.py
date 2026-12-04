@@ -1,27 +1,7 @@
-"""持仓退出管理：止盈 / 追踪止损棘轮 / 时间止损（B3 抽取·trader 瘦身第十刀，第八十九刀）。
+"""持仓机械退出管理：止盈、三档追踪止损棘轮与时间止损。
 
-从 `scripts/ai_factor_trader.py` **纯搬家** `manage_position_tp_and_trailing`（273 行）。
-
-## 职责
-
-持仓的生命周期退出判定（每个交易周期对每笔持仓调用一次）：
-硬止盈/止损、三档追踪止损棘轮（保本/锁盈/加速）、时间止损（ATR 带 + 小时数）、
-云端保护单同步（`ensure_cloud_position_protection` / `sync_cloud_algo_stop`）、
-平仓确认（`close_position_confirmed`）与台账记录（`record_trade`）。
-
-⚠️ 与 `scripts/trader/position_mgmt.py`（**主脑持仓指令执行器**，
-`execute_ai_position_management`）是**两个不同关注点**：
-- `position_mgmt.py`：消费 LLM 下发的持仓指令（收紧止损/主动平仓）；
-- 本模块：**无 LLM 参与**的机械退出规则（TP/棘轮/时间止损）。
-命名刻意避开 `position_*` 混淆：本模块叫 `position_exit`。
-
-## 同名注入（本仓最宽之一）
-
-⇒ 函数体 AST **零例外全等**。`time` 由本模块自 import。
-`_close_fee` / `_close_trade_payload` / `notify_trade_close` /
-`protection_signals` / `ratcheted_trailing_stop` 是门面从其它子包 import 进来的
-名字，同样按门面全局**同名注入**（保持 patch 面与调用期解析语义不变）。
-多所路径的原生云端棘轮注入已随场所下线移除。
+负责每周期持仓生命周期退出检查（区别于 `scripts/trader/position_mgmt.py` 的 LLM 持仓指令执行）；
+所有状态文件、配置常量与工具函数按调用期参数注入以兼容热重载与测试补丁。
 """
 from __future__ import annotations
 
@@ -109,14 +89,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     protection_signals,
     ratcheted_trailing_stop,
     resolve_decision_attribution):
-    # ⚠️ 2026-09-30（通知单一事实源）：本模块**不再发布**任何 `trade.closed`。
-    #     此前硬止损/保护失效/时间止损/阶梯锁利四处各发一张卡片，而台账同步路径
-    #     （`scripts/sync_full_ledger.py` → `scripts/ledger/notify.py`）会对同一笔再发
-    #     一张 —— 实测同一天同一笔出现两条互相矛盾的金额（XRP −30.73 对 −32.63、
-    #     DOGE −35.73 对 −37.71、SUI +28.32 对 +18.11），用户据此认定"数据不对"。
-    #     金额类通知一律由台账路径发布（唯一握有交易所真实成交价/手续费/ROI/时长）；
-    #     本路径的即时信息由 `executed_actions` 动作行与追踪器承载。
-    #     参数保留以维持注入面（门面同名注入 + 既有 patch 面），故显式消费一次。
+    # 成交净盈亏通知统一由台账同步链路发送，此处保留 notify_trade_close 形参以兼容调用契约
     _ = notify_trade_close
     try:
         from scripts.risk_constants import trading_parameter as _trading_parameter
@@ -164,10 +137,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     now_ts = int(time.time())
     if pos_key not in trackers:
         score, action, reasons, strat_tag, strat_desc = evaluate_asset_signal(f)
-        # 决策来源在建档时刻钉死（2026-10）：本块是**建仓后首次巡检**，per-symbol
-        # 决策缓存里仍留着建仓周期的"单模型 / 投委会 + 采纳席位"。到平仓时缓存已被
-        # 后续周期覆盖，那时再读就是错的数据 —— 故此处一次性写进追踪器，供
-        # `close_evidence` 在平仓归档时取用（单模型时 adopted_role 为 None）。
+        # 建档后首次巡检将决策归因与策略快照写入追踪器，供后续平仓证据归档使用
         _decision_source, _adopted_role = resolve_decision_attribution(inst_id)
         _policy_ver = str(f.get("policy_version") or "").strip()
         _policy_hash = str(f.get("policy_hash") or "").strip()
@@ -242,11 +212,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             "entryTime": timestamp_full,
             "initialSz": pos_sz,
             "currentSz": pos_sz,
-            # 分批止盈的双基准（2026-09-29）：
-            #   entry_sz  —— 建仓张数**冻结**，用于识别"交易所侧 TP1 腿已成交"
-            #                （旧实现只有会被每轮刷新的 currentSz，无法分辨腿成交）；
-            #   scale_out_tp —— 首批止盈价**冻结**，挂腿与软件判定共用同一价格，
-            #                不再每轮按当轮 ATR 重算（详见 scripts/trader/tp1.py）。
+            # 建仓时冻结 entry_sz 与 scale_out_tp，确保 TP1 挂腿与软件判定的价格口径一致（见 scripts/trader/tp1.py）
             "entry_sz": pos_sz,
             "atr_1h": atr_1h_val,
             "scale_out_tp": None if (_chandelier_4h_flag or bool(_dual_setup)) else _freeze_tp1_from_entry(
@@ -256,9 +222,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             "lowWaterMark": entry_px,
             "waterMarkSource": price_source,
             "trailingStopPx": _init_sl,
-            # 初始止损距离**冻结**（2026-10）：`trailingStopPx` 会被三档棘轮逐级上移，
-            # 平仓时已经不是"1R"的基准了。自进化的 MFE/MAE 回吐分析需要**建仓那一刻**
-            # 的止损距离当 1R 分母，故在此独立冻结一份 —— 与 `scale_out_tp` 同一手法。
+            # 建仓时冻结初始止损价作为 1R 分母基准，避免被后续移动止损改写
             "initialStopPx": _init_sl,
             "takeProfitPx": _init_tp,
             "signal_snapshot": build_signal_snapshot(f),
@@ -282,8 +246,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     if not float(t.get("atr_4h") or 0) and _atr_4h_val > 0:
         t["atr_4h"] = _atr_4h_val
     _chandelier_4h_mode = _chandelier_4h_flag or bool(t.get("dual_engine_setup"))
-    # 价格精度**每轮刷新**（来自合约规格，不是冻结决策）：持仓中调止盈要按它取整，
-    # 2026-09-29 真机实测混用张数精度把 0.2236 下发成 0.22（差 1.6%）。
+    # 每轮刷新合约价格精度，供持仓调整止盈时按档位取整
     t["px_prec"] = int(f.get("precision", 2) or 2)
     if not t.get("entry_sz"):
         # 旧 tracker 没有建仓张数：本轮只补记（不触发"腿已成交"判定）。
@@ -349,14 +312,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     if not _float_or_zero(t.get("takeProfitPx")):
         t["takeProfitPx"] = round(entry_px + default_tp_dist if is_long else entry_px - default_tp_dist, prec)
     _pos_side = "long" if is_long else "short"
-    # ⚠️ 云 OCO 核验（`okx_rest.pending_algo_orders` / `place_algo_oco`）是
-    # **OKX 直签链专属**，本模块只对 OKX 持仓调用（非 OKX 持仓已在上方只读守卫处
-    # 留痕返回，永不把外所 instId 交给 OKX 接口）。
-    # 危险点：`close_position_confirmed` **不传 venue 就默认 okx**，
-    # 若把外所持仓的 instId 交给它，"保护失效退出"会把同名标的在 OKX 的仓平掉
-    # —— 平的是别人的仓（2026-09-28 实盘事故）。
-    # 分批参数：只有**尚未分批**且 TP1 与 TP2 几何合法时才要求拆双腿
-    # （腿挂在错误一侧会被 OKX 拒或立刻触发，见 scripts/trader/tp1.py 的守卫）。
+    # 仅对当前活跃交易所持仓执行云端 OCO 核验与双腿拆单（非当前场所历史持仓已在上方跳过）
     _tp2_px = float(t.get("takeProfitPx") or 0.0)
     _tp1_px = float(t.get("scale_out_tp") or 0.0)
     _split_enabled = False
@@ -468,11 +424,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         )
 
     # 3. Four-Tier Progressive Ratchet Profit-Locking & Momentum Take-Profit Engine
-    # 2026-12 实证优化（根治 MFE 0.55R~0.85R 浮盈回撤直接打满 -1.0R 止损）：
-    # Tier 0.5: Halfway Risk-Cut at +0.55R / +0.85x ATR -> tighten SL from -1.0R to -0.35R
-    # Tier 1:   Agile Breakeven Lock at +0.80R / +1.15x ATR (chop: +0.65R / +0.95x ATR) -> entry ± 0.30%
-    # Tier 2:   Chandelier Wave Profit Lock at +1.25R / +1.75x ATR -> lock >= 0.65x ATR + trail peak - 1.1x ATR
-    # Tier 3:   Kinetic Give-Back Cap at +1.35R / +1.85x ATR -> exit if pullback >= min(0.55x ATR, 40% peak)
+    # Tier 0.5: Halfway Risk-Cut (+0.55R / +0.85x ATR) -> tighten SL to -0.35R
+    # Tier 1:   Breakeven Lock (+0.80R / +1.15x ATR) -> entry ± 0.30%
+    # Tier 2:   Chandelier Profit Lock (+1.25R / +1.75x ATR) -> lock >= 0.65x ATR + trail peak - 1.1x ATR
+    # Tier 3:   Kinetic Give-Back Cap (+1.35R / +1.85x ATR) -> exit on pullback >= min(0.55x ATR, 40% peak)
     _init_sl = float(t.get("initialStopPx") or 0.0)
     _raw_r = abs(entry_px - _init_sl) if (_init_sl > 0 and entry_px > 0) else 0.0
     _r_unit = min(_raw_r, 3.0 * atr) if _raw_r > 0 else 0.0

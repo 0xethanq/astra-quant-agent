@@ -1,43 +1,8 @@
-"""单标的数据包装配（B3 抽取，`ai_brain_trader.py` 的第一块）。
+"""单标的数据包装配。
 
-从 `scripts/ai_brain_trader.py` 搬出的 `fetch_single_instrument_package`（254 行）——
-主脑每 15 分钟对每个标的跑一次的行情/指标装配。搬走前门面 1839 行。
-
-## 为什么是这块
-
-- **全仓零测试覆盖、零源码锚点**：`grep -rn fetch_single_instrument_package tests/`
-  与 `grep -rn 'split("def ' tests/` 双向实测，均无引用；
-- **依赖面极窄**：整段只读 `json` / `urllib` 两个标准库模块、
-  `Dict` / `Any` 两个 typing 名，外加 `fetch_candles` / `fetch_single_indicator`
-  两个**注入**进来的函数（见下）；
-- 因此是「整段搬走」而非「消除抄写」，收益是行数，不需要逐值对拍 —— 但仍做了
-  两条路径的差分（见 `tests/extraction/test_brain_package_extraction.py`）。
-
-## 2026-10 变更：数理引擎退场，改挂 **7 梯队量化因子**
-
-原实现在函数尾部调用 `calculus_engine.calculate_multi_timeframe` 把
-15M/1H/4H 的 K 线塞进微积分引擎，产出 `pkg["calculus"]`（v/a/j/I/E/A/概率）。
-该链路已整体退场；`pkg["calculus"]` 只保留**默认的显式不可用占位**
-（键位不动，供 `calculus_snapshot.json` 与台账兜底读取链使用）。
-
-取而代之：本模块新增 `pkg["quant_factors"]` —— **直接读因子引擎的产物**
-`data/factor_library_snapshot.json`（`scripts/factor_library.py` 每分钟刷新一次），
-按 `instId` 取出 T0/T0.5/T1/T1.5/T2/T3/T4 各梯队。
-
-> ⚠️ 为什么**不**在这里重算一遍：`factor_library.py` 已经为每个标的打过
-> 那一整轮公开接口（费率/OI 历史/精英多空比/清算/期权/基差…）。
-> 在这里重算会把外呼**翻倍**（OKX 公共行情按 IP 限频 40req/2s），
-> 而且两条路径会出现两份可能漂移的因子。**单一事实源 = 那一份快照。**
-
-## 为什么两个行情函数是注入而不是 import
-
-与 `scripts/trader/factors.py` 同一理由：`tests/risk_test_env.py::pin_baseline_risk_env()`
-的**原地 reload 名单只有** `risk_constants` / `ai_factor_trader` / `ai_brain_trader`，
-**不含任何子模块**。若本模块在 import 期把 `fetch_candles` 绑死，
-门面重载后指向的就不再是同一个对象；更实际的是**测试若对门面做
-`patch.object(abt, "fetch_candles")` 就会失效**。注入从结构上消除这两种陷阱。
-
-正因如此，本模块**不 import 门面的任何东西**，只在调用期接收依赖。
+负责 `fetch_single_instrument_package` 的行情与指标装配：从行情接口与
+`data/factor_library_snapshot.json` 组装 7 梯队量化因子，所有外部依赖与配置常量
+由调用方按 kw-only 参数注入。
 """
 import json
 import os
@@ -47,7 +12,7 @@ from pathlib import Path
 
 from typing import Any, Dict, Optional
 
-# 行情取数失败的可观测性（第 137 刀）：只计数 + 每类一次性告警，绝不改变取值行为。
+# 行情取数失败可观测性：仅计数与每类首次告警，不改变取值行为
 try:                      # 以脚本方式运行（SCRIPTS_DIR 在 sys.path 上）
     from market_data_health import note_failure
 except ImportError:       # 以 scripts.brain.* 包被导入（PROJECT_ROOT 在 sys.path 上）
@@ -286,13 +251,7 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
                     vwap = pv_sum / v_sum
                     pkg["vwap_bias"] = round((pkg["price"] - vwap) / vwap * 100, 2)
 
-                # Volume Ratio（**最后一根已收盘**的量 vs 它前面 5 根均量）
-                #
-                # ⚠️ 2026-10 实盘发现：原实现用 `vols[-1]` —— 那是 OKX 返回的
-                # **正在跳动的未收盘 15M K 线**，刚开盘时成交量接近 0，
-                # 于是提示词里长期出现 `15M量比=0.01x / 0.02x`，模型会读成
-                # "成交量枯竭"。改用 `vols[-2]`（最近一根**已收盘**）与
-                # `vols[-7:-2]` 对齐比较，比值才可解释。
+                # Volume Ratio：使用最近一根已收盘 K 线与前 5 根均量对齐比较
                 if len(vols) >= 7:
                     avg_v5 = sum(vols[-7:-2]) / 5
                     if avg_v5 > 0:
@@ -435,9 +394,7 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         and len(pkg["recent_1h"]) >= 8
         and len(pkg["recent_4h"]) >= 6
     )
-    # 6. 已退役：微积分多周期引擎（2026-10 数理系统退场）。
-    #    `pkg["calculus"]` 只保留**显式不可用**的默认占位 —— 键位不动，
-    #    供 calculus_snapshot.json / 台账兜底读取链使用；**不再计算任何东西**。
+    # 保留已退役的 pkg["calculus"] 兼容占位字段，不再计算内容
     pkg["quant_factors"] = load_quant_factor_tiers(inst_id)
     if item.get("tier"):
         pkg["tier"] = item.get("tier")
@@ -449,7 +406,7 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     pkg["data_quality"] = "valid" if required_market_data else "invalid"
     _enrich_pkg_structural_anchors(pkg)
 
-    # 2026-12 4H Dual-Engine 因子特征计算（置于退役切点后，保持前缀逐行一致）
+    # 4H Dual-Engine 因子特征计算
     _raw_4h_full = locals().get("raw_4h")
     if _raw_4h_full:
         try:
@@ -465,8 +422,7 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         except Exception:
             pass
 
-    # 2026-12 后置校准（保持退役切点之前代码与搬运基线逐字一致）：
-    # 0) 非 OKX 专版在降级补采路径下改由 edition-aware market_data_service 补全行情价；
+    # 降级补采路径下补全现价与核心因子
     if float(pkg.get("price") or 0.0) <= 0.0:
         try:
             from astra_backend.editions import active_venue as _pkg_active_venue

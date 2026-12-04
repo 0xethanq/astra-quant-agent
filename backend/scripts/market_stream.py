@@ -1,28 +1,7 @@
-"""公共行情 WebSocket 流（**只读**；不参与任何交易决策/下单路径）。
+"""公共行情 WebSocket 只读流模块。
 
-## 定位（先读这段，避免误用）
-
-本模块是 roadmap「从轮询迈向流式」的**基础层**，本刀只交付：
-
-1. **帧解析**：把 OKX 公共行情的原始帧归一成 tick；
-2. **有界缓冲**：每个标的只留最近 N 条 tick（内存有界，绝不攒无界表）；
-3. **健康账本**：帧数/tick 数/解析失败/连接错误/**陈旧度**；
-4. **探测 CLI**：`python -m scripts.market_stream --probe`（只读、按需跑、不常驻）。
-
-**它不**：不常驻、不接决策路径、不改任何下单行为。现有 REST 取数（
-`market_data_service`）一字未动 —— 流式是**并存**的观测与未来取数面，不是替换。
-
-## 被真实端点教出来的规则（本机实跑核对，2026-09-20）
-
-1. **OKX**：`wss://ws.okx.com:8443/ws/v5/public`，`{"op":"subscribe",...}` 正常，
-   帧里 `data[].ts` 是**交易所毫秒时间戳**，与本地接收时间分开记
-   （两者之差才是链路延迟，混在一起就永远看不出延迟）。
-2. **"已订阅但长时间无数据"必须当成故障**：这正是陈旧度账本存在的理由。
-
-## 与既有可观测性的关系
-
-健康账本按既有跨进程手法落盘（worker/探测进程写、后端 `/metrics` 读）：
-`data/market_stream_health.json`（带 `schema_version`，版本不认识一律当"没有数据"）。
+提供 OKX 公共行情帧解析、每标的有界 Tick 缓冲、链路延迟与陈旧度健康账本
+（`data/market_stream_health.json`）及 `--probe` 只读探测入口，不参与交易下单路径。
 """
 from __future__ import annotations
 
@@ -124,11 +103,7 @@ def _tick(venue: str, symbol: str, price: Any, *, kind: str,
 
 
 def parse_frame(venue: str, raw: Any, *, now_ms: Optional[int] = None) -> Dict[str, Any]:
-    """把一帧原始数据归一成 `{"ticks": [...], "control": str|None, "error": str|None}`。
-
-    **永不抛异常**：解析失败一律记成 `error`（第 137 刀的纪律：静默吞掉不可接受的
-    是"没人知道"，而不是"函数不抛"）。
-    """
+    """将一帧原始数据归一化为 `{"ticks": [...], "control": str|None, "error": str|None}`（异常时记入 `error`）。"""
     out: Dict[str, Any] = {"ticks": [], "control": None, "error": None}
     try:
         if isinstance(raw, (bytes, bytearray)):
@@ -347,15 +322,7 @@ def probe(*, venues: Sequence[str] = ("okx",),
           symbol: str = "BTC-USDT-SWAP", symbol_by_venue: Optional[Dict[str, str]] = None,
           seconds: float = 10.0, snapshot_path: Optional[str] = None,
           connect_factory: Any = None, now: Any = _now_ms) -> Dict[str, Any]:
-    """只读探测：连上 OKX 公共行情流收若干秒，返回健康快照（可选落盘）。
-
-    `seconds` 是**每所**的窗口（总耗时 ≈ seconds × 场所数）。
-
-    `connect_factory(url, **kw)` 可注入（测试用假传输，绝不出网）。
-    每一所独立 try：**一个所挂了不许影响另一个所**；
-    "连上了但一条数据都没来"也要**留痕**——
-    静默的失败正是第 137 刀事故里最贵的那种。
-    """
+    """只读探测 OKX 公共行情流并返回健康快照（可选落盘；单个场所异常不影响其余场所）。"""
     if connect_factory is None:                     # 延迟导入：本模块被 import 时不拉网络栈
         from websockets.sync.client import connect as connect_factory   # type: ignore[no-redef]
 

@@ -5,7 +5,7 @@ from typing import Optional
 
 from scripts import risk_constants as rc
 from scripts.risk_constants import (
-    # 审计 P1-1(2026-09-13)：这两条 min() 口径曾在本文件与 ai_factor_trader 各存一份拷贝，
+    # 这两条 min 口径曾在本文件与 ai_factor_trader 各存一份拷贝，
     # 而提示词构建器根本没做 min()（模型看到 1496.82U/日亏 −249.47U，引擎实际 600U/−150U）。
     # 现统一从 risk_constants 复用同一函数对象，任何改动全链路同步。
     effective_daily_loss_limit,

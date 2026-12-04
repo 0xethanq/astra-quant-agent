@@ -13,9 +13,9 @@ const contentId = useId();
 </script>
 
 <template>
-  <div class="card-flat overflow-hidden">
+  <div class="border-t border-[var(--line-1)] first:border-t-0">
     <button type="button"
-      class="flex w-full items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-3)] cursor-pointer"
+      class="flex w-full items-center gap-2 rounded-xs px-1 -mx-1 py-2.5 text-left transition-colors hover:bg-[var(--surface-2)]/60 cursor-pointer"
       :aria-expanded="open"
       :aria-controls="contentId"
       @click="open = !open"
@@ -34,7 +34,7 @@ const contentId = useId();
         style="color: var(--ink-3)"
       />
     </button>
-    <div :id="contentId" v-show="open" style="border-top: 1px solid var(--line-1)">
+    <div :id="contentId" v-show="open" class="pt-2 pb-1">
       <slot />
     </div>
   </div>

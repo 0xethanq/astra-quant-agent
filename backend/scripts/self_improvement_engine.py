@@ -48,7 +48,7 @@ from instrument_pool import load_instruments
 from prompt_library import active_profile, apply_module_layout
 from astra_gateway.telemetry import ModelCallTelemetry
 
-# 结构优化阶段 4·B3 第四十二刀：数理快照可观测性聚簇外提到 scripts/evolution/observability.py。
+# 数理快照可观测性聚簇外提到 scripts/evolution/observability.py。
 # 这里**再导出**（不是搬空）——外部 `from scripts.self_improvement_engine import
 # EVOLUTION_SYSTEM_PROMPT` 式的引用与既有测试都按门面名解析，故门面必须继续提供。
 # ⚠️ 注意：`SNAPSHOT_MAX_STALE_SECONDS` / `SIDE_ALIASES` **留在本文件** ——
@@ -92,7 +92,6 @@ def atomic_write_json(path: str, payload: Any) -> None:
 def clamp(value, lower, upper, default):
     """把 value 夹到 [lower, upper]；不可比较时返回 default。
 
-    结构优化阶段 4·B3 第五十一刀：本函数与 ``scripts/trader/signals.py`` 的同名函数原为逐字重复，
     已收敛到 `astra_backend.math_utils.clamp`。
 
     ⚠️ 名字保留在本模块：调用点按全局名查找，且 `patch.object(模块, "clamp")`
@@ -119,9 +118,7 @@ def single_evolution_cycle(func):
 
 
 def _log_file() -> str:
-    """调用时解析（审计卫生）：测试未 patch LOG_FILE 时（如 evolution_fallback_model
-    的异常路径）不再污染生产 logs/self_improvement.log。ASTRA_SELF_IMPROVEMENT_LOG
-    覆盖 + tests/__init__.py 统一隔离；生产默认不变。"""
+    """在调用期解析日志路径，支持通过 `ASTRA_SELF_IMPROVEMENT_LOG` 环境变量覆盖默认位置。"""
     return os.environ.get("ASTRA_SELF_IMPROVEMENT_LOG") or LOG_FILE
 
 
@@ -139,30 +136,16 @@ def log_msg(msg: str):
         pass
 
 def get_cpa_client_config() -> Tuple[str, str]:
-    """薄壳：调用时解析门面全局，使测试的 patch / 直接赋值生效。
-
-    实现已迁往 astra_backend.llm.credentials（结构优化阶段 4·B3 第四十六刀）。
-    ⚠️ `standalone_settings` 必须**在这里**读取后传入 —— 门面全局会被测试
-    patch / 原地 reload，子模块 import 期绑定会读到陈旧副本。
-    """
     return _get_cpa_client_config(standalone_settings)
 
-# =============================================================================
-# 数理快照可观测性（宿主确定性审计，2026-09-10）
-# 事故链：build_signal_snapshot 旧版 schema 错配（09-09 已修复写入侧）导致历史
-# journal 全部为「对象存在但 22/17 动力学字段 null」的空壳；宿主把空壳原样喂给
-# 模型，模型只能自数 null，既易漂移，也给「倒推伪造」留了口子。从此由宿主逐单
-# 判定可观测性并把统计结论前置注入 Prompt；join 侧同时禁止用未来或过期快照
-# 回填因果证据。
-# =============================================================================
+# 快照可观测性与时间窗门槛
 SNAPSHOT_MAX_STALE_SECONDS = 6 * 3600
 #: 限价单撮合成交后、在下一个 15 分钟巡检周期首次被 trackers 建档捕获的最大时差（20分钟）
 SNAPSHOT_MAX_POST_FILL_LAG_SECONDS = 1200
 SIDE_ALIASES = {"多": "long", "空": "short", "long": "long", "short": "short"}
 
 
-#: 复盘调用失败的**分类标记**（决定重试策略，2026-09-30）。
-#: 背景：一次只错在"字符串里裸换行"的回复，因为唯一回退模型欠费而整轮零产出。
+#: 复盘调用失败的分类标记（用于决定重试策略）。
 _PARSE_ERROR_MARKERS = (
     "JSONDecodeError", "Expecting value", "Expecting ',' delimiter",
     "Expecting property name", "Expecting ':' delimiter", "Invalid control character",
@@ -199,23 +182,12 @@ def classify_evolution_llm_error(message: str) -> str:
     return "transport"
 
 
-#: 回退候选"计费/鉴权不可用"的**运行态冷却**（2026-09-30）。
-#:
-#: ⚠️ 边界（与 `astra_backend/llm/model_health.py` 的分工，务必别混）：
-#: `model_health` 判的是**结构可得性**（密钥/供应商/格式），并明确拒绝把一次 402
-#: 写成永久"死条目"——"充值后它仍然是死的"会让配置页撒谎。
-#: 这里判的是**运行态**，故必须是**带时限**的冷却：窗口过期自动恢复，任何一次成功也立即解除。
-#: 它只作用于**自进化复盘的回退选择**，绝不写回用户配置、绝不出现在结构自检报告里。
+#: 回退候选计费/鉴权冷却文件路径（仅作用于自进化回退选择，到期或单次成功即解除）。
 EVOLUTION_MODEL_COOLDOWN_FILE = os.path.join(DATA_DIR, "evolution_model_cooldown.json")
 
 
 def _cooldown_file() -> str:
-    """**调用时**解析冷却文件路径（与 `_log_file` 同纪律）。
-
-    ⚠️ 必须可重定向：测试会话碰巧触发一次 402，就会把冷却状态写进**生产** `data/`
-    （本刀实测：`data/evolution_model_cooldown.json` 被测试写过一次）。
-    生产从不设置 `ASTRA_EVOLUTION_MODEL_COOLDOWN_FILE` ⇒ 生产路径逐字不变。
-    """
+    """在调用时解析冷却文件路径，支持测试环境变量重定向。"""
     return os.environ.get("ASTRA_EVOLUTION_MODEL_COOLDOWN_FILE") or EVOLUTION_MODEL_COOLDOWN_FILE
 #: 默认冷却 60 分钟：足够覆盖同一轮调度与相邻周期，又短于下一次 6 小时复盘。
 EVOLUTION_MODEL_COOLDOWN_SECONDS = 3600.0
@@ -308,15 +280,7 @@ def clear_model_cooldown(model_id: str) -> bool:
 
 
 def _evolution_fallback_candidates() -> List[str]:
-    """池内候选回退模型（同网关优先），按序、去重。**已冷却的候选被剔除。**
-
-    同网关优先（2026-09-10）：模型池可能横跨多域名（tokenrhythm/cpa 混布），
-    死域上的席位（如 cpa 的 gemini）回退过去也是 400/504，故先选与激活模型
-    同 base_url 的健康池成员，其次才考虑异域名候选。
-
-    刻意只作用于自进化复盘调用——交易主脑的选模与回退链是风险行为，
-    调整需用户批准（`fallback_model_ids` 属全局配置，本函数绝不改写）。
-    """
+    """按同网关优先顺序返回未冷却的候选回退模型列表（仅用于自进化复盘，不修改全局配置）。"""
     try:
         from astra_backend.llm_manager import init_llm_config
         cfg = init_llm_config() or {}
@@ -337,10 +301,7 @@ def _evolution_fallback_candidates() -> List[str]:
         for mid in same_gw + other_gw:
             if mid not in seen:
                 seen.append(mid)
-        # 剔除"计费/鉴权不可用"冷却中的候选（2026-09-30）。
-        # 实测：`glm-5.3-flash` 自 2026-09-13 起每轮都回 402，却仍被当作唯一回退位
-        # 反复尝试 —— 每次都白花一次调用与数秒延迟，还把"回退尝试记录"污染成噪音。
-        # 冷却到期的候选**会**自动回到列表（这不是永久判死，见模块级注释的边界说明）。
+        # 跳过处于计费/鉴权冷却窗口内的候选模型（冷却到期后自动恢复）
         cooled = load_model_cooldowns()
         if cooled:
             kept: List[str] = []
@@ -358,12 +319,7 @@ def _evolution_fallback_candidates() -> List[str]:
 
 
 def evolution_fallback_model() -> Optional[str]:
-    """复盘专属回退模型：主模型网关故障时，按后台模型池顺序选**下一个**候选。
-
-    壳：真正的候选枚举在 `_evolution_fallback_candidates`（2026-09-30 拆出，
-    便于回退链按序跳过"计费/鉴权不可用"的候选）。本函数保持"只返回首个候选"
-    的既有契约 —— 编排层与既有专测面都按它打桩。
-    """
+    """返回首个可用的复盘回退模型，候选列表由 _evolution_fallback_candidates 生成。"""
     candidates = _evolution_fallback_candidates()
     return candidates[0] if candidates else None
 
@@ -394,18 +350,7 @@ def load_signal_journal():
 
 
 def _match_snapshot(journal_by_inst, inst, open_time, side=None):
-    """按方向与开仓时间就近匹配开仓时刻快照。
-
-    因果铁律与巡检容差（2026-09-18）：
-    1. 方向必须一致——台账方向可解析且 journal 记录带方向时，不一致者跳过，
-       防止把空头开仓快照当多头成因；
-    2. 允许 15 分钟巡检时差——限价单挂单撮合成交后，持仓在下一个 15 分钟巡检周期
-       首次被 trackers 建档并写入快照（entryTime 略晚于 open_time 几分钟至 15 分钟），
-       允许 [open_dt - 6h, open_dt + 20min] 的合理首巡检窗口，杜绝误杀真实开仓快照；
-    3. 禁止远期未来快照——开仓 20 分钟之后的快照绝非开仓因果现场，一律返回 None；
-    4. 禁止过期证据——快照早于开仓超过 SNAPSHOT_MAX_STALE_SECONDS 即非本次开仓
-       的因果现场，弃用。
-    """
+    """按方向与开仓时间容差 `[open_dt - 6h, open_dt + 20min]` 匹配开仓时刻快照（禁止匹配远期或过期快照）。"""
     candidates = journal_by_inst.get(inst) or []
     open_dt = _parse_bj(open_time)
     if not candidates or open_dt is None:
@@ -485,12 +430,7 @@ def load_closed_trades(start_time_override: str | None = None):
                         strat = "⚡ 阻力抛压空"
                     reason = str(t.get("exit_reason") or t.get("remark") or "")
 
-                    # join 铁律：方向一致、非未来、非过期；宿主逐单标注可观测性
-                    #
-                    # 证据优先级（2026-10）：**台账内嵌的 `entry_snapshot` 最权威**
-                    # （由 `close_evidence` 在平仓前钉死、`sync_full_ledger` join 进来），
-                    # 其次才是 journal 时间窗匹配（旧口径，容差宽、易错配）。
-                    # 原 `calculus_snapshot.json` 兜底已随数理退役链整体剥离（无证据即标 NONE，绝不伪造）。
+                    # 证据优先级：优先采用台账内嵌 entry_snapshot，其次按时间窗匹配开仓快照
                     raw_side = str(t.get("side") or t.get("direction") or "")
                     snap = (t.get("entry_snapshot")
                             or t.get("signal_snapshot")
@@ -509,10 +449,7 @@ def load_closed_trades(start_time_override: str | None = None):
                         "exit_reason": reason,
                         "snapshot_observability": observability,
                         "entry_snapshot": prune_snapshot(snap),
-                        # ── 2026-10：离场证据与决策来源（台账 join 进来的新字段）──
-                        # `exit_cause` 是**机制确认**的机器标签；`exit_reason_source`
-                        # 说明这条标签是事实还是交易所侧推断（`inferred`）。
-                        # `mfe_r`/`mae_r` 需要初始止损距离当 1R 分母，取不到时为 None。
+                        # 离场证据与决策来源字段
                         "exit_cause": str(t.get("exit_cause") or ""),
                         "exit_reason_source": str(t.get("exit_reason_source") or ""),
                         "open_px": t.get("open_px"),
@@ -533,12 +470,7 @@ def load_closed_trades(start_time_override: str | None = None):
 
     return closed_trades
 
-# ── 自进化系统提示词：正文已迁出代码（2026-09-30 重构，用户批准）──────────────
-# 空串意味着"这条管线没有代码基座"：`apply_module_layout` 直接按
-# `data/prompt_library.json` 里 `evolution_system` 的方案模块编排。
-# 唯一留在代码里的是**宿主宪章**（`scripts/evolution/review_context.py::
-# build_host_constitution`）—— 那是 Code is Law 的硬约束，在 layout **之后**强制
-# 追加，方案只能调措辞风格，无法删改证据纪律（与只读 JSON Schema 同一族）。
+# 自进化系统提示词正文由 data/prompt_library.json 维护；代码侧仅保留空基座并由宿主追加宪章约束
 EVOLUTION_SYSTEM_PROMPT = ""
 
 def resolve_memory_update(change_status: str, proposed_memory: Any, existing_memory: List[str]) -> Tuple[str, List[str], bool]:
@@ -555,7 +487,7 @@ def resolve_memory_update(change_status: str, proposed_memory: Any, existing_mem
 
 def merge_lesson_texts(change_status: str, proposed_texts: List[str],
                        existing_lessons: List[Dict[str, Any]]) -> List[str]:
-    """心法合并（2026-10 起**只做去重与追加**，不再有宪法级保护）。
+    """心法合并。
 
     历史：本函数原名 `merge_memory_with_constitution`，会把模型省略的"基准心法"
     （`is_baseline`）原样补回，因为它们是宪法级、大模型无权删除。用户已要求系统
@@ -564,7 +496,7 @@ def merge_lesson_texts(change_status: str, proposed_texts: List[str],
 
     - **ADD 为纯追加**：现有全部条目保留 + 新增条目去重后置；
     - 其余状态（REVISE/INVALIDATE/NO_CHANGE）：采用模型给出的清单（已去重）；
-      被省略的启用条目由 `_review_candidates` 落成**停用存档**，不会蒸发。
+    被省略的启用条目由 `_review_candidates` 落成**停用存档**，不会蒸发。
 
     ⚠️ 这里**不再有任何**"宿主强制补回"的行为 —— 那是基准机制的遗迹。
     """
@@ -596,13 +528,7 @@ def _compute_multi_dimensional_breakdown(closed_trades: List[Dict[str, Any]]) ->
     total_fee = 0.0
 
     for t in closed_trades:
-        # ⚠️ 2026-10 修复：键名必须 `inst` 优先。
-        # `load_closed_trades` 产出的条目用的是 `inst`（台账字段），而旧实现先取
-        # `symbol`/`instId` —— 两者在台账行里**都不存在**，于是**全部交易塌成一个
-        # `UNKNOWN` 桶**。实测发给模型的提示词里就一行：
-        #     `• UNKNOWN: 37笔 (胜16/负21 | 胜率 43.2% | 净利 -349.97 USDT)`
-        # —— 逐标的归因（复盘最有行动价值的一维）被整块抹平，而 `asset_multipliers`
-        # 又完全由模型据此定夺、直接乘在真实保证金上。
+        # load_closed_trades 产出的条目以 inst 为主标字段，回退兼容 symbol/instId
         sym = str(t.get("inst") or t.get("symbol") or t.get("instId") or "UNKNOWN")
         side = str(t.get("side") or "").lower()
         d_key = "short" if ("short" in side or "空" in side) else "long"
@@ -757,8 +683,7 @@ def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memo
     }
     effective_evolution_system = apply_module_layout(EVOLUTION_SYSTEM_PROMPT, profile, "evolution_system", f"{profile.get('name', '稳健')}自进化系统提示词模板", context=runtime_context)
     effective_evolution_user = apply_module_layout(prompt, profile, "evolution_user", f"{profile.get('name', '稳健')}自进化用户提示词模板", context=runtime_context)
-    # 宿主宪章：代码层硬约束，在风格档案 layout 之后强制追加——profile 只能调整
-    # 措辞风格，永远无法删改证据纪律与基准心法保护（Code is Law，2026-09-10）。
+    # 在风格模板后强制追加宿主宪章硬约束
     host_constitution = build_host_constitution(
         observability_brief=observability_brief    )
     effective_evolution_system = effective_evolution_system.rstrip() + host_constitution
@@ -769,13 +694,7 @@ def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memo
 def call_llm_evolution_review(closed_trades: List[Dict[str, Any]], existing_memory_md: str = "", timestamp_str: str = "",
                               model_override: Optional[str] = None,
                               repair_hint: str = "") -> Dict[str, Any]:
-    """跑一次复盘 LLM 调用。
-
-    `repair_hint`（2026-09-30）：**同模型修复重试**用的追加指令。上一次回复只错在
-    格式（字符串内裸换行、尾逗号、前后散文）时，最省的做法是拿同一模型再问一次并
-    明确点出格式要求 —— 而不是把唯一一次回退机会花在换模型上（实测换到的那个还欠费）。
-    只有非空时才会被拼进 user 消息；默认 `""` ⇒ 行为与改造前逐字相同。
-    """
+    """执行一次复盘 LLM 调用（`repair_hint` 非空时附加至 user 消息以用于格式修复重试）。"""
     base_url, api_key = get_cpa_client_config()
     if not api_key:
         log_msg("[AI Evolution] Error: CPA API Key not found, using fallback heuristics.")
@@ -1095,19 +1014,7 @@ def archive_and_reset_poisoned_evolution_state(
 def derive_deterministic_insights(closed_trades: List[Dict[str, Any]],
                                   snapshot_audit: Dict[str, Any] = None,
                                   *, time_stop_hours: float = None) -> List[str]:
-    """**LLM 全链失败时**的兜底认知：只用台账可观测事实，零编造、绝不改记忆。
-
-    起因（2026-09-30）：主模型输出一个裸换行 + 唯一回退模型欠费 402 ⇒ 整轮复盘落成
-    `insights: []`，用户看到的是"本轮没有产出任何新认知"——**看起来像系统没干活**。
-    但即使模型不可用，台账里的事实（胜率、均亏/均盈比、离场原因分布、持仓时长、
-    单标的期望）本来就足以产出有价值的认知，不该因为"模型挂了"而全部丢弃。
-
-    边界（Code is Law）：
-    - 只统计**可观测字段**，不做因果断言、不给策略建议式结论；
-    - 每条都带 `[本地台账推导]` 前缀，与模型结论在界面上可区分；
-    - 调用方据此**恒置 `change_status = NO_CHANGE`** —— 兜底认知绝不写入长期记忆；
-    - 样本 < `DETERMINISTIC_MIN_SAMPLE` 时只报样本不足，不产出结构结论。
-    """
+    """LLM 全链失败时基于台账可观测事实生成兜底洞察（仅做客观统计，恒不修改长期记忆）。"""
     trades = [t for t in (closed_trades or []) if isinstance(t, dict)]
     if not trades:
         return [f"{_DETERMINISTIC_PREFIX} 账本内没有可观测的已平仓交易，无法形成认知。"]
@@ -1194,9 +1101,7 @@ def derive_deterministic_insights(closed_trades: List[Dict[str, Any]],
             f"{_DETERMINISTIC_PREFIX} 数理快照可观测性：{observable}/{snapshot_audit.get('total')} "
             f"笔含完整动力学字段（不可观测的样本不得用于因果归因）。")
 
-    # 离场质量（2026-10 方向 3）：回答"这笔本来能赚多少、吐回去多少"。
-    # 这是确定性事实（全部由台账＋平仓证据算出），故放进兜底认知 —— 即便大模型
-    # 全链失败，用户仍能看到回吐/兑现率，而不是"本轮没有产出任何新认知"。
+    # 将基于平仓证据的离场质量指标纳入确定性洞察
     try:
         from scripts.evolution.exit_quality import (analyze_exit_quality,
                                                     render_exit_quality_brief)
@@ -1270,12 +1175,7 @@ def run_self_evolution(force: bool = False):
     llm_review = call_llm_evolution_review(closed_trades, existing_memory_md=existing_memory_md, timestamp_str=timestamp_str)
     if not isinstance(llm_review, dict):
         llm_review = {}
-    # 复盘恢复链（2026-09-30 重排，起因：一次"字符串裸换行"的格式错误 + 唯一回退模型欠费
-    # ⇒ 整轮复盘落成无解释的 NO_CHANGE + insights: []）。
-    #   ① **格式类**失败 ⇒ 同模型带格式修复指令重试一次（零额外模型开销，不花回退位）；
-    #   ② 仍失败 ⇒ 按序走回退候选，**跳过**计费/鉴权不可用的候选（402/401/403/欠费）；
-    #   ③ 全部失败 ⇒ 把回退链诊断拼进 `__llm_error__`，让管理页显示可操作原因。
-    # 复盘专属回退（2026-09-10 起）：交易主脑的选模与回退链不受影响。
+    # 复盘失败恢复链：格式错误优先同模型附提示重试，仍失败则按序尝试未欠费/未冷却候选模型
     if llm_review.get("__llm_error__"):
         failure_kind = classify_evolution_llm_error(str(llm_review.get("__llm_error__")))
         if failure_kind == "parse" and (time.time() - cycle_t0) <= EVOLUTION_FALLBACK_BUDGET_SECONDS:
@@ -1335,15 +1235,11 @@ def run_self_evolution(force: bool = False):
         insights = []
     if not isinstance(actions_taken, list):
         actions_taken = []
-    # 模型 schema 漂移归一：部分模型把数组项输出为对象（{dimension, analysis} /
-    # {action_type, action}）或自序列化 JSON 字符串；不归一则前端渲染成
-    # [object Object] / 原始 JSON（2026-09-09 用户截图）。统一压平成展示字符串。
+    # 兼容对象或序列化 JSON 字符串项，统一压平为展示字符串
     insights = [s for s in (_coerce_display_str(x) for x in insights) if s]
     actions_taken = [s for s in (_coerce_display_str(x) for x in actions_taken) if s]
 
-    # 兜底认知（2026-09-30）：LLM 全链失败且一条洞察都没拿到时，用**台账可观测事实**
-    # 产出认知，而不是让用户看到一片空白。Code is Law：这条路径**恒不改记忆**
-    # （change_status 强制 NO_CHANGE，下面的 resolve_memory_update 因此不会写心法）。
+    # LLM 全链失败且无洞察输出时使用台账兜底洞察，同时强制 change_status 为 NO_CHANGE
     if llm_review.get("__llm_error__") and not insights:
         insights = derive_deterministic_insights(closed_trades, snapshot_audit)
         change_status = "NO_CHANGE"
@@ -1401,12 +1297,7 @@ def run_self_evolution(force: bool = False):
         retired_lessons=retired_lessons,
         total_trades=total_trades    )
 
-    # 心法健康度重算（2026-10 方向 4）：把 `health_score` 从"建档时写死 90.0、
-    # 此后再没人读"变成**承重件** —— 用本轮平仓证据给每条心法按"适用人群"打分，
-    # 并按需归档（停用留痕、绝不删除、绝不触碰基准心法）。走 CAS，失败只记日志。
-    #
-    # 为什么放在 `apply_memory_review` **之后**：本轮新学的心法要先落库，才能在
-    # 同一轮里被评估到；而重算只改分数/状态，不会让新心法绕过宪法门禁。
+    # 心法健康度重算放在 apply_memory_review 之后，使本轮新增条目也能参与评分与按需归档（通过 CAS 更新）
     try:
         _health_result = memory_service.refresh_health_from_evidence(
             closed_trades=closed_trades, log_msg=log_msg)

@@ -39,7 +39,7 @@ F7 的另一种解法（推广）对这两个组件目前**不成立**，理由�
 要吃掉这些变体，得给组件加图标槽、徽标槽、header 变体 —— 那是**设计改动**，
 会让 9 个上线页面的外观发生变化，必须目视评审。故本轮**不做**，保持手写原样。
 
-## ⚠️ 一处已更正的错误结论（结构优化阶段 4·B3 第五十五刀）
+## 已更正的组件引用核对
 
 本节原先写着下面这句，**它是错的**：
 
@@ -47,7 +47,7 @@ F7 的另一种解法（推广）对这两个组件目前**不成立**，理由�
 > ~~`base/` BaseSwitch · BaseSparkline · BaseDrawer · BaseDialog · BaseTabs · CopyButton~~
 > ~~`dashboard/` VenueAccountCard · DataStatus · SettingsPopover · FactorDrawer~~
 
-**实测（第五十五刀重核，逐个查 import 与模板标签）—— 这 10 个全部有消费者**：
+经逐个核对 import 与模板标签，以下 10 个组件均存在消费者：
 
 | 组件 | 消费者数 | 消费者 |
 | --- | --- | --- |

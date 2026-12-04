@@ -1,13 +1,4 @@
-"""一次性平仓意图登记（本仓已收口为 OKX 专用）。
-
-OKX 的平仓意图走 `okx_trade_service` 自有存储；本模块历史上服务于已下架的外所
-适配器直连路径。外所分支删除后，本模块保留为**fail-closed 收敛点**：档位轴映射
-（`ADAPTER_ENV`）恒空，任何外所场所都会在 `venue_fast_close` 处被拒，
-绝不会打到不存在的适配器上。
-
-契约（与 OKX 平仓同构，供调用方沿用）：服务端随机令牌登记 · 90 秒时效 · 环境绑定 ·
-口令短语全等 · 消费前仓位数量二次校验 · 平仓后回读归零核验。
-"""
+"""一次性平仓意图登记与 fail-closed 收敛点（服务端随机令牌登记 · 90 秒时效 · 环境绑定 · 口令全等校验）。"""
 from __future__ import annotations
 import secrets
 import threading
@@ -19,18 +10,13 @@ _LOCK = threading.Lock()
 INTENT_TTL_SECONDS = 90
 
 
-# 档位轴映射：外所全部下架后已无外所档位可言 ⇒ 本表恒空。
-# 唯一定义点（审计 C3：所有调用方都应引用本表）。恒空是**有意**的 fail-closed：
-# `adapter_environment()` 退化为原样透传，`venue_fast_close()` 对任何场所直接拒单。
+# 档位轴映射保持空表，使未注册适配器路径以 fail-closed 方式拒绝执行。
 ADAPTER_ENV: dict[str, dict[str, str]] = {}
 _ADAPTER_ENV = ADAPTER_ENV
 
 
 def adapter_environment(venue: str, mode: str) -> str:
-    """OKX 档位轴 → 该所适配器档位（未知轴值原样透传给适配器自校验）。
-
-    外所档位轴已随外所移除（`ADAPTER_ENV` 恒空）⇒ 本函数对任何场所都原样透传。
-    """
+    """将运行环境档位映射为适配器目标档位，未映射时原样透传。"""
     return ADAPTER_ENV.get(str(venue or "").lower(), {}).get(str(mode or "").lower(), str(mode or ""))
 
 
@@ -81,9 +67,6 @@ def consume(token: str) -> dict[str, Any]:
     return intent
 
 
-# （_ADAPTER_ENV 已上移至文件头唯一定义——审计 C3 单一事实源）
-
-
 def _pos_side(size_signed: float) -> str:
     return "long" if size_signed > 0 else "short"
 
@@ -105,8 +88,7 @@ def venue_fast_close(venue: str, environment: str, token: str, confirmation: str
     if str(confirmation or "").strip().upper() != str(pending["confirmation"]):
         raise ValueError(f"确认短语必须精确为：{pending['confirmation']}")
     adapter_env = adapter_environment(venue, environment)
-    # 审计 B3（对齐 OKX env.identity 强度）：快照签发与此刻之间若发生过凭证轮换，
-    # 旧令牌会打到新账户——按 api_key 指纹钉死，指纹漂移即拒绝并令刷新。
+    # 校验证件指纹，防止快照签发后发生 API Key 轮换导致的跨账户误平
     pinned_fp = str(pending.get("credential_fingerprint") or "")
     live_fp = _current_credential_fp(venue, adapter_env)
     if pinned_fp and pinned_fp != live_fp:

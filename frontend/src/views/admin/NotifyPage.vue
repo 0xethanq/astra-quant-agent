@@ -1,33 +1,5 @@
 <script setup lang="ts">
-/**
- * NotifyPage.vue · 通知通道与事件流工位
- * ---------------------------------------------------------------------------
- * 骨架（推倒重来）：
- *   旧 = 4 张通道卡（**开关块逐字复制了 4 遍，每遍 10 行**）
- *        + 6 张类别卡（Tailwind 色相类 emerald/blue/indigo/purple/red/amber）
- *        + 2 个手写 fixed 遮罩弹窗（含 📱💬🤖 emoji）
- *   新 = 共享 PageHeader
- *        → **通道状态带**（已开启 / QQ / Telegram / 简报时间）
- *        → **通道清单：4 张卡由一份 `channelCards` computed 驱动**，模板只剩一份
- *        → **通知类别：单一面板内的行式清单**（中性图标 + 等宽事件键）
- *        → **每日简报** 独立面板
- *        → 2 个弹窗改用 BaseDialog
- *
- * 后端契约（逐字未改）：
- *   GET  /api/v1/admin/notifications
- *   GET  /api/v1/admin/notifications/schedule
- *   PUT  /api/v1/admin/notifications            ← saveAll 请求体字段逐字保留
- *   PUT  /api/v1/admin/notifications/schedule   { briefing_times }
- *   PUT  /api/v1/admin/channels/{channel}/toggle{ enabled, ...per-channel }
- *   POST /api/v1/admin/notifications/diagnose   { channel }
- *   POST /api/v1/admin/notifications/test       { channel, confirmation }
- *   POST /api/v1/admin/notifications/qq/capture-openid/start  { timeout: 60 }
- *   GET  /api/v1/admin/notifications/qq/capture-openid/{id}
- *   POST /api/v1/admin/notifications/qq/bind/start            {}
- *   GET  /api/v1/admin/notifications/qq/bind/{taskId}
- *
- * ⚠️ 轮询纪律逐字保留：捕获 1.5s / 绑定 2s，终态即停，`onBeforeUnmount` 停全部定时器。
- */
+/** 通知通道与每日简报配置页（轮询周期：捕获 1.5s / 绑定 2s，终态与卸载时自动停止） */
 import { useToast } from '../../composables/useToast';
 const toast = useToast();
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
@@ -386,9 +358,7 @@ onMounted(() => {
   loadConfig()
 })
 
-// 批B(2026-09-13)·离场清理：旧实现仅在「终态/异常」清定时器，离开本页后 QQ
-// OpenID 捕获/扫码绑定仍每 1.5s 打一次管理接口（最长持续到服务端过期，失败还被
-// 静默吞）。组件卸载即停全部轮询。
+// 组件卸载即清理捕获/扫码绑定定时器，避免后台继续轮询
 onBeforeUnmount(() => {
   if (captureTimer) { clearInterval(captureTimer); captureTimer = null }
   stopBindPolling()
@@ -525,8 +495,6 @@ onBeforeUnmount(() => {
               </div>
 
               <footer class="nf-card-foot">
-                <!-- 批 71：测试进行中按钮必须禁用 —— 此前连点会并发发起多次测试请求，
-                     而右上角结果区只会显示最后一次，用户看到的"重试"其实是请求风暴。 -->
                 <button type="button"
                   class="btn btn-ghost btn-sm"
                   :disabled="testResults[c.key]?.status === 'testing'"
@@ -544,8 +512,7 @@ onBeforeUnmount(() => {
                   <span>{{ t('admin.notify.sendTest') }}</span>
                 </button>
 
-                <!-- 批 70：测试发送/诊断的结果只写进 testResults，本页不弹 toast，
-                     故这里必须自报 —— 失败用 alert，其余（含 testing）用 status。 -->
+                <!-- 测试结果直接写进 testResults（本页不弹 toast） -->
                 <span
                   v-if="testResults[c.key]"
                   class="nf-result"

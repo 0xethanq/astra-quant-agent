@@ -14,12 +14,7 @@ export class HttpError extends Error {
   }
 }
 
-/**
- * 把 FastAPI 的 detail（字符串或 422 数组）归一为人话。
- *
- * 批 76：拼接串此前硬编码中文（`请求` / `：` / `；`），英文界面下会混进中文标点。
- * 这里做成**参数可注入**（默认取当前语言），既满足 i18n，也让纯函数可被测试直接调用。
- */
+/** 把 FastAPI 的 detail（字符串或 422 数组）归一为可读文案（可注入 t 用于纯函数测试）。 */
 export function normalizeDetail(data: any, status: number, t?: (key: string) => string): string {
   const tr = t || useI18n().t;
   const detail = data?.detail ?? data?.message;

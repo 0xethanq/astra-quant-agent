@@ -21,7 +21,7 @@ router = APIRouter(tags=["gateway"])
 
 @router.put("/api/v1/admin/channels/{channel}/toggle")
 def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
-    """通知频道开关（含开关时顺带保存凭证）；33cc95d 拆分时丢失，2026-09-13 按旧体还原。"""
+    """通知频道开关（支持在切换启用状态时一并保存凭证）。"""
     from astra_gateway.secrets import save_secrets
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
@@ -44,8 +44,7 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
     if channel not in keys:
         raise HTTPException(status_code=404, detail="未知频道")
 
-    # If the user provided inputs while toggling, save them immediately
-    # 审计修复A2：toggle 同样拒绝掩码回写（含 secrets 通道——优先级高于 .env，写坏即告警死亡）
+    # If the user provided inputs while toggling, save them after filtering masked placeholders
     if channel == "wechat" and payload.wechat_webhook is not None and not is_masked(payload.wechat_webhook):
         val = payload.wechat_webhook.strip()
         if val:

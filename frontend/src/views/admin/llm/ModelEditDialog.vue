@@ -1,15 +1,5 @@
 <script setup lang="ts">
-/**
- * ModelEditDialog · 模型参数编辑
- * ---------------------------------------------------------------------------
- * 骨架（推倒重来）：
- *   旧 = 手写 `fixed inset-0 bg-black/60 backdrop-blur-md` 遮罩 + 自绘面板
- *        + 4 个能力开关（**每个 3 行内联 rgba 三元表达式**）
- *   新 = **BaseDialog**（自带焦点陷阱 / ESC 关闭 / 滚动锁）
- *        + 能力开关由一份 `CAPABILITIES` 数组驱动，色调只走品牌与中性
- *
- * ⚠️ 逻辑模块 `useLlmConfig.ts` / `llmLogic.ts` 未触碰。
- */
+/** 模型参数编辑对话框（useLlmCtx 提供共享表单状态） */
 import { computed } from 'vue'
 import { useI18n } from '../../../composables/useI18n'
 import { useLlmCtx } from './injection'
@@ -26,8 +16,7 @@ const {
   toggleCapability,
 } = useLlmCtx()
 
-/** 能力标签（旧版把同一段三元样式写了 4 遍，只有 key 与文案不同）
- *  存**完整键路径**并直接 `t(c.labelKey)`，避免拼接键逃过 i18n 静态校验。 */
+/** 能力标签列表（完整 i18n 键路径便于静态校验） */
 const CAPABILITIES = [
   { key: 'chat', labelKey: 'admin.llm.capChatFull' },
   { key: 'vision', labelKey: 'admin.llm.capVisionFull' },
@@ -111,7 +100,6 @@ const title = computed(() =>
       <button type="button" class="btn btn-ghost btn-sm" @click="modelModalVisible = false">
         {{ t('admin.llm.cancel') }}
       </button>
-      <!-- 批 115：表单已挂 @submit.prevent="saveModelForm"，type="submit" 按钮无需再挂 @click，避免单次点击触发两次保存 -->
       <button class="btn btn-primary btn-sm" type="submit" form="model-edit-form" :disabled="!modelForm.id.trim()">
         {{ t('admin.llm.saveModel') }}
       </button>

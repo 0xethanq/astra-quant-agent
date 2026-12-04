@@ -155,19 +155,21 @@ function actionsOf(c: DashboardDecisionCycle) {
                 </p>
 
                 <!-- 指令与机会 -->
-                <div v-if="actionsOf(c).length" class="mt-3 flex flex-wrap items-center gap-2">
-                  <span
+                <div v-if="actionsOf(c).length" class="mt-2.5 flex flex-col gap-1.5">
+                  <div
                     v-for="a in actionsOf(c)"
                     :key="a.inst + a.dir + (a.label || '')"
-                    class="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-[var(--line-3)] bg-[var(--surface-2)]/50 px-2.5 py-1"
+                    class="flex flex-wrap items-center gap-x-2 gap-y-1"
                   >
-                    <CryptoLogo :symbol="a.inst" :size="14" />
-                    <span class="num font-mono text-3xs font-bold text-[var(--ink-strong)]">{{ a.inst }}</span>
-                    <span v-if="a.label" class="rounded-xs px-1.5 py-0.5 border text-4xs font-mono font-medium text-[var(--accent)] border-[var(--accent-line)] bg-[var(--accent-bg)]">{{ a.label }}</span>
+                    <span class="inline-flex items-center gap-1.5">
+                      <CryptoLogo :symbol="a.inst" :size="15" />
+                      <span class="num font-mono text-xs font-bold text-[var(--ink-strong)]">{{ a.inst }}</span>
+                    </span>
+                    <span v-if="a.label" class="rounded-xs px-1.5 py-0.5 text-4xs font-mono font-medium text-[var(--accent)] bg-[var(--accent-bg)]">{{ a.label }}</span>
                     <DirTag v-else :dir="a.dir" />
                     <ConfBadge v-if="a.conf > 0" :value="a.conf" />
                     <EntryExecutionBadge v-if="a.status" :status="a.status" />
-                  </span>
+                  </div>
                 </div>
               </div>
 

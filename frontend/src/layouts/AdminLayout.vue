@@ -1,12 +1,5 @@
 <script setup lang="ts">
-/**
- * AdminLayout.vue · ASTRA 现代量化控制台外壳 (v9.2.0)
- * ---------------------------------------------------------------------------
- * · 左侧 248px 精度导航栏（surface-1 柔和阶差，无 backdrop-filter，左橙条选中指示）
- * · 底部常驻当前管理员身份卡 + 一键退出
- * · 56px 顶部工具栏：面包屑 / 全局交易暂停态徽章 / 更新提醒 / 语言直切 / 北京时间 / 主题 / 返回大屏
- * · 沉浸模式（/admin/agent）自动铺满视口、消除多余外边距
- */
+/** 后台控制台主布局外壳（左侧导航栏、顶部状态工具栏与沉浸工作区容器） */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {

@@ -1,19 +1,5 @@
 <script setup lang="ts">
-/**
- * ProviderDetailView · 供应商详情（配置 / 模型 双 Tab）
- * ---------------------------------------------------------------------------
- * 骨架（推倒重来）：
- *   旧 = 顶部返回条 + 配置卡（**两段 peer/after 手搓开关**）
- *        + 模型卡（**8 处硬编码 rgba 胶囊** + `Sparkles` 彩色圆标）
- *        + **悬浮 fixed 底部双 Tab 条**（带 `0 2px 10px rgba(37,99,235,.35)` 辉光）
- *        + **悬浮 fixed 椭圆动作气泡**（获取 / 添加 / 清空）
- *   新 = **详情头**（返回 + 单字头像 + 名称 + 共享 `.seg` 双 Tab）
- *        → 配置 Tab：管理 kv 行（BaseSwitch）+ 凭据与端点表单
- *        → 模型 Tab：模型行清单（中性图标 + 语义徽章 + 能力 chip）+ 动作工具条
- *        → 测试结果面板
- *
- * ⚠️ 逻辑模块 `useLlmConfig.ts` / `llmLogic.ts` 未触碰；本组件只接 `useLlmCtx()`。
- */
+/** 供应商详情页（配置与模型管理双 Tab） */
 import { useI18n } from '../../../composables/useI18n'
 import { useToast } from '../../../composables/useToast'
 import { useApi } from '../../../composables/useApi'
@@ -183,7 +169,6 @@ async function importRecommendedModels() {
   }
 }
 
-/** 批 66：详情页两页签的漫游 tabindex 与方向键导航（此前全在 Tab 键顺序里）。 */
 const DETAIL_TABS: Array<'config' | 'models'> = ['config', 'models']
 const { setRef: setDetailRef, onKeydown: onDetailKey, roving: detailRoving } = useRovingTabs(
   () => DETAIL_TABS.length,
@@ -595,8 +580,7 @@ function monogram(name: string): string {
   display: flex;
   align-items: center;
 }
-/* 批 97：38px = 右侧 `.pd-eye`（absolute right 4）按钮宽 + 间隙
-   —— 推导几何，刻意离格。 */
+/* 右侧预留 38px 给可见切换按钮 .pd-eye */
 .pd-key .field {
   padding-right: 38px;
 }

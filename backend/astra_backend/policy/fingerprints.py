@@ -4,7 +4,6 @@
 policy_snapshot.py 里，测试用 `patch.object(policy_snapshot, "ROOT", 沙箱根)` 重定向它；
 搬家后若在导入期绑定 ROOT，该补丁就会**静默失效**并回落到真实项目根
 （回滚会写生产 data/）—— 故改为「门面薄壳注入 ROOT、核心以 root 参数接收」。
-结构优化阶段 2（B6）。
 """
 from __future__ import annotations
 
@@ -250,8 +249,6 @@ def _canon_evolution_memory(mem: Any) -> Any:
     out = []
     for item in lessons:
         if isinstance(item, dict):
-            # 2026-10：`is_baseline` 随基准机制拆除，指纹不再包含该字段
-            # （系统不再预设任何心法，"宪法级"这一维没有对象了）。
             out.append({k: item.get(k) for k in ("id", "category", "rule_text", "enabled")})
         else:
             out.append(str(item))
@@ -274,10 +271,7 @@ def _canon_council_config(cfg: Any) -> Any:
 
 
 def canonical_package_projection(payload: Mapping[str, Any]) -> Dict[str, Any]:
-    """归档包的规范化投影：只保留「策略身份」字段，剔除每次写都会变的易变字段。
-
-    2026-10：策略插件系统裁撤后 `interceptor_config` 单元不再存在。
-    """
+    """归档包的规范化投影：只保留策略身份字段，剔除每次写入都会变化的易变字段。"""
     src = payload if isinstance(payload, Mapping) else {}
     return {
         "prompt_config": _canon_prompt_config(src.get("prompt_config")),
@@ -301,16 +295,7 @@ def package_identity(payload: Mapping[str, Any]) -> str:
 
 def package_restore_diff(archived_payload: Mapping[str, Any],
                          current_payload: Mapping[str, Any]) -> List[str]:
-    """恢复后核对：返回「归档里承诺、但恢复后没对上」的单元名。
-
-    - 归档**没装**的单元（空/None）无从承诺，一律跳过——不能因为「当前有、归档没有」
-      就判恢复失败（旧包无法清空它诞生之后才出现的内容）；
-    - 已装的顺序性单元（提示词/心法/委员会）要求全等；
-    - 已装的字典类单元（风控）只核对归档里出现过的键；归档之后新增的键由
-      `restore_archived_policy` 以 `uncovered_risk_keys` 如实披露。
-
-    2026-10：策略插件系统裁撤，`interceptor_config` 不再参与核对。
-    """
+    """恢复后核对：返回归档包中存在但恢复后未匹配的策略单元名称列表（跳过归档中为空的单元）。"""
     archived = canonical_package_projection(archived_payload)
     current = canonical_package_projection(current_payload)
     bad: List[str] = []

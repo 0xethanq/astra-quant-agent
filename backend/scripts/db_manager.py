@@ -13,10 +13,10 @@ DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
 DB_PATH = os.environ.get("ASTRA_QUANT_DB") or os.path.join(DATA_DIR, "astra_quant.db")
 LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")
 
-# ---- US-003 台账身份轴 -------------------------------------------------------
-#: 历史无法证明环境的行诚实标 unknown_legacy（设计文档 §9：不一律按当前环境回填，
-#: 保留原行与迁移证据）。环境轴字面值：okx 生产写方传 live|demo（current_environment
-#: 同源），gate lab 传 live|demo，传不了的一律 unknown_legacy，不冒充。
+# ---- 台账环境身份轴常量 ------------------------------------------------------
+#: 历史无法证明环境来源的行标记为 unknown_legacy，不按当前运行环境盲目回填，
+#: 以保留原记录与迁移可追溯性。环境轴有效值为 live / demo（与运行环境同源），
+#: 无法确认来源的记录统一归入 unknown_legacy。
 UNKNOWN_LEGACY = "unknown_legacy"
 
 #: 迁移可观测日志文件名。路径跟随 DB_PATH 所在目录：生产即
@@ -36,14 +36,14 @@ def get_db():
     return conn
 
 
-# trades v2 身份模型（US-003）：新增 environment / account_id / source_bill_id。
-# 迁移路线抉择（记录为设计证据）：旧表 bill_id 是**列级 UNIQUE**，SQLite 无法
-# ALTER DROP 列约束——不重建表则「同 bill_id 跨环境两行共存」物理上不可能，
-# AC 的字面「不重建表」与「按身份唯一」不可兼得。故选 (a) trades_new 拷贝→改名
-# 表重建，以实质标准满足：数据行零丢失（拷贝行数不等即整体回滚、原表原样保留）、
-# 幂等可重跑（重建后检测恒为 noop）、迁移证据入日志。bill_id 列保留兼容旧读方，
-# 唯一性由命名索引 (venue, environment, source_bill_id, action) 表达——所内原生
-# ID 只在「所×环境×流水类型」身份空间内唯一（设计文档 §9）。
+# trades v2 身份模型：新增 environment / account_id / source_bill_id 三列。
+# 旧表将 bill_id 设为列级 UNIQUE，而 SQLite 不支持通过 ALTER TABLE 删除列约束；
+# 若不重建表，同一 bill_id 无法在不同环境或场所间共存。
+# 因此迁移采用 trades_new 拷贝校验后原位改名的方式：
+# 1) 全程在单一事务内执行，拷贝后比对前后行数，不一致即整体回滚，确保零丢失；
+# 2) 重建后再次执行检测为幂等 noop，并将真实迁移摘要写入迁移日志；
+# 3) 保留 bill_id 列以兼容旧读取路径，唯一性改由复合索引
+#    (venue, environment, source_bill_id, action) 约束。
 _TRADES_DDL_V2 = """CREATE TABLE {table} (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     bill_id TEXT NOT NULL,
@@ -136,8 +136,8 @@ def _rebuild_to_v2(conn, cur, cols):
 def _write_migration_log(stats):
     """仅真实迁移事件（rebuild/alter）落日志；noop/fresh 不写——重跑幂等零 diff。"""
     entry = dict(stats)
-    # 审计D(2026-09-13)·naive→aware：旧 datetime.now() 落的是无时区本地串，与全仓
-    # Asia/Shanghai 显式时区约定不一致（跨时区主机/容器会把迁移时刻记错或记成歧义值）。
+    # 显式使用 Asia/Shanghai（UTC+8）时区输出时间戳，
+    # 保持与全仓其他台账和观测日志的时间口径一致。
     entry["ts"] = datetime.datetime.now(
         datetime.timezone(datetime.timedelta(hours=8))).isoformat(timespec="seconds")
     entry["db"] = DB_PATH
