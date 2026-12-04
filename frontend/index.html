@@ -80,7 +80,7 @@
     </noscript>
     <style>
       :root, html[data-theme="dark"] { --surface-0: #0a0a0b; --ink-1: #d4d4d8; color-scheme: dark; }
-      html[data-theme="light"] { --surface-0: #f6f5f2; --ink-1: #18181b; color-scheme: light; }
+      html[data-theme="light"] { --surface-0: #ffffff; --ink-1: #09090b; color-scheme: light; }
       html, body { margin: 0; background-color: var(--surface-0); color: var(--ink-1); }
     </style>
     <script>
@@ -93,7 +93,7 @@
           d.classList.toggle('dark', t !== 'light');
           d.style.colorScheme = t;
           var m = document.querySelector('meta[name="theme-color"]');
-          if (m) m.setAttribute('content', t === 'light' ? '#f6f5f2' : '#0a0a0b');
+          if (m) m.setAttribute('content', t === 'light' ? '#ffffff' : '#0a0a0b');
           if (localStorage.getItem('astra_cvd') === '1') d.setAttribute('data-cvd', 'true');
         } catch (e) {}
         document.addEventListener('error', function (ev) {

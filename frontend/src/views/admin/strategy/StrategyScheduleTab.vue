@@ -319,7 +319,7 @@ onBeforeUnmount(() => {
   gap: var(--ds-space-4);
 }
 .st-head-icon {
-  color: var(--ds-color-text-muted);
+  color: var(--ds-color-text-description);
 }
 .st-pause-card.is-paused {
   border-color: var(--warn-line);

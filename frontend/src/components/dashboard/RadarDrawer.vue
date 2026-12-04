@@ -411,7 +411,7 @@ function posActionBadge(action: string): { label: string; class: string } {
             <p v-else class="text-xs text-[var(--ink-3)] leading-body">--</p>
             <details v-if="adv.content && adv.reasoning" class="text-3xs text-[var(--ink-3)] pt-1 cursor-pointer">
               <summary class="hover:text-[var(--accent)] select-none">{{ t('dash.radar.viewReasoning') }}</summary>
-              <div class="mt-1 p-2 rounded bg-[var(--bg-sub)] text-xs text-[var(--ink-2)] leading-body whitespace-pre-wrap">{{ adv.reasoning }}</div>
+              <div class="mt-1 p-2 rounded bg-[var(--surface-2)] text-xs text-[var(--ink-2)] leading-body whitespace-pre-wrap">{{ adv.reasoning }}</div>
             </details>
           </div>
         </div>

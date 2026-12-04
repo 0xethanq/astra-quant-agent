@@ -36,7 +36,7 @@ export function useTheme() {
       el.style.colorScheme = theme
       document
         .querySelector('meta[name="theme-color"]')
-        ?.setAttribute('content', theme === 'light' ? '#f6f5f2' : '#0a0a0b')
+        ?.setAttribute('content', theme === 'light' ? '#ffffff' : '#0a0a0b')
       try {
         localStorage.setItem('astra_theme', theme)
         localStorage.setItem('astra_theme_v2', theme)

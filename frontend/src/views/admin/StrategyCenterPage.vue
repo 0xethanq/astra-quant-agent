@@ -243,18 +243,18 @@ onMounted(loadState);
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  padding: var(--ds-space-3) var(--ds-space-4);
+  padding: var(--ds-space-4) 20px;
   border-right: 1px solid var(--ds-color-border-subtle);
 }
 .st-kpi-cell:last-child {
   border-right: 0;
 }
 .st-kpi-label {
-  font-size: var(--text-4xs);
+  font-size: var(--text-3xs);
   color: var(--ds-color-text-description);
 }
 .st-kpi-value {
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ds-color-text-primary);
 }

@@ -472,16 +472,21 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                   @keydown.space.prevent="detail = x"
                 >
                   <td>
-                    <div class="flex items-center gap-1 flex-wrap">
+                    <div class="flex items-center gap-1.5 flex-wrap">
                       <CryptoLogo :symbol="x.inst" :size="16" />
-                      <span class="num font-mono font-semibold text-xs text-[var(--ink-strong)]">{{ x.inst }}</span>
+                      <span class="num font-mono font-semibold text-sm text-[var(--ink-strong)]">{{ x.inst }}</span>
                       <DirTag :dir="x.side" />
                       <span
-                        class="rounded px-1 py-0.5 text-3xs font-mono border"
+                        class="rounded px-1.5 py-0.5 text-3xs font-mono border"
                         style="background-color: var(--surface-2); border-color: var(--line-1); color: var(--ink-2)"
                       >
                         {{ x.lever }}
                       </span>
+                    </div>
+                    <div
+                      v-if="(x.venue && String(x.venue).toLowerCase() !== 'okx') || x.council || obsTag(x) !== 'DYNAMICS_OBSERVED' || isScaleOutRow(x)"
+                      class="mt-1 flex items-center gap-1 flex-wrap"
+                    >
                       <span
                         v-if="x.venue && String(x.venue).toLowerCase() !== 'okx'"
                         class="rounded px-1 py-0.5 text-3xs font-mono font-semibold border"
@@ -564,7 +569,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
       <div class="mt-6">
         <BaseCollapse>
           <template #head>
-            <span class="flex items-center gap-2 text-xs font-mono font-semibold text-[var(--ink-strong)]">
+            <span class="flex items-center gap-2 text-sm font-semibold text-[var(--ink-strong)]">
               <ScrollText class="h-3.5 w-3.5 text-[var(--accent)]" />
               {{ t('dash.ledger.logs.title') }}
             </span>

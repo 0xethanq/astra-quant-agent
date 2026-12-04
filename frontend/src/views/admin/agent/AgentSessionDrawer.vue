@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: var(--text-xs);
   line-height: 1.55;
-  color: var(--ds-color-text-muted);
+  color: var(--ds-color-text-description);
 }
 .ag-drawer-row {
   display: flex;
@@ -159,7 +159,7 @@ onBeforeUnmount(() => {
   background-color: var(--ds-color-bg-surface-inset);
 }
 .ag-drawer-row.is-active {
-  background-color: var(--ds-color-brand-subtle);
+  background-color: var(--astra-brand-bg);
   border-color: var(--accent-line);
 }
 .ag-drawer-select {

@@ -210,7 +210,7 @@ function toggleCoinFilter(sym: string) {
         <div v-if="coins.length" class="dsh-card overflow-hidden">
           <header class="dsh-card-header flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
-              <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)] flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <Flame class="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
                 {{ t('dash.news.band.title') }}
               </h2>
@@ -244,7 +244,7 @@ function toggleCoinFilter(sym: string) {
           </header>
 
           <!-- 色调小卡网格（零网格边框） -->
-          <div id="news-sentiment-band" v-show="!isBandCollapsed" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 px-5 pb-5">
+          <div id="news-sentiment-band" v-show="!isBandCollapsed" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-3 px-5 pb-5">
             <button
               v-for="c in coins"
               :key="c.sym"
@@ -362,7 +362,7 @@ function toggleCoinFilter(sym: string) {
             class="px-5 sm:px-6 py-5 transition-colors hover:bg-[var(--surface-2)]/50 flex flex-col gap-2.5 border-l-2"
             :class="item.importance === 'high' ? 'border-l-[var(--down)] bg-[var(--down-bg)]/10' : 'border-l-transparent hover:border-l-[var(--accent)]'"
           >
-            <div class="flex flex-wrap items-center justify-between gap-2 max-w-4xl">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="num font-mono text-xs font-semibold text-[var(--ink-strong)] whitespace-nowrap">
                   {{ fmtHM(item.timestamp || item.time) }}
@@ -411,10 +411,10 @@ function toggleCoinFilter(sym: string) {
             </div>
 
             <div class="max-w-4xl space-y-1.5">
-              <h3 class="text-sm font-semibold text-[var(--ink-strong)] leading-snug">
+              <h3 class="text-base font-semibold text-[var(--ink-strong)] leading-snug">
                 {{ item.title }}
               </h3>
-              <p v-if="item.summary && item.summary.trim() !== item.title.trim() && !item.summary.includes(item.title)" class="text-xs text-[var(--ink-2)] leading-body">
+              <p v-if="item.summary && item.summary.trim() !== item.title.trim() && !item.summary.includes(item.title)" class="text-sm text-[var(--ink-2)] leading-body">
                 {{ item.summary }}
               </p>
             </div>

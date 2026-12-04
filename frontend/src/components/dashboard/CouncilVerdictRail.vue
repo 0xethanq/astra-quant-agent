@@ -72,7 +72,7 @@ const signals = computed(() => {
   >
     <header class="dsh-card-header !flex-nowrap items-center justify-between gap-2">
       <div class="flex items-center gap-2 min-w-0">
-        <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)] truncate">
+        <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] truncate">
           {{ t('dash.matrix.councilRail.title') }}
         </h2>
         <span v-if="latestCycle" class="text-4xs font-mono text-[var(--ink-3)] shrink-0 whitespace-nowrap">
@@ -84,7 +84,7 @@ const signals = computed(() => {
         <button
           v-if="latestCycle"
           type="button"
-          class="btn btn-quiet btn-sm !px-1.5 text-3xs font-mono"
+          class="btn btn-quiet btn-sm !px-1.5 text-xs"
           @click="emit('open-cycle', latestCycle)"
         >
           <span>{{ t('dash.matrix.councilRail.inspect') }}</span>
@@ -92,7 +92,7 @@ const signals = computed(() => {
         </button>
         <RouterLink
           to="/factors"
-          class="btn btn-quiet btn-sm !px-1.5 text-3xs font-mono text-[var(--ink-3)] hover:text-[var(--ink-strong)] no-underline"
+          class="btn btn-quiet btn-sm !px-1.5 text-xs text-[var(--ink-3)] hover:text-[var(--ink-strong)] no-underline"
         >
           {{ t('dash.matrix.councilRail.allCycles') }}
         </RouterLink>
@@ -112,7 +112,7 @@ const signals = computed(() => {
         @keydown.enter="emit('open-cycle', latestCycle)"
         @keydown.space.prevent="emit('open-cycle', latestCycle)"
       >
-        <p class="text-xs leading-body text-[var(--ink-1)] line-clamp-3 font-sans">
+        <p class="text-sm leading-body text-[var(--ink-1)] line-clamp-3 font-sans">
           {{ latestCycle.macro_assessment || t('dash.matrix.councilRail.empty') }}
         </p>
 
@@ -120,7 +120,7 @@ const signals = computed(() => {
           <span
             v-for="s in signals"
             :key="s.inst + s.dir"
-            class="inline-flex items-center gap-1.5 rounded border border-[var(--line-3)] bg-[var(--surface-2)] px-2 py-0.5 text-3xs font-mono"
+            class="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-[var(--line-3)] bg-[var(--surface-2)]/50 px-2 py-1 text-3xs"
           >
             <CryptoLogo :symbol="s.inst" :size="13" />
             <span class="font-bold text-[var(--ink-strong)]">{{ s.inst }}</span>

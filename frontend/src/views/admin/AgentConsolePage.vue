@@ -895,7 +895,7 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   border-radius: var(--r-card);
-  background-color: var(--ds-color-brand-subtle);
+  background-color: var(--astra-brand-bg);
   color: var(--ds-color-brand);
 }
 .ag-empty-title {
@@ -1094,14 +1094,19 @@ onBeforeUnmount(() => {
 }
 .ag-md {
   font-size: var(--text-base);
-  line-height: 1.6;
+  line-height: var(--leading-body);
   color: var(--ds-color-text-primary);
 }
 .ag-md :deep(h1),
-.ag-md :deep(h2),
+.ag-md :deep(h2) {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  margin: var(--ds-space-3) 0 var(--ds-space-1);
+  color: var(--ds-color-text-primary);
+}
 .ag-md :deep(h3),
 .ag-md :deep(h4) {
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   font-weight: 600;
   margin: var(--ds-space-2) 0 var(--sp-2);
   color: var(--ds-color-text-primary);
@@ -1119,7 +1124,7 @@ onBeforeUnmount(() => {
 }
 .ag-md :deep(code) {
   font-family: var(--font-mono);
-  font-size: var(--text-4xs);
+  font-size: var(--text-xs);
   background-color: var(--ds-color-bg-surface-inset);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-ctl);
@@ -1129,7 +1134,7 @@ onBeforeUnmount(() => {
   border-radius: var(--r-ctl);
   background-color: var(--ds-color-bg-surface-inset);
   overflow-x: auto;
-  font-size: var(--text-4xs);
+  font-size: var(--text-xs);
 }
 .ag-md :deep(table) {
   width: 100%;
@@ -1173,7 +1178,7 @@ onBeforeUnmount(() => {
   gap: var(--sp-2);
   padding: var(--ds-space-2) var(--ds-space-3);
   border-radius: var(--r-ctl);
-  background-color: var(--ds-color-brand-subtle);
+  background-color: var(--astra-brand-bg);
 }
 .ag-staged-top {
   display: flex;

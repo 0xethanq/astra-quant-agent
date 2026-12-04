@@ -376,7 +376,7 @@ onMounted(loadPromptDetails);
   gap: var(--ds-space-4);
 }
 .st-head-icon {
-  color: var(--ds-color-text-muted);
+  color: var(--ds-color-text-description);
 }
 .st-profile-list {
   display: flex;
@@ -395,7 +395,7 @@ onMounted(loadPromptDetails);
 }
 .st-profile-row.is-active {
   border-color: var(--accent-line);
-  background-color: var(--ds-color-brand-subtle);
+  background-color: var(--astra-brand-bg);
 }
 .st-title-line {
   display: flex;

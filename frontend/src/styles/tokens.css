@@ -129,13 +129,13 @@
      正文 base 从 13px 抬至专业 SaaS/量化终端黄金标准 14px，大标题与展示字号全面舒展。
      生效字阶去重后：12 / 13 / 14 / 15 / 16 / 20 / 24 / 30 / 36 / 48 / 60 / 76。 */
   --text-4xs: 12px;
-  --text-3xs: 13px;
-  --text-2xs: 13px;
+  --text-3xs: 12px;
+  --text-2xs: 12px;
   --text-xs: 13px;
-  --text-sm: 13px;
-  --text-base: 14px;
-  --text-md: 15px;
-  --text-lg: 16px;
+  --text-sm: 14px;
+  --text-base: 15px;
+  --text-md: 16px;
+  --text-lg: 18px;
   --text-xl: 20px;
   --text-2xl: 24px;
   --text-3xl: 30px;
@@ -144,15 +144,15 @@
   --text-6xl: 60px;
   --text-7xl: 76px;
 
-  /* —— 字距梯度（标题 -0.025em / 副标 -0.01em / 小标签 +0.09em）—— */
+  /* —— 字距梯度（标题 -0.025em / 副标 -0.01em / 小标签 +0.04em）—— */
   --track-display: -0.025em;
   --track-title: -0.01em;
   --track-body: 0;
-  --track-label: 0.09em;
+  --track-label: 0.04em;
 
   --leading-tight: 1.25;
-  --leading-body: 1.6;
-  --leading-dense: 1.45; /* 表格行专用 */
+  --leading-body: 1.7;
+  --leading-dense: 1.5; /* 表格行专用 */
 
   /* —— 控件尺寸 —— */
   --r-ctl: var(--ds-radius-sm);
@@ -251,54 +251,54 @@
   --ds-color-brand: #e04819;
   --ds-color-brand-deep: #c93d12;
 
-  --ds-color-text-primary: #141416;
-  --ds-color-text-secondary: #3f3f46;
+  --ds-color-text-primary: #09090b;
+  --ds-color-text-secondary: #18181b;
   --ds-color-text-description: #52525b;
-  --ds-color-text-placeholder: #6e6e77;
+  --ds-color-text-placeholder: #71717a;
   --ds-color-text-inverse: #ffffff;
 
-  --ds-color-bg-page: #f6f5f2;
+  --ds-color-bg-page: #ffffff;
   --ds-color-bg-surface-1: #ffffff;
-  --ds-color-bg-surface-2: #eceae4;
-  --ds-color-bg-surface-3: #e3e0d8;
-  --ds-color-bg-surface-4: #d4d0c7;
-  --ds-color-bg-surface-5: #b8b3a8;
-  --ds-color-bg-overlay: rgba(246, 245, 242, 0.9);
+  --ds-color-bg-surface-2: #fafafa;
+  --ds-color-bg-surface-3: #f4f4f5;
+  --ds-color-bg-surface-4: #e4e4e7;
+  --ds-color-bg-surface-5: #d4d4d8;
+  --ds-color-bg-overlay: rgba(255, 255, 255, 0.94);
   --ds-color-bg-surface-raised: #ffffff;
-  --ds-color-bg-hover: rgba(17, 17, 19, 0.04);
+  --ds-color-bg-hover: rgba(9, 9, 11, 0.04);
   --ds-color-bg-input: #ffffff;
-  --ds-color-bg-input-hover: #f9f8f5;
-  --ds-color-bg-code: rgba(17, 17, 19, 0.05);
-  --ds-color-bg-sidebar: #f6f5f2;
+  --ds-color-bg-input-hover: #fafafa;
+  --ds-color-bg-code: rgba(9, 9, 11, 0.045);
+  --ds-color-bg-sidebar: #ffffff;
 
-  --ds-color-border-subtle: rgba(17, 17, 19, 0.075);
-  --ds-color-border-default: rgba(17, 17, 19, 0.1);
-  --ds-color-border-divider: #e4e2db;
-  --ds-color-border-hover: rgba(224, 72, 25, 0.38);
-  --ds-color-border-strong: rgba(17, 17, 19, 0.18);
-  --ds-color-border-secondary: rgba(17, 17, 19, 0.045);
-  --ds-color-border-input: rgba(17, 17, 19, 0.12);
+  --ds-color-border-subtle: #e4e4e7;
+  --ds-color-border-default: rgba(9, 9, 11, 0.1);
+  --ds-color-border-divider: #e4e4e7;
+  --ds-color-border-hover: rgba(224, 72, 25, 0.42);
+  --ds-color-border-strong: rgba(9, 9, 11, 0.18);
+  --ds-color-border-secondary: rgba(9, 9, 11, 0.06);
+  --ds-color-border-input: rgba(9, 9, 11, 0.14);
   --ds-color-border-input-focus: #e04819;
 
-  --ds-color-scrollbar: rgba(17, 17, 19, 0.18);
+  --ds-color-scrollbar: rgba(9, 9, 11, 0.18);
 
   --ds-btn-primary-bg: #e04819;
   --ds-btn-primary-text: #ffffff;
   --ds-btn-primary-hover-bg: #c93d12;
   --ds-btn-secondary-bg: #ffffff;
-  --ds-btn-secondary-text: #141416;
-  --ds-btn-secondary-border: rgba(17, 17, 19, 0.12);
-  --ds-btn-secondary-hover-bg: #eceae4;
-  --ds-btn-secondary-hover-border: rgba(17, 17, 19, 0.22);
-  --ds-btn-ghost-hover-bg: rgba(17, 17, 19, 0.05);
-  --ds-btn-ghost-hover-border: rgba(17, 17, 19, 0.12);
+  --ds-btn-secondary-text: #09090b;
+  --ds-btn-secondary-border: #d4d4d8;
+  --ds-btn-secondary-hover-bg: #f4f4f5;
+  --ds-btn-secondary-hover-border: #a1a1aa;
+  --ds-btn-ghost-hover-bg: rgba(9, 9, 11, 0.05);
+  --ds-btn-ghost-hover-border: rgba(9, 9, 11, 0.12);
 
-  --ds-shadow-card: 0 1px 2px rgba(17, 17, 19, 0.04);
-  --ds-shadow-card-hover: 0 2px 6px rgba(17, 17, 19, 0.06);
+  --ds-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04);
+  --ds-shadow-card-hover: 0 4px 12px rgba(9, 9, 11, 0.06);
   --ds-bg-gradient: none;
-  --astra-shadow-float: 0 12px 32px -6px rgba(17, 17, 19, 0.1), 0 0 0 1px rgba(17, 17, 19, 0.08);
-  --astra-shadow-dialog: 0 20px 48px -10px rgba(17, 17, 19, 0.16), 0 0 0 1px rgba(17, 17, 19, 0.09);
-  --astra-overlay-scrim: rgba(17, 17, 19, 0.35);
+  --astra-shadow-float: 0 12px 32px -6px rgba(9, 9, 11, 0.1), 0 0 0 1px rgba(9, 9, 11, 0.08);
+  --astra-shadow-dialog: 0 20px 48px -10px rgba(9, 9, 11, 0.16), 0 0 0 1px rgba(9, 9, 11, 0.09);
+  --astra-overlay-scrim: rgba(9, 9, 11, 0.35);
 }
 
 /* =========================================================================
@@ -320,17 +320,17 @@
   --astra-brand-line: rgba(255, 94, 43, 0.34);
 }
 :root[data-theme='light'] {
-  --astra-up: #1a7f5a;
-  --astra-up-bg: rgba(26, 127, 90, 0.1);
-  --astra-up-line: rgba(26, 127, 90, 0.28);
-  --astra-down: #c0392b;
-  --astra-down-bg: rgba(192, 57, 43, 0.09);
-  --astra-down-line: rgba(192, 57, 43, 0.26);
-  --astra-warn: #946a16;
-  --astra-warn-bg: rgba(148, 106, 22, 0.11);
-  --astra-warn-line: rgba(148, 106, 22, 0.28);
-  --astra-brand-bg: rgba(224, 72, 25, 0.1);
-  --astra-brand-line: rgba(224, 72, 25, 0.3);
+  --astra-up: #047857;
+  --astra-up-bg: rgba(4, 120, 87, 0.08);
+  --astra-up-line: rgba(4, 120, 87, 0.26);
+  --astra-down: #b91c1c;
+  --astra-down-bg: rgba(185, 28, 28, 0.08);
+  --astra-down-line: rgba(185, 28, 28, 0.24);
+  --astra-warn: #92400e;
+  --astra-warn-bg: rgba(146, 64, 14, 0.08);
+  --astra-warn-line: rgba(146, 64, 14, 0.25);
+  --astra-brand-bg: rgba(224, 72, 25, 0.08);
+  --astra-brand-line: rgba(224, 72, 25, 0.28);
 }
 
 /* =========================================================================
@@ -401,18 +401,16 @@
   --astra-warn-line: rgba(242, 209, 107, 0.3);
 }
 :root[data-cvd='true'][data-theme='light'] {
-  --astra-up: #4d6bfe;
-  --astra-up-bg: rgba(77, 107, 254, 0.1);
-  --astra-up-line: rgba(77, 107, 254, 0.28);
-  --astra-down: #b45309;
-  --astra-down-bg: rgba(180, 83, 9, 0.1);
-  --astra-down-line: rgba(180, 83, 9, 0.28);
-  /* 同暗色：浅色+CVD 的「警告」原本**没有**跟着换（半覆盖），
-     沿用普通浅色的 #946a16 与 CVD 跌色 #b45309 只差 ΔE 27.0。
-     这里显式钉一个更偏黄的金褐 #8a6d1a：与跌 ΔE 33.5、与涨 128、对白底 4.90:1。 */
-  --astra-warn: #8a6d1a;
-  --astra-warn-bg: rgba(138, 109, 26, 0.11);
-  --astra-warn-line: rgba(138, 109, 26, 0.28);
+  --astra-up: #1d4ed8;
+  --astra-up-bg: rgba(29, 78, 216, 0.07);
+  --astra-up-line: rgba(29, 78, 216, 0.26);
+  --astra-down: #c2410c;
+  --astra-down-bg: rgba(194, 65, 12, 0.07);
+  --astra-down-line: rgba(194, 65, 12, 0.26);
+  /* AA-compliant CVD light gold-olive (#6e5a08): ΔE 51.0 vs down, 6.07:1 on 7% tint */
+  --astra-warn: #6e5a08;
+  --astra-warn-bg: rgba(110, 90, 8, 0.07);
+  --astra-warn-line: rgba(110, 90, 8, 0.26);
 }
 
 /* =========================================================================
@@ -445,9 +443,9 @@
 }
 :root[data-theme='light'] {
   --ds-color-bg-surface-card: #ffffff;
-  --ds-color-bg-surface-inset: #f6f5f2;
+  --ds-color-bg-surface-inset: #fafafa;
   --grad-surface: none;
-  --ds-shadow-card: 0 1px 2px rgba(17, 17, 19, 0.04);
+  --ds-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04);
 }
 
 /* =========================================================================

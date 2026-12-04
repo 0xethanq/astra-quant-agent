@@ -49,14 +49,14 @@ test('核心令牌严格对齐 TradeSkill Signal Orange 与 Swiss Carbon / Warm 
     assert.ok(tokens.includes(expected), `tokens.css 缺少预期暗色同步令牌: ${expected}`);
   }
 
-  // 浅色 Warm Paper & Signal Orange
+  // 浅色 Pure White & Signal Orange
   for (const expected of [
     '--ds-color-brand: #e04819;',
     '--ds-color-brand-deep: #c93d12;',
-    '--ds-color-bg-page: #f6f5f2;',
+    '--ds-color-bg-page: #ffffff;',
     '--ds-color-bg-surface-1: #ffffff;',
-    '--ds-color-bg-surface-2: #eceae4;',
-    '--ds-color-bg-surface-3: #e3e0d8;',
+    '--ds-color-bg-surface-2: #fafafa;',
+    '--ds-color-bg-surface-3: #f4f4f5;',
     '--ds-btn-primary-bg: #e04819;',
     '--ds-btn-primary-hover-bg: #c93d12;',
   ]) {

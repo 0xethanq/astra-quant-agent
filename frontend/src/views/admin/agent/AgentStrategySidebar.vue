@@ -427,7 +427,7 @@ function isBusy(target: string, itemId?: string): boolean {
   display: flex;
   flex-direction: column;
   flex: 0 0 308px;
-  width: 308px;
+  width: 324px;
   min-height: 0;
   border-left: 1px solid var(--ds-color-border-subtle);
   background-color: var(--ds-color-bg-surface-1);
@@ -494,7 +494,7 @@ function isBusy(target: string, itemId?: string): boolean {
 .ag-sum-meta {
   font-size: var(--text-4xs);
   color: var(--ds-color-text-description);
-  line-height: 1.45;
+  line-height: 1.55;
 }
 .ag-link-chip {
   display: inline-flex;

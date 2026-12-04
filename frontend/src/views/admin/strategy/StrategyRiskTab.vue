@@ -426,15 +426,15 @@ async function saveRisk() {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: var(--ds-space-2);
-  padding: var(--ds-space-4);
+  gap: var(--ds-space-3);
+  padding: 20px;
   border-radius: var(--r-ctl);
   border: 1px solid var(--ds-color-border-subtle);
   background-color: var(--ds-color-bg-surface-inset);
 }
 .st-suite-card.is-active {
   border-color: var(--accent-line);
-  background-color: var(--ds-color-brand-subtle);
+  background-color: var(--astra-brand-bg);
 }
 .st-suite-top {
   display: flex;
@@ -444,8 +444,8 @@ async function saveRisk() {
 }
 .st-muted {
   margin: 0;
-  font-size: var(--text-4xs);
-  line-height: 1.5;
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
   color: var(--ds-color-text-description);
 }
 .st-audit-card.is-critical {
@@ -475,7 +475,7 @@ async function saveRisk() {
   gap: var(--sp-2);
 }
 .st-head-icon {
-  color: var(--ds-color-text-muted);
+  color: var(--ds-color-text-description);
 }
 .st-env-key {
   font-size: var(--text-xs);

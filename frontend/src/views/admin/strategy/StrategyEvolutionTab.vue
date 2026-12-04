@@ -362,7 +362,7 @@ onMounted(loadEvolutionAndMemory);
   gap: var(--ds-space-4);
 }
 .st-head-icon {
-  color: var(--ds-color-text-muted);
+  color: var(--ds-color-text-description);
 }
 .st-evo-grid {
   display: grid;

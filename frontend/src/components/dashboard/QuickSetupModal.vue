@@ -223,7 +223,7 @@ async function handleApply() {
         <button
           type="button"
           class="flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium cursor-pointer transition-colors"
-          :class="currentStep === 1 ? 'bg-[var(--surface-card)] text-[var(--ink-strong)] font-semibold shadow-sm' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
+          :class="currentStep === 1 ? 'bg-[var(--surface-1)] text-[var(--ink-strong)] font-semibold shadow-sm' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
           @click="currentStep = 1"
         >
           <KeyRound class="h-3.5 w-3.5" :class="currentStep === 1 ? 'text-amber-400' : ''" />
@@ -232,7 +232,7 @@ async function handleApply() {
         <button
           type="button"
           class="flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium cursor-pointer transition-colors"
-          :class="currentStep === 2 ? 'bg-[var(--surface-card)] text-[var(--ink-strong)] font-semibold shadow-sm' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
+          :class="currentStep === 2 ? 'bg-[var(--surface-1)] text-[var(--ink-strong)] font-semibold shadow-sm' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
           @click="currentStep = 2"
         >
           <Brain class="h-3.5 w-3.5" :class="currentStep === 2 ? 'text-sky-400' : ''" />
@@ -241,7 +241,7 @@ async function handleApply() {
         <button
           type="button"
           class="flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium cursor-pointer transition-colors"
-          :class="currentStep === 3 ? 'bg-[var(--surface-card)] text-[var(--ink-strong)] font-semibold shadow-sm' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
+          :class="currentStep === 3 ? 'bg-[var(--surface-1)] text-[var(--ink-strong)] font-semibold shadow-sm' : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
           @click="currentStep = 3"
         >
           <ShieldCheck class="h-3.5 w-3.5" :class="currentStep === 3 ? 'text-[var(--ds-color-brand)]' : ''" />

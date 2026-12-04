@@ -272,7 +272,7 @@ const reasoningTokenPct = computed(() => {
   width: 100%;
   height: 8px;
   border-radius: var(--r-pill);
-  background-color: var(--ds-color-bg-card);
+  background-color: var(--ds-color-bg-surface-2);
   overflow: hidden;
   display: flex;
 }

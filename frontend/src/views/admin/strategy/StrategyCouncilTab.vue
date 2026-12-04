@@ -363,7 +363,7 @@ async function runTestDebate() {
   gap: var(--ds-space-4);
 }
 .st-head-icon {
-  color: var(--ds-color-text-muted);
+  color: var(--ds-color-text-description);
 }
 .st-inline-controls {
   display: flex;

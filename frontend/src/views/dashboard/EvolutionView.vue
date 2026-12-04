@@ -132,7 +132,7 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
 
     <DataGate>
       <!-- 开放式无边框 6 指标 HUD（保留 BaseStat delta-tone 契约） -->
-      <div class="mb-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-8 gap-y-4">
+      <div class="mb-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-8 gap-y-4">
         <BaseStat
           :bare="true"
           :label="t('dash.evolution.hud.at')"
@@ -170,7 +170,7 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
         <div class="xl:col-span-7 space-y-6">
           <!-- 诊断归因流 -->
           <section class="dsh-card p-6 space-y-3">
-            <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)]">
+            <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.insights.title') }}
             </h2>
 
@@ -185,14 +185,14 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
                 <span v-if="insTitle(it)" class="text-3xs font-bold font-mono text-[var(--accent)] block uppercase">
                   {{ insTitle(it) }}
                 </span>
-                <p class="text-xs sm:text-sm text-[var(--ink-1)] leading-body font-sans">{{ insBody(it) }}</p>
+                <p class="text-sm text-[var(--ink-1)] leading-body font-sans">{{ insBody(it) }}</p>
               </div>
             </div>
           </section>
 
           <!-- 自进化行动项 -->
           <section v-if="actions.length" class="dsh-card p-6 space-y-3">
-            <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)]">
+            <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.actions.title') }}
             </h2>
 
@@ -203,14 +203,14 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
                 class="py-3.5 first:pt-1 last:pb-0 flex items-start gap-2.5 max-w-3xl"
               >
                 <span class="mt-2 h-1.5 w-1.5 rounded-full bg-[var(--accent)] shrink-0" aria-hidden="true" />
-                <p class="text-xs sm:text-sm text-[var(--ink-1)] leading-body flex-1">{{ actText(a) }}</p>
+                <p class="text-sm text-[var(--ink-1)] leading-body flex-1">{{ actText(a) }}</p>
               </div>
             </div>
           </section>
 
           <!-- 证据链健康度 -->
           <section v-if="hasEvidenceChain" class="dsh-card p-6 space-y-4">
-            <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)]">
+            <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.evidenceChainTitle') }}
             </h2>
             <div class="grid grid-cols-2 gap-4">
@@ -237,7 +237,7 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
 
           <!-- 确定性数理快照审计 -->
           <section v-if="snapAudit" class="dsh-card p-6 space-y-3">
-            <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)]">
+            <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.snapshotAuditTitle') }}
             </h2>
             <div class="divide-y divide-[var(--line-3)] text-3xs font-mono text-[var(--ink-2)] max-w-2xl">
@@ -253,7 +253,7 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
         <div class="xl:col-span-5 space-y-6">
           <!-- 黄金心法库 -->
           <section class="dsh-card p-6 space-y-3">
-            <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)]">
+            <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.memory.title') }}
             </h2>
 
@@ -265,11 +265,11 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
                 :key="idx"
                 class="py-3.5 first:pt-1 last:pb-0 space-y-1 max-w-2xl"
               >
-                <h3 v-if="r.title" class="text-xs font-mono font-bold text-[var(--ink-strong)] flex items-center gap-2">
+                <h3 v-if="r.title" class="text-sm font-semibold text-[var(--ink-strong)] flex items-center gap-2">
                   <span class="h-1.5 w-1.5 rounded-full bg-[var(--accent)] shrink-0" />
                   <span>{{ r.title }}</span>
                 </h3>
-                <p class="text-xs text-[var(--ink-2)] leading-body font-sans">{{ r.body }}</p>
+                <p class="text-sm text-[var(--ink-2)] leading-body font-sans">{{ r.body }}</p>
               </div>
             </div>
           </section>
@@ -278,7 +278,7 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
           <div class="dsh-card p-4" v-if="md">
             <BaseCollapse>
               <template #head>
-                <span class="flex items-center gap-2 text-xs font-mono font-semibold text-[var(--ink-strong)]">
+                <span class="flex items-center gap-2 text-sm font-semibold text-[var(--ink-strong)]">
                   <FileText class="h-3.5 w-3.5 text-[var(--accent)]" />
                   {{ t('dash.evolution.memory.dev') }}
                 </span>

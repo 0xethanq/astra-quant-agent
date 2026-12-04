@@ -18,7 +18,7 @@
   background-color: var(--ds-color-bg-surface-card);
   border: 1px solid var(--ds-color-border-subtle);
   border-radius: var(--r-card);
-  box-shadow: none;
+  box-shadow: var(--ds-shadow-card);
   transition: border-color var(--dur-fast) var(--ease-out);
 }
 .card:hover {
@@ -242,11 +242,11 @@ textarea.input {
   background-color: var(--ds-color-bg-input);
   border: 1px solid var(--ds-color-border-default);
   border-radius: var(--r-ctl);
-  font-family: var(--ds-font-mono);
+  font-family: var(--ds-font-body);
   font-size: var(--text-xs);
   color: var(--ds-color-text-primary);
   outline: none;
-  transition: background-color var(--dur-fast), border-color var(--dur-fast);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 /* 批 122：textarea.field 必须恢复 height: auto 与上下 padding，
    此前只声明了 textarea.input，导致全站使用 class="field" 的 textarea 全部被强制压成 30px 单行缝隙 */
@@ -297,16 +297,16 @@ textarea.input {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 20px;
-  padding: 0 6px;
+  height: 22px;
+  padding: 0 var(--ds-space-2);
   border-radius: var(--r-xs);
   border: 1px solid var(--ds-color-border-default);
   background-color: var(--ds-color-bg-surface-2);
   color: var(--ds-color-text-description);
-  font-family: var(--ds-font-mono);
+  font-family: var(--ds-font-body);
   font-size: var(--text-3xs);
   font-weight: 500;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
@@ -448,8 +448,9 @@ textarea.input {
   white-space: nowrap;
 }
 .table td {
-  height: var(--row-h);
-  padding: 0 var(--ds-space-4);
+  height: auto;
+  min-height: var(--row-h);
+  padding: var(--ds-space-3) var(--ds-space-4);
   border-bottom: 1px solid var(--ds-color-border-secondary);
   color: var(--ds-color-text-secondary);
   line-height: var(--leading-dense);
@@ -1019,6 +1020,45 @@ textarea.input {
   color: var(--info);
   border-color: var(--info-line);
   background-color: var(--info-bg);
+}
+
+/* 方向 / 涨跌语义工具类 */
+.up {
+  color: var(--up);
+}
+.down {
+  color: var(--down);
+}
+.dir {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  height: 22px;
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--ds-color-border-default);
+  background-color: var(--ds-color-bg-surface-2);
+  color: var(--ds-color-text-description);
+  font-family: var(--ds-font-body);
+  font-size: var(--text-3xs);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.dir-long {
+  color: var(--up);
+  border-color: var(--up-line);
+  background-color: var(--up-bg);
+}
+.dir-short {
+  color: var(--down);
+  border-color: var(--down-line);
+  background-color: var(--down-bg);
+}
+.dir-flat {
+  color: var(--ds-color-text-description);
+  border-color: var(--ds-color-border-default);
+  background-color: var(--ds-color-bg-surface-2);
 }
 
 /* =========================================================================

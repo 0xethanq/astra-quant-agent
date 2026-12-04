@@ -41,7 +41,7 @@ const toneVar = {
     :title="hint"
   >
     <div class="flex min-w-0 items-center justify-between gap-1">
-      <span class="truncate text-4xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-3)]">{{ label }}</span>
+      <span class="truncate text-3xs font-medium text-[var(--ink-3)]">{{ label }}</span>
       <!-- 批 85：`aria-controls` 的目标 `<p :id="hintId">` 是 `v-if="hint && showHint"`
            —— 收起时它不在 DOM 里，此时仍输出 aria-controls 就是**悬空引用**
            （ARIA 要求被引用元素存在）。与 BaseTabs 既有约定一致：
@@ -80,8 +80,8 @@ const toneVar = {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border-radius: var(--r-pill);
   border: 1px solid var(--line-1);

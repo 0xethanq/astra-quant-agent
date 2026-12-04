@@ -150,7 +150,7 @@ function actionsOf(c: DashboardDecisionCycle) {
 
               <!-- 研判正文与指令 -->
               <div class="min-w-0 flex-1 max-w-4xl">
-                <p class="text-xs sm:text-sm text-[var(--ink-1)] leading-body line-clamp-2">
+                <p class="text-sm text-[var(--ink-1)] leading-body line-clamp-2">
                   {{ c.macro_assessment || t('dash.radar.empty') }}
                 </p>
 
@@ -159,7 +159,7 @@ function actionsOf(c: DashboardDecisionCycle) {
                   <span
                     v-for="a in actionsOf(c)"
                     :key="a.inst + a.dir + (a.label || '')"
-                    class="dsh-pill !py-0.5"
+                    class="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-[var(--line-3)] bg-[var(--surface-2)]/50 px-2.5 py-1"
                   >
                     <CryptoLogo :symbol="a.inst" :size="14" />
                     <span class="num font-mono text-3xs font-bold text-[var(--ink-strong)]">{{ a.inst }}</span>

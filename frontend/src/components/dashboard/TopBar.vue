@@ -60,10 +60,10 @@ function go(path: string) {
 
 <template>
   <header
-    class="sticky top-0 z-[60] min-h-15 w-full shrink-0 border-b"
+    class="sticky top-0 z-[60] min-h-14 w-full shrink-0 border-b"
     style="background-color: var(--surface-header); border-color: var(--line-3); color: var(--ink-1)"
   >
-    <div class="mx-auto flex h-15 w-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
+    <div class="mx-auto flex h-14 w-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
       <!-- 左侧：品牌 Logo 与字标 + 专版切换 + 下划线终端频道导航 -->
       <div class="flex items-center gap-4 xl:gap-7 min-w-0 flex-1 h-full">
         <div class="flex items-center gap-2 shrink-0">
@@ -88,7 +88,7 @@ function go(path: string) {
             v-for="tab in publicTabs"
             :key="tab.key"
             type="button"
-            class="relative inline-flex items-center shrink-0 h-full px-2.5 xl:px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+            class="relative inline-flex items-center shrink-0 h-full px-2.5 xl:px-3 text-sm font-medium cursor-pointer transition-colors whitespace-nowrap"
             :class="activeTabKey === tab.key
               ? 'text-[var(--ink-strong)] font-semibold'
               : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
@@ -105,7 +105,7 @@ function go(path: string) {
 
           <button
             type="button"
-            class="relative inline-flex items-center gap-1.5 shrink-0 h-full px-2.5 xl:px-3 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+            class="relative inline-flex items-center gap-1.5 shrink-0 h-full px-2.5 xl:px-3 text-sm font-medium cursor-pointer transition-colors whitespace-nowrap"
             :class="route.path === '/docs'
               ? 'text-[var(--ink-strong)] font-semibold'
               : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
@@ -126,7 +126,7 @@ function go(path: string) {
             :href="skillsHref"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 shrink-0 h-full px-2.5 xl:px-3 text-xs font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+            class="inline-flex items-center gap-1 shrink-0 h-full px-2.5 xl:px-3 text-sm font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
             @click="trackEvent('crosslink_click', { target: 'skillhub', placement: 'dashboard_topbar' })"
           >
             <span>{{ t('dash.shell.nav.skills') }}</span>

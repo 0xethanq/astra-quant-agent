@@ -548,7 +548,7 @@ function monogram(name: string): string {
   font-weight: 600;
   color: var(--ds-color-text-secondary);
   text-transform: uppercase;
-  letter-spacing: var(--tracking-wider);
+  letter-spacing: var(--track-label);
 }
 .pd-presets-list {
   display: flex;

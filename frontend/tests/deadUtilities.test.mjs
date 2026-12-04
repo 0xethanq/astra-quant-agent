@@ -47,7 +47,6 @@ const KNOWN_INERT_HOOKS = new Set([
   'indicator-dropdown-container',
   'table-scroll-container',
   // 历史遗留：元素已有 .card / .panel 等真类
-  'dir',
   'ab-result-body',
   'cn-seatlist',
   'cn-transcript',

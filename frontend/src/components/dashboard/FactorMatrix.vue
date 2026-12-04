@@ -161,7 +161,7 @@ const processedRows = computed(() => {
     <header class="dsh-card-header flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
       <div>
         <div class="flex items-center gap-2.5">
-          <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-strong)] flex items-center gap-1.5">
+          <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] flex items-center gap-1.5">
             <Activity class="h-3.5 w-3.5 text-[var(--accent)]" />
             {{ t('dash.matrix.matrix.title') }}
           </h2>
@@ -319,7 +319,7 @@ const processedRows = computed(() => {
               <td>
                 <div class="flex items-center gap-2">
                   <CryptoLogo :symbol="f.name" :size="18" />
-                  <span class="num font-mono font-semibold text-xs text-[var(--ink-strong)]">{{ f.name }}</span>
+                  <span class="num font-mono font-semibold text-sm text-[var(--ink-strong)]">{{ f.name }}</span>
                   <span v-if="regimeOf(f)" class="text-3xs font-mono text-[var(--ink-3)] hidden 2xl:inline">
                     {{ regimeOf(f) }}
                   </span>
@@ -354,7 +354,7 @@ const processedRows = computed(() => {
               </td>
               <td class="text-right" @click.stop>
                 <button type="button"
-                  class="btn btn-quiet h-6 px-2 text-3xs font-medium cursor-pointer inline-flex items-center gap-1"
+                  class="btn btn-quiet h-7 px-2.5 text-3xs font-medium cursor-pointer inline-flex items-center gap-1"
                   :title="t('dash.matrix.chartTip')"
                   @click="onQuickChart($event, f.instId)"
                 >

@@ -141,7 +141,7 @@ onUnmounted(() => {
   <div class="min-h-screen font-sans selection:bg-[var(--ds-color-brand)] selection:text-white" style="background-color: var(--surface-0); color: var(--ink-1);">
     <!-- Top Header Navigation -->
     <header
-      class="sticky top-0 z-[var(--z-header)] border-b px-3 sm:px-6 h-12 flex items-center justify-between"
+      class="sticky top-0 z-[var(--z-header)] border-b px-3 sm:px-6 h-14 flex items-center justify-between"
       style="background-color: var(--surface-header); border-color: var(--line-1);"
     >
       <div class="flex items-center space-x-2 sm:space-x-3 min-w-0">
@@ -211,7 +211,7 @@ onUnmounted(() => {
       <!-- Left Sticky Sidebar (TOC) -->
       <aside
         id="docs-mobile-drawer"
-        class="w-64 shrink-0 fixed inset-y-12 left-0 z-50 sm:z-30 sm:bg-transparent p-4 sm:p-0 border-r sm:border-r-0 transition-transform duration-200 sm:translate-x-0 sm:sticky sm:top-16 sm:h-[calc(100vh-5rem)] overflow-y-auto"
+        class="w-64 shrink-0 fixed inset-y-14 left-0 z-50 sm:z-30 sm:bg-transparent p-4 sm:p-0 border-r sm:border-r-0 transition-transform duration-200 sm:translate-x-0 sm:sticky sm:top-16 sm:h-[calc(100vh-5rem)] overflow-y-auto"
         :class="mobileMenuOpen ? 'translate-x-0 bg-[var(--surface-1)]' : '-translate-x-full sm:translate-x-0 invisible sm:visible'"
         style="border-color: var(--line-1);"
       >
@@ -260,7 +260,7 @@ onUnmounted(() => {
       </aside>
 
       <!-- Right Content Area -->
-      <main class="min-w-0 flex-1 space-y-12 pb-24">
+      <main class="min-w-0 flex-1 max-w-4xl space-y-12 pb-24">
         <!-- 1. 系统架构与核心工作流 -->
         <section id="overview" class="space-y-4 pt-2 scroll-mt-14">
           <div class="flex items-center space-x-2">
@@ -268,7 +268,7 @@ onUnmounted(() => {
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">系统架构与核心工作流</h2>
           </div>
 
-          <p class="text-xs sm:text-sm leading-body font-sans text-[var(--ink-2)]">
+          <p class="text-sm sm:text-base leading-body font-sans text-[var(--ink-2)]">
             <strong>AstraQuant</strong> 是一套私有化部署的 <strong>{{ editionState.display_name }} USDT 永续合约 AI 量化决策与执行系统</strong>。系统通过 {{ editionState.api_label }} 接口执行委托，按北京时间（UTC+8）统计账本绩效，并分阶段记录因子计算、模型决策与风控拦截。
           </p>
 
@@ -278,7 +278,7 @@ onUnmounted(() => {
                 <TrendingUp class="w-4 h-4" />
                 <span>7 梯队微结构因子输入</span>
               </div>
-              <p class="text-3xs text-[var(--ink-2)] leading-body">
+              <p class="text-xs text-[var(--ink-2)] leading-body">
                 <code>market_radar.py</code> 按 15m/1H/4H 维度聚合均线结构、VWAP 价值区偏离、CVD 背离、资金费率与盘口失衡深度，以结构化上下文交付给模型，不依赖模型盲看裸价。
               </p>
             </div>
@@ -287,7 +287,7 @@ onUnmounted(() => {
                 <Brain class="w-4 h-4" />
                 <span>单模型主脑 / 多席位协同</span>
               </div>
-              <p class="text-3xs text-[var(--ink-2)] leading-body">
+              <p class="text-xs text-[var(--ink-2)] leading-body">
                 默认使用低延迟主模型每 15 分钟推演决策，亦可在策略配置中一键启用模型委员会（宏观、技术、风控、CIO 终审）完成多视角交叉研判。
               </p>
             </div>
@@ -296,7 +296,7 @@ onUnmounted(() => {
                 <ShieldCheck class="w-4 h-4" />
                 <span>风控参数与分批止盈</span>
               </div>
-              <p class="text-3xs text-[var(--ink-2)] leading-body">
+              <p class="text-xs text-[var(--ink-2)] leading-body">
                 单笔 1R 预算、最小盈亏比、杠杆上下限、日亏熔断与 DEMO/LIVE 开关全部在 Python 执行层刚性校验；开启 Scale-Out 后可自动分批落袋 TP1 并将止损推至保本。
               </p>
             </div>
@@ -305,7 +305,7 @@ onUnmounted(() => {
                 <SlidersHorizontal class="w-4 h-4" />
                 <span>对话式 AI 助手控制台</span>
               </div>
-              <p class="text-3xs text-[var(--ink-2)] leading-body">
+              <p class="text-xs text-[var(--ink-2)] leading-body">
                 在 <code>/admin/agent</code> 通过自然语言即可查询持仓、开单漏斗拦截与历史胜率，生成的参数调整统一展示 Diff 审批卡，应用前自动归档快照支持一键回滚。
               </p>
             </div>
@@ -337,11 +337,11 @@ onUnmounted(() => {
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">公开看板：实盘工作台与复盘审计</h2>
           </div>
 
-          <p class="text-xs sm:text-sm leading-body text-[var(--ink-2)]">
+          <p class="text-sm sm:text-base leading-body text-[var(--ink-2)]">
             公开前端（<code>/</code>、<code>/factors</code>、<code>/news</code>、<code>/lab</code>、<code>/history</code>）与 <code>/docs</code> 面向交易与复盘查阅，全部接口仅暴露脱敏行情与脱敏统计，无写操作入口：
           </p>
 
-          <ul class="space-y-2 text-xs text-[var(--ink-2)] list-disc pl-5 leading-body">
+          <ul class="space-y-2 text-sm text-[var(--ink-2)] list-disc pl-5 leading-body">
             <li><strong>实盘看板 (<code>/</code>)</strong>：顶部展示账户总权益、当日已实现盈亏（按 UTC+8）、当前持仓浮盈、多空比、保证金占用与止损保护覆盖率；主图表实时标注进场均价、云端止损价 SL 与两段式分批止盈线 <code>TP1 / TP2</code>，点击右上「试算」可在本地预估单笔强平距离与期望盈亏。</li>
             <li><strong>AI 决策 (<code>/factors</code>)</strong>：按北京时间倒序记录最近推演周期的市场总结与币种信号；点击任意周期条目可在右侧打开<strong>决策详情抽屉</strong>，逐项核对原始提示词长度、市场分析、单币建议与委员会表决理由。</li>
             <li><strong>策略复盘 (<code>/lab</code>)</strong>：展示每批已平仓样本归因摘要（战绩归因、风控审查、节奏审计、动能分析）与当前生效的自进化经验规则。</li>
@@ -415,26 +415,26 @@ onUnmounted(() => {
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">后台控制：AI 助手与 Diff 回滚</h2>
           </div>
 
-          <p class="text-xs sm:text-sm leading-body text-[var(--ink-2)]">
+          <p class="text-sm sm:text-base leading-body text-[var(--ink-2)]">
             登录后默认进入 <strong>AI 助手</strong>（<code>/admin/agent</code>），右侧挂载实时「策略状态」面板（总览、风控、提示词、委员会、快照）。你无需手动对照多个文件，即可在对话中完成排障与安全调参：
           </p>
 
           <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div class="dsh-card-sub p-4 space-y-1.5">
               <div class="text-xs font-bold text-[var(--ink-strong)]">1. 只读深度体检</div>
-              <p class="text-3xs text-[var(--ink-2)] leading-body">
+              <p class="text-xs text-[var(--ink-2)] leading-body">
                 Agent 可自动调用只读工具统计近 48 周期开单漏斗（为何某币被观望或风控拒单）、费率磨损、模型耗时以及风控冲突。
               </p>
             </div>
             <div class="dsh-card-sub p-4 space-y-1.5">
               <div class="text-xs font-bold text-[var(--ink-strong)]">2. Diff 变更提案审批</div>
-              <p class="text-3xs text-[var(--ink-2)] leading-body">
+              <p class="text-xs text-[var(--ink-2)] leading-body">
                 Agent 生成配置提案卡，列出改动前后的值。超级管理员可先预览风控参数的生效值，再确认应用提案。
               </p>
             </div>
             <div class="dsh-card-sub p-4 space-y-1.5">
               <div class="text-xs font-bold text-[var(--ink-strong)]">3. 前置快照与一键回滚</div>
-              <p class="text-3xs text-[var(--ink-2)] leading-body">
+              <p class="text-xs text-[var(--ink-2)] leading-body">
                 确认应用前系统自动保存策略包哈希快照；如调参后发现实盘节奏不如预期，点击卡片左下角「回滚」按钮或切至「快照」栏即可恢复原状。
               </p>
             </div>
@@ -442,7 +442,7 @@ onUnmounted(() => {
 
           <div class="dsh-card-sub p-4 space-y-2 border-l-4 border-[var(--ds-color-brand)]">
             <div class="text-xs font-bold text-[var(--ink-strong)]">Agent 安全边界（硬编码拒绝越权）</div>
-            <p class="text-3xs text-[var(--ink-2)] leading-body">
+            <p class="text-xs text-[var(--ink-2)] leading-body">
               Agent 仅允许管理策略风控、标的池、交易时段、提示词与委员会参数；系统层<strong>严格禁止</strong> Agent 读取/导出交易所或模型 API 密钥、切换 DEMO/LIVE 账户环境、主动替你手工开平仓，或变更管理员账号口令。
             </p>
           </div>
@@ -472,7 +472,7 @@ onUnmounted(() => {
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">策略配置：48 项风控、智能委托与分批止盈</h2>
           </div>
 
-          <p class="text-xs sm:text-sm leading-body text-[var(--ink-2)]">
+          <p class="text-sm sm:text-base leading-body text-[var(--ink-2)]">
             在 <strong>策略配置</strong>（<code>/admin/strategy</code>）的「风控与委托」中，可以编辑并预览 48 项风控参数。模拟盘与实盘读取同一套已保存的策略参数。暂停开仓后，现有仓位的止损和止盈保护继续执行。
           </p>
 
@@ -538,11 +538,11 @@ onUnmounted(() => {
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">模型连接与多席位决策协同</h2>
           </div>
 
-          <p class="text-xs sm:text-sm leading-body text-[var(--ink-2)]">
+          <p class="text-sm sm:text-base leading-body text-[var(--ink-2)]">
             模型接口统一在 <strong>模型连接</strong>（<code>/admin/llm</code>）管理，支持 OpenAI、Anthropic 及兼容 OpenAI Chat/Responses 协议的第三方或本地网关：
           </p>
 
-          <ul class="space-y-2 text-xs text-[var(--ink-2)] list-disc pl-5 leading-body">
+          <ul class="space-y-2 text-sm text-[var(--ink-2)] list-disc pl-5 leading-body">
             <li><strong>自动拉取与连通自检</strong>：填写 Base URL 与 API Key 后可一键拉取远端模型列表并发送测试请求，核验延迟、推理力度（<code>reasoning_effort</code>）及结构化 JSON 返回能力。</li>
             <li><strong>多模型降级容灾 (Failover)</strong>：可指定 1~3 个备用模型；主模型连续超时或限流时，决策脚本按顺序切换备用链路，仍全败时触发 Fail-Closed 跳过当轮开仓。</li>
             <li><strong>单模型 vs 模型委员会 (Council)</strong>：若希望追求 15 秒内极速出单并节省 Token，可在 <code>/admin/strategy?tab=council</code> 关闭多席位，由单一主模型直接依据完整系统提示词出单；需要多维度校验时再开启宏观 / 技术 / 风控 / CIO 席位。</li>
@@ -568,7 +568,7 @@ onUnmounted(() => {
 
           <div class="dsh-card-sub p-4 space-y-1.5">
             <div class="text-xs font-bold text-[var(--ink-strong)]">密钥加密与静态边界</div>
-            <p class="text-3xs text-[var(--ink-2)] leading-body">
+            <p class="text-xs text-[var(--ink-2)] leading-body">
               API 密钥与通道凭证保存在受权限掩码（<code>0600</code>）保护的持久化目录中，前端接口与系统日志均只返回脱敏后缀。所有管理员操作写入独立审计日志，可在 <strong>系统日志</strong>（<code>/admin/decisions</code>）按时间溯源。
             </p>
           </div>
@@ -581,7 +581,7 @@ onUnmounted(() => {
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">通知网关、自动备份与恢复排障</h2>
           </div>
 
-          <ul class="space-y-2 text-xs text-[var(--ink-2)] list-disc pl-5 leading-body">
+          <ul class="space-y-2 text-sm text-[var(--ink-2)] list-disc pl-5 leading-body">
             <li><strong>多通道通知 (<code>/admin/notify</code>)</strong>：支持 Telegram Bot、QQ 网关、企业微信 / 飞书 / 钉钉 Webhook 与 SMTP 邮件；开平仓成交通知、日亏熔断与异常告警分事件独立开关，并自带测试发送按钮。</li>
             <li><strong>加密异地备份 (<code>/admin/backup</code>)</strong>：支持将台账数据库、策略快照与配置目录打包为 AES-256-GCM 加密归档，定时推送至 WebDAV / S3 / Telegram / 邮箱，支持在控制面直接校验口令并执行一键恢复。</li>
             <li><strong>系统管理与更新 (<code>/admin/backup?tab=adminsys</code> / <code>about</code>)</strong>：可添加只读观察员子账号（不可改动风控与开仓开关）、一键安全退出所有管理员会话，以及查看当前版本与仓库更新状态。</li>
@@ -595,7 +595,7 @@ onUnmounted(() => {
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">Docker 部署与常见配置问题</h2>
           </div>
 
-          <p class="text-xs sm:text-sm leading-body text-[var(--ink-2)]">
+          <p class="text-sm sm:text-base leading-body text-[var(--ink-2)]">
             生产环境建议使用官方 <code>docker-compose.yml</code> 启动（Node 26 构建静态资源，Python 3.14 运行控制面与交易调度器，外网建议前置 Nginx / Caddy HTTPS 反代）：
           </p>
 
