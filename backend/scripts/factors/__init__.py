@@ -12,4 +12,5 @@
 | `regime.py` | `classify_market_regime` / `compute_pool_macro_overlay` —— 4 态体制分类与宏观叠加 | 无（纯计算） |
 | `smart_money.py` | `fetch_smart_money_for_symbol` / `fetch_smart_money_pool` —— 大户多空比与聪明钱资金流 | 无 |
 | `dual_engine.py` | `compute_4h_features` / `evaluate_dual_engine_signal` / `evaluate_dual_engine_pool` —— 4H S4 突破 + S5b 回撤双引擎 | 无（纯计算） |
+| `initial_take_profit.py` | `select_initial_take_profit` —— 根据 4H 结构、波动和净盈亏比选择初始止盈 | 无（纯计算） |
 """
