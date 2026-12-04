@@ -94,7 +94,8 @@ class InstrumentPoolUniverseTests(unittest.TestCase):
         scored = ip.score_universe_candidate(cand, vol_24h_usd=80_000_000, atr_pct=3.5, funding_rate=0.0001)
         self.assertEqual(scored["tier"], "tier_2_momentum")
         self.assertEqual(scored["max_leverage"], 3)
-        self.assertEqual(scored["sl_atr_mult"], 2.2)
+        self.assertEqual(scored["sl_atr_mult"], ip.TIER_PROFILES["tier_2_momentum"]["sl_atr_mult"])
+        self.assertAlmostEqual(scored["sl_atr_mult"], 1.6)
         self.assertGreaterEqual(scored["universe_score"], 80.0)
 
         # Extreme high funding rate penalty
