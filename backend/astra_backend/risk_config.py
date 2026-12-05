@@ -160,6 +160,10 @@ _PARAMS: list[dict[str, Any]] = [
      "label": "组合在途净风险上限 (R)", "label_en": "Max Portfolio Open Risk (R)",
      "desc": "所有未保本在途持仓的合计初始下行风险上限（以 1R 为单位）。已提损保本或锁利的仓位记为 0R，超出该上限时抑制新开仓。",
      "type": "float", "min": 0.5, "max": 10.0, "step": 0.5, "unit": "R", "display_scale": 1},
+    {"key": "ASTRA_MAX_INITIAL_ENTRY_RISK_R", "group": "exposure", "tier": "core",
+     "label": "新标的首仓风险上限", "label_en": "Initial Risk per New Symbol",
+     "desc": "首仓按止损距离计算的最大亏损，以单笔基准风险 1R 为单位。调低可让更多标的共享组合预算。",
+     "type": "float", "min": 0.15, "max": 1.0, "step": 0.05, "unit": "R", "display_scale": 1},
     {"key": "ASTRA_COUNTER_4H_RISK_SCALE", "group": "per_trade", "tier": "internal",
      "label": "逆 4H 大势风险缩放系数", "label_en": "Counter-4H Risk Scale",
      "desc": "开仓方向与 4H 宏观趋势相反时，对单笔 1R 风险预算的缩减倍率（例如 0.5 表示逆势半仓试探）。",
@@ -303,6 +307,7 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_SCALE_OUT_ENABLED": 1, "ASTRA_SCALE_OUT_RATIO": 0.40, "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.60,
          "ASTRA_MAX_TAKE_PROFIT_ATR": 3.40,
          "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 2.0, "ASTRA_COUNTER_4H_RISK_SCALE": 0.3,
+         "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 1.0,
          "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 85.0, "ASTRA_LIMIT_ORDER_TTL_MINUTES": 60,
          "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.4,
      }},
@@ -332,9 +337,15 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_SCALE_OUT_ENABLED": 1, "ASTRA_SCALE_OUT_RATIO": 0.45, "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.50,
          "ASTRA_MAX_TAKE_PROFIT_ATR": 3.40,
          "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 4.5, "ASTRA_COUNTER_4H_RISK_SCALE": 0.7,
+         "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 1.0,
          "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 75.0, "ASTRA_LIMIT_ORDER_TTL_MINUTES": 90,
          "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.8,
      }},
+    {"id": "diversified", "name": "多标的分散", "label_en": "Diversified Positions",
+     "desc": "总仓数跟随标的池，多空各最多 6 仓，每个新标的首仓最多 0.5R。保留账户当前的组合风险预算、杠杆、止损和熔断设置。",
+     "desc_en": "Follow the symbol pool for total slots, with up to six positions per side and 0.5R per new symbol. Keeps the current portfolio risk budget, leverage, stops and circuit breaker settings.",
+     "values": {"ASTRA_MAX_CONCURRENT_POSITIONS": 0, "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 6,
+                "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 0.5}},
 ]
 
 # 套件自检：键必须全在 schema 内、值必须越界为零、同向≤总仓（显式配置时）
@@ -344,7 +355,7 @@ for _s in SUITES:
         assert _p["min"] <= _v <= _p["max"], f"suite {_s['id']} 越界: {_k}={_v}"
     _total, _same = _s["values"].get("ASTRA_MAX_CONCURRENT_POSITIONS", 0), _s["values"].get("ASTRA_MAX_SAME_DIRECTION_POSITIONS", 3)
     assert _total <= 0 or _same <= _total, f"suite {_s['id']} 同向>总仓"
-assert {s["id"] for s in SUITES} == {"conservative", "balanced", "aggressive"}
+assert len({s["id"] for s in SUITES}) == len(SUITES)
 
 
 def suite_values(suite_id: str) -> dict[str, float | int]:

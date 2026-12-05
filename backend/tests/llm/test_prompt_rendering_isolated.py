@@ -118,6 +118,7 @@ class Sandbox(unittest.TestCase):
                        _sl_atr_mult_for=_EXTRA_NODES["_sl_atr_mult_for"])
         self.ns.update({k: v for k, v in vars(risk_constants).items() if k.isupper()})
         exec(compile(ast.Module(body=[budget_node, node], type_ignores=[]), "scripts/ai_brain_trader.py", "exec"), self.ns)
+        self.ns["TARGET_INSTRUMENTS"] = [{"instId": "SOL-USDT-SWAP"}]
         self.construct = self.ns["construct_full_market_prompt"]
 
 

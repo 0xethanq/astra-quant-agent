@@ -37,7 +37,7 @@ except Exception:
             return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
 
 from astra_backend.exchanges.base import canonical_base
-from scripts.risk_constants import macro_counter_min_confidence, macro_counter_filter_enabled
+from scripts.risk_constants import macro_counter_min_confidence, macro_counter_filter_enabled, max_initial_entry_risk_r
 from scripts.okx_runtime import current_environment
 
 try:
@@ -115,13 +115,14 @@ def _record_entry_diagnostic(name, source, confidence, reason, *, inst_id=None):
 
 def _record_submission(inst_id, accepted, order_ref, venue_ctx):
     ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
-    _pend_r = float((_CYCLE_BUDGET.get("_pending_r") or {}).pop(inst_id, 0.0) or 0.0)
+    pending_r = (_CYCLE_BUDGET.get("_pending_r") or {}).pop(inst_id, None)
     _pend_m = float((_CYCLE_BUDGET.get("_pending_m") or {}).pop(inst_id, 0.0) or 0.0)
     if accepted:
-        _CYCLE_BUDGET["open_risk_r"] = float(_CYCLE_BUDGET.get("open_risk_r") or 0.0) + max(0.0, _pend_r)
+        if pending_r is None:
+            _CYCLE_BUDGET.setdefault("pending_inst_ids", set()).add(inst_id)
+        else:
+            _CYCLE_BUDGET["open_risk_r"] += max(0.0, pending_r)
         _CYCLE_BUDGET["used_margin"] = float(_CYCLE_BUDGET.get("used_margin") or 0.0) + max(0.0, _pend_m)
-        if isinstance(_CYCLE_BUDGET.get("pending_inst_ids"), set):
-            _CYCLE_BUDGET["pending_inst_ids"].add(inst_id)
         ENTRY_OUTCOMES[inst_id] = {
             "status": "submitted", "order_id": str(order_ref),
             "order_type": ctx.get("observed_order_type"),
@@ -274,6 +275,8 @@ def _apply_phase2b_entry_risk_controls(
                 f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {macro_min_confidence:g}%)",
             )
     risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
+    if not is_scale_in:
+        risk_scale *= max_initial_entry_risk_r()
     _veto_scale = float((f or {}).get("_veto_risk_scale") or 1.0)
     if 0.0 < _veto_scale < 1.0:
         risk_scale *= max(0.25, min(1.0, _veto_scale))
@@ -312,44 +315,8 @@ def _apply_phase2b_entry_risk_controls(
         pending_inst_ids=_CYCLE_BUDGET.get("pending_inst_ids"),
         in_cycle_open_risk_r=float(_CYCLE_BUDGET.get("open_risk_r") or 0.0),
     )
-    # 协方差 / BTC-Beta 加权组合风险：同向高 Beta 币种同步暴露时按相关性合并计算有效 R
-    _corr_open_r = open_risk_r
-    try:
-        from astra_backend.execution.portfolio_risk import portfolio_correlated_risk_r as _corr_risk_fn
-        _risk_items = []
-        _dir_items = []
-        _beta_items = []
-        _ratio_r = eq * float(RISK_PER_TRADE_EQUITY_RATIO or 0.0)
-        _cap_r = float(MAX_RISK_PER_TRADE_USDT or 0.0)
-        _one_r_usd = min(_ratio_r, _cap_r) if _cap_r > 0 else _ratio_r
-        if _one_r_usd > 0:
-            for _af in (all_factors or ()):
-                _ap = (_af or {}).get("position")
-                if not isinstance(_ap, dict):
-                    continue
-                _ap_inst = str(_af.get("instId") or "")
-                _ap_side = str(_ap.get("posSide") or _ap.get("side") or "").lower()
-                _ap_trk = (trackers or {}).get(f"{_ap_inst}_{_ap_side}") or {}
-                _ap_px = float(_ap.get("avgPx") or _af.get("price") or 0.0)
-                _ap_sl = float(_ap_trk.get("trailingStopPx") or 0.0)
-                _ap_sz = abs(float(_ap.get("pos") or 0.0))
-                _ap_ct = float(_af.get("ctVal") or 1.0)
-                if _ap_px > 0 and _ap_sl > 0 and _ap_sz > 0:
-                    _r_val = max(0.0, abs(_ap_px - _ap_sl) * _ap_sz * _ap_ct / _one_r_usd)
-                    _risk_items.append(_r_val)
-                    _dir_items.append(-1.0 if "short" in _ap_side else 1.0)
-                    _beta_items.append(
-                        float(
-                            (_af.get("relative_strength") or {}).get("btc_beta")
-                            or (_af.get("macro_cross") or {}).get("btc_beta_72h")
-                            or 1.0
-                        )
-                    )
-            if _risk_items:
-                _corr_open_r = max(open_risk_r * 0.5, _corr_risk_fn(_risk_items, directions=_dir_items, btc_betas=_beta_items))
-    except Exception:
-        _corr_open_r = open_risk_r
-    rem_r = float(MAX_PORTFOLIO_OPEN_RISK_R) - max(open_risk_r, _corr_open_r)
+    # Sum adverse stop distances across all legs, including same-direction positions.
+    rem_r = float(MAX_PORTFOLIO_OPEN_RISK_R) - open_risk_r
     if rem_r <= 0.15:
         return (
             False,
@@ -364,7 +331,7 @@ def _apply_phase2b_entry_risk_controls(
         m_cap = min(m_cap, avail_rem) if m_cap > 0 else avail_rem
     elif float(usdt_available or 0.0) > 0:
         return False, 0.0, 0.0, "本周期前序开仓已耗尽可用保证金"
-    # 首发开仓按确定性 1R 等风险仓位计算张数（受 asset_margin_cap 封顶）；金字塔加仓尊重 ai_margin 上限
+    # 首仓按当前风险预算定仓，金字塔加仓另受 ai_margin 上限约束。
     _scale_margin_cap = float(ai_margin or 0.0) if is_scale_in else 0.0
     if _scale_margin_cap > 0:
         m_cap = min(m_cap, _scale_margin_cap) if m_cap > 0 else _scale_margin_cap
@@ -384,7 +351,7 @@ def _apply_phase2b_entry_risk_controls(
         ai_margin_cap=_scale_margin_cap,
     )
     if sized_sz <= 0:
-        return False, 0.0, 0.0, "按1R止损距离缩放后低于最小下单手数"
+        return False, 0.0, 0.0, "按风险预算与止损距离定仓后低于最小下单手数"
     if is_scale_in:
         capped_sz = min(float(actual_sz), sized_sz) if float(actual_sz or 0.0) > 0 else sized_sz
         out_margin = min(float(ai_margin), sized_margin) if float(ai_margin or 0.0) > 0 else sized_margin

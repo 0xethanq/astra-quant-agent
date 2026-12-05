@@ -123,6 +123,88 @@ def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):
     assert arm["metrics"]["fees_usdt"] > 0
 
 
+def test_diversified_entries_share_the_budget_and_locked_profit_releases_risk(monkeypatch):
+    from astra_backend.risk_config import suite_values
+    from scripts.trader import entry_execution as entry
+
+    preset = suite_values("diversified")
+    monkeypatch.setenv("ASTRA_MAX_INITIAL_ENTRY_RISK_R", str(preset["ASTRA_MAX_INITIAL_ENTRY_RISK_R"]))
+    monkeypatch.setattr(entry, "MAX_PORTFOLIO_OPEN_RISK_R", 3)
+    monkeypatch.setattr(entry, "RISK_PER_TRADE_EQUITY_RATIO", 0.02)
+    monkeypatch.setattr(entry, "MAX_RISK_PER_TRADE_USDT", 0)
+    monkeypatch.setattr(entry, "_CYCLE_BUDGET", {})
+    monkeypatch.setattr(entry, "ENTRY_OUTCOMES", {})
+    monkeypatch.setattr(entry, "resolve_account_equity_usdt", lambda *_args, **_kwargs: 5000)
+    entry._reset_cycle_budget()
+
+    # Large locked-in gains previously exhausted the risk budget through abs(entry - stop).
+    factors = [
+        {"instId": "BTC-USDT-SWAP", "ctVal": 1, "position": {"pos": 50, "side": "long", "avgPx": 100}},
+        {"instId": "ETH-USDT-SWAP", "ctVal": 1, "position": {"pos": 50, "side": "short", "avgPx": 100}},
+    ]
+    trackers = {"BTC-USDT-SWAP_long": {"trailingStopPx": 120}, "ETH-USDT-SWAP_short": {"trailingStopPx": 80}}
+
+    def check(inst_id):
+        return entry._apply_phase2b_entry_risk_controls(
+            is_long=True, f={"instId": inst_id, "trend_4h_bullish": True}, ai_conf=90,
+            limit_px=100, sl_px=98, actual_sz=50, ai_margin=600, ai_lever=5,
+            ct_val=1, step_sz=0.1, min_sz=0.1, usdt_available=5000, asset_margin_cap=1000,
+            all_factors=factors, trackers=trackers,
+        )
+
+    for index in range(preset["ASTRA_MAX_SAME_DIRECTION_POSITIONS"]):
+        inst_id = f"COIN{index}-USDT-SWAP"
+        ok, size, _, reason = check(inst_id)
+        assert ok, reason
+        assert size == pytest.approx(25)
+        entry._record_submission(inst_id, True, index, {})
+
+    assert entry._CYCLE_BUDGET["open_risk_r"] == pytest.approx(3)
+    assert not check("NEXT-USDT-SWAP")[0]
+    entry._reset_cycle_budget({"PREVIOUS-ORDER-USDT-SWAP"})
+    assert check("NEXT-USDT-SWAP")[0]
+    entry._record_submission("UNKNOWN-SIZE-ORDER-USDT-SWAP", True, "order-7", {})
+    assert entry._CYCLE_BUDGET["pending_inst_ids"] == {
+        "PREVIOUS-ORDER-USDT-SWAP", "UNKNOWN-SIZE-ORDER-USDT-SWAP",
+    }
+
+
+def test_replay_diversified_fits_six_same_side_entries_in_three_r(monkeypatch, tmp_path):
+    from astra_backend import strategy_replay
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    version = {"id": "test", "name": "Portfolio breadth", "mode": "quant", "cadence_minutes": 240,
+               "exit_policy": "managed"}
+    monkeypatch.setattr(strategy_replay, "get_version", lambda _: version)
+    start = _ms(date(2026, 6, 1))
+    symbols = [f"COIN{i}-USDT-SWAP" for i in range(8)]
+    fast = [
+        [start + i * BAR_MS, 100, 101 if i < 16 else 105, 99, 100, 20]
+        for i in range(32)
+    ]
+    minutes = {symbol: fast for symbol in symbols}
+    four_hours = {symbol: ([], []) for symbol in symbols}
+    monkeypatch.setattr(strategy_replay, "_series", lambda *_: (minutes, four_hours, None, {}))
+    monkeypatch.setattr(strategy_replay, "compute_4h_features", lambda *_args, **_kwargs: {})
+
+    def signals(packages, *_args, **_kwargs):
+        return {}, [
+            {"instId": p["instId"], "action": "BUY_LONG", "confidence": 90,
+             "entry_price": 100, "stop_loss_price": 98, "take_profit_price": 104}
+            for p in packages
+        ], None
+
+    monkeypatch.setattr(strategy_replay, "evaluate_rule_pool", signals)
+    request = ReplayRequest(version_ids=["test"], start="2026-06-01", end="2026-06-02",
+                            initial_equity=5000, risk_ratio=0.02)
+    risk = {"min_rr": 1.6, "max_rr": 2.8, "max_positions": 0, "margin_ratio": 0.2,
+            "leverage": 5, "risk_usdt": 0, "max_portfolio_open_r": 3}
+    for same_side, entry_r, expected in [(4, 1, 3), (6, 0.5, 6)]:
+        report = run_strategy_replay(request, venue="okx", progress=lambda _: None,
+                                     risk={**risk, "max_direction": same_side, "max_initial_entry_r": entry_r})
+        assert report["arms"][0]["metrics"]["total_trades"] == expected
+
+
 def test_persistent_replay_job_does_not_duplicate_a_running_worker(monkeypatch, tmp_path):
     from astra_backend import strategy_replay_jobs
 

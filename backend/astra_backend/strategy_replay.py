@@ -19,7 +19,7 @@ from astra_backend.strategy_workbench import ROOT, get_version, resolve_strategy
 from scripts.factors.dual_engine import compute_4h_features
 from scripts.factors.strategy_rules import evaluate_rule_pool
 from scripts.order_risk import validate_quote_geometry_and_rr
-from scripts.trader.sizing import size_for_stop_risk
+from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
 
 BAR_MS = 15 * 60_000
 FOUR_HOURS_MS = 16 * BAR_MS
@@ -186,6 +186,7 @@ def _run_version(version: dict, request: ReplayRequest, *, data, warehouse, runt
             context = [{"symbol": p["instId"], "price": p["price"], "4h": p["features_4h"],
                         "15m": minutes[p["instId"]][max(0, row_idx - 11):row_idx + 1]} for p in packages]
             user = json.dumps({"as_of": as_of, "equity": adapter.equity, "positions": list(live.values()),
+                               "risk_budget": risk,
                                "market": context}, ensure_ascii=False)
             response = decide(prompt, user)
             candidates = response.get("decisions") or {}
@@ -193,13 +194,31 @@ def _run_version(version: dict, request: ReplayRequest, *, data, warehouse, runt
                 decisions["invalid_outputs"] += 1
                 return []
 
+        stops = {
+            (leg["base"], leg["pos_side"]): leg["sl_trigger_px"]
+            for leg in adapter.list_protective_orders()
+            if leg["state"] == "live" and leg.get("sl_trigger_px")
+        }
+        open_risk = estimate_portfolio_open_risk_r(
+            all_factors=[
+                {"instId": pos["instId"], "ctVal": pos["ct_val"],
+                 "position": {"side": pos["side"], "pos": pos["amount"], "avgPx": pos["entry_price"],
+                              "trailingStopPx": stops.get((base, pos["side"]), pos["initial_sl_px"])}}
+                for base, pos in live.items()
+            ],
+            trackers=None, equity_usdt=adapter.equity, risk_per_trade_ratio=request.risk_ratio,
+            max_risk_per_trade_usdt=risk["risk_usdt"],
+        )
+        one_r = adapter.equity * request.risk_ratio
+        if risk["risk_usdt"] > 0:
+            one_r = min(one_r, risk["risk_usdt"])
         orders = []
         for p in packages:
             base, symbol = p["name"], p["instId"]
             d = candidates.get(symbol) or {}
             action = d.get("action") if isinstance(d, dict) else None
             decisions[action if action in {"BUY_LONG", "SELL_SHORT"} else "WAIT"] += 1
-            if action not in {"BUY_LONG", "SELL_SHORT"} or base in live or len(live) + len(orders) >= risk["max_positions"]:
+            if action not in {"BUY_LONG", "SELL_SHORT"} or base in live:
                 continue
             try:
                 entry, stop, target = (float(d[key]) for key in ("entry_price", "stop_loss_price", "take_profit_price"))
@@ -218,19 +237,23 @@ def _run_version(version: dict, request: ReplayRequest, *, data, warehouse, runt
             scale = float(d.get("veto_risk_scale") or 1) if mode == "hybrid" else 1.0
             side = "long" if action == "BUY_LONG" else "short"
             same_side = sum(pos["side"] == side for pos in live.values()) + sum(o["pos_side"] == side for o in orders)
-            if same_side >= risk["max_direction"]:
+            remaining_r = risk["max_portfolio_open_r"] - open_risk
+            if (len(live) + len(orders) >= risk["max_positions"] or same_side >= risk["max_direction"]
+                    or remaining_r <= 0.15):
                 decisions["risk_rejected"] += 1
                 continue
             free_margin = adapter.equity - sum(pos["margin_locked"] for pos in live.values())
             free_margin -= sum(o["contracts"] * o["price"] / risk["leverage"] for o in orders)
-            sizing, _, _ = size_for_stop_risk(
+            sizing, risk_usdt, _ = size_for_stop_risk(
                 equity_usdt=adapter.equity, entry_px=price, stop_px=stop, ct_val=1, leverage=risk["leverage"],
                 step_sz=0.000001, min_sz=0.000001, max_margin_usdt=min(adapter.equity * risk["margin_ratio"], free_margin),
-                risk_per_trade_ratio=request.risk_ratio, max_risk_per_trade_usdt=risk["risk_usdt"], risk_scale=scale,
+                risk_per_trade_ratio=request.risk_ratio, max_risk_per_trade_usdt=risk["risk_usdt"],
+                risk_scale=min(scale * risk["max_initial_entry_r"], remaining_r),
             ) if free_margin > 0 else (0, 0, 0)
             if sizing <= 0:
                 decisions["risk_rejected"] += 1
                 continue
+            open_risk += risk_usdt / one_r
             atr = float(d.get("atr_4h") or p["features_4h"].get("atr_4h") or 0)
             distance = atr * float(d.get("trail_atr_mult") or 3)
             if distance > 0:
@@ -269,6 +292,16 @@ def run_strategy_replay(request: ReplayRequest, *, venue: str, risk: dict, progr
     path = config_path(ROOT).with_name(DEFAULT_DB_PATH.name)
     warehouse = MarketReplayWarehouse(path)
     data = _series(warehouse, venue, request.symbols, start, end)
+    from scripts.risk_constants import DEFAULTS, effective_max_positions
+
+    total, same = effective_max_positions(
+        len(data[0]), cap=risk["max_positions"], same_direction_cap=risk["max_direction"],
+    )
+    risk = {
+        "max_portfolio_open_r": DEFAULTS["ASTRA_MAX_PORTFOLIO_OPEN_RISK_R"],
+        "max_initial_entry_r": DEFAULTS["ASTRA_MAX_INITIAL_ENTRY_RISK_R"],
+        **risk, "max_positions": total, "max_direction": same, "risk_ratio": request.risk_ratio,
+    }
     arms = []
     for index, version in enumerate(versions):
         runtime = resolve_strategy_model(version) if version["mode"] != "quant" else {}

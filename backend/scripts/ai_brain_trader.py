@@ -328,6 +328,14 @@ def get_effective_system_prompt(profile: Dict[str, Any] = None, context: Dict[st
     effective = apply_module_layout(
         SYSTEM_PROMPT, prof, "trading_system", f"{prof.get('name', '稳健')}交易系统提示词模板", context=context
     )
+    effective += (
+        "\n\n【组合入场评估】\n"
+        "先独立评估各候选的标的结构、扣除成本后的可达空间和流动性。"
+        "再结合已有仓位与挂单比较同向敞口。同方向、同一市场驱动的多个标的视为集中暴露。"
+        "预算紧张时优先保留结构更清晰、成本更低、敞口重叠更少的候选。"
+        "持仓数量是上限。可以同时提交多个各自达标的候选，首仓由执行层按止损距离与剩余预算定仓。"
+        "手数不足时跳过该标的并说明原因，禁止压窄止损、提高杠杆或放宽入场标准来凑仓。"
+    )
     override = read_prompt_override() if override_text is None else override_text
     if override:
         effective = f"{effective}\n\n【管理员提示词覆盖层（同样必须遵守上述风控和 JSON 约束）】\n{override}"
@@ -451,6 +459,7 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
     # 动态取单一事实源对象（支持后台热重载与多用例隔离）
     import scripts.risk_constants as rc
     param = rc.trading_parameter
+    total_slots, same_side_slots = rc.effective_max_positions(len(TARGET_INSTRUMENTS))
     veto_enabled = strategy["mode"] == "hybrid" if strategy else param("ASTRA_QUANT_VETO_ENABLED")
     chandelier_enabled = (strategy["exit_policy"] == "chandelier" if strategy
                           else param("ASTRA_CHANDELIER_4H_EXIT"))
@@ -504,16 +513,14 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         f"- 常规单笔保证金: {_m_lo} ~ {_m_hi} USDT (可用余额 3%~{_regular_hi_ratio:.0%})\n"
         f"- 强信号单笔保证金上限: {round(_m_strong_cap, 2)} USDT {_strong_cap_note}\n"
         f"- 单标的累计保证金上限(含金字塔加仓): {_asset_cap} USDT ({_asset_cap_note}，执行层已按同一 min() 硬夹)\n"
-        f"- 单笔最大可承受亏损: 以 1.0R 为基准 ({_risk_1r_note}，执行层已按同一 min() 硬夹)\n"
+        f"- 单笔最大可承受亏损: 基准 1.0R ({_risk_1r_note})。新标的首仓最多 {rc.max_initial_entry_risk_r():g}R，再按风险缩放与组合余量定仓。\n"
         f"- 当日累计亏损熔断线: -{_daily_stop} USDT ({_daily_stop_note}，执行层已按同一 min() 硬夹)\n"
-        f"- 全系统同向持仓上限: {rc.MAX_SAME_DIRECTION_POSITIONS} 笔 (多/空各自封顶，执行层硬拦截)\n"
-        f"- 全系统并发持仓上限: "
-        + (f"{rc.MAX_CONCURRENT_POSITIONS_CAP} 笔 (执行层硬拦截)\n" if rc.MAX_CONCURRENT_POSITIONS_CAP > 0
-           else "未单独设限 (0=不额外收紧；实际受标的池容量与同向上限约束)\n")
+        f"- 全系统同向持仓上限: {same_side_slots} 笔 (多/空各自封顶，含在途开仓挂单)\n"
+        f"- 全系统并发持仓上限: {total_slots} 笔 (按标的池容量与配置计算，含在途开仓挂单)\n"
         + (
             f"- 组合风险总预算: {rc.PORTFOLIO_RISK_BUDGET_USDT:.2f} USDT (执行层按总名义敞口强制)\n"
             if rc.PORTFOLIO_RISK_BUDGET_USDT > 0 else
-            "- 组合风险总预算: 未设上限 (0=引擎不封顶，仅受单标的/同向/并发上限约束)\n"
+            "- 组合风险总预算: 未配置额外的 USDT 总名义敞口上限，仍执行下方的组合在途止损风险预算。\n"
         )
         # 同向敞口上限现已真执行（下单前入场闸门拒开），
         # 这里必须同源披露，否则"提示词口径 == 代码口径"又多一处例外。
@@ -547,7 +554,7 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
             "- 分批止盈机制: 【已禁用】(全仓奔跑至目标止盈位或触发动态追踪止损)\n"
         )
         + f"- 止损后同标的冷静期: {rc.STOP_COOLDOWN_MINUTES} 分钟 · 反手防洗盘冷静期: {int(param('ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES') or 0)} 分钟\n"
-        + f"- 组合在途风险预算上限: Σ open_risk_R <= {rc.MAX_PORTFOLIO_OPEN_RISK_R:g}R (已保本/锁利仓位计 0R)\n"
+        + f"- 组合在途风险预算上限: Σ open_risk_R <= {rc.MAX_PORTFOLIO_OPEN_RISK_R:g}R (含在途开仓订单，已保本/锁利仓位计 0R)\n"
         + f"- 逆标的自身 4H 趋势: 置信度 >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}% 且风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x\n"
         + macro_gate
         + f"- AI 主动平仓冷却 {param('ASTRA_AI_CLOSE_MIN_HOLD_MINUTES'):g} 分钟，AI 主动止盈最低浮盈 {param('ASTRA_AI_CLOSE_MIN_PROFIT_R'):g}R，紧急豁免门槛 {param('ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE'):g}%。\n"
@@ -565,8 +572,8 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
     if _eq < 200.0:
         text += (
             "\n- ⚠️ 小资金账户提示: 可用余额偏小，按百分比推导的保证金可能低于部分永续合约的交易所最小下单名义价值"
-            "（如高单价币种 BTC 一张合约的名义价值就可能超过账户余额）。此时应当【减少同时持有的标的数量】、"
-            "优先选择最小名义价值与账户规模匹配的标的，或适度提高单笔保证金占比；"
+            "（如高单价币种 BTC 一张合约的名义价值就可能超过账户余额）。"
+            "优先选择最小名义价值与账户风险预算匹配的标的，允许保留空余仓位；"
             "绝不允许通过压缩止损距离或降低盈亏比来迁就资金规模。"
             f"若某标的在当前余额下无法同时满足最小下单量、止损呼吸空间与 R:R≥{rc.MIN_RISK_REWARD_RATIO:.1f}，该标的必须输出 WAIT 并说明资金不匹配。"
         )

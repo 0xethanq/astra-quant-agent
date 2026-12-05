@@ -522,6 +522,8 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
             self.assertIn(k, schema_keys)
             self.assertIn(k, proc)
             for s in risk_config.SUITES:
+                if s["id"] == "diversified":
+                    continue  # The diversified preset preserves existing portfolio and exit settings.
                 self.assertIn(k, s["values"])
         self.assertIn("组合在途风险预算上限", budget)
         self.assertIn(

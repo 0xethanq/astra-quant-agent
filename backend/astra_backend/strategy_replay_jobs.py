@@ -67,12 +67,14 @@ def list_replay_jobs() -> list[dict]:
 
 
 def _risk_snapshot() -> dict:
-    from scripts.risk_constants import trading_parameter as param
+    from scripts.risk_constants import max_initial_entry_risk_r, trading_parameter as param
 
     return {
         "min_rr": float(param("ASTRA_MIN_RISK_REWARD")), "max_rr": float(param("ASTRA_MAX_RISK_REWARD")),
-        "max_positions": int(param("ASTRA_MAX_CONCURRENT_POSITIONS")) or 8,
+        "max_positions": int(param("ASTRA_MAX_CONCURRENT_POSITIONS")),
         "max_direction": int(param("ASTRA_MAX_SAME_DIRECTION_POSITIONS")),
+        "max_portfolio_open_r": float(param("ASTRA_MAX_PORTFOLIO_OPEN_RISK_R")),
+        "max_initial_entry_r": max_initial_entry_risk_r(),
         "margin_ratio": float(param("ASTRA_MAX_MARGIN_EQUITY_RATIO")),
         "leverage": float(param("ASTRA_MAX_LEVERAGE")),
         "risk_usdt": float(param("ASTRA_MAX_RISK_PER_TRADE_USDT")),

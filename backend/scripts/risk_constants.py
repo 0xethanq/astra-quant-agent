@@ -55,6 +55,7 @@ DEFAULTS = {
     "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.50,
     "ASTRA_MAX_TAKE_PROFIT_ATR": 3.40,
     "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 3.0,
+    "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 1.0,
     "ASTRA_COUNTER_4H_RISK_SCALE": 0.5,
     "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 80.0,
     "ASTRA_LIMIT_ORDER_TTL_MINUTES": 90,
@@ -141,6 +142,10 @@ def _env_float(key: str, default: float) -> float:
         return float(os.getenv(key, "") or default)
     except (TypeError, ValueError):
         return default
+
+
+def max_initial_entry_risk_r() -> float:
+    return min(1.0, max(0.15, float(trading_parameter("ASTRA_MAX_INITIAL_ENTRY_RISK_R"))))
 
 
 def _env_int(key: str, default: int) -> int:
@@ -237,12 +242,15 @@ PORTFOLIO_RISK_BUDGET_USDT = _env_float("ASTRA_PORTFOLIO_RISK_BUDGET_USDT", 0.0)
 MAX_TOTAL_EXPOSURE_USDT = _env_float("ASTRA_MAX_TOTAL_EXPOSURE_USDT", 0.0)
 
 
-def effective_max_positions(pool_size: int) -> int:
+def effective_max_positions(
+    pool_size: int, *, cap: int | None = None, same_direction_cap: int | None = None,
+) -> tuple[int, int]:
     """并发持仓上限 = min(配置值或池容量, 池容量)；同向上限再钳制不超过总仓上限。"""
     pool = max(int(pool_size or 0), 1)
-    cap = MAX_CONCURRENT_POSITIONS_CAP
+    cap = MAX_CONCURRENT_POSITIONS_CAP if cap is None else cap
     total = pool if cap <= 0 else max(1, min(cap, pool))
-    same = max(1, min(MAX_SAME_DIRECTION_POSITIONS, total))
+    same_cap = MAX_SAME_DIRECTION_POSITIONS if same_direction_cap is None else same_direction_cap
+    same = max(1, min(same_cap, total))
     return total, same
 
 

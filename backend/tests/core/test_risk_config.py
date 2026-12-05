@@ -277,9 +277,10 @@ class NormalizeTests(unittest.TestCase):
 class AuditRiskConsistencyTests(unittest.TestCase):
     def test_all_shipped_suites_pass_consistency_audit(self):
         for suite in RC.SUITES:
-            report = RC.audit_risk_consistency(suite["values"])
+            values = {**RC.DEFAULTS, **suite["values"]}
+            report = RC.audit_risk_consistency(values)
             self.assertTrue(report["ok"], f"Suite {suite['id']} failed audit: {report['issues']}")
-            self.assertGreater(report["theoretical_max_rr"], suite["values"]["ASTRA_MIN_RISK_REWARD"])
+            self.assertGreater(report["theoretical_max_rr"], values["ASTRA_MIN_RISK_REWARD"])
 
     def test_deadlock_configuration_reports_critical_conflict(self):
         deadlock_vals = dict(RC.suite_values("balanced"))

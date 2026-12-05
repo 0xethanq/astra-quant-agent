@@ -206,14 +206,32 @@ class RiskConfigApiTests(unittest.TestCase):
         headers = self.login("admin", "InitialAdmin123456")
         body = self.client.get("/api/v1/admin/risk", headers=headers).json()
         suites = body["suites"]
-        self.assertEqual({s["id"] for s in suites}, {"conservative", "balanced", "aggressive"})
+        self.assertEqual({s["id"] for s in suites}, {"conservative", "balanced", "aggressive", "diversified"})
         from astra_backend.risk_config import normalize
         preset_keys = set(suites[0]["values"])
         self.assertLess(preset_keys, RISK_KEYS)
         self.assertNotIn("ASTRA_MACRO_COUNTER_MIN_CONFIDENCE", preset_keys)
         for s in suites:
-            self.assertEqual(set(s["values"]), preset_keys)
+            if s["id"] == "diversified":
+                self.assertEqual(set(s["values"]), {
+                    "ASTRA_MAX_CONCURRENT_POSITIONS", "ASTRA_MAX_SAME_DIRECTION_POSITIONS",
+                    "ASTRA_MAX_INITIAL_ENTRY_RISK_R",
+                })
+            else:
+                self.assertEqual(set(s["values"]), preset_keys)
             normalize(s["values"])  # 越界会 raise
+
+    def test_diversified_suite_preserves_the_account_risk_budget(self):
+        headers = self.login("admin", "InitialAdmin123456")
+        before = self.client.post("/api/v1/admin/risk", headers=headers,
+                                  json={"values": {"ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 2,
+                                                   "ASTRA_MAX_LEVERAGE": 3}}).json()["values"]
+        result = self.client.post("/api/v1/admin/risk", headers=headers, json={"suite_id": "diversified"})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["values"], {
+            **before, "ASTRA_MAX_CONCURRENT_POSITIONS": 0, "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 6,
+            "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 0.5,
+        })
 
     def test_apply_suite_writes_env_and_explicit_override_wins(self):
         headers = self.login("admin", "InitialAdmin123456")
