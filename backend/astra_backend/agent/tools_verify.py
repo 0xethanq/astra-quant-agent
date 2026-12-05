@@ -566,6 +566,58 @@ _VERIFY_HANDLERS = {
 }
 
 
+def _list_strategy_versions(_args):
+    from astra_backend.strategy_replay_jobs import list_replay_jobs
+    from astra_backend.strategy_workbench import account_key, list_versions
+
+    return {**list_versions(account_key()), "replays": list_replay_jobs()}
+
+
+def _get_strategy_replay(args):
+    from astra_backend.strategy_replay_jobs import get_replay_job
+
+    row = get_replay_job(str(args.get("job_id") or ""))
+    report = row.get("report")
+    if report:
+        report["arms"] = [{**arm, "metrics": {key: value for key, value in arm["metrics"].items()
+                                             if key not in {"trades", "equity_curve"}}} for arm in report["arms"]]
+    return row
+
+
+def _start_strategy_replay(args):
+    from astra_backend.strategy_replay import ReplayRequest
+    from astra_backend.strategy_replay_jobs import start_replay_job
+
+    return start_replay_job(ReplayRequest.model_validate(args))
+
+
+REPLAY_START_SCHEMA = {
+    "name": "start_strategy_replay",
+    "description": "启动保存的策略版本的后台回测。传入两个版本可对照，返回任务 ID。日期按 UTC，end 不含。",
+    "parameters": {
+        "type": "object", "required": ["version_ids", "start", "end"],
+        "properties": {
+            "version_ids": {"type": "array", "items": {"type": "string"}},
+            "symbols": {"type": "array", "items": {"type": "string"}},
+            "start": {"type": "string", "format": "date"}, "end": {"type": "string", "format": "date"},
+            "initial_equity": {"type": "number"}, "risk_ratio": {"type": "number"},
+        },
+    },
+}
+VERIFY_TOOL_SCHEMAS.extend([
+    {"name": "list_strategy_versions", "description": "列出策略版本、当前运行版本和近期回测任务。",
+     "parameters": {"type": "object", "properties": {}}},
+    {"name": "get_strategy_replay", "description": "读取策略回测状态和完整指标摘要。",
+     "parameters": {"type": "object", "required": ["job_id"], "properties": {"job_id": {"type": "string"}}}},
+])
+_VERIFY_HANDLERS.update(list_strategy_versions=_list_strategy_versions, get_strategy_replay=_get_strategy_replay,
+                        start_strategy_replay=_start_strategy_replay)
+
+
+def is_verify_tool(name: str) -> bool:
+    return name in _VERIFY_HANDLERS
+
+
 def execute_verify_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     handler = _VERIFY_HANDLERS.get(name)
     if not handler:

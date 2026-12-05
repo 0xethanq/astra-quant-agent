@@ -61,6 +61,13 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
     action = str(item.get("action") or "")
     payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
 
+    if domain == "strategy" and action == "create_version":
+        from astra_backend.strategy_workbench import save_version
+
+        version = save_version(payload)
+        audit_record("strategy.version.create", "success", {"actor": actor, "via": "agent", "version_id": version["id"]})
+        return {"ok": True, "detail": f"策略草案已保存 · {version['id']}"}
+
     if domain == "risk":
         from astra_backend import risk_config
         from astra_backend.config import refresh_settings
@@ -456,6 +463,11 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
         raise ValueError(f"提案当前状态为 {proposal['status']}，仅支持回滚已应用提案")
     if proposal.get("rolled_back"):
         raise ValueError("该提案已完成回滚，不可重复回滚")
+    applied = (proposal.get("applied_result") or {}).get("results") or []
+    applied_ids = {result.get("item_id") for result in applied if result.get("ok")}
+    items = [item for item in (proposal.get("items") or []) if not applied or item.get("id") in applied_ids]
+    if items and all(item.get("domain") == "strategy" and item.get("action") == "create_version" for item in items):
+        raise ValueError("策略草案没有修改运行配置。已发布版本可在策略工作台切回上一版本。")
 
     details: List[str] = []
     snap_hash = str(proposal.get("snapshot_hash") or "").strip()

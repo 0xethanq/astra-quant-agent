@@ -10,7 +10,7 @@ from astra_backend.agent.config import load_agent_config, resolve_agent_llm_runt
 from astra_backend.agent.llm_stream import stream_llm_turn
 from astra_backend.agent.store import AgentStore
 from astra_backend.agent.tools_read import READ_TOOL_SCHEMAS, build_state_summary, execute_read_tool
-from astra_backend.agent.tools_verify import VERIFY_TOOL_SCHEMAS, execute_verify_tool
+from astra_backend.agent.tools_verify import REPLAY_START_SCHEMA, VERIFY_TOOL_SCHEMAS, execute_verify_tool, is_verify_tool
 from astra_backend.agent.tools_write import WRITE_TOOL_SCHEMAS, build_proposal_item, is_write_proposal_tool
 
 MAX_HISTORY_MESSAGES = 24
@@ -32,6 +32,8 @@ def _build_system_prompt(is_superadmin: bool) -> str:
         "5. **善用演练与回测**：用户在纠结改动效果或要求验证时，主动调用 `dry_run_decision_preview`（实景快照预演）或 `backtest_risk_comparison`（历史 K 线回测对比）给出量化依据。\n"
         "6. **安全红线**：绝不尝试读取、输出或修改 OKX/LLM/通知渠道的 API 密钥/Webhook、绝不切换 DEMO/LIVE 环境、绝不手动触发交易或平仓、绝不管理管理员账号密码或全量灾备恢复。\n"
         f"7. **权限状态**：{perm_note}\n"
+        "8. 生成传统量化规则或独立的 LLM 提示词候选时，先用 list_strategy_versions 核实版本，再用 propose_strategy_version 保存待批准草案。"
+        "用户要求回测已保存的版本时，用 start_strategy_replay 提交任务、get_strategy_replay 查结果。任务未完成时提供任务 ID。\n"
         "请用简洁、专业、结构化的中文（善用 Markdown 表格与要点）回答，引用参数或指标时给出准确数值。"
     )
 
@@ -59,6 +61,10 @@ def _summarize_tool_result(tool_name: str, result: Dict[str, Any]) -> str:
         return "已完成历史 K 线回测对比" if result.get("ok") else str(result.get("error") or "回测不可用")
     if tool_name == "dry_run_decision_preview":
         return "已完成实景快照预演" if result.get("ok") else str(result.get("error") or "预演失败")
+    if tool_name == "start_strategy_replay":
+        return f"回测任务已启动 · {result['id']}"
+    if tool_name == "get_strategy_replay":
+        return f"回测状态 · {result['status']}"
     return "已完成"
 
 
@@ -145,7 +151,7 @@ async def run_agent_chat(
 
     tools = [*READ_TOOL_SCHEMAS, *VERIFY_TOOL_SCHEMAS]
     if is_superadmin:
-        tools.extend(WRITE_TOOL_SCHEMAS)
+        tools.extend([*WRITE_TOOL_SCHEMAS, REPLAY_START_SCHEMA])
 
     max_rounds = int(agent_cfg.get("max_tool_rounds") or 8)
     collected_text: List[str] = []
@@ -212,7 +218,9 @@ async def run_agent_chat(
             cargs = call_item.get("arguments") if isinstance(call_item.get("arguments"), dict) else {}
             t0 = time.perf_counter()
             try:
-                if cname in {"dry_run_decision_preview", "backtest_risk_comparison"}:
+                if cname == "start_strategy_replay" and not is_superadmin:
+                    raise ValueError("需要超级管理员权限才能启动回测")
+                if is_verify_tool(cname):
                     res = await asyncio.to_thread(execute_verify_tool, cname, cargs)
                 else:
                     res = await asyncio.to_thread(execute_read_tool, cname, cargs)

@@ -339,10 +339,12 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
             except Exception:
                 _high_conf_gate = 80.0
             _effective_min_rr = 1.2 if _ai_conf >= _high_conf_gate else None
+            exit_policy = ((venue_ctx or {}).get("entry_plan") or {}).get("strategy_exit_policy")
             effective_tp = clamp_take_profit_width(
                 is_long=(pos_side == "long"),
                 limit_px=effective_px, sl_px=effective_sl, tp_px=effective_tp,
-                atr=_tp_atr, prec=_tp_prec, min_rr=_effective_min_rr)
+                atr=_tp_atr, prec=_tp_prec, min_rr=_effective_min_rr,
+                **({"chandelier_4h": exit_policy == "chandelier"} if exit_policy else {}))
         except Exception as exc:      # 收窄失败不阻断下单
             print(f"[止盈宽度] warn {inst_id} 收窄失败，按原 TP 发送: {exc}")
 

@@ -58,7 +58,8 @@ def clamp_take_profit_width(*, is_long: bool, limit_px: float, sl_px: float, tp_
                             atr: float = 0.0, prec: int = 2,
                             max_tp_atr: float | None = None,
                             max_rr: float | None = None,
-                            min_rr: float | None = None) -> float:
+                            min_rr: float | None = None,
+                            chandelier_4h: bool | None = None) -> float:
     """平滑钳制止盈宽度，防止 AI 给出过远无法触及的天际线止盈单。
 
     核心逻辑：
@@ -99,7 +100,8 @@ def clamp_take_profit_width(*, is_long: bool, limit_px: float, sl_px: float, tp_
                 MIN_RISK_REWARD_RATIO as _def_min_rr,
                 trading_parameter as _tp_param,
             )
-        _chandelier_4h_active = bool(int(_tp_param("ASTRA_CHANDELIER_4H_EXIT") or 0))
+        _chandelier_4h_active = (bool(int(_tp_param("ASTRA_CHANDELIER_4H_EXIT") or 0))
+                                 if chandelier_4h is None else chandelier_4h)
         if max_tp_atr is None:
             max_tp_atr = 0.0 if _chandelier_4h_active else _def_tp_atr
         if max_rr is None:

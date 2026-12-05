@@ -1134,12 +1134,13 @@ def _evaluate_event_wakeup(all_factors, all_positions, trackers):
     return bool(res.get("should_wake")), list(res.get("triggers") or [])
 
 
-def _should_throttle_ai_cadence(now_bj=None):
+def _should_throttle_ai_cadence(now_bj=None, *, cadence_minutes=None):
     """AI 决策周期节流判定（ASTRA_AI_DECISION_INTERVAL_MINUTES>=30 时非触发窗口降级为 manage_only）。"""
     if os.getenv("ASTRA_SESSION_FORCE", "") == "1":
         return False, ""
     try:
-        interval = int(float(os.getenv("ASTRA_AI_DECISION_INTERVAL_MINUTES", "0") or 0))
+        interval = cadence_minutes if cadence_minutes is not None else int(
+            float(os.getenv("ASTRA_AI_DECISION_INTERVAL_MINUTES", "0") or 0))
     except (TypeError, ValueError):
         interval = 0
     if interval < 30:
@@ -1166,6 +1167,15 @@ def execute_portfolio():
     print(_session_summary(_session))
     session_restricted = _session["mode"] == "manage_only"
     restriction_label = "非交易时段"
+    from astra_backend.strategy_workbench import active_strategy
+
+    strategy = None
+    try:
+        strategy = active_strategy(current_environment().identity)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        session_restricted = True
+        restriction_label = "策略配置读取失败"
+        print(f"[Strategy] {restriction_label}: {exc}")
     _trading_paused = (
         os.getenv("ASTRA_TRADING_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on")
         and os.getenv("ASTRA_SESSION_FORCE", "") != "1"
@@ -1176,7 +1186,8 @@ def execute_portfolio():
         restriction_label = "开仓总闸暂停"
     _cadence_throttled = False
     if not session_restricted:
-        _cadence_skip, _cadence_msg = _should_throttle_ai_cadence()
+        _cadence_skip, _cadence_msg = _should_throttle_ai_cadence(
+            **({"cadence_minutes": strategy["cadence_minutes"]} if strategy else {}))
         if _cadence_skip:
             print(_cadence_msg)
             session_restricted = True
@@ -1280,7 +1291,7 @@ def execute_portfolio():
                 pass
 
     # 2.5 盘中确定性事件驱动唤醒（仅在被周期节流跳过、且非人工暂停/休市时运行，零额外 LLM 成本）
-    if _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
+    if not strategy and _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
         _wake_ok, _wake_triggers = _evaluate_event_wakeup(all_factors, all_positions, trackers)
         if _wake_ok:
             _trig_summary = "; ".join(
@@ -1317,6 +1328,7 @@ def execute_portfolio():
         save_trackers=save_trackers,
         session_restricted=session_restricted,
         restriction_label=restriction_label,
+        **({"strategy": strategy} if strategy else {}),
     )
 
     # 非交易时段降级为 manage_only 时，brain_cache 必为空，跳过入场扫描

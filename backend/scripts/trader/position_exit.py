@@ -137,9 +137,12 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         return False, f"非 {active_venue.upper()} 场所({pos_venue})，只读跳过"
 
     now_ts = int(time.time())
+    from astra_backend.strategy_workbench import ENTRY_STRATEGY_FIELDS
+
     _pos_side = "long" if is_long else "short"
     _entry_plan = {}
-    if load_position_entry_plan and not (trackers.get(pos_key) or {}).get("dual_engine_setup"):
+    existing_tracker = trackers.get(pos_key) or {}
+    if load_position_entry_plan and not (existing_tracker.get("strategy_version") or existing_tracker.get("dual_engine_setup")):
         _entry_plan = load_position_entry_plan(inst_id, _pos_side, curr_pos) or {}
     if pos_key not in trackers:
         score, action, reasons, strat_tag, strat_desc = evaluate_asset_signal(f)
@@ -150,6 +153,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         _thesis_card = None
         _entry_score = None
         _dual_setup = str(_entry_plan.get("dual_engine_setup") or f.get("dual_engine_setup") or "").strip()
+        entry_exit = _entry_plan.get("strategy_exit_policy")
+        entry_chandelier = entry_exit == "chandelier" if entry_exit else _chandelier_4h_flag or bool(_dual_setup)
         _trail_atr_mult = safe_float(_entry_plan.get("trail_atr_mult") or f.get("trail_atr_mult"))
         _cached_atr_4h = safe_float(_entry_plan.get("atr_4h")) or _atr_4h_val
         if not _policy_ver or not _policy_hash or _thesis_card is None:
@@ -179,7 +184,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         if _dual_setup and _trail_atr_mult <= 0:
             _trail_atr_mult = 3.5 if _dual_setup == "S4_DONCHIAN_BREAKOUT" else 3.0
         _init_pos_side = "long" if is_long else "short"
-        _init_atr_ref = _cached_atr_4h if (_cached_atr_4h > 0 and (_chandelier_4h_flag or _dual_setup)) else atr
+        _init_atr_ref = _cached_atr_4h if (_cached_atr_4h > 0 and entry_chandelier) else atr
         _init_sl_mult = (3.0 if _dual_setup == "S4_DONCHIAN_BREAKOUT" else (2.5 if _dual_setup else sl_atr_mult))
         _default_sl = round((entry_px - _init_atr_ref * _init_sl_mult) if is_long else (entry_px + _init_atr_ref * _init_sl_mult), prec)
         _default_tp = round((entry_px + max(atr * tp_atr_mult, entry_px * min_profit_ratio)) if is_long else (entry_px - max(atr * tp_atr_mult, entry_px * min_profit_ratio)), prec)
@@ -198,6 +203,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             "side": curr_pos["side"],
             "policy_version": _policy_ver,
             "policy_hash": _policy_hash,
+            **{key: _entry_plan[key] for key in ENTRY_STRATEGY_FIELDS if _entry_plan.get(key) is not None},
             "decision_source": _decision_source,
             "adopted_role": _adopted_role,
             "strategy_tag": (
@@ -219,7 +225,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             # 建仓时冻结 entry_sz 与 scale_out_tp，确保 TP1 挂腿与软件判定的价格口径一致（见 scripts/trader/tp1.py）
             "entry_sz": pos_sz,
             "atr_1h": atr_1h_val,
-            "scale_out_tp": None if (_chandelier_4h_flag or bool(_dual_setup)) else _freeze_tp1_from_entry(
+            "scale_out_tp": None if entry_chandelier else _freeze_tp1_from_entry(
                 entry_px, atr, is_long, prec, initial_stop_px=_init_sl
             ),
             "highWaterMark": entry_px,
@@ -245,6 +251,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         })
 
     t = trackers[pos_key]
+    if not t.get("strategy_version") and _entry_plan.get("strategy_version"):
+        t.update({key: _entry_plan[key] for key in ENTRY_STRATEGY_FIELDS if _entry_plan.get(key) is not None})
     if not t.get("dual_engine_setup") and _entry_plan.get("dual_engine_setup"):
         t["dual_engine_setup"] = _entry_plan["dual_engine_setup"]
         for field in ("trail_atr_mult", "atr_4h"):
@@ -254,7 +262,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         t["atr_1h"] = atr_1h_val
     if not float(t.get("atr_4h") or 0) and _atr_4h_val > 0:
         t["atr_4h"] = _atr_4h_val
-    _chandelier_4h_mode = _chandelier_4h_flag or bool(t.get("dual_engine_setup"))
+    pinned_exit = t.get("strategy_exit_policy")
+    _chandelier_4h_mode = pinned_exit == "chandelier" if pinned_exit else _chandelier_4h_flag or bool(t.get("dual_engine_setup"))
     # 每轮刷新合约价格精度，供持仓调整止盈时按档位取整
     t["px_prec"] = int(f.get("precision", 2) or 2)
     if not t.get("entry_sz"):

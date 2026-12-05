@@ -173,6 +173,7 @@ class PointInTimeReplayEngine:
                         price=price if order_type == "limit" else None,
                         order_type=order_type,
                         pos_side=pos_side,
+                        leverage=sig.get("leverage", 3.0),
                         atr=sig.get("atr", 0.0),
                         initial_sl_px=float(sl_px) if sl_px else 0.0,
                         tp1_px=float(sig.get("tp1_px") or 0.0),

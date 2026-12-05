@@ -45,10 +45,17 @@ watch(
 
 const isPending = computed(() => props.proposal.status === 'pending');
 const isRolledBack = computed(() => !!(props.proposal.rolled_back || props.proposal.applied_result?.rolled_back));
+const changesRuntime = computed(() => {
+  const results = props.proposal.applied_result?.results || [];
+  const applied = new Set(results.filter((row) => row.ok).map((row) => row.item_id));
+  return props.proposal.items.some((item) =>
+    (!results.length || applied.has(item.id)) && (item.domain !== 'strategy' || item.action !== 'create_version'));
+});
 const canRollback = computed(() =>
   auth.isSuperadmin
   && !props.busy
   && !isRolledBack.value
+  && changesRuntime.value
   && (props.proposal.status === 'applied' || props.proposal.status === 'partially_applied'),
 );
 

@@ -45,7 +45,8 @@ def dispatch_llm_and_persist_decisions(*,
         thinking_timeout,
         time,
         time_str,
-        urllib):
+        urllib,
+        strategy=None):
     """主脑批次：LLM 请求派发 → 决策解析归一 → 缓存/历史/持仓指令落盘 → 健康记录。"""
     try:
         t0 = time.time()
@@ -56,37 +57,51 @@ def dispatch_llm_and_persist_decisions(*,
         sys_prompt_used = effective_system_prompt
         user_prompt_used = prompt
 
-        quant_veto_enabled = False
+        mode = (strategy or {}).get("mode")
         try:
             try:
                 from scripts.risk_constants import trading_parameter as _disp_tp
             except ImportError:
                 from risk_constants import trading_parameter as _disp_tp
-            quant_veto_enabled = bool(int(_disp_tp("ASTRA_QUANT_VETO_ENABLED") or 0))
+            quant_veto_enabled = bool(int(_disp_tp("ASTRA_QUANT_VETO_ENABLED") or 0)) if not mode else mode == "hybrid"
         except Exception:
             quant_veto_enabled = False
 
-        if quant_veto_enabled:
+        if quant_veto_enabled or mode == "quant":
             try:
-                from scripts.factors.dual_engine import evaluate_dual_engine_pool
                 from scripts.brain.veto import (
                     build_no_candidate_output,
                     build_veto_prompts,
                     merge_veto_results,
                 )
             except ImportError:
-                from factors.dual_engine import evaluate_dual_engine_pool
                 from brain.veto import (
                     build_no_candidate_output,
                     build_veto_prompts,
                     merge_veto_results,
                 )
-            all_signals, veto_candidates, btc_ret_14d = evaluate_dual_engine_pool(
+            from scripts.factors.strategy_rules import evaluate_rule_pool
+
+            all_signals, veto_candidates, btc_ret_14d = evaluate_rule_pool(
                 packages,
+                (strategy or {}).get("rules"),
                 min_net_rr=float(_disp_tp("ASTRA_MIN_RISK_REWARD")),
                 max_gross_rr=float(_disp_tp("ASTRA_MAX_RISK_REWARD")),
             )
-            if not veto_candidates:
+            if mode == "quant":
+                reviews = {candidate["instId"]: {"verdict": "APPROVE"} for candidate in veto_candidates}
+                brain_output = merge_veto_results(all_signals, {
+                    "veto_reviews": reviews, "macro_assessment": "确定性量化规则扫描完成",
+                }, packages)
+                for inst_id, decision in brain_output["decisions"].items():
+                    decision.pop("veto_verdict", None)
+                    decision.pop("veto_risk_scale", None)
+                    decision["summary_reason"] = all_signals[inst_id].get("summary_reason", "")
+                    decision["market_structure"] = "确定性量化规则"
+                council_status = {"ran": False, "reason": "确定性量化策略"}
+                skipped_llm = True
+                user_prompt_used = "[Quant strategy: no model request]"
+            elif not veto_candidates:
                 council_status: Dict[str, Any] = {
                     "ran": False,
                     "reason": "量化双引擎(4H)本轮无候选信号（零Token跳过）",
@@ -128,6 +143,7 @@ def dispatch_llm_and_persist_decisions(*,
                         temperature=0.1,
                         response_format={"type": "json_object"},
                         timeout=thinking_timeout,
+                        **({"allow_fallback": False} if strategy else {}),
                     )
                     raw_res = {"usage": usage_dict} if isinstance(usage_dict, dict) else {}
                 else:
@@ -174,7 +190,7 @@ def dispatch_llm_and_persist_decisions(*,
             try:
                 from astra_backend.council_manager import load_council_config, execute_council_debate
                 c_cfg = load_council_config()
-                council_enabled = bool(c_cfg.get("enabled"))
+                council_enabled = not strategy and bool(c_cfg.get("enabled"))
             except Exception:
                 council_enabled = False
 
@@ -227,6 +243,7 @@ def dispatch_llm_and_persist_decisions(*,
                         temperature=0.2,
                         response_format={"type": "json_object"},
                         timeout=thinking_timeout,
+                        **({"allow_fallback": False} if strategy else {}),
                     )
                     raw_res = {"usage": usage_dict} if isinstance(usage_dict, dict) else {}
                 else:
@@ -270,6 +287,12 @@ def dispatch_llm_and_persist_decisions(*,
         macro_summary = str(brain_output.get("macro_assessment", "宏观中性震荡"))[:120]
         if not isinstance(decisions_dict, dict):
             decisions_dict = {}
+        if mode == "llm":
+            for decision in decisions_dict.values():
+                if isinstance(decision, dict):
+                    for key in ("dual_engine_setup", "atr_4h", "trail_atr_mult", "veto_risk_scale",
+                                "veto_verdict", "initial_tp", "initial_tp_plan"):
+                        decision.pop(key, None)
         if not isinstance(pos_mgmt_list, list):
             pos_mgmt_list = []
 
@@ -292,6 +315,10 @@ def dispatch_llm_and_persist_decisions(*,
             policy_snapshot=policy_snapshot,
             council_status=council_status,
         )
+        if strategy:
+            for row in standard_cache.values():
+                row["decision"].update(strategy_version=strategy["id"], strategy_mode=mode,
+                                       strategy_exit_policy=strategy["exit_policy"])
 
         # 整档覆盖与 trader 的 venue-decision 读-改-写互斥
         # （astra_backend.file_locks，同锁文件路径即同临界区），防互相回退。
@@ -303,6 +330,7 @@ def dispatch_llm_and_persist_decisions(*,
             "time_str": time_str,
             "policy_version": policy_version,
             "policy_hash": policy_hash,
+            **({"strategy_version": strategy["id"]} if strategy else {}),
             "instructions": pos_mgmt_list
         })
 
@@ -319,6 +347,8 @@ def dispatch_llm_and_persist_decisions(*,
                                 if isinstance(brain_output, dict) else None),
             packages=packages, standard_cache=standard_cache,
         )
+        if strategy:
+            history_record.update(strategy_version=strategy["id"], strategy_mode=mode)
 
         history_list = []
         if os.path.exists(AI_DECISION_HISTORY_FILE):
@@ -348,7 +378,8 @@ def dispatch_llm_and_persist_decisions(*,
         return standard_cache
 
     except Exception as e:
-        telemetry.finish("failed", error=e)
+        if not strategy or strategy["mode"] != "quant":
+            telemetry.finish("failed", error=e)
         print(f"[AI Brain Batch] Error in batch inference: {e}")
         _record_cycle_health("failed", str(e))
         return None

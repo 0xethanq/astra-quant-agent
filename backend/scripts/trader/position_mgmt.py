@@ -62,7 +62,13 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     f"[{name}] 非 {active_venue.upper()} 场所({pos_venue})历史持仓，只读跳过AI持仓管理（不下发任何交易所指令）")
             continue
         current_px = float(position.get("markPx", position.get("last", 0)) or 0)
-        _ch_4h = bool(int(trading_parameter("ASTRA_CHANDELIER_4H_EXIT") or 0))
+        tracker = trackers.get(f"{inst_id}_{pos_side}") or {}
+        if tracker.get("strategy_version") != payload.get("strategy_version"):
+            executed_actions.append(f"[{name}] 持仓沿用原策略，跳过新策略的 AI 仓位指令")
+            continue
+        pinned_exit = tracker.get("strategy_exit_policy")
+        _ch_4h = (pinned_exit == "chandelier" if pinned_exit else bool(tracker.get("dual_engine_setup")
+                   or int(trading_parameter("ASTRA_CHANDELIER_4H_EXIT") or 0)))
         if _ch_4h:
             _emg_conf = float(trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE") or 88.0)
             if not (action == "CLOSE_MARKET" and confidence >= _emg_conf):

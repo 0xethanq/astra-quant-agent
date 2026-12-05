@@ -403,7 +403,7 @@ def _apply_phase2b_entry_risk_controls(
 
 def _should_skip_demo_range_plan(ai_decision: Optional[Dict[str, Any]]) -> bool:
     """4H 双引擎或吊灯模式下跳过 15M 震荡区间模拟计划改价。"""
-    if isinstance(ai_decision, dict) and ai_decision.get("dual_engine_setup"):
+    if isinstance(ai_decision, dict) and (ai_decision.get("strategy_version") or ai_decision.get("dual_engine_setup")):
         return True
     try:
         from scripts.risk_constants import trading_parameter
@@ -574,9 +574,20 @@ def execute_entry_scan(*,
             continue
 
         ai_decision = ai_info["decision"]
+        entry_plan_fields = ("dual_engine_setup", "trail_atr_mult", "atr_4h")
+        if ai_decision.get("strategy_version"):
+            from astra_backend.strategy_workbench import ENTRY_STRATEGY_FIELDS
+
+            entry_plan_fields += ENTRY_STRATEGY_FIELDS
+        entry_plan = ({key: ai_decision[key] for key in entry_plan_fields if ai_decision.get(key) is not None}
+                      if ai_decision.get("strategy_version") or ai_decision.get("dual_engine_setup") else {})
         ai_act = str(ai_decision.get("action", "WAIT")).upper()
         ai_conf = float(ai_decision.get("confidence", 0) or 0)
         ai_reason = ai_decision.get("summary_reason", "")
+        position_owner = (trackers.get(f"{inst_id}_{str(curr_pos.get('side') or '').lower()}") or {}) if curr_pos else {}
+        if curr_pos and ai_act in {"BUY_LONG", "SELL_SHORT"} and position_owner.get("strategy_version") != ai_decision.get("strategy_version"):
+            _record_entry_diagnostic(f.get("name"), "gate", ai_conf, "持仓归属其他策略版本，禁止加仓", inst_id=inst_id)
+            continue
 
         f["ai_thought"] = ai_info.get("thought_process", {})
         f["ai_reason"] = ai_reason
@@ -805,11 +816,8 @@ def execute_entry_scan(*,
                     if isinstance(_venue_ctx, dict):
                         _venue_ctx["atr"] = atr
                         _venue_ctx["tick_size"] = f.get("tickSz")
-                        if not is_scale_in and f["_dual_engine_setup"]:
-                            _venue_ctx["entry_plan"] = {
-                                key: ai_decision[key] for key in ("dual_engine_setup", "trail_atr_mult", "atr_4h")
-                                if ai_decision.get(key) is not None
-                            }
+                        if not is_scale_in and entry_plan:
+                            _venue_ctx["entry_plan"] = dict(entry_plan)
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
                     accepted, order_ref = submit_protected_limit_order(
@@ -994,11 +1002,8 @@ def execute_entry_scan(*,
                     if isinstance(_venue_ctx, dict):
                         _venue_ctx["atr"] = atr
                         _venue_ctx["tick_size"] = f.get("tickSz")
-                        if not is_scale_in and f["_dual_engine_setup"]:
-                            _venue_ctx["entry_plan"] = {
-                                key: ai_decision[key] for key in ("dual_engine_setup", "trail_atr_mult", "atr_4h")
-                                if ai_decision.get(key) is not None
-                            }
+                        if not is_scale_in and entry_plan:
+                            _venue_ctx["entry_plan"] = dict(entry_plan)
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
                     accepted, order_ref = submit_protected_limit_order(

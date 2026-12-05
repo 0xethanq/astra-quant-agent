@@ -15,9 +15,10 @@ import StrategyCouncilTab from './strategy/StrategyCouncilTab.vue';
 import StrategyPromptTab from './strategy/StrategyPromptTab.vue';
 import StrategyEvolutionTab from './strategy/StrategyEvolutionTab.vue';
 import StrategyScheduleTab from './strategy/StrategyScheduleTab.vue';
+import StrategyWorkbenchTab from './strategy/StrategyWorkbenchTab.vue';
 
-type StrategyTab = 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
-const VALID_TABS: StrategyTab[] = ['risk', 'council', 'prompt', 'evolution', 'schedule'];
+type StrategyTab = 'workbench' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
+const VALID_TABS: StrategyTab[] = ['workbench', 'risk', 'council', 'prompt', 'evolution', 'schedule'];
 
 const route = useRoute();
 const router = useRouter();
@@ -32,6 +33,7 @@ const loading = ref(true);
 const togglingPause = ref(false);
 
 const tabItems = computed<{ key: StrategyTab; label: string }[]>(() => [
+  { key: 'workbench', label: t('admin.strategy.workbenchTitle') },
   { key: 'risk', label: t('admin.strategy.tabRisk') },
   { key: 'council', label: t('admin.strategy.tabCouncil') },
   { key: 'prompt', label: t('admin.strategy.tabPrompt') },
@@ -157,6 +159,10 @@ onMounted(loadState);
       <BaseTabs v-model="activeTab" baseId="st" :label="t('admin.strategy.title')" :items="tabItems" />
     </div>
 
+    <div id="st-panel-workbench" role="tabpanel" aria-labelledby="st-tab-workbench" tabindex="0"
+      v-show="activeTab === 'workbench'">
+      <StrategyWorkbenchTab v-if="activeTab === 'workbench'" :isSuperadmin="auth.isSuperadmin" />
+    </div>
     <div
       id="st-panel-risk"
       role="tabpanel"

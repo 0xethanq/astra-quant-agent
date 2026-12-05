@@ -361,7 +361,8 @@ def scan_risk_gates_and_ai_brain(*,
         real_pos_dict,
         save_trackers,
         session_restricted=False,
-        restriction_label="非交易时段"):
+        restriction_label="非交易时段",
+        strategy=None):
     """相位 4 前段：熔断判定、单标的保证金上限计算、主脑批量扫描与池可信校验。
 
     `session_restricted` 为真时跳过主脑 LLM 调用以在非交易时段节省开销。
@@ -381,6 +382,8 @@ def scan_risk_gates_and_ai_brain(*,
             active_pos_list = _collect_okx_position_payloads(all_factors, trackers)
             import inspect as _inspect
             _brain_kwargs = {"usdt_available": usdt_available}
+            if strategy:
+                _brain_kwargs["strategy"] = strategy
             try:
                 _sig = _inspect.signature(execute_batch_ai_brain_cycle)
                 _accepts_prefetched = "prefetched_factors" in _sig.parameters

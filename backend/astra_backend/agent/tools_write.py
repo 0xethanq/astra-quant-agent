@@ -3,15 +3,29 @@ from __future__ import annotations
 
 import copy
 import difflib
+import json
 import re
 import uuid
 from typing import Any, Dict, List
 
 from astra_backend import dependencies as deps
+from astra_backend.strategy_workbench import StrategyDraft, freeze_draft, public_version
 
 
 def _item_id() -> str:
     return f"item_{uuid.uuid4().hex[:10]}"
+
+
+def _propose_strategy_version(args: Dict[str, Any]) -> Dict[str, Any]:
+    spec = freeze_draft(StrategyDraft.model_validate(args))
+    return {
+        "id": _item_id(), "domain": "strategy", "action": "create_version",
+        "title": f"保存策略草案 · {spec['name']}", "reason": "",
+        "payload": spec, "diff_type": "kv", "high_risk": False, "required_phrase": "",
+        "diff": [{"field": key, "label": key, "before": "—",
+                  "after": json.dumps(value, ensure_ascii=False) if isinstance(value, dict) else str(value)}
+                 for key, value in public_version(spec).items() if value is not None],
+    }
 
 
 def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1035,6 +1049,7 @@ WRITE_TOOL_SCHEMAS: List[Dict[str, Any]] = [
 ]
 
 _WRITE_BUILDERS = {
+    "propose_strategy_version": _propose_strategy_version,
     "propose_risk_update": _propose_risk_update,
     "propose_risk_reset": _propose_risk_reset,
     "propose_prompt_edit": _propose_prompt_edit,
@@ -1048,6 +1063,12 @@ _WRITE_BUILDERS = {
     "propose_order_mode_update": _propose_order_mode_update,
     "propose_ops_action": _propose_ops_action,
 }
+
+WRITE_TOOL_SCHEMAS.append({
+    "name": "propose_strategy_version",
+    "description": "生成量化规则或 LLM 提示词策略版本提案。批准后保存草案，可回测并在策略中心发布。",
+    "parameters": StrategyDraft.model_json_schema(),
+})
 
 
 def is_write_proposal_tool(name: str) -> bool:

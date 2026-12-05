@@ -194,6 +194,8 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
         "strategy_tag": str(tracker.get("strategy_tag") or ""),
         "policy_version": str(tracker.get("policy_version") or ""),
         "policy_hash": str(tracker.get("policy_hash") or ""),
+        **{key: tracker[key] for key in ("strategy_version", "strategy_mode", "strategy_exit_policy")
+           if tracker.get(key)},
         "decision_source": str(tracker.get("decision_source") or decision_source or "unknown"),
         "adopted_role": (tracker.get("adopted_role") or adopted_role) or None,
         "entry_snapshot": tracker.get("signal_snapshot") if isinstance(

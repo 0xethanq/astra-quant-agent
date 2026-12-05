@@ -87,8 +87,7 @@ def build_veto_prompts(
 
     system_prompt = (
         "你是 AstraQuant 的【量化风控否决官 (Risk Veto Officer)】。\n"
-        "上游 4H 双引擎（Engine A = S4 60柱突破+14D动量；Engine B = S5b 14D趋势+3D回撤+RSI复位）"
-        "已通过两年样本外 Walk-Forward 验证。\n"
+        "上游 4H 量化规则已经给出候选信号。\n"
         "你的唯一职责是对已触发的候选信号做快速尾部风险与拥挤度终审，严禁修改方向、价位、止损或对未触发币种开仓。\n\n"
         "每个候选只能给出以下三类裁决之一 (verdict)：\n"
         "- APPROVE: 正常 1.0R 风险放行（默认优先项，仅存在明确异常风险才降级或否决）；\n"

@@ -127,7 +127,9 @@ def resolve_position_entry_plan(inst_id, pos_side, position, *, account, intents
         return (entry_px > 0 and px > 0 and abs(px - entry_px) <= entry_px * 1e-5
                 and safe_float(fill_size) + 1e-9 >= current_size > 0)
 
-    plan_keys = ("dual_engine_setup", "trail_atr_mult", "atr_4h")
+    from astra_backend.strategy_workbench import ENTRY_STRATEGY_FIELDS
+
+    plan_keys = ("dual_engine_setup", "trail_atr_mult", "atr_4h", *ENTRY_STRATEGY_FIELDS)
 
     for cycle in _read(Path(data_dir) / FILENAME):
         if cycle.get("account") != account:
@@ -138,7 +140,7 @@ def resolve_position_entry_plan(inst_id, pos_side, position, *, account, intents
                     or abs(checked_ms - opened) > 120_000
                     or not same_fill(row.get("average_price"), row.get("filled_size"))):
                 continue
-            if row.get("dual_engine_setup"):
+            if row.get("strategy_version") or row.get("dual_engine_setup"):
                 return row
             # Older outcome rows did not carry the strategy. The cache must refer to this fill's decision.
             try:

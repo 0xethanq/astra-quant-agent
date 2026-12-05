@@ -373,7 +373,7 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
             },
         ]
 
-    def _run_dispatch(self, td, packages, llm_fn, telemetry_obj=None):
+    def _run_dispatch(self, td, packages, llm_fn, telemetry_obj=None, strategy=None):
         cache_p = str(Path(td) / "ai_brain_decisions.json")
         hist_p = str(Path(td) / "ai_brain_history.json")
         mgmt_p = str(Path(td) / "ai_position_management.json")
@@ -430,7 +430,34 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
             time=time,
             time_str="2026-12-04 12:00:00",
             urllib=__import__("urllib"),
+            strategy=strategy,
         )
+
+    def test_versioned_quant_bypasses_model_for_actionable_signals(self):
+        with tempfile.TemporaryDirectory() as td:
+            called = MagicMock(side_effect=AssertionError("deterministic mode must not call a model"))
+            result = self._run_dispatch(td, self._sample_packages(trigger_sol=True), called, strategy={
+                "id": "quant-v1", "mode": "quant", "exit_policy": "chandelier",
+            })
+            self.assertEqual(result["SOL-USDT-SWAP"]["decision"]["action"], "BUY_LONG")
+            self.assertEqual(result["SOL-USDT-SWAP"]["decision"]["strategy_version"], "quant-v1")
+            self.assertNotIn("veto_verdict", result["SOL-USDT-SWAP"]["decision"])
+            called.assert_not_called()
+
+    def test_versioned_llm_can_open_without_the_quant_signal(self):
+        with tempfile.TemporaryDirectory() as td:
+            model_response = json.dumps({"decisions": {"SOL-USDT-SWAP": {
+                "action": "BUY_LONG", "entry_price": 140, "stop_loss_price": 136, "take_profit_price": 150,
+                "confidence": 90, "dual_engine_setup": "S4_DONCHIAN_BREAKOUT",
+            }}})
+            model = MagicMock(return_value=(model_response, "", {}, 1))
+            result = self._run_dispatch(td, self._sample_packages(), model, strategy={
+                "id": "llm-v1", "mode": "llm", "exit_policy": "managed",
+            })
+            self.assertEqual(result["SOL-USDT-SWAP"]["decision"]["action"], "BUY_LONG")
+            self.assertEqual(result["SOL-USDT-SWAP"]["decision"]["strategy_exit_policy"], "managed")
+            self.assertNotIn("dual_engine_setup", result["SOL-USDT-SWAP"]["decision"])
+            self.assertIs(model.call_args.kwargs["allow_fallback"], False)
 
     def test_zero_candidate_dispatch_skips_llm_cleanly(self):
         llm_spy = MagicMock(side_effect=AssertionError("Zero candidates must not call LLM"))

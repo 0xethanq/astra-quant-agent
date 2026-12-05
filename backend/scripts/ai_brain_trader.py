@@ -321,13 +321,14 @@ def _sl_atr_mult_for(package: Dict[str, Any]) -> float:
     return float(_SL_ATR_BY_ASSET_CLASS.get(str((package or {}).get("type") or "crypto"), 1.4))
 
 
-def get_effective_system_prompt(profile: Dict[str, Any] = None, context: Dict[str, Any] = None) -> str:
+def get_effective_system_prompt(profile: Dict[str, Any] = None, context: Dict[str, Any] = None,
+                                *, override_text: str | None = None) -> str:
     """模型真正收到的 System Prompt = 模块布局(SYSTEM_PROMPT) → **之后**再追加管理员覆盖层。"""
     prof = profile if isinstance(profile, dict) and profile else active_profile()
     effective = apply_module_layout(
         SYSTEM_PROMPT, prof, "trading_system", f"{prof.get('name', '稳健')}交易系统提示词模板", context=context
     )
-    override = read_prompt_override()
+    override = read_prompt_override() if override_text is None else override_text
     if override:
         effective = f"{effective}\n\n【管理员提示词覆盖层（同样必须遵守上述风控和 JSON 约束）】\n{override}"
     try:
@@ -438,7 +439,7 @@ _SYSTEM_JSON_CONTRACT = READONLY_OUTPUT_SCHEMA
 SYSTEM_PROMPT = READONLY_OUTPUT_SCHEMA
 
 
-def build_risk_budget_text(usdt_available: float = None) -> str:
+def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, Any] | None = None) -> str:
     """【本周期风险预算】小节。
 
     现在两个封顶值直接取 `risk_constants.effective_*`（与执行层同一函数对象），
@@ -450,6 +451,9 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
     # 动态取单一事实源对象（支持后台热重载与多用例隔离）
     import scripts.risk_constants as rc
     param = rc.trading_parameter
+    veto_enabled = strategy["mode"] == "hybrid" if strategy else param("ASTRA_QUANT_VETO_ENABLED")
+    chandelier_enabled = (strategy["exit_policy"] == "chandelier" if strategy
+                          else param("ASTRA_CHANDELIER_4H_EXIT"))
     macro_gate = "- 大盘逆势过滤已关闭。\n"
     if rc.macro_counter_filter_enabled():
         macro_gate = (
@@ -539,7 +543,7 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         )
         + (
             f"- 分批止盈机制: 【已启用】(底仓浮盈达到 {rc.SCALE_OUT_TRIGGER_ATR:g}x ATR 时，执行层自动市价平仓 {rc.SCALE_OUT_RATIO:.0%} 锁定现金利润并提损保本；模型可让剩余仓位充分奔跑博取大波段)\n"
-            if rc.SCALE_OUT_ENABLED else
+            if rc.SCALE_OUT_ENABLED and not chandelier_enabled else
             "- 分批止盈机制: 【已禁用】(全仓奔跑至目标止盈位或触发动态追踪止损)\n"
         )
         + f"- 止损后同标的冷静期: {rc.STOP_COOLDOWN_MINUTES} 分钟 · 反手防洗盘冷静期: {int(param('ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES') or 0)} 分钟\n"
@@ -555,8 +559,8 @@ def build_risk_budget_text(usdt_available: float = None) -> str:
         f"收紧止盈目标{'开启' if param('ASTRA_TP_ALLOW_ADVERSE') else '关闭'}，"
         f"交易所双腿保护{'开启' if param('ASTRA_SCALE_OUT_LEGS_ENABLED') else '关闭'}。\n"
         + f"- 限价挂单生命周期: TTL {rc.LIMIT_ORDER_TTL_MINUTES} 分钟 / 偏离现价 > {rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR 自动撤单\n"
-        + f"- 4H 量化双引擎否决模式: {'已开启 (S4/S5b 确定性信号 + AI 风险否决官)' if param('ASTRA_QUANT_VETO_ENABLED') else '未开启 (全市场 AI 自主决策)'}\n"
-        + f"- 纯 4H 吊灯追踪退出: {'已开启 (全仓 4H ATR 吊灯追踪，禁用提前分批与短线时间止损)' if param('ASTRA_CHANDELIER_4H_EXIT') else '未开启 (沿用 1H 阶梯棘轮)'}"
+        + f"- 4H 量化双引擎否决模式: {'已开启 (确定性信号 + AI 风险否决官)' if veto_enabled else '未开启 (全市场 AI 自主决策)'}\n"
+        + f"- 纯 4H 吊灯追踪退出: {'已开启 (全仓 4H ATR 吊灯追踪，禁用提前分批与短线时间止损)' if chandelier_enabled else '未开启 (沿用 1H 阶梯棘轮)'}"
     )
     if _eq < 200.0:
         text += (
@@ -578,6 +582,7 @@ def construct_full_market_prompt(
     usdt_available: float = None,
     runtime_context_out: Dict[str, Any] = None,
     policy_snapshot: Dict[str, Any] = None,
+    *, strategy: Dict[str, Any] | None = None,
 ) -> str:
     """把本轮全市场数据渲染成用户提示词。实现见 scripts/brain/prompt.py。
 
@@ -588,13 +593,15 @@ def construct_full_market_prompt(
     注：不要把默认值写成同名形参（`safe_float=None` 之类）—— 那会让函数体里的
     裸名解析到形参、静默关掉这些缝。
     """
+    profile = strategy.get("prompt_snapshot") if strategy else None
     return _construct_full_market_prompt_impl(
         packages, pos_summary, active_positions_detail, pending_orders_detail,
         current_time_str, usdt_available, runtime_context_out, policy_snapshot,
         safe_float=safe_float,
         sl_atr_mult_for=_sl_atr_mult_for,
-        build_risk_budget_text=build_risk_budget_text,
-        active_profile=active_profile,
+        build_risk_budget_text=(lambda balance: build_risk_budget_text(balance, strategy=strategy))
+        if strategy else build_risk_budget_text,
+        active_profile=active_profile if profile is None else lambda: profile,
         apply_module_layout=apply_module_layout,
         system_version=__version__,
         ai_memory_md_file=AI_MEMORY_MD_FILE,
@@ -724,10 +731,24 @@ def execute_batch_ai_brain_cycle(
     usdt_available: float = None,
     policy_snapshot: Optional[Dict[str, Any]] = None,
     prefetched_factors: Optional[List[Dict[str, Any]]] = None,
+    strategy: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Fetch all symbols in the instrument pool, call the LLM once, then persist an auditable result."""
-    base_url, api_key = get_cpa_client_config()
-    if not api_key:
+    deterministic = bool(strategy and strategy["mode"] == "quant")
+    model_runtime = None
+    if strategy and not deterministic:
+        from astra_backend.llm_manager import execute_llm_request as pinned_request
+        from astra_backend.strategy_workbench import resolve_strategy_model
+
+        try:
+            model_runtime = resolve_strategy_model(strategy)
+        except (ValueError, RuntimeError) as exc:
+            _record_cycle_health("failed", str(exc))
+            return None
+        base_url, api_key = model_runtime["base_url"], model_runtime["api_key"]
+    else:
+        base_url, api_key = ("", "") if deterministic else get_cpa_client_config()
+    if not api_key and not deterministic:
         print("[AI Brain Batch] Error: CPA API Key not found")
         _record_cycle_health("failed", "CPA API Key 未配置")
         return None
@@ -799,7 +820,7 @@ def execute_batch_ai_brain_cycle(
             from scripts.factors.smart_money import fetch_smart_money_for_symbol
         except ImportError:
             from factors.smart_money import fetch_smart_money_for_symbol
-        for pkg in packages:
+        for pkg in ([] if deterministic else packages):
             if isinstance(pkg.get("smart_money"), dict) and pkg["smart_money"].get("available"):
                 continue
             ccy = pkg.get("ccy") or pkg.get("name") or ""
@@ -869,14 +890,21 @@ def execute_batch_ai_brain_cycle(
         print(f"[AI Brain Batch] Quant factor refresh warning: {_qf_err}")
 
     # Fetch live pending limit orders from exchange（V5 直签 REST，行为契约见 fetch_pending_orders_list）
-    pending_orders_list = fetch_pending_orders_list()
-
     runtime_context = {}
-    prompt = construct_full_market_prompt(packages, pos_summary, positions_context, pending_orders_detail=pending_orders_list, current_time_str=time_str, usdt_available=usdt_available, runtime_context_out=runtime_context, policy_snapshot=policy_snapshot)
-
-    profile = active_profile()
-    # 覆盖层由 get_effective_system_prompt 在布局**之后**追加
-    effective_system_prompt = get_effective_system_prompt(profile=profile, context=runtime_context)
+    if deterministic:
+        prompt, effective_system_prompt = "", ""
+    else:
+        pending_orders_list = fetch_pending_orders_list()
+        pinned_profile = (strategy or {}).get("prompt_snapshot")
+        prompt = construct_full_market_prompt(
+            packages, pos_summary, positions_context, pending_orders_detail=pending_orders_list,
+            current_time_str=time_str, usdt_available=usdt_available, runtime_context_out=runtime_context,
+            policy_snapshot=policy_snapshot, **({"strategy": strategy} if strategy else {}),
+        )
+        effective_system_prompt = get_effective_system_prompt(
+            profile=pinned_profile or active_profile(), context=runtime_context,
+            **({"override_text": strategy["prompt_override"]} if pinned_profile else {}),
+        )
 
     # Save Realtime Prompt Snapshot for Web Transparent Inspection
     write_prompt_snapshot(
@@ -887,10 +915,17 @@ def execute_batch_ai_brain_cycle(
         prompt=prompt,
         time_str=time_str    )
 
-    (api_format, api_key, base_url, effort, execute_llm_request, model_name, thinking_timeout) = resolve_llm_runtime(
-        api_key=api_key,
-        base_url=base_url,
-        os=os    )
+    if deterministic:
+        api_format, effort, execute_llm_request, model_name, thinking_timeout = "", "", None, "", 0
+    elif model_runtime:
+        api_format = model_runtime["api_format"]
+        effort = model_runtime["reasoning_effort"]
+        execute_llm_request = pinned_request
+        model_name = model_runtime["model"]
+        thinking_timeout = model_runtime["thinking_timeout"]
+    else:
+        (api_format, api_key, base_url, effort, execute_llm_request, model_name, thinking_timeout) = resolve_llm_runtime(
+            api_key=api_key, base_url=base_url, os=os)
 
     telemetry = ModelCallTelemetry(
         "trading_brain", model_name, str(effort), effective_system_prompt, prompt
@@ -932,7 +967,9 @@ def execute_batch_ai_brain_cycle(
         thinking_timeout=thinking_timeout,
         time=time,
         time_str=time_str,
-        urllib=urllib    )
+        urllib=urllib,
+        **({"strategy": strategy} if strategy else {}),
+    )
 
 def get_latest_ai_decision(inst_id: str, max_age_seconds: int = DECISION_MAX_AGE_SECONDS) -> Optional[Dict[str, Any]]:
     """Read a validated decision only while its cache timestamp is fresh."""
