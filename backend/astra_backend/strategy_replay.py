@@ -160,10 +160,7 @@ def _run_version(version: dict, request: ReplayRequest, *, data, warehouse, runt
                 long = position["side"] == "long"
                 plan["watermark"] = max(plan["watermark"], price) if long else min(plan["watermark"], price)
                 stop = (plan["watermark"] - plan["distance"]) if long else (plan["watermark"] + plan["distance"])
-                legs = adapter.list_protective_orders(base)
-                if legs and ((long and legs[0]["sl_trigger_px"] < stop < price)
-                             or (not long and price < stop < legs[0]["sl_trigger_px"])):
-                    legs[0]["sl_trigger_px"] = stop
+                adapter.tighten_stop(base, position["side"], stop)
         if as_of % cadence_ms:
             return []
 

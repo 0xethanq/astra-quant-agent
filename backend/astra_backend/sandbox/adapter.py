@@ -741,6 +741,19 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         base = canonical_base(symbol)
         return [a for a in self._algo_orders.values() if a.get("base") == base and a.get("state") == "live"]
 
+    def tighten_stop(self, symbol: str, side: str, new_stop: float) -> None:
+        """Tighten live replay stops for this position while keeping their take-profits."""
+        position = self._positions.get(f"{canonical_base(symbol)}:{side}")
+        if position is None:
+            return
+        price = position["mark_price"]
+        for leg in self.list_protective_orders(symbol):
+            old_stop = leg.get("sl_trigger_px")
+            if leg["pos_side"] != side or old_stop is None:
+                continue
+            if (side == "long" and old_stop < new_stop < price) or (side == "short" and price < new_stop < old_stop):
+                leg["sl_trigger_px"] = new_stop
+
     def fast_close_position(self, symbol: str) -> Dict[str, Any]:
         base = canonical_base(symbol)
         matching_keys = [k for k in self._positions if k.startswith(f"{base}:")]
