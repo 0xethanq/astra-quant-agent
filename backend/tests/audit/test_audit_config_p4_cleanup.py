@@ -685,7 +685,6 @@ class ConfigEffectMatrixTests(_Base):
         "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": ("scripts/trader/entry_execution.py", "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES"),
         "ASTRA_AI_DECISION_INTERVAL_MINUTES": ("scripts/ai_factor_trader.py", "ASTRA_AI_DECISION_INTERVAL_MINUTES"),
         "ASTRA_EVENT_WAKEUP_ENABLED": ("scripts/ai_factor_trader.py", "ASTRA_EVENT_WAKEUP_ENABLED"),
-        "ASTRA_QUANT_VETO_ENABLED": ("scripts/brain/dispatch.py", "ASTRA_QUANT_VETO_ENABLED"),
         "ASTRA_CHANDELIER_4H_EXIT": ("scripts/trader/position_exit.py", "ASTRA_CHANDELIER_4H_EXIT"),
         "ASTRA_EVOLUTION_MIN_TRADES": ("scripts/self_improvement_engine.py", "ASTRA_EVOLUTION_MIN_TRADES"),
     }

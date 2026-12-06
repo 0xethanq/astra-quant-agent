@@ -267,10 +267,6 @@ _EXECUTION_PARAMS = [
      "label": "新闻风险信号有效期", "label_en": "News Risk Signal Freshness",
      "desc": "新闻快照可复用的最长时间。0 表示每轮重新抓取。",
      "type": "float", "min": 0, "max": 86400, "step": 30, "unit": "秒", "display_scale": 1},
-    {"key": "ASTRA_QUANT_VETO_ENABLED", "group": "per_trade", "tier": "core",
-     "label": "启用 4H 量化双引擎+AI否决官", "label_en": "4H Dual-Engine Quant + AI Veto Mode",
-     "desc": "开启后，先由 4H S4突破+S5b回撤双引擎客观扫描信号，无信号零Token跳过；有候选信号时仅召回单模型担任风控否决官（放行/减半/否决）。",
-     "type": "int", "min": 0, "max": 1, "step": 1, "unit": "", "display_scale": 1, "control": "switch"},
     {"key": "ASTRA_CHANDELIER_4H_EXIT", "group": "exit_strategy", "tier": "core",
      "label": "启用纯 4H ATR 吊灯追踪退出", "label_en": "Pure 4H Chandelier Trailing Exit",
      "desc": "开启后，屏蔽 4H 时间止损、45% 提前分批止盈与 1H 四阶棘轮收紧，全仓采用基于 4H ATR 的纯吊灯追踪止损，彻底释放右尾利润。",
@@ -470,7 +466,6 @@ def process_values() -> dict[str, float | int]:
         "ASTRA_COUNTER_4H_MIN_CONFIDENCE": rc.COUNTER_4H_MIN_CONFIDENCE,
         "ASTRA_LIMIT_ORDER_TTL_MINUTES": rc.LIMIT_ORDER_TTL_MINUTES,
         "ASTRA_LIMIT_ORDER_DRIFT_ATR": rc.LIMIT_ORDER_DRIFT_ATR,
-        "ASTRA_QUANT_VETO_ENABLED": 1 if rc.QUANT_VETO_ENABLED else 0,
         "ASTRA_CHANDELIER_4H_EXIT": 1 if rc.CHANDELIER_4H_EXIT else 0,
         "ASTRA_EVOLUTION_MIN_TRADES": rc.EVOLUTION_MIN_TRADES,
     }
@@ -576,7 +571,9 @@ def _coerce(param: dict[str, Any], value: Any) -> float | int:
 
 
 def normalize(values: Mapping[str, Any]) -> dict[str, str]:
-    """校验前端提交的 {env_key: native_value}，返回可直接 update_env 的字符串映射。"""
+    """校验风控配置，返回可直接写入的参数值。"""
+    # Historical strategy and policy snapshots can still carry this retired switch.
+    values = {key: value for key, value in values.items() if key != "ASTRA_QUANT_VETO_ENABLED"}
     unknown = [k for k in values if k not in _INDEX]
     if unknown:
         raise ValueError(f"未知风控参数: {', '.join(sorted(unknown))}")

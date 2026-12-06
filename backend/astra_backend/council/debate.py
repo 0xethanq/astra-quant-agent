@@ -357,6 +357,8 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
     original_system_prompt: str,
     timeout: float = 240.0,
     runtime_context: Optional[Dict[str, Any]] = None,
+    *,
+    portfolio_v2: bool = False,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Execute Hedge Fund Investment Committee Deliberation:
 
@@ -802,8 +804,18 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         "     }\n"
         '   - 若判定为 WAIT 观望，输出: {"action": "WAIT", "adopted_role": "REJECT_ALL", "confidence": 50, "reasoning": "【CIO批复】驳回理由与资金保全考量"}\n\n'
         "3. 最终必须且只能输出严格符合交易契约的 JSON 格式，绝不包含任何 markdown 代码块外部的多余文本！\n"
-        "必须包含三个顶层键：\"macro_assessment\", \"position_management\", \"decisions\"（可选包含 \"pending_orders_management\"）。"
+        "顶层字段和发单字段遵循系统提示词中指定的交易契约。"
     )
+
+    response_format: Dict[str, Any] = {"type": "json_object"}
+    if portfolio_v2:
+        from scripts.brain.portfolio_v2 import PORTFOLIO_PLAN_V2_JSON_SCHEMA, build_v2_system_addendum
+
+        cio_system_prompt += build_v2_system_addendum()
+        response_format = {
+            "type": "json_schema",
+            "json_schema": {"name": "portfolio_plan_v2", "strict": False, "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA},
+        }
 
     cio_user_prompt = (
         "【市场实时全景数据、账户可用资金与在途持仓挂单】\n"
@@ -829,7 +841,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         api_format=override_format,
         reasoning_effort=override_effort,
         temperature=cio_temperature,
-        response_format={"type": "json_object"},
+        response_format=response_format,
         timeout=cio_timeout,
         allow_fallback=True,  # CIO 终审开启安全回退链，避免单一上游抖动导致整场辩论失败
     )

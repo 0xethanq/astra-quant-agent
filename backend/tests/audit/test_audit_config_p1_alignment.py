@@ -179,7 +179,6 @@ class PromptRiskBudgetAlignmentTests(_SandboxBase):
             "ASTRA_AI_CLOSE_MIN_PROFIT_R": "AI 主动止盈最低浮盈",
             "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": "反手防洗盘冷静期",
             "ASTRA_MAX_ADVERSE_FUNDING_PCT": "不利资金费率硬上限",
-            "ASTRA_QUANT_VETO_ENABLED": "4H 量化双引擎否决模式",
             "ASTRA_CHANDELIER_4H_EXIT": "纯 4H 吊灯追踪退出",
         }
         scheduler_only = {

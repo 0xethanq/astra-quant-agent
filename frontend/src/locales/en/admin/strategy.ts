@@ -13,7 +13,7 @@ export const enAdminStrategy = {
   workbenchTitle: 'Strategy Workbench',
   workbenchActive: 'Active Strategy',
   workbenchVersion: 'Strategy version',
-  workbenchLegacy: 'Use existing control-plane settings',
+  workbenchLegacy: 'Default LLM Portfolio V2',
   workbenchMode: {
     llm_portfolio_v2: 'LLM Portfolio V2',
     quant: 'Rule-based',
@@ -73,7 +73,6 @@ export const enAdminStrategy = {
   workbenchInspectDiff: 'Inspect & Diff',
   workbenchAskAgent: 'Ask Agent',
   workbenchRollbackSteps: 'Rollback steps',
-  workbenchRollbackToDefault: 'Revert to Default',
   workbenchRollbackHistoryTitle: 'Recent Activation & Rollback History',
   workbenchRollbackToThis: 'Rollback here',
   workbenchRollbackConfirm: 'Confirm rolling back the active strategy version? Next decision cycle will use the target version.',

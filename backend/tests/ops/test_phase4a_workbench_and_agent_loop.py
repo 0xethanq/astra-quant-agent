@@ -175,9 +175,9 @@ def test_workbench_metadata_diff_multistep_rollback_and_risk_overrides(monkeypat
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     _mock_llm_env(monkeypatch, profile_override="Always log reason")
 
-    v1 = wb.save_version(wb.freeze_draft(wb.StrategyDraft(name="S4/S5 Benchmark", mode="quant")))
-    pub_v1 = wb.public_version(v1)
-    assert pub_v1["read_only_benchmark"] is True
+    benchmark = wb.save_version(wb.freeze_draft(wb.StrategyDraft(name="S4/S5 Benchmark", mode="quant")))
+    assert wb.public_version(benchmark)["read_only_benchmark"] is True
+    v1 = wb.save_version(wb.freeze_draft(wb.OnlineStrategyDraft(name="V2 baseline", parent_version_id=benchmark["id"])))
 
     with pytest.raises(ValidationError):
         wb.StrategyDraft(name="Bad Risk", mode="llm_portfolio_v2", risk_overrides={"UNKNOWN_KEY_XYZ": 1})
@@ -237,9 +237,11 @@ def test_workbench_metadata_diff_multistep_rollback_and_risk_overrides(monkeypat
     assert rb2["to_version"] == v1["id"]
     assert wb.active_strategy(acct)["id"] == v1["id"]
 
-    rb_def = wb.rollback_to_version(acct, to_default=True, expected=v1["id"], actor="ops")
-    assert rb_def["to_version"] is None
-    assert wb.active_strategy(acct) is None
+    with pytest.raises(ValueError, match="saved V2"):
+        wb.rollback_to_version(acct, to_default=True, expected=v1["id"], actor="ops")
+    with pytest.raises(ValueError, match="Only LLM Portfolio"):
+        wb.rollback_to_version(acct, target_version_id=benchmark["id"], expected=v1["id"], actor="ops")
+    assert wb.active_strategy(acct)["id"] == v1["id"]
 
     updated_ovr = wb.set_account_risk_overrides(acct, {"ASTRA_MAX_LEVERAGE": 4.0, "ASTRA_MIN_RISK_REWARD": 2.4})
     assert updated_ovr == {"ASTRA_MAX_LEVERAGE": 4.0, "ASTRA_MIN_RISK_REWARD": 2.4}
@@ -257,7 +259,8 @@ def test_policy_capture_includes_strategy_workbench_and_preserves_fingerprints(m
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(wb, "account_key", lambda: "okx:demo:cap")
-    v1 = wb.save_version(wb.freeze_draft(wb.StrategyDraft(name="CapQuant", mode="quant")))
+    _mock_llm_env(monkeypatch)
+    v1 = wb.save_version(wb.freeze_draft(wb.OnlineStrategyDraft(name="V2 capture")))
     wb.activate("okx:demo:cap", v1["id"], expected=None)
 
     pkg = capture_full_strategy_package(tmp_path, root_dir=tmp_path)
@@ -308,7 +311,7 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
     client = TestClient(app)
     base = "/api/v1/admin/strategy-workbench"
 
-    r_v1 = client.post(f"{base}/versions", json={"name": "BenchQuant", "mode": "quant"})
+    r_v1 = client.post(f"{base}/versions", json={"name": "BaselineV2"})
     r_v2 = client.post(f"{base}/versions", json={
         "name": "CandidateV2",
         "mode": "llm_portfolio_v2",
@@ -693,6 +696,8 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
     )
     assert wb.active_strategy("okx:live:loop")["id"] == v3_id
 
-    live_rb = tools_write.build_proposal_item("propose_strategy_rollback", {"steps": 1, "reason": "Emergency revert"})
+    live_rb = tools_write.build_proposal_item("propose_strategy_rollback", {
+        "target_version_id": v1["id"], "reason": "Emergency revert",
+    })
     assert live_rb["high_risk"] is True
     assert live_rb["required_phrase"] == "ROLLBACK LIVE STRATEGY"

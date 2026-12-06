@@ -66,10 +66,7 @@ def scan_factor_triggers(
     _black_swan_only = False
     try:
         from scripts.risk_constants import trading_parameter as _trig_tp
-        _black_swan_only = (
-            bool(int(_trig_tp("ASTRA_QUANT_VETO_ENABLED") or 0))
-            or int(_trig_tp("ASTRA_AI_DECISION_INTERVAL_MINUTES") or 0) >= 240
-        )
+        _black_swan_only = int(_trig_tp("ASTRA_AI_DECISION_INTERVAL_MINUTES") or 0) >= 240
     except Exception:
         _black_swan_only = False
     state: Dict[str, Any] = {

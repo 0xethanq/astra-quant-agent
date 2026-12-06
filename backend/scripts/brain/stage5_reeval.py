@@ -225,13 +225,17 @@ def run_stage5_reversal_reeval(
         caller = llm_request_fn or _default_llm_call
         raw_content = caller(messages, strategy)
         parsed = json.loads(_strip_json(raw_content))
-        norm, _ = validate_and_normalize_portfolio_plan_v2(
+        if not isinstance(parsed, dict) or parsed.get("schema_version") != PORTFOLIO_V2_SCHEMA_VERSION:
+            raise ValueError("Stage 5 requires PortfolioPlanV2")
+        norm, errors = validate_and_normalize_portfolio_plan_v2(
             parsed,
             packages=sub_packages,
             active_inst_ids=set(),
             usdt_available=usdt_available,
-            strict_v2=False,
+            strict_v2=True,
         )
+        if errors:
+            raise ValueError("; ".join(errors[:3]))
     except Exception as exc:
         print(f"[Stage 5 Re-eval] warn skipped: {exc}")
         if watch_path:
@@ -253,12 +257,12 @@ def run_stage5_reversal_reeval(
             continue
         dec_copy = dict(dec)
         dec_copy["schema_version"] = PORTFOLIO_V2_SCHEMA_VERSION
+        dec_copy["strategy_mode"] = PORTFOLIO_V2_SCHEMA_VERSION
         dec_copy["stage5_reeval"] = True
         if cycle_id:
             dec_copy["cycle_id"] = cycle_id
         if isinstance(strategy, dict):
             dec_copy["strategy_version"] = strategy.get("id")
-            dec_copy["strategy_mode"] = strategy.get("mode")
             dec_copy["strategy_exit_policy"] = strategy.get("exit_policy")
             if strategy.get("position_handoff"):
                 dec_copy["position_handoff"] = strategy.get("position_handoff")

@@ -744,6 +744,7 @@ class Stage5MtmFundingTests(unittest.TestCase):
                 "decisions": {
                     "BTC-USDT-SWAP": {
                         "action": "SELL_SHORT",
+                        "playbook": "shock_continuation",
                         "confidence": 86,
                         "calibrated_confidence": 84,
                         "portfolio_rank": 1,

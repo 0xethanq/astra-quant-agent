@@ -13,9 +13,9 @@ from astra_backend.shadow_runner import get_shadow_report, start_shadow_session,
 from astra_backend.strategy_replay import ReplayRequest
 from astra_backend.strategy_replay_jobs import ReplayBusy, get_replay_job, list_replay_jobs, start_replay_job
 from astra_backend.strategy_workbench import (
-    StrategyChanged, StrategyDraft, account_key, activate, diff_versions, effective_risk_for_account,
-    freeze_draft, get_account_risk_overrides, get_version, get_version_detail, list_versions, public_version,
-    resolve_strategy_model, rollback_to_version, save_version, set_account_risk_overrides,
+    OnlineStrategyDraft, StrategyChanged, account_key, activate, diff_versions, effective_risk_for_account,
+    freeze_draft, get_account_risk_overrides, get_version_detail, list_versions, public_version,
+    rollback_to_version, save_version, set_account_risk_overrides,
 )
 from astra_backend.trace_store import get_trace_store
 
@@ -26,7 +26,7 @@ class Activation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_version: str | None
-    version_id: str | None
+    version_id: str = Field(min_length=1)
     account_scope: str
     reason: str = Field(default="", max_length=300)
 
@@ -106,7 +106,7 @@ def version_detail(version_id: str,
 
 
 @router.post("/versions", status_code=201)
-def create_version(payload: StrategyDraft,
+def create_version(payload: OnlineStrategyDraft,
                    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
     actor = require_superadmin(x_astra_session)
     try:
@@ -125,10 +125,6 @@ def activate_version(payload: Activation,
     if account != payload.account_scope:
         raise HTTPException(status_code=409, detail="The active account changed. Refresh before publishing.")
     try:
-        if payload.version_id is not None:
-            version = get_version(payload.version_id)
-            if version["mode"] != "quant":
-                resolve_strategy_model(version)
         activate(account, payload.version_id, expected=payload.expected_version,
                  actor=actor["username"], reason=payload.reason)
     except StrategyChanged as exc:

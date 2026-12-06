@@ -369,5 +369,10 @@ def execute_council_debate(
     original_system_prompt: str,
     timeout: float = 240.0,
     runtime_context: Optional[Dict[str, Any]] = None,
+    *,
+    portfolio_v2: bool = False,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    return _core_execute_council_debate(load_council_config, resolve_seat_model, _call_single_trader, _call_single_trader_critique, market_prompt, original_system_prompt, timeout, runtime_context)
+    return _core_execute_council_debate(
+        load_council_config, resolve_seat_model, _call_single_trader, _call_single_trader_critique,
+        market_prompt, original_system_prompt, timeout, runtime_context, portfolio_v2=portfolio_v2,
+    )

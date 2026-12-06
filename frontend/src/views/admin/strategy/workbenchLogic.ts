@@ -174,6 +174,7 @@ export interface WorkbenchPayload {
   active_version: string | null;
   previous_version: string | null;
   activation_history?: ActivationHistoryEntry[];
+  rollback_version_ids?: string[];
   account_risk_overrides?: Record<string, number>;
   account_scope: string;
   account_mode: string;

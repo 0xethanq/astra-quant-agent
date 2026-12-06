@@ -149,10 +149,10 @@ def run_event_sentinel(
     strat = strategy
     if strat is None:
         try:
-            from astra_backend.strategy_workbench import account_key, active_strategy
-            strat = active_strategy(account_key())
-        except Exception:
-            strat = None
+            from astra_backend.strategy_workbench import account_key, online_strategy
+            strat = online_strategy(account_key())
+        except (OSError, ValueError, KeyError, TypeError):
+            return {"woken": False, "skipped_reason": "invalid_online_strategy", "triggers": []}
     wp = (
         strat.get("wakeup_policy")
         if isinstance(strat, dict) and isinstance(strat.get("wakeup_policy"), dict)

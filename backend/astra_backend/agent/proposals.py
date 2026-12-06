@@ -72,24 +72,20 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
     payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
 
     if domain == "strategy" and action == "create_version":
-        from astra_backend.strategy_workbench import save_version
+        from astra_backend.strategy_workbench import require_online_strategy, save_version
 
-        version = save_version(payload)
+        version = save_version(require_online_strategy(payload))
         audit_record("strategy.version.create", "success", {"actor": actor, "via": "agent", "version_id": version["id"]})
         return {"ok": True, "detail": f"策略草案已保存 · {version['id']}"}
 
     if domain == "strategy" and action == "activate_version":
-        from astra_backend.strategy_workbench import account_key, activate, get_version, resolve_strategy_model
+        from astra_backend.strategy_workbench import account_key, activate
 
         acct = account_key()
         target_acct = str(payload.get("account_scope") or acct)
         if target_acct != acct:
             raise ValueError("当前活跃账户已变更，请重新发起激活提案")
         vid = payload.get("version_id")
-        if vid is not None:
-            ver = get_version(str(vid))
-            if ver.get("mode") != "quant":
-                resolve_strategy_model(ver)
         activate(acct, vid, expected=payload.get("expected_version"), actor=actor, reason=str(payload.get("reason") or ""))
         audit_record("strategy.version.activate", "success", {
             "actor": actor, "via": "agent", "account_scope": acct,
@@ -520,6 +516,19 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
     if items and all(item.get("domain") == "strategy" and item.get("action") == "create_version" for item in items):
         raise ValueError("策略草案没有修改运行配置。已发布版本可在策略工作台切回上一版本。")
 
+    pre = proposal.get("pre_state") if isinstance(proposal.get("pre_state"), dict) else {}
+    has_strategy_change = any(it.get("domain") == "strategy" and it.get("action") in {"activate_version", "rollback_version"} for it in items)
+    if has_strategy_change:
+        from astra_backend.strategy_workbench import account_key, get_version, require_online_strategy, resolve_strategy_model
+
+        sw_pre = pre.get("strategy_workbench") or {}
+        if sw_pre.get("account_scope") != account_key():
+            raise ValueError("当前活跃账户已变更，请在策略工作台操作")
+        previous = sw_pre.get("active_version")
+        if not previous:
+            raise ValueError("策略提案回滚需要之前生效的 V2 版本")
+        resolve_strategy_model(require_online_strategy(get_version(previous)))
+
     details: List[str] = []
     snap_hash = str(proposal.get("snapshot_hash") or "").strip()
     if snap_hash:
@@ -531,7 +540,6 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
         except Exception as exc:
             details.append(f"前置策略快照恢复警告：{exc}")
 
-    pre = proposal.get("pre_state") if isinstance(proposal.get("pre_state"), dict) else {}
     prev_order_mode = str(pre.get("order_mode") or "").strip().lower()
     if prev_order_mode in {"limit", "market", "smart"}:
         from astra_backend.config import refresh_settings
@@ -587,7 +595,7 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
         except Exception:
             pass
 
-    if any(it.get("domain") == "strategy" and it.get("action") in {"activate_version", "rollback_version"} for it in items):
+    if has_strategy_change:
         sw_pre = pre.get("strategy_workbench") if isinstance(pre.get("strategy_workbench"), dict) else {}
         if sw_pre.get("account_scope"):
             try:

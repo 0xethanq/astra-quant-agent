@@ -460,7 +460,7 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
             policy_snapshot={},
             policy_summary="s1",
             policy_version="v10",
-            prompt="legacy",
+            prompt="market snapshot",
             repair_json_object=lambda content: (json.loads(content), {}),
             runtime_context={},
             safe_float=lambda v, df=0.0: float(v or df),
@@ -472,80 +472,73 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
             strategy=strategy,
         )
 
-    def test_versioned_quant_bypasses_model_for_actionable_signals(self):
-        with tempfile.TemporaryDirectory() as td:
-            called = MagicMock(side_effect=AssertionError("deterministic mode must not call a model"))
-            result = self._run_dispatch(td, self._sample_packages(trigger_sol=True), called, strategy={
-                "id": "quant-v1", "mode": "quant", "exit_policy": "chandelier",
-            })
-            self.assertEqual(result["SOL-USDT-SWAP"]["decision"]["action"], "BUY_LONG")
-            self.assertEqual(result["SOL-USDT-SWAP"]["decision"]["strategy_version"], "quant-v1")
-            self.assertNotIn("veto_verdict", result["SOL-USDT-SWAP"]["decision"])
-            called.assert_not_called()
+    def test_all_legacy_modes_are_rejected_before_decision_dispatch(self):
+        for mode in ("quant", "hybrid", "llm"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                model = MagicMock(side_effect=AssertionError("historical mode cannot call a model online"))
+                result = self._run_dispatch(td, self._sample_packages(trigger_sol=True), model, strategy={
+                    "id": "historical", "mode": mode, "exit_policy": "chandelier",
+                })
+                self.assertIsNone(result)
+                model.assert_not_called()
+                self.assertFalse((Path(td) / "ai_brain_decisions.json").exists())
 
-    def test_versioned_llm_can_open_without_the_quant_signal(self):
+    def test_portfolio_v2_can_open_without_the_quant_signal(self):
         with tempfile.TemporaryDirectory() as td:
-            model_response = json.dumps({"decisions": {"SOL-USDT-SWAP": {
+            model_response = json.dumps({"schema_version": "llm_portfolio_v2", "decisions": {"SOL-USDT-SWAP": {
                 "action": "BUY_LONG", "entry_price": 140, "stop_loss_price": 136, "take_profit_price": 150,
-                "confidence": 90, "dual_engine_setup": "S4_DONCHIAN_BREAKOUT",
+                "confidence": 90, "playbook": "wide_range_repricing", "dual_engine_setup": "S4_DONCHIAN_BREAKOUT",
             }}})
             model = MagicMock(return_value=(model_response, "", {}, 1))
             result = self._run_dispatch(td, self._sample_packages(), model, strategy={
-                "id": "llm-v1", "mode": "llm", "exit_policy": "managed",
+                "id": "v2", "mode": "llm_portfolio_v2", "exit_policy": "managed",
             })
-            self.assertEqual(result["SOL-USDT-SWAP"]["decision"]["action"], "BUY_LONG")
-            self.assertEqual(result["SOL-USDT-SWAP"]["decision"]["strategy_exit_policy"], "managed")
-            self.assertNotIn("dual_engine_setup", result["SOL-USDT-SWAP"]["decision"])
+            decision = result["SOL-USDT-SWAP"]["decision"]
+            self.assertEqual(decision["action"], "BUY_LONG")
+            self.assertEqual(decision["strategy_exit_policy"], "managed")
+            self.assertEqual(decision["schema_version"], "llm_portfolio_v2")
+            self.assertNotIn("dual_engine_setup", decision)
             self.assertIs(model.call_args.kwargs["allow_fallback"], False)
 
-    def test_zero_candidate_dispatch_skips_llm_cleanly(self):
-        llm_spy = MagicMock(side_effect=AssertionError("Zero candidates must not call LLM"))
-        tel_spy = MagicMock()
-        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"ASTRA_QUANT_VETO_ENABLED": "1"}):
-            out = self._run_dispatch(td, self._sample_packages(trigger_sol=False), llm_spy, telemetry_obj=tel_spy)
-        llm_spy.assert_not_called()
-        tel_spy.finish.assert_not_called()
-        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["action"], "WAIT")
-        self.assertEqual(out["SOL-USDT-SWAP"]["decision"]["action"], "WAIT")
-        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["veto_verdict"], "NO_CANDIDATE")
+    def test_legacy_veto_flag_cannot_change_online_default(self):
+        from astra_backend import council_manager
 
-    def test_veto_officer_approve_reduce_veto_and_non_candidate_lock(self):
-        # 1. REDUCE on SOL + hallucinated APPROVE on non-candidate BTC (must stay WAIT!)
-        def llm_reduce(**_kw):
-            payload = {
-                "macro_assessment": "温和放行但需防资金费率略高",
-                "veto_reviews": {
-                    "SOL-USDT-SWAP": {"verdict": "REDUCE", "summary_reason": "费率偏高减半仓"},
-                    "BTC-USDT-SWAP": {"verdict": "APPROVE", "summary_reason": "强行加戏"},
-                },
-            }
-            return json.dumps(payload, ensure_ascii=False), "", {"total_tokens": 250}, None
+        response = json.dumps({"schema_version": "llm_portfolio_v2", "decisions": {}})
+        model = MagicMock(return_value=(response, None, {}, None))
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.dict(os.environ, {"ASTRA_QUANT_VETO_ENABLED": "1"}),
+            patch.object(council_manager, "load_council_config", return_value={"enabled": False}),
+        ):
+            out = self._run_dispatch(td, self._sample_packages(), model)
+        model.assert_called_once()
+        self.assertEqual(model.call_args.kwargs["response_format"]["json_schema"]["name"], "portfolio_plan_v2")
+        self.assertEqual(out["SOL-USDT-SWAP"]["decision"]["schema_version"], "llm_portfolio_v2")
 
-        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"ASTRA_QUANT_VETO_ENABLED": "1"}):
-            out_r = self._run_dispatch(td, self._sample_packages(trigger_sol=True), llm_reduce)
-        sol_d = out_r["SOL-USDT-SWAP"]["decision"]
-        btc_d = out_r["BTC-USDT-SWAP"]["decision"]
-        self.assertEqual(sol_d["action"], "BUY_LONG")
-        self.assertEqual(sol_d["dual_engine_setup"], SETUP_S4_BREAKOUT)
-        self.assertEqual(sol_d["veto_verdict"], "REDUCE")
-        self.assertEqual(sol_d["veto_risk_scale"], 0.5)
-        self.assertEqual(sol_d["trail_atr_mult"], 3.5)
-        self.assertEqual(sol_d["initial_tp"]["price"], sol_d["take_profit_price"])
-        self.assertGreater(sol_d["initial_tp_plan"]["atr_4h"], 0)
-        self.assertEqual(btc_d["action"], "WAIT", "非候选币种绝不允许 AI 凭空开仓")
+    def test_historical_veto_preserves_candidate_and_side_order_semantics(self):
+        from scripts.brain.veto import merge_veto_results
+        from scripts.factors.strategy_rules import evaluate_rule_pool
 
-        # 2. VETO downgrades SOL to WAIT
-        def llm_veto(**_kw):
-            payload = {
-                "macro_assessment": "暴雷预警",
-                "veto_reviews": {"SOL-USDT-SWAP": {"verdict": "VETO", "summary_reason": "重大黑天鹅拦截"}},
-            }
-            return json.dumps(payload, ensure_ascii=False), "", {"total_tokens": 200}, None
+        packages = self._sample_packages(trigger_sol=True)
+        signals, _, _ = evaluate_rule_pool(packages, None, min_net_rr=1.2, max_gross_rr=5)
+        reduced = merge_veto_results(signals, {
+            "veto_reviews": {
+                "SOL-USDT-SWAP": {"verdict": "REDUCE"},
+                "BTC-USDT-SWAP": {"verdict": "APPROVE"},
+            },
+        }, packages)["decisions"]
+        sol = reduced["SOL-USDT-SWAP"]
+        self.assertEqual(sol["action"], "BUY_LONG")
+        self.assertEqual(sol["dual_engine_setup"], SETUP_S4_BREAKOUT)
+        self.assertEqual(sol["veto_risk_scale"], 0.5)
+        self.assertEqual(sol["initial_tp"]["price"], sol["take_profit_price"])
+        self.assertEqual(reduced["BTC-USDT-SWAP"]["action"], "WAIT")
 
-        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"ASTRA_QUANT_VETO_ENABLED": "1"}):
-            out_v = self._run_dispatch(td, self._sample_packages(trigger_sol=True), llm_veto)
-        self.assertEqual(out_v["SOL-USDT-SWAP"]["decision"]["action"], "WAIT")
-        self.assertEqual(out_v["SOL-USDT-SWAP"]["decision"]["veto_verdict"], "VETO")
+        vetoed = merge_veto_results(signals, {
+            "veto_reviews": {"SOL-USDT-SWAP": {"verdict": "VETO"}},
+        }, packages)["decisions"]["SOL-USDT-SWAP"]
+        self.assertEqual(vetoed["action"], "WAIT")
+        self.assertEqual(vetoed["veto_verdict"], "VETO")
 
     def test_decisions_skip_legacy_shrinkage_and_calibration_deducts_full_cost_on_loss(self):
         # Cost fix: cost_r=0.2 on p_win=0.5, rr_gross=2.0 -> rr_net=1.8, loss_r=1.2 -> EV = 0.5*1.8 - 0.5*1.2 = +0.3
@@ -639,7 +632,7 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
                 }
             ]
         }
-        with patch.dict(os.environ, {"ASTRA_QUANT_VETO_ENABLED": "1"}):
+        with patch.dict(os.environ, {"ASTRA_AI_DECISION_INTERVAL_MINUTES": "240"}):
             res = trigger_scanner.scan_factor_triggers(
                 snap, prev_state={"last_regimes": {"BTC-USDT-SWAP": "TREND_EXPANSION"}}, now_ts=1000.0
             )

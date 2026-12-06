@@ -20,6 +20,7 @@ Feature = Literal[
     "donchian_high_60_4h", "donchian_low_60_4h", "btc_ret_14d_pct",
 ]
 ENTRY_STRATEGY_FIELDS = ("strategy_version", "strategy_mode", "strategy_exit_policy")
+ONLINE_STRATEGY_MODE = "llm_portfolio_v2"
 ENTRY_V2_PLAN_FIELDS = (
     "playbook", "portfolio_rank", "risk_weight_r", "execution_style",
     "schema_version", "cycle_id", "net_rr_after_cost", "edge_cost_multiple",
@@ -91,6 +92,15 @@ class StrategyDraft(BaseModel):
         return self
 
 
+class OnlineStrategyDraft(StrategyDraft):
+    """Create candidates for the online PortfolioPlanV2 engine."""
+
+    mode: Literal["llm_portfolio_v2"] = ONLINE_STRATEGY_MODE
+    schema_version: Literal["llm_portfolio_v2"] = ONLINE_STRATEGY_MODE
+    rules: None = None
+    entry_policy: Literal["original"] = "original"
+
+
 def _coerce_risk_overrides(values: dict[str, Any]) -> dict[str, float | int]:
     from astra_backend import risk_config
 
@@ -140,6 +150,23 @@ def active_strategy(account: str) -> dict | None:
     return version
 
 
+def _is_online_strategy(version: dict) -> bool:
+    return version.get("mode") == ONLINE_STRATEGY_MODE and version.get(
+        "schema_version", ONLINE_STRATEGY_MODE
+    ) == ONLINE_STRATEGY_MODE
+
+
+def require_online_strategy(version: dict | None) -> dict:
+    if not version or not _is_online_strategy(version):
+        raise ValueError("Only LLM Portfolio V2 versions can run online")
+    return version
+
+
+def online_strategy(account: str) -> dict | None:
+    version = active_strategy(account)
+    return require_online_strategy(version) if version is not None else None
+
+
 def get_version(version_id: str) -> dict:
     version = _read(_path())["versions"].get(version_id)
     if version is None:
@@ -149,8 +176,21 @@ def get_version(version_id: str) -> dict:
 
 def public_version(version: dict) -> dict:
     out = {key: value for key, value in version.items() if key not in {"prompt_snapshot", "prompt_override"}}
-    out["read_only_benchmark"] = bool(version.get("mode") == "quant")
+    out["read_only_benchmark"] = not _is_online_strategy(version)
     return out
+
+
+def _rollback_version_ids(state: dict, account: str) -> list[str]:
+    history = state["activation_history"].get(account) or []
+    previous = [entry.get("from_version") for entry in reversed(history)]
+    if not previous:
+        previous = [state["previous"].get(account)]
+    versions = state["versions"]
+    return list(dict.fromkeys(
+        vid for vid in previous
+        if vid in versions and vid != state["active"].get(account)
+        and _is_online_strategy(versions[vid])
+    ))[:50]
 
 
 def list_versions(account: str) -> dict:
@@ -161,6 +201,7 @@ def list_versions(account: str) -> dict:
         "previous_version": state["previous"].get(account),
         "versions": [public_version(version) for version in reversed(tuple(state["versions"].values()))],
         "activation_history": list(reversed(history[-20:])),
+        "rollback_version_ids": _rollback_version_ids(state, account),
         "account_risk_overrides": dict(state["account_risk_overrides"].get(account) or {}),
     }
 
@@ -313,22 +354,78 @@ def resolve_strategy_model(version: dict) -> dict:
 
 
 def save_version(spec: dict) -> dict:
-    encoded = json.dumps(spec, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    version_id = hashlib.sha256(encoded.encode()).hexdigest()[:20]
     path = _path()
     with file_lock(path):
         state = _read(path)
-        existing = state["versions"].get(version_id)
-        if existing is not None:
-            return existing
-        version = {**spec, "id": version_id, "created_at": datetime.now(timezone.utc).isoformat()}
-        state["versions"][version_id] = version
-        _atomic_write_json(path, state)
+        count = len(state["versions"])
+        version = _store_version(state, spec)
+        if len(state["versions"]) != count:
+            _atomic_write_json(path, state)
     return version
+
+
+def _store_version(state: dict, spec: dict) -> dict:
+    encoded = json.dumps(spec, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    version_id = hashlib.sha256(encoded.encode()).hexdigest()[:20]
+    return state["versions"].setdefault(
+        version_id, {**spec, "id": version_id, "created_at": datetime.now(timezone.utc).isoformat()}
+    )
 
 
 class StrategyChanged(ValueError):
     """Another operator published a strategy after the caller loaded the workbench."""
+
+
+def _record_activation(
+    state: dict, account: str, version_id: str, *, actor: str, reason: str, action: str,
+) -> None:
+    current = state["active"].get(account)
+    state["previous"][account] = current
+    state["active"][account] = version_id
+    history = list(state["activation_history"].get(account) or [])
+    history.append({
+        "from_version": current,
+        "to_version": version_id,
+        "at": datetime.now(timezone.utc).isoformat(),
+        "actor": actor,
+        "reason": reason,
+        "action": action,
+    })
+    state["activation_history"][account] = history[-50:]
+
+
+def migrate_active_llm_strategy(account: str, *, expected: str, actor: str) -> dict:
+    """Publish a V2 descendant of a pinned LLM version without altering its historical record."""
+    path = _path()
+    with file_lock(path):
+        state = _read(path)
+        if state["active"].get(account) != expected:
+            raise StrategyChanged("The active strategy changed before migration")
+        source = state["versions"].get(expected)
+        if not source:
+            raise ValueError("Active strategy version not found")
+        if _is_online_strategy(source):
+            return source
+        if source.get("mode") != "llm" or not source.get("prompt_snapshot"):
+            raise ValueError("Migration requires an active LLM version with a frozen prompt")
+        resolve_strategy_model(source)
+        spec = {k: v for k, v in source.items() if k not in {"id", "created_at", "rules", "entry_policy"}}
+        if spec.get("risk_overrides"):
+            spec["risk_overrides"] = _coerce_risk_overrides(spec["risk_overrides"])
+        spec.update(
+            name=f"{str(source['name'])[:76]} V2",
+            mode=ONLINE_STRATEGY_MODE,
+            schema_version=ONLINE_STRATEGY_MODE,
+            parent_version_id=expected,
+            counter_4h_policy=source.get("counter_4h_policy") or "llm_decides",
+            position_handoff="isolate_legacy",
+        )
+        OnlineStrategyDraft.model_validate({k: spec[k] for k in OnlineStrategyDraft.model_fields if k in spec})
+        version = _store_version(state, spec)
+        _record_activation(state, account, version["id"], actor=actor,
+                           reason="LLM Portfolio V2 migration", action="migrate")
+        _atomic_write_json(path, state)
+        return version
 
 
 def activate(
@@ -345,22 +442,14 @@ def activate(
         current = state["active"].get(account)
         if current != expected:
             raise StrategyChanged("The active strategy changed. Refresh before publishing.")
-        if version_id is not None and version_id not in state["versions"]:
+        if version_id is None:
+            raise ValueError("Select a V2 version to publish")
+        if version_id not in state["versions"]:
             raise ValueError("Strategy version not found")
+        resolve_strategy_model(require_online_strategy(state["versions"][version_id]))
         changed = current != version_id
         if changed:
-            state["previous"][account] = current
-            state["active"][account] = version_id
-            hist = list(state["activation_history"].get(account) or [])
-            hist.append({
-                "from_version": current,
-                "to_version": version_id,
-                "at": datetime.now(timezone.utc).isoformat(),
-                "actor": actor,
-                "reason": reason,
-                "action": "activate",
-            })
-            state["activation_history"][account] = hist[-50:]
+            _record_activation(state, account, version_id, actor=actor, reason=reason, action="activate")
             _atomic_write_json(path, state)
     return {"account": account, "from_version": current, "to_version": version_id, "changed": changed}
 
@@ -375,44 +464,30 @@ def rollback_to_version(
     actor: str = "",
     reason: str = "",
 ) -> dict:
-    if not to_default and target_version_id is None and steps < 1:
+    if to_default:
+        raise ValueError("Rollback requires a saved V2 version")
+    if target_version_id is None and steps < 1:
         raise ValueError("steps must be >= 1")
     path = _path()
     with file_lock(path):
         state = _read(path)
         current = state["active"].get(account)
-        if expected is not None and current != expected:
+        if current != expected:
             raise StrategyChanged("The active strategy changed. Refresh before rolling back.")
-        if to_default:
-            resolved: str | None = None
-        elif target_version_id is not None:
+        if target_version_id is not None:
             if target_version_id not in state["versions"]:
                 raise ValueError("Strategy version not found")
             resolved = target_version_id
         else:
-            history = state["activation_history"].get(account) or []
-            chain = [entry.get("from_version") for entry in reversed(history)]
-            if not chain and account in state["previous"]:
-                chain = [state["previous"].get(account)]
+            chain = _rollback_version_ids(state, account)
             if steps > len(chain):
-                raise ValueError(f"Only {len(chain)} prior state(s) available for rollback")
+                raise ValueError(f"Only {len(chain)} prior V2 version(s) available for rollback")
             resolved = chain[steps - 1]
-            if resolved is not None and resolved not in state["versions"]:
-                raise ValueError("Target rollback version not found")
+        resolve_strategy_model(require_online_strategy(state["versions"][resolved]))
         changed = resolved != current
         if changed:
-            state["previous"][account] = current
-            state["active"][account] = resolved
-            hist = list(state["activation_history"].get(account) or [])
-            hist.append({
-                "from_version": current,
-                "to_version": resolved,
-                "at": datetime.now(timezone.utc).isoformat(),
-                "actor": actor,
-                "reason": reason or ("rollback(to_default)" if to_default else f"rollback(steps={steps})"),
-                "action": "rollback",
-            })
-            state["activation_history"][account] = hist[-50:]
+            _record_activation(state, account, resolved, actor=actor,
+                               reason=reason or f"rollback(steps={steps})", action="rollback")
             _atomic_write_json(path, state)
     return {"account": account, "from_version": current, "to_version": resolved, "changed": changed}
 
@@ -456,7 +531,8 @@ def effective_risk_for_account(account: str, version: dict | None = None) -> dic
 
     baseline = dict(risk_config.current_values())
     ver = version if version is not None else active_strategy(account)
-    if isinstance(ver, dict) and isinstance(ver.get("risk_overrides"), dict):
-        baseline.update(ver["risk_overrides"])
-    baseline.update(get_account_risk_overrides(account))
+    stored = (ver or {}).get("risk_overrides") or {}
+    for overrides in (stored, get_account_risk_overrides(account)):
+        if isinstance(overrides, dict):
+            baseline.update({key: value for key, value in overrides.items() if key in baseline})
     return baseline

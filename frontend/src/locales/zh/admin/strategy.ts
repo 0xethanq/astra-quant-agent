@@ -13,7 +13,7 @@ export const zhAdminStrategy = {
   workbenchTitle: '策略工作台',
   workbenchActive: '当前交易策略',
   workbenchVersion: '策略版本',
-  workbenchLegacy: '沿用现有后台策略配置',
+  workbenchLegacy: '系统默认 LLM Portfolio V2',
   workbenchMode: {
     llm_portfolio_v2: 'LLM 组合策略 V2',
     quant: '传统量化',
@@ -73,7 +73,6 @@ export const zhAdminStrategy = {
   workbenchInspectDiff: '详情与 Diff 对比',
   workbenchAskAgent: '问主脑',
   workbenchRollbackSteps: '回退步数',
-  workbenchRollbackToDefault: '恢复系统默认策略',
   workbenchRollbackHistoryTitle: '最近激活与回滚历史',
   workbenchRollbackToThis: '回滚到此版本',
   workbenchRollbackConfirm: '确认执行策略版本回滚？下一决策周期起新开仓将切换为目标版本。',

@@ -33,8 +33,9 @@ def test_rules_reject_unknown_indicators_and_both_sides_conflicting():
 
 def test_activation_is_account_scoped_and_compare_and_swap(monkeypatch, tmp_path):
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
-    a = workbench.save_version(workbench.freeze_draft(workbench.StrategyDraft(name="S4/S5", mode="quant")))
-    b = workbench.save_version(workbench.freeze_draft(workbench.StrategyDraft(name="Hourly S4/S5", mode="quant", cadence_minutes=60)))
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
+    a = workbench.save_version(workbench.OnlineStrategyDraft(name="V2").model_dump(exclude_none=True))
+    b = workbench.save_version(workbench.OnlineStrategyDraft(name="Hourly V2", cadence_minutes=60).model_dump(exclude_none=True))
     assert workbench.active_strategy("okx:demo:A") is None
     workbench.activate("okx:demo:A", a["id"], expected=None)
     workbench.activate("okx:demo:A", b["id"], expected=a["id"])
@@ -46,7 +47,7 @@ def test_activation_is_account_scoped_and_compare_and_swap(monkeypatch, tmp_path
     assert workbench.active_strategy("okx:demo:A") == a
 
 
-def test_workbench_api_rejects_a_stale_account_and_preserves_the_draft(monkeypatch, tmp_path):
+def test_workbench_api_rejects_legacy_and_stale_account_and_preserves_the_draft(monkeypatch, tmp_path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from astra_backend.routers.strategy import workbench as api
@@ -56,11 +57,18 @@ def test_workbench_api_rejects_a_stale_account_and_preserves_the_draft(monkeypat
     monkeypatch.setattr(api, "require_superadmin", lambda _: {"username": "test"})
     monkeypatch.setattr(api, "audit_record", lambda *_: None)
     monkeypatch.setattr(api, "account_key", lambda: "okx:demo:test")
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
+    monkeypatch.setattr(api, "freeze_draft", lambda draft: draft.model_dump(exclude_none=True))
     app = FastAPI()
     app.include_router(api.router)
     client = TestClient(app)
     path = "/api/v1/admin/strategy-workbench"
-    created = client.post(f"{path}/versions", json={"name": "Deterministic", "mode": "quant"})
+    for mode in ("quant", "hybrid", "llm"):
+        assert client.post(f"{path}/versions", json={"name": "Retired", "mode": mode}).status_code == 422
+    legacy = workbench.save_version({"name": "Historical", "mode": "llm"})
+    denied = {"version_id": legacy["id"], "expected_version": None, "account_scope": "okx:demo:test"}
+    assert client.post(f"{path}/activation", json=denied).status_code == 400
+    created = client.post(f"{path}/versions", json={"name": "Portfolio"})
     assert created.status_code == 201
     version = created.json()
     assert client.get(path).json()["active_version"] is None
@@ -68,6 +76,40 @@ def test_workbench_api_rejects_a_stale_account_and_preserves_the_draft(monkeypat
     assert client.post(f"{path}/activation", json={**body, "account_scope": "okx:live:test"}).status_code == 409
     assert client.post(f"{path}/activation", json={**body, "account_scope": "okx:demo:test"}).status_code == 200
     assert client.get(path).json()["active_version"] == version["id"]
+    assert client.post(f"{path}/rollback", json={
+        "target_version_id": legacy["id"], "expected_version": version["id"], "account_scope": "okx:demo:test",
+    }).status_code == 400
+
+
+def test_migration_preserves_version_data_and_excludes_legacy_rollback(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
+    account = "okx:demo:test"
+    old = workbench.save_version({
+        "name": "Existing", "mode": "llm", "cadence_minutes": 30, "exit_policy": "chandelier",
+        "model_binding": {"model": "m", "provider_id": "p"}, "prompt_snapshot": {"id": "base"},
+        "prompt_override": "keep thesis", "position_handoff": "adopt_existing",
+        "risk_overrides": {"ASTRA_MIN_RISK_REWARD": 2.0},
+    })
+    state = workbench._read(workbench._path())
+    state["active"][account] = old["id"]
+    workbench._atomic_write_json(workbench._path(), state)
+    with pytest.raises(ValueError, match="Only LLM Portfolio"):
+        workbench.online_strategy(account)
+    with pytest.raises(workbench.StrategyChanged):
+        workbench.migrate_active_llm_strategy(account, expected="stale", actor="ops")
+
+    migrated = workbench.migrate_active_llm_strategy(account, expected=old["id"], actor="ops")
+    assert migrated["mode"] == migrated["schema_version"] == "llm_portfolio_v2"
+    assert migrated["parent_version_id"] == old["id"]
+    for key in ("cadence_minutes", "exit_policy", "model_binding", "prompt_snapshot", "prompt_override", "risk_overrides"):
+        assert migrated[key] == old[key]
+    assert migrated["position_handoff"] == "isolate_legacy"
+    assert workbench.get_version(old["id"]) == old
+    assert workbench.online_strategy(account) == migrated
+    assert workbench.list_versions(account)["rollback_version_ids"] == []
+    assert workbench.migrate_active_llm_strategy(account, expected=migrated["id"], actor="ops") == migrated
+    assert len(workbench.list_versions(account)["activation_history"]) == 1
 
 
 def test_llm_prompt_version_freezes_model_and_prompt(monkeypatch):

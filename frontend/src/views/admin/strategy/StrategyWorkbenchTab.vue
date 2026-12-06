@@ -68,6 +68,7 @@ const chosen = computed(() => state.value?.versions.find((version) => version.id
 const comparisons = computed(() => state.value?.versions.filter((version) => version.id !== selected.value) || []);
 const showsGuardCount = computed(() => job.value?.report?.arms.some((arm) => arm.decisions.entry_guard_blocked !== undefined));
 const historyEntries = computed(() => state.value?.activation_history || []);
+const rollbackVersionIds = computed(() => state.value?.rollback_version_ids || []);
 const shadowEquitySeries = computed(() => extractEquitySeries(state.value?.shadow?.equity_curve));
 const hasAccountRiskRows = computed(() => Object.keys(accountRiskState.value?.overrides || {}).length > 0);
 
@@ -89,7 +90,7 @@ async function load() {
   if (!selected.value || !wb.versions.some((v) => v.id === selected.value)) {
     selected.value = wb.active_version || wb.versions[0]?.id || '';
   }
-  if (historyEntries.value.length && rollbackStepsCount.value > historyEntries.value.length) {
+  if (rollbackStepsCount.value > rollbackVersionIds.value.length) {
     rollbackStepsCount.value = 1;
   }
 }
@@ -135,15 +136,16 @@ function saveVersion() {
   });
 }
 
-async function activate(versionId: string | null) {
+async function activate(versionId: string) {
   if (!props.isSuperadmin || !state.value) return;
   const expected = state.value.active_version;
   const accountScope = state.value.account_scope;
   const version = state.value.versions.find((entry) => entry.id === versionId);
+  if (!version || version.read_only_benchmark) return;
   if (!await ask({
     title: t('admin.strategy.workbenchPublish'),
     desc: t('admin.strategy.workbenchConfirm', undefined, {
-      name: version?.name || t('admin.strategy.workbenchLegacy'),
+      name: version.name,
       mode: state.value.account_mode.toUpperCase(),
     }),
     okText: t('admin.strategy.workbenchPublish'),
@@ -159,7 +161,7 @@ async function activate(versionId: string | null) {
   });
 }
 
-async function executeRollback(opts: { steps?: number; targetVersionId?: string | null; toDefault?: boolean }) {
+async function executeRollback(opts: { steps?: number; targetVersionId?: string | null }) {
   if (!props.isSuperadmin || !state.value) return;
   const expected = state.value.active_version;
   const accountScope = state.value.account_scope;
@@ -176,7 +178,6 @@ async function executeRollback(opts: { steps?: number; targetVersionId?: string 
         expected_version: expected,
         steps: opts.steps || 1,
         target_version_id: opts.targetVersionId ?? null,
-        to_default: Boolean(opts.toDefault),
       }),
     });
     await load();
@@ -347,12 +348,12 @@ onUnmounted(() => {
           {{ t('admin.strategy.workbenchAskAgent') }}
         </RouterLink>
         <template v-if="isSuperadmin">
-          <button type="button" class="btn btn-primary btn-sm" :disabled="busy || !chosen || chosen.id === state.active_version" @click="activate(selected)">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="busy || !chosen || chosen.read_only_benchmark || chosen.id === state.active_version" @click="activate(selected)">
             {{ t('admin.strategy.workbenchPublish') }}
           </button>
-          <div v-if="historyEntries.length" class="workshop-rollback-row">
+          <div v-if="rollbackVersionIds.length" class="workshop-rollback-row">
             <select v-model.number="rollbackStepsCount" class="field" :aria-label="t('admin.strategy.workbenchRollbackSteps')">
-              <option v-for="idx in historyEntries.length" :key="idx" :value="idx">
+              <option v-for="idx in rollbackVersionIds.length" :key="idx" :value="idx">
                 {{ idx }}
               </option>
             </select>
@@ -360,9 +361,6 @@ onUnmounted(() => {
               {{ t('admin.strategy.workbenchRollback') }}
             </button>
           </div>
-          <button v-if="state.active_version" type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="executeRollback({ toDefault: true })">
-            {{ t('admin.strategy.workbenchRollbackToDefault') }}
-          </button>
         </template>
       </div>
 
@@ -373,11 +371,11 @@ onUnmounted(() => {
             <span>{{ entry.action || 'activate' }} · {{ entry.from_version ? entry.from_version.slice(0, 8) : 'default' }} -> {{ entry.to_version ? entry.to_version.slice(0, 8) : 'default' }}</span>
             <span class="workshop-muted">{{ entry.at.slice(0, 19).replace('T', ' ') }}</span>
             <button
-              v-if="isSuperadmin && entry.from_version !== state.active_version"
+              v-if="isSuperadmin && entry.from_version && rollbackVersionIds.includes(entry.from_version)"
               type="button"
               class="btn btn-ghost btn-sm"
               :disabled="busy"
-              @click="entry.from_version ? executeRollback({ targetVersionId: entry.from_version }) : executeRollback({ toDefault: true })"
+              @click="executeRollback({ targetVersionId: entry.from_version })"
             >
               {{ t('admin.strategy.workbenchRollbackToThis') }}
             </button>

@@ -1199,11 +1199,11 @@ def execute_portfolio():
     print(_session_summary(_session))
     session_restricted = _session["mode"] == "manage_only"
     restriction_label = "非交易时段"
-    from astra_backend.strategy_workbench import active_strategy
+    from astra_backend.strategy_workbench import online_strategy
 
     strategy = None
     try:
-        strategy = active_strategy(current_environment().identity)
+        strategy = online_strategy(current_environment().identity)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         session_restricted = True
         restriction_label = "策略配置读取失败"
@@ -1345,7 +1345,7 @@ def execute_portfolio():
                 pass
 
     # 2.5 盘中确定性事件驱动唤醒（仅在被周期节流跳过、且非人工暂停/休市时运行，零额外 LLM 成本）
-    if (not strategy or strategy.get("mode") == "llm_portfolio_v2" or strategy.get("schema_version") == "llm_portfolio_v2") and _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
+    if _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
         _wake_ok, _wake_triggers = _evaluate_event_wakeup(all_factors, all_positions, trackers)
         if _wake_ok:
             _trig_summary = "; ".join(
@@ -1406,11 +1406,7 @@ def execute_portfolio():
                 reserved_short_count = _refreshed_p4["reserved_short_count"]
 
     # Stage 5: 平仓后同周期轻量反转重评（最多 1 次/周期，防已平仓标的错过即时反转机会）
-    _s5_enabled = (
-        isinstance(strategy, dict)
-        and (strategy.get("mode") == "llm_portfolio_v2" or strategy.get("schema_version") == "llm_portfolio_v2")
-    ) or os.getenv("ASTRA_STAGE5_REEVAL_ENABLED", "0").strip().lower() in ("1", "true", "yes")
-    if _s5_enabled and not cb_active and not session_restricted and not entries_blocked and pool_is_trustworthy():
+    if not cb_active and not session_restricted and not entries_blocked and pool_is_trustworthy():
         try:
             from scripts.brain.stage5_reeval import load_fresh_reversal_watches, run_stage5_reversal_reeval
 

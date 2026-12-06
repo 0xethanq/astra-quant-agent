@@ -62,6 +62,13 @@ def _no_lock(path):
     yield
 
 
+def _plan(**fields):
+    return {"schema_version": "llm_portfolio_v2", "decisions": {}, **fields}
+
+
+_WAIT_RESPONSE = json.dumps(_plan())
+
+
 class _Harness(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -76,12 +83,12 @@ class _Harness(unittest.TestCase):
         self.normalized: list = []
         self.locked: list = []
         self.telemetry = _Telemetry()
-        self.brain_output = {"decisions": {}, "macro_assessment": "宏观中性震荡"}
+        self.brain_output = _plan(macro_assessment="宏观中性震荡")
         self.council_cfg = {"enabled": False}
         self.council_result = None
         self.council_error = None
         self.debate_fn = None
-        self.llm_result = ("{}", None, {"total_tokens": 7}, None)
+        self.llm_result = (_WAIT_RESPONSE, None, {"total_tokens": 7}, None)
 
     # ---- 注入面 -----------------------------------------------------------
     def _atomic_write(self, path, payload):
@@ -160,7 +167,7 @@ class _Harness(unittest.TestCase):
             "urllib": urllib,
         }
         if "llm_result" not in over and self.brain_output is not None:
-            self.llm_result = (json.dumps(self.brain_output), None,
+            self.llm_result = (json.dumps(_plan(**self.brain_output)), None,
                                {"total_tokens": 7}, None)
         kw.update(over)
         self.kw = kw
@@ -194,7 +201,7 @@ class MalformedJsonRecoveryTests(_Harness, unittest.TestCase):
             json.loads(payload.strip())
 
     def test_a_raw_control_char_no_longer_kills_the_whole_cycle(self):
-        payload = '{"macro_assessment": "第一行' + self.RAW_NEWLINE + '第二行", "decisions": {}}'
+        payload = '{"schema_version": "llm_portfolio_v2", "macro_assessment": "第一行' + self.RAW_NEWLINE + '第二行", "decisions": {}}'
         self._assert_payload_is_genuinely_broken(payload)
         out = self._run(brain_output=None,
                         llm_result=(payload, None, {"total_tokens": 7}, None))
@@ -204,7 +211,7 @@ class MalformedJsonRecoveryTests(_Harness, unittest.TestCase):
         self.assertIn("ok", [h[0] for h in self.health], "应当记录为正常周期")
 
     def test_trailing_commas_and_prose_wrapping_are_recovered(self):
-        payload = '好的，结论如下：' + self.RAW_NEWLINE + '{"macro_assessment": "中性", "decisions": {},}'
+        payload = '好的，结论如下：' + self.RAW_NEWLINE + '{"schema_version": "llm_portfolio_v2", "macro_assessment": "中性", "decisions": {},}'
         self._assert_payload_is_genuinely_broken(payload)
         out = self._run(brain_output=None,
                         llm_result=(payload, None, {"total_tokens": 7}, None))
@@ -252,7 +259,7 @@ class CouncilDisabledTests(_Harness, unittest.TestCase):
 class CouncilEnabledTests(_Harness, unittest.TestCase):
     def test_successful_debate_reports_transparency_metrics(self):
         self.council_cfg = {"enabled": True, "timeout_seconds": 120}
-        self.council_result = ({"decisions": {}, "macro_assessment": "M"},
+        self.council_result = (_plan(macro_assessment="M"),
                                {"total_duration_ms": 1234, "consensus_mode": "majority",
                                 "advisors": {"a": {"status": "ok"}, "b": {"status": "ok"},
                                              "c": {"status": "error"}}})
@@ -272,7 +279,7 @@ class CouncilEnabledTests(_Harness, unittest.TestCase):
 
     def test_debate_timeout_is_taken_from_the_config(self):
         self.council_cfg = {"enabled": True, "timeout_seconds": 77}
-        self.council_result = ({"decisions": {}}, {"total_duration_ms": 1})
+        self.council_result = (_plan(), {"total_duration_ms": 1})
         seen = {}
 
         def debate(**kw):
@@ -283,7 +290,7 @@ class CouncilEnabledTests(_Harness, unittest.TestCase):
 
     def test_missing_timeout_falls_back_to_240_seconds(self):
         self.council_cfg = {"enabled": True}
-        self.council_result = ({"decisions": {}}, {"total_duration_ms": 1})
+        self.council_result = (_plan(), {"total_duration_ms": 1})
         seen = {}
 
         def debate(**kw):
@@ -295,7 +302,7 @@ class CouncilEnabledTests(_Harness, unittest.TestCase):
     def test_runtime_context_and_prompts_are_forwarded_to_the_desk_prompts(self):
         # 审计 P1-4d：席位提示词的占位符此前从不渲染 ⇒ 必须把运行上下文交进去
         self.council_cfg = {"enabled": True}
-        self.council_result = ({"decisions": {}}, {"total_duration_ms": 1})
+        self.council_result = (_plan(), {"total_duration_ms": 1})
         seen = {}
 
         def debate(**kw):
@@ -303,7 +310,9 @@ class CouncilEnabledTests(_Harness, unittest.TestCase):
             return self.council_result
         self._run(debate_fn=debate, runtime_context={"account_balance": "100 USDT"})
         self.assertEqual(seen["market_prompt"], "USER_PROMPT")
-        self.assertEqual(seen["original_system_prompt"], "SYS")
+        self.assertTrue(seen["original_system_prompt"].startswith("SYS"))
+        self.assertIn("PortfolioPlanV2", seen["original_system_prompt"])
+        self.assertTrue(seen["portfolio_v2"])
         self.assertEqual(seen["runtime_context"], {"account_balance": "100 USDT"})
 
     def test_failed_debate_degrades_to_single_model_with_the_reason_recorded(self):
@@ -347,13 +356,14 @@ class LlmRequestTests(_Harness, unittest.TestCase):
 
         def llm(**kw):
             called.append(kw)
-            return ('{"decisions": {}}', None, {"total_tokens": 5}, None)
+            return (_WAIT_RESPONSE, None, {"total_tokens": 5}, None)
         out = self._run(execute_llm_request=llm)
         self.assertEqual(len(called), 1)
         self.assertEqual(called[0]["model"], "m1")
         self.assertEqual(called[0]["api_format"], "openai")
         self.assertEqual(called[0]["reasoning_effort"], "high")
-        self.assertEqual(called[0]["response_format"], {"type": "json_object"})
+        self.assertEqual(called[0]["response_format"]["type"], "json_schema")
+        self.assertEqual(called[0]["response_format"]["json_schema"]["name"], "portfolio_plan_v2")
         self.assertEqual([m["role"] for m in called[0]["messages"]], ["system", "user"])
 
     def test_raw_res_carries_the_usage_dict_when_one_was_returned(self):
@@ -361,10 +371,10 @@ class LlmRequestTests(_Harness, unittest.TestCase):
         self.assertEqual(self.telemetry.calls[0][0], ("success", {"usage": {"total_tokens": 7}}))
 
     def test_non_dict_usage_leaves_raw_res_without_a_usage_key(self):
-        self._run(execute_llm_request=lambda **k: ('{"decisions": {}}', None, None, None))
+        self._run(execute_llm_request=lambda **k: (_WAIT_RESPONSE, None, None, None))
         self.assertEqual(self.telemetry.calls[0][0], ("success", {}))
         self.assertEqual(self.telemetry.calls[0][1]["output_chars"],
-                         len('{"decisions": {}}'))
+                         len(_WAIT_RESPONSE))
 
     def test_urllib_path_is_used_when_no_request_helper_is_available(self):
         seen = {}
@@ -374,7 +384,7 @@ class LlmRequestTests(_Harness, unittest.TestCase):
             seen["headers"] = dict(req.headers)
             seen["data"] = json.loads(req.data.decode("utf-8"))
             seen["timeout"] = timeout
-            return _Resp({"choices": [{"message": {"content": "  {\"decisions\": {}}  "}}]})
+            return _Resp({"choices": [{"message": {"content": f"  {_WAIT_RESPONSE}  "}}]})
 
         with patch.object(urllib.request, "urlopen", opener):
             out = self._run(execute_llm_request=None)
@@ -406,9 +416,7 @@ class LlmRequestTests(_Harness, unittest.TestCase):
         self.assertEqual(seen["data"]["reasoning_effort"], "medium")
 
     def test_markdown_fences_are_stripped(self):
-        for wrapped in ('```json\n{"decisions": {}}\n```',
-                        '```{"decisions": {}}```',
-                        '{"decisions": {}}'):
+        for wrapped in (f"```json\n{_WAIT_RESPONSE}\n```", f"```{_WAIT_RESPONSE}```", _WAIT_RESPONSE):
             with self.subTest(wrapped=wrapped):
                 out = self._run(execute_llm_request=lambda **k: (
                     wrapped, None, {"total_tokens": 1}, None))
@@ -420,17 +428,20 @@ class LlmRequestTests(_Harness, unittest.TestCase):
             "[1, 2, 3]", None, {"total_tokens": 1}, None)))
         self.assertEqual(self.telemetry.calls[0][0], ("failed",))
 
-    def test_decision_shapes_are_coerced(self):
-        captured = {}
+    def test_invalid_decision_shapes_fail_after_one_repair(self):
+        calls = []
+        response = json.dumps(_plan(decisions=["bad"], position_management="bad"))
+        out = self._run(execute_llm_request=lambda **kw: (calls.append(kw) or response, None, {}, None))
+        self.assertIsNone(out)
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(self.written)
 
-        def assemble(**kw):
-            captured.update(kw)
-            return {"ok": True}
-        self._run(brain_output={"decisions": ["bad"], "position_management": "bad",
-                                "macro_assessment": "M"},
-                  assemble_decision_cache=assemble)
-        self.assertEqual(captured["decisions_dict"], {})
-        self.assertEqual(self.normalized[0][0], [])
+    def test_legacy_plan_cannot_apply_pending_cancels(self):
+        legacy = json.dumps({"decisions": {}, "pending_orders_management": [{"ordId": "old", "action": "CANCEL"}]})
+        out = self._run(execute_llm_request=lambda **_: (legacy, None, {}, None))
+        self.assertIsNone(out)
+        self.assertFalse(self.cancels)
+        self.assertFalse(self.written)
 
     def test_macro_summary_is_truncated_to_120(self):
         captured = {}
@@ -449,7 +460,7 @@ class LlmRequestTests(_Harness, unittest.TestCase):
             captured.update(kw)
             return {"ok": True}
         self._run(brain_output={"decisions": {}}, assemble_decision_cache=assemble)
-        self.assertEqual(captured["macro_summary"], "宏观中性震荡")
+        self.assertEqual(captured["macro_summary"], "宏观中性评估")
 
     def test_pending_cancels_run_only_for_a_list(self):
         self._run(brain_output={"decisions": {}, "pending_orders_management": [{"a": 1}]})
@@ -498,7 +509,8 @@ class PersistenceTests(_Harness, unittest.TestCase):
     def test_full_prompt_text_is_built_from_the_injected_helper(self):
         seen = {}
         self._run(_build_effective_prompt_text=lambda **k: seen.update(k) or "FULL")
-        self.assertEqual(seen["effective_system_prompt"], "SYS")
+        self.assertTrue(seen["effective_system_prompt"].startswith("SYS"))
+        self.assertIn("PortfolioPlanV2", seen["effective_system_prompt"])
         self.assertEqual(seen["prompt"], "USER_PROMPT")
         self.assertEqual(seen["policy_version"], "V")
 
@@ -546,8 +558,8 @@ class CouncilSuccessPathBugTests(_Harness, unittest.TestCase):
 
     def _enable_council(self):
         self.council_cfg = {"enabled": True, "timeout_seconds": 60}
-        self.council_result = ({"decisions": {"BTC-USDT-SWAP": {"action": "WAIT"}},
-                                "macro_assessment": "由委员会给出"},
+        self.council_result = (_plan(decisions={"BTC-USDT-SWAP": {"action": "WAIT"}},
+                                     macro_assessment="由委员会给出"),
                                {"total_duration_ms": 42, "consensus_mode": "unanimous",
                                 "advisors": {"a": {"status": "ok"}}})
 

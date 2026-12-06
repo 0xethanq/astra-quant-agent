@@ -453,7 +453,6 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
     import scripts.risk_constants as rc
     param = rc.trading_parameter
     total_slots, same_side_slots = rc.effective_max_positions(len(TARGET_INSTRUMENTS))
-    veto_enabled = strategy["mode"] == "hybrid" if strategy else param("ASTRA_QUANT_VETO_ENABLED")
     chandelier_enabled = (strategy["exit_policy"] == "chandelier" if strategy
                           else param("ASTRA_CHANDELIER_4H_EXIT"))
     macro_gate = "- 大盘逆势过滤已关闭。\n"
@@ -559,7 +558,6 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         f"收紧止盈目标{'开启' if param('ASTRA_TP_ALLOW_ADVERSE') else '关闭'}，"
         f"交易所双腿保护{'开启' if param('ASTRA_SCALE_OUT_LEGS_ENABLED') else '关闭'}。\n"
         + f"- 限价挂单生命周期: TTL {rc.LIMIT_ORDER_TTL_MINUTES} 分钟 / 偏离现价 > {rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR 自动撤单\n"
-        + f"- 4H 量化双引擎否决模式: {'已开启 (确定性信号 + AI 风险否决官)' if veto_enabled else '未开启 (全市场 AI 自主决策)'}\n"
         + f"- 纯 4H 吊灯追踪退出: {'已开启 (全仓 4H ATR 吊灯追踪，禁用提前分批与短线时间止损)' if chandelier_enabled else '未开启 (沿用 1H 阶梯棘轮)'}"
     )
     if _eq < 200.0:
@@ -734,21 +732,20 @@ def execute_batch_ai_brain_cycle(
     strategy: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Fetch all symbols in the instrument pool, call the LLM once, then persist an auditable result."""
-    deterministic = bool(strategy and strategy["mode"] == "quant")
     model_runtime = None
-    if strategy and not deterministic:
+    if strategy is not None:
         from astra_backend.llm_manager import execute_llm_request as pinned_request
-        from astra_backend.strategy_workbench import resolve_strategy_model
+        from astra_backend.strategy_workbench import require_online_strategy, resolve_strategy_model
 
         try:
-            model_runtime = resolve_strategy_model(strategy)
+            model_runtime = resolve_strategy_model(require_online_strategy(strategy))
         except (ValueError, RuntimeError) as exc:
             _record_cycle_health("failed", str(exc))
             return None
         base_url, api_key = model_runtime["base_url"], model_runtime["api_key"]
     else:
-        base_url, api_key = ("", "") if deterministic else get_cpa_client_config()
-    if not api_key and not deterministic:
+        base_url, api_key = get_cpa_client_config()
+    if not api_key:
         print("[AI Brain Batch] Error: CPA API Key not found")
         _record_cycle_health("failed", "CPA API Key 未配置")
         return None
@@ -789,7 +786,6 @@ def execute_batch_ai_brain_cycle(
         if isinstance(f, dict) and f.get("instId")
     }
 
-    guarded_entry = (strategy or {}).get("entry_policy") == "trend_guard_v1"
     cached_slots: List[Optional[Dict[str, Any]]] = [None] * len(TARGET_INSTRUMENTS)
     missing_items: List[Tuple[int, Dict[str, Any]]] = []
     for idx, item in enumerate(TARGET_INSTRUMENTS):
@@ -800,13 +796,6 @@ def execute_batch_ai_brain_cycle(
             prefetched_factor=prefetched,
             snapshot_entry=snapshot_index.get(str(iid)) if iid else None,
         )
-        if cached_pkg is not None and guarded_entry:
-            # The snapshot may predate the latest 4H close. Use the full candle set from this cycle.
-            current_4h = (prefetched or {}).get("features_4h")
-            if current_4h and current_4h.get("trend_guard_4h"):
-                cached_pkg["features_4h"] = current_4h
-            else:
-                cached_pkg = None
         if cached_pkg is not None:
             cached_slots[idx] = cached_pkg
         else:
@@ -829,7 +818,7 @@ def execute_batch_ai_brain_cycle(
             from scripts.factors.smart_money import fetch_smart_money_for_symbol
         except ImportError:
             from factors.smart_money import fetch_smart_money_for_symbol
-        for pkg in ([] if deterministic else packages):
+        for pkg in packages:
             if isinstance(pkg.get("smart_money"), dict) and pkg["smart_money"].get("available"):
                 continue
             ccy = pkg.get("ccy") or pkg.get("name") or ""
@@ -900,39 +889,36 @@ def execute_batch_ai_brain_cycle(
 
     # Fetch live pending limit orders from exchange（V5 直签 REST，行为契约见 fetch_pending_orders_list）
     runtime_context = {}
-    if deterministic:
-        prompt, effective_system_prompt = "", ""
-    else:
-        pending_orders_list = fetch_pending_orders_list()
-        pinned_profile = (strategy or {}).get("prompt_snapshot")
-        prompt = construct_full_market_prompt(
-            packages, pos_summary, positions_context, pending_orders_detail=pending_orders_list,
-            current_time_str=time_str, usdt_available=usdt_available, runtime_context_out=runtime_context,
-            policy_snapshot=policy_snapshot, **({"strategy": strategy} if strategy else {}),
-        )
-        try:
-            from astra_backend.strategy_workbench import account_key as _wb_account_key
-            runtime_context.setdefault("account_key", _wb_account_key())
-        except Exception:
-            runtime_context.setdefault("account_key", "default")
-        try:
-            from astra_backend.editions import active_venue as _ed_active_venue
-            runtime_context.setdefault("venue", _ed_active_venue())
-        except Exception:
-            runtime_context.setdefault("venue", "okx")
-        try:
-            from scripts.okx_runtime import current_environment as _okx_cur_env
-            runtime_context.setdefault("environment", str(getattr(_okx_cur_env(), "mode", None) or "unknown"))
-        except Exception:
-            runtime_context.setdefault("environment", "unknown")
-        try:
-            runtime_context.setdefault("min_net_rr", float(MIN_RISK_REWARD_RATIO or 1.2))
-        except Exception:
-            runtime_context.setdefault("min_net_rr", 1.2)
-        effective_system_prompt = get_effective_system_prompt(
-            profile=pinned_profile or active_profile(), context=runtime_context,
-            **({"override_text": strategy["prompt_override"]} if pinned_profile else {}),
-        )
+    pending_orders_list = fetch_pending_orders_list()
+    pinned_profile = (strategy or {}).get("prompt_snapshot")
+    prompt = construct_full_market_prompt(
+        packages, pos_summary, positions_context, pending_orders_detail=pending_orders_list,
+        current_time_str=time_str, usdt_available=usdt_available, runtime_context_out=runtime_context,
+        policy_snapshot=policy_snapshot, **({"strategy": strategy} if strategy else {}),
+    )
+    try:
+        from astra_backend.strategy_workbench import account_key as _wb_account_key
+        runtime_context.setdefault("account_key", _wb_account_key())
+    except Exception:
+        runtime_context.setdefault("account_key", "default")
+    try:
+        from astra_backend.editions import active_venue as _ed_active_venue
+        runtime_context.setdefault("venue", _ed_active_venue())
+    except Exception:
+        runtime_context.setdefault("venue", "okx")
+    try:
+        from scripts.okx_runtime import current_environment as _okx_cur_env
+        runtime_context.setdefault("environment", str(getattr(_okx_cur_env(), "mode", None) or "unknown"))
+    except Exception:
+        runtime_context.setdefault("environment", "unknown")
+    try:
+        runtime_context.setdefault("min_net_rr", float(MIN_RISK_REWARD_RATIO or 1.2))
+    except Exception:
+        runtime_context.setdefault("min_net_rr", 1.2)
+    effective_system_prompt = get_effective_system_prompt(
+        profile=pinned_profile or active_profile(), context=runtime_context,
+        **({"override_text": strategy["prompt_override"]} if pinned_profile else {}),
+    )
 
     # Save Realtime Prompt Snapshot for Web Transparent Inspection
     write_prompt_snapshot(
@@ -943,9 +929,7 @@ def execute_batch_ai_brain_cycle(
         prompt=prompt,
         time_str=time_str    )
 
-    if deterministic:
-        api_format, effort, execute_llm_request, model_name, thinking_timeout = "", "", None, "", 0
-    elif model_runtime:
+    if model_runtime:
         api_format = model_runtime["api_format"]
         effort = model_runtime["reasoning_effort"]
         execute_llm_request = pinned_request

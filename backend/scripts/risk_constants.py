@@ -81,7 +81,6 @@ DEFAULTS = {
     "ASTRA_SCALE_OUT_LEGS_ENABLED": 1,
     "ASTRA_SHADOW_EVAL_ENABLED": 0,
     "ASTRA_NEWS_FRESH_TTL_SECONDS": 900.0,
-    "ASTRA_QUANT_VETO_ENABLED": 0,
     "ASTRA_CHANDELIER_4H_EXIT": 0,
     "ASTRA_EVOLUTION_MIN_TRADES": 0,
 }
@@ -121,7 +120,7 @@ def trading_parameter(key: str, values: Mapping[str, str | None] | None = None) 
         return int(str(env.get("ASTRA_SCALE_OUT_LEG_MODE") or "").strip().lower() != "off")
     if key in {"ASTRA_MACRO_COUNTER_FILTER", "ASTRA_TP_ALLOW_ADVERSE", "ASTRA_SHADOW_EVAL_ENABLED",
                "ASTRA_SCALE_OUT_LEGS_ENABLED", "ASTRA_EVENT_WAKEUP_ENABLED",
-               "ASTRA_QUANT_VETO_ENABLED", "ASTRA_CHANDELIER_4H_EXIT"}:
+               "ASTRA_CHANDELIER_4H_EXIT"}:
         flag = str(raw or "").strip().lower()
         if flag in {"1", "true", "yes", "on"}:
             return 1
@@ -231,7 +230,6 @@ LIMIT_ORDER_TTL_MINUTES = _env_int("ASTRA_LIMIT_ORDER_TTL_MINUTES", 90)
 LIMIT_ORDER_DRIFT_ATR = _env_float("ASTRA_LIMIT_ORDER_DRIFT_ATR", 1.6)
 
 # 4H 双引擎量化否决模式 / 纯 4H 吊灯追踪退出 / 自进化最小闭单样本门禁（v10）。
-QUANT_VETO_ENABLED = bool(_env_int("ASTRA_QUANT_VETO_ENABLED", 0) > 0)
 CHANDELIER_4H_EXIT = bool(_env_int("ASTRA_CHANDELIER_4H_EXIT", 0) > 0)
 EVOLUTION_MIN_TRADES = _env_int("ASTRA_EVOLUTION_MIN_TRADES", 0)
 
