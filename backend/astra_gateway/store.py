@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS model_calls (
   error_type TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_model_calls_caller ON model_calls(caller, id DESC);
+CREATE TABLE IF NOT EXISTS model_health (
+  model_id TEXT PRIMARY KEY,
+  fail_timestamps_json TEXT NOT NULL,
+  open_until REAL,
+  updated_at REAL NOT NULL
+);
 """
 
 #: 历史 model_calls 表的幂等补列清单（兼容存量遥测库）

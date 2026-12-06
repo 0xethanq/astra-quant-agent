@@ -5,7 +5,244 @@
 """
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Dict, List, Optional
+
+
+def _safe_num(value: Any, default: float = 0.0) -> float:
+    try:
+        num = float(value)
+        return default if num != num else num
+    except (TypeError, ValueError):
+        return default
+
+
+def _strip_json_fences(raw_text: str) -> str:
+    text = str(raw_text or "").strip()
+    if text.startswith("```json"):
+        text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
+    if text.endswith("```"):
+        text = text[:-3]
+    return text.strip()
+
+
+def _parse_brain_json(raw_text: str, *, json_mod: Any, repair_fn: Any) -> Dict[str, Any]:
+    cleaned = _strip_json_fences(raw_text)
+    try:
+        parsed = json_mod.loads(cleaned)
+    except ValueError as parse_error:
+        # 容错修复常见 JSON 格式问题；修不动时抛出原始错误以维持 fail-closed
+        try:
+            parsed, _repair_report = repair_fn(content=cleaned)
+        except ValueError:
+            raise parse_error
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM response root must be an object")
+    return parsed
+
+
+def _load_v2_modules():
+    try:
+        from scripts.brain.portfolio_v2 import (
+            PORTFOLIO_PLAN_V2_JSON_SCHEMA,
+            build_v2_system_addendum,
+            build_validation_repair_prompt,
+            validate_and_normalize_portfolio_plan_v2,
+        )
+        from scripts.brain.snapshot_builder import build_canonical_market_snapshot
+    except ImportError:
+        from brain.portfolio_v2 import (
+            PORTFOLIO_PLAN_V2_JSON_SCHEMA,
+            build_v2_system_addendum,
+            build_validation_repair_prompt,
+            validate_and_normalize_portfolio_plan_v2,
+        )
+        from brain.snapshot_builder import build_canonical_market_snapshot
+    return (
+        PORTFOLIO_PLAN_V2_JSON_SCHEMA,
+        build_v2_system_addendum,
+        build_validation_repair_prompt,
+        validate_and_normalize_portfolio_plan_v2,
+        build_canonical_market_snapshot,
+    )
+
+
+def _merge_raw_usage(first_res: Any, second_res: Any) -> Any:
+    if not isinstance(first_res, dict):
+        return second_res
+    if not isinstance(second_res, dict):
+        return first_res
+    u1 = first_res.get("usage") if isinstance(first_res.get("usage"), dict) else {}
+    u2 = second_res.get("usage") if isinstance(second_res.get("usage"), dict) else {}
+    merged = dict(u1)
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens", "input_tokens", "output_tokens"):
+        if k in u1 or k in u2:
+            merged[k] = int(_safe_num(u1.get(k))) + int(_safe_num(u2.get(k)))
+    return {"usage": merged} if merged else second_res
+
+
+def _record_dispatch_trace(
+    *,
+    runtime_context: Any,
+    packages: Any,
+    strategy: Any,
+    is_v2: bool,
+    brain_output: Any,
+    standard_cache: Any,
+    pos_mgmt_list: Any,
+    macro_summary: str,
+    full_prompt_text: str,
+    raw_res: Any,
+    t0: float,
+    time_mod: Any,
+    os_mod: Any,
+) -> Optional[str]:
+    """Fail-soft persist CanonicalMarketSnapshot + cycle + decision_items into TraceStore."""
+    try:
+        from astra_backend.trace_store import get_trace_store
+
+        _, _, _, _, build_snapshot_fn = _load_v2_modules()
+        ctx = runtime_context if isinstance(runtime_context, dict) else {}
+        account_key = str(ctx.get("account_key") or "default")
+        venue = str(ctx.get("venue") or os_mod.environ.get("ASTRA_EXCHANGE") or "okx")
+        sim_flag = str(os_mod.environ.get("OKX_SIMULATED") or "").strip().lower() in ("1", "true", "yes")
+        environment = str(ctx.get("environment") or ("simulated" if sim_flag else "live"))
+        trigger_type = str(ctx.get("trigger_type") or "scheduled")
+
+        now_ms = int(_safe_num(ctx.get("as_of_ms"), 0.0) or (time_mod.time() * 1000))
+        usdt_avail_raw = ctx.get("usdt_available")
+        usdt_avail = _safe_num(usdt_avail_raw) if usdt_avail_raw is not None else None
+        snapshot = build_snapshot_fn(
+            account_key=account_key,
+            venue=venue,
+            environment=environment,
+            as_of_ms=now_ms,
+            packages=list(packages or []),
+            active_positions=ctx.get("active_positions") if isinstance(ctx.get("active_positions"), list) else None,
+            pending_orders=ctx.get("pending_orders") if isinstance(ctx.get("pending_orders"), list) else None,
+            usdt_available=usdt_avail,
+            macro_sentiment=ctx.get("macro_sentiment"),
+            news_briefs=ctx.get("news_briefs") if isinstance(ctx.get("news_briefs"), list) else None,
+            memory_lessons=str(ctx.get("trading_memory") or ""),
+            strategy_version_id=strategy.get("id") if isinstance(strategy, dict) else None,
+            trigger_type=trigger_type,
+        )
+
+        usage = raw_res.get("usage") if isinstance(raw_res, dict) and isinstance(raw_res.get("usage"), dict) else {}
+        tokens_in = int(_safe_num(usage.get("prompt_tokens") or usage.get("input_tokens")))
+        tokens_out = int(_safe_num(usage.get("completion_tokens") or usage.get("output_tokens")))
+        details = usage.get("prompt_tokens_details") if isinstance(usage.get("prompt_tokens_details"), dict) else {}
+        tokens_cached = int(_safe_num(details.get("cached_tokens") or usage.get("cache_read_input_tokens")))
+        latency_ms = int(max(0.0, (time_mod.time() - t0) * 1000))
+        prompt_fp = hashlib.sha256(str(full_prompt_text or "").encode("utf-8")).hexdigest()[:24]
+
+        schema_label = None
+        if isinstance(strategy, dict):
+            schema_label = str(strategy.get("schema_version") or ("llm_portfolio_v2" if is_v2 else strategy.get("mode") or "legacy"))
+
+        store = get_trace_store()
+        cycle_id = store.record_cycle(
+            account_key=account_key,
+            venue=venue,
+            environment=environment,
+            trigger_type=trigger_type,
+            as_of_ms=now_ms,
+            snapshot=snapshot,
+            snapshot_hash=snapshot.get("snapshot_hash"),
+            strategy_version_id=strategy.get("id") if isinstance(strategy, dict) else None,
+            strategy_schema=schema_label,
+            prompt_fingerprint=prompt_fp,
+            plan=brain_output if isinstance(brain_output, dict) else None,
+            macro_assessment=macro_summary,
+            status="completed",
+            latency_ms=latency_ms,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            tokens_cached=tokens_cached,
+        )
+
+        pkg_by_inst = {
+            str(p.get("instId") or ""): p
+            for p in (packages or [])
+            if isinstance(p, dict) and p.get("instId")
+        }
+        conflicts_list = (
+            brain_output.get("regime_conflicts")
+            if isinstance(brain_output, dict) and isinstance(brain_output.get("regime_conflicts"), list)
+            else []
+        )
+        conflict_by_inst = {
+            str(c.get("instId") or ""): c
+            for c in conflicts_list
+            if isinstance(c, dict) and c.get("instId")
+        }
+
+        items: List[Dict[str, Any]] = []
+        if isinstance(standard_cache, dict):
+            for inst_id, row in standard_cache.items():
+                if not isinstance(row, dict) or not isinstance(row.get("decision"), dict):
+                    continue
+                dec = row["decision"]
+                act = str(dec.get("action") or "WAIT")
+                pkg = pkg_by_inst.get(str(inst_id), {})
+                if dec.get("gate_blocked"):
+                    item_status = "blocked"
+                elif act in ("BUY_LONG", "SELL_SHORT"):
+                    item_status = "selected"
+                else:
+                    item_status = "wait"
+                items.append({
+                    "item_kind": "entry",
+                    "inst_id": str(inst_id),
+                    "action": act,
+                    "rank": dec.get("portfolio_rank"),
+                    "setup_type": dec.get("playbook"),
+                    "regime_label": pkg.get("market_regime") or pkg.get("market_regime_4state"),
+                    "confidence": dec.get("confidence"),
+                    "calibrated_confidence": dec.get("calibrated_confidence"),
+                    "execution_style": dec.get("execution_style"),
+                    "risk_weight_r": dec.get("risk_weight_r"),
+                    "planned_entry_px": dec.get("entry_price"),
+                    "planned_sl_px": dec.get("stop_loss_price"),
+                    "planned_tp_px": dec.get("take_profit_price"),
+                    "net_rr_after_cost": dec.get("net_rr_after_cost"),
+                    "edge_cost_multiple": dec.get("edge_cost_multiple"),
+                    "thesis_card": dec.get("thesis_card"),
+                    "evidence_refs": dec.get("evidence_refs"),
+                    "conflict_analysis": conflict_by_inst.get(str(inst_id)),
+                    "status": item_status,
+                    "reject_stage": "gate" if dec.get("gate_blocked") else None,
+                    "reject_code": "gate_blocked" if dec.get("gate_blocked") else None,
+                    "reject_detail": dec.get("gate_reason") or None,
+                })
+
+        for pm in (pos_mgmt_list or []):
+            if not isinstance(pm, dict) or not pm.get("instId"):
+                continue
+            pm_flags = {
+                k: pm[k]
+                for k in ("reduce_pct", "reversal_watch", "invalidation_triggered", "reason")
+                if pm.get(k) is not None
+            }
+            items.append({
+                "item_kind": "position_mgmt",
+                "inst_id": str(pm.get("instId")),
+                "action": str(pm.get("action") or "HOLD"),
+                "confidence": pm.get("confidence"),
+                "planned_sl_px": pm.get("suggested_sl_price"),
+                "planned_tp_px": pm.get("suggested_tp1_price"),
+                "conflict_analysis": pm_flags or None,
+                "status": "selected",
+            })
+
+        if items:
+            store.upsert_decision_items(cycle_id, items)
+        return cycle_id
+    except Exception as trace_err:
+        print(f"[AI Brain Batch] ⚠️ TraceStore attribution skipped (non-fatal): {trace_err}")
+        return None
 
 
 def dispatch_llm_and_persist_decisions(*,
@@ -58,6 +295,13 @@ def dispatch_llm_and_persist_decisions(*,
         user_prompt_used = prompt
 
         mode = (strategy or {}).get("mode")
+        is_v2 = bool(
+            strategy
+            and (
+                strategy.get("schema_version") == "llm_portfolio_v2"
+                or mode == "llm_portfolio_v2"
+            )
+        )
         try:
             try:
                 from scripts.risk_constants import trading_parameter as _disp_tp
@@ -186,12 +430,30 @@ def dispatch_llm_and_persist_decisions(*,
                     raise ValueError("LLM veto response root must be an object")
                 brain_output = merge_veto_results(all_signals, parsed_veto, packages)
         else:
+            schema_v2 = None
+            validate_v2_fn = None
+            build_repair_fn = None
+            if is_v2:
+                (
+                    schema_v2,
+                    addendum_fn,
+                    build_repair_fn,
+                    validate_v2_fn,
+                    _,
+                ) = _load_v2_modules()
+                if "PortfolioPlanV2" not in str(sys_prompt_used or ""):
+                    sys_prompt_used = str(sys_prompt_used or "") + addendum_fn()
+
             # Transparent check: is Multi-Agent Council enabled?
             council_enabled = False
             try:
                 from astra_backend.council_manager import load_council_config, execute_council_debate
                 c_cfg = load_council_config()
-                council_enabled = not strategy and bool(c_cfg.get("enabled"))
+                council_enabled = (
+                    bool(strategy.get("council_enabled"))
+                    if strategy
+                    else bool(c_cfg.get("enabled"))
+                )
             except Exception:
                 council_enabled = False
 
@@ -205,12 +467,25 @@ def dispatch_llm_and_persist_decisions(*,
                     # 这里把本轮真实运行上下文交给委员会，让席位提示词与交易提示词同源渲染。
                     brain_output, council_transcript = execute_council_debate(
                         market_prompt=prompt,
-                        original_system_prompt=effective_system_prompt,
+                        original_system_prompt=sys_prompt_used,
                         timeout=float(c_cfg.get("timeout_seconds", 240.0)),
                         runtime_context=runtime_context,
                     )
                     if brain_output is not None:
                         content = json.dumps(brain_output, ensure_ascii=False)
+                        if is_v2 and validate_v2_fn is not None and isinstance(brain_output, dict):
+                            ctx = runtime_context if isinstance(runtime_context, dict) else {}
+                            usdt_val = _safe_num(ctx.get("usdt_available")) or None
+                            brain_output, _ = validate_v2_fn(
+                                brain_output,
+                                packages=packages,
+                                active_inst_ids=active_inst_ids,
+                                usdt_available=usdt_val,
+                                min_leverage=int(_safe_num(ctx.get("min_leverage")) or 2),
+                                max_leverage=int(_safe_num(ctx.get("max_leverage")) or 5),
+                                min_net_rr=_safe_num(ctx.get("min_net_rr")) or 1.2,
+                                strict_v2=False,
+                            )
                     council_status = {
                         "ran": True,
                         "duration_ms": int(council_transcript.get("total_duration_ms") or 0),
@@ -230,10 +505,22 @@ def dispatch_llm_and_persist_decisions(*,
 
             if brain_output is None:
                 print(f"[AI Brain Batch] 🚀 正在发起单次全市场大模型宏观决策推演 ({model_name} / {api_format} / 思考上限 {thinking_timeout:.0f}s)...")
+                req_response_format: Dict[str, Any] = (
+                    {
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "portfolio_plan_v2",
+                            "strict": False,
+                            "schema": schema_v2,
+                        },
+                    }
+                    if is_v2 and schema_v2 is not None
+                    else {"type": "json_object"}
+                )
                 if execute_llm_request:
                     content, _, usage_dict, _ = execute_llm_request(
                         messages=[
-                            {"role": "system", "content": effective_system_prompt},
+                            {"role": "system", "content": sys_prompt_used},
                             {"role": "user", "content": prompt}
                         ],
                         model=model_name,
@@ -242,7 +529,7 @@ def dispatch_llm_and_persist_decisions(*,
                         api_format=api_format,
                         reasoning_effort=effort,
                         temperature=0.2,
-                        response_format={"type": "json_object"},
+                        response_format=req_response_format,
                         timeout=thinking_timeout,
                         **({"allow_fallback": False} if strategy else {}),
                     )
@@ -251,11 +538,11 @@ def dispatch_llm_and_persist_decisions(*,
                     payload = {
                         "model": model_name,
                         "messages": [
-                            {"role": "system", "content": effective_system_prompt},
+                            {"role": "system", "content": sys_prompt_used},
                             {"role": "user", "content": prompt}
                         ],
                         "temperature": 0.2,
-                        "response_format": {"type": "json_object"}
+                        "response_format": req_response_format
                     }
                     if effort not in ("none", "auto"):
                         payload["reasoning_effort"] = effort
@@ -269,20 +556,80 @@ def dispatch_llm_and_persist_decisions(*,
                         content = res["choices"][0]["message"]["content"].strip()
                         raw_res = res
 
-                if content.startswith("```json"): content = content[7:]
-                if content.startswith("```"): content = content[3:]
-                if content.endswith("```"): content = content[:-3]
-
-                try:
-                    brain_output = json.loads(content.strip())
-                except ValueError as parse_error:
-                    # 容错修复常见 JSON 格式问题；修不动时抛出原始错误以维持 fail-closed
+                if not is_v2 or validate_v2_fn is None:
+                    brain_output = _parse_brain_json(
+                        content, json_mod=json, repair_fn=repair_json_object
+                    )
+                else:
+                    ctx = runtime_context if isinstance(runtime_context, dict) else {}
+                    usdt_val = _safe_num(ctx.get("usdt_available")) or None
+                    min_lev = int(_safe_num(ctx.get("min_leverage")) or 2)
+                    max_lev = int(_safe_num(ctx.get("max_leverage")) or 5)
+                    min_nrr = _safe_num(ctx.get("min_net_rr")) or 1.2
+                    validation_errors: List[str] = []
+                    parse_err: Optional[Exception] = None
                     try:
-                        brain_output, _repair_report = repair_json_object(content=content)
-                    except ValueError:
-                        raise parse_error
-                if not isinstance(brain_output, dict):
-                    raise ValueError("LLM response root must be an object")
+                        parsed_v2 = _parse_brain_json(
+                            content, json_mod=json, repair_fn=repair_json_object
+                        )
+                        norm_v2, validation_errors = validate_v2_fn(
+                            parsed_v2,
+                            packages=packages,
+                            active_inst_ids=active_inst_ids,
+                            usdt_available=usdt_val,
+                            min_leverage=min_lev,
+                            max_leverage=max_lev,
+                            min_net_rr=min_nrr,
+                            strict_v2=True,
+                        )
+                        if not validation_errors:
+                            brain_output = norm_v2
+                    except Exception as first_err:
+                        parse_err = first_err
+                        validation_errors = [str(first_err)]
+
+                    if brain_output is None:
+                        if execute_llm_request and build_repair_fn is not None:
+                            repair_user_prompt = build_repair_fn(validation_errors, content)
+                            print(f"[AI Brain Batch] 🔁 PortfolioPlanV2 触发 1 次结构修复重推 (errors={len(validation_errors)})...")
+                            retry_content, _, retry_usage, _ = execute_llm_request(
+                                messages=[
+                                    {"role": "system", "content": sys_prompt_used},
+                                    {"role": "user", "content": repair_user_prompt},
+                                ],
+                                model=model_name,
+                                base_url=base_url,
+                                api_key=api_key,
+                                api_format=api_format,
+                                reasoning_effort=effort,
+                                temperature=0.1,
+                                response_format=req_response_format,
+                                timeout=thinking_timeout,
+                                **({"allow_fallback": False} if strategy else {}),
+                            )
+                            content = retry_content
+                            retry_raw = {"usage": retry_usage} if isinstance(retry_usage, dict) else {}
+                            raw_res = _merge_raw_usage(raw_res, retry_raw)
+                            parsed_retry = _parse_brain_json(
+                                content, json_mod=json, repair_fn=repair_json_object
+                            )
+                            norm_retry, validation_errors = validate_v2_fn(
+                                parsed_retry,
+                                packages=packages,
+                                active_inst_ids=active_inst_ids,
+                                usdt_available=usdt_val,
+                                min_leverage=min_lev,
+                                max_leverage=max_lev,
+                                min_net_rr=min_nrr,
+                                strict_v2=True,
+                            )
+                            if validation_errors:
+                                print(f"[AI Brain Batch] ⚠️ PortfolioPlanV2 修复后仍有告警，启用归一化兜底: {validation_errors[:3]}")
+                            brain_output = norm_retry
+                        elif parse_err is not None:
+                            raise parse_err
+                        else:
+                            brain_output = norm_v2
         decisions_dict = brain_output.get("decisions", {})
         pos_mgmt_list = brain_output.get("position_management", [])
         macro_summary = str(brain_output.get("macro_assessment", "宏观中性震荡"))[:120]
@@ -318,8 +665,36 @@ def dispatch_llm_and_persist_decisions(*,
         )
         if strategy:
             for row in standard_cache.values():
-                row["decision"].update(strategy_version=strategy["id"], strategy_mode=mode,
-                                       strategy_exit_policy=strategy["exit_policy"])
+                if isinstance(row, dict) and isinstance(row.get("decision"), dict):
+                    row["decision"].update(
+                        strategy_version=strategy.get("id"),
+                        strategy_mode=mode,
+                        strategy_exit_policy=strategy.get("exit_policy"),
+                    )
+
+        full_prompt_text = _build_effective_prompt_text(
+            effective_system_prompt=sys_prompt_used, policy_version=policy_version,
+            time_str=time_str, prompt=user_prompt_used)
+
+        cycle_id = _record_dispatch_trace(
+            runtime_context=runtime_context,
+            packages=packages,
+            strategy=strategy,
+            is_v2=is_v2,
+            brain_output=brain_output,
+            standard_cache=standard_cache,
+            pos_mgmt_list=pos_mgmt_list,
+            macro_summary=macro_summary,
+            full_prompt_text=full_prompt_text,
+            raw_res=raw_res,
+            t0=t0,
+            time_mod=time,
+            os_mod=os,
+        )
+        if cycle_id and isinstance(standard_cache, dict):
+            for row in standard_cache.values():
+                if isinstance(row, dict) and isinstance(row.get("decision"), dict):
+                    row["decision"]["cycle_id"] = cycle_id
 
         # 整档覆盖与 trader 的 venue-decision 读-改-写互斥
         # （astra_backend.file_locks，同锁文件路径即同临界区），防互相回退。
@@ -331,14 +706,12 @@ def dispatch_llm_and_persist_decisions(*,
             "time_str": time_str,
             "policy_version": policy_version,
             "policy_hash": policy_hash,
-            **({"strategy_version": strategy["id"]} if strategy else {}),
+            **({"strategy_version": strategy.get("id")} if strategy else {}),
+            **({"cycle_id": cycle_id} if cycle_id else {}),
             "instructions": pos_mgmt_list
         })
 
         # Record durable history for Web Audit
-        full_prompt_text = _build_effective_prompt_text(
-            effective_system_prompt=sys_prompt_used, policy_version=policy_version,
-            time_str=time_str, prompt=user_prompt_used)
         history_record = _build_history_record(
             time_str=time_str, policy_version=policy_version, policy_hash=policy_hash,
             policy_snapshot=policy_snapshot, policy_summary=policy_summary,
@@ -348,8 +721,13 @@ def dispatch_llm_and_persist_decisions(*,
                                 if isinstance(brain_output, dict) else None),
             packages=packages, standard_cache=standard_cache,
         )
-        if strategy:
-            history_record.update(strategy_version=strategy["id"], strategy_mode=mode)
+        if isinstance(history_record, dict):
+            if strategy:
+                history_record.update(strategy_version=strategy.get("id"), strategy_mode=mode)
+            if cycle_id:
+                history_record["cycle_id"] = cycle_id
+            if isinstance(brain_output, dict) and brain_output.get("regime_conflicts"):
+                history_record["regime_conflicts"] = brain_output["regime_conflicts"]
 
         history_list = []
         if os.path.exists(AI_DECISION_HISTORY_FILE):
@@ -379,7 +757,7 @@ def dispatch_llm_and_persist_decisions(*,
         return standard_cache
 
     except Exception as e:
-        if not strategy or strategy["mode"] != "quant":
+        if not strategy or strategy.get("mode") != "quant":
             telemetry.finish("failed", error=e)
         print(f"[AI Brain Batch] Error in batch inference: {e}")
         _record_cycle_health("failed", str(e))

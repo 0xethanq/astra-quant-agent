@@ -61,9 +61,17 @@ def _parse_llm_response(target_format: str, res_json: Dict[str, Any]) -> Tuple[s
 
     # Protocol 1: Claude Messages Response
     if target_format == "claude_messages":
-        text_chunks = [c.get("text", "") for c in res_json.get("content", []) if c.get("type") == "text"]
-        thinking_chunks = [c.get("thinking", "") for c in res_json.get("content", []) if c.get("type") == "thinking"]
+        blocks = res_json.get("content", []) or []
+        text_chunks = [c.get("text", "") for c in blocks if isinstance(c, dict) and c.get("type") == "text"]
+        thinking_chunks = [c.get("thinking", "") for c in blocks if isinstance(c, dict) and c.get("type") == "thinking"]
+        tool_inputs = [
+            c.get("input")
+            for c in blocks
+            if isinstance(c, dict) and c.get("type") == "tool_use" and isinstance(c.get("input"), dict)
+        ]
         content = "".join(text_chunks).strip()
+        if not content and tool_inputs:
+            content = json.dumps(tool_inputs[0], ensure_ascii=False)
         reasoning_content = "\n".join(thinking_chunks).strip()
         if not usage:
             usage = {
@@ -132,11 +140,14 @@ def _parse_llm_response(target_format: str, res_json: Dict[str, Any]) -> Tuple[s
     if isinstance(input_t, (int, float)) and input_t > 0 and usage.get("cached_tokens") is not None:
         usage["cache_hit_ratio"] = round(float(usage["cached_tokens"]) / float(input_t) * 100.0, 1)
 
-    # 截断显性化：Responses 用 status/incomplete_details，Chat 用 finish_reason=length。
+    # 截断显性化：Responses 用 status/incomplete_details，Chat 用 finish_reason=length，Claude 用 stop_reason=max_tokens。
     # 只做标注、不改控制流 —— 硬门禁仍是决策层的 JSON 校验。
     if target_format == "openai_responses":
         status = str(res_json.get("status") or "").strip().lower()
         usage["truncated"] = bool(status and status not in ("completed", "success"))
+    elif target_format == "claude_messages":
+        stop_reason = str(res_json.get("stop_reason") or "").strip().lower()
+        usage["truncated"] = stop_reason == "max_tokens"
     else:
         finish = str((res_json.get("choices") or [{}])[0].get("finish_reason") or "").strip().lower()
         usage["truncated"] = finish == "length"
@@ -196,9 +207,10 @@ def build_request_spec(
         system_chunks = [m["content"] for m in messages if m.get("role") == "system"]
         chat_messages = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") != "system"]
 
+        claude_max_out = max(int(max_tokens or 8192), 8192)
         payload: Dict[str, Any] = {
             "model": model,
-            "max_tokens": max_tokens,
+            "max_tokens": claude_max_out,
             "messages": chat_messages,
         }
         if system_chunks:
@@ -230,7 +242,7 @@ def build_request_spec(
             }
             budget = budget_map[effort]
             payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
-            payload["max_tokens"] = budget + max_tokens
+            payload["max_tokens"] = budget + claude_max_out
         elif effort == "none":
             payload["thinking"] = {"type": "disabled"}
             if temperature is not None:
@@ -238,6 +250,24 @@ def build_request_spec(
         else:
             if temperature is not None:
                 payload["temperature"] = temperature
+
+        if response_format and response_format.get("type") == "json_schema":
+            js = response_format.get("json_schema") if isinstance(response_format.get("json_schema"), dict) else {}
+            tool_name = str(js.get("name") or "structured_output").strip() or "structured_output"
+            schema_obj = js.get("schema") if isinstance(js.get("schema"), dict) else {"type": "object"}
+            payload["tools"] = [
+                {
+                    "name": tool_name,
+                    "description": "Emit structured JSON response strictly matching the schema.",
+                    "input_schema": schema_obj,
+                }
+            ]
+            # Anthropic rejects forced tool_choice when extended thinking is active; auto lets thinking complete cleanly.
+            payload["tool_choice"] = (
+                {"type": "auto"}
+                if isinstance(payload.get("thinking"), dict) and payload["thinking"].get("type") == "enabled"
+                else {"type": "tool", "name": tool_name}
+            )
 
         return endpoint, headers, payload
 
@@ -260,8 +290,20 @@ def build_request_spec(
             "input": messages,
             "user": affinity_id,
         }
-        if response_format and response_format.get("type") == "json_object":
-            payload["text"] = {"format": {"type": "json_object"}}
+        if response_format:
+            rf_type = str(response_format.get("type") or "").strip()
+            if rf_type == "json_schema":
+                js = response_format.get("json_schema") if isinstance(response_format.get("json_schema"), dict) else {}
+                payload["text"] = {
+                    "format": {
+                        "type": "json_schema",
+                        "name": str(js.get("name") or "structured_output"),
+                        "schema": js.get("schema") if isinstance(js.get("schema"), dict) else {"type": "object"},
+                        "strict": bool(js.get("strict", False)),
+                    }
+                }
+            elif rf_type == "json_object":
+                payload["text"] = {"format": {"type": "json_object"}}
         if effort in ("max", "xhigh", "high", "medium", "low", "minimal"):
             payload["reasoning"] = {"effort": effort}
 
@@ -381,15 +423,25 @@ def _attempt_llm_call(
         if (
             exc.code == 400
             and cand.get("api_format", "openai_chat") == "openai_chat"
-            and any(kw in err_b.lower() for kw in ["reasoning_effort", "temperature", "response_format", "invalid parameter"])
+            and any(kw in err_b.lower() for kw in ["reasoning_effort", "temperature", "response_format", "json_schema", "invalid parameter"])
         ):
             _err_low = err_b.lower()
             fb_payload = dict(payload)
             _stripped = False
-            for _opt_key in ("reasoning_effort", "temperature", "response_format"):
+            if (
+                isinstance(fb_payload.get("response_format"), dict)
+                and fb_payload["response_format"].get("type") == "json_schema"
+                and ("json_schema" in _err_low or "response_format" in _err_low)
+            ):
+                fb_payload["response_format"] = {"type": "json_object"}
+                _stripped = True
+            for _opt_key in ("reasoning_effort", "temperature"):
                 if _opt_key in _err_low and _opt_key in fb_payload:
                     fb_payload.pop(_opt_key, None)
                     _stripped = True
+            if "response_format" in _err_low and not _stripped and "response_format" in fb_payload:
+                fb_payload.pop("response_format", None)
+                _stripped = True
             if not _stripped or "invalid parameter" in _err_low:
                 for _opt_key in ("reasoning_effort", "temperature", "response_format"):
                     fb_payload.pop(_opt_key, None)

@@ -61,7 +61,7 @@ def normalize_position_management(pos_mgmt_list, active_inst_ids, *, safe_float)
             continue
         seen_positions.add(inst_id)
         action = str(item.get("action", "HOLD")).upper()
-        if action not in {"HOLD", "CLOSE_MARKET", "UPDATE_SL", "UPDATE_TP", "UPDATE_SL_TP"}:
+        if action not in {"HOLD", "CLOSE_MARKET", "REDUCE_PARTIAL", "UPDATE_SL", "UPDATE_TP", "UPDATE_SL_TP"}:
             action = "HOLD"
         confidence = max(0.0, min(100.0, safe_float(item.get("confidence"))))
         suggested_sl = safe_float(item.get("suggested_sl_price"))
@@ -72,7 +72,7 @@ def normalize_position_management(pos_mgmt_list, active_inst_ids, *, safe_float)
         if action not in {"UPDATE_TP", "UPDATE_SL_TP"}:
             suggested_tp1 = 0.0
             suggested_tp2 = 0.0
-        validated.append({
+        entry = {
             "instId": inst_id,
             "action": action,
             "suggested_sl_price": suggested_sl,
@@ -80,7 +80,17 @@ def normalize_position_management(pos_mgmt_list, active_inst_ids, *, safe_float)
             "suggested_tp2_price": suggested_tp2,
             "confidence": confidence,
             "reason": str(item.get("reason", "模型未提供持仓理由"))[:120]
-        })
+        }
+        if action == "REDUCE_PARTIAL":
+            rp_val = safe_float(item.get("reduce_pct"))
+            if rp_val <= 0.0:
+                rp_val = 0.50
+            entry["reduce_pct"] = round(max(0.25, min(0.75, rp_val)), 2)
+        if action == "CLOSE_MARKET" and bool(item.get("reversal_watch")):
+            entry["reversal_watch"] = True
+        if bool(item.get("invalidation_triggered")):
+            entry["invalidation_triggered"] = True
+        validated.append(entry)
 
     for inst_id in sorted(active_inst_ids - seen_positions):
         validated.append({

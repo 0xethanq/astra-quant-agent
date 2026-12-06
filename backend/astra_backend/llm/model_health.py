@@ -1,10 +1,16 @@
 """模型条目静态结构自检（离线校验密钥、供应商引用、API 格式与自定义路径；三态 dead/warn/ok，不发网络请求）。"""
 from __future__ import annotations
 
+import json
+import os
+import sqlite3
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+
+_ROOT = Path(__file__).resolve().parents[2]
 
 #: 由**协议格式**决定的端点路径。这些值写在条目上不影响行为（transport 会主动清空），
 #: 只有"非标准自定义路径"才真的覆盖端点 —— 故后者才值得提示。
@@ -178,17 +184,73 @@ def dead_model_ids(report: Dict[str, Any]) -> List[str]:
     return out
 
 
-# ── 运行时滑动窗口熔断器（防死模型在连续周期内反复拖垮 120s 预算）───────────────
+# ── 运行时滑动窗口熔断器（内存 + SQLite 持久化，防重启清零后反复拖垮超时预算）─────
 _CIRCUIT_LOCK = threading.Lock()
 _CIRCUIT_WINDOWS: Dict[str, deque] = {}
 _CIRCUIT_OPEN_UNTIL: Dict[str, float] = {}
 
 
+def _circuit_db_path() -> Path:
+    explicit = str(os.environ.get("ASTRA_GATEWAY_DB") or "").strip()
+    if explicit:
+        return Path(explicit)
+    data_dir = str(os.environ.get("ASTRA_DATA_DIR") or "").strip()
+    if data_dir:
+        return Path(data_dir) / "astra_gateway.db"
+    return _ROOT / "data" / "astra_gateway.db"
+
+
+def _connect_circuit_db() -> sqlite3.Connection:
+    db_path = _circuit_db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=3.0)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS model_health (
+            model_id TEXT PRIMARY KEY,
+            fail_timestamps_json TEXT NOT NULL,
+            open_until REAL,
+            updated_at REAL NOT NULL
+        )"""
+    )
+    return conn
+
+
+def _persist_circuit_state(key: str, fails: Sequence[float], open_until: Optional[float], ts: float) -> None:
+    try:
+        conn = _connect_circuit_db()
+        try:
+            if not fails and open_until is None:
+                conn.execute("DELETE FROM model_health WHERE model_id = ?", (key,))
+            else:
+                conn.execute(
+                    """INSERT OR REPLACE INTO model_health (model_id, fail_timestamps_json, open_until, updated_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (key, json.dumps(list(fails)), open_until, ts),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
 def reset_runtime_circuits() -> None:
-    """清空所有运行态熔断计数（主要用于单元测试隔离）。"""
+    """清空所有运行态与持久化熔断计数（主要用于单元测试隔离）。"""
     with _CIRCUIT_LOCK:
         _CIRCUIT_WINDOWS.clear()
         _CIRCUIT_OPEN_UNTIL.clear()
+        try:
+            db_path = _circuit_db_path()
+            if db_path.exists():
+                conn = _connect_circuit_db()
+                try:
+                    conn.execute("DELETE FROM model_health")
+                    conn.commit()
+                finally:
+                    conn.close()
+        except Exception:
+            pass
 
 
 def record_runtime_outcome(
@@ -200,37 +262,79 @@ def record_runtime_outcome(
     cooldown_s: float = 180.0,
     now: Optional[float] = None,
 ) -> None:
-    """记录单个模型调用成败；连续或滑窗内累计 `threshold` 次失败则短熔断 `cooldown_s` 秒。"""
+    """记录单个模型调用成败；连续或滑窗内累计 `threshold` 次失败则持久熔断 `cooldown_s` 秒。"""
     key = str(model_id or "").strip()
     if not key:
         return
-    ts = float(now if now is not None else time.monotonic())
+    ts = float(now if now is not None else time.time())
     with _CIRCUIT_LOCK:
         if ok:
             _CIRCUIT_WINDOWS.pop(key, None)
             _CIRCUIT_OPEN_UNTIL.pop(key, None)
+            _persist_circuit_state(key, (), None, ts)
             return
         win = _CIRCUIT_WINDOWS.get(key)
-        if win is None or win.maxlen != max(1, int(window_size)):
-            win = deque(maxlen=max(1, int(window_size)))
+        maxlen = max(1, int(window_size))
+        if win is None or win.maxlen != maxlen:
+            # Cold-start hydration from SQLite when process restarted between cycles
+            seeded: List[float] = []
+            try:
+                db_path = _circuit_db_path()
+                if db_path.exists():
+                    conn = _connect_circuit_db()
+                    try:
+                        row = conn.execute(
+                            "SELECT fail_timestamps_json FROM model_health WHERE model_id = ?",
+                            (key,),
+                        ).fetchone()
+                        if row and row[0]:
+                            loaded = json.loads(row[0])
+                            if isinstance(loaded, list):
+                                seeded = [float(x) for x in loaded]
+                    finally:
+                        conn.close()
+            except Exception:
+                seeded = []
+            win = deque(seeded, maxlen=maxlen)
             _CIRCUIT_WINDOWS[key] = win
         win.append(ts)
+        open_until = _CIRCUIT_OPEN_UNTIL.get(key)
         if len(win) >= max(1, int(threshold)):
-            _CIRCUIT_OPEN_UNTIL[key] = ts + max(1.0, float(cooldown_s))
+            open_until = ts + max(1.0, float(cooldown_s))
+            _CIRCUIT_OPEN_UNTIL[key] = open_until
+        _persist_circuit_state(key, list(win), open_until, ts)
 
 
 def is_model_circuit_open(model_id: str, *, now: Optional[float] = None) -> bool:
-    """检查模型当前是否处于运行态熔断冷却窗口内；过期后自动半开恢复。"""
+    """检查模型当前是否处于运行态/持久化熔断冷却窗口内；过期后自动半开恢复。"""
     key = str(model_id or "").strip()
     if not key:
         return False
-    ts = float(now if now is not None else time.monotonic())
+    ts = float(now if now is not None else time.time())
     with _CIRCUIT_LOCK:
         until = _CIRCUIT_OPEN_UNTIL.get(key)
+        if until is None:
+            try:
+                db_path = _circuit_db_path()
+                if db_path.exists():
+                    conn = _connect_circuit_db()
+                    try:
+                        row = conn.execute(
+                            "SELECT open_until, fail_timestamps_json FROM model_health WHERE model_id = ?",
+                            (key,),
+                        ).fetchone()
+                        if row and row[0] is not None:
+                            until = float(row[0])
+                            _CIRCUIT_OPEN_UNTIL[key] = until
+                    finally:
+                        conn.close()
+            except Exception:
+                until = None
         if until is None:
             return False
         if ts >= until:
             _CIRCUIT_OPEN_UNTIL.pop(key, None)
             _CIRCUIT_WINDOWS.pop(key, None)
+            _persist_circuit_state(key, (), None, ts)
             return False
         return True

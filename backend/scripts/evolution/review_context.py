@@ -174,7 +174,7 @@ def repair_json_object(*, content):
     report["dropped_trailing_commas"] = dropped
     parsed = json.loads(body)
     if not isinstance(parsed, dict):
-        parsed = {}
+        raise ValueError(f"Repaired JSON root must be an object, got {type(parsed).__name__}")
     return parsed, report
 
 
