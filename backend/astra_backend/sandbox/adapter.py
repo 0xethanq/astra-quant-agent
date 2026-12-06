@@ -911,7 +911,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         c = self._current_candles.get(base)
         cur_px = float(c.get("close", 0) if c else pos.get("mark_price") or pos["entry_price"])
         side_l = pos["posSide"].lower()
-        fill_px = cur_px * (1.0 - self.slippage) if side_l == "long" else cur_px * (1.0 + self.slippage)
+        fill_px = self._market_exit_price(cur_px, side_l)
         self._settle_partial_close(pos, close_amt, fill_px, exit_reason=exit_reason, trigger_px=cur_px)
         for algo in self.list_protective_orders(base):
             if algo.get("pos_side") == side_l:
@@ -988,6 +988,9 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 changed = True
         return changed
 
+    def _market_exit_price(self, price: float, pos_side: str) -> float:
+        return price * (1.0 - self.slippage if pos_side == "long" else 1.0 + self.slippage)
+
     def fast_close_position(
         self,
         symbol: str,
@@ -1007,8 +1010,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         cur_px = float(c.get("close", 0) if c else 1.0)
         results = []
         for k in matching_keys:
-            direction = self._positions[k]["posSide"].lower()
-            fill_px = cur_px * (1.0 - self.slippage) if direction == "long" else cur_px * (1.0 + self.slippage)
+            fill_px = self._market_exit_price(cur_px, self._positions[k]["posSide"].lower())
             res = self._close_virtual_position(k, fill_px, exit_reason=exit_reason, trigger_px=cur_px)
             results.append(res)
         return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "result": results}

@@ -16,7 +16,7 @@ r"""strategy 路由拆分对拍门（结构整理 B8·第九十六刀）。
    policy → prompts）抽出的列表**逐项相等**；
 2. **实时**：真正 import 应用取 OpenAPI 规格，比对 `(路径, 方法)` 集合
    （接口面）与 tags（`["strategy"]`，且**不得重复**）；
-3. **聚合顺序**：`__init__.py` 的 include 顺序必须与文档一致。
+3. **聚合顺序**：`__init__.py` 保留原三组路由的相对顺序，并在末尾挂载策略工作台。
 
 > 本门第一版就抓到一个真 bug：`FunctionDef.lineno` 指向 `def` 行而**不含装饰器行**，
 > 于是每个子模块的**首个处理器装饰器被切掉**，5 条路由静默消失。
@@ -44,7 +44,30 @@ sys.path.insert(0, str(ROOT))
 PRE = "386f24b"                      # 本刀动工前最后提交（第九十五刀收口）
 BASELINE = "astra_backend/routers/strategy.py"
 PKG = ROOT / "astra_backend" / "routers" / "strategy"
-INCLUDE_ORDER = ("council", "policy", "prompts")
+LEGACY_INCLUDE_ORDER = ("council", "policy", "prompts")
+INCLUDE_ORDER = (*LEGACY_INCLUDE_ORDER, "workbench")
+WORKBENCH_PREFIX = "/api/v1/admin/strategy-workbench"
+WORKBENCH_ROUTES = {
+    ("", "GET"),
+    ("/diff", "GET"),
+    ("/versions/{version_id}", "GET"),
+    ("/versions", "POST"),
+    ("/activation", "POST"),
+    ("/rollback", "POST"),
+    ("/risk-overrides", "GET"),
+    ("/risk-overrides", "PUT"),
+    ("/replays", "POST"),
+    ("/replays/{job_id}", "GET"),
+    ("/replays/{job_id}/attribution", "GET"),
+    ("/golden-scenarios", "GET"),
+    ("/golden-scenarios/{scenario_id}/compare", "POST"),
+    ("/shadow", "GET"),
+    ("/shadow/start", "POST"),
+    ("/shadow/stop", "POST"),
+    ("/trace/cycles", "GET"),
+    ("/trace/cycles/{cycle_id}", "GET"),
+    ("/trace/positions/{position_uid}", "GET"),
+}
 
 #: 2026-10 显式移除的整段子路由（决策插件 CRUD + 沙箱试跑，共 8 条）。
 #: 按前缀摘除而不是逐条列 8 个元组：移除的粒度就是"整个子路由"，逐条列会让
@@ -98,7 +121,7 @@ class StrategyRouterSplitTest(unittest.TestCase):
         self.assertEqual(len(want), 35 - REMOVED_ROUTE_COUNT)
 
         got = []
-        for name in INCLUDE_ORDER:
+        for name in LEGACY_INCLUDE_ORDER:
             got.extend(_routes_in((PKG / f"{name}.py").read_text(encoding="utf-8")))
         self.assertEqual(got[:len(want)], want,
                          "剩余路由表（路径/方法/处理器名/顺序）与拆分前不一致")
@@ -127,6 +150,18 @@ class StrategyRouterSplitTest(unittest.TestCase):
         self.assertEqual(len(live), 35 - REMOVED_ROUTE_COUNT)
         self.assertEqual(tags, {("strategy",): 35 - REMOVED_ROUTE_COUNT},
                          "tags 必须恰好一处 ['strategy']（两处都加会重复）")
+
+    def test_workbench_openapi_route_surface(self):
+        from astra_backend.app import app
+
+        paths = app.openapi()["paths"]
+        workbench = {
+            (path.removeprefix(WORKBENCH_PREFIX), method.upper()): operation.get("tags")
+            for path, operations in paths.items()
+            if path.startswith(WORKBENCH_PREFIX)
+            for method, operation in operations.items()
+        }
+        self.assertEqual(workbench, {route: ["strategy"] for route in WORKBENCH_ROUTES})
 
     def test_aggregator_include_order_is_documented_order(self):
         src = (PKG / "__init__.py").read_text(encoding="utf-8")
