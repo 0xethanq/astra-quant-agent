@@ -1,5 +1,6 @@
 """Single-owner ASTRA Gateway delivery worker."""
 from __future__ import annotations
+from concurrent.futures import Future, ThreadPoolExecutor
 import os
 import re
 import signal
@@ -52,6 +53,21 @@ def log(message: str) -> None:
     stamp = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
     with LOG_FILE.open("a", encoding="utf-8") as handle:
         handle.write(f"[{stamp}] {message}\n")
+
+
+def _deliver_one(store: GatewayStore, delivery: dict[str, object]) -> None:
+    """Execute one notification delivery inside the dedicated delivery worker pool."""
+    try:
+        result = NotificationChannelAdapter(str(delivery["channel"])).send(format_message(delivery))
+        if result.success:
+            store.complete(int(delivery["id"]), result.status, result.detail)
+            log(f"{result.status} event={delivery['event_id']} channel={delivery['channel']} detail={result.detail}")
+        else:
+            store.fail(int(delivery["id"]), int(delivery["attempts"]), result.detail)
+            log(f"delivery failed event={delivery['event_id']} channel={delivery['channel']} detail={result.detail}")
+    except Exception as exc:
+        store.fail(int(delivery["id"]), int(delivery["attempts"]), str(exc))
+        log(f"delivery exception event={delivery['event_id']} channel={delivery['channel']} type={type(exc).__name__}")
 
 
 def stop(*_: object) -> None:
@@ -134,39 +150,39 @@ def run() -> None:
         write_heartbeat()
         _prune_job_history(store)                       # 启动清一次
         _next_prune_at = time.time() + PRUNE_INTERVAL_SECONDS
-        while RUNNING:
-            # 存活心跳：只要循环还在转就保持新鲜，供容器看护判定"循环是否卡死"。
-            write_heartbeat()
-            # 每轮至多投递 1 条通知任务，避免积压串行重试阻塞 scheduler.tick() 调度节拍
-            launched = scheduler.tick()
-            for job_name in launched:
-                log(f"scheduled job={job_name}")
-            try:
-                # 缓存预热默认关闭；仅当 ASTRA_CACHE_WARMUP_MODE=jit 时执行预热
-                from astra_gateway.cache_warmer import check_and_warmup_cache
-                check_and_warmup_cache()
-            except Exception:
-                pass
-            if time.time() >= _next_prune_at:           # 之后每 6 小时一次
-                _next_prune_at = time.time() + PRUNE_INTERVAL_SECONDS
-                _prune_job_history(store)
-            deliveries = store.claim_due(1)
-            if not deliveries:
-                time.sleep(1)
-                continue
-            delivery = deliveries[0]
-            try:
-                result = NotificationChannelAdapter(str(delivery["channel"])).send(format_message(delivery))
-                if result.success:
-                    store.complete(int(delivery["id"]), result.status, result.detail)
-                    log(f"{result.status} event={delivery['event_id']} channel={delivery['channel']} detail={result.detail}")
-                else:
-                    store.fail(int(delivery["id"]), int(delivery["attempts"]), result.detail)
-                    log(f"delivery failed event={delivery['event_id']} channel={delivery['channel']} detail={result.detail}")
-            except Exception as exc:
-                store.fail(int(delivery["id"]), int(delivery["attempts"]), str(exc))
-                log(f"delivery exception event={delivery['event_id']} channel={delivery['channel']} type={type(exc).__name__}")
-        scheduler.shutdown()
+        delivery_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="astra-delivery")
+        housekeep_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="astra-housekeep")
+        delivery_future: Future[None] | None = None
+        prune_future: Future[None] | None = None
+        try:
+            while RUNNING:
+                # 存活心跳：只要循环还在转就保持新鲜，供容器看护判定"循环是否卡死"。
+                write_heartbeat()
+                # 每轮至多投递 1 条通知任务，并通过单线程执行器异步派发，避免慢 webhook/VACUUM 阻塞 scheduler.tick()
+                launched = scheduler.tick()
+                for job_name in launched:
+                    log(f"scheduled job={job_name}")
+                try:
+                    # 缓存预热默认关闭；仅当 ASTRA_CACHE_WARMUP_MODE=jit 时执行预热
+                    from astra_gateway.cache_warmer import check_and_warmup_cache
+                    check_and_warmup_cache()
+                except Exception:
+                    pass
+                if time.time() >= _next_prune_at and (prune_future is None or prune_future.done()):
+                    _next_prune_at = time.time() + PRUNE_INTERVAL_SECONDS
+                    prune_future = housekeep_pool.submit(_prune_job_history, store)
+                if delivery_future is not None and not delivery_future.done():
+                    time.sleep(1)
+                    continue
+                deliveries = store.claim_due(1)
+                if not deliveries:
+                    time.sleep(1)
+                    continue
+                delivery_future = delivery_pool.submit(_deliver_one, store, deliveries[0])
+        finally:
+            scheduler.shutdown()
+            delivery_pool.shutdown(wait=True)
+            housekeep_pool.shutdown(wait=True)
         log("gateway worker stopped")
     finally:
         lock_guard.release()

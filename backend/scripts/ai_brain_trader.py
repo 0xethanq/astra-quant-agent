@@ -910,6 +910,25 @@ def execute_batch_ai_brain_cycle(
             current_time_str=time_str, usdt_available=usdt_available, runtime_context_out=runtime_context,
             policy_snapshot=policy_snapshot, **({"strategy": strategy} if strategy else {}),
         )
+        try:
+            from astra_backend.strategy_workbench import account_key as _wb_account_key
+            runtime_context.setdefault("account_key", _wb_account_key())
+        except Exception:
+            runtime_context.setdefault("account_key", "default")
+        try:
+            from astra_backend.editions import active_venue as _ed_active_venue
+            runtime_context.setdefault("venue", _ed_active_venue())
+        except Exception:
+            runtime_context.setdefault("venue", "okx")
+        try:
+            from scripts.okx_runtime import current_environment as _okx_cur_env
+            runtime_context.setdefault("environment", str(getattr(_okx_cur_env(), "mode", None) or "unknown"))
+        except Exception:
+            runtime_context.setdefault("environment", "unknown")
+        try:
+            runtime_context.setdefault("min_net_rr", float(MIN_RISK_REWARD_RATIO or 1.2))
+        except Exception:
+            runtime_context.setdefault("min_net_rr", 1.2)
         effective_system_prompt = get_effective_system_prompt(
             profile=pinned_profile or active_profile(), context=runtime_context,
             **({"override_text": strategy["prompt_override"]} if pinned_profile else {}),

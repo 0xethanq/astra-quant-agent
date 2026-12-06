@@ -6,17 +6,77 @@
 - 指令超过 300 秒或文件缺失时直接跳过（依赖由门面调用期注入）。
 """
 import json
+import math
 import os
+import tempfile
 import time
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.exchanges.base import canonical_base
 
 
+def _atomic_write_json_local(path: str, payload: object) -> None:
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + "-", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _record_reversal_watch(
+    pm_file_path: str,
+    *,
+    inst_id: str,
+    closed_side: str,
+    cycle_id: str,
+    reason: str,
+    invalidation_triggered: bool,
+) -> None:
+    try:
+        watch_path = os.path.join(os.path.dirname(os.path.abspath(pm_file_path)), "reversal_watch.json")
+        existing = {}
+        if os.path.exists(watch_path):
+            try:
+                with open(watch_path, "r", encoding="utf-8") as fh:
+                    raw = json.load(fh)
+                if isinstance(raw, dict):
+                    existing = raw
+            except Exception:
+                existing = {}
+        now_s = time.time()
+        cleaned = {
+            k: v for k, v in existing.items()
+            if isinstance(v, dict) and 0.0 <= (now_s - float(v.get("ts") or 0.0)) <= float(v.get("ttl_s") or 1800.0)
+        }
+        cleaned[inst_id] = {
+            "instId": inst_id,
+            "closed_side": closed_side,
+            "ts": now_s,
+            "ttl_s": 1800,
+            "cycle_id": cycle_id,
+            "reason": reason,
+            "invalidation_triggered": bool(invalidation_triggered),
+            "reeval_done": False,
+        }
+        _atomic_write_json_local(watch_path, cleaned)
+    except Exception as exc:
+        print(f"[Reversal Watch] write warn: {exc}")
+
+
 def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, executed_actions, *,
                                  ai_position_management_file, ai_tightens_stop,
                                  close_position_confirmed, okx_rest, venue_registry,
-                                 current_environment):
+                                 current_environment, ensure_cloud_position_protection=None):
     """Execute only fresh, high-confidence and risk-reducing AI position instructions."""
     from scripts.risk_constants import trading_parameter
 
@@ -63,9 +123,20 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             continue
         current_px = float(position.get("markPx", position.get("last", 0)) or 0)
         tracker = trackers.get(f"{inst_id}_{pos_side}") or {}
-        if tracker.get("strategy_version") != payload.get("strategy_version"):
-            executed_actions.append(f"[{name}] 持仓沿用原策略，跳过新策略的 AI 仓位指令")
-            continue
+        payload_sv = payload.get("strategy_version")
+        handoff_policy = str(payload.get("position_handoff") or "isolate_legacy").strip().lower()
+        if tracker.get("strategy_version") != payload_sv:
+            if handoff_policy == "adopt_existing" and payload_sv:
+                if f"{inst_id}_{pos_side}" not in trackers:
+                    trackers[f"{inst_id}_{pos_side}"] = tracker
+                tracker["adopted_from_version"] = tracker.get("strategy_version")
+                tracker["strategy_version"] = payload_sv
+                executed_actions.append(
+                    f"[{name}] 存量仓位按 adopt_existing 交接给版本 {payload_sv}"
+                )
+            else:
+                executed_actions.append(f"[{name}] 持仓沿用原策略，跳过新策略的 AI 仓位指令")
+                continue
         pinned_exit = tracker.get("strategy_exit_policy")
         _ch_4h = (pinned_exit == "chandelier" if pinned_exit else bool(tracker.get("dual_engine_setup")
                    or int(trading_parameter("ASTRA_CHANDELIER_4H_EXIT") or 0)))
@@ -126,9 +197,103 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                         )
                     except Exception as _ev_err:
                         print(f"[Close Evidence] ai_close write warn: {_ev_err}")
+                    if tr.get("position_uid"):
+                        try:
+                            from astra_backend.trace_store import get_trace_store
+                            get_trace_store().close_position_lifecycle(
+                                str(tr["position_uid"]),
+                                close_cause="ai_close",
+                                close_reason=reason,
+                                close_px=current_px or None,
+                            )
+                        except Exception:
+                            pass
                 trackers.pop(f"{inst_id}_{pos_side}", None)
+                if instruction.get("reversal_watch") or (
+                    payload.get("schema_version") == "llm_portfolio_v2"
+                    and instruction.get("invalidation_triggered")
+                ):
+                    _record_reversal_watch(
+                        ai_position_management_file,
+                        inst_id=inst_id,
+                        closed_side=pos_side,
+                        cycle_id=str(payload.get("cycle_id") or ""),
+                        reason=reason,
+                        invalidation_triggered=bool(instruction.get("invalidation_triggered")),
+                    )
             else:
                 executed_actions.append(f"[{name}] AI平仓请求未获交易所确认，仓位保持不变: {close_detail}")
+
+        elif action == "REDUCE_PARTIAL":
+            min_reduce_conf = 70.0 if instruction.get("invalidation_triggered") else 75.0
+            if confidence < min_reduce_conf:
+                executed_actions.append(
+                    f"[{name}] AI部分减仓置信度{confidence:.0f}<{min_reduce_conf:g}，拒绝执行"
+                )
+                continue
+            try:
+                raw_pct = float(instruction.get("reduce_pct") or 0.5)
+            except (TypeError, ValueError):
+                raw_pct = 0.5
+            reduce_pct = max(0.25, min(0.75, raw_pct))
+            pos_sz = abs(float(position.get("pos") or 0.0))
+            step_sz = float(position.get("minSz") or tracker.get("minSz") or 0.0)
+            if step_sz <= 0:
+                try:
+                    from scripts.trader.cloud_protection import _lookup_inst_min_sz
+                    step_sz = float(_lookup_inst_min_sz(inst_id) or 0.01)
+                except Exception:
+                    step_sz = 0.01
+            if step_sz <= 0:
+                step_sz = 0.01
+            reduce_sz = round(math.floor((pos_sz * reduce_pct) / step_sz + 1e-9) * step_sz, 8)
+            remaining_sz = round(pos_sz - reduce_sz, 8)
+            if reduce_sz < step_sz - 1e-12 or remaining_sz < step_sz - 1e-12:
+                executed_actions.append(
+                    f"[{name}] REDUCE_PARTIAL 跳过：减仓量({reduce_sz:g})或剩余量({remaining_sz:g})低于最小步长({step_sz:g})"
+                )
+                continue
+            close_side = "sell" if pos_side == "long" else "buy"
+            try:
+                okx_rest.place_order(
+                    inst_id,
+                    close_side,
+                    f"{reduce_sz:g}",
+                    pos_side=pos_side,
+                    td_mode="cross",
+                    ord_type="market",
+                    reduce_only=True,
+                )
+            except Exception as red_exc:
+                executed_actions.append(f"[{name}] AI部分减仓失败，仓位保持不变: {red_exc}")
+                continue
+            tr_key = f"{inst_id}_{pos_side}"
+            tr_cur = trackers.get(tr_key)
+            if not isinstance(tr_cur, dict):
+                tr_cur = tracker
+                trackers[tr_key] = tr_cur
+            tr_cur["reduced_count"] = int(tr_cur.get("reduced_count") or 0) + 1
+            tr_cur["last_reduce_at"] = timestamp_full
+            tr_cur["entry_sz"] = remaining_sz
+            executed_actions.append(
+                f"[{name}] AI部分减仓 {reduce_pct*100:.0f}% (减 {reduce_sz:g}, 余 {remaining_sz:g}) ({pos_venue.upper()}): {reason}"
+            )
+            if callable(ensure_cloud_position_protection):
+                _tp_val = float(tr_cur.get("takeProfitPx") or 0.0)
+                _sl_val = float(tr_cur.get("trailingStopPx") or tr_cur.get("initialStopPx") or 0.0)
+                if _tp_val > 0 and _sl_val > 0:
+                    try:
+                        ensure_cloud_position_protection(
+                            inst_id,
+                            pos_side,
+                            remaining_sz,
+                            _tp_val,
+                            _sl_val,
+                            split_enabled=False,
+                            reconcile_stop=True,
+                        )
+                    except Exception as prot_exc:
+                        executed_actions.append(f"[{name}] 部分减仓后云端保护重同步告警: {prot_exc}")
 
         def _apply_sl_update() -> None:
             new_sl = float(instruction.get("suggested_sl_price", 0) or 0)
@@ -166,9 +331,17 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 return
             old_sl = float(live_algos[0].get("slTriggerPx", 0) or 0)
             failed_legs = []
+            replaced_ids = []
             for _leg in live_algos:
                 try:
-                    okx_rest.amend_algo_sl(_leg["algoId"], new_sl, inst_id=inst_id, new_sl_ord_px="-1")
+                    old_aid = str(_leg["algoId"])
+                    amend_res = okx_rest.amend_algo_sl(_leg["algoId"], new_sl, inst_id=inst_id, new_sl_ord_px="-1")
+                    _rows = [amend_res] if isinstance(amend_res, dict) else (amend_res if isinstance(amend_res, list) else [])
+                    for _r in _rows:
+                        if isinstance(_r, dict) and _r.get("algoId"):
+                            _nid = str(_r["algoId"]).strip()
+                            if _nid and _nid != old_aid:
+                                replaced_ids.append((old_aid, _nid))
                 except Exception:
                     failed_legs.append(str(_leg.get("algoId") or ""))
             amend_ok = not failed_legs
@@ -178,6 +351,10 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 tracker = trackers.get(f"{inst_id}_{pos_side}")
                 if tracker:
                     tracker["trailingStopPx"] = new_sl
+                    if replaced_ids and isinstance(tracker.get("leg_algo_ids"), dict):
+                        from scripts.trader.cloud_protection import _remap_leg_algo_ids
+                        for old_aid, new_aid in replaced_ids:
+                            _remap_leg_algo_ids(tracker["leg_algo_ids"], old_aid, new_aid)
                 try:
                     from qq_notifier import notify_sl_updated
                     notify_sl_updated(name, pos_side, old_sl, new_sl, reason, venue=pos_venue)

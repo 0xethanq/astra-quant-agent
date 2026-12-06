@@ -50,7 +50,7 @@ _IMPL_ONLY_MARKERS = (
     # 已随提示词来源迁移搬进 `data/prompt_library.json`（代码里再也搜不到）。
     # 本用例的目的是"实现体在子模块、门面只剩薄壳"，故改用一个**仍然只属于
     # 实现体**的装配代码标记（记忆分节标题剥离 —— 见 `memory_body` 那段）。
-    'memory_body = memory_lessons.strip()',
+    'memory_body = _final_memory.strip()',
 )
 
 
@@ -84,8 +84,8 @@ class ImplementationActuallyMovedTest(unittest.TestCase):
         facade = FACADE.read_text(encoding="utf-8")
         self.assertIn("_construct_full_market_prompt_impl(", facade)
         for kw in ("safe_float=safe_float,", "sl_atr_mult_for=_sl_atr_mult_for,",
-                   "build_risk_budget_text=build_risk_budget_text,",
-                   "active_profile=active_profile,",
+                   "build_risk_budget_text=",
+                   "active_profile=",
                    "apply_module_layout=apply_module_layout,",
                    "system_version=__version__,",
                    "ai_memory_md_file=AI_MEMORY_MD_FILE,",

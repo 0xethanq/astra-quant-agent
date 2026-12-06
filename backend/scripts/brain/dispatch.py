@@ -107,9 +107,19 @@ def _record_dispatch_trace(
         ctx = runtime_context if isinstance(runtime_context, dict) else {}
         account_key = str(ctx.get("account_key") or "default")
         venue = str(ctx.get("venue") or os_mod.environ.get("ASTRA_EXCHANGE") or "okx")
-        sim_flag = str(os_mod.environ.get("OKX_SIMULATED") or "").strip().lower() in ("1", "true", "yes")
-        environment = str(ctx.get("environment") or ("simulated" if sim_flag else "live"))
-        trigger_type = str(ctx.get("trigger_type") or "scheduled")
+        okx_env_raw = str(os_mod.environ.get("ASTRA_OKX_ENV") or "").strip().lower()
+        sim_flag = (
+            okx_env_raw == "demo"
+            or (
+                not okx_env_raw
+                and str(os_mod.environ.get("OKX_IS_SIMULATED") or "").strip().lower() in ("1", "true", "yes")
+            )
+        )
+        environment = str(ctx.get("environment") or ("demo" if sim_flag else "live"))
+        trigger_type = str(
+            ctx.get("trigger_type")
+            or ("event_wakeup" if os_mod.environ.get("ASTRA_EVENT_WAKEUP_REASON") else "scheduled")
+        )
 
         now_ms = int(_safe_num(ctx.get("as_of_ms"), 0.0) or (time_mod.time() * 1000))
         usdt_avail_raw = ctx.get("usdt_available")
@@ -635,7 +645,7 @@ def dispatch_llm_and_persist_decisions(*,
         macro_summary = str(brain_output.get("macro_assessment", "宏观中性震荡"))[:120]
         if not isinstance(decisions_dict, dict):
             decisions_dict = {}
-        if mode == "llm":
+        if mode in ("llm", "llm_portfolio_v2"):
             for decision in decisions_dict.values():
                 if isinstance(decision, dict):
                     for key in ("dual_engine_setup", "atr_4h", "trail_atr_mult", "veto_risk_scale",
@@ -664,12 +674,20 @@ def dispatch_llm_and_persist_decisions(*,
             council_status=council_status,
         )
         if strategy:
+            extra_strategy_fields: Dict[str, Any] = {}
+            if strategy.get("schema_version") or is_v2:
+                extra_strategy_fields["schema_version"] = strategy.get("schema_version") or "llm_portfolio_v2"
+            if strategy.get("position_handoff"):
+                extra_strategy_fields["position_handoff"] = strategy.get("position_handoff")
+            if strategy.get("counter_4h_policy"):
+                extra_strategy_fields["counter_4h_policy"] = strategy.get("counter_4h_policy")
             for row in standard_cache.values():
                 if isinstance(row, dict) and isinstance(row.get("decision"), dict):
                     row["decision"].update(
                         strategy_version=strategy.get("id"),
                         strategy_mode=mode,
                         strategy_exit_policy=strategy.get("exit_policy"),
+                        **extra_strategy_fields,
                     )
 
         full_prompt_text = _build_effective_prompt_text(
@@ -707,6 +725,8 @@ def dispatch_llm_and_persist_decisions(*,
             "policy_version": policy_version,
             "policy_hash": policy_hash,
             **({"strategy_version": strategy.get("id")} if strategy else {}),
+            **({"schema_version": "llm_portfolio_v2"} if is_v2 else {}),
+            **({"position_handoff": strategy.get("position_handoff")} if strategy and strategy.get("position_handoff") else {}),
             **({"cycle_id": cycle_id} if cycle_id else {}),
             "instructions": pos_mgmt_list
         })

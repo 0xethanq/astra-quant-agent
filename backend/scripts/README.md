@@ -18,6 +18,8 @@
 | 模块 | 行数 | 何时跑 | 说明 |
 |---|---|---|---|
 | `ai_factor_trader.py` | 2801 | **每 15 分钟**（:00/:15/:30/:45） | 实盘主脚本。因子→选所→下单→持仓管理全链路 |
+| `protection_watchdog.py` | 349 | **每 30 秒** | 独立云端保护单看护：修复空窗期覆盖缺口，并在到期前 24h 内按先补后撤续期 Gate 保护单且同步 `leg_algo_ids` |
+| `event_sentinel.py` | 258 | **每 60 秒** | 零 LLM 成本事件哨兵：扫描因子快照与 `reversal_watch.json`，按交易时段/暂停闸/冷却与每小时上限确定性唤醒主脚本 |
 | `daemon_web_sync.py` | 47 | 常驻循环 | 拉起 `sync_web_data.generate_trading_data()`，并定时采集新闻/因子 |
 | `news_sentiment_harvester.py` | 453 | 由上面那个守护调用 | 多源新闻采集 + 黑天鹅熔断哨兵 |
 | `daily_summary_and_backup.py` | 124 | 每日 | 每日量化简报 |

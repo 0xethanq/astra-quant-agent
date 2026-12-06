@@ -498,11 +498,42 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         if "【" in _first:
             memory_body = _rest.strip()
 
+    snapshot_obj: Dict[str, Any] = {}
+    snapshot_delta_text = ""
+    try:
+        try:
+            from scripts.brain.snapshot_builder import (
+                build_canonical_market_snapshot as _build_canon_snap,
+                render_snapshot_delta_section as _render_snap_delta,
+            )
+        except ImportError:
+            from brain.snapshot_builder import (
+                build_canonical_market_snapshot as _build_canon_snap,
+                render_snapshot_delta_section as _render_snap_delta,
+            )
+        snapshot_obj = _build_canon_snap(
+            packages=packages,
+            active_positions=active_positions_detail,
+            pending_orders=pending_orders_detail,
+            usdt_available=usdt_available,
+            macro_sentiment=macro_env,
+            news_briefs=news_briefs,
+            memory_lessons=memory_body,
+        )
+        snapshot_delta_text = _render_snap_delta(snapshot_obj) or ""
+    except Exception:
+        snapshot_obj = {}
+        snapshot_delta_text = ""
+
+    account_pos_block = f"【账户持仓概况】: {pos_summary}\n【当前活动在途持仓明细】:\n{active_pos_text}"
+    if snapshot_delta_text:
+        account_pos_block += f"\n\n【仓位假设漂移与数据降级告警】\n{snapshot_delta_text}"
+
     runtime_vars = {
         "decision_timestamp": f"【推演基准时间】: {now_bj_str}",
         "account_balance": f"【当前账户可用资金】: {avail_balance_str}",
         "risk_budget": risk_budget_text,
-        "account_positions": f"【账户持仓概况】: {pos_summary}\n【当前活动在途持仓明细】:\n{active_pos_text}",
+        "account_positions": account_pos_block,
         "pending_orders": f"【当前在途挂单列表】:\n{pending_orders_text}",
         "news_intelligence": f"【宏观环境基调】: {macro_env}\n【最新核心资讯要闻】:\n{news_text}",
         "trading_memory": memory_body,
@@ -525,4 +556,14 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         runtime_context_out.update(runtime_vars)
         if policy_snapshot:
             runtime_context_out["policy_snapshot"] = policy_snapshot
+        runtime_context_out["usdt_available"] = usdt_available
+        runtime_context_out["active_positions"] = list(active_positions_detail or [])
+        runtime_context_out["pending_orders"] = list(pending_orders_detail or [])
+        runtime_context_out["macro_sentiment"] = macro_env
+        runtime_context_out["news_briefs"] = list(news_briefs or [])
+        runtime_context_out["min_leverage"] = min_leverage
+        runtime_context_out["max_leverage"] = max_leverage
+        if snapshot_obj.get("snapshot_hash"):
+            runtime_context_out["snapshot_hash"] = snapshot_obj["snapshot_hash"]
+        runtime_context_out["snapshot_delta"] = snapshot_delta_text
     return apply_module_layout(prompt, profile, "trading_user", f"{profile.get('name', '稳健')}交易用户提示词模板", context=runtime_vars)

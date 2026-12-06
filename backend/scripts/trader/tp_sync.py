@@ -146,11 +146,29 @@ def sync_cloud_algo_tp(inst_id: str, pos_side: str, *, is_long: bool,
             if target_sl <= 0:
                 notes.append(f"{role} 缺当前止损价，拒绝 amend（避免误移止损）")
                 return False, "；".join(notes), applied
-            okx_rest.amend_algo_sl(
+            old_leg_id = str(leg["algoId"])
+            amend_res = okx_rest.amend_algo_sl(
                 leg["algoId"], target_sl, inst_id=inst_id,
                 new_tp_trigger_px=_round_px(new_px, px_prec),
                 new_tp_ord_px="-1",
             )
+            new_leg_id = None
+            res_rows = [amend_res] if isinstance(amend_res, dict) else (amend_res if isinstance(amend_res, list) else [])
+            for r in res_rows:
+                if isinstance(r, dict) and r.get("algoId"):
+                    cand_id = str(r["algoId"]).strip()
+                    if cand_id and cand_id != old_leg_id:
+                        new_leg_id = cand_id
+                        break
+            if new_leg_id:
+                if isinstance(leg_algo_ids, dict):
+                    leg_algo_ids[role] = new_leg_id
+                if isinstance(tracker, dict):
+                    tr_legs = tracker.get("leg_algo_ids")
+                    if isinstance(tr_legs, dict):
+                        tr_legs[role] = new_leg_id
+                    else:
+                        tracker["leg_algo_ids"] = {role: new_leg_id}
         except Exception as exc:
             notes.append(f"{role} amend 失败（真源保持不变）: {exc}")
             return False, "；".join(notes), applied
@@ -161,10 +179,17 @@ def sync_cloud_algo_tp(inst_id: str, pos_side: str, *, is_long: bool,
     # 回读一次：OKX 按 tickSz 回显触发价，tracker 必须记**交易所实际值**（真源）。
     if applied:
         try:
-            echo = {str(row.get("algoId")): row.get("tpTriggerPx")
-                    for row in okx_rest.pending_algo_orders(inst_id)}
+            echo = {}
+            for row in okx_rest.pending_algo_orders(inst_id):
+                if row.get("algoId"):
+                    echo[str(row["algoId"])] = row.get("tpTriggerPx")
+                if row.get("tpAlgoId"):
+                    echo[str(row["tpAlgoId"])] = row.get("tpTriggerPx")
+            effective_legs = leg_algo_ids if isinstance(leg_algo_ids, dict) else (
+                tracker.get("leg_algo_ids") if isinstance(tracker, dict) else None
+            )
             for role in list(applied):
-                _aid = str((leg_algo_ids or {}).get(role) or "")
+                _aid = str((effective_legs or {}).get(role) or "")
                 if _aid and _aid in echo and echo[_aid] not in (None, ""):
                     applied[role] = float(echo[_aid])
         except Exception as exc:

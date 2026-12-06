@@ -109,14 +109,25 @@ def _atomic_write_json(path, payload) -> None:
         raise
 
 
+def _resolve_cooldown_env() -> Optional[str]:
+    try:
+        from scripts.okx_runtime import current_environment
+        mode = str(current_environment().mode or "").strip().lower()
+        return mode or None
+    except Exception:
+        return None
+
+
 def add_stop_cooldown(inst_id: str, side: str, reason: str = "止损冷却") -> None:
     return _cooldowns_add(inst_id, side, STOP_COOLDOWN_FILE, reason=reason,
-                          atomic_write_json=_atomic_write_json)
+                          atomic_write_json=_atomic_write_json,
+                          environment=_resolve_cooldown_env())
 
 
 def is_in_stop_cooldown(inst_id: str, side: str) -> bool:
     return _cooldowns_is_in(inst_id, side, STOP_COOLDOWN_FILE,
-                            STOP_COOLDOWN_MINUTES * 60)
+                            STOP_COOLDOWN_MINUTES * 60,
+                            environment=_resolve_cooldown_env())
 
 
 def check_black_swan_sentinel(fetch_candles_fn=None) -> Tuple[bool, str]:
@@ -157,7 +168,12 @@ def check_black_swan_sentinel(fetch_candles_fn=None) -> Tuple[bool, str]:
     return False, ""
 
 
-def is_circuit_breaker_active(usdt_available: Optional[float] = None, fetch_candles_fn=None) -> Tuple[bool, str]:
+def is_circuit_breaker_active(
+    usdt_available: Optional[float] = None,
+    fetch_candles_fn=None,
+    *,
+    open_positions=None,
+) -> Tuple[bool, str]:
     """Unified circuit breaker check combining black swan sentinel, state file, and daily loss."""
     bs_active, bs_reason = check_black_swan_sentinel(fetch_candles_fn=fetch_candles_fn)
     if bs_active:
@@ -190,6 +206,11 @@ def is_circuit_breaker_active(usdt_available: Optional[float] = None, fetch_cand
             _loss_cap = effective_daily_loss_limit(usdt_available)
             if today_pnl < -_loss_cap:
                 return True, f"今日累计回撤 ({today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜按可用余额自适应)"
+            if open_positions:
+                from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
+                mtm_pnl = compute_mtm_daily_drawdown_usdt(today_pnl, open_positions)
+                if mtm_pnl < -_loss_cap:
+                    return True, f"今日盯市回撤 ({mtm_pnl:.2f}U, 已实现 {today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜MTM)"
         except Exception as e:
             return True, f"日亏损风控数据读取失败，安全暂停开仓: {e}"
 

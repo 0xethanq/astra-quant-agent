@@ -98,6 +98,7 @@ def reconcile_reservation_ledger(
         if _p_base:
             pending_bases.add(_p_base)
     released_n = 0
+    live_intent_ids: Set[str] = set()
     for row in rows:
         try:
             intent = str(row.get("intent_id") or "")
@@ -118,6 +119,8 @@ def reconcile_reservation_ledger(
                           or (venue == "okx" and inst_id in pending)
                           or base in pending_bases)
             if still_live:
+                if intent:
+                    live_intent_ids.add(intent)
                 continue
             if utc_age_seconds(row.get("updated_at"), now_utc) < ttl:
                 continue  # 新周期意图（本周期刚预留/成交在途）：未到对账窗口
@@ -128,6 +131,11 @@ def reconcile_reservation_ledger(
                   f"age>={ttl:.0f}s，state=closed 回笼 {row.get('amount_usdt')}U）")
         except Exception as exc:
             print(f"[预留对账] warn 单条释放失败（下周期重试）{row.get('intent_id')}: {exc}")
+    if hasattr(mgr, "recovery"):
+        try:
+            mgr.recovery(live_intent_ids)
+        except Exception:
+            pass
     if released_n:
         print(f"[预留对账] 本周期回笼 {released_n} 笔陈旧占用")
     return released_n

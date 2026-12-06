@@ -5,8 +5,30 @@
 """
 from __future__ import annotations
 
+import inspect
 import time
 from typing import Any, Dict, List, Optional, Tuple
+
+
+def _sync_stop_with_tracker(
+    sync_fn: Any,
+    inst_id: str,
+    pos_side: str,
+    sl_px: float,
+    *,
+    reason: str = "",
+    tracker: Optional[Dict[str, Any]] = None,
+) -> Any:
+    try:
+        sig = inspect.signature(sync_fn)
+        accepts = "tracker" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        accepts = False
+    if accepts and tracker is not None:
+        return sync_fn(inst_id, pos_side, sl_px, reason=reason, tracker=tracker)
+    return sync_fn(inst_id, pos_side, sl_px, reason=reason)
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.math_utils import safe_float
@@ -537,7 +559,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         # If dynamic floor stop ratcheted up, commit and sync to cloud OCO
         if dynamic_floor_sl > old_sl and old_sl > 0:
             t["trailingStopPx"] = dynamic_floor_sl
-            sync_cloud_algo_stop(inst_id, "long", dynamic_floor_sl, reason=t["stage_desc"])
+            _sync_stop_with_tracker(sync_cloud_algo_stop, inst_id, "long", dynamic_floor_sl, reason=t["stage_desc"], tracker=t)
         else:
             t["trailingStopPx"] = dynamic_floor_sl
 
@@ -597,7 +619,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         # If dynamic floor stop ratcheted down (tightened for short), commit and sync to cloud OCO
         if dynamic_floor_sl < old_sl and old_sl > 0:
             t["trailingStopPx"] = dynamic_floor_sl
-            sync_cloud_algo_stop(inst_id, "short", dynamic_floor_sl, reason=t["stage_desc"])
+            _sync_stop_with_tracker(sync_cloud_algo_stop, inst_id, "short", dynamic_floor_sl, reason=t["stage_desc"], tracker=t)
         else:
             t["trailingStopPx"] = dynamic_floor_sl
 
@@ -713,7 +735,7 @@ def _manage_chandelier_4h_exit(
     safe_side = cur_px <= 0 or (eff_sl < cur_px if is_long else eff_sl > cur_px)
     if improved and step_ok and safe_side:
         t["trailingStopPx"] = eff_sl
-        synced = sync_cloud_algo_stop(inst_id, side_str, eff_sl, reason=t["stage_desc"])
+        synced = _sync_stop_with_tracker(sync_cloud_algo_stop, inst_id, side_str, eff_sl, reason=t["stage_desc"], tracker=t)
         if not synced:
             executed_actions.append(f"[{name}] 云端移动止损提交未确认，将继续对账: {eff_sl:g}")
         t.setdefault("cloudProtection", {}).update(

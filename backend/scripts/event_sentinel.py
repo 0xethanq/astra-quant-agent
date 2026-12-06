@@ -1,0 +1,277 @@
+"""60-second zero-LLM-cost event sentinel daemon (Phase 2B).
+
+Scans the deterministic factor snapshot, active position trackers, and fresh
+post-close ``reversal_watch.json`` entries via ``scan_factor_triggers``. When a
+wake trigger fires inside an active ``full`` session (and outside trading pause,
+cooldown, hourly rate cap, and trader lock), spawns ``ai_factor_trader.py`` with
+``ASTRA_SESSION_FORCE=1`` and ``ASTRA_EVENT_WAKEUP_REASON``.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+
+from astra_backend.file_locks import NonBlockingFileLock
+from scripts.trader.trigger_scanner import scan_factor_triggers
+
+DATA_DIR = ROOT / "data"
+SENTINEL_LOCK_FILE = DATA_DIR / ".event_sentinel.lock"
+TRADER_LOCK_FILE = DATA_DIR / ".ai_factor_trader.lock"
+SENTINEL_STATE_FILE = DATA_DIR / "event_sentinel_state.json"
+SNAPSHOT_FILE = DATA_DIR / "factor_library_snapshot.json"
+POSITION_TRACKER_FILE = DATA_DIR / "position_trackers.json"
+REVERSAL_WATCH_FILE = DATA_DIR / "reversal_watch.json"
+TRADER_SCRIPT = ROOT / "scripts" / "ai_factor_trader.py"
+
+__all__ = [
+    "SENTINEL_LOCK_FILE",
+    "TRADER_LOCK_FILE",
+    "SENTINEL_STATE_FILE",
+    "SNAPSHOT_FILE",
+    "POSITION_TRACKER_FILE",
+    "REVERSAL_WATCH_FILE",
+    "run_event_sentinel",
+    "main",
+]
+
+
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + path.name + "-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _load_json_any(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def _filter_unconsumed_watches(raw_watch: Any) -> Any:
+    if isinstance(raw_watch, dict):
+        return {
+            k: v
+            for k, v in raw_watch.items()
+            if isinstance(v, dict) and not v.get("reeval_done")
+        }
+    if isinstance(raw_watch, list):
+        return [
+            w for w in raw_watch if isinstance(w, dict) and not w.get("reeval_done")
+        ]
+    return []
+
+
+def _synthesize_positions_and_trackers(
+    trackers: Dict[str, Any],
+) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    positions: List[Dict[str, Any]] = []
+    normalized_trackers: Dict[str, Any] = dict(trackers)
+    for key, row in trackers.items():
+        if not isinstance(row, dict):
+            continue
+        inst_id = str(row.get("instId") or "").strip()
+        side = str(row.get("posSide") or "").strip().lower()
+        if not inst_id:
+            if key.endswith("_long") or key.endswith(":long"):
+                inst_id = key[:-5]
+                side = side or "long"
+            elif key.endswith("_short") or key.endswith(":short"):
+                inst_id = key[:-6]
+                side = side or "short"
+            else:
+                inst_id = key
+        if side not in ("long", "short"):
+            side = "long"
+        positions.append({"instId": inst_id, "posSide": side, "side": side})
+        alias_key = f"{inst_id}_{side}"
+        if alias_key not in normalized_trackers:
+            normalized_trackers[alias_key] = row
+    return positions, normalized_trackers
+
+
+def run_event_sentinel(
+    *,
+    snapshot_path: Optional[str | Path] = None,
+    trackers_path: Optional[str | Path] = None,
+    state_path: Optional[str | Path] = None,
+    watch_path: Optional[str | Path] = None,
+    trader_lock_path: Optional[str | Path] = None,
+    spawn_trader_fn: Optional[Callable[[str, Dict[str, str]], Any]] = None,
+    now_s: Optional[float] = None,
+    session_state_fn: Optional[Callable[[], Dict[str, Any]]] = None,
+    strategy: Optional[Dict[str, Any]] = None,
+    positions_fn: Optional[Callable[[], List[Dict[str, Any]]]] = None,
+) -> Dict[str, Any]:
+    """Scan deterministic triggers and wake ``ai_factor_trader`` only when permitted."""
+    if os.getenv("ASTRA_TRADING_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on"):
+        return {"woken": False, "skipped_reason": "trading_paused", "triggers": []}
+
+    if session_state_fn is not None:
+        sess = session_state_fn() or {}
+    else:
+        from astra_backend.trading_session_store import load_trading_session
+        from scripts.trader.session import resolve_session
+
+        sess = resolve_session(load_trading_session(), force=False)
+    if str(sess.get("mode") or "") != "full":
+        return {
+            "woken": False,
+            "skipped_reason": f"session_{sess.get('mode') or 'inactive'}",
+            "triggers": [],
+        }
+
+    strat = strategy
+    if strat is None:
+        try:
+            from astra_backend.strategy_workbench import account_key, active_strategy
+            strat = active_strategy(account_key())
+        except Exception:
+            strat = None
+    wp = (
+        strat.get("wakeup_policy")
+        if isinstance(strat, dict) and isinstance(strat.get("wakeup_policy"), dict)
+        else {}
+    )
+    if wp.get("enabled") is False:
+        return {"woken": False, "skipped_reason": "wakeup_disabled", "triggers": []}
+
+    raw_cd = wp.get("cooldown_seconds")
+    if raw_cd is None:
+        raw_cd = wp.get("cooldown_s")
+    cooldown_s = float(raw_cd) if raw_cd is not None else 600.0
+
+    raw_cap = wp.get("max_per_hour")
+    if raw_cap is not None:
+        max_per_hour = int(raw_cap)
+    else:
+        max_per_hour = int(os.getenv("ASTRA_EVENT_SENTINEL_MAX_PER_HOUR") or 4)
+
+    now_ts = float(now_s if now_s is not None else time.time())
+    snap_p = Path(snapshot_path) if snapshot_path else SNAPSHOT_FILE
+    trk_p = Path(trackers_path) if trackers_path else POSITION_TRACKER_FILE
+    st_p = Path(state_path) if state_path else SENTINEL_STATE_FILE
+    w_p = Path(watch_path) if watch_path else REVERSAL_WATCH_FILE
+    tlock_p = Path(trader_lock_path) if trader_lock_path else TRADER_LOCK_FILE
+
+    prev_state_raw = _load_json_any(st_p, {})
+    prev_state = prev_state_raw if isinstance(prev_state_raw, dict) else {}
+    snapshot = _load_json_any(snap_p, None)
+    trackers_raw = _load_json_any(trk_p, {})
+    trackers = trackers_raw if isinstance(trackers_raw, dict) else {}
+    raw_watch = _load_json_any(w_p, [])
+
+    synthesized_positions, scan_trackers = _synthesize_positions_and_trackers(trackers)
+    active_positions = positions_fn() if positions_fn is not None else synthesized_positions
+
+    scan_prev_state = dict(prev_state)
+    scan_prev_state["reversal_watch"] = _filter_unconsumed_watches(raw_watch)
+
+    scan_res = scan_factor_triggers(
+        snapshot if isinstance(snapshot, dict) else None,
+        active_positions=active_positions,
+        trackers=scan_trackers,
+        prev_state=scan_prev_state,
+        now_ts=now_ts,
+        cooldown_s=cooldown_s,
+    )
+
+    wakeup_history = [
+        float(t)
+        for t in (prev_state.get("wakeup_history") or [])
+        if (now_ts - float(t)) < 3600.0 and float(t) <= now_ts
+    ]
+    last_wakeup_ts = prev_state.get("last_wakeup_ts")
+
+    def _save_state(extra: Dict[str, Any]) -> None:
+        state_payload = {
+            **dict(scan_res.get("state") or {}),
+            "wakeup_history": wakeup_history,
+            "last_wakeup_ts": last_wakeup_ts,
+            "last_scan_ts": now_ts,
+            **extra,
+        }
+        _atomic_write_json(st_p, state_payload)
+
+    triggers = list(scan_res.get("triggers") or [])
+    if not scan_res.get("should_wake"):
+        _save_state({"last_result": "no_triggers"})
+        return {"woken": False, "skipped_reason": "no_triggers", "triggers": triggers}
+
+    if last_wakeup_ts is not None and (now_ts - float(last_wakeup_ts)) < cooldown_s:
+        _save_state({"last_result": "global_cooldown"})
+        return {"woken": False, "skipped_reason": "global_cooldown", "triggers": triggers}
+
+    if len(wakeup_history) >= max_per_hour:
+        _save_state({"last_result": "hourly_cap_reached"})
+        return {"woken": False, "skipped_reason": "hourly_cap_reached", "triggers": triggers}
+
+    trader_lock = NonBlockingFileLock(tlock_p)
+    if not trader_lock.try_acquire():
+        _save_state({"last_result": "trader_busy"})
+        return {"woken": False, "skipped_reason": "trader_busy", "triggers": triggers}
+    trader_lock.release()
+
+    reason = "; ".join(f"{t['instId']}:{t['type']}" for t in triggers[:3])
+    child_env = {
+        **os.environ,
+        "ASTRA_SESSION_FORCE": "1",
+        "ASTRA_EVENT_WAKEUP_REASON": reason,
+    }
+    wakeup_history.append(now_ts)
+    last_wakeup_ts = now_ts
+    _save_state({"last_result": "woken", "last_reason": reason})
+
+    if spawn_trader_fn is not None:
+        spawn_trader_fn(reason, child_env)
+    else:
+        subprocess.Popen([sys.executable, str(TRADER_SCRIPT)], env=child_env, cwd=str(ROOT))
+
+    return {
+        "woken": True,
+        "reason": reason,
+        "triggers": triggers,
+        "skipped_reason": None,
+    }
+
+
+def main() -> int:
+    lock = NonBlockingFileLock(SENTINEL_LOCK_FILE)
+    if not lock.try_acquire():
+        return 0
+    try:
+        res = run_event_sentinel()
+        if res.get("woken"):
+            print(f"[EventSentinel] wakeup triggered: {res.get('reason')}")
+        return 0
+    finally:
+        lock.release()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -16,4 +16,5 @@
 | `account_text.py` | `build_position_lines` + `build_pending_order_lines` 在途仓单三态文本 | 调用期注入 |
 | `calibration.py` | `calibrate_confidence`（Beta-Binomial 收缩）+ `net_expected_value_r` | 无（纯函数 + 可选台账路径） |
 | `veto.py` | `build_no_candidate_output` / `build_veto_prompts` / `merge_veto_results` | 无（纯计算与提示词装配） |
+| `stage5_reeval.py` | `run_stage5_reversal_reeval` 盘中平仓后反转重评 | 无（可选注入 `llm_request_fn`） |
 """

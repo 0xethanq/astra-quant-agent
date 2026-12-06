@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
@@ -88,6 +89,8 @@ _CYCLE_BUDGET: Dict[str, Any] = {
     "pending_inst_ids": set(),
     "_pending_r": {},
     "_pending_m": {},
+    "_legs": [],
+    "_pending_legs": {},
 }
 
 
@@ -97,6 +100,8 @@ def _reset_cycle_budget(pending_inst_ids: Any = None) -> None:
     _CYCLE_BUDGET["pending_inst_ids"] = set(pending_inst_ids or ())
     _CYCLE_BUDGET["_pending_r"] = {}
     _CYCLE_BUDGET["_pending_m"] = {}
+    _CYCLE_BUDGET["_legs"] = []
+    _CYCLE_BUDGET["_pending_legs"] = {}
 
 
 def _record_entry_diagnostic(name, source, confidence, reason, *, inst_id=None):
@@ -118,11 +123,14 @@ def _record_submission(inst_id, accepted, order_ref, venue_ctx):
     ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
     pending_r = (_CYCLE_BUDGET.get("_pending_r") or {}).pop(inst_id, None)
     _pend_m = float((_CYCLE_BUDGET.get("_pending_m") or {}).pop(inst_id, 0.0) or 0.0)
+    _pend_leg = (_CYCLE_BUDGET.get("_pending_legs") or {}).pop(inst_id, None)
     if accepted:
         if pending_r is None:
             _CYCLE_BUDGET.setdefault("pending_inst_ids", set()).add(inst_id)
         else:
             _CYCLE_BUDGET["open_risk_r"] += max(0.0, pending_r)
+        if isinstance(_pend_leg, tuple) and len(_pend_leg) == 3:
+            _CYCLE_BUDGET.setdefault("_legs", []).append(_pend_leg)
         _CYCLE_BUDGET["used_margin"] = float(_CYCLE_BUDGET.get("used_margin") or 0.0) + max(0.0, _pend_m)
         ENTRY_OUTCOMES[inst_id] = {
             "status": "submitted", "order_id": str(order_ref),
@@ -229,6 +237,83 @@ def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, 
     return False, 0
 
 
+def _extract_btc_beta(f: Optional[Dict[str, Any]]) -> float:
+    if not isinstance(f, dict):
+        return 1.0
+    rs = f.get("relative_strength") if isinstance(f.get("relative_strength"), dict) else {}
+    mc = f.get("macro_cross") if isinstance(f.get("macro_cross"), dict) else {}
+    raw = rs.get("btc_beta") if rs.get("btc_beta") is not None else mc.get("btc_beta_72h")
+    try:
+        val = float(raw)
+        return val if val > 0 and val == val else 1.0
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _collect_open_risk_legs(
+    *,
+    all_factors: Optional[List[Dict[str, Any]]],
+    trackers: Optional[Dict[str, Any]],
+    equity_usdt: float,
+    risk_per_trade_ratio: float,
+    max_risk_per_trade_usdt: float,
+    pending_inst_ids: Any = None,
+) -> Tuple[List[float], List[float], List[float]]:
+    ratio_r = float(equity_usdt or 0.0) * float(risk_per_trade_ratio or 0.0)
+    cap_r = float(max_risk_per_trade_usdt or 0.0)
+    one_r = min(ratio_r, cap_r) if cap_r > 0 else ratio_r
+    if equity_usdt <= 0 or one_r <= 0:
+        return [], [], []
+    r_vals: List[float] = []
+    dir_vals: List[float] = []
+    beta_vals: List[float] = []
+    active_insts = set()
+    trackers = trackers or {}
+    for item in all_factors or []:
+        if not isinstance(item, dict):
+            continue
+        pos = item.get("position")
+        if not isinstance(pos, dict):
+            continue
+        pos_sz = abs(float(pos.get("pos") or 0.0))
+        if pos_sz <= 0:
+            continue
+        side = str(pos.get("side") or pos.get("posSide", "net") or "").lower()
+        if side not in ("long", "short"):
+            continue
+        iid = str(item.get("instId") or "")
+        if iid:
+            active_insts.add(iid)
+        ep = float(pos.get("avgPx") or pos.get("entryPx") or item.get("price") or 0.0)
+        cv = float(item.get("ctVal") or pos.get("ctVal") or 1.0)
+        tr = trackers.get(f"{iid}_{side}")
+        sl_p = 0.0
+        if isinstance(tr, dict):
+            sl_p = float(tr.get("trailingStopPx") or tr.get("initialStopPx") or 0.0)
+        if sl_p <= 0:
+            sl_p = float(pos.get("trailingStopPx") or 0.0)
+        if sl_p <= 0 or ep <= 0:
+            risk_r = 1.0
+        else:
+            downside = max(0.0, ep - sl_p) if side == "long" else max(0.0, sl_p - ep)
+            risk_r = (downside * pos_sz * cv) / one_r
+        if risk_r > 0:
+            r_vals.append(risk_r)
+            dir_vals.append(1.0 if side == "long" else -1.0)
+            beta_vals.append(_extract_btc_beta(item))
+    for p_inst in (pending_inst_ids or ()):
+        if p_inst and str(p_inst) not in active_insts:
+            r_vals.append(1.0)
+            dir_vals.append(1.0)
+            beta_vals.append(1.0)
+    for leg in (_CYCLE_BUDGET.get("_legs") or ()):
+        if isinstance(leg, tuple) and len(leg) == 3 and leg[0] > 0:
+            r_vals.append(float(leg[0]))
+            dir_vals.append(float(leg[1]))
+            beta_vals.append(float(leg[2]))
+    return r_vals, dir_vals, beta_vals
+
+
 def _apply_phase2b_entry_risk_controls(
     *,
     is_long: bool,
@@ -247,10 +332,16 @@ def _apply_phase2b_entry_risk_controls(
     all_factors: Optional[List[Dict[str, Any]]],
     trackers: Optional[Dict[str, Any]],
     is_scale_in: bool = False,
+    ai_decision: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, float, float, str]:
-    """Phase 2B 入场风控前置：自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 1R仓位。"""
+    """Phase 2B 入场风控前置：自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 相关性R + 1R仓位。"""
     is_dual_engine = bool((f or {}).get("_dual_engine_setup"))
-    if is_dual_engine:
+    is_v2_llm = isinstance(ai_decision, dict) and (
+        ai_decision.get("schema_version") == "llm_portfolio_v2"
+        or ai_decision.get("strategy_mode") == "llm_portfolio_v2"
+        or ai_decision.get("counter_4h_policy") == "llm_decides"
+    )
+    if is_dual_engine or is_v2_llm:
         counter_4h = False
         macro_counter, macro_reason = False, ""
     else:
@@ -275,9 +366,16 @@ def _apply_phase2b_entry_risk_controls(
                 0.0,
                 f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {macro_min_confidence:g}%)",
             )
-    risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
-    if not is_scale_in:
-        risk_scale *= max_initial_entry_risk_r()
+    if is_v2_llm:
+        try:
+            _rw_raw = float((ai_decision or {}).get("risk_weight_r") or 1.0)
+        except (TypeError, ValueError):
+            _rw_raw = 1.0
+        risk_scale = max(0.25, min(1.0, _rw_raw))
+    else:
+        risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
+        if not is_scale_in:
+            risk_scale *= max_initial_entry_risk_r()
     _veto_scale = float((f or {}).get("_veto_risk_scale") or 1.0)
     if 0.0 < _veto_scale < 1.0:
         risk_scale *= max(0.25, min(1.0, _veto_scale))
@@ -327,6 +425,48 @@ def _apply_phase2b_entry_risk_controls(
         )
 
     effective_scale = min(risk_scale, rem_r)
+    cand_dir = 1.0 if is_long else -1.0
+    cand_beta = _extract_btc_beta(f)
+    try:
+        from astra_backend.execution.portfolio_risk import portfolio_correlated_risk_r
+        r_vals, dir_vals, beta_vals = _collect_open_risk_legs(
+            all_factors=all_factors,
+            trackers=trackers,
+            equity_usdt=eq,
+            risk_per_trade_ratio=RISK_PER_TRADE_EQUITY_RATIO,
+            max_risk_per_trade_usdt=MAX_RISK_PER_TRADE_USDT,
+            pending_inst_ids=_CYCLE_BUDGET.get("pending_inst_ids"),
+        )
+        corr_cap = float(os.getenv("ASTRA_MAX_CORRELATED_RISK_R") or MAX_PORTFOLIO_OPEN_RISK_R or 3.0)
+        if r_vals and corr_cap > 0:
+            projected_corr = portfolio_correlated_risk_r(
+                [*r_vals, effective_scale],
+                directions=[*dir_vals, cand_dir],
+                btc_betas=[*beta_vals, cand_beta],
+            )
+            if projected_corr > corr_cap + 1e-6:
+                lo, hi = 0.0, effective_scale
+                for _ in range(16):
+                    mid = (lo + hi) * 0.5
+                    test_corr = portfolio_correlated_risk_r(
+                        [*r_vals, mid],
+                        directions=[*dir_vals, cand_dir],
+                        btc_betas=[*beta_vals, cand_beta],
+                    )
+                    if test_corr <= corr_cap + 1e-6:
+                        lo = mid
+                    else:
+                        hi = mid
+                if lo < 0.15:
+                    return (
+                        False,
+                        0.0,
+                        0.0,
+                        f"组合相关性联合在险风险超限 ({projected_corr:.2f}R > {corr_cap:g}R)",
+                    )
+                effective_scale = round(lo, 4)
+    except Exception:
+        pass
     m_cap = float(asset_margin_cap or 0.0)
     if avail_rem > 0:
         m_cap = min(m_cap, avail_rem) if m_cap > 0 else avail_rem
@@ -364,8 +504,10 @@ def _apply_phase2b_entry_risk_controls(
     _one_r = min(_ratio_r, _cap_r) if _cap_r > 0 else _ratio_r
     _inst_key = str((f or {}).get("instId") or "")
     if _inst_key and _one_r > 0:
-        _CYCLE_BUDGET.setdefault("_pending_r", {})[_inst_key] = round(float(_risk_usd or 0.0) / _one_r, 4)
+        _alloc_r = round(float(_risk_usd or 0.0) / _one_r, 4)
+        _CYCLE_BUDGET.setdefault("_pending_r", {})[_inst_key] = _alloc_r
         _CYCLE_BUDGET.setdefault("_pending_m", {})[_inst_key] = float(out_margin or 0.0)
+        _CYCLE_BUDGET.setdefault("_pending_legs", {})[_inst_key] = (_alloc_r, cand_dir, cand_beta)
     return True, capped_sz, out_margin, ""
 
 
@@ -455,9 +597,9 @@ def _refresh_actionable_bbo(all_factors: Any, brain_cache: Any) -> None:
         if not isinstance(t, dict):
             continue
         try:
-            last_px = float(t.get("last") or 0.0)
-            bid_px = float(t.get("bidPx") or 0.0)
-            ask_px = float(t.get("askPx") or 0.0)
+            last_px = float(t.get("last") or t.get("lastPx") or 0.0)
+            bid_px = float(t.get("bidPx") or t.get("bid") or 0.0)
+            ask_px = float(t.get("askPx") or t.get("ask") or 0.0)
         except (TypeError, ValueError):
             continue
         if last_px > 0:
@@ -466,15 +608,18 @@ def _refresh_actionable_bbo(all_factors: Any, brain_cache: Any) -> None:
             f["bidPx"] = bid_px
         if ask_px > 0:
             f["askPx"] = ask_px
-        ms = f.get("microstructure")
-        if isinstance(ms, dict):
-            if bid_px > 0:
-                ms["bid_px"] = bid_px
-            if ask_px > 0:
-                ms["ask_px"] = ask_px
-            if bid_px > 0 and ask_px > 0 and (last_px > 0 or f.get("price")):
-                ref = last_px or float(f["price"])
-                ms["spread_bps"] = round((ask_px - bid_px) / ref * 10000.0, 4)
+        ref_px = last_px or float(f.get("price") or 0.0)
+        for ms in (
+            f.get("microstructure"),
+            (f.get("quant_factors") or {}).get("microstructure") if isinstance(f.get("quant_factors"), dict) else None,
+        ):
+            if isinstance(ms, dict):
+                if bid_px > 0:
+                    ms["bid_px"] = bid_px
+                if ask_px > 0:
+                    ms["ask_px"] = ask_px
+                if bid_px > 0 and ask_px > 0 and ref_px > 0:
+                    ms["spread_bps"] = round((ask_px - bid_px) / ref_px * 10000.0, 4)
 
 
 def execute_entry_scan(*,
@@ -525,7 +670,19 @@ def execute_entry_scan(*,
     ENTRY_OUTCOMES.clear()
     _reset_cycle_budget(pending_inst_ids)
     _refresh_actionable_bbo(all_factors, brain_cache)
-    for f in all_factors:
+
+    def _rank_key(pair):
+        idx, item = pair
+        iid = item.get("instId") if isinstance(item, dict) else None
+        dec = ((brain_cache.get(iid) or {}).get("decision") or {}) if (isinstance(brain_cache, dict) and iid) else {}
+        try:
+            rk = int(dec.get("portfolio_rank") or 999)
+        except (TypeError, ValueError):
+            rk = 999
+        return (rk if rk > 0 else 999, idx)
+
+    ordered_factors = [item for _, item in sorted(enumerate(all_factors or []), key=_rank_key)]
+    for f in ordered_factors:
         inst_id = f.get("instId")
         asset_type = f.get("type", "crypto")
         if not is_tradfi_market_liquid(asset_type):
@@ -566,16 +723,29 @@ def execute_entry_scan(*,
         ai_decision = ai_info["decision"]
         entry_plan_fields = ("dual_engine_setup", "trail_atr_mult", "atr_4h")
         if ai_decision.get("strategy_version"):
-            from astra_backend.strategy_workbench import ENTRY_STRATEGY_FIELDS
+            from astra_backend.strategy_workbench import ENTRY_STRATEGY_FIELDS, ENTRY_V2_PLAN_FIELDS
 
             entry_plan_fields += ENTRY_STRATEGY_FIELDS
+            if ai_decision.get("schema_version") == "llm_portfolio_v2" or ai_decision.get("playbook"):
+                entry_plan_fields += ENTRY_V2_PLAN_FIELDS
+        elif ai_decision.get("schema_version") == "llm_portfolio_v2" or ai_decision.get("playbook"):
+            from astra_backend.strategy_workbench import ENTRY_V2_PLAN_FIELDS
+
+            entry_plan_fields += ENTRY_V2_PLAN_FIELDS
         entry_plan = ({key: ai_decision[key] for key in entry_plan_fields if ai_decision.get(key) is not None}
-                      if ai_decision.get("strategy_version") or ai_decision.get("dual_engine_setup") else {})
+                      if (ai_decision.get("strategy_version") or ai_decision.get("dual_engine_setup")
+                          or ai_decision.get("schema_version") == "llm_portfolio_v2" or ai_decision.get("playbook"))
+                      else {})
         ai_act = str(ai_decision.get("action", "WAIT")).upper()
-        ai_conf = float(ai_decision.get("confidence", 0) or 0)
+        ai_conf = float(ai_decision.get("calibrated_confidence") or ai_decision.get("confidence", 0) or 0)
         ai_reason = ai_decision.get("summary_reason", "")
         position_owner = (trackers.get(f"{inst_id}_{str(curr_pos.get('side') or '').lower()}") or {}) if curr_pos else {}
-        if curr_pos and ai_act in {"BUY_LONG", "SELL_SHORT"} and position_owner.get("strategy_version") != ai_decision.get("strategy_version"):
+        if (
+            curr_pos
+            and ai_act in {"BUY_LONG", "SELL_SHORT"}
+            and position_owner.get("strategy_version") != ai_decision.get("strategy_version")
+            and str(ai_decision.get("position_handoff") or "").lower() != "adopt_existing"
+        ):
             _record_entry_diagnostic(f.get("name"), "gate", ai_conf, "持仓归属其他策略版本，禁止加仓", inst_id=inst_id)
             continue
 
@@ -794,6 +964,7 @@ def execute_entry_scan(*,
                     ct_val=ct_val, step_sz=step_sz, min_sz=step_sz,
                     usdt_available=usdt_available, asset_margin_cap=ASSET_MARGIN_CAP,
                     all_factors=all_factors, trackers=trackers, is_scale_in=is_scale_in,
+                    ai_decision=ai_decision,
                 )
                 if not _p2b_ok:
                     print(f"[Phase2B Risk Guard] 拦截 {f['name']} 做多: {_p2b_reason}")
@@ -819,6 +990,9 @@ def execute_entry_scan(*,
                             _venue_ctx["entry_guard"] = guard
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
+                        for _vk in ("execution_style", "cycle_id", "playbook", "schema_version"):
+                            if ai_decision.get(_vk):
+                                _venue_ctx[_vk] = ai_decision[_vk]
                     accepted, order_ref = submit_protected_limit_order(
                         inst_id, _side, _pos_side, actual_sz, limit_px, tp_px, sl_px,
                         venue_ctx=_venue_ctx)
@@ -982,6 +1156,7 @@ def execute_entry_scan(*,
                     ct_val=ct_val, step_sz=step_sz, min_sz=step_sz,
                     usdt_available=usdt_available, asset_margin_cap=ASSET_MARGIN_CAP,
                     all_factors=all_factors, trackers=trackers, is_scale_in=is_scale_in,
+                    ai_decision=ai_decision,
                 )
                 if not _p2b_ok:
                     print(f"[Phase2B Risk Guard] 拦截 {f['name']} 做空: {_p2b_reason}")
@@ -1007,6 +1182,9 @@ def execute_entry_scan(*,
                             _venue_ctx["entry_guard"] = guard
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
+                        for _vk in ("execution_style", "cycle_id", "playbook", "schema_version"):
+                            if ai_decision.get(_vk):
+                                _venue_ctx[_vk] = ai_decision[_vk]
                     accepted, order_ref = submit_protected_limit_order(
                         inst_id, _side, _pos_side, actual_sz, limit_px, tp_px, sl_px,
                         venue_ctx=_venue_ctx)

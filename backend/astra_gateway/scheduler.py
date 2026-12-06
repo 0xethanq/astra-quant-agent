@@ -33,6 +33,8 @@ class JobSpec:
 JOBS = (
     # trader 周期超时留足投委会预算与单模型重连裕度
     JobSpec("trader", "ai_factor_trader.py", 15 * 60, 1260),
+    JobSpec("protection_watchdog", "protection_watchdog.py", 30, 25),
+    JobSpec("event_sentinel", "event_sentinel.py", 60, 50),
     JobSpec("factor_library", "factor_library.py", 60, 55),
     JobSpec("news", "news_sentiment_harvester.py", 10 * 60, 300, offset_seconds=180),
     JobSpec("history_ingest", "backtest/ingest_history.py", 6 * 60 * 60, 300, offset_seconds=240,
@@ -83,7 +85,7 @@ def scheduler_snapshot(store: GatewayStore) -> dict[str, Any]:
 
 
 class GatewayScheduler:
-    def __init__(self, store: GatewayStore, max_workers: int = 3):
+    def __init__(self, store: GatewayStore, max_workers: int = 5):
         self.store = store
         self.executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="astra-job")
         self.running: dict[str, Future[None]] = {}
@@ -120,7 +122,7 @@ class GatewayScheduler:
             if spec.name == "trader":
                 slot = int(now.timestamp()) // spec.interval_seconds
                 last_slot = int(last.timestamp()) // spec.interval_seconds if last else -1
-                return slot > last_slot and int(now.timestamp()) % spec.interval_seconds < 10
+                return slot > last_slot and int(now.timestamp()) % spec.interval_seconds < 120
             if spec.offset_seconds:
                 # Staggered execution aligned to clock with offset to prevent resource collisions
                 ts = int(now.timestamp())

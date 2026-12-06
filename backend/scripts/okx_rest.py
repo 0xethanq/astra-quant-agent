@@ -464,10 +464,24 @@ def close_position(
 # Trade — order queries (historical note: replaces the removed CLI "okx swap orders [--history]")
 # ---------------------------------------------------------------------------
 
-def order_details(inst_id: str, ord_id: str, *, env: OKXEnvironment | None = None) -> dict[str, Any] | None:
-    """Read the actual fill of an acknowledged OKX order by exchange ID."""
-    rows = request("GET", "/api/v5/trade/order",
-                   {"instId": _required(inst_id, "instId"), "ordId": _required(ord_id, "ordId")}, env=env)
+def order_details(
+    inst_id: str,
+    ord_id: str = "",
+    *,
+    cl_ord_id: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> dict[str, Any] | None:
+    """Read the actual fill of an acknowledged order by exchange ID or client order ID."""
+    if (vd := _venue_delegate()) is not None:
+        return vd.order_details(inst_id, ord_id, cl_ord_id=cl_ord_id, env=env)
+    params: dict[str, Any] = {"instId": _required(inst_id, "instId")}
+    if ord_id:
+        params["ordId"] = str(ord_id)
+    elif cl_ord_id:
+        params["clOrdId"] = str(cl_ord_id)
+    else:
+        _required(ord_id, "ordId")
+    rows = request("GET", "/api/v5/trade/order", params, env=env)
     return rows[0] if rows else None
 
 

@@ -1,0 +1,272 @@
+"""Stage 5 lightweight post-close re-evaluation for same-cycle reversal opportunities."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import time
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
+
+from scripts.brain.portfolio_v2 import (
+    PORTFOLIO_PLAN_V2_JSON_SCHEMA,
+    PORTFOLIO_V2_SCHEMA_VERSION,
+    build_v2_system_addendum,
+    validate_and_normalize_portfolio_plan_v2,
+)
+from scripts.brain.snapshot_builder import build_canonical_market_snapshot
+
+__all__ = [
+    "load_fresh_reversal_watches",
+    "mark_reversal_watches_done",
+    "run_stage5_reversal_reeval",
+]
+
+
+def _atomic_write_json(path: str, payload: Any) -> None:
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + "-", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def load_fresh_reversal_watches(
+    watch_path: str,
+    *,
+    real_pos_dict: Optional[Dict[str, Any]] = None,
+    pending_inst_ids: Optional[Iterable[str]] = None,
+    now_s: Optional[float] = None,
+    max_age_s: float = 120.0,
+) -> List[Dict[str, Any]]:
+    """Return unconsumed, fresh reversal_watch entries whose positions are now confirmed flat."""
+    if not watch_path or not os.path.exists(watch_path):
+        return []
+    try:
+        with open(watch_path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except Exception:
+        return []
+    rows = (
+        list(raw.values())
+        if isinstance(raw, dict)
+        else (raw if isinstance(raw, list) else [])
+    )
+    now = float(now_s if now_s is not None else time.time())
+    pos_keys = set((real_pos_dict or {}).keys())
+    pend_keys = set(pending_inst_ids or ())
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get("reeval_done"):
+            continue
+        iid = str(row.get("instId") or "").strip()
+        if not iid or iid in pos_keys or iid in pend_keys:
+            continue
+        ts_val = float(row.get("ts") or 0.0)
+        ttl_s = min(float(max_age_s), float(row.get("ttl_s") or max_age_s))
+        if ts_val <= 0 or not (0.0 <= (now - ts_val) <= ttl_s):
+            continue
+        out.append(dict(row))
+    return out
+
+
+def mark_reversal_watches_done(watch_path: str, inst_ids: Iterable[str]) -> None:
+    """Mark consumed watch rows as `reeval_done=True` so Stage 5 never loops."""
+    targets = {str(x) for x in (inst_ids or ()) if x}
+    if not targets or not watch_path or not os.path.exists(watch_path):
+        return
+    try:
+        with open(watch_path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except Exception:
+        return
+    changed = False
+    if isinstance(raw, dict):
+        for k in targets:
+            if isinstance(raw.get(k), dict) and not raw[k].get("reeval_done"):
+                raw[k]["reeval_done"] = True
+                changed = True
+    elif isinstance(raw, list):
+        for row in raw:
+            if isinstance(row, dict) and str(row.get("instId") or "") in targets:
+                if not row.get("reeval_done"):
+                    row["reeval_done"] = True
+                    changed = True
+    if changed:
+        try:
+            _atomic_write_json(watch_path, raw)
+        except Exception:
+            pass
+
+
+def _strip_json(raw_text: str) -> str:
+    txt = str(raw_text or "").strip()
+    if txt.startswith("```json"):
+        txt = txt[7:]
+    elif txt.startswith("```"):
+        txt = txt[3:]
+    if txt.endswith("```"):
+        txt = txt[:-3]
+    return txt.strip()
+
+
+def _default_llm_call(messages: List[Dict[str, str]], strategy: Optional[Dict[str, Any]]) -> str:
+    from astra_backend.llm_manager import execute_llm_request
+    from astra_backend.strategy_workbench import resolve_strategy_model
+
+    if strategy and strategy.get("model_binding"):
+        rt = resolve_strategy_model(strategy)
+        allow_fallback = False
+    else:
+        from astra_backend.llm_manager import get_active_llm_runtime
+
+        rt = get_active_llm_runtime()
+        allow_fallback = True
+    content, _, _, _ = execute_llm_request(
+        messages=messages,
+        model=rt["model"],
+        base_url=rt.get("base_url", ""),
+        api_key=rt["api_key"],
+        api_format=rt.get("api_format", "openai_chat"),
+        reasoning_effort=rt.get("reasoning_effort", "low"),
+        temperature=0.1,
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "portfolio_plan_v2",
+                "strict": False,
+                "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA,
+            },
+        },
+        timeout=min(45, int(rt.get("thinking_timeout") or 45)),
+        allow_fallback=allow_fallback,
+    )
+    return content
+
+
+def run_stage5_reversal_reeval(
+    *,
+    watched_items: Sequence[Dict[str, Any]],
+    all_factors: Sequence[Dict[str, Any]],
+    active_positions: Optional[Sequence[Dict[str, Any]]] = None,
+    usdt_available: Optional[float] = None,
+    strategy: Optional[Dict[str, Any]] = None,
+    cycle_id: str = "",
+    watch_path: str = "",
+    llm_request_fn: Optional[Callable[[List[Dict[str, str]], Optional[Dict[str, Any]]], str]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Run one focused PortfolioPlanV2 re-eval over newly flattened reversal_watch symbols."""
+    watched = [w for w in (watched_items or ()) if isinstance(w, dict) and w.get("instId")]
+    if not watched:
+        return {}
+
+    watched_ids = [str(w["instId"]) for w in watched]
+    watched_set = set(watched_ids)
+    sub_packages = [
+        dict(f)
+        for f in (all_factors or ())
+        if isinstance(f, dict) and str(f.get("instId") or "") in watched_set
+    ]
+    if not sub_packages:
+        if watch_path:
+            mark_reversal_watches_done(watch_path, watched_ids)
+        return {}
+
+    snap = build_canonical_market_snapshot(
+        packages=sub_packages,
+        active_positions=list(active_positions or ()),
+        usdt_available=usdt_available,
+        strategy_version_id=strategy.get("id") if isinstance(strategy, dict) else None,
+        trigger_type="stage5_reversal_reeval",
+    )
+    watch_summary = [
+        {
+            "instId": w.get("instId"),
+            "closed_side": w.get("closed_side"),
+            "invalidation_triggered": bool(w.get("invalidation_triggered")),
+            "reason": str(w.get("reason") or "")[:120],
+        }
+        for w in watched
+    ]
+    sys_prompt = (
+        "你是 AstraQuant Stage 5 盘中平仓后反转重评裁决器。"
+        "旧仓位已由交易所确认完全平仓，账户已刷新真实余额与空仓状态。"
+        "仅当明确存在高确定性反转或新方向机会时才给出 BUY_LONG / SELL_SHORT；"
+        "否则保持 WAIT，严禁情绪化报复性反手。"
+        + build_v2_system_addendum()
+    )
+    user_prompt = json.dumps(
+        {
+            "stage": "stage5_post_close_reeval",
+            "cycle_id": cycle_id,
+            "watched_closes": watch_summary,
+            "usdt_available": usdt_available,
+            "canonical_snapshot": snap,
+        },
+        ensure_ascii=False,
+    )
+    messages = [
+        {"role": "system", "content": sys_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+    try:
+        caller = llm_request_fn or _default_llm_call
+        raw_content = caller(messages, strategy)
+        parsed = json.loads(_strip_json(raw_content))
+        norm, _ = validate_and_normalize_portfolio_plan_v2(
+            parsed,
+            packages=sub_packages,
+            active_inst_ids=set(),
+            usdt_available=usdt_available,
+            strict_v2=False,
+        )
+    except Exception as exc:
+        print(f"[Stage 5 Re-eval] warn skipped: {exc}")
+        if watch_path:
+            mark_reversal_watches_done(watch_path, watched_ids)
+        return {}
+
+    if watch_path:
+        mark_reversal_watches_done(watch_path, watched_ids)
+
+    decisions = norm.get("decisions") if isinstance(norm.get("decisions"), dict) else {}
+    now_ts = int(time.time())
+    out: Dict[str, Dict[str, Any]] = {}
+    for iid in watched_ids:
+        dec = decisions.get(iid)
+        if not isinstance(dec, dict):
+            continue
+        act = str(dec.get("action") or "WAIT").upper()
+        if act not in ("BUY_LONG", "SELL_SHORT"):
+            continue
+        dec_copy = dict(dec)
+        dec_copy["schema_version"] = PORTFOLIO_V2_SCHEMA_VERSION
+        dec_copy["stage5_reeval"] = True
+        if cycle_id:
+            dec_copy["cycle_id"] = cycle_id
+        if isinstance(strategy, dict):
+            dec_copy["strategy_version"] = strategy.get("id")
+            dec_copy["strategy_mode"] = strategy.get("mode")
+            dec_copy["strategy_exit_policy"] = strategy.get("exit_policy")
+            if strategy.get("position_handoff"):
+                dec_copy["position_handoff"] = strategy.get("position_handoff")
+            if strategy.get("counter_4h_policy"):
+                dec_copy["counter_4h_policy"] = strategy.get("counter_4h_policy")
+        out[iid] = {
+            "decision": dec_copy,
+            "thought_process": {"stage5_reeval": True, "macro": norm.get("macro_assessment", "")},
+            "timestamp": now_ts,
+        }
+    return out

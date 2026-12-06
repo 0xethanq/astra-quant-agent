@@ -55,7 +55,8 @@ def check_black_swan_sentinel(*, fetch_candles_direct, news_sentiment_file: str)
 
 def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_file: str,
                               ledger_json_file: str, current_environment,
-                              effective_daily_loss_limit, sentinel_check):
+                              effective_daily_loss_limit, sentinel_check,
+                              open_positions=None):
     # sentinel_check 由门面在调用期无参注入（保持测试 patch 面与调用形状一致）
     bs_active, bs_reason = sentinel_check()
     if bs_active:
@@ -92,6 +93,11 @@ def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_f
             _loss_cap = effective_daily_loss_limit(usdt_available)
             if today_pnl < -_loss_cap:
                 return True, f"今日累计回撤 ({today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜按可用余额自适应)"
+            if open_positions:
+                from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
+                mtm_pnl = compute_mtm_daily_drawdown_usdt(today_pnl, open_positions)
+                if mtm_pnl < -_loss_cap:
+                    return True, f"今日盯市回撤 ({mtm_pnl:.2f}U, 已实现 {today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜MTM)"
         except Exception as e:
             return True, f"日亏损风控数据读取失败，安全暂停开仓: {e}"
 

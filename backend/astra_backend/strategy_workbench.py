@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -18,6 +18,10 @@ Feature = Literal[
     "donchian_high_60_4h", "donchian_low_60_4h", "btc_ret_14d_pct",
 ]
 ENTRY_STRATEGY_FIELDS = ("strategy_version", "strategy_mode", "strategy_exit_policy")
+ENTRY_V2_PLAN_FIELDS = (
+    "playbook", "portfolio_rank", "risk_weight_r", "execution_style",
+    "schema_version", "cycle_id", "net_rr_after_cost", "edge_cost_multiple",
+)
 
 
 class Condition(BaseModel):
@@ -47,10 +51,15 @@ class StrategyDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=80)
-    mode: Literal["quant", "llm", "hybrid"]
+    mode: Literal["quant", "llm", "hybrid", "llm_portfolio_v2"]
+    schema_version: Literal["legacy", "llm_portfolio_v2"] | None = None
+    council_enabled: bool = False
     cadence_minutes: Literal[15, 30, 60, 120, 240] | None = None
     exit_policy: Literal["chandelier", "managed"] | None = None
     entry_policy: Literal["original", "trend_guard_v1"] = "original"
+    position_handoff: Literal["isolate_legacy", "adopt_existing"] = "isolate_legacy"
+    counter_4h_policy: Literal["llm_decides", "strict_4h"] | None = None
+    wakeup_policy: dict[str, Any] | None = None
     rules: Rules | None = None
     prompt_profile_id: str | None = Field(default=None, max_length=100)
     prompt_instruction: str | None = Field(default=None, max_length=4000)
@@ -59,12 +68,19 @@ class StrategyDraft(BaseModel):
     def check_mode(self):
         if not self.name.strip():
             raise ValueError("A strategy name is required")
-        if self.mode == "llm" and self.rules is not None:
+        is_discretionary = self.mode in {"llm", "llm_portfolio_v2"}
+        if is_discretionary and self.rules is not None:
             raise ValueError("Rule conditions apply to quant and hybrid strategies")
-        if self.mode != "llm" and (self.prompt_profile_id is not None or self.prompt_instruction is not None):
+        if not is_discretionary and (self.prompt_profile_id is not None or self.prompt_instruction is not None):
             raise ValueError("A discretionary prompt profile applies to LLM strategies")
-        if self.entry_policy == "trend_guard_v1" and (self.mode == "llm" or self.rules is not None):
+        if self.entry_policy == "trend_guard_v1" and (is_discretionary or self.rules is not None):
             raise ValueError("The trend entry guard applies to the built-in S4/S5 strategy")
+        if self.schema_version == "llm_portfolio_v2" and not is_discretionary:
+            raise ValueError("PortfolioPlanV2 schema applies to LLM strategies")
+        if self.counter_4h_policy is not None and not is_discretionary:
+            raise ValueError("Counter-4H policy applies to LLM strategies")
+        if self.wakeup_policy is not None and not is_discretionary:
+            raise ValueError("Wakeup policy applies to LLM strategies")
         return self
 
 
@@ -116,12 +132,27 @@ def list_versions(account: str) -> dict:
 
 
 def freeze_draft(draft: StrategyDraft) -> dict:
+    is_discretionary = draft.mode in {"llm", "llm_portfolio_v2"}
     spec = draft.model_dump()
     if draft.entry_policy == "original":
         spec.pop("entry_policy")
+    if draft.position_handoff == "isolate_legacy":
+        spec.pop("position_handoff", None)
+    if draft.mode == "llm_portfolio_v2" and draft.counter_4h_policy is None:
+        spec["counter_4h_policy"] = "llm_decides"
+    elif draft.counter_4h_policy is None:
+        spec.pop("counter_4h_policy", None)
+    if draft.wakeup_policy is None:
+        spec.pop("wakeup_policy", None)
+    if draft.mode == "llm_portfolio_v2":
+        spec["schema_version"] = "llm_portfolio_v2"
+    elif draft.schema_version is None:
+        spec.pop("schema_version", None)
+    if not draft.council_enabled:
+        spec.pop("council_enabled", None)
     spec["name"] = draft.name.strip()
-    spec["cadence_minutes"] = draft.cadence_minutes or (15 if draft.mode == "llm" else 240)
-    spec["exit_policy"] = draft.exit_policy or ("managed" if draft.mode == "llm" else "chandelier")
+    spec["cadence_minutes"] = draft.cadence_minutes or (15 if is_discretionary else 240)
+    spec["exit_policy"] = draft.exit_policy or ("managed" if is_discretionary else "chandelier")
     if draft.mode != "quant":
         from astra_backend.llm_manager import get_active_llm_runtime
 
@@ -133,7 +164,7 @@ def freeze_draft(draft: StrategyDraft) -> dict:
             raise ValueError("Configure a trading model before saving an LLM or hybrid version")
         spec["model_binding"] = {key: runtime.get(key) for key in ("model", "provider_id", "api_format",
                                                                  "reasoning_effort", "thinking_timeout")}
-    if draft.mode == "llm":
+    if is_discretionary:
         from scripts.ai_brain_trader import read_prompt_override
         from scripts.prompt_library import active_profile, get_profile, resolve_profile
 

@@ -1,8 +1,30 @@
 """挂单生命周期回收（clean_stale_open_orders）与重启接管对账（reconcile_pending_orders，fail-closed）。"""
 from __future__ import annotations
 
+import inspect
 import time
 from typing import Any, Dict, List, Optional, Tuple
+
+
+def _accepts_kwarg(fn: Any, kw: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return kw in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
+def _match_known_cid(order_cid: str, known_cids: Dict[str, Dict[str, Any]]) -> Optional[str]:
+    if not order_cid or not known_cids:
+        return None
+    if order_cid in known_cids:
+        return order_cid
+    for cid in known_cids:
+        if order_cid.endswith(f"-{cid}"):
+            return cid
+    return None
 
 try:
     from scripts.risk_constants import LIMIT_ORDER_TTL_MINUTES, LIMIT_ORDER_DRIFT_ATR
@@ -91,6 +113,27 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
               "禁止新增下单，且**不撤销任何挂单**（读不到 ≠ 没有意图）")
         return False, set()
     kept: set = set()
+    trace_store = None
+    known_cids: Dict[str, Dict[str, Any]] = {}
+    matched_cids: set = set()
+    try:
+        from astra_backend.trace_store import get_trace_store
+        from astra_backend.editions import active_venue as _active_venue
+        _venue_scope = _active_venue()
+        _env_scope = None
+        try:
+            from scripts.okx_runtime import current_environment as _cur_env
+            _env_scope = str(getattr(_cur_env(), "mode", "") or "") or None
+        except Exception:
+            _env_scope = None
+        trace_store = get_trace_store()
+        for _row in trace_store.list_ambiguous_or_live_intents(venue=_venue_scope, environment=_env_scope):
+            _cid = str(_row.get("client_order_id") or "").strip()
+            if _cid:
+                known_cids[_cid] = _row
+    except Exception:
+        trace_store = None
+        known_cids = {}
 
     def _cancel_orphan(reason: str) -> bool:
         try:
@@ -117,7 +160,26 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
             print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} side={side} 原因=追踪器归属")
             kept.add(ord_id)
             continue
-        # 2) 按同标的最新一条本地开仓意图判定归属
+        # 2a) TraceStore 确定性 clOrdId 归属（防超时/重启后误杀活单）
+        order_cid = str(order.get("clOrdId") or order.get("clientOrderId") or "").strip()
+        matched_cid = _match_known_cid(order_cid, known_cids)
+        if matched_cid:
+            t_row = known_cids[matched_cid]
+            t_inst = str(t_row.get("inst_id") or "")
+            t_side = str(t_row.get("side") or "").lower()
+            if (not t_inst or t_inst == inst_id) and (not t_side or t_side == side):
+                print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} clOrdId={matched_cid} 原因=Trace意图归属")
+                kept.add(ord_id)
+                matched_cids.add(matched_cid)
+                if trace_store is not None:
+                    try:
+                        trace_store.update_order_intent_state(
+                            matched_cid, state="live", venue_order_id=ord_id
+                        )
+                    except Exception:
+                        pass
+                continue
+        # 2b) 按同标的最新一条本地开仓意图判定归属
         _same_inst = [i for i in intents if str(i.get("instId")) == inst_id]
         intent = max(_same_inst, key=lambda i: int(i.get("ts", 0) or 0), default=None)
         if intent is not None:
@@ -135,6 +197,37 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         # 3) 孤儿单：无任何本地意图可归属
         if not _cancel_orphan(RECONCILE_REASON_ORPHAN):
             return False, kept
+
+    if trace_store is not None and known_cids:
+        od_fn = getattr(okx_rest, "order_details", None)
+        for cid, t_row in known_cids.items():
+            if cid in matched_cids or str(t_row.get("state") or "") not in {"submitting", "ambiguous"}:
+                continue
+            t_inst = str(t_row.get("inst_id") or "")
+            if not t_inst:
+                continue
+            if callable(od_fn) and _accepts_kwarg(od_fn, "cl_ord_id"):
+                try:
+                    detail = od_fn(t_inst, "", cl_ord_id=cid)
+                    if isinstance(detail, dict) and (detail.get("ordId") or detail.get("orderId")):
+                        st = str(detail.get("state") or "live").lower()
+                        filled_qty = float(detail.get("accFillSz") or detail.get("filledSize") or 0.0)
+                        norm_state = "filled" if st == "filled" else ("canceled" if st in {"canceled", "cancelled", "rejected"} else "live")
+                        trace_store.update_order_intent_state(
+                            cid,
+                            state=norm_state,
+                            venue_order_id=str(detail.get("ordId") or detail.get("orderId")),
+                            filled_sz=filled_qty,
+                        )
+                        continue
+                except Exception:
+                    pass
+            created_ms = int(t_row.get("created_ms") or 0)
+            if created_ms > 0 and (now_ms - created_ms) > 120_000:
+                try:
+                    trace_store.update_order_intent_state(cid, state="expired")
+                except Exception:
+                    pass
     return True, kept
 
 

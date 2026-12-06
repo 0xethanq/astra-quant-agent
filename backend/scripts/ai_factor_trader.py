@@ -503,14 +503,15 @@ def check_black_swan_sentinel() -> Tuple[bool, str]:
         news_sentiment_file=NEWS_SENTIMENT_FILE)
 
 
-def is_circuit_breaker_active(usdt_available: float = None):
+def is_circuit_breaker_active(usdt_available: float = None, *, open_positions=None):
     return _circuit_guard_breaker(
         usdt_available,
         circuit_breaker_file=CIRCUIT_BREAKER_FILE,
         ledger_json_file=LEDGER_JSON_FILE,
         current_environment=current_environment,
         effective_daily_loss_limit=effective_daily_loss_limit,
-        sentinel_check=check_black_swan_sentinel)
+        sentinel_check=check_black_swan_sentinel,
+        open_positions=open_positions)
 
 
 def query_positions() -> Tuple[bool, List[Dict[str, Any]], str]:
@@ -988,6 +989,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
         okx_rest=okx_rest,
         venue_registry=venue_registry,
         current_environment=current_environment,
+        ensure_cloud_position_protection=ensure_cloud_position_protection,
     )
 
 # =============================================================================
@@ -1117,6 +1119,26 @@ def _evaluate_event_wakeup(all_factors, all_positions, trackers):
                 prev_state = loaded
         except Exception:
             prev_state = {}
+    watch_path = os.path.join(DATA_DIR, "reversal_watch.json")
+    if os.path.exists(watch_path):
+        try:
+            with open(watch_path, "r", encoding="utf-8") as wfh:
+                w_data = json.load(wfh)
+            now_s = time.time()
+            active_w = []
+            items = list(w_data.values()) if isinstance(w_data, dict) else (w_data if isinstance(w_data, list) else [])
+            for row in items:
+                if not isinstance(row, dict):
+                    continue
+                w_ts = float(row.get("ts") or 0.0)
+                w_ttl = float(row.get("ttl_s") or 1800.0)
+                if w_ts > 0 and 0.0 <= (now_s - w_ts) <= w_ttl:
+                    active_w.append(row)
+            if active_w:
+                prev_state = dict(prev_state)
+                prev_state["reversal_watch"] = active_w
+        except Exception:
+            pass
     res = scan_factor_triggers(
         {"instruments": all_factors or []},
         active_positions=all_positions,
@@ -1263,6 +1285,9 @@ def execute_portfolio():
         manage_position_tp_and_trailing=manage_position_tp_and_trailing,
         prune_trackers=prune_trackers,
         save_trackers=save_trackers    )
+    _sentinel_wake_reason = os.getenv("ASTRA_EVENT_WAKEUP_REASON", "").strip()
+    if _sentinel_wake_reason:
+        executed_actions.append(f"[事件哨兵唤醒] {_sentinel_wake_reason}")
     if executed_actions or len(trackers) != active_pos_count:
         _refreshed_p3 = refresh_cycle_account_state(
             query_balance=okx_rest.balances,
@@ -1306,7 +1331,7 @@ def execute_portfolio():
                 pass
 
     # 2.5 盘中确定性事件驱动唤醒（仅在被周期节流跳过、且非人工暂停/休市时运行，零额外 LLM 成本）
-    if not strategy and _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
+    if (not strategy or strategy.get("mode") == "llm_portfolio_v2" or strategy.get("schema_version") == "llm_portfolio_v2") and _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
         _wake_ok, _wake_triggers = _evaluate_event_wakeup(all_factors, all_positions, trackers)
         if _wake_ok:
             _trig_summary = "; ".join(
@@ -1365,6 +1390,48 @@ def execute_portfolio():
                 reserved_slot_count = _refreshed_p4["reserved_slot_count"]
                 reserved_long_count = _refreshed_p4["reserved_long_count"]
                 reserved_short_count = _refreshed_p4["reserved_short_count"]
+
+    # Stage 5: 平仓后同周期轻量反转重评（最多 1 次/周期，防已平仓标的错过即时反转机会）
+    _s5_enabled = (
+        isinstance(strategy, dict)
+        and (strategy.get("mode") == "llm_portfolio_v2" or strategy.get("schema_version") == "llm_portfolio_v2")
+    ) or os.getenv("ASTRA_STAGE5_REEVAL_ENABLED", "0").strip().lower() in ("1", "true", "yes")
+    if _s5_enabled and not cb_active and not session_restricted and not entries_blocked and pool_is_trustworthy():
+        try:
+            from scripts.brain.stage5_reeval import load_fresh_reversal_watches, run_stage5_reversal_reeval
+
+            _watch_file = os.path.join(DATA_DIR, "reversal_watch.json")
+            _fresh_watches = load_fresh_reversal_watches(
+                _watch_file,
+                real_pos_dict=real_pos_dict,
+                pending_inst_ids=pending_inst_ids,
+            )
+            if _fresh_watches:
+                _s5_cycle_id = ""
+                if isinstance(brain_cache, dict):
+                    for _row in brain_cache.values():
+                        if isinstance(_row, dict) and isinstance(_row.get("decision"), dict):
+                            _s5_cycle_id = str(_row["decision"].get("cycle_id") or "")
+                            if _s5_cycle_id:
+                                break
+                _s5_updates = run_stage5_reversal_reeval(
+                    watched_items=_fresh_watches,
+                    all_factors=all_factors,
+                    active_positions=all_positions,
+                    usdt_available=usdt_available,
+                    strategy=strategy,
+                    cycle_id=_s5_cycle_id,
+                    watch_path=_watch_file,
+                )
+                if _s5_updates:
+                    brain_cache = dict(brain_cache or {})
+                    brain_cache.update(_s5_updates)
+                    _s5_summary = ", ".join(
+                        f"{k}:{v['decision']['action']}" for k, v in _s5_updates.items()
+                    )
+                    executed_actions.append(f"[Stage5重评] 平仓确认空仓后重评候选: {_s5_summary}")
+        except Exception as _s5_exc:
+            print(f"[Stage 5 Re-eval] warn: {_s5_exc}")
 
     # 非交易时段降级为 manage_only 时，brain_cache 必为空，跳过入场扫描
     entry_scan_ran = False

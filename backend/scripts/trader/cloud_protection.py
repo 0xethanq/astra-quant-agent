@@ -295,9 +295,43 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
     return True, verified_detail
 
 
+def _extract_new_algo_id(resp: Any, old_id: str) -> Optional[str]:
+    """Extract replacement algoId when a venue (Gate/Binance) replace-then-cancel returns a new id."""
+    rows = [resp] if isinstance(resp, dict) else (resp if isinstance(resp, list) else [])
+    for row in rows:
+        if isinstance(row, dict):
+            nid = str(row.get("algoId") or "").strip()
+            if nid and nid != str(old_id or "").strip():
+                return nid
+    return None
+
+
+def _remap_leg_algo_ids(
+    leg_algo_ids: Optional[Dict[str, Any]],
+    old_id: str,
+    new_id: str,
+    *,
+    role: Optional[str] = None,
+) -> None:
+    """Update stored `leg_algo_ids` entries matching `old_id` (or its sl|tp component) to `new_id`."""
+    if not isinstance(leg_algo_ids, dict) or not new_id or new_id == old_id:
+        return
+    if role and role in leg_algo_ids:
+        leg_algo_ids[role] = new_id
+    old_s = str(old_id or "").strip()
+    old_parts = {p.strip() for p in old_s.split("|") if p.strip()}
+    for k, v in list(leg_algo_ids.items()):
+        vs = str(v or "").strip()
+        if not vs:
+            continue
+        if vs == old_s or vs in old_parts or (old_s and old_s in {p.strip() for p in vs.split("|")}):
+            leg_algo_ids[k] = new_id
+
+
 def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str = "",
                               *,
-                              okx_rest, tighten_only=False, orders=None, verify=False) -> bool:
+                              okx_rest, tighten_only=False, orders=None, verify=False,
+                              tracker: Optional[Dict[str, Any]] = None) -> bool:
     """Sync ratchet dynamic stop to OKX cloud conditional OCO order.
     
     Ensures that once a position reaches Breakeven (Tier 1) or Profit-Lock (Tier 2),
@@ -318,7 +352,11 @@ def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str
                     tighten_only and _stop_at_least(current_cloud_sl, new_sl, pos_side)):
                 continue
             try:
-                okx_rest.amend_algo_sl(leg["algoId"], new_sl, inst_id=inst_id, new_sl_ord_px="-1")
+                old_aid = str(leg.get("algoId") or "")
+                amend_res = okx_rest.amend_algo_sl(leg["algoId"], new_sl, inst_id=inst_id, new_sl_ord_px="-1")
+                new_aid = _extract_new_algo_id(amend_res, old_aid)
+                if new_aid and isinstance(tracker, dict) and isinstance(tracker.get("leg_algo_ids"), dict):
+                    _remap_leg_algo_ids(tracker["leg_algo_ids"], old_aid, new_aid)
             except Exception as amend_err:
                 print(f"[Cloud OCO Amend Error] {inst_id} {pos_side} algo {leg.get('algoId')}: {amend_err}")
                 failed_count += 1

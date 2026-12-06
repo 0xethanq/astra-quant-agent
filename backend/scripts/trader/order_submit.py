@@ -1,8 +1,67 @@
 """受保护限价单提交（唯一落单主路径，依赖由门面调用期同名注入）。"""
 from __future__ import annotations
 
+import hashlib
+import inspect
 import os
+import urllib.error
 from typing import Any, Dict, Optional, Tuple
+
+
+def make_client_order_id(
+    venue: str,
+    *,
+    cycle_id: str = "",
+    inst_id: str = "",
+    side: str = "",
+    intent_id: str = "",
+) -> str:
+    """Build deterministic, venue-compliant client order ID for idempotent retries."""
+    raw = f"{cycle_id}|{inst_id}|{side}|{intent_id}"
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    if str(venue or "").strip().lower() == "gate":
+        return f"t-aq{digest}"
+    return f"aq{digest}"
+
+
+def _accepts_kwarg(fn: Any, kw: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return kw in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
+def _is_ambiguous_transport_error(exc: Exception) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in {500, 502, 503, 504}
+    if isinstance(exc, (TimeoutError, ConnectionError, urllib.error.URLError)):
+        return True
+    if getattr(exc, "status", 0) in {502, 503, 504} or str(getattr(exc, "code", "")) in {"-1006", "-1007"}:
+        return True
+    msg = str(exc or "").lower()
+    if any(tok in msg for tok in ("scode", "invalid", "insufficient", "400 ", "510")):
+        return False
+    return any(
+        tok in msg
+        for tok in (
+            "timeout", "timed out", "connection reset", "remote end closed",
+            "-1006", "-1007", "http 500", "http 502", "http 503", "http 504",
+            "502 bad gateway", "503 service", "504 gateway",
+        )
+    )
+
+
+def _is_valid_recovered_order(row: Any) -> bool:
+    if not isinstance(row, dict):
+        return False
+    oid = row.get("ordId") or row.get("orderId")
+    if not isinstance(oid, (str, int)) or not str(oid).strip():
+        return False
+    st = str(row.get("state") or "").strip().lower()
+    return st not in {"canceled", "cancelled", "rejected", "expired"}
 
 
 def _shared_venue_entry_gate(*, venue: str, asset: str, action: str,
@@ -284,7 +343,15 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
 
     # 委托订单模式（限价 / 市价 / 智能自适应）。**在此处读**而不是发单前才读：市价单必须先在
     # 这里按现价重锚保护价，才能进下面的几何复验与穿价闸。
-    raw_order_mode = "limit" if range_plan else str(os.getenv("ASTRA_ORDER_MODE", "limit")).strip().lower()
+    exec_style = str(venue_ctx.get("execution_style") or "").strip().lower() if isinstance(venue_ctx, dict) else ""
+    if range_plan:
+        raw_order_mode = "limit"
+    elif exec_style in ("post_only_maker", "pullback_limit"):
+        raw_order_mode = "limit"
+    elif exec_style == "market_ioc":
+        raw_order_mode = "market"
+    else:
+        raw_order_mode = str(os.getenv("ASTRA_ORDER_MODE", "limit")).strip().lower()
     from scripts.trader.brackets import resolve_effective_order_mode
     _smart_conf = float(venue_ctx.get("confidence", 0.0) or 0.0) if isinstance(venue_ctx, dict) else 0.0
     order_mode = resolve_effective_order_mode(
@@ -366,8 +433,9 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     # 非穿越 post_only（2 bps Maker）+ 急迫单滑点围栏 IOC 限价（防薄盘口扫穿）。
     from scripts.trader.brackets import compute_ioc_collar_price, resolve_smart_order_type
     _smart_ord_prec = len(str(_tick_last_raw).split(".")[1]) if "." in str(_tick_last_raw) else 4
+    effective_raw_for_smart = "smart" if (not range_plan and exec_style == "market_ioc") else raw_order_mode
     ord_type = resolve_smart_order_type(
-        raw_order_mode,
+        effective_raw_for_smart,
         order_mode,
         is_long=(pos_side == "long"),
         planned_px=effective_px,
@@ -375,6 +443,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         ask_px=_exec_ask,
         range_plan=range_plan,
     )
+    if not range_plan and exec_style == "post_only_maker":
+        ord_type = "post_only"
     if ord_type == "ioc":
         _atr_val = float(venue_ctx.get("atr") or 0.0) if isinstance(venue_ctx, dict) else 0.0
         _atr_pct = (_atr_val / _anchor_last) if (_atr_val > 0 and _anchor_last > 0) else 0.0
@@ -534,17 +604,92 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
                                f"—— 请提高单笔保证金或改用其他标的")
             size = _okx_size_from_margin
 
+    cl_ord_id: Optional[str] = None
+    trace_store = None
     if isinstance(venue_ctx, dict):
         venue_ctx["observed_order_type"] = ord_type
-    try:
-        rows = okx_rest.place_order(
-            inst_id, side, f"{size:g}",
-            pos_side=pos_side, td_mode="cross", ord_type=ord_type,
-            px=entry_px, attach_tp=effective_tp, attach_sl=effective_sl,
+        cl_ord_id = str(
+            venue_ctx.get("client_order_id")
+            or make_client_order_id(
+                target_venue,
+                cycle_id=str(venue_ctx.get("cycle_id") or ""),
+                inst_id=inst_id,
+                side=side,
+                intent_id=str(venue_ctx.get("intent_id") or ""),
+            )
         )
+        venue_ctx.update(client_order_id=cl_ord_id)
+        try:
+            from astra_backend.trace_store import get_trace_store
+
+            trace_store = get_trace_store()
+            trace_store.upsert_order_intent(
+                client_order_id=cl_ord_id,
+                intent_id=str(venue_ctx.get("intent_id") or cl_ord_id),
+                cycle_id=str(venue_ctx.get("cycle_id") or ""),
+                account_key=str(getattr(env, "identity", "") or "default"),
+                venue=target_venue,
+                environment=str(getattr(env, "mode", "") or "unknown"),
+                strategy_version_id=str(((venue_ctx.get("entry_plan") or {}).get("strategy_version")) or "") or None,
+                inst_id=inst_id,
+                side=side,
+                pos_side=pos_side,
+                order_type=ord_type,
+                planned_px=float(effective_px or 0.0) or None,
+                requested_sz=float(size or 0.0) or None,
+                state="submitting",
+                protection_state="pending_fill",
+            )
+        except Exception:
+            trace_store = None
+
+    place_kwargs: Dict[str, Any] = {
+        "pos_side": pos_side,
+        "td_mode": "cross",
+        "ord_type": ord_type,
+        "px": entry_px,
+        "attach_tp": effective_tp,
+        "attach_sl": effective_sl,
+    }
+    if cl_ord_id and _accepts_kwarg(okx_rest.place_order, "cl_ord_id"):
+        place_kwargs["cl_ord_id"] = cl_ord_id
+
+    try:
+        rows = okx_rest.place_order(inst_id, side, f"{size:g}", **place_kwargs)
     except Exception as exc:
-        release_signal_reservation(_reservation, "下单异常")
-        return False, str(exc)
+        if cl_ord_id and _is_ambiguous_transport_error(exc):
+            if trace_store is not None:
+                try:
+                    trace_store.update_order_intent_state(
+                        cl_ord_id, state="ambiguous", protection_state="unverified"
+                    )
+                except Exception:
+                    pass
+            recovered = None
+            od_fn = getattr(okx_rest, "order_details", None)
+            if callable(od_fn) and _accepts_kwarg(od_fn, "cl_ord_id"):
+                try:
+                    cand = od_fn(inst_id, "", cl_ord_id=cl_ord_id)
+                    if _is_valid_recovered_order(cand):
+                        recovered = cand
+                except Exception:
+                    recovered = None
+            if recovered is not None:
+                rows = [recovered]
+            else:
+                if isinstance(venue_ctx, dict):
+                    venue_ctx.update(ambiguous_cl_ord_id=cl_ord_id)
+                return False, f"下单响应超时已转 ambiguous 待对账回查 ({cl_ord_id}): {exc}"
+        else:
+            if trace_store is not None and cl_ord_id:
+                try:
+                    trace_store.update_order_intent_state(
+                        cl_ord_id, state="rejected", protection_state="none"
+                    )
+                except Exception:
+                    pass
+            release_signal_reservation(_reservation, "下单异常")
+            return False, str(exc)
     order_id = None
     for row in rows:
         order_id = row.get("ordId") or row.get("orderId")
@@ -556,6 +701,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     # Keep the accepted order identity even when its separate protection request fails.
     ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
     plan = {**(ctx.get("entry_plan") or {}), "order_id": str(order_id),
+            **({"client_order_id": cl_ord_id} if cl_ord_id else {}),
             "account": getattr(env, "identity", ""), "stop_loss": effective_sl, "take_profit": effective_tp}
     if ctx.get("entry_plan") and plan["account"]:
         record_open_intent(inst_id, side, entry_plan=plan)
@@ -563,9 +709,9 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         record_open_intent(inst_id, side)
     confirm_signal_reservation(_reservation)
     status = row.get("protectionStatus") or ("exchange_attached" if target_venue == "okx" else "")
+    filled = float(row.get("filledSize") or row.get("accFillSz") or 0)
     if status:
         detail = str(row.get("protectionError") or "")
-        filled = float(row.get("filledSize") or 0)
         if confirm_filled_protection and target_venue == "okx" and ord_type in {"market", "ioc"}:
             try:
                 result = okx_rest.order_details(inst_id, str(order_id))
@@ -581,5 +727,17 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
             except Exception as exc:
                 status, detail = "unverified", f"保护核验异常: {exc}"
         ctx.update(protection_status=status, protection_detail=detail)
+    if trace_store is not None and cl_ord_id:
+        try:
+            final_state = "filled" if filled > 0 else ("live" if ord_type in ("limit", "post_only") else "accepted")
+            trace_store.update_order_intent_state(
+                cl_ord_id,
+                state=final_state,
+                venue_order_id=str(order_id),
+                filled_sz=filled,
+                protection_state=str(status or "pending_fill"),
+            )
+        except Exception:
+            pass
     return True, str(order_id)
 

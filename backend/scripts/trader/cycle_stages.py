@@ -410,7 +410,21 @@ def scan_risk_gates_and_ai_brain(*,
 
     `session_restricted` 为真时跳过主脑 LLM 调用以在非交易时段节省开销。
     """
-    cb_active, cb_reason = is_circuit_breaker_active(usdt_available)
+    import inspect as _inspect
+
+    _cb_pos = list(real_pos_dict.values()) if isinstance(real_pos_dict, dict) else None
+    _cb_accepts_pos = False
+    try:
+        _cb_sig = _inspect.signature(is_circuit_breaker_active)
+        _cb_accepts_pos = "open_positions" in _cb_sig.parameters or any(
+            _p.kind == _inspect.Parameter.VAR_KEYWORD for _p in _cb_sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        _cb_accepts_pos = False
+    if _cb_accepts_pos:
+        cb_active, cb_reason = is_circuit_breaker_active(usdt_available, open_positions=_cb_pos)
+    else:
+        cb_active, cb_reason = is_circuit_breaker_active(usdt_available)
     # 单标的累计保证金上限按可用余额自适应，与提示词 {{risk_budget}} 同口径
     ASSET_MARGIN_CAP = effective_single_asset_margin(usdt_available)
 
@@ -423,7 +437,6 @@ def scan_risk_gates_and_ai_brain(*,
                 max_positions=MAX_CONCURRENT_POSITIONS)
             # 持仓全景装配
             active_pos_list = _collect_okx_position_payloads(all_factors, trackers)
-            import inspect as _inspect
             _brain_kwargs = {"usdt_available": usdt_available}
             if strategy:
                 _brain_kwargs["strategy"] = strategy

@@ -487,6 +487,38 @@ def positions_history(
             if ts_ms > bucket["max_ts"]:
                 bucket["max_ts"] = ts_ms
 
+    funding_by_symbol: dict[str, list[tuple[int, float]]] = {}
+    try:
+        ff_rows = adapter.fetch_income(income_type="FUNDING_FEE", limit=200, env=selected)
+        for inc in ff_rows if isinstance(ff_rows, list) else []:
+            if not isinstance(inc, Mapping):
+                continue
+            if str(inc.get("incomeType") or "FUNDING_FEE").strip().upper() != "FUNDING_FEE":
+                continue
+            sym = str(inc.get("symbol") or "").strip().upper()
+            t_ms = int(safe_float(inc.get("time"), 0.0))
+            amt = safe_float(inc.get("income"), 0.0)
+            if sym and t_ms > 0:
+                funding_by_symbol.setdefault(sym, []).append((t_ms, amt))
+    except Exception:
+        funding_by_symbol = {}
+
+    grouped_list = sorted(grouped.values(), key=lambda it: (str(it["symbol"]), int(it["max_ts"])))
+    funding_by_key: dict[tuple[str, str], float] = {}
+    prev_close_by_sym: dict[str, int] = {}
+    for item in grouped_list:
+        sym = str(item["symbol"]).upper()
+        u_ms = int(item["max_ts"])
+        c_ms = int(item["min_ts"])
+        win_start = prev_close_by_sym.get(sym, c_ms - 8 * 3600 * 1000)
+        ff_sum = sum(
+            amt
+            for f_ts, amt in funding_by_symbol.get(sym, ())
+            if win_start < f_ts <= u_ms
+        )
+        funding_by_key[(str(item["symbol"]), str(item["order_id"]))] = ff_sum
+        prev_close_by_sym[sym] = u_ms
+
     out: list[dict[str, Any]] = []
     for item in grouped.values():
         qty = item["qty"]
@@ -501,6 +533,7 @@ def positions_history(
             open_px = 0.0
         u_ms = item["max_ts"]
         c_ms = item["min_ts"]
+        ff_val = funding_by_key.get((str(item["symbol"]), str(item["order_id"])), 0.0)
         out.append({
             "posId": f"{item['symbol']}_{item['order_id']}_{u_ms}",
             "instId": item["symbol"],
@@ -511,7 +544,7 @@ def positions_history(
             "closeTotalPos": _fmt_num(qty),
             "realizedPnl": _fmt_num(round(rpnl, 6)),
             "fee": _fmt_num(round(item["fee"], 6)),
-            "fundingFee": "0",
+            "fundingFee": _fmt_num(round(ff_val, 6)),
             "cTime": str(c_ms),
             "uTime": str(u_ms),
             "_raw": {
@@ -694,6 +727,35 @@ def place_order(
             logger.warning("Binance post-fill immediate protection failed for %s: %s", target, exc)
 
     return [out_row]
+
+
+def order_details(
+    inst_id: str,
+    ord_id: str = "",
+    *,
+    cl_ord_id: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> dict[str, Any] | None:
+    """Read order state/fill from Binance by orderId or clientOrderId."""
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    if not ord_id and not cl_ord_id:
+        raise ValueError("Binance order_details requires ord_id or cl_ord_id")
+    formatted_cid: str | None = None
+    if cl_ord_id:
+        try:
+            from astra_backend import broker_attribution
+            formatted_cid = broker_attribution.format_binance_client_id(str(cl_ord_id), selected)
+        except Exception:
+            formatted_cid = str(cl_ord_id)
+    row = adapter.fetch_order(
+        target,
+        order_id=str(ord_id) if ord_id else None,
+        client_order_id=formatted_cid if (not ord_id and formatted_cid) else None,
+        env=selected,
+    )
+    return _normalize_order_row(row) if isinstance(row, Mapping) else None
 
 
 def cancel_order(

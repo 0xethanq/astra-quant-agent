@@ -560,6 +560,40 @@ def place_order(
     return [out_row]
 
 
+def order_details(
+    inst_id: str,
+    ord_id: str = "",
+    *,
+    cl_ord_id: str | None = None,
+    env: OKXEnvironment | None = None,
+) -> dict[str, Any] | None:
+    """Read order state/fill from Gate by orderId or text/clOrdId."""
+    selected = _resolve_env(env)
+    adapter = _adapter_for(selected)
+    target = _norm_inst(inst_id)
+    if not ord_id and not cl_ord_id:
+        raise ValueError("Gate order_details requires ord_id or cl_ord_id")
+    row = None
+    lookup_key = str(ord_id or cl_ord_id)
+    try:
+        raw = adapter.fetch_order(lookup_key, env=selected)
+        if isinstance(raw, Mapping):
+            row = _normalize_order_row(raw)
+    except Exception:
+        row = None
+    if row is not None:
+        return row
+    if cl_ord_id:
+        cid = str(cl_ord_id)
+        for item in pending_orders(inst_id=target, env=selected):
+            if str(item.get("clOrdId") or "") == cid:
+                return item
+        for item in orders_history(inst_id=target, limit=30, env=selected):
+            if str(item.get("clOrdId") or "") == cid:
+                return item
+    return None
+
+
 def cancel_order(
     inst_id: str,
     ord_id: str,
@@ -766,10 +800,15 @@ def pending_algo_orders(
         oid = str(row.get("id_string") or row.get("id") or "")
         trig_px = str(trigger.get("price") or "")
         c_sec = safe_float(row.get("create_time"), 0.0)
+        exp_ttl = safe_float(trigger.get("expiration") or row.get("expiration"), 0.0)
+        exp_abs = safe_float(row.get("expire_time"), 0.0)
+        expire_sec = exp_abs if exp_abs > 0 else ((c_sec + exp_ttl) if c_sec > 0 and exp_ttl > 0 else 0.0)
         entry = {
             "id": oid,
             "px": trig_px,
             "cTime": int(c_sec * 1000) if c_sec > 0 else 0,
+            "expiration": int(exp_ttl) if exp_ttl > 0 else (int(exp_abs) if exp_abs > 0 else None),
+            "expireTime": str(int(expire_sec * 1000)) if expire_sec > 0 else None,
             "price_type": _GATE_PRICE_TYPE_NAMES.get(int(safe_float(trigger.get("price_type"), -1))),
             "size": abs(safe_float(initial.get("size"), 0.0)) or None,
             "dual_close": auto_close,
@@ -796,7 +835,9 @@ def pending_algo_orders(
             sl_row = sl_legs[i]
             tp_row = tp_legs[i]
             sz_str = _fmt_num(covered) if covered > 0 else "0"
-            out.append({
+            exp_candidates = [int(v) for v in (sl_row.get("expiration"), tp_row.get("expiration")) if v]
+            exp_ts_candidates = [int(v) for v in (sl_row.get("expireTime"), tp_row.get("expireTime")) if v]
+            oco_row: dict[str, Any] = {
                 "algoId": f"{sl_row['id']}|{tp_row['id']}",
                 "slAlgoId": sl_row["id"],
                 "slOwned": sl_row["owned"],
@@ -820,10 +861,15 @@ def pending_algo_orders(
                 "state": "live",
                 "cTime": str(min(sl_row["cTime"], tp_row["cTime"])),
                 "venue": "gate",
-            })
+            }
+            if exp_candidates:
+                oco_row["expiration"] = min(exp_candidates)
+            if exp_ts_candidates:
+                oco_row["expireTime"] = str(min(exp_ts_candidates))
+            out.append(oco_row)
         for sl_row in sl_legs[pair_count:]:
             sz_str = _fmt_num(covered) if covered > 0 else "0"
-            out.append({
+            sl_only_row: dict[str, Any] = {
                 "algoId": sl_row["id"],
                 "slAlgoId": sl_row["id"],
                 "slOwned": sl_row["owned"],
@@ -842,10 +888,15 @@ def pending_algo_orders(
                 "state": "live",
                 "cTime": str(sl_row["cTime"]),
                 "venue": "gate",
-            })
+            }
+            if sl_row.get("expiration"):
+                sl_only_row["expiration"] = sl_row["expiration"]
+            if sl_row.get("expireTime"):
+                sl_only_row["expireTime"] = sl_row["expireTime"]
+            out.append(sl_only_row)
         for tp_row in tp_legs[pair_count:]:
             sz_str = _fmt_num(covered) if covered > 0 else "0"
-            out.append({
+            tp_only_row: dict[str, Any] = {
                 "algoId": tp_row["id"],
                 "tpAlgoId": tp_row["id"],
                 "tpOwned": tp_row["owned"],
@@ -862,7 +913,12 @@ def pending_algo_orders(
                 "state": "live",
                 "cTime": str(tp_row["cTime"]),
                 "venue": "gate",
-            })
+            }
+            if tp_row.get("expiration"):
+                tp_only_row["expiration"] = tp_row["expiration"]
+            if tp_row.get("expireTime"):
+                tp_only_row["expireTime"] = tp_row["expireTime"]
+            out.append(tp_only_row)
     return out
 
 

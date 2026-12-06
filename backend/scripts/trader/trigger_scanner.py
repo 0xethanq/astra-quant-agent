@@ -29,6 +29,26 @@ def _match_invalidation(card: Dict[str, Any], inst_factor: Dict[str, Any]) -> Op
     return None
 
 
+def _sf(val: Any, default: float = 0.0) -> float:
+    try:
+        out = float(val)
+        return default if out != out else out
+    except (TypeError, ValueError):
+        return default
+
+
+def _load_compute_thesis_drift():
+    try:
+        from scripts.brain.snapshot_builder import compute_thesis_drift
+        return compute_thesis_drift
+    except ImportError:
+        try:
+            from brain.snapshot_builder import compute_thesis_drift
+            return compute_thesis_drift
+        except ImportError:
+            return None
+
+
 def scan_factor_triggers(
     snapshot: Optional[Dict[str, Any]],
     active_positions: Optional[Iterable[Dict[str, Any]]] = None,
@@ -54,6 +74,8 @@ def scan_factor_triggers(
         _black_swan_only = False
     state: Dict[str, Any] = {
         "last_regimes": dict((prev_state or {}).get("last_regimes") or {}),
+        "last_macro_4h": dict((prev_state or {}).get("last_macro_4h") or {}),
+        "last_structure_1h": dict((prev_state or {}).get("last_structure_1h") or {}),
         "last_fired": dict((prev_state or {}).get("last_fired") or {}),
     }
     if not isinstance(snapshot, dict):
@@ -69,10 +91,19 @@ def scan_factor_triggers(
         items = [v for k, v in snapshot.items() if isinstance(v, dict) and ("instId" in v or "trend_momentum" in v)]
 
     by_inst = {str(it.get("instId") or ""): it for it in items if it.get("instId")}
+    held_inst_ids = {
+        str(p.get("instId") or "")
+        for p in (active_positions or ())
+        if isinstance(p, dict) and p.get("instId")
+    }
     triggers: List[Dict[str, Any]] = []
 
     def _emit(inst_id: str, ttype: str, detail: str, severity: str = "medium") -> None:
-        if _black_swan_only and ttype not in ("btc_volatility_spike", "thesis_invalidation"):
+        if _black_swan_only and ttype not in (
+            "btc_volatility_spike",
+            "thesis_invalidation",
+            "shock_move_detected",
+        ):
             return
         key = f"{inst_id}:{ttype}"
         prev_t = float(state["last_fired"].get(key) or 0.0)
@@ -109,27 +140,56 @@ def scan_factor_triggers(
         vp = (it.get("volume_profile") if isinstance(it.get("volume_profile"), dict) else None) or (
             qf.get("volume_profile") if isinstance(qf.get("volume_profile"), dict) else {}
         )
-        score = float(it.get("composite_alpha_score") or qf.get("composite_alpha_score") or 0.0)
+        score = _sf(it.get("composite_alpha_score") or qf.get("composite_alpha_score"))
+
+        macro_4h_raw = str(tm.get("macro_4h_regime") or it.get("macro_4h") or it.get("trend_4h") or "").upper()
+        macro_4h_dir = "BULL" if "BULL" in macro_4h_raw else ("BEAR" if "BEAR" in macro_4h_raw else "")
+        prev_m4 = state["last_macro_4h"].get(inst_id)
+        if macro_4h_dir in ("BULL", "BEAR"):
+            if prev_m4 in ("BULL", "BEAR") and macro_4h_dir != prev_m4:
+                _emit(inst_id, "macro_4h_flip", f"4H趋势反转 {prev_m4} → {macro_4h_dir}", "high")
+            state["last_macro_4h"][inst_id] = macro_4h_dir
+
+        struct_1h_raw = str(it.get("structure_1h") or tm.get("structure_1h") or "").upper()
+        struct_1h_dir = "BULL" if "BULL" in struct_1h_raw else ("BEAR" if "BEAR" in struct_1h_raw else "")
+        prev_s1 = state["last_structure_1h"].get(inst_id)
+        if struct_1h_dir in ("BULL", "BEAR"):
+            if prev_s1 in ("BULL", "BEAR") and struct_1h_dir != prev_s1:
+                sev_s1 = "high" if (inst_id in held_inst_ids or inst_id.startswith("BTC")) else "medium"
+                _emit(inst_id, "structure_1h_flip", f"1H结构反转 {prev_s1} → {struct_1h_dir}", sev_s1)
+            state["last_structure_1h"][inst_id] = struct_1h_dir
+
+        ret_1h = _sf(it.get("ret_1h_pct") if it.get("ret_1h_pct") is not None else tm.get("ret_1h_pct"))
+        chg_15m = _sf(it.get("chg_15m_pct") if it.get("chg_15m_pct") is not None else tm.get("chg_15m_pct"))
+        atr_1h_pct = _sf(vc.get("atr_1h_pct"))
+        if abs(ret_1h) >= 2.5 or abs(chg_15m) >= 1.5 or (inst_id in held_inst_ids and atr_1h_pct >= 4.0):
+            _emit(
+                inst_id,
+                "shock_move_detected",
+                f"急变冲击(1H={ret_1h:+.2f}%, 15M={chg_15m:+.2f}%, ATR1H={atr_1h_pct:.2f}%)",
+                "high",
+            )
 
         if regime == "SQUEEZE_BREAKOUT" and abs(score) >= 40.0:
             _emit(inst_id, "squeeze_breakout", f"压缩突破 score={score:+.1f}", "high")
         if str(vp.get("vwap_extreme_band") or "") in ("UPPER_EXTREME", "LOWER_EXTREME") and str(mf.get("cvd_divergence") or "") in ("BULLISH", "BEARISH"):
             _emit(inst_id, "vwap_cvd_extremes", f"{vp.get('vwap_extreme_band')} + CVD {mf.get('cvd_divergence')}", "medium")
-        if (inst_id.startswith("BTC-") or inst_id.startswith("BTC_") or inst_id == "BTCUSDT") and float(vc.get("atr_1h_pct") or 0.0) >= 4.0:
+        if (inst_id.startswith("BTC-") or inst_id.startswith("BTC_") or inst_id == "BTCUSDT") and atr_1h_pct >= 4.0:
             _emit(inst_id, "btc_volatility_spike", f"BTC 1H ATR%={vc.get('atr_1h_pct')}", "high")
 
         # 顺 4H 大势回踩/反抽黄金区进入唤醒：解决 30m/60m 节流槽内错过最佳回踩/反抽买点
-        macro_4h = str(tm.get("macro_4h_regime") or it.get("trend_4h") or "").upper()
+        macro_4h = macro_4h_raw
         rsi_zone = str(tm.get("rsi_zone") or "").upper()
-        px = float(it.get("price") or 0.0)
-        atr_1h = float(it.get("atr_1h") or it.get("atr") or 0.0)
-        vwap = float(vp.get("vwap_24h") or 0.0)
+        px = _sf(it.get("price"))
+        atr_1h = _sf(it.get("atr_1h") or it.get("atr"))
+        vwap = _sf(vp.get("vwap_24h"))
         near_vwap = (px > 0 and atr_1h > 0 and vwap > 0 and abs(px - vwap) <= 0.75 * atr_1h)
         if ("BULL" in macro_4h and rsi_zone == "BULL_PULLBACK_BUY" and (near_vwap or score >= 25.0)):
             _emit(inst_id, "pullback_zone_entered", f"4H多头1H回踩低吸区(score={score:+.1f})", "high")
         elif ("BEAR" in macro_4h and rsi_zone == "BEAR_RALLY_SELL" and (near_vwap or score <= -25.0)):
             _emit(inst_id, "pullback_zone_entered", f"4H空头1H反抽高空区(score={score:+.1f})", "high")
 
+    drift_fn = _load_compute_thesis_drift()
     # 在途仓位假设失效 & 浮盈回吐告警检查
     for pos in active_positions or ():
         if not isinstance(pos, dict):
@@ -142,16 +202,36 @@ def scan_factor_triggers(
             hit = _match_invalidation(card, by_inst[inst_id])
             if hit:
                 _emit(inst_id, "thesis_invalidation", hit, "high")
+        if callable(drift_fn) and inst_id in by_inst:
+            merged_pos = {**t_row, **pos}
+            drift = drift_fn(merged_pos, by_inst[inst_id], as_of_ms=int(ts * 1000))
+            if drift.get("drift_severity") == "INVALIDATED":
+                _emit(
+                    inst_id,
+                    "thesis_invalidation",
+                    (
+                        f"假设漂移失效(1H反转={drift.get('structure_1h_flipped')}, "
+                        f"CVD反转={drift.get('cvd_flipped')}, 距止损={drift.get('dist_to_stop_atr')}ATR)"
+                    ),
+                    "high",
+                )
+            elif drift.get("regime_migrated"):
+                _emit(
+                    inst_id,
+                    "position_regime_migrated",
+                    f"持仓体制迁移 {drift.get('entry_regime')}→{drift.get('current_regime')}",
+                    "high",
+                )
         # 盈利回吐告警：MFE >= 0.70R 且已从峰值回吐 >= 0.35R 时唤醒主脑动态止盈/紧跟止损
         if isinstance(t_row, dict) and inst_id in by_inst:
-            ep = float(t_row.get("entryPx") or pos.get("avgPx") or 0.0)
-            isl = float(t_row.get("initialStopPx") or 0.0)
-            cur_px = float(by_inst[inst_id].get("price") or pos.get("markPx") or 0.0)
+            ep = _sf(t_row.get("entryPx") or pos.get("avgPx"))
+            isl = _sf(t_row.get("initialStopPx"))
+            cur_px = _sf(by_inst[inst_id].get("price") or pos.get("markPx"))
             r_den = abs(ep - isl) if (ep > 0 and isl > 0) else 0.0
             if r_den > 0 and cur_px > 0:
                 is_long = "long" in side
-                hwm = float(t_row.get("highWaterMark") or ep)
-                lwm = float(t_row.get("lowWaterMark") or ep)
+                hwm = _sf(t_row.get("highWaterMark") or ep)
+                lwm = _sf(t_row.get("lowWaterMark") or ep)
                 peak_r = ((hwm - ep) if is_long else (ep - lwm)) / r_den
                 cur_r = ((cur_px - ep) if is_long else (ep - cur_px)) / r_den
                 if peak_r >= 0.70 and (peak_r - cur_r) >= 0.35 and cur_r > 0.15:
@@ -161,6 +241,26 @@ def scan_factor_triggers(
                         f"盈利峰值+{peak_r:.2f}R回吐至+{cur_r:.2f}R，唤醒评估落袋/锁利",
                         "high",
                     )
+
+    watches_raw = (prev_state or {}).get("reversal_watch")
+    watch_items: List[Dict[str, Any]] = []
+    if isinstance(watches_raw, list):
+        watch_items = [w for w in watches_raw if isinstance(w, dict)]
+    elif isinstance(watches_raw, dict):
+        for k_iid, v in watches_raw.items():
+            if isinstance(v, dict):
+                watch_items.append({"instId": k_iid, **v})
+    for w in watch_items:
+        w_iid = str(w.get("instId") or "")
+        w_ts = _sf(w.get("ts"))
+        w_ttl = _sf(w.get("ttl_s"), 1800.0)
+        if w_iid and w_ts > 0 and 0.0 <= (ts - w_ts) <= w_ttl:
+            _emit(
+                w_iid,
+                "reversal_watch_followup",
+                f"反转平仓观察窗内跟进评估({w.get('closed_side') or '--'})",
+                "high",
+            )
 
     return {
         "should_wake": any(t["severity"] == "high" for t in triggers) or len(triggers) >= 2,
