@@ -9,11 +9,32 @@ import uuid
 from typing import Any, Dict, List
 
 from astra_backend import dependencies as deps
-from astra_backend.strategy_workbench import StrategyDraft, freeze_draft, public_version
+from astra_backend.strategy_workbench import (
+    StrategyDraft,
+    account_key,
+    diff_versions,
+    freeze_draft,
+    get_version,
+    list_versions,
+    public_version,
+)
 
 
 def _item_id() -> str:
     return f"item_{uuid.uuid4().hex[:10]}"
+
+
+def _combined_prompt_text_for_diff(version: Dict[str, Any]) -> str:
+    parts: List[str] = []
+    snap = version.get("prompt_snapshot")
+    if isinstance(snap, dict):
+        sys_txt = str(snap.get("trading_system") or "").strip()
+        if sys_txt:
+            parts.append(f"[trading_system]\n{sys_txt}")
+    ovr = str(version.get("prompt_override") or "").strip()
+    if ovr:
+        parts.append(f"[prompt_override]\n{ovr}")
+    return "\n\n".join(parts)
 
 
 def _propose_strategy_version(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -25,6 +46,219 @@ def _propose_strategy_version(args: Dict[str, Any]) -> Dict[str, Any]:
         "diff": [{"field": key, "label": key, "before": "—",
                   "after": json.dumps(value, ensure_ascii=False) if isinstance(value, dict) else str(value)}
                  for key, value in public_version(spec).items() if value is not None],
+    }
+
+
+def _propose_llm_strategy_version(args: Dict[str, Any]) -> Dict[str, Any]:
+    mode = str(args.get("mode") or "llm_portfolio_v2").strip()
+    if mode not in {"llm", "llm_portfolio_v2"}:
+        raise ValueError("propose_llm_strategy_version 仅支持 llm 或 llm_portfolio_v2 模式")
+    hypothesis = str(args.get("hypothesis") or "").strip()
+    evidence = str(args.get("evidence") or "").strip()
+    draft_input: Dict[str, Any] = {
+        key: args[key]
+        for key in (
+            "name", "cadence_minutes", "exit_policy", "counter_4h_policy",
+            "council_enabled", "prompt_profile_id", "prompt_instruction",
+            "parent_version_id", "risk_overrides", "wakeup_policy",
+            "schema_version", "position_handoff",
+        )
+        if args.get(key) is not None
+    }
+    draft_input["mode"] = mode
+    if hypothesis:
+        draft_input["hypothesis"] = hypothesis
+    if mode == "llm_portfolio_v2" and "schema_version" not in draft_input:
+        draft_input["schema_version"] = "llm_portfolio_v2"
+
+    spec = freeze_draft(StrategyDraft.model_validate(draft_input))
+    pub_spec = public_version(spec)
+    parent_id = spec.get("parent_version_id")
+    unified_lines: List[str] = []
+    diffs: List[Dict[str, Any]] = []
+    if parent_id:
+        parent = get_version(str(parent_id))
+        pub_parent = public_version(parent)
+        for field in (
+            "name", "mode", "schema_version", "cadence_minutes", "exit_policy",
+            "counter_4h_policy", "council_enabled", "prompt_profile_id",
+            "risk_overrides", "hypothesis", "parent_version_id",
+        ):
+            if pub_parent.get(field) != pub_spec.get(field):
+                diffs.append({
+                    "field": field,
+                    "label": field,
+                    "before": json.dumps(pub_parent.get(field), ensure_ascii=False) if isinstance(pub_parent.get(field), dict) else str(pub_parent.get(field) if pub_parent.get(field) is not None else "—"),
+                    "after": json.dumps(pub_spec.get(field), ensure_ascii=False) if isinstance(pub_spec.get(field), dict) else str(pub_spec.get(field) if pub_spec.get(field) is not None else "—"),
+                })
+        unified_lines = list(difflib.unified_diff(
+            _combined_prompt_text_for_diff(parent).splitlines(),
+            _combined_prompt_text_for_diff(spec).splitlines(),
+            fromfile=f"parent:{parent_id}",
+            tofile=f"candidate:{spec['name']}",
+            lineterm="",
+        ))
+        if unified_lines:
+            diffs.append({
+                "field": "prompt_diff",
+                "label": "提示词 Unified Diff",
+                "before": str(parent.get("prompt_override") or ""),
+                "after": "\n".join(unified_lines),
+            })
+    if not diffs:
+        diffs = [
+            {
+                "field": key,
+                "label": key,
+                "before": "—",
+                "after": json.dumps(value, ensure_ascii=False) if isinstance(value, dict) else str(value),
+            }
+            for key, value in pub_spec.items() if value is not None
+        ]
+        unified_lines = list(difflib.unified_diff(
+            [],
+            _combined_prompt_text_for_diff(spec).splitlines(),
+            fromfile="none",
+            tofile=f"candidate:{spec['name']}",
+            lineterm="",
+        ))
+
+    return {
+        "id": _item_id(),
+        "domain": "strategy",
+        "action": "create_version",
+        "title": f"保存 LLM 策略候选 · {spec['name']}",
+        "reason": hypothesis or evidence,
+        "evidence": evidence,
+        "payload": spec,
+        "diff_type": "kv",
+        "unified_diff": unified_lines,
+        "high_risk": False,
+        "required_phrase": "",
+        "diff": diffs,
+    }
+
+
+def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
+    if "version_id" not in args:
+        raise ValueError("需要提供 version_id（或传 null 恢复默认策略）")
+    raw_vid = args.get("version_id")
+    version_id = (str(raw_vid).strip() or None) if raw_vid is not None else None
+    reason = str(args.get("reason") or args.get("evidence") or "").strip()
+    evidence = str(args.get("evidence") or "").strip()
+    account = account_key()
+    account_mode = account.split(":", 2)[1] if ":" in account else "demo"
+    listing = list_versions(account)
+    expected_version = listing.get("active_version")
+    if expected_version == version_id:
+        raise ValueError("目标策略版本已处于当前激活状态，无需重复发布")
+
+    target_meta = public_version(get_version(version_id)) if version_id is not None else None
+    diffs: List[Dict[str, Any]] = [{
+        "field": "active_version",
+        "label": "激活版本",
+        "before": str(expected_version or "default(builtin)"),
+        "after": str(version_id or "default(builtin)"),
+    }]
+    unified_diff: List[str] = []
+    if expected_version is not None and version_id is not None:
+        dv = diff_versions(expected_version, version_id)
+        for fd in dv.get("field_diffs") or []:
+            diffs.append({
+                "field": str(fd["field"]),
+                "label": str(fd["field"]),
+                "before": json.dumps(fd["before"], ensure_ascii=False) if isinstance(fd["before"], (dict, list)) else str(fd["before"]),
+                "after": json.dumps(fd["after"], ensure_ascii=False) if isinstance(fd["after"], (dict, list)) else str(fd["after"]),
+            })
+        for rd in dv.get("risk_diffs") or []:
+            diffs.append({
+                "field": str(rd["key"]),
+                "label": str(rd["key"]),
+                "before": str(rd["before"]),
+                "after": str(rd["after"]),
+            })
+        unified_diff = list(dv.get("prompt_diff") or [])
+
+    is_live = account_mode == "live"
+    return {
+        "id": _item_id(),
+        "domain": "strategy",
+        "action": "activate_version",
+        "title": f"发布激活策略 · {target_meta['name'] if target_meta else '系统默认策略'}",
+        "reason": reason or evidence,
+        "evidence": evidence,
+        "payload": {
+            "account_scope": account,
+            "version_id": version_id,
+            "expected_version": expected_version,
+            "reason": reason,
+        },
+        "diff_type": "kv",
+        "unified_diff": unified_diff,
+        "high_risk": is_live,
+        "required_phrase": "PUBLISH LIVE STRATEGY" if is_live else "",
+        "phrase_reason": "实盘账户切换激活策略将直接影响下一周期实盘决策。" if is_live else "",
+        "warnings": [f"作用账户：{account}（{'实盘 LIVE' if is_live else '模拟 DEMO'}）"],
+        "diff": diffs,
+    }
+
+
+def _propose_strategy_rollback(args: Dict[str, Any]) -> Dict[str, Any]:
+    raw_target = args.get("target_version_id")
+    target_version_id = str(raw_target).strip() if raw_target else None
+    steps = int(args.get("steps") or 1)
+    to_default = bool(args.get("to_default", False))
+    reason = str(args.get("reason") or "").strip()
+    account = account_key()
+    account_mode = account.split(":", 2)[1] if ":" in account else "demo"
+    listing = list_versions(account)
+    current_version = listing.get("active_version")
+
+    if to_default:
+        resolved: str | None = None
+    elif target_version_id is not None:
+        get_version(target_version_id)
+        resolved = target_version_id
+    else:
+        if steps < 1:
+            raise ValueError("steps 必须 >= 1")
+        history = listing.get("activation_history") or []
+        chain = [entry.get("from_version") for entry in history]
+        if not chain and listing.get("previous_version") is not None:
+            chain = [listing.get("previous_version")]
+        if steps > len(chain):
+            raise ValueError(f"当前仅可回退 {len(chain)} 步历史版本")
+        resolved = chain[steps - 1]
+
+    if resolved == current_version:
+        raise ValueError("目标回滚版本与当前激活版本一致")
+
+    is_live = account_mode == "live"
+    return {
+        "id": _item_id(),
+        "domain": "strategy",
+        "action": "rollback_version",
+        "title": f"策略版本回滚 -> {resolved or '系统默认策略'}",
+        "reason": reason or f"rollback(steps={steps})",
+        "payload": {
+            "account_scope": account,
+            "target_version_id": resolved,
+            "steps": steps,
+            "to_default": to_default,
+            "expected_version": current_version,
+            "reason": reason,
+        },
+        "diff_type": "kv",
+        "high_risk": is_live,
+        "required_phrase": "ROLLBACK LIVE STRATEGY" if is_live else "",
+        "phrase_reason": "实盘账户回滚激活策略将立即切换下一周期决策策略。" if is_live else "",
+        "warnings": [f"作用账户：{account}（{'实盘 LIVE' if is_live else '模拟 DEMO'}）"],
+        "diff": [{
+            "field": "active_version",
+            "label": "回滚策略版本",
+            "before": str(current_version or "default(builtin)"),
+            "after": str(resolved or "default(builtin)"),
+        }],
     }
 
 
@@ -1050,6 +1284,9 @@ WRITE_TOOL_SCHEMAS: List[Dict[str, Any]] = [
 
 _WRITE_BUILDERS = {
     "propose_strategy_version": _propose_strategy_version,
+    "propose_llm_strategy_version": _propose_llm_strategy_version,
+    "propose_strategy_activation": _propose_strategy_activation,
+    "propose_strategy_rollback": _propose_strategy_rollback,
     "propose_risk_update": _propose_risk_update,
     "propose_risk_reset": _propose_risk_reset,
     "propose_prompt_edit": _propose_prompt_edit,
@@ -1064,11 +1301,63 @@ _WRITE_BUILDERS = {
     "propose_ops_action": _propose_ops_action,
 }
 
-WRITE_TOOL_SCHEMAS.append({
-    "name": "propose_strategy_version",
-    "description": "生成量化规则或 LLM 提示词策略版本提案。批准后保存草案，可回测并在策略中心发布。",
-    "parameters": StrategyDraft.model_json_schema(),
-})
+WRITE_TOOL_SCHEMAS.extend([
+    {
+        "name": "propose_strategy_version",
+        "description": "生成量化规则或 LLM 提示词策略版本提案。批准后保存草案，可回测并在策略中心发布。",
+        "parameters": StrategyDraft.model_json_schema(),
+    },
+    {
+        "name": "propose_llm_strategy_version",
+        "description": "创建携带改动假设、父版本血缘、风险覆盖参数与 Unified Diff 的 LLM 候选策略版本提案（仅支持 llm / llm_portfolio_v2）。",
+        "parameters": {
+            "type": "object",
+            "required": ["name", "hypothesis"],
+            "properties": {
+                "name": {"type": "string", "minLength": 1, "maxLength": 80, "description": "候选版本名称"},
+                "mode": {"type": "string", "enum": ["llm", "llm_portfolio_v2"], "description": "默认 llm_portfolio_v2"},
+                "hypothesis": {"type": "string", "minLength": 1, "maxLength": 500, "description": "本次版本改动假设与预期"},
+                "evidence": {"type": "string", "description": "Trace 归因/回测/Shadow 对比证据摘要"},
+                "parent_version_id": {"type": "string", "description": "可选：父策略版本 ID（将自动生成提示词与参数 Unified Diff）"},
+                "schema_version": {"type": "string", "enum": ["legacy", "llm_portfolio_v2"]},
+                "cadence_minutes": {"type": "integer", "enum": [15, 30, 60, 120, 240]},
+                "exit_policy": {"type": "string", "enum": ["chandelier", "managed"]},
+                "counter_4h_policy": {"type": "string", "enum": ["llm_decides", "strict_4h"]},
+                "council_enabled": {"type": "boolean"},
+                "prompt_profile_id": {"type": "string", "maxLength": 100},
+                "prompt_instruction": {"type": "string", "maxLength": 4000},
+                "risk_overrides": {"type": "object", "additionalProperties": True, "description": "版本级风控参数覆盖键值"},
+                "wakeup_policy": {"type": "object", "additionalProperties": True},
+            },
+        },
+    },
+    {
+        "name": "propose_strategy_activation",
+        "description": "提议在当前账户（demo/live）发布激活指定策略版本（含 CAS 并发校验与结构化版本对比；live 环境强制二次确认短语）。",
+        "parameters": {
+            "type": "object",
+            "required": ["version_id"],
+            "properties": {
+                "version_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "description": "目标策略版本 ID（null 表示退回默认内置策略）"},
+                "reason": {"type": "string", "description": "发布说明"},
+                "evidence": {"type": "string", "description": "回测/Shadow 对比依据"},
+            },
+        },
+    },
+    {
+        "name": "propose_strategy_rollback",
+        "description": "提议在当前账户将激活策略多步回滚到历史版本、指定版本或系统默认策略（live 环境强制二次确认短语）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "target_version_id": {"type": "string", "description": "可选：明确回滚到的历史版本 ID"},
+                "steps": {"type": "integer", "minimum": 1, "maximum": 50, "description": "按激活历史回退步数（默认 1）"},
+                "to_default": {"type": "boolean", "description": "是否直接回退到内置默认策略"},
+                "reason": {"type": "string", "description": "回滚原因"},
+            },
+        },
+    },
+])
 
 
 def is_write_proposal_tool(name: str) -> bool:

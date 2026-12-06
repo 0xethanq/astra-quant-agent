@@ -86,6 +86,27 @@ def format_policy_snapshot_summary(snapshot: Dict[str, Any]) -> str:
     return str(snapshot.get("summary") or snapshot.get("policy_version") or "unknown_policy")
 
 
+def _capture_strategy_workbench_summary() -> Dict[str, Any]:
+    """Fail-soft capture of account-scoped strategy workbench metadata outside package hash."""
+    try:
+        from astra_backend.strategy_workbench import account_key, list_versions
+
+        account = account_key()
+        listing = list_versions(account)
+        active_id = listing.get("active_version")
+        active_meta = next((v for v in listing.get("versions") or [] if v.get("id") == active_id), None)
+        return {
+            "account_scope": account,
+            "active_version": active_id,
+            "previous_version": listing.get("previous_version"),
+            "active_strategy": active_meta,
+            "version_count": len(listing.get("versions") or []),
+            "account_risk_overrides": listing.get("account_risk_overrides") or {},
+        }
+    except Exception:
+        return {}
+
+
 def capture_full_strategy_package(root: Path, root_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Captures complete runtime data payload across prompt, evolution memory, council, and risk config units."""
     r_dir = root_dir or root
@@ -148,6 +169,7 @@ def capture_full_strategy_package(root: Path, root_dir: Optional[Path] = None) -
         "captured_at": snapshot["timestamp"],
         "summary": snapshot["summary"],
         "snapshot": snapshot,
+        "strategy_workbench": _capture_strategy_workbench_summary(),
         "package": {
             "prompt_config": prompt_full,
             "evolution_memory": memory_full,

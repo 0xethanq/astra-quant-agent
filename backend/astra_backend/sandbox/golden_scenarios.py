@@ -8,13 +8,9 @@ import tempfile
 from typing import Any, Callable, Dict, List, Optional
 
 from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse
-from astra_backend.strategy_replay import (
-    BAR_MS,
-    FOUR_HOURS_MS,
-    ReplayRequest,
-    _run_version,
-    compute_arm_comparison,
-)
+
+BAR_MS = 15 * 60_000
+FOUR_HOURS_MS = 16 * BAR_MS
 
 __all__ = [
     "GOLDEN_SCENARIO_IDS",
@@ -441,6 +437,8 @@ def run_golden_scenario_comparison(
     db_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Execute a 1-click A/B comparison of Legacy LLM vs PortfolioPlanV2 on a built-in golden scenario."""
+    from astra_backend.strategy_replay import ReplayRequest, _run_version, compute_arm_comparison
+
     scenario = build_golden_scenario(scenario_id)
     req = ReplayRequest(
         version_ids=["golden-legacy", "golden-v2"],

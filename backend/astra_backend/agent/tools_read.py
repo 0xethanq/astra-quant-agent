@@ -58,6 +58,38 @@ def _file_age_health(filename: str, expected_interval_s: int) -> Dict[str, Any]:
     return {"name": filename, "exists": True, "age_seconds": age, "fresh": age <= expected_interval_s * 2}
 
 
+def _workbench_overview_for_agent() -> Dict[str, Any]:
+    try:
+        from astra_backend.shadow_runner import get_shadow_report
+        from astra_backend.strategy_workbench import account_key, effective_risk_for_account, list_versions
+
+        account = account_key()
+        listing = list_versions(account)
+        active_id = listing.get("active_version")
+        versions = listing.get("versions") or []
+        active_meta = next((v for v in versions if v.get("id") == active_id), None)
+        shadow = get_shadow_report(account)
+        return {
+            "account_scope": account,
+            "active_version": active_id,
+            "active_name": (active_meta or {}).get("name"),
+            "active_mode": (active_meta or {}).get("mode"),
+            "active_schema": (active_meta or {}).get("schema_version"),
+            "previous_version": listing.get("previous_version"),
+            "version_count": len(versions),
+            "account_risk_overrides": listing.get("account_risk_overrides") or {},
+            "effective_risk": effective_risk_for_account(account),
+            "shadow": {
+                "status": (shadow or {}).get("status"),
+                "candidate_version_id": (shadow or {}).get("candidate_version_id"),
+                "cycles_evaluated": (shadow or {}).get("cycles_evaluated"),
+                "virtual_return_pct": (shadow or {}).get("virtual_return_pct"),
+            } if isinstance(shadow, dict) else None,
+        }
+    except Exception:
+        return {}
+
+
 def build_state_summary() -> Dict[str, Any]:
     """构建当前系统策略、风控、账户与运行健康的权威摘要（指挥台右侧状态栏与工具共用）。"""
     from astra_backend import risk_config
@@ -267,6 +299,7 @@ def build_state_summary() -> Dict[str, Any]:
             "package_hash": pkg_hash,
             "latest_archive": latest_arch,
         },
+        "strategy_workbench": _workbench_overview_for_agent(),
     }
 
 
@@ -403,7 +436,7 @@ def _tool_get_market_factors_and_decisions(args: Dict[str, Any]) -> Dict[str, An
     if include_history:
         hist = _read_data_json("ai_brain_history.json", [])
         if isinstance(hist, list):
-            out["recent_history"] = hist[-hist_lim:]
+            out["recent_history"] = hist[:hist_lim]
     return out
 
 
@@ -697,19 +730,24 @@ def _tool_diagnose_order_funnel(args: Dict[str, Any]) -> Dict[str, Any]:
     from datetime import datetime
 
     cycles = _parse_cycles_arg(args, default=48, upper=200)
-    history = _extract_history_entries()[-cycles:]
+    history = _extract_history_entries()[:cycles]
 
     action_counts: Counter[str] = Counter()
     adopted_role_counts: Counter[str] = Counter()
     advisor_quote_counts: Counter[str] = Counter()
     rejection_reasons: Counter[str] = Counter()
+    gate_reason_counts: Counter[str] = Counter()
+    gate_blocked_slots = 0
     omitted_count = 0
     total_slots = 0
 
     for cyc in history:
+        top_opps = cyc.get("top_opportunities")
         decs = cyc.get("decisions")
         dec_list: List[Dict[str, Any]] = []
-        if isinstance(decs, dict):
+        if isinstance(top_opps, list) and top_opps:
+            dec_list = [v for v in top_opps if isinstance(v, dict)]
+        elif isinstance(decs, dict):
             dec_list = [v for v in decs.values() if isinstance(v, dict)]
         elif isinstance(decs, list):
             dec_list = [v for v in decs if isinstance(v, dict)]
@@ -718,9 +756,15 @@ def _tool_diagnose_order_funnel(args: Dict[str, Any]) -> Dict[str, Any]:
             total_slots += 1
             act = str(item.get("action") or "WAIT").upper()
             action_counts[act] += 1
-            role = str(item.get("adopted_role") or "NONE")
+            role = str(item.get("council_adopted") or item.get("adopted_role") or "NONE")
             adopted_role_counts[role] += 1
-            reason_txt = str(item.get("reasoning") or item.get("summary_reason") or item.get("reason") or "")
+            gate_blocked = bool(item.get("gate_blocked"))
+            gate_reason = str(item.get("gate_reason") or "").strip()
+            if gate_blocked:
+                gate_blocked_slots += 1
+                if gate_reason:
+                    gate_reason_counts[gate_reason[:60]] += 1
+            reason_txt = str(gate_reason or item.get("reasoning") or item.get("summary_reason") or item.get("reason") or "")
             if item.get("decision_source") == "omitted" or "全市场矩阵综合评估中" in reason_txt:
                 omitted_count += 1
             elif act == "WAIT" and reason_txt:
@@ -735,6 +779,9 @@ def _tool_diagnose_order_funnel(args: Dict[str, Any]) -> Dict[str, Any]:
             for detail in sym_data.get("seat_details") or []:
                 if isinstance(detail, dict):
                     advisor_quote_counts[str(detail.get("action") or "WAIT").upper()] += 1
+        for seat in (ct.get("seats") or []) if isinstance(ct.get("seats"), list) else []:
+            if isinstance(seat, dict) and seat.get("action"):
+                advisor_quote_counts[str(seat.get("action") or "WAIT").upper()] += 1
 
     ledger = _read_data_json("trading_ledger.json", [])
     rows = ledger if isinstance(ledger, list) else (ledger.get("trades") or ledger.get("records") or [] if isinstance(ledger, dict) else [])
@@ -743,7 +790,7 @@ def _tool_diagnose_order_funnel(args: Dict[str, Any]) -> Dict[str, Any]:
     hours_since_last_trade = None
     if closed_rows:
         last = closed_rows[-1]
-        latest_trade_ts = str(last.get("exit_time") or last.get("closed_at") or last.get("entry_time") or last.get("timestamp") or "")
+        latest_trade_ts = str(last.get("close_time") or last.get("exit_time") or last.get("closed_at") or last.get("entry_time") or last.get("timestamp") or "")
         for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"):
             if not latest_trade_ts:
                 break
@@ -795,6 +842,8 @@ def _tool_diagnose_order_funnel(args: Dict[str, Any]) -> Dict[str, Any]:
         "latest_trade_time": latest_trade_ts,
         "hours_since_last_trade": hours_since_last_trade,
         "open_intents_count": len(intents),
+        "gate_blocked_slots": gate_blocked_slots,
+        "gate_reason_counts": [{"reason": k, "count": v} for k, v in gate_reason_counts.most_common(6)],
         "gate_and_cancel_counts": gate_blocks,
         "recent_cancel_or_block_logs": cancel_samples[-12:],
     }
@@ -900,11 +949,12 @@ def _tool_audit_strategy_conflicts(_args: Dict[str, Any]) -> Dict[str, Any]:
 
 def _tool_inspect_council_debates(args: Dict[str, Any]) -> Dict[str, Any]:
     cycles = _parse_cycles_arg(args, default=12, upper=50)
-    history = _extract_history_entries()[-cycles:]
+    history = _extract_history_entries()[:cycles]
     rounds: List[Dict[str, Any]] = []
-    for cyc in reversed(history):
+    for cyc in history:
         ct = cyc.get("council_transcript") if isinstance(cyc.get("council_transcript"), dict) else {}
-        if not ct:
+        cstatus = cyc.get("council_status") if isinstance(cyc.get("council_status"), dict) else {}
+        if not ct and not cstatus:
             continue
         arb = ct.get("arbitrator") if isinstance(ct.get("arbitrator"), dict) else {}
         advisors = ct.get("advisors") if isinstance(ct.get("advisors"), dict) else {}
@@ -919,23 +969,47 @@ def _tool_inspect_council_debates(args: Dict[str, Any]) -> Dict[str, Any]:
                     "latency_ms": rv.get("latency_ms"),
                     "weight": rv.get("weight"),
                 })
+        seats = ct.get("seats") if isinstance(ct.get("seats"), list) else (cstatus.get("seats") if isinstance(cstatus.get("seats"), list) else [])
+        for seat in seats:
+            if isinstance(seat, dict):
+                advisor_brief.append({
+                    "role_id": seat.get("role_id") or seat.get("seat") or seat.get("role"),
+                    "role_name": seat.get("role_name") or seat.get("role_id") or seat.get("role"),
+                    "status": seat.get("status"),
+                    "model_used": seat.get("model_used") or seat.get("model"),
+                    "latency_ms": seat.get("latency_ms"),
+                    "weight": seat.get("weight"),
+                })
         cm = ct.get("consensus_metrics") if isinstance(ct.get("consensus_metrics"), dict) else {}
-        decs = cyc.get("decisions") if isinstance(cyc.get("decisions"), dict) else {}
         adopted_summary: Dict[str, Any] = {}
-        for sym, d in (decs.items() if isinstance(decs, dict) else []):
-            if isinstance(d, dict):
-                adopted_summary[sym] = {
-                    "action": d.get("action"),
-                    "adopted_role": d.get("adopted_role"),
-                    "confidence": d.get("confidence"),
-                }
+        top_opps = cyc.get("top_opportunities")
+        if isinstance(top_opps, list) and top_opps:
+            for d in top_opps:
+                if isinstance(d, dict):
+                    sym = str(d.get("inst") or d.get("instId") or d.get("symbol") or "").strip()
+                    if sym:
+                        adopted_summary[sym] = {
+                            "action": d.get("action"),
+                            "adopted_role": d.get("council_adopted") or d.get("adopted_role"),
+                            "confidence": d.get("confidence"),
+                        }
+        decs = cyc.get("decisions") if isinstance(cyc.get("decisions"), dict) else {}
+        if not adopted_summary and isinstance(decs, dict):
+            for sym, d in decs.items():
+                if isinstance(d, dict):
+                    adopted_summary[sym] = {
+                        "action": d.get("action"),
+                        "adopted_role": d.get("adopted_role") or d.get("council_adopted"),
+                        "confidence": d.get("confidence"),
+                    }
         rounds.append({
-            "timestamp": cyc.get("timestamp") or cyc.get("time_str") or "",
-            "consensus_mode": ct.get("consensus_mode"),
-            "total_duration_ms": ct.get("total_duration_ms"),
-            "arbitrator_model": arb.get("model_used"),
+            "timestamp": cyc.get("time") or cyc.get("timestamp") or cyc.get("time_str") or "",
+            "consensus_mode": ct.get("consensus_mode") or cstatus.get("consensus_mode"),
+            "total_duration_ms": ct.get("total_duration_ms") or cstatus.get("total_duration_ms"),
+            "arbitrator_model": arb.get("model_used") or cstatus.get("arbitrator_model"),
             "arbitrator_latency_ms": arb.get("latency_ms"),
             "advisors": advisor_brief,
+            "council_status": cstatus or None,
             "strong_consensus_symbols": cm.get("strong_consensus_symbols") or [],
             "disputed_symbols": cm.get("disputed_symbols") or [],
             "decisions_summary": adopted_summary,
@@ -1113,6 +1187,7 @@ def build_inspector_payload() -> Dict[str, Any]:
         "prompt": prompt_data,
         "council": council_data,
         "snapshots": snapshots_data,
+        "workbench": _workbench_overview_for_agent(),
     }
 
 
@@ -1293,6 +1368,20 @@ _READ_HANDLERS = {
     "inspect_order_execution_and_cancels": _tool_inspect_order_execution_and_cancels,
     "inspect_evolution_and_shadow": _tool_inspect_evolution_and_shadow,
 }
+
+
+def _merge_trace_read_tools() -> None:
+    from astra_backend.agent.tools_trace import TRACE_READ_HANDLERS, TRACE_READ_TOOL_SCHEMAS
+
+    existing = {t["name"] for t in READ_TOOL_SCHEMAS}
+    for schema in TRACE_READ_TOOL_SCHEMAS:
+        if schema["name"] not in existing:
+            READ_TOOL_SCHEMAS.append(schema)
+            existing.add(schema["name"])
+    _READ_HANDLERS.update(TRACE_READ_HANDLERS)
+
+
+_merge_trace_read_tools()
 
 
 def execute_read_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:

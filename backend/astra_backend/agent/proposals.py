@@ -53,6 +53,16 @@ def _capture_extra_pre_state() -> Dict[str, Any]:
         out["order_mode"] = (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower()
     except Exception:
         out["order_mode"] = "limit"
+    try:
+        from astra_backend.strategy_workbench import account_key, list_versions
+        acct = account_key()
+        listing = list_versions(acct)
+        out["strategy_workbench"] = {
+            "account_scope": acct,
+            "active_version": listing.get("active_version"),
+        }
+    except Exception:
+        out["strategy_workbench"] = {}
     return out
 
 
@@ -67,6 +77,47 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
         version = save_version(payload)
         audit_record("strategy.version.create", "success", {"actor": actor, "via": "agent", "version_id": version["id"]})
         return {"ok": True, "detail": f"策略草案已保存 · {version['id']}"}
+
+    if domain == "strategy" and action == "activate_version":
+        from astra_backend.strategy_workbench import account_key, activate, get_version, resolve_strategy_model
+
+        acct = account_key()
+        target_acct = str(payload.get("account_scope") or acct)
+        if target_acct != acct:
+            raise ValueError("当前活跃账户已变更，请重新发起激活提案")
+        vid = payload.get("version_id")
+        if vid is not None:
+            ver = get_version(str(vid))
+            if ver.get("mode") != "quant":
+                resolve_strategy_model(ver)
+        activate(acct, vid, expected=payload.get("expected_version"), actor=actor, reason=str(payload.get("reason") or ""))
+        audit_record("strategy.version.activate", "success", {
+            "actor": actor, "via": "agent", "account_scope": acct,
+            "before": payload.get("expected_version"), "after": vid,
+        })
+        return {"ok": True, "detail": f"已激活策略版本 · {vid or '系统默认策略'}"}
+
+    if domain == "strategy" and action == "rollback_version":
+        from astra_backend.strategy_workbench import account_key, rollback_to_version
+
+        acct = account_key()
+        target_acct = str(payload.get("account_scope") or acct)
+        if target_acct != acct:
+            raise ValueError("当前活跃账户已变更，请重新发起回滚提案")
+        res = rollback_to_version(
+            acct,
+            target_version_id=payload.get("target_version_id"),
+            steps=int(payload.get("steps") or 1),
+            to_default=bool(payload.get("to_default")),
+            expected=payload.get("expected_version"),
+            actor=actor,
+            reason=str(payload.get("reason") or ""),
+        )
+        audit_record("strategy.version.rollback", "success", {
+            "actor": actor, "via": "agent", "account_scope": acct,
+            "before": res.get("from_version"), "after": res.get("to_version"),
+        })
+        return {"ok": True, "detail": f"已回滚策略版本 -> {res.get('to_version') or '系统默认策略'}"}
 
     if domain == "risk":
         from astra_backend import risk_config
@@ -535,6 +586,27 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
             details.append("已恢复自进化引擎配置")
         except Exception:
             pass
+
+    if any(it.get("domain") == "strategy" and it.get("action") in {"activate_version", "rollback_version"} for it in items):
+        sw_pre = pre.get("strategy_workbench") if isinstance(pre.get("strategy_workbench"), dict) else {}
+        if sw_pre.get("account_scope"):
+            try:
+                from astra_backend.strategy_workbench import account_key, activate, list_versions
+
+                if account_key() == sw_pre["account_scope"]:
+                    cur_ver = list_versions(sw_pre["account_scope"]).get("active_version")
+                    prev_ver = sw_pre.get("active_version")
+                    if cur_ver != prev_ver:
+                        activate(
+                            sw_pre["account_scope"],
+                            prev_ver,
+                            expected=cur_ver,
+                            actor=actor,
+                            reason=f"proposal_rollback:{proposal_id}",
+                        )
+                        details.append(f"已恢复激活策略版本为 {prev_ver or '系统默认策略'}")
+            except Exception as exc:
+                details.append(f"策略版本恢复警告：{exc}")
 
     old_res = dict(proposal.get("applied_result") or {})
     old_res.update({

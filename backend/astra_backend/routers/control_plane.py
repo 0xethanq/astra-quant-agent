@@ -107,6 +107,30 @@ def _active_suite_id(values: dict[str, Any]) -> str:
     return "custom"
 
 
+def _control_plane_workbench_summary() -> dict[str, Any]:
+    try:
+        from astra_backend.shadow_runner import get_shadow_report
+        from astra_backend.strategy_workbench import account_key, list_versions
+
+        account = account_key()
+        listing = list_versions(account)
+        active_id = listing.get("active_version")
+        active_meta = next((v for v in listing.get("versions") or [] if v.get("id") == active_id), None)
+        shadow = get_shadow_report(account)
+        return {
+            "account_scope": account,
+            "active_version": active_id,
+            "active_strategy": active_meta,
+            "previous_version": listing.get("previous_version"),
+            "version_count": len(listing.get("versions") or []),
+            "account_risk_overrides": listing.get("account_risk_overrides") or {},
+            "shadow_status": (shadow or {}).get("status") if isinstance(shadow, dict) else None,
+            "shadow_candidate_version_id": (shadow or {}).get("candidate_version_id") if isinstance(shadow, dict) else None,
+        }
+    except Exception:
+        return {}
+
+
 @router.get("/api/v1/admin/control-plane/state")
 def get_control_plane_state(
     x_astra_admin_token: str | None = Header(default=None),
@@ -207,6 +231,7 @@ def get_control_plane_state(
             "catalog": job_catalog(),
             "recent_runs": list_job_runs(15),
         },
+        "strategy_workbench": _control_plane_workbench_summary(),
     }
 
 

@@ -10,6 +10,7 @@ from astra_backend.agent.config import load_agent_config, resolve_agent_llm_runt
 from astra_backend.agent.llm_stream import stream_llm_turn
 from astra_backend.agent.store import AgentStore
 from astra_backend.agent.tools_read import READ_TOOL_SCHEMAS, build_state_summary, execute_read_tool
+from astra_backend.agent.tools_trace import SHADOW_START_SCHEMA, execute_shadow_start_tool, is_shadow_start_tool
 from astra_backend.agent.tools_verify import REPLAY_START_SCHEMA, VERIFY_TOOL_SCHEMAS, execute_verify_tool, is_verify_tool
 from astra_backend.agent.tools_write import WRITE_TOOL_SCHEMAS, build_proposal_item, is_write_proposal_tool
 
@@ -32,8 +33,7 @@ def _build_system_prompt(is_superadmin: bool) -> str:
         "5. **善用演练与回测**：用户在纠结改动效果或要求验证时，主动调用 `dry_run_decision_preview`（实景快照预演）或 `backtest_risk_comparison`（历史 K 线回测对比）给出量化依据。\n"
         "6. **安全红线**：绝不尝试读取、输出或修改 OKX/LLM/通知渠道的 API 密钥/Webhook、绝不切换 DEMO/LIVE 环境、绝不手动触发交易或平仓、绝不管理管理员账号密码或全量灾备恢复。\n"
         f"7. **权限状态**：{perm_note}\n"
-        "8. 生成传统量化规则或独立的 LLM 提示词候选时，先用 list_strategy_versions 核实版本，再用 propose_strategy_version 保存待批准草案。"
-        "用户要求回测已保存的版本时，用 start_strategy_replay 提交任务、get_strategy_replay 查结果。任务未完成时提供任务 ID。\n"
+        "8. 策略闭环工作台工作流：先用 `trace_cycle_decision` / `trace_trade_attribution` 定位亏因，用 `compare_strategy_versions` 与 `get_strategy_replay_attribution` 对比历史与双臂归因，并用 `propose_llm_strategy_version` 生成带假设与 Unified Diff 的新版本；验证通过后可用 `start_shadow_comparison`（仅超管）启动影子试跑，并用 `propose_strategy_activation` / `propose_strategy_rollback` 生成发布或回滚提案（实盘均强制二次确认短语）。\n"
         "请用简洁、专业、结构化的中文（善用 Markdown 表格与要点）回答，引用参数或指标时给出准确数值。"
     )
 
@@ -65,6 +65,16 @@ def _summarize_tool_result(tool_name: str, result: Dict[str, Any]) -> str:
         return f"回测任务已启动 · {result['id']}"
     if tool_name == "get_strategy_replay":
         return f"回测状态 · {result['status']}"
+    if tool_name == "trace_cycle_decision":
+        return f"已查询决策链路（{len(result.get('cycles') or [])} 轮）" if "cycles" in result else "已查询单轮决策链路"
+    if tool_name == "trace_trade_attribution":
+        return "已读取单笔持仓全链路" if "position" in result else f"已归因 {result.get('total_closed', 0)} 笔平仓"
+    if tool_name == "compare_strategy_versions":
+        return f"已完成版本对比（差异 {(result.get('summary') or {}).get('field_changes', 0)} 项）"
+    if tool_name == "get_strategy_replay_attribution":
+        return f"已解析回测归因（{len(result.get('arms') or [])} 臂）"
+    if tool_name == "start_shadow_comparison":
+        return f"影子会话已启动 · {(result.get('shadow') or {}).get('session_id', '')}"
     return "已完成"
 
 
@@ -151,7 +161,7 @@ async def run_agent_chat(
 
     tools = [*READ_TOOL_SCHEMAS, *VERIFY_TOOL_SCHEMAS]
     if is_superadmin:
-        tools.extend([*WRITE_TOOL_SCHEMAS, REPLAY_START_SCHEMA])
+        tools.extend([*WRITE_TOOL_SCHEMAS, REPLAY_START_SCHEMA, SHADOW_START_SCHEMA])
 
     max_rounds = int(agent_cfg.get("max_tool_rounds") or 8)
     collected_text: List[str] = []
@@ -218,9 +228,11 @@ async def run_agent_chat(
             cargs = call_item.get("arguments") if isinstance(call_item.get("arguments"), dict) else {}
             t0 = time.perf_counter()
             try:
-                if cname == "start_strategy_replay" and not is_superadmin:
-                    raise ValueError("需要超级管理员权限才能启动回测")
-                if is_verify_tool(cname):
+                if cname in {"start_strategy_replay", "start_shadow_comparison"} and not is_superadmin:
+                    raise ValueError("需要超级管理员权限才能执行该操作")
+                if is_shadow_start_tool(cname):
+                    res = await asyncio.to_thread(execute_shadow_start_tool, cname, cargs, actor=actor)
+                elif is_verify_tool(cname):
                     res = await asyncio.to_thread(execute_verify_tool, cname, cargs)
                 else:
                     res = await asyncio.to_thread(execute_read_tool, cname, cargs)

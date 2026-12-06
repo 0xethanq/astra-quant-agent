@@ -302,6 +302,22 @@ def _tool_dry_run_decision_preview(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _candle_to_ohlcv_list(r: Any) -> List[Any]:
+    if isinstance(r, (list, tuple)) and len(r) >= 5:
+        return [int(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5] if len(r) > 5 else 0.0)]
+    if isinstance(r, dict):
+        vol_raw = r.get("volume") if r.get("volume") is not None else r.get("vol")
+        return [
+            int(r.get("ts_ms") or r.get("ts") or 0),
+            float(r.get("open") or r.get("o") or 0.0),
+            float(r.get("high") or r.get("h") or 0.0),
+            float(r.get("low") or r.get("l") or 0.0),
+            float(r.get("close") or r.get("c") or 0.0),
+            float(vol_raw or 0.0),
+        ]
+    return list(r)
+
+
 def _run_portfolio_variant(
     candles_by_symbol: Dict[str, List[Dict[str, Any]]],
     risk_values: Dict[str, Any],
@@ -322,16 +338,9 @@ def _run_portfolio_variant(
         converted: List[List[Any]] = []
         for r in rows:
             if isinstance(r, (list, tuple)) and len(r) >= 5:
-                converted.append([int(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5] if len(r) > 5 else 0.0)])
+                converted.append(_candle_to_ohlcv_list(r))
             elif isinstance(r, dict):
-                converted.append([
-                    int(r.get("ts") or 0),
-                    float(r.get("open") or r.get("o") or 0.0),
-                    float(r.get("high") or r.get("h") or 0.0),
-                    float(r.get("low") or r.get("l") or 0.0),
-                    float(r.get("close") or r.get("c") or 0.0),
-                    float(r.get("vol") or 0.0),
-                ])
+                converted.append(_candle_to_ohlcv_list(r))
         if len(converted) >= 60:
             sym_rows[sym] = converted
 
@@ -545,10 +554,28 @@ def _tool_walk_forward_backtest(args: Dict[str, Any]) -> Dict[str, Any]:
         symbols = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"]
     limit = max(60, min(int(args.get("limit") or 180), 300))
     sym_rows: Dict[str, List[List[Any]]] = {}
+    try:
+        from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
+        from astra_backend.strategy_workbench import ROOT
+        from astra_backend.trading_settings import config_path
+
+        wh_path = config_path(ROOT).with_name(DEFAULT_DB_PATH.name)
+        wh = MarketReplayWarehouse(wh_path) if wh_path.is_file() else None
+    except Exception:
+        wh = None
+
     for sym in symbols:
-        c = fetch_okx_candles(sym, bar="1H", limit=limit)
+        c: Any = None
+        if wh is not None:
+            for bar_tag in ("1h", "1H"):
+                local_rows = wh.query_candles("okx", sym, bar_tag, limit=limit)
+                if local_rows and len(local_rows) >= 60:
+                    c = local_rows[-limit:]
+                    break
+        if not c:
+            c = fetch_okx_candles(sym, bar="1H", limit=limit)
         if c and len(c) >= 60:
-            sym_rows[sym] = [[int(r["ts"]), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("vol") or 0.0)] if isinstance(r, dict) else list(r) for r in c]
+            sym_rows[sym] = [_candle_to_ohlcv_list(r) for r in c]
     if not sym_rows:
         return {"ok": False, "error": "无法获取 >=60 根历史 1H K 线"}
     wf = run_deterministic_walk_forward(
@@ -576,11 +603,21 @@ def _list_strategy_versions(_args):
 def _get_strategy_replay(args):
     from astra_backend.strategy_replay_jobs import get_replay_job
 
-    row = get_replay_job(str(args.get("job_id") or ""))
+    row = copy.deepcopy(get_replay_job(str(args.get("job_id") or "")))
     report = row.get("report")
-    if report:
-        report["arms"] = [{**arm, "metrics": {key: value for key, value in arm["metrics"].items()
-                                             if key not in {"trades", "equity_curve"}}} for arm in report["arms"]]
+    if isinstance(report, dict) and isinstance(report.get("arms"), list):
+        report["arms"] = [
+            {
+                **arm,
+                "metrics": {
+                    key: value
+                    for key, value in (arm.get("metrics") or {}).items()
+                    if key not in {"trades", "equity_curve"}
+                },
+            }
+            for arm in report["arms"]
+            if isinstance(arm, dict)
+        ]
     return row
 
 

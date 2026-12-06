@@ -1,6 +1,8 @@
 """Versioned trading strategies and account-scoped activation."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import difflib
 import hashlib
 import json
 from pathlib import Path
@@ -63,6 +65,9 @@ class StrategyDraft(BaseModel):
     rules: Rules | None = None
     prompt_profile_id: str | None = Field(default=None, max_length=100)
     prompt_instruction: str | None = Field(default=None, max_length=4000)
+    parent_version_id: str | None = Field(default=None, max_length=64)
+    hypothesis: str | None = Field(default=None, max_length=500)
+    risk_overrides: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def check_mode(self):
@@ -81,7 +86,23 @@ class StrategyDraft(BaseModel):
             raise ValueError("Counter-4H policy applies to LLM strategies")
         if self.wakeup_policy is not None and not is_discretionary:
             raise ValueError("Wakeup policy applies to LLM strategies")
+        if self.risk_overrides is not None:
+            _coerce_risk_overrides(self.risk_overrides)
         return self
+
+
+def _coerce_risk_overrides(values: dict[str, Any]) -> dict[str, float | int]:
+    from astra_backend import risk_config
+
+    if not isinstance(values, dict):
+        raise ValueError("risk_overrides must be a mapping")
+    normalized = risk_config.normalize(values)
+    schema_by_key = {p["key"]: p for p in risk_config.schema().get("params") or []}
+    coerced: dict[str, float | int] = {}
+    for key, raw_val in normalized.items():
+        meta = schema_by_key.get(key, {})
+        coerced[key] = int(float(raw_val)) if meta.get("type") == "int" else float(raw_val)
+    return coerced
 
 
 def _path() -> Path:
@@ -90,9 +111,17 @@ def _path() -> Path:
 
 def _read(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"versions": {}, "active": {}, "previous": {}}
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault("versions", {})
+    data.setdefault("active", {})
+    data.setdefault("previous", {})
+    data.setdefault("activation_history", {})
+    data.setdefault("account_risk_overrides", {})
+    return data
 
 
 def account_key() -> str:
@@ -119,15 +148,90 @@ def get_version(version_id: str) -> dict:
 
 
 def public_version(version: dict) -> dict:
-    return {key: value for key, value in version.items() if key not in {"prompt_snapshot", "prompt_override"}}
+    out = {key: value for key, value in version.items() if key not in {"prompt_snapshot", "prompt_override"}}
+    out["read_only_benchmark"] = bool(version.get("mode") == "quant")
+    return out
 
 
 def list_versions(account: str) -> dict:
     state = _read(_path())
+    history = state["activation_history"].get(account) or []
     return {
         "active_version": state["active"].get(account),
         "previous_version": state["previous"].get(account),
         "versions": [public_version(version) for version in reversed(tuple(state["versions"].values()))],
+        "activation_history": list(reversed(history[-20:])),
+        "account_risk_overrides": dict(state["account_risk_overrides"].get(account) or {}),
+    }
+
+
+def _combined_prompt_text(version: dict) -> str:
+    parts: list[str] = []
+    snap = version.get("prompt_snapshot")
+    if isinstance(snap, dict):
+        sys_txt = str(snap.get("trading_system") or "").strip()
+        if sys_txt:
+            parts.append(f"[trading_system]\n{sys_txt}")
+    ovr = str(version.get("prompt_override") or "").strip()
+    if ovr:
+        parts.append(f"[prompt_override]\n{ovr}")
+    return "\n\n".join(parts)
+
+
+def get_version_detail(version_id: str) -> dict:
+    version = get_version(version_id)
+    out = public_version(version)
+    snap = version.get("prompt_snapshot") if isinstance(version.get("prompt_snapshot"), dict) else {}
+    sys_txt = str(snap.get("trading_system") or "")
+    out["prompt_override"] = str(version.get("prompt_override") or "")
+    out["prompt_snapshot_summary"] = {
+        "id": snap.get("id") or version.get("prompt_profile_id") or "",
+        "name": snap.get("name") or "",
+        "trading_system_chars": len(sys_txt),
+        "trading_system_sha256": hashlib.sha256(sys_txt.encode("utf-8")).hexdigest()[:12] if sys_txt else "",
+    }
+    return out
+
+
+def diff_versions(base_version_id: str, target_version_id: str) -> dict:
+    base = get_version(base_version_id)
+    target = get_version(target_version_id)
+    compare_fields = (
+        "name", "mode", "schema_version", "cadence_minutes", "exit_policy",
+        "entry_policy", "counter_4h_policy", "council_enabled", "position_handoff",
+        "model_binding", "prompt_profile_id", "wakeup_policy", "rules",
+        "hypothesis", "parent_version_id",
+    )
+    field_diffs = [
+        {"field": field, "before": base.get(field), "after": target.get(field)}
+        for field in compare_fields
+        if base.get(field) != target.get(field)
+    ]
+    base_risk = {**(base.get("risk_snapshot") or {}), **(base.get("risk_overrides") or {})}
+    target_risk = {**(target.get("risk_snapshot") or {}), **(target.get("risk_overrides") or {})}
+    risk_diffs = [
+        {"key": key, "before": base_risk.get(key), "after": target_risk.get(key)}
+        for key in sorted(set(base_risk) | set(target_risk))
+        if base_risk.get(key) != target_risk.get(key)
+    ]
+    prompt_diff = list(difflib.unified_diff(
+        _combined_prompt_text(base).splitlines(),
+        _combined_prompt_text(target).splitlines(),
+        fromfile=base_version_id,
+        tofile=target_version_id,
+        lineterm="",
+    ))
+    return {
+        "base_version_id": base_version_id,
+        "target_version_id": target_version_id,
+        "field_diffs": field_diffs,
+        "risk_diffs": risk_diffs,
+        "prompt_diff": prompt_diff,
+        "summary": {
+            "field_changes": len(field_diffs),
+            "risk_changes": len(risk_diffs),
+            "prompt_diff_lines": len(prompt_diff),
+        },
     }
 
 
@@ -164,6 +268,24 @@ def freeze_draft(draft: StrategyDraft) -> dict:
             raise ValueError("Configure a trading model before saving an LLM or hybrid version")
         spec["model_binding"] = {key: runtime.get(key) for key in ("model", "provider_id", "api_format",
                                                                  "reasoning_effort", "thinking_timeout")}
+    parent_id = (draft.parent_version_id or "").strip()
+    if parent_id:
+        spec["parent_version_id"] = parent_id
+    else:
+        spec.pop("parent_version_id", None)
+    hyp = (draft.hypothesis or "").strip()
+    if hyp:
+        spec["hypothesis"] = hyp
+    else:
+        spec.pop("hypothesis", None)
+    if draft.risk_overrides:
+        spec["risk_overrides"] = _coerce_risk_overrides(draft.risk_overrides)
+    else:
+        spec.pop("risk_overrides", None)
+    if spec.get("risk_overrides") or is_discretionary:
+        from astra_backend import risk_config
+
+        spec["risk_snapshot"] = {**risk_config.current_values(), **(spec.get("risk_overrides") or {})}
     if is_discretionary:
         from scripts.ai_brain_trader import read_prompt_override
         from scripts.prompt_library import active_profile, get_profile, resolve_profile
@@ -194,12 +316,14 @@ def save_version(spec: dict) -> dict:
     encoded = json.dumps(spec, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     version_id = hashlib.sha256(encoded.encode()).hexdigest()[:20]
     path = _path()
-    version = {**spec, "id": version_id}
     with file_lock(path):
         state = _read(path)
-        if version_id not in state["versions"]:
-            state["versions"][version_id] = version
-            _atomic_write_json(path, state)
+        existing = state["versions"].get(version_id)
+        if existing is not None:
+            return existing
+        version = {**spec, "id": version_id, "created_at": datetime.now(timezone.utc).isoformat()}
+        state["versions"][version_id] = version
+        _atomic_write_json(path, state)
     return version
 
 
@@ -207,7 +331,14 @@ class StrategyChanged(ValueError):
     """Another operator published a strategy after the caller loaded the workbench."""
 
 
-def activate(account: str, version_id: str | None, *, expected: str | None) -> None:
+def activate(
+    account: str,
+    version_id: str | None,
+    *,
+    expected: str | None,
+    actor: str = "",
+    reason: str = "",
+) -> dict:
     path = _path()
     with file_lock(path):
         state = _read(path)
@@ -216,7 +347,116 @@ def activate(account: str, version_id: str | None, *, expected: str | None) -> N
             raise StrategyChanged("The active strategy changed. Refresh before publishing.")
         if version_id is not None and version_id not in state["versions"]:
             raise ValueError("Strategy version not found")
-        if current != version_id:
+        changed = current != version_id
+        if changed:
             state["previous"][account] = current
             state["active"][account] = version_id
+            hist = list(state["activation_history"].get(account) or [])
+            hist.append({
+                "from_version": current,
+                "to_version": version_id,
+                "at": datetime.now(timezone.utc).isoformat(),
+                "actor": actor,
+                "reason": reason,
+                "action": "activate",
+            })
+            state["activation_history"][account] = hist[-50:]
             _atomic_write_json(path, state)
+    return {"account": account, "from_version": current, "to_version": version_id, "changed": changed}
+
+
+def rollback_to_version(
+    account: str,
+    target_version_id: str | None = None,
+    *,
+    steps: int = 1,
+    to_default: bool = False,
+    expected: str | None = None,
+    actor: str = "",
+    reason: str = "",
+) -> dict:
+    if not to_default and target_version_id is None and steps < 1:
+        raise ValueError("steps must be >= 1")
+    path = _path()
+    with file_lock(path):
+        state = _read(path)
+        current = state["active"].get(account)
+        if expected is not None and current != expected:
+            raise StrategyChanged("The active strategy changed. Refresh before rolling back.")
+        if to_default:
+            resolved: str | None = None
+        elif target_version_id is not None:
+            if target_version_id not in state["versions"]:
+                raise ValueError("Strategy version not found")
+            resolved = target_version_id
+        else:
+            history = state["activation_history"].get(account) or []
+            chain = [entry.get("from_version") for entry in reversed(history)]
+            if not chain and account in state["previous"]:
+                chain = [state["previous"].get(account)]
+            if steps > len(chain):
+                raise ValueError(f"Only {len(chain)} prior state(s) available for rollback")
+            resolved = chain[steps - 1]
+            if resolved is not None and resolved not in state["versions"]:
+                raise ValueError("Target rollback version not found")
+        changed = resolved != current
+        if changed:
+            state["previous"][account] = current
+            state["active"][account] = resolved
+            hist = list(state["activation_history"].get(account) or [])
+            hist.append({
+                "from_version": current,
+                "to_version": resolved,
+                "at": datetime.now(timezone.utc).isoformat(),
+                "actor": actor,
+                "reason": reason or ("rollback(to_default)" if to_default else f"rollback(steps={steps})"),
+                "action": "rollback",
+            })
+            state["activation_history"][account] = hist[-50:]
+            _atomic_write_json(path, state)
+    return {"account": account, "from_version": current, "to_version": resolved, "changed": changed}
+
+
+def get_account_risk_overrides(account: str) -> dict[str, float | int]:
+    state = _read(_path())
+    raw = state["account_risk_overrides"].get(account) or {}
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def set_account_risk_overrides(
+    account: str,
+    overrides: dict[str, Any],
+    *,
+    replace: bool = False,
+) -> dict[str, float | int]:
+    if not isinstance(overrides, dict):
+        raise ValueError("overrides must be a mapping")
+    path = _path()
+    with file_lock(path):
+        state = _read(path)
+        current = {} if replace else dict(state["account_risk_overrides"].get(account) or {})
+        pending_updates: dict[str, Any] = {}
+        for key, value in overrides.items():
+            if value is None:
+                current.pop(key, None)
+            else:
+                pending_updates[key] = value
+        if pending_updates:
+            current.update(_coerce_risk_overrides(pending_updates))
+        if current:
+            state["account_risk_overrides"][account] = current
+        else:
+            state["account_risk_overrides"].pop(account, None)
+        _atomic_write_json(path, state)
+    return dict(current)
+
+
+def effective_risk_for_account(account: str, version: dict | None = None) -> dict[str, float | int]:
+    from astra_backend import risk_config
+
+    baseline = dict(risk_config.current_values())
+    ver = version if version is not None else active_strategy(account)
+    if isinstance(ver, dict) and isinstance(ver.get("risk_overrides"), dict):
+        baseline.update(ver["risk_overrides"])
+    baseline.update(get_account_risk_overrides(account))
+    return baseline
