@@ -60,4 +60,27 @@ export const zhAdminDecisions = {
   // 与操作审计关联
   jumpAuditTip: '查看账号登录、参数修改与安全拦截？',
   jumpAuditLink: '前往操作审计台账 →',
+
+  // 全链路 Decision Trace
+  traceCyclesTitle: '全链路决策周期 Trace',
+  traceCyclesEmpty: 'Trace 数据库暂无决策周期记录',
+  traceCycleId: '周期 ID',
+  traceVersion: '策略版本',
+  traceSchema: 'Schema',
+  traceTrigger: '触发类型',
+  traceMacro: '宏观判断',
+  traceItemsOrders: '议案 / 意图',
+  traceTokens: 'Token 消耗',
+  traceInspectBtn: '链路详情',
+  traceAskAgent: '发问主脑',
+  traceDrawerTitle: '决策周期全链路 Trace',
+  traceItemsTitle: '决策议案与风控门禁明细 ({count})',
+  traceOrdersTitle: '关联执行订单意图 ({count})',
+  tracePositionsTitle: '关联持仓生命周期 ({count})',
+  traceThesis: '假设卡 / 理由',
+  traceSlippage: '滑点',
+  traceRejectReason: '门禁 / 拒绝原因',
+  traceGateBlocked: '已拦截',
+  decisionAskAgent: '问主脑为什么',
+  decisionAskAgentPrompt: '请分析标的 {inst} 在 {time} 做出的 {action} 决策（原因：{reason}）是否合理，对比当前策略参数是否存在风控卡死或改进空间。',
 };

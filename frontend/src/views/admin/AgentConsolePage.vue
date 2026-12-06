@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import {
   Bot,
   ChevronDown,
@@ -33,10 +34,13 @@ import {
   INSIGHT_CARD_CLASS,
   STARTER_PROMPTS,
   composeStagedMessage,
+  parseAgentDeepLinkQuery,
 } from './agent/agentLogic';
 
 const { t } = useI18n();
 const auth = useAuthStore();
+const route = useRoute();
+const router = useRouter();
 const toast = useToast();
 const { ask } = useConfirm();
 
@@ -230,6 +234,7 @@ async function bootstrap() {
     } else {
       await createSession();
     }
+    consumeDeepLinkFromRoute();
   } catch (e: any) {
     loadError.value = e.message || 'error';
     toast.err(t('admin.agent.loadFailed', undefined, { msg: loadError.value }));
@@ -265,6 +270,26 @@ function clearStagedContext() {
   stagedContext.value = null;
   nextTick(() => composerInputRef.value?.focus());
 }
+
+function consumeDeepLinkFromRoute() {
+  if (route.name !== 'admin-agent') return;
+  const ctx = parseAgentDeepLinkQuery(route.query as Record<string, unknown>, {
+    defaultLabel: t('admin.agent.deepLinkDefaultLabel'),
+    cycleLabel: (id) => t('admin.agent.deepLinkCycleLabel', undefined, { id: id.slice(0, 12) }),
+    cyclePrompt: (id) => t('admin.agent.deepLinkCyclePrompt', undefined, { id }),
+    positionLabel: (uid) => t('admin.agent.deepLinkPositionLabel', undefined, { uid: uid.slice(0, 12) }),
+    positionPrompt: (uid) => t('admin.agent.deepLinkPositionPrompt', undefined, { uid }),
+    versionLabel: (id) => t('admin.agent.deepLinkVersionLabel', undefined, { id: id.slice(0, 10) }),
+    versionPrompt: (id) => t('admin.agent.deepLinkVersionPrompt', undefined, { id }),
+  });
+  if (!ctx) return;
+  stagePrompt(ctx);
+  void router.replace({ path: '/admin/agent' });
+}
+
+watch(() => route.fullPath, () => {
+  consumeDeepLinkFromRoute();
+});
 
 async function sendMessage(overrideText?: string) {
   const text = overrideText !== undefined

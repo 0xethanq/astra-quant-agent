@@ -59,4 +59,27 @@ export const enAdminDecisions = {
   // Jump to operation audit
   jumpAuditTip: 'Looking for logins, config updates & security blocks?',
   jumpAuditLink: 'Go to Operation Audit Ledger →',
+
+  // Decision Trace Cycles
+  traceCyclesTitle: 'Decision Cycle Traces',
+  traceCyclesEmpty: 'No traced decision cycles recorded yet',
+  traceCycleId: 'Cycle ID',
+  traceVersion: 'Version',
+  traceSchema: 'Schema',
+  traceTrigger: 'Trigger',
+  traceMacro: 'Macro View',
+  traceItemsOrders: 'Items / Intents',
+  traceTokens: 'Tokens',
+  traceInspectBtn: 'Inspect Trace',
+  traceAskAgent: 'Ask Agent',
+  traceDrawerTitle: 'Decision Cycle Trace Detail',
+  traceItemsTitle: 'Decision Items & Gate Details ({count})',
+  traceOrdersTitle: 'Order Intents ({count})',
+  tracePositionsTitle: 'Linked Positions ({count})',
+  traceThesis: 'Thesis / Rationale',
+  traceSlippage: 'Slippage',
+  traceRejectReason: 'Gate / Reject Reason',
+  traceGateBlocked: 'Blocked',
+  decisionAskAgent: 'Ask Agent why',
+  decisionAskAgentPrompt: 'Analyze the {action} decision on {inst} at {time} (reason: {reason}) and check for gate conflicts or prompt improvements.',
 };

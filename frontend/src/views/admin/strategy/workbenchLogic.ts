@@ -1,0 +1,242 @@
+/**
+ * Pure TypeScript helpers & contracts for the LLM Strategy Workbench (`StrategyWorkbenchTab.vue`).
+ * Zero Vue / DOM dependencies so Node tests can import and verify directly.
+ */
+
+export type StrategyMode = 'llm_portfolio_v2' | 'llm' | 'hybrid' | 'quant';
+
+export interface StrategyVersion {
+  id: string;
+  name: string;
+  mode: StrategyMode;
+  schema_version?: 'legacy' | 'llm_portfolio_v2';
+  council_enabled?: boolean;
+  cadence_minutes: number;
+  exit_policy: 'chandelier' | 'managed';
+  entry_policy?: 'original' | 'trend_guard_v1';
+  counter_4h_policy?: 'llm_decides' | 'strict_4h';
+  parent_version_id?: string | null;
+  hypothesis?: string | null;
+  risk_overrides?: Record<string, number> | null;
+  risk_snapshot?: Record<string, number> | null;
+  prompt_profile_id?: string | null;
+  model_binding?: { model?: string; provider_id?: string; api_format?: string };
+  read_only_benchmark?: boolean;
+  created_at?: string;
+}
+
+export interface ActivationHistoryEntry {
+  from_version: string | null;
+  to_version: string | null;
+  at: string;
+  actor?: string;
+  reason?: string;
+  action?: 'activate' | 'rollback' | string;
+}
+
+export interface VersionDetail extends StrategyVersion {
+  prompt_override: string;
+  prompt_snapshot_summary?: {
+    id: string;
+    name: string;
+    trading_system_chars: number;
+    trading_system_sha256: string;
+  };
+}
+
+export interface VersionDiffPayload {
+  base_version_id: string;
+  target_version_id: string;
+  field_diffs: { field: string; before: unknown; after: unknown }[];
+  risk_diffs: { key: string; before: unknown; after: unknown }[];
+  prompt_diff: string[];
+  summary: {
+    field_changes: number;
+    risk_changes: number;
+    prompt_diff_lines: number;
+  };
+}
+
+export interface ReplayArm {
+  version_id: string;
+  name: string;
+  mode?: StrategyMode;
+  schema_version?: string;
+  model: string | null;
+  metrics: {
+    total_trades: number;
+    total_return_pct: number;
+    max_drawdown_pct: number;
+    fees_usdt: number;
+    equity_curve?: unknown[];
+  };
+  decisions: Record<string, number>;
+  action_counts?: Record<string, number>;
+  token_usage?: Record<string, number>;
+}
+
+export interface ReplayJob {
+  id: string;
+  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  steps: number;
+  error?: string;
+  request: { version_ids: string[]; start: string; end: string };
+  report?: {
+    limitations: string[];
+    symbols: string[];
+    comparison?: {
+      return_diff_pct?: number;
+      max_dd_diff_pct?: number;
+      fees_diff_usdt?: number;
+      trade_count_diff?: number;
+      divergence_count?: number;
+      divergence_points?: {
+        as_of: number | string;
+        arm0_actions: Record<string, string>;
+        arm1_actions: Record<string, string>;
+        arm0_equity?: number;
+        arm1_equity?: number;
+      }[];
+    };
+    arms: ReplayArm[];
+  };
+}
+
+export interface ReplayAttributionArm {
+  version_id: string;
+  name: string;
+  mode?: string;
+  schema_version?: string;
+  model?: string | null;
+  metrics_summary: Record<string, any>;
+  action_counts: Record<string, number>;
+  decisions: Record<string, number>;
+  token_usage: Record<string, number>;
+  trade_count_sampled: number;
+  by_symbol: Record<string, { trades: number; wins: number; win_rate_pct: number; net_pnl_usdt: number; fees_usdt: number }>;
+  by_exit_reason: Record<string, { trades: number; wins: number; win_rate_pct: number; net_pnl_usdt: number }>;
+}
+
+export interface ReplayAttributionPayload {
+  job_id: string;
+  status: string;
+  symbols: string[];
+  comparison?: ReplayJob['report'] extends infer R
+    ? R extends { comparison?: infer C }
+      ? C
+      : Record<string, any>
+    : Record<string, any>;
+  arms: ReplayAttributionArm[];
+}
+
+export interface GoldenScenarioMeta {
+  id: string;
+  title: string;
+  description: string;
+  symbols: string[];
+  tags: string[];
+  expected_v2_edge: string;
+}
+
+export interface GoldenComparePayload {
+  scenario: GoldenScenarioMeta;
+  comparison: NonNullable<NonNullable<ReplayJob['report']>['comparison']>;
+  legacy: ReplayArm;
+  v2: ReplayArm;
+  attribution: ReplayAttributionPayload;
+}
+
+export interface ShadowReport {
+  session_id: string;
+  status: 'active' | 'stopped' | string;
+  account_key: string;
+  candidate_version_id: string;
+  cycles_evaluated: number;
+  virtual_equity: number;
+  virtual_return_pct: number;
+  max_drawdown_pct: number;
+  total_divergences: number;
+  total_trades?: number;
+  win_rate_pct?: number;
+  equity_curve?: { ts_ms?: number; equity?: number }[];
+  divergence_log?: {
+    cycle?: number;
+    ts_ms?: number;
+    instId: string;
+    shadow_action: string;
+    live_action: string;
+    virtual_equity?: number;
+  }[];
+}
+
+export interface WorkbenchPayload {
+  versions: StrategyVersion[];
+  active_version: string | null;
+  previous_version: string | null;
+  activation_history?: ActivationHistoryEntry[];
+  account_risk_overrides?: Record<string, number>;
+  account_scope: string;
+  account_mode: string;
+  replays: ReplayJob[];
+  shadow?: ShadowReport | null;
+  golden_scenarios?: GoldenScenarioMeta[];
+}
+
+export interface AccountRiskOverridesPayload {
+  account_scope: string;
+  overrides: Record<string, number>;
+  effective: Record<string, number>;
+  global_baseline: Record<string, number>;
+}
+
+/**
+ * Extract numeric equity points from either `{ equity }` objects or `[ts, equity]` tuples.
+ */
+export function extractEquitySeries(points: unknown): number[] {
+  if (!Array.isArray(points)) return [];
+  const out: number[] = [];
+  for (const pt of points) {
+    const value = Array.isArray(pt) ? pt[1] : pt && typeof pt === 'object' ? pt.equity : pt;
+    if (typeof value === 'number' && Number.isFinite(value)) out.push(value);
+  }
+  return out;
+}
+
+/**
+ * Parse an optional JSON object of risk parameter overrides into `{ key: number | null }`.
+ */
+export function parseRiskOverridesInput(
+  raw: string,
+  { allowNull = false } = {},
+): Record<string, number | null> | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  const parsed = JSON.parse(trimmed);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Risk overrides must be a JSON object mapping env keys to numeric values.');
+  }
+  const entries = Object.entries(parsed);
+  for (const [key, value] of entries) {
+    if (allowNull && value === null) continue;
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new Error(`Invalid numeric override for ${key}`);
+    }
+  }
+  return entries.length ? parsed : null;
+}
+
+export function buildAskAgentVersionQuery(version: { id: string }): Record<string, string> {
+  return { version_id: String(version.id || '').trim() };
+}
+
+export function formatSignedPct(v: number | null | undefined, digits = 2): string {
+  if (v === null || v === undefined || !Number.isFinite(Number(v))) return '--';
+  const n = Number(v);
+  return `${n > 0 ? '+' : ''}${n.toFixed(digits)}%`;
+}
+
+export function formatSignedNumber(v: number | null | undefined, digits = 2): string {
+  if (v === null || v === undefined || !Number.isFinite(Number(v))) return '--';
+  const n = Number(v);
+  return `${n > 0 ? '+' : ''}${n.toFixed(digits)}`;
+}

@@ -16,8 +16,10 @@ export interface AgentProposalItem {
   action?: string;
   title: string;
   reason?: string;
+  evidence?: string;
   diff_type?: 'kv' | 'text' | string;
   diff?: AgentProposalKvDiff[] | string;
+  unified_diff?: string[];
   warnings?: string[];
   high_risk?: boolean;
   required_phrase?: string;
@@ -98,6 +100,7 @@ export interface AgentInspectorPayload {
   prompt: Record<string, any>;
   council: Record<string, any>;
   snapshots: Record<string, any>;
+  workbench?: Record<string, any>;
 }
 
 export interface UnifiedDiffLine {
@@ -263,4 +266,48 @@ export function composeStagedMessage(
   const base = String(staged.prompt || '').trim();
   if (!note) return base;
   return `[${labels.refPrefix}: ${staged.label}]\n${base}\n\n${labels.notePrefix}:\n${note}`;
+}
+
+export interface AgentDeepLinkLabels {
+  defaultLabel: string;
+  cycleLabel: (id: string) => string;
+  cyclePrompt: (id: string) => string;
+  positionLabel: (uid: string) => string;
+  positionPrompt: (uid: string) => string;
+  versionLabel: (id: string) => string;
+  versionPrompt: (id: string) => string;
+}
+
+function firstQueryValue(v: unknown): string {
+  if (Array.isArray(v)) return String(v[0] ?? '').trim();
+  if (v === null || v === undefined) return '';
+  return String(v).trim();
+}
+
+/**
+ * Parse route query parameters into a staged prompt context for the Agent composer.
+ */
+export function parseAgentDeepLinkQuery(
+  query: Record<string, unknown> | null | undefined,
+  labels: AgentDeepLinkLabels,
+): StagedPromptContext | null {
+  if (!query || typeof query !== 'object') return null;
+  const prompt = firstQueryValue(query.prompt);
+  const label = firstQueryValue(query.label);
+  if (prompt) {
+    return { label: label || labels.defaultLabel, prompt };
+  }
+  const cycleId = firstQueryValue(query.cycle_id);
+  if (cycleId) {
+    return { label: label || labels.cycleLabel(cycleId), prompt: labels.cyclePrompt(cycleId) };
+  }
+  const positionUid = firstQueryValue(query.position_uid);
+  if (positionUid) {
+    return { label: label || labels.positionLabel(positionUid), prompt: labels.positionPrompt(positionUid) };
+  }
+  const versionId = firstQueryValue(query.version_id);
+  if (versionId) {
+    return { label: label || labels.versionLabel(versionId), prompt: labels.versionPrompt(versionId) };
+  }
+  return null;
 }

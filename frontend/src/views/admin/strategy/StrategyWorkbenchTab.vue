@@ -1,80 +1,97 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { RouterLink } from 'vue-router';
+import BaseSparkline from '../../../components/base/BaseSparkline.vue';
 import { useApi } from '../../../composables/useApi';
 import { useConfirm } from '../../../composables/useConfirm';
 import { useI18n } from '../../../composables/useI18n';
 import { useToast } from '../../../composables/useToast';
-
-type Mode = 'quant' | 'llm' | 'hybrid';
-type Version = {
-  id: string;
-  name: string;
-  mode: Mode;
-  cadence_minutes: number;
-  exit_policy: 'chandelier' | 'managed';
-  entry_policy?: 'original' | 'trend_guard_v1';
-  model_binding?: { model: string };
-};
-type Replay = {
-  id: string;
-  status: 'running' | 'completed' | 'failed' | 'interrupted';
-  steps: number;
-  error?: string;
-  request: { version_ids: string[]; start: string; end: string };
-  report?: {
-    limitations: string[];
-    symbols: string[];
-    arms: {
-      version_id: string;
-      name: string;
-      model: string | null;
-      metrics: { total_trades: number; total_return_pct: number; max_drawdown_pct: number; fees_usdt: number };
-      decisions: Record<string, number>;
-    }[];
-  };
-};
-type Workbench = {
-  versions: Version[];
-  active_version: string | null;
-  previous_version: string | null;
-  account_scope: string;
-  account_mode: string;
-  replays: Replay[];
-};
+import WorkbenchDiffDrawer from './WorkbenchDiffDrawer.vue';
+import WorkbenchReplayDrawer from './WorkbenchReplayDrawer.vue';
+import {
+  buildAskAgentVersionQuery,
+  extractEquitySeries,
+  formatSignedNumber,
+  formatSignedPct,
+  parseRiskOverridesInput,
+  type AccountRiskOverridesPayload,
+  type GoldenComparePayload,
+  type ReplayArm,
+  type ReplayAttributionPayload,
+  type ReplayJob,
+  type WorkbenchPayload,
+} from './workbenchLogic';
 
 const props = defineProps<{ isSuperadmin: boolean }>();
+const emit = defineEmits<{ (e: 'changed'): void }>();
+
 const { api } = useApi();
 const { ask } = useConfirm();
 const { t } = useI18n();
 const toast = useToast();
 const root = '/api/v1/admin/strategy-workbench';
-const modes: Mode[] = ['quant', 'llm', 'hybrid'];
-const state = ref<Workbench>();
-const job = ref<Replay>();
+const draftMode = 'llm_portfolio_v2';
+
+const state = ref<WorkbenchPayload>();
+const accountRiskState = ref<AccountRiskOverridesPayload | null>(null);
+const riskOverridesInput = ref('');
+const job = ref<ReplayJob>();
 const busy = ref(false);
+
 const name = ref('');
-const mode = ref<Mode>('quant');
+const parentVersionId = ref('');
+const hypothesis = ref('');
 const cadence = ref(0);
-const exitPolicy = ref<Version['exit_policy'] | ''>('');
-const trendGuard = ref(false);
-const settings = ref('');
+const exitPolicy = ref<'chandelier' | 'managed' | ''>('');
+const counter4hPolicy = ref<'llm_decides' | 'strict_4h'>('llm_decides');
+const councilEnabled = ref(false);
+const promptInstruction = ref('');
+const draftRiskOverridesInput = ref('');
+
 const selected = ref('');
 const compare = ref('');
 const symbols = ref('');
+const rollbackStepsCount = ref(1);
 const today = new Date();
 const start = ref(new Date(today.getTime() - 86_400_000).toISOString().slice(0, 10));
 const end = ref(today.toISOString().slice(0, 10));
+
+const diffDrawerOpen = ref(false);
+const replayDrawerOpen = ref(false);
+const replayDrawerTitle = ref('');
+const replayDrawerAttribution = ref<ReplayAttributionPayload | null>(null);
+const replayDrawerRawArms = ref<ReplayArm[]>([]);
+const runningGoldenId = ref('');
+
 const active = computed(() => state.value?.versions.find((version) => version.id === state.value?.active_version));
 const chosen = computed(() => state.value?.versions.find((version) => version.id === selected.value));
 const comparisons = computed(() => state.value?.versions.filter((version) => version.id !== selected.value) || []);
-const usesBuiltInRules = computed(() => mode.value !== 'llm' && !settings.value.trim());
 const showsGuardCount = computed(() => job.value?.report?.arms.some((arm) => arm.decisions.entry_guard_blocked !== undefined));
+const historyEntries = computed(() => state.value?.activation_history || []);
+const shadowEquitySeries = computed(() => extractEquitySeries(state.value?.shadow?.equity_curve));
+const hasAccountRiskRows = computed(() => Object.keys(accountRiskState.value?.overrides || {}).length > 0);
+
 let poll: ReturnType<typeof setTimeout> | undefined;
 let mounted = true;
 
 async function load() {
-  state.value = await api(root) as Workbench;
-  if (!selected.value) selected.value = state.value.active_version || state.value.versions[0]?.id || '';
+  const [wb, ovr] = await Promise.all([
+    api(root) as Promise<WorkbenchPayload>,
+    api(`${root}/risk-overrides`).catch(() => null) as Promise<AccountRiskOverridesPayload | null>,
+  ]);
+  state.value = wb;
+  accountRiskState.value = ovr;
+  if (ovr) {
+    riskOverridesInput.value = Object.keys(ovr.overrides || {}).length
+      ? JSON.stringify(ovr.overrides, null, 2)
+      : '';
+  }
+  if (!selected.value || !wb.versions.some((v) => v.id === selected.value)) {
+    selected.value = wb.active_version || wb.versions[0]?.id || '';
+  }
+  if (historyEntries.value.length && rollbackStepsCount.value > historyEntries.value.length) {
+    rollbackStepsCount.value = 1;
+  }
 }
 
 async function perform(action: () => Promise<void>) {
@@ -91,20 +108,28 @@ async function perform(action: () => Promise<void>) {
 
 function saveVersion() {
   return perform(async () => {
-    const extra = mode.value === 'llm'
-      ? { prompt_instruction: settings.value.trim() || null }
-      : { rules: settings.value.trim() ? JSON.parse(settings.value) : null };
+    const parsedRisk = parseRiskOverridesInput(draftRiskOverridesInput.value);
     const version = await api(`${root}/versions`, {
       method: 'POST',
       body: JSON.stringify({
-        name: name.value.trim(), mode: mode.value, cadence_minutes: cadence.value || null,
-        exit_policy: exitPolicy.value || null, ...extra,
-        entry_policy: usesBuiltInRules.value && trendGuard.value ? 'trend_guard_v1' : 'original',
+        name: name.value.trim(),
+        mode: draftMode,
+        schema_version: draftMode,
+        prompt_instruction: promptInstruction.value.trim() || null,
+        counter_4h_policy: counter4hPolicy.value,
+        council_enabled: councilEnabled.value,
+        cadence_minutes: cadence.value || null,
+        exit_policy: exitPolicy.value || null,
+        parent_version_id: parentVersionId.value || null,
+        hypothesis: hypothesis.value.trim() || null,
+        ...(parsedRisk ? { risk_overrides: parsedRisk } : {}),
       }),
-    }) as Version;
+    }) as { id: string };
     selected.value = version.id;
     name.value = '';
-    settings.value = '';
+    hypothesis.value = '';
+    promptInstruction.value = '';
+    draftRiskOverridesInput.value = '';
     await load();
     toast.ok(t('admin.strategy.workbenchSaved'));
   });
@@ -129,13 +154,76 @@ async function activate(versionId: string | null) {
       body: JSON.stringify({ expected_version: expected, version_id: versionId, account_scope: accountScope }),
     });
     await load();
+    emit('changed');
+    toast.ok(t('admin.strategy.savedToast'));
+  });
+}
+
+async function executeRollback(opts: { steps?: number; targetVersionId?: string | null; toDefault?: boolean }) {
+  if (!props.isSuperadmin || !state.value) return;
+  const expected = state.value.active_version;
+  const accountScope = state.value.account_scope;
+  if (!await ask({
+    title: t('admin.strategy.workbenchRollback'),
+    desc: t('admin.strategy.workbenchRollbackConfirm'),
+    okText: t('admin.strategy.workbenchRollback'),
+  })) return;
+  await perform(async () => {
+    await api(`${root}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({
+        account_scope: accountScope,
+        expected_version: expected,
+        steps: opts.steps || 1,
+        target_version_id: opts.targetVersionId ?? null,
+        to_default: Boolean(opts.toDefault),
+      }),
+    });
+    await load();
+    emit('changed');
+    toast.ok(t('admin.strategy.savedToast'));
+  });
+}
+
+function saveAccountRiskOverrides() {
+  return perform(async () => {
+    if (!props.isSuperadmin || !state.value) return;
+    const parsed = parseRiskOverridesInput(riskOverridesInput.value, { allowNull: true }) || {};
+    await api(`${root}/risk-overrides`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        account_scope: state.value.account_scope,
+        overrides: parsed,
+        replace: true,
+      }),
+    });
+    await load();
+    emit('changed');
+    toast.ok(t('admin.strategy.savedToast'));
+  });
+}
+
+function clearAccountRiskOverrides() {
+  return perform(async () => {
+    if (!props.isSuperadmin || !state.value) return;
+    await api(`${root}/risk-overrides`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        account_scope: state.value.account_scope,
+        overrides: {},
+        replace: true,
+      }),
+    });
+    riskOverridesInput.value = '';
+    await load();
+    emit('changed');
     toast.ok(t('admin.strategy.savedToast'));
   });
 }
 
 async function inspect(jobId: string) {
   clearTimeout(poll);
-  job.value = await api(`${root}/replays/${jobId}`) as Replay;
+  job.value = await api(`${root}/replays/${jobId}`) as ReplayJob;
   if (mounted && job.value.status === 'running') {
     poll = setTimeout(() => void perform(() => inspect(jobId)), 3000);
   }
@@ -151,9 +239,63 @@ function startReplay() {
         start: start.value,
         end: end.value,
       }),
-    }) as Replay;
+    }) as ReplayJob;
     await load();
     await inspect(result.id);
+  });
+}
+
+function openReplayAttribution(jobId: string) {
+  return perform(async () => {
+    const attr = await api(`${root}/replays/${jobId}/attribution`) as ReplayAttributionPayload;
+    replayDrawerTitle.value = t('admin.strategy.workbenchAttributionTitle', undefined, { id: jobId.slice(0, 8) });
+    replayDrawerAttribution.value = attr;
+    replayDrawerRawArms.value = job.value?.report?.arms || [];
+    replayDrawerOpen.value = true;
+  });
+}
+
+function runGoldenCompare(scenarioId: string) {
+  return perform(async () => {
+    runningGoldenId.value = scenarioId;
+    try {
+      const res = await api(`${root}/golden-scenarios/${encodeURIComponent(scenarioId)}/compare`, {
+        method: 'POST',
+      }) as GoldenComparePayload;
+      replayDrawerTitle.value = res.scenario.title;
+      replayDrawerAttribution.value = res.attribution;
+      replayDrawerRawArms.value = [res.legacy, res.v2];
+      replayDrawerOpen.value = true;
+    } finally {
+      runningGoldenId.value = '';
+    }
+  });
+}
+
+function startShadow() {
+  return perform(async () => {
+    if (!props.isSuperadmin || !selected.value || !state.value) return;
+    await api(`${root}/shadow/start`, {
+      method: 'POST',
+      body: JSON.stringify({
+        account_scope: state.value.account_scope,
+        candidate_version_id: selected.value,
+        replace: true,
+      }),
+    });
+    await load();
+    emit('changed');
+    toast.ok(t('admin.strategy.savedToast'));
+  });
+}
+
+function stopShadow() {
+  return perform(async () => {
+    if (!props.isSuperadmin) return;
+    await api(`${root}/shadow/stop`, { method: 'POST' });
+    await load();
+    emit('changed');
+    toast.ok(t('admin.strategy.savedToast'));
   });
 }
 
@@ -166,6 +308,7 @@ onUnmounted(() => {
 
 <template>
   <div class="workbench">
+    <!-- Active Version & Multi-step Rollback -->
     <section v-if="state" class="card workshop-panel">
       <div>
         <h2>{{ t('admin.strategy.workbenchActive') }} · {{ state.account_mode.toUpperCase() }}</h2>
@@ -175,41 +318,89 @@ onUnmounted(() => {
           {{ t(`admin.strategy.workbenchExit.${active.exit_policy}`) }}
           <span v-if="active.entry_policy === 'trend_guard_v1'"> · {{ t('admin.strategy.workbenchTrendGuard') }}</span>
           <span v-if="active.model_binding?.model"> · {{ active.model_binding.model }}</span>
+          <span v-if="active.read_only_benchmark" class="badge mono">{{ t('admin.strategy.workbenchBenchmarkBadge') }}</span>
         </p>
         <p v-else>{{ t('admin.strategy.workbenchLegacy') }}</p>
+        <p v-if="active?.hypothesis" class="workshop-muted">{{ active.hypothesis }}</p>
       </div>
+
       <label class="workshop-field">
         {{ t('admin.strategy.workbenchVersion') }}
         <select v-model="selected" class="field" :aria-label="t('admin.strategy.workbenchVersion')">
           <option value="">{{ t('admin.strategy.workbenchSelect') }}</option>
           <option v-for="version in state.versions" :key="version.id" :value="version.id">
             {{ version.name }} · {{ t(`admin.strategy.workbenchMode.${version.mode}`) }} · {{ version.id.slice(0, 8) }}
-            {{ version.entry_policy === 'trend_guard_v1' ? ` · ${t('admin.strategy.workbenchTrendGuard')}` : '' }}
+            {{ version.read_only_benchmark ? ` · ${t('admin.strategy.workbenchBenchmarkBadge')}` : '' }}
           </option>
         </select>
       </label>
-      <div v-if="isSuperadmin" class="workshop-actions">
-        <button type="button" class="btn btn-primary" :disabled="busy || !chosen || chosen.id === state.active_version" @click="activate(selected)">
-          {{ t('admin.strategy.workbenchPublish') }}
+
+      <div class="workshop-actions">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="!selected" @click="diffDrawerOpen = true">
+          {{ t('admin.strategy.workbenchInspectDiff') }}
         </button>
-        <button v-if="state.active_version || state.previous_version" type="button" class="btn btn-ghost" :disabled="busy"
-          @click="activate(state.previous_version)">
-          {{ t('admin.strategy.workbenchRollback') }}
-        </button>
+        <RouterLink
+          v-if="selected"
+          :to="{ path: '/admin/agent', query: buildAskAgentVersionQuery({ id: selected }) }"
+          class="btn btn-ghost btn-sm"
+        >
+          {{ t('admin.strategy.workbenchAskAgent') }}
+        </RouterLink>
+        <template v-if="isSuperadmin">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="busy || !chosen || chosen.id === state.active_version" @click="activate(selected)">
+            {{ t('admin.strategy.workbenchPublish') }}
+          </button>
+          <div v-if="historyEntries.length" class="workshop-rollback-row">
+            <select v-model.number="rollbackStepsCount" class="field" :aria-label="t('admin.strategy.workbenchRollbackSteps')">
+              <option v-for="idx in historyEntries.length" :key="idx" :value="idx">
+                {{ idx }}
+              </option>
+            </select>
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="executeRollback({ steps: rollbackStepsCount })">
+              {{ t('admin.strategy.workbenchRollback') }}
+            </button>
+          </div>
+          <button v-if="state.active_version" type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="executeRollback({ toDefault: true })">
+            {{ t('admin.strategy.workbenchRollbackToDefault') }}
+          </button>
+        </template>
+      </div>
+
+      <div v-if="historyEntries.length" class="workshop-history">
+        <span class="workshop-muted">{{ t('admin.strategy.workbenchRollbackHistoryTitle') }}</span>
+        <div class="workshop-history-list">
+          <div v-for="(entry, idx) in historyEntries.slice(0, 5)" :key="`${entry.at}-${idx}`" class="workshop-history-row mono">
+            <span>{{ entry.action || 'activate' }} · {{ entry.from_version ? entry.from_version.slice(0, 8) : 'default' }} -> {{ entry.to_version ? entry.to_version.slice(0, 8) : 'default' }}</span>
+            <span class="workshop-muted">{{ entry.at.slice(0, 19).replace('T', ' ') }}</span>
+            <button
+              v-if="isSuperadmin && entry.from_version !== state.active_version"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              :disabled="busy"
+              @click="entry.from_version ? executeRollback({ targetVersionId: entry.from_version }) : executeRollback({ toDefault: true })"
+            >
+              {{ t('admin.strategy.workbenchRollbackToThis') }}
+            </button>
+          </div>
+        </div>
       </div>
     </section>
 
+    <!-- New Strategy Draft -->
     <section v-if="isSuperadmin" class="card workshop-panel">
-      <h2>{{ t('admin.strategy.workbenchNew') }}</h2>
+      <h2>{{ t('admin.strategy.workbenchNew') }} · {{ t(`admin.strategy.workbenchMode.${draftMode}`) }}</h2>
       <form class="workshop-fields" @submit.prevent="saveVersion">
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchName') }}
           <input v-model="name" class="field" maxlength="80" required />
         </label>
         <label class="workshop-field">
-          {{ t('admin.strategy.workbenchType') }}
-          <select v-model="mode" class="field" :aria-label="t('admin.strategy.workbenchType')" @change="settings = ''; cadence = 0; exitPolicy = ''">
-            <option v-for="value in modes" :key="value" :value="value">{{ t(`admin.strategy.workbenchMode.${value}`) }}</option>
+          {{ t('admin.strategy.workbenchParent') }}
+          <select v-model="parentVersionId" class="field" :aria-label="t('admin.strategy.workbenchParent')">
+            <option value="">{{ t('admin.strategy.workbenchParentNone') }}</option>
+            <option v-for="v in state?.versions || []" :key="v.id" :value="v.id">
+              {{ v.name }} · {{ v.id.slice(0, 8) }}
+            </option>
           </select>
         </label>
         <label class="workshop-field">
@@ -229,14 +420,35 @@ onUnmounted(() => {
             </option>
           </select>
         </label>
-        <label class="workshop-field workshop-wide">
-          {{ t(mode === 'llm' ? 'admin.strategy.workbenchPrompt' : 'admin.strategy.workbenchRules') }}
-          <textarea v-model="settings" class="field mono" rows="3"
-            :placeholder="mode === 'llm' ? undefined : '{&quot;long&quot;:[{&quot;feature&quot;:&quot;ema21_4h&quot;,&quot;op&quot;:&quot;&gt;&quot;,&quot;value&quot;:&quot;ema55_4h&quot;}]}'" />
+        <label class="workshop-field">
+          {{ t('admin.strategy.workbenchCounter4h') }}
+          <select v-model="counter4hPolicy" class="field" :aria-label="t('admin.strategy.workbenchCounter4h')">
+            <option value="llm_decides">{{ t('admin.strategy.workbenchCounter4hLlm') }}</option>
+            <option value="strict_4h">{{ t('admin.strategy.workbenchCounter4hStrict') }}</option>
+          </select>
         </label>
-        <label v-if="usesBuiltInRules" class="workshop-wide">
-          <input v-model="trendGuard" type="checkbox" />
-          {{ t('admin.strategy.workbenchTrendGuard') }}
+        <label class="workshop-field workshop-wide">
+          {{ t('admin.strategy.workbenchHypothesis') }}
+          <input v-model="hypothesis" class="field" maxlength="500" :placeholder="t('admin.strategy.workbenchHypothesisPlaceholder')" />
+        </label>
+        <label class="workshop-field workshop-wide">
+          {{ t('admin.strategy.workbenchPrompt') }}
+          <textarea v-model="promptInstruction" class="field mono" rows="3" maxlength="4000" />
+        </label>
+        <label class="workshop-field workshop-wide">
+          {{ t('admin.strategy.workbenchRiskOverridesJson') }}
+          <textarea
+            v-model="draftRiskOverridesInput"
+            class="field mono"
+            rows="2"
+            autocomplete="off"
+            spellcheck="false"
+            :placeholder="t('admin.strategy.workbenchRiskOverridesHint')"
+          />
+        </label>
+        <label class="workshop-wide">
+          <input v-model="councilEnabled" type="checkbox" />
+          {{ t('admin.strategy.workbenchCouncilEnable') }}
         </label>
         <div class="workshop-actions workshop-wide">
           <button type="submit" class="btn btn-primary" :disabled="busy || !name.trim()">
@@ -246,6 +458,56 @@ onUnmounted(() => {
       </form>
     </section>
 
+    <!-- Account Risk Overrides -->
+    <section v-if="accountRiskState" class="card workshop-panel">
+      <div>
+        <h2>{{ t('admin.strategy.workbenchAccountRiskTitle', undefined, { scope: accountRiskState.account_scope }) }}</h2>
+        <p class="workshop-muted">{{ t('admin.strategy.workbenchAccountRiskDesc') }}</p>
+      </div>
+      <div v-if="hasAccountRiskRows" class="workshop-table">
+        <table class="data-table" :aria-label="t('admin.strategy.workbenchAccountRiskTitle')">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('admin.strategy.workbenchAccountRiskKey') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchAccountRiskValue') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchAccountRiskBaseline') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(val, key) in accountRiskState.overrides" :key="key">
+              <th scope="row" class="mono">{{ key }}</th>
+              <td class="mono num">{{ accountRiskState.effective[key] ?? val }}</td>
+              <td class="mono num">{{ accountRiskState.global_baseline[key] ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchAccountRiskEmpty') }}</p>
+
+      <div v-if="isSuperadmin" class="workshop-fields">
+        <label class="workshop-field workshop-wide">
+          {{ t('admin.strategy.workbenchRiskOverridesJson') }}
+          <textarea
+            v-model="riskOverridesInput"
+            class="field mono"
+            rows="2"
+            autocomplete="off"
+            spellcheck="false"
+            :placeholder="t('admin.strategy.workbenchRiskOverridesHint')"
+          />
+        </label>
+        <div class="workshop-actions workshop-wide">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="busy" @click="saveAccountRiskOverrides">
+            {{ t('admin.strategy.workbenchAccountRiskSave') }}
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="clearAccountRiskOverrides">
+            {{ t('admin.strategy.workbenchAccountRiskClear') }}
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Backtest & Attribution -->
     <section class="card workshop-panel">
       <h2>{{ t('admin.strategy.workbenchBacktest') }}</h2>
       <form v-if="isSuperadmin" class="workshop-fields" @submit.prevent="startReplay">
@@ -288,7 +550,12 @@ onUnmounted(() => {
       </p>
       <p v-if="job?.error" role="alert">{{ job.error }}</p>
       <template v-if="job?.report">
-        <p>{{ job.report.symbols.join(', ') }}</p>
+        <div class="workshop-actions">
+          <span>{{ job.report.symbols.join(', ') }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="openReplayAttribution(job.id)">
+            {{ t('admin.strategy.workbenchAttributionBtn') }}
+          </button>
+        </div>
         <div class="workshop-table">
           <table class="data-table" :aria-label="t('admin.strategy.workbenchBacktest')">
             <thead>
@@ -320,11 +587,113 @@ onUnmounted(() => {
         <p>{{ t('admin.strategy.workbenchLimits') }}</p>
       </template>
     </section>
+
+    <!-- Built-in Golden Scenarios -->
+    <section v-if="(state?.golden_scenarios || []).length" class="card workshop-panel">
+      <div>
+        <h2>{{ t('admin.strategy.workbenchGoldenTitle') }}</h2>
+        <p class="workshop-muted">{{ t('admin.strategy.workbenchGoldenDesc') }}</p>
+      </div>
+      <div class="workshop-fields">
+        <article v-for="sc in state?.golden_scenarios || []" :key="sc.id" class="workshop-golden-card">
+          <div class="workshop-actions">
+            <strong>{{ sc.title }}</strong>
+            <span class="badge mono">{{ sc.symbols.join(', ') }}</span>
+          </div>
+          <p class="workshop-muted">{{ sc.description }}</p>
+          <p class="workshop-edge mono">{{ sc.expected_v2_edge }}</p>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="runGoldenCompare(sc.id)">
+            {{ runningGoldenId === sc.id ? t('admin.strategy.workbenchGoldenRunning') : t('admin.strategy.workbenchGoldenCompareBtn') }}
+          </button>
+        </article>
+      </div>
+    </section>
+
+    <!-- Parallel Shadow Runner -->
+    <section v-if="state" class="card workshop-panel">
+      <div class="workshop-actions">
+        <div>
+          <h2>{{ t('admin.strategy.workbenchShadowTitle') }}</h2>
+          <p class="workshop-muted">{{ t('admin.strategy.workbenchShadowDesc') }}</p>
+        </div>
+        <div v-if="isSuperadmin" class="workshop-actions">
+          <button type="button" class="btn btn-primary btn-sm" :disabled="busy || !selected" @click="startShadow">
+            {{ t('admin.strategy.workbenchShadowStart') }}
+          </button>
+          <button
+            v-if="state.shadow?.status === 'active'"
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="busy"
+            @click="stopShadow"
+          >
+            {{ t('admin.strategy.workbenchShadowStop') }}
+          </button>
+        </div>
+      </div>
+
+      <template v-if="state.shadow">
+        <div class="workshop-actions">
+          <span class="badge mono" :class="state.shadow.status === 'active' ? 'badge-up' : 'badge-warn'">
+            {{ state.shadow.status === 'active' ? t('admin.strategy.workbenchShadowStatusActive') : t('admin.strategy.workbenchShadowStatusStopped') }}
+          </span>
+          <span class="badge mono">{{ state.shadow.candidate_version_id }}</span>
+          <BaseSparkline v-if="shadowEquitySeries.length >= 2" :values="shadowEquitySeries" :width="180" :height="34" />
+        </div>
+        <div class="workshop-shadow-grid mono num">
+          <div><span>{{ t('admin.strategy.workbenchShadowCycles') }}</span><strong>{{ state.shadow.cycles_evaluated }}</strong></div>
+          <div><span>{{ t('admin.strategy.workbenchShadowEquity') }}</span><strong>{{ state.shadow.virtual_equity }} U</strong></div>
+          <div><span>{{ t('admin.strategy.workbenchShadowReturn') }}</span><strong>{{ formatSignedPct(state.shadow.virtual_return_pct) }}</strong></div>
+          <div><span>{{ t('admin.strategy.workbenchShadowDrawdown') }}</span><strong>{{ state.shadow.max_drawdown_pct }}%</strong></div>
+          <div><span>{{ t('admin.strategy.workbenchShadowDivergences') }}</span><strong>{{ state.shadow.total_divergences }}</strong></div>
+        </div>
+        <div v-if="(state.shadow.divergence_log || []).length" class="workshop-table">
+          <h3 class="workshop-sub">{{ t('admin.strategy.workbenchShadowLogTitle') }}</h3>
+          <table class="data-table" :aria-label="t('admin.strategy.workbenchShadowLogTitle')">
+            <thead>
+              <tr>
+                <th scope="col">Cycle</th>
+                <th scope="col">Symbol</th>
+                <th scope="col">Shadow</th>
+                <th scope="col">Live</th>
+                <th scope="col">Virtual Eq</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(d, idx) in (state.shadow.divergence_log || []).slice(-10).reverse()" :key="idx">
+                <th scope="row" class="mono num">#{{ d.cycle }}</th>
+                <td class="mono">{{ d.instId }}</td>
+                <td class="mono">{{ d.shadow_action }}</td>
+                <td class="mono">{{ d.live_action }}</td>
+                <td class="mono num">{{ formatSignedNumber(d.virtual_equity, 2) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchShadowEmpty') }}</p>
+    </section>
+
+    <WorkbenchDiffDrawer
+      :open="diffDrawerOpen"
+      :versionId="selected"
+      :versions="state?.versions || []"
+      :defaultBaseId="state?.active_version"
+      @close="diffDrawerOpen = false"
+    />
+
+    <WorkbenchReplayDrawer
+      :open="replayDrawerOpen"
+      :title="replayDrawerTitle"
+      :attribution="replayDrawerAttribution"
+      :rawArms="replayDrawerRawArms"
+      @close="replayDrawerOpen = false"
+    />
   </div>
 </template>
 
 <style scoped>
-.workbench, .workshop-panel, .workshop-field {
+.workbench, .workshop-panel, .workshop-field, .workshop-history, .workshop-history-list {
   display: grid;
   gap: var(--ds-space-3);
 }
@@ -342,7 +711,60 @@ onUnmounted(() => {
 .workshop-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--ds-space-2);
+}
+.workshop-rollback-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.workshop-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
+  font-size: var(--text-xs);
+  flex-wrap: wrap;
+}
+.workshop-golden-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--ds-space-3);
+  border: 1px solid var(--ds-color-border-subtle);
+  border-radius: var(--r-ctl);
+}
+.workshop-shadow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--ds-space-2);
+}
+.workshop-shadow-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--ds-color-border-subtle);
+  border-radius: var(--r-ctl);
+}
+.workshop-shadow-grid span,
+.workshop-muted {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ds-color-text-description);
+}
+.workshop-edge {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--accent);
+}
+.workshop-sub {
+  margin: 0 0 var(--sp-2) 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
 }
 .workshop-table {
   overflow-x: auto;

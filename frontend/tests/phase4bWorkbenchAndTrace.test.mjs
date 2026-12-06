@@ -1,0 +1,122 @@
+/**
+ * Phase 4B frontend contracts: Strategy Workbench drawers, deep-links, Trace panels & attribution.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const SRC = path.join(ROOT, 'src');
+
+const wbLogic = await import(
+  pathToFileURL(path.join(SRC, 'views', 'admin', 'strategy', 'workbenchLogic.ts')).href
+);
+const agentLogic = await import(
+  pathToFileURL(path.join(SRC, 'views', 'admin', 'agent', 'agentLogic.ts')).href
+);
+
+test('parseAgentDeepLinkQuery prioritizes prompt, cycle_id, position_uid, and version_id', () => {
+  const labels = {
+    defaultLabel: 'Default Inquiry',
+    cycleLabel: (id) => `Cycle ${id}`,
+    cyclePrompt: (id) => `Inspect cycle ${id}`,
+    positionLabel: (uid) => `Position ${uid}`,
+    positionPrompt: (uid) => `Inspect position ${uid}`,
+    versionLabel: (id) => `Version ${id}`,
+    versionPrompt: (id) => `Inspect version ${id}`,
+  };
+
+  assert.equal(agentLogic.parseAgentDeepLinkQuery({}, labels), null);
+  assert.deepEqual(
+    agentLogic.parseAgentDeepLinkQuery({ prompt: 'Why did BTC skip?', label: 'BTC Question', cycle_id: 'c1' }, labels),
+    { label: 'BTC Question', prompt: 'Why did BTC skip?' },
+  );
+  assert.deepEqual(
+    agentLogic.parseAgentDeepLinkQuery({ prompt: 'Plain question' }, labels),
+    { label: 'Default Inquiry', prompt: 'Plain question' },
+  );
+  assert.deepEqual(
+    agentLogic.parseAgentDeepLinkQuery({ cycle_id: 'cyc_123' }, labels),
+    { label: 'Cycle cyc_123', prompt: 'Inspect cycle cyc_123' },
+  );
+  assert.deepEqual(
+    agentLogic.parseAgentDeepLinkQuery({ position_uid: 'pos_456' }, labels),
+    { label: 'Position pos_456', prompt: 'Inspect position pos_456' },
+  );
+  assert.deepEqual(
+    agentLogic.parseAgentDeepLinkQuery({ version_id: 'ver_789' }, labels),
+    { label: 'Version ver_789', prompt: 'Inspect version ver_789' },
+  );
+});
+
+test('workbenchLogic extracts equity series, parses risk overrides, and formats deltas', () => {
+  assert.deepEqual(
+    wbLogic.extractEquitySeries([{ equity: 10000 }, { equity: 10250.5 }]),
+    [10000, 10250.5],
+  );
+  assert.deepEqual(
+    wbLogic.extractEquitySeries([[1700000000, 10000], [1700000900, 9950]]),
+    [10000, 9950],
+  );
+  assert.deepEqual(
+    wbLogic.extractEquitySeries([null, { equity: null }, [1, false], [2, ''], { equity: 0 }]),
+    [0],
+  );
+  assert.equal(wbLogic.parseRiskOverridesInput('   '), null);
+  assert.deepEqual(
+    wbLogic.parseRiskOverridesInput('{"ASTRA_MIN_RISK_REWARD": 2.5, "ASTRA_MAX_LEVERAGE": null}', { allowNull: true }),
+    { ASTRA_MIN_RISK_REWARD: 2.5, ASTRA_MAX_LEVERAGE: null },
+  );
+  assert.throws(() => wbLogic.parseRiskOverridesInput('[1, 2]'));
+  assert.throws(() => wbLogic.parseRiskOverridesInput('{"ASTRA_MAX_LEVERAGE": "bad"}'));
+  for (const value of ['false', '""', 'null', '1e999']) {
+    assert.throws(() => wbLogic.parseRiskOverridesInput(`{"ASTRA_MAX_LEVERAGE": ${value}}`));
+  }
+  assert.equal(wbLogic.formatSignedPct(3.25), '+3.25%');
+  assert.equal(wbLogic.formatSignedPct(-1.5), '-1.50%');
+  assert.equal(wbLogic.formatSignedNumber(4.5, 1), '+4.5');
+  assert.deepEqual(wbLogic.buildAskAgentVersionQuery({ id: 'abc123' }), { version_id: 'abc123' });
+});
+
+test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-Link contracts', () => {
+  const center = readFileSync(path.join(SRC, 'views/admin/StrategyCenterPage.vue'), 'utf8');
+  assert.match(center, /ref<StrategyTab>\('workbench'\)/);
+  assert.match(center, /st-active-banner/);
+  assert.match(center, /strategy_workbench/);
+
+  const wbTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
+  assert.match(wbTab, /const draftMode = 'llm_portfolio_v2'/);
+  assert.match(wbTab, /mode: draftMode,\s*schema_version: draftMode/);
+  assert.match(wbTab, /\/rollback/);
+  assert.match(wbTab, /\/risk-overrides/);
+  assert.match(wbTab, /\/attribution/);
+  assert.match(wbTab, /\/golden-scenarios\//);
+  assert.match(wbTab, /\/shadow\/start/);
+  assert.match(wbTab, /WorkbenchDiffDrawer/);
+  assert.match(wbTab, /WorkbenchReplayDrawer/);
+
+  const sidebar = readFileSync(path.join(SRC, 'views/admin/agent/AgentStrategySidebar.vue'), 'utf8');
+  assert.match(sidebar, /summaryWorkbench/);
+  assert.match(sidebar, /workbenchInfo/);
+
+  const proposal = readFileSync(path.join(SRC, 'views/admin/agent/AgentProposalCard.vue'), 'utf8');
+  assert.match(proposal, /item\.evidence/);
+  assert.match(proposal, /item\.unified_diff/);
+
+  const agentPage = readFileSync(path.join(SRC, 'views/admin/AgentConsolePage.vue'), 'utf8');
+  assert.match(agentPage, /parseAgentDeepLinkQuery/);
+  assert.match(agentPage, /consumeDeepLinkFromRoute/);
+
+  const decisions = readFileSync(path.join(SRC, 'views/admin/DecisionsPage.vue'), 'utf8');
+  assert.match(decisions, /\/api\/v1\/admin\/strategy-workbench\/trace\/cycles/);
+  assert.match(decisions, /trace_cycle_detail|openCycleTrace/);
+  assert.match(decisions, /route\.query\.cycle_id/);
+
+  const ledger = readFileSync(path.join(SRC, 'components/dashboard/LedgerDrawer.vue'), 'utf8');
+  assert.match(ledger, /\/api\/v1\/admin\/strategy-workbench\/trace\/positions\//);
+  assert.match(ledger, /\/admin\/agent/);
+  assert.match(ledger, /mfe_r/);
+  assert.match(ledger, /name: 'admin-decisions', query: \{ tab: 'decisions', cycle_id:/);
+});

@@ -141,6 +141,12 @@ function resultForItem(itemId: string) {
   return rows.find((r) => r.item_id === itemId) || null;
 }
 
+function visibleKvRows(item: AgentProposal['items'][number]) {
+  if (!Array.isArray(item.diff)) return [];
+  const hasUnified = Array.isArray(item.unified_diff) && item.unified_diff.length > 0;
+  return hasUnified ? item.diff.filter((r) => r.field !== 'prompt_diff') : item.diff;
+}
+
 function isPhraseInvalid(phrase: string): boolean {
   const val = String(phraseInputs[phrase] || '').trim();
   if (!val) return false;
@@ -208,6 +214,11 @@ function isPhraseInvalid(phrase: string): boolean {
 
         <p v-if="item.reason" class="ap-item-reason">{{ item.reason }}</p>
 
+        <div v-if="item.evidence && item.evidence !== item.reason" class="ap-evidence">
+          <span class="form-label">{{ t('admin.agent.proposalEvidenceLabel') }}</span>
+          <p class="ap-item-reason">{{ item.evidence }}</p>
+        </div>
+
         <ul v-if="(item.warnings || []).length" class="ap-warnings">
           <li v-for="(w, wi) in item.warnings" :key="wi">{{ w }}</li>
         </ul>
@@ -225,19 +236,41 @@ function isPhraseInvalid(phrase: string): boolean {
           >{{ dline.text || ' ' }}</span>
         </div>
 
-        <div
-          v-else-if="Array.isArray(item.diff) && item.diff.length"
-          class="ap-kv-table"
-        >
-          <div v-for="(row, ri) in item.diff" :key="ri" class="ap-kv-row">
-            <span class="ap-kv-key">{{ row.label || row.field }}</span>
-            <span class="ap-kv-before mono num">{{ formatDiffValue(row.before) }}</span>
-            <span class="ap-kv-arrow mono">-&gt;</span>
-            <span class="ap-kv-after mono num">{{ formatDiffValue(row.after) }}</span>
+        <template v-else>
+          <div
+            v-if="Array.isArray(item.unified_diff) && item.unified_diff.length"
+            class="ap-evidence"
+          >
+            <span class="form-label">{{ t('admin.agent.proposalUnifiedDiffLabel') }}</span>
+            <div class="diff-view" tabindex="0">
+              <span
+                v-for="(dline, dIdx) in parseUnifiedDiff(item.unified_diff.join('\n'))"
+                :key="dIdx"
+                class="diff-line"
+                :class="DIFF_LINE_CLASS[dline.kind]"
+              >{{ dline.text || ' ' }}</span>
+            </div>
           </div>
-        </div>
 
-        <p v-else class="ap-empty-diff">{{ t('admin.agent.proposalNoDiff') }}</p>
+          <div
+            v-if="visibleKvRows(item).length"
+            class="ap-kv-table"
+          >
+            <div v-for="(row, ri) in visibleKvRows(item)" :key="ri" class="ap-kv-row">
+              <span class="ap-kv-key">{{ row.label || row.field }}</span>
+              <span class="ap-kv-before mono num">{{ formatDiffValue(row.before) }}</span>
+              <span class="ap-kv-arrow mono">-&gt;</span>
+              <span class="ap-kv-after mono num">{{ formatDiffValue(row.after) }}</span>
+            </div>
+          </div>
+
+          <p
+            v-else-if="!(Array.isArray(item.unified_diff) && item.unified_diff.length)"
+            class="ap-empty-diff"
+          >
+            {{ t('admin.agent.proposalNoDiff') }}
+          </p>
+        </template>
       </div>
 
       <div v-if="isPending && requiredPhrases.length" class="ap-phrases">
@@ -392,6 +425,11 @@ function isPhraseInvalid(phrase: string): boolean {
   font-size: var(--text-xs);
   color: var(--ds-color-text-secondary);
   line-height: var(--leading-body);
+}
+.ap-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
 }
 .ap-warnings {
   margin: 0;

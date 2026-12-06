@@ -2,7 +2,7 @@
 /** 系统日志控制台（运行日志流、错误汇聚与 AI 决策卷宗；embedded 时作为子页签隐藏说明保留操作按钮） */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { RouterLink, useRoute } from 'vue-router';
 import { useI18n } from '../../composables/useI18n';
 import { useRovingTabs } from '../../composables/useRovingTabs';
 import { useApi } from '../../composables/useApi';
@@ -24,6 +24,7 @@ import CopyButton from '../../components/base/CopyButton.vue';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import BaseTabs from '../../components/base/BaseTabs.vue';
+import BaseDrawer from '../../components/base/BaseDrawer.vue';
 import AuditPage from './AuditPage.vue';
 
 const { t } = useI18n();
@@ -260,11 +261,19 @@ interface DecisionItem {
   confidence: number;
   timestamp: string;
   reason: string;
+  strategy_version?: string;
+  gate_reason?: string;
+  gate_blocked?: boolean;
 }
 
 const decisionsList = ref<DecisionItem[]>([]);
 const decisionsLoading = ref(false);
 const decisionsError = ref('');
+const traceCycles = ref<Record<string, any>[]>([]);
+const traceDrawerOpen = ref(false);
+const traceDetailLoading = ref(false);
+const selectedCycleTrace = ref<Record<string, any> | null>(null);
+let traceRequest = 0;
 const decisionActionFilter = ref<'all' | 'BUY' | 'SELL' | 'WAIT'>('all');
 const decisionSearch = ref('');
 
@@ -278,14 +287,54 @@ async function fetchDecisions() {
   decisionsLoading.value = true;
   decisionsError.value = '';
   try {
-    const res = await api('/api/v1/admin/runtime');
-    const rawList = res?.full_decisions || res?.decisions || [];
-    decisionsList.value = Array.isArray(rawList) ? rawList : [];
+    const [rtRes, trRes] = await Promise.allSettled([
+      api('/api/v1/admin/runtime'),
+      api('/api/v1/admin/strategy-workbench/trace/cycles?limit=20'),
+    ]);
+    if (rtRes.status === 'fulfilled') {
+      const rawList = rtRes.value?.full_decisions || rtRes.value?.decisions || [];
+      decisionsList.value = Array.isArray(rawList) ? rawList : [];
+    } else {
+      decisionsError.value = rtRes.reason?.message || 'load error';
+    }
+    if (trRes.status === 'fulfilled') {
+      traceCycles.value = Array.isArray(trRes.value?.cycles) ? trRes.value.cycles : [];
+    }
   } catch (e: any) {
-    decisionsError.value = e.message || '加载决策失败';
+    decisionsError.value = e.message || 'load error';
   } finally {
     decisionsLoading.value = false;
   }
+}
+
+async function openCycleTrace(cycleId: string) {
+  if (!cycleId) return;
+  const request = ++traceRequest;
+  traceDrawerOpen.value = true;
+  traceDetailLoading.value = true;
+  selectedCycleTrace.value = null;
+  try {
+    const detail = await api(
+      `/api/v1/admin/strategy-workbench/trace/cycles/${encodeURIComponent(cycleId)}`,
+    );
+    if (request === traceRequest) selectedCycleTrace.value = detail;
+  } catch {
+    // The drawer displays the empty state when the cycle is unavailable.
+  } finally {
+    if (request === traceRequest) traceDetailLoading.value = false;
+  }
+}
+
+function decisionAskQuery(d: DecisionItem): Record<string, string> {
+  return {
+    label: `${d.instId} ${d.action}`,
+    prompt: t('admin.decisions.decisionAskAgentPrompt', undefined, {
+      inst: d.instId,
+      time: d.timestamp || '--',
+      action: d.action,
+      reason: d.gate_reason || d.reason || '--',
+    }),
+  };
 }
 
 const filteredDecisions = computed(() => {
@@ -347,7 +396,8 @@ watch(currentHubTab, (tab) => {
 });
 
 function syncRouteTab() {
-  const qTab = (route.query.tab as string)?.toLowerCase();
+  if (route.name !== 'admin-decisions') return;
+  const qTab = typeof route.query.tab === 'string' ? route.query.tab.toLowerCase() : '';
   if (qTab === 'errors' || qTab === 'error') {
     switchHubTab('errors');
   } else if (qTab === 'decisions') {
@@ -360,6 +410,16 @@ function syncRouteTab() {
 }
 
 watch(() => route.query.tab, syncRouteTab);
+
+watch(
+  () => route.query.cycle_id,
+  (cycleId) => {
+    if (route.name === 'admin-decisions' && typeof cycleId === 'string') {
+      void openCycleTrace(cycleId.trim());
+    }
+  },
+  { immediate: true },
+);
 
 onMounted(() => {
   syncRouteTab();
@@ -786,11 +846,15 @@ onMounted(() => {
           >
             <div>
               <div class="flex items-center justify-between gap-2 mb-2">
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
                   <span class="font-mono font-bold text-base text-[var(--ink-strong)]">{{ d.instId }}</span>
                   <span class="badge" :class="decisionActionTone(d.action)">
                     <component :is="decisionActionIcon(d.action)" :size="11" class="inline -mt-0.5 me-0.5" />
                     {{ d.action }}
+                  </span>
+                  <span v-if="d.strategy_version" class="badge mono">{{ String(d.strategy_version).slice(0, 8) }}</span>
+                  <span v-if="d.gate_blocked || d.gate_reason" class="badge badge-warn mono">
+                    {{ d.gate_reason || t('admin.decisions.traceGateBlocked') }}
                   </span>
                 </div>
                 <time class="text-xs font-mono text-[var(--ink-2)]">{{ d.timestamp ? fmtDateTime(d.timestamp).slice(5) : '--' }}</time>
@@ -802,7 +866,7 @@ onMounted(() => {
               </p>
             </div>
 
-            <!-- 置信度进度条 -->
+            <!-- 置信度进度条与深链问主脑 -->
             <div class="pt-2 border-t border-[var(--line-1)] flex items-center justify-between gap-3 text-xs font-mono">
               <span class="text-[var(--ink-2)]">{{ t('admin.decisions.confidence') }}</span>
               <div class="flex items-center gap-2 flex-1 max-w-[140px]">
@@ -814,11 +878,163 @@ onMounted(() => {
                 </div>
                 <span class="font-bold text-[var(--ink-strong)]">{{ fmtPct(d.confidence || 0) }}</span>
               </div>
+              <RouterLink :to="{ path: '/admin/agent', query: decisionAskQuery(d) }" class="btn btn-ghost btn-sm">
+                {{ t('admin.decisions.decisionAskAgent') }}
+              </RouterLink>
             </div>
           </div>
         </div>
       </div>
     </section>
+
+    <section class="card">
+      <header class="card-head dc-head">
+        <h2 class="card-title">{{ t('admin.decisions.traceCyclesTitle') }}</h2>
+        <span class="badge mono num">{{ traceCycles.length }}</span>
+      </header>
+      <div v-if="traceCycles.length" class="p-4 overflow-x-auto">
+        <table class="data-table" :aria-label="t('admin.decisions.traceCyclesTitle')">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('admin.decisions.traceCycleId') }}</th>
+              <th scope="col">{{ t('admin.decisions.traceVersion') }}</th>
+              <th scope="col">{{ t('admin.decisions.traceTrigger') }}</th>
+              <th scope="col">{{ t('admin.decisions.traceMacro') }}</th>
+              <th scope="col">{{ t('admin.decisions.traceItemsOrders') }}</th>
+              <th scope="col">{{ t('admin.decisions.traceTokens') }}</th>
+              <th scope="col">{{ t('admin.decisions.traceInspectBtn') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="cyc in traceCycles" :key="cyc.cycle_id">
+              <th scope="row" class="mono">{{ String(cyc.cycle_id).slice(0, 12) }}</th>
+              <td class="mono">{{ cyc.strategy_version_id ? String(cyc.strategy_version_id).slice(0, 8) : 'default' }} · {{ cyc.strategy_schema || 'legacy' }}</td>
+              <td class="mono">{{ cyc.trigger_type }}</td>
+              <td>{{ cyc.macro_assessment || '—' }}</td>
+              <td class="mono num">{{ cyc.item_count ?? 0 }} / {{ cyc.order_count ?? 0 }}</td>
+              <td class="mono num">{{ (cyc.tokens_in || 0) + (cyc.tokens_out || 0) }}</td>
+              <td>
+                <div class="flex items-center gap-2">
+                  <button type="button" class="btn btn-ghost btn-sm" @click="openCycleTrace(cyc.cycle_id)">
+                    {{ t('admin.decisions.traceInspectBtn') }}
+                  </button>
+                  <RouterLink :to="{ path: '/admin/agent', query: { cycle_id: cyc.cycle_id } }" class="btn btn-ghost btn-sm">
+                    {{ t('admin.decisions.traceAskAgent') }}
+                  </RouterLink>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="p-4">
+        <BaseEmpty :text="t('admin.decisions.traceCyclesEmpty')" />
+      </div>
+    </section>
+
+    <BaseDrawer
+      :open="traceDrawerOpen"
+      width="640px"
+      :title="t('admin.decisions.traceDrawerTitle')"
+      :subtitle="selectedCycleTrace?.cycle?.cycle_id || ''"
+      @close="traceDrawerOpen = false"
+    >
+      <BaseLoadingAnnounce :loading="traceDetailLoading" />
+      <div v-if="selectedCycleTrace?.cycle" class="space-y-4">
+        <div class="grid grid-cols-2 gap-3 text-xs font-mono">
+          <div>{{ t('admin.decisions.traceVersion') }}: {{ selectedCycleTrace.cycle.strategy_version_id || 'default' }}</div>
+          <div>{{ t('admin.decisions.traceSchema') }}: {{ selectedCycleTrace.cycle.strategy_schema || 'legacy' }}</div>
+          <div>{{ t('admin.decisions.traceTrigger') }}: {{ selectedCycleTrace.cycle.trigger_type }}</div>
+          <div>{{ t('admin.decisions.traceMacro') }}: {{ selectedCycleTrace.cycle.macro_assessment || '—' }}</div>
+        </div>
+
+        <div v-if="(selectedCycleTrace.items || []).length" class="space-y-2 overflow-x-auto">
+          <h4 class="text-xs font-semibold">{{ t('admin.decisions.traceItemsTitle', undefined, { count: selectedCycleTrace.items.length }) }}</h4>
+          <table class="data-table" :aria-label="t('admin.decisions.traceItemsTitle')">
+            <thead>
+              <tr>
+                <th scope="col">Symbol</th>
+                <th scope="col">Action</th>
+                <th scope="col">Setup</th>
+                <th scope="col">Net R:R</th>
+                <th scope="col">{{ t('admin.decisions.traceRejectReason') }}</th>
+                <th scope="col">{{ t('admin.decisions.traceThesis') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="it in selectedCycleTrace.items" :key="it.intent_id">
+                <th scope="row" class="mono">{{ it.inst_id }}</th>
+                <td class="mono">{{ it.action }}</td>
+                <td class="mono">{{ it.setup_type || it.execution_style || '—' }}</td>
+                <td class="mono num">{{ it.net_rr_after_cost ?? '—' }}</td>
+                <td>{{ it.reject_reason || it.status || '—' }}</td>
+                <td>{{ it.thesis_card?.summary || it.thesis_card?.thesis || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="(selectedCycleTrace.orders || []).length" class="space-y-2 overflow-x-auto">
+          <h4 class="text-xs font-semibold">{{ t('admin.decisions.traceOrdersTitle', undefined, { count: selectedCycleTrace.orders.length }) }}</h4>
+          <table class="data-table" :aria-label="t('admin.decisions.traceOrdersTitle')">
+            <thead>
+              <tr>
+                <th scope="col">Symbol</th>
+                <th scope="col">Side</th>
+                <th scope="col">State</th>
+                <th scope="col">Protection</th>
+                <th scope="col">Fill</th>
+                <th scope="col">{{ t('admin.decisions.traceSlippage') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="od in selectedCycleTrace.orders" :key="od.client_order_id">
+                <th scope="row" class="mono">{{ od.inst_id }}</th>
+                <td class="mono">{{ od.side }} {{ od.order_type }}</td>
+                <td class="mono">{{ od.state }}</td>
+                <td class="mono">{{ od.protection_state }}</td>
+                <td class="mono num">{{ od.fill_px ?? od.planned_px ?? '—' }}</td>
+                <td class="mono num">{{ od.slippage_bps ?? '—' }} bps</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="(selectedCycleTrace.positions || []).length" class="space-y-2 overflow-x-auto">
+          <h4 class="text-xs font-semibold">{{ t('admin.decisions.tracePositionsTitle', undefined, { count: selectedCycleTrace.positions.length }) }}</h4>
+          <table class="data-table" :aria-label="t('admin.decisions.tracePositionsTitle')">
+            <thead>
+              <tr>
+                <th scope="col">UID</th>
+                <th scope="col">Symbol</th>
+                <th scope="col">MFE / MAE</th>
+                <th scope="col">Net PnL</th>
+                <th scope="col">Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ps in selectedCycleTrace.positions" :key="ps.position_uid">
+                <th scope="row" class="mono">{{ String(ps.position_uid).slice(0, 12) }}</th>
+                <td class="mono">{{ ps.inst_id }}</td>
+                <td class="mono num">{{ ps.mfe_r ?? '—' }} / {{ ps.mae_r ?? '—' }}</td>
+                <td class="mono num">{{ ps.net_pnl ?? '—' }}</td>
+                <td>{{ ps.close_reason || ps.state }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <template v-if="selectedCycleTrace?.cycle" #footer>
+        <RouterLink
+          :to="{ path: '/admin/agent', query: { cycle_id: selectedCycleTrace.cycle.cycle_id } }"
+          class="btn btn-primary btn-sm"
+          @click="traceDrawerOpen = false"
+        >
+          {{ t('admin.decisions.traceAskAgent') }}
+        </RouterLink>
+      </template>
+    </BaseDrawer>
     </div>
 
     <!-- ══════════════════════════════════════════════════

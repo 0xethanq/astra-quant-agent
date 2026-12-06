@@ -3,10 +3,13 @@
  * LedgerDrawer.vue · AstraQuant 单笔订单全生命周期穿透抽屉
  * 穿透展示：开平仓生命周期轨迹、费用精细构成、多维度盈亏归因、AI 委员会席位采纳溯源
  */
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { RouterLink } from 'vue-router';
 import { fmtDateTime, fmtNum, fmtSigned, fmtPct, fmtPrice, fmtUsdt, dirClass, cleanReason } from '../../utils/format';
 import { pairLabel } from '../../utils/instId';
+import { useApi } from '../../composables/useApi';
 import { useI18n } from '../../composables/useI18n';
+import { useAuthStore } from '../../stores/auth';
 import {
   Coins,
   Landmark,
@@ -19,9 +22,90 @@ import CryptoLogo from './CryptoLogo.vue';
 const props = defineProps<{ trade: any | null }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const { t } = useI18n();
+const { api } = useApi();
+const auth = useAuthStore();
+
+const traceDetail = ref<Record<string, any> | null>(null);
+watch(
+  [() => props.trade?.position_uid, () => auth.token],
+  async ([rawUid, token], _, onCleanup) => {
+    traceDetail.value = null;
+    const uid = String(rawUid || '').trim();
+    if (!uid || !token) return;
+    let current = true;
+    onCleanup(() => { current = false; });
+    try {
+      const detail = await api(`/api/v1/admin/strategy-workbench/trace/positions/${encodeURIComponent(uid)}`);
+      if (current) traceDetail.value = detail;
+    } catch {
+      // Older ledger entries may have only the attribution fields on the trade itself.
+    }
+  },
+  { immediate: true },
+);
 
 const x = computed(() => props.trade || {});
 const holding = computed(() => x.value.status === 'holding');
+
+const tracePos = computed<Record<string, any>>(() => traceDetail.value?.position || {});
+const traceItem = computed<Record<string, any>>(() => traceDetail.value?.open_item || {});
+const attrData = computed(() => {
+  const versionId = tracePos.value.strategy_version_id || x.value.strategy_version || x.value.strategy_version_id || '';
+  const strategyMode = tracePos.value.strategy_mode || x.value.strategy_mode || '';
+  const exitPolicy = tracePos.value.exit_policy || x.value.strategy_exit_policy || x.value.exit_policy || '';
+  const setupType = tracePos.value.entry_setup_type || traceItem.value.setup_type || x.value.playbook || '';
+  const thesisObj = tracePos.value.thesis_card || traceItem.value.thesis_card || x.value.thesis_card;
+  const thesisText = typeof thesisObj === 'string'
+    ? thesisObj
+    : (thesisObj?.summary || thesisObj?.thesis || thesisObj?.entry || '');
+  const mfeR = tracePos.value.mfe_r ?? x.value.mfe_r;
+  const maeR = tracePos.value.mae_r ?? x.value.mae_r;
+  const giveBackR = tracePos.value.give_back_r ?? x.value.give_back_r;
+  const exitEfficiency = tracePos.value.exit_efficiency_pct ?? x.value.exit_efficiency_pct;
+  const entrySlip = tracePos.value.entry_slippage_bps ?? x.value.entry_slippage_bps;
+  const exitSlip = tracePos.value.exit_slippage_bps ?? x.value.exit_slippage_bps;
+  const rejectReason = traceItem.value.reject_reason || x.value.gate_reason || x.value.reject_reason || '';
+  const cycleId = tracePos.value.open_cycle_id || x.value.cycle_id || '';
+  return {
+    versionId,
+    strategyMode,
+    exitPolicy,
+    setupType,
+    thesisText,
+    mfeR,
+    maeR,
+    giveBackR,
+    exitEfficiency,
+    entrySlip,
+    exitSlip,
+    rejectReason,
+    cycleId,
+    hasAny: Boolean(
+      versionId || strategyMode || exitPolicy || setupType || thesisText
+      || mfeR != null || maeR != null || giveBackR != null || exitEfficiency != null
+      || entrySlip != null || exitSlip != null || rejectReason || cycleId,
+    ),
+  };
+});
+
+const askAgentTo = computed(() => {
+  const uid = String(x.value.position_uid || tracePos.value.position_uid || '').trim();
+  if (uid) {
+    return { path: '/admin/agent', query: { position_uid: uid } };
+  }
+  return {
+    path: '/admin/agent',
+    query: {
+      label: t('dash.ledger.attribution.askAgentLabel', undefined, { sym: pairLabel(x.value.inst || ''), dir: x.value.side || '' }),
+      prompt: t('dash.ledger.attribution.askAgentPrompt', undefined, {
+        sym: String(x.value.inst || ''),
+        dir: String(x.value.side || ''),
+        reason: formatExitReason(x.value),
+        pnl: fmtSigned(x.value.net_pnl),
+      }),
+    },
+  };
+});
 
 /** 投委会席位名查表（与雷达抽屉共用 dash.radar.seat.*，未登记 id 原样回显） */
 const SEAT_TEXT_KEY: Record<string, string> = {
@@ -416,6 +500,77 @@ const cells = computed(() => [
           </div>
         </div>
       </div>
+
+      <!-- 全链路策略与执行归因 -->
+      <div v-if="attrData.hasAny" class="pt-4 space-y-2.5">
+        <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)]">
+          {{ t('dash.ledger.attribution.title') }}
+        </h4>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 text-xs">
+          <div v-if="attrData.versionId">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.strategyVersion') }}</span>
+            <span class="font-mono font-semibold text-[var(--ink-strong)]">{{ String(attrData.versionId).slice(0, 12) }}</span>
+          </div>
+          <div v-if="attrData.strategyMode">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.strategyMode') }}</span>
+            <span class="font-mono text-[var(--ink-1)]">{{ attrData.strategyMode }}</span>
+          </div>
+          <div v-if="attrData.exitPolicy">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.exitPolicy') }}</span>
+            <span class="font-mono text-[var(--ink-1)]">{{ attrData.exitPolicy }}</span>
+          </div>
+          <div v-if="attrData.setupType">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.setupType') }}</span>
+            <span class="font-mono text-[var(--ink-1)]">{{ attrData.setupType }}</span>
+          </div>
+          <div v-if="attrData.mfeR != null">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.mfeR') }}</span>
+            <span class="font-mono num text-[var(--up)]">{{ fmtNum(attrData.mfeR, 2) }}R</span>
+          </div>
+          <div v-if="attrData.maeR != null">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.maeR') }}</span>
+            <span class="font-mono num text-[var(--down)]">{{ fmtNum(attrData.maeR, 2) }}R</span>
+          </div>
+          <div v-if="attrData.giveBackR != null">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.giveBackR') }}</span>
+            <span class="font-mono num text-[var(--ink-1)]">{{ fmtNum(attrData.giveBackR, 2) }}R</span>
+          </div>
+          <div v-if="attrData.exitEfficiency != null">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.exitEfficiency') }}</span>
+            <span class="font-mono num text-[var(--ink-strong)]">{{ fmtNum(attrData.exitEfficiency, 1) }}%</span>
+          </div>
+          <div v-if="attrData.entrySlip != null">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.entrySlippage') }}</span>
+            <span class="font-mono num text-[var(--ink-1)]">{{ fmtNum(attrData.entrySlip, 2) }} bps</span>
+          </div>
+          <div v-if="attrData.exitSlip != null">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.exitSlippage') }}</span>
+            <span class="font-mono num text-[var(--ink-1)]">{{ fmtNum(attrData.exitSlip, 2) }} bps</span>
+          </div>
+          <div v-if="attrData.cycleId">
+            <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.cycleId') }}</span>
+            <RouterLink
+              v-if="auth.isAuthenticated"
+              :to="{ name: 'admin-decisions', query: { tab: 'decisions', cycle_id: String(attrData.cycleId) } }"
+              class="font-mono text-[var(--ink-1)] underline"
+              @click="emit('close')"
+            >{{ String(attrData.cycleId).slice(0, 14) }}</RouterLink>
+            <span v-else class="font-mono text-[var(--ink-1)]">{{ String(attrData.cycleId).slice(0, 14) }}</span>
+          </div>
+        </div>
+        <p v-if="attrData.thesisText" class="text-3xs text-[var(--ink-2)]">
+          {{ t('dash.ledger.attribution.thesis') }}: {{ attrData.thesisText }}
+        </p>
+        <p v-if="attrData.rejectReason" class="text-3xs text-[var(--warn)]">
+          {{ t('dash.ledger.attribution.rejectReason') }}: {{ attrData.rejectReason }}
+        </p>
+      </div>
     </div>
+
+    <template v-if="auth.isAuthenticated && props.trade" #footer>
+      <RouterLink :to="askAgentTo" class="btn btn-primary btn-sm" @click="emit('close')">
+        {{ t('dash.ledger.attribution.askAgent') }}
+      </RouterLink>
+    </template>
   </BaseDrawer>
 </template>

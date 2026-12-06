@@ -107,6 +107,11 @@ const archiveList = computed<any[]>(() => {
   return ov.value?.policy?.latest_archive ? [ov.value.policy.latest_archive] : [];
 });
 
+const workbenchInfo = computed<Record<string, any> | null>(() => {
+  const wb = props.inspector?.workbench || ov.value?.strategy_workbench;
+  return wb && typeof wb === 'object' && Object.keys(wb).length ? wb : null;
+});
+
 function stageQuick(labelKey: string, promptKey: string) {
   emit('stage', { label: t(labelKey), prompt: t(promptKey) });
 }
@@ -249,6 +254,41 @@ function isBusy(target: string, itemId?: string): boolean {
           >
             <MessageSquarePlus :size="14" />
             <span>{{ t('admin.agent.summaryAskSession') }}</span>
+          </button>
+        </section>
+
+        <section v-if="workbenchInfo" class="ag-sum-block">
+          <div class="ag-sum-head">
+            <span class="ag-sum-label"><Layers :size="14" />{{ t('admin.agent.summaryWorkbench') }}</span>
+            <RouterLink to="/admin/strategy?tab=workbench" class="ag-link-chip">
+              <span>{{ t('admin.agent.workbenchOpenTab') }}</span>
+              <ArrowUpRight :size="12" />
+            </RouterLink>
+          </div>
+          <div class="ag-sum-val truncate">
+            {{ workbenchInfo.active_name || t('admin.agent.workbenchNoActive') }}
+          </div>
+          <div class="ag-kv-list mono num">
+            <div>
+              <span>VER</span>
+              <strong>{{ workbenchInfo.active_version ? String(workbenchInfo.active_version).slice(0, 8) : 'default' }}</strong>
+            </div>
+            <div>
+              <span>VERSIONS</span>
+              <strong>{{ workbenchInfo.version_count ?? 0 }}</strong>
+            </div>
+          </div>
+          <div v-if="workbenchInfo.shadow?.status === 'active'" class="ag-sum-head">
+            <span class="badge badge-up mono">{{ t('admin.agent.workbenchShadowBadge') }}</span>
+            <span class="ag-sum-meta mono">{{ String(workbenchInfo.shadow.candidate_version_id || '').slice(0, 8) }}</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm ag-ask-btn"
+            @click="stageQuick('admin.agent.summaryAskWorkbench', 'admin.agent.summaryAskWorkbenchPrompt')"
+          >
+            <MessageSquarePlus :size="14" />
+            <span>{{ t('admin.agent.summaryAskWorkbench') }}</span>
           </button>
         </section>
       </template>

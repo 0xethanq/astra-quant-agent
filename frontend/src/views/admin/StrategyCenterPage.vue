@@ -16,6 +16,7 @@ import StrategyPromptTab from './strategy/StrategyPromptTab.vue';
 import StrategyEvolutionTab from './strategy/StrategyEvolutionTab.vue';
 import StrategyScheduleTab from './strategy/StrategyScheduleTab.vue';
 import StrategyWorkbenchTab from './strategy/StrategyWorkbenchTab.vue';
+import { buildAskAgentVersionQuery } from './strategy/workbenchLogic';
 
 type StrategyTab = 'workbench' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
 const VALID_TABS: StrategyTab[] = ['workbench', 'risk', 'council', 'prompt', 'evolution', 'schedule'];
@@ -27,10 +28,21 @@ const { api } = useApi();
 const { t } = useI18n();
 const toast = useToast();
 
-const activeTab = ref<StrategyTab>('risk');
+const activeTab = ref<StrategyTab>('workbench');
 const state = ref<Record<string, any> | null>(null);
 const loading = ref(true);
 const togglingPause = ref(false);
+const swState = computed<Record<string, any>>(() => state.value?.strategy_workbench || {});
+const swActiveStrategy = computed<Record<string, any> | null>(() => swState.value?.active_strategy || null);
+const swOverridesCount = computed(() => Object.keys(swState.value?.account_risk_overrides || {}).length);
+const askActiveAgentTo = computed(() => {
+  const vid = String(swState.value?.active_version || '').trim();
+  if (vid) return { path: '/admin/agent', query: buildAskAgentVersionQuery({ id: vid }) };
+  return {
+    path: '/admin/agent',
+    query: { label: t('admin.strategy.activeBannerAskAgent'), prompt: t('admin.agent.summaryAskWorkbenchPrompt') },
+  };
+});
 
 const tabItems = computed<{ key: StrategyTab; label: string }[]>(() => [
   { key: 'workbench', label: t('admin.strategy.workbenchTitle') },
@@ -155,13 +167,45 @@ onMounted(loadState);
       </div>
     </section>
 
+    <section v-if="state" class="card st-active-banner" :aria-label="t('admin.strategy.activeBannerTitle')">
+      <div class="st-banner-info">
+        <span class="st-kpi-label">{{ t('admin.strategy.activeBannerTitle') }}</span>
+        <div class="st-banner-title-row">
+          <strong class="st-kpi-value">
+            {{ swActiveStrategy?.name || t('admin.strategy.activeBannerDefault') }}
+          </strong>
+          <span v-if="swState.active_version" class="badge mono">{{ String(swState.active_version).slice(0, 8) }}</span>
+          <span v-if="swActiveStrategy?.mode" class="badge badge-accent mono">
+            {{ t(`admin.strategy.workbenchMode.${swActiveStrategy.mode}`) }}
+          </span>
+          <span v-if="swState.account_scope" class="badge mono">
+            {{ t('admin.strategy.activeBannerAccount', undefined, { scope: swState.account_scope }) }}
+          </span>
+          <span v-if="swState.shadow_status === 'active'" class="badge badge-up mono">
+            {{ t('admin.strategy.activeBannerShadowActive', undefined, { id: String(swState.shadow_candidate_version_id || '').slice(0, 8) }) }}
+          </span>
+          <span v-if="swOverridesCount > 0" class="badge badge-warn mono">
+            {{ t('admin.strategy.activeBannerOverridesCount', undefined, { count: swOverridesCount }) }}
+          </span>
+        </div>
+      </div>
+      <div class="st-banner-actions">
+        <button v-if="activeTab !== 'workbench'" type="button" class="btn btn-ghost btn-sm" @click="activeTab = 'workbench'">
+          {{ t('admin.strategy.activeBannerOpenWorkbench') }}
+        </button>
+        <RouterLink :to="askActiveAgentTo" class="btn btn-ghost btn-sm">
+          {{ t('admin.strategy.activeBannerAskAgent') }}
+        </RouterLink>
+      </div>
+    </section>
+
     <div class="wb-tabs-wrap">
       <BaseTabs v-model="activeTab" baseId="st" :label="t('admin.strategy.title')" :items="tabItems" />
     </div>
 
     <div id="st-panel-workbench" role="tabpanel" aria-labelledby="st-tab-workbench" tabindex="0"
       v-show="activeTab === 'workbench'">
-      <StrategyWorkbenchTab v-if="activeTab === 'workbench'" :isSuperadmin="auth.isSuperadmin" />
+      <StrategyWorkbenchTab v-if="activeTab === 'workbench'" :isSuperadmin="auth.isSuperadmin" @changed="loadState" />
     </div>
     <div
       id="st-panel-risk"
@@ -269,6 +313,27 @@ onMounted(loadState);
 }
 .st-kpi-value.is-warn {
   color: var(--warn);
+}
+.st-active-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  flex-wrap: wrap;
+}
+.st-banner-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.st-banner-title-row,
+.st-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  flex-wrap: wrap;
 }
 @media (max-width: 720px) {
   .st-kpi-cell {
