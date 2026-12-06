@@ -127,6 +127,41 @@ class _Base(unittest.TestCase):
                 fetch_single_indicator=self._fetch_indicator)
 
 
+class MarketSourceTests(_Base, unittest.TestCase):
+    def test_okx_demo_account_keeps_production_funding_in_the_brain_package(self):
+        from scripts.okx_runtime import OKXEnvironment
+
+        account = OKXEnvironment(
+            mode="demo", api_key="demo-key", secret_key="demo-secret",
+            passphrase="demo-passphrase", base_url="https://www.okx.com", source="test",
+        )
+        with patch.object(bp, "active_venue", return_value="okx"), \
+             patch.object(bp, "load_quant_factor_tiers", return_value={}), \
+             patch("scripts.okx_runtime.current_environment", return_value=account), \
+             patch("scripts.okx_rest.funding_rate", return_value={"fundingRate": "-0.01"}) as execution_funding:
+            pkg = self._run()
+        self.assertEqual(pkg["fundingRate"], 0.012)
+        self.assertTrue(pkg["funding_rate_available"])
+        execution_funding.assert_not_called()
+
+    def test_non_okx_fallback_uses_venue_ticker_and_funding(self):
+        tick = TICKER["data"][0]
+        for venue, symbol in (("gate", "BTC_USDT"), ("binance", "BTCUSDT")):
+            with self.subTest(venue=venue), \
+                 patch.object(bp, "active_venue", return_value=venue), \
+                 patch.object(bp, "load_quant_factor_tiers", return_value={}), \
+                 patch("scripts.market_data_service.fetch_ticker", return_value=tick) as fetch_ticker, \
+                 patch("scripts.market_data_service.fetch_funding_rate", return_value=0.0) as fetch_funding:
+                pkg = self._run(item=self._item(instId=symbol))
+                self.assertEqual(pkg["data_quality"], "valid")
+                self.assertEqual(pkg["price"], 100.0)
+                self.assertEqual(pkg["fundingRate"], 0.0)
+                self.assertTrue(pkg["funding_rate_available"])
+                self.assertEqual(self.calls, [])
+                fetch_ticker.assert_called_once_with(symbol)
+                fetch_funding.assert_called_once_with(symbol)
+
+
 class DefaultShapeTests(_Base, unittest.TestCase):
     """HTTP 与行情全部拿不到时，包仍必须是一个**形状完整**的字典。"""
 

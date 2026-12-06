@@ -2,6 +2,7 @@
 
 Public market data harvesting (tickers, orderbooks, indicators, candles) runs on
 persistent connection-pooled HTTP Keep-Alive sessions with pure-Python fallbacks.
+Market data always comes from the production venue, independent of account mode.
 Failover chain: www.okx.com -> aws.okx.com -> local math.
 Zero process-spawning layers; public endpoints need no credentials.
 """
@@ -23,6 +24,7 @@ OKX_PUBLIC_HOSTS = [
     "https://www.okx.com",
     "https://aws.okx.com",
 ]
+BINANCE_PUBLIC_HOST = "https://fapi.binance.com"
 
 # 行情取数可观测性：失败计数与耗时统计（兼容顶层模块名与 scripts 包路径双模导入）
 try:
@@ -176,37 +178,15 @@ def _binance_interval(bar: str) -> str:
     return mapping.get(canon, canon.lower())
 
 
-def _binance_public_base(path: str, use_live_host: bool = False) -> str:
-    if use_live_host or str(path or "").startswith("/futures/data"):
-        return "https://fapi.binance.com"
-    try:
-        from astra_backend.exchanges.env_profiles import get_profile
-        from scripts.okx_runtime import selected_environment
-
-        env_mode = "live"
-        try:
-            env_mode = str(selected_environment().mode or "live").strip().lower() or "live"
-        except Exception:
-            pass
-        prof = get_profile("binance", env_mode)
-        if prof.urls:
-            return prof.urls[0]
-    except Exception:
-        pass
-    return "https://fapi.binance.com"
-
-
 def _binance_public_get(
     path: str,
     params: Optional[Dict[str, Any]] = None,
     timeout: float = 4.0,
-    *,
-    use_live_host: bool = False,
 ) -> Any:
-    """Binance USDⓈ-M public market/analytics REST request with telemetry."""
+    """Fetch Binance USDⓈ-M market data and analytics from production."""
     session = get_market_session()
     kind = _call_kind("get", path, venue="binance")
-    url = f"{_binance_public_base(path, use_live_host=use_live_host)}{path}"
+    url = f"{BINANCE_PUBLIC_HOST}{path}"
     started = time.time()
     try:
         resp = session.get(url, params=params, timeout=timeout, proxies=_gate_proxies())

@@ -9,8 +9,7 @@
 
 因此这里守三件事：
 
-1. **搬运无损**：子模块里的函数体与搬走前的门面文本**逐行相同**（只允许签名
-   与 docstring 变）。字节级对拍，杜绝"搬的时候手抖漏了一行"。
+1. **搬运无损**：保留的计算块与搬走前的门面文本逐行对拍。
 2. **门面确实在转发**：门面同名壳必须真的调用子模块，且把两个行情函数
    **按调用期注入**传下去 —— 若改回 import 期绑定，`patch.object(门面, …)` 会失效。
 3. **失败仍然是 fail-soft**：行情取不到时必须返回结构完整的包（`data_quality`
@@ -52,16 +51,7 @@ class MoveIsLosslessTest(unittest.TestCase):
     # 其余任何一行差异仍然会红；并另有 `test_failure_counters_are_actually_wired`
     # 正向钉住这 6 处接线确实存在 —— 白名单不能被用来掩盖真正的搬运错误。
     #
-    # v8.1.0（66279f1）又给 OKX ticker 加了**取数延时观测**（纯可观测性，同样
-    # 不改任何取值口径），故再放行第三条极窄差异：
-    #   ③ `t_okx0 = time.time()` 起点采样行 + 恰为
-    #      `pkg["okx_latency_ms"] = max(1, int(round((time.time() - t_okx0) * 1000)))`
-    #      的**新增**行（整行丢弃，两侧对齐后再逐行比对）
-    # 同样由 `test_okx_latency_instrumentation_is_actually_wired` 正向钉住。
     _NOTE_RE = re.compile(r'^note_failure\("[a-z_0-9]+", exc\)$')
-    _LATENCY_START_RE = re.compile(r"^t_okx0 = time\.time\(\)$")
-    _LATENCY_PUBLISH_RE = re.compile(
-        r'^pkg\["okx_latency_ms"\] = max\(1, int\(round\(\(time\.time\(\) - t_okx0\) \* 1000\)\)\)$')
 
     #: 2026-10 **有意修正**：15M 量比原实现用 `vols[-1]` —— 那是 OKX 返回的
     #: **未收盘**当前根，刚开盘时量≈0，实盘提示词里长期是 `15M量比=0.01x`
@@ -89,28 +79,16 @@ class MoveIsLosslessTest(unittest.TestCase):
         #   `tests/ops/test_brain_packages.py::DefaultShapeTests`）。
         '        "vol_ratio": 1.0,':
             '        "vol_ratio": None,',
-        # OKX rubik/stat/taker-volume 返回列序是 [ts, sellVol, buyVol]；v8.8.0 修正买卖列反转
-        '                        b_vol = float(d["data"][0][1])':
-            '                        s_vol = float(d["data"][0][1])',
-        '                        s_vol = float(d["data"][0][2])':
-            '                        b_vol = float(d["data"][0][2])',
         # v10 4H Dual-Engine 需要 60+ 根 4H 已收盘 K 线以计算 Donchian-60 / 14D 宏观动量
         '        d = {"data": fetch_candles(inst_id, bar="4H", limit=16)}':
             '        d = {"data": fetch_candles(inst_id, bar="4H", limit=100)}',
     }
 
     def _normalise(self, lines):
-        """把第 137 刀与 v8.1.0 的接线**还原**成搬运时的样子，再逐行比对。
-
-        接线是"把 `pass` 换成 `note_failure(...)`"（不增行），故还原时把调用行
-        还原为 `pass`，而不是删掉它 —— 删掉会让两侧行数错位（我第一版就写错了，
-        靠打印真实 diff 才发现）。延时观测则是**净增行**，故这里必须整行丢弃。
-        """
+        """还原已知的失败观测接线差异，再逐行比对。"""
         out = []
         for ln in lines:
             stripped = ln.strip()
-            if self._LATENCY_START_RE.match(stripped) or self._LATENCY_PUBLISH_RE.match(stripped):
-                continue
             # ★ 2026-10 数理退役：删除了原 pkg 初始化中的 'calculus' 占位键
             if stripped == '"calculus": {"valid": False, "regime": "DATA_UNRELIABLE", "quality": 0.0},':
                 continue
@@ -130,14 +108,8 @@ class MoveIsLosslessTest(unittest.TestCase):
         "pkg[\"quant_factors\"] = load_quant_factor_tiers(inst_id)",
     )
 
-    def test_body_prefix_is_line_identical_to_pre_move_source(self):
-        """⭐ 核心不变量：**退役那一刀之前的每一行代码**都必须与搬走前逐字相同。
-
-        为什么只比"尾巴之前"：2026-10 用户决策让尾部那段微积分（try + 4 行写入）
-        整体退场，并由 `pkg["quant_factors"]` 一行接替。凡是退役动作**不该碰**的
-        部分，仍然必须逐行对得上 —— 否则"搬运时顺手改坏了别的逻辑"就没人看着。
-        退役本身由下一条反向断言单独钉住。
-        """
+    def test_preserved_calculation_blocks_match_pre_move_source(self):
+        """保留初始包、K 线计算与完整性校验的逐行回归。"""
         original = PRE_MOVE_SOURCE.read_text(encoding="utf-8").splitlines()
         original_body = [ln for ln in original
                          if not ln.startswith("def fetch_single_instrument_package")]
@@ -156,6 +128,12 @@ class MoveIsLosslessTest(unittest.TestCase):
                      if ln.strip() == 'pkg["quant_factors"] = load_quant_factor_tiers(inst_id)')
 
         def _code_lines(lines):
+            # 报价与衍生品按场所取数，由 test_brain_packages 的行为测试覆盖。
+            ticker = next(i for i, ln in enumerate(lines) if ln.strip() == "# 1. Ticker")
+            candles = next(i for i, ln in enumerate(lines) if ln.strip().startswith("# 2. 15M Candles"))
+            funding = next(i for i, ln in enumerate(lines) if ln.strip() == "# 5. Funding Rate & OI")
+            validity = next(i for i, ln in enumerate(lines) if ln.strip() == "required_market_data = (")
+            lines = lines[:ticker] + lines[candles:funding] + lines[validity:]
             # 注释不参与比对：退役那一刀在尾部前插了说明注释（对称地两边都过滤）
             return [ln for ln in self._normalise(lines)
                     if ln.strip() and not ln.strip().startswith("#")]
@@ -163,7 +141,7 @@ class MoveIsLosslessTest(unittest.TestCase):
         a_norm = [self._INTENTIONAL_EDITS.get(ln, ln)
                   for ln in _code_lines(original_body[:cut_a])]
         b_norm = _code_lines(moved[:cut_b])
-        self.assertGreater(len(a_norm), 200, "比对区间太短 ⇒ 这条用例在空转")
+        self.assertGreater(len(a_norm), 140, "比对区间太短 ⇒ 这条用例在空转")
         self.assertEqual(len(a_norm), len(b_norm),
                          "退役点之前的代码行数变了 —— 搬运过程中漏行或多行")
         for i, (a, b) in enumerate(zip(a_norm, b_norm)):
@@ -191,10 +169,9 @@ class MoveIsLosslessTest(unittest.TestCase):
         """正向断言：v8.1.0 的 OKX 取数延时观测必须真的在算（防止上一条的
         丢弃规则被滥用成"把这段删掉也不会红"）。"""
         src = "\n".join(_submodule_function_lines())
-        self.assertIn("t_okx0 = time.time()", src,
-                      "OKX ticker 延时起点采样丢失 ⇒ 白名单规则③在掩盖删除")
+        self.assertIn("t_okx0 = time.time()", src, "OKX ticker 缺少延时起点")
         self.assertIn('pkg["okx_latency_ms"] = max(1, int(round((time.time() - t_okx0) * 1000)))', src,
-                      "okx_latency_ms 落包丢失 ⇒ 白名单规则③在掩盖删除")
+                      "OKX ticker 延时未写入数据包")
         # 延时必须落进包（ast.unparse 用单引号，故两侧都归一后再比）
         tree = ast.parse(SUBMODULE.read_text(encoding="utf-8"))
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)

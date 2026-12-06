@@ -180,7 +180,6 @@ def fetch_binance_taker_volume(
         "/futures/data/takerlongshortRatio",
         params={"symbol": symbol, "period": bn_period, "limit": limit},
         timeout=timeout,
-        use_live_host=True,
     )
     valid = _sort_binance_data_rows(rows)
     if not valid:
@@ -259,7 +258,6 @@ def fetch_binance_derivatives_snapshot(
         "/futures/data/openInterestHist",
         params={"symbol": symbol, "period": "1h", "limit": 12},
         timeout=timeout,
-        use_live_host=True,
     )
     valid_oi = _sort_binance_data_rows(oi_hist)
     if valid_oi:
@@ -278,7 +276,6 @@ def fetch_binance_derivatives_snapshot(
         "/futures/data/globalLongShortAccountRatio",
         params={"symbol": symbol, "period": "1h", "limit": 2},
         timeout=timeout,
-        use_live_host=True,
     )
     valid_glsr = _sort_binance_data_rows(glsr)
     if valid_glsr:
@@ -291,7 +288,6 @@ def fetch_binance_derivatives_snapshot(
         "/futures/data/topLongShortAccountRatio",
         params={"symbol": symbol, "period": "1h", "limit": 2},
         timeout=timeout,
-        use_live_host=True,
     )
     valid_tla = _sort_binance_data_rows(tla)
     if valid_tla:
@@ -304,7 +300,6 @@ def fetch_binance_derivatives_snapshot(
         "/futures/data/topLongShortPositionRatio",
         params={"symbol": symbol, "period": "1h", "limit": 2},
         timeout=timeout,
-        use_live_host=True,
     )
     valid_tlp = _sort_binance_data_rows(tlp)
     if valid_tlp:

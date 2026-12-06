@@ -12,6 +12,8 @@ from pathlib import Path
 
 from typing import Any, Dict, Optional
 
+from astra_backend.editions import active_venue
+
 # 行情取数失败可观测性：仅计数与每类首次告警，不改变取值行为
 try:                      # 以脚本方式运行（SCRIPTS_DIR 在 sys.path 上）
     from market_data_health import note_failure
@@ -333,19 +335,26 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     }
 
     # 1. Ticker
+    venue = active_venue("okx")
     t_okx0 = time.time()
     try:
-        req = urllib.request.Request(f"https://www.okx.com/api/v5/market/ticker?instId={inst_id}", headers=headers)
-        with urllib.request.urlopen(req, timeout=3) as resp:
-            d = json.loads(resp.read().decode("utf-8"))
-            if d.get("code") == "0" and d.get("data"):
-                t = d["data"][0]
-                pkg["price"] = float(t.get("last", 0))
-                pkg["bidPx"] = float(t.get("bidPx", pkg["price"]) or pkg["price"])
-                pkg["askPx"] = float(t.get("askPx", pkg["price"]) or pkg["price"])
-                op = float(t.get("open24h", 0) or 0)
-                pkg["chg24h"] = round(((pkg["price"] - op) / op * 100) if op > 0 else 0, 2)
-                pkg["vol24h"] = round(float(t.get("vol24h", 0) or 0), 2)
+        if venue == "okx":
+            req = urllib.request.Request(f"https://www.okx.com/api/v5/market/ticker?instId={inst_id}", headers=headers)
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                d = json.loads(resp.read().decode("utf-8"))
+            t = d["data"][0] if d.get("code") == "0" and d.get("data") else None
+        else:
+            from scripts.market_data_service import fetch_ticker
+
+            t = fetch_ticker(inst_id)
+        if t:
+            pkg["price"] = float(t.get("last", 0))
+            pkg["bidPx"] = float(t.get("bidPx", pkg["price"]) or pkg["price"])
+            pkg["askPx"] = float(t.get("askPx", pkg["price"]) or pkg["price"])
+            op = float(t.get("open24h", 0) or 0)
+            pkg["chg24h"] = round(((pkg["price"] - op) / op * 100) if op > 0 else 0, 2)
+            pkg["vol24h"] = round(float(t.get("vol24h", 0) or 0), 2)
+            if venue == "okx":
                 pkg["okx_latency_ms"] = max(1, int(round((time.time() - t_okx0) * 1000)))
     except Exception as exc:
         note_failure("okx_ticker", exc)
@@ -475,13 +484,16 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         print(f"[AI Brain] ⚠️ {inst_id} 4H K线处理异常: {exc}")
 
     # 5. Funding Rate & OI
-    if item["type"] == "crypto":
+    if item["type"] == "crypto" and venue == "okx":
         try:
             req = urllib.request.Request(f"https://www.okx.com/api/v5/public/funding-rate?instId={inst_id}", headers=headers)
             with urllib.request.urlopen(req, timeout=3) as resp:
                 d = json.loads(resp.read().decode("utf-8"))
                 if d.get("code") == "0" and d.get("data"):
-                    pkg["fundingRate"] = round(float(d["data"][0].get("fundingRate", 0)) * 100, 4)
+                    recorded_rate = d["data"][0].get("fundingRate")
+                    if recorded_rate not in (None, ""):
+                        pkg["fundingRate"] = round(float(recorded_rate) * 100, 4)
+                        pkg["funding_rate_available"] = True
         except Exception as exc:
             note_failure("okx_funding_rate", exc)
 
@@ -518,7 +530,8 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
             except Exception as exc:
                 note_failure("okx_taker_volume", exc)
 
-        # 6. OKX ADX Trend Strength Indicator (1H) via direct REST (zero Node CLI fork)
+    # 6. ADX Trend Strength Indicator (1H)
+    if item["type"] == "crypto":
         try:
             adx_data = fetch_single_indicator(inst_id, "ADX", bar="1H")
             if adx_data and "adx" in adx_data:
@@ -568,36 +581,6 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         except Exception:
             pass
 
-    # 降级补采路径下补全现价与核心因子
-    if float(pkg.get("price") or 0.0) <= 0.0:
-        try:
-            from astra_backend.editions import active_venue as _pkg_active_venue
-            if _pkg_active_venue("okx") != "okx":
-                try:
-                    from scripts.market_data_service import fetch_ticker as _fetch_ed_ticker
-                except ImportError:
-                    import market_data_service as _mds_mod
-                    _fetch_ed_ticker = _mds_mod.fetch_ticker
-                _ed_t = _fetch_ed_ticker(inst_id)
-                if isinstance(_ed_t, dict) and float(_ed_t.get("last") or 0.0) > 0.0:
-                    pkg["price"] = float(_ed_t.get("last", 0) or 0)
-                    pkg["bidPx"] = float(_ed_t.get("bidPx", pkg["price"]) or pkg["price"])
-                    pkg["askPx"] = float(_ed_t.get("askPx", pkg["price"]) or pkg["price"])
-                    _ed_op = float(_ed_t.get("open24h", 0) or 0)
-                    pkg["chg24h"] = round(((pkg["price"] - _ed_op) / _ed_op * 100) if _ed_op > 0 else 0, 2)
-                    pkg["vol24h"] = round(float(_ed_t.get("vol24h", 0) or 0), 2)
-                    if (
-                        pkg["price"] > 0
-                        and pkg["bidPx"] > 0
-                        and pkg["askPx"] >= pkg["bidPx"]
-                        and len(pkg["recent_15m"]) >= 12
-                        and len(pkg["recent_1h"]) >= 8
-                        and len(pkg["recent_4h"]) >= 6
-                    ):
-                        pkg["data_quality"] = "valid"
-                        _enrich_pkg_structural_anchors(pkg)
-        except Exception:
-            pass
     # 1) 若因子库已给出慢速 4H EMA21/EMA55 宏观体制，统一对齐 `macro_4h`；
     _qf_tm = (pkg.get("quant_factors") or {}).get("trend_momentum") if isinstance(pkg.get("quant_factors"), dict) else None
     _m4_slow = str((_qf_tm or {}).get("macro_4h_regime") or "").upper()
@@ -607,31 +590,16 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         pkg["macro_4h"] = "4H_MACRO_BEAR (大级别空头承压)"
     elif _m4_slow == "RANGE":
         pkg["macro_4h"] = "4H_MACRO_RANGE (大级别区间震荡)"
-    # 2) OKX 模拟盘下核对执行盘资金费率，畸形费率（如 ARB -1.01%/8h）直接透传给主脑，避免被主网费率掩盖。
-    if item.get("type") == "crypto":
-        try:
-            from scripts.okx_runtime import current_environment as _pkg_cur_env
-            _pkg_env = _pkg_cur_env()
-            if getattr(_pkg_env, "simulated", False) and getattr(_pkg_env, "configured", False):
-                from scripts import okx_rest as _pkg_okx_rest
-                if callable(getattr(_pkg_okx_rest, "funding_rate", None)):
-                    _demo_fr_row = _pkg_okx_rest.funding_rate(inst_id, env=_pkg_env)
-                    if isinstance(_demo_fr_row, dict) and _demo_fr_row.get("fundingRate") not in (None, ""):
-                        _demo_fr_pct = round(float(_demo_fr_row["fundingRate"]) * 100, 4)
-                        if abs(_demo_fr_pct - float(pkg.get("fundingRate") or 0.0)) >= 0.03:
-                            pkg["mainnetFundingRate"] = pkg.get("fundingRate")
-                            pkg["fundingRate"] = _demo_fr_pct
-                        pkg["funding_rate_available"] = True
-        except Exception:
-            pass
+    # 主脑只读正式市场费率。实际执行账户的费率由下单链路单独检查。
+    if item["type"] == "crypto" and not pkg.get("funding_rate_available"):
+        derivatives = pkg["quant_factors"].get("smart_money_derivatives") or {}
+        funding_rate = derivatives.get("funding_rate_pct")
+        if funding_rate is None and venue != "okx":
+            from scripts.market_data_service import fetch_funding_rate
 
-    if item.get("type") == "crypto":
-        _qf_smd = (pkg.get("quant_factors") or {}).get("smart_money_derivatives") if isinstance(pkg.get("quant_factors"), dict) else None
-        if isinstance(_qf_smd, dict) and _qf_smd.get("funding_rate_pct") is not None:
-            if pkg.get("fundingRate") in (None, "", "--", "N/A", 0, 0.0):
-                pkg["fundingRate"] = _qf_smd["funding_rate_pct"]
-            pkg["funding_rate_available"] = True
-        elif pkg.get("fundingRate") not in (None, "", "--", "N/A", 0, 0.0):
+            funding_rate = fetch_funding_rate(inst_id)
+        if funding_rate is not None:
+            pkg["fundingRate"] = funding_rate
             pkg["funding_rate_available"] = True
 
     # 标的体制状态（综合 4H 宏观、1H 结构与 1H ADX 趋势强度）

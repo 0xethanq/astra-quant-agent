@@ -269,10 +269,8 @@ class BinanceEditionAdapterTests(unittest.TestCase):
         self.assertEqual(_snap_depth_limit(7), 10)
         self.assertEqual(_snap_depth_limit(75), 100)
 
-        live_host_flags: list[tuple[str, bool]] = []
         with mock.patch.object(mds, "_binance_public_get") as mock_get:
-            def _router(path, params=None, timeout=4.0, use_live_host=False):
-                live_host_flags.append((path, bool(use_live_host)))
+            def _router(path, params=None, timeout=4.0):
                 if path == "/fapi/v1/klines":
                     return [
                         [1700000000000, "90000", "90500", "89900", "90200", "10", 1700000899999, "902000", 50, "6", "541200", "0"],
@@ -335,7 +333,6 @@ class BinanceEditionAdapterTests(unittest.TestCase):
             self.assertIsNotNone(taker)
             self.assertEqual(taker[0][1], "720000.00")
             self.assertEqual(taker[0][2], "900000.00")
-            self.assertTrue(all(flag for p, flag in live_host_flags if p.startswith("/futures/data")))
 
         with mock.patch.object(FL, "fetch_ticker", return_value={"last": "90800", "bidPx": "90790", "askPx": "90810", "open24h": "89000"}), \
              mock.patch.object(FL, "fetch_orderbook_depth", return_value={"bids": [["90790", "10"]], "asks": [["90810", "8"]]}), \
@@ -355,6 +352,30 @@ class BinanceEditionAdapterTests(unittest.TestCase):
             self.assertIsNone(res["smart_money_derivatives"]["loan_rate_usdt"])
             self.assertEqual(res["smart_money_derivatives"]["funding_rate_pct"], 0.015)
             self.assertEqual(res["volume_money_flow"]["cvd_5m_usd"], 30000.0)
+
+    def test_public_market_requests_use_production_in_every_account_mode(self):
+        paths = (
+            "/fapi/v1/ticker/24hr",
+            "/fapi/v1/klines",
+            "/fapi/v1/depth",
+            "/fapi/v1/premiumIndex",
+            "/fapi/v1/openInterest",
+            "/futures/data/openInterestHist",
+            "/futures/data/takerlongshortRatio",
+        )
+        for mode in ("demo", "testnet", "live"):
+            with self.subTest(mode=mode), \
+                 mock.patch("scripts.okx_runtime.selected_environment", return_value=_binance_env(mode)), \
+                 mock.patch.object(mds, "get_market_session") as market_session:
+                response = market_session.return_value.get.return_value
+                response.status_code = 200
+                response.json.return_value = {}
+                for path in paths:
+                    mds._binance_public_get(path)
+                self.assertEqual(
+                    [call.args[0] for call in market_session.return_value.get.call_args_list],
+                    [f"https://fapi.binance.com{path}" for path in paths],
+                )
 
     def test_instrument_pool_and_binance_history_ledger_schema(self):
         defaults = instrument_pool.default_instruments_for("binance")
