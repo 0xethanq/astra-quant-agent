@@ -1007,9 +1007,8 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         cur_px = float(c.get("close", 0) if c else 1.0)
         results = []
         for k in matching_keys:
-            pos = self._positions.get(k)
-            is_long = (pos or {}).get("posSide", "long").lower() == "long"
-            fill_px = cur_px * (1.0 - self.slippage) if is_long else cur_px * (1.0 + self.slippage)
+            direction = self._positions[k]["posSide"].lower()
+            fill_px = cur_px * (1.0 - self.slippage) if direction == "long" else cur_px * (1.0 + self.slippage)
             res = self._close_virtual_position(k, fill_px, exit_reason=exit_reason, trigger_px=cur_px)
             results.append(res)
         return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "result": results}

@@ -13,7 +13,7 @@
 
 ## 判据（AST，空白不敏感）
 
-1. **生产者**：`x["…_ms"] = <expr>` 的 `<expr>` 必须是毫秒量级（含 `*1000`）；
+1. **生产者**：`x["…_ms"] = <expr>` 需显式换算为毫秒，或沿用已标明毫秒单位的值；
    `x["…_ts"] = <expr>` 不得含 `*1000`（那是秒字段）；
 2. **消费者**：`…_ms` 字段与 `time.time()` 的比较必须带 `*1000` 或 `/1000` 之一；
    `…_ts` 字段与 `time.time() * 1000` 的比较必须带 `/1000`。
@@ -84,6 +84,19 @@ def _copies_from_ms(node: ast.AST) -> bool:
     return any(k.endswith("_ms") for k in _read_keys(node))
 
 
+def _uses_ms_locals(node: ast.AST) -> bool:
+    """检查运算是否只涉及毫秒变量及乘法倍数。"""
+    if isinstance(node, ast.Name):
+        return node.id.endswith("_ms")
+    if isinstance(node, ast.BinOp):
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            return _uses_ms_locals(node.left) and _uses_ms_locals(node.right)
+        if isinstance(node.op, ast.Mult):
+            return _uses_ms_locals(node.left) and isinstance(node.right, ast.Constant) \
+                and isinstance(node.right.value, (int, float))
+    return False
+
+
 def unit_violations(sources: "dict[str, str]") -> "list[str]":
     problems: "list[str]" = []
     for name, src in sorted(sources.items()):
@@ -99,13 +112,7 @@ def unit_violations(sources: "dict[str, str]") -> "list[str]":
                         continue
                     code = ast.unparse(node.value)
                     if key.endswith("_ms") and not MS.search(code) \
-                            and not _copies_from_ms(node.value) and code != "None":
-                        # 允许两类写法（都是**有意的**，不是放宽）：
-                        #   ① "毫秒字段 ← 另一个毫秒字段"的纯复制（如 avg_ms ← latency_ms）：
-                        #      单位由来源保证，硬要求 `*1000` 会制造假阳性；
-                        #   ② 显式 `None`：表示"未知/尚未同步"的复位（第一百六十九刀正名
-                        #      `last_sync_ts` → `last_sync_ms` 后，该写法进入通用规则）。
-                        #      **秒值仍然必须翻红**（牙齿用例守着这一点）。
+                            and not _copies_from_ms(node.value) and not _uses_ms_locals(node.value) and code != "None":
                         problems.append(
                             f"{name}:{node.lineno}: `{key}`（毫秒）却写成非毫秒: {code[:60]}")
                     if key.endswith("_ts") and MS.search(code) and key not in KNOWN_MISNOMERS:
@@ -234,6 +241,9 @@ class TimestampUnitConventionTest(unittest.TestCase):
         # 去掉 *1000 ⇒ 毫秒字段写了秒
         bad_ms = good_ms.replace(" * 1000", "")
         self.assertTrue(unit_violations({"a.py": bad_ms}), "毫秒字段写秒必须被抓")
+        ms_arithmetic = 'x["expires_at_ms"] = timestamp_ms + cadence_ms * 2'
+        self.assertEqual(unit_violations({"a.py": ms_arithmetic}), [])
+        self.assertTrue(unit_violations({"a.py": ms_arithmetic.replace("cadence_ms", "cadence_seconds")}))
         # 显式 None（未知/尚未同步）允许；秒值不允许 —— 两者必须是不同的判定
         none_ms = 'x = {}\nx["written_at_ms"] = None\n'
         self.assertEqual(unit_violations({"c.py": none_ms}), [], "显式 None 复位不该翻红")

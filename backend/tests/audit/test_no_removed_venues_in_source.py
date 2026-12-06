@@ -175,6 +175,8 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "Binance USDⓈ-M 平仓历史转台账模块，供 ASTRA_EDITION=binance 下同步交易生命周期台账。",
     ("scripts/market_data_service.py", "binance"):
         "Binance USDⓈ-M 公共行情、K 线、盘口、资金费率与 /futures/data/* 直连 REST 分支（仅 Binance 专版）。",
+    ("scripts/backtest/ingest_history.py", "binance"):
+        "回测行情导入从 Binance 公共端点读取历史 K 线、资金费率和持仓量，无需交易凭证。",
     ("scripts/okx_rest.py", "binance"):
         "运行时 REST 统一外观按 ASTRA_EDITION 委派至 scripts.venues.binance_rest（OKX 默认版直通原路径）。",
     ("scripts/sync_full_ledger.py", "binance"):

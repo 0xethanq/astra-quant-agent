@@ -83,12 +83,13 @@ class RiskRewardStructureTests(unittest.TestCase):
         self.assertIn(f"ASTRA_SCALE_OUT_RATIO={DEFAULTS['ASTRA_SCALE_OUT_RATIO']:.2f}", text)
 
     def test_no_risk_suite_reintroduces_the_inverted_setup(self):
-        """三个一键套装（保守/均衡/激进）都不得把口径改回"止损前落袋"。"""
+        """将各套装应用到出厂设置后，分批止盈仍须满足首批收益与比例约束。"""
         import astra_backend.risk_config as RC
         worst = max(self._pool_stop_multiples())
         for suite in RC.SUITES:
-            trigger = float(suite["values"]["ASTRA_SCALE_OUT_TRIGGER_ATR"])
-            ratio = float(suite["values"]["ASTRA_SCALE_OUT_RATIO"])
+            values = RC.DEFAULTS | suite["values"]
+            trigger = float(values["ASTRA_SCALE_OUT_TRIGGER_ATR"])
+            ratio = float(values["ASTRA_SCALE_OUT_RATIO"])
             with self.subTest(suite=suite["id"]):
                 self.assertGreaterEqual(
                     trigger / worst, MIN_FIRST_TRANCHE_R,

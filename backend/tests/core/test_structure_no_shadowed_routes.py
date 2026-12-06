@@ -58,6 +58,18 @@ Route = tuple[int, frozenset[str], str]
 def _routes(path: Path, owner: str) -> list[Route]:
     """提取 @<owner>.<method>(...) 的 (行号, 方法集, path)，保持源码顺序。"""
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    prefix = ""
+    for node in tree.body:
+        if (isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == owner for t in node.targets)
+                and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "APIRouter"):
+            for arg in node.value.keywords:
+                if arg.arg == "prefix":
+                    if not isinstance(arg.value, ast.Constant) or not isinstance(arg.value.value, str):
+                        raise AssertionError(f"{path}: 无法解析路由前缀")
+                    prefix = arg.value.value
     found: list[Route] = []
     for node in tree.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -81,7 +93,7 @@ def _routes(path: Path, owner: str) -> list[Route]:
                 methods = {"GET"}
             if "GET" in methods:  # FastAPI 的 @get 会自动附加 HEAD
                 methods = set(methods) | {"HEAD"}
-            found.append((node.lineno, frozenset(methods), dec.args[0].value))
+            found.append((node.lineno, frozenset(methods), prefix + dec.args[0].value))
     return found
 
 
@@ -160,6 +172,7 @@ class NoShadowedRouteTests(unittest.TestCase):
         """防空自检：解析失败必须响亮失败，而不是静默判定'无影子'。"""
         front = _front_routes()
         self.assertGreater(len(front), 50, f"前台路由仅 {len(front)} 条，疑似解析失败")
+        self.assertIn("/api/v1/admin/strategy-workbench", {pattern for _, _, pattern, _ in front})
         dash = _routes(DASH_APP, "app")
         # B2 收尾后 astra_backend/dashboard_cache.py 是纯库：0 条路由。若有人在这里重新注册 @app.*，
         # 说明外壳又被绑回了库文件（会重新引入双层路由），故钉死为 0。

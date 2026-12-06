@@ -678,6 +678,7 @@ class AppWiringTests(unittest.TestCase):
                      "/api/v1/admin/auth/login",  # auth_router
                      "/api/v1/account/positions",  # exchanges_router
                      "/api/v1/admin/risk",        # risk_router
+                     "/api/v1/admin/strategy-workbench",  # strategy_router
                      "/api/v1/admin/llm/models",  # llm_router
                      "/api/v1/admin/agent/state-summary",  # agent_router
                      "/api/v1/admin/control-plane/state",  # control_plane_router

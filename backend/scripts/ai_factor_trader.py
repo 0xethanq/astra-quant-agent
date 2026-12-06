@@ -1383,7 +1383,7 @@ def execute_portfolio():
         save_trackers=save_trackers,
         session_restricted=session_restricted,
         restriction_label=restriction_label,
-        **({"strategy": strategy} if strategy else {}),
+        strategy=strategy,
     )
     if len(executed_actions) > _actions_before_p4:
         _refreshed_p4 = refresh_cycle_account_state(

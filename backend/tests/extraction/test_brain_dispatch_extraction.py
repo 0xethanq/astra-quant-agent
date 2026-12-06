@@ -75,7 +75,7 @@ class BrainDispatchVerbatimTest(unittest.TestCase):
         facade = importlib.import_module("scripts.ai_brain_trader")
         _tree, fn, call = _facade_call()
         # 调用点之前被赋值/导入的局部名
-        local_before = set()
+        local_before = {arg.arg for arg in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs)}
         for st in fn.body:
             if st.lineno >= call.lineno:
                 break

@@ -538,13 +538,14 @@ def test_all_five_agent_tool_bugs_fixed(monkeypatch, tmp_path):
 
 
 def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path):
-    from astra_backend import dependencies as deps, strategy_replay_jobs, strategy_workbench as wb
+    from astra_backend import council_manager, dependencies as deps, strategy_replay_jobs, strategy_workbench as wb
     from astra_backend.agent import engine, proposals, tools_read, tools_trace, tools_verify, tools_write
     from astra_backend.agent.store import AgentStore
     from astra_backend.trace_store import TraceStore
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(deps, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(council_manager, "COUNCIL_CONFIG_FILE", tmp_path / "council_config.json")
     _mock_llm_env(monkeypatch, profile_override="base")
     monkeypatch.setattr(wb, "account_key", lambda: "okx:demo:loop")
     monkeypatch.setattr(tools_trace, "account_key", lambda: "okx:demo:loop")

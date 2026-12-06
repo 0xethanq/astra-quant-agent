@@ -996,7 +996,7 @@ def execute_batch_ai_brain_cycle(
         time=time,
         time_str=time_str,
         urllib=urllib,
-        **({"strategy": strategy} if strategy else {}),
+        strategy=strategy,
     )
 
 def get_latest_ai_decision(inst_id: str, max_age_seconds: int = DECISION_MAX_AGE_SECONDS) -> Optional[Dict[str, Any]]:

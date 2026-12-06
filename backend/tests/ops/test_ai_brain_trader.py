@@ -278,11 +278,13 @@ class EffectiveSystemPromptTests(unittest.TestCase):
         self.assertIn("【管理员提示词覆盖层", out)
         self.assertTrue(out.endswith("OVERLAY_TEXT"))
 
-    def test_no_override_returns_layout_verbatim(self):
+    def test_no_override_keeps_layout_and_portfolio_guidance(self):
         with patch.object(abt, "active_profile", lambda: {"name": "稳健"}), \
              patch.object(abt, "apply_module_layout", lambda *a, **k: "BASE_LAYOUT"), \
              patch.object(abt, "read_prompt_override", lambda: ""):
-            self.assertEqual(abt.get_effective_system_prompt(), "BASE_LAYOUT")
+            out = abt.get_effective_system_prompt()
+        self.assertTrue(out.startswith("BASE_LAYOUT\n\n【组合入场评估】"))
+        self.assertNotIn("【管理员提示词覆盖层", out)
 
     def test_empty_or_non_dict_profile_falls_back_to_active_profile(self):
         calls = []
@@ -294,8 +296,8 @@ class EffectiveSystemPromptTests(unittest.TestCase):
         with patch.object(abt, "active_profile", fake_profile), \
              patch.object(abt, "apply_module_layout", lambda *a, **k: "BASE"), \
              patch.object(abt, "read_prompt_override", lambda: ""):
-            self.assertEqual(abt.get_effective_system_prompt({}), "BASE")
-            self.assertEqual(abt.get_effective_system_prompt("nope"), "BASE")
+            for invalid_profile in ({}, "nope"):
+                self.assertTrue(abt.get_effective_system_prompt(invalid_profile).startswith("BASE\n"))
         self.assertEqual(len(calls), 2)
 
     def test_explicit_profile_is_used_without_touching_active_profile(self):
@@ -305,7 +307,7 @@ class EffectiveSystemPromptTests(unittest.TestCase):
         with patch.object(abt, "active_profile", explode), \
              patch.object(abt, "apply_module_layout", lambda *a, **k: "BASE"), \
              patch.object(abt, "read_prompt_override", lambda: ""):
-            self.assertEqual(abt.get_effective_system_prompt({"name": "自定义"}), "BASE")
+            self.assertTrue(abt.get_effective_system_prompt({"name": "自定义"}).startswith("BASE\n"))
 
 
 class ExecuteBatchCycleTests(unittest.TestCase):

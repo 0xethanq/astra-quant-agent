@@ -48,7 +48,6 @@ from astra_backend.routers import (
     agent_router,
     control_plane_router,
 )
-from astra_backend.routers.strategy.workbench import router as strategy_workbench_router
 from astra_backend.routers.system import (
     runtime_overview,
     get_admin_configuration,
@@ -290,7 +289,6 @@ app.include_router(system_router)
 app.include_router(exchanges_router)
 app.include_router(risk_router)
 app.include_router(strategy_router)
-app.include_router(strategy_workbench_router)
 app.include_router(llm_router)
 app.include_router(gateway_router)
 app.include_router(agent_router)
