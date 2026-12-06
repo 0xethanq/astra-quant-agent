@@ -272,7 +272,7 @@ def assemble_decision_cache(
                 **{
                     _dk: d_item[_dk]
                     for _dk in ("dual_engine_setup", "trail_atr_mult", "atr_4h", "veto_verdict", "veto_risk_scale",
-                                "initial_tp_plan", "initial_tp")
+                                "initial_tp_plan", "initial_tp", "entry_guard")
                     if d_item.get(_dk) is not None
                 },
                 # 显式拆分决策来源与风控拦截状态，summary_reason 保留作为兼容展示摘要

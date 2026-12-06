@@ -87,6 +87,7 @@ def dispatch_llm_and_persist_decisions(*,
                 (strategy or {}).get("rules"),
                 min_net_rr=float(_disp_tp("ASTRA_MIN_RISK_REWARD")),
                 max_gross_rr=float(_disp_tp("ASTRA_MAX_RISK_REWARD")),
+                entry_policy=(strategy or {}).get("entry_policy", "original"),
             )
             if mode == "quant":
                 reviews = {candidate["instId"]: {"verdict": "APPROVE"} for candidate in veto_candidates}

@@ -285,6 +285,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         except ImportError:
             from factors.dual_engine import compute_4h_features as _compute_4h_feats
         _f4h = _compute_4h_feats(raw_4h, exclude_live_bar=True)
+        f["features_4h"] = _f4h
         if _f4h.get("atr_4h") is not None:
             f["atr_4h"] = _f4h["atr_4h"]
         for _fk in (

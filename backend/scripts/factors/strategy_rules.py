@@ -53,9 +53,11 @@ def _evaluate(package: dict, features: dict, rules: dict, *, min_net_rr: float, 
     }
 
 
-def evaluate_rule_pool(packages, rules=None, *, min_net_rr: float, max_gross_rr: float):
+def evaluate_rule_pool(packages, rules=None, *, min_net_rr: float, max_gross_rr: float, entry_policy: str = "original"):
     if rules is None:
-        return evaluate_dual_engine_pool(packages, min_net_rr=min_net_rr, max_gross_rr=max_gross_rr)
+        return evaluate_dual_engine_pool(
+            packages, min_net_rr=min_net_rr, max_gross_rr=max_gross_rr, entry_policy=entry_policy,
+        )
 
     features = {package["instId"]: _extract_features_from_package(package) for package in packages}
     btc = next((features[p["instId"]]["ret_14d_pct"] for p in packages

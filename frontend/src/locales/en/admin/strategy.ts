@@ -29,6 +29,8 @@ export const enAdminStrategy = {
   workbenchExit: { chandelier: '4H Chandelier', managed: 'Managed exits' },
   workbenchPrompt: 'Additional instructions for the trading model (optional)',
   workbenchRules: 'Custom 4H rules JSON (empty uses S4/S5)',
+  workbenchTrendGuard: 'S4/S5 market guard',
+  workbenchGuardBlocked: 'Signals blocked by market guard',
   workbenchSave: 'Save draft',
   workbenchSaved: 'Strategy draft saved',
   workbenchBacktest: 'Historical Backtest',

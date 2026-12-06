@@ -44,6 +44,12 @@ S5_SL_ATR_MULT = 2.5
 S5_TRAIL_ATR_MULT = 3.0
 S5_BASE_CONFIDENCE = 80.0
 
+TREND_GUARD_V1 = "trend_guard_v1"
+_GUARD_EFFICIENCY_BARS = 18
+_GUARD_RANGE_EFFICIENCY = 0.25
+_GUARD_RANGE_BREAKOUT_ATR = 0.25
+_GUARD_SHOCK_ATR = 2.5
+
 
 def _sf(val: Any, default: float = 0.0) -> float:
     if val is None or isinstance(val, bool):
@@ -206,6 +212,7 @@ def compute_4h_features(
         "donchian_low_60_4h": None,
         "tp_resistance_4h": [],
         "tp_support_4h": [],
+        "trend_guard_4h": None,
     }
     if not raw_candles_newest_first:
         return empty
@@ -241,9 +248,24 @@ def compute_4h_features(
         donchian_low = min(window_l)
 
     resistance, support = confirmed_exit_levels(highs, lows, atr_4h)
+    guard = None
+    if n >= _GUARD_EFFICIENCY_BARS + 2:
+        previous_atr = _calc_wilder_atr(highs[:-1], lows[:-1], closes[:-1])
+        if previous_atr is not None:
+            # Measure the preceding market so a single breakout cannot classify its own regime.
+            prior_closes = closes[-(_GUARD_EFFICIENCY_BARS + 2):-1]
+            path = sum(abs(b - a) for a, b in zip(prior_closes, prior_closes[1:]))
+            previous_close = closes[-2]
+            true_range = max(highs[-1], previous_close) - min(lows[-1], previous_close)
+            guard = {
+                "previous_close": previous_close,
+                "efficiency": abs(prior_closes[-1] - prior_closes[0]) / path if path else 0.0,
+                "true_range_atr": true_range / previous_atr,
+            }
     return {
         "tp_resistance_4h": resistance,
         "tp_support_4h": support,
+        "trend_guard_4h": guard,
         "bars_4h": n,
         "close_4h": round(close_4h, 8),
         "atr_4h": round(atr_4h, 8) if atr_4h is not None else None,
@@ -300,6 +322,52 @@ def _extract_features_from_package(pkg: Dict[str, Any]) -> Dict[str, Any]:
     return merged
 
 
+def trend_guard_quote_ok(price: Any, bounds: Any) -> bool:
+    """Apply the frozen signal bounds to a live or replay entry quote."""
+    if not isinstance(bounds, dict):
+        return False
+    low, high = _opt_float(bounds.get("low")), _opt_float(bounds.get("high"))
+    return low is not None and high is not None and low < _sf(price) < high
+
+
+def _trend_entry_guard(features, *, price, close, atr, action, setup, breakout):
+    evidence = features.get("trend_guard_4h")
+    if not isinstance(evidence, dict):
+        evidence = {}
+    previous = _opt_float(evidence.get("previous_close"))
+    efficiency = _opt_float(evidence.get("efficiency"))
+    true_range_atr = _opt_float(evidence.get("true_range_atr"))
+    if previous is None or efficiency is None or true_range_atr is None:
+        return None, "missing_data", "行情保护：已收盘的 4H 结构数据不足"
+    if true_range_atr >= _GUARD_SHOCK_ATR or abs(price - close) >= _GUARD_SHOCK_ATR * atr:
+        return None, "volatility_shock", "行情保护：4H 波动冲击，暂停开仓"
+
+    is_long = action == "BUY_LONG"
+    direction = 1 if is_long else -1
+    in_range = efficiency < _GUARD_RANGE_EFFICIENCY
+    if setup == SETUP_S4_BREAKOUT:
+        boundary = breakout + direction * (_GUARD_RANGE_BREAKOUT_ATR * atr if in_range else 0.0)
+        if direction * (close - boundary) <= 0:
+            return None, "weak_range_breakout", "行情保护：震荡箱体的突破幅度不足"
+        reason = "breakout_failed", "行情保护：现价已失守 4H 突破确认线"
+    else:
+        if in_range:
+            return None, "range_pullback", "行情保护：箱体震荡中暂停顺势回撤入场"
+        boundary = previous
+        if direction * (close - boundary) <= 0:
+            return None, "pullback_unconfirmed", "行情保护：回撤后尚无顺势收盘确认"
+        reason = "pullback_unconfirmed", "行情保护：现价已失守回撤确认线"
+
+    low = max(0.0, close - _GUARD_SHOCK_ATR * atr)
+    high = close + _GUARD_SHOCK_ATR * atr
+    bounds = {"low": max(low, boundary) if is_long else low,
+              "high": high if is_long else min(high, boundary)}
+    if not trend_guard_quote_ok(price, bounds):
+        code, detail = reason
+        return None, code, detail
+    return bounds, "", ""
+
+
 def evaluate_dual_engine_signal(
     features: Dict[str, Any],
     *,
@@ -310,6 +378,7 @@ def evaluate_dual_engine_signal(
     name: str = "",
     min_net_rr: float = DEFAULT_MIN_NET_RR,
     max_gross_rr: float = 0.0,
+    entry_policy: str = "original",
 ) -> Dict[str, Any]:
     """按严格 4H 双引擎规则评估单标的信号（S4 突破优先，S5b 回撤次之）。"""
     px = _sf(price)
@@ -456,6 +525,15 @@ def evaluate_dual_engine_signal(
     target, reason = select_initial_take_profit(entry=entry_px, stop=sl_px, is_long=is_long, plan=tp_plan)
     if target is None:
         return _wait(f"{setup_type} 已触发，初始止盈不可用：{reason}")
+
+    entry_guard = None
+    if entry_policy == TREND_GUARD_V1:
+        entry_guard, code, reason = _trend_entry_guard(
+            features, price=px, close=close_4h, atr=atr_4h, action=action,
+            setup=setup_type, breakout=dc_hi if is_long else dc_lo,
+        )
+        if code:
+            return {**_wait(reason), "entry_guard_block": code}
     evidence += f"；初始止盈 {target['source']}，净盈亏比 {target['net_rr']:g}R"
 
     return {
@@ -470,6 +548,7 @@ def evaluate_dual_engine_signal(
         "take_profit_price": target["price"],
         "initial_tp_plan": tp_plan,
         "initial_tp": target,
+        **({"entry_guard": entry_guard} if entry_guard else {}),
         "sl_atr_mult": sl_mult,
         "trail_atr_mult": trail_mult,
         "atr_4h": round(atr_4h, 8),
@@ -484,6 +563,7 @@ def evaluate_dual_engine_pool(
     *,
     min_net_rr: float = DEFAULT_MIN_NET_RR,
     max_gross_rr: float = 0.0,
+    entry_policy: str = "original",
 ) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]], Optional[float]]:
     """扫描全标的池并返回 `(signals_by_inst, triggered_candidates, btc_ret_14d_pct)`。"""
     feats_by_inst: Dict[str, Dict[str, Any]] = {}
@@ -493,7 +573,10 @@ def evaluate_dual_engine_pool(
         if not isinstance(pkg, dict) or not pkg.get("instId"):
             continue
         inst_id = str(pkg["instId"])
-        feats = _extract_features_from_package(pkg)
+        if entry_policy == TREND_GUARD_V1:
+            feats = pkg.get("features_4h") or {}
+        else:
+            feats = _extract_features_from_package(pkg)
         feats_by_inst[inst_id] = feats
         base = _canonical_base(pkg.get("name") or inst_id)
         if base == "BTC" and feats.get("ret_14d_pct") is not None:
@@ -511,6 +594,7 @@ def evaluate_dual_engine_pool(
             precision=int(pkg["precision"]) if pkg.get("precision") is not None else 2,
             min_net_rr=min_net_rr,
             max_gross_rr=max_gross_rr,
+            entry_policy=entry_policy,
             btc_ret_14d_pct=btc_ret_14d,
             inst_id=inst_id,
             name=str(pkg.get("name") or _canonical_base(inst_id) or inst_id),

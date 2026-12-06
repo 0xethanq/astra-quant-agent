@@ -16,7 +16,7 @@ from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWa
 from astra_backend.sandbox.replay import PointInTimeReplayEngine
 from astra_backend.trading_settings import config_path
 from astra_backend.strategy_workbench import ROOT, get_version, resolve_strategy_model
-from scripts.factors.dual_engine import compute_4h_features
+from scripts.factors.dual_engine import TREND_GUARD_V1, compute_4h_features
 from scripts.factors.strategy_rules import evaluate_rule_pool
 from scripts.order_risk import validate_quote_geometry_and_rr
 from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
@@ -137,6 +137,9 @@ def _run_version(version: dict, request: ReplayRequest, *, data, warehouse, runt
     engine = PointInTimeReplayEngine(initial_balance=request.initial_equity)
     cadence_ms = version["cadence_minutes"] * 60_000
     decisions = Counter()
+    entry_policy = version.get("entry_policy", "original")
+    if entry_policy == TREND_GUARD_V1:
+        decisions["entry_guard_blocked"] = 0
     owned: dict[str, dict] = {}
     step_count = 0
     if mode == "llm":
@@ -175,7 +178,12 @@ def _run_version(version: dict, request: ReplayRequest, *, data, warehouse, runt
         candidates = {}
         if mode != "llm":
             signals, triggered, btc = evaluate_rule_pool(packages, version.get("rules"),
-                                                        min_net_rr=risk["min_rr"], max_gross_rr=risk["max_rr"])
+                                                        min_net_rr=risk["min_rr"], max_gross_rr=risk["max_rr"],
+                                                        entry_policy=entry_policy)
+            for signal in signals.values():
+                if reason := signal.get("entry_guard_block"):
+                    decisions["entry_guard_blocked"] += 1
+                    decisions[f"entry_guard_{reason}"] += 1
             candidates = {row["instId"]: row for row in triggered}
             if mode == "hybrid" and triggered:
                 sides = {p["instId"]: live[p["name"]]["side"] for p in packages if p["name"] in live}
@@ -183,7 +191,8 @@ def _run_version(version: dict, request: ReplayRequest, *, data, warehouse, runt
                 response = decide(system, user)
                 candidates = merge_veto_results(signals, response, packages)["decisions"]
         else:
-            context = [{"symbol": p["instId"], "price": p["price"], "4h": p["features_4h"],
+            context = [{"symbol": p["instId"], "price": p["price"],
+                        "4h": {key: value for key, value in p["features_4h"].items() if key != "trend_guard_4h"},
                         "15m": minutes[p["instId"]][max(0, row_idx - 11):row_idx + 1]} for p in packages]
             user = json.dumps({"as_of": as_of, "equity": adapter.equity, "positions": list(live.values()),
                                "risk_budget": risk,

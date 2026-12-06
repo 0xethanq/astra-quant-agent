@@ -101,6 +101,22 @@ class Harness:
 
 
 class RefusalGateTest(unittest.TestCase):
+    def test_guard_rechecks_quote_after_model_delay(self):
+        from scripts.trader.entry_execution import ENTRY_OUTCOMES
+
+        h = Harness()
+        h.brain = {INST: {"decision": {"action": "BUY_LONG", "confidence": 95, "strategy_mode": "hybrid",
+                                       "entry_price": 101000, "entry_guard": {"low": 100500, "high": 102000}}}}
+        h.factor["price"] = 101000
+
+        def refresh(factors, _cache):
+            factors[0]["price"] = 100000
+
+        with patch("scripts.trader.entry_execution._refresh_actionable_bbo", side_effect=refresh):
+            h.run()
+        self.assertEqual(h.submitted, [])
+        self.assertEqual(ENTRY_OUTCOMES[INST]["reason_code"], "trend_guard_quote")
+
     def test_invalid_market_data_blocks_entry(self):
         h = Harness()
         h.factor["market_data_valid"] = False

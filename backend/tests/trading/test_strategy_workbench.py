@@ -123,6 +123,36 @@ def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):
     assert arm["metrics"]["fees_usdt"] > 0
 
 
+def test_trend_guard_replay_rejects_shock_breakouts(monkeypatch, tmp_path):
+    from scripts import instrument_pool
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    symbol = "BTC-USDT-SWAP"
+    start, end = _ms(date(2025, 10, 10)), _ms(date(2025, 10, 11))
+    warehouse = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
+    monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
+    version_ids = []
+    for name, policy in (("original", "original"), ("guarded", "trend_guard_v1")):
+        spec = workbench.freeze_draft(workbench.StrategyDraft(name=name, mode="quant", entry_policy=policy))
+        version_ids.append(workbench.save_version(spec)["id"])
+    request = ReplayRequest(version_ids=version_ids, start="2025-10-10", end="2025-10-11")
+
+    higher = [[ts, 100, 101, 99, 100, 20] for ts in range(start - 100 * FOUR_HOURS_MS, end, FOUR_HOURS_MS)]
+    higher[-6] = [start, 100, 112, 99, 110, 20]
+    fast = []
+    for ts in range(start, end, BAR_MS):
+        fast.append([ts, 100, 101, 99, 100, 1])
+    fast[15] = [start + FOUR_HOURS_MS - BAR_MS, 100, 112, 99, 110, 1]
+    warehouse.ingest_candles("okx", symbol, "4h", higher)
+    warehouse.ingest_candles("okx", symbol, "15m", fast)
+    risk = {"min_rr": 1.6, "max_rr": 10, "max_positions": 3, "max_direction": 2,
+            "margin_ratio": 0.2, "leverage": 3, "risk_usdt": 0}
+    original, guarded = run_strategy_replay(request, venue="okx", risk=risk, progress=lambda _: None)["arms"]
+    assert original["metrics"]["total_trades"] == 1
+    assert guarded["metrics"]["total_trades"] == 0
+    assert guarded["decisions"]["entry_guard_volatility_shock"] == 1
+
+
 def test_diversified_entries_share_the_budget_and_locked_profit_releases_risk(monkeypatch):
     from astra_backend.risk_config import suite_values
     from scripts.trader import entry_execution as entry

@@ -50,6 +50,7 @@ class StrategyDraft(BaseModel):
     mode: Literal["quant", "llm", "hybrid"]
     cadence_minutes: Literal[15, 30, 60, 120, 240] | None = None
     exit_policy: Literal["chandelier", "managed"] | None = None
+    entry_policy: Literal["original", "trend_guard_v1"] = "original"
     rules: Rules | None = None
     prompt_profile_id: str | None = Field(default=None, max_length=100)
     prompt_instruction: str | None = Field(default=None, max_length=4000)
@@ -62,6 +63,8 @@ class StrategyDraft(BaseModel):
             raise ValueError("Rule conditions apply to quant and hybrid strategies")
         if self.mode != "llm" and (self.prompt_profile_id is not None or self.prompt_instruction is not None):
             raise ValueError("A discretionary prompt profile applies to LLM strategies")
+        if self.entry_policy == "trend_guard_v1" and (self.mode == "llm" or self.rules is not None):
+            raise ValueError("The trend entry guard applies to the built-in S4/S5 strategy")
         return self
 
 
@@ -114,6 +117,8 @@ def list_versions(account: str) -> dict:
 
 def freeze_draft(draft: StrategyDraft) -> dict:
     spec = draft.model_dump()
+    if draft.entry_policy == "original":
+        spec.pop("entry_policy")
     spec["name"] = draft.name.strip()
     spec["cadence_minutes"] = draft.cadence_minutes or (15 if draft.mode == "llm" else 240)
     spec["exit_policy"] = draft.exit_policy or ("managed" if draft.mode == "llm" else "chandelier")

@@ -261,7 +261,7 @@ def merge_veto_results(
             "atr_4h": atr_4h,
             "veto_verdict": verdict,
             "veto_risk_scale": risk_scale,
-            **{key: sig[key] for key in ("initial_tp_plan", "initial_tp") if key in sig},
+            **{key: sig[key] for key in ("initial_tp_plan", "initial_tp", "entry_guard") if key in sig},
             "thesis_card": {
                 "setup_type": setup_type,
                 "thesis": quant_reason[:150],

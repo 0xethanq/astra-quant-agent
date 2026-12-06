@@ -12,6 +12,7 @@ type Version = {
   mode: Mode;
   cadence_minutes: number;
   exit_policy: 'chandelier' | 'managed';
+  entry_policy?: 'original' | 'trend_guard_v1';
   model_binding?: { model: string };
 };
 type Replay = {
@@ -55,6 +56,7 @@ const name = ref('');
 const mode = ref<Mode>('quant');
 const cadence = ref(0);
 const exitPolicy = ref<Version['exit_policy'] | ''>('');
+const trendGuard = ref(false);
 const settings = ref('');
 const selected = ref('');
 const compare = ref('');
@@ -65,6 +67,8 @@ const end = ref(today.toISOString().slice(0, 10));
 const active = computed(() => state.value?.versions.find((version) => version.id === state.value?.active_version));
 const chosen = computed(() => state.value?.versions.find((version) => version.id === selected.value));
 const comparisons = computed(() => state.value?.versions.filter((version) => version.id !== selected.value) || []);
+const usesBuiltInRules = computed(() => mode.value !== 'llm' && !settings.value.trim());
+const showsGuardCount = computed(() => job.value?.report?.arms.some((arm) => arm.decisions.entry_guard_blocked !== undefined));
 let poll: ReturnType<typeof setTimeout> | undefined;
 let mounted = true;
 
@@ -95,6 +99,7 @@ function saveVersion() {
       body: JSON.stringify({
         name: name.value.trim(), mode: mode.value, cadence_minutes: cadence.value || null,
         exit_policy: exitPolicy.value || null, ...extra,
+        entry_policy: usesBuiltInRules.value && trendGuard.value ? 'trend_guard_v1' : 'original',
       }),
     }) as Version;
     selected.value = version.id;
@@ -168,6 +173,7 @@ onUnmounted(() => {
           {{ active.name }} · {{ t(`admin.strategy.workbenchMode.${active.mode}`) }} ·
           {{ t('admin.strategy.workbenchCadence', undefined, { minutes: active.cadence_minutes }) }} ·
           {{ t(`admin.strategy.workbenchExit.${active.exit_policy}`) }}
+          <span v-if="active.entry_policy === 'trend_guard_v1'"> · {{ t('admin.strategy.workbenchTrendGuard') }}</span>
           <span v-if="active.model_binding?.model"> · {{ active.model_binding.model }}</span>
         </p>
         <p v-else>{{ t('admin.strategy.workbenchLegacy') }}</p>
@@ -178,6 +184,7 @@ onUnmounted(() => {
           <option value="">{{ t('admin.strategy.workbenchSelect') }}</option>
           <option v-for="version in state.versions" :key="version.id" :value="version.id">
             {{ version.name }} · {{ t(`admin.strategy.workbenchMode.${version.mode}`) }} · {{ version.id.slice(0, 8) }}
+            {{ version.entry_policy === 'trend_guard_v1' ? ` · ${t('admin.strategy.workbenchTrendGuard')}` : '' }}
           </option>
         </select>
       </label>
@@ -226,6 +233,10 @@ onUnmounted(() => {
           {{ t(mode === 'llm' ? 'admin.strategy.workbenchPrompt' : 'admin.strategy.workbenchRules') }}
           <textarea v-model="settings" class="field mono" rows="3"
             :placeholder="mode === 'llm' ? undefined : '{&quot;long&quot;:[{&quot;feature&quot;:&quot;ema21_4h&quot;,&quot;op&quot;:&quot;&gt;&quot;,&quot;value&quot;:&quot;ema55_4h&quot;}]}'" />
+        </label>
+        <label v-if="usesBuiltInRules" class="workshop-wide">
+          <input v-model="trendGuard" type="checkbox" />
+          {{ t('admin.strategy.workbenchTrendGuard') }}
         </label>
         <div class="workshop-actions workshop-wide">
           <button type="submit" class="btn btn-primary" :disabled="busy || !name.trim()">
@@ -287,6 +298,9 @@ onUnmounted(() => {
                 <th scope="col">{{ t('admin.strategy.workbenchDrawdown') }}</th>
                 <th scope="col">{{ t('admin.strategy.workbenchTrades') }}</th>
                 <th scope="col">{{ t('admin.strategy.workbenchFees') }}</th>
+                <th v-if="showsGuardCount" scope="col">
+                  {{ t('admin.strategy.workbenchGuardBlocked') }}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -296,6 +310,9 @@ onUnmounted(() => {
                 <td>{{ arm.metrics.max_drawdown_pct }}%</td>
                 <td>{{ arm.metrics.total_trades }}</td>
                 <td>{{ arm.metrics.fees_usdt }} USDT</td>
+                <td v-if="showsGuardCount">
+                  {{ arm.decisions.entry_guard_blocked ?? '—' }}
+                </td>
               </tr>
             </tbody>
           </table>

@@ -796,15 +796,24 @@ def execute_batch_ai_brain_cycle(
         if isinstance(f, dict) and f.get("instId")
     }
 
+    guarded_entry = (strategy or {}).get("entry_policy") == "trend_guard_v1"
     cached_slots: List[Optional[Dict[str, Any]]] = [None] * len(TARGET_INSTRUMENTS)
     missing_items: List[Tuple[int, Dict[str, Any]]] = []
     for idx, item in enumerate(TARGET_INSTRUMENTS):
         iid = item.get("instId") if isinstance(item, dict) else None
+        prefetched = prefetched_by_id.get(str(iid)) if iid else None
         cached_pkg = build_package_from_cached_sources(
             item,
-            prefetched_factor=prefetched_by_id.get(str(iid)) if iid else None,
+            prefetched_factor=prefetched,
             snapshot_entry=snapshot_index.get(str(iid)) if iid else None,
         )
+        if cached_pkg is not None and guarded_entry:
+            # The snapshot may predate the latest 4H close. Use the full candle set from this cycle.
+            current_4h = (prefetched or {}).get("features_4h")
+            if current_4h and current_4h.get("trend_guard_4h"):
+                cached_pkg["features_4h"] = current_4h
+            else:
+                cached_pkg = None
         if cached_pkg is not None:
             cached_slots[idx] = cached_pkg
         else:

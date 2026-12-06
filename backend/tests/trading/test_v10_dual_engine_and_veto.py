@@ -23,6 +23,7 @@ from scripts.brain import calibration, decisions, dispatch, veto  # noqa: E402
 from scripts.factors.dual_engine import (  # noqa: E402
     SETUP_S4_BREAKOUT,
     SETUP_S5_PULLBACK,
+    TREND_GUARD_V1,
     compute_4h_features,
     evaluate_dual_engine_pool,
     evaluate_dual_engine_signal,
@@ -81,6 +82,44 @@ class DualEngineFeaturesAndSignalsTests(unittest.TestCase):
         self.assertIsNotNone(feats["atr_4h"])
         self.assertIsNotNone(feats["ema21_4h"])
         self.assertIsNotNone(feats["ema55_4h"])
+        self.assertEqual(feats["trend_guard_4h"],
+                         {"previous_close": 197.0, "efficiency": 1.0, "true_range_atr": 1.0})
+
+    def test_guard_requires_breakout_to_hold_on_both_sides(self):
+        features = {
+            "close_4h": 112, "atr_4h": 2, "ret_14d_pct": 8,
+            "donchian_high_60_4h": 111, "donchian_low_60_4h": 98,
+            "trend_guard_4h": {"previous_close": 110, "efficiency": 0.1, "true_range_atr": 1.8},
+        }
+        for is_long in (True, False):
+            if not is_long:
+                features = {**features, "close_4h": 97, "ret_14d_pct": -8}
+            failed_price = 110.9 if is_long else 98.1
+            self.assertTrue(evaluate_dual_engine_signal(features, price=failed_price)["triggered"])
+            blocked = evaluate_dual_engine_signal(features, price=failed_price, entry_policy=TREND_GUARD_V1)
+            self.assertEqual(blocked["entry_guard_block"], "breakout_failed")
+            confirmed = evaluate_dual_engine_signal(features, price=features["close_4h"], entry_policy=TREND_GUARD_V1)
+            self.assertTrue(confirmed["triggered"])
+            weak_close = 111.2 if is_long else 97.8
+            weak = evaluate_dual_engine_signal(
+                {**features, "close_4h": weak_close}, price=weak_close, entry_policy=TREND_GUARD_V1,
+            )
+            self.assertEqual(weak["entry_guard_block"], "weak_range_breakout")
+
+    def test_guard_waits_for_pullback_recovery(self):
+        features = {
+            "close_4h": 104, "atr_4h": 2, "ret_14d_pct": 8, "ret_3d_pct": -3,
+            "ema21_4h": 105, "ema55_4h": 101, "rsi_4h": 39,
+            "donchian_high_60_4h": 112, "donchian_low_60_4h": 92,
+            "trend_guard_4h": {"previous_close": 105, "efficiency": 0.4, "true_range_atr": 1.1},
+        }
+        blocked = evaluate_dual_engine_signal(features, price=104, entry_policy=TREND_GUARD_V1)
+        self.assertEqual(blocked["entry_guard_block"], "pullback_unconfirmed")
+        features["trend_guard_4h"]["previous_close"] = 103
+        self.assertTrue(evaluate_dual_engine_signal(features, price=104, entry_policy=TREND_GUARD_V1)["triggered"])
+        features["trend_guard_4h"]["efficiency"] = 0.1
+        blocked = evaluate_dual_engine_signal(features, price=104, entry_policy=TREND_GUARD_V1)
+        self.assertEqual(blocked["entry_guard_block"], "range_pullback")
 
     def test_s4_donchian_breakout_long_and_short_geometry(self):
         feats_long = {

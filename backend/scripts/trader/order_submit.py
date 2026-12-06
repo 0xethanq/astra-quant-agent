@@ -394,6 +394,16 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     else:
         entry_px = None if ord_type == "market" else effective_px
 
+    guard = venue_ctx.get("entry_guard") if isinstance(venue_ctx, dict) else None
+    if guard is not None:
+        from scripts.factors.dual_engine import trend_guard_quote_ok
+
+        executable_px = (_exec_ask if pos_side == "long" else _exec_bid) or _anchor_last
+        order_px = entry_px if entry_px is not None else executable_px
+        if not all(trend_guard_quote_ok(px, guard) for px in (_anchor_last, order_px)):
+            release_signal_reservation(_reservation, "行情保护：下单报价超出确认区间")
+            return False, "行情保护：下单报价超出确认区间"
+
     if initial_tp_plan is not None:
         from scripts.factors.initial_take_profit import select_initial_take_profit
 

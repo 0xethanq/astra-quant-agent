@@ -37,6 +37,7 @@ except Exception:
             return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
 
 from astra_backend.exchanges.base import canonical_base
+from scripts.factors.dual_engine import trend_guard_quote_ok
 from scripts.risk_constants import macro_counter_min_confidence, macro_counter_filter_enabled, max_initial_entry_risk_r
 from scripts.okx_runtime import current_environment
 
@@ -613,6 +614,13 @@ def execute_entry_scan(*,
                 inst_id=inst_id)
             continue
 
+        # Recheck after the bulk quote refresh, including any time spent in the hybrid model.
+        guard = ai_decision.get("entry_guard") if ai_decision.get("strategy_mode") in {"quant", "hybrid"} else None
+        if guard is not None and not trend_guard_quote_ok(f["price"], guard):
+            _record_entry_diagnostic(f.get("name"), "gate", ai_conf, "行情保护：最新成交价超出确认区间", inst_id=inst_id)
+            ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": "trend_guard_quote"}
+            continue
+
         range_plan = None
         if not curr_pos and inst_id not in pending_inst_ids and current_environment().simulated and not _should_skip_demo_range_plan(ai_decision):
             range_plan, range_reason = _demo_range_plan(f, ai_info, ai_decision, precision=prec)
@@ -785,6 +793,8 @@ def execute_entry_scan(*,
                         _venue_ctx["tick_size"] = f.get("tickSz")
                         if not is_scale_in and entry_plan:
                             _venue_ctx["entry_plan"] = dict(entry_plan)
+                        if guard is not None:
+                            _venue_ctx["entry_guard"] = guard
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
                     accepted, order_ref = submit_protected_limit_order(
@@ -971,6 +981,8 @@ def execute_entry_scan(*,
                         _venue_ctx["tick_size"] = f.get("tickSz")
                         if not is_scale_in and entry_plan:
                             _venue_ctx["entry_plan"] = dict(entry_plan)
+                        if guard is not None:
+                            _venue_ctx["entry_guard"] = guard
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
                     accepted, order_ref = submit_protected_limit_order(

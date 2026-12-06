@@ -190,6 +190,15 @@ class SafetyReverificationTest(unittest.TestCase):
 
 
 class PriceAnchorGateTest(unittest.TestCase):
+    def test_entry_guard_releases_reservation_if_quote_loses_breakout(self):
+        rig = Rig(price=100000, ticker="99500")
+        ctx = {"entry_guard": {"low": 99700, "high": 103000}}
+        accepted, reason = rig.run(venue_ctx=ctx)
+        self.assertFalse(accepted)
+        self.assertIn("行情保护", reason)
+        self.assertEqual(rig.okx.orders, [])
+        self.assertEqual(rig.released, [("res-1", reason)])
+
     """LLM 幻觉价锚定：几何/R:R 只验三者关系，从不比对现价 ⇒ 这里补上现价比对。"""
 
     def _run_with(self, *, price, pos_side="long"):

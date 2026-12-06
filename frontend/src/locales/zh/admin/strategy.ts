@@ -29,6 +29,8 @@ export const zhAdminStrategy = {
   workbenchExit: { chandelier: '4H 吊灯追踪', managed: '允许策略主动管理' },
   workbenchPrompt: '附加给交易模型的策略指令（可选）',
   workbenchRules: '自定义 4H 规则 JSON（留空使用 S4/S5）',
+  workbenchTrendGuard: 'S4/S5 行情保护',
+  workbenchGuardBlocked: '行情保护拦截信号数',
   workbenchSave: '保存草案',
   workbenchSaved: '策略草案已保存',
   workbenchBacktest: '历史回测',
