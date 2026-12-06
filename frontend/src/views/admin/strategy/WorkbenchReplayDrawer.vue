@@ -99,7 +99,7 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
 
         <div v-if="Object.keys(arm.by_symbol || {}).length" class="wrd-table-wrap">
           <h5 class="wrd-mini-head">{{ t('admin.strategy.workbenchBySymbol') }}</h5>
-          <table class="data-table" :aria-label="t('admin.strategy.workbenchBySymbol')">
+          <table class="table" :aria-label="t('admin.strategy.workbenchBySymbol')">
             <thead>
               <tr>
                 <th scope="col">Symbol</th>
@@ -123,7 +123,7 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
 
         <div v-if="Object.keys(arm.by_exit_reason || {}).length" class="wrd-table-wrap">
           <h5 class="wrd-mini-head">{{ t('admin.strategy.workbenchByExitReason') }}</h5>
-          <table class="data-table" :aria-label="t('admin.strategy.workbenchByExitReason')">
+          <table class="table" :aria-label="t('admin.strategy.workbenchByExitReason')">
             <thead>
               <tr>
                 <th scope="col">Reason</th>
@@ -149,7 +149,7 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
           {{ t('admin.strategy.workbenchDivergencesTitle', undefined, { count: divPoints.length }) }}
         </h4>
         <div class="wrd-table-wrap">
-          <table class="data-table" :aria-label="t('admin.strategy.workbenchDivergencesTitle')">
+          <table class="table" :aria-label="t('admin.strategy.workbenchDivergencesTitle')">
             <thead>
               <tr>
                 <th scope="col">{{ t('admin.strategy.workbenchDivergenceTime') }}</th>

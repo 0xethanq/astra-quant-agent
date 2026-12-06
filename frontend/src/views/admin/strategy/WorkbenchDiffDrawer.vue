@@ -152,7 +152,7 @@ watch(
               {{ t('admin.strategy.workbenchDiffFieldChanges', undefined, { count: diff.field_diffs.length }) }}
             </h4>
             <div class="wdd-table-wrap">
-              <table class="data-table" :aria-label="t('admin.strategy.workbenchDiffTitle')">
+              <table class="table" :aria-label="t('admin.strategy.workbenchDiffTitle')">
                 <thead>
                   <tr>
                     <th scope="col">Field</th>
@@ -176,7 +176,7 @@ watch(
               {{ t('admin.strategy.workbenchDiffRiskChanges', undefined, { count: diff.risk_diffs.length }) }}
             </h4>
             <div class="wdd-table-wrap">
-              <table class="data-table" :aria-label="t('admin.strategy.workbenchAccountRiskKey')">
+              <table class="table" :aria-label="t('admin.strategy.workbenchAccountRiskKey')">
                 <thead>
                   <tr>
                     <th scope="col">{{ t('admin.strategy.workbenchAccountRiskKey') }}</th>

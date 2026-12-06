@@ -465,7 +465,7 @@ onUnmounted(() => {
         <p class="workshop-muted">{{ t('admin.strategy.workbenchAccountRiskDesc') }}</p>
       </div>
       <div v-if="hasAccountRiskRows" class="workshop-table">
-        <table class="data-table" :aria-label="t('admin.strategy.workbenchAccountRiskTitle')">
+        <table class="table" :aria-label="t('admin.strategy.workbenchAccountRiskTitle')">
           <thead>
             <tr>
               <th scope="col">{{ t('admin.strategy.workbenchAccountRiskKey') }}</th>
@@ -557,7 +557,7 @@ onUnmounted(() => {
           </button>
         </div>
         <div class="workshop-table">
-          <table class="data-table" :aria-label="t('admin.strategy.workbenchBacktest')">
+          <table class="table" :aria-label="t('admin.strategy.workbenchBacktest')">
             <thead>
               <tr>
                 <th scope="col">{{ t('admin.strategy.workbenchVersion') }}</th>
@@ -649,7 +649,7 @@ onUnmounted(() => {
         </div>
         <div v-if="(state.shadow.divergence_log || []).length" class="workshop-table">
           <h3 class="workshop-sub">{{ t('admin.strategy.workbenchShadowLogTitle') }}</h3>
-          <table class="data-table" :aria-label="t('admin.strategy.workbenchShadowLogTitle')">
+          <table class="table" :aria-label="t('admin.strategy.workbenchShadowLogTitle')">
             <thead>
               <tr>
                 <th scope="col">Cycle</th>

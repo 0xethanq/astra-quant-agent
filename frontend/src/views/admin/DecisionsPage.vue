@@ -893,7 +893,7 @@ onMounted(() => {
         <span class="badge mono num">{{ traceCycles.length }}</span>
       </header>
       <div v-if="traceCycles.length" class="p-4 overflow-x-auto">
-        <table class="data-table" :aria-label="t('admin.decisions.traceCyclesTitle')">
+        <table class="table" :aria-label="t('admin.decisions.traceCyclesTitle')">
           <thead>
             <tr>
               <th scope="col">{{ t('admin.decisions.traceCycleId') }}</th>
@@ -950,7 +950,7 @@ onMounted(() => {
 
         <div v-if="(selectedCycleTrace.items || []).length" class="space-y-2 overflow-x-auto">
           <h4 class="text-xs font-semibold">{{ t('admin.decisions.traceItemsTitle', undefined, { count: selectedCycleTrace.items.length }) }}</h4>
-          <table class="data-table" :aria-label="t('admin.decisions.traceItemsTitle')">
+          <table class="table" :aria-label="t('admin.decisions.traceItemsTitle')">
             <thead>
               <tr>
                 <th scope="col">Symbol</th>
@@ -976,7 +976,7 @@ onMounted(() => {
 
         <div v-if="(selectedCycleTrace.orders || []).length" class="space-y-2 overflow-x-auto">
           <h4 class="text-xs font-semibold">{{ t('admin.decisions.traceOrdersTitle', undefined, { count: selectedCycleTrace.orders.length }) }}</h4>
-          <table class="data-table" :aria-label="t('admin.decisions.traceOrdersTitle')">
+          <table class="table" :aria-label="t('admin.decisions.traceOrdersTitle')">
             <thead>
               <tr>
                 <th scope="col">Symbol</th>
@@ -1002,7 +1002,7 @@ onMounted(() => {
 
         <div v-if="(selectedCycleTrace.positions || []).length" class="space-y-2 overflow-x-auto">
           <h4 class="text-xs font-semibold">{{ t('admin.decisions.tracePositionsTitle', undefined, { count: selectedCycleTrace.positions.length }) }}</h4>
-          <table class="data-table" :aria-label="t('admin.decisions.tracePositionsTitle')">
+          <table class="table" :aria-label="t('admin.decisions.tracePositionsTitle')">
             <thead>
               <tr>
                 <th scope="col">UID</th>
