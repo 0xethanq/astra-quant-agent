@@ -5,6 +5,7 @@ with zero look-ahead bias and realistic order execution models.
 """
 from __future__ import annotations
 
+import copy
 import math
 import time
 from typing import Any, Dict, List, Optional
@@ -55,6 +56,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         environment: str = "sandbox",
         instrument_specs: Optional[Dict[str, Dict[str, Any]]] = None,
         maintenance_margin_rate: float = 0.005,
+        margin_mode: str = "isolated",
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -65,6 +67,8 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         self.slippage = float(slippage)
         self.stop_slippage = float(stop_slippage) if stop_slippage is not None else None
         self.maintenance_margin_rate = max(0.001, float(maintenance_margin_rate))
+        mode_norm = str(margin_mode or "isolated").strip().lower()
+        self.margin_mode = mode_norm if mode_norm in {"isolated", "cross"} else "isolated"
         self._instrument_specs: Dict[str, Dict[str, Any]] = {}
         if isinstance(instrument_specs, dict):
             for k, v in instrument_specs.items():
@@ -215,14 +219,15 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             limit_px = float(o["price"])
             side = o["side"].lower()
 
+            otype = str(o.get("order_type") or "limit").strip().lower()
             fill = False
             fill_px = limit_px
             if side == "buy" and low <= limit_px:
                 fill = True
-                fill_px = min(limit_px, float(candle.get("open", limit_px)))
+                fill_px = limit_px if otype == "post_only" else min(limit_px, float(candle.get("open", limit_px)))
             elif side == "sell" and high >= limit_px:
                 fill = True
-                fill_px = max(limit_px, float(candle.get("open", limit_px)))
+                fill_px = limit_px if otype == "post_only" else max(limit_px, float(candle.get("open", limit_px)))
 
             if fill:
                 self._execute_fill(o, fill_px, is_maker=True)
@@ -265,7 +270,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 "upl": 0.0,
                 "leverage": lev,
                 "margin_locked": margin_req,
-                "margin_mode": "cross",
+                "margin_mode": str(order.get("margin_mode") or self.margin_mode).lower(),
                 "opened_ts_ms": self.sim_time_ms,
                 "entry_fee": fee,
                 "funding_paid_usd": 0.0,
@@ -318,13 +323,32 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 if (is_long and mark["open"] <= level) or (not is_long and mark["open"] >= level):
                     reference = min(reference, trade["open"]) if is_long else max(reference, trade["open"])
                 reference = min(reference, level) if is_long else max(reference, level)
-            slip = (self.stop_slippage if self.stop_slippage is not None else 0.0036) if stop else self.slippage
         else:
             reference = level
-            slip = self.stop_slippage if stop and self.stop_slippage is not None else self.slippage
+        if stop:
+            slip = self.stop_slippage if self.stop_slippage is not None else self.slippage
+        else:
+            slip = self.slippage
         return reference * (1.0 - slip if is_long else 1.0 + slip)
 
     def _check_protective_triggers(self) -> None:
+        # Pre-update mark-to-market unrealized PnL across all bar symbols so cross-margin liquidation uses current equity.
+        for p in self._positions.values():
+            p_base = p["base"]
+            p_candle = self._current_candles.get(p_base)
+            if not p_candle or p_base not in self._bar_bases:
+                continue
+            p_trig = self._mark_candles.get(p_base, p_candle)
+            p_cur = float(p_trig.get("close", 0))
+            p_side = p["posSide"].lower()
+            p_entry = float(p["entry_price"])
+            p_amt = float(p["amount"])
+            p_ct = float(p.get("ct_val") or self._ct_val_for(p_base))
+            p_upl = ((p_cur - p_entry) if p_side == "long" else (p_entry - p_cur)) * p_amt * p_ct
+            p["unrealized_pnl"] = round(p_upl, 4)
+            p["upl"] = round(p_upl, 4)
+            p["mark_price"] = p_cur
+
         to_close = []
         for pos_key, pos in list(self._positions.items()):
             base = pos["base"]
@@ -347,23 +371,33 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 to_close.append((pos_key, float(candle["open"]) * factor, "MAX_HOLD", None))
                 continue
 
-            # Update unrealized pnl
-            if pos_side == "long":
-                upl = (cur_px - entry_px) * amt * ct_val
-            else:
-                upl = (entry_px - cur_px) * amt * ct_val
-            pos["unrealized_pnl"] = round(upl, 4)
-            pos["upl"] = round(upl, 4)
-            pos["mark_price"] = cur_px
-
-            # 0. Check Liquidation BEFORE anything else
+            # 0. Check Liquidation BEFORE anything else (isolated vs cross margin)
             lev = max(1.0, float(pos.get("leverage", 3.0) or 3.0))
             margin_locked = max(1e-9, float(pos.get("margin_locked") or (amt * ct_val * entry_px / lev)))
             mm_usd = amt * ct_val * entry_px * self.maintenance_margin_rate
             worst_px = low if pos_side == "long" else high
             worst_upl = ((worst_px - entry_px) if pos_side == "long" else (entry_px - worst_px)) * amt * ct_val
-            if margin_locked + worst_upl <= mm_usd:
-                liq_px = entry_px * (1.0 - max(0.0, 1.0 / lev - self.maintenance_margin_rate)) if pos_side == "long" else entry_px * (1.0 + max(0.0, 1.0 / lev - self.maintenance_margin_rate))
+            pos_margin_mode = str(pos.get("margin_mode") or self.margin_mode).lower()
+            if pos_margin_mode == "cross":
+                total_mm = sum(
+                    float(p["amount"]) * float(p.get("ct_val") or self._ct_val_for(p["base"])) * float(p["entry_price"]) * self.maintenance_margin_rate
+                    for p in self._positions.values()
+                )
+                other_upl = sum(
+                    float(p.get("unrealized_pnl") or 0.0)
+                    for pk, p in self._positions.items()
+                    if pk != pos_key
+                )
+                liquidated = (self.cash + other_upl + worst_upl) <= total_mm
+                liq_px = max(1e-8, worst_px)
+            else:
+                liquidated = (margin_locked + worst_upl) <= mm_usd
+                liq_px = (
+                    entry_px * (1.0 - max(0.0, 1.0 / lev - self.maintenance_margin_rate))
+                    if pos_side == "long"
+                    else entry_px * (1.0 + max(0.0, 1.0 / lev - self.maintenance_margin_rate))
+                )
+            if liquidated:
                 for a in self._algo_orders.values():
                     if a["base"] == base and a.get("pos_side") == pos_side and a.get("state") == "live":
                         a["state"] = "cancelled"
@@ -604,18 +638,39 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
 
     def _load_spec(self, inst_id: str) -> Optional[InstrumentSpec]:
         base = canonical_base(inst_id)
+        spec = self._instrument_specs.get(base) or {}
+        tick_sz = float(spec.get("tickSz") or spec.get("tick_size") or 0.1)
+        step_sz = float(spec.get("lotSz") or spec.get("stepSz") or spec.get("step_size") or 0.01)
+        ct_val = float(spec.get("ctVal") or spec.get("ct_val") or 1.0)
+        min_sz = float(spec.get("minSz") or spec.get("min_size") or 0.01)
+        max_lev = float(spec.get("maxLever") or spec.get("max_leverage") or 20.0)
         return InstrumentSpec(
             venue="sandbox",
             inst_id=f"{base}-USDT-SWAP",
             base=base,
-            tick_size=0.1,
-            step_size=0.01,
-            ct_val=1.0,
-            min_size=0.01,
-            max_leverage=20.0,
+            tick_size=max(1e-12, tick_sz),
+            step_size=max(1e-12, step_sz),
+            ct_val=max(1e-12, ct_val),
+            min_size=max(1e-12, min_sz),
+            max_leverage=max(1.0, max_lev),
             status="trading",
-            raw={"simulated": True},
+            raw=dict(spec) if spec else {"simulated": True},
         )
+
+    def quantize_contracts(self, symbol: str, contracts: float) -> float:
+        """Quantize contract quantity down to spec step_size and enforce min_size."""
+        val = float(contracts or 0.0)
+        if val <= 0:
+            return 0.0
+        spec = self._load_spec(symbol)
+        if spec is None:
+            return val
+        step = float(spec.step_size or 0.0)
+        if step > 0:
+            val = round(math.floor(val / step + 1e-9) * step, 8)
+        if val < float(spec.min_size or 0.0):
+            return 0.0
+        return val
 
     def positions(self) -> List[Dict[str, Any]]:
         return list(self._positions.values())
@@ -641,6 +696,33 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         direction = str(pos_side or "net").lower()
         if direction == "net":
             direction = "long" if side.lower() == "buy" else "short"
+        otype = str(order_type or "limit").strip().lower()
+        qty = float(contracts)
+        spec_dict = self._instrument_specs.get(base)
+        if isinstance(spec_dict, dict) and any(k in spec_dict for k in ("lotSz", "stepSz", "step_size", "minSz", "min_size")):
+            qty = self.quantize_contracts(symbol, qty)
+            if qty <= 0:
+                self._order_counter += 1
+                ord_id = f"sb_ord_{self._order_counter}"
+                rejected_obj = {
+                    "venue": "sandbox",
+                    "order_id": ord_id,
+                    "id": ord_id,
+                    "client_order_id": client_order_id or f"cl_{ord_id}",
+                    "symbol": f"{base}-USDT-SWAP",
+                    "instId": f"{base}-USDT-SWAP",
+                    "base": base,
+                    "side": side.lower(),
+                    "pos_side": direction,
+                    "price": float(price or 0.0),
+                    "contracts": 0.0,
+                    "order_type": otype,
+                    "state": "rejected",
+                    "reject_reason": "below_min_size",
+                    "created_time_ms": self.sim_time_ms,
+                }
+                return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "result": rejected_obj, "order_id": ord_id, "id": ord_id, "rejected": True}
+
         self._order_counter += 1
         ord_id = f"sb_ord_{self._order_counter}"
         c = self._current_candles.get(base)
@@ -658,11 +740,12 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "side": side.lower(),
             "pos_side": direction,
             "price": exec_price,
-            "contracts": float(contracts),
-            "order_type": order_type.lower(),
+            "contracts": qty,
+            "order_type": otype,
             "state": "live",
             "created_time_ms": self.sim_time_ms,
             "leverage": kwargs.get("leverage", 3.0),
+            "margin_mode": kwargs.get("margin_mode") or self.margin_mode,
             "atr": kwargs.get("atr", 0.0),
             "initial_sl_px": kwargs.get("initial_sl_px", 0.0),
             "tp1_px": kwargs.get("tp1_px", 0.0),
@@ -675,12 +758,19 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "max_hold_ms": kwargs.get("max_hold_ms"),
         }
 
-        if order_type.lower() == "market":
+        if otype in ("market", "market_ioc", "ioc"):
             # Immediate taker execution with slippage
             slippage_factor = (1.0 + self.slippage) if side.lower() == "buy" else (1.0 - self.slippage)
             fill_px = cur_px * slippage_factor
             self._execute_fill(order_obj, fill_px, is_maker=False)
             order_obj["state"] = "filled"
+        elif otype == "post_only":
+            would_cross = (side.lower() == "buy" and exec_price >= cur_px) or (side.lower() == "sell" and exec_price <= cur_px)
+            if would_cross:
+                order_obj["state"] = "rejected"
+                order_obj["reject_reason"] = "post_only_would_cross"
+                return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "result": order_obj, "order_id": ord_id, "id": ord_id, "rejected": True}
+            self._open_orders[ord_id] = order_obj
         else:
             self._open_orders[ord_id] = order_obj
 
@@ -754,18 +844,229 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             if (side == "long" and old_stop < new_stop < price) or (side == "short" and price < new_stop < old_stop):
                 leg["sl_trigger_px"] = new_stop
 
-    def fast_close_position(self, symbol: str) -> Dict[str, Any]:
+    def reduce_position(
+        self,
+        symbol: str,
+        pos_side: Optional[str] = None,
+        *,
+        reduce_pct: Optional[float] = None,
+        contracts: Optional[float] = None,
+        exit_reason: str = "AI_REDUCE_PARTIAL",
+    ) -> Dict[str, Any]:
+        """Partially close an active position with adverse taker slippage and algo resizing."""
         base = canonical_base(symbol)
-        matching_keys = [k for k in self._positions if k.startswith(f"{base}:")]
+        if pos_side:
+            matching_keys = [f"{base}:{str(pos_side).lower()}"]
+        else:
+            matching_keys = [k for k in self._positions if k.startswith(f"{base}:")]
+        pos_key = next((k for k in matching_keys if k in self._positions), None)
+        if pos_key is None:
+            return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "reduced": False, "reason": "not found"}
+
+        pos = self._positions[pos_key]
+        amt = float(pos["amount"])
+        if amt <= 0:
+            return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "reduced": False, "reason": "empty"}
+
+        if contracts is not None:
+            close_amt = min(amt, max(0.0, float(contracts)))
+        else:
+            pct = max(0.25, min(0.75, float(reduce_pct if reduce_pct is not None else 0.50)))
+            close_amt = amt * pct
+
+        spec_dict = self._instrument_specs.get(base)
+        if isinstance(spec_dict, dict) and any(k in spec_dict for k in ("lotSz", "stepSz", "step_size", "minSz", "min_size")):
+            spec_obj = self._load_spec(symbol)
+            step = float(spec_obj.step_size if spec_obj else 0.0)
+            min_sz = float(spec_obj.min_size if spec_obj else 0.0)
+            if step > 0:
+                close_amt = round(math.floor(close_amt / step + 1e-9) * step, 8)
+            rem = amt - close_amt
+            if rem < min_sz:
+                closed = self.fast_close_position(symbol, pos_side=pos["posSide"], exit_reason=exit_reason)
+                rec = (closed.get("result") or [{}])[0]
+                return {
+                    "venue": "sandbox",
+                    "symbol": f"{base}-USDT-SWAP",
+                    "reduced": True,
+                    "closed_contracts": float(rec.get("contracts") or amt),
+                    "remaining_contracts": 0.0,
+                    "exit_price": float(rec.get("exit_price") or 0.0),
+                }
+
+        if close_amt <= 0 or close_amt >= amt:
+            if close_amt >= amt:
+                closed = self.fast_close_position(symbol, pos_side=pos["posSide"], exit_reason=exit_reason)
+                rec = (closed.get("result") or [{}])[0]
+                return {
+                    "venue": "sandbox",
+                    "symbol": f"{base}-USDT-SWAP",
+                    "reduced": True,
+                    "closed_contracts": float(rec.get("contracts") or amt),
+                    "remaining_contracts": 0.0,
+                    "exit_price": float(rec.get("exit_price") or 0.0),
+                }
+            return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "reduced": False, "reason": "below_step"}
+
+        c = self._current_candles.get(base)
+        cur_px = float(c.get("close", 0) if c else pos.get("mark_price") or pos["entry_price"])
+        side_l = pos["posSide"].lower()
+        fill_px = cur_px * (1.0 - self.slippage) if side_l == "long" else cur_px * (1.0 + self.slippage)
+        self._settle_partial_close(pos, close_amt, fill_px, exit_reason=exit_reason, trigger_px=cur_px)
+        for algo in self.list_protective_orders(base):
+            if algo.get("pos_side") == side_l:
+                algo["contracts"] = float(pos["amount"])
+        return {
+            "venue": "sandbox",
+            "symbol": f"{base}-USDT-SWAP",
+            "reduced": True,
+            "closed_contracts": close_amt,
+            "remaining_contracts": float(pos["amount"]),
+            "exit_price": fill_px,
+        }
+
+    def amend_protection(
+        self,
+        symbol: str,
+        pos_side: Optional[str] = None,
+        *,
+        sl_px: Optional[float] = None,
+        tp_px: Optional[float] = None,
+        tp1_px: Optional[float] = None,
+        tighten_only: bool = False,
+    ) -> bool:
+        """Update SL/TP/TP1 levels on live protective orders for an active position."""
+        base = canonical_base(symbol)
+        if pos_side:
+            pos_key = f"{base}:{str(pos_side).lower()}"
+        else:
+            pos_key = next((k for k in self._positions if k.startswith(f"{base}:")), "")
+        pos = self._positions.get(pos_key)
+        if pos is None:
+            return False
+        side_l = pos["posSide"].lower()
+        c = self._current_candles.get(base)
+        cur_px = float(pos.get("mark_price") or (c.get("close") if c else 0.0) or pos["entry_price"])
+
+        valid_sl: Optional[float] = None
+        if sl_px is not None and float(sl_px) > 0:
+            sl_f = float(sl_px)
+            if (side_l == "long" and sl_f < cur_px) or (side_l == "short" and sl_f > cur_px):
+                valid_sl = sl_f
+
+        valid_tp: Optional[float] = None
+        if tp_px is not None and float(tp_px) > 0:
+            tp_f = float(tp_px)
+            if (side_l == "long" and tp_f > cur_px) or (side_l == "short" and tp_f < cur_px):
+                valid_tp = tp_f
+
+        changed = False
+        if tp1_px is not None and float(tp1_px) > 0:
+            tp1_f = float(tp1_px)
+            if (side_l == "long" and tp1_f > cur_px) or (side_l == "short" and tp1_f < cur_px):
+                if float(pos.get("tp1_px") or 0.0) != tp1_f:
+                    pos["tp1_px"] = tp1_f
+                    changed = True
+
+        live_legs = [a for a in self.list_protective_orders(base) if a.get("pos_side") == side_l]
+        if not live_legs and (valid_sl is not None or valid_tp is not None):
+            self.attach_protective_orders(base, side_l, tp_px=valid_tp, sl_px=valid_sl, contracts=float(pos["amount"]))
+            return True
+
+        for leg in live_legs:
+            if valid_sl is not None:
+                old_sl = leg.get("sl_trigger_px")
+                can_set = True
+                if tighten_only and old_sl is not None:
+                    old_f = float(old_sl)
+                    can_set = (valid_sl > old_f) if side_l == "long" else (valid_sl < old_f)
+                if can_set and old_sl != valid_sl:
+                    leg["sl_trigger_px"] = valid_sl
+                    changed = True
+            if valid_tp is not None and leg.get("tp_trigger_px") != valid_tp:
+                leg["tp_trigger_px"] = valid_tp
+                changed = True
+        return changed
+
+    def fast_close_position(
+        self,
+        symbol: str,
+        *,
+        pos_side: Optional[str] = None,
+        exit_reason: str = "CLOSE_MARKET",
+    ) -> Dict[str, Any]:
+        base = canonical_base(symbol)
+        if pos_side:
+            target_key = f"{base}:{str(pos_side).lower()}"
+            matching_keys = [target_key] if target_key in self._positions else []
+        else:
+            matching_keys = [k for k in self._positions if k.startswith(f"{base}:")]
         if not matching_keys:
             raise ValueError(f"未找到 {symbol} 的活动沙箱持仓")
         c = self._current_candles.get(base)
         cur_px = float(c.get("close", 0) if c else 1.0)
         results = []
         for k in matching_keys:
-            res = self._close_virtual_position(k, cur_px)
+            pos = self._positions.get(k)
+            is_long = (pos or {}).get("posSide", "long").lower() == "long"
+            fill_px = cur_px * (1.0 - self.slippage) if is_long else cur_px * (1.0 + self.slippage)
+            res = self._close_virtual_position(k, fill_px, exit_reason=exit_reason, trigger_px=cur_px)
             results.append(res)
         return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "result": results}
+
+    def export_state(self) -> Dict[str, Any]:
+        """Serialize complete virtual sandbox account state for persistence across shadow cycles."""
+        return copy.deepcopy({
+            "initial_balance": self.initial_balance,
+            "cash": self.cash,
+            "sim_time_ms": self.sim_time_ms,
+            "has_sim_ts": self._has_sim_ts,
+            "margin_mode": self.margin_mode,
+            "maker_fee": self.maker_fee,
+            "taker_fee": self.taker_fee,
+            "slippage": self.slippage,
+            "stop_slippage": self.stop_slippage,
+            "maintenance_margin_rate": self.maintenance_margin_rate,
+            "positions": self._positions,
+            "open_orders": self._open_orders,
+            "algo_orders": self._algo_orders,
+            "current_candles": self._current_candles,
+            "mark_candles": self._mark_candles,
+            "funding_rates": self._funding_rates,
+            "trades": self._trades,
+            "order_counter": self._order_counter,
+            "algo_counter": self._algo_counter,
+            "last_funding_slot": self._last_funding_slot,
+            "applied_funding": [list(item) for item in sorted(self._applied_funding)],
+        })
+
+    def load_state(self, state: Dict[str, Any]) -> None:
+        """Restore virtual sandbox account state previously produced by `export_state`."""
+        data = copy.deepcopy(state or {})
+        self.initial_balance = float(data.get("initial_balance", self.initial_balance))
+        self.cash = float(data.get("cash", self.initial_balance))
+        self.sim_time_ms = int(data.get("sim_time_ms", 0))
+        self._has_sim_ts = bool(data.get("has_sim_ts", False))
+        mode_norm = str(data.get("margin_mode") or self.margin_mode).strip().lower()
+        if mode_norm in {"isolated", "cross"}:
+            self.margin_mode = mode_norm
+        self._positions = dict(data.get("positions") or {})
+        self._open_orders = dict(data.get("open_orders") or {})
+        self._algo_orders = dict(data.get("algo_orders") or {})
+        self._current_candles = dict(data.get("current_candles") or {})
+        self._mark_candles = dict(data.get("mark_candles") or {})
+        self._bar_bases = set(self._current_candles.keys())
+        self._funding_rates = {str(k): float(v) for k, v in (data.get("funding_rates") or {}).items()}
+        self._trades = list(data.get("trades") or [])
+        self._order_counter = int(data.get("order_counter", 1000))
+        self._algo_counter = int(data.get("algo_counter", 5000))
+        lfs = data.get("last_funding_slot")
+        self._last_funding_slot = int(lfs) if lfs is not None else None
+        self._applied_funding = {
+            (str(item[0]), int(item[1]))
+            for item in (data.get("applied_funding") or [])
+            if isinstance(item, (list, tuple)) and len(item) >= 2
+        }
 
     @property
     def equity(self) -> float:

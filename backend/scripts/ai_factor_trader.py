@@ -877,6 +877,20 @@ def _archive_snapshot_and_shadow_eval(
                 for row in entries:
                     fh.write(json.dumps(row, ensure_ascii=False) + "\n")
                     summary["shadow_logged"] += 1
+        try:
+            from astra_backend.shadow_runner import step_shadow_for_account
+            from astra_backend.strategy_workbench import account_key
+
+            shadow_step = step_shadow_for_account(
+                account_key(),
+                all_factors=factors_list,
+                live_brain_cache=cache,
+                as_of_ms=ts_ms,
+            )
+            if shadow_step is not None:
+                summary["shadow_runner"] = shadow_step
+        except Exception as shadow_exc:
+            print(f"[ShadowRunner] fail-soft skip: {shadow_exc}")
     except Exception as exc:
         print(f"[SnapshotWarehouse] fail-soft skip: {exc}")
     return summary

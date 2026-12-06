@@ -1,4 +1,4 @@
-"""Layer 0 历史行情、资金费率与 OI 批量入库脚本（存入 MarketReplayWarehouse）。"""
+"""Layer 0 历史行情、资金费率与 OI 批量入库脚本（支持 OKX / Binance / Gate，存入 MarketReplayWarehouse）。"""
 from __future__ import annotations
 
 import argparse
@@ -8,33 +8,115 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 for _p in (str(ROOT), str(ROOT / "scripts")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from astra_backend.exchanges.base import canonical_base
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
+
+_SUPPORTED_VENUES = ("okx", "binance", "gate")
+
+
+def _http_get_json(
+    hosts: Sequence[str],
+    path: str,
+    params: Dict[str, Any],
+    timeout: float = 8.0,
+    headers: Optional[Dict[str, str]] = None,
+) -> Any:
+    qs = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
+    hdrs = {"User-Agent": "Mozilla/5.0", **(headers or {})}
+    for host in hosts:
+        url = f"{host.rstrip('/')}{path}?{qs}" if qs else f"{host.rstrip('/')}{path}"
+        try:
+            req = urllib.request.Request(url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            continue
+    return None
 
 
 def _okx_public_json(path: str, params: Dict[str, Any], timeout: float = 8.0, *, simulated: bool = False) -> List[Any]:
-    qs = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
-    headers = {"User-Agent": "Mozilla/5.0"}
-    if simulated:
-        headers["x-simulated-trading"] = "1"
-    for host in ("https://openapi.okx.com", "https://www.okx.com"):
-        url = f"{host}{path}?{qs}" if qs else f"{host}{path}"
-        try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-            if isinstance(payload, dict) and payload.get("code") == "0":
-                data = payload.get("data")
-                return list(data) if isinstance(data, list) else []
-        except Exception:
-            continue
+    headers = {"x-simulated-trading": "1"} if simulated else None
+    payload = _http_get_json(
+        ("https://openapi.okx.com", "https://www.okx.com"),
+        path,
+        params,
+        timeout=timeout,
+        headers=headers,
+    )
+    if isinstance(payload, dict) and payload.get("code") == "0":
+        data = payload.get("data")
+        return list(data) if isinstance(data, list) else []
     return []
+
+
+def _binance_public_json(path: str, params: Dict[str, Any], timeout: float = 8.0, *, testnet: bool = False) -> List[Any]:
+    hosts = ("https://testnet.binancefuture.com",) if testnet else ("https://fapi.binance.com",)
+    payload = _http_get_json(hosts, path, params, timeout=timeout)
+    return list(payload) if isinstance(payload, list) else []
+
+
+def _gate_public_json(path: str, params: Dict[str, Any], timeout: float = 8.0, *, testnet: bool = False) -> List[Any]:
+    hosts = ("https://fx-api-testnet.gateio.ws/api/v4",) if testnet else ("https://api.gateio.ws/api/v4",)
+    payload = _http_get_json(hosts, path, params, timeout=timeout)
+    return list(payload) if isinstance(payload, list) else []
+
+
+def _binance_symbol(inst_id: str) -> str:
+    return f"{canonical_base(inst_id)}USDT"
+
+
+def _gate_contract(inst_id: str) -> str:
+    return f"{canonical_base(inst_id)}_USDT"
+
+
+def _lower_interval(bar: str) -> str:
+    b = str(bar or "15m").strip()
+    if b in {"1M", "1W", "1D", "1d"}:
+        return "1d" if b in {"1D", "1d"} else b.lower()
+    return b.lower()
+
+
+def _paginate_backwards(
+    *,
+    max_pages: int,
+    cutoff_ms: int,
+    fetch_page: Callable[[int, Optional[int]], List[Any]],
+    extract_ts_record: Callable[[Any], Optional[Tuple[int, Any]]],
+    use_sleep: bool,
+) -> List[Any]:
+    seen: Dict[int, Any] = {}
+    cursor: Optional[int] = None
+    for page in range(max_pages):
+        rows = fetch_page(page, cursor)
+        if not rows:
+            break
+        oldest_ts: Optional[int] = None
+        added = 0
+        for row in rows:
+            parsed = extract_ts_record(row)
+            if parsed is None:
+                continue
+            ts_ms, rec = parsed
+            oldest_ts = ts_ms if oldest_ts is None else min(oldest_ts, ts_ms)
+            if ts_ms not in seen:
+                added += 1
+            seen[ts_ms] = rec
+        if oldest_ts is None or oldest_ts <= cutoff_ms or added == 0:
+            break
+        next_cursor = oldest_ts - 1
+        if cursor is not None and next_cursor >= cursor:
+            break
+        cursor = next_cursor
+        if use_sleep:
+            time.sleep(0.08)
+    return [seen[k] for k in sorted(seen.keys()) if k >= cutoff_ms]
 
 
 def fetch_paginated_okx_candles(
@@ -52,19 +134,20 @@ def fetch_paginated_okx_candles(
     cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
     seen: Dict[int, List[Any]] = {}
     after: Optional[str] = None
+    history_path = "/api/v5/market/history-mark-price-candles" if mark else "/api/v5/market/history-candles"
+    recent_path = "/api/v5/market/mark-price-candles" if mark else "/api/v5/market/candles"
 
     for page in range(max_pages):
         params: Dict[str, Any] = {"instId": inst_id, "bar": bar, "limit": 100}
         if after is not None:
             params["after"] = after
-        history_path = "/api/v5/market/history-mark-price-candles" if mark else "/api/v5/market/history-candles"
-        recent_path = "/api/v5/market/mark-price-candles" if mark else "/api/v5/market/candles"
         rows = req(recent_path if page == 0 else history_path, params)
         if not rows and page == 0:
             rows = req(history_path, params)
         if not rows:
             break
         oldest_ts = None
+        added = 0
         for c in rows:
             try:
                 ts_ms = int(c[0])
@@ -75,11 +158,14 @@ def fetch_paginated_okx_candles(
                 rec = [ts_ms, float(c[1]), float(c[2]), float(c[3]), float(c[4]), volume]
             except (ValueError, TypeError, IndexError):
                 continue
+            if ts_ms not in seen:
+                added += 1
             seen[ts_ms] = rec
-        if oldest_ts is None or oldest_ts <= cutoff_ms or str(oldest_ts) == after or len(rows) < 50:
+        if oldest_ts is None or oldest_ts <= cutoff_ms or str(oldest_ts) == after or added == 0:
             break
         after = str(oldest_ts)
-        time.sleep(0.08)
+        if request_fn is None:
+            time.sleep(0.08)
 
     return [seen[k] for k in sorted(seen.keys()) if k >= cutoff_ms]
 
@@ -105,6 +191,7 @@ def fetch_okx_funding_history(
         if not rows:
             break
         oldest = None
+        added = 0
         for r in rows:
             try:
                 ts_ms = int(r.get("fundingTime") or 0)
@@ -112,14 +199,313 @@ def fetch_okx_funding_history(
                 continue
             if ts_ms <= 0:
                 continue
+            if ts_ms not in by_ts:
+                added += 1
             by_ts[ts_ms] = r
             if oldest is None or ts_ms < oldest:
                 oldest = ts_ms
-        if oldest is None or oldest <= cutoff_ms or len(rows) < 50:
+        if oldest is None or oldest <= cutoff_ms or added == 0:
             break
         after = str(oldest)
-        time.sleep(0.08)
+        if request_fn is None:
+            time.sleep(0.08)
     return [by_ts[k] for k in sorted(by_ts.keys()) if k >= cutoff_ms]
+
+
+def fetch_okx_oi_history(
+    inst_id: str,
+    bar: str = "1H",
+    *,
+    days: int = 90,
+    max_pages: int = 30,
+    request_fn=None,
+) -> List[Dict[str, Any]]:
+    """拉取 OKX 历史持仓量 (OI USD) 序列。"""
+    req = request_fn or _okx_public_json
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+
+    def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
+        params: Dict[str, Any] = {"instId": inst_id, "period": bar, "limit": 100}
+        if cursor is not None:
+            params["end"] = str(cursor)
+        return req("/api/v5/rubik/stat/contracts/open-interest-history", params)
+
+    def parse_row(row: Any) -> Optional[Tuple[int, Dict[str, Any]]]:
+        try:
+            if isinstance(row, dict):
+                ts_ms = int(row.get("ts_ms") or row.get("ts") or 0)
+                oi_usd = float(row.get("oi_usd") or row.get("oiUsd") or row.get("oi") or 0.0)
+            else:
+                ts_ms = int(row[0])
+                oi_usd = float(row[3] if len(row) > 3 else row[1])
+        except (TypeError, ValueError, IndexError):
+            return None
+        if ts_ms <= 0:
+            return None
+        return ts_ms, {"ts_ms": ts_ms, "oi_usd": oi_usd}
+
+    return _paginate_backwards(
+        max_pages=max_pages,
+        cutoff_ms=cutoff_ms,
+        fetch_page=fetch_page,
+        extract_ts_record=parse_row,
+        use_sleep=request_fn is None,
+    )
+
+
+def fetch_paginated_binance_candles(
+    inst_id: str,
+    bar: str = "1H",
+    *,
+    days: int = 90,
+    max_pages: int = 120,
+    mark: bool = False,
+    request_fn=None,
+) -> List[List[Any]]:
+    """分页拉取 Binance USD-M Futures 历史 K 线或标记价格 K 线。"""
+    req = request_fn or _binance_public_json
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    path = "/fapi/v1/markPriceKlines" if mark else "/fapi/v1/klines"
+    symbol = _binance_symbol(inst_id)
+    interval = _lower_interval(bar)
+
+    def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
+        params: Dict[str, Any] = {"symbol": symbol, "interval": interval, "limit": 1500}
+        if cursor is not None:
+            params["endTime"] = int(cursor)
+        return req(path, params)
+
+    def parse_row(c: Any) -> Optional[Tuple[int, List[Any]]]:
+        try:
+            ts_ms = int(c[0])
+            if len(c) > 6 and int(c[6]) > now_ms:
+                return None
+            vol = 0.0 if mark or len(c) <= 5 else float(c[5])
+            return ts_ms, [ts_ms, float(c[1]), float(c[2]), float(c[3]), float(c[4]), vol]
+        except (TypeError, ValueError, IndexError):
+            return None
+
+    return _paginate_backwards(
+        max_pages=max_pages,
+        cutoff_ms=cutoff_ms,
+        fetch_page=fetch_page,
+        extract_ts_record=parse_row,
+        use_sleep=request_fn is None,
+    )
+
+
+def fetch_binance_funding_history(
+    inst_id: str,
+    *,
+    days: int = 90,
+    max_pages: int = 20,
+    request_fn=None,
+) -> List[Dict[str, Any]]:
+    """拉取 Binance Futures 历史资金费率。"""
+    req = request_fn or _binance_public_json
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    symbol = _binance_symbol(inst_id)
+
+    def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
+        params: Dict[str, Any] = {"symbol": symbol, "limit": 1000}
+        if cursor is not None:
+            params["endTime"] = int(cursor)
+        return req("/fapi/v1/fundingRate", params)
+
+    def parse_row(r: Any) -> Optional[Tuple[int, Dict[str, Any]]]:
+        try:
+            ts_ms = int(r["fundingTime"])
+            rate = float(r["fundingRate"])
+        except (TypeError, ValueError, KeyError):
+            return None
+        if ts_ms <= 0:
+            return None
+        return ts_ms, {"ts_ms": ts_ms, "funding_rate": rate, "realized_rate": rate}
+
+    return _paginate_backwards(
+        max_pages=max_pages,
+        cutoff_ms=cutoff_ms,
+        fetch_page=fetch_page,
+        extract_ts_record=parse_row,
+        use_sleep=request_fn is None,
+    )
+
+
+def fetch_binance_oi_history(
+    inst_id: str,
+    bar: str = "1h",
+    *,
+    days: int = 30,
+    max_pages: int = 20,
+    request_fn=None,
+) -> List[Dict[str, Any]]:
+    """拉取 Binance Futures 历史未平仓合约价值 (OI USD)。"""
+    req = request_fn or _binance_public_json
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    symbol = _binance_symbol(inst_id)
+    period = _lower_interval(bar)
+
+    def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
+        params: Dict[str, Any] = {"symbol": symbol, "period": period, "limit": 500}
+        if cursor is not None:
+            params["endTime"] = int(cursor)
+        return req("/futures/data/openInterestHist", params)
+
+    def parse_row(r: Any) -> Optional[Tuple[int, Dict[str, Any]]]:
+        try:
+            ts_ms = int(r.get("timestamp") or 0)
+            oi_usd = float(r.get("sumOpenInterestValue") or r.get("sumOpenInterest") or 0.0)
+        except (TypeError, ValueError, AttributeError):
+            return None
+        if ts_ms <= 0:
+            return None
+        return ts_ms, {"ts_ms": ts_ms, "oi_usd": oi_usd}
+
+    return _paginate_backwards(
+        max_pages=max_pages,
+        cutoff_ms=cutoff_ms,
+        fetch_page=fetch_page,
+        extract_ts_record=parse_row,
+        use_sleep=request_fn is None,
+    )
+
+
+def fetch_paginated_gate_candles(
+    inst_id: str,
+    bar: str = "1H",
+    *,
+    days: int = 90,
+    max_pages: int = 120,
+    mark: bool = False,
+    request_fn=None,
+) -> List[List[Any]]:
+    """分页拉取 Gate.io USDT 永续 K 线或标记价格 K 线。"""
+    req = request_fn or _gate_public_json
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    base_contract = _gate_contract(inst_id)
+    contract = f"mark_{base_contract}" if mark else base_contract
+    interval = _lower_interval(bar)
+
+    def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
+        params: Dict[str, Any] = {"contract": contract, "interval": interval, "limit": 1000}
+        if cursor is not None:
+            params["to"] = int(cursor // 1000)
+        return req("/futures/usdt/candlesticks", params)
+
+    def parse_row(r: Any) -> Optional[Tuple[int, List[Any]]]:
+        try:
+            if isinstance(r, dict):
+                t_raw = int(r["t"])
+                ts_ms = t_raw * 1000 if t_raw < 1_000_000_000_000 else t_raw
+                vol = 0.0 if mark else float(r.get("v") or 0.0)
+                return ts_ms, [ts_ms, float(r["o"]), float(r["h"]), float(r["l"]), float(r["c"]), vol]
+            t_raw = int(r[0])
+            ts_ms = t_raw * 1000 if t_raw < 1_000_000_000_000 else t_raw
+            vol = 0.0 if mark or len(r) <= 5 else float(r[5])
+            return ts_ms, [ts_ms, float(r[1]), float(r[2]), float(r[3]), float(r[4]), vol]
+        except (TypeError, ValueError, KeyError, IndexError):
+            return None
+
+    return _paginate_backwards(
+        max_pages=max_pages,
+        cutoff_ms=cutoff_ms,
+        fetch_page=fetch_page,
+        extract_ts_record=parse_row,
+        use_sleep=request_fn is None,
+    )
+
+
+def fetch_gate_funding_history(
+    inst_id: str,
+    *,
+    days: int = 90,
+    max_pages: int = 20,
+    request_fn=None,
+) -> List[Dict[str, Any]]:
+    """拉取 Gate.io USDT 永续历史资金费率。"""
+    req = request_fn or _gate_public_json
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    contract = _gate_contract(inst_id)
+
+    def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
+        params: Dict[str, Any] = {"contract": contract, "limit": 1000}
+        if cursor is not None:
+            params["to"] = int(cursor // 1000)
+        return req("/futures/usdt/funding_rate", params)
+
+    def parse_row(r: Any) -> Optional[Tuple[int, Dict[str, Any]]]:
+        try:
+            t_raw = int(r.get("t") or 0)
+            ts_ms = t_raw * 1000 if t_raw < 1_000_000_000_000 else t_raw
+            rate = float(r.get("r"))
+        except (TypeError, ValueError, AttributeError):
+            return None
+        if ts_ms <= 0:
+            return None
+        return ts_ms, {"ts_ms": ts_ms, "funding_rate": rate, "realized_rate": rate}
+
+    return _paginate_backwards(
+        max_pages=max_pages,
+        cutoff_ms=cutoff_ms,
+        fetch_page=fetch_page,
+        extract_ts_record=parse_row,
+        use_sleep=request_fn is None,
+    )
+
+
+def fetch_gate_oi_history(
+    inst_id: str,
+    bar: str = "1H",
+    *,
+    days: int = 30,
+    max_pages: int = 20,
+    request_fn=None,
+) -> List[Dict[str, Any]]:
+    """拉取 Gate.io USDT 永续历史持仓量 (OI USD)。"""
+    req = request_fn or _gate_public_json
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    contract = _gate_contract(inst_id)
+    interval = _lower_interval(bar)
+
+    def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
+        params: Dict[str, Any] = {"contract": contract, "interval": interval, "limit": 100}
+        if cursor is not None:
+            params["to"] = int(cursor // 1000)
+        return req("/futures/usdt/contract_stats", params)
+
+    def parse_row(r: Any) -> Optional[Tuple[int, Dict[str, Any]]]:
+        try:
+            t_raw = int(r.get("time") or r.get("t") or 0)
+            ts_ms = t_raw * 1000 if t_raw < 1_000_000_000_000 else t_raw
+            oi_usd = float(r.get("open_interest_usd") or r.get("open_interest") or 0.0)
+        except (TypeError, ValueError, AttributeError):
+            return None
+        if ts_ms <= 0:
+            return None
+        return ts_ms, {"ts_ms": ts_ms, "oi_usd": oi_usd}
+
+    return _paginate_backwards(
+        max_pages=max_pages,
+        cutoff_ms=cutoff_ms,
+        fetch_page=fetch_page,
+        extract_ts_record=parse_row,
+        use_sleep=request_fn is None,
+    )
+
+
+def _venue_key(venue: str, environment: str) -> str:
+    if venue == "okx":
+        return "okx-demo" if environment == "demo" else "okx"
+    if venue == "binance":
+        return "binance-testnet" if environment == "demo" else "binance"
+    return "gate-testnet" if environment == "demo" else "gate"
 
 
 def ingest_universe_history(
@@ -130,47 +516,80 @@ def ingest_universe_history(
     days: int = 90,
     include_funding: bool = True,
     include_mark: bool = False,
+    include_oi: bool = False,
+    oi_bar: str = "1H",
+    venue: str = "okx",
     environment: str = "live",
     request_fn=None,
 ) -> Dict[str, Any]:
-    """批量抓取标的池多周期 K 线与资金费率存入本地 SQLite Replay Warehouse。"""
+    """批量抓取标的池多周期 K 线、标记价、资金费率与 OI 存入本地 SQLite Replay Warehouse。"""
+    v = str(venue or "okx").strip().lower()
+    if v not in _SUPPORTED_VENUES:
+        raise ValueError(f"Unsupported venue {venue!r}; expected one of {_SUPPORTED_VENUES}")
     if environment not in {"live", "demo"}:
-        raise ValueError("OKX environment must be live or demo")
-    venue = "okx-demo" if environment == "demo" else "okx"
-    if request_fn is None and environment == "demo":
-        def request_fn(path, params):
-            return _okx_public_json(path, params, simulated=True)
+        raise ValueError("Environment must be live or demo")
+
+    venue_key = _venue_key(v, environment)
+    req_fn = request_fn
+    if req_fn is None and environment == "demo":
+        if v == "okx":
+            def req_fn(path, params):
+                return _okx_public_json(path, params, simulated=True)
+        elif v == "binance":
+            def req_fn(path, params):
+                return _binance_public_json(path, params, testnet=True)
+        else:
+            def req_fn(path, params):
+                return _gate_public_json(path, params, testnet=True)
+
     wh = warehouse or MarketReplayWarehouse(DEFAULT_DB_PATH)
     if symbols is None:
         from instrument_pool import load_instruments
         symbols = [item["instId"] for item in load_instruments() if item.get("instId")]
 
-    summary: Dict[str, Any] = {"days": int(days), "environment": environment, "symbols": {}}
+    fetchers = {
+        "okx": (fetch_paginated_okx_candles, fetch_okx_funding_history, fetch_okx_oi_history),
+        "binance": (fetch_paginated_binance_candles, fetch_binance_funding_history, fetch_binance_oi_history),
+        "gate": (fetch_paginated_gate_candles, fetch_gate_funding_history, fetch_gate_oi_history),
+    }
+    candle_fn, funding_fn, oi_fn = fetchers[v]
+
+    summary: Dict[str, Any] = {
+        "venue": venue_key,
+        "days": int(days),
+        "environment": environment,
+        "symbols": {},
+    }
     for sym in symbols:
         sym_stat: Dict[str, int] = {}
         for bar in bars:
-            candles = fetch_paginated_okx_candles(sym, bar=bar, days=days, request_fn=request_fn)
-            sym_stat[f"candles_{bar.lower()}"] = wh.ingest_candles(venue, sym, bar, candles)
+            candles = candle_fn(sym, bar=bar, days=days, request_fn=req_fn)
+            sym_stat[f"candles_{bar.lower()}"] = wh.ingest_candles(venue_key, sym, bar, candles)
             if include_mark:
-                marks = fetch_paginated_okx_candles(sym, bar=bar, days=days, mark=True, request_fn=request_fn)
-                sym_stat[f"marks_{bar.lower()}"] = wh.ingest_candles(f"{venue}-mark", sym, bar, marks)
+                marks = candle_fn(sym, bar=bar, days=days, mark=True, request_fn=req_fn)
+                sym_stat[f"marks_{bar.lower()}"] = wh.ingest_candles(f"{venue_key}-mark", sym, bar, marks)
         if include_funding:
-            funding = fetch_okx_funding_history(sym, days=days, request_fn=request_fn)
-            sym_stat["funding"] = wh.ingest_funding_history(venue, sym, funding)
+            funding = funding_fn(sym, days=days, request_fn=req_fn)
+            sym_stat["funding"] = wh.ingest_funding_history(venue_key, sym, funding)
+        if include_oi:
+            oi_rows = oi_fn(sym, bar=oi_bar, days=days, request_fn=req_fn)
+            sym_stat[f"oi_{oi_bar.lower()}"] = wh.ingest_oi_history(venue_key, sym, oi_bar, oi_rows)
         summary["symbols"][sym] = sym_stat
     return summary
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Ingest 90-180d OKX history into MarketReplayWarehouse")
+    parser = argparse.ArgumentParser(description="Ingest 90-180d multi-venue history into MarketReplayWarehouse")
+    parser.add_argument("--venue", choices=_SUPPORTED_VENUES, default="okx", help="Target exchange venue")
     parser.add_argument("--days", type=int, default=90, help="Lookback days (default 90)")
     parser.add_argument("--bars", default="15m,1H,4H", help="Comma-separated bars")
     parser.add_argument("--symbols", default="", help="Comma-separated instIds (empty = pool)")
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH), help="Warehouse SQLite path")
     parser.add_argument("--environment", choices=("live", "demo"), default="live")
-    parser.add_argument("--mark-prices", action="store_true", help="Store separate OKX mark-price candles")
+    parser.add_argument("--mark-prices", action="store_true", help="Store separate mark-price candles")
     parser.add_argument("--incremental", action="store_true", help="Incremental tail sync (capped at 7d)")
-    parser.add_argument("--oi-history", action="store_true", help="Trigger OI snapshot sync along with candles")
+    parser.add_argument("--oi-history", action="store_true", help="Ingest historical Open Interest (USD) series")
+    parser.add_argument("--oi-bar", default="1H", help="OI granularity (default 1H)")
     args = parser.parse_args()
 
     wh = MarketReplayWarehouse(Path(args.db))
@@ -178,8 +597,15 @@ def main() -> None:
     bars = [b.strip() for b in args.bars.split(",") if b.strip()]
     eff_days = min(int(args.days), 7) if args.incremental else int(args.days)
     res = ingest_universe_history(
-        wh, symbols=syms, bars=bars, days=eff_days,
-        include_mark=args.mark_prices, environment=args.environment,
+        wh,
+        symbols=syms,
+        bars=bars,
+        days=eff_days,
+        include_mark=args.mark_prices,
+        include_oi=args.oi_history,
+        oi_bar=args.oi_bar,
+        venue=args.venue,
+        environment=args.environment,
     )
     res["incremental"] = bool(args.incremental)
     res["oi_history_requested"] = bool(args.oi_history)

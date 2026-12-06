@@ -40,9 +40,143 @@ class ReplayMetrics:
     trigger_price_source: str = "last_trade"
     funding_events_used: int = 0
     funding_symbols_supplied: int = 0
+    fees_usdt: float = 0.0
+    funding_usdt: float = 0.0
+    action_counts: Dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+def dispatch_sandbox_signals(
+    adapter: SandboxExchangeAdapter,
+    signals: Optional[List[Dict[str, Any]]],
+    action_counts: Dict[str, int],
+    *,
+    entries_only: bool = False,
+) -> List[Dict[str, Any]]:
+    """Execute replay/shadow signals in stage order (cancel -> manage -> entry) and return reversal watches."""
+    if not signals:
+        return []
+    cancels: List[Dict[str, Any]] = []
+    manages: List[Dict[str, Any]] = []
+    entries: List[Dict[str, Any]] = []
+    for sig in signals:
+        if not isinstance(sig, dict):
+            continue
+        act_u = str(sig.get("action") or "").strip().upper()
+        if act_u in {"CANCEL", "CANCEL_ORDER"}:
+            if not entries_only:
+                cancels.append(sig)
+        elif act_u in {"CLOSE_MARKET", "REDUCE_PARTIAL", "UPDATE_SL", "UPDATE_TP", "UPDATE_SL_TP", "AMEND_PROTECTION"}:
+            if not entries_only:
+                manages.append(sig)
+        else:
+            entries.append(sig)
+
+    cancel_fn = getattr(adapter, "cancel_order", None)
+    for sig in cancels:
+        sym = sig.get("symbol") or sig.get("instId") or sig.get("asset")
+        if not sym or not callable(cancel_fn):
+            continue
+        res = cancel_fn(
+            sym,
+            order_id=sig.get("order_id") or sig.get("ordId"),
+            client_order_id=sig.get("client_order_id"),
+        )
+        if isinstance(res, dict) and res.get("cancelled"):
+            action_counts["CANCEL_ORDER"] = action_counts.get("CANCEL_ORDER", 0) + 1
+
+    closed_for_reeval: List[Dict[str, Any]] = []
+    close_fn = getattr(adapter, "fast_close_position", None)
+    reduce_fn = getattr(adapter, "reduce_position", None)
+    amend_fn = getattr(adapter, "amend_protection", None)
+
+    for sig in manages:
+        sym = sig.get("symbol") or sig.get("instId") or sig.get("asset")
+        if not sym or canonical_base(sym) not in adapter._bar_bases:
+            continue
+        act_u = str(sig.get("action") or "").strip().upper()
+        pos_side = sig.get("pos_side")
+        if act_u == "CLOSE_MARKET" and callable(close_fn):
+            try:
+                close_res = close_fn(
+                    sym,
+                    pos_side=pos_side,
+                    exit_reason=str(sig.get("exit_reason") or "AI_CLOSE_MARKET"),
+                )
+                if close_res.get("result"):
+                    action_counts["CLOSE_MARKET"] = action_counts.get("CLOSE_MARKET", 0) + 1
+                    if sig.get("reversal_watch"):
+                        closed_for_reeval.append({
+                            "symbol": sym,
+                            "instId": sym,
+                            "base": canonical_base(sym),
+                            "closed_side": pos_side or close_res["result"][0].get("pos_side"),
+                            "reason": sig.get("reason", ""),
+                            "invalidation_triggered": bool(sig.get("invalidation_triggered")),
+                        })
+            except ValueError:
+                pass
+        elif act_u == "REDUCE_PARTIAL" and callable(reduce_fn):
+            red_res = reduce_fn(
+                sym,
+                pos_side=pos_side,
+                reduce_pct=sig.get("reduce_pct"),
+                contracts=sig.get("contracts"),
+                exit_reason=str(sig.get("exit_reason") or "AI_REDUCE_PARTIAL"),
+            )
+            if isinstance(red_res, dict) and red_res.get("reduced"):
+                action_counts["REDUCE_PARTIAL"] = action_counts.get("REDUCE_PARTIAL", 0) + 1
+        elif act_u in {"UPDATE_SL", "UPDATE_TP", "UPDATE_SL_TP", "AMEND_PROTECTION"} and callable(amend_fn):
+            changed = amend_fn(
+                sym,
+                pos_side=pos_side,
+                sl_px=sig.get("stop_loss_price") or sig.get("sl_px") or sig.get("suggested_sl_price"),
+                tp_px=sig.get("take_profit_price") or sig.get("tp_px") or sig.get("suggested_tp2_price"),
+                tp1_px=sig.get("tp1_px") or sig.get("suggested_tp1_price"),
+                tighten_only=bool(sig.get("tighten_only", False)),
+            )
+            if changed:
+                action_counts[act_u] = action_counts.get(act_u, 0) + 1
+
+    for sig in entries:
+        sym = sig.get("symbol") or sig.get("instId") or sig.get("asset")
+        if not sym or canonical_base(sym) not in adapter._bar_bases:
+            continue
+        act_u = str(sig.get("action", "")).upper()
+        side = sig.get("side") or ("buy" if ("BUY" in act_u or "LONG" in act_u) else "sell")
+        contracts = float(sig.get("contracts") or sig.get("size") or 0.1)
+        price = float(sig.get("price") or sig.get("entry_price") or 0.0)
+        order_type = str(sig.get("order_type", "market") or "market").strip().lower()
+        pos_side = sig.get("pos_side") or ("long" if side == "buy" else "short")
+        tp_px = sig.get("take_profit_price") or sig.get("tp_px")
+        sl_px = sig.get("stop_loss_price") or sig.get("sl_px")
+
+        adapter.place_order(
+            symbol=sym,
+            side=side,
+            contracts=contracts,
+            price=price if order_type in ("limit", "post_only") else None,
+            order_type=order_type,
+            pos_side=pos_side,
+            leverage=sig.get("leverage", 3.0),
+            margin_mode=sig.get("margin_mode"),
+            atr=sig.get("atr", 0.0),
+            initial_sl_px=float(sl_px) if sl_px else 0.0,
+            tp1_px=float(sig.get("tp1_px") or 0.0),
+            scale_out_ratio=float(sig.get("scale_out_ratio") or 0.35),
+            be_offset_pct=float(sig.get("be_offset_pct") or 0.0030),
+            time_stop_hours=float(sig.get("time_stop_hours") or 0.0),
+            attached_tp_px=float(tp_px) if tp_px else None,
+            attached_sl_px=float(sl_px) if sl_px else None,
+            expires_at_ms=sig.get("expires_at_ms"),
+            max_hold_ms=sig.get("max_hold_ms"),
+        )
+        action_key = "STAGE5_REEVAL_ENTRY" if entries_only else "ENTRY_ORDER"
+        action_counts[action_key] = action_counts.get(action_key, 0) + 1
+
+    return closed_for_reeval
 
 
 class PointInTimeReplayEngine:
@@ -55,6 +189,8 @@ class PointInTimeReplayEngine:
         taker_fee: float = 0.0005,
         slippage: float = 0.0002,
         stop_slippage: Optional[float] = None,
+        instrument_specs: Optional[Dict[str, Dict[str, Any]]] = None,
+        margin_mode: str = "isolated",
     ) -> None:
         self.adapter = SandboxExchangeAdapter(
             initial_balance=initial_balance,
@@ -62,6 +198,20 @@ class PointInTimeReplayEngine:
             taker_fee=taker_fee,
             slippage=slippage,
             stop_slippage=stop_slippage,
+            instrument_specs=instrument_specs,
+            margin_mode=margin_mode,
+        )
+
+    def _dispatch_signal_list(
+        self,
+        signals: Optional[List[Dict[str, Any]]],
+        action_counts: Dict[str, int],
+        *,
+        entries_only: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Execute replay signals in stage order (cancel -> manage -> entry) and return reversal watches."""
+        return dispatch_sandbox_signals(
+            self.adapter, signals, action_counts, entries_only=entries_only,
         )
 
     def run_replay(
@@ -72,6 +222,7 @@ class PointInTimeReplayEngine:
         *,
         mark_candles: Optional[Dict[str, List[List[Any]]]] = None,
         funding_by_symbol: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        post_close_reeval_fn: Optional[Callable[[SandboxExchangeAdapter, int, List[Dict[str, Any]]], Optional[List[Dict[str, Any]]]]] = None,
     ) -> ReplayMetrics:
         """Run step-by-step point-in-time replay.
 
@@ -123,6 +274,7 @@ class PointInTimeReplayEngine:
         peak_equity = self.adapter.initial_balance
         max_drawdown = 0.0
         equity_snapshots: List[float] = [self.adapter.initial_balance]
+        action_counts: Dict[str, int] = {}
 
         for ts in sorted_ts:
             # Build current snapshot across active instruments
@@ -151,40 +303,11 @@ class PointInTimeReplayEngine:
 
             # 2. Invoke strategy (isolated from future data: adapter only returns data <= ts)
             signals = strategy_step_fn(self.adapter, ts)
-            if signals:
-                for sig in signals:
-                    sym = sig.get("symbol") or sig.get("asset")
-                    act_u = str(sig.get("action", "")).upper()
-                    side = sig.get("side") or ("buy" if ("BUY" in act_u or "LONG" in act_u) else "sell")
-                    contracts = float(sig.get("contracts") or sig.get("size") or 0.1)
-                    price = float(sig.get("price") or sig.get("entry_price") or 0.0)
-                    order_type = sig.get("order_type", "market")
-                    pos_side = sig.get("pos_side") or ("long" if side == "buy" else "short")
-                    tp_px = sig.get("take_profit_price") or sig.get("tp_px")
-                    sl_px = sig.get("stop_loss_price") or sig.get("sl_px")
-
-                    if canonical_base(sym) not in self.adapter._bar_bases:
-                        continue
-
-                    self.adapter.place_order(
-                        symbol=sym,
-                        side=side,
-                        contracts=contracts,
-                        price=price if order_type == "limit" else None,
-                        order_type=order_type,
-                        pos_side=pos_side,
-                        leverage=sig.get("leverage", 3.0),
-                        atr=sig.get("atr", 0.0),
-                        initial_sl_px=float(sl_px) if sl_px else 0.0,
-                        tp1_px=float(sig.get("tp1_px") or 0.0),
-                        scale_out_ratio=float(sig.get("scale_out_ratio") or 0.35),
-                        be_offset_pct=float(sig.get("be_offset_pct") or 0.0030),
-                        time_stop_hours=float(sig.get("time_stop_hours") or 0.0),
-                        attached_tp_px=float(tp_px) if tp_px else None,
-                        attached_sl_px=float(sl_px) if sl_px else None,
-                        expires_at_ms=sig.get("expires_at_ms"),
-                        max_hold_ms=sig.get("max_hold_ms"),
-                    )
+            closed_for_reeval = self._dispatch_signal_list(signals, action_counts, entries_only=False)
+            if closed_for_reeval and post_close_reeval_fn is not None:
+                reeval_signals = post_close_reeval_fn(self.adapter, ts, closed_for_reeval)
+                if reeval_signals:
+                    self._dispatch_signal_list(reeval_signals, action_counts, entries_only=True)
 
             # 3. Track Equity Curve & Drawdown
             current_eq = self.adapter.equity
@@ -241,6 +364,9 @@ class PointInTimeReplayEngine:
         else:
             avg_r = 1.0 if winning else 0.0
 
+        fees_usdt = round(sum(float(t.get("fee", 0.0)) + float(t.get("entry_fee", 0.0)) for t in trades), 6)
+        funding_usdt = round(sum(float(t.get("funding_paid_usd", 0.0)) for t in trades), 6)
+
         return ReplayMetrics(
             total_trades=total_trades,
             winning_trades=len(winning),
@@ -260,4 +386,7 @@ class PointInTimeReplayEngine:
             trigger_price_source="mark" if mark_candles is not None else "last_trade",
             funding_events_used=next_event,
             funding_symbols_supplied=sum(bool(rows) for rows in (funding_by_symbol or {}).values()),
+            fees_usdt=fees_usdt,
+            funding_usdt=funding_usdt,
+            action_counts=action_counts,
         )

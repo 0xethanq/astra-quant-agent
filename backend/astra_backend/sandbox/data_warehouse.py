@@ -1,10 +1,11 @@
 """Local historical K-Line candle data warehouse for point-in-time backtesting."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / "data"
@@ -19,10 +20,15 @@ class CandleWarehouse:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
-    def _get_conn(self) -> sqlite3.Connection:
+    @contextmanager
+    def _get_conn(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=15.0)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self._get_conn() as conn:
@@ -90,10 +96,31 @@ class CandleWarehouse:
                     created_ts_ms INTEGER NOT NULL,
                     response_json TEXT NOT NULL,
                     latency_ms INTEGER DEFAULT 0,
+                    schema_version TEXT DEFAULT 'legacy',
+                    prompt_tokens INTEGER DEFAULT 0,
+                    completion_tokens INTEGER DEFAULT 0,
+                    total_tokens INTEGER DEFAULT 0,
+                    cost_usd REAL DEFAULT 0.0,
+                    cache_key_version INTEGER DEFAULT 1,
                     PRIMARY KEY(prompt_hash, model)
                 )
                 """
             )
+            existing_cols = {
+                str(row["name"])
+                for row in conn.execute("PRAGMA table_info(llm_replay_cache)").fetchall()
+            }
+            migrations = (
+                ("schema_version", "TEXT DEFAULT 'legacy'"),
+                ("prompt_tokens", "INTEGER DEFAULT 0"),
+                ("completion_tokens", "INTEGER DEFAULT 0"),
+                ("total_tokens", "INTEGER DEFAULT 0"),
+                ("cost_usd", "REAL DEFAULT 0.0"),
+                ("cache_key_version", "INTEGER DEFAULT 1"),
+            )
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE llm_replay_cache ADD COLUMN {col_name} {col_def}")
 
     def ingest_candles(self, venue: str, symbol: str, bar: str, rows: List[List[Any]]) -> int:
         """Upsert a list of candles [[ts_ms, open, high, low, close, volume], ...] idempotently."""
@@ -368,19 +395,41 @@ class CandleWarehouse:
                 return None
             return {"ts_ms": int(row["ts_ms"]), "symbol": row["symbol"], "payload": payload}
 
-    def get_cached_llm_response(self, prompt_hash: str, model: str) -> Optional[Dict[str, Any]]:
+    def get_cached_llm_response(
+        self,
+        prompt_hash: str,
+        model: str,
+        *,
+        schema_version: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        sql = [
+            "SELECT response_json, latency_ms, created_ts_ms, schema_version, "
+            "prompt_tokens, completion_tokens, total_tokens, cost_usd, cache_key_version "
+            "FROM llm_replay_cache WHERE prompt_hash = ? AND model = ?"
+        ]
+        params: List[Any] = [str(prompt_hash), str(model)]
+        if schema_version is not None:
+            sql.append("AND COALESCE(schema_version, 'legacy') = ?")
+            params.append(str(schema_version))
         with self._get_conn() as conn:
-            row = conn.execute(
-                "SELECT response_json, latency_ms, created_ts_ms FROM llm_replay_cache WHERE prompt_hash = ? AND model = ?",
-                (str(prompt_hash), str(model)),
-            ).fetchone()
+            row = conn.execute(" ".join(sql), params).fetchone()
             if not row:
                 return None
             try:
                 resp = json.loads(row["response_json"])
             except Exception:
                 return None
-            return {"response": resp, "latency_ms": int(row["latency_ms"] or 0), "created_ts_ms": int(row["created_ts_ms"] or 0)}
+            return {
+                "response": resp,
+                "latency_ms": int(row["latency_ms"] or 0),
+                "created_ts_ms": int(row["created_ts_ms"] or 0),
+                "schema_version": str(row["schema_version"] or "legacy"),
+                "prompt_tokens": int(row["prompt_tokens"] or 0),
+                "completion_tokens": int(row["completion_tokens"] or 0),
+                "total_tokens": int(row["total_tokens"] or 0),
+                "cost_usd": float(row["cost_usd"] or 0.0),
+                "cache_key_version": int(row["cache_key_version"] or 1),
+            }
 
     def put_cached_llm_response(
         self,
@@ -390,20 +439,71 @@ class CandleWarehouse:
         *,
         created_ts_ms: int = 0,
         latency_ms: int = 0,
+        schema_version: str = "legacy",
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        total_tokens: int = 0,
+        cost_usd: float = 0.0,
+        cache_key_version: int = 2,
     ) -> None:
         encoded = json.dumps(response, ensure_ascii=False, separators=(",", ":"))
+        p_tok = max(0, int(prompt_tokens or 0))
+        c_tok = max(0, int(completion_tokens or 0))
+        t_tok = max(p_tok + c_tok, int(total_tokens or 0))
         with self._get_conn() as conn:
             conn.execute(
                 """
-                INSERT INTO llm_replay_cache (prompt_hash, model, created_ts_ms, response_json, latency_ms)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO llm_replay_cache (
+                    prompt_hash, model, created_ts_ms, response_json, latency_ms,
+                    schema_version, prompt_tokens, completion_tokens, total_tokens, cost_usd, cache_key_version
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(prompt_hash, model) DO UPDATE SET
                     created_ts_ms=excluded.created_ts_ms,
                     response_json=excluded.response_json,
-                    latency_ms=excluded.latency_ms
+                    latency_ms=excluded.latency_ms,
+                    schema_version=excluded.schema_version,
+                    prompt_tokens=excluded.prompt_tokens,
+                    completion_tokens=excluded.completion_tokens,
+                    total_tokens=excluded.total_tokens,
+                    cost_usd=excluded.cost_usd,
+                    cache_key_version=excluded.cache_key_version
                 """,
-                (str(prompt_hash), str(model), int(created_ts_ms), encoded, int(latency_ms)),
+                (
+                    str(prompt_hash),
+                    str(model),
+                    int(created_ts_ms),
+                    encoded,
+                    int(latency_ms),
+                    str(schema_version or "legacy"),
+                    p_tok,
+                    c_tok,
+                    t_tok,
+                    float(cost_usd or 0.0),
+                    int(cache_key_version or 2),
+                ),
             )
+
+    def get_llm_cache_usage_stats(self, *, model: Optional[str] = None) -> Dict[str, Any]:
+        """Aggregate cached prompt/completion tokens and estimated USD cost."""
+        sql = [
+            "SELECT COUNT(*) AS entries, COALESCE(SUM(prompt_tokens), 0) AS p_tok, "
+            "COALESCE(SUM(completion_tokens), 0) AS c_tok, COALESCE(SUM(total_tokens), 0) AS t_tok, "
+            "COALESCE(SUM(cost_usd), 0.0) AS cost_usd FROM llm_replay_cache"
+        ]
+        params: List[Any] = []
+        if model is not None:
+            sql.append("WHERE model = ?")
+            params.append(str(model))
+        with self._get_conn() as conn:
+            row = conn.execute(" ".join(sql), params).fetchone()
+            return {
+                "entries": int(row["entries"] or 0),
+                "prompt_tokens": int(row["p_tok"] or 0),
+                "completion_tokens": int(row["c_tok"] or 0),
+                "total_tokens": int(row["t_tok"] or 0),
+                "cost_usd": round(float(row["cost_usd"] or 0.0), 6),
+            }
 
 
 MarketReplayWarehouse = CandleWarehouse

@@ -300,7 +300,7 @@ class SandboxAdapterTailsTests(unittest.TestCase):
         self.assertEqual(close_res["symbol"], "BTC-USDT-SWAP")
         self.assertEqual(len(close_res["result"]), 1)
         self.assertEqual(len(self.adapter.positions()), 0)
-        self.assertEqual(close_res["result"][0]["exit_price"], 120.0)
+        self.assertAlmostEqual(close_res["result"][0]["exit_price"], 120.0 * (1.0 - self.adapter.slippage), places=4)
 
 
 if __name__ == "__main__":
