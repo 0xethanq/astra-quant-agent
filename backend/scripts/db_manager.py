@@ -224,6 +224,93 @@ _UPSERT_SQL = """
     """
 
 
+_AUTH_BILL_PREFIXES = ("pos_hist_", "okx_", "gate_", "binance_")
+
+
+def _norm_base_inst(inst: str) -> str:
+    s = str(inst or "").strip().upper()
+    for suf in ("-USDT-SWAP", "_USDT", "-USD-SWAP", "_USD"):
+        if s.endswith(suf):
+            return s[:-len(suf)]
+    if "-" in s:
+        return s.split("-", 1)[0]
+    if "_" in s:
+        return s.split("_", 1)[0]
+    if s.endswith("USDT") and len(s) > 4:
+        return s[:-4]
+    return s
+
+
+def _parse_ts_sec(text: str):
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.datetime.strptime(raw[:19], fmt).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def _is_same_close_event(inst_a, time_a, px_a, pnl_a, inst_b, time_b, px_b, pnl_b) -> bool:
+    if _norm_base_inst(inst_a) != _norm_base_inst(inst_b):
+        return False
+    ts_a = _parse_ts_sec(time_a)
+    ts_b = _parse_ts_sec(time_b)
+    if ts_a is None or ts_b is None or abs(ts_a - ts_b) > 180.0:
+        return False
+    pa, pb = float(px_a or 0.0), float(px_b or 0.0)
+    if pa > 0 and pb > 0 and abs(pa - pb) <= 0.01 * max(pa, pb):
+        return True
+    pna, pnb = float(pnl_a or 0.0), float(pnl_b or 0.0)
+    if abs(pna - pnb) <= max(0.5, 0.05 * max(abs(pna), abs(pnb))):
+        return True
+    return False
+
+
+def _dedup_against_authoritative(cursor, norm: dict) -> bool:
+    """Deduplicate provisional synthetic close rows against authoritative exchange closed rows.
+
+    Returns True if `norm` itself is a synthetic close that is superseded by an
+    already stored authoritative close (so caller should skip inserting `norm`).
+    """
+    src_id = str(norm.get("source_bill_id") or "")
+    act = str(norm.get("action") or "").strip().lower()
+    is_auth = act == "closed" and src_id.startswith(_AUTH_BILL_PREFIXES)
+    venue = str(norm.get("venue") or "okx")
+    env = str(norm.get("environment") or UNKNOWN_LEGACY)
+    if is_auth:
+        candidates = cursor.execute(
+            """SELECT id, inst, time, price, pnl, source_bill_id FROM trades
+               WHERE venue = ? AND environment = ? AND action IN ('平仓', 'closed')
+                 AND COALESCE(source_bill_id, '') != ?""",
+            (venue, env, src_id),
+        ).fetchall()
+        for row in candidates:
+            csid = str(row["source_bill_id"] or "")
+            if csid.startswith(_AUTH_BILL_PREFIXES):
+                continue
+            if _is_same_close_event(norm["inst"], norm["time"], norm["price"], norm["pnl"],
+                                    row["inst"], row["time"], row["price"], row["pnl"]):
+                cursor.execute("DELETE FROM trades WHERE id = ?", (row["id"],))
+        return False
+    if act in ("平仓", "closed") and not src_id.startswith(_AUTH_BILL_PREFIXES):
+        candidates = cursor.execute(
+            """SELECT inst, time, price, pnl, source_bill_id FROM trades
+               WHERE venue = ? AND environment = ? AND action = 'closed'""",
+            (venue, env),
+        ).fetchall()
+        for row in candidates:
+            csid = str(row["source_bill_id"] or "")
+            if not csid.startswith(_AUTH_BILL_PREFIXES):
+                continue
+            if _is_same_close_event(norm["inst"], norm["time"], norm["price"], norm["pnl"],
+                                    row["inst"], row["time"], row["price"], row["pnl"]):
+                return True
+    return False
+
+
 def sync_json_to_sqlite(default_environment=UNKNOWN_LEGACY):
     """JSON 台账 → SQLite。条目无环境证据保持 unknown_legacy，不冒充当前环境；
     可显式传 default_environment 供已知来源批量注入（默认诚实值）。"""
@@ -261,6 +348,8 @@ def sync_json_to_sqlite(default_environment=UNKNOWN_LEGACY):
             "account_id": t.get("account_id") or "",
             "source_bill_id": t.get("source_bill_id") or t.get("id") or t.get("bill_id"),
         }
+        if _dedup_against_authoritative(cursor, norm):
+            continue
         cursor.execute(_UPSERT_SQL, _normalize_row(norm))
         if cursor.rowcount > 0:
             inserted += 1
@@ -274,7 +363,19 @@ def record_trade_sqlite(trade_data: dict):
     init_database()
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute(_UPSERT_SQL, _normalize_row(trade_data))
+    row_tuple = _normalize_row(trade_data)
+    norm = {
+        "source_bill_id": row_tuple[14],
+        "time": row_tuple[1],
+        "inst": row_tuple[2],
+        "action": row_tuple[3],
+        "price": row_tuple[6],
+        "pnl": row_tuple[9],
+        "venue": row_tuple[11],
+        "environment": row_tuple[12],
+    }
+    if not _dedup_against_authoritative(cursor, norm):
+        cursor.execute(_UPSERT_SQL, row_tuple)
     conn.commit()
     conn.close()
 

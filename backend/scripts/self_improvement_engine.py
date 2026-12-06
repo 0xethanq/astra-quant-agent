@@ -13,7 +13,6 @@ import time
 import datetime
 import urllib.request
 import tempfile
-import fcntl
 import hashlib
 from typing import Dict, Any, List, Optional, Tuple
 
@@ -102,18 +101,15 @@ def clamp(value, lower, upper, default):
 
 def single_evolution_cycle(func):
     def wrapped(*args, **kwargs):
-        lock_handle = open(EVOLUTION_LOCK_FILE, "a+", encoding="utf-8")
-        try:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            lock_handle.close()
+        from astra_backend.file_locks import NonBlockingFileLock
+        lock_guard = NonBlockingFileLock(EVOLUTION_LOCK_FILE, mode=0o644)
+        if not lock_guard.try_acquire():
             log_msg("Self-evolution skipped: another cycle is still running")
             return None
         try:
             return func(*args, **kwargs)
         finally:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
-            lock_handle.close()
+            lock_guard.release()
     return wrapped
 
 

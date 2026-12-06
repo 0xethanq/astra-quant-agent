@@ -442,7 +442,7 @@ class MainGuardTests(_DbFixture, unittest.TestCase):
     def _run_guard(self, stats, inserted):
         src = Path(db_manager.__file__).read_text(encoding="utf-8")
         node = next(n for n in ast.parse(src).body
-                    if isinstance(n, ast.If) and n.lineno == 282)
+                    if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test))
         module = ast.Module(body=[node], type_ignores=[])
         ast.fix_missing_locations(module)
         buf = io.StringIO()

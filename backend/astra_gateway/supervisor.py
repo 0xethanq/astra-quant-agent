@@ -51,9 +51,8 @@ def current_pid() -> int:
 
 
 def _lock_held() -> bool:
-    """flock 探针：锁与持锁进程同生共死，是唯一的「有没有活体 worker」真相
+    """进程锁探针：锁与持锁进程同生共死，是唯一的「有没有活体 worker」真相
     （PID 文件只是缓存提示，可能漂移）。能拿到 NB 锁 = 无活体持有者。"""
-    import fcntl
     if not LOCK_FILE.exists():
         return False
     try:
@@ -62,15 +61,30 @@ def _lock_held() -> bool:
         return False
     try:
         try:
-            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            import fcntl
+        except ImportError:
+            fcntl = None  # type: ignore[assignment]
+        if fcntl is not None:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return False
+            except BlockingIOError:
+                return True
+            finally:
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+        else:
+            from astra_backend.file_locks import _lock_fd, _unlock_fd
+            if not _lock_fd(probe.fileno(), blocking=False):
+                return True
+            try:
+                _unlock_fd(probe.fileno())
+            except OSError:
+                pass
             return False
-        except BlockingIOError:
-            return True
     finally:
-        try:
-            fcntl.flock(probe, fcntl.LOCK_UN)
-        except OSError:
-            pass
         probe.close()
 
 

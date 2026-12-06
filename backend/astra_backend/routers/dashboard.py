@@ -156,9 +156,9 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
                     break
             inst = item.get("inst") or item.get("name")
             open_time = item.get("open_time")
-            tracker = trackers.get(str(inst)) if inst else None
+            raw_side = str(item.get("side") or item.get("direction") or "")
             if snap is None and journal_by_inst and inst and open_time:
-                snap = match_trade_snapshot(journal_by_inst, inst, open_time, tracker)
+                snap = match_trade_snapshot(journal_by_inst, inst, open_time, raw_side)
 
             item["snapshot_observability"] = classify_snapshot_observability(snap)
             if snap is not None:

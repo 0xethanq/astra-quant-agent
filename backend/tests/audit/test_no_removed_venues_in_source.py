@@ -167,6 +167,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "Binance USDⓈ-M 公开衍生品与 /futures/data/* 吃单比率因子适配器（仅 Binance 专版调用）。",
     ("scripts/instrument_pool.py", "binance"):
         "Binance 专版默认永续合约池 BINANCE_DEFAULT_INSTRUMENTS 与交易对规格归一化入口。",
+    ("scripts/ledger/evidence_join.py", "binance"):
+        "多版本单所专版（okx/gate/binance）的平仓证据容差回填，同所严格隔离，不含多所路由或下单逻辑。",
+    ("scripts/db_manager.py", "binance"):
+        "单所专版（okx/gate/binance）权威平仓流水前缀识别表，用于本地 SQLite 合成平仓记录去重。",
     ("scripts/ledger/binance_history.py", "binance"):
         "Binance USDⓈ-M 平仓历史转台账模块，供 ASTRA_EDITION=binance 下同步交易生命周期台账。",
     ("scripts/market_data_service.py", "binance"):

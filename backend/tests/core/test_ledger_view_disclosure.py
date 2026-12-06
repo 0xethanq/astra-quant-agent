@@ -184,13 +184,13 @@ class FactorSnapshotFallbackTest(unittest.TestCase):
         self.assertIn("entry_snapshot", table[0])
         self.assertNotEqual(table[0]["snapshot_observability"], "NONE")
 
-    def test_closed_row_without_journal_uses_the_factor_snapshot_too(self):
+    def test_closed_row_without_journal_does_not_fabricate_live_factor_snapshot(self):
         valid, table, builder = self._run({"inst": "BTC-USDT-SWAP", "status": "closed",
                                            "side": "多", "open_time": time.time(),
                                            "close_time": time.time(), "close_px": 101.0})
-        builder.assert_called_once()
-        self.assertNotIn("calculus", builder.call_args.args[0])
-        self.assertIn("entry_snapshot", table[0])
+        builder.assert_not_called()
+        self.assertNotIn("entry_snapshot", table[0])
+        self.assertEqual(table[0]["snapshot_observability"], "NONE")
 
     def test_the_retired_calculus_file_is_never_read_again(self):
         """⚠️ 反向断言：哪怕 `calculus_snapshot.json` 就在旁边，也不许再读它。

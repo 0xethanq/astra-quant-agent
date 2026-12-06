@@ -123,7 +123,16 @@ def check_total_exposure(
         _row_venue = str(row.get("venue") or "").strip().lower()
         if _row_venue and _row_venue not in contributing:
             contributing.append(_row_venue)
-        same_side += abs(float(row.get("size_signed") or 0)) * float(row.get("mark_price") or row.get("entry_price") or 0)
+        _notional_row = abs(float(row.get("notional") or row.get("notionalUsd") or 0.0))
+        if _notional_row > 0:
+            same_side += _notional_row
+        else:
+            _ct_row = float(row.get("ct_val") or row.get("ctVal") or 1.0) or 1.0
+            same_side += (
+                abs(float(row.get("size_signed") or 0))
+                * _ct_row
+                * float(row.get("mark_price") or row.get("entry_price") or 0)
+            )
     projected = same_side + margin * leverage
     if projected > exposure_cap:
         _src = f"（同向来自 {'/'.join(contributing)}）" if contributing else ""

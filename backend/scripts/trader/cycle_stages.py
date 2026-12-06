@@ -39,14 +39,30 @@ def fetch_universe_and_manage_positions(*,
         for k, tr in _trackers_snapshot.items():
             if k not in trackers:
                 try:
-                    append_close_evidence(
-                        build_close_evidence(
-                            tracker=tr,
-                            position_key=k,
-                            exit_cause="exchange_closed",
-                            closed_at=timestamp_full,
-                        ),
+                    _ev_stale = build_close_evidence(
+                        tracker=tr,
+                        position_key=k,
+                        exit_cause="exchange_closed",
+                        closed_at=timestamp_full,
                     )
+                    append_close_evidence(_ev_stale)
+                    if isinstance(tr, dict) and tr.get("position_uid"):
+                        try:
+                            from astra_backend.trace_store import get_trace_store
+                            _ev_sd = _ev_stale if isinstance(_ev_stale, dict) else {}
+                            _st_inst = str(tr.get("instId") or _ev_sd.get("inst_id") or "")
+                            get_trace_store().close_position_lifecycle(
+                                tr["position_uid"],
+                                close_cause=str(_ev_sd.get("exit_cause") or "exchange_closed"),
+                                close_reason=str(_ev_sd.get("exit_cause_raw") or "exchange_closed"),
+                                close_px=_px_by_inst.get(_st_inst) or None,
+                                mfe_r=_ev_sd.get("mfe_r"),
+                                mae_r=_ev_sd.get("mae_r"),
+                                hwm=tr.get("highWaterMark"),
+                                lwm=tr.get("lowWaterMark"),
+                            )
+                        except Exception:
+                            pass
                 except Exception:
                     pass
                 try:
@@ -84,14 +100,34 @@ def fetch_universe_and_manage_positions(*,
                                     else (False, ""))
             _removed = [k for k in _keys_before if k not in trackers]
             if _closed and len(_removed) == 1:
-                append_close_evidence(
-                    build_close_evidence(
-                        tracker=_trackers_before.get(_removed[0]) or {},
-                        position_key=_removed[0],
-                        exit_cause=_exit_cause,
-                        closed_at=timestamp_full,
-                    ),
+                _tr_closed = _trackers_before.get(_removed[0]) or {}
+                _ev_closed = build_close_evidence(
+                    tracker=_tr_closed,
+                    position_key=_removed[0],
+                    exit_cause=_exit_cause,
+                    closed_at=timestamp_full,
                 )
+                append_close_evidence(_ev_closed)
+                if isinstance(_tr_closed, dict) and _tr_closed.get("position_uid"):
+                    try:
+                        from astra_backend.trace_store import get_trace_store
+                        _ev_cd = _ev_closed if isinstance(_ev_closed, dict) else {}
+                        get_trace_store().close_position_lifecycle(
+                            _tr_closed["position_uid"],
+                            close_cause=str(_ev_cd.get("exit_cause") or _exit_cause or "closed"),
+                            close_reason=str(_exit_cause or _ev_cd.get("exit_cause_raw") or ""),
+                            close_px=float(f.get("price") or 0.0) or None,
+                            net_pnl=(float(curr_pos.get("upl"))
+                                     if isinstance(curr_pos, dict) and curr_pos.get("upl") is not None
+                                     else None),
+                            mfe_r=_ev_cd.get("mfe_r"),
+                            mae_r=_ev_cd.get("mae_r"),
+                            hwm=_tr_closed.get("highWaterMark"),
+                            lwm=_tr_closed.get("lowWaterMark"),
+                            exit_slippage_bps=_ev_cd.get("exit_slippage_bps"),
+                        )
+                    except Exception:
+                        pass
     save_trackers(trackers)
     # ⚠️ 不返回 `f`：原文段后对 `f` 的那次读（`f.write(log_entry)`）是
     # `with open(LOG_FILE) as f` **自己绑定的文件句柄**，与标的字典无关
@@ -242,8 +278,15 @@ def fetch_positions_and_reconcile(*,
     if isinstance(all_positions, list):
         for p in all_positions:
             pos_sz = float(p.get("pos", 0) or 0)
-            if pos_sz > 0:
-                side = p.get("posSide", "net").lower()
+            if abs(pos_sz) > 1e-12:
+                raw_ps = str(p.get("posSide") or "").strip().lower()
+                raw_side = str(p.get("side") or "").strip().lower()
+                if raw_ps in ("long", "short"):
+                    side = raw_ps
+                elif raw_side in ("long", "short"):
+                    side = raw_side
+                else:
+                    side = "long" if pos_sz > 0 else "short"
                 inst_id = p.get("instId")
                 if inst_id in real_pos_dict:
                     print(f"[Trader] Abort: simultaneous long/short positions for {inst_id} are not supported")
@@ -317,7 +360,7 @@ def _build_refreshed_pos_dict(refreshed_positions, all_factors, trackers):
     trackers = trackers or {}
     out = {}
     for p in refreshed_positions:
-        if float(p.get("pos", 0) or 0) <= 0:
+        if abs(float(p.get("pos", 0) or 0)) <= 1e-12:
             continue
         pid = p.get("instId")
         enriched = dict(p)
@@ -434,6 +477,118 @@ def scan_risk_gates_and_ai_brain(*,
         print(f"[交易池闸门] {_pool_warn}")
         executed_actions.append(_pool_warn)
     return (ASSET_MARGIN_CAP, brain_cache, cb_active, cb_reason)
+
+
+def refresh_cycle_account_state(*, query_balance, query_positions, pending_orders_fn=None, all_factors=None):
+    """Re-read balance, positions, and pending orders after mid-cycle closes/cancels.
+
+    Best-effort fail-soft helper: returns ``{"ok": False}`` if account queries
+    cannot be verified so callers keep prior cycle state intact.
+    """
+    try:
+        pos_ok, all_positions, _pos_err = query_positions()
+        if not pos_ok or not isinstance(all_positions, list):
+            return {"ok": False}
+    except Exception:
+        return {"ok": False}
+
+    real_pos_dict = {}
+    long_count = 0
+    short_count = 0
+    for p in all_positions:
+        if not isinstance(p, dict):
+            continue
+        pos_sz = float(p.get("pos", 0) or 0)
+        if abs(pos_sz) <= 1e-12:
+            continue
+        raw_ps = str(p.get("posSide") or "").strip().lower()
+        raw_side = str(p.get("side") or "").strip().lower()
+        if raw_ps in ("long", "short"):
+            side = raw_ps
+        elif raw_side in ("long", "short"):
+            side = raw_side
+        else:
+            side = "long" if pos_sz > 0 else "short"
+        inst_id = p.get("instId")
+        if not inst_id or inst_id in real_pos_dict:
+            return {"ok": False}
+        real_pos_dict[inst_id] = p
+        if side == "long":
+            long_count += 1
+        elif side == "short":
+            short_count += 1
+
+    try:
+        bal_res = query_balance()
+    except Exception:
+        return {"ok": False}
+
+    usdt_available = None
+    if isinstance(bal_res, list) and bal_res:
+        for d in (bal_res[0] or {}).get("details", []):
+            if d.get("ccy") == "USDT":
+                usdt_available = float(d.get("availBal", 0.0) or 0.0)
+                break
+    elif isinstance(bal_res, dict) and bal_res.get("availBal") is not None:
+        usdt_available = float(bal_res.get("availBal") or 0.0)
+    if usdt_available is None:
+        return {"ok": False}
+
+    pending_inst_ids = None
+    pending_long_count = 0
+    pending_short_count = 0
+    if callable(pending_orders_fn):
+        try:
+            pending_orders = pending_orders_fn()
+            if isinstance(pending_orders, list):
+                pending_inst_ids = set()
+                for order in pending_orders:
+                    if not isinstance(order, dict):
+                        continue
+                    if str(order.get("state", "live")).lower() not in {"live", "partially_filled"}:
+                        continue
+                    iid = str(order.get("instId", ""))
+                    if iid:
+                        pending_inst_ids.add(iid)
+                    pos_side = str(order.get("posSide", "net")).lower()
+                    if pos_side == "long":
+                        pending_long_count += 1
+                    elif pos_side == "short":
+                        pending_short_count += 1
+        except Exception:
+            pending_inst_ids = None
+
+    if isinstance(all_factors, list):
+        for f in all_factors:
+            if not isinstance(f, dict):
+                continue
+            iid = f.get("instId")
+            if not iid:
+                continue
+            p_now = real_pos_dict.get(iid)
+            if p_now is None:
+                f["position"] = None
+            elif isinstance(f.get("position"), dict):
+                f["position"]["pos"] = abs(float(p_now.get("pos", f["position"].get("pos", 0)) or 0))
+                if p_now.get("upl") is not None:
+                    f["position"]["upl"] = float(p_now.get("upl") or 0.0)
+
+    active_pos_count = len(real_pos_dict)
+    out = {
+        "ok": True,
+        "all_positions": all_positions,
+        "real_pos_dict": real_pos_dict,
+        "active_pos_count": active_pos_count,
+        "long_count": long_count,
+        "short_count": short_count,
+        "usdt_available": usdt_available,
+    }
+    if pending_inst_ids is not None:
+        out["pending_inst_ids"] = pending_inst_ids
+        out["reserved_slot_count"] = active_pos_count + len(pending_inst_ids)
+        out["reserved_long_count"] = long_count + pending_long_count
+        out["reserved_short_count"] = short_count + pending_short_count
+    return out
 
 
 def data_shape_preflight_stage(*, intents_path, trackers_path,

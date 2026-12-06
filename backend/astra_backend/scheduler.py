@@ -4,13 +4,17 @@ It owns scheduling but deliberately invokes existing scripts as isolated process
 which preserves each script's file lock and fail-closed behavior.
 """
 from __future__ import annotations
-import fcntl
 import logging
 import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 try:
     from astra_backend.schedule_store import load_schedule
@@ -78,12 +82,22 @@ def main() -> None:
     configure_logging()
     DATA.mkdir(exist_ok=True)
     lock_path = DATA / ".astra_scheduler.lock"
-    with lock_path.open("a+") as lock:
+    lock_fp = None
+    lock_guard = None
+    if fcntl is not None:
+        lock_fp = lock_path.open("w", encoding="utf-8")
         try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise SystemExit("ASTRA standalone scheduler already running")
+            fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            lock_fp.close()
+            raise SystemExit("ASTRA standalone scheduler already running") from exc
+    else:
+        from astra_backend.file_locks import NonBlockingFileLock
 
+        lock_guard = NonBlockingFileLock(lock_path)
+        if not lock_guard.try_acquire():
+            raise SystemExit("ASTRA standalone scheduler already running")
+    try:
         tz = timezone(timedelta(hours=8))
         last: dict[str, datetime | None] = {key: None for key in JOBS}
         logger.info("ASTRA standalone scheduler v6.6.2 started")
@@ -111,6 +125,11 @@ def main() -> None:
                 run_script("nightly_backup")
                 last["nightly_backup"] = now
             time.sleep(5)
+    finally:
+        if lock_guard is not None:
+            lock_guard.release()
+        if lock_fp is not None:
+            lock_fp.close()
 
 
 if __name__ == "__main__":

@@ -38,6 +38,7 @@ os.environ.setdefault("ASTRA_ADMIN_DB", os.path.join(_TEST_SANDBOX, "astra_admin
 os.environ.setdefault("ASTRA_AGENT_DB", os.path.join(_TEST_SANDBOX, "astra_agent.db"))
 os.environ.setdefault("ASTRA_AGENT_CONFIG_FILE", os.path.join(_TEST_SANDBOX, "agent_config.json"))
 os.environ.setdefault("ASTRA_GATEWAY_DB", os.path.join(_TEST_SANDBOX, "astra_gateway.db"))
+os.environ.setdefault("ASTRA_TRACE_DB", os.path.join(_TEST_SANDBOX, "astra_trace.db"))
 
 # 会话级沙箱必须在进程退出时清掉。
 #
@@ -81,7 +82,7 @@ os.environ.setdefault("ASTRA_LEDGER_SYNC_DISABLED", "1")
 _SANDBOX_ENV_KEYS = (
     "ASTRA_QUANT_DB", "ASTRA_RISK_RESERVATION_DB", "ASTRA_ADMIN_DB",
     "ASTRA_AGENT_DB", "ASTRA_AGENT_CONFIG_FILE",
-    "ASTRA_GATEWAY_DB", "ASTRA_AUDIT_FILE", "ASTRA_SELF_IMPROVEMENT_LOG",
+    "ASTRA_GATEWAY_DB", "ASTRA_TRACE_DB", "ASTRA_AUDIT_FILE", "ASTRA_SELF_IMPROVEMENT_LOG",
     "ASTRA_EVOLUTION_MODEL_COOLDOWN_FILE", "ASTRA_LEDGER_SYNC_DISABLED",
 )
 _SANDBOX_ENV = {key: os.environ[key] for key in _SANDBOX_ENV_KEYS}

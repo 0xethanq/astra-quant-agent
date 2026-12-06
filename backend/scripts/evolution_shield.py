@@ -13,7 +13,6 @@ import json
 import math
 import re
 import copy
-import fcntl
 import hashlib
 import os
 import tempfile
@@ -369,13 +368,15 @@ def sync_markdown_mirror() -> bool:
 
 @contextmanager
 def _memory_lock():
-    STRUCTURED_MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(str(STRUCTURED_MEMORY_FILE) + ".lock", "a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    try:
+        from astra_backend.file_locks import file_lock as _lock_fn
+    except ImportError:
         try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            from scripts.local_lock import local_file_lock as _lock_fn
+        except ImportError:
+            from local_lock import local_file_lock as _lock_fn
+    with _lock_fn(STRUCTURED_MEMORY_FILE):
+        yield
 
 
 def _commit(lessons):

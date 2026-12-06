@@ -50,7 +50,6 @@ import datetime
 import urllib.request
 import subprocess
 import tempfile
-import fcntl
 import functools
 from typing import Dict, Any, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -198,23 +197,17 @@ def single_brain_cycle(func):
     """Prevent overlapping cron runs from overwriting the shared decision cache."""
     @functools.wraps(func)
     def wrapped(*args, **kwargs):
+        from astra_backend.file_locks import NonBlockingFileLock
         os.makedirs(DATA_DIR, exist_ok=True)
-        lock_handle = open(AI_BRAIN_LOCK_FILE, "a+", encoding="utf-8")
-        try:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            lock_handle.close()
+        lock_guard = NonBlockingFileLock(AI_BRAIN_LOCK_FILE, mode=0o644)
+        if not lock_guard.try_acquire():
             print("[AI Brain Batch] Skip: another inference cycle is still running")
             return None
         try:
-            lock_handle.seek(0)
-            lock_handle.truncate()
-            lock_handle.write(str(os.getpid()))
-            lock_handle.flush()
+            lock_guard.write_text(str(os.getpid()))
             return func(*args, **kwargs)
         finally:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
-            lock_handle.close()
+            lock_guard.release()
     return wrapped
 
 

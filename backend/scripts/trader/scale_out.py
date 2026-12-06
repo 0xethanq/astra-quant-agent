@@ -103,6 +103,19 @@ def execute_scale_out_if_eligible(
 
     t = trackers[pos_key]
 
+    _exit_policy = str(t.get("strategy_exit_policy") or "").strip().lower()
+    _chandelier_blocked = _exit_policy == "chandelier"
+    if not _exit_policy:
+        _chandelier_blocked = bool(t.get("dual_engine_setup"))
+        if not _chandelier_blocked:
+            try:
+                from astra_backend.trading_settings import trading_parameter as _tp_param
+                _chandelier_blocked = bool(_tp_param("ASTRA_CHANDELIER_4H_EXIT"))
+            except Exception:
+                pass
+    if _chandelier_blocked:
+        return False, "4H吊灯策略禁用TP1分批止盈"
+
     # 1. 幂等性守卫：若已执行过分批止盈，跳过
     if int(t.get("scale_out_phase", 0) or 0) >= 1:
         return False, "已执行过分批平仓"

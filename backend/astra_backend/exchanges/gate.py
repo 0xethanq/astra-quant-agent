@@ -510,7 +510,8 @@ class GateAdapter(BaseExchangeAdapter):
                 continue
             mode = str(p.get("mode") or "").strip().lower()
             side = "long" if mode == "dual_long" else ("short" if mode == "dual_short" else ("long" if size > 0 else "short"))
-            out.append({
+            _gate_ct_val = float(p.get("quanto_multiplier") or p.get("ct_val") or 0.0)
+            _gate_row = {
                 "venue": "gate",
                 "inst_id": str(p.get("contract") or ""),
                 "base": self.canonical(str(p.get("contract") or "")),
@@ -525,7 +526,10 @@ class GateAdapter(BaseExchangeAdapter):
                 "unrealized_pnl": float(p.get("unrealised_pnl") or 0),
                 "liq_price": float(p.get("liq_price") or 0) or None,
                 "raw": p,
-            })
+            }
+            if _gate_ct_val > 0:
+                _gate_row["ct_val"] = _gate_ct_val
+            out.append(_gate_row)
         return out
 
     def set_leverage(

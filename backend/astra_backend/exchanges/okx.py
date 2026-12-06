@@ -228,7 +228,7 @@ class OKXAdapter(OKXPublicAdapter):
             else:
                 side = "long" if amt > 0 else "short"
             upl = float(p.get("upl", 0) or 0)
-            out.append({
+            row_payload = {
                 "venue": "okx",
                 "exchange": "okx",
                 "symbol": inst_id,
@@ -245,7 +245,14 @@ class OKXAdapter(OKXPublicAdapter):
                 "leverage": float(p.get("lever", 1) or 1),
                 "margin_mode": p.get("mgnMode", "cross"),
                 "raw": p,
-            })
+            }
+            _okx_notional = abs(float(p.get("notionalUsd") or 0.0))
+            _okx_ct_val = float(p.get("ctVal") or 0.0)
+            if _okx_notional > 0:
+                row_payload["notional"] = _okx_notional
+            if _okx_ct_val > 0:
+                row_payload["ct_val"] = _okx_ct_val
+            out.append(row_payload)
         return out
 
     def open_orders(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:

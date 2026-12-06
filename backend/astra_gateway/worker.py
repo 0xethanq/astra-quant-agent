@@ -1,6 +1,5 @@
 """Single-owner ASTRA Gateway delivery worker."""
 from __future__ import annotations
-import fcntl
 import os
 import re
 import signal
@@ -8,6 +7,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from astra_backend.file_locks import NonBlockingFileLock
 from astra_gateway.channels import NotificationChannelAdapter
 from astra_gateway.publisher import DB_PATH
 from astra_gateway.scheduler import GatewayScheduler
@@ -101,74 +101,75 @@ def format_message(row: dict[str, object]) -> str:
 
 def run() -> None:
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
-    lock_handle = LOCK_FILE.open("w", encoding="utf-8")
-    try:
-        fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    lock_guard = NonBlockingFileLock(LOCK_FILE)
+    if not lock_guard.try_acquire():
         log("gateway worker already running; exiting")
         return
-    # 抢到文件锁的子进程负责写入权威 PID_FILE，确保 supervisor 与锁状态一致
     try:
-        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
-        os.chmod(PID_FILE, 0o600)
-    except OSError:
-        pass
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-    store = GatewayStore(DB_PATH)
-    store.recover_processing()
-    _adopted = store.recover_stale_job_runs()
-    if _adopted:
-        log(f"收编僵尸 running 作业行 {_adopted} 条（→ interrupted）")
-    scheduler = GatewayScheduler(store)
-    scheduler.initialize_migration_baseline()
-    try:
-        from scripts.instrument_pool import POOL_FILE, save_instruments, DEFAULT_INSTRUMENTS
-        if not POOL_FILE.exists():
-            save_instruments(DEFAULT_INSTRUMENTS)
-            log("初始化生成出厂默认标的池 data/instrument_pool.json")
-    except Exception as _init_exc:
-        log(f"标的池初始化检查异常: {_init_exc}")
-    log("gateway worker started with scheduler ownership")
-    # 抢到锁后**立刻**写一次心跳：否则看护进程可能在重启瞬间读到上一代留下的旧时间戳，
-    # 误判"刚起来的这个 worker 已经卡死"而把它杀掉（互相打架的经典形状）。
-    write_heartbeat()
-    _prune_job_history(store)                       # 启动清一次
-    _next_prune_at = time.time() + PRUNE_INTERVAL_SECONDS
-    while RUNNING:
-        # 存活心跳：只要循环还在转就保持新鲜，供容器看护判定"循环是否卡死"。
-        write_heartbeat()
-        # 每轮至多投递 1 条通知任务，避免积压串行重试阻塞 scheduler.tick() 调度节拍
-        launched = scheduler.tick()
-        for job_name in launched:
-            log(f"scheduled job={job_name}")
+        # 抢到文件锁的子进程负责写入权威 PID_FILE，确保 supervisor 与锁状态一致
         try:
-            # 缓存预热默认关闭；仅当 ASTRA_CACHE_WARMUP_MODE=jit 时执行预热
-            from astra_gateway.cache_warmer import check_and_warmup_cache
-            check_and_warmup_cache()
-        except Exception:
+            PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+            os.chmod(PID_FILE, 0o600)
+        except OSError:
             pass
-        if time.time() >= _next_prune_at:           # 之后每 6 小时一次
-            _next_prune_at = time.time() + PRUNE_INTERVAL_SECONDS
-            _prune_job_history(store)
-        deliveries = store.claim_due(1)
-        if not deliveries:
-            time.sleep(1)
-            continue
-        delivery = deliveries[0]
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGINT, stop)
+        store = GatewayStore(DB_PATH)
+        store.recover_processing()
+        _adopted = store.recover_stale_job_runs()
+        if _adopted:
+            log(f"收编僵尸 running 作业行 {_adopted} 条（→ interrupted）")
+        scheduler = GatewayScheduler(store)
+        scheduler.initialize_migration_baseline()
         try:
-            result = NotificationChannelAdapter(str(delivery["channel"])).send(format_message(delivery))
-            if result.success:
-                store.complete(int(delivery["id"]), result.status, result.detail)
-                log(f"{result.status} event={delivery['event_id']} channel={delivery['channel']} detail={result.detail}")
-            else:
-                store.fail(int(delivery["id"]), int(delivery["attempts"]), result.detail)
-                log(f"delivery failed event={delivery['event_id']} channel={delivery['channel']} detail={result.detail}")
-        except Exception as exc:
-            store.fail(int(delivery["id"]), int(delivery["attempts"]), str(exc))
-            log(f"delivery exception event={delivery['event_id']} channel={delivery['channel']} type={type(exc).__name__}")
-    scheduler.shutdown()
-    log("gateway worker stopped")
+            from scripts.instrument_pool import POOL_FILE, default_instruments_for, save_instruments
+            if not POOL_FILE.exists():
+                save_instruments(default_instruments_for())
+                log("初始化生成出厂默认标的池 data/instrument_pool.json")
+        except Exception as _init_exc:
+            log(f"标的池初始化检查异常: {_init_exc}")
+        log("gateway worker started with scheduler ownership")
+        # 抢到锁后**立刻**写一次心跳：否则看护进程可能在重启瞬间读到上一代留下的旧时间戳，
+        # 误判"刚起来的这个 worker 已经卡死"而把它杀掉（互相打架的经典形状）。
+        write_heartbeat()
+        _prune_job_history(store)                       # 启动清一次
+        _next_prune_at = time.time() + PRUNE_INTERVAL_SECONDS
+        while RUNNING:
+            # 存活心跳：只要循环还在转就保持新鲜，供容器看护判定"循环是否卡死"。
+            write_heartbeat()
+            # 每轮至多投递 1 条通知任务，避免积压串行重试阻塞 scheduler.tick() 调度节拍
+            launched = scheduler.tick()
+            for job_name in launched:
+                log(f"scheduled job={job_name}")
+            try:
+                # 缓存预热默认关闭；仅当 ASTRA_CACHE_WARMUP_MODE=jit 时执行预热
+                from astra_gateway.cache_warmer import check_and_warmup_cache
+                check_and_warmup_cache()
+            except Exception:
+                pass
+            if time.time() >= _next_prune_at:           # 之后每 6 小时一次
+                _next_prune_at = time.time() + PRUNE_INTERVAL_SECONDS
+                _prune_job_history(store)
+            deliveries = store.claim_due(1)
+            if not deliveries:
+                time.sleep(1)
+                continue
+            delivery = deliveries[0]
+            try:
+                result = NotificationChannelAdapter(str(delivery["channel"])).send(format_message(delivery))
+                if result.success:
+                    store.complete(int(delivery["id"]), result.status, result.detail)
+                    log(f"{result.status} event={delivery['event_id']} channel={delivery['channel']} detail={result.detail}")
+                else:
+                    store.fail(int(delivery["id"]), int(delivery["attempts"]), result.detail)
+                    log(f"delivery failed event={delivery['event_id']} channel={delivery['channel']} detail={result.detail}")
+            except Exception as exc:
+                store.fail(int(delivery["id"]), int(delivery["attempts"]), str(exc))
+                log(f"delivery exception event={delivery['event_id']} channel={delivery['channel']} type={type(exc).__name__}")
+        scheduler.shutdown()
+        log("gateway worker stopped")
+    finally:
+        lock_guard.release()
 
 
 if __name__ == "__main__":

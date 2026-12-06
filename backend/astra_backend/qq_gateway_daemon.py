@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-import fcntl
 import json
 import os
 import signal
@@ -21,6 +20,11 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 import websockets
 
@@ -46,12 +50,20 @@ def acquire_single_instance_lock() -> bool:
     try:
         LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(LOCK_FILE), os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            from astra_backend.file_locks import _lock_fd
+
+            if not _lock_fd(fd, blocking=False):
+                os.close(fd)
+                return False
     except OSError:
         if fd is not None:
             os.close(fd)
         return False
     try:
+        os.lseek(fd, 0, os.SEEK_SET)
         os.ftruncate(fd, 0)
         os.write(fd, f"{os.getpid()}\n".encode())
     except OSError:

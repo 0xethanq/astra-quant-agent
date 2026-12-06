@@ -236,20 +236,6 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
                 inst_name = str(_t.get("inst") or _t.get("name") or "")
                 snap = match_trade_snapshot(journal_by_inst, inst_name, _t.get("open_time"), raw_side)
 
-            # 跨所台账无 journal 历史时的**因子快照**兜底对齐
-            if not snap:
-                inst_raw = str(_t.get("inst") or _t.get("name") or "")
-                _blocks = _factor_snapshot_for(data_dir, inst_raw)
-                if _blocks:
-                    from scripts.trader.signal_snapshot import build_signal_snapshot
-                    f_mock = dict(_blocks)
-                    f_mock.update({
-                        "name": inst_raw,
-                        "price": float(_t.get("open_px") or _t.get("close_px") or 0.0),
-                        "atr": 0.0,
-                    })
-                    snap = build_signal_snapshot(f_mock, data_dir=data_dir)
-
             pruned = prune_snapshot(snap) if isinstance(snap, dict) else None
             if pruned:
                 _t["entry_snapshot"] = pruned

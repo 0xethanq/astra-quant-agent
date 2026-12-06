@@ -119,10 +119,18 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     prec = f["precision"]
     ct_val = float(curr_pos.get("ctVal") or f["ctVal"])
     
-    pos_sz = float(curr_pos["pos"])
-    is_long = "long" in curr_pos["side"].lower()
+    raw_pos = float(curr_pos["pos"])
+    pos_sz = abs(raw_pos)
+    raw_side = str(curr_pos.get("side") or curr_pos.get("posSide") or "").strip().lower()
+    if raw_side in ("long", "short"):
+        is_long = (raw_side == "long")
+        norm_side = raw_side
+    else:
+        is_long = (raw_pos >= 0)
+        norm_side = "long" if is_long else "short"
     entry_px = float(curr_pos["avgPx"])
-    pos_key = f"{inst_id}_{curr_pos['side']}"
+    side_key_part = curr_pos.get("side") if str(curr_pos.get("side") or "").strip().lower() in ("long", "short") else norm_side
+    pos_key = f"{inst_id}_{side_key_part}"
     active_venue = _active_venue()
     pos_venue = str(curr_pos.get("venue") or curr_pos.get("exchange") or active_venue).lower()
     # ⚠️ 只读守卫：非当前专版场所的历史持仓可能仍留在台账里。
@@ -200,7 +208,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         trackers[pos_key] = {
             "instId": inst_id,
             "name": name,
-            "side": curr_pos["side"],
+            "side": side_key_part,
             "policy_version": _policy_ver,
             "policy_hash": _policy_hash,
             **{key: _entry_plan[key] for key in ENTRY_STRATEGY_FIELDS if _entry_plan.get(key) is not None},
@@ -241,7 +249,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         record_signal_snapshot({
             "instId": inst_id,
             "name": name,
-            "side": curr_pos["side"],
+            "side": side_key_part,
             "entryTs": now_ts,
             "entryTime": timestamp_full,
             "entryPx": entry_px,
@@ -253,6 +261,45 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     t = trackers[pos_key]
     if not t.get("strategy_version") and _entry_plan.get("strategy_version"):
         t.update({key: _entry_plan[key] for key in ENTRY_STRATEGY_FIELDS if _entry_plan.get(key) is not None})
+    if not t.get("position_uid"):
+        try:
+            from astra_backend.trace_store import get_trace_store
+            _env_mode = "unknown"
+            try:
+                from scripts.okx_runtime import current_environment as _pos_cur_env
+                _env_mode = str(getattr(_pos_cur_env(), "mode", None) or "unknown")
+            except Exception:
+                pass
+            _open_ts_raw = float(t.get("entryTs") or now_ts)
+            _open_ts_ms = int(_open_ts_raw * 1000) if _open_ts_raw < 1e12 else int(_open_ts_raw)
+            _uid = get_trace_store().open_or_resolve_position(
+                account_key=str(curr_pos.get("account_key") or "default"),
+                venue=pos_venue,
+                environment=_env_mode,
+                inst_id=inst_id,
+                pos_side=norm_side,
+                open_ts_ms=_open_ts_ms,
+                open_px=entry_px,
+                initial_sz=float(t.get("initialSz") or pos_sz),
+                strategy_version_id=t.get("strategy_version"),
+                strategy_mode=t.get("strategy_mode"),
+                exit_policy=t.get("strategy_exit_policy"),
+                entry_setup_type=t.get("dual_engine_setup") or (
+                    (t.get("thesis_card") or {}).get("setup_type")
+                    if isinstance(t.get("thesis_card"), dict) else None
+                ),
+                entry_regime=t.get("market_regime"),
+                thesis_card=t.get("thesis_card"),
+                open_cycle_id=t.get("open_cycle_id"),
+                initial_sl_px=safe_float(t.get("initialStopPx")) or None,
+                current_sl_px=safe_float(t.get("trailingStopPx")) or None,
+                tp1_px=safe_float(t.get("scale_out_tp")) or None,
+                current_tp_px=safe_float(t.get("takeProfitPx")) or None,
+            )
+            if _uid:
+                t["position_uid"] = _uid
+        except Exception:
+            pass
     if not t.get("dual_engine_setup") and _entry_plan.get("dual_engine_setup"):
         t["dual_engine_setup"] = _entry_plan["dual_engine_setup"]
         for field in ("trail_atr_mult", "atr_4h"):

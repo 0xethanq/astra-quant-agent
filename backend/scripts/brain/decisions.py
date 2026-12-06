@@ -290,7 +290,10 @@ def assemble_decision_cache(
                 "vol24h": p.get("vol24h", 0.0)
             },
             "raw_funding_rate": (
-                "--" if p.get("fundingRate") in (None, "", "--", "N/A", 0, 0.0)
+                "--" if (
+                    p.get("fundingRate") in (None, "", "--", "N/A")
+                    or (p.get("fundingRate") in (0, 0.0) and not p.get("funding_rate_available"))
+                )
                 else (str(p["fundingRate"]) if str(p["fundingRate"]).endswith("%") else f"{p['fundingRate']}%")
             ),
             "raw_oi": p.get('oiUsd') or "--",

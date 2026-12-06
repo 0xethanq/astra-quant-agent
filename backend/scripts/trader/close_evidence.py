@@ -24,6 +24,8 @@ _EXIT_CAUSE_LABELS = (
     ("硬止损", "hard_stop"),
     ("时间止损", "time_stop"),
     ("阶梯锁利", "ratchet_lock"),
+    ("4H吊灯", "chandelier_trail"),
+    ("吊灯追踪", "chandelier_trail"),
     ("移动止盈", "momentum_tp"),
     ("平仓失败", "close_failed"),
     ("AI高置信度整仓退出", "ai_close"),
@@ -116,7 +118,8 @@ def _resolve_side(tracker) -> str:
 
 
 def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
-                         decision_source=None, adopted_role=None) -> dict:
+                         decision_source=None, adopted_role=None,
+                         exit_px=None, venue=None) -> dict:
     """组装平仓证据字典（纯函数，无 I/O）。
 
     优先从平仓前快照 `tracker` 读取建仓时记录的 `decision_source`/`adopted_role`，
@@ -167,6 +170,16 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
             delta = (adverse_px - entry_px) if side == "long" else (entry_px - adverse_px)
             mae_r = round(delta / r_denom, 4)
 
+    _ex_px = _num(exit_px if exit_px is not None else tracker.get("exitPx"))
+    _trig_px = _num(tracker.get("trailingStopPx"))
+    _slip_bps = None
+    if _ex_px and _trig_px and _trig_px > 0 and side in ("long", "short"):
+        if side == "long":
+            _slip_bps = round((_trig_px - _ex_px) / _trig_px * 10000.0, 2)
+        else:
+            _slip_bps = round((_ex_px - _trig_px) / _trig_px * 10000.0, 2)
+    _venue = venue or tracker.get("venue")
+
     return {
         "schema_version": EVIDENCE_SCHEMA_VERSION,
         "key": evidence_key(inst=inst, side=side, open_time=open_time),
@@ -194,8 +207,12 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
         "strategy_tag": str(tracker.get("strategy_tag") or ""),
         "policy_version": str(tracker.get("policy_version") or ""),
         "policy_hash": str(tracker.get("policy_hash") or ""),
-        **{key: tracker[key] for key in ("strategy_version", "strategy_mode", "strategy_exit_policy")
-           if tracker.get(key)},
+        **{key: tracker[key] for key in ("strategy_version", "strategy_mode", "strategy_exit_policy",
+                                         "thesis_card", "market_regime", "entry_score",
+                                         "dual_engine_setup", "position_uid", "open_cycle_id")
+           if tracker.get(key) is not None},
+        **({"exit_slippage_bps": _slip_bps} if _slip_bps is not None else {}),
+        **({"venue": str(_venue).strip().lower()} if _venue else {}),
         "decision_source": str(tracker.get("decision_source") or decision_source or "unknown"),
         "adopted_role": (tracker.get("adopted_role") or adopted_role) or None,
         "entry_snapshot": tracker.get("signal_snapshot") if isinstance(

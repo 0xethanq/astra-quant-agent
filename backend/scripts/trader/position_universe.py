@@ -36,10 +36,19 @@ def collect_okx_position_payloads(all_factors: List[Dict[str, Any]],
         position_payload["takeProfitPx"] = tracker.get("takeProfitPx")
         position_payload["stage_desc"] = tracker.get("stage_desc", "")
         position_payload["atr"] = f.get("atr", 0.0)
+        if f.get("ctVal") is not None and "ctVal" not in position_payload:
+            position_payload["ctVal"] = f["ctVal"]
         if tracker.get("entryTs"):
             position_payload["entryTs"] = tracker.get("entryTs")
         if tracker.get("initialStopPx"):
             position_payload["initialStopPx"] = tracker.get("initialStopPx")
+        if tracker.get("position_uid"):
+            position_payload["position_uid"] = tracker["position_uid"]
+        if tracker.get("strategy_version"):
+            position_payload["strategy_version"] = tracker["strategy_version"]
+        _cp = tracker.get("cloudProtection")
+        if isinstance(_cp, dict) and _cp.get("verifiedAt") and not position_payload.get("protectionStatus"):
+            position_payload["protectionStatus"] = "fully_protected"
         if isinstance(tracker.get("thesis_card"), dict):
             position_payload["thesis_card"] = tracker["thesis_card"]
             if tracker.get("market_regime"):
@@ -48,8 +57,11 @@ def collect_okx_position_payloads(all_factors: List[Dict[str, Any]],
                 position_payload["entry_score"] = tracker.get("entry_score")
             if f.get("market_regime"):
                 position_payload["current_regime"] = f.get("market_regime")
-            _qf_live = f.get("quant_factors") if isinstance(f.get("quant_factors"), dict) else f
-            if _qf_live.get("composite_alpha_score") is not None:
-                position_payload["live_alpha_score"] = _qf_live.get("composite_alpha_score")
+            _qf_live = f.get("quant_factors") if isinstance(f.get("quant_factors"), dict) else {}
+            _live_alpha = f.get("composite_alpha_score")
+            if _live_alpha is None:
+                _live_alpha = _qf_live.get("composite_alpha_score")
+            if _live_alpha is not None:
+                position_payload["live_alpha_score"] = _live_alpha
         active_pos_list.append(position_payload)
     return active_pos_list

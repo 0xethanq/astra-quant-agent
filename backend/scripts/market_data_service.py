@@ -181,10 +181,19 @@ def _binance_public_base(path: str, use_live_host: bool = False) -> str:
         return "https://fapi.binance.com"
     try:
         from astra_backend.exchanges.env_profiles import get_profile
+        from scripts.okx_runtime import selected_environment
 
-        return get_profile("binance").rest_base
+        env_mode = "live"
+        try:
+            env_mode = str(selected_environment().mode or "live").strip().lower() or "live"
+        except Exception:
+            pass
+        prof = get_profile("binance", env_mode)
+        if prof.urls:
+            return prof.urls[0]
     except Exception:
-        return "https://fapi.binance.com"
+        pass
+    return "https://fapi.binance.com"
 
 
 def _binance_public_get(
@@ -506,7 +515,15 @@ def _local_math_indicators(
     if not rows:
         return {}
     try:
-        chron = list(reversed(rows))
+        try:
+            from scripts.factors.closed_bars import strip_live_forming_bars as _strip_live_mds
+        except ImportError:
+            from factors.closed_bars import strip_live_forming_bars as _strip_live_mds
+        _bar_ms_fn = globals().get("_bar_duration_ms")
+        _iv_ms = _bar_ms_fn(bar) if callable(_bar_ms_fn) else 3600_000
+        chron, _ = _strip_live_mds(rows, interval_ms=_iv_ms)
+        if not chron:
+            chron = list(reversed(rows))
         highs = [float(r[2]) for r in chron]
         lows = [float(r[3]) for r in chron]
         closes = [float(r[4]) for r in chron]

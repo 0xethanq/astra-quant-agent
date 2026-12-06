@@ -418,22 +418,40 @@ def _refresh_actionable_bbo(all_factors: Any, brain_cache: Any) -> None:
         return
     try:
         try:
-            from scripts.market_data_service import fetch_tickers_bulk as _fetch_bulk
+            from scripts.market_data_service import (
+                fetch_tickers_bulk as _fetch_bulk,
+                fetch_ticker as _fetch_single_ticker,
+            )
         except ImportError:
-            from market_data_service import fetch_tickers_bulk as _fetch_bulk
+            from market_data_service import (
+                fetch_tickers_bulk as _fetch_bulk,
+                fetch_ticker as _fetch_single_ticker,
+            )
         import socket as _sock
         import sys as _sys
         if getattr(_sock.socket, "__module__", "") != "socket":
             return
         if "pytest" in _sys.modules and getattr(_fetch_bulk, "__module__", "").endswith("market_data_service"):
             return
-        ticks = _fetch_bulk(need_ids, timeout=2.5) or {}
+        ticks = _fetch_bulk("SWAP", timeout=2.5) or {}
     except Exception:
         return
     for f in all_factors:
         if not isinstance(f, dict):
             continue
-        t = ticks.get(f.get("instId"))
+        iid = str(f.get("instId") or "")
+        if not iid or iid not in need_ids:
+            continue
+        t = ticks.get(iid)
+        if not isinstance(t, dict) and iid.endswith("-USDT-SWAP"):
+            base_coin = iid[:-len("-USDT-SWAP")]
+            t = ticks.get(f"{base_coin}_USDT") or ticks.get(f"{base_coin}USDT")
+        if not isinstance(t, dict):
+            try:
+                if not ("pytest" in _sys.modules and getattr(_fetch_single_ticker, "__module__", "").endswith("market_data_service")):
+                    t = _fetch_single_ticker(iid, timeout=2.0)
+            except Exception:
+                t = None
         if not isinstance(t, dict):
             continue
         try:
@@ -444,6 +462,10 @@ def _refresh_actionable_bbo(all_factors: Any, brain_cache: Any) -> None:
             continue
         if last_px > 0:
             f["price"] = last_px
+        if bid_px > 0:
+            f["bidPx"] = bid_px
+        if ask_px > 0:
+            f["askPx"] = ask_px
         ms = f.get("microstructure")
         if isinstance(ms, dict):
             if bid_px > 0:

@@ -117,8 +117,12 @@ def build_position_lines(active_positions_detail: Optional[List[Dict[str, Any]]]
                 _tc_parts = []
                 if _tc.get("setup_type"):
                     _tc_parts.append(f"型态={_tc['setup_type']}")
+                if _tc.get("thesis"):
+                    _tc_parts.append(f"逻辑={_tc['thesis']}")
                 if _tc.get("invalidation_condition"):
                     _tc_parts.append(f"失效条件={_tc['invalidation_condition']}")
+                if _tc.get("expected_horizon_hours") is not None:
+                    _tc_parts.append(f"预期周期={_tc['expected_horizon_hours']}h")
                 _e_sc, _c_sc = p.get("entry_score"), p.get("live_alpha_score")
                 _e_rg, _c_rg = p.get("entry_regime"), p.get("current_regime")
                 if _e_sc is not None and _c_sc is not None:
@@ -127,8 +131,18 @@ def build_position_lines(active_positions_detail: Optional[List[Dict[str, Any]]]
                     _tc_parts.append(f"体制迁移={_e_rg}→{_c_rg}")
                 if _tc_parts:
                     _thesis_txt = " | 入场假设: " + ", ".join(_tc_parts)
+            _size_txt = ""
+            _notional_u = safe_float(p.get("notionalUsd") or p.get("notional"))
+            _margin_u = safe_float(p.get("margin") or p.get("imr"))
+            if _notional_u > 0 or _margin_u > 0:
+                _sz_bits = []
+                if _notional_u > 0:
+                    _sz_bits.append(f"名义: {_notional_u:.2f}U")
+                if _margin_u > 0:
+                    _sz_bits.append(f"保证金: {_margin_u:.2f}U")
+                _size_txt = " | " + " / ".join(_sz_bits)
             pos_lines.append(
-                f"- {v_badge}标的: {inst_name} | 方向: {side} {p.get('lever', p.get('leverage', '3'))}x | 开仓均价: {p.get('avgPx')} | 当前价: {cur_px} | 浮盈: {p.get('upl')} U (ROI: {round(safe_float(p.get('uplRatio')) * 100, 2)}%){profit_desc}{hold_desc} | 动态止损线: {sl_px} | 目标止盈: {tp_px} | 状态: {stage_desc}{_prot_txt}{_thesis_txt}"
+                f"- {v_badge}标的: {inst_name} | 方向: {side} {p.get('lever', p.get('leverage', '3'))}x | 开仓均价: {p.get('avgPx')} | 当前价: {cur_px}{_size_txt} | 浮盈: {p.get('upl')} U (ROI: {round(safe_float(p.get('uplRatio')) * 100, 2)}%){profit_desc}{hold_desc} | 动态止损线: {sl_px} | 目标止盈: {tp_px} | 状态: {stage_desc}{_prot_txt}{_thesis_txt}"
             )
     else:
         pos_lines.append("[MISSING_CONTEXT:account_positions]" if active_positions_detail is None else "当前无任何在途持仓敞口 (100% 现金空仓状态)")

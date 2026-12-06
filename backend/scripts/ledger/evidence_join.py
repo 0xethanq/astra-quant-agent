@@ -23,8 +23,12 @@ EVIDENCE_FIELDS = (
     "entry_px", "initial_stop_px", "high_water_mark", "low_water_mark",
     "policy_version", "policy_hash", "strategy_tag", "scale_out_phase",
     "decision_source", "adopted_role",
+    "thesis_card", "market_regime", "entry_score", "dual_engine_setup",
+    "position_uid", "open_cycle_id", "exit_slippage_bps",
     "evidence_closed_at",
 )
+
+_SUPPORTED_VENUES = frozenset({"okx", "gate", "binance", ""})
 
 #: 方向别名（台账侧是 `多`/`空`，证据侧是 `long`/`short`）。
 _SIDE_ALIASES = {"多": "long", "空": "short", "long": "long", "short": "short",
@@ -36,8 +40,21 @@ SOURCE_INFERRED = "inferred"
 
 
 def normalize_inst(value) -> str:
-    """标的基名（去掉 `-USDT-SWAP` 后缀），两侧 join 用它对齐。"""
-    return str(value or "").strip().replace("-USDT-SWAP", "")
+    """标的基名（统一剥离 `-USDT-SWAP` / `_USDT` / `USDT` 后缀），两侧 join 用它对齐。"""
+    s = str(value or "").strip()
+    if not s:
+        return ""
+    if s.endswith("-USDT-SWAP"):
+        return s[:-len("-USDT-SWAP")]
+    if s.endswith("_USDT"):
+        return s[:-len("_USDT")]
+    if "-" in s:
+        return s.split("-", 1)[0]
+    if "_" in s:
+        return s.split("_", 1)[0]
+    if s.endswith("USDT") and len(s) > 4:
+        return s[:-4]
+    return s
 
 
 def normalize_side(value) -> str:
@@ -64,11 +81,15 @@ def _match_evidence(row: Dict[str, Any], pool: List[Dict[str, Any]],
     row_inst = normalize_inst(row.get("inst"))
     row_side = normalize_side(row.get("side"))
     row_dt = _parse_bj(row.get("open_time"))
+    row_venue = str(row.get("venue") or "").strip().lower()
     if not row_inst or not row_dt:
         return None
     best_delta, best_item = None, None
     for idx, item in enumerate(pool):
         if idx in used:
+            continue
+        item_venue = str(item.get("venue") or "").strip().lower()
+        if row_venue and item_venue and item_venue != row_venue:
             continue
         if normalize_inst(item.get("inst") or item.get("inst_id")) != row_inst:
             continue
@@ -132,7 +153,7 @@ def enrich_closed_rows_with_evidence(*, trades, evidence) -> Tuple[List[Dict[str
         if str(row.get("status") or "").strip().lower() != "closed":
             continue
         venue = str(row.get("venue") or "okx").strip().lower()
-        if venue and venue != "okx":
+        if venue not in _SUPPORTED_VENUES:
             continue
         stats["closed_rows"] += 1
         matched = _match_evidence(row, pool, used)

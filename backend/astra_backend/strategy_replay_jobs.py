@@ -1,10 +1,8 @@
 """Persistent replay reports and an exclusive worker lease per AstraQuant instance."""
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
-import os
 from pathlib import Path
 import re
 from threading import Thread
@@ -12,6 +10,7 @@ import time
 from uuid import uuid4
 
 from astra_backend.editions import get_edition
+from astra_backend.file_locks import NonBlockingFileLock
 from astra_backend.policy.io import _atomic_write_json
 from astra_backend.strategy_replay import ReplayRequest, run_strategy_replay
 from astra_backend.strategy_workbench import ROOT, get_version
@@ -28,18 +27,11 @@ def _dir() -> Path:
     return config_path(ROOT).parent / "strategy_replays"
 
 
-def _try_lease(root: Path) -> int | None:
-    root.mkdir(parents=True, exist_ok=True)
-    fd = os.open(root / ".worker.lock", os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
+def _try_lease(root: Path) -> NonBlockingFileLock | None:
+    lock = NonBlockingFileLock(root / ".worker.lock")
+    if not lock.try_acquire():
         return None
-    except OSError:
-        os.close(fd)
-        raise
-    return fd
+    return lock
 
 
 def get_replay_job(job_id: str) -> dict:
@@ -57,7 +49,7 @@ def get_replay_job(job_id: str) -> dict:
                 row.update(status="interrupted", error="The replay worker stopped before completing this job")
                 _atomic_write_json(path, row)
         finally:
-            os.close(lease)
+            lease.release()
     return row
 
 
@@ -113,13 +105,13 @@ def start_replay_job(request: ReplayRequest) -> dict:
                 row["finished_at"] = int(time.time())
                 _atomic_write_json(path, row)
             finally:
-                os.close(lease)
+                lease.release()
 
     try:
         _atomic_write_json(path, row)
         initial = dict(row)
         Thread(target=worker, name="astra-strategy-replay", daemon=True).start()
     except Exception:
-        os.close(lease)
+        lease.release()
         raise
     return initial

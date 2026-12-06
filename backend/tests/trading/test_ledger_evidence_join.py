@@ -188,11 +188,27 @@ class ScopeTests(unittest.TestCase):
         self.assertNotIn("exit_reason_source", out[0], "持仓行不在本步范围内")
 
     def test_foreign_venue_rows_are_skipped_read_only(self):
-        rows = [_row(venue="binance")]
+        rows = [_row(venue="bybit")]
         out, stats = enrich_closed_rows_with_evidence(
             trades=rows, evidence=[_evidence()])
         self.assertEqual(stats["closed_rows"], 0)
         self.assertNotIn("exit_reason_source", out[0])
+
+    def test_gate_and_binance_venues_match_same_venue_evidence_only(self):
+        rows = [
+            _row(id="g1", inst="BTC_USDT", venue="gate"),
+            _row(id="b1", inst="ETHUSDT", venue="binance"),
+        ]
+        ev = [
+            _evidence(inst="BTC", inst_id="BTC_USDT", venue="gate", position_uid="pos_g1"),
+            _evidence(inst="ETH", inst_id="ETHUSDT", venue="gate", position_uid="pos_wrong_venue"),
+        ]
+        out, stats = enrich_closed_rows_with_evidence(trades=rows, evidence=ev)
+        self.assertEqual(stats["closed_rows"], 2)
+        self.assertEqual(stats["matched"], 1)
+        self.assertEqual(out[0].get("position_uid"), "pos_g1")
+        self.assertEqual(out[1]["exit_reason_source"], "inferred")
+        self.assertNotIn("position_uid", out[1])
 
     def test_junk_inputs_are_survivable(self):
         out, stats = enrich_closed_rows_with_evidence(trades=None, evidence=None)

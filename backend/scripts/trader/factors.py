@@ -106,8 +106,10 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
     # Match existing position
     for p in all_positions:
         if p.get("instId") == inst_id:
-            pos_val = float(p.get("pos", 0))
-            if pos_val != 0:
+            pos_val = float(p.get("pos", 0) or 0)
+            if abs(pos_val) > 1e-12:
+                _raw_side = str(p.get("posSide") or p.get("side") or "net").strip().lower()
+                _norm_side = _raw_side if _raw_side in ("long", "short") else ("long" if pos_val > 0 else "short")
                 _pos_ct = float(p["ctVal"]) if p.get("ctVal") else float(item["ctVal"] or 1.0)
                 _pos_avg = float(p.get("avgPx", 0) or 0.0)
                 _pos_lev = max(1.0, float(p.get("lever", 3) or 3.0))
@@ -117,8 +119,9 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                 f["position"] = {
                     "instId": inst_id,
                     "name": name,
-                    "side": p.get("posSide", p.get("side", "")),
-                    "pos": pos_val,
+                    "side": _norm_side,
+                    "posSide": _norm_side,
+                    "pos": abs(pos_val),
                     "avgPx": float(p.get("avgPx", 0)),
                     "markPx": safe_float(p.get("markPx")),
                     "cTime": p.get("cTime"),
@@ -142,15 +145,24 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                 }
                 break
 
+    try:
+        from scripts.factors.closed_bars import strip_live_forming_bars as _strip_live_bars
+    except ImportError:
+        from factors.closed_bars import strip_live_forming_bars as _strip_live_bars
+
     # 1. Fetch 15M Candles
     # 拉取 60 根 15M K 线以确保 EMA55 具备完整计算窗口
     raw_15m = fetch_candles_direct(inst_id, "15m", 60)
     if raw_15m:
-        candles_15m = list(reversed(raw_15m))
+        # 现价允许取最新一根 bar 收盘价，技术指标与结构仅消费已收盘 K 线
+        f["price"] = float(raw_15m[0][4]) if raw_15m[0] and len(raw_15m[0]) >= 5 else 0.0
+        _closed_15m, _stripped_15m = _strip_live_bars(raw_15m, interval_ms=15 * 60_000)
+        candles_15m = _closed_15m if _closed_15m else list(reversed(raw_15m))
         closes = [float(c[4]) for c in candles_15m]
         vols = [float(c[5]) if len(c) > 5 else 1.0 for c in candles_15m]
-        
-        f["price"] = closes[-1]
+
+        if f["price"] <= 0 and closes:
+            f["price"] = closes[-1]
         f["rsi"] = calc_rsi(closes, 14)
         f["rsi_7"] = calc_rsi(closes, 7)
         f["ema9"] = calc_ema(closes, 9)
@@ -189,18 +201,28 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         if f["vwap"] is not None and f["vwap"] > 0:
             f["vwap_bias"] = ((f["price"] - f["vwap"]) / f["vwap"]) * 100.0
         
-        # 取最近一根已收盘的 15M K 线计算影线形态（current bar 仅取 price 最新价）
-        last_c = candles_15m[-2] if len(candles_15m) >= 2 else candles_15m[-1]
+        # 取最近一根已收盘的 15M K 线计算影线形态（若未剥离 confirm=="0" 头，则避开末尾形成根）
+        last_c = candles_15m[-1] if _stripped_15m else (candles_15m[-2] if len(candles_15m) >= 2 else candles_15m[-1])
         c_open, c_high, c_low, c_close = float(last_c[1]), float(last_c[2]), float(last_c[3]), float(last_c[4])
         f["bidPx"] = f["price"]
         f["askPx"] = f["price"]
         # Fetch Real-time Orderbook Ticker BBO (Best Bid & Ask) for Precision Limit Placement
         try:
-            req_t = urllib.request.Request(f"https://www.okx.com/api/v5/market/ticker?instId={inst_id}", headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req_t, timeout=3) as response_t:
-                d_t = json.loads(response_t.read().decode("utf-8"))
-                if d_t.get("code") == "0" and "data" in d_t and len(d_t["data"]) > 0:
-                    t_item = d_t["data"][0]
+            if _active_venue() == "okx":
+                req_t = urllib.request.Request(f"https://www.okx.com/api/v5/market/ticker?instId={inst_id}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req_t, timeout=3) as response_t:
+                    d_t = json.loads(response_t.read().decode("utf-8"))
+                    if d_t.get("code") == "0" and "data" in d_t and len(d_t["data"]) > 0:
+                        t_item = d_t["data"][0]
+                        f["bidPx"] = float(t_item.get("bidPx", f["price"]) or f["price"])
+                        f["askPx"] = float(t_item.get("askPx", f["price"]) or f["price"])
+            else:
+                try:
+                    from scripts.market_data_service import fetch_ticker as _fetch_venue_ticker
+                except ImportError:
+                    from market_data_service import fetch_ticker as _fetch_venue_ticker
+                t_item = _fetch_venue_ticker(inst_id)
+                if isinstance(t_item, dict):
                     f["bidPx"] = float(t_item.get("bidPx", f["price"]) or f["price"])
                     f["askPx"] = float(t_item.get("askPx", f["price"]) or f["price"])
         except Exception as _bbo_err:
@@ -220,8 +242,8 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
             f["lower_wick_ratio"] = lower_wick / total_len
             f["upper_wick_ratio"] = upper_wick / total_len
         
-        # 量比使用最近一根已收盘 15M 成交量对比前 20 根已收盘均量（排除未收盘当前 K 线）
-        _closed_vols = vols[:-1]                  # ① 排除正在形成的当前根
+        # 量比使用最近一根已收盘 15M 成交量对比前 20 根已收盘均量（避免重复剥离已收盘根）
+        _closed_vols = vols if _stripped_15m else vols[:-1]
         f["vol_15m"] = _closed_vols[-1] if _closed_vols else None
         _baseline = _closed_vols[:-1]             # ② 基线再排除"被比较的那根"本身
         if _baseline:
@@ -233,7 +255,8 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
     # 2. Fetch 1H & 4H Trend Confluence
     raw_1h = fetch_candles_direct(inst_id, "1H", 35)
     if raw_1h:
-        c_1h = list(reversed(raw_1h))
+        _closed_1h, _ = _strip_live_bars(raw_1h, interval_ms=60 * 60_000)
+        c_1h = _closed_1h if _closed_1h else list(reversed(raw_1h))
         closes_1h = [float(c[4]) for c in c_1h]
         highs_1h = [float(c[2]) for c in c_1h]
         lows_1h = [float(c[3]) for c in c_1h]
@@ -302,7 +325,8 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         ):
             if _f4h.get(_fk) is not None:
                 f[_fk] = _f4h[_fk]
-        c_4h = list(reversed(raw_4h))
+        _closed_4h, _ = _strip_live_bars(raw_4h, interval_ms=4 * 3600_000)
+        c_4h = _closed_4h if _closed_4h else list(reversed(raw_4h))
         closes_4h = [float(c[4]) for c in c_4h]
         _close_4h = closes_4h[-1]
         # 慢速 4H 宏观趋势判定（优先 EMA21/EMA55 ±0.4% 并行收盘确认；样本不足时回退 EMA9/EMA21 ±0.25%）

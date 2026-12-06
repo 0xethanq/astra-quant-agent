@@ -259,11 +259,17 @@ def compute_instrument_factors(
         # 没有 K 线 ⇒ 显式标缺失（默认值 0.0/RSI 50 会被读成"真实的中性动量"）
         qf.mark_momentum_missing(factors)
 
-    # --- T3 筹码分布（24H 滚动 VWAP ± σ 带 + VPVR POC；直接复用已拉取的 15M K 线）---
+    # --- T3 筹码分布（24H 滚动 VWAP ± σ 带 + VPVR POC；直接复用已拉取的 15M K 线并剔除未收盘根）---
     try:
         raw_vp = raw_candles_15m if raw_candles_15m else fetch_candles(inst_id, bar="15m", limit=qf.VWAP_WINDOW_15M)
         if raw_vp:
-            qf.apply_volume_profile_tier(factors, raw_candles_15m=raw_vp,
+            try:
+                from scripts.factors.closed_bars import select_closed_bars as _select_closed_vp
+            except ImportError:
+                from factors.closed_bars import select_closed_bars as _select_closed_vp
+            _closed_vp = _select_closed_vp(raw_vp, interval_ms=15 * 60_000, ascending=False)
+            raw_vp_closed = _closed_vp if _closed_vp else raw_vp
+            qf.apply_volume_profile_tier(factors, raw_candles_15m=raw_vp_closed,
                                          price=factors["price"])
         else:
             qf.mark_volume_profile_missing(factors)

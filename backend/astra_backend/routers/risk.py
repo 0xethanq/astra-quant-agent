@@ -371,33 +371,27 @@ def manual_close_position(payload: ManualCloseRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=f"{edition.display_name} {_close_env.mode.upper()} 静态 API Key 未配置（系统 NOT READY），禁止后台手动平仓；请先在「账户接入」补齐完整密钥")
     if not settings.manual_close_enabled:
         raise HTTPException(status_code=403, detail="后台手动平仓功能未启用")
-    import fcntl
-    lock_path = DATA_DIR / ".ai_factor_trader.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
     from astra_backend.dependencies import get_auth_store
+    from astra_backend.file_locks import NonBlockingFileLock
+    lock_path = DATA_DIR / ".ai_factor_trader.lock"
     auth_store = get_auth_store()
     if actor.get("role") == "legacy" or not auth_store.verify_password(int(actor["id"]), payload.admin_password):
         raise HTTPException(status_code=403, detail="管理员密码验证失败")
-    with lock_path.open("a+", encoding="utf-8") as lock_handle:
-        try:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise HTTPException(status_code=409, detail="交易主循环正在执行，暂不允许后台快速平仓；请等待本周期结束")
-        try:
-            result = fast_close_confirmed(payload.close_token, payload.confirmation)
-            audit_record("position.close", "confirmed_closed", {"instId": result.get("instId"), "side": result.get("posSide"), "venue": _close_venue, "environment": result.get("environment"), "size": result.get("closed_size"), "actor": actor.get("username", "admin")})
-            return result
-        except OKXNotConfigured as exc:
-            audit_record("position.close", "rejected_not_ready", {"venue": _close_venue, "error": str(exc)[:300], "actor": actor.get("username", "admin")})
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-        except ValueError as exc:
-            audit_record("position.close", "rejected", {"venue": _close_venue, "error": str(exc)[:300], "actor": actor.get("username", "admin")})
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as exc:
-            audit_record("position.close", "verification_failed", {"venue": _close_venue, "error": str(exc)[:300], "actor": actor.get("username", "admin")})
-            raise HTTPException(status_code=502, detail=f"{_close_venue.upper()} 快速平仓未完成确认：{exc}") from exc
-        finally:
-            try:
-                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                pass
+    lock_guard = NonBlockingFileLock(lock_path)
+    if not lock_guard.try_acquire():
+        raise HTTPException(status_code=409, detail="交易主循环正在执行，暂不允许后台快速平仓；请等待本周期结束")
+    try:
+        result = fast_close_confirmed(payload.close_token, payload.confirmation)
+        audit_record("position.close", "confirmed_closed", {"instId": result.get("instId"), "side": result.get("posSide"), "venue": _close_venue, "environment": result.get("environment"), "size": result.get("closed_size"), "actor": actor.get("username", "admin")})
+        return result
+    except OKXNotConfigured as exc:
+        audit_record("position.close", "rejected_not_ready", {"venue": _close_venue, "error": str(exc)[:300], "actor": actor.get("username", "admin")})
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        audit_record("position.close", "rejected", {"venue": _close_venue, "error": str(exc)[:300], "actor": actor.get("username", "admin")})
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        audit_record("position.close", "verification_failed", {"venue": _close_venue, "error": str(exc)[:300], "actor": actor.get("username", "admin")})
+        raise HTTPException(status_code=502, detail=f"{_close_venue.upper()} 快速平仓未完成确认：{exc}") from exc
+    finally:
+        lock_guard.release()

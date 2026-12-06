@@ -69,17 +69,157 @@ def load_quant_factor_tiers(inst_id: str, *, path: str = None) -> Dict[str, Any]
             if isinstance(item.get(tier), dict)}
 
 
+_FOUR_STATE_REGIMES = {
+    "TREND_EXPANSION",
+    "SQUEEZE_BREAKOUT",
+    "CHOP_MEAN_REVERSION",
+    "VOL_SHOCK_CHAOS",
+}
+
+
 def load_quant_factor_meta(inst_id: str, *, path: str = None) -> Dict[str, Any]:
-    """按 `instId` 取出因子快照顶层元信息（composite_alpha_score / signal_recommendation / relative_strength / structural_anchors）。"""
+    """按 `instId` 取出因子快照顶层元信息（composite_alpha_score / signal_recommendation / relative_strength / structural_anchors / macro_overlay / market_regime）。"""
     item = _load_quant_factor_entry(inst_id, path=path)
     if not item:
         return {}
-    return {
+    out = {
         k: item[k]
         for k in ("composite_alpha_score", "signal_recommendation",
-                  "relative_strength", "structural_anchors")
+                  "relative_strength", "structural_anchors", "macro_overlay")
         if item.get(k) is not None
     }
+    _mr = str(item.get("market_regime") or "").strip()
+    if _mr in _FOUR_STATE_REGIMES:
+        out["market_regime_4state"] = _mr
+    return out
+
+
+def _recompute_closed_fallback_metrics(
+    pkg: Dict[str, Any],
+    *,
+    raw_15m=None,
+    raw_1h=None,
+    raw_4h=None,
+) -> Optional[list]:
+    """当原始 K 线包含 `confirm=='0'` 未收盘实时柱时，仅按已闭合 K 线重算兜底指标。"""
+    try:
+        try:
+            from scripts.factors.closed_bars import strip_live_forming_bars
+        except ImportError:
+            from factors.closed_bars import strip_live_forming_bars
+    except Exception:
+        return raw_4h
+
+    any_stripped = False
+    if raw_15m:
+        closed_15m, stripped_15m = strip_live_forming_bars(raw_15m, interval_ms=15 * 60_000)
+        if stripped_15m:
+            any_stripped = True
+            pkg["recent_15m"] = [[float(c[1]), float(c[2]), float(c[3]), float(c[4]), round(float(c[5]), 1)] for c in reversed(closed_15m[-12:])]
+            if len(closed_15m) >= 15:
+                closes = [float(c[4]) for c in closed_15m]
+                highs = [float(c[2]) for c in closed_15m]
+                lows = [float(c[3]) for c in closed_15m]
+                vols = [float(c[5]) for c in closed_15m]
+                tr_list = [
+                    max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
+                    for i in range(1, len(closes))
+                ]
+                if len(tr_list) >= 14:
+                    pkg["atr_15m"] = round(sum(tr_list[-14:]) / 14, 4)
+                    pkg["atr"] = pkg["atr_15m"]
+                diffs = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
+                gains = [d if d > 0 else 0 for d in diffs]
+                losses = [-d if d < 0 else 0 for d in diffs]
+                if len(gains) >= 14:
+                    avg_g = sum(gains[-14:]) / 14
+                    avg_l = sum(losses[-14:]) / 14
+                    rs = (avg_g / avg_l) if avg_l > 0 else 100.0
+                    pkg["rsi"] = round(100.0 - (100.0 / (1.0 + rs)), 1)
+                    pkg["rsi_15m"] = pkg["rsi"]
+                pv_sum = sum(closes[i] * vols[i] for i in range(len(closes)))
+                v_sum = sum(vols)
+                if v_sum > 0 and pkg.get("price", 0) > 0:
+                    vwap = pv_sum / v_sum
+                    pkg["vwap_bias"] = round((pkg["price"] - vwap) / vwap * 100, 2)
+                if len(vols) >= 6:
+                    avg_v5 = sum(vols[-6:-1]) / 5
+                    if avg_v5 > 0:
+                        pkg["vol_ratio"] = round(vols[-1] / avg_v5, 2)
+                obv = 0.0
+                for i in range(1, len(closes)):
+                    if closes[i] > closes[i - 1]:
+                        obv += vols[i]
+                    elif closes[i] < closes[i - 1]:
+                        obv -= vols[i]
+                pkg["obv_flow"] = "BULL_FLOW" if obv > 0 else ("BEAR_FLOW" if obv < 0 else "NEUTRAL")
+
+    if raw_1h:
+        closed_1h, stripped_1h = strip_live_forming_bars(raw_1h, interval_ms=60 * 60_000)
+        if stripped_1h:
+            any_stripped = True
+            pkg["recent_1h"] = [[float(c[1]), float(c[2]), float(c[3]), float(c[4]), round(float(c[5]), 1)] for c in reversed(closed_1h[-12:])]
+            if len(closed_1h) >= 15:
+                closes_1h = [float(c[4]) for c in closed_1h]
+                highs_1h = [float(c[2]) for c in closed_1h]
+                lows_1h = [float(c[3]) for c in closed_1h]
+                tr_list_1h = [
+                    max(highs_1h[i] - lows_1h[i], abs(highs_1h[i] - closes_1h[i - 1]), abs(lows_1h[i] - closes_1h[i - 1]))
+                    for i in range(1, len(closes_1h))
+                ]
+                if len(tr_list_1h) >= 14:
+                    pkg["atr_1h"] = round(sum(tr_list_1h[-14:]) / 14, 4)
+                    pkg["atr"] = pkg["atr_1h"]
+                diffs_1h = [closes_1h[i] - closes_1h[i - 1] for i in range(1, len(closes_1h))]
+                gains_1h = [d if d > 0 else 0 for d in diffs_1h]
+                losses_1h = [-d if d < 0 else 0 for d in diffs_1h]
+                if len(gains_1h) >= 14:
+                    avg_g_1h = sum(gains_1h[-14:]) / 14
+                    avg_l_1h = sum(losses_1h[-14:]) / 14
+                    rs_1h = (avg_g_1h / avg_l_1h) if avg_l_1h > 0 else 100.0
+                    pkg["rsi_1h"] = round(100.0 - (100.0 / (1.0 + rs_1h)), 1)
+                if len(closes_1h) >= 10:
+                    ma7_1h = sum(closes_1h[-7:]) / 7
+                    ma20_1h = sum(closes_1h[-20:]) / min(len(closes_1h), 20)
+                    if closes_1h[-1] > ma7_1h > ma20_1h:
+                        pkg["structure_1h"] = "1H_SWING_BULL"
+                    elif closes_1h[-1] < ma7_1h < ma20_1h:
+                        pkg["structure_1h"] = "1H_SWING_BEAR"
+                    else:
+                        pkg["structure_1h"] = "1H_SWING_CHOP"
+
+    closed_4h_out = raw_4h
+    if raw_4h:
+        closed_4h, stripped_4h = strip_live_forming_bars(raw_4h, interval_ms=4 * 60 * 60_000)
+        if stripped_4h:
+            any_stripped = True
+            closed_4h_out = list(reversed(closed_4h))
+            pkg["recent_4h"] = [[float(c[1]), float(c[2]), float(c[3]), float(c[4]), round(float(c[5]), 1)] for c in reversed(closed_4h[-8:])]
+            if len(closed_4h) >= 8:
+                closes_4h = [float(c[4]) for c in closed_4h]
+                ma5_4h = sum(closes_4h[-5:]) / 5
+                ma12_4h = sum(closes_4h[-12:]) / min(len(closes_4h), 12)
+                if closes_4h[-1] > ma5_4h > ma12_4h:
+                    pkg["macro_4h"] = "4H_MACRO_BULL (大级别多头通道)"
+                elif closes_4h[-1] < ma5_4h < ma12_4h:
+                    pkg["macro_4h"] = "4H_MACRO_BEAR (大级别空头承压)"
+                else:
+                    pkg["macro_4h"] = "4H_MACRO_RANGE (大级别区间震荡)"
+
+    if any_stripped:
+        pkg["data_quality"] = (
+            "valid"
+            if (
+                pkg.get("price", 0) > 0
+                and pkg.get("bidPx", 0) > 0
+                and pkg.get("askPx", 0) >= pkg.get("bidPx", 0)
+                and len(pkg.get("recent_15m") or []) >= 12
+                and len(pkg.get("recent_1h") or []) >= 8
+                and len(pkg.get("recent_4h") or []) >= 6
+            )
+            else "invalid"
+        )
+    return closed_4h_out
 
 
 def _enrich_pkg_structural_anchors(pkg: Dict[str, Any]) -> None:
@@ -404,10 +544,16 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     if _qf_meta:
         pkg.update(_qf_meta)
     pkg["data_quality"] = "valid" if required_market_data else "invalid"
+    _closed_4h_full = _recompute_closed_fallback_metrics(
+        pkg,
+        raw_15m=locals().get("raw_candles"),
+        raw_1h=locals().get("raw_1h"),
+        raw_4h=locals().get("raw_4h"),
+    )
     _enrich_pkg_structural_anchors(pkg)
 
     # 4H Dual-Engine 因子特征计算
-    _raw_4h_full = locals().get("raw_4h")
+    _raw_4h_full = _closed_4h_full or locals().get("raw_4h")
     if _raw_4h_full:
         try:
             try:
@@ -475,8 +621,18 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
                         if abs(_demo_fr_pct - float(pkg.get("fundingRate") or 0.0)) >= 0.03:
                             pkg["mainnetFundingRate"] = pkg.get("fundingRate")
                             pkg["fundingRate"] = _demo_fr_pct
+                        pkg["funding_rate_available"] = True
         except Exception:
             pass
+
+    if item.get("type") == "crypto":
+        _qf_smd = (pkg.get("quant_factors") or {}).get("smart_money_derivatives") if isinstance(pkg.get("quant_factors"), dict) else None
+        if isinstance(_qf_smd, dict) and _qf_smd.get("funding_rate_pct") is not None:
+            if pkg.get("fundingRate") in (None, "", "--", "N/A", 0, 0.0):
+                pkg["fundingRate"] = _qf_smd["funding_rate_pct"]
+            pkg["funding_rate_available"] = True
+        elif pkg.get("fundingRate") not in (None, "", "--", "N/A", 0, 0.0):
+            pkg["funding_rate_available"] = True
 
     # 标的体制状态（综合 4H 宏观、1H 结构与 1H ADX 趋势强度）
     m4h = str(pkg.get("macro_4h") or "")
@@ -492,6 +648,8 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         pkg["market_regime"] = "TRANSITION"
     else:
         pkg["market_regime"] = None
+    if pkg.get("market_regime_4state") in _FOUR_STATE_REGIMES:
+        pkg["market_regime"] = pkg["market_regime_4state"]
     return pkg
 
 
@@ -669,6 +827,7 @@ def build_package_from_cached_sources(
         "bidPx": bid_px,
         "askPx": ask_px,
         "fundingRate": smd.get("funding_rate_pct") if smd.get("funding_rate_pct") is not None else "--",
+        "funding_rate_available": smd.get("funding_rate_pct") is not None,
         "oiUsd": smd.get("oi_usd") or "--",
         "vol24h": prefetched_factor.get("vol24h", 0.0),
         "lsRatio": smd.get("long_short_ratio") if smd.get("long_short_ratio") is not None else "--",
@@ -698,9 +857,13 @@ def build_package_from_cached_sources(
         "source": "cached_prefetched_and_snapshot",
     }
     for meta_key in ("composite_alpha_score", "signal_recommendation",
-                     "relative_strength", "structural_anchors"):
+                     "relative_strength", "structural_anchors", "macro_overlay"):
         if snapshot_entry.get(meta_key) is not None:
             pkg[meta_key] = snapshot_entry[meta_key]
+    _snap_mr = str(snapshot_entry.get("market_regime") or "").strip()
+    if _snap_mr in _FOUR_STATE_REGIMES:
+        pkg["market_regime_4state"] = _snap_mr
+        pkg["market_regime"] = _snap_mr
     _features_4h = {
         "bars_4h": int(tm.get("bars_4h") or 0),
         "close_4h": tm.get("close_4h"),

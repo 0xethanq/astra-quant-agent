@@ -108,14 +108,18 @@ class PositionSummaryTest(unittest.TestCase):
             {"instId": "BTC-USDT-SWAP", "pos": "1", "posSide": "short"}])
         self.assertIsNone(out, "同合约多空并存必须 abort，而不是挑一边记账")
 
-    def test_net_side_position_counts_as_neither_long_nor_short(self):
+    def test_net_side_position_derives_direction_from_signed_pos(self):
         _, out = self._run(positions=[{"instId": "BTC-USDT-SWAP", "pos": "2", "posSide": "net"}])
-        (active_pos_count, all_positions, entries_blocked, long_count,
-         pending_inst_ids, real_pos_dict, reserved_long_count,
-         reserved_short_count, reserved_slot_count, short_count,
-         usdt_available) = out
+        (active_pos_count, _all_positions, _entries_blocked, long_count,
+         _pending_inst_ids, _real_pos_dict, _reserved_long_count,
+         _reserved_short_count, _reserved_slot_count, short_count,
+         _usdt_available) = out
         self.assertEqual(active_pos_count, 1, "净持仓也要计入活跃仓位")
-        self.assertEqual((long_count, short_count), (0, 0), "net 既不是 long 也不是 short")
+        self.assertEqual((long_count, short_count), (1, 0), "net 正数仓位应派生为 long")
+
+        _, out_short = self._run(positions=[{"instId": "ETH-USDT-SWAP", "pos": "-3", "posSide": "net"}])
+        self.assertEqual(out_short[0], 1)
+        self.assertEqual((out_short[3], out_short[9]), (0, 1), "net 负数仓位应派生为 short")
 
 
 class InputFailureSemanticsTest(unittest.TestCase):

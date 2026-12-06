@@ -29,6 +29,12 @@ def record_open_intent(inst_id: str, side: str, ts_ms: int = None, *,
         intent = {"instId": inst_id, "side": side, "ts": int(ts_ms or _now_ms)}
         if entry_plan:
             intent["entry_plan"] = entry_plan
+            if isinstance(entry_plan, dict):
+                _ep_px = entry_plan.get("px") or entry_plan.get("limit_px") or entry_plan.get("entry_price")
+                if _ep_px is not None:
+                    intent["px"] = _ep_px
+                if entry_plan.get("limit_px") is not None:
+                    intent["limit_px"] = entry_plan.get("limit_px")
         intents.append(intent)
         # 原子替换写入，避免半截 JSON 导致重启用途判断失真
         _atomic_write_json(OPEN_INTENT_FILE, intents[-200:])

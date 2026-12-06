@@ -412,19 +412,11 @@ def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | N
         or ("demo" if data.get("okx_simulated") else "live" if "okx_simulated" in data else None)
     )
     if selected_mode and selected_mode != settings.okx_environment:
-        import fcntl
-        lock_path = DATA_DIR / ".ai_factor_trader.lock"
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with lock_path.open("a+", encoding="utf-8") as lock_handle:
-            try:
-                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise HTTPException(status_code=409, detail=f"交易周期正在执行，{edition.display_name} 环境已冻结；请等待本周期结束后再切换")
-            finally:
-                try:
-                    fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
+        from astra_backend.file_locks import NonBlockingFileLock
+        lock_guard = NonBlockingFileLock(DATA_DIR / ".ai_factor_trader.lock")
+        if not lock_guard.try_acquire():
+            raise HTTPException(status_code=409, detail=f"交易周期正在执行，{edition.display_name} 环境已冻结；请等待本周期结束后再切换")
+        lock_guard.release()
     vprefix = edition.venue.upper()
     live_ak = data.get("venue_live_api_key") or data.get("okx_live_api_key")
     live_sk = data.get("venue_live_secret_key") or data.get("okx_live_secret_key")

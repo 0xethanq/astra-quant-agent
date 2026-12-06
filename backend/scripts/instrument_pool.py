@@ -371,10 +371,32 @@ def _validate_pool_items(instruments: list[Any]) -> tuple[list[dict[str, Any]], 
     return kept, dropped
 
 
+def _is_edition_compatible_pool(instruments: list[dict[str, Any]], venue: str) -> tuple[bool, str]:
+    """Check whether loaded pool symbols match the active venue's naming convention."""
+    if not instruments:
+        return True, ""
+    ids = [str(item.get("instId") or "").strip() for item in instruments if isinstance(item, dict) and item.get("instId")]
+    if not ids:
+        return True, ""
+    v = str(venue or "okx").strip().lower()
+    if v == "gate" and all("_" not in s for s in ids):
+        return False, f"标的池符号与 Gate 专版不兼容（缺少 '_' 后缀）: {ids[:3]}"
+    if v == "binance" and all(("-" in s or "_" in s) for s in ids):
+        return False, f"标的池符号与 Binance 专版不兼容（包含 '-' 或 '_' 分隔符）: {ids[:3]}"
+    if v == "okx" and all("-" not in s for s in ids):
+        return False, f"标的池符号与 OKX 专版不兼容（缺少 '-' 分隔符）: {ids[:3]}"
+    return True, ""
+
+
 def load_instruments() -> list[dict[str, Any]]:
+    try:
+        from astra_backend.editions import active_venue as _pool_active_venue
+        _cur_venue = _pool_active_venue()
+    except Exception:
+        _cur_venue = "okx"
     if not POOL_FILE.exists():
         # 首次启动没有池文件：用出厂默认并把状态标成 missing（交易侧不据此开新仓）
-        fallback = default_instruments_for()
+        fallback = default_instruments_for(_cur_venue)
         _POOL_STATE.update({"status": "missing", "detail": f"{POOL_FILE} 不存在，已按出厂默认池返回", "dropped": []})
         # 诊断信息走 stderr：stdout 是**数据通道**（子进程探针/脚本输出会被解析），
         # 写进 stdout 会让 `print(DATA_DIR)` 之类的探针输出被这行告警污染
@@ -388,19 +410,24 @@ def load_instruments() -> list[dict[str, Any]]:
         _POOL_STATE.update({"status": "corrupt", "detail": f"{POOL_FILE} 解析失败: {exc}", "dropped": []})
         print(f"[instrument_pool] error 标的池文件损坏（{exc}）→ 已退回出厂默认清单仅供展示，"
               f"交易侧本轮不开新仓。请修复或重新保存标的池。", file=sys.stderr)
-        return default_instruments_for()
+        return default_instruments_for(_cur_venue)
     instruments = payload.get("instruments", payload) if isinstance(payload, dict) else payload
     if not isinstance(instruments, list) or not instruments:
         _POOL_STATE.update({"status": "empty", "detail": f"{POOL_FILE} 里没有 instruments", "dropped": []})
         print(f"[instrument_pool] error 标的池为空（{POOL_FILE}）→ 交易侧本轮不开新仓", file=sys.stderr)
-        return default_instruments_for()
+        return default_instruments_for(_cur_venue)
     kept, dropped = _validate_pool_items(instruments)
     if dropped:
         print(f"[instrument_pool] error 标的池有 {len(dropped)} 项非法，已丢弃: {', '.join(dropped)}", file=sys.stderr)
     if not kept:
         _POOL_STATE.update({"status": "invalid", "detail": f"{POOL_FILE} 全部条目非法", "dropped": dropped})
         print(f"[instrument_pool] error 标的池无一条合法 → 交易侧本轮不开新仓", file=sys.stderr)
-        return default_instruments_for()
+        return default_instruments_for(_cur_venue)
+    _compat_ok, _compat_reason = _is_edition_compatible_pool(kept, _cur_venue)
+    if not _compat_ok:
+        _POOL_STATE.update({"status": "edition_mismatch", "detail": _compat_reason, "dropped": []})
+        print(f"[instrument_pool] error {_compat_reason} → 交易侧本轮不开新仓", file=sys.stderr)
+        return default_instruments_for(_cur_venue)
     try:
         from scripts.risk_constants import MIN_LEVERAGE as _RC_MIN, MAX_LEVERAGE as _RC_MAX
     except Exception:
