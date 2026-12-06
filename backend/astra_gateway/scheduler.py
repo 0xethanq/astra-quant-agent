@@ -37,6 +37,7 @@ JOBS = (
     JobSpec("event_sentinel", "event_sentinel.py", 60, 50),
     JobSpec("factor_library", "factor_library.py", 60, 55),
     JobSpec("news", "news_sentiment_harvester.py", 10 * 60, 300, offset_seconds=180),
+    JobSpec("news_chain_verification", "news/event_sources.py", 60, 30),
     JobSpec("history_ingest", "backtest/ingest_history.py", 6 * 60 * 60, 300, offset_seconds=240,
             args=("--incremental", "--bars", "1m,15m,1H,4H", "--mark-prices", "--oi-history")),
     # OI 数据以 5m 粒度重建，每 6 小时增量回填一次即可保持 30m 鲜度门槛以内

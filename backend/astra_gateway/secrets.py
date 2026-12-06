@@ -19,7 +19,7 @@ SECRET_KEYS = {
     "OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE", "LLM_API_KEY",
     "ASTRA_NOTIFICATION_WEBHOOK", "ASTRA_WECHAT_WEBHOOK",
     "ASTRA_TELEGRAM_BOT_TOKEN", "ASTRA_QQ_CLIENT_SECRET",
-    "ASTRA_ADMIN_TOKEN", "ASTRA_SETUP_TOKEN",
+    "ASTRA_ADMIN_TOKEN", "ASTRA_SETUP_TOKEN", "ASTRA_X_BEARER_TOKEN",
     # 已退役场所的历史凭证槽位：**保留**以免下次写入时把已存密文过筛丢弃
     # （`_decrypt_store` 按本表白名单过滤；删键会让旧凭证在下次 RMW 时永久消失，
     # 而收益为零）。这些场所已不再参与交易：既无消费方，也无可写入它们的入口。

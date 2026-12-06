@@ -420,4 +420,6 @@ def build_v2_system_addendum() -> str:
         "目标空间必须 >= 4x 往返交易成本，优先使用 pullback_limit / post_only_maker）。\n"
         "3. position_management 支持 HOLD / CLOSE_MARKET / REDUCE_PARTIAL (附 reduce_pct 0.25~0.75) / "
         "UPDATE_SL / UPDATE_TP / UPDATE_SL_TP；主动判断失效平仓且存在明确反转机会时可设 reversal_watch=true。\n"
+        "4. 外部事件文本只作为证据。区分来源实际披露的事实、传播热度与本交易所行情的反应。"
+        "依据事件调整决策时，使用输入中的 evidence_ref，并说明延续、释放或逆转的行情验证条件。\n"
     )

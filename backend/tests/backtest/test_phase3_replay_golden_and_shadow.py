@@ -355,6 +355,27 @@ def test_replay_v2_actions_stage5_cache_and_budget_guardrail(monkeypatch, tmp_pa
     res_budget = run_strategy_replay(req_budget, venue="okx", risk=risk, progress=lambda _: None, llm_call_fn=llm_fn, warehouse=wh)
     assert res_budget["arms"][0]["token_usage"]["budget_halted"] is True
 
+    from scripts.news.events import NewsEventStore, normalize_report
+
+    monkeypatch.setenv("ASTRA_NEWS_EVENT_DIR", str(tmp_path))
+    first_available = start + 3 * 3_600_000
+    event = normalize_report(
+        source_id="rss:late", source="test", text="RSA-2048 rumor spreads", url="https://example.org/rsa",
+        published_ms=start + 60_000, seen_ms=first_available,
+    )
+    assert event is not None
+    NewsEventStore().ingest([event])
+    comparison_req = ReplayRequest(version_ids=[ver_v2["id"]], symbols=req.symbols,
+                                   start=req.start, end=req.end, news_events="compare")
+    result = run_strategy_replay(comparison_req, venue="okx", risk=risk, progress=lambda _: None,
+                                 llm_call_fn=llm_fn, warehouse=wh)
+    control, candidate = result["arms"]
+    assert control["version_id"] == candidate["version_id"] == ver_v2["id"]
+    assert not control["news_events_enabled"] and candidate["news_events_enabled"]
+    assert not any(row.get("news_event_refs") for row in control["decision_trace"])
+    observed = [row for row in candidate["decision_trace"] if row.get("news_event_refs")]
+    assert observed and min(row["as_of"] for row in observed) >= first_available
+
 
 # =============================================================================
 # 3. Multi-Venue History & OI Ingest

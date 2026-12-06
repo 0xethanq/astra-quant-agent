@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timezone
 import hashlib
 import json
 from time import time as unix_time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -42,6 +42,7 @@ class ReplayRequest(BaseModel):
     risk_ratio: float = Field(default=0.015, gt=0, le=0.1)
     max_total_tokens: int = Field(default=500_000, ge=1_000, le=50_000_000)
     max_cost_usd: float = Field(default=5.0, gt=0.0, le=500.0)
+    news_events: Literal["off", "context", "compare"] = "off"
 
     @model_validator(mode="after")
     def validate_window(self):
@@ -49,6 +50,8 @@ class ReplayRequest(BaseModel):
             raise ValueError("Replay interval must be from 1 to 366 days (exclusive end date)")
         if len(set(self.version_ids)) != len(self.version_ids):
             raise ValueError("Choose distinct strategy versions")
+        if self.news_events == "compare" and len(self.version_ids) != 1:
+            raise ValueError("News comparison uses one strategy version for both arms")
         return self
 
 
@@ -617,6 +620,7 @@ def _run_version(
     llm_call_fn: Optional[Callable[..., Any]] = None,
     instrument_specs: Optional[dict[str, dict]] = None,
     oi_history: Optional[dict[str, list[dict]]] = None,
+    news_event_venue: str = "",
 ) -> dict:
     from scripts.brain.portfolio_v2 import (
         PORTFOLIO_PLAN_V2_JSON_SCHEMA,
@@ -629,6 +633,9 @@ def _run_version(
 
     mode = version["mode"]
     is_v2 = mode == "llm_portfolio_v2" or version.get("schema_version") == PORTFOLIO_V2_SCHEMA_VERSION
+    from scripts.news.events import NewsEventStore, assets_for_instruments
+
+    news_store = NewsEventStore() if is_v2 and news_event_venue else None
     minutes, four_hours, marks, funding = data
     specs = instrument_specs if instrument_specs is not None else _load_replay_instrument_specs(list(minutes))
     oi_data = oi_history or {}
@@ -775,6 +782,12 @@ def _run_version(
             }
             pkg_by_inst = {p["instId"]: p for p in packages}
             enriched_positions = _enrich_positions_for_v2(live, owned, pkg_by_inst, stops)
+            events = news_store.current(
+                as_of_ms=as_of, assets=assets_for_instruments(packages), venue=news_event_venue,
+            ) if news_store is not None else []
+            if events:
+                decisions["news_context_windows"] += 1
+                trace_row["news_event_refs"] = [event["evidence_ref"] for event in events]
             snap = build_canonical_market_snapshot(
                 venue="sandbox",
                 environment="replay",
@@ -785,6 +798,7 @@ def _run_version(
                 usdt_available=adapter.equity,
                 strategy_version_id=version.get("id"),
                 trigger_type="replay_cadence",
+                news_events=events,
             )
             raw_resp = decide(prompt, json.dumps({"canonical_snapshot": snap, "risk_budget": risk}, ensure_ascii=False),
                               schema_ver=PORTFOLIO_V2_SCHEMA_VERSION)
@@ -1019,6 +1033,7 @@ def _run_version(
         "model": (runtime or {}).get("model"),
         "decisions": dict(decisions),
         "token_usage": usage_tracker,
+        "news_events_enabled": news_store is not None,
         "decision_trace": decision_trace[-200:],
     }
 
@@ -1071,6 +1086,10 @@ def run_strategy_replay(
     warehouse: Optional[MarketReplayWarehouse] = None,
 ) -> dict[str, Any]:
     versions = [get_version(key) for key in request.version_ids]
+    if request.news_events != "off" and any(v["mode"] != "llm_portfolio_v2" for v in versions):
+        raise ValueError("News replay requires PortfolioPlanV2")
+    if request.news_events == "compare":
+        versions = versions * 2
     start, end = _ms(request.start), _ms(request.end)
     model_batches = sum((end - start) // (v["cadence_minutes"] * 60_000) for v in versions if v["mode"] != "quant")
     if model_batches > 200:
@@ -1098,6 +1117,7 @@ def run_strategy_replay(
             if (version["mode"] != "quant" and llm_call_fn is None)
             else ({} if version["mode"] == "quant" else {"model": f"injected-{version['mode']}"})
         )
+        with_news = request.news_events == "context" or (request.news_events == "compare" and index == 1)
         arms.append(_run_version(
             version,
             request,
@@ -1109,12 +1129,19 @@ def run_strategy_replay(
             llm_call_fn=llm_call_fn,
             instrument_specs=instrument_specs,
             oi_history=oi_history,
+            news_event_venue=venue if with_news else "",
         ))
     has_v2 = any(a.get("schema_version") == "llm_portfolio_v2" for a in arms)
     limitations = [
         "15m bar execution with simulated fees, funding and slippage",
-        "Historical LLM context excludes live breaking news and full L2 order books",
+        "Historical LLM context excludes full L2 order books",
     ]
+    if request.news_events == "off":
+        limitations.append("Breaking-news evidence is disabled")
+    else:
+        limitations.append("News uses recorded availability timestamps and scheduled replay windows")
+        if not any(a["decisions"].get("news_context_windows") for a in arms):
+            limitations.append("No archived news events matched the requested decision windows")
     if not has_v2:
         limitations.insert(1, "Legacy arms use market entries only and static initial TP/SL")
     out: dict[str, Any] = {

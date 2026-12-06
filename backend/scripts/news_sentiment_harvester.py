@@ -53,6 +53,7 @@ if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
 import json
+import sqlite3
 import time
 import datetime
 import hashlib
@@ -437,6 +438,14 @@ def fetch_and_analyze_news_sentiment():
         if nid and nid not in seen_ids:
             seen_ids.add(nid)
             deduped_news.append(item)
+
+    try:
+        from scripts.news.event_sources import ingest_news_items
+
+        ingest_news_items(okx_news, official=True)
+        ingest_news_items(crypto_news + jin10_news)
+    except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
+        print(f"[NewsEvents] feed ingestion failed: {type(exc).__name__}")
 
     # 展示流：按 DISPLAY_OKX_ANNOUNCEMENTS 决定是否收录交易所运营通告；纯按时间倒序自然流淌。
     display_news = deduped_news if DISPLAY_OKX_ANNOUNCEMENTS else [

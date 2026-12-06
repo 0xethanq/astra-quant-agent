@@ -7,6 +7,7 @@ import signal
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Event, Thread
 
 from astra_backend.file_locks import NonBlockingFileLock
 from astra_gateway.channels import NotificationChannelAdapter
@@ -122,6 +123,10 @@ def run() -> None:
         log("gateway worker already running; exiting")
         return
     try:
+        from astra_backend.config import load_dotenv, load_encrypted_secrets
+
+        load_dotenv(ROOT / ".env")
+        load_encrypted_secrets()
         # 抢到文件锁的子进程负责写入权威 PID_FILE，确保 supervisor 与锁状态一致
         try:
             PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
@@ -154,6 +159,14 @@ def run() -> None:
         housekeep_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="astra-housekeep")
         delivery_future: Future[None] | None = None
         prune_future: Future[None] | None = None
+        stream_stop = Event()
+        x_token = os.getenv("ASTRA_X_BEARER_TOKEN", "").strip()
+        stream_thread = None
+        if x_token:
+            from scripts.news.event_sources import run_x_stream
+
+            stream_thread = Thread(target=run_x_stream, args=(stream_stop, x_token), name="astra-news-x", daemon=True)
+            stream_thread.start()
         try:
             while RUNNING:
                 # 存活心跳：只要循环还在转就保持新鲜，供容器看护判定"循环是否卡死"。
@@ -180,6 +193,9 @@ def run() -> None:
                     continue
                 delivery_future = delivery_pool.submit(_deliver_one, store, deliveries[0])
         finally:
+            stream_stop.set()
+            if stream_thread is not None:
+                stream_thread.join(timeout=1)
             scheduler.shutdown()
             delivery_pool.shutdown(wait=True)
             housekeep_pool.shutdown(wait=True)

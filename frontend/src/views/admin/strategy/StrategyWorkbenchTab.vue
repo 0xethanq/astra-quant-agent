@@ -14,6 +14,8 @@ import {
   formatSignedNumber,
   formatSignedPct,
   parseRiskOverridesInput,
+  replayArmKey,
+  type ReplayNewsMode,
   type AccountRiskOverridesPayload,
   type GoldenComparePayload,
   type ReplayArm,
@@ -50,6 +52,8 @@ const draftRiskOverridesInput = ref('');
 
 const selected = ref('');
 const compare = ref('');
+const replayNews = ref<ReplayNewsMode>('off');
+const replayComparison = computed(() => replayNews.value === 'compare' ? '' : compare.value);
 const symbols = ref('');
 const rollbackStepsCount = ref(1);
 const today = new Date();
@@ -235,7 +239,8 @@ function startReplay() {
     const result = await api(`${root}/replays`, {
       method: 'POST',
       body: JSON.stringify({
-        version_ids: [selected.value, compare.value].filter(Boolean),
+        version_ids: [selected.value, replayComparison.value].filter(Boolean),
+        news_events: replayNews.value,
         symbols: symbols.value.split(/[,\s]+/).filter(Boolean),
         start: start.value,
         end: end.value,
@@ -511,11 +516,19 @@ onUnmounted(() => {
       <form v-if="isSuperadmin" class="workshop-fields" @submit.prevent="startReplay">
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchCompare') }}
-          <select v-model="compare" class="field" :aria-label="t('admin.strategy.workbenchCompare')">
+          <select v-model="compare" class="field" :disabled="replayNews === 'compare'" :aria-label="t('admin.strategy.workbenchCompare')">
             <option value="">{{ t('admin.strategy.workbenchSingle') }}</option>
             <option v-for="version in comparisons" :key="version.id" :value="version.id">
               {{ version.name }} · {{ version.id.slice(0, 8) }}
             </option>
+          </select>
+        </label>
+        <label class="workshop-field">
+          {{ t('admin.strategy.workbenchNewsReplay') }}
+          <select v-model="replayNews" class="field" :aria-label="t('admin.strategy.workbenchNewsReplay')">
+            <option value="off">{{ t('admin.strategy.workbenchNewsOff') }}</option>
+            <option value="context">{{ t('admin.strategy.workbenchNewsOn') }}</option>
+            <option value="compare">{{ t('admin.strategy.workbenchNewsCompare') }}</option>
           </select>
         </label>
         <label class="workshop-field">
@@ -531,7 +544,7 @@ onUnmounted(() => {
           <input v-model="end" class="field" type="date" required />
         </label>
         <div class="workshop-actions workshop-wide">
-          <button type="submit" class="btn btn-primary" :disabled="busy || !chosen || compare === selected || start >= end">
+          <button type="submit" class="btn btn-primary" :disabled="busy || !chosen || replayComparison === selected || start >= end">
             {{ t('admin.strategy.workbenchRun') }}
           </button>
         </div>
@@ -569,8 +582,13 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="arm in job.report.arms" :key="arm.version_id">
-                <th scope="row">{{ arm.name }}<span v-if="arm.model"> · {{ arm.model }}</span></th>
+              <tr v-for="arm in job.report.arms" :key="replayArmKey(arm)">
+                <th scope="row">
+                  {{ arm.name }}<span v-if="arm.model"> · {{ arm.model }}</span>
+                  <span v-if="job.request.news_events && job.request.news_events !== 'off'">
+                    · {{ t(arm.news_events_enabled ? 'admin.strategy.workbenchNewsOn' : 'admin.strategy.workbenchNewsOff') }}
+                  </span>
+                </th>
                 <td>{{ arm.metrics.total_return_pct }}%</td>
                 <td>{{ arm.metrics.max_drawdown_pct }}%</td>
                 <td>{{ arm.metrics.total_trades }}</td>
@@ -582,7 +600,13 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
-        <p>{{ t('admin.strategy.workbenchLimits') }}</p>
+        <p v-if="!job.request.news_events || job.request.news_events === 'off'">{{ t('admin.strategy.workbenchLimits') }}</p>
+        <p v-else>
+          {{ t('admin.strategy.workbenchNewsLimits') }}
+          <span v-if="!job.report.arms.some((arm) => arm.decisions.news_context_windows)">
+            {{ t('admin.strategy.workbenchNewsNoCoverage') }}
+          </span>
+        </p>
       </template>
     </section>
 

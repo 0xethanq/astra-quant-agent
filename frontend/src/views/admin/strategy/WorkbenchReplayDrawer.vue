@@ -7,6 +7,7 @@ import {
   extractEquitySeries,
   formatSignedNumber,
   formatSignedPct,
+  replayArmKey,
   type ReplayArm,
   type ReplayAttributionPayload,
 } from './workbenchLogic';
@@ -25,7 +26,7 @@ const armCurveMap = computed<Record<string, number[]>>(() => {
   const map: Record<string, number[]> = {};
   for (const arm of props.rawArms || []) {
     if (arm.version_id) {
-      map[arm.version_id] = extractEquitySeries(arm.metrics?.equity_curve);
+      map[replayArmKey(arm)] = extractEquitySeries(arm.metrics?.equity_curve);
     }
   }
   return map;
@@ -71,17 +72,20 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
         </div>
       </section>
 
-      <section v-for="arm in props.attribution.arms" :key="arm.version_id || arm.name" class="card wrd-arm">
+      <section v-for="arm in props.attribution.arms" :key="replayArmKey(arm)" class="card wrd-arm">
         <div class="wrd-arm-head">
           <div>
             <strong>{{ arm.name }}</strong>
             <span class="badge mono">{{ arm.schema_version || arm.mode || 'legacy' }}</span>
+            <span v-if="props.attribution.arms.some((row) => row.news_events_enabled)">
+              {{ t(arm.news_events_enabled ? 'admin.strategy.workbenchNewsOn' : 'admin.strategy.workbenchNewsOff') }}
+            </span>
           </div>
           <div class="wrd-spark-wrap">
             <span class="wrd-muted">{{ t('admin.strategy.workbenchEquityCurve') }}</span>
             <BaseSparkline
-              v-if="(armCurveMap[arm.version_id] || []).length >= 2"
-              :values="armCurveMap[arm.version_id]"
+              v-if="(armCurveMap[replayArmKey(arm)] || []).length >= 2"
+              :values="armCurveMap[replayArmKey(arm)]"
               :width="160"
               :height="36"
             />

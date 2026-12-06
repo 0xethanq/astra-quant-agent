@@ -283,6 +283,7 @@ def build_canonical_market_snapshot(
     usdt_available: Optional[float] = None,
     macro_sentiment: Optional[str] = None,
     news_briefs: Optional[List[Any]] = None,
+    news_events: Optional[List[Dict[str, Any]]] = None,
     memory_lessons: str = "",
     strategy_version_id: Optional[str] = None,
     trigger_type: str = "scheduled",
@@ -293,7 +294,8 @@ def build_canonical_market_snapshot(
     pkg_by_inst = {str(p.get("instId") or ""): p for p in pkgs if p.get("instId")}
 
     news_list = list(news_briefs or [])
-    has_news = bool(news_list)
+    events = list(news_events or [])
+    has_news = bool(news_list or events)
 
     instruments_out: List[Dict[str, Any]] = []
     for p in pkgs:
@@ -389,6 +391,7 @@ def build_canonical_market_snapshot(
             "news_count": len(news_list),
             "news_briefs": news_list[:10],
             "memory_chars": len(str(memory_lessons or "")),
+            **({"news_events": events} if events else {}),
         },
     }
     hash_payload = json.dumps(
@@ -398,6 +401,7 @@ def build_canonical_market_snapshot(
             "instruments": instruments_out,
             "positions": positions_out,
             "pending_orders": pend_out,
+            **({"news_events": events} if events else {}),
         },
         ensure_ascii=False,
         sort_keys=True,

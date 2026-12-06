@@ -630,7 +630,7 @@ def _start_strategy_replay(args):
 
 REPLAY_START_SCHEMA = {
     "name": "start_strategy_replay",
-    "description": "启动保存的策略版本的后台回测。传入两个版本可对照，返回任务 ID。日期按 UTC，end 不含。",
+    "description": "启动后台回测。两个不同版本可对照。传一个 V2 版本并设 news_events=compare 可对照同一策略有无事件证据。日期按 UTC，end 不含。",
     "parameters": {
         "type": "object", "required": ["version_ids", "start", "end"],
         "properties": {
@@ -638,6 +638,7 @@ REPLAY_START_SCHEMA = {
             "symbols": {"type": "array", "items": {"type": "string"}},
             "start": {"type": "string", "format": "date"}, "end": {"type": "string", "format": "date"},
             "initial_equity": {"type": "number"}, "risk_ratio": {"type": "number"},
+            "news_events": {"type": "string", "enum": ["off", "context", "compare"]},
         },
     },
 }

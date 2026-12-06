@@ -122,6 +122,9 @@ def _record_dispatch_trace(
             or ("event_wakeup" if os_mod.environ.get("ASTRA_EVENT_WAKEUP_REASON") else "scheduled")
         )
 
+        news_events = ctx.get("news_events") or []
+        if os_mod.environ.get("ASTRA_NEWS_WAKE_REVISIONS"):
+            trigger_type = "news_event"
         now_ms = int(_safe_num(ctx.get("as_of_ms"), 0.0) or (time_mod.time() * 1000))
         usdt_avail_raw = ctx.get("usdt_available")
         usdt_avail = _safe_num(usdt_avail_raw) if usdt_avail_raw is not None else None
@@ -136,6 +139,7 @@ def _record_dispatch_trace(
             usdt_available=usdt_avail,
             macro_sentiment=ctx.get("macro_sentiment"),
             news_briefs=ctx.get("news_briefs") if isinstance(ctx.get("news_briefs"), list) else None,
+            news_events=news_events,
             memory_lessons=str(ctx.get("trading_memory") or ""),
             strategy_version_id=strategy.get("id") if isinstance(strategy, dict) else None,
             trigger_type=trigger_type,
@@ -169,6 +173,14 @@ def _record_dispatch_trace(
             tokens_out=tokens_out,
             tokens_cached=tokens_cached,
         )
+
+        if news_events:
+            try:
+                from scripts.news.events import NewsEventStore
+
+                NewsEventStore().acknowledge(account_key, cycle_id, news_events)
+            except Exception as exc:
+                print(f"[NewsEvents] decision acknowledgement failed: {type(exc).__name__}")
 
         pkg_by_inst = {
             str(p.get("instId") or ""): p

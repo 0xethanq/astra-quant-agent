@@ -57,12 +57,19 @@ export interface VersionDiffPayload {
   };
 }
 
+export type ReplayNewsMode = 'off' | 'context' | 'compare';
+
+export function replayArmKey(arm: { version_id: string; news_events_enabled?: boolean }): string {
+  return `${arm.version_id}:${arm.news_events_enabled === true}`;
+}
+
 export interface ReplayArm {
   version_id: string;
   name: string;
   mode?: StrategyMode;
   schema_version?: string;
   model: string | null;
+  news_events_enabled?: boolean;
   metrics: {
     total_trades: number;
     total_return_pct: number;
@@ -80,7 +87,7 @@ export interface ReplayJob {
   status: 'running' | 'completed' | 'failed' | 'interrupted';
   steps: number;
   error?: string;
-  request: { version_ids: string[]; start: string; end: string };
+  request: { version_ids: string[]; start: string; end: string; news_events?: ReplayNewsMode };
   report?: {
     limitations: string[];
     symbols: string[];
@@ -108,6 +115,7 @@ export interface ReplayAttributionArm {
   mode?: string;
   schema_version?: string;
   model?: string | null;
+  news_events_enabled?: boolean;
   metrics_summary: Record<string, any>;
   action_counts: Record<string, number>;
   decisions: Record<string, number>;

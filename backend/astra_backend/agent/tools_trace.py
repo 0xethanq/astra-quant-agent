@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import sqlite3
 from typing import Any, Callable, Dict, List, Optional
 
 from astra_backend.audit import record as audit_record
@@ -115,6 +116,7 @@ def build_replay_attribution(job: Dict[str, Any]) -> Dict[str, Any]:
             "version_id": arm.get("version_id"),
             "name": arm.get("name"),
             "mode": arm.get("mode"),
+            "news_events_enabled": bool(arm.get("news_events_enabled")),
             "schema_version": arm.get("schema_version") or "legacy",
             "model": arm.get("model"),
             "metrics_summary": metrics_summary,
@@ -310,7 +312,35 @@ def _tool_start_shadow_comparison(args: Dict[str, Any], *, actor: str = "") -> D
     return {"ok": True, "account_scope": account, "shadow": report}
 
 
+def _tool_get_market_news_events(args: Dict[str, Any]) -> Dict[str, Any]:
+    from astra_backend.editions import active_venue
+    from scripts.news.events import NewsEventStore, now_ms, CLUSTER_MS
+
+    event_id = str(args.get("event_id") or "").strip()
+    try:
+        limit = max(1, min(15, int(args.get("limit") or 6)))
+        store = NewsEventStore()
+        events = store.current(
+            as_of_ms=now_ms(), venue=active_venue(), event_id=event_id, limit=limit,
+            **({"lookback_ms": CLUSTER_MS} if event_id else {}),
+        )
+        return {"ok": True, "events": events, "sources": store.source_health()}
+    except (OSError, ValueError, TypeError, sqlite3.Error):
+        return {"ok": False, "error": "新闻事件库暂不可读"}
+
+
 TRACE_READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
+    {
+        "name": "get_market_news_events",
+        "description": "读取近期市场事件、来源连接状态和事件证据版本。转述、官方声明、澄清与链上确认各有范围。要核对模型实际看到的证据，调用 trace_cycle_decision 并包含快照。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "event_id": {"type": "string", "description": "指定事件 ID 时读取该事件"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 15},
+            },
+        },
+    },
     {
         "name": "trace_cycle_decision",
         "description": "追踪决策周期全链路：按 cycle_id 查询上下文快照哈希、候选议案、order_intents 与关联持仓；不传 cycle_id 则列出最近决策周期。",
@@ -363,6 +393,7 @@ TRACE_READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
 ]
 
 TRACE_READ_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
+    "get_market_news_events": _tool_get_market_news_events,
     "trace_cycle_decision": _tool_trace_cycle_decision,
     "trace_trade_attribution": _tool_trace_trade_attribution,
     "compare_strategy_versions": _tool_compare_strategy_versions,

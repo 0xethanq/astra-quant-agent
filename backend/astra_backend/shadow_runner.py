@@ -366,6 +366,18 @@ def _evaluate_shadow_decisions(
     }
     pkg_by_inst = {str(p.get("instId") or ""): p for p in packages if p.get("instId")}
     enriched = _enrich_positions_for_v2(live, owned, pkg_by_inst, stops)
+    from scripts.news.events import NewsEventStore, assets_for_instruments
+
+    events = []
+    if is_v2:
+        import sqlite3
+
+        try:
+            events = NewsEventStore().current(
+                as_of_ms=now_ms, assets=assets_for_instruments(packages), venue=venue,
+            )
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"[NewsEvents] shadow read failed: {type(exc).__name__}")
     snap = build_canonical_market_snapshot(
         account_key=account,
         venue=venue,
@@ -377,6 +389,7 @@ def _evaluate_shadow_decisions(
         usdt_available=adapter.equity,
         strategy_version_id=version.get("id"),
         trigger_type="shadow_live_cycle",
+        news_events=events,
     )
 
     if not is_v2:

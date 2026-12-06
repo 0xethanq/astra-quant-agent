@@ -6,6 +6,7 @@
 import datetime
 import json
 import os
+import sqlite3
 from typing import Any, Dict, List
 
 
@@ -498,6 +499,19 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         if "【" in _first:
             memory_body = _rest.strip()
 
+    news_events = []
+    event_text = ""
+    event_as_of = 0
+    try:
+        from astra_backend.editions import active_venue
+        from scripts.news.events import live_news_events, now_ms, render_event_context
+
+        event_as_of = now_ms()
+        news_events = live_news_events(event_as_of, packages, active_venue())
+        event_text = render_event_context(news_events)
+    except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
+        print(f"[NewsEvents] prompt read failed: {type(exc).__name__}")
+
     snapshot_obj: Dict[str, Any] = {}
     snapshot_delta_text = ""
     try:
@@ -518,6 +532,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             usdt_available=usdt_available,
             macro_sentiment=macro_env,
             news_briefs=news_briefs,
+            news_events=news_events,
             memory_lessons=memory_body,
         )
         snapshot_delta_text = _render_snap_delta(snapshot_obj) or ""
@@ -561,9 +576,15 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         runtime_context_out["pending_orders"] = list(pending_orders_detail or [])
         runtime_context_out["macro_sentiment"] = macro_env
         runtime_context_out["news_briefs"] = list(news_briefs or [])
+        runtime_context_out["news_events"] = news_events
+        if news_events:
+            runtime_context_out["as_of_ms"] = event_as_of
         runtime_context_out["min_leverage"] = min_leverage
         runtime_context_out["max_leverage"] = max_leverage
         if snapshot_obj.get("snapshot_hash"):
             runtime_context_out["snapshot_hash"] = snapshot_obj["snapshot_hash"]
         runtime_context_out["snapshot_delta"] = snapshot_delta_text
-    return apply_module_layout(prompt, profile, "trading_user", f"{profile.get('name', '稳健')}交易用户提示词模板", context=runtime_vars)
+    rendered = apply_module_layout(prompt, profile, "trading_user", f"{profile.get('name', '稳健')}交易用户提示词模板", context=runtime_vars)
+    if event_text:
+        rendered += f"\n\n【实时事件证据】\n{event_text}"
+    return rendered

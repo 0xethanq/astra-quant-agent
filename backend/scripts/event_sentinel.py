@@ -1,7 +1,8 @@
 """60-second zero-LLM-cost event sentinel daemon (Phase 2B).
 
 Scans the deterministic factor snapshot, active position trackers, and fresh
-post-close ``reversal_watch.json`` entries via ``scan_factor_triggers``. When a
+post-close ``reversal_watch.json`` entries via ``scan_factor_triggers``. It also
+reads fresh news evidence revisions when news wakeups are enabled. When a
 wake trigger fires inside an active ``full`` session (and outside trading pause,
 cooldown, hourly rate cap, and trader lock), spawns ``ai_factor_trader.py`` with
 ``ASTRA_SESSION_FORCE=1`` and ``ASTRA_EVENT_WAKEUP_REASON``.
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -23,7 +25,9 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+from astra_backend.editions import active_venue
 from astra_backend.file_locks import NonBlockingFileLock
+from scripts.news.events import NewsEventStore, WAKE_MS, assets_for_instruments, qualifying_wakeups
 from scripts.trader.trigger_scanner import scan_factor_triggers
 
 DATA_DIR = ROOT / "data"
@@ -127,6 +131,8 @@ def run_event_sentinel(
     session_state_fn: Optional[Callable[[], Dict[str, Any]]] = None,
     strategy: Optional[Dict[str, Any]] = None,
     positions_fn: Optional[Callable[[], List[Dict[str, Any]]]] = None,
+    news_store: Optional[NewsEventStore] = None,
+    news_account: str = "",
 ) -> Dict[str, Any]:
     """Scan deterministic triggers and wake ``ai_factor_trader`` only when permitted."""
     if os.getenv("ASTRA_TRADING_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on"):
@@ -150,7 +156,8 @@ def run_event_sentinel(
     if strat is None:
         try:
             from astra_backend.strategy_workbench import account_key, online_strategy
-            strat = online_strategy(account_key())
+            news_account = news_account or account_key()
+            strat = online_strategy(news_account)
         except (OSError, ValueError, KeyError, TypeError):
             return {"woken": False, "skipped_reason": "invalid_online_strategy", "triggers": []}
     wp = (
@@ -219,7 +226,28 @@ def run_event_sentinel(
         _atomic_write_json(st_p, state_payload)
 
     triggers = list(scan_res.get("triggers") or [])
-    if not scan_res.get("should_wake"):
+    news_events = []
+    if os.getenv("ASTRA_NEWS_EVENT_WAKEUP") == "1":
+        try:
+            from astra_backend.strategy_workbench import account_key
+
+            store = news_store or NewsEventStore()
+            snapshot_age = now_ts - float((snapshot or {}).get("timestamp") or 0) if isinstance(snapshot, dict) else float("inf")
+            instruments = (snapshot.get("instruments") or []) if isinstance(snapshot, dict) else []
+            events = store.current(
+                as_of_ms=int(now_ts * 1000), venue=active_venue(),
+                assets=assets_for_instruments(instruments) or None, limit=24, lookback_ms=WAKE_MS,
+                account=news_account or account_key(),
+            )
+            shock_triggers = [row for row in triggers if row.get("severity") == "high"] if 0 <= snapshot_age <= 180 else []
+            news_events = qualifying_wakeups(
+                events, as_of_ms=int(now_ts * 1000), shocked_assets=assets_for_instruments(shock_triggers),
+            )[:3]
+            triggers.extend({"instId": event["evidence_ref"], "type": "news_event", "severity": "high"}
+                            for event in news_events)
+        except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
+            print(f"[NewsEvents] wakeup read failed: {type(exc).__name__}")
+    if not scan_res.get("should_wake") and not news_events:
         _save_state({"last_result": "no_triggers"})
         return {"woken": False, "skipped_reason": "no_triggers", "triggers": triggers}
 
@@ -237,20 +265,22 @@ def run_event_sentinel(
         return {"woken": False, "skipped_reason": "trader_busy", "triggers": triggers}
     trader_lock.release()
 
-    reason = "; ".join(f"{t['instId']}:{t['type']}" for t in triggers[:3])
+    reason = "; ".join(f"{t['instId']}:{t['type']}" for t in sorted(triggers, key=lambda t: t["type"] != "news_event")[:3])
     child_env = {
         **os.environ,
         "ASTRA_SESSION_FORCE": "1",
         "ASTRA_EVENT_WAKEUP_REASON": reason,
     }
-    wakeup_history.append(now_ts)
-    last_wakeup_ts = now_ts
-    _save_state({"last_result": "woken", "last_reason": reason})
+    if news_events:
+        child_env["ASTRA_NEWS_WAKE_REVISIONS"] = ",".join(str(event["revision"]) for event in news_events)
 
     if spawn_trader_fn is not None:
         spawn_trader_fn(reason, child_env)
     else:
         subprocess.Popen([sys.executable, str(TRADER_SCRIPT)], env=child_env, cwd=str(ROOT))
+    wakeup_history.append(now_ts)
+    last_wakeup_ts = now_ts
+    _save_state({"last_result": "woken", "last_reason": reason})
 
     return {
         "woken": True,
