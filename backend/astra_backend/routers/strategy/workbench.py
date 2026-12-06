@@ -335,7 +335,7 @@ def trace_cycle_detail(
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict:
     require_admin_header(x_astra_session=x_astra_session)
-    res = get_trace_store().trace_by_cycle(cycle_id, include_snapshot=include_snapshot)
+    res = get_trace_store().trace_by_cycle(cycle_id, include_snapshot=include_snapshot, include_news=True)
     if res is None:
         raise HTTPException(status_code=404, detail=f"Trace cycle not found: {cycle_id}")
     return res

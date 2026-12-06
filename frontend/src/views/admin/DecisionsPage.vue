@@ -909,7 +909,12 @@ onMounted(() => {
             <tr v-for="cyc in traceCycles" :key="cyc.cycle_id">
               <th scope="row" class="mono">{{ String(cyc.cycle_id).slice(0, 12) }}</th>
               <td class="mono">{{ cyc.strategy_version_id ? String(cyc.strategy_version_id).slice(0, 8) : 'default' }} · {{ cyc.strategy_schema || 'legacy' }}</td>
-              <td class="mono">{{ cyc.trigger_type }}</td>
+              <td class="mono">
+                <span v-if="cyc.trigger_type === 'news_event'" class="badge badge-accent">
+                  {{ t('admin.decisions.traceTriggerNewsEvent') }}
+                </span>
+                <span v-else>{{ cyc.trigger_type }}</span>
+              </td>
               <td>{{ cyc.macro_assessment || '—' }}</td>
               <td class="mono num">{{ cyc.item_count ?? 0 }} / {{ cyc.order_count ?? 0 }}</td>
               <td class="mono num">{{ (cyc.tokens_in || 0) + (cyc.tokens_out || 0) }}</td>
@@ -944,8 +949,31 @@ onMounted(() => {
         <div class="grid grid-cols-2 gap-3 text-xs font-mono">
           <div>{{ t('admin.decisions.traceVersion') }}: {{ selectedCycleTrace.cycle.strategy_version_id || 'default' }}</div>
           <div>{{ t('admin.decisions.traceSchema') }}: {{ selectedCycleTrace.cycle.strategy_schema || 'legacy' }}</div>
-          <div>{{ t('admin.decisions.traceTrigger') }}: {{ selectedCycleTrace.cycle.trigger_type }}</div>
+          <div>
+            {{ t('admin.decisions.traceTrigger') }}:
+            <span v-if="selectedCycleTrace.cycle.trigger_type === 'news_event'" class="badge badge-accent">
+              {{ t('admin.decisions.traceTriggerNewsEvent') }}
+            </span>
+            <span v-else>{{ selectedCycleTrace.cycle.trigger_type }}</span>
+          </div>
           <div>{{ t('admin.decisions.traceMacro') }}: {{ selectedCycleTrace.cycle.macro_assessment || '—' }}</div>
+        </div>
+
+        <div v-if="(selectedCycleTrace.cycle.news_events || []).length" class="space-y-1.5">
+          <h4 class="text-xs font-semibold">
+            {{ t('admin.decisions.traceNewsEventsTitle', undefined, { count: selectedCycleTrace.cycle.news_events.length }) }}
+          </h4>
+          <div class="space-y-1">
+            <div v-for="nev in selectedCycleTrace.cycle.news_events" :key="nev.evidence_ref" class="text-xs p-2 rounded-xs bg-[var(--surface-2)]/60 space-y-0.5">
+              <div class="flex flex-wrap items-center gap-2 font-mono text-3xs">
+                <span class="badge badge-accent">{{ nev.evidence_ref }}</span>
+                <span>{{ nev.topic }}</span>
+                <span>{{ nev.reason }}</span>
+                <span v-if="(nev.assets || []).length">{{ nev.assets.join(', ') }}</span>
+              </div>
+              <p v-if="nev.headline" class="text-[var(--ink-2)]">{{ nev.headline }}</p>
+            </div>
+          </div>
         </div>
 
         <div v-if="(selectedCycleTrace.items || []).length" class="space-y-2 overflow-x-auto">
@@ -958,6 +986,7 @@ onMounted(() => {
                 <th scope="col">Setup</th>
                 <th scope="col">Net R:R</th>
                 <th scope="col">{{ t('admin.decisions.traceRejectReason') }}</th>
+                <th scope="col">{{ t('admin.decisions.traceEvidenceRefs') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceThesis') }}</th>
               </tr>
             </thead>
@@ -968,6 +997,12 @@ onMounted(() => {
                 <td class="mono">{{ it.setup_type || it.execution_style || '—' }}</td>
                 <td class="mono num">{{ it.net_rr_after_cost ?? '—' }}</td>
                 <td>{{ it.reject_reason || it.status || '—' }}</td>
+                <td class="mono text-3xs">
+                  <div v-if="Array.isArray(it.evidence_refs) && it.evidence_refs.length" class="flex flex-wrap gap-1">
+                    <span v-for="eref in it.evidence_refs" :key="eref" class="badge">{{ eref }}</span>
+                  </div>
+                  <span v-else>—</span>
+                </td>
                 <td>{{ it.thesis_card?.summary || it.thesis_card?.thesis || '—' }}</td>
               </tr>
             </tbody>

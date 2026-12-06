@@ -80,6 +80,9 @@ export const enAdminDecisions = {
   traceSlippage: 'Slippage',
   traceRejectReason: 'Gate / Reject Reason',
   traceGateBlocked: 'Blocked',
+  traceTriggerNewsEvent: 'News Event',
+  traceEvidenceRefs: 'Evidence Refs',
+  traceNewsEventsTitle: 'Event Evidence Injected ({count})',
   decisionAskAgent: 'Ask Agent why',
   decisionAskAgentPrompt: 'Analyze the {action} decision on {inst} at {time} (reason: {reason}) and check for gate conflicts or prompt improvements.',
 };

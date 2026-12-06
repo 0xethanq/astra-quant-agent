@@ -3,7 +3,7 @@
  * NewsView.vue · AstraQuant 全球舆情快讯与黑天鹅情报看板
  * 包含：重大黑天鹅熔断预警带、币种情绪极性矩阵（支持移动端折叠与防挤压排版）、多源情报流（OKX/金十/全球宏观）与关键词检索
  */
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import {
   ExternalLink,
   ShieldAlert,
@@ -12,12 +12,13 @@ import {
   ChevronDown,
   ChevronUp,
   Search,
+  Activity,
 } from 'lucide-vue-next';
 import { useDashboardStore } from '../../stores/dashboard';
 import DataGate from '../../components/dashboard/DataGate.vue';
 import { useI18n } from '../../composables/useI18n';
 import { useRovingTabs } from '../../composables/useRovingTabs';
-import { fmtHM } from '../../utils/format';
+import { fmtDateTime, fmtHM } from '../../utils/format';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import TimeAgo from '../../components/base/TimeAgo.vue';
 import CryptoLogo from '../../components/dashboard/CryptoLogo.vue';
@@ -137,6 +138,112 @@ function toggleCoinFilter(sym: string) {
   } else {
     selectedCoin.value = sym;
   }
+}
+
+interface NewsEvidenceRecord {
+  source_id: string;
+  source: string;
+  text: string;
+  url?: string;
+  published_ms?: number | null;
+  seen_ms?: number;
+  kind: string;
+  origin?: string;
+  txid?: string;
+}
+
+interface NewsEventCluster {
+  event_id: string;
+  revision: number;
+  evidence_ref: string;
+  topic: string;
+  assets: string[];
+  venue?: string;
+  updated_at_ms: number;
+  first_seen_ms?: number;
+  source_count_at_revision: number;
+  reason: string;
+  evidence: NewsEvidenceRecord[];
+}
+
+interface NewsSourceHealth {
+  source: string;
+  status: string;
+  updated_ms?: number;
+  last_message_ms?: number | null;
+}
+
+const eventWindow = ref<'24h' | '7d'>('24h');
+const eventClusters = ref<NewsEventCluster[]>([]);
+const eventSources = ref<NewsSourceHealth[]>([]);
+const eventWakeupEnabled = ref(false);
+const xStreamConfigured = ref(false);
+const expandedEventIds = ref<Record<string, boolean>>({});
+
+async function loadStructuredEvents() {
+  try {
+    const resp = await fetch(`/api/v1/news/events?window=${eventWindow.value}&limit=12`);
+    if (!resp.ok) return;
+    const body = await resp.json();
+    eventClusters.value = Array.isArray(body?.events) ? body.events : [];
+    eventSources.value = Array.isArray(body?.sources) ? body.sources : [];
+    eventWakeupEnabled.value = Boolean(body?.wakeup_enabled);
+    xStreamConfigured.value = Boolean(body?.x_stream_configured);
+  } catch {
+    // Keep existing snapshot silently when polling fails transiently.
+  }
+}
+
+onMounted(() => {
+  void loadStructuredEvents();
+});
+
+watch(eventWindow, () => {
+  void loadStructuredEvents();
+});
+
+watch(() => store.lastUpdated, () => {
+  void loadStructuredEvents();
+});
+
+const sourceHealthRows = computed<NewsSourceHealth[]>(() => {
+  const byName = new Map(eventSources.value.map((row) => [row.source, row]));
+  const rows: NewsSourceHealth[] = [
+    byName.get('news_feeds') || { source: 'news_feeds', status: 'empty' },
+    byName.get('x') || { source: 'x', status: xStreamConfigured.value ? 'disconnected' : 'unconfigured' },
+    byName.get('bitcoin_mainnet') || { source: 'bitcoin_mainnet', status: 'available' },
+  ];
+  return rows;
+});
+
+const filteredEvents = computed(() => {
+  let list = eventClusters.value;
+  if (selectedCoin.value) {
+    const target = selectedCoin.value.toUpperCase();
+    list = list.filter((ev) => (ev.assets || []).map((a) => a.toUpperCase()).includes(target));
+  }
+  const q = searchQuery.value.trim().toUpperCase();
+  if (q) {
+    list = list.filter((ev) => {
+      const assets = (ev.assets || []).join(' ').toUpperCase();
+      const texts = (ev.evidence || []).map((row) => `${row.text || ''} ${row.origin || ''}`).join(' ').toUpperCase();
+      return ev.topic.toUpperCase().includes(q) || ev.evidence_ref.toUpperCase().includes(q) || assets.includes(q) || texts.includes(q);
+    });
+  }
+  return list;
+});
+
+function toggleEventExpand(eventId: string) {
+  expandedEventIds.value = {
+    ...expandedEventIds.value,
+    [eventId]: !expandedEventIds.value[eventId],
+  };
+}
+
+function labelOrRaw(prefix: string, key: string): string {
+  const full = `${prefix}.${key}`;
+  const translated = t(full);
+  return translated === full ? key : translated;
 }
 </script>
 
@@ -299,6 +406,133 @@ function toggleCoinFilter(sym: string) {
                 </div>
               </div>
             </button>
+          </div>
+        </div>
+
+        <!-- 结构化事件与多源证据链 -->
+        <div class="dsh-card overflow-hidden">
+          <header class="dsh-card-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div class="space-y-1 min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] flex items-center gap-1.5">
+                  <Activity class="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
+                  <span>{{ t('dash.news.events.title') }}</span>
+                </h2>
+                <span class="rounded-xs px-1.5 py-0.5 text-4xs font-mono" :class="eventWakeupEnabled ? 'text-[var(--up)] bg-[var(--up-bg)]' : 'text-[var(--ink-3)] bg-[var(--surface-2)]'">
+                  {{ eventWakeupEnabled ? t('dash.news.events.wakeupOn') : t('dash.news.events.wakeupPassive') }}
+                </span>
+              </div>
+              <p class="text-3xs text-[var(--ink-3)]">{{ t('dash.news.events.desc') }}</p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span
+                  v-for="src in sourceHealthRows"
+                  :key="src.source"
+                  class="dsh-pill text-4xs font-mono inline-flex items-center gap-1.5"
+                >
+                  <span
+                    class="dsh-status-dot shrink-0"
+                    :class="src.status === 'available' || src.status === 'connected' ? 'active' : src.status === 'unconfigured' || src.status === 'empty' ? '' : 'warn'"
+                    aria-hidden="true"
+                  />
+                  <span>{{ labelOrRaw('dash.news.events.sourceNames', src.source) }}</span>
+                  <span class="text-[var(--ink-3)]">{{ labelOrRaw('dash.news.events.sourceStatus', src.status) }}</span>
+                </span>
+              </div>
+
+              <div class="seg inline-flex shrink-0" role="group" :aria-label="t('dash.news.events.title')">
+                <button
+                  type="button"
+                  :aria-pressed="eventWindow === '24h'"
+                  :class="{ 'seg-on': eventWindow === '24h' }"
+                  @click="eventWindow = '24h'"
+                >
+                  {{ t('dash.news.events.window24h') }}
+                </button>
+                <button
+                  type="button"
+                  :aria-pressed="eventWindow === '7d'"
+                  :class="{ 'seg-on': eventWindow === '7d' }"
+                  @click="eventWindow = '7d'"
+                >
+                  {{ t('dash.news.events.window7d') }}
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <BaseEmpty v-if="!filteredEvents.length" class="py-8" :text="t('dash.news.events.empty')" />
+
+          <div v-else class="divide-y" style="border-color: var(--line-1)">
+            <div v-for="ev in filteredEvents" :key="ev.evidence_ref" class="px-5 sm:px-6 py-4 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-mono text-xs font-semibold text-[var(--ink-strong)]">
+                    {{ fmtHM(ev.updated_at_ms) }}
+                  </span>
+                  <span class="dsh-pill text-4xs font-mono text-[var(--accent)] bg-[var(--accent-bg)]">
+                    {{ labelOrRaw('dash.news.events.topics', ev.topic) }}
+                  </span>
+                  <span
+                    class="rounded-xs px-1.5 py-0.5 text-4xs font-mono font-semibold"
+                    :class="ev.reason === 'correction' ? 'text-[var(--warn)] bg-[var(--warn-bg)]' : ev.reason === 'official_statement' || ev.reason === 'onchain_confirmed' ? 'text-[var(--up)] bg-[var(--up-bg)]' : 'text-[var(--ink-2)] bg-[var(--surface-2)]'"
+                  >
+                    {{ labelOrRaw('dash.news.events.reasons', ev.reason) }}
+                  </span>
+                  <span class="text-4xs font-mono text-[var(--ink-3)]">
+                    {{ t('dash.news.events.sourcesCount', undefined, { n: ev.source_count_at_revision }) }}
+                  </span>
+                  <button
+                    v-for="sym in (ev.assets || [])"
+                    :key="sym"
+                    type="button"
+                    class="rounded-xs px-1.5 py-0.5 text-4xs font-mono font-bold cursor-pointer"
+                    :class="selectedCoin === sym ? 'text-[var(--accent)] bg-[var(--accent-bg)]' : 'text-[var(--ink-2)] bg-[var(--surface-2)]'"
+                    @click="toggleCoinFilter(sym)"
+                  >
+                    ${{ sym }}
+                  </button>
+                </div>
+
+                <div class="flex items-center gap-2 text-4xs font-mono text-[var(--ink-3)]">
+                  <span>{{ t('dash.news.events.refPrefix') }}: {{ ev.evidence_ref }}</span>
+                  <button
+                    type="button"
+                    v-if="(ev.evidence || []).length > 1"
+                    class="btn btn-quiet h-6 px-2 text-4xs cursor-pointer"
+                    @click="toggleEventExpand(ev.event_id)"
+                  >
+                    {{ expandedEventIds[ev.event_id] ? t('dash.news.events.collapse') : `${t('dash.news.events.expand')} (${ev.evidence.length})` }}
+                  </button>
+                </div>
+              </div>
+
+              <p v-if="ev.evidence?.[0]" class="text-sm font-medium text-[var(--ink-strong)] leading-snug max-w-4xl">
+                {{ ev.evidence[0].text }}
+              </p>
+
+              <div v-if="expandedEventIds[ev.event_id] && (ev.evidence || []).length > 1" class="pl-3 border-l-2 space-y-1.5 pt-1" style="border-color: var(--line-1)">
+                <div v-for="rec in ev.evidence" :key="rec.source_id" class="text-xs text-[var(--ink-2)] flex flex-wrap items-baseline justify-between gap-2">
+                  <div class="space-x-2 min-w-0">
+                    <span class="font-mono text-4xs px-1 py-0.5 rounded-xs bg-[var(--surface-2)] text-[var(--ink-strong)]">
+                      {{ labelOrRaw('dash.news.events.kinds', rec.kind) }}
+                    </span>
+                    <span class="font-mono text-4xs text-[var(--ink-3)]">{{ rec.origin || rec.source }}</span>
+                    <span>{{ rec.text }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0 text-4xs font-mono text-[var(--ink-3)]">
+                    <span v-if="rec.seen_ms">{{ fmtDateTime(rec.seen_ms) }}</span>
+                    <a v-if="rec.url" :href="rec.url" target="_blank" rel="noopener noreferrer" class="hover:text-[var(--accent)] inline-flex items-center gap-0.5">
+                      <span>{{ t('common.more') }}</span>
+                      <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+                      <ExternalLink class="h-3 w-3" aria-hidden="true" />
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

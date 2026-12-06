@@ -63,6 +63,56 @@ def cache(resource: str, x_astra_admin_token: str | None = Header(default=None),
     return JSONResponse(data)
 
 
+@router.get("/api/v1/news/events")
+def news_events(
+    limit: int = Query(default=12, ge=1, le=30),
+    window: str = Query(default="24h"),
+    topic: str | None = Query(default=None),
+    asset: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """Read-only endpoint returning structured NewsEventStore clusters and collector health."""
+    import sqlite3
+    from astra_backend.editions import active_venue
+    from astra_gateway.secrets import load_secrets
+    from scripts.news.events import CLUSTER_MS, FRESH_MS, NewsEventStore, now_ms
+
+    win = "7d" if str(window).strip().lower() == "7d" else "24h"
+    lookback_ms = CLUSTER_MS if win == "7d" else FRESH_MS
+    clean_topic = str(topic or "").strip()
+    clean_asset = str(asset or "").strip().upper()
+    venue = active_venue()
+    x_configured = bool(load_secrets().get("ASTRA_X_BEARER_TOKEN") or os.getenv("ASTRA_X_BEARER_TOKEN"))
+    wakeup_enabled = os.getenv("ASTRA_NEWS_EVENT_WAKEUP") == "1"
+
+    try:
+        store = NewsEventStore()
+        events = store.current(
+            as_of_ms=now_ms(),
+            assets={clean_asset} if clean_asset else None,
+            venue=venue,
+            lookback_ms=lookback_ms,
+            limit=30 if clean_topic else limit,
+        )
+        if clean_topic:
+            events = [row for row in events if row.get("topic") == clean_topic][:limit]
+        sources = store.source_health()
+        degraded = False
+    except (OSError, ValueError, TypeError, sqlite3.Error):
+        events = []
+        sources = []
+        degraded = True
+
+    return {
+        "events": events,
+        "sources": sources,
+        "window": win,
+        "edition": venue,
+        "wakeup_enabled": wakeup_enabled,
+        "x_stream_configured": x_configured,
+        "degraded": degraded,
+    }
+
+
 @router.get("/api/v1/public/ledger")
 def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
     """公开全量台账接口：供台账视图与外部统计读取完整生命周期历史记录（突破常规仪表盘 60 笔切片限制）。"""

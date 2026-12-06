@@ -96,6 +96,9 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
           <span v-for="(cnt, act) in arm.action_counts" :key="act" class="badge">
             {{ act }}: {{ cnt }}
           </span>
+          <span v-if="arm.news_events_enabled" class="badge">
+            {{ t('admin.strategy.workbenchNewsWindows', undefined, { count: arm.decisions?.news_context_windows ?? 0 }) }}
+          </span>
           <span v-if="arm.token_usage?.total_tokens" class="badge badge-accent">
             Tokens: {{ arm.token_usage.total_tokens }}
           </span>

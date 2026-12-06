@@ -424,9 +424,14 @@ def fetch_and_analyze_news_sentiment():
     now_bj = datetime.datetime.now(tz_bj)
     now_str = now_bj.strftime("%Y-%m-%d %H:%M:%S")
 
-    # 1. News sources：直连 OKX 官方公告流 + 国际主流加密快讯（Cointelegraph/CoinDesk/TheBlock）+ 金十宏观要闻。
+    # 1. News sources：OKX 版本直连 OKX 官方公告流，全部版本抓取国际主流加密快讯 + 宏观要闻。
     #    ⚠️ 公告只进「黑天鹅体检」，不进展示流（见 DISPLAY_OKX_ANNOUNCEMENTS 注释）。
-    okx_news = fetch_okx_announcements(limit=20)
+    try:
+        from astra_backend.editions import active_venue as _active_venue
+        venue_id = _active_venue()
+    except Exception:
+        venue_id = "okx"
+    okx_news = fetch_okx_announcements(limit=20) if venue_id == "okx" else []
     crypto_news = fetch_crypto_rss_news(limit=30)
     jin10_news = fetch_jin10_macro_news(limit=25)
     raw_news = okx_news + crypto_news + jin10_news
@@ -441,9 +446,18 @@ def fetch_and_analyze_news_sentiment():
 
     try:
         from scripts.news.event_sources import ingest_news_items
+        from scripts.news.events import NewsEventStore
 
-        ingest_news_items(okx_news, official=True)
-        ingest_news_items(crypto_news + jin10_news)
+        event_store = NewsEventStore()
+        if venue_id == "okx" and okx_news:
+            ingest_news_items(okx_news, store=event_store, official=True)
+        feed_items = crypto_news + jin10_news
+        ingest_news_items(feed_items, store=event_store)
+        event_store.mark_source(
+            "news_feeds",
+            "available" if feed_items else "empty",
+            received=bool(feed_items),
+        )
     except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
         print(f"[NewsEvents] feed ingestion failed: {type(exc).__name__}")
 

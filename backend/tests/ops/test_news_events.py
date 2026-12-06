@@ -174,3 +174,63 @@ def test_replay_accepts_single_version_ablation():
         "version_ids": ["v1"], "start": "2026-12-05", "end": "2026-12-06", "news_events": "compare",
     })
     assert request.news_events == "compare"
+
+
+def test_public_news_events_endpoint_returns_clusters_and_sources(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from astra_backend.app import app
+
+    monkeypatch.setenv("ASTRA_NEWS_EVENT_DIR", str(tmp_path))
+    monkeypatch.setattr("scripts.news.events.now_ms", lambda: T0 + 10_000)
+    store = NewsEventStore()
+    store.ingest([report("r1", "Bitcoin RSA-2048 rumor spreads", T0), report("c1", "Federal Reserve cuts rates on FOMC", T0 + 500)])
+    store.mark_source("news_feeds", "available", received=True)
+
+    client = TestClient(app)
+    res = client.get("/api/v1/news/events?topic=macro")
+    assert res.status_code == 200
+    payload = res.json()
+    assert len(payload["events"]) == 1
+    assert payload["events"][0]["topic"] == "macro"
+    assert any(src["source"] == "news_feeds" and src["status"] == "available" for src in payload["sources"])
+
+
+def test_harvester_isolates_okx_announcements_on_gate_edition(tmp_path, monkeypatch):
+    from scripts import news_sentiment_harvester as harvester
+
+    monkeypatch.setenv("ASTRA_EDITION", "gate")
+    monkeypatch.setenv("ASTRA_NEWS_EVENT_DIR", str(tmp_path))
+    monkeypatch.setattr(harvester, "NEWS_CACHE_FILE", str(tmp_path / "news_sentiment.json"))
+    monkeypatch.setattr(harvester, "CIRCUIT_BREAKER_FILE", str(tmp_path / "circuit_breaker.json"))
+    okx_calls = []
+    monkeypatch.setattr(harvester, "fetch_okx_announcements", lambda limit=20: okx_calls.append(limit) or [])
+    monkeypatch.setattr(harvester, "fetch_crypto_rss_news", lambda limit=30: [{
+        "id": "feed-1", "title": "FOMC surprise rate cut pushes BTC higher", "summary": "Macro flash",
+        "cTime": str(T0), "url": "https://www.coindesk.com/macro", "platforms": ["CoinDesk"], "importance": "mid",
+    }])
+    monkeypatch.setattr(harvester, "fetch_jin10_macro_news", lambda limit=25: [])
+    monkeypatch.setattr(harvester, "fetch_okx_rubik_sentiment", lambda ccy: None)
+    monkeypatch.setattr(harvester, "load_instruments", lambda: [{"name": "BTC", "instId": "BTC_USDT"}])
+
+    harvester.fetch_and_analyze_news_sentiment()
+    assert okx_calls == []
+    store = NewsEventStore()
+    assert any(s["source"] == "news_feeds" and s["status"] == "available" for s in store.source_health())
+
+
+def test_trace_by_cycle_surfaces_lightweight_news_summary(tmp_path):
+    from astra_backend.trace_store import TraceStore
+
+    store = TraceStore(tmp_path / "trace.db")
+    event = NewsEventStore(tmp_path / "news.db")
+    event.ingest([report("r1", "Bitcoin RSA-2048 alert", T0)])
+    current_events = event.current(as_of_ms=T0 + 100)
+    cyc_id = store.record_cycle(
+        account_key="okx:demo:test", venue="okx", environment="demo", trigger_type="news_event",
+        as_of_ms=T0 + 100, snapshot={"context": {"news_events": current_events}}, status="completed",
+    )
+    detail = store.trace_by_cycle(cyc_id, include_snapshot=False, include_news=True)
+    assert detail is not None
+    assert "snapshot" not in detail["cycle"]
+    assert len(detail["cycle"]["news_events"]) == 1
+    assert detail["cycle"]["news_events"][0]["evidence_ref"] == current_events[0]["evidence_ref"]

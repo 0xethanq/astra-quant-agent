@@ -22,13 +22,16 @@ class TestNewsSentimentHarvester(unittest.TestCase):
         self.cb_file = os.path.join(self.tmp_dir, "circuit_breaker.json")
         self._patch_cache = patch.object(harvester, "NEWS_CACHE_FILE", self.cache_file)
         self._patch_cb = patch.object(harvester, "CIRCUIT_BREAKER_FILE", self.cb_file)
+        self._patch_news_env = patch.dict(os.environ, {"ASTRA_NEWS_EVENT_DIR": self.tmp_dir})
         self._patch_cache.start()
         self._patch_cb.start()
+        self._patch_news_env.start()
 
     def tearDown(self):
+        self._patch_news_env.stop()
         self._patch_cache.stop()
         self._patch_cb.stop()
-        for f in (self.cache_file, self.cb_file):
+        for f in (self.cache_file, self.cb_file, os.path.join(self.tmp_dir, "news_events.db")):
             if os.path.exists(f):
                 os.remove(f)
         if os.path.exists(self.tmp_dir):

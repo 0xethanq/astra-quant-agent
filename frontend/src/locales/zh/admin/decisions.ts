@@ -81,6 +81,9 @@ export const zhAdminDecisions = {
   traceSlippage: '滑点',
   traceRejectReason: '门禁 / 拒绝原因',
   traceGateBlocked: '已拦截',
+  traceTriggerNewsEvent: '新闻事件触发',
+  traceEvidenceRefs: '证据引用',
+  traceNewsEventsTitle: '周期注入的事件证据 ({count})',
   decisionAskAgent: '问主脑为什么',
   decisionAskAgentPrompt: '请分析标的 {inst} 在 {time} 做出的 {action} 决策（原因：{reason}）是否合理，对比当前策略参数是否存在风控卡死或改进空间。',
 };

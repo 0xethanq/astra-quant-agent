@@ -339,7 +339,13 @@ class TraceStore:
                 conn.close()
         return cid
 
-    def get_cycle(self, cycle_id: str, *, include_snapshot: bool = True) -> Optional[Dict[str, Any]]:
+    def get_cycle(
+        self,
+        cycle_id: str,
+        *,
+        include_snapshot: bool = True,
+        include_news: bool = False,
+    ) -> Optional[Dict[str, Any]]:
         with self._lock:
             conn = self._connect()
             try:
@@ -353,8 +359,27 @@ class TraceStore:
             return None
         out = dict(row)
         blob = out.pop("snapshot_blob", None)
-        if include_snapshot and blob:
-            out["snapshot"] = _decompress_snapshot(blob)
+        if (include_snapshot or include_news) and blob:
+            snap = _decompress_snapshot(blob)
+            if include_snapshot:
+                out["snapshot"] = snap
+            if include_news:
+                raw_news = ((snap or {}).get("context") or {}).get("news_events") or []
+                out["news_events"] = [
+                    {
+                        "event_id": ev.get("event_id"),
+                        "revision": ev.get("revision"),
+                        "evidence_ref": ev.get("evidence_ref"),
+                        "topic": ev.get("topic"),
+                        "reason": ev.get("reason"),
+                        "assets": ev.get("assets") or [],
+                        "updated_at_ms": ev.get("updated_at_ms"),
+                        "source_count_at_revision": ev.get("source_count_at_revision"),
+                        "headline": ((ev.get("evidence") or [{}])[0] or {}).get("text", ""),
+                    }
+                    for ev in raw_news
+                    if isinstance(ev, dict)
+                ]
         out["plan"] = _json_loads(out.get("plan_json"))
         return out
 
@@ -723,8 +748,14 @@ class TraceStore:
             out.append(d)
         return out
 
-    def trace_by_cycle(self, cycle_id: str, *, include_snapshot: bool = True) -> Optional[Dict[str, Any]]:
-        cycle = self.get_cycle(cycle_id, include_snapshot=include_snapshot)
+    def trace_by_cycle(
+        self,
+        cycle_id: str,
+        *,
+        include_snapshot: bool = True,
+        include_news: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        cycle = self.get_cycle(cycle_id, include_snapshot=include_snapshot, include_news=include_news)
         if cycle is None:
             return None
         with self._lock:

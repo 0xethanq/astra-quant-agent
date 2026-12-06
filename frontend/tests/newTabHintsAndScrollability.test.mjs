@@ -75,7 +75,8 @@ test('所有 target="_blank" 外链必须提供「新标签页打开」提示', 
   //   26 → 18：移除 LandingView.vue（-9 处），TopBar.vue 新增开源仓库外链（+1 处）。
   //   18 → 32：新增 EditionSwitcher（+3）、AdminLayout/DashboardLayout 抽屉与侧栏生态外链（+4）、AboutModal 姊妹终端与指南（+2）、FirstRunGuide 教程外链（+1）、RebateModal 姊妹终端直达（+1）、DocsView 教程与姊妹终端外链（+3）。
   //   32 → 33：EditionSwitcher 新增三站导航主页（astraquant.top）生态入口（+1）。
-  assert.equal(total, 33, `target="_blank" 外链数量变化（期望 33，实得 ${total}），请复核本闸覆盖范围`);
+  //   33 → 34：NewsView 结构化事件证据链外链（+1）。
+  assert.equal(total, 34, `target="_blank" 外链数量变化（期望 34，实得 ${total}），请复核本闸覆盖范围`);
   assert.deepEqual(bad, [], `以下外链静默开新标签，读屏用户事前无从得知：\n  ${bad.join('\n  ')}`);
 });
 

@@ -46,6 +46,7 @@ export const zhAdminStrategy = {
   workbenchNewsCompare: '对照同一策略有无事件输入',
   workbenchNewsLimits: '按历史决策窗口和消息首次可用时间回放，成交使用 15 分钟数据模拟。',
   workbenchNewsNoCoverage: '所选时段没有匹配的事件记录。',
+  workbenchNewsWindows: '事件窗口: {count}',
   workbenchSingle: '只测所选版本',
   workbenchSymbols: '标的（留空使用默认标的池）',
   workbenchStart: '开始日期（UTC）',

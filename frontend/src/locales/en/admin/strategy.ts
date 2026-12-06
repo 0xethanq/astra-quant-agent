@@ -46,6 +46,7 @@ export const enAdminStrategy = {
   workbenchNewsCompare: 'Compare one strategy with and without events',
   workbenchNewsLimits: 'Replay uses recorded event availability at scheduled decision windows and simulates execution with 15-minute data.',
   workbenchNewsNoCoverage: 'No archived events matched this period.',
+  workbenchNewsWindows: 'Event windows: {count}',
   workbenchSingle: 'Run selected version only',
   workbenchSymbols: 'Symbols (empty uses the default pool)',
   workbenchStart: 'Start date (UTC)',
