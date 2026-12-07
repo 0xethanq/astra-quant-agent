@@ -248,7 +248,7 @@ export interface DashboardResponse {
 }
 
 export type EntryExecutionStatus = 'unknown' | 'blocked' | 'model_blocked' | 'submitted' | 'submit_unverified'
-  | 'pending' | 'partially_filled' | 'filled' | 'canceled'
+  | 'pending' | 'partially_filled' | 'filled' | 'canceled' | 'order_unresolved' | 'rejected'
 
 export interface EntryExecution {
   instId: string

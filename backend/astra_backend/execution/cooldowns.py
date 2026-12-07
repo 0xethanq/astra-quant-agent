@@ -9,6 +9,30 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 
+REENTRY_EVIDENCE_SECONDS = 2 * 60 * 60
+_REENTRY_STOP_REASONS = ("硬止损", "4H吊灯止损", "云端止损冷却", "入场结构失效")
+
+
+def recent_reentry_stops(cooldown_file, *, environment, account, now_ms):
+    """Read recent directional exits that require a new entry confirmation."""
+    rows, corrupt = read_stop_cooldowns_state(cooldown_file)
+    recent = {}
+    for key, row in rows.items():
+        if not isinstance(row, dict) or row.get("reason") not in _REENTRY_STOP_REASONS:
+            continue
+        if row.get("environment") not in (None, "", environment):
+            continue
+        if row.get("account") not in (None, "", account):
+            continue
+        ts = row.get("ts")
+        if type(ts) is not int:
+            continue
+        stopped_ms = ts * 1000
+        if 0 <= now_ms - stopped_ms < REENTRY_EVIDENCE_SECONDS * 1000:
+            recent[key] = {"stopped_ms": stopped_ms, "reason": row["reason"]}
+    return recent, corrupt
+
+
 def read_stop_cooldowns_state(cooldown_file) -> Tuple[Dict[str, Any], bool]:
     """读冷却文件，返回 `(data, corrupt)`。
 
@@ -77,7 +101,8 @@ def load_stop_cooldowns(cooldown_file) -> Dict[str, Any]:
     return read_stop_cooldowns_state(cooldown_file)[0]
 
 def add_stop_cooldown(inst_id: str, side: str, cooldown_file, *, reason: str = "止损冷却",
-                      atomic_write_json, log=print, environment: Optional[str] = None) -> None:
+                      atomic_write_json, log=print, environment: Optional[str] = None,
+                      account: Optional[str] = None) -> None:
     """登记止损冷却（状态文件损坏时拒绝合并写回以保全现场，落盘失败仅告警）。"""
     cooldowns, corrupt = read_stop_cooldowns_state(cooldown_file)
     if corrupt:
@@ -93,6 +118,8 @@ def add_stop_cooldown(inst_id: str, side: str, cooldown_file, *, reason: str = "
     }
     if environment is not None and str(environment).strip():
         rec["environment"] = str(environment).strip().lower()
+    if account:
+        rec["account"] = account
     cooldowns[key] = rec
     try:
         atomic_write_json(cooldown_file, cooldowns)

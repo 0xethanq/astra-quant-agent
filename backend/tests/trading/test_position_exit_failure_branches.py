@@ -148,6 +148,66 @@ class ExitFailureBranchTest(unittest.TestCase):
             f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions, **rig.kwargs())
         return ok, detail, trackers, key
 
+    def test_range_position_keeps_full_target_and_exits_after_no_progress(self):
+        rig = _Rig(entry_ts=int(time.time()) - 3601, floor=69900)
+        f = _f(price=70100)
+        key, trackers = rig.trackers(f)
+        tracker = trackers[key]
+        tracker.update(
+            scenario_exit={"playbook": "wide_range_repricing", "invalidation_price": 69500},
+            initialStopPx=69000, scale_out_tp=71200,
+        )
+        closed, detail = manage_position_tp_and_trailing(
+            f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions, **rig.kwargs(),
+        )
+        self.assertEqual((closed, detail), (True, "箱体回归时间止损"))
+        self.assertFalse(rig.protect_calls[0][1]["split_enabled"])
+        self.assertEqual(rig.synced, [])
+        self.assertNotIn(key, trackers)
+
+    def test_late_fill_attribution_restores_range_target_and_keeps_tighter_live_stop(self):
+        rig = _Rig(old_sl=69700)
+        f = _f(price=70100)
+        key, trackers = rig.trackers(f)
+        scenario = {"playbook": "wide_range_repricing", "invalidation_price": 69500}
+        plan = {
+            "strategy_version": "v2", "strategy_exit_policy": "chandelier",
+            "scenario_exit": scenario, "stop_loss": 69000, "take_profit": 72000,
+        }
+        kwargs = {**rig.kwargs(), "load_position_entry_plan": lambda *a: plan}
+        closed, _ = manage_position_tp_and_trailing(
+            f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions, **kwargs,
+        )
+        tracker = trackers[key]
+        self.assertFalse(closed)
+        self.assertEqual(tracker["scenario_exit"], scenario)
+        self.assertEqual(tracker["takeProfitPx"], 72000)
+        self.assertEqual(tracker["initialStopPx"], 69000)
+        self.assertEqual(tracker["trailingStopPx"], 69700)
+
+    def test_breakout_invalidation_retries_even_after_the_price_recovers(self):
+        now = int(time.time())
+        last_close_ms = (now // 900) * 900_000
+        rig = _Rig(entry_ts=last_close_ms // 1000 - 30, close=(False, "timeout"))
+        f = _f(price=70050, range_bars_15m=[[last_close_ms - 900_000, 70000, 70100, 69750, 69800, 1]])
+        key, trackers = rig.trackers(f)
+        trackers[key]["scenario_exit"] = {"playbook": "squeeze_breakout", "invalidation_price": 69900}
+        closed, detail = manage_position_tp_and_trailing(
+            f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions, **rig.kwargs(),
+        )
+        self.assertEqual((closed, detail), (False, "平仓失败"))
+        self.assertEqual(trackers[key]["scenario_exit_pending"], "入场结构失效")
+        self.assertEqual(rig.trades, [])
+
+        rig.close = (True, "ok")
+        f["range_bars_15m"] = []
+        closed, detail = manage_position_tp_and_trailing(
+            f, rig._pos, trackers, "2026-09-21 12:00:01", rig.actions, **rig.kwargs(),
+        )
+        self.assertEqual((closed, detail), (True, "入场结构失效"))
+        self.assertEqual(rig.cooldowns[0][-1], "入场结构失效")
+        self.assertNotIn(key, trackers)
+
     def test_hard_stop_uses_okx_mark_price_in_both_directions(self):
         for side, stop, beyond, inside in (
             ("long", 69000.0, 68900.0, 69500.0),

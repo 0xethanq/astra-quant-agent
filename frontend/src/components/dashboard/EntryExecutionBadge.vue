@@ -7,7 +7,9 @@ const props = defineProps<{ status: EntryExecutionStatus }>();
 const { t } = useI18n();
 const tone = computed(() => {
   if (props.status === 'filled') return 'text-[var(--up)] bg-[var(--up-bg)]';
-  if (props.status === 'blocked' || props.status === 'model_blocked') return 'text-[var(--down)] bg-[var(--down-bg)]';
+  if (props.status === 'blocked' || props.status === 'model_blocked' || props.status === 'rejected') {
+    return 'text-[var(--down)] bg-[var(--down-bg)]';
+  }
   if (props.status === 'pending' || props.status === 'partially_filled') return 'text-[var(--accent)] bg-[var(--accent-bg)]';
   return 'text-[var(--ink-2)] bg-[var(--surface-2)]';
 });

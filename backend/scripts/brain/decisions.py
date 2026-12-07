@@ -279,7 +279,7 @@ def assemble_decision_cache(
                         "initial_tp_plan", "initial_tp", "entry_guard",
                         "playbook", "portfolio_rank", "risk_weight_r", "execution_style",
                         "net_rr_after_cost", "edge_cost_multiple", "evidence_refs",
-                        "original_action",
+                        "original_action", "entry_watch_guard", "breakout_level",
                         "schema_version", "cycle_id",
                     )
                     if d_item.get(_dk) is not None

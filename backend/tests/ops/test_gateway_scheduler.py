@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from astra_gateway.scheduler import GatewayScheduler, JOBS
@@ -51,6 +52,20 @@ class GatewaySchedulerTests(unittest.TestCase):
         self.store.set_state("job.last.news", self.now.isoformat())
         reopened = GatewayStore(self.store.path)
         self.assertEqual(reopened.get_state("job.last.news"), self.now.isoformat())
+
+    def test_trader_exit_success_can_carry_a_model_failure(self):
+        trader = next(spec for spec in JOBS if spec.name == "trader")
+        from astra_gateway.decision_outcome import PREFIX
+
+        decision = '{"status":"failed","reason":"model_timeout"}'
+        stdout = PREFIX + decision + "\n" + "after decision\n" * 240
+        with patch("astra_gateway.scheduler.subprocess.run", return_value=SimpleNamespace(
+            stdout=stdout, stderr="", returncode=0,
+        )):
+            self.scheduler._execute(trader)
+        run = self.store.job_runs(1)[0]
+        self.assertEqual(run["status"], "success")
+        self.assertEqual(run["decision_outcome"], {"status": "failed", "reason": "model_timeout"})
 
 
     def test_news_staggered_schedule_avoids_trader_collision(self):

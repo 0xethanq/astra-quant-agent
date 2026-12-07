@@ -1,6 +1,7 @@
 import json
 from types import SimpleNamespace
 
+from astra_backend.trace_store import TraceStore
 from scripts.trader.entry_outcomes import record_entry_outcomes, reconcile_entry_outcomes, with_entry_outcomes
 from scripts.okx_runtime import OKXEnvironment
 
@@ -69,3 +70,24 @@ def test_feed_join_requires_matching_cycle_policy_and_account(tmp_path, monkeypa
     assert with_entry_outcomes([HISTORY], tmp_path)[0]['entry_execution'] == verified['entry_execution']
     monkeypatch.setattr('scripts.okx_runtime.current_environment', lambda: OKXEnvironment('live', 'live-key', '', ''))
     assert with_entry_outcomes([HISTORY], tmp_path) == [HISTORY]
+
+
+def test_radar_uses_the_scoped_trace_for_unresolved_and_final_orders(tmp_path, monkeypatch):
+    store = TraceStore(tmp_path / "trace.db")
+    monkeypatch.setattr("astra_backend.trace_store.get_trace_store", lambda: store)
+    monkeypatch.setattr("astra_backend.editions.active_venue", lambda: "okx")
+    monkeypatch.setattr("scripts.okx_runtime.current_environment", lambda: DEMO)
+    store.upsert_order_intent(
+        client_order_id="c1", intent_id="i1", cycle_id="cycle", account_key=DEMO.identity,
+        venue="okx", environment="demo", inst_id=INST, side="buy", order_type="limit",
+        state="ambiguous", requested_sz=3,
+    )
+    cycles = save(tmp_path, outcome={"status": "submit_unverified", "client_order_id": "c1"})
+    store.apply_order_execution("c1", state="unresolved")
+    reconcile_entry_outcomes(tmp_path, cycles=cycles, env=DEMO, okx_rest=SimpleNamespace(), write_json=write_json)
+    assert with_entry_outcomes([HISTORY], tmp_path)[0]["entry_execution"][0]["status"] == "order_unresolved"
+
+    store.apply_order_execution("c1", state="canceled", venue_order_id="105", filled_sz=1.5, fill_px=102)
+    reconcile_entry_outcomes(tmp_path, cycles=cycles, env=DEMO, okx_rest=SimpleNamespace(), write_json=write_json)
+    row = with_entry_outcomes([HISTORY], tmp_path)[0]["entry_execution"][0]
+    assert (row["status"], row["order_id"], row["filled_size"], row["average_price"]) == ("canceled", "105", "1.5", "102.0")

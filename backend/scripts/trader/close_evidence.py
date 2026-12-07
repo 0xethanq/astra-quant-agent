@@ -22,6 +22,8 @@ CLOSE_EVIDENCE_LIMIT = 2000
 _EXIT_CAUSE_LABELS = (
     ("保护失效", "protection_fail"),
     ("硬止损", "hard_stop"),
+    ("入场结构失效", "structure_invalidation"),
+    ("箱体回归止盈", "range_target"),
     ("时间止损", "time_stop"),
     ("阶梯锁利", "ratchet_lock"),
     ("4H吊灯", "chandelier_trail"),
@@ -207,7 +209,7 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
         "strategy_tag": str(tracker.get("strategy_tag") or ""),
         "policy_version": str(tracker.get("policy_version") or ""),
         "policy_hash": str(tracker.get("policy_hash") or ""),
-        **{key: tracker[key] for key in ("strategy_version", "strategy_mode", "strategy_exit_policy",
+        **{key: tracker[key] for key in ("strategy_version", "strategy_mode", "strategy_exit_policy", "scenario_exit",
                                          "thesis_card", "market_regime", "entry_score",
                                          "dual_engine_setup", "position_uid", "open_cycle_id")
            if tracker.get(key) is not None},

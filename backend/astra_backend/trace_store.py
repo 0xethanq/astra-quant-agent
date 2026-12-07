@@ -166,6 +166,8 @@ CREATE TABLE IF NOT EXISTS order_intents (
 
 CREATE INDEX IF NOT EXISTS idx_order_intents_scope_state
     ON order_intents(account_key, venue, environment, state, updated_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_order_intents_scope_venue_order
+    ON order_intents(account_key, venue, environment, venue_order_id);
 CREATE INDEX IF NOT EXISTS idx_order_intents_cycle
     ON order_intents(cycle_id, inst_id);
 
@@ -228,6 +230,10 @@ _ORDER_INTENT_UPDATABLE = frozenset({
     "requested_sz", "filled_sz", "fee_usdt", "state",
     "protection_state", "protection_algo_ids_json", "updated_ms",
 })
+_ORDER_TERMINAL_STATES = frozenset({"filled", "canceled", "rejected"})
+ORDER_RECONCILE_STATES = (
+    "reserving", "submitting", "ambiguous", "accepted", "live", "partially_filled", "unresolved",
+)
 
 _POSITION_UPDATABLE = frozenset({
     "open_cycle_id", "open_intent_id", "open_client_order_id",
@@ -560,13 +566,61 @@ class TraceStore:
             finally:
                 conn.close()
 
+    def apply_order_execution(self, client_order_id: str, *, state: str,
+                              venue_order_id: Optional[str] = None, filled_sz: Optional[float] = None,
+                              fill_px: Optional[float] = None, fee_usdt: Optional[float] = None,
+                              protection_state: Optional[str] = None, checked_ms: Optional[int] = None) -> bool:
+        """Merge an exchange snapshot without undoing a terminal state or prior fills."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT * FROM order_intents WHERE client_order_id=?", (client_order_id,),
+                ).fetchone()
+                if row is None or (row["venue_order_id"] and venue_order_id and row["venue_order_id"] != venue_order_id):
+                    return False
+                if row["state"] in _ORDER_TERMINAL_STATES and state != row["state"]:
+                    return False
+                previous_qty = row["filled_sz"]
+                if state in ("live", "accepted") and previous_qty > 0:
+                    state = "partially_filled"
+                updates: Dict[str, Any] = {"state": state}
+                if venue_order_id:
+                    updates["venue_order_id"] = venue_order_id
+                if protection_state is not None:
+                    updates["protection_state"] = protection_state
+                if filled_sz is not None and filled_sz >= previous_qty:
+                    updates["filled_sz"] = filled_sz
+                    if fill_px is not None:
+                        updates["fill_px"] = fill_px
+                        if row["planned_px"] and row["side"] in ("buy", "sell"):
+                            direction = 1 if row["side"] == "buy" else -1
+                            updates["slippage_bps"] = (fill_px / row["planned_px"] - 1) * 10_000 * direction
+                    elif filled_sz > previous_qty:
+                        updates.update(fill_px=None, slippage_bps=None)
+                    if fee_usdt is not None:
+                        updates["fee_usdt"] = fee_usdt
+                changes = {key: value for key, value in updates.items() if row[key] != value}
+                if changes or checked_ms is not None:
+                    changes["updated_ms"] = max(row["updated_ms"], checked_ms or int(time.time() * 1000))
+                    assignments = ", ".join(f"{key}=?" for key in changes)
+                    conn.execute(
+                        f"UPDATE order_intents SET {assignments} WHERE client_order_id=?",
+                        [*changes.values(), client_order_id],
+                    )
+                conn.commit()
+                return True
+            finally:
+                conn.close()
+
     def list_ambiguous_or_live_intents(
         self,
         *,
         account_key: Optional[str] = None,
         venue: Optional[str] = None,
         environment: Optional[str] = None,
-        states: Sequence[str] = ("reserving", "submitting", "ambiguous", "live", "partially_filled"),
+        states: Sequence[str] = ORDER_RECONCILE_STATES,
     ) -> List[Dict[str, Any]]:
         if not states:
             return []
@@ -595,6 +649,28 @@ class TraceStore:
             d["protection_algo_ids"] = _json_loads(d.get("protection_algo_ids_json"))
             out.append(d)
         return out
+
+    def find_order_executions(self, *, account_key, venue, environment, order_ids=(), client_order_ids=()):
+        """Return order traces for the supplied venue or client IDs within one account."""
+        result = {}
+        with self._lock:
+            conn = self._connect()
+            try:
+                for column, values in (("venue_order_id", order_ids), ("client_order_id", client_order_ids)):
+                    ids = sorted(set(values))
+                    for offset in range(0, len(ids), 300):
+                        batch = ids[offset:offset + 300]
+                        placeholders = ", ".join("?" for _ in batch)
+                        rows = conn.execute(
+                            "SELECT * FROM order_intents WHERE account_key=? AND venue=? AND environment=? "
+                            f"AND {column} IN ({placeholders})",
+                            (account_key, venue, environment, *batch),
+                        )
+                        for row in rows:
+                            result[row["client_order_id"]] = dict(row)
+            finally:
+                conn.close()
+        return sorted(result.values(), key=lambda row: row["updated_ms"], reverse=True)
 
     # ---- position_lifecycle ----
 

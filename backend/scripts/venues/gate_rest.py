@@ -168,7 +168,7 @@ def _normalize_order_row(raw: Mapping[str, Any]) -> dict[str, Any]:
         "sz": _fmt_num(abs(size_signed)),
         "accFillSz": _fmt_num(filled),
         "px": px,
-        "avgPx": str(raw.get("fill_price") or raw.get("price") or "0"),
+        "avgPx": str(raw.get("fill_price") or "0"),
         "reduceOnly": "true" if is_close else "false",
         "state": okx_state,
         "cTime": str(c_ms),

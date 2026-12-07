@@ -1,4 +1,4 @@
-"""Record entry decisions and reconcile their orders using OKX order IDs."""
+"""Record entry decisions and reconcile their exchange execution status."""
 from __future__ import annotations
 
 import json
@@ -8,10 +8,11 @@ import time
 
 FILENAME = 'entry_outcomes.json'
 MAX_CYCLES = 100
-TERMINAL = {'filled', 'canceled'}
-OKX_STATES = {
+TERMINAL = {'filled', 'canceled', 'rejected'}
+ORDER_OUTCOME_STATES = {
     'live': 'pending', 'partially_filled': 'partially_filled', 'filled': 'filled',
-    'canceled': 'canceled', 'mmp_canceled': 'canceled',
+    'canceled': 'canceled', 'mmp_canceled': 'canceled', 'rejected': 'rejected',
+    'accepted': 'submitted', 'unresolved': 'order_unresolved', 'ambiguous': 'submit_unverified',
 }
 
 
@@ -75,10 +76,55 @@ def record_entry_outcomes(data_dir, *, decisions, outcomes, cancellations, env, 
 
 
 def reconcile_entry_outcomes(data_dir, *, cycles, env, okx_rest, write_json):
-    watching = {(r['instId'], r['order_id']): r for c in cycles if c.get('account') == env.identity
-                for r in c.get('rows', []) if r.get('order_id') and r['status'] not in TERMINAL}
-    if not watching:
+    rows = [r for c in cycles if c.get('account') == env.identity
+            for r in c.get('rows', []) if r['status'] not in TERMINAL]
+    watching = {(r['instId'], str(r['order_id'])): r for r in rows if r.get('order_id')}
+    unverified = {(r['instId'], r['client_order_id']): r for r in rows
+                  if r.get('client_order_id') and not r.get('order_id')}
+    if not watching and not unverified:
         return
+    from astra_backend.editions import active_venue
+    from astra_backend.trace_store import get_trace_store
+
+    try:
+        traces = get_trace_store().find_order_executions(
+            account_key=env.identity, venue=active_venue(), environment=env.mode,
+            order_ids={key[1] for key in watching}, client_order_ids={key[1] for key in unverified},
+        )
+    except Exception as exc:
+        print(f"[entry outcomes] Could not read order traces: {type(exc).__name__}")
+        traces = []
+    updated = False
+    for trace in traces:
+        state = ORDER_OUTCOME_STATES.get(trace["state"])
+        if not state:
+            continue
+        qty = trace["filled_sz"]
+        requested = trace["requested_sz"]
+        if state == "filled" and requested and qty < requested and trace["fill_px"] is None:
+            # Older builds treated any partial acknowledgment as fully filled.
+            continue
+        matching = (
+            watching.pop((trace["inst_id"], trace["venue_order_id"]), None),
+            unverified.pop((trace["inst_id"], trace["client_order_id"]), None),
+        )
+        for entry in matching:
+            if entry is None:
+                continue
+            entry.update(
+                status=state, checked_at=trace["updated_ms"] // 1000,
+                filled_size=str(qty),
+                average_price=str(trace["fill_px"]) if trace["fill_px"] is not None else None,
+                order_type=trace["order_type"],
+            )
+            if trace["venue_order_id"]:
+                entry["order_id"] = trace["venue_order_id"]
+            updated = True
+    if not watching:
+        if updated:
+            write_json(Path(data_dir) / FILENAME, cycles)
+        return
+
     orders = {}
     complete = True
     for endpoint, params in (
@@ -92,11 +138,10 @@ def reconcile_entry_outcomes(data_dir, *, cycles, env, okx_rest, write_json):
             complete = False
             print(f'[entry outcomes] Could not refresh OKX {endpoint}')
 
-    updated = False
     checked_at = int(time.time())
     for key, entry in watching.items():
         order = orders.get(key, {})
-        state = OKX_STATES.get(order.get('state'))
+        state = ORDER_OUTCOME_STATES.get(order.get('state'))
         if state:
             entry.update(status=state, checked_at=checked_at,
                          filled_size=order.get('accFillSz'), average_price=order.get('avgPx'),
@@ -140,7 +185,7 @@ def resolve_position_entry_plan(inst_id, pos_side, position, *, account, intents
                     or abs(checked_ms - opened) > 120_000
                     or not same_fill(row.get("average_price"), row.get("filled_size"))):
                 continue
-            if row.get("strategy_version") or row.get("dual_engine_setup"):
+            if row.get("strategy_version") or row.get("dual_engine_setup") or row.get("scenario_exit"):
                 return row
             # Older outcome rows did not carry the strategy. The cache must refer to this fill's decision.
             try:
@@ -206,6 +251,8 @@ def with_entry_outcomes(history, data_dir):
         if rows:
             public_rows = [dict(row) for row in rows]
             for row in public_rows:
+                for key in ("account", "client_order_id", "entry_watch_guard"):
+                    row.pop(key, None)
                 cancel_reason = row.pop('cancel_reason', None)
                 if row['status'] == 'canceled' and cancel_reason:
                     row['reason'] = cancel_reason

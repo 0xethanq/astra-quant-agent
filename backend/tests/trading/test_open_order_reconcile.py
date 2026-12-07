@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -29,7 +30,8 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 import scripts.ai_factor_trader as trader
 import scripts.okx_rest as okx_rest
-from scripts.okx_runtime import freeze_environment, unfreeze_environment
+from astra_backend.trace_store import TraceStore
+from scripts.okx_runtime import current_environment, freeze_environment, unfreeze_environment
 
 DEMO_ENV = {
     "ASTRA_OKX_ENV": "demo",
@@ -214,6 +216,70 @@ class ReconcileOpenOrdersTests(_EnvFreezeMixin, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+    def test_missing_orders_use_exchange_evidence_and_keep_partial_fill_after_cancel(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = TraceStore(Path(tmp) / "trace.db")
+            inst_id = "BTC-USDT-SWAP"
+            now_ms = int(time.time() * 1000)
+            account = current_environment().identity
+            for cid, oid, state, owner in (
+                ("cid-partial", "101", "live", account),
+                ("cid-fill", "102", "accepted", account),
+                ("cid-unknown", "103", "ambiguous", account),
+                ("cid-other", "104", "live", "different-account"),
+                ("cid-direct", None, "ambiguous", account),
+            ):
+                store.upsert_order_intent(
+                    client_order_id=cid, intent_id=cid, cycle_id="cycle", account_key=owner,
+                    venue="okx", environment="demo", inst_id=inst_id, side="buy", order_type="limit",
+                    state=state, venue_order_id=oid, planned_px=100, requested_sz=4,
+                )
+            pending = {"instId": inst_id, "side": "buy", "ordId": "101",
+                       "state": "partially_filled", "accFillSz": "2", "avgPx": "101"}
+            with patch("astra_backend.trace_store.get_trace_store", return_value=store):
+                ok, kept, _, _ = self._run(
+                    {("GET", PENDING_PATH): [pending],
+                     ("GET", "/api/v5/trade/orders-history"): [],
+                     ("GET", "/api/v5/trade/order"): []},
+                    trackers={f"{inst_id}_long": {}}, now_ms=now_ms + 1000,
+                )
+                self.assertTrue(ok)
+                self.assertEqual(kept, {"101"})
+                partial = store.find_order_executions(
+                    account_key=account, venue="okx", environment="demo", order_ids={"101"},
+                )[0]
+                self.assertEqual((partial["state"], partial["filled_sz"], partial["fill_px"]),
+                                 ("partially_filled", 2, 101))
+                complete = {**pending, "ordId": "102", "state": "filled", "accFillSz": "4",
+                            "avgPx": "99", "feeCcy": "USDT", "fee": "-0.5"}
+                direct = {**complete, "ordId": "105", "clOrdId": "cid-direct"}
+                ok, kept, _, router = self._run(
+                    {("GET", PENDING_PATH): [],
+                     ("GET", "/api/v5/trade/orders-history"): [{**pending, "state": "canceled", "accFillSz": "0"}, complete],
+                     ("GET", f"/api/v5/trade/order?instId={inst_id}&clOrdId=cid-direct"): [direct],
+                     ("GET", "/api/v5/trade/order"): []},
+                    now_ms=now_ms + 2000,
+                )
+                self.assertTrue(ok)
+                self.assertEqual(kept, set())
+                self.assertEqual(sum(path.startswith("/api/v5/trade/orders-history") for _, path in router.calls), 1)
+                self.assertFalse(any("104" in path for _, path in router.calls))
+
+            rows = store.find_order_executions(
+                account_key=account, venue="okx", environment="demo", order_ids={"101", "102", "103", "104", "105"},
+            )
+            result = {(row["inst_id"], row["venue_order_id"]): row for row in rows}
+            canceled = result[(inst_id, "101")]
+            self.assertEqual((canceled["state"], canceled["filled_sz"], canceled["fill_px"]), ("canceled", 2, 101))
+            filled = result[(inst_id, "102")]
+            self.assertEqual((filled["state"], filled["filled_sz"], filled["fee_usdt"]), ("filled", 4, -0.5))
+            self.assertAlmostEqual(filled["slippage_bps"], -100)
+            self.assertEqual(result[(inst_id, "103")]["state"], "unresolved")
+            self.assertNotIn((inst_id, "104"), result)
+            self.assertEqual(result[(inst_id, "105")]["state"], "filled")
+            self.assertFalse(store.apply_order_execution("cid-partial", state="live", filled_sz=0))
 
 
 class SubmitListingGateTests(_EnvFreezeMixin, unittest.TestCase):

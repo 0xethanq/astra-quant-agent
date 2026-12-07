@@ -12,10 +12,14 @@
   交易所返回**无可核验订单号** ⇒ 拒单并释放预留。
 """
 
+import json
 import os
 import sys
+import tempfile
+import time
 import types
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -127,6 +131,89 @@ class Rig:
             return submit_protected_limit_order(
                 INST, "buy" if pos_side == "long" else "sell", pos_side, 3.0,
                 self.price, self.tp, self.sl, venue_ctx=venue_ctx, **params)
+
+
+class TestEntryWatchOrders(unittest.TestCase):
+    def test_stop_written_after_decision_blocks_an_old_confirmation(self):
+        now = int(time.time())
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "stop_cooldown.json"
+            state.write_text(json.dumps({f"{INST}_long": {
+                "ts": now - 300, "reason": "硬止损", "environment": "demo", "account": "demo-okx",
+            }}), encoding="utf-8")
+            env = SimpleNamespace(mode="demo", simulated=True, identity="demo-okx")
+            for created, should_submit in ((now - 400, False), (now - 200, True)):
+                with self.subTest(created=created):
+                    rig = Rig(simulated=True, price=99_950, tp=108_000, sl=95_000)
+                    rig.okx.ticker = lambda *a, **kw: {"last": 100_000, "bidPx": 99_999, "askPx": 100_001}
+                    ctx = {
+                        "schema_version": "llm_portfolio_v2", "execution_style": "post_only_maker",
+                        "entry_watch_guard": {
+                            "created_ms": created * 1000, "confirmed_ms": (now - 100) * 1000,
+                            "valid_until_ms": (now + 60) * 1000, "action": "BUY_LONG",
+                            "invalidation_price": 97_000, "entry_limit": 101_000,
+                        },
+                    }
+                    accepted, detail = rig.run(
+                        venue_ctx=ctx, stop_cooldown_file=state, current_environment=lambda: env,
+                        record_open_intent=lambda *a, **k: None,
+                    )
+                    self.assertEqual(accepted, should_submit, detail)
+                    if not accepted:
+                        self.assertEqual(detail, "entry_watch_reentry_needs_fresh_close")
+                        self.assertEqual(rig.okx.orders, [])
+
+    def test_breakout_boundary_is_required_and_frozen_for_the_confirmed_order(self):
+        for boundary, should_submit in ((0, False), (96_500, True)):
+            with self.subTest(boundary=boundary):
+                rig = Rig(price=99_950, tp=108_000, sl=95_000)
+                rig.okx.ticker = lambda *a, **kw: {"last": 100_000, "bidPx": 99_999, "askPx": 100_001}
+                ctx = {
+                    "schema_version": "llm_portfolio_v2", "playbook": "squeeze_breakout",
+                    "execution_style": "post_only_maker",
+                    "entry_plan": {"strategy_version": "v2-test", "breakout_level": boundary},
+                }
+                saved = []
+                accepted, detail = rig.run(
+                    venue_ctx=ctx,
+                    current_environment=lambda: SimpleNamespace(mode="live", simulated=False, identity="account"),
+                    record_open_intent=lambda *a, **k: saved.append(k["entry_plan"]),
+                )
+                self.assertEqual(accepted, should_submit, detail)
+                if accepted:
+                    self.assertEqual(saved[0]["scenario_exit"]["invalidation_price"], boundary)
+                else:
+                    self.assertEqual(detail, "breakout_boundary_missing_or_invalid")
+                    self.assertEqual(saved, [])
+
+    def test_confirmation_deadline_and_price_band_are_checked_at_submission(self):
+        now_ms = int(time.time() * 1000)
+        for expires_ms, entry_limit, last, expected in (
+            (now_ms + 60_000, 101_000, "100000", True),
+            (now_ms - 1, 101_000, "100000", False),
+            (now_ms + 60_000, 99_900, "100000", False),
+            (now_ms + 60_000, 101_000, "102000", False),
+        ):
+            with self.subTest(expires_ms=expires_ms, entry_limit=entry_limit, last=last):
+                rig = Rig(price=99_950, tp=108_000, sl=95_000, ticker=last)
+                rig.okx.ticker = lambda _inst, **_kw: {
+                    "last": last, "bidPx": str(int(last) - 1), "askPx": str(int(last) + 1),
+                }
+                ctx = {
+                    "execution_style": "post_only_maker",
+                    "entry_watch_guard": {
+                        "action": "BUY_LONG", "valid_until_ms": expires_ms,
+                        "invalidation_price": 97_000, "entry_limit": entry_limit,
+                    },
+                }
+                ok, reason = rig.run(venue_ctx=ctx)
+                self.assertEqual(ok, expected, reason)
+                if ok:
+                    self.assertEqual(rig.okx.orders[0][3]["ord_type"], "post_only")
+                else:
+                    self.assertEqual(reason, "entry_watch_quote_or_deadline")
+                    self.assertEqual(rig.okx.orders, [])
+                    self.assertTrue(rig.released)
 
 
 class InitialTakeProfitExecutionTest(unittest.TestCase):

@@ -151,6 +151,13 @@ class GatewayScheduler:
                 timeout=spec.timeout_seconds,
             )
             detail = (result.stderr if result.returncode else result.stdout)[-2000:]
+            if spec.name == "trader":
+                from astra_gateway.decision_outcome import PREFIX, read_decision_outcome
+                import json
+
+                decision = read_decision_outcome(result.stdout)
+                if decision:
+                    detail = PREFIX + json.dumps(decision, ensure_ascii=False) + "\n" + detail[-1700:]
             self.store.finish_job(run_id, result.returncode, detail)
         except subprocess.TimeoutExpired as exc:
             self.store.finish_job(run_id, 124, f"timeout after {spec.timeout_seconds}s: {exc}")

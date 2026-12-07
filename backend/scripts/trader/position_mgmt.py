@@ -13,6 +13,7 @@ import time
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.exchanges.base import canonical_base
+from scripts.trader.scenario_exit import fixed_range_exit
 
 
 def _atomic_write_json_local(path: str, payload: object) -> None:
@@ -145,12 +146,16 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
         pinned_exit = tracker.get("strategy_exit_policy")
         _ch_4h = (pinned_exit == "chandelier" if pinned_exit else bool(tracker.get("dual_engine_setup")
                    or int(trading_parameter("ASTRA_CHANDELIER_4H_EXIT") or 0)))
-        if _ch_4h:
+        range_exit = fixed_range_exit(tracker)
+        if _ch_4h or range_exit:
             _emg_conf = float(trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE") or 88.0)
             if not (action == "CLOSE_MARKET" and confidence >= _emg_conf):
-                executed_actions.append(
-                    f"[{name}] 4H吊灯追踪模式已启用，跳过 AI {action} 持仓干预（保留4H吊灯全权保护）"
-                )
+                if range_exit:
+                    executed_actions.append(f"[{name}] 箱体回归按入场目标管理，跳过 AI {action} 持仓指令")
+                else:
+                    executed_actions.append(
+                        f"[{name}] 4H吊灯追踪模式已启用，跳过 AI {action} 持仓干预（保留4H吊灯全权保护）"
+                    )
                 continue
 
         if action == "CLOSE_MARKET":

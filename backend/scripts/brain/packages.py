@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from astra_backend.editions import active_venue
+from astra_backend.math_utils import safe_float
 from scripts.factors.range_repricing import (
     CONFIRMATION_WINDOW,
     RANGE_WINDOW,
@@ -564,9 +565,9 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         pkg.update(_qf_meta)
     pkg["data_quality"] = "valid" if required_market_data else "invalid"
     as_of_ms = int(time.time() * 1000)
-    pkg["range_setup_15m"] = build_range_setup(
-        closed_range_bars(locals().get("range_candles"), as_of_ms=as_of_ms), as_of_ms=as_of_ms,
-    )
+    range_bars = closed_range_bars(locals().get("range_candles"), as_of_ms=as_of_ms)
+    pkg["range_setup_15m"] = build_range_setup(range_bars, as_of_ms=as_of_ms)
+    pkg["entry_watch_closes"] = [(int(safe_float(bar[0])), safe_float(bar[4])) for bar in range_bars[-5:]]
     _closed_4h_full = _recompute_closed_fallback_metrics(
         pkg,
         raw_15m=locals().get("raw_candles"),
@@ -827,6 +828,10 @@ def build_package_from_cached_sources(
         "macro_4h": macro_4h,
         "market_regime": market_regime,
         "range_setup_15m": prefetched_factor.get("range_setup_15m"),
+        "entry_watch_closes": [
+            (int(safe_float(bar[0])), safe_float(bar[4]))
+            for bar in (prefetched_factor.get("range_bars_15m") or ())[-5:]
+        ],
         "smart_money": smart_money,
         "quant_factors": quant_factors,
         "recent_15m": [],

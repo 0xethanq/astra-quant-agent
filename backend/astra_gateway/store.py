@@ -258,9 +258,15 @@ class GatewayStore:
         return {"deleted": deleted, "vacuumed": vacuumed, "keep_days": days, "cutoff": cutoff}
 
     def job_runs(self, limit: int = 30) -> list[dict[str, Any]]:
+        from astra_gateway.decision_outcome import read_decision_outcome
+
         with self.connect() as connection:
             rows = connection.execute("SELECT * FROM job_runs ORDER BY id DESC LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
-        return [dict(row) for row in rows]
+        runs = [dict(row) for row in rows]
+        for run in runs:
+            if run["job_name"] == "trader":
+                run["decision_outcome"] = read_decision_outcome(run["detail"] or "")
+        return runs
 
     def record_model_call(self, record: dict[str, Any]) -> int:
         columns = (

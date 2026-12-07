@@ -210,6 +210,7 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
     *,
     use_cache: bool = False,
     cache_ttl: float = 0.0,
+    total_timeout: Optional[float] = None,
 ) -> Tuple[str, str, Dict[str, Any], int]:
     """Unified resilient executor for LLM calls across all 3 protocols.
 
@@ -273,6 +274,8 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
             candidates.append(rt)
 
     call_started = time.perf_counter()
+    deadline = call_started + (min(float(total_timeout), FAILOVER_MAX_TOTAL_WAIT)
+                               if total_timeout is not None else FAILOVER_MAX_TOTAL_WAIT)
     failures: List[str] = []
     last_error: Optional[BaseException] = None
     last_timed_out = False
@@ -286,19 +289,28 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
         cand_id = str(cand.get("id") or cand.get("model") or "")
         cand_timeout = effective_timeout if cand_idx == 0 else float(cand.get("thinking_timeout") or effective_timeout)
         for attempt in range(attempts):
-            if (time.perf_counter() - call_started) > FAILOVER_MAX_TOTAL_WAIT:
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
                 deadline_hit = True
                 break
             if attempt > 0:
                 backoff_s = min(8.0, (2.0 ** attempt) * (0.8 + 0.4 * random.random()))
+                if total_timeout is not None and backoff_s >= remaining:
+                    deadline_hit = True
+                    break
                 time.sleep(backoff_s)
-                if (time.perf_counter() - call_started) > FAILOVER_MAX_TOTAL_WAIT:
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
                     deadline_hit = True
                     break
             try:
                 content, reasoning, usage, latency = _attempt_llm_call(
-                    cand, messages, temperature, response_format, cand_timeout
+                    cand, messages, temperature, response_format,
+                    min(cand_timeout, remaining) if total_timeout is not None else cand_timeout,
                 )
+                if total_timeout is not None and time.perf_counter() >= deadline:
+                    deadline_hit = True
+                    break
                 record_runtime_outcome(cand_id, ok=True)
                 if cand_idx > 0 or active_candidates is not candidates:
                     if cand["model"] != primary["model"]:
@@ -343,6 +355,8 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
         if deadline_hit:
             break
 
+    if total_timeout is not None and deadline_hit:
+        raise TimeoutError("LLM 请求已达到本轮决策截止时间") from last_error
     summary_tail = " | ".join(failures[-6:]) if failures else (str(last_error) if last_error else "无响应")
     if len(candidates) == 1:
         # 单模型（未配置回退）：保持旧版异常语义，前端提示文案不变

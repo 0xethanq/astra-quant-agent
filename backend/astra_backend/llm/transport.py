@@ -446,8 +446,11 @@ def _attempt_llm_call(
                 for _opt_key in ("reasoning_effort", "temperature", "response_format"):
                     fb_payload.pop(_opt_key, None)
             fb_req = urllib.request.Request(endpoint, data=json.dumps(fb_payload).encode("utf-8"), headers=headers)
+            remaining = effective_timeout - (time.perf_counter() - t0)
+            if remaining <= 0:
+                raise _LLMTransientError("LLM 参数兼容重试超时", timed_out=True)
             try:
-                with urllib.request.urlopen(fb_req, timeout=effective_timeout) as fb_resp:
+                with urllib.request.urlopen(fb_req, timeout=remaining) as fb_resp:
                     latency_ms = int((time.perf_counter() - t0) * 1000)
                     fb_json = json.loads(fb_resp.read().decode("utf-8", errors="replace"))
                 content, reasoning, usage = _parse_llm_response(cand.get("api_format", "openai_chat"), fb_json)

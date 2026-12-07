@@ -22,6 +22,7 @@ import unittest
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -32,6 +33,7 @@ for _p in (str(ROOT), str(ROOT / "scripts")):
 import astra_backend.council_manager as council_manager  # noqa: E402
 import astra_backend.file_locks as file_locks  # noqa: E402
 from scripts.brain import dispatch  # noqa: E402
+from scripts.factors.range_repricing import BAR_MS  # noqa: E402
 from scripts.evolution.review_context import repair_json_object  # noqa: E402
 
 
@@ -172,6 +174,96 @@ class _Harness(unittest.TestCase):
         kw.update(over)
         self.kw = kw
         return dispatch.dispatch_llm_and_persist_decisions(**kw)
+
+
+class CrossCycleEntryWatchTests(_Harness):
+    def test_wait_persists_both_sides_then_only_confirmed_side_can_open(self):
+        inst_id = "BTC-USDT-SWAP"
+        start = 100 * BAR_MS
+        ctx = {"account_key": "demo-account", "venue": "okx", "environment": "demo"}
+        strategy = {"id": "strategy-1", "mode": "llm_portfolio_v2"}
+        package = {"instId": inst_id, "price": 100, "data_quality": "valid"}
+        long_watch = {
+            "action": "BUY_LONG", "trigger_price": 104, "invalidation_price": 94,
+            "entry_limit": 107, "ttl_bars": 2,
+        }
+        short_watch = {
+            "action": "SELL_SHORT", "trigger_price": 96, "invalidation_price": 106,
+            "entry_limit": 93, "ttl_bars": 2,
+        }
+        long_entry = {
+            "action": "BUY_LONG", "confidence": 90, "playbook": "trend_continuation",
+            "entry_price": 104, "stop_loss_price": 98, "take_profit_price": 118,
+        }
+
+        def run(decision, now_ms, current_package=package, **overrides):
+            return self._run(
+                brain_output=_plan(decisions={inst_id: decision}),
+                time=SimpleNamespace(time=lambda: now_ms / 1000),
+                runtime_context=ctx, strategy=overrides.get("strategy", strategy),
+                packages=[current_package], active_inst_ids=set(),
+                assemble_decision_cache=lambda **kw: {inst_id: {"decision": kw["decisions_dict"][inst_id]}},
+                atomic_write_json=lambda path, value: Path(path).write_text(json.dumps(value), encoding="utf-8"),
+            )[inst_id]
+
+        with patch.object(dispatch, "_record_dispatch_trace", return_value=None):
+            seed = run({"action": "WAIT", "entry_watches": [long_watch, short_watch]}, start + 1_000)
+            self.assertEqual(len(seed["entry_watches"]["plans"]), 2)
+            waiting = run(long_entry, start + 2_000)
+            self.assertEqual(waiting["decision"]["action"], "WAIT")
+            self.assertIn("waiting", self.llm_kwargs["messages"][1]["content"])
+
+            confirmed = {**package, "price": 104.5, "entry_watch_closes": [(start, 104)]}
+            active = run(long_entry, start + BAR_MS + 1_000, confirmed)
+            guard = active["decision"]["entry_watch_guard"]
+            self.assertEqual(guard["action"], "BUY_LONG")
+            self.assertEqual(active["decision"]["execution_style"], "post_only_maker")
+            self.assertEqual(guard["valid_until_ms"], start + 2 * BAR_MS)
+            self.assertIn("ready", self.llm_kwargs["messages"][1]["content"])
+
+            # The last candle is missing and a previous confirmation cannot stand in for it.
+            missing = run(long_entry, start + 2 * BAR_MS + 1_000, confirmed)
+            self.assertEqual(missing["decision"]["action"], "WAIT")
+            self.assertIn("data_unavailable", self.llm_kwargs["messages"][1]["content"])
+
+            breakdown = {
+                **package, "price": 94.5, "entry_watch_closes": [(start, 104), (start + BAR_MS, 94)],
+            }
+            short_entry = {
+                **long_entry, "action": "SELL_SHORT",
+                "entry_price": 94, "stop_loss_price": 101, "take_profit_price": 80,
+            }
+            flipped = run(short_entry, start + 2 * BAR_MS + 1_500, breakdown)
+            self.assertEqual(flipped["decision"]["action"], "SELL_SHORT")
+            self.assertEqual(flipped["decision"]["entry_watch_guard"]["action"], "SELL_SHORT")
+            self.assertEqual(len(flipped["entry_watches"]["plans"]), 1)
+
+            # One account can switch pinned strategy without inheriting the old version's watches.
+            other = run(long_entry, start + 2 * BAR_MS + 2_000, confirmed, strategy={**strategy, "id": "strategy-2"})
+            self.assertEqual(other["decision"]["action"], "BUY_LONG")
+            self.assertNotIn("entry_watch_guard", other["decision"])
+
+            next_setup = start + 5 * BAR_MS
+            run({"action": "WAIT", "entry_watches": [long_watch]}, next_setup + 1_000)
+            stopped_ms = next_setup + 2_000
+            (self.root / "stop_cooldown.json").write_text(json.dumps({
+                f"{inst_id}_long": {
+                    "ts": stopped_ms // 1000, "reason": "硬止损", "environment": "demo",
+                    "account": "demo-account",
+                },
+            }), encoding="utf-8")
+            old_signal = {**confirmed, "entry_watch_closes": [(next_setup, 104)]}
+            blocked = run(long_entry, next_setup + BAR_MS + 1_000, old_signal)
+            self.assertEqual(blocked["decision"]["gate_reason"], "entry_watch_reentry_needs_fresh_close")
+            self.assertIn("stopped_ms", self.llm_kwargs["messages"][1]["content"])
+
+            run({"action": "WAIT", "entry_watches": [long_watch]}, next_setup + BAR_MS + 2_000)
+            still_waiting = run(long_entry, next_setup + BAR_MS + 3_000, old_signal)
+            self.assertEqual(still_waiting["decision"]["action"], "WAIT")
+            fresh_signal = {**confirmed, "entry_watch_closes": [(next_setup + BAR_MS, 104)]}
+            reentry = run(long_entry, next_setup + 2 * BAR_MS + 1_000, fresh_signal)
+            self.assertEqual(reentry["decision"]["action"], "BUY_LONG")
+            self.assertGreater(reentry["decision"]["entry_watch_guard"]["created_ms"], stopped_ms)
 
 
 class MalformedJsonRecoveryTests(_Harness, unittest.TestCase):

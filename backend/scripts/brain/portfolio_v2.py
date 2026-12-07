@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from scripts.brain.entry_watches import ENTRY_WATCHES_SCHEMA
 from scripts.factors.range_repricing import RANGE_PLAYBOOK, RANGE_RISK_WEIGHT, range_bracket_reason
 
 __all__ = [
@@ -110,12 +111,14 @@ PORTFOLIO_PLAN_V2_JSON_SCHEMA: Dict[str, Any] = {
                 "required": ["action", "confidence"],
                 "properties": {
                     "action": {"type": "string", "enum": ["BUY_LONG", "SELL_SHORT", "WAIT"]},
+                    "entry_watches": ENTRY_WATCHES_SCHEMA,
                     "playbook": {"type": "string", "enum": list(PLAYBOOKS)},
                     "portfolio_rank": {"type": "integer"},
                     "risk_weight_r": {"type": "number"},
                     "execution_style": {"type": "string", "enum": list(EXECUTION_STYLES)},
                     "confidence": {"type": "number"},
                     "entry_price": {"type": "number"},
+                    "breakout_level": {"type": "number"},
                     "stop_loss_price": {"type": "number"},
                     "take_profit_price": {"type": "number"},
                     "thesis_card": {"type": "object"},
@@ -317,6 +320,7 @@ def validate_and_normalize_portfolio_plan_v2(
                 errors.append(f"decisions[{inst_id!r}] must be an object")
             continue
         d = dict(item)
+        d.pop("entry_watch_guard", None)
         d.setdefault("schema_version", PORTFOLIO_V2_SCHEMA_VERSION)
         action = str(d.get("action") or "WAIT").strip().upper()
         if action not in ("BUY_LONG", "SELL_SHORT", "WAIT"):
@@ -454,4 +458,6 @@ def build_v2_system_addendum() -> str:
         "限价挂在箱体内靠近对应边缘的 20% 区域，止损设在假突破极值外，止盈最多到中枢。"
         "逐标的比较做多、做空和 WAIT，说明哪一侧的收盘证据成立。"
         "挂单后若收盘突破箱体或回归空间已经兑现，取消尚未成交部分。\n"
+        "6. squeeze_breakout 必须提供原区间被突破的一侧边界 breakout_level。"
+        "做多为止损价 < 边界 <= 入场价，做空为入场价 <= 边界 < 止损价。后续15m收盘回到区间内视为突破失效。\n"
     )

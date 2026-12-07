@@ -53,6 +53,7 @@ from scripts.risk_constants import (
     trading_parameter,
 )
 from scripts.okx_runtime import current_environment
+from scripts.trader.scenario_exit import fixed_range_exit
 
 try:
     from scripts.trader.sizing import (
@@ -159,6 +160,8 @@ def _record_submission(inst_id, accepted, order_ref, venue_ctx):
     elif ctx.get("observed_order_type"):
         # Transport failures can occur after the exchange receives the order.
         ENTRY_OUTCOMES[inst_id] = {"status": "submit_unverified", "reason_code": "no_order_confirmation"}
+        if ctx.get("ambiguous_cl_ord_id"):
+            ENTRY_OUTCOMES[inst_id]["client_order_id"] = ctx["ambiguous_cl_ord_id"]
     else:
         ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason": str(order_ref or "")[:300]}
 
@@ -781,6 +784,9 @@ def execute_entry_scan(*,
         ai_conf = float(ai_decision.get("calibrated_confidence") or ai_decision.get("confidence", 0) or 0)
         ai_reason = ai_decision.get("summary_reason", "")
         position_owner = (trackers.get(f"{inst_id}_{str(curr_pos.get('side') or '').lower()}") or {}) if curr_pos else {}
+        if ai_act in {"BUY_LONG", "SELL_SHORT"} and fixed_range_exit(position_owner):
+            _record_entry_diagnostic(f.get("name"), "gate", ai_conf, "箱体回归仓位禁止加仓", inst_id=inst_id)
+            continue
         if (
             curr_pos
             and ai_act in {"BUY_LONG", "SELL_SHORT"}
@@ -1046,7 +1052,7 @@ def execute_entry_scan(*,
                             _venue_ctx["entry_guard"] = guard
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
-                        for _vk in ("execution_style", "cycle_id", "playbook", "schema_version"):
+                        for _vk in ("execution_style", "cycle_id", "playbook", "schema_version", "entry_watch_guard"):
                             if ai_decision.get(_vk):
                                 _venue_ctx[_vk] = ai_decision[_vk]
                     accepted, order_ref = submit_protected_limit_order(
@@ -1238,7 +1244,7 @@ def execute_entry_scan(*,
                             _venue_ctx["entry_guard"] = guard
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
-                        for _vk in ("execution_style", "cycle_id", "playbook", "schema_version"):
+                        for _vk in ("execution_style", "cycle_id", "playbook", "schema_version", "entry_watch_guard"):
                             if ai_decision.get(_vk):
                                 _venue_ctx[_vk] = ai_decision[_vk]
                     accepted, order_ref = submit_protected_limit_order(

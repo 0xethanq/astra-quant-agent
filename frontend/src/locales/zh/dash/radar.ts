@@ -89,6 +89,8 @@ export const zhRadar = {
       blocked: "执行风控拦截",
       submitted: "已提交 · 状态待核实",
       submit_unverified: "提交结果待核实",
+      order_unresolved: "订单状态待核对",
+      rejected: "交易所拒单",
       pending: "挂单中",
       partially_filled: "部分成交",
       filled: "已成交",

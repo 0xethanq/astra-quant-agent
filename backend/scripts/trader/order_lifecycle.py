@@ -5,7 +5,11 @@ import inspect
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from scripts.brain.entry_watches import watch_price_ok
 from scripts.factors.range_repricing import RANGE_PLAYBOOK, range_pending_reason
+from scripts.trader.order_execution import OPEN_STATES, TERMINAL_STATES, order_execution_fields
+
+MAX_MISSING_ORDER_CHECKS_PER_CYCLE = 8
 
 
 def _accepts_kwarg(fn: Any, kw: str) -> bool:
@@ -27,6 +31,75 @@ def _match_known_cid(order_cid: str, known_cids: Dict[str, Dict[str, Any]]) -> O
         if order_cid.endswith(f"-{cid}"):
             return cid
     return None
+
+
+def _same_venue_order(order, intent, client_id, *, direct_lookup=False):
+    order_id = str(order.get("ordId") or order.get("orderId") or "")
+    if not order_id:
+        return False
+    intent_order_id = str(intent.get("venue_order_id") or "")
+    if intent_order_id and order_id != intent_order_id:
+        return False
+    for key, trace_key in (("instId", "inst_id"), ("side", "side")):
+        reported = str(order.get(key) or "").lower()
+        expected = str(intent.get(trace_key) or "").lower()
+        if reported and expected and reported != expected:
+            return False
+    reported_cid = str(order.get("clOrdId") or order.get("clientOrderId") or "")
+    if reported_cid:
+        return reported_cid == client_id or reported_cid.endswith(f"-{client_id}")
+    return bool(intent_order_id or direct_lookup)
+
+
+def _reconcile_missing_orders(known, matched, trace_store, okx_rest, kept, *, now_ms):
+    """Check a bounded, rotating batch using recent history and exact order queries."""
+    missing = sorted(
+        ((cid, row) for cid, row in known.items() if cid not in matched and row.get("inst_id")),
+        key=lambda item: (item[1].get("updated_ms") or 0, item[1].get("created_ms") or 0),
+    )
+    history_fn = getattr(okx_rest, "orders_history", None)
+    details_fn = getattr(okx_rest, "order_details", None)
+    client_lookup = callable(details_fn) and _accepts_kwarg(details_fn, "cl_ord_id")
+    histories = {}
+    unresolved = 0
+    for cid, intent in missing[:MAX_MISSING_ORDER_CHECKS_PER_CYCLE]:
+        inst_id = intent["inst_id"]
+        if inst_id not in histories and callable(history_fn):
+            try:
+                histories[inst_id] = history_fn(inst_id=inst_id, limit=100) or []
+            except Exception:
+                histories[inst_id] = []
+        order = {}
+        fields = {}
+        for candidate in histories.get(inst_id, ()):
+            if isinstance(candidate, dict) and _same_venue_order(candidate, intent, cid):
+                snapshot = order_execution_fields(candidate)
+                if snapshot.get("state") in TERMINAL_STATES:
+                    order, fields = candidate, snapshot
+                    break
+        if not fields and callable(details_fn):
+            order_id = str(intent.get("venue_order_id") or "")
+            try:
+                detail = details_fn(inst_id, order_id) if order_id else (
+                    details_fn(inst_id, "", cl_ord_id=cid) if client_lookup else None
+                )
+                if isinstance(detail, dict) and _same_venue_order(detail, intent, cid, direct_lookup=True):
+                    order, fields = detail, order_execution_fields(detail)
+            except Exception:
+                pass
+        try:
+            if fields:
+                order_id = str(order.get("ordId") or order.get("orderId"))
+                merged = trace_store.apply_order_execution(cid, venue_order_id=order_id, checked_ms=now_ms, **fields)
+                if merged and fields["state"] in OPEN_STATES:
+                    kept.add(order_id)
+            else:
+                trace_store.apply_order_execution(cid, state="unresolved", checked_ms=now_ms)
+                unresolved += 1
+        except Exception as exc:
+            print(f"[挂单对账] warn {inst_id} 追踪记录未更新: {type(exc).__name__}")
+    if unresolved:
+        print(f"[挂单对账] {unresolved} 条订单未取得可核验状态，下轮继续核对")
 
 try:
     from scripts.risk_constants import LIMIT_ORDER_TTL_MINUTES, LIMIT_ORDER_DRIFT_ATR
@@ -119,23 +192,33 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
     known_cids: Dict[str, Dict[str, Any]] = {}
     matched_cids: set = set()
     try:
-        from astra_backend.trace_store import get_trace_store
+        from astra_backend.trace_store import ORDER_RECONCILE_STATES, get_trace_store
         from astra_backend.editions import active_venue as _active_venue
         _venue_scope = _active_venue()
         _env_scope = None
+        account_scope = None
         try:
             from scripts.okx_runtime import current_environment as _cur_env
-            _env_scope = str(getattr(_cur_env(), "mode", "") or "") or None
+            env = _cur_env()
+            _env_scope = getattr(env, "mode", None) or None
+            account_scope = getattr(env, "identity", None) or None
         except Exception:
             _env_scope = None
         trace_store = get_trace_store()
-        for _row in trace_store.list_ambiguous_or_live_intents(venue=_venue_scope, environment=_env_scope):
+        for _row in trace_store.list_ambiguous_or_live_intents(
+            account_key=account_scope, venue=_venue_scope, environment=_env_scope,
+            states=(*ORDER_RECONCILE_STATES, "expired"),
+        ):
             _cid = str(_row.get("client_order_id") or "").strip()
             if _cid:
                 known_cids[_cid] = _row
     except Exception:
         trace_store = None
         known_cids = {}
+    known_order_ids = {
+        (row["inst_id"], str(row["venue_order_id"])): cid
+        for cid, row in known_cids.items() if row.get("venue_order_id")
+    }
 
     def _cancel_orphan(reason: str) -> bool:
         try:
@@ -155,32 +238,25 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         state = str(order.get("state", "live")).lower()
         if state not in {"live", "partially_filled"} or not inst_id:
             continue
-        pos_side = _order_pos_side(side)
-        tracker_key = f"{inst_id}_{pos_side}"
-        # 1) 持仓追踪器归属：同合约同方向 → 重启后接管保留
+        # Prefer exact trace identity so a matching position tracker cannot hide partial fills.
+        order_cid = str(order.get("clOrdId") or order.get("clientOrderId") or "").strip()
+        matched_cid = _match_known_cid(order_cid, known_cids) or known_order_ids.get((inst_id, ord_id))
+        if matched_cid and _same_venue_order(order, known_cids[matched_cid], matched_cid):
+            print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} clOrdId={matched_cid} 原因=Trace意图归属")
+            kept.add(ord_id)
+            matched_cids.add(matched_cid)
+            try:
+                trace_store.apply_order_execution(
+                    matched_cid, venue_order_id=ord_id, **order_execution_fields(order, fallback_state="live"),
+                )
+            except Exception as exc:
+                print(f"[挂单对账] warn {inst_id} 追踪记录未更新: {type(exc).__name__}")
+            continue
+        tracker_key = f"{inst_id}_{_order_pos_side(side)}"
         if tracker_key in (trackers or {}):
             print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} side={side} 原因=追踪器归属")
             kept.add(ord_id)
             continue
-        # 2a) TraceStore 确定性 clOrdId 归属（防超时/重启后误杀活单）
-        order_cid = str(order.get("clOrdId") or order.get("clientOrderId") or "").strip()
-        matched_cid = _match_known_cid(order_cid, known_cids)
-        if matched_cid:
-            t_row = known_cids[matched_cid]
-            t_inst = str(t_row.get("inst_id") or "")
-            t_side = str(t_row.get("side") or "").lower()
-            if (not t_inst or t_inst == inst_id) and (not t_side or t_side == side):
-                print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} clOrdId={matched_cid} 原因=Trace意图归属")
-                kept.add(ord_id)
-                matched_cids.add(matched_cid)
-                if trace_store is not None:
-                    try:
-                        trace_store.update_order_intent_state(
-                            matched_cid, state="live", venue_order_id=ord_id
-                        )
-                    except Exception:
-                        pass
-                continue
         # 2b) 按同标的最新一条本地开仓意图判定归属
         _same_inst = [i for i in intents if str(i.get("instId")) == inst_id]
         intent = max(_same_inst, key=lambda i: int(i.get("ts", 0) or 0), default=None)
@@ -201,35 +277,7 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
             return False, kept
 
     if trace_store is not None and known_cids:
-        od_fn = getattr(okx_rest, "order_details", None)
-        for cid, t_row in known_cids.items():
-            if cid in matched_cids or str(t_row.get("state") or "") not in {"submitting", "ambiguous"}:
-                continue
-            t_inst = str(t_row.get("inst_id") or "")
-            if not t_inst:
-                continue
-            if callable(od_fn) and _accepts_kwarg(od_fn, "cl_ord_id"):
-                try:
-                    detail = od_fn(t_inst, "", cl_ord_id=cid)
-                    if isinstance(detail, dict) and (detail.get("ordId") or detail.get("orderId")):
-                        st = str(detail.get("state") or "live").lower()
-                        filled_qty = float(detail.get("accFillSz") or detail.get("filledSize") or 0.0)
-                        norm_state = "filled" if st == "filled" else ("canceled" if st in {"canceled", "cancelled", "rejected"} else "live")
-                        trace_store.update_order_intent_state(
-                            cid,
-                            state=norm_state,
-                            venue_order_id=str(detail.get("ordId") or detail.get("orderId")),
-                            filled_sz=filled_qty,
-                        )
-                        continue
-                except Exception:
-                    pass
-            created_ms = int(t_row.get("created_ms") or 0)
-            if created_ms > 0 and (now_ms - created_ms) > 120_000:
-                try:
-                    trace_store.update_order_intent_state(cid, state="expired")
-                except Exception:
-                    pass
+        _reconcile_missing_orders(known_cids, matched_cids, trace_store, okx_rest, kept, now_ms=now_ms)
     return True, kept
 
 
@@ -261,13 +309,13 @@ def cancel_expired_or_drifted_limit_orders(
         for item in (all_factors or [])
         if isinstance(item, dict) and item.get("instId")
     }
-    range_plans = {
+    owned_plans = {
         (intent.get("instId"), str(plan["order_id"]), intent.get("side")): plan
         for intent in (open_intents or ())
         if isinstance(intent, dict)
         and isinstance(plan := intent.get("entry_plan"), dict)
         and account and plan.get("account") == account
-        and plan.get("playbook") == RANGE_PLAYBOOK and plan.get("order_id") and plan.get("range_setup_15m")
+        and plan.get("order_id")
     }
     cancelled: List[Dict[str, Any]] = []
     for order in pending:
@@ -288,12 +336,19 @@ def cancel_expired_or_drifted_limit_orders(
 
         f = factors_by_id.get(inst_id) or {}
         reason = ""
-        range_plan = range_plans.get((inst_id, ord_id, side))
-        if range_plan:
+        plan = owned_plans.get((inst_id, ord_id, side), {})
+        watch = plan.get("entry_watch_guard")
+        if isinstance(watch, dict):
+            deadline = watch.get("valid_until_ms")
+            if type(deadline) is not int or now_ms >= deadline:
+                reason = "entry_watch_order_expired"
+            elif f.get("price") and not watch_price_ok(watch, f["price"]):
+                reason = "entry_watch_order_outside_band"
+        if not reason and plan.get("playbook") == RANGE_PLAYBOOK and plan.get("range_setup_15m"):
             try:
                 reason = range_pending_reason(
-                    range_plan["range_setup_15m"], f.get("range_bars_15m") or (),
-                    target=float(range_plan.get("take_profit") or 0.0), as_of_ms=now_ms,
+                    plan["range_setup_15m"], f.get("range_bars_15m") or (),
+                    target=float(plan.get("take_profit") or 0.0), as_of_ms=now_ms,
                 )
             except (KeyError, ValueError, TypeError, OverflowError):
                 reason = "range_invalid_pending_evidence"

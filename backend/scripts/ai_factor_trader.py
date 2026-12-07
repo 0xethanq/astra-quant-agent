@@ -401,9 +401,10 @@ def load_stop_cooldowns():
     return _cooldowns_load(STOP_COOLDOWN_FILE)
 
 def add_stop_cooldown(inst_id: str, side: str, reason: str = "止损冷却"):
+    env = current_environment()
     return _cooldowns_add(inst_id, side, STOP_COOLDOWN_FILE, reason=reason,
                           atomic_write_json=_atomic_write_json,
-                          environment=current_environment().mode)
+                          environment=env.mode, account=getattr(env, "identity", None))
 
 def is_in_stop_cooldown(inst_id: str, side: str) -> bool:
     return _cooldowns_is_in(inst_id, side, STOP_COOLDOWN_FILE,
@@ -690,7 +691,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         okx_rest=okx_rest,
         quantize_size=quantize_size,
         venue_registry=venue_registry,
-        confirm_filled_protection=_confirm_filled_protection)
+        confirm_filled_protection=_confirm_filled_protection,
+        stop_cooldown_file=STOP_COOLDOWN_FILE)
 
 
 def _confirm_filled_protection(inst_id, pos_side, size, tp_px, sl_px, status, detail):
@@ -842,6 +844,8 @@ def _archive_snapshot_and_shadow_eval(
                 "timestamp": timestamp_full,
                 "environment": environment,
                 "price": f.get("price"),
+                "bidPx": f.get("bidPx"),
+                "askPx": f.get("askPx"),
                 "atr": f.get("atr"),
                 "regime": regime,
                 "fundingRate": f.get("fundingRate"),
@@ -853,6 +857,9 @@ def _archive_snapshot_and_shadow_eval(
                 "entry_comparison": comparison,
             }
             wh.save_market_snapshot(ts_ms, inst_id, compact_payload)
+            closed = f.get("range_bars_15m")
+            if closed:
+                wh.ingest_candles(_active_venue(), inst_id, "15m", closed)
             summary["archived"] += 1
 
         shadow_on = rc.trading_parameter("ASTRA_SHADOW_EVAL_ENABLED")
@@ -1198,6 +1205,8 @@ def _should_throttle_ai_cadence(now_bj=None, *, cadence_minutes=None):
 # =============================================================================
 @single_trader_cycle
 def execute_portfolio():
+    from astra_gateway.decision_outcome import emit_decision_outcome
+
     # 0a. 交易时段闸门（在任何网络调用之前读取本地配置判定）
     _session = trading_session_state()
     print(_session_summary(_session))
@@ -1242,6 +1251,7 @@ def execute_portfolio():
         os=os,
         reconcile_pending_orders=reconcile_pending_orders    )
     if _preflight is None:
+        emit_decision_outcome("skipped", "preflight_unavailable")
         return None
     entries_blocked, timestamp_full = _preflight
 
@@ -1254,6 +1264,7 @@ def execute_portfolio():
     #     只读接口 + 一次撤单机会、零 token，用它换掉"陌生挂单过夜"是划算的。
     #     ⚠️ 刻意**不**改写 `data/trading_state.json`：那会用一份空状态覆盖看板上的好数据。
     if _session["mode"] == "off":
+        emit_decision_outcome("skipped", "session_off")
         _disc = cycle_disclosure_payload(
             broken_venues=_BROKEN_VENUES,
             entries_blocked=entries_blocked,
@@ -1280,6 +1291,7 @@ def execute_portfolio():
         query_positions=query_positions,
         reconcile_reservation_ledger=reconcile_reservation_ledger)
     if _phase1 is None:
+        emit_decision_outcome("skipped", "positions_unavailable")
         return None
     (active_pos_count, all_positions, entries_blocked, long_count, pending_inst_ids, real_pos_dict, reserved_long_count, reserved_short_count, reserved_slot_count, short_count, usdt_available) = _phase1
 
@@ -1427,6 +1439,17 @@ def execute_portfolio():
                 real_pos_dict=real_pos_dict,
                 pending_inst_ids=pending_inst_ids,
             )
+            if _fresh_watches and isinstance(brain_cache, dict):
+                # This focused re-evaluation cannot replace a conditional entry from the main brain.
+                _conditional_insts = {
+                    iid for iid, row in brain_cache.items()
+                    if isinstance(row, dict) and (
+                        row.get("entry_watches")
+                        or (row.get("decision") or {}).get("entry_watch_guard")
+                        or str((row.get("decision") or {}).get("gate_reason") or "").startswith("entry_watch_")
+                    )
+                }
+                _fresh_watches = [watch for watch in _fresh_watches if watch["instId"] not in _conditional_insts]
             if _fresh_watches:
                 _s5_cycle_id = ""
                 if isinstance(brain_cache, dict):

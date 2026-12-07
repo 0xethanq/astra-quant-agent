@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.exchanges.base import canonical_base
+from scripts.trader.scenario_exit import fixed_range_exit
 
 try:
     from scripts.risk_constants import (
@@ -103,6 +104,8 @@ def execute_scale_out_if_eligible(
 
     t = trackers[pos_key]
 
+    if fixed_range_exit(t):
+        return False, "箱体回归仓位按整仓目标退出"
     _exit_policy = str(t.get("strategy_exit_policy") or "").strip().lower()
     _chandelier_blocked = _exit_policy == "chandelier"
     if not _exit_policy:

@@ -159,6 +159,36 @@ def test_pending_invalidation_cancels_only_the_matching_entry(is_long):
     rest.cancel_order.assert_called_once_with(SYMBOL, "range")
 
 
+@pytest.mark.parametrize("now_offset, price, expected", [
+    (0, 100, None),
+    (0, 108, "entry_watch_order_outside_band"),
+    (1, 100, "entry_watch_order_expired"),
+])
+def test_conditional_limit_order_is_reconciled_by_account_and_id(now_offset, price, expected):
+    order = {"instId": SYMBOL, "side": "buy", "ordId": "watch", "state": "partially_filled"}
+    rest = SimpleNamespace(
+        pending_orders=lambda: [order, {**order, "ordId": "other"}, {**order, "reduceOnly": True}],
+        cancel_order=Mock(),
+    )
+    intent = {"instId": SYMBOL, "side": "buy", "entry_plan": {
+        "account": "current", "order_id": "watch",
+        "entry_watch_guard": {"action": "BUY_LONG", "invalidation_price": 95, "entry_limit": 105,
+                              "valid_until_ms": SIGNAL_CLOSE + 1},
+    }}
+    other = {**intent, "entry_plan": {**intent["entry_plan"], "account": "other", "order_id": "other"}}
+    cancelled = order_lifecycle.cancel_expired_or_drifted_limit_orders(
+        all_factors=[{"instId": SYMBOL, "price": price}], open_intents=[intent, other],
+        account="current", okx_rest=rest, now_ms=SIGNAL_CLOSE + now_offset,
+        ttl_minutes=0, drift_atr=0,
+    )
+    if expected:
+        assert [item["reason"] for item in cancelled] == [expected]
+        rest.cancel_order.assert_called_once_with(SYMBOL, "watch")
+    else:
+        assert not cancelled
+        rest.cancel_order.assert_not_called()
+
+
 @pytest.mark.parametrize("is_long", [True, False])
 def test_order_boundary_forces_maker_and_rechecks_price(monkeypatch, is_long):
     monkeypatch.setattr(order_submit.time, "time", lambda: SIGNAL_CLOSE / 1000)
@@ -189,6 +219,9 @@ def test_order_boundary_forces_maker_and_rechecks_price(monkeypatch, is_long):
     assert order_submit.submit_protected_limit_order(*args, venue_ctx=ctx, **kwargs) == (True, "confirmed")
     assert place_order.call_args.kwargs["ord_type"] == "post_only"
     assert record_intent.call_args.kwargs["entry_plan"]["range_setup_15m"] == _setup(is_long)
+    assert record_intent.call_args.kwargs["entry_plan"]["scenario_exit"]["invalidation_price"] == (
+        _setup(is_long)["low" if is_long else "high"]
+    )
 
     quote.update(last=100, bidPx=99.99, askPx=100.01)
     assert order_submit.submit_protected_limit_order(*args, venue_ctx=ctx, **kwargs) == (False, "range_entry_no_longer_valid")

@@ -66,6 +66,8 @@ def build_order_intent(*, is_long, inst_id, actual_sz, ct_val, min_sz, limit_px,
                      + f":{int(ai_info.get('timestamp') or time.time())}",
     }
     decision = ai_info.get("decision") or {}
+    if decision.get("decision_intent_id"):
+        venue_ctx["decision_intent_id"] = decision["decision_intent_id"]
     if decision.get("dual_engine_setup"):
         # Cached plans from older versions carry the ATR but no structure list.
         venue_ctx["initial_tp_plan"] = decision.get("initial_tp_plan") or {"atr_4h": decision.get("atr_4h")}
