@@ -33,7 +33,7 @@ _TOPICS = (
         r"\b(?:hack(?:ed)?|exploit(?:ed)?|security breach|stolen)\b|被盗|漏洞攻击|安全事件", re.I)),
     ("stablecoin", re.compile(r"\b(?:depeg(?:ged)?|stablecoin)\b|脱锚|稳定币", re.I)),
     ("venue_notice", re.compile(
-        r"\b(?:delist(?:ing|ed)?|listing|withdrawal suspension|trading halt|insolvency)\b|下架|暂停提币|破产", re.I)),
+        r"\b(?:delist(?:ing|ed)?|new[- ]?listing|listing removal|withdrawal suspension|trading halt|insolvency)\b|下架|暂停提币|破产", re.I)),
     ("macro", re.compile(
         r"\b(?:FOMC|CPI|fed rate|rate decision|tariffs?|sanctions?|nonfarm payrolls?)\b|美联储|降息|加息|非农|关税", re.I)),
 )
@@ -371,10 +371,16 @@ def assets_for_instruments(instruments: list[dict]) -> set[str]:
             for row in instruments if isinstance(row, dict)}
 
 
-def live_news_events(as_of_ms: int, packages: list[dict], venue: str) -> list[dict]:
+def live_news_events(as_of_ms: int, packages: list[dict], venue: str, account: str | None = None) -> list[dict]:
     pinned = tuple(int(ref) for ref in os.getenv("ASTRA_NEWS_WAKE_REVISIONS", "").split(",") if ref.isdecimal())
+    if account is None:
+        try:
+            from astra_backend.strategy_workbench import account_key
+            account = str(account_key() or "")
+        except Exception:
+            account = ""
     return NewsEventStore().current(
-        as_of_ms=as_of_ms, assets=assets_for_instruments(packages), venue=venue, pinned=pinned,
+        as_of_ms=as_of_ms, assets=assets_for_instruments(packages), venue=venue, pinned=pinned, account=account,
     )
 
 

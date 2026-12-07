@@ -24,10 +24,10 @@ def confirmed_exit_levels(highs, lows, atr):
         right = slice(i + 1, i + 3)
         high, low = highs[i], lows[i]
         if high > max(highs[left]) and high >= max(highs[right]):
-            if high - max(min(lows[left]), min(lows[right])) >= 0.5 * atr:
+            if high - max(min(lows[left]), min(lows[right])) >= 0.85 * atr:
                 resistance.add(high)
         if low < min(lows[left]) and low <= min(lows[right]):
-            if min(max(highs[left]), max(highs[right])) - low >= 0.5 * atr:
+            if min(max(highs[left]), max(highs[right])) - low >= 0.85 * atr:
                 support.add(low)
     return sorted(resistance), sorted(support)
 

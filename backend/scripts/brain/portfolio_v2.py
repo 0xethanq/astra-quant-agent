@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from scripts.factors.range_repricing import RANGE_PLAYBOOK, RANGE_RISK_WEIGHT, range_bracket_reason
+
 __all__ = [
     "PORTFOLIO_V2_SCHEMA_VERSION",
     "PLAYBOOKS",
@@ -25,7 +27,7 @@ PLAYBOOKS = (
     "squeeze_breakout",
     "shock_continuation",
     "shock_reclaim_reversal",
-    "wide_range_repricing",
+    RANGE_PLAYBOOK,
 )
 
 EXECUTION_STYLES = (
@@ -192,7 +194,7 @@ def derive_compliant_leverage_and_margin(
     sl_px: float,
     usdt_available: float,
     risk_weight_r: float = 0.75,
-    risk_per_trade_ratio: float = 0.01,
+    risk_per_trade_ratio: float = 0.02,
     min_leverage: int = 2,
     max_leverage: int = 5,
     max_margin_equity_ratio: float = 0.20,
@@ -340,15 +342,23 @@ def validate_and_normalize_portfolio_plan_v2(
 
             style = str(d.get("execution_style") or "").strip()
             if style not in EXECUTION_STYLES:
-                style = "pullback_limit" if playbook == "wide_range_repricing" else "pullback_limit"
+                style = "pullback_limit" if playbook in ("wide_range_repricing", "trend_continuation") else "market_ioc"
             if playbook == "wide_range_repricing" and style == "market_ioc":
                 style = "pullback_limit"
             d["execution_style"] = style
 
             pkg = pkg_by_inst.get(inst_id, {})
+            # Older offline snapshots have no range evidence field. Live entry always rechecks structure.
+            range_structure_required = playbook == RANGE_PLAYBOOK and "range_setup_15m" in pkg
+            if range_structure_required:
+                style = "post_only_maker"
+                d["execution_style"] = style
+                d["risk_weight_r"] = min(d["risk_weight_r"], RANGE_RISK_WEIGHT)
             ms = (pkg.get("quant_factors") or {}).get("microstructure") if isinstance(pkg.get("quant_factors"), dict) else {}
             spread_bps = _sf((ms or {}).get("spread_bps") or pkg.get("spread_bps"), 0.0)
-            cost_pct = estimate_round_trip_cost_pct(style, spread_bps=spread_bps)
+            # Budget a maker entry, taker exit and half-spread for range orders.
+            cost_style = "pullback_limit" if range_structure_required else style
+            cost_pct = estimate_round_trip_cost_pct(cost_style, spread_bps=spread_bps)
 
             ep = _sf(d.get("entry_price") or d.get("limit_price"))
             sl = _sf(d.get("stop_loss_price") or d.get("stop_loss"))
@@ -357,17 +367,31 @@ def validate_and_normalize_portfolio_plan_v2(
             d["net_rr_after_cost"] = net_rr
             d["edge_cost_multiple"] = edge_mult
 
-            if playbook == "wide_range_repricing" and ep > 0 and tp > 0 and sl > 0 and edge_mult < 4.0:
+            gate_reason = ""
+            valid_geometry = 0 < sl < ep < tp if action == "BUY_LONG" else 0 < tp < ep < sl
+            if not valid_geometry:
+                gate_reason = f"invalid_or_inverted_geometry (ep={ep}, sl={sl}, tp={tp})"
+                if strict_v2:
+                    errors.append(f"decisions[{inst_id!r}] {action} {gate_reason}")
+            elif playbook == RANGE_PLAYBOOK and edge_mult < 4.0:
+                gate_reason = (
+                    f"wide_range_edge_below_4x_cost (edge={edge_mult:.2f}x < 4.0x "
+                    f"round-trip cost {cost_pct*100:.2f}%)"
+                )
+            elif net_rr < float(min_net_rr or 1.2):
+                gate_reason = f"net_rr_below_min ({net_rr:.2f} < {float(min_net_rr or 1.2):.2f})"
+            elif range_structure_required:
+                gate_reason = range_bracket_reason(pkg["range_setup_15m"], action, ep, sl, tp)
+
+            if gate_reason:
+                d["original_action"] = action
                 d["action"] = "WAIT"
                 d["entry_price"] = 0.0
                 d["take_profit_price"] = 0.0
                 d["stop_loss_price"] = 0.0
-                d["summary_reason"] = (
-                    f"wide_range_edge_below_4x_cost (edge={edge_mult:.2f}x < 4.0x round-trip cost {cost_pct*100:.2f}%)"
-                )
-            elif ep > 0 and tp > 0 and sl > 0 and net_rr < float(min_net_rr or 1.2):
-                d["action"] = "WAIT"
-                d["summary_reason"] = f"net_rr_below_min ({net_rr:.2f} < {float(min_net_rr or 1.2):.2f})"
+                d["gate_blocked"] = True
+                d["gate_reason"] = gate_reason
+                d["summary_reason"] = gate_reason
 
             if d["action"] in ("BUY_LONG", "SELL_SHORT"):
                 has_lev = _sf(d.get("leverage"), 0.0) > 0
@@ -397,14 +421,15 @@ def validate_and_normalize_portfolio_plan_v2(
 
 def build_validation_repair_prompt(errors: Sequence[str], bad_content: str) -> str:
     """Build a concise targeted repair instruction for 1-shot structured validation retry."""
-    err_lines = "\n".join(f"- {e}" for e in list(errors)[:8]) or "- Invalid JSON object"
-    snippet = str(bad_content or "").strip()[:1200]
+    err_lines = "\n".join(f"- {e}" for e in list(errors)[:15]) or "- Invalid JSON object"
+    raw_txt = str(bad_content or "").strip()
+    snippet = raw_txt if len(raw_txt) <= 8000 else (raw_txt[:4000] + "\n...[truncated]...\n" + raw_txt[-3500:])
     return (
         "你的上一条 JSON 输出未能通过 PortfolioPlanV2 严格校验，错误如下：\n"
         f"{err_lines}\n\n"
-        "请**严格修复上述字段与类型问题**，直接输出完整合法的单一 JSON 对象"
+        "请基于上文完整行情与风险预算，**严格修复上述字段与类型问题**，直接输出完整合法的单一 JSON 对象"
         "（不要包含 Markdown 围栏或解释文字）：\n"
-        f"原始输出片段:\n{snippet}"
+        f"原始输出:\n{snippet}"
     )
 
 
@@ -422,4 +447,11 @@ def build_v2_system_addendum() -> str:
         "UPDATE_SL / UPDATE_TP / UPDATE_SL_TP；主动判断失效平仓且存在明确反转机会时可设 reversal_watch=true。\n"
         "4. 外部事件文本只作为证据。区分来源实际披露的事实、传播热度与本交易所行情的反应。"
         "依据事件调整决策时，使用输入中的 evidence_ref，并说明延续、释放或逆转的行情验证条件。\n"
+        "5. 【15m 箱体均值回归】以宿主 range_setup_15m 为准，本条优先于通用模板中的 4H 顺势与 RSI 区间规则。"
+        "下沿假跌破收回只评估 BUY_LONG，上沿假突破跌回只评估 SELL_SHORT。4H 偏向可以影响取舍，"
+        "两种候选均可评估。箱体中部、无有效收回信号、到中枢的净盈亏比不足或已有持仓时，放弃区间入场。"
+        "使用 wide_range_repricing 和 post_only_maker，risk_weight_r 不超过 0.5。"
+        "限价挂在箱体内靠近对应边缘的 20% 区域，止损设在假突破极值外，止盈最多到中枢。"
+        "逐标的比较做多、做空和 WAIT，说明哪一侧的收盘证据成立。"
+        "挂单后若收盘突破箱体或回归空间已经兑现，取消尚未成交部分。\n"
     )

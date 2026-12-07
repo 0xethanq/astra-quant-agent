@@ -30,7 +30,7 @@ DEFAULTS = {
     "ASTRA_PORTFOLIO_RISK_BUDGET_USDT": 0.0,
     "ASTRA_MAX_TOTAL_EXPOSURE_USDT": 0.0,
     "ASTRA_MAX_CONCURRENT_POSITIONS": 0,
-    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 4,
+    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 2,
     "ASTRA_MAX_MARGIN_EQUITY_RATIO": 0.20,
     "ASTRA_SINGLE_ASSET_EQUITY_RATIO": 0.30,
     "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": 600.0,
@@ -44,17 +44,18 @@ DEFAULTS = {
     "ASTRA_STOP_LOSS_ATR_MULT": 1.5,
     "ASTRA_MAX_DAILY_LOSS_USDT": 150.0,
     "ASTRA_DAILY_LOSS_EQUITY_RATIO": 0.05,
-    "ASTRA_TIME_STOP_HOURS": 4.0,
+    "ASTRA_TIME_STOP_HOURS": 0.0,
     "ASTRA_TIME_STOP_ATR_BAND": 0.15,
-    "ASTRA_STOP_COOLDOWN_MINUTES": 30,
-    "ASTRA_MAX_SCALE_IN_COUNT": 1,
+    "ASTRA_STOP_COOLDOWN_MINUTES": 120,
+    "ASTRA_MAX_SCALE_IN_COUNT": 0,
     "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": 0.008,
     "ASTRA_MIN_SCALE_IN_CONFIDENCE": 75.0,
     "ASTRA_SCALE_OUT_ENABLED": 1,
-    "ASTRA_SCALE_OUT_RATIO": 0.45,
-    "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.50,
+    "ASTRA_SCALE_OUT_RATIO": 0.30,
+    "ASTRA_SCALE_OUT_TRIGGER_ATR": 2.20,
     "ASTRA_MAX_TAKE_PROFIT_ATR": 3.40,
     "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 3.0,
+    "ASTRA_MAX_CORRELATED_RISK_R": 1.8,
     "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 1.0,
     "ASTRA_COUNTER_4H_RISK_SCALE": 0.5,
     "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 80.0,
@@ -73,8 +74,8 @@ DEFAULTS = {
     "ASTRA_MAX_VENUE_SPREAD_PCT": 0.003,
     "ASTRA_MAX_ADVERSE_FUNDING_PCT": 0.0005,
     "ASTRA_AI_CLOSE_MIN_PROFIT_R": 0.65,
-    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": 30,
-    "ASTRA_AI_DECISION_INTERVAL_MINUTES": 0,
+    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": 120,
+    "ASTRA_AI_DECISION_INTERVAL_MINUTES": 60,
     "ASTRA_EVENT_WAKEUP_ENABLED": 1,
     "ASTRA_TP_AMEND_MIN_STEP_ATR": 0.25,
     "ASTRA_TP_ALLOW_ADVERSE": 1,
@@ -158,7 +159,7 @@ def _env_int(key: str, default: int) -> int:
 # 最大并发持仓数。0 = 自动跟随标的池容量（历史行为 len(TARGET_INSTRUMENTS)）。
 MAX_CONCURRENT_POSITIONS_CAP = _env_int("ASTRA_MAX_CONCURRENT_POSITIONS", 0)
 # 同向持仓上限（多/空各自封顶），与提示词「同向单上限」共用同一口径。
-MAX_SAME_DIRECTION_POSITIONS = _env_int("ASTRA_MAX_SAME_DIRECTION_POSITIONS", 4)
+MAX_SAME_DIRECTION_POSITIONS = _env_int("ASTRA_MAX_SAME_DIRECTION_POSITIONS", 2)
 # 单笔下单保证金占可用余额硬顶。
 MAX_MARGIN_EQUITY_RATIO = _env_float("ASTRA_MAX_MARGIN_EQUITY_RATIO", 0.20)
 # 单标的累计占用保证金（含金字塔加仓）占可用余额比例上限。
@@ -193,16 +194,16 @@ STOP_LOSS_ATR_MULT = _env_float("ASTRA_STOP_LOSS_ATR_MULT", 1.5)
 MAX_DAILY_LOSS_USDT = _env_float("ASTRA_MAX_DAILY_LOSS_USDT", 150.0)
 # 单日亏损熔断占可用余额比例（与绝对封顶取小）。
 DAILY_LOSS_EQUITY_RATIO = _env_float("ASTRA_DAILY_LOSS_EQUITY_RATIO", 0.05)
-# 最长持仓时间（小时）：超时且波幅不足带宽的横盘仓位触发时间止损平仓。
-TIME_STOP_HOURS = _env_float("ASTRA_TIME_STOP_HOURS", 4.0)
+# 最长持仓时间（小时）：超时且波幅不足带宽的横盘仓位触发时间止损平仓（0=禁用）。
+TIME_STOP_HOURS = _env_float("ASTRA_TIME_STOP_HOURS", 0.0)
 # 时间止损横盘判定带宽（×ATR），浮盈绝对值小于该带宽才视为无突破。
 TIME_STOP_ATR_BAND = _env_float("ASTRA_TIME_STOP_ATR_BAND", 0.15)
 # 止损出局后同标的同向冷静期（分钟）。
-STOP_COOLDOWN_MINUTES = _env_int("ASTRA_STOP_COOLDOWN_MINUTES", 30)
+STOP_COOLDOWN_MINUTES = _env_int("ASTRA_STOP_COOLDOWN_MINUTES", 120)
 
 # ── 组4 · 顺势金字塔加仓门禁 ─────────────────────────────────────
 # 单标的最大顺势加仓次数（0 = 禁止加仓）。
-MAX_SCALE_IN_COUNT = _env_int("ASTRA_MAX_SCALE_IN_COUNT", 1)
+MAX_SCALE_IN_COUNT = _env_int("ASTRA_MAX_SCALE_IN_COUNT", 0)
 # 允许加仓的最小底仓浮盈率（0.008 = +0.8%）。
 MIN_SCALE_IN_PROFIT_RATIO = _env_float("ASTRA_MIN_SCALE_IN_PROFIT_RATIO", 0.008)
 # 加仓必须达到的最低 AI 置信度（%）。
@@ -211,17 +212,19 @@ MIN_SCALE_IN_CONFIDENCE = _env_float("ASTRA_MIN_SCALE_IN_CONFIDENCE", 75.0)
 # ── 组5 · 持仓退出与分批止盈 ─────────────────────────────────────
 # 是否启用分批平仓止盈机制（1 = 开启，0 = 关闭）。
 SCALE_OUT_ENABLED = bool(_env_int("ASTRA_SCALE_OUT_ENABLED", 1) > 0)
-# 分批平仓比例（默认 0.45 即先落袋 45%，锁定近半利润，剩余 55% 主体仓位博大波段）。
-SCALE_OUT_RATIO = _env_float("ASTRA_SCALE_OUT_RATIO", 0.45)
-# 分批平仓触发浮盈门槛（×ATR，默认 1.50x ATR）。
+# 分批平仓比例（默认 0.30 即先落袋 30%，保留 70% 主体仓位博大波段）。
+SCALE_OUT_RATIO = _env_float("ASTRA_SCALE_OUT_RATIO", 0.30)
+# 分批平仓触发浮盈门槛（×ATR，默认 2.20x ATR）。
 # ⚠️ 必须与止损的 ATR 倍数同量级（池内 `sl_atr_mult`：主流币 1.4、其余 1.6）——
-#    1.50/1.6 = 0.94R >= 0.90R，确保首批止盈不早于止损幅度落袋；
+#    2.20/1.6 = 1.38R >= 0.90R，确保首批止盈不早于止损幅度落袋；
 #    `tests/trading/test_risk_reward_structure.py` 是本条的常驻护栏。
-SCALE_OUT_TRIGGER_ATR = _env_float("ASTRA_SCALE_OUT_TRIGGER_ATR", 1.50)
+SCALE_OUT_TRIGGER_ATR = _env_float("ASTRA_SCALE_OUT_TRIGGER_ATR", 2.20)
 # 单笔最大止盈 ATR 宽度（× 1H ATR，超出此倍数的止盈单会被执行层平滑收窄钳制，防止止盈过远）。
 MAX_TAKE_PROFIT_ATR = _env_float("ASTRA_MAX_TAKE_PROFIT_ATR", 3.40)
 # 组合在途净风险上限（单位 1R）：Σ open_risk_R 超过该上限时抑制新开仓，已保本/锁利仓位计 0R。
 MAX_PORTFOLIO_OPEN_RISK_R = _env_float("ASTRA_MAX_PORTFOLIO_OPEN_RISK_R", 3.0)
+# 组合相关性联合在险风险上限（sqrt(r^T Σ r)，单位 1R，须严格低于总在途风险上限才能真实约束集中暴露）。
+MAX_CORRELATED_RISK_R = _env_float("ASTRA_MAX_CORRELATED_RISK_R", 1.8)
 # 逆 4H 宏观方向入场的风险缩放倍数与最低置信度门槛。
 COUNTER_4H_RISK_SCALE = _env_float("ASTRA_COUNTER_4H_RISK_SCALE", 0.5)
 COUNTER_4H_MIN_CONFIDENCE = _env_float("ASTRA_COUNTER_4H_MIN_CONFIDENCE", 80.0)

@@ -110,7 +110,12 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             continue
 
         active_venue = _active_venue()
+        raw_pos_val = float(position.get("pos", 0) or 0)
         pos_side = str(position.get("posSide", "net")).lower()
+        if pos_side not in ("long", "short"):
+            pos_side = str(position.get("side") or "").lower()
+        if pos_side not in ("long", "short"):
+            pos_side = "long" if raw_pos_val >= 0 else "short"
         pos_venue = str(position.get("venue") or position.get("exchange") or active_venue).lower()
         name = canonical_base(inst_id) or inst_id
         if pos_venue != active_venue:
@@ -156,6 +161,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             _min_hold_m = float(trading_parameter("ASTRA_AI_CLOSE_MIN_HOLD_MINUTES") or 0.0)
             _min_profit_r = float(trading_parameter("ASTRA_AI_CLOSE_MIN_PROFIT_R") or 0.0)
             _emg_conf = float(trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE") or 92.0)
+            _cur_r = 0.0
+            _is_loss_close = False
             if isinstance(_cm_tr, dict):
                 try:
                     _ep = float(_cm_tr.get("entryPx") or position.get("avgPx") or 0.0)
@@ -164,6 +171,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     _is_long_pos = "long" in str(pos_side).lower()
                     _signed_mv = ((current_px - _ep) if _is_long_pos else (_ep - current_px)) if (_ep > 0 and current_px > 0) else 0.0
                     _cur_r = (_signed_mv / _r_den) if _r_den > 0 else 0.0
+                    _is_loss_close = (_signed_mv < 0) or (float(position.get("upl") or 0.0) < 0)
                     if _r_den > 0 and _min_profit_r > 0 and 0.0 < _cur_r < _min_profit_r and confidence < _emg_conf:
                         executed_actions.append(
                             f"[{name}] 浮盈({_cur_r:+.2f}R)尚未达到AI主动止盈门槛({_min_profit_r:g}R, conf={confidence:.0f}<{_emg_conf:g})，交由云端TP1/TP2与追踪止损兑现"
@@ -178,9 +186,20 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                             continue
                 except (TypeError, ValueError):
                     pass
+            else:
+                _is_loss_close = float(position.get("upl") or 0.0) < 0
             closed, close_detail = close_position_confirmed(inst_id, pos_side, float(position.get("pos", 0) or 0), venue=pos_venue)
             if closed:
                 executed_actions.append(f"[{name}] AI高置信度整仓退出 ({pos_venue.upper()}): {reason}")
+                if _is_loss_close:
+                    try:
+                        import sys as _sys
+                        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                        _add_cd = getattr(_aft_mod, "add_stop_cooldown", None) if _aft_mod is not None else None
+                        if callable(_add_cd):
+                            _add_cd(inst_id, pos_side, "AI平仓亏损冷却")
+                    except Exception:
+                        pass
                 tr = trackers.get(f"{inst_id}_{pos_side}")
                 if tr and isinstance(tr, dict):
                     try:
@@ -209,10 +228,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                         except Exception:
                             pass
                 trackers.pop(f"{inst_id}_{pos_side}", None)
-                if instruction.get("reversal_watch") or (
-                    payload.get("schema_version") == "llm_portfolio_v2"
-                    and instruction.get("invalidation_triggered")
-                ):
+                if instruction.get("reversal_watch") is True and not _is_loss_close:
                     _record_reversal_watch(
                         ai_position_management_file,
                         inst_id=inst_id,
@@ -225,12 +241,37 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 executed_actions.append(f"[{name}] AI平仓请求未获交易所确认，仓位保持不变: {close_detail}")
 
         elif action == "REDUCE_PARTIAL":
-            min_reduce_conf = 70.0 if instruction.get("invalidation_triggered") else 75.0
+            min_reduce_conf = 75.0 if instruction.get("invalidation_triggered") else 80.0
             if confidence < min_reduce_conf:
                 executed_actions.append(
                     f"[{name}] AI部分减仓置信度{confidence:.0f}<{min_reduce_conf:g}，拒绝执行"
                 )
                 continue
+            _red_tr = trackers.get(f"{inst_id}_{pos_side}") or tracker
+            if isinstance(_red_tr, dict):
+                if int(_red_tr.get("reduced_count") or 0) >= 1:
+                    executed_actions.append(f"[{name}] REDUCE_PARTIAL 跳过：单仓最多减仓 1 次")
+                    continue
+                _min_hold_m = float(trading_parameter("ASTRA_AI_CLOSE_MIN_HOLD_MINUTES") or 0.0)
+                _emg_conf = float(trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE") or 92.0)
+                if _min_hold_m > 0 and _red_tr.get("entryTs"):
+                    _held_m = (time.time() - float(_red_tr.get("entryTs") or 0.0)) / 60.0
+                    if 0.0 <= _held_m < _min_hold_m and confidence < _emg_conf:
+                        executed_actions.append(
+                            f"[{name}] REDUCE_PARTIAL 拦截：持仓仅{_held_m:.0f}m(<{_min_hold_m:g}m)且conf={confidence:.0f}<{_emg_conf:g}"
+                        )
+                        continue
+                _ep = float(_red_tr.get("entryPx") or position.get("avgPx") or 0.0)
+                _isl = float(_red_tr.get("initialStopPx") or 0.0)
+                _r_den = abs(_ep - _isl) if (_ep > 0 and _isl > 0) else 0.0
+                _is_long_red = "long" in str(pos_side).lower()
+                _cur_r_red = (((current_px - _ep) if _is_long_red else (_ep - current_px)) / _r_den) if (_r_den > 0 and _ep > 0 and current_px > 0) else 0.0
+                _min_red_r = float(trading_parameter("ASTRA_AI_CLOSE_MIN_PROFIT_R") or 0.65)
+                if _r_den > 0 and 0.0 <= _cur_r_red < _min_red_r and confidence < _emg_conf:
+                    executed_actions.append(
+                        f"[{name}] REDUCE_PARTIAL 拦截：浮盈({_cur_r_red:+.2f}R)低于{_min_red_r:g}R门槛"
+                    )
+                    continue
             try:
                 raw_pct = float(instruction.get("reduce_pct") or 0.5)
             except (TypeError, ValueError):
@@ -254,12 +295,15 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 )
                 continue
             close_side = "sell" if pos_side == "long" else "buy"
+            _exec_pos_side = str(position.get("posSide") or pos_side).lower()
+            if _exec_pos_side not in ("long", "short", "net"):
+                _exec_pos_side = pos_side
             try:
                 okx_rest.place_order(
                     inst_id,
                     close_side,
                     f"{reduce_sz:g}",
-                    pos_side=pos_side,
+                    pos_side=_exec_pos_side,
                     td_mode="cross",
                     ord_type="market",
                     reduce_only=True,

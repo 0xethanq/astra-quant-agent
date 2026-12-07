@@ -314,7 +314,7 @@ def dispatch_llm_and_persist_decisions(*,
         sys_prompt_used = effective_system_prompt
         user_prompt_used = prompt
         schema_v2, addendum_fn, build_repair_fn, validate_v2_fn, _ = _load_v2_modules()
-        if "【PortfolioPlanV2 多体制与风险预算契约】" not in str(sys_prompt_used or ""):
+        if "【15m 箱体均值回归】" not in str(sys_prompt_used or ""):
             sys_prompt_used = str(sys_prompt_used or "") + addendum_fn()
 
         ctx = runtime_context if isinstance(runtime_context, dict) else {}
@@ -438,11 +438,21 @@ def dispatch_llm_and_persist_decisions(*,
             if errors and execute_llm_request:
                 repair_user_prompt = build_repair_fn(errors, content)
                 print(f"[AI Brain Batch] PortfolioPlanV2 结构修复重推 (errors={len(errors)})")
-                content, _, retry_usage, _ = execute_llm_request(
-                    messages=[
+                retry_messages = (
+                    [
+                        {"role": "system", "content": sys_prompt_used},
+                        {"role": "user", "content": prompt},
+                        {"role": "assistant", "content": content},
+                        {"role": "user", "content": repair_user_prompt},
+                    ]
+                    if prompt
+                    else [
                         {"role": "system", "content": sys_prompt_used},
                         {"role": "user", "content": repair_user_prompt},
-                    ],
+                    ]
+                )
+                content, _, retry_usage, _ = execute_llm_request(
+                    messages=retry_messages,
                     model=model_name,
                     base_url=base_url,
                     api_key=api_key,

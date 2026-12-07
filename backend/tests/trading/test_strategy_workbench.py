@@ -201,6 +201,7 @@ def test_diversified_entries_share_the_budget_and_locked_profit_releases_risk(mo
 
     preset = suite_values("diversified")
     monkeypatch.setenv("ASTRA_MAX_INITIAL_ENTRY_RISK_R", str(preset["ASTRA_MAX_INITIAL_ENTRY_RISK_R"]))
+    monkeypatch.setenv("ASTRA_MAX_CORRELATED_RISK_R", str(preset["ASTRA_MAX_CORRELATED_RISK_R"]))
     monkeypatch.setattr(entry, "MAX_PORTFOLIO_OPEN_RISK_R", 3)
     monkeypatch.setattr(entry, "RISK_PER_TRADE_EQUITY_RATIO", 0.02)
     monkeypatch.setattr(entry, "MAX_RISK_PER_TRADE_USDT", 0)

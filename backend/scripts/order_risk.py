@@ -29,7 +29,7 @@ def validate_quote_geometry_and_rr(
     enforce_max_rr: bool = False,
     confidence: float = 0.0,
     min_rr_floor: float = 0.0,
-    fee_slip_pct: float = 0.0012,
+    fee_slip_pct: float = 0.0020,
     calibrated_confidence: float | None = None,
 ) -> Tuple[bool, str, float]:
     """Validates that opening quote prices are positive, finite numbers satisfying
@@ -74,22 +74,22 @@ def validate_quote_geometry_and_rr(
     if not math.isfinite(rr):
         return False, "核心风控拦截：盈亏比计算异常", 0.0
 
-    # 绝对系统安全底线：任何情况下盈亏比不得低于 1.2:1（防手续费与滑点倒挂）
-    ABS_MIN_RR = 1.2
+    # 绝对系统安全底线：任何情况下盈亏比不得低于 1.35:1（扣减真实双边手续费与滑点后保留正期望安全垫）
+    ABS_MIN_RR = 1.35
     effective_floor = max(ABS_MIN_RR, float(min_rr_floor or 0.0))
 
     if rr + 1e-4 < MIN_RISK_REWARD_RATIO:
         conf_val = float(calibrated_confidence if calibrated_confidence is not None else (confidence or 0.0))
-        # 高置信度动态正期望放行：采用扣减双边手续费+滑点后的净盈亏比与校准置信度判定 E >= +0.30R
-        if conf_val >= 80.0 and rr + 1e-4 >= effective_floor:
+        # 高置信度动态正期望放行：采用扣减双边手续费+滑点后的净盈亏比与校准置信度判定 E >= +0.35R
+        if conf_val >= 82.0 and rr + 1e-4 >= effective_floor:
             p_win = conf_val / 100.0
             fee_slip_r = (max(0.0, float(fee_slip_pct or 0.0)) * e / risk) if risk > 0 else 0.0
             if _net_expected_value_r is not None:
                 rr_net, expected_val = _net_expected_value_r(p_win, rr, fee_slip_r=fee_slip_r)
             else:
                 rr_net = max(0.0, rr - fee_slip_r)
-                expected_val = p_win * rr_net - (1.0 - p_win) * 1.0
-            if rr_net > 0.0 and expected_val >= 0.30:
+                expected_val = p_win * rr_net - (1.0 - p_win) * (1.0 + fee_slip_r)
+            if rr_net > 0.0 and expected_val >= 0.35:
                 pass  # 扣费滑点后动态正期望放行
             else:
                 return False, f"核心风控拦截：扣费滑点后净期望不足 {MIN_RISK_REWARD_RATIO:.1f} (毛 R:R={rr:.2f}:1, 净 E={expected_val:+.2f}R)", rr

@@ -5,6 +5,8 @@ import inspect
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from scripts.factors.range_repricing import RANGE_PLAYBOOK, range_pending_reason
+
 
 def _accepts_kwarg(fn: Any, kw: str) -> bool:
     try:
@@ -239,6 +241,8 @@ def cancel_expired_or_drifted_limit_orders(
     ttl_minutes: Optional[float] = None,
     drift_atr: Optional[float] = None,
     executed_actions: Optional[List[str]] = None,
+    open_intents: Optional[List[Dict[str, Any]]] = None,
+    account: str = "",
 ) -> List[Dict[str, Any]]:
     """自动撤销超时未成交或现价偏离过远的入场限价挂单，释放槽位与保证金。"""
     now_ms = int(now_ms or time.time() * 1000)
@@ -257,6 +261,14 @@ def cancel_expired_or_drifted_limit_orders(
         for item in (all_factors or [])
         if isinstance(item, dict) and item.get("instId")
     }
+    range_plans = {
+        (intent.get("instId"), str(plan["order_id"]), intent.get("side")): plan
+        for intent in (open_intents or ())
+        if isinstance(intent, dict)
+        and isinstance(plan := intent.get("entry_plan"), dict)
+        and account and plan.get("account") == account
+        and plan.get("playbook") == RANGE_PLAYBOOK and plan.get("order_id") and plan.get("range_setup_15m")
+    }
     cancelled: List[Dict[str, Any]] = []
     for order in pending:
         if not isinstance(order, dict):
@@ -274,17 +286,26 @@ def cancel_expired_or_drifted_limit_orders(
         if ord_type not in {"", "limit", "post_only"}:
             continue
 
+        f = factors_by_id.get(inst_id) or {}
         reason = ""
+        range_plan = range_plans.get((inst_id, ord_id, side))
+        if range_plan:
+            try:
+                reason = range_pending_reason(
+                    range_plan["range_setup_15m"], f.get("range_bars_15m") or (),
+                    target=float(range_plan.get("take_profit") or 0.0), as_of_ms=now_ms,
+                )
+            except (KeyError, ValueError, TypeError, OverflowError):
+                reason = "range_invalid_pending_evidence"
         try:
             c_time = int(order.get("cTime") or 0)
         except (TypeError, ValueError):
             c_time = 0
-        if c_time > 0 and ttl_min > 0 and (now_ms - c_time) > ttl_min * 60_000.0:
+        if not reason and c_time > 0 and ttl_min > 0 and (now_ms - c_time) > ttl_min * 60_000.0:
             age_m = int((now_ms - c_time) / 60_000.0)
             reason = f"限价挂单超时未成交({age_m}m>{ttl_min:g}m)"
 
         if not reason and drift_mult > 0:
-            f = factors_by_id.get(inst_id) or {}
             try:
                 order_px = float(order.get("px") or 0.0)
                 cur_px = float(f.get("price") or 0.0)

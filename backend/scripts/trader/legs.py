@@ -211,10 +211,11 @@ def sync_position_legs(inst_id: str, pos_side: str, size: Any, *,
     placed: List[str] = []
     try:
         for leg in plan:
+            payload = leg_payload(leg)
             res = okx_rest.place_algo_oco(
-                inst_id, close_side, f"{leg['sz']:g}", pos_side=pos_side, td_mode="cross",
-                tp_trigger_px=leg["tp"], tp_ord_px="-1",
-                sl_trigger_px=leg["sl"], sl_ord_px="-1",
+                inst_id, close_side, f"{payload['sz']:g}", pos_side=pos_side, td_mode="cross",
+                tp_trigger_px=payload["tpTriggerPx"], tp_ord_px=payload["tpOrdPx"],
+                sl_trigger_px=payload["slTriggerPx"], sl_ord_px=payload["slOrdPx"],
                 trigger_px_type=TRIGGER_PX_TYPE,
                 reduce_only=True, cxl_on_close_pos=True,
             )

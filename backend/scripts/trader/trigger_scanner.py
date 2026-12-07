@@ -159,7 +159,9 @@ def scan_factor_triggers(
         ret_1h = _sf(it.get("ret_1h_pct") if it.get("ret_1h_pct") is not None else tm.get("ret_1h_pct"))
         chg_15m = _sf(it.get("chg_15m_pct") if it.get("chg_15m_pct") is not None else tm.get("chg_15m_pct"))
         atr_1h_pct = _sf(vc.get("atr_1h_pct"))
-        if abs(ret_1h) >= 2.5 or abs(chg_15m) >= 1.5 or (inst_id in held_inst_ids and atr_1h_pct >= 4.0):
+        shock_1h_thresh = max(3.0, 2.0 * atr_1h_pct) if atr_1h_pct > 0 else 3.0
+        shock_15m_thresh = max(2.2, 1.5 * atr_1h_pct) if atr_1h_pct > 0 else 2.2
+        if abs(ret_1h) >= shock_1h_thresh or abs(chg_15m) >= shock_15m_thresh or (inst_id in held_inst_ids and atr_1h_pct >= 4.0):
             _emit(
                 inst_id,
                 "shock_move_detected",
@@ -182,9 +184,9 @@ def scan_factor_triggers(
         vwap = _sf(vp.get("vwap_24h"))
         near_vwap = (px > 0 and atr_1h > 0 and vwap > 0 and abs(px - vwap) <= 0.75 * atr_1h)
         if ("BULL" in macro_4h and rsi_zone == "BULL_PULLBACK_BUY" and (near_vwap or score >= 25.0)):
-            _emit(inst_id, "pullback_zone_entered", f"4H多头1H回踩低吸区(score={score:+.1f})", "high")
+            _emit(inst_id, "pullback_zone_entered", f"4H多头1H回踩低吸区(score={score:+.1f})", "medium")
         elif ("BEAR" in macro_4h and rsi_zone == "BEAR_RALLY_SELL" and (near_vwap or score <= -25.0)):
-            _emit(inst_id, "pullback_zone_entered", f"4H空头1H反抽高空区(score={score:+.1f})", "high")
+            _emit(inst_id, "pullback_zone_entered", f"4H空头1H反抽高空区(score={score:+.1f})", "medium")
 
     drift_fn = _load_compute_thesis_drift()
     # 在途仓位假设失效 & 浮盈回吐告警检查
@@ -231,12 +233,12 @@ def scan_factor_triggers(
                 lwm = _sf(t_row.get("lowWaterMark") or ep)
                 peak_r = ((hwm - ep) if is_long else (ep - lwm)) / r_den
                 cur_r = ((cur_px - ep) if is_long else (ep - cur_px)) / r_den
-                if peak_r >= 0.70 and (peak_r - cur_r) >= 0.35 and cur_r > 0.15:
+                if peak_r >= 1.35 and (peak_r - cur_r) >= 0.65 and cur_r > 0.25:
                     _emit(
                         inst_id,
                         "profit_giveback_warning",
                         f"盈利峰值+{peak_r:.2f}R回吐至+{cur_r:.2f}R，唤醒评估落袋/锁利",
-                        "high",
+                        "medium",
                     )
 
     watches_raw = (prev_state or {}).get("reversal_watch")

@@ -170,44 +170,17 @@ def build_golden_scenario(scenario_id: str) -> Dict[str, Any]:
             ]
     elif scenario_id == "chop_false_breakout_whipsaw":
         base_map = {"BTC-USDT-SWAP": 60_000.0, "ETH-USDT-SWAP": 3_000.0}
-        # Cadence=60m checks i=3,7,11,15,19... Place passive bid at i=3 (near 60000),
-        # dip low at i=5 fills maker bid (59650), rebound high at i=13 hits TP (61400);
-        # later fakeout spikes at i=23,43 trigger stale limit CANCEL + whip legacy longs!
         for sym, bpx in base_map.items():
-            closes = []
-            hi_ovr = {}
-            lo_ovr = {}
-            for i in range(n_fast):
-                cycle = i % 20
-                if i < 20:
-                    if cycle == 3:
-                        mult = 1.001
-                    elif cycle == 5:
-                        mult = 0.996
-                        lo_ovr[i] = bpx * 0.993
-                    elif cycle == 13:
-                        mult = 1.015
-                        hi_ovr[i] = bpx * 1.026
-                    elif cycle == 17:
-                        mult = 1.002
-                    else:
-                        mult = 1.000 + (0.002 if cycle % 2 == 0 else -0.002)
-                else:
-                    if cycle == 3:
-                        mult = 1.014
-                        hi_ovr[i] = bpx * 1.016
-                    elif cycle == 5:
-                        mult = 0.986
-                        lo_ovr[i] = bpx * 0.984
-                    elif cycle == 11:
-                        mult = 1.014
-                        hi_ovr[i] = bpx * 1.015
-                    elif cycle == 14:
-                        mult = 0.987
-                        lo_ovr[i] = bpx * 0.985
-                    else:
-                        mult = 1.001 if cycle % 2 == 0 else 0.999
-                closes.append(bpx * mult)
+            cycle = (0.982, 0.994, 1.019, 1.006)
+            closes = [bpx * cycle[i % len(cycle)] for i in range(n_fast)]
+            hi_ovr, lo_ovr = {}, {}
+            # The 60m decision at bar 27 observes a closed rejection on either side.
+            if sym == "BTC-USDT-SWAP":
+                closes[27:30] = [bpx * x for x in (0.986, 0.982, 1.003)]
+                lo_ovr[27] = bpx * 0.9788
+            else:
+                closes[27:29] = [bpx * x for x in (1.016, 0.999)]
+                hi_ovr[27] = bpx * 1.023
             fast = _bars_from_closes(start_ms, BAR_MS, closes, wick_pct=0.0012, high_overrides=hi_ovr, low_overrides=lo_ovr)
             h4, mk = _make_aligned_4h_and_marks(warmup_ms, start_ms, end_ms, fast, pre_trend="flat", base_px=bpx)
             minutes[sym] = fast
@@ -360,35 +333,20 @@ def _default_v2_policy(scenario_id: str) -> Callable[..., Dict[str, Any]]:
                         "stop_loss_price": round(px * 0.968, 2), "take_profit_price": round(px * 1.075, 2),
                     }
         elif scenario_id == "chop_false_breakout_whipsaw":
-            btc = insts.get("BTC-USDT-SWAP")
-            eth = insts.get("ETH-USDT-SWAP")
-            if btc:
-                px = float(btc["price"])
-                if "BTC-USDT-SWAP" not in pos_map and not any(o.get("symbol") == "BTC-USDT-SWAP" for o in pend_list) and 59_900.0 <= px <= 60_350.0:
-                    lim = 59_580.0
-                    decisions["BTC-USDT-SWAP"] = {
-                        "action": "BUY_LONG", "playbook": "wide_range_repricing",
-                        "portfolio_rank": 1, "risk_weight_r": 0.7, "execution_style": "post_only_maker",
-                        "confidence": 85, "entry_price": lim,
-                        "stop_loss_price": round(lim * 0.985, 2), "take_profit_price": round(lim * 1.031, 2),
-                    }
-            if eth:
-                epx = float(eth["price"])
-                for o in pend_list:
-                    if o.get("symbol") == "ETH-USDT-SWAP" and epx >= 3_025.0:
-                        pend_mgmt.append({
-                            "ordId": str(o.get("order_id") or o.get("id")),
-                            "instId": "ETH-USDT-SWAP", "action": "CANCEL",
-                            "reason": "Cancel stale passive ETH bid on fakeout spike",
-                        })
-                if "ETH-USDT-SWAP" not in pos_map and not any(o.get("symbol") == "ETH-USDT-SWAP" for o in pend_list) and 2_990.0 <= epx <= 3_015.0:
-                    lim_e = 2_940.0
-                    decisions["ETH-USDT-SWAP"] = {
-                        "action": "BUY_LONG", "playbook": "wide_range_repricing",
-                        "portfolio_rank": 2, "risk_weight_r": 0.5, "execution_style": "post_only_maker",
-                        "confidence": 84, "entry_price": lim_e,
-                        "stop_loss_price": round(lim_e * 0.985, 2), "take_profit_price": round(lim_e * 1.032, 2),
-                    }
+            for rank, (symbol, item) in enumerate(insts.items(), start=1):
+                setup = item.get("range_setup_15m")
+                if not setup or symbol in pos_map or any(order.get("symbol") == symbol for order in pend_list):
+                    continue
+                width = setup["high"] - setup["low"]
+                is_long = setup["action"] == "BUY_LONG"
+                entry = setup["low"] + 0.025 * width if is_long else setup["high"] - 0.025 * width
+                stop_buffer = -0.01 * width if is_long else 0.01 * width
+                decisions[symbol] = {
+                    "action": setup["action"], "playbook": "wide_range_repricing",
+                    "portfolio_rank": rank, "risk_weight_r": 0.5, "execution_style": "post_only_maker",
+                    "confidence": 85, "entry_price": entry,
+                    "stop_loss_price": setup["wick_extreme"] + stop_buffer, "take_profit_price": setup["midpoint"],
+                }
         else:  # btc_crash_correlated_stress
             btc = insts.get("BTC-USDT-SWAP")
             btc_px = float((btc or {}).get("price") or 60_000.0)

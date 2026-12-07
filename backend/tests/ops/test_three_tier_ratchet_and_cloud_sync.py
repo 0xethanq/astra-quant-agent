@@ -96,19 +96,18 @@ class ThreeTierRatchetAndCloudSyncTests(unittest.TestCase):
         t = trackers["ETH-USDT-SWAP_long"]
         self.assertEqual(t["trailingStopPx"], 2472.0)
 
-        # 1.5. Price rises to 2517 (profit = +17.0 >= 0.55R = 15.4) -> Triggers Tier 0.5 Halfway Risk-Cut (-0.35R = 2490.2)
+        # 1.5. Price rises to 2517 (profit = +17.0 < 1.25R = 35.0) -> Must NOT prematurely tighten stop (Tier 0.5 removed)
         f["price"] = 2517.0
         curr_pos["upl"] = 3.4
         before = len(self.http.calls("/api/v5/trade/amend-algos"))
         closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:10:00", executed_actions)
         self.assertFalse(closed)
-        self.assertIn("半程减险", t["stage_desc"])
-        self.assertGreaterEqual(t["trailingStopPx"], 2490.0)
-        self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
+        self.assertEqual(t["trailingStopPx"], 2472.0)
+        self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before)
 
-        # 2. Price rises to 2525 (profit = +25.0 >= 0.80R = 22.4) -> Triggers Tier 1 Breakeven (+0.30% cushion)
-        f["price"] = 2525.0
-        curr_pos["upl"] = 5.0
+        # 2. Price rises to 2536 (profit = +36.0 >= 1.25R = 35.0) -> Triggers Tier 1 Breakeven (+0.30% cushion)
+        f["price"] = 2536.0
+        curr_pos["upl"] = 7.2
         before = len(self.http.calls("/api/v5/trade/amend-algos"))
         closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:15:00", executed_actions)
         self.assertFalse(closed)
@@ -118,25 +117,25 @@ class ThreeTierRatchetAndCloudSyncTests(unittest.TestCase):
         # 双腿方案下 [TP1 腿, 余仓腿] 两条委托的止损均同步上移（2 次 amend-algos）
         self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
 
-        # 3. Price rises to 2550 (profit = +50.0 >= 1.25R = 35.0) -> Triggers Tier 2 Chandelier Wave Profit Lock
-        f["price"] = 2550.0
-        curr_pos["upl"] = 10.0
+        # 3. Price rises to 2555 (profit = +55.0 >= 1.80R = 50.0 / 2.5*ATR=50.0) -> Triggers Tier 2 Chandelier Wave Profit Lock
+        f["price"] = 2555.0
+        curr_pos["upl"] = 11.0
         before = len(self.http.calls("/api/v5/trade/amend-algos"))
         closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:30:00", executed_actions)
         self.assertFalse(closed)
         self.assertIn("锁定大波段利润", t["stage_desc"])
-        # Chandelier: max(2500 + 0.65*20 = 2513, 2550 - 1.1*20 = 2528.0)
-        self.assertGreaterEqual(t["trailingStopPx"], 2528.0)
+        # Chandelier: max(2500 + 1.0*20 = 2520, 2555 - 1.8*20 = 2519.0) = 2520.0
+        self.assertGreaterEqual(t["trailingStopPx"], 2520.0)
         self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
 
-        # 4. Price surges to 2560 (profit 60.0 >= 1.35R=37.8), then pulls back to 2546 (pullback 14.0 >= 0.55*ATR=11.0, above floor 2538)
+        # 4. Price surges to 2580 (profit 80.0 >= 2.40R=64.0), then pulls back to 2550 (pullback 30.0 >= 1.4*ATR=28.0, above floor 2544)
         # Should trigger Tier 3 Kinetic Momentum Pullback Exit
-        f["price"] = 2560.0
+        f["price"] = 2580.0
         aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:45:00", executed_actions)
-        self.assertEqual(t["highWaterMark"], 2560.0)
+        self.assertEqual(t["highWaterMark"], 2580.0)
 
-        f["price"] = 2546.0
-        curr_pos["upl"] = 9.2
+        f["price"] = 2550.0
+        curr_pos["upl"] = 10.0
         with patch("scripts.ai_factor_trader.record_trade"):
             closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 11:00:00", executed_actions)
             self.assertTrue(closed)
@@ -164,19 +163,18 @@ class ThreeTierRatchetAndCloudSyncTests(unittest.TestCase):
         t = trackers["ETH-USDT-SWAP_short"]
         self.assertEqual(t["trailingStopPx"], 2528.0)
 
-        # 1.5. Price drops to 2483 (profit = +17.0 >= 0.55R = 15.4) -> Triggers Tier 0.5 Halfway Risk-Cut (+0.35R = 2509.8)
+        # 1.5. Price drops to 2483 (profit = +17.0 < 1.25R = 35.0) -> Must NOT prematurely tighten stop (Tier 0.5 removed)
         f["price"] = 2483.0
         curr_pos["upl"] = 3.4
         before = len(self.http.calls("/api/v5/trade/amend-algos"))
         closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:10:00", executed_actions)
         self.assertFalse(closed)
-        self.assertIn("半程减险", t["stage_desc"])
-        self.assertLessEqual(t["trailingStopPx"], 2510.0)
-        self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
+        self.assertEqual(t["trailingStopPx"], 2528.0)
+        self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before)
 
-        # 2. Price drops to 2475 (profit = +25.0 >= 0.80R = 22.4) -> Triggers Tier 1 Breakeven (-0.30% cushion)
-        f["price"] = 2475.0
-        curr_pos["upl"] = 5.0
+        # 2. Price drops to 2464 (profit = +36.0 >= 1.25R = 35.0) -> Triggers Tier 1 Breakeven (-0.30% cushion)
+        f["price"] = 2464.0
+        curr_pos["upl"] = 7.2
         before = len(self.http.calls("/api/v5/trade/amend-algos"))
         closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:15:00", executed_actions)
         self.assertFalse(closed)
@@ -186,25 +184,25 @@ class ThreeTierRatchetAndCloudSyncTests(unittest.TestCase):
         # 双腿方案下 [TP1 腿, 余仓腿] 两条委托的止损均同步下移（2 次 amend-algos）
         self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
 
-        # 3. Price plunges to 2450 (profit = +50.0 >= 1.25R = 35.0) -> Triggers Tier 2 Chandelier Wave Profit Lock
-        f["price"] = 2450.0
-        curr_pos["upl"] = 10.0
+        # 3. Price plunges to 2445 (profit = +55.0 >= 1.80R = 50.0) -> Triggers Tier 2 Chandelier Wave Profit Lock
+        f["price"] = 2445.0
+        curr_pos["upl"] = 11.0
         before = len(self.http.calls("/api/v5/trade/amend-algos"))
         closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:30:00", executed_actions)
         self.assertFalse(closed)
         self.assertIn("锁定大波段利润", t["stage_desc"])
-        # Chandelier: min(2500 - 0.65*20 = 2487, 2450 + 1.1*20 = 2472.0)
-        self.assertLessEqual(t["trailingStopPx"], 2472.0)
+        # Chandelier: min(2500 - 1.0*20 = 2480, 2445 + 1.8*20 = 2481.0) = 2480.0
+        self.assertLessEqual(t["trailingStopPx"], 2480.0)
         self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
 
-        # 4. Price plunges to 2440 (profit 60.0 >= 1.35R=37.8), then rebounds to 2454 (rebound 14.0 >= 0.55*ATR=11.0, below floor 2462)
+        # 4. Price plunges to 2420 (profit 80.0 >= 2.40R=64.0), then rebounds to 2450 (rebound 30.0 >= 1.4*ATR=28.0, below floor 2456)
         # Should trigger Tier 3 Kinetic Momentum Pullback Exit for Short
-        f["price"] = 2440.0
+        f["price"] = 2420.0
         aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:45:00", executed_actions)
-        self.assertEqual(t["lowWaterMark"], 2440.0)
+        self.assertEqual(t["lowWaterMark"], 2420.0)
 
-        f["price"] = 2454.0
-        curr_pos["upl"] = 9.2
+        f["price"] = 2450.0
+        curr_pos["upl"] = 10.0
         with patch("scripts.ai_factor_trader.record_trade"):
             closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 11:00:00", executed_actions)
             self.assertTrue(closed)

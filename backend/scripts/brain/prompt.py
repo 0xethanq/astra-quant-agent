@@ -236,8 +236,18 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             regime_desc = "STRONG_TREND_BULL (多头主升)"
         elif regime_desc == "STRONG_TREND_BEAR":
             regime_desc = "STRONG_TREND_BEAR (空头主跌)"
+        elif regime_desc == "TREND_EXPANSION":
+            regime_desc = "TREND_EXPANSION (趋势扩张·顺势优先)"
+        elif regime_desc == "TREND_PULLBACK":
+            regime_desc = "TREND_PULLBACK (趋势回踩·结构埋伏)"
         elif regime_desc == "CHOP_RANGE":
             regime_desc = "CHOP_RANGE (区间震荡·严禁追单)"
+        elif regime_desc == "CHOP_MEAN_REVERSION":
+            regime_desc = "CHOP_MEAN_REVERSION (均值回归震荡·高抛低吸)"
+        elif regime_desc == "CHAOS_SHOCK":
+            regime_desc = "CHAOS_SHOCK (极端剧震冲击·降仓避险)"
+        elif regime_desc == "TRANSITION":
+            regime_desc = "TRANSITION (过渡整理·谨慎观望)"
 
         _comp_alpha = p.get("composite_alpha_score")
         _sig_rec = p.get("signal_recommendation")
@@ -269,6 +279,23 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             _struct_parts.append(f"1H摆动48=[{_sa['swing_low_1h_48']}, {_sa['swing_high_1h_48']}]")
         if _sa.get("swing_low_4h") is not None and _sa.get("swing_high_4h") is not None:
             _struct_parts.append(f"4H摆动=[{_sa['swing_low_4h']}, {_sa['swing_high_4h']}]")
+        _f4h = p.get("features_4h") if isinstance(p.get("features_4h"), dict) else {}
+        if _f4h:
+            _f4_bits = []
+            if _f4h.get("atr_4h") not in (None, ""):
+                _f4_bits.append(f"ATR={_f4h['atr_4h']}")
+            if _f4h.get("rsi_4h") not in (None, ""):
+                _f4_bits.append(f"RSI={_f4h['rsi_4h']}")
+            if _f4h.get("ret_3d_pct") not in (None, ""):
+                _f4_bits.append(f"3D={_f4h['ret_3d_pct']:+.2f}%" if isinstance(_f4h["ret_3d_pct"], (int, float)) else f"3D={_f4h['ret_3d_pct']}%")
+            if _f4h.get("ret_14d_pct") not in (None, ""):
+                _f4_bits.append(f"14D={_f4h['ret_14d_pct']:+.2f}%" if isinstance(_f4h["ret_14d_pct"], (int, float)) else f"14D={_f4h['ret_14d_pct']}%")
+            if _f4h.get("directional_efficiency") not in (None, ""):
+                _f4_bits.append(f"效率比={_f4h['directional_efficiency']}")
+            if _f4h.get("donchian_low_60_4h") not in (None, "") and _f4h.get("donchian_high_60_4h") not in (None, ""):
+                _f4_bits.append(f"60x4H箱体=[{_f4h['donchian_low_60_4h']},{_f4h['donchian_high_60_4h']}]")
+            if _f4_bits:
+                _struct_parts.append("4H慢特征(" + "/".join(_f4_bits) + ")")
         if _sa.get("bar_summary_1h"):
             _struct_parts.append(f"1H近3闭合={_sa['bar_summary_1h']}")
         if _sa.get("bar_summary_15m"):
@@ -283,6 +310,16 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         if _anchor_notes:
             _struct_parts.append("结构锚定(供直引):" + " ".join(_anchor_notes))
         _struct_line = f"\n- 🧭 结构参考位与闭合形态: " + " | ".join(_struct_parts) if _struct_parts else ""
+        range_setup = p.get("range_setup_15m")
+        _range_line = ""
+        if range_setup:
+            _range_line = (
+                f"\n- 已收盘15m箱体 range_setup_15m: {range_setup['action']} | "
+                f"下沿={range_setup['low']:.12g} 上沿={range_setup['high']:.12g} "
+                f"中枢={range_setup['midpoint']:.12g} 假突破极值={range_setup['wick_extreme']:.12g}"
+            )
+        elif "range_setup_15m" in p:
+            _range_line = "\n- 已收盘15m箱体 range_setup_15m: 无有效收回信号"
 
         _rs_parts = []
         if _rs.get("btc_beta") is not None:
@@ -316,7 +353,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         info = f"""---------------------------------------------------------
 【{p['name']} ({p['instId']})】| 数据质量: {quality} | 现价: {p['price']} | 24H涨跌: {p['chg24h']}% | 盘口买/卖: {p['bidPx']}/{p['askPx']}
 - 🏛️ 三重滤网宏观结构: 4H宏观大势={(p.get('macro_4h') or '--')} | 1H波段结构={(p.get('structure_1h') or '--')} | 标的体制={regime_desc}{_alpha_tag}
-{tier_block}{_t2_line}{_struct_line}{_rs_line}{_sm_line}"""
+{tier_block}{_t2_line}{_struct_line}{_range_line}{_rs_line}{_sm_line}"""
         _ri_list = _recent_intents_by_inst.get(p.get("instId", ""))
         if _ri_list:
             info += "\n- 📝 近期挂单/开仓意图(4H内): " + " ; ".join(_ri_list[-3:])
@@ -413,15 +450,23 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         _final_memory = memory_lessons
     else:
         try:
+            _mem_symbols = []
+            for _pk in packages:
+                if not isinstance(_pk, dict):
+                    continue
+                for _cand_sym in (_pk.get("instId"), _pk.get("name")):
+                    _cs = str(_cand_sym or "").strip()
+                    if _cs and _cs not in _mem_symbols:
+                        _mem_symbols.append(_cs)
+                    if "-" in _cs:
+                        _cb = _cs.split("-", 1)[0].strip()
+                        if _cb and _cb not in _mem_symbols:
+                            _mem_symbols.append(_cb)
             _final_memory = render_trading_memory(
                 ai_memory_md_file,
                 ai_memory_file,
                 context={
-                    "symbols": [
-                        str(pk.get("instId") or pk.get("name") or "")
-                        for pk in packages
-                        if isinstance(pk, dict) and (pk.get("instId") or pk.get("name"))
-                    ],
+                    "symbols": _mem_symbols,
                     "regimes": [
                         str(pk.get("market_regime") or "")
                         for pk in packages

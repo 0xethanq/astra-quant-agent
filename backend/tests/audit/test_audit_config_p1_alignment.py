@@ -157,6 +157,7 @@ class PromptRiskBudgetAlignmentTests(_SandboxBase):
                 else "纯按比例动态推导"
             ),
             "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": f"Σ open_risk_R <= {self.rc.MAX_PORTFOLIO_OPEN_RISK_R:g}R",
+            "ASTRA_MAX_CORRELATED_RISK_R": f"sqrt(r^T Σ r) <= {self.rc.MAX_CORRELATED_RISK_R:g}R",
             "ASTRA_MAX_INITIAL_ENTRY_RISK_R": f"新标的首仓最多 {self.rc.max_initial_entry_risk_r():g}R",
             "ASTRA_COUNTER_4H_RISK_SCALE": f"风险缩放 {self.rc.COUNTER_4H_RISK_SCALE:g}x",
             "ASTRA_COUNTER_4H_MIN_CONFIDENCE": f"置信度 >= {self.rc.COUNTER_4H_MIN_CONFIDENCE:g}%",

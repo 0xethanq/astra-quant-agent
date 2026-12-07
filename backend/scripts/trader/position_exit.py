@@ -459,7 +459,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         executed_actions.append(f"[{name}] 云端移动止损尚未确认，将继续对账: {hard_stop_px:g}")
 
     pos_regime = str(t.get("market_regime") or f.get("market_regime") or "UNKNOWN")
-    is_chop_pos = (pos_regime in ("CHOP", "CHOP_RANGE"))
+    is_chop_pos = (pos_regime in ("CHOP", "CHOP_RANGE", "CHOP_MEAN_REVERSION"))
 
     # 2. Volatility Time-Stop Exit (持仓超最长持仓时间且缩量横盘 → 时间止损，参数见后台风控管理页)
     hold_duration_sec = now_ts - t["entryTs"]
@@ -482,6 +482,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             pos_sz=pos_sz, cur_px=cur_px, fee=close_fee, pnl=curr_pos["upl"],
             remark=f"持仓超 {max_hold_hours:g} 小时无突破，主动平仓释放配比",
         ))
+        if float(curr_pos.get("upl", 0.0) or 0.0) < 0 and add_stop_cooldown:
+            add_stop_cooldown(inst_id, "long" if is_long else "short")
         if pos_key in trackers: del trackers[pos_key]
         return True, "时间止损"
 
@@ -521,23 +523,24 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     _init_sl = float(t.get("initialStopPx") or 0.0)
     _raw_r = abs(entry_px - _init_sl) if (_init_sl > 0 and entry_px > 0) else 0.0
     _r_unit = min(_raw_r, 3.0 * atr) if _raw_r > 0 else 0.0
+    # Remove premature Tier 0.5 mid-trade risk cut & widen ratchet/chandelier tiers to avoid stopping out healthy pullbacks
     if _r_unit > 0:
-        tier0_risk_cut_trigger = max(0.55 * atr, min(0.85 * atr, 0.55 * _r_unit))
-        risk_cut_sl = round(entry_px - 0.35 * _r_unit, prec) if is_long else round(entry_px + 0.35 * _r_unit, prec)
+        tier0_risk_cut_trigger = None
+        risk_cut_sl = None
         tier1_breakeven_trigger = (
-            max(0.75 * atr, min(0.95 * atr, 0.65 * _r_unit))
+            max(1.25 * atr, min(1.60 * atr, 1.15 * _r_unit))
             if is_chop_pos
-            else max(0.90 * atr, min(1.15 * atr, 0.80 * _r_unit))
+            else max(1.40 * atr, min(1.80 * atr, 1.25 * _r_unit))
         )
-        tier2_lock_trigger = max(1.40 * atr, min(1.75 * atr, 1.25 * _r_unit))
-        momentum_tp_trigger = max(1.50 * atr, min(1.85 * atr, 1.35 * _r_unit))
+        tier2_lock_trigger = max(2.00 * atr, min(2.50 * atr, 1.80 * _r_unit))
+        momentum_tp_trigger = max(2.50 * atr, min(3.20 * atr, 2.40 * _r_unit))
     else:
-        tier0_risk_cut_trigger = 0.85 * atr
-        risk_cut_sl = round(entry_px - 0.50 * atr, prec) if is_long else round(entry_px + 0.50 * atr, prec)
-        tier1_breakeven_trigger = 0.95 * atr if is_chop_pos else 1.15 * atr
-        tier2_lock_trigger = 1.75 * atr
-        momentum_tp_trigger = 1.85 * atr
-    momentum_pullback_buffer = max(0.35 * atr, min(0.55 * atr, 0.40 * max(peak_profit_px, 0.0)))
+        tier0_risk_cut_trigger = None
+        risk_cut_sl = None
+        tier1_breakeven_trigger = 1.40 * atr if is_chop_pos else 1.60 * atr
+        tier2_lock_trigger = 2.20 * atr
+        momentum_tp_trigger = 2.80 * atr
+    momentum_pullback_buffer = max(0.95 * atr, min(1.40 * atr, 0.45 * max(peak_profit_px, 0.0)))
 
     if is_long:
         # Dynamic Ratchet Stop Calculation for Long（数学见 scripts/trader/protection.py）
@@ -548,10 +551,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             tier1_breakeven_trigger=tier1_breakeven_trigger,
             tier2_lock_trigger=tier2_lock_trigger,
             peak_price=t.get("highWaterMark"),
-            chandelier_atr_mult=1.1,
+            chandelier_atr_mult=1.8,
             tier0_risk_cut_trigger=tier0_risk_cut_trigger,
             risk_cut_sl=risk_cut_sl,
-            tier2_lock_atr_mult=0.65,
+            tier2_lock_atr_mult=1.0,
         )
         if stage_desc:
             t["stage_desc"] = stage_desc
@@ -608,10 +611,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             tier1_breakeven_trigger=tier1_breakeven_trigger,
             tier2_lock_trigger=tier2_lock_trigger,
             peak_price=t.get("lowWaterMark"),
-            chandelier_atr_mult=1.1,
+            chandelier_atr_mult=1.8,
             tier0_risk_cut_trigger=tier0_risk_cut_trigger,
             risk_cut_sl=risk_cut_sl,
-            tier2_lock_atr_mult=0.65,
+            tier2_lock_atr_mult=1.0,
         )
         if stage_desc:
             t["stage_desc"] = stage_desc

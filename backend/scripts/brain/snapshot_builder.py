@@ -323,6 +323,7 @@ def build_canonical_market_snapshot(
             "signal_recommendation": p.get("signal_recommendation"),
             "features_4h": p.get("features_4h") if isinstance(p.get("features_4h"), dict) else None,
             "structural_anchors": p.get("structural_anchors") if isinstance(p.get("structural_anchors"), dict) else None,
+            **({"range_setup_15m": p["range_setup_15m"]} if "range_setup_15m" in p else {}),
             "relative_strength": p.get("relative_strength") if isinstance(p.get("relative_strength"), dict) else None,
             "smart_money": p.get("smart_money") if isinstance(p.get("smart_money"), dict) else None,
             "quant_factors": qf if qf else None,

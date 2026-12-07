@@ -440,8 +440,12 @@ def detect_divergence(closes: Sequence[float], oscillator: Sequence[float],
     else:
         i_low_1 = min(range(half), key=lambda i: px[i])
         i_low_2 = half + min(range(n - half), key=lambda i: px[half + i])
-    if px[i_low_2] < px[i_low_1] - eps and osc[i_low_2] > osc[i_low_1] + eps:
-        return "BULLISH"
+    min_recent = n // 3
+    bull_idx = -1
+    px_bull_tol = max(eps, abs(px[i_low_1]) * 0.001)
+    osc_bull_tol = max(eps, abs(osc[i_low_1]) * 0.02)
+    if i_low_2 >= min_recent and px[i_low_2] < px[i_low_1] - px_bull_tol and osc[i_low_2] > osc[i_low_1] + osc_bull_tol:
+        bull_idx = i_low_2
 
     swing_highs = [i for i in range(1, n - 1) if px[i] >= px[i - 1] and px[i] >= px[i + 1]
                    and (px[i] > px[i - 1] or px[i] > px[i + 1])]
@@ -450,7 +454,15 @@ def detect_divergence(closes: Sequence[float], oscillator: Sequence[float],
     else:
         i_high_1 = max(range(half), key=lambda i: px[i])
         i_high_2 = half + max(range(n - half), key=lambda i: px[half + i])
-    if px[i_high_2] > px[i_high_1] + eps and osc[i_high_2] < osc[i_high_1] - eps:
+    bear_idx = -1
+    px_bear_tol = max(eps, abs(px[i_high_1]) * 0.001)
+    osc_bear_tol = max(eps, abs(osc[i_high_1]) * 0.02)
+    if i_high_2 >= min_recent and px[i_high_2] > px[i_high_1] + px_bear_tol and osc[i_high_2] < osc[i_high_1] - osc_bear_tol:
+        bear_idx = i_high_2
+
+    if bull_idx > bear_idx:
+        return "BULLISH"
+    if bear_idx > bull_idx:
         return "BEARISH"
     return "NONE"
 
@@ -482,10 +494,10 @@ def compute_macd_factors(closes_1h: Sequence[float], price: float = 0.0) -> Dict
         }
     accel = hist[-1] - hist[-2]
     return {
-        "macd_dif": round(dif[-1], 6),
-        "macd_dea": round(dea[-1], 6),
-        "macd_hist": round(hist[-1], 6),
-        "macd_accel": round(accel, 6),
+        "macd_dif": round(dif[-1], 10),
+        "macd_dea": round(dea[-1], 10),
+        "macd_hist": round(hist[-1], 10),
+        "macd_accel": round(accel, 10),
         "macd_hist_pct": (round(hist[-1] / px * 100.0, 4) if px > 0 else None),
         "macd_accel_pct": (round(accel / px * 100.0, 4) if px > 0 else None),
         "macd_momentum_state": classify_macd_momentum_state(hist[-1], accel),
@@ -537,7 +549,7 @@ def classify_rsi_zone(rsi: float, trend: str) -> str:
             return "BULL_HEALTHY"
         if 32.0 <= r <= 52.0:
             return "BULL_PULLBACK_BUY"
-        return "NEUTRAL"
+        return "BULL_DEEP_PULLBACK_WARN"
     if "BEAR" in t:
         if r < 22.0:
             return "OVERSOLD_NO_CHASE"
@@ -547,7 +559,7 @@ def classify_rsi_zone(rsi: float, trend: str) -> str:
             return "BEAR_HEALTHY"
         if 48.0 <= r <= 68.0:
             return "BEAR_RALLY_SELL"
-        return "NEUTRAL"
+        return "BEAR_DEEP_RALLY_WARN"
     if r <= 32.0:
         return "RANGE_OVERSOLD"
     if r >= 68.0:
@@ -740,13 +752,21 @@ def compute_cvd_factors(taker_rows_5m: Optional[Sequence[Sequence[Any]]],
         out["cvd_5m_usd"] = round(buy - sell, 2)
     if taker_rows_1h:
         buy, sell = _row_delta(taker_rows_1h[0])
+        if len(taker_rows_1h) >= 2:
+            b1, s1 = _row_delta(taker_rows_1h[1])
+            # XX:01 等新K线刚开启时若前几笔成交量极微（<15%上根完整小时柱），改用最近已闭合1H柱避免比值饱和失真
+            if (b1 + s1) > 0 and (buy + sell) < 0.15 * (b1 + s1):
+                buy, sell = b1, s1
         out["cvd_1h_usd"] = round(buy - sell, 2)
         out["taker_buy_sell_ratio"] = round(buy / sell, 4) if sell > 0 else None
         if (buy + sell) > 0:
             out["cvd_vol_ratio_1h"] = round((buy - sell) / (buy + sell), 4)
 
-    # 量价背离：窗口内价格方向 vs 逐根 CVD 累积方向
-    rows = list(reversed(list(taker_rows_1h or [])))
+    # 量价背离：窗口内价格方向 vs 逐根 CVD 累积方向（若 taker_rows_1h 多出形成中的最新柱则剥离以对齐已闭合 K 线）
+    rows_src_1h = list(taker_rows_1h or [])
+    if len(rows_src_1h) > len(closes_1h) and len(closes_1h) >= 4:
+        rows_src_1h = rows_src_1h[1:]
+    rows = list(reversed(rows_src_1h))
     n = min(len(rows), len(closes_1h), lookback + 1)
     if n >= 4:
         out["cvd_divergence"] = "NONE"        # 有数据才能说"无背离"
@@ -1848,18 +1868,18 @@ def compute_structural_anchors(
         sw_lo = _sf(out.get("swing_low_1h_15"))
         sw_hi = _sf(out.get("swing_high_1h_15"))
 
-        long_entry = round(ema21 if (ema21 > 0 and abs(px - ema21) <= atr_v * 1.2) else max(px - atr_v * 0.25, px * 0.996), 6)
+        long_entry = round(ema21 if (ema21 > 0 and ema21 <= px and (px - ema21) <= atr_v * 1.2) else max(px - atr_v * 0.25, px * 0.996), 8)
         long_sl_cand = long_entry - sl_dist
         if sw_lo > 0 and sw_lo < long_entry and (long_entry - sw_lo) <= sl_dist * 1.35:
             long_sl_cand = min(long_sl_cand, sw_lo - atr_v * 0.25)
         long_tp_cand = long_entry + max(tp_dist, (long_entry - long_sl_cand) * _sf(min_rr, 2.0))
         out["long_anchor"] = {
             "entry": long_entry,
-            "sl": round(long_sl_cand, 6),
-            "tp": round(long_tp_cand, 6),
+            "sl": round(long_sl_cand, 8),
+            "tp": round(long_tp_cand, 8),
         }
 
-        short_entry = round(ema21 if (ema21 > 0 and abs(px - ema21) <= atr_v * 1.2) else min(px + atr_v * 0.25, px * 1.004), 6)
+        short_entry = round(ema21 if (ema21 > 0 and ema21 >= px and (ema21 - px) <= atr_v * 1.2) else min(px + atr_v * 0.25, px * 1.004), 8)
         short_sl_cand = short_entry + sl_dist
         if sw_hi > 0 and sw_hi > short_entry and (sw_hi - short_entry) <= sl_dist * 1.35:
             short_sl_cand = max(short_sl_cand, sw_hi + atr_v * 0.25)
@@ -1867,7 +1887,7 @@ def compute_structural_anchors(
         if short_tp_cand > 0:
             out["short_anchor"] = {
                 "entry": short_entry,
-                "sl": round(short_sl_cand, 6),
-                "tp": round(short_tp_cand, 6),
+                "sl": round(short_sl_cand, 8),
+                "tp": round(short_tp_cand, 8),
             }
     return out

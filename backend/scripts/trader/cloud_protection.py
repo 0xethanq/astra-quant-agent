@@ -98,14 +98,21 @@ def _independent_coverage(rows, pos_side, *, tp_ok, sl_ok):
 def confirm_filled_entry_protection(inst_id, pos_side, size, tp_px, sl_px, status, detail, *,
                                     okx_rest, close_position_confirmed):
     """Independently verify the protection legs of an acknowledged fill."""
+    def _tp_matches(price):
+        try:
+            return math.isclose(float(price), float(tp_px), rel_tol=5e-4, abs_tol=1e-10)
+        except (TypeError, ValueError):
+            return False
+
     def exact_coverage(rows, side):
         return _independent_coverage(
-            rows, side, tp_ok=lambda price: _at_price(price, tp_px),
+            rows, side, tp_ok=_tp_matches,
             sl_ok=lambda price: _stop_at_least(price, sl_px, side))
 
-    for attempt in range(3):
+    max_attempts = 5 if status in ("exchange_attached", "submitted") else 3
+    for attempt in range(max_attempts):
         if attempt:
-            time.sleep(0.25)
+            time.sleep(0.4 if status == "exchange_attached" else 0.25)
         try:
             rows = okx_rest.pending_algo_orders(inst_id)
         except Exception:
@@ -113,9 +120,8 @@ def confirm_filled_entry_protection(inst_id, pos_side, size, tp_px, sl_px, statu
         if exact_coverage(rows, pos_side) >= size - 1e-9:
             return "verified", "交易所已回读全量止盈止损"
 
-    # If the venue explicitly rejected attaching protection, attempt one repair.
-    # An accepted but invisible order may still be propagating. Avoid duplicating it.
-    if status == "failed":
+    # Attempt repair when attachment failed or exchange-attached propagation did not materialize in time.
+    if status in ("failed", "exchange_attached"):
         protected, repair_detail = ensure_cloud_position_protection(
             inst_id, pos_side, size, tp_px, sl_px,
             okx_rest=okx_rest, _live_oco_coverage=exact_coverage, split_enabled=False)
@@ -203,10 +209,18 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                               split_enabled: bool = True,
                               reconcile_stop: bool = False) -> Tuple[bool, str]:
     """Verify 100% live cloud OCO coverage, repair gaps, and split into TP1/trail legs when eligible."""
-    try:
-        algo_rows = okx_rest.pending_algo_orders(inst_id)
-    except Exception as exc:
-        return False, f"unable to verify cloud OCO: {exc}"
+    algo_rows = None
+    last_exc = None
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.25)
+        try:
+            algo_rows = okx_rest.pending_algo_orders(inst_id)
+            break
+        except Exception as exc:
+            last_exc = exc
+    if algo_rows is None:
+        return False, f"unable to verify cloud OCO: {last_exc}"
     if reconcile_stop:
         def coverage_at_venue(rows, side):
             return _independent_coverage(rows, side, tp_ok=lambda price: price > 0, sl_ok=lambda price: price > 0)
@@ -227,7 +241,10 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
             missing_to_place = math.floor(missing / min_sz + 1e-9) * min_sz if min_sz > 0 else missing
 
         if missing_to_place <= 0:
-            return False, f"cloud OCO has an unprotected remainder ({coverage:g}/{size:g})"
+            if coverage > 0 and min_sz > 0 and missing < min_sz:
+                verified_detail = f"cloud OCO coverage verified with sub-minSz dust ({coverage:g}/{size:g}, dust={missing:g})"
+            else:
+                return False, f"cloud OCO has an unprotected remainder ({coverage:g}/{size:g})"
         else:
             close_side = "sell" if pos_side == "long" else "buy"
             try:

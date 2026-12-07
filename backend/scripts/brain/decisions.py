@@ -214,6 +214,8 @@ def assemble_decision_cache(
         final_action, rejection_reason, rr = validate(
             p, normalized_d_item, active_inst_ids, active_position_sides,
         )
+        if not rejection_reason and normalized_d_item.get("gate_blocked") and normalized_d_item.get("gate_reason"):
+            rejection_reason = str(normalized_d_item.get("gate_reason"))
 
         final_entry = normalized_d_item.get("entry_price", entry)
         final_leverage = normalized_d_item.get("leverage", ai_leverage)
@@ -234,6 +236,7 @@ def assemble_decision_cache(
                 "market_regime": p.get("market_regime"),
                 "composite_alpha_score": (p.get("quant_factors") or {}).get("composite_alpha_score"),
                 "structural_anchors": p.get("structural_anchors"),
+                "range_setup_15m": p.get("range_setup_15m"),
                 "relative_strength": p.get("relative_strength"),
             },
             "policy_snapshot": {
@@ -276,6 +279,7 @@ def assemble_decision_cache(
                         "initial_tp_plan", "initial_tp", "entry_guard",
                         "playbook", "portfolio_rank", "risk_weight_r", "execution_style",
                         "net_rr_after_cost", "edge_cost_multiple", "evidence_refs",
+                        "original_action",
                         "schema_version", "cycle_id",
                     )
                     if d_item.get(_dk) is not None

@@ -160,6 +160,10 @@ _PARAMS: list[dict[str, Any]] = [
      "label": "组合在途净风险上限 (R)", "label_en": "Max Portfolio Open Risk (R)",
      "desc": "所有未保本在途持仓的合计初始下行风险上限（以 1R 为单位）。已提损保本或锁利的仓位记为 0R，超出该上限时抑制新开仓。",
      "type": "float", "min": 0.5, "max": 10.0, "step": 0.5, "unit": "R", "display_scale": 1},
+    {"key": "ASTRA_MAX_CORRELATED_RISK_R", "group": "exposure", "tier": "core",
+     "label": "组合相关性联合在险风险上限 (R)", "label_en": "Max Correlated Portfolio Risk (R)",
+     "desc": "基于 Beta 与相关性矩阵的组合联合波动风险上限 sqrt(r^T Σ r)。须小于总在途风险上限才能防止高相关标的同向堆叠踩踏。",
+     "type": "float", "min": 0.5, "max": 10.0, "step": 0.1, "unit": "R", "display_scale": 1},
     {"key": "ASTRA_MAX_INITIAL_ENTRY_RISK_R", "group": "exposure", "tier": "core",
      "label": "新标的首仓风险上限", "label_en": "Initial Risk per New Symbol",
      "desc": "首仓按止损距离计算的最大亏损，以单笔基准风险 1R 为单位。调低可让更多标的共享组合预算。",
@@ -341,7 +345,7 @@ SUITES: list[dict[str, Any]] = [
      "desc": "总仓数跟随标的池，多空各最多 6 仓，每个新标的首仓最多 0.5R。保留账户当前的组合风险预算、杠杆、止损和熔断设置。",
      "desc_en": "Follow the symbol pool for total slots, with up to six positions per side and 0.5R per new symbol. Keeps the current portfolio risk budget, leverage, stops and circuit breaker settings.",
      "values": {"ASTRA_MAX_CONCURRENT_POSITIONS": 0, "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 6,
-                "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 0.5}},
+                "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 0.5, "ASTRA_MAX_CORRELATED_RISK_R": 2.6}},
 ]
 
 # 套件自检：键必须全在 schema 内、值必须越界为零、同向≤总仓（显式配置时）
@@ -462,6 +466,7 @@ def process_values() -> dict[str, float | int]:
         "ASTRA_SCALE_OUT_TRIGGER_ATR": rc.SCALE_OUT_TRIGGER_ATR,
         "ASTRA_MAX_TAKE_PROFIT_ATR": rc.MAX_TAKE_PROFIT_ATR,
         "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": rc.MAX_PORTFOLIO_OPEN_RISK_R,
+        "ASTRA_MAX_CORRELATED_RISK_R": rc.MAX_CORRELATED_RISK_R,
         "ASTRA_COUNTER_4H_RISK_SCALE": rc.COUNTER_4H_RISK_SCALE,
         "ASTRA_COUNTER_4H_MIN_CONFIDENCE": rc.COUNTER_4H_MIN_CONFIDENCE,
         "ASTRA_LIMIT_ORDER_TTL_MINUTES": rc.LIMIT_ORDER_TTL_MINUTES,

@@ -82,6 +82,18 @@ class MoveIsLosslessTest(unittest.TestCase):
         # v10 4H Dual-Engine 需要 60+ 根 4H 已收盘 K 线以计算 Donchian-60 / 14D 宏观动量
         '        d = {"data": fetch_candles(inst_id, bar="4H", limit=16)}':
             '        d = {"data": fetch_candles(inst_id, bar="4H", limit=100)}',
+        # Range evidence needs a longer history than the existing indicators.
+        '        d = {"data": fetch_candles(inst_id, bar="15m", limit=24)}':
+            '        d = {"data": fetch_candles(inst_id, bar="15m", limit=RANGE_WINDOW + CONFIRMATION_WINDOW + 1)}',
+        '            raw_candles = d["data"]':
+            '            raw_candles, range_candles = d["data"][:24], d["data"]',
+        # Phase 2 sub-cent precision preservation
+        '                    pkg["atr_15m"] = round(sum(tr_list[-14:]) / 14, 4)':
+            '                    pkg["atr_15m"] = round(sum(tr_list[-14:]) / 14, 8)',
+        '                    pkg["atr_1h"] = round(sum(tr_list_1h[-14:]) / 14, 4)':
+            '                    pkg["atr_1h"] = round(sum(tr_list_1h[-14:]) / 14, 8)',
+        '            _atr_eff = round(_apply_atr_floor(atr, px, str(pkg.get("tier") or "")), 4)':
+            '            _atr_eff = round(_apply_atr_floor(atr, px, str(pkg.get("tier") or "")), 8)',
     }
 
     def _normalise(self, lines):

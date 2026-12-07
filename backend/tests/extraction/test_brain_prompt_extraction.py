@@ -146,7 +146,7 @@ class InjectionContractTest(unittest.TestCase):
 
     def test_confidence_gate_is_read_at_call_time(self):
         """加仓置信度门禁必须调用期读（它会直接进提示词，写死就是口径漂移）。"""
-        text = self._render(MIN_SCALE_IN_CONFIDENCE=66)
+        text = self._render(MAX_SCALE_IN_COUNT=1, MIN_SCALE_IN_CONFIDENCE=66)
         self.assertIn("置信度 ≥ 66%", text, "加仓置信度门禁未读到补丁值")
 
     def test_scale_in_disabled_flag_is_read_at_call_time(self):
@@ -184,6 +184,7 @@ class InjectionContractTest(unittest.TestCase):
 
     def test_news_sentiment_file_patch_is_observed(self):
         """`NEWS_SENTIMENT_FILE` 补丁必须被读到（不存在→走缺省分支，不抛）。"""
+        import os
         import tempfile
         with tempfile.TemporaryDirectory() as td:
             with patch.object(abt, "NEWS_SENTIMENT_FILE", str(Path(td) / "nope.json")):
@@ -245,10 +246,13 @@ class DualCallShapeTest(unittest.TestCase):
 
         injected = dict(injected)
         injected["apply_module_layout"] = _spy_apply_module_layout
+        import os
+        import tempfile
         saved = {k: brain_prompt.__dict__.get(k, _MISSING) for k in injected}
         brain_prompt.__dict__.update(injected)
         try:
-            text = brain_prompt.construct_full_market_prompt([])
+            with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"ASTRA_NEWS_EVENT_DIR": td}):
+                text = brain_prompt.construct_full_market_prompt([])
         finally:
             for k, v in saved.items():
                 if v is _MISSING:

@@ -137,7 +137,7 @@ class DerivativesItemTest(unittest.TestCase):
         self.assertEqual(_score(smart_money_derivatives={"oi_price_quadrant": "LONG_BUILDUP"}), 12.0)
         self.assertEqual(_score(smart_money_derivatives={"oi_price_quadrant": "SHORT_BUILDUP"}), -12.0)
         self.assertEqual(_score(smart_money_derivatives={"oi_price_quadrant": "SHORT_COVERING"}), -6.0)
-        self.assertEqual(_score(smart_money_derivatives={"oi_price_quadrant": "LONG_LIQUIDATION"}), 6.0)
+        self.assertEqual(_score(smart_money_derivatives={"oi_price_quadrant": "LONG_LIQUIDATION"}), 0.0)
 
     def test_funding_crowding_is_faded_not_followed(self):
         self.assertEqual(_score(smart_money_derivatives={"funding_crowding": "LONG_CROWDED"}), -6.0)
@@ -188,8 +188,8 @@ class DepthItemTest(unittest.TestCase):
         ⚠️ 生产里 `depth_reliable` 与 `obi_robust_pct` 由引擎**同时写入**
         （见 `apply_microstructure_tier`），故这里两者一起给。
         """
-        for obi, want in ((25.0, 10.0), (12.0, 5.0), (0.0, 0.0),
-                          (-12.0, -5.0), (-25.0, -10.0)):
+        for obi, want in ((25.0, 3.0), (12.0, 1.5), (0.0, 0.0),
+                          (-12.0, -1.5), (-25.0, -3.0)):
             self.assertEqual(
                 _score(microstructure={"obi_pct": 0.0, "obi_robust_pct": obi,
                                        "depth_reliable": True}),
@@ -212,7 +212,7 @@ class DepthItemTest(unittest.TestCase):
         """可信盘口下优先用**多笔档**口径的 `obi_robust_pct`。"""
         self.assertEqual(
             _score(microstructure={"obi_pct": 0.0, "obi_robust_pct": 30.0,
-                                   "depth_reliable": True}), 10.0)
+                                   "depth_reliable": True}), 3.0)
 
     def test_volatility_shock_dampens_by_eight_tenths(self):
         got = _score(trend_momentum={"adx_1h": 25.0, "rsi_14": 60.0},

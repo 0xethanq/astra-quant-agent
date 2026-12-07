@@ -208,7 +208,7 @@ class ExecuteScaleOutTests(unittest.TestCase):
         self.records: list = []
 
     def _f(self, **over):
-        f = {"instId": "BTC-USDT-SWAP", "name": "BTC", "price": 102.0,
+        f = {"instId": "BTC-USDT-SWAP", "name": "BTC", "price": 102.5,
              "market_data_valid": True, "precision": 2, "ctVal": 1.0,
              "minSz": 0.1, "atr": 1.0}
         f.update(over)
@@ -283,7 +283,7 @@ class ExecuteScaleOutTests(unittest.TestCase):
     def test_short_position_closes_with_buy(self):
         # 空头要"价格**低于**均价"才算浮盈（触发价在下方）；
         # 跟踪器键也跟着原始 side ⇒ 必须是 `_short`
-        self._run(f=self._f(price=98.0), pos=self._pos(side="short"),
+        self._run(f=self._f(price=97.5), pos=self._pos(side="short"),
                   trackers={"BTC-USDT-SWAP_short": {}})
         self.assertEqual(self.order_calls[0][0][1], "buy")
         self.assertEqual(self.order_calls[0][1]["pos_side"], "short")

@@ -171,13 +171,13 @@ def run_event_sentinel(
     raw_cd = wp.get("cooldown_seconds")
     if raw_cd is None:
         raw_cd = wp.get("cooldown_s")
-    cooldown_s = float(raw_cd) if raw_cd is not None else 600.0
+    cooldown_s = float(raw_cd) if raw_cd is not None else 1200.0
 
     raw_cap = wp.get("max_per_hour")
     if raw_cap is not None:
         max_per_hour = int(raw_cap)
     else:
-        max_per_hour = int(os.getenv("ASTRA_EVENT_SENTINEL_MAX_PER_HOUR") or 4)
+        max_per_hour = int(os.getenv("ASTRA_EVENT_SENTINEL_MAX_PER_HOUR") or 2)
 
     now_ts = float(now_s if now_s is not None else time.time())
     snap_p = Path(snapshot_path) if snapshot_path else SNAPSHOT_FILE

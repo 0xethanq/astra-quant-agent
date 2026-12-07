@@ -526,11 +526,15 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
 
 def prune_trackers(trackers: Dict[str, Any], real_pos_dict: Dict[str, Any]) -> int:
     """Remove stale/non-universe trackers while preserving every live exchange position."""
-    valid_keys = {
-        f"{inst_id}_{str(position.get('posSide', 'net')).lower()}"
-        for inst_id, position in real_pos_dict.items()
-        if float(position.get("pos", 0) or 0) > 0
-    }
+    valid_keys = set()
+    for inst_id, position in real_pos_dict.items():
+        raw_pos = float(position.get("pos", 0) or 0)
+        if abs(raw_pos) <= 0:
+            continue
+        raw_side = str(position.get("posSide") or position.get("side") or "net").lower()
+        if raw_side not in ("long", "short"):
+            raw_side = "long" if raw_pos > 0 else "short"
+        valid_keys.add(f"{inst_id}_{raw_side}")
     removed = 0
     for key in list(trackers):
         if key not in valid_keys:
@@ -922,9 +926,9 @@ def fetch_single_instrument_data(item, all_positions, usdt_available):
 # =============================================================================
 # Trailing Stop & Risk Management
 # =============================================================================
-def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str = "", *, verify=False) -> bool:
+def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str = "", *, verify=False, tracker=None) -> bool:
     return _cloud_protection_sync_stop(
-        inst_id, pos_side, new_sl, reason, okx_rest=okx_rest, tighten_only=True, verify=verify)
+        inst_id, pos_side, new_sl, reason, okx_rest=okx_rest, tighten_only=True, verify=verify, tracker=tracker)
 
 def _load_position_entry_plan(inst_id, pos_side, position):
     from scripts.trader.entry_outcomes import resolve_position_entry_plan
@@ -1142,7 +1146,7 @@ def _evaluate_event_wakeup(all_factors, all_positions, trackers):
             active_w = []
             items = list(w_data.values()) if isinstance(w_data, dict) else (w_data if isinstance(w_data, list) else [])
             for row in items:
-                if not isinstance(row, dict):
+                if not isinstance(row, dict) or row.get("reeval_done"):
                     continue
                 w_ts = float(row.get("ts") or 0.0)
                 w_ttl = float(row.get("ttl_s") or 1800.0)
@@ -1208,9 +1212,10 @@ def execute_portfolio():
         session_restricted = True
         restriction_label = "策略配置读取失败"
         print(f"[Strategy] {restriction_label}: {exc}")
+    _is_event_wakeup = bool(os.getenv("ASTRA_EVENT_WAKEUP_REASON", "").strip())
     _trading_paused = (
         os.getenv("ASTRA_TRADING_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on")
-        and os.getenv("ASTRA_SESSION_FORCE", "") != "1"
+        and (os.getenv("ASTRA_SESSION_FORCE", "") != "1" or _is_event_wakeup)
     )
     if _trading_paused:
         print("[TRADING_PAUSED] ASTRA_TRADING_PAUSED=1 -> manage_only（已有持仓止损止盈照常维护，暂停新开仓）")
@@ -1324,8 +1329,14 @@ def execute_portfolio():
 
     _cancelled_limits = []
     if pending_inst_ids and any(isinstance(x, dict) for x in (all_factors or [])):
+        try:
+            open_intents = load_open_intents()
+        except Exception as exc:
+            print(f"[限价单生命周期] 读取箱体入场意图失败: {exc}")
+            open_intents = []
         _cancelled_limits = cancel_expired_or_drifted_limit_orders(
-            all_factors=all_factors, okx_rest=okx_rest, executed_actions=executed_actions
+            all_factors=all_factors, okx_rest=okx_rest, executed_actions=executed_actions,
+            open_intents=open_intents, account=current_environment().identity,
         )
         if _cancelled_limits:
             for _co in _cancelled_limits:

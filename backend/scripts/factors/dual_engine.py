@@ -312,9 +312,9 @@ def _extract_features_from_package(pkg: Dict[str, Any]) -> Dict[str, Any]:
             f4.get("donchian_low_60_4h") or pkg.get("donchian_low_60_4h") or tm.get("donchian_low_60_4h")
         ),
     }
-    for key in ("tp_resistance_4h", "tp_support_4h"):
+    for key in ("tp_resistance_4h", "tp_support_4h", "trend_guard_4h"):
         merged[key] = next((source[key] for source in (f4, pkg, tm) if source.get(key) is not None), None)
-    if merged["ret_14d_pct"] is None and isinstance(pkg.get("recent_4h"), Sequence) and len(pkg["recent_4h"]) >= 85:
+    if (merged["ret_14d_pct"] is None or merged.get("trend_guard_4h") is None) and isinstance(pkg.get("recent_4h"), Sequence) and len(pkg["recent_4h"]) >= 85:
         computed = compute_4h_features(pkg["recent_4h"])
         for k, v in computed.items():
             if merged.get(k) is None or (k == "bars_4h" and merged["bars_4h"] == 0):
@@ -573,10 +573,7 @@ def evaluate_dual_engine_pool(
         if not isinstance(pkg, dict) or not pkg.get("instId"):
             continue
         inst_id = str(pkg["instId"])
-        if entry_policy == TREND_GUARD_V1:
-            feats = pkg.get("features_4h") or {}
-        else:
-            feats = _extract_features_from_package(pkg)
+        feats = _extract_features_from_package(pkg)
         feats_by_inst[inst_id] = feats
         base = _canonical_base(pkg.get("name") or inst_id)
         if base == "BTC" and feats.get("ret_14d_pct") is not None:

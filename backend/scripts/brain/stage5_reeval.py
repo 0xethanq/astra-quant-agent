@@ -173,11 +173,23 @@ def run_stage5_reversal_reeval(
 
     watched_ids = [str(w["instId"]) for w in watched]
     watched_set = set(watched_ids)
-    sub_packages = [
-        dict(f)
-        for f in (all_factors or ())
-        if isinstance(f, dict) and str(f.get("instId") or "") in watched_set
-    ]
+    sub_packages = []
+    for f in (all_factors or ()):
+        if not isinstance(f, dict) or str(f.get("instId") or "") not in watched_set:
+            continue
+        pkg = dict(f)
+        if not pkg.get("data_quality"):
+            pkg["data_quality"] = "valid" if pkg.get("market_data_valid", True) and float(pkg.get("price") or 0) > 0 else "invalid"
+        if not pkg.get("macro_4h"):
+            tm = pkg.get("trend_momentum") if isinstance(pkg.get("trend_momentum"), dict) else {}
+            m4 = str(tm.get("macro_4h_regime") or pkg.get("trend_4h") or "").upper()
+            if "BULL" in m4:
+                pkg["macro_4h"] = "4H_MACRO_BULL (大级别多头通道)"
+            elif "BEAR" in m4:
+                pkg["macro_4h"] = "4H_MACRO_BEAR (大级别空头承压)"
+            elif "RANGE" in m4:
+                pkg["macro_4h"] = "4H_MACRO_RANGE (大级别区间震荡)"
+        sub_packages.append(pkg)
     if not sub_packages:
         if watch_path:
             mark_reversal_watches_done(watch_path, watched_ids)
@@ -246,6 +258,7 @@ def run_stage5_reversal_reeval(
         mark_reversal_watches_done(watch_path, watched_ids)
 
     decisions = norm.get("decisions") if isinstance(norm.get("decisions"), dict) else {}
+    pkg_by_iid = {str(p.get("instId") or ""): p for p in sub_packages}
     now_ts = int(time.time())
     out: Dict[str, Dict[str, Any]] = {}
     for iid in watched_ids:
@@ -254,6 +267,23 @@ def run_stage5_reversal_reeval(
             continue
         act = str(dec.get("action") or "WAIT").upper()
         if act not in ("BUY_LONG", "SELL_SHORT"):
+            continue
+        try:
+            from scripts.order_risk import validate_quote_geometry_and_rr
+
+            ep = float(dec.get("entry_price") or dec.get("limit_price") or 0.0)
+            tp = float(dec.get("take_profit_price") or dec.get("take_profit") or 0.0)
+            sl = float(dec.get("stop_loss_price") or dec.get("stop_loss") or 0.0)
+            conf = float(dec.get("calibrated_confidence") or dec.get("confidence") or 0.0)
+            if ep <= 0 or tp <= 0 or sl <= 0:
+                continue
+            pkg = pkg_by_iid.get(iid, {})
+            if pkg.get("data_quality") != "valid":
+                continue
+            ok_geo, _rej, _ = validate_quote_geometry_and_rr(act, ep, tp, sl, confidence=conf)
+            if not ok_geo:
+                continue
+        except Exception:
             continue
         dec_copy = dict(dec)
         dec_copy["schema_version"] = PORTFOLIO_V2_SCHEMA_VERSION

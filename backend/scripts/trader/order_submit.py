@@ -4,8 +4,11 @@ from __future__ import annotations
 import hashlib
 import inspect
 import os
+import time
 import urllib.error
 from typing import Any, Dict, Optional, Tuple
+
+from scripts.factors.range_repricing import RANGE_PLAYBOOK, range_bracket_reason, range_price_valid, range_setup_fresh
 
 
 def make_client_order_id(
@@ -172,6 +175,11 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     env = current_environment()
     range_plan = venue_ctx.get("demo_range_plan") if isinstance(venue_ctx, dict) else None
     initial_tp_plan = venue_ctx.get("initial_tp_plan") if isinstance(venue_ctx, dict) else None
+    ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
+    is_v2_range = ctx.get("playbook") == RANGE_PLAYBOOK and ctx.get("schema_version") == "llm_portfolio_v2"
+    range_setup = (ctx.get("entry_plan") or {}).get("range_setup_15m") if is_v2_range else None
+    if is_v2_range and not range_setup:
+        return False, "range_missing_closed_rejection"
     if range_plan and (not env.simulated or env.mode != "demo"):
         return False, "震荡区间边缘策略仅允许在模拟盘执行"
     _reservation = None
@@ -307,6 +315,13 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
                 or side == "sell" and not (0 < _exec_bid <= _exec_ask and _anchor_last < range_plan["anchor"] and price > _exec_bid)):
             release_signal_reservation(_reservation, "震荡入场价格边界失效")
             return False, "震荡限价单已穿过失效位置或可能立即吃单"
+    if is_v2_range:
+        if not _exec_tick_used or not 0 < _exec_bid <= _exec_ask:
+            release_signal_reservation(_reservation, "震荡入场缺少执行盘口")
+            return False, "range_execution_quote_unavailable"
+        if not range_setup_fresh(range_setup, int(time.time() * 1000)):
+            release_signal_reservation(_reservation, "震荡确认已过期")
+            return False, "range_confirmation_expired"
     if (initial_tp_plan is not None and env.simulated and _anchor_last > 0 and price > 0
             and abs(_anchor_last - price) / price > 0.05):
         release_signal_reservation(_reservation, "模拟盘与结构位行情偏差过大")
@@ -344,6 +359,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     # 委托订单模式（限价 / 市价 / 智能自适应）。**在此处读**而不是发单前才读：市价单必须先在
     # 这里按现价重锚保护价，才能进下面的几何复验与穿价闸。
     exec_style = str(venue_ctx.get("execution_style") or "").strip().lower() if isinstance(venue_ctx, dict) else ""
+    if is_v2_range:
+        exec_style = "post_only_maker"
     if range_plan:
         raw_order_mode = "limit"
     elif exec_style in ("post_only_maker", "pullback_limit"):
@@ -387,7 +404,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
               f"计划TP={_plan_tp:g}/SL={_plan_sl:g} → 实提TP={effective_tp:g}/SL={effective_sl:g}")
 
     # The 4H plan selects its own absolute target after price re-anchoring.
-    if initial_tp_plan is None:
+    if initial_tp_plan is None and not is_v2_range:
         # 将实际提交的三价回写到 venue_ctx，供上游通知复用
         # 止盈宽度平滑收窄（按实际锚定后的 effective_tp 裁剪）
         try:
@@ -423,7 +440,8 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         if not tick and _venue_spec is not None and not _venue_spec.supports_attached_tp_sl:
             tick = instrument_price_tick(inst_id)
         if initial_tp_plan is None:
-            effective_tp = align_protection_price(effective_tp, tick, is_long=pos_side == "long")
+            tp_round_up = pos_side == ("short" if is_v2_range else "long")
+            effective_tp = align_protection_price(effective_tp, tick, is_long=tp_round_up)
         effective_sl = align_protection_price(effective_sl, tick, is_long=pos_side == "long")
     except (ArithmeticError, ValueError, TypeError) as exc:
         release_signal_reservation(_reservation, "保护价格步长异常")
@@ -513,6 +531,20 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     # Final Non-Bypassable Verification: verify actual effective price, tp and sl
     from scripts.order_risk import validate_quote_geometry_and_rr
     action_type = "BUY_LONG" if pos_side == "long" else "SELL_SHORT"
+    if is_v2_range:
+        from scripts.brain.portfolio_v2 import compute_net_rr_and_edge_multiple, estimate_round_trip_cost_pct
+
+        reason = range_bracket_reason(range_setup, action_type, effective_px, effective_sl, effective_tp)
+        crosses_book = effective_px >= _exec_ask if side == "buy" else effective_px <= _exec_bid
+        if not reason and (crosses_book or not range_price_valid(range_setup, _anchor_last, target=effective_tp)):
+            reason = "range_entry_no_longer_valid"
+        cost = estimate_round_trip_cost_pct("pullback_limit", spread_bps=_exec_spread_pct * 10_000)
+        net_rr, edge = compute_net_rr_and_edge_multiple(action_type, effective_px, effective_sl, effective_tp, cost)
+        if not reason and (net_rr < 1.2 or edge < 4.0):
+            reason = "range_net_edge_below_min"
+        if reason:
+            release_signal_reservation(_reservation, reason)
+            return False, reason
     _ai_conf = float(venue_ctx.get("confidence", 0.0) or 0.0) if isinstance(venue_ctx, dict) else 0.0
     try:
         from scripts.risk_constants import COUNTER_4H_MIN_CONFIDENCE

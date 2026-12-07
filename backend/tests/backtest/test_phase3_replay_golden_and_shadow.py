@@ -311,7 +311,7 @@ def test_replay_v2_actions_stage5_cache_and_budget_guardrail(monkeypatch, tmp_pa
                     "confidence": 85, "entry_price": 100.0, "stop_loss_price": 82.0, "take_profit_price": 140.0,
                 }
                 decs["ETH-USDT-SWAP"] = {
-                    "action": "BUY_LONG", "playbook": "wide_range_repricing",
+                    "action": "BUY_LONG", "playbook": "trend_continuation",
                     "portfolio_rank": 2, "risk_weight_r": 0.5, "execution_style": "post_only_maker",
                     "confidence": 85, "entry_price": 47.5, "stop_loss_price": 45.0, "take_profit_price": 54.0,
                 }
@@ -473,7 +473,9 @@ def test_golden_scenarios_catalog_and_all_three_comparisons():
     assert r_chop["v2"]["metrics"]["fees_usdt"] < r_chop["legacy"]["metrics"]["fees_usdt"]
     assert r_chop["v2"]["metrics"]["total_return_pct"] > r_chop["legacy"]["metrics"]["total_return_pct"]
     assert r_chop["v2"]["metrics"]["max_drawdown_pct"] < r_chop["legacy"]["metrics"]["max_drawdown_pct"]
-    assert r_chop["v2"]["metrics"]["action_counts"].get("CANCEL_ORDER", 0) >= 1
+    assert r_chop["v2"]["decisions"].get("range_pending_cancelled", 0) >= 1
+    assert r_chop["v2"]["decisions"].get("BUY_LONG", 0) >= 1
+    assert r_chop["v2"]["decisions"].get("SELL_SHORT", 0) >= 1
 
     r_crash = run_golden_scenario_comparison("btc_crash_correlated_stress")
     assert r_crash["v2"]["metrics"]["max_drawdown_pct"] < r_crash["legacy"]["metrics"]["max_drawdown_pct"]

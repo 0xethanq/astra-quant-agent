@@ -22,6 +22,7 @@ from astra_backend.execution import (
 )
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.math_utils import safe_float
+from scripts.factors.range_repricing import build_range_setup, closed_range_bars
 
 
 def fetch_single_instrument_data(item, all_positions, usdt_available, *,
@@ -92,6 +93,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         "lower_wick_ratio": None,
         "upper_wick_ratio": None,
         "market_regime": None,
+        "range_setup_15m": None,
         "structure_1h": None,
         "trend_1h_bullish": None,
         "trend_4h_bullish": None,
@@ -154,6 +156,9 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
     # 拉取 60 根 15M K 线以确保 EMA55 具备完整计算窗口
     raw_15m = fetch_candles_direct(inst_id, "15m", 60)
     if raw_15m:
+        as_of_ms = int(time.time() * 1000)
+        f["range_bars_15m"] = closed_range_bars(raw_15m, as_of_ms=as_of_ms)
+        f["range_setup_15m"] = build_range_setup(f["range_bars_15m"], as_of_ms=as_of_ms)
         # 现价允许取最新一根 bar 收盘价，技术指标与结构仅消费已收盘 K 线
         f["price"] = float(raw_15m[0][4]) if raw_15m[0] and len(raw_15m[0]) >= 5 else 0.0
         _closed_15m, _stripped_15m = _strip_live_bars(raw_15m, interval_ms=15 * 60_000)

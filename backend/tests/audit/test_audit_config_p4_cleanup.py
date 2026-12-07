@@ -659,6 +659,7 @@ class ConfigEffectMatrixTests(_Base):
         "ASTRA_STOP_LOSS_ATR_MULT": ("scripts/risk_constants.py", "STOP_LOSS_ATR_MULT"),
         "ASTRA_MAX_TAKE_PROFIT_ATR": ("scripts/risk_constants.py", "MAX_TAKE_PROFIT_ATR"),
         "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": ("scripts/trader/entry_execution.py", "MAX_PORTFOLIO_OPEN_RISK_R"),
+        "ASTRA_MAX_CORRELATED_RISK_R": ("scripts/trader/entry_execution.py", "ASTRA_MAX_CORRELATED_RISK_R"),
         "ASTRA_MAX_INITIAL_ENTRY_RISK_R": ("scripts/trader/entry_execution.py", "max_initial_entry_risk_r"),
         "ASTRA_COUNTER_4H_RISK_SCALE": ("scripts/trader/entry_execution.py", "COUNTER_4H_RISK_SCALE"),
         "ASTRA_COUNTER_4H_MIN_CONFIDENCE": ("scripts/trader/entry_execution.py", "COUNTER_4H_MIN_CONFIDENCE"),

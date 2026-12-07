@@ -43,6 +43,8 @@ def classify_market_regime(
     rs = factors.get("relative_strength") if isinstance(factors.get("relative_strength"), dict) else {}
 
     bb_w = _sf(vc.get("bb_width_1h"), -1.0)
+    if 0.0 < bb_w < 0.25:
+        bb_w *= 100.0
     rv_ratio = _sf(rs.get("rv_ratio_6h_72h"), -1.0)
     atr_1h_pct = _sf(vc.get("atr_1h_pct"), -1.0)
     adx = _sf(tm.get("adx_1h"), -1.0)
@@ -54,13 +56,14 @@ def classify_market_regime(
     squeeze = False
     if bb_w > 0:
         hist = [_sf(x, -1.0) for x in (bb_width_history or ()) if _sf(x, -1.0) > 0]
+        hist = [(x * 100.0 if x < 0.25 else x) for x in hist]
         if len(hist) >= 10:
             sorted_h = sorted(hist)
             pct15 = sorted_h[max(0, int(len(sorted_h) * 0.15) - 1)]
             squeeze = bb_w <= pct15
         else:
             squeeze = bb_w <= 2.5
-    if 0 < rv_ratio < 0.70 and bb_w <= 3.5:
+    if 0 < rv_ratio < 0.70 and 0.0 < bb_w <= 3.5:
         squeeze = True
     vc["bb_squeeze"] = bool(squeeze)
 

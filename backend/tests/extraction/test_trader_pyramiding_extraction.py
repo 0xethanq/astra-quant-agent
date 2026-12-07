@@ -54,8 +54,20 @@ def _legacy(*, is_long, f, pos_upl, pos_upl_ratio, pos_avg_px, curr_margin, trai
     """
     allow_entry = False
     is_scale_in = False
+    cur_px = float((f or {}).get("price") or 0.0)
     if is_long:
-        is_profit_or_breakeven = (pos_upl > 0 and pos_upl_ratio >= min_scale_in_profit_ratio) or (trailing_sl > 0 and trailing_sl >= pos_avg_px)
+        unlev_profit_ratio = (
+            (cur_px - pos_avg_px) / pos_avg_px
+            if (cur_px > 0 and pos_avg_px > 0)
+            else 0.0
+        )
+        is_profit_or_breakeven = (
+            pos_upl > 0
+            and unlev_profit_ratio >= min_scale_in_profit_ratio
+            and trailing_sl > 0
+            and pos_avg_px > 0
+            and trailing_sl >= pos_avg_px
+        )
         planned_margin = ai_margin if ai_margin > 0 else (actual_sz * ct_val * f["price"] / max(1.0, ai_lever))
         within_margin_cap = (curr_margin + planned_margin) <= asset_margin_cap
 
@@ -77,7 +89,18 @@ def _legacy(*, is_long, f, pos_upl, pos_upl_ratio, pos_avg_px, curr_margin, trai
             elif not momentum_accel_ok:
                 print(f"[Pyramiding 拦截] {f['name']} 动能衰竭或持仓量已在反向瓦解 (MACD加速度={c_accel:+.2f}, OI四象限={oi_quadrant or '--'})，禁止追多加仓")
     else:
-        is_profit_or_breakeven = (pos_upl > 0 and pos_upl_ratio >= min_scale_in_profit_ratio) or (trailing_sl > 0 and trailing_sl <= pos_avg_px)
+        unlev_profit_ratio = (
+            (pos_avg_px - cur_px) / pos_avg_px
+            if (cur_px > 0 and pos_avg_px > 0)
+            else 0.0
+        )
+        is_profit_or_breakeven = (
+            pos_upl > 0
+            and unlev_profit_ratio >= min_scale_in_profit_ratio
+            and trailing_sl > 0
+            and pos_avg_px > 0
+            and trailing_sl <= pos_avg_px
+        )
         planned_margin = ai_margin if ai_margin > 0 else (actual_sz * ct_val * f["price"] / max(1.0, ai_lever))
         within_margin_cap = (curr_margin + planned_margin) <= asset_margin_cap
 
@@ -199,6 +222,7 @@ class ParityTest(unittest.TestCase):
         """两侧都放行：做多用加速度下限侧，做空用上限侧（见门禁方向）。"""
         for is_long in (True, False):
             kw = _mk(is_long=is_long, c_accel=0.0,
+                     pos_avg_px=95.0 if is_long else 105.0,
                      trailing_sl=96.0 if is_long else 94.0)
             (got, gout), (exp, eout) = _both(kw)
             self.assertEqual(got, exp, f"is_long={is_long} 返回值分叉")
@@ -241,13 +265,13 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(got, (True, True), "加速度下限是包含式（>= -0.25）")
 
         # 做空：加速度 0.9（高于上限 +0.25）→ 拦截
-        kw = _mk(is_long=False, c_accel=0.9, trailing_sl=94.0)
+        kw = _mk(is_long=False, c_accel=0.9, pos_avg_px=105.0, trailing_sl=94.0)
         (got, gout), (exp, eout) = _both(kw)
         self.assertEqual((got, gout), (exp, eout))
         self.assertEqual(got, (False, False), "做空加速度过高应拦截")
         # 做空：加速度 0.25 恰好在边界 → 放行；但 OI 四象限 = SHORT_COVERING（涨+OI减：
         # 空头爆仓被动回补）→ 拦截
-        kw = _mk(is_long=False, c_accel=0.25, trailing_sl=94.0)
+        kw = _mk(is_long=False, c_accel=0.25, pos_avg_px=105.0, trailing_sl=94.0)
         (got, gout), (exp, eout) = _both(kw)
         self.assertEqual(got, (True, True), "做空加速度上限也是包含式（<= 0.25）")
         kw = _mk(is_long=False, c_accel=0.0, trailing_sl=94.0,
@@ -264,18 +288,19 @@ class ParityTest(unittest.TestCase):
         (got, gout), (exp, eout) = _both(kw)
         self.assertEqual((got, gout), (exp, eout))
         self.assertEqual(got, (False, False))
-        # 做空，止损已在入场价下方（96 < 100）→ 算无风险 → 放行
-        kw = _mk(is_long=False, pos_upl=0.0, pos_upl_ratio=0.0, trailing_sl=96.0,
-                 pos_avg_px=100.0, c_accel=0.0)
+        # 做空，止损在入场价下方且已有 >= min_scale_in_profit_ratio 浮盈 → 放行；无浮盈则拦截
+        kw = _mk(is_long=False, pos_upl=5.0, pos_upl_ratio=0.05, trailing_sl=96.0,
+                 pos_avg_px=105.0, c_accel=0.0)
         (got, gout), (exp, eout) = _both(kw)
         self.assertEqual((got, gout), (exp, eout))
-        self.assertEqual(got, (True, True), "做空止损已在入场价下方应视为无风险")
+        self.assertEqual(got, (True, True), "做空止损在入场价下方且达浮盈门槛应放行")
 
     def test_planned_margin_fallback_when_ai_margin_zero(self):
         """`ai_margin == 0` 时用张数隐含额兜底 —— 两侧都要一致。"""
         for is_long in (True, False):
             kw = _mk(is_long=is_long, ai_margin=0.0, actual_sz=30.0, ct_val=1.0,
                      ai_lever=2.0, curr_margin=0.0,
+                     pos_avg_px=95.0 if is_long else 105.0,
                      trailing_sl=96.0 if is_long else 94.0)
             (got, gout), (exp, eout) = _both(kw)
             self.assertEqual((got, gout), (exp, eout))

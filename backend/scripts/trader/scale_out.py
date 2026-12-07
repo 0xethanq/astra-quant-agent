@@ -236,7 +236,8 @@ def execute_scale_out_if_eligible(
         executed_actions.append(f"[{name}] ⚠️ 分批止盈市价平仓提交失败: {order_detail}")
         return False, "平仓提交失败"
 
-    # 5. 原子级撤销旧 OCO / 保护单，避免超额单量穿仓反向开单与旧止损残留
+    # 5. 先挂新保护单再撤旧 OCO（Replace-then-Cancel），防止拆单后持仓出现零保护窗口
+    old_algo_ids = []
     if pos_venue == active_venue:
         try:
             _post_pos = okx_rest.position(inst_id) if hasattr(okx_rest, "position") else None
@@ -254,10 +255,8 @@ def execute_scale_out_if_eligible(
                 if str(o.get("posSide", "net")).lower() in (pos_side, "net")
                 and (o.get("algoId") or "")
             ]
-            if old_algo_ids:
-                okx_rest.cancel_algo_orders(old_algo_ids[:10], inst_id=inst_id)
         except Exception as cxl_exc:
-            print(f"[Scale-Out] 清理 {inst_id} 旧OCO异常（由新保护单覆盖）: {cxl_exc}")
+            print(f"[Scale-Out] 读取 {inst_id} 旧OCO异常: {cxl_exc}")
 
     # 6. 计算保本锁利止损线并为剩余仓位重建云端 OCO（至少覆盖 0.30% 成本并锁定 0.20R 净盈利）
     _init_sl_so = float(t.get("initialStopPx") or 0.0)
@@ -266,10 +265,29 @@ def execute_scale_out_if_eligible(
     breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
 
+    if pos_venue == active_venue and old_algo_ids:
+        _new_placed = False
+        if take_profit_px > 0 and hasattr(okx_rest, "place_algo_oco"):
+            try:
+                okx_rest.place_algo_oco(
+                    inst_id, close_side, f"{remaining_sz:g}", pos_side=pos_side, td_mode="cross",
+                    tp_trigger_px=take_profit_px, tp_ord_px="-1",
+                    sl_trigger_px=breakeven_sl, sl_ord_px="-1",
+                    reduce_only=True, cxl_on_close_pos=True,
+                )
+                _new_placed = True
+            except Exception as rep_exc:
+                print(f"[Scale-Out] 预置 {inst_id} 新保护单异常（暂保留旧保护单）: {rep_exc}")
+        if _new_placed or take_profit_px <= 0:
+            try:
+                okx_rest.cancel_algo_orders(old_algo_ids[:10], inst_id=inst_id)
+            except Exception as cxl_exc:
+                print(f"[Scale-Out] 清理 {inst_id} 旧OCO异常: {cxl_exc}")
+
     if pos_venue == active_venue and ensure_cloud_position_protection and take_profit_px > 0:
         try:
             ensure_cloud_position_protection(
-                inst_id, pos_side, remaining_sz, take_profit_px, breakeven_sl
+                inst_id, pos_side, remaining_sz, take_profit_px, breakeven_sl, px_prec=px_prec
             )
         except Exception as oco_exc:
             print(f"[Scale-Out] 剩余仓位云端保护更新异常: {oco_exc}")
@@ -388,7 +406,7 @@ def _finalize_scale_out_after_leg_fill(
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
     if ensure_cloud_position_protection and take_profit_px > 0:
         try:
-            ensure_cloud_position_protection(inst_id, pos_side, pos_sz, take_profit_px, breakeven_sl)
+            ensure_cloud_position_protection(inst_id, pos_side, pos_sz, take_profit_px, breakeven_sl, px_prec=px_prec)
         except Exception as exc:
             print(f"[Scale-Out] 腿成交后云端保护更新异常: {exc}")
 
@@ -396,7 +414,10 @@ def _finalize_scale_out_after_leg_fill(
     if okx_rest:
         try:
             from scripts.trader.cloud_protection import sync_cloud_algo_stop
-            sync_cloud_algo_stop(inst_id, pos_side, breakeven_sl, reason="首批止盈后余仓移损保本", okx_rest=okx_rest)
+            sync_cloud_algo_stop(
+                inst_id, pos_side, breakeven_sl,
+                reason="首批止盈后余仓移损保本", okx_rest=okx_rest, tracker=t,
+            )
         except Exception as sync_exc:
             print(f"[Scale-Out] 腿成交后余仓云端保本止损修改异常: {sync_exc}")
 

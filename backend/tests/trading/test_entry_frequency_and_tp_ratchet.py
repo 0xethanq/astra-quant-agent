@@ -38,27 +38,31 @@ class EntryFrequencyAndTpRatchetTests(unittest.TestCase):
             ]
         }
         res = scan_factor_triggers(snapshot, now_ts=1000.0)
-        self.assertTrue(res["should_wake"])
-        self.assertTrue(any(t["type"] == "pullback_zone_entered" for t in res["triggers"]))
+        self.assertFalse(res["should_wake"])
+        pb_triggers = [t for t in res["triggers"] if t["type"] == "pullback_zone_entered"]
+        self.assertTrue(pb_triggers)
+        self.assertEqual(pb_triggers[0]["severity"], "medium")
 
-        # Profit give-back warning: MFE = +0.85R, now +0.40R -> giveback 0.45R >= 0.35R
+        # Small giveback (MFE = +0.85R, giveback = 0.45R) should NOT noise-warn;
+        # Meaningful giveback (MFE = +1.50R >= 1.35R, now +0.80R -> giveback 0.70R >= 0.65R) warns at medium severity
         snap_pos = {
             "instruments": [
-                {"instId": "ETH-USDT-SWAP", "price": 104.0, "atr_1h": 2.0, "market_regime": "TREND_EXPANSION"}
+                {"instId": "ETH-USDT-SWAP", "price": 108.0, "atr_1h": 2.0, "market_regime": "TREND_EXPANSION"}
             ]
         }
         trackers = {
             "ETH-USDT-SWAP_long": {
                 "entryPx": 100.0,
                 "initialStopPx": 90.0,   # 1R = 10.0
-                "highWaterMark": 108.5,  # +0.85R
+                "highWaterMark": 115.0,  # +1.50R
                 "lowWaterMark": 99.0,
             }
         }
-        positions = [{"instId": "ETH-USDT-SWAP", "side": "long", "avgPx": 100.0, "markPx": 104.0}]
+        positions = [{"instId": "ETH-USDT-SWAP", "side": "long", "avgPx": 100.0, "markPx": 108.0}]
         res_gb = scan_factor_triggers(snap_pos, active_positions=positions, trackers=trackers, now_ts=2000.0)
-        self.assertTrue(res_gb["should_wake"])
-        self.assertTrue(any(t["type"] == "profit_giveback_warning" for t in res_gb["triggers"]))
+        gb_triggers = [t for t in res_gb["triggers"] if t["type"] == "profit_giveback_warning"]
+        self.assertTrue(gb_triggers)
+        self.assertEqual(gb_triggers[0]["severity"], "medium")
 
     def test_tp1_split_supported_for_aggressive_1_4_rr(self):
         # Entry 100, SL 98 (1R = 2.0), TP2 = 102.8 (1.4R), ATR = 1.4

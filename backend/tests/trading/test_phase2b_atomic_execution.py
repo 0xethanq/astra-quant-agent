@@ -83,7 +83,7 @@ class WorkbenchAndDispatchTests(unittest.TestCase):
         with mock.patch("astra_backend.llm_manager.get_active_llm_runtime", return_value=fake_rt):
             frozen = freeze_draft(draft)
         self.assertEqual(frozen["position_handoff"], "adopt_existing")
-        self.assertEqual(frozen["counter_4h_policy"], "llm_decides")
+        self.assertEqual(frozen["counter_4h_policy"], "strict_4h")
         self.assertEqual(frozen["schema_version"], "llm_portfolio_v2")
         self.assertEqual(frozen["wakeup_policy"]["max_per_hour"], 3)
 
@@ -325,9 +325,8 @@ class PositionMgmtAndAlgoRemapTests(unittest.TestCase):
             self.assertEqual(ensure_calls[0][0][2], 5.0)
             self.assertEqual(trackers["SOL-USDT-SWAP_short"]["leg_algo_ids"]["sl"], "new-sl-sol")
             self.assertEqual(len(closed_lifecycles), 1)
-            self.assertTrue(os.path.exists(watch_file))
-            watch_data = json.loads(Path(watch_file).read_text(encoding="utf-8"))
-            self.assertEqual(watch_data["ETH-USDT-SWAP"]["closed_side"], "long")
+            # Losing CLOSE_MARKET with invalidation_triggered=True must NOT spawn blind same-cycle reversal_watch
+            self.assertFalse(os.path.exists(watch_file))
 
             # Verify isolate_legacy rejects mismatched version when no CLOSE/SL override exists
             with open(pm_file, "w", encoding="utf-8") as fh:
@@ -500,7 +499,7 @@ class EntryExecutionPhase2BTests(unittest.TestCase):
             mock.patch.object(entry_execution, "MAX_RISK_PER_TRADE_USDT", 0.0),
             mock.patch.object(entry_execution, "MAX_PORTFOLIO_OPEN_RISK_R", 5.0),
             mock.patch.dict(os.environ, {"ASTRA_MAX_CORRELATED_RISK_R": "5.0"}),
-            mock.patch("astra_backend.execution.circuit_breaker.is_in_stop_cooldown", return_value=False),
+            mock.patch.object(entry_execution, "_is_in_whipsaw_reverse_cooldown", return_value=(False, 0)),
         ):
             entry_execution.execute_entry_scan(
                 all_factors=factors,
@@ -750,6 +749,9 @@ class Stage5MtmFundingTests(unittest.TestCase):
                         "portfolio_rank": 1,
                         "risk_weight_r": 0.9,
                         "execution_style": "market_ioc",
+                        "entry_price": 64000.0,
+                        "stop_loss_price": 65500.0,
+                        "take_profit_price": 61000.0,
                         "thesis": "4H breakdown confirmed",
                         "thesis_card": {"thesis_summary": "Breakdown", "invalidation_condition": "reclaim 66000"},
                     }

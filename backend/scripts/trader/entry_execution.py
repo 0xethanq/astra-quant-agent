@@ -38,8 +38,20 @@ except Exception:
             return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
 
 from astra_backend.exchanges.base import canonical_base
+from astra_backend.math_utils import safe_float
 from scripts.factors.dual_engine import trend_guard_quote_ok
-from scripts.risk_constants import macro_counter_min_confidence, macro_counter_filter_enabled, max_initial_entry_risk_r
+from scripts.factors.range_repricing import (
+    RANGE_PLAYBOOK,
+    RANGE_RISK_WEIGHT,
+    range_bracket_reason,
+    range_price_valid,
+)
+from scripts.risk_constants import (
+    macro_counter_min_confidence,
+    macro_counter_filter_enabled,
+    max_initial_entry_risk_r,
+    trading_parameter,
+)
 from scripts.okx_runtime import current_environment
 
 try:
@@ -297,14 +309,19 @@ def _collect_open_risk_legs(
         else:
             downside = max(0.0, ep - sl_p) if side == "long" else max(0.0, sl_p - ep)
             risk_r = (downside * pos_sz * cv) / one_r
+            # Tight breakeven stops (within 0.5% of entry) still carry correlated gap/slippage exposure.
+            if risk_r <= 0 and abs(sl_p - ep) / ep <= 0.005:
+                risk_r = 0.20
         if risk_r > 0:
             r_vals.append(risk_r)
             dir_vals.append(1.0 if side == "long" else -1.0)
             beta_vals.append(_extract_btc_beta(item))
+    pending_sides = _CYCLE_BUDGET.get("pending_order_sides") or {}
     for p_inst in (pending_inst_ids or ()):
         if p_inst and str(p_inst) not in active_insts:
             r_vals.append(1.0)
-            dir_vals.append(1.0)
+            p_side = str(pending_sides.get(str(p_inst)) or "").lower()
+            dir_vals.append(-1.0 if p_side == "short" else 1.0)
             beta_vals.append(1.0)
     for leg in (_CYCLE_BUDGET.get("_legs") or ()):
         if isinstance(leg, tuple) and len(leg) == 3 and leg[0] > 0:
@@ -339,15 +356,27 @@ def _apply_phase2b_entry_risk_controls(
     is_v2_llm = isinstance(ai_decision, dict) and (
         ai_decision.get("schema_version") == "llm_portfolio_v2"
         or ai_decision.get("strategy_mode") == "llm_portfolio_v2"
-        or ai_decision.get("counter_4h_policy") == "llm_decides"
     )
-    if is_dual_engine or is_v2_llm:
+    is_range = is_v2_llm and ai_decision.get("playbook") == RANGE_PLAYBOOK
+    if is_range:
+        setup = f.get("range_setup_15m")
+        action = "BUY_LONG" if is_long else "SELL_SHORT"
+        target = safe_float(ai_decision.get("take_profit_price"))
+        invalid = range_bracket_reason(setup, action, limit_px, sl_px, target)
+        if invalid:
+            return False, 0.0, 0.0, invalid
+        if is_scale_in or not range_price_valid(setup, safe_float(f.get("price")), target=target):
+            return False, 0.0, 0.0, "range_entry_no_longer_valid"
+    skip_counter_4h = not is_range and (
+        is_dual_engine or (isinstance(ai_decision, dict) and ai_decision.get("counter_4h_policy") == "llm_decides")
+    )
+    if skip_counter_4h:
         counter_4h = False
         macro_counter, macro_reason = False, ""
     else:
         counter_4h = _is_counter_4h(is_long, f)
         macro_counter, macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
-    if counter_4h and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
+    if counter_4h and not is_range and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
         return (
             False,
             0.0,
@@ -372,6 +401,12 @@ def _apply_phase2b_entry_risk_controls(
         except (TypeError, ValueError):
             _rw_raw = 1.0
         risk_scale = max(0.25, min(1.0, _rw_raw))
+        if is_range:
+            risk_scale = min(risk_scale, RANGE_RISK_WEIGHT)
+        if counter_4h or macro_counter:
+            risk_scale *= float(COUNTER_4H_RISK_SCALE)
+        if not is_scale_in:
+            risk_scale *= max_initial_entry_risk_r()
     else:
         risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
         if not is_scale_in:
@@ -403,6 +438,8 @@ def _apply_phase2b_entry_risk_controls(
     eq = resolve_account_equity_usdt(float(usdt_available or 0.0), all_factors=all_factors)
     avail_rem = max(0.0, float(usdt_available or 0.0) - float(_CYCLE_BUDGET.get("used_margin") or 0.0))
     if eq <= 0 or float(limit_px or 0.0) <= 0 or float(sl_px or 0.0) <= 0 or float(ct_val or 0.0) <= 0:
+        if is_range:
+            return False, 0.0, 0.0, "range_risk_budget_unavailable"
         return True, actual_sz, ai_margin, ""
 
     open_risk_r = estimate_portfolio_open_risk_r(
@@ -437,7 +474,11 @@ def _apply_phase2b_entry_risk_controls(
             max_risk_per_trade_usdt=MAX_RISK_PER_TRADE_USDT,
             pending_inst_ids=_CYCLE_BUDGET.get("pending_inst_ids"),
         )
-        corr_cap = float(os.getenv("ASTRA_MAX_CORRELATED_RISK_R") or MAX_PORTFOLIO_OPEN_RISK_R or 3.0)
+        _raw_corr = os.getenv("ASTRA_MAX_CORRELATED_RISK_R")
+        if _raw_corr not in (None, ""):
+            corr_cap = float(_raw_corr)
+        else:
+            corr_cap = float(trading_parameter("ASTRA_MAX_CORRELATED_RISK_R") or MAX_PORTFOLIO_OPEN_RISK_R or 1.8)
         if r_vals and corr_cap > 0:
             projected_corr = portfolio_correlated_risk_r(
                 [*r_vals, effective_scale],
@@ -814,7 +855,15 @@ def execute_entry_scan(*,
             continue
 
         range_plan = None
-        if not curr_pos and inst_id not in pending_inst_ids and current_environment().simulated and not _should_skip_demo_range_plan(ai_decision):
+        v2_range = ai_decision.get("playbook") == RANGE_PLAYBOOK and "llm_portfolio_v2" in (
+            ai_decision.get("schema_version"), ai_decision.get("strategy_mode"),
+        )
+        if v2_range:
+            if curr_pos:
+                _record_entry_diagnostic(f.get("name"), "gate", ai_conf, "range_requires_flat_position", inst_id=inst_id)
+                continue
+            entry_plan["range_setup_15m"] = f.get("range_setup_15m")
+        elif not curr_pos and inst_id not in pending_inst_ids and current_environment().simulated and not _should_skip_demo_range_plan(ai_decision):
             range_plan, range_reason = _demo_range_plan(f, ai_info, ai_decision, precision=prec)
             if range_reason:
                 _record_entry_diagnostic(f.get("name"), "gate", ai_conf, range_reason, inst_id=inst_id)
@@ -853,6 +902,13 @@ def execute_entry_scan(*,
             if 0 < ai_margin < min_unit_margin and usdt_available >= min_unit_margin:
                 if ai_margin >= min_unit_margin * 0.65:
                     ai_margin = round(min_unit_margin, 2)
+
+        # 首仓按 size_for_stop_risk/min_margin_for_1_lot 推导 f["sz"]；若模型报出的建议 margin_usdt
+        # 不足 1 张合约，不让 ai_margin 压垮本可成交的最小 1R 首仓手数（交由 size_for_decision 走 f["sz"]）。
+        if not curr_pos and ai_margin > 0 and ai_lever >= 1.0 and f.get("price", 0) > 0 and ct_val > 0 and float(f.get("sz") or 0.0) >= step_sz:
+            _one_lot_margin = (float(f["price"]) * float(ct_val) * step_sz) / float(ai_lever)
+            if ai_margin < _one_lot_margin:
+                ai_margin = 0.0
 
         # If AI planned margin & leverage, calculate custom contract size
         # （四道钳制的顺序见 scripts/trader/sizing.py —— 顺序换了会放大仓位）

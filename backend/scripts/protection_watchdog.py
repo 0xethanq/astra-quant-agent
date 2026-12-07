@@ -36,6 +36,7 @@ from scripts.trader.venue_protection import DEFAULT_RENEW_WITHIN_S, _expiry
 
 DATA_DIR = ROOT / "data"
 WATCHDOG_LOCK_FILE = DATA_DIR / ".protection_watchdog.lock"
+TRADER_LOCK_FILE = DATA_DIR / ".ai_factor_trader.lock"
 WATCHDOG_STATE_FILE = DATA_DIR / "protection_watchdog_state.json"
 POSITION_TRACKER_FILE = DATA_DIR / "position_trackers.json"
 
@@ -107,9 +108,10 @@ def _resolve_tp_sl_targets(
     algos: Iterable[Dict[str, Any]],
     pos_side: str,
 ) -> Tuple[float, float, Optional[float]]:
-    tp_px = safe_float((tracker or {}).get("takeProfitPx"), 0.0)
-    sl_px = safe_float((tracker or {}).get("stopLossPx"), 0.0)
-    tp1_raw = (tracker or {}).get("scale_out_tp")
+    tr = tracker or {}
+    tp_px = safe_float(tr.get("takeProfitPx"), 0.0)
+    sl_px = safe_float(tr.get("trailingStopPx") or tr.get("initialStopPx") or tr.get("stopLossPx"), 0.0)
+    tp1_raw = tr.get("scale_out_tp")
     tp1_px = safe_float(tp1_raw, 0.0) if tp1_raw not in (None, "", 0) else 0.0
     if tp_px <= 0 or sl_px <= 0:
         for row in algos:
@@ -120,6 +122,20 @@ def _resolve_tp_sl_targets(
             if sl_px <= 0:
                 sl_px = safe_float(row.get("slTriggerPx"), 0.0)
     return tp_px, sl_px, (tp1_px if tp1_px > 0 else None)
+
+
+def _lookup_instrument_specs(inst_id: str) -> Tuple[int, float]:
+    try:
+        from scripts.instrument_pool import load_instruments
+
+        for item in load_instruments():
+            if isinstance(item, dict) and item.get("instId") == inst_id:
+                prec = int(item.get("precision", 4) or 4)
+                min_sz = safe_float(item.get("minSz"), 0.0)
+                return max(0, prec), max(0.0, min_sz)
+    except Exception:
+        pass
+    return 4, 0.0
 
 
 def _call_ensure_protection(
@@ -134,8 +150,18 @@ def _call_ensure_protection(
     tracker: Optional[Dict[str, Any]],
     simulated: bool,
 ) -> Tuple[bool, str]:
+    px_prec, leg_min_sz = _lookup_instrument_specs(inst_id)
+    try:
+        from scripts.risk_constants import SCALE_OUT_RATIO
+        so_ratio = float(SCALE_OUT_RATIO or 0.30)
+    except Exception:
+        so_ratio = 0.30
     candidates: Dict[str, Any] = {
         "tp1_px": tp1_px,
+        "scale_out_ratio": so_ratio,
+        "leg_min_sz": leg_min_sz,
+        "prec": px_prec,
+        "px_prec": px_prec,
         "legs_state": tracker,
         "simulated": simulated,
         "split_enabled": bool(tp1_px and tracker and tracker.get("scale_out_phase", 0) == 0),
@@ -203,7 +229,12 @@ def _renew_expiring_leg(
         if tp_px <= 0:
             tp_px = safe_float((tracker or {}).get("takeProfitPx"), 0.0)
         if sl_px <= 0:
-            sl_px = safe_float((tracker or {}).get("stopLossPx"), 0.0)
+            sl_px = safe_float(
+                (tracker or {}).get("trailingStopPx")
+                or (tracker or {}).get("initialStopPx")
+                or (tracker or {}).get("stopLossPx"),
+                0.0,
+            )
     if sl_px <= 0 and tp_px <= 0:
         return False, f"missing_trigger_px:{old_id}"
 
@@ -276,6 +307,10 @@ def run_protection_watchdog(
             sl_px: float,
             *,
             tp1_px: Any = None,
+            scale_out_ratio: float = 0.30,
+            leg_min_sz: float = 0.0,
+            prec: int = 4,
+            px_prec: Optional[int] = None,
             legs_state: Any = None,
             simulated: bool = False,
             split_enabled: bool = True,
@@ -292,6 +327,10 @@ def run_protection_watchdog(
                     rows, side, _float_or_zero=lambda v: safe_float(v, 0.0)
                 ),
                 tp1_px=tp1_px,
+                scale_out_ratio=scale_out_ratio,
+                leg_min_sz=leg_min_sz,
+                prec=prec,
+                px_prec=px_prec,
                 legs_state=legs_state,
                 simulated=simulated,
                 split_enabled=split_enabled,
@@ -337,7 +376,7 @@ def run_protection_watchdog(
             pos_side = "long" if safe_float(pos.get("pos"), 0.0) >= 0 else "short"
 
         if all_algos:
-            pos_algos = [r for r in all_algos if str(r.get("instId") or inst_id) == inst_id]
+            pos_algos = [r for r in all_algos if str(r.get("instId") or "") == inst_id]
         else:
             try:
                 pos_algos = okx_rest_mod.pending_algo_orders(inst_id, inst_type="SWAP") or []
@@ -433,6 +472,10 @@ def main() -> int:
     lock = NonBlockingFileLock(WATCHDOG_LOCK_FILE)
     if not lock.try_acquire():
         return 0
+    trader_lock = NonBlockingFileLock(TRADER_LOCK_FILE)
+    if not trader_lock.try_acquire():
+        lock.release()
+        return 0
     try:
         report = run_protection_watchdog()
         if report["repaired"] or report["renewed"] or report["errors"]:
@@ -443,6 +486,7 @@ def main() -> int:
             )
         return 0
     finally:
+        trader_lock.release()
         lock.release()
 
 

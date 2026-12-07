@@ -780,8 +780,8 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         f"   - 参考【量化共识度矩阵】：对方向共识度 ≥80% 且高置信度的标的优先批准，除非有重大系统性破位风险；对多空严重撕裂的标的审慎决策或观望；\n"
         f"   - 各席提案末尾附有标准报价单（标的|倾向|限价|止损|止盈|保证金|置信度|依据），请逐项横向对比后再裁决；"
         f"你批复的点位若与被采纳参谋报价单明显偏离，必须在 reasoning 中说明调整原因；\n"
-        f"   - 积极裁决原则：只要某席位提交的提案通过价格几何、R:R 硬底线（当前 {_ASTRA_MIN_RR:g}）与【本周期风险预算】核验且结构清晰，优先批准并填写 adopted_role；仅在明确触发硬风控违例或严重证据冲突时才判 WAIT / REJECT_ALL，严禁默认全员驳回消极避战；\n"
-        "   - 破除双向死锁：4H 强空头下 1H RSI 偏低（甚至 <32）时，严禁市价地板追空，但**允许且鼓励采纳上方 0.3~1.8×ATR 结构阻力位（EMA9/21、VWAP、前支撑转阻力）的反抽限价空单（SELL_SHORT 限价埋伏）**；4H 强多头下 1H RSI 偏高时对称处理（禁市价追多，鼓励下方回踩限价多单）。严禁把“结构位反抽/回踩限价挂单”误杀成“追单”！\n"
+        f"   - 审慎裁决原则：优先采纳至少两位交易员席位方向一致（或单席位高确定性且无风控/反向席位否决）、通过价格几何、R:R 硬底线（当前 {_ASTRA_MIN_RR:g}）与【本周期风险预算】核验的方案并填写 adopted_role；存在未化解多空分歧、硬风控违例或证据不足时判 WAIT / REJECT_ALL，宁缺毋滥；\n"
+        "   - 严禁盲目追单与限价埋伏核验：4H 强空头下 1H RSI 偏低（甚至 <32）时，严禁市价地板追空，**仅当存在清晰上方 0.3~1.8×ATR 结构阻力位（EMA9/21、VWAP、前支撑转阻力）且无 1H 底背离时，才可采纳反抽限价空单（SELL_SHORT 限价埋伏）**；4H 强多头下 1H RSI 偏高时对称处理（禁市价追多，仅在清晰下方支撑位且无顶背离时可采纳回踩限价多单）。\n"
         "   - 可达止盈原则：优先采纳止盈锚定在最近真实 1H/4H 结构位（1.8R~2.5R 区间）的方案，主动收窄虚高的天际线止盈，提高止盈兑现率；\n"
         f'   - decisions 必须是标的字典（如 "{_cio_btc_sym}"），且必须完整覆盖标的池全部标的，每个标的必须包含 "adopted_role" 字段：\n'
         "     * 采纳某位交易员方案时填写其 role_id（例如 \"trader_trend\"、\"trader_momentum\"、\"trader_quant\"）；\n"
@@ -811,7 +811,8 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
     if portfolio_v2:
         from scripts.brain.portfolio_v2 import PORTFOLIO_PLAN_V2_JSON_SCHEMA, build_v2_system_addendum
 
-        cio_system_prompt += build_v2_system_addendum()
+        if "PortfolioPlanV2 多体制与风险预算契约" not in cio_system_prompt:
+            cio_system_prompt += build_v2_system_addendum()
         response_format = {
             "type": "json_schema",
             "json_schema": {"name": "portfolio_plan_v2", "strict": False, "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA},

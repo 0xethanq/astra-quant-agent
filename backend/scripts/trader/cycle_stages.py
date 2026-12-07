@@ -76,6 +76,26 @@ def fetch_universe_and_manage_positions(*,
                             or ("short" in _tr_side and _tr_cur > _tr_ep)
                         )
                     )
+                    if not _tr_stop_loss and _tr_inst:
+                        try:
+                            import sys as _sys
+                            _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                            _okx = getattr(_aft_mod, "okx_rest", None) if _aft_mod is not None else None
+                            _hist_fn = getattr(_okx, "positions_history", None) if _okx is not None else None
+                            if callable(_hist_fn):
+                                _hist_rows = _hist_fn(inst_id=_tr_inst, limit=5) or []
+                                for _hr in _hist_rows:
+                                    if not isinstance(_hr, dict):
+                                        continue
+                                    _hr_side = str(_hr.get("posSide") or _hr.get("direction") or _tr_side).lower()
+                                    if _hr_side not in (_tr_side, "net", ""):
+                                        continue
+                                    _rpnl = float(_hr.get("realizedPnl") or _hr.get("pnl") or 0.0)
+                                    if _rpnl < 0:
+                                        _tr_stop_loss = True
+                                    break
+                        except Exception:
+                            pass
                     if _tr_stop_loss and _tr_inst and _tr_side in ("long", "short"):
                         import sys as _sys
                         _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")

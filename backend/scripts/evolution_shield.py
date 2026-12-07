@@ -469,7 +469,8 @@ def _review_candidates(texts, old, sample_size, strict, change_status=None):
             if strict:
                 raise ValueError(reason)
             continue
-        result.append(_new_lesson(text, sample_size))
+        # 新产生的模型总结心法默认进入试用观察期（probation, 55.0分），经实盘验证后再转正，防止未经检验规则立刻主导开仓
+        result.append(_new_lesson(text, sample_size, initial_status="probation", health_score=55.0))
     # Preserve disabled tombstones even when omitted by a model or legacy editor.
     result.extend(copy.deepcopy(i) for i in old if not i["enabled"] and i["rule_text"].strip() not in seen)
     # REVISE/INVALIDATE 下，未被复述的启用心法保留为停用存档（enabled=False）

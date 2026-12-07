@@ -22,11 +22,11 @@ def _match_row(row: Dict[str, Any], *, setup_type: Optional[str], symbol: Option
         return False
     if setup_type:
         r_setup = str(row.get("setup_type") or (row.get("thesis_card") or {}).get("setup_type") or "").strip().upper()
-        if r_setup and r_setup != str(setup_type).strip().upper():
+        if r_setup != str(setup_type).strip().upper():
             return False
     if regime:
         r_reg = str(row.get("market_regime") or "").strip().upper()
-        if r_reg and r_reg != str(regime).strip().upper():
+        if r_reg != str(regime).strip().upper():
             return False
     if symbol:
         r_sym = str(row.get("inst") or row.get("name") or row.get("instId") or "").strip().upper()

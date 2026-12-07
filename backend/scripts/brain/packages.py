@@ -13,6 +13,12 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from astra_backend.editions import active_venue
+from scripts.factors.range_repricing import (
+    CONFIRMATION_WINDOW,
+    RANGE_WINDOW,
+    build_range_setup,
+    closed_range_bars,
+)
 
 # 行情取数失败可观测性：仅计数与每类首次告警，不改变取值行为
 try:                      # 以脚本方式运行（SCRIPTS_DIR 在 sys.path 上）
@@ -128,7 +134,7 @@ def _recompute_closed_fallback_metrics(
                     for i in range(1, len(closes))
                 ]
                 if len(tr_list) >= 14:
-                    pkg["atr_15m"] = round(sum(tr_list[-14:]) / 14, 4)
+                    pkg["atr_15m"] = round(sum(tr_list[-14:]) / 14, 8)
                     pkg["atr"] = pkg["atr_15m"]
                 diffs = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
                 gains = [d if d > 0 else 0 for d in diffs]
@@ -170,7 +176,7 @@ def _recompute_closed_fallback_metrics(
                     for i in range(1, len(closes_1h))
                 ]
                 if len(tr_list_1h) >= 14:
-                    pkg["atr_1h"] = round(sum(tr_list_1h[-14:]) / 14, 4)
+                    pkg["atr_1h"] = round(sum(tr_list_1h[-14:]) / 14, 8)
                     pkg["atr"] = pkg["atr_1h"]
                 diffs_1h = [closes_1h[i] - closes_1h[i - 1] for i in range(1, len(closes_1h))]
                 gains_1h = [d if d > 0 else 0 for d in diffs_1h]
@@ -255,7 +261,7 @@ def _enrich_pkg_structural_anchors(pkg: Dict[str, Any]) -> None:
                 from scripts.risk_constants import apply_atr_floor as _apply_atr_floor
             except ImportError:
                 from risk_constants import apply_atr_floor as _apply_atr_floor
-            _atr_eff = round(_apply_atr_floor(atr, px, str(pkg.get("tier") or "")), 4)
+            _atr_eff = round(_apply_atr_floor(atr, px, str(pkg.get("tier") or "")), 8)
             if _atr_eff > atr:
                 if float(pkg.get("atr_1h") or 0.0) > 0:
                     pkg["atr_1h_raw"] = float(pkg.get("atr_1h") or 0.0)
@@ -359,11 +365,11 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     except Exception as exc:
         note_failure("okx_ticker", exc)
 
-    # 2. 15M Candles (recent 24, about 6 hours) & Technical Indicators Calculation
+    # 2. 15M Candles & Technical Indicators Calculation
     try:
-        d = {"data": fetch_candles(inst_id, bar="15m", limit=24)}
+        d = {"data": fetch_candles(inst_id, bar="15m", limit=RANGE_WINDOW + CONFIRMATION_WINDOW + 1)}
         if d["data"]:
-            raw_candles = d["data"]
+            raw_candles, range_candles = d["data"][:24], d["data"]
             pkg["recent_15m"] = [[float(c[1]), float(c[2]), float(c[3]), float(c[4]), round(float(c[5]), 1)] for c in raw_candles[:12]]
 
             # Calculate 15M indicators
@@ -379,7 +385,7 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
                     tr = max(highs[i] - lows[i], abs(highs[i] - closes[i-1]), abs(lows[i] - closes[i-1]))
                     tr_list.append(tr)
                 if len(tr_list) >= 14:
-                    pkg["atr_15m"] = round(sum(tr_list[-14:]) / 14, 4)
+                    pkg["atr_15m"] = round(sum(tr_list[-14:]) / 14, 8)
                     pkg["atr"] = pkg["atr_15m"]
 
                 # RSI 15M
@@ -435,7 +441,7 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
                     tr = max(highs_1h[i] - lows_1h[i], abs(highs_1h[i] - closes_1h[i-1]), abs(lows_1h[i] - closes_1h[i-1]))
                     tr_list_1h.append(tr)
                 if len(tr_list_1h) >= 14:
-                    pkg["atr_1h"] = round(sum(tr_list_1h[-14:]) / 14, 4)
+                    pkg["atr_1h"] = round(sum(tr_list_1h[-14:]) / 14, 8)
                     pkg["atr"] = pkg["atr_1h"]  # Elevate primary ATR to 1H
 
                 diffs_1h = [closes_1h[i] - closes_1h[i-1] for i in range(1, len(closes_1h))]
@@ -557,6 +563,10 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     if _qf_meta:
         pkg.update(_qf_meta)
     pkg["data_quality"] = "valid" if required_market_data else "invalid"
+    as_of_ms = int(time.time() * 1000)
+    pkg["range_setup_15m"] = build_range_setup(
+        closed_range_bars(locals().get("range_candles"), as_of_ms=as_of_ms), as_of_ms=as_of_ms,
+    )
     _closed_4h_full = _recompute_closed_fallback_metrics(
         pkg,
         raw_15m=locals().get("raw_candles"),
@@ -816,6 +826,7 @@ def build_package_from_cached_sources(
         "structure_1h": structure_1h,
         "macro_4h": macro_4h,
         "market_regime": market_regime,
+        "range_setup_15m": prefetched_factor.get("range_setup_15m"),
         "smart_money": smart_money,
         "quant_factors": quant_factors,
         "recent_15m": [],

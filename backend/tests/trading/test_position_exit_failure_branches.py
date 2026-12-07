@@ -317,9 +317,9 @@ class ExitFailureBranchTest(unittest.TestCase):
 
     # ── 244-261 / 263-320：动能回撤止盈（多空对称）与空头整条链 ─────────────
     def test_long_momentum_pullback_exit(self):
-        """峰值利润 >= 2*ATR 后从高点回撤 >= 0.75*ATR ⇒ 动能止盈（多）。"""
-        rig = _Rig(floor=69000.0, high_water=71750.0)   # 峰值 1750 = 2.5*ATR
-        ok, detail, trackers, key = self._run(rig, _f(price=71200.0))   # 回撤 550
+        """峰值利润达标后从高点回撤 >= 1.4*ATR ⇒ 动能止盈（多）。"""
+        rig = _Rig(floor=69000.0, high_water=72500.0)   # 峰值 2500 >= 3.2*ATR
+        ok, detail, trackers, key = self._run(rig, _f(price=71400.0))   # 回撤 1100 >= 1.4*ATR(980)
         self.assertTrue(ok)
         self.assertEqual(detail, "已移动止盈")
         self.assertNotIn(key, trackers, "平仓确认后要清 tracker")
@@ -327,8 +327,8 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertFalse(rig.notifies, "本路径不得再发金额通知（改由台账路径）")
 
     def test_long_momentum_pullback_close_failure_keeps_the_position(self):
-        rig = _Rig(floor=69000.0, high_water=71750.0, close=(False, "交易所拒绝"))
-        ok, detail, trackers, key = self._run(rig, _f(price=71200.0))
+        rig = _Rig(floor=69000.0, high_water=72500.0, close=(False, "交易所拒绝"))
+        ok, detail, trackers, key = self._run(rig, _f(price=71400.0))
         self.assertFalse(ok)
         self.assertEqual(detail, "平仓失败")
         self.assertIn(key, trackers, "平仓失败 ⇒ 仓位还在 ⇒ tracker 必须保留")
@@ -347,10 +347,10 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertFalse(rig.notifies)
 
     def test_short_momentum_rebound_exit(self):
-        """峰值利润 >= 2*ATR 后从低点反弹 ⇒ 动能止盈（空）。"""
+        """峰值利润达标后从低点反弹 >= 1.4*ATR ⇒ 动能止盈（空）。"""
         rig = _Rig(floor=76000.0, side="short", low_water=67500.0, old_sl=71000.0)
         rig._pos = _pos(side="short", avgPx=70000.0)
-        ok, detail, trackers, key = self._run(rig, _f(price=68100.0))   # 反弹 600
+        ok, detail, trackers, key = self._run(rig, _f(price=68600.0))   # 反弹 1100 >= 1.4*ATR(980)
         self.assertTrue(ok)
         self.assertEqual(detail, "已移动止盈")
         self.assertNotIn(key, trackers)
@@ -372,7 +372,7 @@ class ExitFailureBranchTest(unittest.TestCase):
         rig = _Rig(floor=76000.0, side="short", low_water=67500.0, old_sl=71000.0,
                    close=(False, "交易所拒绝"))
         rig._pos = _pos(side="short", avgPx=70000.0)
-        ok, detail, trackers, key = self._run(rig, _f(price=68100.0))
+        ok, detail, trackers, key = self._run(rig, _f(price=68600.0))
         self.assertFalse(ok)
         self.assertEqual(detail, "平仓失败")
         self.assertIn(key, trackers)
@@ -416,18 +416,18 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertIn(key, trackers)
 
     def test_chop_regime_adaptive_breakeven_trigger(self):
-        """震荡市敏捷保本：浮盈达 0.95x ATR 启动保本，低于 0.70x ATR 噪音不误推保本。"""
-        # 现价 70050，avgPx 70000，ATR 800。浮盈 0.70*ATR (560) 不应过早推保本
+        """震荡市保本门槛（1.40x ATR）：低于 1.0x ATR 噪音不误推保本，达标后回落穿保本线触发锁利退出。"""
+        # 现价 70050，avgPx 70000，ATR 800。浮盈 1.0*ATR (800) < 1.40*ATR(1120) 不应过早推保本
         f_chop_noise = _f(price=70050.0, atr=800.0, market_regime="CHOP")
         rig_noise = _Rig(floor=70210.0, stage_desc="🛡️ 保本一档(+0.3%)", old_sl=68000.0,
-                         high_water=70560.0)
+                         high_water=70800.0)
         ok_n, detail_n, _, _ = self._run(rig_noise, f_chop_noise)
         self.assertFalse(ok_n)
 
-        # high_water 达 71040 (浮盈 1.30*ATR >= 1.25*ATR) 后回落穿保本线 → 触发锁利退出
+        # high_water 达 71280 (浮盈 1.60*ATR >= 1.40*ATR) 后回落穿保本线 → 触发锁利退出
         f_chop = _f(price=70050.0, atr=800.0, market_regime="CHOP")
         rig = _Rig(floor=70210.0, stage_desc="🛡️ 保本一档(+0.3%)", old_sl=68000.0,
-                    high_water=71040.0)
+                    high_water=71280.0)
         ok, detail, trackers, key = self._run(rig, f_chop)
         self.assertTrue(ok)
         self.assertEqual(detail, "已阶梯锁利")

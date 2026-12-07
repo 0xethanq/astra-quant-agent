@@ -169,8 +169,8 @@ def compute_instrument_factors(
                 except ImportError:
                     from risk_constants import apply_atr_floor as _apply_atr_floor
                 atr_1h = _apply_atr_floor(atr_1h_raw, factors["price"], str(item.get("tier") or ""))
-                factors["volatility_channel"]["atr_1h_raw"] = round(atr_1h_raw, 4)
-                factors["volatility_channel"]["atr_1h"] = round(atr_1h, 4)
+                factors["volatility_channel"]["atr_1h_raw"] = round(atr_1h_raw, 8)
+                factors["volatility_channel"]["atr_1h"] = round(atr_1h, 8)
                 if factors["price"] > 0:
                     factors["volatility_channel"]["atr_1h_pct"] = round(atr_1h / factors["price"] * 100, 2)
         else:
@@ -232,6 +232,7 @@ def compute_instrument_factors(
                     "donchian_low_60_4h",
                     "tp_resistance_4h",
                     "tp_support_4h",
+                    "trend_guard_4h",
                 ):
                     if _f4h.get(_tk) is not None:
                         factors["trend_momentum"][_tk] = _f4h[_tk]
@@ -352,7 +353,7 @@ def compute_instrument_factors(
                 options_block = qf.fetch_option_snapshot(f"{ccy}-USD", ccy) or None
                 basis_block = qf.fetch_quarterly_basis_inputs(ccy) or None
                 loan_block = qf.fetch_loan_rate_snapshot() or None
-        price_chg_1h_pct = 0.0
+        price_chg_1h_pct = None
         if len(closes_1h) >= 2 and closes_1h[-2] > 0:
             price_chg_1h_pct = (closes_1h[-1] - closes_1h[-2]) / closes_1h[-2] * 100.0
         qf.apply_derivatives_tier(

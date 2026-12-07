@@ -284,7 +284,7 @@ def freeze_draft(draft: StrategyDraft) -> dict:
     if draft.position_handoff == "isolate_legacy":
         spec.pop("position_handoff", None)
     if draft.mode == "llm_portfolio_v2" and draft.counter_4h_policy is None:
-        spec["counter_4h_policy"] = "llm_decides"
+        spec["counter_4h_policy"] = "strict_4h"
     elif draft.counter_4h_policy is None:
         spec.pop("counter_4h_policy", None)
     if draft.wakeup_policy is None:
@@ -296,7 +296,9 @@ def freeze_draft(draft: StrategyDraft) -> dict:
     if not draft.council_enabled:
         spec.pop("council_enabled", None)
     spec["name"] = draft.name.strip()
-    spec["cadence_minutes"] = draft.cadence_minutes or (15 if is_discretionary else 240)
+    spec["cadence_minutes"] = draft.cadence_minutes or (
+        60 if draft.mode == "llm_portfolio_v2" else (15 if is_discretionary else 240)
+    )
     spec["exit_policy"] = draft.exit_policy or ("managed" if is_discretionary else "chandelier")
     if draft.mode != "quant":
         from astra_backend.llm_manager import get_active_llm_runtime

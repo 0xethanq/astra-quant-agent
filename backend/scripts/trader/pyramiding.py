@@ -20,8 +20,21 @@ def pyramiding_gate(*, is_long, f, pos_upl, pos_upl_ratio, pos_avg_px, curr_marg
     # 会 `UnboundLocalError`（长/空两处 facade 仍各自保留同名初值，行为不变）。
     allow_entry = False
     is_scale_in = False
+    cur_px = float((f or {}).get("price") or 0.0)
     if is_long:
-        is_profit_or_breakeven = (pos_upl > 0 and pos_upl_ratio >= min_scale_in_profit_ratio) or (trailing_sl > 0 and trailing_sl >= pos_avg_px)
+        unlev_profit_ratio = (
+            (cur_px - pos_avg_px) / pos_avg_px
+            if (cur_px > 0 and pos_avg_px > 0)
+            else 0.0
+        )
+        # Require BOTH unleveraged price move >= min_scale_in_profit_ratio AND trailing SL already at/above breakeven.
+        is_profit_or_breakeven = (
+            pos_upl > 0
+            and unlev_profit_ratio >= min_scale_in_profit_ratio
+            and trailing_sl > 0
+            and pos_avg_px > 0
+            and trailing_sl >= pos_avg_px
+        )
         planned_margin = ai_margin if ai_margin > 0 else (actual_sz * ct_val * f["price"] / max(1.0, ai_lever))
         within_margin_cap = (curr_margin + planned_margin) <= asset_margin_cap
 
@@ -45,7 +58,18 @@ def pyramiding_gate(*, is_long, f, pos_upl, pos_upl_ratio, pos_avg_px, curr_marg
                 print(f"[Pyramiding 拦截] {f['name']} 动能衰竭或持仓量已在反向瓦解 (MACD加速度={c_accel:+.2f}, OI四象限={oi_quadrant or '--'})，禁止追多加仓")
 
     else:
-        is_profit_or_breakeven = (pos_upl > 0 and pos_upl_ratio >= min_scale_in_profit_ratio) or (trailing_sl > 0 and trailing_sl <= pos_avg_px)
+        unlev_profit_ratio = (
+            (pos_avg_px - cur_px) / pos_avg_px
+            if (cur_px > 0 and pos_avg_px > 0)
+            else 0.0
+        )
+        is_profit_or_breakeven = (
+            pos_upl > 0
+            and unlev_profit_ratio >= min_scale_in_profit_ratio
+            and trailing_sl > 0
+            and pos_avg_px > 0
+            and trailing_sl <= pos_avg_px
+        )
         planned_margin = ai_margin if ai_margin > 0 else (actual_sz * ct_val * f["price"] / max(1.0, ai_lever))
         within_margin_cap = (curr_margin + planned_margin) <= asset_margin_cap
 

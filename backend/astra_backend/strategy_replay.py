@@ -17,6 +17,15 @@ from astra_backend.sandbox.replay import PointInTimeReplayEngine
 from astra_backend.trading_settings import config_path
 from astra_backend.strategy_workbench import ROOT, get_version, resolve_strategy_model
 from scripts.factors.dual_engine import TREND_GUARD_V1, compute_4h_features
+from scripts.factors.range_repricing import (
+    CONFIRMATION_WINDOW,
+    RANGE_PLAYBOOK,
+    RANGE_WINDOW,
+    build_range_setup,
+    closed_range_bars,
+    range_pending_reason,
+    range_price_valid,
+)
 from scripts.factors.strategy_rules import evaluate_rule_pool
 from scripts.order_risk import validate_quote_geometry_and_rr
 from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
@@ -440,6 +449,7 @@ def build_orders_from_v2_plan(
                     "stop_loss_price": pm_item.get("suggested_sl_price"),
                     "take_profit_price": pm_item.get("suggested_tp2_price"),
                     "tp1_px": pm_item.get("suggested_tp1_price"),
+                    "tighten_only": pm_act in {"UPDATE_SL", "UPDATE_SL_TP"},
                 })
 
     active_open_orders = [
@@ -511,6 +521,10 @@ def build_orders_from_v2_plan(
         style = str(d.get("execution_style") or "market_ioc").strip().lower()
         order_type = "post_only" if style == "post_only_maker" else ("limit" if style == "pullback_limit" else "market")
         price = p["price"]
+        range_setup = p.get("range_setup_15m") if d.get("playbook") == RANGE_PLAYBOOK else None
+        if range_setup and (base in live or not range_price_valid(range_setup, price, target=target)):
+            counts["range_entry_no_longer_valid"] += 1
+            continue
         if order_type == "market":
             exec_px = price
             if entry > 0:
@@ -553,7 +567,7 @@ def build_orders_from_v2_plan(
             pos["margin_locked"] for b, pos in live.items() if b not in closing_bases
         )
         free_margin -= sum(
-            o["contracts"] * o.get("ct_val", 1.0) * o["price"] / risk["leverage"]
+            o["contracts"] * o.get("ct_val", 1.0) * o["price"] / max(1.0, float(o.get("leverage") or risk["leverage"]))
             for o in new_orders
         )
         spec_dict = (instrument_specs or {}).get(base)
@@ -581,6 +595,7 @@ def build_orders_from_v2_plan(
             "lwm": exec_px,
             "distance": distance,
             "entry_regime": p.get("market_regime"),
+            **({"range_setup_15m": range_setup, "range_target": target} if range_setup else {}),
         }
         order_sig: dict[str, Any] = {
             "symbol": symbol,
@@ -599,6 +614,8 @@ def build_orders_from_v2_plan(
         }
         if order_type in ("limit", "post_only"):
             order_sig["expires_at_ms"] = timestamp_ms + cadence_ms * 2
+        if range_setup:
+            order_sig["expires_at_ms"] = range_setup["confirmed_ms"] + CONFIRMATION_WINDOW * BAR_MS
         new_orders.append(order_sig)
 
     if trace_entry is not None:
@@ -681,6 +698,11 @@ def _run_version(
             features = compute_4h_features(history[max(0, close_idx - 100):close_idx], exclude_live_bar=False)
             price = float(minutes[symbol][row_idx][4])
             recent_15m = minutes[symbol][max(0, row_idx - 11):row_idx + 1]
+            range_fields = {}
+            if is_v2:
+                start_idx = max(0, row_idx + 1 - RANGE_WINDOW - CONFIRMATION_WINDOW)
+                range_bars = closed_range_bars(minutes[symbol][start_idx:row_idx + 1], as_of_ms=as_of)
+                range_fields["range_setup_15m"] = build_range_setup(range_bars, as_of_ms=as_of)
             macro_4h, structure_1h, market_regime = _derive_short_term_regime(features, recent_15m, price)
             oi_rows = [r for r in oi_data.get(symbol, ()) if int(r.get("ts_ms") or 0) <= as_of]
             oi_usd = float(oi_rows[-1]["oi_usd"]) if oi_rows else None
@@ -692,10 +714,11 @@ def _run_version(
                 "askPx": round(price * 1.0002, 6),
                 "features_4h": features,
                 "recent_15m": recent_15m,
+                **range_fields,
                 "precision": 8,
                 "name": canonical_base(symbol),
                 "atr_4h": features.get("atr_4h"),
-                "atr_1h": features.get("atr_4h"),
+                "atr_1h": round(float(features["atr_4h"]) * 0.5, 8) if features.get("atr_4h") is not None else None,
                 "macro_4h": macro_4h,
                 "structure_1h": structure_1h,
                 "market_regime": market_regime,
@@ -747,6 +770,18 @@ def _run_version(
             progress(step_count)
         as_of = timestamp + BAR_MS
         live = {p["base"]: p for p in adapter.positions()}
+        if is_v2:
+            row_idx = (timestamp - _ms(request.start)) // BAR_MS
+            for order in _list_open_orders(adapter):
+                base, symbol = order.get("base"), order.get("instId")
+                entry_plan = owned.get(base, {})
+                setup = entry_plan.get("range_setup_15m")
+                if setup and range_pending_reason(
+                    setup, minutes.get(symbol, ())[row_idx:row_idx + 1],
+                    target=entry_plan["range_target"], as_of_ms=as_of,
+                ):
+                    adapter.cancel_order(symbol, order_id=order["order_id"])
+                    decisions["range_pending_cancelled"] += 1
         if version.get("exit_policy") == "chandelier":
             for base, position in live.items():
                 if base not in owned or "distance" not in owned[base] or owned[base]["distance"] <= 0:
