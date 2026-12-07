@@ -108,7 +108,10 @@ PORTFOLIO_PLAN_V2_JSON_SCHEMA: Dict[str, Any] = {
             "type": "object",
             "additionalProperties": {
                 "type": "object",
-                "required": ["action", "confidence"],
+                # 约束解码下未列入 required 的字段会被整段省略（实测 deepseek-v4.1 通过 json_schema 时
+                # stop_loss_price 直接不输出 ⇒ 几何校验拿到 sl=0.0 而误杀整份计划）。
+                # 价格三件套必须由模型显式给出；WAIT 仍按契约填 0.0。
+                "required": ["action", "confidence", "entry_price", "stop_loss_price", "take_profit_price"],
                 "properties": {
                     "action": {"type": "string", "enum": ["BUY_LONG", "SELL_SHORT", "WAIT"]},
                     "entry_watches": ENTRY_WATCHES_SCHEMA,

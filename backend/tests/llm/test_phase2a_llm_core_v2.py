@@ -273,6 +273,11 @@ class PortfolioPlanV2ContractTests(unittest.TestCase):
         self.assertIn("wide_range_edge_below_4x_cost", norm_low["decisions"]["ETH-USDT-SWAP"]["summary_reason"])
         self.assertIn("PortfolioPlanV2", build_v2_system_addendum())
         self.assertIn("bad-snippet", build_validation_repair_prompt(["err1"], "bad-snippet"))
+        dec_schema = PORTFOLIO_PLAN_V2_JSON_SCHEMA["properties"]["decisions"]["additionalProperties"]
+        self.assertEqual(
+            dec_schema["required"],
+            ["action", "confidence", "entry_price", "stop_loss_price", "take_profit_price"],
+        )
 
 
 class TransportReviewHealthHardeningTests(unittest.TestCase):
