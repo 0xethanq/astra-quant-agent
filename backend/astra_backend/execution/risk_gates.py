@@ -33,6 +33,8 @@ def clamp_leverage(
         _inst_cap = float(decision.get("max_leverage") or 0.0)
     except (TypeError, ValueError):
         _inst_cap = 0.0
+    if not math.isfinite(float(leverage)):
+        leverage = float(min_leverage or 0.0) or 1.0
     _upper = float(max_leverage or 0.0) or leverage
     if _inst_cap > 0:
         _upper = min(_upper, _inst_cap)  # 池内单标的硬上限（tier 派生），比全局更严时生效
@@ -110,8 +112,9 @@ def check_total_exposure(
     same_side = 0.0
     #: 记录实际贡献同向敞口的场所集合，供风控拒单原因明细展示。
     contributing: List[str] = []
+    _target_asset = str(asset or "").strip().upper()
     for row in positions:
-        if str(row.get("base") or "").upper() != asset:
+        if str(row.get("base") or "").strip().upper() != _target_asset:
             continue
         row_side = str(row.get("side") or "").lower()
         row_action = "buy" if row_side in ("long", "buy") else "sell" if row_side in ("short", "sell") else ""

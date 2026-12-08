@@ -34,10 +34,12 @@ def quantize_size(raw_sz: float, min_sz: float) -> float:
     return round(math.floor(raw / step + 1e-9) * step, 10)
 
 
-def max_size_within_margin(usdt_available: float, leverage: float, price: float, ct_val: float, min_sz: float) -> float:
+def max_size_within_margin(usdt_available: Optional[float], leverage: float, price: float, ct_val: float, min_sz: float) -> float:
     """可用余额硬顶：单笔保证金不得超过可用余额的 MAX_MARGIN_EQUITY_RATIO，超出部分直接砍掉。"""
-    if not usdt_available or usdt_available <= 0 or price <= 0 or ct_val <= 0:
+    if usdt_available is None or price <= 0 or ct_val <= 0:
         return float("inf")
+    if float(usdt_available) <= 0:
+        return 0.0
     max_margin = float(usdt_available) * rc.MAX_MARGIN_EQUITY_RATIO
     raw = (max_margin * max(1.0, float(leverage or 1.0))) / (float(price) * float(ct_val))
     return quantize_size(raw, min_sz)

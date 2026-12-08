@@ -123,7 +123,7 @@ def reconcile_reservation_ledger(
                     live_intent_ids.add(intent)
                 continue
             if utc_age_seconds(row.get("updated_at"), now_utc) < ttl:
-                continue  # 新周期意图（本周期刚预留/成交在途）：未到对账窗口
+                continue  # 新周期意图（本周期刚预留/成交在途）：未到对账窗口（不释放，但允许 recovery 标 pending_cleanup）
             mgr.release(str(row.get("account_key") or ""), intent,
                         state=state_closed)
             released_n += 1
@@ -133,7 +133,10 @@ def reconcile_reservation_ledger(
             print(f"[预留对账] warn 单条释放失败（下周期重试）{row.get('intent_id')}: {exc}")
     if hasattr(mgr, "recovery"):
         try:
-            mgr.recovery(live_intent_ids)
+            try:
+                mgr.recovery(live_intent_ids, environment=environment)
+            except TypeError:
+                mgr.recovery(live_intent_ids)
         except Exception:
             pass
     if released_n:

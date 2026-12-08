@@ -239,11 +239,18 @@ def run_stage5_reversal_reeval(
         parsed = json.loads(_strip_json(raw_content))
         if not isinstance(parsed, dict) or parsed.get("schema_version") != PORTFOLIO_V2_SCHEMA_VERSION:
             raise ValueError("Stage 5 requires PortfolioPlanV2")
+        import scripts.risk_constants as _rc
+        _s5_min_lev = max(1, int(round(float(_rc.MIN_LEVERAGE or 1))))
+        _s5_max_lev = max(_s5_min_lev, int(round(float(_rc.MAX_LEVERAGE or 5))))
+        _s5_min_rr = round(min(1.2, max(1.0, float(_rc.MIN_RISK_REWARD_RATIO or 1.2))), 2)
         norm, errors = validate_and_normalize_portfolio_plan_v2(
             parsed,
             packages=sub_packages,
             active_inst_ids=set(),
             usdt_available=usdt_available,
+            min_leverage=_s5_min_lev,
+            max_leverage=_s5_max_lev,
+            min_net_rr=_s5_min_rr,
             strict_v2=True,
         )
         if errors:

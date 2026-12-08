@@ -446,9 +446,7 @@ def _apply_phase2b_entry_risk_controls(
     eq = resolve_account_equity_usdt(float(usdt_available or 0.0), all_factors=all_factors)
     avail_rem = max(0.0, float(usdt_available or 0.0) - float(_CYCLE_BUDGET.get("used_margin") or 0.0))
     if eq <= 0 or float(limit_px or 0.0) <= 0 or float(sl_px or 0.0) <= 0 or float(ct_val or 0.0) <= 0:
-        if tier or is_range:
-            return False, 0.0, 0.0, "entry_risk_budget_unavailable" if tier else "range_risk_budget_unavailable"
-        return True, actual_sz, ai_margin, ""
+        return False, 0.0, 0.0, "range_risk_budget_unavailable" if is_range else "entry_risk_budget_unavailable"
 
     open_risk_r = estimate_portfolio_open_risk_r(
         all_factors=all_factors,
@@ -514,8 +512,8 @@ def _apply_phase2b_entry_risk_controls(
                         f"组合相关性联合在险风险超限 ({projected_corr:.2f}R > {corr_cap:g}R)",
                     )
                 effective_scale = lo
-    except Exception:
-        pass
+    except Exception as corr_exc:
+        return False, 0.0, 0.0, f"相关性风险核算失败（fail-closed）: {corr_exc}"
     m_cap = float(asset_margin_cap or 0.0)
     if avail_rem > 0:
         m_cap = min(m_cap, avail_rem) if m_cap > 0 else avail_rem

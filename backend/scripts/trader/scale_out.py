@@ -136,19 +136,53 @@ def execute_scale_out_if_eligible(
         expected_remaining = entry_sz * (1.0 - ratio)
         # 容差：腿的尺寸按 minSz 向下夹取，实际成交可能比理论值略小。
         if pos_sz <= expected_remaining + max(min_sz * 0.5, entry_sz * 0.001):
-            return _finalize_scale_out_after_leg_fill(
-                t, curr_pos=curr_pos, inst_id=inst_id, name=name, is_long=is_long,
-                pos_side=pos_side, entry_px=entry_px, cur_px=cur_px, pos_sz=pos_sz,
-                entry_sz=entry_sz, ratio=ratio, px_prec=px_prec,
-                timestamp_full=timestamp_full, executed_actions=executed_actions,
-                record_trade=record_trade, notify_trade_close=notify_trade_close,
-                close_fee=close_fee, close_trade_payload=close_trade_payload,
-                TAKER_FEE_RATE=TAKER_FEE_RATE,
-                ensure_cloud_position_protection=ensure_cloud_position_protection,
-                okx_rest=okx_rest,
-                ct_val=ct_val,
-                min_sz=min_sz,
+            # 防止手动减亏 / REDUCE_PARTIAL 导致持仓量下降被误判为 TP1 成交（并把止损推到现价错侧引发即刻止损）：
+            # 仅当价格或极值水位确曾触及盈利侧（或接近 TP1），且当前不在深度亏损侧时才按 TP1 腿成交收尾。
+            _tp1_check = float(t.get("scale_out_tp") or 0.0)
+            _wm_px = float((t.get("highWaterMark") if is_long else t.get("lowWaterMark")) or 0.0)
+            _best_px = max(cur_px, _wm_px) if is_long else (min(cur_px, _wm_px) if _wm_px > 0 else cur_px)
+            _reached_tp1 = (
+                _tp1_check > 0 and _best_px > 0 and (
+                    (_best_px >= _tp1_check * 0.997) if is_long else (_best_px <= _tp1_check * 1.003)
+                )
             )
+            _in_profit_side = (
+                entry_px > 0 and cur_px > 0 and (
+                    (cur_px > entry_px) if is_long else (cur_px < entry_px)
+                )
+            )
+            _tp1_leg_filled = False
+            if _tp1_check <= 0:
+                _tp1_leg_filled = _in_profit_side
+            elif _reached_tp1:
+                _tp1_leg_filled = True
+            elif _in_profit_side and isinstance(t.get("leg_algo_ids"), dict) and t["leg_algo_ids"].get("tp1"):
+                # 若曾登记 TP1 算法单 ID，核验它是否已不在挂单列表（且当前仍处于盈利侧）
+                try:
+                    _live_ids = {
+                        str(o.get("algoId") or "")
+                        for o in (okx_rest.pending_algo_orders(inst_id) or [])
+                        if isinstance(o, dict) and o.get("algoId")
+                    }
+                    _tp1_leg_filled = str(t["leg_algo_ids"]["tp1"]) not in _live_ids
+                except Exception:
+                    _tp1_leg_filled = False
+            if _tp1_leg_filled:
+                return _finalize_scale_out_after_leg_fill(
+                    t, curr_pos=curr_pos, inst_id=inst_id, name=name, is_long=is_long,
+                    pos_side=pos_side, entry_px=entry_px, cur_px=cur_px, pos_sz=pos_sz,
+                    entry_sz=entry_sz, ratio=ratio, px_prec=px_prec,
+                    timestamp_full=timestamp_full, executed_actions=executed_actions,
+                    record_trade=record_trade, notify_trade_close=notify_trade_close,
+                    close_fee=close_fee, close_trade_payload=close_trade_payload,
+                    TAKER_FEE_RATE=TAKER_FEE_RATE,
+                    ensure_cloud_position_protection=ensure_cloud_position_protection,
+                    okx_rest=okx_rest,
+                    ct_val=ct_val,
+                    min_sz=min_sz,
+                )
+            # 非 TP1 触发的减仓（例如手动减亏）：同步更新基准张数，避免误记假盈利与错移保本止损
+            t["entry_sz"] = pos_sz
 
     # 2. 计算或复用已冻结的首批止盈目标价位 TP1（与交易所保护腿保持同源，见 tp1.py）
     from scripts.trader.tp1 import freeze_tp1, format_trigger_text
@@ -432,15 +466,18 @@ def _finalize_scale_out_after_leg_fill(
     _r_dist_leg = abs(entry_px - _init_sl_leg) if (_init_sl_leg > 0 and entry_px > 0) else 0.0
     breakeven_cushion = max(0.0030 * entry_px, 0.20 * _r_dist_leg)
     breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
+    # 严禁将保本止损移到现价错侧（多单 sl >= cur_px 或空单 sl <= cur_px 会立刻市价止损）
+    _sl_safe_side = cur_px <= 0 or ((breakeven_sl < cur_px) if is_long else (breakeven_sl > cur_px))
+    effective_sl = breakeven_sl if _sl_safe_side else float(t.get("trailingStopPx") or t.get("initialStopPx") or breakeven_sl)
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
     if ensure_cloud_position_protection and take_profit_px > 0:
         try:
-            ensure_cloud_position_protection(inst_id, pos_side, pos_sz, take_profit_px, breakeven_sl, px_prec=px_prec)
+            ensure_cloud_position_protection(inst_id, pos_side, pos_sz, take_profit_px, effective_sl, px_prec=px_prec)
         except Exception as exc:
             print(f"[Scale-Out] 腿成交后云端保护更新异常: {exc}")
 
-    # 余仓止损同步：若交易所仍挂着已建立的余仓保护单，将止损触发价同步推进至保本位
-    if okx_rest:
+    # 余仓止损同步：仅在安全侧时将止损触发价同步推进至保本位
+    if okx_rest and _sl_safe_side:
         try:
             from scripts.trader.cloud_protection import sync_cloud_algo_stop
             sync_cloud_algo_stop(
@@ -453,7 +490,8 @@ def _finalize_scale_out_after_leg_fill(
     t["scale_out_phase"] = 1
     t["scale_out_tp"] = None
     t["currentSz"] = pos_sz
-    t["trailingStopPx"] = breakeven_sl
+    if _sl_safe_side:
+        t["trailingStopPx"] = breakeven_sl
     t["scale_count"] = 999
     t["stage_desc"] = (f"已分批止盈{ratio*100:.0f}% (交易所侧腿成交 · 余仓保证金 "
                        f"~{round(pos_sz * _cv * cur_px / _lever, 2)}U · 保本止损 {breakeven_sl})")

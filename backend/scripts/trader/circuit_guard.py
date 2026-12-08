@@ -28,10 +28,12 @@ def check_black_swan_sentinel(*, fetch_candles_direct, news_sentiment_file: str)
         c_open = float(latest_c[1])
         c_close = float(latest_c[4])
         c_low = float(latest_c[3])
+        if c_open <= 0:
+            return True, "🚨 黑天鹅熔断：行情开盘价非正不可判定，不可判定=不放松，保守暂停新开仓"
         drop_pct = (c_close - c_open) / c_open * 100.0
         if drop_pct <= -3.0 or ((c_low - c_open) / c_open * 100.0 <= -4.0):
             return True, f"🚨 监测到 BTC 15M 级别发生断崖式暴跌插针 ({drop_pct:.2f}%)，触发全网黑天鹅紧急熔断！"
-    except (ValueError, TypeError, IndexError):
+    except (ValueError, TypeError, IndexError, ZeroDivisionError):
         # 行情形态不可判定同样不得放宽风控
         return True, "🚨 黑天鹅熔断：行情数据格式异常不可判定，不可判定=不放松，保守暂停新开仓"
 
@@ -75,8 +77,10 @@ def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_f
             return True, f"熔断状态文件损坏，安全暂停开仓: {e}"
 
     # 3. Daily Max Loss Limit Check from lifecycle ledger using Beijing close_time.
+    today_pnl = 0.0
+    _loss_cap = effective_daily_loss_limit(usdt_available)
     if os.path.exists(ledger_json_file):
-    # 当日亏损限额由独立风险闸门按当前资金环境聚合校验
+        # 当日亏损限额由独立风险闸门按当前资金环境聚合校验
         try:
             from astra_backend.execution.circuit_breaker import ledger_daily_closed_pnl
 
@@ -90,15 +94,18 @@ def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_f
             except Exception:
                 _mode = ""  # 环境不可判 → 保守全计（宁停不漏）
             today_pnl = ledger_daily_closed_pnl(ledger, _mode, today_str)
-            _loss_cap = effective_daily_loss_limit(usdt_available)
             if today_pnl < -_loss_cap:
                 return True, f"今日累计回撤 ({today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜按可用余额自适应)"
-            if open_positions:
-                from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
-                mtm_pnl = compute_mtm_daily_drawdown_usdt(today_pnl, open_positions)
-                if mtm_pnl < -_loss_cap:
-                    return True, f"今日盯市回撤 ({mtm_pnl:.2f}U, 已实现 {today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜MTM)"
         except Exception as e:
             return True, f"日亏损风控数据读取失败，安全暂停开仓: {e}"
+
+    if open_positions:
+        try:
+            from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
+            mtm_pnl = compute_mtm_daily_drawdown_usdt(today_pnl, open_positions)
+            if mtm_pnl < -_loss_cap:
+                return True, f"今日盯市回撤 ({mtm_pnl:.2f}U, 已实现 {today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜MTM)"
+        except Exception as e:
+            return True, f"MTM 日亏损风控核算失败，安全暂停开仓: {e}"
 
     return False, ""

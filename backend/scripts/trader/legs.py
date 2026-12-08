@@ -142,27 +142,48 @@ def _close_to(a: Any, b: Any, *, tolerance_ratio: float = MATCH_TOLERANCE_RATIO)
     return abs(x - y) <= max(1e-12, abs(y) * tolerance_ratio)
 
 
-def legs_already_match(rows: Sequence[Dict[str, Any]], plan: Sequence[Dict[str, Any]],
-                       pos_side: str, *, size: Any = None, min_sz: float = 0.0) -> bool:
-    """判断现有挂单双腿是否已匹配目标几何与总持仓覆盖（幂等判据）。"""
+def _match_live_legs(rows: Sequence[Dict[str, Any]], plan: Sequence[Dict[str, Any]],
+                     pos_side: str, *, size: Any = None, min_sz: float = 0.0) -> Optional[List[Dict[str, Any]]]:
     live = _live_reduce_only_legs(rows, pos_side)
     if len(live) != len(plan):
-        return False
-    # TP 比对采用 0.05% 相对容差配对，兼容交易所按 tickSz 回显导致的微小尾差
+        return None
+    # TP 比对采用 0.05% 相对容差配对，并同时校验单腿尺寸避免 130% 孤儿腿被误判为已就位
     remaining = list(live)
+    matched: List[Dict[str, Any]] = []
+    sz_tol = max(float(min_sz or 0.0) * 1.05, 1e-6)
     for leg in plan:
-        hit = next((row for row in remaining
-                    if _close_to(row.get("tpTriggerPx"), leg["tp"])), None)
+        want_sz = float(leg.get("sz") or 0.0)
+        hit = next(
+            (
+                row for row in remaining
+                if _close_to(row.get("tpTriggerPx"), leg["tp"])
+                and (
+                    want_sz <= 0
+                    or abs(float(row.get("sz") or 0.0) - want_sz) <= max(sz_tol, want_sz * 0.05)
+                )
+            ),
+            None,
+        )
         if hit is None:
-            return False
+            return None
         remaining.remove(hit)
+        matched.append(hit)
     if min_sz and any(float(row.get("sz") or 0) < float(min_sz) - 1e-12 for row in live):
-        return False
+        return None
     total = sum(float(row.get("sz") or 0) for row in live)
     need = float(size) if size not in (None, "") else sum(float(leg["sz"]) for leg in plan)
-    # 覆盖住当前持仓即可（允许多覆盖一张：reduceOnly 由交易所按实际持仓封顶，
-    # 宁可多覆盖，也绝不留下没有保护的单张残片）。
-    return total >= need * (1.0 - MATCH_TOLERANCE_RATIO) - 1e-12
+    upper_tol = max(need * 0.05, float(min_sz or 0.0) * 1.05, 1e-6)
+    if total < need * (1.0 - MATCH_TOLERANCE_RATIO) - 1e-12:
+        return None
+    if total > need + upper_tol:
+        return None
+    return matched
+
+
+def legs_already_match(rows: Sequence[Dict[str, Any]], plan: Sequence[Dict[str, Any]],
+                       pos_side: str, *, size: Any = None, min_sz: float = 0.0) -> bool:
+    """判断现有挂单双腿是否已匹配目标几何、单腿比例与总持仓覆盖（幂等判据）。"""
+    return _match_live_legs(rows, plan, pos_side, size=size, min_sz=min_sz) is not None
 
 
 def sync_position_legs(inst_id: str, pos_side: str, size: Any, *,
@@ -203,12 +224,27 @@ def sync_position_legs(inst_id: str, pos_side: str, size: Any, *,
     except Exception as exc:
         return False, f"无法读取现有保护腿: {exc}"
 
-    if legs_already_match(rows, plan, pos_side, size=size, min_sz=min_sz):
+    matched_legs = _match_live_legs(rows, plan, pos_side, size=size, min_sz=min_sz)
+    if matched_legs is not None:
+        if state is not None and len(matched_legs) >= 2:
+            ids = [str(row.get("algoId") or "") for row in matched_legs]
+            if ids[0] and ids[1] and not state.get("leg_algo_ids"):
+                state["leg_algo_ids"] = {"tp1": ids[0], "tp2": ids[1]}
         return True, "双腿已就位（无需改动）"
 
     close_side = "sell" if pos_side == "long" else "buy"
     old_legs = _live_reduce_only_legs(rows, pos_side)
     placed: List[str] = []
+
+    def _rollback_partial_legs() -> None:
+        if placed:
+            try:
+                okx_rest.cancel_algo_orders(placed[:10], inst_id=inst_id)
+            except Exception:
+                if state is not None:
+                    stale_prev = list(state.get("leg_stale_ids") or [])
+                    state["leg_stale_ids"] = list(dict.fromkeys([*stale_prev, *placed]))
+
     try:
         for leg in plan:
             payload = leg_payload(leg)
@@ -223,10 +259,12 @@ def sync_position_legs(inst_id: str, pos_side: str, size: Any, *,
                 if row.get("algoId"):
                     placed.append(str(row["algoId"]))
     except Exception as exc:
-        # 挂腿失败：**保留**旧腿（先挂后撤的意义就在这里），如实返回失败。
+        # 第 2 腿失败时回滚已挂出的第 1 腿，避免残留 130% 孤儿腿；原有保护单保持不变。
+        _rollback_partial_legs()
         return False, f"双腿挂单失败（旧保护单保留）: {exc}"
 
     if len(placed) != len(plan):
+        _rollback_partial_legs()
         return False, f"双腿挂单回执不完整（{len(placed)}/{len(plan)}），旧保护单保留"
 
     # 登记"角色 → algoId"：这是 UPDATE_TP 认腿的**唯一可靠依据**

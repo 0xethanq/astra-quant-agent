@@ -264,13 +264,19 @@ class RiskReservationManager:
         }
 
     # ---- 重启恢复 ----
-    def recovery(self, known_open_intents: Optional[Iterable[str]] = None) -> dict:
+    def recovery(
+        self,
+        known_open_intents: Optional[Iterable[str]] = None,
+        *,
+        environment: Optional[str] = None,
+    ) -> dict:
         """从持久化库重建占用视图（进程重启后调用一次）。
 
         - known_open_intents=None：保守恢复——所有未释放预留继续全额占用
           （§6：不能假定本地追踪器消失 = 交易所仓位消失）；
         - 传入已知开放意图集合：占用中且不在集合内的标记 pending_cleanup，
-          **仍计入占用、不自动释放**，等人工/对账确认后显式 release。
+          **仍计入占用、不自动释放**，等人工/对账确认后显式 release；
+        - 传入 environment 时仅在当前环境内恢复，避免 demo/live 跨环境误伤。
         """
         with self._lock:
             conn = self._connect()
@@ -278,9 +284,17 @@ class RiskReservationManager:
                 open_set = ({str(i) for i in known_open_intents}
                             if known_open_intents is not None else None)
                 conn.execute("BEGIN IMMEDIATE")
-                rows = conn.execute(
-                    "SELECT id, intent_id, state FROM risk_reservations "
-                    "WHERE released = 0").fetchall()
+                if environment:
+                    rows = conn.execute(
+                        "SELECT id, intent_id, state FROM risk_reservations "
+                        "WHERE released = 0 AND environment = ?",
+                        (str(environment),),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT id, intent_id, state FROM risk_reservations "
+                        "WHERE released = 0"
+                    ).fetchall()
                 orphan_ids = []
                 for r in rows:
                     if open_set is not None and r["intent_id"] not in open_set \

@@ -43,12 +43,19 @@ def _accepts_kwarg(fn: Any, kw: str) -> bool:
 
 
 def _is_ambiguous_transport_error(exc: Exception) -> bool:
-    if isinstance(exc, urllib.error.HTTPError):
-        return exc.code in {500, 502, 503, 504}
-    if isinstance(exc, (TimeoutError, ConnectionError, urllib.error.URLError)):
-        return True
-    if getattr(exc, "status", 0) in {502, 503, 504} or str(getattr(exc, "code", "")) in {"-1006", "-1007"}:
-        return True
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, urllib.error.HTTPError):
+            return cur.code in {500, 502, 503, 504}
+        if isinstance(cur, (TimeoutError, ConnectionError, urllib.error.URLError)):
+            return True
+        if getattr(cur, "status", 0) in {500, 502, 503, 504}:
+            return True
+        if str(getattr(cur, "code", "")).lower() in {"network", "-1006", "-1007"}:
+            return True
+        cur = cur.__cause__ or cur.__context__
     msg = str(exc or "").lower()
     if any(tok in msg for tok in ("scode", "invalid", "insufficient", "400 ", "510")):
         return False
@@ -56,7 +63,10 @@ def _is_ambiguous_transport_error(exc: Exception) -> bool:
         tok in msg
         for tok in (
             "timeout", "timed out", "connection reset", "remote end closed",
+            "remotedisconnected", "incompleteread", "ssleoferror",
+            "brokenpipeerror", "broken pipe", "connectionabortederror",
             "-1006", "-1007", "http 500", "http 502", "http 503", "http 504",
+            "http error 500", "http error 502", "http error 503", "http error 504",
             "502 bad gateway", "503 service", "504 gateway",
         )
     )
@@ -85,11 +95,12 @@ def _shared_venue_entry_gate(*, venue: str, asset: str, action: str,
         return False, f"入场闸门不可用（fail-closed 拒单）: {exc}"
 
     env_name = str(getattr(current_environment(), "mode", "") or "") or None
-    ad = None
     try:
         ad = get_adapter(target, environment=env_name)
     except Exception as exc:
-        print(f"[入场闸门] warn {target.upper()} 适配器不可用，跳过持仓/模式探针: {exc}")
+        return False, f"入场闸门适配器不可用（fail-closed 拒单）: {exc}"
+    if ad is None:
+        return False, f"入场闸门适配器不可用（fail-closed 拒单）: {target}"
 
     caps = getattr(ad, "capabilities", None)
     declared = tuple(getattr(caps, "position_modes", ()) or ())

@@ -147,10 +147,12 @@ def check_black_swan_sentinel(fetch_candles_fn=None) -> Tuple[bool, str]:
         c_open = float(latest_c[1])
         c_close = float(latest_c[4])
         c_low = float(latest_c[3])
+        if c_open <= 0:
+            return True, "🚨 黑天鹅熔断：行情开盘价非正不可判定，不可判定=不放松，保守暂停新开仓"
         drop_pct = (c_close - c_open) / c_open * 100.0
         if drop_pct <= -3.0 or ((c_low - c_open) / c_open * 100.0 <= -4.0):
             return True, f"🚨 监测到 BTC 15M 级别发生断崖式暴跌插针 ({drop_pct:.2f}%)，触发全网黑天鹅紧急熔断！"
-    except (ValueError, TypeError, IndexError):
+    except (ValueError, TypeError, IndexError, ZeroDivisionError):
         return True, "🚨 黑天鹅熔断：行情数据格式异常不可判定，不可判定=不放松，保守暂停新开仓"
 
     if NEWS_SENTIMENT_FILE.exists():
@@ -190,6 +192,8 @@ def is_circuit_breaker_active(
         except Exception as e:
             return True, f"熔断状态文件损坏，安全暂停开仓: {e}"
 
+    today_pnl = 0.0
+    _loss_cap = effective_daily_loss_limit(usdt_available)
     if LEDGER_JSON_FILE.exists():
         # 日亏损熔断仅基于台账当日盈亏，不因同步状态失败停用开仓
         try:
@@ -203,16 +207,19 @@ def is_circuit_breaker_active(
             except Exception:
                 _mode = ""  # 环境不可判 → ledger_daily_closed_pnl 保守全计
             today_pnl = ledger_daily_closed_pnl(ledger, _mode, today_str)
-            _loss_cap = effective_daily_loss_limit(usdt_available)
             if today_pnl < -_loss_cap:
                 return True, f"今日累计回撤 ({today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜按可用余额自适应)"
-            if open_positions:
-                from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
-                mtm_pnl = compute_mtm_daily_drawdown_usdt(today_pnl, open_positions)
-                if mtm_pnl < -_loss_cap:
-                    return True, f"今日盯市回撤 ({mtm_pnl:.2f}U, 已实现 {today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜MTM)"
         except Exception as e:
             return True, f"日亏损风控数据读取失败，安全暂停开仓: {e}"
+
+    if open_positions:
+        try:
+            from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
+            mtm_pnl = compute_mtm_daily_drawdown_usdt(today_pnl, open_positions)
+            if mtm_pnl < -_loss_cap:
+                return True, f"今日盯市回撤 ({mtm_pnl:.2f}U, 已实现 {today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜MTM)"
+        except Exception as e:
+            return True, f"MTM 日亏损风控核算失败，安全暂停开仓: {e}"
 
     return False, ""
 
@@ -224,15 +231,19 @@ def check_ws_stream_alerts(max_age_seconds: float = 180.0) -> Tuple[bool, str]:
         return False, ""
     try:
         with open(ws_path, "r", encoding="utf-8") as wf:
-            ws_data = json.load(wf) or {}
+            ws_data = json.load(wf)
+        if not isinstance(ws_data, dict):
+            return True, "🚨 WS实时旁车状态格式损坏，安全暂停开仓"
         for al in ws_data.get("alerts") or ():
             if not isinstance(al, dict):
                 continue
             al_ts_s = float(al.get("ts_ms") or 0.0) / 1000.0
             if al_ts_s > 0 and (time.time() - al_ts_s) <= max_age_seconds:
                 return True, f"🚨 WS实时旁车黑天鹅拦截: {al.get('detail') or al.get('type')}"
-    except Exception:
-        pass
+    except FileNotFoundError:
+        return False, ""
+    except Exception as exc:
+        return True, f"🚨 WS实时旁车状态损坏不可判定（fail-closed）: {exc}"
     return False, ""
 
 
@@ -250,19 +261,21 @@ def is_mtm_circuit_breaker_active(
     active, reason = is_circuit_breaker_active(usdt_available=usdt_available, fetch_candles_fn=fetch_candles_fn)
     if active:
         return True, reason
-    if open_positions is not None and LEDGER_JSON_FILE.exists():
+    if open_positions is not None:
         try:
-            with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
-                ledger = json.load(f)
-            tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-            today_str = datetime.datetime.now(tz_bj).strftime("%Y-%m-%d")
-            try:
-                from scripts.okx_runtime import current_environment
-                _mode = str(current_environment().mode or "")
-            except Exception:
-                _mode = ""
+            today_realized = 0.0
+            if LEDGER_JSON_FILE.exists():
+                with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
+                    ledger = json.load(f)
+                tz_bj = datetime.timezone(datetime.timedelta(hours=8))
+                today_str = datetime.datetime.now(tz_bj).strftime("%Y-%m-%d")
+                try:
+                    from scripts.okx_runtime import current_environment
+                    _mode = str(current_environment().mode or "")
+                except Exception:
+                    _mode = ""
+                today_realized = ledger_daily_closed_pnl(ledger, _mode, today_str)
             from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
-            today_realized = ledger_daily_closed_pnl(ledger, _mode, today_str)
             today_mtm = compute_mtm_daily_drawdown_usdt(today_realized, open_positions, accrued_funding_usdt=accrued_funding_usdt)
             _loss_cap = effective_daily_loss_limit(usdt_available)
             if today_mtm < -_loss_cap:

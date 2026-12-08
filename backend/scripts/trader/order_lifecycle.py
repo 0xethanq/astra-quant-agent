@@ -381,22 +381,42 @@ def cancel_expired_or_drifted_limit_orders(
         print(f"[限价单生命周期] {msg}")
         if isinstance(executed_actions, list):
             executed_actions.append(msg)
-        # 立即释放该标的对应的风险预算预留，避免等待 2h 对账 TTL
-        try:
-            import sys as _sys
-            _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
-            _res_mgr_fn = getattr(_aft_mod, "reservation_manager", None) if _aft_mod is not None else None
-            _env_fn = getattr(_aft_mod, "current_environment", None) if _aft_mod is not None else None
-            if callable(_res_mgr_fn) and callable(_env_fn):
-                from astra_backend.risk_reservation import STATE_REJECTED
-                _env_mode = str(getattr(_env_fn(), "mode", "") or "")
-                _mgr = _res_mgr_fn()
-                for _row in (_mgr.list_unreleased(_env_mode) or []):
-                    _iid = str(_row.get("intent_id") or "")
-                    if _iid.startswith(f"{inst_id}:") or _iid == str(ord_id):
-                        _mgr.release(str(_row.get("account_key") or ""), _iid, state=STATE_REJECTED)
-        except Exception:
-            pass
+        # 仅在完全未成交挂单（非 partially_filled）被撤单时精确释放该笔预留，严禁误释同币种已确认底仓
+        if state != "partially_filled":
+            try:
+                import sys as _sys
+                _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                _res_mgr_fn = getattr(_aft_mod, "reservation_manager", None) if _aft_mod is not None else None
+                _env_fn = getattr(_aft_mod, "current_environment", None) if _aft_mod is not None else None
+                if callable(_res_mgr_fn) and callable(_env_fn):
+                    from astra_backend.risk_reservation import STATE_CONFIRMED, STATE_REJECTED
+                    _env_mode = str(getattr(_env_fn(), "mode", "") or "")
+                    _mgr = _res_mgr_fn()
+                    _plan_intent_ids = {
+                        str(x) for x in (
+                            ord_id,
+                            order.get("clOrdId"),
+                            plan.get("decision_intent_id"),
+                            plan.get("intent_id"),
+                            plan.get("client_order_id"),
+                        )
+                        if x
+                    }
+                    _unreleased = [
+                        r for r in (_mgr.list_unreleased(_env_mode) or [])
+                        if str(r.get("state") or "").lower() != STATE_CONFIRMED
+                    ]
+                    _exact = [r for r in _unreleased if str(r.get("intent_id") or "") in _plan_intent_ids]
+                    # 仅当不存在精确匹配且该币种恰只有 1 条未确认预留时，才按前缀释放单条（绝不触碰 STATE_CONFIRMED）
+                    if _exact:
+                        _targets = _exact
+                    else:
+                        _same_inst = [r for r in _unreleased if str(r.get("intent_id") or "").startswith(f"{inst_id}:")]
+                        _targets = _same_inst if len(_same_inst) == 1 else []
+                    for _row in _targets:
+                        _mgr.release(str(_row.get("account_key") or ""), str(_row.get("intent_id") or ""), state=STATE_REJECTED)
+            except Exception:
+                pass
         cancelled.append({
             "instId": inst_id,
             "ordId": ord_id,

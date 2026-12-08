@@ -194,7 +194,7 @@ def _call_single_trader(resolve_seat: Callable[..., Any],
                     reasoning_effort=retry_effort,
                     temperature=temperature,
                     timeout=max(20.0, timeout - 20.0),
-                    allow_fallback=True,
+                    allow_fallback=False,
                 )
                 return {
                     "proposal_id": proposal_id,
