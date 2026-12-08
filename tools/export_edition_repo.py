@@ -30,7 +30,7 @@ EXCLUDE_DIRS = {
 
 EXCLUDE_FILES = {
     ".env", ".env.local", ".env.lock", "..env.lock",
-    ".astra-admin-bootstrap", "trading.html",
+    ".astra-admin-bootstrap", "trading.html", "metrics_token",
 }
 
 FORBIDDEN_LEAK_TOKENS = {
@@ -113,7 +113,7 @@ def _should_skip_rel(rel_parts: tuple[str, ...]) -> bool:
     if len(rel_parts) >= 2 and rel_parts[0] == "frontend" and rel_parts[1] == "dist":
         return True
     if len(rel_parts) >= 2 and rel_parts[0] == "backend":
-        if rel_parts[1] in ("logs", "backups", ".env", ".venv", "dist"):
+        if rel_parts[1] in ("logs", "backups", "config", ".env", ".venv", "dist"):
             return True
         if rel_parts[1] == "data":
             if len(rel_parts) == 3:
@@ -205,6 +205,7 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 git clone {repo_url}.git
 cd {repo_name}
 cp backend/env.example backend/.env
+# Set a unique ASTRA_ADMIN_TOKEN before startup.
 # Configure Gate API Key/Secret (2-key auth, no passphrase needed) + LLM key in backend/.env
 docker compose up -d --build
 ```
@@ -245,6 +246,7 @@ docker compose up -d --build
 git clone {repo_url}.git
 cd {repo_name}
 cp backend/env.example backend/.env
+# 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN。
 # 编辑 backend/.env 填入 Gate 沙盒/实盘 API Key & Secret 与大模型配置
 docker compose up -d --build
 ```
@@ -270,8 +272,10 @@ LLM_REASONING_EFFORT=high
 # Web Dashboard & Admin Security
 DASHBOARD_HOST=0.0.0.0
 DASHBOARD_PORT=8080
-ASTRA_SETUP_TOKEN=replace_with_a_long_random_setup_token_2026
-ASTRA_ADMIN_TOKEN=AstraAdmin2026_ChangeMe
+# Set a unique initial superadmin password before first startup.
+ASTRA_SETUP_TOKEN=
+ASTRA_ADMIN_TOKEN=
+ASTRA_METRICS_TOKEN=
 ASTRA_MANUAL_CLOSE_ENABLED=0
 ASTRA_ORDER_MODE=smart
 ASTRA_TRADING_PAUSED=0
@@ -375,6 +379,7 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 git clone {repo_url}.git
 cd {repo_name}
 cp backend/env.example backend/.env
+# Set a unique ASTRA_ADMIN_TOKEN before startup.
 # Configure Binance Futures API Key/Secret (2-key auth, no passphrase needed) + LLM key in backend/.env
 docker compose up -d --build
 ```
@@ -415,6 +420,7 @@ docker compose up -d --build
 git clone {repo_url}.git
 cd {repo_name}
 cp backend/env.example backend/.env
+# 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN。
 # 编辑 backend/.env 填入币安模拟盘/实盘 API Key & Secret 与大模型配置
 docker compose up -d --build
 ```

@@ -142,7 +142,8 @@ cd astra-quant-agent
 cp backend/env.example backend/.env
 chmod 600 backend/.env
 
-# Optional: run interactive initialization wizard
+# Set a unique ASTRA_ADMIN_TOKEN in backend/.env before the first start,
+# or set it with the interactive initialization wizard.
 python3 backend/scripts/setup_wizard.py
 
 # Start backend + watchdog + gateway
@@ -150,8 +151,10 @@ ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
 
 Open `http://127.0.0.1:8080`:
-- First visit creates your superadmin account at `/admin/login` (initial initialization).
+- Sign in at `/admin/login` as `admin` with the configured initial password.
 - Configure an LLM provider in `/admin/llm` and OKX V5 DEMO API credentials in `/admin/security`.
+
+Compose copies `backend/.env` to `backend/config/.env` on first startup or upgrade. Both containers share the new runtime file. Apply later host-side configuration edits there. The backend port is bound to loopback. When using a reverse proxy, set `ASTRA_TRUSTED_PROXIES` to the specific proxy addresses or CIDRs that the backend sees, and have the proxy set `X-Forwarded-For` from its trusted client address.
 
 The admin version page compares the running image's commit with GitHub `main`. To deploy a newer commit, rebuild the backend and gateway images from a clean host checkout using the same build command.
 

@@ -55,8 +55,9 @@ def _reset_for_tests() -> None:
 
 def check(ip: str) -> tuple[bool, int]:
     """返回 (是否放行, 需等待秒数)。"""
-    if not _enabled() or not ip or ip == "unknown":
+    if not _enabled():
         return True, 0
+    ip = ip or "unknown"
     now = time.time()
     with _lock:
         state = _states.get(ip)
@@ -71,8 +72,9 @@ def check(ip: str) -> tuple[bool, int]:
 
 def note_attempt(ip: str) -> None:
     """记录一次登录尝试（无论成败），用于识别撞库洪泛。"""
-    if not _enabled() or not ip or ip == "unknown":
+    if not _enabled():
         return
+    ip = ip or "unknown"
     now = time.time()
     with _lock:
         if len(_states) > _MAX_KEYS and ip not in _states:
@@ -88,8 +90,9 @@ def note_attempt(ip: str) -> None:
 
 def note_failure(ip: str) -> None:
     """记录一次认证失败；达到阈值则按 IP 封锁更长时间。"""
-    if not _enabled() or not ip or ip == "unknown":
+    if not _enabled():
         return
+    ip = ip or "unknown"
     now = time.time()
     with _lock:
         state = _states.setdefault(ip, _State())

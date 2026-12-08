@@ -209,19 +209,31 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                               split_enabled: bool = True,
                               reconcile_stop: bool = False) -> Tuple[bool, str]:
     """Verify 100% live cloud OCO coverage, repair gaps, and split into TP1/trail legs when eligible."""
+    if sl_px <= 0:
+        return False, "cloud protection requires a valid stop price"
+    stop_only = tp_px <= 0
+
+    def pending_orders():
+        if stop_only:
+            return okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco")
+        return okx_rest.pending_algo_orders(inst_id)
+
     algo_rows = None
     last_exc = None
     for attempt in range(3):
         if attempt:
             time.sleep(0.25)
         try:
-            algo_rows = okx_rest.pending_algo_orders(inst_id)
+            algo_rows = pending_orders()
             break
         except Exception as exc:
             last_exc = exc
     if algo_rows is None:
         return False, f"unable to verify cloud OCO: {last_exc}"
-    if reconcile_stop:
+    if stop_only:
+        def coverage_at_venue(rows, side):
+            return sum(size for _, size, _ in _live_exit_legs(rows, side, "sl").values())
+    elif reconcile_stop:
         def coverage_at_venue(rows, side):
             return _independent_coverage(rows, side, tp_ok=lambda price: price > 0, sl_ok=lambda price: price > 0)
     else:
@@ -250,7 +262,7 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
             try:
                 okx_rest.place_algo_oco(
                     inst_id, close_side, missing_to_place, pos_side=pos_side, td_mode="cross",
-                    tp_trigger_px=tp_px, tp_ord_px="-1", sl_trigger_px=sl_px, sl_ord_px="-1",
+                    tp_trigger_px="" if stop_only else tp_px, tp_ord_px="-1", sl_trigger_px=sl_px, sl_ord_px="-1",
                     reduce_only=True, cxl_on_close_pos=True,
                 )
             except Exception as exc:
@@ -259,7 +271,7 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
             for _ in range(4):
                 time.sleep(0.5)
                 try:
-                    verify_rows = okx_rest.pending_algo_orders(inst_id)
+                    verify_rows = pending_orders()
                 except Exception:
                     continue
                 verified_coverage = coverage_at_venue(verify_rows, pos_side)
@@ -269,6 +281,9 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                     break
             else:
                 return False, "cloud OCO repair was submitted but full coverage could not be verified"
+
+    if stop_only:
+        return True, verified_detail
 
     if reconcile_stop:
         from scripts.trader.brackets import align_protection_price, instrument_price_tick
@@ -280,7 +295,7 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
         if any(not _stop_at_least(price, sl_px, pos_side) for price, _, _ in sl_legs.values()):
             sync_cloud_algo_stop(inst_id, pos_side, sl_px, okx_rest=okx_rest, tighten_only=True, orders=algo_rows)
             try:
-                algo_rows = okx_rest.pending_algo_orders(inst_id)
+                algo_rows = pending_orders()
             except Exception:
                 return True, f"{verified_detail}; trailing stop read-back pending"
         confirmed = _independent_coverage(
@@ -318,7 +333,7 @@ def _extract_new_algo_id(resp: Any, old_id: str) -> Optional[str]:
     for row in rows:
         if isinstance(row, dict):
             nid = str(row.get("algoId") or "").strip()
-            if nid and nid != str(old_id or "").strip():
+            if nid and row.get("sCode") in (None, "", "0", 0) and nid != str(old_id or "").strip():
                 return nid
     return None
 

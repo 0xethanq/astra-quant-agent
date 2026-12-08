@@ -194,3 +194,5 @@ backend/deploy/observability/metrics_token
 # .gitattributes 仅用于 journal merge=union，同样只服务本地工作区。
 /.trellis/
 /.gitattributes
+
+/backend/config/

@@ -265,6 +265,7 @@ class RemoveEnvTests(_Base):
         SS.remove_env(["K_1"])
         self.assertEqual(self._read(), "\n")
 
+    @unittest.skipUnless(os.name == "posix", "requires POSIX mode bits")
     def test_the_file_mode_is_six_hundred(self):
         self._write("K=1\n")
         SS.remove_env(["K"])
@@ -406,6 +407,7 @@ class UpdateEnvTests(_Base):
                 SS.update_env({"LLM_MODEL": "gpt-4"})
         SS.refresh_settings.assert_not_called()
 
+    @unittest.skipUnless(os.name == "posix", "requires POSIX mode bits")
     def test_the_file_mode_is_six_hundred(self):
         self._write("")
         SS.update_env({"LLM_MODEL": "gpt-4"})
@@ -443,14 +445,14 @@ class UpdateEnvTests(_Base):
         SS.update_env({"OKX_API_KEY": "sk-live"})
         self.assertIn("OKX_API_KEY=sk-live", self._read())
 
-    def test_ebusy_fallback_for_docker_bind_mount(self):
+    def test_replace_failure_preserves_existing_file(self):
         import errno
         self._write("LLM_MODEL=old-model\n")
         err = OSError("Device or resource busy")
         err.errno = errno.EBUSY
-        with mock.patch.object(SS.os, "replace", side_effect=err):
+        with mock.patch.object(SS.os, "replace", side_effect=err), self.assertRaises(OSError):
             SS.update_env({"LLM_MODEL": "new-docker-model"})
-        self.assertIn("LLM_MODEL=new-docker-model", self._read())
+        self.assertEqual(self._read(), "LLM_MODEL=old-model\n")
         self.assertEqual(self._temps(), [])
 
     def test_a_non_string_key_is_not_managed(self):

@@ -62,7 +62,7 @@ class RestartPolicyTest(unittest.TestCase):
         for name in ("backend", "gateway"):
             block = _service_block(name)
             for vol in ("./backend/data:/app/backend/data",
-                        "./backend/.env:/app/backend/.env",
+                        "./backend/config:/app/backend/config",
                         "./backend/logs:/app/backend/logs"):
                 assert vol in block, f"{name} 服务缺少挂载 {vol}"
 
@@ -104,14 +104,15 @@ class EntrypointTest(unittest.TestCase):
             ".env 为目录的分支必须 exit 1 —— 静默跑成'未就绪 + 存不上配置'比直接不起来糟得多")
         assert "mounted as a directory" not in text, "旧的'只警告'文案还在，说明分支未改彻底"
 
-    def test_fix_instructions_are_actionable(self):
-        """光报错没用：必须给出**逐字可复制**的修复命令。"""
+    def test_compose_seeds_shared_env_from_a_read_only_file(self):
+        for name in ("backend", "gateway"):
+            block = _service_block(name)
+            assert "target: /run/astra/env.seed" in block
+            assert "read_only: true" in block
+            assert "create_host_path: false" in block
         text = ENTRYPOINT.read_text(encoding="utf-8")
-        branch = text[text.index('-d "$ROOT_DIR/.env"'):]
-        branch = branch[:branch.index("elif")]
-        for needle in ("rm -rf backend/.env", "cp backend/env.example backend/.env",
-                       "docker compose up -d"):
-            assert needle in branch, f"修复指引缺少 `{needle}`"
+        assert "with file_lock(env_file)" in text
+        assert "os.replace(temporary, env_file)" in text
 
     def test_both_modes_are_delegated_to_the_watchdog(self):
         """Docker 的 `restart:` 只对**退出**生效；"进程还在但卡死"它不会重启。

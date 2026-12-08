@@ -605,7 +605,7 @@ class LedgerAttributionTests(unittest.TestCase):
 
     def test_scale_out_orders_are_tagged_with_the_SO_prefix(self):
         src = (BACKEND / "scripts" / "trader" / "scale_out.py").read_text(encoding="utf-8")
-        self.assertIn('f"SO{int(time.time())}"', src)
+        self.assertIn('f"SO{uuid.uuid4().hex[:24]}"', src)
 
 
 if __name__ == "__main__":

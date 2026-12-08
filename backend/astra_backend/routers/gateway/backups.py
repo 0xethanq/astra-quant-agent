@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
-from fastapi import File, Header, HTTPException, Query, UploadFile
+from fastapi import File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from astra_backend.config import refresh_settings
 from astra_backend.audit import record as audit_record
@@ -346,9 +346,9 @@ def backup_status(x_astra_admin_token: str | None = Header(default=None)) -> dic
         all_local = [p for p in (backups_dir / "local").glob("*.tar.gz") if p.is_file()]
         prune(all_local, retention_limit)
     archive_paths = list(backups_dir.glob("*.tar.gz")) + list((backups_dir / "local").glob("*.tar.gz")) if backups_dir.exists() else []
-    local_archives = [{"name": str(item.relative_to(backups_dir)), "bytes": item.stat().st_size, "mtime": int(item.stat().st_mtime)} for item in archive_paths if item.is_file()]
+    local_archives = [{"name": item.relative_to(backups_dir).as_posix(), "bytes": item.stat().st_size, "mtime": int(item.stat().st_mtime)} for item in archive_paths if item.is_file()]
     sqlite_files = list((backups_dir / "sqlite").glob("*.db")) + list((backups_dir / "sqlite").glob("*/*.db")) if (backups_dir / "sqlite").exists() else []
-    sqlite_snapshots = [{"name": str(item.relative_to(backups_dir / "sqlite")), "bytes": item.stat().st_size, "mtime": int(item.stat().st_mtime)} for item in sqlite_files if item.is_file()]
+    sqlite_snapshots = [{"name": item.relative_to(backups_dir / "sqlite").as_posix(), "bytes": item.stat().st_size, "mtime": int(item.stat().st_mtime)} for item in sqlite_files if item.is_file()]
     return {
         "schedule": "每天北京时间 02:00，由 Gateway Scheduler 执行全部已启用灾备方式",
         "script": str(SCRIPTS_DIR / "nightly_backup_and_clean.py"),
@@ -380,19 +380,11 @@ def run_backup(payload: BackupRequest, x_astra_admin_token: str | None = Header(
 @router.get("/api/v1/admin/backups/download/{filename:path}")
 def download_backup_archive(
     filename: str,
-    token: str | None = Query(default=None),
-    session: str | None = Query(default=None),
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> FileResponse:
     refresh_settings()
-    effective_session = (
-        (x_astra_session if isinstance(x_astra_session, str) else None)
-        or (token if isinstance(token, str) else None)
-        or (session if isinstance(session, str) else None)
-    )
-    effective_admin_token = x_astra_admin_token if isinstance(x_astra_admin_token, str) else None
-    require_admin_header(effective_admin_token, effective_session)
+    require_admin_header(x_astra_admin_token, x_astra_session)
     if ".." in Path(filename).parts:
         raise HTTPException(status_code=400, detail="非法文件路径：不能包含 ..")
     clean_name = Path(filename).name
@@ -413,7 +405,7 @@ def download_backup_archive(
         path=str(candidate),
         media_type="application/gzip",
         filename=clean_name,
-        headers={"Content-Disposition": f'attachment; filename="{clean_name}"'}
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

@@ -7,7 +7,7 @@ import time
 from typing import Any, Mapping, Sequence
 
 from astra_backend.exchanges.base import canonical_base
-from astra_backend.exchanges.gate import GateAPIError, GateAdapter
+from astra_backend.exchanges.gate import GateAPIError, GateAdapter, format_gate_order_text
 from astra_backend.math_utils import safe_float
 
 try:
@@ -574,7 +574,7 @@ def order_details(
     if not ord_id and not cl_ord_id:
         raise ValueError("Gate order_details requires ord_id or cl_ord_id")
     row = None
-    lookup_key = str(ord_id or cl_ord_id)
+    lookup_key = str(ord_id) if ord_id else format_gate_order_text(str(cl_ord_id))
     try:
         raw = adapter.fetch_order(lookup_key, env=selected)
         if isinstance(raw, Mapping):
@@ -584,7 +584,7 @@ def order_details(
     if row is not None:
         return row
     if cl_ord_id:
-        cid = str(cl_ord_id)
+        cid = format_gate_order_text(str(cl_ord_id))
         for item in pending_orders(inst_id=target, env=selected):
             if str(item.get("clOrdId") or "") == cid:
                 return item

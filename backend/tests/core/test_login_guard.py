@@ -88,13 +88,13 @@ class SwitchTests(_GuardBase):
 
 
 class CheckTests(_GuardBase):
-    def test_unknown_or_empty_ip_is_always_allowed(self):
+    def test_unknown_or_empty_ip_share_the_same_bucket(self):
         for ip in ("", "unknown"):
             with self.subTest(ip=ip):
                 self.assertEqual(LG.check(ip), (True, 0))
                 LG.note_attempt(ip)
                 LG.note_failure(ip)
-        self.assertEqual(LG.stats()["tracked_ips"], 0)
+        self.assertEqual(LG.stats()["tracked_ips"], 1)
 
     def test_untracked_ip_is_allowed_without_creating_state(self):
         self.assertEqual(LG.check("9.9.9.9"), (True, 0))
@@ -156,11 +156,11 @@ class AttemptFloodTests(_GuardBase):
                          "窗口外的旧尝试必须被裁掉")
         self.assertTrue(LG.check("1.2.3.4")[0])
 
-    def test_unknown_ip_never_creates_a_block(self):
-        for _ in range(50):
+    def test_unknown_ip_is_blocked_by_the_rate_limit(self):
+        for _ in range(LG._MAX_ATTEMPTS):
             LG.note_attempt("unknown")
-        self.assertEqual(LG.check("unknown"), (True, 0))
-        self.assertEqual(LG.stats()["tracked_ips"], 0)
+        self.assertFalse(LG.check("unknown")[0])
+        self.assertFalse(LG.check("")[0])
 
 
 class FailureGuessTests(_GuardBase):

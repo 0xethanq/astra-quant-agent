@@ -373,6 +373,7 @@ class GateEditionAdapterTests(unittest.TestCase):
                 pending_algo_orders=lambda *a, **k: [{"state": "live", "posSide": "long", "slTriggerPx": "88000", "algoId": "sl1|tp1"}],
                 amend_algo_sl=lambda *a, **k: [{"algoId": "sl2|tp1", "sCode": "0"}],
                 place_order=lambda *a, **k: [{"ordId": "so1", "sCode": "0"}],
+                order_details=lambda *a, **k: {"state": "filled", "accFillSz": "1.5"},
                 cancel_algo_orders=lambda *a, **k: [{"sCode": "0"}],
             )
             with mock.patch.object(aft, "okx_rest", fake_rest), \

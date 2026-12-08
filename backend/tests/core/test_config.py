@@ -94,7 +94,7 @@ class LoadDotenvTests(unittest.TestCase):
         self.assertIsNone(CFG.load_dotenv(missing))
         self.assertEqual(dict(os.environ), before)
 
-    def test_a_directory_instead_of_a_file_is_still_treated_as_missing(self):
+    def test_a_directory_used_as_a_file_is_rejected(self):
         """`exists()` 对目录也返回真……于是这里会抛 —— 如实钉住该边界。"""
         directory = Path(self.tmp.name) / "a_dir"
         directory.mkdir()

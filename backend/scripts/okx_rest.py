@@ -617,9 +617,14 @@ def place_algo_oco(
             reduce_only=reduce_only, cxl_on_close_pos=cxl_on_close_pos,
             trigger_px_type=trigger_px_type, extra=extra, env=env,
         )
+    no_tp = tp_trigger_px in (None, "", 0, "0")
+    no_sl = sl_trigger_px in (None, "", 0, "0")
+    if no_tp and no_sl:
+        raise ValueError("place_algo_oco requires at least one trigger price")
+    ord_type = "conditional" if no_tp or no_sl else "oco"
     params: dict[str, Any] = {
         "instId": inst_id, "tdMode": td_mode, "side": side, "posSide": pos_side,
-        "ordType": "oco", "sz": size,
+        "ordType": ord_type, "sz": size,
         "tpTriggerPx": tp_trigger_px, "tpOrdPx": tp_ord_px,
         # 与入场附着腿同口径：云端棘轮腿也按标记价触发，
         # 否则"入场腿按 mark、云端腿按交易所默认"会让同一条保护在不同阶段表现不一致。
@@ -628,11 +633,15 @@ def place_algo_oco(
         "slTriggerPxType": trigger_px_type,
         "reduceOnly": reduce_only, "cxlOnClosePos": cxl_on_close_pos,
     }
+    for prefix, missing in (("tp", no_tp), ("sl", no_sl)):
+        if missing:
+            for suffix in ("TriggerPx", "OrdPx", "TriggerPxType"):
+                params.pop(prefix + suffix)
     if extra:
         params.update(extra)
     _required(params.get("instId"), "instId")
-    if params.get("ordType") != "oco":
-        raise ValueError("place_algo_oco requires ordType=oco")
+    if params.get("ordType") != ord_type:
+        raise ValueError(f"place_algo_oco requires ordType={ord_type}")
     return request("POST", "/api/v5/trade/order-algo", params, env=env)
 
 

@@ -106,7 +106,7 @@ class BinanceEditionAdapterTests(unittest.TestCase):
     def test_okx_rest_delegates_to_binance_orders_amend_and_close_modes(self):
         env = _binance_env("demo")
         calls: list[tuple[str, str, dict | None]] = []
-        mode_flag = {"dual": False}
+        mode_flag = {"dual": False, "amount": "0.2"}
 
         def fake_signed_request(method, path, params=None, timeout=15.0, env=None):
             calls.append((method, path, dict(params) if isinstance(params, dict) else None))
@@ -116,6 +116,7 @@ class BinanceEditionAdapterTests(unittest.TestCase):
                 tif = (params or {}).get("timeInForce")
                 otype = (params or {}).get("type")
                 if otype == "MARKET" and not (params or {}).get("reduceOnly"):
+                    mode_flag["amount"] = "-0.2" if params["side"] == "SELL" else "0.2"
                     return {"orderId": "999900001111222233", "status": "FILLED", "executedQty": "0.2"}
                 return {"orderId": "123456", "clientOrderId": (params or {}).get("newClientOrderId", ""), "status": "NEW", "timeInForce": tif}
             if method == "POST" and path == "/fapi/v1/algoOrder":
@@ -135,7 +136,7 @@ class BinanceEditionAdapterTests(unittest.TestCase):
                 return {"algoId": "alg_1", "code": 200}
             if method == "GET" and path in ("/fapi/v3/positionRisk", "/fapi/v2/positionRisk"):
                 ps = "LONG" if mode_flag["dual"] else "BOTH"
-                return [{"symbol": "BTCUSDT", "positionSide": ps, "positionAmt": "0.2", "entryPrice": "90000", "markPrice": "91000", "leverage": "5", "unRealizedProfit": "200", "notional": "18200"}]
+                return [{"symbol": "BTCUSDT", "positionSide": ps, "positionAmt": mode_flag["amount"], "entryPrice": "90000", "markPrice": "91000", "leverage": "5", "unRealizedProfit": "200", "notional": "18200"}]
             return []
 
         with mock.patch.object(BinanceAdapter, "signed_request", side_effect=fake_signed_request):
@@ -167,6 +168,7 @@ class BinanceEditionAdapterTests(unittest.TestCase):
             self.assertEqual(put_params["price"], "90500")
 
             # One-way close_position -> sweeps open regular + algo orders, sends reduceOnly=true
+            mode_flag["amount"] = "0.2"
             calls.clear()
             closed_oneway = okx_rest.close_position("BTCUSDT", "long", auto_cxl=True, env=env)
             self.assertEqual(len(closed_oneway), 1)
@@ -184,6 +186,27 @@ class BinanceEditionAdapterTests(unittest.TestCase):
             hedge_p = next(p for m, path, p in calls if m == "POST" and path == "/fapi/v1/order")
             self.assertEqual(hedge_p["positionSide"], "LONG")
             self.assertNotIn("reduceOnly", hedge_p)
+
+    def test_full_stop_moves_via_quantity_order_before_cancel(self):
+        from scripts.venues import binance_rest
+
+        adapter = mock.Mock()
+        adapter.detect_position_mode.return_value = "one_way"
+        adapter.fetch_open_algo_orders.return_value = [
+            {"algoId": "old-stop", "side": "SELL", "closePosition": True, "workingType": "MARK_PRICE"},
+        ]
+        adapter.place_algo_order.side_effect = [
+            binance_rest.BinanceAPIError(-4130, "existing close-position order"),
+            {"algoId": "new-stop"},
+        ]
+        with mock.patch.object(binance_rest, "_adapter_for", return_value=adapter), \
+             mock.patch.object(binance_rest, "positions", return_value=[{"posSide": "long", "pos": "0.2"}]):
+            result = binance_rest.amend_algo_sl("old-stop", 91_000, inst_id="BTCUSDT", env=_binance_env("demo"))
+        self.assertEqual(result[0]["algoId"], "new-stop")
+        orders = [call for call in adapter.mock_calls if call[0] in {"place_algo_order", "cancel_algo_order"}]
+        self.assertEqual([call[0] for call in orders], ["place_algo_order", "place_algo_order", "cancel_algo_order"])
+        self.assertEqual(orders[1].kwargs["quantity"], 0.2)
+        self.assertEqual(orders[2].args, ("old-stop",))
 
     def test_binance_ioc_partial_fill_protects_only_the_executed_quantity(self):
         env = _binance_env("demo")
@@ -472,6 +495,7 @@ class BinanceEditionAdapterTests(unittest.TestCase):
                 pending_algo_orders=lambda *a, **k: [{"state": "live", "posSide": "long", "slTriggerPx": "88000", "algoId": "sl1|tp1"}],
                 amend_algo_sl=lambda *a, **k: [{"algoId": "sl2|tp1", "sCode": "0"}],
                 place_order=lambda *a, **k: [{"ordId": "so1", "sCode": "0"}],
+                order_details=lambda *a, **k: {"state": "filled", "accFillSz": "1.5"},
                 cancel_algo_orders=lambda *a, **k: [{"sCode": "0"}],
             )
             with mock.patch.object(aft, "okx_rest", fake_rest), \

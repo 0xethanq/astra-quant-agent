@@ -17,8 +17,8 @@ mkdir -p "$ROOT_DIR/data" "$ROOT_DIR/logs" "$ROOT_DIR/backups"
 
 # 2. 检查 .env 配置文件（防范 docker mount 把 .env 误当作目录创建）
 if [ -d "$ROOT_DIR/.env" ]; then
-    echo "⚠️ Warning: .env was found as a directory. Correcting..."
-    rm -rf "$ROOT_DIR/.env"
+    echo "Invalid backend/.env: move the directory aside and create the configuration file." >&2
+    exit 1
 fi
 
 if [ ! -f "$ROOT_DIR/.env" ]; then
@@ -33,20 +33,6 @@ if [ ! -f "$ROOT_DIR/.env" ]; then
     fi
 else
     chmod 600 "$ROOT_DIR/.env"
-fi
-
-# 2.5 双容器调度所有权：backend 必须关闭内置网关看护，否则它会在自己的 PID
-#     命名空间里拉起 worker，独立 gateway 容器看不到该进程 ⇒ 健康检查永远失败、
-#     每 60s 重试并争抢同一个 flock。`.env` 是应用配置 SSOT（会覆盖 compose 的
-#     environment），故这里直接保证 .env 中的取值。
-if grep -q '^ASTRA_STANDALONE_GATEWAY=' "$ROOT_DIR/.env"; then
-    if sed --version >/dev/null 2>&1; then
-        sed -i 's/^ASTRA_STANDALONE_GATEWAY=.*/ASTRA_STANDALONE_GATEWAY=true/' "$ROOT_DIR/.env"
-    else
-        sed -i '' 's/^ASTRA_STANDALONE_GATEWAY=.*/ASTRA_STANDALONE_GATEWAY=true/' "$ROOT_DIR/.env"
-    fi
-else
-    printf '\nASTRA_STANDALONE_GATEWAY=true\n' >> "$ROOT_DIR/.env"
 fi
 
 # 3. 检查 Docker 与 Docker Compose 命令

@@ -1,0 +1,7 @@
+# The default receiver exposes active alerts in the local Alertmanager UI.
+# Set ASTRA_ALERTMANAGER_CONFIG to a configuration with your notification receivers.
+route:
+  receiver: local
+  group_by: [alertname]
+receivers:
+  - name: local

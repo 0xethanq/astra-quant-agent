@@ -15,12 +15,14 @@
 from __future__ import annotations
 
 import math
-import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.exchanges.base import canonical_base
+from scripts.trader.cloud_protection import _extract_new_algo_id, sync_cloud_algo_stop
+from scripts.trader.order_execution import TERMINAL_STATES, order_execution_fields
 from scripts.trader.scenario_exit import fixed_range_exit
 
 try:
@@ -69,13 +71,10 @@ def execute_scale_out_if_eligible(
     atr = max(float(f.get("atr", 0.0) or 0.0), cur_px * 0.005)
     # ⚠️ 单位纪律：`ctVal`/`minSz`/尺寸精度优先取**持仓记录**上挂的值
     # （`curr_pos`），缺失时才回落 `f[...]`（OKX 合约池口径）⇒ OKX 路径逐位不变。
-    # 注意 `prec` 只用于**尺寸**取整（价格精度见下方 `px_prec`，仍取 `f`）。
     _pos_ct = curr_pos.get("ctVal")
     _pos_min = curr_pos.get("minSz")
-    _pos_prec = curr_pos.get("precision")
     ct_val = float(_pos_ct if _pos_ct else (f.get("ctVal", 1.0) or 1.0))
     min_sz = float(_pos_min if _pos_min else (f.get("minSz", 0.01) or 0.01))
-    prec = int(_pos_prec if _pos_prec is not None else (f.get("precision", 2) or 2))
 
     pos_sz = abs(float(curr_pos.get("pos", 0.0) or 0.0))
     if pos_sz <= 0:
@@ -112,7 +111,7 @@ def execute_scale_out_if_eligible(
         _chandelier_blocked = bool(t.get("dual_engine_setup"))
         if not _chandelier_blocked:
             try:
-                from astra_backend.trading_settings import trading_parameter as _tp_param
+                from scripts.risk_constants import trading_parameter as _tp_param
                 _chandelier_blocked = bool(_tp_param("ASTRA_CHANDELIER_4H_EXIT"))
             except Exception:
                 pass
@@ -130,9 +129,10 @@ def execute_scale_out_if_eligible(
         entry_sz = float(t.get("entry_sz") or 0.0)
     except (TypeError, ValueError):
         entry_sz = 0.0
+    pending = t.get("scale_out_order")
     if entry_sz <= 0:
         t["entry_sz"] = pos_sz
-    else:
+    elif not pending:
         expected_remaining = entry_sz * (1.0 - ratio)
         # 容差：腿的尺寸按 minSz 向下夹取，实际成交可能比理论值略小。
         if pos_sz <= expected_remaining + max(min_sz * 0.5, entry_sz * 0.001):
@@ -163,7 +163,7 @@ def execute_scale_out_if_eligible(
 
     # 3. 浮盈判定
     cur_profit_px = (cur_px - entry_px) if is_long else (entry_px - cur_px)
-    if cur_profit_px < trigger_threshold:
+    if not pending and cur_profit_px < trigger_threshold:
         current_desc = str(t.get("stage_desc") or "")
         if not current_desc or "监控中" in current_desc or "TP1" in current_desc:
             gain_pct = abs(tp1_px - entry_px) / entry_px * 100 if entry_px > 0 else 0.0
@@ -174,7 +174,8 @@ def execute_scale_out_if_eligible(
     # 4. 精度与最小下单量防御
     # 若总持仓不足 2 倍 minSz，无法安全切分为两半，优雅降级。
     # 文案用**最小下单名义**表述（`minSz × 面值 × 现价`）—— 那是跨币种可比的额。
-    if pos_sz < (2.0 * min_sz - 1e-12):
+    before_sz = float(pending["before_size"]) if pending else pos_sz
+    if before_sz < (2.0 * min_sz - 1e-12):
         msg = (f"[{name}] 持仓名义 {_notional_of(pos_sz):.2f}U 低于分批下限"
                f"（最小下单名义 {_notional_of(min_sz):.2f}U 的 2 倍），自动降级为全仓追踪")
         executed_actions.append(msg)
@@ -182,7 +183,7 @@ def execute_scale_out_if_eligible(
         return False, "保证金不足以切分"
 
     # `ratio` 已在上方（TP1 冻结段）解析，此处直接复用，避免同一函数两处口径。
-    raw_close_sz = pos_sz * ratio
+    raw_close_sz = before_sz * ratio
     sz_prec = _size_precision_of(min_sz)
     close_sz = round(raw_close_sz, sz_prec)
     # 按 minSz 步长向下夹取对齐
@@ -190,7 +191,7 @@ def execute_scale_out_if_eligible(
         close_sz = math.floor(close_sz / min_sz + 1e-9) * min_sz
         close_sz = round(close_sz, sz_prec)
 
-    remaining_sz = round(pos_sz - close_sz, prec)
+    remaining_sz = round(before_sz - close_sz, sz_prec)
     if close_sz < min_sz or remaining_sz < min_sz:
         msg = (f"[{name}] 计算平仓名义 {_notional_of(close_sz):.2f}U 或剩余名义 "
                f"{_notional_of(remaining_sz):.2f}U 低于最小下单名义 "
@@ -204,52 +205,63 @@ def execute_scale_out_if_eligible(
     active_venue = _active_venue()
     pos_venue = str(curr_pos.get("venue") or curr_pos.get("exchange") or active_venue).lower()
     
-    order_success = False
-    order_detail = ""
-
-    if pos_venue == active_venue:
-        try:
-            # clOrdId 前缀 SO（Scale-Out），便于台账区分首批分批止盈与常规平仓
-            _so_clordid = f"SO{int(time.time())}"
-            res = okx_rest.place_order(
-                inst_id,
-                close_side,
-                f"{close_sz:g}",
-                pos_side=pos_side,
-                td_mode="cross",
-                ord_type="market",
-                reduce_only=True,
-                cl_ord_id=_so_clordid,
-            )
-            order_success = True
-            order_detail = str(res)
-        except Exception as exc:
-            order_success = False
-            order_detail = f"{active_venue.upper()}分批平仓异常: {exc}"
-    else:
-        if active_venue == "okx":
-            executed_actions.append(
-                f"[{name}] 非 OKX 场所({pos_venue})历史持仓，只读跳过分批止盈（不下发任何交易所指令）")
-            return False, f"非 OKX 场所({pos_venue})，只读跳过"
+    if pos_venue != active_venue:
+        label = active_venue.upper()
         executed_actions.append(
-            f"[{name}] 非 {active_venue.upper()} 场所({pos_venue})历史持仓，只读跳过分批止盈（不下发任何交易所指令）")
-        return False, f"非 {active_venue.upper()} 场所({pos_venue})，只读跳过"
+            f"[{name}] 非 {label} 场所({pos_venue})历史持仓，只读跳过分批止盈（不下发任何交易所指令）")
+        return False, f"非 {label} 场所({pos_venue})，只读跳过"
 
-    if not order_success:
-        executed_actions.append(f"[{name}] ⚠️ 分批止盈市价平仓提交失败: {order_detail}")
-        return False, "平仓提交失败"
-
-    # 5. 先挂新保护单再撤旧 OCO（Replace-then-Cancel），防止拆单后持仓出现零保护窗口
-    old_algo_ids = []
-    if pos_venue == active_venue:
+    confirmed = {}
+    if not pending:
+        client_id = f"SO{uuid.uuid4().hex[:24]}"
+        pending = {"client_id": client_id, "before_size": before_sz}
+        t["scale_out_order"] = pending
         try:
-            _post_pos = okx_rest.position(inst_id) if hasattr(okx_rest, "position") else None
-            if isinstance(_post_pos, dict) and float(_post_pos.get("pos") or 0.0) > 0:
-                _actual_rem = abs(float(_post_pos.get("pos") or 0.0))
-                if _actual_rem < pos_sz - 1e-12:
-                    remaining_sz = _actual_rem
-        except Exception:
-            pass
+            response = okx_rest.place_order(
+                inst_id, close_side, f"{close_sz:g}", pos_side=pos_side, td_mode="cross",
+                ord_type="market", reduce_only=True, cl_ord_id=client_id,
+            )
+        except Exception as exc:
+            from scripts.trader.order_submit import _is_ambiguous_transport_error
+
+            if not _is_ambiguous_transport_error(exc):
+                t.pop("scale_out_order", None)
+            executed_actions.append(f"[{name}] ⚠️ 分批止盈市价平仓提交失败: {exc}")
+            return False, "平仓提交失败"
+
+        if isinstance(response, dict):
+            response = [response]
+        for row in response or ():
+            if not isinstance(row, dict):
+                continue
+            if row.get("sCode") not in (None, "", "0", 0):
+                t.pop("scale_out_order", None)
+                return False, "平仓提交失败"
+            if row.get("ordId"):
+                pending["order_id"] = str(row["ordId"])
+                confirmed = order_execution_fields(row)
+                break
+    if confirmed.get("state") not in TERMINAL_STATES or "filled_sz" not in confirmed:
+        try:
+            order = okx_rest.order_details(inst_id, pending.get("order_id"), cl_ord_id=pending["client_id"])
+            if isinstance(order, dict):
+                confirmed = order_execution_fields(order)
+        except Exception as exc:
+            executed_actions.append(f"[{name}] 分批止盈成交暂无法核实: {exc}")
+    if confirmed.get("state") not in TERMINAL_STATES or "filled_sz" not in confirmed:
+        return False, "分批止盈成交待确认"
+
+    t.pop("scale_out_order", None)
+    close_sz = confirmed["filled_sz"]
+    if close_sz <= 0:
+        return False, "分批止盈单未成交"
+    ratio = close_sz / before_sz
+    remaining_sz = round(max(0.0, before_sz - close_sz), sz_prec)
+    exit_px = confirmed.get("fill_px", cur_px)
+
+    # Keep the live bracket until the venue accepts its replacement.
+    old_algo_ids = []
+    if remaining_sz > 0:
         try:
             pending_algos = okx_rest.pending_algo_orders(inst_id)
             old_algo_ids = [
@@ -268,26 +280,40 @@ def execute_scale_out_if_eligible(
     breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
 
-    if pos_venue == active_venue and old_algo_ids:
-        _new_placed = False
+    new_protection_placed = False
+    if old_algo_ids:
         if take_profit_px > 0 and hasattr(okx_rest, "place_algo_oco"):
             try:
-                okx_rest.place_algo_oco(
+                replacement = okx_rest.place_algo_oco(
                     inst_id, close_side, f"{remaining_sz:g}", pos_side=pos_side, td_mode="cross",
                     tp_trigger_px=take_profit_px, tp_ord_px="-1",
                     sl_trigger_px=breakeven_sl, sl_ord_px="-1",
                     reduce_only=True, cxl_on_close_pos=True,
                 )
-                _new_placed = True
+                new_id = _extract_new_algo_id(replacement, "")
+                previous = {part for old_id in old_algo_ids for part in old_id.split("|")}
+                new_protection_placed = bool(new_id and previous.isdisjoint(new_id.split("|")))
             except Exception as rep_exc:
                 print(f"[Scale-Out] 预置 {inst_id} 新保护单异常（暂保留旧保护单）: {rep_exc}")
-        if _new_placed or take_profit_px <= 0:
+        if new_protection_placed:
             try:
                 okx_rest.cancel_algo_orders(old_algo_ids[:10], inst_id=inst_id)
             except Exception as cxl_exc:
                 print(f"[Scale-Out] 清理 {inst_id} 旧OCO异常: {cxl_exc}")
 
-    if pos_venue == active_venue and ensure_cloud_position_protection and take_profit_px > 0:
+    if remaining_sz > 0 and (take_profit_px <= 0 or (old_algo_ids and not new_protection_placed)):
+        # Existing SL-only orders and venues that reject a duplicate bracket can be
+        # tightened in place. Their original protection is retained on failure.
+        try:
+            stops = okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco")
+            sync_cloud_algo_stop(
+                inst_id, pos_side, breakeven_sl, okx_rest=okx_rest,
+                orders=stops, tracker=t, tighten_only=True,
+            )
+        except Exception as exc:
+            print(f"[Scale-Out] {inst_id} 保本止损更新异常: {exc}")
+
+    if remaining_sz > 0 and ensure_cloud_position_protection:
         try:
             ensure_cloud_position_protection(
                 inst_id, pos_side, remaining_sz, take_profit_px, breakeven_sl, px_prec=px_prec
@@ -305,8 +331,8 @@ def execute_scale_out_if_eligible(
                        f" · 保本止损 {breakeven_sl})")
 
     # 8. 记录平仓台账与通知
-    realized_pnl = close_sz * ct_val * (cur_px - entry_px if is_long else entry_px - cur_px)
-    fee_val = close_fee(close_sz, ct_val, cur_px, TAKER_FEE_RATE) if close_fee else (close_sz * ct_val * cur_px * TAKER_FEE_RATE)
+    realized_pnl = close_sz * ct_val * (exit_px - entry_px if is_long else entry_px - exit_px)
+    fee_val = close_fee(close_sz, ct_val, exit_px, TAKER_FEE_RATE) if close_fee else (close_sz * ct_val * exit_px * TAKER_FEE_RATE)
 
     # 门槛文案用**百分比**（旧写法 `+{:.2f}` 对 ARB 这类低价标的恒显示 +0.00，人看不懂）。
     msg_action = (f"[{name}] 🎯 达到首批止盈门槛({format_trigger_text(trigger_threshold, entry_px)})，已市价平仓 "
@@ -320,7 +346,7 @@ def execute_scale_out_if_eligible(
         "side": "long" if is_long else "short", "mode": "software",
         "ratio": ratio, "entry_sz": float(t.get("entry_sz") or pos_sz),
         "close_sz": close_sz, "remaining_sz": remaining_sz,
-        "entry_px": entry_px, "exit_px": cur_px, "tp1_px": tp1_px,
+        "entry_px": entry_px, "exit_px": exit_px, "tp1_px": tp1_px,
         "realized_pnl": round(realized_pnl, 4), "fee": round(fee_val, 4),
         "breakeven_sl": breakeven_sl, "venue": pos_venue,
     })
@@ -333,7 +359,7 @@ def execute_scale_out_if_eligible(
             action_type="分批止盈",
             side_suffix=f"首批平仓{ratio*100:.0f}%",
             pos_sz=close_sz,
-            cur_px=cur_px,
+            cur_px=exit_px,
             fee=fee_val,
             pnl=realized_pnl,
             remark=f"浮盈达到 {trigger_threshold:.2f} 触发首批止盈，锁定现金利润，余仓移损保本",

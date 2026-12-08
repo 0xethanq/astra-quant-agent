@@ -33,11 +33,10 @@ class _Request:
 
 
 class TrustedNetworkTests(unittest.TestCase):
-    def test_default_networks_cover_loopback_and_docker_bridges(self):
+    def test_default_networks_only_cover_loopback(self):
         nets = CI._trusted_networks()
         rendered = {str(n) for n in nets}
-        self.assertIn("127.0.0.0/8", rendered)
-        self.assertIn("172.16.0.0/12", rendered)
+        self.assertEqual(rendered, {"127.0.0.0/8", "::1/128"})
 
     def test_env_override_replaces_the_defaults(self):
         with mock.patch.dict(os.environ, {"ASTRA_TRUSTED_PROXIES": "203.0.113.0/24"}):
@@ -77,6 +76,11 @@ class CleanHostTests(unittest.TestCase):
 
 
 class ClientIpTests(unittest.TestCase):
+    def setUp(self):
+        trusted = mock.patch.dict(os.environ, {"ASTRA_TRUSTED_PROXIES": "127.0.0.0/8,::1/128,10.0.0.0/24"})
+        trusted.start()
+        self.addCleanup(trusted.stop)
+
     def test_untrusted_peer_ignores_forwarded_headers_entirely(self):
         req = _Request("203.0.113.9", {"x-forwarded-for": "8.8.8.8",
                                        "x-real-ip": "1.2.3.4"})
@@ -100,33 +104,28 @@ class ClientIpTests(unittest.TestCase):
         self.assertEqual(CI.client_ip(req), "203.0.113.9",
                          "最左的 1.1.1.1 是客户端伪造的，必须被右侧更近的真实地址挡住")
 
-    def test_all_trusted_hops_fall_back_to_x_real_ip(self):
+    def test_all_trusted_forwarded_hops_use_the_peer(self):
         req = _Request("10.0.0.5", {"x-forwarded-for": "10.0.0.1, 10.0.0.2",
                                     "x-real-ip": "8.8.4.4"})
-        self.assertEqual(CI.client_ip(req), "8.8.4.4")
+        self.assertEqual(CI.client_ip(req), "10.0.0.5")
 
-    def test_all_trusted_and_no_real_ip_falls_back_to_the_oldest_hop(self):
-        req = _Request("10.0.0.5", {"x-forwarded-for": "10.0.0.1, 10.0.0.2"})
-        self.assertEqual(CI.client_ip(req), "10.0.0.1")
+    def test_trusted_peer_can_supply_a_real_ip_without_a_forwarded_chain(self):
+        req = _Request("10.0.0.5", {"x-real-ip": "203.0.113.14"})
+        self.assertEqual(CI.client_ip(req), "203.0.113.14")
 
     def test_trusted_peer_with_no_headers_returns_the_peer(self):
         self.assertEqual(CI.client_ip(_Request("10.0.0.5")), "10.0.0.5")
 
-    def test_empty_and_whitespace_hops_are_dropped(self):
-        req = _Request("10.0.0.5", {"x-forwarded-for": " , ,8.8.8.8, "})
-        self.assertEqual(CI.client_ip(req), "8.8.8.8")
+    def test_malformed_nearest_hop_falls_back_to_peer(self):
+        req = _Request("10.0.0.5", {"x-forwarded-for": "8.8.8.8, invalid"})
+        self.assertEqual(CI.client_ip(req), "10.0.0.5")
 
     def test_ipv6_loopback_peer_is_recognised_as_trusted(self):
         req = _Request("[::1]", {"x-forwarded-for": "8.8.8.8"})
         self.assertEqual(CI.client_ip(req), "8.8.8.8")
 
-    def test_result_is_truncated_to_sixty_four_characters(self):
-        long_peer = "z" * 200
-        self.assertEqual(CI.client_ip(_Request(long_peer)), "z" * 64)
-
-        long_hop = "y" * 200
-        req = _Request("10.0.0.5", {"x-forwarded-for": long_hop})
-        self.assertEqual(CI.client_ip(req), "y" * 64)
+    def test_ipv4_mapped_ipv6_has_the_same_rate_limit_key(self):
+        self.assertEqual(CI.client_ip(_Request("::ffff:203.0.113.14")), "203.0.113.14")
 
     def test_env_override_can_promote_a_public_proxy_to_trusted(self):
         req = _Request("203.0.113.9", {"x-forwarded-for": "8.8.8.8"})
@@ -134,8 +133,8 @@ class ClientIpTests(unittest.TestCase):
             self.assertEqual(CI.client_ip(req), "8.8.8.8",
                              "显式信任该代理后，转发头才被采信")
 
-    def test_invalid_peer_string_is_treated_as_untrusted_and_returned_as_is(self):
-        self.assertEqual(CI.client_ip(_Request("proxy.internal")), "proxy.internal")
+    def test_invalid_peer_string_is_unknown(self):
+        self.assertEqual(CI.client_ip(_Request("proxy.internal")), "unknown")
 
 
 class UserAgentTests(unittest.TestCase):

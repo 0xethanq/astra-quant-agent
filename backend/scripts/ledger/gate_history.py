@@ -103,7 +103,7 @@ def build_gate_trade(
         exit_reason = "💥 强平出场"
     elif matched_close:
         cl_ord_id = str(matched_close.get("clOrdId") or "")
-        if cl_ord_id.startswith("SO"):
+        if cl_ord_id.removeprefix("t-").startswith("SO"):
             exit_reason = "🎯 首批分批止盈" if net_pnl >= 0 else "🛑 分批止盈后余仓止损"
         elif cl_ord_id.startswith("O"):
             if net_pnl > 3.0:

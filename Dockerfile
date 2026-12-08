@@ -65,7 +65,7 @@ COPY --from=frontend-builder /build/dist /app/frontend/dist
 COPY backend/astra_backend/ /app/backend/astra_backend/
 COPY backend/astra_gateway/ /app/backend/astra_gateway/
 COPY backend/scripts/ /app/backend/scripts/
-COPY backend/deploy/ /app/backend/deploy/
+COPY backend/deploy/docker-entrypoint.sh /app/backend/deploy/
 COPY backend/docs/ /app/backend/docs/
 COPY backend/env.example /app/backend/env.example
 COPY backend/data/prompt_library.json /app/backend/data/prompt_library.json

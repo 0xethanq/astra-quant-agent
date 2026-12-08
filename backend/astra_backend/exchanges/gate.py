@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
@@ -64,6 +65,16 @@ class GateAPIError(RuntimeError):
         super().__init__(f"Gate {label or '--'}: {message or 'request failed'}")
         self.label = str(label or "")
         self.status = status
+
+
+def format_gate_order_text(value: str) -> str:
+    """Keep valid IDs stable and encode other IDs deterministically for Gate."""
+    suffix = value.removeprefix("t-")
+    if re.fullmatch(r"[0-9A-Za-z_.-]{1,28}", suffix):
+        return f"t-{suffix}"
+    prefix = re.sub(r"[^0-9A-Za-z_.-]", "", suffix)[:11]
+    digest = hashlib.sha256(value.encode()).hexdigest()[:16]
+    return f"t-{prefix}-{digest}"
 
 
 def _normalize_gate_ids(payload: Any) -> Any:
@@ -588,7 +599,7 @@ class GateAdapter(BaseExchangeAdapter):
             "contract": inst,
             "price": "0" if price is None else str(price),
             "tif": "ioc" if price is None else tif,
-            "text": text or f"t-astra{int(time.time() * 1000) % 100000000}",
+            "text": format_gate_order_text(text) if text else f"t-astra{int(time.time() * 1000) % 100000000}",
         }
         if reduce_only:
             order["reduce_only"] = True

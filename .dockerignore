@@ -37,3 +37,6 @@ backend/backups/
 promo_local/
 plan_local/
 .archive/
+
+/backend/config/
+backend/deploy/observability/*token*

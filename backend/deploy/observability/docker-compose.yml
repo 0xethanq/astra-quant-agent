@@ -1,7 +1,7 @@
 # ASTRA 观测栈（Prometheus + Grafana）—— 可观测性 Phase 1 消费侧
 #
 # 配套文件：
-#   · `prometheus.yml`       抓取配置（指标端点走管理员鉴权）
+#   · `prometheus.yml`       抓取配置（指标端点使用专用令牌）
 #   · `alerts.yml`           告警规则（每条都对应一次真实发生过的故障）
 #   · `grafana-dashboard.json` 面板（Grafana 导入即可）
 #
@@ -18,16 +18,31 @@ services:
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./alerts.yml:/etc/prometheus/alerts.yml:ro
-      # 令牌文件（内容 = 后端 ASTRA_ADMIN_TOKEN）。宿主机上 `chmod 600`，绝不入库。
-      - ${ASTRA_METRICS_TOKEN_FILE:-./metrics_token}:/etc/astra/metrics_token:ro
+      # 内容与后端 ASTRA_METRICS_TOKEN 一致，由 Prometheus 容器用户只读访问。
+      - type: bind
+        source: ${ASTRA_METRICS_TOKEN_FILE:-./metrics_token}
+        target: /etc/astra/metrics_token
+        read_only: true
+        bind:
+          create_host_path: false
       - prometheus-data:/prometheus
-    extra_hosts:
-      # 让容器能抓到宿主机上的后端（Linux 需要这一行；Docker Desktop 自带 host.docker.internal）
-      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - metrics
+    depends_on:
+      - alertmanager
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=30d
-      - --web.enable-lifecycle
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ${ASTRA_ALERTMANAGER_CONFIG:-./alertmanager.yml}:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
 
   grafana:
     image: grafana/grafana:11.1.0
@@ -52,3 +67,9 @@ services:
 volumes:
   prometheus-data:
   grafana-data:
+  alertmanager-data:
+
+networks:
+  metrics:
+    name: astra-metrics
+    external: true

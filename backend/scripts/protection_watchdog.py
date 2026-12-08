@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+from astra_backend.exchanges.base import canonical_base
 from astra_backend.file_locks import NonBlockingFileLock
 from astra_backend.math_utils import safe_float
 from astra_backend.time_utils import to_seconds
@@ -39,6 +40,7 @@ WATCHDOG_LOCK_FILE = DATA_DIR / ".protection_watchdog.lock"
 TRADER_LOCK_FILE = DATA_DIR / ".ai_factor_trader.lock"
 WATCHDOG_STATE_FILE = DATA_DIR / "protection_watchdog_state.json"
 POSITION_TRACKER_FILE = DATA_DIR / "position_trackers.json"
+OPEN_INTENT_TTL_S = 6 * 3600
 
 __all__ = [
     "WATCHDOG_LOCK_FILE",
@@ -88,6 +90,46 @@ def _find_tracker(
             if r_side in (pos_side, "net", ""):
                 return row
     return None
+
+
+def _filled_entry_plan(
+    intents: list, position: dict, pos_side: str, account: str, okx_rest_mod: Any, now_s: float
+) -> dict:
+    """Match exchange-confirmed fills to a recent, account-scoped entry intent."""
+    opened = safe_float(position.get("cTime"), 0.0) or safe_float(position.get("uTime"), 0.0)
+    entry_px = safe_float(position.get("avgPx"), 0.0)
+    if not account or opened <= 0 or entry_px <= 0:
+        return {}
+    side = "buy" if pos_side == "long" else "sell"
+    inst_id = str(position["instId"])
+    base = canonical_base(inst_id)
+    pos_size = abs(safe_float(position.get("pos"), 0.0))
+    for intent in reversed(intents):
+        if not isinstance(intent, dict):
+            continue
+        plan = intent.get("entry_plan")
+        if (not isinstance(plan, dict) or plan.get("account") != account or not plan.get("order_id")
+                or canonical_base(str(intent.get("instId") or "")) != base
+                or str(intent.get("side") or "").lower() != side):
+            continue
+        age = now_s - safe_float(intent.get("ts"), 0.0) / 1000
+        if not -30 <= age <= OPEN_INTENT_TTL_S:
+            continue
+        try:
+            order = okx_rest_mod.order_details(inst_id, str(plan["order_id"]))
+        except Exception:
+            return {}
+        if not isinstance(order, dict):
+            return {}
+        fill_time = safe_float(order.get("uTime"), 0.0)
+        if (str(order.get("ordId") or "") == str(plan["order_id"])
+                and str(order.get("side") or "").lower() == side
+                and abs(fill_time - opened) <= 120_000
+                and abs(safe_float(order.get("avgPx"), 0.0) - entry_px) <= entry_px * 1e-5
+                and safe_float(order.get("accFillSz"), 0.0) >= pos_size - 1e-9):
+            return plan
+        return {}
+    return {}
 
 
 def _row_expiry_seconds(row: Dict[str, Any]) -> Optional[float]:
@@ -298,6 +340,13 @@ def run_protection_watchdog(
         if load_trackers_fn is not None
         else _load_json_dict(tr_path)
     )
+    try:
+        intents = json.loads((tr_path.parent / "open_order_intents.json").read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        intents = []
+    if not isinstance(intents, list):
+        intents = []
+
     if ensure_protection_fn is None:
         def _default_ensure(
             inst_id: str,
@@ -343,17 +392,22 @@ def run_protection_watchdog(
 
     try:
         from scripts.okx_runtime import current_environment
-        simulated = current_environment().mode == "demo"
+        environment = current_environment()
+        simulated = environment.mode == "demo"
+        account = environment.identity
     except Exception:
         simulated = True
+        account = ""
 
     positions = okx_rest_mod.positions(inst_type="SWAP") or []
     try:
-        all_algos = okx_rest_mod.pending_algo_orders(inst_id=None, inst_type="SWAP") or []
+        all_algos = okx_rest_mod.pending_algo_orders(
+            inst_id=None, inst_type="SWAP", ord_type="conditional,oco",
+        ) or []
     except TypeError:
         all_algos = okx_rest_mod.pending_algo_orders() or []
     except Exception:
-        all_algos = []
+        all_algos = None
 
     repaired: List[Dict[str, Any]] = []
     renewed: List[Dict[str, Any]] = []
@@ -375,13 +429,16 @@ def run_protection_watchdog(
         if pos_side not in ("long", "short"):
             pos_side = "long" if safe_float(pos.get("pos"), 0.0) >= 0 else "short"
 
-        if all_algos:
-            pos_algos = [r for r in all_algos if str(r.get("instId") or "") == inst_id]
+        if all_algos is not None:
+            pos_algos = [r for r in all_algos if isinstance(r, dict) and r.get("instId") == inst_id]
         else:
             try:
-                pos_algos = okx_rest_mod.pending_algo_orders(inst_id, inst_type="SWAP") or []
+                pos_algos = okx_rest_mod.pending_algo_orders(
+                    inst_id, inst_type="SWAP", ord_type="conditional,oco",
+                ) or []
             except Exception:
-                pos_algos = []
+                errors.append(f"protection_read_failed:{inst_id}:{pos_side}")
+                continue
 
         tracker = _find_tracker(trackers, inst_id, pos_side)
         tp_legs = _live_exit_legs(pos_algos, pos_side, "tp")
@@ -392,7 +449,11 @@ def run_protection_watchdog(
 
         if sl_cov < threshold or tp_cov < threshold:
             tp_px, sl_px, tp1_px = _resolve_tp_sl_targets(tracker, pos_algos, pos_side)
-            if tp_px > 0 and sl_px > 0:
+            if tracker is None and (tp_px <= 0 or sl_px <= 0):
+                plan = _filled_entry_plan(intents, pos, pos_side, account, okx_rest_mod, now_ts)
+                tp_px = tp_px or safe_float(plan.get("take_profit"), 0.0)
+                sl_px = sl_px or safe_float(plan.get("stop_loss"), 0.0)
+            if sl_px > 0 and (sl_cov < threshold or tp_px > 0):
                 ok, detail = _call_ensure_protection(
                     ensure_fn,
                     inst_id,
@@ -416,7 +477,7 @@ def run_protection_watchdog(
                     trackers_dirty = True
                 else:
                     errors.append(f"repair_failed:{inst_id}:{pos_side}:{detail}")
-            else:
+            elif sl_cov < threshold or tp_px > 0:
                 warnings.append(f"uncovered_missing_targets:{inst_id}:{pos_side}")
 
         for row in pos_algos:

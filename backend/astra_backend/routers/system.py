@@ -1,5 +1,6 @@
 """System health, audit, overview, logs, and configuration routes."""
 from __future__ import annotations
+import hmac
 import os
 import platform
 import subprocess
@@ -270,24 +271,17 @@ def admin_metrics(
     format: str = "prometheus",
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    authorization: str | None = Header(default=None),
 ):
-    """机构级指标：Prometheus 文本 exposition（`?format=json` 给结构化快照）。
-
-    ⚠️ **必须管理员鉴权**：指标里含账户规模、风控阈值与场所状态，属控制面数据。
-    抓取器（Prometheus/Grafana Agent）请在 Header 里带 `X-Astra-Admin-Token`
-    （或已登录的 `X-Astra-Session`）：
-
-    ```yaml
-    scrape_configs:
-      - job_name: astra
-        metrics_path: /api/v1/admin/metrics
-        static_configs: [{targets: ["127.0.0.1:8080"]}]
-        authorization: {credentials: "<admin token>"}
-    ```
-
-    fail-soft：某个数据源读不到时不会 500，而是发 `astra_metrics_source_ok{source="…"} 0`。
-    """
-    require_admin_header(x_astra_admin_token, x_astra_session)
+    """Expose metrics to an administrator session or a dedicated scrape credential."""
+    if isinstance(authorization, str):
+        scheme, _, token = authorization.partition(" ")
+        expected = os.getenv("ASTRA_METRICS_TOKEN", "")
+        if (scheme.lower() != "bearer" or not expected
+                or not hmac.compare_digest(token.encode(), expected.encode())):
+            raise HTTPException(status_code=401, detail="Metrics bearer token is invalid")
+    else:
+        require_admin_header(x_astra_admin_token, x_astra_session)
     from astra_backend import metrics as metrics_mod
     snapshot = metrics_mod.build_snapshot()
     if str(format or "").strip().lower() == "json":

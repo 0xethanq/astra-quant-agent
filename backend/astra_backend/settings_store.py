@@ -117,28 +117,9 @@ def sanitize_env_value(key: str, value: Any) -> str:
     return text.strip()
 
 
-import errno
-
-
 def _safe_commit_file(temp_path: str, target: Path) -> None:
-    """原子替换目标文件，对 Docker bind-mount 单文件挂载点的 EBUSY 提供安全回退。"""
     os.chmod(temp_path, 0o600)
-    try:
-        os.replace(temp_path, target)
-    except OSError as exc:
-        # 当 target 是 Docker 单文件 bind-mount 挂载点时，rename 会报 EBUSY (Device or resource busy)
-        # 此时安全回退为截断覆写已有 inode，并以 fsync 保证落盘
-        if getattr(exc, "errno", None) == errno.EBUSY:
-            with open(temp_path, "r", encoding="utf-8") as src, open(target, "w", encoding="utf-8") as dst:
-                dst.write(src.read())
-                dst.flush()
-                os.fsync(dst.fileno())
-        else:
-            raise
-    try:
-        os.chmod(target, 0o600)
-    except OSError:
-        pass
+    os.replace(temp_path, target)
 
 
 def remove_env(keys: set[str] | list[str] | tuple[str, ...]) -> None:
@@ -154,24 +135,25 @@ def remove_env(keys: set[str] | list[str] | tuple[str, ...]) -> None:
         targets -= trading_keys
     if not targets:
         return
-    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    env_file = ENV_FILE.resolve()
+    env_file.parent.mkdir(parents=True, exist_ok=True)
     # .env 是全站配置唯一写入口，此处读-改-写必须整体持锁。
     # 基于同一份旧文本回写，后写者静默覆盖先写者；而两者都会改写本进程 os.environ，
     # 于是接口双双返回「已保存」，磁盘却只剩一份。锁文件与被保护文件同目录（flock，
     # 进程崩溃自动释放）。锁只覆盖 RMW，不覆盖 os.environ 同步（后者无 I/O）。
-    with file_lock(ENV_FILE):
-        existing = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []
+    with file_lock(env_file):
+        existing = env_file.read_text(encoding="utf-8").splitlines() if env_file.exists() else []
         result = []
         for line in existing:
             stripped = line.strip()
             if stripped and not stripped.startswith("#") and "=" in stripped and stripped.split("=", 1)[0].strip() in targets:
                 continue
             result.append(line)
-        fd, temp_path = tempfile.mkstemp(prefix=".astra-env-", dir=ENV_FILE.parent)
+        fd, temp_path = tempfile.mkstemp(prefix=".astra-env-", dir=env_file.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write("\n".join(result).rstrip() + "\n"); handle.flush(); os.fsync(handle.fileno())
-            _safe_commit_file(temp_path, ENV_FILE)
+            _safe_commit_file(temp_path, env_file)
         finally:
             if os.path.exists(temp_path): os.unlink(temp_path)
     for key in targets: os.environ.pop(key, None)
@@ -189,11 +171,12 @@ def update_env(values: Mapping[str, str | bool | None]) -> None:
     if not updates:
         refresh_settings()
         return
-    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    env_file = ENV_FILE.resolve()
+    env_file.parent.mkdir(parents=True, exist_ok=True)
     # 同上，整个 RMW 持 file_lock；丢更新与「UI 显示已生效、
     # 磁盘未生效」的谎报都源于此处无锁。绝不能只锁写那一半（会退化成另一种丢更新）。
-    with file_lock(ENV_FILE):
-        existing: list[str] = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []
+    with file_lock(env_file):
+        existing: list[str] = env_file.read_text(encoding="utf-8").splitlines() if env_file.exists() else []
         remaining = updates.copy()
         result: list[str] = []
         for line in existing:
@@ -212,13 +195,13 @@ def update_env(values: Mapping[str, str | bool | None]) -> None:
                 result.append("")
             result.extend(f"{key}={value}" for key, value in remaining.items())
 
-        fd, temp_path = tempfile.mkstemp(prefix=".astra-env-", dir=ENV_FILE.parent)
+        fd, temp_path = tempfile.mkstemp(prefix=".astra-env-", dir=env_file.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write("\n".join(result) + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
-            _safe_commit_file(temp_path, ENV_FILE)
+            _safe_commit_file(temp_path, env_file)
         finally:
             if os.path.exists(temp_path):
                 os.unlink(temp_path)

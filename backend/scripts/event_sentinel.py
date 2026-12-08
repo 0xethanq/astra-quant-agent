@@ -38,6 +38,7 @@ SNAPSHOT_FILE = DATA_DIR / "factor_library_snapshot.json"
 POSITION_TRACKER_FILE = DATA_DIR / "position_trackers.json"
 REVERSAL_WATCH_FILE = DATA_DIR / "reversal_watch.json"
 TRADER_SCRIPT = ROOT / "scripts" / "ai_factor_trader.py"
+TRADER_LOG = ROOT / "logs" / "astra_trader.log"
 
 __all__ = [
     "SENTINEL_LOCK_FILE",
@@ -135,7 +136,15 @@ def run_event_sentinel(
     news_account: str = "",
 ) -> Dict[str, Any]:
     """Scan deterministic triggers and wake ``ai_factor_trader`` only when permitted."""
-    if os.getenv("ASTRA_TRADING_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on"):
+    from astra_backend import trading_settings
+
+    key = "ASTRA_TRADING_PAUSED"
+    try:
+        overrides = trading_settings.read(trading_settings.config_path(ROOT))
+    except (OSError, ValueError):
+        return {"woken": False, "skipped_reason": "trading_settings_unavailable", "triggers": []}
+    paused = overrides.get(key, os.getenv(key)) or ""
+    if paused.strip().lower() in ("1", "true", "yes", "on"):
         return {"woken": False, "skipped_reason": "trading_paused", "triggers": []}
 
     if session_state_fn is not None:
@@ -277,7 +286,17 @@ def run_event_sentinel(
     if spawn_trader_fn is not None:
         spawn_trader_fn(reason, child_env)
     else:
-        subprocess.Popen([sys.executable, str(TRADER_SCRIPT)], env=child_env, cwd=str(ROOT))
+        TRADER_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with TRADER_LOG.open("ab") as output:
+            subprocess.Popen(
+                [sys.executable, "-u", str(TRADER_SCRIPT)],
+                env=child_env,
+                cwd=str(ROOT),
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=os.name == "posix",
+            )
     wakeup_history.append(now_ts)
     last_wakeup_ts = now_ts
     _save_state({"last_result": "woken", "last_reason": reason})

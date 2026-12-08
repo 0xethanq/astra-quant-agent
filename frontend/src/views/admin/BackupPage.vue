@@ -172,10 +172,9 @@ async function downloadArchive(archiveName: string) {
   toast.ok(t('admin.backup.connecting', undefined, { file: clean }))
 
   const token = auth.token || localStorage.getItem('astra.admin.session.id') || ''
-  const directUrl = `/api/v1/admin/backups/download/${encodeURIComponent(clean)}${token ? `?token=${encodeURIComponent(token)}` : ''}`
+  const directUrl = `/api/v1/admin/backups/download/${encodeURIComponent(clean)}`
 
   try {
-    // 双通道策略 1：通过 Fetch Blob 在内存中获取并检查状态
     const resp = await fetch(directUrl, {
       headers: {
         ...(token ? { 'X-Astra-Session': token } : {})
@@ -205,19 +204,7 @@ async function downloadArchive(archiveName: string) {
 
     toast.ok(t('admin.backup.downloadTriggered', undefined, { file: clean }))
   } catch (e: any) {
-    // 双通道策略 2：若 Blob 或 Fetch 产生跨域或浏览器安全拦截，降级采用原生链接直连触发
-    try {
-      const fallbackA = document.createElement('a')
-      fallbackA.href = directUrl
-      fallbackA.download = clean
-      fallbackA.target = '_blank'
-      document.body.appendChild(fallbackA)
-      fallbackA.click()
-      setTimeout(() => fallbackA.remove(), 1000)
-      toast.ok(t('admin.backup.directChannel', undefined, { file: clean }))
-    } catch (fallbackErr: any) {
-      toast.err(t('admin.backup.downloadFailed', undefined, { msg: e.message }))
-    }
+    toast.err(t('admin.backup.downloadFailed', undefined, { msg: e.message }))
   } finally {
     downloadingArchive.value = ''
   }

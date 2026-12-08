@@ -797,6 +797,17 @@ def amend_order(
     return [{"ordId": str(ord_id), "sCode": "0", "sMsg": ""}]
 
 
+def _protection_position_quantity(target: str, pos_side: str, *, env: OKXEnvironment) -> float:
+    for row in positions(inst_id=target, env=env):
+        quantity = safe_float(row.get("pos"), 0.0)
+        side = str(row.get("posSide") or "net").lower()
+        if side == "net":
+            side = "long" if quantity > 0 else "short"
+        if side == pos_side and abs(quantity) > 0:
+            return abs(quantity)
+    raise LookupError(f"Binance {target} has no confirmed {pos_side} position for protection")
+
+
 def place_algo_oco(
     inst_id: str,
     side: str,
@@ -828,19 +839,10 @@ def place_algo_oco(
         raise ValueError("place_algo_oco requires tp_trigger_px and/or sl_trigger_px")
 
     req_sz = safe_float(size, 0.0)
-    partial_qty: Any = None
-    if req_sz > 0:
-        try:
-            matching_pos = [
-                p for p in positions(inst_id=target, env=selected)
-                if str(p.get("posSide") or "net").lower() in {pside, "net"}
-            ]
-            if matching_pos:
-                pos_qty = safe_float(matching_pos[0].get("pos"), 0.0)
-                if 0 < req_sz < (pos_qty - 1e-12):
-                    partial_qty = req_sz
-        except Exception:
-            pass
+    if req_sz <= 0:
+        raise ValueError("Binance protection requires a positive position size")
+    pos_qty = _protection_position_quantity(target, pside, env=selected)
+    partial_qty = req_sz if req_sz < pos_qty - 1e-12 else None
 
     pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "one_way"
     placed = adapter.attach_protective_orders(
@@ -855,6 +857,8 @@ def place_algo_oco(
     )
     sl_id = str(placed.get("sl") or "")
     tp_id = str(placed.get("tp") or "")
+    if (sl_num > 0 and not sl_id) or (tp_num > 0 and not tp_id):
+        raise RuntimeError(f"Binance {target} did not confirm all requested protection legs")
     algo_id = f"{sl_id}|{tp_id}" if (sl_id and tp_id) else (sl_id or tp_id)
     return [{
         "algoId": algo_id,
@@ -1083,23 +1087,33 @@ def amend_algo_sl(
             else:
                 inferred_side = "long" if str(row.get("side") or "").upper() == "SELL" else "short"
             full_close = str(row.get("closePosition")).lower() in {"1", "true"}
-            q = None if full_close else (safe_float(row.get("quantity"), 0.0) or None)
-            return inferred_side, q, str(row.get("workingType") or "MARK_PRICE")
+            qty = safe_float(row.get("quantity"), 0.0)
+            if not full_close and qty <= 0:
+                raise ValueError(f"Binance protection leg {old_id} has no confirmed quantity")
+            return inferred_side, None if full_close else qty, str(row.get("workingType") or "MARK_PRICE")
         raise LookupError(f"Binance protection leg {old_id} is no longer open")
 
     def _replace_leg(old_id: str, new_px: Any, kind: str, px_type: str | None) -> str:
         pside, qty_override, working_type = _infer_side_and_qty(old_id)
-        placed = adapter.place_algo_order(
-            target,
-            pside,
-            trigger_px=float(new_px),
-            kind=kind,
-            working_type=_working_type(px_type) if px_type else working_type,
-            quantity=qty_override,
-            position_mode=pmode,
-            env=selected,
-        )
+        price_type = _working_type(px_type) if px_type else working_type
+        try:
+            placed = adapter.place_algo_order(
+                target, pside, trigger_px=float(new_px), kind=kind,
+                working_type=price_type, quantity=qty_override, position_mode=pmode, env=selected,
+            )
+        except BinanceAPIError as exc:
+            if str(exc.code) != "-4130" or qty_override is not None:
+                raise
+            # Binance accepts only one closePosition order in the same trigger direction.
+            # Install a quantity-based reduction before removing the existing close-all leg.
+            quantity = _protection_position_quantity(target, pside, env=selected)
+            placed = adapter.place_algo_order(
+                target, pside, trigger_px=float(new_px), kind=kind,
+                working_type=price_type, quantity=quantity, position_mode=pmode, env=selected,
+            )
         new_id = str(placed.get("algoId") or placed.get("clientAlgoId") or "")
+        if not new_id:
+            raise RuntimeError("Binance protection replacement returned no order ID")
         if new_id and new_id != old_id:
             try:
                 adapter.cancel_algo_order(old_id, symbol=target, env=selected)

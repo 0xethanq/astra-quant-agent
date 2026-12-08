@@ -320,9 +320,10 @@ class PrometheusConfigShapeTest(unittest.TestCase):
         self.assertIn("metrics_path: /api/v1/admin/metrics", self.text)
         self.assertIn("job_name: astra-backend", self.text)
 
-    def test_uses_admin_header_not_query_token(self):
+    def test_uses_dedicated_bearer_file(self):
         """令牌必须走请求头文件注入：查询串里的 token 会进日志/浏览器历史。"""
-        self.assertIn("X-Astra-Admin-Token", self.text)
+        self.assertIn("type: Bearer", self.text)
+        self.assertIn("credentials_file: /etc/astra/metrics_token", self.text)
         self.assertNotIn("?token=", self.text)
         self.assertNotIn("X-Astra-Admin-Token: ", self.text.replace("X-Astra-Admin-Token:", "", 1)
                          .replace('      X-Astra-Admin-Token:', "", 1),
@@ -353,7 +354,8 @@ class PrometheusConfigShapeTest(unittest.TestCase):
 
     def test_compose_mounts_token_file_readonly(self):
         compose = (OBS / "docker-compose.yml").read_text(encoding="utf-8")
-        self.assertIn("/etc/astra/metrics_token:ro", compose, "令牌文件必须只读挂载")
+        self.assertRegex(compose, r"target: /etc/astra/metrics_token\s+read_only: true")
+        self.assertIn("create_host_path: false", compose)
 
 
 if __name__ == "__main__":

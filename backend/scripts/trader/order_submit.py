@@ -813,7 +813,7 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         plan["entry_watch_guard"] = watch
     if ctx.get("entry_plan"):
         ctx["entry_plan"] = plan
-    if (ctx.get("entry_plan") or watch is not None) and plan["account"]:
+    if plan["account"]:
         record_open_intent(inst_id, side, entry_plan=plan)
     else:
         record_open_intent(inst_id, side)

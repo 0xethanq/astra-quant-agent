@@ -69,7 +69,7 @@ kill_stale() {  # 杀掉卡死但不再应答的旧后端与孤儿 worker
 restart_backend() {
     kill_stale "$(find_backend_pid)"
     cd "$ROOT" || return 1
-    setsid "$PY" -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080 --timeout-keep-alive 75 --backlog 2048 \
+    setsid "$PY" -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080 --no-proxy-headers --timeout-keep-alive 75 --backlog 2048 \
         < /dev/null >> "$ROOT/logs/astra_backend.log" 2>&1 &
     sleep 5
     local np; np="$(find_backend_pid)"

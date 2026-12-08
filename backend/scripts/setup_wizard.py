@@ -124,9 +124,15 @@ def run_wizard(non_interactive: bool = False) -> None:
         updates["ASTRA_MAX_SCALE_IN_COUNT"] = "2"
         updates["ASTRA_MIN_SCALE_IN_CONFIDENCE"] = "68.0"
         updates["ASTRA_STOP_COOLDOWN_MINUTES"] = "15"
-        updates["ASTRA_ADMIN_TOKEN"] = "AstraAdmin888888"  # 兼容历史口令 R20admin888888
+        configured_token = any(
+            key.strip() == "ASTRA_ADMIN_TOKEN" and value.strip().strip('"').strip("'")
+            for line in ENV_FILE.read_text(encoding="utf-8").splitlines()
+            for key, _, value in [line.partition("=")]
+        )
+        if not configured_token:
+            updates["ASTRA_ADMIN_TOKEN"] = generate_secure_password(24)
         update_env_keys(updates)
-        print(f"{GREEN}✓ 已完成非交互式初始化，管理员默认密码为: AstraAdmin888888{RESET}\n")
+        print(f"{GREEN}✓ 已完成非交互式初始化，请在 .env 查看 ASTRA_ADMIN_TOKEN{RESET}\n")
         return
 
     # -------------------------------------------------------------
@@ -275,11 +281,15 @@ def run_wizard(non_interactive: bool = False) -> None:
     # 步骤 4: 管理员初始访问口令
     # -------------------------------------------------------------
     print(f"{BOLD}[4/4] 管理员控制台安全口令{RESET}")
-    default_pwd = "AstraAdmin888888"  # 兼容历史口令 R20admin888888
-    print(f"推荐系统默认管理员密码: {CYAN}{BOLD}{default_pwd}{RESET}")
-    custom_pwd = input("自定义密码 (直接回车采纳默认密码): ").strip()
-    final_pwd = custom_pwd if len(custom_pwd) >= 12 else default_pwd
-    updates["ASTRA_ADMIN_TOKEN"] = final_pwd
+    while True:
+        password = getpass.getpass("输入自定义密码（留空则生成随机密码）: ").strip()
+        if not password:
+            password = generate_secure_password(24)
+        if (12 <= len(password) <= 128 and any(c.isalpha() for c in password)
+                and any(c.isdigit() for c in password)):
+            updates["ASTRA_ADMIN_TOKEN"] = password
+            break
+        print("密码必须为 12–128 字符，且包含字母和数字。")
 
     # 写入文件
     update_env_keys(updates)
@@ -322,8 +332,7 @@ def run_wizard(non_interactive: bool = False) -> None:
     print("   ✓ 配置完成！.env 已经成功生成并加固权限 (600)")
     print("=" * 72 + f"{RESET}\n")
     print(f"控制台超级管理员用户: {BOLD}admin{RESET}")
-    print(f"控制台超级管理员密码: {GREEN}{BOLD}{final_pwd}{RESET}")
-    print(f"{DIM}（请妥善保存此管理员口令，或在首次访问 Web 登录时使用）{RESET}\n")
+    print(f"{DIM}首次登录口令保存在 .env 的 ASTRA_ADMIN_TOKEN 中。{RESET}\n")
     print("快速启动服务:")
     print(f"  {CYAN}./start.sh{RESET}  或  {CYAN}./deploy/docker-start.sh{RESET}\n")
     print("访问链接:")

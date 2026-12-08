@@ -124,7 +124,7 @@ cd astra-quant-agent
 cp backend/env.example backend/.env
 chmod 600 backend/.env
 
-# 可选：运行交互式初始化向导
+# 首次启动前，在 backend/.env 设置唯一的 ASTRA_ADMIN_TOKEN，或通过向导设置。
 python3 backend/scripts/setup_wizard.py
 
 # 构建并启动服务（自动拉起后端 API、行情雷达与通知网关）
@@ -132,8 +132,10 @@ ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
 
 启动后访问 `http://127.0.0.1:8080`：
-- 首次访问 `/admin/login` 按指引设置超级管理员账号密码。
+- 在 `/admin/login` 使用 `admin` 和配置的初始密码登录。
 - 在 **模型连接**（`/admin/llm`）添加 API Key 并测试连通，在 **账户与应急**（`/admin/security`）填入 OKX V5 模拟盘三件套即可开始运行。
+
+Compose 首次启动或从旧版升级时，将 `backend/.env` 导入 `backend/config/.env`，供两个容器共享。此后在宿主机手动配置时，请编辑共享文件。后端端口只发布到回环地址。使用反代时，请用 `ASTRA_TRUSTED_PROXIES` 指定后端实际看到的代理地址或网段，并由反代根据可信客户端地址设置 `X-Forwarded-For`。
 
 后台「版本与更新」会比较运行镜像的提交与 GitHub `main`。发布新提交时，请在宿主机使用干净的代码工作区，执行同一构建命令重建后端与网关镜像。
 

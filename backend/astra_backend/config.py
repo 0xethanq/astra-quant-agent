@@ -15,6 +15,8 @@ def load_encrypted_secrets() -> None:
 
 
 def load_dotenv(path: Path) -> None:
+    if path.is_dir():
+        raise IsADirectoryError(f"Expected a configuration file: {path}")
     if not path.exists():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -22,13 +24,16 @@ def load_dotenv(path: Path) -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
+        key = key.strip()
+        if key == "ASTRA_STANDALONE_GATEWAY" and os.getenv("ASTRA_CONTAINER_MANAGED_GATEWAY") == "1":
+            continue
         value = value.strip().strip('"').strip("'")
         # 空值 = 未配置。env.example 里大量占位键（`ASTRA_DATA_DIR=` 等）若被写入
         # os.environ，会**覆盖调用方显式传入的环境变量**（子进程沙箱就踩过：
         # 父进程传了 ASTRA_DATA_DIR，子进程 load_dotenv 又把它清空 ⇒ 回退生产路径）。
         if not value:
             continue
-        os.environ[key.strip()] = value
+        os.environ[key] = value
 
 
 load_dotenv(ROOT / ".env")

@@ -11,30 +11,39 @@ cd "$ROOT_DIR"
 # 1. 确保必要运行时目录存在
 mkdir -p "$ROOT_DIR/data" "$ROOT_DIR/logs" "$ROOT_DIR/backups"
 
-# 2. 如果缺少 .env，从 env.example 自动生成一份最小兜底（提醒用户尽快配置）
-#
-# ⚠️ 2026-09：`.env` 被挂成**目录**时改为**拒绝启动**（此前只打一行 warning 就继续）。
-#
-# 成因是 Docker 的经典陷阱：`docker-compose.yml` 里写的是 `./backend/.env:/app/backend/.env`，若宿主机上
-# 该路径**不存在**，`docker compose up` 会在宿主机上**创建一个同名目录**，然后把它挂进来。
-# 旧行为下容器照常起来，但：
-#   ① 没有任何配置 ⇒ 看板永远"未就绪"，用户以为是程序坏了；
-#   ② 更坑的是后台"保存配置"会往 `/app/backend/.env` 写文件 ⇒ 写进一个目录里，**永远存不上**，
-#      用户改了又改、以为生效了，实际什么都没保存。
-# 静默地跑成"半个程序"比直接不起来糟得多（起不来至少 `docker compose logs` 一眼看到原因），
-# 故在此 fail-closed，并把**逐字可复制**的修复命令打出来。
-if [ -d "$ROOT_DIR/.env" ]; then
-    echo "❌ [Entrypoint] 致命：/app/backend/.env 是一个**目录**，不是配置文件。" >&2
-    echo "   成因：docker compose 挂载 ./backend/.env 时该路径在宿主机上不存在，Docker 会自动创建同名目录。" >&2
-    echo "   在**宿主机**的仓库根目录执行以下命令即可修复：" >&2
-    echo "     rm -rf backend/.env && cp backend/env.example backend/.env && chmod 600 backend/.env" >&2
-    echo "     docker compose up -d --force-recreate" >&2
-    echo "   （或直接用一键脚本 ./backend/deploy/docker-start.sh，它会自动纠正这一情况）" >&2
+# Seed shared runtime configuration once. Both services lock the same file.
+if [ -d "$ROOT_DIR/config" ]; then
+    python3 - <<'PY'
+import os
+from pathlib import Path
+import tempfile
+
+from astra_backend.file_locks import file_lock
+
+config = Path("/app/backend/config")
+config.chmod(0o700)
+env_file = config / ".env"
+seed = Path("/run/astra/env.seed")
+if not seed.is_file():
+    raise SystemExit("Create backend/.env from backend/env.example before starting Compose.")
+with file_lock(env_file):
+    if not env_file.exists():
+        with tempfile.NamedTemporaryFile(dir=config, delete=False) as stream:
+            temporary = Path(stream.name)
+            try:
+                stream.write(seed.read_bytes())
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.replace(temporary, env_file)
+            finally:
+                temporary.unlink(missing_ok=True)
+PY
+    ln -sfn "$ROOT_DIR/config/.env" "$ROOT_DIR/.env"
+elif [ -d "$ROOT_DIR/.env" ]; then
+    echo "Invalid .env: expected a configuration file." >&2
     exit 1
 elif [ ! -f "$ROOT_DIR/.env" ] && [ -f "$ROOT_DIR/env.example" ]; then
-    echo "⚠️ [Entrypoint] .env not found. Generating default .env from env.example..."
-    cp "$ROOT_DIR/env.example" "$ROOT_DIR/.env"
-    chmod 600 "$ROOT_DIR/.env"
+    install -m 600 "$ROOT_DIR/env.example" "$ROOT_DIR/.env"
 fi
 
 # ---------------------------------------------------------------------------
@@ -78,7 +87,7 @@ case "$MODE" in
             exec bash "$ROOT_DIR/scripts/astra_watchdog.sh"
         fi
         echo "✨ [ASTRA] Starting Web Engine & Control Plane on 0.0.0.0:8080..."
-        exec python3 -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080 --timeout-keep-alive 75 --backlog 2048
+        exec python3 -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080 --no-proxy-headers --timeout-keep-alive 75 --backlog 2048
         ;;
     gateway|worker)
         # 同理：网关的死法更隐蔽 —— 后端照常绿着、看板能开，调度却已停。
@@ -92,7 +101,7 @@ case "$MODE" in
         ;;
     all)
         echo "✨ [ASTRA] Starting All-in-One Mode (Web + Gateway Worker)..."
-        python3 -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080 &
+        python3 -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080 --no-proxy-headers &
         BACKEND_PID=$!
         python3 -m astra_gateway.worker &
         GATEWAY_PID=$!

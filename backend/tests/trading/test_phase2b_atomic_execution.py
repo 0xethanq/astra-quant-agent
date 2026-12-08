@@ -927,6 +927,49 @@ class WatchdogSentinelAndSchedulerTests(unittest.TestCase):
             self.assertEqual(cancel_on_fail, [])
             self.assertTrue(fail_rep["errors"])
 
+    def test_watchdog_repairs_only_the_confirmed_entry_intent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = 1_800_000_000
+            (root / "open_order_intents.json").write_text(json.dumps([
+                {"instId": "BTC-USDT-SWAP", "side": "buy", "ts": (now - 10) * 1000, "entry_plan": {
+                    "account": "test-account", "order_id": "765", "stop_loss": 62000,
+                }},
+            ]), encoding="utf-8")
+            venue = mock.Mock()
+            venue.positions.return_value = [{
+                "instId": "BTCUSDT", "posSide": "long", "pos": "4", "avgPx": "65000", "cTime": now * 1000,
+            }]
+            venue.pending_algo_orders.return_value = []
+            venue.order_details.return_value = {
+                "ordId": "765", "side": "buy", "accFillSz": "4", "avgPx": "65000", "uTime": now * 1000,
+            }
+            protect = mock.Mock(return_value=(True, "stop verified"))
+            kwargs = dict(
+                okx_rest_mod=venue, ensure_protection_fn=protect, now_s=now,
+                state_path=root / "watchdog.json", tracker_path=root / "trackers.json",
+            )
+            with mock.patch("scripts.okx_runtime.current_environment", return_value=types.SimpleNamespace(
+                identity="other-account", mode="demo",
+            )):
+                self.assertFalse(protection_watchdog.run_protection_watchdog(**kwargs)["repaired"])
+            protect.assert_not_called()
+            with mock.patch("scripts.okx_runtime.current_environment", return_value=types.SimpleNamespace(
+                identity="test-account", mode="demo",
+            )):
+                report = protection_watchdog.run_protection_watchdog(**kwargs)
+            self.assertEqual(len(report["repaired"]), 1)
+            self.assertEqual(protect.call_args.args, ("BTCUSDT", "long", 4.0, 0.0, 62000.0))
+
+    def test_event_sentinel_reads_the_shared_pause_setting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Path(tmp) / "trading_settings.json"
+            settings.write_text('{"ASTRA_TRADING_PAUSED":"1"}', encoding="utf-8")
+            with mock.patch("astra_backend.trading_settings.config_path", return_value=settings), \
+                 mock.patch.dict(os.environ, {"ASTRA_TRADING_PAUSED": "0"}):
+                result = event_sentinel.run_event_sentinel()
+            self.assertEqual(result["skipped_reason"], "trading_paused")
+
     def test_event_sentinel_guards_and_scheduler_windows(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

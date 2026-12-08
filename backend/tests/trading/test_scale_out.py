@@ -22,6 +22,8 @@ class ScaleOutExecutionTests(unittest.TestCase):
         _p.start()
         self.addCleanup(_p.stop)
         self.mock_okx = MagicMock()
+        self.mock_okx.place_algo_oco.return_value = [{"algoId": "new-protection", "sCode": "0"}]
+        self.mock_okx.order_details.return_value = {"state": "filled", "accFillSz": "3", "avgPx": "82500"}
         self.mock_record_trade = MagicMock()
         self.mock_notify = MagicMock()
         self.mock_ensure_oco = MagicMock()
@@ -209,6 +211,45 @@ class ScaleOutExecutionTests(unittest.TestCase):
         # 验证台账写入；金额通知**不再**由本路径发布（改由台账路径，见其 docstring）
         self.mock_record_trade.assert_called_once()
         self.mock_notify.assert_not_called()
+
+    def test_pending_close_preserves_protection_and_does_not_resubmit(self):
+        self.mock_okx.place_order.return_value = [{"ordId": "12345", "sCode": "0"}]
+        self.mock_okx.order_details.return_value = {"state": "live", "accFillSz": "0"}
+        tracker = self.sample_trackers["BTC-USDT-SWAP_long"]
+
+        def run():
+            return execute_scale_out_if_eligible(
+                self.sample_f_long, self.sample_pos_long, self.sample_trackers,
+                "2026-09-20 12:00:00", [],
+                okx_rest=self.mock_okx, record_trade=self.mock_record_trade,
+                close_trade_payload=self.mock_payload,
+            )
+
+        self.assertFalse(run()[0])
+        self.assertFalse(run()[0])
+        self.mock_okx.place_order.assert_called_once()
+        self.mock_okx.cancel_algo_orders.assert_not_called()
+        self.mock_record_trade.assert_not_called()
+        self.assertEqual(tracker["scale_out_phase"], 0)
+        self.mock_okx.order_details.return_value = {"state": "filled", "accFillSz": "3"}
+        self.assertTrue(run()[0])
+        self.mock_okx.place_order.assert_called_once()
+        self.assertEqual(tracker["scale_out_phase"], 1)
+
+    def test_stop_only_keeps_existing_stop(self):
+        tracker = self.sample_trackers["BTC-USDT-SWAP_long"]
+        tracker.update(takeProfitPx=0, scale_out_tp=82200)
+        self.mock_okx.place_order.return_value = [{"ordId": "12345", "sCode": "0"}]
+        self.mock_okx.pending_algo_orders.return_value = [
+            {"algoId": "stop-1", "posSide": "long", "state": "live", "slTriggerPx": "78000"}
+        ]
+        ok, _ = execute_scale_out_if_eligible(
+            self.sample_f_long, self.sample_pos_long, self.sample_trackers,
+            "2026-09-20 12:00:00", [], okx_rest=self.mock_okx,
+        )
+        self.assertTrue(ok)
+        self.mock_okx.cancel_algo_orders.assert_not_called()
+        self.mock_okx.place_algo_oco.assert_not_called()
 
     def test_idempotent_no_duplicate_scale_out(self):
         # scale_out_phase 已为 1 时，再次调用直接拒绝，绝不重复平仓
@@ -423,6 +464,7 @@ class CrossVenueUnitScaleTests(unittest.TestCase):
         fee = MagicMock(return_value=0.0)
         okx_rest = MagicMock()
         okx_rest.place_order.return_value = {"ordId": "1"}
+        okx_rest.order_details.return_value = {"state": "filled", "accFillSz": "258.30", "avgPx": "0.101"}
         registry = MagicMock()
         registry.get_adapter.return_value = MagicMock()
         ok, reason = execute_scale_out_if_eligible(

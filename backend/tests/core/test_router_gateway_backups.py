@@ -630,8 +630,8 @@ class DownloadBackupTests(_BackupBase):
             BT.download_backup_archive("nope.tar.gz", x_astra_admin_token="tok")
         self.assertEqual(ctx.exception.status_code, 404)
 
-    def test_session_can_come_from_the_query_token(self):
-        out = BT.download_backup_archive("b.tar.gz", token="sess", x_astra_admin_token=None)
+    def test_session_is_read_from_the_header(self):
+        out = BT.download_backup_archive("b.tar.gz", x_astra_admin_token=None, x_astra_session="sess")
         self.assertIsInstance(out, FileResponse)
         self.admin.assert_called_once_with(None, "sess")
 

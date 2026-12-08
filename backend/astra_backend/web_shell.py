@@ -26,7 +26,7 @@ from fastapi.templating import Jinja2Templates
 
 __all__ = [
     "WORKSPACE_DIR", "WEB_ROOT_DIR", "VUE_DIST_DIR", "VUE_ASSETS_DIR",
-    "DOCS_IMAGES_DIR", "VUE_ADMIN_DIST_DIR", "VUE_ADMIN_LEGACY_FILE",
+    "DOCS_IMAGES_DIR", "VUE_ADMIN_DIST_DIR",
     "CachedStaticFiles", "templates", "serve_vue_spa", "mount_static_assets",
 ]
 
@@ -38,7 +38,6 @@ VUE_COINS_DIR = os.path.join(VUE_DIST_DIR, "coins")
 DOCS_IMAGES_DIR = os.path.join(WORKSPACE_DIR, "docs", "images")
 
 VUE_ADMIN_DIST_DIR = VUE_DIST_DIR  # Same SPA build handles both / and /admin/*
-VUE_ADMIN_LEGACY_FILE = os.path.join(VUE_DIST_DIR, "admin", "legacy.html")
 
 templates = Jinja2Templates(directory=os.path.join(WEB_ROOT_DIR, "templates"))
 

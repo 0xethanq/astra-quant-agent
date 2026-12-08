@@ -6,7 +6,7 @@
 `X-Forwarded-For: 8.8.8.8` 就能伪造来源、绕过按 IP 的登录限速。
 
 因此这里的规则是：
-1. 先看**直连 TCP 对端**是否在可信代理网段内（默认仅私网/回环，含 Docker 桥网）。
+1. 先看**直连 TCP 对端**是否在可信代理网段内（默认仅回环地址）。
 2. 直连不可信 -> 直接采用直连地址，**完全忽略** XFF / X-Real-IP。
 3. 直连可信 -> 从 XFF **右侧向左**找第一个不可信地址作为真实客户端
    （右侧条目由我们自己控制的代理追加，左侧条目可被客户端伪造）。
@@ -19,7 +19,7 @@ import ipaddress
 import os
 from typing import Any
 
-_DEFAULT_TRUSTED = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+_DEFAULT_TRUSTED = "127.0.0.0/8,::1/128"
 _MAX_LEN = 64
 
 
@@ -61,9 +61,17 @@ def is_trusted_ip(value: str, networks: list[Any] | None = None) -> bool:
     return False
 
 
+def _canonical_ip(value: str) -> str:
+    try:
+        address = ipaddress.ip_address(_clean_host(value))
+    except ValueError:
+        return ""
+    return str(getattr(address, "ipv4_mapped", None) or address)
+
+
 def client_ip(request: Any) -> str:
     """解析真实客户端 IP；无法判定时返回 'unknown'（绝不回退成可伪造的头值）。"""
-    peer = _clean_host(getattr(getattr(request, "client", None), "host", "") or "")
+    peer = _canonical_ip(getattr(getattr(request, "client", None), "host", "") or "")
     nets = _trusted_networks()
 
     # 直连对端不是我们控制的代理：头一律不信
@@ -71,16 +79,16 @@ def client_ip(request: Any) -> str:
         return (peer or "unknown")[:_MAX_LEN]
 
     forwarded = str(request.headers.get("x-forwarded-for", "") or "")
-    hops = [_clean_host(h) for h in forwarded.split(",") if h.strip()]
-    for hop in reversed(hops):  # 右侧起：由可信代理追加，不可被客户端伪造
-        if not is_trusted_ip(hop, nets):
-            return hop[:_MAX_LEN]
+    if forwarded:
+        for raw in reversed(forwarded.split(",")):
+            hop = _canonical_ip(raw)
+            if not hop:
+                return peer
+            if not is_trusted_ip(hop, nets):
+                return hop
+        return peer
 
-    real_ip = _clean_host(str(request.headers.get("x-real-ip", "") or ""))
-    if real_ip and not is_trusted_ip(real_ip, nets):
-        return real_ip[:_MAX_LEN]
-
-    return (hops[0] if hops else peer)[:_MAX_LEN]
+    return _canonical_ip(request.headers.get("x-real-ip", "")) or peer
 
 
 def user_agent(request: Any, limit: int = 200) -> str:
