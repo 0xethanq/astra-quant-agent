@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import inspect
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -92,7 +94,9 @@ def _sample_factor(**extra):
 
 
 class CooldownAndRoutingGatesTests(unittest.TestCase):
+    @patch.dict(os.environ, {"ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": "0"})
     def test_llm_action_cannot_bypass_stop_cooldown(self):
+        # 本测试只验证同向冷却。独立的反手冷却不读取其他用例留下的时间戳。
         # 多头处于止损冷却中时，即使 LLM 给 BUY_LONG + conf=95，也必须拦住置 HOLD
         f = _sample_factor()
         brain_cache = {
