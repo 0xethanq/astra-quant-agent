@@ -259,11 +259,22 @@ def _reconcile_strategy_versions(
                 str(old_snap.get("trading_system") or "") != str(fresh_profile.get("trading_system") or "")
                 or str(old_snap.get("trading_user") or "") != str(fresh_profile.get("trading_user") or "")
             )
+            current_exit_policy = str(source.get("exit_policy") or "").strip().lower()
+            chandelier_retired = (
+                str(risk_config.current_values().get("ASTRA_CHANDELIER_4H_EXIT") or "0").strip().lower()
+                in {"0", "false", ""}
+            )
+            retired_chandelier_exit = (
+                not is_pinned_prompt
+                and current_exit_policy == "chandelier"
+                and chandelier_retired
+            )
             needs_upgrade = (
                 (not is_v2)
                 or (mode == "force")
                 or (not is_pinned_prompt and prompt_changed)
                 or (not is_pinned_prompt and str(source.get("release_id") or "") != release_id)
+                or retired_chandelier_exit
             )
             if not needs_upgrade:
                 continue
@@ -294,8 +305,18 @@ def _reconcile_strategy_versions(
             )
             if spec["cadence_minutes"] not in {15, 30, 60, 120, 240}:
                 spec["cadence_minutes"] = 30
-            if not spec.get("exit_policy"):
+            if (
+                not spec.get("exit_policy")
+                or retired_chandelier_exit
+                or (mode == "force" and chandelier_retired and current_exit_policy == "chandelier")
+            ):
                 spec["exit_policy"] = "managed"
+            if (retired_chandelier_exit or mode == "force") and isinstance(spec.get("risk_overrides"), dict):
+                cleaned_overrides = dict(spec["risk_overrides"])
+                for legacy_key, (retired_vals, _target_val) in _LEGACY_RETIRED_TOGGLE_TARGETS.items():
+                    if str(cleaned_overrides.get(legacy_key) or "").strip() in retired_vals:
+                        cleaned_overrides.pop(legacy_key, None)
+                spec["risk_overrides"] = cleaned_overrides
             if not spec.get("counter_4h_policy"):
                 spec["counter_4h_policy"] = "llm_decides"
             spec["risk_snapshot"] = {**risk_config.current_values(), **(spec.get("risk_overrides") or {})}

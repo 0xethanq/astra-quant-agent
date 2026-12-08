@@ -105,6 +105,8 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
                 "name": "Old V2",
                 "mode": WB.ONLINE_STRATEGY_MODE,
                 "schema_version": WB.ONLINE_STRATEGY_MODE,
+                "exit_policy": "chandelier",
+                "risk_overrides": {"ASTRA_CHANDELIER_4H_EXIT": "1"},
                 "prompt_profile_id": "allpattern_swing",
                 "prompt_snapshot": {"id": "allpattern_swing", "trading_system": "OLD_SYS_V2", "trading_user": "OLD_USR_V2"},
                 "position_handoff": "isolate_legacy",
@@ -116,6 +118,7 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
                 "name": "Custom Pinned V2",
                 "mode": WB.ONLINE_STRATEGY_MODE,
                 "schema_version": WB.ONLINE_STRATEGY_MODE,
+                "exit_policy": "chandelier",
                 "prompt_mode": "pinned",
                 "prompt_profile_id": "allpattern_swing",
                 "prompt_snapshot": {"id": "allpattern_swing", "trading_system": "MY_CUSTOM_PROMPT", "trading_user": "MY_CUSTOM_USR"},
@@ -195,12 +198,15 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
 
         v2_active = new_sv["versions"][new_sv["active"]["okx:demo:acc_old_v2"]]
         assert v2_active["id"] != "ver-old-v2"
+        assert v2_active["exit_policy"] == "managed"
+        assert "ASTRA_CHANDELIER_4H_EXIT" not in (v2_active.get("risk_overrides") or {})
         assert v2_active["position_handoff"] == "adopt_existing"
         assert v2_active["prompt_mode"] == "follow_baseline"
         assert v2_active["cadence_minutes"] == 30
         assert v2_active["prompt_snapshot"]["trading_system"] == "NEW_BALANCED_SYSTEM_PROMPT"
 
         assert new_sv["active"]["okx:demo:acc_pinned"] == "ver-pinned-v2"
+        assert new_sv["versions"]["ver-pinned-v2"]["exit_policy"] == "chandelier"
 
         # Second call with same release + same prompt baseline must be an idempotent no-op
         res2 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
@@ -213,6 +219,8 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
         assert forced_ts["ASTRA_TRADING_PAUSED"] == "1"
         forced_sv = json.loads(sv_path.read_text(encoding="utf-8"))
         assert forced_sv["active"]["okx:demo:acc_pinned"] != "ver-pinned-v2"
+        forced_pinned = forced_sv["versions"][forced_sv["active"]["okx:demo:acc_pinned"]]
+        assert forced_pinned["exit_policy"] == "managed"
 
         # Disabled mode does nothing
         res_off = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="off", allow_in_tests=True)

@@ -727,3 +727,146 @@ def test_risk_gates_nan_leverage_and_lowercase_asset_exposure() -> None:
         fail_factory=lambda kind, msg, **kw: {"ok": False, "kind": kind, "msg": msg},
     )
     assert rejected is not None and rejected["ok"] is False
+
+
+def test_adopt_existing_migrates_legacy_chandelier_tracker_and_classifies_failed_close(
+    tmp_path: Path,
+) -> None:
+    """Upgrading from retired chandelier to managed must migrate adopted trackers and mark unconfirmed closes failed."""
+    from scripts.trader import position_mgmt
+
+    now_ts = int(time.time())
+    pm_file = tmp_path / "ai_position_management.json"
+    hist_file = tmp_path / "ai_brain_history.json"
+    pm_file.write_text(
+        json.dumps(
+            {
+                "timestamp": now_ts,
+                "time_str": "2026-12-08 21:45:01",
+                "cycle_id": "cyc-xrp-1",
+                "strategy_version": "new-managed-v2",
+                "strategy_exit_policy": "managed",
+                "position_handoff": "adopt_existing",
+                "instructions": [
+                    {
+                        "instId": "XRP-USDT-SWAP",
+                        "action": "CLOSE_MARKET",
+                        "confidence": 86,
+                        "reason": "1H breakout invalidates short",
+                    },
+                    {
+                        "instId": "BNB-USDT-SWAP",
+                        "action": "HOLD",
+                        "confidence": 70,
+                        "reason": "Trend intact",
+                    },
+                    {
+                        "instId": "ETH-USDT-SWAP",
+                        "action": "CLOSE_MARKET",
+                        "confidence": 90,
+                        "reason": "Exchange timeout test",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    hist_file.write_text(
+        json.dumps(
+            [
+                {
+                    "time": "2026-12-08 21:45:01",
+                    "cycle_id": "cyc-xrp-1",
+                    "position_management": [
+                        {"instId": "XRP-USDT-SWAP", "action": "CLOSE_MARKET", "confidence": 86},
+                        {"instId": "BNB-USDT-SWAP", "action": "HOLD", "confidence": 70},
+                        {"instId": "ETH-USDT-SWAP", "action": "CLOSE_MARKET", "confidence": 90},
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    trackers = {
+        "XRP-USDT-SWAP_short": {
+            "side": "short",
+            "entryPx": 0.7949,
+            "initialStopPx": 0.8077,
+            "trailingStopPx": 0.8077,
+            "strategy_version": "old-chandelier-v1",
+            "strategy_exit_policy": "chandelier",
+            "dual_engine_setup": "S5_TREND_PULLBACK",
+            "entryTs": now_ts - 7200,
+        },
+        "BNB-USDT-SWAP_short": {
+            "side": "short",
+            "entryPx": 450.0,
+            "initialStopPx": 458.0,
+            "trailingStopPx": 458.0,
+            "strategy_version": "old-chandelier-v1",
+            "strategy_exit_policy": "chandelier",
+            "dual_engine_setup": "S5_TREND_PULLBACK",
+            "entryTs": now_ts - 7200,
+        },
+        "ETH-USDT-SWAP_short": {
+            "side": "short",
+            "entryPx": 1447.9,
+            "initialStopPx": 1479.6,
+            "trailingStopPx": 1479.6,
+            "strategy_version": "new-managed-v2",
+            "strategy_exit_policy": "managed",
+            "entryTs": now_ts - 7200,
+        },
+    }
+    real_pos = {
+        "XRP-USDT-SWAP": {"posSide": "short", "pos": "34", "avgPx": "0.7949", "markPx": "0.7960", "upl": "-0.37"},
+        "BNB-USDT-SWAP": {"posSide": "short", "pos": "10", "avgPx": "450.0", "markPx": "445.0", "upl": "5.0"},
+        "ETH-USDT-SWAP": {"posSide": "short", "pos": "11", "avgPx": "1447.9", "markPx": "1450.0", "upl": "-2.0"},
+    }
+    closed_symbols: list[str] = []
+
+    def _fake_close(inst_id, pos_side, before_size, venue=None):
+        closed_symbols.append(inst_id)
+        if inst_id == "ETH-USDT-SWAP":
+            return False, "close command failed: timeout"
+        return True, "exchange position closed"
+
+    executed_actions: list[str] = []
+    position_mgmt.execute_ai_position_management(
+        real_pos,
+        trackers,
+        "2026-12-08 21:45:05",
+        executed_actions,
+        ai_position_management_file=str(pm_file),
+        ai_tightens_stop=lambda *a, **kw: True,
+        close_position_confirmed=_fake_close,
+        okx_rest=types.SimpleNamespace(),
+        venue_registry=None,
+        current_environment=lambda: types.SimpleNamespace(identity="okx:demo:acc1", mode="demo"),
+    )
+
+    # XRP was adopted out of retired chandelier mode and closed even at confidence=86 (<88)
+    assert "XRP-USDT-SWAP" in closed_symbols
+    assert "XRP-USDT-SWAP_short" not in trackers
+    assert not any("4H吊灯追踪模式已启用" in msg for msg in executed_actions)
+
+    # BNB (HOLD) was silently migrated out of chandelier without polluting executed_actions
+    assert trackers["BNB-USDT-SWAP_short"]["strategy_version"] == "new-managed-v2"
+    assert trackers["BNB-USDT-SWAP_short"]["strategy_exit_policy"] == "managed"
+    assert trackers["BNB-USDT-SWAP_short"]["adopted_from_exit_policy"] == "chandelier"
+    assert "dual_engine_setup" not in trackers["BNB-USDT-SWAP_short"]
+    assert not any("BNB" in msg for msg in executed_actions)
+
+    # ETH close failure MUST be recorded as failed (not misclassified as executed)
+    pm_after = json.loads(pm_file.read_text(encoding="utf-8"))
+    by_inst = {row["instId"]: row for row in pm_after["instructions"]}
+    assert by_inst["XRP-USDT-SWAP"]["execution_status"] == "executed"
+    assert by_inst["ETH-USDT-SWAP"]["execution_status"] == "failed"
+    assert "未获交易所确认" in by_inst["ETH-USDT-SWAP"]["execution_reason"]
+
+    hist_after = json.loads(hist_file.read_text(encoding="utf-8"))
+    hist_by_inst = {row["instId"]: row for row in hist_after[0]["position_management"]}
+    assert hist_by_inst["XRP-USDT-SWAP"]["execution_status"] == "executed"
+    assert hist_by_inst["ETH-USDT-SWAP"]["execution_status"] == "failed"
+    assert "timeout" in hist_by_inst["ETH-USDT-SWAP"]["execution_reason"]

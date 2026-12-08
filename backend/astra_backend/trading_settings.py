@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 CONTROL_KEYS = frozenset({"ASTRA_ORDER_MODE", "ASTRA_TRADING_PAUSED"})
+_PINNED_OVERRIDE_KEYS: set[str] = set()
 
 
 def config_path(root: Path, *, use_data_dir: bool = True) -> Path:
@@ -31,7 +32,7 @@ def load_into_environment(path: Path, keys: Iterable[str]) -> None:
 
 def _apply_values(values: Mapping[str, str | None], keys: Iterable[str]) -> None:
     for key in keys:
-        if key not in values:
+        if key in _PINNED_OVERRIDE_KEYS or key not in values:
             continue
         value = values[key]
         if value is None:

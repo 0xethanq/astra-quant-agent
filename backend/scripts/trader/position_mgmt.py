@@ -130,13 +130,14 @@ def _classify_pm_outcome(action: str, delta_actions: list[str]) -> dict[str, str
     if not delta_actions:
         return {}
     joined = "；".join(str(x) for x in delta_actions if x)
+    joined_lower = joined.lower()
     blocked_markers = (
         "跳过", "拒绝", "拦截", "被拒", "未执行", "未生效", "不满足", "尚未达到", "只读跳过", "沿用原策略",
     )
-    failed_markers = ("失败", "异常")
+    failed_markers = ("失败", "异常", "未获交易所确认", "保持不变", "failed", "still reports")
     if any(tok in joined for tok in blocked_markers):
         return {"execution_status": "blocked", "execution_reason": joined[:220]}
-    if any(tok in joined for tok in failed_markers):
+    if any(tok in joined_lower for tok in failed_markers):
         return {"execution_status": "failed", "execution_reason": joined[:220]}
     return {"execution_status": "executed", "execution_reason": joined[:220]}
 
@@ -176,9 +177,6 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     f"[{_nm}] AI{action}指令未执行：{inst_id} 不在本路径持仓字典"
                     f"（该字典为 OKX 直签链的真实持仓）")
             return
-        if action == "HOLD":
-            return
-
         active_venue = _active_venue()
         raw_pos_val = float(position.get("pos", 0) or 0)
         pos_side = str(position.get("posSide", "net")).lower()
@@ -188,6 +186,26 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             pos_side = "long" if raw_pos_val >= 0 else "short"
         pos_venue = str(position.get("venue") or position.get("exchange") or active_venue).lower()
         name = canonical_base(inst_id) or inst_id
+        payload_sv = payload.get("strategy_version")
+        payload_exit_policy = str(payload.get("strategy_exit_policy") or "").strip().lower()
+        handoff_policy = str(payload.get("position_handoff") or "isolate_legacy").strip().lower()
+        if action == "HOLD":
+            if (
+                pos_venue == active_venue
+                and handoff_policy == "adopt_existing"
+                and payload_sv
+            ):
+                tracker = trackers.get(f"{inst_id}_{pos_side}")
+                if isinstance(tracker, dict) and tracker.get("strategy_version") != payload_sv:
+                    tracker["adopted_from_version"] = tracker.get("strategy_version")
+                    tracker["strategy_version"] = payload_sv
+                    if payload_exit_policy:
+                        if tracker.get("strategy_exit_policy") and tracker.get("strategy_exit_policy") != payload_exit_policy:
+                            tracker["adopted_from_exit_policy"] = tracker.get("strategy_exit_policy")
+                        tracker["strategy_exit_policy"] = payload_exit_policy
+                        if payload_exit_policy == "managed":
+                            tracker.pop("dual_engine_setup", None)
+            return
         if pos_venue != active_venue:
             if active_venue == "okx":
                 executed_actions.append(
@@ -198,14 +216,18 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             return
         current_px = float(position.get("markPx", position.get("last", 0)) or 0)
         tracker = trackers.get(f"{inst_id}_{pos_side}") or {}
-        payload_sv = payload.get("strategy_version")
-        handoff_policy = str(payload.get("position_handoff") or "isolate_legacy").strip().lower()
         if tracker.get("strategy_version") != payload_sv:
             if handoff_policy == "adopt_existing" and payload_sv:
                 if f"{inst_id}_{pos_side}" not in trackers:
                     trackers[f"{inst_id}_{pos_side}"] = tracker
                 tracker["adopted_from_version"] = tracker.get("strategy_version")
                 tracker["strategy_version"] = payload_sv
+                if payload_exit_policy:
+                    if tracker.get("strategy_exit_policy") and tracker.get("strategy_exit_policy") != payload_exit_policy:
+                        tracker["adopted_from_exit_policy"] = tracker.get("strategy_exit_policy")
+                    tracker["strategy_exit_policy"] = payload_exit_policy
+                    if payload_exit_policy == "managed":
+                        tracker.pop("dual_engine_setup", None)
                 executed_actions.append(
                     f"[{name}] 存量仓位按 adopt_existing 交接给版本 {payload_sv}"
                 )

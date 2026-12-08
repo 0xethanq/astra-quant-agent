@@ -196,6 +196,7 @@ class WorkbenchAndDispatchTests(unittest.TestCase):
             self.assertEqual(dec["counter_4h_policy"], "llm_decides")
             self.assertEqual(dec["execution_style"], "post_only_maker")
             self.assertEqual(wrote_files[pm_file]["position_handoff"], "adopt_existing")
+            self.assertEqual(wrote_files[pm_file]["strategy_exit_policy"], strat["exit_policy"])
             row = trace_store._connect().execute(  # noqa: SLF001
                 "SELECT trigger_type FROM decision_cycles WHERE cycle_id = ?",
                 (dec["cycle_id"],),

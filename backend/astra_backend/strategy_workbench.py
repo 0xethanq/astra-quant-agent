@@ -712,7 +712,7 @@ def resolve_version_risk_dict(
 @contextmanager
 def applied_strategy_risk(account: str, version: dict | None = None):
     """Apply version-level and account-level risk overrides for the duration of a cycle."""
-    from astra_backend import risk_config
+    from astra_backend import risk_config, trading_settings
     import scripts.risk_constants as rc
 
     ver = version if version is not None else active_strategy(account)
@@ -730,14 +730,17 @@ def applied_strategy_risk(account: str, version: dict | None = None):
         sentinel = object()
         prev_env: dict[str, Any] = {}
         saved_attrs: dict[tuple[Any, str], Any] = {}
+        pinned = set(overrides.keys())
         try:
             for key, val in overrides.items():
                 prev_env[key] = os.environ.get(key, sentinel)
                 os.environ[key] = str(val)
+            trading_settings._PINNED_OVERRIDE_KEYS.update(pinned)
             risk_config.reload_risk_constants()
             saved_attrs = _sync_risk_consumers(rc)
             yield dict(overrides)
         finally:
+            trading_settings._PINNED_OVERRIDE_KEYS.difference_update(pinned)
             for key, prev_val in prev_env.items():
                 if prev_val is sentinel:
                     os.environ.pop(key, None)

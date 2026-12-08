@@ -128,7 +128,10 @@ def _normalize_pos_row(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 def _normalize_order_row(raw: Mapping[str, Any]) -> dict[str, Any]:
     contract = str(raw.get("contract") or "")
-    size_signed = safe_float(raw.get("size"), 0.0)
+    size_signed = safe_float(
+        raw.get("size_signed") if raw.get("size_signed") is not None else raw.get("size"),
+        0.0,
+    )
     left_signed = safe_float(raw.get("left"), 0.0)
     filled = max(0.0, abs(size_signed) - abs(left_signed))
     status = str(raw.get("status") or "").strip().lower()
@@ -150,8 +153,12 @@ def _normalize_order_row(raw: Mapping[str, Any]) -> dict[str, Any]:
         ord_type = "post_only"
     else:
         ord_type = "limit"
-    is_close = bool(raw.get("is_close") or raw.get("is_reduce_only"))
-    side = "buy" if size_signed > 0 else "sell"
+    is_close = bool(raw.get("is_close") or raw.get("is_reduce_only") or raw.get("reduce_only"))
+    raw_side = str(raw.get("side") or "").strip().lower()
+    if raw_side in ("buy", "sell"):
+        side = raw_side
+    else:
+        side = "buy" if size_signed > 0 else "sell"
     pos_side = ("short" if side == "buy" else "long") if is_close else ("long" if side == "buy" else "short")
     c_sec = safe_float(raw.get("create_time_ms") or raw.get("create_time"), 0.0)
     u_sec = safe_float(raw.get("finish_time_ms") or raw.get("finish_time") or c_sec, 0.0)

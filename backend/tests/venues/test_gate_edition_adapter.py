@@ -437,6 +437,72 @@ class GateEditionAdapterTests(unittest.TestCase):
                 )
             self.assertTrue(ok_so, why_so)
 
+    def test_gate_pending_orders_preserves_short_side_and_reduce_only(self):
+        env = _gate_env("sandbox")
+        raw_orders = [
+            {
+                "id": 135107989475172485,
+                "id_string": "135107989475172485",
+                "contract": "SOL_USDT",
+                "size": -3,
+                "left": -3,
+                "price": "59.19",
+                "tif": "gtc",
+                "status": "open",
+                "is_close": False,
+                "is_reduce_only": False,
+                "text": "t-astra-short-1",
+                "create_time_ms": 1796743190768,
+            },
+            {
+                "id": 135107989475172486,
+                "id_string": "135107989475172486",
+                "contract": "SOL_USDT",
+                "size": 3,
+                "left": 3,
+                "price": "57.60",
+                "tif": "gtc",
+                "status": "open",
+                "is_close": False,
+                "is_reduce_only": True,
+                "text": "t-astra-reduce-short",
+                "create_time_ms": 1796743190769,
+            },
+            {
+                "id": 135107989475172487,
+                "id_string": "135107989475172487",
+                "contract": "ETH_USDT",
+                "size": 5,
+                "left": 5,
+                "price": "1400.0",
+                "tif": "gtc",
+                "status": "open",
+                "is_close": False,
+                "is_reduce_only": False,
+                "text": "t-astra-long-1",
+                "create_time_ms": 1796743190770,
+            },
+        ]
+        with mock.patch.object(GateAdapter, "signed_request", return_value=raw_orders):
+            pending = gate_rest.pending_orders(env=env)
+
+        by_id = {o["ordId"]: o for o in pending}
+        short_open = by_id["135107989475172485"]
+        self.assertEqual(short_open["side"], "sell")
+        self.assertEqual(short_open["posSide"], "short")
+        self.assertEqual(short_open["sz"], "3")
+        self.assertEqual(short_open["reduceOnly"], "false")
+
+        reduce_short = by_id["135107989475172486"]
+        self.assertEqual(reduce_short["side"], "buy")
+        self.assertEqual(reduce_short["posSide"], "short")
+        self.assertEqual(reduce_short["reduceOnly"], "true")
+
+        long_open = by_id["135107989475172487"]
+        self.assertEqual(long_open["side"], "buy")
+        self.assertEqual(long_open["posSide"], "long")
+        self.assertEqual(long_open["sz"], "5")
+
 
 if __name__ == "__main__":
     unittest.main()
