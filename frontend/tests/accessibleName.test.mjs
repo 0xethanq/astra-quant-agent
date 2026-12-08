@@ -139,13 +139,12 @@ test('交互元素（链接/按钮）不得没有可访问名（批 98 回归）
   );
 });
 
-test('DashboardLayout 品牌链接必须带 aria-label（本次修的那一处）', () => {
-  const s = readFileSync(path.join(SRC, 'layouts', 'DashboardLayout.vue'), 'utf8');
+test('TopBar 品牌链接必须带 aria-label', () => {
+  const s = readFileSync(path.join(SRC, 'components', 'dashboard', 'TopBar.vue'), 'utf8');
   const hit = innerOf(templateOf(s), 'RouterLink');
   assert.ok(hit, '找不到品牌区 RouterLink');
   const tagText = templateOf(s).slice(hit.openStart, hit.openEnd);
   assert.match(tagText, /:aria-label="t\('brand\.name'\)"/, '品牌链接的 aria-label 不见了');
-  assert.ok(/v-if="!navCompact"/.test(hit.inner), '字标不再受 navCompact 控制 —— 请复核本判据的前提');
 });
 
 test('判据自检：accname 的几种来源与 alt="" 的例外', () => {

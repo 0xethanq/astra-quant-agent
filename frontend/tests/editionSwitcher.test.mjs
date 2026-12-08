@@ -44,8 +44,8 @@ test('edition.ts 暴露 rebates_url 与 sibling_editions 并在 strict_promo_mod
 
 test('TopBar 与 AdminLayout 挂载 EditionSwitcher，各入口接线 TradeSkill 教程与返佣计算器', () => {
   const topBar = readSrc('components/dashboard/TopBar.vue');
+  const switcher = readSrc('components/dashboard/EditionSwitcher.vue');
   const adminLayout = readSrc('layouts/AdminLayout.vue');
-  const dashLayout = readSrc('layouts/DashboardLayout.vue');
   const firstRun = readSrc('components/dashboard/FirstRunGuide.vue');
   const aboutModal = readSrc('components/dashboard/AboutModal.vue');
   const rebateModal = readSrc('components/dashboard/RebateModal.vue');
@@ -53,8 +53,8 @@ test('TopBar 与 AdminLayout 挂载 EditionSwitcher，各入口接线 TradeSkill
 
   assert.match(topBar, /<EditionSwitcher\b/, 'TopBar 必须渲染 EditionSwitcher');
   assert.match(adminLayout, /<EditionSwitcher\b/, 'AdminLayout 必须渲染 EditionSwitcher');
-  assert.match(dashLayout, /editionState\.tradeskill_url/, 'DashboardLayout 抽屉应接线 tradeskill_url');
-  assert.match(dashLayout, /editionState\.docs_guide_url/, 'DashboardLayout 抽屉应接线 docs_guide_url');
+  assert.match(switcher, /editionState\.tradeskill_url/, 'EditionSwitcher 应接线 tradeskill_url');
+  assert.match(switcher, /editionState\.docs_guide_url/, 'EditionSwitcher 应接线 docs_guide_url');
   assert.match(adminLayout, /editionState\.docs_guide_url/, 'AdminLayout 侧栏应接线 docs_guide_url');
   assert.match(firstRun, /editionState\.docs_guide_url/, 'FirstRunGuide 应接线 docs_guide_url');
   assert.match(aboutModal, /editionState\.docs_guide_url/, 'AboutModal 应接线 docs_guide_url');

@@ -36,7 +36,6 @@ const NATIVE = new Set(['button', 'a', 'input', 'select', 'textarea', 'label', '
 const SCRIM_ALLOWLIST = {
   'components/dashboard/TrajectoryPanel.vue': ["emit('close')"],
   'layouts/AdminLayout.vue': ['drawerOpen = false'],
-  'layouts/DashboardLayout.vue': ['mobileNavOpen = false'],
   'views/admin/agent/AgentSessionDrawer.vue': ["emit('close')"],
   'views/docs/DocsView.vue': ['mobileMenuOpen = false', 'zoomImage = null'],
 };

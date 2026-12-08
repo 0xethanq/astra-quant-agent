@@ -9,7 +9,6 @@ import {
   ExternalLink,
   Gift,
   Github,
-  Menu,
 } from 'lucide-vue-next';
 import { publicTabs } from '../../config/nav';
 import { editionState } from '../../config/edition';
@@ -21,15 +20,6 @@ import { trackEvent } from '../../utils/analytics';
 import DataStatus from './DataStatus.vue';
 import EditionSwitcher from './EditionSwitcher.vue';
 import SettingsPopover from './SettingsPopover.vue';
-
-defineProps<{
-  /** 移动端抽屉是否已打开 */
-  navExpanded?: boolean;
-}>();
-
-const emit = defineEmits<{
-  (e: 'toggleSidebar'): void;
-}>();
 
 const route = useRoute();
 const router = useRouter();
@@ -74,17 +64,6 @@ function go(path: string) {
       <!-- 左侧：品牌 Logo 与字标 + 专版切换 + 下划线终端频道导航 -->
       <div class="flex items-center gap-2 sm:gap-4 xl:gap-7 min-w-0 flex-1 h-full">
         <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          <button
-            type="button"
-            class="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors cursor-pointer shrink-0"
-            :aria-expanded="Boolean(navExpanded)"
-            aria-controls="dashboard-sidebar"
-            :aria-label="navExpanded ? t('dash.shell.nav.closeNav') : t('dash.shell.nav.openNav')"
-            :title="navExpanded ? t('dash.shell.nav.closeNav') : t('dash.shell.nav.openNav')"
-            @click="emit('toggleSidebar')"
-          >
-            <Menu class="h-4 w-4" aria-hidden="true" />
-          </button>
           <!-- 品牌 Logo 与字标 -->
           <RouterLink
             to="/"
@@ -198,7 +177,7 @@ function go(path: string) {
         </div>
 
         <div class="flex items-center gap-0.5">
-          <!-- 开源代码仓库（窄屏收容至侧边抽屉底栏，桌面保留顶栏直达） -->
+          <!-- 开源代码仓库（窄屏收容至偏好弹层，桌面保留顶栏直达） -->
           <a
             :href="repoHref"
             target="_blank"

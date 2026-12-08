@@ -68,7 +68,7 @@ function walk(dir, out = []) {
   return out;
 }
 const CSS = readFileSync(path.join(SRC, 'styles', 'components.css'), 'utf8');
-const DASH = readFileSync(path.join(SRC, 'layouts', 'DashboardLayout.vue'), 'utf8');
+const TOPBAR = readFileSync(path.join(SRC, 'components', 'dashboard', 'TopBar.vue'), 'utf8');
 
 /** 找到含指定选择器的规则体（注释先剥掉）。 */
 function ruleBody(css, selector) {
@@ -98,16 +98,16 @@ test('开关的 hover 必须显式排除「开着」的状态（去掉顺序依�
   assert.match(body, /border-color\s*:\s*var\(--ds-color-border-hover\)/);
 });
 
-test('侧栏频道按钮不得再用内联样式写活动态（否则 hover 类永远不生效）', () => {
-  const m = /<button\s+v-for="tab in publicTabs"[\s\S]*?>/.exec(DASH);
+test('顶栏频道按钮不得再用内联样式写活动态（否则 hover 类永远不生效）', () => {
+  const m = /<button\s+v-for="tab in publicTabs"[\s\S]*?>/.exec(TOPBAR);
   assert.ok(m, '找不到 publicTabs 的按钮');
   const tag = m[0];
   assert.ok(
     !/:style="[\s\S]*backgroundColor/.test(tag),
     '活动态又写回了内联 `:style` —— **内联样式优先级高于工具类**，hover 类会失效',
   );
-  assert.match(tag, /:class="[\s\S]*hover:bg-\[var\(--surface-2\)\]/, '非活动态缺少 hover 类');
-  assert.match(tag, /activeTab === tab\.key[\s\S]*?\?[\s\S]*?:\s*'[^']*hover:/, 'hover 只应加在非活动分支上');
+  assert.match(tag, /:class="[\s\S]*hover:(?:bg|text)-\[/, '非活动态缺少 hover 类');
+  assert.match(tag, /activeTab(?:Key)? === tab\.key[\s\S]*?\?[\s\S]*?:\s*'[^']*hover:/, 'hover 只应加在非活动分支上');
 });
 
 /** 数据驱动的条形/进度元素：`:style` 里同时绑了 width/height/transform，
@@ -224,7 +224,7 @@ test('抽屉内的日志过滤芯片必须有悬停反馈（页面审计看不�
 });
 
 test('品牌 logo 链接必须有悬停反馈', () => {
-  const m = /<RouterLink\s+to="\/"\s+class="([^"]*)"/.exec(DASH);
+  const m = /<RouterLink[\s\S]*?to="\/"[\s\S]*?class="([^"]*)"/.exec(TOPBAR);
   assert.ok(m, '找不到品牌区 RouterLink');
   assert.match(m[1], /hover:opacity-\d+/, '品牌链接缺少 hover（logo 链接是唯一入口之一）');
   assert.match(m[1], /transition-opacity/, 'opacity 变化要接 transition，否则硬切');

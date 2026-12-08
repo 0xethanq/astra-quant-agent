@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /** 偏好弹层：主题 / 语言 / 色盲配色 —— 收进一个 ⚙，顶栏不再散落按钮 */
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue';
-import { SlidersHorizontal, BookOpen, LayoutDashboard, Eye } from 'lucide-vue-next';
+import { SlidersHorizontal, BookOpen, LayoutDashboard, Eye, Info, Github, ExternalLink } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import { useUi } from '../../composables/useUi';
 import { useI18n } from '../../composables/useI18n';
 import { useTheme } from '../../composables/useTheme';
 import { usePopoverFocus } from '../../composables/usePopoverFocus';
+import { editionState } from '../../config/edition';
+import { OFFICIAL_REPO } from '../../config/version';
+import { trackEvent } from '../../utils/analytics';
 import BaseSegmented from '../base/BaseSegmented.vue';
 import BaseSwitch from '../base/BaseSwitch.vue';
 
@@ -19,7 +22,8 @@ const THEME_OPTIONS = computed(() => [
 ]);
 
 const router = useRouter();
-const { peekOpen } = useUi();
+const { peekOpen, aboutOpen } = useUi();
+const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
 const open = ref(false);
 const trigger = ref<HTMLElement | null>(null);
 const panel = ref<HTMLElement | null>(null);
@@ -110,6 +114,24 @@ onBeforeUnmount(() => {
             <button type="button" class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-[var(--surface-3)]" style="color: var(--ink-1)" @click="open = false; peekOpen = true">
               <Eye class="h-4 w-4" style="color: var(--ink-3)" />{{ t('nav.actions.promptPeek') }}
             </button>
+            <button type="button" class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-[var(--surface-3)]" style="color: var(--ink-1)" @click="open = false; aboutOpen = true">
+              <Info class="h-4 w-4" style="color: var(--ink-3)" />{{ t('dash.shell.nav.about') }}
+            </button>
+            <a
+              :href="repoHref"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm no-underline transition-colors hover:bg-[var(--surface-3)]"
+              style="color: var(--ink-1)"
+              @click="open = false; trackEvent('external_click', { target: 'github', placement: 'settings_popover' })"
+            >
+              <span class="flex items-center gap-2">
+                <Github class="h-4 w-4" style="color: var(--ink-3)" aria-hidden="true" />
+                <span>GitHub</span>
+              </span>
+              <ExternalLink class="h-3.5 w-3.5 opacity-60" aria-hidden="true" />
+              <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+            </a>
           </div>
           <p class="t-faint border-t pt-2 text-xs" style="border-color: var(--line-1)">
             {{ t('dash.shell.settings.dataNote') }}

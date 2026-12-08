@@ -72,29 +72,24 @@ test('DocsView 弹层必须对齐 z-index 令牌', () => {
   );
 });
 
-test('TopBar 与移动端侧边抽屉必须严格遵循 z-header < z-float < z-drawer 层级', () => {
+test('TopBar 使用 z-header 令牌，DashboardLayout 不再挂载冗余移动端双菜单抽屉', () => {
   const topBar = stripComments(readFileSync(path.join(SRC, 'components/dashboard/TopBar.vue'), 'utf8'));
   const layout = stripComments(readFileSync(path.join(SRC, 'layouts/DashboardLayout.vue'), 'utf8'));
 
   assert.match(
     topBar,
     /<header[^>]*z-\[var\(--z-header\)\]/,
-    'TopBar 必须使用 --z-header (40)，避免压住移动端抽屉'
+    'TopBar 必须使用 --z-header (40)'
   );
   assert.equal(
     /<header[^>]*\bz-\[60\]/.test(topBar),
     false,
-    'TopBar 禁止写死 z-[60] 盖住移动端侧边抽屉'
+    'TopBar 禁止写死 z-[60]'
   );
-  assert.match(
-    layout,
-    /<aside[^>]*id="dashboard-sidebar"[^>]*z-\[var\(--z-drawer\)\]/,
-    'DashboardLayout 移动端抽屉必须使用 --z-drawer (60)'
-  );
-  assert.match(
-    layout,
-    /z-\[var\(--z-float\)\]/,
-    'DashboardLayout 移动端遮罩必须使用 --z-float (50)，覆盖顶栏与底部标签栏'
+  assert.equal(
+    layout.includes('id="dashboard-sidebar"'),
+    false,
+    'DashboardLayout 不应保留与底部 TabBar / TopBar 重复的移动端抽屉'
   );
 });
 

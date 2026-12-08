@@ -35,11 +35,6 @@ test('AgentConsole、AdminLayout、DashboardLayout 局部展开触发器与受�
       trigger: /:aria-controls="'admin-desktop-sidebar'/,
       target: /id="admin-desktop-sidebar"/,
     },
-    {
-      file: 'layouts/DashboardLayout.vue',
-      trigger: /:aria-controls="'dashboard-sidebar'/,
-      target: /id="dashboard-sidebar"/,
-    },
   ];
 
   for (const { file, trigger, target } of cases) {
