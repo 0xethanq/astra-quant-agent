@@ -77,6 +77,7 @@ COPY backend/data/prompt_library.json /app/backend/astra_backend/defaults/prompt
 RUN groupadd -g 10001 astra && \
     useradd -u 10001 -g astra -m -s /bin/bash astra && \
     mkdir -p /app/backend/data /app/backend/logs /app/backend/backups && \
+    chmod -R a+rX /app/backend /app/frontend/dist && \
     chown -R astra:astra /app/backend/data /app/backend/logs /app/backend/backups /app/frontend/dist
 
 # 入口脚本赋予可执行权限
