@@ -178,8 +178,8 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
         assert new_ts["ASTRA_ORDER_MODE"] == "smart"
         assert new_ts["ASTRA_SCALE_OUT_ENABLED"] == "1"
         assert new_ts["ASTRA_EVENT_WAKEUP_ENABLED"] == "1"
-        assert "ASTRA_CHANDELIER_4H_EXIT" not in new_ts
-        assert "ASTRA_SCALE_OUT_LEGS_ENABLED" not in new_ts
+        assert new_ts["ASTRA_CHANDELIER_4H_EXIT"] == "0"
+        assert new_ts["ASTRA_SCALE_OUT_LEGS_ENABLED"] == "1"
         assert new_ts["ASTRA_TRADING_PAUSED"] == "1"
         assert new_ts["ASTRA_MAX_OPEN_POSITIONS"] == "3"
         # Untouched default keys that weren't in canonical suite should be stripped

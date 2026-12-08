@@ -69,11 +69,11 @@ _LEGACY_UNUPGRADED_VALUES: dict[str, set[str]] = {
     "ASTRA_ORDER_MODE": {"market", "limit"},
 }
 
-# Legacy non-suite mode toggles that belonged to the retired 4H Chandelier preset and
-# should fall back to code DEFAULTS when upgrading a pre-tier deployment.
-_LEGACY_RETIRED_TOGGLES: dict[str, set[str]] = {
-    "ASTRA_CHANDELIER_4H_EXIT": {"1", "true", "True"},
-    "ASTRA_SCALE_OUT_LEGS_ENABLED": {"0", "false", "False"},
+# Legacy non-suite mode toggles that belonged to the retired 4H Chandelier preset.
+# Must be written explicitly (not just popped) so they override stale values in .env.
+_LEGACY_RETIRED_TOGGLE_TARGETS: dict[str, tuple[set[str], str]] = {
+    "ASTRA_CHANDELIER_4H_EXIT": ({"1", "true", "True"}, "0"),
+    "ASTRA_SCALE_OUT_LEGS_ENABLED": ({"0", "false", "False"}, "1"),
 }
 
 
@@ -130,6 +130,8 @@ def _reconcile_trading_settings(
     canonical_order_mode = risk_config.suite_order_mode(CANONICAL_RELEASE_SUITE) or "smart"
     canonical_str: dict[str, str] = {k: str(v) for k, v in canonical_suite.items()}
     canonical_str["ASTRA_ORDER_MODE"] = canonical_order_mode
+    for legacy_key, (_, target_val) in _LEGACY_RETIRED_TOGGLE_TARGETS.items():
+        canonical_str[legacy_key] = target_val
 
     with file_lock(settings_path):
         existing = read_trading_settings(settings_path)
@@ -159,12 +161,12 @@ def _reconcile_trading_settings(
                 actions.append(f"stripped_default_keys({stripped_keys})")
 
             # 2. If the existing deployment has not enabled confidence-tier sizing yet
-            # (or has legacy stock values), upgrade stock/legacy keys to the new release suite
-            # while preserving explicitly customized safety limits.
+            # (or has legacy stock values / stale .env chandelier toggles), upgrade stock/legacy
+            # keys to the new release suite while preserving explicitly customized safety limits.
             tiers_raw = str(updated.get("ASTRA_CONFIDENCE_TIER_SIZING_ENABLED") or "0").strip().lower()
             tiers_already_on = tiers_raw in {"1", "true", "yes", "on"}
+            upgraded_keys: list[str] = []
             if not tiers_already_on:
-                upgraded_keys: list[str] = []
                 for key, target_val in canonical_str.items():
                     cur_val = updated.get(key)
                     if cur_val is None or cur_val == "":
@@ -180,15 +182,19 @@ def _reconcile_trading_settings(
                         updated[key] = target_val
                         upgraded_keys.append(key)
                         changed = True
-                for legacy_key, retired_vals in _LEGACY_RETIRED_TOGGLES.items():
-                    if str(updated.get(legacy_key) or "").strip() in retired_vals:
-                        updated.pop(legacy_key, None)
+            for legacy_key, (retired_vals, target_val) in _LEGACY_RETIRED_TOGGLE_TARGETS.items():
+                cur_eff = updated.get(legacy_key)
+                if cur_eff is None:
+                    cur_eff = os.environ.get(legacy_key)
+                if str(cur_eff or "").strip() in retired_vals:
+                    updated[legacy_key] = target_val
+                    if legacy_key not in upgraded_keys:
                         upgraded_keys.append(legacy_key)
-                        changed = True
-                if upgraded_keys:
-                    actions.append(
-                        f"upgraded_trading_settings({len(upgraded_keys)} keys -> {CANONICAL_RELEASE_SUITE})"
-                    )
+                    changed = True
+            if upgraded_keys:
+                actions.append(
+                    f"upgraded_trading_settings({len(upgraded_keys)} keys -> {CANONICAL_RELEASE_SUITE})"
+                )
             if paused_preserved is not None:
                 updated["ASTRA_TRADING_PAUSED"] = paused_preserved
             if changed:
