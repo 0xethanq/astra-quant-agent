@@ -67,13 +67,13 @@ function go(path: string) {
 
 <template>
   <header
-    class="sticky top-0 z-[60] aq-topbar min-h-16 sm:min-h-[72px] w-full shrink-0"
+    class="sticky top-0 z-[var(--z-header)] aq-topbar min-h-14 sm:min-h-[72px] w-full shrink-0"
     :class="{ 'is-scrolled': scrolled }"
   >
-    <div class="mx-auto flex h-16 sm:h-[72px] w-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
+    <div class="mx-auto flex h-14 sm:h-[72px] w-full max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-8">
       <!-- 左侧：品牌 Logo 与字标 + 专版切换 + 下划线终端频道导航 -->
-      <div class="flex items-center gap-4 xl:gap-7 min-w-0 flex-1 h-full">
-        <div class="flex items-center gap-2.5 shrink-0">
+      <div class="flex items-center gap-2 sm:gap-4 xl:gap-7 min-w-0 flex-1 h-full">
+        <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <button
             type="button"
             class="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors cursor-pointer shrink-0"
@@ -88,12 +88,12 @@ function go(path: string) {
           <!-- 品牌 Logo 与字标 -->
           <RouterLink
             to="/"
-            class="flex items-center gap-2.5 cursor-pointer no-underline transition-opacity hover:opacity-85 shrink-0"
+            class="flex items-center gap-2 sm:gap-2.5 cursor-pointer no-underline transition-opacity hover:opacity-85 shrink-0"
             style="color: inherit"
             :aria-label="t('brand.name')"
           >
-            <img src="/favicon.svg" alt="" class="h-8 w-8 sm:h-9 sm:w-9 rounded-lg shrink-0" />
-            <span class="font-bold tracking-[-0.03em] text-lg text-[var(--ink-strong)]">
+            <img src="/favicon.svg" alt="" class="h-7 w-7 sm:h-9 sm:w-9 rounded-lg shrink-0" />
+            <span class="font-bold tracking-[-0.03em] text-base sm:text-lg text-[var(--ink-strong)]">
               Astra<span class="text-[var(--ds-color-brand)]">Quant</span>
             </span>
           </RouterLink>
@@ -155,15 +155,16 @@ function go(path: string) {
       </div>
 
       <!-- 右侧：运行状态 · 主操作 · 工具图标三段分组，无分割线干扰 -->
-      <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+      <div class="flex items-center gap-1 sm:gap-2.5 shrink-0">
         <DataStatus class="hidden xl:flex rounded-md bg-[var(--surface-2)]/70 px-2.5 h-8 whitespace-nowrap" />
 
         <div class="flex items-center gap-0.5">
           <button
             v-if="!strictPromo"
             type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
+            class="inline-flex h-8 w-8 sm:w-auto items-center justify-center gap-1.5 rounded-lg border-0 px-0 sm:px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
             :title="t('dash.about.rebateModal.title')"
+            :aria-label="t('dash.about.rebateModal.title')"
             @click="rebateOpen = true; trackEvent('rebate_modal_open', { placement: 'dashboard_topbar' })"
           >
             <Gift class="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
@@ -174,7 +175,7 @@ function go(path: string) {
           <button
             v-if="updateAvailable"
             type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2 sm:px-2.5 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
             :title="t('dash.shell.updateTooltip', undefined, { n: behindCount })"
             @click="router.push('/admin/backup?tab=version')"
           >
@@ -186,8 +187,9 @@ function go(path: string) {
           <!-- 运行记录与决策轨迹入口 -->
           <button
             type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
+            class="inline-flex h-8 w-8 sm:w-auto items-center justify-center gap-1.5 rounded-lg border-0 px-0 sm:px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
             :title="t('dash.shell.trajectoryBtn')"
+            :aria-label="t('dash.shell.trajectoryBtn')"
             @click="trajectoryOpen = true"
           >
             <Activity class="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
@@ -196,12 +198,12 @@ function go(path: string) {
         </div>
 
         <div class="flex items-center gap-0.5">
-          <!-- 开源代码仓库 -->
+          <!-- 开源代码仓库（窄屏收容至侧边抽屉底栏，桌面保留顶栏直达） -->
           <a
             :href="repoHref"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors"
+            class="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors"
             :title="t('dash.about.repo.visit')"
             :aria-label="t('dash.about.repo.visit')"
             @click="trackEvent('external_click', { target: 'github', placement: 'dashboard_topbar' })"

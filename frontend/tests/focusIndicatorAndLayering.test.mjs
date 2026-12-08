@@ -72,6 +72,32 @@ test('DocsView 弹层必须对齐 z-index 令牌', () => {
   );
 });
 
+test('TopBar 与移动端侧边抽屉必须严格遵循 z-header < z-float < z-drawer 层级', () => {
+  const topBar = stripComments(readFileSync(path.join(SRC, 'components/dashboard/TopBar.vue'), 'utf8'));
+  const layout = stripComments(readFileSync(path.join(SRC, 'layouts/DashboardLayout.vue'), 'utf8'));
+
+  assert.match(
+    topBar,
+    /<header[^>]*z-\[var\(--z-header\)\]/,
+    'TopBar 必须使用 --z-header (40)，避免压住移动端抽屉'
+  );
+  assert.equal(
+    /<header[^>]*\bz-\[60\]/.test(topBar),
+    false,
+    'TopBar 禁止写死 z-[60] 盖住移动端侧边抽屉'
+  );
+  assert.match(
+    layout,
+    /<aside[^>]*id="dashboard-sidebar"[^>]*z-\[var\(--z-drawer\)\]/,
+    'DashboardLayout 移动端抽屉必须使用 --z-drawer (60)'
+  );
+  assert.match(
+    layout,
+    /z-\[var\(--z-float\)\]/,
+    'DashboardLayout 移动端遮罩必须使用 --z-float (50)，覆盖顶栏与底部标签栏'
+  );
+});
+
 test('闸自检：判据能有效命中违规写法', () => {
   const badAttrs = 'class="outline-none" style="border-color: var(--line-1)"';
   const goodAttrs = 'class="outline-none border-[var(--line-1)] focus:ring-1" style="color: var(--ink-1)"';

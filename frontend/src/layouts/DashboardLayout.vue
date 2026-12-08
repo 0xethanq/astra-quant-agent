@@ -8,20 +8,18 @@ import { useRoute, useRouter } from 'vue-router';
 import { useRouteFocus } from '../composables/useRouteFocus';
 import { useDashboardStore } from '../stores/dashboard';
 import { useI18n } from '../composables/useI18n';
-import { APP_VERSION } from '../config/version';
+import { APP_VERSION, OFFICIAL_REPO, SKILLHUB_SITE } from '../config/version';
 import { useUi } from '../composables/useUi';
 import { useLocalStorage } from '../composables/useLocalStorage';
 import { publicTabs } from '../config/nav';
 import { editionState } from '../config/edition';
-import { SKILLHUB_SITE } from '../config/version';
 import { trackEvent } from '../utils/analytics';
 import FirstRunGuide from '../components/dashboard/FirstRunGuide.vue';
 import {
   BookOpen,
-  ChevronLeft,
-  ChevronRight,
   Cpu,
   ExternalLink,
+  Github,
   X,
 } from 'lucide-vue-next';
 
@@ -73,11 +71,24 @@ const navCompact = computed(() => !isNarrow.value && sidebarCollapsed.value);
 
 const activeTab = computed(() => (route.meta?.tab as string) || 'trading');
 const strictPromo = computed(() => editionState.strict_promo_mode);
+const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
 const skillsHref = computed(() => editionState.tradeskill_url || SKILLHUB_SITE);
 const guideHref = computed(() => editionState.docs_guide_url || '');
 const siblingEditions = computed(() =>
   strictPromo.value || editionState.sibling_editions.length <= 1 ? [] : editionState.sibling_editions,
 );
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && mobileNavOpen.value) {
+    mobileNavOpen.value = false;
+  }
+}
+
+watch(mobileNavOpen, (open) => {
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = open ? 'hidden' : '';
+  }
+});
 
 watch(activeTab, (v) => {
   store.activeTab = v as any;
@@ -88,10 +99,13 @@ onMounted(() => {
   _mq = window.matchMedia(NARROW_QUERY);
   _syncNarrow(_mq);
   _mq.addEventListener('change', _syncNarrow);
+  window.addEventListener('keydown', onKeydown);
   store.startPolling(3000);
 });
 onUnmounted(() => {
   _mq?.removeEventListener('change', _syncNarrow);
+  window.removeEventListener('keydown', onKeydown);
+  if (typeof document !== 'undefined') document.body.style.overflow = '';
   store.stopPolling();
 });
 
@@ -107,42 +121,53 @@ function go(path: string) {
     style="color: var(--ink-1)"
   >
     <SkipLink />
-    <!-- 移动端抽屉导航（z-50 低于顶栏 z-60，避免展开后遮挡顶栏切换按钮） -->
+    <!-- 移动端抽屉导航（严格遵循 tokens.css --z-drawer: 60，高于顶栏与底栏 --z-header: 40） -->
     <aside
       id="dashboard-sidebar"
-      class="flex flex-col shrink-0 border-e transition-transform duration-200 z-50 select-none fixed inset-y-0 left-0 w-[var(--w-sidebar)] md:hidden"
+      class="flex flex-col shrink-0 border-e transition-transform duration-200 ease-out z-[var(--z-drawer)] select-none fixed inset-y-0 left-0 w-[min(284px,82vw)] md:hidden"
       :class="mobileNavOpen ? 'translate-x-0' : '-translate-x-full'"
       :inert="!mobileNavOpen"
       :aria-hidden="!mobileNavOpen"
-      style="background-color: var(--surface-sidebar); border-color: var(--line-2)"
+      style="background-color: var(--surface-sidebar); border-color: var(--line-2); box-shadow: var(--shadow-dialog)"
     >
-      <!-- 品牌头部 -->
-      <div class="flex h-12 items-center justify-between px-3.5">
-        <!-- aria-label 保证折叠态下图标链接仍具可访问名 -->
+      <!-- 品牌头部与右上角关闭按钮 -->
+      <div
+        class="flex h-14 items-center justify-between gap-2 px-4 shrink-0 border-b"
+        style="border-color: var(--line-1)"
+      >
         <RouterLink
           to="/"
-          class="flex items-center gap-2.5 min-w-0 cursor-pointer no-underline transition-opacity hover:opacity-85"
+          class="flex items-center gap-2 min-w-0 cursor-pointer no-underline transition-opacity hover:opacity-85"
           style="color: inherit"
           :aria-label="t('brand.name')"
+          @click="mobileNavOpen = false"
         >
-          <img src="/favicon.svg" alt="" class="h-6 w-6 shrink-0 rounded" />
-          <div v-if="!navCompact" class="min-w-0 truncate">
-            <div class="flex items-center gap-1.5">
-              <span class="font-bold tracking-tight text-sm text-[var(--ink-strong)] font-mono">
-                {{ t('brand.name') }}
-              </span>
-              <span class="dsh-status-dot active" :title="t('dash.shell.nav.liveDot')" />
-            </div>
-          </div>
+          <img src="/favicon.svg" alt="" class="h-7 w-7 shrink-0 rounded-lg" />
+          <span v-if="!navCompact" class="font-bold tracking-[-0.03em] text-base text-[var(--ink-strong)] truncate">
+            Astra<span class="text-[var(--ds-color-brand)]">Quant</span>
+          </span>
+          <span v-if="!navCompact" class="dsh-status-dot active shrink-0" :title="t('dash.shell.nav.liveDot')" />
         </RouterLink>
 
-        <span
-          v-if="!navCompact"
-          class="rounded px-1.5 py-0.5 text-3xs font-mono font-medium border"
-          style="background-color: var(--surface-2); border-color: var(--line-1); color: var(--ink-3)"
-        >
-          {{ APP_VERSION }}
-        </span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <span
+            class="rounded px-1.5 py-0.5 text-3xs font-mono font-medium border"
+            style="background-color: var(--surface-2); border-color: var(--line-1); color: var(--ink-3)"
+          >
+            {{ APP_VERSION }}
+          </span>
+          <button
+            type="button"
+            class="btn btn-quiet btn-icon h-8 w-8 cursor-pointer"
+            :title="t('dash.shell.nav.closeMobile')"
+            :aria-label="t('dash.shell.nav.closeMobile')"
+            :aria-expanded="navExpanded"
+            :aria-controls="'dashboard-sidebar'"
+            @click="toggleNav"
+          >
+            <X class="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <!-- 工作台频道列表 -->
@@ -255,38 +280,42 @@ function go(path: string) {
         </template>
       </div>
 
-      <!-- 侧边栏底栏：折叠控制器与关于入口 -->
-      <div class="p-2 flex items-center justify-between" style="background-color: var(--surface-sidebar)">
+      <!-- 侧边栏底栏：适配安全区，提供关于入口与开源仓库 -->
+      <div
+        class="px-3 pt-2.5 flex items-center justify-between gap-2 border-t shrink-0"
+        style="background-color: var(--surface-sidebar); border-color: var(--line-1); padding-bottom: max(0.75rem, env(safe-area-inset-bottom))"
+      >
         <button type="button"
-          class="btn btn-quiet btn-icon h-7 w-7 cursor-pointer"
-          :title="isNarrow ? t('dash.shell.nav.closeMobile') : (navCompact ? t('dash.shell.nav.expand') : t('dash.shell.nav.collapse'))"
-          :aria-label="isNarrow ? t('dash.shell.nav.closeMobile') : (navCompact ? t('dash.shell.nav.expand') : t('dash.shell.nav.collapse'))"
-          :aria-expanded="navExpanded"
-          :aria-controls="'dashboard-sidebar'"
-          @click="toggleNav"
-        >
-          <X v-if="isNarrow" class="h-3.5 w-3.5" />
-          <ChevronRight v-else-if="navCompact" class="h-3.5 w-3.5" />
-          <ChevronLeft v-else class="h-3.5 w-3.5" />
-        </button>
-
-        <button type="button"
-          v-if="!navCompact"
-          class="btn btn-quiet h-7 px-2 text-3xs font-medium cursor-pointer"
-          @click="aboutOpen = true"
+          class="btn btn-quiet h-8 px-2.5 text-xs font-medium cursor-pointer"
+          @click="mobileNavOpen = false; aboutOpen = true"
         >
           {{ t('dash.shell.nav.about') }}
         </button>
+
+        <a
+          :href="repoHref"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] no-underline transition-colors"
+          :title="t('dash.about.repo.visit')"
+          @click="mobileNavOpen = false; trackEvent('external_click', { target: 'github', placement: 'mobile_drawer' })"
+        >
+          <Github class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>GitHub</span>
+          <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+        </a>
       </div>
     </aside>
 
-    <!-- 窄屏抽屉遮罩：点空白处收起（低于抽屉 z-50、低于顶栏 z-[60]） -->
-    <div
-      v-if="mobileNavOpen"
-      class="fixed inset-0 z-30 md:hidden"
-      style="background-color: var(--overlay-scrim)"
-      @click="mobileNavOpen = false"
-    />
+    <!-- 窄屏抽屉遮罩：z-[var(--z-float)] (50) 压暗顶栏与底栏 (40)，低于抽屉 (60) -->
+    <Transition name="fade">
+      <div
+        v-if="mobileNavOpen"
+        class="fixed inset-0 z-[var(--z-float)] backdrop-blur-[2px] md:hidden"
+        style="background-color: var(--overlay-scrim)"
+        @click="mobileNavOpen = false"
+      />
+    </Transition>
 
     <!-- 一体化全宽工作区（无左侧栏割裂，图表与矩阵完全展开） -->
     <div class="flex-1 flex flex-col min-w-0 w-full">
@@ -302,7 +331,7 @@ function go(path: string) {
         tabindex="-1"
         class="flex-1 min-w-0 overflow-x-clip outline-none"
       >
-        <div class="mx-auto w-full max-w-[1440px] px-5 sm:px-8 pt-7 sm:pt-8 pb-24 md:pb-14">
+        <div class="mx-auto w-full max-w-[1440px] px-3.5 sm:px-8 pt-4 sm:pt-8 pb-24 md:pb-14">
           <!-- 陌生人的第一公里：只在读不到账户数据时出现，就绪即消失 -->
           <FirstRunGuide />
           <KeepAlive :max="5">
