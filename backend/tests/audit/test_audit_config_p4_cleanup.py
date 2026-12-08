@@ -709,9 +709,10 @@ class ConfigEffectMatrixTests(_Base):
         """提示词必须携带全部旋钮（值由 risk_constants 派生，禁止硬编码）。"""
         import scripts.ai_brain_trader as abt
         from scripts.risk_constants import RISK_ENV_KEYS
-        text = abt.build_risk_budget_text(4989.41)
-        # 旋钮以中文语义出现，这里用"配置值必须能在这段文本里找到"的方式断言
         import scripts.risk_constants as rc
+        with patch.object(rc, "MAX_SCALE_IN_COUNT", 2):
+            text = abt.build_risk_budget_text(4989.41)
+        # 旋钮以中文语义出现，这里用"配置值必须能在这段文本里找到"的方式断言
         values = [
             f"{rc.MAX_SINGLE_ASSET_MARGIN:g}", f"{rc.MAX_LEVERAGE:g}x", f"{rc.MIN_LEVERAGE:g}x",
             f"{rc.MIN_RISK_REWARD_RATIO:.1f}", f"{rc.MIN_ENTRY_CONFIDENCE:g}%",

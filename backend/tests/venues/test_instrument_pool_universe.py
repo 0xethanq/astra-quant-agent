@@ -144,7 +144,7 @@ class PoolCapacityNotHardcodedTests(unittest.TestCase):
         而常量是 `ai_factor_trader` **import 期**按当时的池算出的 —— 一旦本文件的池换成夹具
         （或线上加个币），这条就红，且红得与代码对错无关。改为断言**规则本身**：
 
-        ① 用夹具池的条数走一遍规则 ⇒ 上限必须等于池容量、同向必须固定 3（确定性）；
+        ① 显式启用随池伸缩并指定同向上限 ⇒ 验证配置上限及小池钳制；
         ② import 期那个常量必须等于「用**它自己那份**池走同一规则」的结果
            ⇒ 常量不得被硬编码成 6（这正是本用例要防的事）。
         """
@@ -164,9 +164,10 @@ class PoolCapacityNotHardcodedTests(unittest.TestCase):
         with patch.object(ip, "POOL_FILE", _POOL_PATH):
             fixture_pool = len(ip.load_instruments())
             self.assertGreaterEqual(fixture_pool, 6, "夹具池至少 6 条（本用例的基线前提）")
-            cap, same = effective_max_positions(fixture_pool)
+            cap, same = effective_max_positions(fixture_pool, cap=0, same_direction_cap=4)
             self.assertEqual(cap, fixture_pool, "并发持仓上限应随标的池自动伸缩")
-            self.assertEqual(same, 4, "同向持仓上限应固定为 4(防 Beta 踩踏)，不随池扩容放大")
+            self.assertEqual(same, 4, "同向上限来自配置")
+            self.assertEqual(effective_max_positions(2, cap=0, same_direction_cap=4), (2, 2))
 
         live_cap, live_same = effective_max_positions(len(aft.TARGET_INSTRUMENTS))
         self.assertEqual(aft.MAX_CONCURRENT_POSITIONS, live_cap,

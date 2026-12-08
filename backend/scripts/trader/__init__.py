@@ -26,6 +26,8 @@
 | `venue_query.py` | `query_positions` / `venue_execution_ready` / `fetch_other_venue_positions` / `_venue_health_stamp` / `close_position_confirmed` | 同名按调用期/引用注入 |
 | `cloud_protection.py` | `_live_oco_coverage` / `ensure_cloud_position_protection` / `sync_cloud_algo_stop` 云端 OCO 与条件单同步 | 同名注入 |
 | `entry_outcomes.py` | 记录入场执行结果，核验委托、撤销与成交状态 | 只读交易所接口与本地快照 |
+| `order_execution.py` | 将交易所订单状态、累计成交与手续费归一化为追踪字段 | 无（纯转换） |
+| `scenario_exit.py` | 按策略场景识别区间或突破失效的退出条件 | 策略追踪器与已收盘 K 线 |
 | `order_lifecycle.py` | `clean_stale_open_orders` 超时挂单回收 + `reconcile_pending_orders` 重启接管对账 | 同名注入 |
 | `ledger_writer.py` | `record_trade` 成交双写台账（JSON + SQLite）+ `record_open_intent` 意图簿清理 | 同名注入 |
 | `circuit_guard.py` | `check_black_swan_sentinel` 黑天鹅哨兵 + `is_circuit_breaker_active` 开仓熔断三查 | 门面调用期注入 |

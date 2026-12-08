@@ -428,11 +428,17 @@ class TraderFacadeWiringTest(unittest.TestCase):
         self.assertIn("hard_stop_hit = protection_signals(", impl)
         self.assertEqual(impl.count("ratcheted_trailing_stop("), 2,
                          "长/空两个分支都必须走新模块")
-        # 7 处平仓台账（硬止损1 + 保护失效1 + 时间止损1 + 阶梯锁利2 + 移动止盈2）
-        self.assertEqual(impl.count("_close_trade_payload("), 7,
-                         "7 处平仓台账都必须走公共装配器")
-        self.assertEqual(impl.count("fee=_close_fee(") + impl.count("close_fee = _close_fee("), 7,
-                         "7 处手续费计算都必须走 close_fee（6 处赋值 + 1 处直接传参）")
+        ledger_calls = [
+            call for call in _ast.walk(node)
+            if isinstance(call, _ast.Call) and getattr(call.func, "id", None) == "record_trade"
+        ]
+        self.assertTrue(ledger_calls)
+        for call in ledger_calls:
+            payload = call.args[0]
+            self.assertIsInstance(payload, _ast.Call)
+            self.assertEqual(getattr(payload.func, "id", None), "_close_trade_payload")
+        self.assertEqual(impl.count("fee=_close_fee(") + impl.count("close_fee = _close_fee("),
+                         len(ledger_calls), "每笔平仓手续费都必须走 close_fee")
         # 反证：门面自己不得残留这些调用（否则上面定位到的可能不是真实现）
         for frag in ("ratcheted_trailing_stop(", "_close_trade_payload("):
             self.assertNotIn(frag, self.src, f"门面残留 {frag} ⇒ 定位可能虚 Hits")

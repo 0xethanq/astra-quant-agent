@@ -203,7 +203,7 @@ class PromptLibraryTests(unittest.TestCase):
 
         ★ 2026-09-30 提示词来源迁移后重钉：`PRESETS` 现在只留**身份**（pipelines 空），
         方案正文与名称的事实源是 `data/prompt_library.json`。故先在沙箱里种上真基线，
-        `get_profile` 才拿得到 JSON 里的真实方案（名称「全形态波段策略（快节奏·高胜率）」）；
+        `get_profile` 才拿得到 JSON 里的真实方案（名称「全形态波段策略（正期望·高胜率）」）；
         "招式覆盖多形态 + 每单失效位"的判据仍是同一意图，只是改在新正文上核。
         """
         self._seed_real_baseline()
@@ -218,7 +218,7 @@ class PromptLibraryTests(unittest.TestCase):
         # 2. 方案有效且通过全套门禁；名称/正文以 JSON 基线为准
         prof = library.get_profile("allpattern_swing")
         self.assertEqual(prof["id"], "allpattern_swing")
-        self.assertEqual(prof["name"], "全形态波段策略（快节奏·高胜率）")
+        self.assertEqual(prof["name"], "全形态波段策略（正期望·高胜率）")
         self.assertTrue(any(str(m.get("content") or "").strip()
                             for m in prof["pipelines"]["trading_system"]),
                         "基线 trading_system 管线为空 —— 又读到了结构-only stub")

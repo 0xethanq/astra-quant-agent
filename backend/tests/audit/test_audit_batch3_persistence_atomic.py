@@ -382,10 +382,9 @@ class StopCooldownWriterSingleSourceTest(unittest.TestCase):
 
     def test_both_entrypoints_are_shells_over_one_implementation(self):
         import ast
-        import astra_backend.execution.circuit_breaker as cb
         root = Path(__file__).resolve().parents[2]
-        for path, mod in ((root / "astra_backend" / "execution" / "circuit_breaker.py", cb),
-                          (root / "scripts" / "ai_factor_trader.py", None)):
+        for rel in ("astra_backend/execution/circuit_breaker.py", "scripts/ai_factor_trader.py"):
+            path = root / rel
             tree = ast.parse(path.read_text(encoding="utf-8"))
             fn = next(n for n in ast.walk(tree)
                       if isinstance(n, ast.FunctionDef) and n.name == "add_stop_cooldown")
@@ -393,6 +392,10 @@ class StopCooldownWriterSingleSourceTest(unittest.TestCase):
                 body = [n for n in fn.body
                         if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)
                                 and isinstance(n.value.value, str))]      # 去掉 docstring
+                if path.name == "ai_factor_trader.py":
+                    # The trader binds the frozen cycle's account before delegating.
+                    scope = body.pop(0)
+                    self.assertEqual(ast.unparse(scope), "env = current_environment()")
                 self.assertEqual(len(body), 1, "写入规则又长回函数体里了（应转调单一事实源）")
                 only = body[0]
                 self.assertIsInstance(only, ast.Return)

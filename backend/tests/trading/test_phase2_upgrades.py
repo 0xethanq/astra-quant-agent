@@ -118,9 +118,18 @@ class Phase2UpgradesTests(unittest.TestCase):
         f["microstructure"].update({"depth_reliable": True, "obi_robust_pct": 30.0, "spread_bps": 2.0})
         factors_regime.classify_market_regime(f)
         score = scoring.score_composite_alpha(f)
-        self.assertGreaterEqual(score, 45.0)
         self.assertEqual(f["market_regime"], "CHOP_MEAN_REVERSION")
+        self.assertAlmostEqual(score, 42.0)
+        self.assertEqual(f["signal_recommendation"], "WAIT")
+
+        # Independent momentum confirmation can qualify without relying on depth alone.
+        f["trend_momentum"].update({"macd_hist": 1.0, "macd_accel": 1.0})
+        confirmed = scoring.score_composite_alpha(f)
+        self.assertGreaterEqual(confirmed, scoring.SCORE_SIGNAL_THRESHOLD)
         self.assertEqual(f["signal_recommendation"], "BUY_LONG")
+
+        f["market_regime"] = "TREND_EXPANSION"
+        self.assertAlmostEqual(scoring.score_composite_alpha(f), confirmed - 6.0)
 
     def test_smart_order_type_post_only_ioc_collar_and_limit_tp(self):
         # 非穿越回踩 => post_only

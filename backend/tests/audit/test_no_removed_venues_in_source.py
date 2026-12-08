@@ -89,6 +89,8 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "同上：`CRYPTO_PLATFORMS` / `CRYPTO_SPECIFIC_KEYWORDS` 是新闻**来源白名单与"
         "主题词表**（判断一条快讯是不是币圈新闻），不是交易所集成面。"
         "Binance 仍是加密行业的新闻主体，保留该关键词是内容判定，不是回潮。",
+    ("scripts/news/events.py", "binance"):
+        "官方公告新闻的来源域归类与交易所标签，用于事件筛选，不包含交易所 API 或下单。",
     ("scripts/news_sentiment_harvester.py", "binance"):
         "黑天鹅新闻熔断正则 `BLACK_SWAN_PATTERNS`：用于识别英文新闻中主流交易所暂停提现/"
         "破产挤兑的系统性黑天鹅事件，与 `scripts/news/{importance,selection}.py` 同属新闻"

@@ -248,11 +248,14 @@ class PruneTrackersTests(unittest.TestCase):
             trackers, {"A-USDT-SWAP": {"posSide": "long", "pos": 0}}), 1)
         self.assertEqual(trackers, {})
 
-    def test_net_side_defaults_to_net(self):
-        trackers = {"A-USDT-SWAP_net": {}}
-        real = {"A-USDT-SWAP": {"pos": 2}}          # 无 posSide ⇒ net
-        self.assertEqual(aft.prune_trackers(trackers, real), 0)
-        self.assertEqual(list(trackers), ["A-USDT-SWAP_net"])
+    def test_net_side_is_derived_from_signed_quantity(self):
+        for side, size, side_fields in (("long", "2", {}), ("short", "-2", {"posSide": "net"})):
+            with self.subTest(side=side):
+                key = f"A-USDT-SWAP_{side}"
+                trackers = {key: {"scale_count": 2}}
+                real = {"A-USDT-SWAP": {"pos": size, **side_fields}}
+                self.assertEqual(aft.prune_trackers(trackers, real), 0)
+                self.assertEqual(trackers, {key: {"scale_count": 2}})
 
     def test_unparsable_pos_raises_instead_of_being_treated_as_flat(self):
         # ⚠️ 实测行为（本刀仅记录，**未改**）：`float(position.get("pos", 0) or 0)`

@@ -546,13 +546,13 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
 
     news_events = []
     event_text = ""
-    event_as_of = 0
+    event_as_of_ms = 0
     try:
         from astra_backend.editions import active_venue
         from scripts.news.events import live_news_events, now_ms, render_event_context
 
-        event_as_of = now_ms()
-        news_events = live_news_events(event_as_of, packages, active_venue())
+        event_as_of_ms = now_ms()
+        news_events = live_news_events(event_as_of_ms, packages, active_venue())
         event_text = render_event_context(news_events)
     except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
         print(f"[NewsEvents] prompt read failed: {type(exc).__name__}")
@@ -623,7 +623,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         runtime_context_out["news_briefs"] = list(news_briefs or [])
         runtime_context_out["news_events"] = news_events
         if news_events:
-            runtime_context_out["as_of_ms"] = event_as_of
+            runtime_context_out["as_of_ms"] = event_as_of_ms
         runtime_context_out["min_leverage"] = min_leverage
         runtime_context_out["max_leverage"] = max_leverage
         if snapshot_obj.get("snapshot_hash"):

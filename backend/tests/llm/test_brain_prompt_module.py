@@ -359,8 +359,8 @@ class InjectionSurfaceTests(_PromptSandbox, unittest.TestCase):
                 imported.update(a.name for a in node.names)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module)
-        # 模块自述："只依赖 json / urllib …"，此处实测为 datetime/json/os + typing
-        self.assertEqual(imported, {"datetime", "json", "os", "typing"})
+        # sqlite3.Error is caught around the optional news read.
+        self.assertEqual(imported, {"datetime", "json", "os", "sqlite3", "typing"})
 
     def test_explicit_argument_beats_the_injected_namespace(self):
         # 门面显式传参时不许再去看命名空间

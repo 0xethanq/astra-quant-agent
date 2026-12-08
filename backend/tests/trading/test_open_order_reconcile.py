@@ -214,10 +214,6 @@ class ReconcileOpenOrdersTests(_EnvFreezeMixin, unittest.TestCase):
         self.assertIn("instType=SWAP", router.calls[0][1])
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
     def test_missing_orders_use_exchange_evidence_and_keep_partial_fill_after_cancel(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             store = TraceStore(Path(tmp) / "trace.db")
@@ -349,3 +345,7 @@ class SubmitListingGateTests(_EnvFreezeMixin, unittest.TestCase):
                 "SUI-USDT-SWAP", "buy", "long", 1.0, 100.0, 107.0, 97.0)
         self.assertTrue(ok, f"reason={reason}")
         self.assertTrue(any(m == "POST" and "/api/v5/trade/order" in p for m, p in okx.calls))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -123,7 +123,8 @@ class PromptRiskBudgetAlignmentTests(_SandboxBase):
 
         批4 P2-1 新增第 20 个旋钮 ASTRA_MAX_TOTAL_EXPOSURE_USDT（跨所同向敞口上限），
         它此前只在 MANAGED_KEYS 里、零消费者；现在执行层真拒绝且提示词同源披露。"""
-        text = self.brain.build_risk_budget_text(4989.41)
+        with patch.object(self.rc, "MAX_SCALE_IN_COUNT", 2):
+            text = self.brain.build_risk_budget_text(4989.41)
         required = {
             "ASTRA_MAX_MARGIN_EQUITY_RATIO": "强信号单笔保证金上限",
             "ASTRA_RISK_PER_TRADE_RATIO": "单笔最大可承受亏损",

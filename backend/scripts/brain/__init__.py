@@ -11,6 +11,7 @@
 | `snapshot_builder.py` | `build_canonical_market_snapshot` / `compute_thesis_drift` | 无（纯确定性快照与假设漂移装配） |
 | `portfolio_v2.py` | `PORTFOLIO_PLAN_V2_JSON_SCHEMA` / `validate_and_normalize_portfolio_plan_v2` | 无（纯契约校验与成本净R:R计算） |
 | `runtime.py` | `capture_policy_snapshot` 策略快照冻结 + `resolve_llm_runtime` 运行时解析 | 门面配置与运行时调用器 |
+| `entry_watches.py` | 管理等待触发的入场计划与失效判定 | 缓存路径、账户范围与行情快照 |
 | `snapshots.py` | `update_factor_library_snapshot` + `write_prompt_snapshot` 快照写入 | 无（失败仅告警） |
 | `dispatch.py` | `dispatch_llm_and_persist_decisions` LLM 请求派发、解析校验与落盘 | 36 项同名注入 |
 | `account_text.py` | `build_position_lines` + `build_pending_order_lines` 在途仓单三态文本 | 调用期注入 |

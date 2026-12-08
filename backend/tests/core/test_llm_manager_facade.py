@@ -206,10 +206,12 @@ class CallShellTests(FacadeBase):
         resolve = self._start(mock.patch.object(LM, "resolve_model_runtime"))
         recorder = self._start(mock.patch.object(LM, "record_failover_event"))
         out = LM.execute_llm_request([{"role": "user", "content": "hi"}],
-                                     model="m", allow_fallback=False)
+                                     model="m", allow_fallback=False, use_cache=True,
+                                     cache_ttl=12.0, total_timeout=30.0)
         impl.assert_called_once_with(active, resolve, recorder,
                                      [{"role": "user", "content": "hi"}],
-                                     "m", None, None, None, None, 0.2, None, None, False)
+                                     "m", None, None, None, None, 0.2, None, None, False,
+                                     use_cache=True, cache_ttl=12.0, total_timeout=30.0)
         self.assertEqual(out, ("t", "c", {}, 200))
 
     def test_lookup_api_path_passes_the_resolver(self):

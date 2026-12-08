@@ -28,7 +28,7 @@ class CouncilPresetAlignmentTests(unittest.TestCase):
         self.assertNotIn("8%~15%", cm.DEFAULT_PRESET_TEMPLATES["trader_momentum"]["prompt"])
         self.assertNotIn("2.5R", cm.DEFAULT_PRESET_TEMPLATES["trader_momentum"]["prompt"])
         self.assertNotIn("+1.5x ATR 主张 UPDATE_SL 推保本", cm.DEFAULT_PRESET_TEMPLATES["trader_trend"]["prompt"])
-        self.assertIn("0.8R", cm.DEFAULT_PRESET_TEMPLATES["trader_trend"]["prompt"])
+        self.assertIn("1.25R 主张 UPDATE_SL", cm.DEFAULT_PRESET_TEMPLATES["trader_trend"]["prompt"])
 
     def test_presets_have_zero_unknown_variables_when_rendered(self):
         """出厂预设角色提示词中的插槽必须全为合法变量，渲染时绝不报 [UNKNOWN_VARIABLE]。"""

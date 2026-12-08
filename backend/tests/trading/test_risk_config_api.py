@@ -360,6 +360,7 @@ class PromptRiskContractTests(unittest.TestCase):
         abt = self._reload_clean()
         os.environ["ASTRA_MAX_SAME_DIRECTION_POSITIONS"] = "5"
         os.environ["ASTRA_MAX_SCALE_IN_COUNT"] = "0"
+        os.environ["ASTRA_STOP_COOLDOWN_MINUTES"] = "30"
         try:
             abt = self._reload_clean()
             ctx = {}
@@ -378,6 +379,7 @@ class PromptRiskContractTests(unittest.TestCase):
         finally:
             del os.environ["ASTRA_MAX_SAME_DIRECTION_POSITIONS"]
             del os.environ["ASTRA_MAX_SCALE_IN_COUNT"]
+            del os.environ["ASTRA_STOP_COOLDOWN_MINUTES"]
 
     def test_rendered_system_prompt_carries_each_base_section_exactly_once(self):
         """出厂方案的渲染结果里，8 段代码基座必须**各出现一次**（2026-09-30 重写）。
