@@ -341,6 +341,115 @@ def _reconcile_strategy_versions(
     return {"changed": changed, "actions": actions}
 
 
+def _resolve_active_strategy_for_trackers(
+    active_map: dict[str, str],
+    versions: dict[str, Any],
+    wb: Any,
+) -> tuple[str | None, dict[str, Any] | None]:
+    if not active_map:
+        return None, None
+
+    account_id = ""
+    try:
+        account_id = str(wb.account_key() or "").strip()
+    except Exception:
+        account_id = ""
+
+    selected_vid = active_map.get(account_id) if account_id else None
+    if not selected_vid and len(active_map) == 1:
+        selected_vid = next(iter(active_map.values()))
+    if not selected_vid:
+        try:
+            from astra_backend.editions import active_venue
+
+            prefix = f"{str(active_venue() or '').strip().lower()}:"
+            matches = [vid for acc, vid in active_map.items() if str(acc).lower().startswith(prefix)]
+            if len(matches) == 1:
+                selected_vid = matches[0]
+        except Exception:
+            pass
+
+    if not selected_vid:
+        return None, None
+    ver = versions.get(selected_vid)
+    return (selected_vid, ver) if isinstance(ver, dict) else (None, None)
+
+
+def _reconcile_position_trackers(
+    root: Path,
+    *,
+    mode: str,
+) -> dict[str, Any]:
+    """Migrate open position trackers off retired 4H chandelier when active strategy adopts into managed."""
+    from astra_backend import risk_config, strategy_workbench as wb
+    from scripts.trader.scenario_exit import fixed_range_exit
+
+    sv_path = config_path(root).with_name("strategy_versions.json")
+    tracker_path = config_path(root).with_name("position_trackers.json")
+    actions: list[str] = []
+    if not sv_path.exists() or not tracker_path.exists():
+        return {"changed": False, "actions": actions}
+
+    chandelier_retired = (
+        str(risk_config.current_values().get("ASTRA_CHANDELIER_4H_EXIT") or "0").strip().lower()
+        in {"0", "false", ""}
+    )
+    if not chandelier_retired and mode != "force":
+        return {"changed": False, "actions": actions}
+
+    sv_state = wb._read(sv_path)
+    active_id, active_ver = _resolve_active_strategy_for_trackers(
+        dict(sv_state.get("active") or {}),
+        sv_state.get("versions") or {},
+        wb,
+    )
+    if not active_id or not isinstance(active_ver, dict):
+        return {"changed": False, "actions": actions}
+
+    active_exit = str(active_ver.get("exit_policy") or "").strip().lower()
+    handoff_policy = str(active_ver.get("position_handoff") or "isolate_legacy").strip().lower()
+    if active_exit != "managed" or handoff_policy != "adopt_existing":
+        return {"changed": False, "actions": actions}
+
+    migrated = 0
+    with file_lock(tracker_path):
+        trackers = _read_json_safe(tracker_path)
+        if not trackers:
+            return {"changed": False, "actions": actions}
+
+        for _pos_key, tracker in trackers.items():
+            if not isinstance(tracker, dict) or fixed_range_exit(tracker):
+                continue
+            cur_exit = str(tracker.get("strategy_exit_policy") or "").strip().lower()
+            cur_ver = tracker.get("strategy_version")
+            has_dual = bool(tracker.get("dual_engine_setup"))
+            needs_tracker_sync = (
+                cur_exit == "chandelier"
+                or has_dual
+                or (cur_ver != active_id and cur_exit != "managed")
+            )
+            if not needs_tracker_sync:
+                continue
+
+            if cur_ver != active_id:
+                if cur_ver is not None:
+                    tracker["adopted_from_version"] = cur_ver
+                tracker["strategy_version"] = active_id
+            if cur_exit and cur_exit != "managed":
+                tracker["adopted_from_exit_policy"] = cur_exit
+            tracker["strategy_exit_policy"] = "managed"
+            tracker.pop("dual_engine_setup", None)
+            if "吊灯" in str(tracker.get("stage_desc") or ""):
+                tracker["stage_desc"] = "持有监控中"
+            migrated += 1
+
+        if migrated > 0:
+            _atomic_write_json(tracker_path, trackers)
+            actions.append(f"position_trackers({migrated} -> managed:{active_id[:8]})")
+
+    return {"changed": migrated > 0, "actions": actions}
+
+
 def reconcile_deployed_strategy_release(
     *,
     root: Path | None = None,
@@ -373,12 +482,29 @@ def reconcile_deployed_strategy_release(
         release_upgraded = prev_release != STRATEGY_RELEASE_ID
         prompt_upgraded = bool(prompt_sha and prev_prompt_sha != prompt_sha)
         if mode != "force" and not release_upgraded and not prompt_upgraded:
-            return {
-                "status": "up_to_date",
+            pt_heal = _reconcile_position_trackers(target_root, mode=mode)
+            if not pt_heal["changed"]:
+                return {
+                    "status": "up_to_date",
+                    "release_id": STRATEGY_RELEASE_ID,
+                    "prompt_baseline_sha": prompt_sha,
+                    "actions": [],
+                }
+            record = {
+                **prev,
                 "release_id": STRATEGY_RELEASE_ID,
+                "applied_release_id": STRATEGY_RELEASE_ID,
                 "prompt_baseline_sha": prompt_sha,
-                "actions": [],
+                "sync_mode": mode,
+                "actions": [*list(prev.get("actions") or []), *pt_heal["actions"]],
+                "applied_at": datetime.now(timezone.utc).isoformat(),
             }
+            _atomic_write_json(state_path, record)
+            print(
+                f"[Strategy Release] Healed stale trackers release={STRATEGY_RELEASE_ID} "
+                f"actions=[{', '.join(pt_heal['actions'])}]"
+            )
+            return {"status": "synced", **record}
 
         settings_path = config_path(target_root)
         sv_path = settings_path.with_name("strategy_versions.json")
@@ -397,8 +523,12 @@ def reconcile_deployed_strategy_release(
             release_id=STRATEGY_RELEASE_ID,
             prompt_sha=prompt_sha,
         )
+        pt_res = _reconcile_position_trackers(
+            target_root,
+            mode=mode,
+        )
 
-        actions = [*ts_res["actions"], *sv_res["actions"]]
+        actions = [*ts_res["actions"], *sv_res["actions"], *pt_res["actions"]]
         record = {
             "release_id": STRATEGY_RELEASE_ID,
             "applied_release_id": STRATEGY_RELEASE_ID,

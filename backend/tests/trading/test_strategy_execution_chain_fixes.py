@@ -870,3 +870,102 @@ def test_adopt_existing_migrates_legacy_chandelier_tracker_and_classifies_failed
     assert hist_by_inst["XRP-USDT-SWAP"]["execution_status"] == "executed"
     assert hist_by_inst["ETH-USDT-SWAP"]["execution_status"] == "failed"
     assert "timeout" in hist_by_inst["ETH-USDT-SWAP"]["execution_reason"]
+
+
+def test_same_version_adopt_existing_heals_stale_chandelier_exit_policy_on_update_sl_and_hold(
+    tmp_path: Path,
+) -> None:
+    """Even when tracker strategy_version already equals payload_sv, adopt_existing + managed must heal chandelier."""
+    from scripts.trader import position_mgmt
+
+    now_ts = int(time.time())
+    pm_file = tmp_path / "ai_position_management.json"
+    pm_file.write_text(
+        json.dumps(
+            {
+                "timestamp": now_ts,
+                "time_str": "2026-12-09 00:30:00",
+                "cycle_id": "cyc-same-sv-1",
+                "strategy_version": "same-managed-v2",
+                "strategy_exit_policy": "managed",
+                "position_handoff": "adopt_existing",
+                "instructions": [
+                    {
+                        "instId": "DOGE-USDT-SWAP",
+                        "action": "UPDATE_SL",
+                        "suggested_sl_price": 0.0885,
+                        "confidence": 82,
+                        "reason": "MFE 1.74R lock profit above EMA21",
+                    },
+                    {
+                        "instId": "BNB-USDT-SWAP",
+                        "action": "HOLD",
+                        "confidence": 70,
+                        "reason": "Hold intact",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    trackers = {
+        "DOGE-USDT-SWAP_short": {
+            "side": "short",
+            "entryPx": 0.0910,
+            "initialStopPx": 0.0930,
+            "trailingStopPx": 0.0930,
+            "strategy_version": "same-managed-v2",
+            "strategy_exit_policy": "chandelier",
+            "dual_engine_setup": "S5_TREND_PULLBACK",
+            "stage_desc": "4H吊灯追踪(3×ATR4H)",
+            "entryTs": now_ts - 7200,
+        },
+        "BNB-USDT-SWAP_short": {
+            "side": "short",
+            "entryPx": 450.0,
+            "initialStopPx": 458.0,
+            "trailingStopPx": 458.0,
+            "strategy_version": "same-managed-v2",
+            "strategy_exit_policy": "chandelier",
+            "dual_engine_setup": "S5_TREND_PULLBACK",
+            "stage_desc": "4H吊灯追踪(3×ATR4H)",
+            "entryTs": now_ts - 7200,
+        },
+    }
+    real_pos = {
+        "DOGE-USDT-SWAP": {"posSide": "short", "pos": "100", "avgPx": "0.0910", "markPx": "0.0875", "upl": "35.0"},
+        "BNB-USDT-SWAP": {"posSide": "short", "pos": "10", "avgPx": "450.0", "markPx": "445.0", "upl": "5.0"},
+    }
+    amended: list[tuple[str, float]] = []
+    fake_rest = types.SimpleNamespace(
+        pending_algo_orders=lambda inst: [
+            {"algoId": "doge-sl-1", "state": "live", "posSide": "short", "slTriggerPx": "0.0930", "sz": "100"}
+        ],
+        amend_algo_sl=lambda aid, new_sl, **kw: (amended.append((aid, float(new_sl))) or [{"algoId": aid}]),
+    )
+    executed_actions: list[str] = []
+    position_mgmt.execute_ai_position_management(
+        real_pos,
+        trackers,
+        "2026-12-09 00:30:05",
+        executed_actions,
+        ai_position_management_file=str(pm_file),
+        ai_tightens_stop=lambda *a, **kw: True,
+        close_position_confirmed=lambda *a, **kw: (True, "ok"),
+        okx_rest=fake_rest,
+        venue_registry=None,
+        current_environment=lambda: types.SimpleNamespace(identity="okx:demo:acc1", mode="demo"),
+    )
+
+    assert amended == [("doge-sl-1", 0.0885)]
+    assert not any("4H吊灯追踪模式已启用" in msg for msg in executed_actions)
+    assert trackers["DOGE-USDT-SWAP_short"]["strategy_exit_policy"] == "managed"
+    assert trackers["DOGE-USDT-SWAP_short"]["adopted_from_exit_policy"] == "chandelier"
+    assert "dual_engine_setup" not in trackers["DOGE-USDT-SWAP_short"]
+    assert trackers["DOGE-USDT-SWAP_short"]["trailingStopPx"] == pytest.approx(0.0885)
+    assert trackers["BNB-USDT-SWAP_short"]["strategy_exit_policy"] == "managed"
+    assert "dual_engine_setup" not in trackers["BNB-USDT-SWAP_short"]
+    assert trackers["BNB-USDT-SWAP_short"]["stage_desc"] == "持有监控中"
+
+    pm_after = json.loads(pm_file.read_text(encoding="utf-8"))
+    assert pm_after["instructions"][0]["execution_status"] == "executed"

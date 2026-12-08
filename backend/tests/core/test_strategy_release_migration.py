@@ -230,3 +230,169 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
         os.environ.update(env_backup)
         from astra_backend import risk_config
         risk_config.reload_risk_constants()
+
+
+from scripts.factors.range_repricing import RANGE_PLAYBOOK
+
+
+def test_reconcile_position_trackers_migrates_retired_chandelier_and_respects_isolate_legacy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    ts_path = data_dir / "trading_settings.json"
+    sv_path = data_dir / "strategy_versions.json"
+    pt_path = data_dir / "position_trackers.json"
+
+    ts_path.write_text(json.dumps({"ASTRA_CHANDELIER_4H_EXIT": "0"}), encoding="utf-8")
+    sv_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "versions": {
+                    "ver-managed-new": {
+                        "id": "ver-managed-new",
+                        "name": "Balanced V2",
+                        "mode": WB.ONLINE_STRATEGY_MODE,
+                        "schema_version": WB.ONLINE_STRATEGY_MODE,
+                        "exit_policy": "managed",
+                        "position_handoff": "adopt_existing",
+                        "prompt_mode": "follow_baseline",
+                        "prompt_profile_id": "allpattern_swing",
+                        "prompt_snapshot": {"id": "allpattern_swing", "trading_system": "SYS", "trading_user": "USR"},
+                        "cadence_minutes": 30,
+                        "release_id": RC.STRATEGY_RELEASE_ID,
+                    }
+                },
+                "active": {"gate:demo:acc1": "ver-managed-new"},
+                "history": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    pt_path.write_text(
+        json.dumps(
+            {
+                "DOGE_USDT_short": {
+                    "instId": "DOGE_USDT",
+                    "side": "short",
+                    "strategy_version": "ver-old-chandelier",
+                    "strategy_exit_policy": "chandelier",
+                    "dual_engine_setup": "S5_TREND_PULLBACK",
+                    "stage_desc": "4H吊灯追踪(3×ATR4H)",
+                },
+                "XRP_USDT_short": {
+                    "instId": "XRP_USDT",
+                    "side": "short",
+                    "strategy_version": "ver-managed-new",
+                    "strategy_exit_policy": "chandelier",
+                    "stage_desc": "4H吊灯保护中",
+                },
+                "RANGE_USDT_long": {
+                    "instId": "RANGE_USDT",
+                    "side": "long",
+                    "strategy_version": "ver-old-chandelier",
+                    "strategy_exit_policy": "chandelier",
+                    "scenario_exit": {"playbook": RANGE_PLAYBOOK},
+                    "stage_desc": "箱体回归目标及止损监控中",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    baseline = tmp_path / "prompt_library.json"
+    local = tmp_path / "prompt_library.local.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "active_profile_id": "allpattern_swing",
+                "profiles": {
+                    "allpattern_swing": {
+                        "id": "allpattern_swing",
+                        "name": "Baseline",
+                        "trading_system": "SYS",
+                        "trading_user": "USR",
+                    }
+                },
+                "revisions": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(PL, "BASELINE_FILE", baseline)
+    monkeypatch.setattr(PL, "LOCAL_FILE", local)
+    monkeypatch.setattr(WB, "account_key", lambda: "gate:demo:acc1")
+    monkeypatch.setattr(SM, "_archive_pre_upgrade_snapshot", lambda rel, prev: "snap-pt")
+
+    env_backup = dict(os.environ)
+    try:
+        # Simulate already up-to-date release_state: startup self-heal MUST still migrate stale chandelier trackers
+        (data_dir / "strategy_release_state.json").write_text(
+            json.dumps(
+                {
+                    "applied_release_id": RC.STRATEGY_RELEASE_ID,
+                    "prompt_baseline_sha": PL.baseline_fingerprint(),
+                    "actions": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("ASTRA_CHANDELIER_4H_EXIT", "0")
+        from astra_backend import risk_config
+        risk_config.reload_risk_constants()
+
+        res = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res["status"] == "synced"
+        assert any(a.startswith("position_trackers(2 -> managed:") for a in res["actions"])
+
+        migrated = json.loads(pt_path.read_text(encoding="utf-8"))
+        doge = migrated["DOGE_USDT_short"]
+        assert doge["strategy_version"] == "ver-managed-new"
+        assert doge["adopted_from_version"] == "ver-old-chandelier"
+        assert doge["strategy_exit_policy"] == "managed"
+        assert doge["adopted_from_exit_policy"] == "chandelier"
+        assert "dual_engine_setup" not in doge
+        assert doge["stage_desc"] == "持有监控中"
+
+        xrp = migrated["XRP_USDT_short"]
+        assert xrp["strategy_version"] == "ver-managed-new"
+        assert xrp["strategy_exit_policy"] == "managed"
+        assert xrp["adopted_from_exit_policy"] == "chandelier"
+        assert xrp["stage_desc"] == "持有监控中"
+
+        # Fixed-range scenario positions are untouched
+        assert migrated["RANGE_USDT_long"]["strategy_exit_policy"] == "chandelier"
+
+        # Second call is a clean idempotent no-op
+        res2 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res2["status"] == "up_to_date"
+
+        # isolate_legacy strategy must NOT migrate open chandelier trackers
+        sv_iso = json.loads(sv_path.read_text(encoding="utf-8"))
+        sv_iso["versions"]["ver-managed-new"]["position_handoff"] = "isolate_legacy"
+        sv_path.write_text(json.dumps(sv_iso), encoding="utf-8")
+        pt_path.write_text(
+            json.dumps(
+                {
+                    "SOL_USDT_short": {
+                        "instId": "SOL_USDT",
+                        "side": "short",
+                        "strategy_version": "ver-old-chandelier",
+                        "strategy_exit_policy": "chandelier",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        res3 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res3["status"] == "up_to_date"
+        still_ch = json.loads(pt_path.read_text(encoding="utf-8"))
+        assert still_ch["SOL_USDT_short"]["strategy_exit_policy"] == "chandelier"
+    finally:
+        os.environ.clear()
+        os.environ.update(env_backup)
+        from astra_backend import risk_config
+        risk_config.reload_risk_constants()

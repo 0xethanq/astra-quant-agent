@@ -142,6 +142,26 @@ def _classify_pm_outcome(action: str, delta_actions: list[str]) -> dict[str, str
     return {"execution_status": "executed", "execution_reason": joined[:220]}
 
 
+def _sync_tracker_exit_policy(tracker: dict, payload_exit_policy: str) -> bool:
+    if not payload_exit_policy:
+        return False
+    cur_policy = str(tracker.get("strategy_exit_policy") or "").strip().lower()
+    changed = False
+    if cur_policy != payload_exit_policy:
+        if cur_policy:
+            tracker["adopted_from_exit_policy"] = cur_policy
+        tracker["strategy_exit_policy"] = payload_exit_policy
+        changed = True
+    if payload_exit_policy == "managed":
+        if "dual_engine_setup" in tracker:
+            tracker.pop("dual_engine_setup", None)
+            changed = True
+        if "吊灯" in str(tracker.get("stage_desc") or ""):
+            tracker["stage_desc"] = "持有监控中"
+            changed = True
+    return changed
+
+
 def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, executed_actions, *,
                                  ai_position_management_file, ai_tightens_stop,
                                  close_position_confirmed, okx_rest, venue_registry,
@@ -196,15 +216,11 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 and payload_sv
             ):
                 tracker = trackers.get(f"{inst_id}_{pos_side}")
-                if isinstance(tracker, dict) and tracker.get("strategy_version") != payload_sv:
-                    tracker["adopted_from_version"] = tracker.get("strategy_version")
-                    tracker["strategy_version"] = payload_sv
-                    if payload_exit_policy:
-                        if tracker.get("strategy_exit_policy") and tracker.get("strategy_exit_policy") != payload_exit_policy:
-                            tracker["adopted_from_exit_policy"] = tracker.get("strategy_exit_policy")
-                        tracker["strategy_exit_policy"] = payload_exit_policy
-                        if payload_exit_policy == "managed":
-                            tracker.pop("dual_engine_setup", None)
+                if isinstance(tracker, dict):
+                    if tracker.get("strategy_version") != payload_sv:
+                        tracker["adopted_from_version"] = tracker.get("strategy_version")
+                        tracker["strategy_version"] = payload_sv
+                    _sync_tracker_exit_policy(tracker, payload_exit_policy)
             return
         if pos_venue != active_venue:
             if active_venue == "okx":
@@ -222,18 +238,15 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     trackers[f"{inst_id}_{pos_side}"] = tracker
                 tracker["adopted_from_version"] = tracker.get("strategy_version")
                 tracker["strategy_version"] = payload_sv
-                if payload_exit_policy:
-                    if tracker.get("strategy_exit_policy") and tracker.get("strategy_exit_policy") != payload_exit_policy:
-                        tracker["adopted_from_exit_policy"] = tracker.get("strategy_exit_policy")
-                    tracker["strategy_exit_policy"] = payload_exit_policy
-                    if payload_exit_policy == "managed":
-                        tracker.pop("dual_engine_setup", None)
+                _sync_tracker_exit_policy(tracker, payload_exit_policy)
                 executed_actions.append(
                     f"[{name}] 存量仓位按 adopt_existing 交接给版本 {payload_sv}"
                 )
             else:
                 executed_actions.append(f"[{name}] 持仓沿用原策略，跳过新策略的 AI 仓位指令")
                 return
+        elif handoff_policy == "adopt_existing" and payload_exit_policy and isinstance(tracker, dict):
+            _sync_tracker_exit_policy(tracker, payload_exit_policy)
         pinned_exit = tracker.get("strategy_exit_policy")
         _ch_4h = (pinned_exit == "chandelier" if pinned_exit else bool(tracker.get("dual_engine_setup")
                    or int(trading_parameter("ASTRA_CHANDELIER_4H_EXIT") or 0)))
