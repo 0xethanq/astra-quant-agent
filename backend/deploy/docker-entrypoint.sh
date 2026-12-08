@@ -74,6 +74,9 @@ if [ ! -f "$ROOT_DIR/data/instrument_pool.json" ]; then
     python3 -c "from scripts.instrument_pool import save_instruments, default_instruments_for; save_instruments(default_instruments_for())" 2>/dev/null || true
 fi
 
+# 3.5 发版策略基线幂等对账：防止持久卷内的旧默认值/旧冻结版本卡死新版策略
+python3 -c "from astra_backend.strategy_migration import reconcile_deployed_strategy_release; reconcile_deployed_strategy_release()" || echo "⚠️ [Entrypoint] Strategy release sync warning (continuing)" >&2
+
 MODE="${1:-backend}"
 
 case "$MODE" in

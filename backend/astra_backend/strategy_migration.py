@@ -1,0 +1,364 @@
+"""Idempotent release-time reconciliation so deployed VPS upgrades run the new strategy.
+
+Solves three production drift modes when deploying a new code/strategy release onto a
+VPS with persistent ``data/`` volumes:
+1. ``data/trading_settings.json`` snapshotted all 60+ legacy DEFAULTS on the first admin
+   save, silently shadowing new release strategy parameters (e.g., confidence-tier sizing,
+   30m cadence, 58% entry tier, smart order routing, time-decay stops).
+2. ``data/strategy_versions.json`` pinned an older non-V2 version (halting online cycles
+   with ``策略配置读取失败``) or pinned an older V2 version with a stale ``prompt_snapshot``
+   and ``isolate_legacy`` handoff (blocking AI ``CLOSE_MARKET`` on existing positions).
+3. ``data/prompt_library.json`` on the host volume shadowed the image-bundled baseline.
+
+The reconciler is strictly idempotent (keyed by ``STRATEGY_RELEASE_ID`` and shipped
+prompt baseline SHA), lock-protected, archives a pre-upgrade policy snapshot before
+mutating state, and NEVER alters ``ASTRA_TRADING_PAUSED``.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from astra_backend.file_locks import file_lock
+from astra_backend.policy.io import _atomic_write_json
+from astra_backend.trading_settings import config_path, load_into_environment, read as read_trading_settings
+
+ROOT = Path(__file__).resolve().parents[1]
+CANONICAL_RELEASE_SUITE = "balanced"
+
+# Legacy pre-release values commonly snapshotted into trading_settings.json on older
+# deployments (both old DEFAULTS and older env.example / balanced / aggressive presets).
+_LEGACY_UNUPGRADED_VALUES: dict[str, set[str]] = {
+    "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": {"0", "false", "False", ""},
+    "ASTRA_MIN_LEVERAGE": {"2", "2.0"},
+    "ASTRA_MIN_ENTRY_CONFIDENCE": {"65", "65.0", "68", "68.0", "70", "70.0", "72", "72.0", "75", "75.0", "80", "80.0"},
+    "ASTRA_AI_DECISION_INTERVAL_MINUTES": {"0", "15", "60", "60.0"},
+    "ASTRA_LIMIT_ORDER_TTL_MINUTES": {"90", "90.0"},
+    "ASTRA_STOP_COOLDOWN_MINUTES": {"120", "120.0"},
+    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": {"120", "120.0"},
+    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": {"2", "2.0"},
+    "ASTRA_TIME_STOP_HOURS": {"0", "0.0"},
+    "ASTRA_TIME_STOP_ATR_BAND": {"0.15", "0.2", "0.25"},
+    "ASTRA_TIME_DECAY_STOP_R": {"0", "0.0"},
+    "ASTRA_SCALE_OUT_TRIGGER_ATR": {"2.2", "2.20"},
+    "ASTRA_SCALE_OUT_RATIO": {"0.3", "0.30", "0.5", "0.50"},
+    "ASTRA_MIN_RISK_REWARD": {"1.6", "1.60"},
+    "ASTRA_MAX_TAKE_PROFIT_ATR": {"3.4", "3.40"},
+    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": {"60", "60.0"},
+    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": {"80", "80.0"},
+    "ASTRA_COUNTER_4H_RISK_SCALE": {"0.5", "0.50"},
+    "ASTRA_ORDER_MODE": {"market", "limit"},
+}
+
+
+def _release_state_path(root: Path) -> Path:
+    return config_path(root).with_name("strategy_release_state.json")
+
+
+def _read_json_safe(path: Path) -> dict[str, Any]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+
+
+def _same_numeric_or_str(a: Any, b: Any) -> bool:
+    if str(a).strip() == str(b).strip():
+        return True
+    try:
+        return abs(float(a) - float(b)) < 1e-9
+    except (TypeError, ValueError):
+        return False
+
+
+def _archive_pre_upgrade_snapshot(release_id: str, prev_release: str) -> str:
+    try:
+        from astra_backend.policy_snapshot import archive_current_policy
+
+        tag = prev_release or "legacy"
+        entry = archive_current_policy(
+            name=f"pre-upgrade-{tag}-to-{release_id}"[:80],
+            description=f"Auto backup before strategy release sync ({tag} -> {release_id})",
+            author="system:release_migration",
+        )
+        return str(entry.get("package_hash") or entry.get("policy_hash") or "")
+    except Exception:
+        return ""
+
+
+def _reconcile_trading_settings(
+    settings_path: Path,
+    *,
+    mode: str,
+    release_upgraded: bool,
+) -> dict[str, Any]:
+    from astra_backend import risk_config
+    from scripts.risk_constants import DEFAULTS, RISK_ENV_KEYS
+
+    actions: list[str] = []
+    if not release_upgraded and mode != "force":
+        return {"changed": False, "actions": actions}
+
+    canonical_suite = risk_config.suite_values(CANONICAL_RELEASE_SUITE)
+    canonical_order_mode = risk_config.suite_order_mode(CANONICAL_RELEASE_SUITE) or "smart"
+    canonical_str: dict[str, str] = {k: str(v) for k, v in canonical_suite.items()}
+    canonical_str["ASTRA_ORDER_MODE"] = canonical_order_mode
+
+    with file_lock(settings_path):
+        existing = read_trading_settings(settings_path)
+        paused_preserved = existing.get("ASTRA_TRADING_PAUSED")
+
+        if mode == "force":
+            updated = dict(canonical_str)
+            if paused_preserved is not None:
+                updated["ASTRA_TRADING_PAUSED"] = paused_preserved
+            _atomic_write_json(settings_path, updated)
+            actions.append(f"force_synced_trading_settings({CANONICAL_RELEASE_SUITE})")
+        elif existing:
+            updated = dict(existing)
+            changed = False
+
+            # 1. Remove untouched legacy DEFAULTS keys that aren't part of the release overrides
+            # so future code default improvements are not shadowed.
+            stripped_keys = 0
+            for key in list(updated):
+                if key == "ASTRA_TRADING_PAUSED" or key in canonical_str:
+                    continue
+                if key in DEFAULTS and _same_numeric_or_str(updated[key], DEFAULTS[key]):
+                    updated.pop(key, None)
+                    stripped_keys += 1
+                    changed = True
+            if stripped_keys:
+                actions.append(f"stripped_default_keys({stripped_keys})")
+
+            # 2. If the existing deployment has not enabled confidence-tier sizing yet
+            # (or has legacy stock values), upgrade stock/legacy keys to the new release suite
+            # while preserving explicitly customized safety limits.
+            tiers_raw = str(updated.get("ASTRA_CONFIDENCE_TIER_SIZING_ENABLED") or "0").strip().lower()
+            tiers_already_on = tiers_raw in {"1", "true", "yes", "on"}
+            if not tiers_already_on:
+                upgraded_keys: list[str] = []
+                for key, target_val in canonical_str.items():
+                    cur_val = updated.get(key)
+                    if cur_val is None or cur_val == "":
+                        updated[key] = target_val
+                        upgraded_keys.append(key)
+                        changed = True
+                        continue
+                    legacy_set = _LEGACY_UNUPGRADED_VALUES.get(key, set())
+                    matches_legacy = str(cur_val).strip() in legacy_set or (
+                        key in DEFAULTS and _same_numeric_or_str(cur_val, DEFAULTS[key])
+                    )
+                    if matches_legacy and not _same_numeric_or_str(cur_val, target_val):
+                        updated[key] = target_val
+                        upgraded_keys.append(key)
+                        changed = True
+                if upgraded_keys:
+                    actions.append(
+                        f"upgraded_trading_settings({len(upgraded_keys)} keys -> {CANONICAL_RELEASE_SUITE})"
+                    )
+            if paused_preserved is not None:
+                updated["ASTRA_TRADING_PAUSED"] = paused_preserved
+            if changed:
+                _atomic_write_json(settings_path, updated)
+        else:
+            # Fresh deployment without trading_settings.json: seed canonical release overrides.
+            updated = dict(canonical_str)
+            if os.environ.get("ASTRA_TRADING_PAUSED") is not None:
+                updated["ASTRA_TRADING_PAUSED"] = os.environ["ASTRA_TRADING_PAUSED"]
+            _atomic_write_json(settings_path, updated)
+            actions.append(f"seeded_trading_settings({CANONICAL_RELEASE_SUITE})")
+
+    load_into_environment(settings_path, (*RISK_ENV_KEYS, "ASTRA_ORDER_MODE", "ASTRA_TRADING_PAUSED"))
+    try:
+        risk_config.reload_risk_constants()
+    except Exception:
+        pass
+    return {"changed": bool(actions), "actions": actions}
+
+
+def _reconcile_strategy_versions(
+    root: Path,
+    *,
+    mode: str,
+    release_id: str,
+    prompt_sha: str,
+) -> dict[str, Any]:
+    from astra_backend import risk_config, strategy_workbench as wb
+    from scripts.prompt_library import active_profile, get_profile, resolve_profile
+
+    sv_path = config_path(root).with_name("strategy_versions.json")
+    actions: list[str] = []
+    if not sv_path.exists():
+        return {"changed": False, "actions": actions}
+
+    with file_lock(sv_path):
+        state = wb._read(sv_path)
+        active_map = dict(state.get("active") or {})
+        versions = state.get("versions") or {}
+        if not active_map:
+            return {"changed": False, "actions": actions}
+
+        changed = False
+        for account, current_id in active_map.items():
+            source = versions.get(current_id)
+            if not isinstance(source, dict):
+                continue
+
+            is_v2 = wb._is_online_strategy(source)
+            prompt_mode = str(source.get("prompt_mode") or "").strip().lower()
+            is_pinned_prompt = prompt_mode == "pinned" and mode != "force"
+
+            # Resolve fresh shipped prompt profile (respecting user local edits in prompt_library.local.json)
+            profile_id = str(source.get("prompt_profile_id") or "").strip()
+            try:
+                fresh_profile = resolve_profile(get_profile(profile_id)) if profile_id else active_profile()
+            except Exception:
+                fresh_profile = active_profile()
+
+            old_snap = source.get("prompt_snapshot") if isinstance(source.get("prompt_snapshot"), dict) else {}
+            prompt_changed = (
+                str(old_snap.get("trading_system") or "") != str(fresh_profile.get("trading_system") or "")
+                or str(old_snap.get("trading_user") or "") != str(fresh_profile.get("trading_user") or "")
+            )
+            needs_upgrade = (
+                (not is_v2)
+                or (mode == "force")
+                or (not is_pinned_prompt and prompt_changed)
+                or (not is_pinned_prompt and str(source.get("release_id") or "") != release_id)
+            )
+            if not needs_upgrade:
+                continue
+
+            spec = {
+                k: v for k, v in source.items()
+                if k not in {"id", "created_at", "rules", "entry_policy"}
+            }
+            base_name = str(source.get("name") or "Portfolio V2").strip()
+            if not is_v2 and not base_name.endswith("V2"):
+                base_name = f"{base_name[:76]} V2"
+            spec["name"] = base_name[:80]
+            spec["mode"] = wb.ONLINE_STRATEGY_MODE
+            spec["schema_version"] = wb.ONLINE_STRATEGY_MODE
+            spec["parent_version_id"] = current_id
+            spec["prompt_mode"] = "follow_baseline"
+            spec["prompt_profile_id"] = fresh_profile.get("id") or profile_id or "allpattern_swing"
+            spec["prompt_snapshot"] = fresh_profile
+            # Preserve existing positions seamlessly across compatible release upgrades
+            # so AI CLOSE_MARKET / UPDATE_SL instructions are not silently skipped.
+            spec["position_handoff"] = "adopt_existing"
+            spec["release_id"] = release_id
+            spec["prompt_baseline_sha"] = prompt_sha
+            spec["cadence_minutes"] = int(
+                risk_config.current_values().get("ASTRA_AI_DECISION_INTERVAL_MINUTES")
+                or spec.get("cadence_minutes")
+                or 30
+            )
+            if spec["cadence_minutes"] not in {15, 30, 60, 120, 240}:
+                spec["cadence_minutes"] = 30
+            if not spec.get("exit_policy"):
+                spec["exit_policy"] = "managed"
+            if not spec.get("counter_4h_policy"):
+                spec["counter_4h_policy"] = "llm_decides"
+            spec["risk_snapshot"] = {**risk_config.current_values(), **(spec.get("risk_overrides") or {})}
+
+            new_version = wb._store_version(state, spec)
+            if new_version["id"] != current_id:
+                wb._record_activation(
+                    state,
+                    account,
+                    new_version["id"],
+                    actor="system:release_migration",
+                    reason=f"Auto strategy release upgrade -> {release_id}",
+                    action="release_upgrade",
+                )
+                actions.append(
+                    f"strategy_version({account}: {current_id[:8]} -> {new_version['id'][:8]})"
+                )
+                changed = True
+
+        if changed:
+            _atomic_write_json(sv_path, state)
+    return {"changed": changed, "actions": actions}
+
+
+def reconcile_deployed_strategy_release(
+    *,
+    root: Path | None = None,
+    sync_mode: str | None = None,
+    allow_in_tests: bool = False,
+) -> dict[str, Any]:
+    """Ensure a deployed instance runs the shipped strategy release rather than stale volume state."""
+    if os.environ.get("ASTRA_TESTING") == "1" and not allow_in_tests:
+        return {"status": "skipped_testing"}
+
+    mode = str(sync_mode or os.environ.get("ASTRA_STRATEGY_RELEASE_SYNC") or "auto").strip().lower()
+    if mode not in {"auto", "force", "off"}:
+        mode = "auto"
+    if mode == "off":
+        return {"status": "disabled"}
+
+    from scripts.prompt_library import baseline_fingerprint
+    from scripts.risk_constants import STRATEGY_RELEASE_ID
+
+    target_root = Path(root) if root is not None else ROOT
+    state_path = _release_state_path(target_root)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    prompt_sha = baseline_fingerprint()
+
+    with file_lock(state_path):
+        prev = _read_json_safe(state_path)
+        prev_release = str(prev.get("applied_release_id") or "")
+        prev_prompt_sha = str(prev.get("prompt_baseline_sha") or "")
+
+        release_upgraded = prev_release != STRATEGY_RELEASE_ID
+        prompt_upgraded = bool(prompt_sha and prev_prompt_sha != prompt_sha)
+        if mode != "force" and not release_upgraded and not prompt_upgraded:
+            return {
+                "status": "up_to_date",
+                "release_id": STRATEGY_RELEASE_ID,
+                "prompt_baseline_sha": prompt_sha,
+                "actions": [],
+            }
+
+        settings_path = config_path(target_root)
+        sv_path = settings_path.with_name("strategy_versions.json")
+        snapshot_hash = ""
+        if settings_path.exists() or sv_path.exists():
+            snapshot_hash = _archive_pre_upgrade_snapshot(STRATEGY_RELEASE_ID, prev_release)
+
+        ts_res = _reconcile_trading_settings(
+            settings_path,
+            mode=mode,
+            release_upgraded=release_upgraded,
+        )
+        sv_res = _reconcile_strategy_versions(
+            target_root,
+            mode=mode,
+            release_id=STRATEGY_RELEASE_ID,
+            prompt_sha=prompt_sha,
+        )
+
+        actions = [*ts_res["actions"], *sv_res["actions"]]
+        record = {
+            "release_id": STRATEGY_RELEASE_ID,
+            "applied_release_id": STRATEGY_RELEASE_ID,
+            "previous_release_id": prev_release or None,
+            "prompt_baseline_sha": prompt_sha,
+            "sync_mode": mode,
+            "pre_upgrade_snapshot_hash": snapshot_hash or None,
+            "actions": actions,
+            "applied_at": datetime.now(timezone.utc).isoformat(),
+        }
+        _atomic_write_json(state_path, record)
+
+    summary = ", ".join(actions) if actions else "baseline_verified"
+    print(
+        f"[Strategy Release] Synced release={STRATEGY_RELEASE_ID} "
+        f"prompt_sha={prompt_sha or 'none'} mode={mode} actions=[{summary}]"
+    )
+    return {"status": "synced", **record}

@@ -92,6 +92,8 @@ DEFAULTS = {
 }
 
 RISK_ENV_KEYS = tuple(DEFAULTS.keys())
+#: Canonical strategy release identifier bumped when a new shipped strategy suite/prompt baseline deploys.
+STRATEGY_RELEASE_ID = "2026.12-balanced-v2-tiers"
 
 # 单一实例
 # 本文件既能被 `import risk_constants`（scripts/ 在 sys.path 上，交易脚本走这条）

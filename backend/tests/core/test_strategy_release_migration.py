@@ -1,0 +1,219 @@
+"""Regression tests for VPS strategy release rollout, delta trading settings, and prompt baseline isolation."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from astra_backend import settings_store as SS
+from astra_backend import strategy_migration as SM
+from astra_backend import strategy_workbench as WB
+from astra_backend import trading_settings as TS
+from scripts import prompt_library as PL
+from scripts import risk_constants as RC
+
+
+def test_delta_trading_settings_does_not_snapshot_untouched_defaults_and_remove_deletes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("ASTRA_AI_CLOSE_MIN_HOLD_MINUTES=45\n", encoding="utf-8")
+    monkeypatch.setattr(SS, "ENV_FILE", env_file)
+    monkeypatch.setattr(SS, "refresh_settings", lambda: None)
+
+    # Clear unrelated trading keys from os.environ so only explicit key + updated key exist
+    for k in list(os.environ):
+        if k in RC.DEFAULTS or k == "ASTRA_ORDER_MODE":
+            monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("ASTRA_AI_CLOSE_MIN_HOLD_MINUTES", "45")
+
+    SS.update_env({"ASTRA_ORDER_MODE": "smart"})
+    ts_path = SS.trading_settings_path()
+    saved = TS.read(ts_path)
+
+    assert saved["ASTRA_ORDER_MODE"] == "smart"
+    assert saved["ASTRA_AI_CLOSE_MIN_HOLD_MINUTES"] == "45"
+    # Untouched defaults must NOT be snapshotted into trading_settings.json
+    assert "ASTRA_STOP_LOSS_ATR_MULT" not in saved
+    assert "ASTRA_DAILY_MAX_LOSS_PCT" not in saved
+    assert len(saved) <= 3
+
+    # remove_env must delete the key from trading_settings.json rather than writing DEFAULTS back
+    SS.remove_env(["ASTRA_AI_CLOSE_MIN_HOLD_MINUTES"])
+    saved_after = TS.read(ts_path)
+    assert "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES" not in saved_after
+    assert saved_after["ASTRA_ORDER_MODE"] == "smart"
+
+
+def test_prompt_library_baseline_fingerprint_and_shipped_path_exists() -> None:
+    assert hasattr(PL, "SHIPPED_BASELINE_FILE")
+    fp = PL.baseline_fingerprint()
+    assert isinstance(fp, str)
+    assert len(fp) == 12
+
+
+def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_idempotent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    ts_path = data_dir / "trading_settings.json"
+    sv_path = data_dir / "strategy_versions.json"
+
+    # Simulate an old VPS trading_settings.json that snapshotted 60+ legacy defaults
+    # plus an explicit operator pause and a custom max open positions limit.
+    stale_settings = {k: str(v) for k, v in RC.DEFAULTS.items()}
+    stale_settings.update(
+        {
+            "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": "0",
+            "ASTRA_MIN_LEVERAGE": "2.0",
+            "ASTRA_MIN_ENTRY_CONFIDENCE": "70",
+            "ASTRA_AI_DECISION_INTERVAL_MINUTES": "60",
+            "ASTRA_ORDER_MODE": "limit",
+            "ASTRA_TRADING_PAUSED": "1",
+            "ASTRA_MAX_OPEN_POSITIONS": "3",  # explicit custom cap not equal to default/legacy
+        }
+    )
+    ts_path.write_text(json.dumps(stale_settings, indent=2), encoding="utf-8")
+
+    # Simulate an old VPS strategy_versions.json with 3 accounts:
+    # - acc_legacy: stuck on non-V2 legacy strategy
+    # - acc_old_v2: stuck on older V2 strategy with stale prompt_snapshot & isolate_legacy
+    # - acc_pinned: V2 strategy explicitly pinned by operator
+    sv_state = {
+        "schema_version": 2,
+        "versions": {
+            "ver-legacy-1": {
+                "id": "ver-legacy-1",
+                "name": "Legacy 4H",
+                "mode": "legacy",
+                "schema_version": "legacy",
+                "prompt_profile_id": "allpattern_swing",
+                "prompt_snapshot": {"id": "allpattern_swing", "trading_system": "OLD_SYS", "trading_user": "OLD_USR"},
+                "position_handoff": "isolate_legacy",
+                "cadence_minutes": 60,
+            },
+            "ver-old-v2": {
+                "id": "ver-old-v2",
+                "name": "Old V2",
+                "mode": WB.ONLINE_STRATEGY_MODE,
+                "schema_version": WB.ONLINE_STRATEGY_MODE,
+                "prompt_profile_id": "allpattern_swing",
+                "prompt_snapshot": {"id": "allpattern_swing", "trading_system": "OLD_SYS_V2", "trading_user": "OLD_USR_V2"},
+                "position_handoff": "isolate_legacy",
+                "cadence_minutes": 60,
+                "release_id": "2026.01-old",
+            },
+            "ver-pinned-v2": {
+                "id": "ver-pinned-v2",
+                "name": "Custom Pinned V2",
+                "mode": WB.ONLINE_STRATEGY_MODE,
+                "schema_version": WB.ONLINE_STRATEGY_MODE,
+                "prompt_mode": "pinned",
+                "prompt_profile_id": "allpattern_swing",
+                "prompt_snapshot": {"id": "allpattern_swing", "trading_system": "MY_CUSTOM_PROMPT", "trading_user": "MY_CUSTOM_USR"},
+                "position_handoff": "adopt_existing",
+                "cadence_minutes": 60,
+                "release_id": "2026.01-old",
+            },
+        },
+        "active": {
+            "okx:demo:acc_legacy": "ver-legacy-1",
+            "okx:demo:acc_old_v2": "ver-old-v2",
+            "okx:demo:acc_pinned": "ver-pinned-v2",
+        },
+        "history": [],
+    }
+    sv_path.write_text(json.dumps(sv_state, indent=2), encoding="utf-8")
+
+    # Provide a clean fresh baseline prompt profile in tmp_path
+    baseline = tmp_path / "prompt_library.json"
+    local = tmp_path / "prompt_library.local.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "active_profile_id": "allpattern_swing",
+                "profiles": {
+                    "allpattern_swing": {
+                        "id": "allpattern_swing",
+                        "name": "New Balanced V2",
+                        "trading_system": "NEW_BALANCED_SYSTEM_PROMPT",
+                        "trading_user": "NEW_BALANCED_USER_PROMPT",
+                        "evolution_system": "EVO_SYS",
+                        "evolution_user": "EVO_USR",
+                    }
+                },
+                "revisions": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(PL, "BASELINE_FILE", baseline)
+    monkeypatch.setattr(PL, "LOCAL_FILE", local)
+    monkeypatch.setattr(SM, "_archive_pre_upgrade_snapshot", lambda rel, prev: "snap-hash-1")
+
+    # Guard os.environ against leaking mutated risk env keys outside this test
+    env_backup = dict(os.environ)
+    try:
+        res1 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res1["status"] == "synced"
+        assert res1["release_id"] == RC.STRATEGY_RELEASE_ID
+        assert res1["pre_upgrade_snapshot_hash"] == "snap-hash-1"
+
+        # Verify trading_settings.json upgraded to balanced suite while preserving pause + custom limit
+        new_ts = TS.read(ts_path)
+        assert new_ts["ASTRA_CONFIDENCE_TIER_SIZING_ENABLED"] in {"1", "True", "true"}
+        assert float(new_ts["ASTRA_MIN_LEVERAGE"]) == pytest.approx(1.0)
+        assert float(new_ts["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(58.0)
+        assert int(float(new_ts["ASTRA_AI_DECISION_INTERVAL_MINUTES"])) == 30
+        assert new_ts["ASTRA_ORDER_MODE"] == "smart"
+        assert new_ts["ASTRA_TRADING_PAUSED"] == "1"
+        assert new_ts["ASTRA_MAX_OPEN_POSITIONS"] == "3"
+        # Untouched default keys that weren't in canonical suite should be stripped
+        assert "ASTRA_FUNDING_EXTREME_THRESHOLD" not in new_ts
+
+        # Verify strategy_versions.json upgraded acc_legacy and acc_old_v2, but left acc_pinned untouched
+        new_sv = json.loads(sv_path.read_text(encoding="utf-8"))
+        legacy_active = new_sv["versions"][new_sv["active"]["okx:demo:acc_legacy"]]
+        assert legacy_active["mode"] == WB.ONLINE_STRATEGY_MODE
+        assert legacy_active["position_handoff"] == "adopt_existing"
+        assert legacy_active["prompt_mode"] == "follow_baseline"
+        assert legacy_active["prompt_snapshot"]["trading_system"] == "NEW_BALANCED_SYSTEM_PROMPT"
+
+        v2_active = new_sv["versions"][new_sv["active"]["okx:demo:acc_old_v2"]]
+        assert v2_active["id"] != "ver-old-v2"
+        assert v2_active["position_handoff"] == "adopt_existing"
+        assert v2_active["prompt_mode"] == "follow_baseline"
+        assert v2_active["cadence_minutes"] == 30
+        assert v2_active["prompt_snapshot"]["trading_system"] == "NEW_BALANCED_SYSTEM_PROMPT"
+
+        assert new_sv["active"]["okx:demo:acc_pinned"] == "ver-pinned-v2"
+
+        # Second call with same release + same prompt baseline must be an idempotent no-op
+        res2 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res2["status"] == "up_to_date"
+
+        # Force mode refreshes even pinned accounts and canonical settings, while STILL preserving pause
+        res3 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="force", allow_in_tests=True)
+        assert res3["status"] == "synced"
+        forced_ts = TS.read(ts_path)
+        assert forced_ts["ASTRA_TRADING_PAUSED"] == "1"
+        forced_sv = json.loads(sv_path.read_text(encoding="utf-8"))
+        assert forced_sv["active"]["okx:demo:acc_pinned"] != "ver-pinned-v2"
+
+        # Disabled mode does nothing
+        res_off = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="off", allow_in_tests=True)
+        assert res_off["status"] == "disabled"
+    finally:
+        os.environ.clear()
+        os.environ.update(env_backup)
+        try:
+            from astra_backend import risk_config
+            risk_config.reload_risk_constants()
+        except Exception:
+            pass

@@ -40,14 +40,41 @@ def _apply_values(values: Mapping[str, str | None], keys: Iterable[str]) -> None
             os.environ[key] = value
 
 
-def save(path: Path, changes: Mapping[str, str | None], initial: Mapping[str, str | None]) -> None:
+def save(path: Path, changes: Mapping[str, str | None], initial: Mapping[str, str | None] | None = None) -> None:
     from .file_locks import file_lock
     from .policy.io import _atomic_write_json
 
     with file_lock(path):
         existing = read(path)
-        # On the first write, capture the effective legacy configuration.
-        values = {key: existing.get(key, value) for key, value in initial.items()}
+        values: dict[str, str | None] = dict(existing)
+        if not existing and initial:
+            # On the first write, capture only explicitly configured legacy values
+            # rather than snapshotting every untouched code default.
+            for key, value in initial.items():
+                if value is not None:
+                    values.setdefault(key, value)
         values.update(changes)
         _atomic_write_json(path, values)
-        _apply_values(values, initial)
+        apply_keys = set(changes) | set(initial or ())
+        _apply_values(values, apply_keys)
+
+
+def delete_keys(path: Path, keys: Iterable[str]) -> None:
+    """Remove persisted overrides so those keys fall back to current code defaults."""
+    from .file_locks import file_lock
+    from .policy.io import _atomic_write_json
+
+    target_keys = set(keys)
+    if not target_keys:
+        return
+    with file_lock(path):
+        existing = read(path)
+        changed = False
+        for key in target_keys:
+            if key in existing:
+                existing.pop(key, None)
+                changed = True
+        if changed and path.exists():
+            _atomic_write_json(path, existing)
+        for key in target_keys:
+            os.environ.pop(key, None)

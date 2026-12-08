@@ -1122,11 +1122,18 @@ def _format_entry_diagnostics(diag) -> str:
     return " | ".join(parts)
 
 
-def _evaluate_event_wakeup(all_factors, all_positions, trackers):
+def _evaluate_event_wakeup(all_factors, all_positions, trackers, strategy=None):
     """在决策周期节流槽（如 :15/:45）内运行确定性事件扫描，命中高优先级事件则突破节流唤醒主脑。"""
+    wp = (
+        strategy.get("wakeup_policy")
+        if isinstance(strategy, dict) and isinstance(strategy.get("wakeup_policy"), dict)
+        else {}
+    )
+    if wp.get("enabled") is False:
+        return False, []
     try:
         from scripts.risk_constants import trading_parameter
-        if not int(trading_parameter("ASTRA_EVENT_WAKEUP_ENABLED") or 0):
+        if wp.get("enabled") is not True and not int(trading_parameter("ASTRA_EVENT_WAKEUP_ENABLED") or 0):
             return False, []
     except Exception:
         return False, []
@@ -1164,11 +1171,20 @@ def _evaluate_event_wakeup(all_factors, all_positions, trackers):
                 prev_state["reversal_watch"] = active_w
         except Exception:
             pass
+    raw_cd = wp.get("cooldown_seconds") if wp.get("cooldown_seconds") is not None else wp.get("cooldown_s")
+    scan_kwargs = {
+        "active_positions": all_positions,
+        "trackers": trackers,
+        "prev_state": prev_state,
+    }
+    if raw_cd is not None:
+        try:
+            scan_kwargs["cooldown_s"] = float(raw_cd)
+        except (TypeError, ValueError):
+            pass
     res = scan_factor_triggers(
         {"instruments": all_factors or []},
-        active_positions=all_positions,
-        trackers=trackers,
-        prev_state=prev_state,
+        **scan_kwargs,
     )
     try:
         _atomic_write_json(state_path, res.get("state") or {})
@@ -1212,7 +1228,8 @@ def execute_portfolio():
     print(_session_summary(_session))
     session_restricted = _session["mode"] == "manage_only"
     restriction_label = "非交易时段"
-    from astra_backend.strategy_workbench import online_strategy
+    from contextlib import ExitStack
+    from astra_backend.strategy_workbench import applied_strategy_risk, online_strategy
 
     strategy = None
     try:
@@ -1221,6 +1238,25 @@ def execute_portfolio():
         session_restricted = True
         restriction_label = "策略配置读取失败"
         print(f"[Strategy] {restriction_label}: {exc}")
+    with ExitStack() as _strategy_risk_stack:
+        try:
+            _applied_risk = _strategy_risk_stack.enter_context(
+                applied_strategy_risk(current_environment().identity, strategy)
+            )
+            if _applied_risk:
+                print(f"[Strategy] 已注入策略/账户级风控覆盖 ({len(_applied_risk)} 项): {', '.join(sorted(_applied_risk))}")
+        except Exception as _risk_ov_exc:
+            print(f"[Strategy] warn 策略风控覆盖加载失败（沿用基础风控）: {_risk_ov_exc}")
+        return _execute_portfolio_body(
+            _session=_session,
+            session_restricted=session_restricted,
+            restriction_label=restriction_label,
+            strategy=strategy,
+            emit_decision_outcome=emit_decision_outcome,
+        )
+
+
+def _execute_portfolio_body(*, _session, session_restricted, restriction_label, strategy, emit_decision_outcome):
     _is_event_wakeup = bool(os.getenv("ASTRA_EVENT_WAKEUP_REASON", "").strip())
     _trading_paused = (
         os.getenv("ASTRA_TRADING_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on")
@@ -1377,7 +1413,7 @@ def execute_portfolio():
 
     # 2.5 盘中确定性事件驱动唤醒（仅在被周期节流跳过、且非人工暂停/休市时运行，零额外 LLM 成本）
     if _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
-        _wake_ok, _wake_triggers = _evaluate_event_wakeup(all_factors, all_positions, trackers)
+        _wake_ok, _wake_triggers = _evaluate_event_wakeup(all_factors, all_positions, trackers, strategy=strategy)
         if _wake_ok:
             _trig_summary = "; ".join(
                 f"{t.get('instId', '?')}:{t.get('type', '?')}({t.get('detail', '')})"

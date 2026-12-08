@@ -460,6 +460,18 @@ def scan_risk_gates_and_ai_brain(*,
                 max_positions=MAX_CONCURRENT_POSITIONS)
             # 持仓全景装配
             active_pos_list = _collect_okx_position_payloads(all_factors, trackers)
+            if strategy and isinstance(active_pos_list, list):
+                _strat_id = strategy.get("id")
+                _handoff = str(strategy.get("position_handoff") or "isolate_legacy").strip().lower()
+                if _strat_id and _handoff != "adopt_existing":
+                    for _ap in active_pos_list:
+                        if not isinstance(_ap, dict):
+                            continue
+                        _ap_iid = str(_ap.get("instId") or "")
+                        _ap_side = str(_ap.get("side") or _ap.get("posSide") or "").strip().lower()
+                        _tr = (trackers or {}).get(f"{_ap_iid}_{_ap_side}") or {}
+                        if isinstance(_tr, dict) and _tr.get("strategy_version") != _strat_id:
+                            _ap["legacy_isolated"] = True
             _brain_kwargs = {"usdt_available": usdt_available}
             if strategy:
                 _brain_kwargs["strategy"] = strategy

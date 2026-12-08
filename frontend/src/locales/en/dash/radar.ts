@@ -66,6 +66,11 @@ export const enRadar = {
   },
   macroReview: 'Market overview',
   posMgmt: 'Position management',
+  posMgmtStatus: {
+    executed: 'Executed',
+    blocked: 'Blocked',
+    failed: 'Failed',
+  },
   execution: {
     title: "Entry execution",
     noRecords: "No verified entry outcomes for this cycle",

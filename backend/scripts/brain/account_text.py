@@ -107,6 +107,8 @@ def build_position_lines(active_positions_detail: Optional[List[Dict[str, Any]]]
             # 保护判据：让模型的态势认知
             # 与交易所事实一致 —— 缺口要显式说出来，不可判定**不得**含糊成"已保护"。
             _prot_txt = _protection_text(p)
+            if p.get("legacy_isolated"):
+                _prot_txt += " | [策略隔离: 沿用旧策略仅机械风控，本轮AI平仓/改损指令将被执行层拦截，请输出HOLD]"
             _venue_key = str(p.get("venue") or "OKX").upper()
             if _venue_key not in _orphan_seen:
                 _orphan_seen.add(_venue_key)

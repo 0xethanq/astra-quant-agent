@@ -134,6 +134,12 @@ def require_superadmin(x_astra_session: Any = None) -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     refresh_settings()
+    try:
+        from astra_backend.strategy_migration import reconcile_deployed_strategy_release
+        reconcile_deployed_strategy_release()
+        refresh_settings()
+    except Exception:
+        pass
     admin_auth.initialize_from_legacy(settings.admin_token or settings.setup_token)
     try:
         from scripts.instrument_pool import POOL_FILE, save_instruments, DEFAULT_INSTRUMENTS

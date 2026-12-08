@@ -127,6 +127,11 @@ def run() -> None:
 
         load_dotenv(ROOT / ".env")
         load_encrypted_secrets()
+        try:
+            from astra_backend.strategy_migration import reconcile_deployed_strategy_release
+            reconcile_deployed_strategy_release()
+        except Exception as _mig_exc:
+            log(f"策略发版对账异常（继续启动）: {_mig_exc}")
         # 抢到文件锁的子进程负责写入权威 PID_FILE，确保 supervisor 与锁状态一致
         try:
             PID_FILE.write_text(str(os.getpid()), encoding="utf-8")

@@ -625,7 +625,13 @@ def construct_full_market_prompt(
     注：不要把默认值写成同名形参（`safe_float=None` 之类）—— 那会让函数体里的
     裸名解析到形参、静默关掉这些缝。
     """
-    profile = strategy.get("prompt_snapshot") if strategy else None
+    profile = None
+    if strategy:
+        try:
+            from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
+            profile, _ = resolve_strategy_prompt_profile(strategy)
+        except Exception:
+            profile = strategy.get("prompt_snapshot")
     return _construct_full_market_prompt_impl(
         packages, pos_summary, active_positions_detail, pending_orders_detail,
         current_time_str, usdt_available, runtime_context_out, policy_snapshot,
@@ -924,7 +930,15 @@ def execute_batch_ai_brain_cycle(
     # Fetch live pending limit orders from exchange（V5 直签 REST，行为契约见 fetch_pending_orders_list）
     runtime_context = {}
     pending_orders_list = fetch_pending_orders_list()
-    pinned_profile = (strategy or {}).get("prompt_snapshot")
+    pinned_profile = None
+    pinned_override = None
+    if strategy:
+        try:
+            from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
+            pinned_profile, pinned_override = resolve_strategy_prompt_profile(strategy)
+        except Exception:
+            pinned_profile = (strategy or {}).get("prompt_snapshot")
+            pinned_override = (strategy or {}).get("prompt_override")
     prompt = construct_full_market_prompt(
         packages, pos_summary, positions_context, pending_orders_detail=pending_orders_list,
         current_time_str=time_str, usdt_available=usdt_available, runtime_context_out=runtime_context,
@@ -946,13 +960,16 @@ def execute_batch_ai_brain_cycle(
     except Exception:
         runtime_context.setdefault("environment", "unknown")
     try:
+        import scripts.risk_constants as _rc
+        runtime_context.setdefault("min_leverage", max(1, int(round(float(_rc.MIN_LEVERAGE or MIN_LEVERAGE or 1)))))
+        runtime_context.setdefault("max_leverage", max(runtime_context["min_leverage"], int(round(float(_rc.MAX_LEVERAGE or MAX_LEVERAGE or 5)))))
         # PortfolioPlanV2 applies cost-adjusted hard floor (1.2); order_risk enforces full dynamic EV & MIN_RISK_REWARD_RATIO
-        runtime_context.setdefault("min_net_rr", round(min(1.2, max(1.0, float(MIN_RISK_REWARD_RATIO or 1.2))), 2))
+        runtime_context.setdefault("min_net_rr", round(min(1.2, max(1.0, float(_rc.MIN_RISK_REWARD_RATIO or MIN_RISK_REWARD_RATIO or 1.2))), 2))
     except Exception:
         runtime_context.setdefault("min_net_rr", 1.2)
     effective_system_prompt = get_effective_system_prompt(
         profile=pinned_profile or active_profile(), context=runtime_context,
-        **({"override_text": strategy["prompt_override"]} if pinned_profile else {}),
+        **({"override_text": pinned_override} if pinned_profile is not None and pinned_override is not None else {}),
     )
 
     # Save Realtime Prompt Snapshot for Web Transparent Inspection

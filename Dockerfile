@@ -69,6 +69,9 @@ COPY backend/deploy/docker-entrypoint.sh /app/backend/deploy/
 COPY backend/docs/ /app/backend/docs/
 COPY backend/env.example /app/backend/env.example
 COPY backend/data/prompt_library.json /app/backend/data/prompt_library.json
+# Mirror the shipped prompt baseline outside the bind-mounted /app/backend/data
+# volume so deploying a new image is never shadowed by a stale host file.
+COPY backend/data/prompt_library.json /app/backend/astra_backend/defaults/prompt_library.json
 
 # 预先创建持久化数据目录
 RUN mkdir -p /app/backend/data /app/backend/logs /app/backend/backups

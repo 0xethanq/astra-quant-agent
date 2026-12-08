@@ -72,6 +72,11 @@ export const zhRadar = {
   },
   macroReview: '市场分析',
   posMgmt: '持仓管理',
+  posMgmtStatus: {
+    executed: '已执行',
+    blocked: '已拦截',
+    failed: '执行失败',
+  },
   execution: {
     title: "入场执行",
     noRecords: "该周期暂无可核验的入场执行记录",

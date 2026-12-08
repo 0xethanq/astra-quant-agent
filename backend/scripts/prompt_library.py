@@ -64,10 +64,21 @@ except ImportError:  # scripts/ 在 sys.path
     from local_lock import local_file_lock  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-#: 出厂基线：随发版更新，运行时只读。
-BASELINE_FILE = ROOT / "data" / "prompt_library.json"
+#: 镜像只读代码层内的出厂基线（位于 /app/backend/data 挂载卷之外，防止宿主机旧文件遮蔽）。
+SHIPPED_BASELINE_FILE = ROOT / "astra_backend" / "defaults" / "prompt_library.json"
+#: 出厂基线：随发版更新，运行时只读。优先读容器只读代码层，回退至仓库 data/prompt_library.json。
+BASELINE_FILE = SHIPPED_BASELINE_FILE if SHIPPED_BASELINE_FILE.is_file() else (ROOT / "data" / "prompt_library.json")
 #: 用户改动：本地配置差异唯一写入目标，不纳入版本控制。
 LOCAL_FILE = ROOT / "data" / "prompt_library.local.json"
+
+
+def baseline_fingerprint() -> str:
+    """Return a short SHA-256 fingerprint of the active shipped prompt baseline."""
+    try:
+        raw = BASELINE_FILE.read_bytes()
+        return hashlib.sha256(raw).hexdigest()[:12]
+    except OSError:
+        return ""
 BJ_TZ = timezone(timedelta(hours=8))
 TEMPLATE_KEYS = ("trading_system", "trading_user", "evolution_system", "evolution_user")
 

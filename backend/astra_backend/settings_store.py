@@ -62,11 +62,37 @@ def trading_settings_path() -> Path:
     return trading_settings.config_path(ENV_FILE.parent, use_data_dir=ENV_FILE == ROOT / ".env")
 
 
-def _save_trading_settings(updates: Mapping[str, str | None]) -> None:
-    from scripts.risk_constants import trading_parameter
+def _read_dotenv_keys(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    try:
+        resolved = path.resolve()
+        if not resolved.is_file():
+            return values
+        for line in resolved.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            key, val = stripped.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and val != "":
+                values[key] = val
+    except OSError:
+        return {}
+    return values
 
-    initial = {key: str(trading_parameter(key)) for key in _RISK_ENV_KEYS}
-    initial.update({key: os.environ.get(key) for key in trading_settings.CONTROL_KEYS})
+
+def _save_trading_settings(updates: Mapping[str, str | None]) -> None:
+    # Only capture legacy keys that were explicitly configured in .env or os.environ;
+    # never snapshot unmodified code DEFAULTS so future strategy releases are not shadowed.
+    dotenv_vals = _read_dotenv_keys(ENV_FILE)
+    initial: dict[str, str | None] = {}
+    for key in (*_RISK_ENV_KEYS, *trading_settings.CONTROL_KEYS):
+        raw = os.environ.get(key)
+        if raw is None or raw == "":
+            raw = dotenv_vals.get(key)
+        if raw is not None and raw != "":
+            initial[key] = str(raw)
     trading_settings.save(trading_settings_path(), updates, initial)
 
 
@@ -129,10 +155,12 @@ def remove_env(keys: set[str] | list[str] | tuple[str, ...]) -> None:
         raise EnvValueError(f"非法的环境变量键名: {', '.join(invalid)}")
     trading_keys = targets & _TRADING_KEYS
     if trading_keys:
-        from scripts.risk_constants import DEFAULTS
-
-        _save_trading_settings({key: str(DEFAULTS[key]) if key in DEFAULTS else None for key in trading_keys})
-        targets -= trading_keys
+        # Truly delete overrides from trading_settings.json (and strip matching legacy
+        # lines from .env if present) so keys revert to following live code defaults.
+        trading_settings.delete_keys(trading_settings_path(), trading_keys)
+        # Still allow removing matching legacy lines from .env below if .env exists.
+        if not ENV_FILE.exists():
+            targets -= trading_keys
     if not targets:
         return
     env_file = ENV_FILE.resolve()

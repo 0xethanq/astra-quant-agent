@@ -349,13 +349,16 @@ def dispatch_llm_and_persist_decisions(*,
             user_prompt_used = prompt
 
         def validate_plan(parsed):
+            import scripts.risk_constants as _rc
+            _min_lev = int(_safe_num(ctx.get("min_leverage")) or max(1, int(round(float(_rc.MIN_LEVERAGE or 1)))))
+            _max_lev = int(_safe_num(ctx.get("max_leverage")) or max(_min_lev, int(round(float(_rc.MAX_LEVERAGE or 5)))))
             norm, errors = validate_v2_fn(
                 parsed,
                 packages=packages,
                 active_inst_ids=active_inst_ids,
                 usdt_available=_safe_num(ctx.get("usdt_available")) or None,
-                min_leverage=int(_safe_num(ctx.get("min_leverage")) or 2),
-                max_leverage=int(_safe_num(ctx.get("max_leverage")) or 5),
+                min_leverage=_min_lev,
+                max_leverage=_max_lev,
                 min_net_rr=_safe_num(ctx.get("min_net_rr")) or 1.2,
                 strict_v2=True,
             )
@@ -363,12 +366,17 @@ def dispatch_llm_and_persist_decisions(*,
                 errors.insert(0, f"schema_version must be {ONLINE_STRATEGY_MODE}")
             return norm, errors
 
-        def request_budget():
+        _start_mono = monotonic()
+
+        def request_budget(phase: str = "call"):
             if deadline is None:
                 return {}
+            elapsed = monotonic() - _start_mono
             remaining = deadline - monotonic()
             if remaining <= 0:
-                raise TimeoutError("LLM 请求已达到本轮决策截止时间")
+                raise TimeoutError(
+                    f"LLM 请求已达到本轮决策截止时间 (phase={phase}, elapsed={elapsed:.1f}s/{float(thinking_timeout):.0f}s)"
+                )
             return {"allow_fallback": False, "total_timeout": remaining}
 
         # Transparent check: is Multi-Agent Council enabled?
@@ -396,7 +404,7 @@ def dispatch_llm_and_persist_decisions(*,
                     market_prompt=prompt,
                     original_system_prompt=sys_prompt_used,
                     timeout=min(float(c_cfg.get("timeout_seconds", 240.0)),
-                                request_budget().get("total_timeout", float("inf"))),
+                                request_budget("council").get("total_timeout", float("inf"))),
                     runtime_context=runtime_context,
                     portfolio_v2=True,
                 )
@@ -442,7 +450,7 @@ def dispatch_llm_and_persist_decisions(*,
                     temperature=0.2,
                     response_format=req_response_format,
                     timeout=thinking_timeout,
-                    **request_budget(),
+                    **request_budget("initial_call"),
                 )
                 raw_res = {"usage": usage_dict} if isinstance(usage_dict, dict) else {}
             else:
@@ -499,7 +507,7 @@ def dispatch_llm_and_persist_decisions(*,
                     temperature=0.1,
                     response_format=req_response_format,
                     timeout=thinking_timeout,
-                    **request_budget(),
+                    **request_budget("repair_retry"),
                 )
                 retry_raw = {"usage": retry_usage} if isinstance(retry_usage, dict) else {}
                 raw_res = _merge_raw_usage(raw_res, retry_raw)
@@ -508,7 +516,7 @@ def dispatch_llm_and_persist_decisions(*,
             if errors:
                 raise ValueError("Invalid PortfolioPlanV2: " + "; ".join(errors[:3]))
 
-        request_budget()
+        request_budget("post_call")
         watch_states = {}
         if watch_enabled:
             watch_states = reconcile_entry_watches(
