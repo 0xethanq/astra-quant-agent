@@ -5,9 +5,11 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -36,11 +38,13 @@ class ClientIpTests(unittest.TestCase):
     def test_trusted_proxy_returns_rightmost_untrusted_hop(self):
         req = _FakeRequest("172.18.0.1", {"X-Forwarded-For": "9.9.9.9, 203.0.113.7, 10.0.0.2"})
         # 10.0.0.2 是内网(可信代理追加)，203.0.113.7 才是真实客户端；最左 9.9.9.9 可能是伪造的
-        self.assertEqual(cip.client_ip(req), "203.0.113.7")
+        with patch.dict(os.environ, {"ASTRA_TRUSTED_PROXIES": "172.18.0.1/32,10.0.0.2/32"}):
+            self.assertEqual(cip.client_ip(req), "203.0.113.7")
 
-    def test_all_private_chain_falls_back_to_leftmost(self):
+    def test_all_trusted_chain_falls_back_to_the_peer(self):
         req = _FakeRequest("127.0.0.1", {"X-Forwarded-For": "10.1.2.3, 192.168.1.5"})
-        self.assertEqual(cip.client_ip(req), "10.1.2.3")
+        with patch.dict(os.environ, {"ASTRA_TRUSTED_PROXIES": "127.0.0.1,10.1.2.3,192.168.1.5"}):
+            self.assertEqual(cip.client_ip(req), "127.0.0.1")
 
     def test_x_real_ip_used_when_no_xff(self):
         req = _FakeRequest("127.0.0.1", {"X-Real-IP": "203.0.113.42"})
@@ -56,7 +60,7 @@ class ClientIpTests(unittest.TestCase):
 
     def test_loopback_is_trusted_by_default(self):
         self.assertTrue(cip.is_trusted_ip("127.0.0.1"))
-        self.assertTrue(cip.is_trusted_ip("172.18.0.1"))  # Docker 桥网落在 172.16/12
+        self.assertFalse(cip.is_trusted_ip("172.18.0.1"))
         self.assertFalse(cip.is_trusted_ip("8.8.8.8"))
         self.assertFalse(cip.is_trusted_ip("not-an-ip"))
 
@@ -72,10 +76,10 @@ class LoginGuardTests(unittest.TestCase):
     def tearDown(self):
         lg._reset_for_tests()
 
-    def test_unknown_ip_is_exempt(self):
+    def test_unknown_ip_is_rate_limited(self):
         for _ in range(lg._MAX_FAILURES + 5):
             lg.note_failure("unknown")
-        self.assertEqual(lg.check("unknown"), (True, 0))
+        self.assertFalse(lg.check("unknown")[0])
 
     def test_failures_trigger_block_with_retry_after(self):
         ip = "203.0.113.50"

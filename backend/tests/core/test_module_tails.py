@@ -238,7 +238,7 @@ class ExecuteScaleOutTests(unittest.TestCase):
         class _Rest:
             def place_order(_self, *a, **k):
                 self.order_calls.append((a, k))
-                return {"ordId": "1"}
+                return {"ordId": "1", "state": "filled", "accFillSz": "3"}
         return _Rest()
 
     def test_missing_tracker_is_reported_without_ordering(self):
@@ -277,7 +277,7 @@ class ExecuteScaleOutTests(unittest.TestCase):
         ok, detail = self._run(okx_rest=_Boom())
         self.assertFalse(ok)
         self.assertEqual(detail, "平仓提交失败")
-        self.assertTrue(any("OKX分批平仓异常" in a and "OKX 502" in a
+        self.assertTrue(any("市价平仓提交失败" in a and "OKX 502" in a
                             for a in self.actions), self.actions)
 
     def test_short_position_closes_with_buy(self):

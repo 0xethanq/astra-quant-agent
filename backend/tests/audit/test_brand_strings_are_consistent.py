@@ -171,10 +171,6 @@ LEGACY_ALLOWED: "dict[str, str]" = {
         "部署门禁要调用 `scripts/migrate_r20_to_astra.py --check` 这条**真实存在的路径**"
         "来核对「启动脚本引用的辅助脚本是否都在」—— 这里的 `r20` 是该脚本文件名的组成部分，"
         "不是配置兼容残留（`R20_*` 环境变量早已硬切）。把字面量改掉，这道门就指错了文件。",
-    "env.example":
-        "默认管理员初始口令示例 `R20admin888888` 包含 R20 历史前缀。",
-    "scripts/setup_wizard.py":
-        "向导推荐的默认管理员口令 `R20admin888888` 包含 R20 历史前缀。",
     "astra_backend/app.py":
         "中间件平滑兼容旧客户端请求头 `X-R20-Session`，防止系统升级期间的会话瞬断。",
     "frontend/src/stores/auth.ts":

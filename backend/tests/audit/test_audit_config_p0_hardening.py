@@ -130,9 +130,9 @@ class EnvWriteLockTests(_SandboxBase):
             settings_store.update_env({"LLM_MODEL": "new-model"})
             settings_store.remove_env({"LLM_MODEL"})
         self.assertEqual(len(entered), 2, "update_env/remove_env 必须各自持锁一次")
-        self.assertTrue(all(str(settings_store.ENV_FILE) == e for e in entered))
+        self.assertTrue(all(str(settings_store.ENV_FILE.resolve()) == e for e in entered))
         source = (ROOT / "astra_backend" / "settings_store.py").read_text(encoding="utf-8")
-        self.assertIn("with file_lock(ENV_FILE):", source)
+        self.assertIn("with file_lock(env_file):", source)
 
 
 # =========================================================================

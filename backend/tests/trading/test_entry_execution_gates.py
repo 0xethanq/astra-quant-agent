@@ -96,7 +96,9 @@ class Harness:
             # 由 entry_execution 回落计划值。
             venue_executed_facts=lambda ctx: (None, None),
         )
-        with redirect_stdout(self.printed):
+        with redirect_stdout(self.printed), patch(
+            "scripts.trader.entry_execution._is_in_whipsaw_reverse_cooldown", return_value=(False, 0),
+        ):
             return execute_entry_scan(**kwargs)
 
 

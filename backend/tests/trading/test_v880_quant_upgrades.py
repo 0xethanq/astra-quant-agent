@@ -202,7 +202,7 @@ class TestPhase2ABugFixes(unittest.TestCase):
             curr_pos = {"pos": "10.0", "side": "long", "avgPx": "2500.0", "lever": "3", "venue": "okx"}
             actions = []
             fake_rest = types.SimpleNamespace(
-                place_order=lambda *a, **k: (True, "ord1"),
+                place_order=lambda *a, **k: [{"ordId": "ord1", "state": "filled", "accFillSz": "3.5"}],
                 pending_algo_orders=lambda *a, **k: [],
             )
             with (

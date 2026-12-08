@@ -94,7 +94,7 @@ class Tp1Tp2OrderingTests(unittest.TestCase):
         # BTC 典型配置: precision=1 (tickSz=0.1), minSz=0.01, pos_sz=0.05, ratio=0.35
         # 旧逻辑按 round(0.0175, 1) -> 0.0 静默失败；修复后应取 sz_prec=2 -> 0.01
         okx = MagicMock()
-        okx.place_order.return_value = [{"ordId": "1"}]
+        okx.place_order.return_value = [{"ordId": "1", "state": "filled", "accFillSz": "0.03"}]
         okx.pending_algo_orders.return_value = []
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

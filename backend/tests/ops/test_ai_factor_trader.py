@@ -417,6 +417,7 @@ class _PortfolioHarness(unittest.TestCase):
         self._patch("TRADER_LOCK_FILE", str(Path(self.tmp.name) / ".lock"))
         self._patch("TRADER_SLOT_FILE", str(Path(self.tmp.name) / "slot.json"))
         self._patch("_slot_guard_should_skip", lambda slot: False)
+        self._patch("_should_throttle_ai_cadence", lambda *args, **kwargs: (False, ""))
         self._patch("trading_session_state", lambda now_bj=None: {"mode": "full", "active": True, "reason": "test"})
         self._patch("freeze_okx_environment", lambda: _Frozen())
         self._patch("unfreeze_okx_environment", lambda: None)

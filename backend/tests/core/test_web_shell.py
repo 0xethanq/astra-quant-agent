@@ -73,14 +73,13 @@ class PathConstantTests(unittest.TestCase):
     def test_one_build_serves_both_root_and_admin(self):
         self.assertIs(WS.VUE_ADMIN_DIST_DIR, WS.VUE_DIST_DIR)
 
-    def test_the_legacy_admin_file_is_under_the_admin_folder(self):
-        self.assertEqual(WS.VUE_ADMIN_LEGACY_FILE,
-                         os.path.join(WS.VUE_DIST_DIR, "admin", "legacy.html"))
+    def test_the_legacy_admin_file_is_not_shipped(self):
+        frontend = Path(WS.VUE_DIST_DIR).parent
+        self.assertFalse((frontend / "public" / "admin" / "legacy.html").exists())
 
     def test_every_constant_is_an_absolute_string(self):
         for name in ("WORKSPACE_DIR", "WEB_ROOT_DIR", "VUE_DIST_DIR", "VUE_ASSETS_DIR",
-                     "VUE_COINS_DIR", "DOCS_IMAGES_DIR", "VUE_ADMIN_DIST_DIR",
-                     "VUE_ADMIN_LEGACY_FILE"):
+                     "VUE_COINS_DIR", "DOCS_IMAGES_DIR", "VUE_ADMIN_DIST_DIR"):
             with self.subTest(name=name):
                 value = getattr(WS, name)
                 self.assertIsInstance(value, str)

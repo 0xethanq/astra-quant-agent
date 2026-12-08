@@ -97,10 +97,10 @@ class StartupScriptsResolveInterpreterTests(unittest.TestCase):
             + sorted((ROOT / "scripts").glob("*.sh"))
         self.assertGreater(len(scripts), 3, "没扫到 shell 脚本 —— 本用例会空转")
         for path in scripts:
-            proc = subprocess.run(["bash", "-n", str(path)],
-                                  capture_output=True, text=True)
+            proc = subprocess.run(["bash", "-n"], input=path.read_text(encoding="utf-8").encode("utf-8"),
+                                  capture_output=True)
             self.assertEqual(proc.returncode, 0,
-                             f"{path.relative_to(REPO_ROOT)} 语法错误:\n{proc.stderr}")
+                             f'{path.relative_to(REPO_ROOT)} 语法错误:\n{proc.stderr.decode(errors="replace")}')
 
 
 class DockerfileTests(unittest.TestCase):
@@ -159,7 +159,8 @@ class ComposeTests(unittest.TestCase):
 
     def test_every_service_has_a_healthcheck(self):
         # 用缩进层级数 healthcheck：compose 里服务缩进 2 空格，其子键 4 空格
-        blocks = re.split(r"\n  (?=\w[\w-]*:)", self.text)
+        services = self.text.split("\nnetworks:", 1)[0]
+        blocks = re.split(r"\n  (?=\w[\w-]*:)", services)
         checked = 0
         for block in blocks[1:]:
             name = block.split(":")[0]
@@ -211,11 +212,12 @@ class EntrypointTests(unittest.TestCase):
 
 
 class OneClickLauncherTests(unittest.TestCase):
-    def test_docker_launcher_corrects_the_env_directory_trap(self):
+    def test_docker_launcher_rejects_an_env_directory(self):
         text = DOCKER_START.read_text(encoding="utf-8")
         self.assertRegex(text, r'if\s+\[\s+-d\s+"\$ROOT_DIR/\.env"\s+\]',
                          "docker-start.sh 必须能纠正 .env 被误建为目录的情况")
-        self.assertIn("rm -rf", text)
+        self.assertIn('exit 1', text.split('Invalid backend/.env', 1)[-1].split('\nfi', 1)[0])
+        self.assertNotIn('rm -rf', text)
 
     def test_docker_launcher_verifies_compose_is_available(self):
         text = DOCKER_START.read_text(encoding="utf-8")

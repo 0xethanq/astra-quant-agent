@@ -800,10 +800,10 @@ def amend_order(
 def _protection_position_quantity(target: str, pos_side: str, *, env: OKXEnvironment) -> float:
     for row in positions(inst_id=target, env=env):
         quantity = safe_float(row.get("pos"), 0.0)
-        side = str(row.get("posSide") or "net").lower()
-        if side == "net":
-            side = "long" if quantity > 0 else "short"
-        if side == pos_side and abs(quantity) > 0:
+        reported_direction = str(row.get("posSide") or "net").lower()
+        if reported_direction == "net":
+            reported_direction = "long" if quantity > 0 else "short"
+        if reported_direction == pos_side and abs(quantity) > 0:
             return abs(quantity)
     raise LookupError(f"Binance {target} has no confirmed {pos_side} position for protection")
 

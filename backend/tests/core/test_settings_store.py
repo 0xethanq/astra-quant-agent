@@ -265,8 +265,9 @@ class RemoveEnvTests(_Base):
         SS.remove_env(["K_1"])
         self.assertEqual(self._read(), "\n")
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX mode bits")
     def test_the_file_mode_is_six_hundred(self):
+        if os.name != "posix":
+            self.skipTest("requires POSIX mode bits")
         self._write("K=1\n")
         SS.remove_env(["K"])
         self.assertEqual(stat.S_IMODE(self.env_file.stat().st_mode), 0o600)
@@ -407,8 +408,9 @@ class UpdateEnvTests(_Base):
                 SS.update_env({"LLM_MODEL": "gpt-4"})
         SS.refresh_settings.assert_not_called()
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX mode bits")
     def test_the_file_mode_is_six_hundred(self):
+        if os.name != "posix":
+            self.skipTest("requires POSIX mode bits")
         self._write("")
         SS.update_env({"LLM_MODEL": "gpt-4"})
         self.assertEqual(stat.S_IMODE(self.env_file.stat().st_mode), 0o600)

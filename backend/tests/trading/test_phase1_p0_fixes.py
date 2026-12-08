@@ -93,8 +93,7 @@ class Phase1P0FixesTests(unittest.TestCase):
 
     def test_p0_3_scale_out_uses_px_prec_and_mark_px(self):
         mock_okx = MagicMock()
-        mock_okx.place_order.return_value = [{"ordId": "123"}]
-        mock_okx.position.return_value = {"instId": "DOGE-USDT-SWAP", "pos": "50"}
+        mock_okx.place_order.return_value = [{"ordId": "123", "state": "filled", "accFillSz": "30"}]
         mock_okx.pending_algo_orders.return_value = []
         captured = {}
 
