@@ -34,23 +34,46 @@ CANONICAL_RELEASE_SUITE = "balanced"
 _LEGACY_UNUPGRADED_VALUES: dict[str, set[str]] = {
     "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": {"0", "false", "False", ""},
     "ASTRA_MIN_LEVERAGE": {"2", "2.0"},
+    "ASTRA_MAX_LEVERAGE": {"3", "3.0"},
     "ASTRA_MIN_ENTRY_CONFIDENCE": {"65", "65.0", "68", "68.0", "70", "70.0", "72", "72.0", "75", "75.0", "80", "80.0"},
-    "ASTRA_AI_DECISION_INTERVAL_MINUTES": {"0", "15", "60", "60.0"},
+    "ASTRA_AI_DECISION_INTERVAL_MINUTES": {"0", "15", "60", "60.0", "240", "240.0"},
     "ASTRA_LIMIT_ORDER_TTL_MINUTES": {"90", "90.0"},
-    "ASTRA_STOP_COOLDOWN_MINUTES": {"120", "120.0"},
-    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": {"120", "120.0"},
-    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": {"2", "2.0"},
+    "ASTRA_LIMIT_ORDER_DRIFT_ATR": {"1.8", "1.80"},
+    "ASTRA_STOP_COOLDOWN_MINUTES": {"120", "120.0", "240", "240.0"},
+    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": {"120", "120.0", "240", "240.0"},
+    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": {"2", "2.0", "6", "6.0"},
     "ASTRA_TIME_STOP_HOURS": {"0", "0.0"},
     "ASTRA_TIME_STOP_ATR_BAND": {"0.15", "0.2", "0.25"},
     "ASTRA_TIME_DECAY_STOP_R": {"0", "0.0"},
-    "ASTRA_SCALE_OUT_TRIGGER_ATR": {"2.2", "2.20"},
-    "ASTRA_SCALE_OUT_RATIO": {"0.3", "0.30", "0.5", "0.50"},
+    "ASTRA_SCALE_OUT_ENABLED": {"0", "false", "False"},
+    "ASTRA_SCALE_OUT_TRIGGER_ATR": {"1.5", "1.50", "2.2", "2.20"},
+    "ASTRA_SCALE_OUT_RATIO": {"0.3", "0.30", "0.45", "0.5", "0.50"},
     "ASTRA_MIN_RISK_REWARD": {"1.6", "1.60"},
-    "ASTRA_MAX_TAKE_PROFIT_ATR": {"3.4", "3.40"},
+    "ASTRA_MAX_RISK_REWARD": {"10", "10.0"},
+    "ASTRA_STOP_LOSS_ATR_MULT": {"2.5", "2.50"},
+    "ASTRA_MAX_TAKE_PROFIT_ATR": {"3.4", "3.40", "20", "20.0"},
     "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": {"60", "60.0"},
-    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": {"80", "80.0"},
-    "ASTRA_COUNTER_4H_RISK_SCALE": {"0.5", "0.50"},
+    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": {"75", "75.0", "80", "80.0"},
+    "ASTRA_COUNTER_4H_RISK_SCALE": {"0.5", "0.50", "0.7", "0.70"},
+    "ASTRA_EVENT_WAKEUP_ENABLED": {"0", "false", "False"},
+    "ASTRA_MAX_INITIAL_ENTRY_RISK_R": {"0.5", "0.50"},
+    "ASTRA_RISK_PER_TRADE_RATIO": {"0.015"},
+    "ASTRA_MAX_MARGIN_EQUITY_RATIO": {"0.4", "0.40"},
+    "ASTRA_SINGLE_ASSET_EQUITY_RATIO": {"0.48"},
+    "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": {"0", "0.0"},
+    "ASTRA_MAX_TOTAL_EXPOSURE_USDT": {"50000", "50000.0"},
+    "ASTRA_MAX_DAILY_LOSS_USDT": {"500", "500.0"},
+    "ASTRA_DAILY_LOSS_EQUITY_RATIO": {"0.1", "0.10"},
+    "ASTRA_MIN_SCALE_IN_CONFIDENCE": {"65", "65.0"},
+    "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": {"0.006"},
     "ASTRA_ORDER_MODE": {"market", "limit"},
+}
+
+# Legacy non-suite mode toggles that belonged to the retired 4H Chandelier preset and
+# should fall back to code DEFAULTS when upgrading a pre-tier deployment.
+_LEGACY_RETIRED_TOGGLES: dict[str, set[str]] = {
+    "ASTRA_CHANDELIER_4H_EXIT": {"1", "true", "True"},
+    "ASTRA_SCALE_OUT_LEGS_ENABLED": {"0", "false", "False"},
 }
 
 
@@ -156,6 +179,11 @@ def _reconcile_trading_settings(
                     if matches_legacy and not _same_numeric_or_str(cur_val, target_val):
                         updated[key] = target_val
                         upgraded_keys.append(key)
+                        changed = True
+                for legacy_key, retired_vals in _LEGACY_RETIRED_TOGGLES.items():
+                    if str(updated.get(legacy_key) or "").strip() in retired_vals:
+                        updated.pop(legacy_key, None)
+                        upgraded_keys.append(legacy_key)
                         changed = True
                 if upgraded_keys:
                     actions.append(

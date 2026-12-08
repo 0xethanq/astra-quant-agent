@@ -71,8 +71,12 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
             "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": "0",
             "ASTRA_MIN_LEVERAGE": "2.0",
             "ASTRA_MIN_ENTRY_CONFIDENCE": "70",
-            "ASTRA_AI_DECISION_INTERVAL_MINUTES": "60",
-            "ASTRA_ORDER_MODE": "limit",
+            "ASTRA_AI_DECISION_INTERVAL_MINUTES": "240",
+            "ASTRA_CHANDELIER_4H_EXIT": "1",
+            "ASTRA_SCALE_OUT_ENABLED": "0",
+            "ASTRA_SCALE_OUT_LEGS_ENABLED": "0",
+            "ASTRA_EVENT_WAKEUP_ENABLED": "0",
+            "ASTRA_ORDER_MODE": "market",
             "ASTRA_TRADING_PAUSED": "1",
             "ASTRA_MAX_OPEN_POSITIONS": "3",  # explicit custom cap not equal to default/legacy
         }
@@ -172,6 +176,10 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
         assert float(new_ts["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(58.0)
         assert int(float(new_ts["ASTRA_AI_DECISION_INTERVAL_MINUTES"])) == 30
         assert new_ts["ASTRA_ORDER_MODE"] == "smart"
+        assert new_ts["ASTRA_SCALE_OUT_ENABLED"] == "1"
+        assert new_ts["ASTRA_EVENT_WAKEUP_ENABLED"] == "1"
+        assert "ASTRA_CHANDELIER_4H_EXIT" not in new_ts
+        assert "ASTRA_SCALE_OUT_LEGS_ENABLED" not in new_ts
         assert new_ts["ASTRA_TRADING_PAUSED"] == "1"
         assert new_ts["ASTRA_MAX_OPEN_POSITIONS"] == "3"
         # Untouched default keys that weren't in canonical suite should be stripped
