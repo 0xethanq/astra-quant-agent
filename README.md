@@ -155,9 +155,9 @@ Open `http://127.0.0.1:8080`:
 
 The admin version page compares the running image's commit with GitHub `main`. To deploy a newer commit, rebuild the backend and gateway images from a clean host checkout using the same build command.
 
-### 2. Local Standalone Development
+### 2. Recovery
 
-See [STANDALONE.md](STANDALONE.md) for running Python + Vite without Docker and [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md) for daemon & database recovery procedures.
+See [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md) for daemon & database recovery procedures.
 
 ---
 

@@ -137,10 +137,9 @@ ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 
 后台「版本与更新」会比较运行镜像的提交与 GitHub `main`。发布新提交时，请在宿主机使用干净的代码工作区，执行同一构建命令重建后端与网关镜像。
 
-### 2. 本地源码开发与故障恢复
+### 2. 故障恢复
 
-- 非 Docker 独立部署方式请参阅 [STANDALONE.md](STANDALONE.md)。
-- 进程守护与紧急恢复命令请参阅 [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md)。
+进程守护与紧急恢复命令请参阅 [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md)。
 
 ---
 
