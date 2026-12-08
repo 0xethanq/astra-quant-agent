@@ -82,6 +82,8 @@ export const enNews = {
     window7d: '7d',
     wakeupOn: 'Event wakeup active',
     wakeupPassive: 'Injected on V2 schedule',
+    degradedHint: 'Event sources partially degraded; showing archived clusters',
+    loadFailed: 'Failed to load structured events; retrying automatically',
     empty: 'No archived structured events in this window',
     refPrefix: 'Ref',
     sourcesCount: '{n} sources',

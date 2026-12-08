@@ -167,6 +167,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "7 梯队因子引擎在 ASTRA_EDITION=binance 下的 T0/T0.5 Binance 衍生品与吃单流快照分支。",
     ("scripts/factors/venue_derivatives.py", "binance"):
         "Binance USDⓈ-M 公开衍生品与 /futures/data/* 吃单比率因子适配器（仅 Binance 专版调用）。",
+    ("scripts/factors/cross_venue_funding.py", "binance"):
+        "免密跨所公开资金费率参考信号（与 TradeSkill funding_scanner 同源）：只读公开行情端点，不含账户凭证、路由或下单逻辑。",
+    ("scripts/factors/opportunity_bundle.py", "binance"):
+        "多策略 OOS 回测跨所费率/滑点对比表常量（okx/gate/binance 往返基点对照），纯回测成本评估，不含任何交易所适配器或下单。",
     ("scripts/instrument_pool.py", "binance"):
         "Binance 专版默认永续合约池 BINANCE_DEFAULT_INSTRUMENTS 与交易对规格归一化入口。",
     ("scripts/ledger/evidence_join.py", "binance"):

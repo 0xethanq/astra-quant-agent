@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import gc
 import json
 import os
 import sys
@@ -88,6 +89,11 @@ class RiskConfigApiTests(unittest.TestCase):
         backend_config.load_dotenv = self.original_loader
         settings_store.ENV_FILE = self.original_env_file
         app_module.admin_auth = self.original_auth
+        try:
+            self.client.close()
+        except Exception:
+            pass
+        gc.collect()
         self.temp.cleanup()
 
     def login(self, username: str, password: str, role: str = "superadmin") -> dict[str, str]:
@@ -199,7 +205,9 @@ class RiskConfigApiTests(unittest.TestCase):
                                 json={"confirmation": "reset risk"})
         self.assertEqual(good.status_code, 200, good.text)
         self.assertAlmostEqual(good.json()["values"]["ASTRA_MIN_RISK_REWARD"], float(DEFAULTS["ASTRA_MIN_RISK_REWARD"]))
-        self.assertEqual(float(os.environ["ASTRA_MIN_RISK_REWARD"]), DEFAULTS["ASTRA_MIN_RISK_REWARD"])
+        self.assertNotIn("ASTRA_MIN_RISK_REWARD", os.environ)
+        import scripts.risk_constants as rc
+        self.assertAlmostEqual(rc.MIN_RISK_REWARD_RATIO, float(DEFAULTS["ASTRA_MIN_RISK_REWARD"]))
 
     # ── 优质预设套件 ──
     def test_suites_exposed_and_valid(self):
@@ -463,7 +471,10 @@ class RiskExecutionWiringTests(unittest.TestCase):
         order_risk = (root / "scripts" / "order_risk.py").read_text(encoding="utf-8")
         self.assertIn("MIN_RISK_REWARD_RATIO", order_risk)
         brain = (root / "scripts" / "ai_brain_trader.py").read_text(encoding="utf-8")
-        self.assertIn("from risk_constants import", brain)
+        self.assertTrue(
+            "from risk_constants import" in brain or "from scripts.risk_constants import" in brain,
+            "ai_brain_trader.py must import shared risk_constants",
+        )
 
 
 if __name__ == "__main__":

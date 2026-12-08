@@ -4,14 +4,47 @@
 """
 from __future__ import annotations
 
+import json
+import os
 import time
 from typing import Any, Dict, List, Optional
+from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
+from astra_backend.editions import exchange_http_proxy
 from .base import BaseExchangeAdapter, ExchangeCapabilities, InstrumentSpec, canonical_base
 
 OKX_HOSTS = ("https://www.okx.com", "https://aws.okx.com")
+_RETRYABLE_STATUSES = (429, 500, 502, 503, 504)
+_MAX_PUBLIC_RETRIES_PER_HOST = 1
+
+
+def _open_url(req: Request, timeout: float):
+    proxy = exchange_http_proxy()
+    if proxy:
+        opener = build_opener(ProxyHandler({"http": proxy, "https": proxy}))
+        return opener.open(req, timeout=timeout)
+    return urlopen(req, timeout=timeout)
+
+
+def _parse_retry_after(headers: Any, attempt: int) -> float:
+    default = 0.25 * (2 ** attempt)
+    if headers is None:
+        return default
+    try:
+        raw = headers.get("Retry-After") if hasattr(headers, "get") else None
+        if raw is None:
+            return default
+        return max(0.0, min(5.0, float(str(raw).strip())))
+    except (TypeError, ValueError):
+        return default
+
+
+def _retry_sleep(delay: float) -> None:
+    if os.environ.get("ASTRA_TESTING") == "1" or delay <= 0:
+        return
+    time.sleep(delay)
 
 
 class OKXPublicAdapter(BaseExchangeAdapter):
@@ -52,18 +85,25 @@ class OKXPublicAdapter(BaseExchangeAdapter):
 
     def _get(self, path: str, params: Optional[Dict[str, Any]] = None,
              timeout: float = 4.0) -> Any:
-        """返回 V5 data 数组；双域名逐一试。"""
+        """返回 V5 data 数组；双域名逐一试（每域遇 429/5xx 最多退避重试 1 次）。"""
         query = urlencode(params or {})
         url_path = path + (f"?{query}" if query else "")
         for host in OKX_HOSTS:
-            try:
-                req = Request(host + url_path, headers={"User-Agent": "ASTRA-Quant-Desk/7.8"})
-                with urlopen(req, timeout=timeout) as resp:
-                    payload = __import__("json").loads(resp.read().decode("utf-8"))
-                if str(payload.get("code", "0")) == "0":
-                    return payload.get("data")
-            except Exception:
-                continue
+            for attempt in range(_MAX_PUBLIC_RETRIES_PER_HOST + 1):
+                try:
+                    req = Request(host + url_path, headers={"User-Agent": "ASTRA-Quant-Desk/7.8"})
+                    with _open_url(req, timeout=timeout) as resp:
+                        payload = json.loads(resp.read().decode("utf-8"))
+                    if str(payload.get("code", "0")) == "0":
+                        return payload.get("data")
+                    break
+                except HTTPError as exc:
+                    if exc.code in _RETRYABLE_STATUSES and attempt < _MAX_PUBLIC_RETRIES_PER_HOST:
+                        _retry_sleep(_parse_retry_after(getattr(exc, "headers", None), attempt))
+                        continue
+                    break
+                except Exception:
+                    break
         return None
 
     def fetch_ticker(self, symbol: str) -> Optional[Dict[str, Any]]:

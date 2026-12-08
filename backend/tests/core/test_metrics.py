@@ -216,7 +216,9 @@ class BuildSnapshotTests(unittest.TestCase):
         self.assertEqual(snap["sources"], {"venue_health": True, "model_calls": True,
                                            "risk_limits": True, "market_data": True,
                                            "market_stream": True, "cycle_disclosure": True,
-                                           "protection_orphans": True, "scale_out": False})
+                                           "protection_orphans": True, "scale_out": False,
+                                           "protection_watchdog": False, "circuit_breaker": False,
+                                           "execution_backlog": False})
 
     def test_missing_sources_are_marked_not_ok_instead_of_crashing(self):
         with mock.patch.dict(sys.modules, {

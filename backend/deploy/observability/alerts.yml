@@ -148,3 +148,50 @@ groups:
         annotations:
           summary: "风控旋钮暴露不全（少于 10 个）"
           description: "astra_risk_limit 是白名单读取，取不到的键会跳过而不是补 0。数量骤降说明 risk_constants 改名/导入失败 —— 编一个不存在的阈值比不报更危险。"
+
+  - name: astra-protection-and-execution
+    rules:
+      - alert: ASTRAProtectionWatchdogStale
+        expr: astra_protection_watchdog_age_seconds > 300
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "30s 云端保护看门狗超过 5 分钟未巡检"
+          description: "protection_watchdog_state.json 超过 300 秒未刷新，独立平仓补救与到期续期链路可能已停摆。"
+
+      - alert: ASTRAProtectionWatchdogErrors
+        expr: astra_protection_watchdog_errors_count > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "云端保护看门狗出现修复/续期错误"
+          description: "最近一次看门狗巡检存在失败的止盈止损修复或续期请求，请立即核查裸露仓位。"
+
+      - alert: ASTRACircuitBreakerActive
+        expr: astra_circuit_breaker_active == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "交易熔断器已触发激活"
+          description: "astra_circuit_breaker_active=1，新开仓已被风控熔断拦截。"
+
+      - alert: ASTRAExecutionUnprotectedIntents
+        expr: astra_execution_order_intents_unprotected > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "存在未受保护的委托意图（missing/failed/unverified/degraded）"
+          description: "order_intents 中存在保护状态异常的记录，请检查云端止损腿与交易所持仓状态。"
+
+      - alert: ASTRAGatewayDeliveryBacklog
+        expr: sum(astra_gateway_deliveries_backlog{status=~"pending|retry|failed"}) > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "网关事件投递队列积压超过 20 条"
+          description: "deliveries 表中 pending/retry/failed 持续超过 20 条，检查通知渠道可达性与 worker 健康状态。"

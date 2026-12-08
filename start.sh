@@ -57,7 +57,7 @@ fi
 # 3.1 Initialize default instrument pool if not present (prevents untrusted pool blocking entry)
 if [ ! -f "$APP_DIR/data/instrument_pool.json" ]; then
     echo "📋 Initializing default instrument pool..."
-    PYTHONPATH="$APP_DIR" "$PY" -c "from scripts.instrument_pool import save_instruments, DEFAULT_INSTRUMENTS; save_instruments(DEFAULT_INSTRUMENTS)" 2>/dev/null || true
+    PYTHONPATH="$APP_DIR" "$PY" -c "from scripts.instrument_pool import save_instruments, default_instruments_for; save_instruments(default_instruments_for())" 2>/dev/null || true
 fi
 
 # 4. Check Node.js and build frontend if dist doesn't exist or if src was updated

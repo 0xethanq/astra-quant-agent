@@ -735,8 +735,9 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         )
 
     try:
+        from astra_backend.config import resolve_data_dir
         from astra_backend.council.attribution import compute_council_seat_performance, format_seat_scorecard
-        _data_root = os.environ.get("ASTRA_DATA_DIR") or "data"
+        _data_root = resolve_data_dir()
         _scorecard = format_seat_scorecard(compute_council_seat_performance(_data_root))
         if _scorecard:
             docket_content = f"{docket_content}\n\n{_scorecard}"

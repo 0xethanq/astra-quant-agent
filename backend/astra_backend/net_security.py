@@ -6,6 +6,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+_CLOUD_METADATA_IPS = frozenset({ipaddress.ip_address("100.100.100.200")})
+
 
 def validate_outbound_url(url: str, *, allow_private: bool = False, allowed_hosts: set[str] | None = None) -> str:
     parsed = urllib.parse.urlparse(str(url).strip())
@@ -22,9 +24,18 @@ def validate_outbound_url(url: str, *, allow_private: bool = False, allowed_host
         raise ValueError(f"Endpoint 域名无法解析：{host}") from exc
     for raw in addresses:
         ip = ipaddress.ip_address(raw)
-        if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if (
+            ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+            or ip in _CLOUD_METADATA_IPS
+        ):
             raise ValueError("Endpoint 指向受保护的本机、链路本地或保留地址")
-        if ip.is_private and not allow_private:
+        if (ip.is_private or not ip.is_global) and not allow_private:
             raise ValueError("Endpoint 指向私有网络；如为自建 MinIO/NAS，请显式启用私有存储")
     return str(url).rstrip("/")
 

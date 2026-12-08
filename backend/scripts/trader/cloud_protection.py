@@ -283,6 +283,16 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                 return False, "cloud OCO repair was submitted but full coverage could not be verified"
 
     if stop_only:
+        if reconcile_stop:
+            from scripts.trader.brackets import align_protection_price, instrument_price_tick
+
+            sl_px = align_protection_price(sl_px, instrument_price_tick(inst_id), is_long=pos_side == "long")
+            sl_legs = _live_exit_legs(algo_rows, pos_side, "sl")
+            if any(not _stop_at_least(price, sl_px, pos_side) for price, _, _ in sl_legs.values()):
+                sync_cloud_algo_stop(
+                    inst_id, pos_side, sl_px, okx_rest=okx_rest,
+                    tighten_only=True, orders=algo_rows, tracker=legs_state,
+                )
         return True, verified_detail
 
     if reconcile_stop:
@@ -293,7 +303,7 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
         tp_px = align_protection_price(tp_px, tick, is_long=pos_side == "long")
         sl_legs = _live_exit_legs(algo_rows, pos_side, "sl")
         if any(not _stop_at_least(price, sl_px, pos_side) for price, _, _ in sl_legs.values()):
-            sync_cloud_algo_stop(inst_id, pos_side, sl_px, okx_rest=okx_rest, tighten_only=True, orders=algo_rows)
+            sync_cloud_algo_stop(inst_id, pos_side, sl_px, okx_rest=okx_rest, tighten_only=True, orders=algo_rows, tracker=legs_state)
             try:
                 algo_rows = pending_orders()
             except Exception:

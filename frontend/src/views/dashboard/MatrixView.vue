@@ -26,7 +26,7 @@ const initialSymbol = computed(() => {
 });
 
 function pick(instId: string) {
-  const sym = String(instId || '').split('-')[0].toUpperCase();
+  const sym = symOf(instId);
   if (sym) chart.value?.selectSymbol(sym);
 }
 </script>

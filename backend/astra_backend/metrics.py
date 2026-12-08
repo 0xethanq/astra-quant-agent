@@ -1,8 +1,10 @@
 """Prometheus 指标采集与文本 exposition 渲染（只读、fail-soft、不泄露 prompt 内容）。"""
 from __future__ import annotations
 
+import contextlib
 import json
 import math
+import sqlite3
 
 import time
 from datetime import datetime, timezone
@@ -20,6 +22,9 @@ __all__ = [
     "collect_market_data_health",
     "collect_market_stream_health",
     "collect_cycle_disclosure",
+    "collect_protection_watchdog",
+    "collect_circuit_breaker",
+    "collect_execution_backlog",
 ]
 
 #: **必需数据源**：缺失即视为故障（告警据此触发）。
@@ -298,6 +303,114 @@ def collect_protection_orphans(cache_payload: Optional[Dict[str, Any]]) -> Optio
     return out or None
 
 
+_BACKLOG_STATES: Tuple[str, ...] = (
+    "submitted",
+    "submit_unverified",
+    "order_unresolved",
+    "pending",
+    "partially_filled",
+)
+_UNPROTECTED_STATES: Tuple[str, ...] = ("missing", "failed", "unverified", "degraded")
+_DELIVERY_BACKLOG_STATES: Tuple[str, ...] = ("pending", "retry", "failed")
+
+
+def collect_protection_watchdog(path: Path) -> Optional[Dict[str, Any]]:
+    """读取 `data/protection_watchdog_state.json`（可选源，缺失/损坏返回 None）。"""
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    out: Dict[str, Any] = {}
+    ts = _number(payload.get("ts"))
+    if ts is not None:
+        out["ts"] = ts
+    if "checked_positions" in payload:
+        checked = _number(payload.get("checked_positions"))
+        if checked is not None:
+            out["checked_positions"] = checked
+    for list_key, out_key in (
+        ("repaired", "repaired_count"),
+        ("renewed", "renewed_count"),
+        ("warnings", "warnings_count"),
+        ("errors", "errors_count"),
+    ):
+        raw_val = payload.get(list_key)
+        if isinstance(raw_val, list):
+            out[out_key] = len(raw_val)
+    return out or None
+
+
+def collect_circuit_breaker(path: Path) -> Optional[Dict[str, Any]]:
+    """读取 `data/circuit_breaker.json`（可选源，缺失/损坏返回 None）。"""
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    exp = _number(payload.get("expires_at_ts"))
+    return {
+        "active": bool(payload.get("active")) or str(payload.get("status") or "").strip().lower() == "triggered",
+        "expires_at_ts": exp if exp is not None else 0.0,
+    }
+
+
+def collect_execution_backlog(
+    trace_db_path: Path,
+    gateway_db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """只读统计订单意图与事件投递积压（可选源，库缺失/不可读返回 None，用完立即关闭连接）。"""
+    out: Dict[str, Any] = {}
+    t_path = Path(trace_db_path)
+    if t_path.is_file():
+        try:
+            with contextlib.closing(sqlite3.connect(str(t_path), timeout=1.0)) as conn:
+                has_table = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='order_intents'"
+                ).fetchone()
+                if has_table is not None:
+                    counts = {s: 0 for s in _BACKLOG_STATES}
+                    placeholders = ",".join("?" for _ in _BACKLOG_STATES)
+                    for state, cnt in conn.execute(
+                        f"SELECT state, COUNT(*) FROM order_intents WHERE state IN ({placeholders}) GROUP BY state",
+                        _BACKLOG_STATES,
+                    ):
+                        counts[str(state)] = int(cnt)
+                    u_placeholders = ",".join("?" for _ in _UNPROTECTED_STATES)
+                    unprotected_row = conn.execute(
+                        f"SELECT COUNT(*) FROM order_intents WHERE protection_state IN ({u_placeholders})",
+                        _UNPROTECTED_STATES,
+                    ).fetchone()
+                    out["order_intents"] = counts
+                    out["unprotected_intents"] = int(unprotected_row[0]) if unprotected_row else 0
+        except Exception:
+            pass
+
+    if gateway_db_path is not None:
+        g_path = Path(gateway_db_path)
+        if g_path.is_file():
+            try:
+                with contextlib.closing(sqlite3.connect(str(g_path), timeout=1.0)) as conn:
+                    has_table = conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='deliveries'"
+                    ).fetchone()
+                    if has_table is not None:
+                        d_counts = {s: 0 for s in _DELIVERY_BACKLOG_STATES}
+                        d_placeholders = ",".join("?" for _ in _DELIVERY_BACKLOG_STATES)
+                        for st, cnt in conn.execute(
+                            f"SELECT status, COUNT(*) FROM deliveries WHERE status IN ({d_placeholders}) GROUP BY status",
+                            _DELIVERY_BACKLOG_STATES,
+                        ):
+                            d_counts[str(st)] = int(cnt)
+                        out["deliveries"] = d_counts
+            except Exception:
+                pass
+
+    return out or None
+
+
 def build_snapshot(*, data_dir: Optional[Path] = None,
                    venue_health: Optional[Dict[str, Any]] = None,
                    model_stats: Optional[Dict[str, Any]] = None,
@@ -307,6 +420,9 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
                    market_stream_health: Optional[Dict[str, Any]] = None,
                    cycle_disclosure: Optional[Dict[str, Any]] = None,
                    protection_orphans: Optional[Dict[str, Any]] = None,
+                   protection_watchdog: Optional[Dict[str, Any]] = None,
+                   circuit_breaker: Optional[Dict[str, Any]] = None,
+                   execution_backlog: Optional[Dict[str, Any]] = None,
                    now: Optional[float] = None) -> Dict[str, Any]:
     """取数（可注入）。每个源独立 try，失败只影响该源的 `source_ok`。"""
     sources: Dict[str, bool] = {}
@@ -377,6 +493,36 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
             protection_orphans = None
     sources["protection_orphans"] = protection_orphans is not None
 
+    if data_dir is not None:
+        _opt_base = Path(data_dir)
+    else:
+        try:
+            from astra_backend.dependencies import DATA_DIR as _OPT_DATA_DIR
+            _opt_base = Path(_OPT_DATA_DIR)
+        except Exception:
+            _opt_base = Path("data")
+
+    if protection_watchdog is None:
+        protection_watchdog = collect_protection_watchdog(_opt_base / "protection_watchdog_state.json")
+    sources["protection_watchdog"] = protection_watchdog is not None
+
+    if circuit_breaker is None:
+        circuit_breaker = collect_circuit_breaker(_opt_base / "circuit_breaker.json")
+    sources["circuit_breaker"] = circuit_breaker is not None
+
+    if execution_backlog is None:
+        gw_db: Optional[Path] = None
+        if data_dir is None:
+            try:
+                from astra_gateway.publisher import DB_PATH as _GW_DB_PATH
+                gw_db = Path(_GW_DB_PATH)
+            except Exception:
+                gw_db = None
+        else:
+            gw_db = _opt_base / "astra_gateway.db"
+        execution_backlog = collect_execution_backlog(_opt_base / "astra_trace.db", gw_db)
+    sources["execution_backlog"] = execution_backlog is not None
+
     return {
         "generated_at": float(now if now is not None else time.time()),
         "sources": sources,
@@ -388,6 +534,9 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
         "market_stream_health": market_stream_health or {},
         "cycle_disclosure": cycle_disclosure or {},
         "protection_orphans": protection_orphans or {},
+        "protection_watchdog": protection_watchdog or {},
+        "circuit_breaker": circuit_breaker or {},
+        "execution_backlog": execution_backlog or {},
     }
 
 
@@ -583,6 +732,54 @@ def render_prometheus(snapshot: Dict[str, Any]) -> str:
                                "若其实是保护腿，覆盖会被低估 ⇒ 须人工核对）")
                 emit("astra_protection_unparsed_legs", info.get("unparsed"), labels,
                      help_text="行本身解析不了的腿（**不计入覆盖**，属取数/形状问题）")
+
+    pw = snapshot.get("protection_watchdog") or {}
+    if isinstance(pw, dict) and pw:
+        gen_ts = float(snapshot.get("generated_at") or time.time())
+        pw_ts = _number(pw.get("ts"))
+        if pw_ts is not None:
+            emit("astra_protection_watchdog_last_run_timestamp_seconds", pw_ts,
+                 help_text="30s 保护看门狗最近一次巡检时刻（epoch 秒）")
+            emit("astra_protection_watchdog_age_seconds", round(max(0.0, gen_ts - pw_ts), 3),
+                 help_text="距最近一次保护看门狗巡检经过的秒数")
+        emit("astra_protection_watchdog_checked_positions", pw.get("checked_positions"),
+             help_text="最近一次保护看门狗检查的持仓数量")
+        emit("astra_protection_watchdog_repaired_count", pw.get("repaired_count"),
+             help_text="最近一次保护看门狗自动补挂保护腿次数")
+        emit("astra_protection_watchdog_renewed_count", pw.get("renewed_count"),
+             help_text="最近一次保护看门狗续期保护腿次数")
+        emit("astra_protection_watchdog_warnings_count", pw.get("warnings_count"),
+             help_text="最近一次保护看门狗警告计数")
+        emit("astra_protection_watchdog_errors_count", pw.get("errors_count"),
+             help_text="最近一次保护看门狗错误计数")
+
+    cb = snapshot.get("circuit_breaker") or {}
+    if isinstance(cb, dict) and cb:
+        gen_ts = float(snapshot.get("generated_at") or time.time())
+        raw_active = bool(cb.get("active"))
+        exp_ts = _number(cb.get("expires_at_ts")) or 0.0
+        effective_active = 1 if (raw_active and (exp_ts <= 0 or gen_ts < exp_ts)) else 0
+        emit("astra_circuit_breaker_active", effective_active,
+             help_text="熔断器当前是否处于激活拦截状态（1=是，0=否）")
+        if exp_ts > 0:
+            emit("astra_circuit_breaker_remaining_seconds", round(max(0.0, exp_ts - gen_ts), 3),
+                 help_text="熔断状态距到期的剩余秒数")
+
+    eb = snapshot.get("execution_backlog") or {}
+    if isinstance(eb, dict) and eb:
+        intents = eb.get("order_intents")
+        if isinstance(intents, dict):
+            for state in sorted(intents):
+                emit("astra_execution_order_intents_backlog", intents[state], [("state", state)],
+                     help_text="非终态委托意图积压数（按 state 统计）")
+        if "unprotected_intents" in eb and eb.get("unprotected_intents") is not None:
+            emit("astra_execution_order_intents_unprotected", eb.get("unprotected_intents"),
+                 help_text="保护状态为 missing/failed/unverified/degraded 的委托意图数")
+        deliveries = eb.get("deliveries")
+        if isinstance(deliveries, dict):
+            for status in sorted(deliveries):
+                emit("astra_gateway_deliveries_backlog", deliveries[status], [("status", status)],
+                     help_text="网关事件投递队列积压数（按 status 统计）")
 
     out: List[str] = []
     for name, family in families.items():

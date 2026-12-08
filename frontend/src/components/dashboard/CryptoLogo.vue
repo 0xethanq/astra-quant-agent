@@ -53,6 +53,7 @@ const hue = computed(() => {
   />
 
   <!-- 2. 内置官方高精度矢量 SVG（本地图未命中或失败时承接） -->
+  <!-- lint-allow-v-html: static built-in coin SVG icon map -->
   <span
     v-else-if="builtInSvg"
     class="crypto-logo inline-flex shrink-0 select-none items-center justify-center rounded-full overflow-hidden leading-none"

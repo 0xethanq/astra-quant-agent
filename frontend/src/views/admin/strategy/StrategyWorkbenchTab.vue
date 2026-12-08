@@ -39,12 +39,14 @@ const accountRiskState = ref<AccountRiskOverridesPayload | null>(null);
 const riskOverridesInput = ref('');
 const job = ref<ReplayJob>();
 const busy = ref(false);
+const pollingJob = ref(false);
+const loadError = ref('');
 
 const name = ref('');
 const parentVersionId = ref('');
 const hypothesis = ref('');
 const cadence = ref(0);
-const exitPolicy = ref<'chandelier' | 'managed' | ''>('');
+const exitPolicy = ref<'managed' | ''>('');
 const counter4hPolicy = ref<'llm_decides' | 'strict_4h'>('llm_decides');
 const councilEnabled = ref(false);
 const promptInstruction = ref('');
@@ -80,22 +82,28 @@ let poll: ReturnType<typeof setTimeout> | undefined;
 let mounted = true;
 
 async function load() {
-  const [wb, ovr] = await Promise.all([
-    api(root) as Promise<WorkbenchPayload>,
-    api(`${root}/risk-overrides`).catch(() => null) as Promise<AccountRiskOverridesPayload | null>,
-  ]);
-  state.value = wb;
-  accountRiskState.value = ovr;
-  if (ovr) {
-    riskOverridesInput.value = Object.keys(ovr.overrides || {}).length
-      ? JSON.stringify(ovr.overrides, null, 2)
-      : '';
-  }
-  if (!selected.value || !wb.versions.some((v) => v.id === selected.value)) {
-    selected.value = wb.active_version || wb.versions[0]?.id || '';
-  }
-  if (rollbackStepsCount.value > rollbackVersionIds.value.length) {
-    rollbackStepsCount.value = 1;
+  try {
+    const [wb, ovr] = await Promise.all([
+      api(root) as Promise<WorkbenchPayload>,
+      api(`${root}/risk-overrides`).catch(() => null) as Promise<AccountRiskOverridesPayload | null>,
+    ]);
+    loadError.value = '';
+    state.value = wb;
+    accountRiskState.value = ovr;
+    if (ovr) {
+      riskOverridesInput.value = Object.keys(ovr.overrides || {}).length
+        ? JSON.stringify(ovr.overrides, null, 2)
+        : '';
+    }
+    if (!selected.value || !wb.versions.some((v) => v.id === selected.value)) {
+      selected.value = wb.active_version || wb.versions[0]?.id || '';
+    }
+    if (rollbackStepsCount.value > rollbackVersionIds.value.length) {
+      rollbackStepsCount.value = 1;
+    }
+  } catch (err) {
+    loadError.value = err instanceof Error ? err.message : String(err);
+    throw err;
   }
 }
 
@@ -226,12 +234,24 @@ function clearAccountRiskOverrides() {
   });
 }
 
-async function inspect(jobId: string) {
+async function pollReplayJob(jobId: string) {
   clearTimeout(poll);
-  job.value = await api(`${root}/replays/${jobId}`) as ReplayJob;
-  if (mounted && job.value.status === 'running') {
-    poll = setTimeout(() => void perform(() => inspect(jobId)), 3000);
+  if (pollingJob.value) return;
+  pollingJob.value = true;
+  try {
+    job.value = await api(`${root}/replays/${jobId}`) as ReplayJob;
+    if (mounted && job.value.status === 'running') {
+      poll = setTimeout(() => void pollReplayJob(jobId), 3000);
+    }
+  } catch (err) {
+    toast.err(t('admin.strategy.actionFailed', undefined, { msg: err instanceof Error ? err.message : String(err) }));
+  } finally {
+    pollingJob.value = false;
   }
+}
+
+async function inspect(jobId: string) {
+  await pollReplayJob(jobId);
 }
 
 function startReplay() {
@@ -314,6 +334,14 @@ onUnmounted(() => {
 
 <template>
   <div class="workbench">
+    <section v-if="!state && loadError" class="card workshop-panel" role="alert">
+      <p>{{ t('admin.strategy.actionFailed', undefined, { msg: loadError }) }}</p>
+      <div class="workshop-actions">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="perform(load)">
+          {{ t('common.retry') }}
+        </button>
+      </div>
+    </section>
     <!-- Active Version & Multi-step Rollback -->
     <section v-if="state" class="card workshop-panel">
       <div>
@@ -410,7 +438,6 @@ onUnmounted(() => {
           {{ t('admin.strategy.workbenchExitPolicy') }}
           <select v-model="exitPolicy" class="field" :aria-label="t('admin.strategy.workbenchExitPolicy')">
             <option value="">{{ t('admin.strategy.workbenchDefault') }}</option>
-            <option value="chandelier">{{ t('admin.strategy.workbenchExit.chandelier') }}</option>
             <option value="managed">{{ t('admin.strategy.workbenchExit.managed') }}</option>
           </select>
         </label>
@@ -551,7 +578,7 @@ onUnmounted(() => {
       </form>
       <div class="workshop-actions">
         <button v-for="run in state?.replays || []" :key="run.id" type="button" class="btn btn-ghost"
-          :disabled="busy" @click="perform(() => inspect(run.id))">
+          :disabled="pollingJob" @click="inspect(run.id)">
           {{ run.request.start }} · {{ run.id.slice(0, 6) }} · {{ t(`admin.strategy.workbenchStatus.${run.status}`) }}
         </button>
       </div>

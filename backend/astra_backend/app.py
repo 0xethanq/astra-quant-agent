@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 import sys
 from pathlib import Path
@@ -18,6 +19,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from astra_backend.version import __version__, APP_NAME
+
+logger = logging.getLogger(__name__)
 from astra_backend.config import refresh_settings, settings
 from astra_backend.settings_store import EnvValueError, update_env
 from astra_gateway.secrets import save_secrets
@@ -133,33 +136,32 @@ def require_superadmin(x_astra_session: Any = None) -> dict[str, Any]:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    refresh_settings()
     try:
         from astra_backend.strategy_migration import reconcile_deployed_strategy_release
         reconcile_deployed_strategy_release()
-        refresh_settings()
     except Exception:
-        pass
+        logger.exception("Failed to reconcile deployed strategy release on startup")
+    refresh_settings()
     admin_auth.initialize_from_legacy(settings.admin_token or settings.setup_token)
     try:
-        from scripts.instrument_pool import POOL_FILE, save_instruments, DEFAULT_INSTRUMENTS
+        from scripts.instrument_pool import POOL_FILE, default_instruments_for, save_instruments
         if not POOL_FILE.exists():
-            save_instruments(DEFAULT_INSTRUMENTS)
+            save_instruments(default_instruments_for())
     except Exception:
-        pass
+        logger.exception("Failed to initialize default instrument pool on startup")
     if os.environ.get("ASTRA_STANDALONE_GATEWAY", "").lower() not in ("1", "true", "yes"):
         start_gateway_supervisor()
     try:
         from astra_backend.dashboard_cache import start_dashboard_background_worker
         start_dashboard_background_worker()
     except Exception:
-        pass
+        logger.exception("Failed to start dashboard background worker")
     yield
     try:
         from astra_backend.dashboard_cache import stop_dashboard_background_worker
         stop_dashboard_background_worker()
     except Exception:
-        pass
+        logger.exception("Failed to stop dashboard background worker")
     if os.environ.get("ASTRA_STANDALONE_GATEWAY", "").lower() not in ("1", "true", "yes"):
         stop_gateway_supervisor()
 
@@ -190,6 +192,10 @@ async def admin_session_context(request: Request, call_next):
         path = request.url.path
         if path.startswith("/api/v1/admin") or path.startswith("/admin") or path.startswith("/api/v1/account"):
             response.headers["Cache-Control"] = "private, no-cache, no-store, must-revalidate"
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         return response
     finally:
         REQUEST_SESSION.reset(token)

@@ -249,7 +249,7 @@ class EntryExecutionVerbatimTest(unittest.TestCase):
         # 全部参数给 None，只有循环要用的容器给空 —— 空宇宙 ⇒ 循环体一次都不执行
         kw = {name: None for name in sig.parameters}
         kw.update(all_factors=[], executed_actions=[], pending_inst_ids=set(), trackers={})
-        self.assertIsNone(entry_execution.execute_entry_scan(**kw))
+        self.assertIs(entry_execution.execute_entry_scan(**kw), False)
 
 if __name__ == "__main__":
     unittest.main()

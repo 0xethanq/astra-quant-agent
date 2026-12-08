@@ -51,6 +51,11 @@ export const COMPONENT_INTERNAL = [
     why: 'BaseSwitch 内部渲染 class="switch"，而 `components.css` 有 `.switch:disabled`。',
     check: ['components/base/BaseSwitch.vue', 'switch'],
   },
+  {
+    tag: 'BaseSegmented',
+    why: 'BaseSegmented 内部渲染 class="seg-tab"，而 `components.css` 有 `.seg-tab:disabled`。',
+    check: ['components/base/BaseSegmented.vue', 'seg-tab'],
+  },
 ];
 
 const styleOf = (file) => {

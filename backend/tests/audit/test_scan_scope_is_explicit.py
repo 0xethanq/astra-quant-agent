@@ -88,7 +88,7 @@ def scanning_gates() -> dict:
             continue
         declared = _declared_roots(path)
         if declared & code_roots():
-            gates[str(path.relative_to(ROOT))] = declared
+            gates[path.relative_to(ROOT).as_posix()] = declared
     return gates
 
 

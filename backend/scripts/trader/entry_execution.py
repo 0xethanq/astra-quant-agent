@@ -55,6 +55,15 @@ from scripts.risk_constants import (
 from scripts.okx_runtime import current_environment
 from scripts.trader.scenario_exit import fixed_range_exit
 from scripts.trader.confidence_sizing import apply_confidence_tier
+from scripts.trader.entry_guards import (
+    apply_phase2b_entry_risk_controls_impl,
+    collect_open_risk_legs,
+    extract_btc_beta,
+    factor_4h_bias,
+    is_counter_4h,
+    is_in_whipsaw_reverse_cooldown,
+    is_macro_leader_counter_trend,
+)
 
 try:
     from scripts.trader.sizing import (
@@ -169,34 +178,12 @@ def _record_submission(inst_id, accepted, order_ref, venue_ctx):
 
 def _is_counter_4h(is_long: bool, f: Dict[str, Any]) -> bool:
     """判定开仓方向是否逆 4H 宏观趋势（兼顾 factors.py 布尔字段与文本字段）。"""
-    if is_long:
-        if f.get("trend_4h_bearish") is True and not f.get("trend_4h_bullish"):
-            return True
-    else:
-        if f.get("trend_4h_bullish") is True and not f.get("trend_4h_bearish"):
-            return True
-    macro = str(f.get("trend_4h") or f.get("macro_4h") or "").upper()
-    if is_long and "BEAR" in macro:
-        return True
-    if not is_long and "BULL" in macro:
-        return True
-    return False
+    return is_counter_4h(is_long, f)
 
 
 def _factor_4h_bias(item: Dict[str, Any]) -> str:
     """返回单个因子字典的 4H 方向 ('bull' | 'bear' | 'neutral')。"""
-    if not isinstance(item, dict):
-        return "neutral"
-    if item.get("trend_4h_bearish") is True and not item.get("trend_4h_bullish"):
-        return "bear"
-    if item.get("trend_4h_bullish") is True and not item.get("trend_4h_bearish"):
-        return "bull"
-    macro = str(item.get("trend_4h") or item.get("macro_4h") or "").upper()
-    if "BEAR" in macro:
-        return "bear"
-    if "BULL" in macro:
-        return "bull"
-    return "neutral"
+    return factor_4h_bias(item)
 
 
 def _is_macro_leader_counter_trend(
@@ -205,27 +192,9 @@ def _is_macro_leader_counter_trend(
     all_factors: Optional[List[Dict[str, Any]]],
 ) -> Tuple[bool, str]:
     """联动 BTC/ETH 大盘 4H 方向：防山寨币因局部 4H 滞后在大盘单边熊市里逆势群多。"""
-    if not macro_counter_filter_enabled():
-        return False, ""
-    if not all_factors:
-        return False, ""
-    inst_id = str((f or {}).get("instId") or "").upper()
-    if canonical_base(inst_id) in ("BTC", "ETH"):
-        return False, ""
-    biases: Dict[str, str] = {}
-    for row in all_factors:
-        if not isinstance(row, dict):
-            continue
-        rbase = canonical_base(str(row.get("instId") or ""))
-        if rbase in ("BTC", "ETH"):
-            biases[rbase] = _factor_4h_bias(row)
-    btc_bias = biases.get("BTC", "neutral")
-    eth_bias = biases.get("ETH", "neutral")
-    if is_long and btc_bias == "bear" and eth_bias != "bull":
-        return True, "大盘BTC/ETH处于4H空头压制"
-    if not is_long and btc_bias == "bull" and eth_bias != "bear":
-        return True, "大盘BTC/ETH处于4H多头格局"
-    return False, ""
+    return is_macro_leader_counter_trend(
+        is_long, f, all_factors, macro_counter_enabled=bool(macro_counter_filter_enabled()),
+    )
 
 
 def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, int]:
@@ -234,36 +203,21 @@ def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, 
         import sys as _sys
         from scripts.risk_constants import trading_parameter
         rev_min = int(trading_parameter("ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES") or 0)
-        if rev_min <= 0 or not inst_id:
-            return False, 0
         _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
         cd_file = getattr(_aft_mod, "STOP_COOLDOWN_FILE", None) if _aft_mod is not None else None
-        if not cd_file:
-            return False, 0
-        from astra_backend.execution.cooldowns import is_in_stop_cooldown as _cd_check
-        opp_side = "short" if is_long else "long"
         try:
             env_mode = str(current_environment().mode or "")
         except Exception:
             env_mode = ""
-        if _cd_check(inst_id, opp_side, cd_file, rev_min * 60, environment=env_mode or None):
-            return True, rev_min
+        return is_in_whipsaw_reverse_cooldown(
+            inst_id, is_long, rev_minutes=rev_min, cooldown_file=cd_file, environment=env_mode,
+        )
     except Exception:
         return False, 0
-    return False, 0
 
 
 def _extract_btc_beta(f: Optional[Dict[str, Any]]) -> float:
-    if not isinstance(f, dict):
-        return 1.0
-    rs = f.get("relative_strength") if isinstance(f.get("relative_strength"), dict) else {}
-    mc = f.get("macro_cross") if isinstance(f.get("macro_cross"), dict) else {}
-    raw = rs.get("btc_beta") if rs.get("btc_beta") is not None else mc.get("btc_beta_72h")
-    try:
-        val = float(raw)
-        return val if val > 0 and val == val else 1.0
-    except (TypeError, ValueError):
-        return 1.0
+    return extract_btc_beta(f)
 
 
 def _collect_open_risk_legs(
@@ -275,64 +229,15 @@ def _collect_open_risk_legs(
     max_risk_per_trade_usdt: float,
     pending_inst_ids: Any = None,
 ) -> Tuple[List[float], List[float], List[float]]:
-    ratio_r = float(equity_usdt or 0.0) * float(risk_per_trade_ratio or 0.0)
-    cap_r = float(max_risk_per_trade_usdt or 0.0)
-    one_r = min(ratio_r, cap_r) if cap_r > 0 else ratio_r
-    if equity_usdt <= 0 or one_r <= 0:
-        return [], [], []
-    r_vals: List[float] = []
-    dir_vals: List[float] = []
-    beta_vals: List[float] = []
-    active_insts = set()
-    trackers = trackers or {}
-    for item in all_factors or []:
-        if not isinstance(item, dict):
-            continue
-        pos = item.get("position")
-        if not isinstance(pos, dict):
-            continue
-        pos_sz = abs(float(pos.get("pos") or 0.0))
-        if pos_sz <= 0:
-            continue
-        side = str(pos.get("side") or pos.get("posSide", "net") or "").lower()
-        if side not in ("long", "short"):
-            continue
-        iid = str(item.get("instId") or "")
-        if iid:
-            active_insts.add(iid)
-        ep = float(pos.get("avgPx") or pos.get("entryPx") or item.get("price") or 0.0)
-        cv = float(item.get("ctVal") or pos.get("ctVal") or 1.0)
-        tr = trackers.get(f"{iid}_{side}")
-        sl_p = 0.0
-        if isinstance(tr, dict):
-            sl_p = float(tr.get("trailingStopPx") or tr.get("initialStopPx") or 0.0)
-        if sl_p <= 0:
-            sl_p = float(pos.get("trailingStopPx") or 0.0)
-        if sl_p <= 0 or ep <= 0:
-            risk_r = 1.0
-        else:
-            downside = max(0.0, ep - sl_p) if side == "long" else max(0.0, sl_p - ep)
-            risk_r = (downside * pos_sz * cv) / one_r
-            # Tight breakeven stops (within 0.5% of entry) still carry correlated gap/slippage exposure.
-            if risk_r <= 0 and abs(sl_p - ep) / ep <= 0.005:
-                risk_r = 0.20
-        if risk_r > 0:
-            r_vals.append(risk_r)
-            dir_vals.append(1.0 if side == "long" else -1.0)
-            beta_vals.append(_extract_btc_beta(item))
-    pending_sides = _CYCLE_BUDGET.get("pending_order_sides") or {}
-    for p_inst in (pending_inst_ids or ()):
-        if p_inst and str(p_inst) not in active_insts:
-            r_vals.append(1.0)
-            p_side = str(pending_sides.get(str(p_inst)) or "").lower()
-            dir_vals.append(-1.0 if p_side == "short" else 1.0)
-            beta_vals.append(1.0)
-    for leg in (_CYCLE_BUDGET.get("_legs") or ()):
-        if isinstance(leg, tuple) and len(leg) == 3 and leg[0] > 0:
-            r_vals.append(float(leg[0]))
-            dir_vals.append(float(leg[1]))
-            beta_vals.append(float(leg[2]))
-    return r_vals, dir_vals, beta_vals
+    return collect_open_risk_legs(
+        all_factors=all_factors,
+        trackers=trackers,
+        equity_usdt=equity_usdt,
+        risk_per_trade_ratio=risk_per_trade_ratio,
+        max_risk_per_trade_usdt=max_risk_per_trade_usdt,
+        pending_inst_ids=pending_inst_ids,
+        cycle_budget=_CYCLE_BUDGET,
+    )
 
 
 def _apply_phase2b_entry_risk_controls(
@@ -356,206 +261,49 @@ def _apply_phase2b_entry_risk_controls(
     ai_decision: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, float, float, str]:
     """Phase 2B 入场风控前置：自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 相关性R + 1R仓位。"""
-    is_dual_engine = bool((f or {}).get("_dual_engine_setup"))
-    is_v2_llm = isinstance(ai_decision, dict) and (
-        ai_decision.get("schema_version") == "llm_portfolio_v2"
-        or ai_decision.get("strategy_mode") == "llm_portfolio_v2"
-    )
-    is_range = is_v2_llm and ai_decision.get("playbook") == RANGE_PLAYBOOK
-    if is_range:
-        setup = f.get("range_setup_15m")
-        action = "BUY_LONG" if is_long else "SELL_SHORT"
-        target = safe_float(ai_decision.get("take_profit_price"))
-        invalid = range_bracket_reason(setup, action, limit_px, sl_px, target)
-        if invalid:
-            return False, 0.0, 0.0, invalid
-        if is_scale_in or not range_price_valid(setup, safe_float(f.get("price")), target=target):
-            return False, 0.0, 0.0, "range_entry_no_longer_valid"
-    skip_counter_4h = not is_range and (
-        is_dual_engine or (isinstance(ai_decision, dict) and ai_decision.get("counter_4h_policy") == "llm_decides")
-    )
-    if skip_counter_4h:
-        counter_4h = False
-        macro_counter, macro_reason = False, ""
-    else:
-        counter_4h = _is_counter_4h(is_long, f)
-        macro_counter, macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
-    if counter_4h and not is_range and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
-        return (
-            False,
-            0.0,
-            0.0,
-            f"逆4H大势置信度不足 ({float(ai_conf or 0.0):.1f}% < {COUNTER_4H_MIN_CONFIDENCE:g}%)",
-        )
-    if macro_counter:
-        macro_min_confidence = COUNTER_4H_MIN_CONFIDENCE
-        local_trend = "bull" if is_long else "bear"
-        if not is_scale_in and not counter_4h and _factor_4h_bias(f) == local_trend:
-            macro_min_confidence = macro_counter_min_confidence()
-        if float(ai_conf or 0.0) < macro_min_confidence:
-            return (
-                False,
-                0.0,
-                0.0,
-                f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {macro_min_confidence:g}%)",
-            )
-    tier = {}
-    if is_v2_llm:
-        try:
-            _rw_raw = float((ai_decision or {}).get("risk_weight_r") or 1.0)
-        except (TypeError, ValueError):
-            _rw_raw = 1.0
-        tier = apply_confidence_tier({**ai_decision, "calibrated_confidence": ai_conf})
-        risk_scale = tier["risk_weight_r"] if tier else max(0.25, min(1.0, _rw_raw))
-        if is_range:
-            risk_scale = min(risk_scale, RANGE_RISK_WEIGHT)
-        if counter_4h or macro_counter:
-            risk_scale *= float(COUNTER_4H_RISK_SCALE)
-        if not is_scale_in:
-            risk_scale *= max_initial_entry_risk_r()
-    else:
-        risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
-        if not is_scale_in:
-            risk_scale *= max_initial_entry_risk_r()
-    _veto_scale = float((f or {}).get("_veto_risk_scale") or 1.0)
-    if 0.0 < _veto_scale < 1.0:
-        risk_scale *= max(0.25, min(1.0, _veto_scale))
-
-    # 禁止用低于噪声底线的超紧止损诱导等风险仓位反比放大张数与手续费
     from scripts.risk_constants import minimum_stop_loss_atr_multiplier
 
-    _min_sl_mult = minimum_stop_loss_atr_multiplier()
-    if _min_sl_mult > 0 and float(limit_px or 0.0) > 0 and float(sl_px or 0.0) > 0:
-        _floor_r = effective_atr_floor_ratio(str((f or {}).get("tier") or ""))
-        _atr_eff = max(
-            float((f or {}).get("atr") or 0.0),
-            float((f or {}).get("atr_1h") or 0.0),
-            float(limit_px) * _floor_r,
-        )
-        if tier:
-            _atr_eff = max(safe_float((f or {}).get("atr_1h")), float(limit_px) * 0.003)
-        _sl_dist = abs(float(limit_px) - float(sl_px))
-        if _atr_eff > 0 and _sl_dist + 1e-9 < _atr_eff * _min_sl_mult:
-            return (
-                False,
-                0.0,
-                0.0,
-                f"止损过窄({_sl_dist/float(limit_px)*100:.2f}% < {_min_sl_mult:g}xATR={_atr_eff*_min_sl_mult/float(limit_px)*100:.2f}%)，禁止超紧止损放大仓位",
-            )
-
-    eq = resolve_account_equity_usdt(float(usdt_available or 0.0), all_factors=all_factors)
-    avail_rem = max(0.0, float(usdt_available or 0.0) - float(_CYCLE_BUDGET.get("used_margin") or 0.0))
-    if eq <= 0 or float(limit_px or 0.0) <= 0 or float(sl_px or 0.0) <= 0 or float(ct_val or 0.0) <= 0:
-        return False, 0.0, 0.0, "range_risk_budget_unavailable" if is_range else "entry_risk_budget_unavailable"
-
-    open_risk_r = estimate_portfolio_open_risk_r(
+    _raw_corr = os.getenv("ASTRA_MAX_CORRELATED_RISK_R")
+    if _raw_corr not in (None, ""):
+        corr_cap = float(_raw_corr)
+    else:
+        corr_cap = float(trading_parameter("ASTRA_MAX_CORRELATED_RISK_R") or MAX_PORTFOLIO_OPEN_RISK_R or 1.8)
+    return apply_phase2b_entry_risk_controls_impl(
+        is_long=is_long,
+        f=f,
+        ai_conf=ai_conf,
+        limit_px=limit_px,
+        sl_px=sl_px,
+        actual_sz=actual_sz,
+        ai_margin=ai_margin,
+        ai_lever=ai_lever,
+        ct_val=ct_val,
+        step_sz=step_sz,
+        min_sz=min_sz,
+        usdt_available=usdt_available,
+        asset_margin_cap=asset_margin_cap,
         all_factors=all_factors,
         trackers=trackers,
-        equity_usdt=eq,
-        risk_per_trade_ratio=RISK_PER_TRADE_EQUITY_RATIO,
-        max_risk_per_trade_usdt=MAX_RISK_PER_TRADE_USDT,
-        pending_inst_ids=_CYCLE_BUDGET.get("pending_inst_ids"),
-        in_cycle_open_risk_r=float(_CYCLE_BUDGET.get("open_risk_r") or 0.0),
+        is_scale_in=is_scale_in,
+        ai_decision=ai_decision,
+        cycle_budget=_CYCLE_BUDGET,
+        counter_4h_min_confidence=float(COUNTER_4H_MIN_CONFIDENCE),
+        counter_4h_risk_scale=float(COUNTER_4H_RISK_SCALE),
+        max_portfolio_open_risk_r=float(MAX_PORTFOLIO_OPEN_RISK_R),
+        risk_per_trade_equity_ratio=float(RISK_PER_TRADE_EQUITY_RATIO),
+        max_risk_per_trade_usdt=float(MAX_RISK_PER_TRADE_USDT),
+        corr_cap=corr_cap,
+        min_sl_mult=float(minimum_stop_loss_atr_multiplier()),
+        macro_counter_enabled=bool(macro_counter_filter_enabled()),
+        macro_counter_min_conf=float(macro_counter_min_confidence()),
+        max_initial_entry_r=float(max_initial_entry_risk_r()),
+        atr_floor_ratio=float(effective_atr_floor_ratio(str((f or {}).get("tier") or ""))),
+        apply_confidence_tier_fn=apply_confidence_tier,
+        resolve_equity_fn=resolve_account_equity_usdt,
+        estimate_open_risk_fn=estimate_portfolio_open_risk_r,
+        size_for_stop_risk_fn=size_for_stop_risk,
+        collect_legs_fn=_collect_open_risk_legs,
     )
-    # Sum adverse stop distances across all legs, including same-direction positions.
-    rem_r = float(MAX_PORTFOLIO_OPEN_RISK_R) - open_risk_r
-    if rem_r <= 0.15:
-        return (
-            False,
-            0.0,
-            0.0,
-            f"组合在途风险已近上限 ({open_risk_r:.2f}R / {MAX_PORTFOLIO_OPEN_RISK_R:g}R)",
-        )
-
-    effective_scale = min(risk_scale, rem_r)
-    cand_dir = 1.0 if is_long else -1.0
-    cand_beta = _extract_btc_beta(f)
-    try:
-        from astra_backend.execution.portfolio_risk import portfolio_correlated_risk_r
-        r_vals, dir_vals, beta_vals = _collect_open_risk_legs(
-            all_factors=all_factors,
-            trackers=trackers,
-            equity_usdt=eq,
-            risk_per_trade_ratio=RISK_PER_TRADE_EQUITY_RATIO,
-            max_risk_per_trade_usdt=MAX_RISK_PER_TRADE_USDT,
-            pending_inst_ids=_CYCLE_BUDGET.get("pending_inst_ids"),
-        )
-        _raw_corr = os.getenv("ASTRA_MAX_CORRELATED_RISK_R")
-        if _raw_corr not in (None, ""):
-            corr_cap = float(_raw_corr)
-        else:
-            corr_cap = float(trading_parameter("ASTRA_MAX_CORRELATED_RISK_R") or MAX_PORTFOLIO_OPEN_RISK_R or 1.8)
-        if r_vals and corr_cap > 0:
-            projected_corr = portfolio_correlated_risk_r(
-                [*r_vals, effective_scale],
-                directions=[*dir_vals, cand_dir],
-                btc_betas=[*beta_vals, cand_beta],
-            )
-            if projected_corr > corr_cap + 1e-6:
-                lo, hi = 0.0, effective_scale
-                for _ in range(16):
-                    mid = (lo + hi) * 0.5
-                    test_corr = portfolio_correlated_risk_r(
-                        [*r_vals, mid],
-                        directions=[*dir_vals, cand_dir],
-                        btc_betas=[*beta_vals, cand_beta],
-                    )
-                    if test_corr <= corr_cap + 1e-6:
-                        lo = mid
-                    else:
-                        hi = mid
-                if lo < 0.15:
-                    return (
-                        False,
-                        0.0,
-                        0.0,
-                        f"组合相关性联合在险风险超限 ({projected_corr:.2f}R > {corr_cap:g}R)",
-                    )
-                effective_scale = lo
-    except Exception as corr_exc:
-        return False, 0.0, 0.0, f"相关性风险核算失败（fail-closed）: {corr_exc}"
-    m_cap = float(asset_margin_cap or 0.0)
-    if avail_rem > 0:
-        m_cap = min(m_cap, avail_rem) if m_cap > 0 else avail_rem
-    elif float(usdt_available or 0.0) > 0:
-        return False, 0.0, 0.0, "本周期前序开仓已耗尽可用保证金"
-    # 首仓按当前风险预算定仓，金字塔加仓另受 ai_margin 上限约束。
-    _scale_margin_cap = float(ai_margin or 0.0) if is_scale_in else 0.0
-    if _scale_margin_cap > 0:
-        m_cap = min(m_cap, _scale_margin_cap) if m_cap > 0 else _scale_margin_cap
-
-    sized_sz, _risk_usd, sized_margin = size_for_stop_risk(
-        equity_usdt=eq,
-        entry_px=float(limit_px),
-        stop_px=float(sl_px),
-        ct_val=float(ct_val),
-        leverage=max(1.0, float(ai_lever or 1.0)),
-        step_sz=float(step_sz or 0.0),
-        min_sz=float(min_sz or 0.0),
-        max_margin_usdt=m_cap,
-        risk_per_trade_ratio=RISK_PER_TRADE_EQUITY_RATIO,
-        max_risk_per_trade_usdt=MAX_RISK_PER_TRADE_USDT,
-        risk_scale=effective_scale,
-        ai_margin_cap=_scale_margin_cap,
-    )
-    if sized_sz <= 0:
-        return False, 0.0, 0.0, "按风险预算与止损距离定仓后低于最小下单手数"
-    if is_scale_in:
-        capped_sz = min(float(actual_sz), sized_sz) if float(actual_sz or 0.0) > 0 else sized_sz
-        out_margin = min(float(ai_margin), sized_margin) if float(ai_margin or 0.0) > 0 else sized_margin
-    else:
-        capped_sz = sized_sz
-        out_margin = sized_margin
-    _ratio_r = eq * float(RISK_PER_TRADE_EQUITY_RATIO or 0.0)
-    _cap_r = float(MAX_RISK_PER_TRADE_USDT or 0.0)
-    _one_r = min(_ratio_r, _cap_r) if _cap_r > 0 else _ratio_r
-    _inst_key = str((f or {}).get("instId") or "")
-    if _inst_key and _one_r > 0:
-        _alloc_r = round(float(_risk_usd or 0.0) / _one_r, 4)
-        _CYCLE_BUDGET.setdefault("_pending_r", {})[_inst_key] = _alloc_r
-        _CYCLE_BUDGET.setdefault("_pending_m", {})[_inst_key] = float(out_margin or 0.0)
-        _CYCLE_BUDGET.setdefault("_pending_legs", {})[_inst_key] = (_alloc_r, cand_dir, cand_beta)
-    return True, capped_sz, out_margin, ""
 
 
 def _should_skip_demo_range_plan(ai_decision: Optional[Dict[str, Any]]) -> bool:
@@ -1337,4 +1085,5 @@ def execute_entry_scan(*,
                     else:
                         executed_actions.append(entry_failure_message(
                             is_long=False, name=f["name"], order_ref=order_ref))
+    return bool(entries_blocked)
 

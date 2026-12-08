@@ -38,12 +38,32 @@ with file_lock(env_file):
             finally:
                 temporary.unlink(missing_ok=True)
 PY
-    ln -sfn "$ROOT_DIR/config/.env" "$ROOT_DIR/.env"
+    ln_target=""
+    if [ -L "$ROOT_DIR/.env" ]; then
+        ln_target="$(readlink "$ROOT_DIR/.env" 2>/dev/null || true)"
+    fi
+    if [ "$ln_target" != "$ROOT_DIR/config/.env" ]; then
+        ln -sfn "$ROOT_DIR/config/.env" "$ROOT_DIR/.env"
+    fi
 elif [ -d "$ROOT_DIR/.env" ]; then
     echo "Invalid .env: expected a configuration file." >&2
     exit 1
 elif [ ! -f "$ROOT_DIR/.env" ] && [ -f "$ROOT_DIR/env.example" ]; then
     install -m 600 "$ROOT_DIR/env.example" "$ROOT_DIR/.env"
+fi
+
+# Drop root privileges after seeding config/.env and ensuring runtime directory ownership.
+if [ "$(id -u)" = "0" ] && [ "${ASTRA_RUN_AS_ROOT:-0}" != "1" ]; then
+    chown -R 10001:10001 "$ROOT_DIR/data" "$ROOT_DIR/logs" "$ROOT_DIR/backups" 2>/dev/null || true
+    if [ -d "$ROOT_DIR/config" ]; then
+        chown -R 10001:10001 "$ROOT_DIR/config" 2>/dev/null || true
+    fi
+    if [ -f "$ROOT_DIR/.env" ] && [ ! -L "$ROOT_DIR/.env" ]; then
+        chown 10001:10001 "$ROOT_DIR/.env" 2>/dev/null || true
+    fi
+    if command -v setpriv >/dev/null 2>&1; then
+        exec setpriv --reuid=10001 --regid=10001 --clear-groups -- "$0" "$@"
+    fi
 fi
 
 # ---------------------------------------------------------------------------

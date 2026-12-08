@@ -113,6 +113,33 @@ const {
           </span>
         </article>
       </div>
+
+      <template v-if="snapshot">
+        <h3 class="sc-subhead">{{ t('admin.security.workingOrdersTitle') }}</h3>
+        <BaseEmpty v-if="!snapshot.orders?.length" :text="t('admin.security.noOrders')" />
+        <div v-else class="sc-rows">
+          <div class="sc-row sc-row-head">
+            <span>{{ t('admin.security.colOrder') }}</span>
+            <span>{{ t('admin.security.colOrderType') }}</span>
+            <span>{{ t('admin.security.colOrderPrice') }}</span>
+            <span>{{ t('admin.security.colOrderSize') }}</span>
+            <span>{{ t('admin.security.colOrderState') }}</span>
+          </div>
+          <article v-for="(o, idx) in snapshot.orders" :key="o.ordId || `${o.instId}-${idx}`" class="sc-row">
+            <span class="sc-pos-id">
+              <b class="mono">{{ o.instId }}</b>
+              <span v-if="o.venue" class="badge mono">{{ o.venue }}</span>
+              <span class="badge" :class="(o.posSide || o.side) === 'short' || o.side === 'sell' ? 'badge-down' : 'badge-up'">
+                {{ String(o.posSide || o.side || 'order').toUpperCase() }}
+              </span>
+            </span>
+            <span class="sc-mode mono">{{ o.ordType || o.order_type || '--' }}</span>
+            <span class="sc-contracts num mono">{{ o.px ?? o.price ?? '--' }}</span>
+            <span class="sc-contracts num mono">{{ o.sz ?? o.size ?? '--' }}</span>
+            <span class="sc-mode mono">{{ o.state || o.status || 'live' }}</span>
+          </article>
+        </div>
+      </template>
     </SettingsSection>
 
     <BaseDialog
@@ -246,6 +273,12 @@ const {
 }
 .sc-sep {
   color: var(--ds-color-text-placeholder);
+}
+.sc-subhead {
+  margin: var(--ds-space-4) 0 var(--ds-space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ds-color-text-description);
 }
 .sc-rows {
   display: flex;

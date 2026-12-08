@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any, Mapping
 from cryptography.fernet import Fernet, InvalidToken
 
+from astra_backend.file_locks import file_lock
+
 ROOT = Path(__file__).resolve().parents[1]
 KEY_FILE = ROOT / "data" / ".astra_backup_secret_key"
 STORE_FILE = ROOT / "data" / "astra_backup_secrets.enc"
@@ -46,15 +48,16 @@ def _load_all() -> dict[str, dict[str, str]]:
 def save_credentials(ref: str, values: Mapping[str, Any]) -> dict[str, Any]:
     ref = str(ref).strip()
     if not ref or len(ref) > 100: raise ValueError("无效凭证引用")
-    current = _load_all(); existing = current.get(ref, {})
-    for key,value in values.items():
-        if key not in ALLOWED_FIELDS: continue
-        if value is None: continue
-        if str(value): existing[key] = str(value)
-    current[ref] = existing
-    f = _fernet(True); assert f
-    _atomic(STORE_FILE, f.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8")))
-    return credential_status(ref)
+    with file_lock(STORE_FILE):
+        current = _load_all(); existing = current.get(ref, {})
+        for key,value in values.items():
+            if key not in ALLOWED_FIELDS: continue
+            if value is None: continue
+            if str(value): existing[key] = str(value)
+        current[ref] = existing
+        f = _fernet(True); assert f
+        _atomic(STORE_FILE, f.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8")))
+        return credential_status(ref)
 
 
 def load_credentials(ref: str) -> dict[str, str]:
@@ -62,9 +65,10 @@ def load_credentials(ref: str) -> dict[str, str]:
 
 
 def delete_credentials(ref: str) -> None:
-    current = _load_all(); current.pop(str(ref), None)
-    f = _fernet(True); assert f
-    _atomic(STORE_FILE, f.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8")))
+    with file_lock(STORE_FILE):
+        current = _load_all(); current.pop(str(ref), None)
+        f = _fernet(True); assert f
+        _atomic(STORE_FILE, f.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8")))
 
 
 def credential_status(ref: str) -> dict[str, Any]:

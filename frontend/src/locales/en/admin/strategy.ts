@@ -273,4 +273,12 @@ export const enAdminStrategy = {
   jobsTriggeredToast: 'Job "{label}" started in background',
   jobsRunsTitle: 'Recent job runs',
   jobsNoRuns: 'No manual job runs recorded yet.',
+  tierHeading: 'Confidence tiers',
+  tierLow: 'Probe',
+  tierMid: 'Standard',
+  tierHigh: 'High',
+  tierScore: 'score',
+  tierRange: 'Range',
+  tierTimeStopOff: 'Time stop off',
+  tierNote: 'Instrument and portfolio limits may reduce leverage and risk. Hours are evaluated only when a position stalls.',
 };

@@ -725,6 +725,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
+              <!-- lint-allow-v-html: sanitized by renderSafeMarkdown -->
               <div
                 v-if="msg.content && msg.role === 'assistant'"
                 class="ag-md"

@@ -6,7 +6,11 @@ import json
 from astra_backend.dashboard_payload.readers import load_json_dict_disclosed
 import os
 
+from pathlib import Path
+
 from astra_backend.dashboard_payload.market import _safe_float
+from astra_backend.exchanges.base import canonical_base
+from scripts.factors.cross_venue_funding import load_cross_venue_funding_map
 from scripts.instrument_pool import load_instruments
 
 __all__ = ["load_position_trackers", "enrich_position_risk_fields",
@@ -99,6 +103,7 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
     state_data = {}
     ai_decisions = {}
     factor_lib_map = {}
+    cross_venue_funding_map = load_cross_venue_funding_map(Path(factor_file).parent / "cross_venue_funding.json")
     active_pool = load_instruments()
 
     if os.path.exists(factor_file):
@@ -230,7 +235,7 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
                 "value_area_position": _vp.get("value_area_position", "--"),
                 "vwap_extreme_band": _vp.get("vwap_extreme_band", "--"),
             },
-                        "derivatives": {
+            "derivatives": {
                 "funding_rate_pct": _smd.get("funding_rate_pct"),
                 "next_funding_rate_pct": _smd.get("next_funding_rate_pct"),
                 "funding_crowding": _smd.get("funding_crowding", "--"),
@@ -239,6 +244,11 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
                 "elite_divergence": _smd.get("elite_divergence", "--"),
                 "liquidation_bias": _smd.get("liquidation_bias", "--"),
                 "basis_annualized_pct": _smd.get("basis_annualized_pct"),
+                "cross_venue_funding": (
+                    _smd.get("cross_venue_funding")
+                    or lib_item.get("cross_venue_funding")
+                    or cross_venue_funding_map.get(canonical_base(inst_id or ""))
+                ),
             },
             "leverage": ai_dec.get("leverage"),
             "margin_usdt": ai_dec.get("margin_usdt", 0.0),

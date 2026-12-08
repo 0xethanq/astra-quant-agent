@@ -20,6 +20,7 @@
 
 import asyncio
 import json
+import os
 import sys
 import types
 import unittest
@@ -56,10 +57,10 @@ class ConstantTests(unittest.TestCase):
         self.assertTrue(os.path.isdir(DC.BASE_DIR), f"BASE_DIR 不存在：{DC.BASE_DIR}")
         self.assertEqual(os.path.abspath(DC.BASE_DIR),
                          os.path.dirname(os.path.dirname(os.path.abspath(DC.__file__))))
-        self.assertEqual(DC.DASHBOARD_DIR, DC.BASE_DIR + "/astra_backend")
+        self.assertEqual(DC.DASHBOARD_DIR, os.path.join(DC.BASE_DIR, "astra_backend"))
         self.assertEqual(DC.WORKSPACE_DIR, DC.BASE_DIR)
-        self.assertEqual(DC.DATA_DIR, DC.BASE_DIR + "/data")
-        self.assertEqual(DC.LOGS_DIR, DC.BASE_DIR + "/logs")
+        self.assertEqual(DC.DATA_DIR, os.path.join(DC.BASE_DIR, "data"))
+        self.assertEqual(DC.LOGS_DIR, os.path.join(DC.BASE_DIR, "logs"))
 
     def test_data_files_all_live_under_data_dir(self):
         for name in ("LEDGER_JSON_FILE", "NEWS_SENTIMENT_FILE", "REVIEW_JOURNAL_FILE",
@@ -68,10 +69,10 @@ class ConstantTests(unittest.TestCase):
                      "AI_LAST_PROMPT_FILE", "FACTOR_LIBRARY_FILE", "AI_MEMORY_MD_FILE",
                      "DASHBOARD_CACHE_FILE"):
             with self.subTest(constant=name):
-                self.assertTrue(getattr(DC, name).startswith(DC.DATA_DIR + "/"))
+                self.assertTrue(getattr(DC, name).startswith(DC.DATA_DIR + os.sep))
 
     def test_log_file_lives_under_logs_dir(self):
-        self.assertTrue(DC.LOG_FILE.startswith(DC.LOGS_DIR + "/"))
+        self.assertTrue(DC.LOG_FILE.startswith(DC.LOGS_DIR + os.sep))
 
     def test_ledger_autosync_is_disabled_inside_the_test_sandbox(self):
         self.assertIs(DC.LEDGER_AUTOSYNC_ENABLED, False,

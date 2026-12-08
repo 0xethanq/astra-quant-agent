@@ -1,0 +1,467 @@
+"""Multi-timeframe OpportunityBundle and PositionReevalObject engine.
+
+Extends the 4H S4/S5 rule pool with structured 1H post-shock (fade/continuation) and
+15m wide-range repricing candidates, plus thesis-based open-position re-evaluation.
+Follows ``plan_local/regime-study-2025-2026/research.md`` empirical guardrails:
+- ``wide_range_repricing`` remains shadow-gated by default (negative net expectancy in 3 half-years);
+- ``shock_confirm_fade`` and ``shock_continuation`` default to shadow-gated until rolling OOS
+  and cross-venue cost validation clears the configured net-edge floor.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import math
+from typing import Any, Dict, List, Optional, Sequence
+
+from scripts.factors.dual_engine import _canonical_base, _extract_features_from_package
+from scripts.factors.range_repricing import build_range_setup, closed_range_bars
+from scripts.factors.strategy_rules import evaluate_rule_pool
+
+DEFAULT_ROUND_TRIP_COST_BPS = 14.0  # 5 bps maker/taker x 2 + 2 bps slippage x 2
+
+
+@dataclass
+class OpportunityCandidate:
+    inst_id: str
+    name: str
+    playbook: str
+    direction: str  # BUY_LONG | SELL_SHORT
+    timeframe: str  # 4h | 1h | 15m
+    structure_state: str
+    entry_price: float
+    invalidation_price: float
+    target_price: float
+    hold_horizon_hours: float
+    expected_gross_edge_bps: float
+    expected_net_edge_bps: float
+    confidence: float
+    shadow_only: bool = False
+    evidence: Dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class PositionReevalObject:
+    inst_id: str
+    pos_side: str  # long | short
+    entry_playbook: str
+    entry_regime: str
+    current_regime: str
+    thesis_intact: bool
+    invalidation_triggered: bool
+    hold_value_bps: float
+    exit_value_bps: float
+    recommended_action: str  # HOLD | CLOSE_THESIS_INVALIDATED | REVERSE_AFTER_CLOSE
+    reverse_candidate: Optional[Dict[str, Any]] = None
+    reason: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class OpportunityBundle:
+    as_of_ms: Optional[int]
+    candidates: List[OpportunityCandidate] = field(default_factory=list)
+    shadow_candidates: List[OpportunityCandidate] = field(default_factory=list)
+    reevals: List[PositionReevalObject] = field(default_factory=list)
+    btc_ret_14d_pct: Optional[float] = None
+    round_trip_cost_bps: float = DEFAULT_ROUND_TRIP_COST_BPS
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "as_of_ms": self.as_of_ms,
+            "btc_ret_14d_pct": self.btc_ret_14d_pct,
+            "round_trip_cost_bps": self.round_trip_cost_bps,
+            "candidates": [c.to_dict() for c in self.candidates],
+            "shadow_candidates": [c.to_dict() for c in self.shadow_candidates],
+            "reevals": [r.to_dict() for r in self.reevals],
+        }
+
+
+def _sf(val: Any, default: float = 0.0) -> float:
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _edge_bps(entry: float, target: float, is_long: bool, cost_bps: float) -> tuple[float, float]:
+    if entry <= 0 or target <= 0:
+        return 0.0, -cost_bps
+    gross = ((target - entry) / entry if is_long else (entry - target) / entry) * 10_000.0
+    return round(gross, 2), round(gross - cost_bps, 2)
+
+
+def evaluate_1h_shock_candidates(
+    inst_id: str,
+    name: str,
+    bars_1h: Sequence[Sequence[Any]],
+    price: float,
+    *,
+    precision: int = 2,
+    round_trip_cost_bps: float = DEFAULT_ROUND_TRIP_COST_BPS,
+    allow_experimental: bool = False,
+) -> List[OpportunityCandidate]:
+    """Generate 1H post-shock fade and continuation candidates from closed 1H OHLCV."""
+    if not bars_1h or len(bars_1h) < 25 or price <= 0:
+        return []
+    window = bars_1h[-25:]
+    try:
+        closes = [float(b[4]) for b in window]
+        highs = [float(b[2]) for b in window]
+        lows = [float(b[3]) for b in window]
+        opens = [float(b[1]) for b in window]
+        vols = [float(b[5]) if len(b) > 5 else 0.0 for b in window]
+    except (TypeError, ValueError, IndexError):
+        return []
+
+    trs = [max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1])) for i in range(1, len(window))]
+    atr_1h = sum(trs[-14:]) / max(1, min(14, len(trs)))
+    if atr_1h <= 0:
+        return []
+
+    # Check the impulse bar 1-3h ago and whether current closed 1H bars confirm fade vs continuation
+    prior_24_hi = max(highs[:-3])
+    prior_24_lo = min(lows[:-3])
+    shock_open = opens[-3]
+    shock_close = closes[-3]
+    shock_move = shock_close - shock_open
+    if abs(shock_move) < 1.8 * atr_1h:
+        return []
+
+    shock_up = shock_move > 0
+    recent_close = closes[-1]
+    prev_close = closes[-2]
+    avg_vol = sum(vols[:-3]) / max(1, len(vols[:-3]))
+    vol_ratio = (vols[-3] / avg_vol) if avg_vol > 0 else 1.0
+    path_len = sum(abs(closes[i] - closes[i - 1]) for i in range(len(closes) - 3, len(closes)))
+    efficiency = abs(recent_close - shock_open) / max(1e-9, path_len)
+
+    out: List[OpportunityCandidate] = []
+    reclaimed_into_zone = (
+        (shock_up and recent_close < shock_close and recent_close <= prior_24_hi and prev_close < shock_close)
+        or (not shock_up and recent_close > shock_close and recent_close >= prior_24_lo and prev_close > shock_close)
+    )
+    if reclaimed_into_zone:
+        direction = "SELL_SHORT" if shock_up else "BUY_LONG"
+        is_long = direction == "BUY_LONG"
+        entry = round(price, precision)
+        stop = round((max(highs[-3:]) + 0.35 * atr_1h) if shock_up else (min(lows[-3:]) - 0.35 * atr_1h), precision)
+        target = round(shock_open, precision)
+        if (is_long and stop < entry < target) or (not is_long and target < entry < stop):
+            gross_bps, net_bps = _edge_bps(entry, target, is_long, round_trip_cost_bps)
+            out.append(OpportunityCandidate(
+                inst_id=inst_id,
+                name=name,
+                playbook="shock_confirm_fade",
+                direction=direction,
+                timeframe="1h",
+                structure_state="POST_SHOCK_RECLAIM",
+                entry_price=entry,
+                invalidation_price=stop,
+                target_price=target,
+                hold_horizon_hours=12.0,
+                expected_gross_edge_bps=gross_bps,
+                expected_net_edge_bps=net_bps,
+                confidence=70.0,
+                shadow_only=not allow_experimental,
+                evidence={
+                    "atr_1h": round(atr_1h, 6),
+                    "shock_atr": round(abs(shock_move) / atr_1h, 2),
+                    "vol_ratio": round(vol_ratio, 2),
+                    "path_efficiency": round(efficiency, 3),
+                },
+            ))
+    else:
+        accepted_new_range = (
+            (shock_up and recent_close >= shock_close and recent_close > prior_24_hi)
+            or (not shock_up and recent_close <= shock_close and recent_close < prior_24_lo)
+        )
+        if accepted_new_range:
+            direction = "BUY_LONG" if shock_up else "SELL_SHORT"
+            is_long = direction == "BUY_LONG"
+            entry = round(price, precision)
+            stop = round((shock_open if is_long else shock_open), precision)
+            risk_px = abs(entry - stop)
+            if risk_px > 0:
+                target = round(entry + (1 if is_long else -1) * 2.0 * risk_px, precision)
+                gross_bps, net_bps = _edge_bps(entry, target, is_long, round_trip_cost_bps)
+                out.append(OpportunityCandidate(
+                    inst_id=inst_id,
+                    name=name,
+                    playbook="shock_continuation",
+                    direction=direction,
+                    timeframe="1h",
+                    structure_state="POST_SHOCK_ACCEPTANCE",
+                    entry_price=entry,
+                    invalidation_price=stop,
+                    target_price=target,
+                    hold_horizon_hours=12.0,
+                    expected_gross_edge_bps=gross_bps,
+                    expected_net_edge_bps=net_bps,
+                    confidence=68.0,
+                    shadow_only=not allow_experimental,
+                    evidence={
+                        "atr_1h": round(atr_1h, 6),
+                        "shock_atr": round(abs(shock_move) / atr_1h, 2),
+                        "vol_ratio": round(vol_ratio, 2),
+                        "path_efficiency": round(efficiency, 3),
+                    },
+                ))
+    return out
+
+
+def evaluate_range_repricing_candidate(
+    inst_id: str,
+    name: str,
+    bars_15m: Sequence[Sequence[Any]],
+    as_of_ms: int,
+    *,
+    precision: int = 2,
+    round_trip_cost_bps: float = DEFAULT_ROUND_TRIP_COST_BPS,
+    include_range_repricing: bool = False,
+) -> Optional[OpportunityCandidate]:
+    """Evaluate 15m wide-range repricing setup (shadow-gated by default per empirical study)."""
+    if not bars_15m or not as_of_ms:
+        return None
+    closed = closed_range_bars(bars_15m, as_of_ms=as_of_ms)
+    setup = build_range_setup(closed, as_of_ms=as_of_ms)
+    if not setup:
+        return None
+    direction = setup["action"]
+    is_long = direction == "BUY_LONG"
+    entry = round(float(closed[-1][4]), precision)
+    midpoint = round(float(setup["midpoint"]), precision)
+    extreme = float(setup["wick_extreme"])
+    buf = max(1e-8, (float(setup["high"]) - float(setup["low"])) * 0.05)
+    stop = round(extreme - buf if is_long else extreme + buf, precision)
+    if not ((is_long and stop < entry < midpoint) or (not is_long and midpoint < entry < stop)):
+        return None
+    gross_bps, net_bps = _edge_bps(entry, midpoint, is_long, round_trip_cost_bps)
+    return OpportunityCandidate(
+        inst_id=inst_id,
+        name=name,
+        playbook="wide_range_repricing",
+        direction=direction,
+        timeframe="15m",
+        structure_state="RANGE_FAILED_BREAK",
+        entry_price=entry,
+        invalidation_price=stop,
+        target_price=midpoint,
+        hold_horizon_hours=4.0,
+        expected_gross_edge_bps=gross_bps,
+        expected_net_edge_bps=net_bps,
+        confidence=62.0,
+        shadow_only=not include_range_repricing,
+        evidence={
+            "range_low": setup["low"],
+            "range_high": setup["high"],
+            "midpoint": midpoint,
+            "confirmed_ms": setup["confirmed_ms"],
+        },
+    )
+
+
+def evaluate_position_reeval(
+    position: Dict[str, Any],
+    bundle: OpportunityBundle,
+    *,
+    round_trip_cost_bps: float = DEFAULT_ROUND_TRIP_COST_BPS,
+) -> PositionReevalObject:
+    """Re-evaluate an open position against its entry thesis and opposite-side candidates.
+
+    Strictly separates thesis-invalidated exit from any reverse-entry candidate so both
+    decisions carry independent post-cost expected value.
+    """
+    inst_id = str(position.get("instId") or "")
+    pos_side = str(position.get("side") or position.get("posSide") or "long").lower()
+    is_long = pos_side == "long"
+    entry_playbook = str(position.get("entry_playbook") or position.get("dual_engine_setup") or "S4_DONCHIAN_BREAKOUT")
+    entry_regime = str(position.get("entry_regime") or position.get("market_regime") or "UNKNOWN")
+    current_regime = str(position.get("current_regime") or position.get("market_regime") or entry_regime)
+    mark_px = _sf(position.get("markPx") or position.get("mark_price") or position.get("avgPx"))
+    sl_px = _sf(position.get("trailingStopPx") or position.get("initialStopPx") or position.get("initial_sl_px"))
+    tp_px = _sf(position.get("takeProfitPx") or position.get("take_profit_price"))
+
+    invalidation_triggered = False
+    if mark_px > 0 and sl_px > 0:
+        invalidation_triggered = (is_long and mark_px <= sl_px) or (not is_long and mark_px >= sl_px)
+
+    opposite_dir = "SELL_SHORT" if is_long else "BUY_LONG"
+    same_dir = "BUY_LONG" if is_long else "SELL_SHORT"
+    opp_cands = [
+        c for c in bundle.candidates
+        if c.inst_id == inst_id and c.direction == opposite_dir and not c.shadow_only
+    ]
+    same_cands = [
+        c for c in bundle.candidates
+        if c.inst_id == inst_id and c.direction == same_dir and not c.shadow_only
+    ]
+
+    hold_value_bps = 0.0
+    if mark_px > 0 and tp_px > 0:
+        _, hold_value_bps = _edge_bps(mark_px, tp_px, is_long, round_trip_cost_bps * 0.5)
+    elif same_cands:
+        hold_value_bps = max(c.expected_net_edge_bps for c in same_cands)
+
+    best_opp = max(opp_cands, key=lambda c: c.expected_net_edge_bps) if opp_cands else None
+    regime_flipped = (
+        ("BULL" in entry_regime and "BEAR" in current_regime)
+        or ("BEAR" in entry_regime and "BULL" in current_regime)
+    )
+    thesis_intact = not invalidation_triggered and not (regime_flipped and best_opp is not None)
+
+    exit_value_bps = round(-0.5 * round_trip_cost_bps, 2) if thesis_intact else round(max(0.0, -hold_value_bps) - 0.5 * round_trip_cost_bps, 2)
+    reverse_payload: Optional[Dict[str, Any]] = None
+    recommended = "HOLD"
+    reason = "Entry thesis remains intact"
+
+    if not thesis_intact:
+        recommended = "CLOSE_THESIS_INVALIDATED"
+        reason = "Invalidation breached or macro regime flipped against entry thesis"
+        if best_opp is not None and best_opp.expected_net_edge_bps > round_trip_cost_bps:
+            reverse_payload = best_opp.to_dict()
+            recommended = "REVERSE_AFTER_CLOSE"
+            reason = f"Close invalidated thesis first, then evaluate {best_opp.playbook} ({best_opp.expected_net_edge_bps} bps net)"
+
+    return PositionReevalObject(
+        inst_id=inst_id,
+        pos_side=pos_side,
+        entry_playbook=entry_playbook,
+        entry_regime=entry_regime,
+        current_regime=current_regime,
+        thesis_intact=thesis_intact,
+        invalidation_triggered=invalidation_triggered,
+        hold_value_bps=round(hold_value_bps, 2),
+        exit_value_bps=exit_value_bps,
+        recommended_action=recommended,
+        reverse_candidate=reverse_payload,
+        reason=reason,
+    )
+
+
+def build_opportunity_bundle(
+    packages: Sequence[Dict[str, Any]],
+    *,
+    rules: Optional[Dict[str, Any]] = None,
+    min_net_rr: float = 1.6,
+    max_gross_rr: float = 2.8,
+    entry_policy: str = "original",
+    as_of_ms: Optional[int] = None,
+    round_trip_cost_bps: float = DEFAULT_ROUND_TRIP_COST_BPS,
+    include_range_repricing: bool = False,
+    allow_experimental: bool = False,
+    open_positions: Optional[Sequence[Dict[str, Any]]] = None,
+) -> OpportunityBundle:
+    """Assemble multi-timeframe OpportunityBundle and PositionReevalObjects from closed bars."""
+    _, triggered, btc = evaluate_rule_pool(
+        list(packages), rules, min_net_rr=min_net_rr, max_gross_rr=max_gross_rr, entry_policy=entry_policy,
+    )
+    active_cands: List[OpportunityCandidate] = []
+    shadow_cands: List[OpportunityCandidate] = []
+
+    for sig in triggered:
+        entry = _sf(sig.get("entry_price"))
+        stop = _sf(sig.get("stop_loss_price"))
+        target = _sf(sig.get("take_profit_price"))
+        is_long = sig.get("action") == "BUY_LONG"
+        gross_bps, net_bps = _edge_bps(entry, target, is_long, round_trip_cost_bps)
+        active_cands.append(OpportunityCandidate(
+            inst_id=str(sig.get("instId") or ""),
+            name=str(sig.get("name") or _canonical_base(str(sig.get("instId") or ""))),
+            playbook=str(sig.get("setup_type") or "S4_DONCHIAN_BREAKOUT"),
+            direction=str(sig.get("action") or "WAIT"),
+            timeframe="4h",
+            structure_state="MACRO_TREND_CONFIRMED",
+            entry_price=entry,
+            invalidation_price=stop,
+            target_price=target,
+            hold_horizon_hours=48.0,
+            expected_gross_edge_bps=gross_bps,
+            expected_net_edge_bps=net_bps,
+            confidence=_sf(sig.get("confidence"), 80.0),
+            shadow_only=False,
+            evidence={"factor_evidence": sig.get("factor_evidence", ""), "atr_4h": sig.get("atr_4h")},
+        ))
+
+    for pkg in packages:
+        inst_id = str(pkg.get("instId") or "")
+        name = str(pkg.get("name") or _canonical_base(inst_id))
+        price = _sf(pkg.get("price"))
+        precision = int(pkg.get("precision") or 2)
+        bars_1h = pkg.get("bars_1h") or pkg.get("candles_1h") or ()
+        if bars_1h and price > 0:
+            for cand in evaluate_1h_shock_candidates(
+                inst_id, name, bars_1h, price, precision=precision,
+                round_trip_cost_bps=round_trip_cost_bps, allow_experimental=allow_experimental,
+            ):
+                (shadow_cands if cand.shadow_only else active_cands).append(cand)
+
+        bars_15m = pkg.get("range_bars_15m") or pkg.get("bars_15m") or ()
+        if bars_15m and as_of_ms:
+            rcand = evaluate_range_repricing_candidate(
+                inst_id, name, bars_15m, as_of_ms, precision=precision,
+                round_trip_cost_bps=round_trip_cost_bps, include_range_repricing=include_range_repricing,
+            )
+            if rcand is not None:
+                (shadow_cands if rcand.shadow_only else active_cands).append(rcand)
+
+    active_cands.sort(key=lambda c: (-c.expected_net_edge_bps, -c.confidence))
+    shadow_cands.sort(key=lambda c: (-c.expected_net_edge_bps, -c.confidence))
+    bundle = OpportunityBundle(
+        as_of_ms=as_of_ms,
+        candidates=active_cands,
+        shadow_candidates=shadow_cands,
+        btc_ret_14d_pct=btc,
+        round_trip_cost_bps=round_trip_cost_bps,
+    )
+    if open_positions:
+        bundle.reevals = [
+            evaluate_position_reeval(pos, bundle, round_trip_cost_bps=round_trip_cost_bps)
+            for pos in open_positions
+        ]
+    return bundle
+
+
+def evaluate_oos_and_cross_venue_costs(
+    window_trades: Sequence[Dict[str, Any]],
+    *,
+    venue_cost_bps: Optional[Dict[str, float]] = None,
+) -> Dict[str, Any]:
+    """Compute rolling OOS net expectancy by playbook and cross-venue fee/slippage schedule."""
+    costs = venue_cost_bps or {
+        "okx": 14.0,
+        "gate": 16.0,
+        "binance": 12.0,
+    }
+    by_playbook: Dict[str, Dict[str, Any]] = {}
+    for row in window_trades:
+        pb = str(row.get("playbook") or "unknown")
+        gross = _sf(row.get("gross_bps"))
+        win_label = str(row.get("window") or "default")
+        bucket = by_playbook.setdefault(pb, {"count": 0, "windows": set(), "gross_bps_list": []})
+        bucket["count"] += 1
+        bucket["windows"].add(win_label)
+        bucket["gross_bps_list"].append(gross)
+
+    report: Dict[str, Any] = {}
+    for pb, b in by_playbook.items():
+        n = b["count"]
+        mean_gross = sum(b["gross_bps_list"]) / n if n else 0.0
+        venue_net = {
+            v: round(mean_gross - cost, 2)
+            for v, cost in costs.items()
+        }
+        positive_all_venues = all(val > 0 for val in venue_net.values())
+        report[pb] = {
+            "trades": n,
+            "windows": sorted(b["windows"]),
+            "mean_gross_bps": round(mean_gross, 2),
+            "venue_mean_net_bps": venue_net,
+            "promote_eligible": n >= 20 and positive_all_venues,
+        }
+    return report

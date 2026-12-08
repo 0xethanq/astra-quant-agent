@@ -112,3 +112,29 @@ def read_json(filename: str, default: Any) -> Any:
 def script_state(script_name: str) -> dict[str, Any]:
     path = SCRIPTS_DIR / script_name
     return {"name": script_name, "exists": path.exists(), "path": str(path)}
+
+
+def resolve_backend_log_name(logs_dir: Path) -> str:
+    """Resolve the active backend log filename across watchdog (`astra_backend.log`) and direct uvicorn (`uvicorn.log`)."""
+    candidates = ("astra_backend.log", "uvicorn.log")
+    non_empty: list[tuple[float, str]] = []
+    existing: list[tuple[float, str]] = []
+    for name in candidates:
+        cand = Path(logs_dir) / name
+        try:
+            st = cand.stat()
+        except OSError:
+            continue
+        if not cand.is_file():
+            continue
+        mtime = float(st.st_mtime)
+        existing.append((mtime, name))
+        if st.st_size > 0:
+            non_empty.append((mtime, name))
+    if non_empty:
+        non_empty.sort(key=lambda item: (item[0], -candidates.index(item[1])), reverse=True)
+        return non_empty[0][1]
+    if existing:
+        existing.sort(key=lambda item: (item[0], -candidates.index(item[1])), reverse=True)
+        return existing[0][1]
+    return "uvicorn.log"

@@ -1,10 +1,14 @@
-"""Persistent replay reports and an exclusive worker lease per AstraQuant instance."""
+"""Persistent replay reports and an exclusive isolated worker process per AstraQuant instance."""
 from __future__ import annotations
 
+import argparse
 import json
 import logging
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 from threading import Thread
 import time
 from uuid import uuid4
@@ -17,6 +21,7 @@ from astra_backend.strategy_workbench import ROOT, get_version
 from astra_backend.trading_settings import config_path
 
 logger = logging.getLogger(__name__)
+_ORIG_RUN_STRATEGY_REPLAY = run_strategy_replay
 
 
 class ReplayBusy(ValueError):
@@ -73,6 +78,35 @@ def _risk_snapshot() -> dict:
     }
 
 
+def _execute_job_on_disk(job_path: Path) -> None:
+    """Execute one persisted replay job JSON payload inside the current process."""
+    row = json.loads(job_path.read_text(encoding="utf-8"))
+    request = ReplayRequest.model_validate(row["request"])
+    venue = str(row.get("venue") or get_edition().venue)
+    risk = row.get("risk_snapshot") or _risk_snapshot()
+
+    def progress(step: int) -> None:
+        row["steps"] = step
+        _atomic_write_json(job_path, row)
+
+    try:
+        report = run_strategy_replay(request, venue=venue, risk=risk, progress=progress)
+        row.update(status="completed", report=report)
+    except ValueError as exc:
+        row.update(status="failed", error=str(exc))
+    except Exception:
+        logger.exception("Strategy replay %s failed", row.get("id"))
+        row.update(status="failed", error="Replay worker failed. See backend logs.")
+    finally:
+        row["finished_at"] = int(time.time())
+        _atomic_write_json(job_path, row)
+
+
+def _should_run_in_subprocess() -> bool:
+    """Use isolated child process unless unit tests monkeypatched run_strategy_replay or opted into in-process."""
+    return run_strategy_replay is _ORIG_RUN_STRATEGY_REPLAY and os.getenv("ASTRA_REPLAY_INPROCESS") != "1"
+
+
 def start_replay_job(request: ReplayRequest) -> dict:
     for version_id in request.version_ids:
         get_version(version_id)
@@ -81,13 +115,21 @@ def start_replay_job(request: ReplayRequest) -> dict:
     root = _dir()
     job_id = uuid4().hex
     path = root / f"{job_id}.json"
-    row = {"id": job_id, "status": "running", "request": request.model_dump(mode="json"),
-           "venue": venue, "created_at": int(time.time()), "steps": 0}
+    row = {
+        "id": job_id,
+        "status": "running",
+        "request": request.model_dump(mode="json"),
+        "venue": venue,
+        "risk_snapshot": risk,
+        "created_at": int(time.time()),
+        "steps": 0,
+        "worker_mode": "subprocess" if _should_run_in_subprocess() else "inprocess",
+    }
     lease = _try_lease(root)
     if lease is None:
         raise ReplayBusy("Another replay is already running")
 
-    def worker():
+    def inprocess_worker() -> None:
         def progress(step):
             row["steps"] = step
             _atomic_write_json(path, row)
@@ -107,11 +149,61 @@ def start_replay_job(request: ReplayRequest) -> dict:
             finally:
                 lease.release()
 
+    def subprocess_reaper(proc: subprocess.Popen[str]) -> None:
+        try:
+            rc = proc.wait()
+            if rc != 0:
+                try:
+                    cur = json.loads(path.read_text(encoding="utf-8"))
+                    if cur.get("status") == "running":
+                        cur.update(
+                            status="failed",
+                            error=f"Replay subprocess exited with code {rc}",
+                            finished_at=int(time.time()),
+                        )
+                        _atomic_write_json(path, cur)
+                except Exception:
+                    logger.exception("Failed updating crashed replay job %s", job_id)
+        finally:
+            lease.release()
+
     try:
         _atomic_write_json(path, row)
-        initial = dict(row)
-        Thread(target=worker, name="astra-strategy-replay", daemon=True).start()
+        initial = {k: v for k, v in row.items() if k != "risk_snapshot"}
+        if _should_run_in_subprocess():
+            child_env = dict(os.environ)
+            backend_root = str(ROOT)
+            scripts_root = str(ROOT / "scripts")
+            existing_pp = child_env.get("PYTHONPATH", "")
+            parts = [p for p in (backend_root, scripts_root, existing_pp) if p]
+            child_env["PYTHONPATH"] = os.pathsep.join(parts)
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "astra_backend.strategy_replay_jobs", "--job-file", str(path)],
+                cwd=backend_root,
+                env=child_env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            row["worker_pid"] = proc.pid
+            initial["worker_pid"] = proc.pid
+            _atomic_write_json(path, row)
+            Thread(target=subprocess_reaper, args=(proc,), name="astra-strategy-replay-reaper", daemon=True).start()
+        else:
+            Thread(target=inprocess_worker, name="astra-strategy-replay", daemon=True).start()
     except Exception:
         lease.release()
         raise
     return initial
+
+
+def _main() -> int:
+    parser = argparse.ArgumentParser(description="Isolated AstraQuant replay worker")
+    parser.add_argument("--job-file", required=True)
+    args = parser.parse_args()
+    _execute_job_on_disk(Path(args.job_file))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

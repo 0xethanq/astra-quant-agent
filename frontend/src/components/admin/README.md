@@ -83,9 +83,10 @@ F7 的另一种解法（推广）对这两个组件目前**不成立**，理由�
 
 - `components/base/` —— 原语组件。`BaseDrawer`/`CopyButton`/`BaseDialog` 是多消费者，
   其余（`BaseSwitch`/`BaseSparkline`）目前单消费者；`BaseTabs` 自 2026-09-30 起有 4 个消费者（`RadarDrawer` + 三个后台宿主页的页签栏）。
-- `components/dashboard/` —— 仪表盘。其中 **7 个 `.ts` 是纯逻辑模块**，
+- `components/dashboard/` —— 仪表盘。其中 **8 个 `.ts` 是纯逻辑模块**，
   与本目录的 `.vue` 组件分开：`chartCandles.ts`（蜡烛取数与归一）、
-  `chartCountdown.ts`（周期倒计时）、`chartIndicators.ts`（指标目录）、
+  `chartCountdown.ts`（周期倒计时）、`chartExtensions.ts`（预测 K 线与扩展叠加注册）、
+  `chartIndicators.ts`（指标目录）、
   `chartLiveLevels.ts`（活动持仓/挂单 → 入场价、方向、止损、止盈）、
   `chartMath.ts`（风险收益与精度）、`chartOverlays.ts`（价格线规划）、
   `chartStyles.ts`（图表主题）。除 `chartMath`/`chartStyles`

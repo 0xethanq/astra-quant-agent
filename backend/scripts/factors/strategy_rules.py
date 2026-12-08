@@ -68,3 +68,33 @@ def evaluate_rule_pool(packages, rules=None, *, min_net_rr: float, max_gross_rr:
         for p in packages
     }
     return signals, [signal for signal in signals.values() if signal["triggered"]], btc
+
+
+def evaluate_rule_pool_bundle(
+    packages,
+    rules=None,
+    *,
+    min_net_rr: float,
+    max_gross_rr: float,
+    entry_policy: str = "original",
+    as_of_ms: int | None = None,
+    round_trip_cost_bps: float = 14.0,
+    include_range_repricing: bool = False,
+    allow_experimental: bool = False,
+    open_positions: list | None = None,
+):
+    """Build multi-timeframe OpportunityBundle + PositionReevalObjects atop evaluate_rule_pool."""
+    from scripts.factors.opportunity_bundle import build_opportunity_bundle
+
+    return build_opportunity_bundle(
+        packages,
+        rules=rules,
+        min_net_rr=min_net_rr,
+        max_gross_rr=max_gross_rr,
+        entry_policy=entry_policy,
+        as_of_ms=as_of_ms,
+        round_trip_cost_bps=round_trip_cost_bps,
+        include_range_repricing=include_range_repricing,
+        allow_experimental=allow_experimental,
+        open_positions=open_positions,
+    )

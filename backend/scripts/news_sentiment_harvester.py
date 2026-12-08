@@ -93,7 +93,7 @@ def _atomic_write_json(path, payload):
         raise
 
 
-from instrument_pool import load_instruments
+from scripts.instrument_pool import load_instruments
 TARGET_COINS = [item["name"] for item in load_instruments()]
 
 # Institutional-Grade Extreme Black-Swan Regular Expressions

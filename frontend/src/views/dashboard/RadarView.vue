@@ -86,7 +86,7 @@ function actionsOf(c: DashboardDecisionCycle) {
     const a = String(o.action || '').toUpperCase();
     if (a === 'BUY_LONG' || a === 'SELL_SHORT') {
       list.push({
-        inst: String(o.inst || '').split('-')[0],
+        inst: symOf(String(o.inst || '')),
         dir: a === 'BUY_LONG' ? 'long' : 'short',
         conf: Number(o.confidence || 0),
         status: 'unknown',

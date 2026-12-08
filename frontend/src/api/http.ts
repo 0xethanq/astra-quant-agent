@@ -32,9 +32,12 @@ export function normalizeDetail(data: any, status: number, t?: (key: string) => 
 export async function http<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const auth = useAuthStore();
   let resp: Response;
+  const ac = !options.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => ac.abort(), 30000) : null;
   try {
     resp = await fetch(path, {
       ...options,
+      signal: options.signal ?? ac?.signal,
       headers: {
         'Content-Type': 'application/json',
         ...(auth.token ? { 'X-Astra-Session': auth.token } : {}),
@@ -43,6 +46,8 @@ export async function http<T = any>(path: string, options: RequestInit = {}): Pr
     });
   } catch (e: any) {
     throw new HttpError(useI18n().t('common.networkRetry'), 0);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   let data: any = null;

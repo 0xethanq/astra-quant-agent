@@ -220,8 +220,5 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
     finally:
         os.environ.clear()
         os.environ.update(env_backup)
-        try:
-            from astra_backend import risk_config
-            risk_config.reload_risk_constants()
-        except Exception:
-            pass
+        from astra_backend import risk_config
+        risk_config.reload_risk_constants()

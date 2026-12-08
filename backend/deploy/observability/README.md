@@ -5,8 +5,8 @@
 | 文件 | 作用 |
 |---|---|
 | `prometheus.yml` | 抓取配置（指标端点使用专用令牌，令牌通过文件注入） |
-| `alerts.yml` | 告警规则（**13 条**，每条对应一次**真实发生过**的故障形态） |
-| `grafana-dashboard.json` | Grafana 面板（导入即用；UID `astra-quant-trader`；**15 个面板 / 26 条查询**） |
+| `alerts.yml` | 告警规则（**18 条**，每条对应一次**真实发生过**的故障形态） |
+| `grafana-dashboard.json` | Grafana 面板（导入即用；UID `astra-quant-trader`；**18 个面板 / 37 条查询**） |
 | `grafana-datasource.yml` / `grafana-dashboards.yml` | Grafana 自动配置（数据源 + 面板加载） |
 | `docker-compose.yml` | Prometheus + Alertmanager + Grafana（端口**只绑 127.0.0.1**） |
 
@@ -39,6 +39,11 @@ Prometheus 目标页在 `http://127.0.0.1:9090/targets`，Grafana 在 `http://12
 | `ASTRAMarketStreamParseErrors` | 15m 内帧解析失败 > 0 持续 5m | warning | 上游是否改了字段/频道格式（REST 取数不受影响） |
 | `ASTRAMarketStreamConnectErrors` | 15m 内连接/订阅错误 > 2 持续 5m | warning | 连错域、合约名拼错、『已连接但零数据帧』 |
 | `ASTRARiskLimitMissing` | `count(astra_risk_limit) < 10` 持续 30m | warning | `risk_constants` 是否改名/导入失败（取不到就跳过，不补 0） |
+| `ASTRAProtectionWatchdogStale` | `astra_protection_watchdog_age_seconds > 300` 持续 3m | warning | 30s 云端保护看门狗进程与 `protection_watchdog_state.json` 更新状况 |
+| `ASTRAProtectionWatchdogErrors` | `astra_protection_watchdog_errors_count > 0` 持续 2m | critical | 看门狗修复/续期失败详情及裸露持仓保护 LEG 状态 |
+| `ASTRACircuitBreakerActive` | `astra_circuit_breaker_active == 1` 持续 1m | critical | `circuit_breaker.json` 触发原因（暴跌/日亏/WS 警报）与恢复时间 |
+| `ASTRAExecutionUnprotectedIntents` | `astra_execution_order_intents_unprotected > 0` 持续 2m | critical | `astra_trace.db` 中 `protection_state` 异常委托及对应交易所条件单 |
+| `ASTRAGatewayDeliveryBacklog` | `sum(astra_gateway_deliveries_backlog{status=~"pending\|retry\|failed"}) > 20` 持续 10m | warning | 通知渠道连通性与 `astra_gateway.worker` 投递日志 |
 
 阈值都是可调的，但**别调成"永远不响"**：第 137 刀那次 30 小时无信号，代价是约 30 小时不开新仓。
 

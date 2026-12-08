@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, Any, Tuple, Optional
 
 from scripts.risk_constants import STOP_COOLDOWN_MINUTES
+from astra_backend.config import resolve_data_dir
 from astra_backend.time_utils import beijing_day
 from astra_backend.execution.sizing import effective_daily_loss_limit
 from astra_backend.execution.cooldowns import (
@@ -18,7 +19,7 @@ from astra_backend.execution.cooldowns import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = ROOT / "data"
+DATA_DIR = resolve_data_dir(ROOT)
 NEWS_SENTIMENT_FILE = DATA_DIR / "news_sentiment.json"
 CIRCUIT_BREAKER_FILE = DATA_DIR / "circuit_breaker.json"
 LEDGER_JSON_FILE = DATA_DIR / "trading_ledger.json"

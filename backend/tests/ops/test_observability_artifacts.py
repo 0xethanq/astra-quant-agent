@@ -50,6 +50,8 @@ PROMETHEUS = OBS / "prometheus.yml"
 INTENTIONALLY_UNUSED = {
     # 快照生成时刻：用于人工对时间，不适合做告警（它自己就是时间的度量）
     "astra_metrics_generated_at_timestamp_seconds",
+    # 保护看门狗原始运行时间戳：仅作人工对账参考；趋势与告警均看 *_age_seconds
+    "astra_protection_watchdog_last_run_timestamp_seconds",
 }
 #: 面板里允许出现的非本系统指标（Prometheus 自身/时序函数）
 
@@ -65,7 +67,9 @@ def _full_snapshot() -> dict:
     return {
         "generated_at": 1789000000.0,
         "sources": {"venue_health": True, "model_calls": True, "risk_limits": True,
-                    "market_data": True, "market_stream": True},
+                    "market_data": True, "market_stream": True,
+                    "protection_watchdog": True, "circuit_breaker": True,
+                    "execution_backlog": True},
         "venue_health": {
             "updated_utc": "2026-09-20 07:45:32",
             "venues": {"okx": {"ok": ["BTC"], "failed": {"SOL": "timeout"},
@@ -100,6 +104,23 @@ def _full_snapshot() -> dict:
                          "last_tick_ms": None, "tick_age_s": None,
                          "last_error": "已连接但窗口内零数据帧"},
             },
+        },
+        "protection_watchdog": {
+            "ts": 1789000000 - 30,
+            "checked_positions": 2,
+            "repaired_count": 0,
+            "renewed_count": 0,
+            "warnings_count": 0,
+            "errors_count": 0,
+        },
+        "circuit_breaker": {
+            "active": False,
+            "expires_at_ts": 1789000000 + 300,
+        },
+        "execution_backlog": {
+            "order_intents": {"submitted": 0, "pending": 1},
+            "unprotected_intents": 0,
+            "deliveries": {"pending": 0, "retry": 0, "failed": 0},
         },
     }
 

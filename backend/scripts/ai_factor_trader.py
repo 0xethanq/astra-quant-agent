@@ -64,6 +64,13 @@ from scripts.trader.cycle_stages import (
 from scripts.trader.entry_execution import (
     execute_entry_scan,
 )
+from scripts.trader.cycle_helpers import (
+    archive_snapshot_and_shadow_eval as _archive_snapshot_impl,
+    clean_diagnostic_reason as _clean_diagnostic_reason_impl,
+    evaluate_event_wakeup as _evaluate_event_wakeup_impl,
+    format_entry_diagnostics as _format_entry_diagnostics_impl,
+    should_throttle_ai_cadence as _should_throttle_ai_cadence_impl,
+)
 from scripts.trader.position_exit import (
     manage_position_tp_and_trailing as _position_exit_manage,
 )
@@ -182,13 +189,13 @@ import subprocess
 import urllib.request
 from typing import Tuple, Dict, Any, List, Optional
 from concurrent.futures import ThreadPoolExecutor
-from market_data_service import fetch_candles, fetch_ticker
+from scripts.market_data_service import fetch_candles, fetch_ticker
 # 行情取数健康快照的写盘入口（读侧在后端 /metrics，见 MARKET_DATA_HEALTH_FILE 注释）。
-from market_data_health import write_snapshot as write_market_data_health_snapshot
+from scripts.market_data_health import write_snapshot as write_market_data_health_snapshot
 import scripts.okx_rest as okx_rest
 
 # 执行层风控参数单一事实源（后台「风控管理页」写入 .env，本进程 import 时读取生效）
-from risk_constants import (
+from scripts.risk_constants import (
     MAX_CONCURRENT_POSITIONS_CAP,
     MAX_MARGIN_EQUITY_RATIO,
     MAX_SCALE_IN_COUNT,
@@ -210,8 +217,10 @@ from risk_constants import (
     effective_single_asset_margin,
 )
 
+from astra_backend.config import resolve_data_dir
+
 WORKSPACE_DIR = str(_PROJECT_ROOT)
-DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
+DATA_DIR = str(resolve_data_dir(_PROJECT_ROOT))
 LOGS_DIR = os.path.join(WORKSPACE_DIR, "logs")
 
 LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")
@@ -229,11 +238,9 @@ TRADER_LOCK_FILE = os.path.join(DATA_DIR, ".ai_factor_trader.lock")
 TRADER_SLOT_FILE = os.path.join(DATA_DIR, ".ai_factor_trader_slot.json")
 
 try:
-    import sys
-    sys.path.append(os.path.join(WORKSPACE_DIR, "scripts"))
-    from db_manager import record_trade_sqlite
-    from qq_notifier import notify_trade_open, notify_trade_close
-    from ai_brain_trader import execute_batch_ai_brain_cycle, get_latest_ai_decision, read_cycle_health
+    from scripts.db_manager import record_trade_sqlite
+    from scripts.qq_notifier import notify_trade_open, notify_trade_close
+    from scripts.ai_brain_trader import execute_batch_ai_brain_cycle, get_latest_ai_decision, read_cycle_health
 except Exception:
     record_trade_sqlite = None
     notify_trade_open = None
@@ -242,7 +249,7 @@ except Exception:
     get_latest_ai_decision = None
     read_cycle_health = None
 
-from instrument_pool import load_instruments, pool_is_trustworthy, pool_state
+from scripts.instrument_pool import load_instruments, pool_is_trustworthy, pool_state
 
 TARGET_INSTRUMENTS = load_instruments()
 
@@ -802,109 +809,19 @@ def _archive_snapshot_and_shadow_eval(
     shadow_log_path: Optional[str] = None,
 ) -> dict:
     """Fail-soft point-in-time market snapshot archival and Layer-3 shadow evaluation."""
-    summary = {"archived": 0, "shadow_logged": 0}
-    try:
-        factors_list = [f for f in (all_factors or []) if isinstance(f, dict) and f.get("instId")]
-        if not factors_list:
-            return summary
-        import time as _time
-        from pathlib import Path as _Path
-        from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse
-        from scripts import risk_constants as rc
-        from scripts.backtest.shadow_entries import build_entry_comparison
+    from scripts import risk_constants as rc
 
-        ts_ms = int(_time.time() * 1000)
-        target_db = _Path(db_path) if db_path else (_Path(DATA_DIR) / "candle_warehouse.db")
-        wh = MarketReplayWarehouse(target_db)
-        cache = brain_cache if isinstance(brain_cache, dict) else {}
-        environment = current_environment().mode
-        comparisons = {}
-        for f in factors_list:
-            inst_id = str(f.get("instId") or "")
-            if not inst_id:
-                continue
-            evidence = cache.get(inst_id) or {}
-            model = evidence.get("decision") or evidence
-            context = evidence.get("market_context") or {}
-            model_anchors = context.get("structural_anchors")
-            anchors = model_anchors or f.get("structural_anchors")
-            regime = context.get("market_regime") or f.get("market_regime") or f.get("regime")
-            comparison = None
-            if model.get("action") in {"BUY_LONG", "SELL_SHORT"}:
-                comparison = build_entry_comparison(
-                    model, model_anchors or {}, price=context.get("price"), min_rr=rc.MIN_RISK_REWARD_RATIO,
-                    min_stop_atr=rc.minimum_stop_loss_atr_multiplier(),
-                    atr=max(float(context.get("atr") or 0), float(f.get("atr") or 0),
-                            float(f.get("atr_1h") or 0)),
-                    atr_floor_ratio=rc.effective_atr_floor_ratio(f.get("tier")),
-                    precision=f.get("precision", 6), market_regime=regime,
-                )
-            comparisons[inst_id] = comparison
-            compact_payload = {
-                "timestamp": timestamp_full,
-                "environment": environment,
-                "price": f.get("price"),
-                "bidPx": f.get("bidPx"),
-                "askPx": f.get("askPx"),
-                "atr": f.get("atr"),
-                "regime": regime,
-                "fundingRate": f.get("fundingRate"),
-                "oiChange24hPct": f.get("oiChange24hPct"),
-                "structural_anchors": anchors,
-                "structure_source": "model_input" if model_anchors else "factor" if anchors else None,
-                "relative_strength": context.get("relative_strength") or f.get("relative_strength"),
-                "brain_decision": cache.get(inst_id),
-                "entry_comparison": comparison,
-            }
-            wh.save_market_snapshot(ts_ms, inst_id, compact_payload)
-            closed = f.get("range_bars_15m")
-            if closed:
-                wh.ingest_candles(_active_venue(), inst_id, "15m", closed)
-            summary["archived"] += 1
-
-        shadow_on = rc.trading_parameter("ASTRA_SHADOW_EVAL_ENABLED")
-        if shadow_on:
-            log_path = shadow_log_path or os.path.join(DATA_DIR, "shadow_eval_log.jsonl")
-            os.makedirs(os.path.dirname(log_path), exist_ok=True)
-            entries = []
-            for f in factors_list:
-                inst_id = str(f.get("instId") or "")
-                dec = cache.get(inst_id) if isinstance(cache.get(inst_id), dict) else {}
-                model = dec.get("decision") or dec
-                entries.append({
-                    "ts_ms": ts_ms,
-                    "environment": environment,
-                    "timestamp": timestamp_full,
-                    "instId": inst_id,
-                    "price": f.get("price"),
-                    "regime": (dec.get("market_context") or {}).get("market_regime")
-                    or f.get("market_regime") or f.get("regime"),
-                    "brain_action": model.get("action", "WAIT"),
-                    "brain_confidence": model.get("confidence", 0),
-                    "baseline_score": f.get("score"),
-                    "entry_comparison": comparisons.get(inst_id),
-                })
-            with open(log_path, "a", encoding="utf-8") as fh:
-                for row in entries:
-                    fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-                    summary["shadow_logged"] += 1
-        try:
-            from astra_backend.shadow_runner import step_shadow_for_account
-            from astra_backend.strategy_workbench import account_key
-
-            shadow_step = step_shadow_for_account(
-                account_key(),
-                all_factors=factors_list,
-                live_brain_cache=cache,
-                as_of_ms=ts_ms,
-            )
-            if shadow_step is not None:
-                summary["shadow_runner"] = shadow_step
-        except Exception as shadow_exc:
-            print(f"[ShadowRunner] fail-soft skip: {shadow_exc}")
-    except Exception as exc:
-        print(f"[SnapshotWarehouse] fail-soft skip: {exc}")
-    return summary
+    return _archive_snapshot_impl(
+        all_factors,
+        brain_cache,
+        timestamp_full,
+        data_dir=DATA_DIR,
+        environment_mode=current_environment().mode,
+        active_venue=_active_venue(),
+        db_path=db_path,
+        shadow_log_path=shadow_log_path,
+        shadow_enabled=bool(rc.trading_parameter("ASTRA_SHADOW_EVAL_ENABLED")),
+    )
 # =============================================================================
 # 🧮 Enhanced Quantitative Technical Indicators Math Engine
 # =============================================================================
@@ -1085,135 +1002,39 @@ def single_trader_cycle(func):
 # 观望与拦单明细渲染
 def _clean_diagnostic_reason(reason: str) -> str:
     """清洗观望原因文本，去除尾部重复冗余的'观望'词缀及标点符号。"""
-    if not reason:
-        return ""
-    r = str(reason).strip()
-    redundant_suffixes = (
-        "，观望", "。观望", "；观望", "、观望",
-        "故观望", "保持观望", "暂观望", "，保持观望",
-        "观望", "保持等待", "等待"
-    )
-    for sfx in redundant_suffixes:
-        if r.endswith(sfx):
-            r = r[:-len(sfx)].rstrip("，。；、 ")
-            break
-    return r
+    return _clean_diagnostic_reason_impl(reason)
 
 
 def _format_entry_diagnostics(diag) -> str:
-    """把 `entry_execution.ENTRY_DIAGNOSTICS` 渲染成清晰优雅的日志文本。
-
-    三态：`模型` = 大模型自己输出 WAIT；`风控` = 物理层拦下了它的开仓意图；
-    `未作答` = 该标的未出现在模型响应里（契约允许省略，按 fail-closed 兜底）。
-    纯展示函数：任何异常都由调用方吞掉，**绝不影响交易**。
-    """
-    parts = []
-    for d in diag:
-        source = str(d.get("source") or "model")
-        name = str(d.get("name") or "?")
-        reason = _clean_diagnostic_reason(d.get("reason") or "")
-        if source == "model":
-            conf = f"{float(d.get('confidence') or 0.0):.0f}%"
-            parts.append(f"{name} [模型 {conf}]: {reason}")
-        elif source == "gate":
-            parts.append(f"{name} [风控拦截]: {reason}")
-        else:
-            parts.append(f"{name} [未作答]: {reason or '无新鲜决策，兜底观望'}")
-    return " | ".join(parts)
+    """把 `entry_execution.ENTRY_DIAGNOSTICS` 渲染成清晰优雅的日志文本。"""
+    return _format_entry_diagnostics_impl(diag)
 
 
 def _evaluate_event_wakeup(all_factors, all_positions, trackers, strategy=None):
     """在决策周期节流槽（如 :15/:45）内运行确定性事件扫描，命中高优先级事件则突破节流唤醒主脑。"""
-    wp = (
-        strategy.get("wakeup_policy")
-        if isinstance(strategy, dict) and isinstance(strategy.get("wakeup_policy"), dict)
-        else {}
-    )
-    if wp.get("enabled") is False:
-        return False, []
     try:
         from scripts.risk_constants import trading_parameter
-        if wp.get("enabled") is not True and not int(trading_parameter("ASTRA_EVENT_WAKEUP_ENABLED") or 0):
-            return False, []
+        default_enabled = bool(int(trading_parameter("ASTRA_EVENT_WAKEUP_ENABLED") or 0))
     except Exception:
         return False, []
-    try:
-        from scripts.trader.trigger_scanner import scan_factor_triggers
-    except ImportError:
-        from trader.trigger_scanner import scan_factor_triggers
-    state_path = os.path.join(DATA_DIR, "trigger_scanner_state.json")
-    prev_state = {}
-    if os.path.exists(state_path):
-        try:
-            with open(state_path, "r", encoding="utf-8") as fh:
-                loaded = json.load(fh)
-            if isinstance(loaded, dict):
-                prev_state = loaded
-        except Exception:
-            prev_state = {}
-    watch_path = os.path.join(DATA_DIR, "reversal_watch.json")
-    if os.path.exists(watch_path):
-        try:
-            with open(watch_path, "r", encoding="utf-8") as wfh:
-                w_data = json.load(wfh)
-            now_s = time.time()
-            active_w = []
-            items = list(w_data.values()) if isinstance(w_data, dict) else (w_data if isinstance(w_data, list) else [])
-            for row in items:
-                if not isinstance(row, dict) or row.get("reeval_done"):
-                    continue
-                w_ts = float(row.get("ts") or 0.0)
-                w_ttl = float(row.get("ttl_s") or 1800.0)
-                if w_ts > 0 and 0.0 <= (now_s - w_ts) <= w_ttl:
-                    active_w.append(row)
-            if active_w:
-                prev_state = dict(prev_state)
-                prev_state["reversal_watch"] = active_w
-        except Exception:
-            pass
-    raw_cd = wp.get("cooldown_seconds") if wp.get("cooldown_seconds") is not None else wp.get("cooldown_s")
-    scan_kwargs = {
-        "active_positions": all_positions,
-        "trackers": trackers,
-        "prev_state": prev_state,
-    }
-    if raw_cd is not None:
-        try:
-            scan_kwargs["cooldown_s"] = float(raw_cd)
-        except (TypeError, ValueError):
-            pass
-    res = scan_factor_triggers(
-        {"instruments": all_factors or []},
-        **scan_kwargs,
+    return _evaluate_event_wakeup_impl(
+        all_factors,
+        all_positions,
+        trackers,
+        data_dir=DATA_DIR,
+        atomic_write_json_fn=_atomic_write_json,
+        strategy=strategy,
+        default_enabled=default_enabled,
     )
-    try:
-        _atomic_write_json(state_path, res.get("state") or {})
-    except Exception:
-        pass
-    return bool(res.get("should_wake")), list(res.get("triggers") or [])
 
 
 def _should_throttle_ai_cadence(now_bj=None, *, cadence_minutes=None):
     """AI 决策周期节流判定（ASTRA_AI_DECISION_INTERVAL_MINUTES>=30 时非触发窗口降级为 manage_only）。"""
-    if os.getenv("ASTRA_SESSION_FORCE", "") == "1":
-        return False, ""
     try:
-        interval = cadence_minutes if cadence_minutes is not None else int(
-            float(os.getenv("ASTRA_AI_DECISION_INTERVAL_MINUTES", "0") or 0))
+        interval_env = int(float(os.getenv("ASTRA_AI_DECISION_INTERVAL_MINUTES", "0") or 0))
     except (TypeError, ValueError):
-        interval = 0
-    if interval < 30:
-        return False, ""
-    if now_bj is None:
-        now_bj = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
-    mins_since_day = int(now_bj.hour) * 60 + int(now_bj.minute)
-    if (mins_since_day % interval) >= 15:
-        return True, (
-            f"[决策周期节流] ASTRA_AI_DECISION_INTERVAL_MINUTES={interval}m "
-            f"(当前 {now_bj.strftime('%H:%M')} BJT) -> manage_only"
-            "（本轮跳过 AI 推演与新开仓，仅执行机械止损/移动止盈/云端保护）"
-        )
-    return False, ""
+        interval_env = 0
+    return _should_throttle_ai_cadence_impl(now_bj=now_bj, cadence_minutes=cadence_minutes, interval_minutes=interval_env)
 
 
 # =============================================================================
@@ -1525,7 +1346,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
     entry_scan_ran = False
     if not cb_active and pool_is_trustworthy() and not session_restricted:
         entry_scan_ran = True
-        execute_entry_scan(
+        entries_blocked = bool(execute_entry_scan(
             all_factors=all_factors,
             brain_cache=brain_cache,
             cb_active=cb_active,
@@ -1568,7 +1389,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             submit_protected_limit_order=submit_protected_limit_order,
             trade_open_kwargs=trade_open_kwargs,
             venue_executed_facts=venue_executed_facts,
-        )
+        ))
 
     # 4a-bis. 入场扫描执行后将逐标的观望/风控拦截明细写入日志（fail-soft）
     try:

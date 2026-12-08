@@ -15,6 +15,7 @@ NOINDEX_ROBOTS = "noindex, nofollow, noarchive"
 
 _TITLE_RE = re.compile(r"<title>.*?</title>", re.I | re.S)
 _DESC_RE = re.compile(r'(<meta\s+name=["\']description["\']\s+content=["\'])[^"\']*(["\']\s*/?>)', re.I)
+_KEYWORDS_RE = re.compile(r'(<meta\s+name=["\']keywords["\']\s+content=["\'])[^"\']*(["\']\s*/?>)', re.I)
 _ROBOTS_RE = re.compile(r'(<meta\s+name=["\']robots["\']\s+content=["\'])[^"\']*(["\']\s*/?>)', re.I)
 _CANON_RE = re.compile(r'(<link\s+rel=["\']canonical["\']\s+href=["\'])[^"\']*(["\']\s*/?>)', re.I)
 _OG_TITLE_RE = re.compile(r'(<meta\s+property=["\']og:title["\']\s+content=["\'])[^"\']*(["\']\s*/?>)', re.I)
@@ -144,14 +145,23 @@ def _rewrite_jsonld(html: str, spec: RouteSeoSpec, origin: str, canonical: str, 
         if not (isinstance(node, dict) and node.get("@type") in ("WebPage", "BreadcrumbList"))
     ]
     if edition.venue != "okx":
+        repo_url = active_repo_url()
         for node in graph:
             if not isinstance(node, dict):
                 continue
-            if node.get("@type") in ("WebSite", "SoftwareApplication"):
-                node["@id"] = f"{origin}/#website" if node.get("@type") == "WebSite" else f"{origin}/#app"
+            if node.get("@type") == "WebSite":
+                node["@id"] = f"{origin}/#website"
+                node["url"] = f"{origin}/"
+                node["description"] = f"{edition.display_name} 永续合约交易看板、AI 决策与 AstraQuant 部署文档"
+            elif node.get("@type") == "SoftwareApplication":
+                node["@id"] = f"{origin}/#software"
                 node["url"] = f"{origin}/"
                 if "description" in node:
                     node["description"] = active_route_specs()["/"].description
+                node["screenshot"] = f"{origin}/images/dashboard_preview.png"
+                node["codeRepository"] = repo_url
+                node["license"] = f"{repo_url}/blob/main/LICENSE"
+                node["sameAs"] = [repo_url]
     graph.append({
         "@type": "WebPage",
         "@id": f"{canonical}#webpage",
@@ -219,7 +229,7 @@ def inject_route_seo(
         return response
 
     edition = get_edition()
-    default_origin = APP_SITE if edition.venue == "okx" else active_site_url()
+    default_origin = active_site_url() or APP_SITE
     origin = (site_url or default_origin).rstrip("/")
     if not is_public:
         updated = _TITLE_RE.sub(f"<title>控制台 | {escape(APP_NAME)}</title>", html, count=1)
@@ -236,6 +246,14 @@ def inject_route_seo(
     og_image = f"{origin}{spec.image_path}"
     updated = _TITLE_RE.sub(f"<title>{escape(spec.title)}</title>", updated, count=1)
     updated = _replace_meta(updated, _DESC_RE, spec.description)
+    if edition.venue != "okx":
+        kw_match = _KEYWORDS_RE.search(updated)
+        if kw_match:
+            raw_kw = kw_match.group(0)
+            content_m = re.search(r'content=["\']([^"\']*)["\']', raw_kw, re.I)
+            if content_m:
+                kw_val = content_m.group(1).replace("OKX V5", edition.api_label).replace("OKX", edition.display_name)
+                updated = _replace_meta(updated, _KEYWORDS_RE, kw_val)
     updated = _replace_meta(updated, _CANON_RE, canonical)
     updated = _replace_meta(updated, _OG_TITLE_RE, spec.title)
     updated = _replace_meta(updated, _OG_DESC_RE, spec.description)

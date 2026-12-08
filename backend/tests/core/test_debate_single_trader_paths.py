@@ -89,7 +89,7 @@ class SeatOutcomeTest(unittest.TestCase):
         self.assertIn("400 bad request", out["content"])
 
     def test_long_timeout_gateway_error_retries_once_with_lower_effort(self):
-        """★ 退避重试的**全部参数**都要对：降强度、收紧预算、允许回落。"""
+        """★ 退避重试的**全部参数**都要对：降强度、收紧预算、禁止静默回落。"""
         out = self._call([RuntimeError("502 bad gateway"), ("重试正文", "", {}, 3.0)],
                          timeout=60.0)
         self.assertEqual(out["status"], "ok")
@@ -98,7 +98,7 @@ class SeatOutcomeTest(unittest.TestCase):
         retry = self.calls[1]
         self.assertEqual(retry["reasoning_effort"], "medium", "high ⇒ 降为 medium")
         self.assertEqual(retry["timeout"], 40.0, "剩余预算 = timeout - 20")
-        self.assertTrue(retry["allow_fallback"], "重试允许回落（保住席位优先）")
+        self.assertFalse(retry["allow_fallback"], "重试保持主模型，不静默回落")
         self.assertTrue(self.sleep_mock.called, "先退避")
 
     def test_medium_effort_is_not_downgraded_further(self):

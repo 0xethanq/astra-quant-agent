@@ -21,7 +21,7 @@ if SCRIPTS_DIR not in sys.path:
 
 import scripts.okx_rest as okx_rest
 # 风控提示词与执行层共用单一事实源，防止「提示词口径 vs 代码口径」漂移
-from risk_constants import (
+from scripts.risk_constants import (
     DAILY_LOSS_EQUITY_RATIO,
     MAX_CONCURRENT_POSITIONS_CAP,
     MAX_DAILY_LOSS_USDT,
@@ -68,9 +68,11 @@ except Exception:
 def _get_system_version_tag() -> str:
     return f"v{__version__}"
 
+from astra_backend.config import resolve_data_dir
+
 WORKSPACE_DIR = PROJECT_ROOT
-DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
-from market_data_service import fetch_single_indicator, fetch_ticker, fetch_candles
+DATA_DIR = str(resolve_data_dir(Path(WORKSPACE_DIR)))
+from scripts.market_data_service import fetch_single_indicator, fetch_ticker, fetch_candles
 from scripts.brain.packages import fetch_single_instrument_package as _fetch_single_instrument_package
 from scripts.brain.prompt import (
     construct_full_market_prompt as _construct_full_market_prompt_impl,
@@ -156,10 +158,10 @@ AI_BRAIN_LOCK_FILE = os.path.join(DATA_DIR, ".ai_brain_cycle.lock")
 DECISION_MAX_AGE_SECONDS = 300
 
 from astra_backend.version import __version__
-from instrument_pool import load_instruments
-from prompt_library import active_profile, append_layer, apply_module_layout
+from scripts.instrument_pool import load_instruments
+from scripts.prompt_library import active_profile, append_layer, apply_module_layout
 from astra_gateway.telemetry import ModelCallTelemetry
-from llm_credentials import get_cpa_client_config as _get_cpa_client_config  # noqa: E402
+from scripts.llm_credentials import get_cpa_client_config as _get_cpa_client_config  # noqa: E402
 
 TARGET_INSTRUMENTS = load_instruments()
 

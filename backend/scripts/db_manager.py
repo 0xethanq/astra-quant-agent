@@ -158,28 +158,30 @@ def init_database():
     """
     os.makedirs(DATA_DIR, exist_ok=True)
     conn = get_db()
-    cur = conn.cursor()
-    trow = cur.execute("SELECT name, sql FROM sqlite_master WHERE type='table' "
-                       "AND name='trades'").fetchone()
-    stats = {"mode": "noop", "migrated": 0, "defaulted": 0, "before": 0, "after": 0}
-    if trow is None:
-        cur.execute(_TRADES_DDL_V2.format(table="trades"))
-        _ensure_indexes(cur)
-        conn.commit()
-        stats["mode"] = "fresh"
-    else:
-        cols = [r[1] for r in cur.execute("PRAGMA table_info(trades)").fetchall()]
-        table_sql = trow["sql"] or ""
-        legacy_unique = bool(_LEGACY_BILL_UNIQUE_RE.search(table_sql))
-        missing = [c for c in ("venue", "environment", "account_id", "source_bill_id")
-                   if c not in cols]
-        if legacy_unique or missing:
-            stats = _rebuild_to_v2(conn, cur, cols)
-        else:
-            # 已 v2：索引兜底（若历史版本缺 uq_trades_identity 则此幂等补齐）
+    try:
+        cur = conn.cursor()
+        trow = cur.execute("SELECT name, sql FROM sqlite_master WHERE type='table' "
+                           "AND name='trades'").fetchone()
+        stats = {"mode": "noop", "migrated": 0, "defaulted": 0, "before": 0, "after": 0}
+        if trow is None:
+            cur.execute(_TRADES_DDL_V2.format(table="trades"))
             _ensure_indexes(cur)
             conn.commit()
-    conn.close()
+            stats["mode"] = "fresh"
+        else:
+            cols = [r[1] for r in cur.execute("PRAGMA table_info(trades)").fetchall()]
+            table_sql = trow["sql"] or ""
+            legacy_unique = bool(_LEGACY_BILL_UNIQUE_RE.search(table_sql))
+            missing = [c for c in ("venue", "environment", "account_id", "source_bill_id")
+                       if c not in cols]
+            if legacy_unique or missing:
+                stats = _rebuild_to_v2(conn, cur, cols)
+            else:
+                # 已 v2：索引兜底（若历史版本缺 uq_trades_identity 则此幂等补齐）
+                _ensure_indexes(cur)
+                conn.commit()
+    finally:
+        conn.close()
     if stats.get("mode") == "rebuild":
         _write_migration_log(stats)
     return stats
@@ -325,59 +327,63 @@ def sync_json_to_sqlite(default_environment=UNKNOWN_LEGACY):
         trades = []
 
     conn = get_db()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
 
-    inserted = 0
-    for t in trades:
-        # 逐字段保持旧 sync 的别名优先级（close_time/side/exit_reason...），
-        # 统一在 v2 身份列上扩展 environment/account_id/source_bill_id。
-        norm = {
-            "time": str(t.get("close_time") or t.get("time") or t.get("open_time") or ""),
-            "inst": str(t.get("inst") or t.get("name") or ""),
-            "action": str(t.get("status") or t.get("action") or t.get("action_type") or "closed"),
-            "price": t.get("close_px") or t.get("price") or t.get("open_px") or 0.0,
-            "bill_id": t.get("id") or t.get("bill_id") or None,
-            "direction": str(t.get("side") or t.get("direction") or ""),
-            "size": t.get("sz") or t.get("size") or 0.0,
-            "fee": t.get("fee", 0.0) or 0.0,
-            "gross_pnl": t.get("gross_pnl", 0.0) or t.get("pnl", 0.0) or 0.0,
-            "pnl": t.get("pnl", 0.0) or 0.0,
-            "comment": str(t.get("exit_reason") or t.get("remark") or t.get("comment") or ""),
-            "venue": str(t.get("venue") or "okx"),
-            "environment": str(t.get("environment") or "").strip() or default_environment,
-            "account_id": t.get("account_id") or "",
-            "source_bill_id": t.get("source_bill_id") or t.get("id") or t.get("bill_id"),
-        }
-        if _dedup_against_authoritative(cursor, norm):
-            continue
-        cursor.execute(_UPSERT_SQL, _normalize_row(norm))
-        if cursor.rowcount > 0:
-            inserted += 1
+        inserted = 0
+        for t in trades:
+            # 逐字段保持旧 sync 的别名优先级（close_time/side/exit_reason...），
+            # 统一在 v2 身份列上扩展 environment/account_id/source_bill_id。
+            norm = {
+                "time": str(t.get("close_time") or t.get("time") or t.get("open_time") or ""),
+                "inst": str(t.get("inst") or t.get("name") or ""),
+                "action": str(t.get("status") or t.get("action") or t.get("action_type") or "closed"),
+                "price": t.get("close_px") or t.get("price") or t.get("open_px") or 0.0,
+                "bill_id": t.get("id") or t.get("bill_id") or None,
+                "direction": str(t.get("side") or t.get("direction") or ""),
+                "size": t.get("sz") or t.get("size") or 0.0,
+                "fee": t.get("fee", 0.0) or 0.0,
+                "gross_pnl": t.get("gross_pnl", 0.0) or t.get("pnl", 0.0) or 0.0,
+                "pnl": t.get("pnl", 0.0) or 0.0,
+                "comment": str(t.get("exit_reason") or t.get("remark") or t.get("comment") or ""),
+                "venue": str(t.get("venue") or "okx"),
+                "environment": str(t.get("environment") or "").strip() or default_environment,
+                "account_id": t.get("account_id") or "",
+                "source_bill_id": t.get("source_bill_id") or t.get("id") or t.get("bill_id"),
+            }
+            if _dedup_against_authoritative(cursor, norm):
+                continue
+            cursor.execute(_UPSERT_SQL, _normalize_row(norm))
+            if cursor.rowcount > 0:
+                inserted += 1
 
-    conn.commit()
-    conn.close()
-    return inserted
+        conn.commit()
+        return inserted
+    finally:
+        conn.close()
 
 
 def record_trade_sqlite(trade_data: dict):
     init_database()
     conn = get_db()
-    cursor = conn.cursor()
-    row_tuple = _normalize_row(trade_data)
-    norm = {
-        "source_bill_id": row_tuple[14],
-        "time": row_tuple[1],
-        "inst": row_tuple[2],
-        "action": row_tuple[3],
-        "price": row_tuple[6],
-        "pnl": row_tuple[9],
-        "venue": row_tuple[11],
-        "environment": row_tuple[12],
-    }
-    if not _dedup_against_authoritative(cursor, norm):
-        cursor.execute(_UPSERT_SQL, row_tuple)
-    conn.commit()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        row_tuple = _normalize_row(trade_data)
+        norm = {
+            "source_bill_id": row_tuple[14],
+            "time": row_tuple[1],
+            "inst": row_tuple[2],
+            "action": row_tuple[3],
+            "price": row_tuple[6],
+            "pnl": row_tuple[9],
+            "venue": row_tuple[11],
+            "environment": row_tuple[12],
+        }
+        if not _dedup_against_authoritative(cursor, norm):
+            cursor.execute(_UPSERT_SQL, row_tuple)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":

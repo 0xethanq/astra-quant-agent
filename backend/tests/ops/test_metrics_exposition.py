@@ -235,8 +235,13 @@ class MetricsRouteTest(unittest.TestCase):
         self.client = TestClient(app_module.app)
 
     def tearDown(self):
+        import contextlib
+        import gc
         import astra_backend.app as app_module
         app_module.admin_auth = self._orig
+        with contextlib.suppress(Exception):
+            self.client.close()
+        gc.collect()
         self.temp.cleanup()
 
     def _headers(self):

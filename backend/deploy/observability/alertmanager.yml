@@ -2,6 +2,26 @@
 # Set ASTRA_ALERTMANAGER_CONFIG to a configuration with your notification receivers.
 route:
   receiver: local
-  group_by: [alertname]
+  group_by: [alertname, severity]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity = "critical"
+      receiver: local
+      repeat_interval: 30m
+
+inhibit_rules:
+  - source_matchers:
+      - alertname = "ASTRABackendDown"
+    target_matchers:
+      - severity = "warning"
+    equal: []
+
 receivers:
   - name: local
+    # Example external receiver (uncomment and configure webhook_configs when deploying):
+    # webhook_configs:
+    #   - url: "http://127.0.0.1:9099/alertmanager-webhook"
+    #     send_resolved: true

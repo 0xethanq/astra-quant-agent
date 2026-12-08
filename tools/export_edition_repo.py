@@ -25,7 +25,7 @@ DEFAULT_SITES = {
 EXCLUDE_DIRS = {
     ".git", ".venv", "venv", "ENV", "__pycache__", "node_modules",
     "dist", "logs", "backups", "plan_local", "promo_local",
-    ".okx", ".claude", ".agents", ".archive", ".pytest_cache",
+    ".okx", ".claude", ".agents", ".archive", ".pytest_cache", ".ruff_cache",
 }
 
 EXCLUDE_FILES = {
@@ -279,32 +279,59 @@ ASTRA_METRICS_TOKEN=
 ASTRA_MANUAL_CLOSE_ENABLED=0
 ASTRA_ORDER_MODE=smart
 ASTRA_TRADING_PAUSED=0
+ASTRA_TRUSTED_PROXIES=127.0.0.0/8,::1/128
 
-# Risk Guards (aligned with scripts/risk_constants.py)
+# Risk Guards (aligned with scripts/risk_constants.py and backend/env.example)
 ASTRA_MAX_CONCURRENT_POSITIONS=0
-ASTRA_MAX_SAME_DIRECTION_POSITIONS=4
+ASTRA_MAX_SAME_DIRECTION_POSITIONS=3
 ASTRA_MAX_INITIAL_ENTRY_RISK_R=1.0
+ASTRA_MAX_PORTFOLIO_OPEN_RISK_R=3.0
+ASTRA_MAX_CORRELATED_RISK_R=1.8
 ASTRA_MAX_MARGIN_EQUITY_RATIO=0.20
 ASTRA_SINGLE_ASSET_EQUITY_RATIO=0.30
 ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT=600.0
-ASTRA_MIN_LEVERAGE=2.0
+ASTRA_MIN_LEVERAGE=1.0
 ASTRA_MAX_LEVERAGE=5.0
 ASTRA_RISK_PER_TRADE_RATIO=0.02
-ASTRA_MIN_RISK_REWARD=1.6
+ASTRA_MAX_RISK_PER_TRADE_USDT=0.0
+ASTRA_MIN_RISK_REWARD=1.5
 ASTRA_MAX_RISK_REWARD=2.8
 ASTRA_STOP_LOSS_ATR_MULT=1.5
-ASTRA_SCALE_OUT_RATIO=0.45
-ASTRA_SCALE_OUT_TRIGGER_ATR=1.50
-ASTRA_MAX_TAKE_PROFIT_ATR=3.40
-ASTRA_MIN_ENTRY_CONFIDENCE=68.0
+ASTRA_MIN_STOP_LOSS_ATR_MULT=1.15
+ASTRA_SCALE_OUT_ENABLED=1
+ASTRA_SCALE_OUT_RATIO=0.35
+ASTRA_SCALE_OUT_TRIGGER_ATR=1.90
+ASTRA_SCALE_OUT_LEGS_ENABLED=1
+ASTRA_MAX_TAKE_PROFIT_ATR=3.60
+ASTRA_MIN_ENTRY_CONFIDENCE=58.0
+ASTRA_CONFIDENCE_TIER_SIZING_ENABLED=1
+ASTRA_LOW_CONF_RISK_SCALE=0.35
+ASTRA_MID_CONF_THRESHOLD=68.0
+ASTRA_HIGH_CONF_THRESHOLD=78.0
+ASTRA_COUNTER_4H_RISK_SCALE=0.4
+ASTRA_COUNTER_4H_MIN_CONFIDENCE=76.0
+ASTRA_MACRO_COUNTER_FILTER=1
+ASTRA_MACRO_COUNTER_MIN_CONFIDENCE=72
 ASTRA_MAX_DAILY_LOSS_USDT=150.0
 ASTRA_DAILY_LOSS_EQUITY_RATIO=0.05
+ASTRA_TIME_STOP_HOURS=6.0
+ASTRA_TIME_STOP_ATR_BAND=0.45
+ASTRA_TIME_DECAY_STOP_R=0.50
+ASTRA_STOP_COOLDOWN_MINUTES=45
+ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES=45
+ASTRA_MAX_ADVERSE_FUNDING_PCT=0.0005
+ASTRA_AI_CLOSE_MIN_PROFIT_R=0.65
+ASTRA_AI_CLOSE_MIN_HOLD_MINUTES=45
+ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE=88.0
+ASTRA_LIMIT_ORDER_TTL_MINUTES=60
+ASTRA_LIMIT_ORDER_DRIFT_ATR=1.6
 ASTRA_MAX_PRICE_CROSS_PCT=0.005
 ASTRA_MAX_PRICE_FAR_PCT=0.50
 ASTRA_MAX_VENUE_PRICE_DRIFT_PCT=0.005
 ASTRA_MAX_VENUE_SPREAD_PCT=0.003
 ASTRA_AI_DECISION_INTERVAL_MINUTES=30
 ASTRA_EVENT_WAKEUP_ENABLED=1
+ASTRA_EVENT_SENTINEL_MAX_PER_HOUR=4
 ASTRA_QUANT_VETO_ENABLED=0
 ASTRA_CHANDELIER_4H_EXIT=0
 ASTRA_EVOLUTION_MIN_TRADES=0
@@ -315,6 +342,8 @@ ASTRA_NEWS_EVENT_DIR=
 ASTRA_X_BEARER_TOKEN=
 ASTRA_X_PRIMARY_AUTHOR_IDS=
 ASTRA_NEWS_EVENT_WAKEUP=0
+ASTRA_EVENT_WAKEUP_REASON=
+ASTRA_NEWS_WAKE_REVISIONS=
 """
 
 
@@ -888,10 +917,14 @@ def _prune_and_adapt_tests_and_ci(dst: Path, edition: str, site_url: str, repo_u
         _replace_text(
             ci_path,
             lambda s: re.sub(
-                r"run:\s*pytest tests -n auto -q",
-                f"run: |\n          pytest -n auto -q \\\n            {targets_line}",
-                s,
-            ),
+                r"(?m)^  edition-exports:\n(?:(?:    .*|[ \t]*)\n?)*",
+                "",
+                re.sub(
+                    r"run:\s*pytest tests -n auto -q",
+                    f"run: |\n          pytest -n auto -q \\\n            {targets_line}",
+                    s,
+                ),
+            ).rstrip() + "\n",
         )
 
 
@@ -907,6 +940,69 @@ def _apply_common_frontend_and_docker(
 ) -> None:
     _prune_and_adapt_tests_and_ci(dst, edition, site_url, repo_url)
     fe_cfg = dst / "frontend" / "src" / "config"
+    _unlink_if_exists(dst / "README.zh-CN.md")
+
+    edition_meta = {
+        "gate": {
+            "display": "Gate",
+            "api_label": "Gate V4",
+            "env_var": "ASTRA_GATE_ENV=sandbox",
+            "env_example_mode": "ASTRA_TRADING_ENV=sandbox",
+            "demo_keys": "GATE_SANDBOX_API_KEY / GATE_SANDBOX_SECRET_KEY",
+            "live_keys": "GATE_LIVE_API_KEY / GATE_LIVE_SECRET_KEY",
+            "hosts": "api.gateio.ws",
+            "guide_zh": "https://tradeskill.si/guides/astraquant-247-gate-ai-trading-bot.html",
+            "guide_en": "https://tradeskill.si/en/guides/astraquant-247-gate-ai-trading-bot.html",
+            "sample_inst": "BTC_USDT",
+        },
+        "binance": {
+            "display": "Binance",
+            "api_label": "Binance USDⓈ-M",
+            "env_var": "ASTRA_BINANCE_ENV=demo",
+            "env_example_mode": "ASTRA_TRADING_ENV=demo",
+            "demo_keys": "BINANCE_DEMO_API_KEY / BINANCE_DEMO_SECRET_KEY",
+            "live_keys": "BINANCE_LIVE_API_KEY / BINANCE_LIVE_SECRET_KEY",
+            "hosts": "fapi.binance.com",
+            "guide_zh": "https://tradeskill.si/guides/astraquant-247-binance-ai-trading-bot.html",
+            "guide_en": "https://tradeskill.si/en/guides/astraquant-247-binance-ai-trading-bot.html",
+            "sample_inst": "BTCUSDT",
+        },
+    }[edition]
+
+    def _rewrite_public_and_docs(text: str) -> str:
+        return (
+            text.replace("https://okx.astraquant.top", site_url)
+            .replace("https://github.com/0xethanq/astra-quant-agent", repo_url)
+            .replace("astra-quant-agent", repo_url.rstrip("/").rsplit("/", 1)[-1])
+            .replace("https://tradeskill.si/guides/astraquant-v9-ai-assistant-and-control-plane-guide.html", edition_meta["guide_zh"])
+            .replace("https://tradeskill.si/en/guides/astraquant-v9-ai-assistant-and-control-plane-guide.html", edition_meta["guide_en"])
+            .replace("www.okx.com -> aws.okx.com", edition_meta["hosts"])
+            .replace("www.okx.com", edition_meta["hosts"])
+            .replace("aws.okx.com", edition_meta["hosts"])
+            .replace("ASTRA_OKX_ENV=demo", edition_meta["env_example_mode"])
+            .replace("ASTRA_OKX_ENV", edition_meta["env_var"].split("=", 1)[0])
+            .replace("OKX_DEMO_* / OKX_LIVE_*", f"{edition_meta['demo_keys']} / {edition_meta['live_keys']}")
+            .replace("OKX_DEMO_*", edition_meta["demo_keys"])
+            .replace("OKX_LIVE_*", edition_meta["live_keys"])
+            .replace("OKX API Key 三元组（Key / Secret / Passphrase）", f"{edition_meta['display']} API Key 双元组（Key / Secret）")
+            .replace("三件套（API Key / Secret Key / Passphrase）", "双元组（API Key / Secret Key，无需 Passphrase）")
+            .replace("API Key / Secret Key / Passphrase", "API Key / Secret Key (no passphrase)")
+            .replace("OKX V5", edition_meta["api_label"])
+            .replace("OKX", edition_meta["display"])
+            .replace("BTC-USDT-SWAP", edition_meta["sample_inst"])
+        )
+
+    for rel in (
+        Path("frontend") / "index.html",
+        Path("frontend") / "public" / "llms.txt",
+        Path("frontend") / "public" / "robots.txt",
+        Path("frontend") / "public" / "sitemap.xml",
+        Path("RECOVERY_GUIDE.md"),
+        Path("MIGRATION_GUIDE.md"),
+        Path("backend") / "deploy" / "install.sh",
+    ):
+        _replace_text(dst / rel, _rewrite_public_and_docs)
+
     _replace_text(
         fe_cfg / "version.ts",
         lambda s: (
@@ -1073,13 +1169,17 @@ def _transform_gate_edition(dst: Path, owner: str, repo_name: str, site_url: str
     _replace_text(
         ab / "settings_store.py",
         lambda s: (
-            s.replace('"OKX_BASE_URL",', '"ASTRA_EXCHANGE_HTTP_PROXY",')
-             .replace('"OKX_LIVE_API_KEY", "OKX_LIVE_SECRET_KEY", "OKX_LIVE_PASSPHRASE",', '"GATE_LIVE_API_KEY", "GATE_LIVE_SECRET_KEY",')
-             .replace('"OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE",', '"GATE_SANDBOX_API_KEY", "GATE_SANDBOX_SECRET_KEY",')
-             .replace('"BINANCE_LIVE_API_KEY", "BINANCE_LIVE_SECRET_KEY",', '"GATE_LIVE_API_KEY", "GATE_LIVE_SECRET_KEY",')
-             .replace('"BINANCE_DEMO_API_KEY", "BINANCE_DEMO_SECRET_KEY",', '"GATE_SANDBOX_API_KEY", "GATE_SANDBOX_SECRET_KEY",')
-             .replace('"BINANCE_TESTNET_API_KEY", "BINANCE_TESTNET_SECRET_KEY",', "")
-             .replace('"ASTRA_BINANCE_ENV",', "")
+            re.sub(
+                r'("ASTRA_GATE_ENV",.*?"OKX_IS_SIMULATED",)',
+                '    "ASTRA_GATE_ENV",\n'
+                '    "ASTRA_EXCHANGE_HTTP_PROXY",\n'
+                '    "GATE_API_KEY",\n'
+                '    "GATE_SECRET_KEY",\n'
+                '    "GATE_LIVE_API_KEY", "GATE_LIVE_SECRET_KEY",\n'
+                '    "GATE_SANDBOX_API_KEY", "GATE_SANDBOX_SECRET_KEY",',
+                s,
+                flags=re.DOTALL,
+            ).replace("ASTRA_OKX_EXECUTION=1", "ASTRA_GATE_EXECUTION=1")
         ),
     )
 
@@ -1216,7 +1316,11 @@ def save(env: Any, enabled: bool, venue: str | None = None) -> dict[str, Any]:
 
     _replace_text(
         ab / "okx_client.py",
-        lambda s: s.replace('"https://www.okx.com"', '"https://api.gateio.ws"'),
+        lambda s: (
+            s.replace('OKX_HOSTS = ("https://www.okx.com", "https://aws.okx.com")', 'OKX_HOSTS = ("https://api.gateio.ws",)')
+             .replace('"https://www.okx.com"', '"https://api.gateio.ws"')
+             .replace('"https://aws.okx.com"', '"https://api.gateio.ws"')
+        ),
     )
 
     # 4. Clean runtime script shims so no dangling okx imports remain
@@ -1408,12 +1512,18 @@ def _transform_binance_edition(dst: Path, owner: str, repo_name: str, site_url: 
     _replace_text(
         ab / "settings_store.py",
         lambda s: (
-            s.replace('"OKX_BASE_URL",', '"ASTRA_EXCHANGE_HTTP_PROXY",')
-             .replace('"OKX_LIVE_API_KEY", "OKX_LIVE_SECRET_KEY", "OKX_LIVE_PASSPHRASE",', '"BINANCE_LIVE_API_KEY", "BINANCE_LIVE_SECRET_KEY",')
-             .replace('"OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE",', '"BINANCE_DEMO_API_KEY", "BINANCE_DEMO_SECRET_KEY",')
-             .replace('"GATE_LIVE_API_KEY", "GATE_LIVE_SECRET_KEY",', "")
-             .replace('"GATE_SANDBOX_API_KEY", "GATE_SANDBOX_SECRET_KEY",', "")
-             .replace('"ASTRA_GATE_ENV",', "")
+            re.sub(
+                r'("ASTRA_GATE_ENV",.*?"OKX_IS_SIMULATED",)',
+                '    "ASTRA_BINANCE_ENV",\n'
+                '    "ASTRA_EXCHANGE_HTTP_PROXY",\n'
+                '    "BINANCE_API_KEY",\n'
+                '    "BINANCE_SECRET_KEY",\n'
+                '    "BINANCE_LIVE_API_KEY", "BINANCE_LIVE_SECRET_KEY",\n'
+                '    "BINANCE_DEMO_API_KEY", "BINANCE_DEMO_SECRET_KEY",\n'
+                '    "BINANCE_TESTNET_API_KEY", "BINANCE_TESTNET_SECRET_KEY",',
+                s,
+                flags=re.DOTALL,
+            ).replace("ASTRA_OKX_EXECUTION=1", "ASTRA_BINANCE_EXECUTION=1")
         ),
     )
 
@@ -1562,7 +1672,11 @@ def save(env: Any, enabled: bool, venue: str | None = None) -> dict[str, Any]:
 
     _replace_text(
         ab / "okx_client.py",
-        lambda s: s.replace('"https://www.okx.com"', '"https://fapi.binance.com"'),
+        lambda s: (
+            s.replace('OKX_HOSTS = ("https://www.okx.com", "https://aws.okx.com")', 'OKX_HOSTS = ("https://fapi.binance.com",)')
+             .replace('"https://www.okx.com"', '"https://fapi.binance.com"')
+             .replace('"https://aws.okx.com"', '"https://fapi.binance.com"')
+        ),
     )
 
     # 4. Clean runtime script shims
@@ -1634,6 +1748,7 @@ def save(env: Any, enabled: bool, venue: str | None = None) -> dict[str, Any]:
 
 
 def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
+    assert not (dst / "README.zh-CN.md").exists(), "README.zh-CN.md must not exist in exported edition"
     forbidden = FORBIDDEN_LEAK_TOKENS[edition]
     scan_targets: list[Path] = []
     for name in ("README.md", "README.en.md"):
@@ -1653,6 +1768,39 @@ def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
         for tok in forbidden:
             if tok in text:
                 leaks.append(f"{path.relative_to(dst).as_posix()}: found {tok!r}")
+
+    doc_public_forbidden = (
+        *forbidden,
+        "okx.astraquant.top",
+        "github.com/0xethanq/astra-quant-agent",
+        "ASTRA_OKX_ENV",
+        "OKX_DEMO_",
+        "OKX_LIVE_",
+        "www.okx.com",
+    )
+    for rel in (
+        Path("RECOVERY_GUIDE.md"),
+        Path("MIGRATION_GUIDE.md"),
+        Path("frontend") / "index.html",
+        Path("frontend") / "public" / "llms.txt",
+        Path("frontend") / "public" / "robots.txt",
+        Path("frontend") / "public" / "sitemap.xml",
+        Path("backend") / "deploy" / "install.sh",
+    ):
+        p = dst / rel
+        if p.is_file():
+            text = p.read_text(encoding="utf-8", errors="ignore")
+            for tok in doc_public_forbidden:
+                if tok in text:
+                    leaks.append(f"{rel.as_posix()}: found {tok!r}")
+
+    ss_path = dst / "backend" / "astra_backend" / "settings_store.py"
+    if ss_path.is_file():
+        ss_text = ss_path.read_text(encoding="utf-8", errors="ignore")
+        for okx_key in ("OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE", "ASTRA_OKX_ENV", "OKX_IS_SIMULATED"):
+            if okx_key in ss_text:
+                leaks.append(f"backend/astra_backend/settings_store.py: found {okx_key!r}")
+
     if leaks:
         raise AssertionError("Competitor leakage detected in exported repo:\n  " + "\n  ".join(leaks))
 
@@ -1667,6 +1815,10 @@ def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
 
     # Empty-env runtime assertion (config, registry, FastAPI app, and core scripts)
     clean_env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(dst / "backend")}
+    if os.name == "nt":
+        for win_key in ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "TEMP", "TMP"):
+            if os.environ.get(win_key):
+                clean_env[win_key] = os.environ[win_key]
     probe_code = (
         "import astra_backend.app; "
         "import scripts.ai_factor_trader, scripts.ai_brain_trader, scripts.sync_web_data, scripts.sync_full_ledger, scripts.backup_runtime; "
@@ -1736,6 +1888,13 @@ def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
         if r_proc.returncode != 0:
             raise AssertionError(f"Exported {edition} ruff verification failed:\n{r_proc.stdout}\n{r_proc.stderr}")
         print(f"EXPORT_RUFF_OK {edition}")
+
+    # Clean verification-generated cache directories from exported tree
+    for cache_name in (".pytest_cache", ".ruff_cache", "__pycache__"):
+        for cache_dir in list(dst.rglob(cache_name)):
+            if ".git" in cache_dir.parts or not cache_dir.is_dir():
+                continue
+            shutil.rmtree(cache_dir, ignore_errors=True)
 
 
 def main() -> int:

@@ -689,6 +689,160 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 50,
+      "type": "timeseries",
+      "title": "云端保护看门狗（30s 巡检）",
+      "description": "protection_watchdog_state.json 巡检新鲜度、修复/续期数量与错误告警计数（可选源）。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 45
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "astra_protection_watchdog_age_seconds",
+          "legendFormat": "age (s)"
+        },
+        {
+          "refId": "B",
+          "expr": "astra_protection_watchdog_errors_count",
+          "legendFormat": "errors"
+        },
+        {
+          "refId": "C",
+          "expr": "astra_protection_watchdog_warnings_count",
+          "legendFormat": "warnings"
+        },
+        {
+          "refId": "D",
+          "expr": "astra_protection_watchdog_repaired_count",
+          "legendFormat": "repaired"
+        },
+        {
+          "refId": "E",
+          "expr": "astra_protection_watchdog_renewed_count",
+          "legendFormat": "renewed"
+        },
+        {
+          "refId": "F",
+          "expr": "astra_protection_watchdog_checked_positions",
+          "legendFormat": "checked positions"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 51,
+      "type": "stat",
+      "title": "风控熔断器状态",
+      "description": "circuit_breaker.json 当前激活态（1=拦截新开仓）与剩余解除秒数（可选源）。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 8,
+        "y": 45
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "astra_circuit_breaker_active",
+          "legendFormat": "active"
+        },
+        {
+          "refId": "B",
+          "expr": "astra_circuit_breaker_remaining_seconds",
+          "legendFormat": "remaining (s)"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 52,
+      "type": "timeseries",
+      "title": "委托意图与事件投递积压",
+      "description": "astra_trace.db order_intents 非终态/未保护积压，以及 astra_gateway.db deliveries 队列积压。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 10,
+        "x": 14,
+        "y": 45
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (state) (astra_execution_order_intents_backlog)",
+          "legendFormat": "intent {{state}}"
+        },
+        {
+          "refId": "B",
+          "expr": "astra_execution_order_intents_unprotected",
+          "legendFormat": "unprotected intents"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (status) (astra_gateway_deliveries_backlog)",
+          "legendFormat": "deliveries {{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      }
     }
   ]
 }

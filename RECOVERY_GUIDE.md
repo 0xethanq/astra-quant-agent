@@ -1,4 +1,4 @@
-# AstraQuant 紧急恢复与排查指南 (v9.2.0)
+# AstraQuant 紧急恢复与排查指南 (v9.2.1)
 
 本文档用于发生服务器重启、网络中断、API 限流或策略异常后的快速止损、状态检查与手动恢复。
 
@@ -9,10 +9,11 @@
 1. **只暂停新开仓（保留现有持仓止损与分批止盈守护）**：
    - 登录 `/admin/agent`（**AI 助手**），在右侧「策略状态 → 快捷开关」打开 **暂停新开仓**；
    - 或在 `/admin/strategy`（**策略配置**）右上角关闭 **开仓开关**。
-2. **极端行情一键紧急平仓与撤单**：
-   - 前往 `/admin/security`（**账户与应急**），执行「撤销所有挂单」或「全平持仓」（需输入二次确认口令）。
+2. **极端行情逐仓快平与撤单前排查**：
+   - 前往 `/admin/security`（**账户与应急**），打开“暂停新开仓”开关，查看实时持仓与活动挂单列表，并对需要处理的仓位逐仓执行 **快速平仓**（需输入二次确认口令与登录密码）。
 3. **环境变量物理熔断**：
-   - 在 `backend/.env` 中设置 `ASTRA_TRADING_PAUSED=true`，然后重启服务使其立即生效。
+   - **Docker Compose 部署**：编辑持久化挂载文件 `backend/config/.env`，设置 `ASTRA_TRADING_PAUSED=true`，然后重启容器使其立即生效（注：容器首次初始化后，宿主机 `backend/.env` 仅作初始种子，不覆盖已存在的 `backend/config/.env`）。
+   - **源码/裸机直启**：编辑 `backend/.env` 设置 `ASTRA_TRADING_PAUSED=true` 后重启后端与网关服务。
 
 ---
 
@@ -28,7 +29,7 @@ docker compose up -d
 docker compose ps
 
 # 2. 查看后端与交易引擎实时日志
-docker compose logs -f --tail=120 astraquant-backend
+docker compose logs -f --tail=120 backend
 
 # 3. 验证端口与接口响应
 curl -sS http://127.0.0.1:8080/api/v1/health
@@ -59,7 +60,7 @@ curl -sS http://127.0.0.1:8080/api/v1/health
 - **查看后端健康快照**：
   `curl -s http://127.0.0.1:8080/api/v1/health`
 - **手工运行一轮市场因子快照**：
-  `cd /app/backend && python3 scripts/market_radar.py`
+  `cd /app/backend && python3 scripts/factor_library.py`
 - **手工单次执行 AI 决策周期**：
   `cd /app/backend && python3 scripts/ai_brain_trader.py`
 - **手工同步 OKX 历史台账与资金费率**：

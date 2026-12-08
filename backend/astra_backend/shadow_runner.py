@@ -288,8 +288,9 @@ def _evaluate_shadow_decisions(
 
     if mode in ("quant", "hybrid") and not is_v2:
         from scripts.brain.veto import build_veto_prompts, merge_veto_results
+        from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
 
-        _, triggered, btc = evaluate_rule_pool(
+        all_signals, triggered, btc = evaluate_rule_pool(
             packages,
             version.get("rules"),
             min_net_rr=risk["min_rr"],
@@ -300,7 +301,7 @@ def _evaluate_shadow_decisions(
         if mode == "hybrid" and triggered:
             runtime = {"model": "shadow-hybrid"} if llm_call_fn is not None else resolve_strategy_model(version)
             sides = {p["instId"]: live[p["name"]]["side"] for p in packages if p.get("name") in live}
-            sys_p, usr_p = build_veto_prompts(triggered, {}, packages, set(sides), sides, btc, str(now_ms))
+            sys_p, usr_p = build_veto_prompts(triggered, all_signals, packages, set(sides), sides, btc, str(now_ms))
             resp = _model_decisions(
                 [{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
                 runtime,
@@ -310,7 +311,28 @@ def _evaluate_shadow_decisions(
                 max_total_tokens=max_total_tokens,
                 max_cost_usd=max_cost_usd,
             )
-            candidates = merge_veto_results({}, resp, packages).get("decisions") or {}
+            candidates = merge_veto_results(all_signals, resp, packages).get("decisions") or {}
+
+        list_prot = getattr(adapter, "list_protective_orders", None)
+        prot_legs = list_prot() if callable(list_prot) else []
+        stops = {
+            (leg["base"], leg["pos_side"]): leg["sl_trigger_px"]
+            for leg in prot_legs
+            if leg.get("state") == "live" and leg.get("sl_trigger_px")
+        }
+        open_risk = estimate_portfolio_open_risk_r(
+            all_factors=[
+                {"instId": pos["instId"], "ctVal": pos["ct_val"],
+                 "position": {"side": pos["side"], "pos": pos["amount"], "avgPx": pos["entry_price"],
+                              "trailingStopPx": stops.get((base, pos["side"]), pos["initial_sl_px"])}}
+                for base, pos in live.items()
+            ],
+            trackers=None, equity_usdt=adapter.equity, risk_per_trade_ratio=risk_ratio,
+            max_risk_per_trade_usdt=risk["risk_usdt"],
+        )
+        one_r = max(1e-9, adapter.equity * risk_ratio)
+        if risk["risk_usdt"] > 0:
+            one_r = min(one_r, risk["risk_usdt"])
 
         signals = []
         for p in packages:
@@ -325,22 +347,37 @@ def _evaluate_shadow_decisions(
             price = float(p.get("price") or 0.0)
             sl = float(d.get("stop_loss_price") or 0.0)
             tp = float(d.get("take_profit_price") or 0.0)
-            ok, _, _ = validate_quote_geometry_and_rr(act, price, tp, sl, confidence=float(d.get("confidence") or 80), min_rr_floor=risk["min_rr"])
-            if ok:
-                from scripts.trader.sizing import size_for_stop_risk
-                sz, _, _ = size_for_stop_risk(
-                    equity_usdt=adapter.equity, entry_px=price, stop_px=sl, ct_val=ct_val,
-                    leverage=risk["leverage"], step_sz=step_sz, min_sz=min_sz,
-                    max_margin_usdt=adapter.equity * risk["margin_ratio"],
-                    risk_per_trade_ratio=risk_ratio, max_risk_per_trade_usdt=risk["risk_usdt"],
-                )
-                if sz > 0:
-                    signals.append({
-                        "symbol": iid, "action": act, "contracts": sz, "price": price,
-                        "order_type": "market", "pos_side": "long" if act == "BUY_LONG" else "short",
-                        "leverage": risk["leverage"], "margin_mode": "cross",
-                        "stop_loss_price": sl, "take_profit_price": tp,
-                    })
+            ok, _, rr = validate_quote_geometry_and_rr(act, price, tp, sl, confidence=float(d.get("confidence") or 80), min_rr_floor=risk["min_rr"])
+            if not ok or rr < risk["min_rr"] or (risk["max_rr"] > 0 and rr > risk["max_rr"]):
+                continue
+            pos_side = "long" if act == "BUY_LONG" else "short"
+            same_side = sum(pos["side"] == pos_side for pos in live.values()) + sum(o["pos_side"] == pos_side for o in signals)
+            remaining_r = risk["max_portfolio_open_r"] - open_risk
+            if (len(live) + len(signals) >= risk["max_positions"]
+                    or same_side >= risk["max_direction"]
+                    or remaining_r <= 0.15):
+                continue
+            scale = float(d.get("veto_risk_scale") or 1.0) if mode == "hybrid" else 1.0
+            free_margin = adapter.equity - sum(pos["margin_locked"] for pos in live.values())
+            free_margin -= sum(o["contracts"] * o.get("ct_val", 1.0) * o["price"] / max(1.0, float(o.get("leverage") or risk["leverage"])) for o in signals)
+            if free_margin <= 0:
+                continue
+            sz, risk_usdt, _ = size_for_stop_risk(
+                equity_usdt=adapter.equity, entry_px=price, stop_px=sl, ct_val=ct_val,
+                leverage=risk["leverage"], step_sz=step_sz, min_sz=min_sz,
+                max_margin_usdt=min(adapter.equity * risk["margin_ratio"], free_margin),
+                risk_per_trade_ratio=risk_ratio, max_risk_per_trade_usdt=risk["risk_usdt"],
+                risk_scale=min(scale * risk["max_initial_entry_r"], remaining_r),
+            )
+            if sz > 0:
+                open_risk += risk_usdt / one_r
+                signals.append({
+                    "symbol": iid, "action": act, "contracts": sz, "price": price,
+                    "ct_val": ct_val,
+                    "order_type": "market", "pos_side": pos_side,
+                    "leverage": risk["leverage"], "margin_mode": "cross",
+                    "stop_loss_price": sl, "take_profit_price": tp,
+                })
         return signals, shadow_actions, None
 
     from scripts.ai_brain_trader import get_effective_system_prompt
@@ -589,7 +626,11 @@ def step_shadow_for_account(
         owned = dict(session.get("owned_positions") or {})
         action_counts = dict(session.get("action_counts") or {})
         usage_tracker = dict(session.get("token_usage") or {})
-        risk = _default_shadow_risk(len(factors))
+        from astra_backend.strategy_workbench import resolve_version_risk_dict
+
+        base_risk = _default_shadow_risk(len(factors))
+        risk, override_ratio = resolve_version_risk_dict(base_risk, version, universe_size=len(factors))
+        eff_risk_ratio = float(override_ratio if override_ratio is not None else (session.get("risk_ratio") or 0.015))
         wh = warehouse or MarketReplayWarehouse(config_path(ROOT).with_name(DEFAULT_DB_PATH.name))
 
         signals, shadow_actions, stage5_fn = _evaluate_shadow_decisions(
@@ -599,7 +640,7 @@ def step_shadow_for_account(
             live=live,
             owned=owned,
             risk=risk,
-            risk_ratio=float(session.get("risk_ratio") or 0.015),
+            risk_ratio=eff_risk_ratio,
             now_ms=now_ms,
             account=str(account),
             venue=str(session.get("venue") or "okx"),

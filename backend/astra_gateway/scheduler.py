@@ -3,6 +3,8 @@ from __future__ import annotations
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -44,6 +46,13 @@ JOBS = (
     JobSpec("daily_briefing", "daily_summary_and_backup.py", None, 600, "briefing_times", ("08:00", "20:00")),
     JobSpec("self_improvement", "self_improvement_engine.py", None, 1200, "self_improvement_times", ("02:00", "08:00", "14:00", "20:00")),
 )
+
+SAFETY_JOBS = frozenset({
+    "protection_watchdog",
+    "event_sentinel",
+    "factor_library",
+    "news_chain_verification",
+})
 
 
 def backup_job_specs() -> tuple[JobSpec, ...]:
@@ -88,7 +97,8 @@ def scheduler_snapshot(store: GatewayStore) -> dict[str, Any]:
 class GatewayScheduler:
     def __init__(self, store: GatewayStore, max_workers: int = 5):
         self.store = store
-        self.executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="astra-job")
+        self.executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="astra-batch")
+        self.safety_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="astra-safety")
         self.running: dict[str, Future[None]] = {}
 
     def _last_at(self, name: str) -> datetime | None:
@@ -137,23 +147,24 @@ class GatewayScheduler:
             return False
         return not last or last.date() != now.date() or last.strftime("%H:%M") != minute
 
-    def _execute(self, spec: JobSpec) -> None:
+    def _execute(self, spec: JobSpec, extra_env: dict[str, str] | None = None) -> None:
         run_id = self.store.begin_job(spec.name)
         try:
             command = [sys.executable, str(SCRIPTS / spec.script), *spec.args]
             if spec.schedule_key.startswith("backup_job:"):
                 command.extend(["--job-id", spec.schedule_key.split(":", 1)[1]])
-            result = subprocess.run(
-                command,
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                timeout=spec.timeout_seconds,
-            )
+            run_kwargs: dict[str, Any] = {
+                "cwd": ROOT,
+                "text": True,
+                "capture_output": True,
+                "timeout": spec.timeout_seconds,
+            }
+            if extra_env:
+                run_kwargs["env"] = {**os.environ, **extra_env}
+            result = subprocess.run(command, **run_kwargs)
             detail = (result.stderr if result.returncode else result.stdout)[-2000:]
             if spec.name == "trader":
                 from astra_gateway.decision_outcome import PREFIX, read_decision_outcome
-                import json
 
                 decision = read_decision_outcome(result.stdout)
                 if decision:
@@ -164,16 +175,59 @@ class GatewayScheduler:
         except Exception as exc:
             self.store.finish_job(run_id, 1, f"{type(exc).__name__}: {exc}")
 
+    def _submit_job(self, spec: JobSpec, extra_env: dict[str, str] | None = None) -> Future[None]:
+        pool = self.safety_executor if spec.name in SAFETY_JOBS else self.executor
+        if extra_env:
+            return pool.submit(self._execute, spec, extra_env)
+        return pool.submit(self._execute, spec)
+
+    def _consume_pending_wakeup(self, now: datetime) -> dict[str, str] | None:
+        raw = self.store.get_state("wakeup.trader.pending")
+        if not raw:
+            return None
+        try:
+            payload = json.loads(raw)
+        except (TypeError, ValueError):
+            self.store.set_state("wakeup.trader.pending", "")
+            return None
+        if not isinstance(payload, dict):
+            self.store.set_state("wakeup.trader.pending", "")
+            return None
+        requested_at = payload.get("requested_at")
+        try:
+            age_s = now.timestamp() - float(requested_at)
+        except (TypeError, ValueError):
+            self.store.set_state("wakeup.trader.pending", "")
+            return None
+        if age_s > 180.0 or age_s < -60.0:
+            self.store.set_state("wakeup.trader.pending", "")
+            return None
+        if "trader" in self.running:
+            return None
+        self.store.set_state("wakeup.trader.pending", "")
+        env = {
+            "ASTRA_SESSION_FORCE": "1",
+            "ASTRA_EVENT_WAKEUP_REASON": str(payload.get("reason") or "event_sentinel"),
+        }
+        revs = str(payload.get("news_revisions") or "").strip()
+        if revs:
+            env["ASTRA_NEWS_WAKE_REVISIONS"] = revs
+        return env
+
     def tick(self, now: datetime | None = None) -> list[str]:
         now = now or datetime.now(BJ_TZ)
         self.running = {name: future for name, future in self.running.items() if not future.done()}
         schedule = load_schedule()
         launched: list[str] = []
+        wakeup_env = self._consume_pending_wakeup(now)
         for spec in current_jobs():
-            if spec.name in self.running or not self.due(spec, now, schedule):
+            if spec.name in self.running:
+                continue
+            extra_env = wakeup_env if spec.name == "trader" and wakeup_env else None
+            if extra_env is None and not self.due(spec, now, schedule):
                 continue
             self.store.set_state(f"job.last.{spec.name}", now.isoformat())
-            self.running[spec.name] = self.executor.submit(self._execute, spec)
+            self.running[spec.name] = self._submit_job(spec, extra_env)
             launched.append(spec.name)
         return launched
 
@@ -198,3 +252,4 @@ class GatewayScheduler:
 
     def shutdown(self) -> None:
         self.executor.shutdown(wait=False, cancel_futures=False)
+        self.safety_executor.shutdown(wait=False, cancel_futures=False)

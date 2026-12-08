@@ -1,6 +1,7 @@
 """Gateway Scheduler timing and migration tests."""
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -404,6 +405,7 @@ class TickTests(unittest.TestCase):
         self.scheduler = GatewayScheduler(self.store, max_workers=1)
         self.addCleanup(self.scheduler.shutdown)
         self.scheduler.executor = MagicMock()
+        self.scheduler.safety_executor = MagicMock()
         self.now = datetime(2026, 9, 1, 18, 0, tzinfo=BJ)
         self.schedule = patch.object(SCH, "load_schedule", return_value={}).start()
         self.due = patch.object(self.scheduler, "due", return_value=True).start()
@@ -413,6 +415,7 @@ class TickTests(unittest.TestCase):
         future = MagicMock()
         future.done.return_value = done
         self.scheduler.executor.submit.return_value = future
+        self.scheduler.safety_executor.submit.return_value = future
         return future
 
     def test_a_due_job_is_launched_and_its_state_stamped(self):
@@ -440,6 +443,7 @@ class TickTests(unittest.TestCase):
         self.due.return_value = False
         self.assertEqual(self.scheduler.tick(self.now), [])
         self.scheduler.executor.submit.assert_not_called()
+        self.scheduler.safety_executor.submit.assert_not_called()
 
     def test_the_execute_callable_is_submitted(self):
         """⚠️ 不能用 `assertIs`：每次访问 `self.scheduler._execute` 都会新建一个
@@ -456,6 +460,34 @@ class TickTests(unittest.TestCase):
         self.scheduler.tick(self.now)
         self.assertEqual(self.store.get_state("job.last.trader"), "",
                          "未设置时 store 返回空串（不是 None）—— 断言写错会假红")
+
+    def test_safety_jobs_route_to_safety_executor_not_batch_pool(self):
+        self._future()
+        self.scheduler.tick(self.now)
+        safety_names = [call.args[1].name for call in self.scheduler.safety_executor.submit.call_args_list]
+        batch_names = [call.args[1].name for call in self.scheduler.executor.submit.call_args_list]
+        self.assertIn("protection_watchdog", safety_names)
+        self.assertIn("event_sentinel", safety_names)
+        self.assertIn("trader", batch_names)
+        self.assertNotIn("protection_watchdog", batch_names)
+
+    def test_pending_wakeup_launches_trader_with_env_and_clears_state(self):
+        self._future()
+        self.due.return_value = False
+        self.store.set_state("wakeup.trader.pending", json.dumps({
+            "reason": "BTC-USDT-SWAP:squeeze_breakout",
+            "news_revisions": "11,12",
+            "requested_at": self.now.timestamp(),
+        }))
+        launched = self.scheduler.tick(self.now)
+        self.assertEqual(launched, ["trader"])
+        self.assertEqual(self.store.get_state("wakeup.trader.pending"), "")
+        submit_args = self.scheduler.executor.submit.call_args_list[0].args
+        self.assertIs(submit_args[0].__func__, GatewayScheduler._execute)
+        self.assertEqual(submit_args[1].name, "trader")
+        self.assertEqual(submit_args[2]["ASTRA_SESSION_FORCE"], "1")
+        self.assertEqual(submit_args[2]["ASTRA_EVENT_WAKEUP_REASON"], "BTC-USDT-SWAP:squeeze_breakout")
+        self.assertEqual(submit_args[2]["ASTRA_NEWS_WAKE_REVISIONS"], "11,12")
 
 
 class StatusTests(unittest.TestCase):

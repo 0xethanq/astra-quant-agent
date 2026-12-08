@@ -261,7 +261,9 @@ class SnapshotFileTest(unittest.TestCase):
                          "版本不认识必须当没有数据")
 
     def test_write_failure_returns_false(self):
-        self.assertFalse(ms.write_snapshot("/proc/nope/x.json",
+        blocker = self.path.parent / "not_a_dir"
+        blocker.write_text("file", encoding="utf-8")
+        self.assertFalse(ms.write_snapshot(str(blocker / "x.json"),
                                            ms.StreamHealth().snapshot()))
 
 
@@ -277,8 +279,8 @@ class CliTest(unittest.TestCase):
     def test_module_import_does_not_pull_a_websocket_library(self):
         """本模块被 import 时不该拉起网络栈（websockets 只在 probe 里延迟导入）。"""
         import subprocess
-        code = ("import sys; sys.path.insert(0, '%s'); import scripts.market_stream; "
-                "print('websockets' in sys.modules)" % ROOT)
+        code = ("import sys; sys.path.insert(0, %r); import scripts.market_stream; "
+                "print('websockets' in sys.modules)" % str(ROOT))
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         self.assertEqual(out.stdout.strip(), "False", out.stderr[-300:])
 

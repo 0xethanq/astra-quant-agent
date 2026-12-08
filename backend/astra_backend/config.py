@@ -6,6 +6,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def resolve_data_dir(root: Path = ROOT) -> Path:
+    """Resolve the runtime data directory, honoring ``ASTRA_DATA_DIR`` when set."""
+    override = (os.environ.get("ASTRA_DATA_DIR") or "").strip()
+    return Path(override) if override else (root / "data")
+
+
 def load_encrypted_secrets() -> None:
     try:
         from astra_gateway.secrets import inject_into_environment

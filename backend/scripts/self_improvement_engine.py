@@ -43,8 +43,8 @@ EVOLUTION_LOCK_FILE = os.path.join(DATA_DIR, ".self_improvement.lock")
 
 from astra_backend.time_utils import parse_beijing
 from astra_backend.version import __version__
-from instrument_pool import load_instruments
-from prompt_library import active_profile, apply_module_layout
+from scripts.instrument_pool import load_instruments
+from scripts.prompt_library import active_profile, apply_module_layout
 from astra_gateway.telemetry import ModelCallTelemetry
 
 # 数理快照可观测性聚簇外提到 scripts/evolution/observability.py。

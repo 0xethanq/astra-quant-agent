@@ -651,6 +651,12 @@ def _run_version(
 
     mode = version["mode"]
     is_v2 = mode == "llm_portfolio_v2" or version.get("schema_version") == PORTFOLIO_V2_SCHEMA_VERSION
+    eff_risk_ratio = float(risk.get("risk_ratio") or request.risk_ratio)
+    effective_risk_values = {
+        "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0,
+        **(version.get("risk_snapshot") or {}),
+        **(version.get("risk_overrides") or {}),
+    }
     from scripts.news.events import NewsEventStore, assets_for_instruments
 
     news_store = NewsEventStore() if is_v2 and news_event_venue else None
@@ -851,7 +857,7 @@ def _run_version(
                 max_leverage=max(2, int(risk["leverage"])),
                 min_net_rr=risk["min_rr"],
                 strict_v2=False,
-                risk_values={"ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0, **(version.get("risk_snapshot") or {})},
+                risk_values=effective_risk_values,
             )
             orders = build_orders_from_v2_plan(
                 plan=norm_plan,
@@ -860,7 +866,7 @@ def _run_version(
                 live=live,
                 owned=owned,
                 risk=risk,
-                risk_ratio=request.risk_ratio,
+                risk_ratio=eff_risk_ratio,
                 cadence_ms=cadence_ms,
                 timestamp_ms=timestamp,
                 instrument_specs=specs,
@@ -916,10 +922,10 @@ def _run_version(
                               "trailingStopPx": stops.get((base, pos["side"]), pos["initial_sl_px"])}}
                 for base, pos in live.items()
             ],
-            trackers=None, equity_usdt=adapter.equity, risk_per_trade_ratio=request.risk_ratio,
+            trackers=None, equity_usdt=adapter.equity, risk_per_trade_ratio=eff_risk_ratio,
             max_risk_per_trade_usdt=risk["risk_usdt"],
         )
-        one_r = adapter.equity * request.risk_ratio
+        one_r = adapter.equity * eff_risk_ratio
         if risk["risk_usdt"] > 0:
             one_r = min(one_r, risk["risk_usdt"])
         orders = []
@@ -962,7 +968,7 @@ def _run_version(
             sizing, risk_usdt, _ = size_for_stop_risk(
                 equity_usdt=adapter.equity, entry_px=price, stop_px=stop, ct_val=ct_val, leverage=risk["leverage"],
                 step_sz=step_sz, min_sz=min_sz, max_margin_usdt=min(adapter.equity * risk["margin_ratio"], free_margin),
-                risk_per_trade_ratio=request.risk_ratio, max_risk_per_trade_usdt=risk["risk_usdt"],
+                risk_per_trade_ratio=eff_risk_ratio, max_risk_per_trade_usdt=risk["risk_usdt"],
                 risk_scale=min(scale * risk["max_initial_entry_r"], remaining_r),
             ) if free_margin > 0 else (0, 0, 0)
             if sizing <= 0:
@@ -1030,7 +1036,7 @@ def _run_version(
             max_leverage=max(2, int(risk["leverage"])),
             min_net_rr=risk["min_rr"],
             strict_v2=False,
-            risk_values={"ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0, **(version.get("risk_snapshot") or {})},
+            risk_values=effective_risk_values,
         )
         decisions["stage5_reeval_runs"] += 1
         return build_orders_from_v2_plan(
@@ -1040,7 +1046,7 @@ def _run_version(
             live=live_now,
             owned=owned,
             risk=risk,
-            risk_ratio=request.risk_ratio,
+            risk_ratio=eff_risk_ratio,
             cadence_ms=cadence_ms,
             timestamp_ms=timestamp,
             instrument_specs=specs,
@@ -1148,8 +1154,13 @@ def run_strategy_replay(
         "max_initial_entry_r": DEFAULTS["ASTRA_MAX_INITIAL_ENTRY_RISK_R"],
         **risk, "max_positions": total, "max_direction": same, "risk_ratio": request.risk_ratio,
     }
+    from astra_backend.strategy_workbench import resolve_version_risk_dict
+
     arms = []
     for index, version in enumerate(versions):
+        arm_risk, arm_risk_ratio = resolve_version_risk_dict(risk, version, universe_size=len(data[0]))
+        if arm_risk_ratio is not None:
+            arm_risk["risk_ratio"] = arm_risk_ratio
         runtime = (
             resolve_strategy_model(version)
             if (version["mode"] != "quant" and llm_call_fn is None)
@@ -1162,7 +1173,7 @@ def run_strategy_replay(
             data=data,
             warehouse=wh,
             runtime=runtime,
-            risk=risk,
+            risk=arm_risk,
             progress=lambda step: progress(index * ((end - start) // BAR_MS) + step),
             llm_call_fn=llm_call_fn,
             instrument_specs=instrument_specs,

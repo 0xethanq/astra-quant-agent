@@ -8,7 +8,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any, Literal
+import threading
+from typing import Any, Literal, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -645,6 +646,69 @@ def _sync_risk_consumers(rc_mod: Any) -> dict[tuple[Any, str], Any]:
     return saved
 
 
+_RISK_APPLY_LOCK = threading.RLock()
+
+_VERSION_RISK_FIELD_MAP: tuple[tuple[str, str, type], ...] = (
+    ("ASTRA_MIN_RISK_REWARD", "min_rr", float),
+    ("ASTRA_MAX_RISK_REWARD", "max_rr", float),
+    ("ASTRA_MAX_PORTFOLIO_OPEN_RISK_R", "max_portfolio_open_r", float),
+    ("ASTRA_MAX_INITIAL_ENTRY_RISK_R", "max_initial_entry_r", float),
+    ("ASTRA_MAX_MARGIN_EQUITY_RATIO", "margin_ratio", float),
+    ("ASTRA_MAX_LEVERAGE", "leverage", float),
+    ("ASTRA_MAX_RISK_PER_TRADE_USDT", "risk_usdt", float),
+    ("ASTRA_MAX_CORRELATED_RISK_R", "max_correlated_r", float),
+)
+
+
+def resolve_version_risk_dict(
+    base_risk: Mapping[str, Any],
+    version: Mapping[str, Any] | None,
+    *,
+    universe_size: int = 1,
+) -> tuple[dict[str, Any], float | None]:
+    """Return a version-scoped copy of ``base_risk`` and optional ``risk_ratio`` override without mutating env."""
+    from scripts.risk_constants import effective_max_positions
+
+    out = dict(base_risk)
+    overrides = (version or {}).get("risk_overrides")
+    if not isinstance(overrides, Mapping) or not overrides:
+        return out, None
+
+    for env_key, risk_key, caster in _VERSION_RISK_FIELD_MAP:
+        raw = overrides.get(env_key)
+        if raw is None or raw == "":
+            continue
+        try:
+            out[risk_key] = caster(raw)
+        except (TypeError, ValueError):
+            continue
+
+    raw_cap = overrides.get("ASTRA_MAX_CONCURRENT_POSITIONS")
+    raw_dir = overrides.get("ASTRA_MAX_SAME_DIRECTION_POSITIONS")
+    if raw_cap is not None or raw_dir is not None:
+        try:
+            cap_val = int(raw_cap) if raw_cap not in (None, "") else int(out.get("max_positions") or 0)
+            dir_val = int(raw_dir) if raw_dir not in (None, "") else int(out.get("max_direction") or 2)
+            total, same = effective_max_positions(
+                max(1, int(universe_size or 1)),
+                cap=cap_val,
+                same_direction_cap=dir_val,
+            )
+            out["max_positions"] = total
+            out["max_direction"] = same
+        except (TypeError, ValueError):
+            pass
+
+    ratio_override: float | None = None
+    raw_ratio = overrides.get("ASTRA_RISK_PER_TRADE_RATIO")
+    if raw_ratio not in (None, ""):
+        try:
+            ratio_override = float(raw_ratio)
+        except (TypeError, ValueError):
+            ratio_override = None
+    return out, ratio_override
+
+
 @contextmanager
 def applied_strategy_risk(account: str, version: dict | None = None):
     """Apply version-level and account-level risk overrides for the duration of a cycle."""
@@ -662,28 +726,29 @@ def applied_strategy_risk(account: str, version: dict | None = None):
         yield {}
         return
 
-    sentinel = object()
-    prev_env: dict[str, Any] = {}
-    saved_attrs: dict[tuple[Any, str], Any] = {}
-    try:
-        for key, val in overrides.items():
-            prev_env[key] = os.environ.get(key, sentinel)
-            os.environ[key] = str(val)
-        risk_config.reload_risk_constants()
-        saved_attrs = _sync_risk_consumers(rc)
-        yield dict(overrides)
-    finally:
-        for key, prev_val in prev_env.items():
-            if prev_val is sentinel:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = str(prev_val)
+    with _RISK_APPLY_LOCK:
+        sentinel = object()
+        prev_env: dict[str, Any] = {}
+        saved_attrs: dict[tuple[Any, str], Any] = {}
         try:
+            for key, val in overrides.items():
+                prev_env[key] = os.environ.get(key, sentinel)
+                os.environ[key] = str(val)
             risk_config.reload_risk_constants()
-        except Exception:
-            pass
-        for (mod, attr), old_val in saved_attrs.items():
+            saved_attrs = _sync_risk_consumers(rc)
+            yield dict(overrides)
+        finally:
+            for key, prev_val in prev_env.items():
+                if prev_val is sentinel:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = str(prev_val)
             try:
-                setattr(mod, attr, old_val)
+                risk_config.reload_risk_constants()
             except Exception:
                 pass
+            for (mod, attr), old_val in saved_attrs.items():
+                try:
+                    setattr(mod, attr, old_val)
+                except Exception:
+                    pass

@@ -24,7 +24,7 @@ from decimal import Decimal
 from typing import Any, Mapping, Sequence
 
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 from astra_backend.okx_broker import effective_tag
 from scripts.okx_runtime import (
@@ -98,6 +98,29 @@ def _retryable_transport_error(exc: BaseException) -> bool:
     if isinstance(exc, HTTPError):
         return exc.code in {429, 500, 502, 503, 504}
     return isinstance(exc, (URLError, TimeoutError, ConnectionError, socket.timeout, ssl.SSLError))
+
+
+def _open_url(http_request: Request, *, timeout: float):
+    from astra_backend.editions import exchange_http_proxy
+
+    proxy = exchange_http_proxy()
+    if proxy:
+        opener = build_opener(ProxyHandler({"http": proxy, "https": proxy}))
+        return opener.open(http_request, timeout=timeout)
+    return urlopen(http_request, timeout=timeout)
+
+
+def _retry_delay(exc: BaseException, attempt: int) -> float:
+    default = NETWORK_RETRY_BACKOFF_SECONDS * (attempt + 1)
+    if isinstance(exc, HTTPError):
+        headers = getattr(exc, "headers", None)
+        raw = headers.get("Retry-After") if headers is not None and hasattr(headers, "get") else None
+        if raw is not None:
+            try:
+                return max(0.0, min(5.0, float(str(raw).strip())))
+            except (TypeError, ValueError):
+                return default
+    return default
 
 
 def _fmt(value: Any) -> Any:
@@ -277,13 +300,13 @@ def request(
             method=method,
         )
         try:
-            with urlopen(http_request, timeout=timeout) as response:
+            with _open_url(http_request, timeout=timeout) as response:
                 payload_json = json.loads(response.read().decode("utf-8") or "{}")
             break
         except Exception as exc:
             last_exc = exc
             if attempt + 1 < attempts and _retryable_transport_error(exc):
-                time.sleep(NETWORK_RETRY_BACKOFF_SECONDS * (attempt + 1))
+                time.sleep(_retry_delay(exc, attempt))
                 continue
             raise RuntimeError(f"OKX V5 网络请求失败：{type(exc).__name__}: {exc}") from exc
     else:  # pragma: no cover - 最后一次尝试必然 break 或 raise

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import time
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Mapping, Optional
@@ -103,6 +104,29 @@ def _open_url(req: Request, timeout: float):
     return urlopen(req, timeout=timeout)
 
 
+_RETRYABLE_STATUSES = (429, 500, 502, 503, 504)
+_MAX_READ_RETRIES = 2
+
+
+def _parse_retry_after(headers: Any, attempt: int) -> float:
+    default = 0.25 * (2 ** attempt)
+    if headers is None:
+        return default
+    try:
+        raw = headers.get("Retry-After") if hasattr(headers, "get") else None
+        if raw is None:
+            return default
+        return max(0.0, min(5.0, float(str(raw).strip())))
+    except (TypeError, ValueError):
+        return default
+
+
+def _retry_sleep(delay: float) -> None:
+    if os.environ.get("ASTRA_TESTING") == "1" or delay <= 0:
+        return
+    time.sleep(delay)
+
+
 def _snap_depth_limit(depth: int) -> int:
     req = max(5, int(depth or 20))
     for limit in VALID_DEPTH_LIMITS:
@@ -164,18 +188,26 @@ class BinanceAdapter(BaseExchangeAdapter):
     ) -> Any:
         host = (self.live_url if use_live_host else self.base_url).rstrip("/")
         url = f"{host}{path}"
-        try:
-            resp = self.get_session().get(
-                url,
-                params=params,
-                timeout=timeout,
-                proxies=self._proxy_dict(),
-            )
-            if resp.status_code != 200:
+        for attempt in range(_MAX_READ_RETRIES + 1):
+            try:
+                resp = self.get_session().get(
+                    url,
+                    params=params,
+                    timeout=timeout,
+                    proxies=self._proxy_dict(),
+                )
+                status = getattr(resp, "status_code", None)
+                if status == 200:
+                    return resp.json()
+                if status in _RETRYABLE_STATUSES and attempt < _MAX_READ_RETRIES:
+                    _retry_sleep(_parse_retry_after(getattr(resp, "headers", None), attempt))
+                    continue
                 return None
-            return resp.json()
-        except Exception:
-            return None
+            except Exception:
+                if attempt < _MAX_READ_RETRIES:
+                    _retry_sleep(_parse_retry_after(None, attempt))
+                    continue
+                return None
 
     # ------------------------------------------------------------------
     # Public Market Data
@@ -415,42 +447,52 @@ class BinanceAdapter(BaseExchangeAdapter):
     ) -> Any:
         selected = self._resolve_runtime_env(env)
         key, secret = self._keys(selected)
-        query_str, sig = self.sign_query(params, secret)
-        full_signed_qs = f"{query_str}&signature={sig}"
         method_upper = method.upper()
         base = str(getattr(selected, "base_url", "") or self.base_url).rstrip("/")
+        max_retries = _MAX_READ_RETRIES if method_upper == "GET" else 0
 
-        headers: Dict[str, str] = {
-            "X-MBX-APIKEY": key,
-            "Accept": "application/json",
-        }
-        if method_upper in ("POST", "PUT", "DELETE"):
-            url = f"{base}{path}"
-            body_bytes = full_signed_qs.encode("utf-8")
-            headers["Content-Type"] = "application/x-www-form-urlencoded"
-        else:
-            url = f"{base}{path}?{full_signed_qs}"
-            body_bytes = None
+        data: Any = None
+        for attempt in range(max_retries + 1):
+            query_str, sig = self.sign_query(params, secret)
+            full_signed_qs = f"{query_str}&signature={sig}"
+            headers: Dict[str, str] = {
+                "X-MBX-APIKEY": key,
+                "Accept": "application/json",
+            }
+            if method_upper in ("POST", "PUT", "DELETE"):
+                url = f"{base}{path}"
+                body_bytes = full_signed_qs.encode("utf-8")
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+            else:
+                url = f"{base}{path}?{full_signed_qs}"
+                body_bytes = None
 
-        req = Request(url, data=body_bytes, headers=headers, method=method_upper)
-        try:
-            with _open_url(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8")
-                data = json.loads(raw) if raw else None
-        except HTTPError as exc:
-            raw = ""
+            req = Request(url, data=body_bytes, headers=headers, method=method_upper)
             try:
-                raw = exc.read().decode("utf-8")
-                payload = json.loads(raw or "{}")
-            except Exception:
-                payload = {}
-            err_code = payload.get("code") if isinstance(payload, dict) else exc.code
-            err_msg = (payload.get("msg") if isinstance(payload, dict) else None) or raw[:200] or exc.reason
-            raise BinanceAPIError(err_code, str(err_msg), status=exc.code) from exc
-        except BinanceAPIError:
-            raise
-        except Exception as exc:
-            raise BinanceAPIError("network", f"{type(exc).__name__}: {exc}") from exc
+                with _open_url(req, timeout=timeout) as resp:
+                    raw = resp.read().decode("utf-8")
+                    data = json.loads(raw) if raw else None
+                break
+            except HTTPError as exc:
+                if exc.code in _RETRYABLE_STATUSES and attempt < max_retries:
+                    _retry_sleep(_parse_retry_after(getattr(exc, "headers", None), attempt))
+                    continue
+                raw = ""
+                try:
+                    raw = exc.read().decode("utf-8")
+                    payload = json.loads(raw or "{}")
+                except Exception:
+                    payload = {}
+                err_code = payload.get("code") if isinstance(payload, dict) else exc.code
+                err_msg = (payload.get("msg") if isinstance(payload, dict) else None) or raw[:200] or exc.reason
+                raise BinanceAPIError(err_code, str(err_msg), status=exc.code) from exc
+            except BinanceAPIError:
+                raise
+            except Exception as exc:
+                if attempt < max_retries:
+                    _retry_sleep(_parse_retry_after(None, attempt))
+                    continue
+                raise BinanceAPIError("network", f"{type(exc).__name__}: {exc}") from exc
 
         if isinstance(data, dict):
             code = data.get("code")

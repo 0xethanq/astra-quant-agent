@@ -7,6 +7,7 @@ import { computed, ref } from 'vue';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useI18n } from '../../composables/useI18n';
 import { fmtNum, fmtSigned, fmtPct, fmtPrice, arrow } from '../../utils/format';
+import { symOf as extractSym } from '../../utils/instId';
 import { ShieldCheck, ShieldAlert } from 'lucide-vue-next';
 import BaseSegmented from '../base/BaseSegmented.vue';
 import BaseEmpty from '../base/BaseEmpty.vue';
@@ -92,7 +93,7 @@ function orderDir(o: any): 'long' | 'short' {
   return String(o.posSide || (o.side === 'buy' ? 'long' : 'short')).toLowerCase() as any;
 }
 function symOf(x: { instId?: string; name?: string }): string {
-  return x.name || String(x.instId || '').split('-')[0];
+  return x.name || extractSym(x.instId);
 }
 function getTp1(p: any): string | null {
   if (p?.scaleOutTp) return String(p.scaleOutTp);

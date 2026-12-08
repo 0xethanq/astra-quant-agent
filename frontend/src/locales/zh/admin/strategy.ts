@@ -273,4 +273,12 @@ export const zhAdminStrategy = {
   jobsTriggeredToast: '任务「{label}」已启动',
   jobsRunsTitle: '近期执行记录',
   jobsNoRuns: '暂无手动任务记录。',
+  tierHeading: '置信度分档',
+  tierLow: '试探',
+  tierMid: '常规',
+  tierHigh: '主攻',
+  tierScore: '分数',
+  tierRange: '震荡',
+  tierTimeStopOff: '超时退出已关闭',
+  tierNote: '实际杠杆与风险受标的和组合上限约束。持仓无推进时才检查超时。',
 };

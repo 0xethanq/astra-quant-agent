@@ -30,8 +30,8 @@ SNAPSHOTS_JSON_FILE = os.path.join(DATA_DIR, "snapshots.json")
 LOG_FILE = os.path.join(LOGS_DIR, "trading.log")
 DATA_JSON_PATH = os.path.join(DATA_DIR, "trading_data.json")
 
-from instrument_pool import load_instruments
-from market_data_service import fetch_tickers_bulk, fetch_ticker
+from scripts.instrument_pool import load_instruments
+from scripts.market_data_service import fetch_tickers_bulk, fetch_ticker
 
 TARGET_INSTRUMENTS = load_instruments()
 

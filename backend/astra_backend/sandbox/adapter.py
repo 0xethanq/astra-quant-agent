@@ -16,6 +16,7 @@ from astra_backend.exchanges.base import (
     InstrumentSpec,
     canonical_base,
 )
+from scripts.trader.managed_exit_kernel import evaluate_managed_exit_step
 
 
 class SandboxExchangeAdapter(BaseExchangeAdapter):
@@ -459,30 +460,42 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 to_close.append((pos_key, self._protective_fill(base, float(tp_px), pos_side, stop=False), "TAKE_PROFIT", float(tp_px)))
                 continue
 
-            # 4) Ratcheting Trailing / Fee-covering BE (for next bar!)
+            # 4) Shared managed-exit ratchet & kinetic momentum pullback (isomorphic with live)
             atr_e = float(pos.get("atr_entry") or 0.0)
             if atr_e > 0:
                 be_off = float(pos.get("be_offset_pct") or 0.0030)
-                if pos_side == "long":
-                    pos["peak_favorable_px"] = max(float(pos.get("peak_favorable_px") or entry_px), high)
-                    mfe_px = high - entry_px
-                    new_sl = float(sl_px or 0.0)
-                    if mfe_px >= 2.3 * atr_e:
-                        new_sl = max(new_sl, entry_px + 1.0 * atr_e)
-                    elif mfe_px >= 1.25 * atr_e:
-                        new_sl = max(new_sl, entry_px * (1.0 + be_off))
-                    if new_sl > float(sl_px or 0.0):
-                        active_algo["sl_trigger_px"] = new_sl
+                is_long = pos_side == "long"
+                if is_long:
+                    peak_px = max(float(pos.get("peak_favorable_px") or entry_px), high)
+                    peak_profit_px = peak_px - entry_px
                 else:
-                    pos["peak_favorable_px"] = min(float(pos.get("peak_favorable_px") or entry_px), low)
-                    mfe_px = entry_px - low
-                    new_sl = float(sl_px or 1e18)
-                    if mfe_px >= 2.3 * atr_e:
-                        new_sl = min(new_sl, entry_px - 1.0 * atr_e)
-                    elif mfe_px >= 1.25 * atr_e:
-                        new_sl = min(new_sl, entry_px * (1.0 - be_off))
-                    if sl_px is None or new_sl < float(sl_px):
-                        active_algo["sl_trigger_px"] = new_sl
+                    peak_px = min(float(pos.get("peak_favorable_px") or entry_px), low)
+                    peak_profit_px = entry_px - peak_px
+                pos["peak_favorable_px"] = peak_px
+                r_unit = abs(entry_px - initial_sl) if initial_sl > 0 else 0.0
+                decision = evaluate_managed_exit_step(
+                    is_long=is_long,
+                    entry_px=entry_px,
+                    cur_px=cur_px,
+                    atr=atr_e,
+                    prec=8,
+                    old_sl=float(sl_px or 0.0),
+                    peak_price=peak_px,
+                    peak_profit_px=peak_profit_px,
+                    r_unit=r_unit,
+                    is_chop=bool(pos.get("is_chop", False)),
+                    chandelier_atr_mult=1.8,
+                    tier2_lock_atr_mult=1.0,
+                    be_offset_pct=be_off,
+                )
+                if decision.sl_tightened:
+                    active_algo["sl_trigger_px"] = decision.dynamic_floor_sl
+                    sl_px = decision.dynamic_floor_sl
+                if decision.exit_action == "MOMENTUM_PULLBACK":
+                    active_algo["state"] = "filled"
+                    exit_p = self._protective_fill(base, cur_px, pos_side)
+                    to_close.append((pos_key, exit_p, "MOMENTUM_PULLBACK", cur_px))
+                    continue
 
             # 5) Time stop check
             ts_hours = float(pos.get("time_stop_hours") or 0.0)

@@ -71,6 +71,12 @@ export const enRadar = {
     blocked: 'Blocked',
     failed: 'Failed',
   },
+  posAction: {
+    updateSl: 'Move SL',
+    closeMarket: 'Market close',
+    hold: 'Hold trend',
+    scaleOut: 'Scale out',
+  },
   execution: {
     title: "Entry execution",
     noRecords: "No verified entry outcomes for this cycle",

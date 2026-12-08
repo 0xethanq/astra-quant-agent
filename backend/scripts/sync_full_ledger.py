@@ -149,7 +149,7 @@ POSITION_TRACKER_FILE = os.path.join(DATA_DIR, "position_trackers.json")
 #: 平仓证据旁车（由 `scripts/trader/close_evidence.py` 在平仓前写入）。
 CLOSE_EVIDENCE_FILE = os.path.join(DATA_DIR, "closed_trade_evidence.json")
 
-from instrument_pool import load_instruments
+from scripts.instrument_pool import load_instruments
 
 TARGET_INSTRUMENTS = load_instruments()
 

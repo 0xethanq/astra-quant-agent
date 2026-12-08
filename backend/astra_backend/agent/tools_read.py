@@ -448,7 +448,7 @@ def _tool_get_logs_and_audit(args: Dict[str, Any]) -> Dict[str, Any]:
         "scheduler": "astra_gateway.log",
         "gateway": "astra_gateway.log",
     }
-    filename = source_map.get(source, "ai_factor_trader.log")
+    filename = deps.resolve_backend_log_name(_logs_root()) if source == "backend" else source_map.get(source, "ai_factor_trader.log")
     try:
         lines_n = max(10, min(int(args.get("lines") or 60), 200))
     except (TypeError, ValueError):

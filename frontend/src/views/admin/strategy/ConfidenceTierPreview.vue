@@ -13,31 +13,31 @@ defineProps<{
   }[];
 }>();
 
-const { isEn } = useI18n();
-const labels = {
-  low: ['试探', 'Probe'],
-  mid: ['常规', 'Standard'],
-  high: ['主攻', 'High'],
-};
+const { t } = useI18n();
+const labelKeys = {
+  low: 'admin.strategy.tierLow',
+  mid: 'admin.strategy.tierMid',
+  high: 'admin.strategy.tierHigh',
+} as const;
 </script>
 
 <template>
-  <section v-if="tiers.length" class="tier-preview" :aria-label="isEn ? 'Confidence tiers' : '置信度分档'">
-    <p class="tier-heading">{{ isEn ? 'Confidence tiers' : '置信度分档' }}</p>
+  <section v-if="tiers.length" class="tier-preview" :aria-label="t('admin.strategy.tierHeading')">
+    <p class="tier-heading">{{ t('admin.strategy.tierHeading') }}</p>
     <ul class="tier-list">
       <li v-for="tier in tiers" :key="tier.tier">
-        <strong>{{ labels[tier.tier][isEn ? 1 : 0] }}</strong>
-        <span>{{ tier.confidence_range[0] }}% ≤ {{ isEn ? 'score' : '分数' }} {{ tier.tier === 'high' ? '≤' : '<' }} {{ tier.confidence_range[1] }}%</span>
+        <strong>{{ t(labelKeys[tier.tier]) }}</strong>
+        <span>{{ tier.confidence_range[0] }}% ≤ {{ t('admin.strategy.tierScore') }} {{ tier.tier === 'high' ? '≤' : '<' }} {{ tier.confidence_range[1] }}%</span>
         <span>{{ [...new Set(tier.leverage_range)].join('–') }}× · {{ Number(tier.risk_scale_r.toFixed(3)) }}R</span>
         <span v-if="tier.max_hold_hours">
-          {{ tier.max_hold_hours }}h · {{ isEn ? 'Range' : '震荡' }} {{ tier.chop_hold_hours }}h
+          {{ tier.max_hold_hours }}h · {{ t('admin.strategy.tierRange') }} {{ tier.chop_hold_hours }}h
         </span>
-        <span v-else>{{ isEn ? 'Time stop off' : '超时退出已关闭' }}</span>
+        <span v-else>{{ t('admin.strategy.tierTimeStopOff') }}</span>
         <code>{{ tier.execution_bias }}</code>
       </li>
     </ul>
     <p class="tier-note">
-      {{ isEn ? 'Instrument and portfolio limits may reduce leverage and risk. Hours are evaluated only when a position stalls.' : '实际杠杆与风险受标的和组合上限约束。持仓无推进时才检查超时。' }}
+      {{ t('admin.strategy.tierNote') }}
     </p>
   </section>
 </template>

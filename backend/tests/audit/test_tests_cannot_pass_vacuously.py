@@ -127,7 +127,7 @@ class TestsCannotPassVacuouslyTest(unittest.TestCase):
         for path in scan.py_files("tests"):
             if "__pycache__" in path.parts:
                 continue
-            rel = str(path.relative_to(ROOT))
+            rel = path.relative_to(ROOT).as_posix()
             for name, lineno in _shapes_of(str(path))[0]:
                 if f"{rel}:{name}" in SWALLOW_ALLOWLIST:
                     continue
@@ -140,7 +140,7 @@ class TestsCannotPassVacuouslyTest(unittest.TestCase):
         for path in scan.py_files("tests"):
             if "__pycache__" in path.parts:
                 continue
-            rel = str(path.relative_to(ROOT))
+            rel = path.relative_to(ROOT).as_posix()
             for name, lineno in _shapes_of(str(path))[1]:
                 if f"{rel}:{name}" in NO_ASSERT_ALLOWLIST:
                     continue

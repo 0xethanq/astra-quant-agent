@@ -34,15 +34,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = ("scripts", "astra_backend", "astra_gateway", "plugins")
 #: 零生产读者、但**行为另有出处**（或本就是人读说明）的字段 —— 每条都写明真正的落点。
 UNREAD_ALLOWLIST = {
-    "bar_case": "K 线周期大小写由唯一归一函数承担：`scripts/market_data_service.py::normalize_bar`"
-                "（适配器 `to_bar` 只做映射），故声明无需在运行时再被读",
     "conditional_family": "条件单族分类标签（OKX = attached，走 attachAlgoOrds）："
                           "行为由**适配器自己实现** —— 声明是给人与调研读的分类，非执行开关",
     "has_taker_ratio": "数据可用性说明（该所有无 taker 比值接口）：唯一读取点在"
                        "`astra_backend/exchanges/base.py`（本门刻意排除的「声明处」），"
                        "其余生产代码直接调对应行情端点、不做能力判断",
-    "has_top_trader_ratio": "同上：数据可用性说明（该所有无大户多空比接口）；"
-                            "唯一读取点在 `base.py::fetch_top_trader_ratio`（被本门排除）",
     "mainland_ip_restricted": "部署环境说明（该所的大陆 IP 政策）：落地在部署选址与文档，"
                               "不在运行时判断",
     "order_id_type": "订单 id 类型由**适配器内部**强制执行字符串化（OKX 原生即字符串 "
@@ -54,10 +50,7 @@ UNREAD_ALLOWLIST = {
                    "（OKX 原生无符号张数 + side），故声明本身无运行时读者",
     "trigger_price_default": "触发价类型由**适配器显式传参**实现（不依赖交易所默认值）"
                              "—— 相关门钉住「必须显式传参」这一点",
-    # ---- 多所拆除后新增的四条登记（此前它们的读者在外所适配器里）----
-    "quantity_unit": "数量语义（张/币本位）的唯一读者在 `astra_backend/exchanges/base.py`"
-                     "（`quote_qty_to_native`）—— 那是本门刻意排除的「声明处」；"
-                     "换算由基类单一实现承担，其它文件不需要再读它",
+    # ---- 多所拆除后新增的登记（此前它们的读者在外所适配器里）----
     "native_amend": "声明「该所有无原生改单端点」。多所拆除后唯一的声明者 `okx.py` 声明 "
                     "`False`（无原生改单），而改单切面本身**未实装** ⇒ 没有分支可读；"
                     "字段保留为能力声明（未来实装改单时才会产生读者）",

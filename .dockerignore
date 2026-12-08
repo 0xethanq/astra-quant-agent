@@ -40,3 +40,6 @@ plan_local/
 
 /backend/config/
 backend/deploy/observability/*token*
+dist/
+.ruff_cache/
+frontend/.vite/

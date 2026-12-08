@@ -363,6 +363,15 @@ textarea.input {
   color: var(--ds-color-text-primary);
   background-color: var(--ds-color-bg-hover);
 }
+.seg button:disabled:hover:not(.seg-on) {
+  color: var(--ds-color-text-description);
+  background-color: transparent;
+}
+.seg button:disabled,
+.seg-tab:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 .seg button.seg-on {
   background-color: var(--ds-color-bg-surface-card);
   color: var(--ds-color-text-primary);

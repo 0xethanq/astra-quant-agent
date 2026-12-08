@@ -4,6 +4,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from astra_backend.config import resolve_data_dir
+
 ROOT = Path(__file__).resolve().parents[1]
 
 AGENTS = (
@@ -21,7 +23,7 @@ def agent_statuses(job_runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         latest_by_job.setdefault(str(run.get("job_name")), run)
     result = []
     for agent in AGENTS:
-        output = ROOT / "data" / agent["output"] if agent["output"] else None
+        output = resolve_data_dir(ROOT) / agent["output"] if agent["output"] else None
         age = max(0, int(time.time() - output.stat().st_mtime)) if output and output.exists() else None
         run = latest_by_job.get(agent["job"], {})
         health = "healthy"

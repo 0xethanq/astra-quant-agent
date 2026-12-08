@@ -59,7 +59,7 @@ class EpochUnitConverterTest(unittest.TestCase):
     def test_threshold_literal_lives_in_one_place(self):
         offenders = []
         for path in _iter_py():
-            rel = str(path.relative_to(ROOT))
+            rel = path.relative_to(ROOT).as_posix()
             if rel == CANONICAL:
                 continue
             for line, value in find_ms_threshold_literals(path.read_text(encoding="utf-8")):

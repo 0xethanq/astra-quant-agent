@@ -212,7 +212,7 @@ class AdapterCapabilityCallsTest(unittest.TestCase):
         """
         seen = []
         for path in _iter_py():
-            rel = str(path.relative_to(ROOT))
+            rel = path.relative_to(ROOT).as_posix()
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \

@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # AstraQuant - PowerShell Start Script for Windows / DSH
 # ==============================================================================
 $ErrorActionPreference = "Stop"
@@ -41,7 +41,7 @@ if (-not (Test-Path $EnvFile)) {
 $PoolFile = Join-Path $AppDir "data\instrument_pool.json"
 if (-not (Test-Path $PoolFile)) {
     Write-Host "📋 Initializing default instrument pool..." -ForegroundColor Yellow
-    & $PythonExe -c "from scripts.instrument_pool import save_instruments, DEFAULT_INSTRUMENTS; save_instruments(DEFAULT_INSTRUMENTS)"
+    & $PythonExe -c "from scripts.instrument_pool import save_instruments, default_instruments_for; save_instruments(default_instruments_for())"
 }
 
 # 6. Launch Backend Engine

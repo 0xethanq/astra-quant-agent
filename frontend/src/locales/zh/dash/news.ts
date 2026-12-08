@@ -83,6 +83,8 @@ export const zhNews = {
     window7d: '近 7 天',
     wakeupOn: '事件实时重评已启用',
     wakeupPassive: '事件随定时周期注入 V2',
+    degradedHint: '部分事件源暂不可用，当前显示已归档缓存事件',
+    loadFailed: '结构化事件拉取失败，稍后自动重试',
     empty: '当前窗口暂无已归档结构化事件',
     refPrefix: '证据引用',
     sourcesCount: '{n} 个来源',

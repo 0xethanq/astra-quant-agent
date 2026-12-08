@@ -153,6 +153,15 @@ trap shutdown TERM INT
 
 log "看门狗启动 (模式=$MODE, PY=$PY, 探测间隔 30s, 连续 2 次失败触发拉起)"
 FAILS=0
+if [ ! -f "$PAUSE" ]; then
+    if [ "$MODE" = "gateway" ] && [ -z "$(find_worker_pid)" ]; then
+        log "冷启动：立即拉起网关 worker"
+        restart_gateway
+    elif [ "$MODE" != "gateway" ] && [ -z "$(find_backend_pid)" ]; then
+        log "冷启动：立即拉起后端"
+        restart_backend
+    fi
+fi
 while true; do
     if [ -f "$PAUSE" ]; then
         FAILS=0

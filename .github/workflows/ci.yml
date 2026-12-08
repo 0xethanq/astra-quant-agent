@@ -81,6 +81,10 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
       - name: Typecheck
         working-directory: frontend
         run: npm run typecheck
@@ -135,3 +139,35 @@ jobs:
           build-args: ASTRA_BUILD_REVISION=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  edition-exports:
+    name: Edition export & verification (${{ matrix.edition }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ASTRA_TESTING: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [gate, binance]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Export and verify ${{ matrix.edition }} edition repo
+        run: python tools/export_edition_repo.py --edition ${{ matrix.edition }} --output /tmp/astra-quant-${{ matrix.edition }} --verify

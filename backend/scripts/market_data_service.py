@@ -294,6 +294,10 @@ def get_market_session() -> requests.Session:
     return _SESSION
 
 
+def _exchange_proxies() -> Optional[Dict[str, str]]:
+    return _gate_proxies()
+
+
 def _public_get(path: str, params: Optional[Dict[str, Any]] = None, timeout: float = 3.5) -> Optional[Dict[str, Any]]:
     """Try primary then fallback OKX public endpoints."""
     session = get_market_session()
@@ -302,7 +306,11 @@ def _public_get(path: str, params: Optional[Dict[str, Any]] = None, timeout: flo
         url = f"{base}{path}"
         started = time.time()
         try:
-            resp = session.get(url, params=params, timeout=timeout)
+            proxies = _gate_proxies()
+            req_kwargs: Dict[str, Any] = {"params": params, "timeout": timeout}
+            if proxies:
+                req_kwargs["proxies"] = proxies
+            resp = session.get(url, **req_kwargs)
             if resp.status_code == 200:
                 data = resp.json()
                 if str(data.get("code", "0")) == "0":
@@ -330,7 +338,11 @@ def _public_post(path: str, payload: Dict[str, Any], timeout: float = 4.0) -> Op
         url = f"{base}{path}"
         started = time.time()
         try:
-            resp = session.post(url, json=payload, headers=headers, timeout=timeout)
+            proxies = _gate_proxies()
+            req_kwargs: Dict[str, Any] = {"json": payload, "headers": headers, "timeout": timeout}
+            if proxies:
+                req_kwargs["proxies"] = proxies
+            resp = session.post(url, **req_kwargs)
             if resp.status_code == 200:
                 data = resp.json()
                 if str(data.get("code", "0")) == "0":

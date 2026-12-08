@@ -3,7 +3,7 @@
  * NewsView.vue · AstraQuant 全球舆情快讯与黑天鹅情报看板
  * 包含：重大黑天鹅熔断预警带、币种情绪极性矩阵（支持移动端折叠与防挤压排版）、多源情报流（OKX/金十/全球宏观）与关键词检索
  */
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
 import {
   ExternalLink,
   ShieldAlert,
@@ -179,23 +179,58 @@ const eventSources = ref<NewsSourceHealth[]>([]);
 const eventWakeupEnabled = ref(false);
 const xStreamConfigured = ref(false);
 const expandedEventIds = ref<Record<string, boolean>>({});
+const isActive = ref(true);
+const eventsDegraded = ref(false);
+const eventsLoadError = ref(false);
+
+function safeHttpUrl(raw?: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const parsed = new URL(s);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
 
 async function loadStructuredEvents() {
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => ac.abort(), 10000) : null;
   try {
-    const resp = await fetch(`/api/v1/news/events?window=${eventWindow.value}&limit=12`);
-    if (!resp.ok) return;
+    const resp = await fetch(`/api/v1/news/events?window=${eventWindow.value}&limit=12`, {
+      ...(ac ? { signal: ac.signal } : {}),
+    });
+    if (!resp.ok) {
+      eventsLoadError.value = true;
+      return;
+    }
     const body = await resp.json();
     eventClusters.value = Array.isArray(body?.events) ? body.events : [];
     eventSources.value = Array.isArray(body?.sources) ? body.sources : [];
     eventWakeupEnabled.value = Boolean(body?.wakeup_enabled);
     xStreamConfigured.value = Boolean(body?.x_stream_configured);
+    eventsDegraded.value = Boolean(body?.degraded);
+    eventsLoadError.value = false;
   } catch {
-    // Keep existing snapshot silently when polling fails transiently.
+    eventsLoadError.value = true;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
 onMounted(() => {
+  isActive.value = true;
   void loadStructuredEvents();
+});
+
+onActivated(() => {
+  isActive.value = true;
+  void loadStructuredEvents();
+});
+
+onDeactivated(() => {
+  isActive.value = false;
 });
 
 watch(eventWindow, () => {
@@ -203,6 +238,7 @@ watch(eventWindow, () => {
 });
 
 watch(() => store.lastUpdated, () => {
+  if (!isActive.value) return;
   void loadStructuredEvents();
 });
 
@@ -463,6 +499,14 @@ function labelOrRaw(prefix: string, key: string): string {
             </div>
           </header>
 
+          <p
+            v-if="eventsLoadError || eventsDegraded"
+            role="status"
+            class="px-5 sm:px-6 py-2 text-3xs font-mono text-[var(--warn)] bg-[var(--warn-bg)]"
+          >
+            {{ eventsLoadError ? t('dash.news.events.loadFailed') : t('dash.news.events.degradedHint') }}
+          </p>
+
           <BaseEmpty v-if="!filteredEvents.length" class="py-8" :text="t('dash.news.events.empty')" />
 
           <div v-else class="divide-y" style="border-color: var(--line-1)">
@@ -524,7 +568,7 @@ function labelOrRaw(prefix: string, key: string): string {
                   </div>
                   <div class="flex items-center gap-2 shrink-0 text-4xs font-mono text-[var(--ink-3)]">
                     <span v-if="rec.seen_ms">{{ fmtDateTime(rec.seen_ms) }}</span>
-                    <a v-if="rec.url" :href="rec.url" target="_blank" rel="noopener noreferrer" class="hover:text-[var(--accent)] inline-flex items-center gap-0.5">
+                    <a v-if="safeHttpUrl(rec.url)" :href="safeHttpUrl(rec.url)" target="_blank" rel="noopener noreferrer" class="hover:text-[var(--accent)] inline-flex items-center gap-0.5">
                       <span>{{ t('common.more') }}</span>
                       <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
                       <ExternalLink class="h-3 w-3" aria-hidden="true" />
@@ -632,8 +676,8 @@ function labelOrRaw(prefix: string, key: string): string {
               </div>
 
               <a
-                v-if="item.url"
-                :href="item.url"
+                v-if="safeHttpUrl(item.url)"
+                :href="safeHttpUrl(item.url)"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="relative text-3xs font-mono text-[var(--ink-3)] hover:text-[var(--accent)] inline-flex items-center gap-1 transition-colors px-1 -mx-1 py-1 -my-1 shrink-0 whitespace-nowrap"

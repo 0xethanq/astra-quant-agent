@@ -121,6 +121,12 @@ watch(() => route.path, () => {
   stageRef.value?.scrollTo({ top: 0 });
   adminScrolled.value = false;
 });
+
+watch(() => auth.isAuthenticated, (ok) => {
+  if (!ok && route.path !== '/admin/login') {
+    void router.replace('/admin/login');
+  }
+});
 </script>
 
 <template>

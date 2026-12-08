@@ -112,6 +112,8 @@ function go(path: string) {
       id="dashboard-sidebar"
       class="flex flex-col shrink-0 border-e transition-transform duration-200 z-50 select-none fixed inset-y-0 left-0 w-[var(--w-sidebar)] md:hidden"
       :class="mobileNavOpen ? 'translate-x-0' : '-translate-x-full'"
+      :inert="!mobileNavOpen"
+      :aria-hidden="!mobileNavOpen"
       style="background-color: var(--surface-sidebar); border-color: var(--line-2)"
     >
       <!-- 品牌头部 -->

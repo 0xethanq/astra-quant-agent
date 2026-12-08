@@ -426,8 +426,19 @@ class TraderFacadeWiringTest(unittest.TestCase):
         impl = _ast.get_source_segment(path.read_text(encoding="utf-8"), node)
         self.assertIsNotNone(impl)
         self.assertIn("hard_stop_hit = protection_signals(", impl)
-        self.assertEqual(impl.count("ratcheted_trailing_stop("), 2,
-                         "长/空两个分支都必须走新模块")
+        has_direct_dual_calls = impl.count("ratcheted_trailing_stop(") == 2
+        uses_shared_kernel = (
+            "evaluate_managed_exit_step(" in impl
+            and "ratchet_fn=ratcheted_trailing_stop" in impl
+        )
+        self.assertTrue(
+            has_direct_dual_calls or uses_shared_kernel,
+            "长/空两个分支都必须走新模块或统一委托给 evaluate_managed_exit_step(..., ratchet_fn=ratcheted_trailing_stop)",
+        )
+        if uses_shared_kernel:
+            kernel_src = (path.parent / "managed_exit_kernel.py").read_text(encoding="utf-8")
+            self.assertIn("from scripts.trader.protection import ratcheted_trailing_stop as _default_ratchet", kernel_src)
+            self.assertIn("dynamic_floor_sl, stage_desc = fn(", kernel_src)
         ledger_calls = [
             call for call in _ast.walk(node)
             if isinstance(call, _ast.Call) and getattr(call.func, "id", None) == "record_trade"

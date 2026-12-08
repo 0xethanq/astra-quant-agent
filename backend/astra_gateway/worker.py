@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event, Thread
 
+from astra_backend.config import resolve_data_dir
 from astra_backend.file_locks import NonBlockingFileLock
 from astra_gateway.channels import NotificationChannelAdapter
 from astra_gateway.publisher import DB_PATH
@@ -18,10 +19,11 @@ from astra_gateway.store import GatewayStore
 ROOT = Path(__file__).resolve().parents[1]
 from astra_gateway.pidfile import PID_FILE
 
-LOCK_FILE = ROOT / "data" / ".astra_gateway.lock"
+DATA_DIR = resolve_data_dir(ROOT)
+LOCK_FILE = DATA_DIR / ".astra_gateway.lock"
 
 #: Worker 调度循环存活心跳文件（每轮更新时间戳，供容器健康检查判定调度是否停滞）
-HEARTBEAT_FILE = ROOT / "data" / ".astra_gateway_heartbeat"
+HEARTBEAT_FILE = DATA_DIR / ".astra_gateway_heartbeat"
 
 #: 心跳写入失败只报第一次，避免磁盘故障时每秒钟刷一条日志。
 _heartbeat_failed_once = False
@@ -170,7 +172,23 @@ def run() -> None:
         if x_token:
             from scripts.news.event_sources import run_x_stream
 
-            stream_thread = Thread(target=run_x_stream, args=(stream_stop, x_token), name="astra-news-x", daemon=True)
+            def _supervised_x_stream() -> None:
+                backoff = 5.0
+                while not stream_stop.is_set():
+                    started_at = time.time()
+                    try:
+                        run_x_stream(stream_stop, x_token)
+                        if stream_stop.is_set():
+                            break
+                        log(f"x_stream exited unexpectedly; restarting in {int(backoff)}s")
+                    except Exception as exc:
+                        log(f"x_stream crashed ({type(exc).__name__}: {exc}); restarting in {int(backoff)}s")
+                    if time.time() - started_at > 60.0:
+                        backoff = 5.0
+                    stream_stop.wait(backoff)
+                    backoff = min(60.0, backoff * 2.0)
+
+            stream_thread = Thread(target=_supervised_x_stream, name="astra-news-x", daemon=True)
             stream_thread.start()
         try:
             while RUNNING:

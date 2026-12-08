@@ -25,12 +25,13 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+from astra_backend.config import resolve_data_dir
 from astra_backend.editions import active_venue
 from astra_backend.file_locks import NonBlockingFileLock
 from scripts.news.events import NewsEventStore, WAKE_MS, assets_for_instruments, qualifying_wakeups
 from scripts.trader.trigger_scanner import scan_factor_triggers
 
-DATA_DIR = ROOT / "data"
+DATA_DIR = resolve_data_dir(ROOT)
 SENTINEL_LOCK_FILE = DATA_DIR / ".event_sentinel.lock"
 TRADER_LOCK_FILE = DATA_DIR / ".ai_factor_trader.lock"
 SENTINEL_STATE_FILE = DATA_DIR / "event_sentinel_state.json"
@@ -286,17 +287,15 @@ def run_event_sentinel(
     if spawn_trader_fn is not None:
         spawn_trader_fn(reason, child_env)
     else:
-        TRADER_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with TRADER_LOG.open("ab") as output:
-            subprocess.Popen(
-                [sys.executable, "-u", str(TRADER_SCRIPT)],
-                env=child_env,
-                cwd=str(ROOT),
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                start_new_session=os.name == "posix",
-            )
+        from astra_gateway.store import GatewayStore
+
+        gw_db = (st_p.parent / "gateway.db") if state_path is not None else (DATA_DIR / "gateway.db")
+        wakeup_payload = {
+            "reason": reason,
+            "news_revisions": child_env.get("ASTRA_NEWS_WAKE_REVISIONS", ""),
+            "requested_at": now_ts,
+        }
+        GatewayStore(gw_db).set_state("wakeup.trader.pending", json.dumps(wakeup_payload, ensure_ascii=False))
     wakeup_history.append(now_ts)
     last_wakeup_ts = now_ts
     _save_state({"last_result": "woken", "last_reason": reason})

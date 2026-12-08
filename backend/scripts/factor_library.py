@@ -33,10 +33,7 @@ from scripts.factors.defaults import build_default_factors
 from scripts.factors.scoring import score_composite_alpha
 from scripts.factors.candles_15m import compute_15m_indicators, mark_15m_missing
 from scripts.factors import okx_quant_factors as qf
-try:
-    from scripts.factors.regime import classify_market_regime, compute_pool_macro_overlay
-except ImportError:
-    from factors.regime import classify_market_regime, compute_pool_macro_overlay
+from scripts.factors.regime import classify_market_regime, compute_pool_macro_overlay
 from concurrent.futures import ThreadPoolExecutor
 
 _BJ = timezone(timedelta(hours=8))
@@ -49,8 +46,8 @@ WORKSPACE_DIR = str(_PROJECT_ROOT)
 DATA_DIR = os.environ.get("ASTRA_DATA_DIR") or os.path.join(WORKSPACE_DIR, "data")
 FACTOR_LIB_CACHE_FILE = os.path.join(DATA_DIR, "factor_library_snapshot.json")
 
-from instrument_pool import load_instruments
-from market_data_service import fetch_orderbook_depth, fetch_indicators_batch, fetch_ticker, fetch_tickers_bulk, fetch_funding_rate, fetch_candles
+from scripts.instrument_pool import load_instruments
+from scripts.market_data_service import fetch_orderbook_depth, fetch_indicators_batch, fetch_ticker, fetch_tickers_bulk, fetch_funding_rate, fetch_candles
 
 _ORIG_FETCH_INDICATORS_BATCH = fetch_indicators_batch
 TARGET_INSTRUMENTS = load_instruments()

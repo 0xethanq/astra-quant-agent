@@ -77,6 +77,12 @@ export const zhRadar = {
     blocked: '已拦截',
     failed: '执行失败',
   },
+  posAction: {
+    updateSl: '保本移损',
+    closeMarket: '市价平仓',
+    hold: '顺势持有',
+    scaleOut: '分批锁利',
+  },
   execution: {
     title: "入场执行",
     noRecords: "该周期暂无可核验的入场执行记录",

@@ -117,22 +117,23 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const logs = computed(() => [...(data.value?.logs || [])].reverse())
   const isStale = computed(() => data.value?.is_stale ?? false)
 
-  // Actions: in-flight 互斥 + 递增 seq 防慢响应乱序覆盖，页面隐藏时暂停轮询
-  let _inflight = false
+  // Actions: in-flight 引用计数 + 递增 seq 防慢响应乱序覆盖，页面隐藏时暂停轮询
+  let _inflightCount = 0
   let _seq = 0
   let _lastAppliedSeq = 0
   async function fetchDashboard(silent = false) {
-    if (_inflight && silent) return
-    _inflight = true
+    if (_inflightCount > 0 && silent) return
+    _inflightCount++
     const mySeq = ++_seq
     if (!silent) {
       isRefreshing.value = true
+      loading.value = true
     }
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timer = ac ? setTimeout(() => ac.abort(), 15000) : null
     try {
       const resp = await fetch(`/api/all?_t=${Date.now()}`, {
-        headers: {
-          'Accept-Encoding': 'gzip, deflate, br',
-        },
+        ...(ac ? { signal: ac.signal } : {}),
       })
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}: ${resp.statusText}`)
@@ -150,8 +151,11 @@ export const useDashboardStore = defineStore('dashboard', () => {
       error.value = err.message || t('common.dashboardLoadFailed')
       isConnected.value = false
     } finally {
-      _inflight = false
-      loading.value = false
+      if (timer) clearTimeout(timer)
+      _inflightCount = Math.max(0, _inflightCount - 1)
+      if (_inflightCount === 0) {
+        loading.value = false
+      }
       if (!silent) {
         setTimeout(() => {
           isRefreshing.value = false

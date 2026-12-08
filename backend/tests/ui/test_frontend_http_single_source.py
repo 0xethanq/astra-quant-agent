@@ -223,6 +223,10 @@ class FrontendGateTest(unittest.TestCase):
     @staticmethod
     def _run(cmd, timeout=300):
         exe = FRONTEND / "node_modules" / ".bin" / cmd[0]
+        if os.name == "nt":
+            cmd_exe = exe.with_suffix(".cmd")
+            if cmd_exe.exists():
+                exe = cmd_exe
         if not exe.exists():
             raise unittest.SkipTest(f"{exe} 不存在（前端依赖未安装）")
         _guard_offline()
@@ -243,14 +247,14 @@ class FrontendGateTest(unittest.TestCase):
                          f"vite build 失败:\n{(r.stdout + r.stderr)[-2500:]}")
 
     def test_package_json_declares_typecheck_and_test_scripts(self):
-        """CI 任务补齐了脚本；这里把新契约钉成事实。
+        """CI 任务补齐了脚本（含 zero-new-dep lint / typecheck / test）；这里把新契约钉成事实。
 
         本条**不是**要求脚本缺席（旧版本曾把"没有 typecheck 脚本"钉成现状），
         而是确保后续删除/改名脚本时必须同步更新本文件的说明与 CI 配置。
         """
         pkg = json.loads(_read(FRONTEND / "package.json"))
         scripts = pkg.get("scripts", {})
-        self.assertEqual(sorted(scripts), ["build", "dev", "preview", "test", "typecheck"],
+        self.assertEqual(sorted(scripts), ["build", "dev", "lint", "preview", "test", "typecheck"],
                          f"package.json scripts 变化了: {sorted(scripts)} —— "
                          f"请同步更新 FrontendGateTest 的说明与 .github/workflows/ci.yml")
         self.assertEqual(pkg.get("engines", {}).get("node"), ">=24",

@@ -24,6 +24,7 @@ const toast = useToast();
 const formValues = reactive<Record<string, number | boolean>>({});
 const confirmPhrase = ref('');
 const previewResult = ref<any>(null);
+const previewError = ref('');
 const previewing = ref(false);
 const saving = ref(false);
 const applyingSuiteId = ref('');
@@ -68,7 +69,7 @@ const isPhraseInvalid = computed(() => {
 
 const canSave = computed(() => {
   if (!props.isSuperadmin || saving.value || previewing.value || !Object.keys(changedValues.value).length) return false;
-  if (previewResult.value && previewResult.value.valid === false) return false;
+  if (previewError.value || !previewResult.value || previewResult.value.valid === false) return false;
   if (requiresHighRiskPhrase.value) {
     return confirmPhrase.value.trim().toUpperCase() === expectedPhrase.value.toUpperCase();
   }
@@ -87,6 +88,7 @@ watch(
     if (previewTimer) clearTimeout(previewTimer);
     previewing.value = false;
     previewResult.value = null;
+    previewError.value = '';
     confirmPhrase.value = '';
   },
   { immediate: true },
@@ -113,6 +115,7 @@ function updateDisplayValue(param: any, rawInput: string) {
 function schedulePreview() {
   if (previewTimer) clearTimeout(previewTimer);
   const sequence = ++previewSequence;
+  previewError.value = '';
   previewing.value = true;
   previewTimer = setTimeout(() => {
     void runPreview(sequence);
@@ -125,9 +128,15 @@ async function runPreview(sequence: number) {
       method: 'POST',
       body: JSON.stringify({ values: changedValues.value }),
     });
-    if (sequence === previewSequence) previewResult.value = result;
-  } catch {
-    if (sequence === previewSequence) previewResult.value = null;
+    if (sequence === previewSequence) {
+      previewResult.value = result;
+      previewError.value = '';
+    }
+  } catch (e: any) {
+    if (sequence === previewSequence) {
+      previewResult.value = null;
+      previewError.value = e?.message || t('common.networkRetry');
+    }
   } finally {
     if (sequence === previewSequence) previewing.value = false;
   }
@@ -269,6 +278,7 @@ async function saveRisk() {
             <BaseSegmented
               :modelValue="currentOrderMode"
               :options="orderModeOptions"
+              :disabled="!isSuperadmin || switchingOrderMode"
               :label="t('admin.strategy.kpiOrderMode')"
               @update:modelValue="handleOrderModeChange"
             />
@@ -323,6 +333,7 @@ async function saveRisk() {
           {{ t('admin.strategy.riskMacroEntryEffective', undefined, { value: macroEntryConfidence }) }}
         </p>
         <ConfidenceTierPreview :tiers="tierPlan" />
+        <p v-if="previewError" role="alert" class="st-err-line">{{ previewError }}</p>
         <p v-if="previewResult?.error" role="alert" class="st-err-line">{{ previewResult.error }}</p>
         <ul v-if="(activeAudit?.issues || []).length" class="st-issue-list">
           <li v-for="iss in activeAudit.issues" :key="iss.code">

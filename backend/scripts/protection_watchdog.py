@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+from astra_backend.config import resolve_data_dir
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.file_locks import NonBlockingFileLock
 from astra_backend.math_utils import safe_float
@@ -35,7 +36,7 @@ from scripts.trader.cloud_protection import (
 )
 from scripts.trader.venue_protection import DEFAULT_RENEW_WITHIN_S, _expiry
 
-DATA_DIR = ROOT / "data"
+DATA_DIR = resolve_data_dir(ROOT)
 WATCHDOG_LOCK_FILE = DATA_DIR / ".protection_watchdog.lock"
 TRADER_LOCK_FILE = DATA_DIR / ".ai_factor_trader.lock"
 WATCHDOG_STATE_FILE = DATA_DIR / "protection_watchdog_state.json"
@@ -446,14 +447,21 @@ def run_protection_watchdog(
         tp_cov = sum(sz for _, sz, _ in tp_legs.values())
         sl_cov = sum(sz for _, sz, _ in sl_legs.values())
         threshold = pos_sz * 0.999
+        trailing_sl = safe_float((tracker or {}).get("trailingStopPx"), 0.0)
+        sl_drifted = False
+        if trailing_sl > 0 and sl_legs:
+            if pos_side == "long":
+                sl_drifted = any(px < trailing_sl * 0.9985 for px, _, _ in sl_legs.values())
+            else:
+                sl_drifted = any(px > trailing_sl * 1.0015 for px, _, _ in sl_legs.values())
 
-        if sl_cov < threshold or tp_cov < threshold:
+        if sl_cov < threshold or tp_cov < threshold or sl_drifted:
             tp_px, sl_px, tp1_px = _resolve_tp_sl_targets(tracker, pos_algos, pos_side)
             if tracker is None and (tp_px <= 0 or sl_px <= 0):
                 plan = _filled_entry_plan(intents, pos, pos_side, account, okx_rest_mod, now_ts)
                 tp_px = tp_px or safe_float(plan.get("take_profit"), 0.0)
                 sl_px = sl_px or safe_float(plan.get("stop_loss"), 0.0)
-            if sl_px > 0 and (sl_cov < threshold or tp_px > 0):
+            if sl_px > 0 and (sl_cov < threshold or tp_px > 0 or sl_drifted):
                 ok, detail = _call_ensure_protection(
                     ensure_fn,
                     inst_id,

@@ -672,7 +672,7 @@ def place_algo_oco(
     if tp_num <= 0 and sl_num <= 0:
         raise ValueError("place_algo_oco requires tp_trigger_px and/or sl_trigger_px")
 
-    # Determine partial sized leg vs full-position auto_size/close
+    # Determine partial sized leg vs full-position auto_size/close (fail-closed if lookup fails)
     req_sz = int(round(safe_float(size, 0.0)))
     partial_sz: int | None = None
     if req_sz > 0:
@@ -681,12 +681,14 @@ def place_algo_oco(
                 p for p in positions(inst_id=target, env=selected)
                 if str(p.get("posSide") or "net").lower() in {pside, "net"}
             ]
-            if matching_pos:
-                pos_contracts = int(round(safe_float(matching_pos[0].get("pos"), 0.0)))
-                if 0 < req_sz < pos_contracts:
-                    partial_sz = req_sz
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(
+                f"Gate positions() lookup failed for {target} ({pside}) with requested size={req_sz}: {exc}"
+            ) from exc
+        if matching_pos:
+            pos_contracts = int(round(safe_float(matching_pos[0].get("pos"), 0.0)))
+            if 0 < req_sz < pos_contracts:
+                partial_sz = req_sz
 
     pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "single"
     placed = adapter.attach_protective_orders(
@@ -701,6 +703,20 @@ def place_algo_oco(
     )
     sl_id = str(placed.get("sl") or "")
     tp_id = str(placed.get("tp") or "")
+    if tp_num > 0 and sl_num > 0 and not (sl_id and tp_id):
+        stray_id = sl_id or tp_id
+        if stray_id:
+            try:
+                cancel_algo_orders(stray_id, inst_id=target, env=selected)
+            except Exception:
+                pass
+        raise RuntimeError(
+            f"Gate OCO incomplete for {target} ({pside}): expected both SL and TP legs, got sl={sl_id!r}, tp={tp_id!r}"
+        )
+    if (tp_num > 0 and not tp_id) or (sl_num > 0 and not sl_id):
+        raise RuntimeError(
+            f"Gate protective leg missing for {target} ({pside}): sl={sl_id!r}, tp={tp_id!r}"
+        )
     algo_id = f"{sl_id}|{tp_id}" if (sl_id and tp_id) else (sl_id or tp_id)
     return [{
         "algoId": algo_id,
