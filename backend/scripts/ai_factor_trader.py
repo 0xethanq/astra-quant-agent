@@ -1232,8 +1232,16 @@ def execute_portfolio():
         restriction_label = "开仓总闸暂停"
     _cadence_throttled = False
     if not session_restricted:
+        from scripts.trader.confidence_sizing import confidence_tier_plan
+
+        if confidence_tier_plan():
+            from scripts.risk_constants import trading_parameter
+
+            cadence = int(trading_parameter("ASTRA_AI_DECISION_INTERVAL_MINUTES"))
+        else:
+            cadence = strategy["cadence_minutes"] if strategy else None
         _cadence_skip, _cadence_msg = _should_throttle_ai_cadence(
-            **({"cadence_minutes": strategy["cadence_minutes"]} if strategy else {}))
+            **({"cadence_minutes": cadence} if cadence is not None else {}))
         if _cadence_skip:
             print(_cadence_msg)
             session_restricted = True

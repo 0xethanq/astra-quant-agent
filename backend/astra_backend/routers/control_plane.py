@@ -139,6 +139,8 @@ def get_control_plane_state(
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
 
+    from scripts.trader.confidence_sizing import confidence_tier_plan
+
     r_values = risk_config.current_values()
     raw_sess = load_trading_session()
     norm_sess, sess_errs = normalize_session(raw_sess)
@@ -193,7 +195,8 @@ def get_control_plane_state(
             "values": r_values,
             "process_values": risk_config.process_values(),
             "file_vs_process": risk_config.file_vs_process_diff(),
-            "risk_audit": risk_config.audit_risk_consistency(r_values),
+            "risk_audit": risk_config.audit_risk_consistency(r_values, order_mode=settings.order_mode),
+            "confidence_tier_plan": confidence_tier_plan(r_values),
             "macro_counter_entry_confidence": (
                 risk_config.macro_counter_min_confidence(r_values) if r_values["ASTRA_MACRO_COUNTER_FILTER"] else None
             ),
@@ -398,6 +401,8 @@ def control_plane_risk_preview(
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
 
+    from scripts.trader.confidence_sizing import confidence_tier_plan
+
     before = risk_config.current_values()
     patch: dict[str, Any] = {}
     if payload.suite_id:
@@ -419,7 +424,8 @@ def control_plane_risk_preview(
         error = str(exc)
 
     high_risk = risk_config.high_risk_changes(patch)
-    audit = risk_config.audit_risk_consistency(normalized)
+    order_mode = risk_config.suite_order_mode(payload.suite_id) or settings.order_mode
+    audit = risk_config.audit_risk_consistency(normalized, order_mode=order_mode)
     changed = [
         {"key": k, "before": before.get(k), "after": normalized.get(k)}
         for k in sorted(patch)
@@ -433,6 +439,8 @@ def control_plane_risk_preview(
         "high_risk_phrase": risk_config.HIGH_RISK_PHRASE if high_risk else "",
         "changed": changed,
         "preview_values": normalized,
+        "confidence_tier_plan": confidence_tier_plan(normalized) if valid else [],
+        "order_mode": order_mode,
         "macro_counter_entry_confidence": (
             risk_config.macro_counter_min_confidence(normalized) if normalized["ASTRA_MACRO_COUNTER_FILTER"] else None
         ),
@@ -482,7 +490,8 @@ def control_plane_risk_save(
         else ""
     )
 
-    update_env(env_updates)
+    suite_mode = risk_config.suite_order_mode(payload.suite_id)
+    update_env({**env_updates, **({"ASTRA_ORDER_MODE": suite_mode} if suite_mode else {})})
     refresh_settings()
     risk_config.reload_risk_constants()
     try:
@@ -503,6 +512,7 @@ def control_plane_risk_save(
             "suite": payload.suite_id or None,
             "snapshot_hash": snapshot_hash,
             "changed": {k: {"before": before.get(k), "after": float(v)} for k, v in env_updates.items()},
+            "order_mode": suite_mode,
         },
     )
     return {

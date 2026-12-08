@@ -631,6 +631,11 @@ class ConfigEffectMatrixTests(_Base):
 
     # key → 引擎执行点源码指纹（该键被真正消费的位置）
     ENFORCERS = {
+        **{key: ("scripts/trader/confidence_sizing.py", key) for key in (
+            "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED", "ASTRA_LOW_CONF_RISK_SCALE",
+            "ASTRA_MID_CONF_THRESHOLD", "ASTRA_HIGH_CONF_THRESHOLD",
+        )},
+        "ASTRA_TIME_DECAY_STOP_R": ("scripts/trader/position_exit.py", "ASTRA_TIME_DECAY_STOP_R"),
         "ASTRA_MAX_TOTAL_EXPOSURE_USDT": ("scripts/risk_constants.py", "MAX_TOTAL_EXPOSURE_USDT"),
         "ASTRA_MAX_LEVERAGE": ("scripts/risk_constants.py", "MAX_LEVERAGE"),
         "ASTRA_MIN_LEVERAGE": ("scripts/risk_constants.py", "MIN_LEVERAGE"),

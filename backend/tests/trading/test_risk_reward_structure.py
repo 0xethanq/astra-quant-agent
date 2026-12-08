@@ -79,8 +79,10 @@ class RiskRewardStructureTests(unittest.TestCase):
         """`env.example` 与代码默认值必须同口径（防"改一处漏一处"）。"""
         from scripts.risk_constants import DEFAULTS
         text = (ROOT / "env.example").read_text(encoding="utf-8")
-        self.assertIn(f"ASTRA_SCALE_OUT_TRIGGER_ATR={DEFAULTS['ASTRA_SCALE_OUT_TRIGGER_ATR']:.2f}", text)
-        self.assertIn(f"ASTRA_SCALE_OUT_RATIO={DEFAULTS['ASTRA_SCALE_OUT_RATIO']:.2f}", text)
+        from astra_backend.risk_config import suite_values
+        preset = suite_values("balanced")
+        self.assertIn(f"ASTRA_SCALE_OUT_TRIGGER_ATR={preset['ASTRA_SCALE_OUT_TRIGGER_ATR']:.2f}", text)
+        self.assertIn(f"ASTRA_SCALE_OUT_RATIO={preset['ASTRA_SCALE_OUT_RATIO']:.2f}", text)
 
     def test_no_risk_suite_reintroduces_the_inverted_setup(self):
         """将各套装应用到出厂设置后，分批止盈仍须满足首批收益与比例约束。"""

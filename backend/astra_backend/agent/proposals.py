@@ -137,12 +137,15 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
             return {"ok": True, "detail": "已重置全部风控参数为出厂基线"}
 
         merged: Dict[str, Any] = {}
-        if payload.get("suite_id") and not payload.get("values"):
+        if payload.get("suite_id") and "values" not in payload:
             merged.update(risk_config.suite_values(str(payload["suite_id"])))
         if isinstance(payload.get("values"), dict):
             merged.update(payload["values"])
         env_updates = risk_config.normalize(merged)
-        update_env(env_updates)
+        suite_mode = payload.get("order_mode")
+        if suite_mode and suite_mode != risk_config.suite_order_mode(payload.get("suite_id")):
+            raise ValueError("风控套件的委托订单模式无效")
+        update_env({**env_updates, **({"ASTRA_ORDER_MODE": suite_mode} if suite_mode else {})})
         refresh_settings()
         risk_config.reload_risk_constants()
         try:

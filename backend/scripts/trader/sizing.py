@@ -77,7 +77,7 @@ def size_for_stop_risk(
     one_r = min(ratio_r, cap_r) if cap_r > 0 else ratio_r
     if one_r <= 0:
         return 0.0, 0.0, 0.0
-    scale = max(0.05, float(risk_scale if risk_scale is not None else 1.0))
+    scale = max(0.0, float(risk_scale if risk_scale is not None else 1.0))
     risk_budget_usdt = one_r * scale
     risk_based_sz = risk_budget_usdt / (stop_dist * cv)
 

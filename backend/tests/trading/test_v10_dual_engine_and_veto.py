@@ -236,7 +236,7 @@ class DualEngineFeaturesAndSignalsTests(unittest.TestCase):
 
 
 class ChandelierExitAndMgmtTests(unittest.TestCase):
-    def test_pure_4h_chandelier_disables_scale_out_timestop_and_ratchet_cuts(self):
+    def test_pure_4h_chandelier_disables_scale_out_and_ratchet_but_applies_time_stop(self):
         ensure_calls = []
         sync_calls = []
         close_calls = []
@@ -337,7 +337,7 @@ class ChandelierExitAndMgmtTests(unittest.TestCase):
                 resolve_decision_attribution=lambda _i: ("single_model", None),
             )
         self.assertTrue(closed2)
-        self.assertIn("吊灯", status2)
+        self.assertEqual(status2, "时间止损")
         self.assertEqual(len(close_calls), 1)
         self.assertEqual(len(trade_records), 1)
         cd_mock.assert_not_called()

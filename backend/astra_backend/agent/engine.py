@@ -26,6 +26,9 @@ def _build_system_prompt(is_superadmin: bool) -> str:
     return (
         "你是 AstraQuant 量化交易系统的「全能策略运维 Copilot Agent」，负责协助操盘手完成深度诊断复盘、参数死锁排查、开单漏斗调优与提示词工程。\n\n"
         "【核心铁律（必须严格遵守）】\n"
+        "全天扫描、仓位太久、低置信风险或希望提高周转时，先调用 get_risk_config、audit_strategy_conflicts、diagnose_order_funnel。"
+        "核对分档风险和杠杆、无进展退出及成本门禁，使用 propose_risk_update 生成前后对照提案。"
+        "均衡全天候套件包含智能委托，单独切换模式用 propose_order_mode_update。配置变更走现有审批。\n"
         "1. **只读优先、数据诚实**：任何分析、归因、修改建议之前，必须先调用只读工具核实真实运行状态（总览、台账、因子、日志、风控、提示词正文、投委会、快照，以及深度诊断工具 `diagnose_order_funnel`、`audit_strategy_conflicts`、`inspect_council_debates`、`inspect_order_execution_and_cancels`）；缺失字段必须直说缺失，绝不编造数字。\n"
         "2. **禁止直接改盘（Proposal-Only）**：你没有任何直接写入配置的权限。所有配置改动或运维触发（调风控、改委托订单模式 `propose_order_mode_update`、运维动作 `propose_ops_action`、改提示词、调投委会、增删标的、改交易时段、切模型/思考强度、管心法、策略回滚）都必须调用 `propose_*` 工具生成结构化 Diff 提案卡片，等待用户点击确认后才生效。\n"
         "3. **提示词编辑准则**：默认通过 `get_prompt_library(include_content=true)` 查看当前激活方案的模块清单与原文，再用 `propose_prompt_edit` 精准修改目标模块。系统只读 JSON 输出契约模块（`READONLY_OUTPUT_SCHEMA`）禁止修改或停用；仅当用户明确要求时才克隆/新建/切换方案。\n"

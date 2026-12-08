@@ -273,7 +273,9 @@ def _canon_council_config(cfg: Any) -> Any:
 def canonical_package_projection(payload: Mapping[str, Any]) -> Dict[str, Any]:
     """归档包的规范化投影：只保留策略身份字段，剔除每次写入都会变化的易变字段。"""
     src = payload if isinstance(payload, Mapping) else {}
+    order_mode = src.get("order_mode")
     return {
+        **({"order_mode": order_mode} if order_mode in ("limit", "market", "smart") else {}),
         "prompt_config": _canon_prompt_config(src.get("prompt_config")),
         "evolution_memory": _canon_evolution_memory(src.get("evolution_memory")),
         "council_config": _canon_council_config(src.get("council_config")),
@@ -299,7 +301,7 @@ def package_restore_diff(archived_payload: Mapping[str, Any],
     archived = canonical_package_projection(archived_payload)
     current = canonical_package_projection(current_payload)
     bad: List[str] = []
-    for unit in ("prompt_config", "evolution_memory", "council_config"):
+    for unit in ("prompt_config", "evolution_memory", "council_config", "order_mode"):
         want = archived.get(unit)
         if not want:
             continue

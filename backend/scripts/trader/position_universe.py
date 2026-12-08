@@ -36,6 +36,13 @@ def collect_okx_position_payloads(all_factors: List[Dict[str, Any]],
         position_payload["takeProfitPx"] = tracker.get("takeProfitPx")
         position_payload["stage_desc"] = tracker.get("stage_desc", "")
         position_payload["atr"] = f.get("atr", 0.0)
+        if f.get("atr_1h"):
+            position_payload["atr_1h"] = f["atr_1h"]
+        for key in ("confidence_tier", "time_stop_mult", "real_entry_atr"):
+            if key in tracker:
+                position_payload[key] = tracker[key]
+        if tracker.get("market_regime"):
+            position_payload["entry_regime"] = tracker["market_regime"]
         if f.get("ctVal") is not None and "ctVal" not in position_payload:
             position_payload["ctVal"] = f["ctVal"]
         if tracker.get("entryTs"):
@@ -51,8 +58,6 @@ def collect_okx_position_payloads(all_factors: List[Dict[str, Any]],
             position_payload["protectionStatus"] = "fully_protected"
         if isinstance(tracker.get("thesis_card"), dict):
             position_payload["thesis_card"] = tracker["thesis_card"]
-            if tracker.get("market_regime"):
-                position_payload["entry_regime"] = tracker.get("market_regime")
             if tracker.get("entry_score") is not None:
                 position_payload["entry_score"] = tracker.get("entry_score")
             if f.get("market_regime"):

@@ -118,6 +118,7 @@ def compute_thesis_drift(
 
     hold_hours: Optional[float] = None
     entry_ts_raw = _opt_num(pos.get("entryTs")) or _opt_num(pos.get("open_ts_ms"))
+    entry_sec = 0.0
     if entry_ts_raw and entry_ts_raw > 0:
         entry_sec = entry_ts_raw / 1000.0 if entry_ts_raw > 1e12 else entry_ts_raw
         now_sec = (float(as_of_ms) / 1000.0) if as_of_ms else time.time()
@@ -163,12 +164,22 @@ def compute_thesis_drift(
         else None
     )
 
+    from scripts.trader.holding_health import holding_health
+
+    health = holding_health(
+        {**pos, "entryPx": entry_px, "initialStopPx": init_sl, "entryTs": entry_sec},
+        mark=cur_px or 0.0, is_long=side == "long",
+        now=(float(as_of_ms) / 1000.0) if as_of_ms else time.time(),
+        atr_1h=_opt_num(pkg_d.get("atr_1h")) or 0.0,
+    )
     if (structure_1h_flipped and cvd_flipped) or (dist_to_stop_atr is not None and dist_to_stop_atr <= 0.25):
         severity = "INVALIDATED"
     elif (
         structure_1h_flipped
         or cvd_flipped
         or regime_migrated
+        or health["position_stagnation"]
+        or health["adverse_reversal_warning"]
         or (give_back_r is not None and give_back_r >= 0.65)
     ):
         severity = "WARNING"
@@ -182,6 +193,11 @@ def compute_thesis_drift(
         "mae_r": mae_r,
         "give_back_r": give_back_r,
         "hold_hours": hold_hours,
+        "max_hold_hours": health["max_hold_hours"],
+        "position_stagnation": health["position_stagnation"],
+        "time_stop_due": health["time_stop_due"],
+        "adverse_reversal_warning": health["adverse_reversal_warning"],
+        "profit_giveback_warning": health["profit_giveback_warning"],
         "dist_to_stop_atr": dist_to_stop_atr,
         "entry_regime": entry_regime,
         "current_regime": current_regime,
@@ -435,6 +451,10 @@ def render_snapshot_delta_section(snapshot: Dict[str, Any]) -> str:
             flags.append(f"体制迁移({drift.get('entry_regime')}→{drift.get('current_regime')})")
         if drift.get("dist_to_stop_atr") is not None:
             flags.append(f"距止损={drift['dist_to_stop_atr']}ATR")
+        if drift.get("position_stagnation"):
+            flags.append(f"无推进 {drift.get('hold_hours')}h / {drift.get('max_hold_hours')}h")
+        if drift.get("adverse_reversal_warning"):
+            flags.append(f"不利变动 {drift.get('unrealized_r')}R")
         if drift.get("give_back_r") is not None and drift["give_back_r"] >= 0.65:
             flags.append(f"利润回吐={drift['give_back_r']}R")
         lines.append(f"- [{sev}] {iid}({drift.get('side', '--')}): " + ", ".join(flags))

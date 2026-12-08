@@ -856,7 +856,8 @@ def _tool_audit_strategy_conflicts(_args: Dict[str, Any]) -> Dict[str, Any]:
     from scripts.prompt_library import active_profile
 
     r_values = risk_config.current_values()
-    risk_audit = risk_config.audit_risk_consistency(r_values)
+    order_mode = (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower()
+    risk_audit = risk_config.audit_risk_consistency(r_values, order_mode=order_mode)
     conflicts: List[Dict[str, Any]] = [
         {
             "category": "risk",
@@ -869,7 +870,6 @@ def _tool_audit_strategy_conflicts(_args: Dict[str, Any]) -> Dict[str, Any]:
         for item in (risk_audit.get("issues") or [])
     ]
 
-    order_mode = (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower()
     ttl = float(r_values.get("ASTRA_LIMIT_ORDER_TTL_MINUTES", 90))
     drift = float(r_values.get("ASTRA_LIMIT_ORDER_DRIFT_ATR", 1.2))
     if order_mode == "limit" and (ttl <= 60 or drift <= 0.8):
@@ -1104,8 +1104,53 @@ def build_proactive_insights() -> Dict[str, Any]:
             "title": "近期决策漏斗零开仓信号",
             "detail": f"{hrs_txt}最近 {funnel_res.get('cycles_analyzed', 0)} 轮共 {total_slots} 个决策槽位全部输出 WAIT。",
             "metric": f"0/{total_slots} entries",
-            "suggested_prompt": "系统近期很难开单，请诊断开单漏斗与取消原因，并帮我优化为高频活跃策略配置",
+            "suggested_prompt": "系统近期很难开单，请检查入场漏斗、撤单与成本原因，再用当前分档预览评估是否可增加试探档机会",
         })
+
+    from astra_backend.math_utils import safe_float
+    from scripts.trader.holding_health import holding_health
+
+    account_view = _tool_get_live_account_and_positions({})
+    tracker_rows = _read_data_json("position_trackers.json", {})
+    stalled: list[str] = []
+    now = datetime.now(timezone.utc).timestamp()
+    if isinstance(tracker_rows, dict):
+        for position in account_view.get("positions") or []:
+            inst_id = position.get("instId") or position.get("inst_id")
+            side = position.get("posSide") or position.get("pos_side") or position.get("side")
+            tracker = tracker_rows.get(f"{inst_id}_{side}")
+            if not isinstance(tracker, dict) or side not in {"long", "short"}:
+                continue
+            health = holding_health(
+                tracker, mark=safe_float(position.get("mark_price") or position.get("markPx")),
+                is_long=side == "long", now=now,
+            )
+            if health["position_stagnation"]:
+                stalled.append(f"{inst_id} {side} · {health['hold_hours']:.1f}/{health['max_hold_hours']:g}h")
+    if stalled:
+        insights.append({
+            "id": "holding_stagnation", "severity": "warning", "category": "risk",
+            "title": f"{len(stalled)} 笔持仓已进入无进展警戒期",
+            "detail": "；".join(stalled),
+            "metric": str(len(stalled)),
+            "suggested_prompt": "请复盘滞涨持仓的初始风险、已持仓时长和价格推进，评估当前分档超时与半程收紧参数。",
+        })
+
+    recent = _tool_get_trade_performance_and_ledger({"limit": 15}).get("recent_closed_trades") or []
+    if len(recent) >= 10:
+        hard_stops = sum(row.get("exit_cause") == "hard_stop" for row in recent)
+        givebacks = [safe_float(row["give_back_r"]) for row in recent if row.get("give_back_r") is not None]
+        avg_giveback = sum(givebacks) / len(givebacks) if givebacks else None
+        if hard_stops / len(recent) > 0.55 or (len(givebacks) >= 5 and avg_giveback >= 0.65):
+            detail = f"最近 {len(recent)} 笔已平仓交易中，已归因为硬止损 {hard_stops} 笔。"
+            if avg_giveback is not None:
+                detail += f"有回吐数据的 {len(givebacks)} 笔平均回吐 {avg_giveback:.2f}R。"
+            insights.append({
+                "id": "holding_exit_review", "severity": "warning", "category": "risk",
+                "title": "近期硬止损或盈利回吐偏高", "detail": detail,
+                "metric": f"{hard_stops}/{len(recent)}",
+                "suggested_prompt": "请根据近 15 笔平仓数据区分硬止损与回吐，评估半程衰减及试探档风险，给出可预览的调参提案。",
+            })
 
     if summary.get("trading_paused"):
         insights.append({

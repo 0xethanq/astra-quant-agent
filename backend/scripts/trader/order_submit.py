@@ -371,6 +371,9 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
         raw_order_mode = "limit"
     elif exec_style in ("post_only_maker", "pullback_limit"):
         raw_order_mode = "limit"
+    elif exec_style == "market_ioc" and ctx.get("confidence_tier"):
+        # A tier can permit an IOC; configured order mode and the near-price guard still apply.
+        raw_order_mode = "limit" if os.getenv("ASTRA_ORDER_MODE", "limit").strip().lower() == "limit" else "smart"
     elif exec_style == "market_ioc":
         raw_order_mode = "market"
     else:
@@ -469,6 +472,9 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     )
     if not range_plan and exec_style == "post_only_maker":
         ord_type = "post_only"
+    if ctx.get("confidence_tier") and order_mode == "market" and ord_type != "ioc":
+        release_signal_reservation(_reservation, "智能委托缺少 IOC 围栏报价")
+        return False, "tier_ioc_quote_unavailable"
     if ord_type == "ioc":
         _atr_val = float(venue_ctx.get("atr") or 0.0) if isinstance(venue_ctx, dict) else 0.0
         _atr_pct = (_atr_val / _anchor_last) if (_atr_val > 0 and _anchor_last > 0) else 0.0
@@ -537,15 +543,21 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     # Final Non-Bypassable Verification: verify actual effective price, tp and sl
     from scripts.order_risk import validate_quote_geometry_and_rr
     action_type = "BUY_LONG" if pos_side == "long" else "SELL_SHORT"
-    if is_v2_range:
+    if ctx.get("confidence_tier") or is_v2_range:
         from scripts.brain.portfolio_v2 import compute_net_rr_and_edge_multiple, estimate_round_trip_cost_pct
 
+        final_style = "pullback_limit" if ord_type == "post_only" else "market_ioc"
+        cost = estimate_round_trip_cost_pct(final_style, spread_bps=_exec_spread_pct * 10_000)
+        net_rr, edge = compute_net_rr_and_edge_multiple(action_type, effective_px, effective_sl, effective_tp, cost)
+        if ctx.get("confidence_tier") and (net_rr < 1.2 or edge < 4.0):
+            release_signal_reservation(_reservation, "净盈亏比或成本倍数不足")
+            return False, "tier_net_edge_below_min"
+
+    if is_v2_range:
         reason = range_bracket_reason(range_setup, action_type, effective_px, effective_sl, effective_tp)
         crosses_book = effective_px >= _exec_ask if side == "buy" else effective_px <= _exec_bid
         if not reason and (crosses_book or not range_price_valid(range_setup, _anchor_last, target=effective_tp)):
             reason = "range_entry_no_longer_valid"
-        cost = estimate_round_trip_cost_pct("pullback_limit", spread_bps=_exec_spread_pct * 10_000)
-        net_rr, edge = compute_net_rr_and_edge_multiple(action_type, effective_px, effective_sl, effective_tp, cost)
         if not reason and (net_rr < 1.2 or edge < 4.0):
             reason = "range_net_edge_below_min"
         if reason:
@@ -611,9 +623,20 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     if _want_lever > 0:
         _want_lever = max(1.0, min(_want_lever, float(MAX_LEVERAGE or 20.0)))
         try:
-            okx_rest.set_leverage(inst_id, int(_want_lever), mgn_mode="cross",
-                                  pos_side=(pos_side or None))
+            leverage_rows = okx_rest.set_leverage(inst_id, int(_want_lever), mgn_mode="cross",
+                                                   pos_side=(pos_side or None))
+            if ctx.get("confidence_tier"):
+                confirmed = any(
+                    safe_float(row.get("lever") or row.get("cross_leverage_limit") or row.get("leverage"))
+                    == int(_want_lever)
+                    for row in (leverage_rows or []) if isinstance(row, dict)
+                )
+                if not confirmed:
+                    raise ValueError("交易所未确认请求的杠杆档位")
         except Exception as lev_exc:
+            if ctx.get("confidence_tier"):
+                release_signal_reservation(_reservation, "杠杆档位未确认")
+                return False, f"tier_leverage_not_confirmed: {lev_exc}"
             print(f"[杠杆落地] warn {inst_id} 设档至 {int(_want_lever)}x 失败，"
                   f"按账户现档发单（不影响 TP/SL 覆盖）: {lev_exc}")
 

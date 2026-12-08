@@ -211,6 +211,12 @@ def assemble_decision_cache(
         # 调用方（门面）负责把 `safe_float` curry 进去。这样既保持了
         # `validate_and_filter_decision` 的公开签名不变，也让本函数无需知道
         # 校验内部怎么取数。
+        if normalized_d_item.get("schema_version") == "llm_portfolio_v2":
+            from scripts.trader.confidence_sizing import apply_confidence_tier
+
+            normalized_d_item.update(apply_confidence_tier(
+                normalized_d_item, instrument_cap=safe_float(p.get("max_leverage")),
+            ))
         final_action, rejection_reason, rr = validate(
             p, normalized_d_item, active_inst_ids, active_position_sides,
         )
@@ -273,16 +279,17 @@ def assemble_decision_cache(
                 **({"thesis_card": thesis_card} if thesis_card else {}),
                 "summary_reason": rejection_reason or str(d_item.get("summary_reason") or d_item.get("reasoning") or "全市场矩阵综合评估中")[:120],
                 **{
-                    _dk: d_item[_dk]
+                    _dk: normalized_d_item[_dk]
                     for _dk in (
                         "dual_engine_setup", "trail_atr_mult", "atr_4h", "veto_verdict", "veto_risk_scale",
                         "initial_tp_plan", "initial_tp", "entry_guard",
                         "playbook", "portfolio_rank", "risk_weight_r", "execution_style",
+                        "confidence_tier", "requested_leverage", "requested_execution_style",
                         "net_rr_after_cost", "edge_cost_multiple", "evidence_refs",
                         "original_action", "entry_watch_guard", "breakout_level",
                         "schema_version", "cycle_id",
                     )
-                    if d_item.get(_dk) is not None
+                    if normalized_d_item.get(_dk) is not None
                 },
                 # 显式拆分决策来源与风控拦截状态，summary_reason 保留作为兼容展示摘要
                 "decision_source": "omitted" if inst_id in omitted_inst_ids else "model",

@@ -100,6 +100,9 @@ def scan_factor_triggers(
             "btc_volatility_spike",
             "thesis_invalidation",
             "shock_move_detected",
+            "position_stagnation",
+            "adverse_reversal_warning",
+            "profit_giveback_warning",
         ):
             return
         key = f"{inst_id}:{ttype}"
@@ -221,25 +224,15 @@ def scan_factor_triggers(
                     f"持仓体制迁移 {drift.get('entry_regime')}→{drift.get('current_regime')}",
                     "high",
                 )
-        # 盈利回吐告警：MFE >= 0.70R 且已从峰值回吐 >= 0.35R 时唤醒主脑动态止盈/紧跟止损
-        if isinstance(t_row, dict) and inst_id in by_inst:
-            ep = _sf(t_row.get("entryPx") or pos.get("avgPx"))
-            isl = _sf(t_row.get("initialStopPx"))
-            cur_px = _sf(by_inst[inst_id].get("price") or pos.get("markPx"))
-            r_den = abs(ep - isl) if (ep > 0 and isl > 0) else 0.0
-            if r_den > 0 and cur_px > 0:
-                is_long = "long" in side
-                hwm = _sf(t_row.get("highWaterMark") or ep)
-                lwm = _sf(t_row.get("lowWaterMark") or ep)
-                peak_r = ((hwm - ep) if is_long else (ep - lwm)) / r_den
-                cur_r = ((cur_px - ep) if is_long else (ep - cur_px)) / r_den
-                if peak_r >= 1.35 and (peak_r - cur_r) >= 0.65 and cur_r > 0.25:
-                    _emit(
-                        inst_id,
-                        "profit_giveback_warning",
-                        f"盈利峰值+{peak_r:.2f}R回吐至+{cur_r:.2f}R，唤醒评估落袋/锁利",
-                        "medium",
-                    )
+            if drift.get("position_stagnation"):
+                _emit(inst_id, "position_stagnation",
+                      f"持仓 {drift.get('hold_hours')}h 无推进，超时线 {drift['max_hold_hours']:g}h", "high")
+            if drift.get("adverse_reversal_warning"):
+                _emit(inst_id, "adverse_reversal_warning", f"持仓已回撤至 {drift['unrealized_r']:+.2f}R", "high")
+            if drift.get("profit_giveback_warning"):
+                _emit(inst_id, "profit_giveback_warning",
+                      f"盈利峰值 {drift['mfe_r']:+.2f}R 回吐至 {drift['unrealized_r']:+.2f}R",
+                      "high" if drift["unrealized_r"] <= 0.25 else "medium")
 
     watches_raw = (prev_state or {}).get("reversal_watch")
     watch_items: List[Dict[str, Any]] = []

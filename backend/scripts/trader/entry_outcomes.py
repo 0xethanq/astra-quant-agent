@@ -185,7 +185,7 @@ def resolve_position_entry_plan(inst_id, pos_side, position, *, account, intents
                     or abs(checked_ms - opened) > 120_000
                     or not same_fill(row.get("average_price"), row.get("filled_size"))):
                 continue
-            if row.get("strategy_version") or row.get("dual_engine_setup") or row.get("scenario_exit"):
+            if any(row.get(key) for key in ("confidence_tier", "strategy_version", "dual_engine_setup", "scenario_exit")):
                 return row
             # Older outcome rows did not carry the strategy. The cache must refer to this fill's decision.
             try:

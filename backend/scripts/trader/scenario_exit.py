@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from astra_backend.math_utils import safe_float
+from scripts.factors.closed_bars import select_closed_bars
 from scripts.factors.range_repricing import BAR_MS, RANGE_PLAYBOOK
 
 
@@ -24,8 +25,9 @@ def scenario_exit_reason(tracker, bars, *, is_long, now_ms, mark, favorable_move
         target = safe_float(tracker.get("takeProfitPx"))
         if target > 0 and (mark >= target if is_long else mark <= target):
             return "箱体回归止盈"
-    if bars and opened_ms > 0:
-        stamp, _, _, _, close, *_ = bars[-1]
+    closed = select_closed_bars(bars, interval_ms=BAR_MS, as_of_ms=now_ms, limit=1)
+    if closed and opened_ms > 0:
+        stamp, _, _, _, close, *_ = closed[-1]
         close_ms = safe_float(stamp) + BAR_MS
         boundary = safe_float(rule.get("invalidation_price"))
         close = safe_float(close)
@@ -34,6 +36,6 @@ def scenario_exit_reason(tracker, bars, *, is_long, now_ms, mark, favorable_move
                 return "入场结构失效"
     if playbook == RANGE_PLAYBOOK and opened_ms > 0 and now_ms - opened_ms >= 4 * BAR_MS:
         initial_risk = abs(safe_float(tracker.get("entryPx")) - safe_float(tracker.get("initialStopPx")))
-        if initial_risk > 0 and favorable_move < initial_risk / 2:
+        if now_ms - opened_ms >= 8 * BAR_MS or (initial_risk > 0 and favorable_move < initial_risk / 2):
             return "箱体回归时间止损"
     return ""

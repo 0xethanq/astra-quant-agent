@@ -148,17 +148,21 @@ def restore_archived_policy(resolve_archive_file: Callable[..., Path], root: Pat
                 from astra_backend.council_manager import save_council_config
                 save_council_config(payload["council_config"])
 
-            # 4. Restore Risk Config（异常上抛由外层触发回滚并明确报错）
-            if (
-                "risk_config" in payload
-                and isinstance(payload["risk_config"], dict)
-                and payload["risk_config"]
-            ):
+            # Apply risk and order routing together so a suite can be rolled back atomically.
+            risk_values = payload.get("risk_config")
+            order_mode = payload.get("order_mode")
+            if risk_values or order_mode:
                 from astra_backend import risk_config
+                from astra_backend.config import refresh_settings
                 from astra_backend.settings_store import update_env
-                env_updates = risk_config.normalize(payload["risk_config"])
-                update_env(env_updates)
-                risk_config.reload_risk_constants()
+
+                env_updates = risk_config.normalize(risk_values) if isinstance(risk_values, dict) and risk_values else {}
+                if order_mode in ("limit", "market", "smart"):
+                    env_updates["ASTRA_ORDER_MODE"] = order_mode
+                if env_updates:
+                    update_env(env_updates)
+                    refresh_settings()
+                    risk_config.reload_risk_constants()
         finally:
             if sys_path_added and scripts_dir in sys.path:
                 try:

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfidenceTierPreview from '../strategy/ConfidenceTierPreview.vue';
 import { computed, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import {
@@ -318,6 +319,7 @@ function isBusy(target: string, itemId?: string): boolean {
               <strong>{{ riskAudit.min_risk_reward ?? ov.risk?.min_risk_reward ?? '—' }}</strong>
             </div>
           </div>
+          <ConfidenceTierPreview :tiers="inspector?.risk?.effective_engine_values?.confidence_tier_plan ?? []" />
           <ul v-if="(riskAudit.issues || []).length" class="ag-issue-list">
             <li v-for="iss in riskAudit.issues" :key="iss.code" class="ag-issue-item">
               <strong>{{ iss.title }}</strong>

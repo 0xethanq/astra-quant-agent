@@ -105,7 +105,7 @@ def admin_risk_get(equity: float | None = Query(default=None, description="可�
         "process_freshness": risk_config.process_freshness(),
         "file_vs_process": risk_config.file_vs_process_diff(),
         "engine_values": risk_config.effective_engine_values(equity),
-        "effect": "交易引擎每 15 分钟一个巡检周期；子进程启动时重新读取 .env，保存后下一周期自动生效，无需重启后台。",
+        "effect": "交易引擎每 15 分钟巡检。后台配置保存后从下一巡检周期生效，无需重启。",
     }
 
 
@@ -141,7 +141,8 @@ def admin_risk_update(payload: RiskConfigUpdate, x_astra_session: str | None = H
     except ValueError as exc:
         audit_record("risk.config.update", "failed", {"actor": actor["username"], "suite": payload.suite_id, "reason": str(exc)})
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    update_env(env_updates)
+    suite_mode = risk_config.suite_order_mode(payload.suite_id) if payload.suite_id else None
+    update_env({**env_updates, **({"ASTRA_ORDER_MODE": suite_mode} if suite_mode else {})})
     refresh_settings()
     risk_config.reload_risk_constants()
     try:
@@ -161,8 +162,9 @@ def admin_risk_update(payload: RiskConfigUpdate, x_astra_session: str | None = H
     return {
         "updated": sorted(env_updates.keys()),
         "applied_suite": payload.suite_id or None,
+        "order_mode": settings.order_mode,
         "values": risk_config.current_values(),
-        "effect": "已写入 .env；下一交易巡检周期（≤15 分钟）起对新开仓/加仓/时间止损全面生效，AI 主脑提示词中的风控口径同步对齐。",
+        "effect": "已保存交易设置。交易执行与主脑提示词从下一巡检周期读取新参数。",
     }
 
 

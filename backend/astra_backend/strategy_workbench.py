@@ -24,6 +24,7 @@ ONLINE_STRATEGY_MODE = "llm_portfolio_v2"
 ENTRY_V2_PLAN_FIELDS = (
     "playbook", "portfolio_rank", "risk_weight_r", "execution_style",
     "schema_version", "cycle_id", "decision_intent_id", "net_rr_after_cost", "edge_cost_multiple", "breakout_level",
+    "confidence_tier", "time_stop_mult", "real_entry_atr", "expected_horizon_hours",
 )
 
 

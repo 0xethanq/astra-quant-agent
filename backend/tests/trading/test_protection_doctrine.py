@@ -14,7 +14,7 @@ import unittest
 
 from scripts.trader.protection import (
     protection_signals, ai_tightens_stop, ratcheted_trailing_stop, close_fee,
-    EARLY_TIGHTEN_MIN_PROFIT_ATR, EARLY_TIGHTEN_BUFFER_ATR, EARLY_TIGHTEN_ATR_FLOOR_RATIO,
+    EARLY_TIGHTEN_MIN_PROFIT_ATR, EARLY_TIGHTEN_BUFFER_ATR,
 )
 
 
@@ -116,11 +116,8 @@ class AiTightensStopTest(unittest.TestCase):
             with self.subTest(val=val):
                 self.assertFalse(ai_tightens_stop({"suggested_sl_price": val}, self._pos()))
 
-    def test_non_numeric_stop_raises_instead_of_being_rejected(self):
-        """⚠️ **实测边界（如实记录）**：`suggested_sl_price` 是非数字串时会抛
-        `ValueError`（`float()` 转换失败），而不是保守返回 False。同上列为待议项，未擅自改。"""
-        with self.assertRaises(ValueError):
-            ai_tightens_stop({"suggested_sl_price": "abc"}, self._pos())
+    def test_non_numeric_stop_is_rejected(self):
+        self.assertFalse(ai_tightens_stop({"suggested_sl_price": "abc"}, self._pos()))
 
     def test_insufficient_profit_is_rejected(self):
         """浮盈不足 1.2x ATR ⇒ 不算「有意义的盈利」⇒ 不收紧。"""
@@ -134,14 +131,16 @@ class AiTightensStopTest(unittest.TestCase):
         near = 110.0 - (EARLY_TIGHTEN_BUFFER_ATR * 2.0) + 0.01
         self.assertFalse(ai_tightens_stop({"suggested_sl_price": near}, pos))
 
-    def test_atr_missing_falls_back_to_price_ratio(self):
-        """ATR 缺失 ⇒ 用地板比例（现价的 1.2%）兜底，而不是当成 0（那会让判定形同虚设）。"""
-        pos = {"posSide": "long", "markPx": 110.0, "avgPx": 100.0}
-        floor = 110.0 * EARLY_TIGHTEN_ATR_FLOOR_RATIO
-        self.assertGreater(floor, 0)
-        # 浮盈 10 远大于 1.2*floor；呼吸垫给足 ⇒ 接受
-        self.assertTrue(ai_tightens_stop(
-            {"suggested_sl_price": 110.0 - 0.7 * floor - 0.01}, pos))
+    def test_atr_missing_uses_initial_risk_and_refuses_if_both_are_missing(self):
+        pos = self._pos(atr=0)
+        self.assertFalse(ai_tightens_stop({"suggested_sl_price": 105}, pos))
+        self.assertTrue(ai_tightens_stop({"suggested_sl_price": 105}, {**pos, "initialStopPx": 96}))
+
+    def test_mature_loss_can_only_tighten_with_real_atr(self):
+        pos = self._pos(markPx=99, atr=8, atr_1h=0.5, trailingStopPx=97)
+        self.assertTrue(ai_tightens_stop({"suggested_sl_price": 98.5}, pos, allow_early_reduce=True))
+        self.assertFalse(ai_tightens_stop({"suggested_sl_price": 96}, pos, allow_early_reduce=True))
+        self.assertFalse(ai_tightens_stop({"suggested_sl_price": 98.8}, pos, allow_early_reduce=True))
 
     def test_short_real_tightening_is_accepted(self):
         pos = self._pos(posSide="short", markPx=90.0, avgPx=100.0)

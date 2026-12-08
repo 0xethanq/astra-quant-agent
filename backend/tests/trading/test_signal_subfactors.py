@@ -63,10 +63,9 @@ class VolumeFactorTest(_Base):
         self.assertEqual(self._score(macd_accel=0.5, macd_hist=0.5)[0], 0.6)
         self.assertEqual(self._score(macd_accel=-0.5, macd_hist=-0.5)[0], -0.6)
 
-    def test_obv_flow_both_directions(self):
-        self.assertEqual(self._score(obv_flow="BULL_FLOW")[0], 0.5)
-        self.assertEqual(self._score(obv_flow="BULL_ACCUMULATION")[0], 0.5)
-        self.assertEqual(self._score(obv_flow="BEAR_DISTRIBUTION")[0], -0.5)
+    def test_short_window_obv_is_neutral(self):
+        for label in ("BULL_FLOW", "BULL_ACCUMULATION", "BEAR_DISTRIBUTION"):
+            self.assertEqual(self._score(obv_flow=label)[0], 0.0)
 
     def test_volume_spike_candle_needs_the_matching_candle_direction(self):
         """放量**必须与 K 线方向同向**才计分（放量阳线加分、放量阴线减分）。"""
@@ -77,7 +76,10 @@ class VolumeFactorTest(_Base):
     def test_factors_sum(self):
         score, _, _ = self._score(macd_accel=0.5, macd_hist=0.5, obv_flow="BULL_FLOW",
                                   vol_ratio=1.25, is_bull_candle_15m=True)
-        self.assertEqual(score, 1.5, "0.6 + 0.5 + 0.4")
+        self.assertEqual(score, 1.0)
+        duplicated, _, _ = self._score(macd_accel=0.5, macd_hist=0.5,
+                                        trend_momentum={"macd_hist": 0.5, "macd_accel": 0.5})
+        self.assertEqual(duplicated, 0.6)
 
 
 class MeanReversionFactorTest(_Base):
@@ -150,19 +152,19 @@ class FactorResonanceTest(_Base):
         self.assertEqual(self._res(obi=25.0, obi_reliable=False), 0.0,
                          "不可信盘口不得贡献方向分")
         self.assertEqual(self._res(obi=-25.0), 0.0, "缺省（未标注可信）同样不采信")
-        self.assertEqual(self._res(vwap=-0.9), 0.2)
-        self.assertEqual(self._res(vwap=0.9), -0.2)
+        self.assertEqual(self._res(vwap=-0.9), 0.0)
+        self.assertEqual(self._res(vwap=0.9), 0.0)
         # ⚠️ 象限名取自 `classify_derivatives_quadrant()` 的词表
-        self.assertEqual(self._res(quadrant="SHORT_COVERING"), 0.3)
-        self.assertEqual(self._res(quadrant="LONG_LIQUIDATION"), -0.3)
+        self.assertEqual(self._res(quadrant="SHORT_COVERING"), -0.3)
+        self.assertEqual(self._res(quadrant="LONG_LIQUIDATION"), 0.0)
 
     def test_the_sub_factor_is_clamped_to_its_band(self):
         """全部触发同向堆叠也**不得**越过 ±1.5（区间是账目契约）。"""
         hot = self._res(hist=1.0, accel=0.5, cvd5=1e6, taker=1.2, obi=30.0,
-                        vwap=-1.0, quadrant="SHORT_COVERING")   # 0.6+0.4+0.3+0.2+0.3
-        self.assertEqual(hot, 1.5, "1.8 被夹到区间上限 1.5")
+                        obi_reliable=True, div="BULLISH")
+        self.assertEqual(hot, 1.5)
         cold = self._res(hist=-1.0, accel=-0.5, cvd5=-1e6, taker=0.8, obi=-30.0,
-                         vwap=1.0, quadrant="LONG_LIQUIDATION")
+                         obi_reliable=True, div="BEARISH")
         self.assertEqual(cold, -1.5)
 
     def test_missing_tiers_are_neutral_not_directional(self):

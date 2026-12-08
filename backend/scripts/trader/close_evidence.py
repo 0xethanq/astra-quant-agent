@@ -26,6 +26,7 @@ _EXIT_CAUSE_LABELS = (
     ("箱体回归止盈", "range_target"),
     ("时间止损", "time_stop"),
     ("阶梯锁利", "ratchet_lock"),
+    ("阶梯减险", "risk_cut"),
     ("4H吊灯", "chandelier_trail"),
     ("吊灯追踪", "chandelier_trail"),
     ("移动止盈", "momentum_tp"),

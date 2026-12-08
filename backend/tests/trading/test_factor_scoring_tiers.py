@@ -306,9 +306,9 @@ class SignalRecommendationTest(unittest.TestCase):
         score_composite_alpha(f_short)
         self.assertEqual(f_short["signal_recommendation"], "WAIT", "1H RSI<32 严禁地板追空")
 
-    def test_residual_24h_mean_reversion_is_symmetric(self):
-        self.assertAlmostEqual(_score(relative_strength={"residual_ret_24h_pct": -3.5}), 6.0, places=4)
-        self.assertAlmostEqual(_score(relative_strength={"residual_ret_24h_pct": 3.5}), -6.0, places=4)
+    def test_residual_24h_has_no_directional_weight(self):
+        for residual in (-3.5, 3.5):
+            self.assertEqual(_score(relative_strength={"residual_ret_24h_pct": residual}), 0.0)
 
     def test_extreme_long_crowding_blocks_only_the_long_side(self):
         """费率极端多头拥挤 ⇒ 封 `BUY_LONG`（不许顺势加码），但反拥挤的空单放行。"""

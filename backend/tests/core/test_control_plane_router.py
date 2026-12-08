@@ -217,6 +217,27 @@ class ControlPlaneRouterTests(unittest.TestCase):
             self.assertEqual(r_ok.json()["snapshot_hash"], "pkg_hash_99")
             snap_mock.assert_called()
 
+    def test_balanced_preview_matches_saved_tiers_and_switches_routing(self):
+        with patch.object(app_mod.admin_auth, "validate_session", side_effect=self._validate), \
+             patch("astra_backend.routers.control_plane.audit_record"), \
+             patch("astra_backend.routers.control_plane.sync_pool_leverage_caps"), \
+             patch("astra_backend.routers.control_plane._safe_auto_snapshot", return_value="before_balanced"):
+            base = "/api/v1/admin/control-plane/risk"
+            client = self.client
+            payload = {"suite_id": "balanced", "values": {"ASTRA_LOW_CONF_RISK_SCALE": 0.4}}
+            preview = client.post(f"{base}/preview", json=payload, headers=self._auth_headers("admin"))
+            self.assertEqual(preview.status_code, 200, preview.text)
+            body = preview.json()
+            self.assertTrue(body["valid"])
+            self.assertEqual(body["confidence_tier_plan"][0]["risk_scale_r"], 0.4)
+            self.assertEqual(body["order_mode"], "smart")
+            saved = client.post(f"{base}/save", json=payload, headers=self._auth_headers("superadmin"))
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json()["snapshot_hash"], "before_balanced")
+            self.assertEqual(os.environ["ASTRA_ORDER_MODE"], "smart")
+            state = client.get("/api/v1/admin/risk", headers=self._auth_headers("admin"))
+            self.assertEqual(state.json()["engine_values"]["confidence_tier_plan"], body["confidence_tier_plan"])
+
     def test_council_role_partial_patch_preserves_other_fields(self):
         def _save_council(cfg, **_kw):
             self.council_state = cfg

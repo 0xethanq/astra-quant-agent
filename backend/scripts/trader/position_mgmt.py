@@ -146,8 +146,17 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
         pinned_exit = tracker.get("strategy_exit_policy")
         _ch_4h = (pinned_exit == "chandelier" if pinned_exit else bool(tracker.get("dual_engine_setup")
                    or int(trading_parameter("ASTRA_CHANDELIER_4H_EXIT") or 0)))
+        from astra_backend.math_utils import safe_float
+        from scripts.trader.holding_health import holding_health
+
+        health = holding_health(
+            {**position, **tracker}, mark=current_px, is_long=pos_side == "long",
+            now=time.time(), atr_1h=safe_float(position.get("atr_1h")),
+        )
+        verified_risk = (health["position_stagnation"] or health["adverse_reversal_warning"]
+                         or tracker.get("scenario_exit_pending") == "入场结构失效")
         range_exit = fixed_range_exit(tracker)
-        if _ch_4h or range_exit:
+        if (_ch_4h or range_exit) and not (verified_risk and action in {"CLOSE_MARKET", "REDUCE_PARTIAL", "UPDATE_SL"}):
             _emg_conf = float(trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE") or 88.0)
             if not (action == "CLOSE_MARKET" and confidence >= _emg_conf):
                 if range_exit:
@@ -177,7 +186,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     _signed_mv = ((current_px - _ep) if _is_long_pos else (_ep - current_px)) if (_ep > 0 and current_px > 0) else 0.0
                     _cur_r = (_signed_mv / _r_den) if _r_den > 0 else 0.0
                     _is_loss_close = (_signed_mv < 0) or (float(position.get("upl") or 0.0) < 0)
-                    if _r_den > 0 and _min_profit_r > 0 and 0.0 < _cur_r < _min_profit_r and confidence < _emg_conf:
+                    if (_r_den > 0 and _min_profit_r > 0 and 0.0 < _cur_r < _min_profit_r
+                            and confidence < _emg_conf and not verified_risk):
                         executed_actions.append(
                             f"[{name}] 浮盈({_cur_r:+.2f}R)尚未达到AI主动止盈门槛({_min_profit_r:g}R, conf={confidence:.0f}<{_emg_conf:g})，交由云端TP1/TP2与追踪止损兑现"
                         )
@@ -272,7 +282,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 _is_long_red = "long" in str(pos_side).lower()
                 _cur_r_red = (((current_px - _ep) if _is_long_red else (_ep - current_px)) / _r_den) if (_r_den > 0 and _ep > 0 and current_px > 0) else 0.0
                 _min_red_r = float(trading_parameter("ASTRA_AI_CLOSE_MIN_PROFIT_R") or 0.65)
-                if _r_den > 0 and 0.0 <= _cur_r_red < _min_red_r and confidence < _emg_conf:
+                if (_r_den > 0 and 0.0 <= _cur_r_red < _min_red_r
+                        and confidence < _emg_conf and not verified_risk):
                     executed_actions.append(
                         f"[{name}] REDUCE_PARTIAL 拦截：浮盈({_cur_r_red:+.2f}R)低于{_min_red_r:g}R门槛"
                     )
@@ -346,16 +357,19 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
 
         def _apply_sl_update() -> None:
             new_sl = float(instruction.get("suggested_sl_price", 0) or 0)
-            _sl_tr = trackers.get(f"{inst_id}_{pos_side}")
-            _pos_for_sl = position
-            if isinstance(position, dict) and isinstance(_sl_tr, dict):
-                if not float(position.get("atr_1h") or 0) and not float(position.get("atr") or 0):
-                    _tr_atr = float(_sl_tr.get("atr_1h") or 0)
-                    if _tr_atr > 0:
-                        _pos_for_sl = {**position, "atr_1h": _tr_atr, "atr": _tr_atr}
+            _sl_tr = trackers.get(f"{inst_id}_{pos_side}") or {}
+            _pos_for_sl = {
+                **position,
+                "posSide": pos_side,
+                "markPx": current_px,
+                "trailingStopPx": _sl_tr.get("trailingStopPx"),
+                "initialStopPx": _sl_tr.get("initialStopPx"),
+                "atr_1h": position.get("atr_1h") or _sl_tr.get("real_entry_atr") or _sl_tr.get("atr_1h"),
+            }
             try:
                 tightens_risk = ai_tightens_stop(
-                    instruction, _pos_for_sl, min_profit_atr=0.80, safe_buffer_atr=0.45
+                    instruction, _pos_for_sl, min_profit_atr=0.80, safe_buffer_atr=0.45,
+                    allow_early_reduce=verified_risk,
                 )
             except TypeError:
                 tightens_risk = ai_tightens_stop(instruction, _pos_for_sl)
@@ -378,7 +392,12 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             if not live_algos:
                 executed_actions.append(f"[{name}] 未找到真实云端止损单，无法更新")
                 return
-            old_sl = float(live_algos[0].get("slTriggerPx", 0) or 0)
+            old_sl = safe_float(live_algos[0].get("slTriggerPx"))
+            sign = 1 if pos_side == "long" else -1
+            stop_prices = [safe_float(leg.get("slTriggerPx")) for leg in live_algos]
+            if any(sl <= 0 or sign * (new_sl - sl) < 0 for sl in stop_prices):
+                executed_actions.append(f"[{name}] 拒绝放宽交易所已确认的止损")
+                return
             failed_legs = []
             replaced_ids = []
             for _leg in live_algos:

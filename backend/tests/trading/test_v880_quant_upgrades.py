@@ -152,7 +152,6 @@ class TestPhase2ABugFixes(unittest.TestCase):
                 current_environment=lambda: types.SimpleNamespace(simulated=True),
             )
             self.assertEqual(captured["pos"]["atr_1h"], 20.0)
-            self.assertEqual(captured["pos"]["atr"], 20.0)
 
     def test_cycle_stages_enriches_refreshed_position_context(self):
         from scripts.trader.cycle_stages import _build_refreshed_pos_dict

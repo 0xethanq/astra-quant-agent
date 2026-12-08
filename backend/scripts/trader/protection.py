@@ -21,10 +21,8 @@ def protection_signals(*, is_long, cur_px, hard_stop_px):
     )
 
 
-# 反过早收紧止损的三个判定常量（原门面内联字面量，逐个搬来、值不得改）
-EARLY_TIGHTEN_MIN_PROFIT_ATR = 1.2   # 浮盈须达 1.2x ATR 才算"有意义的盈利"
-EARLY_TIGHTEN_BUFFER_ATR = 0.7       # 现价与新止损之间须留 0.7x ATR 呼吸垫
-EARLY_TIGHTEN_ATR_FLOOR_RATIO = 0.012  # ATR 缺失时的地板：现价的 1.2%
+EARLY_TIGHTEN_MIN_PROFIT_ATR = 1.2
+EARLY_TIGHTEN_BUFFER_ATR = 0.7
 
 
 def ai_tightens_stop(
@@ -33,34 +31,31 @@ def ai_tightens_stop(
     *,
     min_profit_atr: float = EARLY_TIGHTEN_MIN_PROFIT_ATR,
     safe_buffer_atr: float = EARLY_TIGHTEN_BUFFER_ATR,
+    allow_early_reduce: bool = False,
 ):
-    """AI 持仓指令 `UPDATE_SL` 是否**真的在收紧风险**（返回 bool）。
+    """Check price geometry and buffer before allowing a strictly tighter stop."""
+    from astra_backend.math_utils import safe_float
 
-    默认阈值保持 `1.2x ATR / 0.7x ATR` 以向后兼容既有对拍门；
-    调用方（如 `position_mgmt.py`）可显式传入更灵敏的 `min_profit_atr` / `safe_buffer_atr`。
-    """
-    new_sl = float(instruction.get("suggested_sl_price", 0) or 0)
-    side = str(position.get("posSide", "net")).lower()
-    current_px = float(position.get("markPx", position.get("last", 0)) or 0)
-    avg_px = float(position.get("avgPx", 0) or 0)
-    atr_val = max(float(position.get("atr_1h", 0) or 0),
-                  float(position.get("atr", 0) or 0),
-                  current_px * EARLY_TIGHTEN_ATR_FLOOR_RATIO)
-
-    if side == "long":
-        min_profit_reached = (current_px - avg_px) >= float(min_profit_atr) * atr_val
-        safe_buffer_from_current = (current_px - new_sl) >= float(safe_buffer_atr) * atr_val
-        tightens_risk = (new_sl > 0 and avg_px <= new_sl < current_px
-                         and min_profit_reached and safe_buffer_from_current)
-    elif side == "short":
-        min_profit_reached = (avg_px - current_px) >= float(min_profit_atr) * atr_val
-        safe_buffer_from_current = (new_sl - current_px) >= float(safe_buffer_atr) * atr_val
-        tightens_risk = (new_sl > 0 and current_px < new_sl <= avg_px
-                         and min_profit_reached and safe_buffer_from_current)
-    else:
-        tightens_risk = False
-
-    return bool(tightens_risk)
+    new_sl = safe_float(instruction.get("suggested_sl_price"))
+    side = str(position.get("posSide") or position.get("side") or "").lower()
+    current_px = safe_float(position.get("markPx") or position.get("last"))
+    avg_px = safe_float(position.get("avgPx"))
+    old_sl = safe_float(position.get("trailingStopPx"))
+    initial_sl = safe_float(position.get("initialStopPx"))
+    atr = (safe_float(position.get("atr_1h")) or safe_float(position.get("real_entry_atr"))
+           or (abs(avg_px - initial_sl) if avg_px > 0 and initial_sl > 0 else 0.0)
+           or safe_float(position.get("atr")))
+    if side not in {"long", "short"} or min(new_sl, current_px, avg_px, atr) <= 0:
+        return False
+    sign = 1 if side == "long" else -1
+    buffer_px = sign * (current_px - new_sl)
+    if buffer_px <= 0 or buffer_px < safe_buffer_atr * atr:
+        return False
+    if old_sl > 0 and sign * (new_sl - old_sl) <= 0:
+        return False
+    if allow_early_reduce and old_sl > 0:
+        return True
+    return sign * (current_px - avg_px) >= min_profit_atr * atr and sign * (new_sl - avg_px) >= 0
 
 
 def ratcheted_trailing_stop(*, is_long, entry_px, atr, prec, peak_profit_px,

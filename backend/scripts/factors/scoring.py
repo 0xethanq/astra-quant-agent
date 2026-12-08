@@ -318,15 +318,8 @@ def score_composite_alpha(factors: Dict[str, Any]) -> float:
     score += _cap(score_depth, DEPTH_ITEM_CAP)
 
     # ---------------------------------------------------------------------
-    # 7. 横截面 24H 残差均值回归与期现基差（存在才计分，缺失不影响旧基线）—— ±8
-    #    60天 1H 实证：4H 残差追涨 IC=-0.0669（负向噪音），而 24H 残差反向均值回归
-    #    `-residual_ret_24h_pct` 的 +24h IC=+0.2069，故改用 24H 残差反追单计分。
-    # ---------------------------------------------------------------------
+    # 7. 期现基差。24H 残差仅作研究观察，长期样本扣费后未支持计分。
     score_rs = 0.0
-    res_ret_24h = _pick(rs, "residual_ret_24h_pct")
-    if res_ret_24h is not _MISSING:
-        rr24 = _num(res_ret_24h)
-        score_rs += _cap((-rr24 / 3.5) * 6.0, 6.0)
     sp_bps = _pick(rs, "perp_spot_basis_bps")
     if sp_bps is not _MISSING:
         bps = _num(sp_bps)

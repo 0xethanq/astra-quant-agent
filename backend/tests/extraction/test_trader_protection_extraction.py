@@ -242,10 +242,10 @@ class AiTightensStopParityTest(unittest.TestCase):
                 "posSide": pos_side,
                 "avgPx": avg_px,
                 "markPx": current_px,
-                "atr": rng.choice([0.0, rng.uniform(0.0, avg_px * 0.05)]),
+                "atr": rng.uniform(current_px * 0.012, current_px * 0.05),
             }
             if rng.random() < 0.4:
-                position["atr_1h"] = rng.uniform(0.0, avg_px * 0.05)
+                position["atr_1h"] = position["atr"]
             if rng.random() < 0.1:
                 del position["markPx"]
                 position["last"] = current_px
@@ -300,16 +300,10 @@ class AiTightensStopParityTest(unittest.TestCase):
                 {"suggested_sl_price": 108.0},
                 {"posSide": side, "avgPx": 100.0, "markPx": 110.0, "atr": 2.0}))
 
-    def test_atr_falls_back_to_price_ratio(self):
-        """ATR 与 atr_1h 都缺失时用 现价*1.2% 兜底（不是 0，否则门槛失效）。"""
-        # 现价 1000 → ATR 地板 12；浮盈 20 >= 14.4 通过；止损 990 缓冲 10 < 8.4? 否 → 10 >= 8.4 通过
-        self.assertTrue(ai_tightens_stop(
-            {"suggested_sl_price": 990.0},
-            {"posSide": "long", "avgPx": 980.0, "markPx": 1000.0}))
-        # 同一组但止损贴到 998（缓冲 2 < 8.4）→ 拒绝
-        self.assertFalse(ai_tightens_stop(
-            {"suggested_sl_price": 998.0},
-            {"posSide": "long", "avgPx": 980.0, "markPx": 1000.0}))
+    def test_atr_falls_back_to_initial_stop_distance(self):
+        position = {"posSide": "long", "avgPx": 980.0, "markPx": 1000.0, "initialStopPx": 970.0}
+        self.assertTrue(ai_tightens_stop({"suggested_sl_price": 990.0}, position))
+        self.assertFalse(ai_tightens_stop({"suggested_sl_price": 998.0}, position))
 
 
 class CloseFeeParityTest(unittest.TestCase):

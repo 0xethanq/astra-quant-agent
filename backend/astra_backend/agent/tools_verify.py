@@ -36,6 +36,7 @@ def _build_live_snapshot_market_context() -> tuple[str, Dict[str, Any]]:
         meta["missing"].append(f"dashboard 缓存读取失败: {str(exc)[:80]}")
 
     if account:
+        meta["available_usdt"] = account.get("avail_eq")
         lines.append(
             f"【当前账户可用资金】: {account.get('avail_eq', '—')} USDT"
             f"（总权益 {account.get('total_eq', '—')} USDT）"
@@ -201,7 +202,8 @@ def _tool_dry_run_decision_preview(args: Dict[str, Any]) -> Dict[str, Any]:
         resolve_seat_model,
     )
     from astra_backend.llm_manager import execute_llm_request
-    from scripts.ai_brain_trader import SYSTEM_PROMPT
+    from scripts.ai_brain_trader import SYSTEM_PROMPT, build_risk_budget_text
+    from scripts.trader.confidence_sizing import apply_confidence_tier, confidence_tier_plan
     from scripts.prompt_library import active_profile, apply_module_layout, compile_modules
 
     mode = str(args.get("mode") or "single").strip().lower()
@@ -226,6 +228,29 @@ def _tool_dry_run_decision_preview(args: Dict[str, Any]) -> Dict[str, Any]:
         "Agent演练",
         context={"market_matrix": test_market, "profile_name": prof.get("name", "")},
     )
+
+    from astra_backend.math_utils import safe_float
+    from astra_backend.risk_config import current_values
+
+    tier_settings = current_values()
+    available = safe_float(context_meta.get("available_usdt"), -1)
+    test_sys += "\n" + build_risk_budget_text(available)
+    if available < 0:
+        from scripts.trader.confidence_sizing import describe_tier
+
+        test_sys += "".join(f"\n- {describe_tier(row)}" for row in confidence_tier_plan(tier_settings))
+    from scripts.instrument_pool import load_instruments
+
+    caps = {row.get("instId"): safe_float(row.get("max_leverage")) for row in load_instruments()}
+
+    def sizing_preview(output: Any) -> dict[str, Any]:
+        decisions = output.get("decisions") if isinstance(output, dict) else {}
+        return {
+            inst_id: tier for inst_id, decision in (decisions or {}).items()
+            if isinstance(decision, dict)
+            and decision.get("action") in {"BUY_LONG", "SELL_SHORT"}
+            and (tier := apply_confidence_tier(decision, instrument_cap=caps.get(inst_id, 0), values=tier_settings))
+        } if isinstance(decisions, dict) else {}
 
     live_decisions = _read_data_json("ai_brain_decisions.json", {})
     live_summary = {
@@ -266,6 +291,7 @@ def _tool_dry_run_decision_preview(args: Dict[str, Any]) -> Dict[str, Any]:
             "mode": "council",
             "market_context": context_meta,
             "candidate_output": brain_output,
+            "candidate_sizing": sizing_preview(brain_output),
             "transcript": transcript,
             "current_live_decisions": live_summary,
         }
@@ -298,6 +324,7 @@ def _tool_dry_run_decision_preview(args: Dict[str, Any]) -> Dict[str, Any]:
         "usage": usage,
         "reasoning_excerpt": (reasoning or "")[:800],
         "candidate_output": parsed_out,
+        "candidate_sizing": sizing_preview(parsed_out),
         "current_live_decisions": live_summary,
     }
 

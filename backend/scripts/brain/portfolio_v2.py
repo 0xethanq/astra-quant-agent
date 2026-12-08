@@ -5,6 +5,7 @@ import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from scripts.brain.entry_watches import ENTRY_WATCHES_SCHEMA
+from scripts.trader.confidence_sizing import apply_confidence_tier
 from scripts.factors.range_repricing import RANGE_PLAYBOOK, RANGE_RISK_WEIGHT, range_bracket_reason
 
 __all__ = [
@@ -217,7 +218,7 @@ def derive_compliant_leverage_and_margin(
     if stop_pct <= 0:
         return lev_lo, 0.0
 
-    rw = max(0.25, min(1.0, _sf(risk_weight_r, 0.75)))
+    rw = max(0.15, min(1.0, _sf(risk_weight_r, 0.75)))
     risk_usdt = avail * max(0.001, _sf(risk_per_trade_ratio, 0.01)) * rw
     target_notional = risk_usdt / stop_pct
     max_margin = avail * max(0.01, _sf(max_margin_equity_ratio, 0.20))
@@ -248,6 +249,7 @@ def validate_and_normalize_portfolio_plan_v2(
     max_leverage: int = 5,
     min_net_rr: float = 1.2,
     strict_v2: bool = False,
+    risk_values: Dict[str, Any] | None = None,
 ) -> Tuple[Dict[str, Any], List[str]]:
     """Validate and normalize LLM PortfolioPlanV2 output with edge-vs-cost checks."""
     errors: List[str] = []
@@ -355,6 +357,12 @@ def validate_and_normalize_portfolio_plan_v2(
             d["execution_style"] = style
 
             pkg = pkg_by_inst.get(inst_id, {})
+            tier = apply_confidence_tier(d, instrument_cap=_sf(pkg.get("max_leverage")), values=risk_values)
+            if tier:
+                d["requested_execution_style"] = style
+                d["requested_leverage"] = _sf(d.get("leverage"))
+                d.update(tier)
+                style = tier["execution_style"]
             # Older offline snapshots have no range evidence field. Live entry always rechecks structure.
             range_structure_required = playbook == RANGE_PLAYBOOK and "range_setup_15m" in pkg
             if range_structure_required:
@@ -409,8 +417,8 @@ def validate_and_normalize_portfolio_plan_v2(
                         sl_px=sl,
                         usdt_available=float(usdt_available),
                         risk_weight_r=d["risk_weight_r"],
-                        min_leverage=min_leverage,
-                        max_leverage=max_leverage,
+                        min_leverage=d["leverage"] if tier else min_leverage,
+                        max_leverage=d["leverage"] if tier else max_leverage,
                     )
                     if not has_lev:
                         d["leverage"] = lev_c

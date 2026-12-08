@@ -54,6 +54,7 @@ from scripts.risk_constants import (
 )
 from scripts.okx_runtime import current_environment
 from scripts.trader.scenario_exit import fixed_range_exit
+from scripts.trader.confidence_sizing import apply_confidence_tier
 
 try:
     from scripts.trader.sizing import (
@@ -398,12 +399,14 @@ def _apply_phase2b_entry_risk_controls(
                 0.0,
                 f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {macro_min_confidence:g}%)",
             )
+    tier = {}
     if is_v2_llm:
         try:
             _rw_raw = float((ai_decision or {}).get("risk_weight_r") or 1.0)
         except (TypeError, ValueError):
             _rw_raw = 1.0
-        risk_scale = max(0.25, min(1.0, _rw_raw))
+        tier = apply_confidence_tier({**ai_decision, "calibrated_confidence": ai_conf})
+        risk_scale = tier["risk_weight_r"] if tier else max(0.25, min(1.0, _rw_raw))
         if is_range:
             risk_scale = min(risk_scale, RANGE_RISK_WEIGHT)
         if counter_4h or macro_counter:
@@ -429,6 +432,8 @@ def _apply_phase2b_entry_risk_controls(
             float((f or {}).get("atr_1h") or 0.0),
             float(limit_px) * _floor_r,
         )
+        if tier:
+            _atr_eff = max(safe_float((f or {}).get("atr_1h")), float(limit_px) * 0.003)
         _sl_dist = abs(float(limit_px) - float(sl_px))
         if _atr_eff > 0 and _sl_dist + 1e-9 < _atr_eff * _min_sl_mult:
             return (
@@ -441,8 +446,8 @@ def _apply_phase2b_entry_risk_controls(
     eq = resolve_account_equity_usdt(float(usdt_available or 0.0), all_factors=all_factors)
     avail_rem = max(0.0, float(usdt_available or 0.0) - float(_CYCLE_BUDGET.get("used_margin") or 0.0))
     if eq <= 0 or float(limit_px or 0.0) <= 0 or float(sl_px or 0.0) <= 0 or float(ct_val or 0.0) <= 0:
-        if is_range:
-            return False, 0.0, 0.0, "range_risk_budget_unavailable"
+        if tier or is_range:
+            return False, 0.0, 0.0, "entry_risk_budget_unavailable" if tier else "range_risk_budget_unavailable"
         return True, actual_sz, ai_margin, ""
 
     open_risk_r = estimate_portfolio_open_risk_r(
@@ -508,7 +513,7 @@ def _apply_phase2b_entry_risk_controls(
                         0.0,
                         f"组合相关性联合在险风险超限 ({projected_corr:.2f}R > {corr_cap:g}R)",
                     )
-                effective_scale = round(lo, 4)
+                effective_scale = lo
     except Exception:
         pass
     m_cap = float(asset_margin_cap or 0.0)
@@ -765,6 +770,18 @@ def execute_entry_scan(*,
             continue
 
         ai_decision = ai_info["decision"]
+        if (ai_decision.get("schema_version") == "llm_portfolio_v2"
+                and str(ai_decision.get("action") or "").upper() in {"BUY_LONG", "SELL_SHORT"}
+                and trading_parameter("ASTRA_CONFIDENCE_TIER_SIZING_ENABLED")):
+            tier = apply_confidence_tier(ai_decision, instrument_cap=safe_float(f.get("max_leverage")))
+            if not tier:
+                _record_entry_diagnostic(f.get("name"), "gate", 0.0, "置信度未达分档门槛或分档配置无效")
+                continue
+            thesis = ai_decision.get("thesis_card") or {}
+            horizon = safe_float(thesis.get("expected_horizon_hours")) if isinstance(thesis, dict) else 0.0
+            ai_decision = {**ai_decision, **tier, "real_entry_atr": safe_float(f.get("atr_1h"))}
+            if horizon > 0:
+                ai_decision["expected_horizon_hours"] = horizon
         entry_plan_fields = ("dual_engine_setup", "trail_atr_mult", "atr_4h")
         if ai_decision.get("strategy_version"):
             from astra_backend.strategy_workbench import ENTRY_STRATEGY_FIELDS, ENTRY_V2_PLAN_FIELDS
@@ -781,7 +798,7 @@ def execute_entry_scan(*,
                           or ai_decision.get("schema_version") == "llm_portfolio_v2" or ai_decision.get("playbook"))
                       else {})
         ai_act = str(ai_decision.get("action", "WAIT")).upper()
-        ai_conf = float(ai_decision.get("calibrated_confidence") or ai_decision.get("confidence", 0) or 0)
+        ai_conf = safe_float(ai_decision.get("calibrated_confidence", ai_decision.get("confidence")))
         ai_reason = ai_decision.get("summary_reason", "")
         position_owner = (trackers.get(f"{inst_id}_{str(curr_pos.get('side') or '').lower()}") or {}) if curr_pos else {}
         if ai_act in {"BUY_LONG", "SELL_SHORT"} and fixed_range_exit(position_owner):
@@ -1052,7 +1069,7 @@ def execute_entry_scan(*,
                             _venue_ctx["entry_guard"] = guard
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
-                        for _vk in ("execution_style", "cycle_id", "playbook", "schema_version", "entry_watch_guard"):
+                        for _vk in ("confidence_tier", "execution_style", "cycle_id", "playbook", "schema_version", "entry_watch_guard"):
                             if ai_decision.get(_vk):
                                 _venue_ctx[_vk] = ai_decision[_vk]
                     accepted, order_ref = submit_protected_limit_order(
@@ -1244,7 +1261,7 @@ def execute_entry_scan(*,
                             _venue_ctx["entry_guard"] = guard
                         if range_plan:
                             _venue_ctx["demo_range_plan"] = range_plan
-                        for _vk in ("execution_style", "cycle_id", "playbook", "schema_version", "entry_watch_guard"):
+                        for _vk in ("confidence_tier", "execution_style", "cycle_id", "playbook", "schema_version", "entry_watch_guard"):
                             if ai_decision.get(_vk):
                                 _venue_ctx[_vk] = ai_decision[_vk]
                     accepted, order_ref = submit_protected_limit_order(

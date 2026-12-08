@@ -59,9 +59,7 @@ def evaluate_asset_signal(f, *, asset_class_profiles, is_in_stop_cooldown, load_
     # 不再给 "0.0 / 1.0 / NEUTRAL / CHOP" 这类会被读成结论的兜底值。
     e21_slope = f.get("ema21_slope_pct")
     vwap_bias = f.get("vwap_bias")
-    macd_hist = f.get("macd_hist")
     macd_accel = f.get("macd_accel")
-    obv_flow = f.get("obv_flow")
     vol_ratio = f.get("vol_ratio")
     regime = f.get("market_regime")
     struct_1h = f.get("structure_1h")
@@ -97,19 +95,19 @@ def evaluate_asset_signal(f, *, asset_class_profiles, is_in_stop_cooldown, load_
         score_trend = -0.6 if not is_weak_chop else 0.0
 
     # -------------------------------------------------------------------------
-    # 📊 Sub-Factor 2: Volume & MACD Acceleration (-1.5 ~ +1.5)
+    # 📊 Sub-Factor 2: Volume (-1.5 ~ +1.5)
     # -------------------------------------------------------------------------
     score_vol = 0.0
-    if macd_accel is not None and macd_hist is not None and macd_accel > 0 and macd_hist > 0:
-        score_vol += 0.6
-    elif macd_accel is not None and macd_hist is not None and macd_accel < 0 and macd_hist < 0:
-        score_vol -= 0.6
-
-    if obv_flow in ["BULL_FLOW", "BULL_ACCUMULATION"]:
-        score_vol += 0.5
-    elif obv_flow in ["BEAR_FLOW", "BEAR_DISTRIBUTION"]:
-        score_vol -= 0.5
-
+    # Older snapshots have top-level MACD only. When the canonical factors contain
+    # MACD, the factor-resonance section accounts for it once.
+    t4 = f.get("trend_momentum", {}) or {}
+    if t4.get("macd_hist") is None or t4.get("macd_accel") is None:
+        macd_hist = f.get("macd_hist")
+        if macd_accel is not None and macd_hist is not None:
+            if macd_accel > 0 and macd_hist > 0:
+                score_vol += 0.6
+            elif macd_accel < 0 and macd_hist < 0:
+                score_vol -= 0.6
     if vol_ratio is not None and vol_ratio >= 1.25 and is_bull_c:
         score_vol += 0.4
     elif vol_ratio is not None and vol_ratio >= 1.25 and is_bear_c:
@@ -137,10 +135,8 @@ def evaluate_asset_signal(f, *, asset_class_profiles, is_in_stop_cooldown, load_
     # -------------------------------------------------------------------------
     # Sub-Factor 5: 7 梯队因子共振（MACD 动量 + 订单流 + 盘口 + 筹码）(-1.5 ~ +1.5)
     # -------------------------------------------------------------------------
-    t4 = f.get("trend_momentum", {}) or {}
     t05 = f.get("volume_money_flow", {}) or {}
     t1 = f.get("microstructure", {}) or {}
-    t3 = f.get("volume_profile", {}) or {}
     t0 = f.get("smart_money_derivatives", {}) or {}
     score_calc = 0.0
 
@@ -158,7 +154,6 @@ def evaluate_asset_signal(f, *, asset_class_profiles, is_in_stop_cooldown, load_
     c_cvd5 = _num(t05, "cvd_5m_usd")
     c_taker = _num(t05, "taker_buy_sell_ratio", 1.0)
     c_obi = _num(t1, "obi_pct")
-    c_vwap = _num(t3, "vwap_bias_pct")
     c_quadrant = str(t0.get("oi_price_quadrant", "") or "")
 
     # ① T4 动量：柱体方向与加速度方向
@@ -198,18 +193,11 @@ def evaluate_asset_signal(f, *, asset_class_profiles, is_in_stop_cooldown, load_
         elif c_obi_robust <= -20.0:
             score_calc -= 0.3
 
-    # ⑤ T3 筹码：价格相对 24H VWAP 的偏离方向（追高/杀低的反向抑制）
-    if c_vwap <= -0.85:
-        score_calc += 0.2    # 深度负乖离：均值回归多头倾向
-    elif c_vwap >= 0.85:
-        score_calc -= 0.2    # 深度正乖离：追高风险
     # ⚠️ 象限名必须与 `classify_derivatives_quadrant()` 的**词表**逐字一致
     #    （涨+OI减=空头爆仓回补 `SHORT_COVERING`；跌+OI减=多头踩踏 `LONG_LIQUIDATION`）。
     #    写成不存在的名字不会报错，只会让这条门**永远不触发** —— 本文件曾因此
     #    静默失效，现由 `tests/trading/test_okx_quant_factors.py::QuadrantVocabularyTest` 钉住。
     if c_quadrant == "SHORT_COVERING":
-        score_calc += 0.3
-    elif c_quadrant == "LONG_LIQUIDATION":
         score_calc -= 0.3
 
     score_calc = max(-1.5, min(1.5, score_calc))

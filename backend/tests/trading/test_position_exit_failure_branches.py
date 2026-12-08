@@ -17,6 +17,7 @@
 
 import time
 import unittest
+from unittest.mock import patch
 
 from scripts.trader.position_exit import manage_position_tp_and_trailing
 from scripts.trader.protection import protection_signals
@@ -307,6 +308,26 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertFalse(rig.notifies, "本路径不得再发金额通知（改由台账路径）")
         self.assertTrue(any("时间止损" in a for a in rig.actions), rig.actions)
 
+    def test_half_time_decay_uses_exchange_open_time_and_frozen_initial_risk(self):
+        now = int(time.time())
+        rig = _Rig(entry_ts=now, old_sl=69000)
+        rig._pos = _pos(cTime=str((now - 13 * HOUR) * 1000), markPx=69800)
+        f = _f(atr_1h=350)
+        key, trackers = rig.trackers(f)
+        trackers[key]["initialStopPx"] = 69000
+        def sync_stop(*args, **kwargs):
+            rig.synced.append((args, kwargs))
+            return True
+        with patch.dict("os.environ", {"ASTRA_TIME_DECAY_STOP_R": "0.5"}):
+            ok, _ = manage_position_tp_and_trailing(
+                f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions,
+                **{**rig.kwargs(), "sync_cloud_algo_stop": sync_stop},
+            )
+        self.assertFalse(ok)
+        self.assertEqual(trackers[key]["entryTs"], now - 13 * HOUR)
+        self.assertEqual(trackers[key]["trailingStopPx"], 69500)
+        self.assertEqual(rig.synced[0][0][2], 69500)
+
     def test_time_stop_close_failure_keeps_the_position(self):
         rig = self._time_stop_rig(close=(False, "交易所拒绝"))
         ok, detail, trackers, key = self._run(rig)
@@ -331,7 +352,7 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertNotIn(key, trackers)
         self.assertEqual(len(rig.trades), 1)
         self.assertFalse(rig.notifies, "本路径不得再发金额通知（改由台账路径）")
-        self.assertTrue(rig.synced, "锁利线上移必须同步到云端 OCO")
+        self.assertFalse(rig.synced, "已触线时直接平仓，不提交触发侧错误的修改")
 
     def test_ratchet_floor_stop_close_failure_keeps_the_position(self):
         rig = self._ratchet_rig(close=(False, "交易所拒绝"))
@@ -402,8 +423,8 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(detail, "已阶梯锁利")
         self.assertNotIn(key, trackers)
-        self.assertTrue(rig.synced, "空头的锁利线下移必须同步云端 OCO")
-        self.assertEqual(rig.synced[0][0][1], "short", f"方向必须是 short：{rig.synced}")
+        self.assertFalse(rig.synced, "已触线时直接平仓，不提交触发侧错误的修改")
+        self.assertEqual(rig.close_calls[0][0][1], "short")
         self.assertFalse(rig.notifies)
 
     def test_short_momentum_rebound_exit(self):
@@ -456,10 +477,9 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertIn("market_regime", t, "建 tracker 时必须记录市场体制")
 
     def test_chop_regime_adaptive_time_stop(self):
-        """震荡市紧凑时间止损：持仓超过 0.625x 阈值即触发时间止损释放保证金。"""
-        # _Rig 注入 TIME_STOP_HOURS=24.0，震荡市阈值为 15.0h；持仓 16 小时在常规市（24h）不触发，但在震荡市（15h）触发
+        """震荡仓以 0.75×24h 为无进展期限。"""
         f_chop = _f(market_regime="CHOP")
-        rig = _Rig(entry_ts=int(time.time()) - int(16 * HOUR))
+        rig = _Rig(entry_ts=int(time.time()) - int(19 * HOUR))
         ok, detail, trackers, key = self._run(rig, f_chop)
         self.assertTrue(ok)
         self.assertEqual(detail, "时间止损")

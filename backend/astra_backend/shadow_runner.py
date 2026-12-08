@@ -468,6 +468,7 @@ def _evaluate_shadow_decisions(
         max_leverage=max(2, int(risk["leverage"])),
         min_net_rr=risk["min_rr"],
         strict_v2=False,
+        risk_values={"ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0, **(version.get("risk_snapshot") or {})},
     )
     trace_holder: Dict[str, Any] = {}
     signals = build_orders_from_v2_plan(
@@ -510,6 +511,7 @@ def _evaluate_shadow_decisions(
         n2, _ = validate_and_normalize_portfolio_plan_v2(
             r2, packages=sub_pkgs, active_inst_ids=set(), usdt_available=adapter.equity,
             min_leverage=2, max_leverage=max(2, int(risk["leverage"])), min_net_rr=risk["min_rr"], strict_v2=False,
+            risk_values={"ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0, **(version.get("risk_snapshot") or {})},
         )
         return build_orders_from_v2_plan(
             plan=n2, packages=sub_pkgs, adapter=adapter, live=live_now, owned=owned,

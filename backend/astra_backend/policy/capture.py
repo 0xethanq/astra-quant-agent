@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -175,5 +176,6 @@ def capture_full_strategy_package(root: Path, root_dir: Optional[Path] = None) -
             "evolution_memory": memory_full,
             "council_config": council_full,
             "risk_config": risk_full,
+            "order_mode": os.getenv("ASTRA_ORDER_MODE", "limit").strip().lower(),
         },
     }

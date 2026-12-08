@@ -442,7 +442,7 @@ READONLY_OUTPUT_SCHEMA = """==== 【严格 JSON 规范契约与完整输出骨�
 - confidence 请按独立胜率概率诚实打分（50~95），严禁套用固定示例数字；
 - playbook ∈ {"trend_continuation", "squeeze_breakout", "shock_continuation", "shock_reclaim_reversal", "wide_range_repricing"}；execution_style ∈ {"market_ioc", "pullback_limit", "post_only_maker"}；portfolio_rank 为正整数优先级，risk_weight_r ∈ [0.25, 1.0]；
 - thesis_card 为可选结构化建仓卡片，用于后续持仓监控识别入场核心假设与失效触发条件；
-- position_management.action 只允许: "HOLD" | "CLOSE_MARKET" | "REDUCE_PARTIAL" | "UPDATE_SL" | "UPDATE_TP" | "UPDATE_SL_TP"；严禁微利或持仓未成熟时频繁 CLOSE_MARKET，仅在盈利超过 +1.25R 后出现显著峰值回撤且 1H 动能反转失效、或持仓成熟且 1H 结构有效破位时输出 CLOSE_MARKET（confidence ≥ 85.0）；action 为 REDUCE_PARTIAL 时 reduce_pct 填 0.25~0.75、否则填 0.0；action 为 UPDATE_SL 或 UPDATE_SL_TP 时 suggested_sl_price 填目标价格、否则必须填 0.0；action 为 UPDATE_TP 或 UPDATE_SL_TP 时 suggested_tp1_price/suggested_tp2_price 填目标止盈价（分批已发生时只填 tp2）、否则两者必须填 0.0；
+- position_management.action 只允许: "HOLD" | "CLOSE_MARKET" | "REDUCE_PARTIAL" | "UPDATE_SL" | "UPDATE_TP" | "UPDATE_SL_TP"；严禁微利或持仓未成熟时频繁 CLOSE_MARKET，持仓无推进、结构有效破位，或显著回吐且 1H 动能反转失效时评估 CLOSE_MARKET（confidence ≥ 85.0）；action 为 REDUCE_PARTIAL 时 reduce_pct 填 0.25~0.75、否则填 0.0；action 为 UPDATE_SL 或 UPDATE_SL_TP 时 suggested_sl_price 填目标价格、否则必须填 0.0；action 为 UPDATE_TP 或 UPDATE_SL_TP 时 suggested_tp1_price/suggested_tp2_price 填目标止盈价（分批已发生时只填 tp2）、否则两者必须填 0.0；
 - pending_orders_management.action 只允许: "KEEP" | "CANCEL"；挂单已大幅偏离盘口或入场逻辑失效时必须 CANCEL；
 - decisions[标的].action 只允许: "BUY_LONG" | "SELL_SHORT" | "WAIT"；action 为 WAIT 时 entry_price/take_profit_price/stop_loss_price 填 0.0；
 - decisions **必须覆盖标的池全部标的**；无结论也要显式输出 WAIT 并写明缺什么
@@ -466,7 +466,10 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         return "[MISSING_CONTEXT:risk_budget]"
     # 动态取单一事实源对象（支持后台热重载与多用例隔离）
     import scripts.risk_constants as rc
+    from scripts.trader.confidence_sizing import confidence_tier_plan, describe_tier
+
     param = rc.trading_parameter
+    tiers = confidence_tier_plan()
     total_slots, same_side_slots = rc.effective_max_positions(len(TARGET_INSTRUMENTS))
     chandelier_enabled = (strategy["exit_policy"] == "chandelier" if strategy
                           else param("ASTRA_CHANDELIER_4H_EXIT"))
@@ -515,6 +518,9 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         "止损放在交易结构失效位之外。若到最近合理止盈位的盈亏比仍不足，输出 WAIT。\n"
         if min_stop_atr > 0 else ""
     )
+    if tiers and min_stop_atr > 0:
+        stop_floor = (f"- 分档止损硬下限: 入场价与结构止损距离 ≥ {min_stop_atr:g} × max(真实 1H ATR, 入场价 × 0.3%)。"
+                      "到最近合理目标的扣费后空间不足时输出 WAIT。\n")
     text = (
         f"【本周期风险预算｜按实际可用余额 {_eq:.2f} USDT 与后台风控配置自适应推导，严禁套用任何固定绝对金额】:\n"
         f"- 常规单笔保证金: {_m_lo} ~ {_m_hi} USDT (可用余额 3%~{_regular_hi_ratio:.0%})\n"
@@ -536,7 +542,7 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
             if rc.MAX_TOTAL_EXPOSURE_USDT > 0 else
             "- 同向敞口上限: 未设上限 (0=不限制；仍受单标的/同向/并发上限约束)\n"
         )
-        + f"- 最长持仓时间: {rc.TIME_STOP_HOURS:g} 小时 (超时且横盘无突破将被时间止损离场；横盘判定带宽 ±{rc.TIME_STOP_ATR_BAND:.0%} ATR)\n"
+        + f"- 最长持仓时间: {rc.TIME_STOP_HOURS:g} 小时 (以无进展为条件，当前有利位移不超过 {rc.TIME_STOP_ATR_BAND:g}×真实 ATR 时触发，包含亏损仓)\n"
         f"- 单笔杠杆区间: {rc.MIN_LEVERAGE:g}x ~ {rc.MAX_LEVERAGE:g}x (在区间内按信号强度自主裁决；区间外执行层自动钳制)\n"
         f"- 盈亏比 R:R 硬底线: {rc.MIN_RISK_REWARD_RATIO:.1f} (低于此值的报价执行层物理拒绝；高置信度高期望满足 ≥1.2 绝对底线可弹性放行)\n"
         # 宪法里的"目标 R:R ≥2.2/2.5"与"置信度 78%~88%"是硬编码，
@@ -574,8 +580,20 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         f"收紧止盈目标{'开启' if param('ASTRA_TP_ALLOW_ADVERSE') else '关闭'}，"
         f"交易所双腿保护{'开启' if param('ASTRA_SCALE_OUT_LEGS_ENABLED') else '关闭'}。\n"
         + f"- 限价挂单生命周期: TTL {rc.LIMIT_ORDER_TTL_MINUTES} 分钟 / 偏离现价 > {rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR 自动撤单\n"
-        + f"- 纯 4H 吊灯追踪退出: {'已开启 (全仓 4H ATR 吊灯追踪，禁用提前分批与短线时间止损)' if chandelier_enabled else '未开启 (沿用 1H 阶梯棘轮)'}"
+        + f"- 纯 4H 吊灯追踪退出: {'已开启 (全仓 4H ATR 吊灯追踪，禁用提前分批，仍执行已配置的无进展退出)' if chandelier_enabled else '未开启 (沿用 1H 阶梯棘轮)'}"
     )
+    if tiers:
+        text += "\n- 置信度分档由执行层计算，最高档仍受组合余量、结构、成本及标的杠杆上限约束。"
+        text += "".join(f"\n  - {describe_tier(row)}" for row in tiers)
+    else:
+        text += "\n- 置信度分档关闭，常规档门槛、主攻档门槛及试探档风险上限停用。"
+    if rc.TIME_STOP_HOURS > 0 and param("ASTRA_TIME_DECAY_STOP_R") > 0:
+        text += (f"\n- 持仓半程无推进时，已配置的保护线为 -{param('ASTRA_TIME_DECAY_STOP_R'):g}R，"
+                 "执行层仅在止损仍位于价格安全侧时单向收紧。")
+    else:
+        text += "\n- 半程无进展保护关闭。"
+    text += ("\n- 持仓复评关注 position_stagnation、adverse_reversal_warning 和 profit_giveback_warning；"
+             "确认滞涨或结构失效后，可在满足持仓指令置信度与云端保护校验时减仓、收紧止损或退出。")
     if _eq < 200.0:
         text += (
             "\n- ⚠️ 小资金账户提示: 可用余额偏小，按百分比推导的保证金可能低于部分永续合约的交易所最小下单名义价值"

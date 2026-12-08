@@ -255,6 +255,7 @@ def _propose_strategy_rollback(args: Dict[str, Any]) -> Dict[str, Any]:
 
 def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
     from astra_backend import risk_config
+    from scripts.trader.confidence_sizing import confidence_tier_plan, describe_tier
 
     suite_id = str(args.get("suite_id") or "").strip()
     values = args.get("values") if isinstance(args.get("values"), dict) else {}
@@ -288,6 +289,15 @@ def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
                 "after": f"{round(float(val) * scale, 4):g}{unit}",
             })
 
+    suite_mode = risk_config.suite_order_mode(suite_id)
+    if suite_mode:
+        from astra_backend.config import settings
+
+        if suite_mode == settings.order_mode:
+            suite_mode = None
+        else:
+            diffs.append({"field": "ASTRA_ORDER_MODE", "label": "委托订单模式",
+                          "before": settings.order_mode, "after": suite_mode})
     if not diffs:
         raise ValueError("目标风控参数与当前生效值完全一致，无需产生变更")
 
@@ -296,6 +306,10 @@ def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
     phrase_reason = ""
     warnings: List[str] = []
     candidate = {**before, **parsed_updates}
+    old_plan, new_plan = confidence_tier_plan(before), confidence_tier_plan(candidate)
+    if old_plan != new_plan:
+        for prefix, plan in (("当前", old_plan), ("拟生效", new_plan)):
+            warnings.append(f"{prefix}分档 · " + ("；".join(map(describe_tier, plan)) if plan else "关闭"))
     if {"ASTRA_MACRO_COUNTER_MIN_CONFIDENCE", "ASTRA_COUNTER_4H_MIN_CONFIDENCE",
         "ASTRA_MIN_ENTRY_CONFIDENCE", "ASTRA_MACRO_COUNTER_FILTER"} & parsed_updates.keys():
         effective = risk_config.macro_counter_min_confidence(candidate)
@@ -319,7 +333,8 @@ def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
         "action": "update",
         "title": title,
         "reason": reason,
-        "payload": {"suite_id": suite_id or None, "values": parsed_updates},
+        "payload": {"suite_id": suite_id or None, "values": parsed_updates,
+                    **({"order_mode": suite_mode} if suite_mode else {})},
         "diff_type": "kv",
         "diff": diffs,
         "warnings": warnings,

@@ -12,7 +12,7 @@ DEFAULT_BASE_VERSION = f"v{__version__}"
 
 
 _PACKAGE_UNITS = ("prompt_config", "evolution_memory",
-                  "council_config", "risk_config")
+                  "council_config", "risk_config", "order_mode")
 
 
 _TEMPLATE_KEYS = ("trading_system", "trading_user", "evolution_system", "evolution_user")

@@ -555,7 +555,8 @@ def build_orders_from_v2_plan(
             counts["risk_rejected"] += 1
             continue
 
-        risk_weight_r = max(0.25, min(1.0, _sf(d.get("risk_weight_r"), 1.0)))
+        risk_floor = 0.15 if d.get("confidence_tier") else 0.25
+        risk_weight_r = max(risk_floor, min(1.0, _sf(d.get("risk_weight_r"), 1.0)))
         beta = abs(_sf((p.get("relative_strength") or {}).get("btc_beta"), 1.0))
         candidate_r = min(risk_weight_r * risk["max_initial_entry_r"], remaining_r)
         if correlated_r_by_side[side] + candidate_r * max(0.5, min(1.5, beta)) > corr_cap_r + 1e-6:
@@ -850,6 +851,7 @@ def _run_version(
                 max_leverage=max(2, int(risk["leverage"])),
                 min_net_rr=risk["min_rr"],
                 strict_v2=False,
+                risk_values={"ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0, **(version.get("risk_snapshot") or {})},
             )
             orders = build_orders_from_v2_plan(
                 plan=norm_plan,
@@ -1028,6 +1030,7 @@ def _run_version(
             max_leverage=max(2, int(risk["leverage"])),
             min_net_rr=risk["min_rr"],
             strict_v2=False,
+            risk_values={"ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0, **(version.get("risk_snapshot") or {})},
         )
         decisions["stage5_reeval_runs"] += 1
         return build_orders_from_v2_plan(

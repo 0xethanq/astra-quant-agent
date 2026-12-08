@@ -49,6 +49,21 @@ class _Okx:
         return self._rows
 
 
+class TestTierOrderGuards(unittest.TestCase):
+    def test_probe_uses_post_only_and_waits_for_exchange_leverage_confirmation(self):
+        rig = Rig(price=99_000, sl=98_000, tp=101_500)
+        context = {"confidence_tier": "low", "execution_style": "post_only_maker", "leverage": 2}
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "market"}):
+            accepted, reason = rig.run(venue_ctx=dict(context))
+            self.assertFalse(accepted)
+            self.assertIn("tier_leverage_not_confirmed", reason)
+            self.assertFalse(rig.okx.orders)
+            rig.okx.set_leverage = lambda *args, **kwargs: [{"lever": "2"}]
+            accepted, reason = rig.run(venue_ctx=dict(context))
+        self.assertTrue(accepted, reason)
+        self.assertEqual(rig.okx.orders[0][3]["ord_type"], "post_only")
+
+
 class TestDemoRangeOrders(unittest.TestCase):
     plan = {"demo_range_plan": {"anchor": 92000, "min_rr": 1.8}}
 

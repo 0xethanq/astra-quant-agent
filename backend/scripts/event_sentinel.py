@@ -100,7 +100,7 @@ def _synthesize_positions_and_trackers(
         if not isinstance(row, dict):
             continue
         inst_id = str(row.get("instId") or "").strip()
-        side = str(row.get("posSide") or "").strip().lower()
+        side = str(row.get("posSide") or row.get("side") or "").strip().lower()
         if not inst_id:
             if key.endswith("_long") or key.endswith(":long"):
                 inst_id = key[:-5]

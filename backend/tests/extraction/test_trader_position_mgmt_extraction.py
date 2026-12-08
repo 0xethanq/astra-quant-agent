@@ -432,7 +432,8 @@ class ParityTest(unittest.TestCase):
                      {"ETH-USDT-SWAP": {"posSide": "short", "pos": 1, "avgPx": 100, "markPx": 80,
                                         "atr_1h": 2.0}},
                      algo_orders=[{"state": "live", "posSide": "short", "slTriggerPx": "90",
-                                   "algoId": "A2"}])
+                                   "algoId": "A2"}],
+                     tracker={"ETH-USDT-SWAP_short": {"trailingStopPx": 90.0}})
         got, exp, g_env, e_env = self._both(h)
         self.assertEqual(got, exp)
         self.assertEqual(g_env, e_env)

@@ -18,6 +18,8 @@
 | `close_evidence.py` | `build_close_evidence` / `append_close_evidence` / `resolve_decision_attribution` / `exit_cause_label` / `load_close_evidence` 平仓证据归档 | 调用期注入 `DATA_DIR` 派生路径 |
 | `cycle_stages.py` | `execute_portfolio` 周期阶段封装：`fetch_positions_and_reconcile` / `preflight_reconcile_and_housekeeping` / `fetch_universe_and_manage_positions` / `persist_state_and_sync_ledger` | 同名 kw-only 入参；返回 None 表示本周期中止 |
 | `entry_execution.py` | `execute_entry_scan` 入场扫描主循环 + `submitted_bracket` | 41 项同名入参 |
+| `confidence_sizing.py` | 风控配置映射至置信度、杠杆、持仓时间与下单方式 | risk_constants |
+| `holding_health.py` | 单侧无进展、回吐和恶化指标，供机械退出、Agent 和哨兵复用 | risk_constants |
 | `position_exit.py` | `manage_position_tp_and_trailing` 持仓机械退出主流程 | 同名注入 17 项；非 OKX 只读跳过 |
 | `order_submit.py` | `submit_protected_limit_order` 受保护限价单提交（唯一落单入口） | 同名注入 11 项 |
 | `routing_policy.py` | 路由与预算政策域：`load_routing_mode` / `load_preferred_venue` / `portfolio_risk_budget_usdt` / `estimate_margin_usdt` / `portfolio_budget_guard` / `route_and_reserve_signal` | 调用期注入模块与配置 |

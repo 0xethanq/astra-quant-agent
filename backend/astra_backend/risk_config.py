@@ -96,6 +96,21 @@ _PARAMS: list[dict[str, Any]] = [
      "label": "最大盈亏比 R:R 上限", "label_en": "Max Risk-Reward Ratio Cap",
      "desc": "单笔开仓允许的最大盈亏比上限。超出此上限的止盈报价会被执行层平滑收窄钳制，防止规划无法触及的虚高止盈。须 ≥ 最小盈亏比底线。",
      "type": "float", "min": 2.0, "max": 10.0, "step": 0.1, "unit": ": 1", "display_scale": 1},
+    {"key": "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED", "group": "exposure", "tier": "core",
+     "label": "置信度分档", "unit": "", "type": "int", "min": 0, "max": 1, "step": 1,
+     "display_scale": 1, "desc": "0 = 沿用现有定仓，1 = 按置信度分档控制杠杆、风险和无进展超时。"},
+    {"key": "ASTRA_LOW_CONF_RISK_SCALE", "group": "per_trade", "tier": "core",
+     "label": "试探档风险上限", "unit": "R", "type": "float", "min": 0.15, "max": 0.80, "step": 0.05,
+     "display_scale": 1, "desc": "相对单笔风险基准的上限，常规档取该值与 1R 的中点。"},
+    {"key": "ASTRA_MID_CONF_THRESHOLD", "group": "per_trade", "tier": "advanced",
+     "label": "常规档置信度门槛", "unit": "%", "type": "float", "min": 50, "max": 94, "step": 1,
+     "display_scale": 1, "desc": "达到此值进入常规档，低于此值且通过入场门槛进入试探档。"},
+    {"key": "ASTRA_HIGH_CONF_THRESHOLD", "group": "per_trade", "tier": "advanced",
+     "label": "主攻档置信度门槛", "unit": "%", "type": "float", "min": 60, "max": 99, "step": 1,
+     "display_scale": 1, "desc": "达到此值进入主攻档，仍受单标的和组合风控约束。"},
+    {"key": "ASTRA_TIME_DECAY_STOP_R", "group": "stop_loss", "tier": "advanced",
+     "label": "半程无进展保留风险", "unit": "R", "type": "float", "min": 0, "max": 0.95, "step": 0.05,
+     "display_scale": 1, "desc": "0 = 关闭。例：0.50 表示半程无进展时将保护线单向收紧至初始风险的 -0.50R。"},
     {"key": "ASTRA_MIN_ENTRY_CONFIDENCE", "group": "per_trade", "tier": "core",
      "label": "新开仓最低 AI 置信度", "label_en": "Min Entry Confidence",
      "desc": "AI 裁决置信度低于该百分比时禁止新开仓（金字塔加仓另有独立门禁）。",
@@ -286,6 +301,28 @@ _PARAMS.extend(_EXECUTION_PARAMS)
 _INDEX = {p["key"]: p for p in _PARAMS}
 
 # ── 优质预设套件（一键应用；values 为原生单位，必须通过本 schema 校验） ──
+_BALANCED_OVERRIDES = {
+    "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 1,
+    "ASTRA_MIN_LEVERAGE": 1.0,
+    "ASTRA_MIN_ENTRY_CONFIDENCE": 58.0,
+    "ASTRA_AI_DECISION_INTERVAL_MINUTES": 30,
+    "ASTRA_EVENT_WAKEUP_ENABLED": 1,
+    "ASTRA_LIMIT_ORDER_TTL_MINUTES": 60,
+    "ASTRA_STOP_COOLDOWN_MINUTES": 45,
+    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": 45,
+    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 3,
+    "ASTRA_TIME_STOP_HOURS": 6.0,
+    "ASTRA_TIME_STOP_ATR_BAND": 0.45,
+    "ASTRA_TIME_DECAY_STOP_R": 0.50,
+    "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.90,
+    "ASTRA_SCALE_OUT_RATIO": 0.35,
+    "ASTRA_MIN_RISK_REWARD": 1.5,
+    "ASTRA_MAX_TAKE_PROFIT_ATR": 3.60,
+    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": 45.0,
+    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 76.0,
+    "ASTRA_COUNTER_4H_RISK_SCALE": 0.4,
+}
+
 SUITES: list[dict[str, Any]] = [
     {"id": "conservative", "name": "保守", "tagline": "本金安全优先 · 严格控制回撤",
      "desc": "适合新手起步、小资金账户或高波动震荡行情。严格将杠杆限制在 2x~3x，单笔仓位最多占用 10% 保证金，"
@@ -299,9 +336,11 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": 300.0, "ASTRA_MIN_LEVERAGE": 2.0, "ASTRA_MAX_LEVERAGE": 3.0,
          "ASTRA_RISK_PER_TRADE_RATIO": 0.01, "ASTRA_MAX_RISK_PER_TRADE_USDT": 100.0, "ASTRA_MIN_RISK_REWARD": 1.8, "ASTRA_MAX_RISK_REWARD": 2.8,
          "ASTRA_MIN_ENTRY_CONFIDENCE": 85.0,
+         "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 1, "ASTRA_LOW_CONF_RISK_SCALE": 0.35,
+         "ASTRA_MID_CONF_THRESHOLD": 89.0, "ASTRA_HIGH_CONF_THRESHOLD": 94.0, "ASTRA_TIME_DECAY_STOP_R": 0.50,
          "ASTRA_STOP_LOSS_ATR_MULT": 1.6,
          "ASTRA_DAILY_LOSS_EQUITY_RATIO": 0.03, "ASTRA_MAX_DAILY_LOSS_USDT": 100.0,
-         "ASTRA_TIME_STOP_HOURS": 12.0, "ASTRA_TIME_STOP_ATR_BAND": 0.10, "ASTRA_STOP_COOLDOWN_MINUTES": 60,
+         "ASTRA_TIME_STOP_HOURS": 12.0, "ASTRA_TIME_STOP_ATR_BAND": 0.35, "ASTRA_STOP_COOLDOWN_MINUTES": 60,
          "ASTRA_MAX_SCALE_IN_COUNT": 0, "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": 0.012, "ASTRA_MIN_SCALE_IN_CONFIDENCE": 85.0,
          "ASTRA_MAX_TOTAL_EXPOSURE_USDT": 600.0,
          "ASTRA_SCALE_OUT_ENABLED": 1, "ASTRA_SCALE_OUT_RATIO": 0.40, "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.60,
@@ -311,12 +350,11 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 85.0, "ASTRA_LIMIT_ORDER_TTL_MINUTES": 60,
          "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.4,
      }},
-    {"id": "balanced", "name": "平衡", "tagline": "出厂默认推荐 · 攻守兼备",
-     "desc": "系统出厂推荐基准，适合绝大多数常规趋势行情。杠杆自适应在 2x~5x 之间，单笔仓位上限 20%，"
-             "单笔 1R 风险 2%，单币累计集中度上限 30%，盈亏比区间 1.6~2.8，止损冷静期 30 分钟。"
-             "当底仓建立可观浮盈后允许顺势追加 1 次，浮盈达 1.5x ATR 时自动平仓 45% 锁定利润并将止损推至保本锁利位，"
-             "日亏 5% 熔断。兼顾收益爆发力与防守底线。",
-     "values": {key: DEFAULTS[key] for key in _PRESET_PARAMS}},
+    {"id": "balanced", "name": "均衡全天候", "tagline": "全天扫描 · 按置信度分配风险",
+     "desc": "1x–5x 分档杠杆，试探档从 58% 起，优先挂单，单笔基准风险 2%。"
+             "每 30 分钟决策，事件哨兵可提前唤醒。持仓无推进时按档位收紧保护并退出。",
+     "order_mode": "smart",
+     "values": {**{key: DEFAULTS[key] for key in _PRESET_PARAMS}, **_BALANCED_OVERRIDES}},
     {"id": "aggressive", "name": "激进", "tagline": "高频活跃大单边 · 经验交易者专用",
      "desc": "专为追求高周转率与大单边行情的资深交易者打造。杠杆区间放宽至 6x~9.9x，单笔仓位上限提升至 40%，"
              "单笔 1R 风险放大至 4.5%，单币集中度放宽至 48%，盈亏比下限放宽至 1.4:1、上限拉伸至 5.0:1，"
@@ -329,9 +367,11 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": 0.0, "ASTRA_MIN_LEVERAGE": 6.0, "ASTRA_MAX_LEVERAGE": 9.9,
          "ASTRA_RISK_PER_TRADE_RATIO": 0.045, "ASTRA_MAX_RISK_PER_TRADE_USDT": 0.0, "ASTRA_MIN_RISK_REWARD": 1.4, "ASTRA_MAX_RISK_REWARD": 3.2,
          "ASTRA_MIN_ENTRY_CONFIDENCE": 65.0,
+         "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 1, "ASTRA_LOW_CONF_RISK_SCALE": 0.35,
+         "ASTRA_MID_CONF_THRESHOLD": 74.0, "ASTRA_HIGH_CONF_THRESHOLD": 84.0, "ASTRA_TIME_DECAY_STOP_R": 0.50,
          "ASTRA_STOP_LOSS_ATR_MULT": 1.4,
          "ASTRA_DAILY_LOSS_EQUITY_RATIO": 0.10, "ASTRA_MAX_DAILY_LOSS_USDT": 500.0,
-         "ASTRA_TIME_STOP_HOURS": 8.0, "ASTRA_TIME_STOP_ATR_BAND": 0.15, "ASTRA_STOP_COOLDOWN_MINUTES": 15,
+         "ASTRA_TIME_STOP_HOURS": 8.0, "ASTRA_TIME_STOP_ATR_BAND": 0.45, "ASTRA_STOP_COOLDOWN_MINUTES": 15,
          "ASTRA_MAX_SCALE_IN_COUNT": 2, "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": 0.006, "ASTRA_MIN_SCALE_IN_CONFIDENCE": 65.0,
          "ASTRA_MAX_TOTAL_EXPOSURE_USDT": 50000.0,
          "ASTRA_SCALE_OUT_ENABLED": 1, "ASTRA_SCALE_OUT_RATIO": 0.45, "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.50,
@@ -356,6 +396,10 @@ for _s in SUITES:
     _total, _same = _s["values"].get("ASTRA_MAX_CONCURRENT_POSITIONS", 0), _s["values"].get("ASTRA_MAX_SAME_DIRECTION_POSITIONS", 3)
     assert _total <= 0 or _same <= _total, f"suite {_s['id']} 同向>总仓"
 assert len({s["id"] for s in SUITES}) == len(SUITES)
+
+
+def suite_order_mode(suite_id: str | None) -> str | None:
+    return next((suite.get("order_mode") for suite in SUITES if suite["id"] == suite_id), None)
 
 
 def suite_values(suite_id: str) -> dict[str, float | int]:
@@ -534,7 +578,10 @@ def effective_engine_values(usdt_available: float | None = None,
     same: int | None = None
     if isinstance(pool_size, int) and pool_size > 0:
         total, same = effective_max_positions(pool_size)
+    from scripts.trader.confidence_sizing import confidence_tier_plan
+
     return {
+        "confidence_tier_plan": confidence_tier_plan(),
         "daily_loss_limit_usdt": effective_daily_loss_limit(usdt_available),
         "single_asset_margin_usdt": effective_single_asset_margin(usdt_available),
         "risk_per_trade_usdt": effective_risk_per_trade(0.0, usdt_available),
@@ -601,6 +648,11 @@ def normalize(values: Mapping[str, Any]) -> dict[str, str]:
     lev_max = parsed.get("ASTRA_MAX_LEVERAGE", before["ASTRA_MAX_LEVERAGE"])
     if isinstance(lev_min, (int, float)) and isinstance(lev_max, (int, float)) and lev_min > lev_max:
         errors.append(f"杠杆下限 ({lev_min:g}x) 不能高于杠杆上限 ({lev_max:g}x)")
+    from scripts.trader.confidence_sizing import thresholds_valid
+
+    candidate = {**before, **parsed}
+    if candidate["ASTRA_CONFIDENCE_TIER_SIZING_ENABLED"] and not thresholds_valid(candidate):
+        errors.append("置信度分档需满足：入场门槛 < 常规档门槛 < 主攻档门槛")
     # 盈亏比区间一致性：底线不得高于上限
     rr_min = parsed.get("ASTRA_MIN_RISK_REWARD", before["ASTRA_MIN_RISK_REWARD"])
     rr_max = parsed.get("ASTRA_MAX_RISK_REWARD", before["ASTRA_MAX_RISK_REWARD"])
@@ -619,7 +671,7 @@ def reset_keys() -> list[str]:
     return list(RISK_ENV_KEYS)
 
 
-def audit_risk_consistency(values: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def audit_risk_consistency(values: Mapping[str, Any] | None = None, *, order_mode: str | None = None) -> dict[str, Any]:
     """Check mathematical consistency and execution viability across risk parameters."""
     vals = dict(values) if values is not None else current_values()
 
@@ -715,6 +767,35 @@ def audit_risk_consistency(values: Mapping[str, Any] | None = None) -> dict[str,
             "title": "逆 4H 置信度门槛低于顺势开仓门槛",
             "detail": f"逆势门槛 {counter_conf:g}% < 常规开仓门槛 {min_conf:g}%。",
             "recommendation": "确保 ASTRA_COUNTER_4H_MIN_CONFIDENCE ≥ ASTRA_MIN_ENTRY_CONFIDENCE。",
+        })
+
+    from scripts.trader.confidence_sizing import thresholds_valid
+
+    configured = {**DEFAULTS, **vals}
+    tier_enabled = bool(configured["ASTRA_CONFIDENCE_TIER_SIZING_ENABLED"])
+    if tier_enabled and not thresholds_valid(configured):
+        issues.append({
+            "code": "CONF_TIER_THRESHOLDS_INVERTED", "severity": "critical",
+            "title": "置信度档位门槛倒置", "detail": "入场门槛、常规档和主攻档必须依次递增。",
+            "recommendation": "调整三项门槛，确保每档都有独立区间。",
+        })
+    if tier_enabled and configured["ASTRA_MIN_LEVERAGE"] == configured["ASTRA_MAX_LEVERAGE"]:
+        issues.append({
+            "code": "CONF_TIER_LEVERAGE_FLAT", "severity": "warning",
+            "title": "三档使用相同杠杆", "detail": "全局杠杆上下限相同，档位只改变风险预算与时间。",
+            "recommendation": "如需杠杆梯度，请拉开杠杆区间。",
+        })
+    if _f("ASTRA_TIME_STOP_HOURS", 0) <= 0:
+        issues.append({
+            "code": "TIME_STOP_DISABLED", "severity": "warning",
+            "title": "无进展超时关闭", "detail": "通用超时退出和半程收紧保护均停用。",
+            "recommendation": "按交易剧本配置无进展超时。",
+        })
+    if order_mode == "market" and min_conf < 65 and not tier_enabled:
+        issues.append({
+            "code": "LOW_CONF_MARKET_FEE_DRAG", "severity": "warning",
+            "title": "低置信度候选可能以市价执行", "detail": "低波动时，吃单费用与滑点可能消耗预期收益。",
+            "recommendation": "启用分档的只挂单试探档，或切换智能委托。",
         })
 
     critical_count = sum(1 for item in issues if item["severity"] == "critical")

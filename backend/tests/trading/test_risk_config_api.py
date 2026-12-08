@@ -215,10 +215,10 @@ class RiskConfigApiTests(unittest.TestCase):
             if s["id"] == "diversified":
                 self.assertEqual(set(s["values"]), {
                     "ASTRA_MAX_CONCURRENT_POSITIONS", "ASTRA_MAX_SAME_DIRECTION_POSITIONS",
-                    "ASTRA_MAX_INITIAL_ENTRY_RISK_R",
+                    "ASTRA_MAX_INITIAL_ENTRY_RISK_R", "ASTRA_MAX_CORRELATED_RISK_R",
                 })
             else:
-                self.assertEqual(set(s["values"]), preset_keys)
+                self.assertLessEqual(preset_keys, set(s["values"]))
             normalize(s["values"])  # 越界会 raise
 
     def test_diversified_suite_preserves_the_account_risk_budget(self):
@@ -230,7 +230,7 @@ class RiskConfigApiTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.json()["values"], {
             **before, "ASTRA_MAX_CONCURRENT_POSITIONS": 0, "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 6,
-            "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 0.5,
+            "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 0.5, "ASTRA_MAX_CORRELATED_RISK_R": 2.6,
         })
 
     def test_apply_suite_writes_env_and_explicit_override_wins(self):

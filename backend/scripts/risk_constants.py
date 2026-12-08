@@ -41,6 +41,11 @@ DEFAULTS = {
     "ASTRA_MIN_RISK_REWARD": 1.6,
     "ASTRA_MAX_RISK_REWARD": 2.8,
     "ASTRA_MIN_ENTRY_CONFIDENCE": 68.0,
+    "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0,
+    "ASTRA_LOW_CONF_RISK_SCALE": 0.35,
+    "ASTRA_MID_CONF_THRESHOLD": 68.0,
+    "ASTRA_HIGH_CONF_THRESHOLD": 78.0,
+    "ASTRA_TIME_DECAY_STOP_R": 0.0,
     "ASTRA_STOP_LOSS_ATR_MULT": 1.5,
     "ASTRA_MAX_DAILY_LOSS_USDT": 150.0,
     "ASTRA_DAILY_LOSS_EQUITY_RATIO": 0.05,
@@ -121,7 +126,7 @@ def trading_parameter(key: str, values: Mapping[str, str | None] | None = None) 
         return int(str(env.get("ASTRA_SCALE_OUT_LEG_MODE") or "").strip().lower() != "off")
     if key in {"ASTRA_MACRO_COUNTER_FILTER", "ASTRA_TP_ALLOW_ADVERSE", "ASTRA_SHADOW_EVAL_ENABLED",
                "ASTRA_SCALE_OUT_LEGS_ENABLED", "ASTRA_EVENT_WAKEUP_ENABLED",
-               "ASTRA_CHANDELIER_4H_EXIT"}:
+               "ASTRA_CHANDELIER_4H_EXIT", "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED"}:
         flag = str(raw or "").strip().lower()
         if flag in {"1", "true", "yes", "on"}:
             return 1
