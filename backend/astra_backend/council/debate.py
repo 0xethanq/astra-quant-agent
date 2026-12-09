@@ -420,6 +420,60 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
     trader_critiques: Dict[str, Dict[str, Any]] = {}
     trader_debates: Dict[str, Dict[str, Any]] = {}
 
+    # Optional cycle LLM cost/token budget guardrail: if exceeded, safely degrade to Solo CIO
+    budget_guard: Dict[str, Any] = {
+        "degraded": False,
+        "reason": "",
+        "max_cycle_budget_usd": 0.0,
+        "max_cycle_tokens": 0,
+        "estimated_council_cost_usd": 0.0,
+        "estimated_council_tokens": 0,
+    }
+    try:
+        max_usd_cfg = float(config.get("max_cycle_budget_usd") or os.getenv("ASTRA_COUNCIL_MAX_CYCLE_BUDGET_USD") or 0.0)
+    except (TypeError, ValueError):
+        max_usd_cfg = 0.0
+    try:
+        max_tok_cfg = int(config.get("max_cycle_tokens") or os.getenv("ASTRA_COUNCIL_MAX_CYCLE_TOKENS") or 0)
+    except (TypeError, ValueError):
+        max_tok_cfg = 0
+    budget_guard["max_cycle_budget_usd"] = max(0.0, max_usd_cfg)
+    budget_guard["max_cycle_tokens"] = max(0, max_tok_cfg)
+
+    if trader_keys and (budget_guard["max_cycle_budget_usd"] > 0.0 or budget_guard["max_cycle_tokens"] > 0):
+        from astra_backend.llm.capabilities import estimate_total_spend_usd
+
+        rounds_mult = 2 if consensus_mode in {"cross_examination", "debate"} else 1
+        est_prompt_tok = max(1, (len(str(market_prompt or "")) + len(str(original_system_prompt or ""))) // 4)
+        est_out_per_call = 1200
+        est_total_tokens = 0
+        est_total_cost = 0.0
+        default_model = str((get_active_llm_runtime() or {}).get("model") or "default")
+        for seat_key in [*trader_keys, cio_key]:
+            spec = roles.get(seat_key) or {}
+            seat_model = str(spec.get("model") or default_model)
+            seat_calls = 1 if seat_key == cio_key else rounds_mult
+            seat_in = est_prompt_tok * seat_calls
+            seat_out = est_out_per_call * seat_calls
+            est_total_tokens += seat_in + seat_out
+            est_total_cost += float(estimate_total_spend_usd(seat_model, seat_in, seat_out, 0))
+        budget_guard["estimated_council_tokens"] = est_total_tokens
+        budget_guard["estimated_council_cost_usd"] = round(est_total_cost, 6)
+        if budget_guard["max_cycle_budget_usd"] > 0.0 and est_total_cost > budget_guard["max_cycle_budget_usd"]:
+            budget_guard["degraded"] = True
+            budget_guard["reason"] = (
+                f"Council cycle estimated cost ${est_total_cost:.4f} exceeds budget "
+                f"${budget_guard['max_cycle_budget_usd']:.4f}; degraded to Solo CIO"
+            )
+            trader_keys = []
+        elif budget_guard["max_cycle_tokens"] > 0 and est_total_tokens > budget_guard["max_cycle_tokens"]:
+            budget_guard["degraded"] = True
+            budget_guard["reason"] = (
+                f"Council cycle estimated tokens {est_total_tokens} exceeds budget "
+                f"{budget_guard['max_cycle_tokens']}; degraded to Solo CIO"
+            )
+            trader_keys = []
+
     if not trader_keys:
         # Fallback: Solo CIO decision if no active traders enabled
         pass
@@ -895,6 +949,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         "cross_examinations": trader_critiques if consensus_mode == "cross_examination" else {},
         "adversarial_debates": trader_debates if consensus_mode == "debate" else {},
         "consensus_metrics": consensus_data,
+        "budget_guard": budget_guard,
     }
 
     brain_output["council_transcript"] = council_transcript

@@ -109,6 +109,44 @@ export interface ReplayJob {
   };
 }
 
+export interface ReplayDimensionalBucket {
+  trades: number;
+  wins: number;
+  win_rate_pct: number;
+  net_pnl_usdt: number;
+  return_pct?: number;
+  fees_usdt?: number;
+  avg_r?: number;
+  max_drawdown_pct?: number;
+  turnover_ratio?: number;
+}
+
+export interface ReplayRobustness {
+  deflated_sharpe?: {
+    dsr: number;
+    sharpe_annualized?: number;
+    n_obs?: number;
+    n_trials?: number;
+    sufficient_samples?: boolean;
+  };
+  weekly_bootstrap?: {
+    weeks: number;
+    trades: number;
+    mean_return_pct: number;
+    ci95_return_low_pct: number;
+    ci95_return_high_pct: number;
+    positive_resample_pct?: number;
+    sufficient_samples?: boolean;
+  };
+  turnover_usdt?: number;
+  turnover_ratio?: number;
+  activation_gate?: {
+    passed: boolean;
+    checks?: Record<string, boolean>;
+    warnings?: string[];
+  };
+}
+
 export interface ReplayAttributionArm {
   version_id: string;
   name: string;
@@ -117,11 +155,14 @@ export interface ReplayAttributionArm {
   model?: string | null;
   news_events_enabled?: boolean;
   metrics_summary: Record<string, any>;
+  robustness?: ReplayRobustness;
   action_counts: Record<string, number>;
   decisions: Record<string, number>;
   token_usage: Record<string, number>;
   trade_count_sampled: number;
   by_symbol: Record<string, { trades: number; wins: number; win_rate_pct: number; net_pnl_usdt: number; fees_usdt: number }>;
+  by_regime?: Record<string, ReplayDimensionalBucket>;
+  by_session?: Record<string, ReplayDimensionalBucket>;
   by_exit_reason: Record<string, { trades: number; wins: number; win_rate_pct: number; net_pnl_usdt: number }>;
 }
 
@@ -129,6 +170,8 @@ export interface ReplayAttributionPayload {
   job_id: string;
   status: string;
   symbols: string[];
+  cost_model?: { source?: string; total_samples?: number };
+  sub_bars_1m_symbols?: string[];
   comparison?: ReplayJob['report'] extends infer R
     ? R extends { comparison?: infer C }
       ? C
@@ -175,6 +218,22 @@ export interface ShadowReport {
     live_action: string;
     virtual_equity?: number;
   }[];
+}
+
+export interface ParityAuditReport {
+  ts?: number;
+  ts_ms?: number;
+  lookback_hours: number;
+  checked_cycles: number;
+  intent_total: number;
+  intent_matches: number;
+  intent_match_rate_pct: number;
+  recorded_blocked_count?: number;
+  geometry_drift_bps_median: number;
+  slippage_drift_bps_median: number;
+  cost_model_source?: string;
+  drift_alerts_count: number;
+  drift_alerts: string[];
 }
 
 export interface WorkbenchPayload {

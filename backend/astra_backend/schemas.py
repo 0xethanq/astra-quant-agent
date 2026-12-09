@@ -164,6 +164,8 @@ class CouncilConfigUpdateRequest(BaseModel):
     # 与 council_manager.MIN/MAX/DEFAULT_COUNCIL_TIMEOUT 同源
     # （旧默认 60 与引擎默认 240 不一致，管理员不改这一项时前后端口径就不同）
     timeout_seconds: float = Field(default=240.0, ge=30.0, le=420.0)
+    max_cycle_budget_usd: float = Field(default=0.0, ge=0.0, le=100.0)
+    max_cycle_tokens: int = Field(default=0, ge=0, le=2_000_000)
     roles: dict[str, Any]
 
 

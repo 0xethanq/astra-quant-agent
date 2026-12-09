@@ -18,6 +18,7 @@ import {
   type ReplayNewsMode,
   type AccountRiskOverridesPayload,
   type GoldenComparePayload,
+  type ParityAuditReport,
   type ReplayArm,
   type ReplayAttributionPayload,
   type ReplayJob,
@@ -36,6 +37,8 @@ const draftMode = 'llm_portfolio_v2';
 
 const state = ref<WorkbenchPayload>();
 const accountRiskState = ref<AccountRiskOverridesPayload | null>(null);
+const parityAudit = ref<ParityAuditReport | null>(null);
+const runningParity = ref(false);
 const riskOverridesInput = ref('');
 const job = ref<ReplayJob>();
 const busy = ref(false);
@@ -55,6 +58,8 @@ const draftRiskOverridesInput = ref('');
 const selected = ref('');
 const compare = ref('');
 const replayNews = ref<ReplayNewsMode>('off');
+const useCalibratedCosts = ref(true);
+const requireMark = ref(false);
 const replayComparison = computed(() => replayNews.value === 'compare' ? '' : compare.value);
 const symbols = ref('');
 const rollbackStepsCount = ref(1);
@@ -83,13 +88,15 @@ let mounted = true;
 
 async function load() {
   try {
-    const [wb, ovr] = await Promise.all([
+    const [wb, ovr, parityRes] = await Promise.all([
       api(root) as Promise<WorkbenchPayload>,
       api(`${root}/risk-overrides`).catch(() => null) as Promise<AccountRiskOverridesPayload | null>,
+      api(`${root}/parity-audit`).catch(() => null) as Promise<{ audit?: ParityAuditReport | null } | null>,
     ]);
     loadError.value = '';
     state.value = wb;
     accountRiskState.value = ovr;
+    parityAudit.value = parityRes?.audit || null;
     if (ovr) {
       riskOverridesInput.value = Object.keys(ovr.overrides || {}).length
         ? JSON.stringify(ovr.overrides, null, 2)
@@ -264,10 +271,26 @@ function startReplay() {
         symbols: symbols.value.split(/[,\s]+/).filter(Boolean),
         start: start.value,
         end: end.value,
+        use_calibrated_costs: useCalibratedCosts.value,
+        require_mark: requireMark.value,
       }),
     }) as ReplayJob;
     await load();
     await inspect(result.id);
+  });
+}
+
+function runParityAuditNow() {
+  return perform(async () => {
+    if (!props.isSuperadmin || runningParity.value) return;
+    runningParity.value = true;
+    try {
+      const res = await api(`${root}/parity-audit/run?hours=24`, { method: 'POST' }) as { audit?: ParityAuditReport | null };
+      parityAudit.value = res?.audit || null;
+      toast.ok(t('admin.strategy.savedToast'));
+    } finally {
+      runningParity.value = false;
+    }
   });
 }
 
@@ -571,6 +594,16 @@ onUnmounted(() => {
           <input v-model="end" class="field" type="date" required />
         </label>
         <div class="workshop-actions workshop-wide">
+          <label class="workshop-rollback-row">
+            <input v-model="useCalibratedCosts" type="checkbox" />
+            <span>{{ t('admin.strategy.workbenchUseCalibratedCosts') }}</span>
+          </label>
+          <label class="workshop-rollback-row">
+            <input v-model="requireMark" type="checkbox" />
+            <span>{{ t('admin.strategy.workbenchRequireMark') }}</span>
+          </label>
+        </div>
+        <div class="workshop-actions workshop-wide">
           <button type="submit" class="btn btn-primary" :disabled="busy || !chosen || replayComparison === selected || start >= end">
             {{ t('admin.strategy.workbenchRun') }}
           </button>
@@ -721,6 +754,56 @@ onUnmounted(() => {
         </div>
       </template>
       <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchShadowEmpty') }}</p>
+    </section>
+
+    <!-- Live vs Replay Parity Audit -->
+    <section class="card workshop-panel">
+      <div class="workshop-actions">
+        <h2>{{ t('admin.strategy.workbenchParityTitle') }}</h2>
+        <span v-if="parityAudit" class="badge mono" :class="parityAudit.drift_alerts_count > 0 ? 'badge-down' : 'badge-up'">
+          {{
+            parityAudit.drift_alerts_count > 0
+              ? t('admin.strategy.workbenchParityAlertsWarn', undefined, { count: parityAudit.drift_alerts_count })
+              : t('admin.strategy.workbenchParityAlertsOk')
+          }}
+        </span>
+        <button
+          v-if="isSuperadmin"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="busy || runningParity"
+          @click="runParityAuditNow"
+        >
+          {{ runningParity ? t('admin.strategy.workbenchParityRunning') : t('admin.strategy.workbenchParityRunBtn') }}
+        </button>
+      </div>
+      <p class="workshop-muted">{{ t('admin.strategy.workbenchParityDesc') }}</p>
+      <template v-if="parityAudit">
+        <div class="workshop-shadow-grid mono num">
+          <div>
+            <span>{{ t('admin.strategy.workbenchParityCycles') }}</span>
+            <strong>{{ parityAudit.checked_cycles }}</strong>
+          </div>
+          <div>
+            <span>{{ t('admin.strategy.workbenchParityMatchRate') }}</span>
+            <strong>{{ parityAudit.intent_match_rate_pct }}%</strong>
+          </div>
+          <div>
+            <span>{{ t('admin.strategy.workbenchParityGeomDrift') }}</span>
+            <strong>{{ parityAudit.geometry_drift_bps_median }} bps</strong>
+          </div>
+          <div>
+            <span>{{ t('admin.strategy.workbenchParitySlipDrift') }}</span>
+            <strong>{{ parityAudit.slippage_drift_bps_median }} bps</strong>
+          </div>
+        </div>
+        <div v-if="parityAudit.drift_alerts?.length" class="workshop-history-list">
+          <p v-for="(alertMsg, idx) in parityAudit.drift_alerts" :key="idx" role="alert" class="workshop-edge">
+            {{ alertMsg }}
+          </p>
+        </div>
+      </template>
+      <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchParityEmpty') }}</p>
     </section>
 
     <WorkbenchDiffDrawer

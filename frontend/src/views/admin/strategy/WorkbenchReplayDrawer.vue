@@ -104,6 +104,40 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
           </span>
         </div>
 
+        <div v-if="arm.robustness" class="wrd-sec">
+          <div class="wrd-arm-head">
+            <h5 class="wrd-mini-head">{{ t('admin.strategy.workbenchRobustnessTitle') }}</h5>
+            <span
+              v-if="arm.robustness.activation_gate"
+              class="badge mono"
+              :class="arm.robustness.activation_gate.passed ? 'badge-accent' : ''"
+            >
+              {{ t(arm.robustness.activation_gate.passed ? 'admin.strategy.workbenchGatePass' : 'admin.strategy.workbenchGateWarn') }}
+            </span>
+          </div>
+          <div class="wrd-delta-grid mono num">
+            <div>
+              <span>{{ t('admin.strategy.workbenchDsrLabel') }}</span>
+              <strong>{{ ((arm.robustness.deflated_sharpe?.dsr ?? 0) * 100).toFixed(1) }}%</strong>
+            </div>
+            <div>
+              <span>{{ t('admin.strategy.workbenchWeeklyCiLabel') }}</span>
+              <strong>
+                [{{ formatSignedPct(arm.robustness.weekly_bootstrap?.ci95_return_low_pct) }},
+                {{ formatSignedPct(arm.robustness.weekly_bootstrap?.ci95_return_high_pct) }}]
+              </strong>
+            </div>
+            <div>
+              <span>{{ t('admin.strategy.workbenchTurnoverLabel') }}</span>
+              <strong>{{ (arm.robustness.turnover_ratio ?? 0).toFixed(2) }}x</strong>
+            </div>
+            <div>
+              <span>{{ t('admin.strategy.workbenchCostModelLabel') }}</span>
+              <strong>{{ props.attribution?.cost_model?.source || arm.metrics_summary?.cost_model_source || 'default' }}</strong>
+            </div>
+          </div>
+        </div>
+
         <div v-if="Object.keys(arm.by_symbol || {}).length" class="wrd-table-wrap">
           <h5 class="wrd-mini-head">{{ t('admin.strategy.workbenchBySymbol') }}</h5>
           <table class="table" :aria-label="t('admin.strategy.workbenchBySymbol')">
@@ -123,6 +157,56 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
                 <td class="mono num">{{ row.win_rate_pct }}%</td>
                 <td class="mono num">{{ formatSignedNumber(row.net_pnl_usdt, 2) }}</td>
                 <td class="mono num">{{ row.fees_usdt }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="Object.keys(arm.by_regime || {}).length" class="wrd-table-wrap">
+          <h5 class="wrd-mini-head">{{ t('admin.strategy.workbenchByRegime') }}</h5>
+          <table class="table" :aria-label="t('admin.strategy.workbenchByRegime')">
+            <thead>
+              <tr>
+                <th scope="col">Regime</th>
+                <th scope="col">Trades</th>
+                <th scope="col">Win Rate</th>
+                <th scope="col">Net PnL</th>
+                <th scope="col">Max DD</th>
+                <th scope="col">Turnover</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, regime) in arm.by_regime" :key="regime">
+                <th scope="row" class="mono">{{ regime }}</th>
+                <td class="mono num">{{ row.trades }}</td>
+                <td class="mono num">{{ row.win_rate_pct }}%</td>
+                <td class="mono num">{{ formatSignedNumber(row.net_pnl_usdt, 2) }}</td>
+                <td class="mono num">{{ row.max_drawdown_pct ?? 0 }}%</td>
+                <td class="mono num">{{ (row.turnover_ratio ?? 0).toFixed(2) }}x</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="Object.keys(arm.by_session || {}).length" class="wrd-table-wrap">
+          <h5 class="wrd-mini-head">{{ t('admin.strategy.workbenchBySession') }}</h5>
+          <table class="table" :aria-label="t('admin.strategy.workbenchBySession')">
+            <thead>
+              <tr>
+                <th scope="col">Session</th>
+                <th scope="col">Trades</th>
+                <th scope="col">Win Rate</th>
+                <th scope="col">Net PnL</th>
+                <th scope="col">Max DD</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, session) in arm.by_session" :key="session">
+                <th scope="row" class="mono">{{ session }}</th>
+                <td class="mono num">{{ row.trades }}</td>
+                <td class="mono num">{{ row.win_rate_pct }}%</td>
+                <td class="mono num">{{ formatSignedNumber(row.net_pnl_usdt, 2) }}</td>
+                <td class="mono num">{{ row.max_drawdown_pct ?? 0 }}%</td>
               </tr>
             </tbody>
           </table>

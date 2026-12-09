@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
-[![Version](https://img.shields.io/badge/Version-v9.2.1-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v9.3.1-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 
 [English](README.md) · **简体中文** · [三站导航主页 (astraquant.top)](https://astraquant.top) · [OKX 实盘终端 (okx.astraquant.top)](https://okx.astraquant.top) · [配套技能库 (tradeskill.si)](https://tradeskill.si)
 
@@ -25,7 +25,7 @@
 **AstraQuant** 是一套专为 **OKX USDT 本位永续合约（OKX V5 API）** 打造的私有化 AI 量化决策与自动化执行终端。系统将 Python 量化微结构因子计算、刚性风控校验与大语言模型推理结合，提供完整的公开透明看板与后台控制面。
 
 - **公开量化看板 (`/`)**：实时账户权益与保证金监控、带 Entry / SL / 两段式分批止盈（TP1 / TP2）标线的 K 线工作台、AI 决策周期流与思维链（CoT）审计抽屉、策略复盘归因、宏观快讯与全量平仓台账。
-- **后台控制面 (`/admin/*`)**：内置 **AI 助手**（`/admin/agent`，支持只读诊断工具、结构化配置 Diff 提案审批、前置快照归档与一键回滚）以及 5 标签 **策略配置中心**（`/admin/strategy`，集中管控 32 项物理风控参数、智能混合委托、分批止盈、模型委员会、提示词工程与交易时段）。
+- **后台控制面 (`/admin/*`)**：内置 **AI 助手**（`/admin/agent`，支持只读诊断工具、链路归因溯源、结构化配置 Diff 提案审批、前置快照归档与一键回滚）以及 6 标签 **策略配置中心**（`/admin/strategy`，集中管控策略工作台/回测/影子沙箱、62 项物理风控参数、智能混合委托、分批止盈、模型委员会、提示词工程、自进化记忆与交易时段）。
 
 ---
 
@@ -88,7 +88,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 AI 决策引擎 (backend/scripts/ai_brain_trader.py)
    │  单主脑直出或可选多模型委员会（宏观 / 技术 / 风控 / CIO 终审）
    ▼
-32 项 Fail-Closed 物理风控引擎 (backend/scripts/risk_constants.py)
+62 项 Fail-Closed 物理风控引擎 (backend/scripts/risk_constants.py)
    │  1R 风险预算 · 杠杆区间钳制 · 最小 R:R 门禁 · 日亏熔断 · 冷静期 · DEMO/LIVE 物理隔离
    ▼
 执行与云端保护 (backend/scripts/trader/)
@@ -99,16 +99,17 @@ AI 决策引擎 (backend/scripts/ai_brain_trader.py)
       战绩归因、经验规则提炼、对话式 Agent 诊断与快照一键回滚
 ```
 
-### v9.2.0 核心特性
+### 核心特性
 
-1. **对话式 AI 助手 (`/admin/agent`)**：通过只读工具直查实时持仓、近 48 周期开单漏斗拦截统计、风控参数冲突与系统日志；所有修改均以**结构化 Diff 提案卡片**呈现在对话中，确认后自动保存**前置策略快照**并支持**一键回滚**。
-2. **5 标签策略配置中心 (`/admin/strategy`)**：
-   - **风控与委托**：内置保守 / 平衡 / 激进 3 套风控模板，支持 `limit` / `market` / `smart` 智能混合委托路由、**分批止盈 (Scale-Out TP1/TP2)** 总开关与 32 项物理风控参数实时冲突审计。
-   - **模型委员会**：可按需开启或关闭多席位协同评审，支持单席位模型独立绑定与故障自动降级至主脑单模型。
+1. **对话式 AI 助手 (`/admin/agent`)**：通过只读诊断与链路归因工具直查实时持仓、近 48 周期开单漏斗拦截统计、风控参数冲突、决策全链路 Trace 与系统日志；所有修改均以**结构化 Diff 提案卡片**呈现在对话中，确认后自动保存**前置策略快照**并支持**一键回滚**。
+2. **6 标签策略配置中心 (`/admin/strategy`)**：
+   - **策略工作台（Workbench）**：支持版本化策略草案与发布、Unified Diff 对比、基于本地历史仓库（K 线 / 标记价 / 资金费率 / OI / 1m 子 K 线消歧 + 实盘校准成本模型）的多臂回测、防过拟合统计（Deflated Sharpe / CSCV PBO / 按周 Bootstrap 95% 区间与体制×标的×时段归因）、黄金变盘压力测试、实时并行影子沙箱（Shadow Runner）与每日实盘↔回测一致性审计。
+   - **风控与委托**：内置保守 / 平衡 / 激进多套风控模板，支持 `limit` / `market` / `smart` 智能混合委托路由、**分批止盈 (Scale-Out TP1/TP2)** 总开关、相关性联合在险风险上限与 62 项物理风控参数实时冲突审计。
+   - **模型委员会**：可按需开启或关闭多席位协同评审，支持单席位模型独立绑定、周期预算降级与故障自动降级至主脑单模型。
    - **提示词**：模块化 Prompt 组装引擎，核心风控边界锁定保护，支持多套方案一键切换。
-   - **复盘与记忆**：平仓后自动运行归因复盘（`self_improvement_engine.py`），提炼规则经后台审核可开启注入后续决策。
-   - **时段与任务**：支持 UTC+8 交易时段门禁控制及手动触发复盘/对账/备份任务。
-3. **严格的 DEMO / LIVE 隔离**：模拟盘与实盘密钥分别加密存储，并受独立环境变量开闸门控，防止测试阶段误发实盘委托。
+   - **复盘与记忆**：平仓后自动运行归因复盘（`self_improvement_engine.py`），经防投毒演化护盾过滤后可开启注入后续决策。
+   - **时段与任务**：支持 UTC+8 交易时段门禁控制及手动触发复盘/对账/一致性审计/备份任务。
+3. **单所专版隔离、DEMO / LIVE 隔离与稳定版更新**：支持 OKX V5 / Gate V4 / Binance USDⓈ-M 三个单所独立发行版；模拟盘与实盘密钥分别加密存储并受独立环境变量门控；后台内置官方稳定版清单校验与升级引导。
 
 ---
 

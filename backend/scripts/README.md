@@ -41,6 +41,7 @@
 | `market_stream.py` | 481 | 公共行情 **WebSocket 只读层**（OKX 帧解析归一 / 有界 tick 缓冲 / 健康账本与陈旧度 / `--probe` 探测 CLI）。**不常驻、不接决策与下单路径**；REST 取数一字未动。快照 `data/market_stream_health.json` 经 `/metrics` 暴露（可选源 `required="0"`） |
 | `order_risk.py` | 60 | 报价与风控的**确定性**安全检查（共享） |
 | `backtest_engine.py` | 382 | 多资产回测与统计验证引擎（门面，部件在 `backtest/`） |
+| `audit_live_replay_parity.py` | 42 | 每日定时实盘↔回测一致性审计 CLI（重放 `TraceStore` 周期并写入 `data/parity_audit_latest.json`） |
 
 ## 执行 / 台账
 

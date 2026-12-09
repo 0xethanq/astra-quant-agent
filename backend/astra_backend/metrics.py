@@ -25,6 +25,7 @@ __all__ = [
     "collect_protection_watchdog",
     "collect_circuit_breaker",
     "collect_execution_backlog",
+    "collect_parity_audit",
 ]
 
 #: **必需数据源**：缺失即视为故障（告警据此触发）。
@@ -112,7 +113,19 @@ def collect_model_stats(store: Any) -> Optional[Dict[str, Any]]:
         stats = store.model_stats()
     except Exception:
         return None
-    return stats if isinstance(stats, dict) else None
+    if not isinstance(stats, dict):
+        return None
+    out = dict(stats)
+    breakdown_fn = getattr(store, "model_stats_breakdown", None)
+    if callable(breakdown_fn):
+        try:
+            bd = breakdown_fn()
+            if isinstance(bd, dict):
+                out["by_model"] = list(bd.get("by_model") or [])
+                out["total_estimated_cost_usd"] = bd.get("total_estimated_cost_usd")
+        except Exception:
+            pass
+    return out
 
 
 def collect_risk_limits(module: Any = None) -> Optional[Dict[str, float]]:
@@ -236,6 +249,15 @@ def _event_key(item: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     if not ts or not inst:
         return None
     return (ts, inst)
+
+
+def collect_parity_audit(path: Path) -> Optional[Dict[str, Any]]:
+    """读取实盘与回测一致性审计最新快照（`data/parity_audit_latest.json`）；缺失或损坏返回 None。"""
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def collect_market_stream_health(path: Path) -> Optional[Dict[str, Any]]:
@@ -423,6 +445,7 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
                    protection_watchdog: Optional[Dict[str, Any]] = None,
                    circuit_breaker: Optional[Dict[str, Any]] = None,
                    execution_backlog: Optional[Dict[str, Any]] = None,
+                   parity_audit: Optional[Dict[str, Any]] = None,
                    now: Optional[float] = None) -> Dict[str, Any]:
     """取数（可注入）。每个源独立 try，失败只影响该源的 `source_ok`。"""
     sources: Dict[str, bool] = {}
@@ -523,6 +546,10 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
         execution_backlog = collect_execution_backlog(_opt_base / "astra_trace.db", gw_db)
     sources["execution_backlog"] = execution_backlog is not None
 
+    if parity_audit is None:
+        parity_audit = collect_parity_audit(_opt_base / "parity_audit_latest.json")
+    sources["parity_audit"] = parity_audit is not None
+
     return {
         "generated_at": float(now if now is not None else time.time()),
         "sources": sources,
@@ -537,6 +564,7 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
         "protection_watchdog": protection_watchdog or {},
         "circuit_breaker": circuit_breaker or {},
         "execution_backlog": execution_backlog or {},
+        "parity_audit": parity_audit or {},
     }
 
 
@@ -603,6 +631,20 @@ def render_prometheus(snapshot: Dict[str, Any]) -> str:
          help_text="上游确实上报了缓存字段的调用次数（命中率分母；无上报则不可判定）", type_text="counter")
     emit("astra_llm_cache_hit_rate", stats.get("cache_hit_rate"),
          help_text="缓存命中率（%，仅统计上游有上报的调用）")
+    emit("astra_model_estimated_cost_usd_total", stats.get("total_estimated_cost_usd"),
+         help_text="大模型累计估算费用总计（USD）", type_text="counter")
+    for mrow in stats.get("by_model") or []:
+        if not isinstance(mrow, dict) or not mrow.get("model"):
+            continue
+        mlabel = [("model", mrow["model"])]
+        emit("astra_model_calls_by_model_total", mrow.get("total_calls"), mlabel,
+             help_text="按模型统计的大模型调用累计次数", type_text="counter")
+        emit("astra_model_failures_by_model_total", mrow.get("failed_calls"), mlabel,
+             help_text="按模型统计的大模型调用失败累计次数", type_text="counter")
+        emit("astra_model_latency_avg_ms_by_model", mrow.get("avg_duration_ms"), mlabel,
+             help_text="按模型统计的大模型调用平均耗时（毫秒）")
+        emit("astra_model_cost_usd_by_model_total", mrow.get("estimated_cost_usd"), mlabel,
+             help_text="按模型统计的大模型累计估算费用（USD）", type_text="counter")
 
     scale_out = snapshot.get("scale_out") or {}
     emit("astra_scale_out_executions_total", scale_out.get("total"),
@@ -780,6 +822,24 @@ def render_prometheus(snapshot: Dict[str, Any]) -> str:
             for status in sorted(deliveries):
                 emit("astra_gateway_deliveries_backlog", deliveries[status], [("status", status)],
                      help_text="网关事件投递队列积压数（按 status 统计）")
+
+    pa = snapshot.get("parity_audit") or {}
+    if isinstance(pa, dict) and pa:
+        gen_ts = float(snapshot.get("generated_at") or time.time())
+        pa_ts = _number(pa.get("ts"))
+        if pa_ts is not None:
+            emit("astra_parity_audit_age_seconds", round(max(0.0, gen_ts - pa_ts), 3),
+                 help_text="距最近一次实盘与回测一致性审计经过的秒数")
+        emit("astra_parity_checked_cycles", pa.get("checked_cycles"),
+             help_text="最近一次一致性审计核查的实盘决策周期数")
+        emit("astra_parity_intent_match_rate", pa.get("intent_match_rate_pct"),
+             help_text="实盘记录意图与回放引擎复算意图的一致率（%）")
+        emit("astra_parity_geometry_drift_bps", pa.get("geometry_drift_bps_median"),
+             help_text="实盘与回放计划价格几何偏差中位数（bps）")
+        emit("astra_parity_slippage_drift_bps", pa.get("slippage_drift_bps_median"),
+             help_text="实盘成交滑点与成本模型预期偏差中位数（bps）")
+        emit("astra_parity_drift_alerts_count", pa.get("drift_alerts_count"),
+             help_text="最近一次一致性审计触发的漂移告警数量")
 
     out: List[str] = []
     for name, family in families.items():

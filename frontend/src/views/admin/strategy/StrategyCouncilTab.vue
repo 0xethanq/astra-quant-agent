@@ -22,6 +22,8 @@ const toast = useToast();
 const councilEnabled = ref(true);
 const consensusMode = ref('standard');
 const timeoutSeconds = ref(240);
+const maxCycleBudgetUsd = ref(0);
+const maxCycleTokens = ref(0);
 const roleDrafts = reactive<Record<string, any>>({});
 
 const savingGlobals = ref(false);
@@ -50,6 +52,8 @@ watch(
     councilEnabled.value = cfg.enabled !== false;
     consensusMode.value = String(cfg.consensus_mode || 'standard');
     timeoutSeconds.value = Number(cfg.timeout_seconds || 240);
+    maxCycleBudgetUsd.value = Number(cfg.max_cycle_budget_usd || 0);
+    maxCycleTokens.value = Number(cfg.max_cycle_tokens || 0);
     const roles = cfg.roles || {};
     for (const k of Object.keys(roleDrafts)) {
       if (!(k in roles)) delete roleDrafts[k];
@@ -115,6 +119,8 @@ async function saveGlobals() {
         enabled: councilEnabled.value,
         consensus_mode: consensusMode.value,
         timeout_seconds: Number(timeoutSeconds.value),
+        max_cycle_budget_usd: Number(maxCycleBudgetUsd.value || 0),
+        max_cycle_tokens: Math.max(0, Math.round(Number(maxCycleTokens.value || 0))),
         roles: rolesPayload,
       }),
     });
@@ -231,6 +237,38 @@ async function runTestDebate() {
               <Save v-else :size="13" />
               <span>{{ t('admin.strategy.councilSaveConfig') }}</span>
             </button>
+          </div>
+        </div>
+
+        <div class="wb-setting-row">
+          <div class="wb-setting-meta">
+            <label for="st-budget-usd" class="wb-setting-title">{{ t('admin.strategy.councilMaxBudgetUsd') }}</label>
+            <span class="wb-setting-desc">{{ t('admin.strategy.councilBudgetHint') }}</span>
+          </div>
+          <div class="st-inline-controls">
+            <input
+              id="st-budget-usd"
+              v-model.number="maxCycleBudgetUsd"
+              type="number"
+              inputmode="decimal"
+              min="0"
+              max="100"
+              step="0.05"
+              class="field mono num st-num-sm"
+              :aria-label="t('admin.strategy.councilMaxBudgetUsd')"
+              :disabled="!isSuperadmin"
+            />
+            <input
+              v-model.number="maxCycleTokens"
+              type="number"
+              inputmode="numeric"
+              min="0"
+              max="2000000"
+              step="5000"
+              class="field mono num st-num-sm"
+              :aria-label="t('admin.strategy.councilMaxBudgetTokens')"
+              :disabled="!isSuperadmin"
+            />
           </div>
         </div>
 

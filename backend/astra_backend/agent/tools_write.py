@@ -6,7 +6,7 @@ import difflib
 import json
 import re
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from astra_backend import dependencies as deps
 from astra_backend.strategy_workbench import (
@@ -176,6 +176,48 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
         unified_diff = list(dv.get("prompt_diff") or [])
 
     is_live = account_mode == "live"
+    warnings = [f"作用账户：{account}（{'实盘 LIVE' if is_live else '模拟 DEMO'}）"]
+    validation_evidence: Optional[Dict[str, Any]] = None
+    try:
+        from astra_backend.strategy_replay_jobs import get_replay_job, list_replay_jobs
+
+        for job_meta in list_replay_jobs():
+            if job_meta.get("status") != "completed":
+                continue
+            req = job_meta.get("request") if isinstance(job_meta.get("request"), dict) else {}
+            if version_id not in (req.get("version_ids") or []):
+                continue
+            full_job = get_replay_job(str(job_meta.get("id") or ""))
+            rep = full_job.get("report") if isinstance(full_job.get("report"), dict) else {}
+            arm = next((a for a in (rep.get("arms") or []) if isinstance(a, dict) and a.get("version_id") == version_id), None)
+            if isinstance(arm, dict):
+                m = arm.get("metrics") or {}
+                rob = arm.get("robustness") or {}
+                gate = rob.get("activation_gate") if isinstance(rob.get("activation_gate"), dict) else {}
+                validation_evidence = {
+                    "job_id": full_job.get("id"),
+                    "data_from": rep.get("data_from"),
+                    "data_until_exclusive": rep.get("data_until_exclusive"),
+                    "total_trades": m.get("total_trades", 0),
+                    "total_return_pct": m.get("total_return_pct", 0.0),
+                    "max_drawdown_pct": m.get("max_drawdown_pct", 0.0),
+                    "dsr": (rob.get("deflated_sharpe") or {}).get("dsr"),
+                    "weekly_ci95_low_pct": (rob.get("weekly_bootstrap") or {}).get("ci95_return_low_pct"),
+                    "weekly_ci95_high_pct": (rob.get("weekly_bootstrap") or {}).get("ci95_return_high_pct"),
+                    "turnover_ratio": rob.get("turnover_ratio"),
+                    "gate_passed": gate.get("passed"),
+                    "gate_warnings": list(gate.get("warnings") or []),
+                }
+                if gate and not gate.get("passed"):
+                    warnings.extend(gate.get("warnings") or [])
+                break
+    except Exception:
+        validation_evidence = None
+
+    if validation_evidence is None:
+        warnings.append("未找到该版本已完成的回放验证报告，建议先在工作台运行回放与防过拟合评估。")
+
+    gate_failed = bool(validation_evidence is None or validation_evidence.get("gate_passed") is False)
     return {
         "id": _item_id(),
         "domain": "strategy",
@@ -183,6 +225,7 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
         "title": f"发布激活策略 · {target_meta['name']}",
         "reason": reason or evidence,
         "evidence": evidence,
+        "validation_evidence": validation_evidence,
         "payload": {
             "account_scope": account,
             "version_id": version_id,
@@ -193,8 +236,12 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
         "unified_diff": unified_diff,
         "high_risk": is_live,
         "required_phrase": "PUBLISH LIVE STRATEGY" if is_live else "",
-        "phrase_reason": "实盘账户切换激活策略将直接影响下一周期实盘决策。" if is_live else "",
-        "warnings": [f"作用账户：{account}（{'实盘 LIVE' if is_live else '模拟 DEMO'}）"],
+        "phrase_reason": (
+            "实盘账户切换激活策略将直接影响下一周期实盘决策（且需确认回放防过拟合门禁指标）。"
+            if is_live and gate_failed
+            else ("实盘账户切换激活策略将直接影响下一周期实盘决策。" if is_live else "")
+        ),
+        "warnings": warnings,
         "diff": diffs,
     }
 

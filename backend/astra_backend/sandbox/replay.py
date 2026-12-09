@@ -1,12 +1,24 @@
 """Point-in-Time Backtest & Decision Replay Engine with strict look-ahead isolation."""
 from __future__ import annotations
 
+import bisect
 import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.sandbox.adapter import SandboxExchangeAdapter
+
+
+_BAR_DURATION_MS = {
+    "1m": 60_000,
+    "5m": 5 * 60_000,
+    "15m": 15 * 60_000,
+    "30m": 30 * 60_000,
+    "1h": 60 * 60_000,
+    "4h": 4 * 60 * 60_000,
+    "1d": 24 * 60 * 60_000,
+}
 
 
 _BARS_PER_YEAR = {
@@ -43,6 +55,9 @@ class ReplayMetrics:
     fees_usdt: float = 0.0
     funding_usdt: float = 0.0
     action_counts: Dict[str, int] = field(default_factory=dict)
+    intrabar_conflicts: int = 0
+    intrabar_1m_resolved: int = 0
+    cost_model_source: str = "default"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -172,6 +187,7 @@ def dispatch_sandbox_signals(
             attached_sl_px=float(sl_px) if sl_px else None,
             expires_at_ms=sig.get("expires_at_ms"),
             max_hold_ms=sig.get("max_hold_ms"),
+            entry_regime=sig.get("entry_regime"),
         )
         action_key = "STAGE5_REEVAL_ENTRY" if entries_only else "ENTRY_ORDER"
         action_counts[action_key] = action_counts.get(action_key, 0) + 1
@@ -191,6 +207,7 @@ class PointInTimeReplayEngine:
         stop_slippage: Optional[float] = None,
         instrument_specs: Optional[Dict[str, Dict[str, Any]]] = None,
         margin_mode: str = "isolated",
+        cost_model: Any = None,
     ) -> None:
         self.adapter = SandboxExchangeAdapter(
             initial_balance=initial_balance,
@@ -200,6 +217,7 @@ class PointInTimeReplayEngine:
             stop_slippage=stop_slippage,
             instrument_specs=instrument_specs,
             margin_mode=margin_mode,
+            cost_model=cost_model,
         )
 
     def _dispatch_signal_list(
@@ -222,6 +240,7 @@ class PointInTimeReplayEngine:
         *,
         mark_candles: Optional[Dict[str, List[List[Any]]]] = None,
         funding_by_symbol: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        sub_bars_1m: Optional[Dict[str, List[List[Any]]]] = None,
         post_close_reeval_fn: Optional[Callable[[SandboxExchangeAdapter, int, List[Dict[str, Any]]], Optional[List[Dict[str, Any]]]]] = None,
     ) -> ReplayMetrics:
         """Run step-by-step point-in-time replay.
@@ -276,10 +295,32 @@ class PointInTimeReplayEngine:
         equity_snapshots: List[float] = [self.adapter.initial_balance]
         action_counts: Dict[str, int] = {}
 
+        # Pre-index chronological 1m sub-bars per symbol for intrabar conflict disambiguation
+        bar_ms = _BAR_DURATION_MS.get(str(bar).strip().lower(), 15 * 60_000)
+        sub_index: Dict[str, tuple[List[int], List[Dict[str, Any]]]] = {}
+        if sub_bars_1m:
+            for sym, rows in sub_bars_1m.items():
+                if not rows:
+                    continue
+                ordered = sorted(rows, key=lambda r: int(r[0]))
+                ts_arr = [int(r[0]) for r in ordered]
+                bar_dicts = [
+                    {
+                        "ts_ms": int(r[0]),
+                        "open": float(r[1]),
+                        "high": float(r[2]),
+                        "low": float(r[3]),
+                        "close": float(r[4]),
+                    }
+                    for r in ordered
+                ]
+                sub_index[canonical_base(sym)] = (ts_arr, bar_dicts)
+
         for ts in sorted_ts:
             # Build current snapshot across active instruments
             snapshot = {}
             marks = {} if mark_lookup is not None else None
+            sub_snap: Optional[Dict[str, List[Dict[str, Any]]]] = {} if sub_index else None
             for sym, lookup in candle_lookup.items():
                 if ts in lookup:
                     c = lookup[ts]
@@ -295,11 +336,25 @@ class PointInTimeReplayEngine:
                         mark = mark_lookup[canonical_base(sym)][ts]
                         marks[sym] = {key: float(value) for key, value in
                                       zip(("open", "high", "low", "close"), mark[1:5])}
+                    if sub_snap is not None:
+                        b_key = canonical_base(sym)
+                        pair = sub_index.get(b_key)
+                        if pair is not None:
+                            ts_arr, bar_dicts = pair
+                            lo_i = bisect.bisect_left(ts_arr, ts)
+                            hi_i = bisect.bisect_left(ts_arr, ts + bar_ms)
+                            if hi_i > lo_i:
+                                sub_snap[sym] = bar_dicts[lo_i:hi_i]
 
             start = next_event
             while next_event < len(events) and events[next_event][0] <= ts:
                 next_event += 1
-            self.adapter.step(snapshot, mark_snapshot=marks, funding_events=events[start:next_event])
+            self.adapter.step(
+                snapshot,
+                mark_snapshot=marks,
+                funding_events=events[start:next_event],
+                sub_bars_snapshot=sub_snap,
+            )
 
             # 2. Invoke strategy (isolated from future data: adapter only returns data <= ts)
             signals = strategy_step_fn(self.adapter, ts)
@@ -389,4 +444,7 @@ class PointInTimeReplayEngine:
             fees_usdt=fees_usdt,
             funding_usdt=funding_usdt,
             action_counts=action_counts,
+            intrabar_conflicts=int(getattr(self.adapter, "_intrabar_conflicts", 0)),
+            intrabar_1m_resolved=int(getattr(self.adapter, "_intrabar_1m_resolved", 0)),
+            cost_model_source=str(getattr(self.adapter.cost_model, "source", "default") if self.adapter.cost_model is not None else "default"),
         )

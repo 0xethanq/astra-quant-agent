@@ -13,6 +13,7 @@ DEFAULT_SCHEDULE = {
     "briefing_times": ["08:00", "20:00"],
     "self_improvement_times": ["02:00", "08:00", "14:00", "20:00"],
     "self_improvement_time": "20:00",  # backward compatibility fallback
+    "parity_audit_times": ["03:15"],
     "backup_time": "02:00",
 }
 

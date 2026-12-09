@@ -235,4 +235,12 @@ export const zhAdminLlm = {
   tokenDistributionTitle: '构成分布',
   callsCountUnit: '次',
   cotDynamicTracking: '随模型动态采集',
+  costByModelTitle: '分模型调用与成本分布',
+  costByCallerTitle: '分席位 / 调用方成本分布',
+  costColModel: '模型',
+  costColCaller: '调用方 / 席位',
+  costColCalls: '调用 / 失败',
+  costColLatency: '平均耗时',
+  costColTokens: '总 Token',
+  costColUsd: '估算费用 (USD)',
 };

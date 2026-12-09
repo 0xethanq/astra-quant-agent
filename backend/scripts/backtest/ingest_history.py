@@ -19,6 +19,34 @@ from astra_backend.exchanges.base import canonical_base
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
 
 _SUPPORTED_VENUES = ("okx", "binance", "gate")
+_BAR_MS = {
+    "1m": 60_000,
+    "5m": 5 * 60_000,
+    "15m": 15 * 60_000,
+    "30m": 30 * 60_000,
+    "1h": 60 * 60_000,
+    "4h": 4 * 60 * 60_000,
+    "1d": 24 * 60 * 60_000,
+}
+
+
+def _bar_duration_ms(bar: str) -> int:
+    return _BAR_MS.get(str(bar or "15m").strip().lower(), 15 * 60_000)
+
+
+def _dynamic_max_pages(
+    *,
+    now_ms: int,
+    cutoff_ms: int,
+    bar_ms: int,
+    page_limit: int,
+    default_max: int,
+    hard_cap: int = 600,
+) -> int:
+    span = max(bar_ms, int(now_ms - cutoff_ms))
+    needed_bars = (span // max(1, bar_ms)) + 4
+    needed_pages = (needed_bars + max(1, page_limit) - 1) // max(1, page_limit) + 2
+    return max(2, min(hard_cap, max(default_max, needed_pages)))
 
 
 def _http_get_json(
@@ -126,18 +154,26 @@ def fetch_paginated_okx_candles(
     days: int = 90,
     max_pages: int = 120,
     mark: bool = False,
+    cutoff_ms: Optional[int] = None,
     request_fn=None,
 ) -> List[List[Any]]:
     """分页拉取 OKX 历史 K 线（时间正序 `[[ts_ms, o, h, l, c, v], ...]`）。"""
     req = request_fn or _okx_public_json
     now_ms = int(time.time() * 1000)
-    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    eff_cutoff = int(cutoff_ms) if cutoff_ms is not None else (now_ms - int(max(1, days) * 86400 * 1000))
+    eff_max_pages = _dynamic_max_pages(
+        now_ms=now_ms,
+        cutoff_ms=eff_cutoff,
+        bar_ms=_bar_duration_ms(bar),
+        page_limit=100,
+        default_max=max_pages if cutoff_ms is None else 2,
+    )
     seen: Dict[int, List[Any]] = {}
     after: Optional[str] = None
     history_path = "/api/v5/market/history-mark-price-candles" if mark else "/api/v5/market/history-candles"
     recent_path = "/api/v5/market/mark-price-candles" if mark else "/api/v5/market/candles"
 
-    for page in range(max_pages):
+    for page in range(eff_max_pages):
         params: Dict[str, Any] = {"instId": inst_id, "bar": bar, "limit": 100}
         if after is not None:
             params["after"] = after
@@ -161,13 +197,13 @@ def fetch_paginated_okx_candles(
             if ts_ms not in seen:
                 added += 1
             seen[ts_ms] = rec
-        if oldest_ts is None or oldest_ts <= cutoff_ms or str(oldest_ts) == after or added == 0:
+        if oldest_ts is None or oldest_ts <= eff_cutoff or str(oldest_ts) == after or added == 0:
             break
         after = str(oldest_ts)
         if request_fn is None:
             time.sleep(0.08)
 
-    return [seen[k] for k in sorted(seen.keys()) if k >= cutoff_ms]
+    return [seen[k] for k in sorted(seen.keys()) if k >= eff_cutoff]
 
 
 def fetch_okx_funding_history(
@@ -175,12 +211,13 @@ def fetch_okx_funding_history(
     *,
     days: int = 90,
     max_pages: int = 15,
+    cutoff_ms: Optional[int] = None,
     request_fn=None,
 ) -> List[Dict[str, Any]]:
     """拉取 OKX 历史资金费率序列。"""
     req = request_fn or _okx_public_json
     now_ms = int(time.time() * 1000)
-    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    eff_cutoff = int(cutoff_ms) if cutoff_ms is not None else (now_ms - int(max(1, days) * 86400 * 1000))
     by_ts: Dict[int, Dict[str, Any]] = {}
     after: Optional[str] = None
     for _ in range(max_pages):
@@ -204,12 +241,12 @@ def fetch_okx_funding_history(
             by_ts[ts_ms] = r
             if oldest is None or ts_ms < oldest:
                 oldest = ts_ms
-        if oldest is None or oldest <= cutoff_ms or added == 0:
+        if oldest is None or oldest <= eff_cutoff or added == 0:
             break
         after = str(oldest)
         if request_fn is None:
             time.sleep(0.08)
-    return [by_ts[k] for k in sorted(by_ts.keys()) if k >= cutoff_ms]
+    return [by_ts[k] for k in sorted(by_ts.keys()) if k >= eff_cutoff]
 
 
 def fetch_okx_oi_history(
@@ -218,12 +255,13 @@ def fetch_okx_oi_history(
     *,
     days: int = 90,
     max_pages: int = 30,
+    cutoff_ms: Optional[int] = None,
     request_fn=None,
 ) -> List[Dict[str, Any]]:
     """拉取 OKX 历史持仓量 (OI USD) 序列。"""
     req = request_fn or _okx_public_json
     now_ms = int(time.time() * 1000)
-    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    eff_cutoff = int(cutoff_ms) if cutoff_ms is not None else (now_ms - int(max(1, days) * 86400 * 1000))
 
     def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
         params: Dict[str, Any] = {"instId": inst_id, "period": bar, "limit": 100}
@@ -247,7 +285,7 @@ def fetch_okx_oi_history(
 
     return _paginate_backwards(
         max_pages=max_pages,
-        cutoff_ms=cutoff_ms,
+        cutoff_ms=eff_cutoff,
         fetch_page=fetch_page,
         extract_ts_record=parse_row,
         use_sleep=request_fn is None,
@@ -261,12 +299,20 @@ def fetch_paginated_binance_candles(
     days: int = 90,
     max_pages: int = 120,
     mark: bool = False,
+    cutoff_ms: Optional[int] = None,
     request_fn=None,
 ) -> List[List[Any]]:
     """分页拉取 Binance USD-M Futures 历史 K 线或标记价格 K 线。"""
     req = request_fn or _binance_public_json
     now_ms = int(time.time() * 1000)
-    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    eff_cutoff = int(cutoff_ms) if cutoff_ms is not None else (now_ms - int(max(1, days) * 86400 * 1000))
+    eff_max_pages = _dynamic_max_pages(
+        now_ms=now_ms,
+        cutoff_ms=eff_cutoff,
+        bar_ms=_bar_duration_ms(bar),
+        page_limit=1500,
+        default_max=max_pages if cutoff_ms is None else 2,
+    )
     path = "/fapi/v1/markPriceKlines" if mark else "/fapi/v1/klines"
     symbol = _binance_symbol(inst_id)
     interval = _lower_interval(bar)
@@ -288,8 +334,8 @@ def fetch_paginated_binance_candles(
             return None
 
     return _paginate_backwards(
-        max_pages=max_pages,
-        cutoff_ms=cutoff_ms,
+        max_pages=eff_max_pages,
+        cutoff_ms=eff_cutoff,
         fetch_page=fetch_page,
         extract_ts_record=parse_row,
         use_sleep=request_fn is None,
@@ -301,12 +347,13 @@ def fetch_binance_funding_history(
     *,
     days: int = 90,
     max_pages: int = 20,
+    cutoff_ms: Optional[int] = None,
     request_fn=None,
 ) -> List[Dict[str, Any]]:
     """拉取 Binance Futures 历史资金费率。"""
     req = request_fn or _binance_public_json
     now_ms = int(time.time() * 1000)
-    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    eff_cutoff = int(cutoff_ms) if cutoff_ms is not None else (now_ms - int(max(1, days) * 86400 * 1000))
     symbol = _binance_symbol(inst_id)
 
     def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
@@ -327,7 +374,7 @@ def fetch_binance_funding_history(
 
     return _paginate_backwards(
         max_pages=max_pages,
-        cutoff_ms=cutoff_ms,
+        cutoff_ms=eff_cutoff,
         fetch_page=fetch_page,
         extract_ts_record=parse_row,
         use_sleep=request_fn is None,
@@ -340,12 +387,13 @@ def fetch_binance_oi_history(
     *,
     days: int = 30,
     max_pages: int = 20,
+    cutoff_ms: Optional[int] = None,
     request_fn=None,
 ) -> List[Dict[str, Any]]:
     """拉取 Binance Futures 历史未平仓合约价值 (OI USD)。"""
     req = request_fn or _binance_public_json
     now_ms = int(time.time() * 1000)
-    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    eff_cutoff = int(cutoff_ms) if cutoff_ms is not None else (now_ms - int(max(1, days) * 86400 * 1000))
     symbol = _binance_symbol(inst_id)
     period = _lower_interval(bar)
 
@@ -367,7 +415,7 @@ def fetch_binance_oi_history(
 
     return _paginate_backwards(
         max_pages=max_pages,
-        cutoff_ms=cutoff_ms,
+        cutoff_ms=eff_cutoff,
         fetch_page=fetch_page,
         extract_ts_record=parse_row,
         use_sleep=request_fn is None,
@@ -381,12 +429,20 @@ def fetch_paginated_gate_candles(
     days: int = 90,
     max_pages: int = 120,
     mark: bool = False,
+    cutoff_ms: Optional[int] = None,
     request_fn=None,
 ) -> List[List[Any]]:
     """分页拉取 Gate.io USDT 永续 K 线或标记价格 K 线。"""
     req = request_fn or _gate_public_json
     now_ms = int(time.time() * 1000)
-    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    eff_cutoff = int(cutoff_ms) if cutoff_ms is not None else (now_ms - int(max(1, days) * 86400 * 1000))
+    eff_max_pages = _dynamic_max_pages(
+        now_ms=now_ms,
+        cutoff_ms=eff_cutoff,
+        bar_ms=_bar_duration_ms(bar),
+        page_limit=1000,
+        default_max=max_pages if cutoff_ms is None else 2,
+    )
     base_contract = _gate_contract(inst_id)
     contract = f"mark_{base_contract}" if mark else base_contract
     interval = _lower_interval(bar)
@@ -412,8 +468,8 @@ def fetch_paginated_gate_candles(
             return None
 
     return _paginate_backwards(
-        max_pages=max_pages,
-        cutoff_ms=cutoff_ms,
+        max_pages=eff_max_pages,
+        cutoff_ms=eff_cutoff,
         fetch_page=fetch_page,
         extract_ts_record=parse_row,
         use_sleep=request_fn is None,
@@ -425,12 +481,13 @@ def fetch_gate_funding_history(
     *,
     days: int = 90,
     max_pages: int = 20,
+    cutoff_ms: Optional[int] = None,
     request_fn=None,
 ) -> List[Dict[str, Any]]:
     """拉取 Gate.io USDT 永续历史资金费率。"""
     req = request_fn or _gate_public_json
     now_ms = int(time.time() * 1000)
-    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    eff_cutoff = int(cutoff_ms) if cutoff_ms is not None else (now_ms - int(max(1, days) * 86400 * 1000))
     contract = _gate_contract(inst_id)
 
     def fetch_page(_page: int, cursor: Optional[int]) -> List[Any]:
@@ -452,7 +509,7 @@ def fetch_gate_funding_history(
 
     return _paginate_backwards(
         max_pages=max_pages,
-        cutoff_ms=cutoff_ms,
+        cutoff_ms=eff_cutoff,
         fetch_page=fetch_page,
         extract_ts_record=parse_row,
         use_sleep=request_fn is None,
@@ -465,12 +522,13 @@ def fetch_gate_oi_history(
     *,
     days: int = 30,
     max_pages: int = 20,
+    cutoff_ms: Optional[int] = None,
     request_fn=None,
 ) -> List[Dict[str, Any]]:
     """拉取 Gate.io USDT 永续历史持仓量 (OI USD)。"""
     req = request_fn or _gate_public_json
     now_ms = int(time.time() * 1000)
-    cutoff_ms = now_ms - int(max(1, days) * 86400 * 1000)
+    eff_cutoff = int(cutoff_ms) if cutoff_ms is not None else (now_ms - int(max(1, days) * 86400 * 1000))
     contract = _gate_contract(inst_id)
     interval = _lower_interval(bar)
 
@@ -493,7 +551,7 @@ def fetch_gate_oi_history(
 
     return _paginate_backwards(
         max_pages=max_pages,
-        cutoff_ms=cutoff_ms,
+        cutoff_ms=eff_cutoff,
         fetch_page=fetch_page,
         extract_ts_record=parse_row,
         use_sleep=request_fn is None,
@@ -520,6 +578,7 @@ def ingest_universe_history(
     oi_bar: str = "1H",
     venue: str = "okx",
     environment: str = "live",
+    incremental: bool = False,
     request_fn=None,
 ) -> Dict[str, Any]:
     """批量抓取标的池多周期 K 线、标记价、资金费率与 OI 存入本地 SQLite Replay Warehouse。"""
@@ -554,25 +613,49 @@ def ingest_universe_history(
     }
     candle_fn, funding_fn, oi_fn = fetchers[v]
 
+    now_ms = int(time.time() * 1000)
+    default_cutoff = now_ms - int(max(1, days) * 86400 * 1000)
     summary: Dict[str, Any] = {
         "venue": venue_key,
         "days": int(days),
         "environment": environment,
+        "incremental": bool(incremental),
         "symbols": {},
     }
     for sym in symbols:
         sym_stat: Dict[str, int] = {}
         for bar in bars:
-            candles = candle_fn(sym, bar=bar, days=days, request_fn=req_fn)
+            b_ms = _bar_duration_ms(bar)
+            c_cutoff: Optional[int] = None
+            if incremental:
+                latest = wh.latest_candle_ts(venue_key, sym, bar)
+                if latest is not None:
+                    c_cutoff = max(default_cutoff, latest - 2 * b_ms)
+            candles = candle_fn(sym, bar=bar, days=days, cutoff_ms=c_cutoff, request_fn=req_fn)
             sym_stat[f"candles_{bar.lower()}"] = wh.ingest_candles(venue_key, sym, bar, candles)
             if include_mark:
-                marks = candle_fn(sym, bar=bar, days=days, mark=True, request_fn=req_fn)
+                m_cutoff: Optional[int] = None
+                if incremental:
+                    m_latest = wh.latest_candle_ts(f"{venue_key}-mark", sym, bar)
+                    if m_latest is not None:
+                        m_cutoff = max(default_cutoff, m_latest - 2 * b_ms)
+                marks = candle_fn(sym, bar=bar, days=days, mark=True, cutoff_ms=m_cutoff, request_fn=req_fn)
                 sym_stat[f"marks_{bar.lower()}"] = wh.ingest_candles(f"{venue_key}-mark", sym, bar, marks)
         if include_funding:
-            funding = funding_fn(sym, days=days, request_fn=req_fn)
+            f_cutoff: Optional[int] = None
+            if incremental:
+                f_latest = wh.latest_funding_ts(venue_key, sym)
+                if f_latest is not None:
+                    f_cutoff = max(default_cutoff, f_latest - 8 * 3600 * 1000)
+            funding = funding_fn(sym, days=days, cutoff_ms=f_cutoff, request_fn=req_fn)
             sym_stat["funding"] = wh.ingest_funding_history(venue_key, sym, funding)
         if include_oi:
-            oi_rows = oi_fn(sym, bar=oi_bar, days=days, request_fn=req_fn)
+            oi_cutoff: Optional[int] = None
+            if incremental:
+                oi_latest = wh.latest_oi_ts(venue_key, sym, oi_bar)
+                if oi_latest is not None:
+                    oi_cutoff = max(default_cutoff, oi_latest - 2 * _bar_duration_ms(oi_bar))
+            oi_rows = oi_fn(sym, bar=oi_bar, days=days, cutoff_ms=oi_cutoff, request_fn=req_fn)
             sym_stat[f"oi_{oi_bar.lower()}"] = wh.ingest_oi_history(venue_key, sym, oi_bar, oi_rows)
         summary["symbols"][sym] = sym_stat
     return summary
@@ -606,6 +689,7 @@ def main() -> None:
         oi_bar=args.oi_bar,
         venue=args.venue,
         environment=args.environment,
+        incremental=bool(args.incremental),
     )
     res["incremental"] = bool(args.incremental)
     res["oi_history_requested"] = bool(args.oi_history)

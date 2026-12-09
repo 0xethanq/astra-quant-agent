@@ -38,6 +38,9 @@ const reasoningTokenPct = computed(() => {
   const rea = cacheStatus.value?.model_stats?.reasoning_tokens_total || 0;
   return Math.min(100, Math.max(0, Math.round((rea / total) * 100)));
 });
+
+const costByModel = computed<any[]>(() => cacheStatus.value?.cost_breakdown?.by_model || []);
+const costByCaller = computed<any[]>(() => cacheStatus.value?.cost_breakdown?.by_caller || []);
 </script>
 
 <template>
@@ -153,6 +156,65 @@ const reasoningTokenPct = computed(() => {
           <span class="ld-legend-item ld-legend-cached">
             <span class="ld-dot is-cached" />Cached ({{ fmtTokensCompact(cacheStatus.total_saved_tokens ?? 0) }})
           </span>
+        </div>
+      </div>
+
+      <div v-if="costByModel.length" class="ld-breakdown">
+        <div class="ld-breakdown-head">
+          <span class="form-label">{{ t('admin.llm.costByModelTitle') }}</span>
+          <span class="ld-dim mono">
+            ${{ Number(cacheStatus.cost_breakdown?.total_estimated_cost_usd || 0).toFixed(4) }}
+          </span>
+        </div>
+        <div class="ld-table-wrap">
+          <table class="table" :aria-label="t('admin.llm.costByModelTitle')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.llm.costColModel') }}</th>
+                <th scope="col">{{ t('admin.llm.costColCalls') }}</th>
+                <th scope="col">{{ t('admin.llm.costColLatency') }}</th>
+                <th scope="col">{{ t('admin.llm.costColTokens') }}</th>
+                <th scope="col">{{ t('admin.llm.costColUsd') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in costByModel" :key="row.model">
+                <th scope="row" class="mono">{{ row.model }}</th>
+                <td class="mono num">{{ row.total_calls }} / {{ row.failed_calls }}</td>
+                <td class="mono num">{{ row.avg_duration_ms }}ms</td>
+                <td class="mono num">{{ fmtTokensCompact(row.total_tokens) }}</td>
+                <td class="mono num">${{ Number(row.estimated_cost_usd || 0).toFixed(4) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div v-if="costByCaller.length" class="ld-breakdown">
+        <div class="ld-breakdown-head">
+          <span class="form-label">{{ t('admin.llm.costByCallerTitle') }}</span>
+        </div>
+        <div class="ld-table-wrap">
+          <table class="table" :aria-label="t('admin.llm.costByCallerTitle')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.llm.costColCaller') }}</th>
+                <th scope="col">{{ t('admin.llm.costColCalls') }}</th>
+                <th scope="col">{{ t('admin.llm.costColLatency') }}</th>
+                <th scope="col">{{ t('admin.llm.costColTokens') }}</th>
+                <th scope="col">{{ t('admin.llm.costColUsd') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in costByCaller" :key="row.caller">
+                <th scope="row" class="mono">{{ row.caller }}</th>
+                <td class="mono num">{{ row.total_calls }} / {{ row.failed_calls }}</td>
+                <td class="mono num">{{ row.avg_duration_ms }}ms</td>
+                <td class="mono num">{{ fmtTokensCompact(row.total_tokens) }}</td>
+                <td class="mono num">${{ Number(row.estimated_cost_usd || 0).toFixed(4) }}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -318,5 +380,8 @@ const reasoningTokenPct = computed(() => {
 }
 .ld-dot.is-cached {
   background-color: var(--up);
+}
+.ld-table-wrap {
+  overflow-x: auto;
 }
 </style>

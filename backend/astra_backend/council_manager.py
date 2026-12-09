@@ -113,6 +113,8 @@ def load_council_config() -> Dict[str, Any]:
                 if _migrate_untouched_preset_prompts(data):
                     data["updated_at"] = datetime.now(_BJ).isoformat(sep=" ", timespec="seconds")
                     _atomic_write_json(COUNCIL_CONFIG_FILE, data)
+                data.setdefault("max_cycle_budget_usd", 0.0)
+                data.setdefault("max_cycle_tokens", 0)
                 return data
             corrupt_reason = "缺少 roles 字段"
         except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
@@ -130,6 +132,8 @@ def load_council_config() -> Dict[str, Any]:
         "enabled": False,
         "consensus_mode": DEFAULT_CONSENSUS_MODE,
         "timeout_seconds": DEFAULT_COUNCIL_TIMEOUT,
+        "max_cycle_budget_usd": 0.0,
+        "max_cycle_tokens": 0,
         "roles": {k: dict(v) for k, v in DEFAULT_PRESET_TEMPLATES.items()},
         "updated_at": datetime.now(_BJ).isoformat(sep=" ", timespec="seconds"),
     }
@@ -196,6 +200,14 @@ def save_council_config(config: Dict[str, Any], *, enforce_models: bool = True) 
     config["consensus_mode"] = mode
     # 超时预算在任何写入口都夹到 [MIN, MAX]（含直接改文件后保存的路径）
     config["timeout_seconds"] = clamp_council_timeout(config.get("timeout_seconds", DEFAULT_COUNCIL_TIMEOUT))
+    try:
+        config["max_cycle_budget_usd"] = round(max(0.0, min(100.0, float(config.get("max_cycle_budget_usd") or 0.0))), 4)
+    except (TypeError, ValueError):
+        config["max_cycle_budget_usd"] = 0.0
+    try:
+        config["max_cycle_tokens"] = max(0, min(2_000_000, int(config.get("max_cycle_tokens") or 0)))
+    except (TypeError, ValueError):
+        config["max_cycle_tokens"] = 0
 
     config["updated_at"] = datetime.now(_BJ).isoformat(sep=" ", timespec="seconds")
     _atomic_write_json(COUNCIL_CONFIG_FILE, config)
@@ -245,6 +257,8 @@ def export_council_config() -> Dict[str, Any]:
             "enabled": bool(config.get("enabled", False)),
             "consensus_mode": config.get("consensus_mode", DEFAULT_CONSENSUS_MODE),
             "timeout_seconds": config.get("timeout_seconds", DEFAULT_COUNCIL_TIMEOUT),
+            "max_cycle_budget_usd": float(config.get("max_cycle_budget_usd") or 0.0),
+            "max_cycle_tokens": int(config.get("max_cycle_tokens") or 0),
             "roles": config.get("roles", {}),
         },
     }

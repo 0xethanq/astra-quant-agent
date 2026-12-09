@@ -1375,7 +1375,62 @@ READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "description": "查看自进化复盘报告（离场质量 MFE/MAE 汇总、影子对照收益提升、币种动态乘数及候选提案队列）。",
         "parameters": {"type": "object", "properties": {}},
     },
+    {
+        "name": "inspect_parity_audit",
+        "description": "查看最新一次实盘↔回测一致性审计报告（意图一致率、计划价格几何偏差、滑点偏差、漂移告警与不匹配样本）。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "inspect_llm_cost_breakdown",
+        "description": "按模型与席位/调用方维度查看大模型调用量、失败次数、平均耗时、Token 消耗及估算费用（USD）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "hours": {"type": "number", "description": "统计最近多少小时（留空或 0 表示累计全量）"},
+            },
+        },
+    },
 ]
+
+
+def _tool_inspect_parity_audit(args: Dict[str, Any]) -> Dict[str, Any]:
+    _ = args
+    report = _read_data_json("parity_audit_latest.json", None)
+    if not isinstance(report, dict) or not report:
+        return {
+            "ok": True,
+            "has_report": False,
+            "message": "尚未生成实盘↔回测一致性审计报告，可在策略工作台或定时任务中运行一次。",
+        }
+    return {
+        "ok": True,
+        "has_report": True,
+        **report,
+    }
+
+
+def _tool_inspect_llm_cost_breakdown(args: Dict[str, Any]) -> Dict[str, Any]:
+    hours_raw = (args or {}).get("hours")
+    hours: float | None = None
+    if hours_raw not in (None, "", 0, "0"):
+        try:
+            h_val = float(hours_raw)
+            if h_val > 0:
+                hours = min(24.0 * 365.0, h_val)
+        except (TypeError, ValueError):
+            hours = None
+    try:
+        from astra_gateway.publisher import DB_PATH
+        from astra_gateway.store import GatewayStore
+
+        store = GatewayStore(DB_PATH)
+        return {
+            "ok": True,
+            "summary": store.model_stats(detailed=True),
+            "cost_breakdown": store.model_stats_breakdown(hours=hours),
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"读取模型成本遥测失败：{exc}"}
 
 
 def _tool_inspect_evolution_and_shadow(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1412,6 +1467,8 @@ _READ_HANDLERS = {
     "inspect_council_debates": _tool_inspect_council_debates,
     "inspect_order_execution_and_cancels": _tool_inspect_order_execution_and_cancels,
     "inspect_evolution_and_shadow": _tool_inspect_evolution_and_shadow,
+    "inspect_parity_audit": _tool_inspect_parity_audit,
+    "inspect_llm_cost_breakdown": _tool_inspect_llm_cost_breakdown,
 }
 
 

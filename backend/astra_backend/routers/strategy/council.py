@@ -43,6 +43,8 @@ def admin_update_council_config(payload: CouncilConfigUpdateRequest, x_astra_ses
         "enabled": payload.enabled,
         "consensus_mode": payload.consensus_mode,
         "timeout_seconds": payload.timeout_seconds,
+        "max_cycle_budget_usd": payload.max_cycle_budget_usd,
+        "max_cycle_tokens": payload.max_cycle_tokens,
         "roles": payload.roles,
     })
     audit_record("council.config.update", "success", {
@@ -50,6 +52,8 @@ def admin_update_council_config(payload: CouncilConfigUpdateRequest, x_astra_ses
         "enabled": payload.enabled,
         "consensus_mode": payload.consensus_mode,
         "timeout_seconds": payload.timeout_seconds,
+        "max_cycle_budget_usd": payload.max_cycle_budget_usd,
+        "max_cycle_tokens": payload.max_cycle_tokens,
     })
     return {"status": "ok", "config": saved}
 

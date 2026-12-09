@@ -10,6 +10,7 @@ from astra_backend.shadow_runner import start_shadow_session
 from astra_backend.strategy_replay_jobs import get_replay_job, list_replay_jobs
 from astra_backend.strategy_workbench import account_key, diff_versions, get_version
 from astra_backend.trace_store import get_trace_store
+from scripts.backtest.robustness import compute_arm_robustness
 
 
 def list_recent_trace_cycles(
@@ -100,18 +101,30 @@ def _aggregate_replay_trades(trades: List[Dict[str, Any]]) -> tuple[Dict[str, An
 
 
 def build_replay_attribution(job: Dict[str, Any]) -> Dict[str, Any]:
-    """Compute per-arm symbol and exit-reason attribution from a strategy replay job."""
+    """Compute per-arm symbol, regime, session, exit-reason and robustness attribution from a replay job."""
     report = job.get("report") if isinstance(job.get("report"), dict) else {}
     req = job.get("request") if isinstance(job.get("request"), dict) else {}
+    initial_eq = float(req.get("initial_equity") or 10_000.0)
+    arms_raw = [a for a in (report.get("arms") or []) if isinstance(a, dict)]
     arms_out: List[Dict[str, Any]] = []
-    for arm in report.get("arms") or []:
-        if not isinstance(arm, dict):
-            continue
+    for arm in arms_raw:
         metrics = arm.get("metrics") if isinstance(arm.get("metrics"), dict) else {}
         trades = [t for t in (metrics.get("trades") or []) if isinstance(t, dict)]
         by_symbol, by_exit_reason = _aggregate_replay_trades(trades)
         metrics_summary = {k: v for k, v in metrics.items() if k not in {"trades", "equity_curve"}}
         action_counts = dict(arm.get("action_counts") or metrics.get("action_counts") or {})
+        robustness = arm.get("robustness")
+        breakdown = arm.get("breakdown")
+        if not isinstance(robustness, dict) or not isinstance(breakdown, dict):
+            computed = compute_arm_robustness(
+                trades=trades,
+                equity_curve=metrics.get("equity_curve") or [],
+                initial_equity=float(metrics.get("initial_equity") or initial_eq),
+                max_drawdown_pct=float(metrics.get("max_drawdown_pct") or 0.0),
+                n_trials=max(1, len(arms_raw)),
+            )
+            robustness = robustness if isinstance(robustness, dict) else computed["robustness"]
+            breakdown = breakdown if isinstance(breakdown, dict) else computed["breakdown"]
         arms_out.append({
             "version_id": arm.get("version_id"),
             "name": arm.get("name"),
@@ -120,11 +133,14 @@ def build_replay_attribution(job: Dict[str, Any]) -> Dict[str, Any]:
             "schema_version": arm.get("schema_version") or "legacy",
             "model": arm.get("model"),
             "metrics_summary": metrics_summary,
+            "robustness": robustness,
             "action_counts": action_counts,
             "decisions": arm.get("decisions") or {},
             "token_usage": arm.get("token_usage") or {},
             "trade_count_sampled": len(trades),
             "by_symbol": by_symbol,
+            "by_regime": breakdown.get("by_regime") or {},
+            "by_session": breakdown.get("by_session") or {},
             "by_exit_reason": by_exit_reason,
         })
     return {
@@ -135,6 +151,8 @@ def build_replay_attribution(job: Dict[str, Any]) -> Dict[str, Any]:
         "symbols": report.get("symbols") or req.get("symbols") or [],
         "data_from": report.get("data_from") or req.get("start") or "",
         "data_until_exclusive": report.get("data_until_exclusive") or req.get("end") or "",
+        "cost_model": report.get("cost_model") or {},
+        "sub_bars_1m_symbols": report.get("sub_bars_1m_symbols") or [],
         "comparison": report.get("comparison") or {},
         "arms": arms_out,
     }

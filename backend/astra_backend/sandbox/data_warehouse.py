@@ -207,6 +207,30 @@ class CandleWarehouse:
             row = cur.fetchone()
             return int(row[0] if row else 0)
 
+    def latest_candle_ts(self, venue: str, symbol: str, bar: str) -> Optional[int]:
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT MAX(ts_ms) FROM candles WHERE venue = ? AND symbol = ? AND bar = ?",
+                (str(venue).strip().lower(), str(symbol).strip().upper(), str(bar).strip().lower()),
+            ).fetchone()
+            return int(row[0]) if (row and row[0] is not None) else None
+
+    def latest_funding_ts(self, venue: str, symbol: str) -> Optional[int]:
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT MAX(ts_ms) FROM funding_history WHERE venue = ? AND symbol = ?",
+                (str(venue).strip().lower(), str(symbol).strip().upper()),
+            ).fetchone()
+            return int(row[0]) if (row and row[0] is not None) else None
+
+    def latest_oi_ts(self, venue: str, symbol: str, bar: str) -> Optional[int]:
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT MAX(ts_ms) FROM oi_history WHERE venue = ? AND symbol = ? AND bar = ?",
+                (str(venue).strip().lower(), str(symbol).strip().upper(), str(bar).strip().lower()),
+            ).fetchone()
+            return int(row[0]) if (row and row[0] is not None) else None
+
     def list_available_ranges(self) -> List[Dict[str, Any]]:
         """Return available dataset coverage ranges by venue and symbol."""
         with self._get_conn() as conn:

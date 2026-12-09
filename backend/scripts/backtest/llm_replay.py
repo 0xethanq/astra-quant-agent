@@ -18,6 +18,12 @@ for _p in (str(ROOT), str(ROOT / "scripts")):
 
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
 from astra_backend.sandbox.replay import PointInTimeReplayEngine
+from scripts.backtest.robustness import (
+    compute_dimensional_breakdown,
+    compute_pbo_from_folds,
+    deflated_sharpe_ratio,
+    weekly_block_bootstrap_ci,
+)
 from scripts.factors.defaults import build_default_factors
 from scripts.factors.okx_quant_factors import (
     apply_momentum_tier,
@@ -212,6 +218,7 @@ def run_deterministic_walk_forward(
     all_oos_scores: List[float] = []
     all_oos_fwd: List[float] = []
     all_oos_trades: List[Dict[str, Any]] = []
+    all_oos_returns: List[float] = []
 
     for fold_idx in range(n_folds):
         f_start = fold_idx * fold_len
@@ -311,6 +318,7 @@ def run_deterministic_walk_forward(
                     "scale_out_ratio": 0.35,
                     "be_offset_pct": be_offset_pct,
                     "time_stop_hours": time_stop_hours,
+                    "entry_regime": str(f.get("regime_tag") or "CHOP"),
                 })
             return orders
 
@@ -343,6 +351,12 @@ def run_deterministic_walk_forward(
             "funding_symbols_supplied": metrics.funding_symbols_supplied,
             "funding_events_used": metrics.funding_events_used,
         })
+        curve = metrics.equity_curve or []
+        for idx_c in range(1, len(curve)):
+            prev_eq = float(curve[idx_c - 1].get("equity") or 0.0)
+            cur_eq = float(curve[idx_c].get("equity") or 0.0)
+            if prev_eq > 0:
+                all_oos_returns.append((cur_eq - prev_eq) / prev_eq)
         all_oos_trades.extend(metrics.trades)
 
     n_tr = len(all_oos_trades)
@@ -354,6 +368,10 @@ def run_deterministic_walk_forward(
     pf = round(gw / gl, 2) if gl > 0 else (99.0 if gw > 0 else 0.0)
     total_fees = sum(float(t.get("fee") or 0.0) for t in all_oos_trades)
     gross_abs = sum(abs(float(t.get("gross_pnl") or 0.0)) for t in all_oos_trades)
+    wf_dsr = deflated_sharpe_ratio(all_oos_returns, n_trials=1, periods_per_year=365.0 * 24.0)
+    wf_pbo = compute_pbo_from_folds(folds_out)
+    wf_boot = weekly_block_bootstrap_ci(all_oos_trades, initial_equity=initial_balance)
+    wf_breakdown = compute_dimensional_breakdown(all_oos_trades, initial_equity=initial_balance)
 
     return {
         "folds": folds_out,
@@ -366,6 +384,13 @@ def run_deterministic_walk_forward(
             "rank_ic": _spearman_rank_ic(all_oos_scores, all_oos_fwd),
             "fee_ratio_pct": round(total_fees / gross_abs * 100.0, 2) if gross_abs > 0 else 0.0,
             "net_pnl_usd": round(sum(float(t.get("net_pnl") or 0.0) for t in all_oos_trades), 2),
+            "deflated_sharpe": wf_dsr,
+            "pbo": wf_pbo,
+            "weekly_bootstrap": wf_boot,
+            "turnover_ratio": wf_breakdown["turnover_ratio"],
+            "by_regime": wf_breakdown["by_regime"],
+            "by_symbol": wf_breakdown["by_symbol"],
+            "by_session": wf_breakdown["by_session"],
         },
     }
 

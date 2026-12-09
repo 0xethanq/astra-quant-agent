@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
-[![Version](https://img.shields.io/badge/Version-v9.2.1-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v9.3.1-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 
 **English** · [简体中文](README.zh-CN.md) · [3-Site Hub (astraquant.top)](https://astraquant.top) · [OKX Terminal (okx.astraquant.top)](https://okx.astraquant.top) · [Sister Skills Hub (tradeskill.si)](https://tradeskill.si)
 
@@ -25,7 +25,7 @@
 **AstraQuant** is a self-hosted algorithmic trading and operations system built natively for **OKX USDT-Margined Perpetuals (OKX V5 API)**. It pairs deterministic Python microstructure analysis and hard risk interlocks with configurable LLM reasoning — backed by an interactive Web workstation and a conversational Control Plane.
 
 - **Public Live Workstation (`/`)**: Real-time OKX equity & margin telemetry, interactive candlestick chart with live Entry / SL / two-leg TP1 & TP2 overlays, AI decision timeline with Chain-of-Thought inspection, closed-loop strategy review, macro news stream, and full trade ledger.
-- **Direct Control Plane (`/admin/*`)**: Unified **AI Assistant** (`/admin/agent`) with structured config diff proposals, pre-apply policy snapshots, and 1-click rollback, plus a 5-tab **Strategy Config** (`/admin/strategy`) managing 32 risk parameters, order routing, model council, modular prompts, experience rules, and trading windows.
+- **Direct Control Plane (`/admin/*`)**: Unified **AI Assistant** (`/admin/agent`) with read-only diagnostics, end-to-end trace attribution, structured config diff proposals, pre-apply policy snapshots, and 1-click rollback, plus a 6-tab **Strategy Config** (`/admin/strategy`) managing the Strategy Workbench (versioning, replay, shadow runner), 62 risk parameters, order routing, model council, modular prompts, experience rules, and trading windows.
 
 ---
 
@@ -88,7 +88,7 @@ OKX V5 (Candles · Orderbook · Funding · OI · Positions)
 AI Decision Engine (backend/scripts/ai_brain_trader.py)
    │  Single primary LLM or optional Multi-Model Council (Macro / Tech / Risk / CIO)
    ▼
-32-Param Fail-Closed Risk Engine (backend/scripts/risk_constants.py)
+62-Param Fail-Closed Risk Engine (backend/scripts/risk_constants.py)
    │  1R risk budget · leverage caps · min R:R · daily loss circuit breaker · cooldown · DEMO gate
    ▼
 Execution & Cloud Protection (backend/scripts/trader/)
@@ -99,16 +99,17 @@ Closed-Loop Operations (/admin/agent · /lab)
       Trade attrition review, structured experience rules, conversational Agent diagnostics & rollback
 ```
 
-### Key Capabilities in v9.2.0
+### Key Capabilities
 
-1. **Conversational AI Assistant (`/admin/agent`)**: Inspects live positions, 48-cycle order funnel drop-offs, risk conflicts, and runtime logs via read-only tools. Every configuration change is staged as a visual **Key-Value Diff Proposal card** with an automatic **Pre-Apply Policy Snapshot** and **1-Click Rollback**.
-2. **Unified 5-Tab Strategy Config (`/admin/strategy`)**:
-   - **Risk & Orders**: 3 preset risk suites (`conservative`, `balanced`, `aggressive`), `limit` / `market` / `smart` hybrid order routing, **Scale-Out (TP1/TP2 + breakeven SL)** toggle, and 32 validated physics risk gates.
-   - **Model Council**: Enable or bypass multi-seat deliberation (`Macro`, `Tech`, `Risk`, `CIO`) with per-seat model binding, reasoning effort, and fallback to single primary model.
+1. **Conversational AI Assistant (`/admin/agent`)**: Inspects live positions, 48-cycle order funnel drop-offs, risk conflicts, end-to-end decision traces, and runtime logs via read-only tools. Every configuration change is staged as a visual **Key-Value Diff Proposal card** with an automatic **Pre-Apply Policy Snapshot** and **1-Click Rollback**.
+2. **Unified 6-Tab Strategy Config (`/admin/strategy`)**:
+   - **Strategy Workbench**: Versioned strategy drafts and releases, Unified Diff comparisons, point-in-time portfolio replays backed by local historical candles/mark/funding/OI (with 1m intrabar SL/TP disambiguation and trace-calibrated execution costs), anti-overfitting evaluation (Deflated Sharpe, CSCV PBO, weekly block bootstrap 95% CI, and regime × symbol × session attribution), deterministic golden stress scenarios, parallel real-time Shadow Runner, and daily live-vs-replay parity audits.
+   - **Risk & Orders**: Preset risk suites (`conservative`, `balanced`, `aggressive`), `limit` / `market` / `smart` hybrid order routing, **Scale-Out (TP1/TP2 + breakeven SL)** toggle, portfolio correlation-adjusted open risk caps, and 62 validated physics risk gates.
+   - **Model Council**: Enable or bypass multi-seat deliberation (`Macro`, `Tech`, `Risk`, `CIO`) with per-seat model binding, reasoning effort, cycle budget guardrails, and automatic fallback to single primary model.
    - **Prompts**: Modular system/user prompt pipeline editor with locked safety cores and versioned profiles.
-   - **Memory & Review**: Automated post-trade attribution (`self_improvement_engine.py`) and toggleable experience rules injected back into future prompts.
+   - **Memory & Review**: Automated post-trade attribution (`self_improvement_engine.py`) with anti-poisoning evolution shield and toggleable experience rules injected back into future prompts.
    - **Windows & Jobs**: UTC+8 trading-session gates and on-demand manual maintenance jobs.
-3. **Hard DEMO / LIVE Isolation**: Separate encrypted keystores and `.env` execution gates ensure simulated paper accounts (`DEMO`) can never accidentally submit real mainnet orders.
+3. **Single-Venue Isolation, Hard DEMO / LIVE Gates & Stable Releases**: Dedicated single-venue editions for OKX V5, Gate V4, and Binance USDⓈ-M; separate encrypted keystores and `.env` execution gates for DEMO vs LIVE; manifest-verified stable release announcements and host upgrade workflow.
 
 ---
 

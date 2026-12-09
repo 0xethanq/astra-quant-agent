@@ -8,6 +8,7 @@ from astra_backend import risk_config
 from astra_backend.agent.tools_trace import build_replay_attribution, list_recent_trace_cycles
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import require_admin_header, require_superadmin
+from astra_backend.parity_audit import default_parity_audit_path, load_latest_parity_audit, run_parity_audit
 from astra_backend.sandbox import list_golden_scenarios, run_golden_scenario_comparison
 from astra_backend.shadow_runner import get_shadow_report, start_shadow_session, stop_shadow_session
 from astra_backend.strategy_replay import ReplayRequest
@@ -352,3 +353,27 @@ def trace_position_detail(
     if res is None:
         raise HTTPException(status_code=404, detail=f"Trace position not found: {position_uid}")
     return res
+
+
+@router.get("/parity-audit")
+def parity_audit_latest(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    return {"audit": load_latest_parity_audit()}
+
+
+@router.post("/parity-audit/run")
+def parity_audit_run(
+    hours: float = Query(default=24.0, ge=1.0, le=168.0),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    actor = require_superadmin(x_astra_session)
+    report = run_parity_audit(lookback_hours=hours, output_path=default_parity_audit_path())
+    audit_record("strategy.parity_audit.run", "success", {
+        "actor": actor["username"],
+        "checked_cycles": report.get("checked_cycles"),
+        "intent_match_rate_pct": report.get("intent_match_rate_pct"),
+        "drift_alerts_count": report.get("drift_alerts_count"),
+    })
+    return {"audit": report}

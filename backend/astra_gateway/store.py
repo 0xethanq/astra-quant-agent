@@ -340,6 +340,125 @@ class GatewayStore:
             )
         return stats
 
+    def model_stats_breakdown(self, hours: float | None = None) -> dict[str, Any]:
+        """按模型与调用方（席位/模块）维度汇总调用次数、失败次数、平均延时、Token 与估算费用（USD）。"""
+        from astra_backend.llm.capabilities import estimate_total_spend_usd
+
+        where = ""
+        params: tuple[Any, ...] = ()
+        if hours is not None and float(hours) > 0:
+            cutoff = (datetime.now(BJ_TZ) - timedelta(hours=float(hours))).strftime("%Y-%m-%d %H:%M:%S")
+            where = "WHERE started_at >= ?"
+            params = (cutoff,)
+
+        with self.connect() as connection:
+            model_rows = connection.execute(
+                f"""SELECT COALESCE(NULLIF(TRIM(model), ''), 'unknown') AS model_name,
+                           COUNT(*) AS total_calls,
+                           SUM(CASE WHEN status='success' THEN 1 ELSE 0 END) AS successful_calls,
+                           SUM(CASE WHEN status<>'success' THEN 1 ELSE 0 END) AS failed_calls,
+                           COALESCE(ROUND(AVG(duration_ms)), 0) AS avg_duration_ms,
+                           COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                           COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                           COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+                           COALESCE(SUM(total_tokens), 0) AS total_tokens
+                    FROM model_calls {where}
+                    GROUP BY model_name
+                    ORDER BY total_calls DESC, model_name ASC""",
+                params,
+            ).fetchall()
+            caller_rows = connection.execute(
+                f"""SELECT COALESCE(NULLIF(TRIM(caller), ''), 'unknown') AS caller_name,
+                           COALESCE(NULLIF(TRIM(model), ''), 'unknown') AS model_name,
+                           COUNT(*) AS total_calls,
+                           SUM(CASE WHEN status='success' THEN 1 ELSE 0 END) AS successful_calls,
+                           SUM(CASE WHEN status<>'success' THEN 1 ELSE 0 END) AS failed_calls,
+                           COALESCE(ROUND(AVG(duration_ms)), 0) AS avg_duration_ms,
+                           COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                           COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                           COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+                           COALESCE(SUM(total_tokens), 0) AS total_tokens
+                    FROM model_calls {where}
+                    GROUP BY caller_name, model_name
+                    ORDER BY total_calls DESC, caller_name ASC""",
+                params,
+            ).fetchall()
+
+        by_model: list[dict[str, Any]] = []
+        total_cost = 0.0
+        for r in model_rows:
+            in_t = int(r["input_tokens"] or 0)
+            out_t = int(r["output_tokens"] or 0)
+            cache_t = int(r["cached_tokens"] or 0)
+            cost = float(estimate_total_spend_usd(str(r["model_name"]), in_t, out_t, cache_t))
+            total_cost += cost
+            by_model.append({
+                "model": str(r["model_name"]),
+                "total_calls": int(r["total_calls"] or 0),
+                "successful_calls": int(r["successful_calls"] or 0),
+                "failed_calls": int(r["failed_calls"] or 0),
+                "avg_duration_ms": int(r["avg_duration_ms"] or 0),
+                "input_tokens": in_t,
+                "output_tokens": out_t,
+                "cached_tokens": cache_t,
+                "total_tokens": int(r["total_tokens"] or 0),
+                "estimated_cost_usd": round(cost, 6),
+            })
+
+        caller_agg: dict[str, dict[str, Any]] = {}
+        for r in caller_rows:
+            cname = str(r["caller_name"])
+            in_t = int(r["input_tokens"] or 0)
+            out_t = int(r["output_tokens"] or 0)
+            cache_t = int(r["cached_tokens"] or 0)
+            calls = int(r["total_calls"] or 0)
+            dur = int(r["avg_duration_ms"] or 0)
+            cost = float(estimate_total_spend_usd(str(r["model_name"]), in_t, out_t, cache_t))
+            slot = caller_agg.setdefault(cname, {
+                "caller": cname,
+                "total_calls": 0,
+                "successful_calls": 0,
+                "failed_calls": 0,
+                "_dur_weighted": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cached_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+            })
+            slot["total_calls"] += calls
+            slot["successful_calls"] += int(r["successful_calls"] or 0)
+            slot["failed_calls"] += int(r["failed_calls"] or 0)
+            slot["_dur_weighted"] += dur * calls
+            slot["input_tokens"] += in_t
+            slot["output_tokens"] += out_t
+            slot["cached_tokens"] += cache_t
+            slot["total_tokens"] += int(r["total_tokens"] or 0)
+            slot["estimated_cost_usd"] += cost
+
+        by_caller: list[dict[str, Any]] = []
+        for slot in sorted(caller_agg.values(), key=lambda x: (-x["total_calls"], x["caller"])):
+            calls = slot["total_calls"]
+            by_caller.append({
+                "caller": slot["caller"],
+                "total_calls": calls,
+                "successful_calls": slot["successful_calls"],
+                "failed_calls": slot["failed_calls"],
+                "avg_duration_ms": int(round(slot["_dur_weighted"] / calls)) if calls else 0,
+                "input_tokens": slot["input_tokens"],
+                "output_tokens": slot["output_tokens"],
+                "cached_tokens": slot["cached_tokens"],
+                "total_tokens": slot["total_tokens"],
+                "estimated_cost_usd": round(slot["estimated_cost_usd"], 6),
+            })
+
+        return {
+            "window_hours": float(hours) if hours is not None else None,
+            "total_estimated_cost_usd": round(total_cost, 6),
+            "by_model": by_model,
+            "by_caller": by_caller,
+        }
+
     def set_state(self, key: str, value: str) -> None:
         with self.connect() as connection:
             connection.execute("INSERT INTO runtime_state(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))

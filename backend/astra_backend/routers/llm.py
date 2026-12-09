@@ -365,6 +365,7 @@ def admin_get_llm_cache_status(x_astra_session: str | None = Header(default=None
 
     store = GatewayStore(DB_PATH)
     stats = store.model_stats(detailed=True)
+    cost_breakdown = store.model_stats_breakdown()
     l1_stats = get_query_cache_stats()
 
     cached_tokens_total = int(stats.get("cached_tokens_total") or 0)
@@ -393,6 +394,7 @@ def admin_get_llm_cache_status(x_astra_session: str | None = Header(default=None
         "total_saved_tokens": total_saved_tokens,
         "estimated_saved_usd": estimated_saved_usd,
         "estimated_spend_usd": estimated_spend_usd,
+        "cost_breakdown": cost_breakdown,
     }
 
 

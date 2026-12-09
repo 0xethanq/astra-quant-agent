@@ -12,10 +12,12 @@ from typing import Any, Callable, Dict, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from astra_backend.exchanges.base import canonical_base
+from astra_backend.sandbox.cost_model import ExecutionCostModel, calibrate_cost_model_from_trace
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
 from astra_backend.sandbox.replay import PointInTimeReplayEngine
 from astra_backend.trading_settings import config_path
 from astra_backend.strategy_workbench import ROOT, get_version, resolve_strategy_model
+from scripts.backtest.robustness import compute_arm_robustness
 from scripts.factors.dual_engine import TREND_GUARD_V1, compute_4h_features
 from scripts.factors.range_repricing import (
     CONFIRMATION_WINDOW,
@@ -52,6 +54,8 @@ class ReplayRequest(BaseModel):
     max_total_tokens: int = Field(default=500_000, ge=1_000, le=50_000_000)
     max_cost_usd: float = Field(default=5.0, gt=0.0, le=500.0)
     news_events: Literal["off", "context", "compare"] = "off"
+    use_calibrated_costs: bool = True
+    require_mark: bool = False
 
     @model_validator(mode="after")
     def validate_window(self):
@@ -240,6 +244,35 @@ def _load_replay_oi(warehouse: MarketReplayWarehouse, venue: str, symbols: list[
                 out[sym] = rows
         except Exception:
             continue
+    return out
+
+
+def _load_replay_sub_bars_1m(
+    warehouse: MarketReplayWarehouse,
+    venue: str,
+    symbols: list[str] | Any,
+    start: int,
+    end: int,
+    *,
+    prefer_mark: bool = False,
+) -> dict[str, list[list[Any]]]:
+    """Load chronological 1m sub-bars from warehouse when available (used for intrabar SL/TP disambiguation)."""
+    out: dict[str, list[list[Any]]] = {}
+    max_rows = max(1000, min(600_000, int((end - start) // 60_000) + 16))
+    for sym in symbols:
+        rows: list[list[Any]] = []
+        if prefer_mark:
+            try:
+                rows = warehouse.query_candles(f"{venue}-mark", sym, "1m", start, end - 60_000, limit=max_rows)
+            except Exception:
+                rows = []
+        if not rows:
+            try:
+                rows = warehouse.query_candles(venue, sym, "1m", start, end - 60_000, limit=max_rows)
+            except Exception:
+                rows = []
+        if rows:
+            out[sym] = rows
     return out
 
 
@@ -612,6 +645,7 @@ def build_orders_from_v2_plan(
             "stop_loss_price": stop,
             "take_profit_price": target,
             "tp1_px": float(d.get("tp1_px") or 0.0),
+            "entry_regime": str(p.get("market_regime") or "UNKNOWN"),
         }
         if order_type in ("limit", "post_only"):
             order_sig["expires_at_ms"] = timestamp_ms + cadence_ms * 2
@@ -639,6 +673,8 @@ def _run_version(
     instrument_specs: Optional[dict[str, dict]] = None,
     oi_history: Optional[dict[str, list[dict]]] = None,
     news_event_venue: str = "",
+    cost_model: Optional[ExecutionCostModel] = None,
+    sub_bars_1m: Optional[dict[str, list[list[Any]]]] = None,
 ) -> dict:
     from scripts.brain.portfolio_v2 import (
         PORTFOLIO_PLAN_V2_JSON_SCHEMA,
@@ -667,6 +703,7 @@ def _run_version(
         initial_balance=request.initial_equity,
         instrument_specs=specs or None,
         margin_mode="cross",
+        cost_model=cost_model,
     )
     cadence_ms = version["cadence_minutes"] * 60_000
     decisions = Counter()
@@ -982,7 +1019,8 @@ def _run_version(
             orders.append({"symbol": symbol, "action": action, "contracts": sizing, "price": price,
                            "ct_val": ct_val, "order_type": "market", "pos_side": side,
                            "leverage": risk["leverage"], "margin_mode": "cross",
-                           "stop_loss_price": stop, "take_profit_price": target})
+                           "stop_loss_price": stop, "take_profit_price": target,
+                           "entry_regime": str(p.get("market_regime") or "UNKNOWN")})
         decision_trace.append(trace_row)
         return orders
 
@@ -1060,20 +1098,33 @@ def _run_version(
         step,
         mark_candles=marks,
         funding_by_symbol=funding,
+        sub_bars_1m=sub_bars_1m or None,
         post_close_reeval_fn=post_close_reeval if is_v2 else None,
     ).to_dict()
     if decisions["model_batches"] and decisions["model_batches"] == decisions["model_failures"] and not usage_tracker.get("budget_halted"):
         raise ValueError("Every model decision window failed. Check model availability before rerunning.")
+    full_trades = list(report["trades"])
+    full_curve = list(report["equity_curve"])
+    robust_pack = compute_arm_robustness(
+        trades=full_trades,
+        equity_curve=full_curve,
+        initial_equity=float(request.initial_equity),
+        max_drawdown_pct=float(report.get("max_drawdown_pct") or 0.0),
+        n_trials=max(1, len(request.version_ids)),
+        periods_per_year=365.0 * 24.0 * 4.0,
+    )
     curve = report["equity_curve"]
     report["equity_curve"] = curve[:-1:max(1, len(curve) // 250)] + curve[-1:]
-    report["fees_usdt"] = round(sum(float(row["fee"]) + float(row["entry_fee"]) for row in report["trades"]), 6)
-    report["trades"] = report["trades"][-100:]
+    report["fees_usdt"] = round(sum(float(row["fee"]) + float(row["entry_fee"]) for row in full_trades), 6)
+    report["trades"] = full_trades[-100:]
     return {
         "version_id": version["id"],
         "name": version["name"],
         "mode": mode,
         "schema_version": PORTFOLIO_V2_SCHEMA_VERSION if is_v2 else "legacy",
         "metrics": report,
+        "robustness": robust_pack["robustness"],
+        "breakdown": robust_pack["breakdown"],
         "model": (runtime or {}).get("model"),
         "decisions": dict(decisions),
         "token_usage": usage_tracker,
@@ -1128,6 +1179,7 @@ def run_strategy_replay(
     progress,
     llm_call_fn: Optional[Callable[..., Any]] = None,
     warehouse: Optional[MarketReplayWarehouse] = None,
+    cost_model: Optional[ExecutionCostModel] = None,
 ) -> dict[str, Any]:
     versions = [get_version(key) for key in request.version_ids]
     if request.news_events != "off" and any(v["mode"] != "llm_portfolio_v2" for v in versions):
@@ -1141,9 +1193,19 @@ def run_strategy_replay(
     path = config_path(ROOT).with_name(DEFAULT_DB_PATH.name)
     wh = warehouse or MarketReplayWarehouse(path)
     data = _series(wh, venue, request.symbols, start, end)
+    if request.require_mark and data[2] is None:
+        raise ValueError(f"Incomplete aligned {venue} 15m mark candles. Import mark history first.")
     symbols_list = list(data[0])
     instrument_specs = _load_replay_instrument_specs(symbols_list)
     oi_history = _load_replay_oi(wh, venue, symbols_list, start, end)
+    sub_bars_1m = _load_replay_sub_bars_1m(wh, venue, symbols_list, start, end, prefer_mark=data[2] is not None)
+    ct_map = {
+        canonical_base(sym): _spec_values(instrument_specs.get(canonical_base(sym)))[0]
+        for sym in symbols_list
+    }
+    eff_cost_model = cost_model
+    if eff_cost_model is None and request.use_calibrated_costs:
+        eff_cost_model = calibrate_cost_model_from_trace(venue=venue, ct_val_by_base=ct_map)
     from scripts.risk_constants import DEFAULTS, effective_max_positions
 
     total, same = effective_max_positions(
@@ -1179,12 +1241,20 @@ def run_strategy_replay(
             instrument_specs=instrument_specs,
             oi_history=oi_history,
             news_event_venue=venue if with_news else "",
+            cost_model=eff_cost_model,
+            sub_bars_1m=sub_bars_1m,
         ))
     has_v2 = any(a.get("schema_version") == "llm_portfolio_v2" for a in arms)
     limitations = [
         "15m bar execution with simulated fees, funding and slippage",
         "Historical LLM context excludes full L2 order books",
     ]
+    if data[2] is None:
+        limitations.append("Aligned mark-price candles unavailable; protective stops triggered on last-trade OHLC")
+    if not sub_bars_1m:
+        limitations.append("1m sub-bars unavailable; same-bar SL/TP conflicts resolve conservatively to SL first")
+    if eff_cost_model is None or eff_cost_model.source != "calibrated":
+        limitations.append("Execution costs use conservative defaults (insufficient live fill samples for calibration)")
     if request.news_events == "off":
         limitations.append("Breaking-news evidence is disabled")
     else:
@@ -1199,6 +1269,8 @@ def run_strategy_replay(
         "data_until_exclusive": request.end.isoformat(),
         "limitations": limitations,
         "funding_symbols": [symbol for symbol, rows in data[3].items() if rows],
+        "cost_model": eff_cost_model.to_dict() if eff_cost_model is not None else ExecutionCostModel().to_dict(),
+        "sub_bars_1m_symbols": sorted(sub_bars_1m.keys()),
     }
     if len(arms) == 2:
         out["comparison"] = compute_arm_comparison(arms[0], arms[1])

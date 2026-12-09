@@ -234,4 +234,12 @@ export const enAdminLlm = {
   tokenDistributionTitle: 'Distribution',
   callsCountUnit: 'calls',
   cotDynamicTracking: 'Dynamic CoT Tracking',
+  costByModelTitle: 'Cost & Latency by Model',
+  costByCallerTitle: 'Cost & Latency by Seat / Caller',
+  costColModel: 'Model',
+  costColCaller: 'Caller / Seat',
+  costColCalls: 'Calls / Failed',
+  costColLatency: 'Avg Latency',
+  costColTokens: 'Total Tokens',
+  costColUsd: 'Est. Cost (USD)',
 };

@@ -58,6 +58,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         instrument_specs: Optional[Dict[str, Dict[str, Any]]] = None,
         maintenance_margin_rate: float = 0.005,
         margin_mode: str = "isolated",
+        cost_model: Any = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -67,6 +68,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         self.taker_fee = float(taker_fee)
         self.slippage = float(slippage)
         self.stop_slippage = float(stop_slippage) if stop_slippage is not None else None
+        self.cost_model = cost_model
         self.maintenance_margin_rate = max(0.001, float(maintenance_margin_rate))
         mode_norm = str(margin_mode or "isolated").strip().lower()
         self.margin_mode = mode_norm if mode_norm in {"isolated", "cross"} else "isolated"
@@ -76,6 +78,26 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 if isinstance(v, dict):
                     self._instrument_specs[canonical_base(k)] = dict(v)
         self.reset(self.initial_balance)
+
+    def _maker_fee_for(self, base: str) -> float:
+        if self.cost_model is not None:
+            return float(self.cost_model.for_symbol(base).maker_fee)
+        return self.maker_fee
+
+    def _taker_fee_for(self, base: str) -> float:
+        if self.cost_model is not None:
+            return float(self.cost_model.for_symbol(base).taker_fee)
+        return self.taker_fee
+
+    def _slippage_for(self, base: str) -> float:
+        if self.cost_model is not None:
+            return float(self.cost_model.for_symbol(base).slippage)
+        return self.slippage
+
+    def _stop_slippage_for(self, base: str) -> float:
+        if self.cost_model is not None:
+            return float(self.cost_model.for_symbol(base).stop_slippage)
+        return self.stop_slippage if self.stop_slippage is not None else self.slippage
 
     def _ct_val_for(self, base: str) -> float:
         spec = self._instrument_specs.get(canonical_base(base))
@@ -100,6 +122,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         self._algo_orders: Dict[str, Dict[str, Any]] = {}
         self._current_candles: Dict[str, Dict[str, Any]] = {}
         self._mark_candles: Dict[str, Dict[str, Any]] = {}
+        self._sub_bars: Dict[str, List[Dict[str, Any]]] = {}
         self._bar_bases: set[str] = set()
         self._applied_funding: set[tuple[str, int]] = set()
         self._candle_history: Dict[str, List[List[Any]]] = {}
@@ -108,6 +131,8 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         self._order_counter: int = 1000
         self._algo_counter: int = 5000
         self._last_funding_slot: Optional[int] = None
+        self._intrabar_conflicts: int = 0
+        self._intrabar_1m_resolved: int = 0
 
     def set_funding_rate(self, symbol: str, rate: float) -> None:
         self._funding_rates[canonical_base(symbol)] = float(rate)
@@ -126,6 +151,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         self, candle_snapshot: Dict[str, Dict[str, Any]], *,
         mark_snapshot: Optional[Dict[str, Dict[str, Any]]] = None,
         funding_events: Optional[List[tuple[int, str, float]]] = None,
+        sub_bars_snapshot: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     ) -> None:
         """Advance one bar. Scheduled funding at the open precedes intrabar orders.
 
@@ -135,6 +161,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         """
         now_marks = {canonical_base(s): c for s, c in (mark_snapshot or {}).items()}
         now_trades = {canonical_base(s): c for s, c in candle_snapshot.items()}
+        self._sub_bars = {canonical_base(s): list(bars) for s, bars in (sub_bars_snapshot or {}).items() if bars}
         self._bar_bases = set(now_trades)
         for base, c in now_trades.items():
             ts_val = c.get("ts_ms", c.get("ts"))
@@ -243,7 +270,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         side = order["side"].lower()
         pos_side = order.get("pos_side") or ("long" if side == "buy" else "short")
         ct_val = self._ct_val_for(base)
-        fee_rate = self.maker_fee if is_maker else self.taker_fee
+        fee_rate = self._maker_fee_for(base) if is_maker else self._taker_fee_for(base)
         notional = contracts * ct_val * fill_px
         fee = notional * fee_rate
         lev = max(1.0, float(order.get("leverage", 3.0) or 3.0))
@@ -284,6 +311,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 "be_offset_pct": float(order.get("be_offset_pct") or 0.0030),
                 "time_stop_hours": float(order.get("time_stop_hours") or 0.0),
                 "max_hold_ms": int(order.get("max_hold_ms") or 0),
+                "entry_regime": str(order.get("entry_regime") or "UNKNOWN"),
             }
         else:
             old_amt = curr_pos["amount"]
@@ -327,10 +355,46 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         else:
             reference = level
         if stop:
-            slip = self.stop_slippage if self.stop_slippage is not None else self.slippage
+            slip = self._stop_slippage_for(base)
         else:
-            slip = self.slippage
+            slip = self._slippage_for(base)
         return reference * (1.0 - slip if is_long else 1.0 + slip)
+
+    def _resolve_intrabar_conflict(
+        self,
+        base: str,
+        pos_side: str,
+        sl_px: float,
+        tp1_px: float,
+        tp_px: Optional[float],
+        scale_out_done: bool,
+    ) -> Optional[tuple[str, int]]:
+        """Resolve same-bar SL vs TP/TP1 trigger order using chronological 1m sub-bars.
+
+        Returns `(winner, idx)` where winner is `"SL"`, `"TP1"`, or `"TP2"`, and `idx` is
+        the sub-bar index. Returns `None` if 1m sub-bars are unavailable or cannot resolve
+        (caller MUST fail-closed to SL first).
+        """
+        sub_bars = self._sub_bars.get(base)
+        if not sub_bars:
+            return None
+        is_long = pos_side == "long"
+        for idx, sb in enumerate(sub_bars):
+            s_lo = float(sb.get("low") if sb.get("low") is not None else sb.get("close", 0.0))
+            s_hi = float(sb.get("high") if sb.get("high") is not None else sb.get("close", 0.0))
+            hit_sl = (s_lo <= sl_px) if is_long else (s_hi >= sl_px)
+            # Fail-closed within the same 1m bar: SL always takes precedence
+            if hit_sl:
+                return ("SL", idx)
+            if tp1_px > 0 and not scale_out_done:
+                hit_tp1 = (s_hi >= tp1_px) if is_long else (s_lo <= tp1_px)
+                if hit_tp1:
+                    return ("TP1", idx)
+            if tp_px:
+                hit_tp2 = (s_hi >= float(tp_px)) if is_long else (s_lo <= float(tp_px))
+                if hit_tp2:
+                    return ("TP2", idx)
+        return None
 
     def _check_protective_triggers(self) -> None:
         # Pre-update mark-to-market unrealized PnL across all bar symbols so cross-margin liquidation uses current equity.
@@ -368,7 +432,8 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
 
             max_hold_ms = pos.get("max_hold_ms", 0)
             if max_hold_ms and self.sim_time_ms >= pos["opened_ts_ms"] + max_hold_ms:
-                factor = 1.0 - self.slippage if pos_side == "long" else 1.0 + self.slippage
+                bar_slip = self._slippage_for(base)
+                factor = 1.0 - bar_slip if pos_side == "long" else 1.0 + bar_slip
                 to_close.append((pos_key, float(candle["open"]) * factor, "MAX_HOLD", None))
                 continue
 
@@ -419,43 +484,79 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             if not pos.get("initial_sl_px") and sl_px:
                 pos["initial_sl_px"] = float(sl_px)
 
-            # CONSERVATIVE ORDER:
-            # 1) Check STOP LOSS FIRST against current active SL (before updating BE or ratchets on this bar!)
-            if pos_side == "long" and sl_px and low <= sl_px:
-                active_algo["state"] = "filled"
-                to_close.append((pos_key, self._protective_fill(base, float(sl_px), pos_side, stop=True), "STOP_LOSS", float(sl_px)))
-                continue
-            if pos_side == "short" and sl_px and high >= sl_px:
+            # CONSERVATIVE ORDER (with optional chronological 1m sub-bar disambiguation):
+            # 1) Detect whether SL and TP/TP1 both fall inside this bar.
+            tp1_px = float(pos.get("tp1_px") or 0.0)
+            sl_hit_bar = bool(sl_px) and ((low <= sl_px) if pos_side == "long" else (high >= sl_px))
+            tp1_hit_bar = (
+                tp1_px > 0 and not pos.get("scale_out_done")
+                and ((high >= tp1_px) if pos_side == "long" else (low <= tp1_px))
+            )
+            tp2_hit_bar = bool(tp_px) and ((high >= float(tp_px)) if pos_side == "long" else (low <= float(tp_px)))
+
+            skip_sl_initial = False
+            sub_resolved_after_tp1_idx: Optional[int] = None
+            if sl_hit_bar and (tp1_hit_bar or tp2_hit_bar):
+                self._intrabar_conflicts += 1
+                resolved = self._resolve_intrabar_conflict(
+                    base, pos_side, float(sl_px), tp1_px, float(tp_px) if tp_px else None,
+                    bool(pos.get("scale_out_done")),
+                )
+                if resolved is not None:
+                    self._intrabar_1m_resolved += 1
+                    winner, win_idx = resolved
+                    if winner == "TP2":
+                        active_algo["state"] = "filled"
+                        to_close.append((pos_key, self._protective_fill(base, float(tp_px), pos_side, stop=False), "TAKE_PROFIT", float(tp_px)))
+                        continue
+                    if winner == "TP1":
+                        skip_sl_initial = True
+                        sub_resolved_after_tp1_idx = win_idx
+                    # winner == "SL" falls through to conservative SL trigger below
+
+            if sl_hit_bar and not skip_sl_initial:
                 active_algo["state"] = "filled"
                 to_close.append((pos_key, self._protective_fill(base, float(sl_px), pos_side, stop=True), "STOP_LOSS", float(sl_px)))
                 continue
 
             # 2) Partial TP1 (scale out 35% + move SL to fee-covering BE) if configured
-            tp1_px = float(pos.get("tp1_px") or 0.0)
-            if tp1_px > 0 and not pos.get("scale_out_done"):
-                hit_tp1 = (high >= tp1_px) if pos_side == "long" else (low <= tp1_px)
-                if hit_tp1 and amt > 0:
-                    ratio = max(0.1, min(0.8, float(pos.get("scale_out_ratio") or 0.35)))
-                    close_amt = amt * ratio
-                    rem_amt = amt - close_amt
-                    if rem_amt > 0:
-                        fill_px = self._protective_fill(base, tp1_px, pos_side) if base in self._mark_candles else tp1_px
-                        self._settle_partial_close(pos, close_amt, fill_px, exit_reason="SCALE_OUT_TP1", trigger_px=tp1_px)
-                        pos["scale_out_done"] = True
-                        be_off = float(pos.get("be_offset_pct") or 0.0030)
-                        be_px = entry_px * (1.0 + be_off) if pos_side == "long" else entry_px * (1.0 - be_off)
-                        if pos_side == "long":
-                            active_algo["sl_trigger_px"] = max(float(sl_px or 0.0), be_px)
-                        else:
-                            active_algo["sl_trigger_px"] = min(float(sl_px or 1e18), be_px)
-                        sl_px = active_algo["sl_trigger_px"]
+            if tp1_hit_bar and amt > 0:
+                ratio = max(0.1, min(0.8, float(pos.get("scale_out_ratio") or 0.35)))
+                close_amt = amt * ratio
+                rem_amt = amt - close_amt
+                if rem_amt > 0:
+                    fill_px = self._protective_fill(base, tp1_px, pos_side) if base in self._mark_candles else tp1_px
+                    self._settle_partial_close(pos, close_amt, fill_px, exit_reason="SCALE_OUT_TP1", trigger_px=tp1_px)
+                    pos["scale_out_done"] = True
+                    be_off = float(pos.get("be_offset_pct") or 0.0030)
+                    be_px = entry_px * (1.0 + be_off) if pos_side == "long" else entry_px * (1.0 - be_off)
+                    if pos_side == "long":
+                        active_algo["sl_trigger_px"] = max(float(sl_px or 0.0), be_px)
+                    else:
+                        active_algo["sl_trigger_px"] = min(float(sl_px or 1e18), be_px)
+                    sl_px = active_algo["sl_trigger_px"]
+                    # If TP1 won via 1m sub-bars, replay remaining 1m bars for post-TP1 BE SL vs TP2
+                    if sub_resolved_after_tp1_idx is not None:
+                        rem_sub = (self._sub_bars.get(base) or [])[sub_resolved_after_tp1_idx + 1 :]
+                        post_closed = False
+                        for sb in rem_sub:
+                            s_lo = float(sb.get("low") if sb.get("low") is not None else sb.get("close", 0.0))
+                            s_hi = float(sb.get("high") if sb.get("high") is not None else sb.get("close", 0.0))
+                            if sl_px and ((s_lo <= sl_px) if pos_side == "long" else (s_hi >= sl_px)):
+                                active_algo["state"] = "filled"
+                                to_close.append((pos_key, self._protective_fill(base, float(sl_px), pos_side, stop=True), "STOP_LOSS", float(sl_px)))
+                                post_closed = True
+                                break
+                            if tp_px and ((s_hi >= float(tp_px)) if pos_side == "long" else (s_lo <= float(tp_px))):
+                                active_algo["state"] = "filled"
+                                to_close.append((pos_key, self._protective_fill(base, float(tp_px), pos_side, stop=False), "TAKE_PROFIT", float(tp_px)))
+                                post_closed = True
+                                break
+                        if post_closed:
+                            continue
 
             # 3) Check TAKE PROFIT 2
-            if pos_side == "long" and tp_px and high >= tp_px:
-                active_algo["state"] = "filled"
-                to_close.append((pos_key, self._protective_fill(base, float(tp_px), pos_side, stop=False), "TAKE_PROFIT", float(tp_px)))
-                continue
-            if pos_side == "short" and tp_px and low <= tp_px:
+            if tp2_hit_bar:
                 active_algo["state"] = "filled"
                 to_close.append((pos_key, self._protective_fill(base, float(tp_px), pos_side, stop=False), "TAKE_PROFIT", float(tp_px)))
                 continue
@@ -516,7 +617,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         entry_px = float(pos["entry_price"])
         ct_val = float(pos.get("ct_val") or self._ct_val_for(base))
         gross_pnl = ((exit_px - entry_px) if pos_side == "long" else (entry_px - exit_px)) * close_amt * ct_val
-        fee = close_amt * ct_val * exit_px * self.taker_fee
+        fee = close_amt * ct_val * exit_px * self._taker_fee_for(base)
         frac = min(1.0, close_amt / max(1e-9, float(pos["amount"])))
         entry_fee = float(pos.get("entry_fee", 0.0)) * frac
         funding_pnl = float(pos.get("funding_paid_usd", 0.0)) * frac
@@ -545,6 +646,8 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "initial_risk_usd": init_risk,
             "r_multiple": r_mult,
             "exit_reason": exit_reason,
+            "entry_regime": str(pos.get("entry_regime") or "UNKNOWN"),
+            "opened_ts_ms": int(pos.get("opened_ts_ms") or self.sim_time_ms),
             "ts_ms": self.sim_time_ms,
         })
 
@@ -559,7 +662,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         ct_val = float(pos.get("ct_val") or self._ct_val_for(base))
 
         pnl = ((exit_px - entry_px) if pos_side == "long" else (entry_px - exit_px)) * amt * ct_val
-        fee = amt * ct_val * exit_px * self.taker_fee
+        fee = amt * ct_val * exit_px * self._taker_fee_for(base)
         entry_fee = float(pos.get("entry_fee", 0.0))
         funding_pnl = float(pos.get("funding_paid_usd", 0.0))
         net_pnl = pnl - fee - entry_fee + funding_pnl
@@ -586,6 +689,8 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "initial_risk_usd": init_risk,
             "r_multiple": r_mult,
             "exit_reason": exit_reason,
+            "entry_regime": str(pos.get("entry_regime") or "UNKNOWN"),
+            "opened_ts_ms": int(pos.get("opened_ts_ms") or self.sim_time_ms),
             "ts_ms": self.sim_time_ms,
         }
         self._trades.append(record)
@@ -769,11 +874,13 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "attached_sl_px": kwargs.get("attached_sl_px"),
             "expires_at_ms": kwargs.get("expires_at_ms"),
             "max_hold_ms": kwargs.get("max_hold_ms"),
+            "entry_regime": kwargs.get("entry_regime"),
         }
 
         if otype in ("market", "market_ioc", "ioc"):
             # Immediate taker execution with slippage
-            slippage_factor = (1.0 + self.slippage) if side.lower() == "buy" else (1.0 - self.slippage)
+            bar_slip = self._slippage_for(base)
+            slippage_factor = (1.0 + bar_slip) if side.lower() == "buy" else (1.0 - bar_slip)
             fill_px = cur_px * slippage_factor
             self._execute_fill(order_obj, fill_px, is_maker=False)
             order_obj["state"] = "filled"
@@ -924,7 +1031,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         c = self._current_candles.get(base)
         cur_px = float(c.get("close", 0) if c else pos.get("mark_price") or pos["entry_price"])
         side_l = pos["posSide"].lower()
-        fill_px = self._market_exit_price(cur_px, side_l)
+        fill_px = self._market_exit_price(cur_px, side_l, base=base)
         self._settle_partial_close(pos, close_amt, fill_px, exit_reason=exit_reason, trigger_px=cur_px)
         for algo in self.list_protective_orders(base):
             if algo.get("pos_side") == side_l:
@@ -1001,8 +1108,9 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 changed = True
         return changed
 
-    def _market_exit_price(self, price: float, pos_side: str) -> float:
-        return price * (1.0 - self.slippage if pos_side == "long" else 1.0 + self.slippage)
+    def _market_exit_price(self, price: float, pos_side: str, *, base: Optional[str] = None) -> float:
+        slip = self._slippage_for(base) if base else self.slippage
+        return price * (1.0 - slip if pos_side == "long" else 1.0 + slip)
 
     def fast_close_position(
         self,
@@ -1023,7 +1131,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
         cur_px = float(c.get("close", 0) if c else 1.0)
         results = []
         for k in matching_keys:
-            fill_px = self._market_exit_price(cur_px, self._positions[k]["posSide"].lower())
+            fill_px = self._market_exit_price(cur_px, self._positions[k]["posSide"].lower(), base=base)
             res = self._close_virtual_position(k, fill_px, exit_reason=exit_reason, trigger_px=cur_px)
             results.append(res)
         return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "result": results}
