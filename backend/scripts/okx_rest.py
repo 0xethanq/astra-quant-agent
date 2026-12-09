@@ -57,8 +57,8 @@ def _venue_delegate():
 __all__ = [
     "OKXNotConfigured",
     "request",
-    "place_order", "cancel_order", "amend_order", "close_position",
-    "pending_orders", "orders_history", "fills",
+    "place_order", "cancel_order", "amend_order", "set_leverage", "close_position",
+    "order_details", "pending_orders", "orders_history", "fills",
     "position", "positions", "balances", "bills", "positions_history", "ticker", "funding_rate",
     "place_algo_oco", "cancel_algo_orders", "amend_algo_sl", "pending_algo_orders",
     "last_balance_equity", "_record_balance_equity", "_LAST_BALANCE_EQUITY",

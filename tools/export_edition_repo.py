@@ -553,6 +553,7 @@ def _render_single_venue_rest_facade(edition_title: str, venue_module: str, exc_
         close_position,
         funding_rate,
         last_balance_equity,
+        order_details,
         orders_history,
         pending_algo_orders,
         pending_orders,
@@ -583,7 +584,7 @@ __all__ = [
     "OKXNotConfigured",
     "request",
     "place_order", "cancel_order", "amend_order", "set_leverage", "close_position",
-    "pending_orders", "orders_history", "fills",
+    "order_details", "pending_orders", "orders_history", "fills",
     "position", "positions", "balances", "bills", "positions_history", "ticker", "funding_rate",
     "place_algo_oco", "cancel_algo_orders", "amend_algo_sl", "pending_algo_orders",
     "last_balance_equity", "_record_balance_equity", "_LAST_BALANCE_EQUITY",
@@ -759,6 +760,10 @@ class StandaloneEditionIsolationTests(unittest.TestCase):
         from astra_backend.dashboard_payload.position_view import collect_position_rows
         from astra_backend.portfolio_aggregator import aggregate_venue_accounts
         from scripts import okx_rest
+
+        self.assertTrue(callable(getattr(okx_rest, "order_details", None)))
+        self.assertIn("order_details", getattr(okx_rest, "__all__", ()))
+        self.assertEqual(okx_rest.order_details.__module__, {f"scripts.venues.{edition}_rest"!r})
 
         tz_bj = _dt.timezone(_dt.timedelta(hours=8))
         with mock.patch.dict(os.environ, {{"ASTRA_EDITION": {edition!r}, "ASTRA_TRADING_ENV": {spec["env_mode"]!r}}}):

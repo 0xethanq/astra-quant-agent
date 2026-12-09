@@ -362,6 +362,41 @@ class EditionIsolationTests(unittest.TestCase):
                 )
                 self.assertEqual({q["symbol"]: q["action"] for q in table_quotes}, {btc_sym: "BUY_LONG", eth_sym: "WAIT"})
 
+    def test_single_venue_rest_facade_matches_okx_rest_exports(self):
+        import ast
+        import importlib.util
+        from scripts import okx_rest
+        from scripts.venues import binance_rest, gate_rest
+
+        repo_root = Path(__file__).resolve().parents[3]
+        exporter_path = repo_root / "tools" / "export_edition_repo.py"
+        if not exporter_path.is_file():
+            self.skipTest("standalone edition repo does not include tools/export_edition_repo.py")
+        spec = importlib.util.spec_from_file_location("export_edition_repo_audit", exporter_path)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(mod)
+
+        expected = set(okx_rest.__all__)
+        self.assertIn("order_details", expected)
+        self.assertIn("set_leverage", expected)
+        for venue_name, venue_mod in (("gate", gate_rest), ("binance", binance_rest)):
+            rendered = mod._render_single_venue_rest_facade(f"{venue_name.title()} Edition", f"{venue_name}_rest", "doc")
+            tree = ast.parse(rendered)
+            exported_all: set[str] = set()
+            imported: set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module == f"scripts.venues.{venue_name}_rest":
+                    imported.update(alias.name for alias in node.names)
+                elif isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and target.id == "__all__":
+                            exported_all = set(ast.literal_eval(node.value))
+            self.assertEqual(exported_all, expected, f"{venue_name} facade __all__ drifted from okx_rest.__all__")
+            self.assertEqual(imported, expected - {"OKXNotConfigured"}, f"{venue_name} facade imports drifted")
+            for sym in expected - {"OKXNotConfigured"}:
+                self.assertTrue(hasattr(venue_mod, sym), f"{venue_name}_rest missing exported symbol {sym}")
+
 
 if __name__ == "__main__":
     unittest.main()
