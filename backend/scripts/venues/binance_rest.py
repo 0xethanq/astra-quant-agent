@@ -414,15 +414,15 @@ def bills(
 
 
 def _fetch_symbol_leverage_map(adapter: BinanceAdapter, selected: OKXEnvironment) -> dict[str, float]:
-    """Best-effort fetch of configured symbol leverage from /fapi/v3/positionRisk (including flat symbols)."""
+    """Best-effort fetch of configured symbol leverage from /fapi/v2/positionRisk (returns all symbols including flat)."""
     if not hasattr(adapter, "signed_request"):
         return {}
     try:
         try:
-            raw_rows = adapter.signed_request("GET", "/fapi/v3/positionRisk", env=selected)
+            raw_rows = adapter.signed_request("GET", "/fapi/v2/positionRisk", env=selected)
         except BinanceAPIError as exc:
             if exc.status == 404:
-                raw_rows = adapter.signed_request("GET", "/fapi/v2/positionRisk", env=selected)
+                raw_rows = adapter.signed_request("GET", "/fapi/v3/positionRisk", env=selected)
             else:
                 return {}
     except Exception:
