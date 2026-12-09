@@ -56,6 +56,12 @@ ALLOWED_JOBS: dict[str, dict[str, Any]] = {
         "timeout": 180,
         "label": "实盘↔回测一致性审计",
     },
+    "copilot_patrol": {
+        "script": "copilot_patrol.py",
+        "args": [],
+        "timeout": 180,
+        "label": "每日只读巡检简报",
+    },
 }
 
 

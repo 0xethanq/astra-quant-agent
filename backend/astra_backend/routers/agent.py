@@ -282,3 +282,34 @@ def rollback_agent_proposal(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"提案回滚失败：{exc}") from exc
+
+
+@router.get("/api/v1/admin/agent/patrol/latest")
+def get_agent_patrol_latest(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    x_astra_admin_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    refresh_settings()
+    require_admin_header(x_astra_admin_token, x_astra_session)
+    from scripts.copilot_patrol import load_latest_patrol
+
+    return {"patrol": load_latest_patrol()}
+
+
+@router.post("/api/v1/admin/agent/patrol/run")
+def run_agent_patrol_now(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    refresh_settings()
+    actor = require_superadmin(x_astra_session)
+    from astra_backend.audit import record as audit_record
+    from scripts.copilot_patrol import run_copilot_patrol
+
+    report = run_copilot_patrol(notify=False)
+    audit_record("agent.patrol.run", "success", {
+        "actor": str(actor.get("username") or "admin"),
+        "status": report.get("status"),
+        "health_score": report.get("health_score"),
+        "findings_count": report.get("findings_count", 0),
+    })
+    return {"patrol": report}

@@ -537,6 +537,64 @@ def run_protection_watchdog(
     return report
 
 
+def check_ws_protection_proximity(
+    trackers: Dict[str, Any],
+    latest_prices: Dict[str, Dict[str, Any]],
+    *,
+    threshold_pct: float = 0.35,
+) -> List[Dict[str, Any]]:
+    """只读辅助判断：持仓 WS 实时价是否逼近或穿越 SL/TP，用于提前触发标准 REST 看护巡检。"""
+    if not isinstance(trackers, dict) or not isinstance(latest_prices, dict) or not trackers or not latest_prices:
+        return []
+    thresh = max(0.05, float(threshold_pct))
+    hits: List[Dict[str, Any]] = []
+    for key, row in trackers.items():
+        if not isinstance(row, dict):
+            continue
+        inst_id = str(row.get("instId") or "").strip()
+        pos_side = str(row.get("posSide") or row.get("side") or "").strip().lower()
+        if not inst_id and "_" in str(key):
+            inst_id, pos_side = str(key).rsplit("_", 1)
+            pos_side = pos_side.lower()
+        if not inst_id or pos_side not in ("long", "short"):
+            continue
+        px_info = latest_prices.get(inst_id)
+        if not isinstance(px_info, dict):
+            continue
+        live_px = safe_float(px_info.get("mark") or px_info.get("last"), 0.0)
+        if live_px <= 0:
+            continue
+        sl_px = safe_float(
+            row.get("trailingStopPx") or row.get("initialStopPx") or row.get("stopLossPx"),
+            0.0,
+        )
+        tp_px = safe_float(row.get("tp1Px") or row.get("takeProfitPx"), 0.0)
+        if sl_px > 0:
+            dist_pct = ((live_px - sl_px) / sl_px * 100.0) if pos_side == "long" else ((sl_px - live_px) / sl_px * 100.0)
+            if dist_pct <= thresh:
+                hits.append({
+                    "instId": inst_id,
+                    "posSide": pos_side,
+                    "boundary": "sl",
+                    "live_px": live_px,
+                    "target_px": sl_px,
+                    "dist_pct": round(dist_pct, 4),
+                })
+                continue
+        if tp_px > 0:
+            dist_pct = ((tp_px - live_px) / tp_px * 100.0) if pos_side == "long" else ((live_px - tp_px) / tp_px * 100.0)
+            if dist_pct <= thresh:
+                hits.append({
+                    "instId": inst_id,
+                    "posSide": pos_side,
+                    "boundary": "tp",
+                    "live_px": live_px,
+                    "target_px": tp_px,
+                    "dist_pct": round(dist_pct, 4),
+                })
+    return hits
+
+
 def main() -> int:
     lock = NonBlockingFileLock(WATCHDOG_LOCK_FILE)
     if not lock.try_acquire():

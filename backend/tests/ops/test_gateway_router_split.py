@@ -46,6 +46,10 @@ POST_SPLIT_ADDITIONS: dict[tuple[str, str, str], str] = {
         "非法输入 400 且不落盘）",
     ("/api/v1/admin/backups/{filename}", "DELETE", "delete_backup_archive"):
         "备份存档物理删除（2026-09 新增：从 /admin/backup 页面支持清理历史归档包）",
+    ("/api/v1/admin/notifications/ops-alerts", "GET", "admin_ops_alerts_status"):
+        "进程内原生运维 SLO 告警只读状态（v9.5 E8：零 Prometheus 依赖的运维告警概览）",
+    ("/api/v1/gateway/alertmanager-webhook", "POST", "alertmanager_webhook_bridge"):
+        "Prometheus Alertmanager v4 Webhook 桥接端点（v9.5 E8：转发至 6 大通知渠道，带 Bearer/内网 Fail-Closed 保护）",
 }
 
 

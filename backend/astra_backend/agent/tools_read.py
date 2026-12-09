@@ -1390,6 +1390,16 @@ READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "inspect_feature_graduation",
+        "description": "评估 4 项默认关闭的高阶能力（影子评估、置信度分档仓位、无进展时间止损、顺势金字塔加仓）的循证毕业就绪度与阻塞条件。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "run_golden": {"type": "boolean", "description": "是否顺带执行离线 BTC 急跌共振黄金压力场景校验（默认 false）"},
+            },
+        },
+    },
 ]
 
 
@@ -1450,6 +1460,16 @@ def _tool_inspect_evolution_and_shadow(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _tool_inspect_feature_graduation(args: Dict[str, Any]) -> Dict[str, Any]:
+    run_golden = bool((args or {}).get("run_golden", False))
+    try:
+        from astra_backend.feature_graduation import evaluate_feature_graduation
+
+        return {"ok": True, **evaluate_feature_graduation(run_golden=run_golden)}
+    except Exception as exc:
+        return {"ok": False, "error": f"评估进阶能力毕业就绪度失败：{exc}"}
+
+
 _READ_HANDLERS = {
     "get_system_overview": _tool_get_system_overview,
     "get_live_account_and_positions": _tool_get_live_account_and_positions,
@@ -1469,6 +1489,7 @@ _READ_HANDLERS = {
     "inspect_evolution_and_shadow": _tool_inspect_evolution_and_shadow,
     "inspect_parity_audit": _tool_inspect_parity_audit,
     "inspect_llm_cost_breakdown": _tool_inspect_llm_cost_breakdown,
+    "inspect_feature_graduation": _tool_inspect_feature_graduation,
 }
 
 

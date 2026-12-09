@@ -218,6 +218,17 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
         warnings.append("未找到该版本已完成的回放验证报告，建议先在工作台运行回放与防过拟合评估。")
 
     gate_failed = bool(validation_evidence is None or validation_evidence.get("gate_passed") is False)
+    precheck = {
+        "kind": "strategy_activation",
+        "status": "warn" if gate_failed else "pass",
+        "gate_passed": not gate_failed,
+        "summary": (
+            "未检测到通过防过拟合门禁的回放验证报告，建议先在策略工作台完成回放校验。"
+            if gate_failed
+            else "已通过防过拟合回放验证门禁。"
+        ),
+        "warnings": list(warnings),
+    }
     return {
         "id": _item_id(),
         "domain": "strategy",
@@ -226,6 +237,7 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
         "reason": reason or evidence,
         "evidence": evidence,
         "validation_evidence": validation_evidence,
+        "precheck": precheck,
         "payload": {
             "account_scope": account,
             "version_id": version_id,
@@ -373,6 +385,54 @@ def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
         )
         warnings.append(f"命中极端风控区间，应用时需逐字确认：{phrase}")
 
+    # 自动预验证：纯内存执行前后风控一致性冲突差分（绝不落盘）
+    precheck: Dict[str, Any] = {
+        "kind": "risk_audit",
+        "status": "warn" if high_risk else "pass",
+        "before_issues": 0,
+        "after_issues": 0,
+        "new_issues": [],
+        "resolved_issues": [],
+        "high_risk_count": len(high_risk),
+    }
+    try:
+        from astra_backend.config import settings as _cfg_settings
+
+        eff_order_mode = suite_mode or getattr(_cfg_settings, "order_mode", "limit")
+        audit_before = risk_config.audit_risk_consistency(before, order_mode=getattr(_cfg_settings, "order_mode", "limit"))
+        audit_after = risk_config.audit_risk_consistency(candidate, order_mode=eff_order_mode)
+        b_issues = [x for x in (audit_before.get("issues") or []) if isinstance(x, dict)]
+        a_issues = [x for x in (audit_after.get("issues") or []) if isinstance(x, dict)]
+        b_codes = {str(x.get("code") or x.get("title") or "") for x in b_issues}
+        a_codes = {str(x.get("code") or x.get("title") or "") for x in a_issues}
+        new_issues = [
+            {
+                "code": str(x.get("code") or ""),
+                "severity": str(x.get("severity") or "warning"),
+                "title": str(x.get("title") or x.get("code") or ""),
+                "detail": str(x.get("detail") or ""),
+            }
+            for x in a_issues
+            if str(x.get("code") or x.get("title") or "") not in b_codes
+        ]
+        resolved_issues = [
+            str(x.get("title") or x.get("code") or "")
+            for x in b_issues
+            if str(x.get("code") or x.get("title") or "") not in a_codes
+        ]
+        has_new_crit = any(i["severity"] in ("critical", "error") for i in new_issues)
+        precheck.update({
+            "before_issues": len(b_issues),
+            "after_issues": len(a_issues),
+            "new_issues": new_issues,
+            "resolved_issues": resolved_issues,
+            "status": "block_advised" if has_new_crit else ("warn" if (new_issues or high_risk) else "pass"),
+        })
+        for ni in new_issues:
+            warnings.append(f"预检发现新增风控冲突 [{ni['severity']}]：{ni['title']}")
+    except Exception:
+        pass
+
     title = f"应用风控套件「{suite_id}」" if suite_id and not values else f"调整 {len(diffs)} 项风控参数"
     return {
         "id": _item_id(),
@@ -385,6 +445,7 @@ def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
         "diff_type": "kv",
         "diff": diffs,
         "warnings": warnings,
+        "precheck": precheck,
         "high_risk": bool(high_risk),
         "required_phrase": phrase,
         "required_phrase_reason": phrase_reason,

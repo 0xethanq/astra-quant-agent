@@ -29,6 +29,7 @@ import {
   type AgentInsightsPayload,
   type AgentInspectorPayload,
   type AgentMessageItem,
+  type AgentPatrolReport,
   type AgentProposal,
   type StagedPromptContext,
   INSIGHT_CARD_CLASS,
@@ -55,6 +56,8 @@ const agentConfig = ref<any>(null);
 const stateSummary = ref<any>(null);
 const insightsPayload = ref<AgentInsightsPayload | null>(null);
 const inspectorPayload = ref<AgentInspectorPayload | null>(null);
+const patrolReport = ref<AgentPatrolReport | null>(null);
+const runningPatrol = ref(false);
 const sessions = ref<any[]>([]);
 const activeSessionId = ref('');
 const messages = ref<AgentMessageItem[]>([]);
@@ -105,18 +108,34 @@ function scrollToBottom() {
 async function loadStateSummary() {
   summaryLoading.value = true;
   try {
-    const [sum, ins, insp] = await Promise.all([
+    const [sum, ins, insp, pat] = await Promise.all([
       get('/api/v1/admin/agent/state-summary'),
       get('/api/v1/admin/agent/insights').catch(() => null),
       get('/api/v1/admin/agent/inspector').catch(() => null),
+      get('/api/v1/admin/agent/patrol/latest').catch(() => null),
     ]);
     stateSummary.value = sum;
     if (ins) insightsPayload.value = ins;
     if (insp) inspectorPayload.value = insp;
+    if (pat && 'patrol' in pat) patrolReport.value = pat.patrol || null;
   } catch {
     /* keep existing summary on refresh failure */
   } finally {
     summaryLoading.value = false;
+  }
+}
+
+async function runPatrolNow() {
+  if (!auth.isSuperadmin || runningPatrol.value) return;
+  runningPatrol.value = true;
+  try {
+    const res = await post('/api/v1/admin/agent/patrol/run', {});
+    if (res && 'patrol' in res) patrolReport.value = res.patrol || null;
+    toast.ok(t('common.ok'));
+  } catch (err) {
+    toast.err(err instanceof Error ? err.message : String(err));
+  } finally {
+    runningPatrol.value = false;
   }
 }
 
@@ -816,11 +835,14 @@ onBeforeUnmount(() => {
         id="ag-summary-panel"
         :summary="stateSummary"
         :inspector="inspectorPayload"
+        :patrol="patrolReport"
+        :runningPatrol="runningPatrol"
         :loading="summaryLoading"
         :tradingPaused="isTradingPaused"
         :togglingKey="togglingKey"
         :isSuperadmin="auth.isSuperadmin"
         @refresh="loadStateSummary"
+        @run-patrol="runPatrolNow"
         @stage="stagePrompt"
         @toggle="handleQuickToggle"
       />

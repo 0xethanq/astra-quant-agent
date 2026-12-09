@@ -4,9 +4,11 @@
 """
 from __future__ import annotations
 
+import hmac
+import ipaddress
 import time
 from typing import Any
-from fastapi import Header, HTTPException
+from fastapi import Body, Header, HTTPException, Request
 from astra_backend.config import refresh_settings
 from astra_backend.settings_store import update_env, remove_env, mask, mask_url, is_masked
 from astra_gateway.secrets import save_secrets
@@ -283,3 +285,74 @@ def update_notification_schedule(payload: NotificationScheduleUpdate, x_astra_ad
     save_schedule(schedule)
     audit_record("notifications.schedule", "success", {"briefing_times": normalized, "timezone": "Asia/Shanghai"})
     return {**schedule, "saved": True, "restart_note": "调度器将在 60 秒内读取新时间。"}
+
+
+def _is_internal_client_ip(host: str | None) -> bool:
+    if not host:
+        return False
+    raw = str(host).strip().lower()
+    if raw in {"localhost", "testclient"}:
+        return True
+    try:
+        addr = ipaddress.ip_address(raw)
+        return bool(addr.is_loopback or addr.is_private)
+    except ValueError:
+        return False
+
+
+@router.get("/api/v1/admin/notifications/ops-alerts")
+def admin_ops_alerts_status(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    x_astra_admin_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Read-only status of the built-in operational SLO alert rules."""
+    refresh_settings()
+    require_admin_header(x_astra_admin_token, x_astra_session)
+    from astra_backend.ops_alerts import run_ops_alert_evaluation
+    return run_ops_alert_evaluation(notify=False)
+
+
+@router.post("/api/v1/gateway/alertmanager-webhook")
+def alertmanager_webhook_bridge(
+    request: Request,
+    payload: dict[str, Any] = Body(default={}),
+    authorization: str | None = Header(default=None),
+    x_alertmanager_token: str | None = Header(default=None, alias="X-Alertmanager-Token"),
+) -> dict[str, Any]:
+    """Bridge Prometheus Alertmanager v4 webhook alerts into AstraQuant's 6 notification channels."""
+    refresh_settings()
+    env = notification_env()
+    expected_token = str(env.get("ASTRA_ALERTMANAGER_WEBHOOK_TOKEN") or "").strip()
+    if expected_token:
+        supplied = ""
+        if authorization and authorization.lower().startswith("bearer "):
+            supplied = authorization[7:].strip()
+        elif x_alertmanager_token:
+            supplied = x_alertmanager_token.strip()
+        if not supplied or not hmac.compare_digest(supplied, expected_token):
+            raise HTTPException(status_code=403, detail="Alertmanager webhook 鉴权失败")
+    else:
+        client_host = request.client.host if request.client else None
+        if not _is_internal_client_ip(client_host):
+            raise HTTPException(
+                status_code=403,
+                detail="未配置 ASTRA_ALERTMANAGER_WEBHOOK_TOKEN 时仅允许内网/环回来源调用",
+            )
+
+    from astra_backend.ops_alerts import format_alertmanager_webhook
+    from astra_gateway.publisher import publish as gateway_publish
+
+    entries = format_alertmanager_webhook(payload if isinstance(payload, dict) else {})
+    event_ids: list[str] = []
+    for entry in entries:
+        event_ids.append(
+            gateway_publish(
+                event_type=entry["event_type"],
+                title=entry["title"],
+                message=entry["message"],
+                payload=entry["payload"],
+                priority=int(entry["priority"]),
+            )
+        )
+    audit_record("gateway.alertmanager.webhook", "accepted", {"processed": len(event_ids)})
+    return {"accepted": True, "processed": len(event_ids), "event_ids": event_ids}

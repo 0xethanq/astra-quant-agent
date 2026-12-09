@@ -19,13 +19,15 @@ import {
 import BaseSegmented from '../../../components/base/BaseSegmented.vue';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
 import { useI18n } from '../../../composables/useI18n';
-import type { AgentInspectorPayload, StagedPromptContext } from './agentLogic';
+import type { AgentInspectorPayload, AgentPatrolReport, StagedPromptContext } from './agentLogic';
 
 type InspectorTab = 'overview' | 'risk' | 'prompt' | 'council' | 'snapshots';
 
 const props = defineProps<{
   summary: Record<string, any> | null;
   inspector?: AgentInspectorPayload | null;
+  patrol?: AgentPatrolReport | null;
+  runningPatrol?: boolean;
   loading?: boolean;
   tradingPaused?: boolean;
   togglingKey?: string;
@@ -34,6 +36,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'refresh'): void;
+  (e: 'run-patrol'): void;
   (e: 'stage', payload: StagedPromptContext): void;
   (e: 'toggle', payload: { target: string; enabled: boolean; itemId?: string; label: string }): void;
 }>();
@@ -111,6 +114,20 @@ const archiveList = computed<any[]>(() => {
 const workbenchInfo = computed<Record<string, any> | null>(() => {
   const wb = props.inspector?.workbench || ov.value?.strategy_workbench;
   return wb && typeof wb === 'object' && Object.keys(wb).length ? wb : null;
+});
+
+const patrolBadgeClass = computed(() => {
+  const s = props.patrol?.status;
+  if (s === 'critical') return 'badge-down';
+  if (s === 'warning') return 'badge-warn';
+  return 'badge-up';
+});
+
+const patrolStatusLabel = computed(() => {
+  const s = props.patrol?.status;
+  if (s === 'critical') return t('admin.agent.patrolStatusCritical');
+  if (s === 'warning') return t('admin.agent.patrolStatusWarning');
+  return t('admin.agent.patrolStatusHealthy');
 });
 
 function stageQuick(labelKey: string, promptKey: string) {
@@ -290,6 +307,47 @@ function isBusy(target: string, itemId?: string): boolean {
           >
             <MessageSquarePlus :size="14" />
             <span>{{ t('admin.agent.summaryAskWorkbench') }}</span>
+          </button>
+        </section>
+
+        <section class="ag-sum-block">
+          <div class="ag-sum-head">
+            <span class="ag-sum-label"><ShieldCheck :size="14" />{{ t('admin.agent.patrolTitle') }}</span>
+            <span v-if="props.patrol" class="badge mono" :class="patrolBadgeClass">
+              {{ patrolStatusLabel }}
+            </span>
+          </div>
+          <template v-if="props.patrol">
+            <div class="ag-kv-list mono num">
+              <div>
+                <span>{{ t('admin.agent.patrolScoreLabel') }}</span>
+                <strong>{{ props.patrol.health_score ?? '—' }}/100</strong>
+              </div>
+              <div>
+                <span>{{ t('admin.agent.patrolFindingsLabel') }}</span>
+                <strong>{{ props.patrol.findings_count ?? 0 }}</strong>
+              </div>
+            </div>
+            <p v-if="props.patrol.generated_at_bj" class="ag-sum-meta mono">{{ props.patrol.generated_at_bj }}</p>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm ag-ask-btn"
+              @click="stageQuick('admin.agent.patrolAskBtn', 'admin.agent.patrolAskPrompt')"
+            >
+              <MessageSquarePlus :size="14" />
+              <span>{{ t('admin.agent.patrolAskBtn') }}</span>
+            </button>
+          </template>
+          <p v-else class="ag-sum-meta">{{ t('admin.agent.patrolEmpty') }}</p>
+          <button
+            v-if="props.isSuperadmin"
+            type="button"
+            class="btn btn-ghost btn-sm ag-ask-btn"
+            :disabled="props.runningPatrol"
+            @click="emit('run-patrol')"
+          >
+            <RefreshCw :size="14" class="shrink-0" :class="{ 'animate-spin': props.runningPatrol }" />
+            <span>{{ props.runningPatrol ? t('admin.agent.patrolRunning') : t('admin.agent.patrolRunBtn') }}</span>
           </button>
         </section>
       </template>

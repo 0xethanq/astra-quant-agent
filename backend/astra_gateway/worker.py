@@ -190,6 +190,32 @@ def run() -> None:
 
             stream_thread = Thread(target=_supervised_x_stream, name="astra-news-x", daemon=True)
             stream_thread.start()
+
+        ws_sidecar_enabled = os.getenv("ASTRA_WS_SIDECAR_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+        ws_stream_thread = None
+        if ws_sidecar_enabled:
+            def _supervised_market_stream() -> None:
+                from scripts.market_stream import run_stream_sidecar
+
+                backoff = 5.0
+                ws_snap = str(DATA_DIR / "market_stream_health.json")
+                while not stream_stop.is_set():
+                    started_at = time.time()
+                    try:
+                        run_stream_sidecar(snapshot_path=ws_snap, stop_event=stream_stop)
+                        if stream_stop.is_set():
+                            break
+                        log(f"ws_market_stream exited unexpectedly; restarting in {int(backoff)}s")
+                    except Exception as exc:
+                        log(f"ws_market_stream crashed ({type(exc).__name__}: {exc}); restarting in {int(backoff)}s")
+                    if time.time() - started_at > 60.0:
+                        backoff = 5.0
+                    stream_stop.wait(backoff)
+                    backoff = min(60.0, backoff * 2.0)
+
+            ws_stream_thread = Thread(target=_supervised_market_stream, name="astra-ws-stream", daemon=True)
+            ws_stream_thread.start()
+            log("ws_market_stream sidecar thread started (read-only advisory mode)")
         try:
             while RUNNING:
                 # 存活心跳：只要循环还在转就保持新鲜，供容器看护判定"循环是否卡死"。
@@ -219,6 +245,8 @@ def run() -> None:
             stream_stop.set()
             if stream_thread is not None:
                 stream_thread.join(timeout=1)
+            if ws_stream_thread is not None:
+                ws_stream_thread.join(timeout=2)
             scheduler.shutdown()
             delivery_pool.shutdown(wait=True)
             housekeep_pool.shutdown(wait=True)

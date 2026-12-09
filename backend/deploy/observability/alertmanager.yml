@@ -21,7 +21,13 @@ inhibit_rules:
 
 receivers:
   - name: local
-    # Example external receiver (uncomment and configure webhook_configs when deploying):
+    # Forward firing/resolved alerts into AstraQuant's 6 configured notification channels
+    # (Feishu / DingTalk / WeCom / Telegram / QQ / Webhook).
+    # Set ASTRA_ALERTMANAGER_WEBHOOK_TOKEN in backend/.env when exposing across hosts.
     # webhook_configs:
-    #   - url: "http://127.0.0.1:9099/alertmanager-webhook"
+    #   - url: "http://astra-metrics-backend:8080/api/v1/gateway/alertmanager-webhook"
     #     send_resolved: true
+    #     http_config:
+    #       authorization:
+    #         type: Bearer
+    #         credentials: "${ASTRA_ALERTMANAGER_WEBHOOK_TOKEN}"

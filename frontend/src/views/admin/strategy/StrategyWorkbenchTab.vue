@@ -17,6 +17,7 @@ import {
   replayArmKey,
   type ReplayNewsMode,
   type AccountRiskOverridesPayload,
+  type FeatureGraduationReport,
   type GoldenComparePayload,
   type ParityAuditReport,
   type ReplayArm,
@@ -39,6 +40,8 @@ const state = ref<WorkbenchPayload>();
 const accountRiskState = ref<AccountRiskOverridesPayload | null>(null);
 const parityAudit = ref<ParityAuditReport | null>(null);
 const runningParity = ref(false);
+const graduation = ref<FeatureGraduationReport | null>(null);
+const runningGraduationGolden = ref(false);
 const riskOverridesInput = ref('');
 const job = ref<ReplayJob>();
 const busy = ref(false);
@@ -88,15 +91,17 @@ let mounted = true;
 
 async function load() {
   try {
-    const [wb, ovr, parityRes] = await Promise.all([
+    const [wb, ovr, parityRes, gradRes] = await Promise.all([
       api(root) as Promise<WorkbenchPayload>,
       api(`${root}/risk-overrides`).catch(() => null) as Promise<AccountRiskOverridesPayload | null>,
       api(`${root}/parity-audit`).catch(() => null) as Promise<{ audit?: ParityAuditReport | null } | null>,
+      api(`${root}/feature-graduation`).catch(() => null) as Promise<{ graduation?: FeatureGraduationReport | null } | null>,
     ]);
     loadError.value = '';
     state.value = wb;
     accountRiskState.value = ovr;
     parityAudit.value = parityRes?.audit || null;
+    graduation.value = gradRes?.graduation || null;
     if (ovr) {
       riskOverridesInput.value = Object.keys(ovr.overrides || {}).length
         ? JSON.stringify(ovr.overrides, null, 2)
@@ -292,6 +297,33 @@ function runParityAuditNow() {
       runningParity.value = false;
     }
   });
+}
+
+function runGraduationGoldenCheck() {
+  return perform(async () => {
+    if (!props.isSuperadmin || runningGraduationGolden.value) return;
+    runningGraduationGolden.value = true;
+    try {
+      const res = await api(`${root}/feature-graduation/golden-check`, { method: 'POST' }) as { graduation?: FeatureGraduationReport | null };
+      graduation.value = res?.graduation || null;
+      toast.ok(t('admin.strategy.savedToast'));
+    } finally {
+      runningGraduationGolden.value = false;
+    }
+  });
+}
+
+function gradBadgeClass(status: string): string {
+  if (status === 'ready' || status === 'already_enabled') return 'badge-up';
+  if (status === 'not_recommended') return 'badge-down';
+  return 'badge-warn';
+}
+
+function gradStatusLabel(status: string): string {
+  if (status === 'ready') return t('admin.strategy.workbenchGradStatusReady');
+  if (status === 'already_enabled') return t('admin.strategy.workbenchGradStatusEnabled');
+  if (status === 'not_recommended') return t('admin.strategy.workbenchGradStatusNotRec');
+  return t('admin.strategy.workbenchGradStatusNeedsData');
 }
 
 function openReplayAttribution(jobId: string) {
@@ -804,6 +836,55 @@ onUnmounted(() => {
         </div>
       </template>
       <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchParityEmpty') }}</p>
+    </section>
+
+    <!-- Evidence-based Feature Graduation Advisor -->
+    <section class="card workshop-panel">
+      <div class="workshop-actions">
+        <h2>{{ t('admin.strategy.workbenchGradTitle') }}</h2>
+        <button
+          v-if="isSuperadmin"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="busy || runningGraduationGolden"
+          @click="runGraduationGoldenCheck"
+        >
+          {{ runningGraduationGolden ? t('admin.strategy.workbenchGradRunningGolden') : t('admin.strategy.workbenchGradRunGoldenBtn') }}
+        </button>
+      </div>
+      <p class="workshop-muted">{{ t('admin.strategy.workbenchGradDesc') }}</p>
+      <div v-if="graduation?.features?.length" class="workshop-table">
+        <table class="table" :aria-label="t('admin.strategy.workbenchGradTitle')">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('admin.strategy.workbenchGradColFeature') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchGradColCurrent') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchGradColRecommended') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchGradColStatus') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchGradColNote') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="feat in graduation.features" :key="feat.key">
+              <th scope="row">
+                <div>{{ feat.name }}</div>
+                <div class="workshop-muted mono">{{ feat.key }}</div>
+              </th>
+              <td class="mono num">{{ feat.current_value }}</td>
+              <td class="mono num">{{ feat.recommended_value }}</td>
+              <td>
+                <span class="badge mono" :class="gradBadgeClass(feat.status)">
+                  {{ gradStatusLabel(feat.status) }}
+                </span>
+              </td>
+              <td>
+                <span>{{ (feat.blockers && feat.blockers.length) ? feat.blockers.join('；') : feat.summary }}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchGradEmpty') }}</p>
     </section>
 
     <WorkbenchDiffDrawer

@@ -377,3 +377,29 @@ def parity_audit_run(
         "drift_alerts_count": report.get("drift_alerts_count"),
     })
     return {"audit": report}
+
+
+@router.get("/feature-graduation")
+def feature_graduation_report(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    from astra_backend.feature_graduation import evaluate_feature_graduation
+
+    return {"graduation": evaluate_feature_graduation(run_golden=False)}
+
+
+@router.post("/feature-graduation/golden-check")
+def feature_graduation_golden_check(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    actor = require_superadmin(x_astra_session)
+    from astra_backend.feature_graduation import evaluate_feature_graduation
+
+    report = evaluate_feature_graduation(run_golden=True)
+    audit_record("strategy.feature_graduation.golden_check", "success", {
+        "actor": actor["username"],
+        "ready_count": (report.get("summary") or {}).get("ready_count", 0),
+        "golden_passed": bool((report.get("golden_stress") or {}).get("passed")),
+    })
+    return {"graduation": report}

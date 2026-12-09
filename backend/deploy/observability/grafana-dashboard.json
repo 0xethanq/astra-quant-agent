@@ -843,6 +843,80 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 60,
+      "type": "timeseries",
+      "title": "实盘与回放一致性匹配率与漂移告警",
+      "description": "每日 parity_audit 产出的意图一致率（%）与漂移告警数，验证回放引擎是否仍与实盘同源。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 53
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "astra_parity_intent_match_rate",
+          "legendFormat": "intent match (%)"
+        },
+        {
+          "refId": "B",
+          "expr": "astra_parity_drift_alerts_count",
+          "legendFormat": "drift alerts"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 61,
+      "type": "timeseries",
+      "title": "分模型 LLM 累计费用与失败次数",
+      "description": "按模型维度追踪累计估算费用（USD）与调用失败数，定位高耗或不稳定模型。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 53
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "astra_model_cost_usd_by_model_total",
+          "legendFormat": "cost {{model}} (USD)"
+        },
+        {
+          "refId": "B",
+          "expr": "astra_model_failures_by_model_total",
+          "legendFormat": "failures {{model}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      }
     }
   ]
 }

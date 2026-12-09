@@ -236,6 +236,31 @@ export interface ParityAuditReport {
   drift_alerts: string[];
 }
 
+export interface FeatureGraduationItem {
+  key: string;
+  name: string;
+  risk_level: 'low' | 'medium' | 'high' | string;
+  current_value: number;
+  recommended_value: number;
+  status: 'ready' | 'already_enabled' | 'needs_more_data' | 'not_recommended' | string;
+  summary: string;
+  evidence?: Record<string, any>;
+  blockers?: string[];
+}
+
+export interface FeatureGraduationReport {
+  evaluated_at?: number;
+  summary?: {
+    ready_count?: number;
+    enabled_count?: number;
+    needs_data_count?: number;
+    not_recommended_count?: number;
+  };
+  features: FeatureGraduationItem[];
+  suggested_risk_updates?: Record<string, number>;
+  golden_stress?: Record<string, any> | null;
+}
+
 export interface WorkbenchPayload {
   versions: StrategyVersion[];
   active_version: string | null;

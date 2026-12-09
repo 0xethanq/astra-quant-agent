@@ -57,6 +57,8 @@ def scan_factor_triggers(
     prev_state: Optional[Dict[str, Any]] = None,
     now_ts: Optional[float] = None,
     cooldown_s: float = 300.0,
+    ws_prices: Optional[Dict[str, Dict[str, Any]]] = None,
+    ws_alerts: Optional[Iterable[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """扫描最新 `factor_library_snapshot.json`，识别值得立即唤醒 AI 主脑的事件。
 
@@ -103,6 +105,7 @@ def scan_factor_triggers(
             "position_stagnation",
             "adverse_reversal_warning",
             "profit_giveback_warning",
+            "ws_stream_alert",
         ):
             return
         key = f"{inst_id}:{ttype}"
@@ -171,6 +174,21 @@ def scan_factor_triggers(
                 f"急变冲击(1H={ret_1h:+.2f}%, 15M={chg_15m:+.2f}%, ATR1H={atr_1h_pct:.2f}%)",
                 "high",
             )
+        # WS 旁车亚分钟急变补充（仅只读辅助触发；不替代 REST 下单定价）
+        if isinstance(ws_prices, dict) and inst_id in ws_prices:
+            ws_row = ws_prices.get(inst_id) or {}
+            ws_px = _sf(ws_row.get("last"))
+            rest_px = _sf(it.get("price"))
+            if ws_px > 0 and rest_px > 0:
+                ws_jump_pct = ((ws_px - rest_px) / rest_px) * 100.0
+                ws_jump_thresh = max(2.0, 1.5 * atr_1h_pct) if atr_1h_pct > 0 else 2.0
+                if abs(ws_jump_pct) >= ws_jump_thresh:
+                    _emit(
+                        inst_id,
+                        "shock_move_detected",
+                        f"WS实时亚分钟急变({ws_jump_pct:+.2f}%, ws={ws_px:g} vs rest={rest_px:g})",
+                        "high",
+                    )
 
         if regime == "SQUEEZE_BREAKOUT" and abs(score) >= 40.0:
             _emit(inst_id, "squeeze_breakout", f"压缩突破 score={score:+.1f}", "high")
@@ -253,6 +271,14 @@ def scan_factor_triggers(
                 f"反转平仓观察窗内跟进评估({w.get('closed_side') or '--'})",
                 "high",
             )
+
+    for al in ws_alerts or ():
+        if not isinstance(al, dict):
+            continue
+        al_type = str(al.get("type") or "ws_alert").strip()
+        al_sym = str(al.get("symbol") or "MARKET").strip()
+        al_detail = str(al.get("detail") or al_type).strip()
+        _emit(al_sym, "ws_stream_alert", f"WS实时预警({al_type}): {al_detail}", "high")
 
     return {
         "should_wake": any(t["severity"] == "high" for t in triggers) or len(triggers) >= 2,

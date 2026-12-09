@@ -152,6 +152,18 @@ function isPhraseInvalid(phrase: string): boolean {
   if (!val) return false;
   return val.toUpperCase() !== phrase.toUpperCase();
 }
+
+function precheckBadgeClass(status?: string): string {
+  if (status === 'block_advised') return 'badge-down';
+  if (status === 'warn') return 'badge-warn';
+  return 'badge-up';
+}
+
+function precheckStatusLabel(status?: string): string {
+  if (status === 'block_advised') return t('admin.agent.proposalPrecheckBlock');
+  if (status === 'warn') return t('admin.agent.proposalPrecheckWarn');
+  return t('admin.agent.proposalPrecheckPass');
+}
 </script>
 
 <template>
@@ -217,6 +229,46 @@ function isPhraseInvalid(phrase: string): boolean {
         <div v-if="item.evidence && item.evidence !== item.reason" class="ap-evidence">
           <span class="form-label">{{ t('admin.agent.proposalEvidenceLabel') }}</span>
           <p class="ap-item-reason">{{ item.evidence }}</p>
+        </div>
+
+        <div v-if="item.precheck || item.validation_evidence" class="ap-precheck">
+          <div class="ap-precheck-head">
+            <span class="form-label">{{ t('admin.agent.proposalPrecheckTitle') }}</span>
+            <span
+              v-if="item.precheck"
+              class="badge mono"
+              :class="precheckBadgeClass(item.precheck.status)"
+            >
+              {{ precheckStatusLabel(item.precheck.status) }}
+            </span>
+          </div>
+          <p
+            v-if="item.precheck?.kind === 'risk_audit'"
+            class="ap-item-reason mono num"
+          >
+            {{
+              t('admin.agent.proposalPrecheckRiskIssues', undefined, {
+                before: item.precheck.before_issues ?? 0,
+                after: item.precheck.after_issues ?? 0,
+              })
+            }}
+          </p>
+          <div v-if="item.validation_evidence" class="ap-precheck-metrics mono num">
+            <span>{{ t('admin.agent.proposalPrecheckTrades') }}: {{ item.validation_evidence.total_trades ?? 0 }}</span>
+            <span>{{ t('admin.agent.proposalPrecheckReturn') }}: {{ item.validation_evidence.total_return_pct ?? 0 }}%</span>
+            <span>{{ t('admin.agent.proposalPrecheckMdd') }}: {{ item.validation_evidence.max_drawdown_pct ?? 0 }}%</span>
+            <span v-if="item.validation_evidence.dsr != null">{{ t('admin.agent.proposalPrecheckDsr') }}: {{ item.validation_evidence.dsr }}</span>
+            <span
+              class="badge mono"
+              :class="item.validation_evidence.gate_passed ? 'badge-up' : 'badge-warn'"
+            >
+              {{
+                item.validation_evidence.gate_passed
+                  ? t('admin.agent.proposalPrecheckGatePass')
+                  : t('admin.agent.proposalPrecheckGateWarn')
+              }}
+            </span>
+          </div>
         </div>
 
         <ul v-if="(item.warnings || []).length" class="ap-warnings">
@@ -430,6 +482,29 @@ function isPhraseInvalid(phrase: string): boolean {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
+}
+.ap-precheck {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--ds-space-3);
+  border: 1px solid var(--ds-color-border-subtle);
+  border-radius: var(--r-ctl);
+  background-color: var(--ds-color-bg-surface-inset);
+}
+.ap-precheck-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+.ap-precheck-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  font-size: var(--text-xs);
+  color: var(--ds-color-text-secondary);
 }
 .ap-warnings {
   margin: 0;

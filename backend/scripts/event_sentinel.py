@@ -135,6 +135,7 @@ def run_event_sentinel(
     positions_fn: Optional[Callable[[], List[Dict[str, Any]]]] = None,
     news_store: Optional[NewsEventStore] = None,
     news_account: str = "",
+    stream_health_path: Optional[str | Path] = None,
 ) -> Dict[str, Any]:
     """Scan deterministic triggers and wake ``ai_factor_trader`` only when permitted."""
     from astra_backend import trading_settings
@@ -209,6 +210,18 @@ def run_event_sentinel(
     scan_prev_state = dict(prev_state)
     scan_prev_state["reversal_watch"] = _filter_unconsumed_watches(raw_watch)
 
+    ws_prices: Dict[str, Dict[str, Any]] = {}
+    ws_alerts: List[Dict[str, Any]] = []
+    try:
+        from scripts.market_stream import read_fresh_stream_alerts, read_fresh_stream_prices
+        ws_p = str(stream_health_path) if stream_health_path is not None else str(snap_p.parent / "market_stream_health.json")
+        now_ms = int(now_ts * 1000)
+        ws_prices = read_fresh_stream_prices(max_age_s=30.0, path=ws_p, now_ms=now_ms)
+        ws_alerts = read_fresh_stream_alerts(max_age_s=180.0, path=ws_p, now_ms=now_ms)
+    except Exception:
+        ws_prices = {}
+        ws_alerts = []
+
     scan_res = scan_factor_triggers(
         snapshot if isinstance(snapshot, dict) else None,
         active_positions=active_positions,
@@ -216,6 +229,8 @@ def run_event_sentinel(
         prev_state=scan_prev_state,
         now_ts=now_ts,
         cooldown_s=cooldown_s,
+        ws_prices=ws_prices,
+        ws_alerts=ws_alerts,
     )
 
     wakeup_history = [

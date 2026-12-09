@@ -195,3 +195,55 @@ groups:
         annotations:
           summary: "网关事件投递队列积压超过 20 条"
           description: "deliveries 表中 pending/retry/failed 持续超过 20 条，检查通知渠道可达性与 worker 健康状态。"
+
+  - name: astra-parity-and-cost
+    rules:
+      - alert: ASTRAParityDriftDetected
+        expr: astra_parity_drift_alerts_count > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "实盘与回放一致性审计检测到漂移告警"
+          description: "astra_parity_drift_alerts_count > 0，实盘意图或成交滑点与回放引擎存在显著偏差，请核对工作台对账卡片。"
+
+      - alert: ASTRAParityAuditStale
+        expr: astra_parity_checked_cycles > 0 and astra_parity_audit_age_seconds > 129600
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "实盘与回放一致性审计超过 36 小时未刷新"
+          description: "parity_audit_latest.json 超过 36 小时未更新，检查每日 03:15 parity_audit 调度任务。"
+
+      - alert: ASTRALLMModelFailureSpike
+        expr: |
+          (
+            increase(astra_model_calls_by_model_total[1h]) >= 4
+            and
+            increase(astra_model_failures_by_model_total[1h]) / increase(astra_model_calls_by_model_total[1h]) > 0.25
+          )
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "单模型调用失败率超过 25%（{{ $labels.model }}）"
+          description: "模型 {{ $labels.model }} 近 1 小时失败率超过 25%，请检查供应商配额、代理或切换备用模型。"
+
+      - alert: ASTRALLMDailyCostHigh
+        expr: increase(astra_model_estimated_cost_usd_total[24h]) > 15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "近 24 小时大模型累计估算费用偏高（> $15）"
+          description: "请检查投委会辩论预算（ASTRA_COUNCIL_CYCLE_BUDGET_USD）与异常频繁的事件唤醒。"
+
+      - alert: ASTRAWSSidecarStale
+        expr: astra_metrics_source_ok{source="market_stream"} == 1 and astra_market_stream_snapshot_age_seconds > 120
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "WS 行情旁车快照超过 120 秒未更新"
+          description: "market_stream_health.json 已滞后，事件哨兵与保护看门狗已自动回退 REST 路径，请检查 WS 连接状态。"

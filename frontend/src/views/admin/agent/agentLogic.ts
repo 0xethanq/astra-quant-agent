@@ -10,6 +10,45 @@ export interface AgentProposalKvDiff {
   after: any;
 }
 
+export interface AgentProposalPrecheck {
+  kind?: 'risk_audit' | 'strategy_activation' | string;
+  status?: 'pass' | 'warn' | 'block_advised' | string;
+  before_issues?: number;
+  after_issues?: number;
+  new_issues?: { code?: string; severity?: string; title?: string; detail?: string }[];
+  resolved_issues?: string[];
+  high_risk_count?: number;
+  gate_passed?: boolean;
+  summary?: string;
+}
+
+export interface AgentProposalValidationEvidence {
+  job_id?: string;
+  data_from?: string;
+  data_until_exclusive?: string;
+  total_trades?: number;
+  total_return_pct?: number;
+  max_drawdown_pct?: number;
+  dsr?: number | null;
+  weekly_ci95_low_pct?: number | null;
+  weekly_ci95_high_pct?: number | null;
+  turnover_ratio?: number | null;
+  gate_passed?: boolean | null;
+  gate_warnings?: string[];
+}
+
+export interface AgentPatrolReport {
+  enabled?: boolean;
+  read_only?: boolean;
+  generated_at?: number;
+  generated_at_bj?: string;
+  status?: 'healthy' | 'warning' | 'critical' | string;
+  health_score?: number;
+  findings_count?: number;
+  findings?: { severity: string; category: string; title: string; detail: string }[];
+  digest_md?: string;
+}
+
 export interface AgentProposalItem {
   id: string;
   domain: string;
@@ -17,6 +56,8 @@ export interface AgentProposalItem {
   title: string;
   reason?: string;
   evidence?: string;
+  validation_evidence?: AgentProposalValidationEvidence | null;
+  precheck?: AgentProposalPrecheck | null;
   diff_type?: 'kv' | 'text' | string;
   diff?: AgentProposalKvDiff[] | string;
   unified_diff?: string[];

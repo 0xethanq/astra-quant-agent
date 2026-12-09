@@ -1,7 +1,8 @@
 """公共行情 WebSocket 只读流模块。
 
-提供 OKX 公共行情帧解析、每标的有界 Tick 缓冲、链路延迟与陈旧度健康账本
-（`data/market_stream_health.json`）及 `--probe` 只读探测入口，不参与交易下单路径。
+提供 OKX / Gate / Binance 公共行情帧解析、每标的有界 Tick 缓冲、链路延迟与陈旧度健康账本
+（`data/market_stream_health.json`）、常驻旁车 `run_stream_sidecar()` 及 `--probe` 只读探测入口。
+严格只读：不参与交易下单定价、仓位核算或云端委托参数计算。
 """
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ _BUFFER_MAXLEN = 256
 
 VENUE_ENDPOINTS: Dict[str, str] = {
     "okx": "wss://ws.okx.com:8443/ws/v5/public",
+    "gate": "wss://fx-ws.gateio.ws/v4/ws/usdt",
+    "binance": "wss://fstream.binance.com/stream",
 }
 
 __all__ = [
@@ -36,6 +39,9 @@ __all__ = [
     "write_snapshot",
     "load_snapshot",
     "probe",
+    "run_stream_sidecar",
+    "read_fresh_stream_prices",
+    "read_fresh_stream_alerts",
 ]
 
 
@@ -52,34 +58,64 @@ def _num(value: Any) -> Optional[float]:
 
 
 def venue_symbol(venue: str, symbol: str) -> str:
-    """把**规范写法**（OKX 形态，如 `BTC-USDT-SWAP`）翻成该所原生合约名。
-
-    合约名必须按所生成：OKX 收到 `BTC_USDT_SWAP` 这类写法会订阅被拒，
-    故先把分隔符归一，再拼回 OKX 形态。
-    """
-    core = str(symbol or "").upper().replace("/", "-").replace("_", "-")
-    core = core.replace("-SWAP", "").replace("-PERP", "")
-    parts = [p for p in core.split("-") if p]
-    base = parts[0] if parts else "BTC"
-    quote = parts[1] if len(parts) > 1 else "USDT"
-    if venue == "okx":
+    """把规范写法（如 `BTC-USDT-SWAP` / `BTC_USDT` / `BTCUSDT`）翻成目标交易所原生合约名。"""
+    v = str(venue or "okx").strip().lower()
+    raw = str(symbol or "").strip().upper().replace("/", "-").replace("_", "-")
+    raw = raw.replace("-SWAP", "").replace("-PERP", "")
+    parts = [p for p in raw.split("-") if p]
+    if len(parts) == 1 and parts[0].endswith("USDT") and len(parts[0]) > 4:
+        base, quote = parts[0][:-4], "USDT"
+    else:
+        base = parts[0] if parts else "BTC"
+        quote = parts[1] if len(parts) > 1 else "USDT"
+    if v == "okx":
         return f"{base}-{quote}-SWAP"
+    if v == "gate":
+        return f"{base}_{quote}"
+    if v == "binance":
+        return f"{base}{quote}"
     raise KeyError(f"未知场所：{venue}")
 
 
-def stream_url(venue: str, symbol: str) -> str:
-    """该所的公共行情连接地址。"""
-    return VENUE_ENDPOINTS[venue]
+def stream_url(venue: str, symbol: str, *, symbols: Optional[Sequence[str]] = None) -> str:
+    """该所的公共行情连接地址（Binance USDⓈ-M 采用组合流 URL 直连订阅）。"""
+    v = str(venue or "okx").strip().lower()
+    base_url = VENUE_ENDPOINTS[v]
+    if v == "binance":
+        sym_list = list(symbols) if symbols else [symbol]
+        streams: List[str] = []
+        seen: set[str] = set()
+        for sym in sym_list:
+            native = venue_symbol("binance", sym).lower()
+            if native in seen:
+                continue
+            seen.add(native)
+            streams.append(f"{native}@miniTicker")
+            streams.append(f"{native}@markPrice@1s")
+        if not streams:
+            streams = ["btcusdt@miniTicker", "btcusdt@markPrice@1s"]
+        return f"{base_url}?streams={'/'.join(streams)}"
+    return base_url
 
 
 def subscribe_payload(venue: str, symbol: str,
                       channels: Sequence[str] = ("tickers",)) -> Optional[Dict[str, Any]]:
-    """该所的订阅帧（支持 `tickers` / `books5` / `trades` 多频道订阅）。"""
-    if venue == "okx":
+    """该所的订阅帧（Binance 组合流无需额外 JSON 订阅，返回 None）。"""
+    v = str(venue or "okx").strip().lower()
+    if v == "okx":
         chans = [str(c).strip() for c in (channels or ("tickers",)) if str(c).strip()]
         if not chans:
             chans = ["tickers"]
         return {"op": "subscribe", "args": [{"channel": ch, "instId": symbol} for ch in chans]}
+    if v == "gate":
+        return {
+            "time": int(time.time()),
+            "channel": "futures.tickers",
+            "event": "subscribe",
+            "payload": [symbol],
+        }
+    if v == "binance":
+        return None
     raise KeyError(f"未知场所：{venue}")
 
 
@@ -158,6 +194,67 @@ def parse_frame(venue: str, raw: Any, *, now_ms: Optional[int] = None) -> Dict[s
                     tick["ask"] = _num(row.get("askPx"))
                     out["ticks"].append(tick)
 
+        elif venue == "gate":
+            event = str(payload.get("event") or "").strip().lower()
+            err_obj = payload.get("error")
+            res_obj = payload.get("result")
+            if err_obj or (isinstance(res_obj, dict) and str(res_obj.get("status") or "").lower() == "fail"):
+                return {"ticks": [], "control": None, "error": f"gate error: {err_obj or res_obj}"}
+            if event in ("subscribe", "unsubscribe", "pong"):
+                out["control"] = f"gate {event}"
+                return out
+            if event == "update":
+                rows = res_obj if isinstance(res_obj, list) else ([res_obj] if isinstance(res_obj, dict) else [])
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    contract = row.get("contract") or row.get("name")
+                    last_px = row.get("last") if row.get("last") is not None else row.get("mark_price")
+                    ts_ms = row.get("time_ms") or payload.get("time_ms")
+                    tick = _tick("gate", contract, last_px, kind="ticker", exchange_ms=ts_ms, now_ms=now_ms)
+                    if tick is None:
+                        out["error"] = "gate futures.tickers 帧缺少可解析价格"
+                    else:
+                        tick["mark"] = _num(row.get("mark_price"))
+                        tick["bid"] = _num(row.get("highest_bid"))
+                        tick["ask"] = _num(row.get("lowest_ask"))
+                        out["ticks"].append(tick)
+            elif event:
+                out["control"] = f"gate {event}"
+
+        elif venue == "binance":
+            data = payload.get("data") if isinstance(payload.get("data"), dict) and "stream" in payload else payload
+            if "result" in data and "id" in data and "e" not in data:
+                out["control"] = f"binance ack id={data.get('id')}"
+                return out
+            ev_type = str(data.get("e") or "").strip()
+            sym = data.get("s")
+            ts_ms = data.get("E") or data.get("T")
+            if ev_type in ("24hrMiniTicker", "24hrTicker"):
+                tick = _tick("binance", sym, data.get("c"), kind="ticker", exchange_ms=ts_ms, now_ms=now_ms)
+                if tick is None:
+                    out["error"] = f"binance {ev_type} 缺少收盘价 c"
+                else:
+                    out["ticks"].append(tick)
+            elif ev_type == "markPriceUpdate":
+                tick = _tick("binance", sym, data.get("p"), kind="mark", exchange_ms=ts_ms, now_ms=now_ms)
+                if tick is None:
+                    out["error"] = "binance markPriceUpdate 缺少标记价 p"
+                else:
+                    tick["mark"] = tick["price"]
+                    out["ticks"].append(tick)
+            elif ev_type == "trade":
+                tick = _tick("binance", sym, data.get("p"), kind="trade", exchange_ms=ts_ms, now_ms=now_ms)
+                if tick is None:
+                    out["error"] = "binance trade 缺少成交价 p"
+                else:
+                    tick["sz"] = _num(data.get("q"))
+                    out["ticks"].append(tick)
+            elif ev_type:
+                out["control"] = f"binance {ev_type}"
+            else:
+                out["error"] = "binance 帧缺少事件类型 e"
+
         else:
             return {"ticks": [], "control": None, "error": f"未知场所：{venue}"}
     except Exception as exc:          # 解析器自身异常也必须留痕，绝不上抛
@@ -205,6 +302,38 @@ class TickBuffer:
     def sizes(self) -> Dict[str, int]:
         with self._lock:
             return {k: len(v) for k, v in self._ticks.items()}
+
+    def latest_prices(self) -> Dict[str, Dict[str, Any]]:
+        """返回按标的聚合的最新报价字典，供哨兵/看护只读消费。"""
+        out: Dict[str, Dict[str, Any]] = {}
+        with self._lock:
+            for buf in self._ticks.values():
+                if not buf:
+                    continue
+                last = buf[-1]
+                sym = str(last.get("symbol") or "").strip()
+                if not sym:
+                    continue
+                row = out.setdefault(sym, {"venue": last.get("venue"), "ts_ms": 0})
+                local_ms = int(last.get("local_ms") or 0)
+                if local_ms >= int(row.get("ts_ms") or 0):
+                    row["ts_ms"] = local_ms
+                    row["venue"] = last.get("venue")
+                kind = str(last.get("kind") or "")
+                px = _num(last.get("price"))
+                if kind == "mark" and px is not None:
+                    row["mark"] = px
+                    if "last" not in row:
+                        row["last"] = px
+                elif px is not None:
+                    row["last"] = px
+                    if last.get("mark") is not None:
+                        row["mark"] = _num(last.get("mark"))
+                if last.get("bid") is not None:
+                    row["bid"] = _num(last.get("bid"))
+                if last.get("ask") is not None:
+                    row["ask"] = _num(last.get("ask"))
+        return out
 
 
 class StreamHealth:
@@ -412,9 +541,36 @@ def evaluate_stream_alerts(
     return alerts
 
 
+def _resolve_active_venue() -> str:
+    try:
+        from astra_backend.editions import active_venue
+        v = str(active_venue() or "okx").strip().lower()
+        return v if v in VENUE_ENDPOINTS else "okx"
+    except Exception:
+        return "okx"
+
+
+def _resolve_pool_symbols(venue: str, limit: int = 20) -> Tuple[str, ...]:
+    try:
+        from scripts.instrument_pool import load_instruments
+        items = load_instruments()
+        syms = [
+            venue_symbol(venue, str(it.get("instId") or ""))
+            for it in items
+            if isinstance(it, dict) and it.get("instId")
+        ]
+        dedup = list(dict.fromkeys(syms))[: max(1, int(limit))]
+        if dedup:
+            return tuple(dedup)
+    except Exception:
+        pass
+    return (venue_symbol(venue, "BTC-USDT-SWAP"), venue_symbol(venue, "ETH-USDT-SWAP"))
+
+
 def run_stream_sidecar(
     *,
-    symbols: Sequence[str] = ("BTC-USDT-SWAP", "ETH-USDT-SWAP"),
+    venue: Optional[str] = None,
+    symbols: Optional[Sequence[str]] = None,
     channels: Sequence[str] = ("tickers", "books5"),
     snapshot_path: Optional[str] = None,
     stop_event: Optional[threading.Event] = None,
@@ -424,9 +580,18 @@ def run_stream_sidecar(
     flush_interval_s: float = 3.0,
     now: Any = _now_ms,
 ) -> Dict[str, Any]:
-    """常驻自动重连行情流旁车：实时订阅 tickers/books5/trades 并写入健康+预警快照。"""
+    """常驻自动重连行情流旁车：按当前交易所专版订阅公共流并写入健康+预警+最新价快照。"""
     if connect_factory is None:
         from websockets.sync.client import connect as connect_factory  # type: ignore[no-redef]
+
+    v = str(venue or _resolve_active_venue()).strip().lower()
+    if v not in VENUE_ENDPOINTS:
+        v = "okx"
+    sub_symbols = tuple(
+        venue_symbol(v, s) for s in (symbols if symbols is not None else _resolve_pool_symbols(v))
+    )
+    if not sub_symbols:
+        sub_symbols = (venue_symbol(v, "BTC-USDT-SWAP"),)
 
     health = StreamHealth()
     buffer = TickBuffer()
@@ -439,12 +604,12 @@ def run_stream_sidecar(
             break
         if max_reconnects is not None and reconnects > int(max_reconnects):
             break
-        url = stream_url("okx", symbols[0] if symbols else "BTC-USDT-SWAP")
+        url = stream_url(v, sub_symbols[0], symbols=sub_symbols)
         try:
             with connect_factory(url, open_timeout=8, close_timeout=3) as ws:
                 backoff = 1.0
-                for sym in symbols:
-                    pl = subscribe_payload("okx", venue_symbol("okx", sym), channels=channels)
+                for sym in sub_symbols:
+                    pl = subscribe_payload(v, sym, channels=channels)
                     if pl is not None:
                         ws.send(json.dumps(pl))
                 last_flush = 0.0
@@ -456,19 +621,21 @@ def run_stream_sidecar(
                     except Exception:
                         break
                     cur_ms = now()
-                    parsed = parse_frame("okx", raw, now_ms=cur_ms)
+                    parsed = parse_frame(v, raw, now_ms=cur_ms)
                     for tick in parsed["ticks"]:
                         buffer.put(tick)
-                    health.note_frame("okx", ticks=len(parsed["ticks"]), error=parsed["error"], now_ms=cur_ms)
+                    health.note_frame(v, ticks=len(parsed["ticks"]), error=parsed["error"], now_ms=cur_ms)
                     if snapshot_path and (time.monotonic() - last_flush) >= flush_interval_s:
                         last_snap = health.snapshot(now_ms=cur_ms)
                         last_snap["buffers"] = buffer.sizes()
                         last_snap["alerts"] = evaluate_stream_alerts(buffer, now_ms=cur_ms)
+                        last_snap["latest_prices"] = buffer.latest_prices()
                         write_snapshot(snapshot_path, last_snap)
                         last_flush = time.monotonic()
         except Exception as exc:
-            health.note_error("okx", f"{type(exc).__name__}: {exc}", now_ms=now())
+            health.note_error(v, f"{type(exc).__name__}: {exc}", now_ms=now())
         reconnects += 1
+        health.note_reconnect(v)
         if max_reconnects is not None and reconnects > int(max_reconnects):
             break
         if stop_event is not None and stop_event.wait(min(30.0, backoff)):
@@ -481,9 +648,71 @@ def run_stream_sidecar(
     final_snap = health.snapshot(now_ms=final_ms)
     final_snap["buffers"] = buffer.sizes()
     final_snap["alerts"] = evaluate_stream_alerts(buffer, now_ms=final_ms)
+    final_snap["latest_prices"] = buffer.latest_prices()
     if snapshot_path:
         final_snap["written"] = write_snapshot(snapshot_path, final_snap)
     return final_snap
+
+
+def read_fresh_stream_prices(
+    max_age_s: float = 30.0,
+    path: Optional[str] = None,
+    *,
+    now_ms: Optional[int] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """安全只读获取 WS 旁车最新价格表；缺失/陈旧/损坏静默返回空字典以回退 REST。"""
+    target = path or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "data",
+        "market_stream_health.json",
+    )
+    snap = load_snapshot(target)
+    if not isinstance(snap, dict):
+        return {}
+    cur_ms = int(now_ms if now_ms is not None else _now_ms())
+    written_ms = _num(snap.get("written_at_ms"))
+    if written_ms is None or ((cur_ms - written_ms) / 1000.0) > max(0.0, float(max_age_s)):
+        return {}
+    raw_prices = snap.get("latest_prices")
+    if not isinstance(raw_prices, dict):
+        return {}
+    fresh: Dict[str, Dict[str, Any]] = {}
+    for sym, info in raw_prices.items():
+        if not isinstance(info, dict):
+            continue
+        ts_ms = _num(info.get("ts_ms"))
+        px = _num(info.get("last"))
+        if ts_ms is None or px is None or px <= 0:
+            continue
+        if ((cur_ms - ts_ms) / 1000.0) <= max(0.0, float(max_age_s)):
+            fresh[str(sym)] = dict(info)
+    return fresh
+
+
+def read_fresh_stream_alerts(
+    max_age_s: float = 180.0,
+    path: Optional[str] = None,
+    *,
+    now_ms: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """安全只读获取 WS 旁车新鲜黑天鹅告警；缺失/陈旧/损坏静默返回空列表。"""
+    target = path or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "data",
+        "market_stream_health.json",
+    )
+    snap = load_snapshot(target)
+    if not isinstance(snap, dict):
+        return []
+    cur_ms = int(now_ms if now_ms is not None else _now_ms())
+    out: List[Dict[str, Any]] = []
+    for al in snap.get("alerts") or []:
+        if not isinstance(al, dict):
+            continue
+        al_ms = _num(al.get("ts_ms"))
+        if al_ms is not None and 0.0 <= ((cur_ms - al_ms) / 1000.0) <= max(0.0, float(max_age_s)):
+            out.append(dict(al))
+    return out
 
 
 def _main(argv: Optional[Sequence[str]] = None) -> int:

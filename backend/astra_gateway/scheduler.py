@@ -46,6 +46,8 @@ JOBS = (
     JobSpec("daily_briefing", "daily_summary_and_backup.py", None, 600, "briefing_times", ("08:00", "20:00")),
     JobSpec("self_improvement", "self_improvement_engine.py", None, 1200, "self_improvement_times", ("02:00", "08:00", "14:00", "20:00")),
     JobSpec("parity_audit", "audit_live_replay_parity.py", None, 300, "parity_audit_times", ("03:15",)),
+    JobSpec("copilot_patrol", "copilot_patrol.py", None, 180, "copilot_patrol_times", ("08:30",)),
+    JobSpec("ops_alert_check", "ops_alert_check.py", 120, 30),
 )
 
 SAFETY_JOBS = frozenset({
@@ -53,6 +55,7 @@ SAFETY_JOBS = frozenset({
     "event_sentinel",
     "factor_library",
     "news_chain_verification",
+    "ops_alert_check",
 })
 
 
@@ -215,17 +218,56 @@ class GatewayScheduler:
             env["ASTRA_NEWS_WAKE_REVISIONS"] = revs
         return env
 
+    def _check_ws_watchdog_wakeup(self, now: datetime) -> bool:
+        """WS 实时价逼近持仓 SL/TP 边界时，在防抖保护下提前唤醒标准 REST 看门狗。"""
+        if os.getenv("ASTRA_WS_SIDECAR_ENABLED", "0").strip().lower() not in {"1", "true", "yes", "on"}:
+            return False
+        if "protection_watchdog" in self.running:
+            return False
+        last = self._last_at("protection_watchdog")
+        if last is not None and (now - last).total_seconds() < 10.0:
+            return False
+        try:
+            from astra_backend.config import resolve_data_dir
+            from scripts.market_stream import read_fresh_stream_prices
+            from scripts.protection_watchdog import check_ws_protection_proximity
+
+            data_dir = resolve_data_dir(ROOT)
+            tr_path = data_dir / "position_trackers.json"
+            if not tr_path.exists():
+                return False
+            trackers = json.loads(tr_path.read_text(encoding="utf-8"))
+            if not isinstance(trackers, dict) or not trackers:
+                return False
+            ws_prices = read_fresh_stream_prices(
+                max_age_s=30.0,
+                path=str(data_dir / "market_stream_health.json"),
+                now_ms=int(now.timestamp() * 1000),
+            )
+            if not ws_prices:
+                return False
+            raw_thresh = os.getenv("ASTRA_WS_WATCHDOG_PROXIMITY_PCT", "0.35").strip()
+            try:
+                thresh = float(raw_thresh) if raw_thresh else 0.35
+            except ValueError:
+                thresh = 0.35
+            return bool(check_ws_protection_proximity(trackers, ws_prices, threshold_pct=thresh))
+        except Exception:
+            return False
+
     def tick(self, now: datetime | None = None) -> list[str]:
         now = now or datetime.now(BJ_TZ)
         self.running = {name: future for name, future in self.running.items() if not future.done()}
         schedule = load_schedule()
         launched: list[str] = []
         wakeup_env = self._consume_pending_wakeup(now)
+        watchdog_early = self._check_ws_watchdog_wakeup(now)
         for spec in current_jobs():
             if spec.name in self.running:
                 continue
             extra_env = wakeup_env if spec.name == "trader" and wakeup_env else None
-            if extra_env is None and not self.due(spec, now, schedule):
+            force_watchdog = spec.name == "protection_watchdog" and watchdog_early
+            if extra_env is None and not force_watchdog and not self.due(spec, now, schedule):
                 continue
             self.store.set_state(f"job.last.{spec.name}", now.isoformat())
             self.running[spec.name] = self._submit_job(spec, extra_env)
