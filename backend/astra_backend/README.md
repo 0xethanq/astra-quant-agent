@@ -175,7 +175,7 @@ council → policy → prompts；路由表对拍门 `tests/trading/test_strategy
 ## 6. 每次拆分后必须过的两道闸
 
 ```bash
-# 1) 全量套件（当前基线：8680 例 OK, skipped=1）
+# 1) 全量套件（当前基线：9391 例 OK, skipped=1）
 #    ⚠️ 这个数字由 tests/core/test_readme_baseline_numbers.py 钉住：
 #    它用 AST 数出仓里 test_* 方法数，再要求本行数字与之同量级。
 #    超过 ±10% 就会翻红 —— 忘了更新这里会当场被抓住，不会静默漂移。
