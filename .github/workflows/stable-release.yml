@@ -1,0 +1,72 @@
+name: Stable release
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Publish or withdraw a release
+        type: choice
+        options: [publish, withdraw]
+        required: true
+      edition:
+        description: Edition served by this repository
+        type: choice
+        options: [okx, gate, binance]
+        required: true
+      version:
+        description: Stable version in X.Y.Z format
+        type: string
+        required: true
+      commit:
+        description: Full SHA tested in staging (publish)
+        type: string
+      staging_verified:
+        description: I verified this exact candidate in staging (publish)
+        type: boolean
+        default: false
+      fallback:
+        description: Previous verified stable version, or leave blank to pause offers (withdraw)
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: stable-release-${{ inputs.edition }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && (inputs.operation == 'withdraw' || inputs.staging_verified)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: stable-release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Publish stable release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PORTAL_SSH_TARGET: ${{ vars.PORTAL_SSH_TARGET }}
+          PORTAL_SSH_KEY: ${{ secrets.PORTAL_SSH_KEY }}
+          PORTAL_SSH_KNOWN_HOSTS: ${{ secrets.PORTAL_SSH_KNOWN_HOSTS }}
+          OPERATION: ${{ inputs.operation }}
+          EDITION: ${{ inputs.edition }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          FALLBACK: ${{ inputs.fallback }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${PORTAL_SSH_TARGET:?Missing portal SSH target}"
+          : "${PORTAL_SSH_KEY:?Missing portal SSH key}"
+          : "${PORTAL_SSH_KNOWN_HOSTS:?Missing portal known hosts}"
+          install -m 700 -d ~/.ssh
+          umask 077
+          printf '%s\n' "$PORTAL_SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$PORTAL_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          unset PORTAL_SSH_KEY PORTAL_SSH_KNOWN_HOSTS
+          python3 tools/publish_stable_release.py "$OPERATION" --edition "$EDITION" --version "$VERSION" \
+            --commit "$COMMIT" --fallback "$FALLBACK"

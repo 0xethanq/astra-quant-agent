@@ -23,7 +23,7 @@ from astra_backend.dependencies import (
     app_attr, admin_auth, require_admin_header, require_superadmin, read_json,
     resolve_backend_log_name, script_state,
 )
-from astra_backend.deployment_updates import clear_docker_update_cache, docker_update_status
+from astra_backend.deployment_updates import official_repository, stable_update_status, valid_commit
 from astra_backend.schemas import AdminConfigUpdate, UpdateRequest, SystemSetupRequest
 from astra_backend.llm_manager import get_active_llm_runtime, init_llm_providers, save_llm_config
 from astra_gateway import __version__ as GATEWAY_VERSION
@@ -165,39 +165,45 @@ def git(command: list[str]) -> str:
 _DOCKER_REVISION_FILE = REPO_ROOT / ".astra-revision"
 
 
-def update_status() -> dict[str, Any]:
+def running_revision() -> tuple[str, str]:
     if _DOCKER_REVISION_FILE.is_file():
         try:
             revision = _DOCKER_REVISION_FILE.read_text(encoding="ascii").strip()
         except (OSError, UnicodeError):
             revision = ""
-        return docker_update_status(revision)
+        return "docker", revision if valid_commit(revision) else ""
     try:
-        local = git(["rev-parse", "--short", "HEAD"])
-        branch = git(["branch", "--show-current"])
-        dirty = bool(git(["status", "--porcelain", "-uno"]))
-    except Exception as exc:
-        return {"branch": "", "local": "", "remote": "", "behind": 0, "ahead": 0, "dirty": False, "error": str(exc)}
-    status = {"branch": branch, "local": local, "remote": "", "behind": 0, "ahead": 0, "dirty": dirty}
-    if not branch:
-        return {**status, "error": "当前为分离 HEAD，无法检查分支更新"}
-    try:
-        git(["fetch", "--quiet", "origin", branch])
-        remote = git(["rev-parse", "--short", f"origin/{branch}"])
-        ahead, behind = [int(item) for item in git(["rev-list", "--left-right", "--count", f"HEAD...origin/{branch}"]).split()]
-    except (RuntimeError, ValueError):
-        return {**status, "error": "无法比较远端分支"}
-    return {**status, "remote": remote, "behind": behind, "ahead": ahead}
-
-
-def update_details(status: dict[str, Any]) -> dict[str, Any]:
-    if status.get("deployment") == "docker" or status.get("behind", 0) <= 0 or not status.get("branch"):
-        return status
-    try:
-        log = app_attr("git", git)(["log", f"HEAD..origin/{status['branch']}", "--oneline", "-n", "5"])
-        return {**status, "commits": [line.strip() for line in log.splitlines() if line.strip()]}
+        revision = git(["rev-parse", "HEAD"])
     except (OSError, RuntimeError):
-        return {**status, "commits": []}
+        revision = ""
+    return "source", revision if valid_commit(revision) else ""
+
+
+_RUNNING_DEPLOYMENT, _RUNNING_COMMIT = running_revision()
+
+
+def update_status(*, force: bool = False) -> dict[str, Any]:
+    return stable_update_status(get_edition().venue, __version__, force=force)
+
+
+def _deployment_details(status: dict[str, Any]) -> dict[str, Any]:
+    repo = official_repository(get_edition().venue)
+    status = {
+        **status, "deployment": _RUNNING_DEPLOYMENT, "local": _RUNNING_COMMIT,
+        "guide_url": f"https://github.com/{repo}/blob/main/backend/docs/STABLE_RELEASES.md",
+    }
+    if _RUNNING_DEPLOYMENT != "source":
+        return status
+    if not _RUNNING_COMMIT:
+        return {**status, "checkout_unknown": True}
+    fn_git = app_attr("git", git)
+    try:
+        status["branch"] = fn_git(["branch", "--show-current"])
+        status["dirty"] = bool(fn_git(["status", "--porcelain"]))
+        status["checkout_changed"] = fn_git(["rev-parse", "HEAD"]) != _RUNNING_COMMIT
+    except (OSError, RuntimeError):
+        status["checkout_unknown"] = True
+    return status
 
 
 @router.get("/api/v1/system/edition")
@@ -231,7 +237,7 @@ def health() -> dict[str, Any]:
     return {
         "service": "astra-standalone-backend",
         "edition": edition.venue,
-        "version": get_version(),
+        "version": __version__,
         "status": "ok",
         "timestamp": int(time.time()),
         "credentials": creds,
@@ -515,8 +521,8 @@ def admin_about(
     gw_running = process_running(pid)
     store = GatewayStore(GATEWAY_DB_PATH)
     gw_status = {"version": GATEWAY_VERSION, "running": gw_running, "pid": pid or None, "stats": store.stats(), "event_health": store.event_health(), "scheduler": scheduler_snapshot(store)}
-    current_v = get_version()
-    update = update_details(dict(app_attr("update_status", update_status)()))
+    update = _deployment_details(app_attr("update_status", update_status)())
+    current_v = update.get("current_version", __version__)
     edition = get_edition()
     channel_attr = f"{edition.venue}_invite_url"
     channels_map = (
@@ -541,40 +547,12 @@ def admin_about(
     }
 
 
-_SYSTEM_UPDATE_CACHE: dict[str, Any] = {}
-_SYSTEM_UPDATE_CACHE_TIME: float = 0.0
-
-
 @router.get("/api/v1/system/update-status")
 def system_update_status() -> dict[str, Any]:
-    """公开只读版本与更新通知摘要（用于前后台顶栏更新徽标与提醒），走 5 分钟安全缓存。"""
-    global _SYSTEM_UPDATE_CACHE, _SYSTEM_UPDATE_CACHE_TIME
-    now = time.time()
-    if _SYSTEM_UPDATE_CACHE and (now - _SYSTEM_UPDATE_CACHE_TIME < 300):
-        return _SYSTEM_UPDATE_CACHE
-    fn_status = app_attr("update_status", update_status)
-    try:
-        st = fn_status()
-    except Exception as exc:
-        st = {"behind": 0, "ahead": 0, "dirty": False, "error": str(exc)}
-    st = update_details(st)
-    check_ok = bool(st.get("remote") and not st.get("error"))
-    result = {
-        "version": get_version(),
-        "local": st.get("local", ""),
-        "remote": st.get("remote", ""),
-        "branch": st.get("branch", ""),
-        "behind": int(st.get("behind") or 0),
-        "ahead": int(st.get("ahead") or 0),
-        "dirty": bool(st.get("dirty", False)),
-        "check_ok": check_ok,
-        "update_available": check_ok and bool(st.get("behind")) and not bool(st.get("ahead")),
-        "commits": st.get("commits", []),
-        "checked_at": int(now),
-    }
-    _SYSTEM_UPDATE_CACHE = result
-    _SYSTEM_UPDATE_CACHE_TIME = now
-    return result
+    """Public stable release summary, shared with admin checks."""
+    checked = app_attr("update_status", update_status)()
+    fields = ("edition", "current_version", "latest_version", "update_available", "check_ok", "checked_at", "last_success_at")
+    return {"version": checked.get("current_version"), **{field: checked.get(field) for field in fields}}
 
 
 @router.post("/api/v1/system/setup/apply")
@@ -747,12 +725,9 @@ def admin_update_status(
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict[str, Any]:
-    global _SYSTEM_UPDATE_CACHE_TIME
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
-    clear_docker_update_cache()
-    _SYSTEM_UPDATE_CACHE_TIME = 0
-    return update_details(dict(app_attr("update_status", update_status)()))
+    return _deployment_details(app_attr("update_status", update_status)(force=True))
 
 
 @router.post("/api/v1/admin/update")
@@ -761,56 +736,29 @@ def update_application(
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict[str, Any]:
-    global _SYSTEM_UPDATE_CACHE_TIME
     refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
+    require_admin_header(x_astra_admin_token, x_astra_session)
     if payload.confirmation.strip().upper() != "UPDATE ASTRA":
         raise HTTPException(status_code=400, detail="确认短语必须精确为：UPDATE ASTRA")
-    if _DOCKER_REVISION_FILE.is_file():
-        raise HTTPException(status_code=409, detail="Docker 部署由宿主机更新，请通过发布流程重建后端和网关镜像")
-    fn_status = app_attr("update_status", update_status)
-    fn_git = app_attr("git", git)
-    status_before = fn_status()
-    if status_before.get("error"):
-        raise HTTPException(status_code=502, detail=status_before["error"])
-    if status_before["dirty"]:
-        raise HTTPException(status_code=409, detail="工作区存在未提交修改；为防止覆盖本地改动，后台拒绝更新")
-    if not status_before["remote"]:
-        raise HTTPException(status_code=502, detail="无法读取远程仓库状态")
-    try:
-        output = fn_git(["pull", "--ff-only", "origin", status_before["branch"]])
-    except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=f"更新失败：{exc}") from exc
-    status_after = fn_status()
-    if not status_after.get("local"):
-        raise HTTPException(status_code=502, detail="已执行代码拉取，但无法读取更新后的提交")
-    updated = status_before["local"] != status_after["local"]
-    frontend_built = None
-    if updated:
-        _SYSTEM_UPDATE_CACHE_TIME = 0
-        try:
-            subprocess.run(["npm", "run", "build"], cwd=str(REPO_ROOT / "frontend"), timeout=60, check=True)
-            frontend_built = True
-        except (OSError, subprocess.SubprocessError):
-            frontend_built = False
-    restart_note = "当前代码已是最新，无需重启服务。"
-    if frontend_built is False:
-        restart_note = "代码已同步，前端构建失败。请先完成前端构建，再重启后台和调度服务。"
-    elif updated:
-        restart_note = "请重启后台和调度服务，让新代码生效。"
-    rec_audit = app_attr("audit_record", audit_record)
-    rec_audit("application.update", "partial" if frontend_built is False else "success", {
-        "actor": actor.get("username", "admin"), "before": status_before.get("local"),
-        "after": status_after.get("local"), "frontend_built": frontend_built,
-    })
+    if not payload.version or not payload.commit:
+        raise HTTPException(status_code=409, detail="请在版本页重新确认目标稳定版，并在宿主机升级")
+    status = _deployment_details(app_attr("update_status", update_status)(force=True))
+    if not status["check_ok"]:
+        raise HTTPException(status_code=503, detail="暂时无法确认稳定版，请稍后重试")
+    if not status["update_available"] or (payload.version, payload.commit) != (status["latest_version"], status["commit"]):
+        raise HTTPException(status_code=409, detail="可升级的稳定版已变更，请重新检查更新")
+    if status.get("dirty") or status.get("checkout_changed") or status.get("checkout_unknown"):
+        raise HTTPException(status_code=409, detail="源码工作区有改动或与运行版本不一致，请先在宿主机核对")
+    edition = status["edition"]
     return {
-        "updated": updated,
-        "before": status_before,
-        "after": status_after,
-        "git_output": output,
-        "frontend_built": frontend_built,
-        "restart_required": updated,
-        "restart_note": restart_note,
+        "updated": False,
+        "deployment": status["deployment"],
+        "edition": edition,
+        "version": status["latest_version"],
+        "tag": status["tag"],
+        "commit": status["commit"],
+        "local": status["local"],
+        "guide_url": f"https://github.com/{official_repository(edition)}/blob/{status['tag']}/backend/docs/STABLE_RELEASES.md",
     }
 
 

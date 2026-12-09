@@ -25,7 +25,7 @@ const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
 const { trajectoryOpen, rebateOpen } = useUi();
-const { updateAvailable, behindCount } = useUpdateNotice();
+const { updateAvailable, latestVersion } = useUpdateNotice();
 
 const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
 const skillsHref = computed(() => editionState.tradeskill_url || SKILLHUB_SITE);
@@ -155,12 +155,12 @@ function go(path: string) {
             v-if="updateAvailable"
             type="button"
             class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2 sm:px-2.5 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
-            :title="t('dash.shell.updateTooltip', undefined, { n: behindCount })"
+            :title="t('dash.shell.updateTooltip', undefined, { version: latestVersion })"
             @click="router.push('/admin/backup?tab=version')"
           >
             <ArrowUpCircle class="h-3.5 w-3.5" />
             <span class="hidden sm:inline">{{ t('dash.shell.updateAvailable') }}</span>
-            <span class="num text-4xs font-mono">{{ behindCount }}</span>
+            <span class="num text-4xs font-mono">v{{ latestVersion }}</span>
           </button>
 
           <!-- 运行记录与决策轨迹入口 -->

@@ -6,7 +6,7 @@
  * `.log-panel` 原件声明了「1px 边框 + `var(--r-ctl)`(8px) 圆角 + inset 底色」。
  * 全站 6 处用法分两派：
  *
- *   · **保留原件外观**：`.ab-git`（AboutPage）、`.rf-list`（RemoteFetchDialog）；
+ *   · **保留原件外观**：`.rf-list`（RemoteFetchDialog）；
  *   · **贴在 `.card` 内部、把自己的边框/圆角/底色全关掉**：4 处。
  *
  * 而那 4 处是**各自手写**的：
@@ -49,7 +49,6 @@ export const FLUSH_USERS = {
 
 /** 保留原件外观的（不得挂 is-flush）。 */
 export const CHROME_USERS = {
-  'views/admin/AboutPage.vue': 'ab-git',
   'views/admin/llm/RemoteFetchDialog.vue': 'rf-list',
 };
 

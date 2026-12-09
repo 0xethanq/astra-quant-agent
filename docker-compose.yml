@@ -16,7 +16,7 @@ services:
         ASTRA_REPO_URL: ${ASTRA_REPO_URL:-}
         ASTRA_STRICT_PROMO_MODE: ${ASTRA_STRICT_PROMO_MODE:-0}
         ASTRA_BUILD_REVISION: ${ASTRA_BUILD_REVISION:-}
-    image: astraquant:latest
+    image: ${ASTRA_IMAGE:-astraquant:latest}
     container_name: astraquant-backend
     restart: unless-stopped
     command: ["backend"]
@@ -69,7 +69,7 @@ services:
         ASTRA_REPO_URL: ${ASTRA_REPO_URL:-}
         ASTRA_STRICT_PROMO_MODE: ${ASTRA_STRICT_PROMO_MODE:-0}
         ASTRA_BUILD_REVISION: ${ASTRA_BUILD_REVISION:-}
-    image: astraquant:latest
+    image: ${ASTRA_IMAGE:-astraquant:latest}
     container_name: astraquant-gateway
     restart: unless-stopped
     command: ["gateway"]

@@ -44,8 +44,8 @@ export const zhShell = {
 
   trajectoryBtn: '运行记录',
   rebateBtn: '返佣',
-  updateAvailable: '发现新版本',
-  updateTooltip: '发现远端新版本 (落后 {n} 个提交)，点击前往更新',
+  updateAvailable: '发现稳定版',
+  updateTooltip: '发现稳定版 v{version}，点击查看发布说明',
   nav: {
     liveDot: '实时连接',
     groupCore: '导航',

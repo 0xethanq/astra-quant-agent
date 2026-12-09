@@ -43,8 +43,8 @@ export const enShell = {
 
   trajectoryBtn: 'Logs',
   rebateBtn: 'Rebates',
-  updateAvailable: 'New Update',
-  updateTooltip: 'New version available ({n} commits behind), click to update',
+  updateAvailable: 'Stable update',
+  updateTooltip: 'Stable version v{version} is available. View release notes.',
   nav: {
     liveDot: 'Connected',
     groupCore: 'Navigation',

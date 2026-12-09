@@ -43,7 +43,7 @@ test('内联结果面板按成败分级通报（回归锚点）', () => {
   const cases = [
     [
       'views/admin/AboutPage.vue',
-      /:role="updateResult\.error \? 'alert' : 'status'"/,
+      /:role="updateError \? 'alert' : 'status'"/,
       'AboutPage 系统更新结果面板',
     ],
     [

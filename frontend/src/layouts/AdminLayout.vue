@@ -39,7 +39,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const { t, toggleLocale } = useI18n();
 const { theme, toggleTheme } = useTheme();
-const { updateAvailable, behindCount } = useUpdateNotice();
+const { updateAvailable, latestVersion } = useUpdateNotice();
 const { api } = useApi();
 useRouteFocus();
 
@@ -286,12 +286,12 @@ watch(() => auth.isAuthenticated, (ok) => {
             v-if="updateAvailable"
             type="button"
             class="badge badge-warn wb-update-pill"
-            :title="t('dash.shell.updateTooltip', undefined, { n: behindCount })"
+            :title="t('dash.shell.updateTooltip', undefined, { version: latestVersion })"
             @click="router.push('/admin/backup?tab=version')"
           >
             <ArrowUpCircle :size="13" />
             <span class="hidden sm:inline">{{ t('dash.shell.updateAvailable') }}</span>
-            <span class="mono num">{{ behindCount }}</span>
+            <span class="mono num">v{{ latestVersion }}</span>
           </button>
 
           <BeijingClock class="wb-clock" />

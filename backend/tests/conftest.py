@@ -5,6 +5,16 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _offline_stable_releases(monkeypatch):
+    from astra_backend import deployment_updates
+
+    def offline(*_args, **_kwargs):
+        raise OSError("Stable release network access is disabled in tests")
+
+    monkeypatch.setattr(deployment_updates, "fetch_manifest", offline)
+
+
+@pytest.fixture(autouse=True)
 def _reset_module_runtime_state():
     def _clear():
         try:

@@ -318,28 +318,29 @@ class AdminApiTests(unittest.TestCase):
 
     def test_admin_update_endpoints_and_status(self):
         root = self.login("admin", "InitialAdmin123456")
-        from unittest.mock import patch
-        fake_status = {"branch": "main", "local": "abc1234", "remote": "abc1234", "behind": 0, "ahead": 0, "dirty": False}
-        with patch.object(app_module, "update_status", return_value=fake_status):
-            # 1. GET /api/v1/admin/update-status
-            res1 = self.client.get("/api/v1/admin/update-status", headers=root)
-            self.assertEqual(res1.status_code, 200)
-            self.assertEqual(res1.json()["local"], "abc1234")
-
-            # 2. POST /api/v1/admin/update/check
-            res2 = self.client.post("/api/v1/admin/update/check", headers=root)
-            self.assertEqual(res2.status_code, 200)
-            self.assertEqual(res2.json()["remote"], "abc1234")
-
-            # 3. POST /api/v1/admin/update without correct confirmation -> 400
-            res_bad = self.client.post("/api/v1/admin/update", headers=root, json={"confirmation": "WRONG"})
-            self.assertEqual(res_bad.status_code, 400)
-
-            # 4. POST /api/v1/admin/update with correct confirmation
-            with patch.object(app_module, "git", return_value="Already up to date."):
-                res_ok = self.client.post("/api/v1/admin/update", headers=root, json={"confirmation": "UPDATE ASTRA"})
-                self.assertEqual(res_ok.status_code, 200)
-                self.assertIn("git_output", res_ok.json())
+        from astra_backend.routers import system
+        fake_status = {
+            "edition": "okx", "check_ok": True, "update_available": True, "current_version": "9.3.1",
+            "latest_version": "9.3.2", "tag": "v9.3.2", "commit": "b" * 40,
+        }
+        with patch.object(app_module, "update_status", return_value=fake_status) as check:
+            with patch.object(system, "_RUNNING_DEPLOYMENT", "docker"):
+                public = self.client.get("/api/v1/system/update-status")
+                self.assertEqual(public.json()["latest_version"], "9.3.2")
+                self.assertNotIn("commit", public.json())
+                for path, method in (("update-status", "GET"), ("update/check", "POST")):
+                    response = self.client.request(method, f"/api/v1/admin/{path}", headers=root)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json()["commit"], "b" * 40)
+                self.assertEqual(self.client.post("/api/v1/admin/update", headers=root,
+                                                  json={"confirmation": "WRONG"}).status_code, 400)
+                response = self.client.post("/api/v1/admin/update", headers=root, json={
+                    "confirmation": "UPDATE ASTRA", "version": "9.3.2", "commit": "b" * 40,
+                })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["commit"], "b" * 40)
+                self.assertFalse(response.json()["updated"])
+            check.assert_called_with(force=True)
 
     def test_metrics_bearer_is_scoped_to_metrics(self):
         headers = {"Authorization": "Bearer temporary-metrics-token"}

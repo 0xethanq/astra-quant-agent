@@ -413,13 +413,13 @@ class LLMMultiProviderTests(unittest.TestCase):
         # GET /api/v1/admin/update-status
         resp1 = self.client.get("/api/v1/admin/update-status", headers=headers)
         self.assertEqual(resp1.status_code, 200)
-        self.assertIn("branch", resp1.json())
-        self.assertIn("dirty", resp1.json())
+        self.assertIn("current_version", resp1.json())
+        self.assertIn("check_ok", resp1.json())
 
         # POST /api/v1/admin/update/check (frontend compatibility route)
         resp2 = self.client.post("/api/v1/admin/update/check", headers=headers)
         self.assertEqual(resp2.status_code, 200)
-        self.assertEqual(resp2.json()["branch"], resp1.json()["branch"])
+        self.assertEqual(resp2.json()["current_version"], resp1.json()["current_version"])
 
     def test_legacy_id_provider_can_be_added_and_persisted(self):
         """Regression test: User adding deepseek / openrouter must not be treated as legacy dead template."""

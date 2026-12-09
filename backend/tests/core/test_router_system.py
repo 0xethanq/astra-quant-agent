@@ -7,7 +7,7 @@
 | ★ **读不到 ≠ 新鲜** | `file_health` 缺文件 ⇒ `exists:False, age:None, fresh:False`（**不填 0 年龄冒充新鲜**）；`runtime_overview` 任一文件不新鲜 ⇒ `overall:"STALE"` |
 | ★ **公开面只说外壳** | `/api/v1/status` 是**无鉴权**公开面，只返回 mode 与脚本存在性 —— 审计修复后**不再**吐出 tracker/decisions 底牌 |
 | ★ **敏感面不泄密** | `admin_runtime` 的 `llm_runtime` 只取**白名单四键**，`get_active_llm_runtime()` 回包里的明文 `api_key`/`base_url` **绝不整包入响应**；调用失败也有兜底 |
-| ★ **更新先自证干净** | `POST /admin/update`：确认短语 `UPDATE ASTRA` 逐字校验 ⇒ 400；`update_status().error` ⇒ 502；工作区 dirty ⇒ **409**；读不到 remote ⇒ 502；`git pull` 失败 ⇒ 502；**只有 local 变了才算 updated** 并触发前端构建 |
+| ★ **稳定版升级确认** | 确认版本与 SHA，检查失败返回 503，目标改变或工作区修改返回 409。|
 | 写配置分权 | 含 `okx_*` 或 `manual_close_enabled` 的载荷 ⇒ **超管**，其余 ⇒ 管理员；URL 协议校验 ⇒ 400；切换 OKX 环境要抢交易锁，抢不到 ⇒ **409** |
 | 日志来源 | 白名单外 ⇒ **400**（不是静默空内容）|
 
@@ -29,11 +29,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import httpx
 from fastapi import HTTPException
 from fastapi.responses import PlainTextResponse
 
-from astra_backend import deployment_updates
 from astra_backend.routers import system as A
 from astra_backend.schemas import AdminConfigUpdate, UpdateRequest
 
@@ -276,85 +274,37 @@ class GitHelperTests(_Base):
 
 
 class UpdateStatusTests(_Base):
-    def _git_ok(self):
-        mapping = {
-            ("rev-parse", "--short", "HEAD"): "abc123",
-            ("branch", "--show-current"): "main",
-            ("status", "--porcelain", "-uno"): "",
-            ("rev-parse", "--short", "origin/main"): "def456",
-            ("rev-list", "--left-right", "--count", "HEAD...origin/main"): "1\t2",
-        }
-
-        def _run(cmd):
-            key = tuple(cmd)
-            if cmd[0] == "fetch":
-                return "fetched"
-            return mapping[key]
-        return mock.Mock(side_effect=_run)
-
-    def test_parses_ahead_behind_and_dirty(self):
-        g = self._git_ok()
-        self._start(mock.patch.object(A, "git", g))
-        out = A.update_status()
-        self.assertEqual(out, {"branch": "main", "local": "abc123", "remote": "def456",
-                               "behind": 2, "ahead": 1, "dirty": False})
-
-    def test_fetch_failure_keeps_local_status_but_reports_unknown_remote(self):
-        def _run(cmd):
-            if cmd[0] == "fetch":
-                raise RuntimeError("no network")
-            if cmd[0] == "rev-parse" and cmd[-1] == "HEAD":
-                return "abc123"
-            if cmd[0] == "branch":
-                return "main"
-            if cmd[0] == "status":
-                return " M x"
-            raise RuntimeError("should not be reached")
-        self._start(mock.patch.object(A, "git", mock.Mock(side_effect=_run)))
-        out = A.update_status()
-        self.assertIn("error", out)
-        self.assertEqual(out["remote"], "")
-        self.assertEqual((out["ahead"], out["behind"]), (0, 0))
-        self.assertTrue(out["dirty"])
-
-    def test_outer_failure_returns_an_error_payload(self):
-        self._start(mock.patch.object(A, "git", side_effect=RuntimeError("git missing")))
-        out = A.update_status()
-        self.assertEqual(out["error"], "git missing")
-        self.assertEqual(out["local"], "")
-
-    def test_docker_compares_baked_revision_without_running_git(self):
-        revision = "a" * 40
-        remote = "b" * 40
-        self.addCleanup(deployment_updates.clear_docker_update_cache)
+    def test_reads_baked_revision_without_git(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / ".astra-revision"
-            marker.write_text(revision, encoding="ascii")
+            marker.write_text("a" * 40, encoding="ascii")
             self._start(mock.patch.object(A, "_DOCKER_REVISION_FILE", marker))
             git = mock.Mock()
             self._start(mock.patch.object(A, "git", git))
-            client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
-                200, json=({"object": {"sha": remote}} if "/git/ref/" in request.url.path
-                           else {"ahead_by": 3, "behind_by": 1})
-            )))
-            with mock.patch.object(deployment_updates.httpx, "Client", return_value=client):
-                out = A.update_status()
-        self.assertEqual((out["deployment"], out["local"], out["remote"]), ("docker", revision[:8], remote[:8]))
-        self.assertEqual((out["ahead"], out["behind"]), (1, 3))
-        git.assert_not_called()
+            self.assertEqual(A.running_revision(), ("docker", "a" * 40))
+            marker.write_text("", encoding="ascii")
+            self.assertEqual(A.running_revision(), ("docker", ""))
+            git.assert_not_called()
 
-    def test_failed_checkout_comparison_is_not_presented_as_up_to_date(self):
-        self._start(mock.patch.object(A, "_SYSTEM_UPDATE_CACHE", {}))
-        self._start(mock.patch.object(A, "_SYSTEM_UPDATE_CACHE_TIME", 0))
-        client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(503)))
-        with mock.patch.object(deployment_updates.httpx, "Client", return_value=client):
-            update = deployment_updates.docker_update_status("c" * 40)
-        self._start(mock.patch.object(A, "update_status", return_value=update))
-        out = A.system_update_status()
-        self.assertEqual(out["local"], "cccccccc")
-        self.assertFalse(out["check_ok"])
-        self.assertFalse(out["update_available"])
-        self.assertNotIn("error", out)
+    def test_source_identity_uses_full_sha_and_supports_detached_head(self):
+        git = mock.Mock(return_value="b" * 40)
+        self._start(mock.patch.object(A, "git", git))
+        self.assertEqual(A.running_revision(), ("source", "b" * 40))
+        git.assert_called_once_with(["rev-parse", "HEAD"])
+
+    def test_public_status_hides_commit_and_does_not_run_git(self):
+        self._start(mock.patch.object(A, "update_status", return_value={
+            "check_ok": True, "current_version": "9.3.1", "latest_version": "9.3.2",
+            "update_available": True, "commit": "c" * 40, "local": "a" * 40,
+        }))
+        git = mock.Mock()
+        self._start(mock.patch.object(A, "git", git))
+        result = A.system_update_status()
+        self.assertTrue(result["update_available"])
+        self.assertEqual(result["latest_version"], "9.3.2")
+        self.assertNotIn("commit", result)
+        self.assertNotIn("local", result)
+        git.assert_not_called()
 
 
 class HealthRouteTests(_Base):
@@ -634,8 +584,9 @@ class AdminOpsRoutesTests(_Base):
         self._start(mock.patch.object(A, "read_pid", return_value=4242))
         self._start(mock.patch.object(A, "process_running", return_value=True))
         self._start(mock.patch.object(A, "scheduler_snapshot", return_value={"sch": 1}))
-        self._start(mock.patch.object(A, "get_version", return_value="9.9.9"))
-        status = {"deployment": "docker", "behind": 0, "branch": "main", "local": "abc"}
+        self._start(mock.patch.object(A, "_RUNNING_DEPLOYMENT", "docker"))
+        self._start(mock.patch.object(A, "_RUNNING_COMMIT", "abc"))
+        status = {"current_version": "9.9.9", "branch": "main"}
         self._start(mock.patch.object(A, "git", side_effect=FileNotFoundError("git")))
         self._start(mock.patch.object(A, "update_status", return_value=status))
         out = A.admin_about(x_astra_admin_token="tok")
@@ -644,7 +595,7 @@ class AdminOpsRoutesTests(_Base):
         self.assertEqual(out["runtime"]["gateway"]["pid"], 4242)
         self.assertEqual(out["repository"]["branch"], "main")
         self.assertEqual(out["repository"]["commit"], "abc")
-        self.assertEqual(out["update"], status)
+        self.assertEqual(out["update"]["current_version"], status["current_version"])
         self.assertEqual(out["security"]["plugin_policy"], "builtin-only")
         self.assertEqual(len(out["components"]), 3)
 
@@ -662,103 +613,62 @@ class AdminOpsRoutesTests(_Base):
 
 
 class UpdateApplicationTests(_Base):
-    def test_docker_declines_in_container_update_even_without_build_metadata(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / ".astra-revision"
-            marker.touch()
-            self._start(mock.patch.object(A, "_DOCKER_REVISION_FILE", marker))
-            self.assertEqual(A.update_status()["deployment"], "docker")
-            self.assertIn("error", A.update_status())
+    def setUp(self):
+        super().setUp()
+        self.target = UpdateRequest(confirmation="UPDATE ASTRA", version="9.3.2", commit="b" * 40)
+        self.status = {
+            "edition": "okx", "check_ok": True, "update_available": True,
+            "latest_version": self.target.version, "commit": self.target.commit, "tag": "v9.3.2",
+        }
+        self.check = mock.Mock(return_value=self.status)
+        self._start(mock.patch.object(A, "update_status", self.check))
+        self._start(mock.patch.object(A, "_RUNNING_COMMIT", "a" * 40))
+
+    def test_source_and_docker_receive_host_instructions_without_writing(self):
+        git = mock.Mock(side_effect=["", "", "a" * 40])
+        self._start(mock.patch.object(A, "git", git))
+        for deployment in ("source", "docker"):
+            with self.subTest(deployment=deployment), mock.patch.object(A, "_RUNNING_DEPLOYMENT", deployment):
+                result = A.update_application(self.target, x_astra_admin_token="tok")
+                self.assertEqual(result["deployment"], deployment)
+                self.assertEqual(result["commit"], self.target.commit)
+                self.assertIn("/blob/v9.3.2/", result["guide_url"])
+                self.assertFalse(result["updated"])
+        self.assertEqual([call.args[0][0] for call in git.call_args_list], ["branch", "status", "rev-parse"])
+
+    def test_confirmation_and_target_are_mandatory(self):
+        for confirmation, code in (("update", 400), ("UPDATE ASTRA", 409)):
             with self.assertRaises(HTTPException) as ctx:
-                A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"), x_astra_admin_token="tok")
-        self.assertEqual(ctx.exception.status_code, 409)
+                A.update_application(UpdateRequest(confirmation=confirmation), x_astra_admin_token="tok")
+            self.assertEqual(ctx.exception.status_code, code)
+        self.check.assert_not_called()
 
-    def test_confirmation_phrase_is_mandatory(self):
+    def test_changed_or_withdrawn_release_blocks_old_confirmation(self):
+        for change in ({"commit": "c" * 40}, {"update_available": False}):
+            self.check.return_value = self.status | change
+            with self.subTest(change=change):
+                with self.assertRaises(HTTPException) as ctx:
+                    A.update_application(self.target, x_astra_admin_token="tok")
+                self.assertEqual(ctx.exception.status_code, 409)
+        self.check.assert_called_with(force=True)
+
+    def test_check_failure_blocks_confirmation_even_with_cached_release(self):
+        self.status["check_ok"] = False
         with self.assertRaises(HTTPException) as ctx:
-            A.update_application(UpdateRequest(confirmation="update"),
-                                 x_astra_admin_token="tok")
-        self.assertEqual(ctx.exception.status_code, 400)
+            A.update_application(self.target, x_astra_admin_token="tok")
+        self.assertEqual(ctx.exception.status_code, 503)
 
-    def test_dirty_worktree_blocks_the_update(self):
-        self._start(mock.patch.object(A, "update_status", return_value={
-            "branch": "main", "local": "a", "remote": "b", "dirty": True}))
-        self._start(mock.patch.object(A, "git"))
-        with self.assertRaises(HTTPException) as ctx:
-            A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"),
-                                 x_astra_admin_token="tok")
-        self.assertEqual(ctx.exception.status_code, 409)
+    def test_dirty_checkout_or_changed_head_blocks_confirmation(self):
+        for git_output in (["main", " M source.py", "a" * 40], ["main", "", "c" * 40]):
+            with self.subTest(git_output=git_output), mock.patch.object(A, "git", side_effect=git_output):
+                with self.assertRaises(HTTPException) as ctx:
+                    A.update_application(self.target, x_astra_admin_token="tok")
+                self.assertEqual(ctx.exception.status_code, 409)
 
-    def test_status_error_and_missing_remote_are_502(self):
-        self._start(mock.patch.object(A, "update_status", return_value={"error": "git 坏了"}))
-        with self.assertRaises(HTTPException) as ctx:
-            A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"),
-                                 x_astra_admin_token="tok")
-        self.assertEqual(ctx.exception.status_code, 502)
-
-        self._start(mock.patch.object(A, "update_status", return_value={
-            "branch": "main", "local": "a", "remote": "", "dirty": False}))
-        with self.assertRaises(HTTPException) as ctx:
-            A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"),
-                                 x_astra_admin_token="tok")
-        self.assertEqual(ctx.exception.status_code, 502)
-
-    def test_git_pull_failure_is_502(self):
-        self._start(mock.patch.object(A, "update_status", return_value={
-            "branch": "main", "local": "a", "remote": "b", "dirty": False}))
-        self._start(mock.patch.object(A, "git", side_effect=RuntimeError("non-fast-forward")))
-        with self.assertRaises(HTTPException) as ctx:
-            A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"),
-                                 x_astra_admin_token="tok")
-        self.assertEqual(ctx.exception.status_code, 502)
-        self.assertIn("non-fast-forward", ctx.exception.detail)
-
-    def test_updated_runs_the_frontend_build_and_asks_for_restart(self):
-        self._start(mock.patch.object(A, "update_status", side_effect=[
-            {"branch": "main", "local": "aaaa", "remote": "bbbb", "dirty": False},
-            {"branch": "main", "local": "cccc", "remote": "bbbb", "dirty": False}]))
-        self._start(mock.patch.object(A, "git", return_value="Already up to date."))
-        npm = mock.Mock()
-        self._start(mock.patch.object(A.subprocess, "run", npm))
-        out = A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"),
-                                   x_astra_admin_token="tok")
-        self.assertTrue(out["updated"])
-        self.assertTrue(out["restart_required"])
-        self.assertIn("重启", out["restart_note"])
-        self.assertEqual(self._rec()[0], "application.update")
-        self.assertEqual(self._rec()[2]["before"], "aaaa")
-        self.assertEqual(self._rec()[2]["after"], "cccc")
-        npm.assert_called_once()
-        self.assertEqual(npm.call_args[0][0][:2], ["npm", "run"])
-
-    def test_no_change_skips_the_build_and_the_restart(self):
-        same = {"branch": "main", "local": "aaaa", "remote": "bbbb", "dirty": False}
-        self._start(mock.patch.object(A, "update_status", return_value=dict(same)))
-        self._start(mock.patch.object(A, "git", return_value="Already up to date."))
-        npm = mock.Mock()
-        self._start(mock.patch.object(A.subprocess, "run", npm))
-        out = A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"),
-                                   x_astra_admin_token="tok")
-        self.assertFalse(out["updated"])
-        self.assertFalse(out["restart_required"])
-        npm.assert_not_called()
-
-    def test_frontend_build_failure_is_reported_after_code_sync(self):
-        self._start(mock.patch.object(A, "update_status", side_effect=[
-            {"branch": "main", "local": "aaaa", "remote": "bbbb", "dirty": False},
-            {"branch": "main", "local": "cccc", "remote": "bbbb", "dirty": False}]))
-        self._start(mock.patch.object(A, "git", return_value="ok"))
-        self._start(mock.patch.object(A.subprocess, "run",
-                                      side_effect=OSError("npm 不在 PATH")))
-        out = A.update_application(UpdateRequest(confirmation="UPDATE ASTRA"),
-                                   x_astra_admin_token="tok")
-        self.assertTrue(out["updated"])
-        self.assertFalse(out["frontend_built"])
-        self.assertIn("构建失败", out["restart_note"])
-        self.assertEqual(self._rec()[1], "partial")
-
-    def test_auxiliary_update_status_routes_delegate(self):
-        self._start(mock.patch.object(A, "update_status", return_value={"behind": 3}))
-        self.assertEqual(A.admin_update_status(x_astra_admin_token="tok"), {"behind": 3})
+    def test_manual_check_refreshes_the_stable_manifest(self):
+        result = A.admin_update_status(x_astra_admin_token="tok")
+        self.assertEqual(result["latest_version"], "9.3.2")
+        self.check.assert_called_once_with(force=True)
 
 
 if __name__ == "__main__":

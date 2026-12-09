@@ -116,9 +116,13 @@ AI 决策引擎 (backend/scripts/ai_brain_trader.py)
 
 ### 1. Docker Compose 一键部署（推荐）
 
+从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 获取 `tag` 和 `commit`。
+
 ```bash
-git clone https://github.com/0xethanq/astra-quant-agent.git
-cd astra-quant-agent
+TAG=vX.Y.Z
+COMMIT=清单中的完整提交SHA
+git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
+  cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
 # 生成默认配置文件（默认锁定为 OKX DEMO 模拟盘）
 cp backend/env.example backend/.env
@@ -137,7 +141,7 @@ ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 
 Compose 首次启动或从旧版升级时，将 `backend/.env` 导入 `backend/config/.env`，供两个容器共享。此后在宿主机手动配置时，请编辑共享文件。后端端口只发布到回环地址。使用反代时，请用 `ASTRA_TRUSTED_PROXIES` 指定后端实际看到的代理地址或网段，并由反代根据可信客户端地址设置 `X-Forwarded-For`。
 
-后台「版本与更新」会比较运行镜像的提交与 GitHub `main`。发布新提交时，请在宿主机使用干净的代码工作区，执行同一构建命令重建后端与网关镜像。
+后台「版本与更新」提示已发布的稳定版。按宿主机指南准备指定提交，再一起切换后端和网关。 [稳定版发布与宿主机升级](backend/docs/STABLE_RELEASES.md)
 
 ### 2. 故障恢复
 

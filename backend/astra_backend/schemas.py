@@ -214,6 +214,8 @@ class ManualCloseRequest(BaseModel):
 
 class UpdateRequest(BaseModel):
     confirmation: str
+    version: str | None = Field(default=None, max_length=29)
+    commit: str | None = Field(default=None, max_length=40)
 
 
 class PromptOverrideRequest(BaseModel):

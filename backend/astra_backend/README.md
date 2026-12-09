@@ -58,7 +58,7 @@
 
 ### L2 HTTP 边界 — `routers/`
 
-`deployment_updates.py` 读取 GitHub 主分支并比较 Docker 镜像的构建提交。
+`deployment_updates.py` 校验官方稳定版清单，为源码和 Docker 部署共用版本比较与检查缓存。
 
 `auth` / `system` / `exchanges` / `risk` / `strategy` / `llm` / `gateway` /
 `agent` / `control_plane` / `dashboard`（含 `plaza` 实盘共享子路由）。**路由层只做参数校验与调用编排，不放业务逻辑。**

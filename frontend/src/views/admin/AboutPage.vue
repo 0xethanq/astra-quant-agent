@@ -6,12 +6,13 @@ import { useI18n } from '../../composables/useI18n';
 const { t } = useI18n();
 import { useApi } from '../../composables/useApi';
 import { useResource } from '../../composables/useResource';
+import { setUpdateNotice, type UpdateNoticeStatus } from '../../composables/useUpdateNotice';
 import { useAsyncAction } from '../../composables/useAsyncAction';
 import PageHeader from '../../components/admin/PageHeader.vue';
 import BaseDialog from '../../components/base/BaseDialog.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import { Info, GitBranch, Download, RefreshCw, CheckCircle2, AlertTriangle,
-  ShieldCheck, Terminal, Loader2, ArrowUpRight, Link2, ExternalLink, Sparkles } from 'lucide-vue-next';
+  ShieldCheck, Terminal, Loader2, Link2, ExternalLink, Sparkles } from 'lucide-vue-next';
 import { editionState } from '../../config/edition';
 import { OFFICIAL_REPO } from '../../config/version';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
@@ -27,85 +28,73 @@ const { data: about, loading, error, loaded, reload: load } = useResource<any>('
 
 const showSkeleton = computed(() => loading.value && !loaded.value);
 
-const updateResult = ref<any>(null);
-const showConfirmModal = ref(false);
-const confirmPhrase = ref('');
-
-interface UpdateStatus {
-  deployment?: 'docker';
-  local?: string;
-  remote?: string;
+interface UpdateStatus extends UpdateNoticeStatus {
+  deployment: 'source' | 'docker';
+  local: string;
   branch?: string;
-  behind?: number;
-  ahead?: number;
+  commit: string | null;
+  notes_url: string | null;
+  guide_url: string;
+  current_withdrawn: boolean;
   dirty?: boolean;
-  error?: string;
+  checkout_changed?: boolean;
+  checkout_unknown?: boolean;
 }
 
-function syncSummary(status?: UpdateStatus) {
-  const ahead = status?.ahead || 0;
-  const behind = status?.behind || 0;
-  const label = status?.error ? 'checkFailed'
-    : !status?.remote ? 'pending'
-    : status.dirty ? 'statusDirty'
-    : ahead && behind ? 'diverged'
-    : behind ? 'behind'
-    : ahead ? 'aheadOnly'
-    : 'upToDate';
-  return {
-    label: t(`admin.about.${label}`, undefined, { n: ahead || behind, ahead, behind }),
-    tone: label === 'upToDate' ? 'is-up' : 'is-warn',
-  };
+interface UpgradeTarget {
+  version: string;
+  commit: string;
 }
 
 const status = computed<UpdateStatus | undefined>(() => about.value?.update);
-const sync = computed(() => syncSummary(status.value));
+const updateError = ref('');
+const confirmedGuide = ref('');
+const confirmationTarget = ref<UpgradeTarget>();
+const showConfirmModal = ref(false);
+const confirmPhrase = ref('');
+const phaseOk = computed(() => confirmPhrase.value.trim().toUpperCase() === 'UPDATE ASTRA');
 const docker = computed(() => status.value?.deployment === 'docker');
-const canApply = computed(() => {
-  const current = status.value;
-  return !docker.value && !!current?.remote && !current.error && !current.dirty
-    && !current.ahead && (current.behind || 0) > 0;
+const checkoutBlocked = computed(() => status.value?.dirty || status.value?.checkout_changed || status.value?.checkout_unknown);
+const canPrepare = computed(() => status.value?.update_available && status.value.check_ok && !checkoutBlocked.value);
+
+const versionLabel = computed(() => {
+  if (!status.value?.check_ok) return 'checkFailed';
+  if (status.value.current_withdrawn) return 'withdrawn';
+  if (status.value.update_available) return 'available';
+  return 'upToDate';
 });
 
-// F2：动作类样板（busy + 统一错误出口）。原实现的错误出口是写进 updateResult，
-// 故用 onError 一对一保留，不弹 toast、不改变页面表现。
-const { run: checkUpdate, busy: updateChecking } = useAsyncAction(async () => {
-  updateResult.value = null
-  const res = await api<any>('/api/v1/admin/update/check', { method: 'POST' })
-  if (about.value) {
-    about.value.update = res
-  }
-  updateResult.value = res.error || !res.remote
-    ? { error: res.error || t('admin.about.checkFailed') }
-    : { message: syncSummary(res).label }
-}, { onError: (e) => { updateResult.value = { error: e.message } } })
-
-function openUpdateModal() {
-  if (!canApply.value) return;
-  confirmPhrase.value = ''
-  showConfirmModal.value = true
+function displayVersion(version?: string | null) {
+  return version ? `v${version.replace(/^v/, '')}` : '—';
 }
 
-const { run: executeUpdate, busy: updateRunning } = useAsyncAction(async () => {
-  if (!canApply.value || confirmPhrase.value.trim().toUpperCase() !== 'UPDATE ASTRA') return
-  updateResult.value = null
-  const res = await api<any>('/api/v1/admin/update', {
-    method: 'POST',
-    body: JSON.stringify({ confirmation: 'UPDATE ASTRA' }),
-  })
-  showConfirmModal.value = false
-  updateResult.value = {
-    error: res.frontend_built === false ? t('admin.about.buildFailed') : undefined,
-    message: res.updated ? t('admin.about.updateSuccess') : t('admin.about.updateNoop'),
-    git_output: res.git_output,
-    restart_note: res.restart_note,
-  }
-  if (about.value && res.after) {
-    about.value.update = res.after
-  }
-}, { onError: (e) => { updateResult.value = { error: e.message } } })
+function openUpdateModal() {
+  const current = status.value;
+  if (!canPrepare.value || !current?.latest_version || !current.commit) return;
+  confirmationTarget.value = { version: current.latest_version, commit: current.commit };
+  confirmedGuide.value = '';
+  confirmPhrase.value = '';
+  showConfirmModal.value = true;
+}
 
-const phaseOk = computed(() => confirmPhrase.value.trim().toUpperCase() === 'UPDATE ASTRA');
+const { run: checkUpdate, busy: updateChecking } = useAsyncAction(async () => {
+  updateError.value = '';
+  confirmedGuide.value = '';
+  const res = await api<UpdateStatus>('/api/v1/admin/update/check', { method: 'POST' });
+  if (about.value) about.value.update = res;
+  setUpdateNotice(res);
+}, { onError: (error) => { updateError.value = error.message; } });
+
+const { run: confirmUpdate, busy: updateRunning } = useAsyncAction(async () => {
+  if (!confirmationTarget.value || !phaseOk.value) return;
+  updateError.value = '';
+  showConfirmModal.value = false;
+  const result = await api<{ guide_url: string }>('/api/v1/admin/update', {
+    method: 'POST',
+    body: JSON.stringify({ confirmation: 'UPDATE ASTRA', ...confirmationTarget.value }),
+  });
+  confirmedGuide.value = result.guide_url;
+}, { onError: (error) => { updateError.value = error.message; } });
 
 /** 注册通道：仅渲染当前专版所在交易所的通道，遵循严格推广模式。 */
 const channelRows = computed(() => {
@@ -143,11 +132,11 @@ const bandFacts = computed(() => {
       tone: '',
     },
     {
-      icon: sync.value.tone === 'is-up' ? CheckCircle2 : AlertTriangle,
+      icon: versionLabel.value === 'upToDate' ? CheckCircle2 : AlertTriangle,
       label: t('admin.about.bandSyncGap'),
-      value: sync.value.label,
-      foot: a.update?.local || '--',
-      tone: sync.value.tone,
+      value: t('admin.about.' + versionLabel.value),
+      foot: a.update?.local?.slice(0, 12) || '--',
+      tone: versionLabel.value === 'upToDate' ? 'is-up' : 'is-warn',
     },
   ]
 })
@@ -298,126 +287,65 @@ const bandFacts = computed(() => {
           </div>
         </section>
 
-        <!-- ══ 安全更新 ══ -->
         <section class="card">
           <header class="card-head">
             <h2 class="card-title"><ShieldCheck :size="14" />{{ t('admin.about.securityUpdate') }}</h2>
-            <span class="badge badge-accent mono">{{ docker ? 'Docker' : 'FF-ONLY' }}</span>
           </header>
-
-          <!-- git 遥测 -->
           <div class="ab-telemetry">
             <div class="ab-tel">
-              <span class="label-caps">{{ t('admin.about.currentBranch') }}</span>
-              <span class="ab-tel-v mono">{{ about.update?.branch || '--' }}</span>
+              <span class="label-caps">{{ t('admin.about.bandVersion') }}</span>
+              <span class="ab-tel-v mono">{{ displayVersion(status?.current_version) }}</span>
             </div>
             <div class="ab-tel">
-              <span class="label-caps">{{ t('admin.about.localCommit') }}</span>
-              <span class="ab-tel-v mono is-accent">{{ about.update?.local || '--' }}</span>
+              <span class="label-caps">{{ t('admin.about.latestStable') }}</span>
+              <span class="ab-tel-v mono is-accent">{{ displayVersion(status?.latest_version) }}</span>
             </div>
             <div class="ab-tel">
-              <span class="label-caps">{{ t('admin.about.remoteCommit') }}</span>
-              <span class="ab-tel-v mono">{{ about.update?.remote || t('admin.about.pending') }}</span>
+              <span class="label-caps">{{ t('admin.about.lastChecked') }}</span>
+              <span class="ab-tel-v">{{ status?.last_success_at ? new Date(status.last_success_at * 1000).toLocaleString() : '—' }}</span>
             </div>
             <div class="ab-tel">
               <span class="label-caps">{{ t('admin.about.syncGap') }}</span>
-              <span
-                class="ab-tel-v"
-                :class="sync.tone"
-              >
-                {{ sync.label }}
+              <span class="ab-tel-v" role="status" :class="versionLabel === 'upToDate' ? 'is-up' : 'is-warn'">
+                {{ t('admin.about.' + versionLabel) }}
               </span>
             </div>
           </div>
 
-          <p v-if="status?.error && !updateResult" role="status" class="px-4 text-sm text-[var(--warn)]">
-            {{ status.error }}
-          </p>
-
-          <!-- 工作区未提交状态警示 -->
-          <div
-            v-if="about.update?.dirty"
-            role="status"
-            aria-live="polite"
-            class="mx-4 mb-3 border-l-2 border-[var(--warn)] bg-[var(--warn-bg)] px-3 py-2 flex items-start gap-2.5 text-sm text-[var(--warn)] leading-relaxed"
-          >
-            <AlertTriangle :size="15" class="shrink-0 text-[var(--warn)] mt-0.5" />
-            <div>
-              <p class="font-medium text-[var(--warn)]">{{ t('admin.about.dirtyAlertTitle') }}</p>
-              <p class="text-xs text-[var(--warn)] opacity-85 mt-0.5">{{ t('admin.about.dirtyAlertDesc') }}</p>
-            </div>
-          </div>
-
-          <!-- 待更新提交清单（有差额且有 commit 摘要时展示） -->
-          <div
-            v-if="(about.update?.behind || 0) > 0 && about.update?.commits?.length"
-            class="mx-4 mb-3 border-l-2 border-[var(--ds-color-brand)] pl-3 py-1 text-sm"
-          >
-            <p class="font-medium text-[var(--ds-color-brand)] mb-1.5 flex items-center gap-1.5">
-              <ArrowUpRight :size="14" class="text-[var(--ds-color-brand)]" />
-              <span>{{ t('admin.about.commitsTitle') }}</span>
-            </p>
-            <ul class="space-y-1 font-mono text-xs text-[var(--ink-2)]">
-              <li v-for="(c, i) in about.update.commits" :key="i" class="truncate flex items-center gap-1.5">
-                <span class="text-[var(--ds-color-brand)]">•</span>
-                <span>{{ c }}</span>
-              </li>
-            </ul>
-          </div>
-
-          <!-- 动作 -->
           <div class="ab-actions">
-            <button type="button"
-              class="btn btn-ghost btn-sm"
-              :disabled="updateChecking || updateRunning"
-              @click="checkUpdate"
-            >
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="updateChecking || updateRunning" @click="checkUpdate">
               <Loader2 v-if="updateChecking" :size="14" class="animate-spin shrink-0" />
               <RefreshCw v-else :size="14" />
               <span>{{ updateChecking ? t('admin.about.connecting') : t('admin.about.checkUpdate') }}</span>
             </button>
 
-            <button type="button"
-              v-if="!docker"
-              class="btn btn-primary btn-sm"
-              :disabled="updateChecking || updateRunning || !canApply"
-              @click="openUpdateModal"
-            >
+            <a v-if="status?.notes_url" :href="status.notes_url" class="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
+              <ExternalLink :size="14" aria-hidden="true" />
+              <span>{{ t('admin.about.releaseNotes') }}</span>
+              <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+            </a>
+
+            <button v-if="canPrepare" type="button" class="btn btn-primary btn-sm" :disabled="updateChecking || updateRunning" @click="openUpdateModal">
               <Download :size="14" />
               <span>{{ t('admin.about.runUpdate') }}</span>
             </button>
           </div>
 
-          <!-- 更新结果直接在此通报，本页不弹 toast -->
-          <div
-            v-if="updateResult"
-            class="ab-result"
-            :class="updateResult.error ? 'is-error' : 'is-ok'"
-            :role="updateResult.error ? 'alert' : 'status'"
-            aria-live="polite"
-          >
-            <span class="ab-result-icon">
-              <AlertTriangle v-if="updateResult.error" :size="15" />
-              <CheckCircle2 v-else :size="15" />
-            </span>
-            <div class="ab-result-body">
-              <p class="ab-result-title">{{ updateResult.error || updateResult.message }}</p>
-              <p v-if="updateResult.restart_note" class="ab-result-note">{{ updateResult.restart_note }}</p>
-            </div>
+          <div v-if="updateError || confirmedGuide || status?.current_withdrawn" :role="updateError ? 'alert' : 'status'" aria-live="polite" class="ab-actions">
+            <template v-if="updateError"><span class="text-sm text-[var(--warn)]">{{ updateError }}</span></template>
+            <a v-else-if="confirmedGuide || status?.guide_url" :href="confirmedGuide || status?.guide_url" class="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
+              <ExternalLink :size="14" aria-hidden="true" />
+              <span>{{ t('admin.about.hostGuide') }}</span>
+              <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
+            </a>
+            <template v-if="confirmedGuide && confirmationTarget">
+              <code class="mono break-all">{{ confirmationTarget.commit }}</code>
+              <CopyButton :text="confirmationTarget.commit" :label="true" />
+            </template>
           </div>
-
-          <!-- git 输出 -->
-          <div v-if="updateResult?.git_output" class="log-panel ab-git">
-            <div class="ab-git-head">
-              <Terminal :size="12" />
-              <span>{{ t('admin.about.gitOutput') }}</span>
-            </div>
-            <pre class="ab-git-pre" tabindex="0">{{ updateResult.git_output }}</pre>
-          </div>
-
           <footer class="ab-note">
             <AlertTriangle :size="12" />
-            <span>{{ t(docker ? 'admin.about.dockerNote' : 'admin.about.safetyNote') }}</span>
+            <span>{{ t(checkoutBlocked ? 'admin.about.checkoutBlocked' : status?.current_withdrawn ? 'admin.about.withdrawnNote' : docker ? 'admin.about.dockerNote' : 'admin.about.safetyNote') }}</span>
           </footer>
         </section>
       </template>
@@ -432,7 +360,8 @@ const bandFacts = computed(() => {
       initial-focus=".ab-confirm-input"
       @close="showConfirmModal = false"
     >
-      <div class="ab-confirm">
+      <div v-if="confirmationTarget" class="ab-confirm">
+        <p class="ab-confirm-text mono break-all">{{ displayVersion(confirmationTarget.version) }} · {{ confirmationTarget.commit }}</p>
         <p class="ab-confirm-text">
           {{ t('admin.about.confirmPrefix') }}
           <code class="ab-confirm-phrase">UPDATE ASTRA</code>{{ t('admin.about.confirmSuffix') }}
@@ -447,7 +376,7 @@ const bandFacts = computed(() => {
           :aria-label="t('admin.about.phrasePlaceholder')"
           :placeholder="t('admin.about.phrasePlaceholder')"
           class="field mono ab-confirm-input"
-          @keyup.enter="executeUpdate"
+          @keyup.enter="confirmUpdate"
         />
       </div>
 
@@ -457,8 +386,8 @@ const bandFacts = computed(() => {
         </button>
         <button type="button"
           class="btn btn-primary btn-sm"
-          :disabled="!phaseOk || !canApply || updateRunning"
-          @click="executeUpdate"
+          :disabled="!phaseOk || !canPrepare || updateRunning"
+          @click="confirmUpdate"
         >
           <Loader2 v-if="updateRunning" :size="14" class="animate-spin shrink-0" />
           <span>{{ updateRunning ? t('admin.about.updating') : t('admin.about.confirmNow') }}</span>
@@ -647,61 +576,6 @@ const bandFacts = computed(() => {
 }
 
 /* 结果 */
-.ab-result {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0 var(--ds-space-4);
-  padding: 10px var(--ds-space-3);
-  border-radius: var(--r-ctl);
-  font-size: var(--text-base);
-  line-height: var(--leading-body);
-}
-.ab-result.is-ok {
-  background-color: var(--up-bg);
-  color: var(--up);
-}
-.ab-result.is-error {
-  background-color: var(--down-bg);
-  color: var(--down);
-}
-.ab-result-icon {
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-.ab-result-title {
-  font-weight: 600;
-}
-.ab-result-note {
-  margin-top:4px;
-  opacity: 0.9;
-}
-
-/* git 输出 */
-.ab-git {
-  margin: var(--ds-space-3) var(--ds-space-4) 0;
-}
-.ab-git-head {
-  display: flex;
-  align-items: center;
-  gap:6px;
-  padding: var(--ds-space-2) var(--ds-space-3);
-  border-bottom: 1px solid var(--ds-color-border-default);
-  font-size: var(--text-xs);
-  color: var(--ds-color-text-placeholder);
-}
-.ab-git-pre {
-  margin: 0;
-  padding: var(--ds-space-3);
-  font-family: var(--ds-font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-body);
-  color: var(--ds-color-text-secondary);
-  white-space: pre-wrap;
-  max-height: 240px;
-  overflow: auto;
-}
-
 .ab-note {
   display: flex;
   align-items: flex-start;

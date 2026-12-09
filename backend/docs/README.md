@@ -16,6 +16,7 @@
 | 「时间戳到底按哪个时区、什么格式？」 | [BEIJING_TIME_CONTRACT.md](BEIJING_TIME_CONTRACT.md) | 契约 |
 | 「支持哪些交易所、能力边界在哪？」 | [exchange_support_matrix.md](exchange_support_matrix.md) | 契约 |
 | 「如何发布稳定版、通知用户和回退？」 | [STABLE_UPDATE_DESIGN.md](STABLE_UPDATE_DESIGN.md) | 设计方案 |
+| 「如何操作稳定版发布和宿主机升级？」 | [STABLE_RELEASES.md](STABLE_RELEASES.md) | 运维 |
 | 「应急怎么恢复？」 | [`../../RECOVERY_GUIDE.md`](../../RECOVERY_GUIDE.md) | 运维 |
 | 「后端 / 脚本 / 前端各自怎么组织？」 | [`../astra_backend/README.md`](../astra_backend/README.md)、[`../scripts/README.md`](../scripts/README.md)、[`../../frontend/src/components/admin/README.md`](../../frontend/src/components/admin/README.md) | 分层详解 |
 | 「监控指标怎么接？」 | [`../deploy/observability/README.md`](../deploy/observability/README.md) | 运维 |

@@ -134,9 +134,13 @@ starts with the default, so review the setting before trading.
 
 ### 1. Docker Compose (Recommended)
 
+Use the `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json).
+
 ```bash
-git clone https://github.com/0xethanq/astra-quant-agent.git
-cd astra-quant-agent
+TAG=vX.Y.Z
+COMMIT=full_commit_from_manifest
+git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
+  cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
 # Copy default template (defaults to OKX DEMO paper mode)
 cp backend/env.example backend/.env
@@ -156,7 +160,7 @@ Open `http://127.0.0.1:8080`:
 
 Compose copies `backend/.env` to `backend/config/.env` on first startup or upgrade. Both containers share the new runtime file. Apply later host-side configuration edits there. The backend port is bound to loopback. When using a reverse proxy, set `ASTRA_TRUSTED_PROXIES` to the specific proxy addresses or CIDRs that the backend sees, and have the proxy set `X-Forwarded-For` from its trusted client address.
 
-The admin version page compares the running image's commit with GitHub `main`. To deploy a newer commit, rebuild the backend and gateway images from a clean host checkout using the same build command.
+The admin version page announces published stable releases. Follow the host guide to prepare the pinned commit and switch both services. [Stable release and host upgrade guide](backend/docs/STABLE_RELEASES.md)
 
 ### 2. Recovery
 

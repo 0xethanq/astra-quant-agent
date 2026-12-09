@@ -77,7 +77,8 @@ test('所有 target="_blank" 外链必须提供「新标签页打开」提示', 
   //   32 → 33：EditionSwitcher 新增三站导航主页（astraquant.top）生态入口（+1）。
   //   33 → 34：NewsView 结构化事件证据链外链（+1）。
   //   34 → 32：移除 DashboardLayout 冗余移动端抽屉（-3），SettingsPopover 承接 GitHub 仓库外链（+1）。
-  assert.equal(total, 32, `target="_blank" 外链数量变化（期望 32，实得 ${total}），请复核本闸覆盖范围`);
+  //   32 → 34：版本与更新新增发布说明与宿主机升级指引。
+  assert.equal(total, 34, `target="_blank" 外链数量变化（期望 34，实得 ${total}），请复核本闸覆盖范围`);
   assert.deepEqual(bad, [], `以下外链静默开新标签，读屏用户事前无从得知：\n  ${bad.join('\n  ')}`);
 });
 
