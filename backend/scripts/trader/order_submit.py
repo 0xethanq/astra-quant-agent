@@ -820,11 +820,18 @@ def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: f
     plan = {**(ctx.get("entry_plan") or {}), "order_id": str(order_id),
             **({"client_order_id": cl_ord_id} if cl_ord_id else {}),
             "account": getattr(env, "identity", ""), "stop_loss": effective_sl, "take_profit": effective_tp}
+    if _want_lever > 0:
+        plan.setdefault("leverage", _want_lever)
+    if isinstance(ctx.get("signal_snapshot"), dict):
+        plan.setdefault("signal_snapshot", ctx["signal_snapshot"])
     if watch is not None:
         plan["entry_watch_guard"] = watch
     if ctx.get("entry_plan"):
         ctx["entry_plan"] = plan
-    if plan["account"]:
+    if plan["account"] or (
+        _accepts_kwarg(record_open_intent, "entry_plan")
+        and (plan.get("signal_snapshot") or plan.get("leverage"))
+    ):
         record_open_intent(inst_id, side, entry_plan=plan)
     else:
         record_open_intent(inst_id, side)

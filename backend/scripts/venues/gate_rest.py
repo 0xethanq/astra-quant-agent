@@ -287,11 +287,35 @@ def orders_history(
     selected = _resolve_env(env)
     adapter = _adapter_for(selected)
     target = _norm_inst(inst_id) if inst_id else None
-    rows = adapter.fetch_orders_history(symbol=target, limit=int(limit or 100), env=selected)
-    out = [_normalize_order_row(r) for r in rows]
+    lim = max(1, int(limit or 100))
+    end_ms = int(after) if (after and str(after).isdigit()) else None
+
+    out: list[dict[str, Any]] = []
+    if end_ms is None:
+        rows = adapter.fetch_orders_history(symbol=target, limit=lim, env=selected)
+        out = [_normalize_order_row(r) for r in rows]
+    else:
+        # Gate /futures/usdt/orders paginates by offset; advance until strictly older than `after` (uTime ms)
+        offset = 0
+        for _ in range(8):
+            try:
+                batch = adapter.fetch_orders_history(symbol=target, limit=lim, offset=offset, env=selected)
+            except TypeError:
+                batch = adapter.fetch_orders_history(symbol=target, limit=lim, env=selected) if offset == 0 else []
+            if not batch:
+                break
+            for r in batch:
+                norm = _normalize_order_row(r)
+                u_ms = int(safe_float(norm.get("uTime") or norm.get("cTime"), 0.0))
+                if u_ms > 0 and u_ms < end_ms:
+                    out.append(norm)
+            if len(out) >= lim or len(batch) < lim:
+                break
+            offset += len(batch)
+
     if state:
         out = [r for r in out if r.get("state") == state]
-    return out
+    return out[:lim]
 
 
 def fills(
@@ -385,18 +409,30 @@ def positions_history(
         side_raw = str(r.get("side") or "").lower()
         t_sec = safe_float(r.get("time"), 0.0)
         ts_ms = str(int(t_sec * 1000)) if t_sec > 0 else "0"
+        open_sec = safe_float(r.get("first_open_time"), 0.0)
+        if open_sec > 1e12:
+            open_ms_val = int(open_sec)
+        elif open_sec > 0:
+            open_ms_val = int(open_sec * 1000)
+        else:
+            open_ms_val = int(t_sec * 1000) if t_sec > 0 else 0
+        c_ms = str(open_ms_val) if open_ms_val > 0 else ts_ms
+        lev_val = safe_float(r.get("leverage"), 0.0)
         out.append({
             "posId": str(r.get("id") or f"{r.get('contract')}_{ts_ms}"),
             "instId": str(r.get("contract") or ""),
             "direction": "long" if "long" in side_raw else "short",
             "posSide": "long" if "long" in side_raw else "short",
+            "lever": _fmt_num(lev_val) if lev_val > 0 else "",
             "openAvgPx": str((r.get("long_price") if "long" in side_raw else r.get("short_price")) or "0"),
             "closeAvgPx": str((r.get("short_price") if "long" in side_raw else r.get("long_price")) or "0"),
+            "closeTotalPos": _fmt_num(abs(safe_float(r.get("accum_size") or r.get("max_size"), 0.0))),
             "realizedPnl": str(r.get("pnl") or "0"),
-            "fee": "0",
-            "fundingFee": "0",
-            "cTime": ts_ms,
+            "fee": str(r.get("pnl_fee") or "0"),
+            "fundingFee": str(r.get("pnl_fund") or "0"),
+            "cTime": c_ms,
             "uTime": ts_ms,
+            "text": str(r.get("text") or ""),
             "_raw": dict(r),
         })
     return out

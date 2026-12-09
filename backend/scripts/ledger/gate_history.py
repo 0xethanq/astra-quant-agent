@@ -8,6 +8,21 @@ from __future__ import annotations
 from astra_backend.exchanges.base import canonical_base
 
 
+def _format_duration(open_time: str, close_time: str, datetime_mod) -> str:
+    try:
+        t1 = datetime_mod.datetime.strptime(open_time, "%Y-%m-%d %H:%M:%S")
+        t2 = datetime_mod.datetime.strptime(close_time, "%Y-%m-%d %H:%M:%S")
+        secs = int((t2 - t1).total_seconds())
+        if secs < 0:
+            return "--"
+        if 0 < secs < 60:
+            return f"{secs}秒"
+        dur_mins = secs // 60
+        return f"{dur_mins}分钟" if dur_mins < 60 else f"{dur_mins // 60}时{dur_mins % 60}分"
+    except Exception:
+        return "--"
+
+
 def build_gate_trade(
     *,
     h,
@@ -52,9 +67,10 @@ def build_gate_trade(
         net_pnl = round(gross_pnl + fee + funding_fee, 2)
 
     try:
-        lever = int(float(h.get("lever") or raw.get("leverage") or 3))
+        lever_raw = float(h.get("lever") or raw.get("leverage") or 0)
+        lever = int(lever_raw) if lever_raw > 0 else 0
     except (TypeError, ValueError):
-        lever = 3
+        lever = 0
 
     u_ms = int(h.get("uTime", 0) or 0)
     matched_close = next(
@@ -87,43 +103,47 @@ def build_gate_trade(
         margin_usdt = 500.0
 
     roi_pct = round((net_pnl / margin_usdt * 100.0) if margin_usdt > 0 else 0.0, 2)
-
-    try:
-        t1 = datetime.datetime.strptime(open_time, "%Y-%m-%d %H:%M:%S")
-        t2 = datetime.datetime.strptime(close_time, "%Y-%m-%d %H:%M:%S")
-        dur_mins = max(0, int((t2 - t1).total_seconds() / 60))
-        duration_str = f"{dur_mins}分钟" if dur_mins < 60 else f"{dur_mins // 60}时{dur_mins % 60}分"
-    except Exception:
-        duration_str = "--"
+    duration_str = _format_duration(open_time, close_time, datetime)
 
     strat_tag = "🌊 顺势做多" if side == "多" else "⚡ 阻力高空"
 
-    text_hint = str(raw.get("text") or "").lower()
+    # Gate /position_close native `text` + matched close order `clOrdId` both carry trigger origin:
+    #   ao-...   = Gate cloud conditional/algo trigger order (SL/TP)
+    #   t-SO...  = Scale-out partial TP market order
+    #   t-O...   = Bot-submitted market/limit close order
+    raw_text = str(raw.get("text") or h.get("text") or "").strip()
+    cl_ord_id = str(matched_close.get("clOrdId") or "").strip() if isinstance(matched_close, dict) else ""
+    order_tag = (cl_ord_id or raw_text).strip()
+    order_tag_clean = order_tag.removeprefix("t-")
+    text_hint = raw_text.lower()
+    is_scale_out_leg = False
+
     if "liquidat" in text_hint or str(raw.get("finish_as") or "").lower() == "liquidated":
         exit_reason = "💥 强平出场"
-    elif matched_close:
-        cl_ord_id = str(matched_close.get("clOrdId") or "")
-        if cl_ord_id.removeprefix("t-").startswith("SO"):
-            exit_reason = "🎯 首批分批止盈" if net_pnl >= 0 else "🛑 分批止盈后余仓止损"
-        elif cl_ord_id.startswith("O"):
-            if net_pnl > 3.0:
-                exit_reason = "🤖 AI 主动止盈平仓"
-            elif net_pnl < -1.0:
-                exit_reason = "🛑 策略风控止损"
-            else:
-                exit_reason = "⏱️ 超时/保本平仓"
+    elif order_tag_clean.startswith("SO"):
+        is_scale_out_leg = True
+        exit_reason = "🎯 首批分批止盈" if net_pnl >= 0 else "🛑 分批止盈后余仓止损"
+    elif order_tag.lower().startswith("ao-") or (isinstance(matched_close, dict) and matched_close.get("algoId")):
+        if net_pnl < 0:
+            exit_reason = "🛑 触发云端止损"
+        elif roi_pct >= 4.0:
+            exit_reason = "🎯 目标止盈达成"
         else:
-            exit_reason = (
-                "🎯 止盈推定（未匹配平仓单）"
-                if net_pnl > 3.0
-                else ("🛑 止损离场" if net_pnl < -1.0 else "🛡️ 保本平仓")
-            )
+            exit_reason = "🛡️ 移动止损保本出场"
+    elif order_tag_clean.startswith(("O", "aq", "astra")):
+        if net_pnl < 0:
+            exit_reason = "🛑 策略风控止损"
+        elif roi_pct >= 2.0:
+            exit_reason = "🤖 AI 主动止盈平仓"
+        else:
+            exit_reason = "⏱️ 超时/保本平仓"
     else:
-        exit_reason = (
-            "🎯 止盈推定（未匹配平仓单）"
-            if net_pnl > 3.0
-            else ("🛑 止损出场" if net_pnl < -1.0 else "🛡️ 保本平仓")
-        )
+        if net_pnl < 0:
+            exit_reason = "🛑 止损出场"
+        elif roi_pct >= 4.0:
+            exit_reason = "🎯 止盈推定（未匹配平仓单）"
+        else:
+            exit_reason = "🛡️ 保本平仓"
 
     _stable = str(h.get("posId") or "").strip() or (str(int(c_ts)) if c_ts > 0 else str(int(u_ts)))
     return {
@@ -134,7 +154,7 @@ def build_gate_trade(
         "source": "gate_position_close",
         "account_mode": "DEMO" if getattr(env, "simulated", False) else env.mode.upper(),
         "environment": env.mode.lower(),
-        "lever": f"{lever}x",
+        "lever": f"{lever}x" if lever > 0 else "",
         "strategy": strat_tag,
         "margin": margin_usdt,
         "sz": round(close_pos_sz, 4),
@@ -143,8 +163,9 @@ def build_gate_trade(
         "close_time": close_time,
         "close_px": round(close_px, 4),
         "gross_pnl": round(gross_pnl, 2),
-        "open_fee": round(fee / 2.0, 4),
-        "close_fee": round(fee / 2.0, 4),
+        "open_fee": None,
+        "close_fee": None,
+        "fee_split_verified": False,
         "fee": round(fee, 2),
         "funding_fee": funding_fee,
         "pnl": net_pnl,
@@ -154,4 +175,5 @@ def build_gate_trade(
         "duration": duration_str,
         "status": "closed",
         "exit_reason": exit_reason,
+        "is_scale_out_leg": is_scale_out_leg,
     }

@@ -344,16 +344,27 @@ def _holding_row(p, venue, *, env, trackers, tz_bj, allowed, council_by_inst,
     margin_usdt = round(raw_margin, 2) if raw_margin > 0 else (round(notional / lever, 2) if lever > 0 else round(notional, 2))
     roi_pct = round((upl / margin_usdt * 100) if margin_usdt > 0 else 0.0, 2)
 
+    pos_k = f"{inst_id}_{'long' if side == '多' else 'short'}"
+    t_info = trackers.get(pos_k, {})
+    if not isinstance(t_info, dict):
+        t_info = {}
+    strat_tag = t_info.get("strategy_tag") or ("🌊 低吸" if side == "多" else "⚡ 高空")
+
     _c_raw = p.get("cTime", 0) or 0
     try:
         c_ts = float(_c_raw) / 1000.0
     except (TypeError, ValueError):
         c_ts = 0.0
+    # Binance /positionRisk exposes updateTime via cTime; anchor to earlier tracker entryTs when present
+    try:
+        _tr_ets = float(t_info.get("entryTs") or 0.0)
+        if _tr_ets > 1e11:
+            _tr_ets = _tr_ets / 1000.0
+        if _tr_ets > 0 and (c_ts <= 0 or _tr_ets < c_ts):
+            c_ts = _tr_ets
+    except (TypeError, ValueError):
+        pass
     open_time = datetime.datetime.fromtimestamp(c_ts, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S") if c_ts > 0 else "--"
-
-    pos_k = f"{inst_id}_{'long' if side == '多' else 'short'}"
-    t_info = trackers.get(pos_k, {})
-    strat_tag = t_info.get("strategy_tag") or ("🌊 低吸" if side == "多" else "⚡ 高空")
 
     duration_str = format_holding_duration(
         datetime=datetime,
@@ -452,7 +463,7 @@ def build_lifecycle_ledger():
                 continue
             _c = _v.get("council")
             if isinstance(_c, dict):
-                _name = str(_v.get("name") or str(_k).split("-")[0])
+                _name = str(_v.get("name") or _canonical_base(_k) or str(_k).split("-")[0])
                 council_by_inst[_name] = _c
     except Exception:
         council_by_inst = {}
@@ -567,6 +578,21 @@ def build_lifecycle_ledger():
                 datetime=datetime, get_ct_val=get_ct_val)
         if _trade is None:
             continue
+        if venue == "okx":
+            # OKX positions-history 只返回合并 fee，不伪造 50/50 拆分；并将 1~59 秒持仓诚实显示为秒
+            _trade["open_fee"] = None
+            _trade["close_fee"] = None
+            _trade["fee_split_verified"] = False
+            if "is_scale_out_leg" not in _trade:
+                _trade["is_scale_out_leg"] = "首批分批止盈" in str(_trade.get("exit_reason") or "")
+            try:
+                _t1 = datetime.datetime.strptime(str(_trade.get("open_time") or ""), "%Y-%m-%d %H:%M:%S")
+                _t2 = datetime.datetime.strptime(str(_trade.get("close_time") or ""), "%Y-%m-%d %H:%M:%S")
+                _sec = int((_t2 - _t1).total_seconds())
+                if 0 < _sec < 60:
+                    _trade["duration"] = f"{_sec}秒"
+            except Exception:
+                pass
         trades_lifecycle.append(_trade)
 
     # 聚合去重合并（按 id 去重，按 close_time 降序）
@@ -616,6 +642,111 @@ def build_lifecycle_ledger():
         # fail-soft：证据旁车是**增强**，坏了绝不许阻断台账写盘（与 council 溯源同纪律）
         print(f"[sync_full_ledger] 平仓证据 join 跳过（不影响台账落盘）: {_evidence_exc}")
 
+    # 极速限价单兜底：对仍缺入场快照的已平仓行，从 open_order_intents.json 回填下单时冻结的快照与杠杆
+    try:
+        _intents_file = os.path.join(DATA_DIR, "open_order_intents.json")
+        if os.path.exists(_intents_file):
+            with open(_intents_file, "r", encoding="utf-8") as _ifh:
+                _intents_raw = json.load(_ifh)
+            _intents = [x for x in (_intents_raw if isinstance(_intents_raw, list) else []) if isinstance(x, dict)]
+            for _row in combined_trades:
+                if not isinstance(_row, dict) or _row.get("status") != "closed" or _row.get("entry_snapshot"):
+                    continue
+                _r_inst = _canonical_base(_row.get("inst") or "")
+                _r_side = "long" if str(_row.get("side") or "") in ("多", "long") else "short"
+                try:
+                    _r_open_ts = datetime.datetime.strptime(
+                        str(_row.get("open_time") or ""), "%Y-%m-%d %H:%M:%S"
+                    ).replace(tzinfo=tz_bj).timestamp()
+                except Exception:
+                    continue
+                _best_intent = None
+                _best_gap = None
+                for _it in _intents:
+                    if _canonical_base(_it.get("instId") or "") != _r_inst:
+                        continue
+                    _it_side = "long" if str(_it.get("side") or "").lower() in ("buy", "long") else "short"
+                    if _it_side != _r_side:
+                        continue
+                    _ep = _it.get("entry_plan")
+                    if not isinstance(_ep, dict) or not isinstance(_ep.get("signal_snapshot"), dict):
+                        continue
+                    _it_ts = float(_it.get("ts") or 0) / 1000.0
+                    _gap = _r_open_ts - _it_ts
+                    if -120 <= _gap <= 6 * 3600 and (_best_gap is None or abs(_gap) < abs(_best_gap)):
+                        _best_gap = _gap
+                        _best_intent = _ep
+                if _best_intent is not None:
+                    _row["entry_snapshot"] = _best_intent["signal_snapshot"]
+                    if not str(_row.get("lever") or "").strip() and float(_best_intent.get("leverage") or 0) > 0:
+                        _row["lever"] = f"{int(round(float(_best_intent['leverage'])))}x"
+    except Exception:
+        pass
+
+    # 对账 astra_trace.db 中孤儿 open 的 position_lifecycle 行（仅在本次已成功核验活动持仓时执行）
+    if _okx_positions_ok:
+        try:
+            from astra_backend.trace_store import get_trace_store
+            _ts_store = get_trace_store()
+            _live_keys = {
+                (_canonical_base(r.get("inst") or ""), "long" if str(r.get("side") or "") in ("多", "long") else "short")
+                for r in _holding_rows
+            }
+            with _ts_store._lock:
+                _tconn = _ts_store._connect()
+                try:
+                    _open_rows = _tconn.execute(
+                        "SELECT position_uid, inst_id, pos_side, open_ts_ms FROM position_lifecycle "
+                        "WHERE venue = ? AND environment = ? AND state = 'open'",
+                        (venue, env.mode.lower()),
+                    ).fetchall()
+                finally:
+                    _tconn.close()
+            for _orow in _open_rows:
+                _ob = _canonical_base(_orow["inst_id"])
+                _os = str(_orow["pos_side"] or "").lower()
+                if (_ob, _os) in _live_keys:
+                    continue
+                _o_ms = int(_orow["open_ts_ms"] or 0)
+                _matched_trade = None
+                for _ct in combined_trades:
+                    if _ct.get("status") != "closed" or str(_ct.get("venue") or "").lower() != venue:
+                        continue
+                    if _canonical_base(_ct.get("inst") or "") != _ob:
+                        continue
+                    _cs = "long" if str(_ct.get("side") or "") in ("多", "long") else "short"
+                    if _cs != _os:
+                        continue
+                    try:
+                        _c_open_ms = int(datetime.datetime.strptime(
+                            str(_ct.get("open_time") or ""), "%Y-%m-%d %H:%M:%S"
+                        ).replace(tzinfo=tz_bj).timestamp() * 1000)
+                        _c_close_ms = int(datetime.datetime.strptime(
+                            str(_ct.get("close_time") or ""), "%Y-%m-%d %H:%M:%S"
+                        ).replace(tzinfo=tz_bj).timestamp() * 1000)
+                    except Exception:
+                        continue
+                    if abs(_c_open_ms - _o_ms) <= 30 * 60 * 1000 or (_o_ms <= _c_close_ms <= _o_ms + 48 * 3600 * 1000):
+                        _matched_trade = (_ct, _c_close_ms)
+                        break
+                if _matched_trade is not None:
+                    _mt, _mc_ms = _matched_trade
+                    _ts_store.close_position_lifecycle(
+                        str(_orow["position_uid"]),
+                        close_ts_ms=_mc_ms,
+                        close_px=float(_mt.get("close_px") or 0.0) or None,
+                        close_cause=str(_mt.get("exit_cause") or "exchange_closed"),
+                        close_reason=str(_mt.get("exit_reason") or "exchange_closed"),
+                        net_pnl=float(_mt.get("net_pnl") if _mt.get("net_pnl") is not None else (_mt.get("pnl") or 0.0)),
+                    )
+                else:
+                    _ts_store.close_position_lifecycle(
+                        str(_orow["position_uid"]),
+                        close_cause="exchange_closed",
+                        close_reason="reconciled_orphan_flat",
+                    )
+        except Exception:
+            pass
 
     fd, tmp_path = tempfile.mkstemp(prefix=".ledger-", suffix=".tmp", dir=DATA_DIR)
     try:
@@ -623,6 +754,18 @@ def build_lifecycle_ledger():
             json.dump(combined_trades, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
+        os.chmod(tmp_path, 0o600)
+        _geteuid = getattr(os, "geteuid", None)
+        _chown = getattr(os, "chown", None)
+        if callable(_geteuid) and callable(_chown):
+            try:
+                if _geteuid() == 0:
+                    _ref = LEDGER_JSON_FILE if os.path.exists(LEDGER_JSON_FILE) else DATA_DIR
+                    _st = os.stat(_ref)
+                    if _st.st_uid != 0 or _st.st_gid != 0:
+                        _chown(tmp_path, _st.st_uid, _st.st_gid)
+            except OSError:
+                pass
         os.replace(tmp_path, LEDGER_JSON_FILE)
     finally:
         if os.path.exists(tmp_path):

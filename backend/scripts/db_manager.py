@@ -330,8 +330,40 @@ def sync_json_to_sqlite(default_environment=UNKNOWN_LEGACY):
     try:
         cursor = conn.cursor()
 
+        # 清理永久残留的僵尸 holding 行（trades 表仅保存已平仓成交，避免平仓后持仓行永久虚增 db_total）
+        cursor.execute("DELETE FROM trades WHERE lower(action) = 'holding' OR source_bill_id LIKE 'holding_%'")
+
+        # 若当前台账已通过迁移清理旧 pos_hist_* 坏行，对账清理 SQLite 中同一场所下已不存在于 JSON 的旧 pos_hist_* 行
+        valid_pos_hist_ids = {
+            str(t.get("source_bill_id") or t.get("id") or t.get("bill_id") or "")
+            for t in trades
+            if isinstance(t, dict) and str(t.get("status") or "").lower() != "holding"
+            and str(t.get("id") or t.get("source_bill_id") or "").startswith("pos_hist_")
+        }
+        synced_venues = {
+            str(t.get("venue") or "").strip().lower()
+            for t in trades
+            if isinstance(t, dict) and str(t.get("id") or "").startswith("pos_hist_")
+        }
+        if valid_pos_hist_ids and synced_venues:
+            for _v in synced_venues:
+                existing_ph = cursor.execute(
+                    "SELECT id, source_bill_id FROM trades WHERE lower(venue) = ? AND source_bill_id LIKE 'pos_hist_%'",
+                    (_v,),
+                ).fetchall()
+                stale_row_ids = [
+                    r[0] for r in existing_ph
+                    if str(r[1] or "") not in valid_pos_hist_ids
+                ]
+                for sid in stale_row_ids:
+                    cursor.execute("DELETE FROM trades WHERE id = ?", (sid,))
+
         inserted = 0
         for t in trades:
+            if not isinstance(t, dict):
+                continue
+            if str(t.get("status") or t.get("action") or "").strip().lower() == "holding":
+                continue
             # 逐字段保持旧 sync 的别名优先级（close_time/side/exit_reason...），
             # 统一在 v2 身份列上扩展 environment/account_id/source_bill_id。
             norm = {

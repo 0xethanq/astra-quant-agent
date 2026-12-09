@@ -207,6 +207,22 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
             inst = item.get("inst") or item.get("name")
             open_time = item.get("open_time")
             raw_side = str(item.get("side") or item.get("direction") or "")
+            status = str(item.get("status") or "").lower()
+            if snap is None and status == "holding" and trackers and inst:
+                from astra_backend.exchanges.base import canonical_base as _cb
+                _base = _cb(str(inst)) or str(inst)
+                _side_str = "long" if raw_side.strip() in ("多", "long") else "short"
+                for _pk in (
+                    f"{inst}_{_side_str}",
+                    f"{_base}_{_side_str}",
+                    f"{_base}-USDT-SWAP_{_side_str}",
+                    f"{_base}_USDT_{_side_str}",
+                    f"{_base}USDT_{_side_str}",
+                ):
+                    _tr = trackers.get(_pk)
+                    if isinstance(_tr, dict) and _tr.get("signal_snapshot"):
+                        snap = _tr["signal_snapshot"]
+                        break
             if snap is None and journal_by_inst and inst and open_time:
                 snap = match_trade_snapshot(journal_by_inst, inst, open_time, raw_side)
 
@@ -214,7 +230,6 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
             if snap is not None:
                 item["entry_snapshot"] = prune_snapshot(snap)
 
-            status = str(item.get("status") or "").lower()
             if status == "closed":
                 closed_count += 1
             elif status == "holding":

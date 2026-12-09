@@ -182,6 +182,9 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
         else:
             _slip_bps = round((_ex_px - _trig_px) / _trig_px * 10000.0, 2)
     _venue = venue or tracker.get("venue")
+    _lever_val = _num(tracker.get("leverage") if tracker.get("leverage") is not None else tracker.get("lever"))
+    if _lever_val is not None and _lever_val <= 0:
+        _lever_val = None
 
     return {
         "schema_version": EVIDENCE_SCHEMA_VERSION,
@@ -196,6 +199,7 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
         "exit_cause": exit_cause_label(exit_cause),
         "exit_cause_raw": str(exit_cause or ""),
         "entry_px": entry_px,
+        **({"leverage": _lever_val} if _lever_val is not None else {}),
         "initial_stop_px": initial_stop,
         "high_water_mark": hwm,
         "low_water_mark": lwm,
@@ -313,6 +317,18 @@ def append_close_evidence(path, record) -> bool:
                 json.dump(records, handle, ensure_ascii=False, indent=2)
                 handle.flush()
                 os.fsync(handle.fileno())
+            os.chmod(tmp_path, 0o600)
+            geteuid = getattr(os, "geteuid", None)
+            chown = getattr(os, "chown", None)
+            if callable(geteuid) and callable(chown):
+                try:
+                    if geteuid() == 0:
+                        ref = path if os.path.exists(path) else directory
+                        st = os.stat(ref)
+                        if st.st_uid != 0 or st.st_gid != 0:
+                            chown(tmp_path, st.st_uid, st.st_gid)
+                except OSError:
+                    pass
             os.replace(tmp_path, path)
         finally:
             if os.path.exists(tmp_path):

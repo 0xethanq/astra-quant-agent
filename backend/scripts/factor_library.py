@@ -284,8 +284,24 @@ def compute_instrument_factors(
     # --- T0.5 订单流（5M/1H CVD、Taker 买卖比、量价背离）---
     if ccy:
         if venue == "gate":
-            qf.apply_orderflow_tier(factors, taker_5m=None, taker_1h=None, closes_1h=closes_1h)
+            try:
+                from scripts.factors.venue_derivatives import fetch_gate_taker_volume
+            except ImportError:
+                from factors.venue_derivatives import fetch_gate_taker_volume
+            taker_5m = fetch_gate_taker_volume(inst_id, "5m", 12)
+            taker_1h = fetch_gate_taker_volume(inst_id, "1H", 12)
+            qf.apply_orderflow_tier(
+                factors, taker_5m=taker_5m, taker_1h=taker_1h, closes_1h=closes_1h
+            )
             factors["volume_money_flow"]["taker_net_usd"] = "--"
+            if taker_5m:
+                buy = safe_float(taker_5m[0][2]) if len(taker_5m[0]) > 2 else 0.0
+                sell = safe_float(taker_5m[0][1]) if len(taker_5m[0]) > 1 else 0.0
+                net_diff = buy - sell
+                factors["volume_money_flow"]["taker_net_usd"] = (
+                    f"{round(net_diff / 1e4, 1)}万 U" if abs(net_diff) >= 1e4
+                    else f"{net_diff:.0f} U"
+                )
         elif venue == "binance":
             try:
                 from scripts.factors.venue_derivatives import fetch_binance_taker_volume

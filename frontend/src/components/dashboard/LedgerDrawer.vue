@@ -65,7 +65,7 @@ const attrData = computed(() => {
   const entrySlip = tracePos.value.entry_slippage_bps ?? x.value.entry_slippage_bps;
   const exitSlip = tracePos.value.exit_slippage_bps ?? x.value.exit_slippage_bps;
   const rejectReason = traceItem.value.reject_reason || x.value.gate_reason || x.value.reject_reason || '';
-  const cycleId = tracePos.value.open_cycle_id || x.value.cycle_id || '';
+  const cycleId = tracePos.value.open_cycle_id || x.value.open_cycle_id || x.value.cycle_id || '';
   return {
     versionId,
     strategyMode,
@@ -154,7 +154,9 @@ const obsUnobservable = computed(() => obsTag.value === 'NONE' || obsTag.value =
 
 const isScaleOut = computed(() => {
   const row = x.value;
-  return Number(row?.scale_out_phase || 0) >= 1
+  if (row?.is_scale_out_leg === true) return true;
+  if (row?.is_scale_out_leg === false) return false;
+  return (holding.value && Number(row?.scale_out_phase || 0) >= 1)
     || String(row?.action_type || '').includes('分批')
     || String(row?.side || '').includes('分批')
     || String(row?.exit_reason || '').includes('分批');
@@ -177,10 +179,13 @@ function formatExitReason(row: any): string {
   if (cause === 'breakeven' || cause.includes('保本平仓')) return t('dash.ledger.exitReasons.be');
   if (cause === 'ai_close' || cause.includes('AI 主动')) return t('dash.ledger.exitReasons.aiClose');
   if (cause === 'protection_fail' || cause.includes('保护失效')) return t('dash.ledger.exitReasons.protectionFail');
-  if (cause === 'exchange_closed') return Number(row.net_pnl || 0) > 0 ? t('dash.ledger.exitReasons.tp') : t('dash.ledger.exitReasons.sl');
   const raw = cleanReason(row.exit_reason);
   if (raw === '止盈推定' || raw.includes('止盈推定')) return t('dash.ledger.exitReasons.inferredTp');
   if (raw === '止损推定' || raw.includes('止损推定')) return t('dash.ledger.exitReasons.inferredSl');
+  if (cause === 'exchange_closed') {
+    if (raw && raw !== '--') return raw;
+    return Number(row.net_pnl || 0) > 0 ? t('dash.ledger.exitReasons.tp') : t('dash.ledger.exitReasons.sl');
+  }
   return raw;
 }
 
@@ -217,7 +222,7 @@ const cells = computed(() => [
     :open="!!trade"
     width="580px"
     :title="t('dash.ledger.lifecycle.title', undefined, { sym: pairLabel(x.inst || ''), dir: x.side || '' })"
-    :subtitle="`${x.strategy || 'Momentum'} · ${x.lever || '10x'}${councilNote ? ' · ' + councilNote : ''}`"
+    :subtitle="`${x.strategy || 'Momentum'}${x.lever ? ' · ' + x.lever : ''}${councilNote ? ' · ' + councilNote : ''}`"
     @close="emit('close')"
   >
     <div class="divide-y divide-[var(--line-1)]">
@@ -229,10 +234,11 @@ const cells = computed(() => [
             <span class="text-sm font-bold font-mono text-[var(--ink-strong)]">{{ x.inst }}</span>
             <DirTag :dir="x.side" />
             <span
+              v-if="x.lever"
               class="rounded-xs px-1.5 py-0.5 text-3xs font-mono font-semibold"
               style="background-color: var(--surface-3); color: var(--ink-2)"
             >
-              {{ x.lever || '10x' }}
+              {{ x.lever }}
             </span>
           </div>
           <div class="flex items-center gap-1.5">
@@ -448,13 +454,13 @@ const cells = computed(() => [
           {{ t('dash.ledger.lifecycle.feesBreak') }}
         </h4>
         <dl class="space-y-1.5 text-xs">
-          <div class="flex justify-between items-center">
+          <div v-if="x.open_fee !== null && x.open_fee !== undefined" class="flex justify-between items-center">
             <dt class="text-[var(--ink-3)]">{{ t('dash.ledger.lifecycle.makerFee') }} (Open)</dt>
             <dd class="num font-mono" :class="feeAbs(x.open_fee) === '--' ? 'text-[var(--ink-3)]' : 'text-[var(--down)]'">
               {{ feeAbs(x.open_fee) }}
             </dd>
           </div>
-          <div class="flex justify-between items-center">
+          <div v-if="x.close_fee !== null && x.close_fee !== undefined" class="flex justify-between items-center">
             <dt class="text-[var(--ink-3)]">{{ t('dash.ledger.lifecycle.takerFee') }} (Close)</dt>
             <dd class="num font-mono" :class="feeAbs(x.close_fee) === '--' ? 'text-[var(--ink-3)]' : 'text-[var(--down)]'">
               {{ feeAbs(x.close_fee) }}
@@ -464,9 +470,9 @@ const cells = computed(() => [
             <dt class="text-[var(--ink-3)]">{{ t('dash.ledger.fundingTag') }} (Funding Fee)</dt>
             <dd
               class="num font-mono"
-              :class="Number(x.funding_fee || 0) >= 0 ? 'text-[var(--up)]' : 'text-[var(--down)]'"
+              :class="Math.abs(Number(x.funding_fee || 0)) < 0.00005 ? 'text-[var(--ink-3)]' : (Number(x.funding_fee || 0) >= 0 ? 'text-[var(--up)]' : 'text-[var(--down)]')"
             >
-              {{ Number(x.funding_fee || 0) >= 0 ? '+' : '' }}{{ fmtNum(x.funding_fee, 4) }}
+              {{ Math.abs(Number(x.funding_fee || 0)) < 0.00005 ? '0.0000' : `${Number(x.funding_fee || 0) > 0 ? '+' : ''}${fmtNum(x.funding_fee, 4)}` }}
             </dd>
           </div>
           <div class="flex justify-between items-center border-t pt-2" style="border-color: var(--line-1)">

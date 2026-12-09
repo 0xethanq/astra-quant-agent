@@ -380,6 +380,23 @@ def save_trackers(trackers):
             f"（下轮将按旧状态继续）: {_save_err!r}",
             RuntimeWarning)
 
+def _preserve_file_owner(tmp_path: str, target_path: str) -> None:
+    """When running as root (e.g. docker exec), preserve target/dir uid:gid so non-root workers never lose read access."""
+    geteuid = getattr(os, "geteuid", None)
+    chown = getattr(os, "chown", None)
+    if not callable(geteuid) or not callable(chown):
+        return
+    try:
+        if geteuid() != 0:
+            return
+        ref_path = target_path if os.path.exists(target_path) else os.path.dirname(os.path.abspath(target_path))
+        st = os.stat(ref_path)
+        if st.st_uid != 0 or st.st_gid != 0:
+            chown(tmp_path, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+
+
 def _atomic_write_json(path, payload):
     """原子落盘 JSON 文件（mkstemp + fsync + os.replace）。"""
     _dir = os.path.dirname(os.path.abspath(path))
@@ -390,6 +407,7 @@ def _atomic_write_json(path, payload):
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
+        _preserve_file_owner(tmp, path)
         os.replace(tmp, path)
     except Exception:
         try:
@@ -777,13 +795,32 @@ def _signal_journal_file() -> str:
 
 
 def record_signal_snapshot(snap: dict) -> None:
-    """原子追加开仓信号快照到 signal_journal.json，保留最近 500 条供复盘关联。"""
+    """原子追加开仓信号快照到 signal_journal.json，按 (instId, side, entryTs) 幂等去重并保留最近 500 条。"""
     try:
         journal_file = _signal_journal_file()
         journal = []
         if os.path.exists(journal_file):
             with open(journal_file, "r", encoding="utf-8") as handle:
-                journal = json.load(handle)
+                raw = json.load(handle)
+                if isinstance(raw, list):
+                    journal = raw
+        if isinstance(snap, dict):
+            _inst = str(snap.get("instId") or "").strip()
+            _side = str(snap.get("side") or "").strip().lower()
+            try:
+                _ets = int(float(snap.get("entryTs") or 0))
+            except (TypeError, ValueError):
+                _ets = 0
+            if _inst and _ets > 0:
+                journal = [
+                    row for row in journal
+                    if not (
+                        isinstance(row, dict)
+                        and str(row.get("instId") or "").strip() == _inst
+                        and str(row.get("side") or "").strip().lower() == _side
+                        and int(float(row.get("entryTs") or 0)) == _ets
+                    )
+                ]
         journal.append(snap)
         _atomic_write_json(journal_file, journal[-500:])
     except Exception as e:
@@ -1181,6 +1218,11 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
         manage_position_tp_and_trailing=manage_position_tp_and_trailing,
         prune_trackers=prune_trackers,
         save_trackers=save_trackers    )
+    if isinstance(trackers, UnreadableTrackers):
+        entries_blocked = True
+        _unreadable_msg = "[告警] position_trackers.json 不可读（权限或损坏），本周期已 fail-closed 禁止新开仓并暂停追踪器覆盖"
+        print(f"[Trader] {_unreadable_msg}")
+        executed_actions.append(_unreadable_msg)
     _sentinel_wake_reason = os.getenv("ASTRA_EVENT_WAKEUP_REASON", "").strip()
     if _sentinel_wake_reason:
         executed_actions.append(f"[事件哨兵唤醒] {_sentinel_wake_reason}")

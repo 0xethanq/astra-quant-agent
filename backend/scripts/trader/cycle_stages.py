@@ -38,36 +38,80 @@ def fetch_universe_and_manage_positions(*,
         }
         for k, tr in _trackers_snapshot.items():
             if k not in trackers:
+                _tr_inst = str(tr.get("instId") or k.rsplit("_", 1)[0])
+                _tr_side = str(tr.get("side") or (k.rsplit("_", 1)[1] if "_" in k else "")).lower()
+                _matched_hist = None
+                if _tr_inst:
+                    try:
+                        import sys as _sys
+                        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                        _okx = getattr(_aft_mod, "okx_rest", None) if _aft_mod is not None else None
+                        _hist_fn = getattr(_okx, "positions_history", None) if _okx is not None else None
+                        if callable(_hist_fn):
+                            _hist_rows = _hist_fn(inst_id=_tr_inst, limit=5) or []
+                            for _hr in _hist_rows:
+                                if not isinstance(_hr, dict):
+                                    continue
+                                _hr_side = str(_hr.get("posSide") or _hr.get("direction") or _tr_side).lower()
+                                if _hr_side not in (_tr_side, "net", ""):
+                                    continue
+                                _matched_hist = _hr
+                                break
+                    except Exception:
+                        _matched_hist = None
+                _resolved_closed_at = timestamp_full
+                _resolved_close_px = _px_by_inst.get(_tr_inst) or None
+                _resolved_close_ts_ms = None
+                if isinstance(_matched_hist, dict):
+                    try:
+                        import datetime as _dt
+                        _u_raw = float(_matched_hist.get("uTime") or 0)
+                        if _u_raw > 0:
+                            _u_ms = int(_u_raw) if _u_raw > 1e11 else int(_u_raw * 1000)
+                            _entry_ts_raw = float(tr.get("entryTs") or 0)
+                            _entry_ms = int(_entry_ts_raw * 1000) if 0 < _entry_ts_raw < 1e11 else int(_entry_ts_raw)
+                            if _entry_ms <= 0 or _u_ms >= _entry_ms - 60_000:
+                                _bj = _dt.timezone(_dt.timedelta(hours=8))
+                                _resolved_closed_at = _dt.datetime.fromtimestamp(_u_ms / 1000.0, tz=_bj).strftime("%Y-%m-%d %H:%M:%S")
+                                _resolved_close_ts_ms = _u_ms
+                        _h_cpx = float(_matched_hist.get("closeAvgPx") or 0)
+                        if _h_cpx > 0:
+                            _resolved_close_px = _h_cpx
+                    except Exception:
+                        pass
                 try:
                     _ev_stale = build_close_evidence(
                         tracker=tr,
                         position_key=k,
                         exit_cause="exchange_closed",
-                        closed_at=timestamp_full,
+                        closed_at=_resolved_closed_at,
+                        exit_px=_resolved_close_px,
                     )
                     append_close_evidence(_ev_stale)
                     if isinstance(tr, dict) and tr.get("position_uid"):
                         try:
                             from astra_backend.trace_store import get_trace_store
                             _ev_sd = _ev_stale if isinstance(_ev_stale, dict) else {}
-                            _st_inst = str(tr.get("instId") or _ev_sd.get("inst_id") or "")
+                            _close_kwargs = {
+                                "close_cause": str(_ev_sd.get("exit_cause") or "exchange_closed"),
+                                "close_reason": str(_ev_sd.get("exit_cause_raw") or "exchange_closed"),
+                                "close_px": _resolved_close_px,
+                                "mfe_r": _ev_sd.get("mfe_r"),
+                                "mae_r": _ev_sd.get("mae_r"),
+                                "hwm": tr.get("highWaterMark"),
+                                "lwm": tr.get("lowWaterMark"),
+                            }
+                            if _resolved_close_ts_ms is not None:
+                                _close_kwargs["close_ts_ms"] = _resolved_close_ts_ms
                             get_trace_store().close_position_lifecycle(
                                 tr["position_uid"],
-                                close_cause=str(_ev_sd.get("exit_cause") or "exchange_closed"),
-                                close_reason=str(_ev_sd.get("exit_cause_raw") or "exchange_closed"),
-                                close_px=_px_by_inst.get(_st_inst) or None,
-                                mfe_r=_ev_sd.get("mfe_r"),
-                                mae_r=_ev_sd.get("mae_r"),
-                                hwm=tr.get("highWaterMark"),
-                                lwm=tr.get("lowWaterMark"),
+                                **_close_kwargs,
                             )
                         except Exception:
                             pass
                 except Exception:
                     pass
                 try:
-                    _tr_inst = str(tr.get("instId") or k.rsplit("_", 1)[0])
-                    _tr_side = str(tr.get("side") or (k.rsplit("_", 1)[1] if "_" in k else "")).lower()
                     _tr_ep = float(tr.get("entryPx") or 0.0)
                     _tr_cur = _px_by_inst.get(_tr_inst, 0.0)
                     _tr_stop_loss = (
@@ -76,26 +120,10 @@ def fetch_universe_and_manage_positions(*,
                             or ("short" in _tr_side and _tr_cur > _tr_ep)
                         )
                     )
-                    if not _tr_stop_loss and _tr_inst:
-                        try:
-                            import sys as _sys
-                            _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
-                            _okx = getattr(_aft_mod, "okx_rest", None) if _aft_mod is not None else None
-                            _hist_fn = getattr(_okx, "positions_history", None) if _okx is not None else None
-                            if callable(_hist_fn):
-                                _hist_rows = _hist_fn(inst_id=_tr_inst, limit=5) or []
-                                for _hr in _hist_rows:
-                                    if not isinstance(_hr, dict):
-                                        continue
-                                    _hr_side = str(_hr.get("posSide") or _hr.get("direction") or _tr_side).lower()
-                                    if _hr_side not in (_tr_side, "net", ""):
-                                        continue
-                                    _rpnl = float(_hr.get("realizedPnl") or _hr.get("pnl") or 0.0)
-                                    if _rpnl < 0:
-                                        _tr_stop_loss = True
-                                    break
-                        except Exception:
-                            pass
+                    if not _tr_stop_loss and isinstance(_matched_hist, dict):
+                        _rpnl = float(_matched_hist.get("realizedPnl") or _matched_hist.get("pnl") or 0.0)
+                        if _rpnl < 0:
+                            _tr_stop_loss = True
                     if _tr_stop_loss and _tr_inst and _tr_side in ("long", "short"):
                         import sys as _sys
                         _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")

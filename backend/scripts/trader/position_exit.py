@@ -236,10 +236,19 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             _init_sl = max(_init_sl, _plan_sl) if is_long else min(_init_sl, _plan_sl)
         entry_ts = opened_at if 0 < opened_at <= now_ts else now_ts
         initial_stop = _plan_sl if (_plan_sl > 0 and (_plan_sl < entry_px if is_long else _plan_sl > entry_px)) else _init_sl
+        _pos_lever = safe_float(
+            curr_pos.get("lever") or curr_pos.get("leverage") or _entry_plan.get("leverage")
+        )
+        _init_snap = (
+            _entry_plan.get("signal_snapshot")
+            if isinstance(_entry_plan.get("signal_snapshot"), dict)
+            else build_signal_snapshot(f)
+        )
         trackers[pos_key] = {
             "instId": inst_id,
             "name": name,
             "side": side_key_part,
+            **({"leverage": _pos_lever} if _pos_lever > 0 else {}),
             "policy_version": _policy_ver,
             "policy_hash": _policy_hash,
             **{key: _entry_plan[key] for key in ENTRY_STRATEGY_FIELDS if _entry_plan.get(key) is not None},
@@ -279,7 +288,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             # 建仓时冻结初始止损价作为 1R 分母基准，避免被后续移动止损改写
             "initialStopPx": initial_stop,
             "takeProfitPx": _init_tp,
-            "signal_snapshot": build_signal_snapshot(f),
+            "signal_snapshot": _init_snap,
             "stage_desc": "持有监控中"
         }
         record_signal_snapshot({
@@ -295,6 +304,9 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         })
 
     t = trackers[pos_key]
+    _live_lever = safe_float(curr_pos.get("lever") or curr_pos.get("leverage") or _entry_plan.get("leverage"))
+    if _live_lever > 0 and not safe_float(t.get("leverage")):
+        t["leverage"] = _live_lever
     if 0 < opened_at <= now_ts:
         prior_open = safe_float(t.get("entryTs"))
         # Some venues expose an update time via cTime; later fills must not reset the timer.

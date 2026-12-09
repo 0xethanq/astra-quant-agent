@@ -172,10 +172,13 @@ function formatExitReason(row: any): string {
   if (cause === 'breakeven' || cause.includes('保本平仓')) return t('dash.ledger.exitReasons.be');
   if (cause === 'ai_close' || cause.includes('AI 主动')) return t('dash.ledger.exitReasons.aiClose');
   if (cause === 'protection_fail' || cause.includes('保护失效')) return t('dash.ledger.exitReasons.protectionFail');
-  if (cause === 'exchange_closed') return Number(row.net_pnl || 0) > 0 ? t('dash.ledger.exitReasons.tp') : t('dash.ledger.exitReasons.sl');
   const raw = cleanReason(row.exit_reason);
   if (raw === '止盈推定' || raw.includes('止盈推定')) return t('dash.ledger.exitReasons.inferredTp');
   if (raw === '止损推定' || raw.includes('止损推定')) return t('dash.ledger.exitReasons.inferredSl');
+  if (cause === 'exchange_closed') {
+    if (raw && raw !== '--') return raw;
+    return Number(row.net_pnl || 0) > 0 ? t('dash.ledger.exitReasons.tp') : t('dash.ledger.exitReasons.sl');
+  }
   return raw;
 }
 
@@ -239,7 +242,10 @@ function obsToneCls(x: any): string {
 }
 
 function isScaleOutRow(row: any): boolean {
-  return Number(row?.scale_out_phase || 0) >= 1
+  if (row?.is_scale_out_leg === true) return true;
+  if (row?.is_scale_out_leg === false) return false;
+  const isHolding = String(row?.status || '').toLowerCase() === 'holding';
+  return (isHolding && Number(row?.scale_out_phase || 0) >= 1)
     || String(row?.exit_reason || '').includes('分批')
     || String(row?.side || '').includes('分批')
     || String(row?.action_type || '').includes('分批');
@@ -471,6 +477,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                       <span class="num font-mono font-semibold text-sm text-[var(--ink-strong)]">{{ x.inst }}</span>
                       <DirTag :dir="x.side" />
                       <span
+                        v-if="x.lever"
                         class="rounded px-1.5 py-0.5 text-3xs font-mono"
                         style="background-color: var(--surface-2); color: var(--ink-2)"
                       >
@@ -534,7 +541,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                   <td class="col-num font-mono text-[var(--ink-2)]">
                     <span class="whitespace-nowrap">{{ fmtNum(Math.abs(Number(x.fee) || 0), 2) }}</span>
                     <span
-                      v-if="Number(x.funding_fee || 0) !== 0"
+                      v-if="Math.abs(Number(x.funding_fee || 0)) >= 0.005"
                       class="block text-3xs whitespace-nowrap"
                       :class="Number(x.funding_fee) >= 0 ? 'text-[var(--up)]' : 'text-[var(--down)]'"
                     >

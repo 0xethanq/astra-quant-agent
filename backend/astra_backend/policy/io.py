@@ -30,6 +30,17 @@ def _atomic_write_json(file_path: Path, data: Any) -> None:
         tf.flush()
         os.fsync(tf.fileno())
         temp_name = tf.name
+    geteuid = getattr(os, "geteuid", None)
+    chown = getattr(os, "chown", None)
+    if callable(geteuid) and callable(chown):
+        try:
+            if geteuid() == 0:
+                ref = file_path if file_path.exists() else file_path.parent
+                st = os.stat(ref)
+                if st.st_uid != 0 or st.st_gid != 0:
+                    chown(temp_name, st.st_uid, st.st_gid)
+        except OSError:
+            pass
     os.replace(temp_name, file_path)
 
 

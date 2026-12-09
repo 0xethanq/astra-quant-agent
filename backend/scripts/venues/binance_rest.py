@@ -156,7 +156,8 @@ def _normalize_order_row(raw: Mapping[str, Any]) -> dict[str, Any]:
 
     side = str(raw.get("side") or "BUY").strip().lower()
     pside_raw = str(raw.get("positionSide") or "BOTH").strip().upper()
-    is_reduce = bool(raw.get("reduceOnly"))
+    is_hedge_close = (pside_raw == "LONG" and side == "sell") or (pside_raw == "SHORT" and side == "buy")
+    is_reduce = bool(raw.get("reduceOnly")) or bool(raw.get("closePosition")) or is_hedge_close
     if pside_raw in ("LONG", "SHORT"):
         pos_side = pside_raw.lower()
     elif is_reduce:
@@ -308,22 +309,37 @@ def orders_history(
     selected = _resolve_env(env)
     adapter = _adapter_for(selected)
     symbols = [_norm_inst(inst_id)] if inst_id else _pool_symbols()
-    per_sym_limit = max(20, int(limit or 100)) if inst_id else min(50, int(limit or 50))
+    lim = max(1, int(limit or 100))
+    per_sym_limit = max(20, lim) if inst_id else min(50, lim)
+    end_ms = int(after) if (after and str(after).isdigit()) else None
     rows: list[dict[str, Any]] = []
     for sym in symbols:
         if not sym:
             continue
         try:
+            kwargs: dict[str, Any] = {"symbol": sym, "limit": per_sym_limit, "env": selected}
+            if end_ms is not None:
+                kwargs["end_time"] = end_ms - 1
+            batch = adapter.fetch_orders_history(**kwargs)
+        except TypeError:
             batch = adapter.fetch_orders_history(symbol=sym, limit=per_sym_limit, env=selected)
         except Exception:
             if inst_id:
                 raise
             continue
-        rows.extend(_normalize_order_row(r) for r in batch if isinstance(r, Mapping))
+        for r in batch:
+            if not isinstance(r, Mapping):
+                continue
+            norm = _normalize_order_row(r)
+            if end_ms is not None:
+                u_ms = int(safe_float(norm.get("uTime") or norm.get("cTime"), 0.0))
+                if u_ms >= end_ms:
+                    continue
+            rows.append(norm)
     if state:
         rows = [r for r in rows if r.get("state") == state]
     rows.sort(key=lambda r: int(r.get("uTime") or 0), reverse=True)
-    return rows[: int(limit or 100)]
+    return rows[:lim]
 
 
 def fills(
@@ -397,6 +413,31 @@ def bills(
     return out
 
 
+def _fetch_symbol_leverage_map(adapter: BinanceAdapter, selected: OKXEnvironment) -> dict[str, float]:
+    """Best-effort fetch of configured symbol leverage from /fapi/v3/positionRisk (including flat symbols)."""
+    if not hasattr(adapter, "signed_request"):
+        return {}
+    try:
+        try:
+            raw_rows = adapter.signed_request("GET", "/fapi/v3/positionRisk", env=selected)
+        except BinanceAPIError as exc:
+            if exc.status == 404:
+                raw_rows = adapter.signed_request("GET", "/fapi/v2/positionRisk", env=selected)
+            else:
+                return {}
+    except Exception:
+        return {}
+    lev_map: dict[str, float] = {}
+    for row in raw_rows if isinstance(raw_rows, list) else []:
+        if not isinstance(row, Mapping):
+            continue
+        sym = str(row.get("symbol") or "").strip().upper()
+        lev = safe_float(row.get("leverage"), 0.0)
+        if sym and lev > 0:
+            lev_map[sym] = lev
+    return lev_map
+
+
 def positions_history(
     *,
     inst_type: str = "SWAP",
@@ -406,7 +447,13 @@ def positions_history(
     before: str | None = None,
     env: OKXEnvironment | None = None,
 ) -> list[dict[str, Any]]:
-    """Reconstruct closed-position records from Binance ``/fapi/v1/userTrades`` fills."""
+    """Reconstruct closed-position records from Binance ``/fapi/v1/userTrades`` fills.
+
+    Uses chronological FIFO lot reconstruction across BOTH opening (realizedPnl == 0)
+    and closing fills so each closed record gets its real ``cTime`` (open timestamp),
+    real ``open_fee`` + ``close_fee``, partial-close flag, and merges simultaneous
+    multi-leg protective closes within a 3-second window into a single exit event.
+    """
     selected = _resolve_env(env)
     adapter = _adapter_for(selected)
     end_ms = int(after) if (after and str(after).isdigit()) else None
@@ -428,14 +475,16 @@ def positions_history(
                 seen_syms.append(sym)
         symbols = seen_syms
 
-    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    leverage_by_symbol = _fetch_symbol_leverage_map(adapter, selected)
+
+    events: list[dict[str, Any]] = []
     for sym in symbols:
         if not sym:
             continue
         try:
             trades = adapter.fetch_user_trades(
                 symbol=sym,
-                limit=min(500, max(int(limit or 100) * 3, 100)),
+                limit=min(500, max(int(limit or 100) * 5, 200)),
                 end_time=(end_ms - 1) if end_ms else None,
                 env=selected,
             )
@@ -443,49 +492,139 @@ def positions_history(
             if inst_id:
                 raise
             continue
-        for tr in trades:
-            rpnl = safe_float(tr.get("realizedPnl"), 0.0)
-            if abs(rpnl) <= 1e-12:
-                continue
+
+        # Sort chronologically so FIFO opening lots precede their closing fills.
+        sorted_trades = sorted(
+            (t for t in (trades or []) if isinstance(t, Mapping)),
+            key=lambda tr: (int(safe_float(tr.get("time"), 0.0)), int(safe_float(tr.get("id"), 0.0))),
+        )
+
+        # FIFO open lots per direction ("long" / "short")
+        open_lots: dict[str, list[dict[str, Any]]] = {"long": [], "short": []}
+        order_buckets: dict[tuple[str, str], dict[str, Any]] = {}
+        order_sequence: list[tuple[str, str]] = []
+
+        for tr in sorted_trades:
             ts_ms = int(safe_float(tr.get("time"), 0.0))
-            if end_ms is not None and ts_ms >= end_ms:
-                continue
-            oid = str(tr.get("orderId") or tr.get("id") or ts_ms)
-            symbol = str(tr.get("symbol") or sym)
-            key = (symbol, oid)
             qty = abs(safe_float(tr.get("qty"), 0.0))
             px = safe_float(tr.get("price"), 0.0)
-            comm = -abs(safe_float(tr.get("commission"), 0.0))
+            rpnl = safe_float(tr.get("realizedPnl"), 0.0)
+            comm_abs = abs(safe_float(tr.get("commission"), 0.0))
             pside_raw = str(tr.get("positionSide") or "BOTH").strip().upper()
             side_raw = str(tr.get("side") or "").strip().upper()
+            symbol = str(tr.get("symbol") or sym).strip().upper()
+
+            if abs(rpnl) <= 1e-12:
+                # Opening fill: track in FIFO lot queue for real cTime & open_fee attribution.
+                if qty > 1e-12:
+                    if pside_raw in ("LONG", "SHORT"):
+                        open_dir = pside_raw.lower()
+                    else:
+                        open_dir = "long" if side_raw == "BUY" else "short"
+                    open_lots[open_dir].append({
+                        "qty": qty,
+                        "px": px,
+                        "ts": ts_ms,
+                        "fee_rem": comm_abs,
+                    })
+                continue
+
+            if end_ms is not None and ts_ms >= end_ms:
+                continue
+
             if pside_raw in ("LONG", "SHORT"):
                 direction = pside_raw.lower()
             else:
                 # One-Way mode: closing a long sells; closing a short buys
                 direction = "long" if side_raw == "SELL" else "short"
 
-            bucket = grouped.setdefault(
-                key,
-                {
+            # Consume FIFO lots to recover true open timestamp & pro-rata open commission.
+            lot_queue = open_lots[direction]
+            need = qty
+            consumed_open_ts = 0
+            consumed_open_fee = 0.0
+            while need > 1e-12 and lot_queue:
+                lot = lot_queue[0]
+                if consumed_open_ts == 0 and lot["ts"] > 0:
+                    consumed_open_ts = int(lot["ts"])
+                lot_q = float(lot["qty"])
+                if lot_q <= need + 1e-12:
+                    consumed_open_fee += float(lot["fee_rem"])
+                    need = max(0.0, need - lot_q)
+                    lot_queue.pop(0)
+                else:
+                    frac = need / lot_q
+                    fee_part = float(lot["fee_rem"]) * frac
+                    consumed_open_fee += fee_part
+                    lot["fee_rem"] = max(0.0, float(lot["fee_rem"]) - fee_part)
+                    lot["qty"] = lot_q - need
+                    need = 0.0
+            rem_after = sum(float(l["qty"]) for l in lot_queue)
+            is_partial_now = rem_after > max(1e-8, qty * 0.01)
+
+            oid = str(tr.get("orderId") or tr.get("id") or ts_ms)
+            bkey = (direction, oid)
+            if bkey not in order_buckets:
+                order_buckets[bkey] = {
                     "symbol": symbol,
                     "order_id": oid,
+                    "order_ids": [oid],
                     "direction": direction,
                     "qty": 0.0,
                     "quote": 0.0,
                     "realized_pnl": 0.0,
-                    "fee": 0.0,
+                    "open_fee": 0.0,
+                    "close_fee": 0.0,
+                    "lot_open_ts": consumed_open_ts,
                     "min_ts": ts_ms,
                     "max_ts": ts_ms,
-                },
-            )
+                    "is_partial_close": is_partial_now,
+                }
+                order_sequence.append(bkey)
+            bucket = order_buckets[bkey]
             bucket["qty"] += qty
             bucket["quote"] += qty * px
             bucket["realized_pnl"] += rpnl
-            bucket["fee"] += comm
+            bucket["open_fee"] += consumed_open_fee
+            bucket["close_fee"] += comm_abs
+            bucket["is_partial_close"] = is_partial_now
+            if consumed_open_ts > 0 and (bucket["lot_open_ts"] == 0 or consumed_open_ts < bucket["lot_open_ts"]):
+                bucket["lot_open_ts"] = consumed_open_ts
             if ts_ms < bucket["min_ts"]:
                 bucket["min_ts"] = ts_ms
             if ts_ms > bucket["max_ts"]:
                 bucket["max_ts"] = ts_ms
+
+        # Merge simultaneous multi-leg close orders of the same position within <= 3s window
+        sym_events = sorted(order_buckets.values(), key=lambda it: (str(it["direction"]), int(it["min_ts"])))
+        merged_sym: list[dict[str, Any]] = []
+        for ev in sym_events:
+            if merged_sym:
+                prev = merged_sym[-1]
+                same_dir = prev["direction"] == ev["direction"]
+                same_lot = (
+                    prev["lot_open_ts"] == ev["lot_open_ts"]
+                    or prev["lot_open_ts"] == 0
+                    or ev["lot_open_ts"] == 0
+                )
+                near_ts = abs(int(ev["min_ts"]) - int(prev["max_ts"])) <= 3000
+                if same_dir and same_lot and near_ts:
+                    prev["qty"] += ev["qty"]
+                    prev["quote"] += ev["quote"]
+                    prev["realized_pnl"] += ev["realized_pnl"]
+                    prev["open_fee"] += ev["open_fee"]
+                    prev["close_fee"] += ev["close_fee"]
+                    if ev["lot_open_ts"] > 0 and (prev["lot_open_ts"] == 0 or ev["lot_open_ts"] < prev["lot_open_ts"]):
+                        prev["lot_open_ts"] = ev["lot_open_ts"]
+                    prev["min_ts"] = min(prev["min_ts"], ev["min_ts"])
+                    prev["max_ts"] = max(prev["max_ts"], ev["max_ts"])
+                    prev["is_partial_close"] = ev["is_partial_close"]
+                    for oid in ev["order_ids"]:
+                        if oid not in prev["order_ids"]:
+                            prev["order_ids"].append(oid)
+                    continue
+            merged_sym.append(ev)
+        events.extend(merged_sym)
 
     funding_by_symbol: dict[str, list[tuple[int, float]]] = {}
     try:
@@ -503,24 +642,25 @@ def positions_history(
     except Exception:
         funding_by_symbol = {}
 
-    grouped_list = sorted(grouped.values(), key=lambda it: (str(it["symbol"]), int(it["max_ts"])))
+    events.sort(key=lambda it: (str(it["symbol"]), int(it["max_ts"])))
     funding_by_key: dict[tuple[str, str], float] = {}
     prev_close_by_sym: dict[str, int] = {}
-    for item in grouped_list:
+    for item in events:
         sym = str(item["symbol"]).upper()
         u_ms = int(item["max_ts"])
-        c_ms = int(item["min_ts"])
-        win_start = prev_close_by_sym.get(sym, c_ms - 8 * 3600 * 1000)
+        lot_open = int(item.get("lot_open_ts") or 0)
+        fallback_start = prev_close_by_sym.get(sym, int(item["min_ts"]) - 8 * 3600 * 1000)
+        win_start = max(lot_open, prev_close_by_sym.get(sym, 0)) if lot_open > 0 else fallback_start
         ff_sum = sum(
             amt
             for f_ts, amt in funding_by_symbol.get(sym, ())
             if win_start < f_ts <= u_ms
         )
-        funding_by_key[(str(item["symbol"]), str(item["order_id"]))] = ff_sum
+        funding_by_key[(sym, str(item["order_id"]))] = ff_sum
         prev_close_by_sym[sym] = u_ms
 
     out: list[dict[str, Any]] = []
-    for item in grouped.values():
+    for item in events:
         qty = item["qty"]
         close_px = (item["quote"] / qty) if qty > 0 else 0.0
         rpnl = item["realized_pnl"]
@@ -531,28 +671,42 @@ def positions_history(
                 open_px = max(0.0, close_px + (rpnl / qty))
         else:
             open_px = 0.0
-        u_ms = item["max_ts"]
-        c_ms = item["min_ts"]
-        ff_val = funding_by_key.get((str(item["symbol"]), str(item["order_id"])), 0.0)
+        u_ms = int(item["max_ts"])
+        lot_open = int(item.get("lot_open_ts") or 0)
+        c_ms = lot_open if lot_open > 0 else int(item["min_ts"])
+        open_fee = round(float(item["open_fee"]), 6)
+        close_fee = round(float(item["close_fee"]), 6)
+        total_fee = -(open_fee + close_fee)
+        ff_val = funding_by_key.get((str(item["symbol"]).upper(), str(item["order_id"])), 0.0)
+        sym_lev = leverage_by_symbol.get(str(item["symbol"]).upper(), 0.0)
         out.append({
             "posId": f"{item['symbol']}_{item['order_id']}_{u_ms}",
             "instId": item["symbol"],
             "direction": item["direction"],
             "posSide": item["direction"],
+            "lever": _fmt_num(sym_lev) if sym_lev > 0 else "",
             "openAvgPx": _fmt_num(round(open_px, 6)) if open_px > 0 else "0",
             "closeAvgPx": _fmt_num(round(close_px, 6)) if close_px > 0 else "0",
             "closeTotalPos": _fmt_num(qty),
             "realizedPnl": _fmt_num(round(rpnl, 6)),
-            "fee": _fmt_num(round(item["fee"], 6)),
+            "openFee": _fmt_num(open_fee) if lot_open > 0 else "",
+            "closeFee": _fmt_num(close_fee),
+            "fee": _fmt_num(round(total_fee, 6)),
             "fundingFee": _fmt_num(round(ff_val, 6)),
             "cTime": str(c_ms),
             "uTime": str(u_ms),
+            "isPartialClose": bool(item.get("is_partial_close")),
             "_raw": {
                 "orderId": item["order_id"],
+                "orderIds": list(item["order_ids"]),
                 "symbol": item["symbol"],
                 "qty": qty,
                 "realizedPnl": rpnl,
-                "commission": item["fee"],
+                "openFee": open_fee if lot_open > 0 else None,
+                "closeFee": close_fee,
+                "commission": total_fee,
+                "openTimeEstimated": lot_open <= 0,
+                "isPartialClose": bool(item.get("is_partial_close")),
             },
         })
     out.sort(key=lambda r: int(r.get("uTime") or 0), reverse=True)

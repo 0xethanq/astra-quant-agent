@@ -41,6 +41,46 @@ def _liq_row_to_okx_shape(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
+def fetch_gate_taker_volume(
+    inst_id: str,
+    period: str = "5m",
+    limit: int = 12,
+    *,
+    timeout: float = 4.0,
+) -> Optional[List[List[str]]]:
+    """Fetch Gate ``/api/v4/futures/usdt/contract_stats`` normalized as OKX ``[ts, sellVol, buyVol]`` rows."""
+    contract = _mds._gate_contract(inst_id)
+    if not contract:
+        return None
+    p_low = str(period or "5m").strip().lower()
+    gate_interval = "1h" if p_low == "1h" else p_low
+    rows = _mds._gate_public_get(
+        "/api/v4/futures/usdt/contract_stats",
+        params={"contract": contract, "interval": gate_interval, "limit": limit},
+        timeout=timeout,
+    )
+    if not isinstance(rows, list) or not rows:
+        return None
+    valid = [r for r in rows if isinstance(r, dict)]
+    valid.sort(key=lambda r: safe_float(r.get("time"), 0.0), reverse=True)
+    out: List[List[str]] = []
+    for row in valid:
+        t_raw = safe_float(row.get("time"), 0.0)
+        ts_ms = int(t_raw if t_raw > 1e12 else t_raw * 1000)
+        if ts_ms <= 0:
+            continue
+        buy_v = safe_float(row.get("long_taker_size"), 0.0)
+        sell_v = safe_float(row.get("short_taker_size"), 0.0)
+        if buy_v <= 0 and sell_v <= 0:
+            lsr = safe_float(row.get("lsr_taker"), 0.0)
+            if lsr > 0:
+                buy_v, sell_v = lsr, 1.0
+            else:
+                continue
+        out.append([str(ts_ms), f"{sell_v:.2f}", f"{buy_v:.2f}"])
+    return out or None
+
+
 def fetch_gate_derivatives_snapshot(
     ccy: str,
     inst_id: str,

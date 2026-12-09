@@ -811,6 +811,11 @@ def execute_entry_scan(*,
                         _venue_ctx["tick_size"] = f.get("tickSz")
                         if not is_scale_in and entry_plan:
                             _venue_ctx["entry_plan"] = dict(entry_plan)
+                        try:
+                            from scripts.trader.signal_snapshot import build_signal_snapshot as _build_entry_snap
+                            _venue_ctx["signal_snapshot"] = _build_entry_snap(f)
+                        except Exception:
+                            pass
                         if guard is not None:
                             _venue_ctx["entry_guard"] = guard
                         if range_plan:
@@ -1003,6 +1008,11 @@ def execute_entry_scan(*,
                         _venue_ctx["tick_size"] = f.get("tickSz")
                         if not is_scale_in and entry_plan:
                             _venue_ctx["entry_plan"] = dict(entry_plan)
+                        try:
+                            from scripts.trader.signal_snapshot import build_signal_snapshot as _build_entry_snap
+                            _venue_ctx["signal_snapshot"] = _build_entry_snap(f)
+                        except Exception:
+                            pass
                         if guard is not None:
                             _venue_ctx["entry_guard"] = guard
                         if range_plan:

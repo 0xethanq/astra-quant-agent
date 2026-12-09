@@ -347,15 +347,7 @@ def execute_scale_out_if_eligible(
         except Exception as exc:
             print(f"[Scale-Out] {inst_id} 保本止损更新异常: {exc}")
 
-    if remaining_sz > 0 and ensure_cloud_position_protection:
-        try:
-            ensure_cloud_position_protection(
-                inst_id, pos_side, remaining_sz, take_profit_px, breakeven_sl, px_prec=px_prec
-            )
-        except Exception as oco_exc:
-            print(f"[Scale-Out] 剩余仓位云端保护更新异常: {oco_exc}")
-
-    # 7. 更新本地状态机与账本
+    # 7. 先推进本地分批状态机（防止下方余仓保护误重新拆双腿）
     t["scale_out_phase"] = 1
     t["scale_out_tp"] = None
     t["currentSz"] = remaining_sz
@@ -363,6 +355,14 @@ def execute_scale_out_if_eligible(
     t["scale_count"] = 999  # 永久互斥锁定金字塔加仓
     t["stage_desc"] = (f"已分批止盈{ratio*100:.0f}% (余仓保证金 ~{_margin_of(remaining_sz):.2f}U"
                        f" · 保本止损 {breakeven_sl})")
+
+    if remaining_sz > 0 and ensure_cloud_position_protection:
+        try:
+            ensure_cloud_position_protection(
+                inst_id, pos_side, remaining_sz, take_profit_px, breakeven_sl, px_prec=px_prec
+            )
+        except Exception as oco_exc:
+            print(f"[Scale-Out] 剩余仓位云端保护更新异常: {oco_exc}")
 
     # 8. 记录平仓台账与通知
     realized_pnl = close_sz * ct_val * (exit_px - entry_px if is_long else entry_px - exit_px)
@@ -470,23 +470,6 @@ def _finalize_scale_out_after_leg_fill(
     _sl_safe_side = cur_px <= 0 or ((breakeven_sl < cur_px) if is_long else (breakeven_sl > cur_px))
     effective_sl = breakeven_sl if _sl_safe_side else float(t.get("trailingStopPx") or t.get("initialStopPx") or breakeven_sl)
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
-    if ensure_cloud_position_protection and take_profit_px > 0:
-        try:
-            ensure_cloud_position_protection(inst_id, pos_side, pos_sz, take_profit_px, effective_sl, px_prec=px_prec)
-        except Exception as exc:
-            print(f"[Scale-Out] 腿成交后云端保护更新异常: {exc}")
-
-    # 余仓止损同步：仅在安全侧时将止损触发价同步推进至保本位
-    if okx_rest and _sl_safe_side:
-        try:
-            from scripts.trader.cloud_protection import sync_cloud_algo_stop
-            sync_cloud_algo_stop(
-                inst_id, pos_side, breakeven_sl,
-                reason="首批止盈后余仓移损保本", okx_rest=okx_rest, tracker=t,
-            )
-        except Exception as sync_exc:
-            print(f"[Scale-Out] 腿成交后余仓云端保本止损修改异常: {sync_exc}")
-
     t["scale_out_phase"] = 1
     t["scale_out_tp"] = None
     t["currentSz"] = pos_sz
@@ -495,6 +478,60 @@ def _finalize_scale_out_after_leg_fill(
     t["scale_count"] = 999
     t["stage_desc"] = (f"已分批止盈{ratio*100:.0f}% (交易所侧腿成交 · 余仓保证金 "
                        f"~{round(pos_sz * _cv * cur_px / _lever, 2)}U · 保本止损 {breakeven_sl})")
+
+    # 非原生 OCO 场所（如 Binance/Gate）在 TP1 腿成交后，其配对 SL1 腿可能残留形成超额多条 SL；
+    # 先为余仓挂新单腿保护再清理全部旧腿，杜绝并发多条 SL 同毫秒触发拆单。
+    old_leg_algo_ids: List[str] = []
+    if okx_rest and hasattr(okx_rest, "pending_algo_orders"):
+        try:
+            _existing_algos = okx_rest.pending_algo_orders(inst_id) or []
+            old_leg_algo_ids = [
+                str(o.get("algoId") or "")
+                for o in _existing_algos
+                if isinstance(o, dict)
+                and str(o.get("posSide", "net")).lower() in (pos_side, "net")
+                and o.get("algoId")
+            ]
+        except Exception:
+            old_leg_algo_ids = []
+
+    _replaced_cleanly = False
+    if okx_rest and take_profit_px > 0 and len(old_leg_algo_ids) > 1 and hasattr(okx_rest, "place_algo_oco"):
+        try:
+            close_side = "sell" if is_long else "buy"
+            replacement = okx_rest.place_algo_oco(
+                inst_id, close_side, f"{pos_sz:g}", pos_side=pos_side, td_mode="cross",
+                tp_trigger_px=take_profit_px, tp_ord_px="-1",
+                sl_trigger_px=effective_sl, sl_ord_px="-1",
+                reduce_only=True, cxl_on_close_pos=True,
+            )
+            new_id = _extract_new_algo_id(replacement, "")
+            prev_parts = {part for oid in old_leg_algo_ids for part in oid.split("|")}
+            if new_id and prev_parts.isdisjoint(new_id.split("|")):
+                _replaced_cleanly = True
+                try:
+                    okx_rest.cancel_algo_orders(old_leg_algo_ids[:10], inst_id=inst_id)
+                except Exception as cxl_exc:
+                    print(f"[Scale-Out] 清理 {inst_id} 残留旧腿异常: {cxl_exc}")
+        except Exception as rep_exc:
+            print(f"[Scale-Out] 腿成交后单腿重建保护异常（回落原路径）: {rep_exc}")
+
+    if not _replaced_cleanly and ensure_cloud_position_protection and take_profit_px > 0:
+        try:
+            ensure_cloud_position_protection(inst_id, pos_side, pos_sz, take_profit_px, effective_sl, px_prec=px_prec)
+        except Exception as exc:
+            print(f"[Scale-Out] 腿成交后云端保护更新异常: {exc}")
+
+    # 余仓止损同步：仅在安全侧时将止损触发价同步推进至保本位
+    if not _replaced_cleanly and okx_rest and _sl_safe_side:
+        try:
+            from scripts.trader.cloud_protection import sync_cloud_algo_stop
+            sync_cloud_algo_stop(
+                inst_id, pos_side, breakeven_sl,
+                reason="首批止盈后余仓移损保本", okx_rest=okx_rest, tracker=t,
+            )
+        except Exception as sync_exc:
+            print(f"[Scale-Out] 腿成交后余仓云端保本止损修改异常: {sync_exc}")
 
     msg = (f"[{name}] 🎯 首批止盈腿已在交易所成交（{ratio*100:.0f}% · 约 "
            f"{close_sz:g} 张），锁定盈利 +{realized_pnl:.2f}U；"

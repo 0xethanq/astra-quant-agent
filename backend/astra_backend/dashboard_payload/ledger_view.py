@@ -33,19 +33,32 @@ SNAPSHOT_MAX_POST_FILL_LAG_SECONDS = 1200
 SIDE_ALIASES = {"多": "long", "空": "short", "long": "long", "short": "short"}
 
 
+from astra_backend.exchanges.base import canonical_base as _canonical_base
+
+
 def _factor_snapshot_for(data_dir: str, inst_raw: str):
-    """从现行 7 梯队因子快照读取开仓证据兜底数据。"""
+    """从现行 7 梯队因子快照读取开仓证据兜底数据（跨 OKX / Gate / Binance 统一基名对齐）。"""
     path = os.path.join(data_dir, "factor_library_snapshot.json")
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
     except Exception:
         return None
-    want = {str(inst_raw or "").strip(), f"{str(inst_raw or '').strip()}-USDT-SWAP"}
+    raw_clean = str(inst_raw or "").strip()
+    base = _canonical_base(raw_clean) or raw_clean
+    want = {
+        raw_clean,
+        base,
+        f"{base}-USDT-SWAP",
+        f"{base}_USDT",
+        f"{base}USDT",
+    }
     for item in (data.get("instruments") or []):
         if not isinstance(item, dict):
             continue
-        if item.get("name") in want or item.get("instId") in want:
+        item_name = str(item.get("name") or "").strip()
+        item_id = str(item.get("instId") or "").strip()
+        if item_name in want or item_id in want or _canonical_base(item_id) == base:
             blocks = {k: v for k, v in item.items()
                       if isinstance(v, dict) and k in (
                           "trend_momentum", "volume_money_flow", "microstructure",
@@ -213,9 +226,16 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
                     break
             if not snap and _t.get("status") == "holding":
                 inst_raw = str(_t.get("inst") or "")
+                base = _canonical_base(inst_raw) or inst_raw
                 raw_side = str(_t.get("side") or "").strip()
                 side_str = "long" if raw_side in ("多", "long") else "short"
-                for pos_k in (f"{inst_raw}_{side_str}", f"{inst_raw}-USDT-SWAP_{side_str}"):
+                for pos_k in (
+                    f"{inst_raw}_{side_str}",
+                    f"{base}_{side_str}",
+                    f"{base}-USDT-SWAP_{side_str}",
+                    f"{base}_USDT_{side_str}",
+                    f"{base}USDT_{side_str}",
+                ):
                     tr = trackers.get(pos_k)
                     if isinstance(tr, dict) and tr.get("signal_snapshot"):
                         snap = tr["signal_snapshot"]
