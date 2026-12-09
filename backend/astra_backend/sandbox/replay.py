@@ -188,6 +188,7 @@ def dispatch_sandbox_signals(
             expires_at_ms=sig.get("expires_at_ms"),
             max_hold_ms=sig.get("max_hold_ms"),
             entry_regime=sig.get("entry_regime"),
+            playbook=sig.get("playbook"),
         )
         action_key = "STAGE5_REEVAL_ENTRY" if entries_only else "ENTRY_ORDER"
         action_counts[action_key] = action_counts.get(action_key, 0) + 1

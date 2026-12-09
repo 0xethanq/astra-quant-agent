@@ -13,7 +13,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "astra_backend"))
 from deployment_updates import (  # noqa: E402
-    EDITIONS, fetch_manifest, notes_url, official_repository, parse_manifest, valid_commit, version_key,
+    EDITIONS, fetch_manifest, infer_release_epoch, notes_url, official_repository,
+    parse_manifest, release_version_key, valid_commit, version_key,
 )
 
 
@@ -106,7 +107,10 @@ def new_manifest(args: argparse.Namespace, previous: bytes | None) -> bytes:
     current = manifest.release if manifest else None
     withdrawn = set(manifest.withdrawn if manifest else ())
     if args.operation == "publish":
-        if args.version in withdrawn or (current and version_key(args.version) < version_key(current.version)):
+        target_epoch = infer_release_epoch(args.version)
+        if args.version in withdrawn or (
+            current and release_version_key(args.version, target_epoch) < release_version_key(current.version, current.epoch)
+        ):
             raise ValueError("Publishing requires an eligible version at or above the current stable release")
         if current and current.version == args.version and current.commit != args.commit:
             raise ValueError("A stable version cannot be assigned a different commit")
@@ -131,18 +135,21 @@ def new_manifest(args: argparse.Namespace, previous: bytes | None) -> bytes:
         commit = None
         release = None
         if version:
-            if version_key(version) >= version_key(args.version) or version in withdrawn:
+            if release_version_key(version) >= release_version_key(args.version, current.epoch) or version in withdrawn:
                 raise ValueError("The fallback must be an older, non-withdrawn release")
             commit = tag_commit(tag)
             if not valid_commit(commit):
                 raise ValueError("The fallback must have an official release tag")
             check_candidate(repo, version, commit)
             release = release_details(repo, tag)
+    manifest_epoch = infer_release_epoch(version) if version else None
     payload = json.dumps({
-        "schema_version": 1, "edition": args.edition, "version": version, "tag": tag, "commit": commit,
+        "schema_version": 1, "edition": args.edition,
+        **({"epoch": manifest_epoch} if manifest_epoch is not None else {}),
+        "version": version, "tag": tag, "commit": commit,
         "published_at": release["publishedAt"] if release else None,
         "notes_url": notes_url(args.edition, version) if release else None,
-        "withdrawn": sorted(withdrawn, key=version_key),
+        "withdrawn": sorted(withdrawn, key=release_version_key),
     }, indent=2).encode() + b"\n"
     parse_manifest(payload, args.edition)
     return payload

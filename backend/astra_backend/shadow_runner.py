@@ -283,8 +283,179 @@ def _evaluate_shadow_decisions(
     from scripts.order_risk import validate_quote_geometry_and_rr
 
     mode = str(version.get("mode") or "llm_portfolio_v2")
+    is_v3 = mode in {"candidate_portfolio_v3", "quant_pure"}
     is_v2 = mode == "llm_portfolio_v2" or version.get("schema_version") == PORTFOLIO_V2_SCHEMA_VERSION
     shadow_actions: Dict[str, str] = {}
+
+    if is_v3:
+        from astra_backend.playbook_registry import effective_playbook_policy
+        from scripts.brain.portfolio_allocator import allocate_portfolio_v3
+        from scripts.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+        from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
+
+        list_prot = getattr(adapter, "list_protective_orders", None)
+        prot_legs = list_prot() if callable(list_prot) else []
+        stops = {
+            (leg["base"], leg["pos_side"]): leg["sl_trigger_px"]
+            for leg in prot_legs
+            if leg.get("state") == "live" and leg.get("sl_trigger_px")
+        }
+        pkg_by_inst = {str(p.get("instId") or ""): p for p in packages if p.get("instId")}
+        enriched = _enrich_positions_for_v2(live, owned, pkg_by_inst, stops)
+        pb_policy = effective_playbook_policy(version)
+        bundle = evaluate_rule_pool_bundle(
+            list(packages),
+            rules=version.get("rules"),
+            min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
+            max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
+            entry_policy=str(version.get("entry_policy") or "original"),
+            as_of_ms=now_ms,
+            include_range_repricing=bool(version.get("include_range_repricing")),
+            allow_experimental=bool(version.get("allow_experimental_playbooks")),
+            open_positions=enriched,
+            playbook_policy=pb_policy,
+        )
+        btc_pkg = pkg_by_inst.get(next((k for k in pkg_by_inst if k.startswith("BTC")), ""), {})
+        btc_ret_14d = float((btc_pkg.get("features_4h") or {}).get("ret_14d_pct") or 0.0)
+        veto_mode = str(version.get("veto_mode") or "llm").strip().lower()
+        has_close = any(
+            r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
+            for r in (bundle.reevals or ())
+        )
+        need_llm = (
+            mode == "candidate_portfolio_v3"
+            and veto_mode != "deterministic"
+            and (len(bundle.candidates) > 0 or has_close)
+        )
+        veto_reviews: Optional[Dict[str, Dict[str, Any]]] = None
+        position_reviews: Optional[Dict[str, Dict[str, Any]]] = None
+        macro_assessment = ""
+        if need_llm:
+            runtime = {"model": f"shadow-{mode}"} if llm_call_fn is not None else resolve_strategy_model(version)
+            sides = {str(p.get("instId")): live[p["name"]]["side"] for p in packages if p.get("name") in live}
+            v_sys, v_usr = build_v3_veto_prompts(bundle.candidates, bundle.reevals, packages, sides, btc_ret_14d, str(now_ms))
+            raw_v = _model_decisions(
+                [{"role": "system", "content": v_sys}, {"role": "user", "content": v_usr}],
+                runtime,
+                warehouse,
+                schema_version=mode,
+                cache_meta={"shadow": True, "version_id": version.get("id")},
+                llm_call_fn=llm_call_fn,
+                usage_tracker=usage_tracker,
+                max_total_tokens=max_total_tokens,
+                max_cost_usd=max_cost_usd,
+            )
+            sanitized = parse_v3_veto_response(
+                raw_v if isinstance(raw_v, dict) else {},
+                bundle.candidates,
+                fail_closed=not bool(raw_v),
+            )
+            veto_reviews = dict(sanitized.get("veto_reviews") or {})
+            position_reviews = dict(sanitized.get("position_reviews") or {})
+            macro_assessment = str(sanitized.get("macro_assessment") or "")
+
+        allocated = allocate_portfolio_v3(
+            bundle=bundle,
+            packages=packages,
+            live_positions=enriched,
+            pending_orders=_list_open_orders(adapter),
+            equity_usdt=adapter.equity,
+            free_margin_usdt=getattr(adapter, "free_margin", None),
+            risk=risk,
+            playbook_policy=pb_policy,
+            veto_reviews=veto_reviews,
+            position_reviews=position_reviews,
+            strategy_mode=mode,
+            instrument_specs=specs,
+            stops_by_key=stops,
+            cadence_ms=cadence_ms,
+            timestamp_ms=now_ms,
+            macro_assessment=macro_assessment,
+        )
+        signals: List[Dict[str, Any]] = []
+        for pm in allocated.get("position_management") or []:
+            if str(pm.get("action") or "").upper() != "CLOSE_MARKET":
+                continue
+            iid = str(pm.get("instId") or "")
+            base = canonical_base(iid)
+            lp = live.get(base) or {}
+            if lp:
+                shadow_actions[iid] = "CLOSE_MARKET"
+                signals.append({
+                    "symbol": iid,
+                    "action": "CLOSE_MARKET",
+                    "pos_side": lp.get("side"),
+                    "reversal_watch": bool(pm.get("reversal_watch")),
+                    "exit_reason": str(pm.get("reason") or "THESIS_INVALIDATED")[:80],
+                })
+        for ord_sig in allocated.get("orders") or []:
+            iid = str(ord_sig.get("symbol") or "")
+            base = canonical_base(iid)
+            act = str(ord_sig.get("action") or "BUY_LONG")
+            shadow_actions[iid] = act
+            atr_val = float(ord_sig.get("atr") or 0.0)
+            dist = atr_val * float(ord_sig.get("trail_atr_mult") or 3.0)
+            if dist > 0:
+                owned[base] = {"watermark": float(ord_sig.get("price") or 0.0), "distance": dist}
+            signals.append(ord_sig)
+        for iid, d_row in (allocated.get("decisions") or {}).items():
+            shadow_actions.setdefault(iid, str((d_row or {}).get("action") or "WAIT"))
+
+        def _stage5_v3_reeval(closed_watches: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            watched_ids = {str(w.get("instId") or w.get("symbol") or "") for w in closed_watches}
+            watched_ids.discard("")
+            if not watched_ids:
+                return []
+            sub_pkgs = [p for p in packages if str(p.get("instId") or "") in watched_ids]
+            if not sub_pkgs:
+                return []
+            live_now = {p["base"]: p for p in adapter.positions()}
+            lp_fn = getattr(adapter, "list_protective_orders", None)
+            cur_legs = lp_fn() if callable(lp_fn) else []
+            cur_stops = {(l["base"], l["pos_side"]): l["sl_trigger_px"] for l in cur_legs if l.get("state") == "live" and l.get("sl_trigger_px")}
+            sub_bundle = evaluate_rule_pool_bundle(
+                sub_pkgs,
+                rules=version.get("rules"),
+                min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
+                max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
+                entry_policy=str(version.get("entry_policy") or "original"),
+                as_of_ms=now_ms,
+                include_range_repricing=bool(version.get("include_range_repricing")),
+                allow_experimental=bool(version.get("allow_experimental_playbooks")),
+                open_positions=_enrich_positions_for_v2(live_now, owned, pkg_by_inst, cur_stops),
+                playbook_policy=pb_policy,
+            )
+            sub_veto: Dict[str, Dict[str, Any]] = {}
+            if mode == "candidate_portfolio_v3" and veto_mode != "deterministic" and sub_bundle.candidates:
+                runtime_sub = {"model": f"shadow-{mode}"} if llm_call_fn is not None else resolve_strategy_model(version)
+                s_sys, s_usr = build_v3_veto_prompts(sub_bundle.candidates, sub_bundle.reevals, sub_pkgs, {}, 0.0, str(now_ms))
+                r2 = _model_decisions(
+                    [{"role": "system", "content": s_sys}, {"role": "user", "content": s_usr}],
+                    runtime_sub, warehouse, schema_version=mode,
+                    cache_meta={"shadow": True, "stage5": True, "version_id": version.get("id")},
+                    llm_call_fn=llm_call_fn, usage_tracker=usage_tracker,
+                    max_total_tokens=max_total_tokens, max_cost_usd=max_cost_usd,
+                )
+                sub_veto = dict(parse_v3_veto_response(r2 if isinstance(r2, dict) else {}, sub_bundle.candidates, fail_closed=not bool(r2)).get("veto_reviews") or {})
+            sub_alloc = allocate_portfolio_v3(
+                bundle=sub_bundle,
+                packages=sub_pkgs,
+                live_positions=_enrich_positions_for_v2(live_now, owned, pkg_by_inst, cur_stops),
+                pending_orders=_list_open_orders(adapter),
+                equity_usdt=adapter.equity,
+                free_margin_usdt=getattr(adapter, "free_margin", None),
+                risk=risk,
+                playbook_policy=pb_policy,
+                veto_reviews=sub_veto,
+                strategy_mode=mode,
+                instrument_specs=specs,
+                stops_by_key=cur_stops,
+                cadence_ms=cadence_ms,
+                timestamp_ms=now_ms,
+            )
+            return list(sub_alloc.get("orders") or [])
+
+        return signals, shadow_actions, _stage5_v3_reeval
 
     if mode in ("quant", "hybrid") and not is_v2:
         from scripts.brain.veto import build_veto_prompts, merge_veto_results
@@ -706,6 +877,18 @@ def step_shadow_for_account(
         session["owned_positions"] = {b: owned[b] for b in owned if b in {p["base"] for p in adapter.positions()}}
         session["action_counts"] = action_counts
         session["token_usage"] = usage_tracker
+        pb_trades: Dict[str, Dict[str, Any]] = {}
+        for tr in getattr(adapter, "_trades", []):
+            if not isinstance(tr, dict):
+                continue
+            pb = str(tr.get("playbook") or "unspecified")
+            row = pb_trades.setdefault(pb, {"trades": 0, "wins": 0, "net_pnl_usdt": 0.0})
+            row["trades"] += 1
+            pnl = float(tr.get("net_pnl") if tr.get("net_pnl") is not None else (tr.get("pnl") or 0.0))
+            if pnl > 0:
+                row["wins"] += 1
+            row["net_pnl_usdt"] = round(row["net_pnl_usdt"] + pnl, 4)
+        session["playbook_breakdown"] = pb_trades
         session["adapter_state"] = adapter.export_state()
         _atomic_write_json(path, session)
 

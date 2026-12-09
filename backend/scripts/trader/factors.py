@@ -262,6 +262,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
     if raw_1h:
         _closed_1h, _ = _strip_live_bars(raw_1h, interval_ms=60 * 60_000)
         c_1h = _closed_1h if _closed_1h else list(reversed(raw_1h))
+        f["bars_1h"] = list(c_1h[-32:])
         closes_1h = [float(c[4]) for c in c_1h]
         highs_1h = [float(c[2]) for c in c_1h]
         lows_1h = [float(c[3]) for c in c_1h]

@@ -202,6 +202,13 @@ function orderTooltipText(o: any): string {
                 </span>
               </div>
               <div class="flex items-center gap-2 whitespace-nowrap">
+                <span
+                  v-if="p.entry_playbook || p.playbook || p.thesis_card?.setup_type"
+                  class="rounded px-1.5 py-0.5 text-4xs font-mono text-[var(--ink-2)] bg-[var(--surface-2)]"
+                  :title="p.invalidation_rule || p.thesis_card?.invalidation_condition || t('dash.matrix.positions.playbookLabel')"
+                >
+                  {{ p.entry_playbook || p.playbook || p.thesis_card?.setup_type }}
+                </span>
                 <span v-if="getTp1(p)" class="text-[var(--up)] font-medium whitespace-nowrap">TP1 {{ fmtPrice(getTp1(p)) }}</span>
                 <span class="text-[var(--up)] font-medium whitespace-nowrap">
                   {{ getTp1(p) ? 'TP2' : 'TP' }} {{ fmtPrice(p.exchangeTp ?? p.displayTakeProfit) }}
@@ -270,11 +277,11 @@ function orderTooltipText(o: any): string {
                 </span>
               </div>
               <p
-                v-if="p.stageDesc"
-                class="text-3xs leading-tight mt-0.5 truncate max-w-[170px]"
+                v-if="p.stageDesc || p.entry_playbook || p.playbook || p.invalidation_rule"
+                class="text-3xs leading-tight mt-0.5 truncate max-w-[190px]"
                 :class="(p.scaleOutPhase ?? 0) >= 1 ? 'text-[var(--up)] font-medium' : 'text-[var(--ink-3)]'"
-                :title="p.stageDesc"
-              >{{ p.stageDesc }}</p>
+                :title="[p.entry_playbook || p.playbook, p.invalidation_rule ? `${t('dash.matrix.positions.invalidationLabel')}: ${p.invalidation_rule}` : '', p.stageDesc].filter(Boolean).join(' · ')"
+              >{{ [p.entry_playbook || p.playbook, p.stageDesc].filter(Boolean).join(' · ') }}</p>
             </td>
             <td class="col-num font-mono">
               <span class="block text-xs font-medium text-[var(--ink-strong)]">{{ fmtPrice(p.avgPx) }}</span>

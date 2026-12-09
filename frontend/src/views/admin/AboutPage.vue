@@ -202,7 +202,10 @@ const bandFacts = computed(() => {
               </div>
               <div class="kv-row">
                 <span class="ab-kv-k">{{ t('admin.about.systemVersion') }}</span>
-                <span class="ab-kv-v mono is-accent">v{{ about.product?.version }}</span>
+                <span class="ab-kv-v mono is-accent">
+                  v{{ about.product?.version }}
+                  <span class="badge badge-up mono ml-1.5">{{ about.product?.release_stage || 'GA' }}</span>
+                </span>
               </div>
               <div class="kv-row">
                 <span class="ab-kv-k">{{ t('admin.about.controlPlane') }}</span>

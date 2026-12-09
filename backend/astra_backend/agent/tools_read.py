@@ -1400,6 +1400,16 @@ READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "inspect_opportunity_funnel",
+        "description": "查看最新一次多周期候选引擎（V3）的机会漏斗明细、拦截原因统计、持仓逻辑重估及 Zero-Token 节省情况。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "inspect_playbook_scorecard",
+        "description": "查看全部量化策略战法（Playbook）的生命周期状态（ACTIVE/CANARY/SHADOW_ONLY/DEMOTED）、贝叶斯胜率与实盘/影子盈亏记分牌。",
+        "parameters": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -1470,6 +1480,30 @@ def _tool_inspect_feature_graduation(args: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": False, "error": f"评估进阶能力毕业就绪度失败：{exc}"}
 
 
+def _tool_inspect_opportunity_funnel(args: Dict[str, Any]) -> Dict[str, Any]:
+    _ = args
+    rep = _read_data_json("opportunity_funnel_latest.json", None)
+    if not isinstance(rep, dict) or not rep:
+        return {
+            "ok": True,
+            "has_report": False,
+            "message": "尚未生成 V3 机会漏斗快照；切换到 candidate_portfolio_v3 或 quant_pure 运行一轮决策后自动产生。",
+        }
+    return {"ok": True, "has_report": True, **rep}
+
+
+def _tool_inspect_playbook_scorecard(args: Dict[str, Any]) -> Dict[str, Any]:
+    _ = args
+    try:
+        from astra_backend.playbook_registry import compute_playbook_scorecards
+        from astra_backend.strategy_workbench import account_key
+
+        acct = account_key()
+        return {"ok": True, "account_scope": acct, **compute_playbook_scorecards(account_key=acct)}
+    except Exception as exc:
+        return {"ok": False, "error": f"读取 Playbook 记分牌失败：{exc}"}
+
+
 _READ_HANDLERS = {
     "get_system_overview": _tool_get_system_overview,
     "get_live_account_and_positions": _tool_get_live_account_and_positions,
@@ -1490,6 +1524,8 @@ _READ_HANDLERS = {
     "inspect_parity_audit": _tool_inspect_parity_audit,
     "inspect_llm_cost_breakdown": _tool_inspect_llm_cost_breakdown,
     "inspect_feature_graduation": _tool_inspect_feature_graduation,
+    "inspect_opportunity_funnel": _tool_inspect_opportunity_funnel,
+    "inspect_playbook_scorecard": _tool_inspect_playbook_scorecard,
 }
 
 

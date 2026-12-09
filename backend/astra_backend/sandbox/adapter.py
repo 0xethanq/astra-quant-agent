@@ -312,6 +312,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
                 "time_stop_hours": float(order.get("time_stop_hours") or 0.0),
                 "max_hold_ms": int(order.get("max_hold_ms") or 0),
                 "entry_regime": str(order.get("entry_regime") or "UNKNOWN"),
+                "playbook": str(order.get("playbook") or "UNKNOWN"),
             }
         else:
             old_amt = curr_pos["amount"]
@@ -647,6 +648,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "r_multiple": r_mult,
             "exit_reason": exit_reason,
             "entry_regime": str(pos.get("entry_regime") or "UNKNOWN"),
+            "playbook": str(pos.get("playbook") or "UNKNOWN"),
             "opened_ts_ms": int(pos.get("opened_ts_ms") or self.sim_time_ms),
             "ts_ms": self.sim_time_ms,
         })
@@ -690,6 +692,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "r_multiple": r_mult,
             "exit_reason": exit_reason,
             "entry_regime": str(pos.get("entry_regime") or "UNKNOWN"),
+            "playbook": str(pos.get("playbook") or "UNKNOWN"),
             "opened_ts_ms": int(pos.get("opened_ts_ms") or self.sim_time_ms),
             "ts_ms": self.sim_time_ms,
         }
@@ -875,6 +878,7 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
             "expires_at_ms": kwargs.get("expires_at_ms"),
             "max_hold_ms": kwargs.get("max_hold_ms"),
             "entry_regime": kwargs.get("entry_regime"),
+            "playbook": kwargs.get("playbook"),
         }
 
         if otype in ("market", "market_ioc", "ioc"):

@@ -266,6 +266,9 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             ),
             "market_regime": f.get("market_regime") or "UNKNOWN",
             **({"thesis_card": _thesis_card} if _thesis_card else {}),
+            **({"entry_playbook": _entry_plan.get("playbook")} if _entry_plan.get("playbook") else {}),
+            **({"invalidation_rule": _entry_plan.get("invalidation_rule")} if _entry_plan.get("invalidation_rule") else {}),
+            **({"candidate_id": _entry_plan.get("candidate_id")} if _entry_plan.get("candidate_id") else {}),
             **({"entry_score": _entry_score} if _entry_score is not None else {}),
             **({"dual_engine_setup": _dual_setup} if _dual_setup else {}),
             **({"trail_atr_mult": _trail_atr_mult} if _trail_atr_mult > 0 else {}),
@@ -311,7 +314,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         prior_open = safe_float(t.get("entryTs"))
         # Some venues expose an update time via cTime; later fills must not reset the timer.
         t["entryTs"] = min(prior_open, opened_at) if 0 < prior_open <= now_ts else opened_at
-    for field in ("confidence_tier", "time_stop_mult", "real_entry_atr", "playbook", "expected_horizon_hours"):
+    for field in (
+        "confidence_tier", "time_stop_mult", "real_entry_atr", "playbook",
+        "expected_horizon_hours", "invalidation_rule", "candidate_id",
+    ):
         if _entry_plan.get(field) is not None:
             t.setdefault(field, _entry_plan[field])
     if not t.get("strategy_version") and _entry_plan.get("strategy_version"):

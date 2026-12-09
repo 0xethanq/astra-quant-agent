@@ -224,8 +224,8 @@ def apply_phase2b_entry_risk_controls_impl(
     """Phase 2B 入场风控前置：逆4H过滤缩放 + 最小SL带宽 + 组合在途风险R + 相关性R + 1R定仓。"""
     is_dual_engine = bool((f or {}).get("_dual_engine_setup"))
     is_v2_llm = isinstance(ai_decision, dict) and (
-        ai_decision.get("schema_version") == "llm_portfolio_v2"
-        or ai_decision.get("strategy_mode") == "llm_portfolio_v2"
+        ai_decision.get("schema_version") in ("llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure")
+        or ai_decision.get("strategy_mode") in ("llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure")
     )
     is_range = is_v2_llm and ai_decision.get("playbook") == RANGE_PLAYBOOK
     if is_range:

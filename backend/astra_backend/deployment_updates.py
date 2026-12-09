@@ -14,6 +14,8 @@ UPDATE_HOST = "astraquant.top"
 CACHE_SECONDS = 300
 RETRY_SECONDS = 30
 MAX_MANIFEST_BYTES = 32768
+RELEASE_EPOCH = 1
+LEGACY_TEST_MIN_MAJOR = 7
 _NUM = r"(?:0|[1-9][0-9]{0,8})"
 _VERSION = re.compile(rf"{_NUM}\.{_NUM}\.{_NUM}")
 _RUNNING_VERSION = re.compile(rf"v?({_NUM}\.{_NUM}\.{_NUM})(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
@@ -41,6 +43,22 @@ def version_key(value: str) -> tuple[int, ...]:
     return tuple(map(int, value.split(".")))
 
 
+def infer_release_epoch(version: str, explicit_epoch: int | None = None) -> int:
+    """Classify legacy v7.x-v9.x builds as epoch 0 (pre-GA test) and v1.0.1+ as epoch 1 (GA)."""
+    if explicit_epoch is not None:
+        if type(explicit_epoch) is not int or explicit_epoch < 0:
+            raise ValueError("Invalid release epoch")
+        return explicit_epoch
+    major = version_key(version)[0]
+    return 0 if major >= LEGACY_TEST_MIN_MAJOR else RELEASE_EPOCH
+
+
+def release_version_key(version: str, epoch: int | None = None) -> tuple[int, int, int, int]:
+    parts = version_key(version)
+    eff_epoch = infer_release_epoch(version, epoch)
+    return (eff_epoch, parts[0], parts[1], parts[2])
+
+
 @dataclass(frozen=True)
 class StableRelease:
     version: str
@@ -48,6 +66,7 @@ class StableRelease:
     commit: str
     published_at: str
     notes_url: str
+    epoch: int = RELEASE_EPOCH
 
 
 @dataclass(frozen=True)
@@ -67,6 +86,10 @@ def parse_manifest(payload: bytes, edition: str) -> StableManifest:
     if not isinstance(withdrawn, list) or any(not isinstance(v, str) or not _VERSION.fullmatch(v) for v in withdrawn):
         raise ValueError("Invalid withdrawn versions")
 
+    if "epoch" in data and data["epoch"] is not None:
+        if type(data["epoch"]) is not int or data["epoch"] < 0:
+            raise ValueError("Invalid release epoch")
+    explicit_epoch = data.get("epoch")
     version = data["version"]
     if version is None:
         if any(data[key] is not None for key in ("tag", "commit", "published_at", "notes_url")):
@@ -81,7 +104,11 @@ def parse_manifest(payload: bytes, edition: str) -> StableManifest:
     published_at = data["published_at"]
     if not isinstance(published_at, str) or datetime.fromisoformat(published_at).tzinfo is None:
         raise ValueError("Invalid publication time")
-    return StableManifest(StableRelease(version, data["tag"], data["commit"], published_at, data["notes_url"]), tuple(withdrawn))
+    eff_epoch = infer_release_epoch(version, explicit_epoch)
+    return StableManifest(
+        StableRelease(version, data["tag"], data["commit"], published_at, data["notes_url"], epoch=eff_epoch),
+        tuple(withdrawn),
+    )
 
 
 def fetch_manifest(edition: str, *, allow_missing: bool = False) -> bytes | None:
@@ -144,8 +171,8 @@ def _status(check: _ManifestCheck, edition: str, current_version: str) -> dict:
     check_ok = check.check_ok and running is not None
     newer = False
     if release and running:
-        latest = version_key(release.version)
-        current = version_key(running[1])
+        latest = release_version_key(release.version, release.epoch)
+        current = release_version_key(running[1])
         newer = latest > current or (latest == current and bool(running[2]))
     return {
         "edition": edition,
@@ -155,6 +182,7 @@ def _status(check: _ManifestCheck, edition: str, current_version: str) -> dict:
         "commit": release.commit if release else None,
         "published_at": release.published_at if release else None,
         "notes_url": release.notes_url if release else None,
+        "release_epoch": release.epoch if release else (infer_release_epoch(running[1]) if running else RELEASE_EPOCH),
         "update_available": check_ok and newer,
         "current_withdrawn": bool(running and not running[2] and check.manifest and running[1] in check.manifest.withdrawn),
         "check_ok": check_ok,

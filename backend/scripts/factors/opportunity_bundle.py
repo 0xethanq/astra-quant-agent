@@ -20,6 +20,71 @@ from scripts.factors.strategy_rules import evaluate_rule_pool
 DEFAULT_ROUND_TRIP_COST_BPS = 14.0  # 5 bps maker/taker x 2 + 2 bps slippage x 2
 
 
+def _net_rr(entry: float, stop: float, target: float, is_long: bool, cost_bps: float) -> float:
+    if entry <= 0 or stop <= 0 or target <= 0:
+        return 0.0
+    reward = (target - entry) / entry if is_long else (entry - target) / entry
+    risk = (entry - stop) / entry if is_long else (stop - entry) / entry
+    if reward <= 0 or risk <= 0:
+        return 0.0
+    cost_pct = max(0.0, cost_bps) / 10_000.0
+    return round(max(0.0, reward - cost_pct) / (risk + cost_pct), 4)
+
+
+def _pkg_spread_bps(pkg: Dict[str, Any]) -> float:
+    bid = _sf(pkg.get("bidPx"))
+    ask = _sf(pkg.get("askPx"))
+    px = _sf(pkg.get("price"))
+    if bid > 0 and ask >= bid and px > 0:
+        return round(((ask - bid) / px) * 10_000.0, 2)
+    return max(0.0, _sf(pkg.get("spread_bps"), 0.0))
+
+
+def _pkg_btc_beta(pkg: Dict[str, Any]) -> float:
+    rs = pkg.get("relative_strength") if isinstance(pkg.get("relative_strength"), dict) else {}
+    beta = _sf(rs.get("btc_beta"), 0.0)
+    if beta <= 0:
+        mc = pkg.get("macro_cross") if isinstance(pkg.get("macro_cross"), dict) else {}
+        beta = _sf(mc.get("btc_beta_72h"), 0.0)
+    return max(0.5, min(1.5, abs(beta))) if beta > 0 else 1.0
+
+
+def aggregate_15m_to_1h(bars_15m: Sequence[Sequence[Any]], *, as_of_ms: Optional[int] = None) -> List[List[float]]:
+    """Aggregate chronological closed 15m OHLCV bars into closed 1H OHLCV bars."""
+    if not bars_15m:
+        return []
+    hour_ms = 3_600_000
+    buckets: Dict[int, List[Sequence[Any]]] = {}
+    for row in bars_15m:
+        try:
+            ts = int(float(row[0]))
+            if as_of_ms is not None and ts + 900_000 > as_of_ms:
+                continue
+            bucket_ts = (ts // hour_ms) * hour_ms
+            if as_of_ms is not None and bucket_ts + hour_ms > as_of_ms:
+                continue
+            buckets.setdefault(bucket_ts, []).append(row)
+        except (TypeError, ValueError, IndexError):
+            continue
+    out: List[List[float]] = []
+    for bts in sorted(buckets):
+        rows = buckets[bts]
+        if len(rows) < 4:
+            continue
+        rows = sorted(rows, key=lambda r: int(float(r[0])))
+        try:
+            o = float(rows[0][1])
+            h = max(float(r[2]) for r in rows)
+            l = min(float(r[3]) for r in rows)
+            c = float(rows[-1][4])
+            v = sum(float(r[5]) if len(r) > 5 else 0.0 for r in rows)
+            if c > 0 and h >= l > 0:
+                out.append([float(bts), o, h, l, c, v])
+        except (TypeError, ValueError, IndexError):
+            continue
+    return out
+
+
 @dataclass
 class OpportunityCandidate:
     inst_id: str
@@ -37,6 +102,29 @@ class OpportunityCandidate:
     confidence: float
     shadow_only: bool = False
     evidence: Dict[str, Any] = field(default_factory=dict)
+    candidate_id: str = ""
+    cost_bps: float = DEFAULT_ROUND_TRIP_COST_BPS
+    net_rr_after_cost: float = 0.0
+    sl_atr_mult: float = 0.0
+    trail_atr_mult: float = 3.0
+    atr_4h: float = 0.0
+    initial_tp: Optional[Dict[str, Any]] = None
+    initial_tp_plan: Optional[Dict[str, Any]] = None
+    spread_bps: float = 0.0
+    recommended_execution_style: str = "market_ioc"
+    btc_beta: float = 1.0
+
+    def __post_init__(self) -> None:
+        if not self.candidate_id:
+            self.candidate_id = f"{self.playbook}:{self.inst_id}:{self.direction}:{self.timeframe}"
+        if self.net_rr_after_cost <= 0:
+            self.net_rr_after_cost = _net_rr(
+                self.entry_price,
+                self.invalidation_price,
+                self.target_price,
+                self.direction == "BUY_LONG",
+                self.cost_bps,
+            )
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -169,6 +257,12 @@ def evaluate_1h_shock_candidates(
                 expected_net_edge_bps=net_bps,
                 confidence=70.0,
                 shadow_only=not allow_experimental,
+                cost_bps=round_trip_cost_bps,
+                net_rr_after_cost=_net_rr(entry, stop, target, is_long, round_trip_cost_bps),
+                sl_atr_mult=0.35,
+                trail_atr_mult=2.5,
+                atr_4h=round(atr_1h * 2.0, precision),
+                recommended_execution_style="pullback_limit",
                 evidence={
                     "atr_1h": round(atr_1h, 6),
                     "shock_atr": round(abs(shock_move) / atr_1h, 2),
@@ -205,6 +299,12 @@ def evaluate_1h_shock_candidates(
                     expected_net_edge_bps=net_bps,
                     confidence=68.0,
                     shadow_only=not allow_experimental,
+                    cost_bps=round_trip_cost_bps,
+                    net_rr_after_cost=_net_rr(entry, stop, target, is_long, round_trip_cost_bps),
+                    sl_atr_mult=1.8,
+                    trail_atr_mult=3.0,
+                    atr_4h=round(atr_1h * 2.0, precision),
+                    recommended_execution_style="market_ioc",
                     evidence={
                         "atr_1h": round(atr_1h, 6),
                         "shock_atr": round(abs(shock_move) / atr_1h, 2),
@@ -257,6 +357,11 @@ def evaluate_range_repricing_candidate(
         expected_net_edge_bps=net_bps,
         confidence=62.0,
         shadow_only=not include_range_repricing,
+        cost_bps=round_trip_cost_bps,
+        net_rr_after_cost=_net_rr(entry, stop, midpoint, is_long, round_trip_cost_bps),
+        sl_atr_mult=1.5,
+        trail_atr_mult=2.0,
+        recommended_execution_style="post_only_maker",
         evidence={
             "range_low": setup["low"],
             "range_high": setup["high"],
@@ -356,6 +461,8 @@ def build_opportunity_bundle(
     include_range_repricing: bool = False,
     allow_experimental: bool = False,
     open_positions: Optional[Sequence[Dict[str, Any]]] = None,
+    playbook_policy: Optional[Dict[str, Dict[str, Any]]] = None,
+    cost_bps_by_symbol: Optional[Dict[str, float]] = None,
 ) -> OpportunityBundle:
     """Assemble multi-timeframe OpportunityBundle and PositionReevalObjects from closed bars."""
     _, triggered, btc = evaluate_rule_pool(
@@ -363,52 +470,90 @@ def build_opportunity_bundle(
     )
     active_cands: List[OpportunityCandidate] = []
     shadow_cands: List[OpportunityCandidate] = []
+    pkg_by_id = {str(p.get("instId") or ""): p for p in packages if isinstance(p, dict) and p.get("instId")}
+
+    def _route_candidate(cand: OpportunityCandidate, pkg: Dict[str, Any]) -> None:
+        pb_cfg = (playbook_policy or {}).get(cand.playbook) if isinstance(playbook_policy, dict) else None
+        if isinstance(pb_cfg, dict):
+            if pb_cfg.get("disabled"):
+                return
+            if "shadow_only" in pb_cfg:
+                cand.shadow_only = bool(pb_cfg["shadow_only"])
+        cand.spread_bps = _pkg_spread_bps(pkg)
+        cand.btc_beta = _pkg_btc_beta(pkg)
+        (shadow_cands if cand.shadow_only else active_cands).append(cand)
 
     for sig in triggered:
+        inst_id = str(sig.get("instId") or "")
+        pkg = pkg_by_id.get(inst_id, {})
+        sym_cost = float((cost_bps_by_symbol or {}).get(inst_id, round_trip_cost_bps))
         entry = _sf(sig.get("entry_price"))
         stop = _sf(sig.get("stop_loss_price"))
         target = _sf(sig.get("take_profit_price"))
         is_long = sig.get("action") == "BUY_LONG"
-        gross_bps, net_bps = _edge_bps(entry, target, is_long, round_trip_cost_bps)
-        active_cands.append(OpportunityCandidate(
-            inst_id=str(sig.get("instId") or ""),
-            name=str(sig.get("name") or _canonical_base(str(sig.get("instId") or ""))),
-            playbook=str(sig.get("setup_type") or "S4_DONCHIAN_BREAKOUT"),
-            direction=str(sig.get("action") or "WAIT"),
-            timeframe="4h",
-            structure_state="MACRO_TREND_CONFIRMED",
-            entry_price=entry,
-            invalidation_price=stop,
-            target_price=target,
-            hold_horizon_hours=48.0,
-            expected_gross_edge_bps=gross_bps,
-            expected_net_edge_bps=net_bps,
-            confidence=_sf(sig.get("confidence"), 80.0),
-            shadow_only=False,
-            evidence={"factor_evidence": sig.get("factor_evidence", ""), "atr_4h": sig.get("atr_4h")},
-        ))
+        gross_bps, net_bps = _edge_bps(entry, target, is_long, sym_cost)
+        pb = str(sig.get("setup_type") or "S4_DONCHIAN_BREAKOUT")
+        spread_bps = _pkg_spread_bps(pkg)
+        exec_style = "pullback_limit" if pb == "S5_TREND_PULLBACK" else ("post_only_maker" if spread_bps <= 4.0 else "market_ioc")
+        _route_candidate(
+            OpportunityCandidate(
+                inst_id=inst_id,
+                name=str(sig.get("name") or _canonical_base(inst_id)),
+                playbook=pb,
+                direction=str(sig.get("action") or "WAIT"),
+                timeframe="4h",
+                structure_state="MACRO_TREND_CONFIRMED",
+                entry_price=entry,
+                invalidation_price=stop,
+                target_price=target,
+                hold_horizon_hours=48.0,
+                expected_gross_edge_bps=gross_bps,
+                expected_net_edge_bps=net_bps,
+                confidence=_sf(sig.get("confidence"), 80.0),
+                shadow_only=False,
+                cost_bps=sym_cost,
+                net_rr_after_cost=_net_rr(entry, stop, target, is_long, sym_cost),
+                sl_atr_mult=_sf(sig.get("sl_atr_mult"), 2.5),
+                trail_atr_mult=_sf(sig.get("trail_atr_mult"), 3.0),
+                atr_4h=_sf(sig.get("atr_4h"), 0.0),
+                initial_tp=sig.get("initial_tp") if isinstance(sig.get("initial_tp"), dict) else None,
+                initial_tp_plan=sig.get("initial_tp_plan") if isinstance(sig.get("initial_tp_plan"), dict) else None,
+                spread_bps=spread_bps,
+                recommended_execution_style=exec_style,
+                btc_beta=_pkg_btc_beta(pkg),
+                evidence={
+                    "factor_evidence": sig.get("factor_evidence", ""),
+                    "atr_4h": sig.get("atr_4h"),
+                    "summary_reason": sig.get("summary_reason", ""),
+                },
+            ),
+            pkg,
+        )
 
     for pkg in packages:
         inst_id = str(pkg.get("instId") or "")
         name = str(pkg.get("name") or _canonical_base(inst_id))
         price = _sf(pkg.get("price"))
         precision = int(pkg.get("precision") or 2)
+        sym_cost = float((cost_bps_by_symbol or {}).get(inst_id, round_trip_cost_bps))
+        bars_15m = pkg.get("range_bars_15m") or pkg.get("bars_15m") or ()
         bars_1h = pkg.get("bars_1h") or pkg.get("candles_1h") or ()
+        if not bars_1h and bars_15m:
+            bars_1h = aggregate_15m_to_1h(bars_15m, as_of_ms=as_of_ms)
         if bars_1h and price > 0:
             for cand in evaluate_1h_shock_candidates(
                 inst_id, name, bars_1h, price, precision=precision,
-                round_trip_cost_bps=round_trip_cost_bps, allow_experimental=allow_experimental,
+                round_trip_cost_bps=sym_cost, allow_experimental=allow_experimental,
             ):
-                (shadow_cands if cand.shadow_only else active_cands).append(cand)
+                _route_candidate(cand, pkg)
 
-        bars_15m = pkg.get("range_bars_15m") or pkg.get("bars_15m") or ()
         if bars_15m and as_of_ms:
             rcand = evaluate_range_repricing_candidate(
                 inst_id, name, bars_15m, as_of_ms, precision=precision,
-                round_trip_cost_bps=round_trip_cost_bps, include_range_repricing=include_range_repricing,
+                round_trip_cost_bps=sym_cost, include_range_repricing=include_range_repricing,
             )
             if rcand is not None:
-                (shadow_cands if rcand.shadow_only else active_cands).append(rcand)
+                _route_candidate(rcand, pkg)
 
     active_cands.sort(key=lambda c: (-c.expected_net_edge_bps, -c.confidence))
     shadow_cands.sort(key=lambda c: (-c.expected_net_edge_bps, -c.confidence))

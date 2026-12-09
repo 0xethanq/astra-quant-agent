@@ -138,6 +138,28 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
           </div>
         </div>
 
+        <div v-if="Object.keys(arm.playbook_breakdown || {}).length" class="wrd-table-wrap">
+          <h5 class="wrd-mini-head">{{ t('admin.strategy.workbenchPlaybookBreakdown') }}</h5>
+          <table class="table" :aria-label="t('admin.strategy.workbenchPlaybookBreakdown')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.strategy.workbenchPlaybookCol') }}</th>
+                <th scope="col">Trades</th>
+                <th scope="col">Win Rate</th>
+                <th scope="col">Net PnL</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, pb) in arm.playbook_breakdown" :key="pb">
+                <th scope="row" class="mono">{{ pb }}</th>
+                <td class="mono num">{{ row.trades }}</td>
+                <td class="mono num">{{ row.win_rate_pct }}%</td>
+                <td class="mono num">{{ formatSignedNumber(row.net_pnl_usdt, 2) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
         <div v-if="Object.keys(arm.by_symbol || {}).length" class="wrd-table-wrap">
           <h5 class="wrd-mini-head">{{ t('admin.strategy.workbenchBySymbol') }}</h5>
           <table class="table" :aria-label="t('admin.strategy.workbenchBySymbol')">

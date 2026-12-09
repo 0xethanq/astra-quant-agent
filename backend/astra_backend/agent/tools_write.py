@@ -1396,11 +1396,84 @@ WRITE_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     },
 ]
 
+def _propose_playbook_state(args: Dict[str, Any]) -> Dict[str, Any]:
+    from astra_backend.playbook_registry import (
+        PLAYBOOK_CATALOG,
+        VALID_PLAYBOOK_STATES,
+        evaluate_playbook_promotion_gate,
+        load_playbook_registry,
+    )
+
+    pb = str(args.get("playbook") or "").strip()
+    if pb not in PLAYBOOK_CATALOG:
+        raise ValueError(f"未知 Playbook：{pb}")
+    target_state = str(args.get("target_state") or "").strip().upper()
+    if target_state not in VALID_PLAYBOOK_STATES:
+        raise ValueError(f"无效状态 {target_state}，可选：{', '.join(VALID_PLAYBOOK_STATES)}")
+    weight_raw = args.get("weight")
+    weight = float(weight_raw) if weight_raw is not None else None
+    note = str(args.get("note") or args.get("reason") or "").strip()
+    evidence = str(args.get("evidence") or note).strip()
+    force = bool(args.get("force", False))
+
+    reg = load_playbook_registry()["playbooks"][pb]
+    gate = evaluate_playbook_promotion_gate(pb, target_state)
+    blockers = list(gate.get("blockers") or [])
+    precheck = {
+        "kind": "playbook_promotion",
+        "status": "pass" if gate["allowed"] else "warn",
+        "gate_passed": bool(gate["allowed"]),
+        "summary": (
+            f"{pb} 满足迁移至 {target_state} 的经验门禁条件"
+            if gate["allowed"]
+            else f"{pb} 暂不满足 {target_state} 门禁：{'; '.join(blockers)}"
+        ),
+        "warnings": blockers,
+    }
+    diffs = [
+        {
+            "field": "state",
+            "label": "生命周期状态",
+            "before": str(reg.get("state")),
+            "after": target_state,
+        }
+    ]
+    if weight is not None:
+        diffs.append({
+            "field": "weight",
+            "label": "战法权重系数",
+            "before": str(reg.get("weight")),
+            "after": str(round(weight, 4)),
+        })
+    return {
+        "id": _item_id(),
+        "domain": "strategy",
+        "action": "set_playbook_state",
+        "title": f"调整 Playbook · {pb} -> {target_state}",
+        "reason": note or f"提议将 {pb} 状态调整为 {target_state}",
+        "evidence": evidence,
+        "precheck": precheck,
+        "payload": {
+            "playbook": pb,
+            "target_state": target_state,
+            "weight": weight,
+            "note": note,
+            "force": force,
+        },
+        "diff_type": "kv",
+        "high_risk": target_state == "ACTIVE" and reg.get("empirical_tier") in {"experimental", "shadow_guarded"},
+        "required_phrase": "PROMOTE EXPERIMENTAL PLAYBOOK" if (target_state == "ACTIVE" and not gate["allowed"]) else "",
+        "warnings": blockers,
+        "diff": diffs,
+    }
+
+
 _WRITE_BUILDERS = {
     "propose_strategy_version": _propose_strategy_version,
     "propose_llm_strategy_version": _propose_llm_strategy_version,
     "propose_strategy_activation": _propose_strategy_activation,
     "propose_strategy_rollback": _propose_strategy_rollback,
+    "propose_playbook_state": _propose_playbook_state,
     "propose_risk_update": _propose_risk_update,
     "propose_risk_reset": _propose_risk_reset,
     "propose_prompt_edit": _propose_prompt_edit,
@@ -1415,33 +1488,53 @@ _WRITE_BUILDERS = {
     "propose_ops_action": _propose_ops_action,
 }
 
+from astra_backend.strategy_workbench import ONLINE_STRATEGY_MODES as _ONLINE_STRATEGY_MODES
+
 WRITE_TOOL_SCHEMAS.extend([
     {
         "name": "propose_strategy_version",
-        "description": "生成 LLM Portfolio V2 策略版本提案。批准后保存草案，可回测并在策略中心发布。",
+        "description": "生成策略版本提案（支持 candidate_portfolio_v3 / quant_pure / llm_portfolio_v2）。批准后保存草案，可回测并在策略中心发布。",
         "parameters": OnlineStrategyDraft.model_json_schema(),
     },
     {
         "name": "propose_llm_strategy_version",
-        "description": "创建携带改动假设、父版本血缘、风险覆盖参数与 Unified Diff 的 LLM Portfolio V2 候选策略版本提案。",
+        "description": "创建携带改动假设、父版本血缘、风险覆盖参数与 Unified Diff 的策略候选版本提案（支持 V3 / Quant Pure / V2）。",
         "parameters": {
             "type": "object",
             "required": ["name", "hypothesis"],
             "properties": {
                 "name": {"type": "string", "minLength": 1, "maxLength": 80, "description": "候选版本名称"},
-                "mode": {"type": "string", "enum": [ONLINE_STRATEGY_MODE]},
+                "mode": {"type": "string", "enum": list(_ONLINE_STRATEGY_MODES)},
                 "hypothesis": {"type": "string", "minLength": 1, "maxLength": 500, "description": "本次版本改动假设与预期"},
                 "evidence": {"type": "string", "description": "Trace 归因/回测/Shadow 对比证据摘要"},
                 "parent_version_id": {"type": "string", "description": "可选：父策略版本 ID（将自动生成提示词与参数 Unified Diff）"},
-                "schema_version": {"type": "string", "enum": [ONLINE_STRATEGY_MODE]},
+                "schema_version": {"type": "string", "enum": list(_ONLINE_STRATEGY_MODES)},
+                "veto_mode": {"type": "string", "enum": ["llm", "deterministic"]},
                 "cadence_minutes": {"type": "integer", "enum": [15, 30, 60, 120, 240]},
                 "exit_policy": {"type": "string", "enum": ["chandelier", "managed"]},
                 "counter_4h_policy": {"type": "string", "enum": ["llm_decides", "strict_4h"]},
                 "council_enabled": {"type": "boolean"},
+                "include_range_repricing": {"type": "boolean"},
+                "allow_experimental_playbooks": {"type": "boolean"},
                 "prompt_profile_id": {"type": "string", "maxLength": 100},
                 "prompt_instruction": {"type": "string", "maxLength": 4000},
                 "risk_overrides": {"type": "object", "additionalProperties": True, "description": "版本级风控参数覆盖键值"},
                 "wakeup_policy": {"type": "object", "additionalProperties": True},
+            },
+        },
+    },
+    {
+        "name": "propose_playbook_state",
+        "description": "提议调整指定 Playbook 战法的状态（ACTIVE/CANARY/SHADOW_ONLY/DEMOTED/DISABLED）或权重，自动校验经验晋升门禁。",
+        "parameters": {
+            "type": "object",
+            "required": ["playbook", "target_state"],
+            "properties": {
+                "playbook": {"type": "string", "description": "Playbook ID（如 S4_DONCHIAN_BREAKOUT / shock_confirm_fade / wide_range_repricing）"},
+                "target_state": {"type": "string", "enum": ["ACTIVE", "CANARY", "SHADOW_ONLY", "DEMOTED", "DISABLED"]},
+                "weight": {"type": "number", "minimum": 0.0, "maximum": 1.5},
+                "note": {"type": "string"},
+                "evidence": {"type": "string"},
             },
         },
     },
@@ -1452,7 +1545,7 @@ WRITE_TOOL_SCHEMAS.extend([
             "type": "object",
             "required": ["version_id"],
             "properties": {
-                "version_id": {"type": "string", "description": "目标 V2 策略版本 ID"},
+                "version_id": {"type": "string", "description": "目标策略版本 ID"},
                 "reason": {"type": "string", "description": "发布说明"},
                 "evidence": {"type": "string", "description": "回测/Shadow 对比依据"},
             },
@@ -1460,7 +1553,7 @@ WRITE_TOOL_SCHEMAS.extend([
     },
     {
         "name": "propose_strategy_rollback",
-        "description": "提议在当前账户将激活策略回滚到以前生效的 V2 版本（live 环境强制二次确认短语）。",
+        "description": "提议在当前账户将激活策略回滚到以前生效的策略版本（live 环境强制二次确认短语）。",
         "parameters": {
             "type": "object",
             "properties": {

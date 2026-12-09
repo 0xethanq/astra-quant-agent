@@ -82,6 +82,8 @@ def evaluate_rule_pool_bundle(
     include_range_repricing: bool = False,
     allow_experimental: bool = False,
     open_positions: list | None = None,
+    playbook_policy: dict | None = None,
+    cost_bps_by_symbol: dict | None = None,
 ):
     """Build multi-timeframe OpportunityBundle + PositionReevalObjects atop evaluate_rule_pool."""
     from scripts.factors.opportunity_bundle import build_opportunity_bundle
@@ -97,4 +99,6 @@ def evaluate_rule_pool_bundle(
         include_range_repricing=include_range_repricing,
         allow_experimental=allow_experimental,
         open_positions=open_positions,
+        playbook_policy=playbook_policy,
+        cost_bps_by_symbol=cost_bps_by_symbol,
     )

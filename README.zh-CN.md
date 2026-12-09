@@ -8,7 +8,9 @@
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
-[![Version](https://img.shields.io/badge/Version-v9.4.0-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v1.0.1-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+
+> **版本代际说明**：此前 `v7.x–v9.5.0-beta` 统一归档为公开测试阶段版本，自 **`v1.0.1`**（原 v10 颠覆性重构主线）起正式进入 GA 正式版发布周期。
 
 [English](README.md) · **简体中文** · [三站导航主页 (astraquant.top)](https://astraquant.top) · [OKX 实盘终端 (okx.astraquant.top)](https://okx.astraquant.top) · [配套技能库 (tradeskill.si)](https://tradeskill.si)
 
@@ -85,8 +87,8 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 7 梯队量化因子矩阵 (backend/scripts/market_radar.py)
    │  4H/1H/15M 多周期结构、VWAP 价值区间、CVD 背离、盘口失衡
    ▼
-AI 决策引擎 (backend/scripts/ai_brain_trader.py)
-   │  单主脑直出或可选多模型委员会（宏观 / 技术 / 风控 / CIO 终审）
+AI 决策与组合内核 (backend/scripts/ai_brain_trader.py · portfolio_allocator.py)
+   │  V3 多Playbook量化优先 (Zero-Token Idle + AI 风险否决) / Quant Pure / V2 双轨 · 可选委员会
    ▼
 62 项 Fail-Closed 物理风控引擎 (backend/scripts/risk_constants.py)
    │  1R 风险预算 · 杠杆区间钳制 · 最小 R:R 门禁 · 日亏熔断 · 冷静期 · DEMO/LIVE 物理隔离
@@ -103,7 +105,7 @@ AI 决策引擎 (backend/scripts/ai_brain_trader.py)
 
 1. **对话式 AI 助手 (`/admin/agent`)**：通过只读诊断与链路归因工具直查实时持仓、近 48 周期开单漏斗拦截统计、风控参数冲突、决策全链路 Trace 与系统日志；所有修改均以**结构化 Diff 提案卡片**呈现在对话中，确认后自动保存**前置策略快照**并支持**一键回滚**。
 2. **6 标签策略配置中心 (`/admin/strategy`)**：
-   - **策略工作台（Workbench）**：支持版本化策略草案与发布、Unified Diff 对比、基于本地历史仓库（K 线 / 标记价 / 资金费率 / OI / 1m 子 K 线消歧 + 实盘校准成本模型）的多臂回测、防过拟合统计（Deflated Sharpe / CSCV PBO / 按周 Bootstrap 95% 区间与体制×标的×时段归因）、黄金变盘压力测试、实时并行影子沙箱（Shadow Runner）与每日实盘↔回测一致性审计。
+   - **策略工作台（Workbench）**：默认启用 **`candidate_portfolio_v3`（多 Playbook 量化优先 + Zero-Token Idle）** 与确定性 **`quant_pure`**，同时保留 `llm_portfolio_v2` 双轨与一键回滚；内置 Playbook 战法生命周期记分牌与经验晋升门禁、机会漏斗（Opportunity Funnel）、Unified Diff 对比、基于本地历史仓库（K 线 / 标记价 / 资金费率 / OI / 1m 子 K 线消歧 + 实盘校准成本模型）的多臂回测、防过拟合统计（Deflated Sharpe / CSCV PBO / 按周 Bootstrap 95% 区间与体制×标的×时段归因）、黄金变盘压力测试、实时并行影子沙箱（Shadow Runner）与每日实盘↔回测一致性审计。
    - **风控与委托**：内置保守 / 平衡 / 激进多套风控模板，支持 `limit` / `market` / `smart` 智能混合委托路由、**分批止盈 (Scale-Out TP1/TP2)** 总开关、相关性联合在险风险上限与 62 项物理风控参数实时冲突审计。
    - **模型委员会**：可按需开启或关闭多席位协同评审，支持单席位模型独立绑定、周期预算降级与故障自动降级至主脑单模型。
    - **提示词**：模块化 Prompt 组装引擎，核心风控边界锁定保护，支持多套方案一键切换。

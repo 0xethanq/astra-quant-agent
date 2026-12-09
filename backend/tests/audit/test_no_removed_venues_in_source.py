@@ -137,6 +137,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "Gate V4 专版账户凭证连接诊断分支（仅当 get_edition().venue == 'gate' 时生效）。",
     ("astra_backend/exchanges/gate.py", "GateAdapter"):
         "Gate V4 USDT 永续合约专版适配器实现（由 registry 按 ASTRA_EDITION=gate 隔离挂载）。",
+    ("astra_backend/deployment_updates.py", "binance"):
+        "官方稳定版更新清单校验按 edition (okx/gate/binance) 隔离 URL 与 epoch，不执行任何跨所交易。",
+    ("scripts/market_stream.py", "binance"):
+        "多所公共只读 WebSocket 旁车帧解析（ASTRA_WS_SIDECAR_ENABLED 默认 0）：仅订阅当前活跃专版只读公共流，无任何私有下单。",
     ("astra_backend/exchanges/gate.py", "ASTRA_GATE_"):
         "Gate 专版能力声明里的执行开关名称常量（ASTRA_GATE_EXECUTION），仅 Gate 专版消费。",
     ("scripts/okx_runtime.py", "binance"):

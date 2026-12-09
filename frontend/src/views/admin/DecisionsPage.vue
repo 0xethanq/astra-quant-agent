@@ -270,6 +270,7 @@ const decisionsList = ref<DecisionItem[]>([]);
 const decisionsLoading = ref(false);
 const decisionsError = ref('');
 const traceCycles = ref<Record<string, any>[]>([]);
+const opportunityFunnel = ref<Record<string, any> | null>(null);
 const traceDrawerOpen = ref(false);
 const traceDetailLoading = ref(false);
 const selectedCycleTrace = ref<Record<string, any> | null>(null);
@@ -287,9 +288,10 @@ async function fetchDecisions() {
   decisionsLoading.value = true;
   decisionsError.value = '';
   try {
-    const [rtRes, trRes] = await Promise.allSettled([
+    const [rtRes, trRes, funRes] = await Promise.allSettled([
       api('/api/v1/admin/runtime'),
       api('/api/v1/admin/strategy-workbench/trace/cycles?limit=20'),
+      api('/api/v1/admin/strategy-workbench/opportunity-funnel'),
     ]);
     if (rtRes.status === 'fulfilled') {
       const rawList = rtRes.value?.full_decisions || rtRes.value?.decisions || [];
@@ -299,6 +301,9 @@ async function fetchDecisions() {
     }
     if (trRes.status === 'fulfilled') {
       traceCycles.value = Array.isArray(trRes.value?.cycles) ? trRes.value.cycles : [];
+    }
+    if (funRes.status === 'fulfilled' && funRes.value && typeof funRes.value === 'object') {
+      opportunityFunnel.value = funRes.value;
     }
   } catch (e: any) {
     decisionsError.value = e.message || 'load error';
@@ -884,6 +889,51 @@ onMounted(() => {
             </div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section v-if="opportunityFunnel?.has_report" class="card">
+      <header class="card-head dc-head">
+        <div class="dc-head-left">
+          <h2 class="card-title">{{ t('admin.decisions.funnelTitle') }}</h2>
+          <span v-if="opportunityFunnel.tokens_saved" class="badge badge-up mono">
+            {{ t('admin.decisions.funnelTokensSaved') }}
+          </span>
+        </div>
+        <div class="flex items-center gap-2 mono text-xs">
+          <span class="badge">{{ t('admin.decisions.funnelGenerated', undefined, { count: opportunityFunnel.metrics?.generated_count ?? (opportunityFunnel.funnel || []).length }) }}</span>
+          <span class="badge badge-up">{{ t('admin.decisions.funnelSelected', undefined, { count: opportunityFunnel.metrics?.selected_count ?? 0 }) }}</span>
+          <span class="badge badge-warn">{{ t('admin.decisions.funnelRejected', undefined, { count: opportunityFunnel.metrics?.rejected_count ?? 0 }) }}</span>
+        </div>
+      </header>
+      <div v-if="(opportunityFunnel.funnel || []).length" class="p-4 overflow-x-auto">
+        <table class="table" :aria-label="t('admin.decisions.funnelTitle')">
+          <thead>
+            <tr>
+              <th scope="col">Symbol</th>
+              <th scope="col">Playbook</th>
+              <th scope="col">Net Edge / R:R</th>
+              <th scope="col">Style / Veto</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="fi in opportunityFunnel.funnel.slice(0, 16)" :key="fi.candidate_id">
+              <th scope="row" class="mono">{{ fi.inst_id }} · {{ fi.direction }}</th>
+              <td class="mono">{{ fi.playbook }}</td>
+              <td class="mono num">{{ Number(fi.expected_net_edge_bps || 0).toFixed(1) }} bps · {{ Number(fi.net_rr || 0).toFixed(2) }}R</td>
+              <td class="mono">{{ fi.execution_style }} / {{ fi.veto_verdict }}</td>
+              <td class="mono">
+                <span class="badge" :class="fi.selected ? 'badge-up' : 'badge-warn'">
+                  {{ fi.selected ? fi.funnel_stage : (fi.reject_code || fi.funnel_stage) }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="p-4">
+        <BaseEmpty :text="t('admin.decisions.funnelEmpty')" />
       </div>
     </section>
 

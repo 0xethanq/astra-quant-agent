@@ -85,4 +85,10 @@ export const enAdminDecisions = {
   traceNewsEventsTitle: 'Event Evidence Injected ({count})',
   decisionAskAgent: 'Ask Agent why',
   decisionAskAgentPrompt: 'Analyze the {action} decision on {inst} at {time} (reason: {reason}) and check for gate conflicts or prompt improvements.',
+  funnelTitle: 'Multi-TF Opportunity Funnel (V3)',
+  funnelTokensSaved: 'Zero-Token LLM Savings',
+  funnelGenerated: 'Generated {count}',
+  funnelSelected: 'Selected {count}',
+  funnelRejected: 'Rejected {count}',
+  funnelEmpty: 'No V3 / Quant Pure opportunity funnel snapshot recorded yet.',
 };

@@ -61,6 +61,7 @@ def test_withdrawal_supports_previous_or_no_release(check):
 
 @pytest.mark.parametrize("changes", [
     {"version": "9.4.0-rc.1"}, {"tag": "main"}, {"commit": "short"}, {"schema_version": True},
+    {"epoch": True}, {"epoch": -1},
     {"published_at": "2026-12-09"}, {"notes_url": "https://github.com/unofficial/repo/releases/tag/v9.4.0"},
     {"edition": "gate"}, {"withdrawn": ["9.4.0"]},
 ])
@@ -139,3 +140,38 @@ def test_publisher_requires_candidate_checks_and_preserves_release_on_retry(monk
     args.operation = "publish"
     with pytest.raises(ValueError, match="eligible version"):
         release.new_manifest(args, withdrawn)
+
+
+def test_epoch_reset_upgrades_legacy_test_versions_to_ga_v101(monkeypatch):
+    monkeypatch.setattr(updates, "_checks", {e: updates._ManifestCheck() for e in updates.EDITIONS})
+    monkeypatch.setattr(
+        updates,
+        "fetch_manifest",
+        Mock(side_effect=lambda edition: manifest(edition, "1.0.1", epoch=1)),
+    )
+    # Pre-GA test nodes (v9.4.0) see v1.0.1 GA as an eligible upgrade; GA nodes never downgrade to v9.4.0.
+    legacy_node = updates.stable_update_status("okx", "9.4.0")
+    assert legacy_node["update_available"] is True
+    assert legacy_node["release_epoch"] == 1
+    ga_current = updates.stable_update_status("gate", "1.0.1")
+    assert ga_current["update_available"] is False
+
+    monkeypatch.setattr(
+        updates,
+        "fetch_manifest",
+        Mock(side_effect=lambda edition: manifest(edition, "9.4.0")),
+    )
+    ga_vs_old = updates.stable_update_status("binance", "1.0.1")
+    assert ga_vs_old["update_available"] is False
+
+    release = load_script(ROOT / "tools" / "publish_stable_release.py")
+    monkeypatch.setattr(release, "check_candidate", Mock())
+    monkeypatch.setattr(release, "tag_commit", Mock(return_value="b" * 40))
+    monkeypatch.setattr(release, "release_details", Mock(return_value={"publishedAt": "2026-12-09T12:00:00Z"}))
+    legacy_manifest = manifest("okx", "9.4.0")
+    ga_args = argparse.Namespace(edition="okx", operation="publish", version="1.0.1", commit="b" * 40, fallback="")
+    ga_payload = release.new_manifest(ga_args, legacy_manifest)
+    parsed = updates.parse_manifest(ga_payload, "okx")
+    assert parsed.release is not None
+    assert parsed.release.version == "1.0.1"
+    assert parsed.release.epoch == 1

@@ -86,4 +86,10 @@ export const zhAdminDecisions = {
   traceNewsEventsTitle: '周期注入的事件证据 ({count})',
   decisionAskAgent: '问主脑为什么',
   decisionAskAgentPrompt: '请分析标的 {inst} 在 {time} 做出的 {action} 决策（原因：{reason}）是否合理，对比当前策略参数是否存在风控卡死或改进空间。',
+  funnelTitle: '多周期机会漏斗 (V3 Opportunity Funnel)',
+  funnelTokensSaved: 'Zero-Token 休眠已节省 LLM',
+  funnelGenerated: '生成 {count}',
+  funnelSelected: '入选 {count}',
+  funnelRejected: '拦截 {count}',
+  funnelEmpty: '当前未检测到 V3/Quant Pure 机会漏斗记录。',
 };

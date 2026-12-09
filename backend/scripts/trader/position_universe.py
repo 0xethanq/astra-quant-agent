@@ -58,6 +58,9 @@ def collect_okx_position_payloads(all_factors: List[Dict[str, Any]],
             position_payload["protectionStatus"] = "fully_protected"
         if isinstance(tracker.get("thesis_card"), dict):
             position_payload["thesis_card"] = tracker["thesis_card"]
+        for extra_k in ("playbook", "entry_playbook", "invalidation_rule", "expected_horizon_hours", "candidate_id", "atr_4h"):
+            if tracker.get(extra_k) is not None:
+                position_payload[extra_k] = tracker[extra_k]
             if tracker.get("entry_score") is not None:
                 position_payload["entry_score"] = tracker.get("entry_score")
             if f.get("market_regime"):

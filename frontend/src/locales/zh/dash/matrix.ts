@@ -77,6 +77,8 @@ export const zhMatrix = {
     scaleOutPill: '半仓保本',
     scaleOutTitle: '已分批止盈50%，余仓保本奔跑中',
     detail: '持仓详情',
+    playbookLabel: '战法',
+    invalidationLabel: '失效底线',
   },
 
   orders: {

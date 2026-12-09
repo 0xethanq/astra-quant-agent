@@ -485,7 +485,7 @@ class ExportImportTests(_Base):
         self.assertRegex(package["exported_at"],
                          r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\+08:00$")
         self.assertEqual(sorted(package["config"]),
-                         ["consensus_mode", "enabled", "roles", "timeout_seconds"])
+                         ["consensus_mode", "enabled", "max_cycle_budget_usd", "max_cycle_tokens", "roles", "timeout_seconds"])
         self.assertIs(package["config"]["enabled"], True)
 
     def test_export_defaults_when_keys_are_absent(self):

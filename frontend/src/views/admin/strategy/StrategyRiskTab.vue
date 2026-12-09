@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { AlertTriangle, CheckCircle2, Loader2, Save, ShieldCheck, Sparkles } from 'lucide-vue-next';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Loader2, Save, ShieldCheck, Sparkles } from 'lucide-vue-next';
 import ConfidenceTierPreview from './ConfidenceTierPreview.vue';
 import BaseSegmented from '../../../components/base/BaseSegmented.vue';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
@@ -58,6 +58,15 @@ const macroEntryConfidence = computed(() => (
     : riskState.value?.macro_counter_entry_confidence
 ));
 const tierPlan = computed(() => previewResult.value?.confidence_tier_plan ?? riskState.value?.confidence_tier_plan ?? []);
+const showAdvancedGroups = ref(false);
+const primaryGroups = computed<any[]>(() => {
+  const all = schema.value?.groups || [];
+  return all.length > 1 ? all.slice(0, 1) : all;
+});
+const advancedGroups = computed<any[]>(() => {
+  const all = schema.value?.groups || [];
+  return all.length > 1 ? all.slice(1) : [];
+});
 const requiresHighRiskPhrase = computed(() => Boolean(previewResult.value?.high_risk));
 const expectedPhrase = computed(() => String(previewResult.value?.high_risk_phrase || schema.value?.high_risk_phrase || 'HIGH RISK'));
 
@@ -343,8 +352,8 @@ async function saveRisk() {
       </div>
     </section>
 
-    <!-- Parameter Groups -->
-    <section v-for="grp in schema.groups" :key="grp.id" class="card">
+    <!-- Primary Parameter Group -->
+    <section v-for="grp in primaryGroups" :key="grp.id" class="card">
       <header class="card-head">
         <div>
           <h2 class="card-title">{{ isEn ? (grp.label_en || grp.label) : grp.label }}</h2>
@@ -389,6 +398,76 @@ async function saveRisk() {
         </div>
       </div>
     </section>
+
+    <!-- Tiered Expert Parameter Groups Disclosure -->
+    <div v-if="advancedGroups.length" class="st-tab-stack">
+      <div>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :aria-expanded="showAdvancedGroups"
+          :aria-controls="showAdvancedGroups ? 'rk-advanced-groups' : undefined"
+          @click="showAdvancedGroups = !showAdvancedGroups"
+        >
+          <ChevronUp v-if="showAdvancedGroups" :size="14" />
+          <ChevronDown v-else :size="14" />
+          <span>
+            {{
+              showAdvancedGroups
+                ? t('admin.strategy.riskAdvancedToggleHide')
+                : t('admin.strategy.riskAdvancedToggleShow', undefined, { count: advancedGroups.length })
+            }}
+          </span>
+        </button>
+      </div>
+      <div v-if="showAdvancedGroups" id="rk-advanced-groups" class="st-tab-stack">
+        <section v-for="grp in advancedGroups" :key="grp.id" class="card">
+          <header class="card-head">
+            <div>
+              <h2 class="card-title">{{ isEn ? (grp.label_en || grp.label) : grp.label }}</h2>
+              <p v-if="grp.desc" class="card-sub">{{ grp.desc }}</p>
+            </div>
+            <ShieldCheck :size="16" class="st-head-icon" />
+          </header>
+          <div class="wb-panel-body">
+            <div v-for="param in groupedParams(grp.id)" :key="param.key" class="wb-setting-row">
+              <div class="wb-setting-meta">
+                <label :for="`rk-${param.key}`" class="wb-setting-title">
+                  {{ isEn ? (param.label_en || param.label) : param.label }}
+                </label>
+                <span class="wb-setting-desc">{{ param.desc }}</span>
+                <code class="mono st-env-key">{{ param.key }}</code>
+              </div>
+              <div class="st-input-wrap">
+                <BaseSwitch
+                  v-if="param.control === 'switch'"
+                  :id="`rk-${param.key}`"
+                  :model-value="Boolean(formValues[param.key])"
+                  :label="isEn ? (param.label_en || param.label) : param.label"
+                  :disabled="!isSuperadmin"
+                  @update:model-value="updateDisplayValue(param, $event ? '1' : '0')"
+                />
+                <input
+                  v-else
+                  :id="`rk-${param.key}`"
+                  type="number"
+                  inputmode="decimal"
+                  class="field mono num"
+                  :aria-label="isEn ? (param.label_en || param.label) : param.label"
+                  :value="displayValue(param)"
+                  :step="Number(param.step || 1) * Number(param.display_scale || 1)"
+                  :min="param.min !== undefined ? Number(param.min) * Number(param.display_scale || 1) : undefined"
+                  :max="param.max !== undefined ? Number(param.max) * Number(param.display_scale || 1) : undefined"
+                  :disabled="!isSuperadmin"
+                  @input="updateDisplayValue(param, ($event.target as HTMLInputElement).value)"
+                />
+                <span v-if="param.unit" class="badge mono">{{ param.unit }}</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
 
     <!-- Save Footer with HIGH RISK gate -->
     <section class="card">

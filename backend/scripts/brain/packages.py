@@ -426,11 +426,18 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     except Exception as exc:
         print(f"[AI Brain] ⚠️ {inst_id} 15m K线处理异常: {exc}")
 
-    # 3. 1H Candles (recent 24, about 24 hours) & 1H ATR / 1H RSI
+    # 3. 1H Candles (recent 32 bars for 1H ATR/RSI/shock candidates)
     try:
-        d = {"data": fetch_candles(inst_id, bar="1H", limit=24)}
+        d = {"data": fetch_candles(inst_id, bar="1H", limit=32)}
         if d["data"]:
             raw_1h = d["data"]
+            try:
+                from scripts.factors.closed_bars import strip_live_forming_bars as _strip_1h_bars
+                _closed_1h_list, _ = _strip_1h_bars(raw_1h, interval_ms=60 * 60_000)
+                if _closed_1h_list:
+                    pkg["bars_1h"] = list(_closed_1h_list[-32:])
+            except Exception:
+                pass
             pkg["recent_1h"] = [[float(c[1]), float(c[2]), float(c[3]), float(c[4]), round(float(c[5]), 1)] for c in raw_1h[:12]]
             if len(raw_1h) >= 15:
                 closes_1h = [float(c[4]) for c in reversed(raw_1h)]
@@ -566,6 +573,7 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     pkg["data_quality"] = "valid" if required_market_data else "invalid"
     as_of_ms = int(time.time() * 1000)
     range_bars = closed_range_bars(locals().get("range_candles"), as_of_ms=as_of_ms)
+    pkg["range_bars_15m"] = range_bars
     pkg["range_setup_15m"] = build_range_setup(range_bars, as_of_ms=as_of_ms)
     pkg["entry_watch_closes"] = [(int(safe_float(bar[0])), safe_float(bar[4])) for bar in range_bars[-5:]]
     _closed_4h_full = _recompute_closed_fallback_metrics(
@@ -828,6 +836,8 @@ def build_package_from_cached_sources(
         "macro_4h": macro_4h,
         "market_regime": market_regime,
         "range_setup_15m": prefetched_factor.get("range_setup_15m"),
+        "range_bars_15m": prefetched_factor.get("range_bars_15m") or [],
+        "bars_1h": prefetched_factor.get("bars_1h") or [],
         "entry_watch_closes": [
             (int(safe_float(bar[0])), safe_float(bar[4]))
             for bar in (prefetched_factor.get("range_bars_15m") or ())[-5:]

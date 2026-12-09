@@ -3,13 +3,22 @@
  * Zero Vue / DOM dependencies so Node tests can import and verify directly.
  */
 
-export type StrategyMode = 'llm_portfolio_v2' | 'llm' | 'hybrid' | 'quant';
+export type StrategyMode =
+  | 'candidate_portfolio_v3'
+  | 'quant_pure'
+  | 'llm_portfolio_v2'
+  | 'llm'
+  | 'hybrid'
+  | 'quant';
 
 export interface StrategyVersion {
   id: string;
   name: string;
   mode: StrategyMode;
-  schema_version?: 'legacy' | 'llm_portfolio_v2';
+  schema_version?: 'legacy' | 'llm_portfolio_v2' | 'candidate_portfolio_v3' | 'quant_pure';
+  veto_mode?: 'llm' | 'deterministic';
+  include_range_repricing?: boolean;
+  allow_experimental_playbooks?: boolean;
   council_enabled?: boolean;
   cadence_minutes: number;
   exit_policy: 'chandelier' | 'managed';
@@ -164,6 +173,11 @@ export interface ReplayAttributionArm {
   by_regime?: Record<string, ReplayDimensionalBucket>;
   by_session?: Record<string, ReplayDimensionalBucket>;
   by_exit_reason: Record<string, { trades: number; wins: number; win_rate_pct: number; net_pnl_usdt: number }>;
+  playbook_breakdown?: Record<string, { playbook?: string; trades: number; wins: number; win_rate_pct: number; net_pnl_usdt: number; fees_usdt?: number }>;
+  funnel_summary?: {
+    totals?: Record<string, number>;
+    playbook_counts?: Record<string, number>;
+  };
 }
 
 export interface ReplayAttributionPayload {
@@ -259,6 +273,75 @@ export interface FeatureGraduationReport {
   features: FeatureGraduationItem[];
   suggested_risk_updates?: Record<string, number>;
   golden_stress?: Record<string, any> | null;
+}
+
+export interface PlaybookScorecardRow {
+  playbook: string;
+  label: string;
+  timeframe: string;
+  state: 'ACTIVE' | 'CANARY' | 'SHADOW_ONLY' | 'DEMOTED' | 'DISABLED' | string;
+  empirical_tier: string;
+  description?: string;
+  configured_weight: number;
+  bayesian_weight: number;
+  bayesian_win_rate: number;
+  live_trades: number;
+  live_wins: number;
+  live_net_pnl_usdt: number;
+  shadow_trades: number;
+  shadow_wins: number;
+  shadow_net_pnl_usdt: number;
+  total_samples: number;
+  min_promotion_trades: number;
+  promote_eligible: boolean;
+  demote_recommended: boolean;
+  promotion_blockers: string[];
+}
+
+export interface PlaybooksReport {
+  account_scope?: string;
+  playbooks: PlaybookScorecardRow[];
+  summary?: Record<string, any>;
+}
+
+export interface OpportunityFunnelItem {
+  candidate_id: string;
+  inst_id: string;
+  playbook: string;
+  direction: string;
+  timeframe: string;
+  expected_net_edge_bps: number;
+  net_rr: number;
+  confidence: number;
+  execution_style: string;
+  veto_verdict: string;
+  funnel_stage: string;
+  selected: boolean;
+  reject_code?: string;
+  reject_detail?: string;
+  portfolio_rank?: number | null;
+}
+
+export interface OpportunityFunnelReport {
+  has_report?: boolean;
+  cycle_id?: string;
+  time_str?: string;
+  strategy_version_id?: string | null;
+  strategy_mode?: string;
+  tokens_saved?: boolean;
+  zero_token_idle?: boolean;
+  macro_assessment?: string;
+  metrics?: Record<string, any>;
+  funnel: OpportunityFunnelItem[];
+  reevals?: Record<string, any>[];
+}
+
+export function playbookStateBadgeClass(state: string): string {
+  const s = String(state || '').toUpperCase();
+  if (s === 'ACTIVE') return 'badge-up';
+  if (s === 'DEMOTED' || s === 'DISABLED') return 'badge-down';
+  if (s === 'CANARY') return 'badge-accent';
+  return 'badge-warn';
 }
 
 export interface WorkbenchPayload {

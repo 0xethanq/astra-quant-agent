@@ -24,10 +24,14 @@ Feature = Literal[
 ]
 ENTRY_STRATEGY_FIELDS = ("strategy_version", "strategy_mode", "strategy_exit_policy")
 ONLINE_STRATEGY_MODE = "llm_portfolio_v2"
+V3_STRATEGY_MODE = "candidate_portfolio_v3"
+QUANT_PURE_STRATEGY_MODE = "quant_pure"
+ONLINE_STRATEGY_MODES = frozenset({V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE, ONLINE_STRATEGY_MODE})
 ENTRY_V2_PLAN_FIELDS = (
     "playbook", "portfolio_rank", "risk_weight_r", "execution_style",
     "schema_version", "cycle_id", "decision_intent_id", "net_rr_after_cost", "edge_cost_multiple", "breakout_level",
     "confidence_tier", "time_stop_mult", "real_entry_atr", "expected_horizon_hours",
+    "candidate_id", "expected_net_edge_bps", "veto_verdict", "invalidation_rule",
 )
 
 
@@ -58,8 +62,8 @@ class StrategyDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=80)
-    mode: Literal["quant", "llm", "hybrid", "llm_portfolio_v2"]
-    schema_version: Literal["legacy", "llm_portfolio_v2"] | None = None
+    mode: Literal["quant", "llm", "hybrid", "llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure"]
+    schema_version: Literal["legacy", "llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure"] | None = None
     council_enabled: bool = False
     cadence_minutes: Literal[15, 30, 60, 120, 240] | None = None
     exit_policy: Literal["chandelier", "managed"] | None = None
@@ -74,36 +78,57 @@ class StrategyDraft(BaseModel):
     parent_version_id: str | None = Field(default=None, max_length=64)
     hypothesis: str | None = Field(default=None, max_length=500)
     risk_overrides: dict[str, Any] | None = None
+    playbook_overrides: dict[str, Literal["active", "canary", "shadow_only", "disabled"]] | None = None
+    allow_experimental_playbooks: bool = False
+    include_range_repricing: bool = False
+    veto_mode: Literal["llm_veto", "council_veto", "deterministic"] = "llm_veto"
 
     @model_validator(mode="after")
     def check_mode(self):
         if not self.name.strip():
             raise ValueError("A strategy name is required")
         is_discretionary = self.mode in {"llm", "llm_portfolio_v2"}
+        is_candidate_v3 = self.mode in {V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE}
         if is_discretionary and self.rules is not None:
-            raise ValueError("Rule conditions apply to quant and hybrid strategies")
-        if not is_discretionary and (self.prompt_profile_id is not None or self.prompt_instruction is not None):
+            raise ValueError("Rule conditions apply to quant, hybrid, and V3 candidate strategies")
+        if self.mode in {"quant", "hybrid", QUANT_PURE_STRATEGY_MODE} and (
+            self.prompt_profile_id is not None or self.prompt_instruction is not None
+        ):
             raise ValueError("A discretionary prompt profile applies to LLM strategies")
         if self.entry_policy == "trend_guard_v1" and (is_discretionary or self.rules is not None):
             raise ValueError("The trend entry guard applies to the built-in S4/S5 strategy")
-        if self.schema_version == "llm_portfolio_v2" and not is_discretionary:
-            raise ValueError("PortfolioPlanV2 schema applies to LLM strategies")
-        if self.counter_4h_policy is not None and not is_discretionary:
-            raise ValueError("Counter-4H policy applies to LLM strategies")
-        if self.wakeup_policy is not None and not is_discretionary:
-            raise ValueError("Wakeup policy applies to LLM strategies")
+        if self.schema_version == "llm_portfolio_v2" and self.mode != ONLINE_STRATEGY_MODE:
+            raise ValueError("PortfolioPlanV2 schema applies to llm_portfolio_v2 strategies")
+        if self.schema_version in {V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE} and not is_candidate_v3:
+            raise ValueError("V3 candidate schema applies to candidate_portfolio_v3 or quant_pure strategies")
+        if self.counter_4h_policy is not None and not is_discretionary and not is_candidate_v3:
+            raise ValueError("Counter-4H policy applies to LLM or V3 candidate strategies")
+        if self.wakeup_policy is not None and not is_discretionary and not is_candidate_v3:
+            raise ValueError("Wakeup policy applies to LLM or V3 candidate strategies")
         if self.risk_overrides is not None:
             _coerce_risk_overrides(self.risk_overrides)
         return self
 
 
 class OnlineStrategyDraft(StrategyDraft):
-    """Create candidates for the online PortfolioPlanV2 engine."""
+    """Create candidates for online V3 Candidate Portfolio, Quant Pure, or legacy V2."""
 
-    mode: Literal["llm_portfolio_v2"] = ONLINE_STRATEGY_MODE
-    schema_version: Literal["llm_portfolio_v2"] = ONLINE_STRATEGY_MODE
-    rules: None = None
-    entry_policy: Literal["original"] = "original"
+    mode: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] = V3_STRATEGY_MODE
+    schema_version: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] | None = None
+    entry_policy: Literal["original", "trend_guard_v1"] = "original"
+
+    @model_validator(mode="after")
+    def _sync_online_fields(self):
+        if self.schema_version is None:
+            self.schema_version = self.mode
+        elif self.schema_version != self.mode:
+            raise ValueError(f"schema_version ({self.schema_version}) must match mode ({self.mode})")
+        if self.mode == ONLINE_STRATEGY_MODE and self.rules is not None:
+            raise ValueError("Rule conditions do not apply to llm_portfolio_v2")
+        if self.mode == QUANT_PURE_STRATEGY_MODE:
+            self.veto_mode = "deterministic"
+            self.council_enabled = False
+        return self
 
 
 def _coerce_risk_overrides(values: dict[str, Any]) -> dict[str, float | int]:
@@ -156,14 +181,15 @@ def active_strategy(account: str) -> dict | None:
 
 
 def _is_online_strategy(version: dict) -> bool:
-    return version.get("mode") == ONLINE_STRATEGY_MODE and version.get(
-        "schema_version", ONLINE_STRATEGY_MODE
-    ) == ONLINE_STRATEGY_MODE
+    mode = version.get("mode")
+    if mode not in ONLINE_STRATEGY_MODES:
+        return False
+    return version.get("schema_version", mode) == mode
 
 
 def require_online_strategy(version: dict | None) -> dict:
     if not version or not _is_online_strategy(version):
-        raise ValueError("Only LLM Portfolio V2 versions can run online")
+        raise ValueError("Only LLM Portfolio V2, Candidate Portfolio V3, or Quant Pure versions can run online")
     return version
 
 
@@ -246,6 +272,7 @@ def diff_versions(base_version_id: str, target_version_id: str) -> dict:
         "name", "mode", "schema_version", "cadence_minutes", "exit_policy",
         "entry_policy", "counter_4h_policy", "council_enabled", "position_handoff",
         "model_binding", "prompt_profile_id", "prompt_mode", "wakeup_policy", "rules",
+        "playbook_overrides", "allow_experimental_playbooks", "include_range_repricing", "veto_mode",
         "hypothesis", "parent_version_id",
     )
     field_diffs = [
@@ -283,12 +310,14 @@ def diff_versions(base_version_id: str, target_version_id: str) -> dict:
 
 def freeze_draft(draft: StrategyDraft) -> dict:
     is_discretionary = draft.mode in {"llm", "llm_portfolio_v2"}
+    is_v3 = draft.mode == V3_STRATEGY_MODE
+    is_quant_pure = draft.mode == QUANT_PURE_STRATEGY_MODE
     spec = draft.model_dump()
     if draft.entry_policy == "original":
         spec.pop("entry_policy")
     if draft.position_handoff == "isolate_legacy":
         spec.pop("position_handoff", None)
-    if draft.mode == "llm_portfolio_v2" and draft.counter_4h_policy is None:
+    if draft.mode in {ONLINE_STRATEGY_MODE, V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE} and draft.counter_4h_policy is None:
         spec["counter_4h_policy"] = "strict_4h"
     elif draft.counter_4h_policy is None:
         spec.pop("counter_4h_policy", None)
@@ -296,18 +325,36 @@ def freeze_draft(draft: StrategyDraft) -> dict:
         spec.pop("wakeup_policy", None)
     if draft.prompt_mode is None:
         spec.pop("prompt_mode", None)
-    if draft.mode == "llm_portfolio_v2":
-        spec["schema_version"] = "llm_portfolio_v2"
+    if draft.mode in {ONLINE_STRATEGY_MODE, V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE}:
+        spec["schema_version"] = draft.mode
     elif draft.schema_version is None:
         spec.pop("schema_version", None)
-    if not draft.council_enabled:
+    if is_quant_pure:
+        spec["veto_mode"] = "deterministic"
         spec.pop("council_enabled", None)
+    elif not draft.council_enabled:
+        spec.pop("council_enabled", None)
+    if not draft.playbook_overrides:
+        spec.pop("playbook_overrides", None)
+    if not draft.allow_experimental_playbooks:
+        spec.pop("allow_experimental_playbooks", None)
+    if not draft.include_range_repricing:
+        spec.pop("include_range_repricing", None)
+    if not (is_v3 or is_quant_pure) and draft.veto_mode == "llm_veto":
+        spec.pop("veto_mode", None)
     spec["name"] = draft.name.strip()
     spec["cadence_minutes"] = draft.cadence_minutes or (
-        60 if draft.mode == "llm_portfolio_v2" else (15 if is_discretionary else 240)
+        60 if draft.mode in {ONLINE_STRATEGY_MODE, V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE}
+        else (15 if is_discretionary else 240)
     )
-    spec["exit_policy"] = draft.exit_policy or ("managed" if is_discretionary else "chandelier")
-    if draft.mode != "quant":
+    spec["exit_policy"] = draft.exit_policy or (
+        "managed" if (is_discretionary or is_v3 or is_quant_pure) else "chandelier"
+    )
+    needs_llm_binding = (
+        draft.mode not in {"quant", QUANT_PURE_STRATEGY_MODE}
+        and not (is_v3 and draft.veto_mode == "deterministic")
+    )
+    if needs_llm_binding:
         from astra_backend.llm_manager import get_active_llm_runtime
 
         try:
@@ -332,11 +379,11 @@ def freeze_draft(draft: StrategyDraft) -> dict:
         spec["risk_overrides"] = _coerce_risk_overrides(draft.risk_overrides)
     else:
         spec.pop("risk_overrides", None)
-    if spec.get("risk_overrides") or is_discretionary:
+    if spec.get("risk_overrides") or is_discretionary or is_v3 or is_quant_pure:
         from astra_backend import risk_config
 
         spec["risk_snapshot"] = {**risk_config.current_values(), **(spec.get("risk_overrides") or {})}
-    if is_discretionary:
+    if is_discretionary or (is_v3 and draft.prompt_profile_id):
         from scripts.ai_brain_trader import read_prompt_override
         from scripts.prompt_library import active_profile, get_profile, resolve_profile
 
@@ -350,7 +397,15 @@ def freeze_draft(draft: StrategyDraft) -> dict:
 def resolve_strategy_model(version: dict) -> dict:
     from astra_backend.llm_manager import get_active_llm_runtime, resolve_model_runtime
 
-    binding = version["model_binding"]
+    if version.get("mode") == QUANT_PURE_STRATEGY_MODE or (
+        version.get("mode") == V3_STRATEGY_MODE
+        and version.get("veto_mode") == "deterministic"
+        and not version.get("model_binding")
+    ):
+        return {}
+    binding = version.get("model_binding") or {}
+    if not binding:
+        raise ValueError("The model bound to this strategy version is unavailable")
     try:
         runtime = get_active_llm_runtime()
     except RuntimeError:

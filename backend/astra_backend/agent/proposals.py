@@ -115,6 +115,23 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
         })
         return {"ok": True, "detail": f"已回滚策略版本 -> {res.get('to_version') or '系统默认策略'}"}
 
+    if domain == "strategy" and action == "set_playbook_state":
+        from astra_backend.playbook_registry import evaluate_playbook_promotion_gate, save_playbook_override
+
+        pb = str(payload.get("playbook") or "").strip()
+        target_state = str(payload.get("target_state") or "").strip().upper()
+        weight = payload.get("weight")
+        note = str(payload.get("note") or "")
+        force = bool(payload.get("force"))
+        gate = evaluate_playbook_promotion_gate(pb, target_state)
+        if not gate["allowed"] and not force:
+            raise ValueError("; ".join(gate.get("blockers") or ["Playbook promotion gate not satisfied"]))
+        updated = save_playbook_override(pb, state=target_state, weight=weight, note=note, actor=actor)
+        audit_record("strategy.playbook.update", "success", {
+            "actor": actor, "via": "agent", "playbook": pb, "target_state": target_state, "weight": weight,
+        })
+        return {"ok": True, "detail": f"Playbook {pb} 已更新为 {updated['state']} (权重 {updated['weight']})"}
+
     if domain == "risk":
         from astra_backend import risk_config
         from astra_backend.config import refresh_settings

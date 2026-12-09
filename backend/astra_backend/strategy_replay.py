@@ -686,7 +686,11 @@ def _run_version(
     from scripts.brain.veto import build_veto_prompts, merge_veto_results
 
     mode = version["mode"]
+    is_v3 = mode in {"candidate_portfolio_v3", "quant_pure"}
     is_v2 = mode == "llm_portfolio_v2" or version.get("schema_version") == PORTFOLIO_V2_SCHEMA_VERSION
+    funnel_totals: Counter[str] = Counter()
+    playbook_stats: Counter[str] = Counter()
+    latest_funnel: list[dict[str, Any]] = []
     eff_risk_ratio = float(risk.get("risk_ratio") or request.risk_ratio)
     effective_risk_values = {
         "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0,
@@ -743,10 +747,16 @@ def _run_version(
             price = float(minutes[symbol][row_idx][4])
             recent_15m = minutes[symbol][max(0, row_idx - 11):row_idx + 1]
             range_fields = {}
-            if is_v2:
+            if is_v2 or is_v3:
                 start_idx = max(0, row_idx + 1 - RANGE_WINDOW - CONFIRMATION_WINDOW)
                 range_bars = closed_range_bars(minutes[symbol][start_idx:row_idx + 1], as_of_ms=as_of)
                 range_fields["range_setup_15m"] = build_range_setup(range_bars, as_of_ms=as_of)
+                if is_v3:
+                    from scripts.factors.opportunity_bundle import aggregate_15m_to_1h
+
+                    bars_15m_ext = minutes[symbol][max(0, row_idx + 1 - 128):row_idx + 1]
+                    range_fields["range_bars_15m"] = range_bars
+                    range_fields["bars_1h"] = aggregate_15m_to_1h(bars_15m_ext, as_of_ms=as_of)
             macro_4h, structure_1h, market_regime = _derive_short_term_regime(features, recent_15m, price)
             oi_rows = [r for r in oi_data.get(symbol, ()) if int(r.get("ts_ms") or 0) <= as_of]
             oi_usd = float(oi_rows[-1]["oi_usd"]) if oi_rows else None
@@ -814,7 +824,7 @@ def _run_version(
             progress(step_count)
         as_of = timestamp + BAR_MS
         live = {p["base"]: p for p in adapter.positions()}
-        if is_v2:
+        if is_v2 or is_v3:
             row_idx = (timestamp - _ms(request.start)) // BAR_MS
             for order in _list_open_orders(adapter):
                 base, symbol = order.get("base"), order.get("instId")
@@ -850,6 +860,154 @@ def _run_version(
             "management_actions": {},
             "actions": {},
         }
+
+        if is_v3:
+            from astra_backend.playbook_registry import effective_playbook_policy
+            from scripts.brain.portfolio_allocator import allocate_portfolio_v3
+            from scripts.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+            from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
+
+            list_prot = getattr(adapter, "list_protective_orders", None)
+            prot_legs = list_prot() if callable(list_prot) else []
+            stops = {
+                (leg["base"], leg["pos_side"]): leg["sl_trigger_px"]
+                for leg in prot_legs
+                if leg.get("state") == "live" and leg.get("sl_trigger_px")
+            }
+            pkg_by_inst = {p["instId"]: p for p in packages}
+            enriched_positions = _enrich_positions_for_v2(live, owned, pkg_by_inst, stops)
+            cost_bps_by_symbol = (
+                {
+                    sym: (prof.taker_fee_bps + prof.slippage_bps) * 2.0
+                    for sym, prof in (cost_model.by_symbol or {}).items()
+                }
+                if cost_model is not None and getattr(cost_model, "by_symbol", None)
+                else None
+            )
+            playbook_policy = effective_playbook_policy(version)
+            bundle = evaluate_rule_pool_bundle(
+                packages,
+                rules=version.get("rules"),
+                min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
+                max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
+                entry_policy=entry_policy,
+                as_of_ms=as_of,
+                include_range_repricing=bool(version.get("include_range_repricing")),
+                allow_experimental=bool(version.get("allow_experimental_playbooks")),
+                open_positions=enriched_positions,
+                playbook_policy=playbook_policy,
+                cost_bps_by_symbol=cost_bps_by_symbol,
+            )
+            events = news_store.current(
+                as_of_ms=as_of, assets=assets_for_instruments(packages), venue=news_event_venue,
+            ) if news_store is not None else []
+            if events:
+                decisions["news_context_windows"] += 1
+                trace_row["news_event_refs"] = [event["evidence_ref"] for event in events]
+
+            btc_pkg = pkg_by_inst.get(next((k for k in pkg_by_inst if k.startswith("BTC")), ""), {})
+            btc_ret_14d = float((btc_pkg.get("features_4h") or {}).get("ret_14d_pct") or 0.0)
+            veto_mode = str(version.get("veto_mode") or "llm").strip().lower()
+            has_thesis_close = any(
+                r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
+                for r in (bundle.reevals or ())
+            )
+            need_llm = (
+                mode == "candidate_portfolio_v3"
+                and veto_mode != "deterministic"
+                and (len(bundle.candidates) > 0 or has_thesis_close)
+            )
+            veto_reviews: dict[str, dict[str, Any]] | None = None
+            position_reviews: dict[str, dict[str, Any]] | None = None
+            macro_assessment = ""
+            if need_llm:
+                sides = {p["instId"]: live[p["name"]]["side"] for p in packages if p["name"] in live}
+                v_sys, v_usr = build_v3_veto_prompts(
+                    bundle.candidates, bundle.reevals, packages, sides, btc_ret_14d, str(as_of),
+                )
+                if events:
+                    v_usr = f"{v_usr}\n\n[Breaking News Context]: {json.dumps(events, ensure_ascii=False)[:1200]}"
+                raw_v = decide(v_sys, v_usr, schema_ver=mode)
+                sanitized = parse_v3_veto_response(
+                    raw_v if isinstance(raw_v, dict) else {},
+                    bundle.candidates,
+                    fail_closed=not bool(raw_v),
+                )
+                veto_reviews = dict(sanitized.get("veto_reviews") or {})
+                position_reviews = dict(sanitized.get("position_reviews") or {})
+                macro_assessment = str(sanitized.get("macro_assessment") or "")
+            elif mode == "candidate_portfolio_v3":
+                decisions["zero_token_idle_windows"] += 1
+
+            allocated = allocate_portfolio_v3(
+                bundle=bundle,
+                packages=packages,
+                live_positions=enriched_positions,
+                pending_orders=_list_open_orders(adapter),
+                equity_usdt=adapter.equity,
+                free_margin_usdt=getattr(adapter, "free_margin", None),
+                risk=risk,
+                playbook_policy=playbook_policy,
+                veto_reviews=veto_reviews,
+                position_reviews=position_reviews,
+                strategy_mode=mode,
+                instrument_specs=specs,
+                stops_by_key=stops,
+                cadence_ms=cadence_ms,
+                timestamp_ms=timestamp,
+                macro_assessment=macro_assessment,
+            )
+            m_v3 = allocated.get("metrics") or {}
+            funnel_totals["generated"] += int(m_v3.get("generated_count") or 0)
+            funnel_totals["active_candidates"] += int(m_v3.get("active_candidate_count") or 0)
+            funnel_totals["shadow_candidates"] += int(m_v3.get("shadow_candidate_count") or 0)
+            funnel_totals["selected"] += int(m_v3.get("selected_count") or 0)
+            funnel_totals["rejected"] += int(m_v3.get("rejected_count") or 0)
+            for f_row in allocated.get("funnel") or []:
+                if f_row.get("selected"):
+                    playbook_stats[f"selected:{f_row.get('playbook')}"] += 1
+                else:
+                    playbook_stats[f"rejected:{f_row.get('reject_code') or 'blocked'}"] += 1
+            latest_funnel[:] = list((allocated.get("funnel") or [])[:30])
+
+            orders: list[dict[str, Any]] = []
+            for pm in allocated.get("position_management") or []:
+                if str(pm.get("action") or "").upper() != "CLOSE_MARKET":
+                    continue
+                iid = str(pm.get("instId") or "")
+                base = canonical_base(iid)
+                live_pos = live.get(base) or {}
+                if live_pos:
+                    decisions["CLOSE_MARKET"] += 1
+                    trace_row["management_actions"][iid] = "CLOSE_MARKET"
+                    orders.append({
+                        "symbol": iid,
+                        "action": "CLOSE_MARKET",
+                        "pos_side": live_pos.get("side"),
+                        "reversal_watch": bool(pm.get("reversal_watch")),
+                        "exit_reason": str(pm.get("reason") or "THESIS_INVALIDATED")[:80],
+                    })
+            for ord_sig in allocated.get("orders") or []:
+                iid = str(ord_sig.get("symbol") or "")
+                base = canonical_base(iid)
+                act = str(ord_sig.get("action") or "BUY_LONG")
+                decisions[act] += 1
+                trace_row["actions"][iid] = act
+                atr_val = float(ord_sig.get("atr") or 0.0)
+                dist = atr_val * float(ord_sig.get("trail_atr_mult") or 3.0)
+                if dist > 0:
+                    owned[base] = {"watermark": float(ord_sig.get("price") or 0.0), "distance": dist}
+                pkg_s = pkg_by_inst.get(iid) or {}
+                if ord_sig.get("playbook") == "wide_range_repricing" and pkg_s.get("range_setup_15m"):
+                    owned.setdefault(base, {})
+                    owned[base]["range_setup_15m"] = pkg_s.get("range_setup_15m")
+                    owned[base]["range_target"] = float(ord_sig.get("take_profit_price") or 0.0)
+                orders.append(ord_sig)
+            for iid, d_row in (allocated.get("decisions") or {}).items():
+                if iid not in trace_row["actions"]:
+                    trace_row["actions"][iid] = str((d_row or {}).get("action") or "WAIT")
+            decision_trace.append(trace_row)
+            return orders
 
         if is_v2:
             list_prot = getattr(adapter, "list_protective_orders", None)
@@ -1025,7 +1183,7 @@ def _run_version(
         return orders
 
     def post_close_reeval(adapter, timestamp: int, closed_watches: list[dict]) -> list[dict[str, Any]]:
-        if not is_v2 or not closed_watches:
+        if (not is_v2 and not is_v3) or not closed_watches:
             return []
         as_of = timestamp + BAR_MS
         watched_ids = {str(w.get("instId") or w.get("symbol") or "") for w in closed_watches}
@@ -1045,6 +1203,60 @@ def _run_version(
             if leg.get("state") == "live" and leg.get("sl_trigger_px")
         }
         enriched = _enrich_positions_for_v2(live_now, owned, {p["instId"]: p for p in all_pkgs}, stops)
+        if is_v3:
+            from astra_backend.playbook_registry import effective_playbook_policy
+            from scripts.brain.portfolio_allocator import allocate_portfolio_v3
+            from scripts.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+            from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
+
+            pb_pol = effective_playbook_policy(version)
+            sub_bundle = evaluate_rule_pool_bundle(
+                sub_pkgs,
+                rules=version.get("rules"),
+                min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
+                max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
+                entry_policy=entry_policy,
+                as_of_ms=as_of,
+                include_range_repricing=bool(version.get("include_range_repricing")),
+                allow_experimental=bool(version.get("allow_experimental_playbooks")),
+                open_positions=enriched,
+                playbook_policy=pb_pol,
+            )
+            veto_revs: dict[str, dict[str, Any]] = {}
+            if (
+                mode == "candidate_portfolio_v3"
+                and str(version.get("veto_mode") or "llm").lower() != "deterministic"
+                and sub_bundle.candidates
+            ):
+                v_sys, v_usr = build_v3_veto_prompts(
+                    sub_bundle.candidates, sub_bundle.reevals, sub_pkgs, {}, 0.0, str(as_of),
+                )
+                raw_v = decide(v_sys, v_usr, schema_ver=mode)
+                veto_revs = dict(
+                    parse_v3_veto_response(
+                        raw_v if isinstance(raw_v, dict) else {},
+                        sub_bundle.candidates,
+                        fail_closed=not bool(raw_v),
+                    ).get("veto_reviews") or {}
+                )
+            sub_alloc = allocate_portfolio_v3(
+                bundle=sub_bundle,
+                packages=sub_pkgs,
+                live_positions=enriched,
+                pending_orders=_list_open_orders(adapter),
+                equity_usdt=adapter.equity,
+                free_margin_usdt=getattr(adapter, "free_margin", None),
+                risk=risk,
+                playbook_policy=pb_pol,
+                veto_reviews=veto_revs,
+                strategy_mode=mode,
+                instrument_specs=specs,
+                stops_by_key=stops,
+                cadence_ms=cadence_ms,
+                timestamp_ms=timestamp,
+            )
+            decisions["stage5_reeval_runs"] += 1
+            return list(sub_alloc.get("orders") or [])
         snap = build_canonical_market_snapshot(
             venue="sandbox",
             environment="replay",
@@ -1099,7 +1311,7 @@ def _run_version(
         mark_candles=marks,
         funding_by_symbol=funding,
         sub_bars_1m=sub_bars_1m or None,
-        post_close_reeval_fn=post_close_reeval if is_v2 else None,
+        post_close_reeval_fn=post_close_reeval if (is_v2 or is_v3) else None,
     ).to_dict()
     if decisions["model_batches"] and decisions["model_batches"] == decisions["model_failures"] and not usage_tracker.get("budget_halted"):
         raise ValueError("Every model decision window failed. Check model availability before rerunning.")
@@ -1116,15 +1328,40 @@ def _run_version(
     curve = report["equity_curve"]
     report["equity_curve"] = curve[:-1:max(1, len(curve) // 250)] + curve[-1:]
     report["fees_usdt"] = round(sum(float(row["fee"]) + float(row["entry_fee"]) for row in full_trades), 6)
+    playbook_breakdown: dict[str, dict[str, Any]] = {}
+    for tr in full_trades:
+        if not isinstance(tr, dict):
+            continue
+        pb_name = str(tr.get("playbook") or "unspecified")
+        row_pb = playbook_breakdown.setdefault(
+            pb_name, {"playbook": pb_name, "trades": 0, "wins": 0, "net_pnl_usdt": 0.0, "fees_usdt": 0.0}
+        )
+        row_pb["trades"] += 1
+        net = float(tr.get("net_pnl") if tr.get("net_pnl") is not None else (tr.get("pnl") or 0.0))
+        if net > 0:
+            row_pb["wins"] += 1
+        row_pb["net_pnl_usdt"] = round(row_pb["net_pnl_usdt"] + net, 4)
+        row_pb["fees_usdt"] = round(
+            row_pb["fees_usdt"] + float(tr.get("fee") or 0.0) + float(tr.get("entry_fee") or 0.0), 4,
+        )
+    for row_pb in playbook_breakdown.values():
+        row_pb["win_rate_pct"] = round(row_pb["wins"] / row_pb["trades"] * 100.0, 2) if row_pb["trades"] else 0.0
+
     report["trades"] = full_trades[-100:]
     return {
         "version_id": version["id"],
         "name": version["name"],
         "mode": mode,
-        "schema_version": PORTFOLIO_V2_SCHEMA_VERSION if is_v2 else "legacy",
+        "schema_version": mode if is_v3 else (PORTFOLIO_V2_SCHEMA_VERSION if is_v2 else "legacy"),
         "metrics": report,
         "robustness": robust_pack["robustness"],
         "breakdown": robust_pack["breakdown"],
+        "funnel_summary": {
+            "totals": dict(funnel_totals),
+            "playbook_counts": dict(playbook_stats),
+            "latest_funnel": latest_funnel,
+        },
+        "playbook_breakdown": playbook_breakdown,
         "model": (runtime or {}).get("model"),
         "decisions": dict(decisions),
         "token_usage": usage_tracker,
@@ -1182,12 +1419,23 @@ def run_strategy_replay(
     cost_model: Optional[ExecutionCostModel] = None,
 ) -> dict[str, Any]:
     versions = [get_version(key) for key in request.version_ids]
-    if request.news_events != "off" and any(v["mode"] != "llm_portfolio_v2" for v in versions):
-        raise ValueError("News replay requires PortfolioPlanV2")
+    if request.news_events != "off" and any(
+        v["mode"] not in {"llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure"} for v in versions
+    ):
+        raise ValueError("News replay requires PortfolioPlanV2 or V3")
     if request.news_events == "compare":
         versions = versions * 2
     start, end = _ms(request.start), _ms(request.end)
-    model_batches = sum((end - start) // (v["cadence_minutes"] * 60_000) for v in versions if v["mode"] != "quant")
+
+    def _needs_replay_llm(ver: dict) -> bool:
+        m = str(ver.get("mode") or "")
+        if m in {"quant", "quant_pure"}:
+            return False
+        if m == "candidate_portfolio_v3" and str(ver.get("veto_mode") or "").strip().lower() == "deterministic":
+            return False
+        return True
+
+    model_batches = sum((end - start) // (v["cadence_minutes"] * 60_000) for v in versions if _needs_replay_llm(v))
     if model_batches > 200:
         raise ValueError("This job allows at most 200 model decision windows. Shorten the date range.")
     path = config_path(ROOT).with_name(DEFAULT_DB_PATH.name)
@@ -1225,8 +1473,8 @@ def run_strategy_replay(
             arm_risk["risk_ratio"] = arm_risk_ratio
         runtime = (
             resolve_strategy_model(version)
-            if (version["mode"] != "quant" and llm_call_fn is None)
-            else ({} if version["mode"] == "quant" else {"model": f"injected-{version['mode']}"})
+            if (_needs_replay_llm(version) and llm_call_fn is None)
+            else ({} if not _needs_replay_llm(version) else {"model": f"injected-{version['mode']}"})
         )
         with_news = request.news_events == "context" or (request.news_events == "compare" and index == 1)
         arms.append(_run_version(
@@ -1244,7 +1492,10 @@ def run_strategy_replay(
             cost_model=eff_cost_model,
             sub_bars_1m=sub_bars_1m,
         ))
-    has_v2 = any(a.get("schema_version") == "llm_portfolio_v2" for a in arms)
+    has_v2 = any(
+        a.get("schema_version") in {"llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure"}
+        for a in arms
+    )
     limitations = [
         "15m bar execution with simulated fees, funding and slippage",
         "Historical LLM context excludes full L2 order books",

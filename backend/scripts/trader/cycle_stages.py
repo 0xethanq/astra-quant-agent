@@ -423,8 +423,12 @@ def _build_refreshed_pos_dict(refreshed_positions, all_factors, trackers):
         if pside not in ("long", "short"):
             pside = "long" if float(p.get("pos", 0) or 0) >= 0 else "short"
         ptr = trackers.get(f"{pid}_{pside}")
-        if isinstance(ptr, dict) and not float(enriched.get("trailingStopPx") or 0):
-            enriched["trailingStopPx"] = float(ptr.get("trailingStopPx") or 0.0)
+        if isinstance(ptr, dict):
+            if not float(enriched.get("trailingStopPx") or 0):
+                enriched["trailingStopPx"] = float(ptr.get("trailingStopPx") or 0.0)
+            for ptr_k in ("playbook", "entry_playbook", "invalidation_rule", "expected_horizon_hours", "entryTs", "initialStopPx", "atr_4h", "thesis_card"):
+                if ptr.get(ptr_k) is not None and enriched.get(ptr_k) is None:
+                    enriched[ptr_k] = ptr[ptr_k]
         out[pid] = enriched
     return out
 

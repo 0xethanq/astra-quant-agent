@@ -87,8 +87,10 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(center, /strategy_workbench/);
 
   const wbTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
-  assert.match(wbTab, /const draftMode = 'llm_portfolio_v2'/);
-  assert.match(wbTab, /mode: draftMode,\s*schema_version: draftMode/);
+  assert.match(wbTab, /const draftMode = ref<[^>]+>\('candidate_portfolio_v3'\)/);
+  assert.match(wbTab, /mode: draftMode\.value,\s*schema_version: draftMode\.value/);
+  assert.match(wbTab, /\/playbooks/);
+  assert.match(wbTab, /\/opportunity-funnel/);
   assert.match(wbTab, /\/rollback/);
   assert.match(wbTab, /\/risk-overrides/);
   assert.match(wbTab, /\/attribution/);
@@ -96,6 +98,18 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(wbTab, /\/shadow\/start/);
   assert.match(wbTab, /WorkbenchDiffDrawer/);
   assert.match(wbTab, /WorkbenchReplayDrawer/);
+  assert.equal(wbLogic.playbookStateBadgeClass('ACTIVE'), 'badge-up');
+  assert.equal(wbLogic.playbookStateBadgeClass('CANARY'), 'badge-accent');
+  assert.equal(wbLogic.playbookStateBadgeClass('SHADOW_ONLY'), 'badge-warn');
+  assert.equal(wbLogic.playbookStateBadgeClass('DEMOTED'), 'badge-down');
+
+  const riskTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyRiskTab.vue'), 'utf8');
+  assert.match(riskTab, /showAdvancedGroups/);
+  assert.match(riskTab, /id="rk-advanced-groups"/);
+
+  const posPanel = readFileSync(path.join(SRC, 'components/dashboard/PositionsOrdersPanel.vue'), 'utf8');
+  assert.match(posPanel, /entry_playbook/);
+  assert.match(posPanel, /invalidation_rule/);
 
   const sidebar = readFileSync(path.join(SRC, 'views/admin/agent/AgentStrategySidebar.vue'), 'utf8');
   assert.match(sidebar, /summaryWorkbench/);

@@ -193,6 +193,102 @@ def _replay_expected_intents(
     return expected
 
 
+def _replay_v3_expected_intents(
+    plan: Dict[str, Any],
+    snapshot: Dict[str, Any],
+    strategy_schema: str,
+    *,
+    strategy_version_id: Optional[str] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Deterministically re-evaluate candidate_portfolio_v3 / quant_pure intent expectations."""
+    from astra_backend.playbook_registry import effective_playbook_policy
+    from astra_backend.strategy_workbench import get_version
+    from scripts.brain.portfolio_allocator import build_v3_candidate_decisions
+
+    packages = _extract_packages(snapshot)
+    if not packages:
+        return {}
+    ctx = snapshot.get("runtime_context") if isinstance(snapshot.get("runtime_context"), dict) else snapshot
+    version: Dict[str, Any] = {"mode": strategy_schema}
+    if strategy_version_id:
+        try:
+            loaded = get_version(strategy_version_id)
+            if isinstance(loaded, dict):
+                version = loaded
+        except Exception:
+            pass
+
+    live_positions = snapshot.get("positions")
+    if not isinstance(live_positions, list):
+        live_positions = snapshot.get("active_positions") if isinstance(snapshot.get("active_positions"), list) else []
+    equity = _sf(ctx.get("equity") or ctx.get("equity_usdt") or ctx.get("total_eq") or ctx.get("usdt_available") or snapshot.get("usdt_available"), 10_000.0)
+    if equity <= 0:
+        equity = 10_000.0
+
+    risk: Dict[str, Any] = {}
+    if isinstance(ctx.get("risk"), dict):
+        risk.update(ctx["risk"])
+    if isinstance(version.get("risk_overrides"), dict):
+        risk.update(version["risk_overrides"])
+
+    veto_reviews: Dict[str, Dict[str, Any]] = {}
+    position_reviews: Dict[str, Dict[str, Any]] = {}
+    if strategy_schema != "quant_pure":
+        for inst, dec in (plan.get("decisions") or {}).items():
+            if not isinstance(dec, dict):
+                continue
+            verdict = str(dec.get("veto_verdict") or "").strip().upper()
+            if verdict in {"APPROVE", "REDUCE", "VETO"}:
+                key = str(dec.get("candidate_id") or inst)
+                veto_reviews[key] = {"verdict": verdict, "reason": ""}
+                veto_reviews[str(inst)] = {"verdict": verdict, "reason": ""}
+        for pm in plan.get("position_management") or []:
+            if isinstance(pm, dict) and pm.get("instId"):
+                position_reviews[str(pm["instId"])] = {
+                    "verdict": "CLOSE_THESIS_INVALIDATED" if pm.get("action") == "CLOSE_MARKET" else "HOLD",
+                    "reason": str(pm.get("reason") or ""),
+                }
+
+    _bundle, allocated = build_v3_candidate_decisions(
+        packages=packages,
+        live_positions=live_positions,
+        pending_orders=ctx.get("pending_orders") or [],
+        equity_usdt=equity,
+        free_margin_usdt=ctx.get("usdt_available"),
+        risk=risk,
+        version=version,
+        veto_reviews=veto_reviews or None,
+        position_reviews=position_reviews or None,
+        playbook_policy=effective_playbook_policy(version),
+        as_of_ms=int(ctx.get("as_of_ms") or ctx.get("timestamp_ms") or 0) or None,
+    )
+    expected: Dict[str, Dict[str, Any]] = {}
+    for pm in allocated.get("position_management") or []:
+        if not isinstance(pm, dict):
+            continue
+        inst = str(pm.get("instId") or "").strip()
+        act = str(pm.get("action") or "HOLD").strip().upper()
+        if inst and act in _ACTIONABLE_MGMT:
+            expected[f"manage:{inst}"] = {
+                "action": act,
+                "entry_px": 0.0,
+                "sl_px": _sf(pm.get("suggested_sl_price")),
+                "tp_px": _sf(pm.get("suggested_tp2_price") or pm.get("suggested_tp1_price")),
+            }
+    for inst, dec in (allocated.get("decisions") or {}).items():
+        if not isinstance(dec, dict):
+            continue
+        act = str(dec.get("action") or "WAIT").strip().upper()
+        if act in _ACTIONABLE_OPEN:
+            expected[f"entry:{inst}"] = {
+                "action": act,
+                "entry_px": _sf(dec.get("entry_price")),
+                "sl_px": _sf(dec.get("stop_loss_price")),
+                "tp_px": _sf(dec.get("take_profit_price")),
+            }
+    return expected
+
+
 def run_parity_audit(
     trace_store: Any = None,
     *,
@@ -259,12 +355,24 @@ def run_parity_audit(
             continue
 
         checked_cycles += 1
-        expected = _replay_expected_intents(
-            plan,
-            snap,
-            str(cyc.get("strategy_schema") or ""),
-            strategy_version_id=cyc.get("strategy_version_id"),
-        )
+        sched = str(cyc.get("strategy_schema") or "")
+        if sched in {"candidate_portfolio_v3", "quant_pure"} or str(plan.get("schema_version") or "") in {
+            "candidate_portfolio_v3",
+            "quant_pure",
+        }:
+            expected = _replay_v3_expected_intents(
+                plan,
+                snap,
+                sched or str(plan.get("schema_version") or "candidate_portfolio_v3"),
+                strategy_version_id=cyc.get("strategy_version_id"),
+            )
+        else:
+            expected = _replay_expected_intents(
+                plan,
+                snap,
+                sched,
+                strategy_version_id=cyc.get("strategy_version_id"),
+            )
 
         recorded: Dict[str, Dict[str, Any]] = {}
         blocked_keys: set[str] = set()

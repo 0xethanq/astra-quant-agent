@@ -14,12 +14,15 @@ import {
   formatSignedNumber,
   formatSignedPct,
   parseRiskOverridesInput,
+  playbookStateBadgeClass,
   replayArmKey,
   type ReplayNewsMode,
   type AccountRiskOverridesPayload,
   type FeatureGraduationReport,
   type GoldenComparePayload,
+  type OpportunityFunnelReport,
   type ParityAuditReport,
+  type PlaybooksReport,
   type ReplayArm,
   type ReplayAttributionPayload,
   type ReplayJob,
@@ -34,7 +37,7 @@ const { ask } = useConfirm();
 const { t } = useI18n();
 const toast = useToast();
 const root = '/api/v1/admin/strategy-workbench';
-const draftMode = 'llm_portfolio_v2';
+const draftMode = ref<'candidate_portfolio_v3' | 'quant_pure' | 'llm_portfolio_v2'>('candidate_portfolio_v3');
 
 const state = ref<WorkbenchPayload>();
 const accountRiskState = ref<AccountRiskOverridesPayload | null>(null);
@@ -42,6 +45,9 @@ const parityAudit = ref<ParityAuditReport | null>(null);
 const runningParity = ref(false);
 const graduation = ref<FeatureGraduationReport | null>(null);
 const runningGraduationGolden = ref(false);
+const playbooksReport = ref<PlaybooksReport | null>(null);
+const funnelReport = ref<OpportunityFunnelReport | null>(null);
+const updatingPlaybook = ref('');
 const riskOverridesInput = ref('');
 const job = ref<ReplayJob>();
 const busy = ref(false);
@@ -51,6 +57,9 @@ const loadError = ref('');
 const name = ref('');
 const parentVersionId = ref('');
 const hypothesis = ref('');
+const vetoMode = ref<'llm' | 'deterministic'>('llm');
+const includeRangeRepricing = ref(false);
+const allowExperimentalPlaybooks = ref(false);
 const cadence = ref(0);
 const exitPolicy = ref<'managed' | ''>('');
 const counter4hPolicy = ref<'llm_decides' | 'strict_4h'>('llm_decides');
@@ -91,17 +100,21 @@ let mounted = true;
 
 async function load() {
   try {
-    const [wb, ovr, parityRes, gradRes] = await Promise.all([
+    const [wb, ovr, parityRes, gradRes, pbRes, funRes] = await Promise.all([
       api(root) as Promise<WorkbenchPayload>,
       api(`${root}/risk-overrides`).catch(() => null) as Promise<AccountRiskOverridesPayload | null>,
       api(`${root}/parity-audit`).catch(() => null) as Promise<{ audit?: ParityAuditReport | null } | null>,
       api(`${root}/feature-graduation`).catch(() => null) as Promise<{ graduation?: FeatureGraduationReport | null } | null>,
+      api(`${root}/playbooks`).catch(() => null) as Promise<PlaybooksReport | null>,
+      api(`${root}/opportunity-funnel`).catch(() => null) as Promise<OpportunityFunnelReport | null>,
     ]);
     loadError.value = '';
     state.value = wb;
     accountRiskState.value = ovr;
     parityAudit.value = parityRes?.audit || null;
     graduation.value = gradRes?.graduation || null;
+    playbooksReport.value = pbRes || null;
+    funnelReport.value = funRes || null;
     if (ovr) {
       riskOverridesInput.value = Object.keys(ovr.overrides || {}).length
         ? JSON.stringify(ovr.overrides, null, 2)
@@ -134,15 +147,22 @@ async function perform(action: () => Promise<void>) {
 function saveVersion() {
   return perform(async () => {
     const parsedRisk = parseRiskOverridesInput(draftRiskOverridesInput.value);
+    const isQp = draftMode.value === 'quant_pure';
+    const isV3 = draftMode.value === 'candidate_portfolio_v3' || isQp;
     const version = await api(`${root}/versions`, {
       method: 'POST',
       body: JSON.stringify({
         name: name.value.trim(),
-        mode: draftMode,
-        schema_version: draftMode,
-        prompt_instruction: promptInstruction.value.trim() || null,
+        mode: draftMode.value,
+        schema_version: draftMode.value,
+        ...(draftMode.value === 'candidate_portfolio_v3' ? { veto_mode: vetoMode.value } : {}),
+        ...(isV3 ? {
+          include_range_repricing: includeRangeRepricing.value,
+          allow_experimental_playbooks: allowExperimentalPlaybooks.value,
+        } : {}),
+        prompt_instruction: isQp ? null : (promptInstruction.value.trim() || null),
         counter_4h_policy: counter4hPolicy.value,
-        council_enabled: councilEnabled.value,
+        council_enabled: isQp ? false : councilEnabled.value,
         cadence_minutes: cadence.value || null,
         exit_policy: exitPolicy.value || null,
         parent_version_id: parentVersionId.value || null,
@@ -326,6 +346,23 @@ function gradStatusLabel(status: string): string {
   return t('admin.strategy.workbenchGradStatusNeedsData');
 }
 
+function updatePlaybookState(playbook: string, targetState: string) {
+  return perform(async () => {
+    if (!props.isSuperadmin || updatingPlaybook.value) return;
+    updatingPlaybook.value = playbook;
+    try {
+      const updated = await api(`${root}/playbooks/${encodeURIComponent(playbook)}/promote`, {
+        method: 'POST',
+        body: JSON.stringify({ target_state: targetState }),
+      }) as PlaybooksReport;
+      playbooksReport.value = updated;
+      toast.ok(t('admin.strategy.savedToast'));
+    } finally {
+      updatingPlaybook.value = '';
+    }
+  });
+}
+
 function openReplayAttribution(jobId: string) {
   return perform(async () => {
     const attr = await api(`${root}/replays/${jobId}/attribution`) as ReplayAttributionPayload;
@@ -477,8 +514,23 @@ onUnmounted(() => {
       <h2>{{ t('admin.strategy.workbenchNew') }} · {{ t(`admin.strategy.workbenchMode.${draftMode}`) }}</h2>
       <form class="workshop-fields" @submit.prevent="saveVersion">
         <label class="workshop-field">
+          {{ t('admin.strategy.workbenchDraftModeLabel') }}
+          <select v-model="draftMode" class="field" :aria-label="t('admin.strategy.workbenchDraftModeLabel')">
+            <option value="candidate_portfolio_v3">{{ t('admin.strategy.workbenchMode.candidate_portfolio_v3') }}</option>
+            <option value="quant_pure">{{ t('admin.strategy.workbenchMode.quant_pure') }}</option>
+            <option value="llm_portfolio_v2">{{ t('admin.strategy.workbenchMode.llm_portfolio_v2') }}</option>
+          </select>
+        </label>
+        <label class="workshop-field">
           {{ t('admin.strategy.workbenchName') }}
           <input v-model="name" class="field" maxlength="80" required />
+        </label>
+        <label v-if="draftMode === 'candidate_portfolio_v3'" class="workshop-field">
+          {{ t('admin.strategy.workbenchVetoMode') }}
+          <select v-model="vetoMode" class="field" :aria-label="t('admin.strategy.workbenchVetoMode')">
+            <option value="llm">{{ t('admin.strategy.workbenchVetoModeLlm') }}</option>
+            <option value="deterministic">{{ t('admin.strategy.workbenchVetoModeDet') }}</option>
+          </select>
         </label>
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchParent') }}
@@ -516,7 +568,7 @@ onUnmounted(() => {
           {{ t('admin.strategy.workbenchHypothesis') }}
           <input v-model="hypothesis" class="field" maxlength="500" :placeholder="t('admin.strategy.workbenchHypothesisPlaceholder')" />
         </label>
-        <label class="workshop-field workshop-wide">
+        <label v-if="draftMode !== 'quant_pure'" class="workshop-field workshop-wide">
           {{ t('admin.strategy.workbenchPrompt') }}
           <textarea v-model="promptInstruction" class="field mono" rows="3" maxlength="4000" />
         </label>
@@ -531,7 +583,17 @@ onUnmounted(() => {
             :placeholder="t('admin.strategy.workbenchRiskOverridesHint')"
           />
         </label>
-        <label class="workshop-wide">
+        <div v-if="draftMode === 'candidate_portfolio_v3' || draftMode === 'quant_pure'" class="workshop-actions workshop-wide">
+          <label class="workshop-rollback-row">
+            <input v-model="includeRangeRepricing" type="checkbox" />
+            <span>{{ t('admin.strategy.workbenchRangeRepricing') }}</span>
+          </label>
+          <label class="workshop-rollback-row">
+            <input v-model="allowExperimentalPlaybooks" type="checkbox" />
+            <span>{{ t('admin.strategy.workbenchExperimentalPlaybooks') }}</span>
+          </label>
+        </div>
+        <label v-if="draftMode !== 'quant_pure'" class="workshop-wide">
           <input v-model="councilEnabled" type="checkbox" />
           {{ t('admin.strategy.workbenchCouncilEnable') }}
         </label>
@@ -885,6 +947,128 @@ onUnmounted(() => {
         </table>
       </div>
       <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchGradEmpty') }}</p>
+    </section>
+
+    <!-- Playbook Scorecard & Lifecycle Promotion -->
+    <section class="card workshop-panel">
+      <div>
+        <h2>{{ t('admin.strategy.workbenchPlaybooksTitle') }}</h2>
+        <p class="workshop-muted">{{ t('admin.strategy.workbenchPlaybooksDesc') }}</p>
+      </div>
+      <div v-if="playbooksReport?.playbooks?.length" class="workshop-table">
+        <table class="table" :aria-label="t('admin.strategy.workbenchPlaybooksTitle')">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('admin.strategy.workbenchPlaybookCol') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchPlaybookTf') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchPlaybookState') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchPlaybookBayesWr') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchPlaybookSamples') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchPlaybookPnl') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchPlaybookActions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="pb in playbooksReport.playbooks" :key="pb.playbook">
+              <th scope="row">
+                <div>{{ pb.label }}</div>
+                <div class="workshop-muted mono">{{ pb.playbook }}</div>
+              </th>
+              <td class="mono">{{ pb.timeframe }}</td>
+              <td>
+                <span class="badge mono" :class="playbookStateBadgeClass(pb.state)">
+                  {{ pb.state }}
+                </span>
+              </td>
+              <td class="mono num">{{ (pb.bayesian_win_rate * 100).toFixed(1) }}% · {{ pb.bayesian_weight }}x</td>
+              <td class="mono num">{{ pb.live_trades }} / {{ pb.shadow_trades }}</td>
+              <td class="mono num">{{ formatSignedNumber(pb.live_net_pnl_usdt, 2) }} / {{ formatSignedNumber(pb.shadow_net_pnl_usdt, 2) }} U</td>
+              <td>
+                <div class="workshop-actions">
+                  <button
+                    v-if="isSuperadmin && pb.state === 'SHADOW_ONLY'"
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    :disabled="busy || updatingPlaybook === pb.playbook || !pb.promote_eligible"
+                    :title="(pb.promotion_blockers || []).join('；')"
+                    @click="updatePlaybookState(pb.playbook, 'CANARY')"
+                  >
+                    {{ t('admin.strategy.workbenchPlaybookPromoteCanary') }}
+                  </button>
+                  <button
+                    v-else-if="isSuperadmin && pb.state === 'CANARY'"
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    :disabled="busy || updatingPlaybook === pb.playbook || !pb.promote_eligible"
+                    :title="(pb.promotion_blockers || []).join('；')"
+                    @click="updatePlaybookState(pb.playbook, 'ACTIVE')"
+                  >
+                    {{ t('admin.strategy.workbenchPlaybookPromoteActive') }}
+                  </button>
+                  <button
+                    v-if="isSuperadmin && pb.state !== 'SHADOW_ONLY'"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="busy || updatingPlaybook === pb.playbook"
+                    @click="updatePlaybookState(pb.playbook, 'SHADOW_ONLY')"
+                  >
+                    {{ t('admin.strategy.workbenchPlaybookDemote') }}
+                  </button>
+                  <span v-if="pb.promotion_blockers?.length" class="workshop-muted">
+                    {{ pb.promotion_blockers.join(' · ') }}
+                  </span>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchPlaybooksEmpty') }}</p>
+    </section>
+
+    <!-- Latest V3 Opportunity Funnel -->
+    <section class="card workshop-panel">
+      <div class="workshop-actions">
+        <h2>{{ t('admin.strategy.workbenchFunnelTitle') }}</h2>
+        <span v-if="funnelReport?.tokens_saved" class="badge badge-up mono">
+          {{ t('admin.strategy.workbenchFunnelSaved') }}
+        </span>
+      </div>
+      <template v-if="funnelReport?.has_report">
+        <div class="workshop-shadow-grid mono num">
+          <div><span>{{ t('admin.strategy.workbenchFunnelGenerated') }}</span><strong>{{ funnelReport.metrics?.generated_count ?? funnelReport.funnel.length }}</strong></div>
+          <div><span>{{ t('admin.strategy.workbenchFunnelSelected') }}</span><strong>{{ funnelReport.metrics?.selected_count ?? 0 }}</strong></div>
+          <div><span>{{ t('admin.strategy.workbenchFunnelRejected') }}</span><strong>{{ funnelReport.metrics?.rejected_count ?? 0 }}</strong></div>
+        </div>
+        <div v-if="funnelReport.funnel?.length" class="workshop-table">
+          <table class="table" :aria-label="t('admin.strategy.workbenchFunnelTitle')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.strategy.workbenchPlaybookCol') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchFunnelEdge') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchFunnelStyle') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchFunnelStage') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in funnelReport.funnel.slice(0, 20)" :key="item.candidate_id">
+                <th scope="row" class="mono">
+                  {{ item.inst_id }} · {{ item.direction }} · {{ item.playbook }}
+                </th>
+                <td class="mono num">{{ formatSignedNumber(item.expected_net_edge_bps, 1) }} bps · {{ item.net_rr.toFixed(2) }}R</td>
+                <td class="mono">{{ item.execution_style }} / {{ item.veto_verdict }}</td>
+                <td>
+                  <span class="badge mono" :class="item.selected ? 'badge-up' : 'badge-warn'">
+                    {{ item.selected ? item.funnel_stage : (item.reject_code || item.funnel_stage) }}
+                  </span>
+                  <span v-if="item.reject_detail" class="workshop-muted"> {{ item.reject_detail }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchFunnelEmpty') }}</p>
     </section>
 
     <WorkbenchDiffDrawer

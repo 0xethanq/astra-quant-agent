@@ -403,3 +403,86 @@ def feature_graduation_golden_check(
         "golden_passed": bool((report.get("golden_stress") or {}).get("passed")),
     })
     return {"graduation": report}
+
+
+class PlaybookPromotePayload(BaseModel):
+    target_state: str
+    weight: float | None = None
+    note: str = ""
+    force: bool = False
+
+
+@router.get("/playbooks")
+def list_playbooks_scorecard(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    from astra_backend.playbook_registry import compute_playbook_scorecards
+
+    acct = account_key()
+    return {"account_scope": acct, **compute_playbook_scorecards(account_key=acct)}
+
+
+@router.post("/playbooks/{playbook}/promote")
+def promote_or_update_playbook(
+    playbook: str,
+    payload: PlaybookPromotePayload,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    actor = require_superadmin(x_astra_session)
+    from astra_backend.playbook_registry import (
+        compute_playbook_scorecards,
+        evaluate_playbook_promotion_gate,
+        save_playbook_override,
+    )
+
+    acct = account_key()
+    try:
+        gate = evaluate_playbook_promotion_gate(playbook, payload.target_state, account_key=acct)
+        if not gate["allowed"] and not payload.force:
+            raise HTTPException(
+                status_code=400,
+                detail="; ".join(gate.get("blockers") or ["Promotion empirical gate not satisfied"]),
+            )
+        updated = save_playbook_override(
+            playbook,
+            state=payload.target_state,
+            weight=payload.weight,
+            note=payload.note,
+            actor=actor["username"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_record("strategy.playbook.update", "success", {
+        "actor": actor["username"],
+        "playbook": playbook,
+        "target_state": payload.target_state,
+        "weight": payload.weight,
+        "forced": bool(payload.force and not gate["allowed"]),
+    })
+    return {
+        "account_scope": acct,
+        "updated": updated,
+        **compute_playbook_scorecards(account_key=acct),
+    }
+
+
+@router.get("/opportunity-funnel")
+def latest_opportunity_funnel(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    import json
+    from pathlib import Path
+    from astra_backend import trading_settings
+
+    funnel_path = trading_settings.config_path(Path(__file__).resolve().parents[3]).with_name("opportunity_funnel_latest.json")
+    if not funnel_path.is_file():
+        return {"has_report": False, "funnel": [], "reevals": [], "metrics": {}}
+    try:
+        data = json.loads(funnel_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {"has_report": True, **data}
+    except Exception:
+        pass
+    return {"has_report": False, "funnel": [], "reevals": [], "metrics": {}}

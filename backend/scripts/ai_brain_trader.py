@@ -775,19 +775,35 @@ def execute_batch_ai_brain_cycle(
 ) -> Optional[Dict[str, Any]]:
     """Fetch all symbols in the instrument pool, call the LLM once, then persist an auditable result."""
     model_runtime = None
+    model_skipped = False
+    eff_mode = ""
     if strategy is not None:
         from astra_backend.llm_manager import execute_llm_request as pinned_request
-        from astra_backend.strategy_workbench import require_online_strategy, resolve_strategy_model
+        from astra_backend.strategy_workbench import (
+            QUANT_PURE_STRATEGY_MODE,
+            V3_STRATEGY_MODE,
+            require_online_strategy,
+            resolve_strategy_model,
+        )
 
         try:
-            model_runtime = resolve_strategy_model(require_online_strategy(strategy))
+            resolved_strategy = require_online_strategy(strategy)
+            eff_mode = str(resolved_strategy.get("mode") or "")
+            veto_mode = str(resolved_strategy.get("veto_mode") or "").strip().lower()
+            model_skipped = eff_mode == QUANT_PURE_STRATEGY_MODE or (
+                eff_mode == V3_STRATEGY_MODE and veto_mode == "deterministic"
+            )
+            model_runtime = resolve_strategy_model(resolved_strategy)
         except (ValueError, RuntimeError) as exc:
             _record_cycle_health("failed", str(exc))
             return None
-        base_url, api_key = model_runtime["base_url"], model_runtime["api_key"]
+        if model_runtime:
+            base_url, api_key = model_runtime["base_url"], model_runtime["api_key"]
+        else:
+            base_url, api_key = "", ""
     else:
         base_url, api_key = get_cpa_client_config()
-    if not api_key:
+    if not api_key and not model_skipped:
         print("[AI Brain Batch] Error: CPA API Key not found")
         _record_cycle_health("failed", "CPA API Key 未配置")
         return None
@@ -989,6 +1005,12 @@ def execute_batch_ai_brain_cycle(
         execute_llm_request = pinned_request
         model_name = model_runtime["model"]
         thinking_timeout = model_runtime["thinking_timeout"]
+    elif model_skipped:
+        api_format = "deterministic"
+        effort = "none"
+        execute_llm_request = None
+        model_name = eff_mode or "quant_pure"
+        thinking_timeout = 0
     else:
         (api_format, api_key, base_url, effort, execute_llm_request, model_name, thinking_timeout) = resolve_llm_runtime(
             api_key=api_key, base_url=base_url, os=os)

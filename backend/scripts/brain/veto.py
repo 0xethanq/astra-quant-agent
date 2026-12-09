@@ -16,6 +16,9 @@ __all__ = [
     "build_no_candidate_output",
     "build_veto_prompts",
     "merge_veto_results",
+    "build_v3_no_candidate_output",
+    "build_v3_veto_prompts",
+    "parse_v3_veto_response",
 ]
 
 
@@ -275,4 +278,178 @@ def merge_veto_results(
         "position_management": [],
         "pending_orders_management": [],
         "decisions": decisions,
+    }
+
+
+def build_v3_no_candidate_output(
+    *,
+    packages: Sequence[Dict[str, Any]],
+    allocated: Dict[str, Any],
+    btc_ret_14d_pct: Optional[float],
+    time_str: str,
+) -> Dict[str, Any]:
+    """Zero-token deterministic output when V3 multi-playbook scan finds no eligible candidate."""
+    btc_txt = f"{btc_ret_14d_pct:+.1f}%" if btc_ret_14d_pct is not None else "N/A"
+    shadow_cnt = int((allocated.get("metrics") or {}).get("shadow_candidate_count") or 0)
+    macro = (
+        f"V3量化多Playbook零合格候选(BTC 14D={btc_txt}, 影子={shadow_cnt})·零Token休眠 ({time_str})"
+    )[:120]
+    return {
+        **allocated,
+        "macro_assessment": macro,
+        "zero_token_idle": True,
+        "tokens_saved_estimate": max(900, len(list(packages or ())) * 160),
+    }
+
+
+def build_v3_veto_prompts(
+    candidates: Sequence[Any],
+    reevals: Sequence[Any],
+    packages: Sequence[Dict[str, Any]],
+    active_position_sides: Dict[str, str],
+    btc_ret_14d_pct: Optional[float],
+    time_str: str,
+) -> Tuple[str, str]:
+    """Build compact (<2k token) Risk Veto Officer & Thesis Arbiter prompt for V3 bundles."""
+    pkg_by_id = {
+        str(p.get("instId")): p
+        for p in (packages or ())
+        if isinstance(p, dict) and p.get("instId")
+    }
+    first_cand = candidates[0] if candidates else None
+    ex_inst = (
+        first_cand.get("inst_id") if isinstance(first_cand, dict) else getattr(first_cand, "inst_id", None)
+    ) or next(iter(pkg_by_id), "BTC-USDT-SWAP")
+
+    system_prompt = (
+        "你是 AstraQuant v1.0.1 的【量化组合风控否决官与假设仲裁官 (Veto & Thesis Arbiter)】。\n"
+        "上游多 Playbook 确定性引擎已经计算出全部候选的入场价、失效止损价、目标价与扣成本后净期望(bps)。\n"
+        "严格约束：你**无权修改任何价格、方向或杠杆**，也不得对未触发标的开仓！\n\n"
+        "你只需执行两项审查：\n"
+        "1. 对每个候选给出裁决 (verdict)：\n"
+        "   - APPROVE: 放行（默认项，证据完备且无结构冲突）；\n"
+        "   - REDUCE: 风险权重减半（存在不利资金费率、跨周期局部冲突或同向拥挤抬升）；\n"
+        "   - VETO: 彻底否决（明确尾部黑天鹅、流动性异常或证据明显自相矛盾）。\n"
+        "2. 对已有在途持仓的假设重评给出意见 (position_reviews)：HOLD | CLOSE_THESIS_INVALIDATED | REDUCE_PARTIAL。\n\n"
+        "必须严格返回合法 JSON 对象（禁止 Markdown 围栏与多余正文）：\n"
+        "{\n"
+        '  "macro_assessment": "40字内宏观与市场结构摘要",\n'
+        '  "regime_conflicts": [{"instId": "' + str(ex_inst) + '", "continuation_case": "...", "reversal_case": "...", "decisive_evidence": "...", "flip_trigger": "..."}],\n'
+        '  "veto_reviews": {\n'
+        f'    "{ex_inst}": {{"verdict": "APPROVE", "summary_reason": "40字内审查结论"}}\n'
+        "  },\n"
+        '  "position_reviews": {}\n'
+        "}"
+    )
+
+    btc_txt = f"{btc_ret_14d_pct:+.2f}%" if btc_ret_14d_pct is not None else "N/A"
+    pos_desc = ", ".join(f"{iid}({side})" for iid, side in sorted(active_position_sides.items())) if active_position_sides else "空仓"
+
+    cand_lines: List[str] = []
+    for raw in candidates:
+        c = raw if isinstance(raw, dict) else (raw.to_dict() if hasattr(raw, "to_dict") else {})
+        iid = str(c.get("inst_id") or c.get("instId") or "")
+        pkg = pkg_by_id.get(iid, {})
+        cand_lines.append(
+            f"- {iid} | playbook={c.get('playbook')}({c.get('timeframe')}) | dir={c.get('direction')} "
+            f"| entry={c.get('entry_price')}, invalidation={c.get('invalidation_price')}, target={c.get('target_price')}\n"
+            f"  netEdge={c.get('expected_net_edge_bps')}bps, netRR={c.get('net_rr_after_cost')}, horizon={c.get('hold_horizon_hours')}h, "
+            f"conf={c.get('confidence')} | regime={pkg.get('market_regime', '--')} "
+            f"| FR={pkg.get('fundingRate', '--')}, OI={pkg.get('oiUsd', '--')}, Taker={pkg.get('takerNetUsd', '--')}"
+        )
+
+    reeval_lines: List[str] = []
+    for raw_r in (reevals or ()):
+        r = raw_r if isinstance(raw_r, dict) else (raw_r.to_dict() if hasattr(raw_r, "to_dict") else {})
+        reeval_lines.append(
+            f"- {r.get('inst_id')}({r.get('pos_side')}): playbook={r.get('entry_playbook')}, "
+            f"entryRegime={r.get('entry_regime')} -> curRegime={r.get('current_regime')}, "
+            f"intact={r.get('thesis_intact')}, holdBps={r.get('hold_value_bps')}, exitBps={r.get('exit_value_bps')}, "
+            f"rec={r.get('recommended_action')} ({r.get('reason')})"
+        )
+
+    user_prompt = (
+        f"【审查时间】{time_str} BJT | BTC 14D={btc_txt} | 【在途持仓】{pos_desc}\n\n"
+        f"【待审候选机会 ({len(cand_lines)} 个)】:\n" + ("\n".join(cand_lines) if cand_lines else "无新候选") + "\n\n"
+        f"【在途持仓假设重评 ({len(reeval_lines)} 个)】:\n" + ("\n".join(reeval_lines) if reeval_lines else "无在途持仓") + "\n"
+    )
+    return system_prompt, user_prompt
+
+
+def parse_v3_veto_response(
+    raw_output: Optional[Dict[str, Any]],
+    candidates: Sequence[Any],
+    *,
+    fail_closed: bool = True,
+) -> Dict[str, Any]:
+    """Extract sanitized Veto verdicts & position reviews, stripping any price edits."""
+    v_out = raw_output if isinstance(raw_output, dict) else {}
+    macro = str(v_out.get("macro_assessment") or "V3 组合风控否决审查完成")[:120]
+    raw_reviews = v_out.get("veto_reviews")
+    if not isinstance(raw_reviews, dict):
+        alt = v_out.get("decisions")
+        raw_reviews = alt if isinstance(alt, dict) else {}
+
+    cand_ids: List[str] = []
+    for raw in candidates:
+        c = raw if isinstance(raw, dict) else (raw.to_dict() if hasattr(raw, "to_dict") else {})
+        iid = str(c.get("inst_id") or c.get("instId") or "")
+        if iid and iid not in cand_ids:
+            cand_ids.append(iid)
+
+    base_counts: Dict[str, int] = {}
+    base_first: Dict[str, str] = {}
+    for iid in cand_ids:
+        b = _canonical_base(iid)
+        if b:
+            base_counts[b] = base_counts.get(b, 0) + 1
+            base_first.setdefault(b, iid)
+    unique_base = {b: iid for b, iid in base_first.items() if base_counts.get(b, 0) == 1}
+
+    veto_reviews: Dict[str, Dict[str, Any]] = {}
+    for k, rv in raw_reviews.items():
+        if not isinstance(rv, dict):
+            continue
+        target = k if k in cand_ids else unique_base.get(_canonical_base(k))
+        if not target or target in veto_reviews:
+            continue
+        verdict = str(rv.get("verdict") or rv.get("action") or ("VETO" if fail_closed else "APPROVE")).strip().upper()
+        if verdict not in {"APPROVE", "REDUCE", "VETO"}:
+            verdict = "VETO" if fail_closed else "APPROVE"
+        veto_reviews[target] = {
+            "verdict": verdict,
+            "summary_reason": str(rv.get("summary_reason") or rv.get("reason") or "")[:100],
+            "conflict_note": str(rv.get("conflict_note") or "")[:100],
+        }
+
+    for iid in cand_ids:
+        if iid not in veto_reviews:
+            veto_reviews[iid] = {
+                "verdict": "VETO" if fail_closed else "APPROVE",
+                "summary_reason": "AI 审查漏答，Fail-Closed 保守否决" if fail_closed else "自动放行",
+            }
+
+    raw_pos_rev = v_out.get("position_reviews") if isinstance(v_out.get("position_reviews"), dict) else {}
+    pos_reviews: Dict[str, Dict[str, Any]] = {}
+    for k, rv in raw_pos_rev.items():
+        if not isinstance(rv, dict):
+            continue
+        verdict = str(rv.get("verdict") or "HOLD").strip().upper()
+        if verdict not in {"HOLD", "CLOSE_THESIS_INVALIDATED", "REDUCE_PARTIAL"}:
+            verdict = "HOLD"
+        pos_reviews[str(k)] = {
+            "verdict": verdict,
+            "reduce_pct": rv.get("reduce_pct"),
+            "reason": str(rv.get("reason") or rv.get("summary_reason") or "")[:120],
+        }
+
+    conflicts = v_out.get("regime_conflicts")
+    if not isinstance(conflicts, list):
+        conflicts = []
+
+    return {
+        "macro_assessment": macro,
+        "veto_reviews": veto_reviews,
+        "position_reviews": pos_reviews,
+        "regime_conflicts": [c for c in conflicts if isinstance(c, dict)][:12],
     }
