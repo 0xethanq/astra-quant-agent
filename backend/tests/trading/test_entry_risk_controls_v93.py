@@ -73,11 +73,11 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
             patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_MIN_STOP_LOSS_ATR_MULT": "1.35"}),
             patch.object(okx_runtime, "_FROZEN_ENVIRONMENT", live),
         ):
-            # Confidence below the shared 72% floor is blocked.
+            # Confidence below the shared 68% floor is blocked.
             ok_low, _, _, why = entry_execution._apply_phase2b_entry_risk_controls(
                 is_long=True,
                 f=universe[2],
-                ai_conf=71.9,
+                ai_conf=67.9,
                 limit_px=100.0,
                 sl_px=98.0,
                 actual_sz=50.0,
@@ -94,7 +94,7 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
             self.assertFalse(ok_low)
             self.assertIn("逆大盘", why)
 
-            # High conf (85) allowed but scaled 0.5x (25.0 instead of 50.0)
+            # High conf (85) allowed but scaled 0.5x: 5000 * 3% * 0.5 / 2.0 = 37.5
             ok_hi, scaled_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
                 is_long=True,
                 f=universe[2],
@@ -113,7 +113,7 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 trackers={},
             )
             self.assertTrue(ok_hi)
-            self.assertAlmostEqual(scaled_sz, 25.0, places=4)
+            self.assertAlmostEqual(scaled_sz, 37.5, places=4)
 
             # Short in the same BTC/ETH 4H bear regime is NOT penalized even at conf=72
             ok_short, full_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
@@ -153,7 +153,7 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 alt = {"instId": "SOL-USDT-SWAP", "atr": 0.8}
                 aligned = {**alt, "trend_4h_bullish": is_long, "trend_4h_bearish": not is_long}
                 args = {
-                    "is_long": is_long, "f": aligned, "ai_conf": 72.0, "limit_px": 100.0,
+                    "is_long": is_long, "f": aligned, "ai_conf": 68.0, "limit_px": 100.0,
                     "sl_px": 98.0 if is_long else 102.0, "actual_sz": 50.0,
                     "ai_margin": 600.0, "ai_lever": 5.0, "ct_val": 1.0, "step_sz": 0.1,
                     "min_sz": 0.1, "usdt_available": 5000.0, "asset_margin_cap": 1000.0,
@@ -162,11 +162,11 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 with self.subTest(is_long=is_long):
                     ok, size, _, _ = entry_execution._apply_phase2b_entry_risk_controls(**args)
                     self.assertTrue(ok)
-                    self.assertAlmostEqual(size, 25.0)
+                    self.assertAlmostEqual(size, 37.5)
                     for change, reason in (
-                        ({"ai_conf": 71.9}, "< 72%"),
-                        ({"is_scale_in": True}, "< 80%"),
-                        ({"f": alt}, "< 80%"),
+                        ({"ai_conf": 67.9}, "< 68%"),
+                        ({"is_scale_in": True}, "< 74%"),
+                        ({"f": alt}, "< 74%"),
                         ({"f": {**alt, **leader_bias}}, "逆4H"),
                         ({"sl_px": 99.5 if is_long else 100.5}, "止损过窄"),
                     ):
@@ -175,8 +175,8 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                             self.assertFalse(allowed)
                             self.assertIn(reason, why)
 
-            self.assertIn("可按 72% 门槛评估", abt.build_risk_budget_text(5000.0))
-            for value, effective in (("76", 76.0), ("100", 80.0), ("0", rc.MIN_ENTRY_CONFIDENCE)):
+            self.assertIn("可按 68% 门槛评估", abt.build_risk_budget_text(5000.0))
+            for value, effective in (("70", 70.0), ("100", 74.0), ("0", rc.MIN_ENTRY_CONFIDENCE)):
                 with self.subTest(value=value), patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": value}):
                     self.assertEqual(rc.macro_counter_min_confidence(), effective)
 

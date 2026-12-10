@@ -619,7 +619,7 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
         ok_low, _, _, reason_low = entry_execution._apply_phase2b_entry_risk_controls(
             is_long=True,
             f={"instId": "SOL-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
-            ai_conf=76.0,
+            ai_conf=70.0,
             limit_px=100.0,
             sl_px=98.0,
             actual_sz=50.0,
@@ -636,7 +636,7 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
         self.assertFalse(ok_low)
         self.assertIn("逆4H", reason_low)
 
-        # Counter-4H >= min_confidence allowed & scaled by COUNTER_4H_RISK_SCALE (0.5x => 25.0)
+        # Counter-4H >= min_confidence allowed & scaled by COUNTER_4H_RISK_SCALE (5000 * 3% * 0.5 / 2.0 = 37.5)
         ok_hi, scaled_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
             is_long=True,
             f={"instId": "SOL-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
@@ -655,14 +655,14 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
             trackers={},
         )
         self.assertTrue(ok_hi)
-        self.assertAlmostEqual(scaled_sz, 25.0, places=4)
+        self.assertAlmostEqual(scaled_sz, 37.5, places=4)
 
-        # Portfolio open risk cap >= MAX_PORTFOLIO_OPEN_RISK_R blocks new entry
+        # Portfolio open risk cap >= MAX_PORTFOLIO_OPEN_RISK_R (4.0R) blocks new entry
         full_factors = [
-            {"instId": f"C{i}-USDT-SWAP", "ctVal": 1.0, "position": {"pos": "50.0", "side": "long", "avgPx": "100.0"}}
-            for i in range(3)
+            {"instId": f"C{i}-USDT-SWAP", "ctVal": 1.0, "position": {"pos": "75.0", "side": "long", "avgPx": "100.0"}}
+            for i in range(4)
         ]
-        full_trackers = {f"C{i}-USDT-SWAP_long": {"trailingStopPx": 98.0} for i in range(3)}
+        full_trackers = {f"C{i}-USDT-SWAP_long": {"trailingStopPx": 98.0} for i in range(4)}
         ok_cap, _, _, reason_cap = entry_execution._apply_phase2b_entry_risk_controls(
             is_long=True,
             f={"instId": "NEW-USDT-SWAP", "trend_4h_bullish": True, "trend_4h_bearish": False},

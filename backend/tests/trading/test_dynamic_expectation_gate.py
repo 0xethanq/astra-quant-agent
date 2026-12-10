@@ -29,14 +29,14 @@ class DynamicExpectationGateTests(unittest.TestCase):
         self.assertAlmostEqual(rr, 1.4)
 
     def test_low_confidence_with_sub_2_rr_rejected_validate_quote(self):
-        # Entry 100, SL 90, TP 114 -> R:R = 1.4
-        # Confidence 70% (< 80%) -> Rejected for not meeting base 1.6 R:R
+        # Entry 100, SL 90, TP 113 -> R:R = 1.3
+        # Confidence 70% (< 80%) -> Rejected for not meeting base 1.4 R:R
         ok, reason, rr = validate_quote_geometry_and_rr(
-            "BUY_LONG", 100.0, 114.0, 90.0, confidence=70.0
+            "BUY_LONG", 100.0, 113.0, 90.0, confidence=70.0
         )
         self.assertFalse(ok)
-        self.assertIn("盈亏比不足 1.6", reason)
-        self.assertAlmostEqual(rr, 1.4)
+        self.assertIn("盈亏比不足 1.4", reason)
+        self.assertAlmostEqual(rr, 1.3)
 
     def test_sub_1_2_rr_strictly_rejected_even_with_high_confidence(self):
         # Entry 100, SL 90, TP 110 -> Risk 10, Reward 10, R:R = 1.0 < 1.2

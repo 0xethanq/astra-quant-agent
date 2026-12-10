@@ -23,13 +23,13 @@ from scripts.trader.pyramiding import pyramiding_gate  # noqa: E402
 
 class Phase0To3RemediationTests(unittest.TestCase):
     def test_risk_constants_and_budget_text_disclose_correlated_cap(self):
-        self.assertEqual(risk_constants.DEFAULTS["ASTRA_MAX_CORRELATED_RISK_R"], 1.8)
-        self.assertEqual(risk_constants.DEFAULTS["ASTRA_MAX_SCALE_IN_COUNT"], 0)
+        self.assertEqual(risk_constants.DEFAULTS["ASTRA_MAX_CORRELATED_RISK_R"], 2.4)
+        self.assertEqual(risk_constants.DEFAULTS["ASTRA_MAX_SCALE_IN_COUNT"], 1)
         self.assertEqual(risk_constants.DEFAULTS["ASTRA_TIME_STOP_HOURS"], 0.0)
-        self.assertEqual(risk_constants.DEFAULTS["ASTRA_STOP_COOLDOWN_MINUTES"], 120)
+        self.assertEqual(risk_constants.DEFAULTS["ASTRA_STOP_COOLDOWN_MINUTES"], 60)
         self.assertEqual(risk_constants.DEFAULTS["ASTRA_AI_DECISION_INTERVAL_MINUTES"], 60)
         txt = abt.build_risk_budget_text(10000.0)
-        self.assertIn("1.8", txt)
+        self.assertIn(f"{risk_constants.MAX_CORRELATED_RISK_R:g}", txt)
 
     def test_v2_workbench_draft_defaults_to_strict_4h_and_60m(self):
         with patch("astra_backend.llm_manager.get_active_llm_runtime", return_value={"model": "test", "api_format": "openai_chat", "api_key": "k"}):

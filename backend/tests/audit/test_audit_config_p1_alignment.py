@@ -90,22 +90,22 @@ class PromptRiskBudgetAlignmentTests(_SandboxBase):
         text = self.brain.build_risk_budget_text(eq)
         asset_cap = self.rc.effective_single_asset_margin(eq)
         daily_cap = self.rc.effective_daily_loss_limit(eq)
-        self.assertEqual(asset_cap, 600.0, "前置：本例中绝对封顶应生效")
-        self.assertEqual(daily_cap, 150.0)
+        self.assertEqual(asset_cap, 1200.0, "前置：本例中绝对封顶应生效")
+        self.assertEqual(daily_cap, 300.0)
         self.assertIn(f"{asset_cap} USDT", text)
         self.assertIn(f"-{daily_cap} USDT", text)
-        # 旧实现在此写的是未取 min 的「权益×30% / 权益×5%」
-        self.assertNotIn("1496.82", text, "单标的封顶又回到未取 min 的虚高值（P1-1 回归）")
-        self.assertNotIn("249.47", text, "日亏熔断线又回到未取 min 的虚高值（P1-1 回归）")
+        # 旧实现在此写的是未取 min 的「权益×40% / 权益×7.5%」
+        self.assertNotIn("1995.76", text, "单标的封顶又回到未取 min 的虚高值（P1-1 回归）")
+        self.assertNotIn("374.21", text, "日亏熔断线又回到未取 min 的虚高值（P1-1 回归）")
 
     def test_single_order_cap_is_min_of_equity_and_asset_cap(self):
-        """单笔上限同样受单标的累计封顶约束（首笔即计入累计），不得只写权益 20%。"""
+        """单笔上限同样受单标的累计封顶约束（首笔即计入累计），不得只写权益 30%。"""
         eq = 4989.41
         text = self.brain.build_risk_budget_text(eq)
         line = next(l for l in text.splitlines() if l.startswith("- 强信号单笔保证金上限"))
-        self.assertIn("600.0", line)
+        self.assertIn("1200.0", line)
         self.assertIn("min(", line)
-        self.assertNotIn("997.88 USDT (20%", line)
+        self.assertNotIn("1496.82 USDT (30%", line)
 
     def test_small_account_uses_ratio_when_absolute_cap_not_binding(self):
         eq = 80.0
@@ -248,8 +248,8 @@ class PromptRiskBudgetAlignmentTests(_SandboxBase):
         prompt = self.brain.construct_full_market_prompt([], usdt_available=eq)
         self.assertIn(f"-{self.rc.effective_daily_loss_limit(eq)} USDT", prompt)
         self.assertIn(f"{self.rc.effective_single_asset_margin(eq)} USDT", prompt)
-        self.assertNotIn("1496.82", prompt)
-        self.assertNotIn("249.47", prompt)
+        self.assertNotIn("1995.76", prompt)
+        self.assertNotIn("374.21", prompt)
 
 
 class PipelineMergeNoDoublingTests(_SandboxBase):

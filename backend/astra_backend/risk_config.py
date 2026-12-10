@@ -303,24 +303,24 @@ _INDEX = {p["key"]: p for p in _PARAMS}
 # ── 优质预设套件（一键应用；values 为原生单位，必须通过本 schema 校验） ──
 _BALANCED_OVERRIDES = {
     "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 1,
-    "ASTRA_MIN_LEVERAGE": 1.0,
-    "ASTRA_MIN_ENTRY_CONFIDENCE": 58.0,
+    "ASTRA_MIN_LEVERAGE": 2.0,
+    "ASTRA_MIN_ENTRY_CONFIDENCE": 55.0,
     "ASTRA_AI_DECISION_INTERVAL_MINUTES": 30,
     "ASTRA_EVENT_WAKEUP_ENABLED": 1,
     "ASTRA_LIMIT_ORDER_TTL_MINUTES": 60,
-    "ASTRA_STOP_COOLDOWN_MINUTES": 45,
-    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": 45,
-    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 3,
-    "ASTRA_TIME_STOP_HOURS": 6.0,
+    "ASTRA_STOP_COOLDOWN_MINUTES": 30,
+    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": 30,
+    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 4,
+    "ASTRA_TIME_STOP_HOURS": 8.0,
     "ASTRA_TIME_STOP_ATR_BAND": 0.45,
     "ASTRA_TIME_DECAY_STOP_R": 0.50,
     "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.90,
-    "ASTRA_SCALE_OUT_RATIO": 0.35,
-    "ASTRA_MIN_RISK_REWARD": 1.5,
-    "ASTRA_MAX_TAKE_PROFIT_ATR": 3.60,
-    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": 45.0,
-    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 76.0,
-    "ASTRA_COUNTER_4H_RISK_SCALE": 0.4,
+    "ASTRA_SCALE_OUT_RATIO": 0.30,
+    "ASTRA_MIN_RISK_REWARD": 1.4,
+    "ASTRA_MAX_TAKE_PROFIT_ATR": 4.20,
+    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": 30.0,
+    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 74.0,
+    "ASTRA_COUNTER_4H_RISK_SCALE": 0.5,
 }
 
 SUITES: list[dict[str, Any]] = [
@@ -350,14 +350,14 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 85.0, "ASTRA_LIMIT_ORDER_TTL_MINUTES": 60,
          "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.4,
      }},
-    {"id": "balanced", "name": "均衡全天候", "tagline": "全天扫描 · 按置信度分配风险",
-     "desc": "1x–5x 分档杠杆，试探档从 58% 起，优先挂单，单笔基准风险 2%。"
+    {"id": "balanced", "name": "均衡全天候", "tagline": "全天扫描 · 中等进取分档风控",
+     "desc": "2x–8x 分档杠杆，试探档从 55%（0.45R）起，单笔基准风险 3%，同向最多 4 仓，允许顺势加仓 1 次，日亏熔断 7.5%。"
              "每 30 分钟决策，事件哨兵可提前唤醒。持仓无推进时按档位收紧保护并退出。",
      "order_mode": "smart",
      "values": {**{key: DEFAULTS[key] for key in _PRESET_PARAMS}, **_BALANCED_OVERRIDES}},
     {"id": "aggressive", "name": "激进", "tagline": "高频活跃大单边 · 经验交易者专用",
      "desc": "专为追求高周转率与大单边行情的资深交易者打造。杠杆区间放宽至 6x~9.9x，单笔仓位上限提升至 40%，"
-             "单笔 1R 风险放大至 4.5%，单币集中度放宽至 48%，盈亏比下限放宽至 1.4:1、上限拉伸至 5.0:1，"
+             "单笔 1R 风险放大至 4.5%，单币集中度放宽至 48%，盈亏比下限放宽至 1.4:1、上限拉伸至 4.0:1，"
              "止损冷静期缩短至 15 分钟快速再上车。AI 准入门禁 65%，允许顺势金字塔加仓 2 次放大单边赢利，日亏熔断线设为 10%。"
              "在承受合理回撤的前提下最大化波段收益弹性。",
      "values": {
@@ -365,7 +365,7 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_MAX_CONCURRENT_POSITIONS": 0, "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 5,
          "ASTRA_MAX_MARGIN_EQUITY_RATIO": 0.40, "ASTRA_SINGLE_ASSET_EQUITY_RATIO": 0.48,
          "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": 0.0, "ASTRA_MIN_LEVERAGE": 6.0, "ASTRA_MAX_LEVERAGE": 9.9,
-         "ASTRA_RISK_PER_TRADE_RATIO": 0.045, "ASTRA_MAX_RISK_PER_TRADE_USDT": 0.0, "ASTRA_MIN_RISK_REWARD": 1.4, "ASTRA_MAX_RISK_REWARD": 3.2,
+         "ASTRA_RISK_PER_TRADE_RATIO": 0.045, "ASTRA_MAX_RISK_PER_TRADE_USDT": 0.0, "ASTRA_MIN_RISK_REWARD": 1.4, "ASTRA_MAX_RISK_REWARD": 4.0,
          "ASTRA_MIN_ENTRY_CONFIDENCE": 65.0,
          "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 1, "ASTRA_LOW_CONF_RISK_SCALE": 0.35,
          "ASTRA_MID_CONF_THRESHOLD": 74.0, "ASTRA_HIGH_CONF_THRESHOLD": 84.0, "ASTRA_TIME_DECAY_STOP_R": 0.50,
@@ -375,8 +375,8 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_MAX_SCALE_IN_COUNT": 2, "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": 0.006, "ASTRA_MIN_SCALE_IN_CONFIDENCE": 65.0,
          "ASTRA_MAX_TOTAL_EXPOSURE_USDT": 50000.0,
          "ASTRA_SCALE_OUT_ENABLED": 1, "ASTRA_SCALE_OUT_RATIO": 0.45, "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.50,
-         "ASTRA_MAX_TAKE_PROFIT_ATR": 3.40,
-         "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 4.5, "ASTRA_COUNTER_4H_RISK_SCALE": 0.7,
+         "ASTRA_MAX_TAKE_PROFIT_ATR": 4.50,
+         "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 4.5, "ASTRA_MAX_CORRELATED_RISK_R": 3.0, "ASTRA_COUNTER_4H_RISK_SCALE": 0.7,
          "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 1.0,
          "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 75.0, "ASTRA_LIMIT_ORDER_TTL_MINUTES": 90,
          "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.8,

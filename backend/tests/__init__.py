@@ -87,6 +87,26 @@ _SANDBOX_ENV_KEYS = (
 )
 _SANDBOX_ENV = {key: os.environ[key] for key in _SANDBOX_ENV_KEYS}
 
+# 生产 data/trading_settings.json 同样可能携带本机运行态覆盖值（CI 环境不存在该 gitignored 文件），
+# 必须在 import astra_backend.config（其 refresh_settings 会提前导入 scripts.risk_constants）之前隔离，
+# 确保本机与 CI 测试基线完全一致（沙箱/临时路径照常读写）。
+import astra_backend.trading_settings as _trading_settings  # noqa: E402
+
+_REAL_TRADING_SETTINGS = (Path(__file__).resolve().parents[1] / "data" / "trading_settings.json").resolve()
+_orig_ts_read = _trading_settings.read
+
+
+def _isolated_trading_settings_read(path: Path) -> dict[str, str | None]:
+    try:
+        if Path(path).resolve() == _REAL_TRADING_SETTINGS:
+            return {}
+    except OSError:
+        pass
+    return _orig_ts_read(path)
+
+
+_trading_settings.read = _isolated_trading_settings_read
+
 import astra_backend.config as _config
 
 os.environ.update(_SANDBOX_ENV)
@@ -144,7 +164,14 @@ _RISK_KEYS_STATIC = (
 for _key in _RISK_KEYS_STATIC:
     os.environ.pop(_key, None)
 
-from scripts.risk_constants import RISK_ENV_KEYS as _RISK_KEYS  # noqa: E402
+import importlib as _importlib  # noqa: E402
+import scripts.risk_constants as _rc_mod  # noqa: E402
+
+# astra_backend.config 在上方 import 期调用 refresh_settings() 时可能已提前导入
+# scripts.risk_constants 并烘焙了宿主机 .env 里的 ASTRA_* 覆盖值；剥离环境变量后
+# 必须原地重载，确保所有测试消费的常量严格等于代码 DEFAULTS 基线。
+_rc_mod = _importlib.reload(_rc_mod)
+_RISK_KEYS = _rc_mod.RISK_ENV_KEYS
 
 assert set(_RISK_KEYS) == set(_RISK_KEYS_STATIC), (
     "tests/__init__.py 的静态风控键表与 scripts/risk_constants.RISK_ENV_KEYS 漂移，请同步")

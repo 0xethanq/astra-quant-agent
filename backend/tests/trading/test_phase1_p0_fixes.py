@@ -69,7 +69,7 @@ class Phase1P0FixesTests(unittest.TestCase):
         self.assertAlmostEqual(open_r, 3.0, places=3)
 
         entry_execution._reset_cycle_budget({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
-        entry_execution._CYCLE_BUDGET["open_risk_r"] = 1.0
+        entry_execution._CYCLE_BUDGET["open_risk_r"] = 2.0
         ok, sz, _m, reason = entry_execution._apply_phase2b_entry_risk_controls(
             is_long=True,
             f={"instId": "SOL-USDT-SWAP", "tier": "tier_2_momentum", "atr": 2.0, "atr_1h": 2.0},

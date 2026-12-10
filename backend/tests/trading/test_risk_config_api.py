@@ -295,8 +295,8 @@ class RiskConfigApiTests(unittest.TestCase):
             pool_reset = ip.load_instruments()
             btc_reset = next(item for item in pool_reset if item["instId"] == "BTC-USDT-SWAP")
             sol_reset = next(item for item in pool_reset if item["instId"] == "SOL-USDT-SWAP")
-            self.assertEqual(btc_reset["max_leverage"], 5)
-            self.assertEqual(sol_reset["max_leverage"], 3)
+            self.assertEqual(btc_reset["max_leverage"], 8)
+            self.assertEqual(sol_reset["max_leverage"], 4)
 
 
 class PromptRiskContractTests(unittest.TestCase):
@@ -377,8 +377,8 @@ class PromptRiskContractTests(unittest.TestCase):
             budget = ctx["risk_budget"]
             self.assertIn("全系统同向持仓上限: 5 笔", budget)
             self.assertIn("金字塔加仓: 已禁用", budget)   # scale=0 自动切换禁令文案
-            self.assertIn("盈亏比 R:R 硬底线: 1.6", budget)
-            self.assertIn("新开仓最低置信度门禁: 68%", budget)
+            self.assertIn("盈亏比 R:R 硬底线: 1.4", budget)
+            self.assertIn("新开仓最低置信度门禁: 62%", budget)
             self.assertIn("止损后同标的冷静期: 30 分钟", budget)
             # System 宪法保持逐字不变（快照安全）。
             # ★ 2026-09-30 重钉：`_SYSTEM_CORE` / `_PYRAMID` 已删除（那是提示词正文，

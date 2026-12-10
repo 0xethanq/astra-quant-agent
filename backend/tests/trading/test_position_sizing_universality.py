@@ -53,8 +53,8 @@ class QuantizeSizeTests(unittest.TestCase):
 
 class AdaptiveRiskPerTradeTests(unittest.TestCase):
     def test_small_account_risk_is_scaled_down(self):
-        self.assertAlmostEqual(aft.effective_risk_per_trade(15.0, 20.0), 0.4, places=4)   # 20U × 2%
-        self.assertAlmostEqual(aft.effective_risk_per_trade(15.0, 80.0), 1.6, places=4)   # 80U × 2%
+        self.assertAlmostEqual(aft.effective_risk_per_trade(15.0, 20.0), 0.6, places=4)   # 20U × 3%
+        self.assertAlmostEqual(aft.effective_risk_per_trade(15.0, 80.0), 2.4, places=4)   # 80U × 3%
 
     def test_large_account_keeps_pool_absolute_cap(self):
         self.assertEqual(aft.effective_risk_per_trade(15.0, 4000.0), 15.0)
@@ -62,8 +62,8 @@ class AdaptiveRiskPerTradeTests(unittest.TestCase):
 
     def test_pure_ratio_mode_when_pool_cap_is_zero(self):
         """pool_risk_usd=0 时纯按比例动态推导，不设绝对硬顶。"""
-        self.assertAlmostEqual(aft.effective_risk_per_trade(0.0, 1000.0), 20.0, places=4)  # 1000U × 2%
-        self.assertAlmostEqual(aft.effective_risk_per_trade(0.0, 5000.0), 100.0, places=4) # 5000U × 2%
+        self.assertAlmostEqual(aft.effective_risk_per_trade(0.0, 1000.0), 30.0, places=4)  # 1000U × 3%
+        self.assertAlmostEqual(aft.effective_risk_per_trade(0.0, 5000.0), 150.0, places=4) # 5000U × 3%
 
     def test_global_max_risk_cap_env(self):
         """ASTRA_MAX_RISK_PER_TRADE_USDT 全局硬顶生效与 0 豁免。"""
@@ -75,10 +75,10 @@ class AdaptiveRiskPerTradeTests(unittest.TestCase):
         try:
             importlib.reload(risk_constants)
             mod = importlib.reload(aft)
-            # 5000U × 2% = 100U，但被 50U 全局封顶夹住
+            # 5000U × 3% = 150U，但被 50U 全局封顶夹住
             self.assertAlmostEqual(mod.effective_risk_per_trade(0.0, 5000.0), 50.0, places=4)
-            # 小资金 1000U × 2% = 20U < 50U，按比例生效
-            self.assertAlmostEqual(mod.effective_risk_per_trade(0.0, 1000.0), 20.0, places=4)
+            # 小资金 1000U × 3% = 30U < 50U，按比例生效
+            self.assertAlmostEqual(mod.effective_risk_per_trade(0.0, 1000.0), 30.0, places=4)
         finally:
             backend_config.load_dotenv = original_loader
             del os.environ["ASTRA_MAX_RISK_PER_TRADE_USDT"]
@@ -112,7 +112,7 @@ class MarginHardCapTests(unittest.TestCase):
         self.assertGreater(sz, 0, "20U 账户应能开出 BTC 最小仓位")
         self.assertLess(sz, 1.0, "必须小于 1 张，否则说明旧的整数下限回归了")
         margin = sz * self.BTC_CTVAL * self.BTC_PRICE / 5.0
-        self.assertLessEqual(margin, 20.0 * 0.20 + 1e-6, "单笔保证金不得超过可用余额 20%")
+        self.assertLessEqual(margin, 20.0 * 0.30 + 1e-6, "单笔保证金不得超过可用余额 30%")
 
     def test_legacy_one_contract_would_blow_the_account(self):
         legacy_notional = 1 * self.BTC_CTVAL * self.BTC_PRICE  # 旧实现强制 1 张

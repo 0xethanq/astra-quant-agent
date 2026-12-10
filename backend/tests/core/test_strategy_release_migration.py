@@ -175,8 +175,9 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
         # Verify trading_settings.json upgraded to balanced suite while preserving pause + custom limit
         new_ts = TS.read(ts_path)
         assert new_ts["ASTRA_CONFIDENCE_TIER_SIZING_ENABLED"] in {"1", "True", "true"}
-        assert float(new_ts["ASTRA_MIN_LEVERAGE"]) == pytest.approx(1.0)
-        assert float(new_ts["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(58.0)
+        assert float(new_ts["ASTRA_MIN_LEVERAGE"]) == pytest.approx(2.0)
+        assert float(new_ts["ASTRA_MAX_LEVERAGE"]) == pytest.approx(8.0)
+        assert float(new_ts["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(55.0)
         assert int(float(new_ts["ASTRA_AI_DECISION_INTERVAL_MINUTES"])) == 30
         assert new_ts["ASTRA_ORDER_MODE"] == "smart"
         assert new_ts["ASTRA_SCALE_OUT_ENABLED"] == "1"
@@ -391,6 +392,119 @@ def test_reconcile_position_trackers_migrates_retired_chandelier_and_respects_is
         assert res3["status"] == "up_to_date"
         still_ch = json.loads(pt_path.read_text(encoding="utf-8"))
         assert still_ch["SOL_USDT_short"]["strategy_exit_policy"] == "chandelier"
+    finally:
+        os.environ.clear()
+        os.environ.update(env_backup)
+        from astra_backend import risk_config
+        risk_config.reload_risk_constants()
+
+
+def test_reconcile_upgrades_tiers3_deployment_while_preserving_custom_operator_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    ts_path = data_dir / "trading_settings.json"
+    rel_path = data_dir / "strategy_release_state.json"
+
+    # Simulate an existing VPS already on tiers.3 (confidence-tier sizing already ON),
+    # with mostly stock tiers.3 values plus two explicit operator overrides (daily loss 3%, max leverage 4x).
+    tiers3_settings = {
+        "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": "1",
+        "ASTRA_MIN_LEVERAGE": "1.0",
+        "ASTRA_MAX_LEVERAGE": "4.0",  # explicit operator override -> MUST be preserved
+        "ASTRA_MAX_SAME_DIRECTION_POSITIONS": "3",
+        "ASTRA_MAX_MARGIN_EQUITY_RATIO": "0.2",
+        "ASTRA_SINGLE_ASSET_EQUITY_RATIO": "0.3",
+        "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": "600.0",
+        "ASTRA_RISK_PER_TRADE_RATIO": "0.02",
+        "ASTRA_MIN_RISK_REWARD": "1.5",
+        "ASTRA_MAX_RISK_REWARD": "2.8",
+        "ASTRA_MIN_ENTRY_CONFIDENCE": "58.0",
+        "ASTRA_LOW_CONF_RISK_SCALE": "0.35",
+        "ASTRA_MID_CONF_THRESHOLD": "68.0",
+        "ASTRA_HIGH_CONF_THRESHOLD": "78.0",
+        "ASTRA_DAILY_LOSS_EQUITY_RATIO": "0.03",  # explicit operator override -> MUST be preserved
+        "ASTRA_MAX_DAILY_LOSS_USDT": "150.0",
+        "ASTRA_TIME_STOP_HOURS": "6.0",
+        "ASTRA_STOP_COOLDOWN_MINUTES": "45",
+        "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": "45",
+        "ASTRA_MAX_SCALE_IN_COUNT": "0",
+        "ASTRA_MIN_SCALE_IN_CONFIDENCE": "75.0",
+        "ASTRA_SCALE_OUT_RATIO": "0.35",
+        "ASTRA_MAX_TAKE_PROFIT_ATR": "3.6",
+        "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": "3.0",
+        "ASTRA_MAX_CORRELATED_RISK_R": "1.8",
+        "ASTRA_COUNTER_4H_RISK_SCALE": "0.4",
+        "ASTRA_COUNTER_4H_MIN_CONFIDENCE": "76.0",
+        "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": "45.0",
+        "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": "72.0",
+        "ASTRA_ORDER_MODE": "smart",
+    }
+    ts_path.write_text(json.dumps(tiers3_settings, indent=2), encoding="utf-8")
+    rel_path.write_text(
+        json.dumps({"applied_release_id": "2026.12-balanced-v2-tiers.3", "prompt_baseline_sha": "old"}),
+        encoding="utf-8",
+    )
+
+    baseline = tmp_path / "prompt_library.json"
+    local = tmp_path / "prompt_library.local.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "active_profile_id": "allpattern_swing",
+                "profiles": {
+                    "allpattern_swing": {
+                        "id": "allpattern_swing",
+                        "name": "Baseline",
+                        "trading_system": "SYS",
+                        "trading_user": "USR",
+                    }
+                },
+                "revisions": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(PL, "BASELINE_FILE", baseline)
+    monkeypatch.setattr(PL, "LOCAL_FILE", local)
+    monkeypatch.setattr(SM, "_archive_pre_upgrade_snapshot", lambda rel, prev: "snap-tiers4")
+
+    env_backup = dict(os.environ)
+    try:
+        res1 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res1["status"] == "synced"
+        assert res1["release_id"] == RC.STRATEGY_RELEASE_ID
+
+        upgraded = TS.read(ts_path)
+        # Stock tiers.3 keys smoothly upgraded to tiers.4 balanced defaults
+        assert float(upgraded["ASTRA_MIN_LEVERAGE"]) == pytest.approx(2.0)
+        assert int(float(upgraded["ASTRA_MAX_SAME_DIRECTION_POSITIONS"])) == 4
+        assert float(upgraded["ASTRA_MAX_MARGIN_EQUITY_RATIO"]) == pytest.approx(0.30)
+        assert float(upgraded["ASTRA_SINGLE_ASSET_EQUITY_RATIO"]) == pytest.approx(0.40)
+        assert float(upgraded["ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT"]) == pytest.approx(1200.0)
+        assert float(upgraded["ASTRA_RISK_PER_TRADE_RATIO"]) == pytest.approx(0.03)
+        assert float(upgraded["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(55.0)
+        assert float(upgraded["ASTRA_LOW_CONF_RISK_SCALE"]) == pytest.approx(0.45)
+        assert float(upgraded["ASTRA_MID_CONF_THRESHOLD"]) == pytest.approx(65.0)
+        assert float(upgraded["ASTRA_HIGH_CONF_THRESHOLD"]) == pytest.approx(75.0)
+        assert float(upgraded["ASTRA_MAX_DAILY_LOSS_USDT"]) == pytest.approx(300.0)
+        assert float(upgraded["ASTRA_TIME_STOP_HOURS"]) == pytest.approx(8.0)
+        assert int(float(upgraded["ASTRA_STOP_COOLDOWN_MINUTES"])) == 30
+        assert int(float(upgraded["ASTRA_MAX_SCALE_IN_COUNT"])) == 1
+        assert float(upgraded["ASTRA_MAX_TAKE_PROFIT_ATR"]) == pytest.approx(4.20)
+        assert float(upgraded["ASTRA_MAX_PORTFOLIO_OPEN_RISK_R"]) == pytest.approx(4.0)
+        assert float(upgraded["ASTRA_MAX_CORRELATED_RISK_R"]) == pytest.approx(2.4)
+        # Legacy non-canonical default key stripped so new DEFAULTS (68.0) takes effect
+        assert "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE" not in upgraded
+        # Explicit operator overrides MUST remain untouched
+        assert float(upgraded["ASTRA_MAX_LEVERAGE"]) == pytest.approx(4.0)
+        assert float(upgraded["ASTRA_DAILY_LOSS_EQUITY_RATIO"]) == pytest.approx(0.03)
+
+        # Idempotent on second run
+        res2 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res2["status"] == "up_to_date"
     finally:
         os.environ.clear()
         os.environ.update(env_backup)

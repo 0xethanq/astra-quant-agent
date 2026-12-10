@@ -32,16 +32,16 @@ class Phase3IntelligenceTests(unittest.TestCase):
         self.assertLess(cal, 60.0)
         self.assertGreaterEqual(cal, 35.0)
 
-        # 过窄止损（0.15% 距离）即便毛 1.40R，在双边费率+滑点扣除后净期望仍不足而被拒
+        # 过窄止损（0.15% 距离）即便毛 1.37R（落入 [1.35, 1.40) 弹性带），在双边费率+滑点扣除后净期望仍不足而被拒
         ok_narrow, reason_narrow, _ = order_risk.validate_quote_geometry_and_rr(
-            "BUY_LONG", 100.0, 100.21, 99.85, confidence=85.0
+            "BUY_LONG", 100.0, 100.205, 99.85, confidence=85.0
         )
         self.assertFalse(ok_narrow)
         self.assertIn("净期望不足", reason_narrow)
 
-        # 校准后低置信度传入时，子 2.0R 交易亦被拒
+        # 校准后低置信度传入时，低于基准 R:R 交易亦被拒
         ok_cal, _, _ = order_risk.validate_quote_geometry_and_rr(
-            "BUY_LONG", 100.0, 114.0, 90.0, confidence=85.0, calibrated_confidence=cal
+            "BUY_LONG", 100.0, 113.0, 90.0, confidence=85.0, calibrated_confidence=cal
         )
         self.assertFalse(ok_cal)
 

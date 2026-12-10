@@ -30,41 +30,48 @@ ROOT = Path(__file__).resolve().parents[1]
 CANONICAL_RELEASE_SUITE = "balanced"
 
 # Legacy pre-release values commonly snapshotted into trading_settings.json on older
-# deployments (both old DEFAULTS and older env.example / balanced / aggressive presets).
+# deployments (old DEFAULTS, prior balanced tiers.3 baseline, and older presets).
 _LEGACY_UNUPGRADED_VALUES: dict[str, set[str]] = {
     "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": {"0", "false", "False", ""},
-    "ASTRA_MIN_LEVERAGE": {"2", "2.0"},
-    "ASTRA_MAX_LEVERAGE": {"3", "3.0"},
-    "ASTRA_MIN_ENTRY_CONFIDENCE": {"65", "65.0", "68", "68.0", "70", "70.0", "72", "72.0", "75", "75.0", "80", "80.0"},
+    "ASTRA_MIN_LEVERAGE": {"1", "1.0", "2", "2.0"},
+    "ASTRA_MAX_LEVERAGE": {"3", "3.0", "5", "5.0"},
+    "ASTRA_MIN_ENTRY_CONFIDENCE": {"58", "58.0", "65", "65.0", "68", "68.0", "70", "70.0", "72", "72.0", "75", "75.0", "80", "80.0"},
+    "ASTRA_MID_CONF_THRESHOLD": {"68", "68.0"},
+    "ASTRA_HIGH_CONF_THRESHOLD": {"78", "78.0"},
+    "ASTRA_LOW_CONF_RISK_SCALE": {"0.35"},
     "ASTRA_AI_DECISION_INTERVAL_MINUTES": {"0", "15", "60", "60.0", "240", "240.0"},
     "ASTRA_LIMIT_ORDER_TTL_MINUTES": {"90", "90.0"},
     "ASTRA_LIMIT_ORDER_DRIFT_ATR": {"1.8", "1.80"},
-    "ASTRA_STOP_COOLDOWN_MINUTES": {"120", "120.0", "240", "240.0"},
-    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": {"120", "120.0", "240", "240.0"},
-    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": {"2", "2.0", "6", "6.0"},
-    "ASTRA_TIME_STOP_HOURS": {"0", "0.0"},
+    "ASTRA_STOP_COOLDOWN_MINUTES": {"45", "45.0", "120", "120.0", "240", "240.0"},
+    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": {"45", "45.0", "120", "120.0", "240", "240.0"},
+    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": {"2", "2.0", "3", "3.0", "6", "6.0"},
+    "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": {"3", "3.0"},
+    "ASTRA_MAX_CORRELATED_RISK_R": {"1.8"},
+    "ASTRA_TIME_STOP_HOURS": {"0", "0.0", "6", "6.0"},
     "ASTRA_TIME_STOP_ATR_BAND": {"0.15", "0.2", "0.25"},
     "ASTRA_TIME_DECAY_STOP_R": {"0", "0.0"},
     "ASTRA_SCALE_OUT_ENABLED": {"0", "false", "False"},
     "ASTRA_SCALE_OUT_TRIGGER_ATR": {"1.5", "1.50", "2.2", "2.20"},
-    "ASTRA_SCALE_OUT_RATIO": {"0.3", "0.30", "0.45", "0.5", "0.50"},
-    "ASTRA_MIN_RISK_REWARD": {"1.6", "1.60"},
-    "ASTRA_MAX_RISK_REWARD": {"10", "10.0"},
+    "ASTRA_SCALE_OUT_RATIO": {"0.3", "0.30", "0.35", "0.45", "0.5", "0.50"},
+    "ASTRA_MIN_RISK_REWARD": {"1.5", "1.50", "1.6", "1.60"},
+    "ASTRA_MAX_RISK_REWARD": {"2.8", "2.80", "10", "10.0"},
     "ASTRA_STOP_LOSS_ATR_MULT": {"2.5", "2.50"},
-    "ASTRA_MAX_TAKE_PROFIT_ATR": {"3.4", "3.40", "20", "20.0"},
-    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": {"60", "60.0"},
-    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": {"75", "75.0", "80", "80.0"},
-    "ASTRA_COUNTER_4H_RISK_SCALE": {"0.5", "0.50", "0.7", "0.70"},
+    "ASTRA_MAX_TAKE_PROFIT_ATR": {"3.4", "3.40", "3.6", "3.60", "20", "20.0"},
+    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": {"45", "45.0", "60", "60.0"},
+    "ASTRA_COUNTER_4H_MIN_CONFIDENCE": {"75", "75.0", "76", "76.0", "80", "80.0"},
+    "ASTRA_COUNTER_4H_RISK_SCALE": {"0.4", "0.40", "0.5", "0.50", "0.7", "0.70"},
+    "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": {"72", "72.0"},
     "ASTRA_EVENT_WAKEUP_ENABLED": {"0", "false", "False"},
     "ASTRA_MAX_INITIAL_ENTRY_RISK_R": {"0.5", "0.50"},
-    "ASTRA_RISK_PER_TRADE_RATIO": {"0.015"},
-    "ASTRA_MAX_MARGIN_EQUITY_RATIO": {"0.4", "0.40"},
-    "ASTRA_SINGLE_ASSET_EQUITY_RATIO": {"0.48"},
-    "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": {"0", "0.0"},
+    "ASTRA_RISK_PER_TRADE_RATIO": {"0.015", "0.02"},
+    "ASTRA_MAX_MARGIN_EQUITY_RATIO": {"0.2", "0.20", "0.4", "0.40"},
+    "ASTRA_SINGLE_ASSET_EQUITY_RATIO": {"0.3", "0.30", "0.48"},
+    "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": {"0", "0.0", "600", "600.0"},
     "ASTRA_MAX_TOTAL_EXPOSURE_USDT": {"50000", "50000.0"},
-    "ASTRA_MAX_DAILY_LOSS_USDT": {"500", "500.0"},
-    "ASTRA_DAILY_LOSS_EQUITY_RATIO": {"0.1", "0.10"},
-    "ASTRA_MIN_SCALE_IN_CONFIDENCE": {"65", "65.0"},
+    "ASTRA_MAX_DAILY_LOSS_USDT": {"150", "150.0", "500", "500.0"},
+    "ASTRA_DAILY_LOSS_EQUITY_RATIO": {"0.05", "0.1", "0.10"},
+    "ASTRA_MAX_SCALE_IN_COUNT": {"0"},
+    "ASTRA_MIN_SCALE_IN_CONFIDENCE": {"65", "65.0", "75", "75.0"},
     "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": {"0.006"},
     "ASTRA_ORDER_MODE": {"market", "limit"},
 }
@@ -147,41 +154,43 @@ def _reconcile_trading_settings(
             updated = dict(existing)
             changed = False
 
-            # 1. Remove untouched legacy DEFAULTS keys that aren't part of the release overrides
+            # 1. Remove untouched legacy/default keys that aren't part of the release overrides
             # so future code default improvements are not shadowed.
             stripped_keys = 0
             for key in list(updated):
                 if key == "ASTRA_TRADING_PAUSED" or key in canonical_str:
                     continue
-                if key in DEFAULTS and _same_numeric_or_str(updated[key], DEFAULTS[key]):
+                legacy_set = _LEGACY_UNUPGRADED_VALUES.get(key, set())
+                matches_stock = key in DEFAULTS and (
+                    _same_numeric_or_str(updated[key], DEFAULTS[key])
+                    or any(_same_numeric_or_str(updated[key], lv) for lv in legacy_set)
+                )
+                if matches_stock:
                     updated.pop(key, None)
                     stripped_keys += 1
                     changed = True
             if stripped_keys:
                 actions.append(f"stripped_default_keys({stripped_keys})")
 
-            # 2. If the existing deployment has not enabled confidence-tier sizing yet
-            # (or has legacy stock values / stale .env chandelier toggles), upgrade stock/legacy
-            # keys to the new release suite while preserving explicitly customized safety limits.
-            tiers_raw = str(updated.get("ASTRA_CONFIDENCE_TIER_SIZING_ENABLED") or "0").strip().lower()
-            tiers_already_on = tiers_raw in {"1", "true", "yes", "on"}
+            # 2. On release upgrade, migrate stock/legacy values (including prior canonical
+            # release baselines) to the new release suite while strictly preserving explicitly
+            # customized operator safety limits.
             upgraded_keys: list[str] = []
-            if not tiers_already_on:
-                for key, target_val in canonical_str.items():
-                    cur_val = updated.get(key)
-                    if cur_val is None or cur_val == "":
-                        updated[key] = target_val
-                        upgraded_keys.append(key)
-                        changed = True
-                        continue
-                    legacy_set = _LEGACY_UNUPGRADED_VALUES.get(key, set())
-                    matches_legacy = str(cur_val).strip() in legacy_set or (
-                        key in DEFAULTS and _same_numeric_or_str(cur_val, DEFAULTS[key])
-                    )
-                    if matches_legacy and not _same_numeric_or_str(cur_val, target_val):
-                        updated[key] = target_val
-                        upgraded_keys.append(key)
-                        changed = True
+            for key, target_val in canonical_str.items():
+                cur_val = updated.get(key)
+                if cur_val is None or cur_val == "":
+                    updated[key] = target_val
+                    upgraded_keys.append(key)
+                    changed = True
+                    continue
+                legacy_set = _LEGACY_UNUPGRADED_VALUES.get(key, set())
+                matches_legacy = any(_same_numeric_or_str(cur_val, lv) for lv in legacy_set) or (
+                    key in DEFAULTS and _same_numeric_or_str(cur_val, DEFAULTS[key])
+                )
+                if matches_legacy and not _same_numeric_or_str(cur_val, target_val):
+                    updated[key] = target_val
+                    upgraded_keys.append(key)
+                    changed = True
             for legacy_key, (retired_vals, target_val) in _LEGACY_RETIRED_TOGGLE_TARGETS.items():
                 cur_eff = updated.get(legacy_key)
                 if cur_eff is None:

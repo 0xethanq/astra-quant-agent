@@ -259,7 +259,7 @@ class EntryAcceptedTest(unittest.TestCase):
                 self.assertEqual(len(h.submitted), 1)
                 args, _ = h.submitted[0]
                 self.assertEqual(args[0], alt)
-                self.assertAlmostEqual(args[3], 0.2)
+                self.assertAlmostEqual(args[3], 0.3)
 
     def test_notification_carries_the_clamped_leverage_not_a_hardcoded_three(self):
         """审计 D：曾恒写 3 —— 5x 仓实开也只通知「3x 杠杆」（票圈谎报）。"""

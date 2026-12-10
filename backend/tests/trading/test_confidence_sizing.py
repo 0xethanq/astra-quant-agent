@@ -26,23 +26,23 @@ def test_balanced_is_editable_and_audits_clean(balanced, monkeypatch):
 
 def test_preview_and_candidate_use_same_thresholds_and_caps(balanced):
     rows = confidence_tier_plan(balanced)
-    assert [r["leverage_range"] for r in rows] == [[1, 2], [3, 3], [4, 5]]
-    assert [r["max_hold_hours"] for r in rows] == [3.6, 6.0, 9.0]
-    assert not apply_confidence_tier({"confidence": 57.99}, values=balanced)
+    assert [r["leverage_range"] for r in rows] == [[2, 4], [5, 5], [7, 8]]
+    assert [r["max_hold_hours"] for r in rows] == [4.8, 8.0, 12.0]
+    assert not apply_confidence_tier({"confidence": 54.99}, values=balanced)
     for score, tier, lev, weight, style in (
-        (58, "low", 2, 0.35, "post_only_maker"),
-        (68, "mid", 3, 0.675, "pullback_limit"),
-        (78, "high", 4, 1.0, "market_ioc"),
+        (55, "low", 4, 0.45, "post_only_maker"),
+        (65, "mid", 5, 0.725, "pullback_limit"),
+        (75, "high", 7, 1.0, "market_ioc"),
     ):
         result = apply_confidence_tier(
             {"confidence": 95, "calibrated_confidence": score, "leverage": 10, "execution_style": "market_ioc"},
-            values=balanced, instrument_cap=4,
+            values=balanced, instrument_cap=7,
         )
         assert (result["confidence_tier"], result["leverage"], result["risk_weight_r"], result["execution_style"]) == (
             tier, lev, weight, style,
         )
-    custom = {**balanced, "ASTRA_MIN_LEVERAGE": 2, "ASTRA_MAX_LEVERAGE": 8}
-    assert confidence_tier_plan(custom)[0]["leverage_range"] == [2, 4]
+    custom = {**balanced, "ASTRA_MIN_LEVERAGE": 1, "ASTRA_MAX_LEVERAGE": 5}
+    assert confidence_tier_plan(custom)[0]["leverage_range"] == [1, 2]
     assert not confidence_tier_plan({**custom, "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0})
 
 
@@ -59,8 +59,8 @@ def test_portfolio_applies_maker_style_before_cost_checks(balanced):
     resolved = out["decisions"]["BTC-USDT-SWAP"]
     assert resolved["action"] == "BUY_LONG"
     assert resolved["execution_style"] == "post_only_maker"
-    assert resolved["leverage"] == 2
-    assert resolved["risk_weight_r"] == 0.35
+    assert resolved["leverage"] == 4
+    assert resolved["risk_weight_r"] == 0.45
 
 
 def test_agent_proposal_shows_order_mode_and_shared_preview(monkeypatch):
@@ -68,7 +68,7 @@ def test_agent_proposal_shows_order_mode_and_shared_preview(monkeypatch):
     monkeypatch.setattr("astra_backend.config.settings.order_mode", "limit")
     proposal = _propose_risk_update({"suite_id": "balanced"})
     assert any(row["field"] == "ASTRA_ORDER_MODE" and row["after"] == "smart" for row in proposal["diff"])
-    assert any("0.35R" in warning and "3.6h" in warning for warning in proposal["warnings"])
+    assert any("0.45R" in warning and "4.8h" in warning for warning in proposal["warnings"])
     assert not proposal["high_risk"]
 
 

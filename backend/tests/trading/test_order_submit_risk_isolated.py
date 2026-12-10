@@ -70,10 +70,10 @@ class SubmitProtectedLimitOrderTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("买多几何不合法", reason)
 
-        # 2. Insufficient RR (Long: RR = 1.0 < 1.6)
+        # 2. Insufficient RR (Long: RR = 1.0 < 1.4)
         ok, reason = aft.submit_protected_limit_order("BTC-USDT-SWAP", "buy", "long", 1, 100.0, 110.0, 90.0)
         self.assertFalse(ok)
-        self.assertIn("盈亏比不足 1.6", reason)
+        self.assertIn("盈亏比不足 1.4", reason)
 
         # 3. Non-finite value (NaN / Inf)
         ok, reason = aft.submit_protected_limit_order("BTC-USDT-SWAP", "buy", "long", 1, float("nan"), 130.0, 90.0)
@@ -130,25 +130,25 @@ class SubmitProtectedLimitOrderTests(unittest.TestCase):
         """测试止盈宽度平滑收窄：防止 AI 规划过远无法触及的天际线止盈单。"""
         from scripts.trader.brackets import clamp_take_profit_width
 
-        # 1. 超过最大 R:R 上限（默认 2.8:1）：entry=100, sl=90 (risk=10), tp=160 (原 R:R=6.0)
-        # 应被收窄到 100 + 10 * 2.8 = 128.0 (R:R=2.8)
+        # 1. 超过最大 R:R 上限（默认 3.5:1）：entry=100, sl=90 (risk=10), tp=160 (原 R:R=6.0)
+        # 应被收窄到 100 + 10 * 3.5 = 135.0 (R:R=3.5)
         clamped_long = clamp_take_profit_width(
             is_long=True, limit_px=100.0, sl_px=90.0, tp_px=160.0, atr=0.0, prec=2)
-        self.assertEqual(clamped_long, 128.0)
+        self.assertEqual(clamped_long, 135.0)
 
         # 2. 空头方向对称：entry=100, sl=110 (risk=10), tp=40 (原 R:R=6.0)
-        # 应被收窄到 100 - 10 * 2.8 = 72.0 (R:R=2.8)
+        # 应被收窄到 100 - 10 * 3.5 = 65.0 (R:R=3.5)
         clamped_short = clamp_take_profit_width(
             is_long=False, limit_px=100.0, sl_px=110.0, tp_px=40.0, atr=0.0, prec=2)
-        self.assertEqual(clamped_short, 72.0)
+        self.assertEqual(clamped_short, 65.0)
 
         # 3. 验证 clamp_take_profit_width 函数的 ATR 与 R:R 联动：
         # entry=100, sl=90 (risk=10), tp=130 (R:R=3.0)
-        # 若 atr=2.0，max_tp_atr=3.4 -> max_tp_dist = min(2.0*3.4=6.8, 28.0) -> 但底线为 min_rr (10*1.6=16)
-        # 故 allowed_max = 16.0 -> tp 被收窄到 116.0
+        # 若 atr=2.0，max_tp_atr=4.2 -> max_tp_dist = min(2.0*4.2=8.4, 35.0) -> 但底线为 min_rr (10*1.4=14)
+        # 故 allowed_max = 14.0 -> tp 被收窄到 114.0
         clamped_tp = clamp_take_profit_width(
             is_long=True, limit_px=100.0, sl_px=90.0, tp_px=130.0, atr=2.0, prec=2)
-        self.assertEqual(clamped_tp, 116.0)
+        self.assertEqual(clamped_tp, 114.0)
 
         # 4. 正常区间内的 TP 原样放行：entry=100, sl=90 (risk=10), tp=125 (R:R=2.5)，atr=8.0 (8*3.5=28 > 25)
         normal_tp = clamp_take_profit_width(
