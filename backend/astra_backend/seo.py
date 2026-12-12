@@ -147,7 +147,7 @@ def _resolve_seo_locale(
     accept_language: str | None = None,
 ) -> str:
     if locale and locale.strip():
-        return resolve_locale(locale=locale)
+        return resolve_locale(explicit=locale)
     if accept_language and accept_language.strip():
         return resolve_locale(accept_language=accept_language)
     if os.environ.get("ASTRA_LOCALE"):

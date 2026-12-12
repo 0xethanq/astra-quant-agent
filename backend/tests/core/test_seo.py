@@ -46,7 +46,7 @@ class SeoInjectionTests(unittest.TestCase):
 
     def test_public_subroute_rewrites_title_canonical_social_and_jsonld(self):
         src = HTMLResponse(SAMPLE_HTML, headers={"Cache-Control": "no-cache"})
-        out = inject_route_seo(src, "/factors", is_public=True)
+        out = inject_route_seo(src, "/factors", is_public=True, locale="zh-CN")
         body = out.body.decode("utf-8")
         self.assertIn("<title>AI 决策 | AstraQuant</title>", body)
         self.assertIn(f'<link rel="canonical" href="{APP_SITE}/factors"', body)
@@ -75,7 +75,7 @@ class SeoInjectionTests(unittest.TestCase):
 
     def test_admin_route_sets_noindex_header_and_meta(self):
         src = HTMLResponse(SAMPLE_HTML)
-        out = inject_route_seo(src, "/admin/agent", is_public=False)
+        out = inject_route_seo(src, "/admin/agent", is_public=False, locale="zh-CN")
         body = out.body.decode("utf-8")
         self.assertEqual(out.headers.get("x-robots-tag"), NOINDEX_ROBOTS)
         self.assertIn(f'content="{NOINDEX_ROBOTS}"', body)
@@ -91,6 +91,14 @@ class SeoInjectionTests(unittest.TestCase):
         f_resp = FileResponse(__file__)
         out_f = inject_route_seo(f_resp, "/admin/legacy.html", is_public=False)
         self.assertEqual(out_f.headers.get("x-robots-tag"), NOINDEX_ROBOTS)
+
+    def test_explicit_lang_override_renders_requested_locale(self):
+        out = inject_route_seo(HTMLResponse(SAMPLE_HTML), "/", is_public=True, locale="zh-CN")
+        body = out.body.decode("utf-8")
+        self.assertIn('<html lang="zh-CN">', body)
+        self.assertIn("<title>AstraQuant | OKX 永续合约 AI 量化交易终端</title>", body)
+        out_en = inject_route_seo(HTMLResponse(SAMPLE_HTML), "/", is_public=True, locale="en-US")
+        self.assertIn('<html lang="en">', out_en.body.decode("utf-8"))
 
     def test_english_accept_language_or_en_html_renders_english_metadata(self):
         en_html = HTMLResponse(SAMPLE_HTML.replace('<html lang="zh-CN">', '<html lang="en">'))
