@@ -6,6 +6,9 @@ import fs from 'node:fs'
 
 const DOCS_IMAGES = path.resolve(import.meta.dirname, '../backend/docs/images')
 const PUBLIC_IMAGES = path.resolve(import.meta.dirname, 'public/images')
+// Docker builds only copy frontend/ into the builder stage and then populate
+// public/images from backend/docs/images. Native checkouts have the source dir.
+const HAS_DOCS_IMAGES = fs.existsSync(DOCS_IMAGES)
 
 /** POSIX checkouts materialise public/images as a symlink to backend/docs/images;
  *  Windows checkouts do not. Fall back to the single source so `/images/*` still
@@ -47,17 +50,18 @@ export default defineConfig({
   plugins: [
     vue(),
     tailwindcss(),
-    docsImagesFallback(),
+    ...(HAS_DOCS_IMAGES ? [docsImagesFallback()] : []),
   ],
   resolve: {
     alias: [
       // Repository keeps docs screenshots in backend/docs/images (symlinked from
       // public/ on POSIX). Windows checkouts don't materialise git symlinks, so
       // resolve absolute /images/... imports straight to the single source.
-      {
+      // Docker images take the public/images path instead (source dir absent).
+      ...(HAS_DOCS_IMAGES ? [{
         find: /^\/images\//,
-        replacement: path.resolve(import.meta.dirname, '../backend/docs/images') + '/',
-      },
+        replacement: DOCS_IMAGES + '/',
+      }] : []),
       { find: '@', replacement: path.resolve(import.meta.dirname, './src') },
     ],
   },
