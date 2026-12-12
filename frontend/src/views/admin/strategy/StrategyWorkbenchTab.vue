@@ -5,7 +5,9 @@ import BaseSparkline from '../../../components/base/BaseSparkline.vue';
 import { useApi } from '../../../composables/useApi';
 import { useConfirm } from '../../../composables/useConfirm';
 import { useI18n } from '../../../composables/useI18n';
+import { useTimezone } from '../../../composables/useTimezone';
 import { useToast } from '../../../composables/useToast';
+import { fmtDate } from '../../../utils/format';
 import WorkbenchDiffDrawer from './WorkbenchDiffDrawer.vue';
 import WorkbenchReplayDrawer from './WorkbenchReplayDrawer.vue';
 import {
@@ -75,9 +77,10 @@ const requireMark = ref(false);
 const replayComparison = computed(() => replayNews.value === 'compare' ? '' : compare.value);
 const symbols = ref('');
 const rollbackStepsCount = ref(1);
-const today = new Date();
-const start = ref(new Date(today.getTime() - 86_400_000).toISOString().slice(0, 10));
-const end = ref(today.toISOString().slice(0, 10));
+const { serverBusinessTz } = useTimezone();
+const today = Date.now();
+const start = ref(fmtDate(today - 86_400_000, serverBusinessTz.value));
+const end = ref(fmtDate(today, serverBusinessTz.value));
 
 const diffDrawerOpen = ref(false);
 const replayDrawerOpen = ref(false);

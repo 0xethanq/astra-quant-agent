@@ -27,7 +27,11 @@ services:
       metrics:
         aliases: [astra-metrics-backend]
     environment:
-      - TZ=Asia/Shanghai
+      - TZ=${ASTRA_TIMEZONE:-UTC}
+      - ASTRA_TIMEZONE=${ASTRA_TIMEZONE:-UTC}
+      - ASTRA_LOCALE=${ASTRA_LOCALE:-en-US}
+      - ASTRA_AI_LOCALE=${ASTRA_AI_LOCALE:-en-US}
+      - ASTRA_NEWS_REGIONAL_CN=${ASTRA_NEWS_REGIONAL_CN:-0}
       - PYTHONUNBUFFERED=1
       - PYTHONPATH=/app/backend
       - ASTRA_STANDALONE_GATEWAY=true
@@ -74,7 +78,11 @@ services:
     restart: unless-stopped
     command: ["gateway"]
     environment:
-      - TZ=Asia/Shanghai
+      - TZ=${ASTRA_TIMEZONE:-UTC}
+      - ASTRA_TIMEZONE=${ASTRA_TIMEZONE:-UTC}
+      - ASTRA_LOCALE=${ASTRA_LOCALE:-en-US}
+      - ASTRA_AI_LOCALE=${ASTRA_AI_LOCALE:-en-US}
+      - ASTRA_NEWS_REGIONAL_CN=${ASTRA_NEWS_REGIONAL_CN:-0}
       - PYTHONUNBUFFERED=1
       - PYTHONPATH=/app/backend
       - ASTRA_EDITION=${ASTRA_EDITION:-okx}

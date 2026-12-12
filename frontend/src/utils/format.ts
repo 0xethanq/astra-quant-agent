@@ -65,13 +65,110 @@ export function arrow(v: number | null | undefined): string {
   return n > 0 ? '▲' : '▼';
 }
 
-/* —— 时间 —— */
+/* —— 时间与可配展示时区 —— */
 
-/** Display zone is a product contract, never the browser/OS default. */
+/** Legacy fixed-zone constant retained for explicit reference/compatibility. */
 export const DISPLAY_TIME_ZONE = 'Asia/Shanghai';
+export const TIMEZONE_STORAGE_KEY = 'astra_tz_mode';
+export type TimeZoneMode = 'auto' | 'business' | string;
+export const COMMON_TIMEZONES = [
+  'UTC',
+  'America/New_York',
+  'America/Chicago',
+  'America/Los_Angeles',
+  'Europe/London',
+  'Europe/Berlin',
+  'Asia/Tokyo',
+  'Asia/Singapore',
+  'Asia/Shanghai',
+  'Australia/Sydney',
+] as const;
+
 export type TimeInput = Date | string | number | null | undefined;
 
-/** Legacy business strings are Beijing wall time; explicitly UTC fields opt in.
+function readStoredTzMode(): TimeZoneMode {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem(TIMEZONE_STORAGE_KEY);
+      if (saved && saved.trim()) return saved.trim();
+    }
+  } catch { /* ignore storage errors */ }
+  return 'auto';
+}
+
+let _tzMode: TimeZoneMode = readStoredTzMode();
+let _serverBusinessTz = 'UTC';
+const _tzListeners = new Set<() => void>();
+
+function notifyTzListeners(): void {
+  for (const fn of _tzListeners) {
+    try { fn(); } catch { /* ignore */ }
+  }
+}
+
+export function isValidTimeZone(tz: string): boolean {
+  if (!tz || typeof tz !== 'string') return false;
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getSystemTimeZone(): string {
+  try {
+    const z = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (z && isValidTimeZone(z)) return z;
+  } catch { /* ignore */ }
+  return 'UTC';
+}
+
+export function getDisplayTimeZoneMode(): TimeZoneMode {
+  return _tzMode;
+}
+
+export function getServerBusinessTimeZone(): string {
+  return _serverBusinessTz;
+}
+
+export function setServerBusinessTimeZone(tz: string | null | undefined): void {
+  const clean = typeof tz === 'string' ? tz.trim() : '';
+  if (!clean || !isValidTimeZone(clean) || clean === _serverBusinessTz) return;
+  _serverBusinessTz = clean;
+  notifyTzListeners();
+}
+
+export function resolveActiveTimeZone(override?: TimeZoneMode): string {
+  const target = (override ?? _tzMode ?? 'auto').trim();
+  if (!target || target === 'auto') return getSystemTimeZone();
+  if (target === 'business') return _serverBusinessTz;
+  if (isValidTimeZone(target)) return target;
+  return 'UTC';
+}
+
+export function getDisplayTimeZone(): string {
+  return resolveActiveTimeZone();
+}
+
+export function setDisplayTimeZone(mode: TimeZoneMode): void {
+  const raw = String(mode || 'auto').trim();
+  const next: TimeZoneMode = (raw === 'auto' || raw === 'business' || isValidTimeZone(raw)) ? raw : 'auto';
+  _tzMode = next;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(TIMEZONE_STORAGE_KEY, next);
+    }
+  } catch { /* ignore */ }
+  notifyTzListeners();
+}
+
+export function subscribeDisplayTimeZone(listener: () => void): () => void {
+  _tzListeners.add(listener);
+  return () => { _tzListeners.delete(listener); };
+}
+
+/** Legacy un-offset business strings are Beijing (+08:00) on read; explicitly UTC fields opt in.
  * Epoch values retain their instant (seconds and milliseconds are both accepted).
  * An existing Z/offset always wins: never append a second timezone or add 8h twice.
  */
@@ -82,7 +179,10 @@ export function parseTime(input: TimeInput, naiveZone: 'beijing' | 'utc' = 'beij
     const n = Number(input);
     return new Date(Math.abs(n) < 1e11 ? n * 1000 : n);
   }
-  let text = String(input).trim().replace(/\s+UTC$/i, 'Z').replace(/\s*(?:\(北京时间\)|北京时间)$/, '+08:00').replace(' ', 'T');
+  let text = String(input).trim()
+    .replace(/\s+(?:UTC|GMT)$/i, 'Z')
+    .replace(/\s*(?:\(北京时间\)|北京时间|\(BJT\)|BJT)$/, '+08:00')
+    .replace(' ', 'T');
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) text += 'T00:00:00';
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(text)) {
     text += naiveZone === 'utc' ? 'Z' : '+08:00';
@@ -92,32 +192,64 @@ export function parseTime(input: TimeInput, naiveZone: 'beijing' | 'utc' = 'beij
   return new Date(text);
 }
 
-function beijingParts(input: TimeInput): Record<string, string> | null {
+function dateTimeParts(input: TimeInput, tz?: string): Record<string, string> | null {
   const d = parseTime(input);
   if (Number.isNaN(d.getTime())) return null;
+  const timeZone = resolveActiveTimeZone(tz);
   return Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-    timeZone: DISPLAY_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
   }).formatToParts(d).map(p => [p.type, p.value]));
 }
 
-export function fmtClock(input: TimeInput): string {
-  const p = beijingParts(input);
+export function getTzOffsetLabel(input: TimeInput = new Date(), tz?: string): string {
+  const d = parseTime(input);
+  const validD = Number.isNaN(d.getTime()) ? new Date() : d;
+  const p = dateTimeParts(validD, tz);
+  if (!p) return '+00:00';
+  const targetMs = Date.UTC(
+    Number(p.year),
+    Number(p.month) - 1,
+    Number(p.day),
+    Number(p.hour) % 24,
+    Number(p.minute),
+    Number(p.second),
+  );
+  const actualSecMs = Math.floor(validD.getTime() / 1000) * 1000;
+  const diffMins = Math.round((targetMs - actualSecMs) / 60000);
+  const sign = diffMins >= 0 ? '+' : '-';
+  const absMins = Math.abs(diffMins);
+  return `${sign}${String(Math.floor(absMins / 60)).padStart(2, '0')}:${String(absMins % 60).padStart(2, '0')}`;
+}
+
+export function getTzBadgeLabel(input: TimeInput = new Date(), tz?: string): string {
+  const zone = resolveActiveTimeZone(tz);
+  if (zone === 'UTC' || zone === 'Etc/UTC') return 'UTC';
+  const off = getTzOffsetLabel(input, zone);
+  const m = /^([+-])(\d{2}):(\d{2})$/.exec(off);
+  if (!m) return `UTC${off}`;
+  const h = Number(m[2]);
+  const mins = Number(m[3]);
+  return mins ? `UTC${m[1]}${h}:${m[3]}` : (h === 0 ? 'UTC' : `UTC${m[1]}${h}`);
+}
+
+export function fmtClock(input: TimeInput, tz?: string): string {
+  const p = dateTimeParts(input, tz);
   return p ? `${p.hour}:${p.minute}:${p.second}` : '--';
 }
 
-export function fmtDate(input: TimeInput): string {
-  const p = beijingParts(input);
+export function fmtDate(input: TimeInput, tz?: string): string {
+  const p = dateTimeParts(input, tz);
   return p ? `${p.year}-${p.month}-${p.day}` : '--';
 }
 
-export function fmtDateTime(input: TimeInput): string {
-  if (!beijingParts(input)) return '--';
-  return `${fmtDate(input)} ${fmtClock(input)}`;
+export function fmtDateTime(input: TimeInput, tz?: string): string {
+  const p = dateTimeParts(input, tz);
+  return p ? `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}` : '--';
 }
 
-export function fmtHM(input: TimeInput): string {
-  const p = beijingParts(input);
+export function fmtHM(input: TimeInput, tz?: string): string {
+  const p = dateTimeParts(input, tz);
   return p ? `${p.hour}:${p.minute}` : '--';
 }
 
@@ -140,8 +272,8 @@ export function cleanReason(v: string | null | undefined): string {
 }
 
 /** Explicitly UTC legacy feed fields; offset-aware inputs preserve their instant. */
-export function utcStrToBj(v: TimeInput, withDate = false): string {
+export function utcStrToBj(v: TimeInput, withDate = false, tz?: string): string {
   const d = parseTime(v, 'utc');
   if (Number.isNaN(d.getTime())) return '--';
-  return withDate ? fmtDateTime(d) : fmtClock(d);
+  return withDate ? fmtDateTime(d, tz) : fmtClock(d, tz);
 }

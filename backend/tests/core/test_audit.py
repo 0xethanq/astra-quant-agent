@@ -6,7 +6,7 @@
 |---|---|
 | ★ **路径必须"调用时"解析** | 审计卫生修复：模块级绑定路径不可重定向，历史上全部 TestClient 后台测试把伪造记录**直写生产** `logs/astra_admin_audit.jsonl`（实测 >2200 条污染）。现在每次调用读 `ASTRA_AUDIT_FILE`，空值回落生产默认 |
 | ★ **只追加、不重写** | 用 `open("a")`，已有内容一字不动（审计流的根本要求：不能丢历史）|
-| ★ **+08:00 业务时区** | `datetime.now(timezone(timedelta(hours=8)))` 固定东八区，**不随宿主 TZ 漂移**（审计时间必须可对账）|
+| ★ **业务时区 + 显式 offset** | 时间戳按 `ASTRA_TIMEZONE`（默认 UTC）写成带 offset 的 ISO-8601，**不随宿主 TZ 漂移**（审计时间必须可对账）|
 | ★ **来源字段是截断不是拒绝** | `actor_ip` 截 64、`user_agent` 截 200；**空值不写键**（不是写空串），避免"字段在场但没值"的歧义 |
 | ★ **中文不转义** | `ensure_ascii=False` + 紧凑分隔符（`(",", ":")`）⇒ 一条一行、体积小、可读 |
 | ★ **倒序读最近 N 条** | `recent` 返回**最新在前**；`limit` 夹到 `[1, 200]`（上限防一次拉爆内存）|
@@ -19,7 +19,7 @@ import os
 import re
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -84,24 +84,25 @@ class RecordTests(_Base):
         self.assertEqual(row["detail"], {})
         self.assertEqual(set(row), {"timestamp", "action", "status", "detail"})
 
-    def test_the_timestamp_is_beijing_time(self):
+    def test_the_timestamp_is_offset_aware_iso(self):
         AU.record("login", "success")
         stamp = self._lines()[0]["timestamp"]
-        self.assertRegex(stamp, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
-        parsed = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S")
-        expected = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
-        self.assertLess(abs((parsed - expected).total_seconds()), 10,
-                        "必须是东八区墙上时间，不随宿主 TZ 漂移")
+        parsed = datetime.fromisoformat(stamp)
+        self.assertIsNotNone(parsed.tzinfo, "必须带显式 offset，不能是宿主本地裸时间")
+        self.assertEqual(parsed.microsecond, 0)
+        delta = abs((datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds())
+        self.assertLess(delta, 120)
 
-    def test_the_timestamp_is_not_utc(self):
-        """宿主在 UTC 时这一步会差 8 小时 —— 用固定偏移的断言把它钉死。"""
-        with mock.patch.object(AU, "datetime") as fake:
-            fake.now.return_value = datetime(2026, 9, 22, 16, 30, 0,
-                                             tzinfo=timezone(timedelta(hours=8)))
+    def test_the_timestamp_follows_the_configured_business_timezone(self):
+        """宿主在别的时区时也必须按 ASTRA_TIMEZONE 落 offset，不能随宿主 TZ 漂移。"""
+        from astra_backend.time_utils import get_business_timezone
+
+        with mock.patch.dict(os.environ, {"ASTRA_TIMEZONE": "America/New_York"}, clear=False):
             AU.record("x", "y")
-        self.assertEqual(self._lines()[0]["timestamp"], "2026-09-22 16:30:00")
-        tz = fake.now.call_args[0][0]
-        self.assertEqual(tz.utcoffset(None), timedelta(hours=8))
+            expected = datetime.now(timezone.utc).astimezone(get_business_timezone()).utcoffset()
+        stamp = self._lines()[0]["timestamp"]
+        parsed = datetime.fromisoformat(stamp)
+        self.assertEqual(parsed.utcoffset(), expected)
 
     def test_the_detail_is_preserved(self):
         AU.record("cfg.update", "success", {"actor": "alice", "count": 3})

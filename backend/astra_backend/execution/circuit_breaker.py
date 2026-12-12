@@ -9,7 +9,7 @@ from typing import Dict, Any, Tuple, Optional
 
 from scripts.risk_constants import STOP_COOLDOWN_MINUTES
 from astra_backend.config import resolve_data_dir
-from astra_backend.time_utils import beijing_day
+from astra_backend.time_utils import beijing_day, business_day, get_business_timezone
 from astra_backend.execution.sizing import effective_daily_loss_limit
 from astra_backend.execution.cooldowns import (
     add_stop_cooldown as _cooldowns_add,
@@ -35,7 +35,7 @@ def ledger_daily_closed_pnl(ledger, environment_mode: str, today_str: str) -> fl
         try:
             if t.get("status") != "closed":
                 continue
-            if beijing_day(t.get("close_time")) != today_str:
+            if business_day(t.get("close_time")) != today_str:
                 continue
             row_env = str(t.get("environment") or "").strip().lower()
             if row_env and want and row_env != want:
@@ -56,7 +56,7 @@ def ledger_today_stats(ledger, environment_mode: str, today_str: str) -> Dict[st
         try:
             if t.get("status") != "closed":
                 continue
-            if beijing_day(t.get("close_time")) != today_str:
+            if business_day(t.get("close_time")) != today_str:
                 continue
             row_env = str(t.get("environment") or "").strip().lower()
             if row_env and want and row_env != want:
@@ -200,8 +200,8 @@ def is_circuit_breaker_active(
         try:
             with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
                 ledger = json.load(f)
-            tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-            today_str = datetime.datetime.now(tz_bj).strftime("%Y-%m-%d")
+            tz_biz = get_business_timezone()
+            today_str = datetime.datetime.now(tz_biz).strftime("%Y-%m-%d")
             try:
                 from scripts.okx_runtime import current_environment
                 _mode = str(current_environment().mode or "")
@@ -268,8 +268,8 @@ def is_mtm_circuit_breaker_active(
             if LEDGER_JSON_FILE.exists():
                 with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
                     ledger = json.load(f)
-                tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-                today_str = datetime.datetime.now(tz_bj).strftime("%Y-%m-%d")
+                tz_biz = get_business_timezone()
+                today_str = datetime.datetime.now(tz_biz).strftime("%Y-%m-%d")
                 try:
                     from scripts.okx_runtime import current_environment
                     _mode = str(current_environment().mode or "")

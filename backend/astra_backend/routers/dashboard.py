@@ -10,13 +10,14 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 
 from astra_backend.config import settings, refresh_settings
 from astra_backend.editions import get_edition
-from astra_backend.time_utils import beijing_day
+from astra_backend.time_utils import beijing_day, business_day, get_business_timezone
 from astra_backend.version import APP_SITE, active_site_url
 from astra_backend.dependencies import (
     ROOT, REPO_ROOT, DATA_DIR, VUE_DIST, okx, read_json, require_admin_header,
 )
 import astra_backend.dashboard_cache as dash_app
 from astra_backend.seo import ROUTE_SPECS, inject_route_seo
+from astra_backend.i18n import request_locale
 from astra_backend.web_shell import serve_vue_spa, templates
 from .plaza import router as plaza_router
 from scripts.trader.entry_outcomes import with_entry_outcomes
@@ -340,7 +341,7 @@ def equity_history(days: int = 14) -> dict[str, Any]:
         days = max(5, min(60, int(days)))
     except Exception:
         days = 14
-    tz8 = _dt.timezone(_dt.timedelta(hours=8))
+    tz_biz = get_business_timezone()
     out: dict[str, Any] = {"days": [], "initial_capital": None, "source": "trading_ledger"}
     try:
         try:
@@ -380,7 +381,7 @@ def equity_history(days: int = 14) -> dict[str, Any]:
                 ct = str(r.get("close_time") or "")
                 if len(ct) < 10:
                     continue
-                day = beijing_day(ct)
+                day = business_day(ct)
                 if not day:
                     continue
                 try:
@@ -390,7 +391,7 @@ def equity_history(days: int = 14) -> dict[str, Any]:
         out["excluded_rows"] = {"other_environment": excluded_env, "unlabeled_environment": legacy_unlabeled}
         base = init_cap if init_cap is not None else 0.0
         out["initial_capital"] = init_cap
-        today = _dt.datetime.now(tz8).date()
+        today = _dt.datetime.now(tz_biz).date()
         start = today - _dt.timedelta(days=days - 1)
         if daily:
             earliest = min(daily.keys())
@@ -416,12 +417,13 @@ def equity_history(days: int = 14) -> dict[str, Any]:
 @router.get("/robots.txt", include_in_schema=False)
 async def robots_txt():
     edition = get_edition()
-    site_origin = APP_SITE if edition.venue == "okx" else active_site_url()
+    site_origin = active_site_url() or APP_SITE
+    custom_site = bool(os.environ.get("ASTRA_SITE_URL", "").strip())
     f = VUE_DIST / "robots.txt"
-    if edition.venue == "okx" and f.is_file():
+    if edition.venue == "okx" and not custom_site and f.is_file():
         return FileResponse(str(f), media_type="text/plain", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
     pf = REPO_ROOT / "frontend" / "public" / "robots.txt"
-    if edition.venue == "okx" and pf.is_file():
+    if edition.venue == "okx" and not custom_site and pf.is_file():
         return FileResponse(str(pf), media_type="text/plain", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
     return PlainTextResponse(
         "User-agent: *\nAllow: /admin/login$\nDisallow: /admin/\nDisallow: /api/\n"
@@ -432,12 +434,13 @@ async def robots_txt():
 @router.get("/sitemap.xml", include_in_schema=False)
 async def sitemap_xml():
     edition = get_edition()
-    site_origin = APP_SITE if edition.venue == "okx" else active_site_url()
+    site_origin = active_site_url() or APP_SITE
+    custom_site = bool(os.environ.get("ASTRA_SITE_URL", "").strip())
     f = VUE_DIST / "sitemap.xml"
-    if edition.venue == "okx" and f.is_file():
+    if edition.venue == "okx" and not custom_site and f.is_file():
         return FileResponse(str(f), media_type="application/xml", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
     pf = REPO_ROOT / "frontend" / "public" / "sitemap.xml"
-    if edition.venue == "okx" and pf.is_file():
+    if edition.venue == "okx" and not custom_site and pf.is_file():
         return FileResponse(str(pf), media_type="application/xml", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
     urls = "".join(f"<url><loc>{site_origin}{path}</loc></url>" for path in ROUTE_SPECS)
     return Response(
@@ -462,13 +465,14 @@ async def indexnow_key_txt():
 @router.get("/llms.txt", include_in_schema=False)
 async def llms_txt():
     edition = get_edition()
-    site_origin = APP_SITE if edition.venue == "okx" else active_site_url()
+    site_origin = active_site_url() or APP_SITE
+    custom_site = bool(os.environ.get("ASTRA_SITE_URL", "").strip())
     name = "llms.txt"
     f = VUE_DIST / name
-    if edition.venue == "okx" and f.is_file():
+    if edition.venue == "okx" and not custom_site and f.is_file():
         return FileResponse(str(f), media_type="text/plain; charset=utf-8", headers={"Cache-Control": "public, max-age=300, s-maxage=3600"})
     pf = REPO_ROOT / "frontend" / "public" / name
-    if edition.venue == "okx" and pf.is_file():
+    if edition.venue == "okx" and not custom_site and pf.is_file():
         return FileResponse(str(pf), media_type="text/plain; charset=utf-8", headers={"Cache-Control": "public, max-age=300, s-maxage=3600"})
     fallback = (
         f"# AstraQuant ({edition.display_name})\n\n"
@@ -481,13 +485,17 @@ async def llms_txt():
 
 
 @router.get("/docs/images/{img_name}", include_in_schema=False)
-def docs_images(img_name: str):
+def docs_images(img_name: str, request: Request = None):
     clean_name = Path(img_name).name
     img_path = ROOT / "docs" / "images" / clean_name
     if img_path.exists() and img_path.is_file():
         media_type = "image/png" if clean_name.endswith(".png") else "image/jpeg" if clean_name.endswith((".jpg", ".jpeg")) else "image/svg+xml" if clean_name.endswith(".svg") else "application/octet-stream"
         return FileResponse(str(img_path), media_type=media_type, headers={"Cache-Control": "public, max-age=604800, s-maxage=86400"})
-    raise HTTPException(status_code=404, detail="图片不存在")
+    raise HTTPException(
+        status_code=404,
+        detail="Image not found" if request_locale(request).startswith("en") else "图片不存在",
+        headers={"X-Astra-Error-Code": "dashboard.image_not_found"},
+    )
 
 
 @router.api_route("/trading", methods=["GET", "HEAD"], include_in_schema=False)
@@ -498,16 +506,20 @@ def docs_images(img_name: str):
 @router.api_route("/docs", methods=["GET", "HEAD"], include_in_schema=False)
 def serve_vue_spa_subroutes(request: Request = None) -> Response:
     route_path = request.url.path if request is not None else "/trading"
+    accept_lang = request.headers.get("accept-language") if request is not None else None
+    lang_param = request.query_params.get("lang") if request is not None else None
     vue_index = VUE_DIST / "index.html"
     if vue_index.is_file():
-        return inject_route_seo(serve_vue_spa(str(vue_index), is_public=True), route_path, is_public=True)
+        return inject_route_seo(serve_vue_spa(str(vue_index), is_public=True), route_path, is_public=True, locale=lang_param, accept_language=accept_lang)
     fallback_index = REPO_ROOT / "frontend" / "index.html"
-    return inject_route_seo(serve_vue_spa(str(fallback_index), is_public=True), route_path, is_public=True)
+    return inject_route_seo(serve_vue_spa(str(fallback_index), is_public=True), route_path, is_public=True, locale=lang_param, accept_language=accept_lang)
 
 
 @router.get("/admin", include_in_schema=False)
 @router.get("/admin/{subpath:path}", include_in_schema=False)
-def admin_page(subpath: str = "") -> Response:
+def admin_page(subpath: str = "", request: Request = None) -> Response:
+    accept_lang = request.headers.get("accept-language") if request is not None else None
+    lang_param = request.query_params.get("lang") if request is not None else None
     # 真实静态文件优先（含路径逃逸校验），目录或未匹配路径回退至 Vue SPA 外壳
     if subpath:
         try:
@@ -518,15 +530,17 @@ def admin_page(subpath: str = "") -> Response:
                     FileResponse(str(cand), headers={"Cache-Control": "no-cache"}),
                     f"/admin/{subpath}",
                     is_public=False,
+                    locale=lang_param,
+                    accept_language=accept_lang,
                 )
         except (OSError, ValueError):
             pass
     vue_index = VUE_DIST / "index.html"
     admin_path = f"/admin/{subpath}".rstrip("/") or "/admin"
     if vue_index.is_file():
-        return inject_route_seo(serve_vue_spa(str(vue_index), is_public=False), admin_path, is_public=False)
+        return inject_route_seo(serve_vue_spa(str(vue_index), is_public=False), admin_path, is_public=False, locale=lang_param, accept_language=accept_lang)
     fallback_index = REPO_ROOT / "frontend" / "index.html"
-    return inject_route_seo(serve_vue_spa(str(fallback_index), is_public=False), admin_path, is_public=False)
+    return inject_route_seo(serve_vue_spa(str(fallback_index), is_public=False), admin_path, is_public=False, locale=lang_param, accept_language=accept_lang)
 
 
 # Web 外壳路由（在主应用中最后挂载，优先级低于前序 API 路由）
@@ -544,9 +558,11 @@ async def favicon_svg():
 
 @router.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def index(request: Request):
+    accept_lang = request.headers.get("accept-language") if request is not None else None
+    lang_param = request.query_params.get("lang") if request is not None else None
     vue_index_file = os.path.join(str(VUE_DIST), "index.html")
     if os.path.isfile(vue_index_file):
-        return inject_route_seo(serve_vue_spa(vue_index_file, is_public=True), "/", is_public=True)
+        return inject_route_seo(serve_vue_spa(vue_index_file, is_public=True), "/", is_public=True, locale=lang_param, accept_language=accept_lang)
     return templates.TemplateResponse(
         request=request,
         name="index.html",

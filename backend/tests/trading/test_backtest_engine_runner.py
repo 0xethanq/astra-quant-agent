@@ -166,9 +166,11 @@ class PortfolioRunnerTests(unittest.TestCase):
         self.assertEqual(payload["limit"], 9)
         self.assertEqual(payload["active_symbols"], ["A-USDT-SWAP", "B-USDT-SWAP"])
 
-    def test_updated_at_is_beijing_time_text(self):
+    def test_updated_at_is_explicit_offset_iso(self):
+        from astra_backend.time_utils import parse_instant
         payload = self._run(symbols=("A-USDT-SWAP",))
-        self.assertRegex(payload["updated_at"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(北京时间\)$")
+        self.assertRegex(payload["updated_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$")
+        self.assertIsNotNone(parse_instant(payload["updated_at"]))
 
     def test_empty_universe_yields_an_empty_portfolio(self):
         self._run(symbols=())
@@ -185,7 +187,7 @@ class MainCliTests(unittest.TestCase):
 
     def _run(self, argv=(), report=None, expect_exit=None):
         payload = report if report is not None else {
-            "updated_at": "2026-09-22 12:00:00 (北京时间)", "bar": "1H", "limit": 100,
+            "updated_at": "2026-09-22T12:00:00+00:00", "bar": "1H", "limit": 100,
             "active_symbols": ["BTC-USDT-SWAP"],
             "portfolio": {"total_return_pct": 12.5, "final_equity": 11250.0,
                           "win_rate_pct": 60.0, "winning_trades": 6, "losing_trades": 4,
@@ -218,8 +220,24 @@ class MainCliTests(unittest.TestCase):
 
     def test_written_json_is_utf8_and_not_ascii_escaped(self):
         target = Path(self.tmp.name) / "out.json"
-        self._run(["--output", str(target)])
-        self.assertIn("北京时间", target.read_text(encoding="utf-8"))
+        self._run(
+            ["--output", str(target)],
+            report={
+                "updated_at": "2026-09-22T12:00:00+00:00",
+                "note": "中文原样",
+                "bar": "1H",
+                "limit": 100,
+                "active_symbols": ["BTC-USDT-SWAP"],
+                "portfolio": {
+                    "total_return_pct": 12.5, "final_equity": 11250.0,
+                    "win_rate_pct": 60.0, "winning_trades": 6, "losing_trades": 4,
+                    "total_trades": 10, "sharpe_ratio": 1.2, "sortino_ratio": 1.5,
+                    "max_drawdown_pct": 3.3, "calmar_ratio": 0.8,
+                    "gatekeeper_filtered_count": 7,
+                },
+            },
+        )
+        self.assertIn("中文原样", target.read_text(encoding="utf-8"))
 
     def test_cli_defaults_are_forwarded(self):
         target = Path(self.tmp.name) / "out.json"

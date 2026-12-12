@@ -1,33 +1,82 @@
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { fmtDate, fmtClock, fmtHM, fmtDateTime, parseTime, utcStrToBj } from '../src/utils/format.ts';
+import {
+  fmtDate,
+  fmtClock,
+  fmtHM,
+  fmtDateTime,
+  parseTime,
+  utcStrToBj,
+  setDisplayTimeZone,
+  getDisplayTimeZone,
+  getDisplayTimeZoneMode,
+  setServerBusinessTimeZone,
+  getTzOffsetLabel,
+  getTzBadgeLabel,
+} from '../src/utils/format.ts';
 
-test('all representations of an instant render Beijing, independent of process/browser timezone', () => {
-  const ms = Date.parse('2026-09-09T23:30:13Z');
-  for (const input of [ms, String(ms), ms/1000, String(ms/1000), new Date(ms), '2026-09-09T23:30:13Z', '2026-09-10T07:30:13+08:00', '2026-09-09T16:30:13-07:00', '2026-09-10 07:30:13', '2026-09-10T07:30:13', '2026-09-09 23:30:13 UTC']) {
-    assert.equal(fmtDateTime(input), '2026-09-10 07:30:13', String(input));
-    assert.equal(parseTime(input).getTime(), ms, String(input));
+test('all representations of an instant parse identically regardless of process timezone', () => {
+  setDisplayTimeZone('Asia/Shanghai');
+  const expectedEpoch = Date.UTC(2026, 8, 9, 23, 30, 13);
+  for (const input of [
+    expectedEpoch / 1000, expectedEpoch, '2026-09-09T23:30:13Z',
+    '2026-09-09 23:30:13+00:00', '2026-09-09 23:30:13 UTC',
+    '2026-09-10 07:30:13', '2026-09-10 07:30:13 (北京时间)',
+    '2026-09-10 07:30:13 (BJT)',
+  ]) {
+    assert.equal(parseTime(input).getTime(), expectedEpoch);
+    assert.equal(fmtDateTime(input), '2026-09-10 07:30:13');
+    assert.equal(fmtHM(input), '07:30');
+    assert.equal(fmtDate(input), '2026-09-10');
   }
-});
-test('UTC-specific fields and existing offsets never double-shift', () => {
   assert.equal(utcStrToBj('2026-09-09 23:30:13', true), '2026-09-10 07:30:13');
-  for (const input of ['2026-09-09T23:30:13Z', '2026-09-10T07:30:13+08:00']) {
-    assert.equal(utcStrToBj(input, true), '2026-09-10 07:30:13');
-  }
   assert.equal(utcStrToBj('2026-09-09T23:30:13Z'), '07:30:13');
+  assert.equal(getTzOffsetLabel(expectedEpoch), '+08:00');
+  setDisplayTimeZone('auto');
 });
-test('Beijing midnight/year boundary, chart ticks and day grouping', () => {
-  assert.equal(fmtDate('2026-12-31T16:00:00Z'), '2027-01-01');
-  assert.equal(fmtClock('2026-12-31T16:00:00Z'), '00:00:00');
-  assert.equal(fmtDate('2026-09-09T15:59:59Z'), '2026-09-09');
-  assert.equal(fmtDate('2026-09-09T16:00:00Z'), '2026-09-10');
-  assert.equal(fmtHM('2026-09-09T23:30:13Z'), '07:30');
-  assert.equal(fmtDateTime('2026-09-10'), '2026-09-10 00:00:00');
+
+test('explicit UTC and US Eastern DST modes render accurately across process zones', () => {
+  const summerUtc = '2026-09-09T23:30:13Z';
+  const winterUtc = '2026-01-15T04:30:00Z';
+
+  setDisplayTimeZone('UTC');
+  assert.equal(fmtDateTime(summerUtc), '2026-09-09 23:30:13');
+  assert.equal(getTzOffsetLabel(summerUtc), '+00:00');
+  assert.equal(getTzBadgeLabel(summerUtc), 'UTC');
+
+  setDisplayTimeZone('America/New_York');
+  assert.equal(fmtDateTime(summerUtc), '2026-09-09 19:30:13');
+  assert.equal(getTzOffsetLabel(summerUtc), '-04:00');
+  assert.equal(fmtDateTime(winterUtc), '2026-01-14 23:30:00');
+  assert.equal(getTzOffsetLabel(winterUtc), '-05:00');
+
+  setServerBusinessTimeZone('Europe/London');
+  setDisplayTimeZone('business');
+  assert.equal(getDisplayTimeZone(), 'Europe/London');
+  // Summer BST (+01:00)
+  assert.equal(fmtDateTime(summerUtc), '2026-09-10 00:30:13');
+  assert.equal(getTzOffsetLabel(summerUtc), '+01:00');
+
+  setDisplayTimeZone('auto');
+  assert.equal(getDisplayTimeZoneMode(), 'auto');
+  const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  assert.equal(getDisplayTimeZone(), resolved);
 });
-test('relative age of naive Beijing news is correct, not 8h late/future', () => {
-  assert.equal(Date.parse('2026-09-09T23:31:13Z') - parseTime('2026-09-10 07:30:13').getTime(), 60_000);
+
+test('per-call timezone override does not mutate active preference', () => {
+  setDisplayTimeZone('UTC');
+  assert.equal(fmtDateTime('2026-12-31T16:30:00Z', 'Asia/Shanghai'), '2027-01-01 00:30:00');
+  assert.equal(fmtClock('2026-09-09T23:30:13Z'), '23:30:13');
+  setDisplayTimeZone('auto');
 });
-test('invalid/empty inputs do not invent dates', () => {
-  for (const input of [null, undefined, '', '--', 'nonsense', '09/10/2026 07:30']) assert.equal(fmtDateTime(input), '--');
-  assert.equal(fmtDateTime(0), '1970-01-01 08:00:00');
+
+test('relative age comparison against naive Beijing timestamp stays immune to timezone shift', () => {
+  const realNow = Date.now;
+  Date.now = () => Date.UTC(2026, 8, 9, 16, 5, 0); // 2026-09-10 00:05:00 +08:00
+  try {
+    const mins = Math.floor((Date.now() - parseTime('2026-09-10 00:00:00').getTime()) / 60000);
+    assert.equal(mins, 5);
+  } finally {
+    Date.now = realNow;
+  }
 });

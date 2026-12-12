@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+from astra_backend.time_utils import EPOCH_MS_THRESHOLD
+
 
 def fetch_universe_and_manage_positions(*,
         all_positions,
@@ -67,12 +69,13 @@ def fetch_universe_and_manage_positions(*,
                         import datetime as _dt
                         _u_raw = float(_matched_hist.get("uTime") or 0)
                         if _u_raw > 0:
-                            _u_ms = int(_u_raw) if _u_raw > 1e11 else int(_u_raw * 1000)
+                            _u_ms = int(_u_raw) if _u_raw > EPOCH_MS_THRESHOLD else int(_u_raw * 1000)
                             _entry_ts_raw = float(tr.get("entryTs") or 0)
-                            _entry_ms = int(_entry_ts_raw * 1000) if 0 < _entry_ts_raw < 1e11 else int(_entry_ts_raw)
+                            _entry_ms = int(_entry_ts_raw * 1000) if 0 < _entry_ts_raw < EPOCH_MS_THRESHOLD else int(_entry_ts_raw)
                             if _entry_ms <= 0 or _u_ms >= _entry_ms - 60_000:
-                                _bj = _dt.timezone(_dt.timedelta(hours=8))
-                                _resolved_closed_at = _dt.datetime.fromtimestamp(_u_ms / 1000.0, tz=_bj).strftime("%Y-%m-%d %H:%M:%S")
+                                from astra_backend.time_utils import get_business_timezone
+                                _biz_tz = get_business_timezone()
+                                _resolved_closed_at = _dt.datetime.fromtimestamp(_u_ms / 1000.0, tz=_biz_tz).isoformat(timespec="seconds")
                                 _resolved_close_ts_ms = _u_ms
                         _h_cpx = float(_matched_hist.get("closeAvgPx") or 0)
                         if _h_cpx > 0:
@@ -256,9 +259,10 @@ def preflight_reconcile_and_housekeeping(*,
     if not _engine_env.configured:
         print(f"[Engine NOT READY] OKX {_engine_env.mode.upper()} API Key 未配置：V5 直签是唯一交易通道，本周期拒绝交易。")
         return None
-    tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-    now_dt = datetime.datetime.now(tz_bj)
-    timestamp_full = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    from astra_backend.time_utils import get_business_timezone
+    tz_biz = get_business_timezone()
+    now_dt = datetime.datetime.now(tz_biz)
+    timestamp_full = now_dt.isoformat(timespec="seconds")
 
     # 0a. 周期级挂单对账：接管或撤销存量挂单（在新增下单之前）
     reconcile_ok, reconciled_kept_ord_ids = reconcile_pending_orders(trackers=load_trackers())

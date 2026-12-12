@@ -13,6 +13,7 @@ from astra_backend.audit import recent as audit_recent
 from astra_backend.config import settings
 from astra_backend.evolution_config import load_evolution_config
 from astra_backend.redact import mask
+from astra_backend.time_utils import now_business_iso, parse_instant
 from astra_backend.version import __version__
 
 _SECRET_LINE_RE = re.compile(
@@ -791,15 +792,11 @@ def _tool_diagnose_order_funnel(args: Dict[str, Any]) -> Dict[str, Any]:
     if closed_rows:
         last = closed_rows[-1]
         latest_trade_ts = str(last.get("close_time") or last.get("exit_time") or last.get("closed_at") or last.get("entry_time") or last.get("timestamp") or "")
-        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"):
-            if not latest_trade_ts:
-                break
-            try:
-                dt = datetime.strptime(latest_trade_ts[:19], fmt)
-                hours_since_last_trade = round(max(0.0, (datetime.now() - dt).total_seconds() / 3600.0), 2)
-                break
-            except ValueError:
-                continue
+        if latest_trade_ts:
+            dt = parse_instant(latest_trade_ts)
+            if dt is not None:
+                from datetime import datetime, timezone
+                hours_since_last_trade = round(max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0), 2)
 
     intents_raw = _read_data_json("open_order_intents.json", [])
     intents = intents_raw if isinstance(intents_raw, list) else []
@@ -1177,7 +1174,7 @@ def build_proactive_insights() -> Dict[str, Any]:
     crit_n = sum(1 for i in insights if i["severity"] == "critical")
     warn_n = sum(1 for i in insights if i["severity"] == "warning")
     health_score = max(0, min(100, 100 - min(60, crit_n * 25) - min(35, warn_n * 10)))
-    bj_now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    bj_now = now_business_iso()
     return {
         "health_score": health_score,
         "critical_count": crit_n,

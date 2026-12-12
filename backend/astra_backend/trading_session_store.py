@@ -7,6 +7,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from astra_backend.time_utils import DEFAULT_BUSINESS_TIMEZONE, get_business_timezone_name
+
 ROOT = Path(__file__).resolve().parents[1]
 TRADING_SESSION_FILE = ROOT / "data" / "trading_session.json"
 
@@ -17,7 +19,7 @@ except Exception:                                    # pragma: no cover - 兜底
     DEFAULT_SESSION = {
         "enabled": False,
         "mode_outside": "manage_only",
-        "timezone": "Asia/Shanghai",
+        "timezone": DEFAULT_BUSINESS_TIMEZONE,
         "windows": [],
     }
 
@@ -25,6 +27,7 @@ except Exception:                                    # pragma: no cover - 兜底
 def default_session() -> dict[str, Any]:
     """默认配置的**副本**（绝不返回内部字典本体，防调用方就地改写污染全局）。"""
     base = dict(DEFAULT_SESSION)
+    base["timezone"] = get_business_timezone_name()
     base["windows"] = [dict(w) for w in DEFAULT_SESSION.get("windows") or []]
     return base
 

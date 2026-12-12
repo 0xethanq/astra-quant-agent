@@ -12,7 +12,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
-from astra_backend.time_utils import beijing_day
+from astra_backend.time_utils import business_day, get_business_timezone
 import json
 from typing import Any, Dict, Optional
 import time
@@ -91,8 +91,8 @@ def generate_trading_data():
         venue_label = str(getattr(env, "venue", "okx") or "okx").upper()
         raise okx_rest.OKXNotConfigured(f"{venue_label} API Key 未配置 — Web 数据同步 fail-closed（保持既有 trading_data.json 不动）")
 
-    tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-    now_bj = datetime.datetime.now(tz_bj)
+    tz_biz = get_business_timezone()
+    now_bj = datetime.datetime.now(tz_biz)
     today_str = now_bj.strftime("%Y-%m-%d")
 
     # 1. Balance
@@ -166,7 +166,7 @@ def generate_trading_data():
     if isinstance(bills_data, list) and bills_data:
         for b in bills_data:
             ts = int(b.get("ts", 0) or 0) / 1000.0
-            dt = datetime.datetime.fromtimestamp(ts, tz=tz_bj)
+            dt = datetime.datetime.fromtimestamp(ts, tz=tz_biz)
             if dt.strftime("%Y-%m-%d") == today_str:
                 pnl = float(b.get("pnl", 0) or 0)
                 fee = float(b.get("fee", 0) or 0)
@@ -191,7 +191,7 @@ def generate_trading_data():
                         # 以 close_time（回退 time）按北京自然日统计当日已结清盈亏
                         if str(t.get("status", "")).strip().lower() not in ("closed", "已平仓", "completed"):
                             continue
-                        if beijing_day(t.get("close_time") or t.get("time")) == today_str:
+                        if business_day(t.get("close_time") or t.get("time")) == today_str:
                             p = float(t.get("pnl", 0.0) or 0)
                             if p > 0:
                                 today_win_trades += 1
@@ -287,7 +287,7 @@ def generate_trading_data():
     disk = get_disk_info()
 
     data = {
-        "timestamp": now_bj.strftime("%Y-%m-%d %H:%M:%S (北京时间)"),
+        "timestamp": now_bj.isoformat(timespec="seconds"),
         "date": today_str,
         "auth": {
             "connection": "static-v5-api-key",

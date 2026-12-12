@@ -16,6 +16,7 @@ from astra_backend.agent.tools_read import build_inspector_payload, build_proact
 from astra_backend.audit import record as audit_record
 from astra_backend.config import refresh_settings
 from astra_backend.dependencies import require_admin_header, require_superadmin
+from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.schemas import (
     AgentChatRequest,
     AgentConfigUpdateRequest,
@@ -31,14 +32,14 @@ _SESSION_ID_RE = re.compile(r"^sess_[a-zA-Z0-9_-]{4,48}$")
 _PROPOSAL_ID_RE = re.compile(r"^prop_[a-zA-Z0-9_-]{4,48}$")
 
 
-def _validate_session_id(session_id: str) -> None:
+def _validate_session_id(session_id: str, locale: str | None = None) -> None:
     if not _SESSION_ID_RE.fullmatch(session_id or ""):
-        raise HTTPException(status_code=400, detail=f"无效会话标识：{session_id}")
+        raise http_error(400, "agent.invalid_session_id", locale=locale, session_id=session_id)
 
 
-def _validate_proposal_id(proposal_id: str) -> None:
+def _validate_proposal_id(proposal_id: str, locale: str | None = None) -> None:
     if not _PROPOSAL_ID_RE.fullmatch(proposal_id or ""):
-        raise HTTPException(status_code=400, detail=f"无效提案标识：{proposal_id}")
+        raise http_error(400, "agent.invalid_proposal_id", locale=locale, proposal_id=proposal_id)
 
 
 @router.get("/api/v1/admin/agent/config")
@@ -121,7 +122,7 @@ def create_agent_session(
     actor = require_admin_header(x_astra_admin_token, x_astra_session)
     session = _STORE.create_session(
         actor=str(actor.get("username") or "admin"),
-        title=payload.title or "新会话",
+        title=payload.title or tr("agent.default_session_title", locale=request_locale()),
         model_id=payload.model_id or "auto",
     )
     return {"session": session}
@@ -132,13 +133,15 @@ def get_agent_session_detail(
     session_id: str,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
     x_astra_admin_token: str | None = Header(default=None),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
-    _validate_session_id(session_id)
+    _validate_session_id(session_id, locale=loc)
     session = _STORE.get_session(session_id)
     if not session:
-        raise HTTPException(status_code=404, detail="会话不存在")
+        raise http_error(404, "agent.session_not_found", locale=loc)
     return {
         "session": session,
         "messages": _STORE.list_messages(session_id),
@@ -152,13 +155,15 @@ def update_agent_session_meta(
     payload: AgentSessionUpdateRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
     x_astra_admin_token: str | None = Header(default=None),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
-    _validate_session_id(session_id)
+    _validate_session_id(session_id, locale=loc)
     updated = _STORE.rename_session(session_id, title=payload.title, model_id=payload.model_id)
     if not updated:
-        raise HTTPException(status_code=404, detail="会话不存在")
+        raise http_error(404, "agent.session_not_found", locale=loc)
     return {"session": updated}
 
 
@@ -167,12 +172,14 @@ def delete_agent_session(
     session_id: str,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
     x_astra_admin_token: str | None = Header(default=None),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
-    _validate_session_id(session_id)
+    _validate_session_id(session_id, locale=loc)
     if not _STORE.delete_session(session_id):
-        raise HTTPException(status_code=404, detail="会话不存在")
+        raise http_error(404, "agent.session_not_found", locale=loc)
     return {"deleted": True, "session_id": session_id}
 
 
@@ -182,13 +189,15 @@ async def stream_agent_chat(
     payload: AgentChatRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
     x_astra_admin_token: str | None = Header(default=None),
+    accept_language: str | None = Header(default=None),
 ) -> StreamingResponse:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     actor = require_admin_header(x_astra_admin_token, x_astra_session)
-    _validate_session_id(session_id)
+    _validate_session_id(session_id, locale=loc)
     session = _STORE.get_session(session_id)
     if not session:
-        raise HTTPException(status_code=404, detail="会话不存在")
+        raise http_error(404, "agent.session_not_found", locale=loc)
 
     is_superadmin = str(actor.get("role") or "") in ("superadmin", "legacy")
     username = str(actor.get("username") or "admin")
@@ -198,6 +207,7 @@ async def stream_agent_chat(
             store=_STORE,
             session_id=session_id,
             user_message=payload.message,
+            locale=loc,
             actor=username,
             is_superadmin=is_superadmin,
             model_override=payload.model_id,
@@ -220,10 +230,12 @@ def apply_agent_proposal(
     proposal_id: str,
     payload: AgentProposalApplyRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     actor = require_superadmin(x_astra_session)
-    _validate_proposal_id(proposal_id)
+    _validate_proposal_id(proposal_id, locale=loc)
     try:
         return apply_proposal(
             store=_STORE,
@@ -237,7 +249,7 @@ def apply_agent_proposal(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"提案应用失败：{exc}") from exc
+        raise http_error(500, "agent.apply_failed", locale=loc, error=exc) from exc
 
 
 @router.post("/api/v1/admin/agent/proposals/{proposal_id}/reject")
@@ -245,10 +257,12 @@ def reject_agent_proposal(
     proposal_id: str,
     payload: AgentProposalRejectRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     actor = require_superadmin(x_astra_session)
-    _validate_proposal_id(proposal_id)
+    _validate_proposal_id(proposal_id, locale=loc)
     try:
         return reject_proposal(
             store=_STORE,
@@ -266,10 +280,12 @@ def reject_agent_proposal(
 def rollback_agent_proposal(
     proposal_id: str,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     actor = require_superadmin(x_astra_session)
-    _validate_proposal_id(proposal_id)
+    _validate_proposal_id(proposal_id, locale=loc)
     try:
         return rollback_proposal(
             store=_STORE,
@@ -281,7 +297,7 @@ def rollback_agent_proposal(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"提案回滚失败：{exc}") from exc
+        raise http_error(500, "agent.rollback_failed", locale=loc, error=exc) from exc
 
 
 @router.get("/api/v1/admin/agent/patrol/latest")

@@ -10,14 +10,21 @@ import subprocess
 import sys
 from typing import Any
 
-from astra_backend.time_utils import parse_beijing
+from astra_backend.time_utils import (
+    BJ_TZ as _CORE_BJ_TZ,
+    get_business_timezone,
+    get_business_timezone_name,
+    now_business,
+    parse_beijing,
+    resolve_timezone,
+)
 from astra_backend.schedule_store import load_schedule
 from astra_backend.backup_store import list_jobs as list_backup_jobs
 from astra_gateway.store import GatewayStore
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
-BJ_TZ = timezone(timedelta(hours=8))
+BJ_TZ = _CORE_BJ_TZ
 
 
 @dataclass(frozen=True)
@@ -30,6 +37,7 @@ class JobSpec:
     default_times: tuple[str, ...] = ()
     offset_seconds: int = 0
     args: tuple[str, ...] = ()
+    timezone: str = ""
 
 
 JOBS = (
@@ -59,13 +67,32 @@ SAFETY_JOBS = frozenset({
 })
 
 
+def _resolve_job_tz_name(spec: JobSpec, schedule: dict[str, Any]) -> str:
+    raw = str(spec.timezone or schedule.get("timezone") or "").strip()
+    if raw:
+        try:
+            resolve_timezone(raw)
+            return raw
+        except ValueError:
+            pass
+    return get_business_timezone_name()
+
+
 def backup_job_specs() -> tuple[JobSpec, ...]:
     specs: list[JobSpec] = []
     for index, job in enumerate(list_backup_jobs()):
         if not job.get("enabled"):
             continue
         name = "nightly_backup" if index == 0 or job.get("id") == "nightly-default" else f"backup:{job['id']}"
-        specs.append(JobSpec(name, "nightly_backup_and_clean.py", None, 1800, f"backup_job:{job['id']}", tuple(job.get("schedule_times", ["02:00"]))))
+        specs.append(JobSpec(
+            name,
+            "nightly_backup_and_clean.py",
+            None,
+            1800,
+            f"backup_job:{job['id']}",
+            tuple(job.get("schedule_times", ["02:00"])),
+            timezone=str(job.get("timezone") or ""),
+        ))
     return tuple(specs)
 
 
@@ -75,12 +102,15 @@ def current_jobs() -> tuple[JobSpec, ...]:
 
 def scheduler_snapshot(store: GatewayStore) -> dict[str, Any]:
     schedule = load_schedule()
-    now = datetime.now(BJ_TZ)
+    now = now_business()
     jobs = []
     for spec in current_jobs():
+        tz_name = _resolve_job_tz_name(spec, schedule)
+        tz_obj = resolve_timezone(tz_name)
         raw = store.get_state(f"job.last.{spec.name}")
         try:
-            last = parse_beijing(raw)
+            parsed = parse_beijing(raw)
+            last = parsed.astimezone(tz_obj) if parsed is not None else None
         except ValueError:
             last = None
         value = schedule.get(spec.schedule_key) if spec.schedule_key else None
@@ -91,7 +121,7 @@ def scheduler_snapshot(store: GatewayStore) -> dict[str, Any]:
             "script": spec.script,
             "last_scheduled_at": last.isoformat() if last else "",
             "schedule": schedule_text,
-            "timezone": "Asia/Shanghai",
+            "timezone": tz_name,
             "overdue": bool(spec.interval_seconds and last and (now - last).total_seconds() > spec.interval_seconds * 2),
             "offset_seconds": spec.offset_seconds,
         })
@@ -113,7 +143,7 @@ class GatewayScheduler:
             return None
 
     def initialize_migration_baseline(self, now: datetime | None = None) -> None:
-        now = now or datetime.now(BJ_TZ)
+        now = now or now_business()
         for spec in current_jobs():
             if not self.store.get_state(f"job.last.{spec.name}"):
                 self.store.set_state(f"job.last.{spec.name}", now.isoformat())
@@ -146,10 +176,20 @@ class GatewayScheduler:
                 sec_in_slot = (ts - spec.offset_seconds) % spec.interval_seconds
                 return slot > last_slot and sec_in_slot < 30
             return not last or (now - last).total_seconds() >= spec.interval_seconds
-        minute = now.strftime("%H:%M")
+        explicit_tz = str(spec.timezone or schedule.get("timezone") or "").strip()
+        if explicit_tz:
+            try:
+                target_tz = resolve_timezone(explicit_tz)
+            except ValueError:
+                target_tz = get_business_timezone()
+        else:
+            target_tz = now.tzinfo or get_business_timezone()
+        job_now = now.astimezone(target_tz) if now.tzinfo is not None else now.replace(tzinfo=target_tz)
+        job_last = last.astimezone(target_tz) if (last and last.tzinfo is not None) else last
+        minute = job_now.strftime("%H:%M")
         if minute not in self._scheduled_times(spec, schedule):
             return False
-        return not last or last.date() != now.date() or last.strftime("%H:%M") != minute
+        return not job_last or job_last.date() != job_now.date() or job_last.strftime("%H:%M") != minute
 
     def _execute(self, spec: JobSpec, extra_env: dict[str, str] | None = None) -> None:
         run_id = self.store.begin_job(spec.name)
@@ -256,7 +296,7 @@ class GatewayScheduler:
             return False
 
     def tick(self, now: datetime | None = None) -> list[str]:
-        now = now or datetime.now(BJ_TZ)
+        now = now or now_business()
         self.running = {name: future for name, future in self.running.items() if not future.done()}
         schedule = load_schedule()
         launched: list[str] = []
@@ -277,9 +317,12 @@ class GatewayScheduler:
     def status(self) -> dict[str, Any]:
         schedule = load_schedule()
         result = []
-        now = datetime.now(BJ_TZ)
+        now = now_business()
         for spec in current_jobs():
-            last = self._last_at(spec.name)
+            tz_name = _resolve_job_tz_name(spec, schedule)
+            tz_obj = resolve_timezone(tz_name)
+            parsed = self._last_at(spec.name)
+            last = parsed.astimezone(tz_obj) if parsed is not None else None
             schedule_text = f"每 {spec.interval_seconds // 60} 分钟 (错峰 +{spec.offset_seconds // 60}m)" if (spec.interval_seconds and spec.offset_seconds) else (f"每 {spec.interval_seconds // 60} 分钟" if spec.interval_seconds else "、".join(self._scheduled_times(spec, schedule)))
             result.append({
                 "name": spec.name,
@@ -287,7 +330,7 @@ class GatewayScheduler:
                 "running": spec.name in self.running and not self.running[spec.name].done(),
                 "last_scheduled_at": last.isoformat() if last else "",
                 "schedule": schedule_text,
-                "timezone": "Asia/Shanghai",
+                "timezone": tz_name,
                 "overdue": bool(spec.interval_seconds and last and (now - last).total_seconds() > spec.interval_seconds * 2),
                 "offset_seconds": spec.offset_seconds,
             })

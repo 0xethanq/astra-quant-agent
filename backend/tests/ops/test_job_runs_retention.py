@@ -31,7 +31,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from astra_gateway.store import BJ_TZ, GatewayStore  # noqa: E402
+from contextlib import closing
+
+from astra_gateway.store import STORE_TZ, GatewayStore  # noqa: E402
 
 
 class PruneJobRunsTest(unittest.TestCase):
@@ -44,15 +46,16 @@ class PruneJobRunsTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def _ts(self, days: float) -> str:
-        return (datetime.now(BJ_TZ) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        return (datetime.now(STORE_TZ) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%SZ")
 
     def _insert_run(self, name: str, status: str, days: float) -> None:
-        with sqlite3.connect(self.db) as c:
-            c.execute("INSERT INTO job_runs(job_name,status,started_at) VALUES (?,?,?)",
-                      (name, status, self._ts(days)))
+        with closing(sqlite3.connect(self.db)) as c:
+            with c:
+                c.execute("INSERT INTO job_runs(job_name,status,started_at) VALUES (?,?,?)",
+                          (name, status, self._ts(days)))
 
     def _rows(self):
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c:
             return c.execute("SELECT job_name,status,started_at FROM job_runs ORDER BY id").fetchall()
 
     def test_prunes_only_finished_rows_beyond_window(self):
@@ -69,13 +72,14 @@ class PruneJobRunsTest(unittest.TestCase):
         self.assertTrue(any(r[1] == "running" for r in rows), "running 行被误删！")
 
     def test_other_tables_untouched(self):
-        with sqlite3.connect(self.db) as c:
-            c.execute("INSERT INTO events(event_id,event_type,title,message,payload_json,"
-                      "priority,created_at) VALUES ('e-old','t','T','M','{}',1,?)", (self._ts(90),))
-            c.execute("INSERT INTO runtime_state(key,value) VALUES ('k','v')")
+        with closing(sqlite3.connect(self.db)) as c:
+            with c:
+                c.execute("INSERT INTO events(event_id,event_type,title,message,payload_json,"
+                          "priority,created_at) VALUES ('e-old','t','T','M','{}',1,?)", (self._ts(90),))
+                c.execute("INSERT INTO runtime_state(key,value) VALUES ('k','v')")
         self._insert_run("factor_library", "success", 90)
         self.store.prune_job_runs(keep_days=7)
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c:
             self.assertEqual(c.execute("SELECT COUNT(*) FROM events").fetchone()[0], 1,
                              "events 不该被清理")
             self.assertEqual(c.execute("SELECT COUNT(*) FROM runtime_state").fetchone()[0], 1,

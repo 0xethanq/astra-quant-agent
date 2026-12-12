@@ -11,7 +11,8 @@ from astra_backend.dashboard_payload.readers import load_json_dict_disclosed
 import os
 import time
 
-from astra_backend.time_utils import beijing_text, parse_beijing
+from astra_backend.time_utils import business_text, parse_instant
+from scripts.ledger.canonical import canonicalize_ledger_rows
 from scripts.evolution.observability import (
     classify_snapshot_observability,
     prune_snapshot,
@@ -109,20 +110,18 @@ def match_trade_snapshot(
     5. 无快照或未匹配绝不倒推编造。
     """
     candidates = journal_by_inst.get(inst) or []
-    open_dt = parse_beijing(open_time)
+    open_dt = parse_instant(open_time)
     if not candidates or open_dt is None:
         return None
-    open_dt = open_dt.replace(tzinfo=None)
     wanted_side = SIDE_ALIASES.get(str(side or "").strip())
     best_diff, best_rec = None, None
     for rec in candidates:
         rec_side = SIDE_ALIASES.get(str(rec.get("side") or "").strip())
         if wanted_side and rec_side and rec_side != wanted_side:
             continue
-        rec_dt = parse_beijing(rec.get("entryTime"))
+        rec_dt = parse_instant(rec.get("entryTime"))
         if rec_dt is None:
             continue
-        rec_dt = rec_dt.replace(tzinfo=None)
         delta_sec = (rec_dt - open_dt).total_seconds()
         if delta_sec < -SNAPSHOT_MAX_STALE_SECONDS or delta_sec > SNAPSHOT_MAX_POST_FILL_LAG_SECONDS:
             continue
@@ -195,10 +194,11 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
     valid_ledger_trades = []
     for t in ledger_trades:
         # Check either close_time or open_time >= reset_time
-        c_time = beijing_text(t.get("close_time"))
-        o_time = beijing_text(t.get("open_time"))
-        t_time = beijing_text(t.get("time"))
-        if (c_time and c_time >= beijing_text(reset_time_str)) or (o_time and o_time >= beijing_text(reset_time_str)) or (t_time and t_time >= beijing_text(reset_time_str)) or t.get("status") == "holding":
+        c_time = business_text(t.get("close_time"))
+        o_time = business_text(t.get("open_time"))
+        t_time = business_text(t.get("time"))
+        reset_cmp = business_text(reset_time_str)
+        if (c_time and c_time >= reset_cmp) or (o_time and o_time >= reset_cmp) or (t_time and t_time >= reset_cmp) or t.get("status") == "holding":
             valid_ledger_trades.append(t)
 
     trades_table = valid_ledger_trades[:LEDGER_TRADES_MAX]
@@ -262,4 +262,6 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
             _t["snapshot_observability"] = classify_trade_observability(_t, pruned)
 
     # 8-10. 本地读取
+    canonicalize_ledger_rows(valid_ledger_trades)
+    canonicalize_ledger_rows(trades_table)
     return valid_ledger_trades, trades_table

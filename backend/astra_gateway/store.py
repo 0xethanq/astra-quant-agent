@@ -10,6 +10,7 @@ from typing import Any
 
 from astra_gateway.events import GatewayEvent
 
+STORE_TZ = timezone.utc
 BJ_TZ = timezone(timedelta(hours=8))
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -142,9 +143,9 @@ class GatewayStore:
 
     def claim_due(self, limit: int = 20, lease_seconds: int = 120) -> list[dict[str, Any]]:
         """领取到点投递任务并刷新租约到期时间，避免 Worker 异常退出后任务长期滞留 processing。"""
-        now_dt = datetime.now(BJ_TZ)
-        now = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-        lease_until = (now_dt + timedelta(seconds=max(30, lease_seconds))).strftime("%Y-%m-%d %H:%M:%S")
+        now_dt = datetime.now(STORE_TZ)
+        now = now_dt.strftime("%Y-%m-%d %H:%M:%SZ")
+        lease_until = (now_dt + timedelta(seconds=max(30, lease_seconds))).strftime("%Y-%m-%d %H:%M:%SZ")
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
@@ -167,7 +168,7 @@ class GatewayStore:
     def complete(self, delivery_id: int, status: str = "delivered", detail: str = "") -> None:
         if status not in {"delivered", "accepted"}:
             raise ValueError("delivery completion status must be delivered or accepted")
-        now = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now(STORE_TZ).strftime("%Y-%m-%d %H:%M:%SZ")
         with self.connect() as connection:
             connection.execute(
                 "UPDATE deliveries SET status=?, delivered_at=?, last_error=? WHERE id=?",
@@ -178,7 +179,7 @@ class GatewayStore:
         new_attempts = attempts + 1
         status = "dead" if new_attempts >= max_attempts else "retry"
         delay = min(3600, 30 * (2 ** min(new_attempts - 1, 7)))
-        next_at = (datetime.now(BJ_TZ) + timedelta(seconds=delay)).strftime("%Y-%m-%d %H:%M:%S")
+        next_at = (datetime.now(STORE_TZ) + timedelta(seconds=delay)).strftime("%Y-%m-%d %H:%M:%SZ")
         with self.connect() as connection:
             connection.execute(
                 "UPDATE deliveries SET status=?, attempts=?, next_attempt_at=?, last_error=? WHERE id=?",
@@ -190,7 +191,7 @@ class GatewayStore:
             connection.execute("UPDATE deliveries SET status='retry' WHERE status='processing'")
 
     def replay_dead(self, delivery_id: int) -> bool:
-        now = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now(STORE_TZ).strftime("%Y-%m-%d %H:%M:%SZ")
         with self.connect() as connection:
             cursor = connection.execute(
                 "UPDATE deliveries SET status='pending', attempts=0, next_attempt_at=?, last_error='', delivered_at='' WHERE id=? AND status='dead'",
@@ -199,14 +200,14 @@ class GatewayStore:
             return cursor.rowcount == 1
 
     def begin_job(self, job_name: str) -> int:
-        now = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now(STORE_TZ).strftime("%Y-%m-%d %H:%M:%SZ")
         with self.connect() as connection:
             cursor = connection.execute("INSERT INTO job_runs(job_name,status,started_at) VALUES (?,'running',?)", (job_name, now))
             return int(cursor.lastrowid)
 
     def recover_stale_job_runs(self) -> int:
         """Worker 启动时将历史遗留的 running 作业收编为 interrupted，避免前端长期假亮运行中。"""
-        now = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now(STORE_TZ).strftime("%Y-%m-%d %H:%M:%SZ")
         with self.connect() as connection:
             cursor = connection.execute(
                 "UPDATE job_runs SET status='interrupted', finished_at=?, detail='进程终止未收尾——worker 启动时收编僵尸 running 行'"
@@ -214,7 +215,7 @@ class GatewayStore:
             return cursor.rowcount
 
     def finish_job(self, run_id: int, return_code: int, detail: str) -> None:
-        now = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now(STORE_TZ).strftime("%Y-%m-%d %H:%M:%SZ")
         status = "success" if return_code == 0 else "failed"
         with self.connect() as connection:
             connection.execute(
@@ -242,7 +243,7 @@ class GatewayStore:
         days = keep_days if keep_days is not None else int(os.getenv("ASTRA_JOB_RUNS_KEEP_DAYS", "7"))
         if days < 1:
             raise ValueError("keep_days 必须 >= 1：0 或负数会清空全部历史")
-        cutoff = (datetime.now(BJ_TZ) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        cutoff = (datetime.now(STORE_TZ) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%SZ")
         with self.connect() as connection:
             cursor = connection.execute(
                 "DELETE FROM job_runs WHERE started_at < ? AND status <> 'running'", (cutoff,))
@@ -347,7 +348,7 @@ class GatewayStore:
         where = ""
         params: tuple[Any, ...] = ()
         if hours is not None and float(hours) > 0:
-            cutoff = (datetime.now(BJ_TZ) - timedelta(hours=float(hours))).strftime("%Y-%m-%d %H:%M:%S")
+            cutoff = (datetime.now(STORE_TZ) - timedelta(hours=float(hours))).strftime("%Y-%m-%d %H:%M:%SZ")
             where = "WHERE started_at >= ?"
             params = (cutoff,)
 

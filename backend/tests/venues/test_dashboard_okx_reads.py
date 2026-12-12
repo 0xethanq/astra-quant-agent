@@ -97,7 +97,7 @@ class OKXReadPathTests(unittest.TestCase):
                 self.assertFalse(ok, msg=fn.__name__)
                 self.assertIsNone(data)
                 self.assertIn("NOT READY", err)
-                self.assertIn("API Key", err)
+                self.assertIn("api key", err.lower())
         self.assertEqual(record, [], "未配置 Key 时不得发出任何请求（fail-closed）")
 
     def test_exchange_error_maps_to_human_text(self):

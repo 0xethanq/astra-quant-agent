@@ -136,7 +136,7 @@ class ConfigureLoggingTests(_Base):
         SC.configure_logging()
         self.assertTrue(self.logs.is_dir())
         self.assertEqual(len(self.fresh.handlers), 1)
-        self.assertIsInstance(self.fresh.handlers[0].formatter, SC.BeijingFormatter)
+        self.assertIsInstance(self.fresh.handlers[0].formatter, SC.BusinessTzFormatter)
 
     def test_is_idempotent(self):
         SC.configure_logging()
@@ -157,6 +157,15 @@ class ConfigureLoggingTests(_Base):
             handler.flush()
         text = (self.logs / "astra_scheduler.log").read_text(encoding="utf-8")
         self.assertIn("probe-line", text)
+        self.assertIn("+00:00", text)
+
+    def test_configure_logging_honors_astra_timezone(self):
+        with mock.patch.dict("os.environ", {"ASTRA_TIMEZONE": "Asia/Shanghai"}):
+            SC.configure_logging()
+            SC.logger.info("sh-line")
+            for handler in SC.logger.handlers:
+                handler.flush()
+        text = (self.logs / "astra_scheduler.log").read_text(encoding="utf-8")
         self.assertIn("+08:00", text)
 
 

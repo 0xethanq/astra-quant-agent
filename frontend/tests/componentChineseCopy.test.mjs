@@ -43,9 +43,7 @@ const LIT = `(?:'(?:[^'\\\\]|\\\\.)*'|"(?:[^"\\\\]|\\\\.)*"|\`(?:[^\`\\\\]|\\\\.
 
 /** 已逐个核实的豁免（值是豁免理由；文件必须仍然存在）。 */
 export const BOUNDARIES = {
-  'views/docs/DocsView.vue': '整页中文长文文档，正文中文化是独立产品决策',
   'config/version.ts': '品牌名与官方仓库公告',
-  'router/index.ts': 'SEO 文档标题，注释明写中文为主（后端钉扎 + CF 缓存语义）',
 };
 
 export function codeOnly(src) {

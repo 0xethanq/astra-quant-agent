@@ -8,7 +8,8 @@ import { Download, ScrollText, Landmark, Zap, Database } from 'lucide-vue-next';
 import { useDashboardStore } from '../../stores/dashboard';
 import DataGate from '../../components/dashboard/DataGate.vue';
 import { useI18n } from '../../composables/useI18n';
-import { fmtNum, fmtSigned, fmtPct, fmtPrice, arrow, dirClass, cleanReason, fmtDate, fmtDateTime } from '../../utils/format';
+import { fmtNum, fmtSigned, fmtPct, fmtPrice, arrow, dirClass, cleanReason, fmtDate, fmtDateTime, getTzOffsetLabel } from '../../utils/format';
+import { normalizeSideCode, resolveExitReasonKey, resolveStrategyKey, splitDurationSeconds } from '../../utils/ledgerFormat';
 import BaseStat from '../../components/base/BaseStat.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import BaseSegmented from '../../components/base/BaseSegmented.vue';
@@ -106,11 +107,8 @@ const instOptions = computed(() => {
   return [{ value: 'all', label: t('common.all') }, ...Array.from(set).sort().map((s) => ({ value: s, label: s }))];
 });
 
-function sideNorm(s: unknown): 'long' | 'short' | 'flat' {
-  const d = String(s || '').toUpperCase();
-  if (d === '多' || d.includes('LONG') || d === 'BUY' || d === 'B') return 'long';
-  if (d === '空' || d.includes('SHORT') || d === 'SELL' || d === 'S') return 'short';
-  return 'flat';
+function sideNorm(row: any): 'long' | 'short' | 'flat' {
+  return normalizeSideCode(row);
 }
 
 const filtered = computed(() =>
@@ -122,7 +120,7 @@ const filtered = computed(() =>
     }
     if (fStatus.value === 'closed' && x.status === 'holding') return false;
     if (fStatus.value === 'holding' && x.status !== 'holding') return false;
-    if (fSide.value !== 'all' && sideNorm(x.side) !== fSide.value) return false;
+    if (fSide.value !== 'all' && sideNorm(x) !== fSide.value) return false;
     if (fResult.value === 'win' && !(Number(x.net_pnl) > 0)) return false;
     if (fResult.value === 'loss' && !(Number(x.net_pnl) <= 0)) return false;
     if (fInst.value !== 'all' && x.inst !== fInst.value) return false;
@@ -163,30 +161,44 @@ const detail = ref<any>(null);
 
 function formatExitReason(row: any): string {
   if (!row) return '--';
-  const cause = String(row.exit_cause || '');
-  if (cause === 'time_stop' || cause.includes('时间止损')) return t('dash.ledger.exitReasons.timeout');
-  if (cause === 'ratchet_lock' || cause.includes('阶梯锁利')) return t('dash.ledger.exitReasons.ratchetLock');
-  if (cause === 'momentum_tp' || cause.includes('移动止盈')) return t('dash.ledger.exitReasons.momentumTp');
-  if (cause === 'scale_out' || cause.includes('分批止盈')) return t('dash.ledger.exitReasons.scaleOut');
-  if (cause === 'hard_stop' || cause.includes('硬止损')) return t('dash.ledger.exitReasons.sl');
-  if (cause === 'breakeven' || cause.includes('保本平仓')) return t('dash.ledger.exitReasons.be');
-  if (cause === 'ai_close' || cause.includes('AI 主动')) return t('dash.ledger.exitReasons.aiClose');
-  if (cause === 'protection_fail' || cause.includes('保护失效')) return t('dash.ledger.exitReasons.protectionFail');
-  const raw = cleanReason(row.exit_reason);
-  if (raw === '止盈推定' || raw.includes('止盈推定')) return t('dash.ledger.exitReasons.inferredTp');
-  if (raw === '止损推定' || raw.includes('止损推定')) return t('dash.ledger.exitReasons.inferredSl');
-  if (cause === 'exchange_closed') {
-    if (raw && raw !== '--') return raw;
-    return Number(row.net_pnl || 0) > 0 ? t('dash.ledger.exitReasons.tp') : t('dash.ledger.exitReasons.sl');
-  }
-  return raw;
+  const resolved = resolveExitReasonKey(row);
+  if (!resolved) return cleanReason(row.exit_reason);
+  if (resolved.key) return t(resolved.key);
+  return cleanReason(resolved.raw || row.exit_reason);
+}
+
+function formatDuration(row: any): string {
+  if (!row) return '--';
+  const parts = splitDurationSeconds(row.duration_seconds != null ? Number(row.duration_seconds) : null);
+  if (parts) return parts.map((p) => `${p.n}${t(`common.timeUnits.${p.unit}`)}`).join(' ');
+  return row.duration || '--';
+}
+
+function formatStrategy(row: any): string {
+  if (!row) return '--';
+  const resolved = resolveStrategyKey(row);
+  return resolved.key ? t(resolved.key) : (resolved.raw || '--');
 }
 
 function exportCsv() {
   const head = ['inst', 'venue', 'account_mode', 'side', 'lever', 'open_time', 'open_px', 'close_time', 'close_px', 'margin', 'fee', 'funding_fee', 'net_pnl', 'roi_pct', 'duration', 'exit_reason', 'strategy'];
   const lines = [head.join(',')];
   for (const x of filtered.value) {
-    lines.push(head.map((k) => `"${String((k === 'open_time' || k === 'close_time') ? (x[k] ? fmtDateTime(x[k]) + ' +08:00' : '') : (x[k] ?? '')).replaceAll('"', '""')}"`).join(','));
+    lines.push(head.map((k) => {
+      let val: unknown = x[k] ?? '';
+      if (k === 'open_time' || k === 'close_time') {
+        val = x[k] ? `${fmtDateTime(x[k])} ${getTzOffsetLabel(x[k])}` : '';
+      } else if (k === 'side') {
+        val = sideNorm(x) !== 'flat' ? sideNorm(x) : (x.side ?? '');
+      } else if (k === 'duration') {
+        val = formatDuration(x);
+      } else if (k === 'exit_reason') {
+        val = formatExitReason(x);
+      } else if (k === 'strategy') {
+        val = formatStrategy(x);
+      }
+      return `"${String(val).replaceAll('"', '""')}"`;
+    }).join(','));
   }
   const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
@@ -475,7 +487,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <CryptoLogo :symbol="x.inst" :size="16" />
                       <span class="num font-mono font-semibold text-sm text-[var(--ink-strong)]">{{ x.inst }}</span>
-                      <DirTag :dir="x.side" />
+                      <DirTag :dir="x.side_code || x.side" />
                       <span
                         v-if="x.lever"
                         class="rounded px-1.5 py-0.5 text-3xs font-mono"
@@ -548,7 +560,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                       {{ t('dash.ledger.fundingTag') }} {{ Number(x.funding_fee) >= 0 ? '+' : '' }}{{ fmtNum(x.funding_fee, 2) }}
                     </span>
                   </td>
-                  <td class="num font-mono text-3xs text-[var(--ink-2)]">{{ x.duration || '--' }}</td>
+                  <td class="num font-mono text-3xs text-[var(--ink-2)]">{{ formatDuration(x) }}</td>
                   <td class="text-3xs text-[var(--ink-2)] max-w-48 truncate" :title="formatExitReason(x)">
                     {{ formatExitReason(x) }}
                   </td>

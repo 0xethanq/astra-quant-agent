@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef, computed } from 'vue'
 import { useI18n } from '../composables/useI18n'
+import { setServerBusinessTimeZone } from '../utils/format'
 import type { DashboardResponse, InstrumentFactor, PositionItem, PendingOrderItem } from '../types/dashboard'
 
 export const useDashboardStore = defineStore('dashboard', () => {
@@ -141,6 +142,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
       const json: DashboardResponse = await resp.json()
       if (mySeq < _lastAppliedSeq) return   // 陈旧响应：已被更新的发起覆盖，禁落盘
       _lastAppliedSeq = mySeq
+      if (json?.data_health?.timezone) {
+        setServerBusinessTimeZone(json.data_health.timezone)
+      }
       data.value = json
       lastUpdated.value = new Date()
       isConnected.value = true

@@ -31,24 +31,38 @@ const selectedSource = ref<string>('all');
 const searchQuery = ref<string>('');
 const isBandCollapsed = ref<boolean>(false);
 
-const cryptoNewsCount = computed(() => rawNews.value.filter((item) =>
-  (item.platforms || []).some((p: string) => ['Cointelegraph', 'CoinDesk', 'TheBlock'].some((k) => p.includes(k))) || (item.coins && item.coins.length > 0)
-).length);
+function isCryptoItem(item: any): boolean {
+  if (item?.source_group === 'crypto') return true;
+  return (item?.platforms || []).some((p: string) => ['Cointelegraph', 'CoinDesk', 'TheBlock'].some((k) => p.includes(k))) || Boolean(item?.coins && item.coins.length > 0);
+}
 
-const jin10NewsCount = computed(() => rawNews.value.filter((item) =>
-  (item.platforms || []).some((p: string) => p.includes('金十'))
-).length);
+function isJin10Item(item: any): boolean {
+  return (item?.platforms || []).some((p: string) => p.includes('金十') || p.toLowerCase().includes('jin10'));
+}
 
-const macroNewsCount = computed(() => rawNews.value.filter((item) =>
-  (item.platforms || []).some((p: string) => p.includes('宏观') || p.includes('华尔街') || p.includes('新浪'))
-).length);
+function isMacroItem(item: any): boolean {
+  if (item?.source_group === 'macro_global' || item?.source_group === 'macro_cn') return true;
+  return (item?.platforms || []).some((p: string) =>
+    ['Global Macro', 'Federal Reserve', 'CNBC', 'Investing Macro'].some((k) => p.includes(k))
+    || ['宏观', '华尔街', '新浪'].some((k) => p.includes(k))
+  );
+}
 
-const sourceFilters = computed(() => [
-  { key: 'all', label: `${t('dash.news.filters.all')} (${rawNews.value.length})` },
-  { key: 'crypto', label: `${t('dash.news.filters.crypto')} (${cryptoNewsCount.value})` },
-  { key: 'jin10', label: `${t('dash.news.filters.jin10')} (${jin10NewsCount.value})` },
-  { key: 'macro', label: `${t('dash.news.filters.macro')} (${macroNewsCount.value})` },
-]);
+const cryptoNewsCount = computed(() => rawNews.value.filter(isCryptoItem).length);
+const jin10NewsCount = computed(() => rawNews.value.filter(isJin10Item).length);
+const macroNewsCount = computed(() => rawNews.value.filter(isMacroItem).length);
+
+const sourceFilters = computed(() => {
+  const filters = [
+    { key: 'all', label: `${t('dash.news.filters.all')} (${rawNews.value.length})` },
+    { key: 'crypto', label: `${t('dash.news.filters.crypto')} (${cryptoNewsCount.value})` },
+    { key: 'macro', label: `${t('dash.news.filters.macro')} (${macroNewsCount.value})` },
+  ];
+  if (jin10NewsCount.value > 0) {
+    filters.push({ key: 'jin10', label: `${t('dash.news.filters.jin10')} (${jin10NewsCount.value})` });
+  }
+  return filters;
+});
 
 /** 来源筛选分段的漫游 tabindex 与方向键导航。 */
 const { setRef: setSourceRef, onKeydown: onSourceKey, roving: sourceRoving } = useRovingTabs(
@@ -58,6 +72,14 @@ const { setRef: setSourceRef, onKeydown: onSourceKey, roving: sourceRoving } = u
 
 const ni = computed<any>(() => (store.data as any)?.news_intelligence || {});
 const macro = computed(() => ni.value.macro_sentiment || t('dash.news.macroDefault'));
+const macroSentimentCode = computed<string>(() => {
+  const explicit = String(ni.value.sentiment_code || '').trim().toLowerCase();
+  if (explicit) return explicit;
+  const raw = String(ni.value.macro_sentiment || '');
+  if (/bull/i.test(raw) || /多/.test(raw)) return 'bullish';
+  if (/bear|breaker/i.test(raw) || /空|熔断/.test(raw)) return 'bearish';
+  return 'neutral';
+});
 const rawNews = computed<any[]>(() => ni.value.latest_news || []);
 const freshAt = computed(() => ni.value.news_fresh_at || ni.value.timestamp || '');
 const sourceReason = computed(() => ni.value.source_reason || t('dash.news.sourceReasonDefault'));
@@ -96,13 +118,11 @@ const coins = computed(() => {
 const filteredNews = computed(() => {
   let list = rawNews.value;
   if (selectedSource.value === 'crypto') {
-    list = list.filter((item) =>
-      (item.platforms || []).some((p: string) => ['Cointelegraph', 'CoinDesk', 'TheBlock'].some((k) => p.includes(k))) || (item.coins && item.coins.length > 0)
-    );
+    list = list.filter(isCryptoItem);
   } else if (selectedSource.value === 'jin10') {
-    list = list.filter((item) => (item.platforms || []).some((p: string) => p.includes('金十')));
+    list = list.filter(isJin10Item);
   } else if (selectedSource.value === 'macro') {
-    list = list.filter((item) => (item.platforms || []).some((p: string) => p.includes('宏观') || p.includes('华尔街') || p.includes('新浪')));
+    list = list.filter(isMacroItem);
   } else if (selectedSource.value !== 'all') {
     list = list.filter((item) => (item.platforms || []).some((p: string) => p.includes(selectedSource.value)));
   }
@@ -296,9 +316,9 @@ function labelOrRaw(prefix: string, key: string): string {
         </span>
         <span
           class="rounded-xs px-2 py-0.5 text-4xs font-mono font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
-          :class="macro.includes('多') ? 'text-[var(--up)] bg-[var(--up-bg)]' : macro.includes('空') ? 'text-[var(--down)] bg-[var(--down-bg)]' : 'text-[var(--ink-2)] bg-[var(--surface-2)]'"
+          :class="macroSentimentCode === 'bullish' ? 'text-[var(--up)] bg-[var(--up-bg)]' : (macroSentimentCode === 'bearish' || macroSentimentCode === 'circuit_breaker') ? 'text-[var(--down)] bg-[var(--down-bg)]' : 'text-[var(--ink-2)] bg-[var(--surface-2)]'"
         >
-          <span class="inline-block h-1.5 w-1.5 rounded-full shrink-0" :class="macro.includes('多') ? 'bg-[var(--up)]' : macro.includes('空') ? 'bg-[var(--down)]' : 'bg-[var(--ink-3)]'" />
+          <span class="inline-block h-1.5 w-1.5 rounded-full shrink-0" :class="macroSentimentCode === 'bullish' ? 'bg-[var(--up)]' : (macroSentimentCode === 'bearish' || macroSentimentCode === 'circuit_breaker') ? 'bg-[var(--down)]' : 'bg-[var(--ink-3)]'" />
           <span>{{ macro }}</span>
         </span>
       </div>

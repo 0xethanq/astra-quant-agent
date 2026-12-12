@@ -294,10 +294,10 @@ class CountdownDerivedTest(unittest.TestCase):
         for banned in ("new Date", "getHours", "toLocale", "TimeZone", "Intl"):
             self.assertNotIn(banned, code, f"倒计时模块不应处理时区/时间: {banned}")
 
-    def test_component_still_resolves_beijing_time(self):
-        """组件仍用 fmtClock 解析北京时间（契约未被搬走）。"""
+    def test_component_still_resolves_utc_countdown_clock(self):
+        """K 线周期收线倒计时基于 UTC 时分秒（契约未被搬走）。"""
         comp = COMPONENT.read_text(encoding="utf-8")
-        self.assertIn("fmtClock(now).split(':')", comp)
+        self.assertIn("fmtClock(now, 'UTC').split(':')", comp)
         self.assertIn("countdownLabel(currentPeriod.value, { hr, min, sec })", comp)
 
 

@@ -334,8 +334,10 @@ class PreflightStageTest(unittest.TestCase):
         self.assertIsNotNone(out)
         entries_blocked, ts = out
         self.assertFalse(entries_blocked)
-        self.assertRegex(ts, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$",
-                         "必须用北京时间算出的绝对时间戳（下游日志/台账共用）")
+        parsed = _dt.datetime.fromisoformat(ts)
+        self.assertIsNotNone(parsed.tzinfo, "必须带显式 offset（下游日志/台账共用）")
+        delta = abs((_dt.datetime.now(_dt.timezone.utc) - parsed.astimezone(_dt.timezone.utc)).total_seconds())
+        self.assertLess(delta, 120)
         self.assertEqual(self.ran, ["news_sentiment_harvester.py"])
 
     def test_reconcile_failure_blocks_entries_but_not_position_management(self):

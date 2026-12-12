@@ -24,7 +24,7 @@ let captureTimer: any = null;
 
 const enabledChannelsCount = computed(() => {
   if (!config.value) return 0
-  return ['qq', 'telegram', 'wechat', 'feishu', 'dingtalk', 'webhook'].filter(k => config.value[k]?.enabled).length
+  return ['qq', 'telegram', 'discord', 'slack', 'wechat', 'feishu', 'dingtalk', 'webhook'].filter(k => config.value[k]?.enabled).length
 })
 
 async function loadConfig(silent = false) {
@@ -65,6 +65,8 @@ async function toggleChannel(channel: string, enabled: boolean) {
         if (config.value.dingtalk?._secret) payload.dingtalk_secret = config.value.dingtalk._secret
       }
       if (channel === 'webhook' && config.value.webhook?.url) payload.webhook_url = config.value.webhook.url
+      if (channel === 'discord' && config.value.discord?.webhook) payload.discord_webhook = config.value.discord.webhook
+      if (channel === 'slack' && config.value.slack?.webhook) payload.slack_webhook = config.value.slack.webhook
       if (channel === 'telegram') {
         if (config.value.telegram?._token) payload.telegram_bot_token = config.value.telegram._token
         if (config.value.telegram?.chat_id) payload.telegram_chat_id = config.value.telegram.chat_id
@@ -100,6 +102,10 @@ async function saveAll() {
     const body: any = {
       webhook_enabled: config.value.webhook?.enabled ?? false,
       webhook_url: config.value.webhook?.url ?? '',
+      discord_enabled: config.value.discord?.enabled ?? false,
+      discord_webhook: config.value.discord?.webhook ?? '',
+      slack_enabled: config.value.slack?.enabled ?? false,
+      slack_webhook: config.value.slack?.webhook ?? '',
       wechat_enabled: config.value.wechat?.enabled ?? false,
       wechat_webhook: config.value.wechat?.webhook ?? '',
       feishu_enabled: config.value.feishu?.enabled ?? false,
@@ -264,6 +270,43 @@ interface ChannelCard {
 }
 
 const channelCards = computed<ChannelCard[]>(() => [
+  // Global-first order: international channels first, regional CN channels last.
+  {
+    key: 'discord',
+    title: t('admin.notify.discordTitle'),
+    offTitle: t('admin.notify.discordOff'),
+    onTitle: t('admin.notify.discordOn'),
+    qqActions: false,
+    fields: [{ key: 'webhook', label: 'Webhook URL', placeholder: 'https://discord.com/api/webhooks/...', span: true }],
+  },
+  {
+    key: 'slack',
+    title: t('admin.notify.slackTitle'),
+    offTitle: t('admin.notify.slackOff'),
+    onTitle: t('admin.notify.slackOn'),
+    qqActions: false,
+    fields: [{ key: 'webhook', label: 'Webhook URL', placeholder: 'https://hooks.slack.com/services/...', span: true }],
+  },
+  {
+    key: 'telegram',
+    title: 'Telegram Bot',
+    offTitle: t('admin.notify.telegramOff'),
+    onTitle: t('admin.notify.telegramOn'),
+    qqActions: false,
+    fields: [
+      { key: '_token', label: 'Bot Token', type: 'password', placeholder: t('admin.notify.keepExisting') },
+      { key: 'chat_id', label: 'Chat ID' },
+      { key: 'api_base', label: t('admin.notify.apiBaseLabel'), placeholder: 'https://api.telegram.org', span: true },
+    ],
+  },
+  {
+    key: 'webhook',
+    title: t('admin.notify.webhookTitle'),
+    offTitle: t('admin.notify.webhookOff'),
+    onTitle: t('admin.notify.webhookOn'),
+    qqActions: false,
+    fields: [{ key: 'url', label: t('admin.notify.webhookUrlLabel'), placeholder: 'https://api.example.com/webhook', span: true }],
+  },
   {
     key: 'feishu',
     title: t('admin.notify.feishuTitle'),
@@ -295,18 +338,6 @@ const channelCards = computed<ChannelCard[]>(() => [
     fields: [{ key: 'webhook', label: 'Webhook URL', placeholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...', span: true }],
   },
   {
-    key: 'telegram',
-    title: 'Telegram Bot',
-    offTitle: t('admin.notify.telegramOff'),
-    onTitle: t('admin.notify.telegramOn'),
-    qqActions: false,
-    fields: [
-      { key: '_token', label: 'Bot Token', type: 'password', placeholder: t('admin.notify.keepExisting') },
-      { key: 'chat_id', label: 'Chat ID' },
-      { key: 'api_base', label: t('admin.notify.apiBaseLabel'), placeholder: 'https://api.telegram.org', span: true },
-    ],
-  },
-  {
     key: 'qq',
     title: t('admin.notify.qqTitle'),
     offTitle: t('admin.notify.qqOff'),
@@ -317,14 +348,6 @@ const channelCards = computed<ChannelCard[]>(() => [
       { key: '_secret', label: 'Client Secret', type: 'password', placeholder: t('admin.notify.keepExisting') },
       { key: 'openid', label: t('admin.notify.targetOpenId'), span: true },
     ],
-  },
-  {
-    key: 'webhook',
-    title: t('admin.notify.webhookTitle'),
-    offTitle: t('admin.notify.webhookOff'),
-    onTitle: t('admin.notify.webhookOn'),
-    qqActions: false,
-    fields: [{ key: 'url', label: t('admin.notify.webhookUrlLabel'), placeholder: 'https://api.example.com/webhook', span: true }],
   },
 ])
 

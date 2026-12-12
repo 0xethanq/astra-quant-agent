@@ -503,8 +503,8 @@ class RoutingTests(unittest.TestCase):
         with mock.patch.object(N, "_env", return_value=env), \
                 mock.patch.object(N, "send_channel",
                                   side_effect=[(True, "HTTP 200"), (False, "boom")]), \
-                mock.patch.object(N, "datetime") as clock:
-            clock.datetime.now.return_value.strftime.return_value = "2026-09-22 12:00:00"
+                mock.patch("astra_backend.time_utils.now_business_iso",
+                           return_value="2026-09-22T12:00:00+00:00"):
             out = N.notify("  hello  ")
         self.assertEqual(out["webhook"], "accepted: HTTP 200")
         self.assertEqual(out["qq"], "failed: boom")
@@ -548,6 +548,49 @@ class NoSecretLeakTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertNotIn("AAF-xyz_secret", detail)
         self.assertRegex(detail, re.compile(r"bot\*+REDACTED\*+"))
+
+
+class DedicatedGlobalChannelTests(unittest.TestCase):
+    def _send(self, channel, env, response=None, ok=True):
+        with mock.patch.object(N, "validate_outbound_url", side_effect=lambda u, **k: u), \
+                mock.patch.object(N, "_post_json",
+                                  return_value=(ok, "HTTP 200", response if response is not None else {})) as poster:
+            result = N.send_channel(channel, "hello", dict(env))
+        return result, poster
+
+    def test_discord_uses_content_payload(self):
+        env = {"ASTRA_DISCORD_WEBHOOK": "https://discord.com/api/webhooks/a/b"}
+        result, poster = self._send("discord", env)
+        self.assertTrue(result[0])
+        self.assertEqual(poster.call_args.args[1], {"content": "hello"})
+
+    def test_discord_truncates_to_limit(self):
+        env = {"ASTRA_DISCORD_WEBHOOK": "https://discord.com/api/webhooks/a/b"}
+        with mock.patch.object(N, "validate_outbound_url", side_effect=lambda u, **k: u), \
+                mock.patch.object(N, "_post_json", return_value=(True, "HTTP 204", {})) as poster:
+            N.send_channel("discord", "x" * 2500, env)
+        body = poster.call_args.args[1]["content"]
+        self.assertEqual(len(body), 2000)
+        self.assertTrue(body.endswith("..."))
+
+    def test_slack_uses_text_payload_and_reports_business_failure(self):
+        env = {"ASTRA_SLACK_WEBHOOK": "https://hooks.slack.com/services/a/b/c"}
+        result, poster = self._send("slack", env, response={"ok": True})
+        self.assertTrue(result[0])
+        self.assertEqual(poster.call_args.args[1], {"text": "hello"})
+        bad, _ = self._send("slack", env, response={"ok": False, "error": "invalid_blocks"})
+        self.assertFalse(bad[0])
+        self.assertIn("invalid_blocks", bad[1])
+
+    def test_missing_webhook_fails_before_any_request(self):
+        with mock.patch.object(N, "_post_json") as poster:
+            self.assertFalse(N.send_channel("discord", "m", {})[0])
+            self.assertFalse(N.send_channel("slack", "m", {})[0])
+            poster.assert_not_called()
+
+    def test_diagnose_names_the_missing_webhook(self):
+        self.assertEqual(N.diagnose_channel("discord", {})["status"], "incomplete")
+        self.assertEqual(N.diagnose_channel("slack", {})["missing"], ["ASTRA_SLACK_WEBHOOK"])
 
 
 if __name__ == "__main__":

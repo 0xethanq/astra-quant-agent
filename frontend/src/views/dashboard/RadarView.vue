@@ -73,7 +73,7 @@ function actionsOf(c: DashboardDecisionCycle) {
   for (const m of c.position_management || []) {
     const a = String(m.action || '').toUpperCase();
     if (a && a !== 'WAIT' && a !== 'HOLD') {
-      const label = a === 'UPDATE_SL' ? '移损' : a === 'CLOSE_MARKET' ? '平仓' : a;
+      const label = a === 'UPDATE_SL' ? t('dash.radar.actions.updateSl') : a === 'CLOSE_MARKET' ? t('dash.radar.actions.close') : a;
       list.push({
         inst: symOf(String(m.instId || '')),
         dir: a.includes('LONG') ? 'long' : a.includes('SHORT') ? 'short' : 'flat',

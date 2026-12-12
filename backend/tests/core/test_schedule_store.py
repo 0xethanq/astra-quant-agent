@@ -42,7 +42,7 @@ class _Base(unittest.TestCase):
 class LoadTests(_Base):
     def test_missing_file_returns_the_defaults(self):
         self.assertEqual(SS.load_schedule(), SS.DEFAULT_SCHEDULE)
-        self.assertEqual(SS.load_schedule()["timezone"], "Asia/Shanghai")
+        self.assertEqual(SS.load_schedule()["timezone"], "UTC")
         self.assertEqual(SS.load_schedule()["briefing_times"], ["08:00", "20:00"])
 
     def test_missing_file_result_is_a_shallow_copy_so_nested_mutation_leaks(self):
@@ -64,10 +64,14 @@ class LoadTests(_Base):
     def test_top_level_keys_are_not_shared_with_the_module_defaults(self):
         got = SS.load_schedule()
         got["injected"] = True
-        got["timezone"] = "UTC"
+        got["timezone"] = "America/New_York"
         fresh = SS.load_schedule()
         self.assertNotIn("injected", fresh, "顶层键是拷贝，新增不影响常量")
-        self.assertEqual(fresh["timezone"], "Asia/Shanghai")
+        self.assertEqual(fresh["timezone"], "UTC")
+
+    def test_astra_timezone_env_overrides_missing_file_timezone(self):
+        with mock.patch.dict("os.environ", {"ASTRA_TIMEZONE": "Asia/Shanghai"}):
+            self.assertEqual(SS.load_schedule()["timezone"], "Asia/Shanghai")
 
     def test_corrupt_json_falls_back_to_the_defaults(self):
         self._write("{not json")

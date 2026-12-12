@@ -14,6 +14,9 @@ def is_stale_status(status: object) -> bool:
     return str(status or "").strip().upper() in STALE_STATUSES
 
 
+from astra_backend.time_utils import get_business_timezone_name
+
+
 def _edition_display_name() -> str:
     try:
         from astra_backend.editions import get_edition
@@ -62,7 +65,7 @@ def build_live_cache_payload(
         "errors": source_errors,
         "last_success_at": timestamp_full,
         "cache_age_seconds": 0,
-        "timezone": "Asia/Shanghai",
+        "timezone": get_business_timezone_name(),
         "bills_complete": False,
         "bills_coverage_note": f"{_edition_display_name()} latest 100 bills; NAV remains the cumulative equity source of truth",
         # 决策周期单一事实源：前端 DataStatus 曾 write 死 15 分钟

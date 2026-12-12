@@ -39,7 +39,7 @@ PY="$ROOT/.venv/bin/python3"
 exec 9>"$LOCK"
 flock -n 9 || { echo "watchdog already running"; exit 0; }
 
-log() { echo "[$(TZ=Asia/Shanghai date '+%F %T +08:00')] $*" >> "$LOG"; }
+log() { local _tz="${ASTRA_TIMEZONE:-UTC}"; echo "[$(TZ="$_tz" date '+%F %T %z')] $*" >> "$LOG"; }
 
 find_backend_pid() {
     local p cmd

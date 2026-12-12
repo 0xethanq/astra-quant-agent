@@ -109,7 +109,7 @@ class AdminApiTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.text)
         update.assert_called_once_with(5000.0)
         self.assertEqual(response.json()["reset_time"],"2026-08-31 06:57:38")
-        self.assertIn("累计盈亏",response.json()["effect"])
+        self.assertIn("cumulative PnL",response.json()["effect"])
 
     def test_config_exposes_initial_capital_without_secret(self):
         root=self.login("admin","InitialAdmin123456")

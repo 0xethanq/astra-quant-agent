@@ -13,6 +13,7 @@ import { useDashboardStore } from '../../stores/dashboard'
 import { symOf, instIdOf } from '../../utils/instId'
 import { useTheme } from '../../composables/useTheme'
 import { useI18n } from '../../composables/useI18n'
+import { useTimezone } from '../../composables/useTimezone'
 import { demotePositiveTabIndex } from '../../utils/tabOrder'
 import { APP_NAME } from '../../config/version'
 import { GHOST_CANDLES, registerChartExtensions } from './chartExtensions'
@@ -86,6 +87,7 @@ function tok(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888888'
 }
 const { t, isEn } = useI18n()
+const { activeTz } = useTimezone()
 
 // ==========================================
 // 1. 标的池与周期切换 (动态读取系统监控池)
@@ -131,10 +133,10 @@ const availableSymbols = computed(() => {
 })
 
 const periods = computed(() => [
-  { id: '15m', label: t('chart.timeframe15m', '15分'), span: 15, type: 'minute' as const },
-  { id: '1H', label: t('chart.timeframe1h', '1时'), span: 1, type: 'hour' as const },
-  { id: '4H', label: t('chart.timeframe4h', '4时'), span: 4, type: 'hour' as const },
-  { id: '1D', label: t('chart.timeframe1d', '1日'), span: 1, type: 'day' as const },
+  { id: '15m', label: t('chart.timeframe15m', '15m'), span: 15, type: 'minute' as const },
+  { id: '1H', label: t('chart.timeframe1h', '1H'), span: 1, type: 'hour' as const },
+  { id: '4H', label: t('chart.timeframe4h', '4H'), span: 4, type: 'hour' as const },
+  { id: '1D', label: t('chart.timeframe1d', '1D'), span: 1, type: 'day' as const },
 ])
 
 const currentSymbol = ref<string>('BTC')
@@ -393,13 +395,13 @@ function initChart() {
 
   klineChart = initKLineChart(chartContainer.value, {
     locale: isEn.value ? 'en-US' : 'zh-CN',
-    timezone: 'Asia/Shanghai',
+    timezone: activeTz.value,
     styles: getChartStyles(),
     formatter: {
       // 纯纯正正的纯数字时间刻度！彻底去除“几日几日”中文，符合用户习惯！
       formatDate: ({ timestamp }) => {
-        const md = fmtDate(timestamp).slice(5)
-        const hm = fmtHM(timestamp)
+        const md = fmtDate(timestamp, activeTz.value).slice(5)
+        const hm = fmtHM(timestamp, activeTz.value)
         if (currentPeriod.value === '1D') {
           return md
         }
@@ -534,10 +536,10 @@ function updatePriceLines() {
   }
 }
 
-// 倒计时
+// 倒计时（K线收线基于 UTC 边界）
 function updateCountdown() {
   const now = new Date()
-  const [hr = 0, min = 0, sec = 0] = fmtClock(now).split(':').map(Number)
+  const [hr = 0, min = 0, sec = 0] = fmtClock(now, 'UTC').split(':').map(Number)
   candleCountdown.value = countdownLabel(currentPeriod.value, { hr, min, sec })
 }
 
@@ -664,6 +666,10 @@ function copySimulationSummary() {
 // 监听主题与外部持仓变化
 watch([isDark, cvd], () => {
   klineChart?.setStyles(getChartStyles())
+})
+
+watch(activeTz, (tz) => {
+  klineChart?.setTimezone(tz)
 })
 
 /* re-apply legend rule only when crossing the mobile breakpoint (cheap) */

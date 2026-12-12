@@ -63,8 +63,8 @@ class OkxRuntimeTest(unittest.TestCase):
             out = R.admin_okx_runtime(None, 0)
         self.assertEqual(out["status"], "NOT_READY")
         self.assertFalse(out["mode_configured"])
-        self.assertIn("三件套", out["not_ready_reason"])
-        self.assertIn("禁止一切交易", out["not_ready_reason"],
+        self.assertIn("API Key", out["not_ready_reason"])
+        self.assertIn("trading stays disabled", out["not_ready_reason"],
                       "未配置的**后果**必须写明，不能只给一个状态词")
 
     def test_configured_receipt_carries_facts_not_credentials(self):

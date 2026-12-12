@@ -134,7 +134,7 @@ class SimpleBackupConfigTests(_BackupBase):
         out = BT.simple_backup_config(x_astra_admin_token="tok")
         self.assertTrue(out["legacy_bypy"])
         self.assertEqual(out["destination"], "local")
-        self.assertIn("迁移", out["migration_note"])
+        self.assertIn("migrate", out["migration_note"].lower())
 
     def test_oauth_baidu_maps_to_its_own_destination(self):
         job = _job(targets=[{"id": "b", "type": "baidu", "enabled": True,

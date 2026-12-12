@@ -94,6 +94,17 @@ class GatewaySchedulerTests(unittest.TestCase):
         at_fifteen = self.now.replace(minute=15, second=0)
         self.assertFalse(self.scheduler.due(news, at_fifteen, {}))
 
+    def test_daily_job_honors_configured_schedule_timezone_across_dst(self):
+        from astra_backend.time_utils import resolve_timezone
+        briefing = next(spec for spec in JOBS if spec.name == "daily_briefing")
+        ny = resolve_timezone("America/New_York")
+        # 2026-07-01 08:00 EDT = 12:00 UTC
+        utc_twelve = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(utc_twelve.astimezone(ny).strftime("%H:%M"), "08:00")
+        schedule = {"timezone": "America/New_York", "briefing_times": ["08:00"]}
+        self.assertTrue(self.scheduler.due(briefing, utc_twelve, schedule))
+        self.assertFalse(self.scheduler.due(briefing, datetime(2026, 7, 1, 8, 0, tzinfo=timezone.utc), schedule))
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -208,7 +219,7 @@ class SchedulerSnapshotTests(unittest.TestCase):
         self.assertIn("2026-09-20", self._job("news")["last_scheduled_at"])
 
     def test_the_timezone_is_declared(self):
-        self.assertEqual(self._job("news")["timezone"], "Asia/Shanghai")
+        self.assertEqual(self._job("news")["timezone"], "UTC")
 
     def test_an_interval_job_describes_its_period(self):
         self.assertEqual(self._job("factor_library")["schedule"], "每 1 分钟")

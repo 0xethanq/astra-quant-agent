@@ -124,7 +124,14 @@ export const enCommon = {
     daysAgo: '{n}d ago',
     inSeconds: 'in {n}s',
     beijingTime: 'Beijing Time UTC+8',
-    siteTimeTip: 'Site time: Asia/Shanghai (UTC+8)',
+    siteTimeTip: 'Display timezone follows your browser or selected preference',
+    activeZonePrefix: 'Display timezone',
+  },
+  timeUnits: {
+    d: 'd',
+    h: 'h',
+    m: 'm',
+    s: 's',
   },
   brand: {
     name: 'AstraQuant',

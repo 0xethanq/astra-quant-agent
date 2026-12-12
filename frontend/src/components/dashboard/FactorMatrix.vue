@@ -326,11 +326,11 @@ const processedRows = computed(() => {
                 {{ arrow(f.chg24h) }} {{ fmtPct(f.chg24h, 2, false) }}
               </td>
               <td class="col-num font-mono" :class="dirClass(f.momentum?.macd_hist_pct_1h)"
-                  :title="`${t('dash.matrix.matrix.macdNormalized')} · 绝对=${fmtNum(f.momentum?.macd_hist_1h, 6)}`">
+                  :title="`${t('dash.matrix.matrix.macdNormalized')} · ${t('dash.matrix.matrix.rawValue')}=${fmtNum(f.momentum?.macd_hist_1h, 6)}`">
                 {{ macdPct(f.momentum?.macd_hist_pct_1h) }}
               </td>
               <td class="col-num font-mono" :class="dirClass(f.momentum?.macd_accel_pct_1h)"
-                  :title="`${t('dash.matrix.matrix.macdNormalized')} · 绝对=${fmtNum(f.momentum?.macd_accel_1h, 6)}`">
+                  :title="`${t('dash.matrix.matrix.macdNormalized')} · ${t('dash.matrix.matrix.rawValue')}=${fmtNum(f.momentum?.macd_accel_1h, 6)}`">
                 {{ macdPct(f.momentum?.macd_accel_pct_1h) }}
               </td>
               <td class="col-num font-mono" :style="{ color: (f.adx_1h ?? 0) < 18 ? 'var(--ink-3)' : 'var(--ink-1)' }">

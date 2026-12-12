@@ -1,9 +1,11 @@
 """Prompt library style and Python direct-rendering tests."""
 from __future__ import annotations
+import os
 import tempfile
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import scripts.prompt_library as library
 
@@ -208,10 +210,11 @@ class PromptLibraryTests(unittest.TestCase):
         """
         self._seed_real_baseline()
         lib = library.load_library()
-        self.assertEqual(lib["active_profile_id"], "allpattern_swing")
+        expected_active = "allpattern_swing_en" if library.active_ai_locale() == "en-US" else "allpattern_swing"
+        self.assertEqual(lib["active_profile_id"], expected_active)
 
-        # 1. 代码预设字典只留这一条**身份**（正文已不在代码里）
-        self.assertEqual(list(library.PRESETS), ["allpattern_swing"])
+        # 1. 代码预设字典只留出厂身份（中英文基线各一条，正文已不在代码里）
+        self.assertEqual(list(library.PRESETS), ["allpattern_swing", "allpattern_swing_en"])
         self.assertNotIn("stable", library.PRESETS, "旧预设必须彻底淘汰，不得留在兜底里")
         self.assertNotIn("wide_oscillation", library.PRESETS, "旧预设必须彻底淘汰")
 
@@ -225,15 +228,32 @@ class PromptLibraryTests(unittest.TestCase):
         check = library.validate_profile(prof)
         self.assertTrue(check["valid"], f"新样板校验失败: {check['errors']}")
 
-        # 3. all_profiles 只返回这一条（顺序表也只剩它）
+        prof_en = library.get_profile("allpattern_swing_en")
+        self.assertEqual(prof_en["id"], "allpattern_swing_en")
+        self.assertTrue(any(str(m.get("content") or "").strip()
+                            for m in prof_en["pipelines"]["trading_system"]),
+                        "English baseline trading_system pipeline is empty")
+        check_en = library.validate_profile(prof_en)
+        self.assertTrue(check_en["valid"], f"English preset validation failed: {check_en['errors']}")
+
+        # 3. all_profiles 只返回这两条出厂预设
         ids = [p["id"] for p in library.all_profiles()]
-        self.assertEqual(ids, ["allpattern_swing"])
+        self.assertEqual(ids, ["allpattern_swing", "allpattern_swing_en"])
 
         # 4. 样板必须给模型留自由度：不得把招式写死成某一种形态
         blob = json.dumps(prof, ensure_ascii=False)
         for shape in ("顺势回踩", "顺势反弹", "假突破", "均值回归"):
             self.assertIn(shape, blob, f"样板未覆盖「{shape}」形态 ⇒ 又回到只认一种招式的老路")
         self.assertIn("失效位", blob, "样板必须要求每单给出失效位")
+
+    def test_en_ai_locale_activates_english_baseline_when_local_unset(self):
+        self._seed_real_baseline()
+        with patch.dict(os.environ, {"ASTRA_AI_LOCALE": "en-US"}):
+            self.assertEqual(library.active_ai_locale(), "en-US")
+            lib = library.load_library()
+            self.assertEqual(lib["active_profile_id"], "allpattern_swing_en")
+            active = library.active_profile()
+            self.assertEqual(active["id"], "allpattern_swing_en")
 
 
 if __name__ == "__main__":

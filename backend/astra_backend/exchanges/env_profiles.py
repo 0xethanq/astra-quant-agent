@@ -157,6 +157,34 @@ def _persist(venue: str, environment: str, base_url: str, evidence: Dict[str, Op
         raise
 
 
+_VENUE_BASE_URL_ENV: Dict[str, str] = {
+    "binance": "BINANCE_BASE_URL",
+    "gate": "GATE_BASE_URL",
+}
+
+
+def base_url_override(venue: str, environment: str) -> Optional[str]:
+    """Operator-declared live REST endpoint (self-hosted mirrors / restricted regions).
+
+    Only applies to the ``live`` environment: sandbox endpoints must stay on the
+    exchange-operated hosts so demo/testnet credentials never hit a mirror.
+    """
+    if str(environment).strip().lower() != "live":
+        return None
+    env_key = _VENUE_BASE_URL_ENV.get(str(venue).strip().lower())
+    if not env_key:
+        return None
+    raw = str(os.environ.get(env_key, "") or "").strip()
+    if not raw:
+        return None
+    from urllib.parse import urlparse
+    parsed = urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ExchangeCapabilityError(
+            f"{env_key} 必须是绝对 http(s) URL（当前 {raw!r}）")
+    return raw.rstrip("/")
+
+
 def pinned_base_url(venue: str, environment: str) -> Optional[str]:
     prof = get_profile(venue, environment)
     pinned = (
@@ -175,6 +203,9 @@ def resolve_base_url(
 ) -> str:
     """(venue, environment) -> 唯一 base_url（多候选则无凭证探测择优并可选持久化）。"""
     prof = get_profile(venue, environment)
+    override = base_url_override(prof.venue, prof.environment)
+    if override:
+        return override
     if not prof.needs_probe:
         return prof.urls[0]
     pinned = pinned_base_url(prof.venue, prof.environment)

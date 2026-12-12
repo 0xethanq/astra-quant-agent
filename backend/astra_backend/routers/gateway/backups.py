@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 from astra_backend.config import refresh_settings
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import ROOT, SCRIPTS_DIR, BACKUP_LOG_FILE, require_admin_header, require_superadmin
+from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.schemas import BackupRequest, BackupRestoreRequest, SimpleBackupUpdateRequest, BackupCredentialUpdateRequest, BackupJobCreateRequest, BackupJobUpdateRequest, BackupJobRunRequest, BackupJobImportRequest, BackupVerifyRequest, BackupMethodsUpdate
 from astra_backend.backup_store import create_job as create_backup_job, delete_job as delete_backup_job, export_job as export_backup_job, get_job as get_backup_job, import_job as import_backup_job, list_jobs as list_backup_jobs, load_backup_methods, save_backup_methods, update_job as update_backup_job, validate_backup_job
 from astra_backend.backup_secrets import credential_status as backup_credential_status, save_credentials as save_backup_credentials
@@ -28,12 +29,13 @@ router = APIRouter(tags=["gateway"])
 
 
 @router.get("/api/v1/admin/backups/simple")
-def simple_backup_config(x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def simple_backup_config(x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     require_admin_header(x_astra_admin_token)
     jobs = list_backup_jobs()
     job = next((x for x in jobs if x.get("id") == "nightly-default"), jobs[0] if jobs else None)
     if not job:
-        raise HTTPException(status_code=404, detail="主灾备任务不存在")
+        raise http_error(404, "backup.default_job_missing", locale=loc)
     target = next((x for x in job.get("targets", []) if x.get("enabled")), None)
     if not target:
         target = next((x for x in job.get("targets", []) if x.get("type") == "local"), None)
@@ -59,16 +61,17 @@ def simple_backup_config(x_astra_admin_token: str | None = Header(default=None))
                 break
         except (OSError, json.JSONDecodeError):
             pass
-    return {"job_id": job["id"], "target": target or {}, "enabled": job["enabled"], "schedule_time": job["schedule_times"][0], "destination": destination, "retention": int((target or {}).get("retention") or 3), "legacy_bypy": legacy_bypy, "migration_note": "当前为旧版 ByPy 配置，请选择新的保存位置后保存完成迁移" if legacy_bypy else "", "configured": bool((target or {}).get("credential_status",{}).get("configured")) if target else destination=="local", "validation": validation, "latest": latest, "advanced_preserved": True}
+    return {"job_id": job["id"], "target": target or {}, "enabled": job["enabled"], "schedule_time": job["schedule_times"][0], "destination": destination, "retention": int((target or {}).get("retention") or 3), "legacy_bypy": legacy_bypy, "migration_note": tr("backup.legacy_bypy_note", locale=loc) if legacy_bypy else "", "configured": bool((target or {}).get("credential_status",{}).get("configured")) if target else destination=="local", "validation": validation, "latest": latest, "advanced_preserved": True}
 
 
 @router.put("/api/v1/admin/backups/simple")
-def update_simple_backup(payload: SimpleBackupUpdateRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def update_simple_backup(payload: SimpleBackupUpdateRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     actor = require_superadmin(x_astra_session)
     jobs = list_backup_jobs()
     job = next((x for x in jobs if x.get("id") == "nightly-default"), jobs[0] if jobs else None)
     if not job:
-        raise HTTPException(status_code=404, detail="主灾备任务不存在")
+        raise http_error(404, "backup.default_job_missing", locale=loc)
     wanted_type = "baidu" if payload.destination == "baidu_oauth" else payload.destination
     existing = next((x for x in job.get("targets", []) if x.get("type") == wanted_type and (wanted_type != "baidu" or x.get("auth_mode") == "oauth")), None)
     if not existing:
@@ -219,7 +222,8 @@ def backup_jobs_api(x_astra_admin_token: str | None = Header(default=None)) -> d
     for job in jobs:
         for target in job.get("targets", []):
             target["credential_status"] = backup_credential_status(str(target.get("credential_ref") or ""))
-    return {"jobs": jobs, "validations": {job["id"]: validate_backup_job(job) for job in jobs}, "recent_manifests": manifests, "timezone": "Asia/Shanghai", "limits": {"maximum_jobs": 12}}
+    from astra_backend.time_utils import get_business_timezone_name
+    return {"jobs": jobs, "validations": {job["id"]: validate_backup_job(job) for job in jobs}, "recent_manifests": manifests, "timezone": get_business_timezone_name(), "limits": {"maximum_jobs": 12}}
 
 
 @router.post("/api/v1/admin/backup-jobs")
@@ -262,10 +266,11 @@ def validate_backup_job_api(payload: BackupJobUpdateRequest, x_astra_admin_token
 
 
 @router.post("/api/v1/admin/backup-jobs/{job_id}/run")
-def run_backup_job_api(job_id: str, payload: BackupJobRunRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def run_backup_job_api(job_id: str, payload: BackupJobRunRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     actor = require_superadmin(x_astra_session)
     if payload.confirmation.strip().upper() != f"BACKUP {job_id}".upper():
-        raise HTTPException(status_code=400, detail=f"确认短语必须精确为：BACKUP {job_id}")
+        raise http_error(400, "backup.confirm_phrase", locale=loc, job_id=job_id)
     try:
         get_backup_job(job_id)
     except ValueError as exc:
@@ -276,7 +281,7 @@ def run_backup_job_api(job_id: str, payload: BackupJobRunRequest, x_astra_sessio
     BACKUP_LOG_FILE.write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
     audit_record("backup.job.run", "success" if result.returncode == 0 else "failed", {"actor": actor["username"], "job_id": job_id, "returncode": result.returncode})
     if result.returncode:
-        raise HTTPException(status_code=502, detail=f"灾备任务失败：{result.stderr[-800:] or result.stdout[-800:]}")
+        raise http_error(502, "backup.run_failed", locale=loc, detail=(result.stderr[-800:] or result.stdout[-800:]))
     return {"completed": True, "output": result.stdout[-4000:]}
 
 
@@ -301,11 +306,12 @@ def import_backup_job_api(payload: BackupJobImportRequest, x_astra_session: str 
 
 
 @router.post("/api/v1/admin/backup-jobs/verify")
-def verify_backup_archive_api(payload: BackupVerifyRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def verify_backup_archive_api(payload: BackupVerifyRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     actor = require_superadmin(x_astra_session)
     candidate = (_get_root() / payload.archive_path).resolve()
     if not candidate.is_relative_to((_get_root() / "backups").resolve()):
-        raise HTTPException(status_code=400, detail="只能验证项目 backups/ 目录内的归档")
+        raise http_error(400, "backup.verify_scope", locale=loc)
     from scripts.backup_runtime import verify_archive
     try:
         result = verify_archive(candidate, payload.expected_sha256, payload.key_env)
@@ -316,7 +322,8 @@ def verify_backup_archive_api(payload: BackupVerifyRequest, x_astra_session: str
 
 
 @router.put("/api/v1/admin/backups/methods")
-def update_backup_methods(payload: BackupMethodsUpdate, x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def update_backup_methods(payload: BackupMethodsUpdate, x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token)
     methods = {
@@ -325,7 +332,7 @@ def update_backup_methods(payload: BackupMethodsUpdate, x_astra_admin_token: str
         "sqlite": {"enabled": payload.sqlite_enabled, "retention": payload.sqlite_retention},
     }
     if not any(item["enabled"] for item in methods.values()):
-        raise HTTPException(status_code=400, detail="至少启用一种灾备方式")
+        raise http_error(400, "backup.min_one_method", locale=loc)
     save_backup_methods(methods)
     audit_record("backup.methods.update", "success", {key: value["enabled"] for key, value in methods.items()})
     return {"saved": True, "methods": load_backup_methods()}

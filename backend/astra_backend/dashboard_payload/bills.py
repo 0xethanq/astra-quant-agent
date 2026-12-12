@@ -1,6 +1,8 @@
 """OKX 账单流水聚合（按时间正序生成手续费、资金费明细与分钟级平仓聚合）。"""
 from __future__ import annotations
 
+from astra_backend.time_utils import business_text
+
 __all__ = ["aggregate_bills"]
 
 
@@ -31,11 +33,12 @@ def aggregate_bills(bills_data, *, reset_time_str, today_bj_str, tz_beijing, dat
     today_funding = 0.0
     funding_history_list = []
 
+    reset_cmp = business_text(reset_time_str, tz_name=tz_beijing) or reset_time_str
     if isinstance(bills_data, list):
         for b in reversed(bills_data):
             ts = int(b.get("ts", 0) or 0) / 1000.0
             dt_bj = datetime.datetime.fromtimestamp(ts, tz=tz_beijing).strftime("%Y-%m-%d %H:%M:%S")
-            if dt_bj < reset_time_str:
+            if dt_bj < reset_cmp:
                 continue
 
             sub_type = str(b.get("subType", ""))

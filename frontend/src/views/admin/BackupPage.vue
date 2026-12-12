@@ -441,11 +441,15 @@ onMounted(load)
             <label class="field-stack">
               <span class="form-label">{{ t('admin.backup.secLocation') }}</span>
               <select v-model="destination" :disabled="!auth.isSuperadmin" class="field" :aria-label="t('admin.backup.secLocation')">
-                <option value="local">{{ t('admin.backup.destLocal') }}</option>
-                <option value="s3">{{ t('admin.backup.destS3') }}</option>
-                <option value="oss">{{ t('admin.backup.destOss') }}</option>
-                <option value="webdav">{{ t('admin.backup.destWebdav') }}</option>
-                <option value="baidu_oauth">{{ t('admin.backup.destBaidu') }}</option>
+                <optgroup :label="t('admin.backup.destGroupGlobal')">
+                  <option value="local">{{ t('admin.backup.destLocal') }}</option>
+                  <option value="s3">{{ t('admin.backup.destS3') }}</option>
+                  <option value="webdav">{{ t('admin.backup.destWebdav') }}</option>
+                </optgroup>
+                <optgroup :label="t('admin.backup.destGroupRegional')">
+                  <option value="oss">{{ t('admin.backup.destOss') }}</option>
+                  <option value="baidu_oauth">{{ t('admin.backup.destBaidu') }}</option>
+                </optgroup>
               </select>
             </label>
 

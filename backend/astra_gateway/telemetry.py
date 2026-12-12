@@ -8,6 +8,7 @@ from typing import Any
 from astra_gateway.publisher import DB_PATH
 from astra_gateway.store import GatewayStore
 
+STORE_TZ = timezone.utc
 BJ_TZ = timezone(timedelta(hours=8))
 
 
@@ -19,7 +20,7 @@ class ModelCallTelemetry:
         self.input_chars = len(system_prompt) + len(user_prompt)
         fingerprint_source = f"{system_prompt}\0{user_prompt}".encode("utf-8")
         self.prompt_fingerprint = hashlib.sha256(fingerprint_source).hexdigest()[:16]
-        self.started_at = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        self.started_at = datetime.now(STORE_TZ).strftime("%Y-%m-%d %H:%M:%SZ")
         self.started = time.monotonic()
 
     def finish(self, status: str, response: dict[str, Any] | None = None, output_chars: int = 0, error: Exception | None = None) -> None:

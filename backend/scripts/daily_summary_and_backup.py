@@ -20,7 +20,7 @@ LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")
 os.makedirs(BACKUPS_DIR, exist_ok=True)
 sys.path.append(os.path.join(WORKSPACE_DIR, "scripts"))
 sys.path.insert(0, WORKSPACE_DIR)
-from astra_backend.time_utils import beijing_day
+from astra_backend.time_utils import business_day, get_business_timezone, get_business_timezone_name, timezone_offset_label
 try:
     from qq_notifier import notify_daily_summary
 except Exception:
@@ -33,10 +33,11 @@ def _run_captured(script, label=None, timeout=15):
 
 
 def generate_daily_briefing_and_backup():
-    tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-    now_bj = datetime.datetime.now(tz_bj)
-    now_str = now_bj.strftime("%Y-%m-%d %H:%M:%S")
-    date_str = now_bj.strftime("%Y-%m-%d")
+    tz_biz = get_business_timezone()
+    now_biz = datetime.datetime.now(tz_biz)
+    now_str = now_biz.strftime("%Y-%m-%d %H:%M:%S")
+    date_str = now_biz.strftime("%Y-%m-%d")
+    tz_label = f"{get_business_timezone_name()} {timezone_offset_label(now_biz)}"
 
     # Read Account Initial State (Supports Dynamic Capital Reset Filter)
     account_init_file = os.path.join(DATA_DIR, "account_initial_state.json")
@@ -71,7 +72,7 @@ def generate_daily_briefing_and_backup():
             # 「0胜0负 +0.00U」假研报——把数据事故渲染成事实主动推送。
             _ledger_unreadable = True
 
-    closed_today = [t for t in trades if t.get("status") == "closed" and beijing_day(t.get("close_time")) == date_str]
+    closed_today = [t for t in trades if t.get("status") == "closed" and business_day(t.get("close_time")) == date_str]
     total_trades = len(closed_today)
     wins = [t for t in closed_today if float(t.get("pnl", 0)) > 0]
     losses = [t for t in closed_today if float(t.get("pnl", 0)) < 0]
@@ -113,7 +114,7 @@ def generate_daily_briefing_and_backup():
             pass
 
     lines = [
-        f"📅 日期：{date_str}（北京时间 {now_str[11:16]}）",
+        f"📅 日期：{date_str} ({now_str[11:16]} {tz_label})",
     ]
     if account_info:
         total_eq = float(account_info.get("total_eq", 0.0) or 0.0)

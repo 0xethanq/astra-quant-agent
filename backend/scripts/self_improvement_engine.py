@@ -1060,10 +1060,13 @@ def derive_deterministic_insights(closed_trades: List[Dict[str, Any]],
 
     # 快节奏履约：持仓时长 vs 时间止损阈值。
     durations: List[float] = []
+    from astra_backend.time_utils import parse_instant as _parse_instant
     for t in trades:
         try:
-            opened = datetime.datetime.strptime(str(t.get("open_time")), "%Y-%m-%d %H:%M:%S")
-            closed = datetime.datetime.strptime(str(t.get("time")), "%Y-%m-%d %H:%M:%S")
+            opened = _parse_instant(t.get("open_time"))
+            closed = _parse_instant(t.get("time"))
+            if opened is None or closed is None:
+                continue
             hours = (closed - opened).total_seconds() / 3600.0
             if hours >= 0:
                 durations.append(hours)
@@ -1211,8 +1214,11 @@ def run_self_evolution(force: bool = False):
                     # 冷却该候选：下一轮不再白试（窗口到期自动恢复，充了值就重新可用）。
                     until = note_model_billing_failure(candidate, fb_error)
                     if until:
+                        from astra_backend.time_utils import get_business_timezone, timezone_offset_label
+                        tz_biz = get_business_timezone()
+                        until_dt = datetime.datetime.fromtimestamp(until, tz=tz_biz)
                         log_msg(f"⏭️ 回退候选 {candidate} 计费/鉴权不可用，跳过并进入冷却至 "
-                                f"{time.strftime('%H:%M:%S', time.localtime(until))}（窗口到期自动恢复）")
+                                f"{until_dt.strftime('%H:%M:%S')} ({timezone_offset_label(until_dt)})（窗口到期自动恢复）")
                     else:
                         log_msg(f"⏭️ 回退候选 {candidate} 计费/鉴权不可用，跳过并尝试下一个候选")
                     continue

@@ -320,6 +320,32 @@ PRESETS: dict[str, dict[str, Any]] = {
             'evolution_user': [],
         },
     },
+    'allpattern_swing_en': {
+        'id': 'allpattern_swing_en',
+        'name': 'All-Pattern Swing Strategy (EN)',
+        'description': 'Expectancy-first multi-setup swing baseline aligned with 4H macro trend pullbacks, '
+                       'structure limit ambushes, cloud OCO, and tiered scaling.',
+        'editable': True,
+        'enabled': True,
+        'editor_mode': 'modules',
+        'simple_policy': {
+            'strategy': '',
+            'review_focus': '',
+            'participation': 'balanced',
+            'evidence': 'strict',
+            'risk_budget': 'middle',
+        },
+        'trading_system': '',
+        'trading_user': '',
+        'evolution_system': '',
+        'evolution_user': '',
+        'pipelines': {
+            'trading_system': [],
+            'trading_user': [],
+            'evolution_system': [],
+            'evolution_user': [],
+        },
+    },
 }
 EMPTY_CUSTOM = {
     "id": "custom-default", "name": "自定义方案", "description": "用自然语言调整策略，硬风控始终由系统锁定。", "editable": True,
@@ -615,14 +641,31 @@ def _merge_libraries(baseline_raw: dict[str, Any] | None,
     return merged
 
 
+def active_ai_locale() -> str:
+    """Resolve prompt profile language from ASTRA_AI_LOCALE (default ``en-US`` for new installs)."""
+    raw = str(os.environ.get("ASTRA_AI_LOCALE") or "").strip().lower()
+    if raw.startswith("zh"):
+        return "zh-CN"
+    return "en-US"
+
+
 def load_library() -> dict[str, Any]:
     """读方案库 = `BASELINE_FILE`（出厂基线）⊕ `LOCAL_FILE`（用户改动，本地优先）。
 
     两个文件都在时以本地为准；本地不在（用户还没改过任何东西）时**就等于基线**，
     行为与双文件改造前逐位相同。
     """
-    payload = _merge_libraries(_read_json_dict(BASELINE_FILE), _read_json_dict(LOCAL_FILE))
+    local_exists = LOCAL_FILE.exists()
+    local_raw = _read_json_dict(LOCAL_FILE)
+    payload = _merge_libraries(_read_json_dict(BASELINE_FILE), local_raw)
     active = str(payload.get("active_profile_id") or "allpattern_swing")
+    if (
+        not local_exists
+        and active == "allpattern_swing"
+        and active_ai_locale() == "en-US"
+        and "allpattern_swing_en" in (payload.get("profiles") or {})
+    ):
+        active = "allpattern_swing_en"
     if active not in PRESETS and active not in payload["profiles"]:
         active = "allpattern_swing"
     payload["active_profile_id"] = active

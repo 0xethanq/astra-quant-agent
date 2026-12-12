@@ -9,6 +9,7 @@ from pydantic import BaseModel, StrictBool
 from astra_backend import broker_attribution, okx_broker
 from astra_backend.config import settings, refresh_settings
 from astra_backend.editions import get_edition
+from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.settings_store import update_env
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import (
@@ -345,8 +346,7 @@ def admin_multi_exchange_update(payload: MultiExchangeUpdate,
     if exec_flag is not None:
         expected_confirm = f"OPEN {vupper} EXECUTION"
         if payload.confirmation.strip().upper() != expected_confirm:
-            raise HTTPException(status_code=400,
-                                detail=f"变更执行开关确认短语必须精确为：{expected_confirm}")
+            raise http_error(400, "exchanges.exec_confirm_phrase", locale=request_locale(), phrase=expected_confirm)
         exec_env_key = f"ASTRA_{vupper}_EXECUTION"
         env_values[exec_env_key] = "1" if exec_flag else "0"
     env_choice = getattr(payload, "venue_environment", None) or payload.okx_environment
@@ -363,9 +363,12 @@ def admin_multi_exchange_update(payload: MultiExchangeUpdate,
     if payload.routing_mode is not None:
         from astra_backend.exchanges import routing_policy
         if not routing_policy.save_routing_mode(payload.routing_mode):
-            raise HTTPException(
-                status_code=400,
-                detail=f"非法 routing_mode，允许 {list(routing_policy.VALID_ROUTING_MODES)}")
+            raise http_error(
+                400,
+                "exchanges.invalid_routing_mode",
+                locale=request_locale(),
+                allowed=list(routing_policy.VALID_ROUTING_MODES),
+            )
     try:
         from astra_backend.exchanges import clear_instances
         clear_instances()
@@ -456,11 +459,18 @@ def admin_okx_runtime(x_astra_session: str | None = Header(default=None, alias="
         payload["api_label"] = edition.api_label
         payload["requires_passphrase"] = edition.requires_passphrase
     if not mode_configured:
-        fields_txt = "API Key / Secret Key / Passphrase 三件套" if edition.requires_passphrase else "API Key / Secret Key 双件套"
+        loc = request_locale()
+        if loc == "zh-CN":
+            fields_txt = "API Key / Secret Key / Passphrase 三件套" if edition.requires_passphrase else "API Key / Secret Key 双件套"
+        else:
+            fields_txt = "API Key / Secret Key / Passphrase" if edition.requires_passphrase else "API Key / Secret Key"
         modes_txt = "/".join(m.upper() for m in edition.env_modes)
-        payload["not_ready_reason"] = (
-            f"未配置 {edition.display_name} API Key：请在后台「账户接入」填入当前档位（{modes_txt}）的 "
-            f"{fields_txt}；未配置时系统禁止一切交易。"
+        payload["not_ready_reason"] = tr(
+            "exchanges.not_ready_reason",
+            locale=loc,
+            venue=edition.display_name,
+            fields=fields_txt,
+            modes=modes_txt,
         )
     return payload
 

@@ -88,11 +88,13 @@ class StalePathClockTest(unittest.TestCase):
                           "不可判定 ⇒ None（0 会被读成「刚刚还在」）")
 
     def test_last_success_and_attempted_at_are_distinguishable(self):
+        from astra_backend.time_utils import parse_instant
         out = self._run(clock=time.time() - 5.0)
         health = out["data_health"]
         self.assertEqual(health["last_success_at"], "2026-09-21 10:00:00 (北京时间)")
         self.assertNotEqual(health["attempted_at"], health["last_success_at"])
-        self.assertTrue(health["attempted_at"].endswith("(北京时间)"))
+        self.assertIsNotNone(parse_instant(health["attempted_at"]))
+        self.assertRegex(health["attempted_at"], r"(Z|[+-]\d{2}:\d{2})$")
 
     def test_not_ready_variant_carries_the_human_message(self):
         out = self._run(not_ready=True)

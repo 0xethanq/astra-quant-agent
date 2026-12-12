@@ -6,6 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from astra_backend.audit import record as audit_record
 from astra_backend.client_ip import client_ip as resolve_client_ip, user_agent as resolve_user_agent
 from astra_backend import login_guard
+from astra_backend.i18n import http_error, request_locale
 from astra_backend.dependencies import (
     app_attr, get_auth_store, current_admin, require_superadmin,
 )
@@ -26,11 +27,12 @@ def admin_auth_status() -> dict[str, Any]:
 
 
 @router.post("/api/v1/admin/auth/init")
-def admin_auth_init(request: Request, payload: AdminLoginRequest) -> dict[str, Any]:
+def admin_auth_init(request: Request, payload: AdminLoginRequest, accept_language: str | None = Header(default=None)) -> dict[str, Any]:
     """首次部署初始化：当且仅当数据库内没有任何管理员时，允许创建第一个超级管理员。"""
+    loc = request_locale(request, accept_language=accept_language)
     auth_store = get_auth_store()
     if auth_store.has_users():
-        raise HTTPException(status_code=403, detail="系统已被初始化，禁止重复初始化")
+        raise http_error(403, "auth.already_initialized", locale=loc)
     ip = resolve_client_ip(request)
     ua = resolve_user_agent(request)
     rec_audit = app_attr("audit_record", audit_record)
@@ -46,7 +48,8 @@ def admin_auth_init(request: Request, payload: AdminLoginRequest) -> dict[str, A
 
 @router.post("/api/v1/admin/login", include_in_schema=False)
 @router.post("/api/v1/admin/auth/login")
-def admin_login(request: Request, payload: AdminLoginRequest) -> dict[str, Any]:
+def admin_login(request: Request, payload: AdminLoginRequest, accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(request, accept_language=accept_language)
     ip = resolve_client_ip(request)
     ua = resolve_user_agent(request)
     rec_audit = app_attr("audit_record", audit_record)
@@ -55,10 +58,12 @@ def admin_login(request: Request, payload: AdminLoginRequest) -> dict[str, Any]:
     if not allowed:
         rec_audit("admin.login", "rate_limited", {"username": payload.username, "ip": ip},
                   ip=ip, user_agent=ua)
-        raise HTTPException(
-            status_code=429,
-            detail=f"该来源 IP 登录过于频繁，请 {retry_after} 秒后重试",
+        raise http_error(
+            429,
+            "auth.rate_limited",
+            locale=loc,
             headers={"Retry-After": str(retry_after)},
+            retry_after=retry_after,
         )
 
     login_guard.note_attempt(ip)
@@ -88,10 +93,11 @@ def admin_logout(request: Request, x_astra_session: str | None = Header(default=
 
 
 @router.get("/api/v1/admin/auth/me")
-def admin_me(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def admin_me(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     user = current_admin(x_astra_session, None)
     if user.get("role") == "legacy":
-        raise HTTPException(status_code=401, detail="请使用管理员账号密码登录")
+        raise http_error(401, "auth.password_login_required", locale=loc)
     return {"user": user}
 
 
@@ -127,12 +133,13 @@ def update_admin_enabled(user_id: int, payload: AdminEnabledRequest, x_astra_ses
 
 
 @router.post("/api/v1/admin/users/{user_id}/unlock")
-def unlock_admin_user(user_id: int, payload: AdminUnlockRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def unlock_admin_user(user_id: int, payload: AdminUnlockRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     actor = require_superadmin(x_astra_session)
     rec_audit = app_attr("audit_record", audit_record)
     expected = f"UNLOCK ADMIN {user_id}"
     if payload.confirmation.strip().upper() != expected:
-        raise HTTPException(status_code=400, detail=f"确认短语必须精确为：{expected}")
+        raise http_error(400, "auth.unlock_phrase", locale=loc, expected=expected)
     auth_store = get_auth_store()
     try:
         auth_store.unlock_user(user_id)
@@ -143,16 +150,17 @@ def unlock_admin_user(user_id: int, payload: AdminUnlockRequest, x_astra_session
 
 
 @router.put("/api/v1/admin/users/{user_id}/password")
-def update_admin_password(user_id: int, payload: AdminPasswordRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def update_admin_password(user_id: int, payload: AdminPasswordRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     actor = current_admin(x_astra_session, None)
     rec_audit = app_attr("audit_record", audit_record)
     auth_store = get_auth_store()
     if actor.get("role") == "legacy":
-        raise HTTPException(status_code=401, detail="请使用管理员账号密码登录")
+        raise http_error(401, "auth.password_login_required", locale=loc)
     if actor["id"] != user_id and actor["role"] != "superadmin":
-        raise HTTPException(status_code=403, detail="只能修改自己的密码")
+        raise http_error(403, "auth.self_password_only", locale=loc)
     if actor["id"] == user_id and not auth_store.verify_password(actor["id"], payload.current_password):
-        raise HTTPException(status_code=403, detail="当前密码不正确")
+        raise http_error(403, "auth.invalid_current_password", locale=loc)
     try:
         auth_store.change_password(user_id, payload.new_password)
     except ValueError as exc:

@@ -343,6 +343,8 @@ class BackupVerifyRequest(BaseModel):
 class ChannelToggleRequest(BaseModel):
     enabled: bool
     webhook_url: str | None = None
+    discord_webhook: str | None = None
+    slack_webhook: str | None = None
     wechat_webhook: str | None = None
     feishu_webhook: str | None = None
     feishu_secret: str | None = None
@@ -367,6 +369,10 @@ class BackupMethodsUpdate(BaseModel):
 class NotificationConfigUpdate(BaseModel):
     webhook_enabled: bool = False
     webhook_url: str = ""
+    discord_enabled: bool = False
+    discord_webhook: str = ""
+    slack_enabled: bool = False
+    slack_webhook: str = ""
     wechat_enabled: bool = False
     wechat_webhook: str = ""
     feishu_enabled: bool = False
@@ -392,12 +398,13 @@ class QQOpenIDCaptureStartRequest(BaseModel):
 
 
 class NotificationTestRequest(BaseModel):
-    channel: str = Field(pattern=r"^(webhook|wechat|telegram|qq|feishu|dingtalk)$")
+    channel: str = Field(pattern=r"^(webhook|discord|slack|wechat|telegram|qq|feishu|dingtalk)$")
     confirmation: str = ""
 
 
 class NotificationScheduleUpdate(BaseModel):
     briefing_times: list[str] = Field(min_length=1, max_length=6)
+    timezone: str | None = Field(default=None, max_length=64)
 
 
 class TradingSessionWindow(BaseModel):
@@ -415,6 +422,7 @@ class TradingSessionUpdate(BaseModel):
     """
     enabled: bool = False
     mode_outside: str = Field(default="manage_only", max_length=16)
+    timezone: str | None = Field(default=None, max_length=64)
     windows: list[TradingSessionWindow] = Field(default_factory=list, max_length=12)
 
 

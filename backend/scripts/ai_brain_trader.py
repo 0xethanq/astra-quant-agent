@@ -128,7 +128,8 @@ def read_cycle_health() -> dict:
 def _record_cycle_health(status: str, reason: str = "") -> None:
     """持久化跨轮 AI 调用健康状态至 `data/ai_health.json`，连续失败时触发状态降级与告警。"""
     prev = read_cycle_health()
-    now_iso = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).isoformat()
+    from astra_backend.time_utils import now_business_iso
+    now_iso = now_business_iso()
     if status == "ok":
         payload = {
             "last_status": "ok", "last_at": now_iso, "consecutive_failures": 0,
@@ -604,6 +605,59 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
             "绝不允许通过压缩止损距离或降低盈亏比来迁就资金规模。"
             f"若某标的在当前余额下无法同时满足最小下单量、止损呼吸空间与 R:R≥{rc.MIN_RISK_REWARD_RATIO:.1f}，该标的必须输出 WAIT 并说明资金不匹配。"
         )
+    if str(os.environ.get("ASTRA_AI_LOCALE") or "").strip().lower().startswith("en"):
+        _asset_cap_en = (
+            f"min({rc.MAX_SINGLE_ASSET_MARGIN:g} hard cap, {rc.SINGLE_ASSET_EQUITY_RATIO:.0%} equity)"
+            if rc.MAX_SINGLE_ASSET_MARGIN and rc.MAX_SINGLE_ASSET_MARGIN > 0
+            else f"{rc.SINGLE_ASSET_EQUITY_RATIO:.0%} equity (unbounded proportional)"
+        )
+        _daily_en = (
+            f"min({rc.MAX_DAILY_LOSS_USDT:g} hard cap, {rc.DAILY_LOSS_EQUITY_RATIO:.0%} equity)"
+            if _daily_stop < round(max(_eq * rc.DAILY_LOSS_EQUITY_RATIO, 1.0), 2)
+            else f"{rc.DAILY_LOSS_EQUITY_RATIO:.0%} equity"
+        )
+        _pyramid_en = (
+            "- Scale-In Pyramiding: DISABLED (max scale-ins 0; open positions allow HOLD/UPDATE_SL/CLOSE_MARKET only)\n"
+            if rc.MAX_SCALE_IN_COUNT <= 0 else
+            f"- Scale-In Pyramiding: max {rc.MAX_SCALE_IN_COUNT}x · base PnL >= {rc.MIN_SCALE_IN_PROFIT_RATIO:.1%} & at breakeven · confidence >= {rc.MIN_SCALE_IN_CONFIDENCE:g}%\n"
+        )
+        _scale_en = (
+            f"- Scale-Out Partial TP: ENABLED (at +{rc.SCALE_OUT_TRIGGER_ATR:g}x ATR, realize {rc.SCALE_OUT_RATIO:.0%} and move SL to breakeven)\n"
+            if rc.SCALE_OUT_ENABLED and not chandelier_enabled else
+            "- Scale-Out Partial TP: DISABLED (trail full size via OCO / ratchet)\n"
+        )
+        _en_text = (
+            f"[Current Cycle Risk Budget | Derived dynamically from available equity {_eq:.2f} USDT; never assume fixed dollar limits]:\n"
+            f"- Standard Single-Order Margin: {_m_lo} ~ {_m_hi} USDT (3%~{_regular_hi_ratio:.0%} equity)\n"
+            f"- High-Conviction Margin Cap: {round(_m_strong_cap, 2)} USDT\n"
+            f"- Single-Asset Cumulative Margin Cap: {_asset_cap} USDT ({_asset_cap_en}, execution-clamped)\n"
+            f"- Max Loss per Trade: 1.0R ({round(_eq * rc.RISK_PER_TRADE_EQUITY_RATIO, 2)} USDT base; initial leg <= {rc.max_initial_entry_risk_r():g}R)\n"
+            f"- Daily Loss Circuit Breaker: -{_daily_stop} USDT ({_daily_en}, execution-clamped)\n"
+            f"- Max Positions: {same_side_slots} same-side / {total_slots} concurrent (including pending open orders)\n"
+            f"- Time Stop Horizon: {rc.TIME_STOP_HOURS:g} hours (triggers when favorable excursion <= {rc.TIME_STOP_ATR_BAND:g}x ATR)\n"
+            f"- Leverage Range: {rc.MIN_LEVERAGE:g}x ~ {rc.MAX_LEVERAGE:g}x (execution-clamped)\n"
+            f"- Minimum R:R Floor: {rc.MIN_RISK_REWARD_RATIO:.1f} (target {max(1.5, float(rc.MIN_RISK_REWARD_RATIO or 0.0)):.1f} ~ {rc.MAX_RISK_REWARD_RATIO:.1f})\n"
+            f"- SL / TP Width Baseline: SL {rc.STOP_LOSS_ATR_MULT:g}x 1H ATR (floor >= {min_stop_atr:g}x ATR), max TP <= {rc.MAX_TAKE_PROFIT_ATR:g}x 1H ATR\n"
+            f"- Minimum Entry Confidence Gate: {rc.MIN_ENTRY_CONFIDENCE:g}% (calibration band {float(rc.MIN_ENTRY_CONFIDENCE or 0.0):.0f}%~{float(rc.MIN_ENTRY_CONFIDENCE or 0.0) + 8.0:.0f}%)\n"
+            + _pyramid_en
+            + _scale_en
+            + f"- Cooldowns: post-stop {rc.STOP_COOLDOWN_MINUTES}m · reverse-whipsaw {int(param('ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES') or 0)}m\n"
+            f"- Portfolio Risk Limits: sum open_risk_R <= {rc.MAX_PORTFOLIO_OPEN_RISK_R:g}R | correlated sqrt(r^T Sigma r) <= {rc.MAX_CORRELATED_RISK_R:g}R\n"
+            f"- Counter-4H Rule: confidence >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}% & scale {rc.COUNTER_4H_RISK_SCALE:g}x\n"
+            f"- Adverse Funding Hard Gate: |funding| > {param('ASTRA_MAX_ADVERSE_FUNDING_PCT'):.3%}/8h blocks counter-funding entries\n"
+            f"- Limit TTL: {rc.LIMIT_ORDER_TTL_MINUTES}m / drift > {rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR\n"
+            f"- 4H Chandelier Exit: {'ENABLED' if chandelier_enabled else 'DISABLED (1H ratchet)'}"
+        )
+        if tiers:
+            _en_text += "\n- Confidence Tiers: " + " | ".join(
+                f"{row.get('name', 'tier')}>={row.get('min_confidence', 0)}%" for row in tiers
+            )
+        if _eq < 200.0:
+            _en_text += (
+                "\n- Small-Account Notice: available balance is small vs some min contract notionals; "
+                f"pick instruments fitting R:R >= {rc.MIN_RISK_REWARD_RATIO:.1f} cleanly or output WAIT without shrinking stops."
+            )
+        return _en_text
     return text
 
 
@@ -808,9 +862,10 @@ def execute_batch_ai_brain_cycle(
         _record_cycle_health("failed", "CPA API Key 未配置")
         return None
 
-    tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-    now_bj = datetime.datetime.now(tz_bj)
-    time_str = now_bj.strftime("%Y-%m-%d %H:%M:%S")
+    from astra_backend.time_utils import get_business_timezone
+    tz_biz = get_business_timezone()
+    now_bj = datetime.datetime.now(tz_biz)
+    time_str = now_bj.isoformat(timespec="seconds")
 
     # Capture immutable Policy Snapshot at start of decision cycle
     (policy_hash, policy_snapshot, policy_summary, policy_version) = capture_policy_snapshot(

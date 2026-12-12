@@ -44,7 +44,7 @@ class LoadTests(_Base):
         self.assertFalse(got["enabled"], "默认必须是「未启用」⇒ 部署后行为逐位不变")
         self.assertEqual(got["mode_outside"], "manage_only")
         self.assertEqual(got["windows"], [])
-        self.assertEqual(got["timezone"], "Asia/Shanghai")
+        self.assertEqual(got["timezone"], TS.get_business_timezone_name())
 
     def test_default_never_raises_even_when_the_backend_is_imported_bare(self):
         """`DEFAULT_SESSION` 的 try/except 兜底：独立运行/极早期 import 也不能炸。"""

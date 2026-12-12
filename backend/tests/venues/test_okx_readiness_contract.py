@@ -103,7 +103,7 @@ class OKXReadinessContractTests(unittest.TestCase):
                         json={'close_token': token, 'confirmation': 'CLOSE DEMO BTC-USDT-SWAP LONG 1',
                               'admin_password': 'FakeAdminPassword123'})
                     self.assertEqual(response.status_code, 503, response.text)
-                    self.assertIn('API Key', response.json()['detail'])
+                    self.assertIn('api key', response.json()['detail'].lower())
                     self.assertIs(trade._INTENTS[token], intent)
                     snapshot = self.client.get('/api/v1/admin/okx/account-snapshot', headers=self.headers)
                     self.assertEqual(snapshot.status_code, 503, snapshot.text)

@@ -116,7 +116,9 @@ test('数据匹配用的中文（正则 / includes）必须保留，不得被"�
   // 反向守卫：这些是解析**后端中文值**的判据，改成英文会导致匹配失败。
   // 若哪天有人"为了 i18n"把它们清了，本断言会立刻翻红。
   const dirTag = readFileSync(path.join(SRC, 'components/base/DirTag.vue'), 'utf8');
-  assert.match(dirTag, /d === '多'/, "DirTag 的方向匹配被改掉了（后端用中文方向）");
+  const ledgerFmt = readFileSync(path.join(SRC, 'utils/ledgerFormat.ts'), 'utf8');
+  assert.match(dirTag, /normalizeSideCode/, 'DirTag 必须委托 normalizeSideCode 解析方向');
+  assert.match(ledgerFmt, /\/多\/\.test/, "normalizeSideCode 的多头中文兼容匹配被改掉了（历史台账用中文方向）");
   const levels = readFileSync(path.join(SRC, 'components/dashboard/chartLiveLevels.ts'), 'utf8');
   assert.match(levels, /includes\('空'\)/, 'chartLiveLevels 的空头方向匹配被改掉了（后端用中文方向）');
 });

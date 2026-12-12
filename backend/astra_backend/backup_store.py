@@ -11,9 +11,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from astra_backend.time_utils import (
+    BJ_TZ as _CORE_BJ_TZ,
+    get_business_timezone_name,
+    now_business_iso,
+    validate_timezone_name,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_FILE = ROOT / "data" / "backup_methods.json"
-BJ_TZ = timezone(timedelta(hours=8))
+BJ_TZ = _CORE_BJ_TZ
 MAX_JOBS = 12
 ALLOWED_SCOPES = {"data", "scripts", "dashboard", "astra_backend", "astra_gateway", "tests", "recovery_guide", "agent_profile", "root_configs"}
 ALLOWED_TARGETS = {"baidu", "local", "s3", "oss", "webdav", "aliyundrive", "quark"}
@@ -32,17 +39,17 @@ ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
 
 
 def _now() -> str:
-    return datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    return now_business_iso()
 
 
 def _default_job() -> dict[str, Any]:
     return {
         "id": "nightly-default",
         "name": "每日全系统灾备",
-        "description": "兼容原北京时间 02:00 灾备流程。",
+        "description": "Scheduled daily system backup job.",
         "enabled": True,
         "schedule_times": ["02:00"],
-        "timezone": "Asia/Shanghai",
+        "timezone": get_business_timezone_name(),
         "scope": ["data", "scripts", "dashboard", "astra_backend", "astra_gateway", "recovery_guide", "agent_profile"],
         "exclude": list(DEFAULT_EXCLUDES),
         "pre_backup_sync": True,
@@ -51,7 +58,6 @@ def _default_job() -> dict[str, Any]:
         "encryption": {"enabled": False, "key_env": "ASTRA_BACKUP_ENCRYPTION_KEY"},
         "sqlite": {"enabled": False, "retention": 7},
         "targets": [
-            {"id": "baidu-default", "type": "baidu", "enabled": False, "remote_path": "ASTRA_Backups", "retention": 0, "retries": 3, "auth_mode": "bypy"},
             {"id": "local-default", "type": "local", "enabled": True, "path": "backups/local", "retention": 3, "retries": 1},
         ],
         "cleanup_local_on_success": True,
@@ -126,7 +132,11 @@ def _normalize_job(raw: dict[str, Any]) -> dict[str, Any]:
     base["name"] = str(raw.get("name") or "自定义灾备任务").strip()[:80]
     base["description"] = str(raw.get("description") or "").strip()[:300]
     base["enabled"] = bool(raw.get("enabled", True))
-    base["timezone"] = "Asia/Shanghai"
+    raw_tz = str(raw.get("timezone") or "").strip()
+    try:
+        base["timezone"] = validate_timezone_name(raw_tz) if raw_tz else get_business_timezone_name()
+    except ValueError:
+        base["timezone"] = get_business_timezone_name()
     times = raw.get("schedule_times") if isinstance(raw.get("schedule_times"), list) else [raw.get("schedule_time", "02:00")]
     base["schedule_times"] = sorted(set(str(x) for x in times if TIME_RE.fullmatch(str(x)))) or ["02:00"]
     base["scope"] = [str(x) for x in raw.get("scope", base["scope"]) if str(x) in ALLOWED_SCOPES]
@@ -163,6 +173,10 @@ def _migrate(raw: dict[str, Any]) -> dict[str, Any]:
     for key in methods:
         if isinstance(raw.get(key), dict):
             methods[key].update(raw[key])
+    # Legacy v1 payloads may still carry the Baidu switch; the factory default is
+    # local-only, so materialise the deprecated target on demand for migration.
+    if isinstance(raw.get("baidu"), dict) and not any(t["type"] == "baidu" for t in job["targets"]):
+        job["targets"].append(_normalize_target({"id": "baidu-legacy", "type": "baidu", "enabled": False}))
     job["sqlite"] = {"enabled": bool(methods["sqlite"]["enabled"]), "retention": int(methods["sqlite"]["retention"])}
     for target in job["targets"]:
         old = methods[target["type"]]
@@ -379,6 +393,10 @@ def save_backup_methods(methods: dict[str, Any]) -> None:
     targets = {x["type"]: x for x in job["targets"]}
     for target_type in ("baidu", "local"):
         if target_type in methods:
+            if target_type not in targets:
+                targets[target_type] = _normalize_target({
+                    "id": f"{target_type}-legacy", "type": target_type, "enabled": False,
+                })
             targets[target_type]["enabled"] = bool(methods[target_type].get("enabled", targets[target_type]["enabled"]))
             targets[target_type]["retention"] = max(0, min(int(methods[target_type].get("retention", targets[target_type]["retention"])), 365))
     if "sqlite" in methods:

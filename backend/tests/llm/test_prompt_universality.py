@@ -104,9 +104,10 @@ class PromptUniversalityTests(unittest.TestCase):
         construct_full_market_prompt([], "无", [], [], "2026-09-07 21:00:00",
                                      usdt_available=80.0, runtime_context_out=ctx)
         self.assertIn("risk_budget", ctx)
+        from scripts import risk_constants as rc
         self.assertIn("2.4", ctx["risk_budget"])      # 80U * 3%
-        self.assertIn("9.6", ctx["risk_budget"])      # 80U * 12%
-        self.assertIn("-4.0 USDT", ctx["risk_budget"])  # 80U * 5% 日亏熔断
+        self.assertIn(f"{round(80.0 * float(rc.MAX_MARGIN_EQUITY_RATIO), 2):g}", ctx["risk_budget"])
+        self.assertIn(f"-{rc.effective_daily_loss_limit(80.0):.1f} USDT", ctx["risk_budget"])
         self.assertIn("小资金账户提示", ctx["risk_budget"])
 
     def test_risk_budget_missing_context_fails_loud(self):
@@ -153,9 +154,12 @@ class PromptUniversalityTests(unittest.TestCase):
 class AdaptiveRiskLimitTests(unittest.TestCase):
     def test_small_account_daily_loss_limit_is_tighter_than_absolute_cap(self):
         import ai_factor_trader as aft
+        import risk_constants as rc
         self.assertLess(aft.effective_daily_loss_limit(80.0), aft.MAX_DAILY_LOSS_USDT)
-        self.assertAlmostEqual(aft.effective_daily_loss_limit(80.0), 4.0, places=2)
-        self.assertAlmostEqual(aft.effective_single_asset_margin(80.0), 24.0, places=2)
+        self.assertAlmostEqual(aft.effective_daily_loss_limit(80.0),
+                               rc.effective_daily_loss_limit(80.0), places=2)
+        self.assertAlmostEqual(aft.effective_single_asset_margin(80.0),
+                               rc.effective_single_asset_margin(80.0), places=2)
 
     def test_large_account_keeps_legacy_absolute_caps(self):
         import ai_factor_trader as aft

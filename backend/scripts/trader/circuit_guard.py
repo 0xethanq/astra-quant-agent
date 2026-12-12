@@ -83,11 +83,12 @@ def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_f
         # 当日亏损限额由独立风险闸门按当前资金环境聚合校验
         try:
             from astra_backend.execution.circuit_breaker import ledger_daily_closed_pnl
+            from astra_backend.time_utils import get_business_timezone
 
             with open(ledger_json_file, "r", encoding="utf-8") as f:
                 ledger = json.load(f)
-            tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-            today_str = datetime.datetime.now(tz_bj).strftime("%Y-%m-%d")
+            tz_biz = get_business_timezone()
+            today_str = datetime.datetime.now(tz_biz).strftime("%Y-%m-%d")
             # 按 current_environment.mode 过滤资金环境，避免 demo 与 live 盈亏混算
             try:
                 _mode = str(current_environment().mode or "")

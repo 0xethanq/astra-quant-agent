@@ -31,11 +31,9 @@ import scripts.sync_web_data as swd  # noqa: E402
 
 
 def _today():
-    """`generate_trading_data` 的 `today_str` 取自**当前北京时间** ⇒ 夹具不能写死日期，
-    否则台账兜底分支恒不匹配（本刀在此自伤过一次：9 条用例连锁假红）。"""
-    import datetime
-    tz = datetime.timezone(datetime.timedelta(hours=8))
-    return datetime.datetime.now(tz).strftime("%Y-%m-%d")
+    """`generate_trading_data` 的 `today_str` 取自**当前配置业务时区** ⇒ 夹具使用同源 `now_business_day()`。"""
+    from astra_backend.time_utils import now_business_day
+    return now_business_day()
 
 
 def _stamp(day=None):
@@ -44,7 +42,8 @@ def _stamp(day=None):
 
 def _ms(day=None):
     import datetime
-    tz = datetime.timezone(datetime.timedelta(hours=8))
+    from astra_backend.time_utils import get_business_timezone
+    tz = get_business_timezone()
     return int(datetime.datetime.strptime(_stamp(day), "%Y-%m-%d %H:%M:%S")
                .replace(tzinfo=tz).timestamp() * 1000)
 
@@ -457,9 +456,11 @@ class OutputShapeTests(_Sandbox, unittest.TestCase):
         self.assertTrue(out["auth"]["configured"])
         self.assertEqual(out["auth"]["fingerprint"], "FP")
 
-    def test_the_timestamp_uses_beijing_time(self):
+    def test_the_timestamp_uses_explicit_offset(self):
+        from astra_backend.time_utils import parse_instant
         out = self._run(balances=[])
-        self.assertIn("(北京时间)", out["timestamp"])
+        self.assertRegex(out["timestamp"], r"(Z|[+-]\d{2}:\d{2})$")
+        self.assertIsNotNone(parse_instant(out["timestamp"]))
 
     def test_the_disk_block_is_present(self):
         out = self._run(balances=[])

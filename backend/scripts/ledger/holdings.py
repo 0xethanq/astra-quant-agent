@@ -27,8 +27,15 @@ def format_holding_duration(*,
         open_time,
         tz_bj):
     try:
-        # 为解析出的 open_time 绑定北京时间时区，使两侧 aware datetime 对齐相减
-        t1 = datetime.datetime.strptime(open_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz_bj)
+        # 兼容历史墙上文本（按注入的 tz_bj 解释）与新的带 offset ISO-8601。
+        import datetime as _real_dt
+        raw = str(open_time or "").strip()
+        try:
+            t1 = _real_dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if t1.tzinfo is None:
+                t1 = t1.replace(tzinfo=tz_bj)
+        except ValueError:
+            t1 = datetime.datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz_bj)
         now_dt = datetime.datetime.now(tz_bj)
         dur_mins = int((now_dt - t1).total_seconds() / 60)
         duration_str = f"{dur_mins}分钟" if dur_mins < 60 else f"{dur_mins//60}时{dur_mins%60}分"

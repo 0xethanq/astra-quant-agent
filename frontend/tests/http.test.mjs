@@ -88,8 +88,8 @@ function stubFetch(impl) { globalThis.fetch = impl; }
 // ---------------- normalizeDetail ----------------
 console.log('normalizeDetail:');
 check('字符串 detail 原样', normalizeDetail({ detail: '出错了' }, 400) === '出错了');
-check('422 数组转中文', normalizeDetail({ detail: [{ loc: ['body', 'x'], msg: '必填' }] }, 422)
-      === 'x：必填');
+check('422 数组按默认英文拼接', normalizeDetail({ detail: [{ loc: ['body', 'x'], msg: '必填' }] }, 422)
+      === 'x: 必填');
 check('无 detail 回落 HTTP 状态', normalizeDetail({}, 500) === 'HTTP 500');
 check('message 兜底', normalizeDetail({ message: 'm' }, 400) === 'm');
 
@@ -121,7 +121,7 @@ stubFetch(async () => new Response('{}', { status: 401 }));
 let err = null;
 try { await http('/api/y'); } catch (e) { err = e; }
 check('抛 HttpError', err instanceof HttpError, String(err));
-check('文案=会话已过期', err && err.message === '会话已过期，请重新登录', err && err.message);
+check('文案=会话已过期(en)', err && err.message === 'Session expired, please sign in again', err && err.message);
 check('status=401', err && err.status === 401);
 check('触发了 logout()', __authStub.loggedOut === 1, String(__authStub.loggedOut));
 
@@ -140,7 +140,7 @@ stubFetch(async () => new Response(JSON.stringify({ detail: [{ loc: ['body', 'p'
 err = null;
 try { await http('/api/w'); } catch (e) { err = e; }
 check('422 → HttpError', err instanceof HttpError);
-check('422 文案= p：非法', err && err.message === 'p：非法', err && err.message);
+check('422 文案= p: 非法', err && err.message === 'p: 非法', err && err.message);
 check('422 status 保留', err && err.status === 422);
 
 // ---------------- 网络层失败（本刀修的那条漂移） ----------------
@@ -149,8 +149,14 @@ stubFetch(async () => { throw new TypeError('Failed to fetch'); });
 err = null;
 try { await http('/api/net'); } catch (e) { err = e; }
 check('抛的是 HttpError 而非裸 TypeError', err instanceof HttpError, String(err));
-check('文案=网络错误，请稍后重试', err && err.message === '网络错误，请稍后重试', err && err.message);
+check('文案=网络错误(en)', err && err.message === 'Network error, please retry later', err && err.message);
 check('status=0', err && err.status === 0);
+
+// ---------------- 语言切换 zh-CN 验证 ----------------
+const { useI18n } = await import(pathToFileURL(path.resolve('src/composables/useI18n.ts')).href);
+useI18n().setLocale('zh-CN');
+check('切换 zh-CN 后 422 使用中文冒号', normalizeDetail({ detail: [{ loc: ['body', 'x'], msg: '必填' }] }, 422) === 'x：必填');
+useI18n().setLocale('en-US');
 
 // ---------------- 空响应体 ----------------
 console.log('http() 空响应体:');

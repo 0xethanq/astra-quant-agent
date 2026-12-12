@@ -21,9 +21,10 @@ def record(action: str, status: str, detail: dict[str, Any] | None = None,
     """写入一条审计记录（包含客户端 `ip` 与 `user_agent` 来源追踪字段）。"""
     target = _audit_file()
     target.parent.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone(timedelta(hours=8)))
+    from astra_backend.time_utils import now_business
+    now = now_business()
     payload = {
-        "timestamp": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "timestamp": now.isoformat(timespec="seconds"),
         "action": action,
         "status": status,
         "detail": detail or {},

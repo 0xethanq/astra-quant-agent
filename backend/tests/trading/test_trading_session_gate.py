@@ -98,7 +98,8 @@ class ResolveSessionTest(unittest.TestCase):
         self.assertEqual(state["errors"], [])
 
     def test_in_window_is_full(self):
-        cfg = {"enabled": True, "windows": [{"days": [1], "start": "09:00", "end": "11:00"}]}
+        cfg = {"enabled": True, "timezone": "Asia/Shanghai",
+               "windows": [{"days": [1], "start": "09:00", "end": "11:00"}]}
         state = S.resolve_session(cfg, now_bj=at(2026, 9, 29, 10, 0))
         self.assertEqual(state["mode"], S.MODE_FULL)
         self.assertTrue(state["in_window"])
@@ -172,7 +173,8 @@ class FailOpenTest(unittest.TestCase):
 class CrossMidnightTest(unittest.TestCase):
     """跨午夜与星期掩码：`days` 指**窗口开始那天**。"""
 
-    CFG_MON = {"enabled": True, "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
+    CFG_MON = {"enabled": True, "timezone": "Asia/Shanghai",
+               "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
 
     def test_monday_evening_is_inside(self):
         state = S.resolve_session(self.CFG_MON, now_bj=MON_2300)
@@ -188,7 +190,8 @@ class CrossMidnightTest(unittest.TestCase):
         self.assertFalse(state["in_window"], "右开：04:00 整已不在窗口内")
 
     def test_start_is_inclusive(self):
-        cfg = {"enabled": True, "windows": [{"days": [0], "start": "21:30", "end": "23:00"}]}
+        cfg = {"enabled": True, "timezone": "Asia/Shanghai",
+               "windows": [{"days": [0], "start": "21:30", "end": "23:00"}]}
         self.assertTrue(S.resolve_session(cfg, now_bj=at(2026, 9, 28, 21, 30))["in_window"])
 
     def test_same_clock_time_on_a_non_mask_day_is_outside(self):
@@ -197,20 +200,22 @@ class CrossMidnightTest(unittest.TestCase):
         self.assertFalse(state["in_window"])
 
     def test_tuesday_mask_does_not_claim_the_monday_overnight_tail(self):
-        cfg = {"enabled": True, "windows": [{"days": [1], "start": "21:30", "end": "04:00"}]}
+        cfg = {"enabled": True, "timezone": "Asia/Shanghai",
+               "windows": [{"days": [1], "start": "21:30", "end": "04:00"}]}
         self.assertFalse(S.resolve_session(cfg, now_bj=TUE_0300)["in_window"],
                          "days=[1] 的跨午夜段从周二 21:30 起，不含周二凌晨")
         self.assertTrue(S.resolve_session(cfg, now_bj=at(2026, 9, 29, 22, 0))["in_window"])
         self.assertTrue(S.resolve_session(cfg, now_bj=at(2026, 9, 30, 2, 0))["in_window"])
 
     def test_days_empty_means_every_day_for_a_wrapping_window(self):
-        cfg = {"enabled": True, "windows": [{"days": [], "start": "21:30", "end": "04:00"}]}
+        cfg = {"enabled": True, "timezone": "Asia/Shanghai",
+               "windows": [{"days": [], "start": "21:30", "end": "04:00"}]}
         for moment in (MON_2300, TUE_0300, at(2026, 10, 3, 23, 0), at(2026, 10, 4, 1, 0)):
             with self.subTest(moment=moment):
                 self.assertTrue(S.resolve_session(cfg, now_bj=moment)["in_window"])
 
     def test_first_matching_window_wins(self):
-        cfg = {"enabled": True, "windows": [
+        cfg = {"enabled": True, "timezone": "Asia/Shanghai", "windows": [
             {"start": "09:00", "end": "11:00"},
             {"start": "10:00", "end": "12:00"},
         ]}
@@ -220,13 +225,15 @@ class CrossMidnightTest(unittest.TestCase):
 
 class NextChangeTest(unittest.TestCase):
     def test_inside_a_wrapping_window_the_next_change_is_its_end(self):
-        cfg = {"enabled": True, "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
+        cfg = {"enabled": True, "timezone": "Asia/Shanghai",
+               "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
         state = S.resolve_session(cfg, now_bj=MON_2300)
         self.assertEqual(state["next_change_bj"], "2026-09-29 04:00",
                          "跨午夜段的结束点在**次日**，不能被星期掩码过滤掉")
 
     def test_outside_the_window_the_next_change_is_its_start(self):
-        cfg = {"enabled": True, "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
+        cfg = {"enabled": True, "timezone": "Asia/Shanghai",
+               "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
         state = S.resolve_session(cfg, now_bj=TUE_1200)
         self.assertEqual(state["next_change_bj"], "2026-10-05 21:30")
 
@@ -269,15 +276,34 @@ class SummaryAndCoverageTest(unittest.TestCase):
 
 
 class NaiveAndForeignClockTest(unittest.TestCase):
-    def test_naive_now_is_treated_as_beijing(self):
+    def test_naive_now_uses_configured_session_timezone(self):
         naive = datetime.datetime(2026, 9, 28, 23, 0)
-        cfg = {"enabled": True, "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
+        cfg = {"enabled": True, "timezone": "Asia/Shanghai",
+               "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
         self.assertTrue(S.resolve_session(cfg, now_bj=naive)["in_window"])
 
-    def test_utc_now_is_converted_to_beijing(self):
-        utc = datetime.datetime(2026, 9, 28, 15, 0, tzinfo=datetime.timezone.utc)  # = 北京 23:00
-        cfg = {"enabled": True, "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
-        self.assertTrue(S.resolve_session(cfg, now_bj=utc)["in_window"])
+    def test_utc_now_is_converted_to_configured_timezone(self):
+        utc = datetime.datetime(2026, 9, 28, 15, 0, tzinfo=datetime.timezone.utc)  # = 23:00 Asia/Shanghai, 15:00 UTC
+        cfg_bj = {"enabled": True, "timezone": "Asia/Shanghai",
+                  "windows": [{"days": [0], "start": "21:30", "end": "04:00"}]}
+        self.assertTrue(S.resolve_session(cfg_bj, now_bj=utc)["in_window"])
+        cfg_utc = {"enabled": True,
+                   "windows": [{"days": [0], "start": "14:00", "end": "16:00"}]}
+        state_utc = S.resolve_session(cfg_utc, now_bj=utc)
+        self.assertEqual(state_utc["timezone"], "UTC")
+        self.assertTrue(state_utc["in_window"])
+
+    def test_us_eastern_dst_transitions_are_honored(self):
+        cfg_ny = {"enabled": True, "timezone": "America/New_York",
+                  "windows": [{"days": [0, 1, 2, 3, 4], "start": "09:30", "end": "16:00"}]}
+        # Summer EDT (-04:00): 13:30 UTC == 09:30 EDT (Mon 2026-07-06)
+        summer_open = datetime.datetime(2026, 7, 6, 13, 30, tzinfo=datetime.timezone.utc)
+        self.assertTrue(S.resolve_session(cfg_ny, now_bj=summer_open)["in_window"])
+        # Winter EST (-05:00): 14:29 UTC == 09:29 EST (outside), 14:30 UTC == 09:30 EST (inside)
+        winter_pre = datetime.datetime(2026, 1, 12, 14, 29, tzinfo=datetime.timezone.utc)
+        winter_open = datetime.datetime(2026, 1, 12, 14, 30, tzinfo=datetime.timezone.utc)
+        self.assertFalse(S.resolve_session(cfg_ny, now_bj=winter_pre)["in_window"])
+        self.assertTrue(S.resolve_session(cfg_ny, now_bj=winter_open)["in_window"])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ import os
 import shutil
 
 from astra_backend.dashboard_payload.readers import read_json, read_text
-from astra_backend.time_utils import beijing_text
+from astra_backend.time_utils import business_text
 
 __all__ = ["load_local_reads"]
 
@@ -39,8 +39,8 @@ def load_local_reads(report_file, snapshots_file, news_file, last_prompt_file, h
                 if isinstance(snaps, list):
                     # Filter strictly >= reset_time
                     for s in snaps:
-                        s_time = beijing_text(s.get("time"))
-                        if s_time and s_time >= beijing_text(reset_time_str):
+                        s_time = business_text(s.get("time"))
+                        if s_time and s_time >= business_text(reset_time_str):
                             t_eq = float(s.get("total_eq", s.get("equity", initial_capital_val)) or initial_capital_val)
                             pnl_v = round(t_eq - initial_capital_val, 2)
                             roi_v = round((pnl_v / initial_capital_val * 100), 2)
@@ -56,7 +56,7 @@ def load_local_reads(report_file, snapshots_file, news_file, last_prompt_file, h
 
     # Append live current point
     snapshots_list.append({
-        "time": timestamp_full.replace(" (北京时间)", ""),
+        "time": business_text(timestamp_full) or timestamp_full.replace(" (北京时间)", ""),
         "total_eq": round(total_eq, 2),
         "pnl": round(total_eq - initial_capital_val, 2),
         "roi": round((total_eq - initial_capital_val) / initial_capital_val * 100, 2)

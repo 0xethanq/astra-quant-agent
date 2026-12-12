@@ -13,8 +13,36 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-#: 唯一支持的时区（与 `astra_backend/schedule_store.py` 的 `timezone`、提示词时间戳同源）。
-BJ_TZ = datetime.timezone(datetime.timedelta(hours=8))
+try:
+    from astra_backend.time_utils import (
+        BJ_TZ as _CORE_BJ_TZ,
+        DEFAULT_BUSINESS_TIMEZONE,
+        get_business_timezone_name,
+        resolve_timezone,
+        validate_timezone_name,
+    )
+except ModuleNotFoundError:  # pragma: no cover - standalone fallback
+    _CORE_BJ_TZ = datetime.timezone(datetime.timedelta(hours=8))
+    DEFAULT_BUSINESS_TIMEZONE = "UTC"
+
+    def get_business_timezone_name() -> str:
+        return DEFAULT_BUSINESS_TIMEZONE
+
+    def validate_timezone_name(value: object) -> str:
+        text = str(value or "").strip()
+        if not text:
+            raise ValueError("empty timezone")
+        return text
+
+    def resolve_timezone(tz_name: Any = None) -> datetime.tzinfo:
+        if isinstance(tz_name, datetime.tzinfo):
+            return tz_name
+        if str(tz_name or "").strip().upper() == "UTC":
+            return datetime.timezone.utc
+        return _CORE_BJ_TZ
+
+#: 历史兼容性常量（默认解析回落使用可配业务时区）。
+BJ_TZ = _CORE_BJ_TZ
 
 MODE_FULL = "full"
 MODE_MANAGE_ONLY = "manage_only"
@@ -33,7 +61,7 @@ SLOTS_PER_DAY = 96
 DEFAULT_SESSION: dict[str, Any] = {
     "enabled": False,
     "mode_outside": MODE_MANAGE_ONLY,
-    "timezone": "Asia/Shanghai",
+    "timezone": DEFAULT_BUSINESS_TIMEZONE,
     "windows": [],
 }
 
@@ -140,10 +168,20 @@ def normalize_session(raw: Any) -> tuple[dict, list[str]]:
         mode = MODE_MANAGE_ONLY
     windows, window_errors = normalize_windows(raw.get("windows"))
     errors.extend(window_errors)
+    raw_tz = str(raw.get("timezone") or "").strip()
+    fallback_tz = get_business_timezone_name()
+    if raw_tz:
+        try:
+            tz_name = validate_timezone_name(raw_tz)
+        except ValueError:
+            errors.append(f"时区未知（{raw_tz!r}），已回落为 {fallback_tz}")
+            tz_name = fallback_tz
+    else:
+        tz_name = fallback_tz
     return {
         "enabled": bool(raw.get("enabled")),
         "mode_outside": mode,
-        "timezone": str(raw.get("timezone") or DEFAULT_SESSION["timezone"]),
+        "timezone": tz_name,
         "windows": windows,
     }, errors
 
@@ -174,13 +212,14 @@ def matched_window_index(windows: list[dict], now: datetime.datetime) -> int | N
     return None
 
 
-def next_change_bj(windows: list[dict], now: datetime.datetime, lookahead_days: int = 8) -> str:
-    """下一次时段边界（开始或结束）的北京时间 `YYYY-mm-dd HH:MM`；算不出返回空串。
+def next_change(windows: list[dict], now: datetime.datetime, lookahead_days: int = 8) -> str:
+    """下一次时段边界（开始或结束）的会话时区时间 `YYYY-mm-dd HH:MM`；算不出返回空串。
 
     候选点 = 未来 `lookahead_days` 天 × 每段两端。`offset` 从 -1 起：
     跨午夜时"今天凌晨的结束点"属于昨天的时段，算进去才不会把当天的边界漏掉。
     """
     candidates: list[datetime.datetime] = []
+    tz = now.tzinfo or BJ_TZ
     for window in windows:
         start = _parse_hhmm(window.get("start"))
         end = _parse_hhmm(window.get("end"))
@@ -191,16 +230,20 @@ def next_change_bj(windows: list[dict], now: datetime.datetime, lookahead_days: 
             day = (now + datetime.timedelta(days=offset)).date()
             if day.weekday() not in days:
                 continue
-            midnight = datetime.datetime.combine(day, datetime.time(0, 0), tzinfo=BJ_TZ)
-            moments = [midnight + datetime.timedelta(minutes=start)]
-            # ⚠️ 跨午夜时结束点落在**次日**（`days` 指的是开始那天）——
-            # 若也按当天的星期过滤，`days=[0]` 的段会漏掉"周二 04:00 结束"这个边界。
-            moments.append(midnight + (datetime.timedelta(minutes=end) if start < end
-                                       else datetime.timedelta(days=1, minutes=end)))
-            for moment in moments:
+            start_moment = datetime.datetime.combine(
+                day, datetime.time(start // 60, start % 60), tzinfo=tz,
+            )
+            end_day = day if start < end else (day + datetime.timedelta(days=1))
+            end_moment = datetime.datetime.combine(
+                end_day, datetime.time(end // 60, end % 60), tzinfo=tz,
+            )
+            for moment in (start_moment, end_moment):
                 if moment > now:
                     candidates.append(moment)
     return min(candidates).strftime("%Y-%m-%d %H:%M") if candidates else ""
+
+
+next_change_bj = next_change
 
 
 def resolve_session(config: Any, now_bj: datetime.datetime | None = None,
@@ -208,14 +251,17 @@ def resolve_session(config: Any, now_bj: datetime.datetime | None = None,
     """时段闸门判定（**绝不抛异常**）。返回可直接渲染进日志/披露/接口的状态字典。
 
     键：`enabled` / `restricted` / `mode` / `in_window` / `matched_index` / `reason` /
-    `next_change_bj` / `window_count` / `errors`。
+    `timezone` / `next_change` / `next_change_bj` / `window_count` / `errors`。
     """
     normalized, errors = normalize_session(config)
-    now = now_bj or datetime.datetime.now(BJ_TZ)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=BJ_TZ)
+    tz_name = str(normalized["timezone"])
+    sess_tz = resolve_timezone(tz_name)
+    if now_bj is None:
+        now = datetime.datetime.now(datetime.timezone.utc).astimezone(sess_tz)
+    elif now_bj.tzinfo is None:
+        now = now_bj.replace(tzinfo=sess_tz)
     else:
-        now = now.astimezone(BJ_TZ)
+        now = now_bj.astimezone(sess_tz)
 
     enabled = bool(normalized["enabled"])
     mode_outside = str(normalized["mode_outside"])
@@ -238,6 +284,7 @@ def resolve_session(config: Any, now_bj: datetime.datetime | None = None,
     else:
         mode, reason = MODE_MANAGE_ONLY, "休市中（窗口外）：只做机械风控"
 
+    nxt = next_change(windows, now) if windows else ""
     return {
         "enabled": enabled,
         "restricted": mode != MODE_FULL,
@@ -245,7 +292,9 @@ def resolve_session(config: Any, now_bj: datetime.datetime | None = None,
         "in_window": in_window,
         "matched_index": matched,
         "reason": reason,
-        "next_change_bj": next_change_bj(windows, now) if windows else "",
+        "timezone": tz_name,
+        "next_change": nxt,
+        "next_change_bj": nxt,
         "window_count": len(windows),
         "errors": errors,
     }

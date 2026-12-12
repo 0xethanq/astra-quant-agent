@@ -10,8 +10,11 @@ from astra_backend.exchanges.base import canonical_base
 
 def _format_duration(open_time: str, close_time: str, datetime_mod) -> str:
     try:
-        t1 = datetime_mod.datetime.strptime(open_time, "%Y-%m-%d %H:%M:%S")
-        t2 = datetime_mod.datetime.strptime(close_time, "%Y-%m-%d %H:%M:%S")
+        from astra_backend.time_utils import parse_instant
+        t1 = parse_instant(open_time)
+        t2 = parse_instant(close_time)
+        if t1 is None or t2 is None:
+            raise ValueError("unparsable ledger timestamp")
         secs = int((t2 - t1).total_seconds())
         if secs < 0:
             return "--"

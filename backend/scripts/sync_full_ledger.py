@@ -18,6 +18,7 @@ if _REPO_ROOT not in sys.path:
 
 import scripts.okx_rest as okx_rest
 import scripts.okx_runtime as okx_runtime
+from astra_backend.time_utils import EPOCH_MS_THRESHOLD, parse_instant
 
 WORKSPACE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: ⚠️ `ASTRA_DATA_DIR` 是**测试沙箱专用环境变量**（由 tests/config_sandbox.isolate_config
@@ -358,7 +359,7 @@ def _holding_row(p, venue, *, env, trackers, tz_bj, allowed, council_by_inst,
     # Binance /positionRisk exposes updateTime via cTime; anchor to earlier tracker entryTs when present
     try:
         _tr_ets = float(t_info.get("entryTs") or 0.0)
-        if _tr_ets > 1e11:
+        if _tr_ets > EPOCH_MS_THRESHOLD:
             _tr_ets = _tr_ets / 1000.0
         if _tr_ets > 0 and (c_ts <= 0 or _tr_ets < c_ts):
             c_ts = _tr_ets
@@ -586,8 +587,10 @@ def build_lifecycle_ledger():
             if "is_scale_out_leg" not in _trade:
                 _trade["is_scale_out_leg"] = "首批分批止盈" in str(_trade.get("exit_reason") or "")
             try:
-                _t1 = datetime.datetime.strptime(str(_trade.get("open_time") or ""), "%Y-%m-%d %H:%M:%S")
-                _t2 = datetime.datetime.strptime(str(_trade.get("close_time") or ""), "%Y-%m-%d %H:%M:%S")
+                _t1 = parse_instant(_trade.get("open_time") or "")
+                _t2 = parse_instant(_trade.get("close_time") or "")
+                if _t1 is None or _t2 is None:
+                    raise ValueError("unparsable ledger timestamp")
                 _sec = int((_t2 - _t1).total_seconds())
                 if 0 < _sec < 60:
                     _trade["duration"] = f"{_sec}秒"
@@ -655,9 +658,10 @@ def build_lifecycle_ledger():
                 _r_inst = _canonical_base(_row.get("inst") or "")
                 _r_side = "long" if str(_row.get("side") or "") in ("多", "long") else "short"
                 try:
-                    _r_open_ts = datetime.datetime.strptime(
-                        str(_row.get("open_time") or ""), "%Y-%m-%d %H:%M:%S"
-                    ).replace(tzinfo=tz_bj).timestamp()
+                    _r_open_dt = parse_instant(_row.get("open_time") or "")
+                    if _r_open_dt is None:
+                        raise ValueError("unparsable open_time")
+                    _r_open_ts = _r_open_dt.timestamp()
                 except Exception:
                     continue
                 _best_intent = None
@@ -718,12 +722,12 @@ def build_lifecycle_ledger():
                     if _cs != _os:
                         continue
                     try:
-                        _c_open_ms = int(datetime.datetime.strptime(
-                            str(_ct.get("open_time") or ""), "%Y-%m-%d %H:%M:%S"
-                        ).replace(tzinfo=tz_bj).timestamp() * 1000)
-                        _c_close_ms = int(datetime.datetime.strptime(
-                            str(_ct.get("close_time") or ""), "%Y-%m-%d %H:%M:%S"
-                        ).replace(tzinfo=tz_bj).timestamp() * 1000)
+                        _c_open_dt = parse_instant(_ct.get("open_time") or "")
+                        _c_close_dt = parse_instant(_ct.get("close_time") or "")
+                        if _c_open_dt is None or _c_close_dt is None:
+                            raise ValueError("unparsable ledger timestamp")
+                        _c_open_ms = int(_c_open_dt.timestamp() * 1000)
+                        _c_close_ms = int(_c_close_dt.timestamp() * 1000)
                     except Exception:
                         continue
                     if abs(_c_open_ms - _o_ms) <= 30 * 60 * 1000 or (_o_ms <= _c_close_ms <= _o_ms + 48 * 3600 * 1000):
@@ -747,6 +751,9 @@ def build_lifecycle_ledger():
                     )
         except Exception:
             pass
+
+    from scripts.ledger.canonical import canonicalize_ledger_rows
+    canonicalize_ledger_rows(combined_trades)
 
     fd, tmp_path = tempfile.mkstemp(prefix=".ledger-", suffix=".tmp", dir=DATA_DIR)
     try:

@@ -23,6 +23,7 @@ import shutil
 import tempfile
 import unittest
 import uuid
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -154,7 +155,7 @@ class NormalizeJobTests(unittest.TestCase):
         out = BS._normalize_job({})
         self.assertTrue(out["id"].startswith("backup-"))
         self.assertEqual(out["name"], "自定义灾备任务")
-        self.assertEqual(out["timezone"], "Asia/Shanghai")
+        self.assertEqual(out["timezone"], BS.get_business_timezone_name())
         self.assertEqual(out["checksum"], "sha256")
 
 
@@ -183,7 +184,7 @@ class MigrateTests(unittest.TestCase):
     def test_v1_payload_ignores_non_dict_sections(self):
         out = BS._migrate({"baidu": "nope", "version": 1})
         targets = {t["type"]: t for t in out["jobs"][0]["targets"]}
-        self.assertFalse(targets["baidu"]["enabled"], "非 dict 的旧段不得覆盖默认值")
+        self.assertNotIn("baidu", targets, "非 dict 的旧段不得凭空造出百度目标（出厂默认仅本地）")
 
 
 class LoadTests(_StoreBase):
@@ -647,9 +648,11 @@ class LegacyMethodsTests(_StoreBase):
 
 
 class NowTests(unittest.TestCase):
-    def test_now_is_beijing_time_with_second_precision(self):
+    def test_now_is_offset_aware_iso_with_second_precision(self):
         stamp = BS._now()
-        self.assertRegex(stamp, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+        parsed = datetime.fromisoformat(stamp)
+        self.assertIsNotNone(parsed.tzinfo, "时间戳必须带显式 offset")
+        self.assertEqual(parsed.microsecond, 0)
 
     def test_default_job_ids_are_stable_and_unique_per_call(self):
         self.assertEqual(BS._default_job()["id"], "nightly-default")

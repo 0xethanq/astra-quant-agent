@@ -14,9 +14,8 @@ import sys
 import uuid
 from typing import Any, Callable
 
-# 分节标题解析（纯正则、无路径常量）。它**只**服务 `text_to_modules`，
-# 故随簇搬来；门面里那份同名副本已因"读点随函数一起搬走"而删除。
-_SECTION_RE = re.compile(r"(?m)(?=^={0,30}\s*【[^\n】]+】[^\n]*$)")
+# 分节标题解析（纯正则、无路径常量）。支持 `【...】`、`=== [...] ===` 与 `## ...`。
+_SECTION_RE = re.compile(r"(?m)(?=^(?:={0,30}\s*(?:【[^\n】]+】|\[[^\n\]]+\])[^\n]*|##\s+[^\n#][^\n]*)$)")
 
 #: 语义变量插槽的语法（与 `scripts/prompt_library.py::_VAR_RE` **同形**：
 #: 门面那份带 `ALLOWED_VARIABLES` 校验，本模块只做"这段文本带不带插槽"的结构判定，
@@ -64,6 +63,19 @@ def _module(module: dict[str, Any], index: int = 0, *,
     fallback_id = stable_base_module_id(title) if source == "base" else f"module-{uuid.uuid4().hex[:10]}"
     return {"id":str(module.get("id") or fallback_id)[:80],"title":title,"content":str(module.get("content") or "").strip()[:max_template_chars],"enabled":bool(module.get("enabled",True)),"locked":bool(module.get("locked",False)),"source":source}
 
+def _extract_section_title(first_line: str, fallback: str) -> str:
+    m_zh = re.search(r"【([^】]+)】", first_line)
+    if m_zh:
+        return m_zh.group(1)
+    m_en = re.match(r"^={0,30}\s*\[([^\]]+)\]", first_line)
+    if m_en:
+        return m_en.group(1).strip()
+    m_md = re.match(r"^##\s+(.+?)\s*$", first_line)
+    if m_md:
+        return m_md.group(1).strip()
+    return first_line or fallback
+
+
 def text_to_modules(text: str, source: str = "legacy", locked: bool = False, *,
                     max_template_chars: int) -> list[dict[str, Any]]:
     chunks=[chunk.strip() for chunk in _SECTION_RE.split(str(text or "")) if chunk.strip()]
@@ -71,7 +83,7 @@ def text_to_modules(text: str, source: str = "legacy", locked: bool = False, *,
     result=[]
     for i,chunk in enumerate(chunks):
         first=chunk.splitlines()[0].strip(" =") if chunk.splitlines() else f"模块 {i+1}"
-        title=(re.search(r"【([^】]+)】",first).group(1) if re.search(r"【([^】]+)】",first) else first)[:100]
+        title=_extract_section_title(first, f"模块 {i+1}")[:100]
         result.append(_module({"title":title,"content":chunk,"locked":locked,"source":source},i,
                           max_template_chars=max_template_chars))
     return result

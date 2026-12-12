@@ -11,6 +11,7 @@ from threading import Event, Thread
 
 from astra_backend.config import resolve_data_dir
 from astra_backend.file_locks import NonBlockingFileLock
+from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, business_text, now_business, timezone_offset_label
 from astra_gateway.channels import NotificationChannelAdapter
 from astra_gateway.publisher import DB_PATH
 from astra_gateway.scheduler import GatewayScheduler
@@ -47,13 +48,14 @@ def write_heartbeat(path: Path | None = None) -> bool:
             log(f"存活心跳写入失败（不影响调度，仅外部看护失效）: {type(exc).__name__}: {exc}")
         return False
 LOG_FILE = ROOT / "logs" / "astra_gateway.log"
-BJ_TZ = timezone(timedelta(hours=8))
+BJ_TZ = _CORE_BJ_TZ
 RUNNING = True
 
 
 def log(message: str) -> None:
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    now = now_business()
+    stamp = f"{now.strftime('%Y-%m-%d %H:%M:%S')} {timezone_offset_label(now)}"
     with LOG_FILE.open("a", encoding="utf-8") as handle:
         handle.write(f"[{stamp}] {message}\n")
 
@@ -106,8 +108,11 @@ def sanitize_message_content(text: str) -> str:
 
 def format_message(row: dict[str, object]) -> str:
     created = str(row.get("created_at", ""))
-    # Format cleaner timestamp if ISO format
-    if "T" in created:
+    if created.endswith("Z") or re.search(r"[+-]\d{2}:?\d{2}$", created):
+        formatted = business_text(created)
+        if formatted:
+            created = f"{formatted} {timezone_offset_label()}"
+    elif "T" in created:
         created = created.replace("T", " ")[:19]
     title = sanitize_message_content(str(row.get("title", "")).strip())
     body = sanitize_message_content(str(row.get("message", "")).strip())

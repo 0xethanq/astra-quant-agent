@@ -34,8 +34,7 @@ import path from 'node:path';
 const SRC = path.resolve(import.meta.dirname, '..', 'src');
 const CJK = /[\u4e00-\u9fff]/;
 
-/** 整页中文长文文档：正文中文化是一个**独立的产品决策**，不属本闸范围。 */
-const DOCS_PAGE = 'views/docs/DocsView.vue';
+const DOCS_PAGE = '';
 
 function sourceFiles(dir, out = []) {
   for (const n of readdirSync(dir)) {
@@ -110,12 +109,12 @@ export function messageCallChinese(code) {
   return [...new Set(out)];
 }
 
-test('模板文本节点里不得出现硬编码中文（DocsView 长文正文除外）', () => {
+test('模板文本节点里不得出现硬编码中文（含 DocsView）', () => {
   const bad = [];
 
   for (const file of sourceFiles(SRC)) {
     const rel = path.relative(SRC, file).replace(/\\/g, '/');
-    if (rel === DOCS_PAGE) continue; // 整页中文文档，单独决策
+    if (DOCS_PAGE && rel === DOCS_PAGE) continue;
     const raw = readFileSync(file, 'utf8');
     // ⚠️ 先剥 script/style 再取模板块：本仓有文件的**脚本注释里写着裸的 template 开标签**，
     //    贪婪正则会从那里起匹配，把注释文字当成模板文本（批 113 实测踩到）。

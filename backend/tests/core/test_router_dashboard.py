@@ -294,7 +294,7 @@ class EquityHistoryTests(_Base):
     def test_unparseable_close_time_rows_are_skipped_not_defaulted(self):
         self._write("account_initial_state.json", {"initial_capital": 100})
         self._write("trading_ledger.json", [self._ledger_row(pnl=50.0)])
-        self._start(mock.patch.object(A, "beijing_day", return_value=""))
+        self._start(mock.patch.object(A, "business_day", return_value=""))
         out = A.equity_history(days=5)
         self.assertEqual(out["days"][-1]["equity"], 100.0, "时点读不出来 ⇒ 不猜、不计入")
 
@@ -302,7 +302,7 @@ class EquityHistoryTests(_Base):
         self._write("account_initial_state.json", {"initial_capital": 100})
         self._write("trading_ledger.json", [self._ledger_row(pnl=50.0)])
         # earliest 看起来早于窗口起点但无法解析成日期 ⇒ 不得把 50 加进 base
-        self._start(mock.patch.object(A, "beijing_day", return_value="0000-99-99"))
+        self._start(mock.patch.object(A, "business_day", return_value="0000-99-99"))
         out = A.equity_history(days=5)
         self.assertNotIn("error", out)
         self.assertEqual(out["days"][-1]["equity"], 100.0)

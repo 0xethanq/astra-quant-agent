@@ -286,5 +286,97 @@ class CircuitBreakerUnknownStateTest(unittest.TestCase):
         self.assertIn('if not cb_active and not cb_info.get("unknown"):', src,
                       "陈旧回退路径也必须排除不可判（否则仍会写'偏多震荡'）")
 
+
+class GlobalNewsHarvesterTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp(prefix="test_news_global_")
+        self.cache_file = os.path.join(self.tmp_dir, "news_sentiment.json")
+        self.cb_file = os.path.join(self.tmp_dir, "circuit_breaker.json")
+        self._p1 = patch.object(harvester, "NEWS_CACHE_FILE", self.cache_file)
+        self._p2 = patch.object(harvester, "CIRCUIT_BREAKER_FILE", self.cb_file)
+        self._p3 = patch.dict(os.environ, {"ASTRA_NEWS_EVENT_DIR": self.tmp_dir})
+        self._p1.start()
+        self._p2.start()
+        self._p3.start()
+
+    def tearDown(self):
+        self._p3.stop()
+        self._p1.stop()
+        self._p2.stop()
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_global_macro_rss_parses_rss_and_atom(self):
+        rss_xml = b"""<?xml version="1.0"?><rss><channel><item>
+            <title>Fed holds benchmark rates steady amid inflation watch</title>
+            <link>https://www.federalreserve.gov/newsevents/pressreleases/monetary20260918a.htm</link>
+            <description>&lt;p&gt;FOMC statement released.&lt;/p&gt;</description>
+            <pubDate>Fri, 18 Sep 2026 18:00:00 +0000</pubDate>
+        </item></channel></rss>"""
+        atom_xml = b"""<?xml version="1.0" encoding="utf-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom"><entry>
+            <title>Treasury yields fall as CPI cools below forecast</title>
+            <link href="https://example.com/cpi"/>
+            <summary>US core inflation moderated.</summary>
+            <updated>2026-09-18T14:00:00Z</updated>
+        </entry></feed>"""
+
+        def _fake_urlopen(req, timeout=5):
+            url = getattr(req, "full_url", str(req))
+            m = MagicMock()
+            m.__enter__.return_value = m
+            if "federalreserve" in url:
+                m.read.return_value = rss_xml
+                return m
+            if "investing" in url:
+                m.read.return_value = atom_xml
+                return m
+            raise OSError("skip unused")
+
+        with patch.dict(os.environ, {"ASTRA_TIMEZONE": "America/New_York"}), \
+             patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            items = harvester.fetch_global_macro_rss_news(limit=10)
+        self.assertGreaterEqual(len(items), 2)
+        self.assertTrue(all(it["source_group"] == "macro_global" for it in items))
+        titles = [it["title"] for it in items]
+        self.assertTrue(any("Fed holds benchmark rates" in t for t in titles))
+        self.assertTrue(any("Treasury yields fall" in t for t in titles))
+
+    def test_en_locale_and_disabled_regional_cn_skip_cn_macro_feeds(self):
+        rss_macro = [{"id": "gm-1", "title": "Fed signals pause", "summary": "Macro",
+                      "cTime": "1789754400000", "platforms": ["Federal Reserve", "Global Macro"],
+                      "source_group": "macro_global", "importance": "mid", "coins": [], "url": "https://fed.gov/1"}]
+        called_urls = []
+
+        def _fake_urlopen(req, timeout=5):
+            called_urls.append(getattr(req, "full_url", str(req)))
+            raise OSError("network disabled")
+
+        with patch.dict(os.environ, {
+            "ASTRA_LOCALE": "en-US",
+            "ASTRA_NEWS_REGIONAL_CN": "0",
+            "ASTRA_TIMEZONE": "America/New_York",
+        }), patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            with patch.object(harvester, "fetch_global_macro_rss_news", return_value=rss_macro):
+                macro_items = harvester.fetch_jin10_macro_news(limit=10)
+                self.assertEqual(macro_items, rss_macro)
+                self.assertFalse(any("jin10" in u or "sina" in u or "awtmt" in u for u in called_urls))
+
+        with patch.dict(os.environ, {
+            "ASTRA_LOCALE": "en-US",
+            "ASTRA_NEWS_REGIONAL_CN": "0",
+            "ASTRA_TIMEZONE": "UTC",
+        }), patch.object(harvester, "fetch_okx_announcements", return_value=[]), \
+             patch.object(harvester, "fetch_crypto_rss_news", return_value=[]), \
+             patch.object(harvester, "fetch_jin10_macro_news", return_value=rss_macro), \
+             patch.object(harvester, "fetch_okx_rubik_sentiment", return_value={"ccy": "BTC", "label": "bullish", "sentiment_factor_score": 0.4}), \
+             patch.object(harvester, "load_instruments", return_value=[{"name": "BTC", "instId": "BTC-USDT-SWAP"}]):
+            payload = harvester.fetch_and_analyze_news_sentiment()
+        self.assertEqual(payload["sentiment_code"], "bullish")
+        self.assertEqual(payload["macro_sentiment"], "Bullish Lean")
+        self.assertIn("Global Macro RSS", payload["source_reason"])
+        self.assertFalse(payload["regional_cn_enabled"])
+        self.assertTrue(payload["latest_news"][0]["timestamp"].endswith("+00:00"))
+        self.assertEqual(payload["latest_news"][0]["source_group"], "macro_global")
+
 if __name__ == "__main__":
     unittest.main()

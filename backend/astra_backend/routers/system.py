@@ -18,6 +18,7 @@ from astra_backend.config import settings, refresh_settings
 from astra_backend.settings_store import update_env
 from astra_backend.account_baseline import load_account_baseline, update_initial_capital
 from astra_backend.audit import recent as recent_audit, record as audit_record
+from astra_backend.i18n import http_error, request_locale, resolve_locale, tr
 from astra_backend.dependencies import (
     ROOT, REPO_ROOT, DATA_DIR, SCRIPTS_DIR, STARTED_AT,
     app_attr, admin_auth, require_admin_header, require_superadmin, read_json,
@@ -53,10 +54,10 @@ def file_health(filename: str, expected_interval: int) -> dict[str, Any]:
     return {"name": filename, "exists": True, "age_seconds": age, "fresh": age <= expected_interval * 2, "bytes": path.stat().st_size}
 
 
-def log_tail(filename: str, lines: int = 30) -> str:
+def log_tail(filename: str, lines: int = 30, locale: str | None = None) -> str:
     path = ROOT / "logs" / filename
     if not path.exists():
-        return "暂无日志"
+        return tr("system.no_logs", locale=locale)
     return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-max(1, min(lines, 200)):])
 
 
@@ -76,17 +77,28 @@ def decision_summary() -> list[dict[str, Any]]:
     return result
 
 
-def get_admin_configuration() -> dict[str, str]:
+def get_admin_configuration(locale: str | None = None) -> dict[str, str]:
+    loc = resolve_locale(explicit=locale)
     baseline = load_account_baseline()
     try:
         llm_rt = get_active_llm_runtime()
-        model_name = llm_rt.get("model") or settings.llm_model or "默认主脑"
+        model_name = llm_rt.get("model") or settings.llm_model or tr("system.default_brain", locale=loc)
         effort = (llm_rt.get("reasoning_effort") or settings.llm_reasoning_effort or "HIGH").upper()
     except Exception:
-        model_name = settings.llm_model or "默认主脑"
+        model_name = settings.llm_model or tr("system.default_brain", locale=loc)
         effort = (settings.llm_reasoning_effort or "HIGH").upper()
 
-    has_notify = bool(settings.notification_webhook or getattr(settings, "qq_bot_app_id", None) or getattr(settings, "tg_bot_token", None) or getattr(settings, "wechat_webhook", None))
+    has_notify = any(
+        isinstance(val, str) and bool(val.strip())
+        for val in (
+            settings.notification_webhook,
+            getattr(settings, "qq_bot_app_id", None),
+            getattr(settings, "tg_bot_token", None),
+            getattr(settings, "wechat_webhook", None),
+            getattr(settings, "discord_webhook", None),
+            getattr(settings, "slack_webhook", None),
+        )
+    )
 
     pref_venue = "auto"
     try:
@@ -100,24 +112,40 @@ def get_admin_configuration() -> dict[str, str]:
     live_ok = bool(settings.okx_live_configured)
     demo_ok = bool(settings.okx_demo_configured)
     sim = bool(settings.okx_simulated)
+    if loc == "zh-CN":
+        return {
+            "交易场所与路由": f"{'模拟盘 DEMO' if sim else '实盘 LIVE'} · 选所模式: {pref_venue.upper()}",
+            f"{venue_label} 当前环境": "模拟盘 DEMO" if sim else "实盘 LIVE",
+            f"{venue_label} 实盘凭证": "已完整配置" if live_ok else "未配置",
+            f"{venue_label} 模拟盘凭证": "已配置" if demo_ok else "未配置",
+            "LLM 决策主脑": model_name,
+            "LLM 思考强度": effort,
+            "模型委员会": "加权共识机制 (ACTIVE)",
+            "物理拦截管线": "5大物理拦截器 (FAIL-CLOSED)",
+            "云端 OCO 覆盖": "100% 交易所云端挂载",
+            "初始本金基准": f"{baseline.get('initial_capital', 4061.04):,.2f} USDT",
+            "管理员系统": "账号密码 + 服务端会话" if admin_auth.has_users() else "尚未初始化",
+            "通知告警通道": "已配置多通道" if has_notify else "未配置",
+            "应急平仓机制": "一次性 Token 复核已就绪" if settings.manual_close_enabled else "已禁用",
+        }
     return {
-        "交易场所与路由": f"{'模拟盘 DEMO' if sim else '实盘 LIVE'} · 选所模式: {pref_venue.upper()}",
-        f"{venue_label} 当前环境": "模拟盘 DEMO" if sim else "实盘 LIVE",
-        f"{venue_label} 实盘凭证": "已完整配置" if live_ok else "未配置",
-        f"{venue_label} 模拟盘凭证": "已配置" if demo_ok else "未配置",
-        "LLM 决策主脑": model_name,
-        "LLM 思考强度": effort,
-        "模型委员会": "加权共识机制 (ACTIVE)",
-        "物理拦截管线": "5大物理拦截器 (FAIL-CLOSED)",
-        "云端 OCO 覆盖": "100% 交易所云端挂载",
-        "初始本金基准": f"{baseline.get('initial_capital', 4061.04):,.2f} USDT",
-        "管理员系统": "账号密码 + 服务端会话" if admin_auth.has_users() else "尚未初始化",
-        "通知告警通道": "已配置多通道" if has_notify else "未配置",
-        "应急平仓机制": "一次性 Token 复核已就绪" if settings.manual_close_enabled else "已禁用",
+        "Venue & Routing": f"{'DEMO (Simulated)' if sim else 'LIVE'} · Routing: {pref_venue.upper()}",
+        f"{venue_label} Environment": "DEMO (Simulated)" if sim else "LIVE",
+        f"{venue_label} Live Credentials": "Configured" if live_ok else "Not Configured",
+        f"{venue_label} Demo Credentials": "Configured" if demo_ok else "Not Configured",
+        "LLM Decision Brain": model_name,
+        "LLM Reasoning Effort": effort,
+        "Model Council": "Weighted Consensus (ACTIVE)",
+        "Risk Pipeline": "5-Gate Fail-Closed Pipeline (ACTIVE)",
+        "Cloud OCO Coverage": "100% Exchange Cloud OCO",
+        "Baseline Capital": f"{baseline.get('initial_capital', 4061.04):,.2f} USDT",
+        "Admin Auth": "Password + Server Session" if admin_auth.has_users() else "Not Initialized",
+        "Alert Notifications": "Configured" if has_notify else "Not Configured",
+        "Emergency Close": "One-Time Token Ready" if settings.manual_close_enabled else "Disabled",
     }
 
 
-def runtime_overview() -> dict[str, Any]:
+def runtime_overview(locale: str | None = None) -> dict[str, Any]:
     health_files = [
         file_health("ai_brain_decisions.json", 15 * 60),
         file_health("factor_library_snapshot.json", 60),
@@ -136,10 +164,11 @@ def runtime_overview() -> dict[str, Any]:
         if edition.requires_passphrase
         else bool(settings.okx_api_key and settings.okx_secret_key)
     )
+    config_payload = get_admin_configuration(locale) if locale is not None else get_admin_configuration()
     return {
         "service": {"version": __version__, "pid": os.getpid(), "uptime_seconds": int(time.time() - STARTED_AT)},
         "credentials": {edition.venue: venue_ready, "llm": bool(settings.llm_api_key)},
-        "configuration": get_admin_configuration(),
+        "configuration": config_payload,
         "data_health": health_payload,
         "decisions": decision_summary(),
         "trackers": len(positions_payload) if isinstance(positions_payload, dict) else 0,
@@ -243,7 +272,7 @@ def health() -> dict[str, Any]:
         "credentials": creds,
         "data_flow": {
             "llm_endpoint_host": _host or "NOT_CONFIGURED",
-            "note": "所有决策提示词（含持仓与权益）仅发送至该主机；系统不内置任何默认第三方中继。",
+            "note": tr("system.data_flow_note", locale=request_locale()),
         },
     }
 
@@ -265,10 +294,11 @@ def status() -> dict[str, Any]:
 
 
 @router.get("/api/v1/admin/overview")
-def admin_overview(x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def admin_overview(x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token)
-    return runtime_overview()
+    return runtime_overview(locale=loc)
 
 
 @router.get("/api/v1/admin/metrics")
@@ -306,10 +336,11 @@ def admin_audit(x_astra_admin_token: str | None = Header(default=None), limit: i
 
 
 @router.get("/api/v1/admin/runtime")
-def admin_runtime(x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def admin_runtime(x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
-    payload = runtime_overview()
+    payload = runtime_overview(locale=loc)
     raw_decisions = read_json("ai_brain_decisions.json", {})
     if isinstance(raw_decisions, dict):
         full_list = []
@@ -332,27 +363,29 @@ def admin_runtime(x_astra_admin_token: str | None = Header(default=None), x_astr
         _rt = get_active_llm_runtime()
         payload["llm_runtime"] = {
             "model": _rt.get("model", ""),
-            "provider_name": _rt.get("provider_name", "默认"),
+            "provider_name": _rt.get("provider_name") or tr("system.default_provider", locale=loc),
             "reasoning_effort": _rt.get("reasoning_effort", "high"),
             "api_format": _rt.get("api_format", "openai_chat"),
         }
     except Exception:
-        payload["llm_runtime"] = {"model": "", "provider_name": "默认", "reasoning_effort": "high", "api_format": "openai_chat"}
+        payload["llm_runtime"] = {"model": "", "provider_name": tr("system.default_provider", locale=loc), "reasoning_effort": "high", "api_format": "openai_chat"}
     return payload
 
 
 @router.get("/api/v1/admin/logs")
-def admin_logs(source: str = "trader", lines: int = 100, x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def admin_logs(source: str = "trader", lines: int = 100, x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token)
     if source not in ADMIN_LOG_SOURCES:
-        raise HTTPException(status_code=400, detail=f"日志来源仅支持：{', '.join(ADMIN_LOG_SOURCES)}")
+        raise http_error(400, "system.invalid_log_source", locale=loc, sources=", ".join(ADMIN_LOG_SOURCES))
     filename = resolve_backend_log_name(ROOT / "logs") if source == "backend" else ADMIN_LOG_SOURCES[source]
-    return {"source": source, "file": filename, "content": log_tail(filename, lines)}
+    return {"source": source, "file": filename, "content": log_tail(filename, lines, locale=loc)}
 
 
 @router.get("/api/v1/admin/config")
-def admin_config(x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def admin_config(x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token)
     from astra_backend.dependencies import app_attr
@@ -362,7 +395,7 @@ def admin_config(x_astra_admin_token: str | None = Header(default=None)) -> dict
     return {
         "authentication_mode": "account-password",
         "edition": edition.venue,
-        "configuration": get_admin_configuration(),
+        "configuration": get_admin_configuration(loc),
         "editable": {
             "edition": edition.venue,
             "venue_environment": settings.okx_environment,
@@ -389,7 +422,8 @@ def admin_config(x_astra_admin_token: str | None = Header(default=None)) -> dict
 
 
 @router.put("/api/v1/admin/config")
-def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     data = payload.model_dump(exclude_none=True)
     edition = get_edition()
@@ -402,9 +436,9 @@ def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | N
     else:
         require_admin_header(x_astra_admin_token, x_astra_session)
     if "llm_base_url" in data and data["llm_base_url"] and not data["llm_base_url"].startswith(("https://", "http://")):
-        raise HTTPException(status_code=400, detail="LLM Base URL 必须以 http:// 或 https:// 开头")
+        raise http_error(400, "system.invalid_llm_url", locale=loc)
     if "notification_webhook" in data and data["notification_webhook"] and not data["notification_webhook"].startswith(("https://", "http://")):
-        raise HTTPException(status_code=400, detail="Webhook 必须以 http:// 或 https:// 开头")
+        raise http_error(400, "system.invalid_webhook_url", locale=loc)
     selected_mode = (
         data.get("venue_environment")
         or data.get("okx_environment")
@@ -414,7 +448,7 @@ def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | N
         from astra_backend.file_locks import NonBlockingFileLock
         lock_guard = NonBlockingFileLock(DATA_DIR / ".ai_factor_trader.lock")
         if not lock_guard.try_acquire():
-            raise HTTPException(status_code=409, detail=f"交易周期正在执行，{edition.display_name} 环境已冻结；请等待本周期结束后再切换")
+            raise http_error(409, "system.trading_cycle_busy", locale=loc, venue=edition.display_name)
         lock_guard.release()
     vprefix = edition.venue.upper()
     live_ak = data.get("venue_live_api_key") or data.get("okx_live_api_key")
@@ -715,7 +749,7 @@ def system_setup_apply(
         "risk": payload.risk_profile,
         "initial_capital": payload.initial_capital,
     })
-    return {"ok": True, "message": "配置已成功保存并生效，引擎已同步更新"}
+    return {"ok": True, "message": tr("system.setup_saved", locale=request_locale())}
 
 
 @router.get("/api/v1/admin/update-status")
@@ -735,20 +769,22 @@ def update_application(
     payload: UpdateRequest,
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
     if payload.confirmation.strip().upper() != "UPDATE ASTRA":
-        raise HTTPException(status_code=400, detail="确认短语必须精确为：UPDATE ASTRA")
+        raise http_error(400, "system.update_confirm_phrase", locale=loc)
     if not payload.version or not payload.commit:
-        raise HTTPException(status_code=409, detail="请在版本页重新确认目标稳定版，并在宿主机升级")
+        raise http_error(409, "system.update_recheck", locale=loc)
     status = _deployment_details(app_attr("update_status", update_status)(force=True))
     if not status["check_ok"]:
-        raise HTTPException(status_code=503, detail="暂时无法确认稳定版，请稍后重试")
+        raise http_error(503, "system.update_unavailable", locale=loc)
     if not status["update_available"] or (payload.version, payload.commit) != (status["latest_version"], status["commit"]):
-        raise HTTPException(status_code=409, detail="可升级的稳定版已变更，请重新检查更新")
+        raise http_error(409, "system.update_changed", locale=loc)
     if status.get("dirty") or status.get("checkout_changed") or status.get("checkout_unknown"):
-        raise HTTPException(status_code=409, detail="源码工作区有改动或与运行版本不一致，请先在宿主机核对")
+        raise http_error(409, "system.update_dirty_workspace", locale=loc)
     edition = status["edition"]
     return {
         "updated": False,

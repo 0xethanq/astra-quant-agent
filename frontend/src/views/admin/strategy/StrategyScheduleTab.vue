@@ -4,7 +4,9 @@ import { Activity, Clock, Loader2, PauseCircle, Play, Plus, Save, Trash2 } from 
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
 import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
+import { useTimezone } from '../../../composables/useTimezone';
 import { useToast } from '../../../composables/useToast';
+import { COMMON_TIMEZONES } from '../../../utils/format';
 
 const props = defineProps<{
   state: Record<string, any> | null;
@@ -17,6 +19,7 @@ const emit = defineEmits<{
 
 const { api } = useApi();
 const { t } = useI18n();
+const { serverBusinessTz } = useTimezone();
 const toast = useToast();
 
 const tradingPaused = ref(false);
@@ -24,8 +27,14 @@ const togglingPause = ref(false);
 
 const sessEnabled = ref(false);
 const modeOutside = ref<'manage_only' | 'off'>('manage_only');
+const sessTimezone = ref('UTC');
 const windows = ref<{ days: number[]; start: string; end: string }[]>([]);
 const savingSession = ref(false);
+const sessionTzChoices = computed(() =>
+  COMMON_TIMEZONES.includes(sessTimezone.value as any)
+    ? [...COMMON_TIMEZONES]
+    : [sessTimezone.value, ...COMMON_TIMEZONES],
+);
 
 const jobsCatalog = ref<any[]>([]);
 const jobRuns = ref<any[]>([]);
@@ -42,6 +51,7 @@ watch(
     const ts = s.trading_session || {};
     sessEnabled.value = Boolean(ts.enabled);
     modeOutside.value = ts.mode_outside === 'off' ? 'off' : 'manage_only';
+    sessTimezone.value = String(ts.timezone || serverBusinessTz.value || 'UTC');
     windows.value = Array.isArray(ts.windows)
       ? ts.windows.map((w: any) => ({
           days: Array.isArray(w.days) ? [...w.days] : [],
@@ -92,6 +102,7 @@ async function saveSession() {
       body: JSON.stringify({
         enabled: sessEnabled.value,
         mode_outside: modeOutside.value,
+        timezone: sessTimezone.value,
         windows: windows.value,
       }),
     });
@@ -250,8 +261,17 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div class="wb-setting-row">
+          <div class="wb-setting-meta">
+            <label for="st-session-tz" class="wb-setting-title">{{ t('admin.strategy.sessionTimezoneLabel') }}</label>
+          </div>
+          <select id="st-session-tz" v-model="sessTimezone" class="field st-mode-select mono" :aria-label="t('admin.strategy.sessionTimezoneLabel')" :disabled="!isSuperadmin">
+            <option v-for="tz in sessionTzChoices" :key="tz" :value="tz">{{ tz }}</option>
+          </select>
+        </div>
+
         <div class="wb-toolbar">
-          <span class="badge mono">{{ t('admin.strategy.sessionTimezoneLabel') }}: Asia/Shanghai</span>
+          <span class="badge mono">{{ t('admin.strategy.sessionTimezoneLabel') }}: {{ sessTimezone }}</span>
           <button type="button" class="btn btn-primary btn-sm" :disabled="!isSuperadmin || savingSession" @click="saveSession">
             <Loader2 v-if="savingSession" :size="13" class="animate-spin shrink-0" />
             <Save v-else :size="13" />

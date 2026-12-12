@@ -104,7 +104,7 @@ def _send_qq(env: dict[str, str], message: str) -> tuple[bool, str]:
 def enabled_channels(env: dict[str, str] | None = None) -> list[str]:
     env = env or _env()
     channels = []
-    for channel in ("webhook", "wechat", "telegram", "qq", "feishu", "dingtalk"):
+    for channel in ("webhook", "discord", "slack", "wechat", "telegram", "qq", "feishu", "dingtalk"):
         if env.get(f"ASTRA_NOTIFY_{channel.upper()}_ENABLED") == "1":
             channels.append(channel)
     return channels
@@ -115,6 +115,8 @@ def diagnose_channel(channel: str, env: dict[str, str] | None = None) -> dict[st
     env = env or _env()
     required = {
         "webhook": ("ASTRA_NOTIFICATION_WEBHOOK",),
+        "discord": ("ASTRA_DISCORD_WEBHOOK",),
+        "slack": ("ASTRA_SLACK_WEBHOOK",),
         "wechat": ("ASTRA_WECHAT_WEBHOOK",),
         "feishu": ("ASTRA_FEISHU_WEBHOOK",),
         "dingtalk": ("ASTRA_DINGTALK_WEBHOOK",),
@@ -194,6 +196,27 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if isinstance(response, dict):
             if response.get("success") is False or response.get("errcode", 0) not in (0, "0", None) or response.get("code", 0) not in (0, "0", None):
                 return False, f"Webhook 业务返回异常：{response}"
+        return True, f"accepted: {detail}"
+
+    if channel in ("discord", "slack"):
+        env_key = "ASTRA_DISCORD_WEBHOOK" if channel == "discord" else "ASTRA_SLACK_WEBHOOK"
+        label = "Discord" if channel == "discord" else "Slack"
+        url = env.get(env_key, "").strip()
+        if not url:
+            return False, f"{label} Webhook 未配置"
+        try:
+            url = validate_outbound_url(url, allow_private=True)
+        except ValueError as exc:
+            return False, f"{label} Webhook 无效：{exc}"
+        # Discord hard-caps content at 2000 chars; Slack recommends < 4000.
+        limit = 2000 if channel == "discord" else 3900
+        body = message if len(message) <= limit else message[: limit - 3] + "..."
+        payload = {"content": body} if channel == "discord" else {"text": body}
+        ok, detail, response = _post_json(url, payload)
+        if not ok:
+            return False, f"{detail} {response}"
+        if channel == "slack" and isinstance(response, dict) and response.get("ok") is False:
+            return False, f"Slack 业务拒绝：{response.get('error') or response}"
         return True, f"accepted: {detail}"
 
     if channel == "wechat":
@@ -290,7 +313,8 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
 
 
 def notify(text: str) -> dict[str, str]:
-    env = _env(); timestamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    from astra_backend.time_utils import now_business_iso
+    env = _env(); timestamp = now_business_iso()
     message = f"【AstraQuant】{timestamp}\n{text.strip()}"; result: dict[str, str] = {}
     for channel in enabled_channels(env):
         ok, detail = send_channel(channel, message, env)
@@ -306,7 +330,8 @@ def send_qq_message(text: str) -> bool:
 def test_channel(channel: str) -> dict[str, str]:
     """Strictly test only the selected channel; another channel cannot mask failure."""
     env = _env()
-    timestamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    from astra_backend.time_utils import now_business_iso
+    timestamp = now_business_iso()
     ok, detail = send_channel(channel, f"【AstraQuant】{timestamp}\n[通道测试] {channel.upper()} 通知测试：指定通道连接正常。", env)
     prefix = "accepted:" if ok else "failed:"
     return {channel: f"{prefix} {detail}"}

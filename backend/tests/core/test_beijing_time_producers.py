@@ -182,12 +182,14 @@ def test_cleanup_no_real_cleanup():
 
 def test_scheduler_record_created_and_handler_scope():
     original = logging.Formatter.converter
-    logger = logging.Logger("isolated-beijing-test")
+    logger = logging.Logger("isolated-business-tz-test")
     handler = logging.StreamHandler()
     mocked_logging = SimpleNamespace(Formatter=logging.Formatter, INFO=logging.INFO,
                                     FileHandler=MagicMock(return_value=handler))
-    mod = isolated("astra_backend/scheduler.py", "BeijingFormatter", "configure_logging",
-                   logging=mocked_logging, logger=logger, LOGS=MagicMock())
+    mod = isolated("astra_backend/scheduler.py", "BusinessTzFormatter", "configure_logging",
+                   logging=mocked_logging, logger=logger, LOGS=MagicMock(),
+                   get_business_timezone=lambda: BJ,
+                   timezone_offset_label=lambda: "+08:00")
     mod.configure_logging()
     record = logging.LogRecord("test", logging.INFO, "test", 1, "delayed", (), None)
     record.created = EPOCH
@@ -201,7 +203,8 @@ def test_scheduler_record_created_and_handler_scope():
 
 def test_watchdog_date_explicit_timezone():
     text = (ROOT / "scripts/astra_watchdog.sh").read_text()
-    assert "$(TZ=Asia/Shanghai date '+%F %T +08:00')" in text
+    assert 'ASTRA_TIMEZONE:-UTC' in text
+    assert "date '+%F %T %z'" in text
 
 
 def load_tests(loader, standard_tests, pattern):

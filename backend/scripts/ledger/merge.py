@@ -10,11 +10,12 @@ from __future__ import annotations
 
 def _parse_ts_sec(text) -> int | None:
     s = str(text or "").strip()
-    if len(s) < 19 or s.startswith("--"):
+    if not s or s.startswith("--"):
         return None
     try:
-        import datetime as _dt
-        return int(_dt.datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S").timestamp())
+        from astra_backend.time_utils import parse_instant
+        dt = parse_instant(s)
+        return int(dt.timestamp()) if dt is not None else None
     except Exception:
         return None
 

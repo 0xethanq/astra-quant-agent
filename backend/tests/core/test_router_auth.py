@@ -185,7 +185,10 @@ class AuthRoutesTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             A.admin_me(x_astra_session="tok")
         self.assertEqual(ctx.exception.status_code, 401)
-        self.assertIn("账号密码", ctx.exception.detail)
+        self.assertIn("administrator", ctx.exception.detail.lower())
+        with self.assertRaises(HTTPException) as ctx_zh:
+            A.admin_me(x_astra_session="tok", accept_language="zh-CN")
+        self.assertIn("账号密码", ctx_zh.exception.detail)
 
     def test_me_returns_the_user_object(self):
         self.current_admin.return_value = {"id": 3, "username": "alice", "role": "admin"}
@@ -289,7 +292,12 @@ class AuthRoutesTest(unittest.TestCase):
                                                             new_password="longpassword123"),
                                     x_astra_session="tok")
         self.assertEqual(ctx.exception.status_code, 403)
-        self.assertIn("当前密码", ctx.exception.detail)
+        self.assertIn("Current password", ctx.exception.detail)
+        with self.assertRaises(HTTPException) as ctx_zh:
+            A.update_admin_password(1, AdminPasswordRequest(current_password="wrong",
+                                                            new_password="longpassword123"),
+                                    x_astra_session="tok", accept_language="zh-CN")
+        self.assertIn("当前密码", ctx_zh.exception.detail)
         self.store.change_password.assert_not_called()
         self.assertEqual(self.audits, [])
 

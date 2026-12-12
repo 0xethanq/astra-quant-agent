@@ -96,12 +96,14 @@ def fetch_okx_candles(inst_id: str, bar: str = "1H", limit: int = 100) -> List[D
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from market_data_service import fetch_candles
+    from astra_backend.time_utils import get_business_timezone
+    tz_biz = get_business_timezone()
     raw = fetch_candles(inst_id, bar=bar, limit=limit, timeout=10.0)
     candles: List[Dict[str, Any]] = []
     try:
         for c in reversed(raw or []):
             ts_ms = int(c[0])
-            dt_str = datetime.datetime.fromtimestamp(ts_ms / 1000.0, tz=datetime.timezone(datetime.timedelta(hours=8))).strftime("%m-%d %H:%M")
+            dt_str = datetime.datetime.fromtimestamp(ts_ms / 1000.0, tz=tz_biz).strftime("%m-%d %H:%M")
             candles.append({
                 "symbol": inst_id,
                 "timestamp": dt_str,
@@ -342,8 +344,9 @@ def run_full_portfolio_backtest(bar: str = "1H", limit: int = 100, capital_per_a
         total_gatekeeper_filtered=total_gatekeeper_filtered,
         combined_trades=combined_trades)
 
+    from astra_backend.time_utils import now_business_iso
     full_payload = {
-        "updated_at": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S (北京时间)"),
+        "updated_at": now_business_iso(),
         "bar": bar,
         "limit": limit,
         "portfolio": portfolio_summary,

@@ -460,7 +460,7 @@ class UpdateCycleLiveTests(_Base):
                                        "LLM_REASONING_EFFORT": "medium"}))
         DC.update_cache_cycle()
         self.assertEqual(DC.CACHE_DATA["llm_runtime"],
-                         {"model": "env-model", "provider_name": "默认",
+                         {"model": "env-model", "provider_name": "Default",
                           "reasoning_effort": "medium", "api_format": "openai_chat"})
 
     def test_missing_market_regime_module_is_tolerated(self):

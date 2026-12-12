@@ -11,8 +11,9 @@ from typing import Any, Dict, List, Optional
 from astra_backend.agent.store import AgentStore
 from astra_backend.agent.tools_read import build_state_summary
 from astra_backend.audit import record as audit_record
+from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, now_business, now_business_iso
 
-BJ_TZ = timezone(timedelta(hours=8))
+BJ_TZ = _CORE_BJ_TZ
 
 
 def _capture_extra_pre_state() -> Dict[str, Any]:
@@ -438,7 +439,7 @@ def apply_proposal(
     snapshot_hash = ""
     try:
         from astra_backend.policy_snapshot import archive_current_policy
-        ts_label = datetime.now(BJ_TZ).strftime("%m%d-%H%M%S")
+        ts_label = now_business().strftime("%m%d-%H%M%S")
         arch_entry = archive_current_policy(
             name=f"Agent变更前-{ts_label}",
             description=str(proposal.get("title") or proposal_id)[:180],
@@ -639,7 +640,7 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
     old_res = dict(proposal.get("applied_result") or {})
     old_res.update({
         "rolled_back": True,
-        "rolled_back_at": datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+        "rolled_back_at": now_business_iso(),
         "rolled_back_by": actor,
         "rollback_details": details,
     })

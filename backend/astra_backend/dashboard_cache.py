@@ -3,7 +3,7 @@ Web Dashboard Application Module
 """
 from __future__ import annotations
 from typing import Any
-from astra_backend.time_utils import beijing_text
+from astra_backend.time_utils import beijing_text, business_text, get_business_timezone
 from astra_backend.dashboard_payload.collect import (  # noqa: E402
     collect_core_account_state,
 )
@@ -300,10 +300,10 @@ def _load_cross_venue_data() -> dict:
 
 def update_cache_cycle():
     global CACHE_DATA, LAST_CACHE_TIME
-    tz_beijing = datetime.timezone(datetime.timedelta(hours=8))
+    tz_beijing = get_business_timezone()
     now_bj = datetime.datetime.now(tz_beijing)
     today_bj_str = now_bj.strftime("%Y-%m-%d")
-    timestamp_full = now_bj.strftime("%Y-%m-%d %H:%M:%S (北京时间)")
+    timestamp_full = now_bj.isoformat(timespec="seconds")
 
     source_errors = []
     _NOT_READY_TEXT = _not_ready_text()
@@ -368,9 +368,10 @@ def update_cache_cycle():
                                   enrich_position_risk_fields, trackers)
     # 3. Read Reset Initial State
     reset_time_str, initial_capital_val = _core_read_reset_initial_state(DATA_DIR)
+    bills_reset_time_str = business_text(reset_time_str) or reset_time_str
     # 4. Load Bills and Real Order-Level Ledger (paginated up to 500 bills to avoid 100-row fee truncation)
     bills_ok, bills_data, bills_error = _fetch_paginated_bills(
-        reset_time_str=reset_time_str, tz_beijing=tz_beijing, datetime_mod=datetime
+        reset_time_str=bills_reset_time_str, tz_beijing=tz_beijing, datetime_mod=datetime
     )
     if not bills_ok:
         source_errors.append(f"bills: {bills_error}")
@@ -461,18 +462,26 @@ def update_cache_cycle():
         trades_table=trades_table, upl_acc=upl_acc,
     )
     try:
+        from scripts.ledger.canonical import canonicalize_ledger_rows, infer_side_code
+        for _pos in (CACHE_DATA.get("positions_summary") or {}).get("items") or []:
+            if isinstance(_pos, dict):
+                _pos.setdefault("side_code", infer_side_code(_pos))
+        canonicalize_ledger_rows(CACHE_DATA.get("trades"))
+    except Exception:
+        pass
+    try:
         from astra_backend.llm_manager import get_active_llm_runtime
         active_llm_info = get_active_llm_runtime()
         CACHE_DATA["llm_runtime"] = {
             "model": active_llm_info.get("model", ""),
-            "provider_name": active_llm_info.get("provider_name", "默认"),
+            "provider_name": active_llm_info.get("provider_name", "Default"),
             "reasoning_effort": active_llm_info.get("reasoning_effort", "high"),
             "api_format": active_llm_info.get("api_format", "openai_chat"),
         }
     except Exception:
         CACHE_DATA["llm_runtime"] = {
             "model": os.getenv("LLM_MODEL", ""),
-            "provider_name": "默认",
+            "provider_name": "Default",
             "reasoning_effort": os.getenv("LLM_REASONING_EFFORT", "high"),
             "api_format": "openai_chat",
         }

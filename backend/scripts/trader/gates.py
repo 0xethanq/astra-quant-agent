@@ -57,22 +57,16 @@ def equity_margin_cap(usdt_available: float, *, max_margin_equity_ratio=None) ->
 
 
 def is_tradfi_market_liquid(asset_type: str) -> bool:
-    """Strict US Regular Trading Window (BJ 21:30 ~ 次日 04:00)"""
+    """Strict US Regular Trading Window (09:30 ~ 16:00 America/New_York, Mon-Fri, DST-aware)."""
     if asset_type in ["crypto", "commodity"]:
         return True
-    
-    tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-    now_bj = datetime.datetime.now(tz_bj)
-    weekday = now_bj.weekday()
-    hour = now_bj.hour
-    minute = now_bj.minute
 
-    # Weekend check
-    if weekday == 5 and hour >= 5: return False
-    if weekday == 6: return False
-    if weekday == 0 and (hour < 21 or (hour == 21 and minute < 30)): return False
+    from astra_backend.time_utils import resolve_timezone
 
-    # Mon-Fri Core Hours
-    if (hour == 21 and minute >= 30) or (hour >= 22) or (hour < 4):
-        return True
-    return False
+    tz_ny = resolve_timezone("America/New_York")
+    now_ny = datetime.datetime.now(tz_ny)
+    weekday = now_ny.weekday()
+    if weekday >= 5:
+        return False
+    mins = now_ny.hour * 60 + now_ny.minute
+    return (9 * 60 + 30) <= mins < (16 * 60)

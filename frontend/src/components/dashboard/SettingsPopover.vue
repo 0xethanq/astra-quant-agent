@@ -6,6 +6,7 @@ import { useRouter } from 'vue-router';
 import { useUi } from '../../composables/useUi';
 import { useI18n } from '../../composables/useI18n';
 import { useTheme } from '../../composables/useTheme';
+import { useTimezone } from '../../composables/useTimezone';
 import { usePopoverFocus } from '../../composables/usePopoverFocus';
 import { editionState } from '../../config/edition';
 import { OFFICIAL_REPO } from '../../config/version';
@@ -15,6 +16,7 @@ import BaseSwitch from '../base/BaseSwitch.vue';
 
 const { t, currentLocale, setLocale, LOCALE_OPTIONS } = useI18n();
 const { theme, setTheme, cvd, toggleCvd } = useTheme();
+const { tzMode, localSystemTz, serverBusinessTz, setTzMode, COMMON_TIMEZONES } = useTimezone();
 
 const THEME_OPTIONS = computed(() => [
   { value: 'light', label: t('dash.shell.settings.themeLight') },
@@ -95,6 +97,20 @@ onBeforeUnmount(() => {
               :options="LOCALE_OPTIONS"
               @update:model-value="(v: any) => setLocale(v)"
             />
+          </div>
+          <div>
+            <label for="dash-tz-select" class="form-label mb-1.5 block">{{ t('dash.shell.settings.timezone') }}</label>
+            <select
+              id="dash-tz-select"
+              :value="tzMode"
+              class="field w-full text-xs"
+              :aria-label="t('dash.shell.settings.timezone')"
+              @change="setTzMode(($event.target as HTMLSelectElement).value)"
+            >
+              <option value="auto">{{ t('dash.shell.settings.tzAuto', undefined, { tz: localSystemTz }) }}</option>
+              <option value="business">{{ t('dash.shell.settings.tzBusiness', undefined, { tz: serverBusinessTz }) }}</option>
+              <option v-for="z in COMMON_TIMEZONES" :key="z" :value="z">{{ z }}</option>
+            </select>
           </div>
           <label class="flex cursor-pointer items-center justify-between gap-3 py-0.5">
             <span>

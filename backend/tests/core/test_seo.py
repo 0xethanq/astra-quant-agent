@@ -92,6 +92,26 @@ class SeoInjectionTests(unittest.TestCase):
         out_f = inject_route_seo(f_resp, "/admin/legacy.html", is_public=False)
         self.assertEqual(out_f.headers.get("x-robots-tag"), NOINDEX_ROBOTS)
 
+    def test_english_accept_language_or_en_html_renders_english_metadata(self):
+        en_html = HTMLResponse(SAMPLE_HTML.replace('<html lang="zh-CN">', '<html lang="en">'))
+        out = inject_route_seo(en_html, "/factors", is_public=True, accept_language="en-US,en;q=0.9")
+        body = out.body.decode("utf-8")
+        self.assertIn('<html lang="en">', body)
+        self.assertIn("<title>AI Decisions | AstraQuant</title>", body)
+        self.assertIn("<h1>AI Decisions</h1>", body)
+        self.assertIn('"inLanguage":"en-US"', body)
+
+        out_override = inject_route_seo(
+            HTMLResponse(SAMPLE_HTML),
+            "/docs",
+            is_public=True,
+            accept_language="en-US",
+            site_url="https://custom.global.example",
+        )
+        override_body = out_override.body.decode("utf-8")
+        self.assertIn('<link rel="canonical" href="https://custom.global.example/docs"', override_body)
+        self.assertIn("AstraQuant Deployment &amp; User Documentation", override_body)
+
 
 if __name__ == "__main__":
     unittest.main()

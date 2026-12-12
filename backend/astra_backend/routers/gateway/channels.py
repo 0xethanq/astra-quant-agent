@@ -28,6 +28,8 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
     keys = {
         "qq": "ASTRA_NOTIFY_QQ_ENABLED",
         "telegram": "ASTRA_NOTIFY_TELEGRAM_ENABLED",
+        "discord": "ASTRA_NOTIFY_DISCORD_ENABLED",
+        "slack": "ASTRA_NOTIFY_SLACK_ENABLED",
         "wechat": "ASTRA_NOTIFY_WECHAT_ENABLED",
         "feishu": "ASTRA_NOTIFY_FEISHU_ENABLED",
         "dingtalk": "ASTRA_NOTIFY_DINGTALK_ENABLED",
@@ -36,6 +38,8 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
     channel_names = {
         "qq": "QQ 官方 Bot",
         "telegram": "Telegram Bot",
+        "discord": "Discord",
+        "slack": "Slack",
         "wechat": "企业微信",
         "feishu": "飞书 (Feishu/Lark)",
         "dingtalk": "钉钉 (DingTalk)",
@@ -68,6 +72,15 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
             if val:
                 save_secrets({"ASTRA_DINGTALK_WEBHOOK": val})
                 remove_env({"ASTRA_DINGTALK_WEBHOOK"})
+    elif channel in ("discord", "slack"):
+        attr = "discord_webhook" if channel == "discord" else "slack_webhook"
+        env_key = "ASTRA_DISCORD_WEBHOOK" if channel == "discord" else "ASTRA_SLACK_WEBHOOK"
+        val = getattr(payload, attr, None)
+        if val is not None and not is_masked(val):
+            val = val.strip()
+            if val:
+                save_secrets({env_key: val})
+                remove_env({env_key})
     elif channel == "webhook" and payload.webhook_url is not None and not is_masked(payload.webhook_url):
         val = payload.webhook_url.strip()
         if val:
@@ -106,6 +119,8 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
             "feishu": bool(env.get("ASTRA_FEISHU_WEBHOOK")),
             "dingtalk": bool(env.get("ASTRA_DINGTALK_WEBHOOK")),
             "webhook": bool(env.get("ASTRA_NOTIFICATION_WEBHOOK")),
+            "discord": bool(env.get("ASTRA_DISCORD_WEBHOOK")),
+            "slack": bool(env.get("ASTRA_SLACK_WEBHOOK")),
         }
         if not readiness.get(str(channel), False):
             if channel == "qq":
@@ -120,6 +135,10 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
                 raise HTTPException(status_code=400, detail="钉钉尚未配置 Webhook URL，请先填入有效 Webhook 地址再开启")
             elif channel == "webhook":
                 raise HTTPException(status_code=400, detail="通用 Webhook 尚未配置 URL，请先填入有效 Webhook 地址再开启")
+            elif channel == "discord":
+                raise HTTPException(status_code=400, detail="Discord 尚未配置 Webhook URL，请先填入有效 Webhook 地址再开启")
+            elif channel == "slack":
+                raise HTTPException(status_code=400, detail="Slack 尚未配置 Webhook URL，请先填入有效 Webhook 地址再开启")
             elif channel == "telegram":
                 raise HTTPException(status_code=400, detail="Telegram 缺少 Bot Token 或 Chat ID，请填写完整后再开启")
             raise HTTPException(status_code=400, detail=f"{name} 凭证或目标未配置完整，请先填写有效配置再开启")

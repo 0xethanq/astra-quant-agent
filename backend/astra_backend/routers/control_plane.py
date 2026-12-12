@@ -25,6 +25,7 @@ from astra_backend.job_runner import (
     trigger_job_async,
 )
 from astra_backend.policy_snapshot import archive_current_policy
+from astra_backend.i18n import http_error, request_locale
 from astra_backend.settings_store import update_env
 from astra_backend.trading_session_store import load_trading_session, save_trading_session
 from scripts.ai_brain_trader import SYSTEM_PROMPT
@@ -243,12 +244,13 @@ def control_plane_quick_toggle(
     payload: QuickToggleRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict[str, Any]:
+    loc = request_locale()
     refresh_settings()
     actor = require_superadmin(x_astra_session)
     actor_name = str(actor.get("username") or "admin")
     target = payload.target.strip()
     if target not in _VALID_TOGGLE_TARGETS:
-        raise HTTPException(status_code=400, detail=f"不支持的快捷开关目标：{target}")
+        raise http_error(400, "control.unsupported_target", locale=loc, target=target)
 
     snapshot_hash = ""
     extra: dict[str, Any] = {}
@@ -288,11 +290,11 @@ def control_plane_quick_toggle(
     elif target == "council_role_enabled":
         role_id = str(payload.item_id or "").strip()
         if not role_id:
-            raise HTTPException(status_code=400, detail="缺少席位标识 item_id")
+            raise http_error(400, "control.missing_seat", locale=loc)
         cfg = load_council_config()
         roles = cfg.get("roles") if isinstance(cfg.get("roles"), dict) else {}
         if role_id not in roles or not isinstance(roles[role_id], dict):
-            raise HTTPException(status_code=404, detail=f"未找到投委会席位：{role_id}")
+            raise http_error(404, "control.seat_not_found", locale=loc, role_id=role_id)
         if payload.auto_snapshot:
             snapshot_hash = _safe_auto_snapshot("席位开关前", f"{role_id}.enabled={payload.enabled}", actor_name)
         roles[role_id]["enabled"] = bool(payload.enabled)
@@ -306,16 +308,16 @@ def control_plane_quick_toggle(
     elif target == "prompt_module_enabled":
         mod_id = str(payload.item_id or "").strip()
         if not mod_id:
-            raise HTTPException(status_code=400, detail="缺少提示词模块标识 item_id")
+            raise http_error(400, "control.missing_prompt_module", locale=loc)
         lib = load_library()
         pid = str(lib.get("active_profile_id") or "")
         prof = get_profile(pid)
         mods = copy.deepcopy(pipeline_view(SYSTEM_PROMPT, prof, "trading_system"))
         idx = next((i for i, m in enumerate(mods) if isinstance(m, dict) and m.get("id") == mod_id), None)
         if idx is None:
-            raise HTTPException(status_code=404, detail=f"当前激活方案未找到模块：{mod_id}")
+            raise http_error(404, "control.prompt_module_not_found", locale=loc, mod_id=mod_id)
         if mods[idx].get("locked"):
-            raise HTTPException(status_code=400, detail="锁定核心结构模块不可关闭")
+            raise http_error(400, "control.locked_module", locale=loc)
         if payload.auto_snapshot:
             snapshot_hash = _safe_auto_snapshot("提示词开关前", f"模块 {mod_id}={payload.enabled}", actor_name)
         mods[idx]["enabled"] = bool(payload.enabled)
@@ -336,7 +338,7 @@ def control_plane_quick_toggle(
     elif target == "memory_lesson_enabled":
         lesson_id = str(payload.item_id or "").strip()
         if not lesson_id:
-            raise HTTPException(status_code=400, detail="缺少心法标识 item_id")
+            raise http_error(400, "control.missing_lesson", locale=loc)
         from scripts import evolution_shield
         view = evolution_shield.admin_memory_view()
         target_lesson = next(
@@ -344,7 +346,7 @@ def control_plane_quick_toggle(
             None,
         )
         if not target_lesson:
-            raise HTTPException(status_code=404, detail=f"未找到指定心法条目：{lesson_id}")
+            raise http_error(404, "control.lesson_not_found", locale=loc, lesson_id=lesson_id)
         if bool(target_lesson.get("enabled", True)) != bool(payload.enabled):
             if payload.auto_snapshot:
                 snapshot_hash = _safe_auto_snapshot("心法开关前", f"{lesson_id}={payload.enabled}", actor_name)
@@ -384,7 +386,7 @@ def control_plane_set_order_mode(
     actor_name = str(actor.get("username") or "admin")
     mode = payload.order_mode.strip().lower()
     if mode not in {"limit", "market", "smart"}:
-        raise HTTPException(status_code=400, detail=f"不支持的委托订单模式：{mode}")
+        raise http_error(400, "control.unsupported_order_mode", locale=request_locale(), mode=mode)
     snapshot_hash = _safe_auto_snapshot("订单模式调整前", f"order_mode -> {mode}", actor_name) if payload.auto_snapshot else ""
     update_env({"ASTRA_ORDER_MODE": mode})
     refresh_settings()
@@ -463,19 +465,24 @@ def control_plane_risk_save(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     merged.update(payload.values)
+    loc = request_locale()
     if not merged:
-        raise HTTPException(status_code=400, detail="没有需要保存的修改")
+        raise http_error(400, "control.no_changes", locale=loc)
 
     high_risk = risk_config.high_risk_changes(merged)
     if high_risk and str(payload.confirmation or "").strip().upper() != risk_config.HIGH_RISK_PHRASE:
-        detail = "；".join(
+        sep = "; " if loc == "en-US" else "；"
+        detail = sep.join(
             f"{i['label']} = {i['value'] * 100 if 'RATIO' in i['key'] else i['value']:g}"
-            f"（阈值 {i['threshold'] * 100 if 'RATIO' in i['key'] else i['threshold']:g}）"
+            f"{' (threshold ' if loc == 'en-US' else '（阈值 '}{i['threshold'] * 100 if 'RATIO' in i['key'] else i['threshold']:g}{')' if loc == 'en-US' else '）'}"
             for i in high_risk
         )
-        raise HTTPException(
-            status_code=400,
-            detail=f"以下参数已进入极端区间，必须逐字确认 {risk_config.HIGH_RISK_PHRASE}：{detail}",
+        raise http_error(
+            400,
+            "control.high_risk_confirm",
+            locale=loc,
+            phrase=risk_config.HIGH_RISK_PHRASE,
+            detail=detail,
         )
 
     before = risk_config.current_values()
@@ -537,7 +544,7 @@ def control_plane_patch_council_role(
     cfg = load_council_config()
     roles = cfg.get("roles") if isinstance(cfg.get("roles"), dict) else {}
     if role_id not in roles or not isinstance(roles[role_id], dict):
-        raise HTTPException(status_code=404, detail=f"未找到投委会席位：{role_id}")
+        raise http_error(404, "control.seat_not_found", locale=request_locale(), role_id=role_id)
 
     snapshot_hash = (
         _safe_auto_snapshot("投委会席位调整前", f"修改席位 {role_id}", actor_name)

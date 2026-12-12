@@ -125,7 +125,14 @@ export const zhCommon = {
     daysAgo: '{n} 天前',
     inSeconds: '{n} 秒后',
     beijingTime: '北京时间 UTC+8',
-    siteTimeTip: '全站时间：Asia/Shanghai (UTC+8)',
+    siteTimeTip: '展示时区跟随浏览器本地或偏好设置',
+    activeZonePrefix: '当前显示时区',
+  },
+  timeUnits: {
+    d: '天',
+    h: '小时',
+    m: '分',
+    s: '秒',
   },
   brand: {
     name: 'AstraQuant',

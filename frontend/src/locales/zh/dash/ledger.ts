@@ -171,4 +171,10 @@ export const zhLedger = {
     askAgentLabel: '分析平仓单 · {sym} {dir}',
     askAgentPrompt: '请复盘这笔已平仓交易 {sym} {dir}（出场归因：{reason}，净盈亏：{pnl}），分析开仓时机、出场效率与可执行优化建议。',
   },
+  strategy: {
+    trendLong: '顺势做多',
+    resistanceShort: '阻力高空',
+    reversal: '反转策略',
+    momentum: '动量策略',
+  },
 };

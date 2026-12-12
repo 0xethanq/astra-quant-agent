@@ -307,7 +307,7 @@ export const zhAdminStrategy = {
   pauseBannerPaused: '当前状态：已暂停新开仓（持仓保护中）',
   pauseBannerRunning: '当前状态：正常运行（允许开新仓）',
   sessionTitle: '交易时段限制',
-  sessionDesc: '限定允许开新仓的北京时间窗口，窗口外按指定保守模式运行。',
+  sessionDesc: '限定允许开新仓的当地时间窗口（支持任意 IANA 时区），窗口外按指定保守模式运行。',
   sessionEnableLabel: '启用时段限制',
   sessionModeOutsideLabel: '时段外模式',
   sessionModeManage: '仅管理持仓（禁开新仓）',

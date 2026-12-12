@@ -72,16 +72,13 @@ def normalize_side(value) -> str:
 
 
 def _parse_bj(text) -> Optional[datetime.datetime]:
-    """解析北京时间的 `YYYY-MM-DD HH:MM:SS`（台账与追踪器同格式）。"""
+    """解析台账/追踪器时间：兼容历史北京墙上文本与新的带 offset ISO-8601。"""
     raw = str(text or "").strip()
     if not raw or raw.startswith("--"):
         return None
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-        try:
-            return datetime.datetime.strptime(raw, fmt)
-        except ValueError:
-            continue
-    return None
+    from astra_backend.time_utils import parse_beijing
+    dt = parse_beijing(raw)
+    return dt.replace(tzinfo=None) if dt else None
 
 
 def _format_duration_bj(open_dt: datetime.datetime, close_dt: datetime.datetime) -> str:

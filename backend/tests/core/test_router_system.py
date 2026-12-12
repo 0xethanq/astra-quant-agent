@@ -134,7 +134,8 @@ class LogTailTests(unittest.TestCase):
         (self.tmp / "logs").mkdir(parents=True, exist_ok=True)
 
     def test_missing_log_says_so_instead_of_empty_string(self):
-        self.assertEqual(A.log_tail("nope.log"), "暂无日志")
+        self.assertEqual(A.log_tail("nope.log"), "No logs yet.")
+        self.assertEqual(A.log_tail("nope.log", locale="zh-CN"), "暂无日志")
 
     def test_tail_is_clamped_to_between_one_and_two_hundred_lines(self):
         path = self.tmp / "logs" / "x.log"
@@ -176,46 +177,55 @@ class AdminConfigurationTests(_Base):
 
     def test_runtime_model_and_effort_drive_the_editable_summary(self):
         out = A.get_admin_configuration()
-        self.assertEqual(out["LLM 决策主脑"], "rt-model")
-        self.assertEqual(out["LLM 思考强度"], "MAX")
-        self.assertEqual(out["初始本金基准"], "1,234.50 USDT")
-        self.assertEqual(out["管理员系统"], "账号密码 + 服务端会话")
-        self.assertEqual(out["应急平仓机制"], "一次性 Token 复核已就绪")
-        self.assertEqual(out["OKX 当前环境"], "实盘 LIVE")
-        self.assertIn("实盘 LIVE", out["交易场所与路由"])
+        self.assertEqual(out["LLM Decision Brain"], "rt-model")
+        self.assertEqual(out["LLM Reasoning Effort"], "MAX")
+        self.assertEqual(out["Baseline Capital"], "1,234.50 USDT")
+        self.assertEqual(out["Admin Auth"], "Password + Server Session")
+        self.assertEqual(out["Emergency Close"], "One-Time Token Ready")
+        self.assertEqual(out["OKX Environment"], "LIVE")
+        self.assertIn("LIVE", out["Venue & Routing"])
+
+        zh_out = A.get_admin_configuration("zh-CN")
+        self.assertEqual(zh_out["LLM 决策主脑"], "rt-model")
+        self.assertEqual(zh_out["LLM 思考强度"], "MAX")
+        self.assertEqual(zh_out["初始本金基准"], "1,234.50 USDT")
+        self.assertEqual(zh_out["管理员系统"], "账号密码 + 服务端会话")
+        self.assertEqual(zh_out["应急平仓机制"], "一次性 Token 复核已就绪")
+        self.assertEqual(zh_out["OKX 当前环境"], "实盘 LIVE")
+        self.assertIn("实盘 LIVE", zh_out["交易场所与路由"])
 
     def test_runtime_failure_falls_back_to_static_settings(self):
         self.rt.side_effect = RuntimeError("LLM 配置坏了")
         out = A.get_admin_configuration()
-        self.assertEqual(out["LLM 决策主脑"], "m")
-        self.assertEqual(out["LLM 思考强度"], "HIGH")
+        self.assertEqual(out["LLM Decision Brain"], "m")
+        self.assertEqual(out["LLM Reasoning Effort"], "HIGH")
 
     def test_preferred_venue_is_loaded_and_defaults_to_auto(self):
         with mock.patch("astra_backend.exchanges.routing_policy.load_preferred_venue",
                         return_value="binance"):
-            self.assertIn("选所模式: BINANCE", A.get_admin_configuration()["交易场所与路由"])
+            self.assertIn("Routing: BINANCE", A.get_admin_configuration()["Venue & Routing"])
         with mock.patch("astra_backend.exchanges.routing_policy.load_preferred_venue",
                         side_effect=RuntimeError("policy bad")):
-            self.assertIn("选所模式: AUTO", A.get_admin_configuration()["交易场所与路由"])
+            self.assertIn("Routing: AUTO", A.get_admin_configuration()["Venue & Routing"])
 
     def test_notification_channel_and_disabled_close_are_reported_honestly(self):
         self.settings.notification_webhook = "https://hook"
-        self.assertEqual(A.get_admin_configuration()["通知告警通道"], "已配置多通道")
+        self.assertEqual(A.get_admin_configuration()["Alert Notifications"], "Configured")
         self.settings.notification_webhook = ""
         self.settings.manual_close_enabled = False
         out = A.get_admin_configuration()
-        self.assertEqual(out["通知告警通道"], "未配置")
-        self.assertEqual(out["应急平仓机制"], "已禁用")
+        self.assertEqual(out["Alert Notifications"], "Not Configured")
+        self.assertEqual(out["Emergency Close"], "Disabled")
 
     def test_demo_mode_and_simulated_configuration_strings(self):
         self.settings.okx_simulated = True
         self.settings.okx_live_configured = False
         self.settings.okx_demo_configured = True
         out = A.get_admin_configuration()
-        self.assertIn("模拟盘 DEMO", out["交易场所与路由"])
-        self.assertEqual(out["OKX 当前环境"], "模拟盘 DEMO")
-        self.assertEqual(out["OKX 实盘凭证"], "未配置")
-        self.assertEqual(out["OKX 模拟盘凭证"], "已配置")
+        self.assertIn("DEMO", out["Venue & Routing"])
+        self.assertEqual(out["OKX Environment"], "DEMO (Simulated)")
+        self.assertEqual(out["OKX Live Credentials"], "Not Configured")
+        self.assertEqual(out["OKX Demo Credentials"], "Configured")
 
 
 class RuntimeOverviewTests(_Base):
@@ -410,8 +420,10 @@ class AdminRuntimeRouteTests(_Base):
                                       side_effect=RuntimeError("boom")))
         self._start(mock.patch.object(A, "read_json", return_value={}))
         self.assertEqual(A.admin_runtime(x_astra_admin_token="tok")["llm_runtime"],
-                         {"model": "", "provider_name": "默认",
+                         {"model": "", "provider_name": "Default",
                           "reasoning_effort": "high", "api_format": "openai_chat"})
+        self.assertEqual(A.admin_runtime(x_astra_admin_token="tok", accept_language="zh-CN")["llm_runtime"]["provider_name"],
+                         "默认")
 
     def test_full_decisions_normalise_confidence_and_fall_back_per_field(self):
         self._start(mock.patch.object(A, "get_active_llm_runtime", return_value={}))

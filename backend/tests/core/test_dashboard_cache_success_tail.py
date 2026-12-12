@@ -87,7 +87,7 @@ class SuccessTailTest(unittest.TestCase):
         info = DC.CACHE_DATA["llm_runtime"]
         self.assertEqual(info["model"], "env-model")
         self.assertEqual(info["reasoning_effort"], "medium")
-        self.assertEqual(info["provider_name"], "默认")
+        self.assertEqual(info["provider_name"], "Default")
         self.assertEqual(info["api_format"], "openai_chat")
 
     def test_successful_tail_persists_the_payload(self):

@@ -83,8 +83,9 @@ class CouncilAdminRoutesTest(unittest.TestCase):
         self.assertEqual(sent["timeout_seconds"], 300.0)
         self.assertEqual(sent["consensus_mode"], "cross_examination")
         self.assertEqual(sent["roles"], {"a": {"name": "甲"}})
-        self.assertEqual(sorted(sent), ["consensus_mode", "enabled", "roles",
-                                        "timeout_seconds"], "只落这几项，不把请求体整包塞进去")
+        self.assertEqual(sorted(sent), ["consensus_mode", "enabled", "max_cycle_budget_usd",
+                                        "max_cycle_tokens", "roles", "timeout_seconds"],
+                         "只落这几项，不把请求体整包塞进去")
 
     # ── 套用套件 / 重置角色 ────────────────────────────────
     def test_apply_suite_writes_an_audit_record(self):

@@ -13,6 +13,7 @@ from astra_backend.config import refresh_settings
 from astra_backend.settings_store import update_env, remove_env, mask, mask_url, is_masked
 from astra_gateway.secrets import save_secrets
 from astra_backend.audit import record as audit_record
+from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.notifications import _env as notification_env, diagnose_channel, test_channel
 from astra_backend.dependencies import app_attr, require_admin_header, require_superadmin
 from astra_backend.schemas import NotificationConfigUpdate, QQOpenIDCaptureStartRequest, NotificationTestRequest, NotificationScheduleUpdate
@@ -31,6 +32,8 @@ def admin_notifications(x_astra_session: str | None = Header(default=None, alias
     env = notification_env()
     return {
         "webhook": {"enabled": env.get("ASTRA_NOTIFY_WEBHOOK_ENABLED", "0") == "1", "url": mask_url(env.get("ASTRA_NOTIFICATION_WEBHOOK", ""))},
+        "discord": {"enabled": env.get("ASTRA_NOTIFY_DISCORD_ENABLED", "0") == "1", "webhook": mask_url(env.get("ASTRA_DISCORD_WEBHOOK", ""))},
+        "slack": {"enabled": env.get("ASTRA_NOTIFY_SLACK_ENABLED", "0") == "1", "webhook": mask_url(env.get("ASTRA_SLACK_WEBHOOK", ""))},
         "wechat": {"enabled": env.get("ASTRA_NOTIFY_WECHAT_ENABLED", "0") == "1", "webhook": mask_url(env.get("ASTRA_WECHAT_WEBHOOK", ""))},
         "feishu": {"enabled": env.get("ASTRA_NOTIFY_FEISHU_ENABLED", "0") == "1", "webhook": mask_url(env.get("ASTRA_FEISHU_WEBHOOK", "")), "secret": mask(env.get("ASTRA_FEISHU_SECRET", ""))},
         "dingtalk": {"enabled": env.get("ASTRA_NOTIFY_DINGTALK_ENABLED", "0") == "1", "webhook": mask_url(env.get("ASTRA_DINGTALK_WEBHOOK", "")), "secret": mask(env.get("ASTRA_DINGTALK_SECRET", ""))},
@@ -49,7 +52,7 @@ def admin_update_notifications(
     current_env = notification_env()
 
     # 前端回传的掩码占位串视为未改动，跳过写回（保留加密库原值）
-    for _mf in ("webhook_url", "wechat_webhook", "feishu_webhook", "feishu_secret", "dingtalk_webhook", "dingtalk_secret", "telegram_bot_token", "qq_client_secret"):
+    for _mf in ("webhook_url", "discord_webhook", "slack_webhook", "wechat_webhook", "feishu_webhook", "feishu_secret", "dingtalk_webhook", "dingtalk_secret", "telegram_bot_token", "qq_client_secret"):
         _mv = getattr(payload, _mf, None)
         if _mv is not None and is_masked(_mv):
             setattr(payload, _mf, None)
@@ -57,6 +60,10 @@ def admin_update_notifications(
     env_update = {}
     if payload.webhook_url is not None:
         env_update["ASTRA_NOTIFICATION_WEBHOOK"] = payload.webhook_url.strip()
+    if payload.discord_webhook is not None:
+        env_update["ASTRA_DISCORD_WEBHOOK"] = payload.discord_webhook.strip()
+    if payload.slack_webhook is not None:
+        env_update["ASTRA_SLACK_WEBHOOK"] = payload.slack_webhook.strip()
     if payload.wechat_webhook is not None:
         env_update["ASTRA_WECHAT_WEBHOOK"] = payload.wechat_webhook.strip()
     if payload.feishu_webhook is not None:
@@ -87,41 +94,56 @@ def admin_update_notifications(
         "feishu": bool(payload.feishu_webhook or current_env.get("ASTRA_FEISHU_WEBHOOK")),
         "dingtalk": bool(payload.dingtalk_webhook or current_env.get("ASTRA_DINGTALK_WEBHOOK")),
         "webhook": bool(payload.webhook_url or current_env.get("ASTRA_NOTIFICATION_WEBHOOK")),
+        "discord": bool(payload.discord_webhook or current_env.get("ASTRA_DISCORD_WEBHOOK")),
+        "slack": bool(payload.slack_webhook or current_env.get("ASTRA_SLACK_WEBHOOK")),
     }
 
+    loc = request_locale()
     warnings = []
     eff_qq = payload.qq_enabled
     if payload.qq_enabled and not readiness["qq"]:
         eff_qq = False
-        warnings.append("QQ 频道因缺少 OpenID 暂未开启（请点击「⚡ 自动获取 OpenID」绑定）")
+        warnings.append(tr("notify.qq_missing_warning", locale=loc))
 
     eff_tg = payload.telegram_enabled
     if payload.telegram_enabled and not readiness["telegram"]:
         eff_tg = False
-        warnings.append("Telegram 频道因缺少 Token 或 Chat ID 暂未开启")
+        warnings.append(tr("notify.tg_missing_warning", locale=loc))
 
     eff_wx = payload.wechat_enabled
     if payload.wechat_enabled and not readiness["wechat"]:
         eff_wx = False
-        warnings.append("企业微信频道因缺少 Webhook 暂未开启")
+        warnings.append(tr("notify.wx_missing_warning", locale=loc))
 
     eff_fs = payload.feishu_enabled
     if payload.feishu_enabled and not readiness["feishu"]:
         eff_fs = False
-        warnings.append("飞书频道因缺少 Webhook 暂未开启")
+        warnings.append(tr("notify.fs_missing_warning", locale=loc))
 
     eff_dt = payload.dingtalk_enabled
     if payload.dingtalk_enabled and not readiness["dingtalk"]:
         eff_dt = False
-        warnings.append("钉钉频道因缺少 Webhook 暂未开启")
+        warnings.append(tr("notify.dt_missing_warning", locale=loc))
 
     eff_wh = payload.webhook_enabled
     if payload.webhook_enabled and not readiness["webhook"]:
         eff_wh = False
-        warnings.append("通用 Webhook 因缺少 URL 暂未开启")
+        warnings.append(tr("notify.wh_missing_warning", locale=loc))
+
+    eff_dc = payload.discord_enabled
+    if payload.discord_enabled and not readiness["discord"]:
+        eff_dc = False
+        warnings.append(tr("notify.discord_missing_warning", locale=loc))
+
+    eff_sl = payload.slack_enabled
+    if payload.slack_enabled and not readiness["slack"]:
+        eff_sl = False
+        warnings.append(tr("notify.slack_missing_warning", locale=loc))
 
     env_update.update({
         "ASTRA_NOTIFY_WEBHOOK_ENABLED": "1" if eff_wh else "0",
+        "ASTRA_NOTIFY_DISCORD_ENABLED": "1" if eff_dc else "0",
+        "ASTRA_NOTIFY_SLACK_ENABLED": "1" if eff_sl else "0",
         "ASTRA_NOTIFY_WECHAT_ENABLED": "1" if eff_wx else "0",
         "ASTRA_NOTIFY_FEISHU_ENABLED": "1" if eff_fs else "0",
         "ASTRA_NOTIFY_DINGTALK_ENABLED": "1" if eff_dt else "0",
@@ -132,6 +154,8 @@ def admin_update_notifications(
     # 与 toggle 对称：敏感字段写入加密凭证库并从 .env 移除，.env 仅保留开关与非敏感 ID
     _secrets_put = {}
     for _attr, _key in (("webhook_url", "ASTRA_NOTIFICATION_WEBHOOK"),
+                        ("discord_webhook", "ASTRA_DISCORD_WEBHOOK"),
+                        ("slack_webhook", "ASTRA_SLACK_WEBHOOK"),
                         ("wechat_webhook", "ASTRA_WECHAT_WEBHOOK"),
                         ("feishu_webhook", "ASTRA_FEISHU_WEBHOOK"),
                         ("feishu_secret", "ASTRA_FEISHU_SECRET"),
@@ -155,6 +179,8 @@ def admin_update_notifications(
 
     audit_record("notifications.update", "success", {
         "webhook": eff_wh,
+        "discord": eff_dc,
+        "slack": eff_sl,
         "wechat": eff_wx,
         "feishu": eff_fs,
         "dingtalk": eff_dt,
@@ -162,9 +188,11 @@ def admin_update_notifications(
         "qq": eff_qq,
         "warnings": warnings,
     })
-    msg = "全部通知配置已成功保存"
     if warnings:
-        msg += f"（提示：{'；'.join(warnings)}）"
+        sep = "; " if loc == "en-US" else "；"
+        msg = tr("notify.saved_with_warnings", locale=loc, warnings=sep.join(warnings))
+    else:
+        msg = tr("notify.saved_ok", locale=loc)
     return {"saved": True, "message": msg, "warnings": warnings}
 
 
@@ -179,19 +207,21 @@ def diagnose_notification(payload: NotificationTestRequest, x_astra_session: str
 
 
 @router.post("/api/v1/admin/notifications/test")
-def send_notification_test(payload: NotificationTestRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def send_notification_test(payload: NotificationTestRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_superadmin(x_astra_session)
     if payload.confirmation.strip().upper() != f"SEND TEST {payload.channel.upper()}":
-        raise HTTPException(status_code=400, detail=f"确认短语必须为：SEND TEST {payload.channel.upper()}")
+        raise http_error(400, "notify.test_confirm_phrase", locale=loc, channel=payload.channel.upper())
     fn_test = app_attr("test_channel", test_channel)
     result = fn_test(payload.channel)
     audit_record("notifications.test", "completed", {"channel": payload.channel, "result": result})
-    return {"channel": payload.channel, "result": result, "sent": True, "meaning": "远端接口已受理不等于用户客户端已读"}
+    return {"channel": payload.channel, "result": result, "sent": True, "meaning": tr("notify.test_meaning", locale=loc)}
 
 
 @router.post("/api/v1/admin/notifications/qq/capture-openid/start")
-def qq_capture_openid_start(payload: QQOpenIDCaptureStartRequest | None = None, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def qq_capture_openid_start(payload: QQOpenIDCaptureStartRequest | None = None, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_superadmin(x_astra_session)
     from astra_backend.qq_bind import start_openid_capture
@@ -203,7 +233,7 @@ def qq_capture_openid_start(payload: QQOpenIDCaptureStartRequest | None = None, 
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"启动 QQ OpenID 监听网关失败：{exc}") from exc
+        raise http_error(502, "notify.qq_listen_failed", locale=loc, error=exc) from exc
     audit_record("qq.capture_openid.start", "success", {"capture_id": res.get("capture_id"), "app_id": res.get("app_id")})
     return res
 
@@ -220,7 +250,8 @@ def qq_capture_openid_poll(capture_id: str, x_astra_session: str | None = Header
 
 
 @router.post("/api/v1/admin/notifications/qq/bind/start")
-def qq_bind_start(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def qq_bind_start(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_superadmin(x_astra_session)
     from astra_backend.qq_bind import create_bind_task
@@ -228,7 +259,7 @@ def qq_bind_start(x_astra_session: str | None = Header(default=None, alias="X-As
         task = create_bind_task()
     except Exception as exc:
         audit_record("qq.bind.start", "failed", {"error": str(exc)[:200]})
-        raise HTTPException(status_code=502, detail=f"QQ 绑定任务创建失败：{exc}")
+        raise http_error(502, "notify.qq_bind_failed", locale=loc, error=exc)
     qr_data_uri = ""
     try:
         import segno
@@ -254,19 +285,21 @@ def qq_bind_poll(task_id: str, x_astra_session: str | None = Header(default=None
 
 
 @router.get("/api/v1/admin/notifications/schedule")
-def notification_schedule(x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def notification_schedule(x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token)
     schedule = load_schedule()
     return {
         **schedule,
-        "event_notifications": "开仓、平仓与风险事件实时推送，不受每日简报时间限制",
-        "restart_note": "保存后调度器将在 60 秒内读取新时间，无需重启。",
+        "event_notifications": tr("notify.schedule_event_note", locale=loc),
+        "restart_note": tr("notify.schedule_restart_note", locale=loc),
     }
 
 
 @router.put("/api/v1/admin/notifications/schedule")
-def update_notification_schedule(payload: NotificationScheduleUpdate, x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def update_notification_schedule(payload: NotificationScheduleUpdate, x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token)
     normalized: list[str] = []
@@ -275,16 +308,23 @@ def update_notification_schedule(payload: NotificationScheduleUpdate, x_astra_ad
         try:
             parsed = time.strptime(value, "%H:%M")
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"无效时间：{value}；必须使用 HH:MM 24 小时格式") from exc
+            raise http_error(400, "notify.invalid_hhmm", locale=loc, value=value) from exc
         canonical = f"{parsed.tm_hour:02d}:{parsed.tm_min:02d}"
         if canonical not in normalized:
             normalized.append(canonical)
     normalized.sort()
     schedule = load_schedule()
+    if payload.timezone is not None and str(payload.timezone).strip():
+        from astra_backend.time_utils import validate_timezone_name
+        try:
+            schedule["timezone"] = validate_timezone_name(payload.timezone)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     schedule["briefing_times"] = normalized
     save_schedule(schedule)
-    audit_record("notifications.schedule", "success", {"briefing_times": normalized, "timezone": "Asia/Shanghai"})
-    return {**schedule, "saved": True, "restart_note": "调度器将在 60 秒内读取新时间。"}
+    tz_label = schedule.get("timezone", "UTC")
+    audit_record("notifications.schedule", "success", {"briefing_times": normalized, "timezone": tz_label})
+    return {**schedule, "saved": True, "restart_note": tr("notify.schedule_restart_note", locale=loc)}
 
 
 def _is_internal_client_ip(host: str | None) -> bool:
@@ -330,14 +370,11 @@ def alertmanager_webhook_bridge(
         elif x_alertmanager_token:
             supplied = x_alertmanager_token.strip()
         if not supplied or not hmac.compare_digest(supplied, expected_token):
-            raise HTTPException(status_code=403, detail="Alertmanager webhook 鉴权失败")
+            raise http_error(403, "notify.alertmanager_forbidden", locale=request_locale(request))
     else:
         client_host = request.client.host if request.client else None
         if not _is_internal_client_ip(client_host):
-            raise HTTPException(
-                status_code=403,
-                detail="未配置 ASTRA_ALERTMANAGER_WEBHOOK_TOKEN 时仅允许内网/环回来源调用",
-            )
+            raise http_error(403, "notify.alertmanager_loopback", locale=request_locale(request))
 
     from astra_backend.ops_alerts import format_alertmanager_webhook
     from astra_gateway.publisher import publish as gateway_publish

@@ -240,12 +240,16 @@ def should_throttle_ai_cadence(now_bj=None, *, cadence_minutes=None, interval_mi
     if interval < 30:
         return False, ""
     if now_bj is None:
-        now_bj = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+        from astra_backend.time_utils import get_business_timezone, get_business_timezone_name
+        now_bj = datetime.datetime.now(get_business_timezone())
+        tz_tag = get_business_timezone_name()
+    else:
+        tz_tag = str(getattr(now_bj.tzinfo, "key", None) or now_bj.tzname() or "UTC")
     mins_since_day = int(now_bj.hour) * 60 + int(now_bj.minute)
     if (mins_since_day % interval) >= 15:
         return True, (
             f"[决策周期节流] ASTRA_AI_DECISION_INTERVAL_MINUTES={interval}m "
-            f"(当前 {now_bj.strftime('%H:%M')} BJT) -> manage_only"
+            f"(当前 {now_bj.strftime('%H:%M')} {tz_tag}) -> manage_only"
             "（本轮跳过 AI 推演与新开仓，仅执行机械止损/移动止盈/云端保护）"
         )
     return False, ""

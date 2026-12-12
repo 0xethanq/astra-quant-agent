@@ -68,7 +68,7 @@ class DashboardHealthTailsTests(unittest.TestCase):
             encoding="utf-8",
         )
         res = _memory_freshness_note(self.tmp_path)
-        self.assertIn("最近更新 invalid-timestamp-2 (UTC+8)", res)
+        self.assertIn("最近更新 invalid-timestamp-2 (UTC+00:00)", res)
 
     def test_memory_freshness_note_no_timestamps_renders_count(self):
         # 心法条目无 created_at 时间戳时仅渲染条目数 (line 65)

@@ -170,4 +170,10 @@ export const enLedger = {
     askAgentLabel: 'Analyze Trade · {sym} {dir}',
     askAgentPrompt: 'Review closed trade {sym} {dir} (exit: {reason}, net PnL: {pnl}), evaluate entry timing, MFE/MAE efficiency, and rule improvements.',
   },
+  strategy: {
+    trendLong: 'Trend Long',
+    resistanceShort: 'Resistance Short',
+    reversal: 'Reversal',
+    momentum: 'Momentum',
+  },
 };

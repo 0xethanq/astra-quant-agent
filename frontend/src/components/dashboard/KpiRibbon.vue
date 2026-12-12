@@ -6,11 +6,13 @@
 import { computed } from 'vue';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { fmtNum, fmtSigned, fmtPct, arrow } from '../../utils/format';
 import BaseStat from '../base/BaseStat.vue';
 
 const store = useDashboardStore();
 const { t } = useI18n();
+const { serverBusinessTz } = useTimezone();
 
 const account = computed(() => store.data?.account || ({} as any));
 const today = computed(() => (store.data as any)?.today_stats || {});
@@ -100,7 +102,7 @@ const ocoCoverage = computed(() => {
         :value="fmtSigned(todayNet)"
         :delta="todayTrades ? `${todayTrades} ${t('common.unitCount')} · ${todayWinRate}%` : undefined"
         :delta-tone="todayWinRate === null ? 'muted' : todayWinRate >= 50 ? 'up' : 'down'"
-        :hint="t('dash.matrix.kpi.todayTip')"
+        :hint="t('dash.matrix.kpi.todayTipTz', undefined, { tz: serverBusinessTz })"
       />
 
       <BaseStat

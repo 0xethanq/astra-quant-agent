@@ -20,7 +20,7 @@ const messages: Record<LocaleType, Dict> = {
   'en-US': enUS as Dict,
 }
 
-let currentLocaleRaw = ref<LocaleType>('zh-CN')
+let currentLocaleRaw = ref<LocaleType>('en-US')
 let initialized = false
 
 export function useI18n() {
@@ -49,15 +49,15 @@ export function useI18n() {
     if (initialized) return
     initialized = true
 
-    let preferred: LocaleType = 'zh-CN'
+    let preferred: LocaleType = 'en-US'
     try {
       const saved = localStorage.getItem(LOCALE_KEY)
       if (saved === 'zh-CN' || saved === 'en-US') {
         preferred = saved
       } else if (typeof navigator !== 'undefined') {
         const navLang = (navigator.language || '').toLowerCase()
-        if (navLang.startsWith('en')) {
-          preferred = 'en-US'
+        if (navLang.startsWith('zh')) {
+          preferred = 'zh-CN'
         }
       }
     } catch {

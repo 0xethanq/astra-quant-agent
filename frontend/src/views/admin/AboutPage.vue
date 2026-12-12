@@ -8,6 +8,7 @@ import { useApi } from '../../composables/useApi';
 import { useResource } from '../../composables/useResource';
 import { setUpdateNotice, type UpdateNoticeStatus } from '../../composables/useUpdateNotice';
 import { useAsyncAction } from '../../composables/useAsyncAction';
+import { fmtDateTime } from '../../utils/format';
 import PageHeader from '../../components/admin/PageHeader.vue';
 import BaseDialog from '../../components/base/BaseDialog.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
@@ -62,6 +63,15 @@ const versionLabel = computed(() => {
   if (status.value.current_withdrawn) return 'withdrawn';
   if (status.value.update_available) return 'available';
   return 'upToDate';
+});
+
+const versionLabelText = computed(() => {
+  switch (versionLabel.value) {
+    case 'upToDate': return t('admin.about.upToDate');
+    case 'available': return t('admin.about.available');
+    case 'withdrawn': return t('admin.about.withdrawn');
+    default: return t('admin.about.checkFailed');
+  }
 });
 
 function displayVersion(version?: string | null) {
@@ -134,7 +144,7 @@ const bandFacts = computed(() => {
     {
       icon: versionLabel.value === 'upToDate' ? CheckCircle2 : AlertTriangle,
       label: t('admin.about.bandSyncGap'),
-      value: t('admin.about.' + versionLabel.value),
+      value: versionLabelText.value,
       foot: a.update?.local?.slice(0, 12) || '--',
       tone: versionLabel.value === 'upToDate' ? 'is-up' : 'is-warn',
     },
@@ -305,12 +315,12 @@ const bandFacts = computed(() => {
             </div>
             <div class="ab-tel">
               <span class="label-caps">{{ t('admin.about.lastChecked') }}</span>
-              <span class="ab-tel-v">{{ status?.last_success_at ? new Date(status.last_success_at * 1000).toLocaleString() : '—' }}</span>
+              <span class="ab-tel-v">{{ status?.last_success_at ? fmtDateTime(status.last_success_at * 1000) : '—' }}</span>
             </div>
             <div class="ab-tel">
               <span class="label-caps">{{ t('admin.about.syncGap') }}</span>
               <span class="ab-tel-v" role="status" :class="versionLabel === 'upToDate' ? 'is-up' : 'is-warn'">
-                {{ t('admin.about.' + versionLabel) }}
+                {{ versionLabelText }}
               </span>
             </div>
           </div>

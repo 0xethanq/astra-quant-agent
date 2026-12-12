@@ -75,8 +75,40 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             "_build_pending_order_lines",
             lambda: __import__("scripts.brain.account_text", fromlist=["x"]).build_pending_order_lines)
 
-    tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-    now_bj_str = current_time_str or datetime.datetime.now(tz_bj).strftime("%Y-%m-%d %H:%M:%S (北京时间)")
+    _ai_loc_raw = str(os.environ.get("ASTRA_AI_LOCALE") or "").strip().lower()
+    _is_en_ai = _ai_loc_raw.startswith("en")
+
+    _tz_name = str(os.environ.get("ASTRA_TIMEZONE") or "").strip() or "UTC"
+    _tz_offset_label = None
+    try:
+        from astra_backend.time_utils import (
+            get_business_timezone as _get_biz_tz,
+            get_business_timezone_name as _get_biz_tz_name,
+            timezone_offset_label as _tz_offset_label,
+        )
+        _tz_name = _get_biz_tz_name()
+        tz_bj = _get_biz_tz()
+    except Exception:
+        try:
+            from zoneinfo import ZoneInfo as _ZI
+            tz_bj = _ZI(_tz_name)
+        except Exception:
+            tz_bj = datetime.timezone.utc
+            _tz_name = "UTC"
+    _dt_now = datetime.datetime.now(tz_bj)
+    if _tz_offset_label is not None:
+        _tz_lbl = _tz_offset_label(_dt_now)
+    else:
+        _off = _dt_now.utcoffset()
+        _mins = int(_off.total_seconds() // 60) if _off is not None else 0
+        if _mins == 0:
+            _tz_lbl = "UTC"
+        else:
+            _sg = "+" if _mins >= 0 else "-"
+            _am = abs(_mins)
+            _tz_lbl = f"UTC{_sg}{_am // 60}" if _am % 60 == 0 else f"UTC{_sg}{_am // 60}:{_am % 60:02d}"
+    _tz_tag = _tz_lbl if _is_en_ai else ("北京时间" if _tz_name == "Asia/Shanghai" else _tz_lbl)
+    now_bj_str = current_time_str or _dt_now.strftime(f"%Y-%m-%d %H:%M:%S ({_tz_tag})")
     _recent_intents_by_inst: Dict[str, List[str]] = {}
     if news_sentiment_file:
         _intents_path = os.path.join(os.path.dirname(os.path.abspath(news_sentiment_file)), "open_order_intents.json")
@@ -99,7 +131,9 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                         _ep_obj = _it.get("entry_plan")
                         _ep_px = _ep_obj.get("entry_price") if isinstance(_ep_obj, dict) else None
                         _px_s = _it.get("px") or _it.get("limit_px") or (_ep_px if _ep_px not in (None, "") else "--")
-                        _recent_intents_by_inst.setdefault(_iid, []).append(f"{_side_s}@{_px_s}({_age_m}m前)")
+                        _recent_intents_by_inst.setdefault(_iid, []).append(
+                            f"{_side_s}@{_px_s}({_age_m}m ago)" if _is_en_ai else f"{_side_s}@{_px_s}({_age_m}m前)"
+                        )
             except Exception:
                 pass
     market_lines = []
@@ -122,10 +156,16 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         elif _bpos == "BELOW_VWAP":
             _below_vwap += 1
     if packages and (_btc_state != "--" or _eth_state != "--" or _above_vwap or _below_vwap):
-        market_lines.append(
-            f"【全市场大盘广度哨兵】BTC={_btc_state} | ETH={_eth_state} | VWAP位置分布: 上方 {_above_vwap} 币 / 下方 {_below_vwap} 币 "
-            f"(⚠️ 当BTC/ETH处于4H空头且多数币位于VWAP下方时，严禁低置信度逆势接飞刀重仓做多)"
-        )
+        if _is_en_ai:
+            market_lines.append(
+                f"[Market Breadth Sentinel] BTC={_btc_state} | ETH={_eth_state} | VWAP breadth: {_above_vwap} above / {_below_vwap} below "
+                "(Warning: when BTC/ETH are 4H bearish and most alts trade below VWAP, avoid low-conviction knife-catching longs)"
+            )
+        else:
+            market_lines.append(
+                f"【全市场大盘广度哨兵】BTC={_btc_state} | ETH={_eth_state} | VWAP位置分布: 上方 {_above_vwap} 币 / 下方 {_below_vwap} 币 "
+                f"(⚠️ 当BTC/ETH处于4H空头且多数币位于VWAP下方时，严禁低置信度逆势接飞刀重仓做多)"
+            )
     for p in packages:
         quality = p.get("data_quality", "invalid")
 
@@ -135,7 +175,10 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         # 止损基准不再硬编码「1.5~2.0x」——它必须等于真正下单用的那一套
         # （池条目 per-instrument sl_atr_mult 优先，资产类别档兜底），否则提示词与执行面
         # 又是两份口径（模型以为 1.5~2.0x，实际按 1.4x 下单）。
-        sl_atr_desc = f"{sl_atr_mult_for(p):g}x 1H ATR（与执行层同源）"
+        sl_atr_desc = (
+            f"{sl_atr_mult_for(p):g}x 1H ATR (execution-aligned)"
+            if _is_en_ai else f"{sl_atr_mult_for(p):g}x 1H ATR（与执行层同源）"
+        )
 
         # 组装 7 梯队量化因子上下文（保持内联取值，不新增模块级 helper）
         qf_tiers = p.get("quant_factors") if isinstance(p.get("quant_factors"), dict) else {}
@@ -159,50 +202,95 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         taker_show = _t(mf, "taker_net_usd", p.get("takerNetUsd", "--"))
         spread_show = _t(ms, "spread_bps", p.get("spread_bps", "--"))
 
-        tier_line_t0 = (
-            f"- ⚡ T0 衍生品博弈: 当期费率={funding_show}% | 预测费率={_t(smd, 'next_funding_rate_pct')}% "
-            f"| 费率拥挤度={_t(smd, 'funding_crowding')} | OI={oi_show} | 1H ΔOI={_t(smd, 'oi_chg_1h_pct')}% "
-            f"| OI四象限={_t(smd, 'oi_price_quadrant')} | 散户账户多空比={ls_show} "
-            f"| 精英账户比={_t(smd, 'elite_account_ratio')} | 精英持仓比={_t(smd, 'elite_position_ratio')} "
-            f"| 精英背离={_t(smd, 'elite_divergence')} | 多头清算={_t(smd, 'liquidation_long_usd')}U "
-            f"| 空头清算={_t(smd, 'liquidation_short_usd')}U ({_t(smd, 'liquidation_bias')}) "
-            f"| 强平价位堆积={_t(smd, 'liquidation_cluster_top')}"
-        )
-        tier_line_t05 = (
-            f"- 🌊 T0.5 资金与订单流: 5M主动吃单净差={taker_show} | 5M CVD={_t(mf, 'cvd_5m_usd')}U "
-            f"| 1H CVD={_t(mf, 'cvd_1h_usd')}U | Taker买卖比={_t(mf, 'taker_buy_sell_ratio')} "
-            f"| CVD量价背离={_t(mf, 'cvd_divergence')}"
-        )
-        tier_line_t1 = (
-            f"- 🛡️ T1 盘口与微观深度: 订单簿失衡度(OBI)={_t(ms, 'obi_pct')}%/{_t(ms, 'obi_robust_pct')}%(稳健) ({_t(ms, 'depth_bias')}, 可信={_t(ms, 'depth_reliable')}) "
-            f"| Top5买卖深度比={_t(ms, 'bid_ask_depth_ratio')} | Top20深度比={_t(ms, 'depth_ratio_20')} "
-            f"| 有效点差={spread_show}bps | 15M量比={p.get('vol_ratio') or '--'}x "
-            f"| OBV资金流={p.get('obv_flow', '--')} | CMF={_t(mf, 'cmf_1h')}"
-            f"{'' if str(_t(ms, 'depth_reliable')) == 'True' else ' ⚠️盘口厚度被单笔可撤挂单支配 ⇒ OBI 不可作方向证据'}"
-        )
-        tier_line_t3 = (
-            f"- 📊 T3 筹码中枢与分布: 24H VWAP={_t(vp, 'vwap_24h')} (乖离 {_t(tm, 'vwap_bias_pct')}%) "
-            f"| σ带宽={_t(vp, 'vwap_sigma_pct')}% | 价值区[VAL={_t(vp, 'val')}, VAH={_t(vp, 'vah')}] "
-            f"| VPVR筹码密集峰(POC)={_t(vp, 'vpvr_poc')} | 位置={_t(vp, 'value_area_position')}/{_t(vp, 'vwap_extreme_band')}"
-        )
-        tier_line_t4 = (
-            f"- 📐 T4 动量与形态过滤: 1H RSI(14)={_t(tm, 'rsi_1h', p.get('rsi_1h', '--'))} ({_t(tm, 'rsi_zone')}) "
-            f"| 15M RSI(14)={_t(tm, 'rsi_15m', p.get('rsi_15m', '--'))} "
-            # 补充占现价百分比的归一化 MACD，便于跨标的横向比较
-            f"| 1H MACD(12,26,9) 柱={_t(tm, 'macd_hist')}[{_t(tm, 'macd_hist_pct')}%价] "
-            f"(加速度={_t(tm, 'macd_accel')}[{_t(tm, 'macd_accel_pct')}%价], "
-            f"态={_t(tm, 'macd_momentum_state')}, 背离={_t(tm, 'macd_divergence')}) "
-            f"| RSI背离={_t(tm, 'rsi_divergence')} | 1H ADX={adx_val} | 1H ATR(14)={(p.get('atr_1h') or p.get('atr') or '--')} "
-            f"(止损基准: {sl_atr_desc}) | 布林带宽={_t(qf_tiers.get('volatility_channel') or {}, 'bb_width_1h', '--')}%"
-        )
-        tier_line_t15 = (
-            f"- 🎯 T1.5 期权结构: 可用={_t(op, 'available', False)} | 平值IV={_t(op, 'atm_iv_pct')}% "
-            f"| 25d风险反转偏度={_t(op, 'risk_reversal_25d_pct')} | Put/Call OI比={_t(op, 'put_call_oi_ratio')} "
-            f"| 最近到期={_t(op, 'expiry')} | 最大痛点(MaxPain)={_t(op, 'max_pain_price')}"
-            + ("" if not op.get("max_pain_reason") else f"（{op.get('max_pain_reason')}）")
-            if str(_t(op, 'available', False)) in ("True", "true")
-            else "- 🎯 T1.5 期权结构: 无期权市场"
-        )
+        if _is_en_ai:
+            tier_line_t0 = (
+                f"- T0 Derivatives: Funding={funding_show}% | Next={_t(smd, 'next_funding_rate_pct')}% "
+                f"| Crowding={_t(smd, 'funding_crowding')} | OI={oi_show} | 1H dOI={_t(smd, 'oi_chg_1h_pct')}% "
+                f"| OI-Quadrant={_t(smd, 'oi_price_quadrant')} | Retail L/S={ls_show} "
+                f"| EliteAcct={_t(smd, 'elite_account_ratio')} | ElitePos={_t(smd, 'elite_position_ratio')} "
+                f"| EliteDiv={_t(smd, 'elite_divergence')} | LiqLong={_t(smd, 'liquidation_long_usd')}U "
+                f"| LiqShort={_t(smd, 'liquidation_short_usd')}U ({_t(smd, 'liquidation_bias')}) "
+                f"| LiqCluster={_t(smd, 'liquidation_cluster_top')}"
+            )
+            tier_line_t05 = (
+                f"- T0.5 Flow & CVD: 5M TakerNet={taker_show} | 5M CVD={_t(mf, 'cvd_5m_usd')}U "
+                f"| 1H CVD={_t(mf, 'cvd_1h_usd')}U | TakerRatio={_t(mf, 'taker_buy_sell_ratio')} "
+                f"| CVD-Div={_t(mf, 'cvd_divergence')}"
+            )
+            tier_line_t1 = (
+                f"- T1 Orderbook & Depth: OBI={_t(ms, 'obi_pct')}%/{_t(ms, 'obi_robust_pct')}%(robust) ({_t(ms, 'depth_bias')}, reliable={_t(ms, 'depth_reliable')}) "
+                f"| Top5Depth={_t(ms, 'bid_ask_depth_ratio')} | Top20Depth={_t(ms, 'depth_ratio_20')} "
+                f"| Spread={spread_show}bps | 15M VolRatio={p.get('vol_ratio') or '--'}x "
+                f"| OBV={p.get('obv_flow', '--')} | CMF={_t(mf, 'cmf_1h')}"
+                f"{'' if str(_t(ms, 'depth_reliable')) == 'True' else ' (Warning: depth skewed by single cancelable wall -> do not treat OBI as directional)'}"
+            )
+            tier_line_t3 = (
+                f"- T3 Value Area & POC: 24H VWAP={_t(vp, 'vwap_24h')} (bias {_t(tm, 'vwap_bias_pct')}%) "
+                f"| Sigma={_t(vp, 'vwap_sigma_pct')}% | VA=[VAL={_t(vp, 'val')}, VAH={_t(vp, 'vah')}] "
+                f"| VPVR POC={_t(vp, 'vpvr_poc')} | Pos={_t(vp, 'value_area_position')}/{_t(vp, 'vwap_extreme_band')}"
+            )
+            tier_line_t4 = (
+                f"- T4 Momentum & Oscillators: 1H RSI(14)={_t(tm, 'rsi_1h', p.get('rsi_1h', '--'))} ({_t(tm, 'rsi_zone')}) "
+                f"| 15M RSI(14)={_t(tm, 'rsi_15m', p.get('rsi_15m', '--'))} "
+                f"| 1H MACD(12,26,9) hist={_t(tm, 'macd_hist')}[{_t(tm, 'macd_hist_pct')}%px] "
+                f"(accel={_t(tm, 'macd_accel')}[{_t(tm, 'macd_accel_pct')}%px], "
+                f"state={_t(tm, 'macd_momentum_state')}, div={_t(tm, 'macd_divergence')}) "
+                f"| RSI-Div={_t(tm, 'rsi_divergence')} | 1H ADX={adx_val} | 1H ATR(14)={(p.get('atr_1h') or p.get('atr') or '--')} "
+                f"(SL base: {sl_atr_desc}) | BBW={_t(qf_tiers.get('volatility_channel') or {}, 'bb_width_1h', '--')}%"
+            )
+            tier_line_t15 = (
+                f"- T1.5 Options: available={_t(op, 'available', False)} | ATM IV={_t(op, 'atm_iv_pct')}% "
+                f"| 25d RR={_t(op, 'risk_reversal_25d_pct')} | Put/Call OI={_t(op, 'put_call_oi_ratio')} "
+                f"| Expiry={_t(op, 'expiry')} | MaxPain={_t(op, 'max_pain_price')}"
+                + ("" if not op.get("max_pain_reason") else f" ({op.get('max_pain_reason')})")
+                if str(_t(op, 'available', False)) in ("True", "true")
+                else "- T1.5 Options: unavailable"
+            )
+        else:
+            tier_line_t0 = (
+                f"- ⚡ T0 衍生品博弈: 当期费率={funding_show}% | 预测费率={_t(smd, 'next_funding_rate_pct')}% "
+                f"| 费率拥挤度={_t(smd, 'funding_crowding')} | OI={oi_show} | 1H ΔOI={_t(smd, 'oi_chg_1h_pct')}% "
+                f"| OI四象限={_t(smd, 'oi_price_quadrant')} | 散户账户多空比={ls_show} "
+                f"| 精英账户比={_t(smd, 'elite_account_ratio')} | 精英持仓比={_t(smd, 'elite_position_ratio')} "
+                f"| 精英背离={_t(smd, 'elite_divergence')} | 多头清算={_t(smd, 'liquidation_long_usd')}U "
+                f"| 空头清算={_t(smd, 'liquidation_short_usd')}U ({_t(smd, 'liquidation_bias')}) "
+                f"| 强平价位堆积={_t(smd, 'liquidation_cluster_top')}"
+            )
+            tier_line_t05 = (
+                f"- 🌊 T0.5 资金与订单流: 5M主动吃单净差={taker_show} | 5M CVD={_t(mf, 'cvd_5m_usd')}U "
+                f"| 1H CVD={_t(mf, 'cvd_1h_usd')}U | Taker买卖比={_t(mf, 'taker_buy_sell_ratio')} "
+                f"| CVD量价背离={_t(mf, 'cvd_divergence')}"
+            )
+            tier_line_t1 = (
+                f"- 🛡️ T1 盘口与微观深度: 订单簿失衡度(OBI)={_t(ms, 'obi_pct')}%/{_t(ms, 'obi_robust_pct')}%(稳健) ({_t(ms, 'depth_bias')}, 可信={_t(ms, 'depth_reliable')}) "
+                f"| Top5买卖深度比={_t(ms, 'bid_ask_depth_ratio')} | Top20深度比={_t(ms, 'depth_ratio_20')} "
+                f"| 有效点差={spread_show}bps | 15M量比={p.get('vol_ratio') or '--'}x "
+                f"| OBV资金流={p.get('obv_flow', '--')} | CMF={_t(mf, 'cmf_1h')}"
+                f"{'' if str(_t(ms, 'depth_reliable')) == 'True' else ' ⚠️盘口厚度被单笔可撤挂单支配 ⇒ OBI 不可作方向证据'}"
+            )
+            tier_line_t3 = (
+                f"- 📊 T3 筹码中枢与分布: 24H VWAP={_t(vp, 'vwap_24h')} (乖离 {_t(tm, 'vwap_bias_pct')}%) "
+                f"| σ带宽={_t(vp, 'vwap_sigma_pct')}% | 价值区[VAL={_t(vp, 'val')}, VAH={_t(vp, 'vah')}] "
+                f"| VPVR筹码密集峰(POC)={_t(vp, 'vpvr_poc')} | 位置={_t(vp, 'value_area_position')}/{_t(vp, 'vwap_extreme_band')}"
+            )
+            tier_line_t4 = (
+                f"- 📐 T4 动量与形态过滤: 1H RSI(14)={_t(tm, 'rsi_1h', p.get('rsi_1h', '--'))} ({_t(tm, 'rsi_zone')}) "
+                f"| 15M RSI(14)={_t(tm, 'rsi_15m', p.get('rsi_15m', '--'))} "
+                # 补充占现价百分比的归一化 MACD，便于跨标的横向比较
+                f"| 1H MACD(12,26,9) 柱={_t(tm, 'macd_hist')}[{_t(tm, 'macd_hist_pct')}%价] "
+                f"(加速度={_t(tm, 'macd_accel')}[{_t(tm, 'macd_accel_pct')}%价], "
+                f"态={_t(tm, 'macd_momentum_state')}, 背离={_t(tm, 'macd_divergence')}) "
+                f"| RSI背离={_t(tm, 'rsi_divergence')} | 1H ADX={adx_val} | 1H ATR(14)={(p.get('atr_1h') or p.get('atr') or '--')} "
+                f"(止损基准: {sl_atr_desc}) | 布林带宽={_t(qf_tiers.get('volatility_channel') or {}, 'bb_width_1h', '--')}%"
+            )
+            tier_line_t15 = (
+                f"- 🎯 T1.5 期权结构: 可用={_t(op, 'available', False)} | 平值IV={_t(op, 'atm_iv_pct')}% "
+                f"| 25d风险反转偏度={_t(op, 'risk_reversal_25d_pct')} | Put/Call OI比={_t(op, 'put_call_oi_ratio')} "
+                f"| 最近到期={_t(op, 'expiry')} | 最大痛点(MaxPain)={_t(op, 'max_pain_price')}"
+                + ("" if not op.get("max_pain_reason") else f"（{op.get('max_pain_reason')}）")
+                if str(_t(op, 'available', False)) in ("True", "true")
+                else "- 🎯 T1.5 期权结构: 无期权市场"
+            )
         if qf_tiers:
             _tier_lines = [tier_line_t0, tier_line_t05, tier_line_t1,
                            tier_line_t3, tier_line_t4, tier_line_t15]
@@ -210,9 +298,13 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         else:
             # 快照缺失时**只出一行**明确说明 —— 把同一句警告重复 6 遍既浪费 token
             # 又让人误以为有 6 条独立证据缺失（实测渲染出来就是那样）。
-            tier_block = ("- ⚠️ 7 梯队因子快照缺失（因子引擎尚未产出或该标的缺席）："
-                          "本标的**不得**据此臆测资金博弈与筹码位置，"
-                          "只能按 4H/1H 结构与本周期风控预算行事")
+            if _is_en_ai:
+                tier_block = ("- Warning: 7-tier factor snapshot unavailable (factor engine omitted this symbol); "
+                              "do NOT fabricate flow or volume-profile metrics — rely strictly on 4H/1H structure and cycle risk budget.")
+            else:
+                tier_block = ("- ⚠️ 7 梯队因子快照缺失（因子引擎尚未产出或该标的缺席）："
+                              "本标的**不得**据此臆测资金博弈与筹码位置，"
+                              "只能按 4H/1H 结构与本周期风控预算行事")
 
         regime_desc = p.get('market_regime')
         if not regime_desc or regime_desc == "--":
@@ -350,13 +442,20 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             if _sm_win not in (None, "", "--"):
                 _sm_parts.append(str(_sm_win))
             _sm_line = f"\n- 👑 顶级聪明钱 (SmartMoney Top100 加权流): " + " | ".join(_sm_parts)
+        if _is_en_ai:
+            _info_hdr = f"[{p['name']} ({p['instId']})] | Quality: {quality} | Price: {p['price']} | 24H Chg: {p['chg24h']}% | Bid/Ask: {p['bidPx']}/{p['askPx']}"
+            _info_macro = f"- Triple-Screen Structure: 4H={(p.get('macro_4h') or '--')} | 1H={(p.get('structure_1h') or '--')} | Regime={regime_desc}{_alpha_tag}"
+        else:
+            _info_hdr = f"【{p['name']} ({p['instId']})】| 数据质量: {quality} | 现价: {p['price']} | 24H涨跌: {p['chg24h']}% | 盘口买/卖: {p['bidPx']}/{p['askPx']}"
+            _info_macro = f"- 🏛️ 三重滤网宏观结构: 4H宏观大势={(p.get('macro_4h') or '--')} | 1H波段结构={(p.get('structure_1h') or '--')} | 标的体制={regime_desc}{_alpha_tag}"
         info = f"""---------------------------------------------------------
-【{p['name']} ({p['instId']})】| 数据质量: {quality} | 现价: {p['price']} | 24H涨跌: {p['chg24h']}% | 盘口买/卖: {p['bidPx']}/{p['askPx']}
-- 🏛️ 三重滤网宏观结构: 4H宏观大势={(p.get('macro_4h') or '--')} | 1H波段结构={(p.get('structure_1h') or '--')} | 标的体制={regime_desc}{_alpha_tag}
+{_info_hdr}
+{_info_macro}
 {tier_block}{_t2_line}{_struct_line}{_range_line}{_rs_line}{_sm_line}"""
         _ri_list = _recent_intents_by_inst.get(p.get("instId", ""))
         if _ri_list:
-            info += "\n- 📝 近期挂单/开仓意图(4H内): " + " ; ".join(_ri_list[-3:])
+            _ri_lbl = "\n- Recent open/pending intents (4H): " if _is_en_ai else "\n- 📝 近期挂单/开仓意图(4H内): "
+            info += _ri_lbl + " ; ".join(_ri_list[-3:])
         market_lines.append(info)
 
     if packages:
@@ -479,12 +578,12 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
 
     # Harvest Latest Live News & Multi-Coin Sentiment
     news_briefs = []
-    macro_env = "中性平衡"
+    macro_env = "Neutral" if _is_en_ai else "中性平衡"
     if os.path.exists(news_sentiment_file):
         try:
             with open(news_sentiment_file, "r", encoding="utf-8") as f:
                 ns_data = json.load(f)
-                macro_env = ns_data.get("macro_sentiment", "中性平衡")
+                macro_env = ns_data.get("macro_sentiment", macro_env)
                 raw_latest = ns_data.get("latest_news", [])
                 if raw_latest:
                     try:
@@ -525,7 +624,12 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         except Exception:
             pass
 
-    news_text = "\n".join(news_briefs) if news_briefs else "无可验证新闻输入；不得据此推断市场平稳或不存在事件风险"
+    _no_news_msg = (
+        "No verifiable news inputs available; do not infer market calm or absence of event risk."
+        if _is_en_ai
+        else "无可验证新闻输入；不得据此推断市场平稳或不存在事件风险"
+    )
+    news_text = "\n".join(news_briefs) if news_briefs else _no_news_msg
 
     avail_balance_str = f"{usdt_available:.2f} USDT" if usdt_available is not None and usdt_available >= 0 else "[MISSING_CONTEXT:account_balance]"
 
@@ -585,27 +689,44 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         snapshot_obj = {}
         snapshot_delta_text = ""
 
-    account_pos_block = f"【账户持仓概况】: {pos_summary}\n【当前活动在途持仓明细】:\n{active_pos_text}"
-    if snapshot_delta_text:
-        account_pos_block += f"\n\n【仓位假设漂移与数据降级告警】\n{snapshot_delta_text}"
+    if _is_en_ai:
+        account_pos_block = f"[Account Positions Summary]: {pos_summary}\n[Active Open Positions]:\n{active_pos_text}"
+        if snapshot_delta_text:
+            account_pos_block += f"\n\n[Thesis Drift & Data Degradation Alerts]\n{snapshot_delta_text}"
 
-    runtime_vars = {
-        "decision_timestamp": f"【推演基准时间】: {now_bj_str}",
-        "account_balance": f"【当前账户可用资金】: {avail_balance_str}",
-        "risk_budget": risk_budget_text,
-        "account_positions": account_pos_block,
-        "pending_orders": f"【当前在途挂单列表】:\n{pending_orders_text}",
-        "news_intelligence": f"【宏观环境基调】: {macro_env}\n【最新核心资讯要闻】:\n{news_text}",
-        "trading_memory": memory_body,
-        "market_regime": regime_text,
-        "market_matrix": f"{regime_text}\n\n{all_market_str}" if regime_text else all_market_str,
-    }
+        runtime_vars = {
+            "decision_timestamp": f"[Decision Baseline Timestamp]: {now_bj_str}",
+            "account_balance": f"[Available Balance]: {avail_balance_str}",
+            "risk_budget": risk_budget_text,
+            "account_positions": account_pos_block,
+            "pending_orders": f"[Pending Maker Orders]:\n{pending_orders_text}",
+            "news_intelligence": f"[Macro Tone]: {macro_env}\n[Latest Headline Intelligence]:\n{news_text}",
+            "trading_memory": memory_body,
+            "market_regime": regime_text,
+            "market_matrix": f"{regime_text}\n\n{all_market_str}" if regime_text else all_market_str,
+        }
+    else:
+        account_pos_block = f"【账户持仓概况】: {pos_summary}\n【当前活动在途持仓明细】:\n{active_pos_text}"
+        if snapshot_delta_text:
+            account_pos_block += f"\n\n【仓位假设漂移与数据降级告警】\n{snapshot_delta_text}"
+
+        runtime_vars = {
+            "decision_timestamp": f"【推演基准时间】: {now_bj_str}",
+            "account_balance": f"【当前账户可用资金】: {avail_balance_str}",
+            "risk_budget": risk_budget_text,
+            "account_positions": account_pos_block,
+            "pending_orders": f"【当前在途挂单列表】:\n{pending_orders_text}",
+            "news_intelligence": f"【宏观环境基调】: {macro_env}\n【最新核心资讯要闻】:\n{news_text}",
+            "trading_memory": memory_body,
+            "market_regime": regime_text,
+            "market_matrix": f"{regime_text}\n\n{all_market_str}" if regime_text else all_market_str,
+        }
     _sys_ver = system_version
     profile = active_profile()
     policy_ver = (policy_snapshot or {}).get("policy_version") or os.getenv("ASTRA_VERSION", f"v{_sys_ver}")
     policy_hash = (policy_snapshot or {}).get("policy_hash") or ""
     runtime_vars.update({
-        "timestamp": now_bj_str, "timezone": "Asia/Shanghai",
+        "timestamp": now_bj_str, "timezone": _tz_name,
         "active_instruments": ",".join(str(p.get("name") or p.get("instId") or "") for p in packages),
         "strategy_version": policy_ver,
         "policy_version": policy_ver,
@@ -629,7 +750,9 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         if snapshot_obj.get("snapshot_hash"):
             runtime_context_out["snapshot_hash"] = snapshot_obj["snapshot_hash"]
         runtime_context_out["snapshot_delta"] = snapshot_delta_text
-    rendered = apply_module_layout(prompt, profile, "trading_user", f"{profile.get('name', '稳健')}交易用户提示词模板", context=runtime_vars)
+    _tpl_suffix = " Trading User Prompt Template" if _is_en_ai else "交易用户提示词模板"
+    rendered = apply_module_layout(prompt, profile, "trading_user", f"{profile.get('name', 'Balanced' if _is_en_ai else '稳健')}{_tpl_suffix}", context=runtime_vars)
     if event_text:
-        rendered += f"\n\n【实时事件证据】\n{event_text}"
+        _ev_hdr = "[Real-Time Event Evidence]" if _is_en_ai else "【实时事件证据】"
+        rendered += f"\n\n{_ev_hdr}\n{event_text}"
     return rendered

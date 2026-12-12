@@ -10,8 +10,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, now_business_iso
+
 ROOT = Path(__file__).resolve().parents[2]
-BJ_TZ = timezone(timedelta(hours=8))
+BJ_TZ = _CORE_BJ_TZ
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -69,7 +71,7 @@ def _db_path() -> Path:
 
 
 def _now_text() -> str:
-    return datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    return now_business_iso()
 
 
 def _json_loads(raw: Any, default: Any) -> Any:

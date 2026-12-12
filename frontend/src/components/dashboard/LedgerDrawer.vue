@@ -6,6 +6,7 @@
 import { computed, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import { fmtDateTime, fmtNum, fmtSigned, fmtPct, fmtPrice, fmtUsdt, dirClass, cleanReason } from '../../utils/format';
+import { normalizeSideCode, resolveExitReasonKey, resolveStrategyKey, splitDurationSeconds } from '../../utils/ledgerFormat';
 import { pairLabel } from '../../utils/instId';
 import { useApi } from '../../composables/useApi';
 import { useI18n } from '../../composables/useI18n';
@@ -170,23 +171,30 @@ const obsLabel = computed(() => {
 
 function formatExitReason(row: any): string {
   if (!row) return '--';
-  const cause = String(row.exit_cause || '');
-  if (cause === 'time_stop' || cause.includes('时间止损')) return t('dash.ledger.exitReasons.timeout');
-  if (cause === 'ratchet_lock' || cause.includes('阶梯锁利')) return t('dash.ledger.exitReasons.ratchetLock');
-  if (cause === 'momentum_tp' || cause.includes('移动止盈')) return t('dash.ledger.exitReasons.momentumTp');
-  if (cause === 'scale_out' || cause.includes('分批止盈')) return t('dash.ledger.exitReasons.scaleOut');
-  if (cause === 'hard_stop' || cause.includes('硬止损')) return t('dash.ledger.exitReasons.sl');
-  if (cause === 'breakeven' || cause.includes('保本平仓')) return t('dash.ledger.exitReasons.be');
-  if (cause === 'ai_close' || cause.includes('AI 主动')) return t('dash.ledger.exitReasons.aiClose');
-  if (cause === 'protection_fail' || cause.includes('保护失效')) return t('dash.ledger.exitReasons.protectionFail');
-  const raw = cleanReason(row.exit_reason);
-  if (raw === '止盈推定' || raw.includes('止盈推定')) return t('dash.ledger.exitReasons.inferredTp');
-  if (raw === '止损推定' || raw.includes('止损推定')) return t('dash.ledger.exitReasons.inferredSl');
-  if (cause === 'exchange_closed') {
-    if (raw && raw !== '--') return raw;
-    return Number(row.net_pnl || 0) > 0 ? t('dash.ledger.exitReasons.tp') : t('dash.ledger.exitReasons.sl');
-  }
-  return raw;
+  const resolved = resolveExitReasonKey(row);
+  if (!resolved) return cleanReason(row.exit_reason);
+  if (resolved.key) return t(resolved.key);
+  return cleanReason(resolved.raw || row.exit_reason);
+}
+
+function formatDuration(row: any): string {
+  if (!row) return '--';
+  const parts = splitDurationSeconds(row.duration_seconds != null ? Number(row.duration_seconds) : null);
+  if (parts) return parts.map((p) => `${p.n}${t(`common.timeUnits.${p.unit}`)}`).join(' ');
+  return row.duration || '--';
+}
+
+function formatStrategy(row: any): string {
+  if (!row) return '--';
+  const resolved = resolveStrategyKey(row);
+  return resolved.key ? t(resolved.key) : (resolved.raw || 'Momentum');
+}
+
+function formatSideLabel(row: any): string {
+  const code = normalizeSideCode(row);
+  if (code === 'long') return t('common.dir.long');
+  if (code === 'short') return t('common.dir.short');
+  return String(row?.side || '');
 }
 
 const snap = computed<Record<string, any> | null>(() => {
@@ -221,8 +229,8 @@ const cells = computed(() => [
   <BaseDrawer
     :open="!!trade"
     width="580px"
-    :title="t('dash.ledger.lifecycle.title', undefined, { sym: pairLabel(x.inst || ''), dir: x.side || '' })"
-    :subtitle="`${x.strategy || 'Momentum'}${x.lever ? ' · ' + x.lever : ''}${councilNote ? ' · ' + councilNote : ''}`"
+    :title="t('dash.ledger.lifecycle.title', undefined, { sym: pairLabel(x.inst || ''), dir: formatSideLabel(x) })"
+    :subtitle="`${formatStrategy(x)}${x.lever ? ' · ' + x.lever : ''}${councilNote ? ' · ' + councilNote : ''}`"
     @close="emit('close')"
   >
     <div class="divide-y divide-[var(--line-1)]">
@@ -232,7 +240,7 @@ const cells = computed(() => [
           <div class="flex items-center gap-2">
             <CryptoLogo :symbol="x.inst" :size="20" />
             <span class="text-sm font-bold font-mono text-[var(--ink-strong)]">{{ x.inst }}</span>
-            <DirTag :dir="x.side" />
+            <DirTag :dir="x.side_code || x.side" />
             <span
               v-if="x.lever"
               class="rounded-xs px-1.5 py-0.5 text-3xs font-mono font-semibold"
@@ -269,7 +277,7 @@ const cells = computed(() => [
           </div>
           <div>
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.col.hold') }}</span>
-            <span class="num font-mono font-medium text-[var(--ink-1)] mt-0.5 block">{{ x.duration || '--' }}</span>
+            <span class="num font-mono font-medium text-[var(--ink-1)] mt-0.5 block">{{ formatDuration(x) }}</span>
           </div>
           <div>
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.col.exitReason') }}</span>
@@ -493,7 +501,7 @@ const cells = computed(() => [
         <div class="space-y-2 text-xs">
           <div class="flex items-center justify-between">
             <span class="text-[var(--ink-3)]">{{ t('dash.ledger.execStrategy') }}</span>
-            <span class="font-mono font-semibold text-[var(--ink-1)]">{{ x.strategy || 'Momentum Alpha' }}</span>
+            <span class="font-mono font-semibold text-[var(--ink-1)]">{{ formatStrategy(x) }}</span>
           </div>
           <div v-if="x.council?.adopted_role" class="flex items-center justify-between">
             <span class="text-[var(--ink-3)]">{{ t('dash.ledger.adoptedSeat') }}</span>

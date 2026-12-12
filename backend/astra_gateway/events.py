@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 import uuid
 
+STORE_TZ = timezone.utc
 BJ_TZ = timezone(timedelta(hours=8))
 
 
@@ -16,7 +17,7 @@ class GatewayEvent:
     priority: int = 50
     payload: dict[str, Any] = field(default_factory=dict)
     event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
-    created_at: str = field(default_factory=lambda: datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S"))
+    created_at: str = field(default_factory=lambda: datetime.now(STORE_TZ).strftime("%Y-%m-%d %H:%M:%SZ"))
 
     def as_dict(self) -> dict[str, Any]:
         return {

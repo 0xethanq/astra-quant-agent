@@ -57,14 +57,14 @@ class TrackerKeyTests(_Base):
         with patch.object(dash, "CACHE_DATA", cache):
             report = self.risk._holdings_report("DOGE-USDT-SWAP", {})
         self.assertFalse(report["held_live"])
-        self.assertIn("过期", report["holdings_unknown"] or "")
+        self.assertIn("stale", (report["holdings_unknown"] or "").lower())
         self.assertFalse(report["held"], "过期快照不得被当作「无持仓」")
 
     def test_missing_positions_key_is_unknown(self):
         import astra_backend.dashboard_cache as dash
         with patch.object(dash, "CACHE_DATA", {"data_health": {"cache_age_seconds": 0}}):
             report = self.risk._holdings_report("DOGE-USDT-SWAP", {})
-        self.assertIn("缺失", report["holdings_unknown"] or "")
+        self.assertIn("missing", (report["holdings_unknown"] or "").lower())
 
 
 class DeleteGuardRouteTests(_Base):
@@ -118,7 +118,8 @@ class DeleteGuardRouteTests(_Base):
             with self.assertRaises(HTTPException) as ctx:
                 self._delete("DOGE-USDT-SWAP", None, with_body=False)
             self.assertEqual(ctx.exception.status_code, 400)
-            self.assertIn("必须提供确认短语", ctx.exception.detail)
+            self.assertIn("Confirmation phrase required", ctx.exception.detail)
+            self.assertEqual((ctx.exception.headers or {}).get("X-Astra-Error-Code"), "risk.confirm_remove")
             with self.assertRaises(HTTPException) as ctx2:
                 self._delete("DOGE-USDT-SWAP", "remove doge")
             self.assertEqual(ctx2.exception.status_code, 400)
@@ -152,7 +153,8 @@ class DeleteGuardRouteTests(_Base):
             with self.assertRaises(HTTPException) as ctx:
                 self._delete("DOGE-USDT-SWAP", "REMOVE DOGE-USDT-SWAP")
         self.assertEqual(ctx.exception.status_code, 503)
-        self.assertIn("无法确认实时持仓", ctx.exception.detail)
+        self.assertIn("unable to verify live holdings", ctx.exception.detail)
+        self.assertEqual((ctx.exception.headers or {}).get("X-Astra-Error-Code"), "risk.remove_blocked_unknown")
         self.assertIn("DOGE-USDT-SWAP", self._pool_ids(), "未知态放行了删除（缺失≠0 红线）")
         self.assertIn("rejected_unknown_holdings", json.dumps(self.audits, ensure_ascii=False))
 

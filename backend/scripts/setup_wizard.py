@@ -31,12 +31,29 @@ DIM = "\033[2m"
 RESET = "\033[0m"
 
 
+def _setup_lang() -> str:
+    """CLI wizard locale: explicit ASTRA_SETUP_LANG, then ASTRA_LOCALE, then LANG."""
+    raw = (os.environ.get("ASTRA_SETUP_LANG")
+           or os.environ.get("ASTRA_LOCALE")
+           or "").strip().lower()
+    return "zh" if raw.startswith("zh") else "en"
+
+
+_SETUP_LANG = _setup_lang()
+
+
+def _t(zh: str, en: str) -> str:
+    return zh if _SETUP_LANG == "zh" else en
+
+
 def print_banner() -> None:
     print(f"\n{CYAN}{BOLD}" + "=" * 72)
-    print("   ★ AstraQuant Autonomous Quant OS · 开箱部署向导")
-    print("   多模型对抗质询 · 7层量化因子微积分 · 确定性物理风控")
+    print("   ★ AstraQuant Autonomous Quant OS · " + _t("开箱部署向导", "Setup Wizard"))
+    print("   " + _t("多模型对抗质询 · 7层量化因子微积分 · 确定性物理风控",
+                     "Multi-model adversarial review · 7-tier quant factors · deterministic physical risk control"))
     print("=" * 72 + f"{RESET}\n")
-    print(f"{DIM}欢迎使用 AstraQuant！本向导将引导你在 2 分钟内完成关键交易环境配置。{RESET}\n")
+    print(_t(f"{DIM}欢迎使用 AstraQuant！本向导将引导你在 2 分钟内完成关键交易环境配置。{RESET}\n",
+             f"{DIM}Welcome to AstraQuant. This wizard configures the essential trading environment in about 2 minutes.{RESET}\n"))
 
 
 def generate_secure_password(length: int = 16) -> str:
@@ -55,7 +72,7 @@ def ensure_env_exists() -> None:
                 os.chmod(ENV_FILE, 0o600)
             except Exception:
                 pass
-            print(f"{GREEN}✓ 已从 env.example 自动创建基础 .env 文件{RESET}")
+            print(f"{GREEN}" + _t("✓ 已从 env.example 自动创建基础 .env 文件", "✓ Created base .env from env.example") + f"{RESET}")
         else:
             ENV_FILE.touch(mode=0o600)
 
@@ -86,7 +103,8 @@ def update_env_keys(updates: dict[str, str]) -> None:
 
 
 def print_help() -> None:
-    print(f"""{CYAN}{BOLD}AstraQuant 开箱部署向导 (Setup Wizard){RESET}
+    usage = _t(
+        """AstraQuant 开箱部署向导 (Setup Wizard)
 
 用法:
   ./setup.sh [选项]
@@ -100,7 +118,23 @@ def print_help() -> None:
 说明:
   本向导引导配置 OKX 交易所模式 (模拟盘/实盘)、AI 大模型连接、
   风控基线与超级管理员初始口令，并写入安全的 .env 配置文件 (chmod 600)。
+""",
+        """AstraQuant Setup Wizard
+
+Usage:
+  ./setup.sh [options]
+  or
+  python3 scripts/setup_wizard.py [options]
+
+Options:
+  -h, --help           Show this help and exit
+  --non-interactive    Initialize .env from safe defaults (no prompts; for containers/CI)
+
+What it configures:
+  OKX environment (demo/live), LLM connection, risk baseline, and the
+  initial superadmin password, written to a permission-hardened .env (chmod 600).
 """)
+    print(f"{CYAN}{BOLD}{usage}{RESET}")
 
 
 def run_wizard(non_interactive: bool = False) -> None:
@@ -109,7 +143,8 @@ def run_wizard(non_interactive: bool = False) -> None:
     updates: dict[str, str] = {}
 
     if non_interactive or not sys.stdin.isatty():
-        print(f"{YELLOW}检测到非交互式环境或 --non-interactive 标志，正在应用安全推荐基线...{RESET}")
+        print(f"{YELLOW}" + _t("检测到非交互式环境或 --non-interactive 标志，正在应用安全推荐基线...",
+                               "Non-interactive environment or --non-interactive detected; applying safe defaults...") + f"{RESET}")
         updates["ASTRA_OKX_ENV"] = "demo"
         updates["LLM_BASE_URL"] = "https://api.deepseek.com/v1"
         updates["LLM_MODEL"] = "deepseek-chat"
@@ -132,24 +167,26 @@ def run_wizard(non_interactive: bool = False) -> None:
         if not configured_token:
             updates["ASTRA_ADMIN_TOKEN"] = generate_secure_password(24)
         update_env_keys(updates)
-        print(f"{GREEN}✓ 已完成非交互式初始化，请在 .env 查看 ASTRA_ADMIN_TOKEN{RESET}\n")
+        print(f"{GREEN}" + _t("✓ 已完成非交互式初始化，请在 .env 查看 ASTRA_ADMIN_TOKEN",
+                               "✓ Non-interactive initialization complete. Read ASTRA_ADMIN_TOKEN from .env.") + f"{RESET}\n")
         return
 
     # -------------------------------------------------------------
     # 步骤 1: 交易所环境与凭证 (OKX)
     # -------------------------------------------------------------
-    print(f"{BOLD}[1/4] 交易所配置 (OKX){RESET}")
-    print("选择交易运行模式:")
-    print(f"  {CYAN}1. 模拟盘 (Demo / Paper Trading){RESET} {YELLOW}★ 官方推荐 (零真金风险){RESET}")
-    print(f"  {CYAN}2. 实盘 (Live Trading){RESET}")
-    mode_choice = input(f"{BOLD}请选择 [默认 1]: {RESET}").strip()
+    print(f"{BOLD}" + _t("[1/4] 交易所配置 (OKX)", "[1/4] Exchange setup (OKX)") + f"{RESET}")
+    print(_t("选择交易运行模式:", "Select trading environment:"))
+    print(f"  {CYAN}1. " + _t("模拟盘 (Demo / Paper Trading)", "Demo / Paper Trading") + f"{RESET} {YELLOW}★ " + _t("官方推荐 (零真金风险)", "recommended (no real capital)") + f"{RESET}")
+    print(f"  {CYAN}2. " + _t("实盘 (Live Trading)", "Live Trading") + f"{RESET}")
+    mode_choice = input(f"{BOLD}" + _t("请选择 [默认 1]: ", "Select [default 1]: ") + f"{RESET}").strip()
     is_live = mode_choice == "2"
     env_name = "live" if is_live else "demo"
     updates["ASTRA_OKX_ENV"] = env_name
-    print(f"-> 已选定运行环境: {GREEN}{'实盘 (Live)' if is_live else '模拟盘 (Demo)'}{RESET}\n")
+    print("-> " + _t("已选定运行环境: ", "Selected environment: ") + f"{GREEN}" + (_t("实盘 (Live)", "Live") if is_live else _t("模拟盘 (Demo)", "Demo")) + f"{RESET}\n")
 
     prefix = "OKX_LIVE_" if is_live else "OKX_DEMO_"
-    print(f"{DIM}请输入 OKX V5 API 密钥（可回车跳过，稍后在 Web 界面配置）：{RESET}")
+    print(f"{DIM}" + _t("请输入 OKX V5 API 密钥（可回车跳过，稍后在 Web 界面配置）：",
+                        "Enter OKX V5 API credentials (press Enter to skip and configure later in the web UI):") + f"{RESET}")
     api_key = input("API Key: ").strip()
     secret_key = getpass.getpass("Secret Key: ").strip() if api_key else ""
     passphrase = getpass.getpass("Passphrase: ").strip() if api_key else ""
@@ -158,35 +195,37 @@ def run_wizard(non_interactive: bool = False) -> None:
         updates[f"{prefix}API_KEY"] = api_key
         updates[f"{prefix}SECRET_KEY"] = secret_key
         updates[f"{prefix}PASSPHRASE"] = passphrase
-        print(f"{GREEN}✓ 已暂存 OKX 凭证{RESET}")
-        test_okx = input(f"{DIM}是否立即验证 OKX 接口连通性？[y/N]: {RESET}").strip().lower()
+        print(f"{GREEN}" + _t("✓ 已暂存 OKX 凭证", "✓ OKX credentials staged") + f"{RESET}")
+        test_okx = input(f"{DIM}" + _t("是否立即验证 OKX 接口连通性？[y/N]: ", "Test OKX API connectivity now? [y/N]: ") + f"{RESET}").strip().lower()
         if test_okx in ("y", "yes"):
-            print(f"{CYAN}正在验证 OKX V5 接口...{RESET}")
+            print(f"{CYAN}" + _t("正在验证 OKX V5 接口...", "Testing OKX V5 API...") + f"{RESET}")
             try:
                 import scripts.okx_rest as okx_probe
                 from scripts.okx_runtime import OKXEnvironment
                 probe_env = OKXEnvironment(mode=env_name, api_key=api_key, secret_key=secret_key, passphrase=passphrase, base_url="https://www.okx.com")
                 rows = okx_probe.positions(env=probe_env)
-                print(f"{GREEN}✓ OKX 鉴权成功！当前持仓数: {len(rows)}{RESET}\n")
+                print(f"{GREEN}" + _t(f"✓ OKX 鉴权成功！当前持仓数: {len(rows)}", f"✓ OKX authentication succeeded. Open positions: {len(rows)}") + f"{RESET}\n")
             except Exception as exc:
-                print(f"{YELLOW}⚠ 探测提示: {exc}{RESET}")
-                print(f"{DIM}  (凭证已保存，您仍可在启动后于控制台进一步配置 IP 白名单或排查网络){RESET}\n")
+                print(f"{YELLOW}" + _t(f"⚠ 探测提示: {exc}", f"⚠ Probe warning: {exc}") + f"{RESET}")
+                print(f"{DIM}" + _t("  (凭证已保存，您仍可在启动后于控制台进一步配置 IP 白名单或排查网络)",
+                                    "  (Credentials are saved; configure IP allowlists or network access later in the console)") + f"{RESET}\n")
         else:
             print("")
     else:
-        print(f"{YELLOW}⚠ 暂未填写完整 OKX 凭证，部署后可在控制台 /admin/security 填入{RESET}\n")
+        print(f"{YELLOW}" + _t("⚠ 暂未填写完整 OKX 凭证，部署后可在控制台 /admin/security 填入",
+                               "⚠ OKX credentials incomplete; fill them later at /admin/security") + f"{RESET}\n")
 
     # -------------------------------------------------------------
     # 步骤 2: AI 推理大脑 (LLM)
     # -------------------------------------------------------------
-    print(f"{BOLD}[2/4] AI 推理主脑服务配置{RESET}")
-    print("选择大模型提供商预设:")
-    print(f"  {CYAN}1. DeepSeek 官方{RESET} (api.deepseek.com) {YELLOW}★ 推荐{RESET}")
+    print(f"{BOLD}" + _t("[2/4] AI 推理主脑服务配置", "[2/4] AI reasoning brain (LLM)") + f"{RESET}")
+    print(_t("选择大模型提供商预设:", "Select an LLM provider preset:"))
+    print(f"  {CYAN}1. DeepSeek " + _t("官方", "official") + f"{RESET} (api.deepseek.com) {YELLOW}★ " + _t("推荐", "recommended") + f"{RESET}")
     print(f"  {CYAN}2. OpenRouter{RESET} (openrouter.ai)")
-    print(f"  {CYAN}3. OpenAI 官方{RESET} (api.openai.com)")
-    print(f"  {CYAN}4. 硅基流动 SiliconFlow{RESET} (api.siliconflow.cn)")
-    print(f"  {CYAN}5. 自定义中继 / 自建大模型{RESET}")
-    provider_choice = input(f"{BOLD}请选择 [默认 1]: {RESET}").strip()
+    print(f"  {CYAN}3. OpenAI " + _t("官方", "official") + f"{RESET} (api.openai.com)")
+    print(f"  {CYAN}4. " + _t("硅基流动 SiliconFlow", "SiliconFlow") + f"{RESET} (api.siliconflow.cn)")
+    print(f"  {CYAN}5. " + _t("自定义中继 / 自建大模型", "Custom relay / self-hosted LLM") + f"{RESET}")
+    provider_choice = input(f"{BOLD}" + _t("请选择 [默认 1]: ", "Select [default 1]: ") + f"{RESET}").strip()
 
     base_url = "https://api.deepseek.com/v1"
     model = "deepseek-chat"
@@ -202,47 +241,54 @@ def run_wizard(non_interactive: bool = False) -> None:
         base_url = "https://api.siliconflow.cn/v1"
         model = "deepseek-ai/DeepSeek-V3"
     elif provider_choice == "5":
-        custom_url = input("请输入 Base URL (如 https://my-api.com/v1): ").strip()
+        custom_url = input(_t("请输入 Base URL (如 https://my-api.com/v1): ", "Base URL (e.g. https://my-api.com/v1): ")).strip()
         if custom_url:
             base_url = custom_url
-        custom_model = input("请输入模型名称 (如 deepseek-chat): ").strip()
+        custom_model = input(_t("请输入模型名称 (如 deepseek-chat): ", "Model name (e.g. deepseek-chat): ")).strip()
         if custom_model:
             model = custom_model
 
-    llm_key = getpass.getpass(f"请输入 {model} 的 API Key: ").strip()
+    llm_key = getpass.getpass(_t(f"请输入 {model} 的 API Key: ", f"API key for {model}: ")).strip()
     updates["LLM_BASE_URL"] = base_url
     updates["LLM_MODEL"] = model
     updates["LLM_REASONING_EFFORT"] = effort
     if llm_key:
         updates["LLM_API_KEY"] = llm_key
-        print(f"{GREEN}✓ 已配置大模型: {model} @ {base_url}{RESET}")
-        test_llm = input(f"{DIM}是否测试大模型网络响应？[y/N]: {RESET}").strip().lower()
+        print(f"{GREEN}" + _t(f"✓ 已配置大模型: {model} @ {base_url}", f"✓ LLM configured: {model} @ {base_url}") + f"{RESET}")
+        test_llm = input(f"{DIM}" + _t("是否测试大模型网络响应？[y/N]: ", "Test LLM connectivity? [y/N]: ") + f"{RESET}").strip().lower()
         if test_llm in ("y", "yes"):
-            print(f"{CYAN}正在测试大模型网络响应...{RESET}")
+            print(f"{CYAN}" + _t("正在测试大模型网络响应...", "Testing LLM connectivity...") + f"{RESET}")
             try:
                 import urllib.request, time
                 req_url = f"{base_url.rstrip('/')}/models"
                 req = urllib.request.Request(req_url, headers={"Authorization": f"Bearer {llm_key}", "User-Agent": "AstraQuant-Setup/1.0"})
                 t0 = time.time()
                 with urllib.request.urlopen(req, timeout=5) as resp:
-                    print(f"{GREEN}✓ 大模型接口响应正常 (HTTP {resp.status}, 耗时: {time.time()-t0:.2f}s){RESET}\n")
+                    print(f"{GREEN}" + _t(f"✓ 大模型接口响应正常 (HTTP {resp.status}, 耗时: {time.time()-t0:.2f}s)",
+                                          f"✓ LLM endpoint responded (HTTP {resp.status}, {time.time()-t0:.2f}s)") + f"{RESET}\n")
             except Exception as exc:
-                print(f"{YELLOW}⚠ 探测提示: 无法连通 /models 端点 ({exc}){RESET}")
-                print(f"{DIM}  (部分厂商可能未开放 /models 列表，密钥已成功保存){RESET}\n")
+                print(f"{YELLOW}" + _t(f"⚠ 探测提示: 无法连通 /models 端点 ({exc})",
+                                        f"⚠ Probe warning: /models endpoint unreachable ({exc})") + f"{RESET}")
+                print(f"{DIM}" + _t("  (部分厂商可能未开放 /models 列表，密钥已成功保存)",
+                                    "  (Some providers do not expose /models; the key is still saved)") + f"{RESET}\n")
         else:
             print("")
     else:
-        print(f"{YELLOW}⚠ 暂未填写 API Key，部署后可在后台 /admin/llm 填入{RESET}\n")
+        print(f"{YELLOW}" + _t("⚠ 暂未填写 API Key，部署后可在后台 /admin/llm 填入",
+                               "⚠ API key not provided; fill it later at /admin/llm") + f"{RESET}\n")
 
     # -------------------------------------------------------------
     # 步骤 3: 风险策略偏好预设
     # -------------------------------------------------------------
-    print(f"{BOLD}[3/4] 执行层风控与仓位基线{RESET}")
-    print("选择风控策略基线:")
-    print(f"  {CYAN}1. 稳健防守{RESET} (杠杆 2-3x, 单笔最大风险 1.5%, 适合大资金稳健收益)")
-    print(f"  {CYAN}2. 均衡波段{RESET} (杠杆 3-5x, 单笔最大风险 2.0%, {YELLOW}★ 官方基准推荐{RESET})")
-    print(f"  {CYAN}3. 进取猎手{RESET} (杠杆 5-7x, 单笔最大风险 3.0%, 适合高弹性波动)")
-    risk_choice = input(f"{BOLD}请选择 [默认 2]: {RESET}").strip()
+    print(f"{BOLD}" + _t("[3/4] 执行层风控与仓位基线", "[3/4] Execution-layer risk & position baseline") + f"{RESET}")
+    print(_t("选择风控策略基线:", "Select a risk baseline:"))
+    print(f"  {CYAN}1. " + _t("稳健防守", "Conservative") + f"{RESET} " + _t("(杠杆 2-3x, 单笔最大风险 1.5%, 适合大资金稳健收益)",
+                                                                        "(leverage 2-3x, max risk/trade 1.5%, suited to large conservative accounts)") )
+    print(f"  {CYAN}2. " + _t("均衡波段", "Balanced swing") + f"{RESET} " + _t("(杠杆 3-5x, 单笔最大风险 2.0%, 官方基准推荐)",
+                                                                           "(leverage 3-5x, max risk/trade 2.0%, recommended baseline)") )
+    print(f"  {CYAN}3. " + _t("进取猎手", "Aggressive") + f"{RESET} " + _t("(杠杆 5-7x, 单笔最大风险 3.0%, 适合高弹性波动)",
+                                                                       "(leverage 5-7x, max risk/trade 3.0%, for high-volatility regimes)") )
+    risk_choice = input(f"{BOLD}" + _t("请选择 [默认 2]: ", "Select [default 2]: ") + f"{RESET}").strip()
 
     if risk_choice == "1":
         updates["ASTRA_MIN_LEVERAGE"] = "2.0"
@@ -251,7 +297,7 @@ def run_wizard(non_interactive: bool = False) -> None:
         updates["ASTRA_MAX_CONCURRENT_POSITIONS"] = "2"
         updates["ASTRA_MIN_ENTRY_CONFIDENCE"] = "80.0"
         updates["ASTRA_MAX_SCALE_IN_COUNT"] = "0"
-        print(f"{GREEN}✓ 已应用「稳健防守」风控基线{RESET}\n")
+        print(f"{GREEN}" + _t("✓ 已应用「稳健防守」风控基线", "✓ Applied the Conservative risk baseline") + f"{RESET}\n")
     elif risk_choice == "3":
         updates["ASTRA_MIN_LEVERAGE"] = "6.0"
         updates["ASTRA_MAX_LEVERAGE"] = "9.9"
@@ -263,7 +309,7 @@ def run_wizard(non_interactive: bool = False) -> None:
         updates["ASTRA_MAX_SCALE_IN_COUNT"] = "2"
         updates["ASTRA_MIN_SCALE_IN_CONFIDENCE"] = "68.0"
         updates["ASTRA_STOP_COOLDOWN_MINUTES"] = "15"
-        print(f"{GREEN}✓ 已应用「进取猎手」风控基线{RESET}\n")
+        print(f"{GREEN}" + _t("✓ 已应用「进取猎手」风控基线", "✓ Applied the Aggressive risk baseline") + f"{RESET}\n")
     else:
         updates["ASTRA_MIN_LEVERAGE"] = "3.0"
         updates["ASTRA_MAX_LEVERAGE"] = "8.0"
@@ -275,21 +321,22 @@ def run_wizard(non_interactive: bool = False) -> None:
         updates["ASTRA_MAX_SCALE_IN_COUNT"] = "2"
         updates["ASTRA_MIN_SCALE_IN_CONFIDENCE"] = "68.0"
         updates["ASTRA_STOP_COOLDOWN_MINUTES"] = "15"
-        print(f"{GREEN}✓ 已应用「敏捷波段」高周转基准风控{RESET}\n")
+        print(f"{GREEN}" + _t("✓ 已应用「敏捷波段」高周转基准风控", "✓ Applied the Balanced swing baseline") + f"{RESET}\n")
 
     # -------------------------------------------------------------
     # 步骤 4: 管理员初始访问口令
     # -------------------------------------------------------------
-    print(f"{BOLD}[4/4] 管理员控制台安全口令{RESET}")
+    print(f"{BOLD}" + _t("[4/4] 管理员控制台安全口令", "[4/4] Admin console password") + f"{RESET}")
     while True:
-        password = getpass.getpass("输入自定义密码（留空则生成随机密码）: ").strip()
+        password = getpass.getpass(_t("输入自定义密码（留空则生成随机密码）: ", "Custom password (leave blank to generate one): ")).strip()
         if not password:
             password = generate_secure_password(24)
         if (12 <= len(password) <= 128 and any(c.isalpha() for c in password)
                 and any(c.isdigit() for c in password)):
             updates["ASTRA_ADMIN_TOKEN"] = password
             break
-        print("密码必须为 12–128 字符，且包含字母和数字。")
+        print(_t("密码必须为 12–128 字符，且包含字母和数字。",
+                 "Password must be 12–128 characters and contain both letters and digits."))
 
     # 写入文件
     update_env_keys(updates)
@@ -329,16 +376,18 @@ def run_wizard(non_interactive: bool = False) -> None:
             pass
 
     print(f"\n{GREEN}{BOLD}" + "=" * 72)
-    print("   ✓ 配置完成！.env 已经成功生成并加固权限 (600)")
+    print("   " + _t("✓ 配置完成！.env 已经成功生成并加固权限 (600)",
+                     "✓ Done. .env has been generated and hardened (600)"))
     print("=" * 72 + f"{RESET}\n")
-    print(f"控制台超级管理员用户: {BOLD}admin{RESET}")
-    print(f"{DIM}首次登录口令保存在 .env 的 ASTRA_ADMIN_TOKEN 中。{RESET}\n")
-    print("快速启动服务:")
-    print(f"  {CYAN}./start.sh{RESET}  或  {CYAN}./deploy/docker-start.sh{RESET}\n")
-    print("访问链接:")
-    print(f"  • 实盘交易大屏: {CYAN}http://localhost:8080/trading{RESET}")
-    print(f"  • 管理控制中心: {CYAN}http://localhost:8080/admin{RESET}")
-    print(f"  • 系统参考文档: {CYAN}http://localhost:8080/docs{RESET}\n")
+    print(_t("控制台超级管理员用户: ", "Console superadmin user: ") + f"{BOLD}admin{RESET}")
+    print(_t(f"{DIM}首次登录口令保存在 .env 的 ASTRA_ADMIN_TOKEN 中。{RESET}\n",
+             f"{DIM}The first-login password is stored as ASTRA_ADMIN_TOKEN in .env.{RESET}\n"))
+    print(_t("快速启动服务:", "Start the service:"))
+    print(f"  {CYAN}./start.sh{RESET}  " + _t("或", "or") + f"  {CYAN}./deploy/docker-start.sh{RESET}\n")
+    print(_t("访问链接:", "Open:"))
+    print("  • " + _t("实盘交易大屏: ", "Trading dashboard: ") + f"{CYAN}http://localhost:8080/trading{RESET}")
+    print("  • " + _t("管理控制中心: ", "Admin console: ") + f"{CYAN}http://localhost:8080/admin{RESET}")
+    print("  • " + _t("系统参考文档: ", "Documentation: ") + f"{CYAN}http://localhost:8080/docs{RESET}\n")
 
 
 if __name__ == "__main__":

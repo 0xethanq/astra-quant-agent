@@ -64,7 +64,7 @@ class PositionsRouteTest(unittest.TestCase):
                 R.positions(None)
         self.assertEqual(ctx.exception.status_code, 503)
         self.assertIn("NOT READY", ctx.exception.detail)
-        self.assertIn("API Key", ctx.exception.detail, "要告诉运维缺什么")
+        self.assertIn("api key", ctx.exception.detail.lower(), "要告诉运维缺什么")
 
     def test_read_failure_is_502_not_503(self):
         """★ 三态分明：**读失败（502）** 与 **没配置（503）** 不是一回事。"""

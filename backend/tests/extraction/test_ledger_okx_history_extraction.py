@@ -438,6 +438,13 @@ class SourceIdentityTest(unittest.TestCase):
                 '        exit_reason = (("🎯 止盈推定（未匹配平仓单）" if net_pnl > 3.0\n'
                 '                        else "🛑 止损出场" if net_pnl < -1.0 else "🛡️ 保本平仓"))\n',
             ),
+            # 2026-12 全球化：时长解析同时接受历史北京墙上文本与带 offset ISO-8601。
+            (
+                '    t1 = datetime.datetime.strptime(open_time, "%Y-%m-%d %H:%M:%S")\n'
+                '    t2 = datetime.datetime.strptime(close_time, "%Y-%m-%d %H:%M:%S")\n',
+                '    t1 = parse_instant(open_time)\n'
+                '    t2 = parse_instant(close_time)\n',
+            ),
         ]
         for old_text, new_text in pairs:
             if old_text not in t:

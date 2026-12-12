@@ -124,44 +124,19 @@ interface PublicRouteSeoMeta {
   image: string
 }
 
+interface PublicRouteSeoConfig {
+  seoKey: 'home' | 'factors' | 'news' | 'lab' | 'history' | 'docs'
+  image: string
+}
+
 /* SEO 标题与描述：与后端 SSR 元数据及 sitemap.xml 保持一致，后台 noindex */
-const PUBLIC_ROUTE_SEO: Record<string, PublicRouteSeoMeta> = {
-  '/': {
-    title: 'AstraQuant | OKX 永续合约 AI 量化交易终端',
-    description:
-      'AstraQuant 是自托管的 OKX 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，在后台管理模拟盘与实盘共用的风控参数。',
-    image: '/images/dashboard_preview.png',
-  },
-  '/factors': {
-    title: 'AI 决策 | AstraQuant',
-    description:
-      'AstraQuant 多智能体 AI 投委会决策面板：alpha-hunter、quant-analyst 与 risk-officer 协同裁决与 28+ 量化因子雷达。',
-    image: '/images/v920_decisions.png',
-  },
-  '/news': {
-    title: '市场快讯 | AstraQuant',
-    description:
-      'AstraQuant 7x24 加密市场快讯与宏观日历：BTC/ETH 突发催化、ETF 资金流与 AI 情绪影响评级实时聚合。',
-    image: '/images/v920_news.png',
-  },
-  '/lab': {
-    title: '策略复盘 | AstraQuant',
-    description:
-      'AstraQuant 量化策略复盘实验室：多周期回放、滑点与手续费归因分析、胜率统计与 AI 参数自演化提案。',
-    image: '/images/v920_review.png',
-  },
-  '/history': {
-    title: '交易台账 | AstraQuant',
-    description:
-      'AstraQuant 历史交易台账：逐笔成交明细、资金费率与手续费拆解、日度净值曲线与分币种绩效归因。',
-    image: '/images/v920_ledger.png',
-  },
-  '/docs': {
-    title: 'AstraQuant 部署与使用文档 | OKX 量化交易',
-    description:
-      '了解如何部署 AstraQuant、连接 OKX 模拟盘或实盘、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。',
-    image: '/images/v920_cot_drawer.png',
-  },
+const PUBLIC_ROUTE_SEO: Record<string, PublicRouteSeoConfig> = {
+  '/': { seoKey: 'home', image: '/images/dashboard_preview.png' },
+  '/factors': { seoKey: 'factors', image: '/images/v920_decisions.png' },
+  '/news': { seoKey: 'news', image: '/images/v920_news.png' },
+  '/lab': { seoKey: 'lab', image: '/images/v920_review.png' },
+  '/history': { seoKey: 'history', image: '/images/v920_ledger.png' },
+  '/docs': { seoKey: 'docs', image: '/images/v920_cot_drawer.png' },
 }
 
 function upsertMeta(attr: 'name' | 'property', key: string, content: string) {
@@ -194,7 +169,7 @@ export function updateDocumentTitle(to = router.currentRoute.value) {
 
   if (to.name === 'not-found') {
     isNoIndex = true
-    const notFoundText = t('common.notFound.title') || '页面不存在'
+    const notFoundText = t('common.notFound.title') || 'Page not found'
     title = to.path.startsWith('/admin')
       ? `${notFoundText} · ${t('nav.actions.console')} · AstraQuant`
       : `${notFoundText} · AstraQuant`
@@ -211,14 +186,11 @@ export function updateDocumentTitle(to = router.currentRoute.value) {
   } else {
     const matched = PUBLIC_ROUTE_SEO[canonPath]
     if (matched) {
-      if (editionState.venue !== 'okx') {
-        seoMeta = {
-          ...matched,
-          title: matched.title.replace(/OKX/g, editionState.display_name),
-          description: matched.description.replace(/OKX/g, editionState.display_name),
-        }
-      } else {
-        seoMeta = matched
+      const venue = editionState.display_name || 'OKX'
+      seoMeta = {
+        title: t(`nav.seo.${matched.seoKey}.title`, undefined, { venue }),
+        description: t(`nav.seo.${matched.seoKey}.description`, undefined, { venue }),
+        image: matched.image,
       }
       title = seoMeta.title
     }

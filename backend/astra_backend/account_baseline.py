@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from .config import ROOT
+from .time_utils import BJ_TZ as _CORE_BJ_TZ, get_business_timezone
 
 BASELINE_FILE = ROOT / "data" / "account_initial_state.json"
-BJ_TZ = timezone(timedelta(hours=8))
+BJ_TZ = _CORE_BJ_TZ
 DEFAULT_CAPITAL = 10_000.0
 MIN_CAPITAL = 1.0
 MAX_CAPITAL = 1_000_000_000.0
@@ -62,7 +63,7 @@ def _write_baseline(capital: float) -> dict[str, Any]:
     updated = {
         **previous,
         "initial_capital": capital,
-        "capital_updated_at": datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+        "capital_updated_at": datetime.now(get_business_timezone()).strftime("%Y-%m-%d %H:%M:%S"),
     }
     BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(prefix=".account-baseline-", suffix=".json", dir=BASELINE_FILE.parent)
@@ -98,7 +99,7 @@ def update_evolution_start_time(start_time: str) -> dict[str, Any]:
         updated = {
             **previous,
             "evolution_start_time": st,
-            "evolution_start_updated_at": datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+            "evolution_start_updated_at": datetime.now(get_business_timezone()).strftime("%Y-%m-%d %H:%M:%S"),
         }
         BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_path = tempfile.mkstemp(prefix=".account-baseline-", suffix=".json", dir=BASELINE_FILE.parent)
@@ -137,8 +138,8 @@ def update_reset_time(reset_time: str) -> dict[str, Any]:
 
     if st < "2026-01-01 00:00:00":
         raise ValueError(f"台账起算时间不得早于 2026-01-01 00:00:00：{st}")
-    now_bj = datetime.now(BJ_TZ).replace(tzinfo=None)
-    if parsed_dt > now_bj + timedelta(days=1):
+    now_biz = datetime.now(get_business_timezone()).replace(tzinfo=None)
+    if parsed_dt > now_biz + timedelta(days=1):
         raise ValueError(f"台账起算时间不得晚于未来时间：{st}")
 
     from astra_backend.file_locks import file_lock
@@ -148,7 +149,7 @@ def update_reset_time(reset_time: str) -> dict[str, Any]:
         updated = {
             **previous,
             "reset_time": st,
-            "reset_time_updated_at": datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+            "reset_time_updated_at": datetime.now(get_business_timezone()).strftime("%Y-%m-%d %H:%M:%S"),
         }
         BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_path = tempfile.mkstemp(prefix=".account-baseline-", suffix=".json", dir=BASELINE_FILE.parent)

@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from astra_backend.file_locks import file_lock
+from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, now_business_iso
 
 ROOT = Path(__file__).resolve().parents[2]
-BJ_TZ = timezone(timedelta(hours=8))
+BJ_TZ = _CORE_BJ_TZ
 VALID_EFFORTS = {"none", "minimal", "low", "medium", "high"}
 DEFAULT_EFFORT = "medium"
 DEFAULT_MAX_ROUNDS = 10
@@ -30,7 +31,7 @@ def _config_file() -> Path:
 
 
 def _now_text() -> str:
-    return datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    return now_business_iso()
 
 
 def _safe_available_models() -> List[Dict[str, Any]]:

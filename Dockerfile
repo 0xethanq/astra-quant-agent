@@ -47,11 +47,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     procps \
     && rm -rf /var/lib/apt/lists/*
 
-# 设置环境变量：Python 输出直冲控制台、时区默认北京时间、PYTHONPATH 指向 backend/ 包根
+# 设置环境变量：Python 输出直冲控制台、全球化默认 UTC/en-US、PYTHONPATH 指向 backend/ 包根
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app/backend \
-    TZ=Asia/Shanghai
+    TZ=UTC \
+    ASTRA_TIMEZONE=UTC \
+    ASTRA_LOCALE=en-US \
+    ASTRA_AI_LOCALE=en-US \
+    ASTRA_NEWS_REGIONAL_CN=0
 
 # 安装 Python 后端核心依赖
 COPY backend/requirements.txt ./

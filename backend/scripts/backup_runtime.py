@@ -33,12 +33,14 @@ from backup_upload import (
     _urlencoded_json as _up_urlencoded_json,
 )
 
+from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, get_business_timezone
+
 ROOT = Path(__file__).resolve().parents[1]
 BACKUPS = ROOT / "backups"
 LOCAL_DIR = BACKUPS / "local"
 SQLITE_DIR = BACKUPS / "sqlite"
 MANIFEST_DIR = BACKUPS / "manifests"
-BJ_TZ = timezone(timedelta(hours=8))
+BJ_TZ = _CORE_BJ_TZ
 #: 当前归档魔数（**写**路径）。
 #: ⚠️ 必须与 LEGACY_MAGIC **等长（8 字节）**：头部偏移 salt(16)/nonce(12)/tag(16)
 #:    都由 `len(MAGIC)` 推出，长度一变，老归档就按错误偏移去解。
@@ -405,13 +407,13 @@ def run_backup_job(job: dict[str, Any]) -> dict[str, Any]:
         clean_stale_staging()
     except Exception:
         pass
-    started = datetime.now(BJ_TZ)
+    started = datetime.now(get_business_timezone())
     stamp = started.strftime("%Y%m%d_%H%M%S")
     safe_id = "".join(c for c in str(job.get("id", "job")) if c.isalnum() or c in "-_")[:48]
     result: dict[str, Any] = {
         "job_id": job.get("id", "unknown"),
         "job_name": job.get("name", "未命名灾备"),
-        "started_at": started.strftime("%Y-%m-%d %H:%M:%S"),
+        "started_at": started.isoformat(timespec="seconds"),
         "status": "running",
         "targets": [],
         "sqlite": [],
@@ -462,7 +464,7 @@ def run_backup_job(job: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         result["status"] = "failed"
         result["errors"].append(f"{type(exc).__name__}: {exc}")
-    result["finished_at"] = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    result["finished_at"] = datetime.now(get_business_timezone()).isoformat(timespec="seconds")
     MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
     manifest = MANIFEST_DIR / f"{safe_id}_{stamp}.json"
     manifest.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

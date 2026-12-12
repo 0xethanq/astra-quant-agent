@@ -87,7 +87,7 @@ class ChannelToggleTests(_GatewayBase):
 
     def test_unknown_channel_is_404(self):
         with self.assertRaises(HTTPException) as ctx:
-            CH.toggle_channel("slack", ChannelToggleRequest(enabled=False))
+            CH.toggle_channel("matrix", ChannelToggleRequest(enabled=False))
         self.assertEqual(ctx.exception.status_code, 404)
 
     def test_wechat_webhook_is_saved_into_the_secret_store_not_env(self):
@@ -224,7 +224,7 @@ class GatewayOpsTests(_GatewayBase):
         with self.assertRaises(HTTPException) as ctx:
             GO.run_gateway_job("news", {}, x_astra_admin_token="tok")
         self.assertEqual(ctx.exception.status_code, 500)
-        self.assertIn("不存在", ctx.exception.detail)
+        self.assertIn("not found", ctx.exception.detail.lower())
 
     def test_timeout_is_504_and_audited_as_timeout(self):
         self._script("news_sentiment_harvester.py")
@@ -295,7 +295,7 @@ class TradingSessionEndpointTests(_GatewayBase):
         self.assertIn("state", out)
         self.assertIn("coverage", out)
         self.assertEqual(out["timezone"], "Asia/Shanghai")
-        self.assertIn("北京时间", out["timezone_note"])
+        self.assertIn("Asia/Shanghai", out["timezone_note"])
         self.assertIn(out["state"]["mode"], ("full", "manage_only", "off"))
 
     def test_get_merges_normalisation_errors_into_the_state(self):
@@ -346,7 +346,8 @@ class TradingSessionEndpointTests(_GatewayBase):
         with self.assertRaises(HTTPException) as ctx:
             self._put(enabled=True, mode_outside="halt")
         self.assertEqual(ctx.exception.status_code, 400)
-        self.assertIn("窗口外模式无效", ctx.exception.detail)
+        self.assertIn("Invalid mode_outside", ctx.exception.detail)
+        self.assertEqual((ctx.exception.headers or {}).get("X-Astra-Error-Code"), "gateway.invalid_outside_mode")
         self.assertEqual(self.saved, [])
 
     def test_put_accepts_enabled_without_windows_but_warns_through_state(self):
@@ -464,7 +465,7 @@ class NotificationsTests(_GatewayBase):
         self.assertEqual(env["ASTRA_NOTIFY_WEBHOOK_ENABLED"], "0")
         self.assertEqual(env["ASTRA_NOTIFY_WECHAT_ENABLED"], "0")
         self.assertEqual(len(out["warnings"]), 4)
-        self.assertIn("提示", out["message"])
+        self.assertIn("warnings", out["message"].lower())
         self.assertEqual(self.audits[-1][0][1], "success")
 
     def test_blank_values_are_removed_from_env(self):
@@ -503,8 +504,8 @@ class NotificationsTests(_GatewayBase):
             NotificationTestRequest(channel="qq", confirmation="send test QQ"),
             x_astra_session="s")
         self.assertTrue(out["sent"])
-        self.assertIn("已受理", out["meaning"])
-        self.assertIn("不等于", out["meaning"])
+        self.assertIn("accepted", out["meaning"].lower())
+        self.assertIn("does not guarantee", out["meaning"].lower())
 
     # ── QQ OpenID capture ────────────────────────────────
     def test_capture_start_defaults_and_error_mapping(self):
@@ -591,8 +592,11 @@ class NotificationsTests(_GatewayBase):
                                                     "enabled": True}))
         out = NT.notification_schedule(x_astra_admin_token="tok")
         self.assertEqual(out["briefing_times"], ["08:00"])
-        self.assertIn("不受每日简报时间限制", out["event_notifications"])
-        self.assertIn("60 秒", out["restart_note"])
+        self.assertIn("daily briefing", out["event_notifications"].lower())
+        self.assertIn("60 seconds", out["restart_note"])
+        out_zh = NT.notification_schedule(x_astra_admin_token="tok", accept_language="zh-CN")
+        self.assertIn("不受每日简报时间限制", out_zh["event_notifications"])
+        self.assertIn("60 秒", out_zh["restart_note"])
 
     def test_schedule_put_normalises_dedupes_and_sorts(self):
         saved = []

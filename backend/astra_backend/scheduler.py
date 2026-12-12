@@ -18,15 +18,25 @@ except ImportError:  # pragma: no cover - Windows
 
 try:
     from astra_backend.schedule_store import load_schedule
+    from astra_backend.time_utils import BJ_TZ, get_business_timezone, now_business, timezone_offset_label
 except ModuleNotFoundError:
     from schedule_store import load_schedule
+    from time_utils import BJ_TZ, get_business_timezone, now_business, timezone_offset_label
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 DATA = ROOT / "data"
 LOGS = ROOT / "logs"
-_BJ = timezone(timedelta(hours=8))
+_BJ = BJ_TZ
 logger = logging.getLogger(__name__)
+
+
+class BusinessTzFormatter(logging.Formatter):
+    """Convert each record's creation epoch to the configured business timezone."""
+
+    @staticmethod
+    def converter(timestamp):
+        return datetime.fromtimestamp(timestamp, get_business_timezone()).timetuple()
 
 
 class BeijingFormatter(logging.Formatter):
@@ -38,12 +48,12 @@ class BeijingFormatter(logging.Formatter):
 
 
 def configure_logging() -> None:
-    # Only this scheduler's handler uses Beijing time; leave global logging alone.
+    # Only this scheduler's handler uses business time; leave global logging alone.
     LOGS.mkdir(exist_ok=True)
     if not logger.handlers:
         handler = logging.FileHandler(LOGS / "astra_scheduler.log")
-        handler.setFormatter(BeijingFormatter(
-            "%(asctime)s +08:00 %(levelname)s %(message)s"
+        handler.setFormatter(BusinessTzFormatter(
+            f"%(asctime)s {timezone_offset_label()} %(levelname)s %(message)s"
         ))
         logger.addHandler(handler)
     logger.setLevel(logging.INFO)
@@ -98,7 +108,7 @@ def main() -> None:
         if not lock_guard.try_acquire():
             raise SystemExit("ASTRA standalone scheduler already running")
     try:
-        tz = timezone(timedelta(hours=8))
+        tz = get_business_timezone()
         last: dict[str, datetime | None] = {key: None for key in JOBS}
         logger.info("ASTRA standalone scheduler v6.6.2 started")
         while True:

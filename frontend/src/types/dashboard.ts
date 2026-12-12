@@ -53,6 +53,11 @@ export interface PositionItem {
   venue?: string
   environment?: string
   account_mode?: string
+  /** Playbook / thesis metadata surfaced by the trading engine (optional). */
+  entry_playbook?: string
+  playbook?: string
+  thesis_card?: { setup_type?: string; invalidation_condition?: string; [key: string]: unknown }
+  invalidation_rule?: string
 }
 
 export interface PendingOrderItem {

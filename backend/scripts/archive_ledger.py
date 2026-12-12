@@ -32,18 +32,32 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, now_business
+
 LEDGER_FILE = ROOT / "data" / "trading_ledger.json"
 ARCHIVE_DIR = ROOT / "data" / "archive"
-BJ_TZ = timezone(timedelta(hours=8))
+BJ_TZ = _CORE_BJ_TZ
 
 _TIME_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y/%m/%d %H:%M:%S")
 
 
 def parse_close_time(value: Any) -> datetime | None:
-    """解析平仓时间；不可解析（含"持仓中..."等占位）一律返回 None（绝不猜）。"""
+    """解析平仓时间；不可解析（含"持仓中..."等占位）一律返回 None（绝不猜）。
+
+    仅显式带 offset 的 ISO-8601（新写入）保留绝对时间；无 offset 的历史墙上文本
+    继续按北京时间解释，数字（epoch）仍然拒绝——绝不猜单位。
+    """
+    if isinstance(value, bool) or isinstance(value, (int, float)):
+        return None
     text = str(value or "").strip()
     if not text:
         return None
+    try:
+        aware = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        aware = None
+    if aware is not None and aware.tzinfo is not None:
+        return aware
     for fmt in _TIME_FORMATS:
         try:
             return datetime.strptime(text, fmt).replace(tzinfo=BJ_TZ)
@@ -59,7 +73,7 @@ def plan_archive(rows: Iterable[Any], *, keep_days: int = 180,
     只有"能解析出时间且早于 cut-off"的行才进入归档；其余（含不可解析时间、结构异常）
     全部留在热台账。
     """
-    now = now or datetime.now(BJ_TZ)
+    now = now or now_business()
     cutoff = now - timedelta(days=max(int(keep_days), 1))
     hot: list[Any] = []
     cold: list[Any] = []

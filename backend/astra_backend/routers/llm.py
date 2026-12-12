@@ -5,6 +5,7 @@ from fastapi import APIRouter, Header, HTTPException
 
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import app_attr, require_admin_header, require_superadmin
+from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.schemas import (
     LLMActivateRequest,
     LLMSettingsUpdateRequest,
@@ -148,7 +149,10 @@ def admin_test_llm(payload: LLMTestRequest, x_astra_session: str | None = Header
 
 
 @router.post("/api/v1/admin/llm/test-all")
-def admin_test_all_llm_models(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def admin_test_all_llm_models(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
+) -> dict[str, Any]:
     """逐条真机探测**全部**模型条目（串行、极小请求）。
 
     与 `/test` 的分工：`/test` 回答"我改的这一条通不通"；`/test-all` 回答
@@ -158,6 +162,7 @@ def admin_test_all_llm_models(x_astra_session: str | None = Header(default=None,
     ⚠️ 真机结论**不写回配置**：一次 402 只代表"此刻余额不足"，
     写成永久状态会让配置页撒谎（充值后它仍然是死的）。
     """
+    loc = request_locale(accept_language=accept_language)
     require_admin_header(x_astra_session=x_astra_session)
     raw_config = load_llm_config(mask_keys=False)
     health = audit_llm_config(raw_config, SUPPORTED_FORMATS)
@@ -173,6 +178,14 @@ def admin_test_all_llm_models(x_astra_session: str | None = Header(default=None,
                          if str(p.get("id") or "") == str(model.get("provider_id") or "")), None)
         api_key = str(model.get("api_key") or "") or str((provider or {}).get("api_key") or "")
         if entry.get("status") == "dead" or not api_key:
+            dead_reasons = ("; " if loc == "en-US" else "；").join(
+                i.get("detail", "") for i in entry.get("issues", []) if i.get("level") == "dead"
+            )
+            err_msg = (
+                tr("llm.struct_unavailable", locale=loc, reasons=dead_reasons)
+                if dead_reasons
+                else tr("llm.missing_api_key", locale=loc)
+            )
             rows.append({
                 "model": model_id,
                 "api_format": model.get("api_format") or "openai_chat",
@@ -182,9 +195,7 @@ def admin_test_all_llm_models(x_astra_session: str | None = Header(default=None,
                 "status_code": 0,
                 "latency_ms": 0,
                 "endpoint": "",
-                "error": "结构上不可用：" + "；".join(
-                    i.get("detail", "") for i in entry.get("issues", []) if i.get("level") == "dead"
-                ) or "缺少 API Key",
+                "error": err_msg,
                 "skipped": True,
             })
             continue
@@ -271,14 +282,15 @@ def admin_upsert_llm_model(payload: LLMModelUpsertRequest, provider_id: str = "c
 
 @router.delete("/api/v1/admin/llm/models/{model_id}")
 @router.delete("/api/v1/admin/llm/providers/{provider_id}/models/{model_id}")
-def admin_delete_llm_model(model_id: str, provider_id: str = "custom", x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def admin_delete_llm_model(model_id: str, provider_id: str = "custom", x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     actor = require_superadmin(x_astra_session)
     try:
         deleted = delete_model(provider_id, model_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
-        raise HTTPException(status_code=404, detail="未找到该模型")
+        raise http_error(404, "llm.model_not_found", locale=loc)
     audit_record("llm.model.delete", "success", {"actor": actor["username"], "model_id": model_id})
     return {"deleted": True, "model_id": model_id}
 
@@ -324,27 +336,29 @@ def admin_toggle_llm_provider(provider_id: str, payload: LLMProviderToggleReques
 
 
 @router.delete("/api/v1/admin/llm/providers/{provider_id}/models")
-def admin_clear_llm_provider_models(provider_id: str, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def admin_clear_llm_provider_models(provider_id: str, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     actor = require_superadmin(x_astra_session)
     try:
         cleared = clear_provider_models(provider_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not cleared:
-        raise HTTPException(status_code=404, detail="未找到该供应商")
+        raise http_error(404, "llm.provider_not_found", locale=loc)
     audit_record("llm.provider.clear_models", "success", {"actor": actor["username"], "provider_id": provider_id})
     return {"cleared": True, "provider_id": provider_id}
 
 
 @router.delete("/api/v1/admin/llm/providers/{provider_id}")
-def admin_delete_llm_provider(provider_id: str, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def admin_delete_llm_provider(provider_id: str, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     actor = require_superadmin(x_astra_session)
     try:
         deleted = delete_provider(provider_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
-        raise HTTPException(status_code=404, detail="未找到该模型供应商")
+        raise http_error(404, "llm.model_provider_not_found", locale=loc)
     audit_record("llm.provider.delete", "success", {"actor": actor["username"], "provider_id": provider_id})
     return {"deleted": True, "provider_id": provider_id}
 
@@ -399,11 +413,12 @@ def admin_get_llm_cache_status(x_astra_session: str | None = Header(default=None
 
 
 @router.post("/api/v1/admin/llm/cache/clear")
-def admin_clear_llm_cache(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def admin_clear_llm_cache(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
     """清除本地 L1 精确查询缓存。"""
+    loc = request_locale(accept_language=accept_language)
     actor = require_superadmin(x_astra_session)
     from astra_backend.llm.query_cache import clear_query_cache
     cleared = clear_query_cache()
     audit_record("llm.cache.clear", "success", {"actor": actor["username"], "cleared_entries": cleared})
-    return {"ok": True, "cleared_entries": cleared, "message": f"已成功清除 {cleared} 条本地缓存记录"}
+    return {"ok": True, "cleared_entries": cleared, "message": tr("llm.cache_cleared", locale=loc, cleared=cleared)}
 

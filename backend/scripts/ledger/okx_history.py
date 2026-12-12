@@ -4,6 +4,8 @@
 平仓单原因匹配与同 `posId` 往返去重键生成；输入依赖均通过参数注入以保持调用期绑定。
 """
 
+from astra_backend.time_utils import parse_instant
+
 
 def build_okx_trade(*, h, reset_time, allowed, close_orders, env, tz_bj, id_suffix,
                     datetime, get_ct_val):
@@ -53,8 +55,8 @@ def build_okx_trade(*, h, reset_time, allowed, close_orders, env, tz_bj, id_suff
 
     # Duration
     try:
-        t1 = datetime.datetime.strptime(open_time, "%Y-%m-%d %H:%M:%S")
-        t2 = datetime.datetime.strptime(close_time, "%Y-%m-%d %H:%M:%S")
+        t1 = parse_instant(open_time)
+        t2 = parse_instant(close_time)
         dur_mins = int((t2 - t1).total_seconds() / 60)
         duration_str = f"{dur_mins}分钟" if dur_mins < 60 else f"{dur_mins//60}时{dur_mins%60}分"
     except Exception:

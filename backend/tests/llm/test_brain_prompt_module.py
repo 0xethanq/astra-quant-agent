@@ -288,10 +288,28 @@ class RuntimeVarsTests(_PromptSandbox, unittest.TestCase):
         self._call(runtime_context_out=out)
         self.assertEqual(out["trading_memory"], self.memory_text)
 
-    def test_timezone_is_asia_shanghai(self):
+    def test_timezone_follows_business_timezone(self):
         out = {}
-        self._call(runtime_context_out=out)
-        self.assertEqual(out["timezone"], "Asia/Shanghai")
+        with patch.dict(os.environ, {"ASTRA_TIMEZONE": "UTC"}):
+            self._call(runtime_context_out=out)
+            self.assertEqual(out["timezone"], "UTC")
+        out2 = {}
+        with patch.dict(os.environ, {"ASTRA_TIMEZONE": "America/New_York"}):
+            self._call(runtime_context_out=out2)
+            self.assertEqual(out2["timezone"], "America/New_York")
+
+    def test_en_ai_locale_renders_english_runtime_sections_and_risk_budget(self):
+        import scripts.ai_brain_trader as trader
+        out = {}
+        with patch.dict(os.environ, {"ASTRA_AI_LOCALE": "en-US", "ASTRA_TIMEZONE": "UTC"}):
+            self._call(usdt_available=1000.0, runtime_context_out=out)
+            budget = trader.build_risk_budget_text(1000.0)
+        self.assertIn("[Available Balance]:", out["account_balance"])
+        self.assertIn("[Account Positions Summary]:", out["account_positions"])
+        self.assertIn("[MISSING_CONTEXT:account_positions]", out["account_positions"])
+        self.assertIn("No verifiable news input", out["news_intelligence"])
+        self.assertIn("[Current Cycle Risk Budget", budget)
+        self.assertNotIn("本周期风险预算", budget)
 
     @staticmethod
     def _pkg(**over):

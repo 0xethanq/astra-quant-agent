@@ -12,7 +12,9 @@ from fastapi import Body, Header, HTTPException
 from astra_backend.config import refresh_settings
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import ROOT, SCRIPTS_DIR, require_admin_header
+from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.schemas import GatewayReplayRequest, TradingSessionUpdate
+from astra_backend.time_utils import get_business_timezone_name, validate_timezone_name
 from astra_backend.trading_session_store import (load_trading_session,
                                                  save_trading_session)
 from scripts.trader.session import (coverage_estimate, normalize_session,
@@ -46,7 +48,7 @@ def replay_gateway_delivery(delivery_id: int, payload: GatewayReplayRequest, x_a
         raise HTTPException(status_code=400, detail=f"确认短语必须精确为：REPLAY {delivery_id}")
     store = GatewayStore(GATEWAY_DB_PATH)
     if not store.replay_dead(delivery_id):
-        raise HTTPException(status_code=409, detail="仅允许重放当前处于 dead 状态的投递")
+        raise http_error(409, "gateway.replay_dead_only", locale=request_locale())
     audit_record("gateway.delivery.replay", "accepted", {"delivery_id": delivery_id})
     return {"accepted": True, "delivery_id": delivery_id, "status": "pending"}
 
@@ -57,7 +59,9 @@ def run_gateway_job(
     payload: dict[str, Any] = Body(default={}),
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     actor = require_admin_header(x_astra_admin_token, x_astra_session)
     allowed_jobs = {
@@ -65,13 +69,13 @@ def run_gateway_job(
             "script": "self_improvement_engine.py",
             "args": ["--force"],
             "timeout": 180,
-            "label": "自进化复盘",
+            "label": "Self-improvement review" if loc == "en-US" else "自进化复盘",
         },
         "trader": {
             "script": "ai_factor_trader.py",
             "args": [],
             "timeout": 180,
-            "label": "AI量化主脑决策",
+            "label": "AI quantitative trading cycle" if loc == "en-US" else "AI量化主脑决策",
             # 手工触发「立即运行」携带 ASTRA_SESSION_FORCE=1，优先于交易时段闸门
             "env": {"ASTRA_SESSION_FORCE": "1"},
         },
@@ -79,28 +83,28 @@ def run_gateway_job(
             "script": "factor_library.py",
             "args": [],
             "timeout": 120,
-            "label": "多因子矩阵计算",
+            "label": "Multi-factor matrix compute" if loc == "en-US" else "多因子矩阵计算",
         },
         "news": {
             "script": "news_sentiment_harvester.py",
             "args": [],
             "timeout": 120,
-            "label": "全网情绪抓取",
+            "label": "Market news & sentiment harvest" if loc == "en-US" else "全网情绪抓取",
         },
         "daily_briefing": {
             "script": "daily_summary_and_backup.py",
             "args": [],
             "timeout": 180,
-            "label": "每日战报生成",
+            "label": "Daily briefing & backup" if loc == "en-US" else "每日战报生成",
         },
     }
     job_cfg = allowed_jobs.get(job_id)
     if not job_cfg:
-        raise HTTPException(status_code=404, detail=f"未找到网关任务：{job_id}")
+        raise http_error(404, "gateway.job_not_found", locale=loc, job_id=job_id)
 
     script_path = SCRIPTS_DIR / job_cfg["script"]
     if not script_path.exists():
-        raise HTTPException(status_code=500, detail=f"任务脚本不存在：{script_path}")
+        raise http_error(500, "gateway.script_missing", locale=loc, script_path=script_path)
 
     cmd = [sys.executable, str(script_path), *job_cfg["args"]]
     try:
@@ -118,10 +122,7 @@ def run_gateway_job(
             "timeout",
             {"actor": actor.get("username", "admin"), "timeout": job_cfg["timeout"]},
         )
-        raise HTTPException(
-            status_code=504,
-            detail=f"任务执行超时（限时 {job_cfg['timeout']} 秒）",
-        )
+        raise http_error(504, "gateway.job_timeout", locale=loc, timeout=job_cfg["timeout"])
 
     audit_record(
         f"gateway.job.{job_id}.run",
@@ -132,25 +133,26 @@ def run_gateway_job(
         err_detail = (
             result.stderr[-600:].strip()
             or result.stdout[-600:].strip()
-            or "未知错误"
+            or tr("gateway.unknown_error", locale=loc)
         )
-        raise HTTPException(
-            status_code=502,
-            detail=f"任务执行异常（退出码 {result.returncode}）：{err_detail}",
-        )
+        raise http_error(502, "gateway.job_failed", locale=loc, code=result.returncode, detail=err_detail)
 
     return {
         "ok": True,
         "completed": True,
         "job_id": job_id,
-        "detail": f"{job_cfg['label']}已顺利完成",
+        "detail": tr("gateway.job_completed", locale=loc, label=job_cfg["label"]),
         "output": result.stdout[-2000:],
     }
 
 
 @router.get("/api/v1/admin/gateway/trading-session")
-def trading_session_config(x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def trading_session_config(
+    x_astra_admin_token: str | None = Header(default=None),
+    accept_language: str | None = Header(default=None),
+) -> dict[str, Any]:
     """读取交易时段配置、当前实时状态与覆盖估算（与 scripts/trader/session.py 共用同一判定口径）。"""
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token)
     raw = load_trading_session()
@@ -161,34 +163,42 @@ def trading_session_config(x_astra_admin_token: str | None = Header(default=None
         **config,
         "state": state,
         "coverage": coverage_estimate(config),
-        "timezone_note": "时段一律按北京时间（Asia/Shanghai）判定，与提示词时间戳同源。",
-        "restart_note": "保存后交易引擎将在下一周期（≤15 分钟）自动读取新时段，无需重启任何进程。",
+        "timezone_note": tr("gateway.timezone_note", locale=loc, timezone=config["timezone"]),
+        "restart_note": tr("gateway.session_restart_note", locale=loc),
     }
 
 
 @router.put("/api/v1/admin/gateway/trading-session")
-def update_trading_session(payload: TradingSessionUpdate,
-                           x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def update_trading_session(
+    payload: TradingSessionUpdate,
+    x_astra_admin_token: str | None = Header(default=None),
+    accept_language: str | None = Header(default=None),
+) -> dict[str, Any]:
     """交易时段配置写入：先按运行时相同口径归一化校验，再落盘（非法输入返回 400 且不写入）。"""
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token)
 
     if payload.mode_outside not in ("manage_only", "off"):
-        raise HTTPException(
-            status_code=400,
-            detail=f"窗口外模式无效：{payload.mode_outside}；只允许 manage_only（只做机械风控）或 off（完全停跑）")
+        raise http_error(400, "gateway.invalid_outside_mode", locale=loc, mode=payload.mode_outside)
 
     requested = [{"days": list(w.days), "start": w.start.strip(), "end": w.end.strip()}
                  for w in payload.windows]
     windows, errors = normalize_windows(requested)
     if errors:
-        # 归一化器给的中文原因原样上抛：它已经是"人能照着改"的粒度
-        raise HTTPException(status_code=400, detail="；".join(errors))
+        raise HTTPException(status_code=400, detail=("; " if loc == "en-US" else "；").join(errors))
+
+    existing = load_trading_session()
+    requested_tz = (payload.timezone or "").strip() or str(existing.get("timezone") or "").strip() or get_business_timezone_name()
+    try:
+        canonical_tz = validate_timezone_name(requested_tz)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     config, _ = normalize_session({
         "enabled": bool(payload.enabled),
         "mode_outside": payload.mode_outside,
-        "timezone": "Asia/Shanghai",
+        "timezone": canonical_tz,
         "windows": windows,
     })
     save_trading_session(config)
@@ -197,4 +207,4 @@ def update_trading_session(payload: TradingSessionUpdate,
                   "window_count": len(config["windows"]), "timezone": config["timezone"]})
     state = resolve_session(config)
     return {**config, "saved": True, "state": state, "coverage": coverage_estimate(config),
-            "restart_note": "交易引擎将在下一周期（≤15 分钟）自动读取新时段。"}
+            "restart_note": tr("gateway.session_restart_note", locale=loc)}

@@ -52,7 +52,7 @@ class TestGatewayJobRuns(unittest.TestCase):
 
     def test_claim_lease_aging(self):
         from datetime import datetime, timedelta
-        from astra_gateway.store import GatewayStore, BJ_TZ
+        from astra_gateway.store import GatewayStore, STORE_TZ
         from astra_gateway.events import GatewayEvent
         db = os.path.join(tempfile.mkdtemp(prefix="astra-b5-cl-"), "gw.sqlite3")
         store = GatewayStore(Path(db))
@@ -63,7 +63,7 @@ class TestGatewayJobRuns(unittest.TestCase):
         self.assertEqual(store.claim_due(5), [], "租约未到期不得重复领取")
         # 时间旅行：租约拨回过去 = 模拟 worker 崩溃后 lease 过期
         with store.connect() as conn:
-            old = (datetime.now(BJ_TZ) - timedelta(seconds=30)).strftime("%Y-%m-%d %H:%M:%S")
+            old = (datetime.now(STORE_TZ) - timedelta(seconds=30)).strftime("%Y-%m-%d %H:%M:%SZ")
             conn.execute("UPDATE deliveries SET next_attempt_at=? WHERE status='processing'", (old,))
         again = store.claim_due(5)
         self.assertEqual(len(again), 1, "过期租约的 processing 行必须可老化重领")

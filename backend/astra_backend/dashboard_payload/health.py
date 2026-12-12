@@ -45,16 +45,18 @@ def _memory_freshness_note(data_dir: str | os.PathLike[str], ) -> str:
         stamps = [i.get("created_at") for i in lessons if i.get("created_at")]
         newest = max(stamps) if stamps else ""
         if newest:
-            try:
-                local = datetime.datetime.fromisoformat(newest).astimezone(
-                    datetime.timezone(datetime.timedelta(hours=8))
-                ).strftime("%Y-%m-%d %H:%M:%S")
-            except Exception:
+            from astra_backend.time_utils import get_business_timezone, parse_instant, timezone_offset_label
+            tz_biz = get_business_timezone()
+            tz_label = f"UTC{timezone_offset_label(tz_name=tz_biz)}"
+            parsed = parse_instant(newest)
+            if parsed is not None:
+                local = parsed.astimezone(tz_biz).strftime("%Y-%m-%d %H:%M:%S")
+            else:
                 local = str(newest)[:19]
             return (
                 f"\n\n> 权威来源: structured_trading_memory.json"
                 f" | 修订 {str(store.get('revision'))[:8]} | 共 {len(lessons)} 条心法"
-                f" | 最近更新 {local} (UTC+8)"
+                f" | 最近更新 {local} ({tz_label})"
             )
         return f"\n\n> 权威来源: structured_trading_memory.json | 共 {len(lessons)} 条心法"
     except Exception:

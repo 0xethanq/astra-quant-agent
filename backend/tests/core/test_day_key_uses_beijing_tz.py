@@ -39,14 +39,24 @@ SCAN_ROOTS = (ROOT / "scripts", ROOT / "astra_backend", ROOT / "astra_gateway", 
 DAY_KEY = "%Y-%m-%d"
 
 
+def _is_explicit_business_tz_expr(text: str) -> bool:
+    return (
+        "hours=8" in text
+        or "hours = 8" in text
+        or "get_business_timezone" in text
+        or "resolve_timezone" in text
+        or "BJ_TZ" in text
+    )
+
+
 def _module_bj_constants(tree: ast.Module) -> "set[str]":
-    """模块级常量名 → 其赋值里含 `hours=8`（即 +08:00 可证明）。"""
+    """模块级常量名 → 其赋值可证明来自业务时区或历史固定 +08:00。"""
     names: "set[str]" = set()
     for node in tree.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             text = ast.unparse(node.value)
-            if "hours=8" in text or "hours = 8" in text:
+            if _is_explicit_business_tz_expr(text):
                 for t in targets:
                     if isinstance(t, ast.Name):
                         names.add(t.id)
@@ -54,13 +64,13 @@ def _module_bj_constants(tree: ast.Module) -> "set[str]":
 
 
 def _local_bj_names(fn: ast.AST) -> "set[str]":
-    """函数内绑定为 +08:00 的局部名。"""
+    """函数内绑定为显式业务时区的局部名。"""
     names: "set[str]" = set()
     for node in ast.walk(fn):
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             text = ast.unparse(node.value)
-            if "hours=8" in text or "hours = 8" in text:
+            if _is_explicit_business_tz_expr(text):
                 for t in targets:
                     if isinstance(t, ast.Name):
                         names.add(t.id)
@@ -68,12 +78,12 @@ def _local_bj_names(fn: ast.AST) -> "set[str]":
 
 
 def _tz_arg_bj(call: ast.Call, fn: ast.AST, module_bj: "set[str]") -> bool:
-    """调用里的 `tz=` 实参可证明是 +08:00？"""
+    """调用里的 `tz=` 实参可证明来自 `get_business_timezone()` 或显式业务时区？"""
     args = [a for a in call.args] + [k.value for k in call.keywords if k.arg == "tz"]
     local = _local_bj_names(fn)
     for a in args:
         text = ast.unparse(a)
-        if "hours=8" in text or "hours = 8" in text:
+        if _is_explicit_business_tz_expr(text):
             return True
         if isinstance(a, ast.Name) and (a.id in local or a.id in module_bj):
             return True
@@ -182,19 +192,19 @@ class DayKeyUsesBeijingTzTest(unittest.TestCase):
         self.assertEqual(problems, [], "日切键未基于北京时间：\n" + "\n".join(problems))
 
     def test_gate_has_teeth(self):
-        """有牙齿自检：把带时区的 now 改成无参 now() / utcnow()，必须被抓。"""
+        """有牙齿自检：把带业务时区的 now 改成无参 now() / utcnow() / 硬编码 UTC，必须被抓。"""
         good = (
             "import datetime\n"
             "def f():\n"
-            "    tz_bj = datetime.timezone(datetime.timedelta(hours=8))\n"
-            "    now_bj = datetime.datetime.now(tz_bj)\n"
-            "    return now_bj.strftime('%Y-%m-%d')\n"
+            "    tz_biz = get_business_timezone()\n"
+            "    now_biz = datetime.datetime.now(tz_biz)\n"
+            "    return now_biz.strftime('%Y-%m-%d')\n"
         )
         self.assertEqual(day_key_offenders({"good.py": good}), [])
-        naive = good.replace("datetime.datetime.now(tz_bj)", "datetime.datetime.now()")
+        naive = good.replace("datetime.datetime.now(tz_biz)", "datetime.datetime.now()")
         self.assertTrue(day_key_offenders({"naive.py": naive}), "无参 now() 必须被抓")
-        utc = good.replace("hours=8", "hours=0")
-        self.assertTrue(day_key_offenders({"utc.py": utc}), "改成 UTC 必须被抓")
+        utc = good.replace("get_business_timezone()", "datetime.timezone(datetime.timedelta(hours=0))")
+        self.assertTrue(day_key_offenders({"utc.py": utc}), "硬编码绕开业务时区配置必须被抓")
 
 
 if __name__ == "__main__":

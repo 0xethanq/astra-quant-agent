@@ -587,7 +587,7 @@ class AgentRouterApiTests(_AgentSandboxCase):
         self.assertEqual(self.client.get("/api/v1/admin/agent/sessions/bad!id", headers=su_hdrs).status_code, 400)
         self.assertEqual(self.client.get("/api/v1/admin/agent/sessions/sess_missing1234", headers=su_hdrs).status_code, 404)
 
-        async def _fake_chat(store, session_id, user_message, actor, is_superadmin, model_override=None):
+        async def _fake_chat(store, session_id, user_message, actor, is_superadmin, model_override=None, locale=None):
             yield {"type": "text_delta", "text": "hello"}
             yield {"type": "done", "message": {"id": 1, "content": "hello"}}
 
@@ -701,6 +701,7 @@ class AgentRouterApiTests(_AgentSandboxCase):
             store.list_messages(sess["id"]),
             True,
             proposals_by_id={prop["id"]: rolled["proposal"]},
+            locale="zh-CN",
         )
         joined = "\n".join(m["content"] for m in msgs_ctx)
         self.assertIn("历史工具摘要", joined)

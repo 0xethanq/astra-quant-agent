@@ -29,7 +29,7 @@ def _row(**over):
 
 class LedgerTodayStatsTest(unittest.TestCase):
     def setUp(self):
-        self.p = patch("astra_backend.execution.circuit_breaker.beijing_day",
+        self.p = patch("astra_backend.execution.circuit_breaker.business_day",
                        side_effect=lambda ct: ct)
         self.p.start()
         self.addCleanup(self.p.stop)

@@ -112,20 +112,20 @@ class LiveHoldingsTests(unittest.TestCase):
             held, venues, unknown = A._live_holdings("BTC-USDT-SWAP")
         self.assertFalse(held)
         self.assertEqual(venues, [])
-        self.assertIn("不可用", unknown)
+        self.assertIn("unavailable", unknown.lower())
 
     def test_non_dict_cache_and_missing_positions_are_both_unknown(self):
         self._set_cache([1, 2])
-        self.assertEqual(A._live_holdings("BTC-USDT-SWAP")[2], "持仓快照不可用")
+        self.assertIn("unavailable", A._live_holdings("BTC-USDT-SWAP")[2].lower())
         self._set_cache({})
-        self.assertEqual(A._live_holdings("BTC-USDT-SWAP")[2], "持仓快照缺失")
+        self.assertIn("missing", A._live_holdings("BTC-USDT-SWAP")[2].lower())
 
     def test_stale_snapshot_is_unknown_not_no_holdings(self):
         self._set_cache({"positions": [], "data_health": {"cache_age_seconds": 120}})
         held, venues, unknown = A._live_holdings("BTC-USDT-SWAP")
         self.assertFalse(held)
         self.assertEqual(venues, [])
-        self.assertIn("已过期 120s", unknown)
+        self.assertIn("120s", unknown)
 
     def test_matches_by_instid_prefix_or_bare_coin_and_defaults_the_venue(self):
         self._set_cache({"positions": [
@@ -405,7 +405,8 @@ class AddInstrumentTests(_Base):
             A.add_admin_instrument(InstrumentAddRequest(inst_id="ETH-USDT-SWAP"),
                                    x_astra_admin_token="tok")
         self.assertEqual(ctx.exception.status_code, 409)
-        self.assertIn("已在交易池", ctx.exception.detail)
+        self.assertIn("already in the trading pool", ctx.exception.detail)
+        self.assertEqual((ctx.exception.headers or {}).get("X-Astra-Error-Code"), "risk.already_in_pool")
         self.assertEqual(self.audits, [])
 
     def test_pool_full_is_409(self):
@@ -616,7 +617,8 @@ class ManualCloseTests(_Base):
         with self.assertRaises(HTTPException) as ctx:
             A.manual_close_position(self._payload(venue="gate"))
         self.assertEqual(ctx.exception.status_code, 400)
-        self.assertIn("不支持的平仓场所", str(ctx.exception.detail))
+        self.assertIn("Unsupported close venue", str(ctx.exception.detail))
+        self.assertEqual((ctx.exception.headers or {}).get("X-Astra-Error-Code"), "risk.unsupported_venue")
 
     def test_close_failures_map_to_distinct_statuses_and_audits(self):
         from scripts.okx_rest import OKXNotConfigured

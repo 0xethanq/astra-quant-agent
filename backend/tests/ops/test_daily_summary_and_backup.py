@@ -71,8 +71,9 @@ class BriefingTests(unittest.TestCase):
 
     # ── 夹具 ────────────────────────────────────────────────────────────
     def _today_dates(self):
-        now = datetime.datetime.now(_BJ)
-        return now.strftime("%Y-%m-%d"), now.strftime("%Y-%m-%d %H:%M:%S")
+        from astra_backend.time_utils import now_business
+        now = now_business()
+        return now.strftime("%Y-%m-%d"), now.isoformat(timespec="seconds")
 
     def _trade(self, *, pnl=0.0, inst=None, status="closed", day=None, **extra):
         date_str, stamp = self._today_dates()
@@ -258,11 +259,14 @@ class BriefingTests(unittest.TestCase):
         self.assertIn("SOL (OKX)", self._briefing())
 
     # ── 渲染契约 ────────────────────────────────────────────────────────
-    def test_date_line_uses_beijing_clock(self):
+    def test_date_line_uses_configured_timezone(self):
+        from astra_backend.time_utils import get_business_timezone_name, now_business, timezone_offset_label
         self._write_ledger([])
         date_str, stamp = self._today_dates()
+        now_biz = now_business()
+        tz_label = f"{get_business_timezone_name()} {timezone_offset_label(now_biz)}"
         text = self._briefing()
-        self.assertIn(f"📅 日期：{date_str}（北京时间 {stamp[11:16]}）", text)
+        self.assertIn(f"📅 日期：{date_str} ({stamp[11:16]} {tz_label})", text)
 
     def test_no_notifier_means_no_crash(self):
         with patch.object(dsb, "notify_daily_summary", None):
@@ -273,7 +277,8 @@ class BriefingTests(unittest.TestCase):
         self.assertTrue(any("每日量化研报已成功生成并推送" in line for line in self.printed))
 
     def test_yesterdays_trades_are_excluded(self):
-        old = (datetime.datetime.now(_BJ) - datetime.timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+        from astra_backend.time_utils import now_business
+        old = (now_business() - datetime.timedelta(days=1)).isoformat(timespec="seconds")
         self._write_ledger([self._trade(pnl=100.0, inst="BTC-USDT-SWAP", day=old)])
         text = self._briefing()
         self.assertIn("0 胜 / 0 负", text)
@@ -290,7 +295,7 @@ class MainGuardTests(unittest.TestCase):
     def test_result_is_printed(self):
         src = Path(dsb.__file__).read_text(encoding="utf-8")
         tree = ast.parse(src)
-        node = next(n for n in tree.body if isinstance(n, ast.If) and n.lineno == 164)
+        node = next(n for n in tree.body if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test))
         module = ast.Module(body=[node], type_ignores=[])
         ast.fix_missing_locations(module)
         buf = io.StringIO()

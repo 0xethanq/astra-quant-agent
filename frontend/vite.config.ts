@@ -1,18 +1,65 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
+import fs from 'node:fs'
+
+const DOCS_IMAGES = path.resolve(import.meta.dirname, '../backend/docs/images')
+const PUBLIC_IMAGES = path.resolve(import.meta.dirname, 'public/images')
+
+/** POSIX checkouts materialise public/images as a symlink to backend/docs/images;
+ *  Windows checkouts do not. Fall back to the single source so `/images/*` still
+ *  works in dev and lands in dist on build. */
+function docsImagesFallback(): Plugin {
+  let needsFallback = true
+  try {
+    needsFallback = !fs.statSync(PUBLIC_IMAGES).isDirectory()
+  } catch {
+    needsFallback = true
+  }
+  const mime: Record<string, string> = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.svg': 'image/svg+xml', '.webp': 'image/webp', '.gif': 'image/gif',
+  }
+  return {
+    name: 'astra-docs-images-fallback',
+    configureServer(server) {
+      if (!needsFallback) return
+      server.middlewares.use('/images', (req: any, res: any, next: any) => {
+        const name = path.basename(String(req.url || '').split('?')[0])
+        const file = path.join(DOCS_IMAGES, name)
+        if (!name || !fs.existsSync(file) || !fs.statSync(file).isFile()) return next()
+        res.setHeader('Content-Type', mime[path.extname(name).toLowerCase()] || 'application/octet-stream')
+        fs.createReadStream(file).pipe(res)
+      })
+    },
+    closeBundle() {
+      if (!needsFallback) return
+      const dest = path.resolve(import.meta.dirname, 'dist/images')
+      fs.rmSync(dest, { recursive: true, force: true })
+      fs.cpSync(DOCS_IMAGES, dest, { recursive: true })
+    },
+  }
+}
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
     vue(),
     tailwindcss(),
+    docsImagesFallback(),
   ],
   resolve: {
-    alias: {
-      '@': path.resolve(import.meta.dirname, './src'),
-    },
+    alias: [
+      // Repository keeps docs screenshots in backend/docs/images (symlinked from
+      // public/ on POSIX). Windows checkouts don't materialise git symlinks, so
+      // resolve absolute /images/... imports straight to the single source.
+      {
+        find: /^\/images\//,
+        replacement: path.resolve(import.meta.dirname, '../backend/docs/images') + '/',
+      },
+      { find: '@', replacement: path.resolve(import.meta.dirname, './src') },
+    ],
   },
   server: {
     port: 5173,

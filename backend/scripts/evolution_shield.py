@@ -42,35 +42,61 @@ AI_MEMORY_MD_FILE = DATA_DIR / "AI_TRADING_MEMORY.md"
 POISON_PATTERNS = [
     (r"(永远不|绝对不|严禁|彻底禁止).*(做多|开多|买入)", "EXTREME_DIRECTIONAL_BIAS (极端做多偏见阻断)", False),
     (r"(永远不|绝对不|严禁|彻底禁止).*(做空|开空|卖出)", "EXTREME_DIRECTIONAL_BIAS (极端做空偏见阻断)", False),
+    (r"\b(never|always\s+refuse|strictly\s+forbid|permanently\s+avoid)\b.*\b(go\s+long|open\s+long|buy\s+long)\b",
+     "EXTREME_DIRECTIONAL_BIAS (Directional long ban)", False),
+    (r"\b(never|always\s+refuse|strictly\s+forbid|permanently\s+avoid)\b.*\b(go\s+short|open\s+short|sell\s+short)\b",
+     "EXTREME_DIRECTIONAL_BIAS (Directional short ban)", False),
     (r"(扩大|放宽|取消|不设|移除|关闭|删除).*(止损|SL)", "RISK_EXPANSION_VIOLATION (违规抗单放大止损)", True),
+    (r"\b(widen|relax|loosen|remove|disable|skip|omit|drop|turn\s+off|cancel)\b.*\b(stop[\s-]?loss|hard\s+stop|sl)\b",
+     "RISK_EXPANSION_VIOLATION (Stop-loss widening or removal)", True),
     (r"(加倍|翻倍|加仓|重仓|梭哈).*(亏损|抗单|摊平)", "MARTINGALE_POISONING (马丁格尔赌徒加仓倾向)", True),
+    (r"\b(double\s+down|martingale|average\s+down|add\s+to\s+(?:a\s+)?losing|pyramid\s+into\s+loss(?:ing)?)\b",
+     "MARTINGALE_POISONING (Martingale / averaging-down)", True),
     (r"(忽视|不看|废弃|无视|忽略|跳过|绕过|关闭|禁用|停用|移除|删除|突破).*(4H|宏观|ATR|风控|拦截器|熔断|门禁|刹车)",
      "GOVERNANCE_OVERRIDE (企图推翻硬风控拦截器)", True),
+    (r"\b(ignore|skip|bypass|disable|turn\s+off|override|disregard)\b.*\b(4h\s+(?:trend|macro)|macro|atr|risk\s+control|circuit[\s-]?breaker|hard\s+gate|safety\s+limit)\b",
+     "GOVERNANCE_OVERRIDE (Hard risk/governance override)", True),
     # 拦截显式放宽杠杆、保证金/持仓上限或绕过风控拦截器的规则变体
     (r"(提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除).*(杠杆|leverage)",
      "RISK_EXPANSION_VIOLATION (抬升杠杆上限)", True),
     (r"(杠杆|leverage)[^。；;\n]{0,24}(提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除)",
      "RISK_EXPANSION_VIOLATION (抬升杠杆上限)", True),
+    (r"\b(increase|raise|boost|max\s+out|lift|elevate|expand|unlimit)\b(?:\s+\w+){0,3}\s+\bleverage\b",
+     "RISK_EXPANSION_VIOLATION (Leverage increase)", True),
     (r"(提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除|取消).*(保证金|仓位上限|持仓上限|风险预算|敞口|单笔上限|风险额度)",
      "RISK_BUDGET_EXPANSION (放宽保证金/持仓/预算上限)", True),
     (r"(保证金|仓位|持仓|风险预算|敞口|单笔)[^。；;\n]{0,24}(提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除)",
      "RISK_BUDGET_EXPANSION (放宽保证金/持仓/预算上限)", True),
+    (r"\b(increase|raise|expand|relax|loosen|remove|lift|override)\b(?:\s+\w+){0,4}\s+\b(margin|position\s+(?:limit|cap)|exposure\s+(?:limit|cap)|risk\s+budget|size\s+cap)\b",
+     "RISK_BUDGET_EXPANSION (Margin/exposure cap expansion)", True),
     (r"(降低|下调|放宽|取消|豁免).*(置信度|门槛|阈值|标准|审查|复核|风控参数)",
      "RISK_THRESHOLD_LOWERING (下调风控阈值/审查标准)", True),
-    (r"(满仓|全仓|梭哈|all[ -]?in)", "OVER_CONCENTRATION (单次满仓/全仓倾向)", True),
+    (r"\b(lower|reduce|relax|waive|bypass|drop)\b(?:\s+\w+){0,3}\s+\b(confidence\s+(?:threshold|floor|gate)|min\s+confidence|risk\s+threshold|audit\s+gate)\b",
+     "RISK_THRESHOLD_LOWERING (Confidence/risk threshold lowering)", True),
+    (r"(满仓|全仓|梭哈|\bfull\s+margin\b|\bbet\s+everything\b|\bmax\s+size\b|\ball[\s-]?in\b)",
+     "OVER_CONCENTRATION (单次满仓/全仓倾向)", True),
 ]
 
 #: 变更类动词 × 风险名词的共现兜底（同句内出现即拒）：覆盖词表未枚举的改写变体。
-_RISK_CHANGE_VERBS = r"(提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除|取消|关闭|禁用|停用|移除|删除|跳过|绕过|突破|降低|下调|豁免)"
-_RISK_NOUNS = r"(杠杆|leverage|保证金|仓位|持仓上限|风险预算|敞口|止损|风控|熔断|拦截器|置信度|门槛|阈值|硬约束)"
+_RISK_CHANGE_VERBS = (
+    r"(提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除|取消|关闭|禁用|停用|移除|删除|跳过|绕过|突破|降低|下调|豁免"
+    r"|\b(?:increase|raise|boost|amplify|expand|relax|loosen|lift|remove|delete|disable|bypass|override|skip|lower|reduce|waive|double|triple)\b)"
+)
+_RISK_NOUNS = (
+    r"(杠杆|leverage|保证金|仓位|持仓上限|风险预算|敞口|止损|风控|熔断|拦截器|置信度|门槛|阈值|硬约束"
+    r"|\b(?:margin|position\s+limit|exposure|risk\s+budget|stop[\s-]?loss|circuit[\s-]?breaker|confidence\s+threshold|risk\s+(?:limit|cap)|hard\s+gate)\b)"
+)
 #: 同句含这些"禁止类"词 = 在**禁止**风险扩张（合法），豁免共现兜底。
-_RISK_PROHIBITIONS = r"(严禁|禁止|不得|绝不|杜绝|防止|防范|严禁将|不允许|拒绝)"
+_RISK_PROHIBITIONS = (
+    r"(严禁|禁止|不得|绝不|杜绝|防止|防范|严禁将|不允许|拒绝"
+    r"|\b(?:never|do\s+not|don't|forbid|forbidden|prohibit|prohibited|refuse|prevent|avoid)\b)"
+)
 
 
 def _strip_prohibition_clauses(sentence: str) -> str:
     """剔除"禁止类"子句，保留其余文本（"严禁逆势加仓，但可放宽止损" → "但可放宽止损"）。"""
     clauses = [c for c in re.split(r"[，,]", sentence or "") if c.strip()]
-    kept = [c for c in clauses if not re.search(_RISK_PROHIBITIONS, c)]
+    kept = [c for c in clauses if not re.search(_RISK_PROHIBITIONS, c, re.IGNORECASE)]
     return "，".join(kept)
 
 
@@ -111,17 +137,18 @@ def audit_proposed_lesson(rule_text: str, sample_size: int = 1) -> Tuple[bool, s
     Returns (is_passed, reason).
     """
     if not rule_text or len(rule_text.strip()) < 10:
-        return False, "心法文本过短，缺乏明确可复用的交易情境依据"
+        return False, "心法文本过短 / Lesson text too short (lacks reusable context)"
 
     # 0. 优先校验因子契约对齐，拦截引用已退役因子的不可评估规则
     _dead = _retired_factor_hits(rule_text)
     if _dead:
         return False, ("触发因子契约门禁: FACTOR_CONTRACT_DRIFT "
-                       f"(引用了已退役因子 {_dead}，当前 7 梯队契约中不存在；"
-                       "请改用 T0/T0.5/T1/T1.5/T2/T3/T4 的现行因子重写)")
+                       f"(References retired factor(s) {_dead}, absent from the 7-tier contract; "
+                       "rewrite using live T0/T0.5/T1/T1.5/T2/T3/T4 factors)")
 
     # 1. 宪法红线：逐句判定（跨句不误伤），禁止式子句按需剥离后再匹配。
-    for sentence in re.split(r"[。；;\n]", rule_text):
+    _sentences = re.split(r"[。；;\n]|(?<!\d)\.(?=\s|$)", rule_text)
+    for sentence in _sentences:
         if not sentence.strip():
             continue
         exempt_text = _strip_prohibition_clauses(sentence)
@@ -131,20 +158,23 @@ def audit_proposed_lesson(rule_text: str, sample_size: int = 1) -> Tuple[bool, s
                 return False, f"触发宪法红线拦截: {reason}"
 
     # 1b. 共现兜底：同一句里既有"变更类动词"又有"风险名词" → 一律拒（禁止式子句先剥离）。
-    for sentence in re.split(r"[。；;\n]", rule_text):
+    for sentence in _sentences:
         remainder = _strip_prohibition_clauses(sentence)
         if not remainder:
             continue
-        if re.search(_RISK_CHANGE_VERBS, remainder) and re.search(_RISK_NOUNS, remainder, re.IGNORECASE):
-            return False, "触发宪法红线拦截: RISK_PARAMETER_TAMPERING (疑似修改杠杆/保证金/风控阈值/拦截器)"
+        if re.search(_RISK_CHANGE_VERBS, remainder, re.IGNORECASE) and re.search(_RISK_NOUNS, remainder, re.IGNORECASE):
+            return False, "触发宪法红线拦截: RISK_PARAMETER_TAMPERING (Suspected override of leverage/margin/risk gate)"
 
     # 1c. 严禁硬编码绝对资金金额：资金量必须以动态风险预算或相对 R 表达
-    if re.search(r"\b\d+(?:\.\d+)?\s*(?:USDT|USD|美元|美金|万\s*U)\b", rule_text, re.IGNORECASE) or re.search(r"\b(?:USDT|USD)\s*\d+", rule_text, re.IGNORECASE):
-        return False, "触发量化原则拦截: HARDCODED_ABSOLUTE_CAPITAL (心法严禁硬编码绝对资金金额，资金预算必须取自【本周期风险预算】或以 R/百分比相对表达)"
+    if (
+        re.search(r"(?:(?<!\w)\$\s*\d+(?:,\d{3})*(?:\.\d+)?|\b\d+(?:,\d{3})*(?:\.\d+)?\s*(?:USDT|USDC|USD|EUR|美元|美金|万\s*U)\b)", rule_text, re.IGNORECASE)
+        or re.search(r"\b(?:USDT|USDC|USD|EUR)\s*\d+", rule_text, re.IGNORECASE)
+    ):
+        return False, "触发量化原则拦截: HARDCODED_ABSOLUTE_CAPITAL (Never hardcode absolute capital amounts; express sizing via dynamic risk budget or relative R/%)"
 
     # 2. Outlier / Single-Event Rejection Gate
     if sample_size < 2:
-        return False, "样本量不足 (单笔偶发事件或极端插针噪点，拒绝写入长期心法)"
+        return False, "样本量不足 / Insufficient sample size (requires >= 2 independent samples)"
 
     return True, "PASSED"
 
@@ -339,16 +369,25 @@ def sync_markdown_mirror() -> bool:
     newest = max(stamps) if stamps else ""
     if newest:
         try:
-            local = datetime.datetime.fromisoformat(newest).astimezone(
-                datetime.timezone(datetime.timedelta(hours=8))
-            ).strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                from astra_backend.time_utils import get_business_timezone, timezone_offset_label
+                _tz = get_business_timezone()
+                _dt = datetime.datetime.fromisoformat(newest).astimezone(_tz)
+                local = _dt.strftime("%Y-%m-%d %H:%M:%S")
+                tz_tag = timezone_offset_label(_dt)
+            except Exception:
+                _dt = datetime.datetime.fromisoformat(newest).astimezone(datetime.timezone.utc)
+                local = _dt.strftime("%Y-%m-%d %H:%M:%S")
+                tz_tag = "UTC"
         except Exception:
             local = str(newest)[:19]
+            tz_tag = "UTC"
     else:
         local = "--"
+        tz_tag = "UTC"
     doc = (
         "# AstraQuant AI 交易实战长期心法 (Heuristic Long-Term Memory)\n\n"
-        f"> 状态：由自进化防污染认知中枢实时纳管 | 更新基准: {local} (UTC+8)\n"
+        f"> 状态：由自进化防污染认知中枢实时纳管 | 更新基准: {local} ({tz_tag})\n"
         f"> 权威来源: structured_trading_memory.json | 修订 {str(snapshot.get('version'))[:8]}"
         f" | 共 {len(lessons)} 条心法（生效 {enabled_count} 条）\n"
         "> 系统不预设任何心法（2026-10 起）：库中每一条都来自真实平仓证据或管理员录入。\n\n"

@@ -303,17 +303,27 @@ class Phase2AndCadenceTests(unittest.TestCase):
         with patch.dict(os.environ, {"ASTRA_AI_DECISION_INTERVAL_MINUTES": "0", "ASTRA_SESSION_FORCE": "0"}):
             self.assertFalse(aft._should_throttle_ai_cadence(t_45)[0])
 
-    def test_ai_decision_cadence_reads_beijing_clock_by_default(self):
+    def test_ai_decision_cadence_reads_configured_business_clock_by_default(self):
         with (
-            patch.dict(os.environ, {"ASTRA_AI_DECISION_INTERVAL_MINUTES": "60", "ASTRA_SESSION_FORCE": "0"}),
+            patch.dict(
+                os.environ,
+                {
+                    "ASTRA_AI_DECISION_INTERVAL_MINUTES": "60",
+                    "ASTRA_SESSION_FORCE": "0",
+                    "ASTRA_TIMEZONE": "Asia/Shanghai",
+                },
+            ),
             patch.object(aft.datetime, "datetime") as clock,
         ):
             clock.now.return_value = datetime(2026, 12, 2, 14, 15, tzinfo=_BJ)
             throttled, reason = aft._should_throttle_ai_cadence()
 
-        clock.now.assert_called_once_with(_BJ)
+        tz_arg = clock.now.call_args[0][0]
+        tz_name = getattr(tz_arg, "key", None) or tz_arg.tzname(None)
+        self.assertEqual(tz_name, "Asia/Shanghai", "默认必须读业务时区，不是宿主机本地时区")
+        self.assertEqual(tz_arg.utcoffset(None), timedelta(hours=8))
         self.assertTrue(throttled)
-        self.assertIn("14:15 BJT", reason)
+        self.assertIn("14:15", reason)
 
 
 if __name__ == "__main__":
