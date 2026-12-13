@@ -52,6 +52,11 @@ INTENTIONALLY_UNUSED = {
     "astra_metrics_generated_at_timestamp_seconds",
     # 保护看门狗原始运行时间戳：仅作人工对账参考；趋势与告警均看 *_age_seconds
     "astra_protection_watchdog_last_run_timestamp_seconds",
+    # 按模型平均延时：人工排障细粒度指标；全局均值与单模型失败率已有看板和告警
+    "astra_model_latency_avg_ms_by_model",
+    # 一致性审计几何/滑点偏差中位数：供人工下钻诊断；漂移告警统一走 astra_parity_drift_alerts_count
+    "astra_parity_geometry_drift_bps",
+    "astra_parity_slippage_drift_bps",
 }
 #: 面板里允许出现的非本系统指标（Prometheus 自身/时序函数）
 
@@ -69,14 +74,28 @@ def _full_snapshot() -> dict:
         "sources": {"venue_health": True, "model_calls": True, "risk_limits": True,
                     "market_data": True, "market_stream": True,
                     "protection_watchdog": True, "circuit_breaker": True,
-                    "execution_backlog": True},
+                    "execution_backlog": True, "parity_audit": True},
         "venue_health": {
             "updated_utc": "2026-09-20 07:45:32",
             "venues": {"okx": {"ok": ["BTC"], "failed": {"SOL": "timeout"},
                                "avg_ms": 105, "testnet": True}},
         },
-        "model_stats": {"total_calls": 12, "successful_calls": 10,
-                        "avg_duration_ms": 4200, "total_tokens": 98765},
+        "model_stats": {
+            "total_calls": 12,
+            "successful_calls": 10,
+            "avg_duration_ms": 4200,
+            "total_tokens": 98765,
+            "total_estimated_cost_usd": 1.25,
+            "by_model": [
+                {
+                    "model": "gpt-5.4",
+                    "total_calls": 12,
+                    "failed_calls": 2,
+                    "avg_duration_ms": 4200,
+                    "estimated_cost_usd": 1.25,
+                }
+            ],
+        },
         "risk_limits": {"max_leverage": 5.0},
         "market_data_health": {
             "schema_version": 1,
@@ -121,6 +140,14 @@ def _full_snapshot() -> dict:
             "order_intents": {"submitted": 0, "pending": 1},
             "unprotected_intents": 0,
             "deliveries": {"pending": 0, "retry": 0, "failed": 0},
+        },
+        "parity_audit": {
+            "ts": 1789000000 - 600,
+            "checked_cycles": 24,
+            "intent_match_rate_pct": 98.5,
+            "geometry_drift_bps_median": 1.2,
+            "slippage_drift_bps_median": 0.8,
+            "drift_alerts_count": 0,
         },
     }
 

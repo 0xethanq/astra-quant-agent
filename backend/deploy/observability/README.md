@@ -5,8 +5,8 @@
 | 文件 | 作用 |
 |---|---|
 | `prometheus.yml` | 抓取配置（指标端点使用专用令牌，令牌通过文件注入） |
-| `alerts.yml` | 告警规则（**18 条**，每条对应一次**真实发生过**的故障形态） |
-| `grafana-dashboard.json` | Grafana 面板（导入即用；UID `astra-quant-trader`；**18 个面板 / 37 条查询**） |
+| `alerts.yml` | 告警规则（**23 条**，每条对应一次**真实发生过**的故障形态） |
+| `grafana-dashboard.json` | Grafana 面板（导入即用；UID `astra-quant-trader`；**20 个面板 / 41 条查询**） |
 | `grafana-datasource.yml` / `grafana-dashboards.yml` | Grafana 自动配置（数据源 + 面板加载） |
 | `docker-compose.yml` | Prometheus + Alertmanager + Grafana（端口**只绑 127.0.0.1**） |
 
@@ -44,6 +44,11 @@ Prometheus 目标页在 `http://127.0.0.1:9090/targets`，Grafana 在 `http://12
 | `ASTRACircuitBreakerActive` | `astra_circuit_breaker_active == 1` 持续 1m | critical | `circuit_breaker.json` 触发原因（暴跌/日亏/WS 警报）与恢复时间 |
 | `ASTRAExecutionUnprotectedIntents` | `astra_execution_order_intents_unprotected > 0` 持续 2m | critical | `astra_trace.db` 中 `protection_state` 异常委托及对应交易所条件单 |
 | `ASTRAGatewayDeliveryBacklog` | `sum(astra_gateway_deliveries_backlog{status=~"pending\|retry\|failed"}) > 20` 持续 10m | warning | 通知渠道连通性与 `astra_gateway.worker` 投递日志 |
+| `ASTRAParityDriftDetected` | `astra_parity_drift_alerts_count > 0` 持续 5m | warning | 实盘意图或成交滑点与回放引擎偏差，核对策略工作台一致性对账卡片 |
+| `ASTRAParityAuditStale` | `astra_parity_checked_cycles > 0` 且 `astra_parity_audit_age_seconds > 129600` 持续 15m | warning | `parity_audit_latest.json` 超 36h 未刷新，检查每日 `parity_audit` 调度任务 |
+| `ASTRALLMModelFailureSpike` | 1h 单模型调用 >= 4 且失败率 > 25% 持续 10m | warning | 该模型供应商配额、代理连通性及备用模型切换配置 |
+| `ASTRALLMDailyCostHigh` | 24h 估算费用增量 > $15 持续 10m | warning | 投委会辩论预算（`ASTRA_COUNCIL_CYCLE_BUDGET_USD`）与异常高频事件唤醒 |
+| `ASTRAWSSidecarStale` | `source="market_stream"` 启用且快照滞后 > 120s 持续 3m | warning | `market_stream_health.json` 滞后，检查 WS 行情旁车连接状态（已自动回退 REST） |
 
 阈值都是可调的，但**别调成"永远不响"**：第 137 刀那次 30 小时无信号，代价是约 30 小时不开新仓。
 
