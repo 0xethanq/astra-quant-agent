@@ -48,7 +48,8 @@ class RenderVariablesTest(unittest.TestCase):
 
     def test_timezone_is_always_available(self):
         """渲染器**恒定注入** timezone，故它永不缺值（时区是展示层的确定事实）。"""
-        self.assertEqual(render_variables("{{timezone}}", {}), "Asia/Shanghai")
+        from astra_backend.time_utils import get_business_timezone_name
+        self.assertEqual(render_variables("{{timezone}}", {}), get_business_timezone_name())
 
     def test_substitution_is_single_pass_and_never_recursive(self):
         """★ 单趟替换：**替换值里的花括号不被再次解释**。"""

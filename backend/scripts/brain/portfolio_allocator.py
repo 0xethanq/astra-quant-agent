@@ -455,14 +455,12 @@ def allocate_portfolio_v3(
 
         def _live_pos_side(pos_row: Dict[str, Any]) -> str:
             raw_side = str(pos_row.get("side") or pos_row.get("posSide") or "").lower()
-            if raw_side in ("long", "short"):
-                return raw_side
+            explicit = {"long": "long", "short": "short"}.get(raw_side)
+            if explicit:
+                return explicit
             if raw_side == "net":
                 signed = _sf(pos_row.get("size_signed") if pos_row.get("size_signed") is not None else pos_row.get("pos"), 0.0)
-                if signed > 0:
-                    return "long"
-                if signed < 0:
-                    return "short"
+                return "long" if signed > 0 else ("short" if signed < 0 else "")
             return ""
 
         side = meta["side"]
