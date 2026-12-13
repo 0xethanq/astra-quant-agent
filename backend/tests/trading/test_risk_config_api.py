@@ -417,14 +417,19 @@ class PromptRiskContractTests(unittest.TestCase):
         profiles = lib.get("profiles") or {}
         self.assertIn(active, profiles, f"出厂基线的 active 方案 {active} 不在 profiles 里")
 
-        code_map = {m["title"]: m["content"]
-                    for m in pl.text_to_modules(ai_brain_trader.SYSTEM_PROMPT, "base")}
+        zh_code_map = {m["title"]: m["content"]
+                       for m in pl.text_to_modules(ai_brain_trader.SYSTEM_PROMPT, "base")}
+        en_code_map = {m["title"]: m["content"]
+                       for m in pl.text_to_modules(ai_brain_trader.READONLY_OUTPUT_SCHEMA_EN, "base")}
         for pid, prof in profiles.items():
             with self.subTest(profile=pid):
+                is_en = pl._is_english_trading_profile(prof)
+                code_map = en_code_map if is_en else zh_code_map
                 rendered = pl.apply_module_layout(
                     ai_brain_trader.SYSTEM_PROMPT, prof, "trading_system", f"{pid} 渲染")
                 for title in code_map:
-                    hits = len(re.findall(r"==== 【" + re.escape(title) + r"】 ====", rendered))
+                    pat = (r"==== \[" + re.escape(title) + r"\] ====") if is_en else (r"==== 【" + re.escape(title) + r"】 ====")
+                    hits = len(re.findall(pat, rendered))
                     self.assertEqual(hits, 1,
                                      f"{pid}: 基座段「{title}」在渲染里出现 {hits} 次"
                                      f"（0=掉段，>1=快照成了第二事实源）")

@@ -54,7 +54,7 @@ def _try_with(marker: str) -> ast.Try:
 
 # 两个兜底块各自的**内容标记**（在块内唯一出现，改行号不会失效）
 _TRY_VERSION = "astra_backend.version"
-_TRY_BACKEND = "from db_manager import"
+_TRY_BACKEND = "from scripts.db_manager import"
 
 
 def _exec_node(node, extra=None):
@@ -82,7 +82,7 @@ class ImportFallbackTests(unittest.TestCase):
 
     def test_backend_facade_missing_leaves_six_none_sentinels(self):
         # 六件套缺失时必须是 None 哨兵（调用点据此决定"跳过/降级"），而不是 AttributeError
-        poisoned = {"db_manager": None, "qq_notifier": None, "ai_brain_trader": None}
+        poisoned = {"scripts.db_manager": None, "scripts.qq_notifier": None, "scripts.ai_brain_trader": None}
         with patch.dict(sys.modules, poisoned):
             ns = _exec_node(_try_with(_TRY_BACKEND))
         for name in ("record_trade_sqlite", "notify_trade_open", "notify_trade_close",

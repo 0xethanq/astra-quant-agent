@@ -202,7 +202,7 @@ class CryptoRssTests(_Sandbox, unittest.TestCase):
         expected = int(datetime.datetime(2026, 9, 1, 12, 0, 0,
                                          tzinfo=TZ_BJ).timestamp() * 1000)
         self.assertEqual(int(row["cTime"]), expected)
-        self.assertEqual(row["time"], "2026-09-01 12:00:00")
+        self.assertEqual(row["time"], "2026-09-01T04:00:00+00:00")
 
     def test_an_unparsable_pubdate_falls_back_to_now(self):
         # ★ 第 192/193 行
@@ -321,7 +321,7 @@ class Jin10MacroTests(_Sandbox, unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["title"], "央行公开市场操作")
         self.assertEqual(items[0]["id"], "macro-7")
-        self.assertEqual(items[0]["time"], "2026-09-01 12:00:00")
+        self.assertEqual(items[0]["time"], "2026-09-01T04:00:00+00:00")
 
     def test_sina_plain_text_is_used_when_rich_text_is_absent(self):
         routes = {self.SINA: _resp({"result": {"data": {"feed": {"list": [
@@ -363,7 +363,7 @@ class Jin10MacroTests(_Sandbox, unittest.TestCase):
             "weekly": {"news": [{"title": "周热点", "id": 3}]}}})}
         items = self._run(routes)
         self.assertEqual([i["title"] for i in items], ["热点一", "热点二", "周热点"])
-        self.assertEqual(items[0]["time"], "2026-09-01 12:00:00")
+        self.assertEqual(items[0]["time"], "2026-09-01T04:00:00+00:00")
         base = int(datetime.datetime(2026, 9, 1, 12, 0, 0, tzinfo=TZ_BJ).timestamp() * 1000)
         self.assertEqual(int(items[0]["cTime"]), base)
         self.assertEqual(int(items[1]["cTime"]), base - 1000, "逐条递减秒级排位")

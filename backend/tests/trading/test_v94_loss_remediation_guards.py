@@ -321,7 +321,7 @@ class Phase2AndCadenceTests(unittest.TestCase):
         tz_arg = clock.now.call_args[0][0]
         tz_name = getattr(tz_arg, "key", None) or tz_arg.tzname(None)
         self.assertEqual(tz_name, "Asia/Shanghai", "默认必须读业务时区，不是宿主机本地时区")
-        self.assertEqual(tz_arg.utcoffset(None), timedelta(hours=8))
+        self.assertEqual(tz_arg.utcoffset(datetime(2026, 12, 2, 14, 15)), timedelta(hours=8))
         self.assertTrue(throttled)
         self.assertIn("14:15", reason)
 

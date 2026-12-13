@@ -87,6 +87,9 @@ class MoveIsLosslessTest(unittest.TestCase):
             '        d = {"data": fetch_candles(inst_id, bar="15m", limit=RANGE_WINDOW + CONFIRMATION_WINDOW + 1)}',
         '            raw_candles = d["data"]':
             '            raw_candles, range_candles = d["data"][:24], d["data"]',
+        # v1.0.1 1H shock/range 候选需要 32 根 1H K 线并缓存已收盘 bars_1h
+        '        d = {"data": fetch_candles(inst_id, bar="1H", limit=24)}':
+            '        d = {"data": fetch_candles(inst_id, bar="1H", limit=32)}',
         # Phase 2 sub-cent precision preservation
         '                    pkg["atr_15m"] = round(sum(tr_list[-14:]) / 14, 4)':
             '                    pkg["atr_15m"] = round(sum(tr_list[-14:]) / 14, 8)',
@@ -96,13 +99,31 @@ class MoveIsLosslessTest(unittest.TestCase):
             '            _atr_eff = round(_apply_atr_floor(atr, px, str(pkg.get("tier") or "")), 8)',
     }
 
+    _INTENTIONAL_V101_BARS_1H_LINES = frozenset({
+        "from scripts.factors.closed_bars import strip_live_forming_bars as _strip_1h_bars",
+        "_closed_1h_list, _ = _strip_1h_bars(raw_1h, interval_ms=60 * 60_000)",
+        "if _closed_1h_list:",
+        'pkg["bars_1h"] = list(_closed_1h_list[-32:])',
+    })
+
     def _normalise(self, lines):
         """还原已知的失败观测接线差异，再逐行比对。"""
         out = []
-        for ln in lines:
+        i = 0
+        while i < len(lines):
+            ln = lines[i]
             stripped = ln.strip()
             # ★ 2026-10 数理退役：删除了原 pkg 初始化中的 'calculus' 占位键
             if stripped == '"calculus": {"valid": False, "regime": "DATA_UNRELIABLE", "quality": 0.0},':
+                i += 1
+                continue
+            # ★ v1.0.1：在 raw_1h = d["data"] 之后新增的 7 行 bars_1h 已收盘过滤块
+            if (stripped == "try:"
+                    and i + 6 < len(lines)
+                    and lines[i + 1].strip() in self._INTENTIONAL_V101_BARS_1H_LINES
+                    and lines[i + 5].strip() == "except Exception:"
+                    and lines[i + 6].strip() == "pass"):
+                i += 7
                 continue
             if self._NOTE_RE.match(stripped):
                 indent = ln[:len(ln) - len(ln.lstrip())]
@@ -110,6 +131,7 @@ class MoveIsLosslessTest(unittest.TestCase):
             elif stripped == "except Exception:":
                 ln = ln.replace("except Exception:", "except Exception as exc:")
             out.append(ln)
+            i += 1
         return out
 
     #: 2026-10 允许的**净删行**：退役的微积分多周期尾巴（try/except + 4 行）与

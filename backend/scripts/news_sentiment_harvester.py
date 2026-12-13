@@ -486,6 +486,7 @@ def fetch_jin10_macro_news(limit=25) -> list:
                 jin10_time_str = base_dt.astimezone(tz_biz).isoformat(timespec="seconds")
             except Exception:
                 base_ts = 0
+                jin10_time_str = str(updated_at)
         else:
             base_ts = 0
 

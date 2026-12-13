@@ -453,10 +453,22 @@ def allocate_portfolio_v3(
             ))
             continue
 
+        def _live_pos_side(pos_row: Dict[str, Any]) -> str:
+            raw_side = str(pos_row.get("side") or pos_row.get("posSide") or "").lower()
+            if raw_side in ("long", "short"):
+                return raw_side
+            if raw_side == "net":
+                signed = _sf(pos_row.get("size_signed") if pos_row.get("size_signed") is not None else pos_row.get("pos"), 0.0)
+                if signed > 0:
+                    return "long"
+                if signed < 0:
+                    return "short"
+            return ""
+
         side = meta["side"]
         same_side_live = sum(
             1 for b, pos in live_by_base.items()
-            if b not in closing_bases and str(pos.get("side") or pos.get("posSide") or "").lower() == side
+            if b not in closing_bases and _live_pos_side(pos) == side
         )
         same_side_new = sum(1 for o in selected_orders if o["pos_side"] == side)
         remaining_r = max_open_r - open_risk_r

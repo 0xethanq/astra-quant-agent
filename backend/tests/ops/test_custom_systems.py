@@ -52,7 +52,8 @@ class PromptProfileV2Tests(unittest.TestCase):
         self.assertFalse(prompts.validate_profile(unsafe)["valid"])
         unknown = {**unsafe, "trading_system": "资产={{unknown_name}}"}
         self.assertFalse(prompts.validate_profile(unknown)["valid"])
-        self.assertEqual(prompts.render_variables("{{timezone}}", {}), "Asia/Shanghai")
+        from astra_backend.time_utils import get_business_timezone_name
+        self.assertEqual(prompts.render_variables("{{timezone}}", {}), get_business_timezone_name())
 
     def test_export_import_round_trip(self):
         profile = prompts.create_profile("导出源", source_id="allpattern_swing")

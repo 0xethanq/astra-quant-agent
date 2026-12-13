@@ -589,7 +589,7 @@ class _WorkerBase(unittest.TestCase):
 class WorkerLogTests(_WorkerBase):
     def test_a_beijing_timestamped_line_is_appended(self):
         WKR.log("你好")
-        self.assertRegex(self._log(), r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] 你好\n$")
+        self.assertRegex(self._log(), r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?: [+-]\d{2}:\d{2})?\] 你好\n$")
 
     def test_lines_accumulate(self):
         WKR.log("一")

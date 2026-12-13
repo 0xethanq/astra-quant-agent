@@ -57,6 +57,12 @@ UNREAD_ALLOWLIST = {
     "supports_account": "账户面能力声明。本门排除的 `base.py` 用 `_unsupported()` 统一拒绝"
                         "未实装切面，而 OKX 的账户面走 `okx_trade_service` / `okx_rest` 直签"
                         "（不经适配器）⇒ 扫到的文件里没有读者",
+    "quantity_unit": "合约下单量语义（contracts=张 / base_asset=币本位数量）：由各所适配器"
+                     "在 `InstrumentSpec` 与下单换算内部直接实现，不经运行时能力表分支读取",
+    "bar_case": "K 线周期字符串大小写语义（upper/lower）：由各所适配器与行情网关按交易所"
+                "协议原生映射，声明本身为文档/契约标注",
+    "has_top_trader_ratio": "数据可用性说明（该所有无大户持仓比端点）：唯一消费点在 `base.py` 与"
+                            "各所因子取数适配器内部，其余生产代码直接调用对应行情端点",
 }
 
 
@@ -76,7 +82,7 @@ def _iter_py():
         for path in sorted((ROOT / root).rglob("*.py")):
             if "__pycache__" in path.parts:
                 continue
-            rel = str(path.relative_to(ROOT))
+            rel = path.relative_to(ROOT).as_posix()
             if rel == "astra_backend/exchanges/base.py":
                 continue
             yield rel, path
