@@ -51,13 +51,22 @@ export function useI18n() {
 
     let preferred: LocaleType = 'en-US'
     try {
-      const saved = localStorage.getItem(LOCALE_KEY)
-      if (saved === 'zh-CN' || saved === 'en-US') {
-        preferred = saved
-      } else if (typeof navigator !== 'undefined') {
-        const navLang = (navigator.language || '').toLowerCase()
-        if (navLang.startsWith('zh')) {
-          preferred = 'zh-CN'
+      const urlLang = typeof window !== 'undefined' && window.location?.search
+        ? new URLSearchParams(window.location.search).get('lang')?.trim() || ''
+        : ''
+      if (urlLang && /^zh/i.test(urlLang)) {
+        preferred = 'zh-CN'
+      } else if (urlLang && /^en/i.test(urlLang)) {
+        preferred = 'en-US'
+      } else {
+        const saved = localStorage.getItem(LOCALE_KEY)
+        if (saved === 'zh-CN' || saved === 'en-US') {
+          preferred = saved
+        } else if (typeof navigator !== 'undefined') {
+          const navLang = (navigator.language || '').toLowerCase()
+          if (navLang.startsWith('zh')) {
+            preferred = 'zh-CN'
+          }
         }
       }
     } catch {

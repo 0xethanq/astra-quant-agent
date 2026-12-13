@@ -11,6 +11,7 @@ import { useDashboardStore } from '../../stores/dashboard';
 import DataGate from '../../components/dashboard/DataGate.vue';
 import { symOf } from '../../utils/instId';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { fmtHM, fmtDate, parseTime } from '../../utils/format';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import DirTag from '../../components/base/DirTag.vue';
@@ -22,6 +23,7 @@ import type { DashboardDecisionCycle, EntryExecutionStatus } from '../../types/d
 
 const store = useDashboardStore();
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 
 const history = computed<any[]>(() => {
   const h = (store.data as any)?.ai_brain_history;
@@ -44,13 +46,13 @@ function timeOf(c: any): Date {
 }
 function hm(c: any) {
   const d = timeOf(c);
-  return Number.isNaN(d.getTime()) ? String(c.time || '').slice(11, 16) : fmtHM(d);
+  return Number.isNaN(d.getTime()) ? String(c.time || '').slice(11, 16) : fmtHM(d, activeTz.value);
 }
 function dayOf(c: any): string {
   const d = timeOf(c);
   const today = new Date();
-  const sameDay = fmtDate(d) === fmtDate(today);
-  return sameDay ? t('dash.news.feed.grouped.today') : fmtDate(d);
+  const sameDay = fmtDate(d, activeTz.value) === fmtDate(today, activeTz.value);
+  return sameDay ? t('dash.news.feed.grouped.today') : fmtDate(d, activeTz.value);
 }
 
 /** 按日期分组 */

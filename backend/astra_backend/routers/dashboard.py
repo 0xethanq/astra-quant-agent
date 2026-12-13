@@ -130,16 +130,28 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
     data_dir = ROOT / "data"
     ledger_file = data_dir / "trading_ledger.json"
 
+    from astra_backend.time_utils import parse_instant as _parse_instant
+
     def _resolve_configured_reset_time() -> str:
         rt = "1970-01-01 00:00:00"
         try:
             rt, _ = read_reset_initial_state(str(data_dir))
+            rt_dt = _parse_instant(rt)
+            floor_dt = _parse_instant("2026-01-01 00:00:00")
             # 防穿透：若未显式设定 reset_time（或为 1970 占位符），回退至自进化起算时间或环境基线
-            if not rt or str(rt) <= "2026-01-01 00:00:00":
+            rt_before_floor = (
+                (rt_dt <= floor_dt) if (rt_dt is not None and floor_dt is not None)
+                else (not rt or str(rt) <= "2026-01-01 00:00:00")
+            )
+            if not rt or rt_before_floor:
                 from astra_backend.dashboard_payload.readers import read_json as _read_json_file
                 acc_init = _read_json_file(str(data_dir / "account_initial_state.json"), {})
                 evo_fallback = str(acc_init.get("evolution_start_time") or os.environ.get("ASTRA_EVOLUTION_START_TIME") or "")
-                if evo_fallback and evo_fallback > "2026-01-01 00:00:00":
+                evo_dt = _parse_instant(evo_fallback)
+                if evo_fallback and (
+                    (evo_dt > floor_dt) if (evo_dt is not None and floor_dt is not None)
+                    else (evo_fallback > "2026-01-01 00:00:00")
+                ):
                     rt = evo_fallback
         except Exception:
             rt = "1970-01-01 00:00:00"
@@ -177,16 +189,33 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
         }
 
     all_time_summary = _summarize_closed(all_raw_trades)
-    era_cut = _bj_text(era_reset_time) if era_reset_time > "2026-01-01 00:00:00" else ""
+    era_dt = _parse_instant(era_reset_time)
+    floor_dt = _parse_instant("2026-01-01 00:00:00")
+    era_active = bool(
+        (era_dt > floor_dt) if (era_dt is not None and floor_dt is not None)
+        else (era_reset_time > "2026-01-01 00:00:00")
+    )
+    era_cut = _bj_text(era_reset_time) if era_active else ""
     prior_rows = []
-    if era_cut:
+    if era_active:
         for r in all_raw_trades:
             if str(r.get("status") or "").lower() != "closed":
                 continue
-            ct = _bj_text(r.get("close_time"))
-            ot = _bj_text(r.get("open_time"))
-            tt = _bj_text(r.get("time"))
-            if not ((ct and ct >= era_cut) or (ot and ot >= era_cut) or (tt and tt >= era_cut)):
+            ct_dt = _parse_instant(r.get("close_time"))
+            ot_dt = _parse_instant(r.get("open_time"))
+            tt_dt = _parse_instant(r.get("time"))
+            if era_dt is not None and (ct_dt is not None or ot_dt is not None or tt_dt is not None):
+                in_era = (
+                    (ct_dt is not None and ct_dt >= era_dt)
+                    or (ot_dt is not None and ot_dt >= era_dt)
+                    or (tt_dt is not None and tt_dt >= era_dt)
+                )
+            else:
+                ct = _bj_text(r.get("close_time"))
+                ot = _bj_text(r.get("open_time"))
+                tt = _bj_text(r.get("time"))
+                in_era = bool((ct and ct >= era_cut) or (ot and ot >= era_cut) or (tt and tt >= era_cut))
+            if not in_era:
                 prior_rows.append(r)
     prior_era_summary = _summarize_closed(prior_rows)
 
@@ -305,7 +334,8 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
         return {"instId": inst_id, "bar": bar, "candles": cached[1], "source": "cache"}
     try:
         from scripts.market_data_service import fetch_candles as _fetch_candles
-        raw = _fetch_candles(inst_id, bar=bar, limit=limit, timeout=5.0)
+        fetch_bar = "1Dutc" if (bar == "1D" and edition.venue == "okx") else bar
+        raw = _fetch_candles(inst_id, bar=fetch_bar, limit=limit, timeout=5.0)
         candles = []
         for item in reversed(raw or []):
             try:

@@ -27,6 +27,7 @@ services:
       metrics:
         aliases: [astra-metrics-backend]
     environment:
+      # Pass an IANA zone (e.g. Asia/Shanghai or UTC), not a POSIX fixed-offset string like UTC+8 (reversed sign).
       - TZ=${ASTRA_TIMEZONE:-UTC}
       - ASTRA_TIMEZONE=${ASTRA_TIMEZONE:-UTC}
       - ASTRA_LOCALE=${ASTRA_LOCALE:-en-US}
@@ -78,6 +79,7 @@ services:
     restart: unless-stopped
     command: ["gateway"]
     environment:
+      # Pass an IANA zone (e.g. Asia/Shanghai or UTC), not a POSIX fixed-offset string like UTC+8 (reversed sign).
       - TZ=${ASTRA_TIMEZONE:-UTC}
       - ASTRA_TIMEZONE=${ASTRA_TIMEZONE:-UTC}
       - ASTRA_LOCALE=${ASTRA_LOCALE:-en-US}

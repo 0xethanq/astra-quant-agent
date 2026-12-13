@@ -4,6 +4,7 @@ const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: fa
 import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { useRovingTabs } from '../../composables/useRovingTabs';
 import { useApi } from '../../composables/useApi';
 import { fmtDateTime, fmtPct } from '../../utils/format';
@@ -28,6 +29,7 @@ import BaseDrawer from '../../components/base/BaseDrawer.vue';
 import AuditPage from './AuditPage.vue';
 
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const { api } = useApi();
 const route = useRoute();
 
@@ -862,7 +864,7 @@ onMounted(() => {
                     {{ d.gate_reason || t('admin.decisions.traceGateBlocked') }}
                   </span>
                 </div>
-                <time class="text-xs font-mono text-[var(--ink-2)]">{{ d.timestamp ? fmtDateTime(d.timestamp).slice(5) : '--' }}</time>
+                <time class="text-xs font-mono text-[var(--ink-2)]">{{ d.timestamp ? fmtDateTime(d.timestamp, activeTz).slice(5) : '--' }}</time>
               </div>
 
               <!-- 决策理由与推演 -->
@@ -1028,7 +1030,7 @@ onMounted(() => {
 
         <div v-if="(selectedCycleTrace.items || []).length" class="space-y-2 overflow-x-auto">
           <h4 class="text-xs font-semibold">{{ t('admin.decisions.traceItemsTitle', undefined, { count: selectedCycleTrace.items.length }) }}</h4>
-          <table class="table" :aria-label="t('admin.decisions.traceItemsTitle')">
+          <table class="table" :aria-label="t('admin.decisions.traceItemsTitle', undefined, { count: selectedCycleTrace.items.length })">
             <thead>
               <tr>
                 <th scope="col">Symbol</th>
@@ -1061,7 +1063,7 @@ onMounted(() => {
 
         <div v-if="(selectedCycleTrace.orders || []).length" class="space-y-2 overflow-x-auto">
           <h4 class="text-xs font-semibold">{{ t('admin.decisions.traceOrdersTitle', undefined, { count: selectedCycleTrace.orders.length }) }}</h4>
-          <table class="table" :aria-label="t('admin.decisions.traceOrdersTitle')">
+          <table class="table" :aria-label="t('admin.decisions.traceOrdersTitle', undefined, { count: selectedCycleTrace.orders.length })">
             <thead>
               <tr>
                 <th scope="col">Symbol</th>
@@ -1087,7 +1089,7 @@ onMounted(() => {
 
         <div v-if="(selectedCycleTrace.positions || []).length" class="space-y-2 overflow-x-auto">
           <h4 class="text-xs font-semibold">{{ t('admin.decisions.tracePositionsTitle', undefined, { count: selectedCycleTrace.positions.length }) }}</h4>
-          <table class="table" :aria-label="t('admin.decisions.tracePositionsTitle')">
+          <table class="table" :aria-label="t('admin.decisions.tracePositionsTitle', undefined, { count: selectedCycleTrace.positions.length })">
             <thead>
               <tr>
                 <th scope="col">UID</th>

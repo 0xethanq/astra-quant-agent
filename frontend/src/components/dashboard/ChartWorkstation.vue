@@ -672,6 +672,10 @@ watch(activeTz, (tz) => {
   klineChart?.setTimezone(tz)
 })
 
+watch(isEn, (en) => {
+  klineChart?.setLocale(en ? 'en-US' : 'zh-CN')
+})
+
 /* re-apply legend rule only when crossing the mobile breakpoint (cheap) */
 let lastMobile = typeof window !== 'undefined' && window.innerWidth < 640
 function onLegendBreakpoint() {

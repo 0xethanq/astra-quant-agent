@@ -19,6 +19,8 @@ import {
 import BaseSegmented from '../../../components/base/BaseSegmented.vue';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
 import { useI18n } from '../../../composables/useI18n';
+import { useTimezone } from '../../../composables/useTimezone';
+import { fmtDateTime } from '../../../utils/format';
 import type { AgentInspectorPayload, AgentPatrolReport, StagedPromptContext } from './agentLogic';
 
 type InspectorTab = 'overview' | 'risk' | 'prompt' | 'council' | 'snapshots';
@@ -42,6 +44,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const activeTab = ref<InspectorTab>('overview');
 
 const tabOptions = computed(() => [
@@ -505,7 +508,7 @@ function isBusy(target: string, itemId?: string): boolean {
             <div v-for="arch in archiveList" :key="arch.policy_hash || arch.name" class="ag-mod-row">
               <span class="ag-mod-name truncate">{{ arch.name }}</span>
               <span class="ag-sum-meta mono truncate">
-                {{ String(arch.policy_hash || '').slice(0, 12) }} · {{ arch.archived_at || '' }}
+                {{ String(arch.policy_hash || '').slice(0, 12) }} · {{ arch.archived_at ? fmtDateTime(arch.archived_at, activeTz) : '' }}
               </span>
             </div>
           </div>

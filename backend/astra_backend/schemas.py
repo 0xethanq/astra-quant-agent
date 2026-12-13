@@ -225,8 +225,8 @@ class PromptOverrideRequest(BaseModel):
 
 
 class PromptLibraryUpdate(BaseModel):
-    # 出厂预设为 allpattern_swing；保留 stable/aggressive 以兼容旧客户端请求
-    active_style: str = Field(pattern=r"^(allpattern_swing|stable|aggressive|custom)$")
+    # 出厂预设为 allpattern_swing / allpattern_swing_en；保留 stable/aggressive 以兼容旧客户端请求
+    active_style: str = Field(pattern=r"^(allpattern_swing|allpattern_swing_en|stable|aggressive|custom)$")
     trading_system: str = Field(default="", max_length=12000)
     trading_user: str = Field(default="", max_length=12000)
     evolution_system: str = Field(default="", max_length=12000)
@@ -512,7 +512,7 @@ class AgentConfigUpdateRequest(BaseModel):
 
 
 class AgentSessionCreateRequest(BaseModel):
-    title: str = Field(default="新会话", max_length=80)
+    title: str = Field(default="", max_length=80)
     model_id: str = Field(default="auto", max_length=120)
 
 

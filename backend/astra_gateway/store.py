@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -97,7 +98,36 @@ class GatewayStore:
         with self.connect() as connection:
             connection.executescript(SCHEMA)
             self._ensure_columns(connection)
+            self._migrate_legacy_timestamps(connection)
         self._secure_files()
+
+    @staticmethod
+    def _migrate_legacy_timestamps(connection: sqlite3.Connection) -> None:
+        """Idempotently normalize legacy naive Beijing wall-clock timestamps to UTC 'Z'."""
+        naive_re = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$")
+        specs = (
+            ("events", "event_id", ("created_at",)),
+            ("deliveries", "id", ("next_attempt_at", "created_at", "delivered_at")),
+            ("job_runs", "id", ("started_at", "finished_at")),
+            ("model_calls", "id", ("started_at",)),
+        )
+        for table, pk, cols in specs:
+            where = " OR ".join(f"({c} <> '' AND {c} NOT LIKE '%Z' AND {c} NOT LIKE '%+%')" for c in cols)
+            rows = connection.execute(f"SELECT {pk}, {', '.join(cols)} FROM {table} WHERE {where}").fetchall()
+            for row in rows:
+                updates: dict[str, str] = {}
+                for col in cols:
+                    raw = str(row[col] or "").strip()
+                    if not raw or not naive_re.match(raw):
+                        continue
+                    try:
+                        parsed = datetime.fromisoformat(raw.replace(" ", "T")).replace(tzinfo=BJ_TZ)
+                        updates[col] = parsed.astimezone(STORE_TZ).strftime("%Y-%m-%d %H:%M:%SZ")
+                    except ValueError:
+                        continue
+                if updates:
+                    assigns = ", ".join(f"{col} = ?" for col in updates)
+                    connection.execute(f"UPDATE {table} SET {assigns} WHERE {pk} = ?", [*updates.values(), row[pk]])
 
     @staticmethod
     def _ensure_columns(connection: sqlite3.Connection) -> None:
@@ -233,8 +263,8 @@ class GatewayStore:
           `recover_stale_job_runs()` 把僵尸 running 行收编为 interrupted，
           删掉等于销毁"进程崩过"的证据，面板「运行中」也会失真；
         - **只动 `job_runs`**：`events` / `deliveries` / `model_calls` 各有消费方；
-        - 时间戳是 `%Y-%m-%d %H:%M:%S` 的**字符串**（北京时区）⇒ 直接按字符串比较
-          （该格式字典序 == 时间序）；
+        - 时间戳是 `%Y-%m-%d %H:%M:%SZ` 的**字符串**（UTC 时刻）⇒ 直接按字符串比较
+          （该格式字典序 == 时间序；历史北京墙上时间戳已在建表迁移期转为 UTC `Z`）；
         - 只有真删了行才 VACUUM；VACUUM 需独占写锁，可能被并发写挤掉 ⇒ 失败不算错误，
           返回 `vacuumed=False`，下一个周期还有机会回收；
         - 保留天数默认 **7 天**，可用 `ASTRA_JOB_RUNS_KEEP_DAYS` 覆盖（**每次调用读取**，

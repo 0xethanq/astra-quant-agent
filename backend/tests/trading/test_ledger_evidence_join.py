@@ -234,6 +234,26 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(stats["inferred"], 2)
         self.assertEqual(stats["matched"], stats["mechanism"] + 1)
 
+    def test_evidence_join_heals_duration_seconds_alongside_open_time(self):
+        rows = [
+            _row(
+                id="est_1",
+                open_time="2026-10-01 12:00:00",
+                close_time="2026-10-01 12:30:00",
+                open_time_estimated=True,
+                duration="0分",
+                duration_seconds=0,
+            )
+        ]
+        out, stats = enrich_closed_rows_with_evidence(
+            trades=rows,
+            evidence=[_evidence(open_time="2026-10-01 10:00:00", closed_at="2026-10-01 12:30:00")],
+        )
+        self.assertEqual(stats["matched"], 1)
+        self.assertEqual(out[0]["open_time"], "2026-10-01 10:00:00")
+        self.assertEqual(out[0]["duration_seconds"], 9000)
+        self.assertNotIn("open_time_estimated", out[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@
 import { computed, ref, watch } from 'vue';
 import { fmtDateTime, fmtPrice } from '../../utils/format';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { Scale, Activity, Zap, Landmark } from 'lucide-vue-next';
 import BaseDrawer from '../base/BaseDrawer.vue';
 import BaseTabs from '../base/BaseTabs.vue';
@@ -22,6 +23,7 @@ const props = defineProps<{ cycle: DashboardDecisionCycle | null }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const tab = ref('macro');
 
 const store = useDashboardStore();
@@ -124,7 +126,7 @@ function posActionBadge(action: string): { label: string; class: string } {
   <BaseDrawer
     :open="!!cycle"
     width="680px"
-    :title="t('dash.radar.detail.title', undefined, { t: fmtDateTime(cycle?.time) })"
+    :title="t('dash.radar.detail.title', undefined, { t: fmtDateTime(cycle?.time, activeTz) })"
     :subtitle="cycle?.policy_version || 'AstraQuant Multi-Agent System'"
     @close="emit('close')"
   >
@@ -367,7 +369,7 @@ function posActionBadge(action: string): { label: string; class: string } {
         </dl>
         <footer v-if="row.order_id" class="flex flex-wrap gap-x-4 text-3xs text-[var(--ink-3)]">
           <span>{{ t('dash.radar.execution.orderId', undefined, { id: row.order_id }) }}</span>
-          <span v-if="row.checked_at">{{ t('dash.radar.execution.lastVerified', undefined, { time: fmtDateTime(row.checked_at) }) }}</span>
+          <span v-if="row.checked_at">{{ t('dash.radar.execution.lastVerified', undefined, { time: fmtDateTime(row.checked_at, activeTz) }) }}</span>
         </footer>
       </article>
     </div>

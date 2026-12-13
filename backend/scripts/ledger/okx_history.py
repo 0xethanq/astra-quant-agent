@@ -4,7 +4,15 @@
 平仓单原因匹配与同 `posId` 往返去重键生成；输入依赖均通过参数注入以保持调用期绑定。
 """
 
-from astra_backend.time_utils import parse_instant
+from astra_backend.time_utils import BJ_TZ as _BJ_TZ, parse_instant
+
+
+def _is_before_reset(close_time: str, reset_time: str, tz_bj=None) -> bool:
+    c_dt = parse_instant(close_time, naive_tz=tz_bj or _BJ_TZ)
+    r_dt = parse_instant(reset_time)
+    if c_dt is not None and r_dt is not None:
+        return c_dt < r_dt
+    return str(close_time or "") < str(reset_time or "")
 
 
 def build_okx_trade(*, h, reset_time, allowed, close_orders, env, tz_bj, id_suffix,
@@ -19,7 +27,7 @@ def build_okx_trade(*, h, reset_time, allowed, close_orders, env, tz_bj, id_suff
     open_time = datetime.datetime.fromtimestamp(c_ts, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S") if c_ts > 0 else "--"
     close_time = datetime.datetime.fromtimestamp(u_ts, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S") if u_ts > 0 else "--"
 
-    if close_time < reset_time:
+    if _is_before_reset(close_time, reset_time, tz_bj):
         return None
 
     inst_id = h.get("instId", "")
@@ -58,7 +66,7 @@ def build_okx_trade(*, h, reset_time, allowed, close_orders, env, tz_bj, id_suff
         t1 = parse_instant(open_time)
         t2 = parse_instant(close_time)
         dur_mins = int((t2 - t1).total_seconds() / 60)
-        duration_str = f"{dur_mins}分钟" if dur_mins < 60 else f"{dur_mins//60}时{dur_mins%60}分"
+        duration_str = "--" if (t2 - t1).total_seconds() < 0 else (f"{dur_mins}分钟" if dur_mins < 60 else f"{dur_mins//60}时{dur_mins%60}分")
     except Exception:
         duration_str = "--"
 

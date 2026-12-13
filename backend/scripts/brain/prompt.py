@@ -75,8 +75,12 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             "_build_pending_order_lines",
             lambda: __import__("scripts.brain.account_text", fromlist=["x"]).build_pending_order_lines)
 
-    _ai_loc_raw = str(os.environ.get("ASTRA_AI_LOCALE") or "").strip().lower()
-    _is_en_ai = _ai_loc_raw.startswith("en")
+    try:
+        from scripts.prompt_library import active_ai_locale as _active_ai_locale
+        _is_en_ai = (_active_ai_locale() == "en-US")
+    except Exception:
+        _ai_loc_raw = str(os.environ.get("ASTRA_AI_LOCALE") or "").strip().lower()
+        _is_en_ai = not _ai_loc_raw.startswith("zh")
 
     _tz_name = str(os.environ.get("ASTRA_TIMEZONE") or "").strip() or "UTC"
     _tz_offset_label = None

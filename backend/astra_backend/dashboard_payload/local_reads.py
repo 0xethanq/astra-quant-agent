@@ -17,7 +17,7 @@ import os
 import shutil
 
 from astra_backend.dashboard_payload.readers import read_json, read_text
-from astra_backend.time_utils import business_text
+from astra_backend.time_utils import business_iso, business_text, parse_instant
 
 __all__ = ["load_local_reads"]
 
@@ -38,9 +38,18 @@ def load_local_reads(report_file, snapshots_file, news_file, last_prompt_file, h
                 snaps = json.load(f)
                 if isinstance(snaps, list):
                     # Filter strictly >= reset_time
+                    reset_dt = parse_instant(reset_time_str)
+                    reset_cmp = business_text(reset_time_str)
                     for s in snaps:
-                        s_time = business_text(s.get("time"))
-                        if s_time and s_time >= business_text(reset_time_str):
+                        raw_t = s.get("time")
+                        s_dt = parse_instant(raw_t)
+                        if s_dt is not None and reset_dt is not None:
+                            in_scope = s_dt >= reset_dt
+                        else:
+                            s_cmp = business_text(raw_t)
+                            in_scope = bool(s_cmp and s_cmp >= reset_cmp)
+                        s_time = business_iso(raw_t) or business_text(raw_t)
+                        if s_time and in_scope:
                             t_eq = float(s.get("total_eq", s.get("equity", initial_capital_val)) or initial_capital_val)
                             pnl_v = round(t_eq - initial_capital_val, 2)
                             roi_v = round((pnl_v / initial_capital_val * 100), 2)
@@ -56,7 +65,7 @@ def load_local_reads(report_file, snapshots_file, news_file, last_prompt_file, h
 
     # Append live current point
     snapshots_list.append({
-        "time": business_text(timestamp_full) or timestamp_full.replace(" (北京时间)", ""),
+        "time": business_iso(timestamp_full) or business_text(timestamp_full) or timestamp_full.replace(" (北京时间)", ""),
         "total_eq": round(total_eq, 2),
         "pnl": round(total_eq - initial_capital_val, 2),
         "roi": round((total_eq - initial_capital_val) / initial_capital_val * 100, 2)

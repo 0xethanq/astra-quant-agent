@@ -174,7 +174,7 @@ export function registerChartExtensions(): void {
       let lastDay = ''
 
       return dataList.map((kLine) => {
-        const day = fmtDate(kLine.timestamp)
+        const day = fmtDate(kLine.timestamp, 'UTC')
         if (lastDay !== '' && day !== lastDay) {
           cumTypicalVol = 0
           cumVol = 0

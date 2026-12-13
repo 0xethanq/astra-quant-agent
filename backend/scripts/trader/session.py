@@ -306,9 +306,11 @@ def session_state_summary(state: Any) -> str:
     mode = str(state.get("mode") or MODE_FULL)
     reason = str(state.get("reason") or mode)
     line = f"[交易时段] {reason}"
-    nxt = str(state.get("next_change_bj") or "")
+    nxt = str(state.get("next_change") or state.get("next_change_bj") or "")
+    tz = str(state.get("timezone") or "").strip()
     if nxt:
-        line += f"（下次切换 {nxt}）"
+        suffix = f" {tz}" if tz else ""
+        line += f"（下次切换 {nxt}{suffix}）"
     if mode == MODE_MANAGE_ONLY:
         line += "｜本周期跳过 AI 大模型决策与新开仓，机械风控照常"
     elif mode == MODE_OFF:

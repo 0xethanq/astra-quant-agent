@@ -116,7 +116,8 @@ class TestNewsSentimentHarvester(unittest.TestCase):
         mock_resp.read.return_value = json.dumps(fake_jin10).encode("utf-8")
         mock_resp.__enter__.return_value = mock_resp
 
-        with patch("urllib.request.urlopen", return_value=mock_resp):
+        with patch.dict(os.environ, {"ASTRA_NEWS_REGIONAL_CN": "1", "ASTRA_LOCALE": "zh-CN"}), \
+             patch("urllib.request.urlopen", return_value=mock_resp):
             items = harvester.fetch_jin10_macro_news(limit=5)
             self.assertTrue(len(items) >= 1)
             self.assertIn("金十数据", items[0]["platforms"])
@@ -178,7 +179,8 @@ class TestNewsSentimentHarvester(unittest.TestCase):
             "sentiment_factor_score": 0.30,
         }
 
-        with patch.object(harvester, "fetch_okx_announcements", return_value=fake_ann), \
+        with patch.dict(os.environ, {"ASTRA_NEWS_REGIONAL_CN": "1", "ASTRA_LOCALE": "zh-CN"}), \
+             patch.object(harvester, "fetch_okx_announcements", return_value=fake_ann), \
              patch.object(harvester, "fetch_crypto_rss_news", return_value=[]), \
              patch.object(harvester, "fetch_jin10_macro_news", return_value=fake_j10), \
              patch.object(harvester, "fetch_okx_rubik_sentiment", return_value=fake_rubik), \
@@ -254,7 +256,8 @@ class CircuitBreakerUnknownStateTest(unittest.TestCase):
         active, info = self._run('{"active": tru')
         self.assertFalse(active)
         self.assertTrue(info.get("unknown"), "损坏必须标成不可判（不是'没在熔断'）")
-        self.assertIn("损坏", info.get("reason", ""))
+        reason = info.get("reason", "")
+        self.assertTrue("损坏" in reason or "corrupt" in reason.lower(), f"unexpected reason: {reason}")
 
     def test_missing_file_stays_legitimately_inactive(self):
         active, info = self._run()
@@ -377,6 +380,57 @@ class GlobalNewsHarvesterTests(unittest.TestCase):
         self.assertFalse(payload["regional_cn_enabled"])
         self.assertTrue(payload["latest_news"][0]["timestamp"].endswith("+00:00"))
         self.assertEqual(payload["latest_news"][0]["source_group"], "macro_global")
+
+    def test_en_locale_default_skips_regional_cn_when_env_unset(self):
+        called_urls = []
+
+        def _fake_urlopen(req, timeout=5):
+            called_urls.append(getattr(req, "full_url", str(req)))
+            raise OSError("network disabled")
+
+        clean_env = {k: v for k, v in os.environ.items() if k != "ASTRA_NEWS_REGIONAL_CN"}
+        clean_env["ASTRA_LOCALE"] = "en-US"
+        with patch.dict(os.environ, clean_env, clear=True), \
+             patch("urllib.request.urlopen", side_effect=_fake_urlopen), \
+             patch.object(harvester, "fetch_global_macro_rss_news", return_value=[]):
+            items = harvester.fetch_jin10_macro_news(limit=10)
+        self.assertEqual(items, [])
+        self.assertFalse(any("jin10" in u or "sina" in u or "awtmt" in u for u in called_urls))
+
+    def test_fetch_crypto_rss_handles_naive_pubdate_and_emits_iso_offset(self):
+        naive_rss_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+            <item>
+                <title>Bitcoin spot ETF inflows surge</title>
+                <link>https://cointelegraph.com/news/btc-etf</link>
+                <description>BTC inflows expand.</description>
+                <pubDate>Fri, 18 Sep 2026 12:00:00</pubDate>
+            </item>
+        </channel></rss>"""
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = naive_rss_xml
+        mock_resp.__enter__.return_value = mock_resp
+
+        with patch.dict(os.environ, {"ASTRA_TIMEZONE": "UTC"}), \
+             patch("urllib.request.urlopen", return_value=mock_resp):
+            items = harvester.fetch_crypto_rss_news(limit=5)
+        self.assertGreaterEqual(len(items), 1)
+        self.assertEqual(items[0]["time"], "2026-09-18T12:00:00+00:00")
+
+    def test_format_news_for_prompt_extracts_hhmm_from_iso8601(self):
+        from scripts.news.selection import format_news_for_prompt
+        lines = format_news_for_prompt([
+            {
+                "title": "ETH upgrade live",
+                "summary": "Success",
+                "time": "2026-09-18T22:29:00+08:00",
+                "platforms": ["CoinDesk"],
+                "importance": "high",
+                "coins": ["ETH"],
+            }
+        ], target_coins=["ETH"])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("[22:29]", lines[0])
 
 if __name__ == "__main__":
     unittest.main()

@@ -175,6 +175,24 @@ for (const [fn, method] of [[get, undefined], [post, 'POST'], [del, 'DELETE']]) 
   check(`${fn.name || 'helper'} → method=${method}`, m === method, String(m));
 }
 
+// ---------------- Accept-Language 请求头 ----------------
+console.log('http() Accept-Language:');
+useI18n().setLocale('zh-CN');
+let langHeaders = null;
+stubFetch(async (_u, o) => {
+  langHeaders = o.headers;
+  return new Response('{}', { status: 200 });
+});
+await http('/api/lang');
+check('自动注入当前 Accept-Language=zh-CN', langHeaders['Accept-Language'] === 'zh-CN');
+stubFetch(async (_u, o) => {
+  langHeaders = o.headers;
+  return new Response('{}', { status: 200 });
+});
+await http('/api/lang', { headers: { 'Accept-Language': 'en-US' } });
+check('调用方显式 Accept-Language 可覆盖默认语言', langHeaders['Accept-Language'] === 'en-US');
+useI18n().setLocale('en-US');
+
 // ---------------- 导入面 ----------------
 console.log('导入面:');
 const mod = await import(pathToFileURL(path.resolve('src/api/http.ts')).href);

@@ -18,10 +18,10 @@ except ImportError:  # pragma: no cover - Windows
 
 try:
     from astra_backend.schedule_store import load_schedule
-    from astra_backend.time_utils import BJ_TZ, get_business_timezone, now_business, timezone_offset_label
+    from astra_backend.time_utils import BJ_TZ, get_business_timezone, now_business, resolve_timezone, timezone_offset_label
 except ModuleNotFoundError:
     from schedule_store import load_schedule
-    from time_utils import BJ_TZ, get_business_timezone, now_business, timezone_offset_label
+    from time_utils import BJ_TZ, get_business_timezone, now_business, resolve_timezone, timezone_offset_label
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -38,6 +38,17 @@ class BusinessTzFormatter(logging.Formatter):
     def converter(timestamp):
         return datetime.fromtimestamp(timestamp, get_business_timezone()).timetuple()
 
+    def format(self, record):
+        try:
+            record.tz_offset = timezone_offset_label(
+                datetime.fromtimestamp(record.created, get_business_timezone())
+            )
+        except TypeError:
+            record.tz_offset = timezone_offset_label()
+        except Exception:
+            record.tz_offset = ""
+        return super().format(record)
+
 
 class BeijingFormatter(logging.Formatter):
     """Convert each record's creation epoch, never the formatting wall clock."""
@@ -53,7 +64,7 @@ def configure_logging() -> None:
     if not logger.handlers:
         handler = logging.FileHandler(LOGS / "astra_scheduler.log")
         handler.setFormatter(BusinessTzFormatter(
-            f"%(asctime)s {timezone_offset_label()} %(levelname)s %(message)s"
+            "%(asctime)s %(tz_offset)s %(levelname)s %(message)s"
         ))
         logger.addHandler(handler)
     logger.setLevel(logging.INFO)
@@ -108,10 +119,15 @@ def main() -> None:
         if not lock_guard.try_acquire():
             raise SystemExit("ASTRA standalone scheduler already running")
     try:
-        tz = get_business_timezone()
         last: dict[str, datetime | None] = {key: None for key in JOBS}
         logger.info("ASTRA standalone scheduler v6.6.2 started")
         while True:
+            schedule = load_schedule()
+            tz_raw = schedule.get("timezone") if isinstance(schedule, dict) else None
+            try:
+                tz = resolve_timezone(tz_raw) if tz_raw else get_business_timezone()
+            except ValueError:
+                tz = get_business_timezone()
             now = datetime.now(tz).replace(second=0, microsecond=0)
             current = datetime.now(tz)
             if not last["trader"] or (current - last["trader"]).total_seconds() >= 15 * 60:
@@ -123,7 +139,6 @@ def main() -> None:
             if not last["news"] or (current - last["news"]).total_seconds() >= 10 * 60:
                 run_script("news")
                 last["news"] = datetime.now(tz)
-            schedule = load_schedule()
             briefing_times = schedule.get("briefing_times", ["08:00", "20:00"])
             if any(due_daily(now, schedule_time, last["daily_briefing"]) for schedule_time in briefing_times):
                 run_script("daily_briefing")

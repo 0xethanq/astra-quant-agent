@@ -145,7 +145,7 @@ export const zhAdminStrategy = {
   workbenchDivergenceArm1: '对比臂动作',
   workbenchBySymbol: '分标的归因',
   workbenchByRegime: '分行情体制归因',
-  workbenchBySession: '分交易时段归因 (UTC+8)',
+  workbenchBySession: '分交易时段归因',
   workbenchByExitReason: '分平仓原因归因',
   workbenchRobustnessTitle: '防过拟合与稳健性评估',
   workbenchDsrLabel: 'Deflated Sharpe (DSR)',

@@ -40,6 +40,7 @@ export async function http<T = any>(path: string, options: RequestInit = {}): Pr
       signal: options.signal ?? ac?.signal,
       headers: {
         'Content-Type': 'application/json',
+        'Accept-Language': useI18n().currentLocale.value,
         ...(auth.token ? { 'X-Astra-Session': auth.token } : {}),
         ...(options.headers || {}),
       },
@@ -91,6 +92,7 @@ export async function streamPost(
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
+        'Accept-Language': useI18n().currentLocale.value,
         ...(auth.token ? { 'X-Astra-Session': auth.token } : {}),
       },
       body: JSON.stringify(body ?? {}),

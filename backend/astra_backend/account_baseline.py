@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import ROOT
-from .time_utils import BJ_TZ as _CORE_BJ_TZ, get_business_timezone
+from .time_utils import BJ_TZ as _CORE_BJ_TZ, get_business_timezone, now_business_iso, parse_instant
 
 BASELINE_FILE = ROOT / "data" / "account_initial_state.json"
 BJ_TZ = _CORE_BJ_TZ
@@ -57,13 +57,32 @@ def update_initial_capital(initial_capital: float) -> dict[str, Any]:
         return _write_baseline(capital)
 
 
+def _normalize_baseline_dt(raw: Any) -> datetime:
+    """Parse YYYY-MM-DD, naive wall clock (attached to business TZ), or explicit-offset ISO-8601."""
+    st = str(raw or "").strip()
+    if not st:
+        raise ValueError("empty timestamp")
+    if len(st) == 10 and st[4:5] == "-" and st[7:8] == "-":
+        st = f"{st} 00:00:00"
+    biz_tz = get_business_timezone()
+    parsed = parse_instant(st, naive_tz=biz_tz)
+    if parsed is not None:
+        return parsed.astimezone(biz_tz)
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(st, fmt).replace(tzinfo=biz_tz)
+        except ValueError:
+            continue
+    raise ValueError(f"invalid timestamp: {raw}")
+
+
 def _write_baseline(capital: float) -> dict[str, Any]:
     """锁内完成 load → merge → 原子替换。"""
     previous = load_account_baseline()
     updated = {
         **previous,
         "initial_capital": capital,
-        "capital_updated_at": datetime.now(get_business_timezone()).strftime("%Y-%m-%d %H:%M:%S"),
+        "capital_updated_at": now_business_iso(),
     }
     BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(prefix=".account-baseline-", suffix=".json", dir=BASELINE_FILE.parent)
@@ -90,16 +109,20 @@ def update_evolution_start_time(start_time: str) -> dict[str, Any]:
     st = str(start_time or "").strip()
     if not st:
         st = "2026-09-01 00:00:00"
-    if len(st) == 10:
-        st = f"{st} 00:00:00"
+    try:
+        iso_st = _normalize_baseline_dt(st).isoformat(timespec="seconds")
+    except ValueError:
+        if len(st) == 10:
+            st = f"{st} 00:00:00"
+        iso_st = st
     from astra_backend.file_locks import file_lock
 
     with file_lock(BASELINE_FILE):
         previous = load_account_baseline()
         updated = {
             **previous,
-            "evolution_start_time": st,
-            "evolution_start_updated_at": datetime.now(get_business_timezone()).strftime("%Y-%m-%d %H:%M:%S"),
+            "evolution_start_time": iso_st,
+            "evolution_start_updated_at": now_business_iso(),
         }
         BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_path = tempfile.mkstemp(prefix=".account-baseline-", suffix=".json", dir=BASELINE_FILE.parent)
@@ -123,24 +146,19 @@ def update_reset_time(reset_time: str) -> dict[str, Any]:
     st = str(reset_time or "").strip()
     if not st:
         raise ValueError("台账起算时间不能为空")
-    if len(st) == 10:
-        st = f"{st} 00:00:00"
-    parsed_dt = None
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
-        try:
-            parsed_dt = datetime.strptime(st, fmt)
-            st = parsed_dt.strftime("%Y-%m-%d %H:%M:%S")
-            break
-        except ValueError:
-            continue
-    if parsed_dt is None:
-        raise ValueError(f"时间格式不合法：{reset_time}，请使用 YYYY-MM-DD HH:MM:SS")
+    try:
+        parsed_dt = _normalize_baseline_dt(st)
+    except ValueError as exc:
+        raise ValueError(f"时间格式不合法：{reset_time}，请使用 YYYY-MM-DD HH:MM:SS") from exc
 
-    if st < "2026-01-01 00:00:00":
-        raise ValueError(f"台账起算时间不得早于 2026-01-01 00:00:00：{st}")
-    now_biz = datetime.now(get_business_timezone()).replace(tzinfo=None)
+    biz_tz = get_business_timezone()
+    iso_st = parsed_dt.isoformat(timespec="seconds")
+    floor_dt = datetime(2026, 1, 1, 0, 0, 0, tzinfo=biz_tz)
+    if parsed_dt < floor_dt:
+        raise ValueError(f"台账起算时间不得早于 {floor_dt.isoformat(timespec='seconds')}：{iso_st}")
+    now_biz = datetime.now(biz_tz)
     if parsed_dt > now_biz + timedelta(days=1):
-        raise ValueError(f"台账起算时间不得晚于未来时间：{st}")
+        raise ValueError(f"台账起算时间不得晚于未来时间：{iso_st}")
 
     from astra_backend.file_locks import file_lock
 
@@ -148,8 +166,8 @@ def update_reset_time(reset_time: str) -> dict[str, Any]:
         previous = load_account_baseline()
         updated = {
             **previous,
-            "reset_time": st,
-            "reset_time_updated_at": datetime.now(get_business_timezone()).strftime("%Y-%m-%d %H:%M:%S"),
+            "reset_time": iso_st,
+            "reset_time_updated_at": now_business_iso(),
         }
         BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_path = tempfile.mkstemp(prefix=".account-baseline-", suffix=".json", dir=BASELINE_FILE.parent)

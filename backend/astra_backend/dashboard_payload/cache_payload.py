@@ -14,7 +14,15 @@ def is_stale_status(status: object) -> bool:
     return str(status or "").strip().upper() in STALE_STATUSES
 
 
-from astra_backend.time_utils import get_business_timezone_name
+from astra_backend.time_utils import get_business_timezone_name, parse_instant
+
+
+def _funding_sort_key(item):
+    if not isinstance(item, dict):
+        return (0.0, "")
+    raw = item.get("time") or ""
+    dt = parse_instant(raw)
+    return (dt.timestamp() if dt is not None else 0.0, str(raw))
 
 
 def _edition_display_name() -> str:
@@ -130,7 +138,7 @@ def build_live_cache_payload(
     "factors": factors_list,
     "funding_settlements": {
         "total_funding_pnl": round(today_funding, 4),
-        "items": sorted(funding_history_list, key=lambda x: x["time"], reverse=True)[:30]
+        "items": sorted(funding_history_list, key=_funding_sort_key, reverse=True)[:30]
     },
     "adaptive_config": adaptive_cfg,
     "review": review_data,

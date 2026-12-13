@@ -558,6 +558,10 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "en-US": "New Session",
         "zh-CN": "新会话",
     },
+    "backup.schedule_note": {
+        "en-US": "Daily at {time} ({tz}), executed by Gateway Scheduler for all enabled backup targets",
+        "zh-CN": "每天 {time}（{tz}），由 Gateway Scheduler 执行全部已启用灾备方式",
+    },
 }
 
 

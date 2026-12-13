@@ -57,13 +57,18 @@ VenueEnvironment = OKXEnvironment
 
 
 def _resolve_venue_base_url(venue: str, mode: str, env: Mapping[str, str]) -> str:
-    override = str(env.get(f"{venue.upper()}_BASE_URL") or "").strip().rstrip("/")
-    if override:
-        return override
+    profile_env = "sandbox" if (venue == "gate" and mode == "demo") else mode
+    override = str(env.get(f"{venue.upper()}_BASE_URL") or "").strip()
+    if profile_env == "live" and override:
+        from urllib.parse import urlparse
+
+        parsed = urlparse(override)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError(f"{venue.upper()}_BASE_URL 必须是绝对 http(s) URL（当前 {override!r}）")
+        return override.rstrip("/")
     try:
         from astra_backend.exchanges import env_profiles
 
-        profile_env = "sandbox" if (venue == "gate" and mode == "demo") else mode
         pinned = env_profiles.pinned_base_url(venue, profile_env)
         if pinned:
             return pinned

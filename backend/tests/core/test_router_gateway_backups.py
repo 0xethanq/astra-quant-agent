@@ -988,6 +988,23 @@ class RestoreBackupTests(_BackupBase):
         leftovers = [p for p in self.backups.iterdir() if p.name.startswith("astra-restore-")]
         self.assertEqual(leftovers, [], "失败后临时明文必须清理")
 
+    def test_local_simple_backup_is_configured_and_schedule_respects_accept_language(self):
+        job = _job()
+        with mock.patch.object(BT, "list_backup_jobs", return_value=[job]), \
+                mock.patch.object(BT, "load_backup_methods", return_value={}):
+            simple = BT.simple_backup_config(x_astra_admin_token="tok")
+            self.assertEqual(simple["destination"], "local")
+            self.assertTrue(simple["configured"])
+
+            en_status = BT.backup_status(x_astra_admin_token="tok", accept_language="en-US")
+            zh_status = BT.backup_status(x_astra_admin_token="tok", accept_language="zh-CN")
+            self.assertIn("Daily at 02:00", en_status["schedule"])
+            self.assertIn("(UTC)", en_status["schedule"])
+            self.assertNotIn("北京时间", en_status["schedule"])
+            self.assertIn("每天 02:00", zh_status["schedule"])
+            self.assertIn("（UTC）", zh_status["schedule"])
+            self.assertNotIn("北京时间", zh_status["schedule"])
+
 
 if __name__ == "__main__":
     unittest.main()

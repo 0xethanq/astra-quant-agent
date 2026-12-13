@@ -5,11 +5,12 @@
  */
 import { computed, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
-import { fmtDateTime, fmtNum, fmtSigned, fmtPct, fmtPrice, fmtUsdt, dirClass, cleanReason } from '../../utils/format';
-import { normalizeSideCode, resolveExitReasonKey, resolveStrategyKey, splitDurationSeconds } from '../../utils/ledgerFormat';
+import { fmtDateTime, fmtNum, fmtSigned, fmtPct, fmtPrice, fmtUsdt, dirClass, cleanReason, parseTime } from '../../utils/format';
+import { formatLedgerDuration, normalizeSideCode, resolveExitReasonKey, resolveStrategyKey } from '../../utils/ledgerFormat';
 import { pairLabel } from '../../utils/instId';
 import { useApi } from '../../composables/useApi';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { useAuthStore } from '../../stores/auth';
 import {
   Coins,
@@ -23,6 +24,7 @@ import CryptoLogo from './CryptoLogo.vue';
 const props = defineProps<{ trade: any | null }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const { api } = useApi();
 const auth = useAuthStore();
 
@@ -97,10 +99,10 @@ const askAgentTo = computed(() => {
   return {
     path: '/admin/agent',
     query: {
-      label: t('dash.ledger.attribution.askAgentLabel', undefined, { sym: pairLabel(x.value.inst || ''), dir: x.value.side || '' }),
+      label: t('dash.ledger.attribution.askAgentLabel', undefined, { sym: pairLabel(x.value.inst || ''), dir: formatSideLabel(x.value) }),
       prompt: t('dash.ledger.attribution.askAgentPrompt', undefined, {
         sym: String(x.value.inst || ''),
-        dir: String(x.value.side || ''),
+        dir: formatSideLabel(x.value),
         reason: formatExitReason(x.value),
         pnl: fmtSigned(x.value.net_pnl),
       }),
@@ -178,10 +180,7 @@ function formatExitReason(row: any): string {
 }
 
 function formatDuration(row: any): string {
-  if (!row) return '--';
-  const parts = splitDurationSeconds(row.duration_seconds != null ? Number(row.duration_seconds) : null);
-  if (parts) return parts.map((p) => `${p.n}${t(`common.timeUnits.${p.unit}`)}`).join(' ');
-  return row.duration || '--';
+  return formatLedgerDuration(row, t, { parseTime });
 }
 
 function formatStrategy(row: any): string {
@@ -269,11 +268,11 @@ const cells = computed(() => [
         <div class="mt-2 grid grid-cols-2 gap-3 text-xs">
           <div>
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.lifecycle.open') }}</span>
-            <span class="num font-mono font-medium text-[var(--ink-1)] mt-0.5 block">{{ fmtDateTime(x.open_time) }}</span>
+            <span class="num font-mono font-medium text-[var(--ink-1)] mt-0.5 block">{{ fmtDateTime(x.open_time, activeTz) }}</span>
           </div>
           <div>
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.lifecycle.close') }}</span>
-            <span class="num font-mono font-medium text-[var(--ink-1)] mt-0.5 block">{{ holding ? '--' : fmtDateTime(x.close_time) }}</span>
+            <span class="num font-mono font-medium text-[var(--ink-1)] mt-0.5 block">{{ holding ? '--' : fmtDateTime(x.close_time, activeTz) }}</span>
           </div>
           <div>
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.col.hold') }}</span>

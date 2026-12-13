@@ -132,6 +132,7 @@ export const enDocs = {
     scaleItem2Highlight: 'entry breakeven',
     scaleItem2Mid: 'letting remaining size ride toward',
     scaleItem2Bold: 'TP2 / trailing exit',
+    scaleItem2Post: '.',
     presetsTitle: 'Preset Risk Profiles & Hard Floors',
     consTitle: 'Conservative',
     consBody: '2x–3x leverage, margin ≤ 10%, min R:R ≥ 2.2:1, 3% daily loss breaker, pyramiding disabled.',
@@ -184,6 +185,7 @@ export const enDocs = {
     secretMid:
       '); APIs and logs mask sensitive suffixes automatically. Admin actions record immutable audit events visible in',
     secretLabel: 'System Logs',
+    secretPost: '.',
   },
   c7: {
     heading: 'Notification Channels, Encrypted Backups & Recovery',

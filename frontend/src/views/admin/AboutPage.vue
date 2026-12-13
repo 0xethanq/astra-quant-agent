@@ -3,7 +3,9 @@
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 import { ref, computed } from 'vue';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 import { useApi } from '../../composables/useApi';
 import { useResource } from '../../composables/useResource';
 import { setUpdateNotice, type UpdateNoticeStatus } from '../../composables/useUpdateNotice';
@@ -315,7 +317,7 @@ const bandFacts = computed(() => {
             </div>
             <div class="ab-tel">
               <span class="label-caps">{{ t('admin.about.lastChecked') }}</span>
-              <span class="ab-tel-v">{{ status?.last_success_at ? fmtDateTime(status.last_success_at * 1000) : '—' }}</span>
+              <span class="ab-tel-v">{{ status?.last_success_at ? fmtDateTime(status.last_success_at * 1000, activeTz) : '—' }}</span>
             </div>
             <div class="ab-tel">
               <span class="label-caps">{{ t('admin.about.syncGap') }}</span>

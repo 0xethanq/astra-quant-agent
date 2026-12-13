@@ -19,6 +19,7 @@ from astra_backend.settings_store import update_env
 from astra_backend.account_baseline import load_account_baseline, update_initial_capital
 from astra_backend.audit import recent as recent_audit, record as audit_record
 from astra_backend.i18n import http_error, request_locale, resolve_locale, tr
+from astra_backend.notifications import _env as notification_env
 from astra_backend.dependencies import (
     ROOT, REPO_ROOT, DATA_DIR, SCRIPTS_DIR, STARTED_AT,
     app_attr, admin_auth, require_admin_header, require_superadmin, read_json,
@@ -88,6 +89,7 @@ def get_admin_configuration(locale: str | None = None) -> dict[str, str]:
         model_name = settings.llm_model or tr("system.default_brain", locale=loc)
         effort = (settings.llm_reasoning_effort or "HIGH").upper()
 
+    nenv = notification_env() or {}
     has_notify = any(
         isinstance(val, str) and bool(val.strip())
         for val in (
@@ -95,9 +97,23 @@ def get_admin_configuration(locale: str | None = None) -> dict[str, str]:
             getattr(settings, "qq_bot_app_id", None),
             getattr(settings, "tg_bot_token", None),
             getattr(settings, "wechat_webhook", None),
-            getattr(settings, "discord_webhook", None),
-            getattr(settings, "slack_webhook", None),
+            nenv.get("ASTRA_NOTIFICATION_WEBHOOK"),
+            nenv.get("ASTRA_DISCORD_WEBHOOK"),
+            nenv.get("ASTRA_SLACK_WEBHOOK"),
+            nenv.get("ASTRA_WECHAT_WEBHOOK"),
+            nenv.get("ASTRA_FEISHU_WEBHOOK"),
+            nenv.get("ASTRA_DINGTALK_WEBHOOK"),
         )
+    ) or (
+        isinstance(nenv.get("ASTRA_TELEGRAM_BOT_TOKEN"), str)
+        and bool(nenv.get("ASTRA_TELEGRAM_BOT_TOKEN", "").strip())
+        and isinstance(nenv.get("ASTRA_TELEGRAM_CHAT_ID"), str)
+        and bool(nenv.get("ASTRA_TELEGRAM_CHAT_ID", "").strip())
+    ) or (
+        isinstance(nenv.get("ASTRA_QQ_APP_ID"), str)
+        and bool(nenv.get("ASTRA_QQ_APP_ID", "").strip())
+        and isinstance(nenv.get("ASTRA_QQ_OPENID"), str)
+        and bool(nenv.get("ASTRA_QQ_OPENID", "").strip())
     )
 
     pref_venue = "auto"
@@ -173,9 +189,9 @@ def runtime_overview(locale: str | None = None) -> dict[str, Any]:
         "decisions": decision_summary(),
         "trackers": len(positions_payload) if isinstance(positions_payload, dict) else 0,
         "logs": {
-            "trader": log_tail("ai_factor_trader.log", 18),
-            "backend": log_tail(resolve_backend_log_name(ROOT / "logs"), 18),
-            "scheduler": log_tail("astra_scheduler.log", 18),
+            "trader": log_tail("ai_factor_trader.log", 18, locale=locale),
+            "backend": log_tail(resolve_backend_log_name(ROOT / "logs"), 18, locale=locale),
+            "scheduler": log_tail("astra_scheduler.log", 18, locale=locale),
         },
         "audit": recent_audit(20),
     }
@@ -244,7 +260,7 @@ def system_edition() -> dict[str, Any]:
 
 
 @router.get("/api/v1/health")
-def health() -> dict[str, Any]:
+def health(accept_language: str | None = Header(default=None)) -> dict[str, Any]:
     edition = get_edition()
     _raw_base = settings.llm_base_url or os.getenv("LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL") or ""
     _host = ""
@@ -272,7 +288,7 @@ def health() -> dict[str, Any]:
         "credentials": creds,
         "data_flow": {
             "llm_endpoint_host": _host or "NOT_CONFIGURED",
-            "note": tr("system.data_flow_note", locale=request_locale()),
+            "note": tr("system.data_flow_note", locale=request_locale(accept_language=accept_language)),
         },
     }
 
@@ -520,7 +536,7 @@ def update_admin_config(payload: AdminConfigUpdate, x_astra_admin_token: str | N
                 save_llm_config(cfg)
         except Exception:
             pass
-    return admin_config(x_astra_admin_token)
+    return admin_config(x_astra_admin_token, accept_language=accept_language)
 
 
 @router.get("/api/v1/admin/agents")
@@ -594,6 +610,7 @@ def system_setup_apply(
     payload: SystemSetupRequest,
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     """极速部署开箱向导配置应用：若已有管理员账号，必须提供鉴权头；首次启动无需鉴权。"""
     if admin_auth.has_users():
@@ -749,7 +766,7 @@ def system_setup_apply(
         "risk": payload.risk_profile,
         "initial_capital": payload.initial_capital,
     })
-    return {"ok": True, "message": tr("system.setup_saved", locale=request_locale())}
+    return {"ok": True, "message": tr("system.setup_saved", locale=request_locale(accept_language=accept_language))}
 
 
 @router.get("/api/v1/admin/update-status")

@@ -59,6 +59,7 @@ export const enLedger = {
     scaleOut: 'Scale-Out TP',
     aiClose: 'AI Close',
     protectionFail: 'Protection Exit',
+    external: 'External',
     other: 'Other',
   },
   lifecycle: {
@@ -172,6 +173,7 @@ export const enLedger = {
   },
   strategy: {
     trendLong: 'Trend Long',
+    trendShort: 'Trend Short',
     resistanceShort: 'Resistance Short',
     reversal: 'Reversal',
     momentum: 'Momentum',

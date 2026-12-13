@@ -123,6 +123,7 @@ export const zhDocs = {
     scaleItem2Highlight: '开仓均价保本位',
     scaleItem2Mid: '，再由',
     scaleItem2Bold: 'TP2 / 追踪止盈',
+    scaleItem2Post: '接管退出。',
     presetsTitle: '三大风控预设套件与物理底线',
     consTitle: '保守 (conservative)',
     consBody: '2x~3x 杠杆，单笔保证金 ≤ 10%，最小盈亏比 ≥ 2.2:1，日亏 3% 触发熔断，禁用顺势加仓。',
@@ -165,6 +166,7 @@ export const zhDocs = {
     secretPre: 'API 密钥与通道凭证保存在受权限掩码（',
     secretMid: '）保护的持久化目录中，前端接口与系统日志均只返回脱敏后缀。所有管理员操作写入独立审计日志，可在',
     secretLabel: '系统日志',
+    secretPost: '中查看。',
   },
   c7: {
     heading: '通知网关、自动备份与恢复排障',

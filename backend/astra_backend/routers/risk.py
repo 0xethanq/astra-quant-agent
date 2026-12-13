@@ -1,6 +1,8 @@
 """Risk constants, instrument pool, baseline capital, and position close routes."""
 from __future__ import annotations
-from typing import Any
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterator
 from fastapi import APIRouter, Body, Header, HTTPException, Query
 
 from astra_backend.config import settings, refresh_settings
@@ -34,6 +36,17 @@ router = APIRouter(tags=["risk"])
 # 未知 ≠ 无持仓（缺失≠0 红线）→ 删除标的这种破坏性操作在未知态必须 fail-closed。
 HELD_SNAPSHOT_MAX_AGE_S = 90.0
 
+_HOLDINGS_LOCALE: ContextVar[str | None] = ContextVar("_HOLDINGS_LOCALE", default=None)
+
+
+@contextmanager
+def _holdings_locale(locale: str) -> Iterator[None]:
+    token = _HOLDINGS_LOCALE.set(locale)
+    try:
+        yield
+    finally:
+        _HOLDINGS_LOCALE.reset(token)
+
 
 def _tracker_keys_for(inst_id: str, trackers: dict[str, Any]) -> list[str]:
     """真实 tracker key 形如 `BTC-USDT-SWAP_long` 或 `BTC_USDT_long`（ai_factor_trader 写入）。"""
@@ -51,7 +64,7 @@ def _live_holdings(inst_id: str, *, locale: str | None = None) -> tuple[bool, li
 
     返回 (是否持仓, 持仓场所列表, 未知原因)。未知原因非空 = 无法确认持仓，调用方须 fail-closed。
     """
-    loc = resolve_loc = locale if isinstance(locale, str) and locale else request_locale()
+    loc = locale if isinstance(locale, str) and locale else (_HOLDINGS_LOCALE.get() or request_locale())
     coin = canonical_base(inst_id)
     try:
         import astra_backend.dashboard_cache as dashboard_app
@@ -260,7 +273,8 @@ def admin_instruments(x_astra_admin_token: str | None = Header(default=None), ac
         trackers = {}
     rows = []
     for item in load_instruments():
-        report = _holdings_report(item["instId"], trackers)
+        with _holdings_locale(loc):
+            report = _holdings_report(item["instId"], trackers)
         rows.append({
             **item,
             "protected": item["instId"] == btc_id,
@@ -355,7 +369,8 @@ def delete_admin_instrument(
     trackers = read_json("position_trackers.json", {})
     if not isinstance(trackers, dict):
         trackers = {}
-    report = _holdings_report(inst_id, trackers)
+    with _holdings_locale(loc):
+        report = _holdings_report(inst_id, trackers)
     if report["tracker_keys"]:
         audit_record("instrument.remove", "rejected_tracker", {"instId": inst_id, "tracker_keys": report["tracker_keys"]})
         raise http_error(409, "risk.remove_blocked_tracker", locale=loc, keys=", ".join(report["tracker_keys"]))

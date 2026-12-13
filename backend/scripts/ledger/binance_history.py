@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from astra_backend.exchanges.base import canonical_base
+from astra_backend.time_utils import BJ_TZ as _BJ_TZ, parse_instant
 
 
 def _strip_broker_prefix(cl_ord_id: str) -> str:
@@ -51,7 +52,9 @@ def build_binance_trade(
     open_time = datetime.datetime.fromtimestamp(c_ts, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S") if c_ts > 0 else "--"
     close_time = datetime.datetime.fromtimestamp(u_ts, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S") if u_ts > 0 else "--"
 
-    if close_time < reset_time:
+    _c_dt = parse_instant(close_time, naive_tz=tz_bj or _BJ_TZ)
+    _r_dt = parse_instant(reset_time)
+    if (_c_dt < _r_dt) if (_c_dt is not None and _r_dt is not None) else (close_time < str(reset_time or "")):
         return None
 
     inst_id = str(h.get("instId") or "")

@@ -592,6 +592,26 @@ class DedicatedGlobalChannelTests(unittest.TestCase):
         self.assertEqual(N.diagnose_channel("discord", {})["status"], "incomplete")
         self.assertEqual(N.diagnose_channel("slack", {})["missing"], ["ASTRA_SLACK_WEBHOOK"])
 
+    def test_global_channel_webhooks_are_registered_as_secrets_and_empty_env_is_not_overridden(self):
+        from astra_gateway.secrets import SECRET_KEYS
+
+        for key in (
+            "ASTRA_DISCORD_WEBHOOK",
+            "ASTRA_SLACK_WEBHOOK",
+            "ASTRA_FEISHU_WEBHOOK",
+            "ASTRA_FEISHU_SECRET",
+            "ASTRA_DINGTALK_WEBHOOK",
+            "ASTRA_DINGTALK_SECRET",
+        ):
+            self.assertIn(key, SECRET_KEYS)
+
+        with mock.patch.object(N, "_env", return_value={
+            "ASTRA_NOTIFY_DISCORD_ENABLED": "1",
+            "ASTRA_DISCORD_WEBHOOK": "https://discord.com/api/webhooks/1/2",
+        }):
+            self.assertEqual(N.enabled_channels({}), [])
+            self.assertEqual(N.diagnose_channel("discord", {})["status"], "incomplete")
+
 
 if __name__ == "__main__":
     unittest.main()

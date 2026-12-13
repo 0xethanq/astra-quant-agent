@@ -88,10 +88,16 @@ def merge_lifecycle_trades(*,
         if t.get("id"):
             trades_map[t["id"]] = t
 
-    # 对历史行按 (venue, inst, open_time, close_time) 签名去重：用新主键行覆盖旧主键行，保留窗口外历史记录
+    # 对历史行按 (venue, inst, open_ts, close_ts) 签名去重：用新主键行覆盖旧主键行，保留窗口外历史记录
     def _sig(t):
-        return (str(t.get("venue") or ""), str(t.get("inst") or ""),
-                str(t.get("open_time") or ""), str(t.get("close_time") or ""))
+        ot = _parse_ts_sec(t.get("open_time"))
+        ct = _parse_ts_sec(t.get("close_time"))
+        return (
+            str(t.get("venue") or ""),
+            str(t.get("inst") or ""),
+            ot if ot is not None else str(t.get("open_time") or ""),
+            ct if ct is not None else str(t.get("close_time") or ""),
+        )
     _new_sigs = {_sig(t) for t in trades_lifecycle}
     for _oid in [k for k, v in trades_map.items()
                  if str(k).startswith("pos_hist_") and isinstance(v, dict) and _sig(v) in _new_sigs]:

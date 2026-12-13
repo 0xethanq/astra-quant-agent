@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import BaseSparkline from '../../../components/base/BaseSparkline.vue';
 import { useApi } from '../../../composables/useApi';
@@ -7,7 +7,7 @@ import { useConfirm } from '../../../composables/useConfirm';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { useToast } from '../../../composables/useToast';
-import { fmtDate } from '../../../utils/format';
+import { fmtDate, fmtDateTime } from '../../../utils/format';
 import WorkbenchDiffDrawer from './WorkbenchDiffDrawer.vue';
 import WorkbenchReplayDrawer from './WorkbenchReplayDrawer.vue';
 import {
@@ -77,10 +77,17 @@ const requireMark = ref(false);
 const replayComparison = computed(() => replayNews.value === 'compare' ? '' : compare.value);
 const symbols = ref('');
 const rollbackStepsCount = ref(1);
-const { serverBusinessTz } = useTimezone();
+const { activeTz, serverBusinessTz } = useTimezone();
 const today = Date.now();
 const start = ref(fmtDate(today - 86_400_000, serverBusinessTz.value));
 const end = ref(fmtDate(today, serverBusinessTz.value));
+const startTouched = ref(false);
+const endTouched = ref(false);
+watch(serverBusinessTz, (tz) => {
+  const now = Date.now();
+  if (!startTouched.value) start.value = fmtDate(now - 86_400_000, tz);
+  if (!endTouched.value) end.value = fmtDate(now, tz);
+});
 
 const diffDrawerOpen = ref(false);
 const replayDrawerOpen = ref(false);
@@ -497,7 +504,7 @@ onUnmounted(() => {
         <div class="workshop-history-list">
           <div v-for="(entry, idx) in historyEntries.slice(0, 5)" :key="`${entry.at}-${idx}`" class="workshop-history-row mono">
             <span>{{ entry.action || 'activate' }} · {{ entry.from_version ? entry.from_version.slice(0, 8) : 'default' }} -> {{ entry.to_version ? entry.to_version.slice(0, 8) : 'default' }}</span>
-            <span class="workshop-muted">{{ entry.at.slice(0, 19).replace('T', ' ') }}</span>
+            <span class="workshop-muted">{{ fmtDateTime(entry.at, activeTz) }}</span>
             <button
               v-if="isSuperadmin && entry.from_version && rollbackVersionIds.includes(entry.from_version)"
               type="button"
@@ -615,7 +622,7 @@ onUnmounted(() => {
         <p class="workshop-muted">{{ t('admin.strategy.workbenchAccountRiskDesc') }}</p>
       </div>
       <div v-if="hasAccountRiskRows" class="workshop-table">
-        <table class="table" :aria-label="t('admin.strategy.workbenchAccountRiskTitle')">
+        <table class="table" :aria-label="t('admin.strategy.workbenchAccountRiskTitle', undefined, { scope: accountRiskState.account_scope })">
           <thead>
             <tr>
               <th scope="col">{{ t('admin.strategy.workbenchAccountRiskKey') }}</th>
@@ -684,11 +691,11 @@ onUnmounted(() => {
         </label>
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchStart') }}
-          <input v-model="start" class="field" type="date" required />
+          <input v-model="start" class="field" type="date" required @input="startTouched = true" />
         </label>
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchEnd') }}
-          <input v-model="end" class="field" type="date" required />
+          <input v-model="end" class="field" type="date" required @input="endTouched = true" />
         </label>
         <div class="workshop-actions workshop-wide">
           <label class="workshop-rollback-row">

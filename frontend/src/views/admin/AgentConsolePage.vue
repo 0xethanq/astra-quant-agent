@@ -20,7 +20,9 @@ import { get, post, put, del, streamPost } from '../../api/http';
 import { useAuthStore } from '../../stores/auth';
 import { useConfirm } from '../../composables/useConfirm';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { useToast } from '../../composables/useToast';
+import { fmtDateTime } from '../../utils/format';
 import AgentProposalCard from './agent/AgentProposalCard.vue';
 import AgentSessionDrawer from './agent/AgentSessionDrawer.vue';
 import AgentStrategySidebar from './agent/AgentStrategySidebar.vue';
@@ -39,6 +41,7 @@ import {
 } from './agent/agentLogic';
 
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const auth = useAuthStore();
 const route = useRoute();
 const router = useRouter();
@@ -670,7 +673,7 @@ onBeforeUnmount(() => {
             >
               <header v-if="msg.role === 'assistant'" class="ag-msg-head">
                 <span class="ag-msg-role">{{ t('admin.agent.roleAssistant') }}</span>
-                <span v-if="msg.created_at" class="ag-msg-time mono num">{{ msg.created_at }}</span>
+                <span v-if="msg.created_at" class="ag-msg-time mono num">{{ fmtDateTime(msg.created_at, activeTz) }}</span>
               </header>
 
               <div v-if="msg.reasoning" class="ag-reasoning-wrap">

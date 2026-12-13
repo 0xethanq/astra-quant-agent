@@ -7,6 +7,7 @@ import { computed } from 'vue';
 import { ChevronRight } from 'lucide-vue-next';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { fmtHM, parseTime } from '../../utils/format';
 import { symOf } from '../../utils/instId';
 import BaseEmpty from '../base/BaseEmpty.vue';
@@ -20,6 +21,7 @@ const emit = defineEmits<{ (e: 'open-cycle', cycle: DashboardDecisionCycle): voi
 
 const store = useDashboardStore();
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 
 const latestCycle = computed(() => {
   const hist = store.data?.ai_brain_history;
@@ -29,7 +31,7 @@ const latestCycle = computed(() => {
 const cycleHm = computed(() => {
   if (!latestCycle.value?.time) return '--';
   const d = parseTime(latestCycle.value.time);
-  return Number.isNaN(d.getTime()) ? String(latestCycle.value.time).slice(11, 16) : fmtHM(d);
+  return Number.isNaN(d.getTime()) ? String(latestCycle.value.time).slice(11, 16) : fmtHM(d, activeTz.value);
 });
 
 const signals = computed(() => {

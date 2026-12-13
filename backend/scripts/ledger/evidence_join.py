@@ -193,6 +193,7 @@ def _apply_evidence(row: Dict[str, Any], evidence: Dict[str, Any], *, is_scale_o
         if ev_open_dt is not None and close_dt is not None and ev_open_dt <= close_dt:
             row["open_time"] = ev_open_dt.strftime("%Y-%m-%d %H:%M:%S")
             row["duration"] = _format_duration_bj(ev_open_dt, close_dt)
+            row["duration_seconds"] = max(0, int((close_dt - ev_open_dt).total_seconds()))
             row.pop("open_time_estimated", None)
 
     if is_scale_out:

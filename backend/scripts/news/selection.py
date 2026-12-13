@@ -221,8 +221,9 @@ def format_news_for_prompt(
 
     for item in selected_items:
         time_raw = str(item.get("time") or "")
-        # 提取日期时间字符串中的时分 "HH:MM" 以提升提示词密度
-        time_display = time_raw.split(" ")[1][:5] if " " in time_raw else (time_raw[:16] if time_raw else "--")
+        # 提取日期时间字符串中的时分 "HH:MM" 以提升提示词密度（同时支持空格分隔与 ISO-8601 `T` 分隔）
+        time_match = re.search(r"[T ](\d{2}:\d{2})", time_raw)
+        time_display = time_match.group(1) if time_match else (time_raw[:16] if time_raw else "--")
 
         title = str(item.get("title") or "").strip()
         summary = str(item.get("summary") or "").strip()

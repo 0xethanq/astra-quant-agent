@@ -4,7 +4,9 @@ const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: fa
 import { fmtDateTime } from '../../utils/format';
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from '../../composables/useI18n'
+import { useTimezone } from '../../composables/useTimezone'
 const { t } = useI18n()
+const { activeTz } = useTimezone()
 import { useApi } from '../../composables/useApi'
 import PageHeader from '../../components/admin/PageHeader.vue'
 
@@ -115,7 +117,7 @@ const bandFacts = computed(() => [
   {
     icon: ScrollText,
     label: t('admin.audit.bandLatest'),
-    value: records.value.length ? fmtDateTime(records.value[0]?.timestamp) : '--',
+    value: records.value.length ? fmtDateTime(records.value[0]?.timestamp, activeTz.value) : '--',
     foot: records.value[0]?.action || '',
     tone: '',
   },
@@ -213,7 +215,7 @@ onMounted(load)
             class="au-row"
             @click="detailRec = r"
           >
-            <span class="au-time mono num">{{ fmtDateTime(r.timestamp) }}</span>
+            <span class="au-time mono num">{{ fmtDateTime(r.timestamp, activeTz) }}</span>
 
             <span class="badge" :class="statusTone(r.status)" :title="r.status">
               <component :is="statusIcon(r.status)" :size="11" />
@@ -255,7 +257,7 @@ onMounted(load)
         <div class="au-dlg-meta">
           <div class="au-dlg-cell">
             <span class="label-caps">{{ t('admin.audit.colTimestamp') }}</span>
-            <span class="mono num">{{ fmtDateTime(detailRec.timestamp) }}</span>
+            <span class="mono num">{{ fmtDateTime(detailRec.timestamp, activeTz) }}</span>
           </div>
           <div class="au-dlg-cell">
             <span class="label-caps">{{ t('admin.audit.colStatus') }}</span>

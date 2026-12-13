@@ -3,7 +3,13 @@ Web Dashboard Application Module
 """
 from __future__ import annotations
 from typing import Any
-from astra_backend.time_utils import beijing_text, business_text, get_business_timezone
+from astra_backend.time_utils import (
+    beijing_text,
+    business_text,
+    get_business_timezone,
+    get_business_timezone_name,
+    parse_instant,
+)
 from astra_backend.dashboard_payload.collect import (  # noqa: E402
     collect_core_account_state,
 )
@@ -267,8 +273,12 @@ def _fetch_paginated_bills(*, reset_time_str: str, tz_beijing, datetime_mod, max
         # 检查当前末尾时间是否已早于重置基准时间
         try:
             last_ts = int((all_rows[-1] or {}).get("ts", 0) or 0) / 1000.0
-            last_dt = datetime_mod.datetime.fromtimestamp(last_ts, tz=tz_beijing).strftime("%Y-%m-%d %H:%M:%S")
-            if reset_time_str and last_dt < reset_time_str:
+            last_dt_obj = datetime_mod.datetime.fromtimestamp(last_ts, tz=tz_beijing)
+            last_dt = last_dt_obj.strftime("%Y-%m-%d %H:%M:%S")
+            reset_dt = parse_instant(reset_time_str)
+            if reset_dt is not None and last_dt_obj < reset_dt:
+                break
+            if reset_dt is None and reset_time_str and last_dt < reset_time_str:
                 break
         except Exception:
             pass
@@ -339,6 +349,7 @@ def update_cache_cycle():
                 "message": _NOT_READY_TEXT if _private_not_ready else None,
                 "last_success_at": CACHE_DATA.get("timestamp"),
                 "attempted_at": timestamp_full,
+                "timezone": get_business_timezone_name(),
                 "cache_age_seconds": max(0.0, round(time.time() - LAST_CACHE_TIME, 1)) if LAST_CACHE_TIME > 0 else None,
             }
             # Inject local-only data that does not depend on OKX private API.
@@ -355,6 +366,7 @@ def update_cache_cycle():
                 "partial": True,
                 "errors": source_errors,
                 "message": _NOT_READY_TEXT if _private_not_ready else None,
+                "timezone": get_business_timezone_name(),
             },
             "account": {}, "today_stats": {}, "performance": {},
             "positions_summary": {"total": 0, "max_positions": len(load_instruments()), "items": []},

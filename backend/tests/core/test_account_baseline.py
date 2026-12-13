@@ -50,7 +50,7 @@ class _Base(unittest.TestCase):
 
     def _env(self, **values):
         clean = {k: v for k, v in os.environ.items()
-                 if k not in ("INITIAL_CAPITAL", "ASTRA_EVOLUTION_START_TIME")}
+                 if k not in ("INITIAL_CAPITAL", "ASTRA_EVOLUTION_START_TIME", "ASTRA_TIMEZONE")}
         clean.update(values)
         return self._start(mock.patch.dict(os.environ, clean, clear=True))
 
@@ -247,7 +247,7 @@ class UpdateInitialCapitalTests(_Base):
 
     def test_timestamp_and_on_disk_format(self):
         out = AB.update_initial_capital(1500.0)
-        self.assertRegex(out["capital_updated_at"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+        self.assertRegex(out["capital_updated_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[+-]\d{2}:\d{2}|Z)$")
         text = self.file.read_text(encoding="utf-8")
         self.assertTrue(text.endswith("\n"))
         self.assertEqual(json.loads(text)["initial_capital"], 1500.0)
@@ -277,19 +277,19 @@ class UpdateEvolutionStartTests(_Base):
         for blank in ("", "   ", None):
             with self.subTest(value=repr(blank)):
                 out = AB.update_evolution_start_time(blank)
-                self.assertEqual(out["evolution_start_time"], "2026-09-01 00:00:00")
+                self.assertEqual(out["evolution_start_time"], "2026-09-01T00:00:00+00:00")
 
     def test_date_only_input_gets_a_midnight_time(self):
         out = AB.update_evolution_start_time("2026-07-01")
-        self.assertEqual(out["evolution_start_time"], "2026-07-01 00:00:00")
+        self.assertEqual(out["evolution_start_time"], "2026-07-01T00:00:00+00:00")
 
     def test_full_timestamps_are_kept_verbatim(self):
         out = AB.update_evolution_start_time("2026-07-01 09:30:15")
-        self.assertEqual(out["evolution_start_time"], "2026-07-01 09:30:15")
+        self.assertEqual(out["evolution_start_time"], "2026-07-01T09:30:15+00:00")
 
     def test_input_is_stripped(self):
         out = AB.update_evolution_start_time("  2026-07-01  ")
-        self.assertEqual(out["evolution_start_time"], "2026-07-01 00:00:00")
+        self.assertEqual(out["evolution_start_time"], "2026-07-01T00:00:00+00:00")
 
     def test_the_lock_is_taken(self):
         AB.update_evolution_start_time("2026-07-01")
@@ -302,12 +302,12 @@ class UpdateEvolutionStartTests(_Base):
         self.assertEqual(out["custom"], "keep")
         loaded = AB.load_account_baseline()
         self.assertEqual(loaded["initial_capital"], 4321.0)
-        self.assertEqual(loaded["evolution_start_time"], "2026-07-01 00:00:00")
+        self.assertEqual(loaded["evolution_start_time"], "2026-07-01T00:00:00+00:00")
 
     def test_timestamp_written_and_file_is_owner_only(self):
         out = AB.update_evolution_start_time("2026-07-01")
         self.assertRegex(out["evolution_start_updated_at"],
-                         r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+                         r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[+-]\d{2}:\d{2}|Z)$")
         self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
 
     def test_no_temp_files_are_left_behind(self):
@@ -334,14 +334,14 @@ class InteractionTests(_Base):
         AB.update_evolution_start_time("2026-07-01")
         loaded = AB.load_account_baseline()
         self.assertEqual(loaded["initial_capital"], 3000.0)
-        self.assertEqual(loaded["evolution_start_time"], "2026-07-01 00:00:00")
+        self.assertEqual(loaded["evolution_start_time"], "2026-07-01T00:00:00+00:00")
 
     def test_reverse_order_also_holds(self):
         AB.update_evolution_start_time("2026-07-01")
         AB.update_initial_capital(3000.0)
         loaded = AB.load_account_baseline()
         self.assertEqual(loaded["initial_capital"], 3000.0)
-        self.assertEqual(loaded["evolution_start_time"], "2026-07-01 00:00:00")
+        self.assertEqual(loaded["evolution_start_time"], "2026-07-01T00:00:00+00:00")
 
     def test_empty_file_starting_point(self):
         """空目录起步：第一次写本金时应写入默认兜底值，而不是崩。"""
@@ -353,11 +353,12 @@ class InteractionTests(_Base):
         AB.update_initial_capital(5000.0)
         AB.update_evolution_start_time("2026-08-01")
         res = AB.update_reset_time("2026-09-15 12:00:00")
-        self.assertEqual(res["reset_time"], "2026-09-15 12:00:00")
+        self.assertEqual(res["reset_time"], "2026-09-15T12:00:00+00:00")
+        self.assertRegex(res["reset_time_updated_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$")
         self.assertEqual(res["initial_capital"], 5000.0)
-        self.assertEqual(res["evolution_start_time"], "2026-08-01 00:00:00")
+        self.assertEqual(res["evolution_start_time"], "2026-08-01T00:00:00+00:00")
         loaded = AB.load_account_baseline()
-        self.assertEqual(loaded["reset_time"], "2026-09-15 12:00:00")
+        self.assertEqual(loaded["reset_time"], "2026-09-15T12:00:00+00:00")
 
     def test_update_reset_time_invalid_raises_value_error(self):
         with self.assertRaises(ValueError):
@@ -366,6 +367,21 @@ class InteractionTests(_Base):
             AB.update_reset_time("not-a-date")
         with self.assertRaises(ValueError):
             AB.update_reset_time("2024-01-01 00:00:00")
+
+    def test_business_timezone_utc_and_shanghai_and_iso_input(self):
+        self._env(ASTRA_TIMEZONE="UTC")
+        res_utc = AB.update_reset_time("2026-09-15T04:00:00Z")
+        self.assertEqual(res_utc["reset_time"], "2026-09-15T04:00:00+00:00")
+        self.assertTrue(res_utc["reset_time_updated_at"].endswith("+00:00"))
+
+        self._env(ASTRA_TIMEZONE="Asia/Shanghai")
+        res_sh = AB.update_reset_time("2026-09-15T04:00:00Z")
+        self.assertEqual(res_sh["reset_time"], "2026-09-15T12:00:00+08:00")
+        self.assertTrue(res_sh["reset_time_updated_at"].endswith("+08:00"))
+        res_cap = AB.update_initial_capital(3200.0)
+        self.assertTrue(res_cap["capital_updated_at"].endswith("+08:00"))
+        res_evo = AB.update_evolution_start_time("2026-09-15T04:00:00Z")
+        self.assertEqual(res_evo["evolution_start_time"], "2026-09-15T12:00:00+08:00")
 
 
 if __name__ == "__main__":

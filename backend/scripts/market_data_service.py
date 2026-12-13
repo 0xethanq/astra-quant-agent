@@ -77,8 +77,18 @@ def _gate_proxies() -> Optional[Dict[str, str]]:
         return None
 
 
-def _gate_interval(bar: str) -> str:
+def _strip_utc_suffix(bar: str) -> str:
     canon = normalize_bar(bar)
+    low = canon.lower()
+    if low.endswith("utc8"):
+        return normalize_bar(canon[:-4])
+    if low.endswith("utc"):
+        return normalize_bar(canon[:-3])
+    return canon
+
+
+def _gate_interval(bar: str) -> str:
+    canon = _strip_utc_suffix(bar)
     mapping = {
         "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m",
         "1H": "1h", "2H": "2h", "4H": "4h", "6H": "6h", "8H": "8h", "12H": "12h",
@@ -167,7 +177,7 @@ def _binance_symbol(inst_id: str) -> str:
 
 
 def _binance_interval(bar: str) -> str:
-    canon = normalize_bar(bar)
+    canon = _strip_utc_suffix(bar)
     if canon == "1M":
         return "1M"
     mapping = {
@@ -684,7 +694,7 @@ _ORIG_FETCH_SINGLE_INDICATOR = fetch_single_indicator
 # ---------------------------------------------------------------------------
 
 def _bar_duration_ms(bar: str) -> int:
-    norm = normalize_bar(bar)
+    norm = _strip_utc_suffix(bar)
     low = norm.lower()
     if low.endswith("m") and low[:-1].isdigit():
         return int(low[:-1]) * 60_000

@@ -17,6 +17,7 @@ import {
 import { useDashboardStore } from '../../stores/dashboard';
 import DataGate from '../../components/dashboard/DataGate.vue';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { useRovingTabs } from '../../composables/useRovingTabs';
 import { fmtDateTime, fmtHM } from '../../utils/format';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
@@ -25,6 +26,7 @@ import CryptoLogo from '../../components/dashboard/CryptoLogo.vue';
 
 const store = useDashboardStore();
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 
 const selectedCoin = ref<string | null>(null);
 const selectedSource = ref<string>('all');
@@ -51,6 +53,12 @@ function isMacroItem(item: any): boolean {
 const cryptoNewsCount = computed(() => rawNews.value.filter(isCryptoItem).length);
 const jin10NewsCount = computed(() => rawNews.value.filter(isJin10Item).length);
 const macroNewsCount = computed(() => rawNews.value.filter(isMacroItem).length);
+
+watch(jin10NewsCount, (n) => {
+  if (n === 0 && selectedSource.value === 'jin10') {
+    selectedSource.value = 'all';
+  }
+});
 
 const sourceFilters = computed(() => {
   const filters = [
@@ -534,7 +542,7 @@ function labelOrRaw(prefix: string, key: string): string {
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="font-mono text-xs font-semibold text-[var(--ink-strong)]">
-                    {{ fmtHM(ev.updated_at_ms) }}
+                    {{ fmtHM(ev.updated_at_ms, activeTz) }}
                   </span>
                   <span class="dsh-pill text-4xs font-mono text-[var(--accent)] bg-[var(--accent-bg)]">
                     {{ labelOrRaw('dash.news.events.topics', ev.topic) }}
@@ -587,7 +595,7 @@ function labelOrRaw(prefix: string, key: string): string {
                     <span>{{ rec.text }}</span>
                   </div>
                   <div class="flex items-center gap-2 shrink-0 text-4xs font-mono text-[var(--ink-3)]">
-                    <span v-if="rec.seen_ms">{{ fmtDateTime(rec.seen_ms) }}</span>
+                    <span v-if="rec.seen_ms">{{ fmtDateTime(rec.seen_ms, activeTz) }}</span>
                     <a v-if="safeHttpUrl(rec.url)" :href="safeHttpUrl(rec.url)" target="_blank" rel="noopener noreferrer" class="hover:text-[var(--accent)] inline-flex items-center gap-0.5">
                       <span>{{ t('common.more') }}</span>
                       <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
@@ -663,7 +671,7 @@ function labelOrRaw(prefix: string, key: string): string {
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="num font-mono text-xs font-semibold text-[var(--ink-strong)] whitespace-nowrap">
-                  {{ fmtHM(item.timestamp || item.time) }}
+                  {{ fmtHM(item.timestamp || item.time, activeTz) }}
                 </span>
 
                 <span

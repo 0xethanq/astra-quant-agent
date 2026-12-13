@@ -10,6 +10,7 @@ import {
 import { useDashboardStore } from '../../stores/dashboard';
 import DataGate from '../../components/dashboard/DataGate.vue';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { fmtNum, fmtDateTime } from '../../utils/format';
 import BaseStat from '../../components/base/BaseStat.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
@@ -18,6 +19,7 @@ import { resolveEvolutionStatus } from '../../utils/evolutionStatus';
 
 const store = useDashboardStore();
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 
 const review = computed<any>(() => (store.data as any)?.review || {});
 
@@ -132,7 +134,7 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
         <BaseStat
           :bare="true"
           :label="t('dash.evolution.hud.at')"
-          :value="review.timestamp ? fmtDateTime(review.timestamp).slice(5, 16) : '--'"
+          :value="review.timestamp ? fmtDateTime(review.timestamp, activeTz).slice(5, 16) : '--'"
         />
         <BaseStat
           :bare="true"

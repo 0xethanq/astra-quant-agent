@@ -86,11 +86,23 @@ export const COMMON_TIMEZONES = [
 
 export type TimeInput = Date | string | number | null | undefined;
 
+function normalizeIntlTimeZone(tz: string): string {
+  const clean = String(tz || '').trim();
+  const m = /^(?:UTC|GMT)([+-])(\d{1,2}):(\d{2})$/i.exec(clean);
+  if (m) {
+    const h = Number(m[2]);
+    const mins = Number(m[3]);
+    if (h === 0 && mins === 0) return 'UTC';
+    return `${m[1]}${String(h).padStart(2, '0')}:${m[3]}`;
+  }
+  return clean;
+}
+
 function readStoredTzMode(): TimeZoneMode {
   try {
     if (typeof localStorage !== 'undefined') {
-      const saved = localStorage.getItem(TIMEZONE_STORAGE_KEY);
-      if (saved && saved.trim()) return saved.trim();
+      const saved = (localStorage.getItem(TIMEZONE_STORAGE_KEY) || '').trim();
+      if (saved === 'auto' || saved === 'business' || isValidTimeZone(saved)) return saved;
     }
   } catch { /* ignore storage errors */ }
   return 'auto';
@@ -109,7 +121,7 @@ function notifyTzListeners(): void {
 export function isValidTimeZone(tz: string): boolean {
   if (!tz || typeof tz !== 'string') return false;
   try {
-    new Intl.DateTimeFormat('en-GB', { timeZone: tz });
+    new Intl.DateTimeFormat('en-GB', { timeZone: normalizeIntlTimeZone(tz) });
     return true;
   } catch {
     return false;
@@ -140,10 +152,10 @@ export function setServerBusinessTimeZone(tz: string | null | undefined): void {
 }
 
 export function resolveActiveTimeZone(override?: TimeZoneMode): string {
-  const target = (override ?? _tzMode ?? 'auto').trim();
+  const target = (override != null && override.trim() !== '' ? override : (_tzMode || 'auto')).trim();
   if (!target || target === 'auto') return getSystemTimeZone();
-  if (target === 'business') return _serverBusinessTz;
-  if (isValidTimeZone(target)) return target;
+  if (target === 'business') return normalizeIntlTimeZone(_serverBusinessTz);
+  if (isValidTimeZone(target)) return normalizeIntlTimeZone(target);
   return 'UTC';
 }
 
@@ -179,11 +191,22 @@ export function parseTime(input: TimeInput, naiveZone: 'beijing' | 'utc' = 'beij
     const n = Number(input);
     return new Date(Math.abs(n) < 1e11 ? n * 1000 : n);
   }
-  let text = String(input).trim()
+  const rawTrimmed = String(input).trim();
+  if (
+    /^[A-Za-z]{3},\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+(?:GMT|UTC|[+-]\d{4})$/i.test(rawTrimmed)
+  ) {
+    return new Date(rawTrimmed);
+  }
+  let text = rawTrimmed
     .replace(/\s+(?:UTC|GMT)$/i, 'Z')
-    .replace(/\s*(?:\(北京时间\)|北京时间|\(BJT\)|BJT)$/, '+08:00')
+    .replace(/\s*(?:\(北京时间\)|北京时间|\(BJT\)|BJT)$/i, '+08:00')
+    .replace(/\s+([+-]\d{2}:?\d{2}|Z)$/i, '$1')
     .replace(' ', 'T');
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) text += 'T00:00:00';
+  const dateOnlyOffset = /^(\d{4}-\d{2}-\d{2})([+-]\d{2}:?\d{2}|Z)$/i.exec(text);
+  if (dateOnlyOffset) {
+    text = `${dateOnlyOffset[1]}T00:00:00${dateOnlyOffset[2]}`;
+  }
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(text)) {
     text += naiveZone === 'utc' ? 'Z' : '+08:00';
   }
@@ -239,6 +262,10 @@ export function fmtClock(input: TimeInput, tz?: string): string {
 }
 
 export function fmtDate(input: TimeInput, tz?: string): string {
+  if (typeof input === 'string') {
+    const m = /^\s*(\d{4}-\d{2}-\d{2})\s*$/.exec(input);
+    if (m) return m[1];
+  }
   const p = dateTimeParts(input, tz);
   return p ? `${p.year}-${p.month}-${p.day}` : '--';
 }

@@ -41,7 +41,13 @@ EVOLUTION_LAST_PROMPT_FILE = os.path.join(DATA_DIR, "self_improvement_last_promp
 LOG_FILE = os.path.join(LOGS_DIR, "self_improvement.log")
 EVOLUTION_LOCK_FILE = os.path.join(DATA_DIR, ".self_improvement.lock")
 
-from astra_backend.time_utils import parse_beijing
+from astra_backend.time_utils import (
+    get_business_timezone,
+    get_business_timezone_name,
+    parse_beijing,
+    parse_instant,
+    timezone_offset_label,
+)
 from astra_backend.version import __version__
 from scripts.instrument_pool import load_instruments
 from scripts.prompt_library import active_profile, apply_module_layout
@@ -385,13 +391,20 @@ def load_closed_trades(start_time_override: str | None = None):
 
     # 确定自进化复盘起始时间（过滤更早的人工历史交易，杜绝远古历史单污染自进化）：
     # 显式入参 > 环境变量 ASTRA_EVOLUTION_START_TIME > account_initial_state.json evolution_start_time > reset_time > 默认 2026-09-01 00:00:00
+    _reset_dt = parse_instant(reset_time_str)
+    _floor_dt = parse_instant("2026-01-01 00:00:00")
+    _reset_after_floor = (
+        (_reset_dt > _floor_dt) if (_reset_dt is not None and _floor_dt is not None)
+        else (reset_time_str > "2026-01-01 00:00:00")
+    )
     effective_start = (
         start_time_override
         or evo_start_str
-        or (reset_time_str if reset_time_str > "2026-01-01 00:00:00" else "2026-09-01 00:00:00")
+        or (reset_time_str if _reset_after_floor else "2026-09-01 00:00:00")
     ).strip()
     if len(effective_start) == 10:
         effective_start = f"{effective_start} 00:00:00"
+    _eff_dt = parse_instant(effective_start)
 
     journal_by_inst = load_signal_journal()
     closed_trades = []
@@ -412,7 +425,11 @@ def load_closed_trades(start_time_override: str | None = None):
                     o_time = str(t.get("open_time") or "")
                     # 时间过滤器：若平仓或开仓早于自进化起始时间，则不纳入复盘
                     check_time = c_time or o_time
-                    if check_time and check_time < effective_start:
+                    _check_dt = parse_instant(check_time)
+                    if _check_dt is not None and _eff_dt is not None:
+                        if _check_dt < _eff_dt:
+                            continue
+                    elif check_time and check_time < effective_start:
                         continue
 
                     inst = str(t.get("inst") or t.get("name") or "OTHER")
@@ -593,8 +610,11 @@ def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memo
     返回 (system, user, now_bj_str, snapshot_audit)。审计由宿主统计而非模型自数
     null，从结构上杜绝「表面有快照、实际全空值」诱发的倒推伪造。
     """
-    tz_bj = datetime.timezone(datetime.timedelta(hours=8))
-    now_bj_str = timestamp_str or datetime.datetime.now(tz_bj).strftime("%Y-%m-%d %H:%M:%S (北京时间)")
+    _tz = get_business_timezone()
+    _tz_name = get_business_timezone_name()
+    _now_dt = datetime.datetime.now(_tz)
+    _tz_lbl = f"UTC{timezone_offset_label(_now_dt, _tz_name)}"
+    now_bj_str = timestamp_str or _now_dt.strftime(f"%Y-%m-%d %H:%M:%S ({_tz_lbl})")
 
     (total, wins, losses, win_rate, total_net, total_fees, snapshot_audit, observability_brief) = summarize_closed_trades(
         audit_snapshot_observability=audit_snapshot_observability,
@@ -674,7 +694,7 @@ def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memo
         "snapshot_observability_summary": observability_brief,
         "dynamics_observable_trades": snapshot_audit["math_observable"],
         "unobservable_trades": snapshot_audit["PRICE_ONLY"] + snapshot_audit["NONE"],
-        "profile_name": profile.get("name", ""), "timezone": "Asia/Shanghai",
+        "profile_name": profile.get("name", ""), "timezone": _tz_name,
         "strategy_version": os.getenv("ASTRA_VERSION", f"v{__version__}"),
     }
     effective_evolution_system = apply_module_layout(EVOLUTION_SYSTEM_PROMPT, profile, "evolution_system", f"{profile.get('name', '稳健')}自进化系统提示词模板", context=runtime_context)

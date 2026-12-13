@@ -32,7 +32,7 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
-from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, now_business
+from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, get_business_timezone, now_business
 
 LEDGER_FILE = ROOT / "data" / "trading_ledger.json"
 ARCHIVE_DIR = ROOT / "data" / "archive"
@@ -74,6 +74,8 @@ def plan_archive(rows: Iterable[Any], *, keep_days: int = 180,
     全部留在热台账。
     """
     now = now or now_business()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=get_business_timezone())
     cutoff = now - timedelta(days=max(int(keep_days), 1))
     hot: list[Any] = []
     cold: list[Any] = []
@@ -122,13 +124,13 @@ def _load_rows(path: Path) -> list[Any]:
 
 
 def archive_shards(cold: list[Any]) -> dict[str, list[Any]]:
-    """按平仓年份分片（解析失败的不会出现在这里）。"""
+    """按平仓年份（统一归一化至账本分片基准时区）分片（解析失败的不会出现在这里）。"""
     shards: dict[str, list[Any]] = {}
     for row in cold:
         closed_at = parse_close_time(row.get("close_time"))
         if closed_at is None:
             continue
-        shards.setdefault(closed_at.strftime("%Y"), []).append(row)
+        shards.setdefault(closed_at.astimezone(BJ_TZ).strftime("%Y"), []).append(row)
     return shards
 
 

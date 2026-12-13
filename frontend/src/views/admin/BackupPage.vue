@@ -15,8 +15,10 @@ import AdminSysPage from './AdminSysPage.vue'
 import BaseSwitch from '../../components/base/BaseSwitch.vue'
 import BaseEmpty from '../../components/base/BaseEmpty.vue'
 import { useI18n } from '../../composables/useI18n'
+import { useTimezone } from '../../composables/useTimezone'
 import { useRoute } from 'vue-router'
 const { t } = useI18n()
+const { activeTz } = useTimezone()
 
 type BkTab = 'backup' | 'policy' | 'adminsys' | 'version';
 function resolveBkTab(raw: unknown): BkTab {
@@ -53,7 +55,7 @@ const simple = ref<any>(null)
 function fmtBackupTime(latest: any): string {
   const raw = latest?.finished_at || latest?.started_at || latest?.created_at || latest?.time
   if (!raw) return '--'
-  return fmtDateTime(raw)
+  return fmtDateTime(raw, activeTz.value)
 }
 /** 最近一次备份的状态文案（查表本地化，未登记枚举原样回退） */
 function statusLabelOf(s?: string): string {
@@ -301,7 +303,7 @@ function fmtBytes(n: number) {
   return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB'
 }
 function fmtTime(ts: number) {
-  return fmtDateTime(ts * 1000)
+  return fmtDateTime(ts * 1000, activeTz.value)
 }
 
 const archives = computed<any[]>(() => (status.value?.local_archives || []).slice(0, 10))

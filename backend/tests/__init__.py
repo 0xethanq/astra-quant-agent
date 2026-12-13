@@ -115,8 +115,12 @@ os.environ.update(_SANDBOX_ENV)
 # - SESSION_FORCE / DATA_DIR / VERSION 必须回到"未设置"语义，否则时段闸门、
 #   子进程沙箱、版本文案会被宿主配置改写（全量套件实测的三类红例）。
 for _key in ("ASTRA_STANDALONE_GATEWAY", "ASTRA_SESSION_FORCE",
-             "ASTRA_DATA_DIR", "ASTRA_VERSION"):
+             "ASTRA_DATA_DIR", "ASTRA_VERSION",
+             "ASTRA_TIMEZONE", "ASTRA_LOCALE", "ASTRA_AI_LOCALE",
+             "ASTRA_NEWS_REGIONAL_CN"):
     os.environ.pop(_key, None)
+# 测试套件既有中文提示词/风控契约默认按 zh-CN 基线断言（英文路径由各用例显式 patch ASTRA_AI_LOCALE="en-US"）
+os.environ["ASTRA_AI_LOCALE"] = "zh-CN"
 _config.load_dotenv = lambda path: None
 
 _RISK_KEYS_STATIC = (

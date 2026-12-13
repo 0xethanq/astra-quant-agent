@@ -37,6 +37,8 @@ def load_schedule() -> dict[str, Any]:
                 merged["timezone"] = validate_timezone_name(tz_raw)
             except ValueError:
                 merged["timezone"] = get_business_timezone_name()
+        else:
+            merged["timezone"] = get_business_timezone_name()
         return merged
     except (OSError, json.JSONDecodeError):
         return base
@@ -45,8 +47,8 @@ def load_schedule() -> dict[str, Any]:
 def save_schedule(schedule: dict[str, Any]) -> None:
     SCHEDULE_FILE.parent.mkdir(parents=True, exist_ok=True)
     to_save = dict(schedule)
-    if "timezone" in to_save and to_save["timezone"]:
-        to_save["timezone"] = validate_timezone_name(to_save["timezone"])
+    if "timezone" in to_save:
+        to_save["timezone"] = validate_timezone_name(to_save["timezone"]) if to_save["timezone"] else get_business_timezone_name()
     fd, temp_path = tempfile.mkstemp(prefix=".notification-schedule-", suffix=".tmp", dir=SCHEDULE_FILE.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:

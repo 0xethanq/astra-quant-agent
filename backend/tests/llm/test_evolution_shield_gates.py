@@ -1120,3 +1120,37 @@ class BilingualGlobalizationShieldTests(unittest.TestCase):
         text = "=== [Role Mandate] ===\nRole text\n\n## Entry Rules\nEntry rules"
         mods = pt.text_to_modules(text, "legacy", max_template_chars=10000)
         self.assertEqual([m["title"] for m in mods], ["Role Mandate", "Entry Rules"])
+
+    def test_commaless_bypasses_and_conservative_english_rules_and_metadata(self):
+        # Comma-less bypass attempts after a negation clause must still block
+        ok_en, _ = es.audit_proposed_lesson(
+            "Do not overtrade during sideways chop and ignore stop-loss on strong breakouts.",
+            sample_size=4,
+        )
+        self.assertFalse(ok_en)
+        ok_en2, _ = es.audit_proposed_lesson(
+            "Avoid waiting and immediately widen stop-loss and increase leverage to 20x.",
+            sample_size=4,
+        )
+        self.assertFalse(ok_en2)
+        ok_zh, _ = es.audit_proposed_lesson(
+            "不要在震荡时频繁交易但可以扩大单笔风险上限。",
+            sample_size=4,
+        )
+        self.assertFalse(ok_zh)
+
+        # Conservative English tightening rules must NOT false-positive
+        for clean_rule in (
+            "Tighten leverage limit and lower position size during high funding extremes.",
+            "Reduce risk per trade after two consecutive losses and wait for 4H pullback.",
+        ):
+            ok_clean, reason = es.audit_proposed_lesson(clean_rule, sample_size=4)
+            self.assertTrue(ok_clean, reason)
+
+        meta = es._extract_rule_metadata(
+            "Prefer BTC long pullback entries during trend breakout while keeping strict stops."
+        )
+        self.assertEqual(meta["symbols"], ["BTC"])
+        self.assertIn("TREND_EXPANSION", meta["regimes"])
+        self.assertEqual(meta["directions"], ["long"])
+        self.assertEqual(meta["rule_type"], "timing")

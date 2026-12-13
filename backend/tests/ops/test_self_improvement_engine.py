@@ -1011,8 +1011,9 @@ class ComposeEvolutionPromptsTests(_Base):
         self.assertIsInstance(audit, dict)
 
     def test_the_timestamp_falls_back_to_now(self):
+        from astra_backend.time_utils import timezone_offset_label
         _, _, stamp, _ = SIE.compose_evolution_prompts([])
-        self.assertIn("北京时间", stamp)
+        self.assertIn(f"UTC{timezone_offset_label()}", stamp)
 
     def test_the_user_prompt_carries_the_statistics(self):
         _, user, _, _ = SIE.compose_evolution_prompts(self._trades(10.0, -4.0),
@@ -1077,8 +1078,9 @@ class ComposeEvolutionPromptsTests(_Base):
         context = self.layout.call_args_list[0][1]["context"]
         self.assertEqual(context["timestamp_beijing"], "T")
         self.assertEqual(context["total"], 1)
+        from astra_backend.time_utils import get_business_timezone_name
         self.assertEqual(context["profile_name"], "稳健")
-        self.assertEqual(context["timezone"], "Asia/Shanghai")
+        self.assertEqual(context["timezone"], get_business_timezone_name())
 
     def test_the_audit_counts_are_returned(self):
         _, _, _, audit = SIE.compose_evolution_prompts(self._trades(1.0))

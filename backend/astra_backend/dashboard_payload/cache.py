@@ -122,7 +122,36 @@ def _inject_local_data_into_stale(load_factor_lib: Callable[..., Any], load_cros
     if os.path.exists(ledger_file):
         try:
             with open(ledger_file, "r", encoding="utf-8") as f:
-                stale["trades"] = json.load(f)[:60]
+                raw_trades = json.load(f)
+            if isinstance(raw_trades, list):
+                rows = list(raw_trades)
+                try:
+                    from astra_backend.dashboard_payload.reset_state import read_reset_initial_state
+                    from astra_backend.time_utils import parse_instant
+                    reset_time_str, _ = read_reset_initial_state(os.path.dirname(str(ledger_file)))
+                    reset_dt = parse_instant(reset_time_str)
+                    if reset_dt is not None and reset_dt.year >= 2026:
+                        filtered = []
+                        for row in rows:
+                            if not isinstance(row, dict) or row.get("status") == "holding":
+                                filtered.append(row)
+                                continue
+                            dt = (
+                                parse_instant(row.get("close_time"))
+                                or parse_instant(row.get("open_time"))
+                                or parse_instant(row.get("time"))
+                            )
+                            if dt is None or dt >= reset_dt:
+                                filtered.append(row)
+                        rows = filtered
+                except Exception:
+                    pass
+                try:
+                    from scripts.ledger.canonical import canonicalize_ledger_rows
+                    canonicalize_ledger_rows(rows)
+                except Exception:
+                    pass
+                stale["trades"] = rows[:60]
         except Exception:
             pass
 

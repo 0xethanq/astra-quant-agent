@@ -6,7 +6,7 @@ import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { useToast } from '../../../composables/useToast';
-import { COMMON_TIMEZONES } from '../../../utils/format';
+import { COMMON_TIMEZONES, fmtDateTime } from '../../../utils/format';
 
 const props = defineProps<{
   state: Record<string, any> | null;
@@ -19,7 +19,7 @@ const emit = defineEmits<{
 
 const { api } = useApi();
 const { t } = useI18n();
-const { serverBusinessTz } = useTimezone();
+const { activeTz, serverBusinessTz } = useTimezone();
 const toast = useToast();
 
 const tradingPaused = ref(false);
@@ -320,7 +320,7 @@ onBeforeUnmount(() => {
               <div class="st-run-meta">
                 <strong>{{ r.label || r.job_id }}</strong>
                 <span class="badge mono" :class="runStatusClass(r.status)">{{ runStatusLabel(r.status) }}</span>
-                <span class="st-muted mono num">{{ r.started_at }}</span>
+                <span class="st-muted mono num">{{ r.started_at ? fmtDateTime(r.started_at, activeTz) : '--' }}</span>
                 <span v-if="typeof r.duration_ms === 'number'" class="st-muted mono num">{{ (r.duration_ms / 1000).toFixed(1) }}s</span>
               </div>
               <pre v-if="r.error || r.output_tail" tabindex="0" class="st-run-log mono">{{ r.error || r.output_tail }}</pre>

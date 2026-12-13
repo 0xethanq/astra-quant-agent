@@ -262,7 +262,7 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
           {{ t('admin.strategy.workbenchDivergencesTitle', undefined, { count: divPoints.length }) }}
         </h4>
         <div class="wrd-table-wrap">
-          <table class="table" :aria-label="t('admin.strategy.workbenchDivergencesTitle')">
+          <table class="table" :aria-label="t('admin.strategy.workbenchDivergencesTitle', undefined, { count: divPoints.length })">
             <thead>
               <tr>
                 <th scope="col">{{ t('admin.strategy.workbenchDivergenceTime') }}</th>

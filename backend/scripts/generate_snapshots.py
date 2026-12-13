@@ -9,6 +9,7 @@ if _REPO_ROOT not in sys.path:
 
 import scripts.okx_rest as okx_rest
 import scripts.okx_runtime as okx_runtime
+from astra_backend.time_utils import parse_instant
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 SNAPSHOTS_FILE = os.path.join(DATA_DIR, "snapshots.json")
@@ -60,10 +61,12 @@ def generate_live_snapshots():
 
     running_bal = initial_cap
     bills_after_reset = []
+    reset_dt = parse_instant(reset_time)
     for b in reversed(bills):
         ts = int(b.get("ts", 0) or 0) / 1000.0
-        dt_bj = datetime.datetime.fromtimestamp(ts, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S")
-        if dt_bj < reset_time:
+        dt_obj = datetime.datetime.fromtimestamp(ts, tz=tz_bj)
+        dt_bj = dt_obj.strftime("%Y-%m-%d %H:%M:%S")
+        if (dt_obj < reset_dt) if reset_dt is not None else (dt_bj < str(reset_time or "")):
             continue
         bal_chg = float(b.get("balChg", 0) or 0)
         running_bal += bal_chg

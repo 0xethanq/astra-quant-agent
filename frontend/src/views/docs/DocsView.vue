@@ -491,7 +491,7 @@ onUnmounted(() => {
               <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c4.scaleTitle') }}</div>
               <ul class="text-3xs text-[var(--ink-2)] space-y-1 list-disc pl-4 leading-body">
                 <li>{{ t('docs.c4.scaleItem1Pre', undefined, { venue: editionState.display_name }) }} <strong>TP1</strong> {{ t('docs.c4.scaleItem1Post') }}</li>
-                <li>{{ t('docs.c4.scaleItem2Pre') }} <strong>{{ t('docs.c4.scaleItem2Highlight') }}</strong> {{ t('docs.c4.scaleItem2Mid') }} <strong>{{ t('docs.c4.scaleItem2Bold') }}</strong>.</li>
+                <li>{{ t('docs.c4.scaleItem2Pre') }} <strong>{{ t('docs.c4.scaleItem2Highlight') }}</strong> {{ t('docs.c4.scaleItem2Mid') }} <strong>{{ t('docs.c4.scaleItem2Bold') }}</strong>{{ t('docs.c4.scaleItem2Post') }}</li>
               </ul>
             </div>
           </div>
@@ -571,7 +571,7 @@ onUnmounted(() => {
           <div class="dsh-card-sub p-4 space-y-1.5">
             <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c6.secretTitle') }}</div>
             <p class="text-xs text-[var(--ink-2)] leading-body">
-              {{ t('docs.c6.secretPre') }}<code>0600</code>{{ t('docs.c6.secretMid') }} <strong>{{ t('docs.c6.secretLabel') }}</strong> (<code>/admin/decisions</code>).
+              {{ t('docs.c6.secretPre') }}<code>0600</code>{{ t('docs.c6.secretMid') }} <strong>{{ t('docs.c6.secretLabel') }}</strong> (<code>/admin/decisions</code>){{ t('docs.c6.secretPost') }}
             </p>
           </div>
         </section>

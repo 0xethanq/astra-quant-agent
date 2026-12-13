@@ -142,8 +142,12 @@ class _RuleBasedDstTz(tzinfo):
         if dt.tzinfo is not self:
             raise ValueError("fromutc: dt.tzinfo is not self")
         utc_naive = dt.replace(tzinfo=None)
-        offset = self._std + (self._dst if self._is_dst_utc(utc_naive) else timedelta(0))
-        return (utc_naive + offset).replace(tzinfo=self)
+        in_dst = self._is_dst_utc(utc_naive)
+        offset = self._std + (self._dst if in_dst else timedelta(0))
+        local_naive = utc_naive + offset
+        # Second pass of an ambiguous fall-back hour: std applies, while local - (std+dst) is still in DST.
+        fold = 1 if (not in_dst and self._is_dst_utc(local_naive - (self._std + self._dst))) else 0
+        return local_naive.replace(tzinfo=self, fold=fold)
 
     def utcoffset(self, dt: datetime | None) -> timedelta:
         if dt is None:
@@ -154,9 +158,15 @@ class _RuleBasedDstTz(tzinfo):
         if dt is None:
             return timedelta(0)
         local_naive = dt.replace(tzinfo=None)
-        # Disambiguate against standard offset first; accurate across all non-ambiguous wall instants
-        utc_approx = local_naive - self._std
-        return self._dst if self._is_dst_utc(utc_approx) else timedelta(0)
+        in_if_dst = self._is_dst_utc(local_naive - (self._std + self._dst))
+        in_if_std = self._is_dst_utc(local_naive - self._std)
+        if in_if_dst and in_if_std:
+            return self._dst
+        if not in_if_dst and not in_if_std:
+            return timedelta(0)
+        if in_if_dst and not in_if_std:
+            return timedelta(0) if getattr(dt, "fold", 0) == 1 else self._dst
+        return self._dst if getattr(dt, "fold", 0) == 0 else timedelta(0)
 
     def tzname(self, dt: datetime | None) -> str:
         if dt is not None and self.dst(dt):
@@ -264,7 +274,10 @@ def get_business_timezone() -> tzinfo:
 def timezone_offset_label(dt: datetime | None = None, tz_name: str | tzinfo | None = None) -> str:
     """Return ISO offset string (e.g. '+00:00', '+08:00', '-04:00') for dt in target tz."""
     tz = resolve_timezone(tz_name)
-    ref = (dt or datetime.now(timezone.utc)).astimezone(tz)
+    base = parse_instant(dt) if dt is not None else datetime.now(timezone.utc)
+    if base is None:
+        base = datetime.now(timezone.utc)
+    ref = base.astimezone(tz)
     offset = ref.utcoffset() or timedelta(0)
     total_mins = int(offset.total_seconds() // 60)
     sign = "+" if total_mins >= 0 else "-"
@@ -282,22 +295,22 @@ EPOCH_MS_THRESHOLD = 1e11
 
 
 def to_seconds(value):
-    """时间戳归一成**秒**：毫秒输入（>= 1e11）除以 1000，秒输入原样。`None` 原样返回。"""
-    if value is None:
+    """时间戳归一成**秒**：毫秒输入（>= 1e11）除以 1000，秒输入原样。`None`/bool 返回 `None`。"""
+    if value is None or isinstance(value, bool):
         return None
     return value / 1000.0 if abs(value) >= EPOCH_MS_THRESHOLD else value
 
 
 def to_millis(value):
-    """时间戳归一成**毫秒**：秒输入（< 1e11）乘 1000，毫秒输入原样。`None` 原样返回。"""
-    if value is None:
+    """时间戳归一成**毫秒**：秒输入（< 1e11）乘 1000，毫秒输入原样。`None`/bool 返回 `None`。"""
+    if value is None or isinstance(value, bool):
         return None
     return value * 1000 if 0 < abs(value) < EPOCH_MS_THRESHOLD else value
 
 
 def parse_instant(value, *, naive_tz=LEGACY_NAIVE_TZ) -> datetime | None:
     """Parse an epoch, ISO-8601, or legacy wall-clock timestamp into a UTC-aware datetime."""
-    if value is None or value == "":
+    if value is None or value == "" or isinstance(value, bool):
         return None
     try:
         if isinstance(value, datetime):
@@ -307,8 +320,9 @@ def parse_instant(value, *, naive_tz=LEGACY_NAIVE_TZ) -> datetime | None:
             dt = datetime.fromtimestamp(epoch, timezone.utc)
         else:
             text = str(value).strip()
-            text = re.sub(r"\s+(?:UTC|GMT)$", "+00:00", text)
-            text = re.sub(r"\s*(?:\(北京时间\)|北京时间|\(BJT\)|BJT)$", "+08:00", text)
+            text = re.sub(r"\s+(?:UTC|GMT)$", "+00:00", text, flags=re.IGNORECASE)
+            text = re.sub(r"\s*(?:\(北京时间\)|北京时间|\(BJT\)|BJT)$", "+08:00", text, flags=re.IGNORECASE)
+            text = re.sub(r"\s+([+-]\d{2}:?\d{2}|Z)$", r"\1", text, flags=re.IGNORECASE)
             dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=naive_tz)

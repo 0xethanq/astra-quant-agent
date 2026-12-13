@@ -43,12 +43,15 @@ def _memory_freshness_note(data_dir: str | os.PathLike[str], ) -> str:
             store = json.load(f)
         lessons = store.get("lessons") or []
         stamps = [i.get("created_at") for i in lessons if i.get("created_at")]
-        newest = max(stamps) if stamps else ""
-        if newest:
+        if stamps:
             from astra_backend.time_utils import get_business_timezone, parse_instant, timezone_offset_label
             tz_biz = get_business_timezone()
-            tz_label = f"UTC{timezone_offset_label(tz_name=tz_biz)}"
+            newest = max(
+                stamps,
+                key=lambda s: ((p.timestamp() if (p := parse_instant(s)) is not None else float("-inf")), str(s)),
+            )
             parsed = parse_instant(newest)
+            tz_label = f"UTC{timezone_offset_label(dt=parsed, tz_name=tz_biz)}"
             if parsed is not None:
                 local = parsed.astimezone(tz_biz).strftime("%Y-%m-%d %H:%M:%S")
             else:

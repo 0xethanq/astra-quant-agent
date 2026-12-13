@@ -317,24 +317,59 @@ def _sl_atr_mult_for(package: Dict[str, Any]) -> float:
     return float(_SL_ATR_BY_ASSET_CLASS.get(str((package or {}).get("type") or "crypto"), 1.4))
 
 
+def _is_english_profile(prof: Dict[str, Any] | None) -> bool:
+    if not isinstance(prof, dict):
+        return False
+    pid = str(prof.get("id") or "").strip().lower()
+    if pid.endswith("_en"):
+        return True
+    if str(prof.get("locale") or "").strip().lower().startswith("en"):
+        return True
+    ts_mods = ((prof.get("pipelines") or {}).get("trading_system") or [])
+    if isinstance(ts_mods, list):
+        for mod in ts_mods:
+            if isinstance(mod, dict) and str(mod.get("title") or "") == READONLY_OUTPUT_SCHEMA_EN_TITLE:
+                return True
+    return False
+
+
 def get_effective_system_prompt(profile: Dict[str, Any] = None, context: Dict[str, Any] = None,
                                 *, override_text: str | None = None) -> str:
     """模型真正收到的 System Prompt = 模块布局(SYSTEM_PROMPT) → **之后**再追加管理员覆盖层。"""
     prof = profile if isinstance(profile, dict) and profile else active_profile()
+    is_en = _is_english_profile(prof)
+    base_schema = READONLY_OUTPUT_SCHEMA_EN if is_en else SYSTEM_PROMPT
+    label = f"{prof.get('name', 'Swing')} Trading System Prompt" if is_en else f"{prof.get('name', '稳健')}交易系统提示词模板"
     effective = apply_module_layout(
-        SYSTEM_PROMPT, prof, "trading_system", f"{prof.get('name', '稳健')}交易系统提示词模板", context=context
+        base_schema, prof, "trading_system", label, context=context
     )
-    effective += (
-        "\n\n【组合入场评估】\n"
-        "先独立评估各候选的标的结构、扣除成本后的可达空间和流动性。"
-        "再结合已有仓位与挂单比较同向敞口。同方向、同一市场驱动的多个标的视为集中暴露。"
-        "预算紧张时优先保留结构更清晰、成本更低、敞口重叠更少的候选。"
-        "持仓数量是上限。可以同时提交多个各自达标的候选，首仓由执行层按止损距离与剩余预算定仓。"
-        "手数不足时跳过该标的并说明原因，禁止压窄止损、提高杠杆或放宽入场标准来凑仓。"
-    )
+    if is_en:
+        effective += (
+            "\n\n[Portfolio Entry Evaluation]\n"
+            "Evaluate each candidate independently on structure, net room-to-target after fees, and liquidity. "
+            "Then compare same-direction exposure against active positions and pending orders; correlated assets driven "
+            "by the same macro leg count as concentrated exposure. When budget is tight, keep setups with cleaner "
+            "structure, lower cost, and minimal exposure overlap. Position count is a hard cap; multiple qualifying "
+            "candidates may be submitted, with initial leg sizing computed by the executor from stop distance and remaining "
+            "budget. If min lot size fails, skip and output WAIT — never tighten stops arbitrarily, boost leverage, or relax entry gates."
+        )
+    else:
+        effective += (
+            "\n\n【组合入场评估】\n"
+            "先独立评估各候选的标的结构、扣除成本后的可达空间和流动性。"
+            "再结合已有仓位与挂单比较同向敞口。同方向、同一市场驱动的多个标的视为集中暴露。"
+            "预算紧张时优先保留结构更清晰、成本更低、敞口重叠更少的候选。"
+            "持仓数量是上限。可以同时提交多个各自达标的候选，首仓由执行层按止损距离与剩余预算定仓。"
+            "手数不足时跳过该标的并说明原因，禁止压窄止损、提高杠杆或放宽入场标准来凑仓。"
+        )
     override = read_prompt_override() if override_text is None else override_text
     if override:
-        effective = f"{effective}\n\n【管理员提示词覆盖层（同样必须遵守上述风控和 JSON 约束）】\n{override}"
+        header = (
+            "[Admin Prompt Override (must still obey all risk and JSON constraints above)]"
+            if is_en else
+            "【管理员提示词覆盖层（同样必须遵守上述风控和 JSON 约束）】"
+        )
+        effective = f"{effective}\n\n{header}\n{override}"
     try:
         from astra_backend.editions import localize_prompt_example_symbols
         effective = localize_prompt_example_symbols(effective)
@@ -456,6 +491,69 @@ READONLY_OUTPUT_SCHEMA = """==== 【严格 JSON 规范契约与完整输出骨�
 _SYSTEM_JSON_CONTRACT = READONLY_OUTPUT_SCHEMA
 # 代码基座 = 只此一段。其余正文全部来自 JSON（见 _BASE_TEMPLATE_SOURCES）。
 SYSTEM_PROMPT = READONLY_OUTPUT_SCHEMA
+
+READONLY_OUTPUT_SCHEMA_EN_TITLE = "Strict JSON Output Contract & Schema Skeleton (JSON Schema)"
+READONLY_OUTPUT_SCHEMA_EN = """==== [Strict JSON Output Contract & Schema Skeleton (JSON Schema)] ====
+Output a single strictly valid JSON object ONLY. No markdown code fences, prose prefix, or trailing commentary. Follow this exact JSON Schema:
+
+{
+  "schema_version": "llm_portfolio_v2",
+  "macro_assessment": "Concise <=30-word market macro & liquidity summary",
+  "regime_conflicts": [],
+  "position_management": [
+    {
+      "instId": "BTC-USDT-SWAP",
+      "action": "HOLD",
+      "reduce_pct": 0.0,
+      "suggested_sl_price": 0.0,
+      "suggested_tp1_price": 0.0,
+      "suggested_tp2_price": 0.0,
+      "confidence": 0.0,
+      "reason": "Concise position management rationale"
+    }
+  ],
+  "pending_orders_management": [
+    {
+      "ordId": "pending-order-id",
+      "instId": "BTC-USDT-SWAP",
+      "action": "KEEP",
+      "reason": "Concise rationale to keep or cancel"
+    }
+  ],
+  "decisions": {
+    "BTC-USDT-SWAP": {
+      "action": "BUY_LONG",
+      "playbook": "trend_continuation",
+      "portfolio_rank": 1,
+      "risk_weight_r": 0.75,
+      "execution_style": "pullback_limit",
+      "confidence": 74.0,
+      "leverage": 3,
+      "margin_usdt": 100.0,
+      "entry_price": 79500.0,
+      "take_profit_price": 83000.0,
+      "stop_loss_price": 77800.0,
+      "summary_reason": "4H uptrend pullback limit long at VWAP support",
+      "market_structure": "4H bullish impulse, 1H EMA pullback holding support",
+      "factor_evidence": "1H MACD_hist=45.2 accel=+12.8, RSI=61.5, CVD=+6.8M, OBI=+28.5%, VWAP +0.44%, funding=0.0036%, R:R=2.5",
+      "volume_and_oi": "Pullback contraction with net spot/taker absorption",
+      "evidence_refs": [],
+      "thesis_card": {
+        "setup_type": "PULLBACK_CONTINUATION",
+        "thesis": "4H bullish continuation pullback absorbing above VWAP value area",
+        "invalidation_condition": "1H close below EMA55 with net CVD outflow or 4H flip BEAR",
+        "expected_horizon_hours": 12
+      }
+    }
+  }
+}
+
+Field Audit Rules:
+- schema_version must be "llm_portfolio_v2". Cover EVERY instrument in the pool inside decisions (output explicit WAIT with missing/blocking reason when not trading).
+- position_management.action: "HOLD" | "CLOSE_MARKET" | "REDUCE_PARTIAL" | "UPDATE_SL" | "UPDATE_TP" | "UPDATE_SL_TP".
+- pending_orders_management.action: "KEEP" | "CANCEL".
+- decisions[symbol].action: "BUY_LONG" | "SELL_SHORT" | "WAIT" (0.0 for prices when WAIT).
+- playbook in {"trend_continuation", "squeeze_breakout", "shock_continuation", "shock_reclaim_reversal", "wide_range_repricing"}; execution_style in {"market_ioc", "pullback_limit", "post_only_maker"}."""
 
 
 def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, Any] | None = None) -> str:
@@ -605,7 +703,24 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
             "绝不允许通过压缩止损距离或降低盈亏比来迁就资金规模。"
             f"若某标的在当前余额下无法同时满足最小下单量、止损呼吸空间与 R:R≥{rc.MIN_RISK_REWARD_RATIO:.1f}，该标的必须输出 WAIT 并说明资金不匹配。"
         )
-    if str(os.environ.get("ASTRA_AI_LOCALE") or "").strip().lower().startswith("en"):
+    try:
+        from scripts.prompt_library import active_ai_locale as _active_ai_locale
+        _is_en_ai = (_active_ai_locale() == "en-US")
+    except Exception:
+        _ai_loc_raw = str(os.environ.get("ASTRA_AI_LOCALE") or "").strip().lower()
+        _is_en_ai = not _ai_loc_raw.startswith("zh")
+    if _is_en_ai:
+        _cap_1r = float(getattr(rc, "MAX_RISK_PER_TRADE_USDT", 0.0) or 0.0)
+        _eff_risk_fn = getattr(rc, "effective_risk_per_trade", None)
+        _raw_1r = round(_eq * rc.RISK_PER_TRADE_EQUITY_RATIO, 2)
+        if callable(_eff_risk_fn):
+            _risk_1r_usdt = round(float(_eff_risk_fn(0.0, _eq)), 2)
+        else:
+            _risk_1r_usdt = round(min(_raw_1r, _cap_1r), 2) if _cap_1r > 0 else _raw_1r
+        _risk_1r_en = (
+            f"min({_cap_1r:g} hard cap, {rc.RISK_PER_TRADE_EQUITY_RATIO:.1%} equity)"
+            if _cap_1r > 0 else f"{rc.RISK_PER_TRADE_EQUITY_RATIO:.1%} equity (unbounded proportional)"
+        )
         _asset_cap_en = (
             f"min({rc.MAX_SINGLE_ASSET_MARGIN:g} hard cap, {rc.SINGLE_ASSET_EQUITY_RATIO:.0%} equity)"
             if rc.MAX_SINGLE_ASSET_MARGIN and rc.MAX_SINGLE_ASSET_MARGIN > 0
@@ -615,6 +730,22 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
             f"min({rc.MAX_DAILY_LOSS_USDT:g} hard cap, {rc.DAILY_LOSS_EQUITY_RATIO:.0%} equity)"
             if _daily_stop < round(max(_eq * rc.DAILY_LOSS_EQUITY_RATIO, 1.0), 2)
             else f"{rc.DAILY_LOSS_EQUITY_RATIO:.0%} equity"
+        )
+        _portfolio_budget_en = (
+            f"- Portfolio Risk Budget: {rc.PORTFOLIO_RISK_BUDGET_USDT:.2f} USDT (enforced on total notional exposure)\n"
+            if rc.PORTFOLIO_RISK_BUDGET_USDT > 0 else
+            "- Portfolio Risk Budget: UNBOUNDED (0=no extra USDT notional cap; open_risk_R budget still applies)\n"
+        )
+        _exposure_cap_en = (
+            f"- Same-Direction Exposure Cap: {rc.MAX_TOTAL_EXPOSURE_USDT:.2f} USDT (per-symbol same-side notional incl. order; hard reject)\n"
+            if rc.MAX_TOTAL_EXPOSURE_USDT > 0 else
+            "- Same-Direction Exposure Cap: UNBOUNDED (0=no cap; subject to asset/side/concurrent caps)\n"
+        )
+        _macro_gate_en = (
+            f"- Macro Counter-Trend Filter: alt entries against BTC/ETH 4H require confidence >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}% "
+            f"(first aligned own-4H leg >= {rc.macro_counter_min_confidence():g}%) & risk scale {rc.COUNTER_4H_RISK_SCALE:g}x\n"
+            if rc.macro_counter_filter_enabled() else
+            "- Macro Counter-Trend Filter: DISABLED\n"
         )
         _pyramid_en = (
             "- Scale-In Pyramiding: DISABLED (max scale-ins 0; open positions allow HOLD/UPDATE_SL/CLOSE_MARKET only)\n"
@@ -631,10 +762,12 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
             f"- Standard Single-Order Margin: {_m_lo} ~ {_m_hi} USDT (3%~{_regular_hi_ratio:.0%} equity)\n"
             f"- High-Conviction Margin Cap: {round(_m_strong_cap, 2)} USDT\n"
             f"- Single-Asset Cumulative Margin Cap: {_asset_cap} USDT ({_asset_cap_en}, execution-clamped)\n"
-            f"- Max Loss per Trade: 1.0R ({round(_eq * rc.RISK_PER_TRADE_EQUITY_RATIO, 2)} USDT base; initial leg <= {rc.max_initial_entry_risk_r():g}R)\n"
+            f"- Max Loss per Trade: {_risk_1r_usdt} USDT / 1.0R ({_risk_1r_en}; initial leg <= {rc.max_initial_entry_risk_r():g}R)\n"
             f"- Daily Loss Circuit Breaker: -{_daily_stop} USDT ({_daily_en}, execution-clamped)\n"
             f"- Max Positions: {same_side_slots} same-side / {total_slots} concurrent (including pending open orders)\n"
-            f"- Time Stop Horizon: {rc.TIME_STOP_HOURS:g} hours (triggers when favorable excursion <= {rc.TIME_STOP_ATR_BAND:g}x ATR)\n"
+            + _portfolio_budget_en
+            + _exposure_cap_en
+            + f"- Time Stop Horizon: {rc.TIME_STOP_HOURS:g} hours (triggers when favorable excursion <= {rc.TIME_STOP_ATR_BAND:g}x ATR)\n"
             f"- Leverage Range: {rc.MIN_LEVERAGE:g}x ~ {rc.MAX_LEVERAGE:g}x (execution-clamped)\n"
             f"- Minimum R:R Floor: {rc.MIN_RISK_REWARD_RATIO:.1f} (target {max(1.5, float(rc.MIN_RISK_REWARD_RATIO or 0.0)):.1f} ~ {rc.MAX_RISK_REWARD_RATIO:.1f})\n"
             f"- SL / TP Width Baseline: SL {rc.STOP_LOSS_ATR_MULT:g}x 1H ATR (floor >= {min_stop_atr:g}x ATR), max TP <= {rc.MAX_TAKE_PROFIT_ATR:g}x 1H ATR\n"
@@ -644,6 +777,8 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
             + f"- Cooldowns: post-stop {rc.STOP_COOLDOWN_MINUTES}m · reverse-whipsaw {int(param('ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES') or 0)}m\n"
             f"- Portfolio Risk Limits: sum open_risk_R <= {rc.MAX_PORTFOLIO_OPEN_RISK_R:g}R | correlated sqrt(r^T Sigma r) <= {rc.MAX_CORRELATED_RISK_R:g}R\n"
             f"- Counter-4H Rule: confidence >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}% & scale {rc.COUNTER_4H_RISK_SCALE:g}x\n"
+            + _macro_gate_en
+            + f"- AI Active Close Gates: cooldown {param('ASTRA_AI_CLOSE_MIN_HOLD_MINUTES'):g}m · min profit {param('ASTRA_AI_CLOSE_MIN_PROFIT_R'):g}R · emergency bypass >= {param('ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE'):g}%\n"
             f"- Adverse Funding Hard Gate: |funding| > {param('ASTRA_MAX_ADVERSE_FUNDING_PCT'):.3%}/8h blocks counter-funding entries\n"
             f"- Limit TTL: {rc.LIMIT_ORDER_TTL_MINUTES}m / drift > {rc.LIMIT_ORDER_DRIFT_ATR:g}x ATR\n"
             f"- 4H Chandelier Exit: {'ENABLED' if chandelier_enabled else 'DISABLED (1H ratchet)'}"

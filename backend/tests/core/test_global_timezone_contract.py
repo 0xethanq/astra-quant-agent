@@ -108,6 +108,74 @@ class GlobalTimezoneContractTests(unittest.TestCase):
         with patch.object(gates.datetime, "datetime", _Fixed(dt.datetime(2026, 7, 6, 13, 30, tzinfo=dt.timezone.utc))):
             self.assertTrue(gates.is_tradfi_market_liquid("stock"))
 
+    def test_dst_fall_back_fold_and_time_utils_edge_cases(self):
+        from astra_backend.time_utils import (
+            parse_instant,
+            resolve_timezone,
+            timezone_offset_label,
+            to_millis,
+            to_seconds,
+        )
+
+        ny = resolve_timezone("America/New_York")
+        # US Fall-Back 2026-11-01 01:30 occurs twice: fold=0 (EDT -04:00) vs fold=1 (EST -05:00)
+        ambig0 = dt.datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=0)
+        ambig1 = dt.datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=1)
+        self.assertEqual(ambig0.utcoffset(), dt.timedelta(hours=-4))
+        self.assertEqual(ambig1.utcoffset(), dt.timedelta(hours=-5))
+        roundtrip0 = dt.datetime(2026, 11, 1, 5, 30, tzinfo=dt.timezone.utc).astimezone(ny)
+        roundtrip1 = dt.datetime(2026, 11, 1, 6, 30, tzinfo=dt.timezone.utc).astimezone(ny)
+        self.assertEqual(roundtrip0.fold, 0)
+        self.assertEqual(roundtrip1.fold, 1)
+
+        self.assertIsNone(to_seconds(True))
+        self.assertIsNone(to_seconds(False))
+        self.assertIsNone(to_millis(True))
+
+        expected = dt.datetime(2026, 9, 14, 12, 0, 0, tzinfo=dt.timezone.utc)
+        for sample in (
+            "2026-09-14 12:00:00 utc",
+            "2026-09-14 20:00:00 bjt",
+            "2026-09-14 14:00:00 +02:00",
+        ):
+            self.assertEqual(parse_instant(sample), expected, sample)
+
+        # Naive Beijing string "2026-07-15 12:00:00" == 04:00 UTC (EDT -04:00 in New York)
+        self.assertEqual(timezone_offset_label("2026-07-15 12:00:00", "America/New_York"), "-04:00")
+        self.assertEqual(timezone_offset_label("2026-01-15 12:00:00", "America/New_York"), "-05:00")
+
+    def test_db_manager_and_gateway_store_timestamp_normalization(self):
+        import contextlib
+        import sqlite3
+        from astra_gateway.store import GatewayStore
+        from scripts import db_manager
+
+        expected_epoch = dt.datetime(2026, 9, 14, 10, 0, 0, tzinfo=dt.timezone.utc).timestamp()
+        self.assertAlmostEqual(db_manager._parse_ts_sec("2026-09-14T12:00:00+02:00"), expected_epoch)
+        self.assertAlmostEqual(db_manager._parse_ts_sec("2026-09-14 18:00:00"), expected_epoch)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "gw.db"
+            store = GatewayStore(db_path)
+            with contextlib.closing(sqlite3.connect(db_path)) as conn:
+                conn.execute(
+                    "INSERT INTO events(event_id, event_type, title, message, payload_json, priority, created_at) "
+                    "VALUES ('ev-legacy', 'test', 't', 'm', '{}', 1, '2026-09-14 18:00:00')"
+                )
+                conn.commit()
+            store2 = GatewayStore(db_path)
+            store3 = GatewayStore(db_path)
+            with contextlib.closing(sqlite3.connect(db_path)) as conn:
+                created_at = conn.execute(
+                    "SELECT created_at FROM events WHERE event_id = 'ev-legacy'"
+                ).fetchone()[0]
+                rs_count = conn.execute("SELECT COUNT(*) FROM runtime_state").fetchone()[0]
+            self.assertEqual(created_at, "2026-09-14 10:00:00Z")
+            self.assertEqual(rs_count, 0)
+            self.assertIsNotNone(store)
+            self.assertIsNotNone(store2)
+            self.assertIsNotNone(store3)
+
 
 if __name__ == "__main__":
     unittest.main()

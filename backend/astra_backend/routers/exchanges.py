@@ -312,7 +312,8 @@ def admin_multi_exchange_status(x_astra_admin_token: str | None = Header(default
 
 @router.put("/api/v1/admin/multi-exchange")
 def admin_multi_exchange_update(payload: MultiExchangeUpdate,
-                                x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+                                x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+                                accept_language: str | None = Header(default=None)) -> dict[str, Any]:
     actor = require_superadmin(x_astra_session)
     edition = get_edition()
     vkey = edition.venue
@@ -343,10 +344,11 @@ def admin_multi_exchange_update(payload: MultiExchangeUpdate,
     exec_flag = getattr(payload, "venue_execution", None)
     if exec_flag is None:
         exec_flag = payload.okx_execution
+    loc = request_locale(accept_language=accept_language)
     if exec_flag is not None:
         expected_confirm = f"OPEN {vupper} EXECUTION"
         if payload.confirmation.strip().upper() != expected_confirm:
-            raise http_error(400, "exchanges.exec_confirm_phrase", locale=request_locale(), phrase=expected_confirm)
+            raise http_error(400, "exchanges.exec_confirm_phrase", locale=loc, phrase=expected_confirm)
         exec_env_key = f"ASTRA_{vupper}_EXECUTION"
         env_values[exec_env_key] = "1" if exec_flag else "0"
     env_choice = getattr(payload, "venue_environment", None) or payload.okx_environment
@@ -366,7 +368,7 @@ def admin_multi_exchange_update(payload: MultiExchangeUpdate,
             raise http_error(
                 400,
                 "exchanges.invalid_routing_mode",
-                locale=request_locale(),
+                locale=loc,
                 allowed=list(routing_policy.VALID_ROUTING_MODES),
             )
     try:
@@ -434,7 +436,7 @@ def admin_multi_exchange_test_connection(
 
 @router.get("/api/v1/admin/venue/runtime")
 @router.get("/api/v1/admin/okx/runtime")
-def admin_okx_runtime(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), refresh: int = 0) -> dict[str, Any]:
+def admin_okx_runtime(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), refresh: int = 0, accept_language: str | None = Header(default=None)) -> dict[str, Any]:
     refresh_settings()
     require_admin_header(x_astra_session=x_astra_session)
     edition = get_edition()
@@ -459,7 +461,7 @@ def admin_okx_runtime(x_astra_session: str | None = Header(default=None, alias="
         payload["api_label"] = edition.api_label
         payload["requires_passphrase"] = edition.requires_passphrase
     if not mode_configured:
-        loc = request_locale()
+        loc = request_locale(accept_language=accept_language)
         if loc == "zh-CN":
             fields_txt = "API Key / Secret Key / Passphrase 三件套" if edition.requires_passphrase else "API Key / Secret Key 双件套"
         else:

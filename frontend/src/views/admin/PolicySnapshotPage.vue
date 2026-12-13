@@ -8,7 +8,9 @@ const toast = useToast();
 const { ask } = useConfirm();
 import { ref, computed, onMounted } from 'vue';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 import { useApi } from '../../composables/useApi';
 import { useAuthStore } from '../../stores/auth';
 import PageHeader from '../../components/admin/PageHeader.vue';
@@ -144,7 +146,7 @@ async function deleteArchive(hash: string, name: string) {
 
 function formatTimestamp(ts: number) {
   if (!ts) return t('admin.policySnapshot.notRecorded');
-  return fmtDateTime(ts * 1000);
+  return fmtDateTime(ts * 1000, activeTz.value);
 }
 
 /** 未知值统一回落 '--'（避免界面上出现 undefined / 空白） */
@@ -361,7 +363,7 @@ onMounted(() => {
               </div>
               <p v-if="arc.description" class="pol-arc-desc">{{ arc.description }}</p>
               <div class="pol-arc-meta mono">
-                <span>{{ t('admin.policySnapshot.archive.archivedAt') }}: {{ utcStrToBj(arc.archived_at, true) }}</span>
+                <span>{{ t('admin.policySnapshot.archive.archivedAt') }}: {{ utcStrToBj(arc.archived_at, true, activeTz) }}</span>
                 <span>{{ t('admin.policySnapshot.archive.author') }}: {{ arc.author }}</span>
                 <span class="pol-arc-summary truncate" :title="arc.summary">{{ arc.summary }}</span>
               </div>

@@ -41,14 +41,15 @@ def gateway_status(x_astra_admin_token: str | None = Header(default=None), limit
 
 
 @router.post("/api/v1/admin/gateway/deliveries/{delivery_id}/replay")
-def replay_gateway_delivery(delivery_id: int, payload: GatewayReplayRequest, x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def replay_gateway_delivery(delivery_id: int, payload: GatewayReplayRequest, x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
     refresh_settings()
     require_admin_header(x_astra_admin_token)
+    loc = request_locale(accept_language=accept_language)
     if payload.confirmation.strip().upper() != f"REPLAY {delivery_id}":
-        raise HTTPException(status_code=400, detail=f"确认短语必须精确为：REPLAY {delivery_id}")
+        raise http_error(400, "auth.unlock_phrase", locale=loc, expected=f"REPLAY {delivery_id}")
     store = GatewayStore(GATEWAY_DB_PATH)
     if not store.replay_dead(delivery_id):
-        raise http_error(409, "gateway.replay_dead_only", locale=request_locale())
+        raise http_error(409, "gateway.replay_dead_only", locale=loc)
     audit_record("gateway.delivery.replay", "accepted", {"delivery_id": delivery_id})
     return {"accepted": True, "delivery_id": delivery_id, "status": "pending"}
 

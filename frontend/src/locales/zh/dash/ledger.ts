@@ -60,6 +60,7 @@ export const zhLedger = {
     scaleOut: '分批止盈',
     aiClose: 'AI 平仓',
     protectionFail: '保护退出',
+    external: '外部平仓',
     other: '其他',
   },
   lifecycle: {
@@ -173,6 +174,7 @@ export const zhLedger = {
   },
   strategy: {
     trendLong: '顺势做多',
+    trendShort: '顺势做空',
     resistanceShort: '阻力高空',
     reversal: '反转策略',
     momentum: '动量策略',

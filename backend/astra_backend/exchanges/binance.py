@@ -140,6 +140,22 @@ class BinanceAdapter(BaseExchangeAdapter):
     live_url = "https://fapi.binance.com"
     demo_url = "https://demo-fapi.binance.com"
     test_url = "https://testnet.binancefuture.com"
+
+    def _effective_live_url(self) -> str:
+        if self.live_url != type(self).live_url:
+            return self.live_url
+        try:
+            from astra_backend.exchanges import env_profiles
+
+            override = env_profiles.base_url_override("binance", "live")
+            if override:
+                return override
+            pinned = env_profiles.pinned_base_url("binance", "live")
+            if pinned:
+                return pinned
+        except Exception:
+            pass
+        return self.live_url
     capabilities = ExchangeCapabilities(
         venue="binance",
         display_name="Binance USDⓈ-M Perpetual",
@@ -186,7 +202,7 @@ class BinanceAdapter(BaseExchangeAdapter):
         *,
         use_live_host: bool = False,
     ) -> Any:
-        host = (self.live_url if use_live_host else self.base_url).rstrip("/")
+        host = (self._effective_live_url() if use_live_host else self.base_url).rstrip("/")
         url = f"{host}{path}"
         for attempt in range(_MAX_READ_RETRIES + 1):
             try:

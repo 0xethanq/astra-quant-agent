@@ -255,6 +255,42 @@ class PromptLibraryTests(unittest.TestCase):
             active = library.active_profile()
             self.assertEqual(active["id"], "allpattern_swing_en")
 
+    def test_en_readonly_schema_is_locked_and_en_risk_budget_matches_caps(self):
+        from scripts.ai_brain_trader import READONLY_OUTPUT_SCHEMA_EN_TITLE, SYSTEM_PROMPT
+
+        self._seed_real_baseline()
+        prof_en = library.get_profile("allpattern_swing_en")
+        tampered = json.loads(json.dumps(prof_en))
+        found = False
+        for m in tampered["pipelines"]["trading_system"]:
+            if m.get("title") == READONLY_OUTPUT_SCHEMA_EN_TITLE or m.get("source") == "base":
+                m["content"] = "tampered output schema"
+                found = True
+                break
+        self.assertTrue(found, "allpattern_swing_en must contain the readonly EN schema base module")
+        res = library.validate_profile(tampered)
+        self.assertFalse(res["valid"])
+
+        # pipeline_view and apply_module_layout must NOT prepend Chinese schema to EN profile
+        view = library.pipeline_view(SYSTEM_PROMPT, prof_en, "trading_system")
+        titles = [str(m.get("title") or "") for m in view]
+        self.assertIn(READONLY_OUTPUT_SCHEMA_EN_TITLE, titles)
+        self.assertFalse(any("唯一强制格式" in t for t in titles))
+        rendered = library.apply_module_layout(SYSTEM_PROMPT, prof_en, "trading_system", "test")
+        self.assertIn(READONLY_OUTPUT_SCHEMA_EN_TITLE, rendered)
+        self.assertNotIn("唯一强制格式与数据结构", rendered)
+
+        with patch.dict(os.environ, {"ASTRA_AI_LOCALE": "en-US"}):
+            from scripts.ai_brain_trader import build_risk_budget_text
+
+            text = build_risk_budget_text(1000.0)
+        self.assertIn("Max Loss per Trade:", text)
+        self.assertIn("/ 1.0R", text)
+        self.assertIn("Portfolio Risk Budget:", text)
+        self.assertIn("Same-Direction Exposure Cap:", text)
+        self.assertIn("Macro Counter-Trend Filter:", text)
+        self.assertIn("AI Active Close Gates:", text)
+
 
 if __name__ == "__main__":
     unittest.main()

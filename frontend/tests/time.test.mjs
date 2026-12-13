@@ -80,3 +80,22 @@ test('relative age comparison against naive Beijing timestamp stays immune to ti
     Date.now = realNow;
   }
 });
+
+test('bare calendar dates stay unshifted, invalid timezone strings fall back, and edge instants parse cleanly', () => {
+  setDisplayTimeZone('America/New_York');
+  assert.equal(fmtDate('2026-09-14'), '2026-09-14');
+
+  // @ts-expect-error deliberate empty/invalid mode guard check
+  setDisplayTimeZone('');
+  assert.ok(getDisplayTimeZone().length > 0);
+  // @ts-expect-error deliberate invalid timezone string guard check
+  setDisplayTimeZone('Invalid/Nowhere');
+  assert.ok(getDisplayTimeZone().length > 0);
+
+  const expectedUtc = Date.UTC(2026, 8, 14, 12, 0, 0);
+  assert.equal(parseTime('2026-09-14 14:00:00 +02:00').getTime(), expectedUtc);
+  assert.equal(parseTime('2026-09-14 12:00:00 utc').getTime(), expectedUtc);
+  assert.equal(parseTime('2026-09-14 20:00:00 bjt').getTime(), expectedUtc);
+
+  setDisplayTimeZone('auto');
+});

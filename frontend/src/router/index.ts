@@ -160,7 +160,7 @@ function upsertCanonical(href: string) {
 }
 
 export function updateDocumentTitle(to = router.currentRoute.value) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   let title = 'AstraQuant'
   let isNoIndex = false
   let seoMeta: PublicRouteSeoMeta | null = null
@@ -218,6 +218,7 @@ export function updateDocumentTitle(to = router.currentRoute.value) {
     upsertMeta('property', 'og:description', seoMeta.description)
     upsertMeta('property', 'og:url', canonicalUrl)
     upsertMeta('property', 'og:image', imageUrl)
+    upsertMeta('property', 'og:locale', locale.value === 'zh-CN' ? 'zh_CN' : 'en_US')
     upsertMeta('name', 'twitter:title', title)
     upsertMeta('name', 'twitter:description', seoMeta.description)
     upsertMeta('name', 'twitter:url', canonicalUrl)

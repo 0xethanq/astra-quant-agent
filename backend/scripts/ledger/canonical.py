@@ -1,12 +1,16 @@
 """Language-agnostic canonical enum normalization for ledger and dashboard rows."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import re
 from typing import Any
 
 from astra_backend.time_utils import parse_instant
 
-_SIDE_LONG = {"多", "做多", "long", "buy", "b", "open_long", "close_long"}
-_SIDE_SHORT = {"空", "做空", "short", "sell", "s", "open_short", "close_short"}
+_SIDE_LONG_EXACT = {"多", "做多", "long", "buy", "b", "open_long", "close_long"}
+_SIDE_SHORT_EXACT = {"空", "做空", "short", "sell", "s", "open_short", "close_short"}
+_SIDE_LONG_TOKENS = {"long", "buy", "open_long", "close_long"}
+_SIDE_SHORT_TOKENS = {"short", "sell", "open_short", "close_short"}
 
 
 def infer_side_code(row: dict[str, Any]) -> str:
@@ -14,9 +18,22 @@ def infer_side_code(row: dict[str, Any]) -> str:
     if explicit in {"long", "short", "flat"}:
         return explicit
     raw = str(row.get("side") or row.get("posSide") or row.get("direction") or "").strip().lower()
-    if any(tok in raw for tok in _SIDE_LONG) or raw == "多":
+    if not raw:
+        return "flat"
+    if raw in _SIDE_LONG_EXACT:
         return "long"
-    if any(tok in raw for tok in _SIDE_SHORT) or raw == "空":
+    if raw in _SIDE_SHORT_EXACT:
+        return "short"
+    if "做多" in raw or "多" in raw:
+        return "long"
+    if "做空" in raw or "空" in raw:
+        return "short"
+    parts = {tok for tok in re.split(r"[^a-z0-9]+", raw) if tok}
+    has_long = bool(parts & _SIDE_LONG_TOKENS) or any(tok in raw for tok in ("open_long", "close_long"))
+    has_short = bool(parts & _SIDE_SHORT_TOKENS) or any(tok in raw for tok in ("open_short", "close_short"))
+    if has_long and not has_short:
+        return "long"
+    if has_short and not has_long:
         return "short"
     return "flat"
 
@@ -38,13 +55,17 @@ def infer_strategy_code(row: dict[str, Any]) -> str:
     if explicit:
         return explicit
     raw = str(row.get("strategy") or "").strip().lower()
-    if "顺势" in raw or "trend_long" in raw or "trend" in raw:
-        return "trend_long"
     if "高空" in raw or "阻力" in raw or "resistance_short" in raw or "resistance" in raw:
         return "resistance_short"
+    if "trend_short" in raw:
+        return ""
+    if "顺势" in raw or "trend_long" in raw or ("trend" in raw and "short" not in raw):
+        return "trend_long"
     if "反转" in raw or "reversal" in raw:
         return "reversal"
-    return "momentum"
+    if not raw or "动量" in raw or "momentum" in raw:
+        return "momentum"
+    return ""
 
 
 def infer_exit_reason_code(row: dict[str, Any]) -> str:
@@ -103,34 +124,56 @@ def infer_exit_reason_code(row: dict[str, Any]) -> str:
     return "other"
 
 
-def compute_duration_seconds(row: dict[str, Any]) -> int | None:
-    raw_sec = row.get("duration_seconds")
-    if isinstance(raw_sec, (int, float)) and raw_sec >= 0:
-        return int(raw_sec)
+def compute_duration_seconds(
+    row: dict[str, Any],
+    *,
+    now: datetime | str | int | float | None = None,
+) -> int | None:
+    status_code = infer_status_code(row)
     open_dt = parse_instant(row.get("open_time"))
-    close_dt = parse_instant(row.get("close_time"))
-    if open_dt is not None and close_dt is not None:
-        return max(0, int((close_dt - open_dt).total_seconds()))
+    if status_code == "holding":
+        if open_dt is not None:
+            ref_now = parse_instant(now) if now is not None else datetime.now(timezone.utc)
+            if ref_now is None:
+                ref_now = datetime.now(timezone.utc)
+            return max(0, int((ref_now - open_dt).total_seconds()))
+    else:
+        close_dt = parse_instant(row.get("close_time"))
+        if open_dt is not None and close_dt is not None:
+            return max(0, int((close_dt - open_dt).total_seconds()))
+    raw_sec = row.get("duration_seconds")
+    if isinstance(raw_sec, (int, float)) and not isinstance(raw_sec, bool) and raw_sec >= 0:
+        return int(raw_sec)
     return None
 
 
-def canonicalize_ledger_row(row: Any) -> Any:
+def canonicalize_ledger_row(
+    row: Any,
+    *,
+    now: datetime | str | int | float | None = None,
+) -> Any:
     """Attach canonical language-agnostic codes non-destructively in place."""
     if not isinstance(row, dict):
         return row
     row.setdefault("side_code", infer_side_code(row))
     row.setdefault("status_code", infer_status_code(row))
-    row.setdefault("strategy_code", infer_strategy_code(row))
+    strategy_code = infer_strategy_code(row)
+    if strategy_code:
+        row.setdefault("strategy_code", strategy_code)
     if row.get("status_code") != "holding":
         row.setdefault("exit_reason_code", infer_exit_reason_code(row))
-    dur = compute_duration_seconds(row)
+    dur = compute_duration_seconds(row, now=now)
     if dur is not None:
-        row.setdefault("duration_seconds", dur)
+        row["duration_seconds"] = dur
     return row
 
 
-def canonicalize_ledger_rows(rows: Any) -> Any:
+def canonicalize_ledger_rows(
+    rows: Any,
+    *,
+    now: datetime | str | int | float | None = None,
+) -> Any:
     if isinstance(rows, list):
         for row in rows:
-            canonicalize_ledger_row(row)
+            canonicalize_ledger_row(row, now=now)
     return rows

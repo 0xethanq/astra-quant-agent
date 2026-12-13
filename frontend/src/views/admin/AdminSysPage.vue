@@ -11,7 +11,9 @@ import PageHeader from '../../components/admin/PageHeader.vue'
 import BaseDialog from '../../components/base/BaseDialog.vue'
 import BaseEmpty from '../../components/base/BaseEmpty.vue'
 import { useI18n } from '../../composables/useI18n'
+import { useTimezone } from '../../composables/useTimezone'
 const { t } = useI18n()
+const { activeTz } = useTimezone()
 import { useApi } from '../../composables/useApi'
 import { useAsyncAction } from '../../composables/useAsyncAction'
 import { useAuthStore } from '../../stores/auth'
@@ -287,7 +289,7 @@ onMounted(load)
           </span>
 
           <span class="as-login mono num">
-            {{ u.last_login ? fmtDateTime(u.last_login) : t('admin.adminsys.users.neverLoggedIn') }}
+            {{ u.last_login ? fmtDateTime(u.last_login, activeTz) : t('admin.adminsys.users.neverLoggedIn') }}
           </span>
 
           <span class="as-actions">

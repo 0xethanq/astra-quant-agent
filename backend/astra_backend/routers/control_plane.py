@@ -27,6 +27,7 @@ from astra_backend.job_runner import (
 from astra_backend.policy_snapshot import archive_current_policy
 from astra_backend.i18n import http_error, request_locale
 from astra_backend.settings_store import update_env
+from astra_backend.time_utils import get_business_timezone_name
 from astra_backend.trading_session_store import load_trading_session, save_trading_session
 from scripts.ai_brain_trader import SYSTEM_PROMPT
 from scripts.instrument_pool import sync_pool_leverage_caps
@@ -190,6 +191,7 @@ def get_control_plane_state(
     return {
         "trading_paused": bool(getattr(settings, "trading_paused", False)),
         "environment": "demo" if settings.okx_simulated else "live",
+        "timezone": get_business_timezone_name(),
         "risk": {
             "active_suite_id": _active_suite_id(r_values),
             "order_mode": (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower(),
@@ -243,8 +245,9 @@ def get_control_plane_state(
 def control_plane_quick_toggle(
     payload: QuickToggleRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    loc = request_locale()
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     actor = require_superadmin(x_astra_session)
     actor_name = str(actor.get("username") or "admin")
@@ -380,13 +383,15 @@ def control_plane_quick_toggle(
 def control_plane_set_order_mode(
     payload: ControlPlaneOrderModeRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     refresh_settings()
     actor = require_superadmin(x_astra_session)
     actor_name = str(actor.get("username") or "admin")
+    loc = request_locale(accept_language=accept_language)
     mode = payload.order_mode.strip().lower()
     if mode not in {"limit", "market", "smart"}:
-        raise http_error(400, "control.unsupported_order_mode", locale=request_locale(), mode=mode)
+        raise http_error(400, "control.unsupported_order_mode", locale=loc, mode=mode)
     snapshot_hash = _safe_auto_snapshot("订单模式调整前", f"order_mode -> {mode}", actor_name) if payload.auto_snapshot else ""
     update_env({"ASTRA_ORDER_MODE": mode})
     refresh_settings()
@@ -453,6 +458,7 @@ def control_plane_risk_preview(
 def control_plane_risk_save(
     payload: ControlPlaneRiskSaveRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     refresh_settings()
     actor = require_superadmin(x_astra_session)
@@ -465,7 +471,7 @@ def control_plane_risk_save(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     merged.update(payload.values)
-    loc = request_locale()
+    loc = request_locale(accept_language=accept_language)
     if not merged:
         raise http_error(400, "control.no_changes", locale=loc)
 
@@ -536,15 +542,17 @@ def control_plane_patch_council_role(
     role_id: str,
     payload: CouncilRolePatchRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     refresh_settings()
     actor = require_superadmin(x_astra_session)
     actor_name = str(actor.get("username") or "admin")
+    loc = request_locale(accept_language=accept_language)
 
     cfg = load_council_config()
     roles = cfg.get("roles") if isinstance(cfg.get("roles"), dict) else {}
     if role_id not in roles or not isinstance(roles[role_id], dict):
-        raise http_error(404, "control.seat_not_found", locale=request_locale(), role_id=role_id)
+        raise http_error(404, "control.seat_not_found", locale=loc, role_id=role_id)
 
     snapshot_hash = (
         _safe_auto_snapshot("投委会席位调整前", f"修改席位 {role_id}", actor_name)

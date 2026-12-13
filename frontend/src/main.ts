@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import router from './router'
 import './styles/index.css'
 import App from './App.vue'
+import { useI18n } from './composables/useI18n'
 
 const app = createApp(App)
 
@@ -36,5 +37,6 @@ if (typeof window !== 'undefined') {
 }
 
 app.use(createPinia())
+useI18n().initLocale()
 app.use(router)
 app.mount('#app')

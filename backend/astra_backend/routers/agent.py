@@ -117,12 +117,14 @@ def create_agent_session(
     payload: AgentSessionCreateRequest,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
     x_astra_admin_token: str | None = Header(default=None),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     refresh_settings()
     actor = require_admin_header(x_astra_admin_token, x_astra_session)
+    loc = request_locale(accept_language=accept_language)
     session = _STORE.create_session(
         actor=str(actor.get("username") or "admin"),
-        title=payload.title or tr("agent.default_session_title", locale=request_locale()),
+        title=str(payload.title or "").strip() or tr("agent.default_session_title", locale=loc),
         model_id=payload.model_id or "auto",
     )
     return {"session": session}

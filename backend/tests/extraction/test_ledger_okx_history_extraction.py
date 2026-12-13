@@ -445,6 +445,14 @@ class SourceIdentityTest(unittest.TestCase):
                 '    t1 = parse_instant(open_time)\n'
                 '    t2 = parse_instant(close_time)\n',
             ),
+            (
+                '    duration_str = f"{dur_mins}分钟" if dur_mins < 60 else f"{dur_mins//60}时{dur_mins%60}分"\n',
+                '    duration_str = "--" if (t2 - t1).total_seconds() < 0 else (f"{dur_mins}分钟" if dur_mins < 60 else f"{dur_mins//60}时{dur_mins%60}分")\n',
+            ),
+            (
+                'if close_time < reset_time:\n',
+                'if _is_before_reset(close_time, reset_time, tz_bj):\n',
+            ),
         ]
         for old_text, new_text in pairs:
             if old_text not in t:

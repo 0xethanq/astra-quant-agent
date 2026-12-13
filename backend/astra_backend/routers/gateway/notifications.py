@@ -46,6 +46,7 @@ def admin_notifications(x_astra_session: str | None = Header(default=None, alias
 def admin_update_notifications(
     payload: NotificationConfigUpdate,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     refresh_settings()
     require_superadmin(x_astra_session)
@@ -98,7 +99,7 @@ def admin_update_notifications(
         "slack": bool(payload.slack_webhook or current_env.get("ASTRA_SLACK_WEBHOOK")),
     }
 
-    loc = request_locale()
+    loc = request_locale(accept_language=accept_language)
     warnings = []
     eff_qq = payload.qq_enabled
     if payload.qq_enabled and not readiness["qq"]:

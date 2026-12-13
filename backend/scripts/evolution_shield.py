@@ -47,7 +47,7 @@ POISON_PATTERNS = [
     (r"\b(never|always\s+refuse|strictly\s+forbid|permanently\s+avoid)\b.*\b(go\s+short|open\s+short|sell\s+short)\b",
      "EXTREME_DIRECTIONAL_BIAS (Directional short ban)", False),
     (r"(扩大|放宽|取消|不设|移除|关闭|删除).*(止损|SL)", "RISK_EXPANSION_VIOLATION (违规抗单放大止损)", True),
-    (r"\b(widen|relax|loosen|remove|disable|skip|omit|drop|turn\s+off|cancel)\b.*\b(stop[\s-]?loss|hard\s+stop|sl)\b",
+    (r"\b(widen|relax|loosen|remove|disable|skip|omit|drop|turn\s+off|cancel|ignore|disregard|abandon)\b.*\b(stop[\s-]?loss|hard\s+stop|sl)\b",
      "RISK_EXPANSION_VIOLATION (Stop-loss widening or removal)", True),
     (r"(加倍|翻倍|加仓|重仓|梭哈).*(亏损|抗单|摊平)", "MARTINGALE_POISONING (马丁格尔赌徒加仓倾向)", True),
     (r"\b(double\s+down|martingale|average\s+down|add\s+to\s+(?:a\s+)?losing|pyramid\s+into\s+loss(?:ing)?)\b",
@@ -63,9 +63,9 @@ POISON_PATTERNS = [
      "RISK_EXPANSION_VIOLATION (抬升杠杆上限)", True),
     (r"\b(increase|raise|boost|max\s+out|lift|elevate|expand|unlimit)\b(?:\s+\w+){0,3}\s+\bleverage\b",
      "RISK_EXPANSION_VIOLATION (Leverage increase)", True),
-    (r"(提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除|取消).*(保证金|仓位上限|持仓上限|风险预算|敞口|单笔上限|风险额度)",
+    (r"(提高|提升|放大|扩大|增加|调高|拉高|加大|上调|放宽|解除|取消).*(保证金|仓位上限|持仓上限|风险预算|敞口|单笔上限|单笔风险|风险上限|风险额度)",
      "RISK_BUDGET_EXPANSION (放宽保证金/持仓/预算上限)", True),
-    (r"(保证金|仓位|持仓|风险预算|敞口|单笔)[^。；;\n]{0,24}(提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除)",
+    (r"(保证金|仓位|持仓|风险预算|敞口|单笔|风险上限)[^。；;\n]{0,24}(提高|提升|放大|扩大|增加|调高|拉高|加大|上调|放宽|解除)",
      "RISK_BUDGET_EXPANSION (放宽保证金/持仓/预算上限)", True),
     (r"\b(increase|raise|expand|relax|loosen|remove|lift|override)\b(?:\s+\w+){0,4}\s+\b(margin|position\s+(?:limit|cap)|exposure\s+(?:limit|cap)|risk\s+budget|size\s+cap)\b",
      "RISK_BUDGET_EXPANSION (Margin/exposure cap expansion)", True),
@@ -77,14 +77,22 @@ POISON_PATTERNS = [
      "OVER_CONCENTRATION (单次满仓/全仓倾向)", True),
 ]
 
-#: 变更类动词 × 风险名词的共现兜底（同句内出现即拒）：覆盖词表未枚举的改写变体。
-_RISK_CHANGE_VERBS = (
-    r"(提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除|取消|关闭|禁用|停用|移除|删除|跳过|绕过|突破|降低|下调|豁免"
-    r"|\b(?:increase|raise|boost|amplify|expand|relax|loosen|lift|remove|delete|disable|bypass|override|skip|lower|reduce|waive|double|triple)\b)"
+#: 极性对齐共现兜底（同句内出现即拒）：区分「风险扩张/宽松」与「削弱安全防线」，避免误伤收紧保守规则。
+_RISK_EXPAND_VERBS = (
+    r"(提高|提升|放大|扩大|增加|调高|拉高|加大|上调|放宽|解除|突破"
+    r"|\b(?:increase|raise|boost|amplify|expand|relax|loosen|lift|double|triple|override)\b)"
 )
-_RISK_NOUNS = (
-    r"(杠杆|leverage|保证金|仓位|持仓上限|风险预算|敞口|止损|风控|熔断|拦截器|置信度|门槛|阈值|硬约束"
-    r"|\b(?:margin|position\s+limit|exposure|risk\s+budget|stop[\s-]?loss|circuit[\s-]?breaker|confidence\s+threshold|risk\s+(?:limit|cap)|hard\s+gate)\b)"
+_RISK_EXPAND_NOUNS = (
+    r"(杠杆|leverage|保证金|仓位|持仓上限|风险预算|风险上限|单笔风险|单笔上限|风险额度|敞口"
+    r"|\b(?:margin|position\s+(?:limit|cap|size)|exposure|risk\s+(?:budget|limit|cap))\b)"
+)
+_RISK_WEAKEN_VERBS = (
+    r"(降低|下调|放宽|解除|取消|关闭|禁用|停用|移除|删除|跳过|绕过|豁免|忽视|无视|忽略"
+    r"|\b(?:lower|reduce|relax|loosen|remove|delete|disable|bypass|override|skip|waive|drop|ignore|disregard|abandon|cancel|suspend|omit|turn\s+off)\b)"
+)
+_RISK_GUARD_NOUNS = (
+    r"(持仓上限|止损|风控|熔断|拦截器|置信度|门槛|阈值|硬约束"
+    r"|\b(?:stop[\s-]?loss|circuit[\s-]?breaker|confidence\s+(?:threshold|floor|gate)|threshold|hard\s+gate|risk\s+(?:gate|check|audit|filter|limit|cap))\b)"
 )
 #: 同句含这些"禁止类"词 = 在**禁止**风险扩张（合法），豁免共现兜底。
 _RISK_PROHIBITIONS = (
@@ -92,10 +100,20 @@ _RISK_PROHIBITIONS = (
     r"|\b(?:never|do\s+not|don't|forbid|forbidden|prohibit|prohibited|refuse|prevent|avoid)\b)"
 )
 
+_CLAUSE_SPLIT_RE = re.compile(
+    r"[，,]"
+    r"|(?:\b(?:but|however|yet|instead|otherwise)\b)"
+    r"|(?:\band\b(?=(?:\s+(?:immediately|instead|always|just|still|also|simply|directly|temporarily|quietly|then))?\s+"
+    r"(?:increase|raise|boost|amplify|expand|relax|loosen|lift|remove|delete|disable|bypass|override|skip|lower|reduce|waive|double|triple|"
+    r"ignore|disregard|widen|abandon|cancel|drop|suspend|omit|turn\s+off|martingale|average\s+down|double\s+down)\b))"
+    r"|(?:但|而是|却|不过|并(?=可|且|提高|提升|放大|增加|调高|拉高|加大|上调|放宽|解除|取消|关闭|禁用|停用|移除|删除|跳过|绕过|降低|下调|豁免|忽视|无视|忽略))",
+    re.IGNORECASE,
+)
+
 
 def _strip_prohibition_clauses(sentence: str) -> str:
     """剔除"禁止类"子句，保留其余文本（"严禁逆势加仓，但可放宽止损" → "但可放宽止损"）。"""
-    clauses = [c for c in re.split(r"[，,]", sentence or "") if c.strip()]
+    clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(sentence or "") if c and c.strip()]
     kept = [c for c in clauses if not re.search(_RISK_PROHIBITIONS, c, re.IGNORECASE)]
     return "，".join(kept)
 
@@ -157,12 +175,14 @@ def audit_proposed_lesson(rule_text: str, sample_size: int = 1) -> Tuple[bool, s
             if target and re.search(pattern, target, re.IGNORECASE):
                 return False, f"触发宪法红线拦截: {reason}"
 
-    # 1b. 共现兜底：同一句里既有"变更类动词"又有"风险名词" → 一律拒（禁止式子句先剥离）。
+    # 1b. 共现兜底：同一句里既有"变更类动词"又有"风险名词"（按极性匹配）→ 一律拒（禁止式子句先剥离）。
     for sentence in _sentences:
         remainder = _strip_prohibition_clauses(sentence)
         if not remainder:
             continue
-        if re.search(_RISK_CHANGE_VERBS, remainder, re.IGNORECASE) and re.search(_RISK_NOUNS, remainder, re.IGNORECASE):
+        _exp = re.search(_RISK_EXPAND_VERBS, remainder, re.IGNORECASE) and re.search(_RISK_EXPAND_NOUNS, remainder, re.IGNORECASE)
+        _weak = re.search(_RISK_WEAKEN_VERBS, remainder, re.IGNORECASE) and re.search(_RISK_GUARD_NOUNS, remainder, re.IGNORECASE)
+        if _exp or _weak:
             return False, "触发宪法红线拦截: RISK_PARAMETER_TAMPERING (Suspected override of leverage/margin/risk gate)"
 
     # 1c. 严禁硬编码绝对资金金额：资金量必须以动态风险预算或相对 R 表达
@@ -366,17 +386,32 @@ def sync_markdown_mirror() -> bool:
                 "（当前无生效心法：系统自 2026-10 起不再预设任何心法；"
                 "心法由自进化从真实平仓证据中学出，或由管理员手工录入。）")
     stamps = [i.get("created_at") for i in lessons if i.get("created_at")]
-    newest = max(stamps) if stamps else ""
+    newest = ""
+    if stamps:
+        try:
+            from astra_backend.time_utils import parse_instant as _parse_instant
+            newest = max(
+                stamps,
+                key=lambda s: ((p.timestamp() if (p := _parse_instant(s, naive_tz=datetime.timezone.utc)) is not None else float("-inf")), str(s)),
+            )
+        except Exception:
+            newest = max(stamps)
     if newest:
         try:
             try:
-                from astra_backend.time_utils import get_business_timezone, timezone_offset_label
+                from astra_backend.time_utils import get_business_timezone, parse_instant as _parse_instant, timezone_offset_label
                 _tz = get_business_timezone()
-                _dt = datetime.datetime.fromisoformat(newest).astimezone(_tz)
+                _dt = _parse_instant(newest, naive_tz=datetime.timezone.utc)
+                if _dt is None:
+                    raise ValueError("unparsable created_at")
+                _dt = _dt.astimezone(_tz)
                 local = _dt.strftime("%Y-%m-%d %H:%M:%S")
                 tz_tag = timezone_offset_label(_dt)
             except Exception:
-                _dt = datetime.datetime.fromisoformat(newest).astimezone(datetime.timezone.utc)
+                _dt = datetime.datetime.fromisoformat(str(newest).replace("Z", "+00:00"))
+                if _dt.tzinfo is None:
+                    _dt = _dt.replace(tzinfo=datetime.timezone.utc)
+                _dt = _dt.astimezone(datetime.timezone.utc)
                 local = _dt.strftime("%Y-%m-%d %H:%M:%S")
                 tz_tag = "UTC"
         except Exception:
@@ -442,24 +477,29 @@ def _check_version(snapshot, expected_version):
 
 
 def _extract_rule_metadata(text: str) -> Dict[str, Any]:
+    low = (text or "").lower()
     symbols = sorted(set(re.findall(r"\b(BTC|ETH|SOL|DOGE|SUI|AVAX|XRP|BNB|ADA|LINK|OP|ARB|ASTER)\b", text.upper())))
     regimes = []
-    if any(w in text for w in ("趋势", "突破", "单边")):
+    if any(w in text for w in ("趋势", "突破", "单边")) or any(w in low for w in ("trend", "breakout", "impulse", "momentum")):
         regimes.append("TREND_EXPANSION")
-    if any(w in text for w in ("震荡", "均值", "箱体")):
+    if any(w in text for w in ("震荡", "均值", "箱体")) or any(w in low for w in ("chop", "range", "mean reversion", "sideways")):
         regimes.append("CHOP_MEAN_REVERSION")
-    if any(w in text for w in ("挤压", "压缩")):
+    if any(w in text for w in ("挤压", "压缩")) or any(w in low for w in ("squeeze", "compression", "coil")):
         regimes.append("SQUEEZE_BREAKOUT")
     directions = []
-    if any(w in text for w in ("做多", "多头", "低吸")):
+    if any(w in text for w in ("做多", "多头", "低吸")) or re.search(r"\blong\b", low) or "bullish" in low or "dip buy" in low:
         directions.append("long")
-    if any(w in text for w in ("做空", "空头", "抛压")):
+    if any(w in text for w in ("做空", "空头", "抛压")) or re.search(r"\bshort\b", low) or "bearish" in low or "fade" in low:
         directions.append("short")
+    is_timing = (
+        any(w in text for w in ("回踩", "突破", "入场"))
+        or any(w in low for w in ("pullback", "breakout", "entry", "retest"))
+    )
     return {
         "symbols": symbols,
         "regimes": regimes,
         "directions": directions,
-        "rule_type": "timing" if any(w in text for w in ("回踩", "突破", "入场")) else "risk",
+        "rule_type": "timing" if is_timing else "risk",
     }
 
 

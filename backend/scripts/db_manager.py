@@ -247,12 +247,9 @@ def _parse_ts_sec(text: str):
     raw = str(text or "").strip()
     if not raw:
         return None
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"):
-        try:
-            return datetime.datetime.strptime(raw[:19], fmt).timestamp()
-        except ValueError:
-            continue
-    return None
+    from astra_backend.time_utils import parse_instant
+    dt = parse_instant(raw)
+    return dt.timestamp() if dt is not None else None
 
 
 def _is_same_close_event(inst_a, time_a, px_a, pnl_a, inst_b, time_b, px_b, pnl_b) -> bool:

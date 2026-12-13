@@ -102,7 +102,7 @@ def _send_qq(env: dict[str, str], message: str) -> tuple[bool, str]:
 
 
 def enabled_channels(env: dict[str, str] | None = None) -> list[str]:
-    env = env or _env()
+    env = _env() if env is None else env
     channels = []
     for channel in ("webhook", "discord", "slack", "wechat", "telegram", "qq", "feishu", "dingtalk"):
         if env.get(f"ASTRA_NOTIFY_{channel.upper()}_ENABLED") == "1":
@@ -112,7 +112,7 @@ def enabled_channels(env: dict[str, str] | None = None) -> list[str]:
 
 def diagnose_channel(channel: str, env: dict[str, str] | None = None) -> dict[str, Any]:
     """Configuration-only diagnosis. It never sends a user-visible message."""
-    env = env or _env()
+    env = _env() if env is None else env
     required = {
         "webhook": ("ASTRA_NOTIFICATION_WEBHOOK",),
         "discord": ("ASTRA_DISCORD_WEBHOOK",),
@@ -138,7 +138,7 @@ def diagnose_channel(channel: str, env: dict[str, str] | None = None) -> dict[st
 
 
 def send_channel(channel: str, message: str, env: dict[str, str] | None = None) -> tuple[bool, str]:
-    env = env or _env()
+    env = _env() if env is None else env
     if channel == "webhook":
         url = env.get("ASTRA_NOTIFICATION_WEBHOOK", "").strip()
         if not url:

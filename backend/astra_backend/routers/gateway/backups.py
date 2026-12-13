@@ -61,7 +61,7 @@ def simple_backup_config(x_astra_admin_token: str | None = Header(default=None),
                 break
         except (OSError, json.JSONDecodeError):
             pass
-    return {"job_id": job["id"], "target": target or {}, "enabled": job["enabled"], "schedule_time": job["schedule_times"][0], "destination": destination, "retention": int((target or {}).get("retention") or 3), "legacy_bypy": legacy_bypy, "migration_note": tr("backup.legacy_bypy_note", locale=loc) if legacy_bypy else "", "configured": bool((target or {}).get("credential_status",{}).get("configured")) if target else destination=="local", "validation": validation, "latest": latest, "advanced_preserved": True}
+    return {"job_id": job["id"], "target": target or {}, "enabled": job["enabled"], "schedule_time": job["schedule_times"][0], "destination": destination, "retention": int((target or {}).get("retention") or 3), "legacy_bypy": legacy_bypy, "migration_note": tr("backup.legacy_bypy_note", locale=loc) if legacy_bypy else "", "configured": destination == "local" or bool((target or {}).get("credential_status", {}).get("configured")), "validation": validation, "latest": latest, "advanced_preserved": True}
 
 
 @router.put("/api/v1/admin/backups/simple")
@@ -339,7 +339,8 @@ def update_backup_methods(payload: BackupMethodsUpdate, x_astra_admin_token: str
 
 
 @router.get("/api/v1/admin/backups")
-def backup_status(x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def backup_status(x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
     refresh_settings()
     require_admin_header(x_astra_admin_token)
     backups_dir = _get_root() / "backups"
@@ -356,8 +357,10 @@ def backup_status(x_astra_admin_token: str | None = Header(default=None)) -> dic
     local_archives = [{"name": item.relative_to(backups_dir).as_posix(), "bytes": item.stat().st_size, "mtime": int(item.stat().st_mtime)} for item in archive_paths if item.is_file()]
     sqlite_files = list((backups_dir / "sqlite").glob("*.db")) + list((backups_dir / "sqlite").glob("*/*.db")) if (backups_dir / "sqlite").exists() else []
     sqlite_snapshots = [{"name": item.relative_to(backups_dir / "sqlite").as_posix(), "bytes": item.stat().st_size, "mtime": int(item.stat().st_mtime)} for item in sqlite_files if item.is_file()]
+    from astra_backend.time_utils import get_business_timezone_name
+    schedule_time = (simple_job.get("schedule_times") or ["02:00"])[0] if simple_job else "02:00"
     return {
-        "schedule": "每天北京时间 02:00，由 Gateway Scheduler 执行全部已启用灾备方式",
+        "schedule": tr("backup.schedule_note", locale=loc, time=schedule_time, tz=get_business_timezone_name()),
         "script": str(SCRIPTS_DIR / "nightly_backup_and_clean.py"),
         "methods": load_backup_methods(),
         "jobs": list_backup_jobs(),

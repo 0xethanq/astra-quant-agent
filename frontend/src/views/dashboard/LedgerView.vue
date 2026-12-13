@@ -8,8 +8,9 @@ import { Download, ScrollText, Landmark, Zap, Database } from 'lucide-vue-next';
 import { useDashboardStore } from '../../stores/dashboard';
 import DataGate from '../../components/dashboard/DataGate.vue';
 import { useI18n } from '../../composables/useI18n';
-import { fmtNum, fmtSigned, fmtPct, fmtPrice, arrow, dirClass, cleanReason, fmtDate, fmtDateTime, getTzOffsetLabel } from '../../utils/format';
-import { normalizeSideCode, resolveExitReasonKey, resolveStrategyKey, splitDurationSeconds } from '../../utils/ledgerFormat';
+import { useTimezone } from '../../composables/useTimezone';
+import { fmtNum, fmtSigned, fmtPct, fmtPrice, arrow, dirClass, cleanReason, fmtDate, fmtDateTime, getTzOffsetLabel, parseTime } from '../../utils/format';
+import { formatLedgerDuration, normalizeSideCode, resolveExitReasonKey, resolveStrategyKey } from '../../utils/ledgerFormat';
 import BaseStat from '../../components/base/BaseStat.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import BaseSegmented from '../../components/base/BaseSegmented.vue';
@@ -22,6 +23,7 @@ import { useToast } from '../../composables/useToast';
 
 const store = useDashboardStore();
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const toast = useToast();
 
 const fullTrades = ref<any[]>([]);
@@ -42,8 +44,11 @@ async function loadFullLedger() {
       if (Array.isArray(json?.trades)) {
         fullTrades.value = json.trades;
         fullLoaded.value = true;
-        if (typeof json.era_reset_time === 'string' && json.era_reset_time > '2026-01-01 00:00:00') {
-          eraResetTime.value = json.era_reset_time;
+        if (typeof json.era_reset_time === 'string') {
+          const resetAt = parseTime(json.era_reset_time);
+          if (!Number.isNaN(resetAt.getTime()) && resetAt.getTime() > Date.UTC(2026, 0, 1)) {
+            eraResetTime.value = json.era_reset_time;
+          }
         }
         if (json.prior_era_summary && typeof json.prior_era_summary === 'object') {
           priorEra.value = json.prior_era_summary;
@@ -96,11 +101,11 @@ const fSide = ref<'all' | 'long' | 'short'>('all');
 const fResult = ref<'all' | 'win' | 'loss'>('all');
 const fInst = ref('all');
 
-const modeOptions = [
+const modeOptions = computed(() => [
   { value: 'all', label: t('dash.ledger.modeAll') },
   { value: 'live', label: t('dash.ledger.modeLive') },
   { value: 'demo', label: t('dash.ledger.modeDemo') },
-];
+]);
 
 const instOptions = computed(() => {
   const set = new Set<string>(all.value.map((x) => x.inst));
@@ -168,10 +173,14 @@ function formatExitReason(row: any): string {
 }
 
 function formatDuration(row: any): string {
+  return formatLedgerDuration(row, t, { parseTime });
+}
+
+function formatRowTime(row: any): string {
   if (!row) return '--';
-  const parts = splitDurationSeconds(row.duration_seconds != null ? Number(row.duration_seconds) : null);
-  if (parts) return parts.map((p) => `${p.n}${t(`common.timeUnits.${p.unit}`)}`).join(' ');
-  return row.duration || '--';
+  const ts = row.status === 'holding' ? (row.open_time || row.close_time) : (row.close_time || row.open_time);
+  const formatted = fmtDateTime(ts, activeTz.value);
+  return formatted === '--' ? '--' : formatted.slice(5, 16);
 }
 
 function formatStrategy(row: any): string {
@@ -187,7 +196,8 @@ function exportCsv() {
     lines.push(head.map((k) => {
       let val: unknown = x[k] ?? '';
       if (k === 'open_time' || k === 'close_time') {
-        val = x[k] ? `${fmtDateTime(x[k])} ${getTzOffsetLabel(x[k])}` : '';
+        const formatted = x[k] ? fmtDateTime(x[k], activeTz.value) : '';
+        val = formatted && formatted !== '--' ? `${formatted} ${getTzOffsetLabel(x[k], activeTz.value)}` : '';
       } else if (k === 'side') {
         val = sideNorm(x) !== 'flat' ? sideNorm(x) : (x.side ?? '');
       } else if (k === 'duration') {
@@ -203,7 +213,7 @@ function exportCsv() {
   const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `astra-ledger-${fmtDate(new Date())}.csv`;
+  a.download = `astra-ledger-${fmtDate(new Date(), activeTz.value)}.csv`;
   a.click();
   URL.revokeObjectURL(a.href);
   toast.ok(t('dash.ledger.exported'));
@@ -324,10 +334,10 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
       >
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span v-if="!allTimeScope">
-            {{ t('dash.ledger.eraCycleNotice', undefined, { since: eraResetTime }) }}
+            {{ t('dash.ledger.eraCycleNotice', undefined, { since: fmtDateTime(eraResetTime, activeTz) }) }}
           </span>
           <span v-else>
-            {{ t('dash.ledger.eraAllNotice', undefined, { n: allTimeSummary?.closed_count ?? filtered.length, since: eraResetTime }) }}
+            {{ t('dash.ledger.eraAllNotice', undefined, { n: allTimeSummary?.closed_count ?? filtered.length, since: fmtDateTime(eraResetTime, activeTz) }) }}
           </span>
           <span
             v-if="!allTimeScope && priorEra && priorEra.closed_count > 0"
@@ -385,7 +395,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
           v-if="truncation"
           class="rounded-xs px-2 py-0.5 font-medium"
           style="color: var(--warn, var(--ink-2)); background-color: var(--surface-2)"
-          :title="t('dash.ledger.truncatedHint')"
+          :title="t('dash.ledger.truncatedHint', undefined, { kept: truncation.kept })"
         >
           {{ t('dash.ledger.truncated', undefined, { kept: truncation.kept, total: truncation.total }) }}
         </span>
@@ -565,7 +575,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                     {{ formatExitReason(x) }}
                   </td>
                   <td class="num font-mono text-3xs text-right text-[var(--ink-3)]">
-                    {{ fmtDateTime(x.close_time).slice(5, 16) }}
+                    {{ formatRowTime(x) }}
                   </td>
                 </tr>
               </tbody>

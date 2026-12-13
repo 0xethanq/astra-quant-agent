@@ -37,7 +37,7 @@ def format_holding_duration(*,
         except ValueError:
             t1 = datetime.datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz_bj)
         now_dt = datetime.datetime.now(tz_bj)
-        dur_mins = int((now_dt - t1).total_seconds() / 60)
+        dur_mins = max(0, int((now_dt - t1).total_seconds() / 60))
         duration_str = f"{dur_mins}分钟" if dur_mins < 60 else f"{dur_mins//60}时{dur_mins%60}分"
     except Exception:
         duration_str = "--"

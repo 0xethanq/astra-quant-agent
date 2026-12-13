@@ -9,7 +9,7 @@ import re
 from fastapi.responses import HTMLResponse, Response
 
 from astra_backend.editions import active_repo_url, active_site_url, get_edition
-from astra_backend.i18n import resolve_locale
+from astra_backend.i18n import normalize_locale, resolve_locale
 from astra_backend.version import APP_NAME, APP_SITE
 
 PUBLIC_ROBOTS = "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
@@ -147,7 +147,9 @@ def _resolve_seo_locale(
     accept_language: str | None = None,
 ) -> str:
     if locale and locale.strip():
-        return resolve_locale(explicit=locale)
+        explicit = normalize_locale(locale)
+        if explicit:
+            return explicit
     if accept_language and accept_language.strip():
         return resolve_locale(accept_language=accept_language)
     if os.environ.get("ASTRA_LOCALE"):
@@ -247,37 +249,28 @@ def _rewrite_jsonld(
         node for node in payload["@graph"]
         if not (isinstance(node, dict) and node.get("@type") in ("WebPage", "BreadcrumbList"))
     ]
-    if edition.venue != "okx":
-        repo_url = active_repo_url()
-        for node in graph:
-            if not isinstance(node, dict):
-                continue
-            if node.get("@type") == "WebSite":
-                node["@id"] = f"{origin}/#website"
-                node["url"] = f"{origin}/"
-                node["inLanguage"] = locale
-                node["description"] = (
-                    f"{edition.display_name} 永续合约交易看板、AI 决策与 AstraQuant 部署文档"
-                    if is_zh else
-                    f"{edition.display_name} perpetual futures dashboard, AI decisions, and AstraQuant deployment documentation"
-                )
-            elif node.get("@type") == "SoftwareApplication":
-                node["@id"] = f"{origin}/#software"
-                node["url"] = f"{origin}/"
-                if "description" in node:
-                    node["description"] = specs["/"].description
-                node["screenshot"] = f"{origin}/images/dashboard_preview.png"
-                node["codeRepository"] = repo_url
-                node["license"] = f"{repo_url}/blob/main/LICENSE"
-                node["sameAs"] = [repo_url]
-    elif origin != APP_SITE.rstrip("/"):
-        for node in graph:
-            if not isinstance(node, dict):
-                continue
-            if node.get("@type") == "WebSite":
-                node["@id"] = f"{origin}/#website"
-                node["url"] = f"{origin}/"
-                node["inLanguage"] = locale
+    repo_url = active_repo_url()
+    for node in graph:
+        if not isinstance(node, dict):
+            continue
+        if node.get("@type") == "WebSite":
+            node["@id"] = f"{origin}/#website"
+            node["url"] = f"{origin}/"
+            node["inLanguage"] = locale
+            node["description"] = (
+                f"{edition.display_name} 永续合约交易看板、AI 决策与 AstraQuant 部署文档"
+                if is_zh else
+                f"{edition.display_name} perpetual futures dashboard, AI decisions, and AstraQuant deployment documentation"
+            )
+        elif node.get("@type") == "SoftwareApplication":
+            node["@id"] = f"{origin}/#software"
+            node["url"] = f"{origin}/"
+            if "description" in node:
+                node["description"] = specs["/"].description
+            node["screenshot"] = f"{origin}/images/dashboard_preview.png"
+            node["codeRepository"] = repo_url
+            node["license"] = f"{repo_url}/blob/main/LICENSE"
+            node["sameAs"] = [repo_url]
     graph.append({
         "@type": "WebPage",
         "@id": f"{canonical}#webpage",

@@ -5,11 +5,13 @@ import BaseDialog from '../../../components/base/BaseDialog.vue';
 import BaseEmpty from '../../../components/base/BaseEmpty.vue';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
 import { useI18n } from '../../../composables/useI18n';
+import { useTimezone } from '../../../composables/useTimezone';
 import { fmtDateTime } from '../../../utils/format';
 import { envBadge } from '../securityLogic';
 import { useSecurityCtx } from './useSecurityAdmin';
 
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const {
   closeModal,
   closePassword,
@@ -74,7 +76,7 @@ const {
         <span class="sc-sep">·</span>
         <span>{{ t('admin.security.ordersWord') }} <b class="num">{{ snapshot.orders?.length ?? 0 }}</b></span>
         <span class="sc-sep">·</span>
-        <span class="mono">{{ fmtDateTime(snapshot.captured_at_ms) }}</span>
+        <span class="mono">{{ fmtDateTime(snapshot.captured_at_ms, activeTz) }}</span>
       </p>
 
       <BaseEmpty

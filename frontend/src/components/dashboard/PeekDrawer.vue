@@ -7,11 +7,13 @@ import BaseEmpty from '../base/BaseEmpty.vue';
 import CopyButton from '../base/CopyButton.vue';
 import { useUi } from '../../composables/useUi';
 import { useI18n } from '../../composables/useI18n';
+import { useTimezone } from '../../composables/useTimezone';
 import { useDashboardStore } from '../../stores/dashboard';
 import { fmtNum } from '../../utils/format';
 
 const { peekOpen } = useUi();
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const store = useDashboardStore();
 
 const prompt = computed(() => store.data?.ai_last_prompt || '');
@@ -36,7 +38,7 @@ const tokens = computed(() => Math.round(prompt.value.length / 2.6)); // 中英�
 
     <div v-if="prompt" class="mt-2 flex items-center justify-between text-xs" style="color: var(--ink-3)">
       <span>{{ t('dash.shell.peek.chars', undefined, { n: fmtNum(chars, 0) }) }} · {{ t('dash.shell.peek.tokens', undefined, { n: fmtNum(tokens, 0) }) }}</span>
-      <span>{{ t('dash.shell.peek.generatedAt', undefined, { t: fmtDateTime(store.data?.timestamp || '--') }) }}</span>
+      <span>{{ t('dash.shell.peek.generatedAt', undefined, { t: fmtDateTime(store.data?.timestamp || '--', activeTz) }) }}</span>
     </div>
   </BaseDrawer>
 </template>

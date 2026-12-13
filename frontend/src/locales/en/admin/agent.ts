@@ -193,7 +193,7 @@ export const enAdminAgent = {
   patrolTitle: 'Daily Read-Only Patrol',
   patrolScoreLabel: 'Score',
   patrolFindingsLabel: 'Findings',
-  patrolEmpty: 'No patrol digest yet (scheduled daily at 08:30 UTC+8).',
+  patrolEmpty: 'No patrol digest yet (scheduled daily at 08:30 business time).',
   patrolRunBtn: 'Run Read-Only Patrol',
   patrolRunning: 'Patrolling…',
   patrolAskBtn: 'Send Patrol to Copilot',

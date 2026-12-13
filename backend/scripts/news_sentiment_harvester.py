@@ -115,13 +115,11 @@ GLOBAL_MACRO_RSS_FEEDS = [
 
 
 def _display_tz() -> datetime.tzinfo:
-    if os.environ.get("ASTRA_TIMEZONE"):
-        try:
-            from astra_backend.time_utils import get_business_timezone
-            return get_business_timezone()
-        except Exception:
-            pass
-    return TZ_BJ
+    try:
+        from astra_backend.time_utils import get_business_timezone
+        return get_business_timezone()
+    except Exception:
+        return datetime.timezone.utc
 
 
 def _news_is_en() -> bool:
@@ -159,7 +157,7 @@ def trigger_circuit_breaker(headline: str, keyword: str):
 
     cb_data = {
         "active": True,
-        "triggered_at": now_biz.isoformat(timespec="seconds") if os.environ.get("ASTRA_TIMEZONE") else now_biz.strftime("%Y-%m-%d %H:%M:%S"),
+        "triggered_at": now_biz.isoformat(timespec="seconds"),
         "expires_at_ts": now_ts + 1800,  # 30 minutes freeze
         "headline": headline,
         "keyword": keyword,
@@ -223,12 +221,14 @@ def fetch_crypto_rss_news(limit=30) -> list:
                 summary = re.sub(r"<[^>]+>", "", desc).strip()[:240]
                 pub = it.findtext("pubDate")
                 ts_ms = int(time.time() * 1000)
-                time_str = datetime.datetime.now(tz_biz).strftime("%Y-%m-%d %H:%M:%S")
+                time_str = datetime.datetime.now(tz_biz).isoformat(timespec="seconds")
                 if pub:
                     try:
                         dt = parsedate_to_datetime(pub)
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=datetime.timezone.utc)
                         ts_ms = int(dt.timestamp() * 1000)
-                        time_str = dt.astimezone(tz_biz).strftime("%Y-%m-%d %H:%M:%S")
+                        time_str = dt.astimezone(tz_biz).isoformat(timespec="seconds")
                     except Exception:
                         pass
                 item_id = f"{name.lower()}-{ts_ms}-{hashlib.sha256(title.encode('utf-8')).hexdigest()[:8]}"
@@ -275,7 +275,7 @@ def fetch_okx_announcements(limit=15) -> list:
                 url = str(it.get("url") or "")
                 ann_type = str(it.get("annType") or ("Notice" if is_en else "公告"))
                 p_time = int(it.get("pTime") or it.get("businessPTime") or (time.time() * 1000))
-                time_str = datetime.datetime.fromtimestamp(p_time / 1000.0, tz=tz_biz).strftime("%Y-%m-%d %H:%M:%S")
+                time_str = datetime.datetime.fromtimestamp(p_time / 1000.0, tz=tz_biz).isoformat(timespec="seconds")
                 summary = f"OKX Official [{ann_type}]: {title}" if is_en else f"OKX官方通告【{ann_type}】: {title}"
                 items.append({
                     # 使用基于标题的确定性 SHA256 前 8 位生成跨进程一致的去重 ID
@@ -307,7 +307,7 @@ def _parse_feed_datetime(raw: str | None, tz_target: datetime.tzinfo) -> tuple[i
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.timezone.utc)
     ts_ms = int(dt.timestamp() * 1000)
-    return ts_ms, dt.astimezone(tz_target).strftime("%Y-%m-%d %H:%M:%S")
+    return ts_ms, dt.astimezone(tz_target).isoformat(timespec="seconds")
 
 
 def fetch_global_macro_rss_news(limit=20) -> list:
@@ -355,7 +355,7 @@ def fetch_global_macro_rss_news(limit=20) -> list:
                     ts_ms, time_str = parsed_dt
                 else:
                     ts_ms = int(time.time() * 1000)
-                    time_str = datetime.datetime.now(tz_biz).strftime("%Y-%m-%d %H:%M:%S")
+                    time_str = datetime.datetime.now(tz_biz).isoformat(timespec="seconds")
                 slug = re.sub(r"[^a-z0-9]+", "", name.lower())
                 item_id = f"{slug}-{ts_ms}-{hashlib.sha256(title.encode('utf-8')).hexdigest()[:8]}"
                 items.append({
@@ -404,7 +404,7 @@ def fetch_jin10_macro_news(limit=25) -> list:
             if ts_sec <= 0:
                 continue
             ts_ms = ts_sec * 1000
-            dt_str = datetime.datetime.fromtimestamp(ts_sec, tz=tz_biz).strftime("%Y-%m-%d %H:%M:%S")
+            dt_str = datetime.datetime.fromtimestamp(ts_sec, tz=tz_biz).isoformat(timespec="seconds")
             item_id = it.get("id") or ts_ms
             items.append({
                 "id": f"wscn-{item_id}",
@@ -439,15 +439,24 @@ def fetch_jin10_macro_news(limit=25) -> list:
             if not create_time:
                 continue
             try:
-                dt_obj = datetime.datetime.strptime(create_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ_BJ)
+                from astra_backend.time_utils import parse_instant
+                dt_obj = parse_instant(create_time, naive_tz=TZ_BJ)
+                if dt_obj is None:
+                    raise ValueError("unparsable sina timestamp")
                 ts_ms = int(dt_obj.timestamp() * 1000)
+                time_str = dt_obj.astimezone(tz_biz).isoformat(timespec="seconds")
             except Exception:
-                continue
+                try:
+                    dt_obj = datetime.datetime.strptime(create_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ_BJ)
+                    ts_ms = int(dt_obj.timestamp() * 1000)
+                    time_str = dt_obj.astimezone(tz_biz).isoformat(timespec="seconds")
+                except Exception:
+                    continue
             items.append({
                 "id": f"macro-{it.get('id') or ts_ms}",
                 "title": title,
                 "summary": text[:200],
-                "time": create_time,
+                "time": time_str,
                 "cTime": str(ts_ms),
                 "url": "https://finance.sina.com.cn/7x24/",
                 "platforms": ["全球宏观快讯"],
@@ -466,10 +475,15 @@ def fetch_jin10_macro_news(limit=25) -> list:
         news_list = (raw.get("all", {}).get("daily", {}).get("news", [])
                      + raw.get("all", {}).get("weekly", {}).get("news", []))
         updated_at = raw.get("all", {}).get("daily", {}).get("updated_at")
+        jin10_time_str = "今日要闻"
         if updated_at:
             try:
-                base_dt = datetime.datetime.strptime(updated_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ_BJ)
+                from astra_backend.time_utils import parse_instant
+                base_dt = parse_instant(updated_at, naive_tz=TZ_BJ)
+                if base_dt is None:
+                    base_dt = datetime.datetime.strptime(updated_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ_BJ)
                 base_ts = int(base_dt.timestamp() * 1000)
+                jin10_time_str = base_dt.astimezone(tz_biz).isoformat(timespec="seconds")
             except Exception:
                 base_ts = 0
         else:
@@ -486,7 +500,7 @@ def fetch_jin10_macro_news(limit=25) -> list:
                 "id": f"jin10-{item_id}",
                 "title": title,
                 "summary": f"金十数据热点要闻: {title}",
-                "time": updated_at or "今日要闻",
+                "time": jin10_time_str,
                 "cTime": str(item_ts),
                 "url": "https://www.jin10.com",
                 "platforms": ["金十数据"],
@@ -561,7 +575,7 @@ def fetch_okx_rubik_sentiment(ccy: str) -> dict:
 def fetch_and_analyze_news_sentiment():
     tz_biz = _display_tz()
     now_biz = datetime.datetime.now(tz_biz)
-    now_str = now_biz.isoformat(timespec="seconds") if os.environ.get("ASTRA_TIMEZONE") else now_biz.strftime("%Y-%m-%d %H:%M:%S")
+    now_str = now_biz.isoformat(timespec="seconds")
     is_en = _news_is_en()
     regional_cn = _regional_cn_enabled()
 
@@ -626,7 +640,7 @@ def fetch_and_analyze_news_sentiment():
     for item in display_news:
         c_time_ms = int(item.get("cTime", 0) or 0)
         c_time = c_time_ms / 1000.0
-        dt_str = datetime.datetime.fromtimestamp(c_time, tz=tz_biz).strftime("%Y-%m-%d %H:%M:%S") if c_time > 0 else "--"
+        dt_str = datetime.datetime.fromtimestamp(c_time, tz=tz_biz).isoformat(timespec="seconds") if c_time > 0 else "--"
         dt_iso = datetime.datetime.fromtimestamp(c_time, tz=datetime.timezone.utc).isoformat(timespec="seconds") if c_time > 0 else ""
         title = item.get("title", "")
         summary = item.get("summary", "")
@@ -779,8 +793,7 @@ def fetch_and_analyze_news_sentiment():
         "latest_news": parsed_news[:50],
         # Freshness of the *content* (newest item time), not of this run.
         "news_fresh_at": ((parsed_news[0].get("timestamp") or parsed_news[0]["time"])
-                          if (parsed_news and os.environ.get("ASTRA_TIMEZONE"))
-                          else (parsed_news[0]["time"] if parsed_news else None)),
+                          if parsed_news else None),
     }
 
     # Fail-closed: an upstream hiccup must not wipe a good cache into an empty page.

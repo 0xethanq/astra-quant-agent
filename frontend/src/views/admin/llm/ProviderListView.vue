@@ -6,6 +6,7 @@ import LlmGlobalSettingsPanel from './LlmGlobalSettingsPanel.vue';
 import LlmDiagnosticsPanel from './LlmDiagnosticsPanel.vue';
 import { fmtDateTime } from '../../../utils/format';
 import { useI18n } from '../../../composables/useI18n';
+import { useTimezone } from '../../../composables/useTimezone';
 import { useLlmCtx } from './injection';
 import {
   ArrowDown,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-vue-next';
 
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const {
   cfg,
   failoverEvents,
@@ -264,7 +266,7 @@ const bandFacts = () => [
           <span class="pv-audit-chain mono truncate" :title="`${ev.from_model}${ev.to_model ? ' -> ' + ev.to_model : ''}`">
             {{ ev.from_model }}<template v-if="ev.to_model"> -> {{ ev.to_model }}</template>
           </span>
-          <span class="pv-audit-time mono">{{ fmtDateTime(ev.ts || ev.time_str) }} · {{ ev.elapsed_seconds }}s</span>
+          <span class="pv-audit-time mono">{{ fmtDateTime(ev.ts || ev.time_str, activeTz) }} · {{ ev.elapsed_seconds }}s</span>
           <span class="pv-audit-err truncate" :title="failoverErrText(ev)">
             {{ failoverErrText(ev) }}
           </span>

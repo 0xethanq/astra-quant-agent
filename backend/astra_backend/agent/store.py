@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, now_business_iso
+from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, parse_instant
 
 ROOT = Path(__file__).resolve().parents[2]
 BJ_TZ = _CORE_BJ_TZ
@@ -71,7 +71,7 @@ def _db_path() -> Path:
 
 
 def _now_text() -> str:
-    return now_business_iso()
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _json_loads(raw: Any, default: Any) -> Any:
@@ -172,10 +172,17 @@ class AgentStore:
         lim = max(1, min(int(limit), 200))
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM agent_sessions ORDER BY updated_at DESC, rowid DESC LIMIT ?",
-                (lim,),
+                "SELECT *, rowid AS _rid FROM agent_sessions",
             ).fetchall()
-        return [self._row_to_session(r) for r in rows]
+        rows_sorted = sorted(
+            rows,
+            key=lambda r: (
+                dt.timestamp() if (dt := parse_instant(r["updated_at"])) is not None else 0.0,
+                int(r["_rid"]),
+            ),
+            reverse=True,
+        )
+        return [self._row_to_session(r) for r in rows_sorted[:lim]]
 
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         with self.connect() as conn:
@@ -274,10 +281,17 @@ class AgentStore:
     def list_proposals(self, session_id: str) -> List[Dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM agent_proposals WHERE session_id = ? ORDER BY created_at ASC, rowid ASC",
+                "SELECT *, rowid AS _rid FROM agent_proposals WHERE session_id = ?",
                 (session_id,),
             ).fetchall()
-        return [self._row_to_proposal(r) for r in rows]
+        rows_sorted = sorted(
+            rows,
+            key=lambda r: (
+                dt.timestamp() if (dt := parse_instant(r["created_at"])) is not None else 0.0,
+                int(r["_rid"]),
+            ),
+        )
+        return [self._row_to_proposal(r) for r in rows_sorted]
 
     def update_proposal(
         self,

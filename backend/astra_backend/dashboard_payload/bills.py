@@ -1,7 +1,7 @@
 """OKX 账单流水聚合（按时间正序生成手续费、资金费明细与分钟级平仓聚合）。"""
 from __future__ import annotations
 
-from astra_backend.time_utils import business_text
+from astra_backend.time_utils import business_text, parse_instant
 
 __all__ = ["aggregate_bills"]
 
@@ -34,12 +34,19 @@ def aggregate_bills(bills_data, *, reset_time_str, today_bj_str, tz_beijing, dat
     funding_history_list = []
 
     reset_cmp = business_text(reset_time_str, tz_name=tz_beijing) or reset_time_str
+    reset_dt = parse_instant(reset_time_str)
     if isinstance(bills_data, list):
         for b in reversed(bills_data):
             ts = int(b.get("ts", 0) or 0) / 1000.0
-            dt_bj = datetime.datetime.fromtimestamp(ts, tz=tz_beijing).strftime("%Y-%m-%d %H:%M:%S")
-            if dt_bj < reset_cmp:
+            dt_obj = datetime.datetime.fromtimestamp(ts, tz=tz_beijing)
+            dt_bj_naive = dt_obj.strftime("%Y-%m-%d %H:%M:%S")
+            if reset_dt is not None:
+                if dt_obj < reset_dt:
+                    continue
+            elif dt_bj_naive < reset_cmp:
                 continue
+            is_legacy_bj = (dt_obj.utcoffset() == datetime.timedelta(hours=8))
+            dt_bj = dt_bj_naive if is_legacy_bj else dt_obj.isoformat(timespec="seconds")
 
             sub_type = str(b.get("subType", ""))
             b_type = str(b.get("type", ""))
@@ -70,7 +77,7 @@ def aggregate_bills(bills_data, *, reset_time_str, today_bj_str, tz_beijing, dat
 
             if sub_type in ["5", "6"]: # Closed order
                 # Group by exact Minute + Inst + Close Action
-                time_min = dt_bj[:16]
+                time_min = dt_bj[:16] if is_legacy_bj else dt_obj.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
                 agg_key = f"{time_min}_{inst}"
                 if agg_key not in orders_by_key:
                     orders_by_key[agg_key] = {

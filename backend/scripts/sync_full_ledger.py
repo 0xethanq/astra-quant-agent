@@ -295,9 +295,13 @@ def _history_truncated_in_scope(truncated, oldest_ms, reset_time, tz_bj):
     if _ms <= 0:
         return True
     try:
-        _t = datetime.datetime.fromtimestamp(_ms / 1000.0, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S")
+        _oldest_dt = datetime.datetime.fromtimestamp(_ms / 1000.0, tz=datetime.timezone.utc)
+        _t = _oldest_dt.astimezone(tz_bj).strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
         return True
+    _reset_dt = parse_instant(reset_time, naive_tz=tz_bj or datetime.timezone(datetime.timedelta(hours=8)))
+    if _reset_dt is not None:
+        return _oldest_dt >= _reset_dt
     return _t >= str(reset_time)
 
 
@@ -612,13 +616,26 @@ def build_lifecycle_ledger():
               f"{', '.join(_purged_holdings[:8])}")
 
     # 清理早于起算基线 (reset_time) 的外部历史平仓单（防历史旧单粘滞污染）
-    if reset_time and reset_time > "2026-01-01 00:00:00":
+    _reset_dt = parse_instant(reset_time)
+    _floor_dt = parse_instant("2026-01-01 00:00:00")
+    _reset_active = bool(
+        reset_time and (
+            (_reset_dt is not None and _floor_dt is not None and _reset_dt > _floor_dt)
+            or (_reset_dt is None and str(reset_time) > "2026-01-01 00:00:00")
+        )
+    )
+    if _reset_active:
         cleaned_trades_map = {}
         purged_legacy_count = 0
         for tid, trade in trades_map.items():
             if trade.get("status") == "closed":
                 c_time = str(trade.get("close_time") or trade.get("time") or "")
-                if c_time and c_time < reset_time:
+                c_dt = parse_instant(c_time)
+                if c_dt is not None and _reset_dt is not None:
+                    if c_dt < _reset_dt:
+                        purged_legacy_count += 1
+                        continue
+                elif c_time and c_time < str(reset_time):
                     purged_legacy_count += 1
                     continue
             cleaned_trades_map[tid] = trade
@@ -626,10 +643,17 @@ def build_lifecycle_ledger():
             print(f"[sync_full_ledger] 清理早于起算基线 ({reset_time}) 的历史平仓 {purged_legacy_count} 条")
         trades_map = cleaned_trades_map
 
+    def _trade_sort_key(x):
+        is_holding = 1 if x.get("status") == "holding" else 0
+        ts_raw = x.get("close_time") or x.get("time") or x.get("open_time") or ""
+        dt = parse_instant(ts_raw)
+        epoch = dt.timestamp() if dt is not None else 0.0
+        return (is_holding, epoch, str(x.get("open_time") or ""))
+
     combined_trades = sorted(
         trades_map.values(),
-        key=lambda x: str(x.get("close_time") or x.get("time") or x.get("open_time") or ""),
-        reverse=True
+        key=_trade_sort_key,
+        reverse=True,
     )
 
     # 合并排序后将平仓证据旁车字段 join 回平仓行（放在此处以保持 build_okx_trade 纯净）

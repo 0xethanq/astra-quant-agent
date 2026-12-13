@@ -751,17 +751,75 @@ def resolve_profile(profile: dict[str, Any]) -> dict[str, Any]:
     return resolved
 
 
+def _get_en_trading_schema() -> tuple[str, str]:
+    """返回 `(READONLY_OUTPUT_SCHEMA_EN_TITLE, READONLY_OUTPUT_SCHEMA_EN)`；加载失败时返回空串。"""
+    for mod_name in ("scripts.ai_brain_trader", "ai_brain_trader"):
+        mod = sys.modules.get(mod_name)
+        if mod is None:
+            try:
+                mod = importlib.import_module(mod_name)
+            except Exception:
+                mod = None
+        if mod is not None:
+            return (
+                str(getattr(mod, "READONLY_OUTPUT_SCHEMA_EN_TITLE", "") or ""),
+                str(getattr(mod, "READONLY_OUTPUT_SCHEMA_EN", "") or ""),
+            )
+    return ("", "")
+
+
+def _is_english_trading_profile(profile: dict[str, Any] | None) -> bool:
+    if not isinstance(profile, dict):
+        return False
+    pid = str(profile.get("id") or "").strip().lower()
+    if pid.endswith("_en"):
+        return True
+    if str(profile.get("locale") or "").strip().lower().startswith("en"):
+        return True
+    en_title, _ = _get_en_trading_schema()
+    if en_title:
+        ts_mods = ((profile.get("pipelines") or {}).get("trading_system") or [])
+        if isinstance(ts_mods, list):
+            for mod in ts_mods:
+                if isinstance(mod, dict) and str(mod.get("title") or "") == en_title:
+                    return True
+    return False
+
+
+def _resolve_profile_base(base: str, profile: dict[str, Any] | None, pipeline: str) -> str:
+    """英文交易方案在传入默认中文基座 `SYSTEM_PROMPT` 时自动切换到英文只读 Schema 基座。"""
+    if pipeline != "trading_system" or not _is_english_trading_profile(profile):
+        return base
+    _, en_schema = _get_en_trading_schema()
+    if not en_schema.strip():
+        return base
+    zh_base = base_template_text("trading_system")
+    if not str(base or "").strip() or str(base).strip() == str(zh_base or "").strip():
+        return en_schema
+    return base
+
+
 def _canonical_locked_modules(pipeline: str) -> dict[str, str]:
-    """代码基座里**只读**模块的 `{标题: 逐字正文}`（当前 = 输出 JSON Schema）。
+    """代码基座里**只读**模块的 `{标题: 逐字正文}`（当前 = 中/英文输出 JSON Schema）。
 
     只读的判据是"由代码基座文本解析出来"，而不是方案里自称的 `locked` 字段 ——
     否则用户把任意模块标个 `locked` 就能免检。
     """
+    locked_map: dict[str, str] = {}
     text = base_template_text(pipeline)
-    if not str(text or "").strip():
-        return {}
-    return {str(m["title"]): str(m["content"])
-            for m in text_to_modules(text, "base", locked=True)}
+    if str(text or "").strip():
+        locked_map.update({
+            str(m["title"]): str(m["content"])
+            for m in text_to_modules(text, "base", locked=True)
+        })
+    if pipeline == "trading_system":
+        _, en_text = _get_en_trading_schema()
+        if en_text.strip():
+            locked_map.update({
+                str(m["title"]): str(m["content"])
+                for m in text_to_modules(en_text, "base", locked=True)
+            })
+    return locked_map
 
 
 def validate_profile(profile: dict[str, Any]) -> dict[str, Any]:
@@ -1099,7 +1157,12 @@ def render_variables(text: str, context: dict[str, Any] | None = None) -> str:
     """
     if context is None:
         return text or ""
-    values = {"timezone": "Asia/Shanghai", **context}
+    try:
+        from astra_backend.time_utils import get_business_timezone_name
+        _default_tz = get_business_timezone_name()
+    except Exception:
+        _default_tz = "UTC"
+    values = {"timezone": _default_tz, **context}
 
     def replace(match: re.Match) -> str:
         key = match.group(1)
@@ -1137,6 +1200,7 @@ def apply_module_layout(base: str, profile: dict[str, Any], pipeline: str, label
     Supports variable placeholders such as {{news_intelligence}}, {{trading_memory}},
     {{market_matrix}}, {{account_positions}}, etc.
     """
+    base = _resolve_profile_base(base, profile, pipeline)
     base_modules = base_template_modules(base, pipeline)
     layout = ((profile.get("pipelines") or {}).get(pipeline) if isinstance(profile.get("pipelines"), dict) else None)
     # 在渲染边界执行基座对齐，保证缺失登记的基座模块回插与内容同步
@@ -1194,7 +1258,7 @@ def apply_module_layout(base: str, profile: dict[str, Any], pipeline: str, label
 
 
 def pipeline_view(base: str, profile: dict[str, Any], pipeline: str) -> list[dict[str, Any]]:
-    return _tpl_pipeline_view(base, profile, pipeline,
+    return _tpl_pipeline_view(_resolve_profile_base(base, profile, pipeline), profile, pipeline,
                               max_template_chars=MAX_TEMPLATE_CHARS,
                               base_text_resolver=_base_text_resolver)
 

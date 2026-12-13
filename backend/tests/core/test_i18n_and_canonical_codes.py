@@ -109,6 +109,41 @@ class CanonicalLedgerCodesTests(unittest.TestCase):
         self.assertEqual(out[2]["exit_reason_code"], "inferred_tp")
         self.assertEqual(out[2]["duration_seconds"], 900)
 
+    def test_canonicalizes_short_codes_custom_strategy_and_heals_durations(self):
+        from datetime import datetime, timedelta, timezone
+        from scripts.ledger.canonical import canonicalize_ledger_rows
+
+        recent_open = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat(timespec="seconds")
+        rows = [
+            {
+                "inst": "BTC-USDT-SWAP",
+                "side": "b",
+                "status": "holding",
+                "strategy": "Breakout Grid v2",
+                "open_time": recent_open,
+                "duration_seconds": 5,
+            },
+            {
+                "inst": "ETH-USDT-SWAP",
+                "side": "s",
+                "status": "closed",
+                "strategy_code": "trend_short",
+                "open_time": "2026-10-01T08:00:00Z",
+                "close_time": "2026-10-01T08:45:00Z",
+                "duration_seconds": -99,
+            },
+        ]
+        out = canonicalize_ledger_rows(rows)
+        self.assertEqual(out[0]["side_code"], "long")
+        self.assertNotIn("strategy_code", out[0])
+        self.assertEqual(out[0]["strategy"], "Breakout Grid v2")
+        self.assertGreaterEqual(out[0]["duration_seconds"], 115)
+        self.assertLessEqual(out[0]["duration_seconds"], 130)
+
+        self.assertEqual(out[1]["side_code"], "short")
+        self.assertEqual(out[1]["strategy_code"], "trend_short")
+        self.assertEqual(out[1]["duration_seconds"], 2700)
+
 
 if __name__ == "__main__":
     unittest.main()

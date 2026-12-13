@@ -289,7 +289,7 @@ const channelCards = computed<ChannelCard[]>(() => [
   },
   {
     key: 'telegram',
-    title: 'Telegram Bot',
+    title: t('admin.notify.telegramTitle'),
     offTitle: t('admin.notify.telegramOff'),
     onTitle: t('admin.notify.telegramOn'),
     qqActions: false,
@@ -427,7 +427,7 @@ onBeforeUnmount(() => {
           <div class="fact">
             <span class="fact-label"><Radio :size="12" />{{ t('admin.notify.bandEnabled') }}</span>
             <span class="fact-value num" :class="enabledChannelsCount ? 'is-up' : ''">
-              {{ enabledChannelsCount }} / 6
+              {{ enabledChannelsCount }} / {{ channelCards.length }}
             </span>
             <span class="fact-foot">{{ t('admin.notify.channelsTitle') }}</span>
           </div>

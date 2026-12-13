@@ -86,6 +86,7 @@ class _Base(unittest.TestCase):
         s.manual_close_enabled = True
         s.okx_environment = "live"
         _patch("settings", s)
+        _patch("notification_env", return_value={})
 
         self.admin_auth = mock.Mock()
         self.admin_auth.has_users.return_value = True

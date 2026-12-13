@@ -21,6 +21,7 @@ import {
 } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useI18n } from '../composables/useI18n';
+import { setServerBusinessTimeZone } from '../utils/format';
 import { useTheme } from '../composables/useTheme';
 import { useLocalStorage } from '../composables/useLocalStorage';
 import { useUpdateNotice } from '../composables/useUpdateNotice';
@@ -84,6 +85,9 @@ async function refreshEngineBadge() {
     const data = await api('/api/v1/admin/control-plane/state');
     if (typeof data?.trading_paused === 'boolean') {
       tradingPaused.value = data.trading_paused;
+    }
+    if (typeof data?.timezone === 'string' && data.timezone.trim()) {
+      setServerBusinessTimeZone(data.timezone);
     }
   } catch {
     // Non-blocking header indicator

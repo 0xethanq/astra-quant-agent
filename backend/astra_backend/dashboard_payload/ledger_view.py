@@ -191,15 +191,33 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
             pass
 
     # Filter lifecycle trades past reset_time
+    reset_dt = parse_instant(reset_time_str)
+    reset_cmp = business_text(reset_time_str)
     valid_ledger_trades = []
     for t in ledger_trades:
-        # Check either close_time or open_time >= reset_time
-        c_time = business_text(t.get("close_time"))
-        o_time = business_text(t.get("open_time"))
-        t_time = business_text(t.get("time"))
-        reset_cmp = business_text(reset_time_str)
-        if (c_time and c_time >= reset_cmp) or (o_time and o_time >= reset_cmp) or (t_time and t_time >= reset_cmp) or t.get("status") == "holding":
+        if t.get("status") == "holding":
             valid_ledger_trades.append(t)
+            continue
+        # Check either close_time or open_time >= reset_time
+        c_raw, o_raw, t_raw = t.get("close_time"), t.get("open_time"), t.get("time")
+        c_dt = parse_instant(c_raw)
+        o_dt = parse_instant(o_raw)
+        t_dt = parse_instant(t_raw)
+        if reset_dt is not None:
+            if (c_dt is not None and c_dt >= reset_dt) or (o_dt is not None and o_dt >= reset_dt) or (t_dt is not None and t_dt >= reset_dt):
+                valid_ledger_trades.append(t)
+            elif c_dt is None and o_dt is None and t_dt is None:
+                c_time = business_text(c_raw)
+                o_time = business_text(o_raw)
+                t_time = business_text(t_raw)
+                if (c_time and c_time >= reset_cmp) or (o_time and o_time >= reset_cmp) or (t_time and t_time >= reset_cmp):
+                    valid_ledger_trades.append(t)
+        else:
+            c_time = business_text(c_raw)
+            o_time = business_text(o_raw)
+            t_time = business_text(t_raw)
+            if (c_time and c_time >= reset_cmp) or (o_time and o_time >= reset_cmp) or (t_time and t_time >= reset_cmp):
+                valid_ledger_trades.append(t)
 
     trades_table = valid_ledger_trades[:LEDGER_TRADES_MAX]
 

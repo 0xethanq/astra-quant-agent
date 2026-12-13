@@ -11,7 +11,7 @@ from threading import Event, Thread
 
 from astra_backend.config import resolve_data_dir
 from astra_backend.file_locks import NonBlockingFileLock
-from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, business_text, now_business, timezone_offset_label
+from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, business_text, now_business, parse_instant, timezone_offset_label
 from astra_gateway.channels import NotificationChannelAdapter
 from astra_gateway.publisher import DB_PATH
 from astra_gateway.scheduler import GatewayScheduler
@@ -110,8 +110,9 @@ def format_message(row: dict[str, object]) -> str:
     created = str(row.get("created_at", ""))
     if created.endswith("Z") or re.search(r"[+-]\d{2}:?\d{2}$", created):
         formatted = business_text(created)
+        parsed = parse_instant(created)
         if formatted:
-            created = f"{formatted} {timezone_offset_label()}"
+            created = f"{formatted} {timezone_offset_label(dt=parsed)}"
     elif "T" in created:
         created = created.replace("T", " ")[:19]
     title = sanitize_message_content(str(row.get("title", "")).strip())
