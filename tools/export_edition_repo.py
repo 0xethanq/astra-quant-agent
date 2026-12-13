@@ -183,9 +183,14 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 
 # AstraQuant · Gate Edition
 
-**Self-Hosted 24/7 Gate.io V4 USDT-M Perpetual AI Quant Workstation**
+**Self-hosted 24/7 Gate.io V4 USDT-M perpetuals AI quant terminal (`v1.0.2 GA`)**
 
-[English](README.en.md) · [简体中文](README.md) · [Live Demo]({site_url}/) · [20% Fee Rebate](https://www.gate.com/share/MCHDBKYF) · [TradeSkill CLI](https://tradeskill.si/en/exchanges/gate.html)
+[![Version](https://img.shields.io/badge/Version-v1.0.2_GA-FF5E2B?style=flat-square)]({site_url}/)
+[![Exchange](https://img.shields.io/badge/Exchange-Gate_V4_API-2354E6?style=flat-square)](https://www.gate.com/share/MCHDBKYF)
+[![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
+[![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
+
+**English** · [简体中文](README.md) · [Live Terminal]({site_url}/) · [3-Site Portal](https://astraquant.top/en/) · [20% Fee Rebate](https://www.gate.com/share/MCHDBKYF) · [TradeSkill CLI](https://tradeskill.si/en/exchanges/gate.html)
 
 </div>
 
@@ -193,46 +198,59 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 
 ## Overview
 
-**AstraQuant Gate Edition** is the dedicated single-venue distribution built specifically for **Gate.io V4 USDT-Settled Perpetual Futures** (`BTC_USDT`, `ETH_USDT`, `SOL_USDT`, ...):
+**AstraQuant Gate Edition** is a single-venue, self-hosted trading and operations terminal engineered natively for **Gate.io V4 USDT-Settled Perpetual Futures** (`BTC_USDT`, `ETH_USDT`, `SOL_USDT`, ...).
 
-- **Native Gate V4 Signed REST & Public Data**: HMAC-SHA512 request signing (`id_string` precision safe), Gate `contract_stats` derivatives telemetry, and 7-tier quantitative factor scoring.
-- **Independent Trigger SL/TP Protection**: Synthetic OCO lifecycle over Gate `/api/v4/futures/usdt/price_orders` with native amend, orphan-order sweep on `close_position`, and instant post-fill protective mounting.
-- **Zero Cross-Venue Leakage**: Clean standalone codebase targeting `api.gateio.ws` (Live) and `fx-api-testnet.gateio.ws` (Sandbox), with optional `ASTRA_STRICT_PROMO_MODE=1` clean mode.
+- **Native Gate V4 Signed REST & Market Stack**: HMAC-SHA512 request signing (`id_string` precision safe), `contract_stats` derivatives telemetry, and 7-tier microstructure factor scoring.
+- **V3 Multi-Playbook & 62 Fail-Closed Risk Guardrails**: Defaults to quant-first V3 multi-playbook routing (Zero-Token Idle + AI risk veto) and deterministic `quant_pure`, backed by a 6-tab Strategy Config (Workbench, Risk & Orders, Model Council, Prompts, Memory & Review, Windows & Jobs), conversational AI Assistant with Diff rollback, and 62 shared demo/live physical risk checks.
+- **Independent Trigger SL/TP Protection**: Synthetic OCO lifecycle over Gate `/api/v4/futures/usdt/price_orders` with native amend, post-fill protection mounting, and automatic orphan-order cleanup on close.
+- **2-Key Single-Venue Isolation**: Uses `API Key + Secret Key` only (no passphrase) targeting `api.gateio.ws` (Live) and `fx-api-testnet.gateio.ws` (Sandbox), plus optional `ASTRA_STRICT_PROMO_MODE=1` clean mode.
+
+---
 
 ## Quick Start
 
-Use the `tag` and `commit` from the [stable manifest](https://astraquant.top/updates/v1/gate/stable.json).
+Fetch the pinned `tag` and `commit` from the [Gate stable manifest](https://astraquant.top/updates/v1/gate/stable.json):
 
 ```bash
-TAG=vX.Y.Z
+TAG=v1.0.2
 COMMIT=full_commit_from_manifest
 git clone --branch "$TAG" --single-branch {repo_url}.git &&
   cd {repo_name} && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
+
 cp backend/env.example backend/.env
-# Set a unique ASTRA_ADMIN_TOKEN before startup.
-# Configure Gate API Key/Secret (2-key auth, no passphrase needed) + LLM key in backend/.env
+chmod 600 backend/.env
+# Set a unique ASTRA_ADMIN_TOKEN, LLM key, and Gate API Key + Secret (no passphrase) in backend/.env
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
 
-Prepare later upgrades on the host. [Stable release guide](backend/docs/STABLE_RELEASES.md)
+For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RELEASES.md).
 
-## Official Gate Invitation & Compliance Attribution
+---
 
-- **New Account 20% Fee Rebate**: Register via [gate.com/share/MCHDBKYF](https://www.gate.com/share/MCHDBKYF) (`MCHDBKYF`)
+## Gate Invitation & Opt-In Attribution
+
+- **Official 20% Fee Rebate**: Register an isolated bot account via [gate.com/share/MCHDBKYF](https://www.gate.com/share/MCHDBKYF) (code `MCHDBKYF`). Existing accounts work unchanged.
 - **Opt-In Channel Attribution**: Orders attach `X-Gate-Channel-Id` **only** when explicitly enabled by the operator and `ASTRA_GATE_CHANNEL_ID` is configured.
 
-## Sister Project: TradeSkill CLI & Illustrated Setup Guide
+---
 
-- **Gate CLI & Research Skills**: [TradeSkill Gate Hub](https://tradeskill.si/en/exchanges/gate.html) ([`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)) — Official keyless market intelligence & risk audit skills for Claude Code, Cursor, and Codex.
-- **Step-by-Step Setup & Rebate Walkthrough**: [24/7 Gate AI Trading Bot Guide](https://tradeskill.si/en/guides/astraquant-247-gate-ai-trading-bot.html) · [Rebate Calculator](https://tradeskill.si/en/rebates.html?venue=gate)
+## Sister Project: TradeSkill
+
+- **Gate CLI & Research Skills**: [TradeSkill Gate Hub](https://tradeskill.si/en/exchanges/gate.html) ([`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)) — Keyless market intelligence & risk audit skills for Claude Code, Cursor, and Codex.
+- **Deployment & Rebate Guide**: [Gate Edition Guide](https://tradeskill.si/en/guides/astraquant-247-gate-ai-trading-bot.html) · [Fee Rebate Calculator](https://tradeskill.si/en/rebates.html?venue=gate)
 """
     return f"""<div align="center">
 
 # AstraQuant · Gate 专版
 
-**自托管 7×24 Gate.io V4 USDT 永续合约 AI 量化决策与控制终端**
+**面向 Gate.io V4 USDT 永续合约的自托管 AI 量化决策与执行终端（`v1.0.2 GA`）**
 
-**简体中文** · [English](README.en.md) · [在线演示]({site_url}/) · [Gate 官方 20% 返佣通道](https://www.gatewebsite.com/share/MCHDBKYF) · [TradeSkill 技能库](https://tradeskill.si/exchanges/gate.html)
+[![Version](https://img.shields.io/badge/Version-v1.0.2_GA-FF5E2B?style=flat-square)]({site_url}/)
+[![Exchange](https://img.shields.io/badge/Exchange-Gate_V4_API-2354E6?style=flat-square)](https://www.gatewebsite.com/share/MCHDBKYF)
+[![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
+[![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
+
+**简体中文** · [English](README.en.md) · [实盘终端]({site_url}/) · [三站门户](https://astraquant.top/) · [20% 官方返佣](https://www.gatewebsite.com/share/MCHDBKYF) · [TradeSkill 技能库](https://tradeskill.si/exchanges/gate.html)
 
 </div>
 
@@ -240,38 +258,46 @@ Prepare later upgrades on the host. [Stable release guide](backend/docs/STABLE_R
 
 ## 核心特性
 
-**AstraQuant Gate 专版** 为 **Gate.io V4 USDT 本位永续合约**（`BTC_USDT`、`ETH_USDT`、`SOL_USDT` 等）独立打造，单所单一状态机零交叉污染：
+**AstraQuant Gate 专版** 为 **Gate.io V4 USDT 本位永续合约**（`BTC_USDT`、`ETH_USDT`、`SOL_USDT` 等）独立打包，单所隔离零状态混淆：
 
-- **Gate V4 原生签名与行情链路**：HMAC-SHA512 请求直签（严格优先读取 `id_string` 防大整数精度截断），原生集成 `contract_stats` 多空比/持仓量序列与 7 梯队量化因子。
-- **独立价格条件触发保护（Synthetic OCO）**：基于 Gate `/api/v4/futures/usdt/price_orders` 完整管理止盈止损双腿，支持原生 `amend`、市价入场成交后瞬时补挂保护以及平仓清孤儿挂单。
-- **双钥极简接入与合规严格模式**：Gate V4 仅需 `API Key + Secret Key`（无需 Passphrase）；支持 `ASTRA_STRICT_PROMO_MODE=1` 一键隐藏全部推广链接便于纯净截图演示。
+- **Gate V4 原生签名与行情链路**：HMAC-SHA512 请求直签（严格优先解析 `id_string` 防止大整数精度截断），原生集成 `contract_stats` 持仓量/多空比与 7 梯队微结构因子。
+- **V3 多 Playbook 与 62 项 Fail-Closed 物理风控**：默认启用 V3 多 Playbook 量化优先（Zero-Token Idle + AI 风险否决）与确定性 `quant_pure`，配套 6 标签策略中心（策略工作台/回测/影子沙箱、风控与委托、模型委员会、提示词、复盘记忆、时段任务）与 AI 助手 Diff 审批回滚。
+- **独立价格条件触发保护（Synthetic OCO）**：基于 `/api/v4/futures/usdt/price_orders` 管理止盈止损双腿，支持原生 `amend`、成交后瞬时补挂及平仓清理孤儿触发单。
+- **双钥极简接入与合规纯净模式**：仅需 `API Key + Secret Key`（无需 Passphrase），默认沙盒隔离；支持 `ASTRA_STRICT_PROMO_MODE=1` 一键隐藏推广区块。
+
+---
 
 ## 快速启动
 
-从 [稳定版清单](https://astraquant.top/updates/v1/gate/stable.json) 获取 `tag` 和 `commit`。
+从 [Gate 稳定版清单](https://astraquant.top/updates/v1/gate/stable.json) 获取锁定 `tag` 与 `commit`：
 
 ```bash
-TAG=vX.Y.Z
+TAG=v1.0.2
 COMMIT=清单中的完整提交SHA
 git clone --branch "$TAG" --single-branch {repo_url}.git &&
   cd {repo_name} && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
+
 cp backend/env.example backend/.env
-# 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN。
-# 编辑 backend/.env 填入 Gate 沙盒/实盘 API Key & Secret 与大模型配置
+chmod 600 backend/.env
+# 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN、LLM Key 与 Gate 双钥（无需 Passphrase）
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
 
-后续升级在宿主机准备。 [稳定版发布与宿主机升级](backend/docs/STABLE_RELEASES.md)
+宿主机升级流程见 [稳定版发布与宿主机升级](backend/docs/STABLE_RELEASES.md)。
 
-## Gate 官方邀请与自愿渠道归因说明
+---
 
-- **Gate 新户 20% 手续费返佣**：[gatewebsite.com/share/MCHDBKYF](https://www.gatewebsite.com/share/MCHDBKYF) · [国际站备用](https://www.gate.com/share/MCHDBKYF)（邀请码 `MCHDBKYF`）
-- **自愿渠道归因**：仅当管理员显式开启渠道归因且配置 `ASTRA_GATE_CHANNEL_ID` 时，写单请求头才附带 `X-Gate-Channel-Id`。
+## Gate 官方返佣与自愿渠道归因
 
-## 姊妹开源技能库：TradeSkill（AI IDE 技能 & 图解教程）
+- **20% 手续费返佣**：[gatewebsite.com/share/MCHDBKYF](https://www.gatewebsite.com/share/MCHDBKYF) · [国际站](https://www.gate.com/share/MCHDBKYF)（邀请码 `MCHDBKYF`），老账号可直接使用。
+- **自愿渠道归因**：仅当管理员显式开启且配置 `ASTRA_GATE_CHANNEL_ID` 时，写单请求头才附带 `X-Gate-Channel-Id`。
 
-- **Gate 免密投研与 CLI 技能**：[TradeSkill Gate 专区](https://tradeskill.si/exchanges/gate.html)（[`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)），支持直接在 Claude Code / Cursor / Codex 对话看盘与查风险。
-- **专版部署与 20% 返佣指南**：[7×24 Gate AI 量化终端指南](https://tradeskill.si/guides/astraquant-247-gate-ai-trading-bot.html) · [费率返佣计算器](https://tradeskill.si/rebates.html?venue=gate)
+---
+
+## 姊妹项目：TradeSkill
+
+- **Gate 免密投研与 CLI 技能**：[TradeSkill Gate 专区](https://tradeskill.si/exchanges/gate.html)（[`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)）—— 在 Claude Code、Cursor 与 Codex 内按需查行情与风险审计。
+- **专版部署与返佣文档**：[Gate 专版部署指南](https://tradeskill.si/guides/astraquant-247-gate-ai-trading-bot.html) · [手续费返佣计算器](https://tradeskill.si/rebates.html?venue=gate)
 """
 
 
@@ -398,9 +424,14 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 
 # AstraQuant · Binance Edition
 
-**Self-Hosted 24/7 Binance USDⓈ-M Perpetual AI Quant Workstation**
+**Self-hosted 24/7 Binance USDⓈ-M perpetuals AI quant terminal (`v1.0.2 GA`)**
 
-[English](README.en.md) · [简体中文](README.md) · [Live Demo]({site_url}/) · [Fee Rebate](https://accounts.binance.com/register?ref=1142479220) · [TradeSkill CLI](https://tradeskill.si/en/exchanges/binance.html)
+[![Version](https://img.shields.io/badge/Version-v1.0.2_GA-FF5E2B?style=flat-square)]({site_url}/)
+[![Exchange](https://img.shields.io/badge/Exchange-Binance_USDⓈ--M-F0B90B?style=flat-square)](https://accounts.binance.com/register?ref=1142479220)
+[![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
+[![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
+
+**English** · [简体中文](README.md) · [Live Terminal]({site_url}/) · [3-Site Portal](https://astraquant.top/en/) · [20% Fee Rebate](https://accounts.binance.com/register?ref=1142479220) · [TradeSkill CLI](https://tradeskill.si/en/exchanges/binance.html)
 
 </div>
 
@@ -408,46 +439,59 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 
 ## Overview
 
-**AstraQuant Binance Edition** is the dedicated single-venue distribution built specifically for **Binance USDⓈ-M Perpetual Futures** (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, ...):
+**AstraQuant Binance Edition** is a single-venue, self-hosted trading and operations terminal engineered natively for **Binance USDⓈ-M Perpetual Futures** (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, ...).
 
-- **Native Binance Futures REST & `/futures/data/*` Analytics**: HMAC-SHA256 request signing with base-asset decimal sizing (`ctVal = 1.0`), Demo (`demo-fapi.binance.com`), Legacy Testnet (`testnet.binancefuture.com`), and Live (`fapi.binance.com`), plus `/futures/data/*` open-interest, top-trader ratio, and taker-flow factors.
-- **2025+ Algo Order Service Conditional Protection**: Synthetic OCO SL/TP lifecycle routed over `/fapi/v1/algoOrder` & `/fapi/v1/openAlgoOrders` (`STOP_MARKET` / `TAKE_PROFIT_MARKET` / `closePosition`), keeping protective orders compliant after Binance's `-4120` conditional-order migration.
-- **Zero Cross-Venue Leakage**: Clean standalone codebase with 2-key setup (`API Key + Secret Key`, no passphrase) and optional `ASTRA_STRICT_PROMO_MODE=1` clean mode.
+- **Native Binance Futures REST & `/futures/data/*` Analytics**: HMAC-SHA256 signing with base-asset decimal sizing (`ctVal = 1.0`), Demo (`demo-fapi.binance.com`), Legacy Testnet (`testnet.binancefuture.com`), and Live (`fapi.binance.com`), plus open-interest, top-trader ratio, and taker-flow factors.
+- **V3 Multi-Playbook & 62 Fail-Closed Risk Guardrails**: Defaults to quant-first V3 multi-playbook routing (Zero-Token Idle + AI risk veto) and deterministic `quant_pure`, backed by a 6-tab Strategy Config (Workbench, Risk & Orders, Model Council, Prompts, Memory & Review, Windows & Jobs), conversational AI Assistant with Diff rollback, and 62 shared demo/live physical risk checks.
+- **Algo Order Service Protection**: Synthetic OCO SL/TP lifecycle routed over `/fapi/v1/algoOrder` & `/fapi/v1/openAlgoOrders` (`STOP_MARKET` / `TAKE_PROFIT_MARKET` / `closePosition`), fully aligned with Binance's `-4120` conditional-order migration.
+- **2-Key Single-Venue Isolation**: Uses `API Key + Secret Key` only (no passphrase) with optional `ASTRA_STRICT_PROMO_MODE=1` clean mode.
+
+---
 
 ## Quick Start
 
-Use the `tag` and `commit` from the [stable manifest](https://astraquant.top/updates/v1/binance/stable.json).
+Fetch the pinned `tag` and `commit` from the [Binance stable manifest](https://astraquant.top/updates/v1/binance/stable.json):
 
 ```bash
-TAG=vX.Y.Z
+TAG=v1.0.2
 COMMIT=full_commit_from_manifest
 git clone --branch "$TAG" --single-branch {repo_url}.git &&
   cd {repo_name} && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
+
 cp backend/env.example backend/.env
-# Set a unique ASTRA_ADMIN_TOKEN before startup.
-# Configure Binance Futures API Key/Secret (2-key auth, no passphrase needed) + LLM key in backend/.env
+chmod 600 backend/.env
+# Set a unique ASTRA_ADMIN_TOKEN, LLM key, and Binance Futures API Key + Secret in backend/.env
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
 
-Prepare later upgrades on the host. [Stable release guide](backend/docs/STABLE_RELEASES.md)
+For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RELEASES.md).
 
-## Official Binance Invitation & Compliance Attribution
+---
 
-- **Official Binance Fee Rebate**: Register via [accounts.binance.com/register?ref=1142479220](https://accounts.binance.com/register?ref=1142479220) (Referral ID `1142479220`)
+## Binance Invitation & Opt-In Attribution
+
+- **Official 20% Fee Rebate**: Register an isolated bot account via [accounts.binance.com/register?ref=1142479220](https://accounts.binance.com/register?ref=1142479220) (Referral ID `1142479220`). Existing accounts work unchanged.
 - **Opt-In Broker Prefix**: Client order IDs carry `x-{{code}}-...` (`<= 36` chars) **only** when explicitly enabled by the operator and `ASTRA_BINANCE_BROKER_ID` is configured.
 
-## Sister Project: TradeSkill CLI & Illustrated Setup Guide
+---
+
+## Sister Project: TradeSkill
 
 - **Binance CLI & Research Skills**: [TradeSkill Binance Hub](https://tradeskill.si/en/exchanges/binance.html) ([`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)) — Official keyless market signals, rankings & token audit skills for Claude Code, Cursor, and Codex.
-- **Step-by-Step Setup & Rebate Walkthrough**: [24/7 Binance USDⓈ-M Bot Guide](https://tradeskill.si/en/guides/astraquant-247-binance-ai-trading-bot.html) · [Rebate Calculator](https://tradeskill.si/en/rebates.html?venue=binance)
+- **Deployment & Rebate Guide**: [Binance Edition Guide](https://tradeskill.si/en/guides/astraquant-247-binance-ai-trading-bot.html) · [Fee Rebate Calculator](https://tradeskill.si/en/rebates.html?venue=binance)
 """
     return f"""<div align="center">
 
 # AstraQuant · 币安专版
 
-**自托管 7×24 币安 USDⓈ-M 永续合约 AI 量化决策与控制终端**
+**面向 Binance USDⓈ-M 永续合约的自托管 AI 量化决策与执行终端（`v1.0.2 GA`）**
 
-**简体中文** · [English](README.en.md) · [在线演示]({site_url}/) · [币安官方返佣注册](https://www.bsmkweb.net/register?ref=1142479220) · [TradeSkill 技能库](https://tradeskill.si/exchanges/binance.html)
+[![Version](https://img.shields.io/badge/Version-v1.0.2_GA-FF5E2B?style=flat-square)]({site_url}/)
+[![Exchange](https://img.shields.io/badge/Exchange-Binance_USDⓈ--M-F0B90B?style=flat-square)](https://www.bsmkweb.net/register?ref=1142479220)
+[![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
+[![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
+
+**简体中文** · [English](README.en.md) · [实盘终端]({site_url}/) · [三站门户](https://astraquant.top/) · [20% 官方返佣](https://www.bsmkweb.net/register?ref=1142479220) · [TradeSkill 技能库](https://tradeskill.si/exchanges/binance.html)
 
 </div>
 
@@ -455,38 +499,46 @@ Prepare later upgrades on the host. [Stable release guide](backend/docs/STABLE_R
 
 ## 核心特性
 
-**AstraQuant 币安专版** 为 **Binance USDⓈ-M 永续合约**（`BTCUSDT`、`ETHUSDT`、`SOLUSDT` 等）独立打造，单所单一状态机零交叉污染：
+**AstraQuant 币安专版** 为 **Binance USDⓈ-M 永续合约**（`BTCUSDT`、`ETHUSDT`、`SOLUSDT` 等）独立打包，单所隔离零状态混淆：
 
-- **币安原生签名与 `/futures/data/*` 合约分析链路**：HMAC-SHA256 请求直签与基础币数量模型（`ctVal = 1.0`），原生区分模拟盘（`demo-fapi.binance.com`）、旧测试网（`testnet.binancefuture.com`）与实盘（`fapi.binance.com`），并接入持仓量序列、大户多空比与主动吃单量化因子。
-- **Algo Order Service 条件触发保护（Synthetic OCO）**：基于 `/fapi/v1/algoOrder` 与 `/fapi/v1/openAlgoOrders` 管理 `STOP_MARKET` / `TAKE_PROFIT_MARKET` 止盈止损保护腿，完全适配币安 `-4120` 条件单迁移规范，支持平仓自动清孤儿算法挂单。
-- **双钥极简接入与合规严格模式**：币安仅需 `API Key + Secret Key`（无需 Passphrase）；支持 `ASTRA_STRICT_PROMO_MODE=1` 一键隐藏全部推广链接便于纯净截图演示。
+- **币安原生签名与 `/futures/data/*` 分析链路**：HMAC-SHA256 请求直签与基础币数量模型（`ctVal = 1.0`），原生区分模拟盘（`demo-fapi.binance.com`）、旧测试网（`testnet.binancefuture.com`）与实盘（`fapi.binance.com`），接入持仓量、大户多空比与主动吃单因子。
+- **V3 多 Playbook 与 62 项 Fail-Closed 物理风控**：默认启用 V3 多 Playbook 量化优先（Zero-Token Idle + AI 风险否决）与确定性 `quant_pure`，配套 6 标签策略中心（策略工作台/回测/影子沙箱、风控与委托、模型委员会、提示词、复盘记忆、时段任务）与 AI 助手 Diff 审批回滚。
+- **Algo Order Service 条件触发保护（Synthetic OCO）**：基于 `/fapi/v1/algoOrder` 与 `/fapi/v1/openAlgoOrders` 管理 `STOP_MARKET` / `TAKE_PROFIT_MARKET` 止盈止损双腿，适配币安 `-4120` 条件单迁移规范，平仓自动清孤儿算法挂单。
+- **双钥极简接入与合规纯净模式**：仅需 `API Key + Secret Key`（无需 Passphrase），默认模拟盘隔离；支持 `ASTRA_STRICT_PROMO_MODE=1` 一键隐藏推广区块。
+
+---
 
 ## 快速启动
 
-从 [稳定版清单](https://astraquant.top/updates/v1/binance/stable.json) 获取 `tag` 和 `commit`。
+从 [Binance 稳定版清单](https://astraquant.top/updates/v1/binance/stable.json) 获取锁定 `tag` 与 `commit`：
 
 ```bash
-TAG=vX.Y.Z
+TAG=v1.0.2
 COMMIT=清单中的完整提交SHA
 git clone --branch "$TAG" --single-branch {repo_url}.git &&
   cd {repo_name} && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
+
 cp backend/env.example backend/.env
-# 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN。
-# 编辑 backend/.env 填入币安模拟盘/实盘 API Key & Secret 与大模型配置
+chmod 600 backend/.env
+# 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN、LLM Key 与币安合约双钥（无需 Passphrase）
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
 
-后续升级在宿主机准备。 [稳定版发布与宿主机升级](backend/docs/STABLE_RELEASES.md)
+宿主机升级流程见 [稳定版发布与宿主机升级](backend/docs/STABLE_RELEASES.md)。
 
-## 币安官方邀请与自愿经纪商归因说明
+---
 
-- **币安新户手续费返佣**：[www.bsmkweb.net/register?ref=1142479220](https://www.bsmkweb.net/register?ref=1142479220) · [国际站备用](https://accounts.binance.com/register?ref=1142479220)（推荐码 `1142479220`）
-- **自愿经纪商编码**：仅当管理员显式开启渠道归因且配置 `ASTRA_BINANCE_BROKER_ID` 时，下单 `clientOrderId` 才生成 `x-{{code}}-...` 归因前缀。
+## 币安官方返佣与自愿经纪商归因
 
-## 姊妹开源技能库：TradeSkill（AI IDE 技能 & 图解教程）
+- **20% 手续费返佣**：[bsmkweb.net/register?ref=1142479220](https://www.bsmkweb.net/register?ref=1142479220) · [国际站](https://accounts.binance.com/register?ref=1142479220)（推荐码 `1142479220`），老账号可直接使用。
+- **自愿经纪商编码**：仅当管理员显式开启且配置 `ASTRA_BINANCE_BROKER_ID` 时，下单 `clientOrderId` 才生成 `x-{{code}}-...` 前缀。
 
-- **币安免密投研与 CLI 技能**：[TradeSkill Binance 专区](https://tradeskill.si/exchanges/binance.html)（[`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)），支持在 Claude Code / Cursor / Codex 一键调用行情信号与代币安全审计。
-- **专版部署与 20% 返佣指南**：[Binance 专版 7×24 量化指南](https://tradeskill.si/guides/astraquant-247-binance-ai-trading-bot.html) · [费率返佣计算器](https://tradeskill.si/rebates.html?venue=binance)
+---
+
+## 姊妹项目：TradeSkill
+
+- **币安免密投研与 CLI 技能**：[TradeSkill Binance 专区](https://tradeskill.si/exchanges/binance.html)（[`0xethanq/crypto-trading-skills`](https://github.com/0xethanq/crypto-trading-skills)）—— 在 Claude Code、Cursor 与 Codex 内按需调用行情信号与代币安全审计。
+- **专版部署与返佣文档**：[Binance 专版部署指南](https://tradeskill.si/guides/astraquant-247-binance-ai-trading-bot.html) · [手续费返佣计算器](https://tradeskill.si/rebates.html?venue=binance)
 """
 
 
