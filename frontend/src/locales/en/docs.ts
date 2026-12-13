@@ -23,7 +23,7 @@ export const enDocs = {
     overview: '1. Architecture & Core Workflow',
     dashboard: '2. Public Dashboard: Workstation & Audit',
     agent_console: '3. Admin Control: AI Assistant & Diff Rollback',
-    strategy_center: '4. Strategy Config: 48 Risk Guardrails, Smart Routing & Scale-Out',
+    strategy_center: '4. Strategy Config: Workbench, 62 Risk Guardrails & Scale-Out',
     llm_council: '5. LLM Connectivity & Multi-Seat Council',
     security_okx: '6. {api} Integration & DEMO / LIVE Isolation',
     notify_backup: '7. Notification Channels, Encrypted Backups & Recovery',
@@ -41,12 +41,12 @@ export const enDocs = {
     card1Pre: '',
     card1Post:
       'aggregates 15m/1H/4H moving-average structure, VWAP value-area deviation, CVD divergence, funding rates, and orderbook imbalance into structured context instead of blind naked-price prompting.',
-    card2Title: 'Single-Brain / Multi-Seat Council',
+    card2Title: 'V3 Multi-Playbook / Optional Council',
     card2Body:
-      'Runs low-latency primary inference every 15 minutes by default, or toggles on a multi-model Investment Council (Trend, Momentum, Quant, CIO arbitration) in Strategy Config for cross-examined verdicts.',
-    card3Title: 'Rigid Risk Guardrails & Scale-Out TP',
+      'Defaults to V3 multi-playbook quant-first routing (Zero-Token Idle on idle cycles + AI risk veto) and deterministic quant_pure, with an optional 4-seat Model Council.',
+    card3Title: '62 Risk Guardrails & Scale-Out TP',
     card3Body:
-      'Per-trade 1R risk budget, min R:R floor, leverage caps, daily loss circuit breakers, and DEMO/LIVE toggles are physically enforced in Python; enabling Scale-Out realizes TP1 automatically and trails SL to breakeven.',
+      'Per-trade 1R risk budget, min R:R floor, leverage caps, daily loss circuit breakers, and DEMO/LIVE isolation are enforced in Python; Scale-Out realizes TP1 automatically and trails SL to breakeven.',
     card4Title: 'Conversational AI Assistant Console',
     card4Pre: 'At',
     card4Post:
@@ -110,11 +110,11 @@ export const enDocs = {
       'Figure 6: AI Assistant (/admin/agent) — diagnostic tools, Diff proposal cards, one-click rollback, and live Strategy sidebar',
   },
   c4: {
-    heading: 'Strategy Config: 48 Risk Guardrails, Smart Routing & Scale-Out',
+    heading: 'Strategy Config: Workbench, 62 Risk Guardrails & Scale-Out',
     introPre: 'Under',
     introLabel: 'Strategy Config',
     introPost:
-      'both demo and live modes share the same saved risk parameters. Pausing new entries keeps existing stop-loss and take-profit guards active on open positions.',
+      '(6 tabs: Workbench, Risk & Orders, Council, Prompts, Memory & Review, Windows & Jobs), manage V3 playbooks, anti-overfitting replays (Deflated Sharpe / CSCV PBO & Shadow Runner), and 62 saved risk parameters shared across demo and live modes. Pausing entries keeps existing SL/TP guards active.',
     orderTitle: 'Order Routing Modes',
     orderLimitLabel: 'Limit',
     orderLimitBody: 'Places passive limit orders to minimize slippage; expires automatically if unfilled.',
@@ -140,9 +140,9 @@ export const enDocs = {
     balBody: '2x–5x leverage, 2% risk 1R, 20% margin cap, 2.0:1–3.5:1 R:R, 5% daily breaker, TP1 scale-out enabled.',
     aggTitle: 'Aggressive',
     aggBody: 'Up to 6x–9.9x leverage, 4.5% risk 1R, pyramiding enabled, 10% daily breaker for high-volatility trends.',
-    fig7Alt: 'Strategy Config five-tab control center',
+    fig7Alt: 'Strategy Config six-tab control center',
     fig7Caption:
-      'Figure 7: Strategy Config (/admin/strategy) — risk suites, smart routing, scale-out controls, and conflict validation',
+      'Figure 7: Strategy Config (/admin/strategy) — Workbench, 62 risk guardrails, smart routing, scale-out controls, and conflict audit',
   },
   c5: {
     heading: 'LLM Connectivity & Multi-Seat Council',

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * DocsView.vue · AstraQuant 系统文档与使用教程 (v9.2.0)
+ * DocsView.vue · AstraQuant 系统文档与使用教程 (v1.0.2 GA)
  * 包含：双轨工作台布局、左侧目录索引 (TOC) 与滚动高亮、图集放大预览灯箱，
- * 覆盖公开大屏、AI 助手控制台、5 标签策略配置、智能路由与分批止盈、安全隔离及部署排障。
+ * 覆盖公开大屏、AI 助手控制台、6 标签策略配置与工作台、智能路由与分批止盈、安全隔离及部署排障。
  */
 import { computed, ref, onMounted, onUnmounted, onBeforeUnmount, watch } from 'vue';
 import { editionState } from '../../config/edition';
@@ -264,9 +264,9 @@ onUnmounted(() => {
       <!-- Right Content Area -->
       <main class="min-w-0 flex-1 max-w-4xl space-y-12 pb-24">
         <!-- Chapter 01 -->
-        <section id="overview" class="space-y-4 pt-2 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 01</span>
+        <section id="overview" class="space-y-4 pt-2 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">01</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c1.heading') }}</h2>
           </div>
 
@@ -333,9 +333,9 @@ onUnmounted(() => {
         </section>
 
         <!-- Chapter 02 -->
-        <section id="dashboard" class="space-y-4 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 02</span>
+        <section id="dashboard" class="space-y-4 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">02</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c2.heading') }}</h2>
           </div>
 
@@ -411,9 +411,9 @@ onUnmounted(() => {
         </section>
 
         <!-- Chapter 03 -->
-        <section id="agent_console" class="space-y-4 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 03</span>
+        <section id="agent_console" class="space-y-4 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">03</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c3.heading') }}</h2>
           </div>
 
@@ -468,9 +468,9 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <section id="strategy_center" class="space-y-4 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 04</span>
+        <section id="strategy_center" class="space-y-4 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">04</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c4.heading') }}</h2>
           </div>
 
@@ -534,9 +534,9 @@ onUnmounted(() => {
         </section>
 
         <!-- Chapter 05 -->
-        <section id="llm_council" class="space-y-4 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 05</span>
+        <section id="llm_council" class="space-y-4 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">05</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c5.heading') }}</h2>
           </div>
 
@@ -553,9 +553,9 @@ onUnmounted(() => {
         </section>
 
         <!-- Chapter 06 -->
-        <section id="security_okx" class="space-y-4 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 06</span>
+        <section id="security_okx" class="space-y-4 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">06</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c6.heading', undefined, { api: editionState.api_label }) }}</h2>
           </div>
 
@@ -577,9 +577,9 @@ onUnmounted(() => {
         </section>
 
         <!-- Chapter 07 -->
-        <section id="notify_backup" class="space-y-4 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 07</span>
+        <section id="notify_backup" class="space-y-4 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">07</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c7.heading') }}</h2>
           </div>
 
@@ -591,9 +591,9 @@ onUnmounted(() => {
         </section>
 
         <!-- Chapter 08 -->
-        <section id="deployment" class="space-y-4 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 08</span>
+        <section id="deployment" class="space-y-4 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">08</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c8.heading') }}</h2>
           </div>
 
@@ -618,9 +618,9 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
         </section>
 
         <!-- Chapter 09 -->
-        <section id="license_rider" class="space-y-4 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 09</span>
+        <section id="license_rider" class="space-y-4 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">09</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c9.heading') }}</h2>
           </div>
 
@@ -632,9 +632,9 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
         </section>
 
         <!-- Chapter 10 -->
-        <section id="faq" class="space-y-4 scroll-mt-14">
-          <div class="flex items-center space-x-2">
-            <span class="dsh-pill font-mono font-bold text-3xs">CHAPTER 10</span>
+        <section id="faq" class="space-y-4 scroll-mt-16">
+          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+            <span class="dsh-pill font-mono font-bold text-3xs">10</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c10.heading') }}</h2>
           </div>
 

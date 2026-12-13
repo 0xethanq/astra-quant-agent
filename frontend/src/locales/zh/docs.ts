@@ -24,7 +24,7 @@ export const zhDocs = {
     overview: '1. 系统架构与核心工作流',
     dashboard: '2. 公开看板：实盘工作台与复盘审计',
     agent_console: '3. 后台控制：AI 助手与 Diff 回滚',
-    strategy_center: '4. 策略配置：48 项风控、智能委托与分批止盈',
+    strategy_center: '4. 策略配置：策略工作台、62 项风控与分批止盈',
     llm_council: '5. 模型连接与多席位决策协同',
     security_okx: '6. {api} 接入与 DEMO/LIVE 安全隔离',
     notify_backup: '7. 通知网关、自动备份与恢复排障',
@@ -42,12 +42,12 @@ export const zhDocs = {
     card1Pre: '',
     card1Post:
       '按 15m/1H/4H 维度聚合均线结构、VWAP 价值区偏离、CVD 背离、资金费率与盘口失衡深度，以结构化上下文交付给模型，不依赖模型盲看裸价。',
-    card2Title: '单模型主脑 / 多席位协同',
+    card2Title: 'V3 多 Playbook / 可选委员会',
     card2Body:
-      '默认使用低延迟主模型每 15 分钟推演决策，亦可在策略配置中一键启用模型委员会（宏观、技术、风控、CIO 终审）完成多视角交叉研判。',
-    card3Title: '风控参数与分批止盈',
+      '默认采用 V3 多 Playbook 量化优先（无候选时 Zero-Token Idle 零消耗，有候选时 AI 风险否决）与确定性 quant_pure，也可按需切换 4 席位模型委员会。',
+    card3Title: '62 项物理风控与分批止盈',
     card3Body:
-      '单笔 1R 预算、最小盈亏比、杠杆上下限、日亏熔断与 DEMO/LIVE 开关全部在 Python 执行层刚性校验；开启 Scale-Out 后可自动分批落袋 TP1 并将止损推至保本。',
+      '单笔 1R 预算、最小盈亏比、杠杆钳制、日亏熔断与 DEMO/LIVE 隔离全部在 Python 执行层刚性校验；开启 Scale-Out 后可自动分批落袋 TP1 并将止损推至保本。',
     card4Title: '对话式 AI 助手控制台',
     card4Pre: '在',
     card4Post:
@@ -103,11 +103,11 @@ export const zhDocs = {
     fig6Caption: '图 6：AI 助手控制台（/admin/agent）— 工具调用诊断、结构化配置 Diff 卡片、一键回滚与右侧策略状态栏',
   },
   c4: {
-    heading: '策略配置：48 项风控、智能委托与分批止盈',
+    heading: '策略配置：策略工作台、62 项风控与分批止盈',
     introPre: '在',
     introLabel: '策略配置',
     introPost:
-      '的「风控与委托」中，可编辑并预览 48 项风控参数。模拟盘与实盘读取同一套已保存策略参数；暂停开仓后，现有仓位的止损和止盈保护继续执行。',
+      '的 6 个标签页（策略工作台、风控与委托、模型委员会、提示词、复盘与记忆、时段与任务）中，可管理 V3 多 Playbook、多臂回测（含 Deflated Sharpe / CSCV PBO 与 Shadow Runner）以及模拟盘与实盘共用的 62 项风控参数；暂停开仓后，现有仓位的止损和止盈保护继续执行。',
     orderTitle: '委托路由模式 (Order Mode)',
     orderLimitLabel: '限价挂单',
     orderLimitBody: '以挂单为主降低滑点，超时未成交则自动撤单放弃本轮机会。',
@@ -131,8 +131,8 @@ export const zhDocs = {
     balBody: '2x~5x 杠杆，单笔 1R 2%，仓位上限 20%，2.0:1~3.5:1 R:R，日亏 5% 熔断，默认启用 TP1 分批锁利。',
     aggTitle: '激进 (aggressive)',
     aggBody: '最高 6x~9.9x 杠杆，单笔 1R 4.5%，允许顺势金字塔加仓，10% 日亏熔断，适合波动扩张行情。',
-    fig7Alt: '策略配置 5 标签控制面',
-    fig7Caption: '图 7：策略配置（/admin/strategy）— 预设风险套件、smart 智能路由、分批止盈开关与无冲突校验',
+    fig7Alt: '策略配置 6 标签控制面',
+    fig7Caption: '图 7：策略配置中心（/admin/strategy）— 策略工作台、62 项风控预设、smart 智能路由与分批止盈开关',
   },
   c5: {
     heading: '模型连接与多席位决策协同',
