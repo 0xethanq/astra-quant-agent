@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
-[![Version](https://img.shields.io/badge/Version-v1.0.1-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v1.0.2-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 
 > **版本代际说明**：此前 `v7.x–v9.5.0-beta` 统一归档为公开测试阶段版本，自 **`v1.0.1`**（原 v10 颠覆性重构主线）起正式进入 GA 正式版发布周期。
 
