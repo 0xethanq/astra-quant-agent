@@ -586,6 +586,17 @@ def admin_page(subpath: str = "", request: Request = None) -> Response:
 
 # Web 外壳路由（在主应用中最后挂载，优先级低于前序 API 路由）
 
+@router.get("/boot.js", include_in_schema=False)
+async def boot_js():
+    f = os.path.join(str(VUE_DIST), "boot.js")
+    if os.path.isfile(f):
+        return FileResponse(f, media_type="application/javascript", headers={"Cache-Control": "public, max-age=3600, s-maxage=86400"})
+    pf = os.path.join(str(REPO_ROOT), "frontend", "public", "boot.js")
+    if os.path.isfile(pf):
+        return FileResponse(pf, media_type="application/javascript", headers={"Cache-Control": "public, max-age=3600, s-maxage=86400"})
+    return Response(status_code=404)
+
+
 @router.get("/favicon.svg", include_in_schema=False)
 async def favicon_svg():
     f = os.path.join(str(VUE_DIST), "favicon.svg")

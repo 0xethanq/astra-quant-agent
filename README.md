@@ -4,7 +4,7 @@
 
 **Self-hosted OKX USDT-M perpetuals AI quant decision & execution terminal**
 
-[![Version](https://img.shields.io/badge/Version-v1.0.2_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v1.0.3_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![Exchange](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
@@ -122,7 +122,7 @@ Closed-Loop Control Plane (/admin/agent · /admin/strategy · /lab)
 Fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json):
 
 ```bash
-TAG=v1.0.2
+TAG=v1.0.3
 COMMIT=full_commit_from_manifest
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
