@@ -380,6 +380,7 @@ class UnifiedMemoryTests(unittest.TestCase):
         scope = {"Header": lambda **kw: None, "Any": object, "MemoryItemRequest": object,
                  "MemoryUpdateAllRequest": object, "HTTPException": HTTPError,
                  "refresh_settings": Mock(), "require_admin_header": Mock(return_value={}),
+                 "require_superadmin": Mock(return_value={}),
                  "audit_record": Mock()}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), scope)
         from types import SimpleNamespace

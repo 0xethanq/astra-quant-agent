@@ -12,13 +12,8 @@ ALLOWED_ENVIRONMENTS = {"demo", "live"}
 
 
 def _load_dotenv() -> dict[str, str]:
-    values: dict[str, str] = {}
-    path = ROOT / ".env"
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line: continue
-            key, value = line.split("=", 1); values[key.strip()] = value.strip().strip('"').strip("'")
+    from astra_backend.env_loader import parse_dotenv_file
+    values = parse_dotenv_file(ROOT / ".env", include_empty=True)
     try:
         from astra_gateway.secrets import load_secrets
         values.update(load_secrets())

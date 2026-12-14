@@ -1,6 +1,7 @@
 """Shared dependencies, context vars, and auth utilities for ASTRA backend."""
 from __future__ import annotations
 import hmac
+import ipaddress
 import json
 import os
 import sys
@@ -12,6 +13,8 @@ from contextvars import ContextVar
 from fastapi import HTTPException
 from astra_backend.config import settings, refresh_settings
 from astra_backend.admin_auth import AdminAuthStore
+from astra_backend.client_ip import client_ip as resolve_client_ip
+from astra_backend import login_guard
 from astra_backend.okx_client import OKXClient
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,6 +93,59 @@ def require_superadmin(x_astra_session: Any = None) -> dict[str, Any]:
     if user["role"] != "superadmin":
         raise HTTPException(status_code=403, detail="仅超级管理员可以执行此操作")
     return user
+
+
+def is_loopback_request(request: Any) -> bool:
+    """True only when the resolved real client IP is genuine loopback (never proxied internet)."""
+    if request is None:
+        return False
+    raw_peer = str(getattr(getattr(request, "client", None), "host", "") or "").strip().lower()
+    headers = getattr(request, "headers", None) or {}
+    xff = str(headers.get("x-forwarded-for", "") or "").strip()
+    x_real = str(headers.get("x-real-ip", "") or "").strip()
+    if raw_peer == "testclient":
+        if not xff and not x_real:
+            return True
+        candidate = xff.split(",")[-1].strip() if xff else x_real
+    else:
+        candidate = resolve_client_ip(request)
+    if not candidate or candidate == "unknown":
+        return False
+    try:
+        addr = ipaddress.ip_address(candidate)
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        return bool(addr.is_loopback)
+    except ValueError:
+        return False
+
+
+def verify_bootstrap_access(request: Any, x_astra_setup_token: str | None = None) -> None:
+    """Guard first-run unauthenticated bootstrap routes against remote takeover."""
+    if request is None:
+        return
+    ip = resolve_client_ip(request)
+    allowed, retry_after = login_guard.check(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="初始化尝试过于频繁，请稍后再试",
+            headers={"Retry-After": str(retry_after)},
+        )
+    login_guard.note_attempt(ip)
+    expected = (settings.setup_token or "").strip()
+    if expected:
+        supplied = str(x_astra_setup_token or "").strip()
+        if not supplied or not hmac.compare_digest(supplied, expected):
+            login_guard.note_failure(ip)
+            raise HTTPException(status_code=403, detail="需要有效的 X-Astra-Setup-Token 才能执行首次初始化")
+        return
+    if not is_loopback_request(request):
+        login_guard.note_failure(ip)
+        raise HTTPException(
+            status_code=403,
+            detail="首次部署初始化仅限本机回环访问，或请先设置 ASTRA_SETUP_TOKEN 并通过 X-Astra-Setup-Token 提交",
+        )
 
 
 def read_json(filename: str, default: Any) -> Any:

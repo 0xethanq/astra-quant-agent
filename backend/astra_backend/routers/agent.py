@@ -1,6 +1,7 @@
 """AI 策略运维指挥台（Agent）HTTP 与 SSE 流式路由。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import Any, AsyncIterator
@@ -130,6 +131,15 @@ def create_agent_session(
     return {"session": session}
 
 
+def _assert_session_access(session: dict[str, Any], actor: dict[str, Any]) -> None:
+    if str(actor.get("role") or "") == "superadmin":
+        return
+    owner = str(session.get("actor") or "").strip()
+    caller = str(actor.get("username") or "").strip()
+    if owner and caller != owner:
+        raise HTTPException(status_code=403, detail="无权访问或修改其他管理员的会话")
+
+
 @router.get("/api/v1/admin/agent/sessions/{session_id}")
 def get_agent_session_detail(
     session_id: str,
@@ -139,11 +149,12 @@ def get_agent_session_detail(
 ) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
     refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_admin_header(x_astra_admin_token, x_astra_session)
     _validate_session_id(session_id, locale=loc)
     session = _STORE.get_session(session_id)
     if not session:
         raise http_error(404, "agent.session_not_found", locale=loc)
+    _assert_session_access(session, actor)
     return {
         "session": session,
         "messages": _STORE.list_messages(session_id),
@@ -161,8 +172,12 @@ def update_agent_session_meta(
 ) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
     refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_admin_header(x_astra_admin_token, x_astra_session)
     _validate_session_id(session_id, locale=loc)
+    existing = _STORE.get_session(session_id)
+    if not existing:
+        raise http_error(404, "agent.session_not_found", locale=loc)
+    _assert_session_access(existing, actor)
     updated = _STORE.rename_session(session_id, title=payload.title, model_id=payload.model_id)
     if not updated:
         raise http_error(404, "agent.session_not_found", locale=loc)
@@ -178,8 +193,12 @@ def delete_agent_session(
 ) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
     refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_admin_header(x_astra_admin_token, x_astra_session)
     _validate_session_id(session_id, locale=loc)
+    existing = _STORE.get_session(session_id)
+    if not existing:
+        raise http_error(404, "agent.session_not_found", locale=loc)
+    _assert_session_access(existing, actor)
     if not _STORE.delete_session(session_id):
         raise http_error(404, "agent.session_not_found", locale=loc)
     return {"deleted": True, "session_id": session_id}
@@ -194,14 +213,20 @@ async def stream_agent_chat(
     accept_language: str | None = Header(default=None),
 ) -> StreamingResponse:
     loc = request_locale(accept_language=accept_language)
-    refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
-    _validate_session_id(session_id, locale=loc)
-    session = _STORE.get_session(session_id)
-    if not session:
-        raise http_error(404, "agent.session_not_found", locale=loc)
 
-    is_superadmin = str(actor.get("role") or "") in ("superadmin", "legacy")
+    def _prepare_chat():
+        refresh_settings()
+        _actor = require_admin_header(x_astra_admin_token, x_astra_session)
+        _validate_session_id(session_id, locale=loc)
+        _session = _STORE.get_session(session_id)
+        if not _session:
+            raise http_error(404, "agent.session_not_found", locale=loc)
+        _assert_session_access(_session, _actor)
+        return _actor, _session
+
+    actor, session = await asyncio.to_thread(_prepare_chat)
+
+    is_superadmin = str(actor.get("role") or "") == "superadmin"
     username = str(actor.get("username") or "admin")
 
     async def _sse_generator() -> AsyncIterator[str]:

@@ -20,9 +20,9 @@ ENV NODE_ENV=development \
     ASTRA_REPO_URL=${ASTRA_REPO_URL} \
     ASTRA_STRICT_PROMO_MODE=${ASTRA_STRICT_PROMO_MODE}
 
-# 先安装依赖利用 Docker 缓存层
+# 先安装依赖利用 Docker 缓存层（严格遵守 package-lock.json，不回退 npm install）
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --prefer-offline || npm install
+RUN npm ci --prefer-offline
 
 # 复制前端源码并构建
 COPY frontend/ ./
@@ -59,8 +59,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 # 安装 Python 后端核心依赖
 COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 # 从 Stage 1 复制已编译好的静态资源（FastAPI 会自动在 frontend/dist 挂载）
 COPY --from=frontend-builder /build/dist /app/frontend/dist
@@ -82,7 +81,7 @@ RUN groupadd -g 10001 astra && \
     useradd -u 10001 -g astra -m -s /bin/bash astra && \
     mkdir -p /app/backend/data /app/backend/logs /app/backend/backups && \
     chmod -R a+rX /app/backend /app/frontend/dist && \
-    chown -R astra:astra /app/backend/data /app/backend/logs /app/backend/backups /app/frontend/dist
+    chown -R astra:astra /app/backend/data /app/backend/logs /app/backend/backups
 
 # 入口脚本赋予可执行权限
 RUN chmod +x /app/backend/deploy/docker-entrypoint.sh

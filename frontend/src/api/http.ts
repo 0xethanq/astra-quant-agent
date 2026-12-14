@@ -82,6 +82,7 @@ export async function streamPost(
   body: unknown,
   onEvent: (event: Record<string, any>) => void,
   signal?: AbortSignal,
+  idleTimeoutMs = 120_000,
 ): Promise<void> {
   const auth = useAuthStore();
   let resp: Response;
@@ -142,24 +143,46 @@ export async function streamPost(
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (value) {
-      buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, '\n');
-      let boundary = buffer.indexOf('\n\n');
-      while (boundary !== -1) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        dispatchFrame(frame);
-        boundary = buffer.indexOf('\n\n');
+  const readWithIdleTimeout = (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+    if (!(idleTimeoutMs > 0)) return reader.read();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reader.cancel('sse_idle_timeout').catch(() => {});
+        reject(new HttpError(useI18n().t('common.networkRetry'), 408));
+      }, idleTimeoutMs);
+      reader.read().then(
+        (res) => { clearTimeout(timer); resolve(res); },
+        (err) => { clearTimeout(timer); reject(err); },
+      );
+    });
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await readWithIdleTimeout();
+      if (value) {
+        buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, '\n');
+        let boundary = buffer.indexOf('\n\n');
+        while (boundary !== -1) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          dispatchFrame(frame);
+          boundary = buffer.indexOf('\n\n');
+        }
+      }
+      if (done) {
+        buffer += decoder.decode().replace(/\r\n/g, '\n');
+        if (buffer.trim()) {
+          dispatchFrame(buffer);
+        }
+        break;
       }
     }
-    if (done) {
-      buffer += decoder.decode().replace(/\r\n/g, '\n');
-      if (buffer.trim()) {
-        dispatchFrame(buffer);
-      }
-      break;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* ignore */
     }
   }
 }

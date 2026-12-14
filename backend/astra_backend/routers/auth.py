@@ -8,8 +8,9 @@ from astra_backend.client_ip import client_ip as resolve_client_ip, user_agent a
 from astra_backend import login_guard
 from astra_backend.i18n import http_error, request_locale
 from astra_backend.dependencies import (
-    app_attr, get_auth_store, current_admin, require_superadmin,
+    app_attr, get_auth_store, current_admin, require_superadmin, verify_bootstrap_access,
 )
+from astra_backend.admin_auth import SESSION_SECONDS
 from astra_backend.schemas import (
     AdminLoginRequest,
     AdminCreateRequest,
@@ -23,16 +24,26 @@ router = APIRouter(tags=["auth"])
 
 @router.get("/api/v1/admin/auth/status")
 def admin_auth_status() -> dict[str, Any]:
-    return {"initialized": get_auth_store().has_users(), "mode": "account-password", "session_hours": 12}
+    return {
+        "initialized": get_auth_store().has_users(),
+        "mode": "account-password",
+        "session_hours": SESSION_SECONDS // 3600,
+    }
 
 
 @router.post("/api/v1/admin/auth/init")
-def admin_auth_init(request: Request, payload: AdminLoginRequest, accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+def admin_auth_init(
+    request: Request,
+    payload: AdminLoginRequest,
+    x_astra_setup_token: str | None = Header(default=None, alias="X-Astra-Setup-Token"),
+    accept_language: str | None = Header(default=None),
+) -> dict[str, Any]:
     """首次部署初始化：当且仅当数据库内没有任何管理员时，允许创建第一个超级管理员。"""
     loc = request_locale(request, accept_language=accept_language)
     auth_store = get_auth_store()
     if auth_store.has_users():
         raise http_error(403, "auth.already_initialized", locale=loc)
+    verify_bootstrap_access(request, x_astra_setup_token)
     ip = resolve_client_ip(request)
     ua = resolve_user_agent(request)
     rec_audit = app_attr("audit_record", audit_record)

@@ -146,32 +146,29 @@ class CleanSystemCachesTests(unittest.TestCase):
             issued.append((cmd, kwargs))
             return None
 
-        with patch.object(cd.subprocess, "run", fake_run):
+        with patch.object(cd.shutil, "which", return_value="/usr/bin/npm"), \
+                patch.object(cd.subprocess, "run", fake_run), \
+                patch.object(cd.os.path, "isdir", return_value=True), \
+                patch.object(cd.os, "scandir", return_value=[]):
             actions = cd.clean_system_caches()
-        self.assertEqual(len(issued), 2)
-        self.assertEqual(issued[0][0], "npm cache clean --force")
-        # ★ 越权收口：只清 /tmp 顶层、且只清本仓前缀
-        tmp_cmd = issued[1][0]
-        self.assertIn("-maxdepth 1", tmp_cmd)
-        self.assertIn("-name 'astra-*'", tmp_cmd)
-        self.assertNotIn("-delete", tmp_cmd.replace("-exec rm -rf {} +", ""))
+        self.assertEqual(len(issued), 1)
+        self.assertEqual(issued[0][0], ["/usr/bin/npm", "cache", "clean", "--force"])
+        self.assertFalse(issued[0][1].get("shell", False))
         self.assertEqual(actions, ["npm cache cleaned", "stale /tmp/astra-* entries cleared"])
 
     def test_subprocess_failure_for_each_step_is_swallowed(self):
-        with patch.object(cd.subprocess, "run", side_effect=OSError("no npm")):
+        with patch.object(cd.shutil, "which", return_value="/usr/bin/npm"), \
+                patch.object(cd.subprocess, "run", side_effect=OSError("no npm")), \
+                patch.object(cd.os.path, "isdir", return_value=True), \
+                patch.object(cd.os, "scandir", side_effect=OSError("no /tmp")):
             self.assertEqual(cd.clean_system_caches(), [])
 
     def test_one_step_failing_does_not_skip_the_other(self):
-        calls = []
-
-        def flaky(cmd, **kwargs):
-            calls.append(cmd)
-            if cmd.startswith("npm"):
-                raise OSError("npm missing")
-
-        with patch.object(cd.subprocess, "run", flaky):
+        with patch.object(cd.shutil, "which", return_value="/usr/bin/npm"), \
+                patch.object(cd.subprocess, "run", side_effect=OSError("npm missing")), \
+                patch.object(cd.os.path, "isdir", return_value=True), \
+                patch.object(cd.os, "scandir", return_value=[]):
             actions = cd.clean_system_caches()
-        self.assertEqual(len(calls), 2)
         self.assertEqual(actions, ["stale /tmp/astra-* entries cleared"])
 
 
@@ -213,7 +210,13 @@ class MainGuardTests(unittest.TestCase):
     def _run_guard(self, report):
         src = Path(cd.__file__).read_text(encoding="utf-8")
         tree = ast.parse(src)
-        node = next(n for n in tree.body if isinstance(n, ast.If) and n.lineno == 116)
+        node = next(
+            n for n in tree.body
+            if isinstance(n, ast.If)
+            and isinstance(n.test, ast.Compare)
+            and isinstance(n.test.left, ast.Name)
+            and n.test.left.id == "__name__"
+        )
         module = ast.Module(body=[node], type_ignores=[])
         ast.fix_missing_locations(module)
         buf = io.StringIO()

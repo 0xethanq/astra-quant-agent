@@ -44,7 +44,9 @@ if (-not (Test-Path $PoolFile)) {
     & $PythonExe -c "from scripts.instrument_pool import save_instruments, default_instruments_for; save_instruments(default_instruments_for())"
 }
 
-# 6. Launch Backend Engine
-Write-Host "✨ Launching AstraQuant on http://127.0.0.1:8080 ..." -ForegroundColor Green
+# 6. Launch Backend Engine (default loopback; set $env:ASTRA_HOST='0.0.0.0' explicitly if needed)
+$BindHost = if ($env:ASTRA_HOST) { $env:ASTRA_HOST } else { "127.0.0.1" }
+$BindPort = if ($env:ASTRA_PORT) { $env:ASTRA_PORT } else { "8080" }
+Write-Host "✨ Launching AstraQuant on http://${BindHost}:${BindPort} ..." -ForegroundColor Green
 Set-Location $AppDir
-& $PythonExe -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080
+& $PythonExe -m uvicorn astra_backend.app:app --host $BindHost --port $BindPort --no-proxy-headers --timeout-keep-alive 75

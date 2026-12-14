@@ -13,6 +13,7 @@ import shutil
 import glob
 import subprocess
 import datetime
+import time
 
 _BJ = datetime.timezone(datetime.timedelta(hours=8))
 
@@ -75,22 +76,36 @@ def clean_logs():
 
 def clean_system_caches():
     actions = []
-    # 1. Clean npm cache
-    try:
-        subprocess.run("npm cache clean --force", shell=True, capture_output=True, timeout=10)
-        actions.append("npm cache cleaned")
-    except Exception:
-        pass
+    # 1. Clean npm cache (shell=False)
+    npm_bin = shutil.which("npm")
+    if npm_bin:
+        try:
+            subprocess.run([npm_bin, "cache", "clean", "--force"], shell=False, capture_output=True, timeout=10)
+            actions.append("npm cache cleaned")
+        except Exception:
+            pass
 
-    # 2. Clean temporary files in /tmp older than 2 days
+    # 2. Clean temporary files in /tmp older than 2 days (pure Python, no shell=True)
     #    仅清理 /tmp 顶层匹配 astra-* 前缀的过期临时条目，
-    #    避免误删同用户下的其他程序临时文件（如 SSH agent socket 目录、
-    #    测试沙箱或其他工具运行期文件）；
-    #    -maxdepth 1 与前缀限定确保清理范围严格受控。
+    #    避免误删同用户下的其他程序临时文件。
     try:
-        subprocess.run("find /tmp -maxdepth 1 -name 'astra-*' -mtime +2 -exec rm -rf {} + 2>/dev/null",
-                       shell=True, capture_output=True, timeout=10)
-        actions.append("stale /tmp/astra-* entries cleared")
+        tmp_dir = "/tmp"
+        if os.path.isdir(tmp_dir):
+            cutoff = time.time() - 2 * 86400
+            for entry in os.scandir(tmp_dir):
+                if not entry.name.startswith("astra-"):
+                    continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                    if st.st_mtime >= cutoff:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        shutil.rmtree(entry.path, ignore_errors=True)
+                    else:
+                        os.unlink(entry.path)
+                except OSError:
+                    continue
+            actions.append("stale /tmp/astra-* entries cleared")
     except Exception:
         pass
 

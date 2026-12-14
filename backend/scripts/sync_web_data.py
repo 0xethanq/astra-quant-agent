@@ -275,12 +275,13 @@ def generate_trading_data():
             "ai_decision": ai_dec
         })
 
-    # 6. Recent Logs
+    # 6. Recent Logs (pure Python tail — no shell=True and cross-platform safe)
     logs = []
     if os.path.exists(LOG_FILE):
         try:
-            res = subprocess.run(f"tail -n 60 {LOG_FILE}", shell=True, capture_output=True, text=True)
-            logs = res.stdout.splitlines()
+            from collections import deque
+            with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as _lf:
+                logs = [line.rstrip("\r\n") for line in deque(_lf, maxlen=60)]
         except Exception:
             pass
 

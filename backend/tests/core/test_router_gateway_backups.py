@@ -633,7 +633,7 @@ class DownloadBackupTests(_BackupBase):
     def test_session_is_read_from_the_header(self):
         out = BT.download_backup_archive("b.tar.gz", x_astra_admin_token=None, x_astra_session="sess")
         self.assertIsInstance(out, FileResponse)
-        self.admin.assert_called_once_with(None, "sess")
+        self.super.assert_called_once_with("sess")
 
     def test_success_sets_attachment_headers_and_audits(self):
         out = BT.download_backup_archive("b.tar.gz", x_astra_admin_token="tok")

@@ -1,6 +1,7 @@
 """Circuit breaker engine: Black swan sentinel, daily loss limits, and stop cooldowns."""
 from __future__ import annotations
 import datetime
+from decimal import Decimal, InvalidOperation
 import json
 import os
 import time
@@ -27,10 +28,17 @@ LEDGER_JSON_FILE = DATA_DIR / "trading_ledger.json"
 STOP_COOLDOWN_FILE = DATA_DIR / "stop_cooldown.json"
 
 
+def _to_decimal(val: Any) -> Decimal:
+    try:
+        return Decimal(str(float(val or 0)))
+    except (TypeError, ValueError, InvalidOperation):
+        return Decimal("0")
+
+
 def ledger_daily_closed_pnl(ledger, environment_mode: str, today_str: str) -> float:
-    """按当前资金环境聚合当日已平仓盈亏（缺少环境标签或当前环境未知时保守计入）。"""
+    """按当前资金环境聚合当日已平仓盈亏（Decimal 精确累加；缺少环境标签或当前环境未知时保守计入）。"""
     want = str(environment_mode or "").strip().lower()
-    total = 0.0
+    total = Decimal("0")
     for t in ledger:
         try:
             if t.get("status") != "closed":
@@ -40,18 +48,22 @@ def ledger_daily_closed_pnl(ledger, environment_mode: str, today_str: str) -> fl
             row_env = str(t.get("environment") or "").strip().lower()
             if row_env and want and row_env != want:
                 continue
-            total += float(t.get("pnl", 0) or 0)
+            total += _to_decimal(t.get("pnl", 0))
         except (TypeError, ValueError):
             continue
-    return total
+    return float(total)
 
 
 def ledger_today_stats(ledger, environment_mode: str, today_str: str) -> Dict[str, Any]:
     """计算当日已实现盈亏与胜负统计（与 ledger_daily_closed_pnl 保持同一环境过滤与尘单口径）。"""
     want = str(environment_mode or "").strip().lower()
-    out = {"realized_gross": 0.0, "fees_paid": 0.0, "funding_paid": 0.0,
-           "net_realized": 0.0, "win_trades": 0, "loss_trades": 0, "win_rate": 0.0,
-           "source": "ledger"}
+    d_gross = Decimal("0")
+    d_fees = Decimal("0")
+    d_funding = Decimal("0")
+    d_net = Decimal("0")
+    win_trades = 0
+    loss_trades = 0
+    dust = Decimal("0.01")
     for t in ledger:
         try:
             if t.get("status") != "closed":
@@ -61,25 +73,31 @@ def ledger_today_stats(ledger, environment_mode: str, today_str: str) -> Dict[st
             row_env = str(t.get("environment") or "").strip().lower()
             if row_env and want and row_env != want:
                 continue
-            net = float(t.get("pnl", 0) or 0)
-            gross = float(t.get("gross_pnl", 0) or 0)
-            out["realized_gross"] += gross
-            out["fees_paid"] += float(t.get("fee", 0) or 0)
-            out["funding_paid"] += float(t.get("funding_fee", 0) or 0)
-            out["net_realized"] += net
-            if abs(net) < 0.01 and abs(gross) < 0.01:
+            net = _to_decimal(t.get("pnl", 0))
+            gross = _to_decimal(t.get("gross_pnl", 0))
+            d_gross += gross
+            d_fees += _to_decimal(t.get("fee", 0))
+            d_funding += _to_decimal(t.get("funding_fee", 0))
+            d_net += net
+            if abs(net) < dust and abs(gross) < dust:
                 continue
             if net > 0:
-                out["win_trades"] += 1
+                win_trades += 1
             elif net < 0:
-                out["loss_trades"] += 1
+                loss_trades += 1
         except (TypeError, ValueError):
             continue
-    closed_n = out["win_trades"] + out["loss_trades"]
-    out["win_rate"] = round(out["win_trades"] / closed_n * 100, 1) if closed_n else 0.0
-    for k in ("realized_gross", "fees_paid", "funding_paid", "net_realized"):
-        out[k] = round(out[k], 2)
-    return out
+    closed_n = win_trades + loss_trades
+    return {
+        "realized_gross": float(round(d_gross, 2)),
+        "fees_paid": float(round(d_fees, 2)),
+        "funding_paid": float(round(d_funding, 2)),
+        "net_realized": float(round(d_net, 2)),
+        "win_trades": win_trades,
+        "loss_trades": loss_trades,
+        "win_rate": round(win_trades / closed_n * 100, 1) if closed_n else 0.0,
+        "source": "ledger",
+    }
 
 
 def _read_stop_cooldowns_state() -> Tuple[Dict[str, Any], bool]:

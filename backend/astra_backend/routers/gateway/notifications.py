@@ -15,7 +15,7 @@ from astra_gateway.secrets import save_secrets
 from astra_backend.audit import record as audit_record
 from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.notifications import _env as notification_env, diagnose_channel, test_channel
-from astra_backend.dependencies import app_attr, require_admin_header, require_superadmin
+from astra_backend.dependencies import app_attr, is_loopback_request, require_admin_header, require_superadmin
 from astra_backend.schemas import NotificationConfigUpdate, QQOpenIDCaptureStartRequest, NotificationTestRequest, NotificationScheduleUpdate
 from astra_backend.schedule_store import load_schedule, save_schedule
 
@@ -373,8 +373,7 @@ def alertmanager_webhook_bridge(
         if not supplied or not hmac.compare_digest(supplied, expected_token):
             raise http_error(403, "notify.alertmanager_forbidden", locale=request_locale(request))
     else:
-        client_host = request.client.host if request.client else None
-        if not _is_internal_client_ip(client_host):
+        if not is_loopback_request(request):
             raise http_error(403, "notify.alertmanager_loopback", locale=request_locale(request))
 
     from astra_backend.ops_alerts import format_alertmanager_webhook

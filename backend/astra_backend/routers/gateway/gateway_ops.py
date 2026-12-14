@@ -64,7 +64,7 @@ def run_gateway_job(
 ) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
     refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_superadmin(x_astra_session)
     allowed_jobs = {
         "self_improvement": {
             "script": "self_improvement_engine.py",
@@ -173,12 +173,13 @@ def trading_session_config(
 def update_trading_session(
     payload: TradingSessionUpdate,
     x_astra_admin_token: str | None = Header(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
     accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     """交易时段配置写入：先按运行时相同口径归一化校验，再落盘（非法输入返回 400 且不写入）。"""
     loc = request_locale(accept_language=accept_language)
     refresh_settings()
-    require_admin_header(x_astra_admin_token)
+    require_superadmin(x_astra_session)
 
     if payload.mode_outside not in ("manage_only", "off"):
         raise http_error(400, "gateway.invalid_outside_mode", locale=loc, mode=payload.mode_outside)

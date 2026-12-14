@@ -89,7 +89,8 @@ class ControlPlaneOrderModeRequest(BaseModel):
 
 def _safe_auto_snapshot(title: str, description: str, actor: str) -> str:
     try:
-        stamp = datetime.now(_BJ).strftime("%m%d-%H%M%S")
+        from astra_backend.time_utils import get_business_timezone
+        stamp = datetime.now(get_business_timezone()).strftime("%m%d-%H%M%S")
         entry = archive_current_policy(
             name=f"{title}-{stamp}",
             description=description[:180],

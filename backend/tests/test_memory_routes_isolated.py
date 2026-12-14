@@ -80,11 +80,13 @@ class MemoryRouteTests(unittest.IsolatedAsyncioTestCase):
             return digest, s.hex(), 100
         self.start_patch(patch('astra_backend.admin_auth._hash_password', side_effect=fast_hash))
         self.store = AdminAuthStore(self.root / 'admin.db')
-        self.store.create_user('tester', 'SyntheticPassword123', 'admin')
+        self.store.create_user('tester', 'SyntheticPassword123', 'superadmin')
         self.token = self.store.login('tester', 'SyntheticPassword123')['session_token']
+        self.store.create_user('regular', 'SyntheticPassword456', 'admin')
+        self.admin_token = self.store.login('regular', 'SyntheticPassword456')['session_token']
         self.app = FastAPI()
         names = {'MemoryItemRequest', 'MemoryUpdateAllRequest',
-                 'require_admin_token', 'current_admin', 'require_admin_header',
+                 'require_admin_token', 'current_admin', 'require_admin_header', 'require_superadmin',
                  'admin_session_context', '_memory_service_call', 'get_admin_memory',
                  'add_admin_memory_item', 'delete_admin_memory_item',
                  'update_admin_memory_all', 'toggle_admin_memory_lesson',

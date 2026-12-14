@@ -178,8 +178,11 @@ class LlmCredentialRotationTests(unittest.TestCase):
             res = client.put("/api/v1/admin/config", headers=headers,
                              json={"llm_api_key": "sk-GLOBAL-NEW"})
             self.assertEqual(res.status_code, 200, res.text)
-            prov = next(p for p in self._raw()["providers"] if p["id"] == "gw")
-            self.assertEqual(prov["api_key"], "sk-GLOBAL-NEW", "全局改密钥未同步供应商（active_provider_id 幽灵键 Bug 复发）")
+            raw_prov = next(p for p in self._raw()["providers"] if p["id"] == "gw")
+            self.assertEqual(raw_prov.get("api_key"), "", "磁盘 llm_models.json 不得明文落盘 API Key")
+            self.assertEqual(raw_prov.get("credential_ref"), "secret:LLM_PROVIDER_KEY_gw")
+            resolved_prov = next(p for p in self.lm.init_llm_config()["providers"] if p["id"] == "gw")
+            self.assertEqual(resolved_prov["api_key"], "sk-GLOBAL-NEW", "全局改密钥未同步供应商（active_provider_id 幽灵键 Bug 复发）")
         finally:
             app_module.admin_auth = orig_auth
 

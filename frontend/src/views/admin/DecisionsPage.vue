@@ -9,6 +9,15 @@ import { useRovingTabs } from '../../composables/useRovingTabs';
 import { useApi } from '../../composables/useApi';
 import { fmtDateTime, fmtPct } from '../../utils/format';
 import {
+  LEVEL_RANK,
+  extractCriticalIssues,
+  logLevelTone as tone,
+  parseLogEntries as parseEntries,
+  type IssueItem,
+  type LogEntry,
+  type LogSource,
+} from '../../utils/logStreamParser';
+import {
   Terminal,
   RefreshCw,
   AlertCircle,
@@ -57,58 +66,10 @@ const hubTabs = computed(() => [
 /* ══════════════════════════════════════════════════
  * 1. 运行日志流 (Runtime Stream)
  * ══════════════════════════════════════════════════ */
-type LogSource = 'trader' | 'backend' | 'scheduler';
-
-interface LogEntry {
-  key: number;
-  time: string;
-  level: string;
-  msg: string;
-  extra: string[];
-  raw: string;
-}
-
 const activeLogTab = ref<LogSource>('trader');
 const entries = ref<LogEntry[]>([]);
 const logLoading = ref(false);
 const logError = ref('');
-
-const ENTRY_START = /^(\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]|(INFO|WARNING|ERROR|CRITICAL|DEBUG)[:\s])/;
-const TIME_RE = /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s*/;
-const LEVEL_RE = /^(INFO|WARNING|ERROR|CRITICAL|DEBUG)\b[:\s]*/;
-const LEVEL_RANK: Record<string, number> = { DEBUG: 0, INFO: 1, WARNING: 2, ERROR: 3, CRITICAL: 4 };
-
-function parseEntries(raw: string): LogEntry[] {
-  const groups: string[][] = [];
-  for (const line of raw.split('\n')) {
-    if (groups.length === 0 || ENTRY_START.test(line)) groups.push([line]);
-    else groups[groups.length - 1].push(line);
-  }
-  return groups.map((g, i) => {
-    const head = g[0] ?? '';
-    let rest = head;
-    let time = '';
-    let level = '';
-    const tm = rest.match(TIME_RE);
-    if (tm) {
-      time = tm[1];
-      rest = rest.slice(tm[0].length);
-    }
-    const lm = rest.match(LEVEL_RE);
-    if (lm) {
-      level = lm[1];
-      rest = rest.slice(lm[0].length);
-    }
-    return {
-      key: i,
-      time,
-      level,
-      msg: rest.trim() || head.trim(),
-      extra: g.slice(1).map((s) => s.trim()).filter(Boolean),
-      raw: g.join('\n'),
-    };
-  });
-}
 
 async function fetchLogStream(type: LogSource) {
   activeLogTab.value = type;
@@ -161,27 +122,9 @@ const filtered = computed(() => {
 
 const copyText = computed(() => filtered.value.map((e) => e.raw).join('\n'));
 
-function tone(level: string): string {
-  if (level === 'ERROR' || level === 'CRITICAL') return 'is-error';
-  if (level === 'WARNING') return 'is-warn';
-  if (level === 'DEBUG') return 'is-debug';
-  return '';
-}
-
 /* ══════════════════════════════════════════════════
  * 2. 系统报错汇总 (Error Center)
  * ══════════════════════════════════════════════════ */
-interface IssueItem {
-  key: string;
-  source: LogSource;
-  sourceName: string;
-  time: string;
-  level: string;
-  msg: string;
-  extra: string[];
-  raw: string;
-}
-
 const criticalIssues = ref<IssueItem[]>([]);
 const issuesLoading = ref(false);
 const issuesError = ref('');
@@ -209,21 +152,7 @@ async function fetchAllIssues() {
     function processSource(res: PromiseSettledResult<any>, source: LogSource, sourceName: string) {
       if (res.status === 'fulfilled') {
         const raw = res.value?.content || res.value?.lines?.join('\n') || '';
-        const parsed = parseEntries(raw);
-        for (const e of parsed) {
-          if (e.level === 'ERROR' || e.level === 'CRITICAL' || (LEVEL_RANK[e.level] ?? 0) >= 3) {
-            collected.push({
-              key: `${source}-${e.key}-${e.time}`,
-              source,
-              sourceName,
-              time: e.time,
-              level: e.level,
-              msg: e.msg,
-              extra: e.extra,
-              raw: e.raw,
-            });
-          }
-        }
+        collected.push(...extractCriticalIssues(raw, source, sourceName));
       }
     }
 

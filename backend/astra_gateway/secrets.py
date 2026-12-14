@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Mapping
 
 from cryptography.fernet import Fernet, InvalidToken
+from astra_backend.file_locks import file_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY_FILE = ROOT / "data" / ".astra_secret_key"
@@ -39,6 +40,17 @@ SECRET_KEYS = {
 }
 
 
+def _is_allowed_secret_key(key: str) -> bool:
+    return key in SECRET_KEYS or key.startswith(("LLM_PROVIDER_KEY_", "LLM_MODEL_KEY_"))
+
+
+def _effective_key_file(key_file: Path | None = None) -> Path:
+    if key_file is not None:
+        return key_file
+    override = os.getenv("ASTRA_SECRET_KEY_FILE", "").strip()
+    return Path(override) if override else KEY_FILE
+
+
 def _atomic_write(path: Path, content: bytes, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
@@ -55,12 +67,16 @@ def _atomic_write(path: Path, content: bytes, mode: int = 0o600) -> None:
             os.unlink(temp_path)
 
 
-def _fernet(create: bool = False) -> Fernet | None:
-    if not KEY_FILE.exists():
+def _fernet_at(key_file: Path, create: bool = False) -> Fernet | None:
+    if not key_file.exists():
         if not create:
             return None
-        _atomic_write(KEY_FILE, Fernet.generate_key())
-    return Fernet(KEY_FILE.read_bytes().strip())
+        _atomic_write(key_file, Fernet.generate_key())
+    return Fernet(key_file.read_bytes().strip())
+
+
+def _fernet(create: bool = False) -> Fernet | None:
+    return _fernet_at(_effective_key_file(), create=create)
 
 
 class SecretsStoreError(RuntimeError):
@@ -78,25 +94,51 @@ def _report_corrupt(reason: str) -> None:
               f"上一版密文备份可能在 {STORE_FILE}.bak", file=sys.stderr)
 
 
-def _decrypt_store(strict: bool) -> dict[str, str]:
-    """strict=False（读面）：损坏时告警并回退空 dict，保持既有 fail-soft 契约；
-    strict=True（写面 RMW 基底）：损坏即抛 SecretsStoreError，绝不以空库为底覆盖。"""
-    if not STORE_FILE.exists():
+def _decrypt_store_at(store_file: Path, key_file: Path, strict: bool) -> dict[str, str]:
+    if not store_file.exists():
         return {}
-    if not KEY_FILE.exists():
+    if not key_file.exists():
         if strict:
             raise SecretsStoreError("store 存在但 key 文件缺失，拒绝以空库覆盖")
         _report_corrupt("store 存在但 key 文件缺失")
         return {}
     try:
-        fernet = Fernet(KEY_FILE.read_bytes().strip())
-        payload = json.loads(fernet.decrypt(STORE_FILE.read_bytes()).decode("utf-8"))
+        fernet = Fernet(key_file.read_bytes().strip())
+        payload = json.loads(fernet.decrypt(store_file.read_bytes()).decode("utf-8"))
     except (InvalidToken, OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         if strict:
             raise SecretsStoreError(f"store/key 损坏无法解密: {exc}") from exc
         _report_corrupt(f"无法解密: {exc.__class__.__name__}")
         return {}
-    return {key: str(value) for key, value in payload.items() if key in SECRET_KEYS and value}
+    return {key: str(value) for key, value in payload.items() if _is_allowed_secret_key(key) and value}
+
+
+def _decrypt_store(strict: bool) -> dict[str, str]:
+    """strict=False（读面）：损坏时告警并回退空 dict，保持既有 fail-soft 契约；
+    strict=True（写面 RMW 基底）：损坏即抛 SecretsStoreError，绝不以空库为底覆盖。"""
+    return _decrypt_store_at(STORE_FILE, _effective_key_file(), strict=strict)
+
+
+def load_secrets_at(store_file: Path, key_file: Path) -> dict[str, str]:
+    return _decrypt_store_at(store_file, key_file, strict=False)
+
+
+def save_secrets_at(store_file: Path, key_file: Path, values: Mapping[str, str]) -> None:
+    global _CORRUPT_REPORTED
+    with file_lock(store_file):
+        current = _decrypt_store_at(store_file, key_file, strict=True)
+        current.update({key: value for key, value in values.items() if _is_allowed_secret_key(key) and value})
+        fernet = _fernet_at(key_file, create=True)
+        assert fernet is not None
+        if store_file.exists():
+            try:
+                shutil.copy2(store_file, store_file.with_name(store_file.name + ".bak"))
+                os.chmod(store_file.with_name(store_file.name + ".bak"), 0o600)
+            except OSError:
+                pass
+        ciphertext = fernet.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+        _atomic_write(store_file, ciphertext)
+        _CORRUPT_REPORTED = False
 
 
 def load_secrets() -> dict[str, str]:
@@ -114,26 +156,28 @@ def _backup_store_file() -> None:
 
 def save_secrets(values: Mapping[str, str]) -> None:
     global _CORRUPT_REPORTED
-    current = _decrypt_store(strict=True)  # 损坏 → 抛错拒写，现场保全
-    current.update({key: value for key, value in values.items() if key in SECRET_KEYS and value})
-    fernet = _fernet(True)
-    assert fernet is not None
-    _backup_store_file()
-    ciphertext = fernet.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8"))
-    _atomic_write(STORE_FILE, ciphertext)
-    _CORRUPT_REPORTED = False  # 写成功说明库恢复健康，重置告警位
+    with file_lock(STORE_FILE):
+        current = _decrypt_store(strict=True)  # 损坏 → 抛错拒写，现场保全
+        current.update({key: value for key, value in values.items() if _is_allowed_secret_key(key) and value})
+        fernet = _fernet(True)
+        assert fernet is not None
+        _backup_store_file()
+        ciphertext = fernet.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+        _atomic_write(STORE_FILE, ciphertext)
+        _CORRUPT_REPORTED = False  # 写成功说明库恢复健康，重置告警位
 
 
 def delete_secrets(keys: list[str] | tuple[str, ...] | set[str]) -> None:
-    current = _decrypt_store(strict=True)  # 同上：损坏拒做 RMW
-    for key in keys:
-        current.pop(str(key), None)
-        os.environ.pop(str(key), None)
-    fernet = _fernet(True)
-    assert fernet is not None
-    _backup_store_file()
-    ciphertext = fernet.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8"))
-    _atomic_write(STORE_FILE, ciphertext)
+    with file_lock(STORE_FILE):
+        current = _decrypt_store(strict=True)  # 同上：损坏拒做 RMW
+        for key in keys:
+            current.pop(str(key), None)
+            os.environ.pop(str(key), None)
+        fernet = _fernet(True)
+        assert fernet is not None
+        _backup_store_file()
+        ciphertext = fernet.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+        _atomic_write(STORE_FILE, ciphertext)
 
 
 def inject_into_environment() -> int:

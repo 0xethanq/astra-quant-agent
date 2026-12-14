@@ -166,12 +166,15 @@ async def lifespan(_: FastAPI):
         stop_gateway_supervisor()
 
 
+_ENABLE_OPENAPI = os.getenv("ASTRA_ENABLE_OPENAPI", "").strip().lower() in ("1", "true", "yes") or os.getenv("ASTRA_TESTING", "").strip() == "1"
+
 app = FastAPI(
     title=f"{APP_NAME} Standalone Backend",
     version=__version__,
     lifespan=lifespan,
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
+    docs_url="/api/docs" if _ENABLE_OPENAPI else None,
+    redoc_url="/api/redoc" if _ENABLE_OPENAPI else None,
+    openapi_url="/openapi.json" if _ENABLE_OPENAPI else None,
 )
 
 
@@ -196,6 +199,12 @@ async def admin_session_context(request: Request, call_next):
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob: https:; font-src 'self' data:; "
+            "connect-src 'self' https: wss:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
+        )
         return response
     finally:
         REQUEST_SESSION.reset(token)
@@ -235,7 +244,7 @@ def get_admin_memory(x_astra_admin_token: str | None = Header(default=None), x_a
 @app.post("/api/v1/admin/memory/toggle/{lesson_id}")
 def toggle_admin_memory_lesson(lesson_id: str, expected_version: str | None = None, x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_superadmin(x_astra_session)
     try:
         target = _memory_service_call("toggle_lesson", lesson_id, expected_version=expected_version)
         if not target:
@@ -257,7 +266,7 @@ def reset_admin_memory_lessons(expected_version: str | None = None, x_astra_admi
     最反直觉、也最危险的按钮形态。
     """
     refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_superadmin(x_astra_session)
     try:
         res = _memory_service_call("reset_all_lessons", expected_version=expected_version)
         audit_record("memory.reset_all", "success", {"actor": actor.get("username", "admin"), "count": len(res)})
@@ -271,7 +280,7 @@ def reset_admin_memory_lessons(expected_version: str | None = None, x_astra_admi
 @app.post("/api/v1/admin/memory")
 def add_admin_memory_item(payload: MemoryItemRequest, x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_superadmin(x_astra_session)
     result = _memory_service_call("admin_mutate", "add", texts=[payload.text], expected_version=payload.expected_version)
     audit_record("memory.item.add", "success", {"actor": actor.get("username", "admin")})
     return result
@@ -280,7 +289,7 @@ def add_admin_memory_item(payload: MemoryItemRequest, x_astra_admin_token: str |
 @app.delete("/api/v1/admin/memory/{index}")
 def delete_admin_memory_item(index: int, lesson_id: str | None = None, expected_version: str | None = None, x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_superadmin(x_astra_session)
     result = _memory_service_call("admin_mutate", "delete", index=index, lesson_id=lesson_id, expected_version=expected_version)
     audit_record("memory.item.delete", "success", {"actor": actor.get("username", "admin")})
     return result
@@ -289,7 +298,7 @@ def delete_admin_memory_item(index: int, lesson_id: str | None = None, expected_
 @app.put("/api/v1/admin/memory")
 def update_admin_memory_all(payload: MemoryUpdateAllRequest, x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_superadmin(x_astra_session)
     result = _memory_service_call("admin_mutate", "replace", texts=payload.items, expected_version=payload.expected_version)
     audit_record("memory.update_all", "success", {"actor": actor.get("username", "admin"), "count": len(result["items"])})
     return result

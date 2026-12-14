@@ -91,6 +91,8 @@ class DeleteGuardRouteTests(_Base):
         p.start(); self.addCleanup(p.stop)
         p2 = patch.object(self.risk, "require_admin_header", lambda *a, **k: {"username": "t"})
         p2.start(); self.addCleanup(p2.stop)
+        p2b = patch.object(self.risk, "require_superadmin", lambda *a, **k: {"username": "t", "role": "superadmin"})
+        p2b.start(); self.addCleanup(p2b.stop)
         p3 = patch.object(self.risk, "refresh_settings", lambda: None)
         p3.start(); self.addCleanup(p3.stop)
 

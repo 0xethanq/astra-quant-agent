@@ -106,8 +106,8 @@ router.onError((error) => {
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
-    // Try restore session from localStorage
-    auth.restoreSession()
+    // Try restore & validate session before entering protected admin views
+    await auth.restoreSession()
     if (!auth.isAuthenticated) {
       return { name: 'admin-login' }
     }

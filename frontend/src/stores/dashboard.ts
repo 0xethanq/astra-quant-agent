@@ -133,7 +133,8 @@ export const useDashboardStore = defineStore('dashboard', () => {
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null
     const timer = ac ? setTimeout(() => ac.abort(), 15000) : null
     try {
-      const resp = await fetch(`/api/all?_t=${Date.now()}`, {
+      const resp = await fetch('/api/all', {
+        cache: 'no-cache',
         ...(ac ? { signal: ac.signal } : {}),
       })
       if (!resp.ok) {

@@ -13,6 +13,8 @@ from typing import Any, Callable
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import ROOT, SCRIPTS_DIR
 
+from astra_backend.time_utils import get_business_timezone
+
 _BJ = timezone(timedelta(hours=8))
 _MAX_RUN_HISTORY = 30
 _LOCK = threading.Lock()
@@ -74,7 +76,7 @@ class JobAlreadyRunningError(RuntimeError):
 
 
 def _now_bj() -> str:
-    return datetime.now(_BJ).strftime("%Y-%m-%d %H:%M:%S")
+    return datetime.now(get_business_timezone()).isoformat(sep=" ", timespec="seconds")
 
 
 def _default_subprocess_runner(

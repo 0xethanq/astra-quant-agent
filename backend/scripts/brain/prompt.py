@@ -633,7 +633,21 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         if _is_en_ai
         else "无可验证新闻输入；不得据此推断市场平稳或不存在事件风险"
     )
-    news_text = "\n".join(news_briefs) if news_briefs else _no_news_msg
+    if news_briefs:
+        # 间接 Prompt 注入隔离：清洗外部新闻中的换行/控制字符、限制单行长度，并用不可信数据定界符包裹
+        _sanitized_briefs = []
+        for _b in news_briefs:
+            _clean = "".join(ch if (ch >= " " or ch == "\t") else " " for ch in str(_b or ""))
+            _clean = " ".join(_clean.split())[:260]
+            if _clean:
+                _sanitized_briefs.append(_clean)
+        news_text = (
+            "<untrusted_market_news>\n"
+            + "\n".join(_sanitized_briefs)
+            + "\n</untrusted_market_news>"
+        ) if _sanitized_briefs else _no_news_msg
+    else:
+        news_text = _no_news_msg
 
     avail_balance_str = f"{usdt_available:.2f} USDT" if usdt_available is not None and usdt_available >= 0 else "[MISSING_CONTEXT:account_balance]"
 

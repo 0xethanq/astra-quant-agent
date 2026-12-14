@@ -2,8 +2,23 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import threading
+
+from .env_loader import parse_dotenv_file
 
 ROOT = Path(__file__).resolve().parents[1]
+_SETTINGS_LOCK = threading.RLock()
+_DOTENV_MTIME_CACHE: dict[str, tuple[int, int]] = {}
+_SECRETS_CACHE_SIG: tuple[str, int, int] | None = None
+_SECRETS_CACHE_VALUES: dict[str, str] = {}
+
+
+def _file_sig(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
 
 
 def resolve_data_dir(root: Path = ROOT) -> Path:
@@ -12,34 +27,49 @@ def resolve_data_dir(root: Path = ROOT) -> Path:
     return Path(override) if override else (root / "data")
 
 
+def _cached_encrypted_secrets() -> dict[str, str]:
+    global _SECRETS_CACHE_SIG, _SECRETS_CACHE_VALUES
+    try:
+        from astra_gateway import secrets as gw_secrets
+        store_path = gw_secrets.STORE_FILE
+        sig = _file_sig(store_path)
+        key_sig = _file_sig(gw_secrets._effective_key_file())
+        full_sig = (str(store_path), sig[0] if sig else -1, (sig[1] if sig else -1) ^ (key_sig[0] if key_sig else 0))
+        if _SECRETS_CACHE_SIG == full_sig:
+            return dict(_SECRETS_CACHE_VALUES)
+        loaded = gw_secrets.load_secrets()
+        _SECRETS_CACHE_SIG = full_sig
+        _SECRETS_CACHE_VALUES = dict(loaded)
+        return dict(loaded)
+    except Exception:
+        return {}
+
+
 def load_encrypted_secrets() -> None:
     try:
-        from astra_gateway.secrets import inject_into_environment
-        inject_into_environment()
+        loaded = _cached_encrypted_secrets()
+        for key, value in loaded.items():
+            os.environ[key] = value
     except Exception:
         pass
 
 
-def load_dotenv(path: Path) -> None:
+def load_dotenv(path: Path, *, force: bool = False) -> None:
     if path.is_dir():
         raise IsADirectoryError(f"Expected a configuration file: {path}")
     if not path.exists():
+        _DOTENV_MTIME_CACHE.pop(str(path), None)
         return
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
+    sig = _file_sig(path)
+    cache_key = str(path)
+    if not force and sig is not None and _DOTENV_MTIME_CACHE.get(cache_key) == sig:
+        return
+    for key, value in parse_dotenv_file(path, include_empty=False).items():
         if key == "ASTRA_STANDALONE_GATEWAY" and os.getenv("ASTRA_CONTAINER_MANAGED_GATEWAY") == "1":
             continue
-        value = value.strip().strip('"').strip("'")
-        # 空值 = 未配置。env.example 里大量占位键（`ASTRA_DATA_DIR=` 等）若被写入
-        # os.environ，会**覆盖调用方显式传入的环境变量**（子进程沙箱就踩过：
-        # 父进程传了 ASTRA_DATA_DIR，子进程 load_dotenv 又把它清空 ⇒ 回退生产路径）。
-        if not value:
-            continue
         os.environ[key] = value
+    if sig is not None:
+        _DOTENV_MTIME_CACHE[cache_key] = sig
 
 
 load_dotenv(ROOT / ".env")
@@ -90,6 +120,11 @@ class Settings:
 
 
 def refresh_settings() -> Settings:
+    with _SETTINGS_LOCK:
+        return _refresh_settings_unlocked()
+
+
+def _refresh_settings_unlocked() -> Settings:
     load_dotenv(ROOT / ".env")
     load_encrypted_secrets()
     from .trading_settings import CONTROL_KEYS, config_path, load_into_environment
@@ -112,10 +147,7 @@ def refresh_settings() -> Settings:
     settings.okx_secret_key = selected.secret_key
     settings.okx_passphrase = selected.passphrase
     settings.venue_environment = selected.mode
-    try:
-        from astra_gateway.secrets import load_secrets
-        secret_values = load_secrets()
-    except Exception: secret_values = {}
+    secret_values = _cached_encrypted_secrets()
     effective = {**os.environ, **secret_values}
     vprefix = edition_spec.venue.upper()
     if edition_spec.venue == "okx":

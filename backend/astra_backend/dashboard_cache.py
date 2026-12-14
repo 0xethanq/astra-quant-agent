@@ -65,6 +65,7 @@ from astra_backend.dashboard_payload import read_json, read_text, read_text_line
 from scripts import okx_rest
 from scripts.instrument_pool import load_instruments
 from scripts.trader.entry_outcomes import with_entry_outcomes
+import logging
 import os
 import json
 import time
@@ -216,9 +217,11 @@ def persist_dashboard_cache(data):
     return _core_persist_dashboard_cache(DASHBOARD_CACHE_FILE, DATA_DIR, data)
 
 
+_DASHBOARD_LOGGER = logging.getLogger("astra.dashboard_cache")
 CACHE_DATA = load_persisted_dashboard_cache()
 LAST_CACHE_TIME = 0
 CACHE_LOCK = None
+_CYCLE_LOCK = threading.Lock()
 SYNC_EXECUTOR = ThreadPoolExecutor(max_workers=6, thread_name_prefix="dashboard_sync")
 _BG_WORKER_THREAD = None
 _BG_WORKER_RUNNING = False
@@ -230,8 +233,8 @@ def _dashboard_background_worker_loop():
     while _BG_WORKER_RUNNING:
         try:
             update_cache_cycle()
-        except Exception:
-            pass
+        except Exception as exc:
+            _DASHBOARD_LOGGER.warning("dashboard background refresh cycle failed: %s", exc)
         # Refresh every 2 seconds in background
         time.sleep(2.0)
 
@@ -309,6 +312,11 @@ def _load_cross_venue_data() -> dict:
 
 
 def update_cache_cycle():
+    with _CYCLE_LOCK:
+        _update_cache_cycle_unlocked()
+
+
+def _update_cache_cycle_unlocked():
     global CACHE_DATA, LAST_CACHE_TIME
     tz_beijing = get_business_timezone()
     now_bj = datetime.datetime.now(tz_beijing)
@@ -452,7 +460,7 @@ def update_cache_cycle():
         except Exception as _ts_exc:
             print(f"[KPI] warn 今日统计台账口径失败，回退 OKX bills: {_ts_exc}")
 
-    CACHE_DATA = _core_build_live_cache_payload(
+    new_data = _core_build_live_cache_payload(
         _load_cross_venue_data=_load_cross_venue_data, _load_multi_venue_portfolio=_load_multi_venue_portfolio, _load_portfolio_risk_data=_load_portfolio_risk_data,
         _today_stats_source=_today_stats_source, _trader_cycle_minutes=_trader_cycle_minutes, adaptive_cfg=adaptive_cfg,
         ai_history_list=ai_history_list, ai_last_prompt_text=ai_last_prompt_text, ai_memory_md_content=ai_memory_md_content,
@@ -475,45 +483,46 @@ def update_cache_cycle():
     )
     try:
         from scripts.ledger.canonical import canonicalize_ledger_rows, infer_side_code
-        for _pos in (CACHE_DATA.get("positions_summary") or {}).get("items") or []:
+        for _pos in (new_data.get("positions_summary") or {}).get("items") or []:
             if isinstance(_pos, dict):
                 _pos.setdefault("side_code", infer_side_code(_pos))
-        canonicalize_ledger_rows(CACHE_DATA.get("trades"))
+        canonicalize_ledger_rows(new_data.get("trades"))
     except Exception:
         pass
     try:
         from astra_backend.llm_manager import get_active_llm_runtime
         active_llm_info = get_active_llm_runtime()
-        CACHE_DATA["llm_runtime"] = {
+        new_data["llm_runtime"] = {
             "model": active_llm_info.get("model", ""),
             "provider_name": active_llm_info.get("provider_name", "Default"),
             "reasoning_effort": active_llm_info.get("reasoning_effort", "high"),
             "api_format": active_llm_info.get("api_format", "openai_chat"),
         }
     except Exception:
-        CACHE_DATA["llm_runtime"] = {
+        new_data["llm_runtime"] = {
             "model": os.getenv("LLM_MODEL", ""),
             "provider_name": "Default",
             "reasoning_effort": os.getenv("LLM_REASONING_EFFORT", "high"),
             "api_format": "openai_chat",
         }
     # 看板与决策侧统一口径，不再输出全市场宏观体制估算字段
-    CACHE_DATA.pop("market_regime", None)
+    new_data.pop("market_regime", None)
     _active_venue = _active_edition_venue()
     try:
         from scripts.okx_runtime import current_environment
         _okx_mode = str(current_environment().mode or "demo").lower()
         # 保持环境快照契约字段完整（单所专版下 is_mixed_environment 恒为 False）
-        CACHE_DATA["environment"] = _okx_mode
-        CACHE_DATA["venue_environments"] = {_active_venue: _okx_mode}
-        CACHE_DATA["is_mixed_environment"] = False
-        if isinstance(CACHE_DATA.get("account"), dict):
-            CACHE_DATA["account"]["environment"] = _okx_mode
+        new_data["environment"] = _okx_mode
+        new_data["venue_environments"] = {_active_venue: _okx_mode}
+        new_data["is_mixed_environment"] = False
+        if isinstance(new_data.get("account"), dict):
+            new_data["account"]["environment"] = _okx_mode
     except Exception:
-        CACHE_DATA["environment"] = "demo"
-        CACHE_DATA["venue_environments"] = {_active_venue: "demo"}
-        CACHE_DATA["is_mixed_environment"] = False
-    persist_dashboard_cache(CACHE_DATA)
+        new_data["environment"] = "demo"
+        new_data["venue_environments"] = {_active_venue: "demo"}
+        new_data["is_mixed_environment"] = False
+    CACHE_DATA = new_data
+    persist_dashboard_cache(new_data)
     LAST_CACHE_TIME = time.time()
 
 # 默认返回瘦身后的载荷并通过 _trimmed / _meta.omitted 留痕（完整载荷通过 /api/all?full=1 获取）

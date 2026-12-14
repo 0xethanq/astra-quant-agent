@@ -64,6 +64,8 @@ if [ "$(id -u)" = "0" ] && [ "${ASTRA_RUN_AS_ROOT:-0}" != "1" ]; then
     if command -v setpriv >/dev/null 2>&1; then
         exec setpriv --reuid=10001 --regid=10001 --clear-groups -- "$0" "$@"
     fi
+    echo "❌ [Entrypoint] setpriv is unavailable; refusing to continue as root (set ASTRA_RUN_AS_ROOT=1 to override)." >&2
+    exit 1
 fi
 
 # ---------------------------------------------------------------------------

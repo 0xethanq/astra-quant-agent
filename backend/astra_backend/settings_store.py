@@ -78,23 +78,14 @@ def trading_settings_path() -> Path:
 
 
 def _read_dotenv_keys(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
+    from astra_backend.env_loader import parse_dotenv_file
     try:
         resolved = path.resolve()
         if not resolved.is_file():
-            return values
-        for line in resolved.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or "=" not in stripped:
-                continue
-            key, val = stripped.split("=", 1)
-            key = key.strip()
-            val = val.strip().strip('"').strip("'")
-            if key and val != "":
-                values[key] = val
+            return {}
+        return parse_dotenv_file(resolved, include_empty=False)
     except OSError:
         return {}
-    return values
 
 
 def _save_trading_settings(updates: Mapping[str, str | None]) -> None:

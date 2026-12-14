@@ -299,10 +299,15 @@ def admin_instruments(x_astra_admin_token: str | None = Header(default=None), ac
 
 
 @router.post("/api/v1/admin/instruments")
-def add_admin_instrument(payload: InstrumentAddRequest, x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+def add_admin_instrument(
+    payload: InstrumentAddRequest,
+    x_astra_admin_token: str | None = Header(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
+) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
     refresh_settings()
-    require_admin_header(x_astra_admin_token)
+    require_superadmin(x_astra_session)
     edition = get_edition()
     inst_id = payload.inst_id.upper()
     if not inst_id.endswith(edition.symbol_suffix):
@@ -353,7 +358,7 @@ def delete_admin_instrument(
 ) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
     refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
+    require_superadmin(x_astra_session)
     inst_id = inst_id.upper()
     conf = ((payload.confirmation if payload else None) or confirmation or "").strip().upper()
     if conf != f"REMOVE {inst_id}":

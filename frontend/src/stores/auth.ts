@@ -69,7 +69,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function restoreSession() {
+  function restoreSession(): Promise<boolean> {
     let savedToken = localStorage.getItem(SESSION_TOKEN_KEY)
     let savedUser = localStorage.getItem(SESSION_USER_KEY)
 
@@ -102,8 +102,9 @@ export const useAuthStore = defineStore('auth', () => {
       } else {
         user.value = { username: 'admin', role: 'admin' }
       }
-      validateSession()
+      return validateSession()
     }
+    return Promise.resolve(false)
   }
 
   function logout() {

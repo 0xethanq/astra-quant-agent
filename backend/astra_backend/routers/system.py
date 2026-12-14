@@ -23,8 +23,9 @@ from astra_backend.notifications import _env as notification_env
 from astra_backend.dependencies import (
     ROOT, REPO_ROOT, DATA_DIR, SCRIPTS_DIR, STARTED_AT,
     app_attr, admin_auth, require_admin_header, require_superadmin, read_json,
-    resolve_backend_log_name, script_state,
+    resolve_backend_log_name, script_state, verify_bootstrap_access,
 )
+from astra_backend.admin_auth import SESSION_SECONDS
 from astra_backend.deployment_updates import official_repository, stable_update_status, valid_commit
 from astra_backend.schemas import AdminConfigUpdate, UpdateRequest, SystemSetupRequest
 from astra_backend.llm_manager import get_active_llm_runtime, init_llm_providers, save_llm_config
@@ -593,7 +594,7 @@ def admin_about(
         # 注册/返佣通道（后台「关于」页渲染成可复制入口）。
         # ⚠️ URL 走 settings（可被 *_INVITE_URL 覆盖，便于分发副本替换）。
         "channels": channels_map,
-        "security": {"authentication": "PBKDF2-SHA256 + server-side sessions", "session_hours": 12, "plugin_policy": "builtin-only", "prompt_transport": "python-direct"},
+        "security": {"authentication": "PBKDF2-SHA256 + server-side sessions", "session_hours": SESSION_SECONDS // 3600, "plugin_policy": "builtin-only", "prompt_transport": "python-direct"},
     }
 
 
@@ -608,13 +609,17 @@ def system_update_status() -> dict[str, Any]:
 @router.post("/api/v1/system/setup/apply")
 def system_setup_apply(
     payload: SystemSetupRequest,
+    request: Request = None,  # type: ignore[assignment]
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    x_astra_setup_token: str | None = Header(default=None, alias="X-Astra-Setup-Token"),
     accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    """极速部署开箱向导配置应用：若已有管理员账号，必须提供鉴权头；首次启动无需鉴权。"""
+    """极速部署开箱向导配置应用：已有管理员时要求超级管理员鉴权；首次启动仅限本机回环或有效 ASTRA_SETUP_TOKEN。"""
     if admin_auth.has_users():
-        require_admin_header(x_astra_admin_token, x_astra_session)
+        require_superadmin(x_astra_session)
+    else:
+        verify_bootstrap_access(request, x_astra_setup_token)
 
     edition = get_edition()
     env_updates: dict[str, str] = {}
@@ -634,20 +639,18 @@ def system_setup_apply(
         secret_updates[f"{prefix}SECRET_KEY"] = sk
     if pp and edition.requires_passphrase:
         secret_updates[f"{prefix}PASSPHRASE"] = pp
-    if secret_updates:
-        if edition.venue == "okx":
-            env_updates.update(secret_updates)
-        else:
-            app_attr("save_secrets", save_secrets)(secret_updates)
 
     if payload.llm_base_url:
         env_updates["LLM_BASE_URL"] = payload.llm_base_url.strip()
     if payload.llm_model:
         env_updates["LLM_MODEL"] = payload.llm_model.strip()
     if payload.llm_api_key:
-        env_updates["LLM_API_KEY"] = payload.llm_api_key.strip()
+        secret_updates["LLM_API_KEY"] = payload.llm_api_key.strip()
     if payload.llm_reasoning_effort:
         env_updates["LLM_REASONING_EFFORT"] = payload.llm_reasoning_effort.strip()
+
+    if secret_updates:
+        app_attr("save_secrets", save_secrets)(secret_updates)
 
     # 风控配置预设
     if payload.risk_profile == "conservative":
@@ -684,7 +687,6 @@ def system_setup_apply(
         update_initial_capital(float(payload.initial_capital))
 
     if payload.admin_password and len(payload.admin_password) >= 12:
-        env_updates["ASTRA_ADMIN_TOKEN"] = payload.admin_password.strip()
         if not admin_auth.has_users():
             try:
                 admin_auth.create_user("admin", payload.admin_password.strip(), role="superadmin")

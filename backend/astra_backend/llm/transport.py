@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from astra_backend.llm.capabilities import _detect_reasoning_type
 from astra_backend.llm.providers import _join_api_path
+from astra_backend.net_security import safe_llm_urlopen, validate_llm_url
 
 
 # Transient upstream faults (gateway route flaps, bot/rate shields, 5xx) must not
@@ -409,10 +410,15 @@ def _attempt_llm_call(
         api_path=cand.get("api_path", ""),
     )
 
+    try:
+        validate_llm_url(endpoint, resolve_dns=False)
+    except ValueError as exc:
+        raise _LLMHardError(f"LLM Endpoint 安全校验失败（模型 {cand['model']}）：{exc}") from exc
+
     t0 = time.perf_counter()
     req = urllib.request.Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=headers)
     try:
-        resp_handle = urllib.request.urlopen(req, timeout=effective_timeout)
+        resp_handle = safe_llm_urlopen(req, timeout=effective_timeout)
     except urllib.error.HTTPError as exc:
         err_b = ""
         try:
@@ -450,7 +456,7 @@ def _attempt_llm_call(
             if remaining <= 0:
                 raise _LLMTransientError("LLM 参数兼容重试超时", timed_out=True)
             try:
-                with urllib.request.urlopen(fb_req, timeout=remaining) as fb_resp:
+                with safe_llm_urlopen(fb_req, timeout=remaining) as fb_resp:
                     latency_ms = int((time.perf_counter() - t0) * 1000)
                     fb_json = json.loads(fb_resp.read().decode("utf-8", errors="replace"))
                 content, reasoning, usage = _parse_llm_response(cand.get("api_format", "openai_chat"), fb_json)

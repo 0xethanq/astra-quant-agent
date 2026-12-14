@@ -91,15 +91,53 @@ MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
 )
 
 
+import threading
+
+_STORE_INIT_LOCK = threading.Lock()
+_INITIALIZED_DB_KEYS: set[tuple[str, int]] = set()
+_STORE_SCHEMA_VERSION = 1
+
+
 class GatewayStore:
     def __init__(self, path: Path):
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as connection:
-            connection.executescript(SCHEMA)
-            self._ensure_columns(connection)
-            self._migrate_legacy_timestamps(connection)
-        self._secure_files()
+        resolved = str(self.path.resolve())
+        cache_key: tuple[str, int] | None = None
+        try:
+            if self.path.exists():
+                cache_key = (resolved, self.path.stat().st_ino)
+        except OSError:
+            cache_key = None
+        if cache_key and cache_key in _INITIALIZED_DB_KEYS:
+            return
+        with _STORE_INIT_LOCK:
+            try:
+                if self.path.exists():
+                    cache_key = (resolved, self.path.stat().st_ino)
+                    if cache_key in _INITIALIZED_DB_KEYS:
+                        return
+            except OSError:
+                pass
+            with self.connect() as connection:
+                version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                connection.executescript(SCHEMA)
+                self._ensure_columns(connection)
+                has_rows = any(
+                    connection.execute(f"SELECT 1 FROM {tbl} LIMIT 1").fetchone() is not None
+                    for tbl in ("events", "deliveries", "job_runs", "model_calls")
+                )
+                if version < _STORE_SCHEMA_VERSION:
+                    self._migrate_legacy_timestamps(connection)
+                    if has_rows:
+                        connection.execute(f"PRAGMA user_version = {_STORE_SCHEMA_VERSION}")
+                        version = _STORE_SCHEMA_VERSION
+            self._secure_files()
+            try:
+                if version >= _STORE_SCHEMA_VERSION and self.path.exists():
+                    _INITIALIZED_DB_KEYS.add((resolved, self.path.stat().st_ino))
+            except OSError:
+                pass
 
     @staticmethod
     def _migrate_legacy_timestamps(connection: sqlite3.Connection) -> None:

@@ -371,9 +371,13 @@ def backup_status(x_astra_admin_token: str | None = Header(default=None), accept
 
 
 @router.post("/api/v1/admin/backups/run")
-def run_backup(payload: BackupRequest, x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def run_backup(
+    payload: BackupRequest,
+    x_astra_admin_token: str | None = Header(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
     refresh_settings()
-    require_admin_header(x_astra_admin_token)
+    require_superadmin(x_astra_session)
     if payload.confirmation.strip().upper() != "BACKUP ASTRA":
         raise HTTPException(status_code=400, detail="确认短语必须精确为：BACKUP ASTRA")
     script = SCRIPTS_DIR / "nightly_backup_and_clean.py"
@@ -394,7 +398,7 @@ def download_backup_archive(
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> FileResponse:
     refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
+    require_superadmin(x_astra_session)
     if ".." in Path(filename).parts:
         raise HTTPException(status_code=400, detail="非法文件路径：不能包含 ..")
     clean_name = Path(filename).name

@@ -442,9 +442,17 @@ class AuxiliaryReadTests(_Sandbox, unittest.TestCase):
         self.assertEqual(self._run(balances=[])["logs"], [])
 
     def test_a_log_tail_failure_is_swallowed(self):
-        # ★ 第 280/281 行
-        (self.logs / "trading.log").write_text("x", encoding="utf-8")
-        with patch.object(swd.subprocess, "run", side_effect=OSError("no shell")):
+        # ★ 纯 Python 尾部读失败时同样静默降级为空列表（不抛异常）
+        log_path = self.logs / "trading.log"
+        log_path.write_text("x", encoding="utf-8")
+        real_open = open
+
+        def fail_log_open(path, *args, **kwargs):
+            if str(path) == str(log_path):
+                raise OSError("unreadable log")
+            return real_open(path, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=fail_log_open):
             out = self._run(balances=[])
         self.assertEqual(out["logs"], [])
 

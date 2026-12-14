@@ -16,7 +16,7 @@ function escapeHtml(raw: string): string {
 function sanitizeHref(rawHref: string): string {
   const trimmed = rawHref.trim()
   if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed
-  if (/^\/[^\s"'<>]*$/.test(trimmed)) return trimmed
+  if (/^\/(?!\/)[^\s"'<>]*$/.test(trimmed)) return trimmed
   return '#'
 }
 

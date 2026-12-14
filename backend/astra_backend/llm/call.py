@@ -29,6 +29,7 @@ from astra_backend.llm.transport import (
     _attempt_llm_call,
     build_request_spec,
 )
+from astra_backend.net_security import safe_llm_urlopen, validate_llm_url
 
 
 def _lookup_api_path(reload_config: Callable[[], Dict[str, Any]], base_url: str, model_id: str) -> str:
@@ -81,7 +82,9 @@ def fetch_remote_models(reload_config: Callable[[], Dict[str, Any]], get_active_
 
     if not api_key and provider_id:
         prov = next((p for p in config.get("providers", []) if p["id"] == provider_id), None)
-        if prov and prov.get("api_key"):
+        prov_url = str((prov or {}).get("base_url", "")).strip().rstrip("/")
+        # 仅当目标 URL 与该供应商已存 base_url 完全一致时才允许复用已存 API Key
+        if prov and prov.get("api_key") and prov_url == cleaned_url:
             api_key = prov.get("api_key")
 
     if not api_key:
@@ -115,7 +118,7 @@ def fetch_remote_models(reload_config: Callable[[], Dict[str, Any]], get_active_
         hdrs["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 AstraQuant/8.3"
         req = urllib.request.Request(ep, headers=hdrs)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with safe_llm_urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
                 raw_list = data.get("data") if isinstance(data, dict) and "data" in data else data.get("models", data if isinstance(data, list) else [])
                 if not isinstance(raw_list, list):
@@ -407,6 +410,18 @@ def test_llm_connection(reload_config: Callable[[], Dict[str, Any]],
             "recommendation": "请检查并填写正确的服务 Base URL，例如 https://api.openai.com/v1",
         }
 
+    try:
+        validate_llm_url(cleaned_url, resolve_dns=False)
+    except ValueError as exc:
+        return {
+            "ok": False,
+            "status_code": 0,
+            "latency_ms": 0,
+            "model": model,
+            "error": str(exc),
+            "recommendation": "请使用安全的 HTTPS 公共服务地址，或在自建私有模型场景下显式配置 ASTRA_LLM_ALLOW_PRIVATE_HOSTS",
+        }
+
     test_messages = [
         {"role": "user", "content": "Ping test for connection. Please respond with exactly the single word: PONG"}
     ]
@@ -431,7 +446,7 @@ def test_llm_connection(reload_config: Callable[[], Dict[str, Any]],
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with safe_llm_urlopen(req, timeout=timeout) as resp:
             latency_ms = int((time.perf_counter() - t0) * 1000)
             status_code = resp.getcode()
             body_bytes = resp.read()
@@ -498,7 +513,7 @@ def test_llm_connection(reload_config: Callable[[], Dict[str, Any]],
                 fb_payload = {"model": model, "messages": test_messages}
                 fb_req = urllib.request.Request(endpoint, data=json.dumps(fb_payload).encode("utf-8"), headers=headers)
                 t1 = time.perf_counter()
-                with urllib.request.urlopen(fb_req, timeout=timeout) as fb_resp:
+                with safe_llm_urlopen(fb_req, timeout=timeout) as fb_resp:
                     fb_latency = int((time.perf_counter() - t1) * 1000)
                     fb_body = fb_resp.read().decode("utf-8", errors="replace")
                     fb_json = json.loads(fb_body)

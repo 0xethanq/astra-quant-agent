@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 
 from .config import ROOT
 from .account_baseline import load_account_baseline, update_evolution_start_time
+from .time_utils import get_business_timezone
 
 EVOLUTION_CONFIG_FILE = ROOT / "data" / "evolution_config.json"
 BJ_TZ = timezone(timedelta(hours=8))
@@ -109,7 +110,7 @@ def save_evolution_config(payload: dict[str, Any]) -> dict[str, Any]:
         except Exception:
             pass
 
-    updated["updated_at"] = datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    updated["updated_at"] = datetime.now(get_business_timezone()).isoformat(sep=" ", timespec="seconds")
 
     with file_lock(EVOLUTION_CONFIG_FILE):
         EVOLUTION_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)

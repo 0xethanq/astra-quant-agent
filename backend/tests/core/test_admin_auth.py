@@ -468,27 +468,21 @@ class SetEnabledTests(_StoreBase):
 
 
 class ConnectionHandlingTests(_StoreBase):
-    def test_context_manager_commits_but_does_not_close(self):
-        """⚠️ 实测观察：`with self.connect() as connection:` 是 sqlite3 的**事务**上下文，
-        **退出时不关闭连接**（只 commit）。即长期运行的进程里每次调用都会留下一个
-        仍可用的连接，直到被 GC 回收。本用例按实际行为钉住，未擅自改生产代码。"""
+    def test_context_manager_commits_and_closes(self):
+        """`with self.connect() as connection:` 退出后必须提交并关闭底层连接，避免 FD 泄漏。"""
         created = []
-        original = AA.AdminAuthStore.connect
+        original_connect = AA.sqlite3.connect
 
-        def _spy(store_self):
-            connection = original(store_self)
-            created.append(connection)
-            return connection
+        def _spy(*args, **kwargs):
+            conn = original_connect(*args, **kwargs)
+            created.append(conn)
+            return conn
 
-        with mock.patch.object(AA.AdminAuthStore, "connect", _spy):
+        with mock.patch.object(AA.sqlite3, "connect", side_effect=_spy):
             self.store.has_users()
         self.assertEqual(len(created), 1)
-        try:
+        with self.assertRaises(sqlite3.ProgrammingError):
             created[0].execute("SELECT 1")
-            still_usable = True
-        except sqlite3.ProgrammingError:
-            still_usable = False
-        self.assertTrue(still_usable, "连接在 with 之后仍然可用 ⇒ 确实没被关闭")
 
 
 if __name__ == "__main__":

@@ -354,6 +354,9 @@ class MemoryRouteTests(_Base):
         self.admin = self._start(mock.patch.object(
             A, "require_admin_header",
             return_value={"id": 1, "username": "alice", "role": "admin"}))
+        self.super = self._start(mock.patch.object(
+            A, "require_superadmin",
+            return_value={"id": 1, "username": "alice", "role": "superadmin"}))
         self.audit = self._start(mock.patch.object(A, "audit_record"))
         self.service = self._start(mock.patch.object(A, "_memory_service_call"))
 
@@ -432,7 +435,7 @@ class MemoryRouteTests(_Base):
         self.assertIn("心法切换失败", ctx.exception.detail)
 
     def test_toggle_uses_the_username_or_falls_back_to_admin(self):
-        self.admin.return_value = {}
+        self.super.return_value = {}
         self.service.side_effect = lambda name, *a, **k: (
             {"id": "l", "enabled": True} if name == "toggle_lesson" else [])
         A.toggle_admin_memory_lesson("l")
@@ -505,12 +508,12 @@ class MemoryRouteTests(_Base):
                      lambda: A.reset_admin_memory_lessons(),
                      lambda: A.toggle_admin_memory_lesson("l")):
             with self.subTest(call=call):
-                self.admin.reset_mock()
+                self.super.reset_mock()
                 self.service.side_effect = None
                 self.service.return_value = {"items": [], "id": "l", "enabled": True}
                 self.audit.reset_mock()
                 call()
-                self.admin.assert_called_once()
+                self.super.assert_called_once()
 
 
 class MemoryPayloadValidationTests(unittest.TestCase):

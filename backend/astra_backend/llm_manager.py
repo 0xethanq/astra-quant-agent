@@ -71,6 +71,7 @@ from astra_backend.llm.store import (
     init_llm_config as _store_init_llm_config,
     load_llm_config as _store_load_llm_config,
     resolve_model_runtime as _store_resolve_model_runtime,
+    save_llm_config_encrypted as _store_save_llm_config_encrypted,
 )
 
 _BJ = timezone(timedelta(hours=8))
@@ -94,7 +95,7 @@ init_llm_providers = init_llm_config
 def save_llm_config(config: Dict[str, Any]) -> None:
     """唯一配置写入口：调用时解析 LLM_CONFIG_FILE 模块全局，测试沙箱 patch 必然生效。"""
     with file_lock(LLM_CONFIG_FILE):
-        _atomic_write_json(LLM_CONFIG_FILE, config)
+        _store_save_llm_config_encrypted(LLM_CONFIG_FILE, config)
 
 
 def load_llm_config(mask_keys: bool = True) -> Dict[str, Any]:
@@ -122,7 +123,8 @@ def record_failover_event(entry: Dict[str, Any]) -> None:
             except Exception:
                 events = []
         entry["ts"] = int(time.time())
-        entry["time_str"] = datetime.fromtimestamp(entry["ts"], _BJ).isoformat(sep=" ", timespec="seconds")
+        from astra_backend.time_utils import get_business_timezone
+        entry["time_str"] = datetime.fromtimestamp(entry["ts"], get_business_timezone()).isoformat(sep=" ", timespec="seconds")
         events.insert(0, entry)
         _atomic_write_json(FAILOVER_EVENTS_FILE, events[:200])
     except Exception:

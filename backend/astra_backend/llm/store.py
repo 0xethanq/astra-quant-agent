@@ -41,6 +41,113 @@ from astra_backend.llm.store_normalize import (
 )
 
 
+def _llm_vault_paths(config_file: Path) -> tuple[Path, Path]:
+    from astra_gateway import secrets as gw_secrets
+    data_dir = config_file.parent
+    store_file = data_dir / "astra_secrets.enc"
+    if store_file.resolve() == gw_secrets.STORE_FILE.resolve():
+        key_file = gw_secrets._effective_key_file()
+    else:
+        key_file = data_dir / ".astra_secret_key"
+    return store_file, key_file
+
+
+def _safe_secret_slug(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(raw or "").strip())
+    return cleaned[:80] or "default"
+
+
+def _hydrate_llm_secrets(config_file: Path, data: Dict[str, Any]) -> Dict[str, Any]:
+    """Resolve ``credential_ref: secret:LLM_*`` back into in-memory ``api_key`` fields."""
+    if not isinstance(data, dict):
+        return data
+    try:
+        from astra_gateway.secrets import load_secrets_at
+        store_file, key_file = _llm_vault_paths(config_file)
+        vault = load_secrets_at(store_file, key_file)
+    except Exception:
+        vault = {}
+    if not vault:
+        return data
+
+    def _resolve_item(item: Any) -> None:
+        if not isinstance(item, dict):
+            return
+        if item.get("api_key"):
+            return
+        ref = str(item.get("credential_ref") or "").strip()
+        if ref.startswith("secret:"):
+            key_name = ref[len("secret:"):]
+            if vault.get(key_name):
+                item["api_key"] = vault[key_name]
+
+    for prov in data.get("providers") or []:
+        _resolve_item(prov)
+        for model in (prov.get("models") or []) if isinstance(prov, dict) else []:
+            _resolve_item(model)
+    for model in data.get("models") or []:
+        _resolve_item(model)
+    return data
+
+
+def save_llm_config_encrypted(config_file: Path, config: Dict[str, Any]) -> None:
+    """Persist ``llm_models.json`` without plaintext API keys (keys go to Fernet vault)."""
+    disk_copy = copy.deepcopy(config)
+    secret_updates: Dict[str, str] = {}
+    provider_keys: Dict[str, str] = {}
+
+    for prov in disk_copy.get("providers") or []:
+        if not isinstance(prov, dict):
+            continue
+        pid = _safe_secret_slug(str(prov.get("id") or "custom"))
+        raw_key = str(prov.get("api_key") or "").strip()
+        if raw_key:
+            secret_name = f"LLM_PROVIDER_KEY_{pid}"
+            secret_updates[secret_name] = raw_key
+            provider_keys[str(prov.get("id") or "")] = raw_key
+            prov["credential_ref"] = f"secret:{secret_name}"
+            prov["api_key"] = ""
+        for model in prov.get("models") or []:
+            if not isinstance(model, dict):
+                continue
+            m_key = str(model.get("api_key") or "").strip()
+            if m_key:
+                if m_key == raw_key and raw_key:
+                    model["credential_ref"] = f"secret:LLM_PROVIDER_KEY_{pid}"
+                else:
+                    mid = _safe_secret_slug(f"{pid}_{model.get('id') or 'model'}")
+                    secret_name = f"LLM_MODEL_KEY_{mid}"
+                    secret_updates[secret_name] = m_key
+                    model["credential_ref"] = f"secret:{secret_name}"
+                model["api_key"] = ""
+
+    for model in disk_copy.get("models") or []:
+        if not isinstance(model, dict):
+            continue
+        m_key = str(model.get("api_key") or "").strip()
+        if m_key:
+            pid_raw = str(model.get("provider_id") or "")
+            if pid_raw and provider_keys.get(pid_raw) == m_key:
+                model["credential_ref"] = f"secret:LLM_PROVIDER_KEY_{_safe_secret_slug(pid_raw)}"
+            else:
+                mid = _safe_secret_slug(str(model.get("id") or "model"))
+                secret_name = f"LLM_MODEL_KEY_{mid}"
+                secret_updates[secret_name] = m_key
+                model["credential_ref"] = f"secret:{secret_name}"
+            model["api_key"] = ""
+
+    if secret_updates:
+        try:
+            from astra_gateway.secrets import save_secrets_at
+            store_file, key_file = _llm_vault_paths(config_file)
+            save_secrets_at(store_file, key_file, secret_updates)
+        except ImportError:
+            # 当 astra_gateway.secrets 不可用（如最小隔离单测）时优雅回退原配置字典
+            disk_copy = copy.deepcopy(config)
+
+    _atomic_write_json(config_file, disk_copy)
+
+
 def init_llm_config(config_file: Path) -> Dict[str, Any]:
     """Load or initialize clean, user-centric model configuration with multi-provider support."""
     from ..config import settings
@@ -51,7 +158,7 @@ def init_llm_config(config_file: Path) -> Dict[str, Any]:
             with open(config_file, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
                 if isinstance(loaded, dict):
-                    data = loaded
+                    data = _hydrate_llm_secrets(config_file, loaded)
         except Exception:
             data = {}
 
@@ -196,7 +303,7 @@ def init_llm_config(config_file: Path) -> Dict[str, Any]:
         MAX_FALLBACK_MODELS=MAX_FALLBACK_MODELS,
         MAX_REQUEST_ATTEMPTS=MAX_REQUEST_ATTEMPTS,
         MIN_REQUEST_ATTEMPTS=MIN_REQUEST_ATTEMPTS,
-        _atomic_write_json=_atomic_write_json,
+        _atomic_write_json=save_llm_config_encrypted,
         active_effort=active_effort,
         active_m_id=active_m_id,
         active_pid=active_pid,
@@ -462,7 +569,7 @@ def activate_provider_model(config_file: Path, reload_config: Callable[[], Dict[
     if thinking_timeout is not None:
         timeout_val = max(5.0, min(float(thinking_timeout), 1800.0))
         config["thinking_timeout"] = timeout_val
-    _atomic_write_json(config_file, config)
+    save_llm_config_encrypted(config_file, config)
 
     # Sync to .env and secrets
     (base_url, api_key) = resolve_effective_endpoint(
@@ -551,7 +658,7 @@ def update_llm_settings(config_file: Path, reload_config: Callable[[], Dict[str,
             raise ValueError(f"回退模型最多 {MAX_FALLBACK_MODELS} 个，避免整轮推演超时")
         config["fallback_model_ids"] = cleaned
 
-    _atomic_write_json(config_file, config)
+    save_llm_config_encrypted(config_file, config)
     if env_values:
         update_env(env_values)
         refresh_settings()
@@ -652,7 +759,7 @@ def upsert_model(config_file: Path, reload_config: Callable[[], Dict[str, Any]],
         except Exception:
             pass
 
-    _atomic_write_json(config_file, config)
+    save_llm_config_encrypted(config_file, config)
     return {
         "model_id": mid,
         "name": name,
@@ -725,7 +832,7 @@ def delete_model(config_file: Path, reload_config: Callable[[], Dict[str, Any]],
         return False
 
     config["models"] = filtered
-    _atomic_write_json(config_file, config)
+    save_llm_config_encrypted(config_file, config)
     return True
 
 
@@ -826,7 +933,7 @@ def upsert_provider(config_file: Path, reload_config: Callable[[], Dict[str, Any
             except Exception:
                 pass
 
-    _atomic_write_json(config_file, config)
+    save_llm_config_encrypted(config_file, config)
     return {"id": pid, "name": name, "base_url": base_url}
 
 
@@ -841,7 +948,7 @@ def toggle_provider(config_file: Path, reload_config: Callable[[], Dict[str, Any
         p["enabled"] = not p.get("enabled", False)
     else:
         p["enabled"] = bool(enabled)
-    _atomic_write_json(config_file, config)
+    save_llm_config_encrypted(config_file, config)
     return {"id": provider_id, "enabled": p["enabled"]}
 
 
@@ -859,7 +966,7 @@ def clear_provider_models(config_file: Path, reload_config: Callable[[], Dict[st
         )
     p["models"] = []
     config["models"] = [m for m in config.get("models", []) if m.get("provider_id") != provider_id]
-    _atomic_write_json(config_file, config)
+    save_llm_config_encrypted(config_file, config)
     return True
 
 
@@ -884,5 +991,5 @@ def delete_provider(config_file: Path, reload_config: Callable[[], Dict[str, Any
     config["models"] = [
         m for m in config.get("models", []) if m.get("provider_id") != provider_id
     ]
-    _atomic_write_json(config_file, config)
+    save_llm_config_encrypted(config_file, config)
     return True

@@ -1,5 +1,6 @@
 """Password-based administrator accounts and server-side sessions."""
 from __future__ import annotations
+from contextlib import contextmanager
 import hashlib
 import hmac
 import os
@@ -19,6 +20,7 @@ DB_PATH = Path(os.environ["ASTRA_ADMIN_DB"]) if os.environ.get("ASTRA_ADMIN_DB")
 BJ_TZ = timezone(timedelta(hours=8))
 PBKDF2_ITERATIONS = 600_000
 SESSION_SECONDS = int(os.getenv("ASTRA_SESSION_SECONDS", str(7 * 24 * 60 * 60)))
+LAST_SEEN_THROTTLE_SECONDS = 60  # 高频轮询 60s 内免重复 fsync 写库
 USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{2,31}$")
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -89,11 +91,19 @@ class AdminAuthStore:
                 raise
         os.chmod(self.path, 0o600)
 
-    def connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def connect(self):
         connection = sqlite3.connect(self.path, timeout=30)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys=ON")
-        return connection
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     def has_users(self) -> bool:
         with self.connect() as connection:
@@ -166,8 +176,8 @@ class AdminAuthStore:
             if row and not failure_message:
                 digest, _, _ = _hash_password(password, bytes.fromhex(row["salt"]), int(row["iterations"]))
                 valid = hmac.compare_digest(digest, row["password_hash"])
-            elif not row and not failure_message:
-                # Constant-time dummy computation to prevent username enumeration via timing side-channel
+            else:
+                # Constant-time dummy computation for missing/disabled/locked accounts to prevent timing side-channel
                 _hash_password(password, b"\x00" * 24, PBKDF2_ITERATIONS)
             if not valid and not failure_message:
                 if row:
@@ -202,7 +212,7 @@ class AdminAuthStore:
         now_epoch = int(time.time())
         with self.connect() as connection:
             row = connection.execute(
-                """SELECT u.id,u.username,u.role,u.enabled,u.created_at,u.updated_at,u.last_login_at,s.id session_id,s.expires_at
+                """SELECT u.id,u.username,u.role,u.enabled,u.created_at,u.updated_at,u.last_login_at,s.id session_id,s.expires_at,s.last_seen_at
                    FROM admin_sessions s JOIN admin_users u ON u.id=s.user_id
                    WHERE s.token_hash=? AND s.expires_at>? AND u.enabled=1""",
                 (_token_hash(token), now_epoch),
@@ -213,7 +223,9 @@ class AdminAuthStore:
             # 活跃会话平滑滚动续期：若剩余有效期不足一半，自动顺延 SESSION_SECONDS，避免长周期挂机被突发踢出
             if row["expires_at"] - now_epoch < SESSION_SECONDS // 2:
                 new_expires = now_epoch + SESSION_SECONDS
-            connection.execute("UPDATE admin_sessions SET last_seen_at=?, expires_at=? WHERE id=?", (now_epoch, new_expires, row["session_id"]))
+            last_seen = int(row["last_seen_at"] or 0)
+            if new_expires != row["expires_at"] or (now_epoch - last_seen) >= LAST_SEEN_THROTTLE_SECONDS:
+                connection.execute("UPDATE admin_sessions SET last_seen_at=?, expires_at=? WHERE id=?", (now_epoch, new_expires, row["session_id"]))
         return dict(row)
 
     def logout(self, token: str) -> None:

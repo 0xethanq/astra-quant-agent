@@ -72,18 +72,24 @@ if [ "$NEED_BUILD" = "1" ]; then
     echo "📦 Frontend production bundle needs build/update. Building Vue 3 SPA..."
     if command -v npm &> /dev/null; then
         cd frontend
-        npm install
+        if [ -f "package-lock.json" ]; then
+            npm ci
+        else
+            npm install
+        fi
         npm run build
         cd "$ROOT_DIR"
     else
-        echo "⚠️ Warning: npm is not installed. Please build frontend manually via 'cd frontend && npm install && npm run build'."
+        echo "⚠️ Warning: npm is not installed. Please build frontend manually via 'cd frontend && npm ci && npm run build'."
         echo "   👉 推荐方案：直接使用 Docker 一键启动，无需在宿主机安装 Node.js/npm："
         echo "      ./backend/deploy/docker-start.sh"
     fi
 fi
 
-# 5. Start Backend Engine
-echo "✨ Launching AstraQuant on http://0.0.0.0:8080 ..."
+# 5. Start Backend Engine (default loopback; set ASTRA_HOST=0.0.0.0 explicitly if exposing directly)
+ASTRA_HOST="${ASTRA_HOST:-127.0.0.1}"
+ASTRA_PORT="${ASTRA_PORT:-8080}"
+echo "✨ Launching AstraQuant on http://${ASTRA_HOST}:${ASTRA_PORT} ..."
 export PYTHONPATH="$APP_DIR"
 cd "$APP_DIR"
-exec "$PY" -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080
+exec "$PY" -m uvicorn astra_backend.app:app --host "$ASTRA_HOST" --port "$ASTRA_PORT" --no-proxy-headers --timeout-keep-alive 75

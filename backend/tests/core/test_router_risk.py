@@ -455,9 +455,9 @@ class DeleteInstrumentTests(_Base):
     def test_confirm_phrase_is_accepted_from_the_query_parameter_too(self):
         out = A.delete_admin_instrument("ETH-USDT-SWAP", None,
                                         confirmation="remove eth-usdt-swap",
-                                        x_astra_admin_token="tok")
+                                        x_astra_session="sess")
         self.assertEqual(out["removed"], "ETH-USDT-SWAP")
-        self.assertEqual(self.admin.call_args[0][0], "tok")
+        self.superadmin.assert_called_once_with("sess")
 
     def test_btc_guard_wins_over_the_pool_floor(self):
         self.load.return_value = [{"instId": "BTC-USDT-SWAP"}]

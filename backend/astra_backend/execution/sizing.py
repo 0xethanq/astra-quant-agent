@@ -1,5 +1,6 @@
 """Position sizing, risk budgeting, and margin constraints."""
 from __future__ import annotations
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
 import math
 from typing import Optional
 
@@ -23,15 +24,21 @@ def effective_risk_per_trade(pool_risk_usd: float = 0.0, usdt_available: Optiona
 
 
 def quantize_size(raw_sz: float, min_sz: float) -> float:
-    """按交易所最小下单步长(minSz)向下量化张数。低于最小步长返回 0.0。"""
-    step = float(min_sz or 0) or 1.0
+    """按交易所最小下单步长(minSz)向下量化张数（Decimal 精确截断）。低于最小步长返回 0.0。"""
     try:
-        raw = float(raw_sz or 0.0)
+        raw_f = float(raw_sz or 0.0)
+        step_f = float(min_sz or 0.0) or 1.0
     except (TypeError, ValueError):
         return 0.0
-    if raw <= 0:
+    if not math.isfinite(raw_f) or not math.isfinite(step_f) or raw_f <= 0 or step_f <= 0:
         return 0.0
-    return round(math.floor(raw / step + 1e-9) * step, 10)
+    try:
+        d_raw = Decimal(str(raw_f))
+        d_step = Decimal(str(step_f))
+        steps = (d_raw / d_step).to_integral_value(rounding=ROUND_DOWN)
+        return float((steps * d_step).normalize()) if steps > 0 else 0.0
+    except (InvalidOperation, ZeroDivisionError):
+        return 0.0
 
 
 def max_size_within_margin(usdt_available: Optional[float], leverage: float, price: float, ct_val: float, min_sz: float) -> float:
@@ -40,6 +47,11 @@ def max_size_within_margin(usdt_available: Optional[float], leverage: float, pri
         return float("inf")
     if float(usdt_available) <= 0:
         return 0.0
-    max_margin = float(usdt_available) * rc.MAX_MARGIN_EQUITY_RATIO
-    raw = (max_margin * max(1.0, float(leverage or 1.0))) / (float(price) * float(ct_val))
-    return quantize_size(raw, min_sz)
+    d_avail = Decimal(str(float(usdt_available)))
+    d_ratio = Decimal(str(float(rc.MAX_MARGIN_EQUITY_RATIO)))
+    d_lev = Decimal(str(max(1.0, float(leverage or 1.0))))
+    d_denom = Decimal(str(float(price))) * Decimal(str(float(ct_val)))
+    if d_denom <= 0:
+        return 0.0
+    d_raw = (d_avail * d_ratio * d_lev) / d_denom
+    return quantize_size(float(d_raw), min_sz)

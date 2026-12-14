@@ -104,26 +104,35 @@ def admin_llm_failover_events(
 
 @router.post("/api/v1/admin/llm/test")
 def admin_test_llm(payload: LLMTestRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
-    require_admin_header(x_astra_session=x_astra_session)
-    base_url = payload.base_url
-    api_key = payload.api_key
+    req_base_url = (payload.base_url or "").strip().rstrip("/")
+    base_url = req_base_url
+    api_key = (payload.api_key or "").strip()
     api_format = payload.api_format or "openai_chat"
 
     raw_config = load_llm_config(mask_keys=False)
     m_entry = next((m for m in raw_config.get("models", []) if m["id"] == payload.model), None)
+    stored_entry_url = str((m_entry or {}).get("base_url") or "").strip().rstrip("/")
+    is_custom_url = bool(req_base_url and req_base_url != stored_entry_url)
+
+    if is_custom_url:
+        require_superadmin(x_astra_session)
+    else:
+        require_admin_header(x_astra_session=x_astra_session)
+
     if m_entry:
         if not base_url:
-            base_url = m_entry.get("base_url")
-        if not api_key:
-            api_key = m_entry.get("api_key")
+            base_url = stored_entry_url
+        # 绝不将已存密钥发送到与已存配置不一致的自定义 base_url（防 API Key 外泄）
+        if not api_key and not is_custom_url:
+            api_key = m_entry.get("api_key") or ""
         if not payload.api_format or payload.api_format == "openai_chat":
             api_format = m_entry.get("api_format", "openai_chat")
 
     if not base_url:
         active_runtime = get_active_llm_runtime()
-        base_url = active_runtime.get("base_url")
+        base_url = active_runtime.get("base_url") or ""
         if not api_key:
-            api_key = active_runtime.get("api_key")
+            api_key = active_runtime.get("api_key") or ""
         if not payload.api_format:
             api_format = active_runtime.get("api_format", "openai_chat")
 
@@ -308,7 +317,10 @@ def admin_upsert_llm_provider(payload: LLMProviderUpsertRequest, x_astra_session
 
 @router.post("/api/v1/admin/llm/fetch-models")
 def admin_fetch_remote_models(payload: LLMFetchModelsRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
-    require_admin_header(x_astra_session=x_astra_session)
+    if (payload.base_url or "").strip():
+        require_superadmin(x_astra_session)
+    else:
+        require_admin_header(x_astra_session=x_astra_session)
     fn_fetch = app_attr("fetch_remote_models", fetch_remote_models)
     res = fn_fetch(
         base_url=payload.base_url or "",

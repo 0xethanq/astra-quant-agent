@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+from astra_backend.env_loader import parse_dotenv_file
 from astra_backend.net_security import validate_outbound_url, safe_urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,13 +22,7 @@ QQ_API_BASE = "https://api.sgroup.qq.com"
 
 
 def _env() -> dict[str, str]:
-    values: dict[str, str] = {}
-    path = ROOT / ".env"
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if "=" in line and not line.lstrip().startswith("#"):
-                key, value = line.split("=", 1)
-                values[key.strip()] = value.strip()
+    values = parse_dotenv_file(ROOT / ".env", include_empty=True)
     # Dynamic encrypted secrets override both stale inherited values and legacy .env values.
     try:
         if SECRET_LOADER is not None:
@@ -205,7 +200,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, f"{label} Webhook 未配置"
         try:
-            url = validate_outbound_url(url, allow_private=True)
+            url = validate_outbound_url(url, allow_private=False)
         except ValueError as exc:
             return False, f"{label} Webhook 无效：{exc}"
         # Discord hard-caps content at 2000 chars; Slack recommends < 4000.
@@ -224,7 +219,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, "企业微信 Webhook 未配置"
         try:
-            url = validate_outbound_url(url, allow_private=True)
+            url = validate_outbound_url(url, allow_private=False)
         except ValueError as exc:
             return False, f"企业微信 Webhook 无效：{exc}"
         ok, detail, response = _post_json(url, {"msgtype": "text", "text": {"content": message}})
@@ -261,7 +256,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, "飞书 Webhook 未配置"
         try:
-            url = validate_outbound_url(url, allow_private=True)
+            url = validate_outbound_url(url, allow_private=False)
         except ValueError as exc:
             return False, f"飞书 Webhook 无效：{exc}"
         payload: dict[str, Any] = {"msg_type": "text", "content": {"text": message}}
@@ -286,7 +281,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, "钉钉 Webhook 未配置"
         try:
-            url = validate_outbound_url(url, allow_private=True)
+            url = validate_outbound_url(url, allow_private=False)
         except ValueError as exc:
             return False, f"钉钉 Webhook 无效：{exc}"
         ding_secret = env.get("ASTRA_DINGTALK_SECRET", "").strip()

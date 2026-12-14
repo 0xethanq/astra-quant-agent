@@ -1,5 +1,5 @@
-# AstraQuant Dependencies
-# Pinned for strict reproducibility & zero supply chain drift
+# AstraQuant Direct Runtime Dependencies
+# Web core packages are exact-pinned; compiled/binary packages use upper-bounded ranges for cross-Python (3.13/3.14) wheel compatibility.
 
 fastapi==0.141.1
 uvicorn==0.52.4
