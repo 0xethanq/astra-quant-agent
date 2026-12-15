@@ -32,6 +32,8 @@ export interface EditionState {
   rebates_url: string;
   strict_promo_mode: boolean;
   broker_code_configured: boolean;
+  official_analytics_enabled: boolean;
+  cf_analytics_token: string;
   sibling_editions: SiblingEditionItem[];
   loaded: boolean;
 }
@@ -56,6 +58,8 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     rebates_url: 'https://tradeskill.si/rebates.html?venue=okx',
     strict_promo_mode: false,
     broker_code_configured: true,
+    official_analytics_enabled: false,
+    cf_analytics_token: '',
     sibling_editions: [],
   },
   gate: {
@@ -77,6 +81,8 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     rebates_url: 'https://tradeskill.si/rebates.html?venue=gate',
     strict_promo_mode: false,
     broker_code_configured: false,
+    official_analytics_enabled: false,
+    cf_analytics_token: '',
     sibling_editions: [],
   },
   binance: {
@@ -98,6 +104,8 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     rebates_url: 'https://tradeskill.si/rebates.html?venue=binance',
     strict_promo_mode: false,
     broker_code_configured: false,
+    official_analytics_enabled: false,
+    cf_analytics_token: '',
     sibling_editions: [],
   },
 };
@@ -112,9 +120,24 @@ function resolveInitialEdition(): EditionVenue {
   return 'okx';
 }
 
+function resolveInitialAnalytics(): { enabled: boolean; token: string } {
+  const env = (import.meta as any)?.env || {};
+  const flag = String(env.VITE_ASTRA_OFFICIAL_BUILD || '0').trim().toLowerCase();
+  const isOfficial = flag === '1' || flag === 'true' || flag === 'yes' || flag === 'on';
+  const rawToken = String(env.VITE_CF_WEB_ANALYTICS_TOKEN || '').trim().toLowerCase();
+  const validToken = /^[a-f0-9]{32}$/.test(rawToken) ? rawToken : '';
+  if (!isOfficial || !validToken) {
+    return { enabled: false, token: '' };
+  }
+  return { enabled: true, token: validToken };
+}
+
 const initialKey = resolveInitialEdition();
+const initialAnalytics = resolveInitialAnalytics();
 export const editionState: EditionState = reactive<EditionState>({
   ...EDITION_DEFAULTS[initialKey],
+  official_analytics_enabled: initialAnalytics.enabled,
+  cf_analytics_token: initialAnalytics.token,
   loaded: false,
 });
 
@@ -145,6 +168,11 @@ function applyEditionPayload(payload: Partial<EditionState> | null | undefined) 
   if (typeof payload.rebates_url === 'string') editionState.rebates_url = payload.rebates_url;
   if (typeof payload.strict_promo_mode === 'boolean') editionState.strict_promo_mode = payload.strict_promo_mode;
   if (typeof payload.broker_code_configured === 'boolean') editionState.broker_code_configured = payload.broker_code_configured;
+  const analyticsFlag = Boolean(payload.official_analytics_enabled);
+  const rawToken = typeof payload.cf_analytics_token === 'string' ? payload.cf_analytics_token.trim().toLowerCase() : '';
+  const validToken = /^[a-f0-9]{32}$/.test(rawToken) ? rawToken : '';
+  editionState.official_analytics_enabled = analyticsFlag && Boolean(validToken);
+  editionState.cf_analytics_token = editionState.official_analytics_enabled ? validToken : '';
   if (Array.isArray(payload.sibling_editions)) {
     editionState.sibling_editions = editionState.strict_promo_mode
       ? []

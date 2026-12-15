@@ -30,7 +30,6 @@ import { useRouteFocus } from '../composables/useRouteFocus';
 import { adminGroups } from '../config/nav';
 import { editionState } from '../config/edition';
 import { APP_VERSION, OFFICIAL_REPO, SKILLHUB_SITE } from '../config/version';
-import { trackEvent } from '../utils/analytics';
 import BeijingClock from '../components/base/BeijingClock.vue';
 import EditionSwitcher from '../components/dashboard/EditionSwitcher.vue';
 import SkipLink from '../components/base/SkipLink.vue';
@@ -208,7 +207,6 @@ watch(() => auth.isAuthenticated, (ok) => {
           rel="noopener noreferrer"
           class="wb-item no-underline"
           :title="collapsed ? t('dash.shell.nav.guideLink') : undefined"
-          @click="trackEvent('crosslink_click', { target: 'tradeskill_guide', placement: 'admin_sidebar' })"
         >
           <Cpu :size="16" class="wb-item-icon" aria-hidden="true" />
           <span v-if="!collapsed" class="wb-item-text flex-1">TradeSkill · {{ t('dash.shell.nav.guideLink') }}</span>
@@ -222,7 +220,6 @@ watch(() => auth.isAuthenticated, (ok) => {
           rel="noopener noreferrer"
           class="wb-item no-underline"
           :title="collapsed ? t('dash.about.repo.visit') : undefined"
-          @click="trackEvent('external_click', { target: 'github', placement: 'admin_sidebar' })"
         >
           <Github :size="16" class="wb-item-icon" aria-hidden="true" />
           <span v-if="!collapsed" class="wb-item-text flex-1">GitHub</span>

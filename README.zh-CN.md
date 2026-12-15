@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
-[![License](https://img.shields.io/badge/License-AGPL--3.0_%2B_Commons-blue.svg?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-Source--Available_(AGPL--3.0_%2B_Commons)-blue.svg?style=flat-square)](LICENSE)
 
 [English](README.md) · **简体中文** · [三站导航门户 (astraquant.top)](https://astraquant.top) · [OKX 实盘终端 (okx.astraquant.top)](https://okx.astraquant.top) · [配套技能库 (tradeskill.si)](https://tradeskill.si)
 
@@ -115,32 +115,66 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 ---
 
-## 快速部署
+## 两条体验路径：先看公开看板，再决定是否自托管模拟环境
 
-### 1. Docker Compose（推荐）
+### 路径一：浏览公开看板（零部署、只读观摩）
 
-从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 获取锁定 `tag` 与 `commit`：
+如只想先评估系统交互、风控拦截与策略回放，无需安装 Docker 或配置任何密钥，直接访问只读公开站点 [okx.astraquant.top](https://okx.astraquant.top)（或 [三站导航门户](https://astraquant.top)）：
+
+- **观察风控与实时执行（`/` 或 `/trading`）**：查看账户权益/保证金遥测、持仓 K 线上的 `Entry / SL / TP1 / TP2` 保护标线，以及 AI 决策时序流与思维链（CoT）审计抽屉中的风控校验与拦截记录。
+- **观察因子与信号依据（`/factors`）**：查看 7 梯队量化因子矩阵与当前市场结构评估。
+- **观察策略回放与闭环复盘（`/lab`）**：查看闭环复盘、回测/回放指标与经验规则演进。
+- **核对历史台账与文档（`/history`、`/news`、`/docs`）**：查看全量平仓净盈亏、资金费率明细、宏观快讯与系统手册。
+
+> 说明：浏览公开看板属于**只读观摩**，不会连接你的交易所账户，也不代表已完成个人实例部署。
+
+---
+
+### 路径二：自己跑通模拟环境（OKX DEMO 自托管部署）
+
+如需在本地或自有主机跑通完整模拟盘闭环，请按以下清单与步骤操作（全程锁定 OKX `DEMO` 模拟盘，**不会进入实盘**）：
+
+#### 前置清单
+
+| 准备项 | 要求说明（以当前源码与向导为准） |
+|---|---|
+| 代码版本 | 当前 GA 主线 `v1.0.3`；从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 核对锁定 `tag` 与 `commit` |
+| 运行环境 | **Docker + Docker Compose**（容器内置 Node 26 + Python 3.14），宿主机需 **Python 3** 以运行初始化向导 |
+| 管理员口令 | 12–128 位且同时包含字母与数字的 `ASTRA_ADMIN_TOKEN`（向导留空时自动生成 24 位随机密码） |
+| 模型凭证 | 任意 OpenAI 兼容 LLM 服务商的 `LLM_API_KEY`（向导预设支持 DeepSeek / OpenRouter / OpenAI / 硅基流动 / 自定义 Base URL，也可先跳过、启动后在 `/admin/llm` 配置） |
+| OKX 模拟盘凭证 | OKX V5 **模拟盘（DEMO）** `API Key / Secret Key / Passphrase`（与实盘密钥物理隔离，也可先跳过、启动后在 `/admin/security` 的 `DEMO 凭据` 页签加密保存） |
+
+#### 部署与初始化步骤
 
 ```bash
 TAG=v1.0.3
-COMMIT=清单中的完整提交SHA
+COMMIT=<替换为稳定版清单中的完整提交SHA>
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
-# 生成默认配置文件（默认锁定 OKX DEMO 模拟盘）
+# 1. 生成默认配置模板（backend/env.example 默认锁定 ASTRA_OKX_ENV=demo）
 cp backend/env.example backend/.env
 chmod 600 backend/.env
 
-# 设置唯一的 ASTRA_ADMIN_TOKEN，或运行初始化向导
+# 2. 运行交互式初始化向导（[1/4] 选默认 1=模拟盘 Demo；[2/4] 模型凭证；[3/4] 风控基线；[4/4] 管理员口令）
+#    无交互终端可使用 --non-interactive（自动写入 ASTRA_OKX_ENV=demo 并生成 24 位随机管理员口令）
 python3 backend/scripts/setup_wizard.py
 
-# 构建并启动服务（后端 API、行情雷达与通知网关）
+# 3. 构建并启动服务（backend 仅绑定 127.0.0.1:8080，连同 gateway 守护进程）
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
 
-访问 `http://127.0.0.1:8080`：
-- 在 `/admin/login` 使用 `admin` 和配置的初始密码登录。
-- 在 **模型连接**（`/admin/llm`）配置 LLM API Key，在 **账户与应急**（`/admin/security`）填入 OKX V5 模拟盘凭证即可运行。
+#### 模拟环境核验方法（确认处于 DEMO、不会触达实盘）
+
+1. **核验健康接口与模拟标志**：
+   ```bash
+   curl -s http://127.0.0.1:8080/api/v1/health
+   ```
+   确认返回 `"status": "ok"`、`"edition": "okx"` 且 `credentials.simulated_trading` 为 **`true`**（若尚未填入完整 OKX 模拟盘三元组，`okx_configured` 为 `false`，系统处于 Fail-Closed 状态，拒绝发单）。
+2. **核验后台登录与环境锁定**：
+   - 打开 `http://127.0.0.1:8080/admin/login`，使用用户名 `admin` 与 `ASTRA_ADMIN_TOKEN` 登录。
+   - 在 **模型连接**（`/admin/llm`）核对或补填 LLM API Key；在 **交易所与账户**（`/admin/security`）确认全局资金环境显示 **`DEMO 模拟盘`**（模拟盘所有私有请求自动附加 `x-simulated-trading: 1`；切换 `LIVE` 需显式二次确认，按本指南操作不会进入实盘），并点击「检测」验证模拟盘连通性。
+   - 如仅需先观察看板与行情雷达、暂不产生模拟开仓，可在 `backend/config/.env` 中保持 `ASTRA_TRADING_PAUSED=1`。
 
 Compose 首次启动或升级时会将 `backend/.env` 导入共享路径 `backend/config/.env`，后续宿主机手动修改请编辑该共享文件。后端默认绑定回环地址；使用反向代理时请配置 `ASTRA_TRUSTED_PROXIES` 并在反代侧由可信客户端地址设置 `X-Forwarded-For`。
 
@@ -148,13 +182,21 @@ Compose 首次启动或升级时会将 `backend/.env` 导入共享路径 `backen
 
 ---
 
+## OKX 订单归因说明
+
+未保存偏好时，OKX 订单归因默认开启：新订单（含保护单与平仓）会携带项目归属码，符合 OKX 条件时项目方可能获得返佣，不增加用户交易费率。开户邀请链接与订单归因相互独立，具体费率以 OKX 规则为准。
+
+超级管理员可随时在后台 **交易所与账户（`/admin/security`）→ OKX 经纪商归属** 查看受益方/归属码或关闭归因（`DEMO` 与 `LIVE` 偏好分别保存）。升级保留已保存的关闭选择；便携备份不包含该偏好文件，恢复至新主机后请在交易前复核。
+
+---
+
 ## 生态矩阵：单所专版与 TradeSkill
 
 | 项目 | 在线入口 | GitHub 仓库 | TradeSkill 配套 |
 | --- | --- | --- | --- |
-| **AstraQuant · OKX V5** | [okx.astraquant.top](https://okx.astraquant.top) | [0xethanq/astra-quant-agent](https://github.com/0xethanq/astra-quant-agent) | [OKX 技能专区](https://tradeskill.si/exchanges/okx.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=okx) |
-| **AstraQuant · Gate V4** | [gate.astraquant.top](https://gate.astraquant.top) | [0xethanq/astra-quant-gate](https://github.com/0xethanq/astra-quant-gate) | [Gate 技能专区](https://tradeskill.si/exchanges/gate.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=gate) |
-| **AstraQuant · Binance USDⓈ-M** | [bn.astraquant.top](https://bn.astraquant.top) | [0xethanq/astra-quant-binance](https://github.com/0xethanq/astra-quant-binance) | [Binance 技能专区](https://tradeskill.si/exchanges/binance.html) · [20% 返佣](https://tradeskill.si/rebates.html?venue=binance) |
+| **AstraQuant · OKX V5** | [okx.astraquant.top](https://okx.astraquant.top) | [0xethanq/astra-quant-agent](https://github.com/0xethanq/astra-quant-agent) | [OKX 技能专区](https://tradeskill.si/exchanges/okx.html) · [返佣说明](https://tradeskill.si/rebates.html?venue=okx) |
+| **AstraQuant · Gate V4** | [gate.astraquant.top](https://gate.astraquant.top) | [0xethanq/astra-quant-gate](https://github.com/0xethanq/astra-quant-gate) | [Gate 技能专区](https://tradeskill.si/exchanges/gate.html) · [返佣说明](https://tradeskill.si/rebates.html?venue=gate) |
+| **AstraQuant · Binance USDⓈ-M** | [bn.astraquant.top](https://bn.astraquant.top) | [0xethanq/astra-quant-binance](https://github.com/0xethanq/astra-quant-binance) | [Binance 技能专区](https://tradeskill.si/exchanges/binance.html) · [返佣说明](https://tradeskill.si/rebates.html?venue=binance) |
 | **AstraQuant · 三站门户** | [astraquant.top](https://astraquant.top) | [0xethanq/astra-quant-agent](https://github.com/0xethanq/astra-quant-agent) | [统一门户](https://astraquant.top) · [TradeSkill](https://tradeskill.si) |
 | **TradeSkill 技能库** | [tradeskill.si](https://tradeskill.si) | [0xethanq/crypto-trading-skills](https://github.com/0xethanq/crypto-trading-skills) | [164 技能与返佣计算器](https://tradeskill.si/rebates.html) |
 
@@ -202,6 +244,14 @@ astra-quant-agent/
 
 ---
 
+## 公开页面访问统计与隐私边界（自托管默认零跟踪）
+
+- **自托管 / 默认构建**：`ASTRA_OFFICIAL_BUILD=0` 且 `CF_WEB_ANALYTICS_TOKEN` 为空，前端不加载任何第三方统计脚本、无弹窗，后端保持严格的 `script-src 'self'` / `connect-src 'self'` CSP。
+- **官方托管公开页（Cloudflare Web Analytics）**：无 Cookie、无弹窗，仅当同时满足显式官方开关 `ASTRA_OFFICIAL_BUILD=1`、显式配置的官方 HTTPS `ASTRA_SITE_URL`、合法 32 位十六进制 Token（各专版内置官方 Token，亦可通过 `CF_WEB_ANALYTICS_TOKEN` 显式覆盖）、请求域名精确命中官方白名单（`astraquant.top`、`okx.astraquant.top`、`gate.astraquant.top`、`bn.astraquant.top`）及公开展示/文档页（`/`、`/trading`、`/factors`、`/news`、`/lab`、`/history`、`/docs`、`/doc`）时加载 `static.cloudflareinsights.com/beacon.min.js`。
+- **敏感页面隔离**：`/admin`、`/admin/login`、`/login`、`/api/*` 永远不加载统计且强制收紧 CSP；SPA 从公开页切入登录/后台路由时立即移除已注入脚本。
+
+---
+
 ## 品牌与历史兼容标识
 
 对外品牌统一为 **AstraQuant**，内部包名与环境变量前缀统一为 `astra`（`astra_backend`、`astra_gateway`、`ASTRA_*`）。以下历史兼容标识为有意保留：
@@ -214,6 +264,9 @@ astra-quant-agent/
 
 ## 许可协议与风险提示
 
-基于 [GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam 特约附则](LICENSE) 开源发布：允许个人与内部研发免费私有部署和审计，禁止未经授权的商业售卖、托管转租及金融欺诈用途。
+本项目采用**源码可用，附商业限制**（Source-Available with Commercial Restrictions）模式发布，受 [LICENSE（GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam 特约附则）](LICENSE) 全文约束，**不属于 OSI 定义的自由/开源许可证**：
+
+- **允许范围**：个人学习、内部研发、私有部署与透明审计可免费使用。
+- **商业限制与合规核验**：依据 [LICENSE](LICENSE) 中的 Commons Clause v1.0（第 15–23 行）与特约附则，未经授权禁止售卖本软件或将其用于收费托管（SaaS/代运维）、转售、订阅、会员制、付费咨询、付费信号播报或金融欺诈用途。开展任何收费托管、转售或订阅服务前，须先核实权利主体（`AstraQuant Team`）、取得事先书面商业授权，并同步核查 AGPL-3.0 第 13 条面向网络交互用户提供完整对应源码（Corresponding Source）的义务。
 
 > **风险提示**：加密货币永续合约具有高波动与杠杆放大风险。建议始终先在 OKX `DEMO` 模拟盘验证风控参数与止损保护，妥善保管管理员密码、API 密钥与备份私钥，切勿将敏感凭据提交至公共仓库。

@@ -199,13 +199,10 @@ async def admin_session_context(request: Request, call_next):
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        from astra_backend.editions import build_csp_header
         response.headers.setdefault(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; "
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-            "img-src 'self' data: blob: https:; "
-            "font-src 'self' data: https://fonts.gstatic.com; "
-            "connect-src 'self' https: wss:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
+            build_csp_header(path, request.headers.get("host")),
         )
         return response
     finally:

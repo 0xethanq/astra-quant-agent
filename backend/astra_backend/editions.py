@@ -8,8 +8,10 @@ channels remain isolated with zero cross-venue branding leakage.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping
+from urllib.parse import urlparse
 
 ALLOWED_EDITIONS = ("okx", "gate", "binance")
 DEFAULT_EDITION = "okx"
@@ -35,6 +37,7 @@ class EditionSpec:
     tradeskill_url: str
     referral_key: str
     docs_guide_url: str
+    cf_analytics_token: str
 
     def format_symbol(self, base: str) -> str:
         clean = str(base or "").strip().upper()
@@ -74,6 +77,7 @@ EDITIONS: dict[str, EditionSpec] = {
         tradeskill_url="https://tradeskill.si/exchanges/okx.html",
         referral_key="okx",
         docs_guide_url="https://tradeskill.si/guides/astraquant-v9-ai-assistant-and-control-plane-guide.html",
+        cf_analytics_token="ef19e637e6674411b2740003c283e705",
     ),
     "gate": EditionSpec(
         venue="gate",
@@ -93,6 +97,7 @@ EDITIONS: dict[str, EditionSpec] = {
         tradeskill_url="https://tradeskill.si/exchanges/gate.html",
         referral_key="gate",
         docs_guide_url="https://tradeskill.si/guides/astraquant-247-gate-ai-trading-bot.html",
+        cf_analytics_token="6614a49825be471cab451a237e535973",
     ),
     "binance": EditionSpec(
         venue="binance",
@@ -112,6 +117,7 @@ EDITIONS: dict[str, EditionSpec] = {
         tradeskill_url="https://tradeskill.si/exchanges/binance.html",
         referral_key="binance",
         docs_guide_url="https://tradeskill.si/guides/astraquant-247-binance-ai-trading-bot.html",
+        cf_analytics_token="3ace19b06cdc4b2888a1355865c15eef",
     ),
 }
 
@@ -241,9 +247,130 @@ def exchange_http_proxy(values: Mapping[str, str] | None = None) -> str:
     return str(raw or "").strip()
 
 
+OFFICIAL_ANALYTICS_HOSTS: frozenset[str] = frozenset(
+    {
+        "astraquant.top",
+        "okx.astraquant.top",
+        "gate.astraquant.top",
+        "bn.astraquant.top",
+    }
+)
+PUBLIC_ANALYTICS_PATHS: frozenset[str] = frozenset(
+    {"/", "/trading", "/factors", "/news", "/lab", "/history", "/docs", "/doc"}
+)
+CF_ANALYTICS_TOKEN_RE = re.compile(r"^[a-f0-9]{32}$")
+
+_DEFAULT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "img-src 'self' data: blob: https://assets.coincap.io; "
+    "font-src 'self' data: https://fonts.gstatic.com; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+)
+_OFFICIAL_PUBLIC_CF_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' https://static.cloudflareinsights.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "img-src 'self' data: blob: https://assets.coincap.io; "
+    "font-src 'self' data: https://fonts.gstatic.com; "
+    "connect-src 'self' https://cloudflareinsights.com; "
+    "object-src 'none'; "
+    "frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+)
+
+
+def is_official_build(values: Mapping[str, str] | None = None) -> bool:
+    """Return True only when explicit official build flag ``ASTRA_OFFICIAL_BUILD`` is truthy."""
+    raw = values.get("ASTRA_OFFICIAL_BUILD") if values is not None else os.getenv("ASTRA_OFFICIAL_BUILD")
+    return str(raw or "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def valid_cf_analytics_token(
+    raw: str | None = None,
+    *,
+    values: Mapping[str, str] | None = None,
+) -> str:
+    """Return a validated Cloudflare Web Analytics token (32 lowercase hex chars) or ``""``."""
+    val = (
+        raw
+        if raw is not None
+        else (values.get("CF_WEB_ANALYTICS_TOKEN") if values is not None else os.getenv("CF_WEB_ANALYTICS_TOKEN"))
+    )
+    candidate = str(val or "").strip().lower()
+    return candidate if CF_ANALYTICS_TOKEN_RE.fullmatch(candidate) else ""
+
+
+def normalize_request_hostname(host_header: str | None) -> str:
+    """Normalize an HTTP Host/netloc string and reject non-443 ports or malformed values."""
+    text = str(host_header or "").strip().lower()
+    if not text or any(ch in text for ch in ("/", "\\", "@", "[", "]")) or any(ch.isspace() for ch in text):
+        return ""
+    if ":" in text:
+        host, port = text.rsplit(":", 1)
+        if port != "443":
+            return ""
+        text = host
+    return text
+
+
+def is_official_analytics_host(host_header: str | None) -> bool:
+    """Return True iff the request Host exactly matches an official AstraQuant hostname."""
+    return normalize_request_hostname(host_header) in OFFICIAL_ANALYTICS_HOSTS
+
+
+def is_public_analytics_path(path: str | None) -> bool:
+    """Return True iff *path* is one of the public unauthenticated showcase/docs pages."""
+    raw = str(path or "").strip().split("?", 1)[0].split("#", 1)[0]
+    if not raw:
+        return False
+    cleaned = "/" + raw.strip("/")
+    if cleaned.startswith(("/admin", "/login", "/api")):
+        return False
+    return cleaned in PUBLIC_ANALYTICS_PATHS
+
+
+def official_cf_analytics_configured(values: Mapping[str, str] | None = None) -> tuple[bool, str]:
+    """Return ``(True, token)`` only when explicit official build, explicit official ASTRA_SITE_URL, and valid CF token align."""
+    if not is_official_build(values):
+        return (False, "")
+    site_target = str(
+        (values.get("ASTRA_SITE_URL") if values is not None else os.getenv("ASTRA_SITE_URL")) or ""
+    ).strip()
+    if not site_target:
+        return (False, "")
+    parsed = urlparse(site_target)
+    if parsed.scheme != "https" or normalize_request_hostname(parsed.netloc) not in OFFICIAL_ANALYTICS_HOSTS:
+        return (False, "")
+    raw_override = str(
+        (values.get("CF_WEB_ANALYTICS_TOKEN") if values is not None else os.getenv("CF_WEB_ANALYTICS_TOKEN")) or ""
+    ).strip()
+    if raw_override:
+        token = valid_cf_analytics_token(raw_override)
+        return (True, token) if token else (False, "")
+    edition_token = valid_cf_analytics_token(get_edition(values).cf_analytics_token)
+    return (True, edition_token) if edition_token else (False, "")
+
+
+def build_csp_header(
+    path: str,
+    host_header: str | None = None,
+    *,
+    values: Mapping[str, str] | None = None,
+) -> str:
+    """Build strict self-only CSP by default; allow Cloudflare Web Analytics only on official public pages."""
+    cf_ok, _ = official_cf_analytics_configured(values)
+    if cf_ok and is_official_analytics_host(host_header) and is_public_analytics_path(path):
+        return _OFFICIAL_PUBLIC_CF_CSP
+    return _DEFAULT_CSP
+
+
 def edition_public_payload(values: Mapping[str, str] | None = None) -> dict[str, Any]:
     edition = get_edition(values)
     strict = strict_promo_mode(values)
+    cf_enabled, cf_token = official_cf_analytics_configured(values)
     return {
         "edition": edition.venue,
         "venue": edition.venue,
@@ -262,5 +389,7 @@ def edition_public_payload(values: Mapping[str, str] | None = None) -> dict[str,
         "docs_guide_url": edition.docs_guide_url,
         "rebates_url": "" if strict else f"https://tradeskill.si/rebates.html?venue={edition.referral_key}",
         "strict_promo_mode": strict,
+        "official_analytics_enabled": cf_enabled,
+        "cf_analytics_token": cf_token if cf_enabled else "",
         "sibling_editions": sibling_editions_payload(values),
     }

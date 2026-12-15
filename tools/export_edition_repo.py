@@ -382,6 +382,8 @@ ASTRA_X_PRIMARY_AUTHOR_IDS=
 ASTRA_NEWS_EVENT_WAKEUP=0
 ASTRA_EVENT_WAKEUP_REASON=
 ASTRA_NEWS_WAKE_REVISIONS=
+ASTRA_OFFICIAL_BUILD=0
+CF_WEB_ANALYTICS_TOKEN=
 """
 
 
@@ -672,6 +674,7 @@ _STANDALONE_CI_TEST_TARGETS = (
     "tests/venues",
     "tests/audit/test_edition_isolation.py",
     "tests/audit/test_deployment_scripts_are_sound.py",
+    "tests/core/test_analytics_policy_and_csp.py",
     "tests/core/test_app.py",
     "tests/core/test_control_plane_router.py",
     "tests/core/test_dependency_manifest_unchanged.py",

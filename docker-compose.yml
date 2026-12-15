@@ -15,6 +15,8 @@ services:
         ASTRA_SITE_URL: ${ASTRA_SITE_URL:-}
         ASTRA_REPO_URL: ${ASTRA_REPO_URL:-}
         ASTRA_STRICT_PROMO_MODE: ${ASTRA_STRICT_PROMO_MODE:-0}
+        ASTRA_OFFICIAL_BUILD: ${ASTRA_OFFICIAL_BUILD:-0}
+        CF_WEB_ANALYTICS_TOKEN: ${CF_WEB_ANALYTICS_TOKEN:-}
         ASTRA_BUILD_REVISION: ${ASTRA_BUILD_REVISION:-}
     image: ${ASTRA_IMAGE:-astraquant:latest}
     container_name: astraquant-backend
@@ -41,6 +43,8 @@ services:
       - ASTRA_SITE_URL=${ASTRA_SITE_URL:-}
       - ASTRA_REPO_URL=${ASTRA_REPO_URL:-}
       - ASTRA_STRICT_PROMO_MODE=${ASTRA_STRICT_PROMO_MODE:-0}
+      - ASTRA_OFFICIAL_BUILD=${ASTRA_OFFICIAL_BUILD:-0}
+      - CF_WEB_ANALYTICS_TOKEN=${CF_WEB_ANALYTICS_TOKEN:-}
     volumes:
       # 首次从只读种子导入，运行时在两个容器共享的目录内原子保存。
       - ./backend/config:/app/backend/config
@@ -73,6 +77,8 @@ services:
         ASTRA_SITE_URL: ${ASTRA_SITE_URL:-}
         ASTRA_REPO_URL: ${ASTRA_REPO_URL:-}
         ASTRA_STRICT_PROMO_MODE: ${ASTRA_STRICT_PROMO_MODE:-0}
+        ASTRA_OFFICIAL_BUILD: ${ASTRA_OFFICIAL_BUILD:-0}
+        CF_WEB_ANALYTICS_TOKEN: ${CF_WEB_ANALYTICS_TOKEN:-}
         ASTRA_BUILD_REVISION: ${ASTRA_BUILD_REVISION:-}
     image: ${ASTRA_IMAGE:-astraquant:latest}
     container_name: astraquant-gateway
