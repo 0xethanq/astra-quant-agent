@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShareLink from '../../components/base/ShareLink.vue';
 /** 系统日志控制台（运行日志流、错误汇聚与 AI 决策卷宗；embedded 时作为子页签隐藏说明保留操作按钮） */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 import { computed, onMounted, ref, watch } from 'vue';
@@ -366,6 +367,7 @@ onMounted(() => {
   <div class="dc">
     <PageHeader :embedded="props.embedded" :title="t('admin.decisions.title')">
       <template #actions>
+        <ShareLink path="/admin/decisions" :query="{ tab: currentHubTab }" />
         <span class="dsh-pill">
           <span class="dsh-status-dot active" aria-hidden="true" />
           {{ t('admin.decisions.normalRun') }}
@@ -925,6 +927,8 @@ onMounted(() => {
       :subtitle="selectedCycleTrace?.cycle?.cycle_id || ''"
       @close="traceDrawerOpen = false"
     >
+      <ShareLink v-if="selectedCycleTrace?.cycle" path="/admin/decisions"
+        :query="{ tab: 'decisions', cycle_id: String(selectedCycleTrace.cycle.cycle_id) }" />
       <BaseLoadingAnnounce :loading="traceDetailLoading" />
       <div v-if="selectedCycleTrace?.cycle" class="space-y-4">
         <div class="grid grid-cols-2 gap-3 text-xs font-mono">

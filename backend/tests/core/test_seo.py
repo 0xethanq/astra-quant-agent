@@ -4,6 +4,10 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from pathlib import Path
+
+from astra_backend.editions import active_site_url
+from astra_backend.seo import active_route_specs
 from fastapi.responses import FileResponse, HTMLResponse
 
 from astra_backend.seo import NOINDEX_ROBOTS, PUBLIC_ROBOTS, inject_route_seo, normalize_public_path
@@ -36,6 +40,19 @@ SAMPLE_HTML = f"""<!doctype html>
 
 
 class SeoInjectionTests(unittest.TestCase):
+    def test_public_images_exist_and_have_absolute_urls(self):
+        docs = Path(__file__).resolve().parents[2] / "docs"
+        for locale in ("en-US", "zh-CN"):
+            specs = active_route_specs(locale)
+            for route in (*specs, "/trading"):
+                with self.subTest(locale=locale, route=route):
+                    image = specs[normalize_public_path(route)].image_path
+                    self.assertTrue(image.startswith("/images/"))
+                    self.assertTrue((docs / image.lstrip("/")).is_file(), image)
+                    response = inject_route_seo(HTMLResponse(SAMPLE_HTML), route, is_public=True, locale=locale)
+                    url = active_site_url().rstrip("/") + image
+                    self.assertIn(f'<meta property="og:image" content="{url}"', response.body.decode())
+
     def test_normalize_public_path_maps_exact_aliases(self):
         self.assertEqual(normalize_public_path("/doc"), "/docs")
         self.assertEqual(normalize_public_path("/doc/"), "/docs")

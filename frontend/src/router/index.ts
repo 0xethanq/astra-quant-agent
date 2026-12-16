@@ -74,7 +74,8 @@ const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
-  scrollBehavior() {
+  scrollBehavior(to) {
+    if (to.path === '/docs' && to.hash === '#security_okx') return { el: to.hash }
     return { top: 0 }
   },
 })

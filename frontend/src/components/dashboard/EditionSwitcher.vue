@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePublicLinks } from '../../composables/usePublicLinks';
 /**
  * EditionSwitcher.vue · 交易所专版标识与姊妹终端轻量化切换浮层
  * - 当 backend 返回 sibling_editions (>1) 且非 strict_promo_mode 时，提供可键盘/弹窗切换的专版入口
@@ -62,6 +63,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onEsc);
   releasePopoverFocus();
 });
+const { publicHref, externalClick } = usePublicLinks();
 </script>
 
 <template>
@@ -159,7 +161,8 @@ onBeforeUnmount(() => {
             <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
           </a>
           <a
-            :href="skillsHref"
+            :href="publicHref(skillsHref, 'edition_switcher_skills')"
+            @click.capture="externalClick('edition_switcher_skills')"
             target="_blank"
             rel="noopener noreferrer"
             role="menuitem"
@@ -175,7 +178,8 @@ onBeforeUnmount(() => {
           </a>
           <a
             v-if="guideHref"
-            :href="guideHref"
+            :href="publicHref(guideHref, 'edition_switcher_guide')"
+            @click.capture="externalClick('edition_switcher_guide')"
             target="_blank"
             rel="noopener noreferrer"
             role="menuitem"

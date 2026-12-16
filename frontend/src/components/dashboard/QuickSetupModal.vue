@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePublicLinks } from '../../composables/usePublicLinks';
 import { ref, computed, onMounted } from 'vue';
 import { useI18n } from '../../composables/useI18n';
 import { useApi } from '../../composables/useApi';
@@ -200,6 +201,7 @@ async function handleApply() {
     saving.value = false;
   }
 }
+const { publicHref, externalClick } = usePublicLinks();
 </script>
 
 <template>
@@ -329,7 +331,8 @@ async function handleApply() {
             </p>
           </div>
           <a
-            :href="okxInviteHref"
+            :href="publicHref(okxInviteHref, 'quick_setup_step1_invite')"
+            @click.capture="externalClick('quick_setup_step1_invite')"
             target="_blank"
             rel="noopener noreferrer"
             class="btn btn-primary btn-sm shrink-0 inline-flex items-center gap-1.5"

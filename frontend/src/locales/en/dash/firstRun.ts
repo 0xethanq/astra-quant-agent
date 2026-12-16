@@ -1,5 +1,15 @@
 /** First-mile onboarding (2026-09): shown only while account data is unreadable */
 export const enDashFirstRun = {
+  public: {
+    intro: 'AstraQuant — self-hosted AI quant terminal for OKX / Gate / Binance · public read-only dashboard',
+    deploy: 'Deploy your own (DEMO guide)',
+    docs: 'Docs',
+    risk: 'Not financial advice. Perpetual futures are high-risk and can result in total loss.',
+    attribution: 'New orders carry the project OKX broker attribution code by default (can be disabled in admin).',
+    share: 'Copy share link',
+    copied: 'Link copied',
+    manual: 'Link selected. Copy it manually.',
+  },
   title: 'Connect this system to your own OKX',
   titleVenue: 'Connect this system to your own {venue}',
   badge: 'Not ready',

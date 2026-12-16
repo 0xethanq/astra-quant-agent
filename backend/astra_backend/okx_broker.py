@@ -70,6 +70,8 @@ def save(env: OKXEnvironment, enabled: bool) -> dict:
                 raise ValueError("OKX account is not configured")
             values[env.mode] = _approval(env)
         else:
+            # An opt-out also applies to modes without an explicit preference.
+            values["default_enabled"] = False
             values[env.mode] = {"enabled": False}
         _atomic_write_json(path, values)
         return status(env)

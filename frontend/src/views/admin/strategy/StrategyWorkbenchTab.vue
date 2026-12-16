@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { RouterLink } from 'vue-router';
+import { RouterLink, useRoute } from 'vue-router';
 import BaseSparkline from '../../../components/base/BaseSparkline.vue';
 import { useApi } from '../../../composables/useApi';
 import { useConfirm } from '../../../composables/useConfirm';
@@ -427,7 +427,14 @@ function stopShadow() {
   });
 }
 
-onMounted(() => void perform(load));
+const route = useRoute();
+onMounted(async () => {
+  await perform(load);
+  const replay = route.query.replay;
+  if (typeof replay === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(replay)) {
+    await openReplayAttribution(replay);
+  }
+});
 onUnmounted(() => {
   mounted = false;
   clearTimeout(poll);

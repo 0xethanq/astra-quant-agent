@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShareLink from '../../components/base/ShareLink.vue';
 /**
  * RadarView.vue · AstraQuant AI 投委会决策推演与审计大盘
  * 呈现：决策周期时序流、AI 决策健康中枢、宏观研判流、多模型多空博弈与白盒穿透抽屉
@@ -103,10 +104,11 @@ function actionsOf(c: DashboardDecisionCycle) {
   <div class="w-full">
     <!-- 无边框舒展页头 + 留白间距遥测 -->
     <div class="mb-7 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div class="flex items-baseline gap-3">
+      <div class="flex flex-wrap items-baseline gap-3">
         <h1 class="text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
           {{ t('dash.radar.title') }}
         </h1>
+        <ShareLink />
         <span class="text-3xs font-mono text-[var(--ink-3)]">
           {{ t('dash.radar.cycles', undefined, { n: history.length }) }}
         </span>

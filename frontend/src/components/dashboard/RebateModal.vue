@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePublicLinks } from '../../composables/usePublicLinks';
 import { computed, onMounted, ref } from 'vue';
 import { ExternalLink, Gift, Globe, ShieldCheck } from 'lucide-vue-next';
 import BaseDialog from '../base/BaseDialog.vue';
@@ -47,6 +48,7 @@ const allChannels = computed(() => {
     };
   });
 });
+const { publicHref, externalClick } = usePublicLinks();
 </script>
 
 <template>
@@ -148,9 +150,10 @@ const allChannels = computed(() => {
               <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
               <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
             </a>
-            <CopyButton :text="ch.href" />
+            <CopyButton :text="publicHref(ch.href, 'rebate_modal_invite')" />
             <a
-              :href="ch.href"
+              :href="publicHref(ch.href, 'rebate_modal_invite')"
+              @click.capture="externalClick('rebate_modal_invite')"
               target="_blank"
               rel="noopener noreferrer"
               class="btn btn-sm inline-flex items-center gap-1.5"
@@ -177,7 +180,8 @@ const allChannels = computed(() => {
 
     <div v-if="!editionState.strict_promo_mode" class="mt-3 pt-2.5 border-t flex items-center justify-between" style="border-color: var(--line-1)">
       <a
-        :href="rebatesFooterHref"
+        :href="publicHref(rebatesFooterHref, 'rebate_modal_rebates')"
+        @click.capture="externalClick('rebate_modal_rebates')"
         target="_blank"
         rel="noopener noreferrer"
         class="link text-xs inline-flex items-center gap-1.5"

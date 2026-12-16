@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { watchPostEffect } from 'vue';
+import { useRoute } from 'vue-router';
+import ShareLink from '../../components/base/ShareLink.vue';
 /**
  * EvolutionView.vue · AstraQuant 模型自进化与复盘认知中枢
  * 包含：自进化复盘 HUD 状态带、诊断归因与行动决策树、确定性数理快照可观测性审计、核心黄金心法库与长期认知记忆流
@@ -115,6 +118,12 @@ const rules = computed(() => {
 });
 
 const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
+const route = useRoute();
+watchPostEffect(() => {
+  if (hasEvidenceChain.value && route.path === '/lab' && route.hash === '#evidence') {
+    document.getElementById('evidence')?.scrollIntoView({ block: 'center' });
+  }
+});
 </script>
 
 <template>
@@ -125,6 +134,7 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
         <h1 class="text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
           {{ t('dash.evolution.title') }}
         </h1>
+        <ShareLink />
       </div>
     </div>
 
@@ -207,10 +217,11 @@ const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
           </section>
 
           <!-- 证据链健康度 -->
-          <section v-if="hasEvidenceChain" class="dsh-card p-6 space-y-4">
+          <section v-if="hasEvidenceChain" id="evidence" class="dsh-card p-6 space-y-4">
             <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.evidenceChainTitle') }}
             </h2>
+            <ShareLink anchor="evidence" />
             <div class="grid grid-cols-2 gap-4">
               <div v-if="evidenceEntryCoverage !== null" class="py-1">
                 <div class="text-3xs font-mono text-[var(--ink-3)]">{{ t('dash.evolution.evidenceEntryCoverage') }}</div>

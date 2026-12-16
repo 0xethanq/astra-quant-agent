@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePublicLinks } from '../../composables/usePublicLinks';
 /** 首次部署引导条：当 data_health 为 NOT_READY / OFFLINE 时显示接入指引，就绪后自动隐藏 */
 import { computed, onMounted, ref } from 'vue';
 import { KeyRound, BookOpen, Github, ExternalLink, RefreshCw, Sparkles } from 'lucide-vue-next';
@@ -43,6 +44,7 @@ const steps = computed(() => {
   const list = Array.isArray(raw) ? raw : [];
   return list.map((s) => String(s).replace(/\{venue\}/g, editionState.display_name));
 });
+const { publicHref, externalClick } = usePublicLinks();
 </script>
 
 <template>
@@ -88,7 +90,8 @@ const steps = computed(() => {
           <span class="text-xs font-semibold" style="color: var(--ink-1)">{{ ch.name }}</span>
           <span v-if="ch.code" class="num text-3xs" style="color: var(--ink-3)">{{ ch.code }}</span>
           <a
-            :href="ch.invite_url"
+            :href="publicHref(ch.invite_url, 'first_run_guide_invite')"
+            @click.capture="externalClick('first_run_guide_invite')"
             target="_blank"
             rel="noopener noreferrer"
             class="btn btn-quiet btn-sm"
@@ -98,7 +101,7 @@ const steps = computed(() => {
             <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
             <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
           </a>
-          <CopyButton :text="ch.invite_url" />
+          <CopyButton :text="publicHref(ch.invite_url, 'first_run_guide_invite')" />
         </div>
       </div>
     </div>
@@ -118,7 +121,8 @@ const steps = computed(() => {
       </a>
       <a
         v-if="guideHref && !editionState.strict_promo_mode"
-        :href="guideHref"
+        :href="publicHref(guideHref, 'first_run_guide_guide')"
+        @click.capture="externalClick('first_run_guide_guide')"
         target="_blank"
         rel="noopener noreferrer"
         class="btn btn-quiet btn-sm"

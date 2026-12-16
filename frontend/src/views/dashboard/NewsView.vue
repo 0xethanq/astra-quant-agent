@@ -3,7 +3,9 @@
  * NewsView.vue · AstraQuant 全球舆情快讯与黑天鹅情报看板
  * 包含：重大黑天鹅熔断预警带、币种情绪极性矩阵（支持移动端折叠与防挤压排版）、多源情报流（OKX/金十/全球宏观）与关键词检索
  */
-import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
+import ShareLink from '../../components/base/ShareLink.vue';
+import { useRoute } from 'vue-router';
+import { nextTick, computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
 import {
   ExternalLink,
   ShieldAlert,
@@ -201,7 +203,9 @@ interface NewsSourceHealth {
   last_message_ms?: number | null;
 }
 
-const eventWindow = ref<'24h' | '7d'>('24h');
+const route = useRoute();
+const eventWindow = ref<'24h' | '7d'>(route.query.window === '7d' ? '7d' : '24h');
+let sharedEvent = route.query.event;
 const eventClusters = ref<NewsEventCluster[]>([]);
 const eventSources = ref<NewsSourceHealth[]>([]);
 const eventWakeupEnabled = ref(false);
@@ -235,6 +239,13 @@ async function loadStructuredEvents() {
     }
     const body = await resp.json();
     eventClusters.value = Array.isArray(body?.events) ? body.events : [];
+    const shared = eventClusters.value.find(ev => ev.event_id === sharedEvent);
+    if (shared) {
+      sharedEvent = null;
+      expandedEventIds.value[shared.event_id] = true;
+      await nextTick();
+      document.getElementById('event-' + shared.event_id)?.scrollIntoView({ block: 'center' });
+    }
     eventSources.value = Array.isArray(body?.sources) ? body.sources : [];
     eventWakeupEnabled.value = Boolean(body?.wakeup_enabled);
     xStreamConfigured.value = Boolean(body?.x_stream_configured);
@@ -538,7 +549,7 @@ function labelOrRaw(prefix: string, key: string): string {
           <BaseEmpty v-if="!filteredEvents.length" class="py-8" :text="t('dash.news.events.empty')" />
 
           <div v-else class="divide-y" style="border-color: var(--line-1)">
-            <div v-for="ev in filteredEvents" :key="ev.evidence_ref" class="px-5 sm:px-6 py-4 space-y-2">
+            <div v-for="ev in filteredEvents" :key="ev.evidence_ref" :id="'event-' + ev.event_id" class="px-5 sm:px-6 py-4 space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="font-mono text-xs font-semibold text-[var(--ink-strong)]">
@@ -568,7 +579,8 @@ function labelOrRaw(prefix: string, key: string): string {
                   </button>
                 </div>
 
-                <div class="flex items-center gap-2 text-4xs font-mono text-[var(--ink-3)]">
+                <div class="flex flex-wrap items-center gap-2 text-4xs font-mono text-[var(--ink-3)]">
+                  <ShareLink :query="{ event: ev.event_id, window: eventWindow }" />
                   <span>{{ t('dash.news.events.refPrefix') }}: {{ ev.evidence_ref }}</span>
                   <button
                     type="button"

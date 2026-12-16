@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { usePublicLinks } from '../../composables/usePublicLinks';
+import PublicIntro from '../../components/dashboard/PublicIntro.vue';
+import PublicFooter from '../../components/dashboard/PublicFooter.vue';
 /**
  * DocsView.vue · AstraQuant 系统文档与使用教程 (v1.0.3 GA)
  * 包含：双轨工作台布局、左侧目录索引 (TOC) 与滚动高亮、图集放大预览灯箱，
@@ -138,6 +141,7 @@ onUnmounted(() => {
     document.body.style.overflow = '';
   }
 });
+const { publicHref, externalClick } = usePublicLinks();
 </script>
 
 <template>
@@ -200,6 +204,7 @@ onUnmounted(() => {
         </a>
       </div>
     </header>
+    <PublicIntro />
 
     <!-- Mobile TOC Backdrop Overlay -->
     <div
@@ -658,7 +663,8 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
               </p>
               <div class="flex flex-wrap items-center gap-2 pt-1">
                 <a
-                  :href="skillsHref"
+                  :href="publicHref(skillsHref, 'docs_faq_skills')"
+                  @click.capture="externalClick('docs_faq_skills')"
                   target="_blank"
                   rel="noopener noreferrer"
                   class="btn btn-primary btn-sm inline-flex items-center gap-1.5"
@@ -683,7 +689,8 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
                 </a>
                 <a
                   v-if="guideHref"
-                  :href="guideHref"
+                  :href="publicHref(guideHref, 'docs_faq_guide')"
+                  @click.capture="externalClick('docs_faq_guide')"
                   target="_blank"
                   rel="noopener noreferrer"
                   class="btn btn-quiet btn-sm inline-flex items-center gap-1.5"
@@ -719,6 +726,7 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
         </section>
       </main>
     </div>
+    <PublicFooter />
 
     <!-- Zoom Image Modal -->
     <div

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShareLink from '../../../components/base/ShareLink.vue';
 import { computed } from 'vue';
 import BaseDrawer from '../../../components/base/BaseDrawer.vue';
 import BaseSparkline from '../../../components/base/BaseSparkline.vue';
@@ -50,6 +51,7 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
     @close="emit('close')"
   >
     <div v-if="props.attribution" class="wrd-wrap">
+      <ShareLink path="/admin/strategy" :query="{ tab: 'workbench', replay: String(props.attribution.job_id || '') }" />
       <section v-if="comp && Object.keys(comp).length" class="wrd-sec">
         <h4 class="wrd-sub">{{ t('admin.strategy.workbenchComparisonTitle') }}</h4>
         <div class="wrd-delta-grid mono num">

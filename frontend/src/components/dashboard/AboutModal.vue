@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePublicLinks } from '../../composables/usePublicLinks';
 /** 关于与社区弹窗：架构 / 仓库 / QQ / LINUX DO / 许可与风险提示 */
 import { computed, onMounted } from 'vue';
 import { Github, ShieldCheck, ExternalLink, Globe, Cpu, BookOpen } from 'lucide-vue-next';
@@ -50,6 +51,7 @@ const archStackText = computed(() =>
 // "用环境变量替换成自己的通道"能力在用户唯一看得见的地方失效。
 const { channels, load: loadChannels } = useReferralChannels();
 onMounted(loadChannels);
+const { publicHref, externalClick } = usePublicLinks();
 </script>
 
 <template>
@@ -108,7 +110,8 @@ onMounted(loadChannels);
     <!-- 姊妹项目：TradeSkill AI 加密交易技能中心 -->
     <a
       v-if="!editionState.strict_promo_mode"
-      :href="skillsHref"
+      :href="publicHref(skillsHref, 'about_modal_skills')"
+      @click.capture="externalClick('about_modal_skills')"
       target="_blank"
       rel="noopener noreferrer"
       class="btn btn-quiet mt-2 w-full"
@@ -123,7 +126,8 @@ onMounted(loadChannels);
     <!-- 图解部署指南 -->
     <a
       v-if="guideHref && !editionState.strict_promo_mode"
-      :href="guideHref"
+      :href="publicHref(guideHref, 'about_modal_guide')"
+      @click.capture="externalClick('about_modal_guide')"
       target="_blank"
       rel="noopener noreferrer"
       class="btn btn-quiet mt-2 w-full"
@@ -200,7 +204,8 @@ onMounted(loadChannels);
         </div>
         <div class="flex shrink-0 items-center gap-1.5">
           <a
-            :href="ch.invite_url"
+            :href="publicHref(ch.invite_url, 'about_modal_invite')"
+            @click.capture="externalClick('about_modal_invite')"
             target="_blank"
             rel="noopener noreferrer"
             class="btn btn-quiet btn-sm"
@@ -210,7 +215,7 @@ onMounted(loadChannels);
             <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
             <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
           </a>
-          <CopyButton :text="ch.invite_url" />
+          <CopyButton :text="publicHref(ch.invite_url, 'about_modal_invite')" />
         </div>
       </div>
       </template>

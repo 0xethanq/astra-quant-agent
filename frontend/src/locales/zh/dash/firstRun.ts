@@ -1,5 +1,15 @@
 /** 陌生人的第一公里（2026-09）：读不到账户数据时才出现的首启引导 */
 export const zhDashFirstRun = {
+  public: {
+    intro: 'AstraQuant — 自托管 AI 量化终端 · OKX / Gate / Binance · 只读公开看板',
+    deploy: '自行部署（DEMO 指南）',
+    docs: '文档',
+    risk: '非投资建议，合约交易风险高，可能损失全部本金。',
+    attribution: '新订单默认携带项目 OKX 经纪商归属码（可在后台关闭）。',
+    share: '复制分享链接',
+    copied: '链接已复制',
+    manual: '已选中链接，请手动复制。',
+  },
   title: '先把系统接上你自己的 OKX',
   titleVenue: '先把系统接上你自己的 {venue}',
   badge: '未就绪',

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePublicLinks } from '../../composables/usePublicLinks';
 /** 工作台顶部导航栏：品牌标识、主工作台标签切换、运行状态与全局设置入口 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -53,6 +54,7 @@ onBeforeUnmount(() => {
 function go(path: string) {
   router.push(path);
 }
+const { publicHref, externalClick } = usePublicLinks();
 </script>
 
 <template>
@@ -120,7 +122,8 @@ function go(path: string) {
 
           <a
             v-if="!strictPromo"
-            :href="skillsHref"
+            :href="publicHref(skillsHref, 'dashboard_topbar_skills')"
+            @click.capture="externalClick('dashboard_topbar_skills')"
             target="_blank"
             rel="noopener noreferrer"
             class="inline-flex items-center gap-1 shrink-0 h-full px-2.5 xl:px-3 text-sm font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
@@ -177,7 +180,7 @@ function go(path: string) {
         </div>
 
         <div class="flex items-center gap-0.5">
-          <!-- 开源代码仓库（窄屏收容至偏好弹层，桌面保留顶栏直达） -->
+          <!-- 源码仓库（窄屏收容至偏好弹层，桌面保留顶栏直达） -->
           <a
             :href="repoHref"
             target="_blank"
