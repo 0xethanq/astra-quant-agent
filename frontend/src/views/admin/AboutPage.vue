@@ -204,7 +204,7 @@ const bandFacts = computed(() => {
           <section class="card">
             <header class="card-head">
               <h2 class="card-title"><Info :size="14" />{{ t('admin.about.productTitle') }}</h2>
-              <span class="badge badge-up">OPEN SOURCE</span>
+              <span class="badge badge-up">SOURCE-AVAILABLE</span>
             </header>
 
             <div class="ab-kv">

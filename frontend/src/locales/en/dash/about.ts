@@ -13,7 +13,7 @@ export const enAbout = {
       '[Prompt Caching] Shared-prefix prompt caching (>90% hit rate) with tiered volatility hierarchy for low latency and lower cost',
     ],
   },
-  repo: { title: 'Open-Source Repository', visit: 'Visit GitHub Repo', starHint: 'Stars & architectural discussions welcome' },
+  repo: { title: 'Source Repository (source-available)', visit: 'Visit GitHub Repo', starHint: 'Stars & architectural discussions welcome' },
   skillhubVisit: 'Explore TradeSkill Hub (tradeskill.si)',
   guideVisit: 'Read Illustrated Deployment & Strategy Guide',
   editionsTitle: 'AstraQuant Single-Venue Terminals',

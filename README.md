@@ -37,10 +37,10 @@
 OKX V5 (Candles · Orderbook · Funding · OI · Positions)
    │
    ▼
-7-Tier Quantitative Factor Matrix (backend/scripts/market_radar.py)
+7-Tier Quantitative Factor Matrix (backend/scripts/factors/okx_quant_factors.py · backend/scripts/brain/packages.py::QUANT_FACTOR_TIERS)
    │  4H/1H/15M trend structure · VWAP value area · CVD divergence · orderbook imbalance
    ▼
-Decision & Portfolio Core (backend/scripts/ai_brain_trader.py · portfolio_allocator.py)
+Decision & Portfolio Core (backend/scripts/ai_brain_trader.py · backend/scripts/brain/portfolio_allocator.py)
    │  V3 Multi-Playbook quant-first (Zero-Token Idle + AI risk veto) · quant_pure · V2 dual-track · optional Council
    ▼
 62-Param Fail-Closed Risk Engine (backend/scripts/risk_constants.py)
@@ -58,7 +58,7 @@ Closed-Loop Control Plane (/admin/agent · /admin/strategy · /lab)
 
 1. **Conversational AI Assistant (`/admin/agent`)**: Inspects live positions, 48-cycle order-funnel drop-offs, risk conflicts, end-to-end decision traces, and runtime logs via read-only tools. Every configuration change is staged as a **Key-Value Diff Proposal** with an automatic **Pre-Apply Policy Snapshot** and **1-Click Rollback**.
 2. **6-Tab Strategy Config (`/admin/strategy`)**:
-   - **Strategy Workbench**: Defaults to **`candidate_portfolio_v3` (multi-playbook quant-first + Zero-Token Idle)** and deterministic **`quant_pure`**, while retaining `llm_portfolio_v2` dual-track rollback. Includes Playbook lifecycle scorecards and promotion gates, Opportunity Funnel analytics, versioned drafts/releases with Unified Diff, point-in-time portfolio replays (local historical candles/mark/funding/OI with 1m intrabar SL/TP disambiguation and trace-calibrated costs), anti-overfitting evaluation (Deflated Sharpe, CSCV PBO, weekly block bootstrap 95% CI, regime × symbol × session attribution), deterministic golden stress tests, real-time **Shadow Runner**, and daily live-vs-replay parity audits.
+   - **Strategy Workbench**: New drafts default to `candidate_portfolio_v3`. Upgraded instances retain the `llm_portfolio_v2` dual-track strategy after reconciliation. Deterministic `quant_pure` is optional. The repository ships no seeded `strategy_versions.json`. Includes Playbook lifecycle scorecards and promotion gates, Opportunity Funnel analytics, versioned drafts/releases with Unified Diff, point-in-time portfolio replays (local historical candles/mark/funding/OI with 1m intrabar SL/TP disambiguation and trace-calibrated costs), anti-overfitting evaluation (Deflated Sharpe, CSCV PBO, weekly block bootstrap 95% CI, regime × symbol × session attribution), deterministic golden stress tests, real-time **Shadow Runner**, and daily live-vs-replay parity audits.
    - **Risk & Orders**: Risk presets (`conservative`, `balanced`, `aggressive`), `limit` / `market` / `smart` hybrid routing, **Scale-Out (TP1/TP2 + breakeven SL)** toggle, correlation-adjusted open risk caps, and 62 validated physical risk gates shared across demo and live modes.
    - **Model Council**: Optional multi-seat deliberation (`Macro`, `Tech`, `Risk`, `CIO`) with per-seat model binding, reasoning effort controls, cycle budget guardrails, and automatic fallback to the primary model.
    - **Prompts**: Modular system/user prompt pipeline editor with immutable safety cores and versioned profiles.
@@ -236,7 +236,7 @@ Entry-point guides inside each subsystem:
 | File | Purpose |
 |---|---|
 | `backend/astra_backend/README.md` | Backend layering & subsystem placement rules (L0-L3, routers vs domain services) |
-| `backend/scripts/README.md` | Runtime scripts & daemons entrypoints (`ai_brain_trader`, `market_radar`, `trader/`) |
+| `backend/scripts/README.md` | Runtime scripts & daemons entrypoints (`ai_brain_trader`, `backend/scripts/factors/okx_quant_factors.py`, `backend/scripts/brain/packages.py::QUANT_FACTOR_TIERS`, `trader/`) |
 | `frontend/src/components/admin/README.md` | Frontend components & state conventions, composables, and design gates |
 | `RECOVERY_GUIDE.md` | Emergency stop, process restart, and ledger recovery commands |
 

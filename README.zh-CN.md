@@ -37,10 +37,10 @@
 OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实时持仓）
    │
    ▼
-7 梯队量化因子矩阵 (backend/scripts/market_radar.py)
+7 梯队量化因子矩阵 (backend/scripts/factors/okx_quant_factors.py · backend/scripts/brain/packages.py::QUANT_FACTOR_TIERS)
    │  4H/1H/15M 多周期结构 · VWAP 价值区 · CVD 背离 · 盘口失衡
    ▼
-决策与组合内核 (backend/scripts/ai_brain_trader.py · portfolio_allocator.py)
+决策与组合内核 (backend/scripts/ai_brain_trader.py · backend/scripts/brain/portfolio_allocator.py)
    │  V3 多 Playbook 量化优先 (Zero-Token Idle + AI 风险否决) · quant_pure · V2 双轨 · 可选委员会
    ▼
 62 项 Fail-Closed 物理风控引擎 (backend/scripts/risk_constants.py)
@@ -58,7 +58,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 1. **对话式 AI 助手 (`/admin/agent`)**：通过只读诊断与链路归因工具直查实时持仓、近 48 周期开单漏斗拦截、风控冲突、全链路 Trace 与系统日志；所有修改以**结构化 Diff 提案卡片**呈现在对话中，确认前自动保存**前置策略快照**并支持**一键回滚**。
 2. **6 标签策略配置中心 (`/admin/strategy`)**：
-   - **策略工作台（Workbench）**：默认启用 **`candidate_portfolio_v3`（多 Playbook 量化优先 + Zero-Token Idle）** 与确定性 **`quant_pure`**，同时保留 `llm_portfolio_v2` 双轨与一键回滚；内置 Playbook 生命周期记分牌与经验晋升门禁、机会漏斗（Opportunity Funnel）、版本草稿与 Unified Diff 对比、基于本地历史库的多臂回测（含 1m 子 K 线 SL/TP 消歧与实盘校准成本）、防过拟合评估（Deflated Sharpe / CSCV PBO / 按周 Bootstrap 95% 区间与体制×标的×时段归因）、黄金压力测试、实时并行影子沙箱（Shadow Runner）与每日实盘↔回测一致性审计。
+   - **策略工作台（Workbench）**：新建草稿默认使用 `candidate_portfolio_v3`，升级实例经对账后保留 `llm_portfolio_v2` 双轨策略，`quant_pure` 为可选策略。仓库不预置 `strategy_versions.json`。内置 Playbook 生命周期记分牌与经验晋升门禁、机会漏斗（Opportunity Funnel）、版本草稿与 Unified Diff 对比、基于本地历史库的多臂回测（含 1m 子 K 线 SL/TP 消歧与实盘校准成本）、防过拟合评估（Deflated Sharpe / CSCV PBO / 按周 Bootstrap 95% 区间与体制×标的×时段归因）、黄金压力测试、实时并行影子沙箱（Shadow Runner）与每日实盘↔回测一致性审计。
    - **风控与委托**：内置保守 / 平衡 / 激进三套预设，`limit` / `market` / `smart` 智能混合路由、**分批止盈 (Scale-Out TP1/TP2)** 开关、相关性联合在险风险上限与模拟盘/实盘共用的 62 项物理风控实时冲突审计。
    - **模型委员会**：按需启用或旁路多席位评审（`Macro` / `Tech` / `Risk` / `CIO`），支持单席位模型独立绑定、周期预算控制与自动降级至主模型。
    - **提示词**：模块化 Prompt 组装引擎，核心风控边界锁定保护，支持多套档案切换。

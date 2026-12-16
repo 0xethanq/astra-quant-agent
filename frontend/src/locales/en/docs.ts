@@ -16,7 +16,7 @@ export const enDocs = {
   openConsole: 'Open console',
   consoleShort: 'Console',
   zoomModalAria: 'Documentation illustration zoom preview',
-  sidebarTag: '{venue} Open-Source AI Quant Stack',
+  sidebarTag: '{venue} AI Quant Stack · source-available (AGPL-3.0 + Commons Clause)',
   sidebarLicense:
     'Released under GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam Rider for transparent self-hosting and full auditability.',
   chapters: {
@@ -28,7 +28,7 @@ export const enDocs = {
     security_okx: '6. {api} Integration & DEMO / LIVE Isolation',
     notify_backup: '7. Notification Channels, Encrypted Backups & Recovery',
     deployment: '8. Docker Deployment & Common Pitfalls',
-    license_rider: '9. Open-Source License & Riders',
+    license_rider: '9. Source-Available License & Riders',
     faq: '10. FAQ & Fee Rebate Program',
   },
   c1: {
@@ -214,7 +214,7 @@ export const enDocs = {
     check3Post: 'routes so live equity and position streams stay real-time.',
   },
   c9: {
-    heading: 'Open-Source License & Riders',
+    heading: 'Source-Available License & Riders',
     prefix: 'GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam Rider:',
     body: 'Free for personal research, self-hosted operation, and transparent source auditing. Unlicensed commercial SaaS resale or fraudulent signal-selling schemes are strictly prohibited. See the repository root LICENSE file for full legal terms.',
   },
@@ -227,7 +227,7 @@ export const enDocs = {
     q2Body:
       'A: Yes. Stop-loss and take-profit legs reside directly on {venue} conditional orders while local trailing guards and circuit breakers operate independently of LLM availability, failing closed on new entries.',
     q3Title: 'Q: How does AstraQuant pair with TradeSkill and {venue} fee rebates?',
-    q3Pre: 'Use the sister open-source project',
+    q3Pre: 'Use the sister project',
     q3Post:
       'with Claude Code, Cursor, or Codex for conversational market checks, and optionally link {venue} rebates alongside AstraQuant Post-Only smart routing to reduce long-term fee drag.',
     skillHubBtn: 'TradeSkill Hub',

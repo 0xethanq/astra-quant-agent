@@ -17,9 +17,9 @@ export const zhDocs = {
   openConsole: '进入控制台',
   consoleShort: '控制台',
   zoomModalAria: '文档插图全屏预览',
-  sidebarTag: '{venue} AI 量化开源方案',
+  sidebarTag: '{venue} AI 量化方案 · 源码可用（AGPL-3.0 + Commons Clause）',
   sidebarLicense:
-    '遵循 GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam 附加条款开源发布，支持自托管运行与全链路审计。',
+    '遵循 GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam 附加条款发布源码，支持自托管运行与全链路审计。',
   chapters: {
     overview: '1. 系统架构与核心工作流',
     dashboard: '2. 公开看板：实盘工作台与复盘审计',
@@ -29,7 +29,7 @@ export const zhDocs = {
     security_okx: '6. {api} 接入与 DEMO/LIVE 安全隔离',
     notify_backup: '7. 通知网关、自动备份与恢复排障',
     deployment: '8. Docker 部署与常见配置问题',
-    license_rider: '9. 开源协议与条款说明',
+    license_rider: '9. 源码许可协议与条款说明',
     faq: '10. 常见问题与返佣说明 (FAQ)',
   },
   c1: {
@@ -191,7 +191,7 @@ export const zhDocs = {
     check3Post: '禁用静态缓存以确保实时权益与持仓毫秒级刷新。',
   },
   c9: {
-    heading: '开源协议与条款说明',
+    heading: '源码许可协议与条款说明',
     prefix: 'GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam 附加条款：',
     body: '个人研究、内部自部署及透明代码审计完全免费；未经书面授权不得打包为商业 SaaS 对外售卖，亦严禁利用本系统进行虚假喊单与欺诈。完整原文见仓库根目录 LICENSE。',
   },
@@ -202,7 +202,7 @@ export const zhDocs = {
     q2Title: 'Q: AI 助手或模型请求临时失败时，当前持仓还受保护吗？',
     q2Body: 'A: 会。每笔开仓的止损/止盈单均挂在 {venue} 云端条件单上，本地追踪循环与日亏熔断独立于 LLM 接口运行；LLM 全链不可用时自动 Fail-Closed 跳过新开仓。',
     q3Title: 'Q: 如何配合 TradeSkill（Claude Code / Cursor 技能库）与 {venue} 返佣通道？',
-    q3Pre: 'A: 可访问姊妹开源项目',
+    q3Pre: 'A: 可访问姊妹项目',
     q3Post: '获取多交易所/DEX 的官方 Skill；同时可在返佣专区绑定 {venue} 官方返佣渠道，配合 AstraQuant 的 smart Post-Only 路由显著降低长期手续费损耗。',
     skillHubBtn: 'TradeSkill 技能中心',
   },

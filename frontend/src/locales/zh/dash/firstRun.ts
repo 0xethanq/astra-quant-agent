@@ -73,5 +73,5 @@ export const zhDashFirstRun = {
   saving: '正在保存并激活...',
   saveSuccess: '配置已生效！正在连接交易所并刷新看板...',
   disclosure: 'AstraQuant 的开发、测试和服务器运行需要持续投入，感谢愿意支持项目的用户。OKX 订单归属默认开启，开启时订单携带项目方归属码，符合 OKX 条件时项目方可能获得返佣。你可以在「账户接入 → OKX 经纪商归属」随时关闭。开户邀请与订单归属分别设置，账户费率以交易所规则为准。',
-  disclosureVenue: 'AstraQuant 为开源自托管量化系统。请在后台填写你自己的 {venue} API Key / Secret Key（权限仅勾选读取与合约交易，切勿开启提币）。',
+  disclosureVenue: 'AstraQuant 为自托管量化系统，源码可用（AGPL-3.0 + Commons Clause）。请在后台填写你自己的 {venue} API Key / Secret Key（权限仅勾选读取与合约交易，切勿开启提币）。',
 };

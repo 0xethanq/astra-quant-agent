@@ -17,43 +17,43 @@
 
 | 模块 | 行数 | 何时跑 | 说明 |
 |---|---|---|---|
-| `ai_factor_trader.py` | 2801 | **每 15 分钟**（:00/:15/:30/:45） | 实盘主脚本。因子→选所→下单→持仓管理全链路 |
-| `protection_watchdog.py` | 349 | **每 30 秒** | 独立云端保护单看护：修复空窗期覆盖缺口，并在到期前 24h 内按先补后撤续期 Gate 保护单且同步 `leg_algo_ids` |
-| `event_sentinel.py` | 258 | **每 60 秒** | 零 LLM 成本事件哨兵：扫描因子快照与 `reversal_watch.json`，按交易时段/暂停闸/冷却与每小时上限确定性唤醒主脚本 |
+| `ai_factor_trader.py` | 1520 | **每 15 分钟**（:00/:15/:30/:45） | 实盘主脚本。因子→选所→下单→持仓管理全链路 |
+| `protection_watchdog.py` | 621 | **每 30 秒** | 独立云端保护单看护：修复空窗期覆盖缺口，并在到期前 24h 内按先补后撤续期 Gate 保护单且同步 `leg_algo_ids` |
+| `event_sentinel.py` | 340 | **每 60 秒** | 零 LLM 成本事件哨兵：扫描因子快照与 `reversal_watch.json`，按交易时段/暂停闸/冷却与每小时上限确定性唤醒主脚本 |
 | `daemon_web_sync.py` | 47 | 常驻循环 | 拉起 `sync_web_data.generate_trading_data()`，并定时采集新闻/因子 |
-| `news_sentiment_harvester.py` | 453 | 由上面那个守护调用 | 多源新闻采集 + 黑天鹅熔断哨兵 |
-| `daily_summary_and_backup.py` | 124 | 每日 | 每日量化简报 |
+| `news_sentiment_harvester.py` | 866 | 由上面那个守护调用 | 多源新闻采集 + 黑天鹅熔断哨兵 |
+| `daily_summary_and_backup.py` | 167 | 每日 | 每日量化简报 |
 | `nightly_backup_and_clean.py` | 86 | 每日 02:00 | 跑配置好的备份作业 + 清理 |
-| `cleanup_disk.py` | 125 | 按需/定时 | 磁盘与日志清理 |
-| `generate_snapshots.py` | 102 | 定时 | 生成 `snapshots.json` 供前端曲线 |
-| `gateway_liveness.py` | 121 | 由 `astra_watchdog.sh gateway` 每 30s 调用 | 网关存活判据（**退出码即语义**：0 健康 / 1 进程不存在 / 2 心跳停更 / 3 心跳缺失）。判据是 worker 每轮循环写的存活心跳，而不是周期产物够不够新 —— 用户**可以合法关停交易**，那时周期产物本就不更新，用它当判据会造成误杀循环 |
-| `sync_web_data.py` | 346 | 由 `daemon_web_sync.py` 每轮调用 | 生成前端 `trading_data.json` 缓存（凭证未配则 **fail-closed**，绝不用 0 覆盖好缓存） |
+| `cleanup_disk.py` | 140 | 按需/定时 | 磁盘与日志清理 |
+| `generate_snapshots.py` | 105 | 定时 | 生成 `snapshots.json` 供前端曲线 |
+| `gateway_liveness.py` | 101 | 由 `astra_watchdog.sh gateway` 每 30s 调用 | 网关存活判据（**退出码即语义**：0 健康 / 1 进程不存在 / 2 心跳停更 / 3 心跳缺失）。判据是 worker 每轮循环写的存活心跳，而不是周期产物够不够新 —— 用户**可以合法关停交易**，那时周期产物本就不更新，用它当判据会造成误杀循环 |
+| `sync_web_data.py` | 351 | 由 `daemon_web_sync.py` 每轮调用 | 生成前端 `trading_data.json` 缓存（凭证未配则 **fail-closed**，绝不用 0 覆盖好缓存） |
 
 ## 交易核心
 
 | 模块 | 行数 | 说明 |
 |---|---|---|
-| `ai_brain_trader.py` | 1117 | AI 主脑全标的池决策引擎（与主脚本共用风控常量） |
-| `factor_library.py` | 298 | 多因子库：`compute_instrument_factors()` 逐标的装配因子 |
-| `instrument_pool.py` | 409 | 交易宇宙（标的池）的**校验后**单一来源 |
-| `market_data_service.py` | 562 | 零进程直连公共行情服务；`_public_get/_public_post` 带**耗时/成败埋点**（调用期 `note_call`/`note_failure`，取值行为一字不变） |
-| `market_data_health.py` | 266 | 行情取数可观测性：失败**计数 + 每类一次性告警**（第 137 刀）+ 调用**耗时/成功率/百分位**与跨进程快照 `data/market_data_health.json`（第 138 刀；worker 每周期写、后端 `/metrics` 读） |
-| `market_stream.py` | 481 | 公共行情 **WebSocket 只读层**（OKX 帧解析归一 / 有界 tick 缓冲 / 健康账本与陈旧度 / `--probe` 探测 CLI）。**不常驻、不接决策与下单路径**；REST 取数一字未动。快照 `data/market_stream_health.json` 经 `/metrics` 暴露（可选源 `required="0"`） |
-| `order_risk.py` | 60 | 报价与风控的**确定性**安全检查（共享） |
-| `backtest_engine.py` | 382 | 多资产回测与统计验证引擎（门面，部件在 `backtest/`） |
-| `audit_live_replay_parity.py` | 42 | 每日定时实盘↔回测一致性审计 CLI（重放 `TraceStore` 周期并写入 `data/parity_audit_latest.json`） |
+| `ai_brain_trader.py` | 1275 | AI 主脑全标的池决策引擎（与主脚本共用风控常量） |
+| `factor_library.py` | 557 | 多因子库：`compute_instrument_factors()` 逐标的装配因子 |
+| `instrument_pool.py` | 656 | 交易宇宙（标的池）的**校验后**单一来源 |
+| `market_data_service.py` | 901 | 零进程直连公共行情服务；`_public_get/_public_post` 带**耗时/成败埋点**（调用期 `note_call`/`note_failure`，取值行为一字不变） |
+| `market_data_health.py` | 239 | 行情取数可观测性：失败**计数 + 每类一次性告警**（第 137 刀）+ 调用**耗时/成功率/百分位**与跨进程快照 `data/market_data_health.json`（第 138 刀；worker 每周期写、后端 `/metrics` 读） |
+| `market_stream.py` | 738 | 公共行情 **WebSocket 只读层**（OKX 帧解析归一 / 有界 tick 缓冲 / 健康账本与陈旧度 / `--probe` 探测 CLI）。**不常驻、不接决策与下单路径**；REST 取数一字未动。快照 `data/market_stream_health.json` 经 `/metrics` 暴露（可选源 `required="0"`） |
+| `order_risk.py` | 104 | 报价与风控的**确定性**安全检查（共享） |
+| `backtest_engine.py` | 463 | 多资产回测与统计验证引擎（门面，部件在 `backtest/`） |
+| `audit_live_replay_parity.py` | 77 | 每日定时实盘↔回测一致性审计 CLI（重放 `TraceStore` 周期并写入 `data/parity_audit_latest.json`） |
 
 ## 执行 / 台账
 
 | 模块 | 行数 | 说明 |
 |---|---|---|
-| `okx_rest.py` | 552 | OKX V5 签名 REST 客户端（请求契约显式） |
-| `okx_runtime.py` | 87 | OKX 实盘/模拟盘凭证的单一来源 |
-| `sync_full_ledger.py` | 724 | OKX 持仓历史 → 本地台账同步 |
-| `archive_ledger.py` | 198 | 台账分片归档（**默认 dry-run**） |
-| `risk_constants.py` | 175 | 执行层风控参数单一事实源 |
-| `policy_snapshot.py` | 53 | 策略快照代理模块 |
-| `evolution_shield.py` | 551 | 演化盾：防投毒认知守护 |
+| `okx_rest.py` | 776 | OKX V5 签名 REST 客户端（请求契约显式） |
+| `okx_runtime.py` | 195 | OKX 实盘/模拟盘凭证的单一来源 |
+| `sync_full_ledger.py` | 823 | OKX 持仓历史 → 本地台账同步 |
+| `archive_ledger.py` | 214 | 台账分片归档（**默认 dry-run**） |
+| `risk_constants.py` | 337 | 执行层风控参数单一事实源 |
+| `policy_snapshot.py` | 51 | 策略快照代理模块 |
+| `evolution_shield.py` | 714 | 演化盾：防投毒认知守护 |
 
 ## 子包（按域拆分，各有自己的文档）
 
@@ -75,27 +75,27 @@
 
 | 模块 | 行数 | 说明 |
 |---|---|---|
-| `prompt_library.py` | 1255 | 版本化提示词库（Python 交易侧直接使用）；**双文件**：出厂基线 `data/prompt_library.json`（跟踪、只读）⊕ 用户改动 `data/prompt_library.local.json`（忽略、唯一写目标）。2026-09-30 起**提示词正文只存这份 JSON**（Python 里只剩只读输出 JSON Schema）；`validate_profile` 对只读 Schema fail-closed（内容/启停不可改，缺失由渲染边界回插） |
-| `prompt_templates.py` | 193 | 提示词模板编译：文本 ⇄ 模块 ⇄ 管线布局 |
-| `llm_credentials.py` | 93 | LLM 客户端凭据解析单一事实源 |
+| `prompt_library.py` | 1267 | 版本化提示词库（Python 交易侧直接使用）；**双文件**：出厂基线 `data/prompt_library.json`（跟踪、只读）⊕ 用户改动 `data/prompt_library.local.json`（忽略、唯一写目标）。2026-09-30 起**提示词正文只存这份 JSON**（Python 里只剩只读输出 JSON Schema）；`validate_profile` 对只读 Schema fail-closed（内容/启停不可改，缺失由渲染边界回插） |
+| `prompt_templates.py` | 302 | 提示词模板编译：文本 ⇄ 模块 ⇄ 管线布局 |
+| `llm_credentials.py` | 41 | LLM 客户端凭据解析单一事实源 |
 
 ## 其它
 
 | 模块 | 行数 | 说明 |
 |---|---|---|
-| `backup_runtime.py` | 481 | 备份作业运行时：打包 / 加密 / 校验 / 投递 |
-| `backup_upload.py` | 282 | 备份上传目标：S3 / OSS / WebDAV / 百度网盘 |
-| `self_improvement_engine.py` | 782 | LLM 原生自省与策略演化引擎 |
-| `local_lock.py` | 114 | `file_lock` 的**本地兜底**实现（跨主机锁的降级路径） |
-| `qq_notifier.py` | 157 | 通知发布器，桥接 AstraQuant 网关 |
-| `db_manager.py` | 282 | SQLite 连接/建表管理 |
+| `backup_runtime.py` | 473 | 备份作业运行时：打包 / 加密 / 校验 / 投递 |
+| `backup_upload.py` | 241 | 备份上传目标：S3 / OSS / WebDAV / 百度网盘 |
+| `self_improvement_engine.py` | 1413 | LLM 原生自省与策略演化引擎 |
+| `local_lock.py` | 85 | `file_lock` 的**本地兜底**实现（跨主机锁的降级路径） |
+| `qq_notifier.py` | 361 | 通知发布器，桥接 AstraQuant 网关 |
+| `db_manager.py` | 422 | SQLite 连接/建表管理 |
 | `debug_aggregate_orders.py` | 54 | **调试脚本**：聚合挂单排查 |
 | `debug_audit_bills.py` | 48 | **调试脚本**：账单审计排查 |
-| `tag_markers.py` | 71 | 交易所挂单的**归属标记**（新标记 + 改名前的旧标记归一）。改标记前必读：旧标记仍在交易所上，只认新标记会让云端棘轮静默失效 |
-| `migrate_r20_to_astra.py` | 292 | **一次性迁移工具**（`r20` → `astra`）：运行态文件原子改名 + 密文库键重映射。默认 dry-run，`--check` 供启动脚本做 fail-closed 前置检查 |
-| `setup_wizard.py` | 170 | **开箱部署向导**：极速交互式引导配置 OKX 交易所、AI 模型与风控基线，生成 .env 并即时校验连通性 |
-| `ops_alert_check.py` | 30 | **定时运维告警入口**：每 120 秒调用 `astra_backend.ops_alerts` 评估 SLO 规则并去重推送恢复通知 |
-| `copilot_patrol.py` | 290 | **每日只读巡检简报**：严格零写权限聚合告警、策略冲突、对账漂移、LLM 成本与能力毕业状态 |
+| `tag_markers.py` | 32 | 交易所挂单的**归属标记**（新标记 + 改名前的旧标记归一）。改标记前必读：旧标记仍在交易所上，只认新标记会让云端棘轮静默失效 |
+| `migrate_r20_to_astra.py` | 370 | **一次性迁移工具**（`r20` → `astra`）：运行态文件原子改名 + 密文库键重映射。默认 dry-run，`--check` 供启动脚本做 fail-closed 前置检查 |
+| `setup_wizard.py` | 402 | **开箱部署向导**：极速交互式引导配置 OKX 交易所、AI 模型与风控基线，生成 .env 并即时校验连通性 |
+| `ops_alert_check.py` | 31 | **定时运维告警入口**：每 120 秒调用 `astra_backend.ops_alerts` 评估 SLO 规则并去重推送恢复通知 |
+| `copilot_patrol.py` | 350 | **每日只读巡检简报**：严格零写权限聚合告警、策略冲突、对账漂移、LLM 成本与能力毕业状态 |
 
 ## ⚠️ 双拼写（改动 import 前必读）
 
