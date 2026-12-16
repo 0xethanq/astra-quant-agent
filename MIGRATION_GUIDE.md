@@ -18,7 +18,7 @@
 git clone https://github.com/0xethanq/astra-quant-agent.git
 cd astra-quant-agent
 
-# 1. 创建本地配置（默认锁定 OKX DEMO 模拟盘）
+# 1. 创建本地配置（backend/env.example 中 ASTRA_OKX_ENV 默认为 demo，可按需修改）
 cp backend/env.example backend/.env
 chmod 600 backend/.env
 
@@ -74,5 +74,5 @@ cd ..
 |---|---|---|
 | `ModuleNotFoundError: astra_backend` | 未激活 `.venv` 或未设置 `PYTHONPATH` | 在 `backend/` 下设置 `PYTHONPATH=.` 或激活 `backend/.venv` |
 | `8080` 端口 404 / 白屏 | 未构建 `frontend/dist` | 执行 `cd frontend && npm ci && npm run build` |
-| 后端启动显示 `NOT READY` | 未配置完整交易所 API 凭据，触发 Fail-Closed 保护 | 在 `/admin/security` 配置 DEMO 模拟盘凭据；公开行情查询不受影响 |
+| 后端启动显示 `NOT READY` | 未配置完整交易所 API 凭据，触发 Fail-Closed 保护 | 在 `/admin/security` 配置当前环境（`LIVE` / `DEMO`）对应的 API 凭据；公开行情查询不受影响 |
 | 交易所鉴权签名失败 | 宿主机时钟漂移 | 启用 NTP 对时（`timedatectl` / `chronyc tracking`） |

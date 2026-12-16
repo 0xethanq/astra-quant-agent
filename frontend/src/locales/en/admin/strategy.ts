@@ -117,7 +117,7 @@ export const enAdminStrategy = {
   workbenchRollbackToThis: 'Rollback here',
   workbenchRollbackConfirm: 'Confirm rolling back the active strategy version? Next decision cycle will use the target version.',
   workbenchAccountRiskTitle: 'Account Risk Overrides ({scope})',
-  workbenchAccountRiskDesc: 'Scoped risk parameter overrides for the active account so DEMO and LIVE remain safely isolated.',
+  workbenchAccountRiskDesc: 'Scoped risk parameter overrides for the active account to keep risk limits isolated per account.',
   workbenchAccountRiskEmpty: 'No account-level overrides set; inheriting global risk baseline and version overrides.',
   workbenchAccountRiskKey: 'Parameter Key',
   workbenchAccountRiskValue: 'Effective Value',
@@ -224,7 +224,7 @@ export const enAdminStrategy = {
   riskPhraseLabel: 'Risk threshold exceeded — type confirmation phrase',
   riskPhrasePlaceholder: 'Type: {phrase}',
   riskSaveBtn: 'Save risk parameters',
-  riskMacroEntryEffective: 'When aligned with the instrument’s trend, initial entries against the broader market require {value}% confidence in live and demo.',
+  riskMacroEntryEffective: 'When aligned with the instrument’s trend, initial entries against the broader market require {value}% confidence.',
   riskSaving: 'Saving…',
   riskSnapshotTag: 'Snapshot archived: {hash}',
 

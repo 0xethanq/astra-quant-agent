@@ -48,7 +48,7 @@ curl -sS http://127.0.0.1:8080/api/v1/health
 - **LLM 接口超时 / 降级**：
   - 前往 `/admin/llm`（**模型连接**）测试激活模型连通性，并配置备用降级模型（Fallback）。当主模型连续超时时引擎会自动切换备用模型。
 - **OKX API 鉴权报错（50111 / 50119 等）**：
-  - 前往 `/admin/security` 确认当前模式（`DEMO` 模拟盘 vs `LIVE` 实盘）与填入的三件套（API Key / Secret Key / Passphrase）匹配；模拟盘必须使用在 OKX 模拟交易页面申请的 Demo API Key。
+  - 前往 `/admin/security` 确认当前环境模式（`LIVE` / `DEMO`）与填入的三件套（API Key / Secret Key / Passphrase）匹配；`DEMO` 与 `LIVE` 需使用各自独立申请的 API Key。
   - 若宿主机系统时间漂移超过 30 秒，会导致 OKX V5 签名失败，请启用 NTP 时间同步（`chronyc tracking` / `timedatectl`）。
 
 ---

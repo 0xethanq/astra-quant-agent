@@ -568,7 +568,7 @@ const { publicHref, externalClick } = usePublicLinks();
             <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c6.stepTitle') }}</div>
             <ol class="text-3xs text-[var(--ink-2)] list-decimal pl-4 space-y-1.5 leading-body">
               <li>{{ t('docs.c6.step1Body', undefined, { venue: editionState.display_name }) }}</li>
-              <li>{{ t('docs.c6.step2Prefix') }} <code>/admin/security</code> (<strong>{{ t('docs.c6.step2Label') }}</strong>), {{ t('docs.c6.step2Select') }} <code>DEMO</code>, {{ t('docs.c6.step2Enter') }} {{ editionState.requires_passphrase ? 'API Key / Secret Key / Passphrase' : 'API Key / Secret Key' }} {{ t('docs.c6.step2Test') }}</li>
+              <li>{{ t('docs.c6.step2Prefix') }} <code>/admin/security</code> (<strong>{{ t('docs.c6.step2Label') }}</strong>), {{ t('docs.c6.step2Select') }} <code>LIVE</code>, {{ t('docs.c6.step2Enter') }} {{ editionState.requires_passphrase ? 'API Key / Secret Key / Passphrase' : 'API Key / Secret Key' }} {{ t('docs.c6.step2Test') }}</li>
               <li>{{ t('docs.c6.step3Pre') }} <code>/admin/agent</code> {{ t('docs.c6.step3Mid') }} <code>/lab</code> {{ t('docs.c6.step3Post') }}</li>
             </ol>
           </div>

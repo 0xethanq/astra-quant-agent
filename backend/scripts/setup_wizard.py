@@ -176,7 +176,7 @@ def run_wizard(non_interactive: bool = False) -> None:
     # -------------------------------------------------------------
     print(f"{BOLD}" + _t("[1/4] 交易所配置 (OKX)", "[1/4] Exchange setup (OKX)") + f"{RESET}")
     print(_t("选择交易运行模式:", "Select trading environment:"))
-    print(f"  {CYAN}1. " + _t("模拟盘 (Demo / Paper Trading)", "Demo / Paper Trading") + f"{RESET} {YELLOW}★ " + _t("官方推荐 (零真金风险)", "recommended (no real capital)") + f"{RESET}")
+    print(f"  {CYAN}1. " + _t("模拟盘 (Demo)", "Demo") + f"{RESET}")
     print(f"  {CYAN}2. " + _t("实盘 (Live Trading)", "Live Trading") + f"{RESET}")
     mode_choice = input(f"{BOLD}" + _t("请选择 [默认 1]: ", "Select [default 1]: ") + f"{RESET}").strip()
     is_live = mode_choice == "2"

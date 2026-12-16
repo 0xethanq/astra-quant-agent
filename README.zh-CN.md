@@ -44,7 +44,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
    │  V3 多 Playbook 量化优先 (Zero-Token Idle + AI 风险否决) · quant_pure · V2 双轨 · 可选委员会
    ▼
 62 项 Fail-Closed 物理风控引擎 (backend/scripts/risk_constants.py)
-   │  1R 风险预算 · 杠杆钳制 · 最小 R:R · 日亏熔断 · 冷静期 · DEMO/LIVE 物理隔离
+   │  1R 风险预算 · 杠杆钳制 · 最小 R:R · 日亏熔断 · 冷静期 · 环境物理隔离
    ▼
 执行与云端保护 (backend/scripts/trader/)
    │  smart 智能混合 (Post-Only 挂单 -> 超时 IOC 补齐) · 限价 · 市价
@@ -59,12 +59,12 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 1. **对话式 AI 助手 (`/admin/agent`)**：通过只读诊断与链路归因工具直查实时持仓、近 48 周期开单漏斗拦截、风控冲突、全链路 Trace 与系统日志；所有修改以**结构化 Diff 提案卡片**呈现在对话中，确认前自动保存**前置策略快照**并支持**一键回滚**。
 2. **6 标签策略配置中心 (`/admin/strategy`)**：
    - **策略工作台（Workbench）**：新建草稿默认使用 `candidate_portfolio_v3`，升级实例经对账后保留 `llm_portfolio_v2` 双轨策略，`quant_pure` 为可选策略。仓库不预置 `strategy_versions.json`。内置 Playbook 生命周期记分牌与经验晋升门禁、机会漏斗（Opportunity Funnel）、版本草稿与 Unified Diff 对比、基于本地历史库的多臂回测（含 1m 子 K 线 SL/TP 消歧与实盘校准成本）、防过拟合评估（Deflated Sharpe / CSCV PBO / 按周 Bootstrap 95% 区间与体制×标的×时段归因）、黄金压力测试、实时并行影子沙箱（Shadow Runner）与每日实盘↔回测一致性审计。
-   - **风控与委托**：内置保守 / 平衡 / 激进三套预设，`limit` / `market` / `smart` 智能混合路由、**分批止盈 (Scale-Out TP1/TP2)** 开关、相关性联合在险风险上限与模拟盘/实盘共用的 62 项物理风控实时冲突审计。
+   - **风控与委托**：内置保守 / 平衡 / 激进三套预设，`limit` / `market` / `smart` 智能混合路由、**分批止盈 (Scale-Out TP1/TP2)** 开关、相关性联合在险风险上限与 62 项物理风控实时冲突审计。
    - **模型委员会**：按需启用或旁路多席位评审（`Macro` / `Tech` / `Risk` / `CIO`），支持单席位模型独立绑定、周期预算控制与自动降级至主模型。
    - **提示词**：模块化 Prompt 组装引擎，核心风控边界锁定保护，支持多套档案切换。
    - **复盘与记忆**：平仓后自动归因复盘（`self_improvement_engine.py`），经防投毒护盾过滤后按需注入后续决策。
    - **时段与任务**：支持业务时区交易时段门禁及手动触发复盘 / 对账 / 一致性审计 / 备份任务。
-3. **单所专版隔离与稳定版发布**：提供 OKX V5、Gate V4 与 Binance USDⓈ-M 三个单所独立发行版；模拟盘与实盘密钥分别加密存储并受独立门控；后台内置官方稳定版清单校验与宿主机升级流程。
+3. **单所专版隔离与稳定版发布**：提供 OKX V5、Gate V4 与 Binance USDⓈ-M 三个单所独立发行版；不同账户环境密钥分别加密存储并受独立门控；后台内置官方稳定版清单校验与宿主机升级流程。
 
 ---
 
@@ -115,7 +115,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 ---
 
-## 两条体验路径：先看公开看板，再决定是否自托管模拟环境
+## 两条使用路径：先看公开看板，再自托管部署
 
 ### 路径一：浏览公开看板（零部署、只读观摩）
 
@@ -130,9 +130,9 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 ---
 
-### 路径二：自己跑通模拟环境（OKX DEMO 自托管部署）
+### 路径二：自托管部署（Docker Compose）
 
-如需在本地或自有主机跑通完整模拟盘闭环，请按以下清单与步骤操作（全程锁定 OKX `DEMO` 模拟盘，**不会进入实盘**）：
+如需在本地或自有主机部署完整系统，请按以下清单与步骤操作：
 
 #### 前置清单
 
@@ -142,7 +142,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 | 运行环境 | **Docker + Docker Compose**（容器内置 Node 26 + Python 3.14），宿主机需 **Python 3** 以运行初始化向导 |
 | 管理员口令 | 12–128 位且同时包含字母与数字的 `ASTRA_ADMIN_TOKEN`（向导留空时自动生成 24 位随机密码） |
 | 模型凭证 | 任意 OpenAI 兼容 LLM 服务商的 `LLM_API_KEY`（向导预设支持 DeepSeek / OpenRouter / OpenAI / 硅基流动 / 自定义 Base URL，也可先跳过、启动后在 `/admin/llm` 配置） |
-| OKX 模拟盘凭证 | OKX V5 **模拟盘（DEMO）** `API Key / Secret Key / Passphrase`（与实盘密钥物理隔离，也可先跳过、启动后在 `/admin/security` 的 `DEMO 凭据` 页签加密保存） |
+| OKX 凭证 | OKX V5 `API Key / Secret Key / Passphrase`（权限仅勾选读取与合约交易，切勿开启提币；也可先跳过、启动后在 `/admin/security` 加密保存） |
 
 #### 部署与初始化步骤
 
@@ -152,41 +152,33 @@ COMMIT=<替换为稳定版清单中的完整提交SHA>
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
-# 1. 生成默认配置模板（backend/env.example 默认锁定 ASTRA_OKX_ENV=demo）
+# 1. 生成配置模板
 cp backend/env.example backend/.env
 chmod 600 backend/.env
 
-# 2. 运行交互式初始化向导（[1/4] 选默认 1=模拟盘 Demo；[2/4] 模型凭证；[3/4] 风控基线；[4/4] 管理员口令）
-#    无交互终端可使用 --non-interactive（自动写入 ASTRA_OKX_ENV=demo 并生成 24 位随机管理员口令）
+# 2. 运行交互式初始化向导（[1/4] 交易环境与 API 凭据；[2/4] 模型凭证；[3/4] 风控基线；[4/4] 管理员口令）
+#    无交互终端可使用 --non-interactive（写入默认基线并生成 24 位随机管理员口令）
 python3 backend/scripts/setup_wizard.py
 
 # 3. 构建并启动服务（backend 仅绑定 127.0.0.1:8080，连同 gateway 守护进程）
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
 
-#### 模拟环境核验方法（确认处于 DEMO、不会触达实盘）
+#### 部署后核验方法
 
-1. **核验健康接口与模拟标志**：
+1. **核验健康接口**：
    ```bash
    curl -s http://127.0.0.1:8080/api/v1/health
    ```
-   确认返回 `"status": "ok"`、`"edition": "okx"` 且 `credentials.simulated_trading` 为 **`true`**（若尚未填入完整 OKX 模拟盘三元组，`okx_configured` 为 `false`，系统处于 Fail-Closed 状态，拒绝发单）。
-2. **核验后台登录与环境锁定**：
+   确认返回 `"status": "ok"`、`"edition": "okx"`（若尚未填入完整 OKX API 三元组，`okx_configured` 为 `false`，系统处于 Fail-Closed 状态，拒绝发单）。
+2. **核验后台登录与连通性**：
    - 打开 `http://127.0.0.1:8080/admin/login`，使用用户名 `admin` 与 `ASTRA_ADMIN_TOKEN` 登录。
-   - 在 **模型连接**（`/admin/llm`）核对或补填 LLM API Key；在 **交易所与账户**（`/admin/security`）确认全局资金环境显示 **`DEMO 模拟盘`**（模拟盘所有私有请求自动附加 `x-simulated-trading: 1`；切换 `LIVE` 需显式二次确认，按本指南操作不会进入实盘），并点击「检测」验证模拟盘连通性。
-   - 如仅需先观察看板与行情雷达、暂不产生模拟开仓，可在 `backend/config/.env` 中保持 `ASTRA_TRADING_PAUSED=1`。
+   - 在 **模型连接**（`/admin/llm`）核对或补填 LLM API Key；在 **交易所与账户**（`/admin/security`）确认当前账户环境与 API 凭据，并点击「检测」验证连通性。
+   - 如仅需先观察看板与行情雷达、暂不执行开仓，可在 `backend/config/.env` 中保持 `ASTRA_TRADING_PAUSED=1`。
 
 Compose 首次启动或升级时会将 `backend/.env` 导入共享路径 `backend/config/.env`，后续宿主机手动修改请编辑该共享文件。后端默认绑定回环地址；使用反向代理时请配置 `ASTRA_TRUSTED_PROXIES` 并在反代侧由可信客户端地址设置 `X-Forwarded-For`。
 
 稳定版升级流程见 [稳定版发布与宿主机升级](backend/docs/STABLE_RELEASES.md)，守护进程与数据库故障恢复见 [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md)。
-
----
-
-## OKX 订单归因说明
-
-未保存偏好时，OKX 订单归因默认开启：新订单（含保护单与平仓）会携带项目归属码，符合 OKX 条件时项目方可能获得返佣，不增加用户交易费率。开户邀请链接与订单归因相互独立，具体费率以 OKX 规则为准。
-
-超级管理员可随时在后台 **交易所与账户（`/admin/security`）→ OKX 经纪商归属** 查看受益方/归属码或关闭归因（`DEMO` 与 `LIVE` 偏好分别保存）。升级保留已保存的关闭选择；便携备份不包含该偏好文件，恢复至新主机后请在交易前复核。
 
 ---
 
@@ -269,4 +261,4 @@ astra-quant-agent/
 - **允许范围**：个人学习、内部研发、私有部署与透明审计可免费使用。
 - **商业限制与合规核验**：依据 [LICENSE](LICENSE) 中的 Commons Clause v1.0（第 15–23 行）与特约附则，未经授权禁止售卖本软件或将其用于收费托管（SaaS/代运维）、转售、订阅、会员制、付费咨询、付费信号播报或金融欺诈用途。开展任何收费托管、转售或订阅服务前，须先核实权利主体（`AstraQuant Team`）、取得事先书面商业授权，并同步核查 AGPL-3.0 第 13 条面向网络交互用户提供完整对应源码（Corresponding Source）的义务。
 
-> **风险提示**：加密货币永续合约具有高波动与杠杆放大风险。建议始终先在 OKX `DEMO` 模拟盘验证风控参数与止损保护，妥善保管管理员密码、API 密钥与备份私钥，切勿将敏感凭据提交至公共仓库。
+> **风险提示**：加密货币永续合约具有高波动与杠杆放大风险。请审慎配置风控参数与止损保护，妥善保管管理员密码、API 密钥与备份私钥，切勿将敏感凭据提交至公共仓库。

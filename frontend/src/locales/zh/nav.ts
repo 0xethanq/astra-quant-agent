@@ -36,7 +36,7 @@ export const zhNav = {
   seo: {
     home: {
       title: 'AstraQuant | {venue} 永续合约 AI 量化交易终端',
-      description: 'AstraQuant 是自托管的 {venue} 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，在后台管理模拟盘与实盘共用的风控参数。',
+      description: 'AstraQuant 是自托管的 {venue} 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，并在后台管理风控参数。',
     },
     factors: {
       title: 'AI 决策 | AstraQuant',
@@ -56,7 +56,7 @@ export const zhNav = {
     },
     docs: {
       title: 'AstraQuant 部署与使用文档 | {venue} 量化交易',
-      description: '了解如何部署 AstraQuant、连接 {venue} 模拟盘或实盘、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。',
+      description: '了解如何部署 AstraQuant、接入 {venue} 账户、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。',
     },
   },
 };

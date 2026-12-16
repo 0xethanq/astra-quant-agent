@@ -25,7 +25,7 @@ export const enDocs = {
     agent_console: '3. Admin Control: AI Assistant & Diff Rollback',
     strategy_center: '4. Strategy Config: Workbench, 62 Risk Guardrails & Scale-Out',
     llm_council: '5. LLM Connectivity & Multi-Seat Council',
-    security_okx: '6. {api} Integration & DEMO / LIVE Isolation',
+    security_okx: '6. {api} Integration & Environment Isolation',
     notify_backup: '7. Notification Channels, Encrypted Backups & Recovery',
     deployment: '8. Docker Deployment & Common Pitfalls',
     license_rider: '9. Source-Available License & Riders',
@@ -46,7 +46,7 @@ export const enDocs = {
       'Defaults to V3 multi-playbook quant-first routing (Zero-Token Idle on idle cycles + AI risk veto) and deterministic quant_pure, with an optional 4-seat Model Council.',
     card3Title: '62 Risk Guardrails & Scale-Out TP',
     card3Body:
-      'Per-trade 1R risk budget, min R:R floor, leverage caps, daily loss circuit breakers, and DEMO/LIVE isolation are enforced in Python; Scale-Out realizes TP1 automatically and trails SL to breakeven.',
+      'Per-trade 1R risk budget, min R:R floor, leverage caps, daily loss circuit breakers, and environment isolation are enforced in Python; Scale-Out realizes TP1 automatically and trails SL to breakeven.',
     card4Title: 'Conversational AI Assistant Console',
     card4Pre: 'At',
     card4Post:
@@ -104,7 +104,7 @@ export const enDocs = {
       'Every applied change archives a hashed policy snapshot first; revert anytime via the card Rollback button or the Snapshots panel.',
     boundaryTitle: 'Hardcoded Agent Authorization Boundaries',
     boundaryBody:
-      'The AI Assistant may only tune strategy risk settings, instrument watchlist, session schedule, prompt profiles, and council options. The runtime strictly forbids reading or exporting exchange/LLM secrets, switching DEMO/LIVE accounts, placing manual trades, or modifying admin credentials.',
+      'The AI Assistant may only tune strategy risk settings, instrument watchlist, session schedule, prompt profiles, and council options. The runtime strictly forbids reading or exporting exchange/LLM secrets, switching trading environments, placing manual trades, or modifying admin credentials.',
     fig6Alt: 'AI Assistant console and atomic Diff proposal card',
     fig6Caption:
       'Figure 6: AI Assistant (/admin/agent) — diagnostic tools, Diff proposal cards, one-click rollback, and live Strategy sidebar',
@@ -114,7 +114,7 @@ export const enDocs = {
     introPre: 'Under',
     introLabel: 'Strategy Config',
     introPost:
-      '(6 tabs: Workbench, Risk & Orders, Council, Prompts, Memory & Review, Windows & Jobs), manage V3 playbooks, anti-overfitting replays (Deflated Sharpe / CSCV PBO & Shadow Runner), and 62 saved risk parameters shared across demo and live modes. Pausing entries keeps existing SL/TP guards active.',
+      '(6 tabs: Workbench, Risk & Orders, Council, Prompts, Memory & Review, Windows & Jobs), manage V3 playbooks, anti-overfitting replays (Deflated Sharpe / CSCV PBO & Shadow Runner), and 62 saved risk parameters. Pausing entries keeps existing SL/TP guards active.',
     orderTitle: 'Order Routing Modes',
     orderLimitLabel: 'Limit',
     orderLimitBody: 'Places passive limit orders to minimize slippage; expires automatically if unfilled.',
@@ -167,18 +167,18 @@ export const enDocs = {
       'Compose system prompts from immutable safety baselines and swappable strategy modules across multiple saved language/strategy profiles.',
   },
   c6: {
-    heading: '{api} Integration & DEMO / LIVE Isolation',
-    stepTitle: 'Recommended Rollout Checklist (Demo First)',
+    heading: '{api} Integration & Environment Isolation',
+    stepTitle: 'API Onboarding & Setup Checklist',
     step1Body:
-      'In {venue}, switch to Demo / Testnet and generate a dedicated API Key with Read + Perpetual Trading permissions only (never enable withdrawals).',
+      'In {venue}, generate an API Key with Read + Perpetual Trading permissions only (never enable withdrawals).',
     step2Label: 'Account & Emergency',
     step2Prefix: 'Sign in to AstraQuant',
     step2Select: 'select',
     step2Enter: 'in the environment card, enter your',
     step2Test: 'and click Test Connection to verify wallet and position reads.',
-    step3Pre: 'Run cleanly for 24–48 hours while checking cloud SL/TP legs, TP1 scale-out, and net fees in',
+    step3Pre: 'Once connected, inspect cloud SL/TP legs, TP1 scale-out, and net fees in',
     step3Mid: 'and',
-    step3Post: 'before moving small capital to live trading.',
+    step3Post: '.',
     secretTitle: 'Encrypted Secret Storage & Audit Boundary',
     secretPre:
       'Exchange keys and webhook secrets are encrypted at rest inside permission-locked storage (',
@@ -220,9 +220,9 @@ export const enDocs = {
   },
   c10: {
     heading: 'FAQ & Fee Rebate Program',
-    q1Title: 'Q: Can DEMO and LIVE trading data leak into each other?',
+    q1Title: 'Q: Can trading data leak across environments?',
     q1Body:
-      'A: No. Demo and Live use separate API credentials, exchange headers, and environment toggles while reading the same strategy risk configuration.',
+      'A: No. Each environment uses separate API credentials, exchange headers, and execution toggles while reading the saved strategy risk configuration.',
     q2Title: 'Q: Are open positions still protected if LLM APIs fail temporarily?',
     q2Body:
       'A: Yes. Stop-loss and take-profit legs reside directly on {venue} conditional orders while local trailing guards and circuit breakers operate independently of LLM availability, failing closed on new entries.',

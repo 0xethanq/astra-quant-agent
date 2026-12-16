@@ -35,7 +35,7 @@ export const enNav = {
   seo: {
     home: {
       title: 'AstraQuant | {venue} Perpetuals AI Quantitative Trading Terminal',
-      description: 'AstraQuant is a self-hosted {venue} perpetual futures AI quantitative trading terminal. Inspect live markets, positions, and multi-agent decisions while managing shared demo/live risk parameters.',
+      description: 'AstraQuant is a self-hosted {venue} perpetual futures AI quantitative trading terminal. Inspect live markets, positions, and multi-agent decisions while managing risk parameters.',
     },
     factors: {
       title: 'AI Decisions | AstraQuant',
@@ -55,7 +55,7 @@ export const enNav = {
     },
     docs: {
       title: 'AstraQuant Deployment & User Documentation | {venue} Quant Trading',
-      description: 'Learn how to deploy AstraQuant, connect {venue} demo or live accounts, configure risk guardrails, and preview, approve, or roll back strategy updates via the AI Assistant.',
+      description: 'Learn how to deploy AstraQuant, connect {venue} accounts, configure risk guardrails, and preview, approve, or roll back strategy updates via the AI Assistant.',
     },
   },
 };

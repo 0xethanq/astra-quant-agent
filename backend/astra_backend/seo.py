@@ -49,7 +49,7 @@ ROUTE_SPECS_EN: dict[str, RouteSeoSpec] = {
         path="/",
         name="OKX Perpetuals AI Quantitative Trading Terminal",
         title="AstraQuant | OKX Perpetuals AI Quantitative Trading Terminal",
-        description="AstraQuant is a self-hosted OKX perpetual futures AI quantitative trading terminal. Inspect live markets, positions, and multi-agent decisions while managing shared demo/live risk parameters.",
+        description="AstraQuant is a self-hosted OKX perpetual futures AI quantitative trading terminal. Inspect live markets, positions, and multi-agent decisions while managing risk parameters.",
         image_path="/images/dashboard_preview.png",
         details="The dashboard tracks market candlesticks, position PnL, and active orders. AI Decisions logs per-cycle model verdicts, while the Trading Ledger aggregates closed trades and fees.",
     ),
@@ -85,9 +85,9 @@ ROUTE_SPECS_EN: dict[str, RouteSeoSpec] = {
         path="/docs",
         name="AstraQuant Deployment & User Documentation",
         title="AstraQuant Deployment & User Documentation | OKX Quant Trading",
-        description="Learn how to deploy AstraQuant, connect OKX demo or live accounts, configure risk guardrails, and preview, approve, or roll back strategy updates via the AI Assistant.",
+        description="Learn how to deploy AstraQuant, connect OKX accounts, configure risk guardrails, and preview, approve, or roll back strategy updates via the AI Assistant.",
         image_path="/images/v920_cot_drawer.png",
-        details="Covers Docker deployment, OKX V5 onboarding, smart order routing, and scale-out TP1/TP2 execution across shared demo and live risk settings.",
+        details="Covers Docker deployment, OKX V5 onboarding, smart order routing, and scale-out TP1/TP2 execution with unified risk settings.",
     ),
 }
 
@@ -96,7 +96,7 @@ ROUTE_SPECS_ZH: dict[str, RouteSeoSpec] = {
         path="/",
         name="OKX 永续合约 AI 量化交易终端",
         title="AstraQuant | OKX 永续合约 AI 量化交易终端",
-        description="AstraQuant 是自托管的 OKX 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，在后台管理模拟盘与实盘共用的风控参数。",
+        description="AstraQuant 是自托管的 OKX 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，并在后台管理风控参数。",
         image_path="/images/dashboard_preview.png",
         details="交易看板展示行情 K 线、持仓盈亏和委托状态。AI 决策页按周期记录模型信号，交易台账汇总已平仓交易与费用。",
     ),
@@ -132,9 +132,9 @@ ROUTE_SPECS_ZH: dict[str, RouteSeoSpec] = {
         path="/docs",
         name="AstraQuant 部署与使用文档",
         title="AstraQuant 部署与使用文档 | OKX 量化交易",
-        description="了解如何部署 AstraQuant、连接 OKX 模拟盘或实盘、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。",
+        description="了解如何部署 AstraQuant、接入 OKX 账户、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。",
         image_path="/images/v920_cot_drawer.png",
-        details="文档涵盖 Docker 部署、OKX V5 账户接入、智能委托和分批止盈。策略中心集中管理 48 项风控参数，模拟盘与实盘共用已保存的设置。Agent 提案可先预览生效值，再由超级管理员确认应用。",
+        details="文档涵盖 Docker 部署、OKX V5 账户接入、智能委托和分批止盈。策略中心集中管理 48 项风控参数。Agent 提案可先预览生效值，再由超级管理员确认应用。",
     ),
 }
 
@@ -173,7 +173,7 @@ def active_route_specs(locale: str = "en-US") -> dict[str, RouteSeoSpec]:
                 path="/",
                 name=f"{venue} 永续合约 AI 量化交易终端",
                 title=f"AstraQuant | {venue} 永续合约 AI 量化交易终端",
-                description=f"AstraQuant 是自托管的 {venue} 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，在后台管理模拟盘与实盘共用的风控参数。",
+                description=f"AstraQuant 是自托管的 {venue} 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，并在后台管理风控参数。",
                 image_path="/images/dashboard_preview.png",
                 details="交易看板展示行情 K 线、持仓盈亏和委托状态。AI 决策页按周期记录模型信号，交易台账汇总已平仓交易与费用。",
             ),
@@ -185,9 +185,9 @@ def active_route_specs(locale: str = "en-US") -> dict[str, RouteSeoSpec]:
                 path="/docs",
                 name="AstraQuant 部署与使用文档",
                 title=f"AstraQuant 部署与使用文档 | {venue} 量化交易",
-                description=f"了解如何部署 AstraQuant、连接 {venue} 模拟盘或实盘、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。",
+                description=f"了解如何部署 AstraQuant、接入 {venue} 账户、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。",
                 image_path="/images/v920_cot_drawer.png",
-                details=f"文档涵盖 Docker 部署、{api_label} 账户接入、智能委托和分批止盈。策略中心集中管理物理风控参数，模拟盘与实盘共用已保存的设置。Agent 提案可先预览生效值，再由超级管理员确认应用。",
+                details=f"文档涵盖 Docker 部署、{api_label} 账户接入、智能委托和分批止盈。策略中心集中管理物理风控参数。Agent 提案可先预览生效值，再由超级管理员确认应用。",
             ),
         }
     return {
@@ -195,7 +195,7 @@ def active_route_specs(locale: str = "en-US") -> dict[str, RouteSeoSpec]:
             path="/",
             name=f"{venue} Perpetuals AI Quantitative Trading Terminal",
             title=f"AstraQuant | {venue} Perpetuals AI Quantitative Trading Terminal",
-            description=f"AstraQuant is a self-hosted {venue} perpetual futures AI quantitative trading terminal. Inspect live markets, positions, and multi-agent decisions while managing shared demo/live risk parameters.",
+            description=f"AstraQuant is a self-hosted {venue} perpetual futures AI quantitative trading terminal. Inspect live markets, positions, and multi-agent decisions while managing risk parameters.",
             image_path="/images/dashboard_preview.png",
             details=base["/"].details,
         ),
@@ -207,9 +207,9 @@ def active_route_specs(locale: str = "en-US") -> dict[str, RouteSeoSpec]:
             path="/docs",
             name="AstraQuant Deployment & User Documentation",
             title=f"AstraQuant Deployment & User Documentation | {venue} Quant Trading",
-            description=f"Learn how to deploy AstraQuant, connect {venue} demo or live accounts, configure risk guardrails, and preview, approve, or roll back strategy updates via the AI Assistant.",
+            description=f"Learn how to deploy AstraQuant, connect {venue} accounts, configure risk guardrails, and preview, approve, or roll back strategy updates via the AI Assistant.",
             image_path="/images/v920_cot_drawer.png",
-            details=f"Covers Docker deployment, {api_label} onboarding, smart order routing, and scale-out TP1/TP2 execution across shared demo and live risk settings.",
+            details=f"Covers Docker deployment, {api_label} onboarding, smart order routing, and scale-out TP1/TP2 execution with unified risk settings.",
         ),
     }
 
