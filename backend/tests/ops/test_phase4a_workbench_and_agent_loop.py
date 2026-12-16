@@ -428,6 +428,9 @@ def test_all_five_agent_tool_bugs_fixed(monkeypatch, tmp_path):
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
 
+    from astra_backend import dependencies
+    monkeypatch.setattr(dependencies, "DATA_DIR", tmp_path)
+
     # Bug #1, #2, #3: newest-first ai_brain_history + top_opportunities + gate_reason + council_status
     history = [
         {

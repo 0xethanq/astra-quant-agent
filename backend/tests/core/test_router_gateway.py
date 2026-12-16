@@ -163,6 +163,7 @@ class GatewayOpsTests(_GatewayBase):
         self.admin = mock.Mock(return_value={"id": 1, "username": "root"})
         self._start(mock.patch.object(GO, "refresh_settings"))
         self._start(mock.patch.object(GO, "require_admin_header", self.admin))
+        self._start(mock.patch.object(GO, "require_superadmin", self.admin))
         self._start(mock.patch.object(GO, "audit_record",
                                       lambda *a, **k: self.audits.append((a, k))))
         self._start(mock.patch.object(GO, "SCRIPTS_DIR", self.tmp))
@@ -278,6 +279,7 @@ class TradingSessionEndpointTests(_GatewayBase):
         self.admin = mock.Mock(return_value={"id": 1, "username": "root"})
         self._start(mock.patch.object(GO, "refresh_settings"))
         self._start(mock.patch.object(GO, "require_admin_header", self.admin))
+        self._start(mock.patch.object(GO, "require_superadmin", self.admin))
         self._start(mock.patch.object(GO, "audit_record",
                                       lambda *a, **k: self.audits.append((a, k))))
         self._start(mock.patch.object(GO, "load_trading_session",

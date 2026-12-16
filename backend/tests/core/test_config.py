@@ -31,13 +31,16 @@ from astra_gateway import secrets as SEC
 
 class LoadEncryptedSecretsTests(unittest.TestCase):
     def test_a_successful_injection_is_silent(self):
-        with mock.patch.object(SEC, "inject_into_environment") as inject:
+        with mock.patch.dict(os.environ), mock.patch.object(
+            CFG, "_cached_encrypted_secrets", return_value={"TEST_INJECTION": "ok"}
+        ) as inject:
             self.assertIsNone(CFG.load_encrypted_secrets())
+            self.assertEqual(os.environ["TEST_INJECTION"], "ok")
         inject.assert_called_once()
 
     def test_an_injection_failure_is_swallowed(self):
         """密钥库坏了只该导致"该所未配置"，不该让后端进程起不来。"""
-        with mock.patch.object(SEC, "inject_into_environment",
+        with mock.patch.object(CFG, "_cached_encrypted_secrets",
                                side_effect=RuntimeError("密钥库坏了")):
             self.assertIsNone(CFG.load_encrypted_secrets())
 
@@ -64,7 +67,10 @@ def _extract(function_name: str):
         if isinstance(node, ast.FunctionDef) and node.name == function_name:
             module = ast.Module(body=[node], type_ignores=[])
             ast.fix_missing_locations(module)
-            namespace = {"os": os, "Path": Path}
+            namespace = {
+                "os": os, "Path": Path, "_file_sig": CFG._file_sig,
+                "_DOTENV_MTIME_CACHE": {}, "parse_dotenv_file": CFG.parse_dotenv_file,
+            }
             exec(compile(module, CFG.__file__, "exec"), namespace)  # noqa: S102
             return namespace[function_name]
     raise AssertionError(f"config.py 里没有 {function_name}")
@@ -132,6 +138,8 @@ class RefreshSettingsFallbackTests(unittest.TestCase):
     """`refresh_settings()` 的第 68-71 行：密钥库读不到时退回只看 `os.environ`。"""
 
     def setUp(self):
+        self.enterContext(mock.patch.object(CFG, "_SECRETS_CACHE_SIG", None))
+        self.enterContext(mock.patch.object(CFG, "_SECRETS_CACHE_VALUES", {}))
         self._snapshot = dict(CFG.settings.__dict__)
         self.addCleanup(self._restore)
 
@@ -140,6 +148,7 @@ class RefreshSettingsFallbackTests(unittest.TestCase):
         CFG.settings.__dict__.update(self._snapshot)
 
     def _refresh(self, **kw):
+        CFG._SECRETS_CACHE_SIG = None
         # ★ 必须同时挡住两条"读线上"的路径：生产 .env 与 data/astra_secrets.enc
         with mock.patch.object(CFG, "load_dotenv"), \
                 mock.patch.object(CFG, "load_encrypted_secrets"), \

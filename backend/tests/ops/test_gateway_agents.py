@@ -39,6 +39,7 @@ class _Base(unittest.TestCase):
         self.data = self.root / "data"
         self.data.mkdir()
         self._start(mock.patch.object(AG, "ROOT", self.root))
+        self._start(mock.patch.dict("os.environ", ASTRA_DATA_DIR=str(self.data)))
         self.now = 1_800_000_000.0
         self._start(mock.patch.object(AG.time, "time", return_value=self.now))
 

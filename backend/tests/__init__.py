@@ -1,13 +1,4 @@
-"""测试环境统一隔离。
-
-生产 .env 可能带有用户经后台「风控管理页」应用的套件/自定义覆盖值（ASTRA_* 风控键），
-而全部引擎测试的断言基线是代码默认值。本模块在 discover 导入任何测试模块之前：
-1) 先正常 import astra_backend.config，完成真实 .env 加载（OKX/LLM/QQ 等配置是测试需要的）；
-2) 禁用后续 load_dotenv 回灌（refresh_settings/update_env 每次都会调用它）；
-3) 用静态键表从进程环境剥离全部风控覆盖键——必须在 import risk_constants 之前完成，
-   因为其常量在 import 时一次性绑定；
-4) 再首次导入 risk_constants（此时得到代码默认基线），并断言静态键表与单一事实源一致。
-"""
+"""在导入应用前隔离测试配置、数据库和运行时文件。"""
 import builtins
 import json
 import os
@@ -24,6 +15,17 @@ from pathlib import Path
 # 此类落盘副作用（律①：测试不触生产文件）。
 _TEST_SANDBOX = tempfile.mkdtemp(prefix="astra-tests-")
 
+_test_root = Path(_TEST_SANDBOX)
+_test_data = _test_root / "data"
+for _folder, _variable in (
+    ("data", "ASTRA_DATA_DIR"), ("logs", "ASTRA_LOG_DIR"),
+    ("backups", "ASTRA_BACKUP_DIR"), ("config", "ASTRA_CONFIG_DIR"),
+):
+    (_test_root / _folder).mkdir()
+    os.environ[_variable] = str(_test_root / _folder)
+os.environ.pop("ASTRA_SECRET_KEY_FILE", None)
+os.environ["ASTRA_OKX_DISK_CACHE"] = "0"
+
 # ⚠️ 四个生产 sqlite 库的**环境覆盖**必须在这里就设好 —— 这是文件最早的可执行点，
 # 早于任何 `astra_backend.*` import（`astra_backend/dependencies.py` 在 import 期就建
 # `AdminAuthStore()`）。生产**从不设置**这四个变量 ⇒ 生产行为逐位不变；
@@ -31,14 +33,13 @@ _TEST_SANDBOX = tempfile.mkdtemp(prefix="astra-tests-")
 # 为什么要用 env 而不是只 patch 常量：`db_manager` 存在**双拼写**两个模块实例
 # （`scripts.db_manager` 与顶层 `db_manager`），只 patch 常量会漏掉另一个
 # —— 本刀实测正是它漏了 2 次生产连接（`ai_factor_trader` 走 `from db_manager import`）。
-os.environ.setdefault("ASTRA_QUANT_DB", os.path.join(_TEST_SANDBOX, "astra_quant.db"))
-os.environ.setdefault("ASTRA_RISK_RESERVATION_DB",
-                      os.path.join(_TEST_SANDBOX, "risk_reservation.db"))
-os.environ.setdefault("ASTRA_ADMIN_DB", os.path.join(_TEST_SANDBOX, "astra_admin.db"))
-os.environ.setdefault("ASTRA_AGENT_DB", os.path.join(_TEST_SANDBOX, "astra_agent.db"))
-os.environ.setdefault("ASTRA_AGENT_CONFIG_FILE", os.path.join(_TEST_SANDBOX, "agent_config.json"))
-os.environ.setdefault("ASTRA_GATEWAY_DB", os.path.join(_TEST_SANDBOX, "astra_gateway.db"))
-os.environ.setdefault("ASTRA_TRACE_DB", os.path.join(_TEST_SANDBOX, "astra_trace.db"))
+os.environ["ASTRA_QUANT_DB"] = os.path.join(_TEST_SANDBOX, "astra_quant.db")
+os.environ["ASTRA_RISK_RESERVATION_DB"] = os.path.join(_TEST_SANDBOX, "risk_reservation.db")
+os.environ["ASTRA_ADMIN_DB"] = os.path.join(_TEST_SANDBOX, "astra_admin.db")
+os.environ["ASTRA_AGENT_DB"] = os.path.join(_TEST_SANDBOX, "astra_agent.db")
+os.environ["ASTRA_AGENT_CONFIG_FILE"] = os.path.join(_TEST_SANDBOX, "agent_config.json")
+os.environ["ASTRA_GATEWAY_DB"] = os.path.join(_TEST_SANDBOX, "astra_gateway.db")
+os.environ["ASTRA_TRACE_DB"] = os.path.join(_TEST_SANDBOX, "astra_trace.db")
 
 # 会话级沙箱必须在进程退出时清掉。
 #
@@ -62,23 +63,17 @@ import atexit as _atexit
 
 _atexit.register(_cleanup_test_sandbox)
 
-os.environ.setdefault("ASTRA_AUDIT_FILE", os.path.join(_TEST_SANDBOX, "astra_admin_audit.jsonl"))
-os.environ.setdefault("ASTRA_SELF_IMPROVEMENT_LOG", os.path.join(_TEST_SANDBOX, "self_improvement.log"))
+os.environ["ASTRA_AUDIT_FILE"] = os.path.join(_TEST_SANDBOX, "astra_admin_audit.jsonl")
+os.environ["ASTRA_SELF_IMPROVEMENT_LOG"] = os.path.join(_TEST_SANDBOX, "self_improvement.log")
 # 自进化"回退模型计费冷却"状态（2026-09-30）：任何跑到 402 回退分支的测试都会写这个文件。
 # 本刀实测：它一度把 `glm-5.3-flash` 的冷却状态写进了**生产** data/ 目录，且会让后续
 # 用例互相污染（一个用例标了冷却，下一个用例的回退链就被静默过滤掉）。同款隔离。
-os.environ.setdefault("ASTRA_EVOLUTION_MODEL_COOLDOWN_FILE",
-                      os.path.join(_TEST_SANDBOX, "evolution_model_cooldown.json"))
+os.environ["ASTRA_EVOLUTION_MODEL_COOLDOWN_FILE"] = os.path.join(_TEST_SANDBOX, "evolution_model_cooldown.json")
 # 批E(2026-09-13)：仪表盘载荷构建在台账 >60s 未更新时会 spawn 真实台账同步子进程
 # （打三所接口 + 重写 data/trading_ledger.json）。仪表盘相关测试走真实 DATA_DIR，
 # 于是测试会打真网络并改写生产台账——同款隔离：默认禁用该触发点。生产不设此变量。
-os.environ.setdefault("ASTRA_LEDGER_SYNC_DISABLED", "1")
+os.environ["ASTRA_LEDGER_SYNC_DISABLED"] = "1"
 
-# ⚠️ `astra_backend.config` 的 load_dotenv 是**无条件覆盖**（不是 python-dotenv 的
-# `override=False`），且 `.env` 里存在 `ASTRA_ADMIN_DB=` 这类**空值模板键**：
-# 直接 import 会让 setdefault 好的沙箱值被空串覆盖（实测 `_aa.DB_PATH = Path("")`
-# ⇒ sqlite 把 `.` 当库文件 ⇒ 全量 552 个 setup ERROR）。先快照沙箱键，import 后补回，
-# 再永久关闭该进程内的 .env 回灌。真实 .env 的 OKX/LLM/QQ 等配置仍然照常加载。
 _SANDBOX_ENV_KEYS = (
     "ASTRA_QUANT_DB", "ASTRA_RISK_RESERVATION_DB", "ASTRA_ADMIN_DB",
     "ASTRA_AGENT_DB", "ASTRA_AGENT_CONFIG_FILE",
@@ -107,15 +102,32 @@ def _isolated_trading_settings_read(path: Path) -> dict[str, str | None]:
 
 _trading_settings.read = _isolated_trading_settings_read
 
+from astra_backend import env_loader as _env_loader
+from astra_gateway import secrets as _secrets, pidfile as _pidfile
+
+_secrets.KEY_FILE = _test_data / ".astra_secret_key"
+_secrets.STORE_FILE = _test_data / "astra_secrets.enc"
+_pidfile.PID_FILE = _test_data / "astra_gateway.pid"
+_parse_dotenv = _env_loader.parse_dotenv_file
+_project_env = Path(__file__).resolve().parents[1] / ".env"
+
+
+def _parse_test_dotenv(path, *, include_empty=False):
+    if Path(path).resolve() == _project_env:
+        return {}
+    return _parse_dotenv(path, include_empty=include_empty)
+
+
+_env_loader.parse_dotenv_file = _parse_test_dotenv
 import astra_backend.config as _config
 
 os.environ.update(_SANDBOX_ENV)
 # 这些键来自本机 .env 的**部署状态**，不是测试基线：
 # - STANDALONE_GATEWAY=true 会让 app lifespan 不拉 supervisor（用例要测内部 supervisor）；
-# - SESSION_FORCE / DATA_DIR / VERSION 必须回到"未设置"语义，否则时段闸门、
+# - SESSION_FORCE / VERSION 必须回到"未设置"语义，否则时段闸门、
 #   子进程沙箱、版本文案会被宿主配置改写（全量套件实测的三类红例）。
 for _key in ("ASTRA_STANDALONE_GATEWAY", "ASTRA_SESSION_FORCE",
-             "ASTRA_DATA_DIR", "ASTRA_VERSION",
+             "ASTRA_VERSION",
              "ASTRA_TIMEZONE", "ASTRA_LOCALE", "ASTRA_AI_LOCALE",
              "ASTRA_NEWS_REGIONAL_CN"):
     os.environ.pop(_key, None)
@@ -190,6 +202,7 @@ assert set(_RISK_KEYS) == set(_RISK_KEYS_STATIC), (
 import astra_backend.settings_store as _settings_store  # noqa: E402
 
 _REAL_ENV_FILE = _settings_store.ENV_FILE
+_settings_store.ENV_FILE = _test_root / ".env"
 
 
 def _sandbox_required(original, name):
@@ -376,7 +389,7 @@ def _assert_not_reading_production(path: object) -> None:
 
 
 def _assert_not_production(path: object, action: str = "写入") -> None:
-    """运维配置文件禁止测试写入；其余生产路径仅提示（每个路径一次）。"""
+    """禁止测试写入生产数据。"""
     if _ALLOW_REAL_WRITES:
         return
     try:
@@ -388,14 +401,19 @@ def _assert_not_production(path: object, action: str = "写入") -> None:
             f"测试禁止{action}生产配置文件 {resolved}——请用 tests.config_sandbox.isolate_config "
             f"的沙箱根（其返回值就是临时根 Path），不要回落到项目根")
     if resolved == _DATA_DIR or str(resolved).startswith(str(_DATA_DIR) + os.sep):
-        key = str(resolved)
-        if key not in _WARNED_PATHS:
-            _WARNED_PATHS.add(key)
-            print(f"[tests] 提示：测试正在{action}生产 data/ 下的 {resolved.name}"
-                  f"（非运维配置，仅提示；建议改用沙箱）")
+        raise AssertionError(f"测试禁止{action}生产数据 {resolved}")
 
 
 if not _ALLOW_REAL_WRITES:
+    # tempfile.mkstemp and file locks bypass builtins.open.
+    _real_os_open = os.open
+
+    def _guarded_os_open(path, flags, *args, **kwargs):
+        if flags & (os.O_CREAT | os.O_WRONLY | os.O_RDWR | os.O_TRUNC):
+            _assert_not_production(path)
+        return _real_os_open(path, flags, *args, **kwargs)
+
+    os.open = _guarded_os_open
     _real_write_text = Path.write_text
     _real_write_bytes = Path.write_bytes
     _real_path_open = Path.open
@@ -502,7 +520,7 @@ class _ConfigSandboxFinder:
                 # 那种情况下让位（否则会把它的沙箱路径顶掉 —— 实测
                 # `test_config_sandbox.py::test_nested_policy_paths_share_one_sandbox` 就是这么红的）。
                 for attr, value, defer in entries:
-                    if defer and os.environ.get("ASTRA_DATA_DIR"):
+                    if defer and os.environ.get("ASTRA_DATA_DIR") != str(_test_data):
                         continue
                     setattr(module, attr, value)
 
@@ -546,7 +564,40 @@ def _install_session_config_sandbox() -> None:
     # 注意：**故意不写** `.env` ⇒ `okx_runtime._load_dotenv()` / `config.load_dotenv()`
     # 都直接返回（不读生产、不覆盖 os.environ；基线由 pin_baseline_risk_env 提供）。
 
-    targets = {}
+    targets = {
+        "astra_backend.dependencies": [
+            ("DATA_DIR", _test_data, False),
+            ("BACKUP_LOG_FILE", _test_root / "logs" / "astra_backup_manual.log", False),
+            ("PROMPT_OVERRIDE_FILE", _test_data / "system_prompt_override.txt", False),
+        ],
+        "astra_backend.llm_manager": [
+            ("DATA_DIR", _test_data, False),
+            ("LLM_CONFIG_FILE", _test_data / "llm_models.json", False),
+            ("LLM_PROVIDERS_FILE", _test_data / "llm_models.json", False),
+            ("LEGACY_PROVIDERS_FILE", _test_data / "llm_providers.json", False),
+            ("FAILOVER_EVENTS_FILE", _test_data / "llm_failover_events.json", False),
+        ],
+        "astra_backend.council_manager": [
+            ("DATA_DIR", _test_data, False),
+            ("COUNCIL_CONFIG_FILE", _test_data / "council_config.json", False),
+        ],
+        "astra_backend.account_baseline": ("BASELINE_FILE", _test_data / "account_initial_state.json", False),
+        "astra_gateway.worker": ("LOG_FILE", _test_root / "logs" / "astra_gateway.log", False),
+    }
+    for name in ("scripts.ledger.notify", "ledger.notify"):
+        targets[name] = ("CLOSE_NOTIFY_STATE_FILE", _test_data / "close_notify_state.json", False)
+    for name in ("daily_summary_and_backup", "scripts.daily_summary_and_backup"):
+        targets[name] = [
+            ("DATA_DIR", str(_test_data), False),
+            ("BACKUPS_DIR", str(_test_root / "backups"), False),
+            ("LEDGER_JSON_FILE", str(_test_data / "trading_ledger.json"), False),
+        ]
+    for name in ("generate_snapshots", "scripts.generate_snapshots"):
+        targets[name] = [
+            ("DATA_DIR", str(_test_data), False),
+            ("ACCOUNT_INIT_FILE", str(_test_data / "account_initial_state.json"), False),
+            ("SNAPSHOTS_FILE", str(_test_data / "snapshots.json"), False),
+        ]
     for name in ("okx_runtime", "scripts.okx_runtime"):
         targets[name] = ("ROOT", root, False)
     for name in ("instrument_pool", "scripts.instrument_pool"):
@@ -601,7 +652,7 @@ def _install_session_config_sandbox() -> None:
         if mod is None:
             continue
         for attr, value, defer in (entries if isinstance(entries, list) else [entries]):
-            if not (defer and os.environ.get("ASTRA_DATA_DIR")):
+            if not (defer and os.environ.get("ASTRA_DATA_DIR") != str(_test_data)):
                 setattr(mod, attr, value)
     sys.meta_path.insert(0, _ConfigSandboxFinder(targets))
     print(f"[tests] 会话级配置沙箱已启用：okx_runtime.ROOT / instrument_pool.POOL_FILE → {root}"
@@ -695,7 +746,7 @@ if not _ALLOW_REAL_WRITES:
 if not _ALLOW_REAL_WRITES:
     import tempfile as _tempfile
     _DB_SANDBOX = _tempfile.mkdtemp(prefix="astra-tests-dbs-")
-    os.environ.setdefault("ASTRA_GATEWAY_DB", os.path.join(_DB_SANDBOX, "astra_gateway.db"))
+    os.environ["ASTRA_GATEWAY_DB"] = os.path.join(_DB_SANDBOX, "astra_gateway.db")
 
     def _redirect_db_paths():
         """把这四个库的模块常量指到会话临时目录（调用期读取，故改常量即生效）。

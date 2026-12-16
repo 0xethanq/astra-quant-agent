@@ -156,17 +156,11 @@ class SubprocessDataWritesRedirectedTest(unittest.TestCase):
                          "子进程解析出的 DATA_DIR 未指向沙箱 —— "
                          "env 传递链断了（泄漏仍在）")
 
-    def test_env_absent_outside_isolation(self):
-        """⚠️ 边界钉：不进沙箱时 `ASTRA_DATA_DIR` **必须不存在**
-        —— 否则"生产从不设置该变量"的前提被破坏，脚本行为就不再等价。
-        （也验证 isolate_config 的 cleanup 真的还原了。）
-        """
+    def test_nested_isolation_restores_session_data_dir(self):
         import os
+        from tests import config_sandbox, _test_data
 
-        self.assertNotIn("ASTRA_DATA_DIR", os.environ,
-                         "沙箱之外不该有 ASTRA_DATA_DIR（cleanup 漏了或环境脏了）")
-
-        from tests import config_sandbox
+        self.assertEqual(Path(os.environ["ASTRA_DATA_DIR"]), _test_data)
 
         class _Host:
             def __init__(self):
@@ -178,12 +172,11 @@ class SubprocessDataWritesRedirectedTest(unittest.TestCase):
         host = _Host()
         try:
             config_sandbox.isolate_config(host)
-            self.assertIn("ASTRA_DATA_DIR", os.environ, "沙箱内应设置该 env")
+            self.assertNotEqual(Path(os.environ["ASTRA_DATA_DIR"]), _test_data)
         finally:
             for fn in reversed(host.cleaners):
                 fn()
-        self.assertNotIn("ASTRA_DATA_DIR", os.environ,
-                         "还原后 ASTRA_DATA_DIR 必须消失（与进入前一致）")
+        self.assertEqual(Path(os.environ["ASTRA_DATA_DIR"]), _test_data)
 
     def test_bg_thread_spawn_uses_pre_thread_env_snapshot(self):
         """⚠️ 竞态钉（第七十六刀根因的另一半）：

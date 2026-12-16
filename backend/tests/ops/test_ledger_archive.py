@@ -151,13 +151,11 @@ class ArchiveSafetyTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.ledger.read_bytes(), before)
 
-    def test_live_ledger_plan_is_conservative(self):
-        """对**真实**台账演算一次：不得改动文件，且当前不该归档任何行（31 笔全在热窗口）。"""
-        live = ROOT / "data" / "trading_ledger.json"
-        if not live.exists():
-            self.skipTest("无实盘台账")
+    def test_recent_ledger_plan_is_conservative(self):
+        live = self.ledger
+        self._write(live, [row(1, '2026-09-01 10:00:00')])
         before = live.read_bytes()
-        result = al.run(live, ROOT / "data" / "archive", keep_days=180, apply=False, now=NOW)
+        result = al.run(live, self.archive, keep_days=180, apply=False, now=NOW)
         self.assertEqual(live.read_bytes(), before)
         self.assertIn(result["status"], {"dry_run", "noop"})
 

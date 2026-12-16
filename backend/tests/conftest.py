@@ -1,6 +1,8 @@
 """测试隔离夹具：防止模块级单周期预算、LLM 熔断状态与余额快照跨用例污染 xdist worker。"""
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 
@@ -17,6 +19,10 @@ def _offline_stable_releases(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_module_runtime_state():
     def _clear():
+        for name in ("scripts.factors.okx_quant_factors", "factors.okx_quant_factors", "okx_quant_factors"):
+            factors = sys.modules.get(name)
+            if factors is not None:
+                factors._CACHE.clear()
         try:
             from astra_backend.llm import model_health
             model_health.reset_runtime_circuits()

@@ -173,7 +173,11 @@ def isolate_config(test):
                 from tests import session_sandbox_roots
 
                 relative = None
-                for sroot in session_sandbox_roots():
+                # Rebind runtime paths without copying session credentials or state.
+                roots = session_sandbox_roots()
+                if _prev:
+                    roots.append(Path(_prev))
+                for sroot in roots:
                     try:
                         relative = Path(value).relative_to(sroot)
                     except ValueError:
