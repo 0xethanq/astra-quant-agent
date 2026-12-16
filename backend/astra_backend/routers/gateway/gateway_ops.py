@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import Body, Header, HTTPException
 from astra_backend.config import refresh_settings
 from astra_backend.audit import record as audit_record
-from astra_backend.dependencies import ROOT, SCRIPTS_DIR, require_admin_header
+from astra_backend.dependencies import ROOT, SCRIPTS_DIR, require_admin_header, require_superadmin
 from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.schemas import GatewayReplayRequest, TradingSessionUpdate
 from astra_backend.time_utils import get_business_timezone_name, validate_timezone_name
