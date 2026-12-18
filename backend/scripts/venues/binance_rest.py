@@ -482,12 +482,34 @@ def positions_history(
         if not sym:
             continue
         try:
-            trades = adapter.fetch_user_trades(
-                symbol=sym,
-                limit=min(500, max(int(limit or 100) * 5, 200)),
-                end_time=(end_ms - 1) if end_ms else None,
-                env=selected,
-            )
+            page_limit = min(1000, max(int(limit or 100) * 5, 500))
+            trades: list[dict[str, Any]] = []
+            seen_trade_keys: set[tuple[Any, ...]] = set()
+            cursor_end = (end_ms - 1) if end_ms else None
+            for _page in range(3):
+                batch = adapter.fetch_user_trades(
+                    symbol=sym,
+                    limit=page_limit,
+                    end_time=cursor_end,
+                    env=selected,
+                )
+                if not isinstance(batch, list) or not batch:
+                    break
+                earliest_ts = None
+                for row in batch:
+                    if not isinstance(row, Mapping):
+                        continue
+                    t_key = (row.get("id"), row.get("orderId"), row.get("time"))
+                    if t_key in seen_trade_keys:
+                        continue
+                    seen_trade_keys.add(t_key)
+                    trades.append(dict(row))
+                    r_ts = int(safe_float(row.get("time"), 0.0))
+                    if r_ts > 0 and (earliest_ts is None or r_ts < earliest_ts):
+                        earliest_ts = r_ts
+                if len(batch) < page_limit or earliest_ts is None or (cursor_end is not None and earliest_ts >= cursor_end):
+                    break
+                cursor_end = earliest_ts - 1
         except Exception:
             if inst_id:
                 raise
@@ -514,7 +536,22 @@ def positions_history(
             side_raw = str(tr.get("side") or "").strip().upper()
             symbol = str(tr.get("symbol") or sym).strip().upper()
 
-            if abs(rpnl) <= 1e-12:
+            if pside_raw in ("LONG", "SHORT"):
+                is_closing = (
+                    (pside_raw == "LONG" and side_raw == "SELL")
+                    or (pside_raw == "SHORT" and side_raw == "BUY")
+                    or abs(rpnl) > 1e-12
+                )
+            else:
+                opp_dir = "long" if side_raw == "SELL" else "short"
+                same_dir = "long" if side_raw == "BUY" else "short"
+                is_closing = (
+                    abs(rpnl) > 1e-12
+                    or bool(tr.get("reduceOnly"))
+                    or (bool(open_lots[opp_dir]) and not open_lots[same_dir])
+                )
+
+            if not is_closing:
                 # Opening fill: track in FIFO lot queue for real cTime & open_fee attribution.
                 if qty > 1e-12:
                     if pside_raw in ("LONG", "SHORT"):
@@ -602,10 +639,16 @@ def positions_history(
             if merged_sym:
                 prev = merged_sym[-1]
                 same_dir = prev["direction"] == ev["direction"]
+                prev_open = int(prev["lot_open_ts"] or 0)
+                ev_open = int(ev["lot_open_ts"] or 0)
                 same_lot = (
-                    prev["lot_open_ts"] == ev["lot_open_ts"]
-                    or prev["lot_open_ts"] == 0
-                    or ev["lot_open_ts"] == 0
+                    prev_open == ev_open
+                    or prev_open == 0
+                    or ev_open == 0
+                    or (
+                        abs(prev_open - ev_open) <= 300_000
+                        and max(prev_open, ev_open) <= min(int(prev["min_ts"]), int(ev["min_ts"]))
+                    )
                 )
                 near_ts = abs(int(ev["min_ts"]) - int(prev["max_ts"])) <= 3000
                 if same_dir and same_lot and near_ts:

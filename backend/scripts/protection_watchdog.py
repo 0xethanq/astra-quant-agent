@@ -39,6 +39,8 @@ from scripts.trader.venue_protection import DEFAULT_RENEW_WITHIN_S, _expiry
 DATA_DIR = resolve_data_dir(ROOT)
 WATCHDOG_LOCK_FILE = DATA_DIR / ".protection_watchdog.lock"
 TRADER_LOCK_FILE = DATA_DIR / ".ai_factor_trader.lock"
+TRADER_EXEC_LOCK_FILE = DATA_DIR / ".ai_trade_exec.lock"
+_DEFAULT_TRADER_EXEC_LOCK_FILE = TRADER_EXEC_LOCK_FILE
 WATCHDOG_STATE_FILE = DATA_DIR / "protection_watchdog_state.json"
 POSITION_TRACKER_FILE = DATA_DIR / "position_trackers.json"
 OPEN_INTENT_TTL_S = 6 * 3600
@@ -400,20 +402,46 @@ def run_protection_watchdog(
         simulated = True
         account = ""
 
-    positions = okx_rest_mod.positions(inst_type="SWAP") or []
-    try:
-        all_algos = okx_rest_mod.pending_algo_orders(
-            inst_id=None, inst_type="SWAP", ord_type="conditional,oco",
-        ) or []
-    except TypeError:
-        all_algos = okx_rest_mod.pending_algo_orders() or []
-    except Exception:
-        all_algos = None
-
     repaired: List[Dict[str, Any]] = []
     renewed: List[Dict[str, Any]] = []
     warnings: List[str] = []
     errors: List[str] = []
+
+    def _call_with_retry(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        delays = (0.5, 1.5)
+        for attempt in range(len(delays) + 1):
+            try:
+                return fn(*args, **kwargs)
+            except OSError:
+                if attempt >= len(delays):
+                    raise
+                time.sleep(delays[attempt])
+
+    try:
+        positions = _call_with_retry(okx_rest_mod.positions, inst_type="SWAP") or []
+    except Exception as exc:
+        report = {
+            "ts": int(now_ts),
+            "checked_positions": 0,
+            "repaired": repaired,
+            "renewed": renewed,
+            "warnings": warnings,
+            "errors": [f"positions_query_failed:{type(exc).__name__}"],
+        }
+        _atomic_write_json(st_path, report)
+        return report
+
+    try:
+        try:
+            all_algos = _call_with_retry(
+                okx_rest_mod.pending_algo_orders,
+                inst_id=None, inst_type="SWAP", ord_type="conditional,oco",
+            ) or []
+        except TypeError:
+            all_algos = _call_with_retry(okx_rest_mod.pending_algo_orders) or []
+    except Exception:
+        all_algos = None
+
     checked = 0
     trackers_dirty = False
     renewed_ids: set[str] = set()
@@ -595,12 +623,24 @@ def check_ws_protection_proximity(
     return hits
 
 
+def _resolve_exec_lock_path() -> Path:
+    if TRADER_EXEC_LOCK_FILE != _DEFAULT_TRADER_EXEC_LOCK_FILE:
+        return Path(TRADER_EXEC_LOCK_FILE)
+    return Path(DATA_DIR) / ".ai_trade_exec.lock"
+
+
 def main() -> int:
     lock = NonBlockingFileLock(WATCHDOG_LOCK_FILE)
     if not lock.try_acquire():
         return 0
-    trader_lock = NonBlockingFileLock(TRADER_LOCK_FILE)
-    if not trader_lock.try_acquire():
+    exec_lock = NonBlockingFileLock(_resolve_exec_lock_path(), mode=0o644)
+    acquired = exec_lock.try_acquire()
+    for _ in range(2):
+        if acquired:
+            break
+        time.sleep(1.0)
+        acquired = exec_lock.try_acquire()
+    if not acquired:
         lock.release()
         return 0
     try:
@@ -613,7 +653,7 @@ def main() -> int:
             )
         return 0
     finally:
-        trader_lock.release()
+        exec_lock.release()
         lock.release()
 
 

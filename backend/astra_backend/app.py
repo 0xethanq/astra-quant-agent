@@ -137,6 +137,11 @@ def require_superadmin(x_astra_session: Any = None) -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     try:
+        from astra_backend.logging_filters import install_uvicorn_health_filter
+        install_uvicorn_health_filter()
+    except Exception:
+        pass
+    try:
         from astra_backend.strategy_migration import reconcile_deployed_strategy_release
         reconcile_deployed_strategy_release()
     except Exception:

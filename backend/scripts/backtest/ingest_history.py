@@ -661,9 +661,16 @@ def ingest_universe_history(
     return summary
 
 
+def _default_ingest_venue() -> str:
+    from astra_backend.editions import active_venue
+
+    v = active_venue("okx")
+    return v if v in _SUPPORTED_VENUES else "okx"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ingest 90-180d multi-venue history into MarketReplayWarehouse")
-    parser.add_argument("--venue", choices=_SUPPORTED_VENUES, default="okx", help="Target exchange venue")
+    parser.add_argument("--venue", choices=_SUPPORTED_VENUES, default=_default_ingest_venue(), help="Target exchange venue")
     parser.add_argument("--days", type=int, default=90, help="Lookback days (default 90)")
     parser.add_argument("--bars", default="15m,1H,4H", help="Comma-separated bars")
     parser.add_argument("--symbols", default="", help="Comma-separated instIds (empty = pool)")

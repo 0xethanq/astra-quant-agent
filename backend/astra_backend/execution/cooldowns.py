@@ -125,3 +125,45 @@ def add_stop_cooldown(inst_id: str, side: str, cooldown_file, *, reason: str = "
         atomic_write_json(cooldown_file, cooldowns)
     except Exception as e:      # noqa: BLE001 - 冷却丢失只告警，绝不打断平仓流程
         log(f"[止损冷却] warn 落盘失败（本笔冷却丢失，依赖云端SL兜底）: {e}")
+
+
+def is_direction_in_streak_cooldown(
+    side: str,
+    cooldown_file,
+    *,
+    min_stops: int = 3,
+    window_seconds: int = 6 * 3600,
+    cooldown_seconds: int = 4 * 3600,
+    environment: Optional[str] = None,
+    now_s: Optional[float] = None,
+) -> Tuple[bool, int]:
+    """Return (blocked, recent_stop_count) when >=min_stops symbols stopped out on `side` recently."""
+    side_l = str(side or "").strip().lower()
+    if side_l not in ("long", "short") or not cooldown_file:
+        return False, 0
+    cooldowns, corrupt = read_stop_cooldowns_state(cooldown_file)
+    if corrupt:
+        return True, min_stops
+    now = int(now_s if now_s is not None else time.time())
+    query_env = _resolve_env_axis(environment)
+    recent_ts: list[int] = []
+    for rec in cooldowns.values():
+        if not isinstance(rec, dict):
+            continue
+        if str(rec.get("side") or "").strip().lower() != side_l:
+            continue
+        item_env = str(rec.get("environment") or "").lower()
+        if item_env and query_env and item_env != query_env:
+            continue
+        try:
+            ts = int(rec.get("ts", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if ts <= 0:
+            continue
+        age = now - ts
+        if 0 <= age <= int(window_seconds):
+            recent_ts.append(ts)
+    if len(recent_ts) >= int(min_stops) and (now - max(recent_ts)) < int(cooldown_seconds):
+        return True, len(recent_ts)
+    return False, len(recent_ts)

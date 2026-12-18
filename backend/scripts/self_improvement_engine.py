@@ -406,6 +406,9 @@ def load_closed_trades(start_time_override: str | None = None):
         effective_start = f"{effective_start} 00:00:00"
     _eff_dt = parse_instant(effective_start)
 
+    from astra_backend.editions import active_venue
+    expected_venue = active_venue("okx").lower()
+
     journal_by_inst = load_signal_journal()
     closed_trades = []
     if os.path.exists(LEDGER_JSON_FILE):
@@ -416,9 +419,9 @@ def load_closed_trades(start_time_override: str | None = None):
                     if t.get("status") == "holding":
                         continue
 
-                    # OKX专用化：严格过滤非OKX（如历史残留的 Binance / Gate）订单
-                    venue = str(t.get("venue") or t.get("exchange") or "okx").lower()
-                    if venue != "okx":
+                    # 按当前版本过滤本所订单（防止跨版本历史残留数据混入复盘）
+                    venue = str(t.get("venue") or t.get("exchange") or expected_venue).lower()
+                    if venue != expected_venue:
                         continue
                     
                     c_time = str(t.get("close_time") or t.get("time") or "")
@@ -449,7 +452,20 @@ def load_closed_trades(start_time_override: str | None = None):
                             or t.get("signal_snapshot")
                             or _match_snapshot(journal_by_inst, inst, t.get("open_time"), raw_side))
                     observability = classify_snapshot_observability(snap)
+                    raw_hold_min = t.get("hold_minutes")
+                    if raw_hold_min is None and t.get("duration_seconds") is not None:
+                        try:
+                            raw_hold_min = round(float(t["duration_seconds"]) / 60.0, 2)
+                        except (TypeError, ValueError):
+                            raw_hold_min = None
+                    if raw_hold_min is None and o_time and c_time:
+                        _o_dt = parse_instant(o_time)
+                        _c_dt = parse_instant(c_time)
+                        if _o_dt is not None and _c_dt is not None and _c_dt >= _o_dt:
+                            raw_hold_min = round((_c_dt - _o_dt).total_seconds() / 60.0, 2)
+
                     closed_trades.append({
+                        "venue": venue,
                         "inst": inst,
                         "side": raw_side,
                         "time": c_time,
@@ -469,7 +485,7 @@ def load_closed_trades(start_time_override: str | None = None):
                         "close_px": t.get("close_px"),
                         "entry_px": t.get("entry_px"),
                         "initial_stop_px": t.get("initial_stop_px"),
-                        "hold_minutes": t.get("hold_minutes"),
+                        "hold_minutes": raw_hold_min,
                         "exit_efficiency_pct": t.get("exit_efficiency_pct"),
                         "mfe_pct": t.get("mfe_pct"),
                         "mae_pct": t.get("mae_pct"),
@@ -621,9 +637,11 @@ def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memo
         closed_trades=closed_trades,
         render_observability_brief=render_observability_brief    )
 
+    from astra_backend.editions import active_venue
+    default_venue_label = active_venue("okx").upper()
     v_counts: Dict[str, int] = {}
     for t in closed_trades:
-        v = str(t.get("venue") or "okx").upper()
+        v = str(t.get("venue") or default_venue_label).upper()
         v_counts[v] = v_counts.get(v, 0) + 1
     v_summary = ", ".join(f"{v}: {c}笔" for v, c in sorted(v_counts.items())) if v_counts else "无"
 

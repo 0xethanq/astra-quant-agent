@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__version__ = "1.0.3"
+__version__ = "1.0.4"
 APP_VERSION = f"v{__version__}"
 APP_EPOCH = 1
 APP_RELEASE_STAGE = "GA"

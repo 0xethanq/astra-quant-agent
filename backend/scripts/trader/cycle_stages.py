@@ -461,7 +461,8 @@ def scan_risk_gates_and_ai_brain(*,
         save_trackers,
         session_restricted=False,
         restriction_label="非交易时段",
-        strategy=None):
+        strategy=None,
+        execution_lock_factory=None):
     """相位 4 前段：熔断判定、单标的保证金上限计算、主脑批量扫描与池可信校验。
 
     `session_restricted` 为真时跳过主脑 LLM 调用以在非交易时段节省开销。
@@ -533,17 +534,21 @@ def scan_risk_gates_and_ai_brain(*,
                            if isinstance(row, dict) and "data_quality" in row]
                 outcome = (("skipped", "market_data_unavailable") if quality and "valid" not in quality
                            else ("plan" if actionable else "wait", ""))
-                refreshed_ok, refreshed_positions, refreshed_error = query_positions()
-                if not refreshed_ok:
-                    executed_actions.append(f"AI持仓管理跳过：无法刷新真实仓位 ({refreshed_error})")
-                else:
-                    refreshed_pos_dict = _build_refreshed_pos_dict(
-                        refreshed_positions, all_factors, trackers
-                    )
-                    # 刷新的是 OKX 直签链的权威持仓（`query_positions` 只读 OKX）；
-                    # OKX 专用化后它就是全部持仓，无需再并回任何外所记录。
-                    execute_ai_position_management(refreshed_pos_dict, trackers, timestamp_full, executed_actions)
-                    save_trackers(trackers)
+                from contextlib import nullcontext as _nullcontext
+
+                _lock_ctx = execution_lock_factory if callable(execution_lock_factory) else _nullcontext
+                with _lock_ctx():
+                    refreshed_ok, refreshed_positions, refreshed_error = query_positions()
+                    if not refreshed_ok:
+                        executed_actions.append(f"AI持仓管理跳过：无法刷新真实仓位 ({refreshed_error})")
+                    else:
+                        refreshed_pos_dict = _build_refreshed_pos_dict(
+                            refreshed_positions, all_factors, trackers
+                        )
+                        # 刷新的是 OKX 直签链的权威持仓（`query_positions` 只读 OKX）；
+                        # OKX 专用化后它就是全部持仓，无需再并回任何外所记录。
+                        execute_ai_position_management(refreshed_pos_dict, trackers, timestamp_full, executed_actions)
+                        save_trackers(trackers)
             else:
                 _hf = read_cycle_health() if read_cycle_health else {}
                 outcome = (

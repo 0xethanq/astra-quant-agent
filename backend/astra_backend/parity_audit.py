@@ -141,6 +141,13 @@ def _replay_expected_intents(
             10_000.0,
         )
         min_lev, max_lev, min_rr, risk_values = _resolve_cycle_risk_params(strategy_version_id)
+        ctx_min_rr = _sf((snapshot.get("runtime_context") or {}).get("min_net_rr"))
+        if ctx_min_rr > 0:
+            replay_min_rr = ctx_min_rr
+        elif strategy_schema == "llm_portfolio_v2":
+            replay_min_rr = round(min(1.2, max(1.0, float(min_rr))), 2)
+        else:
+            replay_min_rr = min_rr
         norm, _ = validate_and_normalize_portfolio_plan_v2(
             plan,
             packages=packages,
@@ -148,21 +155,22 @@ def _replay_expected_intents(
             usdt_available=max(100.0, usdt_avail),
             min_leverage=min_lev,
             max_leverage=max_lev,
-            min_net_rr=min_rr,
+            min_net_rr=replay_min_rr,
             strict_v2=False,
             risk_values=risk_values,
         )
-        for item in norm.get("positions_management") or []:
-            if not isinstance(item, dict):
-                continue
-            inst = str(item.get("instId") or item.get("symbol") or "").strip()
-            act = str(item.get("action") or "HOLD").strip().upper()
-            if inst and act in _ACTIONABLE_MGMT:
-                expected[f"manage:{inst}"] = {
-                    "action": act,
-                    "sl_px": _sf(item.get("suggested_sl_price") or item.get("stop_loss_price")),
-                    "tp_px": _sf(item.get("suggested_tp2_price") or item.get("take_profit_price")),
-                }
+        for pm_key in ("position_management", "positions_management"):
+            for item in norm.get(pm_key) or []:
+                if not isinstance(item, dict):
+                    continue
+                inst = str(item.get("instId") or item.get("symbol") or "").strip()
+                act = str(item.get("action") or "HOLD").strip().upper()
+                if inst and act in _ACTIONABLE_MGMT:
+                    expected[f"manage:{inst}"] = {
+                        "action": act,
+                        "sl_px": _sf(item.get("suggested_sl_price") or item.get("stop_loss_price")),
+                        "tp_px": _sf(item.get("suggested_tp2_price") or item.get("suggested_tp1_price") or item.get("take_profit_price")),
+                    }
         for item in norm.get("new_entries") or []:
             if not isinstance(item, dict):
                 continue
@@ -175,9 +183,33 @@ def _replay_expected_intents(
                     "sl_px": _sf(item.get("stop_loss_price")),
                     "tp_px": _sf(item.get("take_profit_price") or item.get("tp2_price")),
                 }
+        norm_decisions = norm.get("decisions") if isinstance(norm.get("decisions"), dict) else {}
+        for inst, item in norm_decisions.items():
+            if not isinstance(item, dict):
+                continue
+            act = str(item.get("action") or "WAIT").strip().upper()
+            if inst and act in _ACTIONABLE_OPEN:
+                expected[f"entry:{inst}"] = {
+                    "action": act,
+                    "entry_px": _sf(item.get("entry_price")),
+                    "sl_px": _sf(item.get("stop_loss_price")),
+                    "tp_px": _sf(item.get("take_profit_price") or item.get("tp2_price")),
+                }
         return expected
 
-    # Legacy decisions map fallback
+    # Legacy / normalized plan fallback
+    for pm_key in ("position_management", "positions_management"):
+        for item in plan.get(pm_key) or []:
+            if not isinstance(item, dict):
+                continue
+            inst = str(item.get("instId") or item.get("symbol") or "").strip()
+            act = str(item.get("action") or "HOLD").strip().upper()
+            if inst and act in _ACTIONABLE_MGMT:
+                expected[f"manage:{inst}"] = {
+                    "action": act,
+                    "sl_px": _sf(item.get("suggested_sl_price") or item.get("stop_loss_price")),
+                    "tp_px": _sf(item.get("suggested_tp2_price") or item.get("suggested_tp1_price") or item.get("take_profit_price")),
+                }
     decisions = plan.get("decisions") if isinstance(plan.get("decisions"), dict) else {}
     for inst, item in decisions.items():
         if not isinstance(item, dict):

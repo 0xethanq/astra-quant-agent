@@ -9,7 +9,10 @@ import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from astra_backend.exchanges.base import canonical_base
-from astra_backend.execution.cooldowns import is_in_stop_cooldown as _cd_check
+from astra_backend.execution.cooldowns import (
+    is_direction_in_streak_cooldown as _dir_streak_cd_check,
+    is_in_stop_cooldown as _cd_check,
+)
 from astra_backend.execution import portfolio_risk as _portfolio_risk
 from astra_backend.math_utils import safe_float
 from scripts.factors.range_repricing import (
@@ -99,6 +102,32 @@ def is_in_whipsaw_reverse_cooldown(
     except Exception:
         return False, 0
     return False, 0
+
+
+def is_direction_stop_streak_active(
+    is_long: bool,
+    *,
+    cooldown_file: Optional[str],
+    environment: str = "",
+    min_stops: int = 3,
+    window_seconds: int = 6 * 3600,
+    cooldown_seconds: int = 4 * 3600,
+) -> Tuple[bool, int]:
+    """Anti-squeeze guard: block opening new entries in a direction after >=3 recent stops."""
+    try:
+        if not cooldown_file:
+            return False, 0
+        side = "long" if is_long else "short"
+        return _dir_streak_cd_check(
+            side,
+            cooldown_file,
+            min_stops=min_stops,
+            window_seconds=window_seconds,
+            cooldown_seconds=cooldown_seconds,
+            environment=environment or None,
+        )
+    except Exception:
+        return False, 0
 
 
 def extract_btc_beta(f: Optional[Dict[str, Any]]) -> float:

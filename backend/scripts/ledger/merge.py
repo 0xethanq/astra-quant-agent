@@ -56,12 +56,76 @@ def _is_superseded_legacy_pos_hist(old_id: str, old_row: dict, new_rows: list) -
         # Case 1: legacy row had broken open_time == close_time (0-minute bug) while new row has real open_time
         if old_broken_zero and new_ot and new_ot != new_ct:
             return nr
-        # Case 2: legacy row was a fragmented single orderId row now merged into new row's order_ids
+        # Case 2: legacy row shares an orderId with new row under the same close window
         new_oids = nr.get("order_ids")
-        if isinstance(new_oids, list) and len(new_oids) > 1:
-            if any(f"_{oid}_" in str(old_id) for oid in new_oids if oid):
+        if isinstance(new_oids, list) and new_oids:
+            old_oids = {str(x) for x in (old_row.get("order_ids") or []) if x}
+            if any((str(oid) in old_oids) or (f"_{oid}_" in str(old_id)) for oid in new_oids if oid):
                 return nr
     return None
+
+
+def _dedup_legacy_same_order_duplicates(trades_map: dict) -> None:
+    """Collapse historical duplicate pos_hist_ rows that share the same close window & order_id."""
+    by_close: dict[tuple[str, str, str, int], list[tuple[str, dict]]] = {}
+    for k, v in list(trades_map.items()):
+        if not str(k).startswith("pos_hist_") or not isinstance(v, dict):
+            continue
+        if str(v.get("status") or "").lower() != "closed":
+            continue
+        ct_sec = _parse_ts_sec(v.get("close_time"))
+        if ct_sec is None:
+            continue
+        grp_key = (
+            str(v.get("venue") or "").strip().lower(),
+            str(v.get("inst") or "").strip().upper(),
+            str(v.get("side") or "").strip(),
+            ct_sec,
+        )
+        by_close.setdefault(grp_key, []).append((k, v))
+
+    def _row_oids(row_id: str, row: dict) -> set[str]:
+        oids = {str(x) for x in (row.get("order_ids") or []) if x}
+        if not oids:
+            parts = str(row_id).split("_")
+            if len(parts) >= 5 and parts[3].isdigit():
+                oids.add(parts[3])
+        return oids
+
+    def _rank(item: tuple[str, dict]) -> tuple:
+        row_id, row = item
+        ot = str(row.get("open_time") or "").strip()
+        ct = str(row.get("close_time") or "").strip()
+        ot_sec = _parse_ts_sec(ot)
+        return (
+            1 if (ot and ct and ot != ct) else 0,
+            1 if isinstance(row.get("entry_snapshot"), dict) and row.get("entry_snapshot") else 0,
+            1 if row.get("position_uid") else 0,
+            len(row.get("order_ids") or []),
+            -(ot_sec if ot_sec is not None else 10**12),
+            row_id,
+        )
+
+    for items in by_close.values():
+        if len(items) < 2:
+            continue
+        # Sort best candidate first; drop subsequent rows that share an overlapping order_id
+        ordered = sorted(items, key=_rank, reverse=True)
+        kept: list[tuple[str, dict, set[str]]] = []
+        for row_id, row in ordered:
+            oids = _row_oids(row_id, row)
+            matched_winner = None
+            if oids:
+                for _, w_row, w_oids in kept:
+                    if oids & w_oids:
+                        matched_winner = w_row
+                        break
+            if matched_winner is not None:
+                if not matched_winner.get("entry_snapshot") and isinstance(row.get("entry_snapshot"), dict):
+                    matched_winner["entry_snapshot"] = row["entry_snapshot"]
+                trades_map.pop(row_id, None)
+            else:
+                kept.append((row_id, row, oids))
 
 
 def merge_lifecycle_trades(*,
@@ -115,4 +179,6 @@ def merge_lifecycle_trades(*,
     for t in trades_lifecycle:
         if t.get("id"):
             trades_map[t["id"]] = t
+
+    _dedup_legacy_same_order_duplicates(trades_map)
     return trades_map

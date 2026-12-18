@@ -235,6 +235,9 @@ CIRCUIT_BREAKER_FILE = os.path.join(DATA_DIR, "circuit_breaker.json")
 NEWS_SENTIMENT_FILE = os.path.join(DATA_DIR, "news_sentiment.json")
 AI_POSITION_MANAGEMENT_FILE = os.path.join(DATA_DIR, "ai_position_management.json")
 TRADER_LOCK_FILE = os.path.join(DATA_DIR, ".ai_factor_trader.lock")
+_DEFAULT_TRADER_LOCK_FILE = TRADER_LOCK_FILE
+TRADER_EXEC_LOCK_FILE = os.path.join(DATA_DIR, ".ai_trade_exec.lock")
+_DEFAULT_TRADER_EXEC_LOCK_FILE = TRADER_EXEC_LOCK_FILE
 TRADER_SLOT_FILE = os.path.join(DATA_DIR, ".ai_factor_trader_slot.json")
 
 try:
@@ -1009,6 +1012,45 @@ def _slot_guard_should_skip(now_slot: int) -> bool:
     return False
 
 
+def _resolve_exec_lock_file() -> str:
+    """Resolve the short-lived execution critical-section lock path (respecting test patches)."""
+    if TRADER_EXEC_LOCK_FILE != _DEFAULT_TRADER_EXEC_LOCK_FILE:
+        return TRADER_EXEC_LOCK_FILE
+    if TRADER_LOCK_FILE != _DEFAULT_TRADER_LOCK_FILE:
+        return os.path.join(os.path.dirname(os.path.abspath(TRADER_LOCK_FILE)), ".ai_trade_exec.lock")
+    return os.path.join(DATA_DIR, ".ai_trade_exec.lock")
+
+
+from contextlib import contextmanager as _contextmanager
+
+
+@_contextmanager
+def _execution_lock(timeout_s: float = 20.0):
+    """Acquire the short-lived execution lock so protection_watchdog can run freely during LLM waits."""
+    from astra_backend.file_locks import NonBlockingFileLock
+
+    lock_path = _resolve_exec_lock_file()
+    os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
+    guard = NonBlockingFileLock(lock_path, mode=0o644)
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    acquired = guard.try_acquire()
+    while not acquired and time.monotonic() < deadline:
+        time.sleep(0.2)
+        acquired = guard.try_acquire()
+    if acquired:
+        try:
+            guard.write_text(str(os.getpid()))
+        except OSError:
+            pass
+    else:
+        print("[Trader] warn 执行锁等待超时，继续执行（请检查 protection_watchdog 是否卡滞）")
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            guard.release()
+
+
 def single_trader_cycle(func):
     """Prevent cron/manual overlap across the complete order-management cycle."""
     def wrapped(*args, **kwargs):
@@ -1142,152 +1184,153 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             restriction_label = "决策周期节流"
             _cadence_throttled = True
 
-    # 使用冻结周期的 current_environment 进行 fail-closed 入场凭证校验
-    _preflight = preflight_reconcile_and_housekeeping(
-        WORKSPACE_DIR=WORKSPACE_DIR,
-        _run_captured=_run_captured,
-        clean_stale_open_orders=clean_stale_open_orders,
-        current_environment=current_environment,
-        datetime=datetime,
-        load_trackers=load_trackers,
-        os=os,
-        reconcile_pending_orders=reconcile_pending_orders    )
-    if _preflight is None:
-        emit_decision_outcome("skipped", "preflight_unavailable")
-        return None
-    entries_blocked, timestamp_full = _preflight
+    with _execution_lock():
+        # 使用冻结周期的 current_environment 进行 fail-closed 入场凭证校验
+        _preflight = preflight_reconcile_and_housekeeping(
+            WORKSPACE_DIR=WORKSPACE_DIR,
+            _run_captured=_run_captured,
+            clean_stale_open_orders=clean_stale_open_orders,
+            current_environment=current_environment,
+            datetime=datetime,
+            load_trackers=load_trackers,
+            os=os,
+            reconcile_pending_orders=reconcile_pending_orders    )
+        if _preflight is None:
+            emit_decision_outcome("skipped", "preflight_unavailable")
+            return None
+        entries_blocked, timestamp_full = _preflight
 
-    # 0b. 交易时段 = `off`：相位 0/0a 已经跑完（就绪闸 + 挂单对账 + **超时挂单回收**），
-    #     随后立即退出 —— 不查持仓、不动追踪止损、不叫大模型。
-    #
-    #     ⚠️ 为什么不是"一步都不跑"：`clean_stale_open_orders` 的陈旧判据是 4 分钟
-    #     （`scripts/trader/order_lifecycle.py::STALE_MS`）。若整段休市窗口一次都不跑，
-    #     窗口关闭瞬间仍未成交的**入场限价单会一直挂在交易所**。相位 0/0a 只有 3 次
-    #     只读接口 + 一次撤单机会、零 token，用它换掉"陌生挂单过夜"是划算的。
-    #     ⚠️ 刻意**不**改写 `data/trading_state.json`：那会用一份空状态覆盖看板上的好数据。
-    if _session["mode"] == "off":
-        emit_decision_outcome("skipped", "session_off")
-        _disc = cycle_disclosure_payload(
-            broken_venues=_BROKEN_VENUES,
+        # 0b. 交易时段 = `off`：相位 0/0a 已经跑完（就绪闸 + 挂单对账 + **超时挂单回收**），
+        #     随后立即退出 —— 不查持仓、不动追踪止损、不叫大模型。
+        #
+        #     ⚠️ 为什么不是"一步都不跑"：`clean_stale_open_orders` 的陈旧判据是 4 分钟
+        #     （`scripts/trader/order_lifecycle.py::STALE_MS`）。若整段休市窗口一次都不跑，
+        #     窗口关闭瞬间仍未成交的**入场限价单会一直挂在交易所**。相位 0/0a 只有 3 次
+        #     只读接口 + 一次撤单机会、零 token，用它换掉"陌生挂单过夜"是划算的。
+        #     ⚠️ 刻意**不**改写 `data/trading_state.json`：那会用一份空状态覆盖看板上的好数据。
+        if _session["mode"] == "off":
+            emit_decision_outcome("skipped", "session_off")
+            _disc = cycle_disclosure_payload(
+                broken_venues=_BROKEN_VENUES,
+                entries_blocked=entries_blocked,
+                session=_session)
+            print(cycle_disclosure_summary(_disc))
+            write_cycle_disclosure_snapshot(
+                path=CYCLE_DISCLOSURE_FILE, payload=_disc,
+                _atomic_write_json=_atomic_write_json)
+            return None
+
+        # 0.5 只读形状预检：把"读得到但会被静默忽略"的形状问题**尽早指名道姓**
+        #     （只警告、不阻断 —— 行为判定在加载侧：意图 fail-closed、追踪器拒绝覆盖）
+        _shape_violations = data_shape_preflight_stage(
+            intents_path=OPEN_INTENT_FILE,
+            trackers_path=POSITION_TRACKER_FILE,
+            validate_intents_file=validate_intents_file,
+            validate_trackers_file=validate_trackers_file)
+
+        # 1. Fetch Real Positions. A failed account query aborts the complete cycle.
+        _phase1 = fetch_positions_and_reconcile(
             entries_blocked=entries_blocked,
-            session=_session)
-        print(cycle_disclosure_summary(_disc))
-        write_cycle_disclosure_snapshot(
-            path=CYCLE_DISCLOSURE_FILE, payload=_disc,
-            _atomic_write_json=_atomic_write_json)
-        return None
-
-    # 0.5 只读形状预检：把"读得到但会被静默忽略"的形状问题**尽早指名道姓**
-    #     （只警告、不阻断 —— 行为判定在加载侧：意图 fail-closed、追踪器拒绝覆盖）
-    _shape_violations = data_shape_preflight_stage(
-        intents_path=OPEN_INTENT_FILE,
-        trackers_path=POSITION_TRACKER_FILE,
-        validate_intents_file=validate_intents_file,
-        validate_trackers_file=validate_trackers_file)
-
-    # 1. Fetch Real Positions. A failed account query aborts the complete cycle.
-    _phase1 = fetch_positions_and_reconcile(
-        entries_blocked=entries_blocked,
-        current_environment=current_environment,
-        okx_rest=okx_rest,
-        query_positions=query_positions,
-        reconcile_reservation_ledger=reconcile_reservation_ledger)
-    if _phase1 is None:
-        emit_decision_outcome("skipped", "positions_unavailable")
-        return None
-    (active_pos_count, all_positions, entries_blocked, long_count, pending_inst_ids, real_pos_dict, reserved_long_count, reserved_short_count, reserved_slot_count, short_count, usdt_available) = _phase1
-
-    _venue_spec = _EDITIONS.get(_active_venue())
-    if _venue_spec is not None and not _venue_spec.supports_attached_tp_sl and not entries_blocked:
-        from scripts.trader.cloud_protection import cleanup_flat_protection_orders
-
-        cleanup_flat_protection_orders(all_positions, pending_inst_ids, okx_rest=okx_rest)
-
-    # 2. Parallel fetch for the configured crypto universe
-    all_factors, executed_actions, trackers = fetch_universe_and_manage_positions(
-        all_positions=all_positions,
-        real_pos_dict=real_pos_dict,
-        timestamp_full=timestamp_full,
-        usdt_available=usdt_available,
-        TARGET_INSTRUMENTS=TARGET_INSTRUMENTS,
-        ThreadPoolExecutor=ThreadPoolExecutor,
-        build_close_evidence=build_close_evidence,
-        append_close_evidence=append_close_evidence,
-        fetch_single_instrument_data=fetch_single_instrument_data,
-        load_trackers=load_trackers,
-        manage_position_tp_and_trailing=manage_position_tp_and_trailing,
-        prune_trackers=prune_trackers,
-        save_trackers=save_trackers    )
-    if isinstance(trackers, UnreadableTrackers):
-        entries_blocked = True
-        _unreadable_msg = "[告警] position_trackers.json 不可读（权限或损坏），本周期已 fail-closed 禁止新开仓并暂停追踪器覆盖"
-        print(f"[Trader] {_unreadable_msg}")
-        executed_actions.append(_unreadable_msg)
-    _sentinel_wake_reason = os.getenv("ASTRA_EVENT_WAKEUP_REASON", "").strip()
-    if _sentinel_wake_reason:
-        executed_actions.append(f"[事件哨兵唤醒] {_sentinel_wake_reason}")
-    if executed_actions or len(trackers) != active_pos_count:
-        _refreshed_p3 = refresh_cycle_account_state(
-            query_balance=okx_rest.balances,
+            current_environment=current_environment,
+            okx_rest=okx_rest,
             query_positions=query_positions,
-            pending_orders_fn=okx_rest.pending_orders,
-            all_factors=all_factors,
-        )
-        if _refreshed_p3.get("ok"):
-            all_positions = _refreshed_p3["all_positions"]
-            real_pos_dict = _refreshed_p3["real_pos_dict"]
-            active_pos_count = _refreshed_p3["active_pos_count"]
-            long_count = _refreshed_p3["long_count"]
-            short_count = _refreshed_p3["short_count"]
-            usdt_available = _refreshed_p3["usdt_available"]
-            if "pending_inst_ids" in _refreshed_p3:
-                pending_inst_ids = _refreshed_p3["pending_inst_ids"]
-                reserved_slot_count = _refreshed_p3["reserved_slot_count"]
-                reserved_long_count = _refreshed_p3["reserved_long_count"]
-                reserved_short_count = _refreshed_p3["reserved_short_count"]
+            reconcile_reservation_ledger=reconcile_reservation_ledger)
+        if _phase1 is None:
+            emit_decision_outcome("skipped", "positions_unavailable")
+            return None
+        (active_pos_count, all_positions, entries_blocked, long_count, pending_inst_ids, real_pos_dict, reserved_long_count, reserved_short_count, reserved_slot_count, short_count, usdt_available) = _phase1
 
-    _cancelled_limits = []
-    if pending_inst_ids and any(isinstance(x, dict) for x in (all_factors or [])):
-        try:
-            open_intents = load_open_intents()
-        except Exception as exc:
-            print(f"[限价单生命周期] 读取箱体入场意图失败: {exc}")
-            open_intents = []
-        _cancelled_limits = cancel_expired_or_drifted_limit_orders(
-            all_factors=all_factors, okx_rest=okx_rest, executed_actions=executed_actions,
-            open_intents=open_intents, account=current_environment().identity,
-        )
-        if _cancelled_limits:
-            for _co in _cancelled_limits:
-                reserved_slot_count = max(0, reserved_slot_count - 1)
-                if _order_pos_side(_co.get("side", "")) == "long":
-                    reserved_long_count = max(0, reserved_long_count - 1)
-                else:
-                    reserved_short_count = max(0, reserved_short_count - 1)
-            try:
-                _still_pending = {
-                    str(o.get("instId") or "")
-                    for o in (okx_rest.pending_orders() or [])
-                    if isinstance(o, dict) and o.get("instId")
-                }
-                pending_inst_ids = {iid for iid in pending_inst_ids if iid in _still_pending}
-            except Exception:
-                pass
+        _venue_spec = _EDITIONS.get(_active_venue())
+        if _venue_spec is not None and not _venue_spec.supports_attached_tp_sl and not entries_blocked:
+            from scripts.trader.cloud_protection import cleanup_flat_protection_orders
 
-    # 2.5 盘中确定性事件驱动唤醒（仅在被周期节流跳过、且非人工暂停/休市时运行，零额外 LLM 成本）
-    if _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
-        _wake_ok, _wake_triggers = _evaluate_event_wakeup(all_factors, all_positions, trackers, strategy=strategy)
-        if _wake_ok:
-            _trig_summary = "; ".join(
-                f"{t.get('instId', '?')}:{t.get('type', '?')}({t.get('detail', '')})"
-                for t in _wake_triggers[:3]
+            cleanup_flat_protection_orders(all_positions, pending_inst_ids, okx_rest=okx_rest)
+
+        # 2. Parallel fetch for the configured crypto universe
+        all_factors, executed_actions, trackers = fetch_universe_and_manage_positions(
+            all_positions=all_positions,
+            real_pos_dict=real_pos_dict,
+            timestamp_full=timestamp_full,
+            usdt_available=usdt_available,
+            TARGET_INSTRUMENTS=TARGET_INSTRUMENTS,
+            ThreadPoolExecutor=ThreadPoolExecutor,
+            build_close_evidence=build_close_evidence,
+            append_close_evidence=append_close_evidence,
+            fetch_single_instrument_data=fetch_single_instrument_data,
+            load_trackers=load_trackers,
+            manage_position_tp_and_trailing=manage_position_tp_and_trailing,
+            prune_trackers=prune_trackers,
+            save_trackers=save_trackers    )
+        if isinstance(trackers, UnreadableTrackers):
+            entries_blocked = True
+            _unreadable_msg = "[告警] position_trackers.json 不可读（权限或损坏），本周期已 fail-closed 禁止新开仓并暂停追踪器覆盖"
+            print(f"[Trader] {_unreadable_msg}")
+            executed_actions.append(_unreadable_msg)
+        _sentinel_wake_reason = os.getenv("ASTRA_EVENT_WAKEUP_REASON", "").strip()
+        if _sentinel_wake_reason:
+            executed_actions.append(f"[事件哨兵唤醒] {_sentinel_wake_reason}")
+        if executed_actions or len(trackers) != active_pos_count:
+            _refreshed_p3 = refresh_cycle_account_state(
+                query_balance=okx_rest.balances,
+                query_positions=query_positions,
+                pending_orders_fn=okx_rest.pending_orders,
+                all_factors=all_factors,
             )
-            print(f"[事件唤醒] ⚡ 命中盘中事件触发器 ({_trig_summary}) -> 突破节流立即唤醒 AI 主脑")
-            executed_actions.append(f"[事件唤醒] {_trig_summary}")
-            session_restricted = False
-            restriction_label = "事件唤醒"
+            if _refreshed_p3.get("ok"):
+                all_positions = _refreshed_p3["all_positions"]
+                real_pos_dict = _refreshed_p3["real_pos_dict"]
+                active_pos_count = _refreshed_p3["active_pos_count"]
+                long_count = _refreshed_p3["long_count"]
+                short_count = _refreshed_p3["short_count"]
+                usdt_available = _refreshed_p3["usdt_available"]
+                if "pending_inst_ids" in _refreshed_p3:
+                    pending_inst_ids = _refreshed_p3["pending_inst_ids"]
+                    reserved_slot_count = _refreshed_p3["reserved_slot_count"]
+                    reserved_long_count = _refreshed_p3["reserved_long_count"]
+                    reserved_short_count = _refreshed_p3["reserved_short_count"]
 
-    # 4. Check Circuit Breaker & Batch AI Brain Scan (Including Active Positions Detail)
+        _cancelled_limits = []
+        if pending_inst_ids and any(isinstance(x, dict) for x in (all_factors or [])):
+            try:
+                open_intents = load_open_intents()
+            except Exception as exc:
+                print(f"[限价单生命周期] 读取箱体入场意图失败: {exc}")
+                open_intents = []
+            _cancelled_limits = cancel_expired_or_drifted_limit_orders(
+                all_factors=all_factors, okx_rest=okx_rest, executed_actions=executed_actions,
+                open_intents=open_intents, account=current_environment().identity,
+            )
+            if _cancelled_limits:
+                for _co in _cancelled_limits:
+                    reserved_slot_count = max(0, reserved_slot_count - 1)
+                    if _order_pos_side(_co.get("side", "")) == "long":
+                        reserved_long_count = max(0, reserved_long_count - 1)
+                    else:
+                        reserved_short_count = max(0, reserved_short_count - 1)
+                try:
+                    _still_pending = {
+                        str(o.get("instId") or "")
+                        for o in (okx_rest.pending_orders() or [])
+                        if isinstance(o, dict) and o.get("instId")
+                    }
+                    pending_inst_ids = {iid for iid in pending_inst_ids if iid in _still_pending}
+                except Exception:
+                    pass
+
+        # 2.5 盘中确定性事件驱动唤醒（仅在被周期节流跳过、且非人工暂停/休市时运行，零额外 LLM 成本）
+        if _cadence_throttled and session_restricted and not _trading_paused and _session["mode"] == "full":
+            _wake_ok, _wake_triggers = _evaluate_event_wakeup(all_factors, all_positions, trackers, strategy=strategy)
+            if _wake_ok:
+                _trig_summary = "; ".join(
+                    f"{t.get('instId', '?')}:{t.get('type', '?')}({t.get('detail', '')})"
+                    for t in _wake_triggers[:3]
+                )
+                print(f"[事件唤醒] ⚡ 命中盘中事件触发器 ({_trig_summary}) -> 突破节流立即唤醒 AI 主脑")
+                executed_actions.append(f"[事件唤醒] {_trig_summary}")
+                session_restricted = False
+                restriction_label = "事件唤醒"
+
+    # 4. Check Circuit Breaker & Batch AI Brain Scan (LLM wait runs unlocked; post-LLM position mgmt acquires _execution_lock)
     _actions_before_p4 = len(executed_actions)
     ASSET_MARGIN_CAP, brain_cache, cb_active, cb_reason = scan_risk_gates_and_ai_brain(
         venue_position_span=venue_position_span,
@@ -1314,14 +1357,16 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
         session_restricted=session_restricted,
         restriction_label=restriction_label,
         strategy=strategy,
+        execution_lock_factory=_execution_lock,
     )
     if len(executed_actions) > _actions_before_p4:
-        _refreshed_p4 = refresh_cycle_account_state(
-            query_balance=okx_rest.balances,
-            query_positions=query_positions,
-            pending_orders_fn=okx_rest.pending_orders,
-            all_factors=all_factors,
-        )
+        with _execution_lock():
+            _refreshed_p4 = refresh_cycle_account_state(
+                query_balance=okx_rest.balances,
+                query_positions=query_positions,
+                pending_orders_fn=okx_rest.pending_orders,
+                all_factors=all_factors,
+            )
         if _refreshed_p4.get("ok"):
             all_positions = _refreshed_p4["all_positions"]
             real_pos_dict = _refreshed_p4["real_pos_dict"]
@@ -1388,50 +1433,51 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
     entry_scan_ran = False
     if not cb_active and pool_is_trustworthy() and not session_restricted:
         entry_scan_ran = True
-        entries_blocked = bool(execute_entry_scan(
-            all_factors=all_factors,
-            brain_cache=brain_cache,
-            cb_active=cb_active,
-            entries_blocked=entries_blocked,
-            executed_actions=executed_actions,
-            pending_inst_ids=pending_inst_ids,
-            trackers=trackers,
-            usdt_available=usdt_available,
-            ASSET_MARGIN_CAP=ASSET_MARGIN_CAP,
-            reserved_long_count=reserved_long_count,
-            reserved_short_count=reserved_short_count,
-            reserved_slot_count=reserved_slot_count,
-            ASSET_CLASS_PROFILES=ASSET_CLASS_PROFILES,
-            MAX_CONCURRENT_POSITIONS=MAX_CONCURRENT_POSITIONS,
-            MAX_LEVERAGE=MAX_LEVERAGE,
-            MAX_SAME_DIRECTION_POSITIONS=MAX_SAME_DIRECTION_POSITIONS,
-            MAX_SCALE_IN_COUNT=MAX_SCALE_IN_COUNT,
-            MIN_ENTRY_CONFIDENCE=MIN_ENTRY_CONFIDENCE,
-            MIN_LEVERAGE=MIN_LEVERAGE,
-            MIN_SCALE_IN_CONFIDENCE=MIN_SCALE_IN_CONFIDENCE,
-            MIN_SCALE_IN_PROFIT_RATIO=MIN_SCALE_IN_PROFIT_RATIO,
-            build_order_intent=build_order_intent,
-            clamp_ai_leverage=clamp_ai_leverage,
-            entry_action_message=entry_action_message,
-            entry_failure_message=entry_failure_message,
-            equity_margin_cap=equity_margin_cap,
-            evaluate_asset_signal=evaluate_asset_signal,
-            instrument_profile=instrument_profile,
-            is_tradfi_market_liquid=is_tradfi_market_liquid,
-            load_adaptive_config=load_adaptive_config,
-            max_size_within_margin=max_size_within_margin,
-            normalize_bracket_prices=normalize_bracket_prices,
-            notify_trade_open=notify_trade_open,
-            order_margin_gate=order_margin_gate,
-            pyramiding_gate=pyramiding_gate,
-            quantize_size=quantize_size,
-            resolve_entry_prices=resolve_entry_prices,
-            save_trackers=save_trackers,
-            size_for_decision=size_for_decision,
-            submit_protected_limit_order=submit_protected_limit_order,
-            trade_open_kwargs=trade_open_kwargs,
-            venue_executed_facts=venue_executed_facts,
-        ))
+        with _execution_lock():
+            entries_blocked = bool(execute_entry_scan(
+                all_factors=all_factors,
+                brain_cache=brain_cache,
+                cb_active=cb_active,
+                entries_blocked=entries_blocked,
+                executed_actions=executed_actions,
+                pending_inst_ids=pending_inst_ids,
+                trackers=trackers,
+                usdt_available=usdt_available,
+                ASSET_MARGIN_CAP=ASSET_MARGIN_CAP,
+                reserved_long_count=reserved_long_count,
+                reserved_short_count=reserved_short_count,
+                reserved_slot_count=reserved_slot_count,
+                ASSET_CLASS_PROFILES=ASSET_CLASS_PROFILES,
+                MAX_CONCURRENT_POSITIONS=MAX_CONCURRENT_POSITIONS,
+                MAX_LEVERAGE=MAX_LEVERAGE,
+                MAX_SAME_DIRECTION_POSITIONS=MAX_SAME_DIRECTION_POSITIONS,
+                MAX_SCALE_IN_COUNT=MAX_SCALE_IN_COUNT,
+                MIN_ENTRY_CONFIDENCE=MIN_ENTRY_CONFIDENCE,
+                MIN_LEVERAGE=MIN_LEVERAGE,
+                MIN_SCALE_IN_CONFIDENCE=MIN_SCALE_IN_CONFIDENCE,
+                MIN_SCALE_IN_PROFIT_RATIO=MIN_SCALE_IN_PROFIT_RATIO,
+                build_order_intent=build_order_intent,
+                clamp_ai_leverage=clamp_ai_leverage,
+                entry_action_message=entry_action_message,
+                entry_failure_message=entry_failure_message,
+                equity_margin_cap=equity_margin_cap,
+                evaluate_asset_signal=evaluate_asset_signal,
+                instrument_profile=instrument_profile,
+                is_tradfi_market_liquid=is_tradfi_market_liquid,
+                load_adaptive_config=load_adaptive_config,
+                max_size_within_margin=max_size_within_margin,
+                normalize_bracket_prices=normalize_bracket_prices,
+                notify_trade_open=notify_trade_open,
+                order_margin_gate=order_margin_gate,
+                pyramiding_gate=pyramiding_gate,
+                quantize_size=quantize_size,
+                resolve_entry_prices=resolve_entry_prices,
+                save_trackers=save_trackers,
+                size_for_decision=size_for_decision,
+                submit_protected_limit_order=submit_protected_limit_order,
+                trade_open_kwargs=trade_open_kwargs,
+                venue_executed_facts=venue_executed_facts,
+            ))
 
     # 4a-bis. 入场扫描执行后将逐标的观望/风控拦截明细写入日志（fail-soft）
     try:

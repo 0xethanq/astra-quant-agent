@@ -61,6 +61,7 @@ from scripts.trader.entry_guards import (
     extract_btc_beta,
     factor_4h_bias,
     is_counter_4h,
+    is_direction_stop_streak_active,
     is_in_whipsaw_reverse_cooldown,
     is_macro_leader_counter_trend,
 )
@@ -211,6 +212,23 @@ def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, 
             env_mode = ""
         return is_in_whipsaw_reverse_cooldown(
             inst_id, is_long, rev_minutes=rev_min, cooldown_file=cd_file, environment=env_mode,
+        )
+    except Exception:
+        return False, 0
+
+
+def _is_direction_in_streak_cooldown(is_long: bool) -> Tuple[bool, int]:
+    """判定同方向全池近期是否连续止损 ≥3 次（防单边逼空连续止损反手）。"""
+    try:
+        import sys as _sys
+        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+        cd_file = getattr(_aft_mod, "STOP_COOLDOWN_FILE", None) if _aft_mod is not None else None
+        try:
+            env_mode = str(current_environment().mode or "")
+        except Exception:
+            env_mode = ""
+        return is_direction_stop_streak_active(
+            is_long, cooldown_file=cd_file, environment=env_mode,
         )
     except Exception:
         return False, 0
@@ -578,9 +596,19 @@ def execute_entry_scan(*,
             if ai_act in ["BUY_LONG", "SELL_SHORT"] and not _cd_hit and not curr_pos
             else (False, 0)
         )
-        if ai_act in ["BUY_LONG", "SELL_SHORT"] and (_cd_hit or _rev_cd_hit):
+        _dir_streak_hit, _dir_streak_cnt = (
+            _is_direction_in_streak_cooldown(ai_act == "BUY_LONG")
+            if ai_act in ["BUY_LONG", "SELL_SHORT"] and not _cd_hit and not _rev_cd_hit and not curr_pos
+            else (False, 0)
+        )
+        if ai_act in ["BUY_LONG", "SELL_SHORT"] and (_cd_hit or _rev_cd_hit or _dir_streak_hit):
             action = "HOLD"
-            if _rev_cd_hit and not _cd_hit:
+            if _dir_streak_hit and not _cd_hit and not _rev_cd_hit:
+                _dir_label = "做多" if ai_act == "BUY_LONG" else "做空"
+                strat_tag = f"⏸️ 同向连亏冷却({ai_act})"
+                strat_desc = f"【同向连亏熔断】近6h全池{_dir_label}已连续止损{_dir_streak_cnt}次，暂停同向开仓4h"
+                print(f"[同向连亏熔断] {f['name']} {ai_act} 近6h同向止损{_dir_streak_cnt}次，强行置为 HOLD")
+            elif _rev_cd_hit and not _cd_hit:
                 strat_tag = f"⏸️ 止损防反手冷却({ai_act})"
                 strat_desc = f"【风控防反手冷却】标的反向刚触发止损({_rev_cd_min}m内)，拦截立即反手 {ai_act}"
                 print(f"[止损防反手冷却] {f['name']} {ai_act} 反向刚止损({_rev_cd_min}m内)，强行置为 HOLD")
