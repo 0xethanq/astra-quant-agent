@@ -16,6 +16,7 @@ mutating state, and NEVER alters ``ASTRA_TRADING_PAUSED``.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
 import os
@@ -83,6 +84,12 @@ _LEGACY_RETIRED_TOGGLE_TARGETS: dict[str, tuple[set[str], str]] = {
     "ASTRA_SCALE_OUT_LEGS_ENABLED": ({"0", "false", "False"}, "1"),
 }
 
+_TIER_ENABLED_KEY = "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED"
+_TIER_MIN_KEY = "ASTRA_MIN_ENTRY_CONFIDENCE"
+_TIER_MID_KEY = "ASTRA_MID_CONF_THRESHOLD"
+_TIER_HIGH_KEY = "ASTRA_HIGH_CONF_THRESHOLD"
+_TIER_THRESHOLD_KEYS = (_TIER_MIN_KEY, _TIER_MID_KEY, _TIER_HIGH_KEY)
+
 
 def _release_state_path(root: Path) -> Path:
     return config_path(root).with_name("strategy_release_state.json")
@@ -103,6 +110,87 @@ def _same_numeric_or_str(a: Any, b: Any) -> bool:
         return abs(float(a) - float(b)) < 1e-9
     except (TypeError, ValueError):
         return False
+
+
+def _effective_tier_settings(settings_map: Mapping[str, str | None]) -> dict[str, float | int]:
+    from scripts.risk_constants import trading_parameter
+
+    merged: dict[str, str | None] = {
+        k: v for k, v in os.environ.items()
+        if k not in settings_map or settings_map[k] is not None
+    }
+    merged.update({k: v for k, v in settings_map.items() if v is not None})
+    return {
+        key: trading_parameter(key, merged)
+        for key in (_TIER_ENABLED_KEY, *_TIER_THRESHOLD_KEYS)
+    }
+
+
+def _heal_tier_thresholds_in_map(updated: dict[str, str | None]) -> list[str]:
+    from scripts.trader.confidence_sizing import thresholds_valid
+
+    eff = _effective_tier_settings(updated)
+    if not eff[_TIER_ENABLED_KEY] or thresholds_valid(eff):
+        return []
+
+    old_min = float(eff[_TIER_MIN_KEY])
+    old_mid = float(eff[_TIER_MID_KEY])
+    old_high = float(eff[_TIER_HIGH_KEY])
+
+    new_min = round(min(90.0, max(0.0, old_min)), 2)
+    new_mid = round(min(94.0, max(old_mid, new_min + 5.0)), 2)
+    new_high = round(min(99.0, max(old_high, new_mid + 5.0)), 2)
+
+    for key, old_val, new_val in (
+        (_TIER_MIN_KEY, old_min, new_min),
+        (_TIER_MID_KEY, old_mid, new_mid),
+        (_TIER_HIGH_KEY, old_high, new_high),
+    ):
+        if abs(new_val - old_val) > 1e-9 or (
+            key in updated and updated[key] is not None and not _same_numeric_or_str(updated[key], new_val)
+        ):
+            updated[key] = str(new_val)
+    return [
+        f"healed_confidence_tier_thresholds({old_min:g}/{old_mid:g}/{old_high:g}->{new_min:g}/{new_mid:g}/{new_high:g})"
+    ]
+
+
+def _heal_confidence_tier_thresholds(settings_path: Path) -> dict[str, Any]:
+    from astra_backend import risk_config
+
+    actions: list[str] = []
+    with file_lock(settings_path):
+        existing = read_trading_settings(settings_path)
+        updated = dict(existing)
+        heal_actions = _heal_tier_thresholds_in_map(updated)
+        if not heal_actions:
+            return {"changed": False, "actions": actions}
+        _atomic_write_json(settings_path, updated)
+        actions.extend(heal_actions)
+
+    load_into_environment(settings_path, _TIER_THRESHOLD_KEYS)
+    try:
+        risk_config.reload_risk_constants()
+    except Exception:
+        pass
+    return {"changed": True, "actions": actions}
+
+
+def _conflicting_tier_override_keys(
+    overrides: Mapping[str, Any] | None,
+    current_vals: Mapping[str, Any],
+) -> list[str]:
+    if not isinstance(overrides, Mapping) or not overrides:
+        return []
+    touched = [k for k in _TIER_THRESHOLD_KEYS if k in overrides and overrides.get(k) is not None]
+    if not touched:
+        return []
+    from scripts.trader.confidence_sizing import thresholds_valid
+
+    combined = {**current_vals, **overrides}
+    if bool(combined.get(_TIER_ENABLED_KEY)) and not thresholds_valid(combined):
+        return touched
+    return []
 
 
 def _archive_pre_upgrade_snapshot(release_id: str, prev_release: str) -> str:
@@ -206,6 +294,10 @@ def _reconcile_trading_settings(
                 )
             if paused_preserved is not None:
                 updated["ASTRA_TRADING_PAUSED"] = paused_preserved
+            heal_actions = _heal_tier_thresholds_in_map(updated)
+            if heal_actions:
+                actions.extend(heal_actions)
+                changed = True
             if changed:
                 _atomic_write_json(settings_path, updated)
         else:
@@ -213,6 +305,9 @@ def _reconcile_trading_settings(
             updated = dict(canonical_str)
             if os.environ.get("ASTRA_TRADING_PAUSED") is not None:
                 updated["ASTRA_TRADING_PAUSED"] = os.environ["ASTRA_TRADING_PAUSED"]
+            heal_actions = _heal_tier_thresholds_in_map(updated)
+            if heal_actions:
+                actions.extend(heal_actions)
             _atomic_write_json(settings_path, updated)
             actions.append(f"seeded_trading_settings({CANONICAL_RELEASE_SUITE})")
 
@@ -278,12 +373,22 @@ def _reconcile_strategy_versions(
                 and current_exit_policy == "chandelier"
                 and chandelier_retired
             )
+            current_risk_vals = {
+                **risk_config.current_values(),
+                **_effective_tier_settings(read_trading_settings(config_path(root))),
+            }
+            conflicting_tier_keys = (
+                _conflicting_tier_override_keys(source.get("risk_overrides"), current_risk_vals)
+                if not is_pinned_prompt or mode == "force"
+                else []
+            )
             needs_upgrade = (
                 (not is_v2)
                 or (mode == "force")
                 or (not is_pinned_prompt and prompt_changed)
                 or (not is_pinned_prompt and str(source.get("release_id") or "") != release_id)
                 or retired_chandelier_exit
+                or bool(conflicting_tier_keys)
             )
             if not needs_upgrade:
                 continue
@@ -320,11 +425,13 @@ def _reconcile_strategy_versions(
                 or (mode == "force" and chandelier_retired and current_exit_policy == "chandelier")
             ):
                 spec["exit_policy"] = "managed"
-            if (retired_chandelier_exit or mode == "force") and isinstance(spec.get("risk_overrides"), dict):
+            if (retired_chandelier_exit or conflicting_tier_keys or mode == "force") and isinstance(spec.get("risk_overrides"), dict):
                 cleaned_overrides = dict(spec["risk_overrides"])
                 for legacy_key, (retired_vals, _target_val) in _LEGACY_RETIRED_TOGGLE_TARGETS.items():
                     if str(cleaned_overrides.get(legacy_key) or "").strip() in retired_vals:
                         cleaned_overrides.pop(legacy_key, None)
+                for bad_tier_key in conflicting_tier_keys:
+                    cleaned_overrides.pop(bad_tier_key, None)
                 spec["risk_overrides"] = cleaned_overrides
             if not spec.get("counter_4h_policy"):
                 spec["counter_4h_policy"] = "llm_decides"
@@ -491,8 +598,11 @@ def reconcile_deployed_strategy_release(
         release_upgraded = prev_release != STRATEGY_RELEASE_ID
         prompt_upgraded = bool(prompt_sha and prev_prompt_sha != prompt_sha)
         if mode != "force" and not release_upgraded and not prompt_upgraded:
+            settings_path = config_path(target_root)
+            ts_heal = _heal_confidence_tier_thresholds(settings_path)
             pt_heal = _reconcile_position_trackers(target_root, mode=mode)
-            if not pt_heal["changed"]:
+            healed_actions = [*ts_heal["actions"], *pt_heal["actions"]]
+            if not healed_actions:
                 return {
                     "status": "up_to_date",
                     "release_id": STRATEGY_RELEASE_ID,
@@ -505,13 +615,13 @@ def reconcile_deployed_strategy_release(
                 "applied_release_id": STRATEGY_RELEASE_ID,
                 "prompt_baseline_sha": prompt_sha,
                 "sync_mode": mode,
-                "actions": [*list(prev.get("actions") or []), *pt_heal["actions"]],
+                "actions": [*list(prev.get("actions") or []), *healed_actions],
                 "applied_at": datetime.now(timezone.utc).isoformat(),
             }
             _atomic_write_json(state_path, record)
             print(
-                f"[Strategy Release] Healed stale trackers release={STRATEGY_RELEASE_ID} "
-                f"actions=[{', '.join(pt_heal['actions'])}]"
+                f"[Strategy Release] Healed stale state release={STRATEGY_RELEASE_ID} "
+                f"actions=[{', '.join(healed_actions)}]"
             )
             return {"status": "synced", **record}
 

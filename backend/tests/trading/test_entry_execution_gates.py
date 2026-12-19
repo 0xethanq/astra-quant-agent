@@ -457,3 +457,68 @@ class SubmittedBracketTest(unittest.TestCase):
             body = src.split('"""', 2)[-1]      # 跳过模块 docstring（其中会提到该字段）
             self.assertNotIn("venue_exec_sz", body,
                              f"{rel} 又读了原生张数 ⇒ 展示口径回退")
+
+
+class ConfidenceTierGateOutcomeTest(unittest.TestCase):
+    def test_inverted_tier_thresholds_records_blocked_outcome_with_inst_id(self):
+        from scripts.trader.entry_execution import ENTRY_OUTCOMES
+
+        ENTRY_OUTCOMES.pop(INST, None)
+        h = Harness()
+        h.brain = {
+            INST: {
+                "decision": {
+                    "schema_version": "llm_portfolio_v2",
+                    "action": "SELL_SHORT",
+                    "confidence": 80.0,
+                    "leverage": 3,
+                    "margin_usdt": 100.0,
+                }
+            }
+        }
+        env_patch = {
+            "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": "1",
+            "ASTRA_MIN_ENTRY_CONFIDENCE": "66",
+            "ASTRA_MID_CONF_THRESHOLD": "65",
+            "ASTRA_HIGH_CONF_THRESHOLD": "75",
+        }
+        with patch.dict(os.environ, env_patch):
+            h.run()
+        self.assertEqual(h.submitted, [])
+        self.assertIn(INST, ENTRY_OUTCOMES)
+        self.assertEqual(ENTRY_OUTCOMES[INST]["status"], "blocked")
+        self.assertIn("配置异常", ENTRY_OUTCOMES[INST]["reason"])
+        self.assertIn("[置信度分档拦截]", h.printed.getvalue())
+
+    def test_calibrated_confidence_below_tier_floor_records_both_scores(self):
+        from scripts.trader.entry_execution import ENTRY_OUTCOMES
+
+        ENTRY_OUTCOMES.pop(INST, None)
+        h = Harness()
+        h.brain = {
+            INST: {
+                "decision": {
+                    "schema_version": "llm_portfolio_v2",
+                    "action": "SELL_SHORT",
+                    "confidence": 60.0,
+                    "calibrated_confidence": 50.0,
+                    "leverage": 3,
+                    "margin_usdt": 100.0,
+                }
+            }
+        }
+        env_patch = {
+            "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": "1",
+            "ASTRA_MIN_ENTRY_CONFIDENCE": "55",
+            "ASTRA_MID_CONF_THRESHOLD": "65",
+            "ASTRA_HIGH_CONF_THRESHOLD": "75",
+        }
+        with patch.dict(os.environ, env_patch):
+            h.run()
+        self.assertEqual(h.submitted, [])
+        self.assertIn(INST, ENTRY_OUTCOMES)
+        self.assertEqual(ENTRY_OUTCOMES[INST]["status"], "blocked")
+        self.assertIn("50.0%", ENTRY_OUTCOMES[INST]["reason"])
+        self.assertIn("60.0%", ENTRY_OUTCOMES[INST]["reason"])
+        self.assertIn("55%", ENTRY_OUTCOMES[INST]["reason"])
+        self.assertIn("[置信度分档拦截]", h.printed.getvalue())
