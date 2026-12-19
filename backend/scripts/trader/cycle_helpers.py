@@ -6,12 +6,18 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import time
 from typing import Any, Callable, Dict, Optional
 
+from astra_backend.config import env_str
+from astra_backend.logging_setup import get_stdout_logger
 from scripts.trader.trigger_scanner import scan_factor_triggers
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 
 def archive_snapshot_and_shadow_eval(
@@ -122,9 +128,9 @@ def archive_snapshot_and_shadow_eval(
             if shadow_step is not None:
                 summary["shadow_runner"] = shadow_step
         except Exception as shadow_exc:
-            print(f"[ShadowRunner] fail-soft skip: {shadow_exc}")
+            _out_log.warning("[ShadowRunner] fail-soft skip: %s", shadow_exc)
     except Exception as exc:
-        print(f"[SnapshotWarehouse] fail-soft skip: {exc}")
+        _out_log.warning("[SnapshotWarehouse] fail-soft skip: %s", exc)
     return summary
 
 
@@ -211,8 +217,8 @@ def evaluate_event_wakeup(
             if active_w:
                 prev_state = dict(prev_state)
                 prev_state["reversal_watch"] = active_w
-        except Exception:
-            pass
+        except Exception as watch_exc:
+            _logger.warning("Failed to read reversal_watch.json in event wakeup: %s", watch_exc)
     raw_cd = wp.get("cooldown_seconds") if wp.get("cooldown_seconds") is not None else wp.get("cooldown_s")
     scan_kwargs: Dict[str, Any] = {
         "active_positions": all_positions,
@@ -222,19 +228,19 @@ def evaluate_event_wakeup(
     if raw_cd is not None:
         try:
             scan_kwargs["cooldown_s"] = float(raw_cd)
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     res = scan_factor_triggers({"instruments": all_factors or []}, **scan_kwargs)
     try:
         atomic_write_json_fn(state_path, res.get("state") or {})
-    except Exception:
-        pass
+    except Exception as state_exc:
+        _logger.warning("Failed to persist trigger_scanner_state.json: %s", state_exc)
     return bool(res.get("should_wake")), list(res.get("triggers") or [])
 
 
 def should_throttle_ai_cadence(now_bj=None, *, cadence_minutes=None, interval_minutes: int = 0):
     """AI 决策周期节流判定（ASTRA_AI_DECISION_INTERVAL_MINUTES>=30 时非触发窗口降级为 manage_only）。"""
-    if os.getenv("ASTRA_SESSION_FORCE", "") == "1":
+    if env_str("ASTRA_SESSION_FORCE") == "1":
         return False, ""
     interval = cadence_minutes if cadence_minutes is not None else interval_minutes
     if interval < 30:

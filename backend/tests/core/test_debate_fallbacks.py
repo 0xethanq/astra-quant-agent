@@ -161,5 +161,20 @@ class CritiqueErrorInOrchestrationTest(unittest.TestCase):
         self.assertNotIn("weight", cross["a"], "质询不是投票 ⇒ 不带权重")
 
 
+class DebateSeatsExtractionContractTest(unittest.TestCase):
+    """Verify `debate_seats.py` re-exports match `debate.py` and tolerate malformed CIO JSON."""
+
+    def test_reexports_and_parse_cio_json_object(self):
+        from astra_backend.council import debate_seats as DS
+
+        self.assertIs(D._call_single_trader, DS._call_single_trader)
+        self.assertIs(D._call_single_trader_critique, DS._call_single_trader_critique)
+        self.assertIs(D._parse_cio_json_object, DS._parse_cio_json_object)
+        self.assertIs(D._execute_v3_veto_council_debate, DS._execute_v3_veto_council_debate)
+
+        parsed = DS._parse_cio_json_object("```\n{\"decisions\": {},}\n```")
+        self.assertEqual(parsed, {"decisions": {}})
+
+
 if __name__ == "__main__":
     unittest.main()

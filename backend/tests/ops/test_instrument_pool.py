@@ -53,7 +53,18 @@ class _Sandbox(unittest.TestCase):
         sp.start()
         self.addCleanup(sp.stop)
         self.printed: list = []
-        pr = patch.object(ip, "print", lambda *a, **k: self.printed.append(" ".join(map(str, a))))
+
+        class _ErrCapture:
+            def __init__(self, sink: list[str]) -> None:
+                self._sink = sink
+
+            def _emit(self, msg, *args):
+                text = (msg % args) if args else str(msg)
+                self._sink.append(text)
+
+            info = warning = error = debug = _emit
+
+        pr = patch.object(ip, "_err_log", _ErrCapture(self.printed))
         pr.start()
         self.addCleanup(pr.stop)
         # ⚠️ `sync_instruments_state` 末尾会 `threading.Thread(...).start()`。

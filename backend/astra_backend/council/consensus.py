@@ -9,8 +9,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+
+_logger = logging.getLogger(__name__)
+from typing import Any, Dict, List, Optional
 
 __all__ = [
     "parse_trader_quote_table",
@@ -70,7 +73,8 @@ def _try_parse_json_quotes(proposal_text: str) -> List[Dict[str, Any]]:
     for cand in candidates:
         try:
             obj = json.loads(cand)
-        except Exception:
+        except Exception as exc:
+            _logger.debug("Ignored non-JSON council quote candidate: %s", exc)
             continue
         out: List[Dict[str, Any]] = []
         seen = set()

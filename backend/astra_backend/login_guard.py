@@ -11,21 +11,22 @@
 """
 from __future__ import annotations
 
-import os
 import threading
 import time
 from collections import deque
 from typing import Any
 
-_WINDOW = int(os.getenv("ASTRA_LOGIN_IP_WINDOW_SECONDS", "300"))          # 5 分钟滑动窗口
-_MAX_ATTEMPTS = int(os.getenv("ASTRA_LOGIN_IP_MAX_ATTEMPTS", "100"))      # 窗口内总尝试
-_MAX_FAILURES = int(os.getenv("ASTRA_LOGIN_IP_MAX_FAILURES", "15"))       # 窗口内失败次数
-_BLOCK_SECONDS = int(os.getenv("ASTRA_LOGIN_IP_BLOCK_SECONDS", "900"))    # 猜密封锁时长
-_MAX_KEYS = int(os.getenv("ASTRA_LOGIN_IP_MAX_KEYS", "10000"))            # 有界内存，防被撑爆
+from astra_backend.config import env_bool, env_int
+
+_WINDOW = env_int("ASTRA_LOGIN_IP_WINDOW_SECONDS", 300)          # 5 分钟滑动窗口
+_MAX_ATTEMPTS = env_int("ASTRA_LOGIN_IP_MAX_ATTEMPTS", 100)      # 窗口内总尝试
+_MAX_FAILURES = env_int("ASTRA_LOGIN_IP_MAX_FAILURES", 15)       # 窗口内失败次数
+_BLOCK_SECONDS = env_int("ASTRA_LOGIN_IP_BLOCK_SECONDS", 900)    # 猜密封锁时长
+_MAX_KEYS = env_int("ASTRA_LOGIN_IP_MAX_KEYS", 10000)            # 有界内存，防被撑爆
 
 
 def _enabled() -> bool:
-    return os.getenv("ASTRA_LOGIN_RATE_LIMIT", "1").strip().lower() not in ("0", "false", "off", "no")
+    return env_bool("ASTRA_LOGIN_RATE_LIMIT", True)
 
 
 class _State:

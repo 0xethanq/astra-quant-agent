@@ -352,12 +352,16 @@ class RecordOpenIntentTests(unittest.TestCase):
         self.written.append((path, payload))
 
     def _run(self, inst_id="BTC-USDT-SWAP", side="long", ts_ms=None, **over):
+        import io
+        from contextlib import redirect_stdout
         kw = {"OPEN_INTENT_FILE": self.path, "OPEN_INTENT_TTL_MS": 3_600_000,
               "_atomic_write_json": self._atomic}
         kw.update(over)
-        with patch.object(ledger_writer, "print",
-                          lambda *a, **k: self.printed.append(" ".join(map(str, a)))):
-            return ledger_writer.record_open_intent(inst_id, side, ts_ms, **kw)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            res = ledger_writer.record_open_intent(inst_id, side, ts_ms, **kw)
+        self.printed.extend(buf.getvalue().splitlines())
+        return res
 
     def test_intent_is_appended(self):
         self._write(json.dumps([{"instId": "ETH-USDT-SWAP", "side": "short",
@@ -449,14 +453,18 @@ class RecordTradeTests(unittest.TestCase):
         self.sqlite_rows.append(row)
 
     def _run(self, trade, **over):
+        import io
+        from contextlib import redirect_stdout
         kw = {"LEDGER_JSON_FILE": self.ledger, "_atomic_write_json": self._atomic,
               "record_trade_sqlite": self._sqlite,
               "current_environment": lambda: type("E", (), {"mode": "live"})(),
               "__version__": "9.9.9"}
         kw.update(over)
-        with patch.object(ledger_writer, "print",
-                          lambda *a, **k: self.printed.append(" ".join(map(str, a)))):
-            return ledger_writer.record_trade(trade, **kw)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            res = ledger_writer.record_trade(trade, **kw)
+        self.printed.extend(buf.getvalue().splitlines())
+        return res
 
     def test_venue_is_defaulted_without_overwriting_an_explicit_value(self):
         self._run({"instId": "BTC"})

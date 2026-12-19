@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import inspect
+import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from astra_backend.logging_setup import get_stdout_logger
 from scripts.brain.entry_watches import watch_price_ok
 from scripts.factors.range_repricing import RANGE_PLAYBOOK, range_pending_reason
 from scripts.trader.order_execution import OPEN_STATES, TERMINAL_STATES, order_execution_fields
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 MAX_MISSING_ORDER_CHECKS_PER_CYCLE = 8
 
@@ -85,8 +90,8 @@ def _reconcile_missing_orders(known, matched, trace_store, okx_rest, kept, *, no
                 )
                 if isinstance(detail, dict) and _same_venue_order(detail, intent, cid, direct_lookup=True):
                     order, fields = detail, order_execution_fields(detail)
-            except Exception:
-                pass
+            except Exception as detail_exc:
+                _logger.warning("Order details lookup failed for %s/%s: %s", inst_id, cid, detail_exc)
         try:
             if fields:
                 order_id = str(order.get("ordId") or order.get("orderId"))
@@ -97,9 +102,9 @@ def _reconcile_missing_orders(known, matched, trace_store, okx_rest, kept, *, no
                 trace_store.apply_order_execution(cid, state="unresolved", checked_ms=now_ms)
                 unresolved += 1
         except Exception as exc:
-            print(f"[挂单对账] warn {inst_id} 追踪记录未更新: {type(exc).__name__}")
+            _out_log.warning("[挂单对账] warn %s 追踪记录未更新: %s", inst_id, type(exc).__name__)
     if unresolved:
-        print(f"[挂单对账] {unresolved} 条订单未取得可核验状态，下轮继续核对")
+        _out_log.info("[挂单对账] %d 条订单未取得可核验状态，下轮继续核对", unresolved)
 
 try:
     from scripts.risk_constants import LIMIT_ORDER_TTL_MINUTES, LIMIT_ORDER_DRIFT_ATR
@@ -146,7 +151,7 @@ def clean_stale_open_orders(keep_ord_ids: Optional[set] = None,
             okx_rest.cancel_order(inst_id, order_id)
         except Exception as exc:
             return False, f"failed to cancel stale order {inst_id}/{order_id}: {exc}"
-        print(f"[挂单生命周期管理] 自动撤销超时挂单: {inst_id} (ordId={order_id}, state={state})")
+        _out_log.info("[挂单生命周期管理] 自动撤销超时挂单: %s (ordId=%s, state=%s)", inst_id, order_id, state)
 
     return True, "open orders verified"
 
@@ -173,10 +178,10 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
             # GET /api/v5/trade/orders-pending（instType=SWAP，冻结周期环境直签）
             pending = okx_rest.pending_orders()
         except Exception as exc:
-            print(f"[挂单对账] warn 读取存量挂单失败: {exc} → fail-closed，本周期禁止新增下单")
+            _out_log.warning("[挂单对账] warn 读取存量挂单失败: %s → fail-closed，本周期禁止新增下单", exc)
             return False, set()
     if not isinstance(pending, list):
-        print("[挂单对账] warn 存量挂单响应非列表 → fail-closed，本周期禁止新增下单")
+        _out_log.warning("[挂单对账] warn 存量挂单响应非列表 → fail-closed，本周期禁止新增下单")
         return False, set()
     if trackers is None:
         trackers = load_trackers()
@@ -184,8 +189,11 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
     try:
         intents = load_open_intents()
     except Exception as _intents_exc:
-        print(f"[挂单对账] CRITICAL 本地意图不可读（{_intents_exc}）→ fail-closed：本周期"
-              "禁止新增下单，且**不撤销任何挂单**（读不到 ≠ 没有意图）")
+        _out_log.error(
+            "[挂单对账] CRITICAL 本地意图不可读（%s）→ fail-closed：本周期"
+            "禁止新增下单，且**不撤销任何挂单**（读不到 ≠ 没有意图）",
+            _intents_exc,
+        )
         return False, set()
     kept: set = set()
     trace_store = None
@@ -224,9 +232,9 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         try:
             okx_rest.cancel_order(inst_id, ord_id)
         except Exception as exc:
-            print(f"[挂单对账] warn 撤销失败 instId={inst_id} ordId={ord_id}: {exc} → fail-closed，本周期禁止新增下单")
+            _out_log.warning("[挂单对账] warn 撤销失败 instId=%s ordId=%s: %s → fail-closed，本周期禁止新增下单", inst_id, ord_id, exc)
             return False
-        print(f"[挂单对账] 撤销孤儿单 instId={inst_id} ordId={ord_id} side={side} 原因={reason}")
+        _out_log.info("[挂单对账] 撤销孤儿单 instId=%s ordId=%s side=%s 原因=%s", inst_id, ord_id, side, reason)
         return True
 
     for order in pending:
@@ -242,7 +250,7 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         order_cid = str(order.get("clOrdId") or order.get("clientOrderId") or "").strip()
         matched_cid = _match_known_cid(order_cid, known_cids) or known_order_ids.get((inst_id, ord_id))
         if matched_cid and _same_venue_order(order, known_cids[matched_cid], matched_cid):
-            print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} clOrdId={matched_cid} 原因=Trace意图归属")
+            _out_log.info("[挂单对账] 接管挂单 instId=%s ordId=%s clOrdId=%s 原因=Trace意图归属", inst_id, ord_id, matched_cid)
             kept.add(ord_id)
             matched_cids.add(matched_cid)
             try:
@@ -250,11 +258,11 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
                     matched_cid, venue_order_id=ord_id, **order_execution_fields(order, fallback_state="live"),
                 )
             except Exception as exc:
-                print(f"[挂单对账] warn {inst_id} 追踪记录未更新: {type(exc).__name__}")
+                _out_log.warning("[挂单对账] warn %s 追踪记录未更新: %s", inst_id, type(exc).__name__)
             continue
         tracker_key = f"{inst_id}_{_order_pos_side(side)}"
         if tracker_key in (trackers or {}):
-            print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} side={side} 原因=追踪器归属")
+            _out_log.info("[挂单对账] 接管挂单 instId=%s ordId=%s side=%s 原因=追踪器归属", inst_id, ord_id, side)
             kept.add(ord_id)
             continue
         # 2b) 按同标的最新一条本地开仓意图判定归属
@@ -269,7 +277,7 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
                 if not _cancel_orphan(RECONCILE_REASON_INTENT_STALE):
                     return False, kept
                 continue
-            print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} side={side} 原因=意图归属")
+            _out_log.info("[挂单对账] 接管挂单 instId=%s ordId=%s side=%s 原因=意图归属", inst_id, ord_id, side)
             kept.add(ord_id)
             continue
         # 3) 孤儿单：无任何本地意图可归属
@@ -299,7 +307,7 @@ def cancel_expired_or_drifted_limit_orders(
     try:
         pending = okx_rest.pending_orders()
     except Exception as exc:
-        print(f"[限价单生命周期] 拉取在途挂单失败（跳过本轮清理）: {exc}")
+        _out_log.warning("[限价单生命周期] 拉取在途挂单失败（跳过本轮清理）: %s", exc)
         return []
     if not isinstance(pending, list):
         return []
@@ -375,10 +383,10 @@ def cancel_expired_or_drifted_limit_orders(
         try:
             okx_rest.cancel_order(inst_id, ord_id)
         except Exception as exc:
-            print(f"[限价单生命周期] 撤单失败 instId={inst_id} ordId={ord_id}: {exc}")
+            _out_log.warning("[限价单生命周期] 撤单失败 instId=%s ordId=%s: %s", inst_id, ord_id, exc)
             continue
         msg = f"[{inst_id}] 自动撤单释放配额 ({reason}, ordId={ord_id})"
-        print(f"[限价单生命周期] {msg}")
+        _out_log.info("[限价单生命周期] %s", msg)
         if isinstance(executed_actions, list):
             executed_actions.append(msg)
         # 仅在完全未成交挂单（非 partially_filled）被撤单时精确释放该笔预留，严禁误释同币种已确认底仓
@@ -415,8 +423,8 @@ def cancel_expired_or_drifted_limit_orders(
                         _targets = _same_inst if len(_same_inst) == 1 else []
                     for _row in _targets:
                         _mgr.release(str(_row.get("account_key") or ""), str(_row.get("intent_id") or ""), state=STATE_REJECTED)
-            except Exception:
-                pass
+            except Exception as rel_exc:
+                _logger.warning("Failed to release reservation for cancelled order %s/%s: %s", inst_id, ord_id, rel_exc)
         cancelled.append({
             "instId": inst_id,
             "ordId": ord_id,

@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
 
 
 def apply_memory_review(*,
@@ -38,9 +37,9 @@ def apply_memory_review(*,
             change_status, safe_long_term, memory_snapshot.get("lessons") or [])
         # 模型未复述的启用心法保留为停用存档
         _already = {t.strip() for t in safe_long_term}
-        _dropped = [str(l.get("rule_text") or "").strip() for l in (memory_snapshot.get("lessons") or [])
-                    if l.get("enabled")
-                    and str(l.get("rule_text") or "").strip() and str(l.get("rule_text") or "").strip() not in _already]
+        _dropped = [str(lesson.get("rule_text") or "").strip() for lesson in (memory_snapshot.get("lessons") or [])
+                    if lesson.get("enabled")
+                    and str(lesson.get("rule_text") or "").strip() and str(lesson.get("rule_text") or "").strip() not in _already]
         if _dropped:
             retired_lessons = _dropped
             log_msg(f"📦 {len(_dropped)} 条既学心法本轮未被复述：已按停用存档保留（不注入提示词，可在面板复核恢复）")

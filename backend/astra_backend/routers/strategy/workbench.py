@@ -1,6 +1,8 @@
 """Authenticated strategy versions, activation and backtest jobs."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -406,6 +408,8 @@ def feature_graduation_golden_check(
 
 
 class PlaybookPromotePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     target_state: str
     weight: float | None = None
     note: str = ""
@@ -483,6 +487,6 @@ def latest_opportunity_funnel(
         data = json.loads(funnel_path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             return {"has_report": True, **data}
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to read opportunity_funnel_latest.json: %s", exc)
     return {"has_report": False, "funnel": [], "reevals": [], "metrics": {}}

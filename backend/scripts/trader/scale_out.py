@@ -14,13 +14,18 @@
 """
 from __future__ import annotations
 
+import logging
 import math
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.exchanges.base import canonical_base
+from astra_backend.logging_setup import get_stdout_logger
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 from scripts.trader.cloud_protection import _extract_new_algo_id, sync_cloud_algo_stop
 from scripts.trader.order_execution import TERMINAL_STATES, order_execution_fields
 from scripts.trader.scenario_exit import fixed_range_exit
@@ -68,7 +73,6 @@ def execute_scale_out_if_eligible(
     inst_id = str(f.get("instId", ""))
     name = str(f.get("name") or canonical_base(inst_id) or inst_id.split("-")[0])
     cur_px = float(curr_pos.get("markPx") or f.get("price") or 0.0)
-    atr = max(float(f.get("atr", 0.0) or 0.0), cur_px * 0.005)
     # ⚠️ 单位纪律：`ctVal`/`minSz`/尺寸精度优先取**持仓记录**上挂的值
     # （`curr_pos`），缺失时才回落 `f[...]`（OKX 合约池口径）⇒ OKX 路径逐位不变。
     _pos_ct = curr_pos.get("ctVal")
@@ -113,8 +117,8 @@ def execute_scale_out_if_eligible(
             try:
                 from scripts.risk_constants import trading_parameter as _tp_param
                 _chandelier_blocked = bool(_tp_param("ASTRA_CHANDELIER_4H_EXIT"))
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Failed to read ASTRA_CHANDELIER_4H_EXIT setting: %s", exc)
     if _chandelier_blocked:
         return False, "4H吊灯策略禁用TP1分批止盈"
 
@@ -305,7 +309,7 @@ def execute_scale_out_if_eligible(
                 and (o.get("algoId") or "")
             ]
         except Exception as cxl_exc:
-            print(f"[Scale-Out] 读取 {inst_id} 旧OCO异常: {cxl_exc}")
+            _out_log.warning("[Scale-Out] 读取 %s 旧OCO异常: %s", inst_id, cxl_exc)
 
     # 6. 计算保本锁利止损线并为剩余仓位重建云端 OCO（至少覆盖 0.30% 成本并锁定 0.20R 净盈利）
     _init_sl_so = float(t.get("initialStopPx") or 0.0)
@@ -328,12 +332,12 @@ def execute_scale_out_if_eligible(
                 previous = {part for old_id in old_algo_ids for part in old_id.split("|")}
                 new_protection_placed = bool(new_id and previous.isdisjoint(new_id.split("|")))
             except Exception as rep_exc:
-                print(f"[Scale-Out] 预置 {inst_id} 新保护单异常（暂保留旧保护单）: {rep_exc}")
+                _out_log.warning("[Scale-Out] 预置 %s 新保护单异常（暂保留旧保护单）: %s", inst_id, rep_exc)
         if new_protection_placed:
             try:
                 okx_rest.cancel_algo_orders(old_algo_ids[:10], inst_id=inst_id)
             except Exception as cxl_exc:
-                print(f"[Scale-Out] 清理 {inst_id} 旧OCO异常: {cxl_exc}")
+                _out_log.warning("[Scale-Out] 清理 %s 旧OCO异常: %s", inst_id, cxl_exc)
 
     if remaining_sz > 0 and (take_profit_px <= 0 or (old_algo_ids and not new_protection_placed)):
         # Existing SL-only orders and venues that reject a duplicate bracket can be
@@ -345,7 +349,7 @@ def execute_scale_out_if_eligible(
                 orders=stops, tracker=t, tighten_only=True,
             )
         except Exception as exc:
-            print(f"[Scale-Out] {inst_id} 保本止损更新异常: {exc}")
+            _out_log.warning("[Scale-Out] %s 保本止损更新异常: %s", inst_id, exc)
 
     # 7. 先推进本地分批状态机（防止下方余仓保护误重新拆双腿）
     t["scale_out_phase"] = 1
@@ -362,7 +366,7 @@ def execute_scale_out_if_eligible(
                 inst_id, pos_side, remaining_sz, take_profit_px, breakeven_sl, px_prec=px_prec
             )
         except Exception as oco_exc:
-            print(f"[Scale-Out] 剩余仓位云端保护更新异常: {oco_exc}")
+            _out_log.warning("[Scale-Out] 剩余仓位云端保护更新异常: %s", oco_exc)
 
     # 8. 记录平仓台账与通知
     realized_pnl = close_sz * ct_val * (exit_px - entry_px if is_long else entry_px - exit_px)
@@ -422,7 +426,7 @@ def _append_scale_out_event(record: Dict[str, Any]) -> bool:
             fh.write(_json.dumps(record, ensure_ascii=False, default=str) + "\n")
         return True
     except Exception as exc:                      # 观测失败绝不影响钱路
-        print(f"[Scale-Out] 事件流水写入失败（不影响交易）: {exc}")
+        _out_log.warning("[Scale-Out] 事件流水写入失败（不影响交易）: %s", exc)
         return False
 
 
@@ -452,8 +456,10 @@ def _finalize_scale_out_after_leg_fill(
     if _cv <= 0:
         # 读不到 ≠ 没有：不静默用 1.0 假装正确，先吼一声再按 1.0 兜底继续。
         # 状态机（保本移损/余仓保护）必须照做 —— 上报口径的问题不得让钱路停摆。
-        print(f"[Scale-Out] warn {name} 合约面值不可判定（持仓与合约池都没有 ctVal）"
-              f" ⇒ 金额口径按 1.0 兜底，上报数字可能失真")
+        _out_log.warning(
+            "[Scale-Out] warn %s 合约面值不可判定（持仓与合约池都没有 ctVal） ⇒ 金额口径按 1.0 兜底，上报数字可能失真",
+            name,
+        )
         _cv = 1.0
     _lever = float(curr_pos.get("lever", curr_pos.get("leverage", 0.0)) or 0.0) or 1.0
     # 腿的成交价用 TP1 触发价近似（真实成交价由 OKX 匹配引擎决定，差异在 tick 级）。
@@ -512,15 +518,15 @@ def _finalize_scale_out_after_leg_fill(
                 try:
                     okx_rest.cancel_algo_orders(old_leg_algo_ids[:10], inst_id=inst_id)
                 except Exception as cxl_exc:
-                    print(f"[Scale-Out] 清理 {inst_id} 残留旧腿异常: {cxl_exc}")
+                    _out_log.warning("[Scale-Out] 清理 %s 残留旧腿异常: %s", inst_id, cxl_exc)
         except Exception as rep_exc:
-            print(f"[Scale-Out] 腿成交后单腿重建保护异常（回落原路径）: {rep_exc}")
+            _out_log.warning("[Scale-Out] 腿成交后单腿重建保护异常（回落原路径）: %s", rep_exc)
 
     if not _replaced_cleanly and ensure_cloud_position_protection and take_profit_px > 0:
         try:
             ensure_cloud_position_protection(inst_id, pos_side, pos_sz, take_profit_px, effective_sl, px_prec=px_prec)
         except Exception as exc:
-            print(f"[Scale-Out] 腿成交后云端保护更新异常: {exc}")
+            _out_log.warning("[Scale-Out] 腿成交后云端保护更新异常: %s", exc)
 
     # 余仓止损同步：仅在安全侧时将止损触发价同步推进至保本位
     if not _replaced_cleanly and okx_rest and _sl_safe_side:
@@ -531,7 +537,7 @@ def _finalize_scale_out_after_leg_fill(
                 reason="首批止盈后余仓移损保本", okx_rest=okx_rest, tracker=t,
             )
         except Exception as sync_exc:
-            print(f"[Scale-Out] 腿成交后余仓云端保本止损修改异常: {sync_exc}")
+            _out_log.warning("[Scale-Out] 腿成交后余仓云端保本止损修改异常: %s", sync_exc)
 
     msg = (f"[{name}] 🎯 首批止盈腿已在交易所成交（{ratio*100:.0f}% · 约 "
            f"{close_sz:g} 张），锁定盈利 +{realized_pnl:.2f}U；"
@@ -567,3 +573,54 @@ def _finalize_scale_out_after_leg_fill(
     _ = notify_trade_close
 
     return True, "首批止盈腿已成交，收尾完成"
+
+
+def run_scale_out_pre_exit(
+    f: Dict[str, Any],
+    curr_pos: Any,
+    trackers: Dict[str, Any],
+    timestamp_full: str,
+    executed_actions: List[str],
+    *,
+    okx_rest: Any,
+    venue_registry: Any,
+    record_trade: Any,
+    notify_trade_close: Any,
+    close_fee: Any,
+    close_trade_payload: Any,
+    taker_fee_rate: float,
+    ensure_cloud_position_protection: Any,
+) -> Any:
+    """Execute staged scale-out pre-check and return updated ``curr_pos`` copy when scaled."""
+    try:
+        so_result = execute_scale_out_if_eligible(
+            f,
+            curr_pos,
+            trackers,
+            timestamp_full,
+            executed_actions,
+            okx_rest=okx_rest,
+            venue_registry=venue_registry,
+            record_trade=record_trade,
+            notify_trade_close=notify_trade_close,
+            close_fee=close_fee,
+            close_trade_payload=close_trade_payload,
+            TAKER_FEE_RATE=taker_fee_rate,
+            ensure_cloud_position_protection=ensure_cloud_position_protection,
+        )
+        so_scaled = (
+            isinstance(so_result, tuple) and len(so_result) >= 1 and bool(so_result[0])
+        ) or (isinstance(so_result, dict) and bool(so_result.get("scaled")))
+        if so_scaled and isinstance(curr_pos, dict):
+            pos_key = f"{f.get('instId', '')}_{curr_pos.get('side', '')}"
+            rem_sz = (
+                so_result.get("remaining_sz")
+                if isinstance(so_result, dict)
+                else (trackers or {}).get(pos_key, {}).get("currentSz")
+            )
+            if rem_sz is not None:
+                curr_pos = dict(curr_pos)
+                curr_pos["pos"] = str(rem_sz)
+    except Exception as so_err:
+        _out_log.warning("[Scale-Out] 分批止盈判定跳过: %s", so_err)
+    return curr_pos

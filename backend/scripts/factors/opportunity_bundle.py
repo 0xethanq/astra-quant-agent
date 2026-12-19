@@ -13,9 +13,11 @@ from dataclasses import asdict, dataclass, field
 import math
 from typing import Any, Dict, List, Optional, Sequence
 
-from scripts.factors.dual_engine import _canonical_base, _extract_features_from_package
+from scripts.factors.dual_engine import _canonical_base
 from scripts.factors.range_repricing import build_range_setup, closed_range_bars
 from scripts.factors.strategy_rules import evaluate_rule_pool
+import logging
+_logger = logging.getLogger(__name__)
 
 DEFAULT_ROUND_TRIP_COST_BPS = 14.0  # 5 bps maker/taker x 2 + 2 bps slippage x 2
 
@@ -64,7 +66,8 @@ def aggregate_15m_to_1h(bars_15m: Sequence[Sequence[Any]], *, as_of_ms: Optional
             if as_of_ms is not None and bucket_ts + hour_ms > as_of_ms:
                 continue
             buckets.setdefault(bucket_ts, []).append(row)
-        except (TypeError, ValueError, IndexError):
+        except (TypeError, ValueError, IndexError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     out: List[List[float]] = []
     for bts in sorted(buckets):
@@ -75,12 +78,13 @@ def aggregate_15m_to_1h(bars_15m: Sequence[Sequence[Any]], *, as_of_ms: Optional
         try:
             o = float(rows[0][1])
             h = max(float(r[2]) for r in rows)
-            l = min(float(r[3]) for r in rows)
+            low_px = min(float(r[3]) for r in rows)
             c = float(rows[-1][4])
             v = sum(float(r[5]) if len(r) > 5 else 0.0 for r in rows)
-            if c > 0 and h >= l > 0:
-                out.append([float(bts), o, h, l, c, v])
-        except (TypeError, ValueError, IndexError):
+            if c > 0 and h >= low_px > 0:
+                out.append([float(bts), o, h, low_px, c, v])
+        except (TypeError, ValueError, IndexError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     return out
 

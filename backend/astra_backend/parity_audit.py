@@ -7,7 +7,10 @@ measuring intent match rate, price-geometry drift, and realized slippage drift.
 from __future__ import annotations
 
 import json
+import logging
 import math
+
+_logger = logging.getLogger(__name__)
 from pathlib import Path
 from statistics import median
 import time
@@ -92,8 +95,8 @@ def _resolve_cycle_risk_params(strategy_version_id: Optional[str]) -> tuple[int,
         min_lev = max(1, int(float(param("ASTRA_MIN_LEVERAGE"))))
         max_lev = max(min_lev, int(float(param("ASTRA_MAX_LEVERAGE"))))
         min_rr = max(0.5, float(param("ASTRA_MIN_RISK_REWARD")))
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Fallback risk_constants in parity_audit: %s", exc)
     if strategy_version_id:
         try:
             from astra_backend.strategy_workbench import get_version
@@ -108,8 +111,8 @@ def _resolve_cycle_risk_params(strategy_version_id: Optional[str]) -> tuple[int,
                     max_lev = max(min_lev, int(float(merged["ASTRA_MAX_LEVERAGE"])))
                 if merged.get("ASTRA_MIN_RISK_REWARD"):
                     min_rr = max(0.5, float(merged["ASTRA_MIN_RISK_REWARD"]))
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Failed to load version risk overrides in parity_audit: %s", exc)
     return min_lev, max_lev, min_rr, risk_values
 
 
@@ -247,8 +250,8 @@ def _replay_v3_expected_intents(
             loaded = get_version(strategy_version_id)
             if isinstance(loaded, dict):
                 version = loaded
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Failed to load strategy version %s in parity_audit: %s", strategy_version_id, exc)
 
     live_positions = snapshot.get("positions")
     if not isinstance(live_positions, list):

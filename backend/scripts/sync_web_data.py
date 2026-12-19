@@ -12,11 +12,13 @@ if str(_PROJECT_ROOT) not in sys.path:
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
+from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.time_utils import business_day, get_business_timezone
 import json
-from typing import Any, Dict, Optional
-import time
-import subprocess
+import logging
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 import datetime
 
 import scripts.okx_rest as okx_rest
@@ -152,8 +154,8 @@ def generate_trading_data():
                     total_eq = float(last_s.get("equity", 0.0))
                     avail_eq = float(last_s.get("avail", 0.0))
                     total_pos_upl = float(last_s.get("upl", 0.0))
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Skipped equity fallback from snapshots.json: %s", exc)
 
     # 3. Bills & Today PnL
     bills_data = okx_rest.bills(limit=100)
@@ -199,8 +201,8 @@ def generate_trading_data():
                             elif p < 0:
                                 today_loss_trades += 1
                                 today_realized_gross += p
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.debug("Failed to aggregate ledger fallback in sync_web_data: %s", exc)
 
     net_realized_pnl = today_realized_gross + today_fees + today_funding
     total_closed = today_win_trades + today_loss_trades
@@ -212,14 +214,14 @@ def generate_trading_data():
     if os.path.exists(SNAPSHOTS_JSON_FILE):
         try:
             snapshots = _load_json_list(SNAPSHOTS_JSON_FILE, default=[])[-40:]
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Failed to load snapshots.json in sync_web_data: %s", exc)
 
     if os.path.exists(LEDGER_JSON_FILE):
         try:
             trades = list(reversed(_load_json_list(LEDGER_JSON_FILE, default=[])))[:60]
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Failed to load trading_ledger.json in sync_web_data: %s", exc)
 
     # 5. Multi-factor signals & AI Brain Decisions
     ai_decisions_file = os.path.join(DATA_DIR, "ai_brain_decisions.json")
@@ -228,8 +230,8 @@ def generate_trading_data():
         try:
             with open(ai_decisions_file, "r", encoding="utf-8") as f:
                 ai_decisions = json.load(f)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Failed to read ai_brain_decisions.json in sync_web_data: %s", exc)
 
     factors = []
     # Fetch all tickers in one single direct REST call (eliminates 6 repetitive Node CLI launches)
@@ -282,8 +284,8 @@ def generate_trading_data():
             from collections import deque
             with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as _lf:
                 logs = [line.rstrip("\r\n") for line in deque(_lf, maxlen=60)]
-        except Exception:
-            pass
+        except OSError as exc:
+            _logger.debug("Failed to tail log file in sync_web_data: %s", exc)
 
     disk = get_disk_info()
 
@@ -341,10 +343,10 @@ def main():
     """CLI entry point: missing credentials exit before any cache writes."""
     try:
         generate_trading_data()
-        print("✅ Web data and JSON ledger synced successfully.")
+        _out_log.info("✅ Web data and JSON ledger synced successfully.")
     except okx_rest.OKXNotConfigured as exc:
-        print(f"[NOT READY] {exc}")
-        raise SystemExit(3)
+        _out_log.error("[NOT READY] %s", exc)
+        raise SystemExit(3) from exc
 
 
 if __name__ == "__main__":

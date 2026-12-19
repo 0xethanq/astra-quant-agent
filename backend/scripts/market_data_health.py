@@ -6,7 +6,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 import tempfile
 import threading
 import time
@@ -70,10 +73,16 @@ def note_failure(kind: str, exc: Optional[BaseException] = None) -> None:
         with _LOCK:
             _LAST_ERROR[kind] = detail
         if first:
-            print(f"[行情取数] ⚠️ {kind} 取数失败（第 {count} 次，后续只累加不再重复打印）: {detail}",
-                  flush=True)
-    except Exception:
-        pass
+            from astra_backend.logging_setup import get_stdout_logger
+
+            get_stdout_logger(__name__).warning(
+                "[行情取数] ⚠️ %s 取数失败（第 %s 次，后续只累加不再重复打印）: %s",
+                kind,
+                count,
+                detail,
+            )
+    except Exception as log_exc:
+        _logger.debug("Failed to record market_data_health failure detail: %s", log_exc)
 
 
 def failure_count(kind: str) -> int:
@@ -213,8 +222,8 @@ def write_snapshot(path: str, payload: Optional[Dict[str, Any]] = None) -> bool:
         except Exception:
             try:
                 os.unlink(tmp)
-            except Exception:
-                pass
+            except OSError as unlink_exc:
+                _logger.debug("Failed to unlink temp market_data_health snapshot: %s", unlink_exc)
             raise
         return True
     except Exception:

@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 import tempfile
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
@@ -35,8 +38,8 @@ def _atomic_write_json(path: str, payload: Any) -> None:
     except Exception:
         try:
             os.unlink(tmp)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         raise
 
 
@@ -106,8 +109,8 @@ def mark_reversal_watches_done(watch_path: str, inst_ids: Iterable[str]) -> None
     if changed:
         try:
             _atomic_write_json(watch_path, raw)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to mark stage5 reversal watches done: %s", exc)
 
 
 def _strip_json(raw_text: str) -> str:
@@ -256,7 +259,9 @@ def run_stage5_reversal_reeval(
         if errors:
             raise ValueError("; ".join(errors[:3]))
     except Exception as exc:
-        print(f"[Stage 5 Re-eval] warn skipped: {exc}")
+        from astra_backend.logging_setup import get_stdout_logger
+
+        get_stdout_logger(__name__).warning("[Stage 5 Re-eval] warn skipped: %s", exc)
         if watch_path:
             mark_reversal_watches_done(watch_path, watched_ids)
         return {}
@@ -290,7 +295,8 @@ def run_stage5_reversal_reeval(
             ok_geo, _rej, _ = validate_quote_geometry_and_rr(act, ep, tp, sl, confidence=conf)
             if not ok_geo:
                 continue
-        except Exception:
+        except Exception as exc:
+            _logger.debug("Skipped invalid stage5 reeval quote for %s: %s", iid, exc)
             continue
         dec_copy = dict(dec)
         dec_copy["schema_version"] = PORTFOLIO_V2_SCHEMA_VERSION

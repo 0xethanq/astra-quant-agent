@@ -2,11 +2,17 @@
 from __future__ import annotations
 
 import json
-import os
+import logging
 import re
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+
+from astra_backend.config import env_int, env_str
+from astra_backend.logging_setup import get_stdout_logger
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,10 +41,7 @@ TRADER_INTERVAL_SECONDS = 15 * 60
 #: 快照超过两个周期未更新即视为陈旧：**宁可不预热，也不拿过期前缀去烧钱**（fail-closed）。
 SNAPSHOT_MAX_AGE_SECONDS = 2 * TRADER_INTERVAL_SECONDS
 def _env_int(name: str, default: int, minimum: int = 1) -> int:
-    try:
-        return max(minimum, int(str(os.getenv(name, default)).strip()))
-    except (TypeError, ValueError):
-        return default
+    return max(minimum, env_int(name, default))
 
 
 #: 2026 前缀门槛：适配 DeepSeek (64 tok) / Claude (1024 tok) / OpenAI (1024 tok)；默认 3000 字符 (≈1200 tokens)。
@@ -54,7 +57,7 @@ _drift_logged: bool = False
 
 def warmup_mode() -> str:
     """当前保活模式：`off`（默认）/ `jit`；未知取值一律回落 `off`（fail-closed）。"""
-    mode = str(os.getenv("ASTRA_CACHE_WARMUP_MODE", "off") or "off").strip().lower()
+    mode = env_str("ASTRA_CACHE_WARMUP_MODE", "off").strip().lower()
     return mode if mode in ("off", "jit") else "off"
 
 
@@ -108,7 +111,7 @@ def load_snapshot_prefix(path: Optional[Path] = None, now: Optional[float] = Non
 
 
 def _log(message: str) -> None:
-    print(f"[Cache Warmer] {message}", flush=True)
+    _out_log.info("[Cache Warmer] %s", message)
 
 
 def _check_prefix_drift(system_text: str) -> None:
@@ -133,8 +136,8 @@ def _persist_status(status: Dict[str, Any]) -> None:
         from astra_gateway.publisher import DB_PATH
         from astra_gateway.store import GatewayStore
         GatewayStore(DB_PATH).set_state("cache.warmer_status", json.dumps(status, ensure_ascii=False))
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Failed to persist cache.warmer_status: %s", exc)
 
 
 def _record_warmup_telemetry(model: str, effort: str, system_text: str, user_text: str,
@@ -145,8 +148,8 @@ def _record_warmup_telemetry(model: str, effort: str, system_text: str, user_tex
         from astra_gateway.telemetry import ModelCallTelemetry
         call = ModelCallTelemetry("cache_warmer", model, effort, system_text, user_text)
         call.finish("success" if ok else "failed", {"usage": usage}, output_chars=output_chars, error=error)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Failed to record warmup telemetry: %s", exc)
 
 
 def send_cache_warmup_ping(timeout: float = 30.0, prefix: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

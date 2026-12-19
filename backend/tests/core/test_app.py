@@ -29,7 +29,10 @@ from starlette.requests import Request
 
 from astra_backend import app as A
 from astra_backend import dashboard_cache as DC
+from astra_backend import dependencies as D
+from astra_backend import schemas as S
 from astra_backend.dependencies import REQUEST_SESSION
+from astra_backend.routers import memory as M
 from astra_backend.settings_store import EnvValueError
 from scripts import evolution_shield as ES
 from scripts import instrument_pool as IP
@@ -61,7 +64,7 @@ class _Base(unittest.TestCase):
 class AdminTokenTests(_Base):
     def setUp(self):
         super().setUp()
-        self.settings = self._start(mock.patch.object(A, "settings", _settings()))
+        self.settings = self._start(mock.patch.object(D, "settings", _settings()))
 
     def _call(self, token):
         return A.require_admin_token(token)
@@ -100,7 +103,7 @@ class AdminTokenTests(_Base):
 
     def test_comparison_is_constant_time(self):
         self.settings.admin_token = "admin-1"
-        spy = self._start(mock.patch.object(A.hmac, "compare_digest",
+        spy = self._start(mock.patch.object(D.hmac, "compare_digest",
                                             return_value=True))
         self._call("admin-1")
         spy.assert_called_once_with("admin-1", "admin-1")
@@ -109,12 +112,13 @@ class AdminTokenTests(_Base):
 class CurrentAdminTests(_Base):
     def setUp(self):
         super().setUp()
-        self.validate = self._start(mock.patch.object(A.admin_auth, "validate_session",
+        self.validate = self._start(mock.patch.object(D.admin_auth, "validate_session",
                                                       return_value=None))
-        self.has_users = self._start(mock.patch.object(A.admin_auth, "has_users",
+        self.has_users = self._start(mock.patch.object(D.admin_auth, "has_users",
                                                        return_value=False))
-        self.legacy = self._start(mock.patch.object(A, "require_admin_token"))
-        self._start(mock.patch.object(A, "settings", _settings(admin_token="tok")))
+        self._start(mock.patch.object(D, "get_auth_store", return_value=D.admin_auth))
+        self.legacy = self._start(mock.patch.object(D, "require_admin_token"))
+        self._start(mock.patch.object(D, "settings", _settings(admin_token="tok")))
 
     def test_a_valid_session_short_circuits(self):
         self.validate.return_value = {"id": 7, "username": "alice", "role": "admin"}
@@ -156,7 +160,7 @@ class CurrentAdminTests(_Base):
 class RequireAdminHeaderTests(_Base):
     def setUp(self):
         super().setUp()
-        self.current = self._start(mock.patch.object(A, "current_admin",
+        self.current = self._start(mock.patch.object(D, "current_admin",
                                                      return_value={"id": 1}))
 
     def test_explicit_strings_are_forwarded(self):
@@ -186,8 +190,9 @@ class RequireAdminHeaderTests(_Base):
 class RequireSuperadminTests(_Base):
     def setUp(self):
         super().setUp()
-        self.validate = self._start(mock.patch.object(A.admin_auth, "validate_session",
+        self.validate = self._start(mock.patch.object(D.admin_auth, "validate_session",
                                                       return_value=None))
+        self._start(mock.patch.object(D, "get_auth_store", return_value=D.admin_auth))
 
     def test_no_session_is_401(self):
         with self.assertRaises(HTTPException) as ctx:
@@ -306,13 +311,13 @@ class MemoryServiceCallTests(_Base):
                                                   return_value={"items": []}))
 
     def test_success_passes_args_and_kwargs(self):
-        self.assertEqual(A._memory_service_call("admin_memory_view", 1, k=2), {"items": []})
+        self.assertEqual(M._memory_service_call("admin_memory_view", 1, k=2), {"items": []})
         self.view.assert_called_once_with(1, k=2)
 
     def _raises(self, exc):
         self.view.side_effect = exc
         with self.assertRaises(HTTPException) as ctx:
-            A._memory_service_call("admin_memory_view")
+            M._memory_service_call("admin_memory_view")
         return ctx.exception
 
     def test_expected_version_missing_is_428(self):
@@ -337,12 +342,12 @@ class MemoryServiceCallTests(_Base):
     def test_other_exceptions_bubble_up(self):
         self.view.side_effect = KeyError("没这个键")
         with self.assertRaises(KeyError):
-            A._memory_service_call("admin_memory_view")
+            M._memory_service_call("admin_memory_view")
 
     def test_the_active_exception_becomes_the_cause(self):
         self.view.side_effect = ES.MemoryConflictError("冲突")
         try:
-            A._memory_service_call("admin_memory_view")
+            M._memory_service_call("admin_memory_view")
         except HTTPException as exc:
             self.assertIsInstance(exc.__cause__, ES.MemoryConflictError)
 
@@ -350,42 +355,42 @@ class MemoryServiceCallTests(_Base):
 class MemoryRouteTests(_Base):
     def setUp(self):
         super().setUp()
-        self._start(mock.patch.object(A, "refresh_settings"))
+        self._start(mock.patch.object(M, "refresh_settings"))
         self.admin = self._start(mock.patch.object(
-            A, "require_admin_header",
+            M, "require_admin_header",
             return_value={"id": 1, "username": "alice", "role": "admin"}))
         self.super = self._start(mock.patch.object(
-            A, "require_superadmin",
+            M, "require_superadmin",
             return_value={"id": 1, "username": "alice", "role": "superadmin"}))
-        self.audit = self._start(mock.patch.object(A, "audit_record"))
-        self.service = self._start(mock.patch.object(A, "_memory_service_call"))
+        self.audit = self._start(mock.patch.object(M, "audit_record"))
+        self.service = self._start(mock.patch.object(M, "_memory_service_call"))
 
     # -- GET ---------------------------------------------------------------
     def test_view_requires_admin_before_reading(self):
         self.service.return_value = {"items": []}
         with mock.patch.object(ES, "injection_report", return_value={"active": 1}):
-            A.get_admin_memory()
+            M.get_admin_memory()
         self.admin.assert_called_once()
 
     def test_view_attaches_the_injection_report(self):
         self.service.return_value = {"structured_lessons": [{"id": 1}]}
         report = {"active": 3, "injected": 1}
         with mock.patch.object(ES, "injection_report", return_value=report) as spy:
-            out = A.get_admin_memory()
+            out = M.get_admin_memory()
         self.assertEqual(out["injection"], report)
         spy.assert_called_once_with([{"id": 1}])
 
     def test_view_survives_a_missing_lessons_key(self):
         self.service.return_value = {}
         with mock.patch.object(ES, "injection_report", return_value={}):
-            self.assertEqual(A.get_admin_memory()["injection"], {})
+            self.assertEqual(M.get_admin_memory()["injection"], {})
 
     def test_view_reports_an_injection_failure_inline(self):
         """注入报告是增强 ⇒ 失败不能让整个内存页 500，而是把原因摊在 payload 里。"""
         self.service.return_value = {"structured_lessons": []}
         with mock.patch.object(ES, "injection_report",
                                side_effect=RuntimeError("报告件坏了")):
-            out = A.get_admin_memory()
+            out = M.get_admin_memory()
         self.assertIn("error", out["injection"])
         self.assertIn("报告件坏了", out["injection"]["error"])
 
@@ -393,14 +398,14 @@ class MemoryRouteTests(_Base):
         self.service.return_value = {}
         with mock.patch.object(ES, "injection_report",
                                side_effect=RuntimeError("x" * 400)):
-            out = A.get_admin_memory()
+            out = M.get_admin_memory()
         self.assertLessEqual(len(out["injection"]["error"]), 160)
 
     # -- toggle ------------------------------------------------------------
     def test_toggle_404_when_the_lesson_is_absent(self):
         self.service.side_effect = lambda name, *a, **k: None
         with self.assertRaises(HTTPException) as ctx:
-            A.toggle_admin_memory_lesson("lesson-1")
+            M.toggle_admin_memory_lesson("lesson-1")
         self.assertEqual(ctx.exception.status_code, 404)
         self.assertIn("未找到指定心法条目", ctx.exception.detail)
         self.audit.assert_not_called()
@@ -412,7 +417,7 @@ class MemoryRouteTests(_Base):
             return target if name == "toggle_lesson" else [{"id": "lesson-1"}]
 
         self.service.side_effect = _service
-        out = A.toggle_admin_memory_lesson("lesson-1", expected_version="v1")
+        out = M.toggle_admin_memory_lesson("lesson-1", expected_version="v1")
         self.assertIs(out["ok"], True)
         self.assertIs(out["target"], target)
         self.assertEqual(out["structured_lessons"], [{"id": "lesson-1"}])
@@ -424,27 +429,28 @@ class MemoryRouteTests(_Base):
     def test_toggle_reraises_http_exceptions_untouched(self):
         self.service.side_effect = HTTPException(status_code=428, detail="要版本号")
         with self.assertRaises(HTTPException) as ctx:
-            A.toggle_admin_memory_lesson("lesson-1")
+            M.toggle_admin_memory_lesson("lesson-1")
         self.assertEqual(ctx.exception.status_code, 428)
 
     def test_toggle_maps_unexpected_errors_to_500(self):
         self.service.side_effect = RuntimeError("存储炸了")
         with self.assertRaises(HTTPException) as ctx:
-            A.toggle_admin_memory_lesson("lesson-1")
+            M.toggle_admin_memory_lesson("lesson-1")
         self.assertEqual(ctx.exception.status_code, 500)
         self.assertIn("心法切换失败", ctx.exception.detail)
+        self.assertNotIn("存储炸了", ctx.exception.detail)
 
     def test_toggle_uses_the_username_or_falls_back_to_admin(self):
         self.super.return_value = {}
         self.service.side_effect = lambda name, *a, **k: (
             {"id": "l", "enabled": True} if name == "toggle_lesson" else [])
-        A.toggle_admin_memory_lesson("l")
+        M.toggle_admin_memory_lesson("l")
         self.assertEqual(self.audit.call_args[0][2]["actor"], "admin")
 
     # -- reset（2026-10：原 rollback 端点改名为 reset；系统不再预设心法） ----
     def test_reset_audits_the_lesson_count(self):
         self.service.return_value = [{"id": 1}, {"id": 2}]
-        out = A.reset_admin_memory_lessons(expected_version="v2")
+        out = M.reset_admin_memory_lessons(expected_version="v2")
         self.assertIs(out["ok"], True)
         self.assertEqual(out["structured_lessons"], [{"id": 1}, {"id": 2}])
         self.assertIn("清空", out["message"])
@@ -456,21 +462,22 @@ class MemoryRouteTests(_Base):
     def test_reset_maps_unexpected_errors_to_500(self):
         self.service.side_effect = RuntimeError("炸了")
         with self.assertRaises(HTTPException) as ctx:
-            A.reset_admin_memory_lessons()
+            M.reset_admin_memory_lessons()
         self.assertEqual(ctx.exception.status_code, 500)
         self.assertIn("清空心法库失败", ctx.exception.detail)
+        self.assertNotIn("炸了", ctx.exception.detail)
 
     def test_reset_reraises_http_exceptions(self):
         self.service.side_effect = HTTPException(status_code=409, detail="冲突")
         with self.assertRaises(HTTPException) as ctx:
-            A.reset_admin_memory_lessons()
+            M.reset_admin_memory_lessons()
         self.assertEqual(ctx.exception.status_code, 409)
 
     # -- add / delete / replace -------------------------------------------
     def test_add_forwards_the_text_and_version(self):
-        payload = A.MemoryItemRequest(text="新心法", expected_version="v3")
+        payload = S.MemoryItemRequest(text="新心法", expected_version="v3")
         self.service.return_value = {"ok": True}
-        out = A.add_admin_memory_item(payload)
+        out = M.add_admin_memory_item(payload)
         self.assertEqual(out, {"ok": True})
         self.assertEqual(self.service.call_args[0], ("admin_mutate", "add"))
         self.assertEqual(self.service.call_args[1],
@@ -479,16 +486,16 @@ class MemoryRouteTests(_Base):
 
     def test_delete_forwards_index_and_lesson_id(self):
         self.service.return_value = {"ok": True}
-        A.delete_admin_memory_item(3, lesson_id="lesson-9", expected_version="v4")
+        M.delete_admin_memory_item(3, lesson_id="lesson-9", expected_version="v4")
         self.assertEqual(self.service.call_args[0], ("admin_mutate", "delete"))
         self.assertEqual(self.service.call_args[1],
                          {"index": 3, "lesson_id": "lesson-9", "expected_version": "v4"})
         self.assertEqual(self.audit.call_args[0][0], "memory.item.delete")
 
     def test_replace_forwards_the_whole_list(self):
-        payload = A.MemoryUpdateAllRequest(items=["a", "b"], expected_version="v5")
+        payload = S.MemoryUpdateAllRequest(items=["a", "b"], expected_version="v5")
         self.service.return_value = {"items": ["a", "b"]}
-        out = A.update_admin_memory_all(payload)
+        out = M.update_admin_memory_all(payload)
         self.assertEqual(out, {"items": ["a", "b"]})
         self.assertEqual(self.service.call_args[0], ("admin_mutate", "replace"))
         self.assertEqual(self.service.call_args[1],
@@ -496,17 +503,17 @@ class MemoryRouteTests(_Base):
         self.assertEqual(self.audit.call_args[0][2], {"actor": "alice", "count": 2})
 
     def test_replace_audits_the_resulting_count_not_the_requested_one(self):
-        payload = A.MemoryUpdateAllRequest(items=["a", "b", "c"])
+        payload = S.MemoryUpdateAllRequest(items=["a", "b", "c"])
         self.service.return_value = {"items": ["a"]}
-        A.update_admin_memory_all(payload)
+        M.update_admin_memory_all(payload)
         self.assertEqual(self.audit.call_args[0][2]["count"], 1)
 
     def test_every_mutating_route_requires_admin_first(self):
-        for call in (lambda: A.add_admin_memory_item(A.MemoryItemRequest(text="x")),
-                     lambda: A.delete_admin_memory_item(0),
-                     lambda: A.update_admin_memory_all(A.MemoryUpdateAllRequest(items=[])),
-                     lambda: A.reset_admin_memory_lessons(),
-                     lambda: A.toggle_admin_memory_lesson("l")):
+        for call in (lambda: M.add_admin_memory_item(S.MemoryItemRequest(text="x")),
+                     lambda: M.delete_admin_memory_item(0),
+                     lambda: M.update_admin_memory_all(S.MemoryUpdateAllRequest(items=[])),
+                     lambda: M.reset_admin_memory_lessons(),
+                     lambda: M.toggle_admin_memory_lesson("l")):
             with self.subTest(call=call):
                 self.super.reset_mock()
                 self.service.side_effect = None
@@ -519,23 +526,29 @@ class MemoryRouteTests(_Base):
 class MemoryPayloadValidationTests(unittest.TestCase):
     def test_text_is_required_and_bounded(self):
         with self.assertRaises(ValidationError):
-            A.MemoryItemRequest(text="")
+            S.MemoryItemRequest(text="")
         with self.assertRaises(ValidationError):
-            A.MemoryItemRequest(text="x" * 1001)
-        self.assertEqual(A.MemoryItemRequest(text="x" * 1000).text, "x" * 1000)
+            S.MemoryItemRequest(text="x" * 1001)
+        self.assertEqual(S.MemoryItemRequest(text="x" * 1000).text, "x" * 1000)
 
     def test_expected_version_is_optional_and_bounded(self):
-        self.assertIsNone(A.MemoryItemRequest(text="x").expected_version)
-        self.assertEqual(A.MemoryItemRequest(text="x", expected_version="v" * 64)
+        self.assertIsNone(S.MemoryItemRequest(text="x").expected_version)
+        self.assertEqual(S.MemoryItemRequest(text="x", expected_version="v" * 64)
                          .expected_version, "v" * 64)
         with self.assertRaises(ValidationError):
-            A.MemoryItemRequest(text="x", expected_version="v" * 65)
+            S.MemoryItemRequest(text="x", expected_version="v" * 65)
 
     def test_the_item_list_may_be_empty_but_not_unbounded(self):
-        self.assertEqual(A.MemoryUpdateAllRequest(items=[]).items, [])
-        self.assertEqual(len(A.MemoryUpdateAllRequest(items=["x"] * 50).items), 50)
+        self.assertEqual(S.MemoryUpdateAllRequest(items=[]).items, [])
+        self.assertEqual(len(S.MemoryUpdateAllRequest(items=["x"] * 50).items), 50)
         with self.assertRaises(ValidationError):
-            A.MemoryUpdateAllRequest(items=["x"] * 51)
+            S.MemoryUpdateAllRequest(items=["x"] * 51)
+
+    def test_unknown_extra_fields_are_forbidden(self):
+        with self.assertRaises(ValidationError):
+            S.MemoryItemRequest(text="x", unknown_field="bad")
+        with self.assertRaises(ValidationError):
+            S.MemoryUpdateAllRequest(items=[], unexpected=123)
 
 
 class LifespanTests(_Base):
@@ -655,7 +668,7 @@ class AppWiringTests(unittest.TestCase):
         self.assertEqual(dict(gzip_mw.kwargs).get("minimum_size"), 1000)
 
     def test_the_memory_routes_are_registered(self):
-        paths = {getattr(r, "path", None) for r in A.app.routes}
+        paths = _openapi_paths()
         for path in ("/api/v1/admin/memory",
                      "/api/v1/admin/memory/toggle/{lesson_id}",
                      "/api/v1/admin/memory/reset",
@@ -664,19 +677,21 @@ class AppWiringTests(unittest.TestCase):
 
     def test_the_memory_route_methods_are_distinct(self):
         methods = {}
-        for route in A.app.routes:
+        for route in M.router.routes:
             if getattr(route, "path", None) == "/api/v1/admin/memory":
                 methods.update({m: route.name for m in route.methods})
         self.assertEqual(set(methods), {"GET", "POST", "PUT"})
 
-    def test_the_ten_routers_are_mounted(self):
-        """⚠️ 本版 FastAPI 的 `include_router` 是**惰性**的：`app.routes` 里躺着 10 个
+    def test_the_eleven_routers_are_mounted(self):
+        """⚠️ 本版 FastAPI 的 `include_router` 是**惰性**的：`app.routes` 里躺着 11 个
         `_IncludedRouter` 包装（`path=None`），真正的路由路径要经 `app.openapi()` 才摊开。
-        所以这里两件事都验：包装数=10，且每个 router 的代表性路径确实生效。"""
+        所以这里两件事都验：包装数=11，且每个 router 的代表性路径确实生效。"""
         included = [r for r in A.app.routes if type(r).__name__ == "_IncludedRouter"]
-        self.assertEqual(len(included), 10, "10 个 APIRouter 必须都挂上")
+        self.assertEqual(len(included), 11, "11 个 APIRouter 必须都挂上")
         paths = _openapi_paths()
         for path in ("/api/v1/health",            # system_router
+                     "/api/v1/healthz",           # system_router
+                     "/api/v1/readyz",            # system_router
                      "/api/v1/status",            # system_router
                      "/api/v1/admin/auth/login",  # auth_router
                      "/api/v1/account/positions",  # exchanges_router
@@ -685,6 +700,7 @@ class AppWiringTests(unittest.TestCase):
                      "/api/v1/admin/llm/models",  # llm_router
                      "/api/v1/admin/agent/state-summary",  # agent_router
                      "/api/v1/admin/control-plane/state",  # control_plane_router
+                     "/api/v1/admin/memory",      # memory_router
                      "/api/all",                  # dashboard_router
                      "/api/overview"):            # dashboard_router
             self.assertIn(path, paths, f"{path} 未挂上")
@@ -698,35 +714,54 @@ class AppWiringTests(unittest.TestCase):
     def test_max_pool_size_is_an_int(self):
         self.assertIsInstance(A.MAX_POOL_SIZE, int)
 
-    def test_require_admin_token_is_defined_in_this_module(self):
-        """⚠️ 承重重复：`tests/test_memory_routes_isolated.py` 用 AST 抽 `app.py` 的
-        **顶层**定义到隔离作用域执行，并断言名字集合里**恰好**有它。若这里退化成
-        `from ... import require_admin_token`，AST 抽不到 → 隔离作用域 NameError
-        → 23 个内存路由用例全红（历史上真发生过）。本用例把它钉在 app.py 里。"""
-        self.assertTrue(callable(A.require_admin_token))
-        self.assertEqual(A.require_admin_token.__module__, "astra_backend.app")
+    def test_auth_helpers_use_single_source_of_truth(self):
+        self.assertIs(A.require_admin_token, D.require_admin_token)
+        self.assertIs(A.current_admin, D.current_admin)
 
     def test_static_assets_are_mounted(self):
         mounts = [getattr(r, "path", None) for r in A.app.routes
                   if type(r).__name__ == "Mount"]
         self.assertTrue(mounts, "SPA 壳/静态目录必须挂在真正的 app 上")
 
-    def test_the_ast_contract_block_is_still_present(self):
-        """第 66–67 行那个 `if False:` 块是给 **AST 抽取型**用例用的**源码级契约**：
-        `tests/test_memory_routes_isolated.py` 与 `.../test_prompt_rendering_isolated.py`
-        会按这些字面量在源码里定位并抽取片段。它**永远不会执行** ⇒ 那 1 行
-        结构性不可达（本文件 100% 覆盖率在定义上不可能，98.9% 就是上限）。
-        这里守住"这段契约文本还在"，而不是假装能跑它。"""
+    def test_no_if_false_ast_contract_remains(self):
         from pathlib import Path
         src = Path(A.__file__).read_text(encoding="utf-8")
-        self.assertIn("if False:", src)
-        self.assertIn("apply_module_layout", src)
-        self.assertIn("首席量化官", src)
+        self.assertNotIn("if False:", src)
 
     def test_importing_the_module_does_not_start_services(self):
         """装配层只做装配：`uvicorn`/`supervisor` 只在 lifespan 里起。"""
         self.assertFalse(hasattr(A, "uvicorn_started"))
         self.assertTrue(hasattr(A, "lifespan"))
+
+
+class ObservabilityAndEnvelopeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_healthz_readyz_and_request_id(self):
+        from httpx import ASGITransport, AsyncClient
+        from astra_backend.logging_setup import redact_sensitive_text
+
+        transport = ASGITransport(app=A.app)
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+            hz = await client.get("/api/v1/healthz", headers={"X-Request-Id": "req_custom_123"})
+            self.assertEqual(hz.status_code, 200)
+            self.assertEqual(hz.headers.get("X-Request-Id"), "req_custom_123")
+            self.assertEqual(hz.json()["status"], "ok")
+
+            rz = await client.get("/api/v1/readyz")
+            self.assertEqual(rz.status_code, 200)
+            self.assertEqual(rz.json()["status"], "ready")
+
+            unauth = await client.get("/api/v1/admin/memory")
+            self.assertEqual(unauth.status_code, 401)
+            body = unauth.json()
+            self.assertIn("code", body)
+            self.assertIn("message", body)
+            self.assertIn("detail", body)
+            self.assertTrue(body.get("request_id"))
+
+        redacted = redact_sensitive_text("Bearer supersecret12345 api_key=abcdef123456 sk-abcdefghij1234")
+        self.assertNotIn("supersecret12345", redacted)
+        self.assertNotIn("abcdef123456", redacted)
+        self.assertNotIn("abcdefghij1234", redacted)
 
 
 if __name__ == "__main__":

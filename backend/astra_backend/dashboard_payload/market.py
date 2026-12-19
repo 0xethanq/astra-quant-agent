@@ -1,12 +1,16 @@
 """市场与组合资产数据装配（无门面全局依赖的纯计算与只读聚合函数）。"""
 from __future__ import annotations
 
-import os
+import logging
 import time
-from typing import Any, Dict, List
+from typing import Any
 
-from scripts import okx_rest
+from astra_backend.config import env_str
+from astra_backend.logging_setup import get_stdout_logger
 from scripts.instrument_pool import load_instruments
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 __all__ = [
     "get_target_instruments",
@@ -41,8 +45,8 @@ def _trader_cycle_minutes():
                     _TRADER_CYCLE_MINUTES_MEMO.append(_m)
                     return _m
                 break
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Unable to query scheduler trader cycle minutes: %s", exc)
     return None
 
 
@@ -69,7 +73,7 @@ def _global_env_axis() -> str:
 def _load_portfolio_risk_data() -> dict:
     """读取组合风险预留层状态（仅本地只读；未配置总预算时 total_budget_usdt/available 返回 null）。"""
     try:
-        budget_raw = str(os.environ.get("ASTRA_PORTFOLIO_RISK_BUDGET_USDT") or "").strip()
+        budget_raw = env_str("ASTRA_PORTFOLIO_RISK_BUDGET_USDT", "").strip()
         try:
             budget_val = float(budget_raw) if budget_raw else 0.0
         except ValueError:
@@ -137,6 +141,8 @@ def _load_multi_venue_portfolio(total_eq: float, avail_eq: float, positions: lis
         }
         return aggregate_venue_accounts(venues_map, env)
     except Exception as exc:      # noqa: BLE001 - 面板侧不得因一处异常炸掉整个载荷
-        print(f"[面板] warn 多所组合读取失败: {exc!r}（本次将显示为空组合 —— "
-              "请勿据此判断\"没有跨所仓位\"）")
+        _out_log.warning(
+            "[面板] warn 多所组合读取失败: %r（本次将显示为空组合 —— 请勿据此判断\"没有跨所仓位\"）",
+            exc,
+        )
         return {}

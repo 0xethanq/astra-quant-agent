@@ -1,7 +1,7 @@
 """Asynchronous background job runner for control-plane maintenance & trading jobs."""
 from __future__ import annotations
 
-import os
+import logging
 import subprocess
 import sys
 import threading
@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from astra_backend.audit import record as audit_record
+from astra_backend.config import env_snapshot
 from astra_backend.dependencies import ROOT, SCRIPTS_DIR
 
 from astra_backend.time_utils import get_business_timezone
@@ -147,7 +148,7 @@ def trigger_job_async(
         raise FileNotFoundError(f"任务脚本不存在：{script_path}")
 
     # Snapshot environment before spawning thread so isolated test env overrides stay deterministic.
-    spawn_env = {**os.environ, **(cfg.get("env") or {})}
+    spawn_env = {**env_snapshot(), **(cfg.get("env") or {})}
     cmd = [sys.executable, str(script_path), *(cfg.get("args") or [])]
     exec_fn = runner or _default_subprocess_runner
 
@@ -215,8 +216,8 @@ def trigger_job_async(
                 status,
                 {"actor": actor, "run_id": run_id, "duration_ms": elapsed_ms, "returncode": rc},
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Failed to record job runner audit entry: %s", exc)
 
     thread = threading.Thread(target=_worker, name=f"astra-job-{job_id}", daemon=True)
     thread.start()

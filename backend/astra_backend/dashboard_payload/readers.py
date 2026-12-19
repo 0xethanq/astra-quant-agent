@@ -2,16 +2,26 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any
 
-__all__ = ["read_json", "read_text", "read_text_lines"]
+from astra_backend.logging_setup import get_stdout_logger
+from astra_backend.sqlite_kit import open_sqlite
+
+__all__ = ["read_json", "read_text", "read_text_lines", "count_sqlite_trades"]
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 
 def _warn_unreadable(path: str | os.PathLike[str], what: str, exc: BaseException) -> None:
     """面板侧读取失败的**统一披露**。一行，且点明"空不等于没有"。"""
-    print(f"[面板] warn {os.path.basename(os.fspath(path))} {what}读不出来/损坏（{exc!r}）"
-          " ⇒ 该区块显示为默认/空值，请勿据此判断\"没有数据\"")
+    _out_log.warning(
+        "[面板] warn %s %s读不出来/损坏（%r） ⇒ 该区块显示为默认/空值，请勿据此判断\"没有数据\"",
+        os.path.basename(os.fspath(path)),
+        what,
+        exc,
+    )
 
 
 def read_json(path: str | os.PathLike[str], default: Any) -> Any:
@@ -74,11 +84,28 @@ def load_json_dict_disclosed(path: str | os.PathLike[str]) -> tuple[dict, str]:
             data = json.load(handle)
     except Exception as exc:      # noqa: BLE001 - 面板侧不得因一个文件炸掉整个载荷
         reason = f"追踪/状态文件读不出来: {exc!r}"
-        print(f"[面板] warn {os.path.basename(text)} {reason}（相关字段将显示为空，"
-              "请勿据此判断\"没有数据\"）")
+        _out_log.warning(
+            "[面板] warn %s %s（相关字段将显示为空，请勿据此判断\"没有数据\"）",
+            os.path.basename(text),
+            reason,
+        )
         return {}, reason
     if not isinstance(data, dict):
         reason = f"顶层应为 dict，实为 {type(data).__name__}"
-        print(f"[面板] warn {os.path.basename(text)} {reason}（形状不对 ⇒ 字段显示为空）")
+        _out_log.warning("[面板] warn %s %s（形状不对 ⇒ 字段显示为空）", os.path.basename(text), reason)
         return {}, reason
     return data, ""
+
+
+def count_sqlite_trades(db_path: str | os.PathLike[str]) -> int:
+    """Read-only trade row count for dashboard summaries; logs warning on failure."""
+    text = os.fspath(db_path)
+    if not os.path.exists(text):
+        return 0
+    try:
+        with open_sqlite(text, timeout=5.0, readonly=True) as conn:
+            row = conn.execute("SELECT count(*) FROM trades").fetchone()
+            return int(row[0]) if row else 0
+    except Exception as exc:  # noqa: BLE001
+        _logger.warning("Failed to read trade count from %s: %s", text, exc)
+        return 0

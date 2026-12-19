@@ -12,12 +12,13 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -25,7 +26,7 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
-from astra_backend.config import resolve_data_dir
+from astra_backend.config import env_bool, env_int, env_snapshot, env_str, resolve_data_dir
 from astra_backend.editions import active_venue
 from astra_backend.file_locks import NonBlockingFileLock
 from scripts.news.events import NewsEventStore, WAKE_MS, assets_for_instruments, qualifying_wakeups
@@ -65,8 +66,8 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
     except Exception:
         try:
             os.unlink(tmp)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         raise
 
 
@@ -145,7 +146,7 @@ def run_event_sentinel(
         overrides = trading_settings.read(trading_settings.config_path(ROOT))
     except (OSError, ValueError):
         return {"woken": False, "skipped_reason": "trading_settings_unavailable", "triggers": []}
-    paused = overrides.get(key, os.getenv(key)) or ""
+    paused = overrides.get(key, env_str(key)) or ""
     if paused.strip().lower() in ("1", "true", "yes", "on"):
         return {"woken": False, "skipped_reason": "trading_paused", "triggers": []}
 
@@ -188,7 +189,7 @@ def run_event_sentinel(
     if raw_cap is not None:
         max_per_hour = int(raw_cap)
     else:
-        max_per_hour = int(os.getenv("ASTRA_EVENT_SENTINEL_MAX_PER_HOUR") or 2)
+        max_per_hour = env_int("ASTRA_EVENT_SENTINEL_MAX_PER_HOUR", 2) or 2
 
     now_ts = float(now_s if now_s is not None else time.time())
     snap_p = Path(snapshot_path) if snapshot_path else SNAPSHOT_FILE
@@ -252,7 +253,7 @@ def run_event_sentinel(
 
     triggers = list(scan_res.get("triggers") or [])
     news_events = []
-    if os.getenv("ASTRA_NEWS_EVENT_WAKEUP") == "1":
+    if env_bool("ASTRA_NEWS_EVENT_WAKEUP", False):
         try:
             from astra_backend.strategy_workbench import account_key
 
@@ -271,7 +272,9 @@ def run_event_sentinel(
             triggers.extend({"instId": event["evidence_ref"], "type": "news_event", "severity": "high"}
                             for event in news_events)
         except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
-            print(f"[NewsEvents] wakeup read failed: {type(exc).__name__}")
+            from astra_backend.logging_setup import get_stdout_logger
+
+            get_stdout_logger(__name__).warning("[NewsEvents] wakeup read failed: %s", type(exc).__name__)
     if not scan_res.get("should_wake") and not news_events:
         _save_state({"last_result": "no_triggers"})
         return {"woken": False, "skipped_reason": "no_triggers", "triggers": triggers}
@@ -292,7 +295,7 @@ def run_event_sentinel(
 
     reason = "; ".join(f"{t['instId']}:{t['type']}" for t in sorted(triggers, key=lambda t: t["type"] != "news_event")[:3])
     child_env = {
-        **os.environ,
+        **env_snapshot(),
         "ASTRA_SESSION_FORCE": "1",
         "ASTRA_EVENT_WAKEUP_REASON": reason,
     }
@@ -328,9 +331,11 @@ def main() -> int:
     if not lock.try_acquire():
         return 0
     try:
+        from astra_backend.logging_setup import get_stdout_logger
+
         res = run_event_sentinel()
         if res.get("woken"):
-            print(f"[EventSentinel] wakeup triggered: {res.get('reason')}")
+            get_stdout_logger(__name__).info("[EventSentinel] wakeup triggered: %s", res.get("reason"))
         return 0
     finally:
         lock.release()

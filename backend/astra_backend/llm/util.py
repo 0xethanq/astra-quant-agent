@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from astra_backend.redact import mask as _redact_mask
+import logging
+_logger = logging.getLogger(__name__)
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
@@ -26,8 +28,8 @@ def _atomic_write_json(path: Path, data: Any) -> None:
         if os.path.exists(temp_path):
             try:
                 os.unlink(temp_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
 
 def mask_secret(value: str, visible: int = 4) -> str:

@@ -44,14 +44,17 @@ class DisclosureTest(unittest.TestCase):
 
     def test_corrupt_file_discloses_and_says_do_not_read_it_as_absent(self):
         """坏文件 = **读不到** ⇒ 空字典 + 原因 + 打印，并明说**别当成没有数据**。"""
+        import contextlib
+        import io
         bad = os.path.join(self.dir.name, "bad.json")
         with open(bad, "w", encoding="utf-8") as f:
             f.write("{ 不是 json")
-        with mock.patch("builtins.print") as fake_print:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
             out, source = load_json_dict_disclosed(bad)
         self.assertEqual(out, {})
         self.assertTrue(source, "必须给出原因")
-        printed = " ".join(str(c) for c in fake_print.call_args_list)
+        printed = buf.getvalue()
         self.assertIn("请勿据此判断", printed, "要明确告诉读者：读不到 ≠ 没有")
 
     def test_position_trackers_go_through_the_disclosing_reader(self):

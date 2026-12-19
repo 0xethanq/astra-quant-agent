@@ -1,15 +1,12 @@
 """Agent deep diagnostic, funnel, conflict-audit & proactive insight tools."""
 from __future__ import annotations
 
-import json
-import os
-import re
-import time
-from pathlib import Path
+import logging
+
+_logger = logging.getLogger(__name__)
 from typing import Any, Dict, List
 
-from astra_backend import dependencies as deps
-from astra_backend.config import settings
+from astra_backend.config import resolve_order_mode
 from astra_backend.time_utils import now_business_iso, parse_instant
 
 
@@ -163,7 +160,7 @@ def _tool_audit_strategy_conflicts(_args: Dict[str, Any]) -> Dict[str, Any]:
     from scripts.prompt_library import active_profile
 
     r_values = risk_config.current_values()
-    order_mode = (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower()
+    order_mode = resolve_order_mode()
     risk_audit = risk_config.audit_risk_consistency(r_values, order_mode=order_mode)
     conflicts: List[Dict[str, Any]] = [
         {
@@ -211,8 +208,8 @@ def _tool_audit_strategy_conflicts(_args: Dict[str, Any]) -> Dict[str, Any]:
                 "detail": "当行情处于趋势中继小幅减速回踩（EXHAUSTING）时，旧版禁令 A 与做空规则会全量拦截潜在回踩/反弹结构单。",
                 "recommendation": "若目标为高频活跃风格，可升级为结构位豁免版提示词模块。",
             })
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Prompt ban audit skipped: %s", exc)
 
     try:
         c_cfg = load_council_config()
@@ -238,8 +235,8 @@ def _tool_audit_strategy_conflicts(_args: Dict[str, Any]) -> Dict[str, Any]:
                     "detail": "开启交叉质询/红蓝对抗模式下，总超时 < 120s 易导致 CIO 裁决阶段超时降级。",
                     "recommendation": "建议将 timeout_seconds 提升至 ≥ 240s 或切回 standard 单轮合议。",
                 })
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Council config audit skipped: %s", exc)
 
     critical = sum(1 for c in conflicts if c["severity"] == "critical")
     warnings = sum(1 for c in conflicts if c["severity"] == "warning")
@@ -340,8 +337,8 @@ def _tool_inspect_order_execution_and_cancels(args: Dict[str, Any]) -> Dict[str,
         cache = getattr(dash_cache, "CACHE_DATA", None)
         if isinstance(cache, dict) and isinstance(cache.get("pending_orders"), list):
             pending_orders = list(cache["pending_orders"])
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Dashboard cache pending_orders unavailable: %s", exc)
 
     log_path = _tr()._logs_root() / "ai_factor_trader.log"
     events: List[str] = []
@@ -353,7 +350,7 @@ def _tool_inspect_order_execution_and_cancels(args: Dict[str, Any]) -> Dict[str,
                 events.append(_tr()._redact_text(ln))
 
     return {
-        "order_mode": (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower(),
+        "order_mode": resolve_order_mode(),
         "open_order_intents": intents if isinstance(intents, list) else [],
         "active_trackers": trackers if isinstance(trackers, dict) else {},
         "pending_orders_live": pending_orders,
@@ -363,7 +360,7 @@ def _tool_inspect_order_execution_and_cancels(args: Dict[str, Any]) -> Dict[str,
 
 def build_proactive_insights() -> Dict[str, Any]:
     """生成后台指挥台主动诊断洞见卡与策略健康分。"""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
 
     conflicts_res = _tool_audit_strategy_conflicts({})
     funnel_res = _tool_diagnose_order_funnel({"cycles": 48})

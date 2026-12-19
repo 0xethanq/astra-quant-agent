@@ -5,6 +5,8 @@ import json
 import os
 import tempfile
 import threading
+import logging
+_logger = logging.getLogger(__name__)
 
 # 模块级可选依赖：_index_lock 用 fcntl 做进程级文件锁，Windows/受限环境降级为
 # 仅线程锁。原在 policy_snapshot.py 顶部（模块级 try/except，故外提时未被带到，
@@ -39,8 +41,8 @@ def _atomic_write_json(file_path: Path, data: Any) -> None:
                 st = os.stat(ref)
                 if st.st_uid != 0 or st.st_gid != 0:
                     chown(temp_name, st.st_uid, st.st_gid)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     os.replace(temp_name, file_path)
 
 
@@ -75,10 +77,10 @@ def _index_lock(archive_dir: Path, shared: bool = False):
             _lock_tls.depth = 0
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             try:
                 os.close(fd)
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             _lock_tls.fd = None

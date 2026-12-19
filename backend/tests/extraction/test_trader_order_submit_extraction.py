@@ -201,5 +201,15 @@ class OrderSubmitVerbatimTest(unittest.TestCase):
                 "BTC-USDT-SWAP", "buy", "long", 1.0, 100.2, 120.0, 95.0)
         self.assertNotIn("穿价幻觉", msg, "不穿价的单被误判穿价")
 
+    def test_split_submodules_contract(self):
+        """校验拆出的校验/派单/保护核验模块可独立导入并被 order_submit 组合调用。"""
+        from scripts.trader import order_dispatch, order_protection_attach, order_submit, order_validation
+
+        self.assertTrue(callable(order_validation.resolve_execution_brackets))
+        self.assertTrue(callable(order_validation.validate_pre_submission_gates))
+        self.assertTrue(callable(order_dispatch.submit_order_with_recovery))
+        self.assertTrue(callable(order_protection_attach.finalize_accepted_order))
+        self.assertTrue(callable(order_submit.submit_protected_limit_order))
+
 if __name__ == "__main__":
     unittest.main()

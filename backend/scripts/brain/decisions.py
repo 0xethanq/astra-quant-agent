@@ -141,8 +141,10 @@ def assemble_decision_cache(
             with open(mult_file, "r", encoding="utf-8") as f:
                 mult_data = json.load(f)
             asset_multipliers = mult_data.get("multipliers") or {}
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        import logging
+
+        logging.getLogger(__name__).debug("asset_multipliers.json not applied: %s", exc)
 
     for p in packages:
         inst_id = p["instId"]

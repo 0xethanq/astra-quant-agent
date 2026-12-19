@@ -8,7 +8,7 @@ import os
 import re
 from typing import Any
 from fastapi import Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from astra_backend.config import refresh_settings
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import PROMPT_OVERRIDE_FILE, require_admin_header, require_superadmin
@@ -64,7 +64,7 @@ def prompt_library(x_astra_session: str | None = Header(default=None, alias="X-A
             "transport": "python-direct",
         }
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"获取提示词库失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"获取提示词库失败: {exc}") from exc
 
 
 @router.put("/api/v1/admin/prompt-library")
@@ -91,9 +91,9 @@ def update_prompt_library(
         })
         return {"saved": True, "active_style": payload.active_style, "restart_note": "下一次 Python 交易主脑与自进化进程自动读取选中风格。"}
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"更新提示词库失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"更新提示词库失败: {exc}") from exc
 
 
 @router.get("/api/v1/admin/prompt-profiles")
@@ -109,7 +109,7 @@ def prompt_profiles(x_astra_session: str | None = Header(default=None, alias="X-
             "template_variables": prompts_mod.TEMPLATE_VARIABLES_METADATA,
         }
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"获取提示词方案列表失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"获取提示词方案列表失败: {exc}") from exc
 
 
 @router.post("/api/v1/admin/prompt-profiles")
@@ -299,7 +299,7 @@ def prompt_override(
             "path": str(PROMPT_OVERRIDE_FILE),
         }
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"获取提示词覆盖配置失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"获取提示词覆盖配置失败: {exc}") from exc
 
 
 @router.put("/api/v1/admin/prompts")
@@ -325,10 +325,12 @@ def update_prompt_override(
         })
         return {"saved": True, "enabled": bool(content), "restart_note": "下一次 AI 推演循环将自动叠加此提示词覆盖层。"}
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"更新提示词覆盖失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"更新提示词覆盖失败: {exc}") from exc
 
 
 class EvolutionConfigUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     start_time: str | None = Field(default=None, max_length=30)
     model_id: str | None = Field(default=None, max_length=100)
     reasoning_effort: str | None = Field(default=None, max_length=20)
@@ -337,6 +339,8 @@ class EvolutionConfigUpdate(BaseModel):
 
 
 class EvolutionTestModelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     model_id: str = Field(min_length=1, max_length=100)
     reasoning_effort: str | None = Field(default="high", max_length=20)
     thinking_timeout: float | None = Field(default=60.0, ge=10.0, le=120.0)

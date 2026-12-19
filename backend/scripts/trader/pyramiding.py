@@ -6,6 +6,11 @@ AI 置信度及 T4 MACD 加速度与 T0 OI 四象限动能校验），返回 `(a
 """
 
 
+from astra_backend.logging_setup import get_stdout_logger
+
+_out_log = get_stdout_logger(__name__)
+
+
 def pyramiding_gate(*, is_long, f, pos_upl, pos_upl_ratio, pos_avg_px, curr_margin,
                     trailing_sl, scale_count, c_accel, oi_quadrant, ai_margin, actual_sz,
                     ct_val, ai_lever, ai_conf, min_scale_in_profit_ratio,
@@ -44,18 +49,21 @@ def pyramiding_gate(*, is_long, f, pos_upl, pos_upl_ratio, pos_avg_px, curr_marg
         if is_profit_or_breakeven and scale_count < max_scale_in_count and within_margin_cap and ai_conf >= min_scale_in_confidence and momentum_accel_ok:
             allow_entry = True
             is_scale_in = True
-            print(f"[Pyramiding] {f['name']} 满足顺势浮盈加多条件: 底仓浮盈={pos_upl:+.2f}U ({pos_upl_ratio*100:+.1f}%), 已加仓{scale_count}次, MACD柱加速度={c_accel:+.2f}, OI四象限={oi_quadrant or '--'}, 计划加仓保证金 {planned_margin:.2f}U")
+            _out_log.info(
+                "[Pyramiding] %s 满足顺势浮盈加多条件: 底仓浮盈=%+.2fU (%+.1f%%), 已加仓%s次, MACD柱加速度=%+.2f, OI四象限=%s, 计划加仓保证金 %.2fU",
+                f["name"], pos_upl, pos_upl_ratio * 100, scale_count, c_accel, oi_quadrant or "--", planned_margin,
+            )
         else:
             if not is_profit_or_breakeven:
-                print(f"[Pyramiding 拦截] {f['name']} 底仓未达浮盈保本门禁 (浮盈={pos_upl:+.2f}U ROI={pos_upl_ratio*100:+.1f}%), 严禁逆势加仓")
+                _out_log.info("[Pyramiding 拦截] %s 底仓未达浮盈保本门禁 (浮盈=%+.2fU ROI=%+.1f%%), 严禁逆势加仓", f["name"], pos_upl, pos_upl_ratio * 100)
             elif scale_count >= max_scale_in_count:
-                print(f"[Pyramiding 拦截] {f['name']} 已达最大加仓次数 ({scale_count}/{max_scale_in_count})")
+                _out_log.info("[Pyramiding 拦截] %s 已达最大加仓次数 (%s/%s)", f["name"], scale_count, max_scale_in_count)
             elif not within_margin_cap:
-                print(f"[Pyramiding 拦截] {f['name']} 加仓后总保证金将超限 ({curr_margin + planned_margin:.1f} > {asset_margin_cap}U)")
+                _out_log.info("[Pyramiding 拦截] %s 加仓后总保证金将超限 (%.1f > %sU)", f["name"], curr_margin + planned_margin, asset_margin_cap)
             elif ai_conf < min_scale_in_confidence:
-                print(f"[Pyramiding 拦截] {f['name']} AI加仓置信度不足 ({ai_conf:.0f}% < {min_scale_in_confidence}%)")
+                _out_log.info("[Pyramiding 拦截] %s AI加仓置信度不足 (%.0f%% < %s%%)", f["name"], ai_conf, min_scale_in_confidence)
             elif not momentum_accel_ok:
-                print(f"[Pyramiding 拦截] {f['name']} 动能衰竭或持仓量已在反向瓦解 (MACD加速度={c_accel:+.2f}, OI四象限={oi_quadrant or '--'})，禁止追多加仓")
+                _out_log.info("[Pyramiding 拦截] %s 动能衰竭或持仓量已在反向瓦解 (MACD加速度=%+.2f, OI四象限=%s)，禁止追多加仓", f["name"], c_accel, oi_quadrant or "--")
 
     else:
         unlev_profit_ratio = (
@@ -79,16 +87,19 @@ def pyramiding_gate(*, is_long, f, pos_upl, pos_upl_ratio, pos_avg_px, curr_marg
         if is_profit_or_breakeven and scale_count < max_scale_in_count and within_margin_cap and ai_conf >= min_scale_in_confidence and momentum_accel_ok:
             allow_entry = True
             is_scale_in = True
-            print(f"[Pyramiding] {f['name']} 满足顺势浮盈加空条件: 底仓浮盈={pos_upl:+.2f}U ({pos_upl_ratio*100:+.1f}%), 已加仓{scale_count}次, MACD柱加速度={c_accel:+.2f}, OI四象限={oi_quadrant or '--'}, 计划加仓保证金 {planned_margin:.2f}U")
+            _out_log.info(
+                "[Pyramiding] %s 满足顺势浮盈加空条件: 底仓浮盈=%+.2fU (%+.1f%%), 已加仓%s次, MACD柱加速度=%+.2f, OI四象限=%s, 计划加仓保证金 %.2fU",
+                f["name"], pos_upl, pos_upl_ratio * 100, scale_count, c_accel, oi_quadrant or "--", planned_margin,
+            )
         else:
             if not is_profit_or_breakeven:
-                print(f"[Pyramiding 拦截] {f['name']} 底仓未达浮盈保本门禁 (浮盈={pos_upl:+.2f}U ROI={pos_upl_ratio*100:+.1f}%), 严禁逆势加仓")
+                _out_log.info("[Pyramiding 拦截] %s 底仓未达浮盈保本门禁 (浮盈=%+.2fU ROI=%+.1f%%), 严禁逆势加仓", f["name"], pos_upl, pos_upl_ratio * 100)
             elif scale_count >= max_scale_in_count:
-                print(f"[Pyramiding 拦截] {f['name']} 已达最大加仓次数 ({scale_count}/{max_scale_in_count})")
+                _out_log.info("[Pyramiding 拦截] %s 已达最大加仓次数 (%s/%s)", f["name"], scale_count, max_scale_in_count)
             elif not within_margin_cap:
-                print(f"[Pyramiding 拦截] {f['name']} 加仓后总保证金将超限 ({curr_margin + planned_margin:.1f} > {asset_margin_cap}U)")
+                _out_log.info("[Pyramiding 拦截] %s 加仓后总保证金将超限 (%.1f > %sU)", f["name"], curr_margin + planned_margin, asset_margin_cap)
             elif ai_conf < min_scale_in_confidence:
-                print(f"[Pyramiding 拦截] {f['name']} AI加仓置信度不足 ({ai_conf:.0f}% < {min_scale_in_confidence}%)")
+                _out_log.info("[Pyramiding 拦截] %s AI加仓置信度不足 (%.0f%% < %s%%)", f["name"], ai_conf, min_scale_in_confidence)
             elif not momentum_accel_ok:
-                print(f"[Pyramiding 拦截] {f['name']} 动能失速企稳或空头已在拥挤 (MACD加速度={c_accel:+.2f}, OI四象限={oi_quadrant or '--'})，禁止追空加仓")
+                _out_log.info("[Pyramiding 拦截] %s 动能失速企稳或空头已在拥挤 (MACD加速度=%+.2f, OI四象限=%s)，禁止追空加仓", f["name"], c_accel, oi_quadrant or "--")
     return allow_entry, is_scale_in

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from typing import Any, Callable
@@ -12,6 +13,7 @@ from astra_backend.dashboard_payload.market import _is_meaningful_dashboard_snap
 
 __all__ = ["load_persisted_dashboard_cache", "persist_dashboard_cache",
            "_inject_local_data_into_stale"]
+_logger = logging.getLogger(__name__)
 
 
 def load_persisted_dashboard_cache(cache_file: str | os.PathLike[str], ):
@@ -70,53 +72,53 @@ def _inject_local_data_into_stale(load_factor_lib: Callable[..., Any], load_cros
         try:
             with open(news_file, "r", encoding="utf-8") as f:
                 stale["news_intelligence"] = json.load(f)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to read stale news file: %s", exc)
 
     # AI brain history — local file
     if os.path.exists(history_file):
         try:
             with open(history_file, "r", encoding="utf-8") as f:
                 stale["ai_brain_history"] = with_entry_outcomes(json.load(f), os.path.dirname(history_file))
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to read stale history file: %s", exc)
 
     # AI 决策健康度同为本地口径：STALE 模式下也必须新鲜（决策停更的原因正在这里）
     try:
         stale["ai_health"] = build_health(stale.get("ai_brain_history") or [])
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Failed to compute stale ai_health: %s", exc)
 
     # Review report — local file
     if os.path.exists(report_file):
         try:
             with open(report_file, "r", encoding="utf-8") as f:
                 stale["review"] = json.load(f)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to read stale review report: %s", exc)
 
     # AI last prompt — local file
     if os.path.exists(last_prompt_file):
         try:
             with open(last_prompt_file, "r", encoding="utf-8") as f:
                 stale["ai_last_prompt"] = f.read()
-        except Exception:
-            pass
+        except OSError as exc:
+            _logger.debug("Failed to read stale last prompt: %s", exc)
 
     # AI trading memory — structured store first, legacy markdown as fallback
     try:
         stale["ai_trading_memory_md"] = load_memory_md()
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Failed to load stale memory md: %s", exc)
 
     # Log lines — local file
     if os.path.exists(log_file):
         try:
             with open(log_file, "r", encoding="utf-8") as f:
                 lines = f.readlines()
-                stale["logs"] = [l.strip() for l in lines[-60:] if l.strip()]
-        except Exception:
-            pass
+                stale["logs"] = [line.strip() for line in lines[-60:] if line.strip()]
+        except OSError as exc:
+            _logger.debug("Failed to read stale log lines: %s", exc)
 
     # Trades table — local ledger file
     if os.path.exists(ledger_file):
@@ -144,15 +146,15 @@ def _inject_local_data_into_stale(load_factor_lib: Callable[..., Any], load_cros
                             if dt is None or dt >= reset_dt:
                                 filtered.append(row)
                         rows = filtered
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.debug("Failed to filter stale trades by reset time: %s", exc)
                 try:
                     from scripts.ledger.canonical import canonicalize_ledger_rows
                     canonicalize_ledger_rows(rows)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.debug("Failed to canonicalize stale trades: %s", exc)
                 stale["trades"] = rows[:60]
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to read stale ledger file: %s", exc)
 
     return stale

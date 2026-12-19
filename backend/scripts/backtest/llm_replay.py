@@ -7,7 +7,6 @@ import hashlib
 import json
 import math
 import sys
-import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -239,21 +238,30 @@ def run_deterministic_walk_forward(
 
         ic_scores: List[float] = []
         ic_fwds: List[float] = []
-        close_maps = {sym: {int(c[0]): c for c in rows} for sym, rows in fold_candles.items()}
         ts_idx_maps = {sym: {int(c[0]): idx for idx, c in enumerate(rows)} for sym, rows in fold_candles.items()}
         regime_at_entry: Dict[int, str] = {}
 
         engine = PointInTimeReplayEngine(initial_balance=initial_balance, maker_fee=0.0002, taker_fee=0.0005, slippage=0.0002)
 
-        def _strategy(adapter, ts_ms: int):
-            if ts_ms < oos_start_ts:
+        def _strategy(
+            adapter,
+            ts_ms: int,
+            *,
+            _oos_start_ts=oos_start_ts,
+            _fold_candles=fold_candles,
+            _ts_idx_maps=ts_idx_maps,
+            _ic_scores=ic_scores,
+            _ic_fwds=ic_fwds,
+            _regime_at_entry=regime_at_entry,
+        ):
+            if ts_ms < _oos_start_ts:
                 return None
 
             orders: List[Dict[str, Any]] = []
             open_bases = {p["base"] for p in adapter.positions()}
 
-            for sym, rows in fold_candles.items():
-                idx = ts_idx_maps[sym].get(ts_ms)
+            for sym, rows in _fold_candles.items():
+                idx = _ts_idx_maps[sym].get(ts_ms)
                 if idx is None or idx < warmup:
                     continue
                 hist = rows[: idx + 1]
@@ -266,8 +274,8 @@ def run_deterministic_walk_forward(
                     cur_c = float(rows[idx][4])
                     fwd_c = float(rows[idx + forward_horizon_bars][4])
                     if cur_c > 0:
-                        ic_scores.append(score)
-                        ic_fwds.append((fwd_c - cur_c) / cur_c)
+                        _ic_scores.append(score)
+                        _ic_fwds.append((fwd_c - cur_c) / cur_c)
 
                 base = sym.split("-")[0]
                 has_pending = hasattr(adapter, "open_orders") and bool(adapter.open_orders(sym))
@@ -302,7 +310,7 @@ def run_deterministic_walk_forward(
 
                 risk_usd = adapter.equity * risk_per_trade_pct
                 contracts = round(max(0.01, risk_usd / max(1e-9, sl_dist)), 4)
-                regime_at_entry[ts_ms] = str(f.get("regime_tag") or "CHOP")
+                _regime_at_entry[ts_ms] = str(f.get("regime_tag") or "CHOP")
                 orders.append({
                     "symbol": sym,
                     "side": "buy" if action == "BUY" else "sell",
@@ -526,7 +534,11 @@ def run_llm_replay_ab(
     timestamps = list(replay_timestamps or select_stratified_replay_points(symbols_candles_1h, n_points=n_points))
     if prompt_builder_fn is None:
         from scripts.ai_brain_trader import construct_full_market_prompt
-        prompt_builder_fn = lambda pkgs, tstr: construct_full_market_prompt(pkgs, current_time_str=tstr, usdt_available=5000.0)
+
+        def _default_prompt_builder(pkgs, tstr):
+            return construct_full_market_prompt(pkgs, current_time_str=tstr, usdt_available=5000.0)
+
+        prompt_builder_fn = _default_prompt_builder
 
     from scripts.order_risk import validate_quote_geometry_and_rr
 
@@ -678,8 +690,10 @@ def main() -> None:
     candles_1h = {s: wh.query_candles("okx", s, "1H", limit=5000) for s in syms}
     candles_1h = {k: v for k, v in candles_1h.items() if len(v) >= 60}
     funding = {s: wh.query_funding_history("okx", s, limit=2000) for s in candles_1h}
+    from astra_backend.logging_setup import get_stdout_logger
+
     res = run_deterministic_walk_forward(candles_1h, funding_by_symbol=funding, n_folds=args.folds)
-    print(json.dumps(res, ensure_ascii=False, indent=2))
+    get_stdout_logger(__name__).info("%s", json.dumps(res, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

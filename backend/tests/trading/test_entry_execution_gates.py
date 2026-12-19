@@ -433,7 +433,15 @@ class SubmittedBracketTest(unittest.TestCase):
         # README/PR 模板的 Tier 命令从仓库根跑）。相对 CWD 的写法会在其中一种下
         # FileNotFoundError，那种红是"命令写错"，不是回归。
         backend = Path(__file__).resolve().parents[2]
-        src = (backend / "scripts" / "trader" / "order_submit.py").read_text(encoding="utf-8")
+        src = "\n".join(
+            (backend / "scripts" / "trader" / name).read_text(encoding="utf-8")
+            for name in (
+                "order_submit.py",
+                "order_validation.py",
+                "order_dispatch.py",
+                "order_protection_attach.py",
+            )
+        )
         written = set(re.findall(r"venue_ctx\[\"([a-z_]+)\"\]", src))
         self.assertEqual(written, {"submitted_px", "submitted_tp", "submitted_sl", "observed_order_type"},
                          "下单回写字段必须与通知和执行审计读者一致")

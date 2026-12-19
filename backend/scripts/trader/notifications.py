@@ -1,12 +1,12 @@
 """开仓结果的各方向通知文案与参数构造（单型字经 _order_word() 调用期读取 ASTRA_ORDER_MODE）。"""
 
 
-import os
+from astra_backend.config import resolve_order_mode
 
 
 def _order_word() -> str:
     """当前委托单型的展示字：市价 / 智能 / 限价（读取 ASTRA_ORDER_MODE，与下单路径同源）。"""
-    mode = str(os.getenv("ASTRA_ORDER_MODE", "limit")).strip().lower()
+    mode = resolve_order_mode("limit")
     if mode == "market":
         return "市价"
     if mode == "smart":

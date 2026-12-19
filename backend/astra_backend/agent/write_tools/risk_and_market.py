@@ -1,11 +1,12 @@
 """Risk config, instrument pool, trading session & order mode proposal builders."""
 from __future__ import annotations
 
-import copy
-import json
+import logging
 import re
+
+_logger = logging.getLogger(__name__)
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from astra_backend import dependencies as deps
 
@@ -132,8 +133,8 @@ def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
         })
         for ni in new_issues:
             warnings.append(f"预检发现新增风控冲突 [{ni['severity']}]：{ni['title']}")
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Risk proposal conflict precheck skipped: %s", exc)
 
     title = f"应用风控套件「{suite_id}」" if suite_id and not values else f"调整 {len(diffs)} 项风控参数"
     return {
@@ -206,9 +207,9 @@ def _propose_instrument_change(args: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"仅支持标准 {ed.display_name} USDT 永续合约标识（如 {ed.format_symbol('SOL')}）")
     except ValueError:
         raise
-    except Exception:
+    except Exception as err:
         if not re.fullmatch(r"[A-Z0-9]{2,15}-USDT-SWAP", inst_id):
-            raise ValueError("仅支持标准 USDT 永续合约标识（如 SOL-USDT-SWAP）")
+            raise ValueError("仅支持标准 USDT 永续合约标识（如 SOL-USDT-SWAP）") from err
 
     pool = load_instruments()
     if action == "add":
@@ -318,13 +319,12 @@ def _propose_trading_session_update(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _propose_order_mode_update(args: Dict[str, Any]) -> Dict[str, Any]:
-    import os
-    from astra_backend.config import settings
+    from astra_backend.config import resolve_order_mode
 
     target = str(args.get("order_mode") or "").strip().lower()
     if target not in {"limit", "market", "smart"}:
         raise ValueError(f"不支持的委托订单模式：{target}（允许 limit / market / smart）")
-    current = (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower()
+    current = resolve_order_mode()
     if current == target:
         raise ValueError(f"当前委托订单模式已为 {current}，无需重复修改")
     labels = {

@@ -3,16 +3,15 @@ from __future__ import annotations
 
 import copy
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from astra_backend import risk_config
 from astra_backend.audit import record as audit_record
-from astra_backend.config import refresh_settings, settings
+from astra_backend.config import refresh_settings, resolve_order_mode, settings
 from astra_backend.council.roster import seat_model_health
 from astra_backend.council_manager import get_preset_suites, load_council_config, save_council_config
 from astra_backend.dependencies import require_admin_header, require_superadmin
@@ -52,6 +51,8 @@ _VALID_TOGGLE_TARGETS = {
 
 
 class QuickToggleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     target: str = Field(min_length=1, max_length=64)
     enabled: bool
     item_id: str | None = Field(default=None, max_length=120)
@@ -59,11 +60,15 @@ class QuickToggleRequest(BaseModel):
 
 
 class ControlPlaneRiskPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     suite_id: str = ""
     values: dict[str, Any] = Field(default_factory=dict)
 
 
 class ControlPlaneRiskSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     suite_id: str = ""
     values: dict[str, Any] = Field(default_factory=dict)
     confirmation: str = ""
@@ -72,6 +77,8 @@ class ControlPlaneRiskSaveRequest(BaseModel):
 
 
 class CouncilRolePatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool | None = None
     weight: float | None = Field(default=None, ge=0.05, le=1.0)
     model_id: str | None = Field(default=None, max_length=120)
@@ -83,6 +90,8 @@ class CouncilRolePatchRequest(BaseModel):
 
 
 class ControlPlaneOrderModeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     order_mode: str = Field(min_length=1, max_length=24)
     auto_snapshot: bool = True
 
@@ -186,8 +195,8 @@ def get_control_plane_state(
         lessons = mem_view.get("structured_lessons") or []
         lessons_total = len(lessons)
         lessons_enabled = sum(1 for item in lessons if isinstance(item, dict) and item.get("enabled", True))
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to read memory view for control_plane: %s", exc)
 
     return {
         "trading_paused": bool(getattr(settings, "trading_paused", False)),
@@ -195,7 +204,7 @@ def get_control_plane_state(
         "timezone": get_business_timezone_name(),
         "risk": {
             "active_suite_id": _active_suite_id(r_values),
-            "order_mode": (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower(),
+            "order_mode": resolve_order_mode("limit"),
             "values": r_values,
             "process_values": risk_config.process_values(),
             "file_vs_process": risk_config.file_vs_process_diff(),
@@ -514,8 +523,8 @@ def control_plane_risk_save(
             min_leverage=float(env_updates.get("ASTRA_MIN_LEVERAGE", cur_v.get("ASTRA_MIN_LEVERAGE", 2.0))),
             max_leverage=float(env_updates.get("ASTRA_MAX_LEVERAGE", cur_v.get("ASTRA_MAX_LEVERAGE", 5.0))),
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to sync pool leverage caps: %s", exc)
 
     after = risk_config.current_values()
     audit_record(

@@ -96,12 +96,16 @@ class MergeMatchesByTitleNotByIdTest(unittest.TestCase):
     """基石二（**真正要守的那条**）：合并按标题匹配，旧 id 只是被重新派生。"""
 
     def _apply_module_layout_src(self) -> str:
-        src = LIBRARY.read_text(encoding="utf-8")
-        tree = ast.parse(src)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == "apply_module_layout":
-                return ast.get_source_segment(src, node) or ""
-        self.fail("prompt_library.apply_module_layout 不见了")
+        schema_path = LIBRARY.parent / "prompt_schema.py"
+        for path, fn_name in ((schema_path, "apply_module_layout_impl"), (LIBRARY, "apply_module_layout")):
+            if not path.is_file():
+                continue
+            src = path.read_text(encoding="utf-8")
+            tree = ast.parse(src)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef) and node.name == fn_name:
+                    return ast.get_source_segment(src, node) or ""
+        self.fail("prompt_library.apply_module_layout / prompt_schema.apply_module_layout_impl 不见了")
 
     def test_the_merge_keys_on_title(self):
         body = self._apply_module_layout_src()

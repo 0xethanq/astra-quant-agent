@@ -1,0 +1,99 @@
+"""Replay metrics aggregation, playbook attribution, arm comparison, and limitations."""
+from __future__ import annotations
+
+from typing import Any
+
+
+def build_playbook_breakdown(full_trades: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Compute win rate, net PnL, and fee breakdown per playbook."""
+    playbook_breakdown: dict[str, dict[str, Any]] = {}
+    for tr in full_trades:
+        if not isinstance(tr, dict):
+            continue
+        pb_name = str(tr.get("playbook") or "unspecified")
+        row_pb = playbook_breakdown.setdefault(
+            pb_name, {"playbook": pb_name, "trades": 0, "wins": 0, "net_pnl_usdt": 0.0, "fees_usdt": 0.0}
+        )
+        row_pb["trades"] += 1
+        net = float(tr.get("net_pnl") if tr.get("net_pnl") is not None else (tr.get("pnl") or 0.0))
+        if net > 0:
+            row_pb["wins"] += 1
+        row_pb["net_pnl_usdt"] = round(row_pb["net_pnl_usdt"] + net, 4)
+        row_pb["fees_usdt"] = round(
+            row_pb["fees_usdt"] + float(tr.get("fee") or 0.0) + float(tr.get("entry_fee") or 0.0), 4,
+        )
+    for row_pb in playbook_breakdown.values():
+        row_pb["win_rate_pct"] = round(row_pb["wins"] / row_pb["trades"] * 100.0, 2) if row_pb["trades"] else 0.0
+    return playbook_breakdown
+
+
+def _trace_action_map(row: dict[str, Any]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for sym, act in (row.get("management_actions") or {}).items():
+        if act and str(act).upper() != "HOLD":
+            out[f"manage:{sym}"] = str(act)
+    for sym, act in (row.get("actions") or {}).items():
+        out[sym] = str(act)
+    return out
+
+
+def compute_arm_comparison(arm0: dict[str, Any], arm1: dict[str, Any]) -> dict[str, Any]:
+    """Compare two replay arms (return, drawdown, fees, trade count, and per-bar action divergences)."""
+    m0 = arm0.get("metrics") or {}
+    m1 = arm1.get("metrics") or {}
+    trace0 = {row["as_of"]: row for row in (arm0.get("decision_trace") or []) if "as_of" in row}
+    trace1 = {row["as_of"]: row for row in (arm1.get("decision_trace") or []) if "as_of" in row}
+    divergences = []
+    for as_of in sorted(set(trace0) & set(trace1)):
+        a0_map = _trace_action_map(trace0[as_of])
+        a1_map = _trace_action_map(trace1[as_of])
+        if a0_map != a1_map:
+            divergences.append({
+                "as_of": as_of,
+                "arm0_actions": a0_map,
+                "arm1_actions": a1_map,
+                "arm0_equity": trace0[as_of].get("equity"),
+                "arm1_equity": trace1[as_of].get("equity"),
+            })
+    return {
+        "return_diff_pct": round(float(m1.get("total_return_pct") or 0.0) - float(m0.get("total_return_pct") or 0.0), 2),
+        "max_dd_diff_pct": round(float(m1.get("max_drawdown_pct") or 0.0) - float(m0.get("max_drawdown_pct") or 0.0), 2),
+        "fees_diff_usdt": round(float(m1.get("fees_usdt") or 0.0) - float(m0.get("fees_usdt") or 0.0), 4),
+        "trade_count_diff": int(m1.get("total_trades") or 0) - int(m0.get("total_trades") or 0),
+        "divergence_count": len(divergences),
+        "divergence_points": divergences[:100],
+    }
+
+
+def build_replay_limitations(
+    *,
+    has_marks: bool,
+    has_sub_bars: bool,
+    eff_cost_model: Any,
+    news_events: str,
+    arms: list[dict[str, Any]],
+) -> list[str]:
+    """Assemble explicit disclosure strings describing replay fidelity limits."""
+    has_v2 = any(
+        a.get("schema_version") in {"llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure"}
+        for a in arms
+    )
+    limitations = [
+        "15m bar execution with simulated fees, funding and slippage",
+        "Historical LLM context excludes full L2 order books",
+    ]
+    if not has_marks:
+        limitations.append("Aligned mark-price candles unavailable; protective stops triggered on last-trade OHLC")
+    if not has_sub_bars:
+        limitations.append("1m sub-bars unavailable; same-bar SL/TP conflicts resolve conservatively to SL first")
+    if eff_cost_model is None or eff_cost_model.source != "calibrated":
+        limitations.append("Execution costs use conservative defaults (insufficient live fill samples for calibration)")
+    if news_events == "off":
+        limitations.append("Breaking-news evidence is disabled")
+    else:
+        limitations.append("News uses recorded availability timestamps and scheduled replay windows")
+        if not any(a["decisions"].get("news_context_windows") for a in arms):
+            limitations.append("No archived news events matched the requested decision windows")
+    if not has_v2:
+        limitations.insert(1, "Legacy arms use market entries only and static initial TP/SL")
+    return limitations

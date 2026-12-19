@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from typing import Any, Dict, List, Tuple
+from typing import Dict, Tuple
 
 
 def summarize_closed_trades(*,
@@ -196,7 +196,7 @@ def parse_review_json(*,
         try:
             review_json, _repair_report = repair_json_object(content=content)
         except ValueError:
-            raise original_error
+            raise original_error from None
     if not isinstance(review_json, dict):
         review_json = {}
     return content, review_json

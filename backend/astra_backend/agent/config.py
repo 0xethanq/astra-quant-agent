@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from astra_backend.file_locks import file_lock
 from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, now_business_iso
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 BJ_TZ = _CORE_BJ_TZ
@@ -162,13 +163,13 @@ def save_agent_config(payload: Dict[str, Any]) -> Dict[str, Any]:
                 os.fsync(handle.fileno())
             try:
                 os.chmod(temp_path, 0o600)
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             os.replace(temp_path, cfg_path)
             try:
                 os.chmod(cfg_path, 0o600)
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         finally:
             if os.path.exists(temp_path):
                 os.unlink(temp_path)

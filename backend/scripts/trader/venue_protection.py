@@ -327,7 +327,6 @@ def scan_protective_orders(rows: Optional[Sequence[Dict[str, Any]]], *,
       时才要求行内合约串包含币种，供"一次拉全量"的调用方使用。
     """
     base = _base_of(symbol)
-    want_close_side = _close_side_of(pos_side)
     size = max(0.0, float(position_size or 0.0))
 
     ours: List[Dict[str, Any]] = []

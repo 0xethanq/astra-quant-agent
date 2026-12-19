@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 PRE = "3503466"                  # 本刀动工前最后提交（第一百刀收口）
-FACADE = ROOT / "astra_backend" / "llm" / "store.py"
+FACADE = ROOT / "astra_backend" / "llm" / "config_loader.py"
 MOD = ROOT / "astra_backend" / "llm" / "store_normalize.py"
 OWNER = "init_llm_config"
 SPECS = {"resolve_brain_provider_attribution": (26, 28), "finalize_config_document": (29, 40)}

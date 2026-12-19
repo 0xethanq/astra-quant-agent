@@ -9,22 +9,23 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
-import datetime
 import json
+import logging
 import secrets
+
+_logger = logging.getLogger(__name__)
 import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 QQ_HOST = "q.qq.com"
-QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"
+QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"  # noqa: S105 - public OAuth endpoint URL
 QQ_API_BASE = "https://api.sgroup.qq.com"
 BIND_STATUS = {"NONE": 0, "PENDING": 1, "COMPLETED": 2, "EXPIRED": 3}
 TASK_TTL_SECONDS = 300
@@ -166,8 +167,8 @@ def _stable_python() -> str:
         try:
             if Path(cand).exists():
                 return cand
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     return sys.executable or "python3"
 
 
@@ -194,8 +195,8 @@ def ensure_qq_gateway_daemon_running() -> None:
                     stdout=f,
                     stderr=subprocess.STDOUT,
                 )
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to ensure qq_gateway_daemon running: %s", exc)
 
 
 def create_bind_task(source: str = "AstraQuant") -> dict[str, Any]:
@@ -407,8 +408,8 @@ async def _ws_capture_coroutine(session: _OpenidCaptureSession, access_token: st
                             # Persist OpenID immediately
                             try:
                                 _persist(session.app_id, session.client_secret, session.openid)
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                _logger.warning("Failed to persist captured QQ OpenID: %s", exc)
 
                             # Send immediate acknowledgement back to the user via QQ C2C
                             try:
@@ -428,8 +429,8 @@ async def _ws_capture_coroutine(session: _OpenidCaptureSession, access_token: st
                                 )
                                 with urllib.request.urlopen(ack_req, timeout=5):
                                     pass
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                _logger.debug("Failed to send QQ OpenID confirmation ACK: %s", exc)
                             break
 
             finally:

@@ -4,7 +4,7 @@
 --------
 | 模块 | 职责 |
 |---|---|
-| `adapter.py` | 高保真内存仿真撮合与交易所协议适配器 (`SandboxExchangeAdapter`) |
+| `adapter.py` | 高保真内存仿真撮合与交易所协议适配器 (`SandboxExchangeAdapter`，撮合/触发内核在 `_execution_mixin.py`) |
 | `cost_model.py` | 基于真实成交记录的分标的/分模式手续费与滑点校准模型 (`ExecutionCostModel`) |
 | `data_warehouse.py` | 本地 SQLite K 线、资金费率、OI 与 LLM 回放缓存仓库 (`CandleWarehouse`) |
 | `replay.py` | 严格无前视 Point-in-Time 回测回放引擎 (`PointInTimeReplayEngine`) |

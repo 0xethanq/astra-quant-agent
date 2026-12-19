@@ -1,11 +1,17 @@
 """Shared, validated ASTRA trading universe configuration."""
 from __future__ import annotations
 import json
+import logging
 import os
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict
+
+from astra_backend.config import env_snapshot, env_str
+from astra_backend.logging_setup import get_stderr_logger
+
+_logger = logging.getLogger(__name__)
+_err_log = get_stderr_logger(__name__)
 # 本地锁兜底外提到 `scripts/local_lock.py`。
 # ⚠️ 双模导入：本模块既可能以裸名导入（`scripts/` 在 sys.path），
 # 也可能以 `scripts.instrument_pool` 导入（repo 根在 sys.path）。
@@ -149,9 +155,9 @@ def derive_instrument_leverage_cap(
         except Exception:
             _RC_MIN, _RC_MAX = 2.0, 5.0
         if min_leverage is None:
-            min_leverage = float(os.getenv("ASTRA_MIN_LEVERAGE", "") or _RC_MIN or 2.0)
+            min_leverage = float(env_str("ASTRA_MIN_LEVERAGE") or _RC_MIN or 2.0)
         if max_leverage is None:
-            max_leverage = float(os.getenv("ASTRA_MAX_LEVERAGE", "") or _RC_MAX or 5.0)
+            max_leverage = float(env_str("ASTRA_MAX_LEVERAGE") or _RC_MAX or 5.0)
     lo = max(1.0, float(min_leverage or 2.0))
     hi = max(lo, float(max_leverage or 5.0))
     if tier == "tier_1_bluechip":
@@ -401,39 +407,44 @@ def load_instruments() -> list[dict[str, Any]]:
         # 诊断信息走 stderr：stdout 是**数据通道**（子进程探针/脚本输出会被解析），
         # 写进 stdout 会让 `print(DATA_DIR)` 之类的探针输出被这行告警污染
         # （实测 tests/audit/test_production_data_isolation 的端到端探针因此失败）。
-        print(f"[instrument_pool] warn 未找到 {POOL_FILE}，返回出厂默认 {len(fallback)} 币；"
-              f"交易侧本轮不开新仓（请先在后台保存一次标的池）", file=sys.stderr)
+        _err_log.warning(
+            "[instrument_pool] warn 未找到 %s，返回出厂默认 %s 币；交易侧本轮不开新仓（请先在后台保存一次标的池）",
+            POOL_FILE,
+            len(fallback),
+        )
         return fallback
     try:
         payload = json.loads(POOL_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         _POOL_STATE.update({"status": "corrupt", "detail": f"{POOL_FILE} 解析失败: {exc}", "dropped": []})
-        print(f"[instrument_pool] error 标的池文件损坏（{exc}）→ 已退回出厂默认清单仅供展示，"
-              f"交易侧本轮不开新仓。请修复或重新保存标的池。", file=sys.stderr)
+        _err_log.error(
+            "[instrument_pool] error 标的池文件损坏（%s）→ 已退回出厂默认清单仅供展示，交易侧本轮不开新仓。请修复或重新保存标的池。",
+            exc,
+        )
         return default_instruments_for(_cur_venue)
     instruments = payload.get("instruments", payload) if isinstance(payload, dict) else payload
     if not isinstance(instruments, list) or not instruments:
         _POOL_STATE.update({"status": "empty", "detail": f"{POOL_FILE} 里没有 instruments", "dropped": []})
-        print(f"[instrument_pool] error 标的池为空（{POOL_FILE}）→ 交易侧本轮不开新仓", file=sys.stderr)
+        _err_log.error("[instrument_pool] error 标的池为空（%s）→ 交易侧本轮不开新仓", POOL_FILE)
         return default_instruments_for(_cur_venue)
     kept, dropped = _validate_pool_items(instruments)
     if dropped:
-        print(f"[instrument_pool] error 标的池有 {len(dropped)} 项非法，已丢弃: {', '.join(dropped)}", file=sys.stderr)
+        _err_log.error("[instrument_pool] error 标的池有 %s 项非法，已丢弃: %s", len(dropped), ", ".join(dropped))
     if not kept:
         _POOL_STATE.update({"status": "invalid", "detail": f"{POOL_FILE} 全部条目非法", "dropped": dropped})
-        print(f"[instrument_pool] error 标的池无一条合法 → 交易侧本轮不开新仓", file=sys.stderr)
+        _err_log.error("[instrument_pool] error 标的池无一条合法 → 交易侧本轮不开新仓")
         return default_instruments_for(_cur_venue)
     _compat_ok, _compat_reason = _is_edition_compatible_pool(kept, _cur_venue)
     if not _compat_ok:
         _POOL_STATE.update({"status": "edition_mismatch", "detail": _compat_reason, "dropped": []})
-        print(f"[instrument_pool] error {_compat_reason} → 交易侧本轮不开新仓", file=sys.stderr)
+        _err_log.error("[instrument_pool] error %s → 交易侧本轮不开新仓", _compat_reason)
         return default_instruments_for(_cur_venue)
     try:
         from scripts.risk_constants import MIN_LEVERAGE as _RC_MIN, MAX_LEVERAGE as _RC_MAX
     except Exception:
         _RC_MIN, _RC_MAX = 2.0, 5.0
-    _cur_min = float(os.getenv("ASTRA_MIN_LEVERAGE", "") or _RC_MIN or 2.0)
-    _cur_max = float(os.getenv("ASTRA_MAX_LEVERAGE", "") or _RC_MAX or 5.0)
+    _cur_min = float(env_str("ASTRA_MIN_LEVERAGE") or _RC_MIN or 2.0)
+    _cur_max = float(env_str("ASTRA_MAX_LEVERAGE") or _RC_MAX or 5.0)
     if _cur_min > _cur_max:
         _cur_min = _cur_max
 
@@ -501,8 +512,8 @@ def _write_pool_file(instruments: list[dict[str, Any]]) -> None:
             os.unlink(temp_path)
     try:
         sync_instruments_state()
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to sync instrument state after pool save: %s", exc)
 
 
 def _write_json_atomic(path, payload: Any) -> None:
@@ -519,8 +530,8 @@ def _write_json_atomic(path, payload: Any) -> None:
     except Exception:
         try:
             os.unlink(temp_path)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         raise
 
 
@@ -582,8 +593,8 @@ def sync_instruments_state() -> None:
     state_data["max_positions"] = len(active_pool)
     try:
         _write_json_atomic(TRADING_STATE_FILE, state_data)
-    except Exception:
-        pass
+    except OSError as exc:
+        _logger.warning("Failed to update trading_state on pool sync: %s", exc)
 
     # 2. Update data/factor_library_snapshot.json to prune deleted coins
     if FACTOR_LIBRARY_FILE.exists():
@@ -595,8 +606,8 @@ def sync_instruments_state() -> None:
                     if isinstance(item, dict) and item.get("instId") in active_ids
                 ]
                 _write_json_atomic(FACTOR_LIBRARY_FILE, factor_data)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, TypeError) as exc:
+            _logger.warning("Failed to prune factor_library_snapshot on pool sync: %s", exc)
 
     # 3. Update data/news_sentiment.json to prune deleted coins and ensure active coins
     if NEWS_SENTIMENT_FILE.exists():
@@ -623,25 +634,24 @@ def sync_instruments_state() -> None:
                         }
                 news_data["coins_sentiment"] = cleaned_coins
                 _write_json_atomic(NEWS_SENTIMENT_FILE, news_data)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, TypeError) as exc:
+            _logger.warning("Failed to update news_sentiment on pool sync: %s", exc)
 
     # 4. Invalidate dashboard cache file so next fetch generates fresh state
     if DASHBOARD_CACHE_FILE.exists():
         try:
             DASHBOARD_CACHE_FILE.unlink(missing_ok=True)
-        except Exception:
-            pass
+        except OSError as exc:
+            _logger.debug("Failed to remove dashboard cache on pool sync: %s", exc)
 
     # 5. Run factor_library and news_sentiment in a non-blocking background thread
-    import subprocess
     import threading
     # **线程启动前**抓环境快照。
     # 测试沙箱（isolate_config）的 cleanup 只保证在测试方法结束时还原 ——
     # 后台线程真正走到 spawn 可能在那之后，"继承当前环境"就会拿到
     # **已还原的干净环境** ⇒ 子进程写生产 data/（§88 实测窗口）。
     # 快照在调用线程前同步抓取，生产里快照=真实环境（行为不变）。
-    _env_snapshot = dict(os.environ)
+    _env_snapshot = env_snapshot()
     def _run_bg() -> None:
         try:
             fl_script = ROOT / "scripts" / "factor_library.py"
@@ -650,7 +660,7 @@ def sync_instruments_state() -> None:
             nh_script = ROOT / "scripts" / "news_sentiment_harvester.py"
             if nh_script.exists():
                 _run_captured(nh_script, env=_env_snapshot)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Background pool sync script runner failed: %s", exc)
     threading.Thread(target=_run_bg, daemon=True).start()
 

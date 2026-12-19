@@ -8,6 +8,7 @@
 | `scoring.py` | `score_composite_alpha(factors)` —— 六项 7 梯队加权打分与信号建议 | 无（纯入参计算） |
 | `candles_15m.py` | `derive_candle_series` / `compute_15m_indicators` / `mark_15m_missing` —— 15M 指标计算（输入由门面 `fetch_candles` 提供） | 无 |
 | `okx_quant_factors.py` | 7 梯队量化因子引擎与带 TTL 缓存的公开 REST 装配 | 无 |
+| `okx_indicators.py` | 7 梯队量化因子纯数学计算（MACD / RSI / VWAP / VPVR / CVD / 盘口 OBI / 清算） | 无（纯计算） |
 | `quant_math.py` | 期权微观、强平堆积、跨标的 Beta/残差/RS 排名与结构锚点纯计算（由 `okx_quant_factors.py` 再导出） | 无 |
 | `venue_derivatives.py` | Gate V4 / Binance USDⓈ-M 公开衍生品快照适配器 | 无（转调 `market_data_service`） |
 | `cross_venue_funding.py` | 免密跨所永续资金费率与基差参考信号（不触碰下单/账户凭证） | 无 |

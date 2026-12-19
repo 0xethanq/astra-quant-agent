@@ -70,10 +70,11 @@ class AuthRoutesTest(unittest.TestCase):
 
     # ── GET /auth/status ──────────────────────────────────
     def test_status_reports_initialized_and_fixed_session_window(self):
+        from astra_backend.admin_auth import SESSION_SECONDS
         self.store.has_users.return_value = True
         self.assertEqual(A.admin_auth_status(),
                          {"initialized": True, "mode": "account-password",
-                          "session_hours": 12})
+                          "session_hours": SESSION_SECONDS // 3600})
         self.store.has_users.return_value = False
         self.assertIs(A.admin_auth_status()["initialized"], False)
 
@@ -82,7 +83,8 @@ class AuthRoutesTest(unittest.TestCase):
         self.store.has_users.return_value = False
         self.store.create_user.return_value = {"username": "admin", "role": "superadmin"}
         self.store.login.return_value = {"user": {"username": "admin"}, "session": "tok_init"}
-        out = A.admin_auth_init(mock.Mock(), AdminLoginRequest(username="admin", password="password123A"))
+        loopback_req = mock.Mock(client=mock.Mock(host="127.0.0.1"), headers={})
+        out = A.admin_auth_init(loopback_req, AdminLoginRequest(username="admin", password="password123A"))
         self.assertEqual(out["session"], "tok_init")
         self.store.create_user.assert_called_once_with("admin", "password123A", role="superadmin")
 

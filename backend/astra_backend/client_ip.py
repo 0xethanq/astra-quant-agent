@@ -16,15 +16,19 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 from typing import Any
+import logging
+
+from astra_backend.config import env_str
+
+_logger = logging.getLogger(__name__)
 
 _DEFAULT_TRUSTED = "127.0.0.0/8,::1/128"
 _MAX_LEN = 64
 
 
 def _trusted_networks() -> list[Any]:
-    raw = os.getenv("ASTRA_TRUSTED_PROXIES", "").strip() or _DEFAULT_TRUSTED
+    raw = env_str("ASTRA_TRUSTED_PROXIES", "").strip() or _DEFAULT_TRUSTED
     nets: list[Any] = []
     for chunk in raw.split(","):
         chunk = chunk.strip()
@@ -32,7 +36,8 @@ def _trusted_networks() -> list[Any]:
             continue
         try:
             nets.append(ipaddress.ip_network(chunk, strict=False))
-        except ValueError:
+        except ValueError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     return nets
 

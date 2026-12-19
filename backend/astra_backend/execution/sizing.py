@@ -6,12 +6,17 @@ from typing import Optional
 
 from scripts import risk_constants as rc
 from scripts.risk_constants import (
-    # 这两条 min 口径曾在本文件与 ai_factor_trader 各存一份拷贝，
-    # 而提示词构建器根本没做 min()（模型看到 1496.82U/日亏 −249.47U，引擎实际 600U/−150U）。
-    # 现统一从 risk_constants 复用同一函数对象，任何改动全链路同步。
     effective_daily_loss_limit,
     effective_single_asset_margin,
 )
+
+__all__ = [
+    "effective_daily_loss_limit",
+    "effective_risk_per_trade",
+    "effective_single_asset_margin",
+    "max_size_within_margin",
+    "quantize_size",
+]
 
 
 def effective_risk_per_trade(pool_risk_usd: float = 0.0, usdt_available: Optional[float] = None) -> float:

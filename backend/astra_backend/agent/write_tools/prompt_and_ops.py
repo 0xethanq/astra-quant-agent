@@ -3,12 +3,9 @@ from __future__ import annotations
 
 import copy
 import difflib
-import json
-import re
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
-from astra_backend import dependencies as deps
 
 
 def _item_id() -> str:

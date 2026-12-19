@@ -48,9 +48,9 @@ def calc_atr(candles: List[List[Any]], period: int = 14) -> float:
     trs = []
     for i in range(1, len(candles)):
         h = float(candles[i][2])
-        l = float(candles[i][3])
+        low_px = float(candles[i][3])
         prev_c = float(candles[i - 1][4])
-        tr = max(h - l, abs(h - prev_c), abs(l - prev_c))
+        tr = max(h - low_px, abs(h - prev_c), abs(low_px - prev_c))
         trs.append(tr)
     if not trs:
         return 0.0

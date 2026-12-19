@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
+import logging
+_logger = logging.getLogger(__name__)
 
 try:
     from scripts.risk_constants import SCALE_OUT_TRIGGER_ATR
@@ -46,8 +48,8 @@ def compute_tp1(entry_px: Any, atr: Any, is_long: bool, prec: int = 2,
             if sl > 0 and r_val > 0:
                 r_dist = r_val
                 threshold = max(threshold, r_dist)
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     p = int(prec or 2)
     if tp2_px is not None:
@@ -88,8 +90,8 @@ def freeze_tp1(tracker: Dict[str, Any], *, entry_px: Any, atr: Any, is_long: boo
             value = float(existing)
             if value > 0:
                 return value
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     value = compute_tp1(
         entry_px, atr, is_long, prec,
         multiple=multiple, initial_stop_px=initial_stop_px, tp2_px=tp2_px,

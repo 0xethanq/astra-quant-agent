@@ -19,6 +19,12 @@ Fully Re-architected in v7.2.2 with Full Account Awareness:
 
 from __future__ import annotations
 
+from astra_backend.logging_setup import get_stdout_logger
+import logging
+_logger = logging.getLogger(__name__)
+
+_out_log = get_stdout_logger(__name__)
+
 from astra_backend.council.debate import (
     _call_single_trader_critique as _core__call_single_trader_critique,
     _call_single_trader as _core__call_single_trader,
@@ -124,9 +130,13 @@ def load_council_config() -> Dict[str, Any]:
             stamp = datetime.now(_BJ).strftime("%Y%m%d_%H%M%S")
             rescue = DATA_DIR / f"council_config_corrupt_{stamp}.json"
             rescue.write_bytes(COUNCIL_CONFIG_FILE.read_bytes())
-            print(f"[council] 委员会配置不可用（{corrupt_reason}），已备份为 {rescue.name} 并重建工厂默认", flush=True)
+            _out_log.warning(
+                "[council] 委员会配置不可用（%s），已备份为 %s 并重建工厂默认",
+                corrupt_reason,
+                rescue.name,
+            )
         except OSError as exc:
-            print(f"[council] 委员会配置不可用且备份失败：{exc}", flush=True)
+            _out_log.warning("[council] 委员会配置不可用且备份失败：%s", exc)
 
     default_config: Dict[str, Any] = {
         "enabled": False,
@@ -272,8 +282,8 @@ def _backup_council_config() -> str:
     for stale in sorted(DATA_DIR.glob("council_config_backup_*.json"))[:-10]:
         try:
             stale.unlink()
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     return dst.name
 
 @_locked_council

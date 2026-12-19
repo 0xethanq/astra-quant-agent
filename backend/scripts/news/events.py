@@ -6,15 +6,18 @@ from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
 import sqlite3
 import time
 from urllib.parse import urlsplit
 
+from astra_backend.config import env_str
 from astra_backend.exchanges.base import canonical_base
+from astra_backend.sqlite_kit import open_sqlite
 from astra_backend.trading_settings import config_path
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 HOUR = 3_600_000
@@ -85,8 +88,8 @@ def source_time_ms(value: object) -> int | None:
             stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
             if stamp.tzinfo is not None:
                 return int(stamp.timestamp() * 1000)
-        except (ValueError, OverflowError):
-            pass
+        except (ValueError, OverflowError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     return None
 
 
@@ -162,7 +165,7 @@ CREATE TABLE IF NOT EXISTS news_sources (
 
 class NewsEventStore:
     def __init__(self, path: Path | None = None) -> None:
-        shared = os.getenv("ASTRA_NEWS_EVENT_DIR", "").strip()
+        shared = env_str("ASTRA_NEWS_EVENT_DIR").strip()
         self.path = path or (
             Path(shared) / "news_events.db" if shared else config_path(ROOT).with_name("news_events.db")
         )
@@ -173,7 +176,9 @@ class NewsEventStore:
         uri = self.path.resolve().as_uri()
         conn = sqlite3.connect(uri + ("?mode=rwc" if write else "?mode=ro"), uri=True, timeout=5)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000;")
         if write:
+            conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(_SCHEMA)
         return conn
 
@@ -350,8 +355,13 @@ class NewsEventStore:
     def source_health(self) -> list[dict]:
         if not self.path.is_file():
             return []
-        with closing(self._connect()) as conn:
-            return [dict(row) for row in conn.execute("SELECT * FROM news_sources ORDER BY source")]
+        with open_sqlite(self.path, timeout=5.0, readonly=True) as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT source, status, updated_ms, last_message_ms FROM news_sources ORDER BY source"
+                )
+            ]
 
     def mark_source(self, source: str, status: str, *, received: bool = False) -> None:
         at = now_ms()
@@ -372,7 +382,7 @@ def assets_for_instruments(instruments: list[dict]) -> set[str]:
 
 
 def live_news_events(as_of_ms: int, packages: list[dict], venue: str, account: str | None = None) -> list[dict]:
-    pinned = tuple(int(ref) for ref in os.getenv("ASTRA_NEWS_WAKE_REVISIONS", "").split(",") if ref.isdecimal())
+    pinned = tuple(int(ref) for ref in env_str("ASTRA_NEWS_WAKE_REVISIONS").split(",") if ref.isdecimal())
     if account is None:
         try:
             from astra_backend.strategy_workbench import account_key

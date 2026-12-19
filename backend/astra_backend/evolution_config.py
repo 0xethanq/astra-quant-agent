@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 import tempfile
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 from .config import ROOT
@@ -92,8 +94,8 @@ def save_evolution_config(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             t = float(payload["thinking_timeout"])
             updated["thinking_timeout"] = max(MIN_TIMEOUT, min(MAX_TIMEOUT, t))
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     if "analysis_depth" in payload:
         depth = str(payload["analysis_depth"] or "").strip().lower()
@@ -107,8 +109,8 @@ def save_evolution_config(payload: dict[str, Any]) -> dict[str, Any]:
         updated["start_time"] = st
         try:
             update_evolution_start_time(st)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to sync evolution_start_time to baseline: %s", exc)
 
     updated["updated_at"] = datetime.now(get_business_timezone()).isoformat(sep=" ", timespec="seconds")
 

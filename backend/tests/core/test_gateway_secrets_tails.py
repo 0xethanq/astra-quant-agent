@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -57,6 +59,24 @@ class GatewaySecretsTailsTests(unittest.TestCase):
             self.assertEqual(st["count"], 1)
             self.assertEqual(st["keys"], ["OKX_DEMO_API_KEY"])
             self.assertEqual(st["source_priority"], "encrypted-store-over-env")
+
+    def test_cleanup_orphan_temps_removes_only_stale_siblings(self):
+        stale = self.tmp_path / f".{self.store_file.name}-stale1"
+        fresh = self.tmp_path / f".{self.store_file.name}-fresh1"
+        unrelated = self.tmp_path / ".other_file-123"
+        stale.write_bytes(b"old")
+        fresh.write_bytes(b"new")
+        unrelated.write_bytes(b"keep")
+        old_ts = time.time() - 600
+        os.utime(stale, (old_ts, old_ts))
+
+        with patch.object(sec_mod, "KEY_FILE", self.key_file), \
+             patch.object(sec_mod, "STORE_FILE", self.store_file):
+            sec_mod.save_secrets({"OKX_DEMO_API_KEY": "clean_key"})
+
+        self.assertFalse(stale.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(unrelated.exists())
 
 
 if __name__ == "__main__":

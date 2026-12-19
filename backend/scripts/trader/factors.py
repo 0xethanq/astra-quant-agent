@@ -20,6 +20,7 @@ from astra_backend.execution import (
     effective_risk_per_trade,
     quantize_size,
 )
+from astra_backend.config import env_str
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.math_utils import safe_float
 from scripts.factors.range_repricing import build_range_setup, closed_range_bars
@@ -419,9 +420,9 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
     try:
         _fl_mod = sys.modules.get("scripts.factor_library")
         _fl_path = getattr(_fl_mod, "FACTOR_LIB_CACHE_FILE", None) if _fl_mod is not None else None
-        if not _fl_path and (os.environ.get("ASTRA_DATA_DIR") or ("pytest" not in sys.modules and "unittest" not in sys.modules)):
+        if not _fl_path and (env_str("ASTRA_DATA_DIR") or ("pytest" not in sys.modules and "unittest" not in sys.modules)):
             _fl_path = os.path.join(
-                os.environ.get("ASTRA_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data"),
+                env_str("ASTRA_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data"),
                 "factor_library_snapshot.json",
             )
         if _fl_path and os.path.exists(_fl_path):
@@ -457,7 +458,8 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
                         if _rs:
                             f["relative_strength"] = dict(_rs)
                         break
-    except Exception:
-        pass
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Failed to enrich relative strength / macro factor context: %s", exc)
 
     return f

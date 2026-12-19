@@ -4,10 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from html import escape
 import json
-import os
 import re
 from fastapi.responses import HTMLResponse, Response
 
+from astra_backend.config import env_str
 from astra_backend.editions import active_repo_url, active_site_url, get_edition
 from astra_backend.i18n import normalize_locale, resolve_locale
 from astra_backend.version import APP_NAME, APP_SITE
@@ -152,7 +152,7 @@ def _resolve_seo_locale(
             return explicit
     if accept_language and accept_language.strip():
         return resolve_locale(accept_language=accept_language)
-    if os.environ.get("ASTRA_LOCALE"):
+    if env_str("ASTRA_LOCALE"):
         return resolve_locale()
     lang_match = _HTML_LANG_RE.search(html)
     if lang_match and lang_match.group(2).strip().lower().startswith("zh"):

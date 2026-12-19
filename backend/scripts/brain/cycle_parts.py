@@ -137,8 +137,10 @@ def _calculate_scale_out_tp(entry_price, action, atr, precision=2):
             return round(ep + trigger_threshold, int(precision or 2))
         elif "SELL" in act or "SHORT" in act:
             return round(ep - trigger_threshold, int(precision or 2))
-    except Exception:
-        pass
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).debug("Skipped compute_scale_out_trigger_price fallback: %s", exc)
     return None
 
 

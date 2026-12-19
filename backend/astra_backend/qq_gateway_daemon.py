@@ -14,12 +14,13 @@ import datetime
 import json
 import os
 import signal
-import sys
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
+import logging
+_logger = logging.getLogger(__name__)
 
 try:
     import fcntl
@@ -28,11 +29,14 @@ except ImportError:  # pragma: no cover - Windows
 
 import websockets
 
+from astra_backend.logging_setup import get_stdout_logger
+
 _BJ = datetime.timezone(datetime.timedelta(hours=8))
+_out_log = get_stdout_logger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG_FILE = ROOT / "logs" / "qq_gateway.log"
-QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"
+QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"  # noqa: S105 - public OAuth endpoint URL
 QQ_API_BASE = "https://api.sgroup.qq.com"
 RUNNING = True
 
@@ -66,8 +70,8 @@ def acquire_single_instance_lock() -> bool:
         os.lseek(fd, 0, os.SEEK_SET)
         os.ftruncate(fd, 0)
         os.write(fd, f"{os.getpid()}\n".encode())
-    except OSError:
-        pass
+    except OSError as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     _LOCK_FD = fd
     return True
 
@@ -76,7 +80,7 @@ def log(msg: str) -> None:
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     ts = datetime.datetime.now(_BJ).isoformat(sep=" ", timespec="seconds")
     line = f"[{ts}] {msg}"
-    print(line, flush=True)
+    _out_log.info("%s", line)
     with LOG_FILE.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
 
@@ -260,8 +264,8 @@ async def _run_session():
                                 elif content in ("ping", "Ping", "测试", "test"):
                                     _send_ack(token, str(openid).strip(), "【AstraQuant】🏓 Pong! 机器人通信链路正常。")
 
-                    except asyncio.TimeoutError:
-                        pass
+                    except asyncio.TimeoutError as exc:
+                        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
                     # Heartbeat
                     if time.time() >= next_heartbeat:
@@ -281,7 +285,7 @@ async def _run_session():
 def main():
     if not acquire_single_instance_lock():
         # 已有存活实例持有该 AppID 的网关长连接，静默让位（不打扰主日志）
-        print(f"[qq_gateway_daemon] 已有实例在运行（{LOCK_FILE}），本进程退出。", flush=True)
+        _out_log.info("[qq_gateway_daemon] 已有实例在运行（%s），本进程退出。", LOCK_FILE)
         return
     signal.signal(signal.SIGTERM, stop_handler)
     signal.signal(signal.SIGINT, stop_handler)

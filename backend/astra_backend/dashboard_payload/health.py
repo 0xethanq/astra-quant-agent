@@ -1,13 +1,14 @@
 """AI 健康度、交易心法渲染与行情/健康快照装配（路径常量由调用方注入）。"""
 from __future__ import annotations
 
-import datetime
 import json
+import logging
 import os
 import time
 
 __all__ = ["load_trading_memory_md", "_memory_freshness_note",
            "build_ai_health", "_load_cross_venue_data"]
+_logger = logging.getLogger(__name__)
 
 
 def load_trading_memory_md(memory_file: str | os.PathLike[str], data_dir: str | os.PathLike[str], ) -> str:
@@ -77,15 +78,15 @@ def build_ai_health(data_dir: str | os.PathLike[str], ai_history_list):
             _ts = [int(v.get("timestamp") or 0) for v in _dec.values() if isinstance(v, dict)]
             if _ts:
                 out["decision_age_seconds"] = max(0, int(time.time() - max(_ts)))
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        _logger.debug("Failed to read ai_brain_decisions in build_ai_health: %s", exc)
     try:
         with open(os.path.join(data_dir, "council_config.json"), "r", encoding="utf-8") as f:
             _cc = json.load(f)
         out["council_enabled"] = bool(_cc.get("enabled"))
         out["council_timeout"] = _cc.get("timeout_seconds")
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError) as exc:
+        _logger.debug("Failed to read council_config in build_ai_health: %s", exc)
     if ai_history_list:
         out["last_cycle_time"] = ai_history_list[0].get("time")
         _cs = ai_history_list[0].get("council_status")
@@ -109,8 +110,8 @@ def _load_cross_venue_data(data_dir: str | os.PathLike[str], decisions_file: str
             symbols = raw.get("symbols")
             if isinstance(symbols, dict):
                 sym_rows = {str(k).upper(): v for k, v in symbols.items() if isinstance(v, dict)}
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        _logger.debug("Failed to read venue_health.json: %s", exc)
     out["symbols"] = sym_rows
 
     # 决策缓存侧素材：asset -> okx_last
@@ -127,8 +128,8 @@ def _load_cross_venue_data(data_dir: str | os.PathLike[str], decisions_file: str
                     continue
                 rt = entry.get("raw_ticker")
                 src[asset] = {"okx_last": (rt.get("last") if isinstance(rt, dict) else None) or ""}
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        _logger.debug("Failed to read decisions_file in _load_cross_venue_data: %s", exc)
 
     for asset in src.keys() | sym_rows.keys():
         sym = sym_rows.get(asset) or {}

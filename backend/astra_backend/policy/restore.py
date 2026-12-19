@@ -13,6 +13,7 @@ from astra_backend.policy.fingerprints import canonical_package_projection, pack
 from astra_backend.policy.io import _atomic_write_json
 from astra_backend.policy.paths import ARCHIVE_DIR
 from astra_backend.policy.schema import _PACKAGE_UNITS
+_logger = logging.getLogger(__name__)
 
 logger = logging.getLogger(__name__)
 
@@ -167,8 +168,8 @@ def restore_archived_policy(resolve_archive_file: Callable[..., Path], root: Pat
             if sys_path_added and scripts_dir in sys.path:
                 try:
                     sys.path.remove(scripts_dir)
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     try:
         _apply_package(pkg_payload)

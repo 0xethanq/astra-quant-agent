@@ -20,12 +20,16 @@ if str(_PROJECT_ROOT) not in sys.path:
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
+from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.math_utils import safe_float as _shared_safe_float
 
 import json
+import logging
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 import time
 from datetime import datetime, timedelta, timezone
-import subprocess
 import urllib.request
 from typing import Dict, Any, List, Optional
 
@@ -47,7 +51,7 @@ DATA_DIR = os.environ.get("ASTRA_DATA_DIR") or os.path.join(WORKSPACE_DIR, "data
 FACTOR_LIB_CACHE_FILE = os.path.join(DATA_DIR, "factor_library_snapshot.json")
 
 from scripts.instrument_pool import load_instruments
-from scripts.market_data_service import fetch_orderbook_depth, fetch_indicators_batch, fetch_ticker, fetch_tickers_bulk, fetch_funding_rate, fetch_candles
+from scripts.market_data_service import fetch_orderbook_depth, fetch_indicators_batch, fetch_ticker, fetch_tickers_bulk, fetch_candles
 
 _ORIG_FETCH_INDICATORS_BATCH = fetch_indicators_batch
 TARGET_INSTRUMENTS = load_instruments()
@@ -129,11 +133,14 @@ def compute_instrument_factors(
             closes_15m, _h15, _l15, _v15 = compute_15m_indicators(
                 raw_candles[:24], factors, safe_float=safe_float)
         else:
-            print(f"[Factor] ⚠️ {inst_id} 15m K线获取不足15根（www/aws/CLI 三级容灾均未取回），15M 因子降级缺省")
+            _out_log.warning(
+                "[Factor] ⚠️ %s 15m K线获取不足15根（www/aws/CLI 三级容灾均未取回），15M 因子降级缺省",
+                inst_id,
+            )
             # ★「不许假数据」：降级缺省 ≠ 留着默认值（rsi_14=50.0 会被打分读成中性偏多加 15 分）
             mark_15m_missing(factors)
     except Exception as exc:
-        print(f"[Factor] ⚠️ {inst_id} 15m K线处理异常: {exc}")
+        _out_log.warning("[Factor] ⚠️ %s 15m K线处理异常: %s", inst_id, exc)
         mark_15m_missing(factors)
 
     # 4. 1H Candles -> 1H ATR（+ T4 动量源序列，自动剔除未收盘 confirm="0" 跳动 K 线）
@@ -171,9 +178,12 @@ def compute_instrument_factors(
                 if factors["price"] > 0:
                     factors["volatility_channel"]["atr_1h_pct"] = round(atr_1h / factors["price"] * 100, 2)
         else:
-            print(f"[Factor] ⚠️ {inst_id} 1H K线获取不足15根（www/aws/CLI 三级容灾均未取回），1H ATR 字段降级缺省")
+            _out_log.warning(
+                "[Factor] ⚠️ %s 1H K线获取不足15根（www/aws/CLI 三级容灾均未取回），1H ATR 字段降级缺省",
+                inst_id,
+            )
     except Exception as exc:
-        print(f"[Factor] ⚠️ {inst_id} 1H K线处理异常: {exc}")
+        _out_log.warning("[Factor] ⚠️ %s 1H K线处理异常: %s", inst_id, exc)
 
     # 5. OKX Official Indicators (ADX, KDJ, BBWidth, CMF) via 1 single batch REST call (zero Node CLI fork)
     # 先置为缺失占位，仅在指标接口成功返回时写入有效数值
@@ -194,8 +204,8 @@ def compute_instrument_factors(
             factors["volatility_channel"]["bb_width_1h"] = safe_float(inds["BBWIDTH"].get("bbWidth"))
         if "CMF" in inds:
             factors["volume_money_flow"]["cmf_1h"] = safe_float(inds["CMF"].get("cmf"))
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("OKX official indicators batch unavailable for %s: %s", inst_id, exc)
 
     # =========================================================================
     # 6. OKX 7 梯队量化因子（公开 REST 采集 + T3/T4 本地计算，失败显式降级）
@@ -243,8 +253,8 @@ def compute_instrument_factors(
                 macro_4h = qf.classify_4h_macro_regime(closes_4h)
                 if macro_4h is not None:
                     factors["trend_momentum"]["macro_4h_regime"] = macro_4h
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("4H macro regime fallback for %s: %s", inst_id, exc)
 
     trend_hint = macro_4h or ("BULL" if factors["chg24h"] > 0 else ("BEAR" if factors["chg24h"] < 0 else "CHOP"))
 
@@ -271,8 +281,8 @@ def compute_instrument_factors(
                                          price=factors["price"])
         else:
             qf.mark_volume_profile_missing(factors)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Volume profile tier skipped for %s: %s", inst_id, exc)
 
     # --- T1 盘口微观结构（OBI / Top5/Top20 深度比 / 有效点差 bps）---
     qf.apply_microstructure_tier(factors, depth=depth_data, price=factors["price"])
@@ -432,8 +442,8 @@ def compute_instrument_factors(
                 sp_bps = qf.compute_spot_perp_basis_bps(factors["price"], idx_px)
                 if sp_bps is not None:
                     rs_blk["perp_spot_basis_bps"] = sp_bps
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.debug("Spot-perp basis lookup failed for %s: %s", ccy, exc)
 
     # 结构位锚定信息（EMA21/55/200、摆动高低、近3根闭合摘要、候选止损止盈参考区间）
     try:
@@ -452,8 +462,8 @@ def compute_instrument_factors(
         )
         if anchors:
             factors["structural_anchors"] = anchors
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Structural anchors computation skipped for %s: %s", inst_id, exc)
 
     # 4 态体制分类与复合 alpha 打分（-100~+100）
     classify_market_regime(factors)
@@ -487,7 +497,7 @@ def update_factor_library() -> Dict[str, Any]:
                 from factors.smart_money import fetch_smart_money_pool
             smart_money_pool = fetch_smart_money_pool(instruments)
         except Exception as e:
-            print(f"[Factor Library] SmartMoney pool fetch fallback: {e}")
+            _out_log.warning("[Factor Library] SmartMoney pool fetch fallback: %s", e)
             smart_money_pool = {}
 
     bulk_tickers: Dict[str, Dict[str, Any]] = {}
@@ -517,8 +527,8 @@ def update_factor_library() -> Dict[str, Any]:
         if _qf is not None:
             try:
                 _qf.flush_disk_cache()
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.debug("Factor library disk cache flush skipped: %s", exc)
 
     # 3. 横截面 BTC Beta 残差动量 + RS 排名 + 宏观风险叠加，随后重新计算综合打分
     if results:
@@ -530,7 +540,7 @@ def update_factor_library() -> Dict[str, Any]:
                 classify_market_regime(_inst_f)
                 score_composite_alpha(_inst_f)
         except Exception as e:
-            print(f"[Factor Library] Cross-sectional RS rank warning: {e}")
+            _out_log.warning("[Factor Library] Cross-sectional RS rank warning: %s", e)
 
     snapshot = {
         "timestamp": int(time.time()),
@@ -546,12 +556,21 @@ def update_factor_library() -> Dict[str, Any]:
             json.dump(snapshot, f, ensure_ascii=False, indent=2)
         os.replace(tmp_file, FACTOR_LIB_CACHE_FILE)
     except Exception as e:
-        print(f"[Factor Library] Cache write error: {e}")
+        _out_log.warning("[Factor Library] Cache write error: %s", e)
 
     return snapshot
 
 if __name__ == "__main__":
     snap = update_factor_library()
-    print(f"✅ Factor Library Engine Snapshot Complete at {snap['time_str']}:")
+    _out_log.info("✅ Factor Library Engine Snapshot Complete at %s:", snap["time_str"])
     for inst in snap["instruments"]:
-        print(f"[{inst['name']}] Alpha Score: {inst['composite_alpha_score']:+5.1f} | Signal: {inst['signal_recommendation']:10} | ADX: {inst['trend_momentum']['adx_1h']} | SM Long: {inst['smart_money_derivatives']['weighted_long_pct']}% | CMF: {inst['volume_money_flow']['cmf_1h']} | Depth: {inst['microstructure']['bid_ask_depth_ratio']}")
+        _out_log.info(
+            "[%s] Alpha Score: %+5.1f | Signal: %-10s | ADX: %s | SM Long: %s%% | CMF: %s | Depth: %s",
+            inst["name"],
+            inst["composite_alpha_score"],
+            inst["signal_recommendation"],
+            inst["trend_momentum"]["adx_1h"],
+            inst["smart_money_derivatives"]["weighted_long_pct"],
+            inst["volume_money_flow"]["cmf_1h"],
+            inst["microstructure"]["bid_ask_depth_ratio"],
+        )

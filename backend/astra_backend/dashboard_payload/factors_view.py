@@ -4,12 +4,12 @@
 """
 from __future__ import annotations
 
-import json
-import os
+import logging
+
+_logger = logging.getLogger(__name__)
 
 from astra_backend.dashboard_payload.factors import funding_rate_text
 from astra_backend.dashboard_payload.readers import read_json
-from astra_backend.time_utils import beijing_text
 from scripts.instrument_pool import load_instruments
 
 __all__ = ["build_factors_list"]
@@ -29,8 +29,8 @@ def build_factors_list(decisions_file, state_file, factor_file, positions, times
         for ins in state_data.get("instruments", []):
             if isinstance(ins, dict) and ins.get("instId"):
                 inst_state_map[ins["instId"]] = ins
-    except Exception:
-        pass
+    except (AttributeError, TypeError) as exc:
+        _logger.debug("Invalid trading_state structure in factors_view: %s", exc)
 
     factor_lib_map = {}
     lib_data = read_json(factor_file, {})
@@ -38,8 +38,8 @@ def build_factors_list(decisions_file, state_file, factor_file, positions, times
         for item in lib_data.get("instruments", []):
             if isinstance(item, dict) and item.get("instId"):
                 factor_lib_map[item["instId"]] = item
-    except Exception:
-        pass
+    except (AttributeError, TypeError) as exc:
+        _logger.debug("Invalid factor_library structure in factors_view: %s", exc)
 
     for target in active_pool:
         inst_id = target.get("instId")

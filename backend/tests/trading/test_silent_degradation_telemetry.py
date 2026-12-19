@@ -297,14 +297,17 @@ class CycleDisclosureSummaryTest(unittest.TestCase):
                 self.assertTrue(line.startswith("[周期披露] "), line)
 
     def test_facade_prints_the_summary_every_cycle(self):
-        """源码钉：汇总必须在周期收尾被打印（否则整条纪律只是"有个函数没人调"）。"""
+        """源码钉：汇总必须在周期收尾被记录并落盘（否则整条纪律只是"有个函数没人调"）。"""
         from pathlib import Path
-        src = (Path(__file__).resolve().parents[2] / "scripts" / "ai_factor_trader.py"
-               ).read_text(encoding="utf-8")
-        self.assertIn("print(cycle_disclosure_summary(", src)
-        # 同一份载荷还要**落盘**给后端 /metrics（有函数没人调 = 纪律落空）
-        self.assertIn("write_cycle_disclosure_snapshot(", src)
-        self.assertIn("path=CYCLE_DISCLOSURE_FILE", src)
+        trader_dir = Path(__file__).resolve().parents[2] / "scripts"
+        src = (trader_dir / "ai_factor_trader.py").read_text(encoding="utf-8")
+        snap_src = (trader_dir / "trader" / "state_snapshot.py").read_text(encoding="utf-8")
+        self.assertIn("_emit_cycle_disclosure(", src)
+        self.assertIn("summary_fn=cycle_disclosure_summary", src)
+        self.assertIn("write_snapshot_fn=write_cycle_disclosure_snapshot", src)
+        self.assertIn("disclosure_file=CYCLE_DISCLOSURE_FILE", src)
+        self.assertIn("_out_log.info(\"%s\", summary_fn(disc))", snap_src)
+        self.assertIn("write_snapshot_fn(path=disclosure_file", snap_src)
         for kw in ("broken_venues=_BROKEN_VENUES", "entries_blocked=entries_blocked",
                    "shape_violations=_shape_violations"):
             with self.subTest(arg=kw):

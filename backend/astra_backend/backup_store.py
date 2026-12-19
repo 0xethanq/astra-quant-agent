@@ -4,13 +4,13 @@ import copy
 import json
 import os
 import re
-import sys
 import tempfile
 import uuid
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from astra_backend.config import env_str
+from astra_backend.logging_setup import get_stderr_logger
 from astra_backend.time_utils import (
     BJ_TZ as _CORE_BJ_TZ,
     get_business_timezone_name,
@@ -197,8 +197,8 @@ def load_backup_config() -> dict[str, Any]:
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         # 文件存在但读不出/解不开 → 损坏，写面熔断
         _LOAD_WAS_CORRUPT = True
-        print(f"[backup_store] CRITICAL backup_methods.json 损坏不可读（任务保存已熔断，"
-              f"防止以默认档覆盖既有任务与凭证引用）: {exc}", file=sys.stderr)
+        print_msg = f"[backup_store] CRITICAL backup_methods.json 损坏不可读（任务保存已熔断，防止以默认档覆盖既有任务与凭证引用）: {exc}"
+        get_stderr_logger(__name__).critical(print_msg)
         return _default()
 
 
@@ -271,7 +271,7 @@ def validate_backup_job(job: dict[str, Any], raise_error: bool = False) -> dict[
                 errors.append(f"{target.get('label') or target.get('type')} 凭证未完整配置：{', '.join(missing)}")
             if target.get("type") == "baidu" and target.get("auth_mode") == "bypy" and not (Path.home() / ".bypy").exists():
                 errors.append("百度 ByPy 尚未在当前运行用户下授权")
-    if enc.get("enabled") and not os.getenv(str(enc.get("key_env") or "")):
+    if enc.get("enabled") and not env_str(str(enc.get("key_env") or "")):
         warnings.append("加密密钥环境变量尚未配置，任务运行时将 Fail-Closed")
     result = {"valid": not errors, "errors": list(dict.fromkeys(errors)), "warnings": warnings}
     if raise_error and errors:

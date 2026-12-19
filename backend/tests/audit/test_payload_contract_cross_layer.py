@@ -60,7 +60,7 @@ def declared_fields() -> list:
 
 
 #: 载荷对象的变量名（装配后仍会被追加字段）
-PAYLOAD_VARS = {"CACHE_DATA", "stale", "payload", "out", "data"}
+PAYLOAD_VARS = {"CACHE_DATA", "stale", "payload", "out", "data", "new_data"}
 
 
 def emitted_root_keys() -> set:

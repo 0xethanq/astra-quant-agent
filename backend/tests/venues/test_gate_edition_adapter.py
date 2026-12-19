@@ -503,6 +503,21 @@ class GateEditionAdapterTests(unittest.TestCase):
         self.assertEqual(long_open["posSide"], "long")
         self.assertEqual(long_open["sz"], "5")
 
+    def test_gate_trading_mixin_helpers(self):
+        from astra_backend.exchanges._gate_trading_mixin import (
+            format_gate_order_text,
+            interpret_position_mode,
+        )
+
+        self.assertEqual(interpret_position_mode({"raw": {"position_mode": "dual_plus"}}), "dual_plus")
+        self.assertEqual(interpret_position_mode({"in_dual_mode": True}), "dual")
+        self.assertEqual(interpret_position_mode({"in_dual_mode": "false"}), "single")
+        self.assertEqual(interpret_position_mode(None), "unknown")
+        self.assertEqual(format_gate_order_text("t-abc_123"), "t-abc_123")
+        encoded = format_gate_order_text("very-long-client-order-id-with-extra-suffix-0123456789")
+        self.assertTrue(encoded.startswith("t-"))
+        self.assertLessEqual(len(encoded), 30)
+
 
 if __name__ == "__main__":
     unittest.main()

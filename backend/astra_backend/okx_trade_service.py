@@ -186,8 +186,8 @@ def verify_attached_protection(*, inst_id: str, expected_legs: list[dict[str, An
     """
     if str(main_order_state or "").lower() in ("canceled", "cancelled"):
         # 主单直接终态 canceled（含 post_only/mmp 拒单直达）时永不成交，附带算法单不会提交
-        return {"status": "UNPROTECTED", "legs": [{"kind": l.get("kind"), "state": "not_submitted",
-                "reason": "主单已终态 canceled，attachAlgoOrds 永不提交"} for l in expected_legs],
+        return {"status": "UNPROTECTED", "legs": [{"kind": leg.get("kind"), "state": "not_submitted",
+                "reason": "主单已终态 canceled，attachAlgoOrds 永不提交"} for leg in expected_legs],
                 "detail": "主单直接终态（canceled），附带保护从未提交——按未保护处理，不等待 live"}
     legs_out: list[dict[str, Any]] = []
     any_failed = any_pending = all_ok = False
@@ -262,7 +262,7 @@ def verify_attached_protection(*, inst_id: str, expected_legs: list[dict[str, An
                                  "reason": "回执无 failCode 但 pending 未见——attach 于完全成交后提交，"
                                            "可能尚未生效，须再回读；期间不得宣称受保护"})
                 any_pending = True
-    all_ok = all(l["state"] == "protected" for l in legs_out) and bool(legs_out)
+    all_ok = all(leg["state"] == "protected" for leg in legs_out) and bool(legs_out)
     if any_failed or any_shortfall or (str(main_order_state or "").lower() == "filled"
                                        and not any_pending and not all_ok):
         status = "UNPROTECTED"

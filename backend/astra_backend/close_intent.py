@@ -4,6 +4,8 @@ import secrets
 import threading
 import time
 from typing import Any
+import logging
+_logger = logging.getLogger(__name__)
 
 _INTENTS: dict[str, dict[str, Any]] = {}
 _LOCK = threading.Lock()
@@ -127,8 +129,8 @@ def venue_fast_close(venue: str, environment: str, token: str, confirmation: str
     try:
         if "pos_side" in inspect.signature(fast_close).parameters:
             kwargs["pos_side"] = want_side
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     raw = fast_close(sym, **kwargs)
     if isinstance(raw, dict) and raw.get("closed") is False:
         raise RuntimeError(f"平仓未受理：{raw.get('reason') or raw}")

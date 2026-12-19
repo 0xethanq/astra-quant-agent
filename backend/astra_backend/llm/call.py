@@ -2,7 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
+import logging
+
+from astra_backend.config import env_str
+from astra_backend.logging_setup import get_stdout_logger
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 import random
 import time
 import urllib.error
@@ -222,13 +228,13 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
     Returns: (content, reasoning_content, usage_dict, latency_ms)
     """
     runtime = get_active_runtime()
-    target_model = model or runtime.get("model") or os.getenv("LLM_MODEL") or ""
+    target_model = model or runtime.get("model") or env_str("LLM_MODEL") or ""
     if not target_model:
         raise RuntimeError(
             "LLM 模型未配置：请在后台「LLM Providers」选择模型，或在 .env 设置 LLM_MODEL。"
             "系统不再内置任何默认模型名，避免界面谎报当前实际使用的模型。"
         )
-    target_url = base_url or runtime.get("base_url") or os.getenv("LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
+    target_url = base_url or runtime.get("base_url") or env_str("LLM_BASE_URL") or env_str("OPENAI_BASE_URL") or "https://api.openai.com/v1"
     target_key = api_key if api_key is not None else runtime.get("api_key", "")
     target_format = api_format or runtime.get("api_format") or _detect_api_format(target_url, target_model)
     target_effort = reasoning_effort or runtime.get("reasoning_effort") or "high"
@@ -317,9 +323,14 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
                 record_runtime_outcome(cand_id, ok=True)
                 if cand_idx > 0 or active_candidates is not candidates:
                     if cand["model"] != primary["model"]:
-                        print(
-                            f"[LLM Failover] ✅ 主模型 {primary['model']} 请求失败，已回退至模型 {cand['model']}"
-                            f"（{cand.get('provider_name') or '备用'} · 第 {cand_idx + 1}/{len(active_candidates)} 个候选 · 本模型第 {attempt + 1} 次尝试）"
+                        _out_log.info(
+                            "[LLM Failover] ✅ 主模型 %s 请求失败，已回退至模型 %s（%s · 第 %s/%s 个候选 · 本模型第 %s 次尝试）",
+                            primary["model"],
+                            cand["model"],
+                            cand.get("provider_name") or "备用",
+                            cand_idx + 1,
+                            len(active_candidates),
+                            attempt + 1,
                         )
                         on_failover({
                             "type": "fallback_hit",
@@ -501,8 +512,8 @@ def test_llm_connection(reload_config: Callable[[], Dict[str, Any]],
         err_body = ""
         try:
             err_body = exc.read().decode("utf-8", errors="replace")
-        except Exception:
-            pass
+        except Exception as read_exc:
+            _logger.debug("Failed to read HTTP error body in connection test: %s", read_exc)
 
         # Adaptive fallback retry
         is_param_conflict = any(kw in err_body.lower() for kw in [
@@ -529,14 +540,14 @@ def test_llm_connection(reload_config: Callable[[], Dict[str, Any]],
                         "warning": f"上游服务拒绝了参数 ({err_body[:80]}…)，系统已自适应去除冲突参数并测试成功",
                         "compatibility_note": "模型不支持自定义 reasoning_effort 或 temperature 参数；实际调用将自动去除",
                     }
-            except Exception:
-                pass
+            except Exception as fb_exc:
+                _logger.debug("Adaptive fallback LLM test also failed: %s", fb_exc)
 
         rec = "请核对配置"
         if status_code == 401:
             rec = "API Key 认证失败，请检查密钥是否正确或是否已过期"
         elif status_code == 404:
-            rec = f"端点未找到 (404)，请检查 API 格式协议是否选对（如 Anthropic 需选 Claude Messages，OpenAI 选 Chat 或 Responses），以及 Base URL 路径是否正确"
+            rec = "端点未找到 (404)，请检查 API 格式协议是否选对（如 Anthropic 需选 Claude Messages，OpenAI 选 Chat 或 Responses），以及 Base URL 路径是否正确"
         elif status_code == 429:
             rec = "请求频次超限或账户配额/余额不足 (429 Rate Limit)"
         elif status_code in (500, 502, 503):

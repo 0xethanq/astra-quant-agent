@@ -66,3 +66,14 @@ def test_partial_exits_allocate_paid_fees_and_funding_once():
     assert sum(r["entry_fee"] for r in metrics.trades) == pytest.approx(.1)
     assert sum(r["funding_paid_usd"] for r in metrics.trades) == pytest.approx(-1.0)
     assert sum(r["net_pnl"] for r in metrics.trades) == pytest.approx(metrics.final_equity - metrics.initial_equity, abs=.005)
+
+
+def test_replay_subpackage_modules_are_importable_and_bound():
+    from astra_backend import strategy_replay
+    from astra_backend.replay import loader, metrics, planner, report, simulator
+
+    assert strategy_replay.ReplayRequest is loader.ReplayRequest
+    assert strategy_replay.build_orders_from_v2_plan is planner.build_orders_from_v2_plan
+    assert strategy_replay.compute_arm_comparison is metrics.compute_arm_comparison
+    assert strategy_replay._run_version is simulator._run_version
+    assert strategy_replay.run_strategy_replay is report.run_strategy_replay

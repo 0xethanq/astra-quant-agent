@@ -1,0 +1,263 @@
+"""Account risk override persistence, syncing, and cycle-scoped risk context for strategy_workbench."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import logging
+import threading
+from typing import Any, Mapping
+
+from astra_backend.config import env_snapshot, pop_env, set_env
+from astra_backend.file_locks import file_lock
+from astra_backend.policy.io import _atomic_write_json
+
+_logger = logging.getLogger(__name__)
+_RISK_APPLY_LOCK = threading.RLock()
+
+_VERSION_RISK_FIELD_MAP: tuple[tuple[str, str, type], ...] = (
+    ("ASTRA_MIN_RISK_REWARD", "min_rr", float),
+    ("ASTRA_MAX_RISK_REWARD", "max_rr", float),
+    ("ASTRA_MAX_PORTFOLIO_OPEN_RISK_R", "max_portfolio_open_r", float),
+    ("ASTRA_MAX_INITIAL_ENTRY_RISK_R", "max_initial_entry_r", float),
+    ("ASTRA_MAX_MARGIN_EQUITY_RATIO", "margin_ratio", float),
+    ("ASTRA_MAX_LEVERAGE", "leverage", float),
+    ("ASTRA_MAX_RISK_PER_TRADE_USDT", "risk_usdt", float),
+    ("ASTRA_MAX_CORRELATED_RISK_R", "max_correlated_r", float),
+)
+
+
+def _wb():
+    import astra_backend.strategy_workbench as wb
+    return wb
+
+
+def _coerce_risk_overrides(values: dict[str, Any]) -> dict[str, float | int]:
+    from astra_backend import risk_config
+
+    if not isinstance(values, dict):
+        raise ValueError("risk_overrides must be a mapping")
+    normalized = risk_config.normalize(values)
+    schema_by_key = {p["key"]: p for p in risk_config.schema().get("params") or []}
+    coerced: dict[str, float | int] = {}
+    for key, raw_val in normalized.items():
+        meta = schema_by_key.get(key, {})
+        coerced[key] = int(float(raw_val)) if meta.get("type") == "int" else float(raw_val)
+    return coerced
+
+
+def get_account_risk_overrides(account: str) -> dict[str, float | int]:
+    wb = _wb()
+    state = wb._read(wb._path())
+    raw = state["account_risk_overrides"].get(account) or {}
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def set_account_risk_overrides(
+    account: str,
+    overrides: dict[str, Any],
+    *,
+    replace: bool = False,
+) -> dict[str, float | int]:
+    if not isinstance(overrides, dict):
+        raise ValueError("overrides must be a mapping")
+    wb = _wb()
+    path = wb._path()
+    with file_lock(path):
+        state = wb._read(path)
+        current = {} if replace else dict(state["account_risk_overrides"].get(account) or {})
+        pending_updates: dict[str, Any] = {}
+        for key, value in overrides.items():
+            if value is None:
+                current.pop(key, None)
+            else:
+                pending_updates[key] = value
+        if pending_updates:
+            current.update(_coerce_risk_overrides(pending_updates))
+        if current:
+            state["account_risk_overrides"][account] = current
+        else:
+            state["account_risk_overrides"].pop(account, None)
+        _atomic_write_json(path, state)
+    return dict(current)
+
+
+def effective_risk_for_account(account: str, version: dict | None = None) -> dict[str, float | int]:
+    from astra_backend import risk_config
+
+    wb = _wb()
+    baseline = dict(risk_config.current_values())
+    ver = version if version is not None else wb.active_strategy(account)
+    stored = (ver or {}).get("risk_overrides") or {}
+    for overrides in (stored, wb.get_account_risk_overrides(account)):
+        if isinstance(overrides, dict):
+            baseline.update({key: value for key, value in overrides.items() if key in baseline})
+    return baseline
+
+
+def _sync_risk_consumers(rc_mod: Any) -> dict[tuple[Any, str], Any]:
+    """Sync module-level imported constants on active trader modules with reloaded ``rc_mod``."""
+    import sys
+
+    attr_names = (
+        "PORTFOLIO_RISK_BUDGET_USDT",
+        "MAX_TOTAL_EXPOSURE_USDT",
+        "MAX_CONCURRENT_POSITIONS_CAP",
+        "MAX_SAME_DIRECTION_POSITIONS",
+        "MAX_MARGIN_EQUITY_RATIO",
+        "SINGLE_ASSET_EQUITY_RATIO",
+        "MAX_SINGLE_ASSET_MARGIN",
+        "MIN_LEVERAGE",
+        "MAX_LEVERAGE",
+        "RISK_PER_TRADE_EQUITY_RATIO",
+        "MAX_RISK_PER_TRADE_USDT",
+        "MIN_RISK_REWARD_RATIO",
+        "MAX_RISK_REWARD_RATIO",
+        "MIN_ENTRY_CONFIDENCE",
+        "STOP_LOSS_ATR_MULT",
+        "MAX_DAILY_LOSS_USDT",
+        "DAILY_LOSS_EQUITY_RATIO",
+        "TIME_STOP_HOURS",
+        "TIME_STOP_ATR_BAND",
+        "STOP_COOLDOWN_MINUTES",
+        "MAX_SCALE_IN_COUNT",
+        "MIN_SCALE_IN_PROFIT_RATIO",
+        "MIN_SCALE_IN_CONFIDENCE",
+        "SCALE_OUT_ENABLED",
+        "SCALE_OUT_RATIO",
+        "SCALE_OUT_TRIGGER_ATR",
+        "MAX_TAKE_PROFIT_ATR",
+        "MAX_PORTFOLIO_OPEN_RISK_R",
+        "MAX_CORRELATED_RISK_R",
+        "COUNTER_4H_RISK_SCALE",
+        "COUNTER_4H_MIN_CONFIDENCE",
+        "LIMIT_ORDER_TTL_MINUTES",
+        "LIMIT_ORDER_DRIFT_ATR",
+    )
+    module_names = (
+        "scripts.ai_factor_trader",
+        "ai_factor_trader",
+        "scripts.ai_brain_trader",
+        "ai_brain_trader",
+        "scripts.trader.entry_execution",
+        "trader.entry_execution",
+        "scripts.trader.scale_out",
+        "trader.scale_out",
+        "scripts.trader.order_lifecycle",
+        "trader.order_lifecycle",
+        "scripts.trader.position_exit",
+        "trader.position_exit",
+        "scripts.order_risk",
+        "order_risk",
+        "astra_backend.execution.circuit_breaker",
+    )
+    saved: dict[tuple[Any, str], Any] = {}
+    seen_mods: set[int] = set()
+    for mod_name in module_names:
+        mod = sys.modules.get(mod_name)
+        if mod is None or id(mod) in seen_mods:
+            continue
+        seen_mods.add(id(mod))
+        for attr in attr_names:
+            if hasattr(mod, attr) and hasattr(rc_mod, attr):
+                saved[(mod, attr)] = getattr(mod, attr)
+                setattr(mod, attr, getattr(rc_mod, attr))
+    return saved
+
+
+def resolve_version_risk_dict(
+    base_risk: Mapping[str, Any],
+    version: Mapping[str, Any] | None,
+    *,
+    universe_size: int = 1,
+) -> tuple[dict[str, Any], float | None]:
+    """Return a version-scoped copy of ``base_risk`` and optional ``risk_ratio`` override without mutating env."""
+    from scripts.risk_constants import effective_max_positions
+
+    out = dict(base_risk)
+    overrides = (version or {}).get("risk_overrides")
+    if not isinstance(overrides, Mapping) or not overrides:
+        return out, None
+
+    for env_key, risk_key, caster in _VERSION_RISK_FIELD_MAP:
+        raw = overrides.get(env_key)
+        if raw is None or raw == "":
+            continue
+        try:
+            out[risk_key] = caster(raw)
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+            continue
+
+    raw_cap = overrides.get("ASTRA_MAX_CONCURRENT_POSITIONS")
+    raw_dir = overrides.get("ASTRA_MAX_SAME_DIRECTION_POSITIONS")
+    if raw_cap is not None or raw_dir is not None:
+        try:
+            cap_val = int(raw_cap) if raw_cap not in (None, "") else int(out.get("max_positions") or 0)
+            dir_val = int(raw_dir) if raw_dir not in (None, "") else int(out.get("max_direction") or 2)
+            total, same = effective_max_positions(
+                max(1, int(universe_size or 1)),
+                cap=cap_val,
+                same_direction_cap=dir_val,
+            )
+            out["max_positions"] = total
+            out["max_direction"] = same
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+
+    ratio_override: float | None = None
+    raw_ratio = overrides.get("ASTRA_RISK_PER_TRADE_RATIO")
+    if raw_ratio not in (None, ""):
+        try:
+            ratio_override = float(raw_ratio)
+        except (TypeError, ValueError):
+            ratio_override = None
+    return out, ratio_override
+
+
+@contextmanager
+def applied_strategy_risk(account: str, version: dict | None = None):
+    """Apply version-level and account-level risk overrides for the duration of a cycle."""
+    from astra_backend import risk_config, trading_settings
+    import scripts.risk_constants as rc
+
+    wb = _wb()
+    ver = version if version is not None else wb.active_strategy(account)
+    overrides: dict[str, Any] = {}
+    for src in ((ver or {}).get("risk_overrides"), wb.get_account_risk_overrides(account)):
+        if isinstance(src, dict):
+            for key, val in src.items():
+                if key in rc.DEFAULTS and val is not None:
+                    overrides[key] = val
+    if not overrides:
+        yield {}
+        return
+
+    with _RISK_APPLY_LOCK:
+        sentinel = object()
+        snap = env_snapshot()
+        prev_env: dict[str, Any] = {}
+        saved_attrs: dict[tuple[Any, str], Any] = {}
+        pinned = set(overrides.keys())
+        try:
+            for key, val in overrides.items():
+                prev_env[key] = snap.get(key, sentinel)
+                set_env(key, str(val))
+            trading_settings._PINNED_OVERRIDE_KEYS.update(pinned)
+            risk_config.reload_risk_constants()
+            saved_attrs = _sync_risk_consumers(rc)
+            yield dict(overrides)
+        finally:
+            trading_settings._PINNED_OVERRIDE_KEYS.difference_update(pinned)
+            for key, prev_val in prev_env.items():
+                if prev_val is sentinel:
+                    pop_env(key)
+                else:
+                    set_env(key, str(prev_val))
+            try:
+                risk_config.reload_risk_constants()
+            except Exception as exc:
+                _logger.warning("Failed to reload risk_constants on exit from strategy risk context: %s", exc)
+            for (mod, attr), old_val in saved_attrs.items():
+                try:
+                    setattr(mod, attr, old_val)
+                except Exception as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)

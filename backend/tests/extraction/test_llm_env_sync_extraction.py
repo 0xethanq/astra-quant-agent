@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 PRE = "c7fc135"
-FACADE = ROOT / "astra_backend" / "llm" / "store.py"
+FACADE = ROOT / "astra_backend" / "llm" / "model_registry.py"
 MOD = ROOT / "astra_backend" / "llm" / "env_sync.py"
 OWNER = "activate_provider_model"
 SPECS = {"resolve_effective_endpoint": (20, 24), "build_env_values": (25, 27)}

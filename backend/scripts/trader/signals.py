@@ -5,6 +5,41 @@
 """
 from astra_backend.math_utils import clamp as _clamp
 
+ASSET_CLASS_PROFILES = {
+    "commodity": {
+        "entry_threshold": 2.2,
+        "min_profit_ratio": 0.0075,
+        "tp_atr_mult": 2.2,
+        "sl_atr_mult": 1.3,
+        "trailing_kick_in": 1.1,
+        "trailing_pullback": 0.45,
+    },
+    "index": {
+        "entry_threshold": 2.2,
+        "min_profit_ratio": 0.0065,
+        "tp_atr_mult": 2.0,
+        "sl_atr_mult": 1.2,
+        "trailing_kick_in": 1.0,
+        "trailing_pullback": 0.40,
+    },
+    "stock": {
+        "entry_threshold": 2.2,
+        "min_profit_ratio": 0.0090,
+        "tp_atr_mult": 2.3,
+        "sl_atr_mult": 1.3,
+        "trailing_kick_in": 1.2,
+        "trailing_pullback": 0.50,
+    },
+    "crypto": {
+        "entry_threshold": 2.2,
+        "min_profit_ratio": 0.0250,
+        "tp_atr_mult": 2.8,
+        "sl_atr_mult": 1.4,
+        "trailing_kick_in": 2.2,
+        "trailing_pullback": 0.80,
+    },
+}
+
 
 def clamp(value, lower, upper, default):
     """把 value 夹到 [lower, upper]；不可比较时返回 default。

@@ -246,7 +246,7 @@ class ShellDisciplineTest(unittest.TestCase):
                 imported |= {a.name.split(".")[0] for a in n.names}
             elif isinstance(n, ast.ImportFrom):
                 imported.add((n.module or "").split(".")[0])
-        self.assertEqual(imported - {"__future__"}, {"json", "os", "time", "pathlib", "typing"},
+        self.assertEqual(imported - {"__future__"}, {"json", "logging", "os", "time", "pathlib", "typing"},
                          f"出现非标准库依赖: {imported}")
 
 

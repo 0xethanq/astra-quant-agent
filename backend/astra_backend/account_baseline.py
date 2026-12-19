@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import datetime, timedelta
 from typing import Any
 
-from .config import ROOT
+from .config import ROOT, env_str
 from .time_utils import BJ_TZ as _CORE_BJ_TZ, get_business_timezone, now_business_iso, parse_instant
+import logging
+_logger = logging.getLogger(__name__)
 
 BASELINE_FILE = ROOT / "data" / "account_initial_state.json"
 BJ_TZ = _CORE_BJ_TZ
@@ -35,9 +36,9 @@ def load_account_baseline() -> dict[str, Any]:
                 data = loaded
         except (OSError, json.JSONDecodeError):
             data = {}
-    env_default = _number(os.getenv("INITIAL_CAPITAL"), DEFAULT_CAPITAL)
+    env_default = _number(env_str("INITIAL_CAPITAL"), DEFAULT_CAPITAL)
     capital = _number(data.get("initial_capital"), env_default)
-    env_evo_start = str(os.getenv("ASTRA_EVOLUTION_START_TIME", "")).strip()
+    env_evo_start = env_str("ASTRA_EVOLUTION_START_TIME", "").strip()
     evo_start = env_evo_start or str(data.get("evolution_start_time") or data.get("reset_time") or "2026-09-01 00:00:00")
     return {
         **data,
@@ -71,7 +72,8 @@ def _normalize_baseline_dt(raw: Any) -> datetime:
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
         try:
             return datetime.strptime(st, fmt).replace(tzinfo=biz_tz)
-        except ValueError:
+        except ValueError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     raise ValueError(f"invalid timestamp: {raw}")
 

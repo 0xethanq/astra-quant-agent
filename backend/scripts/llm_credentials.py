@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
-import os
+import logging
+
+_logger = logging.getLogger(__name__)
 from typing import Any, Optional, Tuple
 
 __all__ = ["get_cpa_client_config"]
@@ -31,11 +33,11 @@ def get_cpa_client_config(standalone_settings: Optional[Any] = None) -> Tuple[st
         active_llm = get_active_llm_runtime()
         if active_llm.get("base_url"):
             return active_llm["base_url"], active_llm.get("api_key", "")
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Active LLM runtime lookup unavailable, falling back: %s", exc)
     if standalone_settings:
         return standalone_settings.llm_base_url, standalone_settings.llm_api_key
-    return (
-        os.getenv("LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1",
-        os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY") or "",
-    )
+    from astra_backend.config import load_llm_env
+
+    llm_env = load_llm_env()
+    return str(llm_env["base_url"]), str(llm_env["api_key"])

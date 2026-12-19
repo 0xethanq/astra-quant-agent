@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 import sys
 import tempfile
 import time
@@ -66,8 +69,8 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
     except Exception:
         try:
             os.unlink(tmp)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         raise
 
 
@@ -178,8 +181,8 @@ def _lookup_instrument_specs(inst_id: str) -> Tuple[int, float]:
                 prec = int(item.get("precision", 4) or 4)
                 min_sz = safe_float(item.get("minSz"), 0.0)
                 return max(0, prec), max(0.0, min_sz)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Instrument specs lookup fallback for %s: %s", inst_id, exc)
     return 4, 0.0
 
 
@@ -646,10 +649,14 @@ def main() -> int:
     try:
         report = run_protection_watchdog()
         if report["repaired"] or report["renewed"] or report["errors"]:
-            print(
-                f"[ProtectionWatchdog] checked={report['checked_positions']} "
-                f"repaired={len(report['repaired'])} renewed={len(report['renewed'])} "
-                f"errors={len(report['errors'])}"
+            from astra_backend.logging_setup import get_stdout_logger
+
+            get_stdout_logger(__name__).info(
+                "[ProtectionWatchdog] checked=%s repaired=%s renewed=%s errors=%s",
+                report["checked_positions"],
+                len(report["repaired"]),
+                len(report["renewed"]),
+                len(report["errors"]),
             )
         return 0
     finally:

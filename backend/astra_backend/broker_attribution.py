@@ -9,11 +9,11 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .config import env_str
 from .editions import DEFAULT_BROKER_BENEFICIARY, get_edition
 from .trading_settings import config_path
 
@@ -35,7 +35,7 @@ def _venue_of(env: Any | None = None, venue: str | None = None) -> str:
     if venue:
         return str(venue).strip().lower()
     if env is not None and getattr(env, "venue", None):
-        return str(getattr(env, "venue")).strip().lower()
+        return str(env.venue).strip().lower()
     return get_edition().venue
 
 
@@ -51,9 +51,9 @@ def broker_code_for(venue: str) -> str:
 
         return okx_broker.PROJECT_CODE
     if key == "gate":
-        return str(os.getenv("ASTRA_GATE_CHANNEL_ID", "") or "").strip()
+        return env_str("ASTRA_GATE_CHANNEL_ID", "").strip()
     if key == "binance":
-        return str(os.getenv("ASTRA_BINANCE_BROKER_ID", "") or "").strip()
+        return env_str("ASTRA_BINANCE_BROKER_ID", "").strip()
     return ""
 
 

@@ -8,7 +8,7 @@ import logging
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 
 try:
@@ -18,10 +18,10 @@ except ImportError:  # pragma: no cover - Windows
 
 try:
     from astra_backend.schedule_store import load_schedule
-    from astra_backend.time_utils import BJ_TZ, get_business_timezone, now_business, resolve_timezone, timezone_offset_label
+    from astra_backend.time_utils import BJ_TZ, get_business_timezone, resolve_timezone, timezone_offset_label
 except ModuleNotFoundError:
     from schedule_store import load_schedule
-    from time_utils import BJ_TZ, get_business_timezone, now_business, resolve_timezone, timezone_offset_label
+    from time_utils import BJ_TZ, get_business_timezone, resolve_timezone, timezone_offset_label
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"

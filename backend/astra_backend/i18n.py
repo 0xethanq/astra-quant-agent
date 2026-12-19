@@ -1,8 +1,12 @@
 """Lightweight zero-dependency backend i18n & Accept-Language resolver."""
 from __future__ import annotations
 
-import os
+import logging
 from typing import Any
+
+from astra_backend.config import env_str
+
+_logger = logging.getLogger(__name__)
 
 SUPPORTED_LOCALES: tuple[str, ...] = ("en-US", "zh-CN")
 DEFAULT_LOCALE = "en-US"
@@ -23,7 +27,7 @@ def normalize_locale(raw: Any) -> str:
 
 def default_locale() -> str:
     """Return configured fallback locale from ``ASTRA_LOCALE`` (default ``en-US``)."""
-    configured = normalize_locale(os.environ.get("ASTRA_LOCALE", ""))
+    configured = normalize_locale(env_str("ASTRA_LOCALE"))
     return configured or DEFAULT_LOCALE
 
 
@@ -65,15 +69,15 @@ def request_locale(request: Any = None, *, accept_language: Any = None, lang: An
             q_lang = request.query_params.get("lang")
             if isinstance(q_lang, str) and q_lang.strip():
                 explicit = q_lang
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Ignoring request query_params locale lookup error: %s", exc)
     if not header_val and request is not None and hasattr(request, "headers"):
         try:
             h_val = request.headers.get("accept-language")
             if isinstance(h_val, str):
                 header_val = h_val
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Ignoring request headers accept-language lookup error: %s", exc)
     return resolve_locale(header_val, explicit)
 
 

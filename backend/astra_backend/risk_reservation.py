@@ -1,10 +1,19 @@
 """组合风险预算原子预留层（SQLite BEGIN IMMEDIATE + threading.Lock 串行写；pending/partial/unknown 均占预算，rejected/closed 释放）。"""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import sqlite3
 import threading
-from typing import Iterable, Optional
+from typing import Iterable, Iterator, Optional
+
+from astra_backend.config import resolve_db_path
+from astra_backend.sqlite_kit import connect_sqlite, write_transaction
+
+_RESERVATION_COLS = (
+    "id, account_key, venue, environment, intent_id, amount_usdt, "
+    "state, released, created_at, updated_at"
+)
 
 #: 状态词表（验收标准 1）
 STATE_PENDING = "pending"
@@ -77,18 +86,20 @@ class RiskReservationManager:
         parent = os.path.dirname(os.path.abspath(self.db_path))
         if parent:
             os.makedirs(parent, exist_ok=True)
-        conn = self._connect()
-        try:
+        with self._open() as conn:
             conn.execute(self._DDL)
             conn.commit()
+
+    def _connect(self) -> sqlite3.Connection:
+        return connect_sqlite(self.db_path, timeout=10.0, synchronous="FULL", foreign_keys=False)
+
+    @contextmanager
+    def _open(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            yield conn
         finally:
             conn.close()
-
-    # ---- 连接管理（对齐 db_manager.get_db 风格：短连接 + Row factory）----
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        return conn
 
     # ---- 内部读取（调用方须已持锁或只读快照场景）----
     def _active_total(self, conn, key_str: str) -> float:
@@ -119,67 +130,63 @@ class RiskReservationManager:
         limit = self.total_limit_usdt if total_limit_usdt is None else total_limit_usdt
 
         with self._lock:
-            conn = self._connect()
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute(
-                    "SELECT * FROM risk_reservations "
-                    "WHERE account_key = ? AND intent_id = ?",
-                    (key_str, intent_id)).fetchone()
-                if row is None:
-                    if state not in OCCUPYING_STATES:
-                        raise ReservationError(
-                            f"新预留 {intent_id} 初始状态须为占用态，收到 {state!r}")
-                    if limit is not None:
-                        cur_total = self._active_total(conn, key_str)
-                        if cur_total + amount_usdt > float(limit) + 1e-9:
-                            conn.rollback()
-                            raise ReservationExceeded(
-                                f"预算越界: 已占 {cur_total} + 新增 {amount_usdt} "
-                                f"> 上限 {limit} (account_key={key_str})")
-                    conn.execute(
-                        "INSERT INTO risk_reservations "
-                        "(account_key, venue, environment, intent_id, amount_usdt, state, released)"
-                        " VALUES (?, ?, ?, ?, ?, ?, 0)",
-                        (key_str, venue, environment, intent_id, amount_usdt, state))
-                else:
-                    released = int(row["released"])
-                    if released or row["state"] in TERMINAL_STATES:
-                        # 终态幂等：不可复活、不改写，原样返回
-                        conn.rollback()
-                        return self._snapshot(row)
-                    new_amount = amount_usdt if amount_usdt > 0 else float(row["amount_usdt"])
-                    if limit is not None:
-                        others = self._active_total(conn, key_str) - float(row["amount_usdt"])
-                        if others + new_amount > float(limit) + 1e-9:
-                            conn.rollback()
-                            raise ReservationExceeded(
-                                f"预算越界: 其他占用 {others} + 调整后 {new_amount} "
-                                f"> 上限 {limit} (account_key={key_str})")
-                    if state in TERMINAL_STATES:
+            with self._open() as conn:
+                with write_transaction(conn):
+                    row = conn.execute(
+                        f"SELECT {_RESERVATION_COLS} FROM risk_reservations "
+                        "WHERE account_key = ? AND intent_id = ?",
+                        (key_str, intent_id),
+                    ).fetchone()
+                    if row is None:
+                        if state not in OCCUPYING_STATES:
+                            raise ReservationError(
+                                f"新预留 {intent_id} 初始状态须为占用态，收到 {state!r}"
+                            )
+                        if limit is not None:
+                            cur_total = self._active_total(conn, key_str)
+                            if cur_total + amount_usdt > float(limit) + 1e-9:
+                                raise ReservationExceeded(
+                                    f"预算越界: 已占 {cur_total} + 新增 {amount_usdt} "
+                                    f"> 上限 {limit} (account_key={key_str})"
+                                )
                         conn.execute(
-                            "UPDATE risk_reservations SET amount_usdt = ?, state = ?, "
-                            "released = 1, updated_at = CURRENT_TIMESTAMP "
-                            "WHERE id = ?", (new_amount, state, row["id"]))
+                            "INSERT INTO risk_reservations "
+                            "(account_key, venue, environment, intent_id, amount_usdt, state, released)"
+                            " VALUES (?, ?, ?, ?, ?, ?, 0)",
+                            (key_str, venue, environment, intent_id, amount_usdt, state),
+                        )
                     else:
-                        conn.execute(
-                            "UPDATE risk_reservations SET amount_usdt = ?, state = ?, "
-                            "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                            (new_amount, state, row["id"]))
-                conn.commit()
-                row2 = conn.execute(
-                    "SELECT * FROM risk_reservations "
-                    "WHERE account_key = ? AND intent_id = ?",
-                    (key_str, intent_id)).fetchone()
-                return self._snapshot(row2)
-            except Exception:
-                try:
-                    conn.rollback()
-                except Exception:
-                    pass
-                raise
-            finally:
-                conn.close()
+                        released = int(row["released"])
+                        if released or row["state"] in TERMINAL_STATES:
+                            # 终态幂等：不可复活、不改写，原样返回
+                            return self._snapshot(row)
+                        new_amount = amount_usdt if amount_usdt > 0 else float(row["amount_usdt"])
+                        if limit is not None:
+                            others = self._active_total(conn, key_str) - float(row["amount_usdt"])
+                            if others + new_amount > float(limit) + 1e-9:
+                                raise ReservationExceeded(
+                                    f"预算越界: 其他占用 {others} + 调整后 {new_amount} "
+                                    f"> 上限 {limit} (account_key={key_str})"
+                                )
+                        if state in TERMINAL_STATES:
+                            conn.execute(
+                                "UPDATE risk_reservations SET amount_usdt = ?, state = ?, "
+                                "released = 1, updated_at = CURRENT_TIMESTAMP "
+                                "WHERE id = ?",
+                                (new_amount, state, row["id"]),
+                            )
+                        else:
+                            conn.execute(
+                                "UPDATE risk_reservations SET amount_usdt = ?, state = ?, "
+                                "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                                (new_amount, state, row["id"]),
+                            )
+                    row2 = conn.execute(
+                        f"SELECT {_RESERVATION_COLS} FROM risk_reservations "
+                        "WHERE account_key = ? AND intent_id = ?",
+                        (key_str, intent_id),
+                    ).fetchone()
+                    return self._snapshot(row2)
 
     def release(self, account_key, intent_id: str,
                 state: str = STATE_CLOSED) -> dict:
@@ -196,23 +203,18 @@ class RiskReservationManager:
     def total_reserved(self, account_key) -> float:
         """单 AccountKey 维度的当前占用合计（released=0，含 pending_cleanup）。"""
         key_str, _, _ = _normalize_account_key(account_key)
-        conn = self._connect()
-        try:
+        with self._open() as conn:
             return self._active_total(conn, key_str)
-        finally:
-            conn.close()
 
     def total_reserved_by_venue(self, environment: str) -> dict:
         """同环境按所聚合的占用视图（§5 合看风险，不混资金）。"""
-        conn = self._connect()
-        try:
+        with self._open() as conn:
             rows = conn.execute(
                 "SELECT venue, SUM(amount_usdt) AS total FROM risk_reservations "
                 "WHERE environment = ? AND released = 0 GROUP BY venue",
-                (str(environment),)).fetchall()
+                (str(environment),),
+            ).fetchall()
             return {r["venue"]: float(r["total"] or 0) for r in rows}
-        finally:
-            conn.close()
 
     def gross_exposure(self, environment: str) -> float:
         """同环境跨所聚合总敞口（含每所明细见 total_reserved_by_venue）。"""
@@ -220,27 +222,27 @@ class RiskReservationManager:
 
     def reservations(self, account_key=None) -> list:
         """预留快照列表（诊断/测试用）。"""
-        conn = self._connect()
-        try:
+        with self._open() as conn:
             if account_key is None:
                 rows = conn.execute(
-                    "SELECT * FROM risk_reservations ORDER BY id").fetchall()
+                    f"SELECT {_RESERVATION_COLS} FROM risk_reservations ORDER BY id"
+                ).fetchall()
             else:
                 key_str, _, _ = _normalize_account_key(account_key)
                 rows = conn.execute(
-                    "SELECT * FROM risk_reservations WHERE account_key = ? ORDER BY id",
-                    (key_str,)).fetchall()
+                    f"SELECT {_RESERVATION_COLS} FROM risk_reservations WHERE account_key = ? ORDER BY id",
+                    (key_str,),
+                ).fetchall()
             return [self._snapshot(r) for r in rows]
-        finally:
-            conn.close()
 
     def list_unreleased(self, environment: str) -> list:
         """未释放预留明细（含时间戳，供周期对账释放器判 TTL；只读零副作用）。"""
-        conn = self._connect()
-        try:
+        with self._open() as conn:
             rows = conn.execute(
-                "SELECT * FROM risk_reservations WHERE released = 0 "
-                "AND environment = ? ORDER BY id", (str(environment),)).fetchall()
+                f"SELECT {_RESERVATION_COLS} FROM risk_reservations WHERE released = 0 "
+                "AND environment = ? ORDER BY id",
+                (str(environment),),
+            ).fetchall()
             out = []
             for r in rows:
                 snap = self._snapshot(r)
@@ -248,8 +250,6 @@ class RiskReservationManager:
                 snap["updated_at"] = str(r["updated_at"] or "")
                 out.append(snap)
             return out
-        finally:
-            conn.close()
 
     @staticmethod
     def _snapshot(row) -> dict:
@@ -279,50 +279,47 @@ class RiskReservationManager:
         - 传入 environment 时仅在当前环境内恢复，避免 demo/live 跨环境误伤。
         """
         with self._lock:
-            conn = self._connect()
-            try:
-                open_set = ({str(i) for i in known_open_intents}
-                            if known_open_intents is not None else None)
-                conn.execute("BEGIN IMMEDIATE")
-                if environment:
-                    rows = conn.execute(
-                        "SELECT id, intent_id, state FROM risk_reservations "
-                        "WHERE released = 0 AND environment = ?",
-                        (str(environment),),
-                    ).fetchall()
-                else:
-                    rows = conn.execute(
-                        "SELECT id, intent_id, state FROM risk_reservations "
-                        "WHERE released = 0"
-                    ).fetchall()
-                orphan_ids = []
-                for r in rows:
-                    if open_set is not None and r["intent_id"] not in open_set \
-                            and r["state"] != STATE_PENDING_CLEANUP:
-                        orphan_ids.append((r["id"], r["intent_id"]))
-                for rid, _iid in orphan_ids:
-                    conn.execute(
-                        "UPDATE risk_reservations SET state = ?, "
-                        "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        (STATE_PENDING_CLEANUP, rid))
-                conn.commit()
-                return {"recovered_active": len(rows) - len(orphan_ids),
-                        "orphans_marked": len(orphan_ids),
-                        "orphan_intent_ids": [i for _, i in orphan_ids]}
-            except Exception:
-                conn.rollback()
-                raise
-            finally:
-                conn.close()
+            with self._open() as conn:
+                with write_transaction(conn):
+                    open_set = ({str(i) for i in known_open_intents}
+                                if known_open_intents is not None else None)
+                    if environment:
+                        rows = conn.execute(
+                            "SELECT id, intent_id, state FROM risk_reservations "
+                            "WHERE released = 0 AND environment = ?",
+                            (str(environment),),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            "SELECT id, intent_id, state FROM risk_reservations "
+                            "WHERE released = 0"
+                        ).fetchall()
+                    orphan_ids = []
+                    for r in rows:
+                        if open_set is not None and r["intent_id"] not in open_set \
+                                and r["state"] != STATE_PENDING_CLEANUP:
+                            orphan_ids.append((r["id"], r["intent_id"]))
+                    for rid, _iid in orphan_ids:
+                        conn.execute(
+                            "UPDATE risk_reservations SET state = ?, "
+                            "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            (STATE_PENDING_CLEANUP, rid))
+                    return {"recovered_active": len(rows) - len(orphan_ids),
+                            "orphans_marked": len(orphan_ids),
+                            "orphan_intent_ids": [i for _, i in orphan_ids]}
 
 
 # ---- 模块级默认实例（对齐 db_manager 的模块级 DB_PATH 用法）----
 #: 默认落点跟随 data/（生产）；测试一律自建 manager 传临时路径，绝不写 data/**
 #: 可选环境覆盖 `ASTRA_RISK_RESERVATION_DB`（生产从不设置 ⇒ 行为逐位不变；
 #: 测试会话指向临时目录，避免"忘加沙箱就写生产风控台账"）。
-DEFAULT_DB_PATH = os.environ.get("ASTRA_RISK_RESERVATION_DB") or os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "data", "risk_reservation.db")
+DEFAULT_DB_PATH = str(
+    resolve_db_path(
+        "ASTRA_RISK_RESERVATION_DB",
+        "risk_reservation.db",
+        root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    )
+)
 
 _default_manager: Optional[RiskReservationManager] = None
 _default_manager_lock = threading.Lock()

@@ -74,9 +74,19 @@ class _Base(unittest.TestCase):
         self.candle_routes: dict = {}
         self.indicator_calls: list = []
         self.indicator_result = {"adx": 27.5}
+        class _LogCapture:
+            def __init__(self, sink: list[str]) -> None:
+                self._sink = sink
+
+            def _emit(self, msg, *args):
+                text = (msg % args) if args else str(msg)
+                self._sink.append(text)
+
+            info = warning = error = debug = _emit
+
         for name, value in (
             ("note_failure", lambda src, exc: self.failures.append((src, str(exc)))),
-            ("print", lambda *a, **k: self.printed.append(" ".join(str(x) for x in a))),
+            ("_out_log", _LogCapture(self.printed)),
         ):
             p = patch.object(bp, name, value)
             p.start()

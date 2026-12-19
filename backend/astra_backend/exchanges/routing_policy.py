@@ -11,15 +11,19 @@ fail-safe 铁律：配置写错/缺字段 → 回退默认 + warn，绝不阻断
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
 from typing import Any, Dict
 
+from astra_backend.logging_setup import get_stdout_logger
 from .registry import registered_venues
 
 ROOT = Path(__file__).resolve().parents[2]
 ROUTING_FILE = ROOT / "data" / "venue_routing.json"
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 
 def _read_raw_routing() -> Dict[str, Any]:
@@ -29,8 +33,8 @@ def _read_raw_routing() -> Dict[str, Any]:
             raw = json.loads(ROUTING_FILE.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 return raw
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        _logger.debug("Failed to read routing config %s: %s", ROUTING_FILE, exc)
     return {}
 
 
@@ -50,14 +54,17 @@ def load_preferred_venue(raw: Dict[str, Any] = None) -> str:
     """
     data = _read_raw_routing() if raw is None else raw
     if "preferred_venue" not in data:
-        print("[routing] warn: 配置缺 preferred_venue 字段，回退 auto（评分路由）")
+        _out_log.warning("[routing] warn: 配置缺 preferred_venue 字段，回退 auto（评分路由）")
         return "auto"
     value = data.get("preferred_venue")
     key = str(value or "").strip().lower()
     if key in VALID_PREFERRED_VENUES:
         return key
-    print(f"[routing] warn: preferred_venue 非法值 {value!r}"
-          f"（允许 {list(VALID_PREFERRED_VENUES)}），回退 auto")
+    _out_log.warning(
+        "[routing] warn: preferred_venue 非法值 %r（允许 %s），回退 auto",
+        value,
+        list(VALID_PREFERRED_VENUES),
+    )
     return "auto"
 
 
@@ -72,10 +79,13 @@ def load_routing_mode(raw: Dict[str, Any] = None) -> str:
     if key in VALID_ROUTING_MODES:
         return key
     if key:
-        print(f"[routing] warn: routing_mode 非法值 {data.get('routing_mode')!r}"
-              f"（允许 {list(VALID_ROUTING_MODES)}），回退 balanced")
+        _out_log.warning(
+            "[routing] warn: routing_mode 非法值 %r（允许 %s），回退 balanced",
+            data.get("routing_mode"),
+            list(VALID_ROUTING_MODES),
+        )
     else:
-        print("[routing] warn: 配置缺 routing_mode 字段，回退 balanced（均衡轮动基线）")
+        _out_log.warning("[routing] warn: 配置缺 routing_mode 字段，回退 balanced（均衡轮动基线）")
     return "balanced"
 
 
@@ -91,7 +101,7 @@ def _atomic_write(data: Dict[str, Any]) -> bool:
         os.replace(temp_name, ROUTING_FILE)
         return True
     except Exception as exc:
-        print(f"[routing] 写盘失败（不改动原配置）: {exc}")
+        _out_log.warning("[routing] 写盘失败（不改动原配置）: %s", exc)
         return False
 
 
@@ -99,7 +109,7 @@ def save_routing_mode(mode: str) -> bool:
     """写顶层 routing_mode（读-改-写原子替换，其余键原样保留）。"""
     key = str(mode or "").strip().lower()
     if key not in VALID_ROUTING_MODES:
-        print(f"[routing] 拒绝写入非法 routing_mode: {mode!r}")
+        _out_log.warning("[routing] 拒绝写入非法 routing_mode: %r", mode)
         return False
     data = _read_raw_routing()
     data["routing_mode"] = key
@@ -114,7 +124,7 @@ def save_preferred_venue(venue: str) -> bool:
     """
     key = str(venue or "").strip().lower()
     if key not in VALID_PREFERRED_VENUES:
-        print(f"[routing] 拒绝写入非法 preferred_venue: {venue!r}")
+        _out_log.warning("[routing] 拒绝写入非法 preferred_venue: %r", venue)
         return False
     data = _read_raw_routing()
     data["preferred_venue"] = key

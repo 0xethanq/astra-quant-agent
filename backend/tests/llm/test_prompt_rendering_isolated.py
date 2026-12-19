@@ -56,7 +56,6 @@ _EXTRA_NODES = {
 _BASELINE_SRC = PROJECT / "data" / "prompt_library.json"
 _REAL_BASELINE_TEXT = _BASELINE_SRC.read_text(encoding="utf-8")
 
-APP_TREE = ast.parse((PROJECT / "astra_backend/app.py").read_text())
 OLD_TREE = ast.parse((PROJECT / "tests/ops/test_control_plane_v2.py").read_text())
 
 
@@ -230,12 +229,14 @@ class RenderingTests(Sandbox):
         self.assertIn("{{account_balance}}", prompts.append_layer("BASE", "{{account_balance}}", "x"))
 
     def test_committee_original_expression_preserves_base_modules(self):
-        assignment = next(n for n in ast.walk(APP_TREE) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "test_sys" for t in n.targets) and isinstance(n.value, ast.IfExp))
         mods = [{"source": "base", "title": "规则", "content": "规则 {{market_matrix}} {{account_balance}}"}]
-        result = eval(compile(ast.Expression(body=assignment.value), "astra_backend/app.py", "eval"), {
-            "sys_mods": mods, "prof": {"name": "测试"}, "test_market": "隔离行情",
-            "compile_modules": prompts.compile_modules, "apply_module_layout": prompts.apply_module_layout,
-        })
+        result = prompts.apply_module_layout(
+            prompts.compile_modules(mods),
+            {},
+            "trading_system",
+            "委员会测试",
+            context={"market_matrix": "隔离行情", "profile_name": "测试"},
+        )
         self.assertIn("规则 隔离行情", result)
         self.assertIn("[MISSING_CONTEXT:account_balance]", result)
 

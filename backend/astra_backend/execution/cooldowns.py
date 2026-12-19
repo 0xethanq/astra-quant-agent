@@ -7,6 +7,8 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+import logging
+_logger = logging.getLogger(__name__)
 
 
 REENTRY_EVIDENCE_SECONDS = 2 * 60 * 60
@@ -157,7 +159,8 @@ def is_direction_in_streak_cooldown(
             continue
         try:
             ts = int(rec.get("ts", 0) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         if ts <= 0:
             continue

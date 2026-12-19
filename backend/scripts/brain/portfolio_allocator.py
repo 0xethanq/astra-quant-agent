@@ -179,7 +179,7 @@ def allocate_portfolio_v3(
     reeval_by_inst: Dict[str, PositionReevalObject] = {
         r.inst_id: r for r in (bundle.reevals or ())
     }
-    for iid, pos in live_by_inst.items():
+    for iid, _pos in live_by_inst.items():
         reeval = reeval_by_inst.get(iid)
         ai_rev = (position_reviews or {}).get(iid) if isinstance(position_reviews, Mapping) else None
         ai_verdict = str((ai_rev or {}).get("verdict") or "").strip().upper()

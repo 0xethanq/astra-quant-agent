@@ -41,8 +41,8 @@ def _precision_of(step: float) -> int:
         s = f"{float(step or 0.0):.8f}".rstrip("0")
         if "." in s:
             return len(s.split(".")[1])
-    except Exception:
-        pass
+    except (TypeError, ValueError):
+        return 0
     return 0
 
 

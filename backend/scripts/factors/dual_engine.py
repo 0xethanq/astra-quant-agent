@@ -181,13 +181,13 @@ def _parse_ohcl_newest_first(
     closes: List[float] = []
     for c in chron:
         if len(c) >= 6:
-            o, h, l, cl = _sf(c[1]), _sf(c[2]), _sf(c[3]), _sf(c[4])
+            o, h, low_px, cl = _sf(c[1]), _sf(c[2]), _sf(c[3]), _sf(c[4])
         else:
-            o, h, l, cl = _sf(c[0]), _sf(c[1]), _sf(c[2]), _sf(c[3])
-        if cl > 0 and h > 0 and l > 0 and h >= l:
+            o, h, low_px, cl = _sf(c[0]), _sf(c[1]), _sf(c[2]), _sf(c[3])
+        if cl > 0 and h > 0 and low_px > 0 and h >= low_px:
             opens.append(o)
             highs.append(h)
-            lows.append(l)
+            lows.append(low_px)
             closes.append(cl)
     return opens, highs, lows, closes
 
@@ -438,7 +438,6 @@ def evaluate_dual_engine_signal(
     setup_type = "NONE"
     sl_mult = 0.0
     trail_mult = 0.0
-    tp_r_mult = 6.0
     conf = 0.0
     summary = ""
     evidence = ""

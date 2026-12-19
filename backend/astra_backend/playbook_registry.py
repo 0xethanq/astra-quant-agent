@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 import math
+
+_logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
@@ -216,8 +219,8 @@ def effective_playbook_policy(
             if raw_vo.get("weight") is not None:
                 try:
                     weight = max(0.0, min(1.5, float(raw_vo["weight"])))
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         base_mult = _STATE_RISK_MULT.get(state, 0.0)
         eff_mult = round(base_mult * max(0.0, weight), 4) if base_mult > 0 else 0.0
         policy[pb] = {
@@ -244,7 +247,8 @@ def _load_shadow_trades(account: Optional[str] = None, *, root: Optional[Path] =
     for p in sorted(base_dir.glob("*.json")):
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            _logger.debug("Skipped unreadable shadow run %s: %s", p.name, exc)
             continue
         if not isinstance(data, dict):
             continue
@@ -270,7 +274,8 @@ def _load_latest_replay_robustness(*, root: Optional[Path] = None) -> tuple[Opti
             if mtime <= best_ts:
                 continue
             job = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            _logger.debug("Skipped unreadable replay job %s: %s", p.name, exc)
             continue
         if not isinstance(job, dict) or job.get("status") != "completed":
             continue

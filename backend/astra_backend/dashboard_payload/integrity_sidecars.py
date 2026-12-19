@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
-from typing import Any, List
+from typing import List
 
 __all__ = ["merge_ledger_sync_status", "merge_ai_health_failures",
            "LEDGER_STALE_SECONDS", "AI_CONSECUTIVE_FAILURE_THRESHOLD",
            "REASON_TRUNCATE"]
+_logger = logging.getLogger(__name__)
 
 #: 台账同步状态旁车的新鲜度窗口：45 分钟。过旧则整段跳过。
 LEDGER_STALE_SECONDS = 2700
@@ -31,6 +33,8 @@ def merge_ledger_sync_status(source_errors: List[str], data_dir, *, datetime) ->
         if os.path.exists(_lss):
             with open(_lss, "r", encoding="utf-8") as _f:
                 _ls = json.load(_f)
+            if not isinstance(_ls, dict):
+                return
             _fresh = True
             try:
                 _gen = datetime.datetime.fromisoformat(str(_ls.get("generated_at") or ""))
@@ -57,8 +61,8 @@ def merge_ledger_sync_status(source_errors: List[str], data_dir, *, datetime) ->
                     source_errors.append(
                         f"ledger: {int(_unm.get('count'))} 个活动持仓不在准入清单、未进台账"
                         f"（风险界面看不到，可能无人管理）: {_desc}{_more}")
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        _logger.debug("Skipped ledger_sync_status sidecar merge: %s", exc)
 
 
 def merge_ai_health_failures(source_errors: List[str], data_dir) -> None:
@@ -71,11 +75,13 @@ def merge_ai_health_failures(source_errors: List[str], data_dir) -> None:
         if os.path.exists(_ah_path):
             with open(_ah_path, "r", encoding="utf-8") as _f:
                 _ah = json.load(_f)
+            if not isinstance(_ah, dict):
+                return
             _cf = int(_ah.get("consecutive_failures", 0) or 0)
             if _cf >= AI_CONSECUTIVE_FAILURE_THRESHOLD:
                 source_errors.append(f"ai-inference: AI决策链连续{_cf}轮失败({str(_ah.get('last_error') or '')[:REASON_TRUNCATE]})，本轮无新指令")
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        _logger.debug("Skipped ai_health sidecar merge: %s", exc)
 
 
 def merge_all_integrity_sidecars(source_errors: List[str], data_dir, *, datetime) -> None:

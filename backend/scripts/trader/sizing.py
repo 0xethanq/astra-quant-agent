@@ -123,8 +123,9 @@ def resolve_account_equity_usdt(
             eq = float(snap.get("total_eq") or snap.get("usdt_eq") or 0.0)
             if eq > 0:
                 return max(eq, avail)
-    except Exception:
-        pass
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Failed to read cached balance equity, falling back to available USDT: %s", exc)
     return avail
 
 

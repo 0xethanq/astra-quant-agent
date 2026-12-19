@@ -159,5 +159,31 @@ class TestHoldingRowBuilder(unittest.TestCase):
         self.assertEqual(self._row(p=p, venue="binance")["open_time"], "--", "缺失≠随便编个时间")
 
 
+class TestLedgerPersistenceHelpers(unittest.TestCase):
+    def test_atomic_write_and_load_reset_time(self):
+        import json
+        import logging
+        import tempfile
+        from scripts.ledger import persistence
+
+        with tempfile.TemporaryDirectory() as td:
+            target = f"{td}/trading_ledger.json"
+            persistence.atomic_write_ledger_json(
+                [{"id": "t1", "status": "closed"}],
+                data_dir=td,
+                target_file=target,
+                logger=logging.getLogger(__name__),
+            )
+            rows, closed = persistence.load_existing_ledger_trades(target, logger=logging.getLogger(__name__))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(closed, {"t1"})
+            missing_reset = persistence.load_reset_time(
+                f"{td}/missing_init.json",
+                fallback_env_fn=lambda: "2026-02-01 00:00:00",
+                logger=logging.getLogger(__name__),
+            )
+            self.assertEqual(missing_reset, "2026-02-01 00:00:00")
+
+
 if __name__ == "__main__":
     unittest.main()

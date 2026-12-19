@@ -26,8 +26,8 @@ def load_archive_index(rebuild: Callable[..., List[Dict[str, Any]]], archive_dir
             if reconstructed:
                 try:
                     save_archive_index(reconstructed, archive_dir=a_dir)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Failed to persist reconstructed archive index: %s", exc)
             return reconstructed
 
         needs_rebuild = False
@@ -57,8 +57,8 @@ def load_archive_index(rebuild: Callable[..., List[Dict[str, Any]]], archive_dir
             reconstructed = rebuild(a_dir)
             try:
                 save_archive_index(reconstructed, archive_dir=a_dir)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to save rebuilt archive index after corruption: %s", exc)
             return reconstructed
 
         valid_entries = []

@@ -22,15 +22,25 @@ def update_factor_library_snapshot(*,
                 if os.path.getsize(snap_file) > 50:
                     age_s = _time.time() - os.path.getmtime(snap_file)
                     if 0 <= age_s < fresh_ttl:
-                        print(f"[AI Brain Batch] 复用新鲜因子库快照（age={age_s:.0f}s < {fresh_ttl:.0f}s），跳过重复同步刷新")
+                        from astra_backend.logging_setup import get_stdout_logger
+
+                        get_stdout_logger(__name__).info(
+                            "[AI Brain Batch] 复用新鲜因子库快照（age=%.0fs < %.0fs），跳过重复同步刷新",
+                            age_s,
+                            fresh_ttl,
+                        )
                         return
-            except OSError:
-                pass
+            except OSError as exc:
+                import logging
+
+                logging.getLogger(__name__).debug("Factor snapshot freshness check skipped: %s", exc)
         sys.path.append(os.path.join(WORKSPACE_DIR, "scripts"))
         import factor_library
         factor_library.update_factor_library()
     except Exception as e:
-        print(f"[AI Brain Batch] Factor Library update warning: {e}")
+        from astra_backend.logging_setup import get_stdout_logger
+
+        get_stdout_logger(__name__).warning("[AI Brain Batch] Factor Library update warning: %s", e)
 
 
 def write_prompt_snapshot(*,
@@ -47,6 +57,8 @@ def write_prompt_snapshot(*,
                 effective_system_prompt=effective_system_prompt, policy_version="",
                 time_str=time_str, prompt=prompt))
         os.replace(tmp_prompt, AI_LAST_PROMPT_FILE)
-    except Exception:
-        pass
+    except OSError as exc:
+        import logging
+
+        logging.getLogger(__name__).warning("Failed to write prompt snapshot %s: %s", AI_LAST_PROMPT_FILE, exc)
 

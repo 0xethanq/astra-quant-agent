@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -11,12 +10,18 @@ from threading import Event
 from urllib.parse import urlsplit
 
 import requests
+import logging
+_logger = logging.getLogger(__name__)
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from astra_backend.config import env_str
 from astra_backend.file_locks import NonBlockingFileLock
+from astra_backend.logging_setup import get_stdout_logger
 from scripts.news.events import Evidence, NewsEventStore, normalize_report, now_ms, source_time_ms
+
+_out_log = get_stdout_logger(__name__)
 
 X_STREAM = "https://api.x.com/2/tweets/search/stream"
 X_FIELDS = "author_id,created_at,entities,referenced_tweets,edit_history_tweet_ids"
@@ -31,7 +36,8 @@ def ingest_news_items(items: list[dict], *, store: NewsEventStore | None = None,
         url = str(item.get("sourceUrl") or item.get("url") or "")
         try:
             source = urlsplit(url).hostname or "news_feed"
-        except ValueError:
+        except ValueError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         ref = normalize_report(
             source_id=f"feed:{url or item.get('id')}" if (url or item.get("id")) else "",
@@ -82,12 +88,12 @@ def run_x_stream(stop: Event, token: str) -> None:
     store = NewsEventStore()
     store.path.parent.mkdir(parents=True, exist_ok=True)
     lock = NonBlockingFileLock(store.path.with_name(".news_x_collector.lock"))
-    primary_ids = {value.strip() for value in os.getenv("ASTRA_X_PRIMARY_AUTHOR_IDS", "").split(",") if value.strip()}
+    primary_ids = {value.strip() for value in env_str("ASTRA_X_PRIMARY_AUTHOR_IDS").split(",") if value.strip()}
     def mark(status: str, *, received: bool = False) -> None:
         try:
             store.mark_source("x", status, received=received)
         except (OSError, sqlite3.Error) as exc:
-            print(f"[NewsEvents] X collector health write failed: {type(exc).__name__}")
+            _out_log.warning("[NewsEvents] X collector health write failed: %s", type(exc).__name__)
 
     delay = 1
     while not stop.is_set():
@@ -116,7 +122,8 @@ def run_x_stream(stop: Event, token: str) -> None:
                     try:
                         message = json.loads(line)
                         row = parse_x_post(message, seen, primary_ids)
-                    except (AttributeError, TypeError, ValueError):
+                    except (AttributeError, TypeError, ValueError) as exc:
+                        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                         continue
                     if row:
                         store.ingest([row])
@@ -129,7 +136,7 @@ def run_x_stream(stop: Event, token: str) -> None:
             if status in (401, 403, 429):
                 delay = max(delay, 60)
         except (OSError, sqlite3.Error) as exc:
-            print(f"[NewsEvents] X collector storage error: {type(exc).__name__}")
+            _out_log.warning("[NewsEvents] X collector storage error: %s", type(exc).__name__)
         finally:
             lock.release()
         stop.wait(delay)
@@ -181,6 +188,9 @@ if __name__ == "__main__":
         lock = NonBlockingFileLock(store.path.with_name(".news_chain_collector.lock"))
         if lock.try_acquire():
             try:
-                print(f"[NewsEvents] confirmed BTC transactions: {verify_wallet_transactions(store)}")
+                _out_log.info(
+                    "[NewsEvents] confirmed BTC transactions: %s",
+                    verify_wallet_transactions(store),
+                )
             finally:
                 lock.release()

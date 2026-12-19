@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
+
+_logger = logging.getLogger(__name__)
 import time
 import urllib.parse
 import urllib.request
@@ -64,7 +67,8 @@ def _http_get_json(
             req = urllib.request.Request(url, headers=hdrs)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
-        except Exception:
+        except Exception as exc:
+            _logger.debug("Skipping unreachable warehouse host %s: %s", host, exc)
             continue
     return None
 
@@ -192,7 +196,8 @@ def fetch_paginated_okx_candles(
                     continue
                 volume = 0.0 if mark or len(c) <= 5 else float(c[5])
                 rec = [ts_ms, float(c[1]), float(c[2]), float(c[3]), float(c[4]), volume]
-            except (ValueError, TypeError, IndexError):
+            except (ValueError, TypeError, IndexError) as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                 continue
             if ts_ms not in seen:
                 added += 1
@@ -232,7 +237,8 @@ def fetch_okx_funding_history(
         for r in rows:
             try:
                 ts_ms = int(r.get("fundingTime") or 0)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                 continue
             if ts_ms <= 0:
                 continue
@@ -698,9 +704,11 @@ def main() -> None:
         environment=args.environment,
         incremental=bool(args.incremental),
     )
+    from astra_backend.logging_setup import get_stdout_logger
+
     res["incremental"] = bool(args.incremental)
     res["oi_history_requested"] = bool(args.oi_history)
-    print(json.dumps(res, ensure_ascii=False, indent=2))
+    get_stdout_logger(__name__).info("%s", json.dumps(res, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

@@ -4,18 +4,19 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from astra_backend.config import resolve_order_mode
 from astra_backend.policy.fingerprints import (
     extract_council_fingerprint,
     extract_evolution_mind_fingerprint,
     extract_prompt_profile_fingerprint,
 )
 from astra_backend.policy.schema import DEFAULT_BASE_VERSION
+_logger = logging.getLogger(__name__)
 
 logger = logging.getLogger(__name__)
 
@@ -158,8 +159,8 @@ def capture_full_strategy_package(root: Path, root_dir: Optional[Path] = None) -
         if sys_path_added and scripts_dir in sys.path:
             try:
                 sys.path.remove(scripts_dir)
-            except ValueError:
-                pass
+            except ValueError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     snapshot = generate_policy_snapshot(root, root_dir=r_dir)
 
@@ -176,6 +177,6 @@ def capture_full_strategy_package(root: Path, root_dir: Optional[Path] = None) -
             "evolution_memory": memory_full,
             "council_config": council_full,
             "risk_config": risk_full,
-            "order_mode": os.getenv("ASTRA_ORDER_MODE", "limit").strip().lower(),
+            "order_mode": resolve_order_mode("limit"),
         },
     }

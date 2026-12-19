@@ -6,11 +6,41 @@ import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from astra_backend.config import resolve_db_path
+from astra_backend.sqlite_kit import open_sqlite
 from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, parse_instant
+import logging
+_logger = logging.getLogger(__name__)
+
+_SELECT_SESSION_BY_ID = (
+    "SELECT id, title, actor, model_id, created_at, updated_at FROM agent_sessions WHERE id = ?"
+)
+_LIST_SESSIONS_SQL = (
+    "SELECT id, title, actor, model_id, created_at, updated_at, rowid AS _rid FROM agent_sessions"
+)
+_SELECT_MESSAGE_BY_ID = (
+    "SELECT id, session_id, role, content, reasoning, tool_calls_json, "
+    "proposal_ids_json, usage_json, created_at FROM agent_messages WHERE id = ?"
+)
+_LIST_MESSAGES_SQL = (
+    "SELECT id, session_id, role, content, reasoning, tool_calls_json, "
+    "proposal_ids_json, usage_json, created_at FROM agent_messages "
+    "WHERE session_id = ? ORDER BY id ASC LIMIT ?"
+)
+_SELECT_PROPOSAL_BY_ID = (
+    "SELECT id, session_id, title, summary, status, items_json, snapshot_hash, "
+    "pre_state_json, applied_result_json, actor, created_at, resolved_at "
+    "FROM agent_proposals WHERE id = ?"
+)
+_LIST_PROPOSALS_SQL = (
+    "SELECT id, session_id, title, summary, status, items_json, snapshot_hash, "
+    "pre_state_json, applied_result_json, actor, created_at, resolved_at, rowid AS _rid "
+    "FROM agent_proposals WHERE session_id = ?"
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 BJ_TZ = _CORE_BJ_TZ
@@ -61,13 +91,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_proposals_session ON agent_proposals(sessio
 
 
 def _db_path() -> Path:
-    override = os.environ.get("ASTRA_AGENT_DB", "").strip()
-    if override:
-        return Path(override)
-    data_dir = os.environ.get("ASTRA_DATA_DIR", "").strip()
-    if data_dir:
-        return Path(data_dir) / "astra_agent.db"
-    return ROOT / "data" / "astra_agent.db"
+    return resolve_db_path("ASTRA_AGENT_DB", "astra_agent.db", root=ROOT)
 
 
 def _now_text() -> str:
@@ -96,23 +120,17 @@ class AgentStore:
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         db_file = self.resolved_path()
-        db_file.parent.mkdir(parents=True, exist_ok=True)
         key = str(db_file.resolve())
-        conn = sqlite3.connect(str(db_file), timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
-        try:
+        with open_sqlite(db_file, timeout=10.0) as conn:
             if key not in self._initialized_paths or not db_file.exists():
                 conn.executescript(SCHEMA)
                 self._initialized_paths.add(key)
                 try:
                     os.chmod(db_file, 0o600)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             with conn:
                 yield conn
-        finally:
-            conn.close()
 
     def _row_to_session(self, row: sqlite3.Row) -> Dict[str, Any]:
         return {
@@ -165,15 +183,13 @@ class AgentStore:
                 "INSERT INTO agent_sessions(id, title, actor, model_id, created_at, updated_at) VALUES (?,?,?,?,?,?)",
                 (sid, clean_title, actor or "admin", clean_model, now, now),
             )
-            row = conn.execute("SELECT * FROM agent_sessions WHERE id = ?", (sid,)).fetchone()
+            row = conn.execute(_SELECT_SESSION_BY_ID, (sid,)).fetchone()
         return self._row_to_session(row)
 
     def list_sessions(self, limit: int = 50) -> List[Dict[str, Any]]:
         lim = max(1, min(int(limit), 200))
         with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT *, rowid AS _rid FROM agent_sessions",
-            ).fetchall()
+            rows = conn.execute(_LIST_SESSIONS_SQL).fetchall()
         rows_sorted = sorted(
             rows,
             key=lambda r: (
@@ -186,13 +202,13 @@ class AgentStore:
 
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM agent_sessions WHERE id = ?", (session_id,)).fetchone()
+            row = conn.execute(_SELECT_SESSION_BY_ID, (session_id,)).fetchone()
         return self._row_to_session(row) if row else None
 
     def rename_session(self, session_id: str, title: Optional[str] = None, model_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         now = _now_text()
         with self.connect() as conn:
-            existing = conn.execute("SELECT * FROM agent_sessions WHERE id = ?", (session_id,)).fetchone()
+            existing = conn.execute(_SELECT_SESSION_BY_ID, (session_id,)).fetchone()
             if not existing:
                 return None
             new_title = (title.strip()[:80] if isinstance(title, str) and title.strip() else str(existing["title"]))
@@ -201,7 +217,7 @@ class AgentStore:
                 "UPDATE agent_sessions SET title = ?, model_id = ?, updated_at = ? WHERE id = ?",
                 (new_title, new_model, now, session_id),
             )
-            row = conn.execute("SELECT * FROM agent_sessions WHERE id = ?", (session_id,)).fetchone()
+            row = conn.execute(_SELECT_SESSION_BY_ID, (session_id,)).fetchone()
         return self._row_to_session(row) if row else None
 
     def touch_session(self, session_id: str) -> None:
@@ -238,16 +254,13 @@ class AgentStore:
             )
             msg_id = int(cur.lastrowid)
             conn.execute("UPDATE agent_sessions SET updated_at = ? WHERE id = ?", (now, session_id))
-            row = conn.execute("SELECT * FROM agent_messages WHERE id = ?", (msg_id,)).fetchone()
+            row = conn.execute(_SELECT_MESSAGE_BY_ID, (msg_id,)).fetchone()
         return self._row_to_message(row)
 
     def list_messages(self, session_id: str, limit: int = 200) -> List[Dict[str, Any]]:
         lim = max(1, min(int(limit), 500))
         with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM agent_messages WHERE session_id = ? ORDER BY id ASC LIMIT ?",
-                (session_id, lim),
-            ).fetchall()
+            rows = conn.execute(_LIST_MESSAGES_SQL, (session_id, lim)).fetchall()
         return [self._row_to_message(r) for r in rows]
 
     def create_proposal(
@@ -270,20 +283,17 @@ class AgentStore:
                 (pid, session_id, (title or "策略变更提案")[:120], summary or "", "pending", items_json, actor or "", now),
             )
             conn.execute("UPDATE agent_sessions SET updated_at = ? WHERE id = ?", (now, session_id))
-            row = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (pid,)).fetchone()
+            row = conn.execute(_SELECT_PROPOSAL_BY_ID, (pid,)).fetchone()
         return self._row_to_proposal(row)
 
     def get_proposal(self, proposal_id: str) -> Optional[Dict[str, Any]]:
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+            row = conn.execute(_SELECT_PROPOSAL_BY_ID, (proposal_id,)).fetchone()
         return self._row_to_proposal(row) if row else None
 
     def list_proposals(self, session_id: str) -> List[Dict[str, Any]]:
         with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT *, rowid AS _rid FROM agent_proposals WHERE session_id = ?",
-                (session_id,),
-            ).fetchall()
+            rows = conn.execute(_LIST_PROPOSALS_SQL, (session_id,)).fetchall()
         rows_sorted = sorted(
             rows,
             key=lambda r: (
@@ -305,7 +315,7 @@ class AgentStore:
     ) -> Optional[Dict[str, Any]]:
         now = _now_text()
         with self.connect() as conn:
-            existing = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+            existing = conn.execute(_SELECT_PROPOSAL_BY_ID, (proposal_id,)).fetchone()
             if not existing:
                 return None
             pre_json = json.dumps(pre_state if pre_state is not None else _json_loads(existing["pre_state_json"], {}), ensure_ascii=False)
@@ -320,5 +330,5 @@ class AgentStore:
                 """,
                 (status, snap, pre_json, res_json, act, now, proposal_id),
             )
-            row = conn.execute("SELECT * FROM agent_proposals WHERE id = ?", (proposal_id,)).fetchone()
+            row = conn.execute(_SELECT_PROPOSAL_BY_ID, (proposal_id,)).fetchone()
         return self._row_to_proposal(row) if row else None

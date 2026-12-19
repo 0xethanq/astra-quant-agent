@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import datetime
 from typing import Any, Dict, List, Optional, Tuple
+import logging
+_logger = logging.getLogger(__name__)
 
 #: 证据的 `entryTime`（追踪器建档时刻）可能比交易所开仓时刻（`cTime`）晚最多一个
 #: 巡检周期（15min，留 20min 余量）；反向允许 6h —— 与
@@ -182,8 +184,8 @@ def _apply_evidence(row: Dict[str, Any], evidence: Dict[str, Any], *, is_scale_o
                     new_roi = round(net_pnl / new_margin * 100.0, 2)
                     row["roi"] = new_roi
                     row["roi_pct"] = new_roi
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     # 若 Binance 等历史行因超出 userTrades 窗口导致开仓时间退化，从证据回补真实开仓时间与持仓时长
     if row.get("open_time_estimated"):

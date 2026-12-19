@@ -17,12 +17,17 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import time
 from pathlib import Path
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from astra_backend.config import env_int
 
 #: 默认心跳文件（与 `astra_gateway/worker.py::HEARTBEAT_FILE` 同址）。
 DEFAULT_HEARTBEAT = ROOT / "data" / ".astra_gateway_heartbeat"
@@ -48,7 +53,8 @@ def find_worker_pid(fragment: str = WORKER_CMD_FRAGMENT) -> int | None:
             continue
         try:
             cmdline = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-        except OSError:
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         if fragment in cmdline:
             return int(entry.name)
@@ -85,15 +91,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ASTRA 网关存活判据（退出码即语义）")
     parser.add_argument("--heartbeat", default=str(DEFAULT_HEARTBEAT))
     parser.add_argument("--timeout", type=int,
-                        default=int(os.getenv("ASTRA_GATEWAY_LIVENESS_TIMEOUT_SECONDS",
-                                              DEFAULT_TIMEOUT_SECONDS)))
+                        default=env_int("ASTRA_GATEWAY_LIVENESS_TIMEOUT_SECONDS",
+                                        DEFAULT_TIMEOUT_SECONDS))
     parser.add_argument("--fragment", default=WORKER_CMD_FRAGMENT)
     args = parser.parse_args(argv)
+
+    from astra_backend.logging_setup import get_stdout_logger
 
     code, reason = evaluate(heartbeat=Path(args.heartbeat), timeout=args.timeout,
                             fragment=args.fragment)
     # 原因走 stdout：由看门狗原样抄进日志，便于事后判"是进程死了还是循环卡死了"
-    print(reason)
+    get_stdout_logger(__name__).info("%s", reason)
     return code
 
 

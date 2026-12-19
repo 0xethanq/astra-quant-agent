@@ -22,6 +22,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -677,6 +678,7 @@ class MainGuardTests(unittest.TestCase):
             "selected_environment": lambda: _Frozen() if configured else _Unconfigured(),
             "execute_portfolio": lambda: ran.append(True),
             "sys": sys,
+            "_out_log": types.SimpleNamespace(error=lambda *a, **k: None),
             "print": lambda *a, **k: None,
         }
         error = None
@@ -696,6 +698,13 @@ class MainGuardTests(unittest.TestCase):
         error, ran = self._run_guard(True)
         self.assertIsNone(error)
         self.assertEqual(ran, [True])
+
+    def test_cycle_orchestrator_and_state_snapshot_modules_bound(self):
+        from scripts.trader import cycle_orchestrator, state_snapshot
+
+        self.assertIs(aft.UnreadableTrackers, state_snapshot.UnreadableTrackers)
+        self.assertTrue(callable(cycle_orchestrator.run_single_trader_cycle))
+        self.assertTrue(callable(state_snapshot.atomic_write_json))
 
 
 class _Unconfigured:

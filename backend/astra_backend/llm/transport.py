@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import logging
+
+_logger = logging.getLogger(__name__)
 import socket
 import time
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
+
+from astra_backend.config import env_str
 
 from astra_backend.llm.capabilities import _detect_reasoning_type
 from astra_backend.llm.providers import _join_api_path
@@ -119,8 +123,8 @@ def _parse_llm_response(target_format: str, res_json: Dict[str, Any]) -> Tuple[s
     if cached_tokens is not None:
         try:
             usage["cached_tokens"] = int(cached_tokens)
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     cache_creation = usage.get("cache_creation_input_tokens")
     if cache_creation is None and isinstance(usage.get("cache_creation"), dict):
         c_dict = usage.get("cache_creation")
@@ -128,13 +132,13 @@ def _parse_llm_response(target_format: str, res_json: Dict[str, Any]) -> Tuple[s
     if cache_creation is not None:
         try:
             usage["cache_creation_tokens"] = int(cache_creation)
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     if usage.get("prompt_cache_miss_tokens") is not None:
         try:
             usage["cache_miss_tokens"] = int(usage["prompt_cache_miss_tokens"])
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     # 2026 缓存效能归一化：计算命中率 (0.0% ~ 100.0%)
     input_t = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
@@ -220,7 +224,7 @@ def build_request_spec(
             if len(sys_combined) >= 1000:
                 cache_ctrl: Dict[str, Any] = {"type": "ephemeral"}
                 # 2026 扩展缓存 TTL：支持 1h 扩展生命周期，避免 15 分钟交易周期击穿 5m 短缓存
-                ttl_pref = os.getenv("ASTRA_LLM_CACHE_TTL", "1h").strip().lower()
+                ttl_pref = env_str("ASTRA_LLM_CACHE_TTL", "1h").lower()
                 if ttl_pref in ("1h", "1hour", "extended"):
                     cache_ctrl["ttl"] = "1h"
                 payload["system"] = [
@@ -423,8 +427,8 @@ def _attempt_llm_call(
         err_b = ""
         try:
             err_b = exc.read().decode("utf-8", errors="replace")
-        except Exception:
-            pass
+        except Exception as read_exc:
+            _logger.debug("Failed to read HTTP error body in transport: %s", read_exc)
         # Adaptive fallback retry on rejected parameter (400: reasoning_effort/temperature/response_format)
         if (
             exc.code == 400
@@ -454,7 +458,7 @@ def _attempt_llm_call(
             fb_req = urllib.request.Request(endpoint, data=json.dumps(fb_payload).encode("utf-8"), headers=headers)
             remaining = effective_timeout - (time.perf_counter() - t0)
             if remaining <= 0:
-                raise _LLMTransientError("LLM 参数兼容重试超时", timed_out=True)
+                raise _LLMTransientError("LLM 参数兼容重试超时", timed_out=True) from exc
             try:
                 with safe_llm_urlopen(fb_req, timeout=remaining) as fb_resp:
                     latency_ms = int((time.perf_counter() - t0) * 1000)

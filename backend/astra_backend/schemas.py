@@ -2,34 +2,46 @@
 from __future__ import annotations
 import re
 from typing import Any
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-class AdminLoginRequest(BaseModel):
+class StrictRequestModel(BaseModel):
+    """Strict request DTO base rejecting unexpected extra keys."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class CompatRequestModel(BaseModel):
+    """Explicit opt-in base for legacy request DTOs tolerating extra keys."""
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class AdminLoginRequest(StrictRequestModel):
     username: str = Field(min_length=3, max_length=32)
     password: str = Field(min_length=1, max_length=128)
 
 
-class AdminCreateRequest(BaseModel):
+class AdminCreateRequest(StrictRequestModel):
     username: str = Field(min_length=3, max_length=32)
     password: str = Field(min_length=12, max_length=128)
     role: str = Field(default="admin", pattern=r"^(superadmin|admin)$")
 
 
-class AdminPasswordRequest(BaseModel):
+class AdminPasswordRequest(StrictRequestModel):
     current_password: str = Field(default="", max_length=128)
     new_password: str = Field(min_length=12, max_length=128)
 
 
-class AdminEnabledRequest(BaseModel):
+class AdminEnabledRequest(StrictRequestModel):
     enabled: bool
 
 
-class AdminUnlockRequest(BaseModel):
+class AdminUnlockRequest(StrictRequestModel):
     confirmation: str = Field(min_length=12, max_length=100)
 
 
-class MultiExchangeUpdate(BaseModel):
+class MultiExchangeUpdate(StrictRequestModel):
     okx_live_api_key: str | None = None
     okx_live_secret_key: str | None = None
     okx_live_passphrase: str | None = None
@@ -51,7 +63,7 @@ class MultiExchangeUpdate(BaseModel):
     confirmation: str = ""               # 变更执行开关必须精确确认短语
 
 
-class VenueTestConnectionRequest(BaseModel):
+class VenueTestConnectionRequest(StrictRequestModel):
     venue: str = Field(..., pattern=r"^(okx|gate|binance)$")
     environment: str = Field(default="live", pattern=r"^(live|demo|testnet|sandbox)$")
     api_key: str | None = None
@@ -60,7 +72,7 @@ class VenueTestConnectionRequest(BaseModel):
     timeout: float = Field(default=8.0, ge=1.0, le=30.0)
 
 
-class AdminConfigUpdate(BaseModel):
+class AdminConfigUpdate(StrictRequestModel):
     okx_environment: str | None = Field(default=None, pattern=r"^(demo|live|testnet)$")
     okx_live_api_key: str | None = None
     okx_live_secret_key: str | None = None
@@ -91,14 +103,14 @@ class AdminConfigUpdate(BaseModel):
     scale_out_trigger_atr: float | None = Field(default=None, ge=0.5, le=5.0)
 
 
-class LLMActivateRequest(BaseModel):
+class LLMActivateRequest(StrictRequestModel):
     model_id: str
     provider_id: str | None = None
     reasoning_effort: str | None = Field(default=None, pattern=r"^(low|medium|high|minimal|none|auto|max|xhigh)$")
     thinking_timeout: float | None = Field(default=None, ge=5.0, le=1800.0)
 
 
-class LLMSettingsUpdateRequest(BaseModel):
+class LLMSettingsUpdateRequest(StrictRequestModel):
     thinking_timeout: float | None = Field(default=None, ge=5.0, le=1800.0)
     active_model_id: str | None = None
     reasoning_effort: str | None = None
@@ -106,7 +118,7 @@ class LLMSettingsUpdateRequest(BaseModel):
     fallback_model_ids: list[str] | None = None
 
 
-class LLMTestRequest(BaseModel):
+class LLMTestRequest(StrictRequestModel):
     model: str
     provider_id: str | None = None
     base_url: str | None = None
@@ -116,7 +128,7 @@ class LLMTestRequest(BaseModel):
     reasoning_type: str = "auto"
 
 
-class LLMProviderUpsertRequest(BaseModel):
+class LLMProviderUpsertRequest(StrictRequestModel):
     id: str | None = None
     name: str
     type: str | None = None
@@ -132,11 +144,11 @@ class LLMProviderUpsertRequest(BaseModel):
     models: list[dict[str, Any]] | None = None
 
 
-class LLMProviderToggleRequest(BaseModel):
+class LLMProviderToggleRequest(StrictRequestModel):
     enabled: bool | None = None
 
 
-class LLMModelUpsertRequest(BaseModel):
+class LLMModelUpsertRequest(StrictRequestModel):
     id: str
     name: str | None = None
     provider_id: str | None = None
@@ -152,13 +164,13 @@ class LLMModelUpsertRequest(BaseModel):
     description: str | None = ""
 
 
-class LLMFetchModelsRequest(BaseModel):
+class LLMFetchModelsRequest(StrictRequestModel):
     base_url: str | None = None
     api_key: str | None = None
     provider_id: str | None = None
 
 
-class CouncilConfigUpdateRequest(BaseModel):
+class CouncilConfigUpdateRequest(StrictRequestModel):
     enabled: bool
     consensus_mode: str = Field(default="standard")
     # 与 council_manager.MIN/MAX/DEFAULT_COUNCIL_TIMEOUT 同源
@@ -169,62 +181,62 @@ class CouncilConfigUpdateRequest(BaseModel):
     roles: dict[str, Any]
 
 
-class CouncilApplySuiteRequest(BaseModel):
+class CouncilApplySuiteRequest(StrictRequestModel):
     suite_id: str
 
 
-class CouncilResetRoleRequest(BaseModel):
+class CouncilResetRoleRequest(StrictRequestModel):
     role_id: str
 
 
-class CouncilImportRequest(BaseModel):
+class CouncilImportRequest(StrictRequestModel):
     payload: dict[str, Any]
 
 
-class CouncilTestRequest(BaseModel):
+class CouncilTestRequest(StrictRequestModel):
     mock_market_prompt: str | None = None
 
 
-class InitialCapitalUpdate(BaseModel):
+class InitialCapitalUpdate(StrictRequestModel):
     initial_capital: float = Field(gt=0, le=1_000_000_000)
     confirmation: str = Field(min_length=1, max_length=80)
 
 
-class ResetTimeUpdate(BaseModel):
+class ResetTimeUpdate(StrictRequestModel):
     reset_time: str = Field(min_length=10, max_length=30)
     confirmation: str = Field(min_length=1, max_length=80)
 
 
-class GatewayReplayRequest(BaseModel):
+class GatewayReplayRequest(StrictRequestModel):
     confirmation: str
 
 
-class InstrumentAddRequest(BaseModel):
+class InstrumentAddRequest(StrictRequestModel):
     inst_id: str = Field(pattern=r"^[A-Z0-9]{2,15}(?:-USDT-SWAP|_USDT|USDT)$")
 
 
-class InstrumentDeleteRequest(BaseModel):
+class InstrumentDeleteRequest(StrictRequestModel):
     confirmation: str = ""
 
 
-class ManualCloseRequest(BaseModel):
+class ManualCloseRequest(StrictRequestModel):
     close_token: str = Field(min_length=20, max_length=200)
     admin_password: str = Field(min_length=1, max_length=128)
     confirmation: str = Field(min_length=8, max_length=200)
     venue: str = Field(default="okx")
 
 
-class UpdateRequest(BaseModel):
+class UpdateRequest(StrictRequestModel):
     confirmation: str
     version: str | None = Field(default=None, max_length=29)
     commit: str | None = Field(default=None, max_length=40)
 
 
-class PromptOverrideRequest(BaseModel):
+class PromptOverrideRequest(StrictRequestModel):
     content: str = Field(max_length=12000)
 
 
-class PromptLibraryUpdate(BaseModel):
+class PromptLibraryUpdate(StrictRequestModel):
     # 出厂预设为 allpattern_swing / allpattern_swing_en；保留 stable/aggressive 以兼容旧客户端请求
     active_style: str = Field(pattern=r"^(allpattern_swing|allpattern_swing_en|stable|aggressive|custom)$")
     trading_system: str = Field(default="", max_length=12000)
@@ -233,7 +245,7 @@ class PromptLibraryUpdate(BaseModel):
     evolution_user: str = Field(default="", max_length=12000)
 
 
-class PromptProfileCreateRequest(BaseModel):
+class PromptProfileCreateRequest(StrictRequestModel):
     name: str = Field(min_length=1, max_length=60)
     description: str = Field(default="", max_length=240)
     source_id: str = Field(default="allpattern_swing", max_length=80)
@@ -247,7 +259,7 @@ class PromptProfileCreateRequest(BaseModel):
         return clean
 
 
-class PromptProfileUpdateRequest(BaseModel):
+class PromptProfileUpdateRequest(CompatRequestModel):
     name: str | None = Field(default=None, min_length=1, max_length=60)
     description: str | None = Field(default=None, max_length=240)
     enabled: bool | None = None
@@ -271,46 +283,46 @@ class PromptProfileUpdateRequest(BaseModel):
         return v
 
 
-class PromptImportRequest(BaseModel):
+class PromptImportRequest(StrictRequestModel):
     payload: dict[str, Any]
     name_override: str = Field(default="", max_length=60)
 
 
-class PromptRollbackRequest(BaseModel):
+class PromptRollbackRequest(StrictRequestModel):
     revision_id: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
 
 
-class InterceptorToggleRequest(BaseModel):
+class InterceptorToggleRequest(StrictRequestModel):
     enabled: bool
 
 
-class InterceptorCodeRequest(BaseModel):
+class InterceptorCodeRequest(StrictRequestModel):
     code: str
 
 
-class InterceptorCreateRequest(BaseModel):
+class InterceptorCreateRequest(StrictRequestModel):
     filename: str = Field(min_length=3, max_length=100)
     code: str
 
 
-class InterceptorReorderRequest(BaseModel):
+class InterceptorReorderRequest(StrictRequestModel):
     pipeline_order: list[str]
 
 
-class InterceptorTestRequest(BaseModel):
+class InterceptorTestRequest(StrictRequestModel):
     scenario: dict[str, Any] | None = None
 
 
-class BackupJobCreateRequest(BaseModel):
+class BackupJobCreateRequest(StrictRequestModel):
     name: str = Field(min_length=1, max_length=80)
     source_id: str = Field(default="nightly-default", max_length=80)
 
 
-class BackupJobUpdateRequest(BaseModel):
+class BackupJobUpdateRequest(StrictRequestModel):
     job: dict[str, Any]
 
 
-class SimpleBackupUpdateRequest(BaseModel):
+class SimpleBackupUpdateRequest(StrictRequestModel):
     enabled: bool = True
     schedule_time: str = Field(default="02:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     destination: str = Field(pattern=r"^(local|s3|oss|webdav|baidu_oauth)$")
@@ -320,27 +332,27 @@ class SimpleBackupUpdateRequest(BaseModel):
     credentials: dict[str, str] = Field(default_factory=dict)
 
 
-class BackupCredentialUpdateRequest(BaseModel):
+class BackupCredentialUpdateRequest(StrictRequestModel):
     credential_ref: str = Field(min_length=1, max_length=100)
     credentials: dict[str, str]
 
 
-class BackupJobRunRequest(BaseModel):
+class BackupJobRunRequest(StrictRequestModel):
     confirmation: str
 
 
-class BackupJobImportRequest(BaseModel):
+class BackupJobImportRequest(StrictRequestModel):
     payload: dict[str, Any]
     name_override: str = Field(default="", max_length=80)
 
 
-class BackupVerifyRequest(BaseModel):
+class BackupVerifyRequest(StrictRequestModel):
     archive_path: str = Field(min_length=1, max_length=300)
     expected_sha256: str = Field(default="", max_length=64)
     key_env: str = Field(default="", max_length=64)
 
 
-class ChannelToggleRequest(BaseModel):
+class ChannelToggleRequest(StrictRequestModel):
     enabled: bool
     webhook_url: str | None = None
     discord_webhook: str | None = None
@@ -358,7 +370,7 @@ class ChannelToggleRequest(BaseModel):
     qq_openid: str | None = None
 
 
-class BackupMethodsUpdate(BaseModel):
+class BackupMethodsUpdate(StrictRequestModel):
     baidu_enabled: bool
     local_enabled: bool
     local_retention: int = Field(ge=1, le=30)
@@ -366,7 +378,7 @@ class BackupMethodsUpdate(BaseModel):
     sqlite_retention: int = Field(ge=1, le=90)
 
 
-class NotificationConfigUpdate(BaseModel):
+class NotificationConfigUpdate(StrictRequestModel):
     webhook_enabled: bool = False
     webhook_url: str = ""
     discord_enabled: bool = False
@@ -391,30 +403,30 @@ class NotificationConfigUpdate(BaseModel):
     qq_openid: str = ""
 
 
-class QQOpenIDCaptureStartRequest(BaseModel):
+class QQOpenIDCaptureStartRequest(StrictRequestModel):
     app_id: str | None = None
     client_secret: str | None = None
     timeout: int = 60
 
 
-class NotificationTestRequest(BaseModel):
+class NotificationTestRequest(StrictRequestModel):
     channel: str = Field(pattern=r"^(webhook|discord|slack|wechat|telegram|qq|feishu|dingtalk)$")
     confirmation: str = ""
 
 
-class NotificationScheduleUpdate(BaseModel):
+class NotificationScheduleUpdate(StrictRequestModel):
     briefing_times: list[str] = Field(min_length=1, max_length=6)
     timezone: str | None = Field(default=None, max_length=64)
 
 
-class TradingSessionWindow(BaseModel):
+class TradingSessionWindow(StrictRequestModel):
     """一段交易时段。`days` 为 `0=周一 … 6=周日`，空 = 每天；`end <= start` = 跨午夜。"""
     days: list[int] = Field(default_factory=list, max_length=7)
     start: str = Field(min_length=1, max_length=5)
     end: str = Field(min_length=1, max_length=5)
 
 
-class TradingSessionUpdate(BaseModel):
+class TradingSessionUpdate(StrictRequestModel):
     """交易时段配置的写入载荷（上限 12 段：够表达一周的常规窗口，又不至于让页面失控）。
 
     ⚠️ 归一化与校验的**唯一实现**在 `scripts/trader/session.py::normalize_session`
@@ -426,38 +438,40 @@ class TradingSessionUpdate(BaseModel):
     windows: list[TradingSessionWindow] = Field(default_factory=list, max_length=12)
 
 
-class BackupRequest(BaseModel):
+class BackupRequest(StrictRequestModel):
     confirmation: str
 
 
-class BackupRestoreRequest(BaseModel):
+class BackupRestoreRequest(StrictRequestModel):
     archive_name: str
     confirmation: str
     key_env: str = Field(default="", max_length=64)
 
 
-class MemoryItemRequest(BaseModel):
-    expected_version: str | None = None
+class MemoryItemRequest(StrictRequestModel):
+    expected_version: str | None = Field(default=None, max_length=64)
     text: str = Field(min_length=1, max_length=1000)
 
 
-class MemoryUpdateAllRequest(BaseModel):
-    expected_version: str | None = None
-    items: list[str]
+class MemoryUpdateAllRequest(StrictRequestModel):
+    expected_version: str | None = Field(default=None, max_length=64)
+    items: list[str] = Field(min_length=0, max_length=50)
 
 
 class RiskConfigUpdate(BaseModel):
+    # Contract test RiskConfigUpdateTests::test_unknown_fields_are_ignored pins ignore semantics.
+    model_config = ConfigDict(extra="ignore")
     values: dict[str, Any] = Field(default_factory=dict)
     suite_id: str = ""
     # 越过"极端值"线时须逐字提交 HIGH RISK（前端弹逐字确认框）
     confirmation: str = ""
 
 
-class RiskResetRequest(BaseModel):
+class RiskResetRequest(StrictRequestModel):
     confirmation: str = ""
 
 
-class PolicyArchiveRequest(BaseModel):
+class PolicyArchiveRequest(StrictRequestModel):
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=240)
     tags: list[str] = Field(default_factory=list)
@@ -471,21 +485,24 @@ class PolicyArchiveRequest(BaseModel):
         return clean
 
 
-class PolicyRestoreRequest(BaseModel):
+class PolicyRestoreRequest(StrictRequestModel):
     policy_hash: str = Field(default="", min_length=0, max_length=64)
 
     @model_validator(mode="before")
     @classmethod
     def unify_hash(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            val = data.get("policy_hash") or data.get("hash") or ""
+            normalized = dict(data)
+            legacy_hash = normalized.pop("hash", None)
+            val = normalized.get("policy_hash") or legacy_hash or ""
             if not re.match(r"^[a-zA-Z0-9_-]{6,64}$", val):
                 raise ValueError("policy_hash 必须为 6~64 位的字母、数字、下划线或短横线")
-            data["policy_hash"] = val
+            normalized["policy_hash"] = val
+            return normalized
         return data
 
 
-class SystemSetupRequest(BaseModel):
+class SystemSetupRequest(StrictRequestModel):
     okx_env: str = Field(default="demo")
     okx_api_key: str = Field(default="")
     okx_secret_key: str = Field(default="")
@@ -505,32 +522,32 @@ class SystemSetupRequest(BaseModel):
     admin_password: str = Field(default="")
 
 
-class AgentConfigUpdateRequest(BaseModel):
+class AgentConfigUpdateRequest(StrictRequestModel):
     model_id: str | None = Field(default=None, max_length=120)
     reasoning_effort: str | None = Field(default=None, pattern=r"^(none|minimal|low|medium|high)$")
     max_tool_rounds: int | None = Field(default=None, ge=1, le=15)
 
 
-class AgentSessionCreateRequest(BaseModel):
+class AgentSessionCreateRequest(StrictRequestModel):
     title: str = Field(default="", max_length=80)
     model_id: str = Field(default="auto", max_length=120)
 
 
-class AgentSessionUpdateRequest(BaseModel):
+class AgentSessionUpdateRequest(StrictRequestModel):
     title: str | None = Field(default=None, min_length=1, max_length=80)
     model_id: str | None = Field(default=None, max_length=120)
 
 
-class AgentChatRequest(BaseModel):
+class AgentChatRequest(StrictRequestModel):
     message: str = Field(min_length=1, max_length=8000)
     model_id: str | None = Field(default=None, max_length=120)
 
 
-class AgentProposalApplyRequest(BaseModel):
+class AgentProposalApplyRequest(StrictRequestModel):
     selected_item_ids: list[str] | None = None
     confirmations: dict[str, str] = Field(default_factory=dict)
 
 
-class AgentProposalRejectRequest(BaseModel):
+class AgentProposalRejectRequest(StrictRequestModel):
     reason: str = Field(default="", max_length=200)
 

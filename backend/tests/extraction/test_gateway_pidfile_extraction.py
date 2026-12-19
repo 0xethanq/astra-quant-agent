@@ -37,7 +37,7 @@ from astra_gateway.pidfile import PID_FILE, process_running, read_pid  # noqa: E
 
 ROUTERS = [
     ROOT / "astra_backend" / "routers" / "gateway" / "gateway_ops.py",
-    ROOT / "astra_backend" / "routers" / "system.py",
+    ROOT / "astra_backend" / "routers" / "system" / "config_routes.py",
 ]
 
 
@@ -94,8 +94,8 @@ class PidfileStructureTest(unittest.TestCase):
         for path in ROUTERS:
             src = path.read_text(encoding="utf-8")
             with self.subTest(router=path.name):
-                self.assertIn("read_pid()", src, "必须走共享助手")
-                self.assertIn("process_running(pid)", src)
+                self.assertIn("read_pid", src, "必须走共享助手")
+                self.assertIn("process_running", src)
                 self.assertNotIn("pid_file.read_text", src)
                 self.assertNotIn("os.kill(pid, 0)", src, "探活逻辑也应收敛进助手")
                 # 同一文件读两次的退化写法

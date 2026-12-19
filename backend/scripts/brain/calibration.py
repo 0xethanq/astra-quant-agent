@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 from typing import Any, Dict, Optional, Sequence, Tuple
+import logging
+_logger = logging.getLogger(__name__)
 
 
 def _load_ledger_rows(ledger_path: Optional[str]) -> Sequence[Dict[str, Any]]:
@@ -87,7 +89,8 @@ def calibrate_confidence(
         try:
             pnl = float(r.get("pnl", 0.0) or 0.0)
             gross = float(r.get("gross_pnl", pnl) or pnl)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         if abs(pnl) < 0.01 and abs(gross) < 0.01:
             continue

@@ -3,14 +3,20 @@ import os
 import re
 import json
 import datetime
+import sys
 
 WORKSPACE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if WORKSPACE_DIR not in sys.path:
+    sys.path.insert(0, WORKSPACE_DIR)
+
+from astra_backend.config import env_str
+
 DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
 #: 库路径。可选环境覆盖 `ASTRA_QUANT_DB`：生产**从不设置**它 ⇒ 行为逐位不变；
 #: 测试会话把它指向临时目录即可覆盖**两种拼写**（`scripts.db_manager` 与
 #: 顶层 `db_manager` 是两个模块实例——`ai_factor_trader` 走的是 `from db_manager import`，
 #: 只 patch 其中一个会漏另一个，实测漏了 2 次生产连接）。
-DB_PATH = os.environ.get("ASTRA_QUANT_DB") or os.path.join(DATA_DIR, "astra_quant.db")
+DB_PATH = env_str("ASTRA_QUANT_DB") or os.path.join(DATA_DIR, "astra_quant.db")
 LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")
 
 # ---- 台账环境身份轴常量 ------------------------------------------------------
@@ -31,8 +37,11 @@ def migration_log_path():
 
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)) or ".", exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=10.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=10000;")
+    conn.execute("PRAGMA journal_mode=WAL;")
     return conn
 
 
@@ -114,7 +123,8 @@ def _rebuild_to_v2(conn, cur, cols):
     try:
         cur.execute("BEGIN IMMEDIATE")  # DDL+DML 同事务：crash 不留半迁移态
         cur.execute(_TRADES_DDL_V2.format(table="trades_new"))
-        cur.execute(f"INSERT INTO trades_new ({collist}) SELECT {exprs} FROM trades")
+        insert_sql = f"INSERT INTO trades_new ({collist}) SELECT {exprs} FROM trades"
+        cur.execute(insert_sql)
         after = cur.execute("SELECT COUNT(*) FROM trades_new").fetchone()[0]
         if after != before:
             raise RuntimeError(f"trades 迁移行数不一致 before={before} after={after}"
@@ -147,8 +157,10 @@ def _write_migration_log(stats):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(entry, f, ensure_ascii=False, indent=2)
     except Exception as e:
+        from astra_backend.logging_setup import get_stdout_logger
+
         # 观测日志不进关键路径：写失败不炸台账
-        print(f"[db_manager] migration log write failed: {e}")
+        get_stdout_logger(__name__).warning("[db_manager] migration log write failed: %s", e)
 
 
 def init_database():
@@ -416,7 +428,14 @@ def record_trade_sqlite(trade_data: dict):
 
 
 if __name__ == "__main__":
+    from astra_backend.logging_setup import get_stdout_logger
+
     st = init_database()
     ins = sync_json_to_sqlite()
-    print(f"SQLite DB ready ({st['mode']}, migrated={st['migrated']}, "
-          f"defaulted={st['defaulted']}); synced {ins} trades.")
+    get_stdout_logger(__name__).info(
+        "SQLite DB ready (%s, migrated=%s, defaulted=%s); synced %s trades.",
+        st["mode"],
+        st["migrated"],
+        st["defaulted"],
+        ins,
+    )

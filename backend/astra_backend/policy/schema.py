@@ -1,7 +1,6 @@
 """策略快照的结构常量（包单元、模板键、身份字段、基线版本）。"""
 from __future__ import annotations
 
-from typing import Any, Dict, List
 
 # DEFAULT_BASE_VERSION 依赖版本号；原在 policy_snapshot.py 顶部导入，
 # 常量搬家时必须一并带上，否则本模块 import 即 NameError。

@@ -8,12 +8,17 @@ from __future__ import annotations
 import collections
 import hashlib
 import json
-import os
+import logging
 import sqlite3
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from astra_backend.config import env_path
+from astra_backend.sqlite_kit import open_sqlite
+
+_logger = logging.getLogger(__name__)
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_DB = _ROOT / "data" / "astra_gateway.db"
@@ -30,7 +35,7 @@ _STATS = {
 
 
 def _get_db_path() -> Path:
-    return Path(os.environ.get("ASTRA_GATEWAY_DB") or _DEFAULT_DB)
+    return env_path("ASTRA_GATEWAY_DB", _DEFAULT_DB)
 
 
 def _ensure_db_table(conn: sqlite3.Connection) -> None:
@@ -108,7 +113,7 @@ def get_cached_query(cache_key: str, now: Optional[float] = None) -> Optional[Tu
         return None
 
     try:
-        with sqlite3.connect(db_path, timeout=3.0) as conn:
+        with open_sqlite(db_path, timeout=3.0, wal=False, foreign_keys=False, row_factory=None) as conn:
             _ensure_db_table(conn)
             cur = conn.cursor()
             cur.execute(
@@ -141,8 +146,8 @@ def get_cached_query(cache_key: str, now: Optional[float] = None) -> Optional[Tu
                 else:
                     cur.execute("DELETE FROM llm_query_cache WHERE cache_key = ?", (cache_key,))
                     conn.commit()
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to read LLM query cache from %s: %s", db_path, exc)
 
     with _CACHE_LOCK:
         _STATS["misses"] += 1
@@ -181,8 +186,7 @@ def put_cached_query(
 
     db_path = _get_db_path()
     try:
-        os.makedirs(db_path.parent, exist_ok=True)
-        with sqlite3.connect(db_path, timeout=5.0) as conn:
+        with open_sqlite(db_path, timeout=5.0, wal=False, foreign_keys=False, row_factory=None) as conn:
             _ensure_db_table(conn)
             conn.execute(
                 """
@@ -206,8 +210,8 @@ def put_cached_query(
             if int(now_ts) % 20 == 0:
                 conn.execute("DELETE FROM llm_query_cache WHERE expires_at < ?", (now_ts,))
             conn.commit()
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to write LLM query cache to %s: %s", db_path, exc)
 
 
 def clear_query_cache() -> int:
@@ -220,7 +224,7 @@ def clear_query_cache() -> int:
     db_path = _get_db_path()
     if db_path.exists():
         try:
-            with sqlite3.connect(db_path, timeout=5.0) as conn:
+            with open_sqlite(db_path, timeout=5.0, wal=False, foreign_keys=False, row_factory=None) as conn:
                 _ensure_db_table(conn)
                 cur = conn.cursor()
                 cur.execute("SELECT COUNT(*) FROM llm_query_cache")
@@ -229,8 +233,8 @@ def clear_query_cache() -> int:
                 cur.execute("DELETE FROM llm_query_cache")
                 conn.commit()
                 cleared += db_count
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to clear LLM query cache %s: %s", db_path, exc)
     return cleared
 
 
@@ -249,14 +253,14 @@ def get_query_cache_stats() -> Dict[str, Any]:
     db_path = _get_db_path()
     if db_path.exists():
         try:
-            with sqlite3.connect(db_path, timeout=3.0) as conn:
+            with open_sqlite(db_path, timeout=3.0, wal=False, foreign_keys=False, row_factory=None) as conn:
                 _ensure_db_table(conn)
                 cur = conn.cursor()
                 cur.execute("SELECT COUNT(*) FROM llm_query_cache WHERE expires_at > ?", (time.time(),))
                 row = cur.fetchone()
                 db_entries = row[0] if row else 0
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to inspect LLM query cache stats %s: %s", db_path, exc)
 
     return {
         "in_memory_entries": in_memory,

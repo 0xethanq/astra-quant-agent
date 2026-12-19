@@ -104,6 +104,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.14
         uses: actions/setup-python@v7
@@ -117,6 +119,12 @@ jobs:
 
       - name: Ruff
         run: ruff check backend
+
+      - name: Backend diff smell ratchet (PR only)
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin "${{ github.base_ref }}" --depth=1 || true
+          python tools/ci_diff_ratchet.py --repo . --diff "origin/${{ github.base_ref }}" --strict
 
   docker-build:
     name: Docker build

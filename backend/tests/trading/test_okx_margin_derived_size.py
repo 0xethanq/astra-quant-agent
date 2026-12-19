@@ -206,17 +206,18 @@ class ClampOnlyShrinksTest(unittest.TestCase):
 
 
 class SourceContractTest(unittest.TestCase):
-    """源码契约：边界换算必须真的在 `order_submit` 里，且算不出就拒单。"""
+    """源码契约：边界换算必须真的在下单校验链里，且算不出就拒单。"""
 
     def _src(self) -> str:
-        return ORDER_SUBMIT.read_text(encoding="utf-8")
+        val_path = ORDER_SUBMIT.with_name("order_validation.py")
+        return ORDER_SUBMIT.read_text(encoding="utf-8") + "\n" + val_path.read_text(encoding="utf-8")
 
     def test_the_okx_boundary_derives_size_from_margin(self):
         src = self._src()
         self.assertIn('"margin_usdt"', src)
         self.assertIn("quantize_size(", src,
                       "OKX 边界不见了「钱 → 张」换算 ⇒ 闸门又对 OKX 失效")
-        self.assertIn("_okx_size_from_margin", src)
+        self.assertIn("okx_size_from_margin", src)
 
     def test_it_fails_closed_when_the_derived_size_is_below_the_minimum(self):
         src = self._src()

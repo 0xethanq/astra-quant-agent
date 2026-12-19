@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hmac
 import ipaddress
+import logging
 import time
 from typing import Any
 from fastapi import Body, Header, HTTPException, Request
@@ -260,13 +261,13 @@ def qq_bind_start(x_astra_session: str | None = Header(default=None, alias="X-As
         task = create_bind_task()
     except Exception as exc:
         audit_record("qq.bind.start", "failed", {"error": str(exc)[:200]})
-        raise http_error(502, "notify.qq_bind_failed", locale=loc, error=exc)
+        raise http_error(502, "notify.qq_bind_failed", locale=loc, error=exc) from exc
     qr_data_uri = ""
     try:
         import segno
         qr_data_uri = segno.make(task["connect_url"], error="M").png_data_uri(scale=6, border=2)
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).debug("QR data URI generation unavailable: %s", exc)
     audit_record("qq.bind.start", "success", {"task_id": task["task_id"]})
     return {"task_id": task["task_id"], "qr_data_uri": qr_data_uri, "connect_url": task["connect_url"], "expires_in": task["expires_in"]}
 
@@ -279,7 +280,7 @@ def qq_bind_poll(task_id: str, x_astra_session: str | None = Header(default=None
     try:
         result = poll_bind_task(task_id)
     except RuntimeError as exc:
-        raise HTTPException(status_code=410, detail=str(exc))
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
     if result["status"] == "bound" or result["status"] == "awaiting_message":
         audit_record("qq.bind.complete", "success", {"app_id": result["app_id"], "status": result["status"], "openid_present": bool(result.get("openid"))})
     return result

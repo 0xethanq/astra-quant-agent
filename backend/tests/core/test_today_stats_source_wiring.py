@@ -12,7 +12,7 @@ import ast
 import inspect
 import unittest
 
-from astra_backend.dashboard_cache import update_cache_cycle
+from astra_backend.dashboard_cache import _update_cache_cycle_unlocked
 from astra_backend.dashboard_payload import cache_payload
 from astra_backend.dashboard_payload.cache_payload import (STALE_STATUSES, build_live_cache_payload,
                                                          is_stale_status)
@@ -61,14 +61,14 @@ class SourceLabelWiringTest(unittest.TestCase):
 
     def test_the_caller_passes_the_label_through(self):
         """调用方也必须**按关键字**传它（漏传就会退化成默认值而不自知）。"""
-        callers = [n for n in ast.walk(ast.parse(inspect.getsource(update_cache_cycle)))
+        callers = [n for n in ast.walk(ast.parse(inspect.getsource(_update_cache_cycle_unlocked)))
                    if isinstance(n, ast.Call) and any(k.arg == "_today_stats_source"
                                                       for k in n.keywords)]
         self.assertTrue(callers, "缓存周期必须把标记显式传给载荷构造器")
 
     def test_degraded_label_default_is_the_single_venue_one(self):
         """★ 默认值即**降级标记**：新代码忘了设标记时，面板看到的是「单所兜底」而不是「三所口径」。"""
-        src = inspect.getsource(update_cache_cycle)
+        src = inspect.getsource(_update_cache_cycle_unlocked)
         assign = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Assign)
                   and any(getattr(t, "id", "") == "_today_stats_source" for t in n.targets)]
         self.assertTrue(assign, "应有初始赋值")

@@ -40,7 +40,7 @@ def admin_get_policy_current_snapshot(
             "snapshot": snapshot,
         }
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"获取策略快照失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"获取策略快照失败: {exc}") from exc
 
 
 @router.get("/api/v1/admin/policy/archives")
@@ -54,7 +54,7 @@ def admin_get_policy_archives(
         archives = load_archive_index()
         return {"ok": True, "archives": archives}
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"获取策略归档列表失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"获取策略归档列表失败: {exc}") from exc
 
 
 @router.post("/api/v1/admin/policy/archive")
@@ -74,9 +74,9 @@ def admin_archive_policy(
         })
         return {"ok": True, "entry": entry}
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"创建策略归档失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"创建策略归档失败: {exc}") from exc
 
 
 @router.post("/api/v1/admin/policy/restore")
@@ -97,11 +97,11 @@ def admin_restore_policy(
         })
         return {"ok": True, **res}
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"恢复策略版本失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"恢复策略版本失败: {exc}") from exc
 
 
 @router.delete("/api/v1/admin/policy/archive/{policy_hash}")
@@ -119,8 +119,8 @@ def admin_delete_policy_archive(
         audit_record("policy.delete", "success", {"actor": actor["username"], "policy_hash": policy_hash})
         return {"ok": True, **res}
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"删除策略归档失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"删除策略归档失败: {exc}") from exc

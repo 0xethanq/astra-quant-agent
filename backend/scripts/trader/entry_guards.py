@@ -5,7 +5,6 @@ sensitive functions injected at call time from the facade.
 """
 from __future__ import annotations
 
-import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from astra_backend.exchanges.base import canonical_base

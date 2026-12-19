@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from pathlib import Path
@@ -10,7 +9,7 @@ from typing import Any, Dict, List
 
 from astra_backend import dependencies as deps
 from astra_backend.audit import recent as audit_recent
-from astra_backend.config import settings
+from astra_backend.config import env_str, resolve_order_mode, settings
 from astra_backend.evolution_config import load_evolution_config
 from astra_backend.redact import mask
 from astra_backend.time_utils import now_business_iso, parse_instant
@@ -33,7 +32,7 @@ def _redact_text(text: str) -> str:
 
 
 def _read_data_json(filename: str, default: Any) -> Any:
-    override_dir = os.environ.get("ASTRA_DATA_DIR", "").strip()
+    override_dir = env_str("ASTRA_DATA_DIR", "").strip()
     if override_dir and deps.DATA_DIR == deps.ROOT / "data":
         path = Path(override_dir) / filename
         if not path.exists():
@@ -50,7 +49,7 @@ def _logs_root() -> Path:
 
 
 def _file_age_health(filename: str, expected_interval_s: int) -> Dict[str, Any]:
-    override_dir = os.environ.get("ASTRA_DATA_DIR", "").strip()
+    override_dir = env_str("ASTRA_DATA_DIR", "").strip()
     base = Path(override_dir) if (override_dir and deps.DATA_DIR == deps.ROOT / "data") else deps.DATA_DIR
     path = base / filename
     if not path.exists():
@@ -236,7 +235,7 @@ def build_state_summary() -> Dict[str, Any]:
         },
         "risk": {
             "active_suite_id": matched_suite,
-            "order_mode": (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower(),
+            "order_mode": resolve_order_mode(),
             "risk_audit": risk_config.audit_risk_consistency(r_values),
             "drift_count": int(drift.get("count", 0)),
             "max_positions": r_values.get("ASTRA_MAX_CONCURRENT_POSITIONS"),
@@ -410,7 +409,7 @@ def _tool_get_council_config(_args: Dict[str, Any]) -> Dict[str, Any]:
     from astra_backend.council_manager import get_preset_suites, load_council_config, seat_model_health
 
     cfg = load_council_config()
-    override_dir = os.environ.get("ASTRA_DATA_DIR", "").strip()
+    override_dir = env_str("ASTRA_DATA_DIR", "").strip()
     perf_dir = Path(override_dir) if (override_dir and deps.DATA_DIR == deps.ROOT / "data") else deps.DATA_DIR
     return {
         "config": cfg,

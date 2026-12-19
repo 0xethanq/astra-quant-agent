@@ -9,7 +9,10 @@ from __future__ import annotations
 import copy
 import hashlib
 import importlib
+import logging
 import re
+
+_logger = logging.getLogger(__name__)
 import sys
 import uuid
 from typing import Any, Callable
@@ -227,6 +230,7 @@ def base_template_text(pipeline: str, *,
                 module = importlib.import_module(name)
                 break
             except Exception:
+                _logger.debug("Optional prompt template module %s unavailable", name)
                 continue
     if module is None:
         return ""

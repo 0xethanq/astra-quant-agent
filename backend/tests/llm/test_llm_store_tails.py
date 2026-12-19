@@ -408,6 +408,14 @@ class LlmStoreTailsTests(unittest.TestCase):
             res = upsert_provider(self.config_file, self._reload, {"id": "p1", "base_url": "https://api.p1.com", "api_key": "k"})
         self.assertEqual(res["id"], "p1")
 
+    def test_store_split_submodules_are_importable_and_bound(self):
+        from astra_backend.llm import config_loader, credential_sync, model_registry, provider_repo
+
+        self.assertIs(init_llm_config, config_loader.init_llm_config)
+        self.assertIs(activate_provider_model, model_registry.activate_provider_model)
+        self.assertIs(upsert_provider, provider_repo.upsert_provider)
+        self.assertTrue(callable(credential_sync.save_llm_config_encrypted))
+
 
 if __name__ == "__main__":
     unittest.main()

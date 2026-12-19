@@ -3,13 +3,14 @@
 from __future__ import annotations
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path: sys.path.insert(0, str(ROOT))
 if str(ROOT / "scripts") not in sys.path: sys.path.insert(0, str(ROOT / "scripts"))
-
 from astra_backend.backup_store import get_job, list_jobs
 from backup_runtime import clean_stale_staging, run_backup_job
 
@@ -29,8 +30,8 @@ def notify(result: dict) -> None:
         if result.get("errors"):
             lines.append("错误：" + "；".join(result["errors"])[:600])
         send_qq_message("\n".join(lines))
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to dispatch backup QQ notification: %s", exc)
 
 
 def main() -> int:
@@ -42,8 +43,8 @@ def main() -> int:
     # Clean stale temporary archives before running
     try:
         clean_stale_staging()
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("clean_stale_staging skipped in nightly backup: %s", exc)
 
     try:
         if args.job_id:
@@ -80,7 +81,6 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False))
 
     return 0 if all(x.get("status") == "success" for x in results) else 2
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

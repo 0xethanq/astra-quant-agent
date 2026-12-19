@@ -18,8 +18,11 @@ from typing import Any, Dict, Iterable, Optional
 import urllib.error
 import urllib.request
 
+from astra_backend.config import is_testing_env
 from astra_backend.editions import exchange_http_proxy
 from astra_backend.exchanges.base import canonical_base
+import logging
+_logger = logging.getLogger(__name__)
 
 ALL_VENUES = ("hyperliquid", "okx", "gate", "bitget", "binance", "bybit")
 OKX_HOSTS = ("https://www.okx.com", "https://aws.okx.com")
@@ -67,7 +70,7 @@ def _http_json(url: str, *, data: dict | None = None, timeout: float = 8.0, retr
         body = json.dumps(data).encode("utf-8")
     method = "POST" if body is not None else "GET"
     attempts = max(1, int(retries) + 1)
-    testing = os.getenv("ASTRA_TESTING") == "1"
+    testing = is_testing_env()
     last_err: Exception | None = None
     for attempt in range(attempts):
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
@@ -184,7 +187,8 @@ def _fetch_okx_single(base: str, timeout: float) -> Optional[Dict[str, Any]]:
                 "interval_h": interval_h,
                 "mark_price": mark_px,
             }
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     return None
 

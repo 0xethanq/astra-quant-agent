@@ -9,8 +9,11 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
+from astra_backend.config import env_str
 from astra_backend.editions import exchange_http_proxy, get_edition
 from .base import ExchangeCapabilityError
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE_FILE = ROOT / "data" / "venue_env_profile.json"
@@ -152,8 +155,8 @@ def _persist(venue: str, environment: str, base_url: str, evidence: Dict[str, Op
     except Exception:
         try:
             tmp.unlink()
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         raise
 
 
@@ -174,7 +177,7 @@ def base_url_override(venue: str, environment: str) -> Optional[str]:
     env_key = _VENUE_BASE_URL_ENV.get(str(venue).strip().lower())
     if not env_key:
         return None
-    raw = str(os.environ.get(env_key, "") or "").strip()
+    raw = env_str(env_key)
     if not raw:
         return None
     from urllib.parse import urlparse
@@ -227,7 +230,7 @@ def resolve_base_url(
 def legacy_environment_for(venue: str) -> str:
     """ASTRA_{VENUE}_TESTNET 布尔 -> 档位名（无声明档 -> 维持 live 现状）。"""
     vkey = str(venue or "").strip().lower()
-    on = str(os.environ.get(f"ASTRA_{vkey.upper()}_TESTNET", "0")).strip().lower() in _TRUE
+    on = env_str(f"ASTRA_{vkey.upper()}_TESTNET", "0").lower() in _TRUE
     if not on:
         return "live"
     flag_map = LEGACY_FLAG_ENV if get_edition().venue == "okx" else _EDITION_LEGACY_FLAG_ENV

@@ -15,12 +15,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 from astra_backend.policy.schema import (
-    DEFAULT_BASE_VERSION,
     _COUNCIL_ROLE_FIELDS,
-    _PACKAGE_UNITS,
     _PROFILE_IDENTITY_FIELDS,
-    _TEMPLATE_KEYS,
 )
+_logger = logging.getLogger(__name__)
 
 logger = logging.getLogger(__name__)
 
@@ -116,8 +114,8 @@ def extract_prompt_profile_fingerprint(
             if sys_path_added and scripts_dir in sys.path:
                 try:
                     sys.path.remove(scripts_dir)
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     p_id = str(prof.get("id", "allpattern_swing"))
     p_name = str(prof.get("name", "全形态波段策略(提示词样板)"))
@@ -155,8 +153,8 @@ def extract_evolution_mind_fingerprint(
             if sys_path_added and scripts_dir in sys.path:
                 try:
                     sys.path.remove(scripts_dir)
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     version = str(snap.get("version", "missing"))
     lessons = snap.get("lessons") or []

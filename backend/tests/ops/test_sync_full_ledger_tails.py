@@ -77,10 +77,16 @@ class _Sandbox(unittest.TestCase):
         um = patch.object(sfl, "_UNMANAGED_LIVE", self.unmanaged)
         um.start()
         self.addCleanup(um.stop)
-        self.printed = []
-        pr = patch.object(sfl, "print", lambda *a, **k: self.printed.append(" ".join(map(str, a))))
-        pr.start()
-        self.addCleanup(pr.stop)
+        import contextlib
+        import io
+        self._stdout_buf = io.StringIO()
+        redir = contextlib.redirect_stdout(self._stdout_buf)
+        redir.__enter__()
+        self.addCleanup(lambda: redir.__exit__(None, None, None))
+
+    @property
+    def printed(self):
+        return self._stdout_buf.getvalue().splitlines()
 
     def _env(self, *, configured=True, simulated=True, mode="demo"):
         return SimpleNamespace(configured=configured, simulated=simulated, mode=mode)
@@ -559,7 +565,7 @@ class MainGuardTests(unittest.TestCase):
     def test_the_main_guard_modules_the_not_ready_banner(self):
         # ★ 第 904–909 行
         src = Path(sfl.__file__).read_text(encoding="utf-8")
-        self.assertIn('print(f"[NOT READY] {exc}")', src)
+        self.assertIn('"[NOT READY]', src)
         self.assertIn("raise SystemExit(3)", src)
 
     def test_the_main_guard_exits_three_when_okx_is_unconfigured(self):

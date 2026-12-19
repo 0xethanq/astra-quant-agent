@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
+from astra_backend.config import is_testing_env
 from astra_backend.editions import exchange_http_proxy
 from scripts import okx_rest
 from scripts.okx_runtime import OKXEnvironment, current_environment
@@ -48,7 +48,7 @@ def _parse_retry_after(headers: Any, attempt: int) -> float:
 
 def _retry_sleep(delay: float) -> None:
     """Sleep between retries unless running under ASTRA_TESTING=1."""
-    if os.environ.get("ASTRA_TESTING") == "1" or delay <= 0:
+    if is_testing_env() or delay <= 0:
         return
     time.sleep(delay)
 

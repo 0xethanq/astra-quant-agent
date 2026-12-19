@@ -6,8 +6,11 @@
 from __future__ import annotations
 
 import inspect
+import logging
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
+
+_logger = logging.getLogger(__name__)
 
 
 def _sync_stop_with_tracker(
@@ -216,8 +219,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
                                 _thesis_card = _c_dec["thesis_card"]
                             if _c_ctx.get("composite_alpha_score") is not None:
                                 _entry_score = _c_ctx.get("composite_alpha_score")
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Failed to enrich tracker from decision cache for %s: %s", inst_id, exc)
         if _dual_setup and _trail_atr_mult <= 0:
             _trail_atr_mult = 3.5 if _dual_setup == "S4_DONCHIAN_BREAKOUT" else 3.0
         _init_pos_side = "long" if is_long else "short"
@@ -343,8 +346,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             try:
                 from scripts.okx_runtime import current_environment as _pos_cur_env
                 _env_mode = str(getattr(_pos_cur_env(), "mode", None) or "unknown")
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Failed to resolve current_environment for position trace %s: %s", inst_id, exc)
             _open_ts_raw = float(t.get("entryTs") or now_ts)
             _open_ts_ms = int(_open_ts_raw * 1000) if _open_ts_raw < 1e12 else int(_open_ts_raw)
             _uid = get_trace_store().open_or_resolve_position(
@@ -375,8 +378,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             )
             if _uid:
                 t["position_uid"] = _uid
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to record open position lifecycle for %s: %s", inst_id, exc)
     if not t.get("dual_engine_setup") and _entry_plan.get("dual_engine_setup"):
         t["dual_engine_setup"] = _entry_plan["dual_engine_setup"]
         for field in ("trail_atr_mult", "atr_4h"):

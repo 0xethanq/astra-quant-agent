@@ -16,12 +16,14 @@ Features:
 from __future__ import annotations
 
 import argparse
+from astra_backend.logging_setup import get_stdout_logger
+
+_out_log = get_stdout_logger(__name__)
 import datetime
 import json
 import math
 import os
 import sys
-import urllib.request
 
 # 确保直接执行 `python scripts/backtest_engine.py` 时仓库根在 sys.path 中
 _BT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -115,7 +117,7 @@ def fetch_okx_candles(inst_id: str, bar: str = "1H", limit: int = 100) -> List[D
                 "volume": float(c[5]) if len(c) > 5 else 0.0,
             })
     except (ValueError, IndexError) as exc:
-        print(f"Failed to parse OKX public candles for {inst_id}: {exc}")
+        _out_log.warning("Failed to parse OKX public candles for %s: %s", inst_id, exc)
         return []
     return candles
 
@@ -196,16 +198,15 @@ class BacktestEngine:
 
         for candle in candle_series:
             ts = candle["timestamp"]
-            o = float(candle["open"])
             h = float(candle["high"])
-            l = float(candle["low"])
+            low_px = float(candle["low"])
             c = float(candle["close"])
 
             # 1. Active Position Lifecycle Management
             if active_position is not None:
                 pos = active_position
                 _exit = evaluate_position_exit(
-                    pos=pos, high=h, low=l, close=c, slippage=self.slippage)
+                    pos=pos, high=h, low=low_px, close=c, slippage=self.slippage)
 
                 if _exit.should_exit:
                     pnl, pnl_pct, r_mult = settle_exit(
@@ -422,13 +423,23 @@ def main():
     args = parser.parse_args()
 
     if args.walk_forward:
-        print(f"Executing zero-lookahead walk-forward backtest (bar={args.bar}, allow_synthetic={not args.no_synthetic})...")
+        _out_log.info(
+            "Executing zero-lookahead walk-forward backtest (bar=%s, allow_synthetic=%s)...",
+            args.bar,
+            not args.no_synthetic,
+        )
         report = run_walk_forward_backtest(
             limit=args.limit, allow_synthetic=not args.no_synthetic, environment=args.environment,
             require_mark=args.require_mark, db_path=args.db,
         )
     else:
-        print(f"Executing quantitative backtest (mode={args.symbol}, bar={args.bar}, limit={args.limit}, capital={args.capital})...")
+        _out_log.info(
+            "Executing quantitative backtest (mode=%s, bar=%s, limit=%s, capital=%s)...",
+            args.symbol,
+            args.bar,
+            args.limit,
+            args.capital,
+        )
         report = run_full_portfolio_backtest(bar=args.bar, limit=args.limit, capital_per_asset=args.capital)
 
     output_path = Path(args.output)
@@ -438,25 +449,35 @@ def main():
 
     if args.walk_forward:
         oos = report.get("oos_summary", {})
-        print(
-            f"[WalkForward] folds={len(report.get('folds', []))} | trades={oos.get('total_trades', 0)} "
-            f"| win_rate={oos.get('win_rate_pct', 0)}% | rank_ic={oos.get('rank_ic', 0)} "
-            f"| E(R)={oos.get('expectancy_r', 0)} | fee_ratio={oos.get('fee_ratio_pct', 0)}%"
+        _out_log.info(
+            "[WalkForward] folds=%s | trades=%s | win_rate=%s%% | rank_ic=%s | E(R)=%s | fee_ratio=%s%%",
+            len(report.get("folds", [])),
+            oos.get("total_trades", 0),
+            oos.get("win_rate_pct", 0),
+            oos.get("rank_ic", 0),
+            oos.get("expectancy_r", 0),
+            oos.get("fee_ratio_pct", 0),
         )
         return
 
     p = report["portfolio"]
-    print("\n==========================================================================")
-    print("         ASTRAQUANT 6-ASSET PORTFOLIO BACKTEST ATTRIBUTION REPORT         ")
-    print("==========================================================================")
-    print(f" Portfolio Mode       : 6大主力标的对齐组合 (BTC, ETH, SOL, DOGE, SUI, ASTER)")
-    print(f" Backtest Range       : OKX 官方实时最新 {args.limit} 根 {args.bar} K线序列")
-    print(f" Total Return         : {p['total_return_pct']}% (总净值: ${p['final_equity']:,.2f})")
-    print(f" Win Rate             : {p['win_rate_pct']}% ({p['winning_trades']}胜 / {p['losing_trades']}负, 共{p['total_trades']}单)")
-    print(f" Sharpe / Sortino     : {p['sharpe_ratio']} / {p['sortino_ratio']}")
-    print(f" Max Drawdown         : {p['max_drawdown_pct']}% | Calmar: {p['calmar_ratio']}")
-    print(f" Gatekeeper Blocked   : {p['gatekeeper_filtered_count']} 次物理过滤 (Fail-Closed防割肉)")
-    print("==========================================================================\n")
+    _out_log.info("\n==========================================================================")
+    _out_log.info("         ASTRAQUANT 6-ASSET PORTFOLIO BACKTEST ATTRIBUTION REPORT         ")
+    _out_log.info("==========================================================================")
+    _out_log.info(" Portfolio Mode       : 6大主力标的对齐组合 (BTC, ETH, SOL, DOGE, SUI, ASTER)")
+    _out_log.info(" Backtest Range       : OKX 官方实时最新 %s 根 %s K线序列", args.limit, args.bar)
+    _out_log.info(" Total Return         : %s%% (总净值: $%s)", p["total_return_pct"], f"{p['final_equity']:,.2f}")
+    _out_log.info(
+        " Win Rate             : %s%% (%s胜 / %s负, 共%s单)",
+        p["win_rate_pct"],
+        p["winning_trades"],
+        p["losing_trades"],
+        p["total_trades"],
+    )
+    _out_log.info(" Sharpe / Sortino     : %s / %s", p["sharpe_ratio"], p["sortino_ratio"])
+    _out_log.info(" Max Drawdown         : %s%% | Calmar: %s", p["max_drawdown_pct"], p["calmar_ratio"])
+    _out_log.info(" Gatekeeper Blocked   : %s 次物理过滤 (Fail-Closed防割肉)", p["gatekeeper_filtered_count"])
+    _out_log.info("==========================================================================\n")
 
 
 if __name__ == "__main__":

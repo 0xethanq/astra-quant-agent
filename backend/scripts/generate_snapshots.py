@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import datetime
+import logging
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
@@ -9,7 +10,12 @@ if _REPO_ROOT not in sys.path:
 
 import scripts.okx_rest as okx_rest
 import scripts.okx_runtime as okx_runtime
+from astra_backend.config import env_float
+from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.time_utils import parse_instant
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 SNAPSHOTS_FILE = os.path.join(DATA_DIR, "snapshots.json")
@@ -20,15 +26,15 @@ def generate_live_snapshots():
     now_bj = datetime.datetime.now(tz_bj)
     
     reset_time = "2026-08-29 01:11:20"
-    initial_cap = float(os.getenv("INITIAL_CAPITAL", "10000.0"))
+    initial_cap = env_float("INITIAL_CAPITAL", 10000.0)
     if os.path.exists(ACCOUNT_INIT_FILE):
         try:
             with open(ACCOUNT_INIT_FILE, "r", encoding="utf-8") as f:
                 acc = json.load(f)
                 reset_time = acc.get("reset_time", reset_time)
                 initial_cap = float(acc.get("initial_capital", initial_cap))
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.warning("Failed to read account_initial_state for snapshots: %s", exc)
 
     env = okx_runtime.current_environment()
     if not env.configured:
@@ -43,8 +49,8 @@ def generate_live_snapshots():
             if d.get("ccy") == "USDT":
                 current_eq = float(d.get("eq", initial_cap) or initial_cap)
                 break
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to read live balance for latest snapshot point: %s", exc)
 
     # Read OKX bills to construct intermediate equity points
     # (a fetch failure raises before the file write below — no empty-overwrite)
@@ -60,7 +66,6 @@ def generate_live_snapshots():
     ]
 
     running_bal = initial_cap
-    bills_after_reset = []
     reset_dt = parse_instant(reset_time)
     for b in reversed(bills):
         ts = int(b.get("ts", 0) or 0) / 1000.0
@@ -95,11 +100,11 @@ def generate_live_snapshots():
     with open(SNAPSHOTS_FILE, "w", encoding="utf-8") as f:
         json.dump(snapshots, f, ensure_ascii=False, indent=2)
 
-    print(f"✅ Generated {len(snapshots)} clean snapshots for Chart.js")
+    print(f"✅ Generated {len(snapshots)} clean snapshots for Chart.js")  # noqa: T201
 
 if __name__ == "__main__":
     try:
         generate_live_snapshots()
     except okx_rest.OKXNotConfigured as exc:
-        print(f"[NOT READY] {exc}")
-        raise SystemExit(3)
+        print(f"[NOT READY] {exc}")  # noqa: T201
+        raise SystemExit(3) from exc

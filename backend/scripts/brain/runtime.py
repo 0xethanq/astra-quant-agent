@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
 
 
 def capture_policy_snapshot(*,
@@ -20,7 +19,9 @@ def capture_policy_snapshot(*,
                 from astra_backend.policy_snapshot import generate_policy_snapshot
                 policy_snapshot = generate_policy_snapshot()
             except Exception as exc:
-                print(f"[AI Brain Batch] Policy snapshot warning: {exc}")
+                from astra_backend.logging_setup import get_stdout_logger
+
+                get_stdout_logger(__name__).warning("[AI Brain Batch] Policy snapshot warning: %s", exc)
                 policy_snapshot = {
                     "policy_version": f"{_get_system_version_tag()}@unknown",
                     "policy_hash": "unknown",

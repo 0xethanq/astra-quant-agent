@@ -67,9 +67,11 @@ def main() -> int:
         environment=args.environment,
         output_path=out_path,
     )
+    from astra_backend.logging_setup import get_stdout_logger
+
     if not args.no_notify:
         report["notified"] = _notify_drift_if_needed(report)
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    get_stdout_logger(__name__).info("%s", json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 
 
