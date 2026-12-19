@@ -46,6 +46,20 @@ const execution = computed<EntryExecution[]>(() => c.value.entry_execution || []
 function executionFor(opportunity: any): EntryExecution | undefined {
   return execution.value.find(row => row.instId === opportunity.instId);
 }
+
+function executionReasonText(row: EntryExecution): string {
+  const rawReason = String(row.reason || '').trim();
+  const code = String(row.reason_code || '').trim();
+  if (code) {
+    const mapped = t(`dash.radar.execution.reason.${code}`, '');
+    if (mapped) return rawReason && rawReason !== code ? `${mapped} (${rawReason})` : mapped;
+  }
+  if (rawReason && /^[a-z0-9_]+$/.test(rawReason)) {
+    const mapped = t(`dash.radar.execution.reason.${rawReason}`, '');
+    if (mapped) return `${mapped} (${rawReason})`;
+  }
+  return rawReason || code;
+}
 const posMgmt = computed<any[]>(() => c.value.position_management || []);
 const transcript = computed(() => c.value.council_transcript);
 const councilStatus = computed<any>(() => c.value.council_status || null);
@@ -339,7 +353,7 @@ function posActionBadge(action: string): { label: string; class: string } {
           <EntryExecutionBadge :status="row.status" />
         </header>
         <p v-if="row.reason || row.reason_code" class="text-xs leading-body break-words text-[var(--ink-2)]">
-          {{ row.reason || t(`dash.radar.execution.reason.${row.reason_code}`) }}
+          {{ executionReasonText(row) }}
         </p>
         <dl v-if="row.order_id" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-3xs font-mono">
           <div>

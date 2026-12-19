@@ -48,6 +48,12 @@ class Phase3IntelligenceTests(unittest.TestCase):
     def test_schema_no_85_anchor_and_thesis_card_rendering(self):
         self.assertNotIn('"confidence": 85.0', abt.READONLY_OUTPUT_SCHEMA)
         self.assertIn("thesis_card", abt.READONLY_OUTPUT_SCHEMA)
+        eth_example = abt.READONLY_OUTPUT_SCHEMA.split('"ETH-USDT-SWAP"', 1)[1]
+        self.assertNotIn('"playbook": "wide_range_repricing"', eth_example)
+        from scripts.brain import portfolio_v2
+        addendum = portfolio_v2.build_v2_system_addendum()
+        self.assertIn("range_missing_closed_rejection", addendum)
+        self.assertIn("严禁输出 wide_range_repricing", addendum)
 
         pkg = {
             "instId": "ETH-USDT-SWAP",

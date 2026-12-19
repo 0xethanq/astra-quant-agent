@@ -458,6 +458,9 @@ class PromptRiskContractTests(unittest.TestCase):
         # 代码新加的能力不得再被快照吃掉（本次事故的指纹）
         self.assertIn("UPDATE_TP", first)
         self.assertIn("suggested_tp1_price", first)
+        # ETH 示例不得诱导无信号误选 wide_range_repricing
+        eth_section = ai_brain_trader.READONLY_OUTPUT_SCHEMA.split('"ETH-USDT-SWAP"', 1)[1]
+        self.assertNotIn('"playbook": "wide_range_repricing"', eth_section)
 
 
 class RiskExecutionWiringTests(unittest.TestCase):

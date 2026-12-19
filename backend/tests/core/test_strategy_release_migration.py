@@ -510,3 +510,129 @@ def test_reconcile_upgrades_tiers3_deployment_while_preserving_custom_operator_o
         os.environ.update(env_backup)
         from astra_backend import risk_config
         risk_config.reload_risk_constants()
+
+
+def test_reconcile_heals_inverted_confidence_tier_thresholds_on_upgrade_and_up_to_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.trader.confidence_sizing import thresholds_valid
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    ts_path = data_dir / "trading_settings.json"
+    sv_path = data_dir / "strategy_versions.json"
+    rel_path = data_dir / "strategy_release_state.json"
+
+    # Case 1: Custom MIN=66 with legacy tiers.3 MID=68 / HIGH=78 upgrading to tiers.4 (MID=65 / HIGH=75)
+    # Previously produced an inverted deadlock (66 >= 65).
+    ts_path.write_text(
+        json.dumps(
+            {
+                "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": "1",
+                "ASTRA_MIN_ENTRY_CONFIDENCE": "66.0",
+                "ASTRA_MID_CONF_THRESHOLD": "68.0",
+                "ASTRA_HIGH_CONF_THRESHOLD": "78.0",
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    sv_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "versions": {
+                    "ver-v2-old": {
+                        "id": "ver-v2-old",
+                        "name": "Balanced V2",
+                        "mode": WB.ONLINE_STRATEGY_MODE,
+                        "schema_version": WB.ONLINE_STRATEGY_MODE,
+                        "exit_policy": "managed",
+                        "risk_overrides": {"ASTRA_MIN_ENTRY_CONFIDENCE": "66.0"},
+                        "prompt_mode": "follow_baseline",
+                        "prompt_profile_id": "allpattern_swing",
+                        "prompt_snapshot": {"id": "allpattern_swing", "trading_system": "SYS", "trading_user": "USR"},
+                        "release_id": "2026.12-balanced-v2-tiers.3",
+                    }
+                },
+                "active": {"gate:demo:acc1": "ver-v2-old"},
+                "history": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    rel_path.write_text(
+        json.dumps({"applied_release_id": "2026.12-balanced-v2-tiers.3", "prompt_baseline_sha": "old"}),
+        encoding="utf-8",
+    )
+
+    baseline = tmp_path / "prompt_library.json"
+    local = tmp_path / "prompt_library.local.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "active_profile_id": "allpattern_swing",
+                "profiles": {
+                    "allpattern_swing": {
+                        "id": "allpattern_swing",
+                        "name": "Baseline",
+                        "trading_system": "SYS",
+                        "trading_user": "USR",
+                    }
+                },
+                "revisions": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(PL, "BASELINE_FILE", baseline)
+    monkeypatch.setattr(PL, "LOCAL_FILE", local)
+    monkeypatch.setattr(SM, "_archive_pre_upgrade_snapshot", lambda rel, prev: "snap-heal")
+
+    env_backup = dict(os.environ)
+    try:
+        res1 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res1["status"] == "synced"
+        upgraded = TS.read(ts_path)
+        assert thresholds_valid(
+            {
+                "ASTRA_MIN_ENTRY_CONFIDENCE": float(upgraded["ASTRA_MIN_ENTRY_CONFIDENCE"]),
+                "ASTRA_MID_CONF_THRESHOLD": float(upgraded["ASTRA_MID_CONF_THRESHOLD"]),
+                "ASTRA_HIGH_CONF_THRESHOLD": float(upgraded["ASTRA_HIGH_CONF_THRESHOLD"]),
+            }
+        )
+        assert float(upgraded["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(66.0)
+        assert float(upgraded["ASTRA_MID_CONF_THRESHOLD"]) > float(upgraded["ASTRA_MIN_ENTRY_CONFIDENCE"])
+
+        # Case 2: Already on current release_id (up_to_date fast path) with inverted settings -> self-heals on startup
+        ts_path.write_text(
+            json.dumps(
+                {
+                    "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": "1",
+                    "ASTRA_MIN_ENTRY_CONFIDENCE": "66.0",
+                    "ASTRA_MID_CONF_THRESHOLD": "65.0",
+                    "ASTRA_HIGH_CONF_THRESHOLD": "75.0",
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        res2 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res2["status"] == "synced"
+        assert any(a.startswith("healed_confidence_tier_thresholds(") for a in res2["actions"])
+        healed = TS.read(ts_path)
+        assert thresholds_valid(
+            {
+                "ASTRA_MIN_ENTRY_CONFIDENCE": float(healed["ASTRA_MIN_ENTRY_CONFIDENCE"]),
+                "ASTRA_MID_CONF_THRESHOLD": float(healed["ASTRA_MID_CONF_THRESHOLD"]),
+                "ASTRA_HIGH_CONF_THRESHOLD": float(healed["ASTRA_HIGH_CONF_THRESHOLD"]),
+            }
+        )
+        res3 = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
+        assert res3["status"] == "up_to_date"
+    finally:
+        os.environ.clear()
+        os.environ.update(env_backup)
+        from astra_backend import risk_config
+        risk_config.reload_risk_constants()

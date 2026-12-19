@@ -534,12 +534,33 @@ def execute_entry_scan(*,
             continue
 
         ai_decision = ai_info["decision"]
+        ai_act_raw = str(ai_decision.get("action") or "").upper()
         if (ai_decision.get("schema_version") == "llm_portfolio_v2"
-                and str(ai_decision.get("action") or "").upper() in {"BUY_LONG", "SELL_SHORT"}
+                and ai_act_raw in {"BUY_LONG", "SELL_SHORT"}
                 and trading_parameter("ASTRA_CONFIDENCE_TIER_SIZING_ENABLED")):
-            tier = apply_confidence_tier(ai_decision, instrument_cap=safe_float(f.get("max_leverage")))
+            _inst_cap = safe_float(f.get("max_leverage"))
+            tier = apply_confidence_tier(ai_decision, instrument_cap=_inst_cap)
             if not tier:
-                _record_entry_diagnostic(f.get("name"), "gate", 0.0, "置信度未达分档门槛或分档配置无效")
+                from scripts.trader.confidence_sizing import confidence_tier_plan
+                _raw_conf = safe_float(ai_decision.get("confidence"))
+                _eff_conf = safe_float(ai_decision.get("calibrated_confidence", _raw_conf))
+                _plan = confidence_tier_plan(instrument_cap=_inst_cap)
+                if not _plan:
+                    _c_min = safe_float(trading_parameter("ASTRA_MIN_ENTRY_CONFIDENCE"))
+                    _c_mid = safe_float(trading_parameter("ASTRA_MID_CONF_THRESHOLD"))
+                    _c_high = safe_float(trading_parameter("ASTRA_HIGH_CONF_THRESHOLD"))
+                    _tier_reason = (
+                        f"置信度分档门槛配置异常（入场={_c_min:g}% / 常规={_c_mid:g}% / 主攻={_c_high:g}%，"
+                        "须满足 入场 < 常规 < 主攻）"
+                    )
+                else:
+                    _tier_min = safe_float(_plan[0]["confidence_range"][0])
+                    if abs(_eff_conf - _raw_conf) > 1e-6:
+                        _tier_reason = f"校准置信度 {_eff_conf:.1f}%（原始 {_raw_conf:.1f}%）< 分档入场门槛 {_tier_min:g}%"
+                    else:
+                        _tier_reason = f"置信度 {_eff_conf:.1f}% < 分档入场门槛 {_tier_min:g}%"
+                print(f"[置信度分档拦截] {f['name']} {ai_act_raw} {_tier_reason}")
+                _record_entry_diagnostic(f.get("name"), "gate", _eff_conf, _tier_reason, inst_id=inst_id)
                 continue
             thesis = ai_decision.get("thesis_card") or {}
             horizon = safe_float(thesis.get("expected_horizon_hours")) if isinstance(thesis, dict) else 0.0
