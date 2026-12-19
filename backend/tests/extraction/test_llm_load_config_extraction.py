@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 PRE = "def9d18"
-FACADE = ROOT / "astra_backend" / "llm" / "store.py"
+FACADE = ROOT / "astra_backend" / "llm" / "config_loader.py"
 MOD = ROOT / "astra_backend" / "llm" / "store_normalize.py"
 OWNER = "load_llm_config"
 SPECS = {"normalize_providers_into_result": (6, 6), "flatten_models_into_result": (7, 7)}

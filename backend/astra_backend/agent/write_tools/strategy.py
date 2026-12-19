@@ -1,7 +1,6 @@
 """Strategy version, activation, rollback, policy restore & playbook proposal builders."""
 from __future__ import annotations
 
-import copy
 import difflib
 import json
 import re

@@ -28,8 +28,10 @@ sys.path.insert(0, str(ROOT))
 
 PRE = "78c4da1"
 FACADE = ROOT / "scripts" / "self_improvement_engine.py"
+LLM_REVIEW = ROOT / "scripts" / "evolution" / "llm_review.py"
 MOD = ROOT / "scripts" / "evolution" / "review_context.py"
 OWNER = "compose_evolution_prompts"
+IMPL_OWNER = "compose_evolution_prompts_impl"
 SPECS = {"summarize_closed_trades": (3, 10), "build_host_constitution": (20, 20)}
 
 
@@ -48,9 +50,11 @@ def _impl(name: str) -> ast.FunctionDef:
 
 def _facade_calls() -> dict:
     out = {}
-    for n in ast.walk(ast.parse(FACADE.read_text(encoding="utf-8"))):
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in SPECS:
-            out.setdefault(n.func.id, n)
+    scan_paths = (LLM_REVIEW, FACADE) if LLM_REVIEW.is_file() else (FACADE,)
+    for path in scan_paths:
+        for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in SPECS:
+                out.setdefault(n.func.id, n)
     return out
 
 
@@ -67,8 +71,9 @@ class EvolutionReviewContextTest(unittest.TestCase):
                     self.assertEqual(ast.unparse(k.value), k.arg)
 
     def test_statistics_call_unpacks_all_eight_in_natural_order(self):
-        tree = ast.parse(FACADE.read_text(encoding="utf-8"))
-        fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == OWNER)
+        target_path, fn_name = (LLM_REVIEW, IMPL_OWNER) if LLM_REVIEW.is_file() else (FACADE, OWNER)
+        tree = ast.parse(target_path.read_text(encoding="utf-8"))
+        fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == fn_name)
         tgt = [n.targets[0] for n in ast.walk(fn) if isinstance(n, ast.Assign)
                and isinstance(n.value, ast.Call) and getattr(n.value.func, "id", "") == "summarize_closed_trades"]
         self.assertEqual(len(tgt), 1)
@@ -199,12 +204,13 @@ class ParseReviewJsonTest(unittest.TestCase):
                       "标准库名应由子模块自己 import（分析器第 11 条），不要当作参数注入")
 
     def test_call_site_unpacks_two_values_in_order(self):
-        tree = ast.parse(FACADE.read_text(encoding="utf-8"))
+        target_path, fn_name = (LLM_REVIEW, "call_llm_evolution_review_impl") if LLM_REVIEW.is_file() else (FACADE, self.OWNER)
+        tree = ast.parse(target_path.read_text(encoding="utf-8"))
         fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
-                  and n.name == self.OWNER)
+                  and n.name == fn_name)
         assigns = [n for n in ast.walk(fn) if isinstance(n, ast.Assign)
                    and isinstance(n.value, ast.Call)
-                   and getattr(n.value.func, "id", "") == "parse_review_json"]
+                   and getattr(n.value.func, "id", "") in {"parse_review_json", "parse_review_json_fn"}]
         self.assertEqual(len(assigns), 1, "应当恰好一处调用")
         call = assigns[0].value
         self.assertEqual([k.arg for k in call.keywords], ["content"])

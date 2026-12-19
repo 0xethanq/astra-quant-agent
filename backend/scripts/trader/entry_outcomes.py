@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import time
+import logging
+_logger = logging.getLogger(__name__)
 
 
 FILENAME = 'entry_outcomes.json'
@@ -92,7 +94,8 @@ def reconcile_entry_outcomes(data_dir, *, cycles, env, okx_rest, write_json):
             order_ids={key[1] for key in watching}, client_order_ids={key[1] for key in unverified},
         )
     except Exception as exc:
-        print(f"[entry outcomes] Could not read order traces: {type(exc).__name__}")
+        from astra_backend.logging_setup import get_stdout_logger
+        get_stdout_logger(__name__).warning("[entry outcomes] Could not read order traces: %s", type(exc).__name__)
         traces = []
     updated = False
     for trace in traces:
@@ -136,7 +139,8 @@ def reconcile_entry_outcomes(data_dir, *, cycles, env, okx_rest, write_json):
                 orders[(row.get('instId'), str(row.get('ordId')))] = row
         except Exception:
             complete = False
-            print(f'[entry outcomes] Could not refresh OKX {endpoint}')
+            from astra_backend.logging_setup import get_stdout_logger
+            get_stdout_logger(__name__).warning("[entry outcomes] Could not refresh OKX %s", endpoint)
 
     checked_at = int(time.time())
     for key, entry in watching.items():
@@ -194,8 +198,8 @@ def resolve_position_entry_plan(inst_id, pos_side, position, *, account, intents
                 decision = cached.get("decision", {})
                 if cached.get("time_str") == cycle.get("time") and decision.get("action") == action:
                     return {**row, **{k: decision.get(k) for k in plan_keys}}
-            except (OSError, ValueError, AttributeError):
-                pass
+            except (OSError, ValueError, AttributeError) as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             for record in _read(Path(data_dir) / "ai_brain_history.json"):
                 if record.get("time") != cycle.get("time") or record.get("policy_hash") != cycle.get("policy_hash"):
                     continue

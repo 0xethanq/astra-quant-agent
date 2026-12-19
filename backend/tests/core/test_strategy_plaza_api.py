@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +22,12 @@ from astra_backend.plaza_share import (
 
 class StrategyPlazaApiTest(unittest.TestCase):
     def setUp(self):
+        import astra_backend.plaza_share as ps
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        p = mock.patch.object(ps, "PLAZA_SETTINGS_FILE", Path(self._tmp.name) / "strategy_plaza_share.json")
+        p.start()
+        self.addCleanup(p.stop)
         self.client = TestClient(app)
 
     def test_default_settings_structure(self):

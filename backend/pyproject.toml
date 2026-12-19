@@ -7,17 +7,49 @@ src = ["."]
 extend-exclude = [".venv", "__pycache__", "data", "logs", "backups"]
 
 [tool.ruff.lint]
-# Ratchet phase 1: critical pyflakes/pycodestyle errors only.
-# The originally proposed `E4,E7,E9,F` set measured 1001 pre-existing findings
-# (see .trellis/tasks/11-21-ci-quality-gates/research/ruff-baseline.md).
-# Enabling it now would require a repo-wide formatting/re-export rewrite that is
-# explicitly out of scope for the CI task. The rule families listed there are
-# deferred with measured counts and a follow-up plan -- not silently ignored.
-select = ["E9", "F63", "F7", "F82"]
+# Ratchet Stages R1-R4: pyflakes, bugbear closures/chaining, hardcoded secret checks,
+# silent-exception bans (S110/S112), and runtime print bans (T201) enforced across production code.
+select = [
+    "E9", "F63", "F7", "F82",
+    "B023", "F811", "F841", "F403", "F405", "S105", "S106", "S107",
+    "F401", "F541", "E401", "E731", "E741", "B007", "B009",
+    "B904", "S110", "S112",
+    "T201",
+]
 
 [tool.ruff.lint.per-file-ignores]
+# Compatibility facades intentionally re-export symbols for downstream callers/test patches.
+"astra_backend/app.py" = ["F401"]
+"astra_backend/llm_manager.py" = ["F401"]
+"astra_backend/policy_snapshot.py" = ["F401"]
+"astra_backend/dashboard_cache.py" = ["F401"]
+"astra_backend/council_manager.py" = ["F401"]
+"astra_backend/agent/tools_read.py" = ["F401"]
+"astra_backend/agent/tools_write.py" = ["F401"]
+"astra_backend/exchanges/registry.py" = ["F401"]  # exact import line matched by tools/export_edition_repo.py
+"scripts/ai_brain_trader.py" = ["F401"]
+"scripts/ai_factor_trader.py" = ["F401"]
+"**/__init__.py" = ["F401"]
+
 # `construct_full_market_prompt` resolves facade globals lazily through
 # `_resolve(..., lambda: NAME)` so the function body can be AST-extracted and
 # exec'd by the isolated prompt-rendering tests. The names are deliberately not
 # module globals; F821 would otherwise flag the fallback lambdas (10 sites).
 "scripts/brain/prompt.py" = ["F821"]
+
+# Interactive wizards, migration/debug CLIs, and release tooling emit console UX via print.
+"deploy/stable_release.py" = ["T201"]
+"scripts/setup_wizard.py" = ["T201"]
+"scripts/migrate_r20_to_astra.py" = ["T201"]
+"scripts/debug_audit_bills.py" = ["T201"]
+"scripts/debug_aggregate_orders.py" = ["T201"]
+"scripts/cleanup_disk.py" = ["T201"]
+"scripts/nightly_backup_and_clean.py" = ["T201"]
+"scripts/daily_summary_and_backup.py" = ["T201"]
+"scripts/archive_ledger.py" = ["T201"]
+
+# Test fixtures use dummy passwords, temporary debug prints, and mock setup helpers.
+"tests/**/*.py" = [
+    "F401", "F841", "F811", "E401", "E731", "E741",
+    "B007", "B023", "B904", "S105", "S106", "S107", "S110", "S112", "T201",
+]

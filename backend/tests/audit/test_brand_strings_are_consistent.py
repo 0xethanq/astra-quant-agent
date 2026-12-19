@@ -113,6 +113,8 @@ LEGACY_ALLOWED: "dict[str, str]" = {
     "scripts/migrate_r20_to_astra.py":
         "一次性迁移工具的**文件名与内容本来就带旧代号**（它的职责就是把 r20 时代的数据"
         "搬到 astra）；登记它是为了让人搜得到迁移入口，而不是把它改名藏起来。",
+    "pyproject.toml":
+        "Ruff per-file-ignores 显式豁免一次性迁移脚本 scripts/migrate_r20_to_astra.py 的 CLI 打印。",
     "tests/extraction/test_gateway_pidfile_extraction.py":
         "注释在说明白名单为什么必须放行一次性迁移工具（它要按新旧两个名字搬迁 pid 文件）。",
     "tests/ops/test_migrate_r20_to_astra.py":
@@ -402,12 +404,12 @@ class SiteUrlIsSingleSourceTest(unittest.TestCase):
         一刀切会让那条有意为之的说明反而过不了门。"""
         stale_url = "github.com/555cute/r20-quantum-trader"
         for rel in ("README.md", "README.zh-CN.md", "frontend/src/config/version.ts",
-                    "astra_backend/routers/system.py", "frontend/src/views/docs/DocsView.vue"):
+                    "astra_backend/routers/system/config_routes.py", "frontend/src/views/docs/DocsView.vue"):
             self.assertNotIn(stale_url, _read(rel),
                              f"{rel} 里还有旧仓库 URL（改名后是 404 链接）")
         self.assertIn(EXPECTED_REPO, _read("frontend/src/config/version.ts"))
         self.assertIn(f'APP_REPO = "{EXPECTED_REPO}"', _read("astra_backend/version.py"))
-        self.assertRegex(_read("astra_backend/routers/system.py"), r'"url":\s*APP_REPO\b')
+        self.assertRegex(_read("astra_backend/routers/system/config_routes.py"), r'"url":\s*APP_REPO\b')
 
 
 if __name__ == "__main__":

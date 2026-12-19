@@ -154,7 +154,8 @@ class TestCleanupDisk(unittest.TestCase):
                  if not ln.lstrip().startswith("#")]   # 注释里引用旧命令不算复活
         body = "\n".join(lines)
         self.assertNotIn("-type f -mtime +2 -delete", body)
-        self.assertIn("-maxdepth 1 -name 'astra-*'", body)
+        self.assertIn('entry.name.startswith("astra-")', body)
+        self.assertIn("os.scandir(tmp_dir)", body)
 
 
 class TestBaiduTokenPost(unittest.TestCase):
@@ -239,7 +240,13 @@ class TestLeverageLanding(unittest.TestCase):
                          f"发单主路径应住在子包实现里，实际 {_path.name}")
         submit_src = _ast.get_source_segment(_path.read_text(encoding="utf-8"), _node)
         self.assertIsNotNone(submit_src)
-        self.assertIn("okx_rest.set_leverage(", submit_src,
+        val_node, val_path = find_function_node(
+            "scripts/trader/order_validation.py", "validate_pre_submission_gates",
+            pkg_name="trader")
+        val_src = _ast.get_source_segment(val_path.read_text(encoding="utf-8"), val_node)
+        self.assertIsNotNone(val_src)
+        self.assertIn("validate_pre_submission_gates(", submit_src)
+        self.assertIn("okx_rest.set_leverage(", val_src,
                       "OKX 直下路径发单前必须落 AI 杠杆档位")
         self.assertIn('"leverage": ai_lever,', trader_src.split("def run_trading_cycle")[1]
                       if "def run_trading_cycle" in trader_src else trader_src)

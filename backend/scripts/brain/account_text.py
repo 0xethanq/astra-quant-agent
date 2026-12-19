@@ -29,7 +29,7 @@ def _orphan_legs_text(p: Dict[str, Any]) -> str:
     size_mism = info.get("sizeMismatch") if isinstance(info.get("sizeMismatch"), list) else []
     parts = []
     if attributed:
-        syms = sorted({str(l.get("symbol") or "?") for l in attributed if isinstance(l, dict)})
+        syms = sorted({str(leg.get("symbol") or "?") for leg in attributed if isinstance(leg, dict)})
         parts.append(f"可归因 {len(attributed)} 条（{','.join(syms[:4])}）"
                      "：同币再开仓时**可能按旧触发价减仓**，须人工核对")
     if unattributed:

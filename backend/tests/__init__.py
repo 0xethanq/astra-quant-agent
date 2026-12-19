@@ -85,7 +85,22 @@ _SANDBOX_ENV = {key: os.environ[key] for key in _SANDBOX_ENV_KEYS}
 # 生产 data/trading_settings.json 同样可能携带本机运行态覆盖值（CI 环境不存在该 gitignored 文件），
 # 必须在 import astra_backend.config（其 refresh_settings 会提前导入 scripts.risk_constants）之前隔离，
 # 确保本机与 CI 测试基线完全一致（沙箱/临时路径照常读写）。
+import types as _types
+
+# 必须先以轻量包占位导入 env_loader 与 trading_settings，再正式导入 astra_backend.config。
+# 否则 `import astra_backend.trading_settings` 会先触发 `astra_backend/__init__.py`
+# -> `from .config import settings` -> `refresh_settings()`，把宿主机 `backend/.env` 与
+# `data/trading_settings.json` 提前灌进 `os.environ`（污染 ASTRA_SHOWCASE_SIBLINGS /
+# ASTRA_SESSION_SECONDS / ASTRA_OKX_DISK_CACHE 等基线）。
+_AB_PKG_DIR = str(Path(__file__).resolve().parents[1] / "astra_backend")
+_had_ab = "astra_backend" in sys.modules
+if not _had_ab:
+    _ab_stub = _types.ModuleType("astra_backend")
+    _ab_stub.__path__ = [_AB_PKG_DIR]
+    sys.modules["astra_backend"] = _ab_stub
+
 import astra_backend.trading_settings as _trading_settings  # noqa: E402
+from astra_backend import env_loader as _env_loader  # noqa: E402
 
 _REAL_TRADING_SETTINGS = (Path(__file__).resolve().parents[1] / "data" / "trading_settings.json").resolve()
 _orig_ts_read = _trading_settings.read
@@ -102,12 +117,6 @@ def _isolated_trading_settings_read(path: Path) -> dict[str, str | None]:
 
 _trading_settings.read = _isolated_trading_settings_read
 
-from astra_backend import env_loader as _env_loader
-from astra_gateway import secrets as _secrets, pidfile as _pidfile
-
-_secrets.KEY_FILE = _test_data / ".astra_secret_key"
-_secrets.STORE_FILE = _test_data / "astra_secrets.enc"
-_pidfile.PID_FILE = _test_data / "astra_gateway.pid"
 _parse_dotenv = _env_loader.parse_dotenv_file
 _project_env = Path(__file__).resolve().parents[1] / ".env"
 
@@ -119,7 +128,17 @@ def _parse_test_dotenv(path, *, include_empty=False):
 
 
 _env_loader.parse_dotenv_file = _parse_test_dotenv
-import astra_backend.config as _config
+
+if not _had_ab:
+    sys.modules.pop("astra_backend", None)
+
+from astra_gateway import secrets as _secrets, pidfile as _pidfile  # noqa: E402
+
+_secrets.KEY_FILE = _test_data / ".astra_secret_key"
+_secrets.STORE_FILE = _test_data / "astra_secrets.enc"
+_pid_name = _pidfile.PID_FILE.name
+
+import astra_backend.config as _config  # noqa: E402
 
 os.environ.update(_SANDBOX_ENV)
 # 这些键来自本机 .env 的**部署状态**，不是测试基线：
@@ -202,7 +221,6 @@ assert set(_RISK_KEYS) == set(_RISK_KEYS_STATIC), (
 import astra_backend.settings_store as _settings_store  # noqa: E402
 
 _REAL_ENV_FILE = _settings_store.ENV_FILE
-_settings_store.ENV_FILE = _test_root / ".env"
 
 
 def _sandbox_required(original, name):
@@ -521,6 +539,9 @@ class _ConfigSandboxFinder:
                 # `test_config_sandbox.py::test_nested_policy_paths_share_one_sandbox` 就是这么红的）。
                 for attr, value, defer in entries:
                     if defer and os.environ.get("ASTRA_DATA_DIR") != str(_test_data):
+                        override_dir = (os.environ.get("ASTRA_DATA_DIR") or "").strip()
+                        if override_dir and isinstance(value, Path):
+                            setattr(module, attr, Path(override_dir) / value.name)
                         continue
                     setattr(module, attr, value)
 
@@ -566,14 +587,12 @@ def _install_session_config_sandbox() -> None:
 
     targets = {
         "astra_backend.dependencies": [
-            ("DATA_DIR", _test_data, False),
             ("BACKUP_LOG_FILE", _test_root / "logs" / "astra_backup_manual.log", False),
             ("PROMPT_OVERRIDE_FILE", _test_data / "system_prompt_override.txt", False),
         ],
         "astra_backend.llm_manager": [
             ("DATA_DIR", _test_data, False),
             ("LLM_CONFIG_FILE", _test_data / "llm_models.json", False),
-            ("LLM_PROVIDERS_FILE", _test_data / "llm_models.json", False),
             ("LEGACY_PROVIDERS_FILE", _test_data / "llm_providers.json", False),
             ("FAILOVER_EVENTS_FILE", _test_data / "llm_failover_events.json", False),
         ],
@@ -582,7 +601,17 @@ def _install_session_config_sandbox() -> None:
             ("COUNCIL_CONFIG_FILE", _test_data / "council_config.json", False),
         ],
         "astra_backend.account_baseline": ("BASELINE_FILE", _test_data / "account_initial_state.json", False),
-        "astra_gateway.worker": ("LOG_FILE", _test_root / "logs" / "astra_gateway.log", False),
+        "astra_gateway.supervisor": [
+            ("PID_FILE", _test_data / _pid_name, False),
+            ("LOCK_FILE", _test_data / ".astra_gateway.lock", False),
+            ("HEARTBEAT_FILE", _test_data / ".astra_gateway_heartbeat", False),
+        ],
+        "astra_gateway.worker": [
+            ("PID_FILE", _test_data / _pid_name, False),
+            ("LOCK_FILE", _test_data / ".astra_gateway.lock", False),
+            ("HEARTBEAT_FILE", _test_data / ".astra_gateway_heartbeat", False),
+            ("LOG_FILE", _test_root / "logs" / "astra_gateway.log", False),
+        ],
     }
     for name in ("scripts.ledger.notify", "ledger.notify"):
         targets[name] = ("CLOSE_NOTIFY_STATE_FILE", _test_data / "close_notify_state.json", False)

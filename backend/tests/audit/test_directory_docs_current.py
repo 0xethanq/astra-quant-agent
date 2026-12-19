@@ -78,6 +78,10 @@ MANAGED = {
     # 本受管条目随之退场（留着一个只剩 `__pycache__` 的空目录会让本门 FileNotFoundError）。
     # 第四十四刀新增：快讯纯判断逻辑外提（门面仍是 news_sentiment_harvester.py）。
     "scripts/news": {"allowed_extra": {"news_sentiment_harvester.py"}},
+    # 归因存储子包（门面保留在 astra_backend/trace_store.py）。
+    "astra_backend/trace": {"allowed_extra": set()},
+    # 策略回放子包（门面保留在 astra_backend/strategy_replay.py）。
+    "astra_backend/replay": {"allowed_extra": set()},
     # ⚠️ 2026-10 移除：数理系统退役后，`scripts/calculus/` 与 `calculus_engine.py` 整体删除。
 }
 
@@ -244,7 +248,7 @@ class RootLevelModulesRegisteredTest(unittest.TestCase):
             and not any((ROOT / "astra_backend" / sub / n).exists()
                         for sub in ("agent", "dashboard_payload", "council", "execution",
                                     "exchanges", "routers", "llm", "policy",
-                                    "sandbox")))
+                                    "sandbox", "trace", "replay")))
         self.assertEqual(
             dangling, [],
             f"README 提到这些 `.py` 但全仓找不到 —— 会把人引到死路: {dangling}")

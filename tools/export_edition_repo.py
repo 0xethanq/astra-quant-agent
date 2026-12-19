@@ -777,7 +777,7 @@ class StandaloneEditionIsolationTests(unittest.TestCase):
             self.assertEqual(payload["site_url"], {site_url!r})
             self.assertEqual(payload["repo_url"], {repo_url!r})
             self.assertEqual(payload["sibling_editions"], [])
-            self.assertEqual(payload["rebates_url"], f"https://tradeskill.si/rebates.html?venue={edition}")
+            self.assertEqual(payload["rebates_url"], "https://tradeskill.si/rebates.html?venue={edition}")
 
             with mock.patch.dict(os.environ, {{"ASTRA_SHOWCASE_SIBLINGS": "1"}}):
                 showcase_payload = sys_router.system_edition()
@@ -1139,7 +1139,10 @@ def _transform_gate_edition(dst: Path, owner: str, repo_name: str, site_url: str
         "astra_backend/okx_broker.py",
         "scripts/ledger/okx_history.py",
         "astra_backend/exchanges/binance.py",
+        "astra_backend/exchanges/_binance_trading_mixin.py",
         "scripts/venues/binance_rest.py",
+        "scripts/venues/_binance_history.py",
+        "scripts/venues/_binance_protection.py",
         "scripts/ledger/binance_history.py",
     ):
         _unlink_if_exists(backend / rel)
@@ -1160,7 +1163,7 @@ def _transform_gate_edition(dst: Path, owner: str, repo_name: str, site_url: str
                 s.replace("from .okx import OKXAdapter, OKXPublicAdapter\n", "")
                  .replace("from .binance import BinanceAdapter\n", ""),
                 flags=re.DOTALL,
-            ).replace('    if key != "OKX":\n        return ""', '    return ""')
+            ).replace('    key = str(venue or "").strip().upper()\n    if key != "OKX":\n        return ""', '    _ = venue\n    return ""')
         ),
     )
 
@@ -1293,7 +1296,7 @@ def _venue_of(env: Any | None = None, venue: str | None = None) -> str:
     if venue:
         return str(venue).strip().lower()
     if env is not None and getattr(env, "venue", None):
-        return str(getattr(env, "venue")).strip().lower()
+        return str(env.venue).strip().lower()
     return get_edition().venue
 
 
@@ -1445,6 +1448,11 @@ def save(env: Any, enabled: bool, venue: str | None = None) -> dict[str, Any]:
     )
 
     _replace_text(
+        scripts / "brain" / "output_schema.py",
+        lambda s: s.replace('"BTC-USDT-SWAP"', '"BTC_USDT"').replace('"ETH-USDT-SWAP"', '"ETH_USDT"'),
+    )
+
+    _replace_text(
         scripts / "sync_full_ledger.py",
         lambda s: (
             s.replace(
@@ -1487,7 +1495,10 @@ def _transform_binance_edition(dst: Path, owner: str, repo_name: str, site_url: 
         "astra_backend/okx_broker.py",
         "scripts/ledger/okx_history.py",
         "astra_backend/exchanges/gate.py",
+        "astra_backend/exchanges/_gate_trading_mixin.py",
         "scripts/venues/gate_rest.py",
+        "scripts/venues/_gate_history.py",
+        "scripts/venues/_gate_protection.py",
         "scripts/ledger/gate_history.py",
     ):
         _unlink_if_exists(backend / rel)
@@ -1508,7 +1519,7 @@ def _transform_binance_edition(dst: Path, owner: str, repo_name: str, site_url: 
                 s.replace("from .okx import OKXAdapter, OKXPublicAdapter\n", "")
                  .replace("from .gate import GateAdapter\n", ""),
                 flags=re.DOTALL,
-            ).replace('    if key != "OKX":\n        return ""', '    return ""')
+            ).replace('    key = str(venue or "").strip().upper()\n    if key != "OKX":\n        return ""', '    _ = venue\n    return ""')
         ),
     )
 
@@ -1638,7 +1649,7 @@ def _venue_of(env: Any | None = None, venue: str | None = None) -> str:
     if venue:
         return str(venue).strip().lower()
     if env is not None and getattr(env, "venue", None):
-        return str(getattr(env, "venue")).strip().lower()
+        return str(env.venue).strip().lower()
     return get_edition().venue
 
 
@@ -1797,6 +1808,11 @@ def save(env: Any, enabled: bool, venue: str | None = None) -> dict[str, Any]:
 
     _replace_text(
         scripts / "ai_brain_trader.py",
+        lambda s: s.replace('"BTC-USDT-SWAP"', '"BTCUSDT"').replace('"ETH-USDT-SWAP"', '"ETHUSDT"'),
+    )
+
+    _replace_text(
+        scripts / "brain" / "output_schema.py",
         lambda s: s.replace('"BTC-USDT-SWAP"', '"BTCUSDT"').replace('"ETH-USDT-SWAP"', '"ETHUSDT"'),
     )
 

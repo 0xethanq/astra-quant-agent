@@ -1,12 +1,15 @@
 """Agent 变更提案的审批确认、前置策略快照与原子落地引擎。"""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import json
-import os
+import logging
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
+
+from astra_backend.config import env_snapshot, env_str, resolve_order_mode
+
+_logger = logging.getLogger(__name__)
 
 from astra_backend.agent.store import AgentStore
 from astra_backend.agent.tools_read import build_state_summary
@@ -50,8 +53,7 @@ def _capture_extra_pre_state() -> Dict[str, Any]:
     except Exception:
         out["evolution_config"] = {}
     try:
-        from astra_backend.config import settings
-        out["order_mode"] = (os.getenv("ASTRA_ORDER_MODE") or getattr(settings, "order_mode", "limit") or "limit").strip().lower()
+        out["order_mode"] = resolve_order_mode()
     except Exception:
         out["order_mode"] = "limit"
     try:
@@ -149,8 +151,8 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
                     min_leverage=float(cur_v.get("ASTRA_MIN_LEVERAGE", 2.0)),
                     max_leverage=float(cur_v.get("ASTRA_MAX_LEVERAGE", 5.0)),
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Failed to sync pool leverage caps on agent risk reset: %s", exc)
             audit_record("risk.config.reset", "success", {"actor": actor, "via": "agent"})
             return {"ok": True, "detail": "已重置全部风控参数为出厂基线"}
 
@@ -173,8 +175,8 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
                 min_leverage=float(env_updates.get("ASTRA_MIN_LEVERAGE", cur_v.get("ASTRA_MIN_LEVERAGE", 2.0))),
                 max_leverage=float(env_updates.get("ASTRA_MAX_LEVERAGE", cur_v.get("ASTRA_MAX_LEVERAGE", 5.0))),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to sync pool leverage caps on agent risk update: %s", exc)
         audit_record("risk.config.update", "success", {"actor": actor, "via": "agent", "updated": sorted(env_updates.keys())})
         return {"ok": True, "detail": f"已更新 {len(env_updates)} 项风控参数（下一交易周期自动生效）"}
 
@@ -357,7 +359,7 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
             script_path = deps.ROOT / "scripts" / "self_improvement_engine.py"
             if not script_path.is_file():
                 raise ValueError("未找到 self_improvement_engine.py")
-            cp = run_script(script_path, timeout=240, label="agent-evolution", env=dict(os.environ))
+            cp = run_script(script_path, timeout=240, label="agent-evolution", env=env_snapshot())
             audit_record("agent.ops.evolution", "success" if cp.returncode == 0 else "failed", {"actor": actor, "via": "agent", "rc": cp.returncode})
             if cp.returncode != 0:
                 raise ValueError(f"自进化复盘退出码 {cp.returncode}")
@@ -368,7 +370,7 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
             from astra_backend.file_locks import file_lock
             from scripts.risk_constants import LIMIT_ORDER_TTL_MINUTES
 
-            override_dir = os.environ.get("ASTRA_DATA_DIR", "").strip()
+            override_dir = env_str("ASTRA_DATA_DIR", "").strip()
             base_dir = Path(override_dir) if (override_dir and deps.DATA_DIR == deps.ROOT / "data") else deps.DATA_DIR
             intents_file = base_dir / "open_order_intents.json"
             removed = 0
@@ -579,8 +581,8 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
             if not errs:
                 save_trading_session(norm_sess)
                 details.append("已恢复交易时段配置")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to rollback trading_session: %s", exc)
 
     if isinstance(pre.get("llm_settings"), dict) and pre["llm_settings"].get("active_model_id"):
         try:
@@ -595,8 +597,8 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
                 fallback_model_ids=ls.get("fallback_model_ids"),
             )
             details.append("已恢复 LLM 全局设置")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to rollback llm_settings: %s", exc)
 
     if isinstance(pre.get("instruments_full"), list) and pre["instruments_full"]:
         try:
@@ -604,8 +606,8 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
 
             save_instruments(pre["instruments_full"])
             details.append(f"已恢复标的池配置（{len(pre['instruments_full'])} 项）")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to rollback instruments_full: %s", exc)
 
     if isinstance(pre.get("evolution_config"), dict) and pre["evolution_config"]:
         try:
@@ -613,8 +615,8 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
 
             save_evolution_config(pre["evolution_config"])
             details.append("已恢复自进化引擎配置")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to rollback evolution_config: %s", exc)
 
     if has_strategy_change:
         sw_pre = pre.get("strategy_workbench") if isinstance(pre.get("strategy_workbench"), dict) else {}

@@ -218,6 +218,9 @@ class CycleStagesVerbatimTest(unittest.TestCase):
                 self.assertEqual([k.arg for k in call.keywords], params,
                                  f"{name} 调用点参数与签名不一致（漏传=生产 NameError）")
                 for k in call.keywords:
+                    if name == "scan_risk_gates_and_ai_brain" and k.arg == "execution_lock_factory":
+                        self.assertEqual(ast.unparse(k.value), "_execution_lock")
+                        continue
                     self.assertEqual(ast.unparse(k.value), k.arg,
                                      f"{name}.{k.arg} 未按同名传参")
 

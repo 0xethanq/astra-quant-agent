@@ -1,21 +1,22 @@
 """Single-owner ASTRA Gateway delivery worker."""
 from __future__ import annotations
 from concurrent.futures import Future, ThreadPoolExecutor
+import logging
 import os
 import re
 import signal
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event, Thread
 
-from astra_backend.config import resolve_data_dir
+from astra_backend.config import env_bool, env_str, resolve_data_dir
 from astra_backend.file_locks import NonBlockingFileLock
 from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, business_text, now_business, parse_instant, timezone_offset_label
 from astra_gateway.channels import NotificationChannelAdapter
 from astra_gateway.publisher import DB_PATH
 from astra_gateway.scheduler import GatewayScheduler
 from astra_gateway.store import GatewayStore
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 from astra_gateway.pidfile import PID_FILE
@@ -144,8 +145,8 @@ def run() -> None:
         try:
             PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
             os.chmod(PID_FILE, 0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
         store = GatewayStore(DB_PATH)
@@ -173,7 +174,7 @@ def run() -> None:
         delivery_future: Future[None] | None = None
         prune_future: Future[None] | None = None
         stream_stop = Event()
-        x_token = os.getenv("ASTRA_X_BEARER_TOKEN", "").strip()
+        x_token = env_str("ASTRA_X_BEARER_TOKEN").strip()
         stream_thread = None
         if x_token:
             from scripts.news.event_sources import run_x_stream
@@ -197,7 +198,7 @@ def run() -> None:
             stream_thread = Thread(target=_supervised_x_stream, name="astra-news-x", daemon=True)
             stream_thread.start()
 
-        ws_sidecar_enabled = os.getenv("ASTRA_WS_SIDECAR_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+        ws_sidecar_enabled = env_bool("ASTRA_WS_SIDECAR_ENABLED", False)
         ws_stream_thread = None
         if ws_sidecar_enabled:
             def _supervised_market_stream() -> None:
@@ -234,8 +235,8 @@ def run() -> None:
                     # 缓存预热默认关闭；仅当 ASTRA_CACHE_WARMUP_MODE=jit 时执行预热
                     from astra_gateway.cache_warmer import check_and_warmup_cache
                     check_and_warmup_cache()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).debug("Cache warmup tick skipped: %s", exc)
                 if time.time() >= _next_prune_at and (prune_future is None or prune_future.done()):
                     _next_prune_at = time.time() + PRUNE_INTERVAL_SECONDS
                     prune_future = housekeep_pool.submit(_prune_job_history, store)

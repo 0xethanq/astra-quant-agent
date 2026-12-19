@@ -197,6 +197,14 @@ class TraceStoreLifecycleTests(unittest.TestCase):
         self.assertNotEqual(next_uid, pos_uid)
         self.assertEqual(get_trace_store(self.db_path).db_path, self.db_path)
 
+    def test_trace_subpackage_repositories_are_importable(self):
+        from astra_backend.trace import decision_repo, order_intent_repo, query_repo, schema
+
+        self.assertIn("decision_cycles", schema.DDL)
+        self.assertTrue(callable(decision_repo.record_cycle))
+        self.assertTrue(callable(order_intent_repo.upsert_order_intent))
+        self.assertTrue(callable(query_repo.trace_by_cycle))
+
 
 if __name__ == "__main__":
     unittest.main()

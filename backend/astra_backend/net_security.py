@@ -2,19 +2,20 @@
 from __future__ import annotations
 import http.client
 import ipaddress
-import os
 import socket
 import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from astra_backend.config import env_str
+
 _CLOUD_METADATA_IPS = frozenset({ipaddress.ip_address("100.100.100.200")})
 _STDLIB_URLOPEN = urllib.request.urlopen
 
 
 def _allowed_private_llm_hosts() -> set[str]:
-    raw = os.getenv("ASTRA_LLM_ALLOW_PRIVATE_HOSTS", "").strip()
+    raw = env_str("ASTRA_LLM_ALLOW_PRIVATE_HOSTS").strip()
     if not raw:
         return set()
     return {h.strip().lower().rstrip(".") for h in raw.split(",") if h.strip()}

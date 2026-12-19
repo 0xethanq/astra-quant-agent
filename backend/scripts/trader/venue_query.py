@@ -7,11 +7,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
 from astra_backend.editions import active_venue as _active_venue
+from astra_backend.logging_setup import get_stdout_logger
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 
 def query_positions(
@@ -43,7 +48,7 @@ def venue_execution_ready(venue: str, environment: str,
             return False
         return bool(venue_registry.execution_open(key, environment))
     except Exception as exc:
-        print(f"[选所路由] warn 场所 {key} 能力表读取失败，按不可执行处理: {exc}")
+        _out_log.warning("[选所路由] warn 场所 %s 能力表读取失败，按不可执行处理: %s", key, exc)
         return False
 
 
@@ -107,8 +112,8 @@ def _venue_health_stamp(
             if not stamp.endswith("Z"):
                 stamp += "Z"
             return stamp, venues
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to read venue_health.json: %s", exc)
     return None, {}
 
 
@@ -137,7 +142,7 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
                 if o_id:
                     okx_rest.cancel_order(inst_id, o_id)
     except Exception as e:
-        print(f"[Close Pre-Clean] Warning cancelling pending orders for {inst_id}: {e}")
+        _out_log.warning("[Close Pre-Clean] Warning cancelling pending orders for %s: %s", inst_id, e)
 
     try:
         ord_cl_id = f"O{int(time.time() * 1000)}"

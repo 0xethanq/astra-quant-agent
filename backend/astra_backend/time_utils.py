@@ -11,6 +11,8 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 import os
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import logging
+_logger = logging.getLogger(__name__)
 
 BJ_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
 LEGACY_NAIVE_TZ = BJ_TZ
@@ -216,8 +218,8 @@ def _resolve_tz_pair(tz_name: str | tzinfo | None) -> tuple[str, tzinfo]:
     canonical = _canonicalize_tz_token(raw)
     try:
         return canonical, ZoneInfo(canonical)
-    except (ZoneInfoNotFoundError, KeyError, ValueError):
-        pass
+    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     if canonical in _FIXED_OFFSET_ZONES:
         mins = _FIXED_OFFSET_ZONES[canonical]
         if mins == 0 and canonical in {"UTC", "GMT", "Etc/UTC", "Etc/GMT"}:

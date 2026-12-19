@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import datetime
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 from astra_backend.time_utils import parse_beijing
 

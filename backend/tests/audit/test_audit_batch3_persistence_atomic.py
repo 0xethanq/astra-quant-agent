@@ -181,7 +181,7 @@ class TestDailyBriefingNoFakeZero(unittest.TestCase):
         pushed = []
         with patch.object(ds, "LEDGER_JSON_FILE", ledger), \
              patch.object(ds, "notify_daily_summary", lambda t: pushed.append(t)), \
-             patch.object(ds, "subprocess", type("S", (), {"run": staticmethod(lambda *a, **k: None)})), \
+             patch.object(ds, "subprocess", type("S", (), {"run": staticmethod(lambda *a, **k: None)}), create=True), \
              redirect_stdout(io.StringIO()):
             text = ds.generate_daily_briefing_and_backup()
         return text, pushed

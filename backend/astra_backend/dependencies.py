@@ -3,7 +3,6 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -11,11 +10,14 @@ from typing import Any
 from contextvars import ContextVar
 
 from fastapi import HTTPException
-from astra_backend.config import settings, refresh_settings
+from astra_backend.config import env_int, env_str, settings
+from astra_backend.logging_setup import get_stderr_logger
 from astra_backend.admin_auth import AdminAuthStore
 from astra_backend.client_ip import client_ip as resolve_client_ip
 from astra_backend import login_guard
 from astra_backend.okx_client import OKXClient
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 #: 仓库根（frontend/ 与 backend/ 的父目录）；仓库根下路径一律基于 REPO_ROOT 构造
@@ -26,8 +28,8 @@ VUE_DIST = REPO_ROOT / "frontend" / "dist"
 BACKUP_LOG_FILE = ROOT / "logs" / "astra_backup_manual.log"
 PROMPT_OVERRIDE_FILE = DATA_DIR / "system_prompt_override.txt"
 
-MAX_POOL_SIZE = int(os.getenv("ASTRA_MAX_POOL_SIZE", "20"))
-MIN_POOL_SIZE = int(os.getenv("ASTRA_MIN_POOL_SIZE", "1"))
+MAX_POOL_SIZE = env_int("ASTRA_MAX_POOL_SIZE", 20)
+MIN_POOL_SIZE = env_int("ASTRA_MIN_POOL_SIZE", 1)
 STARTED_AT = time.time()
 REQUEST_SESSION: ContextVar[str] = ContextVar("astra_admin_session", default="")
 
@@ -149,7 +151,11 @@ def verify_bootstrap_access(request: Any, x_astra_setup_token: str | None = None
 
 
 def read_json(filename: str, default: Any) -> Any:
-    path = DATA_DIR / filename
+    base_dir = DATA_DIR
+    override_dir = env_str("ASTRA_DATA_DIR", "").strip()
+    if override_dir and DATA_DIR == ROOT / "data":
+        base_dir = Path(override_dir)
+    path = base_dir / filename
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -157,11 +163,14 @@ def read_json(filename: str, default: Any) -> Any:
     except json.JSONDecodeError as exc:
         # 损坏与缺失从此不同权——返回 default 保持服务不炸，
         # 但必须在日志吼出来。
-        print(f"[read_json] CRITICAL data/{filename} 损坏不可解析，已按默认值降级展示: {exc}",
-              file=sys.stderr)
+        get_stderr_logger(__name__).critical(
+            "[read_json] CRITICAL data/%s 损坏不可解析，已按默认值降级展示: %s",
+            filename,
+            exc,
+        )
         return default
     except OSError as exc:
-        print(f"[read_json] warn data/{filename} 读取失败: {exc}", file=sys.stderr)
+        get_stderr_logger(__name__).warning("[read_json] warn data/%s 读取失败: %s", filename, exc)
         return default
 
 
@@ -179,7 +188,8 @@ def resolve_backend_log_name(logs_dir: Path) -> str:
         cand = Path(logs_dir) / name
         try:
             st = cand.stat()
-        except OSError:
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         if not cand.is_file():
             continue

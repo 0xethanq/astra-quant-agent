@@ -11,7 +11,6 @@ from fastapi import Header, HTTPException
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import ROOT, require_admin_header, require_superadmin
 from astra_backend.schemas import CouncilConfigUpdateRequest, CouncilApplySuiteRequest, CouncilResetRoleRequest, CouncilImportRequest, CouncilTestRequest
-from scripts.prompt_library import active_profile, apply_module_layout
 
 from fastapi import APIRouter
 
@@ -67,7 +66,7 @@ def admin_apply_council_suite(payload: CouncilApplySuiteRequest, x_astra_session
         audit_record("council.suite.apply", "success", {"actor": actor["username"], "suite_id": payload.suite_id})
         return {"status": "ok", "suite_id": payload.suite_id, "config": saved}
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @router.post("/api/v1/admin/council/reset-role")
@@ -93,7 +92,7 @@ def admin_import_council_config(payload: CouncilImportRequest, x_astra_session: 
     try:
         result = import_council_config(payload.payload)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     audit_record("council.config.import", "success", {
         "actor": actor["username"],
         "roles": result.get("roles"),
@@ -106,7 +105,6 @@ def admin_import_council_config(payload: CouncilImportRequest, x_astra_session: 
 def admin_test_council_debate(payload: CouncilTestRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     require_admin_header(x_astra_session=x_astra_session)
     from astra_backend.council_manager import execute_council_debate, load_council_config
-    from scripts.instrument_pool import load_instruments
     c_cfg = load_council_config()
 
     context_meta = {"source": "live", "missing": []}
@@ -194,7 +192,7 @@ def admin_test_council_debate(payload: CouncilTestRequest, x_astra_session: str 
         context_meta["instruments"] = len(instruments)
         test_market = "\n".join(lines)
 
-    from scripts.prompt_library import active_profile, compile_modules, apply_module_layout
+    from scripts.prompt_library import active_profile, apply_module_layout, compile_modules
     try:
         prof = active_profile()
         sys_mods = prof.get("pipelines", {}).get("trading_system", [])

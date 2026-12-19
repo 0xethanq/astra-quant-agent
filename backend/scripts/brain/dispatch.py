@@ -5,661 +5,26 @@
 """
 from __future__ import annotations
 
-import hashlib
+import logging
 from pathlib import Path
 from time import monotonic
-from typing import Any, Dict, List, Optional
 
 from astra_backend.execution.cooldowns import recent_reentry_stops
+from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.strategy_workbench import ONLINE_STRATEGY_MODE, require_online_strategy
+from scripts.brain.dispatch_trace import (  # noqa: F401
+    _load_v2_modules,
+    _merge_raw_usage,
+    _parse_brain_json,
+    _record_dispatch_trace,
+    _safe_num,
+    _strip_json_fences,
+)
+from scripts.brain.dispatch_v3 import _dispatch_v3_and_persist_decisions
 from scripts.brain.entry_watches import ENTRY_WATCH_PROMPT, load_entry_watches, reconcile_entry_watches
 
-
-def _safe_num(value: Any, default: float = 0.0) -> float:
-    try:
-        num = float(value)
-        return default if num != num else num
-    except (TypeError, ValueError):
-        return default
-
-
-def _strip_json_fences(raw_text: str) -> str:
-    text = str(raw_text or "").strip()
-    if text.startswith("```json"):
-        text = text[7:]
-    elif text.startswith("```"):
-        text = text[3:]
-    if text.endswith("```"):
-        text = text[:-3]
-    return text.strip()
-
-
-def _parse_brain_json(raw_text: str, *, json_mod: Any, repair_fn: Any) -> Dict[str, Any]:
-    cleaned = _strip_json_fences(raw_text)
-    try:
-        parsed = json_mod.loads(cleaned)
-    except ValueError as parse_error:
-        # 容错修复常见 JSON 格式问题；修不动时抛出原始错误以维持 fail-closed
-        try:
-            parsed, _repair_report = repair_fn(content=cleaned)
-        except ValueError:
-            raise parse_error
-    if not isinstance(parsed, dict):
-        raise ValueError("LLM response root must be an object")
-    return parsed
-
-
-def _load_v2_modules():
-    try:
-        from scripts.brain.portfolio_v2 import (
-            PORTFOLIO_PLAN_V2_JSON_SCHEMA,
-            build_v2_system_addendum,
-            build_validation_repair_prompt,
-            validate_and_normalize_portfolio_plan_v2,
-        )
-        from scripts.brain.snapshot_builder import build_canonical_market_snapshot
-    except ImportError:
-        from brain.portfolio_v2 import (
-            PORTFOLIO_PLAN_V2_JSON_SCHEMA,
-            build_v2_system_addendum,
-            build_validation_repair_prompt,
-            validate_and_normalize_portfolio_plan_v2,
-        )
-        from brain.snapshot_builder import build_canonical_market_snapshot
-    return (
-        PORTFOLIO_PLAN_V2_JSON_SCHEMA,
-        build_v2_system_addendum,
-        build_validation_repair_prompt,
-        validate_and_normalize_portfolio_plan_v2,
-        build_canonical_market_snapshot,
-    )
-
-
-def _merge_raw_usage(first_res: Any, second_res: Any) -> Any:
-    if not isinstance(first_res, dict):
-        return second_res
-    if not isinstance(second_res, dict):
-        return first_res
-    u1 = first_res.get("usage") if isinstance(first_res.get("usage"), dict) else {}
-    u2 = second_res.get("usage") if isinstance(second_res.get("usage"), dict) else {}
-    merged = dict(u1)
-    for k in ("prompt_tokens", "completion_tokens", "total_tokens", "input_tokens", "output_tokens"):
-        if k in u1 or k in u2:
-            merged[k] = int(_safe_num(u1.get(k))) + int(_safe_num(u2.get(k)))
-    return {"usage": merged} if merged else second_res
-
-
-def _record_dispatch_trace(
-    *,
-    runtime_context: Any,
-    packages: Any,
-    strategy: Any,
-    brain_output: Any,
-    standard_cache: Any,
-    pos_mgmt_list: Any,
-    macro_summary: str,
-    full_prompt_text: str,
-    raw_res: Any,
-    t0: float,
-    time_mod: Any,
-    os_mod: Any,
-) -> Optional[str]:
-    """Fail-soft persist CanonicalMarketSnapshot + cycle + decision_items into TraceStore."""
-    try:
-        from astra_backend.trace_store import get_trace_store
-
-        _, _, _, _, build_snapshot_fn = _load_v2_modules()
-        ctx = runtime_context if isinstance(runtime_context, dict) else {}
-        account_key = str(ctx.get("account_key") or "default")
-        venue = str(ctx.get("venue") or os_mod.environ.get("ASTRA_EXCHANGE") or "okx")
-        okx_env_raw = str(os_mod.environ.get("ASTRA_OKX_ENV") or "").strip().lower()
-        sim_flag = (
-            okx_env_raw == "demo"
-            or (
-                not okx_env_raw
-                and str(os_mod.environ.get("OKX_IS_SIMULATED") or "").strip().lower() in ("1", "true", "yes")
-            )
-        )
-        environment = str(ctx.get("environment") or ("demo" if sim_flag else "live"))
-        trigger_type = str(
-            ctx.get("trigger_type")
-            or ("event_wakeup" if os_mod.environ.get("ASTRA_EVENT_WAKEUP_REASON") else "scheduled")
-        )
-
-        news_events = ctx.get("news_events") or []
-        if os_mod.environ.get("ASTRA_NEWS_WAKE_REVISIONS"):
-            trigger_type = "news_event"
-        now_ms = int(_safe_num(ctx.get("as_of_ms"), 0.0) or (time_mod.time() * 1000))
-        usdt_avail_raw = ctx.get("usdt_available")
-        usdt_avail = _safe_num(usdt_avail_raw) if usdt_avail_raw is not None else None
-        snapshot = build_snapshot_fn(
-            account_key=account_key,
-            venue=venue,
-            environment=environment,
-            as_of_ms=now_ms,
-            packages=list(packages or []),
-            active_positions=ctx.get("active_positions") if isinstance(ctx.get("active_positions"), list) else None,
-            pending_orders=ctx.get("pending_orders") if isinstance(ctx.get("pending_orders"), list) else None,
-            usdt_available=usdt_avail,
-            macro_sentiment=ctx.get("macro_sentiment"),
-            news_briefs=ctx.get("news_briefs") if isinstance(ctx.get("news_briefs"), list) else None,
-            news_events=news_events,
-            memory_lessons=str(ctx.get("trading_memory") or ""),
-            strategy_version_id=strategy.get("id") if isinstance(strategy, dict) else None,
-            trigger_type=trigger_type,
-        )
-
-        usage = raw_res.get("usage") if isinstance(raw_res, dict) and isinstance(raw_res.get("usage"), dict) else {}
-        tokens_in = int(_safe_num(usage.get("prompt_tokens") or usage.get("input_tokens")))
-        tokens_out = int(_safe_num(usage.get("completion_tokens") or usage.get("output_tokens")))
-        details = usage.get("prompt_tokens_details") if isinstance(usage.get("prompt_tokens_details"), dict) else {}
-        tokens_cached = int(_safe_num(details.get("cached_tokens") or usage.get("cache_read_input_tokens")))
-        latency_ms = int(max(0.0, (time_mod.time() - t0) * 1000))
-        prompt_fp = hashlib.sha256(str(full_prompt_text or "").encode("utf-8")).hexdigest()[:24]
-
-        store = get_trace_store()
-        cycle_id = store.record_cycle(
-            account_key=account_key,
-            venue=venue,
-            environment=environment,
-            trigger_type=trigger_type,
-            as_of_ms=now_ms,
-            snapshot=snapshot,
-            snapshot_hash=snapshot.get("snapshot_hash"),
-            strategy_version_id=strategy.get("id") if isinstance(strategy, dict) else None,
-            strategy_schema=ONLINE_STRATEGY_MODE,
-            prompt_fingerprint=prompt_fp,
-            plan=brain_output if isinstance(brain_output, dict) else None,
-            macro_assessment=macro_summary,
-            status="completed",
-            latency_ms=latency_ms,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            tokens_cached=tokens_cached,
-        )
-
-        if news_events:
-            try:
-                from scripts.news.events import NewsEventStore
-
-                NewsEventStore().acknowledge(account_key, cycle_id, news_events)
-            except Exception as exc:
-                print(f"[NewsEvents] decision acknowledgement failed: {type(exc).__name__}")
-
-        pkg_by_inst = {
-            str(p.get("instId") or ""): p
-            for p in (packages or [])
-            if isinstance(p, dict) and p.get("instId")
-        }
-        conflicts_list = (
-            brain_output.get("regime_conflicts")
-            if isinstance(brain_output, dict) and isinstance(brain_output.get("regime_conflicts"), list)
-            else []
-        )
-        conflict_by_inst = {
-            str(c.get("instId") or ""): c
-            for c in conflicts_list
-            if isinstance(c, dict) and c.get("instId")
-        }
-
-        items: List[Dict[str, Any]] = []
-        if isinstance(standard_cache, dict):
-            for inst_id, row in standard_cache.items():
-                if not isinstance(row, dict) or not isinstance(row.get("decision"), dict):
-                    continue
-                dec = row["decision"]
-                act = str(dec.get("action") or "WAIT")
-                pkg = pkg_by_inst.get(str(inst_id), {})
-                if dec.get("gate_blocked"):
-                    item_status = "blocked"
-                elif act in ("BUY_LONG", "SELL_SHORT"):
-                    item_status = "selected"
-                else:
-                    item_status = "wait"
-                items.append({
-                    "item_kind": "entry",
-                    "inst_id": str(inst_id),
-                    "action": act,
-                    "rank": dec.get("portfolio_rank"),
-                    "setup_type": dec.get("playbook"),
-                    "regime_label": pkg.get("market_regime") or pkg.get("market_regime_4state"),
-                    "confidence": dec.get("confidence"),
-                    "calibrated_confidence": dec.get("calibrated_confidence"),
-                    "execution_style": dec.get("execution_style"),
-                    "risk_weight_r": dec.get("risk_weight_r"),
-                    "planned_entry_px": dec.get("entry_price"),
-                    "planned_sl_px": dec.get("stop_loss_price"),
-                    "planned_tp_px": dec.get("take_profit_price"),
-                    "net_rr_after_cost": dec.get("net_rr_after_cost"),
-                    "edge_cost_multiple": dec.get("edge_cost_multiple"),
-                    "thesis_card": dec.get("thesis_card"),
-                    "evidence_refs": dec.get("evidence_refs"),
-                    "conflict_analysis": conflict_by_inst.get(str(inst_id)),
-                    "status": item_status,
-                    "reject_stage": "gate" if dec.get("gate_blocked") else None,
-                    "reject_code": "gate_blocked" if dec.get("gate_blocked") else None,
-                    "reject_detail": dec.get("gate_reason") or None,
-                })
-
-        for pm in (pos_mgmt_list or []):
-            if not isinstance(pm, dict) or not pm.get("instId"):
-                continue
-            pm_flags = {
-                k: pm[k]
-                for k in ("reduce_pct", "reversal_watch", "invalidation_triggered", "reason")
-                if pm.get(k) is not None
-            }
-            items.append({
-                "item_kind": "position_mgmt",
-                "inst_id": str(pm.get("instId")),
-                "action": str(pm.get("action") or "HOLD"),
-                "confidence": pm.get("confidence"),
-                "planned_sl_px": pm.get("suggested_sl_price"),
-                "planned_tp_px": pm.get("suggested_tp1_price"),
-                "conflict_analysis": pm_flags or None,
-                "status": "selected",
-            })
-
-        if items:
-            store.upsert_decision_items(cycle_id, items)
-        return cycle_id
-    except Exception as trace_err:
-        print(f"[AI Brain Batch] ⚠️ TraceStore attribution skipped (non-fatal): {trace_err}")
-        return None
-
-
-def _dispatch_v3_and_persist_decisions(
-    *,
-    strategy: Dict[str, Any],
-    strategy_mode: str,
-    packages: Any,
-    active_inst_ids: Any,
-    active_position_sides: Any,
-    runtime_context: Any,
-    policy_hash: Any,
-    policy_snapshot: Any,
-    policy_summary: Any,
-    policy_version: Any,
-    time_str: str,
-    execute_llm_request: Any,
-    api_format: str,
-    api_key: str,
-    base_url: str,
-    effort: str,
-    model_name: str,
-    thinking_timeout: float,
-    repair_json_object: Any,
-    safe_float: Any,
-    telemetry: Any,
-    atomic_write_json: Any,
-    assemble_decision_cache: Any,
-    execute_brain_pending_cancels: Any,
-    _normalize_position_management: Any,
-    _build_history_record: Any,
-    _record_cycle_health: Any,
-    AI_DECISION_CACHE_FILE: str,
-    AI_DECISION_HISTORY_FILE: str,
-    AI_POSITION_MANAGEMENT_FILE: str,
-    json: Any,
-    os: Any,
-    time: Any,
-) -> Any:
-    from astra_backend import council_manager, file_locks
-    from astra_backend.editions import active_venue
-    from astra_backend.playbook_registry import effective_playbook_policy
-    from astra_backend.sandbox.cost_model import calibrate_cost_model_from_trace
-    from astra_backend.trace_store import get_trace_store
-    from scripts.brain.portfolio_allocator import allocate_portfolio_v3
-    from scripts.brain.veto import build_v3_no_candidate_output, build_v3_veto_prompts, parse_v3_veto_response
-    from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
-
-    ctx = dict(runtime_context) if isinstance(runtime_context, dict) else {}
-    data_dir = os.path.dirname(os.path.abspath(AI_DECISION_CACHE_FILE))
-    account_key = str(ctx.get("account_key") or "")
-    venue = str(ctx.get("venue") or active_venue())
-    environment = str(ctx.get("environment") or ctx.get("mode") or "demo")
-    risk: Dict[str, Any] = {}
-    try:
-        from scripts import risk_config
-
-        risk.update(risk_config.current_values())
-    except Exception:
-        pass
-    if isinstance(ctx.get("risk"), dict):
-        risk.update(ctx["risk"])
-    if isinstance(strategy.get("risk_overrides"), dict):
-        risk.update(strategy["risk_overrides"])
-
-    live_positions = ctx.get("positions")
-    if live_positions is None:
-        live_positions = [
-            p["position"]
-            for p in (packages or [])
-            if isinstance(p, dict) and isinstance(p.get("position"), dict)
-        ]
-    pending_orders = ctx.get("pending_orders") or []
-    equity_usdt = safe_float(ctx.get("equity") or ctx.get("equity_usdt") or ctx.get("total_eq") or ctx.get("usdt_available") or 10_000.0)
-    if equity_usdt <= 0:
-        equity_usdt = 10_000.0
-    free_margin_raw = ctx.get("usdt_available")
-    free_margin_usdt = safe_float(free_margin_raw) if free_margin_raw is not None else None
-    timestamp_ms = int(ctx.get("as_of_ms") or ctx.get("timestamp_ms") or time.time() * 1000)
-    cadence_ms = int(strategy.get("cadence_minutes") or 60) * 60_000
-
-    cost_by_symbol: Dict[str, float] = {}
-    trace_store = None
-    try:
-        trace_store = get_trace_store()
-        if account_key or venue:
-            cm = calibrate_cost_model_from_trace(trace_store, venue=venue, environment=environment)
-            for sym, prof in (cm.by_symbol or {}).items():
-                cost_by_symbol[sym] = (prof.taker_fee_bps + prof.slippage_bps) * 2.0
-    except Exception:
-        pass
-
-    playbook_policy = effective_playbook_policy(strategy)
-    bundle = evaluate_rule_pool_bundle(
-        list(packages or []),
-        rules=strategy.get("rules"),
-        min_net_rr=max(0.5, safe_float(risk.get("min_rr")) or 1.6),
-        max_gross_rr=max(0.5, safe_float(risk.get("max_rr")) or 2.8) or 2.8,
-        entry_policy=str(strategy.get("entry_policy") or "original"),
-        as_of_ms=timestamp_ms,
-        include_range_repricing=bool(strategy.get("include_range_repricing")),
-        allow_experimental=bool(strategy.get("allow_experimental_playbooks")),
-        open_positions=list(live_positions.values()) if isinstance(live_positions, dict) else list(live_positions),
-        playbook_policy=playbook_policy,
-        cost_bps_by_symbol=cost_by_symbol or None,
-    )
-
-    btc_pkg = next((p for p in (packages or []) if isinstance(p, dict) and str(p.get("instId") or "").startswith("BTC")), {})
-    btc_ret_14d = safe_float((btc_pkg.get("features_4h") or {}).get("ret_14d_pct") or btc_pkg.get("ret_14d_pct") or 0.0)
-    veto_mode = str(strategy.get("veto_mode") or "llm").strip().lower()
-    is_deterministic = strategy_mode == "quant_pure" or veto_mode == "deterministic" or execute_llm_request is None
-    has_thesis_close = any(
-        r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
-        for r in (bundle.reevals or ())
-    )
-
-    veto_reviews: Optional[Dict[str, Any]] = None
-    position_reviews: Optional[Dict[str, Any]] = None
-    macro_assessment = ""
-    raw_content = ""
-    tokens_in = 0
-    tokens_out = 0
-    tokens_cached = 0
-    usage_dict: Dict[str, Any] = {}
-    council_status: Dict[str, Any] = {"ran": False, "reason": "V3 量化候选内核直通"}
-    tokens_saved = is_deterministic or (len(bundle.candidates) == 0 and not has_thesis_close)
-
-    if tokens_saved:
-        if len(bundle.candidates) == 0 and not has_thesis_close:
-            council_status = {"ran": False, "reason": "V3 Zero-Token Idle：0候选且无持仓失效，跳过LLM"}
-        elif strategy_mode == "quant_pure" or veto_mode == "deterministic":
-            council_status = {"ran": False, "reason": "Quant Pure 确定性内核心法，无需LLM否决官"}
-    else:
-        veto_sys, veto_user = build_v3_veto_prompts(
-            bundle.candidates,
-            bundle.reevals,
-            list(packages or []),
-            dict(active_position_sides or {}),
-            btc_ret_14d,
-            time_str,
-        )
-        council_cfg = council_manager.load_council_config()
-        strat_council = strategy.get("council_enabled")
-        use_council = bool(strat_council) if isinstance(strat_council, bool) else bool((council_cfg or {}).get("enabled"))
-        parsed_veto: Dict[str, Any] = {}
-        if use_council:
-            t_c0 = time.time()
-            parsed_veto, transcript = council_manager.execute_council_debate(
-                veto_user,
-                veto_sys,
-                timeout=max(30.0, float((council_cfg or {}).get("timeout_seconds") or 240.0)),
-                runtime_context=ctx,
-                v3_veto_mode=True,
-            )
-            raw_content = json.dumps(parsed_veto or {}, ensure_ascii=False)
-            usage_dict = ((transcript or {}).get("cio") or {}).get("usage") or {}
-            council_status = {
-                "ran": True,
-                "mode": (transcript or {}).get("consensus_mode", "standard"),
-                "v3_veto_mode": True,
-                "budget_guard": (transcript or {}).get("budget_guard"),
-                "duration_ms": int((time.time() - t_c0) * 1000),
-            }
-        else:
-            raw_out, _reason, u_raw, _lat = execute_llm_request(
-                messages=[{"role": "system", "content": veto_sys}, {"role": "user", "content": veto_user}],
-                model=model_name,
-                base_url=base_url,
-                api_key=api_key,
-                api_format=api_format,
-                reasoning_effort=effort,
-                response_format={"type": "json_object"},
-                timeout=thinking_timeout,
-                allow_fallback=False,
-            )
-            raw_content = str(raw_out or "")
-            usage_dict = u_raw if isinstance(u_raw, dict) else {}
-            parsed_veto, _ = repair_json_object(raw_content) if raw_content.strip() else ({}, {})
-
-        tokens_in = int(usage_dict.get("prompt_tokens") or usage_dict.get("input_tokens") or 0)
-        tokens_out = int(usage_dict.get("completion_tokens") or usage_dict.get("output_tokens") or 0)
-        tokens_cached = int(usage_dict.get("cached_tokens") or 0)
-        sanitized = parse_v3_veto_response(parsed_veto if isinstance(parsed_veto, dict) else {}, bundle.candidates, fail_closed=True)
-        veto_reviews = dict(sanitized.get("veto_reviews") or {})
-        position_reviews = dict(sanitized.get("position_reviews") or {})
-        macro_assessment = str(sanitized.get("macro_assessment") or "")
-
-    instrument_specs = ctx.get("instrument_specs")
-    if not isinstance(instrument_specs, dict):
-        from astra_backend.playbook_registry import ROOT as _PB_ROOT
-        instrument_specs = {}
-        for p in (packages or []):
-            if isinstance(p, dict) and p.get("instId"):
-                iid = str(p["instId"])
-                instrument_specs[iid] = p
-                instrument_specs[str(p.get("name") or iid.split("-")[0])] = p
-        _ = _PB_ROOT
-
-    allocated = allocate_portfolio_v3(
-        bundle=bundle,
-        packages=list(packages or []),
-        live_positions=live_positions,
-        pending_orders=pending_orders,
-        equity_usdt=equity_usdt,
-        free_margin_usdt=free_margin_usdt,
-        risk=risk,
-        playbook_policy=playbook_policy,
-        veto_reviews=veto_reviews,
-        position_reviews=position_reviews,
-        strategy_mode=strategy_mode,
-        instrument_specs=instrument_specs,
-        stops_by_key=ctx.get("stops_by_key"),
-        cooldown_inst_sides=ctx.get("cooldown_inst_sides"),
-        cadence_ms=cadence_ms,
-        timestamp_ms=timestamp_ms,
-        macro_assessment=macro_assessment,
-    )
-
-    if tokens_saved and (allocated.get("metrics") or {}).get("zero_token_idle"):
-        _no_cand = build_v3_no_candidate_output(
-            packages=list(packages or []),
-            allocated=allocated,
-            btc_ret_14d_pct=btc_ret_14d,
-            time_str=time_str,
-        )
-        allocated["macro_assessment"] = _no_cand.get("macro_assessment") or allocated.get("macro_assessment")
-
-    cycle_id = ""
-    if trace_store is not None:
-        try:
-            cycle_id = trace_store.record_cycle(
-                account_key=account_key or "default",
-                venue=venue,
-                environment=environment,
-                trigger_type=str(ctx.get("trigger_type") or "scheduled"),
-                as_of_ms=timestamp_ms,
-                snapshot={"packages": packages, "runtime_context": ctx, "positions": live_positions},
-                strategy_version_id=strategy.get("id"),
-                strategy_schema=strategy_mode,
-                plan=allocated,
-                macro_assessment=str(allocated.get("macro_assessment") or "")[:240],
-                status="completed",
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                tokens_cached=tokens_cached,
-            )
-            items_to_save = []
-            seen_item_keys: set[tuple[str, str, str]] = set()
-            for idx, f_item in enumerate(allocated.get("funnel") or []):
-                selected = bool(f_item.get("selected"))
-                cand_dec = (allocated.get("decisions") or {}).get(f_item.get("inst_id"), {})
-                inst_k = str(f_item.get("inst_id") or "")
-                act_k = str(f_item.get("direction") if selected else "WAIT")
-                triple = ("entry", inst_k, act_k)
-                row_item: Dict[str, Any] = {
-                    "item_kind": "entry",
-                    "inst_id": inst_k,
-                    "action": act_k,
-                    "rank": f_item.get("portfolio_rank"),
-                    "setup_type": f_item.get("playbook"),
-                    "regime_label": f_item.get("structure_state"),
-                    "confidence": f_item.get("confidence"),
-                    "calibrated_confidence": f_item.get("confidence"),
-                    "execution_style": f_item.get("execution_style"),
-                    "risk_weight_r": f_item.get("risk_weight_r"),
-                    "planned_entry_px": f_item.get("entry_price"),
-                    "planned_sl_px": f_item.get("invalidation_price"),
-                    "planned_tp_px": f_item.get("target_price"),
-                    "net_rr_after_cost": f_item.get("net_rr"),
-                    "edge_cost_multiple": cand_dec.get("edge_cost_multiple"),
-                    "thesis_card": cand_dec.get("thesis_card"),
-                    "evidence_refs": [f_item.get("candidate_id")] if f_item.get("candidate_id") else [],
-                    "status": "selected" if selected else "blocked",
-                    "reject_stage": f_item.get("funnel_stage"),
-                    "reject_code": f_item.get("reject_code"),
-                    "reject_detail": f_item.get("reject_detail"),
-                }
-                if triple in seen_item_keys:
-                    cid_sfx = str(f_item.get("candidate_id") or f"idx_{idx}")
-                    row_item["intent_id"] = trace_store.make_intent_id(f"{cycle_id}:{cid_sfx}", inst_k, "entry", act_k)
-                seen_item_keys.add(triple)
-                items_to_save.append(row_item)
-            for pm in allocated.get("position_management") or []:
-                items_to_save.append({
-                    "item_kind": "position_mgmt",
-                    "inst_id": pm.get("instId"),
-                    "action": pm.get("action") or "HOLD",
-                    "status": "selected",
-                    "thesis_card": {"reason": pm.get("reason"), "reversal_watch": pm.get("reversal_watch")},
-                })
-            if items_to_save:
-                trace_store.upsert_decision_items(cycle_id, items_to_save)
-        except Exception:
-            cycle_id = ""
-
-    funnel_payload = {
-        "cycle_id": cycle_id,
-        "updated_ms": timestamp_ms,
-        "time_str": time_str,
-        "strategy_version_id": strategy.get("id"),
-        "strategy_mode": strategy_mode,
-        "tokens_saved": tokens_saved,
-        "zero_token_idle": bool((allocated.get("metrics") or {}).get("zero_token_idle")),
-        "metrics": allocated.get("metrics") or {},
-        "funnel": allocated.get("funnel") or [],
-        "reevals": allocated.get("reevals") or [],
-        "reversal_watches": allocated.get("reversal_watches") or [],
-        "macro_assessment": allocated.get("macro_assessment") or "",
-    }
-    try:
-        atomic_write_json(os.path.join(data_dir, "opportunity_funnel_latest.json"), funnel_payload)
-    except Exception:
-        pass
-
-    decisions_dict = dict(allocated.get("decisions") or {})
-    if cycle_id:
-        for d_item in decisions_dict.values():
-            if isinstance(d_item, dict):
-                d_item["cycle_id"] = cycle_id
-
-    macro_summary = str(allocated.get("macro_assessment") or "宏观中性评估")[:120]
-    standard_cache = assemble_decision_cache(
-        packages=packages,
-        decisions_dict=decisions_dict,
-        active_inst_ids=active_inst_ids,
-        active_position_sides=active_position_sides,
-        time_str=time_str,
-        macro_summary=macro_summary,
-        policy_snapshot=policy_snapshot,
-        council_status=council_status,
-    )
-    if cycle_id and isinstance(standard_cache, dict):
-        for row in standard_cache.values():
-            if isinstance(row, dict) and isinstance(row.get("decision"), dict):
-                row["decision"]["cycle_id"] = cycle_id
-                row["decision"]["strategy_version"] = strategy.get("id")
-                row["decision"]["strategy_exit_policy"] = strategy.get("exit_policy")
-
-    with file_locks.file_lock(AI_DECISION_CACHE_FILE):
-        atomic_write_json(AI_DECISION_CACHE_FILE, standard_cache)
-
-    pos_mgmt_norm = _normalize_position_management(
-        allocated.get("position_management") or [],
-        active_inst_ids,
-        safe_float=safe_float,
-    )
-    pos_payload = {
-        "cycle_id": cycle_id,
-        "timestamp": int(time.time()),
-        "time_str": time_str,
-        "policy_version": policy_version,
-        "policy_hash": policy_hash,
-        "strategy_version": strategy.get("id"),
-        "strategy_mode": strategy_mode,
-        "instructions": pos_mgmt_norm,
-    }
-    atomic_write_json(AI_POSITION_MANAGEMENT_FILE, pos_payload)
-
-    history_item = _build_history_record(
-        time_str=time_str,
-        policy_version=policy_version,
-        policy_hash=policy_hash,
-        policy_summary=policy_summary,
-        macro_summary=macro_summary,
-        standard_cache=standard_cache,
-        packages=packages,
-        pos_mgmt_list=pos_mgmt_norm,
-        council_status=council_status,
-        strategy_version=strategy.get("id"),
-        strategy_mode=strategy_mode,
-    )
-    if isinstance(history_item, dict):
-        if cycle_id:
-            history_item["cycle_id"] = cycle_id
-        history_item["funnel_metrics"] = allocated.get("metrics") or {}
-        history_item["reversal_watches"] = allocated.get("reversal_watches") or []
-
-    existing_hist = []
-    try:
-        if os.path.exists(AI_DECISION_HISTORY_FILE):
-            with open(AI_DECISION_HISTORY_FILE, "r", encoding="utf-8") as fh:
-                loaded_h = json.load(fh)
-                if isinstance(loaded_h, list):
-                    existing_hist = loaded_h
-    except Exception:
-        existing_hist = []
-    atomic_write_json(AI_DECISION_HISTORY_FILE, ([history_item] + existing_hist)[:50])
-
-    try:
-        execute_brain_pending_cancels([])
-    except Exception:
-        pass
-    telemetry.finish("success", {"usage": usage_dict} if usage_dict else None, output_chars=len(raw_content))
-    _record_cycle_health("ok")
-    return standard_cache
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 
 def dispatch_llm_and_persist_decisions(*,
@@ -826,7 +191,7 @@ def dispatch_llm_and_persist_decisions(*,
         council_status = {"ran": False, "reason": "未启用（后台投委会开关关闭）"}
         if council_enabled:
             council_status = {"ran": False, "reason": "辩论未返回"}
-            print("[AI Brain Council] 🏛️ 多模型委员会已开启，正在启动各专家参谋现场辩论与首席仲裁...")
+            _out_log.info("[AI Brain Council] 🏛️ 多模型委员会已开启，正在启动各专家参谋现场辩论与首席仲裁...")
             try:
                 # 席位提示词里的 {{account_balance}}/{{market_matrix}}/{{trading_memory}}
                 # 等占位符此前从不渲染（render_variables 在委员会全文 0 次）→ 模型只看得到花括号。
@@ -854,15 +219,24 @@ def dispatch_llm_and_persist_decisions(*,
                     ),
                     "advisors_total": len(council_transcript.get("advisors") or {}),
                 }
-                print(f"[AI Brain Council] ✅ 委员会辩论与终审完成，耗时: {council_status['duration_ms']}ms"
-                      f"（参谋 {council_status['advisors_ok']}/{council_status['advisors_total']} 提案有效）")
+                _out_log.info(
+                    "[AI Brain Council] ✅ 委员会辩论与终审完成，耗时: %sms（参谋 %s/%s 提案有效）",
+                    council_status["duration_ms"],
+                    council_status["advisors_ok"],
+                    council_status["advisors_total"],
+                )
             except Exception as e:
                 council_status = {"ran": False, "reason": f"{type(e).__name__}: {str(e)[:300]}"}
-                print(f"[AI Brain Council] ⚠️ 委员会决策超时或异常: {e}，自动降级为单模型极速决策！")
+                _out_log.warning("[AI Brain Council] ⚠️ 委员会决策超时或异常: %s，自动降级为单模型极速决策！", e)
                 brain_output = None
 
         if brain_output is None:
-            print(f"[AI Brain Batch] 🚀 正在发起单次全市场大模型宏观决策推演 ({model_name} / {api_format} / 思考上限 {thinking_timeout:.0f}s)...")
+            _out_log.info(
+                "[AI Brain Batch] 🚀 正在发起单次全市场大模型宏观决策推演 (%s / %s / 思考上限 %.0fs)...",
+                model_name,
+                api_format,
+                thinking_timeout,
+            )
             req_response_format = {
                 "type": "json_schema",
                 "json_schema": {"name": "portfolio_plan_v2", "strict": False, "schema": schema_v2},
@@ -914,7 +288,7 @@ def dispatch_llm_and_persist_decisions(*,
 
             if errors and execute_llm_request:
                 repair_user_prompt = build_repair_fn(errors, content)
-                print(f"[AI Brain Batch] PortfolioPlanV2 结构修复重推 (errors={len(errors)})")
+                _out_log.warning("[AI Brain Batch] PortfolioPlanV2 结构修复重推 (errors=%s)", len(errors))
                 retry_messages = (
                     [
                         {"role": "system", "content": sys_prompt_used},
@@ -1069,8 +443,8 @@ def dispatch_llm_and_persist_decisions(*,
             try:
                 with open(AI_DECISION_HISTORY_FILE, "r", encoding="utf-8") as f:
                     history_list = json.load(f)
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                _logger.warning("Failed to read existing ai_decision_history: %s", exc)
 
         history_list.insert(0, history_record)
         history_list = history_list[:50] # Keep recent 50 rounds
@@ -1086,13 +460,18 @@ def dispatch_llm_and_persist_decisions(*,
 
         latency = round(time.time() - t0, 2)
         telemetry.finish("success", raw_res, output_chars=len(content))
-        print(f"[AI Brain Batch] ✅ 全标的池({len(packages)} 币种)全景决策完成 (耗时 {latency}s, 宏观基调: {macro_summary})")
+        _out_log.info(
+            "[AI Brain Batch] ✅ 全标的池(%s 币种)全景决策完成 (耗时 %ss, 宏观基调: %s)",
+            len(packages),
+            latency,
+            macro_summary,
+        )
         _record_cycle_health("ok")
         return standard_cache
 
     except Exception as e:
         telemetry.finish("failed", error=e)
-        print(f"[AI Brain Batch] Error in batch inference: {e}")
+        _out_log.error("[AI Brain Batch] Error in batch inference: %s", e)
         _record_cycle_health("failed", str(e))
         return None
 

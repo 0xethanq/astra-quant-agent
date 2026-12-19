@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 PRE = "1b060ba"
-FACADE = ROOT / "astra_backend" / "llm" / "store.py"
+FACADE = ROOT / "astra_backend" / "llm" / "model_registry.py"
 MOD = ROOT / "astra_backend" / "llm" / "store_upsert.py"
 OWNER = "upsert_model"
 SPECS = {"write_model_into_top_level_list": (26, 26),

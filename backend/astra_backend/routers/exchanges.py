@@ -1,10 +1,11 @@
 """Exchange credentials, venue status, and account snapshot routes (edition-scoped)."""
 from __future__ import annotations
 import json
+import logging
 import time
 from typing import Any, Literal
 from fastapi import APIRouter, Header, HTTPException, Query
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from astra_backend import broker_attribution, okx_broker
 from astra_backend.config import settings, refresh_settings
@@ -291,10 +292,10 @@ def admin_multi_exchange_status(x_astra_admin_token: str | None = Header(default
                 health["venues"] = {vkey: venue_h}
                 try:
                     (DATA_DIR / "venue_health.json").write_text(json.dumps(health, ensure_ascii=False, indent=2), encoding="utf-8")
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except OSError as exc:
+                    logging.getLogger(__name__).debug("Failed to persist venue_health latency: %s", exc)
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Venue latency diagnosis skipped: %s", exc)
 
     from astra_backend.exchanges import routing_policy
     pref = routing_policy.load_preferred_venue()
@@ -374,8 +375,8 @@ def admin_multi_exchange_update(payload: MultiExchangeUpdate,
     try:
         from astra_backend.exchanges import clear_instances
         clear_instances()
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to clear exchange instances after config update: %s", exc)
     rec_audit("multi_exchange.update", "success", {
         "actor": actor["username"],
         "secret_keys_saved": sorted(secret_values.keys()),
@@ -429,8 +430,8 @@ def admin_multi_exchange_test_connection(
             from datetime import datetime, timezone
             h["updated_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             health_path.write_text(json.dumps(h, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Failed to update venue_health after test connection: %s", exc)
     return result
 
 
@@ -478,6 +479,8 @@ def admin_okx_runtime(x_astra_session: str | None = Header(default=None, alias="
 
 
 class OkxBrokerAttributionUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     enabled: StrictBool
     environment: Literal["demo", "testnet", "live"]
     fingerprint: str

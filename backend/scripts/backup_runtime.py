@@ -1,25 +1,24 @@
 """Custom ASTRA backup job runtime: archive, encrypt, verify, deliver and retain."""
 from __future__ import annotations
-import base64
 import fnmatch
 import hashlib
 import json
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 import shutil
 import sqlite3
-import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+from astra_backend.config import env_str
 from astra_backend.okx_broker import CONSENT_FILE
 from backup_upload import (
     calculate_sha256 as _up_calculate_sha256,
@@ -83,8 +82,8 @@ def clean_stale_staging(max_age_seconds: int = 3600) -> int:
             if item.is_file() and (now_ts - item.stat().st_mtime > max_age_seconds):
                 item.unlink(missing_ok=True)
                 cleaned += 1
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     return cleaned
 
 
@@ -94,14 +93,14 @@ def prune(paths: Iterable[Path], retention: int) -> None:
         try:
             if path.exists() and path.is_file():
                 existing.append((path.stat().st_mtime, path))
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     existing.sort(key=lambda x: x[0], reverse=True)
     for _, item in existing[max(0, retention):]:
         try:
             item.unlink(missing_ok=True)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
 
 def retain_local_archive(source: Path, retention: int, destination_dir: Path | None = None) -> Path:
@@ -204,8 +203,8 @@ def create_archive(job: dict[str, Any], timestamp: str) -> tuple[Path, list[str]
                     try:
                         archive.add(source, arcname=relative, recursive=True, filter=_tar_filter(job.get("exclude", [])))
                         included.append(relative)
-                    except (FileNotFoundError, PermissionError):
-                        pass
+                    except (FileNotFoundError, PermissionError) as exc:
+                        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     if not included:
         path.unlink(missing_ok=True)
         raise RuntimeError("所选范围没有可归档文件")
@@ -221,7 +220,7 @@ def _derive_key(secret: str, salt: bytes) -> bytes:
 
 def encrypt_archive(source: Path, key_env: str) -> Path:
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-    secret = os.getenv(key_env, "")
+    secret = env_str(key_env)
     if not secret:
         raise RuntimeError(f"加密已启用但环境变量 {key_env} 未配置")
     salt = os.urandom(16)
@@ -248,7 +247,7 @@ def encrypt_archive(source: Path, key_env: str) -> Path:
 
 def decrypt_archive(source: Path, key_env: str, destination: Path) -> Path:
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-    secret = os.getenv(key_env, "")
+    secret = env_str(key_env)
     if not secret:
         raise RuntimeError(f"解密需要环境变量 {key_env}")
     with source.open("rb") as inp:
@@ -405,8 +404,8 @@ def deliver_target(source: Path, target: dict[str, Any]) -> dict[str, Any]:
 def run_backup_job(job: dict[str, Any]) -> dict[str, Any]:
     try:
         clean_stale_staging()
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("clean_stale_staging skipped in run_backup_job: %s", exc)
     started = datetime.now(get_business_timezone())
     stamp = started.strftime("%Y%m%d_%H%M%S")
     safe_id = "".join(c for c in str(job.get("id", "job")) if c.isalnum() or c in "-_")[:48]

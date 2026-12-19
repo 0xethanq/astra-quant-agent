@@ -46,7 +46,6 @@ skills-lock.json
 .skill.json.lock
 agent.json
 .bootstrap_completed
-AGENTS.md
 SOUL.md
 PROFILE.md
 MEMORY.md

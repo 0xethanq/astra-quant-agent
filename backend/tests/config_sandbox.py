@@ -147,6 +147,9 @@ def isolate_config(test):
             _p_fetch.start(); test.addCleanup(_p_fetch.stop)
     for name in SANDBOXED_MODULES:
         importlib.import_module(name)
+    if str(project / "scripts") in sys.path:
+        for bare_name in ("prompt_library", "evolution_shield"):
+            importlib.import_module(bare_name)
     # Patch every already-bound alias, not just the defining module (law 2).
     # 白名单必须覆盖**顶层名**形式的兄弟模块：`scripts/` 在 sys.path 上，脚本以
     # `import ai_brain_trader` 引入的是与 `scripts.ai_brain_trader` 不同的模块实例，

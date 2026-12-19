@@ -186,7 +186,7 @@ class FacadeShellTest(unittest.TestCase):
                 mods |= {a.name.split(".")[0] for a in n.names}
             elif isinstance(n, ast.ImportFrom) and n.module:
                 mods.add(n.module.split(".")[0])
-        self.assertTrue(mods <= {"datetime", "time", "typing", "__future__"},
+        self.assertTrue(mods <= {"datetime", "logging", "sys", "time", "typing", "__future__"},
                         f"出现了非标准库依赖: {sorted(mods)}")
 
 

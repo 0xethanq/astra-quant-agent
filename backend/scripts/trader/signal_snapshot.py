@@ -134,7 +134,8 @@ def build_signal_snapshot(f: dict, *, data_dir: str) -> dict:
                     for _key, _sources in _TIER_LIBRARY_SOURCES:
                         if snap.get(_key) is None:
                             snap[_key] = _lib_pick(libf, _sources)
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Failed to enrich signal snapshot from factor_library_snapshot: %s", exc)
     return snap
 

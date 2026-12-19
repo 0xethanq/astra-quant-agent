@@ -2,7 +2,9 @@
 Web Dashboard Application Module
 """
 from __future__ import annotations
+import logging
 from typing import Any
+from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.time_utils import (
     beijing_text,
     business_text,
@@ -10,6 +12,9 @@ from astra_backend.time_utils import (
     get_business_timezone_name,
     parse_instant,
 )
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 from astra_backend.dashboard_payload.collect import (  # noqa: E402
     collect_core_account_state,
 )
@@ -64,6 +69,7 @@ from astra_backend.dashboard_payload.health import (  # noqa: E402
 from astra_backend.dashboard_payload import read_json, read_text, read_text_lines
 from scripts import okx_rest
 from scripts.instrument_pool import load_instruments
+from astra_backend.config import env_bool, env_str
 from scripts.trader.entry_outcomes import with_entry_outcomes
 import logging
 import os
@@ -89,7 +95,7 @@ LOGS_DIR = os.path.join(WORKSPACE_DIR, "logs")
 
 LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")
 # 导入期快照：确保测试期间即便 clear 环境变量也不会误触发台账自动同步
-LEDGER_AUTOSYNC_ENABLED = str(os.environ.get("ASTRA_LEDGER_SYNC_DISABLED", "")).strip().lower() not in ("1", "true", "yes")
+LEDGER_AUTOSYNC_ENABLED = not env_bool("ASTRA_LEDGER_SYNC_DISABLED", False)
 LOG_FILE = os.path.join(LOGS_DIR, "ai_factor_trader.log")
 NEWS_SENTIMENT_FILE = os.path.join(DATA_DIR, "news_sentiment.json")
 REVIEW_JOURNAL_FILE = os.path.join(DATA_DIR, "trade_review_journal.json")
@@ -283,8 +289,8 @@ def _fetch_paginated_bills(*, reset_time_str: str, tz_beijing, datetime_mod, max
                 break
             if reset_dt is None and reset_time_str and last_dt < reset_time_str:
                 break
-        except Exception:
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Bills cutoff check skipped: %s", exc)
         p_ok, page, _ = _fetch_json(okx_rest.bills, limit=100, after=cursor)
         if not p_ok or not isinstance(page, list) or not page:
             break
@@ -458,7 +464,7 @@ def _update_cache_cycle_unlocked():
             today_win_rate = _ts_led["win_rate"]
             _today_stats_source = "ledger_multi_venue"
         except Exception as _ts_exc:
-            print(f"[KPI] warn 今日统计台账口径失败，回退 OKX bills: {_ts_exc}")
+            _out_log.warning("[KPI] warn 今日统计台账口径失败，回退 OKX bills: %s", _ts_exc)
 
     new_data = _core_build_live_cache_payload(
         _load_cross_venue_data=_load_cross_venue_data, _load_multi_venue_portfolio=_load_multi_venue_portfolio, _load_portfolio_risk_data=_load_portfolio_risk_data,
@@ -487,8 +493,8 @@ def _update_cache_cycle_unlocked():
             if isinstance(_pos, dict):
                 _pos.setdefault("side_code", infer_side_code(_pos))
         canonicalize_ledger_rows(new_data.get("trades"))
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Canonicalize dashboard ledger rows skipped: %s", exc)
     try:
         from astra_backend.llm_manager import get_active_llm_runtime
         active_llm_info = get_active_llm_runtime()
@@ -500,9 +506,9 @@ def _update_cache_cycle_unlocked():
         }
     except Exception:
         new_data["llm_runtime"] = {
-            "model": os.getenv("LLM_MODEL", ""),
+            "model": env_str("LLM_MODEL", ""),
             "provider_name": "Default",
-            "reasoning_effort": os.getenv("LLM_REASONING_EFFORT", "high"),
+            "reasoning_effort": env_str("LLM_REASONING_EFFORT", "high"),
             "api_format": "openai_chat",
         }
     # 看板与决策侧统一口径，不再输出全市场宏观体制估算字段

@@ -4,11 +4,12 @@
 """
 from __future__ import annotations
 
+import sys
 from typing import Any
 from fastapi import Header, HTTPException
 from astra_backend.config import refresh_settings
 from astra_backend.settings_store import update_env, remove_env, is_masked
-from astra_gateway.secrets import save_secrets
+from astra_gateway import secrets as _gateway_secrets
 from astra_backend.audit import record as audit_record
 from astra_backend.notifications import _env as notification_env
 from astra_backend.dependencies import require_admin_header
@@ -17,12 +18,22 @@ from astra_backend.schemas import ChannelToggleRequest
 from fastapi import APIRouter
 
 router = APIRouter(tags=["gateway"])
+save_secrets = _gateway_secrets.save_secrets
+_ORIG_SAVE_SECRETS = save_secrets
+
+
+def _persist_secrets(payload: dict[str, str]) -> None:
+    """Allow monkeypatching either this module's `save_secrets` or `astra_gateway.secrets.save_secrets`."""
+    mod_fn = sys.modules[__name__].save_secrets
+    if mod_fn is not _ORIG_SAVE_SECRETS:
+        mod_fn(payload)
+    else:
+        _gateway_secrets.save_secrets(payload)
 
 
 @router.put("/api/v1/admin/channels/{channel}/toggle")
 def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
     """通知频道开关（支持在切换启用状态时一并保存凭证）。"""
-    from astra_gateway.secrets import save_secrets
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
     keys = {
@@ -52,25 +63,25 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
     if channel == "wechat" and payload.wechat_webhook is not None and not is_masked(payload.wechat_webhook):
         val = payload.wechat_webhook.strip()
         if val:
-            save_secrets({"ASTRA_WECHAT_WEBHOOK": val})
+            _persist_secrets({"ASTRA_WECHAT_WEBHOOK": val})
             remove_env({"ASTRA_WECHAT_WEBHOOK"})
     elif channel == "feishu":
         if payload.feishu_secret is not None and payload.feishu_secret.strip() and not is_masked(payload.feishu_secret):
-            save_secrets({"ASTRA_FEISHU_SECRET": payload.feishu_secret.strip()})
+            _persist_secrets({"ASTRA_FEISHU_SECRET": payload.feishu_secret.strip()})
             remove_env({"ASTRA_FEISHU_SECRET"})
         if payload.feishu_webhook is not None and not is_masked(payload.feishu_webhook):
             val = payload.feishu_webhook.strip()
             if val:
-                save_secrets({"ASTRA_FEISHU_WEBHOOK": val})
+                _persist_secrets({"ASTRA_FEISHU_WEBHOOK": val})
                 remove_env({"ASTRA_FEISHU_WEBHOOK"})
     elif channel == "dingtalk":
         if payload.dingtalk_secret is not None and payload.dingtalk_secret.strip() and not is_masked(payload.dingtalk_secret):
-            save_secrets({"ASTRA_DINGTALK_SECRET": payload.dingtalk_secret.strip()})
+            _persist_secrets({"ASTRA_DINGTALK_SECRET": payload.dingtalk_secret.strip()})
             remove_env({"ASTRA_DINGTALK_SECRET"})
         if payload.dingtalk_webhook is not None and not is_masked(payload.dingtalk_webhook):
             val = payload.dingtalk_webhook.strip()
             if val:
-                save_secrets({"ASTRA_DINGTALK_WEBHOOK": val})
+                _persist_secrets({"ASTRA_DINGTALK_WEBHOOK": val})
                 remove_env({"ASTRA_DINGTALK_WEBHOOK"})
     elif channel in ("discord", "slack"):
         attr = "discord_webhook" if channel == "discord" else "slack_webhook"
@@ -79,16 +90,16 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
         if val is not None and not is_masked(val):
             val = val.strip()
             if val:
-                save_secrets({env_key: val})
+                _persist_secrets({env_key: val})
                 remove_env({env_key})
     elif channel == "webhook" and payload.webhook_url is not None and not is_masked(payload.webhook_url):
         val = payload.webhook_url.strip()
         if val:
-            save_secrets({"ASTRA_NOTIFICATION_WEBHOOK": val})
+            _persist_secrets({"ASTRA_NOTIFICATION_WEBHOOK": val})
             remove_env({"ASTRA_NOTIFICATION_WEBHOOK"})
     elif channel == "telegram":
         if payload.telegram_bot_token is not None and payload.telegram_bot_token.strip() and not is_masked(payload.telegram_bot_token):
-            save_secrets({"ASTRA_TELEGRAM_BOT_TOKEN": payload.telegram_bot_token.strip()})
+            _persist_secrets({"ASTRA_TELEGRAM_BOT_TOKEN": payload.telegram_bot_token.strip()})
             remove_env({"ASTRA_TELEGRAM_BOT_TOKEN"})
         tg_env = {}
         if payload.telegram_chat_id is not None:
@@ -99,7 +110,7 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
             update_env(tg_env)
     elif channel == "qq":
         if payload.qq_client_secret is not None and payload.qq_client_secret.strip() and not is_masked(payload.qq_client_secret):
-            save_secrets({"ASTRA_QQ_CLIENT_SECRET": payload.qq_client_secret.strip()})
+            _persist_secrets({"ASTRA_QQ_CLIENT_SECRET": payload.qq_client_secret.strip()})
             remove_env({"ASTRA_QQ_CLIENT_SECRET"})
         qq_env = {}
         if payload.qq_app_id is not None:

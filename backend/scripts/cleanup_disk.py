@@ -9,7 +9,10 @@ Features:
 """
 
 import os
+import logging
 import shutil
+
+_logger = logging.getLogger(__name__)
 import glob
 import subprocess
 import datetime
@@ -67,8 +70,8 @@ def clean_logs():
                     if num > BACKUP_COUNT:
                         os.remove(old_f)
                         cleaned_files.append(f"Deleted excess backup {os.path.basename(old_f)}")
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         except Exception as e:
             cleaned_files.append(f"Rotation failed for {os.path.basename(file_path)}: {e}")
 
@@ -82,8 +85,8 @@ def clean_system_caches():
         try:
             subprocess.run([npm_bin, "cache", "clean", "--force"], shell=False, capture_output=True, timeout=10)
             actions.append("npm cache cleaned")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("npm cache cleanup skipped: %s", exc)
 
     # 2. Clean temporary files in /tmp older than 2 days (pure Python, no shell=True)
     #    仅清理 /tmp 顶层匹配 astra-* 前缀的过期临时条目，
@@ -103,11 +106,12 @@ def clean_system_caches():
                         shutil.rmtree(entry.path, ignore_errors=True)
                     else:
                         os.unlink(entry.path)
-                except OSError:
+                except OSError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                     continue
             actions.append("stale /tmp/astra-* entries cleared")
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("stale /tmp cleanup skipped: %s", exc)
 
     return actions
 

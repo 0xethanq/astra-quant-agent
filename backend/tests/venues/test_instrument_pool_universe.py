@@ -122,16 +122,18 @@ class InstrumentPoolUniverseTests(unittest.TestCase):
 class PoolCapacityNotHardcodedTests(unittest.TestCase):
     """后台曾把标的池上限硬编码为 6，加第 7 个币直接被 409 拒绝 —— 部署者反馈「扩容跑不起来」的真凶。"""
 
-    APP = Path(__file__).resolve().parent.parent.parent / "astra_backend" / "app.py"
+    DEPS = Path(__file__).resolve().parent.parent.parent / "astra_backend" / "dependencies.py"
+    RISK_ROUTER = Path(__file__).resolve().parent.parent.parent / "astra_backend" / "routers" / "risk.py"
     # parents: [0]=venues [1]=tests [2]=backend [3]=仓库根（frontend/ 所在层）
     SEC = Path(__file__).resolve().parents[3] / "frontend" / "src" / "views" / "admin" / "SecurityPage.vue"
 
     def test_backend_uses_configurable_pool_cap(self):
-        src = self.APP.read_text(encoding="utf-8")
-        self.assertIn('os.getenv("ASTRA_MAX_POOL_SIZE"', src, "池容量上限必须可由环境变量配置")
-        self.assertIn("len(current) >= MAX_POOL_SIZE", src, "添加校验必须使用常量而非字面量 6")
-        self.assertNotIn("len(current) >= 6", src, "检测到硬编码的 6 个币种上限回归")
-        self.assertNotIn("最多允许 6 个币种", src, "检测到硬编码错误文案回归")
+        deps_src = self.DEPS.read_text(encoding="utf-8")
+        risk_src = self.RISK_ROUTER.read_text(encoding="utf-8")
+        self.assertRegex(deps_src, r'(os\.getenv|env_int)\(\s*"ASTRA_MAX_POOL_SIZE"', "池容量上限必须可由环境变量配置")
+        self.assertIn("len(pool) >= MAX_POOL_SIZE", risk_src, "添加校验必须使用常量而非字面量 6")
+        self.assertNotIn("len(current) >= 6", risk_src, "检测到硬编码的 6 个币种上限回归")
+        self.assertNotIn("最多允许 6 个币种", risk_src, "检测到硬编码错误文案回归")
 
     def test_frontend_default_cap_not_stuck_at_six(self):
         src = self.SEC.read_text(encoding="utf-8")

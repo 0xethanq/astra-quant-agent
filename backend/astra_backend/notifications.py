@@ -5,19 +5,19 @@ import datetime
 import hashlib
 import hmac
 import json
-import os
 import re
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+from astra_backend.config import env_snapshot
 from astra_backend.env_loader import parse_dotenv_file
 from astra_backend.net_security import validate_outbound_url, safe_urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRET_LOADER = None
-QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"
+QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"  # noqa: S105 - public OAuth endpoint URL
 QQ_API_BASE = "https://api.sgroup.qq.com"
 
 
@@ -33,7 +33,7 @@ def _env() -> dict[str, str]:
         else:
             encrypted = {}
     except Exception: encrypted = {}
-    return {**os.environ, **values, **encrypted}
+    return {**env_snapshot(), **values, **encrypted}
 
 
 def _scrub_url_secret(text: str) -> str:

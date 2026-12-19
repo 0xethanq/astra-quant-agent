@@ -8,6 +8,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.sandbox.adapter import SandboxExchangeAdapter
+import logging
+_logger = logging.getLogger(__name__)
 
 
 _BAR_DURATION_MS = {
@@ -131,8 +133,8 @@ def dispatch_sandbox_signals(
                             "reason": sig.get("reason", ""),
                             "invalidation_triggered": bool(sig.get("invalidation_triggered")),
                         })
-            except ValueError:
-                pass
+            except ValueError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         elif act_u == "REDUCE_PARTIAL" and callable(reduce_fn):
             red_res = reduce_fn(
                 sym,

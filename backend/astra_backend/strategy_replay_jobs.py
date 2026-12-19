@@ -13,6 +13,7 @@ from threading import Thread
 import time
 from uuid import uuid4
 
+from astra_backend.config import env_snapshot, env_str
 from astra_backend.editions import get_edition
 from astra_backend.file_locks import NonBlockingFileLock
 from astra_backend.policy.io import _atomic_write_json
@@ -104,7 +105,7 @@ def _execute_job_on_disk(job_path: Path) -> None:
 
 def _should_run_in_subprocess() -> bool:
     """Use isolated child process unless unit tests monkeypatched run_strategy_replay or opted into in-process."""
-    return run_strategy_replay is _ORIG_RUN_STRATEGY_REPLAY and os.getenv("ASTRA_REPLAY_INPROCESS") != "1"
+    return run_strategy_replay is _ORIG_RUN_STRATEGY_REPLAY and env_str("ASTRA_REPLAY_INPROCESS") != "1"
 
 
 def start_replay_job(request: ReplayRequest) -> dict:
@@ -171,7 +172,7 @@ def start_replay_job(request: ReplayRequest) -> dict:
         _atomic_write_json(path, row)
         initial = {k: v for k, v in row.items() if k != "risk_snapshot"}
         if _should_run_in_subprocess():
-            child_env = dict(os.environ)
+            child_env = env_snapshot()
             backend_root = str(ROOT)
             scripts_root = str(ROOT / "scripts")
             existing_pp = child_env.get("PYTHONPATH", "")

@@ -8,6 +8,8 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from astra_backend.math_utils import safe_float as _sf
+import logging
+_logger = logging.getLogger(__name__)
 
 _NA = "--"
 
@@ -37,7 +39,8 @@ def compute_max_pain(
         exp, strike_s, cp = parts[2], parts[3], parts[4].upper()
         try:
             strike = float(strike_s)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         oi = _sf(r.get("oi"))
         if oi <= 0:
@@ -175,7 +178,8 @@ def summarize_liquidation_clusters(
         try:
             bk = float(d.get("bkPx") or 0.0)
             sz = float(d.get("sz") or 0.0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         if bk <= 0 or sz <= 0:
             continue
@@ -188,8 +192,8 @@ def summarize_liquidation_clusters(
         slot["px_sz"] += sz * bk
         try:
             times.append(float(d.get("time") or d.get("ts") or 0.0))
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     if not buckets:
         return out
     ordered = sorted(buckets.items(), key=lambda kv: -kv[1]["usd"])[:top_n]
@@ -429,18 +433,18 @@ def _summarize_closed_bars(
     total_b = len(ordered)
     for idx, r in enumerate(ordered):
         if len(r) >= 6:
-            o, h, l, c = _sf(r[1]), _sf(r[2]), _sf(r[3]), _sf(r[4])
+            o, h, low_px, c = _sf(r[1]), _sf(r[2]), _sf(r[3]), _sf(r[4])
             v = _sf(r[5])
         else:
-            o, h, l, c = _sf(r[0]), _sf(r[1]), _sf(r[2]), _sf(r[3])
+            o, h, low_px, c = _sf(r[0]), _sf(r[1]), _sf(r[2]), _sf(r[3])
             v = _sf(r[4])
-        if o <= 0 or c <= 0 or h < l:
+        if o <= 0 or c <= 0 or h < low_px:
             continue
         chg = (c - o) / o * 100.0
-        span = max(h - l, 1e-12)
+        span = max(h - low_px, 1e-12)
         body_pct = int(round(abs(c - o) / span * 100.0))
         upper_wick = int(round(max(0.0, h - max(o, c)) / span * 100.0))
-        lower_wick = int(round(max(0.0, min(o, c) - l) / span * 100.0))
+        lower_wick = int(round(max(0.0, min(o, c) - low_px) / span * 100.0))
         wick_tag = f"下影{lower_wick}%" if lower_wick >= upper_wick else f"上影{upper_wick}%"
         vol_tag = f",量{v / base_vol:.1f}x" if base_vol > 0 and v > 0 else ""
         offset = -(total_b - idx)

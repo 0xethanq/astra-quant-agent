@@ -1,16 +1,21 @@
 """交易所侧云端保护单（OCO / 动态止损棘轮，所有依赖均在调用期注入）。"""
 from __future__ import annotations
 
+import logging
 import math
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.math_utils import safe_float
 
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
+
 try:
-    from scripts.tag_markers import normalize_legacy_markers
+    from scripts.tag_markers import normalize_legacy_markers  # noqa: F401
 except ImportError:      # scripts/ 在 sys.path 上（双拼写铁律）
-    from tag_markers import normalize_legacy_markers
+    from tag_markers import normalize_legacy_markers  # noqa: F401
 
 
 def _matching_oco_orders(orders: List[Dict[str, Any]], pos_side: str,
@@ -51,8 +56,8 @@ def _lookup_inst_min_sz(inst_id: str) -> float:
         for inst in load_instruments():
             if inst.get("instId") == inst_id:
                 return float(inst.get("minSz", 1.0) or 1.0)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to lookup minSz for %s: %s", inst_id, exc)
     return 1.0
 
 
@@ -115,7 +120,8 @@ def confirm_filled_entry_protection(inst_id, pos_side, size, tp_px, sl_px, statu
             time.sleep(0.4 if status == "exchange_attached" else 0.25)
         try:
             rows = okx_rest.pending_algo_orders(inst_id)
-        except Exception:
+        except Exception as exc:
+            _logger.debug("Retry pending_algo_orders failed for %s: %s", inst_id, exc)
             continue
         if exact_coverage(rows, pos_side) >= size - 1e-9:
             return "verified", "交易所已回读全量止盈止损"
@@ -160,7 +166,7 @@ def _cleanup_excess_legs(rows, inst_id, pos_side, size, tp_px, sl_px, *, okx_res
         for leg_id in sorted(extra):
             okx_rest.cancel_algo_orders(leg_id, inst_id=inst_id)
     except Exception as exc:
-        print(f"[Cloud OCO Cleanup Error] {inst_id} {pos_side}: {exc}")
+        _out_log.warning("[Cloud OCO Cleanup Error] %s %s: %s", inst_id, pos_side, exc)
 
 
 def cleanup_flat_protection_orders(positions, pending_inst_ids, *, okx_rest):
@@ -169,7 +175,7 @@ def cleanup_flat_protection_orders(positions, pending_inst_ids, *, okx_rest):
     try:
         rows = okx_rest.pending_algo_orders()
     except Exception as exc:
-        print(f"[Cloud OCO Cleanup Error] unable to read protection orders: {exc}")
+        _out_log.warning("[Cloud OCO Cleanup Error] unable to read protection orders: %s", exc)
         return
     candidates = {}
     for row in rows:
@@ -192,7 +198,7 @@ def cleanup_flat_protection_orders(positions, pending_inst_ids, *, okx_rest):
             for leg_id in sorted(ids):
                 okx_rest.cancel_algo_orders(leg_id, inst_id=inst_id)
         except Exception as exc:
-            print(f"[Cloud OCO Cleanup Error] {inst_id} {side}: {exc}")
+            _out_log.warning("[Cloud OCO Cleanup Error] %s %s: %s", inst_id, side, exc)
 
 
 def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, tp_px: float, sl_px: float,
@@ -272,7 +278,8 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                 time.sleep(0.5)
                 try:
                     verify_rows = pending_orders()
-                except Exception:
+                except Exception as verify_exc:
+                    _logger.debug("Retry pending_orders verification failed for %s: %s", inst_id, verify_exc)
                     continue
                 verified_coverage = coverage_at_venue(verify_rows, pos_side)
                 if verified_coverage + max(1e-12, float(size) * 0.001, min_sz * 0.5) >= float(size):
@@ -400,7 +407,7 @@ def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str
                 if new_aid and isinstance(tracker, dict) and isinstance(tracker.get("leg_algo_ids"), dict):
                     _remap_leg_algo_ids(tracker["leg_algo_ids"], old_aid, new_aid)
             except Exception as amend_err:
-                print(f"[Cloud OCO Amend Error] {inst_id} {pos_side} algo {leg.get('algoId')}: {amend_err}")
+                _out_log.warning("[Cloud OCO Amend Error] %s %s algo %s: %s", inst_id, pos_side, leg.get("algoId"), amend_err)
                 failed_count += 1
         if failed_count or not verify:
             return failed_count == 0
@@ -409,6 +416,51 @@ def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str
         confirmed = sum(size for price, size, _ in updated.values() if _stop_at_least(price, new_sl, pos_side))
         return target_coverage > 0 and confirmed >= target_coverage - 1e-9
     except Exception as e:
-        print(f"[Cloud OCO Sync Error] {inst_id} {pos_side}: {e}")
+        _out_log.warning("[Cloud OCO Sync Error] %s %s: %s", inst_id, pos_side, e)
         return False
+
+
+def confirm_filled_position_protection(
+    inst_id: str,
+    pos_side: str,
+    size: float,
+    tp_px: float,
+    sl_px: float,
+    status: str,
+    detail: str,
+    *,
+    okx_rest: Any,
+    query_positions_fn: Any,
+    close_position_confirmed_fn: Any,
+) -> Tuple[bool, str]:
+    """Ensure filled entry has live cloud protection, safety-closing remaining size on failure."""
+    def close_remaining_position(symbol, side, _filled):
+        ok, rows, error = query_positions_fn()
+        if not ok:
+            return False, f"安全平仓前无法核验仓位: {error}"
+        remaining = 0.0
+        for row in rows:
+            if row.get("instId") != symbol:
+                continue
+            row_sz = float(row.get("pos") or 0)
+            actual_side = row.get("posSide")
+            if actual_side == "net":
+                actual_side = "long" if row_sz > 0 else "short"
+            if actual_side == side:
+                remaining += abs(row_sz)
+        if remaining <= 0:
+            return True, "交易所已无同向持仓"
+        return close_position_confirmed_fn(symbol, side, remaining)
+
+    return confirm_filled_entry_protection(
+        inst_id,
+        pos_side,
+        size,
+        tp_px,
+        sl_px,
+        status,
+        detail,
+        okx_rest=okx_rest,
+        close_position_confirmed=close_remaining_position,
+    )
 

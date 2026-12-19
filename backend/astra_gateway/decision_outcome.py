@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import json
 
+from astra_backend.logging_setup import get_stdout_logger
+
 PREFIX = "[trader decision] "
+_out_log = get_stdout_logger(__name__)
 
 
 def emit_decision_outcome(status: str, reason: str = "") -> None:
-    print(PREFIX + json.dumps({"status": status, "reason": reason}, ensure_ascii=False), flush=True)
+    _out_log.info("%s%s", PREFIX, json.dumps({"status": status, "reason": reason}, ensure_ascii=False))
 
 
 def read_decision_outcome(detail: str) -> dict | None:

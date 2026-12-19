@@ -1,7 +1,6 @@
 """SQLite-backed durable event and per-channel delivery queue."""
 from __future__ import annotations
 import json
-import os
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -9,7 +8,25 @@ from pathlib import Path
 from contextlib import contextmanager
 from typing import Any
 
+from astra_backend.config import env_str
+from astra_backend.sqlite_kit import open_sqlite
 from astra_gateway.events import GatewayEvent
+import logging
+_logger = logging.getLogger(__name__)
+
+_JOB_RUN_COLS = "id, job_name, status, started_at, finished_at, return_code, detail"
+_MODEL_CALL_COLS = (
+    "id, caller, model, reasoning_effort, status, started_at, duration_ms, "
+    "input_chars, output_chars, prompt_fingerprint, prompt_transport, "
+    "input_tokens, output_tokens, reasoning_tokens, total_tokens, "
+    "cached_tokens, cache_status, usage_keys, error_type"
+)
+_HAS_ROWS_SQL = {
+    "events": "SELECT 1 FROM events LIMIT 1",
+    "deliveries": "SELECT 1 FROM deliveries LIMIT 1",
+    "job_runs": "SELECT 1 FROM job_runs LIMIT 1",
+    "model_calls": "SELECT 1 FROM model_calls LIMIT 1",
+}
 
 STORE_TZ = timezone.utc
 BJ_TZ = timezone(timedelta(hours=8))
@@ -117,15 +134,15 @@ class GatewayStore:
                     cache_key = (resolved, self.path.stat().st_ino)
                     if cache_key in _INITIALIZED_DB_KEYS:
                         return
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             with self.connect() as connection:
                 version = int(connection.execute("PRAGMA user_version").fetchone()[0])
                 connection.executescript(SCHEMA)
                 self._ensure_columns(connection)
                 has_rows = any(
-                    connection.execute(f"SELECT 1 FROM {tbl} LIMIT 1").fetchone() is not None
-                    for tbl in ("events", "deliveries", "job_runs", "model_calls")
+                    connection.execute(sql).fetchone() is not None
+                    for sql in _HAS_ROWS_SQL.values()
                 )
                 if version < _STORE_SCHEMA_VERSION:
                     self._migrate_legacy_timestamps(connection)
@@ -136,8 +153,8 @@ class GatewayStore:
             try:
                 if version >= _STORE_SCHEMA_VERSION and self.path.exists():
                     _INITIALIZED_DB_KEYS.add((resolved, self.path.stat().st_ino))
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     @staticmethod
     def _migrate_legacy_timestamps(connection: sqlite3.Connection) -> None:
@@ -151,7 +168,8 @@ class GatewayStore:
         )
         for table, pk, cols in specs:
             where = " OR ".join(f"({c} <> '' AND {c} NOT LIKE '%Z' AND {c} NOT LIKE '%+%')" for c in cols)
-            rows = connection.execute(f"SELECT {pk}, {', '.join(cols)} FROM {table} WHERE {where}").fetchall()
+            select_sql = f"SELECT {pk}, {', '.join(cols)} FROM {table} WHERE {where}"
+            rows = connection.execute(select_sql).fetchall()
             for row in rows:
                 updates: dict[str, str] = {}
                 for col in cols:
@@ -161,11 +179,13 @@ class GatewayStore:
                     try:
                         parsed = datetime.fromisoformat(raw.replace(" ", "T")).replace(tzinfo=BJ_TZ)
                         updates[col] = parsed.astimezone(STORE_TZ).strftime("%Y-%m-%d %H:%M:%SZ")
-                    except ValueError:
+                    except ValueError as exc:
+                        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                         continue
                 if updates:
                     assigns = ", ".join(f"{col} = ?" for col in updates)
-                    connection.execute(f"UPDATE {table} SET {assigns} WHERE {pk} = ?", [*updates.values(), row[pk]])
+                    update_sql = f"UPDATE {table} SET {assigns} WHERE {pk} = ?"
+                    connection.execute(update_sql, [*updates.values(), row[pk]])
 
     @staticmethod
     def _ensure_columns(connection: sqlite3.Connection) -> None:
@@ -173,28 +193,26 @@ class GatewayStore:
         existing = {row["name"] for row in connection.execute("PRAGMA table_info(model_calls)")}
         for name, declaration in MIGRATION_COLUMNS:
             if name not in existing:
-                connection.execute(f"ALTER TABLE model_calls ADD COLUMN {name} {declaration}")
+                alter_sql = f"ALTER TABLE model_calls ADD COLUMN {name} {declaration}"
+                connection.execute(alter_sql)
 
     def _secure_files(self) -> None:
         for candidate in (self.path, Path(str(self.path)+"-wal"), Path(str(self.path)+"-shm")):
             try:
                 if candidate.exists(): candidate.chmod(0o600)
-            except OSError: pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     @contextmanager
     def connect(self):
-        connection = sqlite3.connect(self.path, timeout=10)
-        self._secure_files()
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        try:
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
+        with open_sqlite(self.path, timeout=10.0, wal=False, synchronous="FULL") as connection:
+            self._secure_files()
+            try:
+                yield connection
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
 
     def publish(self, event: GatewayEvent, channels: list[str]) -> str:
         with self.connect() as connection:
@@ -308,7 +326,7 @@ class GatewayStore:
         - 保留天数默认 **7 天**，可用 `ASTRA_JOB_RUNS_KEEP_DAYS` 覆盖（**每次调用读取**，
           便于测试与运行期调整）。
         """
-        days = keep_days if keep_days is not None else int(os.getenv("ASTRA_JOB_RUNS_KEEP_DAYS", "7"))
+        days = keep_days if keep_days is not None else int(env_str("ASTRA_JOB_RUNS_KEEP_DAYS", "7"))
         if days < 1:
             raise ValueError("keep_days 必须 >= 1：0 或负数会清空全部历史")
         cutoff = (datetime.now(STORE_TZ) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%SZ")
@@ -330,7 +348,10 @@ class GatewayStore:
         from astra_gateway.decision_outcome import read_decision_outcome
 
         with self.connect() as connection:
-            rows = connection.execute("SELECT * FROM job_runs ORDER BY id DESC LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
+            rows = connection.execute(
+                f"SELECT {_JOB_RUN_COLS} FROM job_runs ORDER BY id DESC LIMIT ?",
+                (max(1, min(limit, 200)),),
+            ).fetchall()
         runs = [dict(row) for row in rows]
         for run in runs:
             if run["job_name"] == "trader":
@@ -353,7 +374,10 @@ class GatewayStore:
 
     def model_calls(self, limit: int = 50) -> list[dict[str, Any]]:
         with self.connect() as connection:
-            rows = connection.execute("SELECT * FROM model_calls ORDER BY id DESC LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
+            rows = connection.execute(
+                f"SELECT {_MODEL_CALL_COLS} FROM model_calls ORDER BY id DESC LIMIT ?",
+                (max(1, min(limit, 200)),),
+            ).fetchall()
         return [dict(row) for row in rows]
 
     def model_stats(self, detailed: bool = False) -> dict[str, Any]:

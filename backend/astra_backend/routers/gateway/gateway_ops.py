@@ -4,12 +4,11 @@
 """
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from typing import Any
 from fastapi import Body, Header, HTTPException
-from astra_backend.config import refresh_settings
+from astra_backend.config import env_snapshot, refresh_settings
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import ROOT, SCRIPTS_DIR, require_admin_header, require_superadmin
 from astra_backend.i18n import http_error, request_locale, tr
@@ -115,15 +114,15 @@ def run_gateway_job(
             text=True,
             capture_output=True,
             timeout=job_cfg["timeout"],
-            env={**os.environ, **(job_cfg.get("env") or {})},
+            env={**env_snapshot(), **(job_cfg.get("env") or {})},
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         audit_record(
             f"gateway.job.{job_id}.run",
             "timeout",
             {"actor": actor.get("username", "admin"), "timeout": job_cfg["timeout"]},
         )
-        raise http_error(504, "gateway.job_timeout", locale=loc, timeout=job_cfg["timeout"])
+        raise http_error(504, "gateway.job_timeout", locale=loc, timeout=job_cfg["timeout"]) from exc
 
     audit_record(
         f"gateway.job.{job_id}.run",

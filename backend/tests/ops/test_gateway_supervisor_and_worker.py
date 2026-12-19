@@ -124,6 +124,7 @@ class IsGatewayWorkerTests(_SupBase):
         self._start(mock.patch.object(SUP.Path, "resolve", _resolve))
 
     def test_a_dead_pid_is_not_a_worker(self):
+        self._start(mock.patch.object(SUP.os, "kill", side_effect=ProcessLookupError("no such process")))
         self.assertIs(SUP._is_gateway_worker(4242), False)
         self.cmdline.assert_not_called()
 

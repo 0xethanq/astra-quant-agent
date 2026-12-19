@@ -138,8 +138,10 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                         _recent_intents_by_inst.setdefault(_iid, []).append(
                             f"{_side_s}@{_px_s}({_age_m}m ago)" if _is_en_ai else f"{_side_s}@{_px_s}({_age_m}m前)"
                         )
-            except Exception:
-                pass
+            except Exception as exc:
+                import logging
+
+                logging.getLogger(__name__).debug("Skipped open_order_intents summary in prompt: %s", exc)
     market_lines = []
     # 全市场大盘广度哨兵（纯内联遍历 packages，兼容隔离 AST exec 单测）
     _btc_state, _eth_state = "--", "--"
@@ -405,7 +407,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             _anchor_notes.append(f"空参考[入={_sha['entry']}/SL={_sha['sl']}/TP={_sha['tp']}]")
         if _anchor_notes:
             _struct_parts.append("结构锚定(供直引):" + " ".join(_anchor_notes))
-        _struct_line = f"\n- 🧭 结构参考位与闭合形态: " + " | ".join(_struct_parts) if _struct_parts else ""
+        _struct_line = "\n- 🧭 结构参考位与闭合形态: " + " | ".join(_struct_parts) if _struct_parts else ""
         range_setup = p.get("range_setup_15m")
         _range_line = ""
         if range_setup:
@@ -430,7 +432,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             _rs_parts.append(f"期现基差={_rs['perp_spot_basis_bps']:+.1f}bps")
         if _rs.get("rv_ratio_6h_72h") is not None:
             _rs_parts.append(f"6H/72H波动比={_rs['rv_ratio_6h_72h']}")
-        _rs_line = f"\n- 📈 横截面Alpha与基差: " + " | ".join(_rs_parts) if _rs_parts else ""
+        _rs_line = "\n- 📈 横截面Alpha与基差: " + " | ".join(_rs_parts) if _rs_parts else ""
 
         _sm_line = ""
         if sm.get('available'):
@@ -445,7 +447,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             _sm_win = sm.get('top_win_rate')
             if _sm_win not in (None, "", "--"):
                 _sm_parts.append(str(_sm_win))
-            _sm_line = f"\n- 👑 顶级聪明钱 (SmartMoney Top100 加权流): " + " | ".join(_sm_parts)
+            _sm_line = "\n- 👑 顶级聪明钱 (SmartMoney Top100 加权流): " + " | ".join(_sm_parts)
         if _is_en_ai:
             _info_hdr = f"[{p['name']} ({p['instId']})] | Quality: {quality} | Price: {p['price']} | 24H Chg: {p['chg24h']}% | Bid/Ask: {p['bidPx']}/{p['askPx']}"
             _info_macro = f"- Triple-Screen Structure: 4H={(p.get('macro_4h') or '--')} | 1H={(p.get('structure_1h') or '--')} | Regime={regime_desc}{_alpha_tag}"
@@ -514,7 +516,10 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                         _ap_sign = 1.0
                     _net_beta_usdt += _ap_sign * _ap_notional * _beta_by_inst.get(_ap_inst, 1.0)
                     _tot_notional += _ap_notional
-                except Exception:
+                except Exception as exc:
+                    import logging
+
+                    logging.getLogger(__name__).debug("Skipped active position Beta calculation: %s", exc)
                     continue
             if _tot_notional > 0:
                 _overlay_parts.append(f"在途组合净BTC-Beta敞口={_net_beta_usdt:+,.0f} USDT")
@@ -532,8 +537,10 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                 ]
                 if _non_unit:
                     _overlay_parts.append("进化乘数=" + ",".join(_non_unit[:8]))
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+
+            logging.getLogger(__name__).debug("Skipped asset_multipliers overlay in prompt: %s", exc)
         if _overlay_parts:
             market_lines.insert(0, "【全池宏观与组合风险摘要】: " + " | ".join(_overlay_parts))
 
@@ -625,8 +632,10 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                     except Exception:
                         for n in raw_latest[:6]:
                             news_briefs.append(f"- [{n.get('time', '')}] {n.get('title', '')} ({n.get('summary', '')[:80]}...)")
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+
+            logging.getLogger(__name__).debug("Skipped news_sentiment.json prompt section: %s", exc)
 
     _no_news_msg = (
         "No verifiable news inputs available; do not infer market calm or absence of event risk."
@@ -657,7 +666,6 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
     prompt = ""
 
     regime_text = ""
-    regime_data = None
 
     # 剥离 render_trading_memory 自带的标题行，避免与模板模块标题重复（内联以兼容 AST 隔离测试）
     memory_body = _final_memory.strip()
@@ -677,7 +685,9 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         news_events = live_news_events(event_as_of_ms, packages, active_venue())
         event_text = render_event_context(news_events)
     except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
-        print(f"[NewsEvents] prompt read failed: {type(exc).__name__}")
+        from astra_backend.logging_setup import get_stdout_logger
+
+        get_stdout_logger(__name__).warning("[NewsEvents] prompt read failed: %s", type(exc).__name__)
 
     snapshot_obj: Dict[str, Any] = {}
     snapshot_delta_text = ""

@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import json
-import os
+import logging
+
+_logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -70,8 +72,8 @@ def compute_council_seat_performance(data_dir: Optional[Path | str] = None) -> D
                                 if adopted not in seat_stats:
                                     seat_stats[adopted] = _default_seat_stat(adopted)
                                 seat_stats[adopted]["adopted_count"] += 1
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            _logger.debug("Skipped ai_brain_history in council attribution: %s", exc)
 
     # 2. 从实盘交易台账中统计平仓订单的盈亏与胜率
     ledger_candidates = [
@@ -90,7 +92,8 @@ def compute_council_seat_performance(data_dir: Optional[Path | str] = None) -> D
                 elif isinstance(content, dict) and "trades" in content and isinstance(content["trades"], list):
                     ledger_entries = content["trades"]
                     break
-            except Exception:
+            except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+                _logger.debug("Skipped ledger candidate %s in attribution: %s", cand.name, exc)
                 continue
 
     total_council_trades = 0
@@ -124,7 +127,8 @@ def compute_council_seat_performance(data_dir: Optional[Path | str] = None) -> D
 
         try:
             pnl_val = float(pnl)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
 
         stat = seat_stats[adopted_role]
@@ -169,8 +173,8 @@ def compute_council_seat_performance(data_dir: Optional[Path | str] = None) -> D
                         if isinstance(op, dict) and op.get("instId") and op.get("price"):
                             try:
                                 nxt_prices[str(op["instId"])] = float(op["price"])
-                            except (TypeError, ValueError):
-                                pass
+                            except (TypeError, ValueError) as exc:
+                                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                     for op in cur_c.get("top_opportunities") or []:
                         if not isinstance(op, dict):
                             continue
@@ -197,8 +201,8 @@ def compute_council_seat_performance(data_dir: Optional[Path | str] = None) -> D
                             if cf_ret > 0.0:
                                 cf["wins"] += 1.0
                     _ = advisors
-        except Exception:
-            pass
+        except (TypeError, ValueError, ZeroDivisionError) as exc:
+            _logger.debug("Skipped counterfactual summary for trade: %s", exc)
 
     # 3. 计算胜率与 Profit Factor + 反事实摘要
     for sid, stat in seat_stats.items():

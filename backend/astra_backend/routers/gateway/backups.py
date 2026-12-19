@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from fastapi import File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from astra_backend.config import refresh_settings
+from astra_backend.config import env_str, refresh_settings
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import ROOT, SCRIPTS_DIR, BACKUP_LOG_FILE, require_admin_header, require_superadmin
 from astra_backend.i18n import http_error, request_locale, tr
@@ -24,6 +24,8 @@ from astra_backend.okx_broker import CONSENT_FILE
 from astra_backend.routers.gateway._shared import _get_root
 
 from fastapi import APIRouter
+import logging
+_logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["gateway"])
 
@@ -59,8 +61,8 @@ def simple_backup_config(x_astra_admin_token: str | None = Header(default=None),
             if item.get("job_id") == job["id"]:
                 latest = item
                 break
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     return {"job_id": job["id"], "target": target or {}, "enabled": job["enabled"], "schedule_time": job["schedule_times"][0], "destination": destination, "retention": int((target or {}).get("retention") or 3), "legacy_bypy": legacy_bypy, "migration_note": tr("backup.legacy_bypy_note", locale=loc) if legacy_bypy else "", "configured": destination == "local" or bool((target or {}).get("credential_status", {}).get("configured")), "validation": validation, "latest": latest, "advanced_preserved": True}
 
 
@@ -130,7 +132,7 @@ def test_simple_backup(payload: SimpleBackupUpdateRequest, x_astra_session: str 
             test_file.write_text("ok", encoding="utf-8")
             test_file.unlink(missing_ok=True)
         except OSError as exc:
-            raise HTTPException(status_code=400, detail=f"本地灾备目录不可写：{exc}")
+            raise HTTPException(status_code=400, detail=f"本地灾备目录不可写：{exc}") from exc
         return {"status": "ready", "sent": False, "detail": "本地目录可写；未生成或上传归档"}
 
     wanted_type = "baidu" if payload.destination == "baidu_oauth" else payload.destination
@@ -216,8 +218,8 @@ def backup_jobs_api(x_astra_admin_token: str | None = Header(default=None)) -> d
             item = json.loads(path.read_text(encoding="utf-8"))
             item["manifest_file"] = path.name
             manifests.append(item)
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     jobs = list_backup_jobs()
     for job in jobs:
         for target in job.get("targets", []):
@@ -449,7 +451,7 @@ def delete_backup_archive(
     try:
         candidate.unlink()
     except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"删除备份归档失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"删除备份归档失败: {exc}") from exc
     audit_record("backup.archive.delete", "success", {"actor": actor["username"], "filename": clean_name})
     return {"deleted": True, "filename": clean_name}
 
@@ -501,7 +503,7 @@ def restore_backup_archive(payload: BackupRestoreRequest, x_astra_admin_token: s
     actual_tar = candidate
     if is_encrypted:
         key_env = getattr(payload, "key_env", "") or "ASTRA_BACKUP_ENCRYPTION_KEY"
-        if not key_env or not os.getenv(key_env):
+        if not key_env or not env_str(key_env):
             raise HTTPException(status_code=400, detail=f"恢复加密归档需要有效的加密密钥环境变量 ({key_env})")
         from scripts.backup_runtime import decrypt_archive
         fd, temp_name = tempfile.mkstemp(prefix="astra-restore-", suffix=".tar.gz", dir=backups_dir)

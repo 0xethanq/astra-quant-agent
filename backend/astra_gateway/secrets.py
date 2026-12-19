@@ -1,12 +1,16 @@
 """Local encrypted secret store with explicit migration only."""
 from __future__ import annotations
 import json
+import logging
 import os
 import shutil
-import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Mapping
+_logger = logging.getLogger(__name__)
+
+logger = logging.getLogger(__name__)
 
 from cryptography.fernet import Fernet, InvalidToken
 from astra_backend.file_locks import file_lock
@@ -51,6 +55,25 @@ def _effective_key_file(key_file: Path | None = None) -> Path:
     return Path(override) if override else KEY_FILE
 
 
+def _cleanup_orphan_temps(path: Path, *, max_age_seconds: float = 300.0) -> int:
+    """Best-effort cleanup of stale mkstemp siblings (`.<name>-*`) left behind by killed writers."""
+    if not path.parent.exists():
+        return 0
+    prefix = f".{path.name}-"
+    now = time.time()
+    removed = 0
+    for entry in path.parent.iterdir():
+        if not entry.name.startswith(prefix) or not entry.is_file():
+            continue
+        try:
+            if (now - entry.stat().st_mtime) >= max_age_seconds:
+                entry.unlink(missing_ok=True)
+                removed += 1
+        except OSError as exc:
+            logger.debug("Skipped cleanup for temp secret file %s: %s", entry.name, exc)
+    return removed
+
+
 def _atomic_write(path: Path, content: bytes, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
@@ -90,8 +113,11 @@ def _report_corrupt(reason: str) -> None:
     global _CORRUPT_REPORTED
     if not _CORRUPT_REPORTED:
         _CORRUPT_REPORTED = True
-        print(f"[secrets] CRITICAL 加密凭证库不可解读（写入路径已熔断拒写）：{reason}；"
-              f"上一版密文备份可能在 {STORE_FILE}.bak", file=sys.stderr)
+        logger.critical(
+            "[secrets] CRITICAL 加密凭证库不可解读（写入路径已熔断拒写）：%s；上一版密文备份可能在 %s.bak",
+            reason,
+            STORE_FILE,
+        )
 
 
 def _decrypt_store_at(store_file: Path, key_file: Path, strict: bool) -> dict[str, str]:
@@ -134,10 +160,11 @@ def save_secrets_at(store_file: Path, key_file: Path, values: Mapping[str, str])
             try:
                 shutil.copy2(store_file, store_file.with_name(store_file.name + ".bak"))
                 os.chmod(store_file.with_name(store_file.name + ".bak"), 0o600)
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         ciphertext = fernet.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         _atomic_write(store_file, ciphertext)
+        _cleanup_orphan_temps(store_file)
         _CORRUPT_REPORTED = False
 
 
@@ -150,8 +177,8 @@ def _backup_store_file() -> None:
         try:
             shutil.copy2(STORE_FILE, STORE_FILE.with_name(STORE_FILE.name + ".bak"))
             os.chmod(STORE_FILE.with_name(STORE_FILE.name + ".bak"), 0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
 
 def save_secrets(values: Mapping[str, str]) -> None:
@@ -164,6 +191,7 @@ def save_secrets(values: Mapping[str, str]) -> None:
         _backup_store_file()
         ciphertext = fernet.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         _atomic_write(STORE_FILE, ciphertext)
+        _cleanup_orphan_temps(STORE_FILE)
         _CORRUPT_REPORTED = False  # 写成功说明库恢复健康，重置告警位
 
 
@@ -178,6 +206,7 @@ def delete_secrets(keys: list[str] | tuple[str, ...] | set[str]) -> None:
         _backup_store_file()
         ciphertext = fernet.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         _atomic_write(STORE_FILE, ciphertext)
+        _cleanup_orphan_temps(STORE_FILE)
 
 
 def inject_into_environment() -> int:

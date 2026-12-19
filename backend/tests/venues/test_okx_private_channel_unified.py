@@ -201,7 +201,7 @@ class UnifiedPrivateChannelTests(unittest.TestCase):
         self.assertIs(response.json()['enabled'], True)
         self.assertEqual(okx_broker.effective_tag(runtime.current_environment()), state['code'])
         self.configure(self.keys('live'))
-        self.assertIs(self.client.get(url, headers=self.headers).json()['enabled'], True)
+        self.assertIs(self.client.get(url, headers=self.headers).json()['enabled'], False)
         self.assertEqual(self.client.put(url, headers=self.headers, json=payload).status_code, 409)
         self.configure(self.keys())
         response = self.client.put(url, headers=self.headers, json={**payload, 'enabled': False})

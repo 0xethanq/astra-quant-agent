@@ -8,8 +8,32 @@
 from __future__ import annotations
 
 import datetime
+import logging
+import sys
 import time
 from typing import Any, Callable, Dict, Optional, Set
+
+
+class _StdoutLogHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        stream = sys.stdout
+        if stream is not None:
+            stream.write(self.format(record) + "\n")
+
+
+def _get_out_logger() -> logging.Logger:
+    log = logging.getLogger(__name__ + ".stdout")
+    if not any(isinstance(h, _StdoutLogHandler) for h in log.handlers):
+        h = _StdoutLogHandler()
+        h.setFormatter(logging.Formatter("%(message)s"))
+        log.addHandler(h)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+    return log
+
+
+_logger = logging.getLogger(__name__)
+_out_log = _get_out_logger()
 
 
 def _norm_base(raw_inst: str) -> str:
@@ -54,14 +78,16 @@ def reconcile_reservation_ledger(
     now_utc = time.time()
     # 实况未核验时一律保留现有预留，防止误释放活跃仓位占用
     if not venue_snapshot_verified:
-        print("[预留对账] warn 跨所实况未核验——本周期不释放任何预留"
-              "（释放不可逆，宁可慢一轮；下周期核验通过再回笼）")
+        _out_log.warning(
+            "[预留对账] warn 跨所实况未核验——本周期不释放任何预留"
+            "（释放不可逆，宁可慢一轮；下周期核验通过再回笼）"
+        )
         return 0
     try:
         mgr = reservation_manager()
         rows = mgr.list_unreleased(environment)
     except Exception as exc:
-        print(f"[预留对账] warn 台账不可读，本周期跳过（不强行释放）: {exc}")
+        _out_log.warning("[预留对账] warn 台账不可读，本周期跳过（不强行释放）: %s", exc)
         return 0
     # 同所同环境的真实持仓索引：venue → {base: posSide}
     live_by_venue: Dict[str, set] = {}
@@ -79,8 +105,10 @@ def reconcile_reservation_ledger(
             _xv_ok, venue_snapshot, _xv_err = False, {}, str(_xv_exc)
         if not _xv_ok:
             # 快照读取失败时保守跳过本周期释放，避免误将未知状态视为无仓无挂
-            print(f"[预留对账] warn 跨所实况自取失败（{_xv_err or '未知原因'}）"
-                  "——本周期不释放任何预留")
+            _out_log.warning(
+                "[预留对账] warn 跨所实况自取失败（%s）——本周期不释放任何预留",
+                _xv_err or "未知原因",
+            )
             return 0
     for v, _rows in (venue_snapshot or {}).items():
         for _p in _rows:
@@ -127,18 +155,20 @@ def reconcile_reservation_ledger(
             mgr.release(str(row.get("account_key") or ""), intent,
                         state=state_closed)
             released_n += 1
-            print(f"[预留对账] 释放 {intent}（{venue}/{environment} 无仓无挂 且 "
-                  f"age>={ttl:.0f}s，state=closed 回笼 {row.get('amount_usdt')}U）")
+            _out_log.info(
+                "[预留对账] 释放 %s（%s/%s 无仓无挂 且 age>=%.0fs，state=closed 回笼 %sU）",
+                intent, venue, environment, ttl, row.get("amount_usdt"),
+            )
         except Exception as exc:
-            print(f"[预留对账] warn 单条释放失败（下周期重试）{row.get('intent_id')}: {exc}")
+            _out_log.warning("[预留对账] warn 单条释放失败（下周期重试）%s: %s", row.get("intent_id"), exc)
     if hasattr(mgr, "recovery"):
         try:
             try:
                 mgr.recovery(live_intent_ids, environment=environment)
             except TypeError:
                 mgr.recovery(live_intent_ids)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Reservation recovery sweep failed: %s", exc)
     if released_n:
-        print(f"[预留对账] 本周期回笼 {released_n} 笔陈旧占用")
+        _out_log.info("[预留对账] 本周期回笼 %d 笔陈旧占用", released_n)
     return released_n

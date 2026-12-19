@@ -98,7 +98,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("astra_backend/config.py", "binance"):
         "生态合作推广返佣链接设置（BINANCE_INVITE_URL / binance_invite_url），"
         "仅供关于页与落地页展示，系统不包含该平台的 API 直连与执行适配器。",
-    ("astra_backend/routers/system.py", "binance"):
+    ("astra_backend/routers/system/channels.py", "binance"):
         "公开只读生态合作返佣通道元数据（/api/v1/referral-channels partner_channels），"
         "仅供前端动态渲染推广卡片，系统不包含该平台的 API 直连与执行适配器。",
     ("astra_backend/editions.py", "binance"):
@@ -157,6 +157,16 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "Binance USDⓈ-M 专版核心适配器类定义（仅 ASTRA_EDITION=binance 启用，OKX 默认版物理隔离）。",
     ("astra_backend/exchanges/binance.py", "ASTRA_BINANCE_"):
         "Binance 专版能力声明里的执行开关名称常量（ASTRA_BINANCE_EXECUTION），仅 Binance 专版消费。",
+    ("astra_backend/exchanges/_binance_trading_mixin.py", "binance"):
+        "Binance 专版私有交易/持仓/算法单 Mixin（由 binance.py 继承，仅 ASTRA_EDITION=binance 挂载）。",
+    ("scripts/venues/_binance_history.py", "binance"):
+        "Binance 专版历史订单/成交/流水/平仓重构辅助模块（仅 binance_rest.py 门面导入）。",
+    ("scripts/venues/_binance_protection.py", "binance"):
+        "Binance 专版 OCO/条件止损挂撤改辅助模块（仅 binance_rest.py 门面导入）。",
+    ("scripts/venues/_gate_protection.py", "GateAdapter"):
+        "Gate V4 专版价格条件止盈止损挂撤改辅助模块（仅 gate_rest.py 门面导入）。",
+    ("scripts/_market_data_helpers.py", "binance"):
+        "行情服务多专版公共 REST 适配器与纯计算辅助（由 market_data_service.py 门面重导出）。",
     ("astra_backend/exchanges/diagnostics.py", "binance"):
         "Binance USDⓈ-M 专版连接与 /fapi/v3/account 账户诊断分发分支（仅 ASTRA_EDITION=binance 生效）。",
     ("astra_backend/exchanges/diagnostics.py", "BinanceAdapter"):

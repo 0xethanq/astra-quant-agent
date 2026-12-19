@@ -13,8 +13,11 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
-import sqlite3
+import re
+
+_logger = logging.getLogger(__name__)
 import sys
 from pathlib import Path
 
@@ -89,19 +92,21 @@ def _row_count(path: Path) -> int | None:
     if path.suffix not in (".db", ".sqlite3"):
         return None
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        try:
+        from astra_backend.sqlite_kit import open_sqlite
+
+        with open_sqlite(path, timeout=5.0, readonly=True, row_factory=None) as con:
             tabs = [r[0] for r in con.execute(
                 "select name from sqlite_master where type='table'")]
             total = 0
             for name in tabs:
+                if not re.fullmatch(r"[A-Za-z0-9_]+", str(name)):
+                    continue
                 try:
-                    total += con.execute(f'select count(*) from "{name}"').fetchone()[0]
-                except Exception:
-                    pass
+                    count_sql = f'select count(*) from "{name}"'
+                    total += con.execute(count_sql).fetchone()[0]
+                except Exception as exc:
+                    _logger.debug("Row count skipped for table %s: %s", name, exc)
             return total
-        finally:
-            con.close()
     except Exception:
         return None
 
@@ -154,7 +159,8 @@ def _migrate_config_texts(apply: bool) -> int:
     for path in sorted(DATA.glob("*.json")):
         try:
             text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except (OSError, UnicodeDecodeError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         new_text, hits = text, []
         for old_tok, new_tok in CONFIG_TEXT_TOKENS:
@@ -192,13 +198,12 @@ def _pending_secret_rekey() -> "dict[str, str] | None":
     """密文库里还有多少旧前缀键？（返回 {旧键: 新键}，无则 None）"""
     store = DATA / "astra_secrets.enc"
     key = DATA / ".astra_secret_key"
-    legacy_store, legacy_key = DATA / "r20_secrets.enc", DATA / ".r20_secret_key"
+    legacy_store = DATA / "r20_secrets.enc"
     if not store.exists() and legacy_store.exists():
         return {"__store__": str(legacy_store)}      # 先改名再谈重映射
     if not (store.exists() and key.exists()):
         return None
     try:
-        from cryptography.fernet import Fernet
         data = _load_store(store, key)
     except Exception:
         return None
@@ -226,12 +231,11 @@ def _save_store(store: Path, key: Path, data: dict) -> None:
 
 def _sqlite_ok(path: Path) -> str:
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        try:
+        from astra_backend.sqlite_kit import open_sqlite
+
+        with open_sqlite(path, timeout=5.0, readonly=True, row_factory=None) as con:
             row = con.execute("PRAGMA integrity_check").fetchone()
             return "ok" if row and row[0] == "ok" else f"integrity_check={row}"
-        finally:
-            con.close()
     except Exception as exc:                      # noqa: BLE001
         return f"打不开：{exc}"
 

@@ -6,7 +6,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
+
+_logger = logging.getLogger(__name__)
 import time
 import urllib.error
 import urllib.request
@@ -127,8 +130,8 @@ def _fetch_from_okx_rubik(ccy: str, price: float = 0.0, timeout: float = 3.5) ->
             raw_ratio = float(pos_rows[0][1])
             ls_ratio = raw_ratio
             w_long = round(raw_ratio / (1.0 + raw_ratio), 4)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("OKX Rubik elite position ratio unavailable for %s: %s", ccy, exc)
 
     if w_long is None:
         # 仅回退至官方顶级交易员账户多空比，绝不用全网散户比冒充聪明钱
@@ -153,8 +156,8 @@ def _fetch_from_okx_rubik(ccy: str, price: float = 0.0, timeout: float = 3.5) ->
                 raw_ratio2 = float(acct_rows[0][1])
                 ls_ratio = raw_ratio2
                 w_long = round(raw_ratio2 / (1.0 + raw_ratio2), 4)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("OKX Rubik top-trader account ratio unavailable for %s: %s", ccy, exc)
 
     if w_long is None:
         return None
@@ -182,8 +185,8 @@ def _fetch_from_okx_rubik(ccy: str, price: float = 0.0, timeout: float = 3.5) ->
                 if abs(net_notional_usd) >= 1e4
                 else f"{round(net_notional_usd, 0)} U"
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("OKX Rubik taker-volume unavailable for %s: %s", ccy, exc)
 
     return {
         "longShortRatio": {

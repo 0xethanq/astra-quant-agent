@@ -5,12 +5,7 @@ Runs at 08:00 & 20:00 Beijing time to sync the lifecycle ledger and publish a re
 Self-evolution and backups are owned by their dedicated scheduled jobs.
 """
 
-import os
-import json
-import tarfile
-import datetime
-import subprocess
-import sys
+import os, json, datetime, sys  # noqa: E401
 
 WORKSPACE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
@@ -20,11 +15,20 @@ LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")
 os.makedirs(BACKUPS_DIR, exist_ok=True)
 sys.path.append(os.path.join(WORKSPACE_DIR, "scripts"))
 sys.path.insert(0, WORKSPACE_DIR)
-from astra_backend.time_utils import business_day, get_business_timezone, get_business_timezone_name, timezone_offset_label
+from astra_backend.time_utils import (
+    business_day,
+    get_business_timezone,
+    get_business_timezone_name,
+    timezone_offset_label,
+)
 try:
     from qq_notifier import notify_daily_summary
 except Exception:
     notify_daily_summary = None
+
+import logging
+
+_logger = logging.getLogger(__name__)
 
 def _run_captured(script, label=None, timeout=15):
     """以当前解释器运行子脚本并在非零退出时记录告警。"""
@@ -41,22 +45,21 @@ def generate_daily_briefing_and_backup():
 
     # Read Account Initial State (Supports Dynamic Capital Reset Filter)
     account_init_file = os.path.join(DATA_DIR, "account_initial_state.json")
-    reset_time_str = "1970-01-01 00:00:00"
     if os.path.exists(account_init_file):
         try:
             with open(account_init_file, "r", encoding="utf-8") as f:
                 acc_init = json.load(f)
-                reset_time_str = acc_init.get("reset_time", "1970-01-01 00:00:00")
-        except Exception:
-            pass
+                acc_init.get("reset_time", "1970-01-01 00:00:00")
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to read reset_time in daily_summary: %s", exc)
 
     # 1. Sync full ledger and load trades
     try:
         sync_script = os.path.join(WORKSPACE_DIR, "scripts", "sync_full_ledger.py")
         if os.path.exists(sync_script):
             _run_captured(sync_script)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("sync_full_ledger invocation failed in daily_summary: %s", exc)
 
     trades = []
     _ledger_unreadable = False
@@ -97,8 +100,8 @@ def generate_daily_briefing_and_backup():
             with open(news_file, "r", encoding="utf-8") as f:
                 n_data = json.load(f)
                 macro_env = n_data.get("macro_sentiment", "偏多震荡")
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to read news_sentiment in daily_summary: %s", exc)
 
     # 4. Load Dashboard Account & Active Positions
     dashboard_file = os.path.join(DATA_DIR, "dashboard_last_good.json")
@@ -110,8 +113,8 @@ def generate_daily_briefing_and_backup():
                 d_good = json.load(f)
                 account_info = d_good.get("account", {})
                 positions = d_good.get("positions", [])
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to read dashboard cache in daily_summary: %s", exc)
 
     lines = [
         f"📅 日期：{date_str} ({now_str[11:16]} {tz_label})",

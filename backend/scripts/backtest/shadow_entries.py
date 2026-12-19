@@ -265,7 +265,9 @@ def main():
                                        structure_version=args.structure_version)
     except ValueError as exc:
         parser.error(str(exc))
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    from astra_backend.logging_setup import get_stdout_logger
+
+    get_stdout_logger(__name__).info("%s", json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

@@ -5,13 +5,13 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from typing import Any, Dict, List, Optional
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
+from astra_backend.config import is_testing_env
 from astra_backend.editions import exchange_http_proxy
 from .base import BaseExchangeAdapter, ExchangeCapabilities, InstrumentSpec, canonical_base
 
@@ -42,7 +42,7 @@ def _parse_retry_after(headers: Any, attempt: int) -> float:
 
 
 def _retry_sleep(delay: float) -> None:
-    if os.environ.get("ASTRA_TESTING") == "1" or delay <= 0:
+    if is_testing_env() or delay <= 0:
         return
     time.sleep(delay)
 

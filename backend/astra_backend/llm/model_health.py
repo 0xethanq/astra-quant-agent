@@ -1,14 +1,20 @@
 """模型条目静态结构自检（离线校验密钥、供应商引用、API 格式与自定义路径；三态 dead/warn/ok，不发网络请求）。"""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
-import os
+import logging
 import sqlite3
 import threading
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence
+
+from astra_backend.config import resolve_db_path
+from astra_backend.sqlite_kit import open_sqlite
+
+_logger = logging.getLogger(__name__)
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -191,35 +197,27 @@ _CIRCUIT_OPEN_UNTIL: Dict[str, float] = {}
 
 
 def _circuit_db_path() -> Path:
-    explicit = str(os.environ.get("ASTRA_GATEWAY_DB") or "").strip()
-    if explicit:
-        return Path(explicit)
-    data_dir = str(os.environ.get("ASTRA_DATA_DIR") or "").strip()
-    if data_dir:
-        return Path(data_dir) / "astra_gateway.db"
-    return _ROOT / "data" / "astra_gateway.db"
+    return resolve_db_path("ASTRA_GATEWAY_DB", "astra_gateway.db", root=_ROOT)
 
 
-def _connect_circuit_db() -> sqlite3.Connection:
+@contextmanager
+def _open_circuit_db() -> Iterator[sqlite3.Connection]:
     db_path = _circuit_db_path()
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=3.0)
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS model_health (
-            model_id TEXT PRIMARY KEY,
-            fail_timestamps_json TEXT NOT NULL,
-            open_until REAL,
-            updated_at REAL NOT NULL
-        )"""
-    )
-    return conn
+    with open_sqlite(db_path, timeout=3.0, foreign_keys=False, row_factory=None) as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS model_health (
+                model_id TEXT PRIMARY KEY,
+                fail_timestamps_json TEXT NOT NULL,
+                open_until REAL,
+                updated_at REAL NOT NULL
+            )"""
+        )
+        yield conn
 
 
 def _persist_circuit_state(key: str, fails: Sequence[float], open_until: Optional[float], ts: float) -> None:
     try:
-        conn = _connect_circuit_db()
-        try:
+        with _open_circuit_db() as conn:
             if not fails and open_until is None:
                 conn.execute("DELETE FROM model_health WHERE model_id = ?", (key,))
             else:
@@ -229,10 +227,8 @@ def _persist_circuit_state(key: str, fails: Sequence[float], open_until: Optiona
                     (key, json.dumps(list(fails)), open_until, ts),
                 )
             conn.commit()
-        finally:
-            conn.close()
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to persist model_health circuit state for %s: %s", key, exc)
 
 
 def reset_runtime_circuits() -> None:
@@ -243,14 +239,11 @@ def reset_runtime_circuits() -> None:
         try:
             db_path = _circuit_db_path()
             if db_path.exists():
-                conn = _connect_circuit_db()
-                try:
+                with _open_circuit_db() as conn:
                     conn.execute("DELETE FROM model_health")
                     conn.commit()
-                finally:
-                    conn.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to reset model_health circuit state: %s", exc)
 
 
 def record_runtime_outcome(
@@ -281,8 +274,7 @@ def record_runtime_outcome(
             try:
                 db_path = _circuit_db_path()
                 if db_path.exists():
-                    conn = _connect_circuit_db()
-                    try:
+                    with _open_circuit_db() as conn:
                         row = conn.execute(
                             "SELECT fail_timestamps_json FROM model_health WHERE model_id = ?",
                             (key,),
@@ -291,9 +283,8 @@ def record_runtime_outcome(
                             loaded = json.loads(row[0])
                             if isinstance(loaded, list):
                                 seeded = [float(x) for x in loaded]
-                    finally:
-                        conn.close()
-            except Exception:
+            except Exception as exc:
+                _logger.warning("Failed to hydrate model_health history for %s: %s", key, exc)
                 seeded = []
             win = deque(seeded, maxlen=maxlen)
             _CIRCUIT_WINDOWS[key] = win
@@ -317,8 +308,7 @@ def is_model_circuit_open(model_id: str, *, now: Optional[float] = None) -> bool
             try:
                 db_path = _circuit_db_path()
                 if db_path.exists():
-                    conn = _connect_circuit_db()
-                    try:
+                    with _open_circuit_db() as conn:
                         row = conn.execute(
                             "SELECT open_until, fail_timestamps_json FROM model_health WHERE model_id = ?",
                             (key,),
@@ -326,9 +316,8 @@ def is_model_circuit_open(model_id: str, *, now: Optional[float] = None) -> bool
                         if row and row[0] is not None:
                             until = float(row[0])
                             _CIRCUIT_OPEN_UNTIL[key] = until
-                    finally:
-                        conn.close()
-            except Exception:
+            except Exception as exc:
+                _logger.warning("Failed to read model_health circuit state for %s: %s", key, exc)
                 until = None
         if until is None:
             return False

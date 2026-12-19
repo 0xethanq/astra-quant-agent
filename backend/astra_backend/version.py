@@ -5,7 +5,10 @@
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+
+_logger = logging.getLogger(__name__)
 
 __version__ = "1.0.4"
 APP_VERSION = f"v{__version__}"
@@ -53,6 +56,6 @@ def get_version() -> str:
             line = line.strip()
             if line.startswith("__version__") and "=" in line:
                 return line.split("=")[1].strip().strip('"').strip("'")
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Fallback version read failed: %s", exc)
     return __version__

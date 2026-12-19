@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import logging
+_logger = logging.getLogger(__name__)
 
 #: 归档保留上限（与 `signal_journal.json` 的 500 条同族的成熟做法）。
 #: 取 2000：一次自进化复盘只需近期样本，而"按 key 去重、后者覆盖"保证同一笔
@@ -327,13 +329,14 @@ def append_close_evidence(path, record) -> bool:
                         st = os.stat(ref)
                         if st.st_uid != 0 or st.st_gid != 0:
                             chown(tmp_path, st.st_uid, st.st_gid)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             os.replace(tmp_path, path)
         finally:
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
         return True
     except Exception as exc:  # noqa: BLE001 - 旁车写盘绝不打断主流程
-        print(f"[平仓证据] 归档失败（不影响交易）: {exc}")
+        from astra_backend.logging_setup import get_stdout_logger
+        get_stdout_logger(__name__).warning("[平仓证据] 归档失败（不影响交易）: %s", exc)
         return False

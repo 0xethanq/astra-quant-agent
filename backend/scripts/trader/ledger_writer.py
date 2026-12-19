@@ -2,8 +2,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
+
+from astra_backend.logging_setup import get_stdout_logger
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 
 def record_open_intent(inst_id: str, side: str, ts_ms: int = None, *,
@@ -39,7 +45,7 @@ def record_open_intent(inst_id: str, side: str, ts_ms: int = None, *,
         # 原子替换写入，避免半截 JSON 导致重启用途判断失真
         _atomic_write_json(OPEN_INTENT_FILE, intents[-200:])
     except Exception as e:
-        print(f"[挂单对账] 记录开仓意图失败（不影响本单交易）: {e}")
+        _out_log.warning("[挂单对账] 记录开仓意图失败（不影响本单交易）: %s", e)
 
 
 from astra_backend.editions import active_venue as _active_venue
@@ -67,7 +73,7 @@ def record_trade(trade_data, *, LEDGER_JSON_FILE: str, _atomic_write_json,
         # 日报/备份/面板）不再可能撞见半截 JSON。
         _atomic_write_json(LEDGER_JSON_FILE, ledger)
     except Exception as e:
-        print(f"Failed to record trade to JSON: {e}")
+        _out_log.error("Failed to record trade to JSON: %s", e)
 
     try:
         if record_trade_sqlite:
@@ -75,9 +81,9 @@ def record_trade(trade_data, *, LEDGER_JSON_FILE: str, _atomic_write_json,
             sqlite_row = dict(trade_data)
             try:
                 sqlite_row.setdefault("environment", current_environment().mode)
-            except Exception:
-                pass
+            except Exception as env_exc:
+                _logger.warning("Failed to resolve environment for trade SQLite record: %s", env_exc)
             record_trade_sqlite(sqlite_row)
     except Exception as e:
-        print(f"Failed to record trade to SQLite: {e}")
+        _out_log.error("Failed to record trade to SQLite: %s", e)
 

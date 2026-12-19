@@ -7,19 +7,22 @@ import os
 import re
 import secrets
 import sqlite3
-import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from astra_backend.config import env_int, env_path
+from astra_backend.logging_setup import get_stderr_logger
+from astra_backend.sqlite_kit import open_sqlite
+
 ROOT = Path(__file__).resolve().parents[1]
 #: 可选环境覆盖 `ASTRA_ADMIN_DB`（生产从不设置 ⇒ 行为逐位不变；测试会话指向临时目录，
 #: 因为 `astra_backend/dependencies.py` 在 **import 期**就建 `AdminAuthStore()`）。
-DB_PATH = Path(os.environ["ASTRA_ADMIN_DB"]) if os.environ.get("ASTRA_ADMIN_DB") else ROOT / "data" / "astra_admin.db"
+DB_PATH = env_path("ASTRA_ADMIN_DB", ROOT / "data" / "astra_admin.db")
 BJ_TZ = timezone(timedelta(hours=8))
 PBKDF2_ITERATIONS = 600_000
-SESSION_SECONDS = int(os.getenv("ASTRA_SESSION_SECONDS", str(7 * 24 * 60 * 60)))
+SESSION_SECONDS = env_int("ASTRA_SESSION_SECONDS", 7 * 24 * 60 * 60)
 LAST_SEEN_THROTTLE_SECONDS = 60  # 高频轮询 60s 内免重复 fsync 写库
 USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{2,31}$")
 SCHEMA = """
@@ -93,17 +96,13 @@ class AdminAuthStore:
 
     @contextmanager
     def connect(self):
-        connection = sqlite3.connect(self.path, timeout=30)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        try:
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
+        with open_sqlite(self.path, timeout=30.0, synchronous="FULL") as connection:
+            try:
+                yield connection
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
 
     def has_users(self) -> bool:
         with self.connect() as connection:
@@ -163,7 +162,12 @@ class AdminAuthStore:
         reason = generic
         failure_message = ""
         with self.connect() as connection:
-            row = connection.execute("SELECT * FROM admin_users WHERE username=? COLLATE NOCASE", (username.strip(),)).fetchone()
+            row = connection.execute(
+                "SELECT id, username, password_hash, salt, iterations, role, enabled, "
+                "failed_attempts, locked_until, created_at, updated_at, last_login_at "
+                "FROM admin_users WHERE username=? COLLATE NOCASE",
+                (username.strip(),),
+            ).fetchone()
             if row and not row["enabled"]:
                 reason = "管理员账号已停用"
                 failure_message = generic
@@ -192,7 +196,11 @@ class AdminAuthStore:
                 failure_message = generic
             if failure_message:
                 connection.commit()
-                print(f"[admin_auth] login_denied user={username.strip()!r} reason={reason}", file=sys.stderr)
+                get_stderr_logger(__name__).warning(
+                    "[admin_auth] login_denied user=%r reason=%s",
+                    username.strip(),
+                    reason,
+                )
             else:
                 token = secrets.token_urlsafe(48)
                 expires = now_epoch + SESSION_SECONDS

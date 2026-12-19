@@ -7,7 +7,10 @@ Supports:
 from __future__ import annotations
 import copy
 import json
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 import re
 import socket
 import tempfile
@@ -95,7 +98,7 @@ init_llm_providers = init_llm_config
 def save_llm_config(config: Dict[str, Any]) -> None:
     """唯一配置写入口：调用时解析 LLM_CONFIG_FILE 模块全局，测试沙箱 patch 必然生效。"""
     with file_lock(LLM_CONFIG_FILE):
-        _store_save_llm_config_encrypted(LLM_CONFIG_FILE, config)
+        _store_save_llm_config_encrypted(LLM_CONFIG_FILE, config, write_json=_atomic_write_json)
 
 
 def load_llm_config(mask_keys: bool = True) -> Dict[str, Any]:
@@ -127,9 +130,9 @@ def record_failover_event(entry: Dict[str, Any]) -> None:
         entry["time_str"] = datetime.fromtimestamp(entry["ts"], get_business_timezone()).isoformat(sep=" ", timespec="seconds")
         events.insert(0, entry)
         _atomic_write_json(FAILOVER_EVENTS_FILE, events[:200])
-    except Exception:
+    except Exception as exc:
         # Resilience telemetry must never break the trading path.
-        pass
+        _logger.debug("Failed to record LLM failover event: %s", exc)
 
 
 def recent_failover_events(limit: int = 30) -> List[Dict[str, Any]]:

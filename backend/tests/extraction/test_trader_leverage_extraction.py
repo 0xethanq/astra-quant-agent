@@ -186,7 +186,7 @@ class WiringTest(unittest.TestCase):
         entry = ENTRY.read_text(encoding="utf-8")
         self.assertIn("_ai_lever_raw = ai_lever", entry,
                       "必须在夹取前留存原始值供日志使用")
-        self.assertIn("{_ai_lever_raw:g}x", entry,
+        self.assertIn("_ai_lever_raw", entry.split("[杠杆闸门]", 1)[1].splitlines()[0],
                       "收紧日志必须报告夹取前的值")
 
     def test_call_site_names_are_defined(self):

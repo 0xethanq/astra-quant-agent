@@ -56,6 +56,7 @@ PRODUCER_PATHS = [
 def test_all_datetime_producer_expressions(path):
     """Exercise every changed expression, including migration/fallback branches."""
     namespace = dict(datetime=FrozenDateTime, _BJ=BJ, entry={"ts": EPOCH},
+                     get_business_timezone=lambda: BJ,
                      f=SimpleNamespace(stat=lambda: SimpleNamespace(st_mtime=EPOCH)))
     if path.endswith(("qq_gateway_daemon.py", "cleanup_disk.py")):
         namespace["datetime"] = SimpleNamespace(datetime=FrozenDateTime)
@@ -74,10 +75,12 @@ def test_all_datetime_producer_expressions(path):
             assert dt.datetime.fromisoformat(value).timestamp() == EPOCH
 
 
-def test_failover_epoch_preserved():
+def test_failover_epoch_preserved(monkeypatch):
+    monkeypatch.setenv("ASTRA_TIMEZONE", "Asia/Shanghai")
     write = MagicMock()
     mod = isolated("astra_backend/llm_manager.py", "record_failover_event",
-                   FAILOVER_EVENTS_FILE=MagicMock(exists=lambda: False), _atomic_write_json=write)
+                   FAILOVER_EVENTS_FILE=MagicMock(exists=lambda: False), _atomic_write_json=write,
+                   get_business_timezone=lambda: BJ)
     entry = {"reason": "mock failover"}
     mod.record_failover_event(entry)
     assert entry == {"reason": "mock failover", "ts": EPOCH, "time_str": EXPECTED}
@@ -166,7 +169,7 @@ def test_factor_snapshot_mocked():
 def test_qq_log_mocked():
     log_file = MagicMock()
     mod = isolated("astra_backend/qq_gateway_daemon.py", "log", LOG_FILE=log_file,
-                   datetime=SimpleNamespace(datetime=FrozenDateTime), print=MagicMock())
+                   datetime=SimpleNamespace(datetime=FrozenDateTime), _out_log=MagicMock())
     mod.log("mock")
     log_file.open.return_value.__enter__.return_value.write.assert_called_once_with(f"[{EXPECTED}] mock\n")
 

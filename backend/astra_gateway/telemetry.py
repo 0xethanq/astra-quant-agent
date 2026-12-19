@@ -2,11 +2,16 @@
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib
+import logging
 import time
 from typing import Any
 
+from astra_backend.logging_setup import get_stdout_logger
 from astra_gateway.publisher import DB_PATH
 from astra_gateway.store import GatewayStore
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 STORE_TZ = timezone.utc
 BJ_TZ = timezone(timedelta(hours=8))
@@ -89,25 +94,54 @@ class ModelCallTelemetry:
         # 实时打印：命中 / 上报未命中 / 上游未上报，三态分开，不再出现伪 0
         if cache_status == "hit" and input_tokens:
             cache_rate = round(cached_tokens / input_tokens * 100, 1)
-            print(f"[LLM Telemetry] 🎯 命中前缀缓存: {cached_tokens} tokens ({cache_rate}% | {self.caller} | {self.model})")
+            _out_log.info(
+                "[LLM Telemetry] 🎯 命中前缀缓存: %s tokens (%s%% | %s | %s)",
+                cached_tokens,
+                cache_rate,
+                self.caller,
+                self.model,
+            )
         elif cache_status == "miss" and input_tokens:
-            print(f"[LLM Telemetry] ⏱️ 上游上报未命中 | 输入: {input_tokens} tokens (缓存: 0) | 输出: {output_tokens} tokens | 耗时: {record['duration_ms']}ms | {self.model}")
+            _out_log.info(
+                "[LLM Telemetry] ⏱️ 上游上报未命中 | 输入: %s tokens (缓存: 0) | 输出: %s tokens | 耗时: %sms | %s",
+                input_tokens,
+                output_tokens,
+                record["duration_ms"],
+                self.model,
+            )
         elif cache_status == "unreported" and input_tokens:
-            print(f"[LLM Telemetry] ℹ️ 上游未上报缓存指标（当前路由不返回缓存字段） | 输入: {input_tokens} tokens | 输出: {output_tokens} tokens | 耗时: {record['duration_ms']}ms | {self.model}")
+            _out_log.info(
+                "[LLM Telemetry] ℹ️ 上游未上报缓存指标（当前路由不返回缓存字段） | 输入: %s tokens | 输出: %s tokens | 耗时: %sms | %s",
+                input_tokens,
+                output_tokens,
+                record["duration_ms"],
+                self.model,
+            )
         elif input_tokens:
-            print(f"[LLM Telemetry] ℹ️ 调用完成 | 输入: {input_tokens} tokens | 输出: {output_tokens} tokens | 耗时: {record['duration_ms']}ms | {self.model}")
+            _out_log.info(
+                "[LLM Telemetry] ℹ️ 调用完成 | 输入: %s tokens | 输出: %s tokens | 耗时: %sms | %s",
+                input_tokens,
+                output_tokens,
+                record["duration_ms"],
+                self.model,
+            )
         if isinstance(usage.get("truncated"), bool) and usage["truncated"]:
-            print(f"[LLM Telemetry] ⚠️ 响应被截断（finish/status 非完成态）| {self.caller} | {self.model} | usage_keys={usage_keys}")
+            _out_log.warning(
+                "[LLM Telemetry] ⚠️ 响应被截断（finish/status 非完成态）| %s | %s | usage_keys=%s",
+                self.caller,
+                self.model,
+                usage_keys,
+            )
 
         # 记录最近一次真实调用时间（诊断用）：预热策略已改为默认 off / jit 按槽位触发，
         # 不再依赖这个计时器，但它仍能回答"上次真调用是多久之前"。
         try:
             from astra_gateway import cache_warmer
             cache_warmer._last_warmup_time = time.time()
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Skipped updating cache_warmer._last_warmup_time: %s", exc)
 
         try:
             GatewayStore(DB_PATH).record_model_call(record)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Skipped recording model_call telemetry: %s", exc)

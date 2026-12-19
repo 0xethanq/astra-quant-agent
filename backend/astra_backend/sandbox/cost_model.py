@@ -7,7 +7,7 @@ fail-closed fallback to conservative defaults when sample counts are low.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 import math
 from statistics import median
 from typing import Any, Dict, Iterable, List, Optional, Sequence

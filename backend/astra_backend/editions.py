@@ -77,7 +77,7 @@ EDITIONS: dict[str, EditionSpec] = {
         tradeskill_url="https://tradeskill.si/exchanges/okx.html",
         referral_key="okx",
         docs_guide_url="https://tradeskill.si/guides/astraquant-v9-ai-assistant-and-control-plane-guide.html",
-        cf_analytics_token="ef19e637e6674411b2740003c283e705",
+        cf_analytics_token="ef19e637e6674411b2740003c283e705",  # noqa: S106 - public Cloudflare Web Analytics beacon ID
     ),
     "gate": EditionSpec(
         venue="gate",
@@ -97,7 +97,7 @@ EDITIONS: dict[str, EditionSpec] = {
         tradeskill_url="https://tradeskill.si/exchanges/gate.html",
         referral_key="gate",
         docs_guide_url="https://tradeskill.si/guides/astraquant-247-gate-ai-trading-bot.html",
-        cf_analytics_token="6614a49825be471cab451a237e535973",
+        cf_analytics_token="6614a49825be471cab451a237e535973",  # noqa: S106 - public Cloudflare Web Analytics beacon ID
     ),
     "binance": EditionSpec(
         venue="binance",
@@ -117,7 +117,7 @@ EDITIONS: dict[str, EditionSpec] = {
         tradeskill_url="https://tradeskill.si/exchanges/binance.html",
         referral_key="binance",
         docs_guide_url="https://tradeskill.si/guides/astraquant-247-binance-ai-trading-bot.html",
-        cf_analytics_token="3ace19b06cdc4b2888a1355865c15eef",
+        cf_analytics_token="3ace19b06cdc4b2888a1355865c15eef",  # noqa: S106 - public Cloudflare Web Analytics beacon ID
     ),
 }
 

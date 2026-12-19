@@ -49,7 +49,6 @@ ALLOWLIST = {
         "MAX_SCALE_IN_COUNT", "MIN_LEVERAGE", "MIN_SCALE_IN_CONFIDENCE",
         "NEWS_SENTIMENT_FILE", "__version__", "_sl_atr_mult_for", "_xvenue_prompt_line",
     },
-    "astra_backend/app.py": {"apply_module_layout", "compile_modules", "prof", "sys_mods", "test_market"},
 }
 
 

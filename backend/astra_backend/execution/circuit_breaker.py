@@ -1,7 +1,7 @@
 """Circuit breaker engine: Black swan sentinel, daily loss limits, and stop cooldowns."""
 from __future__ import annotations
 import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import os
 import time
@@ -10,7 +10,7 @@ from typing import Dict, Any, Tuple, Optional
 
 from scripts.risk_constants import STOP_COOLDOWN_MINUTES
 from astra_backend.config import resolve_data_dir
-from astra_backend.time_utils import beijing_day, business_day, get_business_timezone
+from astra_backend.time_utils import business_day, get_business_timezone
 from astra_backend.execution.sizing import effective_daily_loss_limit
 from astra_backend.execution.cooldowns import (
     add_stop_cooldown as _cooldowns_add,
@@ -18,6 +18,8 @@ from astra_backend.execution.cooldowns import (
     load_stop_cooldowns as _cooldowns_load,
     read_stop_cooldowns_state as _cooldowns_read_state,
 )
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = resolve_data_dir(ROOT)
@@ -49,7 +51,8 @@ def ledger_daily_closed_pnl(ledger, environment_mode: str, today_str: str) -> fl
             if row_env and want and row_env != want:
                 continue
             total += _to_decimal(t.get("pnl", 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     return float(total)
 
@@ -85,14 +88,19 @@ def ledger_today_stats(ledger, environment_mode: str, today_str: str) -> Dict[st
                 win_trades += 1
             elif net < 0:
                 loss_trades += 1
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     closed_n = win_trades + loss_trades
+
+    def _round2(val: Decimal) -> float:
+        return float(val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
     return {
-        "realized_gross": float(round(d_gross, 2)),
-        "fees_paid": float(round(d_fees, 2)),
-        "funding_paid": float(round(d_funding, 2)),
-        "net_realized": float(round(d_net, 2)),
+        "realized_gross": _round2(d_gross),
+        "fees_paid": _round2(d_fees),
+        "funding_paid": _round2(d_funding),
+        "net_realized": _round2(d_net),
         "win_trades": win_trades,
         "loss_trades": loss_trades,
         "win_rate": round(win_trades / closed_n * 100, 1) if closed_n else 0.0,
@@ -123,8 +131,8 @@ def _atomic_write_json(path, payload) -> None:
     except Exception:
         try:
             os.unlink(tmp)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         raise
 
 

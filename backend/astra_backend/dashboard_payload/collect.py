@@ -1,7 +1,6 @@
 """仪表盘载荷装配 —— 核心账户状态并发抓取与基础解析（不反向依赖 dashboard_cache）。"""
 from __future__ import annotations
 
-from typing import Any, List, Tuple
 
 
 def collect_core_account_state(*,

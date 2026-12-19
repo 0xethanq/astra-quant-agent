@@ -1,9 +1,15 @@
 """路由政策与组合风险预算控制（纯预算总闸与信号预留落账，依赖由门面调用期注入）。"""
 from __future__ import annotations
 
-import os
+import logging
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
+
+from astra_backend.config import env_str
+from astra_backend.logging_setup import get_stdout_logger
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 
 def load_routing_mode(
@@ -32,7 +38,7 @@ def portfolio_risk_budget_usdt(
                               *,
                               PORTFOLIO_RISK_BUDGET_ENV) -> float:
     try:
-        return max(0.0, float(os.getenv(PORTFOLIO_RISK_BUDGET_ENV, "") or 0.0))
+        return max(0.0, float(env_str(PORTFOLIO_RISK_BUDGET_ENV) or 0.0))
     except (TypeError, ValueError):
         return 0.0
 
@@ -89,8 +95,10 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
     if notional <= 0 and float(margin_usdt or 0.0) > 0 and float(leverage or 0.0) > 0:
         notional = float(margin_usdt) * float(leverage)
     if notional <= 0:
-        print(f"[选所路由] warn {inst_id} 既无 notional_usdt 也无 margin×leverage，"
-              f"名义额按不可判定处理（不再用 张数×价格 臆造）")
+        _out_log.warning(
+            "[选所路由] warn %s 既无 notional_usdt 也无 margin×leverage，名义额按不可判定处理（不再用 张数×价格 臆造）",
+            inst_id,
+        )
     margin_est = estimate_margin_usdt(notional, margin_usdt)
 
     from astra_backend.editions import DEFAULT_EDITION, active_venue
@@ -113,7 +121,7 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
                   f"（VENUE_SUBMITTERS 只有 {sorted(VENUE_SUBMITTERS)}）")
         payload["outcome"] = "rejected"
         payload["skip_reason"] = reason
-        print(f"[选所路由] 本轮不下单 {inst_id}: {reason}")
+        _out_log.warning("[选所路由] 本轮不下单 %s: %s", inst_id, reason)
         return {"ok": False, "error": f"路由拒绝: {reason}",
                 "venue": None, "decision": payload, "reservation": None}
 
@@ -125,7 +133,7 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
         reason = f"{venue} 未登记下单实现（VENUE_SUBMITTERS 只有 {sorted(VENUE_SUBMITTERS)}）"
         payload["executed_venue"] = None
         payload["skip_reason"] = reason
-        print(f"[选所路由] 本轮不下单 {inst_id}: {reason}")
+        _out_log.warning("[选所路由] 本轮不下单 %s: %s", inst_id, reason)
         return {"ok": False, "error": f"路由拒绝: {reason}",
                 "venue": venue, "decision": payload, "reservation": None}
 
@@ -136,7 +144,7 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
     except Exception as exc:
         mgr = None
         budget_used = 0.0
-        print(f"[预算预留] warn 预留层不可用，本轮不下单（fail-closed）: {exc}")
+        _out_log.warning("[预算预留] warn 预留层不可用，本轮不下单（fail-closed）: %s", exc)
 
     if mgr is None:
         return {"ok": False, "error": "预算预留拒绝: 预留层不可用（fail-closed 不下单）",
@@ -157,8 +165,8 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
                 if str(_r.get("intent_id") or "") == intent:
                     _prior_same_intent = float(_r.get("amount_usdt") or 0.0)
                     break
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to inspect existing reservations for %s: %s", intent, exc)
     _pb_err = portfolio_budget_guard(budget_total, budget_used - _prior_same_intent,
                                      margin_est, environment)
     if _pb_err:
@@ -168,7 +176,7 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
                              "margin_usdt": margin_est, "error": _pb_err}
         payload["outcome"] = "portfolio_budget_exceeded"
         payload["skip_reason"] = _pb_err
-        print(f"[预算预留] 本轮不下单 {inst_id}: {_pb_err}")
+        _out_log.warning("[预算预留] 本轮不下单 %s: %s", inst_id, _pb_err)
         return {"ok": False, "error": _pb_err, "venue": venue,
                 "decision": payload, "reservation": None}
 
@@ -179,7 +187,7 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
                              "margin_usdt": margin_est, "error": str(exc)}
         payload["outcome"] = "budget_rejected"
         payload["skip_reason"] = f"预算预留拒绝: {exc}"
-        print(f"[预算预留] 本轮不下单 {inst_id}: {exc}")
+        _out_log.warning("[预算预留] 本轮不下单 %s: %s", inst_id, exc)
         return {"ok": False, "error": f"预算预留拒绝: {exc}",
                 "venue": venue, "decision": payload, "reservation": None}
     except Exception as exc:
@@ -187,7 +195,7 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
                              "error": str(exc)}
         payload["outcome"] = "budget_error"
         payload["skip_reason"] = f"预算预留拒绝: {exc}"
-        print(f"[预算预留] 本轮不下单 {inst_id}: 预留层异常 {exc}")
+        _out_log.warning("[预算预留] 本轮不下单 %s: 预留层异常 %s", inst_id, exc)
         return {"ok": False, "error": f"预算预留拒绝: {exc}",
                 "venue": venue, "decision": payload, "reservation": None}
 
@@ -195,10 +203,36 @@ def route_and_reserve_signal(inst_id: str, side: str, price: float,
                          "intent_id": intent, "amount_usdt": margin_est,
                          "reserved_before_usdt": budget_used,
                          "state": record.get("state") if isinstance(record, dict) else None}
-    print(f"[选所路由] {inst_id} → {venue}（{payload['reason_code']}"
-          + (f"，手选优先 {preferred}" if preferred != "auto" else "")
-          + f"；预留保证金估算 {margin_est}U）")
+    _out_log.info(
+        "[选所路由] %s → %s（%s%s；预留保证金估算 %sU）",
+        inst_id,
+        venue,
+        payload["reason_code"],
+        f"，手选优先 {preferred}" if preferred != "auto" else "",
+        margin_est,
+    )
     return {"ok": True, "error": None, "venue": venue, "decision": payload,
             "reservation": {"manager": mgr, "account_key": account_key,
                             "intent_id": intent, "amount_usdt": margin_est}}
+
+
+def confirm_signal_reservation_impl(reservation: Any) -> None:
+    """Advance signal budget reservation to ``confirmed`` after fill."""
+    if not isinstance(reservation, dict):
+        return
+    try:
+        reservation["manager"].confirm(reservation["account_key"], reservation["intent_id"])
+    except Exception as exc:
+        _out_log.warning("[预算预留] warn confirmed 状态推进失败（预算仍占用，对账兜底）: %s", exc)
+
+
+def release_signal_reservation_impl(reservation: Any, reason: str, *, state_rejected: str) -> None:
+    """Release signal budget reservation when an order is rejected."""
+    if not isinstance(reservation, dict):
+        return
+    try:
+        reservation["manager"].release(reservation["account_key"], reservation["intent_id"], state=state_rejected)
+        _out_log.info("[预算预留] 已释放 %s（%s）", reservation["intent_id"], reason or "下单未受理")
+    except Exception as exc:
+        _out_log.warning("[预算预留] warn 释放失败（交由重启 recovery 处理）: %s", exc)
 

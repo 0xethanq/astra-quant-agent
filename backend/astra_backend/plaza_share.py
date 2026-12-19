@@ -7,13 +7,14 @@ can ever leak to the public endpoint.
 from __future__ import annotations
 
 import json
-import os
+import logging
+
+_logger = logging.getLogger(__name__)
 import re
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict
 
-from astra_backend.config import ROOT
+from astra_backend.config import ROOT, env_float, env_str
 from astra_backend.llm.util import _atomic_write_json
 from astra_backend.version import get_version
 
@@ -73,8 +74,8 @@ def load_plaza_settings() -> Dict[str, Any]:
                     res = dict(DEFAULT_PLAZA_SETTINGS)
                     res.update(data)
                     return res
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.warning("Failed to load plaza settings: %s", exc)
     return dict(DEFAULT_PLAZA_SETTINGS)
 
 
@@ -202,9 +203,9 @@ def assemble_plaza_public_profile() -> Dict[str, Any]:
                 })
 
         model_block.update({
-            "primary_model": llm_rt.get("model", os.getenv("LLM_MODEL", "unknown")),
+            "primary_model": llm_rt.get("model", env_str("LLM_MODEL", "unknown")),
             "provider": llm_rt.get("provider_name", "custom"),
-            "reasoning_effort": llm_rt.get("reasoning_effort", os.getenv("LLM_REASONING_EFFORT", "medium")),
+            "reasoning_effort": llm_rt.get("reasoning_effort", env_str("LLM_REASONING_EFFORT", "medium")),
             "council_enabled": bool(c_cfg.get("enabled", False)),
             "council_consensus_mode": c_cfg.get("consensus_mode", "cio"),
             "council_advisors": advisors,
@@ -223,13 +224,13 @@ def assemble_plaza_public_profile() -> Dict[str, Any]:
             profile_data = {}
 
         risk_settings = {
-            "risk_mode": os.getenv("ASTRA_RISK_SUITE", "aggressive"),
-            "min_leverage": float(os.getenv("ASTRA_MIN_LEVERAGE", 5.0)),
-            "max_leverage": float(os.getenv("ASTRA_MAX_LEVERAGE", 8.0)),
-            "max_margin_equity_ratio": float(os.getenv("ASTRA_MAX_MARGIN_EQUITY_RATIO", 0.35)),
-            "single_asset_equity_ratio": float(os.getenv("ASTRA_SINGLE_ASSET_EQUITY_RATIO", 0.45)),
-            "risk_per_trade_ratio": float(os.getenv("ASTRA_RISK_PER_TRADE_RATIO", 0.03)),
-            "daily_loss_equity_ratio": float(os.getenv("ASTRA_DAILY_LOSS_EQUITY_RATIO", 0.10)),
+            "risk_mode": env_str("ASTRA_RISK_SUITE", "aggressive"),
+            "min_leverage": env_float("ASTRA_MIN_LEVERAGE", 5.0),
+            "max_leverage": env_float("ASTRA_MAX_LEVERAGE", 8.0),
+            "max_margin_equity_ratio": env_float("ASTRA_MAX_MARGIN_EQUITY_RATIO", 0.35),
+            "single_asset_equity_ratio": env_float("ASTRA_SINGLE_ASSET_EQUITY_RATIO", 0.45),
+            "risk_per_trade_ratio": env_float("ASTRA_RISK_PER_TRADE_RATIO", 0.03),
+            "daily_loss_equity_ratio": env_float("ASTRA_DAILY_LOSS_EQUITY_RATIO", 0.10),
         }
 
         strategy_block.update({

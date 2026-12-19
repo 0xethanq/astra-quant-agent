@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any, Dict, List
+
+_logger = logging.getLogger(__name__)
 
 
 def recent_failover_events(events_file: Path, limit: int = 30) -> List[Dict[str, Any]]:
@@ -13,6 +16,6 @@ def recent_failover_events(events_file: Path, limit: int = 30) -> List[Dict[str,
                 loaded = json.load(f)
             if isinstance(loaded, list):
                 return loaded[: max(1, min(int(limit), 200))]
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to read failover events %s: %s", events_file, exc)
     return []

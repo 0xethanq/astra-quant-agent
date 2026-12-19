@@ -128,12 +128,14 @@ class KpiSingleSourceTest(unittest.TestCase):
         self.assertEqual(kw["today_net_realized_pnl"], -33.0, "此时用 bills 的值")
 
     def test_a_failing_ledger_stats_keeps_the_degraded_label_and_warns(self):
-        with mock.patch("builtins.print") as fake_print:
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
             kw = self._run(ledger_trades=[{"row": 1}], ts_raises=True)
         self.assertEqual(kw["_today_stats_source"], "okx_bills_degraded",
                          "口径失败 ⇒ **不假装**已覆盖")
-        self.assertTrue(any("[KPI] warn" in str(c) for c in fake_print.call_args_list),
-                        "要出声")
+        self.assertIn("[KPI] warn", buf.getvalue(), "要出声")
 
     def test_env_axis_failure_falls_back_to_the_empty_axis(self):
         kw = self._run(ledger_trades=[{"row": 1}], env_axis_raises=True)

@@ -5,6 +5,10 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from astra_backend.logging_setup import get_stdout_logger
+
+_out_log = get_stdout_logger(__name__)
+
 __all__ = [
     "clamp_leverage",
     "clamp_margin",
@@ -41,8 +45,15 @@ def clamp_leverage(
     leverage = min(max(leverage, float(min_leverage or 0.0) or leverage), _upper)
     if abs(leverage - leverage_before_clamp) > 1e-9:
         decision = {**decision, "leverage": leverage}
-        print(f"[杠杆闸门] {venue.upper()} {asset} 杠杆 {leverage_before_clamp:g}x 超出配置区间 "
-              f"[{float(min_leverage or 0):g}x, {float(max_leverage or 0):g}x]，已夹至 {leverage:g}x")
+        _out_log.warning(
+            "[杠杆闸门] %s %s 杠杆 %gx 超出配置区间 [%gx, %gx]，已夹至 %gx",
+            venue.upper(),
+            asset,
+            leverage_before_clamp,
+            float(min_leverage or 0),
+            float(max_leverage or 0),
+            leverage,
+        )
     return leverage, decision
 
 
@@ -75,10 +86,16 @@ def clamp_margin(
         margin_clamped_from = round(margin, 4)
         margin = round(min(_margin_caps), 4)
         decision = {**decision, "margin_usdt": margin}
-        print(f"[保证金闸门] {venue.upper()} {asset} 单笔保证金 {margin_clamped_from}U "
-              f"超上限 {margin}U（权益占比 {max_margin_equity_ratio:.0%} / 单标的封顶 "
-              f"{float(max_single_asset_margin or 0):.0f}U / 该所预算 "
-              f"{float((pool or {}).get('margin_per_trade_usdt') or 0):.0f}U），已夹至上限")
+        _out_log.warning(
+            "[保证金闸门] %s %s 单笔保证金 %sU 超上限 %sU（权益占比 %.0f%% / 单标的封顶 %.0fU / 该所预算 %.0fU），已夹至上限",
+            venue.upper(),
+            asset,
+            margin_clamped_from,
+            margin,
+            max_margin_equity_ratio * 100.0,
+            float(max_single_asset_margin or 0),
+            float((pool or {}).get("margin_per_trade_usdt") or 0),
+        )
     return margin, decision, margin_clamped_from
 
 

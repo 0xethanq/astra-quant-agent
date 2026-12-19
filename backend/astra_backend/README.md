@@ -46,9 +46,9 @@
 
 ### L1 启动与装配
 
-`app.py`（FastAPI 装配，`include_router` 8 个路由）、`scheduler.py`、
+`app.py`（FastAPI 装配，`include_router` 11 个路由）、`scheduler.py`、
 `spawn.py`、`web_shell.py`、`seo.py`、`config.py`、`env_loader.py`、`editions.py`、`settings_store.py`、`trading_settings.py`、`strategy_migration.py`、`version.py`、
-`dependencies.py`、`routers/`。
+`dependencies.py`、`logging_filters.py`、`logging_setup.py`、`errors.py`、`sqlite_kit.py`、`routers/`。
 
 **这一层不要拆。** 它们是进程入口，改动收益低、回归面是整个服务。
 
@@ -61,9 +61,11 @@
 `deployment_updates.py` 校验官方稳定版清单，为源码和 Docker 部署共用版本比较与检查缓存。
 
 `auth` / `system` / `exchanges` / `risk` / `strategy` / `llm` / `gateway` /
-`agent` / `control_plane` / `dashboard`（含 `plaza` 实盘共享子路由）。**路由层只做参数校验与调用编排，不放业务逻辑。**
+`agent` / `control_plane` / `memory` / `dashboard`（含 `plaza` 实盘共享子路由）。**路由层只做参数校验与调用编排，不放业务逻辑。**
 路由瘦身的正确做法是把业务下沉到 `exchanges/`、`execution/`、
 `dashboard_payload/`，路由保留薄壳（与 `astra_backend/dashboard_cache.py` 降为纯库同一手法）。
+
+`system` 已拆成**包**：`system/` = `system/health.py`（版本/健康探针/指标/Agent 与插件摘要）/ `system/logs_audit.py`（审计与日志尾部）/ `system/config_routes.py`（总览/运行时/配置读写/关于/向导）/ `system/updates.py`（版本修订与稳定版更新）/ `system/channels.py`（公开只读返佣通道），`system/__init__.py` 按原顺序聚合 20 条路由并重导出兼容符号。
 
 `gateway` 也已按此手法拆成**包**（第九十七刀）：`gateway/` =
 `gateway/channels.py`（渠道开关）/ `gateway/gateway_ops.py`（状态·投递重放·作业执行）/
@@ -87,19 +89,19 @@ council → policy → prompts；路由表对拍门 `tests/trading/test_strategy
 | 域 | 模块 |
 |---|---|
 | 交易执行 | `okx_trade_service.py`、`okx_client.py`、`okx_broker.py`、`broker_attribution.py`、`close_intent.py`、`risk_reservation.py`、`exchanges/`、`execution/`、`sandbox/`（含 `adapter.py` / `replay.py` / `data_warehouse.py` / `golden_scenarios.py`） |
-| 风控与安全 | `risk_config.py`、`net_security.py`、`login_guard.py`、`client_ip.py`、`admin_auth.py`、`redact.py` |
+| 风控与安全 | `risk_config.py`（schema 与预设拆在 `risk_config_schema.py`）、`net_security.py`、`login_guard.py`、`client_ip.py`、`admin_auth.py`、`redact.py` |
 | 通知与外部通道 | `notifications.py`、`qq_bind.py`、`qq_gateway_daemon.py` |
 | 审计与备份 | `audit.py`、`backup_store.py`、`backup_secrets.py`、`file_locks.py` |
 | 组合与账户 | `portfolio_aggregator.py`、`account_baseline.py`、`evolution_config.py`、`plaza_share.py` |
 | 提示词 | `prompt_views.py`、`dashboard_payload/prompts*` |
-| 策略工作台 | `strategy_workbench.py` 保存策略版本及账户生效状态，`strategy_replay.py` 回放历史行情，`strategy_replay_jobs.py` 管理回测任务与结果，`shadow_runner.py` 在隔离虚拟沙箱账户上实时并行评估单个候选策略并生成前瞻对比报告，`parity_audit.py` 每日重放实盘决策快照核查意图与几何/滑点口径漂移，`feature_graduation.py` 基于本机台账/回放/影子与黄金压力场景评估 4 项默认关闭能力的毕业就绪度，`playbook_registry.py` 管理 Playbook 战法生命周期、贝叶斯记分牌与经验晋升门禁 |
+| 策略工作台 | `strategy_workbench.py`（账户风控覆盖与生命周期上下文在 `strategy_workbench_risk.py`）保存策略版本及账户生效状态，`strategy_replay.py` 回放历史行情（门面，核心实现在 `replay/`），`strategy_replay_jobs.py` 管理回测任务与结果，`shadow_runner.py`（单轮策略评估拆在 `shadow_evaluation.py`）在隔离虚拟沙箱账户上实时并行评估单个候选策略并生成前瞻对比报告，`parity_audit.py` 每日重放实盘决策快照核查意图与几何/滑点口径漂移，`feature_graduation.py` 基于本机台账/回放/影子与黄金压力场景评估 4 项默认关闭能力的毕业就绪度，`playbook_registry.py` 管理 Playbook 战法生命周期、贝叶斯记分牌与经验晋升门禁 |
 | 通用 | `time_utils.py`、`i18n.py`（语言无关错误码 + `Accept-Language`/`ASTRA_LOCALE` 解析）、`math_utils.py`、`schemas.py`、`schedule_store.py`、`trading_session_store.py`（交易时段配置的读写；判定纯函数在 `scripts/trader/session.py`）、`job_runner.py`（后台控制面受控脚本异步执行器） |
-| 可观测性 | `metrics.py`（Prometheus 文本 exposition 的唯一渲染点；路由薄壳在 `routers/system.py::admin_metrics`）、`ops_alerts.py`（进程内原生 SLO 告警评估器与 Alertmanager Webhook 桥接）、`trace_store.py`（全链路决策→订单→持仓生命周期归因存储） |
+| 可观测性 | `metrics.py`（Prometheus 文本 exposition 的唯一渲染点；各域采集器拆在 `metrics_collectors.py`；路由薄壳在 `routers/system/` 的 `health.py::admin_metrics`）、`ops_alerts.py`（进程内原生 SLO 告警评估器与 Alertmanager Webhook 桥接）、`trace_store.py`（全链路决策→订单→持仓生命周期归因门面，仓储拆在 `trace/`） |
 
 ### L4 纯计算/载荷子包（新代码的默认去处）
 
 `agent/`、`llm/`、`council/`、`policy/`、`dashboard_payload/`、`execution/`、`exchanges/`、
-`routers/`、`sandbox/`。
+`routers/`、`sandbox/`、`trace/`（`schema.py`、`decision_repo.py`、`order_intent_repo.py`、`query_repo.py`）、`replay/`（`loader.py`、`planner.py`、`simulator.py`、`metrics.py`、`report.py`）。
 
 #### `dashboard_payload/` 模块清单
 

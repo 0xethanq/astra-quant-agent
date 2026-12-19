@@ -1,8 +1,8 @@
 """Public dashboard, real-time market data, and cache endpoints."""
 from __future__ import annotations
 from collections import OrderedDict
-import contextlib
 import json
+import logging
 import os
 import threading
 import time
@@ -11,9 +11,9 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
-from astra_backend.config import settings, refresh_settings
+from astra_backend.config import env_str, load_notify_env, load_trading_env
 from astra_backend.editions import get_edition
-from astra_backend.time_utils import beijing_day, business_day, get_business_timezone
+from astra_backend.time_utils import business_day, get_business_timezone
 from astra_backend.version import APP_SITE, active_site_url
 from astra_backend.dependencies import (
     ROOT, REPO_ROOT, DATA_DIR, VUE_DIST, okx, read_json, require_admin_header,
@@ -24,6 +24,7 @@ from astra_backend.i18n import request_locale
 from astra_backend.web_shell import serve_vue_spa, templates
 from .plaza import router as plaza_router
 from scripts.trader.entry_outcomes import with_entry_outcomes
+_logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["dashboard"])
 router.include_router(plaza_router)
@@ -87,8 +88,9 @@ def news_events(
     clean_topic = str(topic or "").strip()
     clean_asset = str(asset or "").strip().upper()
     venue = active_venue()
-    x_configured = bool(load_secrets().get("ASTRA_X_BEARER_TOKEN") or os.getenv("ASTRA_X_BEARER_TOKEN"))
-    wakeup_enabled = os.getenv("ASTRA_NEWS_EVENT_WAKEUP") == "1"
+    _n_env = load_notify_env()
+    x_configured = bool(load_secrets().get("ASTRA_X_BEARER_TOKEN") or _n_env["x_bearer_token"])
+    wakeup_enabled = _n_env["news_event_wakeup"] == "1"
 
     try:
         store = NewsEventStore()
@@ -151,7 +153,7 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
             if not rt or rt_before_floor:
                 from astra_backend.dashboard_payload.readers import read_json as _read_json_file
                 acc_init = _read_json_file(str(data_dir / "account_initial_state.json"), {})
-                evo_fallback = str(acc_init.get("evolution_start_time") or os.environ.get("ASTRA_EVOLUTION_START_TIME") or "")
+                evo_fallback = str(acc_init.get("evolution_start_time") or load_trading_env()["evolution_start_time"] or "")
                 evo_dt = _parse_instant(evo_fallback)
                 if evo_fallback and (
                     (evo_dt > floor_dt) if (evo_dt is not None and floor_dt is not None)
@@ -272,17 +274,10 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
 
             enriched.append(item)
 
-    db_count = 0
-    try:
-        import sqlite3
-        from scripts.db_manager import DB_PATH
-        if os.path.exists(DB_PATH):
-            with contextlib.closing(sqlite3.connect(DB_PATH)) as conn:
-                cur = conn.cursor()
-                cur.execute("SELECT count(*) FROM trades")
-                db_count = cur.fetchone()[0]
-    except Exception:
-        pass
+    from astra_backend.dashboard_payload.readers import count_sqlite_trades
+    from scripts.db_manager import DB_PATH
+
+    db_count = count_sqlite_trades(DB_PATH)
 
     return {
         "trades": enriched,
@@ -325,8 +320,8 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
     try:
         from scripts.market_data_service import normalize_bar as _nb
         bar = _nb(bar)
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).debug("normalize_bar fallback for %r: %s", bar, exc)
     valid_bars = {"1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H", "6H", "12H", "1D"}
     if bar not in valid_bars:
         bar = "1H"
@@ -354,7 +349,8 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
                     "close": float(item[4]),
                     "vol": float(item[5]),
                 })
-            except (ValueError, IndexError):
+            except (ValueError, IndexError) as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                 continue
         if candles:
             with _CANDLES_CACHE_LOCK:
@@ -427,8 +423,8 @@ def equity_history(days: int = 14) -> dict[str, Any]:
                     continue
                 try:
                     daily[day] = daily.get(day, 0.0) + float(r.get("net_pnl") or r.get("pnl") or 0.0)
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         out["excluded_rows"] = {"other_environment": excluded_env, "unlabeled_environment": legacy_unlabeled}
         base = init_cap if init_cap is not None else 0.0
         out["initial_capital"] = init_cap
@@ -440,8 +436,8 @@ def equity_history(days: int = 14) -> dict[str, Any]:
                 ed = _dt.date.fromisoformat(earliest)
                 if ed < start:
                     base = base + sum(v for k, v in daily.items() if k < start.isoformat())
-            except ValueError:
-                pass
+            except ValueError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         cum = base
         series = []
         d = start
@@ -459,7 +455,7 @@ def equity_history(days: int = 14) -> dict[str, Any]:
 async def robots_txt():
     edition = get_edition()
     site_origin = active_site_url() or APP_SITE
-    custom_site = bool(os.environ.get("ASTRA_SITE_URL", "").strip())
+    custom_site = bool(env_str("ASTRA_SITE_URL"))
     f = VUE_DIST / "robots.txt"
     if edition.venue == "okx" and not custom_site and f.is_file():
         return FileResponse(str(f), media_type="text/plain", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
@@ -476,7 +472,7 @@ async def robots_txt():
 async def sitemap_xml():
     edition = get_edition()
     site_origin = active_site_url() or APP_SITE
-    custom_site = bool(os.environ.get("ASTRA_SITE_URL", "").strip())
+    custom_site = bool(env_str("ASTRA_SITE_URL"))
     f = VUE_DIST / "sitemap.xml"
     if edition.venue == "okx" and not custom_site and f.is_file():
         return FileResponse(str(f), media_type="application/xml", headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
@@ -507,7 +503,7 @@ async def indexnow_key_txt():
 async def llms_txt():
     edition = get_edition()
     site_origin = active_site_url() or APP_SITE
-    custom_site = bool(os.environ.get("ASTRA_SITE_URL", "").strip())
+    custom_site = bool(env_str("ASTRA_SITE_URL"))
     name = "llms.txt"
     f = VUE_DIST / name
     if edition.venue == "okx" and not custom_site and f.is_file():
@@ -574,8 +570,8 @@ def admin_page(subpath: str = "", request: Request = None) -> Response:
                     locale=lang_param,
                     accept_language=accept_lang,
                 )
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     vue_index = VUE_DIST / "index.html"
     admin_path = f"/admin/{subpath}".rstrip("/") or "/admin"
     if vue_index.is_file():

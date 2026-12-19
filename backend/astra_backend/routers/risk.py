@@ -2,6 +2,7 @@
 from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
+import logging
 from typing import Any, Iterator
 from fastapi import APIRouter, Body, Header, HTTPException, Query
 
@@ -15,7 +16,7 @@ from astra_backend.audit import record as audit_record
 from astra_backend import risk_config
 from astra_backend.dependencies import (
     DATA_DIR, MAX_POOL_SIZE, MIN_POOL_SIZE, REQUEST_SESSION,
-    app_attr, admin_auth, okx, read_json, require_admin_header, require_superadmin,
+    app_attr, okx, read_json, require_admin_header, require_superadmin,
 )
 from astra_backend.schemas import (
     RiskConfigUpdate,
@@ -28,7 +29,7 @@ from astra_backend.schemas import (
 )
 from astra_backend.okx_trade_service import fast_close_confirmed
 from scripts.okx_rest import OKXNotConfigured
-from scripts.instrument_pool import from_okx_instrument, load_instruments, mutate_instruments, save_instruments
+from scripts.instrument_pool import from_okx_instrument, load_instruments, mutate_instruments
 
 router = APIRouter(tags=["risk"])
 
@@ -171,8 +172,8 @@ def admin_risk_update(payload: RiskConfigUpdate, x_astra_session: str | None = H
         _sync_min = float(env_updates.get("ASTRA_MIN_LEVERAGE", cur_v.get("ASTRA_MIN_LEVERAGE", 2.0)))
         _sync_max = float(env_updates.get("ASTRA_MAX_LEVERAGE", cur_v.get("ASTRA_MAX_LEVERAGE", 5.0)))
         sync_pool_leverage_caps(min_leverage=_sync_min, max_leverage=_sync_max)
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to sync pool leverage caps after risk update: %s", exc)
     audit_record("risk.config.update", "success", {
         "actor": actor["username"],
         "suite": payload.suite_id or None,
@@ -203,8 +204,8 @@ def admin_risk_reset(payload: RiskResetRequest, x_astra_session: str | None = He
         cur_v = risk_config.current_values()
         sync_pool_leverage_caps(min_leverage=float(cur_v.get("ASTRA_MIN_LEVERAGE", 2.0)),
                                 max_leverage=float(cur_v.get("ASTRA_MAX_LEVERAGE", 5.0)))
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to sync pool leverage caps after risk reset: %s", exc)
     audit_record("risk.config.reset", "success", {"actor": actor["username"]})
     return {
         "reset": True,

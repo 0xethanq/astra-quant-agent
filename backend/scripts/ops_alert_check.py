@@ -10,6 +10,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from astra_backend.config import load_dotenv, load_encrypted_secrets
+from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.ops_alerts import run_ops_alert_evaluation
 
 
@@ -23,7 +24,7 @@ def main() -> int:
         "critical_count": result.get("critical_count", 0),
         "notified": len(result.get("notified") or []),
     }
-    print(json.dumps(summary, ensure_ascii=False))
+    get_stdout_logger(__name__).info("%s", json.dumps(summary, ensure_ascii=False))
     return 0
 
 

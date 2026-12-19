@@ -363,7 +363,7 @@ class UnifiedMemoryTests(unittest.TestCase):
 
     def test_backend_handlers_audit_crud_without_app_import(self):
         # Compile only reviewed endpoint functions: no app startup/auth/config reads.
-        source = Path(__file__).resolve().parents[2] / "astra_backend" / "app.py"
+        source = Path(__file__).resolve().parents[2] / "astra_backend" / "routers" / "memory.py"
         tree = ast.parse(source.read_text())
         names = {"_memory_service_call", "get_admin_memory", "add_admin_memory_item",
                  "delete_admin_memory_item", "update_admin_memory_all",

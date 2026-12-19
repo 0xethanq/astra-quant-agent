@@ -72,12 +72,15 @@ class NoteFailureTests(_Sandbox, unittest.TestCase):
         self.assertEqual(mh.failure_count("kline"), 3)
 
     def test_only_the_first_failure_prints(self):
-        printed: list = []
-        with patch.object(mh, "print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
             mh.note_failure("kline", OSError("net down"))
             mh.note_failure("kline", OSError("net down again"))
-        self.assertEqual(len(printed), 1, "后续只累加不再重复打印")
-        self.assertIn("net down", printed[0])
+        lines = [line for line in buf.getvalue().splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1, "后续只累加不再重复打印")
+        self.assertIn("net down", lines[0])
 
     def test_the_error_detail_is_recorded(self):
         mh.note_failure("kline", ValueError("bad payload"))

@@ -7,6 +7,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 from astra_gateway.pidfile import PID_FILE, process_running  # noqa: E402  (唯一定义处：pidfile.py)
@@ -46,7 +48,8 @@ def current_pid() -> int:
     except (OSError,ValueError): return 0
     if _is_gateway_worker(pid): return pid
     try: PID_FILE.unlink(missing_ok=True)
-    except OSError: pass
+    except OSError as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     return 0
 
 
@@ -73,16 +76,16 @@ def _lock_held() -> bool:
             finally:
                 try:
                     fcntl.flock(probe, fcntl.LOCK_UN)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         else:
             from astra_backend.file_locks import _lock_fd, _unlock_fd
             if not _lock_fd(probe.fileno(), blocking=False):
                 return True
             try:
                 _unlock_fd(probe.fileno())
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             return False
     finally:
         probe.close()
@@ -105,7 +108,8 @@ def _find_live_worker_pid() -> int:
             stat_raw = (Path("/proc")/entry/"stat").read_text()
             fields = stat_raw.rsplit(")", 1)[-1].split()
             start = int(fields[19])  # starttime（jiffies）：越小越老=真身
-        except (OSError, IndexError, ValueError):
+        except (OSError, IndexError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         if best_start is None or start < best_start:
             best_pid, best_start = pid, start
@@ -125,8 +129,8 @@ def ensure_worker() -> int:
             try:
                 PID_FILE.write_text(str(live), encoding="utf-8")
                 os.chmod(PID_FILE, 0o600)
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             _owned_pid = 0  # 非本 supervisor 亲生子：不接管、不杀掉
             return live
         return 0  # 锁被占但真身不可辨（临界窗口）：本轮不动，下 tick 再探
@@ -153,10 +157,12 @@ def stop_supervisor() -> None:
     pid=_owned_pid
     if pid and _is_gateway_worker(pid):
         try: os.kill(pid,signal.SIGTERM)
-        except OSError: pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         deadline=time.time()+8
         while _alive(pid) and time.time()<deadline: time.sleep(.1)
     if pid and not _alive(pid):
         try: PID_FILE.unlink(missing_ok=True)
-        except OSError: pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     _owned_pid=0

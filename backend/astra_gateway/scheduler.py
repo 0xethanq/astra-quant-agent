@@ -2,13 +2,14 @@
 from __future__ import annotations
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 from typing import Any
+
+from astra_backend.config import env_bool, env_float, env_snapshot
 
 from astra_backend.time_utils import (
     BJ_TZ as _CORE_BJ_TZ,
@@ -21,6 +22,8 @@ from astra_backend.time_utils import (
 from astra_backend.schedule_store import load_schedule
 from astra_backend.backup_store import list_jobs as list_backup_jobs
 from astra_gateway.store import GatewayStore
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -73,8 +76,8 @@ def _resolve_job_tz_name(spec: JobSpec, schedule: dict[str, Any]) -> str:
         try:
             resolve_timezone(raw)
             return raw
-        except ValueError:
-            pass
+        except ValueError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     return get_business_timezone_name()
 
 
@@ -204,7 +207,7 @@ class GatewayScheduler:
                 "timeout": spec.timeout_seconds,
             }
             if extra_env:
-                run_kwargs["env"] = {**os.environ, **extra_env}
+                run_kwargs["env"] = {**env_snapshot(), **extra_env}
             result = subprocess.run(command, **run_kwargs)
             detail = (result.stderr if result.returncode else result.stdout)[-2000:]
             if spec.name == "trader":
@@ -260,7 +263,7 @@ class GatewayScheduler:
 
     def _check_ws_watchdog_wakeup(self, now: datetime) -> bool:
         """WS 实时价逼近持仓 SL/TP 边界时，在防抖保护下提前唤醒标准 REST 看门狗。"""
-        if os.getenv("ASTRA_WS_SIDECAR_ENABLED", "0").strip().lower() not in {"1", "true", "yes", "on"}:
+        if not env_bool("ASTRA_WS_SIDECAR_ENABLED", False):
             return False
         if "protection_watchdog" in self.running:
             return False
@@ -286,11 +289,7 @@ class GatewayScheduler:
             )
             if not ws_prices:
                 return False
-            raw_thresh = os.getenv("ASTRA_WS_WATCHDOG_PROXIMITY_PCT", "0.35").strip()
-            try:
-                thresh = float(raw_thresh) if raw_thresh else 0.35
-            except ValueError:
-                thresh = 0.35
+            thresh = env_float("ASTRA_WS_WATCHDOG_PROXIMITY_PCT", 0.35)
             return bool(check_ws_protection_proximity(trackers, ws_prices, threshold_pct=thresh))
         except Exception:
             return False

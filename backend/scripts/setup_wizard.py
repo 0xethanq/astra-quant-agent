@@ -10,7 +10,10 @@
 from __future__ import annotations
 
 import getpass
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 import secrets
 import shutil
 import string
@@ -18,8 +21,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 ENV_FILE = ROOT / ".env"
 ENV_EXAMPLE = ROOT / "env.example"
+
+from astra_backend.config import env_str
 
 # ANSI Colors
 BOLD = "\033[1m"
@@ -33,8 +40,8 @@ RESET = "\033[0m"
 
 def _setup_lang() -> str:
     """CLI wizard locale: explicit ASTRA_SETUP_LANG, then ASTRA_LOCALE, then LANG."""
-    raw = (os.environ.get("ASTRA_SETUP_LANG")
-           or os.environ.get("ASTRA_LOCALE")
+    raw = (env_str("ASTRA_SETUP_LANG")
+           or env_str("ASTRA_LOCALE")
            or "").strip().lower()
     return "zh" if raw.startswith("zh") else "en"
 
@@ -70,8 +77,8 @@ def ensure_env_exists() -> None:
             shutil.copy(ENV_EXAMPLE, ENV_FILE)
             try:
                 os.chmod(ENV_FILE, 0o600)
-            except Exception:
-                pass
+            except OSError as exc:
+                _logger.debug("Failed to chmod %s: %s", ENV_FILE, exc)
             print(f"{GREEN}" + _t("✓ 已从 env.example 自动创建基础 .env 文件", "✓ Created base .env from env.example") + f"{RESET}")
         else:
             ENV_FILE.touch(mode=0o600)
@@ -259,7 +266,8 @@ def run_wizard(non_interactive: bool = False) -> None:
         if test_llm in ("y", "yes"):
             print(f"{CYAN}" + _t("正在测试大模型网络响应...", "Testing LLM connectivity...") + f"{RESET}")
             try:
-                import urllib.request, time
+                import urllib.request
+                import time
                 req_url = f"{base_url.rstrip('/')}/models"
                 req = urllib.request.Request(req_url, headers={"Authorization": f"Bearer {llm_key}", "User-Agent": "AstraQuant-Setup/1.0"})
                 t0 = time.time()
@@ -372,8 +380,8 @@ def run_wizard(non_interactive: bool = False) -> None:
                         "reasoning_effort": updates.get("LLM_REASONING_EFFORT", "high"),
                     })
                 cfg_file.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to seed llm_models.json during setup_wizard: %s", exc)
 
     print(f"\n{GREEN}{BOLD}" + "=" * 72)
     print("   " + _t("✓ 配置完成！.env 已经成功生成并加固权限 (600)",

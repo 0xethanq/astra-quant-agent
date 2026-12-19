@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 import sys
 import tempfile
 import time
@@ -19,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from astra_backend.config import env_bool
+
 BJ_TZ = _dt.timezone(_dt.timedelta(hours=8))
 PATROL_LATEST_FILENAME = "copilot_patrol_latest.json"
 PATROL_HISTORY_FILENAME = "copilot_patrol_history.json"
@@ -26,10 +31,7 @@ _MAX_HISTORY = 30
 
 
 def _env_bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name, "").strip().lower()
-    if not raw:
-        return default
-    return raw in {"1", "true", "yes", "on"}
+    return env_bool(name, default)
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
@@ -46,8 +48,8 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
         if os.path.exists(tmp):
             try:
                 os.unlink(tmp)
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
 
 def _resolve_data_dir(data_dir: Optional[Path] = None) -> Path:
@@ -325,24 +327,28 @@ def run_copilot_patrol(
                 payload={"status": status, "health_score": health_score, "findings_count": len(findings)},
                 priority=45 if status == "healthy" else 65,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Failed to publish copilot patrol notification: %s", exc)
 
     return report
 
 
 def main() -> int:
     from astra_backend.config import load_dotenv, load_encrypted_secrets
+    from astra_backend.logging_setup import get_stdout_logger
 
     load_dotenv(ROOT / ".env")
     load_encrypted_secrets()
     rep = run_copilot_patrol()
-    print(json.dumps({
-        "enabled": rep.get("enabled"),
-        "status": rep.get("status"),
-        "health_score": rep.get("health_score"),
-        "findings_count": rep.get("findings_count", 0),
-    }, ensure_ascii=False))
+    get_stdout_logger(__name__).info(
+        "%s",
+        json.dumps({
+            "enabled": rep.get("enabled"),
+            "status": rep.get("status"),
+            "health_score": rep.get("health_score"),
+            "findings_count": rep.get("findings_count", 0),
+        }, ensure_ascii=False),
+    )
     return 0
 
 

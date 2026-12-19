@@ -19,9 +19,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
-import os
+import logging
 from pathlib import Path
 from typing import Any
+
+from astra_backend.config import env_snapshot, env_str, is_testing_env
+from astra_backend.logging_setup import get_stdout_logger
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 from astra_backend.file_locks import file_lock
 from astra_backend.policy.io import _atomic_write_json
@@ -115,8 +121,9 @@ def _same_numeric_or_str(a: Any, b: Any) -> bool:
 def _effective_tier_settings(settings_map: Mapping[str, str | None]) -> dict[str, float | int]:
     from scripts.risk_constants import trading_parameter
 
+    snap = env_snapshot()
     merged: dict[str, str | None] = {
-        k: v for k, v in os.environ.items()
+        k: v for k, v in snap.items()
         if k not in settings_map or settings_map[k] is not None
     }
     merged.update({k: v for k, v in settings_map.items() if v is not None})
@@ -171,8 +178,8 @@ def _heal_confidence_tier_thresholds(settings_path: Path) -> dict[str, Any]:
     load_into_environment(settings_path, _TIER_THRESHOLD_KEYS)
     try:
         risk_config.reload_risk_constants()
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to reload risk_constants during tier healing: %s", exc)
     return {"changed": True, "actions": actions}
 
 
@@ -282,7 +289,7 @@ def _reconcile_trading_settings(
             for legacy_key, (retired_vals, target_val) in _LEGACY_RETIRED_TOGGLE_TARGETS.items():
                 cur_eff = updated.get(legacy_key)
                 if cur_eff is None:
-                    cur_eff = os.environ.get(legacy_key)
+                    cur_eff = env_str(legacy_key, "") or None
                 if str(cur_eff or "").strip() in retired_vals:
                     updated[legacy_key] = target_val
                     if legacy_key not in upgraded_keys:
@@ -303,8 +310,9 @@ def _reconcile_trading_settings(
         else:
             # Fresh deployment without trading_settings.json: seed canonical release overrides.
             updated = dict(canonical_str)
-            if os.environ.get("ASTRA_TRADING_PAUSED") is not None:
-                updated["ASTRA_TRADING_PAUSED"] = os.environ["ASTRA_TRADING_PAUSED"]
+            snap = env_snapshot()
+            if "ASTRA_TRADING_PAUSED" in snap:
+                updated["ASTRA_TRADING_PAUSED"] = snap["ASTRA_TRADING_PAUSED"]
             heal_actions = _heal_tier_thresholds_in_map(updated)
             if heal_actions:
                 actions.extend(heal_actions)
@@ -314,8 +322,8 @@ def _reconcile_trading_settings(
     load_into_environment(settings_path, (*RISK_ENV_KEYS, "ASTRA_ORDER_MODE", "ASTRA_TRADING_PAUSED"))
     try:
         risk_config.reload_risk_constants()
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to reload risk_constants during settings reconcile: %s", exc)
     return {"changed": bool(actions), "actions": actions}
 
 
@@ -484,8 +492,8 @@ def _resolve_active_strategy_for_trackers(
             matches = [vid for acc, vid in active_map.items() if str(acc).lower().startswith(prefix)]
             if len(matches) == 1:
                 selected_vid = matches[0]
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Active venue version lookup fallback failed: %s", exc)
 
     if not selected_vid:
         return None, None
@@ -577,10 +585,10 @@ def reconcile_deployed_strategy_release(
     allow_in_tests: bool = False,
 ) -> dict[str, Any]:
     """Ensure a deployed instance runs the shipped strategy release rather than stale volume state."""
-    if os.environ.get("ASTRA_TESTING") == "1" and not allow_in_tests:
+    if is_testing_env() and not allow_in_tests:
         return {"status": "skipped_testing"}
 
-    mode = str(sync_mode or os.environ.get("ASTRA_STRATEGY_RELEASE_SYNC") or "auto").strip().lower()
+    mode = str(sync_mode or env_str("ASTRA_STRATEGY_RELEASE_SYNC") or "auto").strip().lower()
     if mode not in {"auto", "force", "off"}:
         mode = "auto"
     if mode == "off":
@@ -624,9 +632,10 @@ def reconcile_deployed_strategy_release(
                 "applied_at": datetime.now(timezone.utc).isoformat(),
             }
             _atomic_write_json(state_path, record)
-            print(
-                f"[Strategy Release] Healed stale state release={STRATEGY_RELEASE_ID} "
-                f"actions=[{', '.join(healed_actions)}]"
+            _out_log.info(
+                "[Strategy Release] Healed stale state release=%s actions=[%s]",
+                STRATEGY_RELEASE_ID,
+                ", ".join(healed_actions),
             )
             return {"status": "synced", **record}
 
@@ -668,8 +677,11 @@ def reconcile_deployed_strategy_release(
         _atomic_write_json(state_path, record)
 
     summary = ", ".join(actions) if actions else "baseline_verified"
-    print(
-        f"[Strategy Release] Synced release={STRATEGY_RELEASE_ID} "
-        f"prompt_sha={prompt_sha or 'none'} mode={mode} actions=[{summary}]"
+    _out_log.info(
+        "[Strategy Release] Synced release=%s prompt_sha=%s mode=%s actions=[%s]",
+        STRATEGY_RELEASE_ID,
+        prompt_sha or "none",
+        mode,
+        summary,
     )
     return {"status": "synced", **record}

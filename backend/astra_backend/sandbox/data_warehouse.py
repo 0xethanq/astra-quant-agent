@@ -7,6 +7,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from astra_backend.sqlite_kit import open_sqlite
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / "data"
 DEFAULT_DB_PATH = DATA_DIR / "candle_warehouse.db"
@@ -22,13 +24,9 @@ class CandleWarehouse:
 
     @contextmanager
     def _get_conn(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), timeout=15.0)
-        conn.row_factory = sqlite3.Row
-        try:
+        with open_sqlite(self.db_path, timeout=15.0, wal=False, foreign_keys=False) as conn:
             with conn:
                 yield conn
-        finally:
-            conn.close()
 
     def _init_schema(self) -> None:
         with self._get_conn() as conn:
@@ -120,7 +118,8 @@ class CandleWarehouse:
             )
             for col_name, col_def in migrations:
                 if col_name not in existing_cols:
-                    conn.execute(f"ALTER TABLE llm_replay_cache ADD COLUMN {col_name} {col_def}")
+                    alter_sql = f"ALTER TABLE llm_replay_cache ADD COLUMN {col_name} {col_def}"
+                    conn.execute(alter_sql)
 
     def ingest_candles(self, venue: str, symbol: str, bar: str, rows: List[List[Any]]) -> int:
         """Upsert a list of candles [[ts_ms, open, high, low, close, volume], ...] idempotently."""

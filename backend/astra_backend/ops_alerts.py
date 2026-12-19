@@ -7,11 +7,12 @@ deduplicated firing & recovery notifications across all 6 configured channels.
 from __future__ import annotations
 
 import json
-import os
+import logging
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from astra_backend.config import env_bool, env_float
 from astra_backend.metrics import build_snapshot
 
 OPS_ALERTS_STATE_KEY = "ops.alerts.state"
@@ -24,21 +25,11 @@ DEFAULT_WS_STALE_SECONDS = 120.0
 
 
 def _env_float(name: str, default: float) -> float:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = float(raw)
-        return val if val == val else default
-    except ValueError:
-        return default
+    return env_float(name, default)
 
 
 def _env_bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name, "").strip().lower()
-    if not raw:
-        return default
-    return raw in {"1", "true", "yes", "on"}
+    return env_bool(name, default)
 
 
 def _num(val: Any) -> Optional[float]:
@@ -241,8 +232,8 @@ def _save_alert_state(store: Any, state: Dict[str, Dict[str, Any]]) -> None:
         return
     try:
         store.set_state(OPS_ALERTS_STATE_KEY, json.dumps(state, ensure_ascii=False))
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to persist ops alerts state: %s", exc)
 
 
 def run_ops_alert_evaluation(

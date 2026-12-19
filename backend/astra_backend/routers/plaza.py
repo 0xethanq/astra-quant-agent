@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from typing import Any, Dict
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Header
+from pydantic import BaseModel, ConfigDict, Field
 
 from astra_backend.config import refresh_settings
 from astra_backend.dependencies import require_admin_header
@@ -18,6 +18,8 @@ router = APIRouter(tags=["plaza"])
 
 
 class PlazaSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool | None = None
     nickname: str | None = Field(default=None, max_length=40)
     show_performance: bool | None = None

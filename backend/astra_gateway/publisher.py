@@ -1,16 +1,16 @@
 """Public publisher API for strategy and scheduler processes."""
 from __future__ import annotations
-import os
 import sys
 from pathlib import Path
 from typing import Any
 
+from astra_backend.config import env_path, env_str, resolve_db_path
 from astra_backend.notifications import enabled_channels
 from astra_gateway.events import GatewayEvent
 from astra_gateway.store import GatewayStore
 
 ROOT = Path(__file__).resolve().parents[1]
-DB_PATH = Path(os.environ.get("ASTRA_GATEWAY_DB") or (ROOT / "data" / "astra_gateway.db"))
+DB_PATH = resolve_db_path("ASTRA_GATEWAY_DB", "astra_gateway.db", root=ROOT)
 
 
 def publish(
@@ -23,11 +23,11 @@ def publish(
 ) -> str:
     # Test suite isolation: if running under unittest/pytest and no explicit test DB is set,
     # never leak mock/fixture events into the production gateway queue.
-    if not os.environ.get("ASTRA_GATEWAY_DB") and ("unittest" in sys.modules or "pytest" in sys.modules):
-        if not os.environ.get("ASTRA_ALLOW_TEST_PUBLISH"):
+    if not env_str("ASTRA_GATEWAY_DB") and ("unittest" in sys.modules or "pytest" in sys.modules):
+        if not env_str("ASTRA_ALLOW_TEST_PUBLISH"):
             return "test-noop"
 
-    db_path = Path(os.environ.get("ASTRA_GATEWAY_DB") or DB_PATH)
+    db_path = env_path("ASTRA_GATEWAY_DB", DB_PATH)
     event = GatewayEvent(event_type=event_type, title=title, message=message, payload=payload or {}, priority=priority)
     targets = enabled_channels() if channels is None else channels
     return GatewayStore(db_path).publish(event, targets)

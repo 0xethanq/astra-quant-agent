@@ -25,6 +25,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Tuple
+import logging
+_logger = logging.getLogger(__name__)
 
 try:
     import fcntl
@@ -134,8 +136,8 @@ class NonBlockingFileLock:
         os.write(self._fd, text.encode("utf-8"))
         try:
             os.fsync(self._fd)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     def release(self) -> None:
         fd = self._fd
@@ -144,12 +146,12 @@ class NonBlockingFileLock:
             return
         try:
             _unlock_fd(fd)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         try:
             os.close(fd)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     def __enter__(self) -> "NonBlockingFileLock":
         return self
@@ -211,14 +213,14 @@ def file_lock(target_file: str | os.PathLike[str]) -> Iterator[None]:
             finally:
                 try:
                     _unlock_fd(fd)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         finally:
             held.pop(key, None)
             try:
                 os.close(fd)
-            except OSError:
-                pass
+            except OSError as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
 
 def lock_is_held(target_file: str | os.PathLike[str]) -> bool:

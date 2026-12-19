@@ -87,8 +87,9 @@ class SchemaAndRouterWiringTest(unittest.TestCase):
         self.assertIsNone(field.default, "默认必须是 None（留空不覆盖）")
 
     def test_router_calls_the_baseline_writer(self):
-        src = (BACKEND / "astra_backend" / "routers" / "system.py").read_text(encoding="utf-8")
-        self.assertIn("update_initial_capital(float(payload.initial_capital))", src)
+        src = (BACKEND / "astra_backend" / "routers" / "system" / "config_routes.py").read_text(encoding="utf-8")
+        self.assertIn("update_initial_capital", src)
+        self.assertIn("float(payload.initial_capital)", src)
 
 
 if __name__ == "__main__":

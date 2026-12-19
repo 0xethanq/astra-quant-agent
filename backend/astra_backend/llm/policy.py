@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-import os
+from astra_backend.config import env_float
 
 # ── LLM 韧性（重试 / 回退）默认值 ──
 # request_attempts：单次调用中每个模型的最大请求次数（含首次），后台可调 1~10。
@@ -17,7 +17,7 @@ MAX_REQUEST_ATTEMPTS = 10
 MAX_FALLBACK_MODELS = 5
 # 整条模型链的总等待软预算（只在新一次尝试发起前检查，不切断进行中的请求）；
 # 必须低于网关 trader 任务 840s 超时，避免整轮推演被调度器硬杀。
-FAILOVER_MAX_TOTAL_WAIT = float(os.getenv("LLM_FAILOVER_MAX_WAIT_SECONDS", "600"))
+FAILOVER_MAX_TOTAL_WAIT = env_float("LLM_FAILOVER_MAX_WAIT_SECONDS", 600.0)
 SUPPORTED_API_FORMATS = [
     {"id": "openai_chat", "name": "OpenAI Chat (/chat/completions)", "desc": "标准 ChatML 对话格式，兼容 OpenAI/Gemini/DeepSeek/主流中继"},
     {"id": "openai_responses", "name": "OpenAI Responses (/responses)", "desc": "OpenAI 专属 Responses API 结构化接口"},

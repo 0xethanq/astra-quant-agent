@@ -5,6 +5,10 @@ import subprocess
 import sys
 from typing import Any, Optional
 
+from astra_backend.logging_setup import get_stdout_logger
+
+_out_log = get_stdout_logger(__name__)
+
 
 def run_script(script: Any, *, timeout: int = 20, label: Optional[str] = None,
                env: Optional[dict] = None) -> subprocess.CompletedProcess:
@@ -13,5 +17,5 @@ def run_script(script: Any, *, timeout: int = 20, label: Optional[str] = None,
                         capture_output=True, text=True, timeout=timeout, env=env)
     if cp.returncode != 0:
         err = (cp.stderr or cp.stdout or "").strip().replace("\n", " / ")[:200]
-        print(f"[spawn] {label or script} 退出码 {cp.returncode}：{err or '无输出'}")
+        _out_log.warning("[spawn] %s 退出码 %s：%s", label or script, cp.returncode, err or "无输出")
     return cp

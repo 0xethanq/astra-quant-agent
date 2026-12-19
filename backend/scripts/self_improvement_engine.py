@@ -9,6 +9,9 @@ asymmetric Kelly bet-sizing, and LLM cognitive post-mortem lessons.
 import os
 import sys
 import json
+import logging
+
+_logger = logging.getLogger(__name__)
 import time
 import datetime
 import urllib.request
@@ -24,9 +27,22 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 try:
-    from astra_backend.config import settings as standalone_settings
+    from astra_backend.config import env_float, env_str, settings as standalone_settings
 except ImportError:
     standalone_settings = None
+
+    def env_str(key: str, default: str = "") -> str:
+        raw = os.environ.get(key)
+        return str(raw) if raw is not None else default
+
+    def env_float(key: str, default: float = 0.0) -> float:
+        raw = os.environ.get(key)
+        if raw is None or not str(raw).strip():
+            return default
+        try:
+            return float(str(raw).strip())
+        except (TypeError, ValueError):
+            return default
 
 WORKSPACE_DIR = PROJECT_ROOT
 DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
@@ -41,13 +57,6 @@ EVOLUTION_LAST_PROMPT_FILE = os.path.join(DATA_DIR, "self_improvement_last_promp
 LOG_FILE = os.path.join(LOGS_DIR, "self_improvement.log")
 EVOLUTION_LOCK_FILE = os.path.join(DATA_DIR, ".self_improvement.lock")
 
-from astra_backend.time_utils import (
-    get_business_timezone,
-    get_business_timezone_name,
-    parse_beijing,
-    parse_instant,
-    timezone_offset_label,
-)
 from astra_backend.version import __version__
 from scripts.instrument_pool import load_instruments
 from scripts.prompt_library import active_profile, apply_module_layout
@@ -59,13 +68,34 @@ from astra_gateway.telemetry import ModelCallTelemetry
 # ⚠️ 注意：`SNAPSHOT_MAX_STALE_SECONDS` / `SIDE_ALIASES` **留在本文件** ——
 # 它们属于 join 侧（`_match_snapshot`），不属于可观测性判定。
 from scripts.evolution.memory_review import apply_memory_review
+from scripts.evolution.cohort import (  # noqa: E402,F401
+    DETERMINISTIC_MIN_SAMPLE,
+    MIN_LLM_LESSON_SAMPLE,
+    _DETERMINISTIC_PREFIX,
+    archive_and_reset_poisoned_evolution_state_impl as _cohort_archive_reset,
+    coerce_display_str as _coerce_display_str,
+    derive_deterministic_insights_impl as _cohort_derive_insights,
+    filter_lessons_by_observable_cohort_impl as _cohort_filter_lessons,
+    time_stop_hours_default as _time_stop_hours_default,
+)
+from scripts.evolution.llm_review import (  # noqa: E402
+    call_llm_evolution_review_impl as _llm_call_review,
+    clear_model_cooldown_impl as _llm_clear_cooldown,
+    compose_evolution_prompts_impl as _llm_compose_prompts,
+    compute_multi_dimensional_breakdown_impl as _llm_breakdown,
+    load_model_cooldowns_impl as _llm_load_cooldowns,
+    note_model_billing_failure_impl as _llm_note_billing_failure,
+)
 from scripts.evolution.review_context import (
-    build_host_constitution,
     normalize_asset_multipliers,
     parse_review_json,
-    summarize_closed_trades,
 )
 from scripts.evolution.report import build_evolution_report
+from scripts.evolution.ledger_join import (  # noqa: E402
+    load_closed_trades_impl as _lj_load_closed_trades,
+    load_signal_journal_impl as _lj_load_signal_journal,
+    match_snapshot_impl as _lj_match_snapshot,
+)
 from scripts.evolution.observability import (  # noqa: E402,F401
     DYNAMICS_FIELDS,
     DYNAMICS_OBSERVED_MIN,
@@ -121,21 +151,26 @@ def single_evolution_cycle(func):
 
 def _log_file() -> str:
     """在调用期解析日志路径，支持通过 `ASTRA_SELF_IMPROVEMENT_LOG` 环境变量覆盖默认位置。"""
-    return os.environ.get("ASTRA_SELF_IMPROVEMENT_LOG") or LOG_FILE
+    return env_str("ASTRA_SELF_IMPROVEMENT_LOG") or LOG_FILE
+
+
+from astra_backend.logging_setup import get_stdout_logger
+
+_out_log = get_stdout_logger(__name__)
 
 
 def log_msg(msg: str):
     tz_bj = datetime.timezone(datetime.timedelta(hours=8))
     timestamp = datetime.datetime.now(tz_bj).strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{timestamp}] {msg}"
-    print(line)
+    _out_log.info("%s", line)
     try:
         target = _log_file()
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "a", encoding="utf-8") as f:
             f.write(line + "\n")
-    except Exception:
-        pass
+    except OSError as exc:
+        _logger.debug("Failed to append self_improvement log %s: %s", target, exc)
 
 def get_cpa_client_config() -> Tuple[str, str]:
     return _get_cpa_client_config(standalone_settings)
@@ -190,95 +225,48 @@ EVOLUTION_MODEL_COOLDOWN_FILE = os.path.join(DATA_DIR, "evolution_model_cooldown
 
 def _cooldown_file() -> str:
     """在调用时解析冷却文件路径，支持测试环境变量重定向。"""
-    return os.environ.get("ASTRA_EVOLUTION_MODEL_COOLDOWN_FILE") or EVOLUTION_MODEL_COOLDOWN_FILE
+    return env_str("ASTRA_EVOLUTION_MODEL_COOLDOWN_FILE") or EVOLUTION_MODEL_COOLDOWN_FILE
 #: 默认冷却 60 分钟：足够覆盖同一轮调度与相邻周期，又短于下一次 6 小时复盘。
 EVOLUTION_MODEL_COOLDOWN_SECONDS = 3600.0
 
 
 def _cooldown_window_seconds() -> float:
     """冷却窗口（秒）。`ASTRA_EVOLUTION_MODEL_COOLDOWN_SECONDS` 可覆盖（测试与运维用）。"""
-    raw = os.environ.get("ASTRA_EVOLUTION_MODEL_COOLDOWN_SECONDS")
-    if raw is None or str(raw).strip() == "":
-        return EVOLUTION_MODEL_COOLDOWN_SECONDS
-    try:
-        return max(0.0, float(raw))
-    except (TypeError, ValueError):
-        return EVOLUTION_MODEL_COOLDOWN_SECONDS
+    val = env_float("ASTRA_EVOLUTION_MODEL_COOLDOWN_SECONDS", EVOLUTION_MODEL_COOLDOWN_SECONDS)
+    return max(0.0, val)
 
 
 def load_model_cooldowns(now: Optional[float] = None) -> Dict[str, float]:
-    """读取冷却表 `{model_id: 到期时间戳}`，**顺带剔除已过期项**。
-
-    读不到/损坏一律当"无冷却"（绝不因为一个状态文件坏掉就停掉整条回退链）。
-    """
-    current = time.time() if now is None else float(now)
-    try:
-        with open(_cooldown_file(), "r", encoding="utf-8") as f:
-            raw = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    entries = raw.get("cooldowns") if isinstance(raw, dict) else None
-    if not isinstance(entries, dict):
-        return {}
-    out: Dict[str, float] = {}
-    for model_id, until in entries.items():
-        try:
-            until_f = float(until)
-        except (TypeError, ValueError):
-            continue
-        if str(model_id).strip() and until_f > current:
-            out[str(model_id)] = until_f
-    return out
+    """读取冷却表 `{model_id: 到期时间戳}`，顺带剔除已过期项。"""
+    return _llm_load_cooldowns(cooldown_file=_cooldown_file(), now=now, logger=_logger)
 
 
 def model_in_cooldown(model_id: str, now: Optional[float] = None) -> bool:
-    """该模型是否仍在"计费/鉴权不可用"冷却窗口内。"""
+    """该模型是否仍在“计费/鉴权不可用”冷却窗口内。"""
     return str(model_id or "").strip() in load_model_cooldowns(now)
 
 
 def note_model_billing_failure(model_id: str, reason: str = "", now: Optional[float] = None) -> float:
-    """记一次"计费/鉴权不可用"，返回冷却到期时间戳；返回 0 表示没记成。
-
-    只在**真的**判定为 `billing` 类失败时调用（由 `classify_evolution_llm_error` 决定）。
-    """
-    model_id = str(model_id or "").strip()
-    if not model_id:
-        return 0.0
-    current = time.time() if now is None else float(now)
-    window = _cooldown_window_seconds()
-    if window <= 0:
-        return 0.0
-    until = current + window
-    cooldowns = load_model_cooldowns(current)
-    cooldowns[model_id] = until
-    try:
-        atomic_write_json(_cooldown_file(), {
-            "cooldowns": cooldowns,
-            "updated_at": current,
-            "last_reason": f"{model_id}: {str(reason or '')[:200]}",
-        })
-    except OSError:
-        return 0.0
-    return until
+    """记一次“计费/鉴权不可用”，返回冷却到期时间戳；返回 0 表示没记成。"""
+    return _llm_note_billing_failure(
+        model_id,
+        reason,
+        now,
+        cooldown_file=_cooldown_file(),
+        window=_cooldown_window_seconds(),
+        load_cooldowns_fn=load_model_cooldowns,
+        atomic_write_json_fn=atomic_write_json,
+    )
 
 
 def clear_model_cooldown(model_id: str) -> bool:
-    """解除某模型的冷却（某次调用成功、或真机探针通过时调用）。返回是否真的清掉了。"""
-    model_id = str(model_id or "").strip()
-    if not model_id:
-        return False
-    cooldowns = load_model_cooldowns()
-    if model_id not in cooldowns:
-        return False
-    cooldowns.pop(model_id, None)
-    try:
-        atomic_write_json(_cooldown_file(), {
-            "cooldowns": cooldowns, "updated_at": time.time(),
-            "last_reason": f"{model_id}: cleared",
-        })
-    except OSError:
-        return False
-    return True
+    """解除某模型的冷却，返回是否真的清掉了。"""
+    return _llm_clear_cooldown(
+        model_id,
+        cooldown_file=_cooldown_file(),
+        load_cooldowns_fn=load_model_cooldowns,
+        atomic_write_json_fn=atomic_write_json,
+    )
 
 
 def _evolution_fallback_candidates() -> List[str]:
@@ -303,7 +291,6 @@ def _evolution_fallback_candidates() -> List[str]:
         for mid in same_gw + other_gw:
             if mid not in seen:
                 seen.append(mid)
-        # 跳过处于计费/鉴权冷却窗口内的候选模型（冷却到期后自动恢复）
         cooled = load_model_cooldowns()
         if cooled:
             kept: List[str] = []
@@ -327,177 +314,41 @@ def evolution_fallback_model() -> Optional[str]:
 
 
 def evolution_fallback_models(limit: int = 2) -> List[str]:
-    """回退候选列表（同网关优先，去重），最多 `limit` 个。
-
-    `limit` 默认 2：一个欠费/无鉴权的候选不该吃掉全部回退机会。
-    """
+    """回退候选列表（同网关优先，去重），最多 `limit` 个。"""
     return _evolution_fallback_candidates()[:max(1, int(limit))]
 
 
 def load_signal_journal():
     """读取开仓时刻的数理快照日志，按标的分组，供平仓台账 join 真实因果证据。"""
-    journal_file = os.path.join(DATA_DIR, "signal_journal.json")
-    by_inst = {}
-    if not os.path.exists(journal_file):
-        return by_inst
-    try:
-        with open(journal_file, "r", encoding="utf-8") as f:
-            for rec in json.load(f):
-                inst = str(rec.get("name") or rec.get("inst") or "")
-                if inst:
-                    by_inst.setdefault(inst, []).append(rec)
-    except Exception as e:
-        log_msg(f"读取 signal_journal 异常: {e}")
-    return by_inst
+    return _lj_load_signal_journal(data_dir=DATA_DIR, log_msg_fn=log_msg)
 
 
 def _match_snapshot(journal_by_inst, inst, open_time, side=None):
-    """按方向与开仓时间容差 `[open_dt - 6h, open_dt + 20min]` 匹配开仓时刻快照（禁止匹配远期或过期快照）。"""
-    candidates = journal_by_inst.get(inst) or []
-    open_dt = _parse_bj(open_time)
-    if not candidates or open_dt is None:
-        return None
-    wanted_side = SIDE_ALIASES.get(str(side or "").strip())
-    best_diff, best_rec = None, None
-    for rec in candidates:
-        rec_side = SIDE_ALIASES.get(str(rec.get("side") or "").strip())
-        if wanted_side and rec_side and rec_side != wanted_side:
-            continue
-        rec_dt = _parse_bj(rec.get("entryTime"))
-        if rec_dt is None:
-            continue
-        delta_sec = (rec_dt - open_dt).total_seconds()
-        if delta_sec < -SNAPSHOT_MAX_STALE_SECONDS or delta_sec > SNAPSHOT_MAX_POST_FILL_LAG_SECONDS:
-            continue
-        abs_diff = abs(delta_sec)
-        if best_diff is None or abs_diff < best_diff:
-            best_diff, best_rec = abs_diff, rec
-    return (best_rec or {}).get("snapshot")
+    """按方向与开仓时间容差 `[open_dt - 6h, open_dt + 20min]` 匹配开仓时刻快照。"""
+    return _lj_match_snapshot(
+        journal_by_inst,
+        inst,
+        open_time,
+        side,
+        side_aliases=SIDE_ALIASES,
+        max_stale_seconds=SNAPSHOT_MAX_STALE_SECONDS,
+        max_post_fill_lag_seconds=SNAPSHOT_MAX_POST_FILL_LAG_SECONDS,
+    )
 
 
 def load_closed_trades(start_time_override: str | None = None):
-    account_init_file = os.path.join(DATA_DIR, "account_initial_state.json")
-    reset_time_str = "1970-01-01 00:00:00"
-    evo_start_str = os.getenv("ASTRA_EVOLUTION_START_TIME", "").strip()
-    if os.path.exists(account_init_file):
-        try:
-            with open(account_init_file, "r", encoding="utf-8") as f:
-                acc_init = json.load(f)
-                reset_time_str = str(acc_init.get("reset_time") or "1970-01-01 00:00:00")
-                if not evo_start_str:
-                    evo_start_str = str(acc_init.get("evolution_start_time") or "").strip()
-        except Exception:
-            pass
-
-    # 确定自进化复盘起始时间（过滤更早的人工历史交易，杜绝远古历史单污染自进化）：
-    # 显式入参 > 环境变量 ASTRA_EVOLUTION_START_TIME > account_initial_state.json evolution_start_time > reset_time > 默认 2026-09-01 00:00:00
-    _reset_dt = parse_instant(reset_time_str)
-    _floor_dt = parse_instant("2026-01-01 00:00:00")
-    _reset_after_floor = (
-        (_reset_dt > _floor_dt) if (_reset_dt is not None and _floor_dt is not None)
-        else (reset_time_str > "2026-01-01 00:00:00")
+    """加载进化窗口内归属当前交易所且属于监控池的已平仓交易并关联开仓快照。"""
+    return _lj_load_closed_trades(
+        start_time_override,
+        data_dir=DATA_DIR,
+        ledger_json_file=LEDGER_JSON_FILE,
+        target_instruments=TARGET_INSTRUMENTS,
+        load_signal_journal_fn=load_signal_journal,
+        match_snapshot_fn=_match_snapshot,
+        log_msg_fn=log_msg,
+        logger=_logger,
     )
-    effective_start = (
-        start_time_override
-        or evo_start_str
-        or (reset_time_str if _reset_after_floor else "2026-09-01 00:00:00")
-    ).strip()
-    if len(effective_start) == 10:
-        effective_start = f"{effective_start} 00:00:00"
-    _eff_dt = parse_instant(effective_start)
 
-    from astra_backend.editions import active_venue
-    expected_venue = active_venue("okx").lower()
-
-    journal_by_inst = load_signal_journal()
-    closed_trades = []
-    if os.path.exists(LEDGER_JSON_FILE):
-        try:
-            with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
-                t_list = json.load(f)
-                for t in t_list:
-                    if t.get("status") == "holding":
-                        continue
-
-                    # 按当前版本过滤本所订单（防止跨版本历史残留数据混入复盘）
-                    venue = str(t.get("venue") or t.get("exchange") or expected_venue).lower()
-                    if venue != expected_venue:
-                        continue
-                    
-                    c_time = str(t.get("close_time") or t.get("time") or "")
-                    o_time = str(t.get("open_time") or "")
-                    # 时间过滤器：若平仓或开仓早于自进化起始时间，则不纳入复盘
-                    check_time = c_time or o_time
-                    _check_dt = parse_instant(check_time)
-                    if _check_dt is not None and _eff_dt is not None:
-                        if _check_dt < _eff_dt:
-                            continue
-                    elif check_time and check_time < effective_start:
-                        continue
-
-                    inst = str(t.get("inst") or t.get("name") or "OTHER")
-                    if inst not in TARGET_INSTRUMENTS:
-                        continue
-                    pnl = float(t.get("pnl", 0.0) or 0.0)
-                    gross = float(t.get("gross_pnl", pnl) or pnl)
-                    fee = abs(float(t.get("fee", 0.0) or 0.0))
-                    strat = str(t.get("strategy") or "⚡ 趋势")
-                    if strat == "⚡ 阻力高空":
-                        strat = "⚡ 阻力抛压空"
-                    reason = str(t.get("exit_reason") or t.get("remark") or "")
-
-                    # 证据优先级：优先采用台账内嵌 entry_snapshot，其次按时间窗匹配开仓快照
-                    raw_side = str(t.get("side") or t.get("direction") or "")
-                    snap = (t.get("entry_snapshot")
-                            or t.get("signal_snapshot")
-                            or _match_snapshot(journal_by_inst, inst, t.get("open_time"), raw_side))
-                    observability = classify_snapshot_observability(snap)
-                    raw_hold_min = t.get("hold_minutes")
-                    if raw_hold_min is None and t.get("duration_seconds") is not None:
-                        try:
-                            raw_hold_min = round(float(t["duration_seconds"]) / 60.0, 2)
-                        except (TypeError, ValueError):
-                            raw_hold_min = None
-                    if raw_hold_min is None and o_time and c_time:
-                        _o_dt = parse_instant(o_time)
-                        _c_dt = parse_instant(c_time)
-                        if _o_dt is not None and _c_dt is not None and _c_dt >= _o_dt:
-                            raw_hold_min = round((_c_dt - _o_dt).total_seconds() / 60.0, 2)
-
-                    closed_trades.append({
-                        "venue": venue,
-                        "inst": inst,
-                        "side": raw_side,
-                        "time": c_time,
-                        "open_time": t.get("open_time", ""),
-                        "strategy": strat,
-                        "margin": t.get("margin", "--"),
-                        "gross_pnl": round(gross, 2),
-                        "fee": round(fee, 2),
-                        "net_pnl": round(pnl, 2),
-                        "exit_reason": reason,
-                        "snapshot_observability": observability,
-                        "entry_snapshot": prune_snapshot(snap),
-                        # 离场证据与决策来源字段
-                        "exit_cause": str(t.get("exit_cause") or ""),
-                        "exit_reason_source": str(t.get("exit_reason_source") or ""),
-                        "open_px": t.get("open_px"),
-                        "close_px": t.get("close_px"),
-                        "entry_px": t.get("entry_px"),
-                        "initial_stop_px": t.get("initial_stop_px"),
-                        "hold_minutes": raw_hold_min,
-                        "exit_efficiency_pct": t.get("exit_efficiency_pct"),
-                        "mfe_pct": t.get("mfe_pct"),
-                        "mae_pct": t.get("mae_pct"),
-                        "mfe_r": t.get("mfe_r"),
-                        "mae_r": t.get("mae_r"),
-                        "decision_source": str(t.get("decision_source") or ""),
-                        "adopted_role": t.get("adopted_role"),
-                    })
-        except Exception as e:
-            log_msg(f"读取交易台账异常: {e}")
-
-    return closed_trades
 
 # 自进化系统提示词正文由 data/prompt_library.json 维护；代码侧仅保留空基座并由宿主追加宪章约束
 EVOLUTION_SYSTEM_PROMPT = ""
@@ -532,8 +383,8 @@ def merge_lesson_texts(change_status: str, proposed_texts: List[str],
     def _text(lesson):
         return _coerce_display_str(lesson.get("rule_text") or "")
 
-    enabled = [l for l in (existing_lessons or []) if isinstance(l, dict) and l.get("enabled")]
-    existing_texts = [t for t in (_text(l) for l in enabled) if t]
+    enabled = [lesson for lesson in (existing_lessons or []) if isinstance(lesson, dict) and lesson.get("enabled")]
+    existing_texts = [t for t in (_text(lesson) for lesson in enabled) if t]
 
     final: List[str] = []
     for p in proposed_texts or []:
@@ -546,368 +397,53 @@ def merge_lesson_texts(change_status: str, proposed_texts: List[str],
 
 
 def _compute_multi_dimensional_breakdown(closed_trades: List[Dict[str, Any]]) -> str:
-    """计算多维战绩归因矩阵（标的、多空方向、出场形态、持仓时长与手续费磨损）。"""
-    if not closed_trades:
-        return "暂无平仓样本"
-
-    sym_stats: Dict[str, Dict[str, Any]] = {}
-    dir_stats = {"long": {"count": 0, "wins": 0, "pnl": 0.0}, "short": {"count": 0, "wins": 0, "pnl": 0.0}}
-    exit_reasons: Dict[str, int] = {}
-    gross_win = 0.0
-    total_fee = 0.0
-
-    for t in closed_trades:
-        # load_closed_trades 产出的条目以 inst 为主标字段，回退兼容 symbol/instId
-        sym = str(t.get("inst") or t.get("symbol") or t.get("instId") or "UNKNOWN")
-        side = str(t.get("side") or "").lower()
-        d_key = "short" if ("short" in side or "空" in side) else "long"
-        pnl = float(t.get("net_pnl") or 0.0)
-        fee = float(t.get("fee") or 0.0)
-        total_fee += fee
-        if pnl > 0:
-            gross_win += pnl
-
-        if sym not in sym_stats:
-            sym_stats[sym] = {"count": 0, "wins": 0, "pnl": 0.0}
-        sym_stats[sym]["count"] += 1
-        sym_stats[sym]["pnl"] += pnl
-        if pnl > 0:
-            sym_stats[sym]["wins"] += 1
-
-        dir_stats[d_key]["count"] += 1
-        dir_stats[d_key]["pnl"] += pnl
-        if pnl > 0:
-            dir_stats[d_key]["wins"] += 1
-
-        reason = str(t.get("exit_reason") or t.get("reason") or "常规平仓")
-        r_type = "止盈达成" if any(k in reason for k in ("止盈", "TP", "tp", "take_profit")) else (
-            "止损触发" if any(k in reason for k in ("止损", "SL", "sl", "stop_loss")) else (
-                "移动棘轮锁利" if any(k in reason for k in ("棘轮", "保本", "ratchet")) else "其他/主动结清"
-            )
-        )
-        exit_reasons[r_type] = exit_reasons.get(r_type, 0) + 1
-
-    lines = ["【多维量化战绩透视矩阵】:"]
-    lines.append("- 标的胜负与净盈亏分布:")
-    for sym, st in sorted(sym_stats.items(), key=lambda x: x[1]["pnl"], reverse=True):
-        cnt = st["count"]
-        w = st["wins"]
-        wr = round(w / cnt * 100, 1) if cnt > 0 else 0.0
-        lines.append(f"  • {sym}: {cnt}笔 (胜{w}/负{cnt-w} | 胜率 {wr}% | 净利 {st['pnl']:+.2f} USDT)")
-
-    l_cnt, s_cnt = dir_stats["long"]["count"], dir_stats["short"]["count"]
-    l_wr = round(dir_stats["long"]["wins"] / l_cnt * 100, 1) if l_cnt > 0 else 0.0
-    s_wr = round(dir_stats["short"]["wins"] / s_cnt * 100, 1) if s_cnt > 0 else 0.0
-    lines.append(f"- 多空方向偏向: 多头 {l_cnt}笔 (胜率 {l_wr}% | 净利 {dir_stats['long']['pnl']:+.2f} U) | 空头 {s_cnt}笔 (胜率 {s_wr}% | 净利 {dir_stats['short']['pnl']:+.2f} U)")
-
-    r_parts = [f"{k}: {v}笔" for k, v in sorted(exit_reasons.items(), key=lambda x: x[1], reverse=True)]
-    lines.append(f"- 出场形态分布: {', '.join(r_parts)}")
-
-    fee_pct = round(total_fee / gross_win * 100, 1) if gross_win > 0 else 0.0
-    lines.append(f"- 交易摩擦成本: 累计手续费 {total_fee:.2f} U (占毛利 {fee_pct}%)")
-
-    try:
-        mults_path = os.path.join(DATA_DIR, "asset_multipliers.json")
-        if os.path.exists(mults_path):
-            with open(mults_path, "r", encoding="utf-8") as f:
-                cur_m = json.load(f).get("multipliers", {})
-                if cur_m:
-                    m_str = ", ".join(f"{k}: {v:.2f}x" for k, v in cur_m.items())
-                    lines.append(f"- 当前标的自适应权重: {m_str}")
-    except Exception:
-        pass
-
-    return "\n".join(lines)
+    """计算多维战绩归因矩阵（委托 `scripts/evolution/llm_review.py`）。"""
+    return _llm_breakdown(closed_trades, data_dir=DATA_DIR, logger=_logger)
 
 
-def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memory_md: str = "", timestamp_str: str = "") -> Tuple[str, str, str, Dict[str, int]]:
-    """组装自进化 System/User 提示词，并前置注入宿主确定性数理快照可观测性审计与多维战绩矩阵。
-
-    返回 (system, user, now_bj_str, snapshot_audit)。审计由宿主统计而非模型自数
-    null，从结构上杜绝「表面有快照、实际全空值」诱发的倒推伪造。
-    """
-    _tz = get_business_timezone()
-    _tz_name = get_business_timezone_name()
-    _now_dt = datetime.datetime.now(_tz)
-    _tz_lbl = f"UTC{timezone_offset_label(_now_dt, _tz_name)}"
-    now_bj_str = timestamp_str or _now_dt.strftime(f"%Y-%m-%d %H:%M:%S ({_tz_lbl})")
-
-    (total, wins, losses, win_rate, total_net, total_fees, snapshot_audit, observability_brief) = summarize_closed_trades(
-        audit_snapshot_observability=audit_snapshot_observability,
-        closed_trades=closed_trades,
-        render_observability_brief=render_observability_brief    )
-
-    from astra_backend.editions import active_venue
-    default_venue_label = active_venue("okx").upper()
-    v_counts: Dict[str, int] = {}
-    for t in closed_trades:
-        v = str(t.get("venue") or default_venue_label).upper()
-        v_counts[v] = v_counts.get(v, 0) + 1
-    v_summary = ", ".join(f"{v}: {c}笔" for v, c in sorted(v_counts.items())) if v_counts else "无"
-
-    memory_context = f"""======================= 【当前系统已有的历史长期记忆库】 =======================
-{existing_memory_md.strip()}
-""" if existing_memory_md.strip() else "当前长期记忆库为空 (系统初始冷启动状态)"
-
-    breakdown_text = _compute_multi_dimensional_breakdown(closed_trades)
-    exit_quality_brief = ""
-    try:
-        from scripts.evolution.exit_quality import analyze_exit_quality, render_exit_quality_brief
-        _eq_analysis = analyze_exit_quality(closed_trades=closed_trades)
-        if isinstance(_eq_analysis, dict) and int(_eq_analysis.get("evidence_rows") or 0) > 0:
-            exit_quality_brief = render_exit_quality_brief(_eq_analysis)
-    except Exception:
-        exit_quality_brief = ""
-
-    prompt = f"""======================= 【当前认知复盘基准时间】 =======================
-【复盘基准时间】: {now_bj_str}
-
-{memory_context}
-
-======================= 【AstraQuant 加密量化实盘战绩与历史交易台账】 =======================
-【统计汇总】:
-- 总平仓笔数: {total} 笔 (胜 {len(wins)} / 负 {len(losses)} | 胜率: {win_rate}%)
-- 跨交易所分布: {v_summary}
-- 累计净盈亏: {total_net:+.2f} USDT | 累计手续费消耗: {total_fees:.2f} USDT
-- 当前聚焦标的池: {TARGET_INSTRUMENTS}
-
-{breakdown_text}
-{("\n【离场质量与盈利回吐分析】:\n" + exit_quality_brief + "\n") if exit_quality_brief else ""}
-
-【逐笔历史交易明细 (按时间排序)】:
-{json.dumps(closed_trades, indent=2, ensure_ascii=False)}
-
-【复盘与长期记忆进化任务】:
-请严格基于可观测台账证据与透视矩阵复盘。以宿主注入的「数理快照可观测性审计」为准：对 PRICE_ONLY / NONE 的交易不得输出任何数理因果，只能标注“数理快照不可观测”。证据不足时使用 NO_CHANGE，不得强行生成新规律。输出标准 JSON：
-{{
-  "change_status": "NO_CHANGE" | "ADD" | "REVISE" | "INVALIDATE",
-  "diagnosis_insights": [
-    "0~4 条有台账字段支持的诊断；每条以【战绩归因】/【风控审查】/【时段特征】等标签开头；区分已验证事实与待验证假设"
-  ],
-  "evolution_actions": [
-    "0~4 条可执行改进；每条以【参数校准】/【执行优化】开头；证据不足时只提出数据采集或观察建议"
-  ],
-  "asset_multipliers": {{
-    "BTC": 1.0,
-    "ETH": 1.0
-  }},
-  "ai_long_term_memory": [
-    "生效后的完整心法清单：系统无预设基准心法，仅保留有台账证据支撑的规则；新增条目须有多个独立样本支持；严禁生成与现有心法同名或矛盾的冲突规则；严禁硬编码具体绝对金额（必须以 R、ATR 或风险预算比例表达）；不得覆盖任何硬风控"
-  ],
-  "memory_overwrites_reason": "说明证据支持何种变更；NO_CHANGE 时明确为何不覆盖旧记忆"
-}}
-"""
-
-    profile = active_profile()
-    runtime_context = {
-        "decision_timestamp": now_bj_str, "timestamp": now_bj_str,
-        "timestamp_beijing": now_bj_str,
-        "trading_memory": existing_memory_md.strip(),
-        "existing_memory_markdown": existing_memory_md.strip() or "当前长期记忆库为空 (系统初始冷启动状态)",
-        "total": total, "wins": len(wins), "losses": len(losses), "win_rate": win_rate,
-        "total_net": f"{total_net:+.2f}", "total_fees": f"{total_fees:.2f}",
-        "target_instruments": ", ".join(TARGET_INSTRUMENTS),
-        "closed_trades_json": json.dumps(closed_trades, indent=2, ensure_ascii=False),
-        "active_instruments": ",".join(TARGET_INSTRUMENTS),
-        "snapshot_observability_summary": observability_brief,
-        "dynamics_observable_trades": snapshot_audit["math_observable"],
-        "unobservable_trades": snapshot_audit["PRICE_ONLY"] + snapshot_audit["NONE"],
-        "profile_name": profile.get("name", ""), "timezone": _tz_name,
-        "strategy_version": os.getenv("ASTRA_VERSION", f"v{__version__}"),
-    }
-    effective_evolution_system = apply_module_layout(EVOLUTION_SYSTEM_PROMPT, profile, "evolution_system", f"{profile.get('name', '稳健')}自进化系统提示词模板", context=runtime_context)
-    effective_evolution_user = apply_module_layout(prompt, profile, "evolution_user", f"{profile.get('name', '稳健')}自进化用户提示词模板", context=runtime_context)
-    # 在风格模板后强制追加宿主宪章硬约束
-    host_constitution = build_host_constitution(
-        observability_brief=observability_brief    )
-    effective_evolution_system = effective_evolution_system.rstrip() + host_constitution
-    effective_evolution_user = effective_evolution_user.rstrip() + host_constitution
-    return effective_evolution_system, effective_evolution_user, now_bj_str, snapshot_audit
-
-
-def call_llm_evolution_review(closed_trades: List[Dict[str, Any]], existing_memory_md: str = "", timestamp_str: str = "",
-                              model_override: Optional[str] = None,
-                              repair_hint: str = "") -> Dict[str, Any]:
-    """执行一次复盘 LLM 调用（`repair_hint` 非空时附加至 user 消息以用于格式修复重试）。"""
-    base_url, api_key = get_cpa_client_config()
-    if not api_key:
-        log_msg("[AI Evolution] Error: CPA API Key not found, using fallback heuristics.")
-        return {}
-
-    effective_evolution_system, effective_evolution_user, now_bj_str, _audit = compose_evolution_prompts(
-        closed_trades, existing_memory_md=existing_memory_md, timestamp_str=timestamp_str)
-    # 实发内容 = 基础 user 消息（+ 修复指令）。提示词快照与遥测都按**实发**记录，
-    # 否则白盒快照会与真发出去的东西不一致。
-    request_user_prompt = str(effective_evolution_user)
-    if repair_hint:
-        request_user_prompt = f"{request_user_prompt}\n\n{repair_hint}"
-    try:
-        snapshot = f"【SYSTEM PROMPT】:\n{effective_evolution_system.strip()}\n\n{'='*70}\n【USER PROMPT ({now_bj_str})】：\n{request_user_prompt.strip()}"
-        fd, temp_path = tempfile.mkstemp(prefix=".evolution-prompt-", suffix=".tmp", dir=DATA_DIR)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(snapshot)
-        os.replace(temp_path, EVOLUTION_LAST_PROMPT_FILE)
-    except OSError:
-        pass
-
-    model_name = os.environ.get("LLM_MODEL") or ""
-    effort = os.environ.get("LLM_REASONING_EFFORT") or "high"
-    api_format = "openai_chat"
-    thinking_timeout = max(90.0, float(os.environ.get("LLM_THINKING_TIMEOUT", os.environ.get("LLM_TIMEOUT_SECONDS", 120.0))))
-    execute_llm_request = None
-
-    try:
-        from astra_backend.evolution_config import load_evolution_config, resolve_evolution_llm_runtime
-        from astra_backend.llm_manager import execute_llm_request as _exec
-        evo_cfg = load_evolution_config()
-        evo_runtime = resolve_evolution_llm_runtime(evo_cfg)
-        if evo_runtime:
-            model_name = evo_runtime.get("model") or model_name
-            base_url = evo_runtime.get("base_url") or base_url
-            api_key = evo_runtime.get("api_key") or api_key
-            api_format = evo_runtime.get("api_format") or "openai_chat"
-            effort = os.environ.get("LLM_REASONING_EFFORT") or evo_runtime.get("reasoning_effort") or effort
-            thinking_timeout = float(evo_runtime.get("thinking_timeout") or thinking_timeout)
-        execute_llm_request = _exec
-    except Exception:
-        execute_llm_request = None
-
-    if model_override:
-        # 复盘专属回退/指定模型
-        model_name = str(model_override)
-        if execute_llm_request is not None:
-            try:
-                from astra_backend.llm_manager import resolve_model_runtime
-                resolved_override = resolve_model_runtime(model_name)
-                if resolved_override and resolved_override.get("model"):
-                    base_url = resolved_override.get("base_url") or base_url
-                    api_key = resolved_override.get("api_key") or api_key
-                    api_format = resolved_override.get("api_format") or api_format
-            except Exception:
-                pass
-
-    telemetry = ModelCallTelemetry(
-        "self_improvement", model_name, str(effort), effective_evolution_system, request_user_prompt
+def compose_evolution_prompts(
+    closed_trades: List[Dict[str, Any]],
+    existing_memory_md: str = "",
+    timestamp_str: str = "",
+) -> Tuple[str, str, str, Dict[str, int]]:
+    """组装自进化 System/User 提示词（保留门面 globals 注入面）。"""
+    return _llm_compose_prompts(
+        closed_trades,
+        existing_memory_md=existing_memory_md,
+        timestamp_str=timestamp_str,
+        breakdown_fn=_compute_multi_dimensional_breakdown,
+        target_instruments=TARGET_INSTRUMENTS,
+        version_str=__version__,
+        active_profile_fn=active_profile,
+        apply_module_layout_fn=apply_module_layout,
+        evolution_system_prompt=EVOLUTION_SYSTEM_PROMPT,
     )
-    try:
-        t0 = time.time()
-        log_msg(f"🚀 正在调用自进化专属引擎 {model_name} ({api_format} / 思考上限 {thinking_timeout:.0f}s / 推理强度 {effort}) 进行多维实战复盘与策略进化...")
-        raw_res = None
-        content = ""
-        if execute_llm_request:
-            content, _, usage_dict, _ = execute_llm_request(
-                messages=[
-                    {"role": "system", "content": effective_evolution_system},
-                    {"role": "user", "content": request_user_prompt}
-                ],
-                model=model_name,
-                base_url=base_url,
-                api_key=api_key,
-                api_format=api_format,
-                reasoning_effort=effort,
-                temperature=0.2,
-                response_format={"type": "json_object"},
-                timeout=thinking_timeout,
-            )
-            raw_res = {"usage": usage_dict} if isinstance(usage_dict, dict) else {}
-        else:
-            payload = {
-                "model": model_name,
-                "messages": [
-                    {"role": "system", "content": effective_evolution_system},
-                    {"role": "user", "content": request_user_prompt}
-                ],
-                "temperature": 0.2,
-                "response_format": {"type": "json_object"}
-            }
-            if effort not in ("none", "auto"):
-                payload["reasoning_effort"] = effort
-            req = urllib.request.Request(
-                f"{base_url}/chat/completions",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
-            )
-            with urllib.request.urlopen(req, timeout=thinking_timeout) as resp:
-                res = json.loads(resp.read().decode("utf-8"))
-                content = res["choices"][0]["message"]["content"].strip()
-                raw_res = res
-
-        content = (content or "").strip()
-        content, review_json = parse_review_json(content=content)
-        telemetry.finish("success", raw_res, output_chars=len(content))
-        log_msg(f"✅ AI 大脑认知复盘完成 (耗时 {round(time.time() - t0, 2)}s)")
-        return review_json
-    except Exception as e:
-        telemetry.finish("failed", error=e)
-        log_msg(f"Error in LLM evolution review: {e}")
-        # Surface the upstream failure in the dashboard report instead of silently
-        # degrading to an unexplained NO_CHANGE (which looks like a stale cache).
-        return {"__llm_error__": f"{type(e).__name__}: {e}"}
 
 
-_TEXTISH_KEYS = (
-    "observation", "detail", "text", "action", "content", "analysis",
-    "finding", "summary", "description", "reason", "evidence",
-)
-
-
-def _coerce_display_str(item) -> str:
-    """把复盘数组项归一为展示字符串。
-
-    - 字符串原样；若内容是自序列化的 JSON（模型常见漂移）则解包递归处理；
-    - 对象：优先【dimension/title/category】+ 已知正文字段；action_type 类对象
-      用其作标题；无已知键时按 key:value 拼接，绝不落回 str(dict)。
-    """
-    if isinstance(item, str):
-        s = item.strip()
-        if s.startswith("{") or s.startswith("["):
-            try:
-                parsed = json.loads(s)
-            except Exception:
-                return s
-            if isinstance(parsed, (dict, list)):
-                return _coerce_display_str(parsed)
-        return s
-    if isinstance(item, dict):
-        title = str(item.get("dimension") or item.get("title") or item.get("category")
-                    or item.get("action_type") or "").strip()
-        body = ""
-        for k in _TEXTISH_KEYS:
-            v = item.get(k)
-            if isinstance(v, (str, int, float)) and str(v).strip():
-                body = str(v).strip()
-                break
-        if not body:
-            parts = [f"{k}:{v}" for k, v in item.items()
-                     if not isinstance(v, (dict, list)) and str(v).strip() and k != "dimension"]
-            body = "；".join(parts)
-        if title and body and not body.startswith(f"【{title}】"):
-            return f"【{title}】{body}"
-        return body or title
-    if isinstance(item, list):
-        return "；".join(filter(None, (_coerce_display_str(x) for x in item)))
-    return str(item).strip() if item is not None else ""
-
-
-def _time_stop_hours_default() -> float:
-    """时间止损阈值（小时）：与执行层同源，取不到时回落 8.0（`risk_constants` 现状）。"""
-    try:
-        from risk_constants import TIME_STOP_HOURS
-        return float(TIME_STOP_HOURS)
-    except Exception:
-        try:
-            from scripts.risk_constants import TIME_STOP_HOURS
-            return float(TIME_STOP_HOURS)
-        except Exception:
-            return 8.0
-
-
-#: 低于这个样本量时，只报"样本不足"，不产出结构性结论（防小样本幻觉）。
-DETERMINISTIC_MIN_SAMPLE = 10
-#: 新增 LLM 自进化心法至少需命中的可观测完整持仓样本数（严禁全账本 total_trades 代替）
-MIN_LLM_LESSON_SAMPLE = 8
-#: 兜底认知每条前缀：一眼可辨"这条不是模型说的"。
-_DETERMINISTIC_PREFIX = "[本地台账推导]"
+def call_llm_evolution_review(
+    closed_trades: List[Dict[str, Any]],
+    existing_memory_md: str = "",
+    timestamp_str: str = "",
+    model_override: Optional[str] = None,
+    repair_hint: str = "",
+) -> Dict[str, Any]:
+    """执行一次复盘 LLM 调用（委托 `scripts/evolution/llm_review.py`，保留门面 patch 缝）。"""
+    return _llm_call_review(
+        closed_trades,
+        existing_memory_md=existing_memory_md,
+        timestamp_str=timestamp_str,
+        model_override=model_override,
+        repair_hint=repair_hint,
+        data_dir=DATA_DIR,
+        last_prompt_file=EVOLUTION_LAST_PROMPT_FILE,
+        get_cpa_client_config_fn=get_cpa_client_config,
+        compose_prompts_fn=compose_evolution_prompts,
+        telemetry_cls=ModelCallTelemetry,
+        log_msg_fn=log_msg,
+        urllib_request=urllib.request,
+        parse_review_json_fn=parse_review_json,
+        logger=_logger,
+    )
 
 
 def filter_lessons_by_observable_cohort(
@@ -919,73 +455,15 @@ def filter_lessons_by_observable_cohort(
     min_sample: int = MIN_LLM_LESSON_SAMPLE,
     log_fn=None,
 ) -> Tuple[str, List[str]]:
-    """校验 LLM 新提出的规则是否命中足够多可观测 (`DYNAMICS_OBSERVED`/`PARTIAL`) 的归并持仓。"""
-    status = str(change_status or "NO_CHANGE").upper()
-    if status == "NO_CHANGE" or not proposed_lessons:
-        return status, list(proposed_lessons or [])
-
-    from scripts.evolution.lesson_health import extract_cohort, select_cohort
-
-    existing_texts = {
-        str(item.get("rule_text") or "").strip()
-        for item in (existing_lessons or [])
-        if isinstance(item, dict) and item.get("enabled")
-    }
-    observable = [
-        t for t in (closed_trades or [])
-        if isinstance(t, dict) and str(t.get("snapshot_observability") or "") in ("DYNAMICS_OBSERVED", "PARTIAL")
-    ]
-    avail_insts = {str(t.get("inst") or "") for t in observable if t.get("inst")}
-
-    kept: List[str] = []
-    dropped: List[str] = []
-    for text in proposed_lessons:
-        clean = str(text or "").strip()
-        if not clean:
-            continue
-        if clean in existing_texts:
-            kept.append(clean)
-            continue
-        cohort = extract_cohort(clean, available_insts=avail_insts)
-        matched = select_cohort(observable, cohort)
-        merged_keys = {
-            (
-                str(r.get("inst") or ""),
-                str(r.get("position_id") or r.get("trace_id") or r.get("open_time") or r.get("time") or idx),
-                str(r.get("side") or "").strip().lower(),
-            )
-            for idx, r in enumerate(matched)
-        }
-        if len(merged_keys) < max(1, int(min_sample)):
-            dropped.append(clean)
-            if log_fn:
-                log_fn(
-                    f"🛡️ 拒绝小样本自进化规则（命中可观测归并持仓 {len(merged_keys)} < {min_sample}）: {clean[:60]}"
-                )
-        else:
-            kept.append(clean)
-
-    if dropped and status == "REVISE":
-        for item in existing_lessons or []:
-            if not isinstance(item, dict) or not item.get("enabled"):
-                continue
-            orig = str(item.get("rule_text") or "").strip()
-            try:
-                hp = float(item.get("health_score") or 0.0)
-            except (TypeError, ValueError):
-                hp = 0.0
-            if orig and hp >= 70.0 and orig not in kept:
-                kept.append(orig)
-                if log_fn:
-                    log_fn(
-                        f"🛡️ REVISE 修订规则未过小样本门槛，保留既有高健康度心法(score={hp:.1f}): {orig[:60]}"
-                    )
-
-    if dropped and status == "ADD" and not [t for t in kept if t not in existing_texts]:
-        return "NO_CHANGE", list(t for t in existing_texts)
-    if dropped and not kept and existing_texts:
-        return "NO_CHANGE", list(existing_texts)
-    return status, kept
+    """校验 LLM 新提出的规则是否命中足够多可观测归并持仓。"""
+    return _cohort_filter_lessons(
+        change_status,
+        proposed_lessons,
+        existing_lessons,
+        closed_trades,
+        min_sample=min_sample,
+        log_fn=log_fn,
+    )
 
 
 def archive_and_reset_poisoned_evolution_state(
@@ -994,161 +472,29 @@ def archive_and_reset_poisoned_evolution_state(
     min_sample: int = MIN_LLM_LESSON_SAMPLE,
 ) -> Dict[str, Any]:
     """归档并重置未达标小样本心法与 asset_multipliers.json（全中性 1.0）。"""
-    target_dir = Path(data_dir or DATA_DIR)
-    archive_dir = target_dir / ".archive"
-    archive_dir.mkdir(parents=True, exist_ok=True)
-    ts_tag = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y%m%d_%H%M%S")
-    report: Dict[str, Any] = {"archived_files": [], "removed_lessons": 0, "multipliers_reset": False}
-
-    mult_path = target_dir / "asset_multipliers.json"
-    if mult_path.is_file():
-        bak = archive_dir / f"asset_multipliers.{ts_tag}.json"
-        bak.write_bytes(mult_path.read_bytes())
-        report["archived_files"].append(str(bak))
-    neutral = {asset: 1.0 for asset in TARGET_INSTRUMENTS}
-    atomic_write_json(
-        str(mult_path),
-        {
-            "timestamp": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S"),
-            "multipliers": neutral,
-            "updated_by": "anti_poisoning_reset",
-        },
+    return _cohort_archive_reset(
+        data_dir or DATA_DIR,
+        min_sample=min_sample,
+        target_instruments=TARGET_INSTRUMENTS,
+        atomic_write_json_fn=atomic_write_json,
     )
-    report["multipliers_reset"] = True
-
-    from scripts import evolution_shield as memory_service
-    orig_struct = memory_service.STRUCTURED_MEMORY_FILE
-    orig_md = memory_service.AI_MEMORY_MD_FILE
-    try:
-        memory_service.STRUCTURED_MEMORY_FILE = target_dir / "structured_trading_memory.json"
-        memory_service.AI_MEMORY_MD_FILE = target_dir / "AI_TRADING_MEMORY.md"
-        if memory_service.STRUCTURED_MEMORY_FILE.is_file():
-            bak_m = archive_dir / f"structured_trading_memory.{ts_tag}.json"
-            bak_m.write_bytes(memory_service.STRUCTURED_MEMORY_FILE.read_bytes())
-            report["archived_files"].append(str(bak_m))
-            snap = memory_service.read_memory_snapshot()
-            kept_lessons = [
-                item for item in snap.get("lessons", [])
-                if int(item.get("sample_size") or 0) >= int(min_sample)
-            ]
-            report["removed_lessons"] = len(snap.get("lessons", [])) - len(kept_lessons)
-            if report["removed_lessons"] > 0:
-                memory_service.save_structured_memory(kept_lessons, expected_version=snap["version"])
-        if memory_service.AI_MEMORY_MD_FILE.is_file():
-            bak_md = archive_dir / f"AI_TRADING_MEMORY.{ts_tag}.md"
-            bak_md.write_bytes(memory_service.AI_MEMORY_MD_FILE.read_bytes())
-            report["archived_files"].append(str(bak_md))
-        memory_service.sync_markdown_mirror()
-    finally:
-        memory_service.STRUCTURED_MEMORY_FILE = orig_struct
-        memory_service.AI_MEMORY_MD_FILE = orig_md
-    return report
 
 
-def derive_deterministic_insights(closed_trades: List[Dict[str, Any]],
-                                  snapshot_audit: Dict[str, Any] = None,
-                                  *, time_stop_hours: float = None) -> List[str]:
-    """LLM 全链失败时基于台账可观测事实生成兜底洞察（仅做客观统计，恒不修改长期记忆）。"""
-    trades = [t for t in (closed_trades or []) if isinstance(t, dict)]
-    if not trades:
-        return [f"{_DETERMINISTIC_PREFIX} 账本内没有可观测的已平仓交易，无法形成认知。"]
-
-    threshold = float(time_stop_hours if time_stop_hours is not None else _time_stop_hours_default())
-    net_pnls = [_clamp(t.get("net_pnl"), -1e12, 1e12, 0.0) for t in trades]
-    fees = [_clamp(t.get("fee"), -1e12, 1e12, 0.0) for t in trades]
-    wins = [p for p in net_pnls if p > 0]
-    losses = [p for p in net_pnls if p <= 0]
-    total = len(trades)
-    win_rate = round(len(wins) / total * 100, 1)
-    net_total = sum(net_pnls)
-    fee_total = sum(fees)
-    insights: List[str] = []
-
-    if total < DETERMINISTIC_MIN_SAMPLE:
-        insights.append(
-            f"{_DETERMINISTIC_PREFIX} 样本仅 {total} 笔（< {DETERMINISTIC_MIN_SAMPLE} 笔），"
-            f"证据不足，本轮不形成结构性结论；胜率 {win_rate}%、净利 {net_total:+.2f} USDT。")
-        return insights
-
-    insights.append(
-        f"{_DETERMINISTIC_PREFIX} 样本 {total} 笔：胜率 {win_rate}%、净利 {net_total:+.2f} USDT、"
-        f"手续费 {fee_total:.2f} USDT。")
-
-    if wins and losses:
-        avg_win = sum(wins) / len(wins)
-        avg_loss = abs(sum(losses) / len(losses))
-        if avg_win > 0 and avg_loss > avg_win:
-            insights.append(
-                f"{_DETERMINISTIC_PREFIX} **赢小输大**：均盈 {avg_win:.2f} vs 均亏 -{avg_loss:.2f}"
-                f"（单笔亏损是单笔盈利的 {avg_loss / avg_win:.2f} 倍）——"
-                f"胜率再高也撑不住这个结构。")
-        else:
-            insights.append(
-                f"{_DETERMINISTIC_PREFIX} 均盈 {avg_win:.2f} / 均亏 -{avg_loss:.2f}"
-                f"（盈亏幅度比 {avg_win / avg_loss:.2f}）。")
-
-    # 离场原因分布：只做归类计数，不推断原因。
-    stop_like = sum(1 for t in trades
-                    if any(k in str(t.get("exit_reason") or "") for k in ("止损", "保本")))
-    tp_like = sum(1 for t in trades if "止盈" in str(t.get("exit_reason") or ""))
-    if stop_like or tp_like:
-        insights.append(
-            f"{_DETERMINISTIC_PREFIX} 离场结构：止损/保本类 {stop_like} 笔（{stop_like / total * 100:.0f}%）、"
-            f"止盈类 {tp_like} 笔（{tp_like / total * 100:.0f}%）。")
-
-    # 快节奏履约：持仓时长 vs 时间止损阈值。
-    durations: List[float] = []
-    from astra_backend.time_utils import parse_instant as _parse_instant
-    for t in trades:
-        try:
-            opened = _parse_instant(t.get("open_time"))
-            closed = _parse_instant(t.get("time"))
-            if opened is None or closed is None:
-                continue
-            hours = (closed - opened).total_seconds() / 3600.0
-            if hours >= 0:
-                durations.append(hours)
-        except (TypeError, ValueError):
-            continue
-    if durations:
-        durations.sort()
-        median = durations[len(durations) // 2]
-        over = sum(1 for h in durations if h > threshold)
-        insights.append(
-            f"{_DETERMINISTIC_PREFIX} 持仓时长：中位 {median:.1f}h、最长 {durations[-1]:.1f}h；"
-            f"超过 {threshold:.0f}h 时间止损阈值的 {over} 笔（{over / len(durations) * 100:.0f}%）。")
-
-    # 单标的期望：只报最差与最好各一个。
-    by_inst: Dict[str, List[float]] = {}
-    for t, pnl in zip(trades, net_pnls):
-        inst = str(t.get("inst") or "?").strip() or "?"
-        by_inst.setdefault(inst, []).append(pnl)
-    ranked = sorted(by_inst.items(), key=lambda kv: sum(kv[1]))
-    if len(ranked) >= 2:
-        worst_inst, worst_pnls = ranked[0]
-        best_inst, best_pnls = ranked[-1]
-        insights.append(
-            f"{_DETERMINISTIC_PREFIX} 单标的期望：最差 {worst_inst} {len(worst_pnls)} 笔 "
-            f"{sum(worst_pnls):+.2f} USDT；最好 {best_inst} {len(best_pnls)} 笔 "
-            f"{sum(best_pnls):+.2f} USDT。")
-
-    if isinstance(snapshot_audit, dict) and snapshot_audit.get("total"):
-        observable = int(snapshot_audit.get("DYNAMICS_OBSERVED") or 0)
-        insights.append(
-            f"{_DETERMINISTIC_PREFIX} 数理快照可观测性：{observable}/{snapshot_audit.get('total')} "
-            f"笔含完整动力学字段（不可观测的样本不得用于因果归因）。")
-
-    # 将基于平仓证据的离场质量指标纳入确定性洞察
-    try:
-        from scripts.evolution.exit_quality import (analyze_exit_quality,
-                                                    render_exit_quality_brief)
-        _exit_quality = analyze_exit_quality(closed_trades=trades)
-        insights.append(f"{_DETERMINISTIC_PREFIX} " +
-                        render_exit_quality_brief(_exit_quality).replace("\n", " "))
-    except Exception as _eq_exc:
-        log_msg(f"离场质量分析跳过（不影响复盘）: {_eq_exc}")
-
-    return insights
+def derive_deterministic_insights(
+    closed_trades: List[Dict[str, Any]],
+    snapshot_audit: Dict[str, Any] = None,
+    *,
+    time_stop_hours: float = None,
+) -> List[str]:
+    """LLM 全链失败时基于台账可观测事实生成兜底洞察。"""
+    return _cohort_derive_insights(
+        closed_trades,
+        snapshot_audit,
+        time_stop_hours=time_stop_hours,
+        clamp_fn=clamp,
+        log_msg_fn=log_msg,
+        logger=_logger,
+    )
 
 
 @single_evolution_cycle
@@ -1163,8 +509,8 @@ def run_self_evolution(force: bool = False):
                     "reason": "evolution_disabled",
                     "message": "自进化已关闭，跳过本次自动复盘",
                 }
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Failed to check evolution_config enabled flag: %s", exc)
     tz_bj = datetime.timezone(datetime.timedelta(hours=8))
     now_bj = datetime.datetime.now(tz_bj)
     timestamp_str = now_bj.strftime("%Y-%m-%d %H:%M:%S")
@@ -1182,8 +528,8 @@ def run_self_evolution(force: bool = False):
             if previous_report.get("ledger_revision") == ledger_revision:
                 log_msg("No new closed-trade evidence; keeping the current adaptive configuration")
                 return previous_report
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to read previous evolution report: %s", exc)
 
     # 1. Base Stats
     win_trades = [t for t in closed_trades if t["net_pnl"] > 0]
@@ -1192,7 +538,6 @@ def run_self_evolution(force: bool = False):
     win_rate = round(win_count / total_trades * 100, 1) if total_trades > 0 else 0.0
     total_win_amt = sum(t["net_pnl"] for t in win_trades)
     total_loss_amt = abs(sum(t["net_pnl"] for t in loss_trades))
-    total_fees_amt = sum(t["fee"] for t in closed_trades)
     profit_factor = round(total_win_amt / total_loss_amt, 2) if total_loss_amt > 0 else (99.0 if total_win_amt > 0 else 0.0)
 
     from scripts import evolution_shield as memory_service
@@ -1428,4 +773,4 @@ if __name__ == "__main__":
     else:
         force_run = "--force" in sys.argv or "-f" in sys.argv
         res = run_self_evolution(force=force_run)
-    print(json.dumps(res, indent=2, ensure_ascii=False))
+    _out_log.info("%s", json.dumps(res, indent=2, ensure_ascii=False))

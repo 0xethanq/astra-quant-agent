@@ -4,7 +4,8 @@
 
 | 模块 | 内容 |
 |---|---|
-| `debate.py` | 辩论引擎：单席位调用、互评、提示词渲染、整场辩论编排 |
+| `debate.py` | 辩论引擎：整场辩论编排与预算管理 |
+| `debate_seats.py` | 单席位提案/质询调用、V3 风险否决终审与风控边界解析 |
 | `policy.py` | 常量与预设模板（共识模式、超时下限、`DEFAULT_PRESET_TEMPLATES`） |
 | `presets.py` / `roster.py` | 预设与花名册的纯数据/纯计算部件 |
 | `role_normalizer.py` | CIO 终审输出的 `adopted_role` 归一化（纯函数，无 I/O） |

@@ -12,6 +12,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator, List, Set
 
+from astra_backend.logging_setup import get_stdout_logger
+import logging
+_logger = logging.getLogger(__name__)
+
+_out_log = get_stdout_logger(__name__)
+
+
+def _log_warning(msg: str, *args: Any) -> None:
+    _out_log.warning(msg, *args)
+
 # 双模导入：同时兼容 scripts/ 在 sys.path 与仓库根在 sys.path 两种调用环境
 try:  # repo 根在 sys.path
     from scripts.local_lock import local_file_lock  # noqa: E402
@@ -41,12 +51,15 @@ def _load_notified(path: Path | None = None) -> Set[str]:
     except FileNotFoundError:
         return set()
     except Exception as exc:
-        print(f"[Ledger Sync Notify Warning] 去重集读不到（{type(exc).__name__}: {exc}）"
-              f" ⇒ 本轮按『没有记录』处理：可能重复发一条，但绝不静默漏发平仓")
+        _out_log.warning(
+            "[Ledger Sync Notify Warning] 去重集读不到（%s: %s） ⇒ 本轮按『没有记录』处理：可能重复发一条，但绝不静默漏发平仓",
+            type(exc).__name__,
+            exc,
+        )
         return set()
     ids = raw.get("notified") if isinstance(raw, dict) else raw
     if not isinstance(ids, list):
-        print("[Ledger Sync Notify Warning] 去重集结构认不出 ⇒ 按空集处理（同上）")
+        _out_log.warning("[Ledger Sync Notify Warning] 去重集结构认不出 ⇒ 按空集处理（同上）")
         return set()
     return {str(x) for x in ids if x}
 
@@ -68,8 +81,11 @@ def _save_notified(ids: Iterable[str], path: Path | None = None) -> None:
             if os.path.exists(tmp):
                 os.unlink(tmp)
     except Exception as exc:
-        print(f"[Ledger Sync Notify Warning] 去重集写回失败（{type(exc).__name__}: {exc}）"
-              f" ⇒ 下一轮可能重发同一条通知（不影响台账）")
+        _out_log.warning(
+            "[Ledger Sync Notify Warning] 去重集写回失败（%s: %s） ⇒ 下一轮可能重发同一条通知（不影响台账）",
+            type(exc).__name__,
+            exc,
+        )
 
 
 def _notify_lock():
@@ -90,8 +106,10 @@ def _notify_lock():
         try:
             return local_file_lock(str(CLOSE_NOTIFY_STATE_FILE))
         except Exception as exc:                       # 锁文件都建不起来 ⇒ 不锁
-            print(f"[Ledger Sync Notify Warning] 取不到通知互斥锁（{exc}）"
-                  f" ⇒ 本轮不锁照常通知（宁可重发一条，不可漏发）")
+            _out_log.warning(
+                "[Ledger Sync Notify Warning] 取不到通知互斥锁（%s） ⇒ 本轮不锁照常通知（宁可重发一条，不可漏发）",
+                exc,
+            )
             return _no_lock()
 
 
@@ -114,7 +132,8 @@ def _still_open(row: dict[str, Any], open_rows: List[dict[str, Any]]) -> bool:
         # 退回按开仓均价判定（时刻字符串若被 OKX 改写/时区漂移仍能配上）
         try:
             other_px = float(other.get("open_px") or 0.0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
         if open_px > 0 and other_px > 0 and abs(other_px - open_px) <= max(1e-9, open_px * 1e-4):
             return True
@@ -183,4 +202,4 @@ def notify_newly_closed_trades(*,
             # 不能让一次通道故障把这一笔永久吃掉）。
             _save_notified(_load_notified() | set(sent))
     except Exception as e:
-        print(f"[Ledger Sync Notify Warning] {e}")
+        _log_warning("[Ledger Sync Notify Warning] %s", e)

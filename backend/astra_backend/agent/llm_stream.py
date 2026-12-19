@@ -10,6 +10,8 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 import httpx
 
 from astra_backend.llm.transport import build_request_spec
+import logging
+_logger = logging.getLogger(__name__)
 
 
 def _normalize_tools_for_format(api_format: str, tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -191,7 +193,8 @@ def _extract_json_block(text: str) -> Optional[Dict[str, Any]]:
             obj = json.loads(cand)
             if isinstance(obj, dict) and ("tool_calls" in obj or "final_answer" in obj):
                 return obj
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     return None
 
@@ -420,7 +423,8 @@ async def stream_llm_turn(
                             continue
                         try:
                             chunk = json.loads(data_str)
-                        except json.JSONDecodeError:
+                        except json.JSONDecodeError as exc:
+                            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                             continue
                         if not isinstance(chunk, dict):
                             continue

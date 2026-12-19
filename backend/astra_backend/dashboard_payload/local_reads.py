@@ -13,6 +13,7 @@ news_file / last_prompt_file / history_file / factor_file）
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 
@@ -20,6 +21,7 @@ from astra_backend.dashboard_payload.readers import read_json, read_text
 from astra_backend.time_utils import business_iso, business_text, parse_instant
 
 __all__ = ["load_local_reads"]
+_logger = logging.getLogger(__name__)
 
 
 def load_local_reads(report_file, snapshots_file, news_file, last_prompt_file, history_file,
@@ -60,8 +62,8 @@ def load_local_reads(report_file, snapshots_file, news_file, last_prompt_file, h
                                 "roi": roi_v
                             })
                     snapshots_list = snapshots_list[-60:]
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            _logger.debug("Failed to load equity snapshots: %s", exc)
 
     # Append live current point
     snapshots_list.append({
@@ -81,14 +83,16 @@ def load_local_reads(report_file, snapshots_file, news_file, last_prompt_file, h
         try:
             with open(history_file, "r", encoding="utf-8") as f:
                 raw_history = json.load(f)
+                if not isinstance(raw_history, list):
+                    raw_history = []
                 # Keep up to 25 records and trim heavy repeated prompts in older history
                 for idx, item in enumerate(raw_history[:25]):
                     c = dict(item)
                     if idx > 0 and "ai_last_prompt" in c and len(str(c["ai_last_prompt"])) > 500:
                         c["ai_last_prompt"] = str(c["ai_last_prompt"])[:200] + "...(历史已收敛)"
                     ai_history_list.append(c)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            _logger.debug("Failed to load ai decision history: %s", exc)
 
     # Inject latest prompt into review payload if running under older worker
     if isinstance(review_data, dict):

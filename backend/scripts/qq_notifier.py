@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from astra_backend.config import env_str, resolve_order_mode
 from astra_gateway.publisher import publish
 
 
@@ -67,14 +68,13 @@ def notify_trade_open(
     **kwargs: Any,
 ) -> bool:
     """Triggered when an order is placed and accepted by exchange gateway with OCO & scale-out protection."""
-    import os
     is_long = "多" in side or "BUY" in side.upper()
     direction_label = "多单 BUY" if is_long else "空单 SELL"
     symbol_str = _format_symbol(inst, venue)
     venue_name = str(venue or "OKX").upper()
 
-    order_mode = "市价单" if str(os.getenv("ASTRA_ORDER_MODE", "limit")).strip().lower() == "market" else "限价单"
-    active_model = str(os.getenv("LLM_MODEL", "")).strip()
+    order_mode = "市价单" if resolve_order_mode("limit") == "market" else "限价单"
+    active_model = env_str("LLM_MODEL").strip()
 
     header_lines = [
         f"执行交易所：{venue_name}",
@@ -216,7 +216,7 @@ def notify_trade_close(
         pnl_text = f"+{effective_net:.4f} USDT{roi_str} (首批 50% 利润落袋)"
     elif is_be:
         status_tag = "【保本结清】"
-        pnl_text = f"±0.00 USDT (保本移损退出，杜绝亏损)"
+        pnl_text = "±0.00 USDT (保本移损退出，杜绝亏损)"
     elif is_win:
         status_tag = "【盈利落袋】"
         roi_str = f" (+{roi_pct:.2f}%)" if roi_pct is not None else ""

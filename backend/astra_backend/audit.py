@@ -1,10 +1,13 @@
 """Append-only audit log for all authenticated admin actions."""
 from __future__ import annotations
 import json
-import os
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+import logging
+
+from astra_backend.config import env_path
+
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 AUDIT_FILE = ROOT / "logs" / "astra_admin_audit.jsonl"
@@ -12,8 +15,7 @@ AUDIT_FILE = ROOT / "logs" / "astra_admin_audit.jsonl"
 
 def _audit_file() -> Path:
     """在调用期解析审计日志路径，支持通过 `ASTRA_AUDIT_FILE` 环境变量覆盖默认位置。"""
-    override = os.environ.get("ASTRA_AUDIT_FILE")
-    return Path(override) if override else AUDIT_FILE
+    return env_path("ASTRA_AUDIT_FILE", AUDIT_FILE)
 
 
 def record(action: str, status: str, detail: dict[str, Any] | None = None,
@@ -46,6 +48,7 @@ def recent(limit: int = 50) -> list[dict[str, Any]]:
     for line in reversed(lines):
         try:
             records.append(json.loads(line))
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     return records

@@ -1,7 +1,10 @@
 """Single source of truth for OKX live/demo credentials used by signed REST."""
 from __future__ import annotations
 import hashlib
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -17,8 +20,8 @@ def _load_dotenv() -> dict[str, str]:
     try:
         from astra_gateway.secrets import load_secrets
         values.update(load_secrets())
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Encrypted secrets load skipped in okx_runtime._load_dotenv: %s", exc)
     # Dynamic project configuration and encrypted secrets override stale inherited process values.
     return {**os.environ, **values}
 

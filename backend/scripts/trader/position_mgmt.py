@@ -6,6 +6,7 @@
 - 指令超过 300 秒或文件缺失时直接跳过（依赖由门面调用期注入）。
 """
 import json
+import logging
 import math
 import os
 import tempfile
@@ -13,7 +14,11 @@ import time
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.exchanges.base import canonical_base
+from astra_backend.logging_setup import get_stdout_logger
 from scripts.trader.scenario_exit import fixed_range_exit
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 
 def _atomic_write_json_local(path: str, payload: object) -> None:
@@ -29,8 +34,8 @@ def _atomic_write_json_local(path: str, payload: object) -> None:
     except Exception:
         try:
             os.unlink(tmp)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
         raise
 
 
@@ -71,7 +76,7 @@ def _record_reversal_watch(
         }
         _atomic_write_json_local(watch_path, cleaned)
     except Exception as exc:
-        print(f"[Reversal Watch] write warn: {exc}")
+        _out_log.warning("[Reversal Watch] write warn: %s", exc)
 
 
 def _sync_pm_outcomes_to_history(pm_file_path: str, payload: dict, outcomes: dict[str, dict]) -> None:
@@ -86,8 +91,8 @@ def _sync_pm_outcomes_to_history(pm_file_path: str, payload: dict, outcomes: dic
             if iid in outcomes:
                 inst.update(outcomes[iid])
         _atomic_write_json_local(pm_file_path, payload)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to persist position management outcomes to %s: %s", pm_file_path, exc)
     try:
         hist_path = os.path.join(os.path.dirname(os.path.abspath(pm_file_path)), "ai_brain_history.json")
         if not os.path.isfile(hist_path):
@@ -122,8 +127,8 @@ def _sync_pm_outcomes_to_history(pm_file_path: str, payload: dict, outcomes: dic
                     changed = True
         if changed:
             _atomic_write_json_local(hist_path, history)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.warning("Failed to sync position management outcomes to history: %s", exc)
 
 
 def _classify_pm_outcome(action: str, delta_actions: list[str]) -> dict[str, str]:
@@ -303,8 +308,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                                 f"[{name}] 持仓仅{_held_m:.0f}m(<{_min_hold_m:g}m)且风险可控({_cur_r:+.2f}R, conf={confidence:.0f}<{_emg_conf:g})，拦截早熟AI平仓"
                             )
                             return
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             else:
                 _is_loss_close = float(position.get("upl") or 0.0) < 0
             closed, close_detail = close_position_confirmed(inst_id, pos_side, float(position.get("pos", 0) or 0), venue=pos_venue)
@@ -317,8 +322,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                         _add_cd = getattr(_aft_mod, "add_stop_cooldown", None) if _aft_mod is not None else None
                         if callable(_add_cd):
                             _add_cd(inst_id, pos_side, "AI平仓亏损冷却")
-                    except Exception:
-                        pass
+                    except Exception as cd_exc:
+                        _logger.warning("Failed to record AI close cooldown for %s: %s", inst_id, cd_exc)
                 tr = trackers.get(f"{inst_id}_{pos_side}")
                 if tr and isinstance(tr, dict):
                     try:
@@ -334,7 +339,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                             )
                         )
                     except Exception as _ev_err:
-                        print(f"[Close Evidence] ai_close write warn: {_ev_err}")
+                        _out_log.warning("[Close Evidence] ai_close write warn: %s", _ev_err)
                     if tr.get("position_uid"):
                         try:
                             from astra_backend.trace_store import get_trace_store
@@ -344,8 +349,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                                 close_reason=reason,
                                 close_px=current_px or None,
                             )
-                        except Exception:
-                            pass
+                        except Exception as trace_exc:
+                            _logger.warning("Failed to close trace lifecycle for %s: %s", inst_id, trace_exc)
                 trackers.pop(f"{inst_id}_{pos_side}", None)
                 if instruction.get("reversal_watch") is True and not _is_loss_close:
                     _record_reversal_watch(
@@ -533,8 +538,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 try:
                     from qq_notifier import notify_sl_updated
                     notify_sl_updated(name, pos_side, old_sl, new_sl, reason, venue=pos_venue)
-                except Exception:
-                    pass
+                except Exception as notify_exc:
+                    _logger.warning("Failed to send SL update notification for %s: %s", name, notify_exc)
             else:
                 executed_actions.append(f"[{name}] 云端止损更新失败，原保护单保持不变")
 
@@ -598,8 +603,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                              f"理由: {reason}",
                              {"instrument": inst_id, "venue": pos_venue, "applied": _applied},
                              priority=80)
-                except Exception:
-                    pass
+                except Exception as notify_exc:
+                    _logger.warning("Failed to send TP update notification for %s: %s", name, notify_exc)
             else:
                 executed_actions.append(f"[{name}] 止盈调整未生效（原挂单与真源保持不变）: {_detail}")
 

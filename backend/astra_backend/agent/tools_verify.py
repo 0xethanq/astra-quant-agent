@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 from dataclasses import asdict
+
+_logger = logging.getLogger(__name__)
 from typing import Any, Dict, List
 
 from astra_backend.agent.tools_read import _read_data_json
@@ -115,8 +118,8 @@ def _build_live_snapshot_market_context() -> tuple[str, Dict[str, Any]]:
                 meta["instruments"] = len(instruments)
                 meta["prompt_source"] = "construct_full_market_prompt"
                 return unified_prompt, meta
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("construct_full_market_prompt unavailable in verify tool: %s", exc)
         for item in instruments:
             momentum = item.get("trend_momentum") if isinstance(item.get("trend_momentum"), dict) else {}
             vol = item.get("volatility_channel") if isinstance(item.get("volatility_channel"), dict) else {}

@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from astra_backend.dashboard_payload.readers import load_json_dict_disclosed
 import os
+
+_logger = logging.getLogger(__name__)
 
 from pathlib import Path
 
@@ -79,8 +82,8 @@ def _load_local_factor_library(factor_file: str | os.PathLike[str]):
         try:
             with open(factor_file, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to load local factor library: %s", exc)
     return {}
 
 
@@ -113,15 +116,15 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
                 for item in lib_data.get("instruments", []):
                     if isinstance(item, dict) and item.get("instId"):
                         factor_lib_map[item["instId"]] = item
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to load factor_file in local build: %s", exc)
 
     if os.path.exists(decisions_file):
         try:
             with open(decisions_file, "r", encoding="utf-8") as f:
                 ai_decisions = json.load(f)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to load decisions_file in local build: %s", exc)
 
     inst_map = {}
     if os.path.exists(state_file):
@@ -131,8 +134,8 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
                 for ins in state_data.get("instruments", []):
                     if isinstance(ins, dict) and ins.get("instId"):
                         inst_map[ins["instId"]] = ins
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.debug("Failed to load state_file in local build: %s", exc)
 
     for target in active_pool:
         inst_id = target.get("instId")
@@ -162,7 +165,6 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
         rr_ratio = ai_thought.get("risk_reward_evaluation", "盈亏比评估中")
         raw_t = ai_info.get("raw_ticker", {})
         chg_val = raw_t.get("chg24h") if raw_t.get("chg24h") is not None else lib_item.get("chg24h")
-        raw_ticker_vol = raw_t.get("vol24h")
         price_val = ins.get("price") if ins.get("price") not in (None, "--") else lib_item.get("price", "--")
         # rsi_14 缺失时保留 None，不回落默认值 50.0
         rsi_val = ins.get("rsi") if ins.get("rsi") is not None else lib_item.get("trend_momentum", {}).get("rsi_14")

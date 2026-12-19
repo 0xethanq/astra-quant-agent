@@ -3,8 +3,9 @@
 - 做多须满足 `sl_px < limit_px < tp_px`，做空须满足 `tp_px < limit_px < sl_px`；
   越界时止损按现价 × 0.012、止盈按现价 × 0.024 兜底拉回。
 """
-import os
 from typing import Any, Optional
+import logging
+_logger = logging.getLogger(__name__)
 
 
 def instrument_price_tick(inst_id):
@@ -124,15 +125,15 @@ def clamp_take_profit_width(*, is_long: bool, limit_px: float, sl_px: float, tp_
         tp_atr_cap = float(max_tp_atr or 0.0)
         if atr_val > 0 and tp_atr_cap > 0:
             candidates.append(atr_val * tp_atr_cap)
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     try:
         max_rr_val = float(max_rr or 0.0)
         if max_rr_val > 0:
             candidates.append(risk * max_rr_val)
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     if not candidates:
         return tp_px
@@ -145,8 +146,8 @@ def clamp_take_profit_width(*, is_long: bool, limit_px: float, sl_px: float, tp_
         floor_reward = risk * min_rr_val
         if allowed_max < floor_reward:
             allowed_max = floor_reward
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
     if curr_reward > allowed_max:
         if is_long:

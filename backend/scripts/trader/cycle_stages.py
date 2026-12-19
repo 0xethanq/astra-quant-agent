@@ -5,7 +5,13 @@
 """
 from __future__ import annotations
 
+import logging
+
+from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.time_utils import EPOCH_MS_THRESHOLD
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 
 def fetch_universe_and_manage_positions(*,
@@ -59,7 +65,8 @@ def fetch_universe_and_manage_positions(*,
                                     continue
                                 _matched_hist = _hr
                                 break
-                    except Exception:
+                    except Exception as hist_exc:
+                        _logger.warning("Failed to inspect positions_history for stale tracker %s: %s", _tr_inst, hist_exc)
                         _matched_hist = None
                 _resolved_closed_at = timestamp_full
                 _resolved_close_px = _px_by_inst.get(_tr_inst) or None
@@ -80,8 +87,8 @@ def fetch_universe_and_manage_positions(*,
                         _h_cpx = float(_matched_hist.get("closeAvgPx") or 0)
                         if _h_cpx > 0:
                             _resolved_close_px = _h_cpx
-                    except Exception:
-                        pass
+                    except Exception as ts_exc:
+                        _logger.warning("Failed to parse closed timestamp for %s: %s", _tr_inst, ts_exc)
                 try:
                     _ev_stale = build_close_evidence(
                         tracker=tr,
@@ -110,10 +117,10 @@ def fetch_universe_and_manage_positions(*,
                                 tr["position_uid"],
                                 **_close_kwargs,
                             )
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
+                        except Exception as trace_exc:
+                            _logger.warning("Failed to close stale trace lifecycle for %s: %s", _tr_inst, trace_exc)
+                except Exception as ev_exc:
+                    _logger.warning("Failed to append stale close evidence for %s: %s", _tr_inst, ev_exc)
                 try:
                     _tr_ep = float(tr.get("entryPx") or 0.0)
                     _tr_cur = _px_by_inst.get(_tr_inst, 0.0)
@@ -133,8 +140,8 @@ def fetch_universe_and_manage_positions(*,
                         _add_cd = getattr(_aft_mod, "add_stop_cooldown", None) if _aft_mod is not None else None
                         if callable(_add_cd):
                             _add_cd(_tr_inst, _tr_side, "云端止损冷却")
-                except Exception:
-                    pass
+                except Exception as cd_exc:
+                    _logger.warning("Failed to record cloud stop cooldown for %s: %s", _tr_inst, cd_exc)
         executed_actions.append(f"清理 {stale_tracker_count} 条已失效持仓追踪记录")
     for f in all_factors:
         curr_pos = f["position"]
@@ -177,8 +184,8 @@ def fetch_universe_and_manage_positions(*,
                             lwm=_tr_closed.get("lowWaterMark"),
                             exit_slippage_bps=_ev_cd.get("exit_slippage_bps"),
                         )
-                    except Exception:
-                        pass
+                    except Exception as trace_exc:
+                        _logger.warning("Failed to close trace lifecycle on position exit: %s", trace_exc)
     save_trackers(trackers)
     # ⚠️ 不返回 `f`：原文段后对 `f` 的那次读（`f.write(log_entry)`）是
     # `with open(LOG_FILE) as f` **自己绑定的文件句柄**，与标的字典无关
@@ -231,7 +238,7 @@ def persist_state_and_sync_ledger(*,
             if os.path.exists(db_script):
                 _run_captured(db_script)
         except Exception as e:
-            print(f"[Ledger Sync Warning] {e}")
+            _out_log.warning("[Ledger Sync Warning] %s", e)
 
     position_span = venue_position_span(okx_count=active_pos_count, okx_long=long_count,
                                         okx_short=short_count,
@@ -239,7 +246,7 @@ def persist_state_and_sync_ledger(*,
     log_entry = f"[{timestamp_full}] ⚡ AstraQuant v{__version__} 巡检完成 | {position_span} | 动作: {', '.join(executed_actions) if executed_actions else '无开平仓操作'}\n"
     with open(LOG_FILE, "a", encoding="utf-8") as f:
         f.write(log_entry)
-    print(log_entry.strip())
+    _out_log.info("%s", log_entry.strip())
 
 
 def preflight_reconcile_and_housekeeping(*,
@@ -257,7 +264,7 @@ def preflight_reconcile_and_housekeeping(*,
     """
     _engine_env = current_environment()
     if not _engine_env.configured:
-        print(f"[Engine NOT READY] OKX {_engine_env.mode.upper()} API Key 未配置：V5 直签是唯一交易通道，本周期拒绝交易。")
+        _out_log.warning("[Engine NOT READY] OKX %s API Key 未配置：V5 直签是唯一交易通道，本周期拒绝交易。", _engine_env.mode.upper())
         return None
     from astra_backend.time_utils import get_business_timezone
     tz_biz = get_business_timezone()
@@ -268,13 +275,13 @@ def preflight_reconcile_and_housekeeping(*,
     reconcile_ok, reconciled_kept_ord_ids = reconcile_pending_orders(trackers=load_trackers())
     if not reconcile_ok:
         # fail-closed：仅禁止本周期新增下单（不是清库），持仓管理照常执行
-        print("[挂单对账] fail-closed：本周期禁止新增下单（对账失败，不清库）")
+        _out_log.warning("[挂单对账] fail-closed：本周期禁止新增下单（对账失败，不清库）")
     entries_blocked = not reconcile_ok
 
     # 0. Clean Stale Open Orders & Harvest Real-time News Sentiment
     orders_ok, orders_error = clean_stale_open_orders(keep_ord_ids=reconciled_kept_ord_ids)
     if not orders_ok:
-        print(f"[Trader] Abort: unable to verify/cancel stale open orders: {orders_error}")
+        _out_log.error("[Trader] Abort: unable to verify/cancel stale open orders: %s", orders_error)
         return None
     try:
         harvester_script = os.path.join(WORKSPACE_DIR, "scripts", "news_sentiment_harvester.py")
@@ -291,13 +298,13 @@ def preflight_reconcile_and_housekeeping(*,
                         _news_age = _time.time() - os.path.getmtime(news_cache)
                         if 0 <= _news_age < news_fresh_ttl:
                             _skip_harvester = True
-                            print(f"[News Harvester] 复用新鲜新闻快照（age={_news_age:.0f}s < {news_fresh_ttl:.0f}s），跳过重复抓取")
-                except OSError:
-                    pass
+                            _out_log.info("[News Harvester] 复用新鲜新闻快照（age=%.0fs < %.0fs），跳过重复抓取", _news_age, news_fresh_ttl)
+                except OSError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             if not _skip_harvester:
                 _run_captured(harvester_script, label="news_harvester", timeout=25)
     except Exception as e:
-        print(f"News Harvester sync warning: {e}")
+        _out_log.warning("News Harvester sync warning: %s", e)
     return (entries_blocked, timestamp_full)
 
 
@@ -321,7 +328,7 @@ def fetch_positions_and_reconcile(*,
     """
     positions_ok, all_positions, positions_error = query_positions()
     if not positions_ok:
-        print(f"[Trader] Abort: unable to verify exchange positions: {positions_error}")
+        _out_log.error("[Trader] Abort: unable to verify exchange positions: %s", positions_error)
         return None
     real_pos_dict = {}
     real_long_count = 0
@@ -341,7 +348,7 @@ def fetch_positions_and_reconcile(*,
                     side = "long" if pos_sz > 0 else "short"
                 inst_id = p.get("instId")
                 if inst_id in real_pos_dict:
-                    print(f"[Trader] Abort: simultaneous long/short positions for {inst_id} are not supported")
+                    _out_log.error("[Trader] Abort: simultaneous long/short positions for %s are not supported", inst_id)
                     return None
                 real_pos_dict[inst_id] = p
                 if "long" in side:
@@ -356,7 +363,7 @@ def fetch_positions_and_reconcile(*,
     try:
         pending_orders = okx_rest.pending_orders()
     except Exception as pending_exc:
-        print(f"[Trader] Abort: unable to verify pending orders: {pending_exc}")
+        _out_log.error("[Trader] Abort: unable to verify pending orders: %s", pending_exc)
         return None
     pending_inst_ids = set()
     pending_long_count = 0
@@ -377,7 +384,7 @@ def fetch_positions_and_reconcile(*,
         _env_mode = str(current_environment().mode or "")
     except Exception as _env_exc:
         _env_mode = ""
-        print(f"[周期环境] warn 周期冻结环境不可得（{_env_exc}），按不可信环境处理")
+        _out_log.warning("[周期环境] warn 周期冻结环境不可得（%s），按不可信环境处理", _env_exc)
     reserved_slot_count = active_pos_count + len(pending_inst_ids)
     reserved_long_count = long_count + pending_long_count
     reserved_short_count = short_count + pending_short_count
@@ -386,12 +393,12 @@ def fetch_positions_and_reconcile(*,
     try:
         reconcile_reservation_ledger(real_pos_dict, pending_inst_ids, _env_mode)
     except Exception as _rc_exc:
-        print(f"[预留对账] warn 对账器异常（不影响本周期交易）: {_rc_exc}")
+        _out_log.warning("[预留对账] warn 对账器异常（不影响本周期交易）: %s", _rc_exc)
 
     try:
         bal_res = okx_rest.balances()
     except Exception as bal_exc:
-        print(f"[Trader] Abort: unable to verify account balance: {bal_exc}")
+        _out_log.error("[Trader] Abort: unable to verify account balance: %s", bal_exc)
         return None
     usdt_available = 0.0
     if bal_res:
@@ -522,8 +529,8 @@ def scan_risk_gates_and_ai_brain(*,
                             break
                 if _accepts_prefetched:
                     _brain_kwargs["prefetched_factors"] = all_factors
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             brain_cache = execute_batch_ai_brain_cycle(pos_desc, active_pos_list, **_brain_kwargs) or {}
             if brain_cache:
                 actionable = any(
@@ -563,13 +570,13 @@ def scan_risk_gates_and_ai_brain(*,
                         _warn = "[告警] AI决策链连续" + str(_cf) + "轮失败——非并发跳过，模型/密钥/额度需人工核查！" + _warn
                     executed_actions.append(_warn)
                     if _cf >= 3:
-                        print(f"[AI Health] [告警] 连续 {_cf} 轮批次决策失败，最近错误: {_hf.get('last_error')}")
+                        _out_log.warning("[AI Health] [告警] 连续 %s 轮批次决策失败，最近错误: %s", _cf, _hf.get("last_error"))
                 else:
                     executed_actions.append("本轮AI推理并发跳过（旧指令不违规复用），禁止复用旧持仓指令")
         except Exception as e:
             if outcome[0] not in ("plan", "wait"):
                 outcome = ("failed", "decision_exception")
-            print(f"[AI Brain Batch Scan Warning] {e}")
+            _out_log.warning("[AI Brain Batch Scan Warning] %s", e)
     elif not cb_active and session_restricted:
         executed_actions.append(f"[{restriction_label}] 跳过 AI 大模型决策与新开仓（机械风控照常）")
 
@@ -578,7 +585,7 @@ def scan_risk_gates_and_ai_brain(*,
         _ps = pool_state()
         _pool_warn = (f"⛔ 标的池不可信（{_ps.get('status')}: {_ps.get('detail')}）"
                       f"——本轮只做持仓风控接管，禁止开新仓")
-        print(f"[交易池闸门] {_pool_warn}")
+        _out_log.warning("[交易池闸门] %s", _pool_warn)
         executed_actions.append(_pool_warn)
     emit_decision_outcome(*outcome)
     return (ASSET_MARGIN_CAP, brain_cache, cb_active, cb_reason)
@@ -705,9 +712,9 @@ def data_shape_preflight_stage(*, intents_path, trackers_path,
         for line in checker(path):
             violations.append(f"[数据形状预检] {label}: {line}")
     for line in violations:
-        print(line)
+        _out_log.warning("%s", line)
     if not violations:
-        print("[数据形状预检] 意图/追踪器形状合规")
+        _out_log.info("[数据形状预检] 意图/追踪器形状合规")
     return violations
 
 def cycle_disclosure_payload(*, broken_venues=(), entries_blocked=False,
@@ -773,5 +780,5 @@ def write_cycle_disclosure_snapshot(*, path, payload, _atomic_write_json) -> boo
         _atomic_write_json(path, body)
         return True
     except Exception as exc:      # noqa: BLE001 - 可观测性失败绝不拖垮周期
-        print(f"[周期披露] warn 快照写入失败（不影响交易）: {exc!r}")
+        _out_log.warning("[周期披露] warn 快照写入失败（不影响交易）: %r", exc)
         return False

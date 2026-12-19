@@ -231,13 +231,22 @@ class TestPriceSanityAnchor(unittest.TestCase):
         # unparse 会把注释剥掉（首版改法就是这样把顺序判据弄成 -1 的）。
         src = _ast.get_source_segment(path.read_text(encoding="utf-8"), node)
         self.assertIsNotNone(src, "取不到实现体原文片段")
-        self.assertIn("入场价穿价幻觉", src)
-        self.assertIn("ASTRA_MAX_PRICE_CROSS_PCT", src)
-        i_geo = src.find("validate_quote_geometry_and_rr")
-        i_anchor = src.find("ASTRA_MAX_PRICE_CROSS_PCT")
-        i_multi = src.find("okx_rest.place_order")
+        # Stage 5 将校验与下单拆为 order_validation.validate_pre_submission_gates -> order_dispatch.submit_order_with_recovery
+        val_node, val_path = source_scan.find_function_node(
+            "scripts/trader/order_validation.py", "validate_pre_submission_gates",
+            pkg_name="trader")
+        val_src = _ast.get_source_segment(val_path.read_text(encoding="utf-8"), val_node)
+        self.assertIsNotNone(val_src, "取不到 validate_pre_submission_gates 原文片段")
+        self.assertIn("入场价穿价幻觉", val_src)
+        self.assertIn("cross_pct", val_src)
+        i_geo = val_src.find("validate_quote_geometry_and_rr")
+        i_anchor = val_src.find("入场价穿价幻觉")
+        self.assertGreater(i_geo, -1)
         self.assertLess(i_geo, i_anchor)
-        self.assertLess(i_anchor, i_multi)
+        i_val_call = src.find("validate_pre_submission_gates(")
+        i_sub_call = src.find("submit_order_with_recovery(")
+        self.assertGreater(i_val_call, -1)
+        self.assertLess(i_val_call, i_sub_call)
         # 反证：门面壳里不得出现这三段（否则上面的定位可能虚 Hits）
         shell = inspect.getsource(aft.submit_protected_limit_order)
         for frag in ("入场价穿价幻觉", "ASTRA_MAX_PRICE_CROSS_PCT", "okx_rest.place_order"):

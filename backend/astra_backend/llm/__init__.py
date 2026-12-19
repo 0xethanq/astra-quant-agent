@@ -10,7 +10,11 @@
 | `transport.py` | 三协议请求构造与响应解析（含缓存/截断指标） |
 | `call.py` | 统一执行器（重试、回退、连接自检） |
 | `failover.py` | 回退事件记录 |
-| `store.py` | 配置读写、激活、模型统计 |
+| `store.py` | 配置读写、激活与供应商管理门面 |
+| `credential_sync.py` | LLM 凭据加解密水化、Fernet 落盘与 `.env` 同步 |
+| `config_loader.py` | 配置初始化 (`init_llm_config`)、加载规范化与活跃/回退运行时解析 |
+| `model_registry.py` | 主脑一键激活、全局韧性配置与模型增删 |
+| `provider_repo.py` | 供应商增改、开关、清空与级联删除 |
 | `store_normalize.py` | 配置规范化与脱敏 |
 | `store_upsert.py` | 供应商/模型写入辅助 |
 | `env_sync.py` | 与 `.env` 的双向同步 |

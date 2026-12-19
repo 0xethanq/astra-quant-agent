@@ -6,10 +6,14 @@ autosync_enabled 以门面模块导入时的快照值注入，绝不在调用时
 from __future__ import annotations
 
 import json
+import logging
 
+from astra_backend.config import env_bool
 from astra_backend.dashboard_payload.readers import load_json_dict_disclosed
 import os
 import time
+
+_logger = logging.getLogger(__name__)
 
 from astra_backend.time_utils import business_text, parse_instant
 from scripts.ledger.canonical import canonicalize_ledger_rows
@@ -82,8 +86,8 @@ def load_signal_journal_by_inst(data_dir: str) -> dict[str, list[dict]]:
                 inst = str(rec.get("name") or rec.get("inst") or "")
                 if inst:
                     by_inst.setdefault(inst, []).append(rec)
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, TypeError, AttributeError) as exc:
+        _logger.debug("Failed to read signal_journal.json: %s", exc)
     return by_inst
 
 
@@ -160,8 +164,8 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
             mtime = os.path.getmtime(ledger_file)
             if time.time() - mtime < 60:
                 need_ledger_sync = False
-        except Exception:
-            pass
+        except OSError as exc:
+            _logger.debug("Failed to stat ledger_file: %s", exc)
 
     # 测试封闭闸：本触发点会 spawn 真实同步子进程（打三所接口 +
     # 重写 data/trading_ledger.json）。多个仪表盘测试走真实 DATA_DIR ⇒ 测试期间会
@@ -171,7 +175,7 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
     # 在任何测试模块导入 astra_backend.dashboard_cache 之前置位），生产不设该变量 → 行为不变。
     _ledger_sync_disabled = (
         not autosync_enabled
-        or str(os.environ.get("ASTRA_LEDGER_SYNC_DISABLED", "")).strip().lower() in ("1", "true", "yes")
+        or env_bool("ASTRA_LEDGER_SYNC_DISABLED", False)
     )
     if need_ledger_sync and not _ledger_sync_disabled:
         try:
@@ -180,15 +184,15 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
                 # 使用同解释器子进程执行全史台账同步（timeout 45s）
                 from astra_backend.spawn import run_script
                 run_script(sync_script, timeout=45, label="sync_full_ledger")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("sync_full_ledger subprocess failed: %s", exc)
 
     if os.path.exists(ledger_file):
         try:
             with open(ledger_file, "r", encoding="utf-8") as f:
                 ledger_trades = json.load(f)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.warning("Failed to read ledger_file %s: %s", ledger_file, exc)
 
     # Filter lifecycle trades past reset_time
     reset_dt = parse_instant(reset_time_str)

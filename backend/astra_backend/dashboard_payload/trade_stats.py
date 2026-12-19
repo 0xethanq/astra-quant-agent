@@ -30,7 +30,7 @@ def aggregate_trade_stats(orders_by_key, *, today_bj_str):
     all_win_amt = 0.0
     all_loss_amt = 0.0
 
-    for agg_k, o in orders_by_key.items():
+    for _agg_k, o in orders_by_key.items():
         net = o["pnl"]
         inst = o["inst"]
         t_time = o["time"]

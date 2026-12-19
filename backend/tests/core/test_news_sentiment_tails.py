@@ -64,10 +64,15 @@ class _Sandbox(unittest.TestCase):
         sl = patch.object(nh.time, "sleep", lambda *a: None)
         sl.start()
         self.addCleanup(sl.stop)
-        self.printed: list = []
-        pr = patch.object(nh, "print", lambda *a, **k: self.printed.append(" ".join(map(str, a))))
-        pr.start()
-        self.addCleanup(pr.stop)
+        import contextlib
+        self._stdout_buf = io.StringIO()
+        redir = contextlib.redirect_stdout(self._stdout_buf)
+        redir.__enter__()
+        self.addCleanup(lambda: redir.__exit__(None, None, None))
+
+    @property
+    def printed(self):
+        return self._stdout_buf.getvalue().splitlines()
 
     def _stage_syspath_cleanup(self):
         """副本会在自己的模块头部把 `_ROOT` / `_PROJECT_ROOT` / `_THIS_DIR` 塞进
@@ -747,6 +752,7 @@ class MainGuardTests(_Sandbox, unittest.TestCase):
         #    第一次调用就读空了，后续源全部拿到空体（本刀在此自伤过一次）。
         with patch("urllib.request.urlopen",
                    side_effect=lambda *a, **k: _resp(payload)), \
+             patch.dict("os.environ", {"ASTRA_DATA_DIR": str(self.root / "data")}), \
              patch("sys.stdout", buf):
             runpy.run_path(str(copy), run_name="__main__")
         out = buf.getvalue()

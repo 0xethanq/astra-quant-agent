@@ -6,10 +6,10 @@ Eliminates bills heuristic split-error, accurately records real position-level t
 """
 
 import json
+import logging
 import os
 import sys
 import datetime
-import tempfile
 import warnings
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -18,7 +18,12 @@ if _REPO_ROOT not in sys.path:
 
 import scripts.okx_rest as okx_rest
 import scripts.okx_runtime as okx_runtime
+from astra_backend.config import env_str
+from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.time_utils import EPOCH_MS_THRESHOLD, parse_instant
+
+_logger = logging.getLogger(__name__)
+_out_log = get_stdout_logger(__name__)
 
 WORKSPACE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: ⚠️ `ASTRA_DATA_DIR` 是**测试沙箱专用环境变量**（由 tests/config_sandbox.isolate_config
@@ -116,33 +121,17 @@ def _write_sync_status(env):
     路径按调用时 DATA_DIR 解析——测试 patch 模块 DATA_DIR 即封闭（律①）。
     `venues` 形状保持不变以兼容 data_health 读取；当前只会出现 `okx`。
     """
-    _dir = DATA_DIR
-    target = os.path.join(_dir, "ledger_sync_status.json")
-    payload = {
-        "generated_at": datetime.datetime.now(
-            datetime.timezone(datetime.timedelta(hours=8))).isoformat(),
-        "environment": "demo" if getattr(env, "simulated", False) else "live",
-        "venues": dict(_FETCH_STATUS),
-    }
-    # 无主活动持仓：**有才写**（空/缺字段=旧版本旁车，读侧一律容错）
-    _unm = unmanaged_positions_payload(_UNMANAGED_LIVE)
-    if _unm["count"]:
-        payload["unmanaged_positions"] = _unm
-    fd, tmp = tempfile.mkstemp(prefix=".lss-", suffix=".tmp", dir=_dir)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, target)
-    except Exception as exc:
-        print(f"[sync_full_ledger] warn 台账同步状态旁车写入失败: {exc}")
-    finally:
-        if os.path.exists(tmp):
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+    from scripts.ledger.persistence import write_sync_status_file
+
+    write_sync_status_file(
+        data_dir=DATA_DIR,
+        env=env,
+        fetch_status=_FETCH_STATUS,
+        unmanaged_live=_UNMANAGED_LIVE,
+        unmanaged_payload_fn=unmanaged_positions_payload,
+        out_log=_out_log,
+        logger=_logger,
+    )
 
 
 INITIAL_STATE_FILE = os.path.join(DATA_DIR, "account_initial_state.json")
@@ -159,19 +148,9 @@ _CTVAL_CACHE = {}
 
 def _sqlite_traded_names():
     """SQLite 台账里出现过的币种名（已下架币种的历史事实源）。"""
-    names = set()
-    try:
-        import sqlite3
-        db = os.path.join(DATA_DIR, "astra_quant.db")
-        if os.path.exists(db):
-            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-            for (inst,) in con.execute("SELECT DISTINCT inst FROM trades"):
-                if inst:
-                    names.add(str(inst))
-            con.close()
-    except Exception:
-        pass
-    return names
+    from scripts.ledger.persistence import fetch_sqlite_traded_names
+
+    return fetch_sqlite_traded_names(DATA_DIR, logger=_logger)
 
 def _active_venue():
     try:
@@ -189,8 +168,8 @@ def _canonical_base(raw):
         base = canonical_base(raw)
         if base:
             return base
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("canonical_base fallback for %r: %s", raw, exc)
     return str(raw or "").replace("-USDT-SWAP", "").replace("-USD-SWAP", "").replace("_USDT", "")
 
 
@@ -210,8 +189,8 @@ def allowed_inst_ids(existing_ledger_trades=None):
                     inst = str(key).rsplit("_", 1)[0]
                     if inst:
                         names.add(inst)
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        _logger.warning("Failed to read position trackers for allowed insts: %s", exc)
     for n in names:
         n = n.strip()
         if not n:
@@ -367,8 +346,8 @@ def _holding_row(p, venue, *, env, trackers, tz_bj, allowed, council_by_inst,
             _tr_ets = _tr_ets / 1000.0
         if _tr_ets > 0 and (c_ts <= 0 or _tr_ets < c_ts):
             c_ts = _tr_ets
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     open_time = datetime.datetime.fromtimestamp(c_ts, tz=tz_bj).strftime("%Y-%m-%d %H:%M:%S") if c_ts > 0 else "--"
 
     duration_str = format_holding_duration(
@@ -421,31 +400,21 @@ from scripts.ledger.holdings import (
 
 
 def build_lifecycle_ledger():
-    reset_time = "1970-01-01 00:00:00"
-    acc = {}
-    if os.path.exists(INITIAL_STATE_FILE):
-        try:
-            with open(INITIAL_STATE_FILE, "r", encoding="utf-8") as f:
-                acc = json.load(f)
-                reset_time = acc.get("reset_time", "1970-01-01 00:00:00")
-        except Exception:
-            pass
+    from scripts.ledger.persistence import (
+        atomic_write_ledger_json,
+        enrich_and_backfill_combined_trades,
+        load_brain_council_map,
+        load_existing_ledger_trades,
+        load_reset_time,
+        reconcile_orphan_trace_lifecycles,
+    )
 
-    # 若 reset_time 缺失或为 1970 占位符（<= 2026-01-01），回退至 evolution_start_time
-    if not reset_time or str(reset_time) <= "2026-01-01 00:00:00":
-        evo_fallback = str(acc.get("evolution_start_time") or os.environ.get("ASTRA_EVOLUTION_START_TIME") or "")
-        if evo_fallback and evo_fallback > "2026-01-01 00:00:00":
-            reset_time = evo_fallback
-
-    existing_closed_ids = set()
-    old_trades = []
-    if os.path.exists(LEDGER_JSON_FILE):
-        try:
-            with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
-                old_trades = json.load(f)
-                existing_closed_ids = {t["id"] for t in old_trades if t.get("status") == "closed"}
-        except Exception:
-            old_trades = []
+    reset_time = load_reset_time(
+        INITIAL_STATE_FILE,
+        fallback_env_fn=lambda: env_str("ASTRA_EVOLUTION_START_TIME"),
+        logger=_logger,
+    )
+    old_trades, existing_closed_ids = load_existing_ledger_trades(LEDGER_JSON_FILE, logger=_logger)
 
     # 重建白名单 = 当前池 ∪ 历史留痕（SQLite/旧台账/持仓追踪），下架币种历史永久保留
     allowed = allowed_inst_ids(old_trades)
@@ -455,23 +424,11 @@ def build_lifecycle_ledger():
         try:
             with open(POSITION_TRACKER_FILE, "r", encoding="utf-8") as f:
                 trackers = json.load(f)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _logger.warning("Failed to read position trackers in ledger sync: %s", exc)
 
     # 持仓行决策来源徽章来自最新 per-symbol 决策缓存，历史平仓行不回填未持久化的委员会状态
-    council_by_inst = {}
-    try:
-        with open(os.path.join(DATA_DIR, "ai_brain_decisions.json"), "r", encoding="utf-8") as f:
-            _brain_cache = json.load(f)
-        for _k, _v in (_brain_cache or {}).items():
-            if not isinstance(_v, dict):
-                continue
-            _c = _v.get("council")
-            if isinstance(_c, dict):
-                _name = str(_v.get("name") or _canonical_base(_k) or str(_k).split("-")[0])
-                council_by_inst[_name] = _c
-    except Exception:
-        council_by_inst = {}
+    council_by_inst = load_brain_council_map(DATA_DIR, canonical_base_fn=_canonical_base, logger=_logger)
 
     from scripts.ledger.gate_history import build_gate_trade
     from scripts.ledger.binance_history import build_binance_trade
@@ -512,7 +469,7 @@ def build_lifecycle_ledger():
                   **({"truncated_at": 100} if _okx_trunc else {}))
         except Exception as _okx_err:
             _mark(venue, "failed", reason=str(_okx_err)[:200])
-            print(f"[sync_full_ledger] {venue.upper()} 台账同步跳过: {_okx_err}")
+            _out_log.warning("[sync_full_ledger] %s 台账同步跳过: %s", venue.upper(), _okx_err)
 
     trades_lifecycle = []
 
@@ -541,9 +498,12 @@ def build_lifecycle_ledger():
         _nm = unmanaged_positions_payload(_unmanaged_live)
         _desc = ", ".join(f"{i['instId']} {i['size']:g}" if isinstance(i.get("size"), (int, float))
                           else f"{i['instId']}" for i in _nm["items"])
-        print(f"⚠️ [sync_full_ledger] {_nm['count']} 个活动持仓不在准入清单，"
-              f"**未进台账**（风险界面看不到、可能无人管理）: {_desc}"
-              + (f" …另有 {_nm['omitted']} 个" if _nm["omitted"] else ""))
+        _out_log.warning(
+            "⚠️ [sync_full_ledger] %s 个活动持仓不在准入清单，**未进台账**（风险界面看不到、可能无人管理）: %s%s",
+            _nm["count"],
+            _desc,
+            f" …另有 {_nm['omitted']} 个" if _nm["omitted"] else "",
+        )
         warnings.warn(
             f"[sync_full_ledger] {_nm['count']} 个活动持仓不在准入清单而未进台账: {_desc}",
             RuntimeWarning)
@@ -598,8 +558,8 @@ def build_lifecycle_ledger():
                 _sec = int((_t2 - _t1).total_seconds())
                 if 0 < _sec < 60:
                     _trade["duration"] = f"{_sec}秒"
-            except Exception:
-                pass
+            except (TypeError, ValueError) as exc:
+                _logger.debug("Sub-minute duration parse skipped: %s", exc)
         trades_lifecycle.append(_trade)
 
     # 聚合去重合并（按 id 去重，按 close_time 降序）
@@ -612,8 +572,11 @@ def build_lifecycle_ledger():
         _queried_venues=_queried_venues,
         trades_map=trades_map    )
     if _purged_holdings:
-        print(f"[sync_full_ledger] 清理失效持仓行 {len(_purged_holdings)} 条："
-              f"{', '.join(_purged_holdings[:8])}")
+        _out_log.info(
+            "[sync_full_ledger] 清理失效持仓行 %s 条：%s",
+            len(_purged_holdings),
+            ", ".join(_purged_holdings[:8]),
+        )
 
     # 清理早于起算基线 (reset_time) 的外部历史平仓单（防历史旧单粘滞污染）
     _reset_dt = parse_instant(reset_time)
@@ -640,7 +603,11 @@ def build_lifecycle_ledger():
                     continue
             cleaned_trades_map[tid] = trade
         if purged_legacy_count:
-            print(f"[sync_full_ledger] 清理早于起算基线 ({reset_time}) 的历史平仓 {purged_legacy_count} 条")
+            _out_log.info(
+                "[sync_full_ledger] 清理早于起算基线 (%s) 的历史平仓 %s 条",
+                reset_time,
+                purged_legacy_count,
+            )
         trades_map = cleaned_trades_map
 
     def _trade_sort_key(x):
@@ -656,151 +623,38 @@ def build_lifecycle_ledger():
         reverse=True,
     )
 
-    # 合并排序后将平仓证据旁车字段 join 回平仓行（放在此处以保持 build_okx_trade 纯净）
-    try:
-        _evidence_rows = load_close_evidence(CLOSE_EVIDENCE_FILE)
-        combined_trades, _evidence_stats = enrich_closed_rows_with_evidence(
-            trades=combined_trades, evidence=_evidence_rows)
-        if _evidence_stats["closed_rows"]:
-            print(f"[sync_full_ledger] 平仓证据 join: {_evidence_stats['matched']}/"
-                  f"{_evidence_stats['closed_rows']} 行命中（机制确认 "
-                  f"{_evidence_stats['mechanism']}、推断 {_evidence_stats['inferred']}）")
-    except Exception as _evidence_exc:
-        # fail-soft：证据旁车是**增强**，坏了绝不许阻断台账写盘（与 council 溯源同纪律）
-        print(f"[sync_full_ledger] 平仓证据 join 跳过（不影响台账落盘）: {_evidence_exc}")
-
-    # 极速限价单兜底：对仍缺入场快照的已平仓行，从 open_order_intents.json 回填下单时冻结的快照与杠杆
-    try:
-        _intents_file = os.path.join(DATA_DIR, "open_order_intents.json")
-        if os.path.exists(_intents_file):
-            with open(_intents_file, "r", encoding="utf-8") as _ifh:
-                _intents_raw = json.load(_ifh)
-            _intents = [x for x in (_intents_raw if isinstance(_intents_raw, list) else []) if isinstance(x, dict)]
-            for _row in combined_trades:
-                if not isinstance(_row, dict) or _row.get("status") != "closed" or _row.get("entry_snapshot"):
-                    continue
-                _r_inst = _canonical_base(_row.get("inst") or "")
-                _r_side = "long" if str(_row.get("side") or "") in ("多", "long") else "short"
-                try:
-                    _r_open_dt = parse_instant(_row.get("open_time") or "")
-                    if _r_open_dt is None:
-                        raise ValueError("unparsable open_time")
-                    _r_open_ts = _r_open_dt.timestamp()
-                except Exception:
-                    continue
-                _best_intent = None
-                _best_gap = None
-                for _it in _intents:
-                    if _canonical_base(_it.get("instId") or "") != _r_inst:
-                        continue
-                    _it_side = "long" if str(_it.get("side") or "").lower() in ("buy", "long") else "short"
-                    if _it_side != _r_side:
-                        continue
-                    _ep = _it.get("entry_plan")
-                    if not isinstance(_ep, dict) or not isinstance(_ep.get("signal_snapshot"), dict):
-                        continue
-                    _it_ts = float(_it.get("ts") or 0) / 1000.0
-                    _gap = _r_open_ts - _it_ts
-                    if -120 <= _gap <= 6 * 3600 and (_best_gap is None or abs(_gap) < abs(_best_gap)):
-                        _best_gap = _gap
-                        _best_intent = _ep
-                if _best_intent is not None:
-                    _row["entry_snapshot"] = _best_intent["signal_snapshot"]
-                    if not str(_row.get("lever") or "").strip() and float(_best_intent.get("leverage") or 0) > 0:
-                        _row["lever"] = f"{int(round(float(_best_intent['leverage'])))}x"
-    except Exception:
-        pass
+    # 合并排序后将平仓证据旁车字段 join 回平仓行（放在此处以保持 build_okx_trade 纯净），并回填委托快照
+    combined_trades = enrich_and_backfill_combined_trades(
+        combined_trades,
+        close_evidence_file=CLOSE_EVIDENCE_FILE,
+        data_dir=DATA_DIR,
+        canonical_base_fn=_canonical_base,
+        load_close_evidence_fn=load_close_evidence,
+        enrich_fn=enrich_closed_rows_with_evidence,
+        out_log=_out_log,
+        logger=_logger,
+    )
 
     # 对账 astra_trace.db 中孤儿 open 的 position_lifecycle 行（仅在本次已成功核验活动持仓时执行）
     if _okx_positions_ok:
-        try:
-            from astra_backend.trace_store import get_trace_store
-            _ts_store = get_trace_store()
-            _live_keys = {
-                (_canonical_base(r.get("inst") or ""), "long" if str(r.get("side") or "") in ("多", "long") else "short")
-                for r in _holding_rows
-            }
-            with _ts_store._lock:
-                _tconn = _ts_store._connect()
-                try:
-                    _open_rows = _tconn.execute(
-                        "SELECT position_uid, inst_id, pos_side, open_ts_ms FROM position_lifecycle "
-                        "WHERE venue = ? AND environment = ? AND state = 'open'",
-                        (venue, env.mode.lower()),
-                    ).fetchall()
-                finally:
-                    _tconn.close()
-            for _orow in _open_rows:
-                _ob = _canonical_base(_orow["inst_id"])
-                _os = str(_orow["pos_side"] or "").lower()
-                if (_ob, _os) in _live_keys:
-                    continue
-                _o_ms = int(_orow["open_ts_ms"] or 0)
-                _matched_trade = None
-                for _ct in combined_trades:
-                    if _ct.get("status") != "closed" or str(_ct.get("venue") or "").lower() != venue:
-                        continue
-                    if _canonical_base(_ct.get("inst") or "") != _ob:
-                        continue
-                    _cs = "long" if str(_ct.get("side") or "") in ("多", "long") else "short"
-                    if _cs != _os:
-                        continue
-                    try:
-                        _c_open_dt = parse_instant(_ct.get("open_time") or "")
-                        _c_close_dt = parse_instant(_ct.get("close_time") or "")
-                        if _c_open_dt is None or _c_close_dt is None:
-                            raise ValueError("unparsable ledger timestamp")
-                        _c_open_ms = int(_c_open_dt.timestamp() * 1000)
-                        _c_close_ms = int(_c_close_dt.timestamp() * 1000)
-                    except Exception:
-                        continue
-                    if abs(_c_open_ms - _o_ms) <= 30 * 60 * 1000 or (_o_ms <= _c_close_ms <= _o_ms + 48 * 3600 * 1000):
-                        _matched_trade = (_ct, _c_close_ms)
-                        break
-                if _matched_trade is not None:
-                    _mt, _mc_ms = _matched_trade
-                    _ts_store.close_position_lifecycle(
-                        str(_orow["position_uid"]),
-                        close_ts_ms=_mc_ms,
-                        close_px=float(_mt.get("close_px") or 0.0) or None,
-                        close_cause=str(_mt.get("exit_cause") or "exchange_closed"),
-                        close_reason=str(_mt.get("exit_reason") or "exchange_closed"),
-                        net_pnl=float(_mt.get("net_pnl") if _mt.get("net_pnl") is not None else (_mt.get("pnl") or 0.0)),
-                    )
-                else:
-                    _ts_store.close_position_lifecycle(
-                        str(_orow["position_uid"]),
-                        close_cause="exchange_closed",
-                        close_reason="reconciled_orphan_flat",
-                    )
-        except Exception:
-            pass
+        reconcile_orphan_trace_lifecycles(
+            holding_rows=_holding_rows,
+            combined_trades=combined_trades,
+            venue=venue,
+            env_mode=env.mode.lower(),
+            canonical_base_fn=_canonical_base,
+            logger=_logger,
+        )
 
     from scripts.ledger.canonical import canonicalize_ledger_rows
     canonicalize_ledger_rows(combined_trades)
 
-    fd, tmp_path = tempfile.mkstemp(prefix=".ledger-", suffix=".tmp", dir=DATA_DIR)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(combined_trades, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp_path, 0o600)
-        _geteuid = getattr(os, "geteuid", None)
-        _chown = getattr(os, "chown", None)
-        if callable(_geteuid) and callable(_chown):
-            try:
-                if _geteuid() == 0:
-                    _ref = LEDGER_JSON_FILE if os.path.exists(LEDGER_JSON_FILE) else DATA_DIR
-                    _st = os.stat(_ref)
-                    if _st.st_uid != 0 or _st.st_gid != 0:
-                        _chown(tmp_path, _st.st_uid, _st.st_gid)
-            except OSError:
-                pass
-        os.replace(tmp_path, LEDGER_JSON_FILE)
-    finally:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
+    atomic_write_ledger_json(
+        combined_trades,
+        data_dir=DATA_DIR,
+        target_file=LEDGER_JSON_FILE,
+        logger=_logger,
+    )
 
     # 台账原子写成功后同步写入场所状态旁车（读侧容错缺文件）
     _write_sync_status(env)
@@ -811,13 +665,17 @@ def build_lifecycle_ledger():
 
     # trades_lifecycle 现含「OKX 平仓 + OKX 活动持仓」，输出必须分开报。
     _okx_closed_n = sum(1 for t in trades_lifecycle if t.get("status") != "holding")
-    print(f"✅ Authentic OKX Ledger: {len(combined_trades)} total trades "
-          f"(OKX 平仓: {_okx_closed_n}, 活动持仓: {len(_holding_rows)}).")
+    _out_log.info(
+        "✅ Authentic OKX Ledger: %s total trades (OKX 平仓: %s, 活动持仓: %s).",
+        len(combined_trades),
+        _okx_closed_n,
+        len(_holding_rows),
+    )
     return combined_trades
 
 if __name__ == "__main__":
     try:
         build_lifecycle_ledger()
     except okx_rest.OKXNotConfigured as exc:
-        print(f"[NOT READY] {exc}")
-        raise SystemExit(3)
+        _out_log.error("[NOT READY] %s", exc)
+        raise SystemExit(3) from exc

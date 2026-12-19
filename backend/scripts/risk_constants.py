@@ -11,11 +11,13 @@
 """
 from __future__ import annotations
 
+import logging
 import math
 import os
 import sys
 from pathlib import Path
 from typing import Mapping
+_logger = logging.getLogger(__name__)
 
 _THIS_DIR = Path(__file__).resolve().parent
 _PROJECT_ROOT = _THIS_DIR.parent
@@ -110,8 +112,8 @@ del _alias
 try:
     from astra_backend.config import load_dotenv as _load_dotenv
     _load_dotenv(_PROJECT_ROOT / ".env")
-except Exception:
-    pass
+except Exception as exc:
+    logging.getLogger(__name__).debug("Standalone risk_constants dotenv load skipped: %s", exc)
 
 
 from astra_backend.trading_settings import CONTROL_KEYS, config_path, load_into_environment
@@ -139,8 +141,8 @@ def trading_parameter(key: str, values: Mapping[str, str | None] | None = None) 
         number = float(raw)
         if math.isfinite(number):
             return int(number) if isinstance(default, int) else number
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     return default
 
 

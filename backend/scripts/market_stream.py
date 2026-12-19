@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
+
+_logger = logging.getLogger(__name__)
 import sys
 import tempfile
 import threading
@@ -427,8 +430,8 @@ def write_snapshot(path: str, payload: Dict[str, Any]) -> bool:
         except Exception:
             try:
                 os.unlink(tmp)
-            except Exception:
-                pass
+            except OSError as unlink_exc:
+                _logger.debug("Failed to clean temp market stream snapshot: %s", unlink_exc)
             raise
         return True
     except Exception:
@@ -507,7 +510,7 @@ def evaluate_stream_alerts(
         snapshot_keys = list(buffer._ticks.keys())
         by_key = {k: list(buffer._ticks[k]) for k in snapshot_keys}
 
-    for k, series in by_key.items():
+    for _k, series in by_key.items():
         if not series:
             continue
         last_t = series[-1]
@@ -562,8 +565,8 @@ def _resolve_pool_symbols(venue: str, limit: int = 20) -> Tuple[str, ...]:
         dedup = list(dict.fromkeys(syms))[: max(1, int(limit))]
         if dedup:
             return tuple(dedup)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Fallback default stream symbols due to %s", exc)
     return (venue_symbol(venue, "BTC-USDT-SWAP"), venue_symbol(venue, "ETH-USDT-SWAP"))
 
 
@@ -616,7 +619,8 @@ def run_stream_sidecar(
                 while stop_event is None or not stop_event.is_set():
                     try:
                         raw = ws.recv(timeout=recv_timeout_s)
-                    except TimeoutError:
+                    except TimeoutError as exc:
+                        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                         continue
                     except Exception:
                         break
@@ -727,10 +731,12 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     if not args.probe:
         parser.print_help()
         return 0
+    from astra_backend.logging_setup import get_stdout_logger
+
     snap = probe(venues=[v.strip() for v in args.venues.split(",") if v.strip()],
                  symbol=args.symbol, seconds=args.seconds,
                  snapshot_path=args.snapshot or None)
-    print(json.dumps(snap, ensure_ascii=False, indent=2))
+    get_stdout_logger(__name__).info("%s", json.dumps(snap, ensure_ascii=False, indent=2))
     return 0
 
 

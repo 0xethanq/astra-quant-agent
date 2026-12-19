@@ -22,9 +22,11 @@ import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
+import logging
+_logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -61,7 +63,8 @@ def parse_close_time(value: Any) -> datetime | None:
     for fmt in _TIME_FORMATS:
         try:
             return datetime.strptime(text, fmt).replace(tzinfo=BJ_TZ)
-        except ValueError:
+        except ValueError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
     return None
 
@@ -176,7 +179,7 @@ def run(ledger_file: Path = LEDGER_FILE, archive_dir: Path = ARCHIVE_DIR, *,
     before = _signature(rows)
     after = _signature(hot)
     for year, items in archive_shards(cold).items():
-        archived = _load_rows(archive_dir / f"ledger_{year}.json")
+        _ = _load_rows(archive_dir / f"ledger_{year}.json")
         for row in items:
             key = hashlib.sha256(json.dumps(row, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
             after[key] = after.get(key, 0) + 1

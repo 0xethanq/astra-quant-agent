@@ -62,7 +62,7 @@ def upload_baidu_oauth(source: Path, target: dict[str, Any], *,
     if not app_key or not app_secret or not refresh_token:
         raise RuntimeError("百度官方 OAuth 需要 App Key、App Secret 与 Refresh Token")
     # OAuth2 token 刷新参数一律通过 POST form body 提交，避免凭证落入 URL query 与访问日志
-    token_url = "https://openapi.baidu.com/oauth/2.0/token"
+    token_url = "https://openapi.baidu.com/oauth/2.0/token"  # noqa: S105 - public OAuth endpoint URL
     token = _urlencoded_json(token_url, {
         "grant_type": "refresh_token",
         "refresh_token": refresh_token,
@@ -134,8 +134,9 @@ def upload_s3(source: Path, target: dict[str, Any], *,
     canonical = f"PUT\n{path}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
     scope = f"{datestamp}/{region}/s3/aws4_request"
     string_to_sign = f"AWS4-HMAC-SHA256\n{amzdate}\n{scope}\n{hashlib.sha256(canonical.encode()).hexdigest()}"
-    sign = lambda key, msg: hmac.new(key, msg.encode(), hashlib.sha256).digest()
-    signing = sign(sign(sign(sign(("AWS4" + secret).encode(), datestamp), region), "s3"), "aws4_request")
+    def _sign(key: bytes, msg: str) -> bytes:
+        return hmac.new(key, msg.encode(), hashlib.sha256).digest()
+    signing = _sign(_sign(_sign(_sign(("AWS4" + secret).encode(), datestamp), region), "s3"), "aws4_request")
     headers["authorization"] = f"AWS4-HMAC-SHA256 Credential={access}/{scope}, SignedHeaders={signed_headers}, Signature={hmac.new(signing, string_to_sign.encode(), hashlib.sha256).hexdigest()}"
     import http.client
     connection = (http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection)(host, timeout=300)
@@ -160,8 +161,8 @@ def upload_oss(source: Path, target: dict[str, Any], *,
                _credentials: Callable[[dict[str, Any]], dict[str, str]]) -> dict[str, Any]:
     try:
         import oss2
-    except ImportError:
-        raise RuntimeError("系统未安装 oss2 模块，请先安装 oss2 (pip install oss2)")
+    except ImportError as exc:
+        raise RuntimeError("系统未安装 oss2 模块，请先安装 oss2 (pip install oss2)") from exc
     creds = _credentials(target)
     access = creds.get("access_key_id", "")
     secret = creds.get("secret_access_key", "")
