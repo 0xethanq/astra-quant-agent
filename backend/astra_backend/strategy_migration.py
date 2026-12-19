@@ -91,8 +91,8 @@ _TIER_HIGH_KEY = "ASTRA_HIGH_CONF_THRESHOLD"
 _TIER_THRESHOLD_KEYS = (_TIER_MIN_KEY, _TIER_MID_KEY, _TIER_HIGH_KEY)
 
 
-def _release_state_path(root: Path) -> Path:
-    return config_path(root).with_name("strategy_release_state.json")
+def _release_state_path(root: Path, *, use_data_dir: bool = True) -> Path:
+    return config_path(root, use_data_dir=use_data_dir).with_name("strategy_release_state.json")
 
 
 def _read_json_safe(path: Path) -> dict[str, Any]:
@@ -325,11 +325,13 @@ def _reconcile_strategy_versions(
     mode: str,
     release_id: str,
     prompt_sha: str,
+    use_data_dir: bool = True,
 ) -> dict[str, Any]:
     from astra_backend import risk_config, strategy_workbench as wb
     from scripts.prompt_library import active_profile, get_profile, resolve_profile
 
-    sv_path = config_path(root).with_name("strategy_versions.json")
+    settings_path = config_path(root, use_data_dir=use_data_dir)
+    sv_path = settings_path.with_name("strategy_versions.json")
     actions: list[str] = []
     if not sv_path.exists():
         return {"changed": False, "actions": actions}
@@ -375,7 +377,7 @@ def _reconcile_strategy_versions(
             )
             current_risk_vals = {
                 **risk_config.current_values(),
-                **_effective_tier_settings(read_trading_settings(config_path(root))),
+                **_effective_tier_settings(read_trading_settings(settings_path)),
             }
             conflicting_tier_keys = (
                 _conflicting_tier_override_keys(source.get("risk_overrides"), current_risk_vals)
@@ -495,13 +497,15 @@ def _reconcile_position_trackers(
     root: Path,
     *,
     mode: str,
+    use_data_dir: bool = True,
 ) -> dict[str, Any]:
     """Migrate open position trackers off retired 4H chandelier when active strategy adopts into managed."""
     from astra_backend import risk_config, strategy_workbench as wb
     from scripts.trader.scenario_exit import fixed_range_exit
 
-    sv_path = config_path(root).with_name("strategy_versions.json")
-    tracker_path = config_path(root).with_name("position_trackers.json")
+    base_settings_path = config_path(root, use_data_dir=use_data_dir)
+    sv_path = base_settings_path.with_name("strategy_versions.json")
+    tracker_path = base_settings_path.with_name("position_trackers.json")
     actions: list[str] = []
     if not sv_path.exists() or not tracker_path.exists():
         return {"changed": False, "actions": actions}
@@ -585,8 +589,9 @@ def reconcile_deployed_strategy_release(
     from scripts.prompt_library import baseline_fingerprint
     from scripts.risk_constants import STRATEGY_RELEASE_ID
 
+    use_data_dir = root is None
     target_root = Path(root) if root is not None else ROOT
-    state_path = _release_state_path(target_root)
+    state_path = _release_state_path(target_root, use_data_dir=use_data_dir)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     prompt_sha = baseline_fingerprint()
 
@@ -598,9 +603,9 @@ def reconcile_deployed_strategy_release(
         release_upgraded = prev_release != STRATEGY_RELEASE_ID
         prompt_upgraded = bool(prompt_sha and prev_prompt_sha != prompt_sha)
         if mode != "force" and not release_upgraded and not prompt_upgraded:
-            settings_path = config_path(target_root)
+            settings_path = config_path(target_root, use_data_dir=use_data_dir)
             ts_heal = _heal_confidence_tier_thresholds(settings_path)
-            pt_heal = _reconcile_position_trackers(target_root, mode=mode)
+            pt_heal = _reconcile_position_trackers(target_root, mode=mode, use_data_dir=use_data_dir)
             healed_actions = [*ts_heal["actions"], *pt_heal["actions"]]
             if not healed_actions:
                 return {
@@ -625,7 +630,7 @@ def reconcile_deployed_strategy_release(
             )
             return {"status": "synced", **record}
 
-        settings_path = config_path(target_root)
+        settings_path = config_path(target_root, use_data_dir=use_data_dir)
         sv_path = settings_path.with_name("strategy_versions.json")
         snapshot_hash = ""
         if settings_path.exists() or sv_path.exists():
@@ -641,10 +646,12 @@ def reconcile_deployed_strategy_release(
             mode=mode,
             release_id=STRATEGY_RELEASE_ID,
             prompt_sha=prompt_sha,
+            use_data_dir=use_data_dir,
         )
         pt_res = _reconcile_position_trackers(
             target_root,
             mode=mode,
+            use_data_dir=use_data_dir,
         )
 
         actions = [*ts_res["actions"], *sv_res["actions"], *pt_res["actions"]]
