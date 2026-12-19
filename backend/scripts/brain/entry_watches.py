@@ -147,7 +147,8 @@ def reconcile_entry_watches(plan, prior, packages, *, active_inst_ids, now_ms, c
         ]
         action = decision.get("action")
         proposal = decision.get("entry_watches")
-        if action in ENTRY_ACTIONS and (prior.get(inst_id) or stopped_at[action]):
+        same_dir_active = [watch for watch in previous if watch["action"] == action]
+        if action in ENTRY_ACTIONS and (same_dir_active or stopped_at[action]):
             eligible = next((
                 watch for watch in previous
                 if watch["action"] == action and watch["status"] == "ready"

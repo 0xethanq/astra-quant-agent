@@ -211,7 +211,7 @@ def test_event_sentinel_enqueues_gateway_wakeup_when_spawn_fn_omitted(tmp_path, 
         news_account="okx:demo:alpha",
     )
     assert res["woken"] is True
-    raw_pending = GatewayStore(tmp_path / "gateway.db").get_state("wakeup.trader.pending")
+    raw_pending = GatewayStore(tmp_path / "astra_gateway.db").get_state("wakeup.trader.pending")
     assert raw_pending is not None
     payload = json.loads(raw_pending)
     assert "reason" in payload

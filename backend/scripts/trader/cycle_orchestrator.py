@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from typing import Any, Callable, Dict, List, Tuple
 
@@ -58,27 +59,47 @@ def resolve_exec_lock_file(
     return os.path.join(data_dir, ".ai_trade_exec.lock")
 
 
+_EXEC_LOCK_LOCAL = threading.local()
+
+
 @contextmanager
 def execution_lock(lock_path: str, timeout_s: float = 20.0):
-    """Acquire the short-lived execution lock so protection_watchdog can run freely during LLM waits."""
-    os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
-    guard = NonBlockingFileLock(lock_path, mode=0o644)
+    """Acquire the short-lived execution lock (reentrant per thread) so watchdog runs freely during LLM waits."""
+    norm_path = os.path.abspath(lock_path)
+    held: dict[str, int] = getattr(_EXEC_LOCK_LOCAL, "held", None)
+    if held is None:
+        held = {}
+        _EXEC_LOCK_LOCAL.held = held
+    if held.get(norm_path, 0) > 0:
+        held[norm_path] += 1
+        try:
+            yield True
+        finally:
+            held[norm_path] -= 1
+            if held[norm_path] <= 0:
+                held.pop(norm_path, None)
+        return
+
+    os.makedirs(os.path.dirname(norm_path), exist_ok=True)
+    guard = NonBlockingFileLock(norm_path, mode=0o644)
     deadline = time.monotonic() + max(0.0, float(timeout_s))
     acquired = guard.try_acquire()
     while not acquired and time.monotonic() < deadline:
         time.sleep(0.2)
         acquired = guard.try_acquire()
     if acquired:
+        held[norm_path] = 1
         try:
             guard.write_text(str(os.getpid()))
         except OSError as exc:
-            _logger.debug("Skipped writing pid into exec lock %s: %s", lock_path, exc)
+            _logger.debug("Skipped writing pid into exec lock %s: %s", norm_path, exc)
     else:
         _out_log.warning("[Trader] warn 执行锁等待超时，继续执行（请检查 protection_watchdog 是否卡滞）")
     try:
         yield acquired
     finally:
         if acquired:
+            held.pop(norm_path, None)
             guard.release()
 
 
@@ -164,6 +185,7 @@ def apply_refreshed_account_state(
     reserved_slot_count: Any,
     reserved_long_count: Any,
     reserved_short_count: Any,
+    pending_order_sides_out: Dict[str, str] | None = None,
 ) -> tuple[Any, Any, Any, Any, Any, Any, Any, Any, Any, Any]:
     """Unpack refreshed balances/positions/pending counts when `refresh_cycle_account_state` succeeds."""
     if not refreshed.get("ok"):
@@ -182,6 +204,9 @@ def apply_refreshed_account_state(
         reserved_slot_count = refreshed["reserved_slot_count"]
         reserved_long_count = refreshed["reserved_long_count"]
         reserved_short_count = refreshed["reserved_short_count"]
+        if isinstance(pending_order_sides_out, dict) and isinstance(refreshed.get("pending_order_sides"), dict):
+            pending_order_sides_out.clear()
+            pending_order_sides_out.update(refreshed["pending_order_sides"])
     return (
         all_positions, real_pos_dict, active_pos_count, long_count, short_count,
         usdt_available, pending_inst_ids, reserved_slot_count, reserved_long_count, reserved_short_count,
@@ -340,6 +365,7 @@ def refresh_locked_account_state(
     reserved_slot_count: int,
     reserved_long_count: int,
     reserved_short_count: int,
+    pending_order_sides_out: Dict[str, str] | None = None,
 ) -> tuple:
     """Refresh balance, positions, and pending orders under the short execution lock."""
     with lock_factory():
@@ -361,6 +387,7 @@ def refresh_locked_account_state(
         reserved_slot_count=reserved_slot_count,
         reserved_long_count=reserved_long_count,
         reserved_short_count=reserved_short_count,
+        pending_order_sides_out=pending_order_sides_out,
     )
 
 
@@ -460,6 +487,7 @@ def collect_phase2_alerts_and_maybe_refresh(
     reserved_slot_count: int,
     reserved_long_count: int,
     reserved_short_count: int,
+    pending_order_sides_out: Dict[str, str] | None = None,
 ) -> tuple:
     """Process unreadable-tracker / sentinel alerts and refresh account state if needed."""
     if isinstance(trackers, UnreadableTrackers_cls):
@@ -487,6 +515,7 @@ def collect_phase2_alerts_and_maybe_refresh(
             reserved_slot_count=reserved_slot_count,
             reserved_long_count=reserved_long_count,
             reserved_short_count=reserved_short_count,
+            pending_order_sides_out=pending_order_sides_out,
         )
         return (entries_blocked, *state_tuple)
     return (

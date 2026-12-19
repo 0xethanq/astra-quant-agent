@@ -530,7 +530,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         "   - 在 pending_orders_management 中对所有在途未成交挂单下达处理指令（CANCEL / KEEP）及理由；\n"
         "2. 【标的池全标的开仓方案终审 (decisions) 与采纳归属 (adopted_role)】：\n"
         f"   - 仔细比对各位交易员提交的方案{'与交叉质询辩论' if consensus_mode == 'cross_examination' else ('与对抗攻防辩论' if consensus_mode == 'debate' else '')}及【量化共识度矩阵】，评估逻辑最扎实者采纳，存在漏洞者驳回；\n"
-        f"   - 参考【量化共识度矩阵】：对方向共识度 ≥80% 且高置信度的标的优先批准，除非有重大系统性破位风险；对多空严重撕裂的标的审慎决策或观望；\n"
+        f"   - 参考【量化共识度矩阵】：对方向共识度 ≥65%（3席中≥2席同向）且高置信度的标的优先批准，除非有重大系统性破位风险；对多空严重撕裂的标的审慎决策或观望；\n"
         f"   - 各席提案末尾附有标准报价单（标的|倾向|限价|止损|止盈|保证金|置信度|依据），请逐项横向对比后再裁决；"
         f"你批复的点位若与被采纳参谋报价单明显偏离，必须在 reasoning 中说明调整原因；\n"
         f"   - 审慎裁决原则：优先采纳至少两位交易员席位方向一致（或单席位高确定性且无风控/反向席位否决）、通过价格几何、R:R 硬底线（当前 {_ASTRA_MIN_RR:g}）与【本周期风险预算】核验的方案并填写 adopted_role；存在未化解多空分歧、硬风控违例或证据不足时判 WAIT / REJECT_ALL，宁缺毋滥；\n"
@@ -543,7 +543,14 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         "   - 若批准对某标的开仓（BUY_LONG 或 SELL_SHORT），必须输出完整的四维点位与采纳归属：\n"
         "     {\n"
         '       "action": "BUY_LONG" 或 "SELL_SHORT",\n'
-        '       "adopted_role": "trader_trend",  // 明确采纳的交易员 ID（如 trader_trend / trader_momentum / trader_quant），若无则填写 null\n'
+        + (
+            '       "playbook": "trend_continuation",  // 必填 ∈ {trend_continuation, squeeze_breakout, shock_continuation, shock_reclaim_reversal, wide_range_repricing}\n'
+            '       "portfolio_rank": 1,  // 组合优先级整数 >=1\n'
+            '       "risk_weight_r": 0.75,  // 风险权重 0.25~1.0\n'
+            '       "execution_style": "pullback_limit",  // ∈ {market_ioc, pullback_limit, post_only_maker}\n'
+            if portfolio_v2 else ""
+        )
+        + '       "adopted_role": "trader_trend",  // 明确采纳的交易员 ID（如 trader_trend / trader_momentum / trader_quant），若无则填写 null\n'
         '       "confidence": 82,  // 最终核定置信度整数 0~100\n'
         '       "entry_price": 78250.0,  // 入场参考价（数字）；近盘/高置信机会可贴盘取值，回踩单挂结构位\n'
         '       "limit_price": 78250.0,  // 入场限价同义兼容\n'

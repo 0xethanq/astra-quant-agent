@@ -337,11 +337,16 @@ def corr_risk_cap(
     return float(trading_parameter_fn(env_key) or max_portfolio_open_risk_r or 1.8)
 
 
-def reset_cycle_budget_impl(cycle_budget: Dict[str, Any], pending_inst_ids: Any = None) -> None:
+def reset_cycle_budget_impl(
+    cycle_budget: Dict[str, Any],
+    pending_inst_ids: Any = None,
+    pending_order_sides: Optional[Dict[str, str]] = None,
+) -> None:
     """Reset per-cycle risk budget accumulator in place."""
     cycle_budget["open_risk_r"] = 0.0
     cycle_budget["used_margin"] = 0.0
     cycle_budget["pending_inst_ids"] = set(pending_inst_ids or ())
+    cycle_budget["pending_order_sides"] = dict(pending_order_sides or {})
     cycle_budget["_pending_r"] = {}
     cycle_budget["_pending_m"] = {}
     cycle_budget["_legs"] = []

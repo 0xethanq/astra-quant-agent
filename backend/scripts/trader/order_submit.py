@@ -295,12 +295,9 @@ def submit_protected_limit_order(
         return False, "模拟盘与结构位行情偏差超过 5%，初始止盈不可用"
 
     _ai_conf = _ctx_num("confidence")
-    try:
-        from scripts.risk_constants import COUNTER_4H_MIN_CONFIDENCE
-        _high_conf_gate = float(COUNTER_4H_MIN_CONFIDENCE)
-    except Exception as exc:
-        _logger.debug("Fallback high_conf_gate=80.0: %s", exc)
-        _high_conf_gate = 80.0
+    _min_rr_runtime = float(trading_parameter("ASTRA_MIN_RISK_REWARD") or 1.4)
+    # P0-8: match order_risk.validate_quote_geometry_and_rr (only >=82% may dip below runtime min R:R, floor 1.35R).
+    _min_rr_floor_override = 1.35 if _ai_conf >= 82.0 else max(1.35, _min_rr_runtime)
 
     b_ok, brackets_or_err = resolve_execution_brackets(
         inst_id=inst_id, side=side, pos_side=pos_side, price=price, tp_px=tp_px, sl_px=sl_px,
@@ -308,7 +305,7 @@ def submit_protected_limit_order(
         exec_bid=exec_bid, exec_ask=exec_ask, exec_spread_pct=exec_spread_pct,
         target_venue=target_venue, env=env, ctx=ctx, venue_ctx=venue_ctx,
         range_plan=range_plan, is_v2_range=is_v2_range, initial_tp_plan=initial_tp_plan,
-        min_rr_tp=(1.2 if _ai_conf >= _high_conf_gate else None),
+        min_rr_tp=_min_rr_floor_override,
         reservation=reservation, release_signal_reservation=release_signal_reservation,
     )
     if not b_ok or not isinstance(brackets_or_err, dict):
@@ -350,7 +347,7 @@ def submit_protected_limit_order(
         max_leverage=float(MAX_LEVERAGE or 20.0), okx_rest=okx_rest,
         quantize_size=quantize_size,
         ai_conf=_ai_conf,
-        min_rr_geom=(1.2 if _ai_conf >= _high_conf_gate else 0.0),
+        min_rr_geom=(1.35 if _ai_conf >= 82.0 else 0.0),
         reservation=reservation,
         release_signal_reservation=release_signal_reservation, gate_checker=_run_entry_gate,
     )

@@ -313,7 +313,7 @@ def apply_phase2b_entry_risk_controls_impl(
     if 0.0 < _veto_scale < 1.0:
         risk_scale *= max(0.25, min(1.0, _veto_scale))
 
-    if min_sl_mult > 0 and float(limit_px or 0.0) > 0 and float(sl_px or 0.0) > 0:
+    if not is_range and min_sl_mult > 0 and float(limit_px or 0.0) > 0 and float(sl_px or 0.0) > 0:
         _atr_eff = max(
             float((f or {}).get("atr") or 0.0),
             float((f or {}).get("atr_1h") or 0.0),

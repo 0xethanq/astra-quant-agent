@@ -135,8 +135,8 @@ _CYCLE_BUDGET: Dict[str, Any] = {
 }
 
 
-def _reset_cycle_budget(pending_inst_ids: Any = None) -> None:
-    reset_cycle_budget_impl(_CYCLE_BUDGET, pending_inst_ids)
+def _reset_cycle_budget(pending_inst_ids: Any = None, pending_order_sides: Optional[Dict[str, str]] = None) -> None:
+    reset_cycle_budget_impl(_CYCLE_BUDGET, pending_inst_ids, pending_order_sides)
 
 
 def _record_entry_diagnostic(name, source, confidence, reason, *, inst_id=None):
@@ -293,11 +293,12 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
         is_tradfi_market_liquid, load_adaptive_config, max_size_within_margin,
         normalize_bracket_prices, notify_trade_open, order_margin_gate, pyramiding_gate,
         quantize_size, resolve_entry_prices, save_trackers, size_for_decision,
-        submit_protected_limit_order, trade_open_kwargs, venue_executed_facts):
+        submit_protected_limit_order, trade_open_kwargs, venue_executed_facts,
+        pending_order_sides=None):
     # 每轮清空：明细只描述**本轮**（调用方写日志时取走，见 scripts/ai_factor_trader.py）
     ENTRY_DIAGNOSTICS.clear()
     ENTRY_OUTCOMES.clear()
-    _reset_cycle_budget(pending_inst_ids)
+    _reset_cycle_budget(pending_inst_ids, pending_order_sides)
     _refresh_actionable_bbo(all_factors, brain_cache)
 
     def _rank_key(pair):

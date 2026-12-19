@@ -150,7 +150,7 @@ class _BinanceTradingMixin:
                 env=env,
             )
         except BinanceAPIError as exc:
-            if str(exc.code) not in ("-4046", "-4047"):
+            if str(exc.code) not in ("-4046", "-4047", "-4048"):
                 raise
         return self.signed_request(
             "POST",

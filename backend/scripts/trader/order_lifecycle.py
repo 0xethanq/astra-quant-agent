@@ -410,16 +410,17 @@ def cancel_expired_or_drifted_limit_orders(
                         )
                         if x
                     }
-                    _unreleased = [
-                        r for r in (_mgr.list_unreleased(_env_mode) or [])
-                        if str(r.get("state") or "").lower() != STATE_CONFIRMED
-                    ]
-                    _exact = [r for r in _unreleased if str(r.get("intent_id") or "") in _plan_intent_ids]
-                    # 仅当不存在精确匹配且该币种恰只有 1 条未确认预留时，才按前缀释放单条（绝不触碰 STATE_CONFIRMED）
+                    _all_unreleased = list(_mgr.list_unreleased(_env_mode) or [])
+                    _exact = [r for r in _all_unreleased if str(r.get("intent_id") or "") in _plan_intent_ids]
                     if _exact:
+                        # P0-6: allow releasing STATE_CONFIRMED only on exact intent_id match for an unfilled canceled order.
                         _targets = _exact
                     else:
-                        _same_inst = [r for r in _unreleased if str(r.get("intent_id") or "").startswith(f"{inst_id}:")]
+                        _unconfirmed = [
+                            r for r in _all_unreleased
+                            if str(r.get("state") or "").lower() != STATE_CONFIRMED
+                        ]
+                        _same_inst = [r for r in _unconfirmed if str(r.get("intent_id") or "").startswith(f"{inst_id}:")]
                         _targets = _same_inst if len(_same_inst) == 1 else []
                     for _row in _targets:
                         _mgr.release(str(_row.get("account_key") or ""), str(_row.get("intent_id") or ""), state=STATE_REJECTED)

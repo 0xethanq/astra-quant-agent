@@ -385,9 +385,8 @@ def validate_and_normalize_portfolio_plan_v2(
             gate_reason = ""
             valid_geometry = 0 < sl < ep < tp if action == "BUY_LONG" else 0 < tp < ep < sl
             if not valid_geometry:
+                # P2-1: degrade only this malformed symbol to WAIT instead of aborting the whole portfolio cycle.
                 gate_reason = f"invalid_or_inverted_geometry (ep={ep}, sl={sl}, tp={tp})"
-                if strict_v2:
-                    errors.append(f"decisions[{inst_id!r}] {action} {gate_reason}")
             elif playbook == RANGE_PLAYBOOK and edge_mult < 4.0:
                 gate_reason = (
                     f"wide_range_edge_below_4x_cost (edge={edge_mult:.2f}x < 4.0x "

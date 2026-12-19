@@ -225,7 +225,7 @@ def build_package_from_cached_sources_impl(
         "bars_1h": prefetched_factor.get("bars_1h") or [],
         "entry_watch_closes": [
             (int(safe_float(bar[0])), safe_float(bar[4]))
-            for bar in (prefetched_factor.get("range_bars_15m") or ())[-5:]
+            for bar in (prefetched_factor.get("range_bars_15m") or ())[-12:]
         ],
         "smart_money": smart_money,
         "quant_factors": quant_factors,
@@ -235,6 +235,12 @@ def build_package_from_cached_sources_impl(
         "data_quality": "valid",
         "source": "cached_prefetched_and_snapshot",
     }
+    for spec_key in ("ctVal", "minSz", "lotSz", "max_leverage", "trend_guard_4h", "position"):
+        val = prefetched_factor.get(spec_key)
+        if val is None:
+            val = item.get(spec_key)
+        if val is not None:
+            pkg[spec_key] = val
     for meta_key in ("composite_alpha_score", "signal_recommendation",
                      "relative_strength", "structural_anchors", "macro_overlay"):
         if snapshot_entry.get(meta_key) is not None:

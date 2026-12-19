@@ -26,7 +26,7 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
-from astra_backend.config import env_bool, env_int, env_snapshot, env_str, resolve_data_dir
+from astra_backend.config import env_bool, env_int, env_snapshot, env_str, resolve_data_dir, resolve_db_path
 from astra_backend.editions import active_venue
 from astra_backend.file_locks import NonBlockingFileLock
 from scripts.news.events import NewsEventStore, WAKE_MS, assets_for_instruments, qualifying_wakeups
@@ -241,9 +241,15 @@ def run_event_sentinel(
     ]
     last_wakeup_ts = prev_state.get("last_wakeup_ts")
 
-    def _save_state(extra: Dict[str, Any]) -> None:
+    def _save_state(extra: Dict[str, Any], *, commit_scan_state: bool = True) -> None:
+        base_scan = dict(scan_res.get("state") or {}) if commit_scan_state else {
+            "last_regimes": dict(prev_state.get("last_regimes") or {}),
+            "last_macro_4h": dict(prev_state.get("last_macro_4h") or {}),
+            "last_structure_1h": dict(prev_state.get("last_structure_1h") or {}),
+            "last_fired": dict(prev_state.get("last_fired") or {}),
+        }
         state_payload = {
-            **dict(scan_res.get("state") or {}),
+            **base_scan,
             "wakeup_history": wakeup_history,
             "last_wakeup_ts": last_wakeup_ts,
             "last_scan_ts": now_ts,
@@ -280,16 +286,16 @@ def run_event_sentinel(
         return {"woken": False, "skipped_reason": "no_triggers", "triggers": triggers}
 
     if last_wakeup_ts is not None and (now_ts - float(last_wakeup_ts)) < cooldown_s:
-        _save_state({"last_result": "global_cooldown"})
+        _save_state({"last_result": "global_cooldown"}, commit_scan_state=False)
         return {"woken": False, "skipped_reason": "global_cooldown", "triggers": triggers}
 
     if len(wakeup_history) >= max_per_hour:
-        _save_state({"last_result": "hourly_cap_reached"})
+        _save_state({"last_result": "hourly_cap_reached"}, commit_scan_state=False)
         return {"woken": False, "skipped_reason": "hourly_cap_reached", "triggers": triggers}
 
     trader_lock = NonBlockingFileLock(tlock_p)
     if not trader_lock.try_acquire():
-        _save_state({"last_result": "trader_busy"})
+        _save_state({"last_result": "trader_busy"}, commit_scan_state=False)
         return {"woken": False, "skipped_reason": "trader_busy", "triggers": triggers}
     trader_lock.release()
 
@@ -307,7 +313,11 @@ def run_event_sentinel(
     else:
         from astra_gateway.store import GatewayStore
 
-        gw_db = (st_p.parent / "gateway.db") if state_path is not None else (DATA_DIR / "gateway.db")
+        gw_db = (
+            (st_p.parent / "astra_gateway.db")
+            if state_path is not None
+            else resolve_db_path("ASTRA_GATEWAY_DB", "astra_gateway.db", root=ROOT)
+        )
         wakeup_payload = {
             "reason": reason,
             "news_revisions": child_env.get("ASTRA_NEWS_WAKE_REVISIONS", ""),

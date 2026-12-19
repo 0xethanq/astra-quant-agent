@@ -256,12 +256,22 @@ class ExitFailureBranchTest(unittest.TestCase):
 
     def test_hard_stop_close_success_records_and_clears(self):
         rig = _Rig(hard_stop=True)
+        rig._pos["upl"] = -42.0
         ok, detail, trackers, key = self._run(rig)
         self.assertTrue(ok)
         self.assertEqual(detail, "已硬止损")
         self.assertNotIn(key, trackers, "平仓确认后才能清 tracker")
         self.assertEqual(len(rig.trades), 1)
-        self.assertTrue(rig.cooldowns, "硬止损后必须进冷却（不许马上再进）")
+        self.assertTrue(rig.cooldowns, "亏损硬止损后必须进冷却（不许马上再进）")
+
+    def test_profitable_lock_stop_does_not_enter_cooldown(self):
+        rig = _Rig(hard_stop=True)
+        rig._pos["upl"] = 42.0
+        ok, detail, trackers, key = self._run(rig)
+        self.assertTrue(ok)
+        self.assertEqual(detail, "已硬止损")
+        self.assertNotIn(key, trackers)
+        self.assertEqual(rig.cooldowns, [], "盈利锁利止损不应写入亏损止损冷却")
 
     # ── 157：保护与退出均失败 ──────────────────────────────────────────
     def test_protection_lost_and_close_failure_is_escalated(self):

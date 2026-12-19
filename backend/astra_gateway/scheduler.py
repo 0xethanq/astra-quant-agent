@@ -170,7 +170,7 @@ class GatewayScheduler:
             if spec.name == "trader":
                 slot = int(now.timestamp()) // spec.interval_seconds
                 last_slot = int(last.timestamp()) // spec.interval_seconds if last else -1
-                return slot > last_slot and int(now.timestamp()) % spec.interval_seconds < 120
+                return slot > last_slot and int(now.timestamp()) % spec.interval_seconds < 600
             if spec.offset_seconds:
                 # Staggered execution aligned to clock with offset to prevent resource collisions
                 ts = int(now.timestamp())
@@ -246,7 +246,7 @@ class GatewayScheduler:
         except (TypeError, ValueError):
             self.store.set_state("wakeup.trader.pending", "")
             return None
-        if age_s > 180.0 or age_s < -60.0:
+        if age_s > 600.0 or age_s < -60.0:
             self.store.set_state("wakeup.trader.pending", "")
             return None
         if "trader" in self.running:

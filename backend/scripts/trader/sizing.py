@@ -125,8 +125,22 @@ def resolve_account_equity_usdt(
                 return max(eq, avail)
     except Exception as exc:
         import logging
-        logging.getLogger(__name__).warning("Failed to read cached balance equity, falling back to available USDT: %s", exc)
-    return avail
+        logging.getLogger(__name__).warning("Failed to read cached balance equity, falling back to available + open margin: %s", exc)
+    # P1-2: add back committed position margin when cached totalEq is unavailable.
+    open_margin = 0.0
+    for f in all_factors or ():
+        if not isinstance(f, dict):
+            continue
+        pos = f.get("position")
+        if not isinstance(pos, dict):
+            continue
+        try:
+            m_val = float(pos.get("margin") or pos.get("imr") or 0.0)
+        except (TypeError, ValueError):
+            m_val = 0.0
+        if m_val > 0:
+            open_margin += m_val
+    return avail + open_margin
 
 
 def estimate_portfolio_open_risk_r(

@@ -64,6 +64,7 @@ def _run_entry_scan(*, all_factors, brain_cache, trackers=None, evaluate_fn=None
         "submit_protected_limit_order": lambda *a, **k: (submits.append((a, k)) or (True, "ok")),
         "trade_open_kwargs": lambda *a, **k: {},
         "venue_executed_facts": lambda *a, **k: (50.0, 4500.0),
+        "pending_order_sides": None,
     }
     assert set(kw) == set(sig.parameters)
     entry_execution.execute_entry_scan(**kw)
@@ -170,9 +171,8 @@ class CooldownAndRoutingGatesTests(unittest.TestCase):
 
     def test_order_submit_does_not_clamp_below_80_conf_rr_floor(self):
         src = Path(order_submit.__file__).read_text(encoding="utf-8")
-        self.assertIn("COUNTER_4H_MIN_CONFIDENCE", src)
-        self.assertIn("1.2 if _ai_conf >= _high_conf_gate else None", src)
-        self.assertIn("1.2 if _ai_conf >= _high_conf_gate else 0.0", src)
+        self.assertIn("1.35 if _ai_conf >= 82.0 else max(1.35, _min_rr_runtime)", src)
+        self.assertIn("1.35 if _ai_conf >= 82.0 else 0.0", src)
 
     def test_entry_execution_reads_normalized_macd_accel_pct_and_flat_quadrant(self):
         f = _sample_factor(

@@ -154,6 +154,9 @@ def is_direction_in_streak_cooldown(
             continue
         if str(rec.get("side") or "").strip().lower() != side_l:
             continue
+        reason = str(rec.get("reason") or "").strip()
+        if reason and any(tok in reason for tok in ("锁利", "盈利", "止盈", "保本")):
+            continue
         item_env = str(rec.get("environment") or "").lower()
         if item_env and query_env and item_env != query_env:
             continue

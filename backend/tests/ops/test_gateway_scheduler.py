@@ -36,7 +36,8 @@ class GatewaySchedulerTests(unittest.TestCase):
         self.store.set_state("job.last.trader", boundary.replace(minute=0).isoformat())
         self.assertTrue(self.scheduler.due(trader, boundary, {}))
         self.assertTrue(self.scheduler.due(trader, boundary.replace(second=11), {}))
-        self.assertFalse(self.scheduler.due(trader, boundary.replace(minute=17, second=5), {}))
+        self.assertTrue(self.scheduler.due(trader, boundary.replace(minute=17, second=5), {}))
+        self.assertFalse(self.scheduler.due(trader, boundary.replace(minute=25, second=5), {}))
         self.store.set_state("job.last.trader", boundary.isoformat())
         self.assertFalse(self.scheduler.due(trader, boundary.replace(second=15), {}))
 

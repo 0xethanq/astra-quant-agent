@@ -114,20 +114,28 @@ def confirm_filled_entry_protection(inst_id, pos_side, size, tp_px, sl_px, statu
             rows, side, tp_ok=_tp_matches,
             sl_ok=lambda price: _stop_at_least(price, sl_px, side))
 
-    max_attempts = 5 if status in ("exchange_attached", "submitted") else 3
+    max_attempts = 5 if status in ("exchange_attached", "submitted", "unverified") else 3
+    last_rows: List[Dict[str, Any]] = []
     for attempt in range(max_attempts):
         if attempt:
-            time.sleep(0.4 if status == "exchange_attached" else 0.25)
+            time.sleep(0.4 if status in ("exchange_attached", "submitted") else 0.25)
         try:
             rows = okx_rest.pending_algo_orders(inst_id)
         except Exception as exc:
             _logger.debug("Retry pending_algo_orders failed for %s: %s", inst_id, exc)
             continue
-        if exact_coverage(rows, pos_side) >= size - 1e-9:
+        last_rows = list(rows or [])
+        if exact_coverage(last_rows, pos_side) >= size - 1e-9:
             return "verified", "交易所已回读全量止盈止损"
 
-    # Attempt repair when attachment failed or exchange-attached propagation did not materialize in time.
-    if status in ("failed", "exchange_attached"):
+    # Attempt repair when attachment failed / exchange-attached lagged, or when submitted/unverified saw zero live legs.
+    # Avoid blind duplicate placement if a live SL/TP leg is already visible at a mismatched price.
+    has_any_live_leg = bool(
+        _live_exit_legs(last_rows, pos_side, "sl") or _live_exit_legs(last_rows, pos_side, "tp")
+    )
+    if status in ("failed", "exchange_attached") or (
+        status in ("submitted", "unverified") and not has_any_live_leg
+    ):
         protected, repair_detail = ensure_cloud_position_protection(
             inst_id, pos_side, size, tp_px, sl_px,
             okx_rest=okx_rest, _live_oco_coverage=exact_coverage, split_enabled=False)

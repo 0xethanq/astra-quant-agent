@@ -21,6 +21,32 @@ _logger = logging.getLogger(__name__)
 _out_log = get_stdout_logger(__name__)
 
 
+def _price_precision(venue_ctx: Optional[Dict[str, Any]], tick_last_raw: Any, default: int = 4) -> int:
+    """Resolve price rounding decimals from explicit venue precision before string inspection."""
+    if isinstance(venue_ctx, dict):
+        raw_p = venue_ctx.get("precision")
+        if raw_p not in (None, ""):
+            try:
+                p_int = int(raw_p)
+                if 0 <= p_int <= 12:
+                    return p_int
+            except (TypeError, ValueError) as exc:
+                _logger.debug("Ignored invalid venue precision %r: %s", raw_p, exc)
+    raw_s = str(tick_last_raw or "").strip()
+    if "." in raw_s:
+        return len(raw_s.split(".", 1)[1])
+    return default
+
+
+def _extract_confirmed_lever(row: Dict[str, Any]) -> float:
+    """Pick the first positive numeric leverage field (avoids treating Gate's '0' string as truthy)."""
+    for key in ("lever", "cross_leverage_limit", "leverage"):
+        val = safe_float(row.get(key))
+        if val > 0:
+            return val
+    return 0.0
+
+
 def resolve_execution_brackets(
     *,
     inst_id: str,
@@ -56,7 +82,7 @@ def resolve_execution_brackets(
                 divergence = abs(price - demo_last) / demo_last
                 if divergence > 0.05:
                     scale = demo_last / price
-                    prec = len(str(tick_last_raw).split(".")[1]) if "." in str(tick_last_raw) else 4
+                    prec = _price_precision(venue_ctx, tick_last_raw, default=4)
                     effective_px = round(price * scale, prec)
                     effective_tp = round(tp_px * scale, prec)
                     effective_sl = round(sl_px * scale, prec)
@@ -77,8 +103,11 @@ def resolve_execution_brackets(
     if is_v2_range:
         exec_style = "post_only_maker"
     configured_mode = str(load_trading_env().get("order_mode") or "limit").strip().lower()
-    if range_plan or exec_style in ("post_only_maker", "pullback_limit"):
+    if range_plan or exec_style == "post_only_maker":
         raw_order_mode = "limit"
+    elif exec_style == "pullback_limit":
+        # P1-6: in smart mode, allow mid/high pullback_limit orders to execute near/crossing quotes via smart IOC
+        raw_order_mode = "smart" if (configured_mode == "smart" and not is_v2_range) else "limit"
     elif exec_style == "market_ioc" and ctx.get("confidence_tier"):
         raw_order_mode = "limit" if configured_mode == "limit" else "smart"
     elif exec_style == "market_ioc":
@@ -97,7 +126,7 @@ def resolve_execution_brackets(
     )
 
     if order_mode == "market":
-        mk_prec = len(str(tick_last_raw).split(".")[1]) if "." in str(tick_last_raw) else 4
+        mk_prec = _price_precision(venue_ctx, tick_last_raw, default=4)
         plan_tp, plan_sl = effective_tp, effective_sl
         anchored = _brackets.reanchor_brackets_to_market(
             entry=effective_px, tp=effective_tp, sl=effective_sl,
@@ -145,12 +174,24 @@ def resolve_execution_brackets(
             tp_round_up = pos_side == ("short" if is_v2_range else "long")
             effective_tp = _brackets.align_protection_price(effective_tp, tick, is_long=tp_round_up)
         effective_sl = _brackets.align_protection_price(effective_sl, tick, is_long=pos_side == "long")
+        if tick and effective_px > 0:
+            effective_px = _brackets.align_protection_price(effective_px, tick, is_long=(pos_side == "short"))
     except (ArithmeticError, ValueError, TypeError) as exc:
         release_signal_reservation(reservation, "保护价格步长异常")
         return False, f"保护价格步长异常: {exc}"
 
-    smart_ord_prec = len(str(tick_last_raw).split(".")[1]) if "." in str(tick_last_raw) else 4
-    effective_raw_for_smart = "smart" if (not range_plan and exec_style == "market_ioc") else raw_order_mode
+    smart_ord_prec = _price_precision(venue_ctx, tick_last_raw, default=4)
+    effective_raw_for_smart = (
+        "smart"
+        if (
+            not range_plan
+            and (
+                exec_style == "market_ioc"
+                or (exec_style == "pullback_limit" and configured_mode == "smart" and not is_v2_range)
+            )
+        )
+        else raw_order_mode
+    )
     ord_type = _brackets.resolve_smart_order_type(
         effective_raw_for_smart,
         order_mode,
@@ -177,12 +218,38 @@ def resolve_execution_brackets(
             prec=smart_ord_prec,
         )
         if collar_px and collar_px > 0:
+            if tick:
+                collar_px = _brackets.align_protection_price(collar_px, tick, is_long=(pos_side == "long"))
             entry_px: Optional[float] = collar_px
         else:
             ord_type = "market"
             entry_px = None
     else:
         entry_px = None if ord_type == "market" else effective_px
+
+    # P0-3: prevent non-range post_only orders from crossing the live BBO (avoids -5022 / 51008 / dead Gate POC).
+    if ord_type == "post_only" and not range_plan and not is_v2_range and entry_px and exec_bid > 0 and exec_ask > 0:
+        is_crossing_book = (pos_side == "long" and entry_px >= exec_ask) or (
+            pos_side == "short" and entry_px <= exec_bid
+        )
+        if is_crossing_book:
+            tick_f = safe_float(tick)
+            clamped_px = 0.0
+            if tick_f > 0:
+                raw_passive = (exec_ask - tick_f) if pos_side == "long" else (exec_bid + tick_f)
+                if raw_passive > 0:
+                    clamped_px = _brackets.align_protection_price(
+                        raw_passive, tick, is_long=(pos_side == "short")
+                    )
+            still_crossing = clamped_px <= 0 or (
+                (pos_side == "long" and clamped_px >= exec_ask)
+                or (pos_side == "short" and clamped_px <= exec_bid)
+            )
+            if not still_crossing and clamped_px > 0:
+                entry_px = clamped_px
+                effective_px = clamped_px
+            elif not ctx.get("entry_watch_guard"):
+                ord_type = "limit"
 
     guard = venue_ctx.get("entry_guard") if isinstance(venue_ctx, dict) else None
     if guard is not None:
@@ -282,10 +349,15 @@ def validate_pre_submission_gates(
     if ctx.get("confidence_tier") or is_v2_range:
         from scripts.brain.portfolio_v2 import compute_net_rr_and_edge_multiple, estimate_round_trip_cost_pct
 
-        final_style = "pullback_limit" if ord_type == "post_only" else "market_ioc"
+        if ord_type == "post_only":
+            final_style = "post_only_maker"
+        elif ord_type == "limit":
+            final_style = "pullback_limit"
+        else:
+            final_style = "market_ioc"
         cost = estimate_round_trip_cost_pct(final_style, spread_bps=exec_spread_pct * 10_000)
         net_rr, edge = compute_net_rr_and_edge_multiple(action_type, effective_px, effective_sl, effective_tp, cost)
-        if ctx.get("confidence_tier") and (net_rr < 1.2 or edge < 4.0):
+        if ctx.get("confidence_tier") and (net_rr < 1.2 or (is_v2_range and edge < 4.0)):
             release_signal_reservation(reservation, "净盈亏比或成本倍数不足")
             return False, "tier_net_edge_below_min"
 
@@ -345,8 +417,7 @@ def validate_pre_submission_gates(
             leverage_rows = okx_rest.set_leverage(inst_id, int(want_lever), mgn_mode="cross", pos_side=(pos_side or None))
             if ctx.get("confidence_tier"):
                 confirmed = any(
-                    safe_float(row.get("lever") or row.get("cross_leverage_limit") or row.get("leverage"))
-                    == int(want_lever)
+                    _extract_confirmed_lever(row) == int(want_lever)
                     for row in (leverage_rows or []) if isinstance(row, dict)
                 )
                 if not confirmed:
@@ -372,8 +443,12 @@ def validate_pre_submission_gates(
         okx_min = _okx_num("min_sz")
         okx_lev = _okx_num("leverage")
         if okx_m > 0 and okx_ct > 0 and okx_lev > 0 and effective_px > 0:
+            okx_step = okx_min or 1.0
             okx_want = (okx_m * okx_lev) / (okx_ct * effective_px)
-            okx_size_from_margin = quantize_size(okx_want, okx_min or 1.0)
+            okx_size_from_margin = quantize_size(okx_want + 1e-9, okx_step)
+            if okx_size_from_margin <= 0 and size >= okx_step and okx_want >= okx_step * 0.995:
+                # Preserve 1-lot orders when 4-decimal margin rounding or a 1-tick quote move shaves <0.5%.
+                okx_size_from_margin = quantize_size(okx_step, okx_step)
             if okx_size_from_margin <= 0:
                 min_notional = (okx_min or 1.0) * okx_ct * effective_px
                 release_signal_reservation(reservation, "保证金换算张数低于最小下单量")

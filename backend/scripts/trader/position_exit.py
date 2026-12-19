@@ -449,7 +449,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             pos_sz=pos_sz, cur_px=cur_px, fee=close_fee, pnl=pnl_val,
             remark=f"价格 {cur_px} 触及保护止损 {hard_stop_px}，交易所确认平仓",
         ))
-        add_stop_cooldown(inst_id, _pos_side, "硬止损" if pnl_val <= 0 else "锁利止损")
+        if pnl_val <= 0:
+            add_stop_cooldown(inst_id, _pos_side, "硬止损")
         trackers.pop(pos_key, None)
         return True, "已硬止损"
 
