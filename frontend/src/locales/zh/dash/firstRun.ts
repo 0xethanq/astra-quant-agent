@@ -4,8 +4,6 @@ export const zhDashFirstRun = {
     intro: 'AstraQuant — 自托管 AI 量化终端 · OKX / Gate / Binance · 只读公开看板',
     deploy: '自行部署指南',
     docs: '文档',
-    risk: '非投资建议，合约交易风险高，可能损失全部本金。',
-    attribution: 'AstraQuant · 自托管量化系统 · 源码可用（AGPL-3.0 + Commons Clause）',
     share: '复制分享链接',
     copied: '链接已复制',
     manual: '已选中链接，请手动复制。',
@@ -82,6 +80,6 @@ export const zhDashFirstRun = {
   saveAndActivate: '保存配置并激活系统',
   saving: '正在保存并激活...',
   saveSuccess: '配置已生效！正在连接交易所并刷新看板...',
-  disclosure: 'AstraQuant 为自托管量化系统，源码可用（AGPL-3.0 + Commons Clause）。请在后台填写你自己的 OKX API Key / Secret Key / Passphrase（权限仅勾选读取与合约交易，切勿开启提币）。',
-  disclosureVenue: 'AstraQuant 为自托管量化系统，源码可用（AGPL-3.0 + Commons Clause）。请在后台填写你自己的 {venue} API Key / Secret Key（权限仅勾选读取与合约交易，切勿开启提币）。',
+  disclosure: '请在后台填写你自己的 OKX API Key / Secret Key / Passphrase（权限仅勾选读取与合约交易，切勿开启提币）。',
+  disclosureVenue: '请在后台填写你自己的 {venue} API Key / Secret Key（权限仅勾选读取与合约交易，切勿开启提币）。',
 };

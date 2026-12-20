@@ -139,6 +139,5 @@ export const zhCommon = {
     nameEn: 'AstraQuant',
     tagline: '加密货币量化决策与风控交易系统',
     official: 'Official',
-    license: 'AGPL-3.0 + Commons Clause',
   },
 };

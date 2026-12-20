@@ -4,8 +4,6 @@ export const enDashFirstRun = {
     intro: 'AstraQuant — self-hosted AI quant terminal for OKX / Gate / Binance · public read-only dashboard',
     deploy: 'Deploy your own',
     docs: 'Docs',
-    risk: 'Not financial advice. Perpetual futures are high-risk and can result in total loss.',
-    attribution: 'AstraQuant · self-hosted quant terminal · source-available (AGPL-3.0 + Commons Clause)',
     share: 'Copy share link',
     copied: 'Link copied',
     manual: 'Link selected. Copy it manually.',
@@ -82,6 +80,6 @@ export const enDashFirstRun = {
   saveAndActivate: 'Save & Activate Trading System',
   saving: 'Saving and activating...',
   saveSuccess: 'Configuration saved! Connecting to venue and updating dashboard...',
-  disclosure: 'AstraQuant is a self-hosted trading framework with source-available (AGPL-3.0 + Commons Clause) licensing. Enter your own OKX API Key, Secret Key, and Passphrase with read and futures trade permissions only (never enable withdrawals).',
-  disclosureVenue: 'AstraQuant is a self-hosted trading framework with source-available (AGPL-3.0 + Commons Clause) licensing. Enter your own {venue} API Key and Secret Key with read and futures trade permissions only (never enable withdrawals).',
+  disclosure: 'Enter your own OKX API Key, Secret Key, and Passphrase with read and futures trade permissions only (never enable withdrawals).',
+  disclosureVenue: 'Enter your own {venue} API Key and Secret Key with read and futures trade permissions only (never enable withdrawals).',
 };

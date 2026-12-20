@@ -17,9 +17,6 @@ export const zhDocs = {
   openConsole: '进入控制台',
   consoleShort: '控制台',
   zoomModalAria: '文档插图全屏预览',
-  sidebarTag: '{venue} AI 量化方案 · 源码可用（AGPL-3.0 + Commons Clause）',
-  sidebarLicense:
-    '遵循 GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam 附加条款发布源码，支持自托管运行与全链路审计。',
   chapters: {
     overview: '1. 系统架构与核心工作流',
     dashboard: '2. 公开看板：实盘工作台与复盘审计',

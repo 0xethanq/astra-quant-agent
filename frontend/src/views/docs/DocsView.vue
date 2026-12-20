@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { usePublicLinks } from '../../composables/usePublicLinks';
 import PublicIntro from '../../components/dashboard/PublicIntro.vue';
-import PublicFooter from '../../components/dashboard/PublicFooter.vue';
 /**
  * DocsView.vue · AstraQuant 系统文档与使用教程 (v1.0.4 GA)
  * 包含：双轨工作台布局、左侧目录索引 (TOC) 与滚动高亮、图集放大预览灯箱，
@@ -253,17 +252,6 @@ const { publicHref, externalClick } = usePublicLinks();
             <ChevronRight class="w-3 h-3 transition-opacity" :class="activeSection === s.id ? 'opacity-100 text-[var(--ink-strong)]' : 'opacity-0 group-hover:opacity-100'" />
           </button>
         </nav>
-
-        <div class="dsh-card-sub mt-6 p-3.5 text-xs space-y-2">
-          <div class="text-3xs uppercase font-bold text-[var(--ink-3)]">{{ t('docs.sidebarTag', undefined, { venue: editionState.display_name }) }}</div>
-          <div class="font-bold flex items-center justify-between text-[var(--ink-1)]">
-            <span>{{ APP_NAME }}</span>
-            <span class="font-mono font-bold text-3xs text-[var(--ink-2)]">{{ APP_VERSION }}</span>
-          </div>
-          <p class="text-3xs text-[var(--ink-3)] leading-body">
-            {{ t('docs.sidebarLicense') }}
-          </p>
-        </div>
       </aside>
 
       <!-- Right Content Area -->
@@ -726,7 +714,6 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
         </section>
       </main>
     </div>
-    <PublicFooter />
 
     <!-- Zoom Image Modal -->
     <div

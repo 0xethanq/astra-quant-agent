@@ -14,7 +14,7 @@ export const zhAbout = {
       '【提示词缓存】Prompt Caching 共享上下文广播与分级更新，降低调用延迟与推理开销',
     ],
   },
-  repo: { title: '源码仓库（source-available）', visit: '访问 GitHub 仓库', starHint: '欢迎 Star 与 Issue' },
+  repo: { visit: '访问 GitHub 仓库' },
   skillhubVisit: '访问 TradeSkill 技能中心 (tradeskill.si)',
   guideVisit: '阅读 TradeSkill 图解部署与返佣教程',
   editionsTitle: 'AstraQuant 三端独立实盘终端',
@@ -49,6 +49,4 @@ export const zhAbout = {
     copyHint: '点击复制',
   },
   version: '系统版本 {v} · 构建代号 {r}',
-  license: 'GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam Rider · 严禁商业转售与收费带单',
-  risk: '免责声明：加密货币高波动衍生品具有高杠杆资本风险，本系统为自主量化科研与自营交易框架，历史收益不预示未来表现。',
 };
