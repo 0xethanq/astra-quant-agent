@@ -142,7 +142,12 @@ def sync_cloud_algo_tp(inst_id: str, pos_side: str, *, is_long: bool,
         # 必须传该腿**当前**的止损价 —— 传别的值等于把止损挪到那里（钱路事故）。
         try:
             current_sl = float(leg.get("slTriggerPx") or 0.0)
-            target_sl = float(sl_px) if sl_px and float(sl_px) > 0 else current_sl
+            req_sl = float(sl_px) if sl_px and float(sl_px) > 0 else 0.0
+            if current_sl > 0 and req_sl > 0:
+                # Never loosen the live exchange stop when syncing TP; keep whichever stop is tighter.
+                target_sl = max(current_sl, req_sl) if is_long else min(current_sl, req_sl)
+            else:
+                target_sl = current_sl if current_sl > 0 else req_sl
             if target_sl <= 0:
                 notes.append(f"{role} 缺当前止损价，拒绝 amend（避免误移止损）")
                 return False, "；".join(notes), applied
@@ -170,6 +175,16 @@ def sync_cloud_algo_tp(inst_id: str, pos_side: str, *, is_long: bool,
                     else:
                         tracker["leg_algo_ids"] = {role: new_leg_id}
         except Exception as exc:
+            partial_id = str(getattr(exc, "updated_algo_id", "") or "").strip()
+            if partial_id and partial_id != str(leg.get("algoId") or ""):
+                if isinstance(leg_algo_ids, dict):
+                    leg_algo_ids[role] = partial_id
+                if isinstance(tracker, dict):
+                    tr_legs = tracker.get("leg_algo_ids")
+                    if isinstance(tr_legs, dict):
+                        tr_legs[role] = partial_id
+                    else:
+                        tracker["leg_algo_ids"] = {role: partial_id}
             notes.append(f"{role} amend 失败（真源保持不变）: {exc}")
             return False, "；".join(notes), applied
         applied[role] = _round_px(new_px, px_prec)

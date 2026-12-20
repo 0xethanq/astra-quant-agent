@@ -220,44 +220,63 @@ def reconcile_orphan_trace_lifecycles(
             (canonical_base_fn(r.get("inst") or ""), "long" if str(r.get("side") or "") in ("多", "long") else "short")
             for r in holding_rows
         }
+        account_key = ""
+        try:
+            from scripts.okx_runtime import current_environment
+            account_key = str(getattr(current_environment(), "identity", "") or "")
+        except Exception as acc_exc:
+            logger.debug("Trace reconcile account_key lookup skipped: %s", acc_exc)
         with ts_store._lock:
             tconn = ts_store._connect()
             try:
-                open_rows = tconn.execute(
-                    "SELECT position_uid, inst_id, pos_side, open_ts_ms FROM position_lifecycle "
-                    "WHERE venue = ? AND environment = ? AND state = 'open'",
-                    (venue, env_mode),
-                ).fetchall()
+                if account_key:
+                    open_rows = tconn.execute(
+                        "SELECT position_uid, inst_id, pos_side, open_ts_ms FROM position_lifecycle "
+                        "WHERE venue = ? AND environment = ? AND account_key = ? AND state = 'open'",
+                        (venue, env_mode, account_key),
+                    ).fetchall()
+                else:
+                    open_rows = tconn.execute(
+                        "SELECT position_uid, inst_id, pos_side, open_ts_ms FROM position_lifecycle "
+                        "WHERE venue = ? AND environment = ? AND state = 'open'",
+                        (venue, env_mode),
+                    ).fetchall()
             finally:
                 tconn.close()
+        # Index closed trades by (base, side) and pick the temporally closest trade instead of newest-first.
+        trades_by_key: dict[tuple[str, str], list[tuple[dict[str, Any], int, int]]] = {}
+        for ct in combined_trades:
+            if ct.get("status") != "closed" or str(ct.get("venue") or "").lower() != venue:
+                continue
+            tb = canonical_base_fn(ct.get("inst") or "")
+            ts_side = "long" if str(ct.get("side") or "") in ("多", "long") else "short"
+            try:
+                c_open_dt = parse_instant(ct.get("open_time") or "")
+                c_close_dt = parse_instant(ct.get("close_time") or "")
+                if c_open_dt is None or c_close_dt is None:
+                    raise ValueError("unparsable ledger timestamp")
+                c_open_ms = int(c_open_dt.timestamp() * 1000)
+                c_close_ms = int(c_close_dt.timestamp() * 1000)
+            except (TypeError, ValueError) as exc:
+                logger.debug("Skipped trade timestamp parse in trace reconcile: %s", exc)
+                continue
+            trades_by_key.setdefault((tb, ts_side), []).append((ct, c_open_ms, c_close_ms))
+
         for orow in open_rows:
             ob = canonical_base_fn(orow["inst_id"])
             os_side = str(orow["pos_side"] or "").lower()
             if (ob, os_side) in live_keys:
                 continue
             o_ms = int(orow["open_ts_ms"] or 0)
-            matched_trade = None
-            for ct in combined_trades:
-                if ct.get("status") != "closed" or str(ct.get("venue") or "").lower() != venue:
-                    continue
-                if canonical_base_fn(ct.get("inst") or "") != ob:
-                    continue
-                cs = "long" if str(ct.get("side") or "") in ("多", "long") else "short"
-                if cs != os_side:
-                    continue
-                try:
-                    c_open_dt = parse_instant(ct.get("open_time") or "")
-                    c_close_dt = parse_instant(ct.get("close_time") or "")
-                    if c_open_dt is None or c_close_dt is None:
-                        raise ValueError("unparsable ledger timestamp")
-                    c_open_ms = int(c_open_dt.timestamp() * 1000)
-                    c_close_ms = int(c_close_dt.timestamp() * 1000)
-                except (TypeError, ValueError) as exc:
-                    logger.debug("Skipped trade timestamp parse in trace reconcile: %s", exc)
-                    continue
+            best_match = None
+            best_dist = None
+            for ct, c_open_ms, c_close_ms in trades_by_key.get((ob, os_side), ()):
                 if abs(c_open_ms - o_ms) <= 30 * 60 * 1000 or (o_ms <= c_close_ms <= o_ms + 48 * 3600 * 1000):
-                    matched_trade = (ct, c_close_ms)
-                    break
+                    dist = abs(c_open_ms - o_ms) if abs(c_open_ms - o_ms) <= 30 * 60 * 1000 else (c_close_ms - o_ms)
+                    if best_dist is None or dist < best_dist:
+                        best_dist = dist
+                        best_match = (ct, c_close_ms)
+            matched_trade = best_match
             if matched_trade is not None:
                 mt, mc_ms = matched_trade
                 ts_store.close_position_lifecycle(

@@ -232,28 +232,39 @@ def get_ct_val(inst_name):
             )
             with ctx as resp:
                 row = json.loads(resp.read().decode("utf-8"))
-            ct = float(row.get("quanto_multiplier", 1.0) or 1.0) if isinstance(row, dict) else 1.0
-        except Exception:
-            ct = 1.0
-        _CTVAL_CACHE[contract] = ct
-        return ct
-    # 已下架币种回退：查 OKX 公共合约规格（免费、无需鉴权），进程内缓存
+            ct = float(row.get("quanto_multiplier", 0.0) or 0.0) if isinstance(row, dict) else 0.0
+            if ct > 0:
+                _CTVAL_CACHE[contract] = ct
+                return ct
+        except Exception as exc:
+            _logger.debug("Gate ctVal lookup failed for %s: %s", contract, exc)
+        return 1.0
+    # 已下架币种回退：查 OKX 公共合约规格（免费、无需鉴权），进程内缓存（失败绝不缓存 1.0）
     inst_id = inst_name if "-SWAP" in inst_name else f"{inst_name}-USDT-SWAP"
     if inst_id in _CTVAL_CACHE:
         return _CTVAL_CACHE[inst_id]
     try:
         import urllib.request
+        from astra_backend.editions import exchange_http_proxy
         req = urllib.request.Request(
             f"https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId={inst_id}",
             headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=4) as resp:
+        proxy = exchange_http_proxy()
+        ctx = (
+            urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy})).open(req, timeout=4)
+            if proxy
+            else urllib.request.urlopen(req, timeout=4)
+        )
+        with ctx as resp:
             payload = json.loads(resp.read().decode("utf-8"))
         rows = payload.get("data") or []
-        ct = float(rows[0].get("ctVal", 1.0) or 1.0) if rows else 1.0
-    except Exception:
-        ct = 1.0
-    _CTVAL_CACHE[inst_id] = ct
-    return ct
+        ct = float(rows[0].get("ctVal", 0.0) or 0.0) if rows else 0.0
+        if ct > 0:
+            _CTVAL_CACHE[inst_id] = ct
+            return ct
+    except Exception as exc:
+        _logger.debug("OKX ctVal lookup failed for %s: %s", inst_id, exc)
+    return 1.0
 
 
 def _history_truncated_in_scope(truncated, oldest_ms, reset_time, tz_bj):
@@ -318,13 +329,13 @@ def _holding_row(p, venue, *, env, trackers, tz_bj, allowed, council_by_inst,
     funding_fee = float(p.get("funding_fee", 0.0) or 0.0)
     ct_val = get_ct_val(inst)
 
-    raw_notional = abs(float(p.get("notional", 0.0) or 0.0))
+    raw_notional = abs(float(p.get("notionalUsd") or p.get("notional") or 0.0))
     if raw_notional > 0:
         notional = raw_notional
     else:
-        notional = pos_sz * ct_val * mark_px
+        notional = abs(pos_sz) * ct_val * mark_px
 
-    raw_margin = float(p.get("margin", 0.0) or 0.0)
+    raw_margin = abs(float(p.get("margin") or p.get("imr") or 0.0))
     margin_usdt = round(raw_margin, 2) if raw_margin > 0 else (round(notional / lever, 2) if lever > 0 else round(notional, 2))
     roi_pct = round((upl / margin_usdt * 100) if margin_usdt > 0 else 0.0, 2)
 

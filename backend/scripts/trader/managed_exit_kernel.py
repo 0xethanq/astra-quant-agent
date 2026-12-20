@@ -140,8 +140,15 @@ def evaluate_managed_exit_step(
         else:
             dynamic_floor_sl = custom_be
 
+    # Apply minimum step hysteresis in Tier-2 trailing mode so 1-tick noise doesn't trigger redundant cloud amend REST calls.
+    tier2_active = peak_profit_px >= thresholds.tier2_lock_trigger
+    min_step = max(0.05 * float(atr or 0.0), 10.0 ** (-int(prec or 2))) if (tier2_active and base_old_sl > 0) else 0.0
     if is_long:
-        sl_tightened = dynamic_floor_sl > base_old_sl > 0 and dynamic_floor_sl < cur_px
+        sl_tightened = (
+            dynamic_floor_sl > base_old_sl > 0
+            and dynamic_floor_sl < cur_px
+            and (not tier2_active or (dynamic_floor_sl - base_old_sl) >= min_step - 1e-12)
+        )
         floor_hit = cur_px <= dynamic_floor_sl and (thresholds.lock_active or thresholds.risk_cut_active)
         pullback_hit = (
             peak_price is not None
@@ -150,7 +157,12 @@ def evaluate_managed_exit_step(
         )
     else:
         sl_tightened = (
-            (dynamic_floor_sl < base_old_sl and base_old_sl > 0 and dynamic_floor_sl > cur_px)
+            (
+                dynamic_floor_sl < base_old_sl
+                and base_old_sl > 0
+                and dynamic_floor_sl > cur_px
+                and (not tier2_active or (base_old_sl - dynamic_floor_sl) >= min_step - 1e-12)
+            )
             or (base_old_sl <= 0 and dynamic_floor_sl > cur_px > 0)
         )
         floor_hit = dynamic_floor_sl > 0 and cur_px >= dynamic_floor_sl and (

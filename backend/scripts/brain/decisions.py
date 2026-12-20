@@ -146,6 +146,21 @@ def assemble_decision_cache(
 
         logging.getLogger(__name__).debug("asset_multipliers.json not applied: %s", exc)
 
+    # Preload trading_ledger.json once per cycle instead of N times inside the per-instrument loop.
+    _preloaded_ledger_rows = None
+    try:
+        try:
+            from scripts.brain.calibration import _load_ledger_rows as _load_cal_ledger
+        except ImportError:
+            from brain.calibration import _load_ledger_rows as _load_cal_ledger
+        _ledger_path = os.path.join(str(data_dir), "trading_ledger.json") if data_dir else None
+        _preloaded_ledger_rows = _load_cal_ledger(_ledger_path)
+    except Exception as _led_exc:
+        import logging
+
+        logging.getLogger(__name__).debug("Preload calibration ledger skipped: %s", _led_exc)
+        _preloaded_ledger_rows = None
+
     for p in packages:
         inst_id = p["instId"]
         d_item = resolved_decisions.get(inst_id, {})
@@ -188,7 +203,8 @@ def assemble_decision_cache(
                 setup_type=_effective_setup,
                 symbol=inst_id,
                 regime=p.get("market_regime"),
-                ledger_path=_ledger_path,
+                ledger_rows=_preloaded_ledger_rows,
+                ledger_path=_ledger_path if _preloaded_ledger_rows is None else None,
             )
         except Exception:
             calibrated_conf = confidence

@@ -504,23 +504,28 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         **({"reconcile_stop": True} if _reconcile_stop else {}),
     )
     if not protected:
-        closed, close_detail = close_position_confirmed(
-            inst_id, _pos_side, pos_sz, venue=pos_venue)
+        if str(protection_detail or "").startswith("unable to verify cloud OCO"):
+            fails = int(t.get("protectionVerifyFailures", 0) or 0) + 1
+            t["protectionVerifyFailures"] = fails
+            t["cloudProtection"] = {"verifiedAt": timestamp_full, "status": "unverified", "detail": protection_detail}
+            if fails < 3:
+                executed_actions.append(f"[{name}] ⚠️ 云端 OCO 核验暂不可达 ({fails}/3)，交由看门狗复核: {protection_detail}")
+                return False, f"云端保护暂不可读({fails}/3)"
+        closed, close_detail = close_position_confirmed(inst_id, _pos_side, pos_sz, venue=pos_venue)
         if not closed:
             executed_actions.append(f"[{name}] 🚨 云端 OCO 缺失且安全退出失败: {protection_detail}; {close_detail}")
             return False, "保护与退出均失败"
         pnl_val = curr_pos["upl"]
         executed_actions.append(f"[{name}] 🧯 云端 OCO 无法确认，已安全平仓: {protection_detail}")
         record_trade(_close_trade_payload(
-            is_long=is_long, timestamp_full=timestamp_full, name=name,
-            action_type="保护失效退出", side_suffix="保护失效退出",
-            pos_sz=pos_sz, cur_px=cur_px,
+            is_long=is_long, timestamp_full=timestamp_full, name=name, action_type="保护失效退出",
+            side_suffix="保护失效退出", pos_sz=pos_sz, cur_px=cur_px,
             fee=_close_fee(pos_sz, ct_val, cur_px, TAKER_FEE_RATE), pnl=pnl_val,
-            remark=f"云端 OCO 无法达到全仓覆盖，交易所确认安全平仓：{protection_detail}",
-        ))
+            remark=f"云端 OCO 无法达到全仓覆盖，交易所确认安全平仓：{protection_detail}"))
         add_stop_cooldown(inst_id, _pos_side, "云端保护失效")
         trackers.pop(pos_key, None)
         return True, "保护失效安全退出"
+    t["protectionVerifyFailures"] = 0
     t["cloudProtection"] = {"verifiedAt": timestamp_full, "detail": protection_detail}
     if _reconcile_stop and "trailing stop read-back pending" in protection_detail:
         executed_actions.append(f"[{name}] 云端移动止损尚未确认，将继续对账: {hard_stop_px:g}")

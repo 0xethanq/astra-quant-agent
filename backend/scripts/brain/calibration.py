@@ -78,7 +78,21 @@ def _match_row(row: Dict[str, Any], *, setup_type: Optional[str], symbol: Option
     if symbol:
         r_sym = str(row.get("inst") or row.get("name") or row.get("instId") or "").strip().upper()
         target = str(symbol).strip().upper()
-        if r_sym and not (r_sym == target or target.startswith(f"{r_sym}-") or target.startswith(f"{r_sym}_")):
+        if not r_sym:
+            return False
+        try:
+            from astra_backend.editions import canonical_usdt_base
+            r_base = canonical_usdt_base(r_sym)
+            t_base = canonical_usdt_base(target)
+        except Exception:
+            r_base = r_sym.split("-")[0].split("_")[0]
+            t_base = target.split("-")[0].split("_")[0]
+        if not (
+            r_sym == target
+            or (r_base and t_base and r_base == t_base)
+            or target.startswith(f"{r_sym}-")
+            or target.startswith(f"{r_sym}_")
+        ):
             return False
     return True
 
@@ -149,7 +163,9 @@ def calibrate_confidence(
     if match_scope == "global" and len(samples) > GLOBAL_FALLBACK_WINDOW:
         if any(ts for ts, _ in samples):
             samples.sort(key=lambda item: item[0], reverse=True)
-        samples = samples[:GLOBAL_FALLBACK_WINDOW]
+            samples = samples[:GLOBAL_FALLBACK_WINDOW]
+        else:
+            samples = samples[-GLOBAL_FALLBACK_WINDOW:]
 
     total = float(len(samples))
     if total < float(min_needed):

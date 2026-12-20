@@ -504,8 +504,9 @@ def update_factor_library() -> Dict[str, Any]:
     _urllib_mod = globals().get("urllib")
     if instruments and _urllib_mod is not None and getattr(_urllib_mod.request.urlopen, "__module__", "") == "urllib.request":
         try:
-            bulk_tickers = fetch_tickers_bulk([it["instId"] for it in instruments if it.get("instId")]) or {}
-        except Exception:
+            bulk_tickers = fetch_tickers_bulk("SWAP") or {}
+        except Exception as bulk_exc:
+            _out_log.debug("[Factor Library] Bulk ticker fetch fallback: %s", bulk_exc)
             bulk_tickers = {}
 
     # 2. Parallel Factor Computations (batch TTL disk cache flush at end of cycle)

@@ -46,24 +46,50 @@ def upsert_order_intent(
     algo_json = protection_algo_ids if isinstance(protection_algo_ids, str) else json_dumps(protection_algo_ids)
     with store._lock:
         with store._open() as conn:
-            conn.execute(
-                """INSERT OR REPLACE INTO order_intents (
-                    client_order_id, intent_id, cycle_id, account_key, venue, environment,
-                    strategy_version_id, inst_id, side, pos_side, order_type, venue_order_id,
-                    planned_px, fill_px, slippage_bps, requested_sz, filled_sz, fee_usdt,
-                    state, protection_state, protection_algo_ids_json, created_ms, updated_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    str(client_order_id), str(intent_id), str(cycle_id),
-                    str(account_key), str(venue), str(environment), strategy_version_id,
-                    str(inst_id), str(side), pos_side, str(order_type), venue_order_id,
-                    planned_px, fill_px, slippage_bps, requested_sz,
-                    float(filled_sz or 0.0), float(fee_usdt or 0.0),
-                    str(state), str(protection_state), algo_json,
-                    int(created_ms or now_ms), now_ms,
-                ),
-            )
-            conn.commit()
+            with write_transaction(conn):
+                conn.execute(
+                    """INSERT INTO order_intents (
+                        client_order_id, intent_id, cycle_id, account_key, venue, environment,
+                        strategy_version_id, inst_id, side, pos_side, order_type, venue_order_id,
+                        planned_px, fill_px, slippage_bps, requested_sz, filled_sz, fee_usdt,
+                        state, protection_state, protection_algo_ids_json, created_ms, updated_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(client_order_id) DO UPDATE SET
+                        intent_id = COALESCE(NULLIF(excluded.intent_id, ''), order_intents.intent_id),
+                        cycle_id = COALESCE(NULLIF(excluded.cycle_id, ''), order_intents.cycle_id),
+                        strategy_version_id = COALESCE(excluded.strategy_version_id, order_intents.strategy_version_id),
+                        pos_side = COALESCE(excluded.pos_side, order_intents.pos_side),
+                        venue_order_id = COALESCE(order_intents.venue_order_id, excluded.venue_order_id),
+                        planned_px = COALESCE(excluded.planned_px, order_intents.planned_px),
+                        fill_px = COALESCE(order_intents.fill_px, excluded.fill_px),
+                        slippage_bps = COALESCE(order_intents.slippage_bps, excluded.slippage_bps),
+                        requested_sz = COALESCE(excluded.requested_sz, order_intents.requested_sz),
+                        filled_sz = MAX(order_intents.filled_sz, excluded.filled_sz),
+                        fee_usdt = MAX(order_intents.fee_usdt, excluded.fee_usdt),
+                        state = CASE
+                            WHEN order_intents.state IN ('filled', 'partially_filled', 'canceled', 'rejected')
+                                 AND excluded.state IN ('reserving', 'submitting')
+                            THEN order_intents.state
+                            ELSE excluded.state
+                        END,
+                        protection_state = CASE
+                            WHEN order_intents.protection_state IN ('verified', 'safety_closed')
+                                 AND excluded.protection_state = 'pending_fill'
+                            THEN order_intents.protection_state
+                            ELSE excluded.protection_state
+                        END,
+                        protection_algo_ids_json = COALESCE(excluded.protection_algo_ids_json, order_intents.protection_algo_ids_json),
+                        updated_ms = MAX(order_intents.updated_ms, excluded.updated_ms)""",
+                    (
+                        str(client_order_id), str(intent_id), str(cycle_id),
+                        str(account_key), str(venue), str(environment), strategy_version_id,
+                        str(inst_id), str(side), pos_side, str(order_type), venue_order_id,
+                        planned_px, fill_px, slippage_bps, requested_sz,
+                        float(filled_sz or 0.0), float(fee_usdt or 0.0),
+                        str(state), str(protection_state), algo_json,
+                        int(created_ms or now_ms), now_ms,
+                    ),
+                )
     return str(client_order_id)
 
 
@@ -117,15 +143,20 @@ def apply_order_execution(
                     updates["filled_sz"] = filled_sz
                     if fill_px is not None:
                         updates["fill_px"] = fill_px
-                        if row["planned_px"] and row["side"] in ("buy", "sell"):
-                            direction = 1 if row["side"] == "buy" else -1
+                        row_side = str(row["side"] or "").strip().lower()
+                        if row["planned_px"] and row_side in ("buy", "sell"):
+                            direction = 1 if row_side == "buy" else -1
                             updates["slippage_bps"] = (fill_px / row["planned_px"] - 1) * 10_000 * direction
                     elif filled_sz > previous_qty:
                         updates.update(fill_px=None, slippage_bps=None)
                     if fee_usdt is not None:
                         updates["fee_usdt"] = fee_usdt
                 changes = {key: value for key, value in updates.items() if row[key] != value}
-                if changes or checked_ms is not None:
+                heartbeat_due = (
+                    checked_ms is not None
+                    and int(checked_ms) > int(row["updated_ms"] or 0) + 60_000
+                )
+                if changes or heartbeat_due:
                     changes["updated_ms"] = max(row["updated_ms"], checked_ms or int(time.time() * 1000))
                     assignments = ", ".join(f"{key}=?" for key in changes)
                     update_sql = f"UPDATE order_intents SET {assignments} WHERE client_order_id=?"
@@ -157,7 +188,7 @@ def list_ambiguous_or_live_intents(
         params.append(str(environment))
     sql = f"SELECT {INTENT_COLS} FROM order_intents WHERE {' AND '.join(clauses)} ORDER BY created_ms ASC"
     with store._lock:
-        with store._open() as conn:
+        with store._open(readonly=True) as conn:
             rows = conn.execute(sql, params).fetchall()
     out = []
     for r in rows:
@@ -179,7 +210,7 @@ def find_order_executions(
     """Return order traces for the supplied venue or client IDs within one account."""
     result = {}
     with store._lock:
-        with store._open() as conn:
+        with store._open(readonly=True) as conn:
             for column, values in (("venue_order_id", order_ids), ("client_order_id", client_order_ids)):
                 ids = sorted(set(values))
                 for offset in range(0, len(ids), 300):
@@ -224,38 +255,37 @@ def open_or_resolve_position(
         meta["thesis_card_json"] = json_dumps(thesis)
     with store._lock:
         with store._open() as conn:
-            existing = conn.execute(
-                """SELECT position_uid FROM position_lifecycle
-                   WHERE account_key = ? AND venue = ? AND environment = ?
-                     AND inst_id = ? AND pos_side = ? AND state = 'open'
-                   ORDER BY open_ts_ms DESC LIMIT 1""",
-                (str(account_key), str(venue), str(environment), str(inst_id), side_norm),
-            ).fetchone()
-            if existing is not None:
-                uid = str(existing["position_uid"])
-                filtered = {k: v for k, v in meta.items() if k in POSITION_UPDATABLE and v is not None}
-                if filtered:
-                    assign = ", ".join(f"{k} = COALESCE(?, {k})" for k in filtered)
-                    update_sql = f"UPDATE position_lifecycle SET {assign} WHERE position_uid = ?"
-                    conn.execute(update_sql, list(filtered.values()) + [uid])
-                    conn.commit()
-                return uid
+            with write_transaction(conn):
+                existing = conn.execute(
+                    """SELECT position_uid FROM position_lifecycle
+                       WHERE account_key = ? AND venue = ? AND environment = ?
+                         AND inst_id = ? AND pos_side = ? AND state = 'open'
+                       ORDER BY open_ts_ms DESC LIMIT 1""",
+                    (str(account_key), str(venue), str(environment), str(inst_id), side_norm),
+                ).fetchone()
+                if existing is not None:
+                    uid = str(existing["position_uid"])
+                    filtered = {k: v for k, v in meta.items() if k in POSITION_UPDATABLE and v is not None}
+                    if filtered:
+                        assign = ", ".join(f"{k} = COALESCE(?, {k})" for k in filtered)
+                        update_sql = f"UPDATE position_lifecycle SET {assign} WHERE position_uid = ?"
+                        conn.execute(update_sql, list(filtered.values()) + [uid])
+                    return uid
 
-            uid = str(position_uid or make_position_uid())
-            filtered = {k: v for k, v in meta.items() if k in POSITION_UPDATABLE}
-            cols = [
-                "position_uid", "account_key", "venue", "environment", "inst_id",
-                "pos_side", "open_ts_ms", "open_px", "initial_sz", "state",
-            ] + list(filtered.keys())
-            vals = [
-                uid, str(account_key), str(venue), str(environment), str(inst_id),
-                side_norm, int(open_ts_ms), float(open_px), float(initial_sz), "open",
-            ] + list(filtered.values())
-            marks = sql_placeholders(len(cols))
-            insert_sql = f"INSERT INTO position_lifecycle ({', '.join(cols)}) VALUES ({marks})"
-            conn.execute(insert_sql, vals)
-            conn.commit()
-            return uid
+                uid = str(position_uid or make_position_uid())
+                filtered = {k: v for k, v in meta.items() if k in POSITION_UPDATABLE}
+                cols = [
+                    "position_uid", "account_key", "venue", "environment", "inst_id",
+                    "pos_side", "open_ts_ms", "open_px", "initial_sz", "state",
+                ] + list(filtered.keys())
+                vals = [
+                    uid, str(account_key), str(venue), str(environment), str(inst_id),
+                    side_norm, int(open_ts_ms), float(open_px), float(initial_sz), "open",
+                ] + list(filtered.values())
+                marks = sql_placeholders(len(cols))
+                insert_sql = f"INSERT INTO position_lifecycle ({', '.join(cols)}) VALUES ({marks})"
+                conn.execute(insert_sql, vals)
+                return uid
 
 
 def update_position_lifecycle(store: Any, position_uid: str, **fields: Any) -> None:

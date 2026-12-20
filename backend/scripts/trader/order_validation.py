@@ -33,8 +33,16 @@ def _price_precision(venue_ctx: Optional[Dict[str, Any]], tick_last_raw: Any, de
             except (TypeError, ValueError) as exc:
                 _logger.debug("Ignored invalid venue precision %r: %s", raw_p, exc)
     raw_s = str(tick_last_raw or "").strip()
-    if "." in raw_s:
-        return len(raw_s.split(".", 1)[1])
+    if raw_s:
+        try:
+            from decimal import Decimal
+            norm_s = format(Decimal(raw_s).normalize(), "f")
+            if "." in norm_s:
+                return len(norm_s.split(".", 1)[1])
+        except Exception as exc:
+            _logger.debug("Decimal precision fallback for %r: %s", raw_s, exc)
+            if "." in raw_s:
+                return len(raw_s.split(".", 1)[1])
     return default
 
 
@@ -148,7 +156,11 @@ def resolve_execution_brackets(
 
     if initial_tp_plan is None and not is_v2_range:
         try:
-            tp_prec = len(str(effective_px).split(".")[1]) if "." in str(effective_px) else 2
+            from decimal import Decimal
+            _px_str = format(Decimal(str(effective_px)).normalize(), "f")
+            tp_prec = len(_px_str.split(".")[1]) if "." in _px_str else 2
+            if effective_px > 0 and effective_px < 0.01:
+                tp_prec = max(tp_prec, 8)
             tp_atr = 0.0
             if isinstance(venue_ctx, dict):
                 try:

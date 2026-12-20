@@ -71,8 +71,22 @@ def _resolve_env(env: OKXEnvironment | None = None) -> OKXEnvironment:
     return selected
 
 
+_ADAPTER_POOL: dict[tuple[str, str, str], GateAdapter] = {}
+_ADAPTER_POOL_LOCK = __import__("threading").Lock()
+
+
 def _adapter_for(selected: OKXEnvironment) -> GateAdapter:
-    return GateAdapter(environment=selected.mode)
+    key = (
+        str(getattr(selected, "mode", "demo") or "demo").strip().lower(),
+        str(getattr(selected, "identity", "") or ""),
+        str(getattr(selected, "base_url", "") or ""),
+    )
+    with _ADAPTER_POOL_LOCK:
+        adapter = _ADAPTER_POOL.get(key)
+        if adapter is None:
+            adapter = GateAdapter(environment=selected.mode)
+            _ADAPTER_POOL[key] = adapter
+        return adapter
 
 
 def _price_type_code(trigger_px_type: str | None) -> int:
@@ -417,12 +431,19 @@ def place_order(
         "status": str(res.get("status") or ""),
         "state": norm_res.get("state") or "",
         "accFillSz": norm_res.get("accFillSz") or "0",
+        "avgPx": norm_res.get("avgPx") or "",
         "venue": "gate",
     }
 
     if has_protection and not native_protection and oid and res.get("left") is None:
         try:
             res = adapter.fetch_order(oid, env=selected) or res
+            norm_res = _normalize_order_row(res)
+            out_row["status"] = str(res.get("status") or out_row["status"])
+            out_row["state"] = norm_res.get("state") or out_row["state"]
+            out_row["accFillSz"] = norm_res.get("accFillSz") or out_row["accFillSz"]
+            if norm_res.get("avgPx"):
+                out_row["avgPx"] = norm_res["avgPx"]
         except Exception as exc:
             out_row.update(protectionStatus="unverified", protectionError=f"成交数量未确认: {exc}")
             return [out_row]
@@ -501,8 +522,13 @@ def cancel_order(
     selected = _resolve_env(env)
     adapter = _adapter_for(selected)
     target = _norm_inst(inst_id)
-    adapter.cancel_order(target, ord_id, env=selected)
-    return [{"ordId": str(ord_id), "clOrdId": cl_ord_id or "", "sCode": "0", "sMsg": ""}]
+    oid = str(ord_id or "").strip()
+    if not oid and cl_ord_id:
+        oid = format_gate_order_text(cl_ord_id)
+    if not oid:
+        raise ValueError("Gate cancel_order requires ord_id or cl_ord_id")
+    adapter.cancel_order(target, oid, env=selected)
+    return [{"ordId": str(ord_id or ""), "clOrdId": cl_ord_id or "", "sCode": "0", "sMsg": ""}]
 
 
 def amend_order(
@@ -561,18 +587,19 @@ def close_position(
                     adapter.cancel_order(target, str(ord_row.get("ordId")), env=selected)
         except Exception as exc:
             logger.warning("Gate close_position open-order sweep failed for %s: %s", target, exc)
-        try:
-            for ao in pending_algo_orders(target, env=selected):
-                ao_side = str(ao.get("posSide") or "net").lower()
-                if want_side in ("net", ao_side):
-                    cancel_algo_orders(str(ao.get("algoId")), inst_id=target, env=selected)
-        except Exception as exc:
-            logger.warning("Gate close_position price-order sweep failed for %s: %s", target, exc)
 
     pos_rows = positions(inst_id=target, env=selected)
     if want_side in ("long", "short"):
         pos_rows = [p for p in pos_rows if str(p.get("posSide") or "net").lower() in {want_side, "net"}]
     if not pos_rows:
+        if auto_cxl:
+            try:
+                for ao in pending_algo_orders(target, env=selected):
+                    ao_side = str(ao.get("posSide") or "net").lower()
+                    if want_side in ("net", ao_side):
+                        cancel_algo_orders(str(ao.get("algoId")), inst_id=target, env=selected)
+            except Exception as exc:
+                logger.warning("Gate close_position flat price-order sweep failed for %s: %s", target, exc)
         return []
 
     results: list[dict[str, Any]] = []
@@ -617,6 +644,21 @@ def close_position(
             "sCode": "0",
             "sMsg": "",
         })
+
+    # Sweep protective price orders ONLY after confirming the position is flat so failed/partial IOC closes never leave naked exposure.
+    if auto_cxl and results:
+        try:
+            rem_rows = positions(inst_id=target, env=selected)
+            if want_side in ("long", "short"):
+                rem_rows = [r for r in rem_rows if str(r.get("posSide") or "net").lower() in {want_side, "net"}]
+            rem_sz = sum(abs(safe_float(r.get("pos"), 0.0)) for r in rem_rows)
+            if rem_sz <= 1e-12:
+                for ao in pending_algo_orders(target, env=selected):
+                    ao_side = str(ao.get("posSide") or "net").lower()
+                    if want_side in ("net", ao_side):
+                        cancel_algo_orders(str(ao.get("algoId")), inst_id=target, env=selected)
+        except Exception as exc:
+            logger.warning("Gate close_position post-close price-order sweep failed for %s: %s", target, exc)
     return results
 
 

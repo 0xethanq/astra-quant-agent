@@ -23,8 +23,12 @@ def _request(method: str, path: str, params: dict[str, Any] | None = None, env: 
 
 
 def _create_intent(env: OKXEnvironment, position: dict[str, Any]) -> tuple[str, str]:
+    from decimal import Decimal
     token = secrets.token_urlsafe(32); size = abs(float(position.get("pos", 0) or 0)); side = str(position.get("posSide") or "net").lower()
-    confirmation = f"CLOSE {env.mode.upper()} {position.get('instId')} {side.upper()} {size:g}"
+    size_str = format(Decimal(str(size)).normalize(), "f")
+    if "." in size_str:
+        size_str = size_str.rstrip("0").rstrip(".") or "0"
+    confirmation = f"CLOSE {env.mode.upper()} {position.get('instId')} {side.upper()} {size_str}".upper()
     record = {"environment_id":env.identity,"instId":str(position.get("instId")),"posSide":side,"posId":str(position.get("posId") or ""),"expected_size":size,"confirmation":confirmation,"expires_at":time.time()+INTENT_TTL_SECONDS}
     with _INTENT_LOCK:
         now=time.time(); stale=[key for key,value in _INTENTS.items() if value["expires_at"]<now]
@@ -71,6 +75,12 @@ def account_snapshot() -> dict[str, Any]:
     return {"environment":env.mode,"environment_id":env.identity,"credential_source":"static-v5-key","positions":public_positions,"orders":orders,"captured_at_ms":int(time.time()*1000)}
 
 
+def _peek_intent(token: str) -> dict[str, Any] | None:
+    with _INTENT_LOCK:
+        intent = _INTENTS.get(str(token))
+        return dict(intent) if intent else None
+
+
 def _consume_intent(token: str) -> dict[str, Any]:
     with _INTENT_LOCK: intent=_INTENTS.pop(str(token),None)
     if not intent: raise ValueError("平仓令牌无效或已使用，请刷新当前持仓")
@@ -90,9 +100,13 @@ def fast_close_confirmed(close_token: str, confirmation: str) -> dict[str, Any]:
     if not env.configured:
         venue_label = str(getattr(env, "venue", "okx") or "okx").upper()
         raise OKXNotConfigured(f"{venue_label} {env.mode.upper()} 静态 API Key 未配置，请在后台配置 API Key 后重试（禁止应急平仓）")
+    pending=_peek_intent(close_token)
+    if not pending: raise ValueError("平仓令牌无效或已使用，请刷新当前持仓")
+    if pending["expires_at"]<time.time():
+        _consume_intent(close_token)
+    if env.identity!=pending["environment_id"]: raise ValueError("交易环境或凭证已变化，请刷新当前持仓")
+    if confirmation.strip().upper()!=str(pending["confirmation"]).upper(): raise ValueError(f"确认短语必须精确为：{pending['confirmation']}")
     intent=_consume_intent(close_token)
-    if env.identity!=intent["environment_id"]: raise ValueError("交易环境或凭证已变化，请刷新当前持仓")
-    if confirmation.strip().upper()!=intent["confirmation"]: raise ValueError(f"确认短语必须精确为：{intent['confirmation']}")
     target=_position_match(_fetch_positions(env, intent["instId"]),intent)
     if not target: raise ValueError("目标仓位已不存在，请刷新")
     actual=abs(float(target.get("pos",0) or 0)); tolerance=max(1e-12,actual*1e-6)

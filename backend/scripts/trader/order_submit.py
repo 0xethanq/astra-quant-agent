@@ -205,6 +205,30 @@ def submit_protected_limit_order(
     except Exception as exc:
         _out_log.warning("[listing gate] warn 对账不可用，跳过（不阻塞）: %s", exc)
 
+    # Run funding-rate gate BEFORE final BBO capture so post_only/IOC pricing uses the freshest quote right before POST /order.
+    if callable(getattr(okx_rest, "funding_rate", None)):
+        max_adverse_fr = float(trading_parameter("ASTRA_MAX_ADVERSE_FUNDING_PCT") or 0.0)
+        if max_adverse_fr > 0:
+            try:
+                fr_row = okx_rest.funding_rate(inst_id, env=env)
+                if isinstance(fr_row, dict) and fr_row.get("fundingRate") not in (None, ""):
+                    exec_fr = float(fr_row["fundingRate"])
+                    fr_adverse = (pos_side == "long" and exec_fr > max_adverse_fr) or (
+                        pos_side == "short" and exec_fr < -max_adverse_fr
+                    )
+                    if fr_adverse:
+                        venue_label = "模拟盘" if env.simulated is True else "实盘"
+                        dir_label = "做多" if pos_side == "long" else "做空"
+                        rej = (
+                            f"{venue_label}当期资金费率({exec_fr*100:+.4f}%/8h)严重不利于{dir_label}"
+                            f"(阈值 ±{max_adverse_fr*100:.3f}%)，拒绝开仓以防资金费失血"
+                        )
+                        _out_log.warning("[Funding Guard] 拒单 %s: %s", inst_id, rej)
+                        release_signal_reservation(reservation, "资金费率不利拒绝")
+                        return False, f"{venue_label}资金费率不利拒绝: {rej}"
+            except Exception as exc:
+                _out_log.warning("[Funding Guard] warn 执行盘口资金费率获取失败（不阻断）: %s", exc)
+
     tick_last_raw = None
     anchor_last = 0.0
     exec_spread_pct = 0.0
@@ -250,29 +274,6 @@ def submit_protected_limit_order(
                         tick_last_raw = exec_last_raw
         except Exception as exc:
             _out_log.warning("[价格锚定] warn 执行盘口 ticker 获取失败，退回主网锚定: %s", exc)
-
-    if callable(getattr(okx_rest, "funding_rate", None)):
-        max_adverse_fr = float(trading_parameter("ASTRA_MAX_ADVERSE_FUNDING_PCT") or 0.0)
-        if max_adverse_fr > 0:
-            try:
-                fr_row = okx_rest.funding_rate(inst_id, env=env)
-                if isinstance(fr_row, dict) and fr_row.get("fundingRate") not in (None, ""):
-                    exec_fr = float(fr_row["fundingRate"])
-                    fr_adverse = (pos_side == "long" and exec_fr > max_adverse_fr) or (
-                        pos_side == "short" and exec_fr < -max_adverse_fr
-                    )
-                    if fr_adverse:
-                        venue_label = "模拟盘" if env.simulated is True else "实盘"
-                        dir_label = "做多" if pos_side == "long" else "做空"
-                        rej = (
-                            f"{venue_label}当期资金费率({exec_fr*100:+.4f}%/8h)严重不利于{dir_label}"
-                            f"(阈值 ±{max_adverse_fr*100:.3f}%)，拒绝开仓以防资金费失血"
-                        )
-                        _out_log.warning("[Funding Guard] 拒单 %s: %s", inst_id, rej)
-                        release_signal_reservation(reservation, "资金费率不利拒绝")
-                        return False, f"{venue_label}资金费率不利拒绝: {rej}"
-            except Exception as exc:
-                _out_log.warning("[Funding Guard] warn 执行盘口资金费率获取失败（不阻断）: %s", exc)
 
     if range_plan:
         if not exec_tick_used:

@@ -80,9 +80,11 @@ def _dispatch_v3_and_persist_decisions(
             if isinstance(p, dict) and isinstance(p.get("position"), dict)
         ]
     pending_orders = ctx.get("pending_orders") or []
-    equity_usdt = safe_float(ctx.get("equity") or ctx.get("equity_usdt") or ctx.get("total_eq") or ctx.get("usdt_available") or 10_000.0)
-    if equity_usdt <= 0:
-        equity_usdt = 10_000.0
+    equity_usdt = safe_float(ctx.get("equity") or ctx.get("equity_usdt") or ctx.get("total_eq") or ctx.get("usdt_available") or 0.0)
+    equity_missing = equity_usdt <= 0
+    if equity_missing:
+        _logger.warning("[V3 Dispatch] Missing or non-positive equity_usdt (%s); failing closed for new entries", equity_usdt)
+        equity_usdt = 0.0
     free_margin_raw = ctx.get("usdt_available")
     free_margin_usdt = safe_float(free_margin_raw) if free_margin_raw is not None else None
     timestamp_ms = int(ctx.get("as_of_ms") or ctx.get("timestamp_ms") or time.time() * 1000)
@@ -127,11 +129,16 @@ def _dispatch_v3_and_persist_decisions(
     position_reviews: Optional[Dict[str, Any]] = None
     macro_assessment = ""
     raw_content = ""
+    veto_user_prompt = ""
+    council_transcript: Optional[Dict[str, Any]] = None
     tokens_in = 0
     tokens_out = 0
     tokens_cached = 0
     usage_dict: Dict[str, Any] = {}
     council_status: Dict[str, Any] = {"ran": False, "reason": "V3 量化候选内核直通"}
+    if equity_missing and bundle.candidates:
+        bundle.candidates = []
+        council_status = {"ran": False, "reason": "V3 Fail-Closed：账户净值缺失或 <= 0，暂停新开仓"}
     tokens_saved = is_deterministic or (len(bundle.candidates) == 0 and not has_thesis_close)
 
     if tokens_saved:
@@ -148,6 +155,7 @@ def _dispatch_v3_and_persist_decisions(
             btc_ret_14d,
             time_str,
         )
+        veto_user_prompt = veto_user
         council_cfg = council_manager.load_council_config()
         strat_council = strategy.get("council_enabled")
         use_council = bool(strat_council) if isinstance(strat_council, bool) else bool((council_cfg or {}).get("enabled"))
@@ -161,6 +169,7 @@ def _dispatch_v3_and_persist_decisions(
                 runtime_context=ctx,
                 v3_veto_mode=True,
             )
+            council_transcript = transcript if isinstance(transcript, dict) else None
             raw_content = json.dumps(parsed_veto or {}, ensure_ascii=False)
             usage_dict = ((transcript or {}).get("cio") or {}).get("usage") or {}
             council_status = {
@@ -188,7 +197,13 @@ def _dispatch_v3_and_persist_decisions(
 
         tokens_in = int(usage_dict.get("prompt_tokens") or usage_dict.get("input_tokens") or 0)
         tokens_out = int(usage_dict.get("completion_tokens") or usage_dict.get("output_tokens") or 0)
-        tokens_cached = int(usage_dict.get("cached_tokens") or 0)
+        _pt_details = usage_dict.get("prompt_tokens_details")
+        tokens_cached = int(
+            usage_dict.get("cached_tokens")
+            or (isinstance(_pt_details, dict) and _pt_details.get("cached_tokens") or 0)
+            or usage_dict.get("cache_read_input_tokens")
+            or 0
+        )
         sanitized = parse_v3_veto_response(parsed_veto if isinstance(parsed_veto, dict) else {}, bundle.candidates, fail_closed=True)
         veto_reviews = dict(sanitized.get("veto_reviews") or {})
         position_reviews = dict(sanitized.get("position_reviews") or {})
@@ -196,15 +211,24 @@ def _dispatch_v3_and_persist_decisions(
 
     instrument_specs = ctx.get("instrument_specs")
     if not isinstance(instrument_specs, dict):
-        from astra_backend.playbook_registry import ROOT as _PB_ROOT
-
         instrument_specs = {}
+        try:
+            from scripts.instrument_pool import load_instruments
+
+            for inst_row in load_instruments() or []:
+                if isinstance(inst_row, dict) and inst_row.get("instId"):
+                    iid = str(inst_row["instId"])
+                    instrument_specs[iid] = dict(inst_row)
+                    instrument_specs[str(inst_row.get("name") or iid.split("-")[0])] = dict(inst_row)
+        except Exception as exc:
+            _logger.debug("v3 load_instruments fallback skipped: %s", exc)
         for p in (packages or []):
             if isinstance(p, dict) and p.get("instId"):
                 iid = str(p["instId"])
-                instrument_specs[iid] = p
-                instrument_specs[str(p.get("name") or iid.split("-")[0])] = p
-        _ = _PB_ROOT
+                merged = dict(instrument_specs.get(iid) or {})
+                merged.update({k: v for k, v in p.items() if v is not None})
+                instrument_specs[iid] = merged
+                instrument_specs[str(p.get("name") or iid.split("-")[0])] = merged
 
     allocated = allocate_portfolio_v3(
         bundle=bundle,
@@ -340,11 +364,15 @@ def _dispatch_v3_and_persist_decisions(
         council_status=council_status,
     )
     if cycle_id and isinstance(standard_cache, dict):
-        for row in standard_cache.values():
+        for iid, row in standard_cache.items():
             if isinstance(row, dict) and isinstance(row.get("decision"), dict):
-                row["decision"]["cycle_id"] = cycle_id
-                row["decision"]["strategy_version"] = strategy.get("id")
-                row["decision"]["strategy_exit_policy"] = strategy.get("exit_policy")
+                dec = row["decision"]
+                dec["cycle_id"] = cycle_id
+                dec["strategy_version"] = strategy.get("id")
+                dec["strategy_exit_policy"] = strategy.get("exit_policy")
+                if trace_store is not None and not dec.get("decision_intent_id"):
+                    act_k = str(dec.get("action") or "WAIT").upper()
+                    dec["decision_intent_id"] = trace_store.make_intent_id(cycle_id, str(iid), "entry", act_k)
 
     with file_locks.file_lock(AI_DECISION_CACHE_FILE):
         atomic_write_json(AI_DECISION_CACHE_FILE, standard_cache)
@@ -370,16 +398,19 @@ def _dispatch_v3_and_persist_decisions(
         time_str=time_str,
         policy_version=policy_version,
         policy_hash=policy_hash,
+        policy_snapshot=policy_snapshot,
         policy_summary=policy_summary,
         macro_summary=macro_summary,
         standard_cache=standard_cache,
         packages=packages,
         pos_mgmt_list=pos_mgmt_norm,
         council_status=council_status,
-        strategy_version=strategy.get("id"),
-        strategy_mode=strategy_mode,
+        ai_last_prompt=veto_user_prompt,
+        council_transcript=council_transcript,
     )
     if isinstance(history_item, dict):
+        history_item["strategy_version"] = strategy.get("id")
+        history_item["strategy_mode"] = strategy_mode
         if cycle_id:
             history_item["cycle_id"] = cycle_id
         history_item["funnel_metrics"] = allocated.get("metrics") or {}

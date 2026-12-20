@@ -206,13 +206,20 @@ class GatewayStore:
     @contextmanager
     def connect(self):
         with open_sqlite(self.path, timeout=10.0, wal=False, synchronous="FULL") as connection:
-            self._secure_files()
             try:
                 yield connection
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
+
+    def get_states_by_prefix(self, prefix: str) -> dict[str, str]:
+        with open_sqlite(self.path, timeout=10.0, readonly=True) as connection:
+            rows = connection.execute(
+                "SELECT key, value FROM runtime_state WHERE key LIKE ?",
+                (f"{prefix}%",),
+            ).fetchall()
+        return {str(row["key"]): str(row["value"]) for row in rows}
 
     def publish(self, event: GatewayEvent, channels: list[str]) -> str:
         with self.connect() as connection:

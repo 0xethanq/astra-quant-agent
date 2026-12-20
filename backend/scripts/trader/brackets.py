@@ -8,10 +8,27 @@ import logging
 _logger = logging.getLogger(__name__)
 
 
-def instrument_price_tick(inst_id):
-    from scripts.instrument_pool import load_instruments
+_TICK_CACHE: tuple[str, float, dict[str, Any]] = ("", -1.0, {})
 
-    return next((row.get("tickSz") for row in load_instruments() if row.get("instId") == inst_id), None)
+
+def instrument_price_tick(inst_id):
+    global _TICK_CACHE
+    import os
+    from scripts import instrument_pool
+
+    pool_path = str(getattr(instrument_pool, "POOL_FILE", "") or "")
+    try:
+        mtime = os.path.getmtime(pool_path) if pool_path and os.path.exists(pool_path) else -1.0
+    except OSError:
+        mtime = -1.0
+    cached_path, cached_mtime, tick_map = _TICK_CACHE
+    if mtime >= 0 and cached_path == pool_path and cached_mtime == mtime:
+        return tick_map.get(inst_id)
+    rows = instrument_pool.load_instruments()
+    new_map = {row.get("instId"): row.get("tickSz") for row in rows if isinstance(row, dict) and row.get("instId")}
+    if mtime >= 0:
+        _TICK_CACHE = (pool_path, mtime, new_map)
+    return new_map.get(inst_id)
 
 
 def align_protection_price(price, tick, *, is_long):

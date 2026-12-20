@@ -423,8 +423,21 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             _exec_pos_side = str(position.get("posSide") or pos_side).lower()
             if _exec_pos_side not in ("long", "short", "net"):
                 _exec_pos_side = pos_side
+            import uuid as _uuid
+            reduce_cid = f"RP{_uuid.uuid4().hex[:16]}"
             try:
-                okx_rest.place_order(
+                red_resp = okx_rest.place_order(
+                    inst_id,
+                    close_side,
+                    f"{reduce_sz:g}",
+                    pos_side=_exec_pos_side,
+                    td_mode="cross",
+                    ord_type="market",
+                    reduce_only=True,
+                    cl_ord_id=reduce_cid,
+                )
+            except TypeError:
+                red_resp = okx_rest.place_order(
                     inst_id,
                     close_side,
                     f"{reduce_sz:g}",
@@ -436,6 +449,18 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             except Exception as red_exc:
                 executed_actions.append(f"[{name}] AI部分减仓失败，仓位保持不变: {red_exc}")
                 return
+            _red_rows = [red_resp] if isinstance(red_resp, dict) else (red_resp if isinstance(red_resp, list) else [])
+            for _rr in _red_rows:
+                if isinstance(_rr, dict):
+                    _sc = _rr.get("sCode")
+                    if _sc not in (None, "", "0", 0):
+                        executed_actions.append(f"[{name}] AI部分减仓被拒(sCode={_sc})，仓位保持不变")
+                        return
+                    _af = safe_float(_rr.get("accFillSz") or _rr.get("filledSize"), 0.0)
+                    if _af > 0:
+                        reduce_sz = _af
+                        remaining_sz = round(max(0.0, pos_sz - reduce_sz), 8)
+                    break
             tr_key = f"{inst_id}_{pos_side}"
             tr_cur = trackers.get(tr_key)
             if not isinstance(tr_cur, dict):
@@ -466,6 +491,13 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
 
         def _apply_sl_update() -> None:
             new_sl = float(instruction.get("suggested_sl_price", 0) or 0)
+            try:
+                from scripts.trader.brackets import align_protection_price, instrument_price_tick
+                _sl_tick = float(instrument_price_tick(inst_id) or 0.0)
+                if new_sl > 0 and _sl_tick > 0:
+                    new_sl = float(align_protection_price(new_sl, _sl_tick, is_long=(pos_side == "short")))
+            except Exception as _tick_exc:
+                _logger.debug("UPDATE_SL tick alignment skipped for %s: %s", inst_id, _tick_exc)
             _sl_tr = trackers.get(f"{inst_id}_{pos_side}") or {}
             _pos_for_sl = {
                 **position,

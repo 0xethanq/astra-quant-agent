@@ -297,16 +297,15 @@ def _leg_contracts(row: Dict[str, Any]) -> List[str]:
 
 
 def _leg_matches_base(row: Dict[str, Any], base: str) -> bool:
-    """这条腿是否属于 `base` 这个币种。
-
-    ⚠️ 用"归一后 **前缀相等**"而不是原来的"原始串子串包含"：
-    子串包含会把 `WBTCUSDT`（包装币）当成 `BTC` 的腿；前缀相等不会。
-    两种常见形态都覆盖：`base="BTC"` ↔ `BTCUSDT`；`base="BTCUSDT"` ↔ `BTC_USDT`。
-    """
-    if not base:
+    """这条腿是否属于 `base` 这个币种（严格按 canonical_base 精确匹配，防止 ETH 误匹配 ETHFI 或 S 误匹配 SOL）。"""
+    want = _base_of(base)
+    if not want:
         return True
+    row_base = leg_base(row)
+    if row_base:
+        return row_base == want
     for norm in _leg_contracts(row):
-        if norm == base or norm.startswith(base) or base.startswith(norm):
+        if _base_of(norm) == want:
             return True
     return False
 

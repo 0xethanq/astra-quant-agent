@@ -307,7 +307,17 @@ def request(
             if attempt + 1 < attempts and _retryable_transport_error(exc):
                 time.sleep(_retry_delay(exc, attempt))
                 continue
-            raise RuntimeError(f"OKX V5 网络请求失败：{type(exc).__name__}: {exc}") from exc
+            body_detail = ""
+            if isinstance(exc, HTTPError):
+                try:
+                    raw_err = exc.read().decode("utf-8", errors="replace").strip()
+                    if raw_err:
+                        body_detail = f" body={raw_err[:240]}"
+                except Exception as read_exc:
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).debug("Failed to read OKX HTTPError body: %s", read_exc)
+            raise RuntimeError(f"OKX V5 网络请求失败：{type(exc).__name__}: {exc}{body_detail}") from exc
     else:  # pragma: no cover - 最后一次尝试必然 break 或 raise
         raise RuntimeError(
             f"OKX V5 网络请求失败：{type(last_exc).__name__}: {last_exc}"
@@ -557,7 +567,7 @@ def position(inst_id: str, *, inst_type: str = "SWAP", env: OKXEnvironment | Non
     """Single instrument position row (or None). Convenience over ``positions``."""
     if (vd := _venue_delegate()) is not None:
         return vd.position(inst_id, inst_type=inst_type, env=env)
-    rows = [row for row in positions(inst_type=inst_type, inst_id=inst_id, env=env) if str(row.get("pos") or "0") != "0"]
+    rows = [row for row in positions(inst_type=inst_type, inst_id=inst_id, env=env) if abs(float(row.get("pos") or 0.0)) > 1e-12]
     return rows[0] if rows else None
 
 

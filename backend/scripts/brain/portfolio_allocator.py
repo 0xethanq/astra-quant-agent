@@ -257,7 +257,11 @@ def allocate_portfolio_v3(
         if base in closing_bases:
             continue
         iid = str(pos.get("instId") or "")
-        p_side = str(pos.get("side") or pos.get("posSide") or "long").lower()
+        _raw_s = str(pos.get("side") or pos.get("posSide") or "").strip().lower()
+        if _raw_s in ("long", "short"):
+            p_side = _raw_s
+        else:
+            p_side = "short" if _sf(pos.get("pos") or pos.get("amount"), 0.0) < 0 else "long"
         entry_px = _sf(pos.get("entry_price") or pos.get("avgPx"))
         amt = abs(_sf(pos.get("amount") or pos.get("pos")))
         ct_val = _sf(pos.get("ct_val") or pos.get("ctVal"), _spec_values((instrument_specs or {}).get(base))[0])
@@ -348,10 +352,20 @@ def allocate_portfolio_v3(
         eff_entry = cur_price if exec_style == "market_ioc" and cur_price > 0 else cand.entry_price
         eff_stop = cand.invalidation_price
         eff_target = cand.target_price
-        if exec_style == "market_ioc" and cand.entry_price > 0 and cur_price > 0:
-            ratio = cur_price / cand.entry_price
-            eff_stop = round(eff_stop * ratio, 8)
-            eff_target = round(eff_target * ratio, 8)
+        # Preserve structural invalidation price on market_ioc; reject immediately if live price already breached it.
+        stop_breached = (
+            (cand.direction == "BUY_LONG" and eff_entry <= eff_stop)
+            or (cand.direction == "SELL_SHORT" and eff_entry >= eff_stop)
+        )
+        if stop_breached:
+            funnel.append(_funnel_entry(
+                cand,
+                stage="cost_rr_gate",
+                reject_code="invalidation_already_breached",
+                reject_detail=f"实时价 {eff_entry:g} 已击穿结构止损位 {eff_stop:g}，放弃市价追单",
+                execution_style=exec_style,
+            ))
+            continue
 
         gross_rr, net_rr = _compute_net_and_gross_rr(cand.direction, eff_entry, eff_stop, eff_target, cand.cost_bps)
         if cand.expected_net_edge_bps <= net_edge_floor_bps or net_rr < min_rr or (max_rr > 0 and gross_rr > max_rr):

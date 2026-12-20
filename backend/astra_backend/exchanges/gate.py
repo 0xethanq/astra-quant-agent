@@ -390,7 +390,10 @@ class GateAdapter(_GateTradingMixin, BaseExchangeAdapter):
         from scripts.okx_runtime import current_environment
 
         cur = current_environment()
-        if getattr(cur, "venue", "okx") == "gate":
+        if (
+            getattr(cur, "venue", "okx") == "gate"
+            and str(getattr(cur, "mode", "")).strip().lower() == str(self.environment or "demo").strip().lower()
+        ):
             return cur
         from .registry import venue_credentials
 

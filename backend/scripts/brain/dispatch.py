@@ -115,8 +115,13 @@ def dispatch_llm_and_persist_decisions(*,
         sys_prompt_used = effective_system_prompt
         user_prompt_used = prompt
         schema_v2, addendum_fn, build_repair_fn, validate_v2_fn, _ = _load_v2_modules()
-        if "【15m 箱体均值回归】" not in str(sys_prompt_used or ""):
-            sys_prompt_used = str(sys_prompt_used or "") + addendum_fn()
+        _prompt_text = str(sys_prompt_used or "")
+        _is_en_prompt = (
+            ("Role:" in _prompt_text or "PortfolioPlanV2" in _prompt_text or "You are " in _prompt_text)
+            and "【" not in _prompt_text[:600]
+        )
+        if not _is_en_prompt and "【15m 箱体均值回归】" not in _prompt_text:
+            sys_prompt_used = _prompt_text + addendum_fn()
 
         ctx = runtime_context if isinstance(runtime_context, dict) else {}
         watch_scope = {key: ctx.get(key) for key in ("account_key", "venue", "environment")}
@@ -125,15 +130,19 @@ def dispatch_llm_and_persist_decisions(*,
         watch_as_of_ms = int(_safe_num(ctx.get("as_of_ms")) or t0 * 1000)
         prior_watches = {}
         reentry_stops = {}
+        reentry_corrupt = False
         if watch_enabled:
-            reentry_stops, _ = recent_reentry_stops(
+            reentry_stops, reentry_corrupt = recent_reentry_stops(
                 Path(AI_DECISION_CACHE_FILE).with_name("stop_cooldown.json"),
                 environment=watch_scope["environment"], account=watch_scope["account_key"], now_ms=watch_as_of_ms,
             )
+            if reentry_corrupt:
+                _out_log.warning("[AI Brain Batch] stop_cooldown.json 不可读/损坏，按 fail-closed 禁止绕过重入观察门禁")
             prior_watches = load_entry_watches(
                 AI_DECISION_CACHE_FILE, watch_scope, packages, now_ms=watch_as_of_ms, reentry_stops=reentry_stops,
             )
-            sys_prompt_used += ENTRY_WATCH_PROMPT
+            if not _is_en_prompt:
+                sys_prompt_used += ENTRY_WATCH_PROMPT
             if prior_watches:
                 prompt += "\n\n【已有入场观察与程序判定】\n" + json.dumps(
                     prior_watches, ensure_ascii=False, separators=(",", ":"),
@@ -255,6 +264,8 @@ def dispatch_llm_and_persist_decisions(*,
             }
             if council_failed_fallback:
                 _fb_timeout = max(45.0, float(thinking_timeout or 90.0) * 0.5)
+                if deadline is not None:
+                    deadline = max(deadline, monotonic() + _fb_timeout + 15.0)
                 _initial_budget = {"allow_fallback": False, "total_timeout": _fb_timeout}
                 _initial_timeout = _fb_timeout
             else:
@@ -356,7 +367,8 @@ def dispatch_llm_and_persist_decisions(*,
         if watch_enabled:
             watch_states = reconcile_entry_watches(
                 brain_output, prior_watches, packages, active_inst_ids=active_inst_ids,
-                now_ms=watch_as_of_ms, completed_ms=int(time.time() * 1000), reentry_stops=reentry_stops,
+                now_ms=watch_as_of_ms, completed_ms=int(time.time() * 1000),
+                reentry_stops=reentry_stops, reentry_corrupt=reentry_corrupt,
             )
         decisions_dict = brain_output.get("decisions", {})
         pos_mgmt_list = brain_output.get("position_management", [])

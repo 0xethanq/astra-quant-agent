@@ -318,9 +318,26 @@ def validate_and_normalize_portfolio_plan_v2(
         for p in (packages or [])
         if isinstance(p, dict) and p.get("instId")
     }
+    base_to_inst: Dict[str, str] = {}
+    _base_counts: Dict[str, int] = {}
+    try:
+        from astra_backend.exchanges.base import canonical_base as _canonical_base
+    except Exception:
+        def _canonical_base(sym: str) -> str:
+            return str(sym or "").upper().split("-")[0].split("_")[0].replace("USDT", "")
+
+    for _iid in pkg_by_inst:
+        _b = _canonical_base(_iid)
+        if _b:
+            _base_counts[_b] = _base_counts.get(_b, 0) + 1
+            base_to_inst.setdefault(_b, _iid)
+    unique_base_to_inst = {b: iid for b, iid in base_to_inst.items() if _base_counts.get(b, 0) == 1}
+
     norm_decisions: Dict[str, Dict[str, Any]] = {}
     default_rank = 0
-    for inst_id, item in raw_decisions.items():
+    for raw_inst_id, item in raw_decisions.items():
+        raw_key = str(raw_inst_id or "").strip()
+        inst_id = raw_key if raw_key in pkg_by_inst else unique_base_to_inst.get(_canonical_base(raw_key), raw_key)
         if not isinstance(item, dict):
             if strict_v2:
                 errors.append(f"decisions[{inst_id!r}] must be an object")

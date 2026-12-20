@@ -84,7 +84,7 @@ def _live_exit_legs(orders, pos_side, kind):
     for row in orders:
         leg_id = row.get(kind + "AlgoId") or row.get("algoId")
         price = safe_float(row.get(kind + "TriggerPx"))
-        if (not leg_id or price <= 0 or str(row.get("state", "")).lower() != "live"
+        if (not leg_id or price <= 0 or str(row.get("state", "")).lower() not in {"live", "effective"}
                 or str(row.get("posSide", "net")).lower() not in {pos_side, "net"}
                 or str(row.get("side", close_side)).lower() != close_side
                 or str(row.get("reduceOnly", "true")).lower() not in {"true", "1", "yes"}):
@@ -158,7 +158,7 @@ def _cleanup_excess_legs(rows, inst_id, pos_side, size, tp_px, sl_px, *, okx_res
     valid_stops = [leg_id for leg_id, (price, qty, _) in stops.items()
                    if _at_price(qty, size) and _stop_at_least(price, sl_px, pos_side)]
     keep_tp = next((leg_id for leg_id, (price, qty, _) in profits.items()
-                    if _at_price(qty, size) and _at_price(price, tp_px)), None)
+                    if _at_price(qty, size) and math.isclose(float(price), float(tp_px), rel_tol=5e-4, abs_tol=1e-10)), None)
     if not valid_stops or not keep_tp:
         return
     tightest = max if pos_side == "long" else min
@@ -187,9 +187,12 @@ def cleanup_flat_protection_orders(positions, pending_inst_ids, *, okx_rest):
         return
     candidates = {}
     for row in rows:
-        inst_id, side = row.get("instId"), row.get("posSide")
-        if (not inst_id or side not in {"long", "short"} or inst_id in pending_inst_ids
-                or row.get("state") != "live" or (inst_id, side) in live or (inst_id, "net") in live):
+        inst_id, side = row.get("instId"), str(row.get("posSide") or "net").lower()
+        if (not inst_id or side not in {"long", "short", "net"} or inst_id in pending_inst_ids
+                or str(row.get("state") or "").lower() not in {"live", "effective"}
+                or (inst_id, side) in live or (inst_id, "net") in live):
+            continue
+        if side == "net" and ((inst_id, "long") in live or (inst_id, "short") in live):
             continue
         candidates.setdefault((inst_id, side), set()).update(
             str(row[kind + "AlgoId"]) for kind in ("sl", "tp")
@@ -234,9 +237,9 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
 
     algo_rows = None
     last_exc = None
-    for attempt in range(3):
-        if attempt:
-            time.sleep(0.25)
+    for attempt, delay in enumerate((0.0, 0.35, 0.85, 1.5)):
+        if attempt and delay > 0:
+            time.sleep(delay)
         try:
             algo_rows = pending_orders()
             break

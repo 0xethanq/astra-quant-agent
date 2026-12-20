@@ -31,7 +31,12 @@ def recent_reentry_stops(cooldown_file, *, environment, account, now_ms):
             continue
         stopped_ms = ts * 1000
         if 0 <= now_ms - stopped_ms < REENTRY_EVIDENCE_SECONDS * 1000:
-            recent[key] = {"stopped_ms": stopped_ms, "reason": row["reason"]}
+            inst_k = str(row.get("instId") or "")
+            side_k = str(row.get("side") or "").lower()
+            norm_key = f"{inst_k}_{side_k}" if (inst_k and side_k) else (key.split(":", 1)[1] if ":" in str(key) else str(key))
+            prev = recent.get(norm_key)
+            if prev is None or stopped_ms > prev["stopped_ms"]:
+                recent[norm_key] = {"stopped_ms": stopped_ms, "reason": row["reason"]}
     return recent, corrupt
 
 
@@ -69,6 +74,13 @@ def _resolve_env_axis(env: Optional[str] = None) -> str:
     return ""
 
 
+def _cooldown_keys(inst_id: str, side: str, environment: Optional[str]) -> Tuple[str, str]:
+    legacy_key = f"{inst_id}_{side}"
+    env_axis = _resolve_env_axis(environment)
+    scoped_key = f"{env_axis}:{legacy_key}" if env_axis else legacy_key
+    return scoped_key, legacy_key
+
+
 def is_in_stop_cooldown(inst_id: str, side: str, cooldown_file,
                         cooldown_seconds: int, environment: Optional[str] = None) -> bool:
     """`inst_id` 的 `side` 方向是否仍在止损冷却期内。
@@ -80,14 +92,18 @@ def is_in_stop_cooldown(inst_id: str, side: str, cooldown_file,
     cooldowns, corrupt = read_stop_cooldowns_state(cooldown_file)
     if corrupt:
         return True  # 不可判定=不放松：损坏按仍在冷却处理
-    key = f"{inst_id}_{side}"
-    if key in cooldowns:
+    query_env = _resolve_env_axis(environment)
+    scoped_key, legacy_key = _cooldown_keys(inst_id, side, environment)
+    for key in dict.fromkeys((scoped_key, legacy_key)):
+        if key not in cooldowns:
+            continue
         rec = cooldowns[key]
+        if not isinstance(rec, dict):
+            continue
         item_env = str(rec.get("environment") or "").lower()
-        query_env = _resolve_env_axis(environment)
         # 环境隔离：记录与当前环境明确不同时不生效，缺环境标签的历史记录保守生效
         if item_env and query_env and item_env != query_env:
-            return False
+            continue
         rem_sec = cooldown_seconds - (int(time.time()) - rec.get("ts", 0))
         if rem_sec > 0:
             return True
@@ -111,15 +127,16 @@ def add_stop_cooldown(inst_id: str, side: str, cooldown_file, *, reason: str = "
         log(f"[止损冷却] CRITICAL 状态文件损坏，拒绝合并写回以保全现场"
             f"（期间所有标的按『仍在冷却』fail-closed）: {cooldown_file}")
         return
-    key = f"{inst_id}_{side}"
+    env_norm = str(environment).strip().lower() if (environment is not None and str(environment).strip()) else ""
+    key = f"{env_norm}:{inst_id}_{side}" if env_norm else f"{inst_id}_{side}"
     rec = {
         "instId": inst_id,
         "side": side,
         "ts": int(time.time()),
         "reason": reason,
     }
-    if environment is not None and str(environment).strip():
-        rec["environment"] = str(environment).strip().lower()
+    if env_norm:
+        rec["environment"] = env_norm
     if account:
         rec["account"] = account
     cooldowns[key] = rec

@@ -52,13 +52,30 @@ def _fmt_decimal(value: Any) -> str:
 class _BinanceTradingMixin:
     """Private account, positions, regular orders, history, and algo orders for Binance."""
 
-    def detect_position_mode(self, env: Any | None = None) -> str:
-        """Read-only probe of ``/fapi/v1/positionSide/dual`` (``one_way`` / ``hedge`` / ``unknown``)."""
+    def detect_position_mode(self, env: Any | None = None, *, force_refresh: bool = False) -> str:
+        """Read-only probe of ``/fapi/v1/positionSide/dual`` (``one_way`` / ``hedge`` / ``unknown``) with 300s TTL cache."""
+        cache = getattr(self, "_pos_mode_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._pos_mode_cache = cache
+        env_key = str(getattr(env, "identity", "") or getattr(self, "environment", "demo"))
+        now = time.monotonic()
+        cached = cache.get(env_key)
+        if not force_refresh and cached is not None:
+            cached_mode, cached_ts = cached
+            if (now - cached_ts) < 300.0 and cached_mode in ("one_way", "hedge"):
+                return cached_mode
         try:
             data = self.signed_request("GET", "/fapi/v1/positionSide/dual", env=env)
         except Exception:
+            # Preserve last-known valid position mode on transient network blips so hedge accounts don't downgrade to one_way.
+            if cached is not None and cached[0] in ("one_way", "hedge"):
+                return cached[0]
             return "unknown"
-        return interpret_position_mode(data)
+        mode = interpret_position_mode(data)
+        if mode in ("one_way", "hedge"):
+            cache[env_key] = (mode, now)
+        return mode
 
     def account_snapshot(self, env: Any | None = None) -> Dict[str, Any]:
         try:

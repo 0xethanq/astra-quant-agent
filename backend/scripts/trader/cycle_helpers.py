@@ -298,6 +298,22 @@ def is_reduce_only_order(order: dict) -> bool:
     return str(order.get("reduceOnly", "false")).lower() in {"true", "1", "yes"}
 
 
+def merge_disk_tracker_protection_state(trackers: Dict[str, Any], load_trackers_fn: Any) -> None:
+    """Merge watchdog-updated protection metadata from disk into in-memory trackers under lock."""
+    if not isinstance(trackers, dict) or not callable(load_trackers_fn):
+        return
+    try:
+        disk_tr = load_trackers_fn()
+        if isinstance(disk_tr, dict):
+            for tk, tv in disk_tr.items():
+                if isinstance(tv, dict) and tk in trackers and isinstance(trackers[tk], dict):
+                    for mk in ("leg_algo_ids", "cloudProtection", "_renew_cancel_pending"):
+                        if mk in tv:
+                            trackers[tk][mk] = tv[mk]
+    except Exception as exc:
+        _logger.debug("Tracker disk merge skipped: %s", exc)
+
+
 def infer_order_pos_side(order: dict) -> str:
     pos_side = str(order.get("posSide", "net")).lower()
     if pos_side in {"long", "short"}:
