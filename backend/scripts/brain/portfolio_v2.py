@@ -250,6 +250,7 @@ def validate_and_normalize_portfolio_plan_v2(
     min_net_rr: float = 1.2,
     strict_v2: bool = False,
     risk_values: Dict[str, Any] | None = None,
+    report_range_mismatch_error: bool = False,
 ) -> Tuple[Dict[str, Any], List[str]]:
     """Validate and normalize LLM PortfolioPlanV2 output with edge-vs-cost checks."""
     errors: List[str] = []
@@ -398,6 +399,11 @@ def validate_and_normalize_portfolio_plan_v2(
                 gate_reason = range_bracket_reason(pkg["range_setup_15m"], action, ep, sl, tp)
 
             if gate_reason:
+                if report_range_mismatch_error and gate_reason == "range_missing_closed_rejection":
+                    errors.append(
+                        f"decisions[{inst_id!r}] used wide_range_repricing without matching range_setup_15m; "
+                        "reclassify valid 4H/1H range-edge setup as shock_reclaim_reversal or trend_continuation, or output WAIT"
+                    )
                 d["original_action"] = action
                 d["action"] = "WAIT"
                 d["entry_price"] = 0.0
@@ -466,7 +472,9 @@ def build_v2_system_addendum() -> str:
         "下沿假跌破收回只评估 BUY_LONG，上沿假突破跌回只评估 SELL_SHORT。4H 偏向可以影响取舍，"
         "两种候选均可评估。只有当宿主明确提供与开仓方向一致的 range_setup_15m 时才允许使用 wide_range_repricing；"
         "若显示「无有效收回信号」、方向相反、箱体中部、到中枢的净盈亏比不足或已有持仓时，"
-        "严禁输出 wide_range_repricing（否则会被校验直接拦截为 range_missing_closed_rejection），应改用其他合适剧本或放弃入场。"
+        "严禁输出 wide_range_repricing（否则会被校验直接拦截为 range_missing_closed_rejection）；"
+        "无 range_setup_15m 的 4H/1H 区间边缘（VAH/VAL/VWAP）均值回归交易请改用 shock_reclaim_reversal（极值/背离反转收回）"
+        "或 trend_continuation（顺 1H/4H 结构位限价），无把握则 WAIT。"
         "使用 wide_range_repricing 和 post_only_maker，risk_weight_r 不超过 0.5。"
         "限价挂在箱体内靠近对应边缘的 20% 区域，止损设在假突破极值外，止盈最多到中枢。"
         "逐标的比较做多、做空和 WAIT，说明哪一侧的收盘证据成立。"

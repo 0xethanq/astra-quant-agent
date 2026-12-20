@@ -144,20 +144,30 @@ def dispatch_llm_and_persist_decisions(*,
                 )
             user_prompt_used = prompt
 
-        def validate_plan(parsed):
+        def validate_plan(parsed, report_range_mismatch_error: bool = False):
+            import inspect as _inspect
             import scripts.risk_constants as _rc
             _min_lev = int(_safe_num(ctx.get("min_leverage")) or max(1, int(round(float(_rc.MIN_LEVERAGE or 1)))))
             _max_lev = int(_safe_num(ctx.get("max_leverage")) or max(_min_lev, int(round(float(_rc.MAX_LEVERAGE or 5)))))
-            norm, errors = validate_v2_fn(
-                parsed,
-                packages=packages,
-                active_inst_ids=active_inst_ids,
-                usdt_available=_safe_num(ctx.get("usdt_available")) or None,
-                min_leverage=_min_lev,
-                max_leverage=_max_lev,
-                min_net_rr=_safe_num(ctx.get("min_net_rr")) or 1.2,
-                strict_v2=True,
-            )
+            val_kwargs = {
+                "packages": packages,
+                "active_inst_ids": active_inst_ids,
+                "usdt_available": _safe_num(ctx.get("usdt_available")) or None,
+                "min_leverage": _min_lev,
+                "max_leverage": _max_lev,
+                "min_net_rr": _safe_num(ctx.get("min_net_rr")) or 1.2,
+                "strict_v2": True,
+            }
+            if report_range_mismatch_error:
+                try:
+                    sig = _inspect.signature(validate_v2_fn)
+                    if "report_range_mismatch_error" in sig.parameters or any(
+                        p.kind == _inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                    ):
+                        val_kwargs["report_range_mismatch_error"] = True
+                except (TypeError, ValueError) as exc:
+                    _logger.debug("Ignored signature inspection error on validate_v2_fn: %s", exc)
+            norm, errors = validate_v2_fn(parsed, **val_kwargs)
             if not isinstance(parsed, dict) or parsed.get("schema_version") != ONLINE_STRATEGY_MODE:
                 errors.insert(0, f"schema_version must be {ONLINE_STRATEGY_MODE}")
             return norm, errors
@@ -291,11 +301,12 @@ def dispatch_llm_and_persist_decisions(*,
 
             try:
                 parsed = _parse_brain_json(content, json_mod=json, repair_fn=repair_json_object)
-                brain_output, errors = validate_plan(parsed)
+                brain_output, errors = validate_plan(parsed, report_range_mismatch_error=bool(execute_llm_request))
             except ValueError as parse_error:
                 errors = [str(parse_error)]
 
             if errors and execute_llm_request:
+                range_only_errors = all("without matching range_setup_15m" in str(e) for e in errors)
                 repair_user_prompt = build_repair_fn(errors, content)
                 _out_log.warning("[AI Brain Batch] PortfolioPlanV2 结构修复重推 (errors=%s)", len(errors))
                 retry_messages = (
@@ -311,22 +322,32 @@ def dispatch_llm_and_persist_decisions(*,
                         {"role": "user", "content": repair_user_prompt},
                     ]
                 )
-                content, _, retry_usage, _ = execute_llm_request(
-                    messages=retry_messages,
-                    model=model_name,
-                    base_url=base_url,
-                    api_key=api_key,
-                    api_format=api_format,
-                    reasoning_effort=effort,
-                    temperature=0.1,
-                    response_format=req_response_format,
-                    timeout=thinking_timeout,
-                    **request_budget("repair_retry"),
-                )
-                retry_raw = {"usage": retry_usage} if isinstance(retry_usage, dict) else {}
-                raw_res = _merge_raw_usage(raw_res, retry_raw)
-                parsed = _parse_brain_json(content, json_mod=json, repair_fn=repair_json_object)
-                brain_output, errors = validate_plan(parsed)
+                try:
+                    content, _, retry_usage, _ = execute_llm_request(
+                        messages=retry_messages,
+                        model=model_name,
+                        base_url=base_url,
+                        api_key=api_key,
+                        api_format=api_format,
+                        reasoning_effort=effort,
+                        temperature=0.1,
+                        response_format=req_response_format,
+                        timeout=thinking_timeout,
+                        **request_budget("repair_retry"),
+                    )
+                    retry_raw = {"usage": retry_usage} if isinstance(retry_usage, dict) else {}
+                    raw_res = _merge_raw_usage(raw_res, retry_raw)
+                    parsed = _parse_brain_json(content, json_mod=json, repair_fn=repair_json_object)
+                    brain_output, errors = validate_plan(parsed, report_range_mismatch_error=False)
+                except Exception as repair_exc:
+                    if range_only_errors and isinstance(brain_output, dict):
+                        _out_log.warning(
+                            "[AI Brain Batch] wide_range_repricing 归类修复跳过，按 fail-closed 保留原校验结果: %s",
+                            repair_exc,
+                        )
+                        errors = []
+                    else:
+                        raise
             if errors:
                 raise ValueError("Invalid PortfolioPlanV2: " + "; ".join(errors[:3]))
 

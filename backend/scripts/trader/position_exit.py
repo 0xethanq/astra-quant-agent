@@ -201,9 +201,9 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             try:
                 import json as _json
                 import os as _os
-                import sys as _sys
+                from scripts.trader.cycle_orchestrator import resolve_trader_facade
                 from scripts.trader.close_evidence import resolve_policy_attribution as _resolve_policy_attr
-                _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                _aft_mod = resolve_trader_facade()
                 _cache_p = getattr(_aft_mod, "AI_DECISION_CACHE_FILE", None) if _aft_mod is not None else None
                 if _cache_p:
                     _cv, _ch = _resolve_policy_attr(inst_id, cache_path=_cache_p)

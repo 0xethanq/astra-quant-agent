@@ -601,3 +601,68 @@ def test_p2_3_prompt_library_and_council_quorum_aligned():
     assert "方向共识度 ≥65%" in debate_src
     assert "方向共识度 ≥80%" not in debate_src
 
+
+def test_p0_facade_resolves_main_module_when_run_as_script(tmp_path):
+    import sys
+    from scripts.trader.cycle_orchestrator import resolve_trader_facade, run_single_trader_cycle
+
+    fake_main = SimpleNamespace(
+        DATA_DIR=str(tmp_path),
+        TRADER_LOCK_FILE=str(tmp_path / ".trader.lock"),
+        TRADER_SLOT_FILE=str(tmp_path / ".slot.json"),
+        _atomic_write_json=lambda *_a, **_k: None,
+        _slot_guard_should_skip=lambda _slot: False,
+        freeze_okx_environment=lambda: _dummy_env(),
+        unfreeze_okx_environment=lambda: None,
+    )
+    saved = {k: sys.modules.get(k) for k in ("scripts.ai_factor_trader", "ai_factor_trader", "__main__")}
+    try:
+        sys.modules.pop("scripts.ai_factor_trader", None)
+        sys.modules.pop("ai_factor_trader", None)
+        sys.modules["__main__"] = SimpleNamespace()  # non-trader __main__ must be rejected
+        assert resolve_trader_facade() is None
+        sys.modules["__main__"] = fake_main
+        assert resolve_trader_facade() is fake_main
+        with patch("scripts.trader.cycle_orchestrator.load_trading_env", return_value={"session_force": False}):
+            assert run_single_trader_cycle(lambda: "cycle_ok") == "cycle_ok"
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+
+
+def test_range_mismatch_error_flag_enables_repair_without_breaking_default():
+    from scripts.brain.portfolio_v2 import validate_and_normalize_portfolio_plan_v2
+
+    raw = {
+        "schema_version": "llm_portfolio_v2",
+        "macro_assessment": "range",
+        "regime_conflicts": [],
+        "position_management": [],
+        "decisions": {
+            "SUI-USDT-SWAP": {
+                "action": "SELL_SHORT", "playbook": "wide_range_repricing", "portfolio_rank": 1,
+                "risk_weight_r": 0.45, "execution_style": "post_only_maker", "confidence": 65,
+                "leverage": 2, "margin_usdt": 100, "entry_price": 0.616, "stop_loss_price": 0.627,
+                "take_profit_price": 0.595,
+            }
+        },
+    }
+    pkgs = [{"instId": "SUI-USDT-SWAP", "range_setup_15m": None}]
+
+    norm_default, err_default = validate_and_normalize_portfolio_plan_v2(raw, packages=pkgs, strict_v2=True)
+    assert err_default == []
+    assert norm_default["decisions"]["SUI-USDT-SWAP"]["action"] == "WAIT"
+    assert norm_default["decisions"]["SUI-USDT-SWAP"]["gate_reason"] == "range_missing_closed_rejection"
+
+    norm_repair, err_repair = validate_and_normalize_portfolio_plan_v2(
+        raw, packages=pkgs, strict_v2=True, report_range_mismatch_error=True,
+    )
+    assert len(err_repair) == 1
+    assert "without matching range_setup_15m" in err_repair[0]
+    assert "shock_reclaim_reversal" in err_repair[0]
+    assert norm_repair["decisions"]["SUI-USDT-SWAP"]["action"] == "WAIT"
+
+
