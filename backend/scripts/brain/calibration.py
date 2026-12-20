@@ -19,21 +19,66 @@ def _load_ledger_rows(ledger_path: Optional[str]) -> Sequence[Dict[str, Any]]:
         return ()
 
 
+GLOBAL_FALLBACK_WINDOW = 60
+
+_REGIME_ALIASES = {
+    "BULL_TREND": "TREND",
+    "STRONG_TREND_BULL": "TREND",
+    "BEAR_TREND": "TREND",
+    "STRONG_TREND_BEAR": "TREND",
+    "TREND_EXPANSION": "TREND",
+    "TREND_PULLBACK": "TREND",
+    "TREND": "TREND",
+    "CHOP": "CHOP",
+    "CHOP_RANGE": "CHOP",
+    "CHOP_MEAN_REVERSION": "CHOP",
+    "SQUEEZE_BREAKOUT": "BREAKOUT",
+    "BREAKOUT": "BREAKOUT",
+    "EXPANSION_BREAKOUT": "BREAKOUT",
+    "HIGH_VOL_SHOCK": "SHOCK",
+    "SHOCK": "SHOCK",
+    "VOLATILE_SHOCK": "SHOCK",
+}
+
+
+def _canonical_regime(value: Any) -> str:
+    text = str(value or "").strip().upper()
+    if not text:
+        return ""
+    return _REGIME_ALIASES.get(text, text)
+
+
+def _row_setups(row: Dict[str, Any]) -> set[str]:
+    thesis = row.get("thesis_card")
+    candidates = (
+        row.get("setup_type"),
+        row.get("playbook"),
+        row.get("entry_playbook"),
+        thesis.get("setup_type") if isinstance(thesis, dict) else None,
+    )
+    return {
+        norm
+        for c in candidates
+        if (norm := str(c or "").strip().upper()) and norm not in {"GENERAL", "NONE", "UNKNOWN"}
+    }
+
+
 def _match_row(row: Dict[str, Any], *, setup_type: Optional[str], symbol: Optional[str], regime: Optional[str]) -> bool:
     if not isinstance(row, dict) or str(row.get("status") or "").lower() != "closed":
         return False
     if setup_type:
-        r_setup = str(row.get("setup_type") or (row.get("thesis_card") or {}).get("setup_type") or "").strip().upper()
-        if r_setup != str(setup_type).strip().upper():
+        target_setup = str(setup_type).strip().upper()
+        if target_setup not in _row_setups(row):
             return False
     if regime:
         r_reg = str(row.get("market_regime") or "").strip().upper()
-        if r_reg != str(regime).strip().upper():
+        target_reg = str(regime).strip().upper()
+        if r_reg != target_reg and _canonical_regime(r_reg) != _canonical_regime(target_reg):
             return False
     if symbol:
         r_sym = str(row.get("inst") or row.get("name") or row.get("instId") or "").strip().upper()
         target = str(symbol).strip().upper()
-        if r_sym and not (r_sym == target or target.startswith(f"{r_sym}-")):
+        if r_sym and not (r_sym == target or target.startswith(f"{r_sym}-") or target.startswith(f"{r_sym}_")):
             return False
     return True
 
@@ -48,10 +93,12 @@ def calibrate_confidence(
     ledger_path: Optional[str] = None,
     prior_strength: float = 12.0,
 ) -> float:
-    """用历史实盘台账胜率做 Beta-Binomial 经验贝叶斯收缩校准 AI 置信度。
+    """用历史实盘台账的盈亏比感知胜率做 Beta-Binomial 经验贝叶斯收缩校准 AI 置信度。
 
-    无历史可比样本时原样返回截断后的 `raw_conf`；随着样本积累平滑收缩至后验胜率：
-    ``posterior = (prior_strength * p0 + wins) / (prior_strength + n)``.
+    使用缩尾（3×median(|pnl|)）后的盈利质量占比 ``p_eff = win_mass / (win_mass + loss_mass)``
+    （等价于 ``PF / (1 + PF)``，等额盈亏下退化为原始胜率），并兼容新旧 regime 枚举及
+    ``playbook`` / ``setup_type`` 键名。当 ``match_scope == "global"`` 且全局 ``PF >= 1.0`` 时
+    禁止向下压低置信度，避免健康高盈亏比策略因原始胜率约 50% 被全局误杀。
     """
     try:
         raw = float(raw_conf or 0.0)
@@ -62,10 +109,13 @@ def calibrate_confidence(
     raw_clamped = max(0.0, min(100.0, raw))
     p0 = max(0.05, min(0.95, raw_clamped / 100.0))
 
+    norm_setup = str(setup_type or "").strip().upper()
+    effective_setup = None if norm_setup in {"", "GENERAL", "NONE", "UNKNOWN"} else norm_setup
+
     rows = ledger_rows if ledger_rows is not None else _load_ledger_rows(ledger_path)
     match_scope = "exact"
-    if setup_type or symbol:
-        matched = [r for r in rows if _match_row(r, setup_type=setup_type, symbol=symbol, regime=regime)]
+    if effective_setup or symbol:
+        matched = [r for r in rows if _match_row(r, setup_type=effective_setup, symbol=symbol, regime=regime)]
         min_needed = 3
     else:
         matched = []
@@ -83,8 +133,7 @@ def calibrate_confidence(
     if not matched:
         return round(raw_clamped, 1)
 
-    wins = 0.0
-    total = 0.0
+    samples: list[Tuple[str, float]] = []
     for r in matched:
         try:
             pnl = float(r.get("pnl", 0.0) or 0.0)
@@ -94,20 +143,48 @@ def calibrate_confidence(
             continue
         if abs(pnl) < 0.01 and abs(gross) < 0.01:
             continue
-        total += 1.0
-        if pnl > 0:
-            wins += 1.0
+        ts = str(r.get("close_time") or r.get("closed_at") or r.get("evidence_closed_at") or r.get("time") or "").strip()
+        samples.append((ts, pnl))
 
+    if match_scope == "global" and len(samples) > GLOBAL_FALLBACK_WINDOW:
+        if any(ts for ts, _ in samples):
+            samples.sort(key=lambda item: item[0], reverse=True)
+        samples = samples[:GLOBAL_FALLBACK_WINDOW]
+
+    total = float(len(samples))
     if total < float(min_needed):
         return round(raw_clamped, 1)
 
+    pnls = [p for _, p in samples]
+    abs_pnls = sorted(abs(p) for p in pnls)
+    mid = len(abs_pnls) // 2
+    med = abs_pnls[mid] if len(abs_pnls) % 2 == 1 else (abs_pnls[mid - 1] + abs_pnls[mid]) / 2.0
+    cap = 3.0 * med if med > 0.0 else None
+
+    win_mass = 0.0
+    loss_mass = 0.0
+    wins = 0.0
+    for p in pnls:
+        mag = min(abs(p), cap) if cap is not None else abs(p)
+        if p > 0:
+            win_mass += mag
+            wins += 1.0
+        elif p < 0:
+            loss_mass += mag
+
+    mass_total = win_mass + loss_mass
+    p_eff = (win_mass / mass_total) if mass_total > 0.0 else (wins / total)
+
     alpha = max(1.0, float(prior_strength or 12.0))
-    posterior = (alpha * p0 + wins) / (alpha + total)
+    posterior = (alpha * p0 + total * p_eff) / (alpha + total)
     raw_pct = p0 * 100.0
     post_pct = posterior * 100.0
-    # 弱回退（regime/global）施加 ±10pp 限幅；精确匹配在小样本（<8 笔）时施加 ±12pp 限幅防止 3-5 连亏永久锁死标的，
+    # 全局回退且近期窗口 PF >= 1.0 时禁止向下惩罚健康盈利策略；
+    # 弱回退（regime/亏损 global）施加 ±10pp 限幅；精确匹配小样本（<8 笔）施加 ±12pp 限幅，
     # 样本充足（>=8 笔）时允许完整贝叶斯收缩以熔断经统计验证的持续亏损型态。
-    if match_scope != "exact":
+    if match_scope == "global" and mass_total > 0.0 and win_mass >= loss_mass:
+        post_pct = max(raw_pct, min(raw_pct + 10.0, post_pct))
+    elif match_scope != "exact":
         post_pct = max(raw_pct - 10.0, min(raw_pct + 10.0, post_pct))
     elif total < 8.0:
         post_pct = max(raw_pct - 12.0, min(raw_pct + 12.0, post_pct))

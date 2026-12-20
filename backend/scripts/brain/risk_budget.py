@@ -71,6 +71,28 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
     if tiers and min_stop_atr > 0:
         stop_floor = (f"- 分档止损硬下限: 入场价与结构止损距离 ≥ {min_stop_atr:g} × max(真实 1H ATR, 入场价 × 0.3%)。"
                       "到最近合理目标的扣费后空间不足时输出 WAIT。\n")
+    _conf_lo = float(rc.MIN_ENTRY_CONFIDENCE or 0.0)
+    if tiers and len(tiers) >= 3:
+        _mid_th = float(tiers[1]["confidence_range"][0])
+        _high_th = float(tiers[2]["confidence_range"][0])
+        _conf_hi = min(92.0, max(_high_th + 10.0, _conf_lo + 25.0))
+        _conf_band_zh = (
+            f"- 置信度标定带: {_conf_lo:.0f}% ~ {_conf_hi:.0f}% "
+            f"(试探 {_conf_lo:g}~{_mid_th:g}% / 常规 {_mid_th:g}~{_high_th:g}% / 主攻 ≥{_high_th:g}%；"
+            f"请按信号共振强度客观拉开分差，下沿 {_conf_lo:g}% 为物理硬门禁)\n"
+        )
+        _conf_band_en = (
+            f"calibration band {_conf_lo:.0f}%~{_conf_hi:.0f}%; "
+            f"probe {_conf_lo:g}~{_mid_th:g}% / standard {_mid_th:g}~{_high_th:g}% / high >={_high_th:g}%; "
+            f"score objectively by confluence"
+        )
+    else:
+        _conf_hi = min(95.0, _conf_lo + 15.0)
+        _conf_band_zh = (
+            f"- 置信度标定带: {_conf_lo:.0f}% ~ {_conf_hi:.0f}% "
+            f"(下沿=执行层新开仓门禁 {rc.MIN_ENTRY_CONFIDENCE:.0f}%，低于下沿必被物理拦截)\n"
+        )
+        _conf_band_en = f"calibration band {_conf_lo:.0f}%~{_conf_hi:.0f}%"
     text = (
         f"【本周期风险预算｜按实际可用余额 {_eq:.2f} USDT 与后台风控配置自适应推导，严禁套用任何固定绝对金额】:\n"
         f"- 常规单笔保证金: {_m_lo} ~ {_m_hi} USDT (可用余额 3%~{_regular_hi_ratio:.0%})\n"
@@ -97,10 +119,8 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         f"(上限 {rc.MAX_RISK_REWARD_RATIO:.1f}；低于硬底线一律被拒，超出上限执行层自动平滑收窄钳制，防止止盈过远)\n"
         f"- 单笔止盈止损宽度: 基准止损 {rc.STOP_LOSS_ATR_MULT:g}x 1H ATR，最大止盈宽度 ≤ {rc.MAX_TAKE_PROFIT_ATR:g}x 1H ATR (超出上限执行层自动平滑收窄至合理波段)\n"
         + stop_floor
-        + f"- 置信度标定带: {float(rc.MIN_ENTRY_CONFIDENCE or 0.0):.0f}% ~ "
-        f"{float(rc.MIN_ENTRY_CONFIDENCE or 0.0) + 8.0:.0f}% "
-        f"(下沿=执行层新开仓门禁 {rc.MIN_ENTRY_CONFIDENCE:.0f}%，低于下沿必被物理拦截)\n"
-        f"- 新开仓最低置信度门禁: {rc.MIN_ENTRY_CONFIDENCE:g}% (低于此值禁止新开仓)\n"
+        + _conf_band_zh
+        + f"- 新开仓最低置信度门禁: {rc.MIN_ENTRY_CONFIDENCE:g}% (低于此值禁止新开仓)\n"
         + (
             "- 金字塔加仓: 已禁用 (最大加仓次数 0，在途持仓仅可 HOLD/UPDATE_SL/CLOSE_MARKET)\n"
             if rc.MAX_SCALE_IN_COUNT <= 0 else
@@ -215,7 +235,7 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
             f"- Leverage Range: {rc.MIN_LEVERAGE:g}x ~ {rc.MAX_LEVERAGE:g}x (execution-clamped)\n"
             f"- Minimum R:R Floor: {rc.MIN_RISK_REWARD_RATIO:.1f} (target {max(1.5, float(rc.MIN_RISK_REWARD_RATIO or 0.0)):.1f} ~ {rc.MAX_RISK_REWARD_RATIO:.1f})\n"
             f"- SL / TP Width Baseline: SL {rc.STOP_LOSS_ATR_MULT:g}x 1H ATR (floor >= {min_stop_atr:g}x ATR), max TP <= {rc.MAX_TAKE_PROFIT_ATR:g}x 1H ATR\n"
-            f"- Minimum Entry Confidence Gate: {rc.MIN_ENTRY_CONFIDENCE:g}% (calibration band {float(rc.MIN_ENTRY_CONFIDENCE or 0.0):.0f}%~{float(rc.MIN_ENTRY_CONFIDENCE or 0.0) + 8.0:.0f}%)\n"
+            f"- Minimum Entry Confidence Gate: {rc.MIN_ENTRY_CONFIDENCE:g}% ({_conf_band_en})\n"
             + _pyramid_en
             + _scale_en
             + f"- Cooldowns: post-stop {rc.STOP_COOLDOWN_MINUTES}m · reverse-whipsaw {int(param('ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES') or 0)}m\n"
@@ -229,7 +249,9 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         )
         if tiers:
             _en_text += "\n- Confidence Tiers: " + " | ".join(
-                f"{row.get('name', 'tier')}>={row.get('min_confidence', 0)}%" for row in tiers
+                f"{row.get('tier', 'tier')}: {row['confidence_range'][0]:g}-{row['confidence_range'][1]:g}%"
+                f" ({row.get('execution_bias', '')}, {row.get('risk_scale_r', 0):g}R)"
+                for row in tiers
             )
         if _eq < 200.0:
             _en_text += (
