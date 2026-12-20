@@ -117,8 +117,9 @@ class BreakerNoLongerGatesOnSidecarTests(unittest.TestCase):
 
     def test_daily_loss_limit_still_trips(self):
         """移除旁车闸门后，当日亏损限额这条独立风险闸门必须仍然有效。"""
-        today = datetime.datetime.now(
-            datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d")
+        from astra_backend.time_utils import get_business_timezone
+
+        today = datetime.datetime.now(get_business_timezone()).strftime("%Y-%m-%d")
         self.ledger.write_text(json.dumps([
             {"status": "closed", "pnl": -500.0, "environment": "demo",
              "close_time": f"{today} 10:00:00"},

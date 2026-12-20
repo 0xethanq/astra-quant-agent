@@ -462,7 +462,9 @@ def main():
     isolate_config(t)
     import astra_backend.dashboard_cache as app
 
-    TZ = datetime.timezone(datetime.timedelta(hours=8))
+    from astra_backend.time_utils import get_business_timezone
+
+    TZ = get_business_timezone()
 
     # ⚠️ 第六十一刀修：账单日期必须取**执行时刻的北京日期**，不能写死。
     #    聚合按"今天"过滤（用的是真实 `time.time()`），写死日期后一旦跨过

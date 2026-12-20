@@ -32,8 +32,9 @@ from astra_backend.risk_reservation import RiskReservationManager, STATE_CONFIRM
 
 
 def _today_bj():
-    tz = datetime.timezone(datetime.timedelta(hours=8))
-    return datetime.datetime.now(tz).strftime("%Y-%m-%d")
+    from astra_backend.time_utils import get_business_timezone
+
+    return datetime.datetime.now(get_business_timezone()).strftime("%Y-%m-%d")
 
 
 def _closed_row(pnl, env, day=None):
