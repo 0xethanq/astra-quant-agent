@@ -105,10 +105,12 @@ def calibrate_confidence(
     posterior = (alpha * p0 + wins) / (alpha + total)
     raw_pct = p0 * 100.0
     post_pct = posterior * 100.0
-    # 仅对弱回退（regime/global）施加 ±10 个百分点限幅，防止旧参数全局亏损压死新策略；
-    # 精确匹配（同 setup_type + symbol + regime）允许完整贝叶斯收缩以熔断连亏型态。
+    # 弱回退（regime/global）施加 ±10pp 限幅；精确匹配在小样本（<8 笔）时施加 ±12pp 限幅防止 3-5 连亏永久锁死标的，
+    # 样本充足（>=8 笔）时允许完整贝叶斯收缩以熔断经统计验证的持续亏损型态。
     if match_scope != "exact":
         post_pct = max(raw_pct - 10.0, min(raw_pct + 10.0, post_pct))
+    elif total < 8.0:
+        post_pct = max(raw_pct - 12.0, min(raw_pct + 12.0, post_pct))
     calibrated = max(35.0, min(95.0, post_pct))
     return round(calibrated, 1)
 

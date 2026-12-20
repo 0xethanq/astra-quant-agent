@@ -48,6 +48,66 @@ def finalize_accepted_order(
         return False, "exchange accepted response without a verifiable order id"
 
     ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
+    status = first_row.get("protectionStatus") or ("exchange_attached" if target_venue == "okx" else "")
+    execution = order_execution_fields(first_row, fallback_state="accepted")
+    filled = execution.get("filled_sz", 0.0)
+    # P0-6: immediately-canceled unfilled IOC / post_only orders must NOT be treated as live fills/reservations.
+    if execution.get("state") == "canceled" and filled <= 0:
+        reason = f"{ord_type}_unfilled_canceled"
+        release_signal_reservation(reservation, reason)
+        if trace_store is not None and cl_ord_id:
+            try:
+                trace_store.apply_order_execution(
+                    cl_ord_id,
+                    venue_order_id=str(order_id),
+                    protection_state="not_filled",
+                    **execution,
+                )
+            except Exception as trace_exc:
+                _logger.warning("Failed to record canceled order %s in trace_store: %s", cl_ord_id, trace_exc)
+        return False, reason
+
+    if status:
+        detail = str(first_row.get("protectionError") or "")
+        if confirm_filled_protection and target_venue == "okx" and ord_type in {"market", "ioc"}:
+            try:
+                result = okx_rest.order_details(inst_id, str(order_id))
+                if isinstance(result, dict):
+                    verified = order_execution_fields(result)
+                    verified_qty = verified.get("filled_sz", filled)
+                    if verified and verified_qty >= filled:
+                        if verified_qty > filled:
+                            execution.pop("fill_px", None)
+                            execution.pop("fee_usdt", None)
+                        execution.update(verified)
+                        filled = execution.get("filled_sz", 0.0)
+                if execution.get("state") == "canceled" and filled <= 0:
+                    reason = f"{ord_type}_unfilled_canceled"
+                    release_signal_reservation(reservation, reason)
+                    if trace_store is not None and cl_ord_id:
+                        try:
+                            trace_store.apply_order_execution(
+                                cl_ord_id,
+                                venue_order_id=str(order_id),
+                                protection_state="not_filled",
+                                **execution,
+                            )
+                        except Exception as trace_exc:
+                            _logger.warning("Failed to record canceled order %s in trace_store: %s", cl_ord_id, trace_exc)
+                    return False, reason
+                if not result or (not filled and result.get("state") != "canceled"):
+                    status, detail = "unverified", "已收到开仓单号，成交仍待回查"
+            except Exception as exc:
+                status, detail = "unverified", f"成交数量未确认: {exc}"
+        if confirm_filled_protection and filled > 0:
+            try:
+                status, detail = confirm_filled_protection(
+                    inst_id, pos_side, filled, effective_tp, effective_sl, status, detail
+                )
+            except Exception as exc:
+                status, detail = "unverified", f"保护核验异常: {exc}"
+        ctx.update(protection_status=status, protection_detail=detail)
+
     if scenario_exit:
         ctx["entry_plan"] = {**entry_plan, "scenario_exit": scenario_exit}
     plan = {
@@ -74,36 +134,6 @@ def finalize_accepted_order(
     else:
         record_open_intent(inst_id, side)
     confirm_signal_reservation(reservation)
-
-    status = first_row.get("protectionStatus") or ("exchange_attached" if target_venue == "okx" else "")
-    execution = order_execution_fields(first_row, fallback_state="accepted")
-    filled = execution.get("filled_sz", 0.0)
-    if status:
-        detail = str(first_row.get("protectionError") or "")
-        if confirm_filled_protection and target_venue == "okx" and ord_type in {"market", "ioc"}:
-            try:
-                result = okx_rest.order_details(inst_id, str(order_id))
-                if isinstance(result, dict):
-                    verified = order_execution_fields(result)
-                    verified_qty = verified.get("filled_sz", filled)
-                    if verified and verified_qty >= filled:
-                        if verified_qty > filled:
-                            execution.pop("fill_px", None)
-                            execution.pop("fee_usdt", None)
-                        execution.update(verified)
-                        filled = execution.get("filled_sz", 0.0)
-                if not result or (not filled and result.get("state") != "canceled"):
-                    status, detail = "unverified", "已收到开仓单号，成交仍待回查"
-            except Exception as exc:
-                status, detail = "unverified", f"成交数量未确认: {exc}"
-        if confirm_filled_protection and filled > 0:
-            try:
-                status, detail = confirm_filled_protection(
-                    inst_id, pos_side, filled, effective_tp, effective_sl, status, detail
-                )
-            except Exception as exc:
-                status, detail = "unverified", f"保护核验异常: {exc}"
-        ctx.update(protection_status=status, protection_detail=detail)
 
     if trace_store is not None and cl_ord_id:
         try:

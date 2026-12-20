@@ -9,6 +9,11 @@ import logging
 
 from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.time_utils import EPOCH_MS_THRESHOLD
+from scripts.trader.cycle_helpers import (
+    build_refreshed_pos_dict as _build_refreshed_pos_dict,
+    infer_order_pos_side as _infer_order_pos_side,
+    is_reduce_only_order as _is_reduce_only_order,
+)
 
 _logger = logging.getLogger(__name__)
 _out_log = get_stdout_logger(__name__)
@@ -279,10 +284,15 @@ def preflight_reconcile_and_housekeeping(*,
     entries_blocked = not reconcile_ok
 
     # 0. Clean Stale Open Orders & Harvest Real-time News Sentiment
-    orders_ok, orders_error = clean_stale_open_orders(keep_ord_ids=reconciled_kept_ord_ids)
-    if not orders_ok:
-        _out_log.error("[Trader] Abort: unable to verify/cancel stale open orders: %s", orders_error)
-        return None
+    # P0-9: honor fail-closed reconcile promise — when intents/pending orders cannot be reconciled,
+    # do NOT sweep open orders with an empty keep_ord_ids set.
+    if reconcile_ok:
+        orders_ok, orders_error = clean_stale_open_orders(keep_ord_ids=reconciled_kept_ord_ids)
+        if not orders_ok:
+            _out_log.error("[Trader] Abort: unable to verify/cancel stale open orders: %s", orders_error)
+            return None
+    else:
+        _out_log.warning("[挂单生命周期] 对账失败，跳过本轮陈旧挂单自动清理以防误撤在途单")
     try:
         harvester_script = os.path.join(WORKSPACE_DIR, "scripts", "news_sentiment_harvester.py")
         if os.path.exists(harvester_script):
@@ -313,7 +323,8 @@ def fetch_positions_and_reconcile(*,
         current_environment,
         okx_rest,
         query_positions,
-        reconcile_reservation_ledger):
+        reconcile_reservation_ledger,
+        pending_order_sides=None):
     """相位 1：取真实持仓、统计在途挂单并执行预留对账（4 处 `return None` 表示本周期中止）。
 
     输入失败语义表：
@@ -368,24 +379,32 @@ def fetch_positions_and_reconcile(*,
     pending_inst_ids = set()
     pending_long_count = 0
     pending_short_count = 0
+    if isinstance(pending_order_sides, dict):
+        pending_order_sides.clear()
     if isinstance(pending_orders, list):
         for order in pending_orders:
+            if not isinstance(order, dict):
+                continue
             if str(order.get("state", "live")).lower() not in {"live", "partially_filled"}:
+                continue
+            if _is_reduce_only_order(order):
                 continue
             inst_id = str(order.get("instId", ""))
             if inst_id:
                 pending_inst_ids.add(inst_id)
-            pos_side = str(order.get("posSide", "")).lower()
+            pos_side = _infer_order_pos_side(order)
             if pos_side == "long":
                 pending_long_count += 1
             elif pos_side == "short":
                 pending_short_count += 1
+            if inst_id and pos_side and isinstance(pending_order_sides, dict):
+                pending_order_sides[inst_id] = pos_side
     try:
         _env_mode = str(current_environment().mode or "")
     except Exception as _env_exc:
         _env_mode = ""
         _out_log.warning("[周期环境] warn 周期冻结环境不可得（%s），按不可信环境处理", _env_exc)
-    reserved_slot_count = active_pos_count + len(pending_inst_ids)
+    reserved_slot_count = len(set(real_pos_dict) | pending_inst_ids)
     reserved_long_count = long_count + pending_long_count
     reserved_short_count = short_count + pending_short_count
 
@@ -407,41 +426,6 @@ def fetch_positions_and_reconcile(*,
                 usdt_available = float(d.get("availBal", 0.0))
                 break
     return (active_pos_count, all_positions, entries_blocked, long_count, pending_inst_ids, real_pos_dict, reserved_long_count, reserved_short_count, reserved_slot_count, short_count, usdt_available)
-
-
-def _build_refreshed_pos_dict(refreshed_positions, all_factors, trackers):
-    """构建持仓管理上下文，补齐 OKX 实时仓位缺失的 ATR 与跟踪止损价。"""
-    factors_by_id = {
-        item.get("instId"): item
-        for item in (all_factors or [])
-        if isinstance(item, dict) and item.get("instId")
-    }
-    trackers = trackers or {}
-    out = {}
-    for p in refreshed_positions:
-        if abs(float(p.get("pos", 0) or 0)) <= 1e-12:
-            continue
-        pid = p.get("instId")
-        enriched = dict(p)
-        pf = factors_by_id.get(pid) or {}
-        if pf:
-            if not float(enriched.get("atr_1h") or 0):
-                enriched["atr_1h"] = float(pf.get("atr_1h") or pf.get("atr") or 0.0)
-            if not float(enriched.get("atr") or 0):
-                enriched["atr"] = float(pf.get("atr") or pf.get("atr_1h") or 0.0)
-        _ps_raw = str(p.get("posSide", "net") or "").lower()
-        pside = _ps_raw if _ps_raw in ("long", "short") else str(p.get("side") or "").lower()
-        if pside not in ("long", "short"):
-            pside = "long" if float(p.get("pos", 0) or 0) >= 0 else "short"
-        ptr = trackers.get(f"{pid}_{pside}")
-        if isinstance(ptr, dict):
-            if not float(enriched.get("trailingStopPx") or 0):
-                enriched["trailingStopPx"] = float(ptr.get("trailingStopPx") or 0.0)
-            for ptr_k in ("playbook", "entry_playbook", "invalidation_rule", "expected_horizon_hours", "entryTs", "initialStopPx", "atr_4h", "thesis_card"):
-                if ptr.get(ptr_k) is not None and enriched.get(ptr_k) is None:
-                    enriched[ptr_k] = ptr[ptr_k]
-        out[pid] = enriched
-    return out
 
 
 def scan_risk_gates_and_ai_brain(*,
@@ -647,6 +631,7 @@ def refresh_cycle_account_state(*, query_balance, query_positions, pending_order
         return {"ok": False}
 
     pending_inst_ids = None
+    pending_order_sides = {}
     pending_long_count = 0
     pending_short_count = 0
     if callable(pending_orders_fn):
@@ -659,14 +644,18 @@ def refresh_cycle_account_state(*, query_balance, query_positions, pending_order
                         continue
                     if str(order.get("state", "live")).lower() not in {"live", "partially_filled"}:
                         continue
+                    if _is_reduce_only_order(order):
+                        continue
                     iid = str(order.get("instId", ""))
                     if iid:
                         pending_inst_ids.add(iid)
-                    pos_side = str(order.get("posSide", "net")).lower()
+                    pos_side = _infer_order_pos_side(order)
                     if pos_side == "long":
                         pending_long_count += 1
                     elif pos_side == "short":
                         pending_short_count += 1
+                    if iid and pos_side:
+                        pending_order_sides[iid] = pos_side
         except Exception:
             pending_inst_ids = None
 
@@ -697,7 +686,8 @@ def refresh_cycle_account_state(*, query_balance, query_positions, pending_order
     }
     if pending_inst_ids is not None:
         out["pending_inst_ids"] = pending_inst_ids
-        out["reserved_slot_count"] = active_pos_count + len(pending_inst_ids)
+        out["pending_order_sides"] = pending_order_sides
+        out["reserved_slot_count"] = len(set(real_pos_dict) | pending_inst_ids)
         out["reserved_long_count"] = long_count + pending_long_count
         out["reserved_short_count"] = short_count + pending_short_count
     return out

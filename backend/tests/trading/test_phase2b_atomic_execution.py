@@ -778,7 +778,9 @@ class Stage5MtmFundingTests(unittest.TestCase):
             cb_file = Path(tmp) / "cb.json"
             news_file = Path(tmp) / "news.json"
             news_file.write_text(json.dumps({"overall_score": 60}), encoding="utf-8")
-            today_str = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y-%m-%d 09:00:00")
+            from astra_backend.time_utils import get_business_timezone
+
+            today_str = dt.datetime.now(get_business_timezone()).strftime("%Y-%m-%d 09:00:00")
             ledger.write_text(json.dumps([
                 {"status": "closed", "close_time": today_str, "pnl": -100.0, "environment": "demo"}
             ]), encoding="utf-8")

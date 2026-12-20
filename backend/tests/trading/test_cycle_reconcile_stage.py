@@ -148,8 +148,8 @@ class InputFailureSemanticsTest(unittest.TestCase):
          reserved_short_count, reserved_slot_count, short_count,
          usdt_available) = out
         self.assertEqual(pending_inst_ids, {"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
-        # 活跃仓位 1 (BTC 多) + 挂单 2 (BTC 多, ETH 空) -> 槽位 1 + 2 = 3
-        self.assertEqual(reserved_slot_count, 3)
+        # 活跃仓位 1 (BTC 多) 与挂单 BTC 多去重 + 挂单 ETH 空 -> 槽位 2（不再双重计数为 3）
+        self.assertEqual(reserved_slot_count, 2)
         self.assertEqual(reserved_long_count, 2)  # 1 仓 + 1 挂
         self.assertEqual(reserved_short_count, 1)  # 0 仓 + 1 挂
 

@@ -254,8 +254,9 @@ class RecordFailoverEventTests(FacadeBase):
         LM.record_failover_event(entry)
         self.assertIsInstance(entry["ts"], int)
         self.assertIn("time_str", entry)
-        stamped = datetime.fromtimestamp(entry["ts"],
-                                         timezone(timedelta(hours=8)))
+        from astra_backend.time_utils import get_business_timezone
+
+        stamped = datetime.fromtimestamp(entry["ts"], get_business_timezone())
         self.assertTrue(entry["time_str"].startswith(stamped.strftime("%Y-%m-%d")))
         written_path, written_events = self.writer.call_args[0]
         self.assertEqual(written_path, self.file)

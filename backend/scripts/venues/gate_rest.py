@@ -400,6 +400,14 @@ def place_order(
         **native_protection,
     )
     oid = str(res.get("id_string") or res.get("id") or "")
+    norm_res = _normalize_order_row(res)
+    filled_contracts = safe_float(norm_res["accFillSz"], 0.0) if res.get("left") is not None else 0.0
+    finish_as = str(res.get("finish_as") or "").strip().lower()
+    if str(res.get("status") or "").strip().lower() == "finished" and filled_contracts <= 0 and finish_as in ("poc", "ioc", "fok", "cancelled", "canceled"):
+        raise GateAPIError(
+            "poc_unfilled" if finish_as == "poc" else f"{finish_as}_unfilled",
+            f"Gate {tif.upper()} order {oid} finished unfilled ({finish_as})",
+        )
     out_row = {
         "ordId": oid,
         "clOrdId": str(res.get("text") or cl_ord_id or ""),
@@ -407,6 +415,8 @@ def place_order(
         "sCode": "0",
         "sMsg": "",
         "status": str(res.get("status") or ""),
+        "state": norm_res.get("state") or "",
+        "accFillSz": norm_res.get("accFillSz") or "0",
         "venue": "gate",
     }
 

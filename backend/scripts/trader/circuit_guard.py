@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import os
 import time
 from typing import Tuple
+
+_logger = logging.getLogger(__name__)
 
 
 def check_black_swan_sentinel(*, fetch_candles_direct, news_sentiment_file: str) -> Tuple[bool, str]:
@@ -55,6 +58,31 @@ def check_black_swan_sentinel(*, fetch_candles_direct, news_sentiment_file: str)
     return False, ""
 
 
+def _resolve_circuit_equity_usdt(usdt_available, open_positions=None):
+    """Use cached total equity (or available + open position margin) for daily loss cap."""
+    avail = max(0.0, float(usdt_available or 0.0)) if usdt_available is not None else 0.0
+    try:
+        from scripts import okx_rest as _okx_rest
+        snap = _okx_rest.last_balance_equity() if hasattr(_okx_rest, "last_balance_equity") else None
+        if isinstance(snap, dict):
+            eq = float(snap.get("total_eq") or snap.get("usdt_eq") or 0.0)
+            if eq > 0:
+                return max(eq, avail)
+    except Exception as exc:
+        _logger.debug("Cached balance equity unavailable for circuit guard: %s", exc)
+    open_margin = 0.0
+    for p in open_positions or ():
+        if not isinstance(p, dict):
+            continue
+        try:
+            m_val = float(p.get("margin") or p.get("imr") or 0.0)
+        except (TypeError, ValueError):
+            m_val = 0.0
+        if m_val > 0:
+            open_margin += m_val
+    return (avail + open_margin) if (usdt_available is not None or open_margin > 0) else None
+
+
 def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_file: str,
                               ledger_json_file: str, current_environment,
                               effective_daily_loss_limit, sentinel_check,
@@ -78,7 +106,8 @@ def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_f
 
     # 3. Daily Max Loss Limit Check from lifecycle ledger using Beijing close_time.
     today_pnl = 0.0
-    _loss_cap = effective_daily_loss_limit(usdt_available)
+    _equity_for_cap = _resolve_circuit_equity_usdt(usdt_available, open_positions=open_positions)
+    _loss_cap = effective_daily_loss_limit(_equity_for_cap)
     if os.path.exists(ledger_json_file):
         # 当日亏损限额由独立风险闸门按当前资金环境聚合校验
         try:

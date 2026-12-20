@@ -189,6 +189,7 @@ def dispatch_llm_and_persist_decisions(*,
             council_enabled = False
 
         council_status = {"ran": False, "reason": "未启用（后台投委会开关关闭）"}
+        council_failed_fallback = False
         if council_enabled:
             council_status = {"ran": False, "reason": "辩论未返回"}
             _out_log.info("[AI Brain Council] 🏛️ 多模型委员会已开启，正在启动各专家参谋现场辩论与首席仲裁...")
@@ -229,6 +230,7 @@ def dispatch_llm_and_persist_decisions(*,
                 council_status = {"ran": False, "reason": f"{type(e).__name__}: {str(e)[:300]}"}
                 _out_log.warning("[AI Brain Council] ⚠️ 委员会决策超时或异常: %s，自动降级为单模型极速决策！", e)
                 brain_output = None
+                council_failed_fallback = True
 
         if brain_output is None:
             _out_log.info(
@@ -241,6 +243,13 @@ def dispatch_llm_and_persist_decisions(*,
                 "type": "json_schema",
                 "json_schema": {"name": "portfolio_plan_v2", "strict": False, "schema": schema_v2},
             }
+            if council_failed_fallback:
+                _fb_timeout = max(45.0, float(thinking_timeout or 90.0) * 0.5)
+                _initial_budget = {"allow_fallback": False, "total_timeout": _fb_timeout}
+                _initial_timeout = _fb_timeout
+            else:
+                _initial_budget = request_budget("initial_call")
+                _initial_timeout = thinking_timeout
             if execute_llm_request:
                 content, _, usage_dict, _ = execute_llm_request(
                     messages=[
@@ -254,8 +263,8 @@ def dispatch_llm_and_persist_decisions(*,
                     reasoning_effort=effort,
                     temperature=0.2,
                     response_format=req_response_format,
-                    timeout=thinking_timeout,
-                    **request_budget("initial_call"),
+                    timeout=_initial_timeout,
+                    **_initial_budget,
                 )
                 raw_res = {"usage": usage_dict} if isinstance(usage_dict, dict) else {}
             else:

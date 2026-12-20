@@ -413,7 +413,7 @@ def _execute_v3_veto_council_debate(
             rid, spec = pair
             try:
                 res = call_trader(
-                    resolve_seat, rid, spec, market_prompt, veto_advisor_rules, rem_adv, runtime_context
+                    rid, spec, market_prompt, veto_advisor_rules, rem_adv, runtime_context
                 )
                 return rid, (res if isinstance(res, dict) else {"role_id": rid, "status": "ok", "content": str(res)})
             except Exception as exc:

@@ -325,7 +325,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             elif "BEAR" in m4h_s and "BEAR" in s1h_s and adx_num >= 20.0:
                 regime_desc = "STRONG_TREND_BEAR (空头主跌)"
             elif "RANGE" in m4h_s or "CHOP" in s1h_s or (0.0 < adx_num < 20.0):
-                regime_desc = "CHOP_RANGE (区间震荡·严禁追单)"
+                regime_desc = "CHOP_RANGE (区间震荡)"
             elif m4h_s and s1h_s:
                 regime_desc = "TRANSITION (过渡整理)"
             else:
@@ -339,13 +339,13 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         elif regime_desc == "TREND_PULLBACK":
             regime_desc = "TREND_PULLBACK (趋势回踩·结构埋伏)"
         elif regime_desc == "CHOP_RANGE":
-            regime_desc = "CHOP_RANGE (区间震荡·严禁追单)"
+            regime_desc = "CHOP_RANGE (区间震荡)"
         elif regime_desc == "CHOP_MEAN_REVERSION":
             regime_desc = "CHOP_MEAN_REVERSION (均值回归震荡·高抛低吸)"
         elif regime_desc == "CHAOS_SHOCK":
-            regime_desc = "CHAOS_SHOCK (极端剧震冲击·降仓避险)"
+            regime_desc = "CHAOS_SHOCK (高波动剧震)"
         elif regime_desc == "TRANSITION":
-            regime_desc = "TRANSITION (过渡整理·谨慎观望)"
+            regime_desc = "TRANSITION (过渡整理)"
 
         _comp_alpha = p.get("composite_alpha_score")
         _sig_rec = p.get("signal_recommendation")

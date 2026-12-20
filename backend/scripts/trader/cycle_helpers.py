@@ -230,7 +230,40 @@ def evaluate_event_wakeup(
             scan_kwargs["cooldown_s"] = float(raw_cd)
         except (TypeError, ValueError) as exc:
             _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
-    res = scan_factor_triggers({"instruments": all_factors or []}, **scan_kwargs)
+    # P0-11: prefer fresh factor_library_snapshot.json (contains full tier dicts & composite_alpha_score)
+    # over raw all_factors, merging live prices/range_bars from all_factors when present.
+    scan_snapshot: Dict[str, Any] = {"instruments": all_factors or []}
+    snap_path = os.path.join(data_dir, "factor_library_snapshot.json")
+    if os.path.exists(snap_path):
+        try:
+            snap_age = time.time() - os.path.getmtime(snap_path)
+            if 0.0 <= snap_age <= 180.0:
+                with open(snap_path, "r", encoding="utf-8") as sfh:
+                    snap_data = json.load(sfh)
+                if isinstance(snap_data, dict) and isinstance(snap_data.get("instruments"), list) and snap_data["instruments"]:
+                    live_by_id = {
+                        str(item.get("instId")): item
+                        for item in (all_factors or ())
+                        if isinstance(item, dict) and item.get("instId")
+                    }
+                    merged_items = []
+                    for s_item in snap_data["instruments"]:
+                        if not isinstance(s_item, dict):
+                            continue
+                        iid = str(s_item.get("instId") or "")
+                        live_item = live_by_id.get(iid)
+                        if isinstance(live_item, dict):
+                            merged = {**live_item, **s_item}
+                            if live_item.get("price"):
+                                merged["price"] = live_item["price"]
+                            merged_items.append(merged)
+                        else:
+                            merged_items.append(s_item)
+                    if merged_items:
+                        scan_snapshot = {**snap_data, "instruments": merged_items}
+        except Exception as snap_exc:
+            _logger.debug("Event wakeup snapshot load skipped, falling back to all_factors: %s", snap_exc)
+    res = scan_factor_triggers(scan_snapshot, **scan_kwargs)
     try:
         atomic_write_json_fn(state_path, res.get("state") or {})
     except Exception as state_exc:
@@ -259,3 +292,50 @@ def should_throttle_ai_cadence(now_bj=None, *, cadence_minutes=None, interval_mi
             "（本轮跳过 AI 推演与新开仓，仅执行机械止损/移动止盈/云端保护）"
         )
     return False, ""
+
+
+def is_reduce_only_order(order: dict) -> bool:
+    return str(order.get("reduceOnly", "false")).lower() in {"true", "1", "yes"}
+
+
+def infer_order_pos_side(order: dict) -> str:
+    pos_side = str(order.get("posSide", "net")).lower()
+    if pos_side in {"long", "short"}:
+        return pos_side
+    side = str(order.get("side", "")).lower()
+    return "long" if side == "buy" else ("short" if side == "sell" else "")
+
+
+def build_refreshed_pos_dict(refreshed_positions, all_factors, trackers):
+    """构建持仓管理上下文，补齐 OKX 实时仓位缺失的 ATR 与跟踪止损价。"""
+    factors_by_id = {
+        item.get("instId"): item
+        for item in (all_factors or [])
+        if isinstance(item, dict) and item.get("instId")
+    }
+    trackers = trackers or {}
+    out = {}
+    for p in refreshed_positions:
+        if abs(float(p.get("pos", 0) or 0)) <= 1e-12:
+            continue
+        pid = p.get("instId")
+        enriched = dict(p)
+        pf = factors_by_id.get(pid) or {}
+        if pf:
+            if not float(enriched.get("atr_1h") or 0):
+                enriched["atr_1h"] = float(pf.get("atr_1h") or pf.get("atr") or 0.0)
+            if not float(enriched.get("atr") or 0):
+                enriched["atr"] = float(pf.get("atr") or pf.get("atr_1h") or 0.0)
+        _ps_raw = str(p.get("posSide", "net") or "").lower()
+        pside = _ps_raw if _ps_raw in ("long", "short") else str(p.get("side") or "").lower()
+        if pside not in ("long", "short"):
+            pside = "long" if float(p.get("pos", 0) or 0) >= 0 else "short"
+        ptr = trackers.get(f"{pid}_{pside}")
+        if isinstance(ptr, dict):
+            if not float(enriched.get("trailingStopPx") or 0):
+                enriched["trailingStopPx"] = float(ptr.get("trailingStopPx") or 0.0)
+            for ptr_k in ("playbook", "entry_playbook", "invalidation_rule", "expected_horizon_hours", "entryTs", "initialStopPx", "atr_4h", "thesis_card"):
+                if ptr.get(ptr_k) is not None and enriched.get(ptr_k) is None:
+                    enriched[ptr_k] = ptr[ptr_k]
+        out[pid] = enriched
+    return out

@@ -154,7 +154,12 @@ def scan_factor_triggers(
             state["last_macro_4h"][inst_id] = macro_4h_dir
 
         struct_1h_raw = str(it.get("structure_1h") or tm.get("structure_1h") or "").upper()
-        struct_1h_dir = "BULL" if "BULL" in struct_1h_raw else ("BEAR" if "BEAR" in struct_1h_raw else "")
+        if any(tok in struct_1h_raw for tok in ("BULL", "HH_HL", "UP")):
+            struct_1h_dir = "BULL"
+        elif any(tok in struct_1h_raw for tok in ("BEAR", "LH_LL", "DOWN")):
+            struct_1h_dir = "BEAR"
+        else:
+            struct_1h_dir = ""
         prev_s1 = state["last_structure_1h"].get(inst_id)
         if struct_1h_dir in ("BULL", "BEAR"):
             if prev_s1 in ("BULL", "BEAR") and struct_1h_dir != prev_s1:
@@ -162,8 +167,38 @@ def scan_factor_triggers(
                 _emit(inst_id, "structure_1h_flip", f"1H结构反转 {prev_s1} → {struct_1h_dir}", sev_s1)
             state["last_structure_1h"][inst_id] = struct_1h_dir
 
-        ret_1h = _sf(it.get("ret_1h_pct") if it.get("ret_1h_pct") is not None else tm.get("ret_1h_pct"))
-        chg_15m = _sf(it.get("chg_15m_pct") if it.get("chg_15m_pct") is not None else tm.get("chg_15m_pct"))
+        def _first_present(*vals: Any) -> Optional[float]:
+            for v in vals:
+                if v is not None and v != "":
+                    return _sf(v)
+            return None
+
+        ret_1h_opt = _first_present(
+            it.get("ret_1h_pct"), tm.get("ret_1h_pct"), it.get("chg_1h_pct"), tm.get("chg_1h_pct"),
+        )
+        if ret_1h_opt is None:
+            bars_1h = it.get("bars_1h") or ()
+            if isinstance(bars_1h, (list, tuple)) and len(bars_1h) >= 1:
+                last_b = bars_1h[-1]
+                if isinstance(last_b, (list, tuple)) and len(last_b) >= 5:
+                    b_open, b_close = _sf(last_b[1]), _sf(last_b[4])
+                    if b_open > 0:
+                        ret_1h_opt = (b_close - b_open) / b_open * 100.0
+        ret_1h = float(ret_1h_opt or 0.0)
+
+        chg_15m_opt = _first_present(
+            it.get("chg_15m_pct"), tm.get("chg_15m_pct"), it.get("ret_15m_pct"), tm.get("ret_15m_pct"),
+            it.get("change_15m_pct"),
+        )
+        if chg_15m_opt is None:
+            bars_15m = it.get("range_bars_15m") or ()
+            if isinstance(bars_15m, (list, tuple)) and len(bars_15m) >= 1:
+                last_b15 = bars_15m[-1]
+                if isinstance(last_b15, (list, tuple)) and len(last_b15) >= 5:
+                    b15_open, b15_close = _sf(last_b15[1]), _sf(last_b15[4])
+                    if b15_open > 0:
+                        chg_15m_opt = (b15_close - b15_open) / b15_open * 100.0
+        chg_15m = float(chg_15m_opt or 0.0)
         atr_1h_pct = _sf(vc.get("atr_1h_pct"))
         shock_1h_thresh = max(3.0, 2.0 * atr_1h_pct) if atr_1h_pct > 0 else 3.0
         shock_15m_thresh = max(2.2, 1.5 * atr_1h_pct) if atr_1h_pct > 0 else 2.2

@@ -42,8 +42,9 @@ import astra_backend.execution.circuit_breaker as cb  # noqa: E402
 
 
 def _bj_today():
-    tz = datetime.timezone(datetime.timedelta(hours=8))
-    return datetime.datetime.now(tz).strftime("%Y-%m-%d")
+    from astra_backend.time_utils import get_business_timezone
+
+    return datetime.datetime.now(get_business_timezone()).strftime("%Y-%m-%d")
 
 
 def _closed(pnl, *, day=None, env="demo", **extra):

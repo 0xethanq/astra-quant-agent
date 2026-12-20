@@ -564,6 +564,9 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         pkg["tier"] = item.get("tier")
     if item.get("sl_atr_mult") is not None:
         pkg["sl_atr_mult"] = item.get("sl_atr_mult")
+    for spec_key in ("ctVal", "minSz", "lotSz", "max_leverage", "trend_guard_4h"):
+        if item.get(spec_key) is not None:
+            pkg[spec_key] = item.get(spec_key)
     _qf_meta = load_quant_factor_meta(inst_id)
     if _qf_meta:
         pkg.update(_qf_meta)
@@ -572,7 +575,7 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
     range_bars = closed_range_bars(locals().get("range_candles"), as_of_ms=as_of_ms)
     pkg["range_bars_15m"] = range_bars
     pkg["range_setup_15m"] = build_range_setup(range_bars, as_of_ms=as_of_ms)
-    pkg["entry_watch_closes"] = [(int(safe_float(bar[0])), safe_float(bar[4])) for bar in range_bars[-5:]]
+    pkg["entry_watch_closes"] = [(int(safe_float(bar[0])), safe_float(bar[4])) for bar in range_bars[-12:]]
     _closed_4h_full = _recompute_closed_fallback_metrics(
         pkg,
         raw_15m=locals().get("raw_candles"),

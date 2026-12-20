@@ -445,13 +445,14 @@ def fetch_and_analyze_news_sentiment():
             sentiment_code = "neutral"
             macro_env = "Neutral / Balanced" if is_en else "中性平衡"
         avg_rubik = (sum(float(s.get("sentiment_factor_score", 0.0) or 0.0) for s in coin_sentiments.values()) / max(1, len(coin_sentiments)))
-        # 结合近期高危突发新闻压低宏观温度，不再把账户多空比直接等价于舆情
+        # 结合近期高危突发新闻温和压低宏观温度（避免 3-4 条常规回调新闻即打穿 <=20 黑天鹅熔断线）
         high_neg_hits = sum(
             1 for n in parsed_news[:20]
             if n.get("importance") == "high"
             and re.search(r"(暴跌|爆仓|hack|exploit|outage|ban|sanction|lawsuit|crisis|crash|plunge)", f"{n.get('title', '')} {n.get('summary', '')}", re.IGNORECASE)
         )
-        overall_score = round(max(10.0, min(90.0, 50.0 + avg_rubik * 20.0 - high_neg_hits * 8.0)), 1)
+        # 真正黑天鹅熔断走上方 cb_active -> 5.0；普通新闻加权下限为 25.0，防止误锁全池多空
+        overall_score = round(max(25.0, min(90.0, 50.0 + avg_rubik * 20.0 - high_neg_hits * 4.0)), 1)
 
     if is_en:
         source_reason = (

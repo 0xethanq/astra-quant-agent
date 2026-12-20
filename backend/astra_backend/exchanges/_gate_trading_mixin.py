@@ -121,12 +121,26 @@ class _GateTradingMixin:
         env: Any | None = None,
     ) -> Any:
         inst = self.native_symbol(symbol)
-        return self.signed_request(
+        lev_int = int(leverage)
+        is_isolated = "isolat" in str(margin_mode or "").lower()
+        params = (
+            {"leverage": str(lev_int)}
+            if is_isolated
+            else {"leverage": "0", "cross_leverage_limit": str(lev_int)}
+        )
+        res = self.signed_request(
             "POST",
             f"/api/v4/futures/usdt/positions/{inst}/leverage",
-            params={"leverage": str(int(leverage)), "margin_mode": margin_mode},
+            params=params,
             env=env,
         )
+        if isinstance(res, dict) and not res.get("lever"):
+            cross_lim = float(res.get("cross_leverage_limit") or 0.0)
+            iso_lim = float(res.get("leverage") or 0.0)
+            eff = cross_lim if (not is_isolated and cross_lim > 0) else iso_lim
+            if eff > 0:
+                res = {**res, "lever": str(int(eff) if eff.is_integer() else eff)}
+        return res
 
     def _decimal_amount_allowed(self, symbol: str) -> bool:
         try:

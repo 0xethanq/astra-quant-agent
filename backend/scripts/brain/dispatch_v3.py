@@ -72,6 +72,8 @@ def _dispatch_v3_and_persist_decisions(
 
     live_positions = ctx.get("positions")
     if live_positions is None:
+        live_positions = ctx.get("active_positions")
+    if live_positions is None:
         live_positions = [
             p["position"]
             for p in (packages or [])
@@ -182,7 +184,7 @@ def _dispatch_v3_and_persist_decisions(
             )
             raw_content = str(raw_out or "")
             usage_dict = u_raw if isinstance(u_raw, dict) else {}
-            parsed_veto, _ = repair_json_object(raw_content) if raw_content.strip() else ({}, {})
+            parsed_veto, _ = repair_json_object(content=raw_content) if raw_content.strip() else ({}, {})
 
         tokens_in = int(usage_dict.get("prompt_tokens") or usage_dict.get("input_tokens") or 0)
         tokens_out = int(usage_dict.get("completion_tokens") or usage_dict.get("output_tokens") or 0)

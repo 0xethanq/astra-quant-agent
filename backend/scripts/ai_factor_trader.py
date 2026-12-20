@@ -667,9 +667,10 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             intents_path=OPEN_INTENT_FILE, trackers_path=POSITION_TRACKER_FILE,
             validate_intents_file=validate_intents_file, validate_trackers_file=validate_trackers_file)
 
+        pending_order_sides = {}
         _phase1 = fetch_positions_and_reconcile(
             entries_blocked=entries_blocked, current_environment=current_environment, okx_rest=okx_rest,
-            query_positions=query_positions, reconcile_reservation_ledger=reconcile_reservation_ledger)
+            query_positions=query_positions, reconcile_reservation_ledger=reconcile_reservation_ledger, pending_order_sides=pending_order_sides)
         if _phase1 is None:
             emit_decision_outcome("skipped", "positions_unavailable")
             return None
@@ -697,7 +698,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             real_pos_dict=real_pos_dict, long_count=long_count, short_count=short_count,
             usdt_available=usdt_available, pending_inst_ids=pending_inst_ids,
             reserved_slot_count=reserved_slot_count, reserved_long_count=reserved_long_count,
-            reserved_short_count=reserved_short_count)
+            reserved_short_count=reserved_short_count, pending_order_sides_out=pending_order_sides)
 
         _cancelled_limits, pending_inst_ids, reserved_slot_count, reserved_long_count, reserved_short_count = _cancel_pending_limits_stage(
             pending_inst_ids=pending_inst_ids, all_factors=all_factors, executed_actions=executed_actions,
@@ -731,7 +732,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             refresh_fn=refresh_cycle_account_state, all_positions=all_positions, real_pos_dict=real_pos_dict,
             active_pos_count=active_pos_count, long_count=long_count, short_count=short_count, usdt_available=usdt_available,
             pending_inst_ids=pending_inst_ids, reserved_slot_count=reserved_slot_count,
-            reserved_long_count=reserved_long_count, reserved_short_count=reserved_short_count)
+            reserved_long_count=reserved_long_count, reserved_short_count=reserved_short_count, pending_order_sides_out=pending_order_sides)
 
     if not cb_active and not session_restricted and not entries_blocked and pool_is_trustworthy():
         brain_cache = _run_stage5_reversal_step(
@@ -762,7 +763,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
                 order_margin_gate=order_margin_gate, pyramiding_gate=pyramiding_gate, quantize_size=quantize_size,
                 resolve_entry_prices=resolve_entry_prices, save_trackers=save_trackers,
                 size_for_decision=size_for_decision, submit_protected_limit_order=submit_protected_limit_order,
-                trade_open_kwargs=trade_open_kwargs, venue_executed_facts=venue_executed_facts))
+                trade_open_kwargs=trade_open_kwargs, venue_executed_facts=venue_executed_facts, pending_order_sides=pending_order_sides))
 
     entry_cycles = _emit_entry_diagnostics_and_outcomes(
         entry_scan_ran=entry_scan_ran, all_factors=all_factors, brain_cache=brain_cache,

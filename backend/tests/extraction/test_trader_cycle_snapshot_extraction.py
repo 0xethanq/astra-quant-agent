@@ -179,7 +179,7 @@ class WiringTest(unittest.TestCase):
         """
         stages = (ROOT / "scripts" / "trader" / "cycle_stages.py").read_text(encoding="utf-8")
         facade = FACADE.read_text(encoding="utf-8")
-        for line in ("reserved_slot_count = active_pos_count + len(pending_inst_ids)",
+        for line in ("reserved_slot_count = len(set(real_pos_dict) | pending_inst_ids)",
                      "reserved_long_count = long_count + pending_long_count",
                      "reserved_short_count = short_count + pending_short_count"):
             self.assertIn(line, stages, f"cycle_stages 缺 {line!r}")
