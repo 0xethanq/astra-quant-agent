@@ -178,9 +178,14 @@ def assemble_decision_cache(
             except ImportError:
                 from brain.calibration import calibrate_confidence as _calibrate_conf
             _ledger_path = os.path.join(str(data_dir), "trading_ledger.json") if data_dir else None
+            _raw_setup = (thesis_card or {}).get("setup_type")
+            _effective_setup = (
+                d_item.get("playbook")
+                or (_raw_setup if _raw_setup and _raw_setup != "GENERAL" else None)
+            )
             calibrated_conf = _calibrate_conf(
                 confidence,
-                setup_type=(thesis_card or {}).get("setup_type"),
+                setup_type=_effective_setup,
                 symbol=inst_id,
                 regime=p.get("market_regime"),
                 ledger_path=_ledger_path,

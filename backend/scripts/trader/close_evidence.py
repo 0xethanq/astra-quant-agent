@@ -188,6 +188,15 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
     if _lever_val is not None and _lever_val <= 0:
         _lever_val = None
 
+    _playbook = str(tracker.get("entry_playbook") or tracker.get("playbook") or "").strip()
+    _tc = tracker.get("thesis_card") if isinstance(tracker.get("thesis_card"), dict) else {}
+    _tc_setup = str(_tc.get("setup_type") or "").strip()
+    _setup_type = str(
+        tracker.get("setup_type")
+        or _playbook
+        or (_tc_setup if _tc_setup.upper() not in {"", "GENERAL", "NONE", "UNKNOWN"} else "")
+    ).strip()
+
     return {
         "schema_version": EVIDENCE_SCHEMA_VERSION,
         "key": evidence_key(inst=inst, side=side, open_time=open_time),
@@ -220,6 +229,8 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
                                          "thesis_card", "market_regime", "entry_score",
                                          "dual_engine_setup", "position_uid", "open_cycle_id")
            if tracker.get(key) is not None},
+        **({"playbook": _playbook} if _playbook else {}),
+        **({"setup_type": _setup_type} if _setup_type else {}),
         **({"exit_slippage_bps": _slip_bps} if _slip_bps is not None else {}),
         **({"venue": str(_venue).strip().lower()} if _venue else {}),
         "decision_source": str(tracker.get("decision_source") or decision_source or "unknown"),

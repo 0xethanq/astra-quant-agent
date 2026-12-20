@@ -31,6 +31,7 @@ def record_entry_outcomes(data_dir, *, decisions, outcomes, cancellations, env, 
     path = Path(data_dir) / FILENAME
     cycles = _read(path)
     by_cycle = {}
+    trace_updates = []
     for inst_id, decision in decisions.items():
         model = decision.get('decision', {})
         action = model.get('action')
@@ -43,6 +44,19 @@ def record_entry_outcomes(data_dir, *, decisions, outcomes, cancellations, env, 
         outcome = outcomes.get(inst_id, {'status': 'unknown'})
         if model.get('gate_blocked') and action not in {'BUY_LONG', 'SELL_SHORT'}:
             outcome = {'status': 'model_blocked', 'reason': model.get('gate_reason')}
+        intent_id = str(model.get('decision_intent_id') or '').strip()
+        if intent_id:
+            status_val = str(outcome.get('status') or '')
+            if status_val == 'blocked':
+                trace_updates.append((
+                    intent_id,
+                    'blocked',
+                    'execution',
+                    str(outcome.get('reason_code') or '') or None,
+                    str(outcome.get('reason') or '')[:300] or None,
+                ))
+            elif status_val in ('submitted', 'pending', 'partially_filled', 'filled'):
+                trace_updates.append((intent_id, 'submitted', None, None, None))
         by_cycle.setdefault((decision_time, policy_hash), []).append({
             **outcome, 'instId': inst_id, 'inst': decision.get('name') or inst_id,
             'action': action, 'confidence': model.get('confidence'),
@@ -74,6 +88,20 @@ def record_entry_outcomes(data_dir, *, decisions, outcomes, cancellations, env, 
     if by_cycle or cancel_reasons:
         # Persist the exchange acknowledgement before any reconciliation request.
         write_json(path, cycles)
+    if trace_updates:
+        try:
+            from astra_backend.trace_store import get_trace_store
+            _store = get_trace_store()
+            for _intent_id, _st, _stage, _code, _detail in trace_updates:
+                _store.update_decision_item_status(
+                    _intent_id,
+                    _st,
+                    reject_stage=_stage,
+                    reject_code=_code,
+                    reject_detail=_detail,
+                )
+        except Exception as exc:
+            _logger.warning("[entry outcomes] Failed to sync decision_items trace status: %s", type(exc).__name__)
     return cycles
 
 

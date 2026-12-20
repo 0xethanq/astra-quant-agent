@@ -15,6 +15,7 @@ _logger = logging.getLogger(__name__)
 _out_log = get_stdout_logger(__name__)
 
 MAX_MISSING_ORDER_CHECKS_PER_CYCLE = 8
+STALE_UNRESOLVED_MS = 48 * 3600 * 1000
 
 
 def _accepts_kwarg(fn: Any, kw: str) -> bool:
@@ -59,8 +60,22 @@ def _same_venue_order(order, intent, client_id, *, direct_lookup=False):
 def _reconcile_missing_orders(known, matched, trace_store, okx_rest, kept, *, now_ms):
     """Check a bounded, rotating batch using recent history and exact order queries."""
     missing = sorted(
-        ((cid, row) for cid, row in known.items() if cid not in matched and row.get("inst_id")),
-        key=lambda item: (item[1].get("updated_ms") or 0, item[1].get("created_ms") or 0),
+        (
+            (cid, row)
+            for cid, row in known.items()
+            if cid not in matched
+            and row.get("inst_id")
+            and not (
+                row.get("state") == "unresolved"
+                and (row.get("created_ms") or 0) > 0
+                and (now_ms - int(row.get("created_ms") or 0)) > STALE_UNRESOLVED_MS
+            )
+        ),
+        key=lambda item: (
+            1 if item[1].get("state") == "unresolved" else 0,
+            item[1].get("updated_ms") or 0,
+            item[1].get("created_ms") or 0,
+        ),
     )
     history_fn = getattr(okx_rest, "orders_history", None)
     details_fn = getattr(okx_rest, "order_details", None)
@@ -385,6 +400,24 @@ def cancel_expired_or_drifted_limit_orders(
         except Exception as exc:
             _out_log.warning("[限价单生命周期] 撤单失败 instId=%s ordId=%s: %s", inst_id, ord_id, exc)
             continue
+        _cancel_cids = list(dict.fromkeys(
+            str(x).strip() for x in (
+                order.get("clOrdId"),
+                order.get("clientOrderId"),
+                plan.get("client_order_id"),
+            ) if str(x or "").strip()
+        ))
+        if _cancel_cids:
+            try:
+                from astra_backend.trace_store import get_trace_store
+                _trace_store = get_trace_store()
+                for _cid in _cancel_cids:
+                    if _trace_store.apply_order_execution(
+                        _cid, venue_order_id=ord_id, state="canceled", checked_ms=now_ms,
+                    ):
+                        break
+            except Exception as trace_exc:
+                _logger.warning("Failed to record canceled state for %s/%s: %s", inst_id, ord_id, trace_exc)
         msg = f"[{inst_id}] 自动撤单释放配额 ({reason}, ordId={ord_id})"
         _out_log.info("[限价单生命周期] %s", msg)
         if isinstance(executed_actions, list):

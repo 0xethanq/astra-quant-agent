@@ -21,9 +21,9 @@ EVIDENCE_MAX_EARLY_SECONDS = 6 * 3600
 ENTRY_EVIDENCE_FIELDS = (
     "entry_snapshot",
     "entry_px", "initial_stop_px", "r_denominator",
-    "policy_version", "policy_hash", "strategy_tag",
+    "policy_version", "policy_hash", "strategy_tag", "strategy_version",
     "decision_source", "adopted_role",
-    "thesis_card", "market_regime", "entry_score", "dual_engine_setup",
+    "thesis_card", "playbook", "setup_type", "market_regime", "entry_score", "dual_engine_setup",
     "position_uid", "open_cycle_id",
 )
 
