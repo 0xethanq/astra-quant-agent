@@ -392,8 +392,8 @@ def cancel_expired_or_drifted_limit_orders(
         # 仅在完全未成交挂单（非 partially_filled）被撤单时精确释放该笔预留，严禁误释同币种已确认底仓
         if state != "partially_filled":
             try:
-                import sys as _sys
-                _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                from scripts.trader.cycle_orchestrator import resolve_trader_facade
+                _aft_mod = resolve_trader_facade()
                 _res_mgr_fn = getattr(_aft_mod, "reservation_manager", None) if _aft_mod is not None else None
                 _env_fn = getattr(_aft_mod, "current_environment", None) if _aft_mod is not None else None
                 if callable(_res_mgr_fn) and callable(_env_fn):

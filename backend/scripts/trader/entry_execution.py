@@ -175,10 +175,10 @@ def _is_macro_leader_counter_trend(
 def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, int]:
     """判定同标的反向是否在止损后防打脸冷却期内（防硬止损/云端止损后立刻反手遭双杀）。"""
     try:
-        import sys as _sys
+        from scripts.trader.cycle_orchestrator import resolve_trader_facade
         from scripts.risk_constants import trading_parameter
         rev_min = int(trading_parameter("ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES") or 0)
-        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+        _aft_mod = resolve_trader_facade()
         cd_file = getattr(_aft_mod, "STOP_COOLDOWN_FILE", None) if _aft_mod is not None else None
         try:
             env_mode = str(current_environment().mode or "")
@@ -194,8 +194,8 @@ def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, 
 def _is_direction_in_streak_cooldown(is_long: bool) -> Tuple[bool, int]:
     """判定同方向全池近期是否连续止损 ≥3 次（防单边逼空连续止损反手）。"""
     try:
-        import sys as _sys
-        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+        from scripts.trader.cycle_orchestrator import resolve_trader_facade
+        _aft_mod = resolve_trader_facade()
         cd_file = getattr(_aft_mod, "STOP_COOLDOWN_FILE", None) if _aft_mod is not None else None
         try:
             env_mode = str(current_environment().mode or "")

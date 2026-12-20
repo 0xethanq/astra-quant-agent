@@ -341,7 +341,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         elif regime_desc == "CHOP_RANGE":
             regime_desc = "CHOP_RANGE (区间震荡)"
         elif regime_desc == "CHOP_MEAN_REVERSION":
-            regime_desc = "CHOP_MEAN_REVERSION (均值回归震荡·高抛低吸)"
+            regime_desc = "CHOP_MEAN_REVERSION (均值回归震荡)"
         elif regime_desc == "CHAOS_SHOCK":
             regime_desc = "CHAOS_SHOCK (高波动剧震)"
         elif regime_desc == "TRANSITION":

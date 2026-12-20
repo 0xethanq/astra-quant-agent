@@ -56,8 +56,8 @@ def fetch_universe_and_manage_positions(*,
                 _matched_hist = None
                 if _tr_inst:
                     try:
-                        import sys as _sys
-                        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                        from scripts.trader.cycle_orchestrator import resolve_trader_facade
+                        _aft_mod = resolve_trader_facade()
                         _okx = getattr(_aft_mod, "okx_rest", None) if _aft_mod is not None else None
                         _hist_fn = getattr(_okx, "positions_history", None) if _okx is not None else None
                         if callable(_hist_fn):
@@ -140,8 +140,8 @@ def fetch_universe_and_manage_positions(*,
                         if _rpnl < 0:
                             _tr_stop_loss = True
                     if _tr_stop_loss and _tr_inst and _tr_side in ("long", "short"):
-                        import sys as _sys
-                        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                        from scripts.trader.cycle_orchestrator import resolve_trader_facade
+                        _aft_mod = resolve_trader_facade()
                         _add_cd = getattr(_aft_mod, "add_stop_cooldown", None) if _aft_mod is not None else None
                         if callable(_add_cd):
                             _add_cd(_tr_inst, _tr_side, "云端止损冷却")

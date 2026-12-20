@@ -87,7 +87,7 @@ READONLY_OUTPUT_SCHEMA = """==== 【严格 JSON 规范契约与完整输出骨�
 - schema_version 固定填 "llm_portfolio_v2"；regime_conflicts 在 4H 与 1H 矛盾或冲击行情时填写冲突分析数组，无冲突填 []；
 - confidence 请按独立胜率概率诚实打分（50~95），严禁套用固定示例数字；
 - playbook ∈ {"trend_continuation", "squeeze_breakout", "shock_continuation", "shock_reclaim_reversal", "wide_range_repricing"}；execution_style ∈ {"market_ioc", "pullback_limit", "post_only_maker"}；portfolio_rank 为正整数优先级，risk_weight_r ∈ [0.25, 1.0]；
-- wide_range_repricing 仅限行情中宿主明确给出同方向 range_setup_15m 价位时选用；当 range_setup_15m 显示「无有效收回信号」或方向不匹配时，严禁选择 wide_range_repricing（普通 1H/4H 阻力反抽或结构反转请改用 trend_continuation / shock_reclaim_reversal 或 WAIT）；
+- wide_range_repricing 仅限行情中宿主明确给出同方向 range_setup_15m 价位时选用；当 range_setup_15m 显示「无有效收回信号」或方向不匹配时，严禁选择 wide_range_repricing（无 range_setup_15m 的 4H/1H VAL/VAH/VWAP 区间边缘均值回归请改填 shock_reclaim_reversal 或 trend_continuation，否则 WAIT）；
 - thesis_card 为可选结构化建仓卡片，用于后续持仓监控识别入场核心假设与失效触发条件；
 - position_management.action 只允许: "HOLD" | "CLOSE_MARKET" | "REDUCE_PARTIAL" | "UPDATE_SL" | "UPDATE_TP" | "UPDATE_SL_TP"；严禁微利或持仓未成熟时频繁 CLOSE_MARKET，持仓无推进、结构有效破位，或显著回吐且 1H 动能反转失效时评估 CLOSE_MARKET（confidence ≥ 85.0）；action 为 REDUCE_PARTIAL 时 reduce_pct 填 0.25~0.75、否则填 0.0；action 为 UPDATE_SL 或 UPDATE_SL_TP 时 suggested_sl_price 填目标价格、否则必须填 0.0；action 为 UPDATE_TP 或 UPDATE_SL_TP 时 suggested_tp1_price/suggested_tp2_price 填目标止盈价（分批已发生时只填 tp2）、否则两者必须填 0.0；
 - pending_orders_management.action 只允许: "KEEP" | "CANCEL"；挂单已大幅偏离盘口或入场逻辑失效时必须 CANCEL；
@@ -163,6 +163,6 @@ Field Audit Rules:
 - pending_orders_management.action: "KEEP" | "CANCEL".
 - decisions[symbol].action: "BUY_LONG" | "SELL_SHORT" | "WAIT" (0.0 for prices when WAIT).
 - playbook in {"trend_continuation", "squeeze_breakout", "shock_continuation", "shock_reclaim_reversal", "wide_range_repricing"}; execution_style in {"market_ioc", "pullback_limit", "post_only_maker"}.
-- Only use wide_range_repricing when the host explicitly supplies a same-direction closed range_setup_15m reclaim signal; when range_setup_15m has no valid reclaim or points the opposite direction, NEVER output wide_range_repricing (use trend_continuation, shock_reclaim_reversal, or WAIT instead)."""
+- Only use wide_range_repricing when the host explicitly supplies a same-direction closed range_setup_15m reclaim signal; when range_setup_15m has no valid reclaim or points the opposite direction, NEVER output wide_range_repricing (for 4H/1H VAL/VAH/VWAP range-edge mean reversion without range_setup_15m, use shock_reclaim_reversal or trend_continuation, or WAIT)."""
 
 

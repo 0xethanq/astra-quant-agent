@@ -317,8 +317,8 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 executed_actions.append(f"[{name}] AI高置信度整仓退出 ({pos_venue.upper()}): {reason}")
                 if _is_loss_close:
                     try:
-                        import sys as _sys
-                        _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+                        from scripts.trader.cycle_orchestrator import resolve_trader_facade
+                        _aft_mod = resolve_trader_facade()
                         _add_cd = getattr(_aft_mod, "add_stop_cooldown", None) if _aft_mod is not None else None
                         if callable(_add_cd):
                             _add_cd(inst_id, pos_side, "AI平仓亏损冷却")

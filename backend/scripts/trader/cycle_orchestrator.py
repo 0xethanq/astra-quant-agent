@@ -18,8 +18,20 @@ _logger = logging.getLogger(__name__)
 _out_log = get_stdout_logger(__name__)
 
 
+def resolve_trader_facade() -> Any:
+    """Resolve the active ai_factor_trader facade even when executed directly as ``__main__``."""
+    for name in ("scripts.ai_factor_trader", "ai_factor_trader"):
+        mod = sys.modules.get(name)
+        if mod is not None:
+            return mod
+    main_mod = sys.modules.get("__main__")
+    if main_mod is not None and hasattr(main_mod, "DATA_DIR") and hasattr(main_mod, "TRADER_LOCK_FILE"):
+        return main_mod
+    return None
+
+
 def _facade() -> Any:
-    return sys.modules.get("scripts.ai_factor_trader") or sys.modules.get("ai_factor_trader")
+    return resolve_trader_facade()
 
 
 def slot_guard_should_skip(now_slot: int, *, slot_file: str, write_json: Callable[[Any, Any], None]) -> bool:
@@ -106,6 +118,8 @@ def execution_lock(lock_path: str, timeout_s: float = 20.0):
 def run_single_trader_cycle(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     """Execute `func` under the cycle file lock, 15m slot guard, and frozen OKX environment."""
     mod = _facade()
+    if mod is None:
+        raise RuntimeError("ai_factor_trader facade module could not be resolved from sys.modules")
     data_dir = str(mod.DATA_DIR)
     lock_file = str(mod.TRADER_LOCK_FILE)
     slot_file = str(mod.TRADER_SLOT_FILE)
