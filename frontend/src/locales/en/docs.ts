@@ -16,9 +16,6 @@ export const enDocs = {
   openConsole: 'Open console',
   consoleShort: 'Console',
   zoomModalAria: 'Documentation illustration zoom preview',
-  sidebarTag: '{venue} AI Quant Stack · source-available (AGPL-3.0 + Commons Clause)',
-  sidebarLicense:
-    'Released under GNU AGPL-3.0 + Commons Clause v1.0 + Anti-Scam Rider for transparent self-hosting and full auditability.',
   chapters: {
     overview: '1. Architecture & Core Workflow',
     dashboard: '2. Public Dashboard: Workstation & Audit',

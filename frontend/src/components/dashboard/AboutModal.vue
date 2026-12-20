@@ -225,8 +225,6 @@ const { publicHref, externalClick } = usePublicLinks();
       <p class="num text-xs" style="color: var(--ink-3)">
         {{ t('dash.about.version', undefined, { v: APP_VERSION, r: BRAND_REVISION }) }}
       </p>
-      <p class="text-xs" style="color: var(--ink-3)">{{ t('dash.about.license') }}</p>
-      <p class="text-xs leading-body" style="color: var(--ink-3)">{{ t('dash.about.risk') }}</p>
     </div>
   </BaseDialog>
 </template>

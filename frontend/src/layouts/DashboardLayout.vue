@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import PublicIntro from '../components/dashboard/PublicIntro.vue';
-import PublicFooter from '../components/dashboard/PublicFooter.vue';
 /**
  * DashboardLayout.vue · AstraQuant 量化交易工作台骨架布局
  * 桌面端使用顶部一体化导航栏；移动端以顶部精简控制条 + 底部 Tab 栏承载主导航，消除双菜单冗余。
@@ -75,7 +74,6 @@ onUnmounted(() => {
           </KeepAlive>
         </div>
       </main>
-      <PublicFooter />
 
       <!-- 移动端底部导航栏 -->
       <MobileTabBar class="md:hidden" />

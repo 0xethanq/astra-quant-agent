@@ -138,6 +138,5 @@ export const enCommon = {
     nameEn: 'AstraQuant',
     tagline: 'Crypto Quantitative Decision & Risk Control System',
     official: 'Official',
-    license: 'AGPL-3.0 + Commons Clause',
   },
 };
