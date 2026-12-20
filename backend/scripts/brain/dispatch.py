@@ -144,7 +144,7 @@ def dispatch_llm_and_persist_decisions(*,
                 )
             user_prompt_used = prompt
 
-        def validate_plan(parsed, *, report_range_mismatch_error: bool = False):
+        def validate_plan(parsed, report_range_mismatch_error: bool = False):
             import inspect as _inspect
             import scripts.risk_constants as _rc
             _min_lev = int(_safe_num(ctx.get("min_leverage")) or max(1, int(round(float(_rc.MIN_LEVERAGE or 1)))))
