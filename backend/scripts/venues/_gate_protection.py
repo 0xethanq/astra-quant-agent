@@ -357,66 +357,110 @@ def amend_algo_sl(
     parts = [p.strip() for p in str(algo_id or "").split("|") if p.strip()]
     sl_id = parts[0] if parts else ""
     tp_id = parts[1] if len(parts) > 1 else ""
+    target = gr._norm_inst(inst_id) if inst_id else ""
+
+    existing_rows: list[dict[str, Any]] = []
+    if target:
+        try:
+            existing_rows = list(gr.pending_algo_orders(target, env=selected) or [])
+        except Exception as lookup_exc:
+            gr.logger.debug("Gate existing algo lookup skipped for %s: %s", algo_id, lookup_exc)
+
+    # Identify standalone TP-only leg so updating TP never overwrites it with SL price.
+    if len(parts) == 1 and existing_rows:
+        only_id = parts[0]
+        matched = next(
+            (r for r in existing_rows if str(r.get("tpAlgoId") or "") == only_id and str(r.get("slAlgoId") or "") != only_id),
+            None,
+        )
+        if matched is not None:
+            sl_id = ""
+            tp_id = only_id
+
+    tick = 0.0
+    align_protection_price = None
+    if target:
+        try:
+            from scripts.trader.brackets import align_protection_price as _align_px, instrument_price_tick
+            tick = float(instrument_price_tick(target) or 0.0)
+            align_protection_price = _align_px
+        except Exception as tick_exc:
+            gr.logger.debug("Gate amend_algo_sl tick lookup skipped for %s: %s", target, tick_exc)
+
+    matched_leg = next(
+        (
+            r for r in existing_rows
+            if str(r.get("algoId") or "") == str(algo_id)
+            or (sl_id and str(r.get("slAlgoId") or "") == sl_id)
+            or (tp_id and str(r.get("tpAlgoId") or "") == tp_id)
+        ),
+        None,
+    )
+    leg_pside = str((matched_leg or {}).get("posSide") or "")
+
+    def _align_px_val(raw_px: Any, kind: str) -> float:
+        px_val = float(raw_px)
+        if align_protection_price is not None and tick > 0 and leg_pside in {"long", "short"}:
+            round_up = (leg_pside == "long") if kind == "tp" else (leg_pside == "short")
+            return float(align_protection_price(px_val, tick, is_long=round_up))
+        return px_val
 
     new_sl_id = sl_id
     new_tp_id = tp_id
 
     if sl_id and new_sl_trigger_px not in (None, "", "0", 0):
-        sl_px_type = gr._price_type_code(new_sl_trigger_px_type) if new_sl_trigger_px_type else None
-        try:
-            adapter.amend_price_order(
-                sl_id,
-                trigger_price=str(new_sl_trigger_px),
-                price_type=sl_px_type,
-                env=selected,
-            )
-        except GateAPIError as exc:
-            gr.logger.warning("Gate price_orders/amend failed on %s (%s); fallback to replace-then-cancel", sl_id, exc)
-            pos_side = ""
-            target = gr._norm_inst(inst_id)
-            if target:
-                try:
-                    existing = [
-                        r for r in gr.pending_algo_orders(target, env=selected)
-                        if str(r.get("algoId")) == str(algo_id) or str(r.get("slAlgoId")) == sl_id
-                    ]
-                    if existing:
-                        pos_side = str(existing[0].get("posSide") or "")
-                except Exception as lookup_exc:
-                    gr.logger.debug("Gate existing algo lookup skipped for %s: %s", algo_id, lookup_exc)
-                if pos_side not in {"long", "short"}:
-                    raise
-                old_leg = existing[0]
-                old_type = old_leg.get("slTriggerPxType") or "mark"
-                res = adapter.place_price_order(
-                    target,
-                    pos_side,
-                    trigger_px=float(new_sl_trigger_px),
-                    kind="sl",
-                    price_type=sl_px_type if sl_px_type is not None else gr._price_type_code(old_type),
-                    size=old_leg.get("slOrderSize"),
-                    position_mode="dual" if old_leg.get("slDualClose") else None,
+        sl_target_px = _align_px_val(new_sl_trigger_px, "sl")
+        cur_sl_px = safe_float((matched_leg or {}).get("slTriggerPx"), 0.0)
+        sl_tol = max(tick * 0.5, abs(cur_sl_px) * 1e-6, 1e-10)
+        sl_unchanged = cur_sl_px > 0 and abs(sl_target_px - cur_sl_px) <= sl_tol and not new_sl_trigger_px_type
+        if not sl_unchanged:
+            sl_px_type = gr._price_type_code(new_sl_trigger_px_type) if new_sl_trigger_px_type else None
+            try:
+                adapter.amend_price_order(
+                    sl_id,
+                    trigger_price=str(sl_target_px),
+                    price_type=sl_px_type,
                     env=selected,
                 )
-                replaced_sl = str(res.get("id") or "")
-                if replaced_sl:
-                    new_sl_id = replaced_sl
-                if replaced_sl and replaced_sl != sl_id:
-                    try:
-                        adapter.cancel_price_order(sl_id, env=selected)
-                    except Exception as cancel_err:
-                        gr.logger.warning("Gate replaced protection %s but old leg %s remains: %s", replaced_sl, sl_id, cancel_err)
-            else:
-                raise
+            except GateAPIError as exc:
+                gr.logger.warning("Gate price_orders/amend failed on %s (%s); fallback to replace-then-cancel", sl_id, exc)
+                if target and matched_leg and leg_pside in {"long", "short"}:
+                    old_type = matched_leg.get("slTriggerPxType") or "mark"
+                    res = adapter.place_price_order(
+                        target,
+                        leg_pside,
+                        trigger_px=sl_target_px,
+                        kind="sl",
+                        price_type=sl_px_type if sl_px_type is not None else gr._price_type_code(old_type),
+                        size=matched_leg.get("slOrderSize"),
+                        position_mode="dual" if matched_leg.get("slDualClose") else None,
+                        env=selected,
+                    )
+                    replaced_sl = str(res.get("id") or "")
+                    if replaced_sl:
+                        new_sl_id = replaced_sl
+                    if replaced_sl and replaced_sl != sl_id:
+                        try:
+                            adapter.cancel_price_order(sl_id, env=selected)
+                        except Exception as cancel_err:
+                            gr.logger.warning("Gate replaced protection %s but old leg %s remains: %s", replaced_sl, sl_id, cancel_err)
+                else:
+                    raise
 
     if tp_id and new_tp_trigger_px not in (None, "", "0", 0):
+        tp_target_px = _align_px_val(new_tp_trigger_px, "tp")
         tp_px_type = gr._price_type_code(new_tp_trigger_px_type) if new_tp_trigger_px_type else None
-        adapter.amend_price_order(
-            tp_id,
-            trigger_price=str(new_tp_trigger_px),
-            price_type=tp_px_type,
-            env=selected,
-        )
+        try:
+            adapter.amend_price_order(
+                tp_id,
+                trigger_price=str(tp_target_px),
+                price_type=tp_px_type,
+                env=selected,
+            )
+        except Exception as tp_exc:
+            if new_sl_id and new_sl_id != sl_id:
+                setattr(tp_exc, "updated_algo_id", f"{new_sl_id}|{tp_id}" if tp_id else new_sl_id)
+            raise
 
     updated_algo_id = f"{new_sl_id}|{new_tp_id}" if (new_sl_id and new_tp_id) else (new_sl_id or new_tp_id)
     return [{"algoId": updated_algo_id, "sCode": "0", "sMsg": ""}]

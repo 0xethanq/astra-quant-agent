@@ -733,6 +733,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             active_pos_count=active_pos_count, long_count=long_count, short_count=short_count, usdt_available=usdt_available,
             pending_inst_ids=pending_inst_ids, reserved_slot_count=reserved_slot_count,
             reserved_long_count=reserved_long_count, reserved_short_count=reserved_short_count, pending_order_sides_out=pending_order_sides)
+        ASSET_MARGIN_CAP = effective_single_asset_margin(usdt_available)
 
     if not cb_active and not session_restricted and not entries_blocked and pool_is_trustworthy():
         brain_cache = _run_stage5_reversal_step(
@@ -742,54 +743,49 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
 
     entry_scan_ran = False
     if not cb_active and pool_is_trustworthy() and not session_restricted:
-        entry_scan_ran = True
-        with _execution_lock():
-            entries_blocked = bool(execute_entry_scan(
-                all_factors=all_factors, brain_cache=brain_cache, cb_active=cb_active, entries_blocked=entries_blocked,
-                executed_actions=executed_actions, pending_inst_ids=pending_inst_ids, trackers=trackers,
-                usdt_available=usdt_available, ASSET_MARGIN_CAP=ASSET_MARGIN_CAP,
-                reserved_long_count=reserved_long_count, reserved_short_count=reserved_short_count,
-                reserved_slot_count=reserved_slot_count, ASSET_CLASS_PROFILES=ASSET_CLASS_PROFILES,
-                MAX_CONCURRENT_POSITIONS=MAX_CONCURRENT_POSITIONS, MAX_LEVERAGE=MAX_LEVERAGE,
-                MAX_SAME_DIRECTION_POSITIONS=MAX_SAME_DIRECTION_POSITIONS, MAX_SCALE_IN_COUNT=MAX_SCALE_IN_COUNT,
-                MIN_ENTRY_CONFIDENCE=MIN_ENTRY_CONFIDENCE, MIN_LEVERAGE=MIN_LEVERAGE,
-                MIN_SCALE_IN_CONFIDENCE=MIN_SCALE_IN_CONFIDENCE, MIN_SCALE_IN_PROFIT_RATIO=MIN_SCALE_IN_PROFIT_RATIO,
-                build_order_intent=build_order_intent, clamp_ai_leverage=clamp_ai_leverage,
-                entry_action_message=entry_action_message, entry_failure_message=entry_failure_message,
-                equity_margin_cap=equity_margin_cap, evaluate_asset_signal=evaluate_asset_signal,
-                instrument_profile=instrument_profile, is_tradfi_market_liquid=is_tradfi_market_liquid,
-                load_adaptive_config=load_adaptive_config, max_size_within_margin=max_size_within_margin,
-                normalize_bracket_prices=normalize_bracket_prices, notify_trade_open=notify_trade_open,
-                order_margin_gate=order_margin_gate, pyramiding_gate=pyramiding_gate, quantize_size=quantize_size,
-                resolve_entry_prices=resolve_entry_prices, save_trackers=save_trackers,
-                size_for_decision=size_for_decision, submit_protected_limit_order=submit_protected_limit_order,
-                trade_open_kwargs=trade_open_kwargs, venue_executed_facts=venue_executed_facts, pending_order_sides=pending_order_sides))
+        with _execution_lock() as _entry_lock_ok:
+            if not _entry_lock_ok:
+                entries_blocked = True
+                executed_actions.append("[风控锁] 执行锁等待超时，按 fail-closed 跳过本轮新开仓")
+            else:
+                entry_scan_ran = True
+                from scripts.trader.cycle_helpers import merge_disk_tracker_protection_state
+                merge_disk_tracker_protection_state(trackers, load_trackers)
+                entries_blocked = bool(execute_entry_scan(
+                    all_factors=all_factors, brain_cache=brain_cache, cb_active=cb_active, entries_blocked=entries_blocked,
+                    executed_actions=executed_actions, pending_inst_ids=pending_inst_ids, trackers=trackers, usdt_available=usdt_available,
+                    ASSET_MARGIN_CAP=ASSET_MARGIN_CAP, reserved_long_count=reserved_long_count, reserved_short_count=reserved_short_count,
+                    reserved_slot_count=reserved_slot_count, ASSET_CLASS_PROFILES=ASSET_CLASS_PROFILES, MAX_CONCURRENT_POSITIONS=MAX_CONCURRENT_POSITIONS,
+                    MAX_LEVERAGE=MAX_LEVERAGE, MAX_SAME_DIRECTION_POSITIONS=MAX_SAME_DIRECTION_POSITIONS, MAX_SCALE_IN_COUNT=MAX_SCALE_IN_COUNT,
+                    MIN_ENTRY_CONFIDENCE=MIN_ENTRY_CONFIDENCE, MIN_LEVERAGE=MIN_LEVERAGE, MIN_SCALE_IN_CONFIDENCE=MIN_SCALE_IN_CONFIDENCE,
+                    MIN_SCALE_IN_PROFIT_RATIO=MIN_SCALE_IN_PROFIT_RATIO, build_order_intent=build_order_intent, clamp_ai_leverage=clamp_ai_leverage,
+                    entry_action_message=entry_action_message, entry_failure_message=entry_failure_message, equity_margin_cap=equity_margin_cap,
+                    evaluate_asset_signal=evaluate_asset_signal, instrument_profile=instrument_profile, is_tradfi_market_liquid=is_tradfi_market_liquid,
+                    load_adaptive_config=load_adaptive_config, max_size_within_margin=max_size_within_margin, normalize_bracket_prices=normalize_bracket_prices,
+                    notify_trade_open=notify_trade_open, order_margin_gate=order_margin_gate, pyramiding_gate=pyramiding_gate,
+                    quantize_size=quantize_size, resolve_entry_prices=resolve_entry_prices, save_trackers=save_trackers,
+                    size_for_decision=size_for_decision, submit_protected_limit_order=submit_protected_limit_order,
+                    trade_open_kwargs=trade_open_kwargs, venue_executed_facts=venue_executed_facts, pending_order_sides=pending_order_sides))
 
     entry_cycles = _emit_entry_diagnostics_and_outcomes(
-        entry_scan_ran=entry_scan_ran, all_factors=all_factors, brain_cache=brain_cache,
-        timestamp_full=timestamp_full, log_file=LOG_FILE, data_dir=DATA_DIR, cancelled_limits=_cancelled_limits,
-        env=current_environment(), format_diagnostics_fn=_format_entry_diagnostics,
-        record_outcomes_fn=record_entry_outcomes, write_json=_atomic_write_json)
+        entry_scan_ran=entry_scan_ran, all_factors=all_factors, brain_cache=brain_cache, timestamp_full=timestamp_full,
+        log_file=LOG_FILE, data_dir=DATA_DIR, cancelled_limits=_cancelled_limits, env=current_environment(),
+        format_diagnostics_fn=_format_entry_diagnostics, record_outcomes_fn=record_entry_outcomes, write_json=_atomic_write_json)
     write_market_data_health_snapshot(path=MARKET_DATA_HEALTH_FILE)
     _archive_snapshot_and_shadow_eval(all_factors, brain_cache, timestamp_full)
-
     persist_state_and_sync_ledger(
-        venue_position_span=venue_position_span, active_pos_count=active_pos_count, all_factors=all_factors,
-        cb_active=cb_active, cb_reason=cb_reason, executed_actions=executed_actions, long_count=long_count,
-        short_count=short_count, timestamp_full=timestamp_full, DATA_DIR=DATA_DIR,
-        LEDGER_AUTOSYNC_ENABLED=LEDGER_AUTOSYNC_ENABLED, LOG_FILE=LOG_FILE,
-        MAX_CONCURRENT_POSITIONS=MAX_CONCURRENT_POSITIONS, WORKSPACE_DIR=WORKSPACE_DIR, __version__=__version__,
-        _atomic_write_json=_atomic_write_json, _run_captured=_run_captured,
+        venue_position_span=venue_position_span, active_pos_count=active_pos_count, all_factors=all_factors, cb_active=cb_active,
+        cb_reason=cb_reason, executed_actions=executed_actions, long_count=long_count, short_count=short_count, timestamp_full=timestamp_full,
+        DATA_DIR=DATA_DIR, LEDGER_AUTOSYNC_ENABLED=LEDGER_AUTOSYNC_ENABLED, LOG_FILE=LOG_FILE, MAX_CONCURRENT_POSITIONS=MAX_CONCURRENT_POSITIONS,
+        WORKSPACE_DIR=WORKSPACE_DIR, __version__=__version__, _atomic_write_json=_atomic_write_json, _run_captured=_run_captured,
         build_state_payload=build_state_payload, evaluate_asset_signal=evaluate_asset_signal, os=os)
-
     _emit_cycle_disclosure(
-        broken_venues=_BROKEN_VENUES, entries_blocked=entries_blocked, shape_violations=_shape_violations,
-        session=_session, disclosure_file=CYCLE_DISCLOSURE_FILE, payload_fn=cycle_disclosure_payload,
-        summary_fn=cycle_disclosure_summary, write_snapshot_fn=write_cycle_disclosure_snapshot,
-        write_json=_atomic_write_json)
+        broken_venues=_BROKEN_VENUES, entries_blocked=entries_blocked, shape_violations=_shape_violations, session=_session,
+        disclosure_file=CYCLE_DISCLOSURE_FILE, payload_fn=cycle_disclosure_payload, summary_fn=cycle_disclosure_summary,
+        write_snapshot_fn=write_cycle_disclosure_snapshot, write_json=_atomic_write_json)
     _reconcile_outcomes_safe(
-        reconcile_fn=reconcile_entry_outcomes, data_dir=DATA_DIR, cycles=entry_cycles,
-        env=current_environment(), okx_rest=okx_rest, write_json=_atomic_write_json)
+        reconcile_fn=reconcile_entry_outcomes, data_dir=DATA_DIR, cycles=entry_cycles, env=current_environment(),
+        okx_rest=okx_rest, write_json=_atomic_write_json)
 
 if __name__ == "__main__":
     if not selected_environment().configured:

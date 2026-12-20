@@ -160,14 +160,8 @@ class RiskReservationManager:
                         if released or row["state"] in TERMINAL_STATES:
                             # 终态幂等：不可复活、不改写，原样返回
                             return self._snapshot(row)
-                        new_amount = amount_usdt if amount_usdt > 0 else float(row["amount_usdt"])
-                        if limit is not None:
-                            others = self._active_total(conn, key_str) - float(row["amount_usdt"])
-                            if others + new_amount > float(limit) + 1e-9:
-                                raise ReservationExceeded(
-                                    f"预算越界: 其他占用 {others} + 调整后 {new_amount} "
-                                    f"> 上限 {limit} (account_key={key_str})"
-                                )
+                        prev_amount = float(row["amount_usdt"])
+                        new_amount = amount_usdt if amount_usdt > 0 else prev_amount
                         if state in TERMINAL_STATES:
                             conn.execute(
                                 "UPDATE risk_reservations SET amount_usdt = ?, state = ?, "
@@ -176,6 +170,13 @@ class RiskReservationManager:
                                 (new_amount, state, row["id"]),
                             )
                         else:
+                            if limit is not None and new_amount > prev_amount + 1e-9:
+                                others = self._active_total(conn, key_str) - prev_amount
+                                if others + new_amount > float(limit) + 1e-9:
+                                    raise ReservationExceeded(
+                                        f"预算越界: 其他占用 {others} + 调整后 {new_amount} "
+                                        f"> 上限 {limit} (account_key={key_str})"
+                                    )
                             conn.execute(
                                 "UPDATE risk_reservations SET amount_usdt = ?, state = ?, "
                                 "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -322,6 +323,7 @@ DEFAULT_DB_PATH = str(
 )
 
 _default_manager: Optional[RiskReservationManager] = None
+_manager_pool: dict[str, RiskReservationManager] = {}
 _default_manager_lock = threading.Lock()
 
 
@@ -330,16 +332,22 @@ def reset_default_manager() -> None:
     global _default_manager
     with _default_manager_lock:
         _default_manager = None
+        _manager_pool.clear()
 
 
 def get_manager(db_path: Optional[str] = None,
                 total_limit_usdt: Optional[float] = None) -> RiskReservationManager:
-    """取默认管理器（db_path 缺省 DEFAULT_DB_PATH）；传 db_path 则返回独立实例。"""
+    """取按 db_path 缓存的管理器单例（避免每次调用重复建表 DDL 与新建锁）。"""
     global _default_manager
-    if db_path is not None:
-        return RiskReservationManager(db_path, total_limit_usdt)
+    target_path = os.path.abspath(str(db_path)) if db_path is not None else os.path.abspath(DEFAULT_DB_PATH)
     with _default_manager_lock:
-        if _default_manager is None:
-            _default_manager = RiskReservationManager(DEFAULT_DB_PATH,
-                                                      total_limit_usdt)
+        mgr = _manager_pool.get(target_path)
+        if mgr is None or not os.path.exists(target_path):
+            mgr = RiskReservationManager(target_path, total_limit_usdt)
+            _manager_pool[target_path] = mgr
+        elif total_limit_usdt is not None:
+            mgr.total_limit_usdt = float(total_limit_usdt)
+        if db_path is None:
+            _default_manager = mgr
+        return mgr
         return _default_manager

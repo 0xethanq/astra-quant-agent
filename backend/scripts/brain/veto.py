@@ -391,11 +391,15 @@ def parse_v3_veto_response(
         raw_reviews = alt if isinstance(alt, dict) else {}
 
     cand_ids: List[str] = []
+    cand_id_to_inst: Dict[str, str] = {}
     for raw in candidates:
         c = raw if isinstance(raw, dict) else (raw.to_dict() if hasattr(raw, "to_dict") else {})
         iid = str(c.get("inst_id") or c.get("instId") or "")
+        cid = str(c.get("candidate_id") or c.get("id") or "")
         if iid and iid not in cand_ids:
             cand_ids.append(iid)
+        if cid and iid:
+            cand_id_to_inst[cid] = iid
 
     base_counts: Dict[str, int] = {}
     base_first: Dict[str, str] = {}
@@ -410,7 +414,11 @@ def parse_v3_veto_response(
     for k, rv in raw_reviews.items():
         if not isinstance(rv, dict):
             continue
-        target = k if k in cand_ids else unique_base.get(_canonical_base(k))
+        k_str = str(k)
+        target = (
+            k_str if k_str in cand_ids
+            else cand_id_to_inst.get(k_str) or unique_base.get(_canonical_base(k_str))
+        )
         if not target or target in veto_reviews:
             continue
         verdict = str(rv.get("verdict") or rv.get("action") or ("VETO" if fail_closed else "APPROVE")).strip().upper()
@@ -437,19 +445,33 @@ def parse_v3_veto_response(
         verdict = str(rv.get("verdict") or "HOLD").strip().upper()
         if verdict not in {"HOLD", "CLOSE_THESIS_INVALIDATED", "REDUCE_PARTIAL"}:
             verdict = "HOLD"
-        pos_reviews[str(k)] = {
+        entry = {
             "verdict": verdict,
             "reduce_pct": rv.get("reduce_pct"),
             "reason": str(rv.get("reason") or rv.get("summary_reason") or "")[:120],
         }
+        k_str = str(k)
+        pos_reviews[k_str] = entry
+        k_base = _canonical_base(k_str)
+        if k_base and k_base not in pos_reviews:
+            pos_reviews[k_base] = entry
+        canonical_iid = unique_base.get(k_base)
+        if canonical_iid and canonical_iid not in pos_reviews:
+            pos_reviews[canonical_iid] = entry
 
     conflicts = v_out.get("regime_conflicts")
     if not isinstance(conflicts, list):
         conflicts = []
+    norm_conflicts: List[Dict[str, Any]] = []
+    for c in conflicts[:12]:
+        if isinstance(c, dict):
+            norm_conflicts.append(c)
+        elif isinstance(c, str) and c.strip():
+            norm_conflicts.append({"note": c.strip()[:160]})
 
     return {
         "macro_assessment": macro,
         "veto_reviews": veto_reviews,
         "position_reviews": pos_reviews,
-        "regime_conflicts": [c for c in conflicts if isinstance(c, dict)][:12],
+        "regime_conflicts": norm_conflicts,
     }

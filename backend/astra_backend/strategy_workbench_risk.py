@@ -133,6 +133,7 @@ def _sync_risk_consumers(rc_mod: Any) -> dict[tuple[Any, str], Any]:
         "LIMIT_ORDER_DRIFT_ATR",
     )
     module_names = (
+        "__main__",
         "scripts.ai_factor_trader",
         "ai_factor_trader",
         "scripts.ai_brain_trader",
@@ -155,11 +156,20 @@ def _sync_risk_consumers(rc_mod: Any) -> dict[tuple[Any, str], Any]:
         mod = sys.modules.get(mod_name)
         if mod is None or id(mod) in seen_mods:
             continue
+        if mod_name == "__main__":
+            mod_file = str(getattr(mod, "__file__", "") or "")
+            if "ai_factor_trader" not in mod_file and not hasattr(mod, "execute_portfolio"):
+                continue
         seen_mods.add(id(mod))
         for attr in attr_names:
             if hasattr(mod, attr) and hasattr(rc_mod, attr):
                 saved[(mod, attr)] = getattr(mod, attr)
                 setattr(mod, attr, getattr(rc_mod, attr))
+        if hasattr(mod, "MAX_CONCURRENT_POSITIONS") and hasattr(rc_mod, "effective_max_positions"):
+            targets = getattr(mod, "TARGET_INSTRUMENTS", None)
+            if isinstance(targets, (list, tuple, set)):
+                saved[(mod, "MAX_CONCURRENT_POSITIONS")] = mod.MAX_CONCURRENT_POSITIONS
+                setattr(mod, "MAX_CONCURRENT_POSITIONS", rc_mod.effective_max_positions(len(targets)))
     return saved
 
 

@@ -35,12 +35,12 @@ class TraceStore:
         self._lock = threading.Lock()
         self._ensure_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        return connect_sqlite(self.db_path, timeout=5.0, foreign_keys=False)
+    def _connect(self, *, readonly: bool = False) -> sqlite3.Connection:
+        return connect_sqlite(self.db_path, timeout=5.0, foreign_keys=False, readonly=readonly)
 
     @contextmanager
-    def _open(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
+    def _open(self, *, readonly: bool = False) -> Iterator[sqlite3.Connection]:
+        conn = self._connect(readonly=readonly)
         try:
             yield conn
         finally:
@@ -242,9 +242,19 @@ class TraceStore:
         )
 
 
+_STORE_CACHE: Dict[Path, TraceStore] = {}
+_STORE_CACHE_LOCK = threading.Lock()
+
+
 def get_trace_store(db_path: Optional[str | Path] = None) -> TraceStore:
-    """Return a TraceStore bound to `db_path` or current environment's trace DB path."""
-    return TraceStore(db_path=db_path)
+    """Return a cached TraceStore singleton per resolved DB path (avoids repeated DDL locks)."""
+    resolved = (Path(db_path) if db_path is not None else default_trace_db_path()).resolve()
+    with _STORE_CACHE_LOCK:
+        store = _STORE_CACHE.get(resolved)
+        if store is None or not resolved.exists():
+            store = TraceStore(db_path=resolved)
+            _STORE_CACHE[resolved] = store
+        return store
 
 
 __all__ = [

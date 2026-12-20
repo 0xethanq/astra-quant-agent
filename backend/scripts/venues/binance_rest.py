@@ -72,8 +72,22 @@ def _resolve_env(env: OKXEnvironment | None = None) -> OKXEnvironment:
     return selected
 
 
+_ADAPTER_POOL: dict[tuple[str, str, str], BinanceAdapter] = {}
+_ADAPTER_POOL_LOCK = __import__("threading").Lock()
+
+
 def _adapter_for(selected: OKXEnvironment) -> BinanceAdapter:
-    return BinanceAdapter(environment=selected.mode)
+    key = (
+        str(getattr(selected, "mode", "demo") or "demo").strip().lower(),
+        str(getattr(selected, "identity", "") or ""),
+        str(getattr(selected, "base_url", "") or ""),
+    )
+    with _ADAPTER_POOL_LOCK:
+        adapter = _ADAPTER_POOL.get(key)
+        if adapter is None:
+            adapter = BinanceAdapter(environment=selected.mode)
+            _ADAPTER_POOL[key] = adapter
+        return adapter
 
 
 def _working_type(trigger_px_type: str | None) -> str:
@@ -415,6 +429,7 @@ def place_order(
 
     has_protection = not reduce_only and any(safe_float(v, 0.0) > 0 for v in (tp_val, sl_val))
     qty_val = safe_float(size, 0.0)
+    want_result_resp = otype in {"market", "ioc", "limit", "post_only"}
     res = adapter.place_order(
         target,
         side=side,
@@ -425,10 +440,11 @@ def place_order(
         position_side=explicit_pside,
         reduce_only=bool(reduce_only),
         client_order_id=cl_ord_id or "",
-        result_response=has_protection and otype in {"market", "ioc"},
+        result_response=want_result_resp,
         env=selected,
     )
     oid = str(res.get("orderId") or "")
+    norm_res = _normalize_order_row(res)
     out_row = {
         "ordId": oid,
         "clOrdId": str(res.get("clientOrderId") or cl_ord_id or ""),
@@ -436,12 +452,21 @@ def place_order(
         "sCode": "0",
         "sMsg": "",
         "status": str(res.get("status") or ""),
+        "state": norm_res.get("state") or "",
+        "accFillSz": norm_res.get("accFillSz") or "0",
+        "avgPx": norm_res.get("avgPx") or "",
         "venue": "binance",
     }
 
-    if has_protection and oid and otype in {"market", "ioc"} and res.get("executedQty") is None:
+    if has_protection and oid and otype in {"market", "ioc", "limit"} and res.get("executedQty") is None:
         try:
             res = adapter.fetch_order(target, oid, env=selected) or res
+            norm_res = _normalize_order_row(res)
+            out_row["status"] = str(res.get("status") or out_row["status"])
+            out_row["state"] = norm_res.get("state") or out_row["state"]
+            out_row["accFillSz"] = norm_res.get("accFillSz") or out_row["accFillSz"]
+            if norm_res.get("avgPx"):
+                out_row["avgPx"] = norm_res["avgPx"]
         except Exception as exc:
             out_row.update(protectionStatus="unverified", protectionError=f"成交数量未确认: {exc}")
             return [out_row]
@@ -449,6 +474,7 @@ def place_order(
         out_row.update(protectionStatus="unverified", protectionError="交易所尚未返回成交数量")
         return [out_row]
     filled_qty = safe_float(res.get("executedQty"), 0.0)
+    out_row["accFillSz"] = str(filled_qty)
     if has_protection:
         out_row.update(protectionStatus="pending_fill", filledSize=filled_qty)
     if has_protection and filled_qty > 0:
@@ -566,18 +592,19 @@ def close_position(
                     adapter.cancel_order(target, str(ord_row.get("ordId")), env=selected)
         except Exception as exc:
             logger.warning("Binance close_position open-order sweep failed for %s: %s", target, exc)
-        try:
-            for ao in pending_algo_orders(target, env=selected):
-                ao_side = str(ao.get("posSide") or "net").lower()
-                if want_side in ("net", ao_side):
-                    cancel_algo_orders(str(ao.get("algoId")), inst_id=target, env=selected)
-        except Exception as exc:
-            logger.warning("Binance close_position algo-order sweep failed for %s: %s", target, exc)
 
     pos_rows = positions(inst_id=target, env=selected)
     if want_side in ("long", "short"):
         pos_rows = [p for p in pos_rows if str(p.get("posSide") or "net").lower() in {want_side, "net"}]
     if not pos_rows:
+        if auto_cxl:
+            try:
+                for ao in pending_algo_orders(target, env=selected):
+                    ao_side = str(ao.get("posSide") or "net").lower()
+                    if want_side in ("net", ao_side):
+                        cancel_algo_orders(str(ao.get("algoId")), inst_id=target, env=selected)
+            except Exception as exc:
+                logger.warning("Binance close_position flat algo-order sweep failed for %s: %s", target, exc)
         return []
 
     pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "one_way"
@@ -600,15 +627,38 @@ def close_position(
             position_side=("LONG" if pside == "long" else "SHORT") if use_hedge else None,
             reduce_only=not use_hedge,
             client_order_id=cl_ord_id or "",
+            result_response=True,
             env=selected,
         )
         results.append({
             "instId": target,
             "posSide": pside,
             "ordId": str(res.get("orderId") or ""),
+            "status": str(res.get("status") or ""),
+            "executedQty": res.get("executedQty"),
+            "requestedQty": qty,
             "sCode": "0",
             "sMsg": "",
         })
+
+    # Sweep protective algo orders ONLY after close order succeeds (and was not rejected/partially-filled) so failed/partial closes never leave naked exposure.
+    if auto_cxl and results:
+        try:
+            def _is_fully_closed(row: dict[str, Any]) -> bool:
+                st = str(row.get("status") or "").upper()
+                if st in ("PARTIALLY_FILLED", "CANCELED", "CANCELLED", "EXPIRED", "REJECTED"):
+                    return False
+                if row.get("executedQty") is not None:
+                    return safe_float(row.get("executedQty"), 0.0) >= safe_float(row.get("requestedQty"), 0.0) - 1e-9
+                return bool(row.get("ordId"))
+
+            if all(_is_fully_closed(r) for r in results):
+                for ao in pending_algo_orders(target, env=selected):
+                    ao_side = str(ao.get("posSide") or "net").lower()
+                    if want_side in ("net", ao_side):
+                        cancel_algo_orders(str(ao.get("algoId")), inst_id=target, env=selected)
+        except Exception as exc:
+            logger.warning("Binance close_position post-close algo-order sweep failed for %s: %s", target, exc)
     return results
 
 

@@ -36,7 +36,11 @@ def create(*, venue: str, environment: str, display_inst: str, symbol: str,
            pos_side: str, expected_size: float, credential_fingerprint: str = "") -> tuple[str, str]:
     """登记一次平仓意图，返回 (token, confirmation)。confirmation 由前端逐字回显。"""
     token = secrets.token_urlsafe(32)
-    confirmation = f"CLOSE {venue.upper()} {environment.upper()} {display_inst} {pos_side.upper()} {float(expected_size):g}"
+    from decimal import Decimal
+    size_str = format(Decimal(str(float(expected_size))).normalize(), "f")
+    if "." in size_str:
+        size_str = size_str.rstrip("0").rstrip(".") or "0"
+    confirmation = f"CLOSE {venue.upper()} {environment.upper()} {display_inst} {pos_side.upper()} {size_str}".upper()
     record: dict[str, Any] = {
         "venue": venue, "environment": environment, "display_inst": display_inst,
         "symbol": symbol, "pos_side": pos_side, "expected_size": float(expected_size),

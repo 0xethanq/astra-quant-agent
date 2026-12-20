@@ -122,22 +122,23 @@ def refresh_actionable_bbo_impl(all_factors: Any, brain_cache: Any) -> None:
             continue
         if last_px > 0:
             f["price"] = last_px
-        if bid_px > 0:
+        has_real_bbo = bid_px > 0 and ask_px > 0 and ask_px >= bid_px and not (
+            last_px > 0 and bid_px == last_px and ask_px == last_px
+        )
+        if has_real_bbo:
             f["bidPx"] = bid_px
-        if ask_px > 0:
             f["askPx"] = ask_px
         ref_px = last_px or float(f.get("price") or 0.0)
-        for ms in (
-            f.get("microstructure"),
-            (f.get("quant_factors") or {}).get("microstructure") if isinstance(f.get("quant_factors"), dict) else None,
-        ):
-            if isinstance(ms, dict):
-                if bid_px > 0:
+        if has_real_bbo:
+            for ms in (
+                f.get("microstructure"),
+                (f.get("quant_factors") or {}).get("microstructure") if isinstance(f.get("quant_factors"), dict) else None,
+            ):
+                if isinstance(ms, dict):
                     ms["bid_px"] = bid_px
-                if ask_px > 0:
                     ms["ask_px"] = ask_px
-                if bid_px > 0 and ask_px > 0 and ref_px > 0:
-                    ms["spread_bps"] = round((ask_px - bid_px) / ref_px * 10000.0, 4)
+                    if ref_px > 0:
+                        ms["spread_bps"] = round((ask_px - bid_px) / ref_px * 10000.0, 4)
 
 
 def resolve_confidence_tier_and_entry_plan(
@@ -248,9 +249,10 @@ def attach_entry_venue_context(
     if not is_scale_in and entry_plan:
         venue_ctx["entry_plan"] = dict(entry_plan)
     try:
+        from astra_backend.config import resolve_data_dir
         from scripts.trader.signal_snapshot import build_signal_snapshot as _build_entry_snap
 
-        venue_ctx["signal_snapshot"] = _build_entry_snap(f)
+        venue_ctx["signal_snapshot"] = _build_entry_snap(f, data_dir=str(resolve_data_dir()))
     except Exception as snap_exc:
         logger.warning("Failed to build entry signal_snapshot for %s: %s", inst_id, snap_exc)
     if guard is not None:

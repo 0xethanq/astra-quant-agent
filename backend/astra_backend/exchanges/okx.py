@@ -216,23 +216,32 @@ class OKXAdapter(OKXPublicAdapter):
 
     def __init__(self, api_key: str = "", secret_key: str = "", passphrase: str = "",
                  environment: str = "demo", **kwargs: Any) -> None:
-        super().__init__(**kwargs)
+        super().__init__(environment=environment, **kwargs)
         self.api_key = api_key or ""
         self.secret_key = secret_key or ""
         self.passphrase = passphrase or ""
-        self.environment = environment or "demo"
+        self.environment = str(environment or "demo").strip().lower()
 
     def _get_okx_env(self):
-        from scripts.okx_runtime import OKXEnvironment, current_environment
+        from scripts.okx_runtime import OKXEnvironment, _load_dotenv, current_environment, selected_environment
+        target_mode = str(self.environment or "demo").strip().lower()
         if self.api_key and self.secret_key and self.passphrase:
             # OKXEnvironment 的 simulated/configured 为派生属性，仅传入核心构造字段
             return OKXEnvironment(
-                mode=str(self.environment).strip().lower(),
+                mode=target_mode,
                 api_key=self.api_key,
                 secret_key=self.secret_key,
                 passphrase=self.passphrase,
             )
-        return current_environment()
+        cur = current_environment()
+        if not hasattr(cur, "mode") or (
+            getattr(cur, "venue", "okx") == "okx" and str(getattr(cur, "mode", "")).strip().lower() == target_mode
+        ):
+            return cur
+        vals = dict(_load_dotenv())
+        vals["ASTRA_OKX_ENV"] = target_mode
+        vals["ASTRA_EDITION"] = "okx"
+        return selected_environment(vals)
 
     def detect_position_mode(self) -> str:
         """**只读**探测账户持仓模式（`long_short` / `net`）；读不到 ⇒ `"unknown"`。

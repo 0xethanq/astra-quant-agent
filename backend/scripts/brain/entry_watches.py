@@ -108,34 +108,64 @@ def _status(watch, package, now_ms):
 def load_entry_watches(cache_file, scope, packages, *, now_ms, reentry_stops=None):
     try:
         cached = json.loads(Path(cache_file).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        import logging
+
+        logging.getLogger(__name__).warning("load_entry_watches skipped unreadable cache %s: %s", cache_file, exc)
+        return {}
+    if not isinstance(cached, dict):
         return {}
     result = {}
     stops = reentry_stops or {}
     for package in packages:
         inst_id = package["instId"]
-        state = ((cached.get(inst_id) or {}).get("entry_watches") or {})
-        if state.get("scope") != scope:
+        entry_row = cached.get(inst_id)
+        if not isinstance(entry_row, dict):
+            continue
+        state = entry_row.get("entry_watches")
+        if not isinstance(state, dict) or state.get("scope") != scope:
+            continue
+        raw_plans = state.get("plans")
+        if not isinstance(raw_plans, list):
             continue
         plans = [
             {**watch, "status": _status(watch, package, now_ms)}
-            for watch in state["plans"]
-            if watch["created_ms"] > stops.get(f"{inst_id}_{ENTRY_SIDES[watch['action']]}", {}).get("stopped_ms", 0)
+            for watch in raw_plans
+            if isinstance(watch, dict)
+            and watch.get("action") in ENTRY_SIDES
+            and (_positive(watch.get("created_ms")) or 0.0)
+            > stops.get(f"{inst_id}_{ENTRY_SIDES[watch['action']]}", {}).get("stopped_ms", 0)
         ]
         if plans:
             result[inst_id] = plans
     return result
 
 
-def reconcile_entry_watches(plan, prior, packages, *, active_inst_ids, now_ms, completed_ms, reentry_stops=None):
+def reconcile_entry_watches(plan, prior, packages, *, active_inst_ids, now_ms, completed_ms, reentry_stops=None, reentry_corrupt=False):
     """Return cache rows to persist while applying conditions to the current plan."""
+    try:
+        from astra_backend.exchanges.base import canonical_base as _canonical_base
+    except Exception:
+        def _canonical_base(sym: str) -> str:
+            return str(sym or "").upper().split("-")[0].split("_")[0].replace("USDT", "")
+
     stops = reentry_stops or {}
+    decisions_map = plan.get("decisions") if isinstance(plan, dict) and isinstance(plan.get("decisions"), dict) else {}
+    alias_by_base = {}
+    for k, v in decisions_map.items():
+        if isinstance(v, dict):
+            b = _canonical_base(str(k))
+            if b:
+                alias_by_base.setdefault(b, v)
+
     states = {}
     for package in packages:
         inst_id = package["instId"]
         if inst_id in active_inst_ids:
             continue
-        decision = plan["decisions"].get(inst_id, {})
+        decision = decisions_map.get(inst_id)
+        if not isinstance(decision, dict):
+            decision = alias_by_base.get(_canonical_base(inst_id), {})
         stopped_at = {
             action: stops.get(f"{inst_id}_{side}", {}).get("stopped_ms", 0)
             for action, side in ENTRY_SIDES.items()
@@ -147,6 +177,13 @@ def reconcile_entry_watches(plan, prior, packages, *, active_inst_ids, now_ms, c
         ]
         action = decision.get("action")
         proposal = decision.get("entry_watches")
+        if reentry_corrupt and action in ENTRY_ACTIONS:
+            decision.update(
+                action="WAIT", original_action=action, gate_blocked=True,
+                gate_reason="entry_watch_reentry_cooldown_corrupt",
+                summary_reason="止损冷却文件损坏，按 fail-closed 暂停直接开仓",
+            )
+            action = "WAIT"
         same_dir_active = [watch for watch in previous if watch["action"] == action]
         if action in ENTRY_ACTIONS and (same_dir_active or stopped_at[action]):
             eligible = next((

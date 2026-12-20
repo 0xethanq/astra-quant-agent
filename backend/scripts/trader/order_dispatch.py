@@ -49,6 +49,8 @@ def is_ambiguous_transport_error(exc: Exception) -> bool:
             return True
         if str(getattr(cur, "code", "")).lower() in {"network", "-1006", "-1007"}:
             return True
+        if str(getattr(cur, "label", "")).lower() == "network":
+            return True
         cur = cur.__cause__ or cur.__context__
     msg = str(exc or "").lower()
     if any(tok in msg for tok in ("scode", "invalid", "insufficient", "400 ", "510")):
@@ -172,13 +174,18 @@ def submit_order_with_recovery(
             recovered = None
             od_fn = getattr(okx_rest, "order_details", None)
             if callable(od_fn) and accepts_kwarg(od_fn, "cl_ord_id"):
-                try:
-                    cand = od_fn(inst_id, "", cl_ord_id=cl_ord_id)
-                    if is_valid_recovered_order(cand):
-                        recovered = cand
-                except Exception as od_exc:
-                    _logger.warning("Ambiguous order recovery lookup failed for %s: %s", cl_ord_id, od_exc)
-                    recovered = None
+                for _delay in (0.0, 0.4):
+                    if _delay > 0:
+                        import time as _time
+                        _time.sleep(_delay)
+                    try:
+                        cand = od_fn(inst_id, "", cl_ord_id=cl_ord_id)
+                        if is_valid_recovered_order(cand):
+                            recovered = cand
+                            break
+                    except Exception as od_exc:
+                        _logger.warning("Ambiguous order recovery lookup failed for %s: %s", cl_ord_id, od_exc)
+                        recovered = None
             if recovered is not None:
                 return True, [recovered]
             if isinstance(venue_ctx, dict):

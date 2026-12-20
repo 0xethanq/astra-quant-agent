@@ -94,8 +94,17 @@ def reconcile_reservation_ledger(
     for inst_id, p in (real_pos_dict or {}).items():
         v = str(p.get("venue") or "okx").lower() if isinstance(p, dict) else "okx"
         base = _norm_base(inst_id)
-        side = str(p.get("posSide", "net")).lower()
-        live_by_venue.setdefault(v, set()).add(f"{base}:{side}")
+        raw_ps = str(p.get("posSide") or p.get("side") or "net").lower() if isinstance(p, dict) else "net"
+        live_by_venue.setdefault(v, set()).add(f"{base}:{raw_ps}")
+        if isinstance(p, dict) and raw_ps == "net":
+            try:
+                pos_num = float(p.get("pos") or 0.0)
+            except (TypeError, ValueError):
+                pos_num = 0.0
+            if pos_num > 0:
+                live_by_venue[v].add(f"{base}:long")
+            elif pos_num < 0:
+                live_by_venue[v].add(f"{base}:short")
     # 非 OKX 场所快照——有仓则对应意图必须保留（登记表只剩 OKX ⇒ 今天是空快照，
     # 保留这条分支是为了守住"读不到 ≠ 没有仓"的纪律与将来的重新登记）
     if venue_snapshot is None:

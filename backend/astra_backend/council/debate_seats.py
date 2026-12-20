@@ -148,6 +148,7 @@ def _call_single_trader(
         {"role": "user", "content": trader_user_prompt},
     ]
 
+    t_call_start = time.monotonic()
     try:
         content, reasoning, usage, latency = execute_llm_request(
             messages=messages,
@@ -177,9 +178,11 @@ def _call_single_trader(
         }
     except Exception as e:
         err_str = str(e)
-        if ("504" in err_str or "502" in err_str or "timeout" in err_str.lower()) and timeout > 35.0:
+        remaining_after_err = float(timeout) - (time.monotonic() - t_call_start)
+        if ("504" in err_str or "502" in err_str or "timeout" in err_str.lower()) and remaining_after_err > 20.0 and float(timeout) > 35.0:
             try:
                 time.sleep(1.5)
+                retry_timeout = max(20.0, min(float(timeout) - 20.0, float(timeout) - (time.monotonic() - t_call_start) - 1.0))
                 retry_effort = "medium" if override_effort == "high" else override_effort
                 c_retry, r_retry, _, lat_retry = execute_llm_request(
                     messages=messages,
@@ -189,7 +192,7 @@ def _call_single_trader(
                     api_format=override_format,
                     reasoning_effort=retry_effort,
                     temperature=temperature,
-                    timeout=max(20.0, timeout - 20.0),
+                    timeout=retry_timeout,
                     allow_fallback=False,
                 )
                 return {
@@ -436,16 +439,18 @@ def _execute_v3_veto_council_debate(
         "1. 严禁虚构新开仓点位或改动量化候选价格；\n"
         "2. 仅输出严格单个 JSON 对象，包含字段：\n"
         '   {"macro_assessment": "<120字内宏观综述>", '
-        '"veto_reviews": {"<cand_id或instId>": {"verdict": "APPROVE|REDUCE|VETO", "reason": "<80字内>"}}, '
-        '"position_reviews": {"<instId>": {"verdict": "HOLD|CLOSE_THESIS_INVALIDATED", "reason": "<80字内>"}}, '
-        '"regime_conflicts": ["<简短冲突提示>"]}'
+        '"veto_reviews": {"<instId>": {"verdict": "APPROVE|REDUCE|VETO", "reason": "<80字内>"}}, '
+        '"position_reviews": {"<instId>": {"verdict": "HOLD|CLOSE_THESIS_INVALIDATED|REDUCE_PARTIAL", "reduce_pct": 0.5, "reason": "<80字内>"}}, '
+        '"regime_conflicts": [{"note": "<简短冲突提示>"}]}'
     )
     cio_user = (
         f"{market_prompt}\n\n"
         f"====================================================\n"
         f"【顾问席位风险审阅摘要】\n{advisor_notes}"
     )
-    rem_cio = max(10.0, deadline - time.time())
+    rem_cio = deadline - time.time()
+    if rem_cio <= 1.0:
+        raise TimeoutError(f"V3 Council CIO 剩余预算耗尽 (remaining={rem_cio:.1f}s)")
     content, reasoning, usage, latency = execute_llm_request(
         messages=[{"role": "system", "content": cio_sys}, {"role": "user", "content": cio_user}],
         model=cio_model,
@@ -455,6 +460,7 @@ def _execute_v3_veto_council_debate(
         reasoning_effort=(cio_resolved or {}).get("effort") or (cio_resolved or {}).get("reasoning_effort") or "low",
         response_format={"type": "json_object"},
         timeout=rem_cio,
+        total_timeout=rem_cio,
         allow_fallback=True,
     )
     parsed = _parse_cio_json_object(content)

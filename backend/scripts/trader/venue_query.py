@@ -144,18 +144,41 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
     except Exception as e:
         _out_log.warning("[Close Pre-Clean] Warning cancelling pending orders for %s: %s", inst_id, e)
 
+    # Determine actual exchange posSide (OKX net-mode accounts require posSide="net" instead of "long"/"short").
+    close_pos_side = pos_side
+    if target_venue == "okx" and str(pos_side).lower() in ("long", "short"):
+        try:
+            q_ok, q_pos, _ = query_positions()
+            if q_ok:
+                for p in q_pos:
+                    if p.get("instId") == inst_id and abs(float(p.get("pos", 0) or 0)) > 1e-12:
+                        raw_ps = str(p.get("posSide") or "").lower()
+                        if raw_ps == "net":
+                            close_pos_side = "net"
+                            break
+        except Exception as exc:
+            _logger.debug("Pre-close posSide detection skipped for %s: %s", inst_id, exc)
+
+    close_exc: Optional[Exception] = None
     try:
         ord_cl_id = f"O{int(time.time() * 1000)}"
         try:
-            okx_rest.close_position(inst_id, pos_side, td_mode="cross", auto_cxl=True, cl_ord_id=ord_cl_id)
+            okx_rest.close_position(inst_id, close_pos_side, td_mode="cross", auto_cxl=True, cl_ord_id=ord_cl_id)
         except TypeError:
-            okx_rest.close_position(inst_id, pos_side, td_mode="cross", auto_cxl=True)
+            okx_rest.close_position(inst_id, close_pos_side, td_mode="cross", auto_cxl=True)
     except Exception as exc:
-        return False, f"close command failed: {exc}"
+        from scripts.trader.order_dispatch import is_ambiguous_transport_error
+
+        if not is_ambiguous_transport_error(exc):
+            return False, f"close command failed: {exc}"
+        close_exc = exc
 
     saw_successful_query = False
-    for _ in range(6):
-        time.sleep(0.6)
+    last_remaining = abs(float(before_size or 0.0))
+    # Progressive polling backoff (0.15s, 0.3s, 0.5s, 0.7s, 0.9s, 1.0s) cuts median close latency while verifying ambiguous errors.
+    poll_delays = (0.15, 0.3, 0.5, 0.7, 0.9, 1.0) if close_exc is None else (0.3, 0.7)
+    for delay in poll_delays:
+        time.sleep(delay)
         query_ok, positions, query_error = query_positions()
         if not query_ok:
             continue
@@ -167,9 +190,12 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
                     and str(position.get("posSide", "net")).lower() in {pos_side, "net"}):
                 remaining = abs(float(position.get("pos", 0) or 0))
                 break
+        last_remaining = remaining
         if remaining < max(1e-12, abs(before_size) * 0.001):
             return True, "exchange position closed"
+    if close_exc is not None:
+        return False, f"close command failed: {close_exc}"
     if not saw_successful_query:
         return False, "position verification failed: no successful exchange response"
-    return False, f"exchange still reports an open position after close request (before={before_size})"
+    return False, f"exchange still reports an open position after close request (before={before_size}, remaining={last_remaining:g})"
 

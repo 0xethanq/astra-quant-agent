@@ -106,7 +106,7 @@ def execution_lock(lock_path: str, timeout_s: float = 20.0):
         except OSError as exc:
             _logger.debug("Skipped writing pid into exec lock %s: %s", norm_path, exc)
     else:
-        _out_log.warning("[Trader] warn 执行锁等待超时，继续执行（请检查 protection_watchdog 是否卡滞）")
+        _out_log.warning("[Trader] warn 执行锁等待超时，按 fail-closed 跳过并发写操作（请检查 protection_watchdog 是否卡滞）")
     try:
         yield acquired
     finally:
@@ -260,21 +260,53 @@ def cancel_pending_limits_stage(
         account=account,
     )
     if cancelled_limits:
-        for order_row in cancelled_limits:
-            reserved_slot_count = max(0, reserved_slot_count - 1)
-            if order_pos_side_fn(order_row.get("side", "")) == "long":
-                reserved_long_count = max(0, reserved_long_count - 1)
+        held_insts = {
+            str(f.get("instId") or "")
+            for f in (all_factors or [])
+            if isinstance(f, dict) and f.get("instId") and f.get("position")
+        }
+        held_longs = set()
+        held_shorts = set()
+        for f in (all_factors or []):
+            if not isinstance(f, dict) or not f.get("instId") or not isinstance(f.get("position"), dict):
+                continue
+            p_obj = f["position"]
+            p_side_raw = str(p_obj.get("side") or "").lower()
+            if p_side_raw in ("long", "short"):
+                p_dir = p_side_raw
             else:
-                reserved_short_count = max(0, reserved_short_count - 1)
+                try:
+                    p_dir = "short" if float(p_obj.get("pos") or 0.0) < 0 else "long"
+                except (TypeError, ValueError):
+                    p_dir = "long"
+            if p_dir == "long":
+                held_longs.add(str(f["instId"]))
+            else:
+                held_shorts.add(str(f["instId"]))
         try:
-            still_pending = {
-                str(o.get("instId") or "")
-                for o in (okx_rest.pending_orders() or [])
+            fresh_pending = [
+                o for o in (okx_rest.pending_orders() or [])
                 if isinstance(o, dict) and o.get("instId")
-            }
+                and str(o.get("reduceOnly", "false")).lower() not in {"true", "1", "yes"}
+            ]
+            still_pending = {str(o.get("instId") or "") for o in fresh_pending}
             pending_inst_ids = {iid for iid in pending_inst_ids if iid in still_pending}
+            # Recompute from set union so canceling a scale-in order on an already-held symbol never under-counts slots.
+            reserved_slot_count = len(held_insts | pending_inst_ids)
+            pend_long = sum(1 for o in fresh_pending if order_pos_side_fn(o.get("side", "")) == "long" and str(o.get("instId") or "") not in held_longs)
+            pend_short = sum(1 for o in fresh_pending if order_pos_side_fn(o.get("side", "")) == "short" and str(o.get("instId") or "") not in held_shorts)
+            reserved_long_count = len(held_longs) + pend_long
+            reserved_short_count = len(held_shorts) + pend_short
         except Exception as exc:
             _logger.warning("[限价单生命周期] 刷新挂单列表失败: %s", exc)
+            for order_row in cancelled_limits:
+                iid_c = str(order_row.get("instId") or "")
+                if iid_c not in held_insts:
+                    reserved_slot_count = max(len(held_insts), reserved_slot_count - 1)
+                if order_pos_side_fn(order_row.get("side", "")) == "long":
+                    reserved_long_count = max(len(held_longs), reserved_long_count - 1)
+                else:
+                    reserved_short_count = max(len(held_shorts), reserved_short_count - 1)
     return cancelled_limits, pending_inst_ids, reserved_slot_count, reserved_long_count, reserved_short_count
 
 

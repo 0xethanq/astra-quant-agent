@@ -132,6 +132,7 @@ except Exception:
 
 
 def clean_stale_open_orders(keep_ord_ids: Optional[set] = None,
+                              pending: Optional[List[Dict[str, Any]]] = None,
                               *,
                               load_open_intents,
                               OPEN_INTENT_TTL_MS,
@@ -148,12 +149,19 @@ def clean_stale_open_orders(keep_ord_ids: Optional[set] = None,
     """
     keep_ord_ids = keep_ord_ids or set()
     STALE_MS = 240_000
-    try:
-        open_orders = okx_rest.pending_orders()
-    except Exception as exc:
-        return False, f"invalid open-orders response: {exc}"
+    if pending is not None:
+        open_orders = list(pending)
+    else:
+        try:
+            open_orders = okx_rest.pending_orders()
+        except Exception as exc:
+            return False, f"invalid open-orders response: {exc}"
     now_ts = int(time.time() * 1000)
     for order in open_orders:
+        if not isinstance(order, dict):
+            continue
+        if str(order.get("reduceOnly", "false")).lower() in {"true", "1", "yes"}:
+            continue
         inst_id = str(order.get("instId") or "")
         order_id = str(order.get("ordId") or "")
         if order_id and order_id in keep_ord_ids:
@@ -255,6 +263,8 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
     for order in pending:
         if not isinstance(order, dict):
             continue
+        if str(order.get("reduceOnly", "false")).lower() in {"true", "1", "yes"}:
+            continue
         inst_id = str(order.get("instId") or "")
         ord_id = str(order.get("ordId") or "")
         side = str(order.get("side") or "").lower()
@@ -344,6 +354,8 @@ def cancel_expired_or_drifted_limit_orders(
     for order in pending:
         if not isinstance(order, dict):
             continue
+        if str(order.get("reduceOnly", "false")).lower() in {"true", "1", "yes"}:
+            continue
         inst_id = str(order.get("instId") or "")
         ord_id = str(order.get("ordId") or "")
         side = str(order.get("side") or "").lower()
@@ -411,9 +423,11 @@ def cancel_expired_or_drifted_limit_orders(
             try:
                 from astra_backend.trace_store import get_trace_store
                 _trace_store = get_trace_store()
+                _exec_fields = order_execution_fields(order, fallback_state="canceled")
+                _exec_fields["state"] = "canceled"
                 for _cid in _cancel_cids:
                     if _trace_store.apply_order_execution(
-                        _cid, venue_order_id=ord_id, state="canceled", checked_ms=now_ms,
+                        _cid, venue_order_id=ord_id, checked_ms=now_ms, **_exec_fields,
                     ):
                         break
             except Exception as trace_exc:

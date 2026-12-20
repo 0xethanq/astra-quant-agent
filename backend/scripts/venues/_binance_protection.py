@@ -308,7 +308,29 @@ def amend_algo_sl(
     by_id = {str(r.get("algoId") or r.get("clientAlgoId") or ""): r for r in open_algos}
     pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "one_way"
 
-    def _infer_side_and_qty(old_id: str) -> tuple[str, Any, str]:
+    # Identify SL vs TP by actual exchange orderType when available (prevents standalone TP legs from being overwritten as SL).
+    sl_id = ""
+    tp_id = ""
+    if len(parts) >= 2:
+        sl_id, tp_id = parts[0], parts[1]
+    elif len(parts) == 1:
+        only_id = parts[0]
+        only_row = by_id.get(only_id) or {}
+        only_type = str(only_row.get("orderType") or only_row.get("type") or "").upper()
+        if "TAKE_PROFIT" in only_type:
+            tp_id = only_id
+        else:
+            sl_id = only_id
+
+    tick = 0.0
+    try:
+        from scripts.trader.brackets import align_protection_price, instrument_price_tick
+        tick = float(instrument_price_tick(target) or 0.0)
+    except Exception as tick_exc:
+        br.logger.debug("Binance amend_algo_sl tick lookup skipped for %s: %s", target, tick_exc)
+        align_protection_price = None
+
+    def _infer_side_and_qty(old_id: str) -> tuple[str, Any, str, float]:
         row = by_id.get(old_id)
         if row:
             ps_raw = str(row.get("positionSide") or "BOTH").upper()
@@ -320,15 +342,24 @@ def amend_algo_sl(
             qty = safe_float(row.get("quantity"), 0.0)
             if not full_close and qty <= 0:
                 raise ValueError(f"Binance protection leg {old_id} has no confirmed quantity")
-            return inferred_side, None if full_close else qty, str(row.get("workingType") or "MARK_PRICE")
+            cur_trig = safe_float(row.get("triggerPrice") or row.get("stopPrice"), 0.0)
+            return inferred_side, None if full_close else qty, str(row.get("workingType") or "MARK_PRICE"), cur_trig
         raise LookupError(f"Binance protection leg {old_id} is no longer open")
 
     def _replace_leg(old_id: str, new_px: Any, kind: str, px_type: str | None) -> str:
-        pside, qty_override, working_type = _infer_side_and_qty(old_id)
+        pside, qty_override, working_type, cur_trig = _infer_side_and_qty(old_id)
+        target_px = float(new_px)
+        if align_protection_price is not None and tick > 0:
+            round_up = (pside == "long") if kind == "tp" else (pside == "short")
+            target_px = float(align_protection_price(target_px, tick, is_long=round_up))
         price_type = br._working_type(px_type) if px_type else working_type
+        # Skip unnecessary cancel+replace when trigger price and workingType are unchanged (avoids -4130 downgrades on TP-only updates).
+        tol = max(tick * 0.5, abs(cur_trig) * 1e-6, 1e-10)
+        if cur_trig > 0 and abs(target_px - cur_trig) <= tol and price_type == working_type:
+            return old_id
         try:
             placed = adapter.place_algo_order(
-                target, pside, trigger_px=float(new_px), kind=kind,
+                target, pside, trigger_px=target_px, kind=kind,
                 working_type=price_type, quantity=qty_override, position_mode=pmode, env=selected,
             )
         except BinanceAPIError as exc:
@@ -336,7 +367,7 @@ def amend_algo_sl(
                 raise
             quantity = _protection_position_quantity(target, pside, env=selected)
             placed = adapter.place_algo_order(
-                target, pside, trigger_px=float(new_px), kind=kind,
+                target, pside, trigger_px=target_px, kind=kind,
                 working_type=price_type, quantity=quantity, position_mode=pmode, env=selected,
             )
         new_id = str(placed.get("algoId") or placed.get("clientAlgoId") or "")
@@ -357,9 +388,14 @@ def amend_algo_sl(
 
     new_tp_id = tp_id
     if tp_id and new_tp_trigger_px not in (None, "", "0", 0):
-        replaced_tp = _replace_leg(tp_id, new_tp_trigger_px, "tp", new_tp_trigger_px_type)
-        if replaced_tp:
-            new_tp_id = replaced_tp
+        try:
+            replaced_tp = _replace_leg(tp_id, new_tp_trigger_px, "tp", new_tp_trigger_px_type)
+            if replaced_tp:
+                new_tp_id = replaced_tp
+        except Exception as tp_exc:
+            if new_sl_id and new_sl_id != sl_id:
+                setattr(tp_exc, "updated_algo_id", f"{new_sl_id}|{tp_id}" if tp_id else new_sl_id)
+            raise
 
     updated_algo_id = f"{new_sl_id}|{new_tp_id}" if (new_sl_id and new_tp_id) else (new_sl_id or new_tp_id)
     return [{"algoId": updated_algo_id, "sCode": "0", "sMsg": ""}]

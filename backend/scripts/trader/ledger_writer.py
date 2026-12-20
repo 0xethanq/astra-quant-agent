@@ -64,14 +64,17 @@ def record_trade(trade_data, *, LEDGER_JSON_FILE: str, _atomic_write_json,
         except Exception:
             trade_data["policy_version"] = f"v{__version__}@unknown"
     try:
-        ledger = []
-        if os.path.exists(LEDGER_JSON_FILE):
-            with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
-                ledger = json.load(f)
-        ledger.append(trade_data)
-        # 生产台账直 open("w") 覆写 → 原子替换。读者（熔断/
-        # 日报/备份/面板）不再可能撞见半截 JSON。
-        _atomic_write_json(LEDGER_JSON_FILE, ledger)
+        from astra_backend.file_locks import file_lock
+
+        with file_lock(LEDGER_JSON_FILE):
+            ledger = []
+            if os.path.exists(LEDGER_JSON_FILE):
+                with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
+                    ledger = json.load(f)
+            ledger.append(trade_data)
+            # 生产台账直 open("w") 覆写 → 原子替换。读者（熔断/
+            # 日报/备份/面板）不再可能撞见半截 JSON。
+            _atomic_write_json(LEDGER_JSON_FILE, ledger)
     except Exception as e:
         _out_log.error("Failed to record trade to JSON: %s", e)
 

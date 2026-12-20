@@ -149,7 +149,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         default_model = str((get_active_llm_runtime() or {}).get("model") or "default")
         for seat_key in [*trader_keys, cio_key]:
             spec = roles.get(seat_key) or {}
-            seat_model = str(spec.get("model") or default_model)
+            seat_model = str(spec.get("model_id") or spec.get("model") or default_model)
             seat_calls = 1 if seat_key == cio_key else rounds_mult
             seat_in = est_prompt_tok * seat_calls
             seat_out = est_out_per_call * seat_calls
@@ -341,7 +341,8 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
             with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(trader_keys))) as pool:
                 debate_futures = {}
                 dispute_header = f"【核心争议对抗标的清单】: {', '.join(disputed_symbols)}（多空存在严重方向撕裂，仅限争议标的辩论）"
-                dispute_bases = {str(s).split("-")[0].strip().upper() for s in disputed_symbols if s}
+                from astra_backend.editions import canonical_usdt_base as _dispute_base
+                dispute_bases = {(_dispute_base(str(s)) or str(s).split("-")[0].strip().upper()) for s in disputed_symbols if s}
                 for k in trader_keys:
                     raw_my_prop = str(trader_proposals.get(k, {}).get("content", "（该交易员第一轮未提交有效提案）"))
                     my_lines = [
@@ -604,6 +605,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         temperature=cio_temperature,
         response_format=response_format,
         timeout=cio_timeout,
+        total_timeout=cio_timeout,
         allow_fallback=True,  # CIO 终审开启安全回退链，避免单一上游抖动导致整场辩论失败
     )
 

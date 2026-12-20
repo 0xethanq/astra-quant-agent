@@ -67,10 +67,12 @@ def build_gate_trade(
         funding_fee = round(float(raw.get("pnl_fund") or 0.0), 4)
         net_pnl = round(float(raw.get("pnl") if raw.get("pnl") is not None else (gross_pnl + fee + funding_fee)), 2)
     else:
-        gross_pnl = float(h.get("realizedPnl") or h.get("pnl") or 0.0)
+        # Gate /position_close `pnl` (mapped into `realizedPnl`) is already NET of fees & funding.
+        net_raw = float(h.get("realizedPnl") if h.get("realizedPnl") is not None else (h.get("pnl") or 0.0))
         fee = float(h.get("fee") or 0.0)
         funding_fee = round(float(h.get("fundingFee") or 0.0), 4)
-        net_pnl = round(gross_pnl + fee + funding_fee, 2)
+        net_pnl = round(net_raw, 2)
+        gross_pnl = net_raw - fee - funding_fee
 
     try:
         lever_raw = float(h.get("lever") or raw.get("leverage") or 0)
@@ -165,9 +167,9 @@ def build_gate_trade(
         "margin": margin_usdt,
         "sz": round(close_pos_sz, 4),
         "open_time": open_time,
-        "open_px": round(open_px, 4),
+        "open_px": round(open_px, 8 if 0 < abs(open_px) < 0.01 else (6 if 0 < abs(open_px) < 1.0 else 4)),
         "close_time": close_time,
-        "close_px": round(close_px, 4),
+        "close_px": round(close_px, 8 if 0 < abs(close_px) < 0.01 else (6 if 0 < abs(close_px) < 1.0 else 4)),
         "gross_pnl": round(gross_pnl, 2),
         "open_fee": None,
         "close_fee": None,

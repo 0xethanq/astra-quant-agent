@@ -152,20 +152,26 @@ def merge_lifecycle_trades(*,
         if t.get("id"):
             trades_map[t["id"]] = t
 
-    # 对历史行按 (venue, inst, open_ts, close_ts) 签名去重：用新主键行覆盖旧主键行，保留窗口外历史记录
+    # 对历史行按 (venue, inst, side, open_ts, close_ts) 签名去重：用新主键行覆盖旧主键行，保留历史富化证据
     def _sig(t):
         ot = _parse_ts_sec(t.get("open_time"))
         ct = _parse_ts_sec(t.get("close_time"))
         return (
             str(t.get("venue") or ""),
             str(t.get("inst") or ""),
+            str(t.get("side") or ""),
             ot if ot is not None else str(t.get("open_time") or ""),
             ct if ct is not None else str(t.get("close_time") or ""),
         )
-    _new_sigs = {_sig(t) for t in trades_lifecycle}
+    _PRESERVE_KEYS = ("entry_snapshot", "thesis_card", "mfe_pct", "mae_pct", "mfe_r", "mae_r", "playbook", "setup_type", "strategy_version")
+    _new_by_sig = {_sig(t): t for t in trades_lifecycle}
     for _oid in [k for k, v in trades_map.items()
-                 if str(k).startswith("pos_hist_") and isinstance(v, dict) and _sig(v) in _new_sigs]:
-        trades_map.pop(_oid)
+                 if str(k).startswith("pos_hist_") and isinstance(v, dict) and _sig(v) in _new_by_sig]:
+        _old_v = trades_map.pop(_oid)
+        _new_v = _new_by_sig[_sig(_old_v)]
+        for _pk in _PRESERVE_KEYS:
+            if not _new_v.get(_pk) and _old_v.get(_pk):
+                _new_v[_pk] = _old_v[_pk]
 
     # 受控历史迁移：替换已被修复的 0 分钟坏行 / Binance 同毫秒并发拆单旧行（窗口外旧行不动）
     for _oid in list(trades_map.keys()):

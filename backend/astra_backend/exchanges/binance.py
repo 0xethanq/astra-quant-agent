@@ -200,13 +200,30 @@ class BinanceAdapter(_BinanceTradingMixin, BaseExchangeAdapter):
     # ------------------------------------------------------------------
     # Public Market Data
     # ------------------------------------------------------------------
-    def fetch_exchange_info(self) -> Dict[str, Any]:
+    def fetch_exchange_info(self, *, force_refresh: bool = False) -> Dict[str, Any]:
+        now = time.monotonic()
+        cached_info = getattr(self, "_exchange_info_cache", None)
+        cached_ts = float(getattr(self, "_exchange_info_ts", 0.0) or 0.0)
+        if not force_refresh and isinstance(cached_info, dict) and cached_info and (now - cached_ts) < 600.0:
+            return cached_info
         data = self._public_get("/fapi/v1/exchangeInfo", timeout=6.0)
-        return data if isinstance(data, dict) else {}
+        if isinstance(data, dict) and data:
+            self._exchange_info_cache = data
+            self._exchange_info_ts = now
+            self._exchange_info_by_sym = {
+                str(row.get("symbol") or "").upper(): row
+                for row in (data.get("symbols") or [])
+                if isinstance(row, dict) and row.get("symbol")
+            }
+            return data
+        return cached_info if isinstance(cached_info, dict) else {}
 
     def fetch_symbol_info(self, symbol: str) -> Optional[Dict[str, Any]]:
         inst = self.native_symbol(symbol)
         info = self.fetch_exchange_info()
+        by_sym = getattr(self, "_exchange_info_by_sym", None)
+        if isinstance(by_sym, dict) and by_sym:
+            return by_sym.get(inst)
         symbols = info.get("symbols") if isinstance(info.get("symbols"), list) else []
         for row in symbols:
             if isinstance(row, dict) and str(row.get("symbol") or "").upper() == inst:
@@ -394,7 +411,10 @@ class BinanceAdapter(_BinanceTradingMixin, BaseExchangeAdapter):
         from scripts.okx_runtime import current_environment
 
         cur = current_environment()
-        if getattr(cur, "venue", "okx") == "binance":
+        if (
+            getattr(cur, "venue", "okx") == "binance"
+            and str(getattr(cur, "mode", "")).strip().lower() == str(self.environment or "demo").strip().lower()
+        ):
             return cur
         from .registry import venue_credentials
 

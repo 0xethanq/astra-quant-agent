@@ -151,12 +151,13 @@ def reconcile_entry_outcomes(data_dir, *, cycles, env, okx_rest, write_json):
             if trace["venue_order_id"]:
                 entry["order_id"] = trace["venue_order_id"]
             updated = True
-    if not watching:
+    if not watching and not unverified:
         if updated:
             write_json(Path(data_dir) / FILENAME, cycles)
         return
 
     orders = {}
+    orders_by_cid = {}
     complete = True
     for endpoint, params in (
         ('orders-pending', {'instType': 'SWAP'}),
@@ -165,6 +166,9 @@ def reconcile_entry_outcomes(data_dir, *, cycles, env, okx_rest, write_json):
         try:
             for row in okx_rest.request('GET', f'/api/v5/trade/{endpoint}', params, env=env, timeout=4):
                 orders[(row.get('instId'), str(row.get('ordId')))] = row
+                cid = str(row.get('clOrdId') or row.get('clientOrderId') or '').strip()
+                if cid:
+                    orders_by_cid[cid] = row
         except Exception:
             complete = False
             from astra_backend.logging_setup import get_stdout_logger
@@ -182,6 +186,16 @@ def reconcile_entry_outcomes(data_dir, *, cycles, env, okx_rest, write_json):
         elif complete and entry['status'] in {'pending', 'partially_filled'}:
             # Disappearance from pending alone does not establish a terminal state.
             entry['status'] = 'submitted'
+            updated = True
+    for cid, unv_entry in unverified.items():
+        order = orders_by_cid.get(cid, {})
+        state = ORDER_OUTCOME_STATES.get(order.get('state'))
+        if state:
+            unv_entry.update(status=state, checked_at=checked_at,
+                             filled_size=order.get('accFillSz'), average_price=order.get('avgPx'),
+                             order_type=order.get('ordType') or unv_entry.get('order_type'))
+            if order.get('ordId'):
+                unv_entry['order_id'] = str(order['ordId'])
             updated = True
     if updated:
         write_json(Path(data_dir) / FILENAME, cycles)

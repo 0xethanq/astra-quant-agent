@@ -333,6 +333,12 @@ def calculate_council_consensus(
 ) -> Dict[str, Any]:
     """汇总全部交易员提案，生成整套标的共识度矩阵。"""
     quotes_by_symbol: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    base_to_canonical_sym: Dict[str, str] = {}
+    try:
+        from astra_backend.editions import canonical_usdt_base as _cons_base
+    except Exception:
+        def _cons_base(s: str) -> str:
+            return str(s or "").upper().split("-")[0].split("_")[0].replace("USDT", "")
 
     for r_k, prop in trader_proposals.items():
         if not isinstance(prop, dict) or prop.get("status") == "error":
@@ -340,7 +346,9 @@ def calculate_council_consensus(
         content = prop.get("content", "")
         parsed_quotes = parse_trader_quote_table(content)
         for q in parsed_quotes:
-            sym = q["symbol"]
+            raw_sym = q["symbol"]
+            b = _cons_base(raw_sym)
+            sym = base_to_canonical_sym.setdefault(b, raw_sym) if b else raw_sym
             if sym not in quotes_by_symbol:
                 quotes_by_symbol[sym] = {}
             quotes_by_symbol[sym][r_k] = q

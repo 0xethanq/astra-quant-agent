@@ -123,10 +123,11 @@ def _filled_entry_plan(
             continue
         try:
             order = okx_rest_mod.order_details(inst_id, str(plan["order_id"]))
-        except Exception:
-            return {}
+        except Exception as exc:
+            _logger.debug("Watchdog order_details skipped for %s/%s: %s", inst_id, plan.get("order_id"), exc)
+            continue
         if not isinstance(order, dict):
-            return {}
+            continue
         fill_time = safe_float(order.get("uTime"), 0.0)
         if (str(order.get("ordId") or "") == str(plan["order_id"])
                 and str(order.get("side") or "").lower() == side
@@ -134,7 +135,7 @@ def _filled_entry_plan(
                 and abs(safe_float(order.get("avgPx"), 0.0) - entry_px) <= entry_px * 1e-5
                 and safe_float(order.get("accFillSz"), 0.0) >= pos_size - 1e-9):
             return plan
-        return {}
+        continue
     return {}
 
 
@@ -201,18 +202,35 @@ def _call_ensure_protection(
     px_prec, leg_min_sz = _lookup_instrument_specs(inst_id)
     try:
         from scripts.risk_constants import SCALE_OUT_RATIO
-        so_ratio = float(SCALE_OUT_RATIO or 0.30)
+        so_ratio = float(SCALE_OUT_RATIO or 0.50)
     except Exception:
-        so_ratio = 0.30
+        so_ratio = 0.50
+    tr = tracker if isinstance(tracker, dict) else {}
+    pinned_exit = str(tr.get("strategy_exit_policy") or "").strip().lower()
+    is_chandelier = pinned_exit == "chandelier" or bool(tr.get("dual_engine_setup"))
+    if not pinned_exit and not is_chandelier:
+        try:
+            from astra_backend.config import env_flag
+            is_chandelier = env_flag("ASTRA_CHANDELIER_4H_EXIT", False)
+        except Exception as cfg_exc:
+            _logger.debug("Chandelier flag check fallback: %s", cfg_exc)
+    is_range_exit = bool(tr.get("scenario_exit") or tr.get("fixed_range_exit"))
+    split_ok = bool(
+        tp1_px
+        and not is_chandelier
+        and not is_range_exit
+        and tr
+        and int(tr.get("scale_out_phase", 0) or 0) == 0
+    )
     candidates: Dict[str, Any] = {
-        "tp1_px": tp1_px,
+        "tp1_px": tp1_px if split_ok else None,
         "scale_out_ratio": so_ratio,
         "leg_min_sz": leg_min_sz,
-        "prec": px_prec,
+        "prec": 2,
         "px_prec": px_prec,
         "legs_state": tracker,
         "simulated": simulated,
-        "split_enabled": bool(tp1_px and tracker and tracker.get("scale_out_phase", 0) == 0),
+        "split_enabled": split_ok,
         "reconcile_stop": True,
     }
     try:
@@ -288,16 +306,39 @@ def _renew_expiring_leg(
 
     close_side = "sell" if pos_side == "long" else "buy"
     leg_sz = safe_float(row.get("sz") or row.get("actualSz"), 0.0) or pos_sz
+    trig_type = str(row.get("slTriggerPxType") or row.get("tpTriggerPxType") or "mark").strip().lower() or "mark"
+
+    # If a previous cycle already placed a replacement for this old_id and only failed to cancel old_id,
+    # retry canceling old_id instead of spawning another duplicate leg.
+    cancel_pending = (tracker or {}).get("_renew_cancel_pending")
+    if isinstance(cancel_pending, dict) and old_id in cancel_pending:
+        try:
+            okx_rest_mod.cancel_algo_orders([{"instId": inst_id, "algoId": old_id}], inst_id=inst_id)
+            cancel_pending.pop(old_id, None)
+            return True, f"canceled_pending_old:{old_id}"
+        except Exception as exc:
+            return False, f"cancel_pending_retry_error:{old_id}:{type(exc).__name__}"
 
     # Replace first; never cancel the live leg if placing the replacement fails.
     try:
+        place_kwargs: Dict[str, Any] = {
+            "pos_side": pos_side,
+            "tp_trigger_px": tp_px if tp_px > 0 else "",
+            "sl_trigger_px": sl_px if sl_px > 0 else "",
+        }
+        try:
+            sig = inspect.signature(okx_rest_mod.place_algo_oco)
+            if "trigger_px_type" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                place_kwargs["trigger_px_type"] = trig_type
+        except (TypeError, ValueError):
+            _logger.debug("Signature inspect skipped for place_algo_oco")
         resp = okx_rest_mod.place_algo_oco(
             inst_id,
             close_side,
             leg_sz,
-            pos_side=pos_side,
-            tp_trigger_px=tp_px if tp_px > 0 else "",
-            sl_trigger_px=sl_px if sl_px > 0 else "",
+            **place_kwargs,
         )
     except Exception as exc:
         return False, f"replace_error:{old_id}:{type(exc).__name__}"
@@ -316,6 +357,10 @@ def _renew_expiring_leg(
         okx_rest_mod.cancel_algo_orders([{"instId": inst_id, "algoId": old_id}], inst_id=inst_id)
     except Exception as exc:
         _remap_after_renewal(tracker, row, resp[0], old_id, new_id)
+        if isinstance(tracker, dict):
+            pend = tracker.setdefault("_renew_cancel_pending", {})
+            if isinstance(pend, dict):
+                pend[old_id] = new_id
         return False, f"cancel_old_error:{old_id}->{new_id}:{type(exc).__name__}"
 
     _remap_after_renewal(tracker, row, resp[0], old_id, new_id)
@@ -514,6 +559,16 @@ def run_protection_watchdog(
                         "detail": detail,
                     })
                     trackers_dirty = True
+                    # Refresh pos_algos after repair so expiring-leg renewal never renews already-replaced legs.
+                    try:
+                        refreshed_algos = okx_rest_mod.pending_algo_orders(inst_id)
+                        if isinstance(refreshed_algos, list):
+                            pos_algos = [
+                                r for r in refreshed_algos
+                                if isinstance(r, dict) and str(r.get("instId") or "") == inst_id
+                            ]
+                    except Exception as refresh_exc:
+                        _logger.debug("Post-repair algo refresh skipped for %s: %s", inst_id, refresh_exc)
                 else:
                     errors.append(f"repair_failed:{inst_id}:{pos_side}:{detail}")
             elif sl_cov < threshold or tp_px > 0:
@@ -599,7 +654,7 @@ def check_ws_protection_proximity(
             row.get("trailingStopPx") or row.get("initialStopPx") or row.get("stopLossPx"),
             0.0,
         )
-        tp_px = safe_float(row.get("tp1Px") or row.get("takeProfitPx"), 0.0)
+        tp_px = safe_float(row.get("scale_out_tp") or row.get("tp1Px") or row.get("takeProfitPx"), 0.0)
         if sl_px > 0:
             dist_pct = ((live_px - sl_px) / sl_px * 100.0) if pos_side == "long" else ((sl_px - live_px) / sl_px * 100.0)
             if dist_pct <= thresh:

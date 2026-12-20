@@ -249,8 +249,19 @@ def scan_factor_triggers(
     for pos in active_positions or ():
         if not isinstance(pos, dict):
             continue
+        pos_sz_raw = _sf(pos.get("pos") or pos.get("size") or pos.get("amount"), 0.0)
+        if "pos" in pos and abs(pos_sz_raw) <= 1e-12:
+            continue
         inst_id = str(pos.get("instId") or "")
-        side = str(pos.get("side") or pos.get("posSide") or "").lower()
+        raw_side = str(pos.get("side") or pos.get("posSide") or "").lower()
+        if raw_side in ("long", "short"):
+            side = raw_side
+        elif pos_sz_raw > 0:
+            side = "long"
+        elif pos_sz_raw < 0:
+            side = "short"
+        else:
+            side = raw_side
         t_row = (trackers or {}).get(f"{inst_id}_{side}") or {}
         card = pos.get("thesis_card") or t_row.get("thesis_card")
         if isinstance(card, dict) and inst_id in by_inst:

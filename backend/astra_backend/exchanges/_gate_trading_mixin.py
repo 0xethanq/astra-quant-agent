@@ -245,7 +245,10 @@ class _GateTradingMixin:
 
     def cancel_order(self, symbol: str, order_id: Any, *, env: Any | None = None) -> Any:
         inst = self.native_symbol(symbol)
-        if str(order_id).lower() in ("all", "*") or not order_id:
+        oid = str(order_id or "").strip()
+        if not oid:
+            raise ValueError("Gate cancel_order requires an explicit order_id or 'all'/'*'")
+        if oid.lower() in ("all", "*"):
             return self.signed_request(
                 "DELETE",
                 "/api/v4/futures/usdt/orders",
@@ -254,7 +257,7 @@ class _GateTradingMixin:
             )
         return self.signed_request(
             "DELETE",
-            f"/api/v4/futures/usdt/orders/{order_id}",
+            f"/api/v4/futures/usdt/orders/{oid}",
             env=env,
         )
 

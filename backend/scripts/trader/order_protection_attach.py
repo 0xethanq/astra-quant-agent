@@ -69,7 +69,7 @@ def finalize_accepted_order(
 
     if status:
         detail = str(first_row.get("protectionError") or "")
-        if confirm_filled_protection and target_venue == "okx" and ord_type in {"market", "ioc"}:
+        if confirm_filled_protection and target_venue == "okx" and ord_type in {"market", "ioc", "post_only", "limit"}:
             try:
                 result = okx_rest.order_details(inst_id, str(order_id))
                 if isinstance(result, dict):
@@ -95,10 +95,11 @@ def finalize_accepted_order(
                         except Exception as trace_exc:
                             _logger.warning("Failed to record canceled order %s in trace_store: %s", cl_ord_id, trace_exc)
                     return False, reason
-                if not result or (not filled and result.get("state") != "canceled"):
+                if ord_type in {"market", "ioc"} and (not result or (not filled and result.get("state") != "canceled")):
                     status, detail = "unverified", "已收到开仓单号，成交仍待回查"
             except Exception as exc:
-                status, detail = "unverified", f"成交数量未确认: {exc}"
+                if ord_type in {"market", "ioc"}:
+                    status, detail = "unverified", f"成交数量未确认: {exc}"
         if confirm_filled_protection and filled > 0:
             try:
                 status, detail = confirm_filled_protection(
@@ -110,10 +111,14 @@ def finalize_accepted_order(
 
     if scenario_exit:
         ctx["entry_plan"] = {**entry_plan, "scenario_exit": scenario_exit}
+    res_intent_id = (
+        str(reservation.get("intent_id") or "") if isinstance(reservation, dict) else ""
+    ) or str(ctx.get("intent_id") or "")
     plan = {
         **(ctx.get("entry_plan") or {}),
         "order_id": str(order_id),
         **({"client_order_id": cl_ord_id} if cl_ord_id else {}),
+        **({"intent_id": res_intent_id} if res_intent_id else {}),
         "account": getattr(env, "identity", ""),
         "stop_loss": effective_sl,
         "take_profit": effective_tp,

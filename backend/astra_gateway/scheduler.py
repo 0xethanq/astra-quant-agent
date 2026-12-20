@@ -138,8 +138,9 @@ class GatewayScheduler:
         self.safety_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="astra-safety")
         self.running: dict[str, Future[None]] = {}
 
-    def _last_at(self, name: str) -> datetime | None:
-        raw = self.store.get_state(f"job.last.{name}")
+    def _last_at(self, name: str, state_cache: dict[str, str] | None = None) -> datetime | None:
+        key = f"job.last.{name}"
+        raw = state_cache.get(key) if state_cache is not None else self.store.get_state(key)
         try:
             return parse_beijing(raw)
         except ValueError:
@@ -164,8 +165,8 @@ class GatewayScheduler:
             return (value,)
         return spec.default_times
 
-    def due(self, spec: JobSpec, now: datetime, schedule: dict[str, Any]) -> bool:
-        last = self._last_at(spec.name)
+    def due(self, spec: JobSpec, now: datetime, schedule: dict[str, Any], state_cache: dict[str, str] | None = None) -> bool:
+        last = self._last_at(spec.name, state_cache=state_cache)
         if spec.interval_seconds:
             if spec.name == "trader":
                 slot = int(now.timestamp()) // spec.interval_seconds
@@ -291,7 +292,8 @@ class GatewayScheduler:
                 return False
             thresh = env_float("ASTRA_WS_WATCHDOG_PROXIMITY_PCT", 0.35)
             return bool(check_ws_protection_proximity(trackers, ws_prices, threshold_pct=thresh))
-        except Exception:
+        except Exception as exc:
+            _logger.debug("WS watchdog proximity check skipped: %s", exc)
             return False
 
     def tick(self, now: datetime | None = None) -> list[str]:
@@ -301,14 +303,21 @@ class GatewayScheduler:
         launched: list[str] = []
         wakeup_env = self._consume_pending_wakeup(now)
         watchdog_early = self._check_ws_watchdog_wakeup(now)
+        job_states = (
+            self.store.get_states_by_prefix("job.last.")
+            if hasattr(self.store, "get_states_by_prefix")
+            else None
+        )
         for spec in current_jobs():
             if spec.name in self.running:
                 continue
             extra_env = wakeup_env if spec.name == "trader" and wakeup_env else None
             force_watchdog = spec.name == "protection_watchdog" and watchdog_early
-            if extra_env is None and not force_watchdog and not self.due(spec, now, schedule):
+            if extra_env is None and not force_watchdog and not self.due(spec, now, schedule, state_cache=job_states):
                 continue
             self.store.set_state(f"job.last.{spec.name}", now.isoformat())
+            if isinstance(job_states, dict):
+                job_states[f"job.last.{spec.name}"] = now.isoformat()
             self.running[spec.name] = self._submit_job(spec, extra_env)
             launched.append(spec.name)
         return launched

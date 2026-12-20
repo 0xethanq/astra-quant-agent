@@ -297,6 +297,7 @@ def positions_history(
                 direction = "long" if side_raw == "SELL" else "short"
 
             lot_queue = open_lots[direction]
+            had_open_lots = bool(lot_queue)
             need = qty
             consumed_open_ts = 0
             consumed_open_fee = 0.0
@@ -316,8 +317,23 @@ def positions_history(
                     lot["fee_rem"] = max(0.0, float(lot["fee_rem"]) - fee_part)
                     lot["qty"] = lot_q - need
                     need = 0.0
+            # Handle one-way position flips (e.g., selling 2 BTC against a +1 BTC long):
+            # attribute only closed_qty to the closed bucket and open a new opposite-side lot for excess `need`.
+            closed_qty = qty
+            close_comm = comm_abs
+            if pside_raw not in ("LONG", "SHORT") and had_open_lots and need > 1e-12 and qty > need + 1e-12:
+                closed_qty = qty - need
+                close_comm = comm_abs * (closed_qty / qty)
+                flip_comm = max(0.0, comm_abs - close_comm)
+                flip_dir = "short" if direction == "long" else "long"
+                open_lots[flip_dir].append({
+                    "qty": need,
+                    "px": px,
+                    "ts": ts_ms,
+                    "fee_rem": flip_comm,
+                })
             rem_after = sum(float(lot["qty"]) for lot in lot_queue)
-            is_partial_now = rem_after > max(1e-8, qty * 0.01)
+            is_partial_now = rem_after > max(1e-8, closed_qty * 0.01)
 
             oid = str(tr.get("orderId") or tr.get("id") or ts_ms)
             bkey = (direction, oid)
@@ -339,11 +355,11 @@ def positions_history(
                 }
                 order_sequence.append(bkey)
             bucket = order_buckets[bkey]
-            bucket["qty"] += qty
-            bucket["quote"] += qty * px
+            bucket["qty"] += closed_qty
+            bucket["quote"] += closed_qty * px
             bucket["realized_pnl"] += rpnl
             bucket["open_fee"] += consumed_open_fee
-            bucket["close_fee"] += comm_abs
+            bucket["close_fee"] += close_comm
             bucket["is_partial_close"] = is_partial_now
             if consumed_open_ts > 0 and (bucket["lot_open_ts"] == 0 or consumed_open_ts < bucket["lot_open_ts"]):
                 bucket["lot_open_ts"] = consumed_open_ts

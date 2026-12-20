@@ -33,7 +33,7 @@ def fetch_universe_and_manage_positions(*,
         manage_position_tp_and_trailing,
         prune_trackers,
         save_trackers):
-    with ThreadPoolExecutor(max_workers=len(TARGET_INSTRUMENTS)) as executor:
+    with ThreadPoolExecutor(max_workers=max(1, len(TARGET_INSTRUMENTS))) as executor:
         all_factors = list(executor.map(lambda item: fetch_single_instrument_data(item, all_positions, usdt_available), TARGET_INSTRUMENTS))
 
     # 3. Process Positions & Dynamic Trailing Exits
@@ -129,16 +129,19 @@ def fetch_universe_and_manage_positions(*,
                 try:
                     _tr_ep = float(tr.get("entryPx") or 0.0)
                     _tr_cur = _px_by_inst.get(_tr_inst, 0.0)
-                    _tr_stop_loss = (
-                        _tr_ep > 0 and _tr_cur > 0 and (
-                            ("long" in _tr_side and _tr_cur < _tr_ep)
-                            or ("short" in _tr_side and _tr_cur > _tr_ep)
+                    _hist_pnl = None
+                    if isinstance(_matched_hist, dict) and (_matched_hist.get("realizedPnl") is not None or _matched_hist.get("pnl") is not None):
+                        _hist_pnl = float(_matched_hist.get("realizedPnl") if _matched_hist.get("realizedPnl") is not None else _matched_hist.get("pnl") or 0.0)
+                    if _hist_pnl is not None:
+                        # Trust exchange realized PnL first so winning cloud take-profits never trigger stop cooldown after price retraces.
+                        _tr_stop_loss = _hist_pnl < 0
+                    else:
+                        _tr_stop_loss = (
+                            _tr_ep > 0 and _tr_cur > 0 and (
+                                ("long" in _tr_side and _tr_cur < _tr_ep)
+                                or ("short" in _tr_side and _tr_cur > _tr_ep)
+                            )
                         )
-                    )
-                    if not _tr_stop_loss and isinstance(_matched_hist, dict):
-                        _rpnl = float(_matched_hist.get("realizedPnl") or _matched_hist.get("pnl") or 0.0)
-                        if _rpnl < 0:
-                            _tr_stop_loss = True
                     if _tr_stop_loss and _tr_inst and _tr_side in ("long", "short"):
                         from scripts.trader.cycle_orchestrator import resolve_trader_facade
                         _aft_mod = resolve_trader_facade()
@@ -533,6 +536,10 @@ def scan_risk_gates_and_ai_brain(*,
                     if not refreshed_ok:
                         executed_actions.append(f"AI持仓管理跳过：无法刷新真实仓位 ({refreshed_error})")
                     else:
+                        from scripts.trader.cycle_helpers import merge_disk_tracker_protection_state
+                        from scripts.trader.cycle_orchestrator import resolve_trader_facade
+                        _aft_tr = resolve_trader_facade()
+                        merge_disk_tracker_protection_state(trackers, getattr(_aft_tr, "load_trackers", None) if _aft_tr is not None else None)
                         refreshed_pos_dict = _build_refreshed_pos_dict(
                             refreshed_positions, all_factors, trackers
                         )
@@ -671,8 +678,20 @@ def refresh_cycle_account_state(*, query_balance, query_positions, pending_order
                 f["position"] = None
             elif isinstance(f.get("position"), dict):
                 f["position"]["pos"] = abs(float(p_now.get("pos", f["position"].get("pos", 0)) or 0))
-                if p_now.get("upl") is not None:
-                    f["position"]["upl"] = float(p_now.get("upl") or 0.0)
+                for _pk in ("avgPx", "margin", "upl", "uplRatio"):
+                    if p_now.get(_pk) is not None:
+                        f["position"][_pk] = float(p_now.get(_pk) or 0.0)
+            else:
+                _raw_ps = str(p_now.get("posSide") or p_now.get("side") or "net").lower()
+                _pos_num = float(p_now.get("pos", 0) or 0)
+                _side = _raw_ps if _raw_ps in ("long", "short") else ("long" if _pos_num > 0 else "short")
+                f["position"] = {
+                    "instId": iid, "side": _side, "posSide": _side, "pos": abs(_pos_num),
+                    "avgPx": float(p_now.get("avgPx") or 0.0), "upl": float(p_now.get("upl") or 0.0),
+                    "uplRatio": float(p_now.get("uplRatio") or 0.0),
+                    "margin": float(p_now.get("margin") or p_now.get("imr") or 0.0),
+                    "lever": float(p_now.get("lever") or 1.0), "venue": str(p_now.get("venue") or "okx"),
+                }
 
     active_pos_count = len(real_pos_dict)
     out = {
