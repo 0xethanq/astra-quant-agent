@@ -351,3 +351,75 @@ def append_close_evidence(path, record) -> bool:
         from astra_backend.logging_setup import get_stdout_logger
         get_stdout_logger(__name__).warning("[平仓证据] 归档失败（不影响交易）: %s", exc)
         return False
+
+
+def finalize_mechanical_position_close(
+    *,
+    factor_row: dict,
+    curr_pos: dict,
+    trackers: dict,
+    keys_before: set,
+    trackers_before: dict,
+    exit_cause: str,
+    timestamp_full: str,
+    build_close_evidence_fn,
+    append_close_evidence_fn,
+) -> bool:
+    """Record close evidence, close TraceStore lifecycle, and release reservation on mechanical exit.
+
+    Handles both pre-existing trackers (removed from ``keys_before``) and same-cycle
+    open+close trackers stashed on ``factor_row["_active_tracker_ref"]``.
+    """
+    removed = [k for k in keys_before if k not in trackers]
+    pos_key = None
+    tr_closed = None
+    if len(removed) == 1:
+        pos_key = removed[0]
+        tr_closed = trackers_before.get(pos_key) or {}
+    else:
+        ref = factor_row.pop("_active_tracker_ref", None) if isinstance(factor_row, dict) else None
+        if isinstance(ref, tuple) and len(ref) == 2 and ref[0] not in trackers and isinstance(ref[1], dict):
+            pos_key, tr_closed = ref[0], ref[1]
+    if not pos_key or not isinstance(tr_closed, dict):
+        return False
+
+    ev_closed = build_close_evidence_fn(
+        tracker=tr_closed,
+        position_key=pos_key,
+        exit_cause=exit_cause,
+        closed_at=timestamp_full,
+    )
+    append_close_evidence_fn(ev_closed)
+    if tr_closed.get("position_uid"):
+        try:
+            from astra_backend.trace_store import get_trace_store
+
+            ev_cd = ev_closed if isinstance(ev_closed, dict) else {}
+            get_trace_store().close_position_lifecycle(
+                tr_closed["position_uid"],
+                close_cause=str(ev_cd.get("exit_cause") or exit_cause or "closed"),
+                close_reason=str(exit_cause or ev_cd.get("exit_cause_raw") or ""),
+                close_px=float(factor_row.get("price") or 0.0) or None,
+                net_pnl=(
+                    float(curr_pos.get("upl"))
+                    if isinstance(curr_pos, dict) and curr_pos.get("upl") is not None
+                    else None
+                ),
+                mfe_r=ev_cd.get("mfe_r"),
+                mae_r=ev_cd.get("mae_r"),
+                hwm=tr_closed.get("highWaterMark"),
+                lwm=tr_closed.get("lowWaterMark"),
+                exit_slippage_bps=ev_cd.get("exit_slippage_bps"),
+            )
+        except Exception as trace_exc:
+            _logger.warning("Failed to close trace lifecycle on position exit: %s", trace_exc)
+    try:
+        from astra_backend.risk_reservation import release_closed_position_reservation
+
+        inst_id = str(tr_closed.get("instId") or factor_row.get("instId") or "")
+        side = _resolve_side(tr_closed)
+        if inst_id:
+            release_closed_position_reservation(inst_id, "" if side == "unknown" else side)
+    except Exception as res_exc:
+        _logger.warning("Failed to release reservation on mechanical exit: %s", res_exc)
+    return True

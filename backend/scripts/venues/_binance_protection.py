@@ -349,9 +349,9 @@ def amend_algo_sl(
     def _replace_leg(old_id: str, new_px: Any, kind: str, px_type: str | None) -> str:
         pside, qty_override, working_type, cur_trig = _infer_side_and_qty(old_id)
         target_px = float(new_px)
-        if align_protection_price is not None and tick > 0:
-            round_up = (pside == "long") if kind == "tp" else (pside == "short")
-            target_px = float(align_protection_price(target_px, tick, is_long=round_up))
+        if align_protection_price is not None and tick > 0 and pside in {"long", "short"}:
+            # Long: round UP (SL never widens, TP never tightens); Short: round DOWN.
+            target_px = float(align_protection_price(target_px, tick, is_long=(pside == "long")))
         price_type = br._working_type(px_type) if px_type else working_type
         # Skip unnecessary cancel+replace when trigger price and workingType are unchanged (avoids -4130 downgrades on TP-only updates).
         tol = max(tick * 0.5, abs(cur_trig) * 1e-6, 1e-10)

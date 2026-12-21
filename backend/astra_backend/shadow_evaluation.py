@@ -45,7 +45,7 @@ def _evaluate_shadow_decisions(
     """Evaluate one shadow cycle using quant, hybrid, legacy llm, or llm_portfolio_v2."""
     if resolve_model_fn is None:
         from astra_backend.strategy_workbench import resolve_strategy_model as resolve_model_fn
-    from scripts.brain.portfolio_v2 import (
+    from astra_backend.brain.portfolio_v2 import (
         PORTFOLIO_PLAN_V2_JSON_SCHEMA,
         PORTFOLIO_V2_SCHEMA_VERSION,
         build_v2_system_addendum,
@@ -62,8 +62,8 @@ def _evaluate_shadow_decisions(
 
     if is_v3:
         from astra_backend.playbook_registry import effective_playbook_policy
-        from scripts.brain.portfolio_allocator import allocate_portfolio_v3
-        from scripts.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+        from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
+        from astra_backend.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
         from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
 
         list_prot = getattr(adapter, "list_protective_orders", None)
@@ -90,7 +90,7 @@ def _evaluate_shadow_decisions(
         )
         btc_pkg = pkg_by_inst.get(next((k for k in pkg_by_inst if k.startswith("BTC")), ""), {})
         btc_ret_14d = float((btc_pkg.get("features_4h") or {}).get("ret_14d_pct") or 0.0)
-        veto_mode = str(version.get("veto_mode") or "llm").strip().lower()
+        veto_mode = str(version.get("veto_mode") or "llm_veto").strip().lower()
         has_close = any(
             r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
             for r in (bundle.reevals or ())
@@ -121,7 +121,7 @@ def _evaluate_shadow_decisions(
             sanitized = parse_v3_veto_response(
                 raw_v if isinstance(raw_v, dict) else {},
                 bundle.candidates,
-                fail_closed=not bool(raw_v),
+                fail_closed=True,
             )
             veto_reviews = dict(sanitized.get("veto_reviews") or {})
             position_reviews = dict(sanitized.get("position_reviews") or {})
@@ -209,7 +209,7 @@ def _evaluate_shadow_decisions(
                     llm_call_fn=llm_call_fn, usage_tracker=usage_tracker,
                     max_total_tokens=max_total_tokens, max_cost_usd=max_cost_usd,
                 )
-                sub_veto = dict(parse_v3_veto_response(r2 if isinstance(r2, dict) else {}, sub_bundle.candidates, fail_closed=not bool(r2)).get("veto_reviews") or {})
+                sub_veto = dict(parse_v3_veto_response(r2 if isinstance(r2, dict) else {}, sub_bundle.candidates, fail_closed=True).get("veto_reviews") or {})
             sub_alloc = allocate_portfolio_v3(
                 bundle=sub_bundle,
                 packages=sub_pkgs,
@@ -231,7 +231,7 @@ def _evaluate_shadow_decisions(
         return signals, shadow_actions, _stage5_v3_reeval
 
     if mode in ("quant", "hybrid") and not is_v2:
-        from scripts.brain.veto import build_veto_prompts, merge_veto_results
+        from astra_backend.brain.veto import build_veto_prompts, merge_veto_results
         from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
 
         all_signals, triggered, btc = evaluate_rule_pool(

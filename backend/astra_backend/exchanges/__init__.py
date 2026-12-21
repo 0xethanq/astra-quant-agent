@@ -12,6 +12,7 @@
 | `diagnostics.py` | 场所连通性诊断 |
 | `listing.py` | 上币/交易对目录读取 |
 | `routing_policy.py` | 选所路由策略 |
+| `execution_contract.py` | 统一多所类型化执行契约与对冲腿索引 |
 """
 from . import env_profiles
 from .base import (
@@ -22,6 +23,11 @@ from .base import (
     canonical_base,
 )
 from .diagnostics import diagnose_venue_connection
+from .execution_contract import (
+    ExecutionContract,
+    UnifiedExecutionClient,
+    index_positions_by_leg,
+)
 from .identity import (
     ANON_CREDENTIAL,
     AccountKey,
@@ -47,6 +53,7 @@ from .registry import (
 
 __all__ = [
     "BaseExchangeAdapter", "ExchangeCapabilities", "ExchangeCapabilityError",
+    "ExecutionContract", "UnifiedExecutionClient", "index_positions_by_leg",
     "InstrumentSpec", "canonical_base",
     "OKXAdapter", "OKXPublicAdapter", "SandboxExchangeAdapter", "ADAPTER_EXECUTION_ENABLED", "execution_open",
     "get_adapter", "is_registered", "registered_venues", "require_execution",

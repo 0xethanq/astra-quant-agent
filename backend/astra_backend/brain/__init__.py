@@ -1,0 +1,27 @@
+"""Pure decision-brain domain kernels migrated out of `scripts/brain/`.
+
+| Module | Responsibility |
+|---|---|
+| `portfolio_allocator.py` | Deterministic V3 / QuantPure portfolio allocation & position re-evaluation |
+| `portfolio_v2.py` | Portfolio Plan v2 JSON schema, normalization & cost-adjusted net R:R |
+| `veto.py` | Deterministic & LLM/Council veto prompt construction and merging |
+| `entry_watches.py` | Entry watch trigger persistence & invalidation checks |
+| `calibration.py` | Empirical Beta-Binomial confidence calibration & expected value R |
+"""
+from __future__ import annotations
+
+from astra_backend.brain import (
+    calibration,
+    entry_watches,
+    portfolio_allocator,
+    portfolio_v2,
+    veto,
+)
+
+__all__ = [
+    "calibration",
+    "entry_watches",
+    "portfolio_allocator",
+    "portfolio_v2",
+    "veto",
+]

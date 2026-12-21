@@ -611,11 +611,22 @@ def run_protection_watchdog(
         else:
             _atomic_write_json(tr_path, trackers)
 
+    ws_proximity_hits: List[Dict[str, Any]] = []
+    try:
+        ws_snap_path = st_path.parent / "market_stream_health.json"
+        if ws_snap_path.is_file():
+            ws_raw = json.loads(ws_snap_path.read_text(encoding="utf-8"))
+            if isinstance(ws_raw, dict) and isinstance(ws_raw.get("latest_prices"), dict):
+                ws_proximity_hits = check_ws_protection_proximity(trackers, ws_raw["latest_prices"])
+    except Exception as ws_exc:
+        _logger.debug("Watchdog WS proximity check skipped: %s", ws_exc)
+
     report = {
         "ts": int(now_ts),
         "checked_positions": checked,
         "repaired": repaired,
         "renewed": renewed,
+        "ws_proximity_hits": ws_proximity_hits,
         "warnings": warnings,
         "errors": errors,
     }

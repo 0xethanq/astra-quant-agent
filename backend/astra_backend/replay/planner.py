@@ -76,6 +76,18 @@ def build_orders_from_v2_plan(
                 counts["CANCEL_ORDER"] += 1
                 signals.append({"action": "CANCEL_ORDER", "symbol": inst_id, "order_id": ord_id})
 
+        from astra_backend.execution.exit_kernel import validate_ai_pm_instruction
+
+        tp_map = {
+            (leg["base"], leg["pos_side"]): float(leg["tp_trigger_px"])
+            for leg in prot_legs
+            if leg.get("state") == "live" and leg.get("tp_trigger_px")
+        }
+        pkg_px_map = {
+            str(p.get("instId") or ""): _sf(p.get("price"), 0.0)
+            for p in packages
+            if isinstance(p, dict) and p.get("instId")
+        }
         for pm_item in plan.get("position_management") or []:
             if not isinstance(pm_item, dict):
                 continue
@@ -88,8 +100,34 @@ def build_orders_from_v2_plan(
             mgmt_actions[inst_id] = pm_act
             if pm_act == "HOLD":
                 continue
-            counts[pm_act] += 1
             pos_side = str(pos.get("side") or pos.get("posSide") or "long").lower()
+            is_long_pos = pos_side == "long"
+            raw_conf = pm_item.get("confidence")
+            eff_conf = _sf(raw_conf, 90.0 if pm_item.get("invalidation_triggered") else 85.0) if raw_conf is not None else (
+                92.0 if pm_item.get("invalidation_triggered") else 85.0
+            )
+            opened_ms = int(pos.get("opened_ts_ms") or timestamp_ms)
+            held_min = max(0.0, (timestamp_ms - opened_ms) / 60_000.0) if timestamp_ms > 0 else None
+            cur_mark_px = float(pos.get("mark_price") or pkg_px_map.get(inst_id) or pos.get("entry_price") or 0.0)
+            guard = validate_ai_pm_instruction(
+                action=pm_act,
+                confidence=eff_conf,
+                is_long=is_long_pos,
+                entry_px=float(pos.get("entry_price") or 0.0),
+                cur_px=cur_mark_px,
+                initial_stop_px=float(pos.get("initial_sl_px") or 0.0),
+                current_sl_px=float(stops.get((base, pos_side)) or pos.get("initial_sl_px") or 0.0),
+                current_tp_px=float(tp_map.get((base, pos_side)) or 0.0),
+                held_minutes=held_min,
+                reduced_count=int(pos.get("reduced_count") or 0),
+                invalidation_triggered=bool(pm_item.get("invalidation_triggered")),
+                suggested_sl=pm_item.get("suggested_sl_price"),
+                suggested_tp=pm_item.get("suggested_tp2_price"),
+            )
+            if not guard.allowed:
+                counts["pm_blocked"] = int(counts.get("pm_blocked") or 0) + 1
+                continue
+            counts[pm_act] += 1
             if pm_act == "CLOSE_MARKET":
                 closing_bases.add(base)
                 signals.append({
@@ -114,8 +152,8 @@ def build_orders_from_v2_plan(
                     "action": pm_act,
                     "symbol": inst_id,
                     "pos_side": pos_side,
-                    "stop_loss_price": pm_item.get("suggested_sl_price"),
-                    "take_profit_price": pm_item.get("suggested_tp2_price"),
+                    "stop_loss_price": guard.effective_sl,
+                    "take_profit_price": guard.effective_tp,
                     "tp1_px": pm_item.get("suggested_tp1_price"),
                     "tighten_only": pm_act in {"UPDATE_SL", "UPDATE_SL_TP"},
                 })
@@ -258,14 +296,30 @@ def build_orders_from_v2_plan(
         atr = float(d.get("atr_4h") or (p.get("features_4h") or {}).get("atr_4h") or p.get("atr") or p.get("atr_1h") or 0)
         trail_mult = float(d.get("trail_atr_mult") or 3)
         distance = atr * trail_mult
+        scen_exit = None
+        if range_setup:
+            scen_exit = {
+                "playbook": "wide_range_repricing",
+                "invalidation_price": range_setup.get("invalidation_price") or stop,
+            }
         owned[base] = {
             "watermark": exec_px,
             "hwm": exec_px,
             "lwm": exec_px,
             "distance": distance,
+            "atr_4h": atr,
+            "trail_mult": trail_mult,
             "entry_regime": p.get("market_regime"),
-            **({"range_setup_15m": range_setup, "range_target": target} if range_setup else {}),
+            **({"range_setup_15m": range_setup, "range_target": target, "scenario_exit": scen_exit} if range_setup else {}),
         }
+        try:
+            from scripts.risk_constants import trading_parameter as _rp_param
+
+            ts_hours = float(risk.get("time_stop_hours") if risk.get("time_stop_hours") is not None else (_rp_param("ASTRA_TIME_STOP_HOURS") or 0.0))
+            ts_band = float(_rp_param("ASTRA_TIME_STOP_ATR_BAND") or 0.15)
+            ts_decay_r = float(_rp_param("ASTRA_TIME_DECAY_STOP_R") or 0.55)
+        except Exception:
+            ts_hours, ts_band, ts_decay_r = float(risk.get("time_stop_hours") or 0.0), 0.15, 0.55
         order_sig: dict[str, Any] = {
             "symbol": symbol,
             "action": action_norm,
@@ -280,6 +334,10 @@ def build_orders_from_v2_plan(
             "stop_loss_price": stop,
             "take_profit_price": target,
             "tp1_px": float(d.get("tp1_px") or 0.0),
+            "auto_tp1": not bool(range_setup),
+            "time_stop_hours": ts_hours,
+            "time_stop_band": ts_band,
+            "time_decay_stop_r": ts_decay_r,
             "entry_regime": str(p.get("market_regime") or "UNKNOWN"),
         }
         if order_type in ("limit", "post_only"):
@@ -374,7 +432,7 @@ def allocate_legacy_bar_orders(
     decide: Callable[..., dict[str, Any]],
     decision_trace: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    from scripts.brain.veto import build_veto_prompts, merge_veto_results
+    from astra_backend.brain.veto import build_veto_prompts, merge_veto_results
 
     fn_eval_pool = replay_attr("evaluate_rule_pool", evaluate_rule_pool)
     candidates: dict[str, Any] = {}
@@ -520,7 +578,7 @@ def evaluate_post_close_reeval(
 ) -> list[dict[str, Any]]:
     if (not is_v2 and not is_v3) or not closed_watches:
         return []
-    from scripts.brain.portfolio_v2 import PORTFOLIO_V2_SCHEMA_VERSION, validate_and_normalize_portfolio_plan_v2
+    from astra_backend.brain.portfolio_v2 import PORTFOLIO_V2_SCHEMA_VERSION, validate_and_normalize_portfolio_plan_v2
     from scripts.brain.snapshot_builder import build_canonical_market_snapshot
 
     as_of = timestamp + BAR_MS
@@ -545,8 +603,8 @@ def evaluate_post_close_reeval(
     )
     if is_v3:
         from astra_backend.playbook_registry import effective_playbook_policy
-        from scripts.brain.portfolio_allocator import allocate_portfolio_v3
-        from scripts.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+        from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
+        from astra_backend.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
         from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
 
         pb_pol = effective_playbook_policy(version)

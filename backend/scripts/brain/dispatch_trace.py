@@ -150,6 +150,14 @@ def _record_dispatch_trace(
         latency_ms = int(max(0.0, (time_mod.time() - t0) * 1000))
         prompt_fp = hashlib.sha256(str(full_prompt_text or "").encode("utf-8")).hexdigest()[:24]
 
+        raw_injected = ctx.get("injected_lesson_ids")
+        if isinstance(raw_injected, (list, tuple)):
+            injected_lesson_ids = [str(x) for x in raw_injected if str(x or "").strip()]
+        else:
+            import re as _re
+            mem_txt = str(ctx.get("trading_memory") or "")
+            injected_lesson_ids = list(dict.fromkeys(_re.findall(r"\[([A-Za-z]+-[A-Za-z0-9_-]{3,24})\]", mem_txt)))
+
         store = get_trace_store()
         cycle_id = store.record_cycle(
             account_key=account_key,
@@ -169,6 +177,7 @@ def _record_dispatch_trace(
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             tokens_cached=tokens_cached,
+            injected_lesson_ids=injected_lesson_ids or None,
         )
 
         if news_events:

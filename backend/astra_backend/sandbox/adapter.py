@@ -358,15 +358,21 @@ class SandboxExchangeAdapter(_SandboxExecutionMixin, BaseExchangeAdapter):
             "atr": kwargs.get("atr", 0.0),
             "initial_sl_px": kwargs.get("initial_sl_px", 0.0),
             "tp1_px": kwargs.get("tp1_px", 0.0),
-            "scale_out_ratio": kwargs.get("scale_out_ratio", 0.35),
+            "scale_out_ratio": kwargs.get("scale_out_ratio", 0.50),
             "be_offset_pct": kwargs.get("be_offset_pct", 0.0030),
             "time_stop_hours": kwargs.get("time_stop_hours", 0.0),
+            "time_stop_band": kwargs.get("time_stop_band", 0.15),
+            "time_stop_mult": kwargs.get("time_stop_mult", 1.0),
+            "time_decay_stop_r": kwargs.get("time_decay_stop_r", 0.55),
             "attached_tp_px": kwargs.get("attached_tp_px"),
             "attached_sl_px": kwargs.get("attached_sl_px"),
             "expires_at_ms": kwargs.get("expires_at_ms"),
             "max_hold_ms": kwargs.get("max_hold_ms"),
             "entry_regime": kwargs.get("entry_regime"),
+            "is_chop": kwargs.get("is_chop"),
             "playbook": kwargs.get("playbook"),
+            "exit_policy": kwargs.get("exit_policy"),
+            "auto_tp1": kwargs.get("auto_tp1", False),
         }
 
         if otype in ("market", "market_ioc", "ioc"):
@@ -525,6 +531,7 @@ class SandboxExchangeAdapter(_SandboxExecutionMixin, BaseExchangeAdapter):
         side_l = pos["posSide"].lower()
         fill_px = self._market_exit_price(cur_px, side_l, base=base)
         self._settle_partial_close(pos, close_amt, fill_px, exit_reason=exit_reason, trigger_px=cur_px)
+        pos["reduced_count"] = int(pos.get("reduced_count") or 0) + 1
         for algo in self.list_protective_orders(base):
             if algo.get("pos_side") == side_l:
                 algo["contracts"] = float(pos["amount"])

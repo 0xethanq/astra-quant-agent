@@ -418,9 +418,21 @@ def evaluate_position_reeval(
         hold_value_bps = max(c.expected_net_edge_bps for c in same_cands)
 
     best_opp = max(opp_cands, key=lambda c: c.expected_net_edge_bps) if opp_cands else None
+    from astra_backend.market_data.snapshot_schema import normalize_regime_direction
+
+    tm_cur = position.get("trend_momentum") if isinstance(position.get("trend_momentum"), dict) else {}
+    entry_dir = normalize_regime_direction(
+        entry_regime,
+        macro_4h_regime=position.get("entry_macro_4h_regime"),
+    )
+    current_dir = normalize_regime_direction(
+        current_regime,
+        macro_4h_regime=position.get("macro_4h_regime") or tm_cur.get("macro_4h_regime"),
+        trend_4h=position.get("trend_4h"),
+    )
     regime_flipped = (
-        ("BULL" in entry_regime and "BEAR" in current_regime)
-        or ("BEAR" in entry_regime and "BULL" in current_regime)
+        (entry_dir == "BULL" and current_dir == "BEAR")
+        or (entry_dir == "BEAR" and current_dir == "BULL")
     )
     thesis_intact = not invalidation_triggered and not (regime_flipped and best_opp is not None)
 

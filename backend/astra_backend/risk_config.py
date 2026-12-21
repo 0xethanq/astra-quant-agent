@@ -94,7 +94,7 @@ def current_values() -> dict[str, float | int]:
 
 
 def reload_risk_constants() -> None:
-    """热重载 scripts.risk_constants 并刷新快照时间戳。
+    """热重载 scripts.risk_constants 并同步已加载消费模块与快照时间戳。
 
     后台长驻进程在管理员保存修改后即可原地同步新值，无需手动重启后台。
     """
@@ -102,6 +102,12 @@ def reload_risk_constants() -> None:
     import scripts.risk_constants as rc
 
     importlib.reload(rc)
+    try:
+        from astra_backend.strategy_workbench_risk import _sync_risk_consumers
+
+        _sync_risk_consumers(rc)
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Skipped syncing risk consumers during reload: %s", exc)
     global _LOADED_AT
     _LOADED_AT = time.time()
 

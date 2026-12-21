@@ -26,22 +26,44 @@ from astra_backend.strategy_workbench import ROOT, get_version, resolve_strategy
 from astra_backend.trading_settings import config_path
 
 __all__ = [
+    "MAX_CONCURRENT_SHADOW_ARMS",
     "start_shadow_session",
     "stop_shadow_session",
     "get_shadow_report",
+    "start_shadow_arm",
+    "stop_shadow_arm",
+    "list_shadow_arms",
+    "get_shadow_arm_report",
     "step_shadow_for_account",
 ]
+
+MAX_CONCURRENT_SHADOW_ARMS = 5
 
 
 def _shadow_dir(state_dir: Optional[Path] = None) -> Path:
     return Path(state_dir) if state_dir is not None else (config_path(ROOT).parent / "shadow_runs")
 
 
-def _account_state_path(account: str, state_dir: Optional[Path] = None) -> Path:
+def _account_slug(account: str) -> str:
     acct = str(account or "default").strip() or "default"
     slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", acct).strip("_")[:32] or "acct"
     digest = hashlib.sha256(acct.encode("utf-8")).hexdigest()[:10]
-    return _shadow_dir(state_dir) / f"{slug}_{digest}.json"
+    return f"{slug}_{digest}"
+
+
+def _account_state_path(account: str, state_dir: Optional[Path] = None) -> Path:
+    return _shadow_dir(state_dir) / f"{_account_slug(account)}.json"
+
+
+def _account_arms_dir(account: str, state_dir: Optional[Path] = None) -> Path:
+    return _shadow_dir(state_dir) / _account_slug(account) / "arms"
+
+
+def _arm_state_path(account: str, arm_id: str, state_dir: Optional[Path] = None) -> Path:
+    safe_arm = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(arm_id or "").strip()).strip("_")[:48]
+    if not safe_arm:
+        raise ValueError("arm_id must be a non-empty identifier")
+    return _account_arms_dir(account, state_dir) / f"{safe_arm}.json"
 
 
 def _read_session(path: Path) -> Optional[Dict[str, Any]]:
@@ -229,12 +251,146 @@ def stop_shadow_session(account: str, *, state_dir: Optional[Path] = None) -> Op
 
 
 def get_shadow_report(account: str, *, state_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    """Read the current forward comparison report for an account's shadow session."""
+    """Read the current forward comparison report for an account's shadow session (with multi-arm leaderboard)."""
     path = _account_state_path(account, state_dir)
     session = _read_session(path)
+    arms = list_shadow_arms(account, state_dir=state_dir)
+    if not session:
+        if not arms:
+            return None
+        primary = dict(arms[0])
+        primary["arms"] = arms
+        return primary
+    report = _adapter_report_summary(session)
+    if arms:
+        report["arms"] = arms
+    return report
+
+
+def start_shadow_arm(
+    account: str,
+    candidate_version_id: str,
+    *,
+    arm_id: Optional[str] = None,
+    initial_equity: float = 10_000.0,
+    risk_ratio: float = 0.015,
+    candidate_version: Optional[Dict[str, Any]] = None,
+    venue: str = "okx",
+    replace: bool = True,
+    max_total_tokens: int = 500_000,
+    max_cost_usd: float = 5.0,
+    state_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Start or replace one named shadow arm under an account (supports up to MAX_CONCURRENT_SHADOW_ARMS active arms)."""
+    if float(initial_equity) <= 0:
+        raise ValueError("initial_equity must be positive")
+    version = dict(candidate_version) if isinstance(candidate_version, dict) else get_version(candidate_version_id)
+    eff_arm_id = str(arm_id or candidate_version_id or uuid4().hex[:10]).strip()
+    path = _arm_state_path(account, eff_arm_id, state_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_suffix(".lock")
+
+    with file_lock(lock_path):
+        existing = _read_session(path)
+        if existing and existing.get("status") == "active" and not replace:
+            raise ValueError(f"Shadow arm {eff_arm_id!r} is already active; stop it first or pass replace=True")
+        if not (existing and existing.get("status") == "active"):
+            active_arms = [a for a in list_shadow_arms(account, state_dir=state_dir) if a.get("status") == "active"]
+            if len(active_arms) >= MAX_CONCURRENT_SHADOW_ARMS:
+                raise ValueError(f"Account {account!r} reached max concurrent shadow arms ({MAX_CONCURRENT_SHADOW_ARMS})")
+        adapter = SandboxExchangeAdapter(initial_balance=float(initial_equity), margin_mode="cross")
+        now_ms = int(time.time() * 1000)
+        session = {
+            "session_id": uuid4().hex[:16],
+            "arm_id": eff_arm_id,
+            "status": "active",
+            "account_key": str(account),
+            "venue": str(venue),
+            "candidate_version_id": str(candidate_version_id),
+            "candidate_version": version,
+            "initial_equity": float(initial_equity),
+            "risk_ratio": float(risk_ratio),
+            "max_total_tokens": int(max_total_tokens),
+            "max_cost_usd": float(max_cost_usd),
+            "started_at_ms": now_ms,
+            "stopped_at_ms": None,
+            "last_step_at_ms": None,
+            "cycles_evaluated": 0,
+            "symbol_evaluations": 0,
+            "total_divergences": 0,
+            "peak_equity": float(initial_equity),
+            "max_drawdown_pct": 0.0,
+            "live_baseline_equity_start": None,
+            "live_baseline_equity_last": None,
+            "owned_positions": {},
+            "action_counts": {},
+            "divergence_log": [],
+            "equity_curve": [{"ts_ms": now_ms, "equity": float(initial_equity)}],
+            "token_usage": {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
+                "cache_hits": 0,
+                "cache_misses": 0,
+                "budget_halted": False,
+            },
+            "adapter_state": adapter.export_state(),
+        }
+        _atomic_write_json(path, session)
+        rep = _adapter_report_summary(session)
+        rep["arm_id"] = eff_arm_id
+        return rep
+
+
+def stop_shadow_arm(account: str, arm_id: str, *, state_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Stop one named shadow arm for an account."""
+    path = _arm_state_path(account, arm_id, state_dir)
+    if not path.is_file():
+        return None
+    with file_lock(path.with_suffix(".lock")):
+        session = _read_session(path)
+        if not session:
+            return None
+        session["status"] = "stopped"
+        session["stopped_at_ms"] = int(time.time() * 1000)
+        _atomic_write_json(path, session)
+        rep = _adapter_report_summary(session)
+        rep["arm_id"] = str(session.get("arm_id") or arm_id)
+        return rep
+
+
+def get_shadow_arm_report(account: str, arm_id: str, *, state_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Read report for a specific shadow arm."""
+    session = _read_session(_arm_state_path(account, arm_id, state_dir))
     if not session:
         return None
-    return _adapter_report_summary(session)
+    rep = _adapter_report_summary(session)
+    rep["arm_id"] = str(session.get("arm_id") or arm_id)
+    return rep
+
+
+def list_shadow_arms(account: str, *, state_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """List all shadow arms for an account sorted by live alpha then virtual return descending."""
+    arms_dir = _account_arms_dir(account, state_dir)
+    if not arms_dir.is_dir():
+        return []
+    reports: List[Dict[str, Any]] = []
+    for p in sorted(arms_dir.glob("*.json")):
+        session = _read_session(p)
+        if not session:
+            continue
+        rep = _adapter_report_summary(session)
+        rep["arm_id"] = str(session.get("arm_id") or p.stem)
+        reports.append(rep)
+    reports.sort(
+        key=lambda r: (
+            1 if r.get("status") == "active" else 0,
+            float(r.get("alpha_vs_live_pct") if r.get("alpha_vs_live_pct") is not None else r.get("virtual_return_pct") or 0.0),
+        ),
+        reverse=True,
+    )
+    return reports
 
 
 def _live_action_from_cache(live_brain_cache: Optional[Dict[str, Any]], inst_id: str) -> str:
@@ -293,65 +449,33 @@ def _evaluate_shadow_decisions(
     )
 
 
-def step_shadow_for_account(
+def _step_single_session_file(
+    path: Path,
     account: str,
     *,
-    all_factors: List[Dict[str, Any]],
-    live_brain_cache: Optional[Dict[str, Any]] = None,
-    live_equity_usdt: Optional[float] = None,
-    as_of_ms: Optional[int] = None,
-    state_dir: Optional[Path] = None,
-    llm_call_fn: Optional[Callable[..., Any]] = None,
-    warehouse: Optional[MarketReplayWarehouse] = None,
+    factors: List[Dict[str, Any]],
+    candle_snapshot: Dict[str, Dict[str, Any]],
+    specs: Dict[str, Dict[str, Any]],
+    live_brain_cache: Optional[Dict[str, Any]],
+    live_equity_usdt: Optional[float],
+    now_ms: int,
+    llm_call_fn: Optional[Callable[..., Any]],
+    warehouse: MarketReplayWarehouse,
 ) -> Optional[Dict[str, Any]]:
-    """Advance one live cycle for an account's active shadow session in complete isolation."""
-    path = _account_state_path(account, state_dir)
     if not path.is_file():
         return None
     lock_path = path.with_suffix(".lock")
-
     with file_lock(lock_path):
         session = _read_session(path)
         if not session or session.get("status") != "active":
             return None
 
-        now_ms = int(as_of_ms if as_of_ms is not None else time.time() * 1000)
-        factors = [dict(f) for f in (all_factors or []) if isinstance(f, dict) and f.get("instId")]
-        if not factors:
-            return None
-
-        symbols = [str(f["instId"]) for f in factors]
-        specs = _load_replay_instrument_specs(symbols)
         adapter = SandboxExchangeAdapter(
             initial_balance=float(session.get("initial_equity") or 10_000.0),
             instrument_specs=specs or None,
             margin_mode="cross",
         )
         adapter.load_state(session.get("adapter_state") or {})
-
-        candle_snapshot: Dict[str, Dict[str, Any]] = {}
-        for f in factors:
-            iid = str(f["instId"])
-            px = float(f.get("price") or 0.0)
-            if px <= 0:
-                continue
-            name = str(f.get("name") or canonical_base(iid))
-            f["name"] = name
-            hi = float(f.get("high") or f.get("high_15m") or px)
-            lo = float(f.get("low") or f.get("low_15m") or px)
-            op = float(f.get("open") or f.get("open_15m") or px)
-            candle_snapshot[iid] = {
-                "ts_ms": now_ms,
-                "open": op,
-                "high": max(hi, op, px),
-                "low": min(lo, op, px),
-                "close": px,
-                "volume": float(f.get("vol") or f.get("volume") or 0.0),
-                **({"funding_rate": float(f["fundingRate"])} if f.get("fundingRate") is not None else {}),
-            }
-
-        if not candle_snapshot:
-            return None
         adapter.step(candle_snapshot)
 
         version = dict(session.get("candidate_version") or {})
@@ -365,11 +489,10 @@ def step_shadow_for_account(
         base_risk = _default_shadow_risk(len(factors))
         risk, override_ratio = resolve_version_risk_dict(base_risk, version, universe_size=len(factors))
         eff_risk_ratio = float(override_ratio if override_ratio is not None else (session.get("risk_ratio") or 0.015))
-        wh = warehouse or MarketReplayWarehouse(config_path(ROOT).with_name(DEFAULT_DB_PATH.name))
 
         signals, shadow_actions, stage5_fn = _evaluate_shadow_decisions(
             version=version,
-            packages=factors,
+            packages=[dict(f) for f in factors],
             adapter=adapter,
             live=live,
             owned=owned,
@@ -384,7 +507,7 @@ def step_shadow_for_account(
             max_total_tokens=int(session.get("max_total_tokens") or 500_000),
             max_cost_usd=float(session.get("max_cost_usd") or 5.0),
             llm_call_fn=llm_call_fn,
-            warehouse=wh,
+            warehouse=warehouse,
             cadence_ms=cadence_ms,
         )
         cycle_actions: Dict[str, int] = {}
@@ -456,7 +579,7 @@ def step_shadow_for_account(
         _atomic_write_json(path, session)
 
         report = _adapter_report_summary(session)
-        return {
+        out = {
             "session_id": report["session_id"],
             "cycles_evaluated": report["cycles_evaluated"],
             "virtual_equity": report["virtual_equity"],
@@ -464,3 +587,98 @@ def step_shadow_for_account(
             "actions_executed": cycle_actions,
             "diverged_symbols": diverged_syms,
         }
+        if session.get("arm_id"):
+            out["arm_id"] = session["arm_id"]
+        return out
+
+
+def step_shadow_for_account(
+    account: str,
+    *,
+    all_factors: List[Dict[str, Any]],
+    live_brain_cache: Optional[Dict[str, Any]] = None,
+    live_equity_usdt: Optional[float] = None,
+    as_of_ms: Optional[int] = None,
+    state_dir: Optional[Path] = None,
+    llm_call_fn: Optional[Callable[..., Any]] = None,
+    warehouse: Optional[MarketReplayWarehouse] = None,
+) -> Optional[Dict[str, Any]]:
+    """Advance one live cycle for an account's primary shadow session and all active parallel arms."""
+    primary_path = _account_state_path(account, state_dir)
+    arms_dir = _account_arms_dir(account, state_dir)
+    arm_paths = sorted(arms_dir.glob("*.json")) if arms_dir.is_dir() else []
+    if not primary_path.is_file() and not arm_paths:
+        return None
+
+    now_ms = int(as_of_ms if as_of_ms is not None else time.time() * 1000)
+    factors = [dict(f) for f in (all_factors or []) if isinstance(f, dict) and f.get("instId")]
+    if not factors:
+        return None
+
+    candle_snapshot: Dict[str, Dict[str, Any]] = {}
+    for f in factors:
+        iid = str(f["instId"])
+        px = float(f.get("price") or 0.0)
+        if px <= 0:
+            continue
+        f["name"] = str(f.get("name") or canonical_base(iid))
+        hi = float(f.get("high") or f.get("high_15m") or px)
+        lo = float(f.get("low") or f.get("low_15m") or px)
+        op = float(f.get("open") or f.get("open_15m") or px)
+        candle_snapshot[iid] = {
+            "ts_ms": now_ms,
+            "open": op,
+            "high": max(hi, op, px),
+            "low": min(lo, op, px),
+            "close": px,
+            "volume": float(f.get("vol") or f.get("volume") or 0.0),
+            **({"funding_rate": float(f["fundingRate"])} if f.get("fundingRate") is not None else {}),
+        }
+    if not candle_snapshot:
+        return None
+
+    symbols = [str(f["instId"]) for f in factors]
+    specs = _load_replay_instrument_specs(symbols)
+    wh = warehouse or MarketReplayWarehouse(config_path(ROOT).with_name(DEFAULT_DB_PATH.name))
+
+    primary_res = _step_single_session_file(
+        primary_path,
+        account,
+        factors=factors,
+        candle_snapshot=candle_snapshot,
+        specs=specs,
+        live_brain_cache=live_brain_cache,
+        live_equity_usdt=live_equity_usdt,
+        now_ms=now_ms,
+        llm_call_fn=llm_call_fn,
+        warehouse=wh,
+    )
+    arm_results: List[Dict[str, Any]] = []
+    for ap in arm_paths:
+        try:
+            r = _step_single_session_file(
+                ap,
+                account,
+                factors=factors,
+                candle_snapshot=candle_snapshot,
+                specs=specs,
+                live_brain_cache=live_brain_cache,
+                live_equity_usdt=live_equity_usdt,
+                now_ms=now_ms,
+                llm_call_fn=llm_call_fn,
+                warehouse=wh,
+            )
+            if r is not None:
+                arm_results.append(r)
+        except Exception as arm_exc:
+            _logger.warning("Shadow arm step skipped (%s): %s", ap.name, arm_exc)
+
+    if primary_res is not None:
+        if arm_results:
+            primary_res["arms"] = arm_results
+        return primary_res
+    if arm_results:
+        out = dict(arm_results[0])
+        out["arms"] = arm_results
+        return out
+    return None

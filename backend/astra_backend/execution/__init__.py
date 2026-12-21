@@ -12,6 +12,8 @@
 | `cooldowns.py` | 止损冷却读写与状态判定单一事实源 | 路径与时长由调用方传入 |
 | `venue_gate.py` | 交易所入场闸门（同向敞口拒开 / 持仓模式只读体检） | 持仓与模式探针由调用方注入 |
 | `portfolio_risk.py` | 组合联合风险、盯市日内净盈亏与资金费率保本线 | 无（纯函数） |
+| `exit_kernel.py` | Live 与 Sandbox Replay 共用的确定性离场、TP1 保本、时间止损/衰减、4H 吊灯与 AI PM 护栏内核 | 无（纯函数） |
+| `smart_amend.py` | 可控挂单追价改单（`amend_order`）与 L2 盘口深度流动性冲击门禁 | 无（纯函数） |
 """
 from __future__ import annotations
 
@@ -56,6 +58,28 @@ from .cooldowns import (
     is_in_stop_cooldown as is_in_stop_cooldown_impl,
     load_stop_cooldowns as load_stop_cooldowns_impl,
 )
+from .exit_kernel import (
+    CHOP_REGIME_LABELS,
+    DEFAULT_SCALE_OUT_RATIO,
+    DEFAULT_TP1_BE_MIN_PCT,
+    DEFAULT_TP1_BE_LOCK_R,
+    TimeStopEvaluation,
+    ChandelierStepResult,
+    AiPmGuardResult,
+    is_chop_regime,
+    align_stop_price,
+    compute_tp1_breakeven_sl,
+    evaluate_time_stop_and_decay,
+    evaluate_chandelier_4h_step,
+    validate_ai_pm_instruction,
+)
+from .smart_amend import (
+    SmartAmendDecision,
+    L2LiquidityResult,
+    evaluate_smart_amend_candidate,
+    check_l2_liquidity_impact,
+    evaluate_v3_pending_cancels,
+)
 
 __all__ = [
     "calc_ema",
@@ -85,4 +109,22 @@ __all__ = [
     "compute_mtm_daily_drawdown_usdt",
     "funding_drag_pct",
     "funding_aware_breakeven_pct",
+    "CHOP_REGIME_LABELS",
+    "DEFAULT_SCALE_OUT_RATIO",
+    "DEFAULT_TP1_BE_MIN_PCT",
+    "DEFAULT_TP1_BE_LOCK_R",
+    "TimeStopEvaluation",
+    "ChandelierStepResult",
+    "AiPmGuardResult",
+    "is_chop_regime",
+    "align_stop_price",
+    "compute_tp1_breakeven_sl",
+    "evaluate_time_stop_and_decay",
+    "evaluate_chandelier_4h_step",
+    "validate_ai_pm_instruction",
+    "SmartAmendDecision",
+    "L2LiquidityResult",
+    "evaluate_smart_amend_candidate",
+    "check_l2_liquidity_impact",
+    "evaluate_v3_pending_cancels",
 ]

@@ -196,6 +196,65 @@ class RiskReservationManager:
             raise ReservationError(f"release 只接受终态 {sorted(TERMINAL_STATES)}")
         return self.reserve(account_key, intent_id, 0.0, state)
 
+    def release_for_position(
+        self,
+        *,
+        environment: Optional[str] = None,
+        venue: Optional[str] = None,
+        inst_id: str = "",
+        pos_side: str = "",
+        state: str = STATE_CLOSED,
+    ) -> int:
+        """平仓确认后立即释放对应标的/方向的已确认预留，避免预算锁死至 TTL 到期。"""
+        if state not in TERMINAL_STATES:
+            raise ReservationError(f"release_for_position 只接受终态 {sorted(TERMINAL_STATES)}")
+        from astra_backend.exchanges.base import canonical_base
+
+        target_base = canonical_base(inst_id)
+        if not target_base:
+            return 0
+        side_norm = str(pos_side or "").strip().lower()
+        venue_norm = str(venue or "").strip().lower()
+        env_norm = str(environment or "").strip().lower()
+        released_count = 0
+        with self._lock:
+            with self._open() as conn:
+                with write_transaction(conn):
+                    if env_norm:
+                        rows = conn.execute(
+                            "SELECT id, venue, intent_id FROM risk_reservations "
+                            "WHERE released = 0 AND environment = ? AND state IN (?, ?)",
+                            (env_norm, STATE_CONFIRMED, STATE_PENDING_CLEANUP),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            "SELECT id, venue, intent_id FROM risk_reservations "
+                            "WHERE released = 0 AND state IN (?, ?)",
+                            (STATE_CONFIRMED, STATE_PENDING_CLEANUP),
+                        ).fetchall()
+                    match_ids = []
+                    for r in rows:
+                        if venue_norm and str(r["venue"] or "").strip().lower() != venue_norm:
+                            continue
+                        intent_raw = str(r["intent_id"] or "")
+                        intent_inst = intent_raw.split(":", 1)[0]
+                        if canonical_base(intent_inst) != target_base:
+                            continue
+                        if side_norm in ("long", "short"):
+                            intent_upper = intent_raw.upper()
+                            intent_side = "long" if "LONG" in intent_upper else ("short" if "SHORT" in intent_upper else "net")
+                            if intent_side in ("long", "short") and intent_side != side_norm:
+                                continue
+                        match_ids.append(r["id"])
+                    for rid in match_ids:
+                        conn.execute(
+                            "UPDATE risk_reservations SET state = ?, amount_usdt = 0.0, "
+                            "released = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            (state, rid),
+                        )
+                        released_count += 1
+        return released_count
+
     def confirm(self, account_key, intent_id: str) -> dict:
         """成交后将预留状态从 pending 推进为 confirmed（传 0.0 保持原预留额不变，仍占预算至终态）。"""
         return self.reserve(account_key, intent_id, 0.0, STATE_CONFIRMED)
@@ -302,8 +361,7 @@ class RiskReservationManager:
                             orphan_ids.append((r["id"], r["intent_id"]))
                     for rid, _iid in orphan_ids:
                         conn.execute(
-                            "UPDATE risk_reservations SET state = ?, "
-                            "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            "UPDATE risk_reservations SET state = ? WHERE id = ?",
                             (STATE_PENDING_CLEANUP, rid))
                     return {"recovered_active": len(rows) - len(orphan_ids),
                             "orphans_marked": len(orphan_ids),
@@ -350,4 +408,43 @@ def get_manager(db_path: Optional[str] = None,
         if db_path is None:
             _default_manager = mgr
         return mgr
-        return _default_manager
+
+
+def release_closed_position_reservation(
+    inst_id: str,
+    pos_side: str = "",
+    *,
+    venue: Optional[str] = None,
+    environment: Optional[str] = None,
+) -> int:
+    """确认平仓或过期持仓清理后，即时释放对应已确认风险预留。"""
+    try:
+        env_name = environment
+        if not env_name:
+            try:
+                from scripts.okx_runtime import current_environment
+
+                env_name = str(getattr(current_environment(), "mode", None) or "") or None
+            except Exception:
+                env_name = None
+        venue_name = venue
+        if not venue_name:
+            try:
+                from astra_backend.editions import active_venue
+
+                venue_name = active_venue()
+            except Exception:
+                venue_name = None
+        mgr = get_manager()
+        return mgr.release_for_position(
+            environment=env_name,
+            venue=venue_name,
+            inst_id=inst_id,
+            pos_side=pos_side,
+            state=STATE_CLOSED,
+        )
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).warning("Failed to release reservation for closed position %s: %s", inst_id, exc)
+        return 0

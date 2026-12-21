@@ -164,6 +164,7 @@ def build_history_record(*, time_str, policy_version, policy_hash, policy_snapsh
             {
                 "inst": p["name"],
                 "instId": p["instId"],
+                "price": p.get("price"),
                 "gate_blocked": standard_cache[p["instId"]]["decision"].get("gate_blocked", False),
                 "gate_reason": standard_cache[p["instId"]]["decision"].get("gate_reason"),
                 "action": standard_cache[p["instId"]]["decision"]["action"],

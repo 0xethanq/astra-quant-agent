@@ -72,8 +72,21 @@ def _resolve_env(env: OKXEnvironment | None = None) -> OKXEnvironment:
     return selected
 
 
-_ADAPTER_POOL: dict[tuple[str, str, str], BinanceAdapter] = {}
+_ADAPTER_POOL: dict[tuple[str, str, str, str], BinanceAdapter] = {}
 _ADAPTER_POOL_LOCK = __import__("threading").Lock()
+
+
+def clear_adapter_pool() -> None:
+    """Evict cached BinanceAdapter instances on credential or environment rotation."""
+    with _ADAPTER_POOL_LOCK:
+        _ADAPTER_POOL.clear()
+
+
+try:
+    from astra_backend.exchanges.registry import register_clear_hook as _reg_clear_hook
+    _reg_clear_hook(clear_adapter_pool)
+except Exception:
+    _reg_clear_hook = None
 
 
 def _adapter_for(selected: OKXEnvironment) -> BinanceAdapter:
@@ -81,6 +94,7 @@ def _adapter_for(selected: OKXEnvironment) -> BinanceAdapter:
         str(getattr(selected, "mode", "demo") or "demo").strip().lower(),
         str(getattr(selected, "identity", "") or ""),
         str(getattr(selected, "base_url", "") or ""),
+        str(getattr(selected, "fingerprint", "") or ""),
     )
     with _ADAPTER_POOL_LOCK:
         adapter = _ADAPTER_POOL.get(key)

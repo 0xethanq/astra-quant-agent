@@ -36,12 +36,14 @@ def record_cycle(
     tokens_in: int = 0,
     tokens_out: int = 0,
     tokens_cached: int = 0,
+    injected_lesson_ids: Optional[Sequence[str]] = None,
     created_ms: Optional[int] = None,
 ) -> str:
     cid = cycle_id or store.make_cycle_id(account_key, as_of_ms)
     computed_hash, blob = compress_snapshot(snapshot)
     snap_hash = snapshot_hash or computed_hash
     plan_text = plan if isinstance(plan, str) else json_dumps(plan)
+    lessons_json = json_dumps([str(x) for x in injected_lesson_ids if str(x or "").strip()]) if injected_lesson_ids is not None else None
     now_ms = int(created_ms or time.time() * 1000)
 
     with store._lock:
@@ -51,15 +53,16 @@ def record_cycle(
                     cycle_id, account_key, venue, environment, strategy_version_id,
                     strategy_schema, trigger_type, as_of_ms, snapshot_hash, snapshot_blob,
                     model_call_id, prompt_fingerprint, plan_json, macro_assessment,
-                    status, error, latency_ms, tokens_in, tokens_out, tokens_cached, created_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    status, error, latency_ms, tokens_in, tokens_out, tokens_cached,
+                    injected_lesson_ids_json, created_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     cid, str(account_key), str(venue), str(environment),
                     strategy_version_id, strategy_schema, str(trigger_type), int(as_of_ms),
                     snap_hash, blob if snapshot is not None else None,
                     model_call_id, prompt_fingerprint, plan_text, macro_assessment,
                     str(status), error, latency_ms, int(tokens_in or 0),
-                    int(tokens_out or 0), int(tokens_cached or 0), now_ms,
+                    int(tokens_out or 0), int(tokens_cached or 0), lessons_json, now_ms,
                 ),
             )
             conn.commit()
@@ -103,6 +106,8 @@ def get_cycle(
                 if isinstance(ev, dict)
             ]
     out["plan"] = json_loads(out.get("plan_json"))
+    raw_lessons = json_loads(out.get("injected_lesson_ids_json"))
+    out["injected_lesson_ids"] = list(raw_lessons) if isinstance(raw_lessons, list) else []
     return out
 
 
@@ -131,13 +136,19 @@ def list_cycles(
         "SELECT cycle_id, account_key, venue, environment, strategy_version_id, "
         "strategy_schema, trigger_type, as_of_ms, snapshot_hash, model_call_id, "
         "prompt_fingerprint, macro_assessment, status, error, latency_ms, "
-        "tokens_in, tokens_out, tokens_cached, created_ms "
+        "tokens_in, tokens_out, tokens_cached, injected_lesson_ids_json, created_ms "
         f"FROM decision_cycles {where} ORDER BY created_ms DESC LIMIT ?"
     )
     with store._lock:
         with store._open() as conn:
             rows = conn.execute(sql, params).fetchall()
-    return [dict(r) for r in rows]
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        raw_l = json_loads(d.get("injected_lesson_ids_json"))
+        d["injected_lesson_ids"] = list(raw_l) if isinstance(raw_l, list) else []
+        out.append(d)
+    return out
 
 
 def upsert_decision_items(

@@ -195,10 +195,19 @@ def _fetch_okx_single(base: str, timeout: float) -> Optional[Dict[str, Any]]:
 
 def _fetch_okx(symbols: set[str], timeout: float) -> Dict[str, Dict[str, Any]]:
     out: Dict[str, Dict[str, Any]] = {}
-    for base in sorted(symbols):
-        row = _fetch_okx_single(base, timeout)
-        if row:
-            out[base] = row
+    targets = sorted(symbols)
+    if not targets:
+        return out
+    with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+        futs = {pool.submit(_fetch_okx_single, base, timeout): base for base in targets}
+        for fut in as_completed(futs):
+            base = futs[fut]
+            try:
+                row = fut.result()
+                if row:
+                    out[base] = row
+            except Exception as exc:
+                _logger.debug("OKX funding fetch skipped for %s: %s", base, exc)
     return out
 
 
@@ -356,3 +365,21 @@ def load_cross_venue_funding_map(path: str | os.PathLike[str]) -> Dict[str, Dict
         for k, v in symbols.items()
         if canonical_base(k) and isinstance(v, dict)
     }
+
+
+def refresh_cross_venue_funding_snapshot(output_path: Optional[str | os.PathLike[str]] = None) -> Dict[str, Any]:
+    """Collect active instrument pool funding spreads and atomically persist ``cross_venue_funding.json``."""
+    from astra_backend.config import resolve_data_dir
+    from astra_backend.market_data.snapshot_schema import atomic_write_snapshot
+    from scripts.instrument_pool import load_instruments
+
+    instruments = load_instruments() or []
+    syms = [str(it.get("instId") or it.get("name") or "") for it in instruments if isinstance(it, dict)]
+    payload = collect_cross_venue_funding(syms)
+    target = str(output_path) if output_path is not None else str(resolve_data_dir() / "cross_venue_funding.json")
+    atomic_write_snapshot(target, payload)
+    return payload
+
+
+if __name__ == "__main__":
+    refresh_cross_venue_funding_snapshot()

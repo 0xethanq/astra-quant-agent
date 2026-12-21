@@ -168,8 +168,18 @@ def _sync_risk_consumers(rc_mod: Any) -> dict[tuple[Any, str], Any]:
         if hasattr(mod, "MAX_CONCURRENT_POSITIONS") and hasattr(rc_mod, "effective_max_positions"):
             targets = getattr(mod, "TARGET_INSTRUMENTS", None)
             if isinstance(targets, (list, tuple, set)):
+                eff_pos = rc_mod.effective_max_positions(len(targets))
+                if isinstance(eff_pos, (tuple, list)):
+                    max_total = int(eff_pos[0])
+                    max_same = int(eff_pos[1]) if len(eff_pos) > 1 else None
+                else:
+                    max_total = int(eff_pos)
+                    max_same = None
                 saved[(mod, "MAX_CONCURRENT_POSITIONS")] = mod.MAX_CONCURRENT_POSITIONS
-                setattr(mod, "MAX_CONCURRENT_POSITIONS", rc_mod.effective_max_positions(len(targets)))
+                setattr(mod, "MAX_CONCURRENT_POSITIONS", max_total)
+                if max_same is not None and hasattr(mod, "MAX_SAME_DIRECTION_POSITIONS"):
+                    saved[(mod, "MAX_SAME_DIRECTION_POSITIONS")] = mod.MAX_SAME_DIRECTION_POSITIONS
+                    setattr(mod, "MAX_SAME_DIRECTION_POSITIONS", max_same)
     return saved
 
 

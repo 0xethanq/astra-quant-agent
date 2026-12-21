@@ -315,6 +315,11 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             closed, close_detail = close_position_confirmed(inst_id, pos_side, float(position.get("pos", 0) or 0), venue=pos_venue)
             if closed:
                 executed_actions.append(f"[{name}] AI高置信度整仓退出 ({pos_venue.upper()}): {reason}")
+                try:
+                    from astra_backend.risk_reservation import release_closed_position_reservation
+                    release_closed_position_reservation(inst_id, pos_side, venue=pos_venue)
+                except Exception as res_exc:
+                    _logger.warning("Failed to release reservation on AI close %s: %s", inst_id, res_exc)
                 if _is_loss_close:
                     try:
                         from scripts.trader.cycle_orchestrator import resolve_trader_facade

@@ -465,8 +465,20 @@ def compute_instrument_factors(
     except Exception as exc:
         _logger.debug("Structural anchors computation skipped for %s: %s", inst_id, exc)
 
+    # 补齐 event_sentinel / trigger_scanner 所需的 15m/1H 涨跌、结构与历史 BB 宽度序列
+    try:
+        from astra_backend.market_data.snapshot_schema import enrich_trigger_fields
+
+        enrich_trigger_fields(
+            factors,
+            bars_15m=list(reversed(raw_candles_15m)) if raw_candles_15m else None,
+            bars_1h=list(reversed(raw_1h_closed)) if raw_1h_closed else None,
+        )
+    except Exception as exc:
+        _logger.debug("Trigger field enrichment skipped for %s: %s", inst_id, exc)
+
     # 4 态体制分类与复合 alpha 打分（-100~+100）
-    classify_market_regime(factors)
+    classify_market_regime(factors, bb_width_history=factors.get("bb_width_history"))
     score_composite_alpha(factors)
 
 
@@ -538,7 +550,7 @@ def update_factor_library() -> Dict[str, Any]:
                 _qf.assign_cross_sectional_rs_rank(results)
             compute_pool_macro_overlay(results)
             for _inst_f in results:
-                classify_market_regime(_inst_f)
+                classify_market_regime(_inst_f, bb_width_history=_inst_f.get("bb_width_history"))
                 score_composite_alpha(_inst_f)
         except Exception as e:
             _out_log.warning("[Factor Library] Cross-sectional RS rank warning: %s", e)
@@ -549,13 +561,11 @@ def update_factor_library() -> Dict[str, Any]:
         "instruments": results
     }
 
-    # Atomic Write
+    # Atomic Write via mkstemp (eliminates concurrent .tmp collision)
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
-        tmp_file = FACTOR_LIB_CACHE_FILE + ".tmp"
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(snapshot, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_file, FACTOR_LIB_CACHE_FILE)
+        from astra_backend.market_data.snapshot_schema import atomic_write_snapshot
+
+        atomic_write_snapshot(FACTOR_LIB_CACHE_FILE, snapshot)
     except Exception as e:
         _out_log.warning("[Factor Library] Cache write error: %s", e)
 
@@ -563,6 +573,12 @@ def update_factor_library() -> Dict[str, Any]:
 
 if __name__ == "__main__":
     snap = update_factor_library()
+    try:
+        from scripts import market_data_health as _mdh
+
+        _mdh.write_snapshot(path=os.path.join(DATA_DIR, "market_data_health.json"))
+    except Exception as health_exc:
+        _out_log.debug("Factor library market_data_health snapshot skipped: %s", health_exc)
     _out_log.info("✅ Factor Library Engine Snapshot Complete at %s:", snap["time_str"])
     for inst in snap["instruments"]:
         _out_log.info(

@@ -403,7 +403,43 @@ def cancel_expired_or_drifted_limit_orders(
             except (TypeError, ValueError):
                 order_px, cur_px, atr_val = 0.0, 0.0, 0.0
             if order_px > 0 and cur_px > 0 and atr_val > 0 and abs(cur_px - order_px) > drift_mult * atr_val:
-                reason = f"现价偏离挂单超过 {drift_mult:g}x ATR"
+                # Smart amend: when enabled and safe, reprice drifted limit/post_only order toward BBO instead of canceling.
+                _amended_ok = False
+                try:
+                    from astra_backend.config import env_bool, env_int
+                    if env_bool("ASTRA_SMART_AMEND_ENABLED", False) and callable(getattr(okx_rest, "amend_order", None)):
+                        from astra_backend.execution.smart_amend import evaluate_smart_amend_candidate
+                        from scripts.trader.brackets import instrument_price_tick
+
+                        tick_sz = float(instrument_price_tick(inst_id) or 0.0)
+                        reprices_so_far = int(plan.get("smart_amend_count") or 0)
+                        amend_dec = evaluate_smart_amend_candidate(
+                            side=side,
+                            order_px=order_px,
+                            cur_px=cur_px,
+                            bid_px=float(f.get("bid") or f.get("bidPx") or 0.0) or None,
+                            ask_px=float(f.get("ask") or f.get("askPx") or 0.0) or None,
+                            stop_loss_px=float(plan.get("stop_loss") or 0.0),
+                            take_profit_px=float(plan.get("take_profit") or 0.0),
+                            atr_val=atr_val,
+                            tick_size=tick_sz,
+                            reprice_count=reprices_so_far,
+                            max_reprices=env_int("ASTRA_SMART_AMEND_MAX_REPRICES", 2),
+                            max_chase_atr=max(1.2, float(drift_mult) * 1.35),
+                            post_only=(ord_type == "post_only"),
+                        )
+                        if amend_dec.should_amend and amend_dec.new_price > 0:
+                            okx_rest.amend_order(inst_id, ord_id, new_px=amend_dec.new_price)
+                            plan["smart_amend_count"] = reprices_so_far + 1
+                            _amended_ok = True
+                            msg = f"[{inst_id}] 智能追价改单 ({order_px:g}->{amend_dec.new_price:g}, ordId={ord_id}, #{reprices_so_far + 1})"
+                            _out_log.info("[限价单生命周期] %s", msg)
+                            if isinstance(executed_actions, list):
+                                executed_actions.append(msg)
+                except Exception as amend_exc:
+                    _out_log.warning("[限价单生命周期] 智能改单失败回退撤单 instId=%s ordId=%s: %s", inst_id, ord_id, amend_exc)
+                if not _amended_ok:
+                    reason = f"现价偏离挂单超过 {drift_mult:g}x ATR"
 
         if not reason:
             continue

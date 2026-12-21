@@ -28,6 +28,7 @@ def upsert_order_intent(
     inst_id: str,
     side: str,
     order_type: str,
+    intent_kind: str = "entry",
     state: str = "reserving",
     protection_state: str = "pending_fill",
     strategy_version_id: Optional[str] = None,
@@ -50,15 +51,16 @@ def upsert_order_intent(
                 conn.execute(
                     """INSERT INTO order_intents (
                         client_order_id, intent_id, cycle_id, account_key, venue, environment,
-                        strategy_version_id, inst_id, side, pos_side, order_type, venue_order_id,
+                        strategy_version_id, inst_id, side, pos_side, order_type, intent_kind, venue_order_id,
                         planned_px, fill_px, slippage_bps, requested_sz, filled_sz, fee_usdt,
                         state, protection_state, protection_algo_ids_json, created_ms, updated_ms
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(client_order_id) DO UPDATE SET
                         intent_id = COALESCE(NULLIF(excluded.intent_id, ''), order_intents.intent_id),
                         cycle_id = COALESCE(NULLIF(excluded.cycle_id, ''), order_intents.cycle_id),
                         strategy_version_id = COALESCE(excluded.strategy_version_id, order_intents.strategy_version_id),
                         pos_side = COALESCE(excluded.pos_side, order_intents.pos_side),
+                        intent_kind = COALESCE(NULLIF(excluded.intent_kind, ''), order_intents.intent_kind),
                         venue_order_id = COALESCE(order_intents.venue_order_id, excluded.venue_order_id),
                         planned_px = COALESCE(excluded.planned_px, order_intents.planned_px),
                         fill_px = COALESCE(order_intents.fill_px, excluded.fill_px),
@@ -83,7 +85,7 @@ def upsert_order_intent(
                     (
                         str(client_order_id), str(intent_id), str(cycle_id),
                         str(account_key), str(venue), str(environment), strategy_version_id,
-                        str(inst_id), str(side), pos_side, str(order_type), venue_order_id,
+                        str(inst_id), str(side), pos_side, str(order_type), str(intent_kind or "entry"), venue_order_id,
                         planned_px, fill_px, slippage_bps, requested_sz,
                         float(filled_sz or 0.0), float(fee_usdt or 0.0),
                         str(state), str(protection_state), algo_json,
@@ -305,4 +307,55 @@ def update_position_lifecycle(store: Any, position_uid: str, **fields: Any) -> N
 def close_position_lifecycle(store: Any, position_uid: str, **fields: Any) -> None:
     fields["state"] = "closed"
     fields.setdefault("close_ts_ms", int(time.time() * 1000))
+    need_metrics = (
+        fields.get("give_back_r") is None
+        or fields.get("exit_efficiency_pct") is None
+        or fields.get("mfe_r") is None
+        or fields.get("mae_r") is None
+    )
+    if need_metrics:
+        with store._lock:
+            with store._open(readonly=True) as conn:
+                row = conn.execute(
+                    "SELECT pos_side, open_px, initial_sl_px, hwm, lwm, mfe_r, mae_r, open_client_order_id "
+                    "FROM position_lifecycle WHERE position_uid = ?",
+                    (str(position_uid),),
+                ).fetchone()
+                entry_slip = None
+                if row is not None and fields.get("entry_slippage_bps") is None and row["open_client_order_id"]:
+                    oi = conn.execute(
+                        "SELECT slippage_bps FROM order_intents WHERE client_order_id = ?",
+                        (str(row["open_client_order_id"]),),
+                    ).fetchone()
+                    if oi is not None and oi["slippage_bps"] is not None:
+                        entry_slip = float(oi["slippage_bps"])
+        if row is not None:
+            if entry_slip is not None and fields.get("entry_slippage_bps") is None:
+                fields["entry_slippage_bps"] = round(entry_slip, 4)
+            open_px = float(row["open_px"] or 0.0)
+            init_sl = float(row["initial_sl_px"] or 0.0)
+            close_px = float(fields.get("close_px") or 0.0)
+            side = str(row["pos_side"] or "").lower()
+            hwm = fields.get("hwm") if fields.get("hwm") is not None else row["hwm"]
+            lwm = fields.get("lwm") if fields.get("lwm") is not None else row["lwm"]
+            one_r = abs(open_px - init_sl) if (open_px > 0 and init_sl > 0 and abs(open_px - init_sl) > 1e-12) else 0.0
+            mfe_r = fields.get("mfe_r") if fields.get("mfe_r") is not None else row["mfe_r"]
+            mae_r = fields.get("mae_r") if fields.get("mae_r") is not None else row["mae_r"]
+            if one_r > 0 and side in ("long", "short"):
+                if mfe_r is None:
+                    fav = float(hwm) if (side == "long" and hwm is not None) else (float(lwm) if (side == "short" and lwm is not None) else None)
+                    if fav is not None:
+                        mfe_r = round(((fav - open_px) if side == "long" else (open_px - fav)) / one_r, 4)
+                        fields["mfe_r"] = mfe_r
+                if mae_r is None:
+                    adv = float(lwm) if (side == "long" and lwm is not None) else (float(hwm) if (side == "short" and hwm is not None) else None)
+                    if adv is not None:
+                        mae_r = round(((adv - open_px) if side == "long" else (open_px - adv)) / one_r, 4)
+                        fields["mae_r"] = mae_r
+                if close_px > 0:
+                    realized_r = ((close_px - open_px) if side == "long" else (open_px - close_px)) / one_r
+                    if mfe_r is not None and fields.get("give_back_r") is None:
+                        fields["give_back_r"] = round(float(mfe_r) - realized_r, 4)
+                    if mfe_r is not None and float(mfe_r) > 0 and fields.get("exit_efficiency_pct") is None:
+                        fields["exit_efficiency_pct"] = round(realized_r / float(mfe_r) * 100.0, 2)
     update_position_lifecycle(store, position_uid, **fields)

@@ -602,47 +602,72 @@ def execute_batch_ai_brain_cycle(
 
     runtime_context: Dict[str, Any] = {}
     pending_orders_list = fetch_pending_orders_list()
-    pinned_profile = None
-    pinned_override = None
-    if strategy:
-        try:
-            from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
+    _is_v3_or_pure_mode = eff_mode in {"quant_pure", "candidate_portfolio_v3"}
+    if _is_v3_or_pure_mode:
+        if policy_snapshot is not None:
+            runtime_context["policy_snapshot"] = policy_snapshot
+        runtime_context["usdt_available"] = usdt_available
+        runtime_context["active_positions"] = list(active_positions_detail or [])
+        runtime_context["pending_orders"] = list(pending_orders_list or [])
+        runtime_context["as_of_ms"] = int(time.time() * 1000)
+        prompt = ""
+        effective_system_prompt = ""
+        _runner_populate_runtime_context(
+            runtime_context,
+            min_leverage_default=MIN_LEVERAGE,
+            max_leverage_default=MAX_LEVERAGE,
+            min_rr_default=MIN_RISK_REWARD_RATIO,
+            packages=packages,
+            active_positions_detail=active_positions_detail,
+            usdt_available=usdt_available,
+            data_dir=DATA_DIR,
+        )
+    else:
+        pinned_profile = None
+        pinned_override = None
+        if strategy:
+            try:
+                from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
 
-            pinned_profile, pinned_override = resolve_strategy_prompt_profile(strategy)
-        except Exception:
-            pinned_profile = (strategy or {}).get("prompt_snapshot")
-            pinned_override = (strategy or {}).get("prompt_override")
-    prompt = construct_full_market_prompt(
-        packages,
-        pos_summary,
-        positions_context,
-        pending_orders_detail=pending_orders_list,
-        current_time_str=time_str,
-        usdt_available=usdt_available,
-        runtime_context_out=runtime_context,
-        policy_snapshot=policy_snapshot,
-        **({"strategy": strategy} if strategy else {}),
-    )
-    _runner_populate_runtime_context(
-        runtime_context,
-        min_leverage_default=MIN_LEVERAGE,
-        max_leverage_default=MAX_LEVERAGE,
-        min_rr_default=MIN_RISK_REWARD_RATIO,
-    )
-    effective_system_prompt = get_effective_system_prompt(
-        profile=pinned_profile or active_profile(),
-        context=runtime_context,
-        **({"override_text": pinned_override} if pinned_profile is not None and pinned_override is not None else {}),
-    )
+                pinned_profile, pinned_override = resolve_strategy_prompt_profile(strategy)
+            except Exception:
+                pinned_profile = (strategy or {}).get("prompt_snapshot")
+                pinned_override = (strategy or {}).get("prompt_override")
+        prompt = construct_full_market_prompt(
+            packages,
+            pos_summary,
+            positions_context,
+            pending_orders_detail=pending_orders_list,
+            current_time_str=time_str,
+            usdt_available=usdt_available,
+            runtime_context_out=runtime_context,
+            policy_snapshot=policy_snapshot,
+            **({"strategy": strategy} if strategy else {}),
+        )
+        _runner_populate_runtime_context(
+            runtime_context,
+            min_leverage_default=MIN_LEVERAGE,
+            max_leverage_default=MAX_LEVERAGE,
+            min_rr_default=MIN_RISK_REWARD_RATIO,
+            packages=packages,
+            active_positions_detail=active_positions_detail,
+            usdt_available=usdt_available,
+            data_dir=DATA_DIR,
+        )
+        effective_system_prompt = get_effective_system_prompt(
+            profile=pinned_profile or active_profile(),
+            context=runtime_context,
+            **({"override_text": pinned_override} if pinned_profile is not None and pinned_override is not None else {}),
+        )
 
-    write_prompt_snapshot(
-        AI_LAST_PROMPT_FILE=AI_LAST_PROMPT_FILE,
-        _build_effective_prompt_text=_build_effective_prompt_text,
-        effective_system_prompt=effective_system_prompt,
-        os=os,
-        prompt=prompt,
-        time_str=time_str,
-    )
+        write_prompt_snapshot(
+            AI_LAST_PROMPT_FILE=AI_LAST_PROMPT_FILE,
+            _build_effective_prompt_text=_build_effective_prompt_text,
+            effective_system_prompt=effective_system_prompt,
+            os=os,
+            prompt=prompt,
+            time_str=time_str,
+        )
 
     if model_runtime:
         api_format = model_runtime["api_format"]

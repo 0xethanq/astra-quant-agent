@@ -92,6 +92,17 @@ def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_f
     if bs_active:
         return True, bs_reason
 
+    # 1.5 Real-time WebSocket stream black-swan alerts (sandboxed alongside circuit_breaker_file)
+    try:
+        from astra_backend.execution.circuit_breaker import check_ws_stream_alerts
+
+        ws_health_path = os.path.join(os.path.dirname(os.path.abspath(circuit_breaker_file)), "market_stream_health.json")
+        ws_hit, ws_reason = check_ws_stream_alerts(ws_health_path=ws_health_path)
+        if ws_hit:
+            return True, ws_reason
+    except Exception as ws_exc:
+        _logger.debug("WS stream alert check skipped: %s", ws_exc)
+
     # 2. File-based Circuit Breaker Check (shared schema with news harvester)
     if os.path.exists(circuit_breaker_file):
         try:

@@ -108,7 +108,7 @@ def run_strategy_replay(
             else ({} if not _needs_replay_llm(version) else {"model": f"injected-{version['mode']}"})
         )
         with_news = request.news_events == "context" or (request.news_events == "compare" and index == 1)
-        arms.append(fn_run_ver(
+        arm_res = fn_run_ver(
             version,
             request,
             data=data,
@@ -122,7 +122,30 @@ def run_strategy_replay(
             news_event_venue=venue if with_news else "",
             cost_model=eff_cost_model,
             sub_bars_1m=sub_bars_1m,
-        ))
+        )
+        if isinstance(arm_res, dict):
+            arm_rob = arm_res.get("robustness") if isinstance(arm_res.get("robustness"), dict) else {}
+            pb_trades: dict[str, list[dict[str, Any]]] = {}
+            for tr in arm_res.get("trades") or []:
+                if not isinstance(tr, dict) or "net_pnl" not in tr:
+                    continue
+                pb_key = str(tr.get("playbook") or "unspecified").strip()
+                if pb_key:
+                    pb_trades.setdefault(pb_key, []).append(tr)
+            by_pb_rob: dict[str, dict[str, Any]] = {}
+            for pb_key, rows in pb_trades.items():
+                wins = sum(1 for r in rows if float(r.get("net_pnl") or 0.0) > 0)
+                net_sum = round(sum(float(r.get("net_pnl") or 0.0) for r in rows), 4)
+                by_pb_rob[pb_key] = {
+                    "trades": len(rows),
+                    "win_rate_pct": round((wins / len(rows)) * 100.0, 2) if rows else 0.0,
+                    "net_pnl_usdt": net_sum,
+                    "dsr": float(arm_rob["dsr"]) if arm_rob.get("dsr") is not None else None,
+                    "pbo": float(arm_rob["pbo"]) if arm_rob.get("pbo") is not None else None,
+                }
+            if by_pb_rob:
+                arm_res["by_playbook_robustness"] = by_pb_rob
+        arms.append(arm_res)
 
     limitations = build_replay_limitations(
         has_marks=data[2] is not None,

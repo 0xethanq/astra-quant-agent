@@ -1,10 +1,13 @@
 """In-memory order fill, funding settlement, protective trigger, and position close mixin."""
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Optional
 
 from astra_backend.exchanges.base import canonical_base
 from scripts.trader.managed_exit_kernel import evaluate_managed_exit_step
+
+_logger = logging.getLogger(__name__)
 
 
 class _SandboxExecutionMixin:
@@ -104,6 +107,31 @@ class _SandboxExecutionMixin:
         curr_pos = self._positions.get(pos_key)
 
         if not curr_pos:
+            from astra_backend.execution.exit_kernel import DEFAULT_SCALE_OUT_RATIO, is_chop_regime
+
+            init_sl_val = float(order.get("initial_sl_px") or order.get("attached_sl_px") or 0.0)
+            atr_val = float(order.get("atr") or 0.0)
+            tp1_val = float(order.get("tp1_px") or 0.0)
+            exit_pol = str(order.get("exit_policy") or "").strip().lower()
+            if tp1_val <= 0 and order.get("auto_tp1") and atr_val > 0 and exit_pol not in {"chandelier", "range_target"}:
+                try:
+                    from scripts.trader.tp1 import compute_tp1
+
+                    tp1_auto = compute_tp1(
+                        fill_px,
+                        atr_val,
+                        pos_side == "long",
+                        prec=8,
+                        initial_stop_px=init_sl_val or None,
+                        tp2_px=order.get("attached_tp_px"),
+                    )
+                    if tp1_auto and tp1_auto > 0:
+                        tp1_val = float(tp1_auto)
+                except Exception as exc:
+                    _logger.debug("Sandbox auto TP1 computation skipped for %s: %s", base, exc)
+            entry_reg = str(order.get("entry_regime") or "UNKNOWN")
+            raw_is_chop = order.get("is_chop")
+            is_chop_flag = bool(raw_is_chop) if raw_is_chop is not None else is_chop_regime(entry_reg)
             self._positions[pos_key] = {
                 "venue": "sandbox",
                 "exchange": "sandbox",
@@ -127,15 +155,21 @@ class _SandboxExecutionMixin:
                 "funding_paid_usd": 0.0,
                 "peak_favorable_px": fill_px,
                 "scale_out_done": False,
-                "atr_entry": float(order.get("atr") or 0.0),
-                "initial_sl_px": float(order.get("initial_sl_px") or 0.0),
-                "tp1_px": float(order.get("tp1_px") or 0.0),
-                "scale_out_ratio": float(order.get("scale_out_ratio") or 0.35),
+                "reduced_count": 0,
+                "atr_entry": atr_val,
+                "initial_sl_px": init_sl_val,
+                "tp1_px": tp1_val,
+                "scale_out_ratio": float(order.get("scale_out_ratio") or DEFAULT_SCALE_OUT_RATIO),
                 "be_offset_pct": float(order.get("be_offset_pct") or 0.0030),
                 "time_stop_hours": float(order.get("time_stop_hours") or 0.0),
+                "time_stop_band": float(order.get("time_stop_band") or 0.15),
+                "time_stop_mult": float(order.get("time_stop_mult") or 1.0),
+                "time_decay_stop_r": float(order.get("time_decay_stop_r") or 0.55),
                 "max_hold_ms": int(order.get("max_hold_ms") or 0),
-                "entry_regime": str(order.get("entry_regime") or "UNKNOWN"),
+                "entry_regime": entry_reg,
+                "is_chop": is_chop_flag,
                 "playbook": str(order.get("playbook") or "UNKNOWN"),
+                "exit_policy": exit_pol,
             }
         else:
             old_amt = curr_pos["amount"]
@@ -333,7 +367,9 @@ class _SandboxExecutionMixin:
                 continue
 
             if tp1_hit_bar and amt > 0:
-                ratio = max(0.1, min(0.8, float(pos.get("scale_out_ratio") or 0.35)))
+                from astra_backend.execution.exit_kernel import DEFAULT_SCALE_OUT_RATIO, compute_tp1_breakeven_sl
+
+                ratio = max(0.1, min(0.8, float(pos.get("scale_out_ratio") or DEFAULT_SCALE_OUT_RATIO)))
                 close_amt = amt * ratio
                 rem_amt = amt - close_amt
                 if rem_amt > 0:
@@ -341,7 +377,16 @@ class _SandboxExecutionMixin:
                     self._settle_partial_close(pos, close_amt, fill_px, exit_reason="SCALE_OUT_TP1", trigger_px=tp1_px)
                     pos["scale_out_done"] = True
                     be_off = float(pos.get("be_offset_pct") or 0.0030)
-                    be_px = entry_px * (1.0 + be_off) if pos_side == "long" else entry_px * (1.0 - be_off)
+                    spec_d = self._instrument_specs.get(base) if isinstance(getattr(self, "_instrument_specs", None), dict) else None
+                    tick_sz = float((spec_d or {}).get("tickSz") or (spec_d or {}).get("tick_size") or 0.0) if isinstance(spec_d, dict) else 0.0
+                    be_px = compute_tp1_breakeven_sl(
+                        entry_px,
+                        initial_sl,
+                        pos_side == "long",
+                        min_be_pct=be_off,
+                        tick_size=tick_sz,
+                        prec=8,
+                    )
                     if pos_side == "long":
                         active_algo["sl_trigger_px"] = max(float(sl_px or 0.0), be_px)
                     else:
@@ -372,9 +417,14 @@ class _SandboxExecutionMixin:
                 continue
 
             atr_e = float(pos.get("atr_entry") or 0.0)
+            spec_d = self._instrument_specs.get(base) if isinstance(getattr(self, "_instrument_specs", None), dict) else None
+            tick_sz = float((spec_d or {}).get("tickSz") or (spec_d or {}).get("tick_size") or 0.0) if isinstance(spec_d, dict) else 0.0
+            from astra_backend.execution.exit_kernel import align_stop_price, evaluate_time_stop_and_decay, is_chop_regime
+
+            is_chop_pos = bool(pos.get("is_chop")) or is_chop_regime(pos.get("entry_regime"))
+            is_long = pos_side == "long"
             if atr_e > 0:
                 be_off = float(pos.get("be_offset_pct") or 0.0030)
-                is_long = pos_side == "long"
                 if is_long:
                     peak_px = max(float(pos.get("peak_favorable_px") or entry_px), high)
                     peak_profit_px = peak_px - entry_px
@@ -393,14 +443,20 @@ class _SandboxExecutionMixin:
                     peak_price=peak_px,
                     peak_profit_px=peak_profit_px,
                     r_unit=r_unit,
-                    is_chop=bool(pos.get("is_chop", False)),
+                    is_chop=is_chop_pos,
                     chandelier_atr_mult=1.8,
                     tier2_lock_atr_mult=1.0,
                     be_offset_pct=be_off,
                 )
                 if decision.sl_tightened:
-                    active_algo["sl_trigger_px"] = decision.dynamic_floor_sl
-                    sl_px = decision.dynamic_floor_sl
+                    aligned_sl = align_stop_price(decision.dynamic_floor_sl, tick_sz, is_long=is_long, prec=8)
+                    active_algo["sl_trigger_px"] = aligned_sl
+                    sl_px = aligned_sl
+                if decision.exit_action == "FLOOR_EXIT":
+                    active_algo["state"] = "filled"
+                    exit_p = self._protective_fill(base, cur_px, pos_side, stop=True)
+                    to_close.append((pos_key, exit_p, "FLOOR_EXIT", decision.dynamic_floor_sl or cur_px))
+                    continue
                 if decision.exit_action == "MOMENTUM_PULLBACK":
                     active_algo["state"] = "filled"
                     exit_p = self._protective_fill(base, cur_px, pos_side)
@@ -409,12 +465,31 @@ class _SandboxExecutionMixin:
 
             ts_hours = float(pos.get("time_stop_hours") or 0.0)
             opened_ms = int(pos.get("opened_ts_ms") or self.sim_time_ms)
-            if ts_hours > 0 and atr_e > 0 and (self.sim_time_ms - opened_ms) >= ts_hours * 3600 * 1000:
-                cur_move = abs(cur_px - entry_px)
-                if cur_move < atr_e * 0.15:
+            if ts_hours > 0 and atr_e > 0:
+                held_h = max(0.0, (self.sim_time_ms - opened_ms) / 3_600_000.0)
+                ts_eval = evaluate_time_stop_and_decay(
+                    entry_px=entry_px,
+                    cur_px=cur_px,
+                    initial_stop_px=initial_sl,
+                    old_sl_px=float(sl_px or 0.0),
+                    is_long=is_long,
+                    held_hours=held_h,
+                    max_hold_hours=ts_hours,
+                    atr_ref=atr_e,
+                    time_stop_band=float(pos.get("time_stop_band") or 0.15),
+                    is_chop=is_chop_pos,
+                    time_stop_mult=float(pos.get("time_stop_mult") or 1.0),
+                    time_decay_stop_r=float(pos.get("time_decay_stop_r") or 0.55),
+                    tick_size=tick_sz,
+                    prec=8,
+                )
+                if ts_eval.time_stop_due:
                     active_algo["state"] = "filled"
                     exit_p = self._protective_fill(base, cur_px, pos_side)
                     to_close.append((pos_key, exit_p, "TIME_STOP", None))
+                elif ts_eval.tightened_sl is not None:
+                    active_algo["sl_trigger_px"] = ts_eval.tightened_sl
+                    sl_px = ts_eval.tightened_sl
 
         for pos_key, exit_px, reason, trigger_px in to_close:
             self._close_virtual_position(pos_key, exit_px, exit_reason=reason, trigger_px=trigger_px)

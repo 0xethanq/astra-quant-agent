@@ -96,8 +96,7 @@ def _dispatch_v3_and_persist_decisions(
         trace_store = get_trace_store()
         if account_key or venue:
             cm = calibrate_cost_model_from_trace(trace_store, venue=venue, environment=environment)
-            for sym, prof in (cm.by_symbol or {}).items():
-                cost_by_symbol[sym] = (prof.taker_fee_bps + prof.slippage_bps) * 2.0
+            cost_by_symbol = cm.round_trip_cost_bps_by_symbol()
     except Exception as exc:
         _logger.debug("v3 cost model calibration skipped: %s", exc)
 
@@ -118,7 +117,7 @@ def _dispatch_v3_and_persist_decisions(
 
     btc_pkg = next((p for p in (packages or []) if isinstance(p, dict) and str(p.get("instId") or "").startswith("BTC")), {})
     btc_ret_14d = safe_float((btc_pkg.get("features_4h") or {}).get("ret_14d_pct") or btc_pkg.get("ret_14d_pct") or 0.0)
-    veto_mode = str(strategy.get("veto_mode") or "llm").strip().lower()
+    veto_mode = str(strategy.get("veto_mode") or "llm_veto").strip().lower()
     is_deterministic = strategy_mode == "quant_pure" or veto_mode == "deterministic" or execute_llm_request is None
     has_thesis_close = any(
         r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
@@ -158,7 +157,10 @@ def _dispatch_v3_and_persist_decisions(
         veto_user_prompt = veto_user
         council_cfg = council_manager.load_council_config()
         strat_council = strategy.get("council_enabled")
-        use_council = bool(strat_council) if isinstance(strat_council, bool) else bool((council_cfg or {}).get("enabled"))
+        use_council = (
+            veto_mode == "council_veto"
+            or (bool(strat_council) if isinstance(strat_council, bool) else bool((council_cfg or {}).get("enabled")))
+        )
         parsed_veto: Dict[str, Any] = {}
         if use_council:
             t_c0 = time.time()
@@ -390,6 +392,8 @@ def _dispatch_v3_and_persist_decisions(
         "policy_hash": policy_hash,
         "strategy_version": strategy.get("id"),
         "strategy_mode": strategy_mode,
+        "strategy_exit_policy": strategy.get("exit_policy"),
+        "position_handoff": strategy.get("position_handoff") or "adopt_existing",
         "instructions": pos_mgmt_norm,
     }
     atomic_write_json(AI_POSITION_MANAGEMENT_FILE, pos_payload)
@@ -428,9 +432,9 @@ def _dispatch_v3_and_persist_decisions(
     atomic_write_json(AI_DECISION_HISTORY_FILE, ([history_item] + existing_hist)[:50])
 
     try:
-        execute_brain_pending_cancels([])
+        execute_brain_pending_cancels(allocated.get("pending_orders_management") or [])
     except Exception as exc:
-        _logger.debug("v3 pending cancels no-op failed: %s", exc)
+        _logger.debug("v3 pending cancels execution skipped: %s", exc)
     telemetry.finish("success", {"usage": usage_dict} if usage_dict else None, output_chars=len(raw_content))
     _record_cycle_health("ok")
     return standard_cache

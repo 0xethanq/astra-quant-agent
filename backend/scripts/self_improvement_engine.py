@@ -699,16 +699,24 @@ def run_self_evolution(force: bool = False):
     except Exception as exc:
         log_msg(f"Markdown mirror sync skipped: {exc}")
 
-    # Persist asset multipliers to data/asset_multipliers.json so brain trader can consume
-    try:
-        mults_payload = {
-            "timestamp": timestamp_str,
-            "multipliers": asset_mults,
-            "updated_by": "self_improvement_engine",
-        }
-        atomic_write_json(os.path.join(DATA_DIR, "asset_multipliers.json"), mults_payload)
-    except Exception as exc:
-        log_msg(f"Failed to persist asset multipliers: {exc}")
+    # Persist asset multipliers, but preserve existing file on LLM outage or below-threshold guard.
+    _mults_file = os.path.join(DATA_DIR, "asset_multipliers.json")
+    _skip_overwrite_mults = os.path.exists(_mults_file) and (
+        bool(llm_review.get("__llm_error__"))
+        or (_min_evo_trades > 0 and total_trades < _min_evo_trades)
+    )
+    if not _skip_overwrite_mults:
+        try:
+            mults_payload = {
+                "timestamp": timestamp_str,
+                "multipliers": asset_mults,
+                "updated_by": "self_improvement_engine",
+            }
+            atomic_write_json(_mults_file, mults_payload)
+        except Exception as exc:
+            log_msg(f"Failed to persist asset multipliers: {exc}")
+    else:
+        log_msg("🛡️ LLM 降级或样本低于最小门槛，保留现有 asset_multipliers.json 不覆盖")
 
     # Reflect concurrent toggle/rollback even when the model returns NO_CHANGE.
     _, _, long_term_memory = memory_service.read_trading_context(AI_MEMORY_MD_FILE, AI_MEMORY_FILE)
