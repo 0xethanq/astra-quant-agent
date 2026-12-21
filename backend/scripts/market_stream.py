@@ -95,8 +95,9 @@ def stream_url(venue: str, symbol: str, *, symbols: Optional[Sequence[str]] = No
             seen.add(native)
             streams.append(f"{native}@miniTicker")
             streams.append(f"{native}@markPrice@1s")
+            streams.append(f"{native}@depth5@500ms")
         if not streams:
-            streams = ["btcusdt@miniTicker", "btcusdt@markPrice@1s"]
+            streams = ["btcusdt@miniTicker", "btcusdt@markPrice@1s", "btcusdt@depth5@500ms"]
         return f"{base_url}?streams={'/'.join(streams)}"
     return base_url
 
@@ -253,6 +254,15 @@ def parse_frame(venue: str, raw: Any, *, now_ms: Optional[int] = None) -> Dict[s
                 else:
                     tick["sz"] = _num(data.get("q"))
                     out["ticks"].append(tick)
+            elif ev_type == "depthUpdate" or (isinstance(data.get("b"), list) and isinstance(data.get("a"), list)):
+                bids, asks = data.get("b") or [], data.get("a") or []
+                b1 = _num(bids[0][0]) if bids and isinstance(bids[0], (list, tuple)) else None
+                a1 = _num(asks[0][0]) if asks and isinstance(asks[0], (list, tuple)) else None
+                mid = ((b1 + a1) * 0.5) if (b1 is not None and a1 is not None) else (b1 or a1)
+                tick = _tick("binance", sym, mid, kind="books5", exchange_ms=ts_ms, now_ms=now_ms)
+                if tick is not None:
+                    tick.update(bid=b1, ask=a1, bids5=bids[:5], asks5=asks[:5])
+                    out["ticks"].append(tick)
             elif ev_type:
                 out["control"] = f"binance {ev_type}"
             else:
@@ -336,6 +346,11 @@ class TickBuffer:
                     row["bid"] = _num(last.get("bid"))
                 if last.get("ask") is not None:
                     row["ask"] = _num(last.get("ask"))
+                if row.get("bid") and row.get("ask") and row["bid"] > 0:
+                    row["spread_bps"] = round(((row["ask"] - row["bid"]) / row["bid"]) * 10_000.0, 3)
+                if isinstance(last.get("bids5"), list) or isinstance(last.get("asks5"), list):
+                    row["bid_depth_usdt"] = round(sum((_num(lv[0]) or 0.0) * (_num(lv[1]) or 0.0) for lv in (last.get("bids5") or ())[:5] if isinstance(lv, (list, tuple)) and len(lv) >= 2), 2)
+                    row["ask_depth_usdt"] = round(sum((_num(lv[0]) or 0.0) * (_num(lv[1]) or 0.0) for lv in (last.get("asks5") or ())[:5] if isinstance(lv, (list, tuple)) and len(lv) >= 2), 2)
         return out
 
 
@@ -510,15 +525,22 @@ def evaluate_stream_alerts(
         snapshot_keys = list(buffer._ticks.keys())
         by_key = {k: list(buffer._ticks[k]) for k in snapshot_keys}
 
+    try:
+        from astra_backend.exchanges.base import canonical_base as _cbase
+    except Exception:
+        def _cbase(s):
+            return str(s or "").split("-")[0].split("_")[0].upper()
+
     for _k, series in by_key.items():
         if not series:
             continue
         last_t = series[-1]
         sym = str(last_t.get("symbol") or "").upper()
+        base = _cbase(sym)
         last_px = float(last_t.get("price") or 0.0)
         if last_px <= 0:
             continue
-        if any(st in sym for st in ("USDC-", "USDT-", "DAI-")) and abs(last_px - 1.0) >= float(depeg_pct):
+        if base in {"USDC", "USDT", "DAI"} and abs(last_px - 1.0) >= float(depeg_pct):
             alerts.append({
                 "type": "stablecoin_depeg",
                 "symbol": sym,
@@ -526,7 +548,7 @@ def evaluate_stream_alerts(
                 "ts_ms": ts,
                 "detail": f"稳定币 {sym} 偏离锚定价 {last_px:.4f} (>={depeg_pct*100:.2f}%)",
             })
-        if sym.startswith("BTC-"):
+        if base == "BTC":
             cutoff = ts - max(60_000, int(window_ms))
             win_pts = [float(x.get("price") or 0.0) for x in series if int(x.get("local_ms") or ts) >= cutoff and float(x.get("price") or 0.0) > 0]
             if len(win_pts) >= 2:
@@ -596,6 +618,14 @@ def run_stream_sidecar(
     if not sub_symbols:
         sub_symbols = (venue_symbol(v, "BTC-USDT-SWAP"),)
 
+    def _pool_sig() -> float:
+        try:
+            from scripts.instrument_pool import POOL_FILE
+            return os.path.getmtime(str(POOL_FILE)) if os.path.exists(str(POOL_FILE)) else 0.0
+        except Exception:
+            return 0.0
+
+    pool_mtime = _pool_sig() if symbols is None else 0.0
     health = StreamHealth()
     buffer = TickBuffer()
     reconnects = 0
@@ -607,6 +637,11 @@ def run_stream_sidecar(
             break
         if max_reconnects is not None and reconnects > int(max_reconnects):
             break
+        if symbols is None:
+            cur_mtime = _pool_sig()
+            if cur_mtime != pool_mtime:
+                pool_mtime = cur_mtime
+                sub_symbols = tuple(venue_symbol(v, s) for s in _resolve_pool_symbols(v)) or sub_symbols
         url = stream_url(v, sub_symbols[0], symbols=sub_symbols)
         try:
             with connect_factory(url, open_timeout=8, close_timeout=3) as ws:
@@ -617,6 +652,8 @@ def run_stream_sidecar(
                         ws.send(json.dumps(pl))
                 last_flush = 0.0
                 while stop_event is None or not stop_event.is_set():
+                    if symbols is None and _pool_sig() != pool_mtime:
+                        break
                     try:
                         raw = ws.recv(timeout=recv_timeout_s)
                     except TimeoutError as exc:

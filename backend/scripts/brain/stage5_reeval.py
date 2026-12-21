@@ -198,6 +198,20 @@ def run_stage5_reversal_reeval(
             mark_reversal_watches_done(watch_path, watched_ids)
         return {}
 
+    _strat_mode = str((strategy or {}).get("mode") or "").strip().lower() if isinstance(strategy, dict) else ""
+    if _strat_mode in {"candidate_portfolio_v3", "quant_pure"}:
+        return _run_stage5_v3_reeval(
+            watched_ids=watched_ids,
+            sub_packages=sub_packages,
+            active_positions=list(active_positions or ()),
+            usdt_available=usdt_available,
+            strategy=strategy,
+            strategy_mode=_strat_mode,
+            cycle_id=cycle_id,
+            watch_path=watch_path,
+            llm_request_fn=llm_request_fn,
+        )
+
     snap = build_canonical_market_snapshot(
         packages=sub_packages,
         active_positions=list(active_positions or ()),
@@ -314,6 +328,113 @@ def run_stage5_reversal_reeval(
         out[iid] = {
             "decision": dec_copy,
             "thought_process": {"stage5_reeval": True, "macro": norm.get("macro_assessment", "")},
+            "timestamp": now_ts,
+        }
+    return out
+
+
+def _run_stage5_v3_reeval(
+    *,
+    watched_ids: List[str],
+    sub_packages: List[Dict[str, Any]],
+    active_positions: List[Dict[str, Any]],
+    usdt_available: float,
+    strategy: Dict[str, Any],
+    strategy_mode: str,
+    cycle_id: str,
+    watch_path: Optional[str],
+    llm_request_fn: Optional[Callable[[List[Dict[str, str]], Optional[Dict[str, Any]]], str]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Run deterministic V3 / quant_pure Stage-5 post-close re-evaluation without forcing V2 LLM."""
+    try:
+        from astra_backend.playbook_registry import effective_playbook_policy
+        from astra_backend.risk_config import effective_risk_config
+        from astra_backend.strategy_workbench_risk import resolve_version_risk_dict
+        from scripts.brain.portfolio_allocator import allocate_portfolio_v3
+        from scripts.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+        from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
+        from scripts.trader.sizing import resolve_account_equity_usdt
+
+        now_ms = int(time.time() * 1000)
+        now_ts = now_ms // 1000
+        base_risk = effective_risk_config()
+        risk, _risk_ratio_override = resolve_version_risk_dict(
+            base_risk, strategy, universe_size=max(1, len(sub_packages))
+        )
+        pb_policy = effective_playbook_policy(strategy)
+        bundle = evaluate_rule_pool_bundle(
+            sub_packages,
+            rules=strategy.get("rules"),
+            min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
+            max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
+            entry_policy=str(strategy.get("entry_policy") or "original"),
+            as_of_ms=now_ms,
+            include_range_repricing=bool(strategy.get("include_range_repricing")),
+            allow_experimental=bool(strategy.get("allow_experimental_playbooks")),
+            open_positions=list(active_positions or ()),
+            playbook_policy=pb_policy,
+        )
+        veto_mode = str(strategy.get("veto_mode") or "llm_veto").strip().lower()
+        veto_reviews: Optional[Dict[str, Any]] = None
+        if strategy_mode == "candidate_portfolio_v3" and veto_mode != "deterministic" and bundle.candidates:
+            v_sys, v_usr = build_v3_veto_prompts(
+                bundle.candidates, bundle.reevals, sub_packages, {}, 0.0, str(now_ts)
+            )
+            caller = llm_request_fn or _default_llm_call
+            raw_v = caller([{"role": "system", "content": v_sys}, {"role": "user", "content": v_usr}], strategy)
+            parsed_raw = json.loads(_strip_json(raw_v)) if isinstance(raw_v, str) else (raw_v if isinstance(raw_v, dict) else {})
+            parsed_v = parse_v3_veto_response(parsed_raw, bundle.candidates, fail_closed=True)
+            veto_reviews = dict(parsed_v.get("veto_reviews") or {})
+
+        eq = resolve_account_equity_usdt(float(usdt_available or 0.0), all_factors=sub_packages)
+        specs = {str(p.get("instId") or ""): p for p in sub_packages if isinstance(p, dict) and p.get("instId")}
+        allocated = allocate_portfolio_v3(
+            bundle=bundle,
+            packages=sub_packages,
+            live_positions=list(active_positions or ()),
+            pending_orders=[],
+            equity_usdt=eq,
+            free_margin_usdt=float(usdt_available or 0.0),
+            risk=risk,
+            playbook_policy=pb_policy,
+            veto_reviews=veto_reviews,
+            strategy_mode=strategy_mode,
+            instrument_specs=specs,
+            timestamp_ms=now_ms,
+        )
+    except Exception as exc:
+        from astra_backend.logging_setup import get_stdout_logger
+
+        get_stdout_logger(__name__).warning("[Stage 5 V3 Re-eval] warn skipped: %s", exc)
+        if watch_path:
+            mark_reversal_watches_done(watch_path, watched_ids)
+        return {}
+
+    if watch_path:
+        mark_reversal_watches_done(watch_path, watched_ids)
+
+    decisions = allocated.get("decisions") if isinstance(allocated.get("decisions"), dict) else {}
+    out: Dict[str, Dict[str, Any]] = {}
+    for iid in watched_ids:
+        dec = decisions.get(iid)
+        if not isinstance(dec, dict):
+            continue
+        act = str(dec.get("action") or "WAIT").upper()
+        if act not in ("BUY_LONG", "SELL_SHORT"):
+            continue
+        dec_copy = dict(dec)
+        dec_copy["schema_version"] = strategy_mode
+        dec_copy["strategy_mode"] = strategy_mode
+        dec_copy["stage5_reeval"] = True
+        if cycle_id:
+            dec_copy["cycle_id"] = cycle_id
+        dec_copy["strategy_version"] = strategy.get("id")
+        dec_copy["strategy_exit_policy"] = strategy.get("exit_policy")
+        if strategy.get("position_handoff"):
+            dec_copy["position_handoff"] = strategy.get("position_handoff")
+        out[iid] = {
+            "decision": dec_copy,
+            "thought_process": {"stage5_reeval": True, "macro": str(allocated.get("macro_assessment") or "")},
             "timestamp": now_ts,
         }
     return out

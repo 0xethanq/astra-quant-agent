@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -160,8 +161,9 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
             _logger.debug("Pre-close posSide detection skipped for %s: %s", inst_id, exc)
 
     close_exc: Optional[Exception] = None
+    bucket = int(time.time() // 60)
+    ord_cl_id = "CL" + hashlib.sha256(f"{target_venue}|{inst_id}|{close_pos_side}|{bucket}".encode("utf-8")).hexdigest()[:14]
     try:
-        ord_cl_id = f"O{int(time.time() * 1000)}"
         try:
             okx_rest.close_position(inst_id, close_pos_side, td_mode="cross", auto_cxl=True, cl_ord_id=ord_cl_id)
         except TypeError:
@@ -172,6 +174,29 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
         if not is_ambiguous_transport_error(exc):
             return False, f"close command failed: {exc}"
         close_exc = exc
+
+    try:
+        from astra_backend.trace_store import get_trace_store
+
+        env_info = current_environment()
+        get_trace_store().upsert_order_intent(
+            client_order_id=ord_cl_id,
+            intent_id=f"close_{ord_cl_id}",
+            cycle_id="",
+            account_key=str(getattr(env_info, "identity", "") or "default"),
+            venue=target_venue,
+            environment=str(getattr(env_info, "mode", "") or "live"),
+            inst_id=inst_id,
+            side="sell" if str(pos_side).lower() == "long" else "buy",
+            pos_side=close_pos_side,
+            order_type="market_close",
+            intent_kind="close",
+            requested_sz=abs(float(before_size or 0.0)),
+            state="ambiguous" if close_exc is not None else "submitted",
+            protection_state="not_applicable",
+        )
+    except Exception as trace_exc:
+        _logger.debug("Close order_intent trace skipped for %s: %s", inst_id, trace_exc)
 
     saw_successful_query = False
     last_remaining = abs(float(before_size or 0.0))

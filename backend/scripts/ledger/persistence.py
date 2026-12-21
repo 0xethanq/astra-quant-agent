@@ -232,7 +232,7 @@ def reconcile_orphan_trace_lifecycles(
                 if account_key:
                     open_rows = tconn.execute(
                         "SELECT position_uid, inst_id, pos_side, open_ts_ms FROM position_lifecycle "
-                        "WHERE venue = ? AND environment = ? AND account_key = ? AND state = 'open'",
+                        "WHERE venue = ? AND environment = ? AND account_key IN (?, 'default') AND state = 'open'",
                         (venue, env_mode, account_key),
                     ).fetchall()
                 else:
@@ -279,13 +279,30 @@ def reconcile_orphan_trace_lifecycles(
             matched_trade = best_match
             if matched_trade is not None:
                 mt, mc_ms = matched_trade
+                def _opt_float(val: Any) -> float | None:
+                    if val is None or isinstance(val, bool):
+                        return None
+                    try:
+                        f = float(val)
+                        return None if f != f else f
+                    except (TypeError, ValueError):
+                        return None
+
                 ts_store.close_position_lifecycle(
                     str(orow["position_uid"]),
                     close_ts_ms=mc_ms,
-                    close_px=float(mt.get("close_px") or 0.0) or None,
+                    close_px=_opt_float(mt.get("close_px")) or None,
                     close_cause=str(mt.get("exit_cause") or "exchange_closed"),
                     close_reason=str(mt.get("exit_reason") or "exchange_closed"),
-                    net_pnl=float(mt.get("net_pnl") if mt.get("net_pnl") is not None else (mt.get("pnl") or 0.0)),
+                    gross_pnl=_opt_float(mt.get("gross_pnl")),
+                    open_fee=_opt_float(mt.get("open_fee")),
+                    close_fee=_opt_float(mt.get("close_fee")),
+                    funding_fee=_opt_float(mt.get("funding_fee")),
+                    net_pnl=_opt_float(mt.get("net_pnl") if mt.get("net_pnl") is not None else mt.get("pnl")),
+                    mfe_r=_opt_float(mt.get("mfe_r")),
+                    mae_r=_opt_float(mt.get("mae_r")),
+                    give_back_r=_opt_float(mt.get("give_back_r")),
+                    exit_efficiency_pct=_opt_float(mt.get("exit_efficiency_pct")),
                 )
             else:
                 ts_store.close_position_lifecycle(

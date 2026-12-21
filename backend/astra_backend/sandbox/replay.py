@@ -182,15 +182,21 @@ def dispatch_sandbox_signals(
             atr=sig.get("atr", 0.0),
             initial_sl_px=float(sl_px) if sl_px else 0.0,
             tp1_px=float(sig.get("tp1_px") or 0.0),
-            scale_out_ratio=float(sig.get("scale_out_ratio") or 0.35),
+            scale_out_ratio=float(sig.get("scale_out_ratio") or 0.50),
             be_offset_pct=float(sig.get("be_offset_pct") or 0.0030),
             time_stop_hours=float(sig.get("time_stop_hours") or 0.0),
+            time_stop_band=float(sig.get("time_stop_band") or 0.15),
+            time_stop_mult=float(sig.get("time_stop_mult") or 1.0),
+            time_decay_stop_r=float(sig.get("time_decay_stop_r") or 0.55),
             attached_tp_px=float(tp_px) if tp_px else None,
             attached_sl_px=float(sl_px) if sl_px else None,
             expires_at_ms=sig.get("expires_at_ms"),
             max_hold_ms=sig.get("max_hold_ms"),
             entry_regime=sig.get("entry_regime"),
+            is_chop=sig.get("is_chop"),
             playbook=sig.get("playbook"),
+            exit_policy=sig.get("exit_policy"),
+            auto_tp1=bool(sig.get("auto_tp1", False)),
         )
         action_key = "STAGE5_REEVAL_ENTRY" if entries_only else "ENTRY_ORDER"
         action_counts[action_key] = action_counts.get(action_key, 0) + 1

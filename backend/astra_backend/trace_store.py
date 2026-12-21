@@ -23,6 +23,7 @@ from astra_backend.trace import decision_repo, order_intent_repo, query_repo
 from astra_backend.trace.schema import (
     DDL as _DDL,
     ORDER_RECONCILE_STATES,
+    apply_schema_migrations,
     default_trace_db_path,
 )
 
@@ -51,6 +52,7 @@ class TraceStore:
         with self._lock:
             with self._open() as conn:
                 conn.executescript(_DDL)
+                apply_schema_migrations(conn)
                 conn.commit()
 
     @staticmethod

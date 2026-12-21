@@ -29,8 +29,10 @@ _SHORT_WORDS = ("做空", "空头", "高空", "抛压", "反弹空", "卖出", "
 #: 离场机制词 → 机制标签（与 `close_evidence._EXIT_CAUSE_LABELS` 同口径）。
 _EXIT_WORDS = {
     "硬止损": "hard_stop", "保护失效": "protection_fail", "时间止损": "time_stop",
-    "阶梯锁利": "ratchet_lock", "移动止盈": "momentum_tp", "分批止盈": "scale_out",
-    "保本": "breakeven", "主动退出": "ai_close",
+    "阶梯锁利": "ratchet_lock", "阶梯减险": "risk_cut", "吊灯追踪": "chandelier_trail",
+    "4H吊灯": "chandelier_trail", "结构失效": "structure_invalidation",
+    "箱体回归止盈": "range_target", "移动止盈": "momentum_tp",
+    "分批止盈": "scale_out", "保本": "breakeven", "主动退出": "ai_close",
 }
 
 _SIDE_ALIASES = {"多": "long", "空": "short", "long": "long", "short": "short"}
@@ -251,7 +253,8 @@ def decide_archive(item, scored) -> Tuple[bool, str]:
 
 
 def refresh_lesson_health(lessons, *, closed_trades,
-                          min_sample: int = MIN_HEALTH_SAMPLE) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+                          min_sample: int = MIN_HEALTH_SAMPLE,
+                          trace_store: Any = None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """重算全部心法健康度并给出归档决定（**纯函数**，不写盘）。
 
     返回 `(新列表, 变更明细)`。变更明细每条含
@@ -271,6 +274,30 @@ def refresh_lesson_health(lessons, *, closed_trades,
         scored = score_lesson_against_trades(
             fresh.get("rule_text"), closed_trades=closed_trades, min_sample=min_sample,
             created_at=fresh.get("created_at"))
+        if trace_store is not None and fresh.get("id"):
+            try:
+                from astra_backend.evolution.causal_lessons import evaluate_causal_lesson_impact
+
+                causal = evaluate_causal_lesson_impact(
+                    str(fresh["id"]),
+                    trace_store=trace_store,
+                    min_samples_per_arm=max(3, int(min_sample) // 2),
+                )
+                fresh["causal_impact"] = causal
+                if causal.get("sufficient_evidence") and causal.get("expectancy_delta_r") is not None:
+                    wr_t = float((causal.get("treated") or {}).get("win_rate_pct") or 50.0)
+                    delta_r = float(causal["expectancy_delta_r"])
+                    causal_score = round(max(0.0, min(100.0, 50.0 + (wr_t - 50.0) * 0.4 + delta_r * 20.0)), 1)
+                    t_n = int((causal.get("treated") or {}).get("sample_size") or 0)
+                    scored = {
+                        "health_score": causal_score,
+                        "raw_score": causal_score,
+                        "sample_size": t_n,
+                        "basis": f"causal_trace(treated={t_n},delta_r={delta_r:+.3f}R)",
+                        "effective_ttl_days": 21 if (t_n >= 10 and causal_score >= 75.0) else (4 if causal_score < 58.0 else 10),
+                    }
+            except Exception:
+                fresh.setdefault("causal_impact", None)
         if scored:
             old_health = _num(fresh.get("health_score"))
             fresh["health_score"] = scored["health_score"]

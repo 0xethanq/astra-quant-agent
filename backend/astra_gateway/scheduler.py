@@ -49,6 +49,7 @@ JOBS = (
     JobSpec("protection_watchdog", "protection_watchdog.py", 30, 25),
     JobSpec("event_sentinel", "event_sentinel.py", 60, 50),
     JobSpec("factor_library", "factor_library.py", 60, 55),
+    JobSpec("cross_venue_funding", "factors/cross_venue_funding.py", 5 * 60, 60, offset_seconds=90),
     JobSpec("news", "news_sentiment_harvester.py", 10 * 60, 300, offset_seconds=180),
     JobSpec("news_chain_verification", "news/event_sources.py", 60, 30),
     JobSpec("history_ingest", "backtest/ingest_history.py", 6 * 60 * 60, 300, offset_seconds=240,

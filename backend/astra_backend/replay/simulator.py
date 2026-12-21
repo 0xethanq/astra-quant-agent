@@ -49,7 +49,7 @@ def _run_version(
     cost_model: Optional[ExecutionCostModel] = None,
     sub_bars_1m: Optional[dict[str, list[list[Any]]]] = None,
 ) -> dict:
-    from scripts.brain.portfolio_v2 import (
+    from astra_backend.brain.portfolio_v2 import (
         PORTFOLIO_PLAN_V2_JSON_SCHEMA,
         PORTFOLIO_V2_SCHEMA_VERSION,
         build_v2_system_addendum,
@@ -174,16 +174,73 @@ def _run_version(
                 ):
                     adapter.cancel_order(symbol, order_id=order["order_id"])
                     decisions["range_pending_cancelled"] += 1
+            # Evaluate scenario exits (range target / 15m invalidation / range time stop) on open positions
+            from scripts.trader.scenario_exit import scenario_exit_reason
+
+            for base, position in list(live.items()):
+                entry_plan = owned.get(base) or {}
+                scen = entry_plan.get("scenario_exit")
+                if not isinstance(scen, dict):
+                    continue
+                symbol = str(position.get("instId") or f"{base}-USDT-SWAP")
+                is_long = str(position.get("side") or "long").lower() == "long"
+                entry_px = float(position.get("entry_price") or 0.0)
+                mark_px = float(position.get("mark_price") or entry_px)
+                fav_move = (mark_px - entry_px) if is_long else (entry_px - mark_px)
+                tr_proxy = {
+                    "scenario_exit": scen,
+                    "entryTs": float(position.get("opened_ts_ms") or timestamp) / 1000.0,
+                    "entryPx": entry_px,
+                    "initialStopPx": float(position.get("initial_sl_px") or 0.0),
+                    "takeProfitPx": float(entry_plan.get("range_target") or 0.0),
+                }
+                bars_slice = minutes.get(symbol, ())[max(0, row_idx - 2) : row_idx + 1]
+                scen_reason = scenario_exit_reason(
+                    tr_proxy, bars_slice, is_long=is_long, now_ms=as_of, mark=mark_px, favorable_move=fav_move
+                )
+                if scen_reason:
+                    close_fn = getattr(adapter, "fast_close_position", None)
+                    if callable(close_fn):
+                        close_fn(symbol, pos_side=position["side"], exit_reason=f"SCENARIO_EXIT:{scen_reason}")
+                        live.pop(base, None)
+                        decisions["scenario_exits"] = int(decisions.get("scenario_exits") or 0) + 1
         if version.get("exit_policy") == "chandelier":
+            from astra_backend.execution.exit_kernel import evaluate_chandelier_4h_step
+
+            list_prot_fn = getattr(adapter, "list_protective_orders", None)
+            prot_map: dict[tuple[str, str], float] = {}
+            if callable(list_prot_fn):
+                for leg in list_prot_fn():
+                    if leg.get("state") == "live" and leg.get("sl_trigger_px"):
+                        prot_map[(leg["base"], leg["pos_side"])] = float(leg["sl_trigger_px"])
             for base, position in live.items():
                 if base not in owned or "distance" not in owned[base] or owned[base]["distance"] <= 0:
                     continue
                 plan = owned[base]
-                price = position["mark_price"]
-                long = position["side"] == "long"
-                plan["watermark"] = max(plan["watermark"], price) if long else min(plan["watermark"], price)
-                stop = (plan["watermark"] - plan["distance"]) if long else (plan["watermark"] + plan["distance"])
-                adapter.tighten_stop(base, position["side"], stop)
+                price = float(position["mark_price"])
+                is_long = position["side"] == "long"
+                cur_candle = getattr(adapter, "_current_candles", {}).get(base) or {}
+                extreme_px = float(cur_candle.get("high" if is_long else "low") or price)
+                atr_4h_est = float(plan.get("atr_4h") or (float(plan["distance"]) / max(0.5, float(plan.get("trail_mult") or 3.0))))
+                trail_mult = float(plan.get("trail_mult") or 3.0)
+                old_sl = float(prot_map.get((base, position["side"])) or position.get("initial_sl_px") or 0.0)
+                spec_d = (getattr(adapter, "_instrument_specs", None) or {}).get(base)
+                tick_sz = float((spec_d or {}).get("tickSz") or (spec_d or {}).get("tick_size") or 0.0) if isinstance(spec_d, dict) else 0.0
+                ch_step = evaluate_chandelier_4h_step(
+                    is_long=is_long,
+                    cur_px=price,
+                    watermark_px=float(plan.get("watermark") or price),
+                    old_sl_px=old_sl,
+                    atr_4h=atr_4h_est,
+                    trail_mult=trail_mult,
+                    min_step_atr_frac=0.05,
+                    tick_size=tick_sz,
+                    prec=8,
+                    intrabar_extreme_px=extreme_px,
+                )
+                plan["watermark"] = ch_step.new_watermark
+                if ch_step.sl_tightened:
+                    adapter.tighten_stop(base, position["side"], ch_step.new_sl)
         if as_of % cadence_ms:
             return []
 
@@ -201,8 +258,8 @@ def _run_version(
 
         if is_v3:
             from astra_backend.playbook_registry import effective_playbook_policy
-            from scripts.brain.portfolio_allocator import allocate_portfolio_v3
-            from scripts.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+            from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
+            from astra_backend.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
             from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
 
             list_prot = getattr(adapter, "list_protective_orders", None)
@@ -217,13 +274,10 @@ def _run_version(
                 live, owned, pkg_by_inst, stops,
             )
             cost_bps_by_symbol = (
-                {
-                    sym: (prof.taker_fee_bps + prof.slippage_bps) * 2.0
-                    for sym, prof in (cost_model.by_symbol or {}).items()
-                }
-                if cost_model is not None and getattr(cost_model, "by_symbol", None)
+                cost_model.round_trip_cost_bps_by_symbol()
+                if cost_model is not None and hasattr(cost_model, "round_trip_cost_bps_by_symbol")
                 else None
-            )
+            ) or None
             playbook_policy = effective_playbook_policy(version)
             bundle = evaluate_rule_pool_bundle(
                 packages,

@@ -401,8 +401,8 @@ def amend_algo_sl(
     def _align_px_val(raw_px: Any, kind: str) -> float:
         px_val = float(raw_px)
         if align_protection_price is not None and tick > 0 and leg_pside in {"long", "short"}:
-            round_up = (leg_pside == "long") if kind == "tp" else (leg_pside == "short")
-            return float(align_protection_price(px_val, tick, is_long=round_up))
+            # Long: round UP (SL never widens, TP never tightens); Short: round DOWN.
+            return float(align_protection_price(px_val, tick, is_long=(leg_pside == "long")))
         return px_val
 
     new_sl_id = sl_id

@@ -644,7 +644,10 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
         )
     )
 
-    with _execution_lock():
+    with _execution_lock() as _phase0_lock_ok:
+        if not _phase0_lock_ok:
+            emit_decision_outcome("skipped", "exec_lock_timeout")
+            return None
         _preflight = preflight_reconcile_and_housekeeping(
             WORKSPACE_DIR=WORKSPACE_DIR, _run_captured=_run_captured, clean_stale_open_orders=clean_stale_open_orders,
             current_environment=current_environment, datetime=datetime, load_trackers=load_trackers,

@@ -570,7 +570,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
 
     response_format: Dict[str, Any] = {"type": "json_object"}
     if portfolio_v2:
-        from scripts.brain.portfolio_v2 import PORTFOLIO_PLAN_V2_JSON_SCHEMA, build_v2_system_addendum
+        from astra_backend.brain.portfolio_v2 import PORTFOLIO_PLAN_V2_JSON_SCHEMA, build_v2_system_addendum
 
         if "PortfolioPlanV2 多体制与风险预算契约" not in cio_system_prompt:
             cio_system_prompt += build_v2_system_addendum()

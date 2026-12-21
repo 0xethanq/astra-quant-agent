@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS decision_cycles (
     tokens_in INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
     tokens_cached INTEGER NOT NULL DEFAULT 0,
+    injected_lesson_ids_json TEXT,
     created_ms INTEGER NOT NULL
 );
 
@@ -139,6 +140,7 @@ CREATE TABLE IF NOT EXISTS order_intents (
     side TEXT NOT NULL,
     pos_side TEXT,
     order_type TEXT NOT NULL,
+    intent_kind TEXT NOT NULL DEFAULT 'entry',
     venue_order_id TEXT,
     planned_px REAL,
     fill_px REAL,
@@ -214,7 +216,7 @@ CREATE INDEX IF NOT EXISTS idx_position_lifecycle_version
 """
 
 ORDER_INTENT_UPDATABLE = frozenset({
-    "venue_order_id", "planned_px", "fill_px", "slippage_bps",
+    "intent_kind", "venue_order_id", "planned_px", "fill_px", "slippage_bps",
     "requested_sz", "filled_sz", "fee_usdt", "state",
     "protection_state", "protection_algo_ids_json", "updated_ms",
 })
@@ -239,7 +241,7 @@ CYCLE_COLS = (
     "cycle_id, account_key, venue, environment, strategy_version_id, strategy_schema, "
     "trigger_type, as_of_ms, snapshot_hash, snapshot_blob, model_call_id, "
     "prompt_fingerprint, plan_json, macro_assessment, status, error, latency_ms, "
-    "tokens_in, tokens_out, tokens_cached, created_ms"
+    "tokens_in, tokens_out, tokens_cached, injected_lesson_ids_json, created_ms"
 )
 ITEM_COLS = (
     "intent_id, cycle_id, item_kind, inst_id, action, rank, setup_type, regime_label, "
@@ -250,7 +252,7 @@ ITEM_COLS = (
 )
 INTENT_COLS = (
     "client_order_id, intent_id, cycle_id, account_key, venue, environment, "
-    "strategy_version_id, inst_id, side, pos_side, order_type, venue_order_id, "
+    "strategy_version_id, inst_id, side, pos_side, order_type, intent_kind, venue_order_id, "
     "planned_px, fill_px, slippage_bps, requested_sz, filled_sz, fee_usdt, "
     "state, protection_state, protection_algo_ids_json, created_ms, updated_ms"
 )
@@ -265,3 +267,33 @@ POSITION_COLS = (
     "funding_fee, net_pnl, mfe_r, mae_r, give_back_r, exit_efficiency_pct, "
     "entry_slippage_bps, exit_slippage_bps, state"
 )
+
+_STATIC_MIGRATIONS = (
+    (
+        "decision_cycles",
+        "injected_lesson_ids_json",
+        "ALTER TABLE decision_cycles ADD COLUMN injected_lesson_ids_json TEXT",
+    ),
+    (
+        "order_intents",
+        "intent_kind",
+        "ALTER TABLE order_intents ADD COLUMN intent_kind TEXT NOT NULL DEFAULT 'entry'",
+    ),
+)
+
+_PRAGMA_TABLE_INFO = {
+    "decision_cycles": "PRAGMA table_info(decision_cycles)",
+    "order_intents": "PRAGMA table_info(order_intents)",
+}
+
+
+def apply_schema_migrations(conn: Any) -> None:
+    """Idempotently add backward-compatible TraceStore 2.0 columns to legacy SQLite DBs."""
+    cols_cache: dict[str, set[str]] = {}
+    for table, col_name, alter_sql in _STATIC_MIGRATIONS:
+        if table not in cols_cache:
+            pragma_sql = _PRAGMA_TABLE_INFO[table]
+            cols_cache[table] = {str(r[1]) for r in conn.execute(pragma_sql).fetchall()}
+        if col_name not in cols_cache[table]:
+            conn.execute(alter_sql)
+            cols_cache[table].add(col_name)

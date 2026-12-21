@@ -125,9 +125,24 @@ def adapter_environment(venue: str) -> str:
     return env_profiles.legacy_environment_for(str(venue or "").strip().lower())
 
 
+_CLEAR_HOOKS: list = []
+
+
+def register_clear_hook(hook) -> None:
+    """Register an external adapter cache clearer invoked by ``clear_instances()``."""
+    if callable(hook) and hook not in _CLEAR_HOOKS:
+        _CLEAR_HOOKS.append(hook)
+
+
 def clear_instances() -> None:
     """档位/凭证热切换后丢弃全部 AccountKey 缓存实例，下次 get_adapter 重建。"""
     _INSTANCES.clear()
+    for hook in list(_CLEAR_HOOKS):
+        try:
+            hook()
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).debug("Adapter clear hook failed: %s", exc)
 
 
 def venue_credentials(venue: str, environment: Optional[str] = None) -> Tuple[str, str]:

@@ -160,9 +160,16 @@ def compute_council_seat_performance(data_dir: Optional[Path | str] = None) -> D
             with open(history_file, "r", encoding="utf-8") as fh:
                 hist_cycles = json.load(fh)
             if isinstance(hist_cycles, list):
-                for c_idx in range(len(hist_cycles) - 1):
-                    cur_c = hist_cycles[c_idx]
-                    nxt_c = hist_cycles[c_idx + 1]
+                # Production ai_brain_history.json is newest-first (descending ISO time); normalize to oldest-first.
+                ordered_cycles = list(hist_cycles)
+                if len(ordered_cycles) >= 2 and isinstance(ordered_cycles[0], dict) and isinstance(ordered_cycles[-1], dict):
+                    t_first = str(ordered_cycles[0].get("time") or "").strip()
+                    t_last = str(ordered_cycles[-1].get("time") or "").strip()
+                    if t_first and t_last and t_first > t_last:
+                        ordered_cycles.reverse()
+                for c_idx in range(len(ordered_cycles) - 1):
+                    cur_c = ordered_cycles[c_idx]
+                    nxt_c = ordered_cycles[c_idx + 1]
                     if not isinstance(cur_c, dict) or not isinstance(nxt_c, dict):
                         continue
                     tr = (cur_c.get("council_transcript") or {})

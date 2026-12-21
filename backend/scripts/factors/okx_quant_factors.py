@@ -143,7 +143,7 @@ def _disk_cache_path() -> str:
 
 
 def _load_disk_cache_locked() -> None:
-    """必须在 `_CACHE_LOCK` 内调用：仅当磁盘文件更新时合并未过期条目。"""
+    """必须在 `_CACHE_LOCK` 内调用：通过文件锁安全合并未过期跨进程条目。"""
     global _DISK_CACHE_SIG
     if not _disk_cache_enabled():
         return
@@ -156,57 +156,33 @@ def _load_disk_cache_locked() -> None:
     if sig == _DISK_CACHE_SIG:
         return
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-    except Exception:
+        from astra_backend.market_data.rubik_cache import load_ttl_cache_locked
+
+        loaded = load_ttl_cache_locked(path, max_ttl=_DISK_CACHE_MAX_TTL)
+    except Exception as exc:
+        _logger.debug("Locked disk cache load fallback for %s: %s", path, exc)
         return
-    if not isinstance(raw, dict):
-        return
-    now = time.time()
-    for key, entry in raw.items():
-        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-            continue
-        try:
-            ts = float(entry[0])
-        except (TypeError, ValueError) as exc:
-            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
-            continue
-        if now - ts > _DISK_CACHE_MAX_TTL or ts > now + 60.0:
-            continue
-        k_str = str(key)
+    for k_str, (ts, val) in loaded.items():
         cur = _CACHE.get(k_str)
         if cur is None or ts > float(cur[0]):
-            _CACHE[k_str] = (ts, entry[1])
+            _CACHE[k_str] = (ts, val)
     _DISK_CACHE_SIG = sig
 
 
 def _save_disk_cache_locked() -> None:
-    """必须在 `_CACHE_LOCK` 内调用：原子写回持久 TTL 缓存，不触碰 `backend/data/`。"""
+    """必须在 `_CACHE_LOCK` 内调用：跨进程文件锁合并并原子写回持久 TTL 缓存。"""
     global _DISK_CACHE_SIG
     if not _disk_cache_enabled():
         return
     path = _disk_cache_path()
-    now = time.time()
-    payload: Dict[str, List[Any]] = {}
-    for k, (ts, val) in list(_CACHE.items()):
-        if now - ts <= _DISK_CACHE_MAX_TTL:
-            payload[k] = [ts, val]
-    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
-        parent = os.path.dirname(path)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
-        os.replace(tmp, path)
-        st = os.stat(path)
-        _DISK_CACHE_SIG = (int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))), int(st.st_size))
-    except Exception:
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except OSError as exc:
-            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+        from astra_backend.market_data.rubik_cache import merge_and_save_ttl_cache_locked
+
+        if merge_and_save_ttl_cache_locked(path, dict(_CACHE), max_ttl=_DISK_CACHE_MAX_TTL):
+            st = os.stat(path)
+            _DISK_CACHE_SIG = (int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))), int(st.st_size))
+    except Exception as exc:
+        _logger.debug("Locked disk cache save skipped for %s: %s", path, exc)
 
 
 def _cache_get(key: str, ttl: float) -> Any:
@@ -314,6 +290,15 @@ def _throttle_rubik(path: str) -> None:
     interval = _RUBIK_MIN_INTERVAL
     if interval <= 0:
         return
+    if _disk_cache_enabled():
+        try:
+            from astra_backend.market_data.rubik_cache import acquire_cross_process_rate_slot
+
+            slot_file = os.path.join(tempfile.gettempdir(), "astra_okx_rubik_rate_slot.json")
+            acquire_cross_process_rate_slot(slot_file, min_interval_s=interval)
+            return
+        except Exception as exc:
+            _logger.debug("Cross-process Rubik slot fallback to in-process throttle: %s", exc)
     with _RUBIK_LOCK:
         now = time.time()
         if _RUBIK_NEXT_SLOT[0] == 0.0 and _RUBIK_LAST_AT[0] > 0.0:

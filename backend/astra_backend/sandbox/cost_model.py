@@ -54,16 +54,32 @@ class ExecutionCostProfile:
     raw_median_slippage_bps: Optional[float] = None
     source: str = "default"  # "default" | "calibrated"
 
+    @property
+    def maker_fee_bps(self) -> float:
+        return float(self.maker_fee) * 10_000.0
+
+    @property
+    def taker_fee_bps(self) -> float:
+        return float(self.taker_fee) * 10_000.0
+
+    @property
+    def slippage_bps(self) -> float:
+        return float(self.slippage) * 10_000.0
+
+    @property
+    def stop_slippage_bps(self) -> float:
+        return float(self.stop_slippage) * 10_000.0
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "maker_fee": round(self.maker_fee, 6),
             "taker_fee": round(self.taker_fee, 6),
             "slippage": round(self.slippage, 6),
             "stop_slippage": round(self.stop_slippage, 6),
-            "maker_fee_bps": round(self.maker_fee * 10_000.0, 2),
-            "taker_fee_bps": round(self.taker_fee * 10_000.0, 2),
-            "slippage_bps": round(self.slippage * 10_000.0, 2),
-            "stop_slippage_bps": round(self.stop_slippage * 10_000.0, 2),
+            "maker_fee_bps": round(self.maker_fee_bps, 2),
+            "taker_fee_bps": round(self.taker_fee_bps, 2),
+            "slippage_bps": round(self.slippage_bps, 2),
+            "stop_slippage_bps": round(self.stop_slippage_bps, 2),
             "sample_count": int(self.sample_count),
             "favorable_fill_count": int(self.favorable_fill_count),
             "raw_median_slippage_bps": self.raw_median_slippage_bps,
@@ -80,6 +96,18 @@ class ExecutionCostModel:
     source: str = "default"  # "default" | "calibrated" | "mixed"
     min_samples_per_symbol: int = DEFAULT_MIN_SAMPLES
     total_samples: int = 0
+
+    @property
+    def by_symbol(self) -> Dict[str, ExecutionCostProfile]:
+        """Backward-compatible alias for ``per_symbol``."""
+        return self.per_symbol
+
+    def round_trip_cost_bps_by_symbol(self) -> Dict[str, float]:
+        """Return round-trip calibrated cost in bps ``(taker_fee_bps + slippage_bps) * 2`` per symbol."""
+        return {
+            sym: round((prof.taker_fee_bps + prof.slippage_bps) * 2.0, 4)
+            for sym, prof in (self.per_symbol or {}).items()
+        }
 
     def for_symbol(self, symbol: str) -> ExecutionCostProfile:
         base = canonical_base(symbol)

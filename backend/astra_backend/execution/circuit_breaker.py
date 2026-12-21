@@ -208,6 +208,13 @@ def is_circuit_breaker_active(
     if bs_active:
         return True, bs_reason
 
+    try:
+        ws_hit, ws_reason = check_ws_stream_alerts(ws_health_path=CIRCUIT_BREAKER_FILE.parent / "market_stream_health.json")
+        if ws_hit:
+            return True, ws_reason
+    except Exception as ws_exc:
+        _logger.debug("WS stream alert check skipped: %s", ws_exc)
+
     if CIRCUIT_BREAKER_FILE.exists():
         try:
             with open(CIRCUIT_BREAKER_FILE, "r", encoding="utf-8") as f:
@@ -220,7 +227,8 @@ def is_circuit_breaker_active(
             return True, f"熔断状态文件损坏，安全暂停开仓: {e}"
 
     today_pnl = 0.0
-    _loss_cap = effective_daily_loss_limit(usdt_available)
+    _equity_for_cap = _resolve_circuit_equity_usdt(usdt_available, open_positions=open_positions)
+    _loss_cap = effective_daily_loss_limit(_equity_for_cap)
     if LEDGER_JSON_FILE.exists():
         # 日亏损熔断仅基于台账当日盈亏，不因同步状态失败停用开仓
         try:
@@ -251,9 +259,39 @@ def is_circuit_breaker_active(
     return False, ""
 
 
-def check_ws_stream_alerts(max_age_seconds: float = 180.0) -> Tuple[bool, str]:
+def _resolve_circuit_equity_usdt(usdt_available: Optional[float], open_positions: Optional[list] = None) -> Optional[float]:
+    """Use cached total equity (or available + open position margin) for daily loss cap."""
+    avail = max(0.0, float(usdt_available or 0.0)) if usdt_available is not None else 0.0
+    try:
+        from scripts import okx_rest as _okx_rest
+
+        snap = _okx_rest.last_balance_equity() if hasattr(_okx_rest, "last_balance_equity") else None
+        if isinstance(snap, dict):
+            eq = float(snap.get("total_eq") or snap.get("usdt_eq") or 0.0)
+            if eq > 0:
+                return max(eq, avail)
+    except Exception as exc:
+        _logger.debug("Cached balance equity unavailable for circuit_breaker: %s", exc)
+    open_margin = 0.0
+    for p in open_positions or ():
+        if not isinstance(p, dict):
+            continue
+        try:
+            m_val = float(p.get("margin") or p.get("imr") or 0.0)
+        except (TypeError, ValueError):
+            m_val = 0.0
+        if m_val > 0:
+            open_margin += m_val
+    return (avail + open_margin) if (usdt_available is not None or open_margin > 0) else None
+
+
+def check_ws_stream_alerts(
+    max_age_seconds: float = 180.0,
+    *,
+    ws_health_path: Optional[Path | str] = None,
+) -> Tuple[bool, str]:
     """检查常驻 WS 行情旁车的实时告警（稳定币脱锚 / BTC 闪崩）。"""
-    ws_path = DATA_DIR / "market_stream_health.json"
+    ws_path = Path(ws_health_path) if ws_health_path is not None else (DATA_DIR / "market_stream_health.json")
     if not ws_path.exists():
         return False, ""
     try:
@@ -304,7 +342,7 @@ def is_mtm_circuit_breaker_active(
                 today_realized = ledger_daily_closed_pnl(ledger, _mode, today_str)
             from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
             today_mtm = compute_mtm_daily_drawdown_usdt(today_realized, open_positions, accrued_funding_usdt=accrued_funding_usdt)
-            _loss_cap = effective_daily_loss_limit(usdt_available)
+            _loss_cap = effective_daily_loss_limit(_resolve_circuit_equity_usdt(usdt_available, open_positions=open_positions))
             if today_mtm < -_loss_cap:
                 return True, f"今日盯市累计回撤 ({today_mtm:.2f}U) 触及单日风控限额 ({_loss_cap}U)"
         except Exception as e:

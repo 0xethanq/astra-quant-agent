@@ -129,14 +129,51 @@ def evaluate_feature_graduation(
             eff = {}
 
     if closed_trades is None:
-        raw_trades = _load_json(base_dir / "closed_trades_history.json", [])
-        trades = [t for t in raw_trades if isinstance(t, dict)] if isinstance(raw_trades, list) else []
+        trades = []
+        raw_ledger = _load_json(base_dir / "trading_ledger.json", [])
+        if isinstance(raw_ledger, list):
+            trades = [
+                t for t in raw_ledger
+                if isinstance(t, dict) and str(t.get("status") or "closed").lower() == "closed"
+            ]
+        if not trades and (data_dir is None or base_dir.resolve() == Path(DATA_DIR).resolve()):
+            try:
+                from astra_backend.trace_store import get_trace_store
+
+                trace_rows = get_trace_store().query_closed_positions(limit=500)
+                if isinstance(trace_rows, list) and trace_rows:
+                    trades = [t for t in trace_rows if isinstance(t, dict)]
+            except Exception:
+                trades = []
+        if not trades:
+            raw_trades = _load_json(base_dir / "closed_trades_history.json", [])
+            trades = [t for t in raw_trades if isinstance(t, dict)] if isinstance(raw_trades, list) else []
     else:
         trades = [t for t in closed_trades if isinstance(t, dict)]
 
     if shadow_report is None:
-        raw_shadow = _load_json(base_dir / "shadow_runner_state.json", {})
-        shadow = raw_shadow if isinstance(raw_shadow, dict) else {}
+        shadow = {}
+        if data_dir is None or base_dir.resolve() == Path(DATA_DIR).resolve():
+            try:
+                from astra_backend.shadow_runner import get_shadow_report
+                from astra_backend.strategy_workbench import account_key as _grad_acct_key
+
+                live_shadow = get_shadow_report(_grad_acct_key())
+                if isinstance(live_shadow, dict) and live_shadow:
+                    shadow = live_shadow
+            except Exception:
+                shadow = {}
+        if not shadow:
+            runs_dir = base_dir / "shadow_runs"
+            if runs_dir.is_dir():
+                for cand_file in sorted(runs_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+                    cand_data = _load_json(cand_file, {})
+                    if isinstance(cand_data, dict) and cand_data:
+                        shadow = cand_data
+                        break
+        if not shadow:
+            raw_shadow = _load_json(base_dir / "shadow_runner_state.json", {})
+            shadow = raw_shadow if isinstance(raw_shadow, dict) else {}
     else:
         shadow = dict(shadow_report)
 

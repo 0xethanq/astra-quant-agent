@@ -126,6 +126,9 @@ def fetch_universe_and_manage_positions(*,
                             _logger.warning("Failed to close stale trace lifecycle for %s: %s", _tr_inst, trace_exc)
                 except Exception as ev_exc:
                     _logger.warning("Failed to append stale close evidence for %s: %s", _tr_inst, ev_exc)
+                if _tr_inst:
+                    from astra_backend.risk_reservation import release_closed_position_reservation
+                    release_closed_position_reservation(_tr_inst, _tr_side)
                 try:
                     _tr_ep = float(tr.get("entryPx") or 0.0)
                     _tr_cur = _px_by_inst.get(_tr_inst, 0.0)
@@ -164,36 +167,17 @@ def fetch_universe_and_manage_positions(*,
             _outcome = manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, executed_actions)
             _closed, _exit_cause = (_outcome if isinstance(_outcome, tuple) and len(_outcome) == 2
                                     else (False, ""))
-            _removed = [k for k in _keys_before if k not in trackers]
-            if _closed and len(_removed) == 1:
-                _tr_closed = _trackers_before.get(_removed[0]) or {}
-                _ev_closed = build_close_evidence(
-                    tracker=_tr_closed,
-                    position_key=_removed[0],
-                    exit_cause=_exit_cause,
-                    closed_at=timestamp_full,
+            if _closed:
+                from scripts.trader.close_evidence import finalize_mechanical_position_close
+                finalize_mechanical_position_close(
+                    factor_row=f, curr_pos=curr_pos, trackers=trackers,
+                    keys_before=_keys_before, trackers_before=_trackers_before,
+                    exit_cause=_exit_cause, timestamp_full=timestamp_full,
+                    build_close_evidence_fn=build_close_evidence,
+                    append_close_evidence_fn=append_close_evidence,
                 )
-                append_close_evidence(_ev_closed)
-                if isinstance(_tr_closed, dict) and _tr_closed.get("position_uid"):
-                    try:
-                        from astra_backend.trace_store import get_trace_store
-                        _ev_cd = _ev_closed if isinstance(_ev_closed, dict) else {}
-                        get_trace_store().close_position_lifecycle(
-                            _tr_closed["position_uid"],
-                            close_cause=str(_ev_cd.get("exit_cause") or _exit_cause or "closed"),
-                            close_reason=str(_exit_cause or _ev_cd.get("exit_cause_raw") or ""),
-                            close_px=float(f.get("price") or 0.0) or None,
-                            net_pnl=(float(curr_pos.get("upl"))
-                                     if isinstance(curr_pos, dict) and curr_pos.get("upl") is not None
-                                     else None),
-                            mfe_r=_ev_cd.get("mfe_r"),
-                            mae_r=_ev_cd.get("mae_r"),
-                            hwm=_tr_closed.get("highWaterMark"),
-                            lwm=_tr_closed.get("lowWaterMark"),
-                            exit_slippage_bps=_ev_cd.get("exit_slippage_bps"),
-                        )
-                    except Exception as trace_exc:
-                        _logger.warning("Failed to close trace lifecycle on position exit: %s", trace_exc)
+            elif isinstance(f, dict):
+                f.pop("_active_tracker_ref", None)
     save_trackers(trackers)
     # ⚠️ 不返回 `f`：原文段后对 `f` 的那次读（`f.write(log_entry)`）是
     # `with open(LOG_FILE) as f` **自己绑定的文件句柄**，与标的字典无关

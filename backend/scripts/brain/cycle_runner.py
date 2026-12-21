@@ -1,8 +1,12 @@
 """Batch cycle package assembly, runtime-context hydration, and pending order management helpers for ``ai_brain_trader.py``."""
 from __future__ import annotations
 
+import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+_logger = logging.getLogger(__name__)
 
 
 def pending_order_margin_usdt_impl(o: Dict[str, Any], target_instruments: List[Dict[str, Any]]) -> Optional[float]:
@@ -248,8 +252,12 @@ def populate_runtime_context(
     min_leverage_default: Any,
     max_leverage_default: Any,
     min_rr_default: Any,
+    packages: Optional[List[Dict[str, Any]]] = None,
+    active_positions_detail: Optional[List[Dict[str, Any]]] = None,
+    usdt_available: Optional[float] = None,
+    data_dir: Optional[str] = None,
 ) -> None:
-    """Fill account_key, venue, environment, and clamped leverage/R:R bounds into ``runtime_context``."""
+    """Fill account_key, venue, environment, equity, stops, cooldowns, and leverage/R:R bounds."""
     try:
         from astra_backend.strategy_workbench import account_key as _wb_account_key
 
@@ -280,5 +288,93 @@ def populate_runtime_context(
             "min_net_rr",
             round(min(1.2, max(1.0, float(_rc.MIN_RISK_REWARD_RATIO or min_rr_default or 1.2))), 2),
         )
+        cooldown_sec = int(getattr(_rc, "STOP_LOSS_COOLDOWN_SECONDS", 3600) or 3600)
     except Exception:
         runtime_context.setdefault("min_net_rr", 1.2)
+        cooldown_sec = 3600
+
+    # 1. Populate true account equity (totalEq or free margin + open position margin)
+    if usdt_available is not None and not runtime_context.get("equity_usdt"):
+        try:
+            from scripts.trader.sizing import resolve_account_equity_usdt
+
+            factor_rows = list(packages or [])
+            if active_positions_detail and not any(isinstance(f, dict) and isinstance(f.get("position"), dict) for f in factor_rows):
+                factor_rows = [{"position": p} for p in active_positions_detail if isinstance(p, dict)]
+            eq_val = resolve_account_equity_usdt(float(usdt_available), all_factors=factor_rows)
+            if eq_val > 0:
+                runtime_context["equity_usdt"] = eq_val
+                runtime_context.setdefault("equity", eq_val)
+        except Exception as eq_exc:
+            _logger.debug("populate_runtime_context equity fallback: %s", eq_exc)
+
+    # 2. Populate live stops_by_key: {(canonical_base, side): stop_loss_px}
+    if "stops_by_key" not in runtime_context:
+        stops_by_key: Dict[Tuple[str, str], float] = {}
+        try:
+            from astra_backend.exchanges.base import canonical_base as _cbase
+        except Exception:
+            def _cbase(s):
+                return str(s or "").split("-")[0].split("_")[0].upper()
+
+        for pos in active_positions_detail or ():
+            if not isinstance(pos, dict):
+                continue
+            iid = str(pos.get("instId") or "")
+            base = _cbase(iid)
+            side = str(pos.get("side") or pos.get("posSide") or "").strip().lower()
+            if side not in ("long", "short"):
+                try:
+                    side = "short" if float(pos.get("pos") or 0.0) < 0 else "long"
+                except (TypeError, ValueError):
+                    side = "long"
+            try:
+                sl = float(pos.get("trailingStopPx") or pos.get("initialStopPx") or pos.get("slTriggerPx") or 0.0)
+            except (TypeError, ValueError):
+                sl = 0.0
+            if base and sl > 0:
+                stops_by_key[(base, side)] = sl
+
+        if data_dir:
+            tracker_path = os.path.join(str(data_dir), "position_trackers.json")
+            if os.path.exists(tracker_path):
+                try:
+                    import json as _json
+
+                    with open(tracker_path, "r", encoding="utf-8") as fh:
+                        t_data = _json.load(fh)
+                    if isinstance(t_data, dict):
+                        for t_key, tr in t_data.items():
+                            if not isinstance(tr, dict):
+                                continue
+                            iid = str(tr.get("instId") or str(t_key).rsplit("_", 1)[0])
+                            side = str(tr.get("side") or str(t_key).rsplit("_", 1)[-1]).strip().lower()
+                            base = _cbase(iid)
+                            try:
+                                sl = float(tr.get("trailingStopPx") or tr.get("initialStopPx") or 0.0)
+                            except (TypeError, ValueError):
+                                sl = 0.0
+                            if base and side in ("long", "short") and sl > 0:
+                                stops_by_key.setdefault((base, side), sl)
+                except Exception as tr_exc:
+                    _logger.debug("populate_runtime_context trackers read skipped: %s", tr_exc)
+        runtime_context["stops_by_key"] = stops_by_key
+
+    # 3. Populate cooldown_inst_sides: {(inst_id, side)} from stop_cooldown.json
+    if "cooldown_inst_sides" not in runtime_context and data_dir and packages:
+        cd_set: set[Tuple[str, str]] = set()
+        cooldown_file = os.path.join(str(data_dir), "stop_cooldown.json")
+        try:
+            from astra_backend.execution.cooldowns import is_in_stop_cooldown
+
+            env_name = str(runtime_context.get("environment") or "") or None
+            for pkg in packages:
+                if not isinstance(pkg, dict) or not pkg.get("instId"):
+                    continue
+                iid = str(pkg["instId"])
+                for side in ("long", "short"):
+                    if is_in_stop_cooldown(iid, side, cooldown_file, cooldown_sec, environment=env_name):
+                        cd_set.add((iid, side))
+        except Exception as cd_exc:
+            _logger.debug("populate_runtime_context cooldown check skipped: %s", cd_exc)
+        runtime_context["cooldown_inst_sides"] = cd_set

@@ -339,19 +339,22 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             if initial_stop > 0:
                 t["initialStopPx"] = initial_stop
     range_exit = fixed_range_exit(t)
+    f["_active_tracker_ref"] = (pos_key, t)
     if not t.get("position_uid"):
         try:
             from astra_backend.trace_store import get_trace_store
-            _env_mode = "unknown"
+            _env_mode, _env_identity = "unknown", ""
             try:
                 from scripts.okx_runtime import current_environment as _pos_cur_env
-                _env_mode = str(getattr(_pos_cur_env(), "mode", None) or "unknown")
+                _cur_env_obj = _pos_cur_env()
+                _env_mode = str(getattr(_cur_env_obj, "mode", None) or "unknown")
+                _env_identity = str(getattr(_cur_env_obj, "identity", None) or "")
             except Exception as exc:
                 _logger.warning("Failed to resolve current_environment for position trace %s: %s", inst_id, exc)
             _open_ts_raw = float(t.get("entryTs") or now_ts)
             _open_ts_ms = int(_open_ts_raw * 1000) if _open_ts_raw < 1e12 else int(_open_ts_raw)
             _uid = get_trace_store().open_or_resolve_position(
-                account_key=str(_entry_plan.get("account") or curr_pos.get("account_key") or "default"),
+                account_key=str(_entry_plan.get("account") or curr_pos.get("account_key") or _env_identity or "default"),
                 venue=pos_venue,
                 environment=_env_mode,
                 inst_id=inst_id,

@@ -69,7 +69,13 @@ def finalize_accepted_order(
 
     if status:
         detail = str(first_row.get("protectionError") or "")
-        if confirm_filled_protection and target_venue == "okx" and ord_type in {"market", "ioc", "post_only", "limit"}:
+        _has_order_details = callable(getattr(okx_rest, "order_details", None))
+        if (
+            confirm_filled_protection
+            and _has_order_details
+            and bool(target_venue)
+            and ord_type in {"market", "ioc", "post_only", "limit"}
+        ):
             try:
                 result = okx_rest.order_details(inst_id, str(order_id))
                 if isinstance(result, dict):
@@ -122,6 +128,11 @@ def finalize_accepted_order(
         "account": getattr(env, "identity", ""),
         "stop_loss": effective_sl,
         "take_profit": effective_tp,
+        **(
+            {"needs_fill_protection_watch": True}
+            if str(status or "") == "pending_fill" and filled <= 0
+            else {}
+        ),
     }
     if want_lever > 0:
         plan.setdefault("leverage", want_lever)

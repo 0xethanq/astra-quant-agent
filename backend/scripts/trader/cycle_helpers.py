@@ -118,11 +118,14 @@ def archive_snapshot_and_shadow_eval(
         try:
             from astra_backend.shadow_runner import step_shadow_for_account
             from astra_backend.strategy_workbench import account_key
+            from scripts.trader.sizing import resolve_account_equity_usdt
 
+            _live_eq = resolve_account_equity_usdt(0.0, all_factors=factors_list)
             shadow_step = step_shadow_for_account(
                 account_key(),
                 all_factors=factors_list,
                 live_brain_cache=cache,
+                live_equity_usdt=_live_eq if _live_eq > 0 else None,
                 as_of_ms=ts_ms,
             )
             if shadow_step is not None:

@@ -135,7 +135,7 @@ def _replay_expected_intents(
         or "positions_management" in plan
     )
     if is_v2 and packages:
-        from scripts.brain.portfolio_v2 import validate_and_normalize_portfolio_plan_v2
+        from astra_backend.brain.portfolio_v2 import validate_and_normalize_portfolio_plan_v2
 
         usdt_avail = _sf(
             snapshot.get("usdt_available")
@@ -238,7 +238,7 @@ def _replay_v3_expected_intents(
     """Deterministically re-evaluate candidate_portfolio_v3 / quant_pure intent expectations."""
     from astra_backend.playbook_registry import effective_playbook_policy
     from astra_backend.strategy_workbench import get_version
-    from scripts.brain.portfolio_allocator import build_v3_candidate_decisions
+    from astra_backend.brain.portfolio_allocator import build_v3_candidate_decisions
 
     packages = _extract_packages(snapshot)
     if not packages:
@@ -376,6 +376,7 @@ def run_parity_audit(
     recorded_blocked_count = 0
     geometry_drifts_bps: List[float] = []
     slippage_drifts_bps: List[float] = []
+    favorable_slippages_bps: List[float] = []
     mismatches: List[Dict[str, Any]] = []
 
     for cid in cycle_ids:
@@ -452,23 +453,72 @@ def run_parity_audit(
                     "recorded_action": str(rec.get("action")) if rec else "NONE",
                 })
 
-        # Slippage drift vs calibrated/default cost model
+        # Slippage drift vs calibrated/default cost model (track both adverse and favorable fills)
         for oi in trace.get("orders") or []:
             if not isinstance(oi, dict):
                 continue
             slip = oi.get("slippage_bps")
             if slip is None:
                 continue
-            slip_f = _sf(slip, -1.0)
-            if slip_f < 0:
+            slip_f = _sf(slip, float("nan"))
+            if slip_f != slip_f:
                 continue
             inst = str(oi.get("inst_id") or "")
             expected_bps = cost_model.for_symbol(inst).slippage * 10_000.0
-            slippage_drifts_bps.append(abs(slip_f - expected_bps))
+            if slip_f < 0:
+                favorable_slippages_bps.append(slip_f)
+            else:
+                slippage_drifts_bps.append(abs(slip_f - expected_bps))
 
     match_rate = round((intent_matches / intent_total) * 100.0, 2) if intent_total > 0 else 100.0
     geom_med = round(median(geometry_drifts_bps), 3) if geometry_drifts_bps else 0.0
     slip_med = round(median(slippage_drifts_bps), 3) if slippage_drifts_bps else 0.0
+    fav_slip_med = round(median(favorable_slippages_bps), 3) if favorable_slippages_bps else 0.0
+
+    # Post-fill exit / ratchet / scale-out parity summary from closed TraceStore lifecycles
+    exit_parity: Dict[str, Any] = {
+        "closed_positions": 0,
+        "by_close_cause": {},
+        "scale_out_coverage_pct": 0.0,
+        "sl_ratchet_coverage_pct": 0.0,
+        "missing_close_cause_count": 0,
+    }
+    try:
+        closed_lifecycles = [
+            r for r in trace_store.query_closed_positions(
+                venue=venue,
+                environment=environment,
+                limit=500,
+            )
+            if int(r.get("close_ts_ms") or 0) >= cutoff_ms
+        ]
+        total_closed = len(closed_lifecycles)
+        if total_closed > 0:
+            by_cause: Dict[str, int] = {}
+            so_hits = 0
+            ratchet_hits = 0
+            missing_cause = 0
+            for pos_row in closed_lifecycles:
+                cause = str(pos_row.get("close_cause") or "").strip().lower()
+                if not cause or cause == "unknown":
+                    missing_cause += 1
+                    cause = "unknown"
+                by_cause[cause] = by_cause.get(cause, 0) + 1
+                if int(pos_row.get("scale_out_phase") or 0) >= 1 or cause == "scale_out":
+                    so_hits += 1
+                init_sl = _sf(pos_row.get("initial_sl_px"), 0.0)
+                cur_sl = _sf(pos_row.get("current_sl_px"), 0.0)
+                if init_sl > 0 and cur_sl > 0 and abs(cur_sl - init_sl) > 1e-9:
+                    ratchet_hits += 1
+            exit_parity = {
+                "closed_positions": total_closed,
+                "by_close_cause": by_cause,
+                "scale_out_coverage_pct": round((so_hits / total_closed) * 100.0, 2),
+                "sl_ratchet_coverage_pct": round((ratchet_hits / total_closed) * 100.0, 2),
+                "missing_close_cause_count": missing_cause,
+            }
+    except Exception as exc:
+        _logger.debug("Exit parity lifecycle summary skipped: %s", exc)
 
     drift_alerts: List[str] = []
     if intent_total >= 3 and match_rate < 95.0:
@@ -494,6 +544,9 @@ def run_parity_audit(
         "geometry_drift_bps_median": geom_med,
         "slippage_samples": len(slippage_drifts_bps),
         "slippage_drift_bps_median": slip_med,
+        "favorable_slippage_samples": len(favorable_slippages_bps),
+        "favorable_slippage_bps_median": fav_slip_med,
+        "exit_parity": exit_parity,
         "cost_model_source": cost_model.source,
         "drift_alerts_count": len(drift_alerts),
         "drift_alerts": drift_alerts,

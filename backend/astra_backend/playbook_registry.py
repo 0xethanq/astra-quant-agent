@@ -99,7 +99,7 @@ _VERSION_OVERRIDE_TO_STATE = {
 
 
 def registry_path(root: Optional[Path] = None) -> Path:
-    return config_path(root or ROOT).with_name("playbook_registry.json")
+    return config_path(root or ROOT, use_data_dir=(root is None)).with_name("playbook_registry.json")
 
 
 def _read_registry(path: Path) -> Dict[str, Any]:
@@ -191,6 +191,7 @@ def effective_playbook_policy(
     version: Optional[Mapping[str, Any]] = None,
     *,
     root: Optional[Path] = None,
+    dynamic_weights: Optional[Mapping[str, float]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Resolve effective per-playbook execution mode and risk multiplier for runtime/replay."""
     reg = load_playbook_registry(root=root)["playbooks"]
@@ -198,11 +199,29 @@ def effective_playbook_policy(
     ver_overrides = ver.get("playbook_overrides") if isinstance(ver.get("playbook_overrides"), Mapping) else {}
     allow_exp = bool(ver.get("allow_experimental_playbooks"))
     inc_range = bool(ver.get("include_range_repricing"))
+    dyn_enabled = bool(ver.get("dynamic_weight_enabled"))
+    dyn_map: Dict[str, float] = {}
+    if isinstance(dynamic_weights, Mapping):
+        for k, v in dynamic_weights.items():
+            try:
+                dyn_map[str(k)] = max(0.5, min(1.5, float(v)))
+            except (TypeError, ValueError) as exc:
+                _logger.debug("Ignored invalid dynamic weight for %s: %s", k, exc)
+    elif dyn_enabled:
+        try:
+            cards = compute_playbook_scorecards(root=root).get("playbooks") or []
+            for c in cards:
+                if isinstance(c, dict) and c.get("playbook") and int(c.get("total_samples") or 0) >= 10:
+                    dyn_map[str(c["playbook"])] = max(0.5, min(1.5, float(c.get("bayesian_weight") or 1.0)))
+        except Exception as exc:
+            _logger.debug("Dynamic playbook scorecard lookup skipped: %s", exc)
 
     policy: Dict[str, Dict[str, Any]] = {}
     for pb, info in reg.items():
         state = str(info["state"]).upper()
         weight = float(info["weight"])
+        if dyn_enabled and pb in dyn_map:
+            weight = round(max(0.5, min(1.5, weight * dyn_map[pb])), 4)
         if pb in ("shock_confirm_fade", "shock_continuation") and allow_exp and state == "SHADOW_ONLY":
             state = "CANARY"
         if pb == "wide_range_repricing" and inc_range and state == "SHADOW_ONLY":
@@ -229,6 +248,7 @@ def effective_playbook_policy(
             "shadow_only": state == "SHADOW_ONLY",
             "disabled": state in {"DEMOTED", "DISABLED"},
             "risk_multiplier": eff_mult,
+            "dynamic_weight_applied": bool(dyn_enabled and pb in dyn_map),
             "timeframe": info["timeframe"],
             "label": info["label"],
         }
@@ -240,11 +260,12 @@ def _bayesian_win_rate(wins: int, total: int, *, alpha0: float = 2.0, beta0: flo
 
 
 def _load_shadow_trades(account: Optional[str] = None, *, root: Optional[Path] = None) -> List[Dict[str, Any]]:
-    base_dir = config_path(root or ROOT).parent / "shadow_runs"
+    base_dir = config_path(root or ROOT, use_data_dir=(root is None)).parent / "shadow_runs"
     if not base_dir.is_dir():
         return []
     out: List[Dict[str, Any]] = []
-    for p in sorted(base_dir.glob("*.json")):
+    candidates = sorted(base_dir.glob("*.json")) + sorted(base_dir.glob("*/arms/*.json"))
+    for p in candidates:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except Exception as exc:
@@ -261,18 +282,20 @@ def _load_shadow_trades(account: Optional[str] = None, *, root: Optional[Path] =
     return out
 
 
-def _load_latest_replay_robustness(*, root: Optional[Path] = None) -> tuple[Optional[float], Optional[float]]:
-    replays_dir = config_path(root or ROOT).parent / "strategy_replays"
+def _load_latest_replay_robustness(
+    *, root: Optional[Path] = None
+) -> tuple[Dict[str, tuple[Optional[float], Optional[float]]], Optional[float], Optional[float]]:
+    """Return ``(by_playbook_dsr_pbo, fallback_global_dsr, fallback_global_pbo)`` from completed replays."""
+    replays_dir = config_path(root or ROOT, use_data_dir=(root is None)).parent / "strategy_replays"
     if not replays_dir.is_dir():
-        return None, None
+        return {}, None, None
     best_ts = -1.0
     best_dsr: Optional[float] = None
     best_pbo: Optional[float] = None
+    by_pb: Dict[str, tuple[float, Optional[float], Optional[float]]] = {}
     for p in replays_dir.glob("*.json"):
         try:
             mtime = p.stat().st_mtime
-            if mtime <= best_ts:
-                continue
             job = json.loads(p.read_text(encoding="utf-8"))
         except Exception as exc:
             _logger.debug("Skipped unreadable replay job %s: %s", p.name, exc)
@@ -282,12 +305,28 @@ def _load_latest_replay_robustness(*, root: Optional[Path] = None) -> tuple[Opti
         arms = (job.get("report") or {}).get("arms") or []
         if not arms:
             continue
+        for arm in arms:
+            if not isinstance(arm, dict):
+                continue
+            pb_rob_map = arm.get("by_playbook_robustness")
+            if isinstance(pb_rob_map, dict):
+                for pb_key, r_info in pb_rob_map.items():
+                    if not isinstance(r_info, dict):
+                        continue
+                    prev = by_pb.get(pb_key)
+                    if prev is None or mtime > prev[0]:
+                        by_pb[pb_key] = (
+                            mtime,
+                            float(r_info["dsr"]) if r_info.get("dsr") is not None else None,
+                            float(r_info["pbo"]) if r_info.get("pbo") is not None else None,
+                        )
         rob = (arms[0] or {}).get("robustness") or {}
-        if rob:
+        if rob and mtime > best_ts:
             best_ts = mtime
             best_dsr = float(rob["dsr"]) if rob.get("dsr") is not None else None
             best_pbo = float(rob["pbo"]) if rob.get("pbo") is not None else None
-    return best_dsr, best_pbo
+    scoped = {k: (v[1], v[2]) for k, v in by_pb.items()}
+    return scoped, best_dsr, best_pbo
 
 
 def compute_playbook_scorecards(
@@ -362,14 +401,17 @@ def compute_playbook_scorecards(
         open_px = float(row.get("open_px") or 0.0)
         close_px = float(row.get("close_px") or 0.0)
         if open_px > 0 and close_px > 0:
-            gross_bps = abs(close_px - open_px) / open_px * 10_000.0 * (1.0 if float(row.get("net_pnl") or 0.0) >= 0 else -1.0)
+            raw_gross = row.get("gross_pnl")
+            sign_pnl = float(raw_gross) if raw_gross is not None else float(row.get("net_pnl") or 0.0)
+            gross_bps = abs(close_px - open_px) / open_px * 10_000.0 * (1.0 if sign_pnl >= 0 else -1.0)
             oos_inputs.append({"playbook": pb, "window": "live", "gross_bps": gross_bps})
 
     oos_report = evaluate_oos_and_cross_venue_costs(oos_inputs) if oos_inputs else {}
-    latest_dsr, latest_pbo = _load_latest_replay_robustness(root=root)
+    scoped_rob, global_dsr, global_pbo = _load_latest_replay_robustness(root=root)
 
     cards: List[Dict[str, Any]] = []
     for pb, meta in playbooks.items():
+        pb_dsr, pb_pbo = scoped_rob.get(pb, (global_dsr, global_pbo))
         l_rows = live_by_pb.get(pb, [])
         s_rows = shadow_by_pb.get(pb, [])
         l_wins = sum(1 for r in l_rows if float(r.get("net_pnl") or 0.0) > 0)
@@ -394,10 +436,10 @@ def compute_playbook_scorecards(
             blockers.append(f"样本不足 ({total_samples}/{min_trades})")
         if not venue_net or any(float(v) <= 0.0 for v in venue_net.values()):
             blockers.append("未通过跨三所扣成本净期望正收益校验")
-        if latest_dsr is not None and latest_dsr < 0.5:
-            blockers.append(f"最新回放 DSR 过低 ({latest_dsr:.2f} < 0.50)")
-        if latest_pbo is not None and latest_pbo > 0.45:
-            blockers.append(f"最新回放过拟合概率偏高 (PBO={latest_pbo:.2f} > 0.45)")
+        if pb_dsr is not None and pb_dsr < 0.5:
+            blockers.append(f"最新回放 DSR 过低 ({pb_dsr:.2f} < 0.50)")
+        if pb_pbo is not None and pb_pbo > 0.45:
+            blockers.append(f"最新回放过拟合概率偏高 (PBO={pb_pbo:.2f} > 0.45)")
 
         promote_eligible = info_state_promote = (
             meta["state"] in {"SHADOW_ONLY", "CANARY"} and len(blockers) == 0
@@ -431,8 +473,8 @@ def compute_playbook_scorecards(
             "promote_eligible": bool(info_state_promote and promote_eligible),
             "demote_recommended": demote_recommended,
             "promotion_blockers": blockers,
-            "latest_replay_dsr": latest_dsr,
-            "latest_replay_pbo": latest_pbo,
+            "latest_replay_dsr": pb_dsr,
+            "latest_replay_pbo": pb_pbo,
             "updated_at": meta.get("updated_at"),
             "note": meta.get("note", ""),
         })

@@ -398,8 +398,14 @@ def fetch_and_analyze_news_sentiment():
         except (OSError, json.JSONDecodeError, ValueError) as cache_exc:
             _logger.debug("Failed to read existing news sentiment cache fallback: %s", cache_exc)
 
+    try:
+        from astra_backend.editions import active_venue as _news_active_venue
+        _use_okx_rubik = str(_news_active_venue() or "okx").strip().lower() == "okx"
+    except Exception:
+        _use_okx_rubik = True
+
     for ccy in target_coins:
-        rubik_data = fetch_okx_rubik_sentiment(ccy)
+        rubik_data = fetch_okx_rubik_sentiment(ccy) if _use_okx_rubik else None
         if rubik_data:
             coin_sentiments[ccy] = rubik_data
         elif ccy in existing_sentiments:
@@ -418,7 +424,8 @@ def fetch_and_analyze_news_sentiment():
                 "neutral_cnt": 0,
                 "sentiment_factor_score": 0.0,
             }
-        time.sleep(0.3)
+        if _use_okx_rubik:
+            time.sleep(0.3)
 
     # 3. Overall Macro Sentiment Synthesis + numeric `overall_score` (0..100) for sentinel
     cb_active, cb_info = is_circuit_breaker_active()

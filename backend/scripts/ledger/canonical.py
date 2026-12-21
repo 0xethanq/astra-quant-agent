@@ -78,8 +78,17 @@ def infer_exit_reason_code(row: dict[str, Any]) -> str:
     combined_lower = combined.lower()
 
     if cause in {"time_stop", "ratchet_lock", "momentum_tp", "scale_out", "hard_stop",
-                 "breakeven", "ai_close", "protection_fail", "liquidation"}:
+                 "breakeven", "ai_close", "protection_fail", "liquidation",
+                 "chandelier_trail", "structure_invalidation", "range_target", "risk_cut"}:
         return cause
+    if "4h吊灯" in combined_lower or "吊灯追踪" in combined or "chandelier" in combined_lower:
+        return "chandelier_trail"
+    if "入场结构失效" in combined or "结构失效" in combined or "structure_invalidation" in combined_lower:
+        return "structure_invalidation"
+    if "箱体回归止盈" in combined or "箱体目标" in combined or "range_target" in combined_lower:
+        return "range_target"
+    if "阶梯减险" in combined or "risk_cut" in combined_lower:
+        return "risk_cut"
     if "时间止损" in combined or "超时" in combined or "timeout" in combined_lower:
         return "time_stop"
     if "阶梯锁利" in combined or "ratchet" in combined_lower:

@@ -417,6 +417,37 @@ def validate_pre_submission_gates(
     if not gate_ok:
         return False, gate_why
 
+    # Optional L2 orderbook liquidity impact gate (reads fresh WS sidecar depth snapshot)
+    try:
+        from astra_backend.config import env_bool, env_float, resolve_data_dir
+
+        if env_bool("ASTRA_L2_LIQUIDITY_GATE_ENABLED", False):
+            import json as _json
+            import time as _time
+            from astra_backend.execution.smart_amend import check_l2_liquidity_impact
+
+            ws_path = resolve_data_dir() / "market_stream_health.json"
+            depth_snap = None
+            if ws_path.is_file():
+                ws_raw = _json.loads(ws_path.read_text(encoding="utf-8"))
+                lp = (ws_raw.get("latest_prices") or {}).get(inst_id) if isinstance(ws_raw, dict) else None
+                if isinstance(lp, dict) and (_time.time() * 1000 - float(lp.get("ts_ms") or 0)) <= 30_000:
+                    depth_snap = lp
+            _ct_v = float((venue_ctx or {}).get("ct_val") or (venue_ctx or {}).get("ctVal") or 1.0)
+            est_notional = float(size) * _ct_v * float(effective_px or anchor_last or 0.0)
+            l2_res = check_l2_liquidity_impact(
+                order_notional_usdt=est_notional,
+                side=side,
+                depth_snapshot=depth_snap,
+                max_spread_bps=env_float("ASTRA_L2_MAX_SPREAD_BPS", 25.0),
+                min_depth_coverage_ratio=env_float("ASTRA_L2_MIN_DEPTH_COVERAGE_RATIO", 3.0),
+            )
+            if not l2_res.ok:
+                release_signal_reservation(reservation, l2_res.reason)
+                return False, f"L2流动性门禁拒绝: {l2_res.reason}"
+    except Exception as l2_exc:
+        _logger.debug("L2 liquidity gate check skipped for %s: %s", inst_id, l2_exc)
+
     want_lever = 0.0
     if isinstance(venue_ctx, dict):
         try:
