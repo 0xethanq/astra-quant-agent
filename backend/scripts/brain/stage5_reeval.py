@@ -348,8 +348,8 @@ def _run_stage5_v3_reeval(
     """Run deterministic V3 / quant_pure Stage-5 post-close re-evaluation without forcing V2 LLM."""
     try:
         from astra_backend.playbook_registry import effective_playbook_policy
-        from astra_backend.risk_config import effective_risk_config
-        from astra_backend.strategy_workbench_risk import resolve_version_risk_dict
+        from astra_backend import risk_config as _risk_config
+        from astra_backend.strategy_workbench_risk import build_portfolio_risk_dict, resolve_version_risk_dict
         from scripts.brain.portfolio_allocator import allocate_portfolio_v3
         from scripts.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
         from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
@@ -357,10 +357,15 @@ def _run_stage5_v3_reeval(
 
         now_ms = int(time.time() * 1000)
         now_ts = now_ms // 1000
-        base_risk = effective_risk_config()
+        base_risk = build_portfolio_risk_dict(
+            _risk_config.current_values(),
+            universe_size=max(1, len(sub_packages)),
+        )
         risk, _risk_ratio_override = resolve_version_risk_dict(
             base_risk, strategy, universe_size=max(1, len(sub_packages))
         )
+        if _risk_ratio_override is not None:
+            risk["risk_ratio"] = _risk_ratio_override
         pb_policy = effective_playbook_policy(strategy)
         bundle = evaluate_rule_pool_bundle(
             sub_packages,

@@ -457,8 +457,8 @@ def evaluate_entry_cooldown_and_action(
         if dir_streak_hit and not cd_hit and not rev_cd_hit:
             dir_label = "做多" if ai_act == "BUY_LONG" else "做空"
             strat_tag = f"⏸️ 同向连亏冷却({ai_act})"
-            strat_desc = f"【同向连亏熔断】近6h全池{dir_label}已连续止损{dir_streak_cnt}次，暂停同向开仓4h"
-            out_log.info("[同向连亏熔断] %s %s 近6h同向止损%s次，强行置为 HOLD", f["name"], ai_act, dir_streak_cnt)
+            strat_desc = f"【同向连亏熔断】近6h全池{dir_label}已发生{dir_streak_cnt}波独立止损，暂停同向开仓2h"
+            out_log.info("[同向连亏熔断] %s %s 近6h同向止损%s波，强行置为 HOLD", f["name"], ai_act, dir_streak_cnt)
         elif rev_cd_hit and not cd_hit:
             strat_tag = f"⏸️ 止损防反手冷却({ai_act})"
             strat_desc = f"【风控防反手冷却】标的反向刚触发止损({rev_cd_min}m内)，拦截立即反手 {ai_act}"

@@ -86,6 +86,7 @@ class StrategyDraft(BaseModel):
     prompt_profile_id: str | None = Field(default=None, max_length=100)
     prompt_mode: Literal["follow_baseline", "pinned"] | None = None
     prompt_instruction: str | None = Field(default=None, max_length=4000)
+    model_mode: Literal["follow_active", "pinned"] | None = None
     parent_version_id: str | None = Field(default=None, max_length=64)
     hypothesis: str | None = Field(default=None, max_length=500)
     risk_overrides: dict[str, Any] | None = None
@@ -225,13 +226,16 @@ def _rollback_version_ids(state: dict, account: str) -> list[str]:
 def list_versions(account: str) -> dict:
     state = _read(_path())
     history = state["activation_history"].get(account) or []
+    active_vid = state["active"].get(account)
+    active_ver = state["versions"].get(active_vid) if active_vid else None
     return {
-        "active_version": state["active"].get(account),
+        "active_version": active_vid,
         "previous_version": state["previous"].get(account),
         "versions": [public_version(version) for version in reversed(tuple(state["versions"].values()))],
         "activation_history": list(reversed(history[-20:])),
         "rollback_version_ids": _rollback_version_ids(state, account),
         "account_risk_overrides": dict(state["account_risk_overrides"].get(account) or {}),
+        "active_model_status": describe_strategy_model_status(active_ver) if active_ver else None,
     }
 
 
@@ -269,7 +273,7 @@ def diff_versions(base_version_id: str, target_version_id: str) -> dict:
     compare_fields = (
         "name", "mode", "schema_version", "cadence_minutes", "exit_policy",
         "entry_policy", "counter_4h_policy", "council_enabled", "position_handoff",
-        "model_binding", "prompt_profile_id", "prompt_mode", "wakeup_policy", "rules",
+        "model_binding", "model_mode", "prompt_profile_id", "prompt_mode", "wakeup_policy", "rules",
         "playbook_overrides", "allow_experimental_playbooks", "include_range_repricing",
         "dynamic_weight_enabled", "veto_mode",
         "hypothesis", "parent_version_id",
@@ -324,6 +328,11 @@ def freeze_draft(draft: StrategyDraft) -> dict:
         spec.pop("wakeup_policy", None)
     if draft.prompt_mode is None:
         spec.pop("prompt_mode", None)
+    if draft.model_mode is None:
+        if draft.mode in ONLINE_STRATEGY_MODES and not (is_quant_pure or (is_v3 and draft.veto_mode == "deterministic")):
+            spec["model_mode"] = "follow_active"
+        else:
+            spec.pop("model_mode", None)
     if draft.mode in {ONLINE_STRATEGY_MODE, V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE}:
         spec["schema_version"] = draft.mode
     elif draft.schema_version is None:
@@ -393,6 +402,10 @@ def freeze_draft(draft: StrategyDraft) -> dict:
     return spec
 
 
+def _has_valid_llm_runtime(runtime: Any) -> bool:
+    return bool(isinstance(runtime, dict) and runtime.get("model") and runtime.get("api_key"))
+
+
 def resolve_strategy_model(version: dict) -> dict:
     from astra_backend.llm_manager import get_active_llm_runtime, resolve_model_runtime
 
@@ -402,18 +415,85 @@ def resolve_strategy_model(version: dict) -> dict:
         and not version.get("model_binding")
     ):
         return {}
+
+    model_mode = str(version.get("model_mode") or "").strip().lower()
     binding = version.get("model_binding") or {}
-    if not binding:
-        raise ValueError("The model bound to this strategy version is unavailable")
     try:
-        runtime = get_active_llm_runtime()
+        active_rt = get_active_llm_runtime()
     except RuntimeError:
-        runtime = {}
-    if (runtime.get("model"), runtime.get("provider_id")) != (binding["model"], binding["provider_id"]):
-        runtime = resolve_model_runtime(binding["model"]) or {}
-    if runtime.get("provider_id") != binding["provider_id"] or not runtime.get("api_key"):
+        active_rt = {}
+
+    if model_mode == "follow_active":
+        if not _has_valid_llm_runtime(active_rt):
+            raise ValueError("The model bound to this strategy version is unavailable")
+        out = dict(active_rt)
+        if binding.get("thinking_timeout") and not out.get("thinking_timeout"):
+            out["thinking_timeout"] = binding["thinking_timeout"]
+        return out
+
+    if not binding:
+        if model_mode != "pinned" and _has_valid_llm_runtime(active_rt):
+            _logger.warning(
+                "Strategy version %s missing model_binding; falling back to active model %s/%s",
+                version.get("id"), active_rt.get("provider_id"), active_rt.get("model"),
+            )
+            return dict(active_rt)
         raise ValueError("The model bound to this strategy version is unavailable")
-    return {**runtime, **binding}
+
+    runtime = active_rt
+    if (runtime.get("model"), runtime.get("provider_id")) != (binding.get("model"), binding.get("provider_id")):
+        runtime = resolve_model_runtime(binding.get("model") or "") or {}
+    if runtime.get("provider_id") == binding.get("provider_id") and runtime.get("api_key"):
+        return {**runtime, **binding}
+
+    if model_mode != "pinned" and _has_valid_llm_runtime(active_rt):
+        _logger.warning(
+            "Strategy version %s bound model %s/%s is unavailable; falling back to active model %s/%s",
+            version.get("id"),
+            binding.get("provider_id"),
+            binding.get("model"),
+            active_rt.get("provider_id"),
+            active_rt.get("model"),
+        )
+        return dict(active_rt)
+
+    raise ValueError("The model bound to this strategy version is unavailable")
+
+
+def describe_strategy_model_status(version: dict | None) -> dict[str, Any]:
+    """Return non-secret resolution metadata for UI visibility of the active strategy model."""
+    if not isinstance(version, dict):
+        return {"status": "none", "model_mode": None, "bound_model": None, "effective_model": None}
+    mode = str(version.get("mode") or "")
+    model_mode = str(version.get("model_mode") or "").strip().lower() or None
+    binding = version.get("model_binding") if isinstance(version.get("model_binding"), dict) else {}
+    bound_model = str(binding.get("model") or "") or None
+    if mode == QUANT_PURE_STRATEGY_MODE or (
+        mode == V3_STRATEGY_MODE and version.get("veto_mode") == "deterministic" and not binding
+    ):
+        return {"status": "deterministic", "model_mode": model_mode, "bound_model": None, "effective_model": None}
+    try:
+        resolved = resolve_strategy_model(version)
+    except (ValueError, RuntimeError):
+        return {
+            "status": "unavailable",
+            "model_mode": model_mode,
+            "bound_model": bound_model,
+            "effective_model": None,
+        }
+    eff_model = str(resolved.get("model") or "") or None
+    if model_mode == "follow_active":
+        status = "follow_active"
+    elif bound_model and eff_model and eff_model != bound_model:
+        status = "fallback_active"
+    else:
+        status = "ok"
+    return {
+        "status": status,
+        "model_mode": model_mode,
+        "bound_model": bound_model,
+        "effective_model": eff_model,
+    }
 
 
 def save_version(spec: dict) -> dict:

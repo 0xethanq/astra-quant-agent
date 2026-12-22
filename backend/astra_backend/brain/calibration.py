@@ -106,6 +106,7 @@ def calibrate_confidence(
     ledger_rows: Optional[Sequence[Dict[str, Any]]] = None,
     ledger_path: Optional[str] = None,
     prior_strength: float = 12.0,
+    min_entry_floor: Optional[float] = None,
 ) -> float:
     """用历史实盘台账的盈亏比感知胜率做 Beta-Binomial 经验贝叶斯收缩校准 AI 置信度。
 
@@ -160,7 +161,7 @@ def calibrate_confidence(
         ts = str(r.get("close_time") or r.get("closed_at") or r.get("evidence_closed_at") or r.get("time") or "").strip()
         samples.append((ts, pnl))
 
-    if match_scope == "global" and len(samples) > GLOBAL_FALLBACK_WINDOW:
+    if match_scope in ("global", "regime") and len(samples) > GLOBAL_FALLBACK_WINDOW:
         if any(ts for ts, _ in samples):
             samples.sort(key=lambda item: item[0], reverse=True)
             samples = samples[:GLOBAL_FALLBACK_WINDOW]
@@ -195,15 +196,23 @@ def calibrate_confidence(
     posterior = (alpha * p0 + total * p_eff) / (alpha + total)
     raw_pct = p0 * 100.0
     post_pct = posterior * 100.0
-    # 全局回退且近期窗口 PF >= 1.0 时禁止向下惩罚健康盈利策略；
-    # 弱回退（regime/亏损 global）施加 ±10pp 限幅；精确匹配小样本（<8 笔）施加 ±12pp 限幅，
+    # 弱回退（global / regime）且近期窗口 PF >= 1.0 时禁止向下惩罚健康盈利策略；
+    # 弱回退亏损时施加 ±10pp 限幅；精确匹配小样本（<8 笔）施加 ±12pp 限幅，
     # 样本充足（>=8 笔）时允许完整贝叶斯收缩以熔断经统计验证的持续亏损型态。
-    if match_scope == "global" and mass_total > 0.0 and win_mass >= loss_mass:
+    if match_scope in ("global", "regime") and mass_total > 0.0 and win_mass >= loss_mass:
         post_pct = max(raw_pct, min(raw_pct + 10.0, post_pct))
     elif match_scope != "exact":
         post_pct = max(raw_pct - 10.0, min(raw_pct + 10.0, post_pct))
     elif total < 8.0:
         post_pct = max(raw_pct - 12.0, min(raw_pct + 12.0, post_pct))
+    # 防止弱回退或小样本校准将已达入场线的试探信号打穿门槛形成 0 开单死锁（仍允许降档缩仓）。
+    if (
+        min_entry_floor is not None
+        and float(min_entry_floor) > 0.0
+        and raw_clamped >= float(min_entry_floor)
+        and (match_scope != "exact" or total < 8.0)
+    ):
+        post_pct = max(post_pct, float(min_entry_floor))
     calibrated = max(35.0, min(95.0, post_pct))
     return round(calibrated, 1)
 

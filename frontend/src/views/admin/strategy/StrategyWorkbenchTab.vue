@@ -512,7 +512,18 @@ onUnmounted(() => {
           {{ t('admin.strategy.workbenchCadence', undefined, { minutes: active.cadence_minutes }) }} ·
           {{ t(`admin.strategy.workbenchExit.${active.exit_policy}`) }}
           <span v-if="active.entry_policy === 'trend_guard_v1'"> · {{ t('admin.strategy.workbenchTrendGuard') }}</span>
-          <span v-if="active.model_binding?.model"> · {{ active.model_binding.model }}</span>
+          <span v-if="state.active_model_status?.effective_model || active.model_binding?.model">
+            · {{ state.active_model_status?.effective_model || active.model_binding?.model }}
+          </span>
+          <span v-if="state.active_model_status?.status === 'follow_active'" class="badge mono">
+            {{ t('admin.strategy.workbenchModelFollow') }}
+          </span>
+          <span v-else-if="state.active_model_status?.status === 'fallback_active'" class="badge badge-warn mono">
+            {{ t('admin.strategy.workbenchModelFallback') }}
+          </span>
+          <span v-else-if="state.active_model_status?.status === 'unavailable'" class="badge badge-down mono">
+            {{ t('admin.strategy.workbenchModelUnavailable') }}
+          </span>
           <span v-if="active.read_only_benchmark" class="badge mono">{{ t('admin.strategy.workbenchBenchmarkBadge') }}</span>
         </p>
         <p v-else>{{ t('admin.strategy.workbenchLegacy') }}</p>
