@@ -52,6 +52,21 @@ function isMacroItem(item: any): boolean {
   );
 }
 
+const ni = computed<any>(() => (store.data as any)?.news_intelligence || {});
+const macro = computed(() => ni.value.macro_sentiment || t('dash.news.macroDefault'));
+const macroSentimentCode = computed<string>(() => {
+  const explicit = String(ni.value.sentiment_code || '').trim().toLowerCase();
+  if (explicit) return explicit;
+  const raw = String(ni.value.macro_sentiment || '');
+  if (/bull/i.test(raw) || /多/.test(raw)) return 'bullish';
+  if (/bear|breaker/i.test(raw) || /空|熔断/.test(raw)) return 'bearish';
+  return 'neutral';
+});
+const rawNews = computed<any[]>(() => ni.value.latest_news || []);
+const freshAt = computed(() => ni.value.news_fresh_at || ni.value.timestamp || '');
+const sourceReason = computed(() => ni.value.source_reason || t('dash.news.sourceReasonDefault'));
+const isSourceActive = computed(() => ni.value.source_available === true);
+
 const cryptoNewsCount = computed(() => rawNews.value.filter(isCryptoItem).length);
 const jin10NewsCount = computed(() => rawNews.value.filter(isJin10Item).length);
 const macroNewsCount = computed(() => rawNews.value.filter(isMacroItem).length);
@@ -79,21 +94,6 @@ const { setRef: setSourceRef, onKeydown: onSourceKey, roving: sourceRoving } = u
   () => sourceFilters.value.length,
   (i) => { selectedSource.value = sourceFilters.value[i].key; },
 );
-
-const ni = computed<any>(() => (store.data as any)?.news_intelligence || {});
-const macro = computed(() => ni.value.macro_sentiment || t('dash.news.macroDefault'));
-const macroSentimentCode = computed<string>(() => {
-  const explicit = String(ni.value.sentiment_code || '').trim().toLowerCase();
-  if (explicit) return explicit;
-  const raw = String(ni.value.macro_sentiment || '');
-  if (/bull/i.test(raw) || /多/.test(raw)) return 'bullish';
-  if (/bear|breaker/i.test(raw) || /空|熔断/.test(raw)) return 'bearish';
-  return 'neutral';
-});
-const rawNews = computed<any[]>(() => ni.value.latest_news || []);
-const freshAt = computed(() => ni.value.news_fresh_at || ni.value.timestamp || '');
-const sourceReason = computed(() => ni.value.source_reason || t('dash.news.sourceReasonDefault'));
-const isSourceActive = computed(() => ni.value.source_available === true);
 
 // 黑天鹅熔断状态
 const circuitBreaker = computed<any>(() => {
