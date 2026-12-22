@@ -122,6 +122,112 @@ def _synthesize_positions_and_trackers(
     return positions, normalized_trackers
 
 
+def _signal_already_consumed_in_cache(cache_path: Path, signal_id: str) -> bool:
+    if not signal_id or not cache_path.exists():
+        return False
+    raw = _load_json_any(cache_path, {})
+    if not isinstance(raw, dict):
+        return False
+    for row in raw.values():
+        if not isinstance(row, dict):
+            continue
+        dec = row.get("decision") if isinstance(row.get("decision"), dict) else {}
+        meta = dec.get("shared_signal") if isinstance(dec.get("shared_signal"), dict) else {}
+        if str(meta.get("signal_id") or "") == signal_id:
+            return True
+    return False
+
+
+def _run_subscriber_event_sentinel(
+    *,
+    shared_cfg: Dict[str, Any],
+    prev_state: Dict[str, Any],
+    st_p: Path,
+    tlock_p: Path,
+    now_ts: float,
+    max_per_hour: int,
+    spawn_trader_fn: Optional[Callable[[str, Dict[str, str]], Any]],
+    state_path: Optional[str | Path],
+) -> Dict[str, Any]:
+    """In subscriber mode, watch publisher's shared signal_id instead of local factor noise."""
+    from astra_backend.brain.shared_signal import is_signal_fresh, read_shared_signal
+
+    wakeup_history = [
+        float(t)
+        for t in (prev_state.get("wakeup_history") or [])
+        if (now_ts - float(t)) < 3600.0 and float(t) <= now_ts
+    ]
+    last_wakeup_ts = prev_state.get("last_wakeup_ts")
+    last_shared_signal_id = str(prev_state.get("last_shared_signal_id") or "")
+
+    def _save_sub_state(extra: Dict[str, Any]) -> None:
+        payload = {
+            "last_regimes": dict(prev_state.get("last_regimes") or {}),
+            "last_macro_4h": dict(prev_state.get("last_macro_4h") or {}),
+            "last_structure_1h": dict(prev_state.get("last_structure_1h") or {}),
+            "last_fired": dict(prev_state.get("last_fired") or {}),
+            "wakeup_history": wakeup_history,
+            "last_wakeup_ts": last_wakeup_ts,
+            "last_scan_ts": now_ts,
+            "last_shared_signal_id": last_shared_signal_id,
+            **extra,
+        }
+        _atomic_write_json(st_p, payload)
+
+    sig = read_shared_signal(shared_cfg["signal_file"])
+    if sig is None or not is_signal_fresh(
+        sig, max_age_seconds=int(shared_cfg.get("max_age_seconds", 600)), now_s=now_ts,
+    ):
+        _save_sub_state({"last_result": "shared_signal_idle"})
+        return {"woken": False, "skipped_reason": "shared_signal_idle", "triggers": []}
+
+    sig_id = str(sig.get("signal_id") or "").strip()
+    if not sig_id or sig_id == last_shared_signal_id:
+        _save_sub_state({"last_result": "shared_signal_already_seen"})
+        return {"woken": False, "skipped_reason": "shared_signal_already_seen", "triggers": []}
+
+    if _signal_already_consumed_in_cache(st_p.parent / "ai_brain_decisions.json", sig_id):
+        last_shared_signal_id = sig_id
+        _save_sub_state({"last_result": "shared_signal_already_consumed"})
+        return {"woken": False, "skipped_reason": "shared_signal_already_consumed", "triggers": []}
+
+    triggers = [{"instId": "SHARED_BUS", "type": "shared_signal", "severity": "high", "signal_id": sig_id}]
+    if len(wakeup_history) >= max_per_hour:
+        _save_sub_state({"last_result": "hourly_cap_reached"})
+        return {"woken": False, "skipped_reason": "hourly_cap_reached", "triggers": triggers}
+
+    trader_lock = NonBlockingFileLock(tlock_p)
+    if not trader_lock.try_acquire():
+        _save_sub_state({"last_result": "trader_busy"})
+        return {"woken": False, "skipped_reason": "trader_busy", "triggers": triggers}
+    trader_lock.release()
+
+    reason = f"shared_signal:{sig_id}"
+    child_env = {
+        **env_snapshot(),
+        "ASTRA_SESSION_FORCE": "1",
+        "ASTRA_EVENT_WAKEUP_REASON": reason,
+    }
+    if spawn_trader_fn is not None:
+        spawn_trader_fn(reason, child_env)
+    else:
+        from astra_gateway.store import GatewayStore
+
+        gw_db = (
+            (st_p.parent / "astra_gateway.db")
+            if state_path is not None
+            else resolve_db_path("ASTRA_GATEWAY_DB", "astra_gateway.db", root=ROOT)
+        )
+        wakeup_payload = {"reason": reason, "news_revisions": "", "requested_at": now_ts}
+        GatewayStore(gw_db).set_state("wakeup.trader.pending", json.dumps(wakeup_payload, ensure_ascii=False))
+
+    wakeup_history.append(now_ts)
+    last_wakeup_ts = now_ts
+    last_shared_signal_id = sig_id
+    _save_sub_state({"last_result": "woken", "last_reason": reason})
+    return {"woken": True, "reason": reason, "triggers": triggers, "skipped_reason": None}
+
+
 def run_event_sentinel(
     *,
     snapshot_path: Optional[str | Path] = None,
@@ -137,6 +243,7 @@ def run_event_sentinel(
     news_store: Optional[NewsEventStore] = None,
     news_account: str = "",
     stream_health_path: Optional[str | Path] = None,
+    shared_signal_path: Optional[str | Path] = None,
 ) -> Dict[str, Any]:
     """Scan deterministic triggers and wake ``ai_factor_trader`` only when permitted."""
     from astra_backend import trading_settings
@@ -200,6 +307,24 @@ def run_event_sentinel(
 
     prev_state_raw = _load_json_any(st_p, {})
     prev_state = prev_state_raw if isinstance(prev_state_raw, dict) else {}
+
+    from astra_backend.brain.shared_signal import get_shared_signal_config, is_subscriber_active
+
+    shared_cfg = get_shared_signal_config()
+    if shared_signal_path is not None:
+        shared_cfg = {**shared_cfg, "role": "subscriber", "signal_file": str(shared_signal_path)}
+    if is_subscriber_active(shared_cfg):
+        return _run_subscriber_event_sentinel(
+            shared_cfg=shared_cfg,
+            prev_state=prev_state,
+            st_p=st_p,
+            tlock_p=tlock_p,
+            now_ts=now_ts,
+            max_per_hour=max(int(max_per_hour), 4),
+            spawn_trader_fn=spawn_trader_fn,
+            state_path=state_path,
+        )
+
     snapshot = _load_json_any(snap_p, None)
     trackers_raw = _load_json_any(trk_p, {})
     trackers = trackers_raw if isinstance(trackers_raw, dict) else {}

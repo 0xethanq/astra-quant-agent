@@ -102,6 +102,17 @@ from scripts.brain.cycle_runner import (
     populate_runtime_context as _runner_populate_runtime_context,
     resolve_cycle_llm_credentials as _runner_resolve_creds,
 )
+from astra_backend.brain.shared_signal import (
+    clear_publisher_inflight as _clear_shared_inflight,
+    get_shared_signal_config as _get_shared_signal_config,
+    is_publisher_active as _is_shared_publisher,
+    is_subscriber_active as _is_shared_subscriber,
+    mark_publisher_inflight as _mark_shared_inflight,
+)
+from scripts.brain.shared_signal_cycle import (
+    publish_cycle_shared_signal as _publish_cycle_shared_signal,
+    run_subscriber_shared_signal_cycle as _run_subscriber_shared_signal_cycle,
+)
 from scripts.brain.dispatch import (
     dispatch_llm_and_persist_decisions,
 )
@@ -547,37 +558,33 @@ def execute_batch_ai_brain_cycle(
     strategy: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Fetch all symbols in the instrument pool, call the LLM once, then persist an auditable result."""
-    resolved = _runner_resolve_creds(
-        strategy=strategy,
-        record_cycle_health_fn=_record_cycle_health,
-        get_cpa_client_config_fn=get_cpa_client_config,
-    )
-    if resolved is None:
-        return None
-    model_runtime, model_skipped, eff_mode, base_url, api_key, pinned_request = resolved
-    if not api_key and not model_skipped:
-        _out_log.error("[AI Brain Batch] Error: CPA API Key not found")
-        _record_cycle_health("failed", "CPA API Key 未配置")
-        return None
+    shared_cfg = _get_shared_signal_config()
+    sub_active, pub_active = _is_shared_subscriber(shared_cfg), _is_shared_publisher(shared_cfg)
+    resolved = None
+    if not sub_active:
+        resolved = _runner_resolve_creds(
+            strategy=strategy, record_cycle_health_fn=_record_cycle_health,
+            get_cpa_client_config_fn=get_cpa_client_config,
+        )
+        if resolved is None:
+            return None
+        if not resolved[4] and not resolved[1]:
+            _out_log.error("[AI Brain Batch] Error: CPA API Key not found")
+            _record_cycle_health("failed", "CPA API Key 未配置")
+            return None
 
     from astra_backend.time_utils import get_business_timezone
 
-    tz_biz = get_business_timezone()
-    time_str = datetime.datetime.now(tz_biz).isoformat(timespec="seconds")
-
+    time_str = datetime.datetime.now(get_business_timezone()).isoformat(timespec="seconds")
     (policy_hash, policy_snapshot, policy_summary, policy_version) = capture_policy_snapshot(
-        _get_system_version_tag=_get_system_version_tag,
-        policy_snapshot=policy_snapshot,
+        _get_system_version_tag=_get_system_version_tag, policy_snapshot=policy_snapshot,
     )
     _out_log.info("[AI Brain Batch] 📌 当前决策策略快照: %s (%s)", policy_version, policy_hash)
-
     update_factor_library_snapshot(WORKSPACE_DIR=WORKSPACE_DIR, os=os, sys=sys)
 
     packages, _ = _runner_collect_cycle_packages(
-        target_instruments=TARGET_INSTRUMENTS,
-        prefetched_factors=prefetched_factors,
-        fetch_single_package_fn=fetch_single_instrument_package,
-        out_log=_out_log,
+        target_instruments=TARGET_INSTRUMENTS, prefetched_factors=prefetched_factors,
+        fetch_single_package_fn=fetch_single_instrument_package, out_log=_out_log,
     )
 
     positions_context = active_positions_detail
@@ -589,9 +596,7 @@ def execute_batch_ai_brain_cycle(
             except (TypeError, ValueError) as exc:
                 _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
 
-    def _canonical_inst_id(raw: Any) -> str:
-        return canonical_position_inst_id(raw)
-
+    _canonical_inst_id = canonical_position_inst_id
     active_inst_ids = {_canonical_inst_id(p.get("instId")) for p in active_positions_detail if p.get("instId")}
     active_inst_ids.discard("")
     active_position_sides = {
@@ -601,6 +606,46 @@ def execute_batch_ai_brain_cycle(
     active_position_sides.pop("", None)
 
     runtime_context: Dict[str, Any] = {}
+    if sub_active:
+        runtime_context.update(usdt_available=usdt_available, active_positions=list(active_positions_detail), as_of_ms=int(time.time() * 1000))
+        if policy_snapshot is not None:
+            runtime_context["policy_snapshot"] = policy_snapshot
+        _runner_populate_runtime_context(
+            runtime_context, min_leverage_default=MIN_LEVERAGE, max_leverage_default=MAX_LEVERAGE,
+            min_rr_default=MIN_RISK_REWARD_RATIO, packages=packages,
+            active_positions_detail=active_positions_detail, usdt_available=usdt_available, data_dir=DATA_DIR,
+        )
+        handled, sub_cache = _run_subscriber_shared_signal_cycle(
+            shared_cfg=shared_cfg, packages=packages, active_inst_ids=active_inst_ids,
+            active_position_sides=active_position_sides, usdt_available=usdt_available,
+            runtime_context=runtime_context, policy_hash=policy_hash, policy_snapshot=policy_snapshot,
+            policy_summary=policy_summary, policy_version=policy_version, time_str=time_str,
+            min_leverage=int(round(MIN_LEVERAGE)), max_leverage=int(round(MAX_LEVERAGE)),
+            risk_per_trade_ratio=float(RISK_PER_TRADE_EQUITY_RATIO),
+            max_margin_equity_ratio=float(MAX_MARGIN_EQUITY_RATIO),
+            assemble_decision_cache=assemble_decision_cache, atomic_write_json=atomic_write_json,
+            normalize_position_management=_normalize_position_management,
+            build_history_record=_build_history_record, record_cycle_health=_record_cycle_health,
+            safe_float=safe_float, ai_decision_cache_file=AI_DECISION_CACHE_FILE,
+            ai_decision_history_file=AI_DECISION_HISTORY_FILE,
+            ai_position_management_file=AI_POSITION_MANAGEMENT_FILE,
+            json_mod=json, os_mod=os, time_mod=time, strategy=strategy,
+        )
+        if handled:
+            return sub_cache
+        resolved = _runner_resolve_creds(
+            strategy=strategy, record_cycle_health_fn=_record_cycle_health,
+            get_cpa_client_config_fn=get_cpa_client_config,
+        )
+        if resolved is None:
+            return None
+
+    model_runtime, model_skipped, eff_mode, base_url, api_key, pinned_request = resolved
+    if not api_key and not model_skipped:
+        _out_log.error("[AI Brain Batch] Error: CPA API Key not found")
+        _record_cycle_health("failed", "CPA API Key 未配置")
+        return None
+
     pending_orders_list = fetch_pending_orders_list()
     _is_v3_or_pure_mode = eff_mode in {"quant_pure", "candidate_portfolio_v3"}
     if _is_v3_or_pure_mode:
@@ -687,46 +732,45 @@ def execute_batch_ai_brain_cycle(
         )
 
     telemetry = ModelCallTelemetry("trading_brain", model_name, str(effort), effective_system_prompt, prompt)
-    return dispatch_llm_and_persist_decisions(
-        AI_DECISION_CACHE_FILE=AI_DECISION_CACHE_FILE,
-        AI_DECISION_HISTORY_FILE=AI_DECISION_HISTORY_FILE,
-        AI_POSITION_MANAGEMENT_FILE=AI_POSITION_MANAGEMENT_FILE,
-        Any=Any,
-        Dict=Dict,
-        _build_effective_prompt_text=_build_effective_prompt_text,
-        _build_history_record=_build_history_record,
-        _normalize_position_management=_normalize_position_management,
-        _record_cycle_health=_record_cycle_health,
-        active_inst_ids=active_inst_ids,
-        active_position_sides=active_position_sides,
-        api_format=api_format,
-        api_key=api_key,
-        assemble_decision_cache=assemble_decision_cache,
-        atomic_write_json=atomic_write_json,
-        base_url=base_url,
-        effective_system_prompt=effective_system_prompt,
-        effort=effort,
-        execute_brain_pending_cancels=execute_brain_pending_cancels,
-        execute_llm_request=execute_llm_request,
-        json=json,
-        model_name=model_name,
-        os=os,
-        packages=packages,
-        policy_hash=policy_hash,
-        policy_snapshot=policy_snapshot,
-        policy_summary=policy_summary,
-        policy_version=policy_version,
-        prompt=prompt,
-        repair_json_object=repair_json_object,
-        runtime_context=runtime_context,
-        safe_float=safe_float,
-        telemetry=telemetry,
-        thinking_timeout=thinking_timeout,
-        time=time,
-        time_str=time_str,
-        urllib=urllib,
-        strategy=strategy,
-    )
+    if pub_active:
+        try:
+            _mark_shared_inflight(shared_cfg["signal_file"])
+        except Exception as exc:
+            _out_log.warning("[SharedSignal] ⚠️ 写入 inflight 标记失败（不影响主站交易）: %s", exc)
+    try:
+        result = dispatch_llm_and_persist_decisions(
+            AI_DECISION_CACHE_FILE=AI_DECISION_CACHE_FILE,
+            AI_DECISION_HISTORY_FILE=AI_DECISION_HISTORY_FILE,
+            AI_POSITION_MANAGEMENT_FILE=AI_POSITION_MANAGEMENT_FILE,
+            Any=Any, Dict=Dict,
+            _build_effective_prompt_text=_build_effective_prompt_text,
+            _build_history_record=_build_history_record,
+            _normalize_position_management=_normalize_position_management,
+            _record_cycle_health=_record_cycle_health,
+            active_inst_ids=active_inst_ids, active_position_sides=active_position_sides,
+            api_format=api_format, api_key=api_key,
+            assemble_decision_cache=assemble_decision_cache, atomic_write_json=atomic_write_json,
+            base_url=base_url, effective_system_prompt=effective_system_prompt, effort=effort,
+            execute_brain_pending_cancels=execute_brain_pending_cancels,
+            execute_llm_request=execute_llm_request, json=json, model_name=model_name, os=os,
+            packages=packages, policy_hash=policy_hash, policy_snapshot=policy_snapshot,
+            policy_summary=policy_summary, policy_version=policy_version, prompt=prompt,
+            repair_json_object=repair_json_object, runtime_context=runtime_context,
+            safe_float=safe_float, telemetry=telemetry, thinking_timeout=thinking_timeout,
+            time=time, time_str=time_str, urllib=urllib, strategy=strategy,
+        )
+    finally:
+        if pub_active:
+            _clear_shared_inflight(shared_cfg["signal_file"])
+    if pub_active and isinstance(result, dict) and result:
+        _publish_cycle_shared_signal(
+            signal_file=shared_cfg["signal_file"], standard_cache=result, packages=packages,
+            active_position_sides=active_position_sides,
+            ai_position_management_file=AI_POSITION_MANAGEMENT_FILE,
+            policy_version=policy_version, policy_hash=policy_hash, time_str=time_str,
+            json_mod=json, os_mod=os,
+        )
+    return result
 
 
 def get_latest_ai_decision(inst_id: str, max_age_seconds: int = DECISION_MAX_AGE_SECONDS) -> Optional[Dict[str, Any]]:

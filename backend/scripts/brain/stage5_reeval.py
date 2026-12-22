@@ -170,8 +170,15 @@ def run_stage5_reversal_reeval(
     llm_request_fn: Optional[Callable[[List[Dict[str, str]], Optional[Dict[str, Any]]], str]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Run one focused PortfolioPlanV2 re-eval over newly flattened reversal_watch symbols."""
+    from astra_backend.brain.shared_signal import get_shared_signal_config, is_subscriber_active
+
     watched = [w for w in (watched_items or ()) if isinstance(w, dict) and w.get("instId")]
     if not watched:
+        return {}
+    if is_subscriber_active(get_shared_signal_config()):
+        if watch_path:
+            mark_reversal_watches_done(watch_path, [str(w["instId"]) for w in watched])
+        _logger.info("Stage 5 reversal re-eval skipped in shared_signal subscriber mode")
         return {}
 
     watched_ids = [str(w["instId"]) for w in watched]
