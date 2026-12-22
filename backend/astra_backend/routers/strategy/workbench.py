@@ -12,7 +12,13 @@ from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import require_admin_header, require_superadmin
 from astra_backend.parity_audit import default_parity_audit_path, load_latest_parity_audit, run_parity_audit
 from astra_backend.sandbox import list_golden_scenarios, run_golden_scenario_comparison
-from astra_backend.shadow_runner import get_shadow_report, start_shadow_session, stop_shadow_session
+from astra_backend.shadow_runner import (
+    get_shadow_report,
+    start_shadow_arm,
+    start_shadow_session,
+    stop_shadow_arm,
+    stop_shadow_session,
+)
 from astra_backend.strategy_replay import ReplayRequest
 from astra_backend.strategy_replay_jobs import ReplayBusy, get_replay_job, list_replay_jobs, start_replay_job
 from astra_backend.strategy_workbench import (
@@ -468,6 +474,107 @@ def promote_or_update_playbook(
         "account_scope": acct,
         "updated": updated,
         **compute_playbook_scorecards(account_key=acct),
+    }
+
+
+class ShadowArmStartPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_scope: str | None = None
+    candidate_version_id: str = Field(min_length=1)
+    arm_id: str | None = Field(default=None, max_length=64)
+    initial_equity: float = Field(default=10_000.0, gt=0)
+    risk_ratio: float = Field(default=0.015, gt=0, le=0.2)
+
+
+@router.post("/shadow/arms")
+def shadow_arm_start(
+    payload: ShadowArmStartPayload,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    actor = require_superadmin(x_astra_session)
+    account = account_key()
+    if payload.account_scope is not None and payload.account_scope != account:
+        raise HTTPException(status_code=409, detail="The active account changed. Refresh before starting shadow arm.")
+    try:
+        arm_report = start_shadow_arm(
+            account,
+            payload.candidate_version_id,
+            arm_id=payload.arm_id,
+            initial_equity=payload.initial_equity,
+            risk_ratio=payload.risk_ratio,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_record("strategy.shadow_arm.start", "success", {
+        "actor": actor["username"],
+        "account_scope": account,
+        "candidate_version_id": payload.candidate_version_id,
+        "arm_id": arm_report.get("arm_id"),
+    })
+    return {"account_scope": account, "arm": arm_report, "shadow": get_shadow_report(account)}
+
+
+@router.post("/shadow/arms/{arm_id}/stop")
+def shadow_arm_stop(
+    arm_id: str,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    actor = require_superadmin(x_astra_session)
+    account = account_key()
+    arm_report = stop_shadow_arm(account, arm_id)
+    if arm_report is None:
+        raise HTTPException(status_code=404, detail=f"Shadow arm not found: {arm_id}")
+    audit_record("strategy.shadow_arm.stop", "success", {
+        "actor": actor["username"],
+        "account_scope": account,
+        "arm_id": arm_id,
+    })
+    return {"account_scope": account, "arm": arm_report, "shadow": get_shadow_report(account)}
+
+
+@router.get("/what-if-exits")
+def what_if_exits_report(
+    limit: int = Query(default=100, ge=1, le=500),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    from pathlib import Path
+    from astra_backend import trading_settings
+    from astra_backend.evolution.what_if_exit import run_what_if_exit_lab
+    from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse
+
+    account = account_key()
+    wh_path = trading_settings.config_path(Path(__file__).resolve().parents[3]).with_name("candle_warehouse.db")
+    report = run_what_if_exit_lab(
+        trace_store=get_trace_store(),
+        warehouse=MarketReplayWarehouse(db_path=wh_path),
+        account_key=account,
+        limit=limit,
+    )
+    return {"account_scope": account, **report}
+
+
+@router.get("/causal-lessons")
+def causal_lessons_report(
+    min_samples: int = Query(default=5, ge=1, le=50),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    from astra_backend.evolution.causal_lessons import evaluate_all_causal_lessons
+    from astra_backend.evolution.proposal_gate import load_proposal_queue
+
+    account = account_key()
+    lessons = evaluate_all_causal_lessons(
+        trace_store=get_trace_store(),
+        account_key=account,
+        min_samples_per_arm=min_samples,
+    )
+    queue = load_proposal_queue()
+    return {
+        "account_scope": account,
+        "lessons": lessons,
+        "proposal_queue": queue.get("proposals") or [],
     }
 
 

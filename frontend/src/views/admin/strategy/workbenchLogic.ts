@@ -16,9 +16,10 @@ export interface StrategyVersion {
   name: string;
   mode: StrategyMode;
   schema_version?: 'legacy' | 'llm_portfolio_v2' | 'candidate_portfolio_v3' | 'quant_pure';
-  veto_mode?: 'llm' | 'deterministic';
+  veto_mode?: 'llm_veto' | 'council_veto' | 'deterministic' | 'llm';
   include_range_repricing?: boolean;
   allow_experimental_playbooks?: boolean;
+  dynamic_weight_enabled?: boolean;
   council_enabled?: boolean;
   cadence_minutes: number;
   exit_policy: 'chandelier' | 'managed';
@@ -211,6 +212,21 @@ export interface GoldenComparePayload {
   attribution: ReplayAttributionPayload;
 }
 
+export interface ShadowArmSummary {
+  arm_id: string;
+  session_id?: string;
+  status: 'active' | 'stopped' | string;
+  candidate_version_id: string;
+  cycles_evaluated: number;
+  virtual_equity: number;
+  virtual_return_pct: number;
+  alpha_vs_live_pct?: number | null;
+  max_drawdown_pct: number;
+  total_trades?: number;
+  win_rate_pct?: number;
+  profit_factor?: number | null;
+}
+
 export interface ShadowReport {
   session_id: string;
   status: 'active' | 'stopped' | string;
@@ -219,11 +235,13 @@ export interface ShadowReport {
   cycles_evaluated: number;
   virtual_equity: number;
   virtual_return_pct: number;
+  alpha_vs_live_pct?: number | null;
   max_drawdown_pct: number;
   total_divergences: number;
   total_trades?: number;
   win_rate_pct?: number;
   equity_curve?: { ts_ms?: number; equity?: number }[];
+  arms?: ShadowArmSummary[];
   divergence_log?: {
     cycle?: number;
     ts_ms?: number;
@@ -245,6 +263,14 @@ export interface ParityAuditReport {
   recorded_blocked_count?: number;
   geometry_drift_bps_median: number;
   slippage_drift_bps_median: number;
+  favorable_slippage_samples?: number;
+  favorable_slippage_bps_median?: number | null;
+  exit_parity?: {
+    closed_positions?: number;
+    scale_out_rate_pct?: number;
+    sl_ratchet_rate_pct?: number;
+    by_close_cause?: Record<string, number>;
+  };
   cost_model_source?: string;
   drift_alerts_count: number;
   drift_alerts: string[];
@@ -293,9 +319,74 @@ export interface PlaybookScorecardRow {
   shadow_net_pnl_usdt: number;
   total_samples: number;
   min_promotion_trades: number;
+  latest_replay_dsr?: number | null;
+  latest_replay_pbo?: number | null;
+  mean_gross_bps?: number | null;
   promote_eligible: boolean;
   demote_recommended: boolean;
   promotion_blockers: string[];
+}
+
+export interface WhatIfExitPolicyRow {
+  policy: string;
+  sample_count: number;
+  win_rate_pct: number;
+  mean_r: number;
+  delta_expectancy_r: number;
+  avg_give_back_r: number;
+  give_back_improvement_r?: number | null;
+  max_drawdown_r: number;
+}
+
+export interface WhatIfExitReport {
+  account_scope?: string;
+  evaluated_positions: number;
+  actual_baseline: {
+    sample_count: number;
+    mean_r: number;
+    avg_give_back_r?: number | null;
+    max_drawdown_r: number;
+  };
+  policies: WhatIfExitPolicyRow[];
+}
+
+export interface CausalLessonArmStats {
+  sample_size: number;
+  win_rate_pct: number;
+  mean_r?: number | null;
+  net_pnl: number;
+}
+
+export interface CausalLessonImpact {
+  lesson_id: string;
+  method: string;
+  sufficient_evidence: boolean;
+  treated: CausalLessonArmStats;
+  control: CausalLessonArmStats;
+  win_rate_delta_pct?: number | null;
+  expectancy_delta_r?: number | null;
+}
+
+export interface ProposalQueueEntry {
+  proposal_key: string;
+  version: number;
+  status: string;
+  note?: string;
+  appended_at?: string;
+  gate?: {
+    approved: boolean;
+    sample_count: number;
+    mean_r: number;
+    max_drawdown_r: number;
+    bootstrap_ci_95: [number, number];
+    blockers: string[];
+  } | null;
+}
+
+export interface CausalLessonsReport {
+  account_scope?: string;
+  lessons: CausalLessonImpact[];
+  proposal_queue: ProposalQueueEntry[];
 }
 
 export interface PlaybooksReport {
@@ -415,4 +506,14 @@ export function formatSignedNumber(v: number | null | undefined, digits = 2): st
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return '--';
   const n = Number(v);
   return `${n > 0 ? '+' : ''}${n.toFixed(digits)}`;
+}
+
+export function formatSignedR(v: number | null | undefined, digits = 2): string {
+  if (v === null || v === undefined || !Number.isFinite(Number(v))) return '--';
+  const n = Number(v);
+  return `${n > 0 ? '+' : ''}${n.toFixed(digits)}R`;
+}
+
+export function shadowArmStatusClass(status: string): string {
+  return String(status || '').toLowerCase() === 'active' ? 'badge-up' : 'badge-warn';
 }

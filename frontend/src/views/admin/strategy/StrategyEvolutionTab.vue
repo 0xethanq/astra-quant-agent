@@ -6,6 +6,13 @@ import { useApi } from '../../../composables/useApi';
 import { useConfirm } from '../../../composables/useConfirm';
 import { useI18n } from '../../../composables/useI18n';
 import { useToast } from '../../../composables/useToast';
+import {
+  formatSignedPct,
+  formatSignedR,
+  type CausalLessonImpact,
+  type CausalLessonsReport,
+  type ProposalQueueEntry,
+} from './workbenchLogic';
 
 const props = defineProps<{
   state: Record<string, any> | null;
@@ -31,6 +38,8 @@ const activeTradesCount = ref(0);
 const availableModels = ref<any[]>([]);
 
 const lessons = ref<any[]>([]);
+const causalLessons = ref<CausalLessonImpact[]>([]);
+const proposalQueue = ref<ProposalQueueEntry[]>([]);
 const memoryVersion = ref('');
 const newLessonText = ref('');
 const testMessage = ref('');
@@ -52,9 +61,10 @@ watch(
 
 async function loadEvolutionAndMemory() {
   try {
-    const [evoRes, memRes] = await Promise.all([
+    const [evoRes, memRes, causalRes] = await Promise.all([
       api('/api/v1/admin/evolution/config'),
       api('/api/v1/admin/memory'),
+      api('/api/v1/admin/strategy-workbench/causal-lessons').catch(() => null) as Promise<CausalLessonsReport | null>,
     ]);
     evoEnabled.value = typeof evoRes?.enabled === 'boolean'
       ? evoRes.enabled
@@ -68,6 +78,8 @@ async function loadEvolutionAndMemory() {
     availableModels.value = Array.isArray(evoRes?.available_models) ? evoRes.available_models : [];
 
     lessons.value = Array.isArray(memRes?.structured_lessons) ? memRes.structured_lessons : [];
+    causalLessons.value = Array.isArray(causalRes?.lessons) ? causalRes.lessons : [];
+    proposalQueue.value = Array.isArray(causalRes?.proposal_queue) ? causalRes.proposal_queue : [];
     memoryVersion.value = String(memRes?.version || '');
   } catch (e: any) {
     toast.err(t('admin.strategy.loadFailed', undefined, { msg: e.message || 'error' }));
@@ -352,6 +364,93 @@ onMounted(loadEvolutionAndMemory);
         </div>
       </div>
     </section>
+
+    <!-- Causal Lesson Attribution (Trace 2.0) -->
+    <section class="card">
+      <header class="card-head">
+        <div>
+          <h2 class="card-title">{{ t('admin.strategy.evoCausalTitle') }}</h2>
+          <p class="card-sub">{{ t('admin.strategy.evoCausalDesc') }}</p>
+        </div>
+      </header>
+      <div class="wb-panel-body">
+        <div v-if="causalLessons.length" class="st-table-wrap">
+          <table class="table" :aria-label="t('admin.strategy.evoCausalTitle')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.strategy.evoCausalColId') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoCausalColTreated') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoCausalColControl') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoCausalColWrDelta') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoCausalColRDelta') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoCausalColStatus') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="cl in causalLessons" :key="cl.lesson_id">
+                <th scope="row" class="mono">{{ cl.lesson_id }}</th>
+                <td class="mono num">{{ cl.treated.sample_size }} / {{ cl.treated.win_rate_pct }}%</td>
+                <td class="mono num">{{ cl.control.sample_size }} / {{ cl.control.win_rate_pct }}%</td>
+                <td class="mono num">{{ formatSignedPct(cl.win_rate_delta_pct, 1) }}</td>
+                <td class="mono num">{{ formatSignedR(cl.expectancy_delta_r) }}</td>
+                <td>
+                  <span class="badge mono" :class="cl.sufficient_evidence ? 'badge-up' : 'badge-warn'">
+                    {{ cl.sufficient_evidence ? t('admin.strategy.evoCausalSufficient') : t('admin.strategy.evoCausalInsufficient') }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="st-muted">{{ t('admin.strategy.evoCausalEmpty') }}</p>
+      </div>
+    </section>
+
+    <!-- Versioned Proposal Gate Queue -->
+    <section class="card">
+      <header class="card-head">
+        <div>
+          <h2 class="card-title">{{ t('admin.strategy.evoQueueTitle') }}</h2>
+        </div>
+      </header>
+      <div class="wb-panel-body">
+        <div v-if="proposalQueue.length" class="st-table-wrap">
+          <table class="table" :aria-label="t('admin.strategy.evoQueueTitle')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.strategy.evoQueueColKey') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoQueueColVer') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoQueueColStatus') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoQueueColMeanR') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoQueueColCi') }}</th>
+                <th scope="col">{{ t('admin.strategy.evoQueueColDd') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in proposalQueue.slice(-15).reverse()" :key="`${item.proposal_key}-v${item.version}`">
+                <th scope="row" class="mono">{{ item.proposal_key }}</th>
+                <td class="mono num">v{{ item.version }}</td>
+                <td>
+                  <span class="badge mono" :class="item.status === 'ready_for_promotion' ? 'badge-up' : 'badge-warn'">
+                    {{ item.status }}
+                  </span>
+                </td>
+                <td class="mono num">{{ formatSignedR(item.gate?.mean_r) }}</td>
+                <td class="mono num">
+                  {{
+                    item.gate?.bootstrap_ci_95
+                      ? `[${formatSignedR(item.gate.bootstrap_ci_95[0])}, ${formatSignedR(item.gate.bootstrap_ci_95[1])}]`
+                      : '--'
+                  }}
+                </td>
+                <td class="mono num">{{ item.gate ? `${item.gate.max_drawdown_r}R` : '--' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="st-muted">{{ t('admin.strategy.evoQueueEmpty') }}</p>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -410,5 +509,8 @@ onMounted(loadEvolutionAndMemory);
   align-items: center;
   gap: var(--ds-space-2);
   flex-shrink: 0;
+}
+.st-table-wrap {
+  overflow-x: auto;
 }
 </style>
