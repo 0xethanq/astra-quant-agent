@@ -92,6 +92,7 @@ class StrategyDraft(BaseModel):
     playbook_overrides: dict[str, Literal["active", "canary", "shadow_only", "disabled"]] | None = None
     allow_experimental_playbooks: bool = False
     include_range_repricing: bool = False
+    dynamic_weight_enabled: bool = False
     veto_mode: Literal["llm_veto", "council_veto", "deterministic"] = "llm_veto"
 
     @model_validator(mode="after")
@@ -269,7 +270,8 @@ def diff_versions(base_version_id: str, target_version_id: str) -> dict:
         "name", "mode", "schema_version", "cadence_minutes", "exit_policy",
         "entry_policy", "counter_4h_policy", "council_enabled", "position_handoff",
         "model_binding", "prompt_profile_id", "prompt_mode", "wakeup_policy", "rules",
-        "playbook_overrides", "allow_experimental_playbooks", "include_range_repricing", "veto_mode",
+        "playbook_overrides", "allow_experimental_playbooks", "include_range_repricing",
+        "dynamic_weight_enabled", "veto_mode",
         "hypothesis", "parent_version_id",
     )
     field_diffs = [

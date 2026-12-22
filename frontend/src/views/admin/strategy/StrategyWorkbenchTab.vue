@@ -15,9 +15,11 @@ import {
   extractEquitySeries,
   formatSignedNumber,
   formatSignedPct,
+  formatSignedR,
   parseRiskOverridesInput,
   playbookStateBadgeClass,
   replayArmKey,
+  shadowArmStatusClass,
   type ReplayNewsMode,
   type AccountRiskOverridesPayload,
   type FeatureGraduationReport,
@@ -28,6 +30,7 @@ import {
   type ReplayArm,
   type ReplayAttributionPayload,
   type ReplayJob,
+  type WhatIfExitReport,
   type WorkbenchPayload,
 } from './workbenchLogic';
 
@@ -49,7 +52,10 @@ const graduation = ref<FeatureGraduationReport | null>(null);
 const runningGraduationGolden = ref(false);
 const playbooksReport = ref<PlaybooksReport | null>(null);
 const funnelReport = ref<OpportunityFunnelReport | null>(null);
+const whatIfReport = ref<WhatIfExitReport | null>(null);
+const runningWhatIf = ref(false);
 const updatingPlaybook = ref('');
+const stoppingArmId = ref('');
 const riskOverridesInput = ref('');
 const job = ref<ReplayJob>();
 const busy = ref(false);
@@ -59,9 +65,10 @@ const loadError = ref('');
 const name = ref('');
 const parentVersionId = ref('');
 const hypothesis = ref('');
-const vetoMode = ref<'llm' | 'deterministic'>('llm');
+const vetoMode = ref<'llm_veto' | 'council_veto' | 'deterministic'>('llm_veto');
 const includeRangeRepricing = ref(false);
 const allowExperimentalPlaybooks = ref(false);
+const dynamicWeightEnabled = ref(false);
 const cadence = ref(0);
 const exitPolicy = ref<'managed' | ''>('');
 const counter4hPolicy = ref<'llm_decides' | 'strict_4h'>('llm_decides');
@@ -110,13 +117,14 @@ let mounted = true;
 
 async function load() {
   try {
-    const [wb, ovr, parityRes, gradRes, pbRes, funRes] = await Promise.all([
+    const [wb, ovr, parityRes, gradRes, pbRes, funRes, whatIfRes] = await Promise.all([
       api(root) as Promise<WorkbenchPayload>,
       api(`${root}/risk-overrides`).catch(() => null) as Promise<AccountRiskOverridesPayload | null>,
       api(`${root}/parity-audit`).catch(() => null) as Promise<{ audit?: ParityAuditReport | null } | null>,
       api(`${root}/feature-graduation`).catch(() => null) as Promise<{ graduation?: FeatureGraduationReport | null } | null>,
       api(`${root}/playbooks`).catch(() => null) as Promise<PlaybooksReport | null>,
       api(`${root}/opportunity-funnel`).catch(() => null) as Promise<OpportunityFunnelReport | null>,
+      api(`${root}/what-if-exits`).catch(() => null) as Promise<WhatIfExitReport | null>,
     ]);
     loadError.value = '';
     state.value = wb;
@@ -125,6 +133,7 @@ async function load() {
     graduation.value = gradRes?.graduation || null;
     playbooksReport.value = pbRes || null;
     funnelReport.value = funRes || null;
+    whatIfReport.value = whatIfRes || null;
     if (ovr) {
       riskOverridesInput.value = Object.keys(ovr.overrides || {}).length
         ? JSON.stringify(ovr.overrides, null, 2)
@@ -169,6 +178,7 @@ function saveVersion() {
         ...(isV3 ? {
           include_range_repricing: includeRangeRepricing.value,
           allow_experimental_playbooks: allowExperimentalPlaybooks.value,
+          dynamic_weight_enabled: dynamicWeightEnabled.value,
         } : {}),
         prompt_instruction: isQp ? null : (promptInstruction.value.trim() || null),
         counter_4h_policy: counter4hPolicy.value,
@@ -427,6 +437,48 @@ function stopShadow() {
   });
 }
 
+function startShadowArmNow() {
+  return perform(async () => {
+    if (!props.isSuperadmin || !selected.value || !state.value) return;
+    await api(`${root}/shadow/arms`, {
+      method: 'POST',
+      body: JSON.stringify({
+        account_scope: state.value.account_scope,
+        candidate_version_id: selected.value,
+      }),
+    });
+    await load();
+    emit('changed');
+    toast.ok(t('admin.strategy.savedToast'));
+  });
+}
+
+function stopShadowArmNow(armId: string) {
+  return perform(async () => {
+    if (!props.isSuperadmin || !armId) return;
+    stoppingArmId.value = armId;
+    try {
+      await api(`${root}/shadow/arms/${encodeURIComponent(armId)}/stop`, { method: 'POST' });
+      await load();
+      emit('changed');
+      toast.ok(t('admin.strategy.savedToast'));
+    } finally {
+      stoppingArmId.value = '';
+    }
+  });
+}
+
+function refreshWhatIfExits() {
+  return perform(async () => {
+    runningWhatIf.value = true;
+    try {
+      whatIfReport.value = await api(`${root}/what-if-exits`) as WhatIfExitReport;
+    } finally {
+      runningWhatIf.value = false;
+    }
+  });
+}
+
 const route = useRoute();
 onMounted(async () => {
   await perform(load);
@@ -545,7 +597,8 @@ onUnmounted(() => {
         <label v-if="draftMode === 'candidate_portfolio_v3'" class="workshop-field">
           {{ t('admin.strategy.workbenchVetoMode') }}
           <select v-model="vetoMode" class="field" :aria-label="t('admin.strategy.workbenchVetoMode')">
-            <option value="llm">{{ t('admin.strategy.workbenchVetoModeLlm') }}</option>
+            <option value="llm_veto">{{ t('admin.strategy.workbenchVetoModeLlm') }}</option>
+            <option value="council_veto">{{ t('admin.strategy.workbenchVetoModeCouncil') }}</option>
             <option value="deterministic">{{ t('admin.strategy.workbenchVetoModeDet') }}</option>
           </select>
         </label>
@@ -608,6 +661,10 @@ onUnmounted(() => {
           <label class="workshop-rollback-row">
             <input v-model="allowExperimentalPlaybooks" type="checkbox" />
             <span>{{ t('admin.strategy.workbenchExperimentalPlaybooks') }}</span>
+          </label>
+          <label class="workshop-rollback-row">
+            <input v-model="dynamicWeightEnabled" type="checkbox" />
+            <span>{{ t('admin.strategy.workbenchDynamicWeights') }}</span>
           </label>
         </div>
         <label v-if="draftMode !== 'quant_pure'" class="workshop-wide">
@@ -813,6 +870,9 @@ onUnmounted(() => {
           <button type="button" class="btn btn-primary btn-sm" :disabled="busy || !selected" @click="startShadow">
             {{ t('admin.strategy.workbenchShadowStart') }}
           </button>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="busy || !selected" @click="startShadowArmNow">
+            {{ t('admin.strategy.workbenchShadowAddArm') }}
+          </button>
           <button
             v-if="state.shadow?.status === 'active'"
             type="button"
@@ -839,6 +899,51 @@ onUnmounted(() => {
           <div><span>{{ t('admin.strategy.workbenchShadowReturn') }}</span><strong>{{ formatSignedPct(state.shadow.virtual_return_pct) }}</strong></div>
           <div><span>{{ t('admin.strategy.workbenchShadowDrawdown') }}</span><strong>{{ state.shadow.max_drawdown_pct }}%</strong></div>
           <div><span>{{ t('admin.strategy.workbenchShadowDivergences') }}</span><strong>{{ state.shadow.total_divergences }}</strong></div>
+        </div>
+        <div v-if="(state.shadow.arms || []).length" class="workshop-table">
+          <h3 class="workshop-sub">{{ t('admin.strategy.workbenchShadowArmsTitle') }}</h3>
+          <table class="table" :aria-label="t('admin.strategy.workbenchShadowArmsTitle')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColId') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColVer') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColStatus') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColCycles') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColReturn') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColAlpha') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColDd') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColTrades') }}</th>
+                <th v-if="isSuperadmin" scope="col">{{ t('admin.strategy.workbenchShadowArmColAction') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="arm in state.shadow.arms" :key="arm.arm_id">
+                <th scope="row" class="mono">{{ arm.arm_id }}</th>
+                <td class="mono">{{ arm.candidate_version_id }}</td>
+                <td>
+                  <span class="badge mono" :class="shadowArmStatusClass(arm.status)">
+                    {{ arm.status }}
+                  </span>
+                </td>
+                <td class="mono num">{{ arm.cycles_evaluated }}</td>
+                <td class="mono num">{{ formatSignedPct(arm.virtual_return_pct) }}</td>
+                <td class="mono num">{{ formatSignedPct(arm.alpha_vs_live_pct) }}</td>
+                <td class="mono num">{{ arm.max_drawdown_pct }}%</td>
+                <td class="mono num">{{ arm.total_trades ?? 0 }}</td>
+                <td v-if="isSuperadmin">
+                  <button
+                    v-if="arm.status === 'active'"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="busy || stoppingArmId === arm.arm_id"
+                    @click="stopShadowArmNow(arm.arm_id)"
+                  >
+                    {{ t('admin.strategy.workbenchShadowArmStop') }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
         <div v-if="(state.shadow.divergence_log || []).length" class="workshop-table">
           <h3 class="workshop-sub">{{ t('admin.strategy.workbenchShadowLogTitle') }}</h3>
@@ -906,6 +1011,18 @@ onUnmounted(() => {
           <div>
             <span>{{ t('admin.strategy.workbenchParitySlipDrift') }}</span>
             <strong>{{ parityAudit.slippage_drift_bps_median }} bps</strong>
+          </div>
+          <div v-if="parityAudit.favorable_slippage_bps_median !== undefined && parityAudit.favorable_slippage_bps_median !== null">
+            <span>{{ t('admin.strategy.workbenchParityFavSlip') }}</span>
+            <strong>{{ parityAudit.favorable_slippage_bps_median }} bps</strong>
+          </div>
+          <div v-if="parityAudit.exit_parity">
+            <span>{{ t('admin.strategy.workbenchParityClosedPos') }}</span>
+            <strong>{{ parityAudit.exit_parity.closed_positions ?? 0 }}</strong>
+          </div>
+          <div v-if="parityAudit.exit_parity && parityAudit.exit_parity.sl_ratchet_rate_pct !== undefined">
+            <span>{{ t('admin.strategy.workbenchParityRatchetRate') }}</span>
+            <strong>{{ parityAudit.exit_parity.sl_ratchet_rate_pct }}%</strong>
           </div>
         </div>
         <div v-if="parityAudit.drift_alerts?.length" class="workshop-history-list">
@@ -980,6 +1097,7 @@ onUnmounted(() => {
               <th scope="col">{{ t('admin.strategy.workbenchPlaybookTf') }}</th>
               <th scope="col">{{ t('admin.strategy.workbenchPlaybookState') }}</th>
               <th scope="col">{{ t('admin.strategy.workbenchPlaybookBayesWr') }}</th>
+              <th scope="col">{{ t('admin.strategy.workbenchPlaybookDsrPbo') }}</th>
               <th scope="col">{{ t('admin.strategy.workbenchPlaybookSamples') }}</th>
               <th scope="col">{{ t('admin.strategy.workbenchPlaybookPnl') }}</th>
               <th scope="col">{{ t('admin.strategy.workbenchPlaybookActions') }}</th>
@@ -998,6 +1116,10 @@ onUnmounted(() => {
                 </span>
               </td>
               <td class="mono num">{{ (pb.bayesian_win_rate * 100).toFixed(1) }}% · {{ pb.bayesian_weight }}x</td>
+              <td class="mono num">
+                {{ pb.latest_replay_dsr != null ? pb.latest_replay_dsr.toFixed(2) : '--' }} /
+                {{ pb.latest_replay_pbo != null ? pb.latest_replay_pbo.toFixed(2) : '--' }}
+              </td>
               <td class="mono num">{{ pb.live_trades }} / {{ pb.shadow_trades }}</td>
               <td class="mono num">{{ formatSignedNumber(pb.live_net_pnl_usdt, 2) }} / {{ formatSignedNumber(pb.shadow_net_pnl_usdt, 2) }} U</td>
               <td>
@@ -1041,6 +1163,67 @@ onUnmounted(() => {
         </table>
       </div>
       <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchPlaybooksEmpty') }}</p>
+    </section>
+
+    <!-- What-If Exit Counterfactual Lab -->
+    <section class="card workshop-panel">
+      <div class="workshop-actions">
+        <div>
+          <h2>{{ t('admin.strategy.workbenchWhatIfTitle') }}</h2>
+          <p class="workshop-muted">{{ t('admin.strategy.workbenchWhatIfDesc') }}</p>
+        </div>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="busy || runningWhatIf"
+          @click="refreshWhatIfExits"
+        >
+          {{ runningWhatIf ? t('admin.strategy.workbenchWhatIfRunning') : t('admin.strategy.workbenchWhatIfRunBtn') }}
+        </button>
+      </div>
+      <template v-if="whatIfReport && whatIfReport.evaluated_positions > 0">
+        <div class="workshop-shadow-grid mono num">
+          <div>
+            <span>{{ t('admin.strategy.workbenchWhatIfEvaluated') }}</span>
+            <strong>{{ whatIfReport.evaluated_positions }}</strong>
+          </div>
+          <div>
+            <span>{{ t('admin.strategy.workbenchWhatIfBaselineMeanR') }}</span>
+            <strong>{{ formatSignedR(whatIfReport.actual_baseline?.mean_r) }}</strong>
+          </div>
+          <div>
+            <span>{{ t('admin.strategy.workbenchWhatIfBaselineDd') }}</span>
+            <strong>{{ whatIfReport.actual_baseline?.max_drawdown_r ?? 0 }}R</strong>
+          </div>
+        </div>
+        <div class="workshop-table">
+          <table class="table" :aria-label="t('admin.strategy.workbenchWhatIfTitle')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.strategy.workbenchWhatIfColPolicy') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchWhatIfColSamples') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchWhatIfColWr') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchWhatIfColMeanR') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchWhatIfColDeltaR') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchWhatIfColGiveBack') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchWhatIfColDd') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="pol in whatIfReport.policies" :key="pol.policy">
+                <th scope="row" class="mono">{{ pol.policy }}</th>
+                <td class="mono num">{{ pol.sample_count }}</td>
+                <td class="mono num">{{ pol.win_rate_pct }}%</td>
+                <td class="mono num">{{ formatSignedR(pol.mean_r) }}</td>
+                <td class="mono num">{{ formatSignedR(pol.delta_expectancy_r) }}</td>
+                <td class="mono num">{{ pol.avg_give_back_r }}R</td>
+                <td class="mono num">{{ pol.max_drawdown_r }}R</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchWhatIfEmpty') }}</p>
     </section>
 
     <!-- Latest V3 Opportunity Funnel -->

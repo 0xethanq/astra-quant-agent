@@ -77,6 +77,11 @@ test('workbenchLogic extracts equity series, parses risk overrides, and formats 
   assert.equal(wbLogic.formatSignedPct(3.25), '+3.25%');
   assert.equal(wbLogic.formatSignedPct(-1.5), '-1.50%');
   assert.equal(wbLogic.formatSignedNumber(4.5, 1), '+4.5');
+  assert.equal(wbLogic.formatSignedR(1.25), '+1.25R');
+  assert.equal(wbLogic.formatSignedR(-0.5), '-0.50R');
+  assert.equal(wbLogic.formatSignedR(null), '--');
+  assert.equal(wbLogic.shadowArmStatusClass('active'), 'badge-up');
+  assert.equal(wbLogic.shadowArmStatusClass('stopped'), 'badge-warn');
   assert.deepEqual(wbLogic.buildAskAgentVersionQuery({ id: 'abc123' }), { version_id: 'abc123' });
 });
 
@@ -96,8 +101,12 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(wbTab, /\/attribution/);
   assert.match(wbTab, /\/golden-scenarios\//);
   assert.match(wbTab, /\/shadow\/start/);
+  assert.match(wbTab, /\/shadow\/arms/);
+  assert.match(wbTab, /\/what-if-exits/);
   assert.match(wbTab, /WorkbenchDiffDrawer/);
   assert.match(wbTab, /WorkbenchReplayDrawer/);
+  const evoTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyEvolutionTab.vue'), 'utf8');
+  assert.match(evoTab, /\/api\/v1\/admin\/strategy-workbench\/causal-lessons/);
   assert.equal(wbLogic.playbookStateBadgeClass('ACTIVE'), 'badge-up');
   assert.equal(wbLogic.playbookStateBadgeClass('CANARY'), 'badge-accent');
   assert.equal(wbLogic.playbookStateBadgeClass('SHADOW_ONLY'), 'badge-warn');

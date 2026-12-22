@@ -375,3 +375,61 @@ def test_unified_execution_contract_and_hedge_leg_indexing():
     bare = UnifiedExecutionClient(object())
     with pytest.raises(ExchangeCapabilityError):
         bare.place_order("BTC-USDT-SWAP", "buy", 1.0)
+
+
+def test_workbench_m5_api_routes_shadow_arms_what_if_and_causal_lessons(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from astra_backend.routers.strategy import workbench as wb_api
+    from astra_backend.trace_store import TraceStore
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(wb_api, "require_admin_header", lambda **_: None)
+    monkeypatch.setattr(wb_api, "require_superadmin", lambda _: {"username": "tester"})
+    monkeypatch.setattr(wb_api, "audit_record", lambda *_: None)
+    monkeypatch.setattr(wb_api, "account_key", lambda: "okx:demo:acct_api")
+    store = TraceStore(db_path=tmp_path / "trace_api.db")
+    monkeypatch.setattr(wb_api, "get_trace_store", lambda: store)
+
+    app = FastAPI()
+    app.include_router(wb_api.router)
+    client = TestClient(app)
+
+    # Extra unknown field rejected (ConfigDict(extra="forbid"))
+    r_extra = client.post(
+        "/api/v1/admin/strategy-workbench/shadow/arms",
+        json={"candidate_version_id": "v1", "unexpected": True},
+    )
+    assert r_extra.status_code == 422
+
+    # Start & stop parallel shadow arm
+    monkeypatch.setattr(
+        wb_api,
+        "start_shadow_arm",
+        lambda acct, vid, **kw: {"arm_id": kw.get("arm_id") or "arm_1", "status": "active", "candidate_version_id": vid},
+    )
+    monkeypatch.setattr(
+        wb_api,
+        "stop_shadow_arm",
+        lambda acct, arm_id: {"arm_id": arm_id, "status": "stopped"},
+    )
+    r_start = client.post(
+        "/api/v1/admin/strategy-workbench/shadow/arms",
+        json={"candidate_version_id": "ver_x", "arm_id": "arm_x"},
+    )
+    assert r_start.status_code == 200
+    assert r_start.json()["arm"]["arm_id"] == "arm_x"
+
+    r_stop = client.post("/api/v1/admin/strategy-workbench/shadow/arms/arm_x/stop")
+    assert r_stop.status_code == 200
+    assert r_stop.json()["arm"]["status"] == "stopped"
+
+    # What-If Exits & Causal Lessons endpoints return structured JSON
+    r_wi = client.get("/api/v1/admin/strategy-workbench/what-if-exits")
+    assert r_wi.status_code == 200
+    assert "policies" in r_wi.json() and len(r_wi.json()["policies"]) == 4
+
+    r_cl = client.get("/api/v1/admin/strategy-workbench/causal-lessons")
+    assert r_cl.status_code == 200
+    assert "lessons" in r_cl.json() and "proposal_queue" in r_cl.json()
