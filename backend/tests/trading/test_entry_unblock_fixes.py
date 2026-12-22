@@ -21,9 +21,9 @@ def test_resolve_strategy_model_follow_active_and_legacy_fallback(monkeypatch):
 
     active_rt = {
         "model": "vercel/deepseek/deepseek-v4.1-flash",
-        "provider_id": "magpie-r20",
+        "provider_id": "relay-provider",
         "api_key": "live-key",
-        "base_url": "https://mp.r20.cn/v1",
+        "base_url": "https://relay.example.invalid/v1",
         "api_format": "openai_chat",
         "reasoning_effort": "medium",
         "thinking_timeout": 180.0,
@@ -37,7 +37,7 @@ def test_resolve_strategy_model_follow_active_and_legacy_fallback(monkeypatch):
         "mode": "llm_portfolio_v2",
         "model_binding": {
             "model": "opencode-go/deepseek-v4.1-flash",
-            "provider_id": "magpie-r20",
+            "provider_id": "relay-provider",
             "api_format": "openai_chat",
         },
     }
@@ -64,7 +64,7 @@ def test_resolve_strategy_model_follow_active_and_legacy_fallback(monkeypatch):
         "id": "pinned-v2",
         "mode": "llm_portfolio_v2",
         "model_mode": "pinned",
-        "model_binding": {"model": "retired-model", "provider_id": "magpie-r20"},
+        "model_binding": {"model": "retired-model", "provider_id": "relay-provider"},
     }
     with pytest.raises(ValueError, match="unavailable"):
         wb.resolve_strategy_model(pinned_ver)
