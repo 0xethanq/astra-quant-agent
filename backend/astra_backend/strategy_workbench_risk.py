@@ -183,6 +183,49 @@ def _sync_risk_consumers(rc_mod: Any) -> dict[tuple[Any, str], Any]:
     return saved
 
 
+def build_portfolio_risk_dict(
+    raw_values: Mapping[str, Any],
+    *,
+    universe_size: int = 1,
+) -> dict[str, Any]:
+    """Convert ``ASTRA_*`` risk settings into the canonical short-key dict consumed by V3/Stage-5."""
+    from scripts.risk_constants import effective_max_positions
+
+    out: dict[str, Any] = {}
+    for env_key, risk_key, caster in _VERSION_RISK_FIELD_MAP:
+        raw = raw_values.get(env_key)
+        if raw is None or raw == "":
+            continue
+        try:
+            out[risk_key] = caster(raw)
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+            continue
+
+    raw_ratio = raw_values.get("ASTRA_RISK_PER_TRADE_RATIO")
+    if raw_ratio not in (None, ""):
+        try:
+            out["risk_ratio"] = float(raw_ratio)
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+
+    raw_cap = raw_values.get("ASTRA_MAX_CONCURRENT_POSITIONS")
+    raw_dir = raw_values.get("ASTRA_MAX_SAME_DIRECTION_POSITIONS")
+    try:
+        cap_val = int(raw_cap) if raw_cap not in (None, "") else 0
+        dir_val = int(raw_dir) if raw_dir not in (None, "") else 4
+        total, same = effective_max_positions(
+            max(1, int(universe_size or 1)),
+            cap=cap_val,
+            same_direction_cap=dir_val,
+        )
+        out["max_positions"] = total
+        out["max_direction"] = same
+    except (TypeError, ValueError) as exc:
+        _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+    return out
+
+
 def resolve_version_risk_dict(
     base_risk: Mapping[str, Any],
     version: Mapping[str, Any] | None,

@@ -206,6 +206,13 @@ def assemble_decision_cache(
                     d_item.get("playbook")
                     or (_raw_setup if _raw_setup and _raw_setup != "GENERAL" else None)
                 )
+                _min_entry_floor = None
+                try:
+                    from scripts.risk_constants import trading_parameter as _tp_conf
+                    _min_entry_floor = float(_tp_conf("ASTRA_MIN_ENTRY_CONFIDENCE") or 0.0) or None
+                except Exception as _floor_exc:
+                    logging.getLogger(__name__).debug("Min entry floor lookup skipped for %s: %s", inst_id, _floor_exc)
+                    _min_entry_floor = None
                 calibrated_conf = _calibrate_conf(
                     confidence,
                     setup_type=_effective_setup,
@@ -213,6 +220,7 @@ def assemble_decision_cache(
                     regime=p.get("market_regime"),
                     ledger_rows=_preloaded_ledger_rows,
                     ledger_path=_ledger_path if _preloaded_ledger_rows is None else None,
+                    min_entry_floor=_min_entry_floor,
                 )
             except Exception as _cal_exc:
                 logging.getLogger(__name__).debug("Confidence calibration fallback for %s: %s", inst_id, _cal_exc)

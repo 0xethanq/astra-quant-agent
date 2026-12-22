@@ -60,15 +60,23 @@ def _dispatch_v3_and_persist_decisions(
     environment = str(ctx.get("environment") or ctx.get("mode") or "demo")
     risk: Dict[str, Any] = {}
     try:
-        from scripts import risk_config
+        from astra_backend import risk_config
+        from astra_backend.strategy_workbench_risk import build_portfolio_risk_dict, resolve_version_risk_dict
 
-        risk.update(risk_config.current_values())
+        base_risk = build_portfolio_risk_dict(
+            risk_config.current_values(),
+            universe_size=max(1, len(packages or ())),
+        )
+        resolved_risk, ratio_override = resolve_version_risk_dict(
+            base_risk, strategy, universe_size=max(1, len(packages or ())),
+        )
+        if ratio_override is not None:
+            resolved_risk["risk_ratio"] = ratio_override
+        risk.update(resolved_risk)
     except Exception as exc:
         _logger.debug("v3 risk_config fallback: %s", exc)
     if isinstance(ctx.get("risk"), dict):
         risk.update(ctx["risk"])
-    if isinstance(strategy.get("risk_overrides"), dict):
-        risk.update(strategy["risk_overrides"])
 
     live_positions = ctx.get("positions")
     if live_positions is None:

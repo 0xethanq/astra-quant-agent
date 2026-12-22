@@ -146,6 +146,25 @@ def add_stop_cooldown(inst_id: str, side: str, cooldown_file, *, reason: str = "
         log(f"[止损冷却] warn 落盘失败（本笔冷却丢失，依赖云端SL兜底）: {e}")
 
 
+_NON_MARKET_STOP_TOKENS = ("锁利", "盈利", "止盈", "保本", "云端保护失效")
+
+
+def _cluster_stop_waves(timestamps: list[int], cluster_window_seconds: int) -> list[int]:
+    """Merge near-simultaneous stop-outs (one market shock) into distinct stop waves."""
+    if not timestamps:
+        return []
+    ordered = sorted(timestamps)
+    if cluster_window_seconds <= 0:
+        return ordered
+    waves: list[int] = [ordered[0]]
+    for ts in ordered[1:]:
+        if ts - waves[-1] > cluster_window_seconds:
+            waves.append(ts)
+        else:
+            waves[-1] = ts
+    return waves
+
+
 def is_direction_in_streak_cooldown(
     side: str,
     cooldown_file,
@@ -153,10 +172,11 @@ def is_direction_in_streak_cooldown(
     min_stops: int = 3,
     window_seconds: int = 6 * 3600,
     cooldown_seconds: int = 4 * 3600,
+    cluster_window_seconds: int = 0,
     environment: Optional[str] = None,
     now_s: Optional[float] = None,
 ) -> Tuple[bool, int]:
-    """Return (blocked, recent_stop_count) when >=min_stops symbols stopped out on `side` recently."""
+    """Return (blocked, recent_stop_count) when >=min_stops symbols/waves stopped out on `side` recently."""
     side_l = str(side or "").strip().lower()
     if side_l not in ("long", "short") or not cooldown_file:
         return False, 0
@@ -165,14 +185,14 @@ def is_direction_in_streak_cooldown(
         return True, min_stops
     now = int(now_s if now_s is not None else time.time())
     query_env = _resolve_env_axis(environment)
-    recent_ts: list[int] = []
-    for rec in cooldowns.values():
+    by_symbol_ts: Dict[str, int] = {}
+    for raw_key, rec in cooldowns.items():
         if not isinstance(rec, dict):
             continue
         if str(rec.get("side") or "").strip().lower() != side_l:
             continue
         reason = str(rec.get("reason") or "").strip()
-        if reason and any(tok in reason for tok in ("锁利", "盈利", "止盈", "保本")):
+        if reason and any(tok in reason for tok in _NON_MARKET_STOP_TOKENS):
             continue
         item_env = str(rec.get("environment") or "").lower()
         if item_env and query_env and item_env != query_env:
@@ -186,7 +206,15 @@ def is_direction_in_streak_cooldown(
             continue
         age = now - ts
         if 0 <= age <= int(window_seconds):
-            recent_ts.append(ts)
-    if len(recent_ts) >= int(min_stops) and (now - max(recent_ts)) < int(cooldown_seconds):
-        return True, len(recent_ts)
-    return False, len(recent_ts)
+            inst_k = str(rec.get("instId") or "").strip().upper()
+            if not inst_k:
+                key_body = str(raw_key).split(":", 1)[1] if ":" in str(raw_key) else str(raw_key)
+                suffix = f"_{side_l}"
+                inst_k = key_body[:-len(suffix)].upper() if key_body.lower().endswith(suffix) else key_body.upper()
+            prev_ts = by_symbol_ts.get(inst_k)
+            if prev_ts is None or ts > prev_ts:
+                by_symbol_ts[inst_k] = ts
+    waves = _cluster_stop_waves(list(by_symbol_ts.values()), int(cluster_window_seconds or 0))
+    if len(waves) >= int(min_stops) and (now - max(waves)) < int(cooldown_seconds):
+        return True, len(waves)
+    return False, len(waves)

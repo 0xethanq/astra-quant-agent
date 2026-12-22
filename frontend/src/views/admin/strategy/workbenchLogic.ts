@@ -30,9 +30,17 @@ export interface StrategyVersion {
   risk_overrides?: Record<string, number> | null;
   risk_snapshot?: Record<string, number> | null;
   prompt_profile_id?: string | null;
+  model_mode?: 'follow_active' | 'pinned';
   model_binding?: { model?: string; provider_id?: string; api_format?: string };
   read_only_benchmark?: boolean;
   created_at?: string;
+}
+
+export interface StrategyModelStatus {
+  status: 'ok' | 'follow_active' | 'fallback_active' | 'unavailable' | 'deterministic' | 'none' | string;
+  model_mode?: string | null;
+  bound_model?: string | null;
+  effective_model?: string | null;
 }
 
 export interface ActivationHistoryEntry {
@@ -442,6 +450,7 @@ export interface WorkbenchPayload {
   activation_history?: ActivationHistoryEntry[];
   rollback_version_ids?: string[];
   account_risk_overrides?: Record<string, number>;
+  active_model_status?: StrategyModelStatus | null;
   account_scope: string;
   account_mode: string;
   replays: ReplayJob[];

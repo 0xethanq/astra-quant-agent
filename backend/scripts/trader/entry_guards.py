@@ -110,9 +110,10 @@ def is_direction_stop_streak_active(
     environment: str = "",
     min_stops: int = 3,
     window_seconds: int = 6 * 3600,
-    cooldown_seconds: int = 4 * 3600,
+    cooldown_seconds: int = 2 * 3600,
+    cluster_window_seconds: int = 900,
 ) -> Tuple[bool, int]:
-    """Anti-squeeze guard: block opening new entries in a direction after >=3 recent stops."""
+    """Anti-squeeze guard: block opening new entries in a direction after >=3 distinct stop waves."""
     try:
         if not cooldown_file:
             return False, 0
@@ -123,6 +124,7 @@ def is_direction_stop_streak_active(
             min_stops=min_stops,
             window_seconds=window_seconds,
             cooldown_seconds=cooldown_seconds,
+            cluster_window_seconds=cluster_window_seconds,
             environment=environment or None,
         )
     except Exception:
