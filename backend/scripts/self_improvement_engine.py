@@ -27,9 +27,13 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 try:
-    from astra_backend.config import env_float, env_str, settings as standalone_settings
+    from astra_backend.config import env_bool, env_float, env_str, settings as standalone_settings
 except ImportError:
     standalone_settings = None
+
+    def env_bool(key: str, default: bool = False) -> bool:
+        raw = env_str(key, "").strip().lower()
+        return default if not raw else raw in ("1", "true", "yes", "on")
 
     def env_str(key: str, default: str = "") -> str:
         raw = os.environ.get(key)
@@ -499,6 +503,9 @@ def derive_deterministic_insights(
 
 @single_evolution_cycle
 def run_self_evolution(force: bool = False):
+    if not force and env_bool("ASTRA_SELF_IMPROVEMENT_DISABLED", False):
+        log_msg("⏸ 自进化已被环境变量禁用（ASTRA_SELF_IMPROVEMENT_DISABLED=1），跳过本轮自动复盘")
+        return {"status": "skipped", "reason": "disabled_by_env", "message": "ASTRA_SELF_IMPROVEMENT_DISABLED=1"}
     if not force:
         try:
             from astra_backend.evolution_config import load_evolution_config

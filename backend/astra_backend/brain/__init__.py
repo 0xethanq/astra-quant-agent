@@ -7,6 +7,7 @@
 | `veto.py` | Deterministic & LLM/Council veto prompt construction and merging |
 | `entry_watches.py` | Entry watch trigger persistence & invalidation checks |
 | `calibration.py` | Empirical Beta-Binomial confidence calibration & expected value R |
+| `shared_signal.py` | Cross-venue Shared Signal Bus (publisher/subscriber) & price/sizing adaptation |
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from astra_backend.brain import (
     entry_watches,
     portfolio_allocator,
     portfolio_v2,
+    shared_signal,
     veto,
 )
 
@@ -23,5 +25,6 @@ __all__ = [
     "entry_watches",
     "portfolio_allocator",
     "portfolio_v2",
+    "shared_signal",
     "veto",
 ]

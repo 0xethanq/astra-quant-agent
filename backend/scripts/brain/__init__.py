@@ -25,4 +25,5 @@
 | `veto.py` | `build_no_candidate_output` / `build_veto_prompts` / `merge_veto_results` / `build_v3_veto_prompts` / `parse_v3_veto_response` | 无（纯计算与提示词装配） |
 | `portfolio_allocator.py` | `allocate_portfolio_v3` / `build_v3_candidate_decisions` / `select_execution_style` | 无（Live/Shadow/Replay 统一组合分配内核） |
 | `stage5_reeval.py` | `run_stage5_reversal_reeval` 盘中平仓后反转重评 | 无（可选注入 `llm_request_fn`） |
+| `shared_signal_cycle.py` | 跨所共享信号总线的从站零 LLM 消费落盘与主站发布编排 | 调用期注入 |
 """
