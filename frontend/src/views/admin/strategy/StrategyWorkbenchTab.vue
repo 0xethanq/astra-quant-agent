@@ -521,7 +521,7 @@ onUnmounted(() => {
           <span v-else-if="state.active_model_status?.status === 'fallback_active'" class="badge badge-warn mono">
             {{ t('admin.strategy.workbenchModelFallback') }}
           </span>
-          <span v-else-if="state.active_model_status?.status === 'unavailable'" class="badge badge-danger mono">
+          <span v-else-if="state.active_model_status?.status === 'unavailable'" class="badge badge-down mono">
             {{ t('admin.strategy.workbenchModelUnavailable') }}
           </span>
           <span v-if="active.read_only_benchmark" class="badge mono">{{ t('admin.strategy.workbenchBenchmarkBadge') }}</span>
