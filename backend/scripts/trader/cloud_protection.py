@@ -18,6 +18,22 @@ except ImportError:      # scripts/ 在 sys.path 上（双拼写铁律）
     from tag_markers import normalize_legacy_markers  # noqa: F401
 
 
+def sync_verified_protection_trace(tracker: Dict[str, Any], inst_id: str) -> None:
+    """Advance order_intents.protection_state to 'verified' once cloud OCO protection is confirmed."""
+    if not isinstance(tracker, dict) or not tracker.get("open_client_order_id") or tracker.get("_trace_protection_synced"):
+        return
+    try:
+        from astra_backend.trace_store import get_trace_store
+
+        get_trace_store().update_order_intent_state(
+            str(tracker["open_client_order_id"]),
+            protection_state="verified",
+        )
+        tracker["_trace_protection_synced"] = True
+    except Exception as exc:
+        _logger.debug("Skipped syncing verified protection_state for %s: %s", inst_id, exc)
+
+
 def _matching_oco_orders(orders: List[Dict[str, Any]], pos_side: str,
                          *,
                          _float_or_zero) -> Tuple[List[Dict[str, Any]], float]:

@@ -167,8 +167,8 @@ class AiCloseHoldCooldownTest(Base):
 
     def test_mature_position_past_cooldown_executes_normal_confidence(self):
         with patch.dict("os.environ", {"ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": "60", "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE": "92"}):
-            calls = self._run_close(mark_px=100.8, conf=86, age_min=75.0, init_sl=105.0, pos_side="short")
-        self.assertEqual(len(calls), 1, "持仓满 60m 后正常按 85% 门槛执行")
+            calls = self._run_close(mark_px=95.0, conf=86, age_min=75.0, init_sl=105.0, pos_side="short")
+        self.assertEqual(len(calls), 1, "持仓满 60m 且已达止盈区后正常按 85% 门槛执行")
 
 
 if __name__ == "__main__":

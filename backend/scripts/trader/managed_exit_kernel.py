@@ -51,11 +51,11 @@ def compute_managed_exit_thresholds(
     """Compute unified Tier-0/1/2/3 triggers and pullback buffer."""
     sign = 1 if is_long else -1
     if r_unit > 0:
-        tier0_risk_cut_trigger: Optional[float] = 0.65 * r_unit
-        risk_cut_sl: Optional[float] = entry_px - sign * 0.35 * r_unit
-        tier1_breakeven_trigger = max((0.85 if is_chop else 0.95) * r_unit, be_offset_pct * entry_px)
-        tier2_lock_trigger = 1.50 * r_unit
-        momentum_tp_trigger = 2.00 * r_unit
+        tier0_risk_cut_trigger: Optional[float] = 0.80 * r_unit
+        risk_cut_sl: Optional[float] = entry_px - sign * 0.40 * r_unit
+        tier1_breakeven_trigger = max((1.10 if is_chop else 1.20) * r_unit, be_offset_pct * entry_px)
+        tier2_lock_trigger = 1.65 * r_unit
+        momentum_tp_trigger = 2.20 * r_unit
     else:
         tier0_risk_cut_trigger = None
         risk_cut_sl = None
@@ -128,17 +128,20 @@ def evaluate_managed_exit_step(
     if not is_long and base_old_sl <= 0 and dynamic_floor_sl >= 1e17:
         dynamic_floor_sl = 0.0
 
-    # Honor custom be_offset_pct when callers override the 0.30% default in Tier-1.
+    # Lock fee-covering breakeven plus 0.15R profit cushion in Tier-1 when using the default ratchet
+    # (or custom be_offset_pct); preserve explicitly injected custom ratchet_fn overrides.
     if (
-        abs(be_offset_pct - 0.0030) > 1e-9
+        (ratchet_fn is None or abs(be_offset_pct - 0.0030) > 1e-9)
         and thresholds.lock_active
         and peak_profit_px < thresholds.tier2_lock_trigger
     ):
-        custom_be = round(entry_px * (1.0 + be_offset_pct if is_long else 1.0 - be_offset_pct), prec)
-        if base_old_sl > 0:
-            dynamic_floor_sl = max(base_old_sl, custom_be) if is_long else min(base_old_sl, custom_be)
-        else:
-            dynamic_floor_sl = custom_be
+        be_cushion = max(entry_px * max(0.0, float(be_offset_pct)), (0.15 * r_unit) if (r_unit > 0 and ratchet_fn is None) else 0.0)
+        custom_be = round(entry_px + be_cushion if is_long else entry_px - be_cushion, prec)
+        if custom_be > 0:
+            if base_old_sl > 0:
+                dynamic_floor_sl = max(base_old_sl, custom_be) if is_long else min(base_old_sl, custom_be)
+            else:
+                dynamic_floor_sl = custom_be
 
     # Apply minimum step hysteresis in Tier-2 trailing mode so 1-tick noise doesn't trigger redundant cloud amend REST calls.
     tier2_active = peak_profit_px >= thresholds.tier2_lock_trigger

@@ -177,7 +177,7 @@ def test_reconcile_deployed_strategy_release_upgrades_stale_vps_state_and_is_ide
         assert new_ts["ASTRA_CONFIDENCE_TIER_SIZING_ENABLED"] in {"1", "True", "true"}
         assert float(new_ts["ASTRA_MIN_LEVERAGE"]) == pytest.approx(2.0)
         assert float(new_ts["ASTRA_MAX_LEVERAGE"]) == pytest.approx(8.0)
-        assert float(new_ts["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(55.0)
+        assert float(new_ts["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(62.0)
         assert int(float(new_ts["ASTRA_AI_DECISION_INTERVAL_MINUTES"])) == 30
         assert new_ts["ASTRA_ORDER_MODE"] == "smart"
         assert new_ts["ASTRA_SCALE_OUT_ENABLED"] == "1"
@@ -478,24 +478,24 @@ def test_reconcile_upgrades_tiers3_deployment_while_preserving_custom_operator_o
         assert res1["release_id"] == RC.STRATEGY_RELEASE_ID
 
         upgraded = TS.read(ts_path)
-        # Stock tiers.3 keys smoothly upgraded to tiers.4 balanced defaults
+        # Stock tiers.3 keys smoothly upgraded to tiers.5 balanced defaults
         assert float(upgraded["ASTRA_MIN_LEVERAGE"]) == pytest.approx(2.0)
-        assert int(float(upgraded["ASTRA_MAX_SAME_DIRECTION_POSITIONS"])) == 4
+        assert int(float(upgraded["ASTRA_MAX_SAME_DIRECTION_POSITIONS"])) == 2
         assert float(upgraded["ASTRA_MAX_MARGIN_EQUITY_RATIO"]) == pytest.approx(0.30)
         assert float(upgraded["ASTRA_SINGLE_ASSET_EQUITY_RATIO"]) == pytest.approx(0.40)
         assert float(upgraded["ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT"]) == pytest.approx(1200.0)
-        assert float(upgraded["ASTRA_RISK_PER_TRADE_RATIO"]) == pytest.approx(0.03)
-        assert float(upgraded["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(55.0)
+        assert float(upgraded["ASTRA_RISK_PER_TRADE_RATIO"]) == pytest.approx(0.015)
+        assert float(upgraded["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(62.0)
         assert float(upgraded["ASTRA_LOW_CONF_RISK_SCALE"]) == pytest.approx(0.45)
-        assert float(upgraded["ASTRA_MID_CONF_THRESHOLD"]) == pytest.approx(65.0)
-        assert float(upgraded["ASTRA_HIGH_CONF_THRESHOLD"]) == pytest.approx(75.0)
+        assert float(upgraded["ASTRA_MID_CONF_THRESHOLD"]) == pytest.approx(70.0)
+        assert float(upgraded["ASTRA_HIGH_CONF_THRESHOLD"]) == pytest.approx(78.0)
         assert float(upgraded["ASTRA_MAX_DAILY_LOSS_USDT"]) == pytest.approx(300.0)
         assert float(upgraded["ASTRA_TIME_STOP_HOURS"]) == pytest.approx(8.0)
-        assert int(float(upgraded["ASTRA_STOP_COOLDOWN_MINUTES"])) == 30
+        assert int(float(upgraded["ASTRA_STOP_COOLDOWN_MINUTES"])) == 60
         assert int(float(upgraded["ASTRA_MAX_SCALE_IN_COUNT"])) == 1
         assert float(upgraded["ASTRA_MAX_TAKE_PROFIT_ATR"]) == pytest.approx(4.20)
-        assert float(upgraded["ASTRA_MAX_PORTFOLIO_OPEN_RISK_R"]) == pytest.approx(4.0)
-        assert float(upgraded["ASTRA_MAX_CORRELATED_RISK_R"]) == pytest.approx(2.4)
+        assert float(upgraded["ASTRA_MAX_PORTFOLIO_OPEN_RISK_R"]) == pytest.approx(2.5)
+        assert float(upgraded["ASTRA_MAX_CORRELATED_RISK_R"]) == pytest.approx(1.5)
         # Legacy non-canonical default key stripped so new DEFAULTS (68.0) takes effect
         assert "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE" not in upgraded
         # Explicit operator overrides MUST remain untouched

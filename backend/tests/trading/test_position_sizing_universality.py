@@ -53,8 +53,8 @@ class QuantizeSizeTests(unittest.TestCase):
 
 class AdaptiveRiskPerTradeTests(unittest.TestCase):
     def test_small_account_risk_is_scaled_down(self):
-        self.assertAlmostEqual(aft.effective_risk_per_trade(15.0, 20.0), 0.6, places=4)   # 20U × 3%
-        self.assertAlmostEqual(aft.effective_risk_per_trade(15.0, 80.0), 2.4, places=4)   # 80U × 3%
+        self.assertAlmostEqual(aft.effective_risk_per_trade(15.0, 20.0), 0.3, places=4)   # 20U × 1.5%
+        self.assertAlmostEqual(aft.effective_risk_per_trade(15.0, 80.0), 1.2, places=4)   # 80U × 1.5%
 
     def test_large_account_keeps_pool_absolute_cap(self):
         self.assertEqual(aft.effective_risk_per_trade(15.0, 4000.0), 15.0)
@@ -62,8 +62,8 @@ class AdaptiveRiskPerTradeTests(unittest.TestCase):
 
     def test_pure_ratio_mode_when_pool_cap_is_zero(self):
         """pool_risk_usd=0 时纯按比例动态推导，不设绝对硬顶。"""
-        self.assertAlmostEqual(aft.effective_risk_per_trade(0.0, 1000.0), 30.0, places=4)  # 1000U × 3%
-        self.assertAlmostEqual(aft.effective_risk_per_trade(0.0, 5000.0), 150.0, places=4) # 5000U × 3%
+        self.assertAlmostEqual(aft.effective_risk_per_trade(0.0, 1000.0), 15.0, places=4)  # 1000U × 1.5%
+        self.assertAlmostEqual(aft.effective_risk_per_trade(0.0, 5000.0), 75.0, places=4)  # 5000U × 1.5%
 
     def test_global_max_risk_cap_env(self):
         """ASTRA_MAX_RISK_PER_TRADE_USDT 全局硬顶生效与 0 豁免。"""
@@ -75,10 +75,10 @@ class AdaptiveRiskPerTradeTests(unittest.TestCase):
         try:
             importlib.reload(risk_constants)
             mod = importlib.reload(aft)
-            # 5000U × 3% = 150U，但被 50U 全局封顶夹住
+            # 5000U × 1.5% = 75U，但被 50U 全局封顶夹住
             self.assertAlmostEqual(mod.effective_risk_per_trade(0.0, 5000.0), 50.0, places=4)
-            # 小资金 1000U × 3% = 30U < 50U，按比例生效
-            self.assertAlmostEqual(mod.effective_risk_per_trade(0.0, 1000.0), 30.0, places=4)
+            # 小资金 1000U × 1.5% = 15U < 50U，按比例生效
+            self.assertAlmostEqual(mod.effective_risk_per_trade(0.0, 1000.0), 15.0, places=4)
         finally:
             backend_config.load_dotenv = original_loader
             del os.environ["ASTRA_MAX_RISK_PER_TRADE_USDT"]

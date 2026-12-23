@@ -218,13 +218,19 @@ def _record_dispatch_trace(
                     item_status = "selected"
                 else:
                     item_status = "wait"
+                mctx = row.get("market_context") if isinstance(row.get("market_context"), dict) else {}
                 items.append({
                     "item_kind": "entry",
                     "inst_id": str(inst_id),
                     "action": act,
                     "rank": dec.get("portfolio_rank"),
                     "setup_type": dec.get("playbook"),
-                    "regime_label": pkg.get("market_regime") or pkg.get("market_regime_4state"),
+                    "regime_label": (
+                        pkg.get("market_regime")
+                        or mctx.get("market_regime")
+                        or pkg.get("market_regime_4state")
+                        or mctx.get("market_regime_4state")
+                    ),
                     "confidence": dec.get("confidence"),
                     "calibrated_confidence": dec.get("calibrated_confidence"),
                     "execution_style": dec.get("execution_style"),

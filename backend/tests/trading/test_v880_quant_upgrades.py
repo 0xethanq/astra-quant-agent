@@ -636,7 +636,7 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
         self.assertFalse(ok_low)
         self.assertIn("逆4H", reason_low)
 
-        # Counter-4H >= min_confidence allowed & scaled by COUNTER_4H_RISK_SCALE (5000 * 3% * 0.5 / 2.0 = 37.5)
+        # Counter-4H >= min_confidence allowed & scaled by COUNTER_4H_RISK_SCALE (5000 * 1.5% * 0.5 / 2.0 = 18.75 -> 18.7)
         ok_hi, scaled_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
             is_long=True,
             f={"instId": "SOL-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
@@ -655,7 +655,7 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
             trackers={},
         )
         self.assertTrue(ok_hi)
-        self.assertAlmostEqual(scaled_sz, 37.5, places=4)
+        self.assertAlmostEqual(scaled_sz, 18.7, places=4)
 
         # Portfolio open risk cap >= MAX_PORTFOLIO_OPEN_RISK_R (4.0R) blocks new entry
         full_factors = [

@@ -218,6 +218,7 @@ def assemble_decision_cache(
                     setup_type=_effective_setup,
                     symbol=inst_id,
                     regime=p.get("market_regime"),
+                    side=d_item.get("action"),
                     ledger_rows=_preloaded_ledger_rows,
                     ledger_path=_ledger_path if _preloaded_ledger_rows is None else None,
                     min_entry_floor=_min_entry_floor,

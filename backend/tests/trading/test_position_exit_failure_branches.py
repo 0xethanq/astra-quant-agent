@@ -348,9 +348,9 @@ class ExitFailureBranchTest(unittest.TestCase):
 
     # ── 225-248：阶梯锁利 ─────────────────────────────────────────────
     def _ratchet_rig(self, **kw):
-        # 峰值利润 ≥ 1.5*ATR（触发线），当前价已跌回锁利线 ⇒ 触发阶梯锁利
+        # 峰值利润 ≥ 1.20R（触发线），当前价已跌回锁利线 ⇒ 触发阶梯锁利
         return _Rig(floor=71000.0, stage_desc="🔒 锁利一档", old_sl=69000.0,
-                    high_water=71500.0, **kw)
+                    high_water=72000.0, **kw)
 
     def test_ratchet_floor_stop_locks_profit_and_syncs_the_stop(self):
         rig = self._ratchet_rig()

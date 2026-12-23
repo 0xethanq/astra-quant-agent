@@ -219,13 +219,16 @@ def resolve_effective_order_mode(
     smart_market_dist_pct: Optional[float] = None,
     smart_market_confidence: Optional[float] = None,
     spread_pct: float = 0.0,
+    atr_pct: float = 0.0,
 ) -> str:
     """Resolve configured entry mode ('limit' | 'market' | 'smart') to concrete 'limit' or 'market'.
 
     In 'smart' mode:
-    - Crossing quotes (BUY >= market or SELL <= market) or near-market quotes (<= 0.18%)
-      or high-confidence signals (>= 82%) within 0.6% execute immediately as 'market'
-      (and re-anchor TP/SL to live fill price).
+    - Crossing quotes (BUY >= market or SELL <= market) or near-market quotes
+      (<= max(smart_market_dist_pct, min(0.50%, 0.25 * ATR%)))
+      or high-confidence signals (>= smart_market_confidence) within 2x that band (min 0.6%)
+      execute immediately as 'market' (upgraded to slippage-collared IOC in order_validation,
+      and re-anchoring TP/SL to live fill price).
     - Deeper pullback quotes fall back to 'limit' maker orders.
     - Missing/invalid live market price fails closed to 'limit'.
     """
@@ -243,6 +246,7 @@ def resolve_effective_order_mode(
             p_px = float(planned_px or 0.0)
             m_px = float(market_px or 0.0)
             conf = float(confidence or 0.0)
+            atr_p = max(0.0, float(atr_pct or 0.0))
         except (TypeError, ValueError):
             return "limit"
         if m_px <= 0 or p_px <= 0:
@@ -252,7 +256,10 @@ def resolve_effective_order_mode(
         spread = float(spread_pct or 0.0)
         if spread > 0.0008 and not is_crossing:
             return "limit"
-        if is_crossing or dist <= smart_market_dist_pct or (conf >= smart_market_confidence and dist <= 0.006):
+        base_dist = max(0.0, float(smart_market_dist_pct or 0.0))
+        eff_dist = max(base_dist, min(0.005, atr_p * 0.25)) if atr_p > 0 else base_dist
+        hi_conf_dist = max(0.006, eff_dist * 2.0)
+        if is_crossing or dist <= eff_dist or (conf >= smart_market_confidence and dist <= hi_conf_dist):
             return "market"
         return "limit"
     return "limit"

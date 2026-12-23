@@ -94,7 +94,7 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
             self.assertFalse(ok_low)
             self.assertIn("逆大盘", why)
 
-            # High conf (85) allowed but scaled 0.5x: 5000 * 3% * 0.5 / 2.0 = 37.5
+            # High conf (85) allowed but scaled 0.5x: 5000 * 1.5% * 0.5 / 2.0 = 18.75 -> 18.7
             ok_hi, scaled_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
                 is_long=True,
                 f=universe[2],
@@ -113,7 +113,7 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 trackers={},
             )
             self.assertTrue(ok_hi)
-            self.assertAlmostEqual(scaled_sz, 37.5, places=4)
+            self.assertAlmostEqual(scaled_sz, 18.7, places=4)
 
             # Short in the same BTC/ETH 4H bear regime is NOT penalized even at conf=72
             ok_short, full_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
@@ -134,7 +134,7 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 trackers={},
             )
             self.assertTrue(ok_short)
-            self.assertAlmostEqual(full_sz, 50.0, places=4)
+            self.assertAlmostEqual(full_sz, 37.5, places=4)
 
     def test_macro_permission_applies_to_aligned_new_entries_in_both_directions(self):
         demo = okx_runtime.OKXEnvironment("demo", "", "", "")
@@ -162,7 +162,7 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 with self.subTest(is_long=is_long):
                     ok, size, _, _ = entry_execution._apply_phase2b_entry_risk_controls(**args)
                     self.assertTrue(ok)
-                    self.assertAlmostEqual(size, 37.5)
+                    self.assertAlmostEqual(size, 18.7)
                     for change, reason in (
                         ({"ai_conf": 67.9}, "< 68%"),
                         ({"is_scale_in": True}, "< 74%"),

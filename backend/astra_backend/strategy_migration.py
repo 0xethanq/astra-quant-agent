@@ -42,35 +42,35 @@ _LEGACY_UNUPGRADED_VALUES: dict[str, set[str]] = {
     "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": {"0", "false", "False", ""},
     "ASTRA_MIN_LEVERAGE": {"1", "1.0", "2", "2.0"},
     "ASTRA_MAX_LEVERAGE": {"3", "3.0", "5", "5.0"},
-    "ASTRA_MIN_ENTRY_CONFIDENCE": {"58", "58.0", "65", "65.0", "68", "68.0", "70", "70.0", "72", "72.0", "75", "75.0", "80", "80.0"},
-    "ASTRA_MID_CONF_THRESHOLD": {"68", "68.0"},
-    "ASTRA_HIGH_CONF_THRESHOLD": {"78", "78.0"},
+    "ASTRA_MIN_ENTRY_CONFIDENCE": {"55", "55.0", "58", "58.0", "65", "65.0", "68", "68.0", "70", "70.0", "72", "72.0", "75", "75.0", "80", "80.0"},
+    "ASTRA_MID_CONF_THRESHOLD": {"65", "65.0", "68", "68.0"},
+    "ASTRA_HIGH_CONF_THRESHOLD": {"75", "75.0", "78", "78.0"},
     "ASTRA_LOW_CONF_RISK_SCALE": {"0.35"},
     "ASTRA_AI_DECISION_INTERVAL_MINUTES": {"0", "15", "60", "60.0", "240", "240.0"},
-    "ASTRA_LIMIT_ORDER_TTL_MINUTES": {"90", "90.0"},
+    "ASTRA_LIMIT_ORDER_TTL_MINUTES": {"60", "60.0", "90", "90.0"},
     "ASTRA_LIMIT_ORDER_DRIFT_ATR": {"1.8", "1.80"},
-    "ASTRA_STOP_COOLDOWN_MINUTES": {"45", "45.0", "120", "120.0", "240", "240.0"},
-    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": {"45", "45.0", "120", "120.0", "240", "240.0"},
-    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": {"2", "2.0", "3", "3.0", "6", "6.0"},
-    "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": {"3", "3.0"},
-    "ASTRA_MAX_CORRELATED_RISK_R": {"1.8"},
+    "ASTRA_STOP_COOLDOWN_MINUTES": {"30", "30.0", "45", "45.0", "90", "90.0", "120", "120.0", "240", "240.0"},
+    "ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES": {"30", "30.0", "45", "45.0", "120", "120.0", "240", "240.0"},
+    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": {"2", "2.0", "3", "3.0", "4", "4.0", "6", "6.0"},
+    "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": {"3", "3.0", "4", "4.0"},
+    "ASTRA_MAX_CORRELATED_RISK_R": {"1.8", "2.4"},
     "ASTRA_TIME_STOP_HOURS": {"0", "0.0", "6", "6.0"},
-    "ASTRA_TIME_STOP_ATR_BAND": {"0.15", "0.2", "0.25"},
+    "ASTRA_TIME_STOP_ATR_BAND": {"0.15", "0.2", "0.25", "0.45"},
     "ASTRA_TIME_DECAY_STOP_R": {"0", "0.0"},
     "ASTRA_SCALE_OUT_ENABLED": {"0", "false", "False"},
-    "ASTRA_SCALE_OUT_TRIGGER_ATR": {"1.5", "1.50", "2.2", "2.20"},
+    "ASTRA_SCALE_OUT_TRIGGER_ATR": {"1.5", "1.50", "1.9", "1.90", "2.2", "2.20"},
     "ASTRA_SCALE_OUT_RATIO": {"0.3", "0.30", "0.35", "0.45", "0.5", "0.50"},
     "ASTRA_MIN_RISK_REWARD": {"1.5", "1.50", "1.6", "1.60"},
     "ASTRA_MAX_RISK_REWARD": {"2.8", "2.80", "10", "10.0"},
-    "ASTRA_STOP_LOSS_ATR_MULT": {"2.5", "2.50"},
+    "ASTRA_STOP_LOSS_ATR_MULT": {"1.5", "1.50", "2.5", "2.50"},
     "ASTRA_MAX_TAKE_PROFIT_ATR": {"3.4", "3.40", "3.6", "3.60", "20", "20.0"},
-    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": {"45", "45.0", "60", "60.0"},
+    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": {"30", "30.0", "45", "45.0", "60", "60.0"},
     "ASTRA_COUNTER_4H_MIN_CONFIDENCE": {"75", "75.0", "76", "76.0", "80", "80.0"},
     "ASTRA_COUNTER_4H_RISK_SCALE": {"0.4", "0.40", "0.5", "0.50", "0.7", "0.70"},
     "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": {"72", "72.0"},
     "ASTRA_EVENT_WAKEUP_ENABLED": {"0", "false", "False"},
     "ASTRA_MAX_INITIAL_ENTRY_RISK_R": {"0.5", "0.50"},
-    "ASTRA_RISK_PER_TRADE_RATIO": {"0.015", "0.02"},
+    "ASTRA_RISK_PER_TRADE_RATIO": {"0.015", "0.02", "0.03"},
     "ASTRA_MAX_MARGIN_EQUITY_RATIO": {"0.2", "0.20", "0.4", "0.40"},
     "ASTRA_SINGLE_ASSET_EQUITY_RATIO": {"0.3", "0.30", "0.48"},
     "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT": {"0", "0.0", "600", "600.0"},
@@ -80,6 +80,8 @@ _LEGACY_UNUPGRADED_VALUES: dict[str, set[str]] = {
     "ASTRA_MAX_SCALE_IN_COUNT": {"0"},
     "ASTRA_MIN_SCALE_IN_CONFIDENCE": {"65", "65.0", "75", "75.0"},
     "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": {"0.006"},
+    "ASTRA_SMART_MARKET_DIST_PCT": {"0.0018", "0.0025"},
+    "ASTRA_SMART_MARKET_CONFIDENCE": {"78", "78.0", "82", "82.0"},
     "ASTRA_ORDER_MODE": {"market", "limit"},
 }
 
@@ -443,8 +445,10 @@ def _reconcile_strategy_versions(
                 for bad_tier_key in conflicting_tier_keys:
                     cleaned_overrides.pop(bad_tier_key, None)
                 spec["risk_overrides"] = cleaned_overrides
-            if not spec.get("counter_4h_policy"):
-                spec["counter_4h_policy"] = "llm_decides"
+            if not spec.get("counter_4h_policy") or (
+                not is_pinned_prompt and str(spec.get("counter_4h_policy")).strip().lower() == "llm_decides"
+            ):
+                spec["counter_4h_policy"] = "strict_4h"
             spec["risk_snapshot"] = {**risk_config.current_values(), **(spec.get("risk_overrides") or {})}
 
             new_version = wb._store_version(state, spec)

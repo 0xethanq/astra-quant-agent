@@ -385,13 +385,13 @@ def audit_risk_consistency(values: Mapping[str, Any] | None = None, *, order_mod
                 "recommendation": "提高 ASTRA_MAX_TAKE_PROFIT_ATR 或下调分批门槛。",
             })
 
-    if ttl_minutes < 60 or drift_atr < 0.8:
+    if ttl_minutes < 10 or drift_atr < 0.8:
         issues.append({
             "code": "LIMIT_ORDER_STRICT_EXPIRY",
             "severity": "warning",
             "title": "限价单过期/漂移撤单偏紧",
             "detail": f"当前挂单 TTL={ttl_minutes}m、漂移撤单阈值={drift_atr:g}x ATR，趋势微幅拉扯易反复撤单空转。",
-            "recommendation": "建议搭配智能订单模式 (smart)，并将 TTL ≥ 60~90m、漂移阈值 ≥ 1.0~1.2x ATR。",
+            "recommendation": "建议搭配智能订单模式 (smart)，并将 TTL ≥ 15m、漂移阈值 ≥ 1.0~1.2x ATR。",
         })
 
     if counter_conf < min_conf:

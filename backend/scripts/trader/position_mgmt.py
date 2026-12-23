@@ -308,6 +308,13 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                                 f"[{name}] 持仓仅{_held_m:.0f}m(<{_min_hold_m:g}m)且风险可控({_cur_r:+.2f}R, conf={confidence:.0f}<{_emg_conf:g})，拦截早熟AI平仓"
                             )
                             return
+                    if (_r_den > 0 and -0.75 < _cur_r < 0.0
+                            and not (bool(instruction.get("invalidation_triggered")) and verified_risk)
+                            and confidence < _emg_conf):
+                        executed_actions.append(
+                            f"[{name}] 浮亏({_cur_r:+.2f}R)未触及结构止损且缺少已验证失效依据(conf={confidence:.0f}<{_emg_conf:g})，拦截AI主观提前割肉"
+                        )
+                        return
                 except (TypeError, ValueError) as exc:
                     _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             else:
@@ -348,11 +355,19 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     if tr.get("position_uid"):
                         try:
                             from astra_backend.trace_store import get_trace_store
+                            _hwm = safe_float(tr.get("highWaterMark")) or None
+                            _lwm = safe_float(tr.get("lowWaterMark")) or None
+                            _est_upl = position.get("upl")
+                            _est_pnl = safe_float(_est_upl) if _est_upl not in (None, "") else None
                             get_trace_store().close_position_lifecycle(
                                 str(tr["position_uid"]),
                                 close_cause="ai_close",
                                 close_reason=reason,
                                 close_px=current_px or None,
+                                hwm=_hwm,
+                                lwm=_lwm,
+                                gross_pnl=_est_pnl,
+                                net_pnl=_est_pnl,
                             )
                         except Exception as trace_exc:
                             _logger.warning("Failed to close trace lifecycle for %s: %s", inst_id, trace_exc)
