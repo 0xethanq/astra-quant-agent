@@ -13,7 +13,7 @@ _logger = logging.getLogger(__name__)
 V105_READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "name": "get_shared_signal_status",
-        "description": "读取跨所共享信号总线（OKX/Gate/Binance）实时拓扑、Leader/Follower 角色、订阅者心跳延迟、漂移跳过计数、当前降级策略与累计节省 LLM 费用。",
+        "description": "读取跨所共享信号总线实时拓扑、Leader/Follower 角色、订阅者心跳延迟、漂移跳过计数、当前降级策略与累计节省 LLM 费用。",
         "parameters": {"type": "object", "properties": {}},
     },
     {
