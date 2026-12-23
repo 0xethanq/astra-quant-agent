@@ -218,7 +218,8 @@ class BuildSnapshotTests(unittest.TestCase):
                                            "market_stream": True, "cycle_disclosure": True,
                                            "protection_orphans": True, "scale_out": False,
                                            "protection_watchdog": False, "circuit_breaker": False,
-                                           "execution_backlog": False, "parity_audit": False})
+                                           "execution_backlog": False, "parity_audit": False,
+                                           "shared_signal": True})
 
     def test_missing_sources_are_marked_not_ok_instead_of_crashing(self):
         with mock.patch.dict(sys.modules, {

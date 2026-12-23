@@ -455,6 +455,8 @@ def amend_order(
     Acceptance sCode=0 is not final confirmation: consumers must query status.
     """
     if (vd := _venue_delegate()) is not None:
+        if not hasattr(vd, "amend_order"):
+            raise RuntimeError("active venue delegate does not support amend_order")
         return vd.amend_order(
             inst_id, ord_id, new_px=new_px, new_sz=new_sz,
             req_id=req_id, req_tx_id=req_tx_id,

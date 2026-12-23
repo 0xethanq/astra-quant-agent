@@ -570,6 +570,8 @@ def amend_order(
             except Exception as exc:
                 logger.debug("Gate fetch_order sign lookup skipped for %s: %s", ord_id, exc)
         signed_sz = sz_int
+    if not hasattr(adapter, "amend_order"):
+        raise RuntimeError("Gate adapter does not support amend_order")
     adapter.amend_order(
         ord_id,
         price=str(new_px) if new_px is not None else None,
