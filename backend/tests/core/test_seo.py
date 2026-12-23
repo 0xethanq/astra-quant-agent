@@ -58,16 +58,19 @@ class SeoInjectionTests(unittest.TestCase):
         self.assertEqual(normalize_public_path("/doc/"), "/docs")
         self.assertEqual(normalize_public_path("/docs/architecture"), "/docs/architecture")
         self.assertEqual(normalize_public_path("/trading?ref=check"), "/")
-        self.assertEqual(normalize_public_path("/factors/"), "/factors")
+        self.assertEqual(normalize_public_path("/factors/"), "/decisions")
+        self.assertEqual(normalize_public_path("/lab"), "/review")
+        self.assertEqual(normalize_public_path("/history"), "/ledger")
+        self.assertEqual(normalize_public_path("/decisions/"), "/decisions")
         self.assertEqual(normalize_public_path("/"), "/")
 
     def test_public_subroute_rewrites_title_canonical_social_and_jsonld(self):
         src = HTMLResponse(SAMPLE_HTML, headers={"Cache-Control": "no-cache"})
-        out = inject_route_seo(src, "/factors", is_public=True, locale="zh-CN")
+        out = inject_route_seo(src, "/decisions", is_public=True, locale="zh-CN")
         body = out.body.decode("utf-8")
         self.assertIn("<title>AI 决策 | AstraQuant</title>", body)
-        self.assertIn(f'<link rel="canonical" href="{APP_SITE}/factors"', body)
-        self.assertIn(f'<meta property="og:url" content="{APP_SITE}/factors"', body)
+        self.assertIn(f'<link rel="canonical" href="{APP_SITE}/decisions"', body)
+        self.assertIn(f'<meta property="og:url" content="{APP_SITE}/decisions"', body)
         self.assertIn(f'<meta property="og:image" content="{APP_SITE}/images/v920_decisions.png"', body)
         self.assertIn(f'<meta name="twitter:image" content="{APP_SITE}/images/v920_decisions.png"', body)
         body_markup = body.split("<body>", 1)[1]
@@ -77,6 +80,7 @@ class SeoInjectionTests(unittest.TestCase):
         self.assertNotIn("<h1>", body_markup.replace(f"<noscript>{fallback}</noscript>", ""))
         self.assertIn('href="/docs"', body)
         self.assertNotIn('href="/trading"', body)
+        self.assertNotIn('href="/factors"', body)
         self.assertEqual(out.headers.get("cache-control"), "no-cache")
         self.assertNotIn("x-robots-tag", out.headers)
         match = re.search(r'<script type="application/ld\+json">(.*?)</script>', body, re.S)
@@ -119,7 +123,7 @@ class SeoInjectionTests(unittest.TestCase):
 
     def test_english_accept_language_or_en_html_renders_english_metadata(self):
         en_html = HTMLResponse(SAMPLE_HTML.replace('<html lang="zh-CN">', '<html lang="en">'))
-        out = inject_route_seo(en_html, "/factors", is_public=True, accept_language="en-US,en;q=0.9")
+        out = inject_route_seo(en_html, "/decisions", is_public=True, accept_language="en-US,en;q=0.9")
         body = out.body.decode("utf-8")
         self.assertIn('<html lang="en">', body)
         self.assertIn("<title>AI Decisions | AstraQuant</title>", body)

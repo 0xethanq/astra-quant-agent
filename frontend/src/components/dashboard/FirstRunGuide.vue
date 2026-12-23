@@ -111,14 +111,14 @@ const { publicHref, externalClick } = usePublicLinks();
         <Sparkles class="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
         <span>{{ t('dash.firstRun.wizardBtn') }}</span>
       </button>
-      <a href="/admin/security" class="btn btn-quiet btn-sm">
+      <RouterLink to="/admin/account" class="btn btn-quiet btn-sm">
         <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
         {{ t('dash.firstRun.ctaAccount') }}
-      </a>
-      <a href="/docs" class="btn btn-quiet btn-sm">
+      </RouterLink>
+      <RouterLink to="/docs" class="btn btn-quiet btn-sm">
         <BookOpen class="h-3.5 w-3.5" aria-hidden="true" />
         {{ t('dash.firstRun.ctaDocs') }}
-      </a>
+      </RouterLink>
       <a
         v-if="guideHref && !editionState.strict_promo_mode"
         :href="publicHref(guideHref, 'first_run_guide_guide')"

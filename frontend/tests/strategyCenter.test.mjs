@@ -34,10 +34,13 @@ function stripComments(text) {
 }
 
 test('router 与 nav 已注册 /admin/strategy 及 5 个标签页', () => {
-  const router = readFileSync(path.join(SRC, 'router', 'index.ts'), 'utf8');
+  const router = readFileSync(path.join(SRC, 'router', 'admin.ts'), 'utf8');
   const nav = readFileSync(path.join(SRC, 'config', 'nav.ts'), 'utf8');
   assert.match(router, /path:\s*['"]strategy['"]/);
   assert.match(router, /name:\s*['"]admin-strategy['"]/);
+  for (const tab of ['risk', 'council', 'prompt', 'evolution', 'schedule']) {
+    assert.match(router, new RegExp(`path:\\s*['"]strategy/${tab}['"]`), `router/admin.ts 缺少 /admin/strategy/${tab}`);
+  }
   assert.match(nav, /path:\s*['"]\/admin\/strategy['"]/);
 
   const page = readFileSync(path.join(SRC, 'views/admin/StrategyCenterPage.vue'), 'utf8');

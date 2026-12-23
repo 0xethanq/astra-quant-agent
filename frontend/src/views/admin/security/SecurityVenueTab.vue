@@ -189,7 +189,7 @@ const {
             {{ Math.round((config?.editable?.scale_out_ratio || 0.5) * 100) }}% ·
             {{ config?.editable?.scale_out_trigger_atr || 1.2 }}x ATR
           </span>
-          <RouterLink to="/admin/strategy?tab=risk" class="sv-link-accent">
+          <RouterLink to="/admin/strategy/risk" class="sv-link-accent">
             <span>{{ t('admin.security.scaleOutCustomizeInRisk') }}</span>
             <ArrowRight :size="13" />
           </RouterLink>

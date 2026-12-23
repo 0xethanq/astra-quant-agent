@@ -1,9 +1,9 @@
 export const enNav = {
   tabs: {
-    matrix: 'Dashboard',
-    radar: 'AI Decisions',
+    home: 'Dashboard',
+    decisions: 'AI Decisions',
     news: 'News',
-    evolution: 'Review',
+    review: 'Review',
     ledger: 'Ledger',
   },
   actions: {
@@ -24,20 +24,19 @@ export const enNav = {
   admin: {
     agent: 'AI Assistant',
     strategy: 'Strategy',
-    decisions: 'System Logs',
-    security: 'Account & Emergency',
+    logs: 'System Logs',
+    account: 'Account & Emergency',
     llm: 'LLM Providers',
     notify: 'Notifications',
-    adminsys: 'Admin Accounts',
+    system: 'System Admin',
     audit: 'Audit Log',
-    backup: 'System Admin',
   },
   seo: {
     home: {
       title: 'AstraQuant | {venue} Perpetuals AI Quantitative Trading Terminal',
       description: 'AstraQuant is a self-hosted {venue} perpetual futures AI quantitative trading terminal. Inspect live markets, positions, and multi-agent decisions while managing risk parameters.',
     },
-    factors: {
+    decisions: {
       title: 'AI Decisions | AstraQuant',
       description: 'AstraQuant multi-agent AI Investment Council panel: trend, momentum, and quant models plus a 28+ microstructure factor matrix.',
     },
@@ -45,11 +44,11 @@ export const enNav = {
       title: 'Market News | AstraQuant',
       description: 'AstraQuant 24/7 crypto newsflow and macro catalysts: BTC/ETH breaking events, global macro RSS feeds, and exchange sentiment positioning.',
     },
-    lab: {
+    review: {
       title: 'Strategy Lab | AstraQuant',
       description: 'AstraQuant quantitative strategy review lab: multi-horizon replay, slippage and fee attribution, win-rate analytics, and self-improvement proposals.',
     },
-    history: {
+    ledger: {
       title: 'Trading Ledger | AstraQuant',
       description: 'AstraQuant historical trade ledger: trade-by-trade fills, funding and fee breakdowns, daily equity curves, and per-symbol PnL attribution.',
     },

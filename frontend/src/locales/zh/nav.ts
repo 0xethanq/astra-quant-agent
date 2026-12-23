@@ -1,10 +1,10 @@
 /** 导航与页面标题文案（中文）—— 前台 5 tab + 后台 AI-First 2 组 6 项，与路由一一对应 */
 export const zhNav = {
   tabs: {
-    matrix: '实盘看板',
-    radar: 'AI 决策',
+    home: '实盘看板',
+    decisions: 'AI 决策',
     news: '市场快讯',
-    evolution: '策略复盘',
+    review: '策略复盘',
     ledger: '交易台账',
   },
   actions: {
@@ -25,20 +25,19 @@ export const zhNav = {
   admin: {
     agent: 'AI 助手',
     strategy: '策略配置',
-    decisions: '系统日志',
-    security: '账户与应急',
+    logs: '系统日志',
+    account: '账户与应急',
     llm: '模型连接',
     notify: '通知渠道',
-    adminsys: '系统账号',
+    system: '系统管理',
     audit: '操作审计',
-    backup: '系统管理',
   },
   seo: {
     home: {
       title: 'AstraQuant | {venue} 永续合约 AI 量化交易终端',
       description: 'AstraQuant 是自托管的 {venue} 永续合约 AI 量化交易终端。查看行情、持仓和模型决策，并在后台管理风控参数。',
     },
-    factors: {
+    decisions: {
       title: 'AI 决策 | AstraQuant',
       description: 'AstraQuant 多智能体 AI 投委会决策面板：趋势、动能与量化模型协同裁决与 28+ 量化因子雷达。',
     },
@@ -46,11 +45,11 @@ export const zhNav = {
       title: '市场快讯 | AstraQuant',
       description: 'AstraQuant 7x24 加密市场快讯与宏观日历：BTC/ETH 突发催化、宏观快讯与多空持仓情绪实时聚合。',
     },
-    lab: {
+    review: {
       title: '策略复盘 | AstraQuant',
       description: 'AstraQuant 量化策略复盘实验室：多周期回放、滑点与手续费归因分析、胜率统计与 AI 参数自演化提案。',
     },
-    history: {
+    ledger: {
       title: '交易台账 | AstraQuant',
       description: 'AstraQuant 历史交易台账：逐笔成交明细、资金费率与手续费拆解、日度净值曲线与分币种绩效归因。',
     },

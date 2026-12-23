@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 偏好弹层：主题 / 语言 / 色盲配色 —— 收进一个 ⚙，顶栏不再散落按钮 */
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue';
-import { SlidersHorizontal, BookOpen, LayoutDashboard, Eye, Info, Github, ExternalLink } from 'lucide-vue-next';
+import { SlidersHorizontal, BookOpen, LayoutDashboard, Eye, Gift, Info, Github, ExternalLink } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import { useUi } from '../../composables/useUi';
 import { useI18n } from '../../composables/useI18n';
@@ -24,7 +24,7 @@ const THEME_OPTIONS = computed(() => [
 ]);
 
 const router = useRouter();
-const { peekOpen, aboutOpen } = useUi();
+const { peekOpen, aboutOpen, rebateOpen } = useUi();
 const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
 const open = ref(false);
 const trigger = ref<HTMLElement | null>(null);
@@ -129,6 +129,9 @@ onBeforeUnmount(() => {
             </button>
             <button type="button" class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-[var(--surface-3)]" style="color: var(--ink-1)" @click="open = false; peekOpen = true">
               <Eye class="h-4 w-4" style="color: var(--ink-3)" />{{ t('nav.actions.promptPeek') }}
+            </button>
+            <button v-if="!editionState.strict_promo_mode" type="button" class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-[var(--surface-3)]" style="color: var(--ink-1)" @click="open = false; rebateOpen = true; trackEvent('rebate_modal_open', { placement: 'settings_popover' })">
+              <Gift class="h-4 w-4" style="color: var(--ink-3)" />{{ t('dash.shell.rebateBtn') }}
             </button>
             <button type="button" class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-[var(--surface-3)]" style="color: var(--ink-1)" @click="open = false; aboutOpen = true">
               <Info class="h-4 w-4" style="color: var(--ink-3)" />{{ t('dash.shell.nav.about') }}

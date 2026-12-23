@@ -1,7 +1,8 @@
 <script setup lang="ts">
-/** 系统管理员鉴权登录页（校验后跳转 /admin/overview） */
+/** 系统管理员鉴权登录页（校验后安全回跳目标后台页面或默认 /admin/agent） */
 import { ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
+import { sanitizeAdminRedirect } from '../../router/authRedirect';
 import {
   LogIn,
   AlertCircle,
@@ -19,6 +20,7 @@ import { useTheme } from '../../composables/useTheme';
 import { APP_VERSION } from '../../config/version';
 
 const auth = useAuthStore();
+const route = useRoute();
 const router = useRouter();
 const { t, currentLocale, setLocale, LOCALE_OPTIONS } = useI18n();
 const { theme, toggleTheme } = useTheme();
@@ -33,7 +35,7 @@ async function handleLogin() {
   loading.value = true;
   const ok = await auth.login(username.value, password.value);
   loading.value = false;
-  if (ok) router.push('/admin/agent');
+  if (ok) router.replace(sanitizeAdminRedirect(route.query.redirect));
 }
 </script>
 

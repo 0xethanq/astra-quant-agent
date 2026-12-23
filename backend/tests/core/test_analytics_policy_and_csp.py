@@ -42,7 +42,7 @@ class AnalyticsPolicyAndCspTests(unittest.TestCase):
         for host in ("", "localhost", "127.0.0.1:8080", "evil.astraquant.top", "astraquant.top.evil.com", "okx.astraquant.top:8443"):
             self.assertFalse(is_official_analytics_host(host), host)
 
-        for path in ("/", "/trading", "/factors", "/news", "/lab", "/history", "/docs", "/doc"):
+        for path in ("/", "/decisions", "/news", "/review", "/ledger", "/docs", "/trading", "/factors", "/lab", "/history", "/doc"):
             self.assertTrue(is_public_analytics_path(path), path)
         for path in ("/admin", "/admin/agent", "/admin/login", "/login", "/api/v1/health", "/unknown"):
             self.assertFalse(is_public_analytics_path(path), path)

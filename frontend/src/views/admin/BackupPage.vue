@@ -16,19 +16,52 @@ import BaseSwitch from '../../components/base/BaseSwitch.vue'
 import BaseEmpty from '../../components/base/BaseEmpty.vue'
 import { useI18n } from '../../composables/useI18n'
 import { useTimezone } from '../../composables/useTimezone'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 const { t } = useI18n()
 const { activeTz } = useTimezone()
 
 type BkTab = 'backup' | 'policy' | 'adminsys' | 'version';
+const SYSTEM_TAB_PATHS: Record<BkTab, string> = {
+  backup: '/admin/system',
+  policy: '/admin/system/policy',
+  adminsys: '/admin/system/accounts',
+  version: '/admin/system/version',
+};
 function resolveBkTab(raw: unknown): BkTab {
   const v = Array.isArray(raw) ? raw[0] : raw;
-  const s = String(v);
-  return s === 'policy' || s === 'adminsys' || s === 'version' ? (s as BkTab) : 'backup';
+  const s = String(v || '').toLowerCase();
+  if (s === 'policy') return 'policy';
+  if (s === 'adminsys' || s === 'accounts') return 'adminsys';
+  if (s === 'version' || s === 'about') return 'version';
+  return 'backup';
 }
 const route = useRoute();
-const activeTab = ref<BkTab>(resolveBkTab(route.query.tab));
-watch(() => route.query.tab, (v) => { activeTab.value = resolveBkTab(v); });
+const router = useRouter();
+const activeTab = ref<BkTab>(resolveBkTab(route.meta?.tab ?? route.query.tab));
+function stripTabQuery() {
+  const query = { ...route.query };
+  delete query.tab;
+  return query;
+}
+watch(
+  [() => route.meta?.tab, () => route.query.tab],
+  ([metaTab, queryTab]) => {
+    if (queryTab !== undefined) {
+      const next = resolveBkTab(queryTab);
+      activeTab.value = next;
+      void router.replace({ path: SYSTEM_TAB_PATHS[next], query: stripTabQuery() });
+      return;
+    }
+    activeTab.value = resolveBkTab(metaTab);
+  },
+  { immediate: true },
+);
+watch(activeTab, (next) => {
+  const targetPath = SYSTEM_TAB_PATHS[next];
+  if (route.path !== targetPath || route.query.tab !== undefined) {
+    void router.replace({ path: targetPath, query: stripTabQuery() });
+  }
+});
 const tabs = computed(() => [
   { key: 'backup', label: t('admin.backup.tabBackup') },
   { key: 'policy', label: t('admin.policySnapshot.title') },
@@ -363,7 +396,7 @@ onMounted(load)
 
 <template>
   <div class="bk">
-    <PageHeader :title="t('nav.admin.backup')">
+    <PageHeader :title="t('nav.admin.system')">
       <template #actions>
         <span class="badge" :class="simple?.configured ? 'badge-up' : 'badge-warn'">
           {{ simple?.configured ? t('admin.backup.targetConfigured') : t('admin.backup.targetNotConfigured') }}

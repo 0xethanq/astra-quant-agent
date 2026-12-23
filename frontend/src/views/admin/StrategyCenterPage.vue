@@ -53,26 +53,50 @@ const tabItems = computed<{ key: StrategyTab; label: string }[]>(() => [
   { key: 'schedule', label: t('admin.strategy.tabSchedule') },
 ]);
 
+const STRATEGY_TAB_PATHS: Record<StrategyTab, string> = {
+  workbench: '/admin/strategy',
+  risk: '/admin/strategy/risk',
+  council: '/admin/strategy/council',
+  prompt: '/admin/strategy/prompt',
+  evolution: '/admin/strategy/evolution',
+  schedule: '/admin/strategy/schedule',
+};
+
 const isPaused = computed(() => Boolean(state.value?.trading_paused));
 
-function syncTabFromRoute() {
-  const q = String(route.query.tab || '').toLowerCase() as StrategyTab;
-  if (VALID_TABS.includes(q)) {
-    activeTab.value = q;
-  }
+function resolveStrategyTab(): StrategyTab {
+  const fromMeta = String(route.meta?.tab || '').toLowerCase() as StrategyTab;
+  if (VALID_TABS.includes(fromMeta)) return fromMeta;
+  const fromQuery = String(route.query.tab || '').toLowerCase() as StrategyTab;
+  if (VALID_TABS.includes(fromQuery)) return fromQuery;
+  return 'workbench';
+}
+
+function stripTabQuery() {
+  const query = { ...route.query };
+  delete query.tab;
+  return query;
 }
 
 watch(
-  () => route.query.tab,
+  [() => route.meta?.tab, () => route.query.tab],
   () => {
-    syncTabFromRoute();
+    const q = String(route.query.tab || '').toLowerCase() as StrategyTab;
+    if (q && VALID_TABS.includes(q)) {
+      activeTab.value = q;
+      const targetPath = STRATEGY_TAB_PATHS[q];
+      void router.replace({ path: targetPath, query: stripTabQuery() });
+      return;
+    }
+    activeTab.value = resolveStrategyTab();
   },
   { immediate: true },
 );
 
 watch(activeTab, (next) => {
-  if (String(route.query.tab || '') !== next) {
-    router.replace({ path: '/admin/strategy', query: { ...route.query, tab: next } });
+  const targetPath = STRATEGY_TAB_PATHS[next];
+  if (route.path !== targetPath || route.query.tab !== undefined) {
+    void router.replace({ path: targetPath, query: stripTabQuery() });
   }
 });
 

@@ -3,7 +3,7 @@ import ShareLink from '../../components/base/ShareLink.vue';
 /** 系统日志控制台（运行日志流、错误汇聚与 AI 决策卷宗；embedded 时作为子页签隐藏说明保留操作按钮） */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 import { computed, onMounted, ref, watch } from 'vue';
-import { RouterLink, useRoute } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { useI18n } from '../../composables/useI18n';
 import { useTimezone } from '../../composables/useTimezone';
 import { useRovingTabs } from '../../composables/useRovingTabs';
@@ -40,22 +40,36 @@ import AuditPage from './AuditPage.vue';
 
 const { t } = useI18n();
 const { activeTz } = useTimezone();
-const { api } = useApi();
+const api = useApi().api;
 const route = useRoute();
+const router = useRouter();
 
 /* ── 一级主维度切换 (运行流 / 报错汇总 / AI决策 / 操作审计) ── */
 type HubTab = 'logs' | 'errors' | 'decisions' | 'audit';
 
+const HUB_TAB_PATHS: Record<HubTab, string> = {
+  logs: '/admin/logs',
+  errors: '/admin/logs/errors',
+  decisions: '/admin/logs/decisions',
+  audit: '/admin/logs/audit',
+};
+
 function resolveHubTab(raw: unknown): HubTab {
   const v = Array.isArray(raw) ? raw[0] : raw;
-  if (v === 'stream' || v === 'logs') return 'logs';
-  if (v === 'errors') return 'errors';
-  if (v === 'decisions') return 'decisions';
-  if (v === 'audit') return 'audit';
+  const s = String(v || '').toLowerCase();
+  if (s === 'stream' || s === 'logs') return 'logs';
+  if (s === 'errors' || s === 'error') return 'errors';
+  if (s === 'decisions') return 'decisions';
+  if (s === 'audit') return 'audit';
   return 'logs';
 }
 
-const currentHubTab = ref<HubTab>(resolveHubTab(route.query.tab));
+function resolveHubTabFromRoute(): HubTab {
+  if (route.meta?.tab) return resolveHubTab(route.meta.tab);
+  return resolveHubTab(route.query.tab);
+}
+
+const currentHubTab = ref<HubTab>(resolveHubTabFromRoute());
 
 const hubTabs = computed(() => [
   { key: 'logs', label: t('admin.decisions.hubTabLogs') },
@@ -317,8 +331,7 @@ function handleRefresh() {
   }
 }
 
-function switchHubTab(tab: HubTab) {
-  currentHubTab.value = tab;
+function loadHubTabData(tab: HubTab) {
   if (tab === 'logs' && !entries.value.length) {
     fetchLogStream(activeLogTab.value);
   } else if (tab === 'errors' && !criticalIssues.value.length) {
@@ -328,30 +341,43 @@ function switchHubTab(tab: HubTab) {
   }
 }
 
+function stripTabQuery() {
+  const query = { ...route.query };
+  delete query.tab;
+  return query;
+}
+
 watch(currentHubTab, (tab) => {
-  switchHubTab(tab);
+  loadHubTabData(tab);
+  if (route.meta?.navKey === 'admin-logs') {
+    const targetPath = HUB_TAB_PATHS[tab];
+    if (route.path !== targetPath || route.query.tab !== undefined) {
+      void router.replace({ path: targetPath, query: stripTabQuery() });
+    }
+  }
 });
 
 function syncRouteTab() {
-  if (route.name !== 'admin-decisions') return;
-  const qTab = typeof route.query.tab === 'string' ? route.query.tab.toLowerCase() : '';
-  if (qTab === 'errors' || qTab === 'error') {
-    switchHubTab('errors');
-  } else if (qTab === 'decisions') {
-    switchHubTab('decisions');
-  } else if (qTab === 'audit') {
-    switchHubTab('audit');
-  } else {
-    switchHubTab('logs');
+  if (route.meta?.navKey !== 'admin-logs') return;
+  const rawQueryTab = typeof route.query.tab === 'string' ? route.query.tab.toLowerCase() : '';
+  if (rawQueryTab) {
+    const tab = resolveHubTab(rawQueryTab);
+    currentHubTab.value = tab;
+    loadHubTabData(tab);
+    void router.replace({ path: HUB_TAB_PATHS[tab], query: stripTabQuery() });
+    return;
   }
+  const tab = resolveHubTabFromRoute();
+  currentHubTab.value = tab;
+  loadHubTabData(tab);
 }
 
-watch(() => route.query.tab, syncRouteTab);
+watch([() => route.meta?.tab, () => route.query.tab], syncRouteTab);
 
 watch(
   () => route.query.cycle_id,
   (cycleId) => {
-    if (route.name === 'admin-decisions' && typeof cycleId === 'string') {
+    if (route.meta?.navKey === 'admin-logs' && typeof cycleId === 'string') {
       void openCycleTrace(cycleId.trim());
     }
   },
@@ -367,7 +393,7 @@ onMounted(() => {
   <div class="dc">
     <PageHeader :embedded="props.embedded" :title="t('admin.decisions.title')">
       <template #actions>
-        <ShareLink path="/admin/decisions" :query="{ tab: currentHubTab }" />
+        <ShareLink :path="HUB_TAB_PATHS[currentHubTab]" />
         <span class="dsh-pill">
           <span class="dsh-status-dot active" aria-hidden="true" />
           {{ t('admin.decisions.normalRun') }}
@@ -927,8 +953,8 @@ onMounted(() => {
       :subtitle="selectedCycleTrace?.cycle?.cycle_id || ''"
       @close="traceDrawerOpen = false"
     >
-      <ShareLink v-if="selectedCycleTrace?.cycle" path="/admin/decisions"
-        :query="{ tab: 'decisions', cycle_id: String(selectedCycleTrace.cycle.cycle_id) }" />
+      <ShareLink v-if="selectedCycleTrace?.cycle" path="/admin/logs/decisions"
+        :query="{ cycle_id: String(selectedCycleTrace.cycle.cycle_id) }" />
       <BaseLoadingAnnounce :loading="traceDetailLoading" />
       <div v-if="selectedCycleTrace?.cycle" class="space-y-4">
         <div class="grid grid-cols-2 gap-3 text-xs font-mono">

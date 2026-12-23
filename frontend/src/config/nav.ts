@@ -1,6 +1,6 @@
 /**
  * 导航元数据单一来源：前台 tab / 后台侧栏分组 / 命令面板共用。
- * path 与后端钉扎路由严格一致（/ /trading /factors /news /lab /history /docs /admin/*）。
+ * path 与后端钉扎路由严格一致（/ /decisions /news /review /ledger /docs /admin/*）。
  */
 import type { Component } from 'vue';
 import {
@@ -31,14 +31,14 @@ export interface NavItem {
 }
 
 export const publicTabs: NavItem[] = [
-  { key: 'trading', labelKey: 'nav.tabs.matrix', path: '/', icon: LayoutDashboard, alias: 'matrix trading 实盘' },
-  { key: 'factors', labelKey: 'nav.tabs.radar', path: '/factors', icon: BrainCircuit, alias: 'radar factors ai 推演' },
+  { key: 'home', labelKey: 'nav.tabs.home', path: '/', icon: LayoutDashboard, alias: 'matrix trading home 实盘' },
+  { key: 'decisions', labelKey: 'nav.tabs.decisions', path: '/decisions', icon: BrainCircuit, alias: 'radar factors decisions ai 推演' },
   { key: 'news', labelKey: 'nav.tabs.news', path: '/news', icon: Newspaper, alias: 'news sentiment 舆情' },
-  { key: 'lab', labelKey: 'nav.tabs.evolution', path: '/lab', icon: Dna, alias: 'lab evolution 进化' },
-  { key: 'history', labelKey: 'nav.tabs.ledger', path: '/history', icon: ReceiptText, alias: 'ledger history 台账' },
+  { key: 'review', labelKey: 'nav.tabs.review', path: '/review', icon: Dna, alias: 'lab evolution review 进化 复盘' },
+  { key: 'ledger', labelKey: 'nav.tabs.ledger', path: '/ledger', icon: ReceiptText, alias: 'ledger history 台账' },
 ];
 
-/** 后台侧栏导航分组（项数需与命名路由双向一致） */
+/** 后台侧栏导航分组（项数需与顶级命名路由双向一致） */
 export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] = [
   {
     key: 'command',
@@ -61,9 +61,9 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         component: 'StrategyCenterPage',
       },
       {
-        key: 'admin-decisions',
-        labelKey: 'nav.admin.decisions',
-        path: '/admin/decisions',
+        key: 'admin-logs',
+        labelKey: 'nav.admin.logs',
+        path: '/admin/logs',
         icon: Terminal,
         alias: 'decisions logs errors audit 系统日志 运行日志 报错 异常 决策 审计 流水',
         component: 'DecisionsPage',
@@ -75,11 +75,11 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
     labelKey: 'nav.groups.platform',
     items: [
       {
-        key: 'admin-security',
-        labelKey: 'nav.admin.security',
-        path: '/admin/security',
+        key: 'admin-account',
+        labelKey: 'nav.admin.account',
+        path: '/admin/account',
         icon: KeyRound,
-        alias: 'account okx symbols capital emergency 账户 应急 平仓 标的池 接入 本金',
+        alias: 'account security okx symbols capital emergency 账户 应急 平仓 标的池 接入 本金',
         component: 'SecurityPage',
       },
       {
@@ -99,11 +99,11 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         component: 'NotifyPage',
       },
       {
-        key: 'admin-backup',
-        labelKey: 'nav.admin.backup',
-        path: '/admin/backup',
+        key: 'admin-system',
+        labelKey: 'nav.admin.system',
+        path: '/admin/system',
         icon: DatabaseBackup,
-        alias: 'backup restore 备份 adminsys accounts 账号 改密 policy snapshot 回滚 version update 版本 更新 关于',
+        alias: 'system backup restore 备份 adminsys accounts 账号 改密 policy snapshot 回滚 version update 版本 更新 关于',
         component: 'BackupPage',
       },
     ],
