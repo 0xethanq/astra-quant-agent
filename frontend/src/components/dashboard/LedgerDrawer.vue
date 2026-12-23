@@ -306,9 +306,6 @@ const cells = computed(() => [
           <p class="text-3xs leading-body text-[var(--ink-2)]">
             {{ t('dash.ledger.observability.missingFields') }}
           </p>
-          <p class="text-3xs leading-body text-[var(--ink-3)]">
-            {{ t('dash.ledger.observability.noBackfill') }}
-          </p>
         </template>
 
         <template v-else-if="snap">

@@ -180,6 +180,6 @@ test('腿认不出徽标：计数受 readable 守卫且写明"覆盖可能被低
   assert.match(body, /foreignCount/, '未统计认不出类型的腿');
   assert.match(body, /unparsedCount/, '未统计解析不了的腿');
   assert.match(panel, /unclassifiedPill/, '面板没有渲染该徽标');
-  assert.match(zh, /覆盖会被\*\*低估\*\*/, '中文提示未写明"覆盖可能被低估"');
+  assert.match(zh, /覆盖(?:可能|会)被低估/, '中文提示未写明"覆盖可能被低估"');
   assert.match(en, /UNDERESTIMATED/i, '英文提示未写明 UNDERESTIMATED');
 });
