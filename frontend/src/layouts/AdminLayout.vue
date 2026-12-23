@@ -556,7 +556,7 @@ watch(() => auth.isAuthenticated, (ok) => {
   margin-left: auto;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 var(--sp-2);
   border-radius: var(--r-pill);
   background-color: var(--warn-bg);
   color: var(--warn);

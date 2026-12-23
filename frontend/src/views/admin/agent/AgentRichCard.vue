@@ -42,13 +42,13 @@ function fmtNum(v: any, digits = 2): string {
       </div>
     </div>
     <div v-if="(props.card.positions || []).length" class="rc-table-wrap">
-      <table class="rc-table mono num">
+      <table class="rc-table mono num" :aria-label="t('admin.agent.cardAccountTitle')">
         <thead>
           <tr>
-            <th>{{ t('admin.agent.cardColSymbol') }}</th>
-            <th>{{ t('admin.agent.cardColSide') }}</th>
-            <th>{{ t('admin.agent.cardColLev') }}</th>
-            <th>{{ t('admin.agent.cardColUpnl') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColSymbol') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColSide') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColLev') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColUpnl') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -146,13 +146,13 @@ function fmtNum(v: any, digits = 2): string {
       <span v-if="props.card.bars" class="badge mono num">{{ props.card.bars }} bars</span>
     </header>
     <div class="rc-table-wrap">
-      <table v-if="Array.isArray(props.card.arms) && props.card.arms.length" class="rc-table mono num">
+      <table v-if="Array.isArray(props.card.arms) && props.card.arms.length" class="rc-table mono num" :aria-label="t('admin.agent.cardBacktestTitle')">
         <thead>
           <tr>
-            <th>{{ t('admin.agent.cardColArm') }}</th>
-            <th>{{ t('admin.agent.proposalPrecheckReturn') }}</th>
-            <th>{{ t('admin.agent.proposalPrecheckMdd') }}</th>
-            <th>{{ t('admin.agent.proposalPrecheckTrades') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColArm') }}</th>
+            <th scope="col">{{ t('admin.agent.proposalPrecheckReturn') }}</th>
+            <th scope="col">{{ t('admin.agent.proposalPrecheckMdd') }}</th>
+            <th scope="col">{{ t('admin.agent.proposalPrecheckTrades') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -164,14 +164,14 @@ function fmtNum(v: any, digits = 2): string {
           </tr>
         </tbody>
       </table>
-      <table v-else class="rc-table mono num">
+      <table v-else class="rc-table mono num" :aria-label="t('admin.agent.cardBacktestTitle')">
         <thead>
           <tr>
-            <th>{{ t('admin.agent.cardColArm') }}</th>
-            <th>{{ t('admin.agent.proposalPrecheckReturn') }}</th>
-            <th>{{ t('admin.agent.proposalPrecheckMdd') }}</th>
-            <th>{{ t('admin.agent.cardColWinRate') }}</th>
-            <th>{{ t('admin.agent.proposalPrecheckTrades') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColArm') }}</th>
+            <th scope="col">{{ t('admin.agent.proposalPrecheckReturn') }}</th>
+            <th scope="col">{{ t('admin.agent.proposalPrecheckMdd') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColWinRate') }}</th>
+            <th scope="col">{{ t('admin.agent.proposalPrecheckTrades') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -217,14 +217,14 @@ function fmtNum(v: any, digits = 2): string {
       </div>
     </div>
     <div v-if="(props.card.subscribers || []).length" class="rc-table-wrap">
-      <table class="rc-table mono num">
+      <table class="rc-table mono num" :aria-label="t('admin.agent.cardSignalTitle')">
         <thead>
           <tr>
-            <th>{{ t('admin.agent.cardColVenue') }}</th>
-            <th>{{ t('admin.agent.cardColStatus') }}</th>
-            <th>{{ t('admin.agent.cardSignalLag') }}</th>
-            <th>{{ t('admin.agent.cardColSkips') }}</th>
-            <th>{{ t('admin.agent.cardSignalSaved') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColVenue') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColStatus') }}</th>
+            <th scope="col">{{ t('admin.agent.cardSignalLag') }}</th>
+            <th scope="col">{{ t('admin.agent.cardColSkips') }}</th>
+            <th scope="col">{{ t('admin.agent.cardSignalSaved') }}</th>
           </tr>
         </thead>
         <tbody>

@@ -261,7 +261,7 @@ function isRunning(sess: any): boolean {
 .ag-sess-search {
   width: 100%;
   height: 30px;
-  padding: 0 var(--sp-3) 0 28px;
+  padding: 0 var(--sp-3) 0 32px;
   border-radius: var(--r-ctl);
   border: 1px solid var(--ds-color-border-default);
   background-color: var(--ds-color-bg-surface-inset);
@@ -356,7 +356,7 @@ function isRunning(sess: any): boolean {
   margin-left: auto;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 var(--sp-2);
   border-radius: var(--r-pill);
   background-color: var(--warn-bg);
   color: var(--warn);

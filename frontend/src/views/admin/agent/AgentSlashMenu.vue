@@ -15,13 +15,12 @@ const { t } = useI18n();
 </script>
 
 <template>
-  <div v-if="props.commands.length" class="asm-menu" role="listbox" :aria-label="t('admin.agent.slashMenuAria')">
+  <div v-if="props.commands.length" class="asm-menu" role="group" :aria-label="t('admin.agent.slashMenuAria')">
     <button
       v-for="(cmd, idx) in props.commands"
       :key="cmd.command"
       type="button"
-      role="option"
-      :aria-selected="idx === props.activeIndex"
+      :aria-pressed="idx === props.activeIndex"
       class="asm-item"
       :class="{ 'is-active': idx === props.activeIndex }"
       @click="emit('select', cmd)"

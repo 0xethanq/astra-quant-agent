@@ -1325,8 +1325,8 @@ onBeforeUnmount(() => {
                   <span>{{ t('admin.agent.editMsgBtn') }}</span>
                 </button>
                 <button
-                  v-if="msg.role === 'assistant' && mIdx > 0 && messages[mIdx - 1]?.role === 'user'"
                   type="button"
+                  v-if="msg.role === 'assistant' && mIdx > 0 && messages[mIdx - 1]?.role === 'user'"
                   class="btn btn-quiet btn-sm"
                   @click="regenerateFromAssistant(mIdx)"
                 >

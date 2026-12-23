@@ -345,6 +345,7 @@ function precheckStatusLabel(status?: string): string {
               <input
                 v-if="field.kind === 'number'"
                 type="number"
+                inputmode="decimal"
                 step="any"
                 class="field mono ap-edit-input"
                 :aria-label="field.label"
@@ -374,7 +375,7 @@ function precheckStatusLabel(status?: string): string {
               </select>
             </label>
           </div>
-          <p v-if="precheckErrors[itemIdOf(item)]" class="ap-edit-error">{{ precheckErrors[itemIdOf(item)] }}</p>
+          <p v-if="precheckErrors[itemIdOf(item)]" role="alert" class="ap-edit-error">{{ precheckErrors[itemIdOf(item)] }}</p>
         </div>
 
         <p v-if="item.reason" class="ap-item-reason">{{ item.reason }}</p>
