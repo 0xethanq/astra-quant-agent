@@ -968,6 +968,25 @@ onMounted(() => {
             <span v-else>{{ selectedCycleTrace.cycle.trigger_type }}</span>
           </div>
           <div>{{ t('admin.decisions.traceMacro') }}: {{ selectedCycleTrace.cycle.macro_assessment || '—' }}</div>
+          <div v-if="selectedCycleTrace.cycle.decision_context_hash" class="truncate" :title="selectedCycleTrace.cycle.decision_context_hash">
+            Context Hash: {{ String(selectedCycleTrace.cycle.decision_context_hash).slice(0, 12) }}
+          </div>
+        </div>
+
+        <div
+          v-if="(() => { try { const a = JSON.parse(selectedCycleTrace.cycle.injected_lesson_ids_json || '[]'); return Array.isArray(a) && a.length > 0; } catch { return false; } })()"
+          class="flex flex-wrap items-center gap-1.5 text-xs"
+        >
+          <span class="text-[var(--ink-3)] font-mono">Trace 2.0 Lessons:</span>
+          <RouterLink
+            v-for="lid in (() => { try { return JSON.parse(selectedCycleTrace.cycle.injected_lesson_ids_json || '[]'); } catch { return []; } })()"
+            :key="String(lid)"
+            to="/admin/strategy/evolution"
+            class="badge badge-accent mono no-underline"
+            @click="traceDrawerOpen = false"
+          >
+            {{ lid }}
+          </RouterLink>
         </div>
 
         <div v-if="(selectedCycleTrace.cycle.news_events || []).length" class="space-y-1.5">

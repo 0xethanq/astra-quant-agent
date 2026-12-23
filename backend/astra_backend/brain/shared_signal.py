@@ -18,6 +18,17 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from astra_backend.brain.portfolio_v2 import derive_compliant_leverage_and_margin
+from astra_backend.brain.shared_signal_hub import (
+    SHARED_SIGNAL_HEARTBEAT_SCHEMA,
+    build_shared_signal_status,
+    effective_shared_signal_config,
+    load_shared_signal_control,
+    read_subscriber_heartbeats,
+    save_shared_signal_control,
+    shared_signal_control_path,
+    subscriber_heartbeat_path,
+    write_subscriber_heartbeat,
+)
 from astra_backend.config import env_bool, env_float, env_int, env_str
 from astra_backend.editions import active_venue, canonical_usdt_base
 
@@ -52,16 +63,25 @@ _THOUGHT_FIELDS = ("market_structure", "factor_evidence", "volume_and_oi")
 
 __all__ = [
     "SHARED_SIGNAL_SCHEMA_VERSION",
+    "SHARED_SIGNAL_HEARTBEAT_SCHEMA",
     "get_shared_signal_config",
+    "shared_signal_control_path",
+    "load_shared_signal_control",
+    "save_shared_signal_control",
+    "effective_shared_signal_config",
     "is_publisher_active",
     "is_subscriber_active",
     "current_slot_15m",
     "inflight_marker_path",
+    "subscriber_heartbeat_path",
     "mark_publisher_inflight",
     "clear_publisher_inflight",
     "read_publisher_inflight",
     "publish_shared_signal",
     "read_shared_signal",
+    "write_subscriber_heartbeat",
+    "read_subscriber_heartbeats",
+    "build_shared_signal_status",
     "is_signal_fresh",
     "wait_and_load_shared_signal",
     "adapt_shared_signal_for_subscriber",
@@ -247,6 +267,8 @@ def publish_shared_signal(
     time_str: str = "",
     publisher_venue: Optional[str] = None,
     cycle_id: Optional[str] = None,
+    cycle_llm_cost_usd: float = 0.0,
+    publisher_health: Optional[Dict[str, Any]] = None,
     now_s: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Extract account-free canonical signals from publisher cache and atomically write to bus."""
@@ -297,6 +319,13 @@ def publish_shared_signal(
     if cycle_id:
         signal_id = f"{venue}-{slot}-{str(cycle_id)[:24]}"
 
+    safe_cost = max(0.0, _sf(cycle_llm_cost_usd, 0.0))
+    safe_health: Dict[str, Any] = {}
+    if isinstance(publisher_health, dict):
+        for hk in ("ws_ok", "watchdog_ok", "ok"):
+            if hk in publisher_health and isinstance(publisher_health[hk], bool):
+                safe_health[hk] = publisher_health[hk]
+
     payload = {
         "schema_version": SHARED_SIGNAL_SCHEMA_VERSION,
         "signal_id": signal_id,
@@ -307,6 +336,8 @@ def publish_shared_signal(
         "policy_version": str(policy_version or ""),
         "policy_hash": str(policy_hash or ""),
         "macro_assessment": str(macro_summary or "宏观中性震荡")[:160],
+        "cycle_llm_cost_usd": round(safe_cost, 6),
+        "publisher_health": safe_health,
         "decisions_by_base": decisions_by_base,
         "close_signals_by_base": close_signals_by_base,
     }

@@ -243,4 +243,6 @@ export const zhAdminLlm = {
   costColLatency: '平均耗时',
   costColTokens: '总 Token',
   costColUsd: '估算费用 (USD)',
+  sharedBusSavedLabel: '跨所零 LLM 节省',
+  sharedBusSavedSub: '在线从站 {synced} / {total}',
 };

@@ -8,6 +8,7 @@ from astra_backend.brain.shared_signal import (
     adapt_shared_signal_for_subscriber,
     publish_shared_signal,
     wait_and_load_shared_signal,
+    write_subscriber_heartbeat,
 )
 from astra_backend.config import env_str
 from astra_backend.file_locks import file_lock
@@ -20,9 +21,23 @@ _out_log = get_stdout_logger(__name__)
 
 __all__ = [
     "extract_expected_signal_id",
+    "read_llm_cost_total_usd",
     "run_subscriber_shared_signal_cycle",
     "publish_cycle_shared_signal",
 ]
+
+
+def read_llm_cost_total_usd() -> float:
+    """Fail-soft read of cumulative estimated LLM spend USD for publisher cycle deltas."""
+    try:
+        from astra_gateway.publisher import DB_PATH
+        from astra_gateway.store import GatewayStore
+
+        bd = GatewayStore(DB_PATH).model_stats_breakdown()
+        return float((bd or {}).get("total_estimated_cost_usd") or 0.0)
+    except Exception as exc:
+        _logger.debug("LLM cost total read skipped: %s", exc)
+        return 0.0
 
 
 def extract_expected_signal_id(wakeup_reason: str = "") -> str:
@@ -71,6 +86,23 @@ def run_subscriber_shared_signal_cycle(
     """
     t0 = time_mod.time()
     expected_signal_id = extract_expected_signal_id()
+    fallback_mode = str(shared_cfg.get("fallback") or "skip")
+    if bool(shared_cfg.get("paused", False)):
+        _out_log.info("[SharedSignal] 共享信号消费已临时暂停（Admin 控制面），跳过本轮新开仓（0 LLM 调用）")
+        try:
+            write_subscriber_heartbeat(
+                shared_cfg["signal_file"],
+                status="paused",
+                fallback_mode=fallback_mode,
+                paused=True,
+                llm_calls=0,
+                now_s=t0,
+            )
+        except Exception as hb_exc:
+            _logger.debug("Subscriber paused heartbeat skipped: %s", hb_exc)
+        record_cycle_health("ok", "共享信号消费已暂停")
+        return True, None
+
     signal_payload = wait_and_load_shared_signal(
         shared_cfg["signal_file"],
         expected_signal_id=expected_signal_id,
@@ -78,16 +110,38 @@ def run_subscriber_shared_signal_cycle(
         max_age_seconds=int(shared_cfg.get("max_age_seconds", 600)),
     )
     if signal_payload is None:
-        if shared_cfg.get("fallback") == "local":
+        if fallback_mode == "local":
             _out_log.warning(
-                "[SharedSignal] 等待主站信号超时（%ss），按 ASTRA_SHARED_SIGNAL_FALLBACK=local 降级为本所 LLM 推理",
+                "[SharedSignal] 等待主站信号超时（%ss），按 fallback=local 降级为本所 LLM 推理",
                 shared_cfg.get("wait_seconds", 180),
             )
+            try:
+                write_subscriber_heartbeat(
+                    shared_cfg["signal_file"],
+                    status="timeout_fallback_local",
+                    fallback_mode=fallback_mode,
+                    paused=False,
+                    llm_calls=1,
+                    now_s=time_mod.time(),
+                )
+            except Exception as hb_exc:
+                _logger.debug("Subscriber fallback heartbeat skipped: %s", hb_exc)
             return False, None
         _out_log.warning(
             "[SharedSignal] 等待主站信号超时（%ss），按 skip 策略跳过本轮新开仓（0 LLM 调用）",
             shared_cfg.get("wait_seconds", 180),
         )
+        try:
+            write_subscriber_heartbeat(
+                shared_cfg["signal_file"],
+                status="timeout_skip",
+                fallback_mode=fallback_mode,
+                paused=False,
+                llm_calls=0,
+                now_s=time_mod.time(),
+            )
+        except Exception as hb_exc:
+            _logger.debug("Subscriber timeout heartbeat skipped: %s", hb_exc)
         record_cycle_health("failed", "等待共享信号超时，跳过本轮新开仓")
         return True, None
 
@@ -242,12 +296,47 @@ def run_subscriber_shared_signal_cycle(
 
     atomic_write_json(ai_decision_history_file, history_list)
 
-    latency = round(time_mod.time() - t0, 2)
+    now_done = time_mod.time()
+    latency = round(now_done - t0, 2)
+    pub_ms = int(safe_float(signal_payload.get("published_at_ms"), 0.0))
+    lag_seconds = max(0.0, now_done - (pub_ms / 1000.0)) if pub_ms > 0 else None
+    drift_skip_count = sum(
+        1
+        for dec in decisions_dict.values()
+        if isinstance(dec, dict) and "跨所价差超限" in str(dec.get("gate_reason") or "")
+    )
+    close_sync_count = sum(
+        1
+        for pm in pos_mgmt_list
+        if isinstance(pm, dict) and str(pm.get("action") or "").upper() == "CLOSE_MARKET"
+    )
+    saved_delta = max(0.0, safe_float(signal_payload.get("cycle_llm_cost_usd"), 0.0))
+    try:
+        write_subscriber_heartbeat(
+            shared_cfg["signal_file"],
+            status="synced",
+            slot_15m=int(safe_float(signal_payload.get("slot_15m"), 0.0)) or None,
+            signal_id=signal_id,
+            published_at_ms=pub_ms,
+            lag_seconds=lag_seconds,
+            adapted_count=len(decisions_dict),
+            drift_skip_count=drift_skip_count,
+            close_sync_count=close_sync_count,
+            fallback_mode=fallback_mode,
+            paused=False,
+            llm_calls=0,
+            saved_cost_usd_delta=saved_delta,
+            health={"ok": True},
+            now_s=now_done,
+        )
+    except Exception as hb_exc:
+        _logger.debug("Subscriber synced heartbeat skipped: %s", hb_exc)
     _out_log.info(
-        "[SharedSignal] ✅ 订阅适配完成 (来源=%s, signal_id=%s, 标的=%s, 耗时=%ss, LLM=0)",
+        "[SharedSignal] ✅ 订阅适配完成 (来源=%s, signal_id=%s, 标的=%s, 漂移跳过=%s, 耗时=%ss, LLM=0)",
         publisher_venue,
         signal_id,
         len(packages),
+        drift_skip_count,
         latency,
     )
     record_cycle_health("ok", "")
@@ -266,6 +355,8 @@ def publish_cycle_shared_signal(
     time_str: str,
     json_mod: Any,
     os_mod: Any,
+    cycle_llm_cost_usd: float = 0.0,
+    publisher_health: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Fail-soft publish of the publisher's completed decision cache to the shared signal bus."""
     try:
@@ -304,6 +395,8 @@ def publish_cycle_shared_signal(
             policy_hash=policy_hash,
             time_str=time_str,
             cycle_id=cycle_id,
+            cycle_llm_cost_usd=cycle_llm_cost_usd,
+            publisher_health=publisher_health,
         )
         _out_log.info(
             "[SharedSignal] 📡 已发布共享信号 signal_id=%s (标的=%s, 失效平仓=%s)",

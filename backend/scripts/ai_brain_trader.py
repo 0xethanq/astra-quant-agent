@@ -103,14 +103,12 @@ from scripts.brain.cycle_runner import (
     resolve_cycle_llm_credentials as _runner_resolve_creds,
 )
 from astra_backend.brain.shared_signal import (
-    clear_publisher_inflight as _clear_shared_inflight,
-    get_shared_signal_config as _get_shared_signal_config,
-    is_publisher_active as _is_shared_publisher,
-    is_subscriber_active as _is_shared_subscriber,
+    clear_publisher_inflight as _clear_shared_inflight, effective_shared_signal_config as _get_shared_signal_config,
+    is_publisher_active as _is_shared_publisher, is_subscriber_active as _is_shared_subscriber,
     mark_publisher_inflight as _mark_shared_inflight,
 )
 from scripts.brain.shared_signal_cycle import (
-    publish_cycle_shared_signal as _publish_cycle_shared_signal,
+    publish_cycle_shared_signal as _publish_cycle_shared_signal, read_llm_cost_total_usd as _read_llm_cost_total_usd,
     run_subscriber_shared_signal_cycle as _run_subscriber_shared_signal_cycle,
 )
 from scripts.brain.dispatch import (
@@ -732,6 +730,7 @@ def execute_batch_ai_brain_cycle(
         )
 
     telemetry = ModelCallTelemetry("trading_brain", model_name, str(effort), effective_system_prompt, prompt)
+    _pub_cost_before = _read_llm_cost_total_usd() if pub_active else 0.0
     if pub_active:
         try:
             _mark_shared_inflight(shared_cfg["signal_file"])
@@ -765,10 +764,9 @@ def execute_batch_ai_brain_cycle(
     if pub_active and isinstance(result, dict) and result:
         _publish_cycle_shared_signal(
             signal_file=shared_cfg["signal_file"], standard_cache=result, packages=packages,
-            active_position_sides=active_position_sides,
-            ai_position_management_file=AI_POSITION_MANAGEMENT_FILE,
-            policy_version=policy_version, policy_hash=policy_hash, time_str=time_str,
-            json_mod=json, os_mod=os,
+            active_position_sides=active_position_sides, ai_position_management_file=AI_POSITION_MANAGEMENT_FILE,
+            policy_version=policy_version, policy_hash=policy_hash, time_str=time_str, json_mod=json, os_mod=os,
+            cycle_llm_cost_usd=max(0.0, _read_llm_cost_total_usd() - _pub_cost_before), publisher_health={"ok": True},
         )
     return result
 

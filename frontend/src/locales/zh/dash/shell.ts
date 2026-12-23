@@ -46,6 +46,8 @@ export const zhShell = {
   gateNoSnapshot: '暂无快照',
 
   trajectoryBtn: '运行记录',
+  sharedSignalSync: '共享信号同步',
+  sharedSignalSyncTip: '当前站点以零 LLM 成本同步主站信号，并独立执行风控与仓位计算',
   rebateBtn: '返佣',
   updateAvailable: '发现稳定版',
   updateTooltip: '发现稳定版 v{version}，点击查看发布说明',

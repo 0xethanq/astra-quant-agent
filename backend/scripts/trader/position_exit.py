@@ -34,6 +34,10 @@ def _sync_stop_with_tracker(
     return sync_fn(inst_id, pos_side, sl_px, reason=reason)
 
 from astra_backend.editions import active_venue as _active_venue
+from astra_backend.execution.exit_kernel import (
+    evaluate_chandelier_4h_step,
+    evaluate_time_stop_and_decay,
+)
 from astra_backend.math_utils import safe_float
 from scripts.trader.cloud_protection import sync_verified_protection_trace
 from scripts.trader.managed_exit_kernel import evaluate_managed_exit_step
@@ -587,17 +591,20 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     decay_r = float(_trading_parameter("ASTRA_TIME_DECAY_STOP_R"))
     r_unit = health["initial_risk_px"]
     if health["position_stagnation"] and 0 < decay_r < 1 and r_unit > 0 and hard_stop_px > 0:
-        sign = 1 if is_long else -1
-        tightened_px = round(entry_px - sign * decay_r * r_unit, prec)
-        if tightened_px > 0 and sign * (tightened_px - hard_stop_px) > 0 and sign * (cur_px - tightened_px) > 0:
-            synced = _sync_stop_with_tracker(
-                verify_trailing_stop or sync_cloud_algo_stop, inst_id, _pos_side, tightened_px,
-                reason="半程无进展收紧止损", tracker=t,
-            )
-            if synced:
-                t["trailingStopPx"] = tightened_px
-                t["stage_desc"] = "半程无进展，已收紧止损"
-                executed_actions.append(f"[{name}] 半程无进展，保护线收紧至 -{decay_r:g}R")
+        td_eval = evaluate_time_stop_and_decay(
+            entry_px=entry_px, cur_px=cur_px, initial_stop_px=entry_px - (r_unit if is_long else -r_unit),
+            old_sl_px=hard_stop_px, is_long=is_long, held_hours=float(max_hold_hours) / 2.0,
+            max_hold_hours=float(max_hold_hours), atr_ref=real_atr or r_unit,
+            time_stop_band=max(float(TIME_STOP_ATR_BAND or 0.0), 1e9), time_decay_stop_r=decay_r, prec=prec,
+        )
+        tightened_px = round(td_eval.tightened_sl, prec) if td_eval.tightened_sl is not None else 0.0
+        if tightened_px > 0 and _sync_stop_with_tracker(
+            verify_trailing_stop or sync_cloud_algo_stop, inst_id, _pos_side, tightened_px,
+            reason="半程无进展收紧止损", tracker=t,
+        ):
+            t["trailingStopPx"] = tightened_px
+            t["stage_desc"] = "半程无进展，已收紧止损"
+            executed_actions.append(f"[{name}] 半程无进展，保护线收紧至 -{decay_r:g}R")
 
     if range_exit:
         t["stage_desc"] = "箱体回归目标及止损监控中"
@@ -717,42 +724,27 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
 
 
 def _manage_chandelier_4h_exit(
-    *,
-    inst_id: str,
-    name: str,
-    pos_key: str,
-    pos_venue: Any,
-    is_long: bool,
-    pos_sz: float,
-    ct_val: float,
-    cur_px: float,
-    prec: int,
-    atr: float,
-    atr_4h: float,
-    curr_pos: dict[str, Any],
-    t: dict[str, Any],
-    trackers: dict[str, Any],
-    timestamp_full: str,
-    executed_actions: list[str],
-    close_position_confirmed: Any,
-    close_fee_fn: Any,
-    close_trade_payload_fn: Any,
-    record_trade: Any,
-    add_stop_cooldown: Any,
-    sync_cloud_algo_stop: Any,
-    taker_fee_rate: float,
+    *, inst_id: str, name: str, pos_key: str, pos_venue: Any, is_long: bool,
+    pos_sz: float, ct_val: float, cur_px: float, prec: int, atr: float, atr_4h: float,
+    curr_pos: dict[str, Any], t: dict[str, Any], trackers: dict[str, Any],
+    timestamp_full: str, executed_actions: list[str], close_position_confirmed: Any,
+    close_fee_fn: Any, close_trade_payload_fn: Any, record_trade: Any,
+    add_stop_cooldown: Any, sync_cloud_algo_stop: Any, taker_fee_rate: float,
 ) -> tuple[bool, str]:
     """Pure monotonic 4H ATR Chandelier trailing stop without premature locks or scale-outs."""
     atr_4h_eff = float(t.get("atr_4h") or atr_4h or 0.0) or (atr * 2.0)
     default_mult = 3.5 if str(t.get("dual_engine_setup") or "") == "S4_DONCHIAN_BREAKOUT" else 3.0
     trail_mult = float(t.get("trail_atr_mult") or default_mult)
     old_sl = float(t.get("trailingStopPx", 0.0) or 0.0)
-    min_step = max(1e-8, 0.05 * atr_4h_eff)
     t["stage_desc"] = f"4H吊灯追踪({trail_mult:g}×ATR4H)"
 
     side_str = "long" if is_long else "short"
     side_cn = "平多" if is_long else "平空"
     wm = float(t["highWaterMark"] if is_long else t["lowWaterMark"])
+    ch_step = evaluate_chandelier_4h_step(
+        is_long=is_long, cur_px=cur_px if cur_px > 0 else wm, watermark_px=wm,
+        old_sl_px=old_sl, atr_4h=atr_4h_eff, trail_mult=trail_mult, min_step_atr_frac=0.05, prec=prec,
+    )
     cand_sl = round(wm - trail_mult * atr_4h_eff if is_long else wm + trail_mult * atr_4h_eff, prec)
     eff_sl = (max(old_sl, cand_sl) if is_long else min(old_sl, cand_sl)) if old_sl > 0 else cand_sl
 
@@ -784,10 +776,8 @@ def _manage_chandelier_4h_exit(
         trackers.pop(pos_key, None)
         return True, "已4H吊灯追踪平仓"
 
-    improved = (eff_sl > old_sl) if is_long else (old_sl <= 0 or eff_sl < old_sl)
-    step_ok = old_sl <= 0 or abs(eff_sl - old_sl) >= min_step
-    safe_side = cur_px <= 0 or (eff_sl < cur_px if is_long else eff_sl > cur_px)
-    if improved and step_ok and safe_side:
+    if ch_step.sl_tightened and ch_step.new_sl > 0:
+        eff_sl = round(ch_step.new_sl, prec)
         t["trailingStopPx"] = eff_sl
         synced = _sync_stop_with_tracker(sync_cloud_algo_stop, inst_id, side_str, eff_sl, reason=t["stage_desc"], tracker=t)
         if not synced:

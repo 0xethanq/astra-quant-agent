@@ -20,6 +20,10 @@ const { t } = useI18n();
 
 const health = computed(() => (store.data as any)?.data_health || {});
 const breaker = computed(() => (store.data as any)?.state_snapshot?.circuit_breaker || {});
+const sharedSignal = computed(() => (store.data as any)?.shared_signal || {});
+const showSharedSyncBadge = computed(
+  () => Boolean(sharedSignal.value?.active) && String(sharedSignal.value?.role || '').toLowerCase() === 'subscriber',
+);
 
 const engine = computed(() => {
   if (!store.isConnected) return { dot: 'error', cls: 'down', label: t('dash.shell.connLost') };
@@ -49,6 +53,14 @@ const cycleMinutes = computed<number | null>(() => {
         · <TimeAgo :time="updated" />
       </span>
     </div>
+    <span
+      v-if="showSharedSyncBadge"
+      class="badge mono"
+      :class="sharedSignal.sync_status === 'synced' ? 'badge-up' : (sharedSignal.sync_status === 'paused' ? 'badge-warn' : 'badge-down')"
+      :title="t('dash.shell.sharedSignalSyncTip')"
+    >
+      {{ t('dash.shell.sharedSignalSync') }}
+    </span>
   </div>
 
   <div

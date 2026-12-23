@@ -242,4 +242,6 @@ export const enAdminLlm = {
   costColLatency: 'Avg Latency',
   costColTokens: 'Total Tokens',
   costColUsd: 'Est. Cost (USD)',
+  sharedBusSavedLabel: 'Cross-Venue Saved',
+  sharedBusSavedSub: 'Followers {synced} / {total}',
 };

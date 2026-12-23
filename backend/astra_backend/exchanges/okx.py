@@ -377,6 +377,29 @@ class OKXAdapter(OKXPublicAdapter):
         res = okx_rest.cancel_order(inst_id=inst_id, ord_id=order_id or "", cl_ord_id=client_order_id, env=env)
         return {"venue": "okx", "symbol": inst_id, "result": res}
 
+    def amend_order(
+        self,
+        symbol: str,
+        order_id: str,
+        *,
+        price: Optional[Any] = None,
+        size: Optional[Any] = None,
+        req_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Amend an active OKX V5 limit order price/size using native amend-order endpoint."""
+        from scripts import okx_rest
+        env = self._get_okx_env()
+        inst_id = self.native_symbol(symbol)
+        res = okx_rest.amend_order(
+            inst_id=inst_id,
+            ord_id=str(order_id),
+            new_px=str(price) if price is not None else None,
+            new_sz=str(size) if size is not None else None,
+            req_id=req_id,
+            env=env,
+        )
+        return {"venue": "okx", "symbol": inst_id, "order_id": str(order_id), "result": res}
+
     def list_protective_orders(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         from scripts import okx_rest
         env = self._get_okx_env()

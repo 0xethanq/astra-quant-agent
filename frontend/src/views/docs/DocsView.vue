@@ -2,7 +2,7 @@
 import { usePublicLinks } from '../../composables/usePublicLinks';
 import PublicIntro from '../../components/dashboard/PublicIntro.vue';
 /**
- * DocsView.vue · AstraQuant 系统文档与使用教程 (v1.0.4 GA)
+ * DocsView.vue · AstraQuant 系统文档与使用教程 (v1.0.5 GA)
  * 包含：双轨工作台布局、左侧目录索引 (TOC) 与滚动高亮、图集放大预览灯箱，
  * 覆盖公开大屏、AI 助手控制台、6 标签策略配置与工作台、智能路由与分批止盈、安全隔离及部署排障。
  */

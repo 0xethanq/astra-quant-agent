@@ -123,6 +123,15 @@ def subscribe_payload(venue: str, symbol: str,
     raise KeyError(f"未知场所：{venue}")
 
 
+def subscribe_payloads(venue: str, symbol: str, channels: Sequence[str] = ("tickers",)) -> List[Dict[str, Any]]:
+    """Return one or more WS subscription frames for the given venue and channels."""
+    if str(venue or "okx").strip().lower() == "gate":
+        from astra_backend.market_data.gate_ws import build_gate_subscribe_payloads
+        return build_gate_subscribe_payloads(symbol, channels)
+    single = subscribe_payload(venue, symbol, channels=channels)
+    return [single] if single is not None else []
+
+
 def _tick(venue: str, symbol: str, price: Any, *, kind: str,
           exchange_ms: Any = None, now_ms: Optional[int] = None) -> Optional[Dict[str, Any]]:
     value = _num(price)
@@ -208,6 +217,13 @@ def parse_frame(venue: str, raw: Any, *, now_ms: Optional[int] = None) -> Dict[s
                 out["control"] = f"gate {event}"
                 return out
             if event == "update":
+                gate_channel = str(payload.get("channel") or "").strip().lower()
+                if gate_channel == "futures.order_book" and isinstance(res_obj, dict):
+                    from astra_backend.market_data.gate_ws import parse_gate_order_book_frame
+                    tick = parse_gate_order_book_frame(payload, num_fn=_num, tick_fn=_tick, now_ms=now_ms)
+                    if tick is not None:
+                        out["ticks"].append(tick)
+                    return out
                 rows = res_obj if isinstance(res_obj, list) else ([res_obj] if isinstance(res_obj, dict) else [])
                 for row in rows:
                     if not isinstance(row, dict):
@@ -647,8 +663,7 @@ def run_stream_sidecar(
             with connect_factory(url, open_timeout=8, close_timeout=3) as ws:
                 backoff = 1.0
                 for sym in sub_symbols:
-                    pl = subscribe_payload(v, sym, channels=channels)
-                    if pl is not None:
+                    for pl in subscribe_payloads(v, sym, channels=channels):
                         ws.send(json.dumps(pl))
                 last_flush = 0.0
                 while stop_event is None or not stop_event.is_set():

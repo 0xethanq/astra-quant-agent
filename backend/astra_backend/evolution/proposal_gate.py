@@ -150,3 +150,82 @@ def append_versioned_proposal(
         items.append(entry)
         _atomic_write_json_fsync(path, {"schema_version": 2, "proposals": items[-500:]})
     return entry
+
+
+def update_proposal_status(
+    proposal_key: str,
+    *,
+    version: Optional[int] = None,
+    status: str,
+    draft_version_id: Optional[str] = None,
+    shadow_arm_id: Optional[str] = None,
+    actor: str = "admin",
+    queue_path: Optional[Path] = None,
+    root: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """Update operator workflow status on a queued proposal without mutating gate evidence."""
+    path = Path(queue_path) if queue_path is not None else proposal_queue_path(root)
+    if not path.exists():
+        return None
+    target_key = str(proposal_key or "").strip()
+    if not target_key:
+        return None
+
+    with file_lock(path):
+        data = load_proposal_queue(queue_path=path)
+        items = list(data["proposals"])
+        match_idx: Optional[int] = None
+        for idx in range(len(items) - 1, -1, -1):
+            item = items[idx]
+            if str(item.get("proposal_key") or "") != target_key:
+                continue
+            if version is not None and int(item.get("version") or 0) != int(version):
+                continue
+            match_idx = idx
+            break
+        if match_idx is None:
+            return None
+        updated = dict(items[match_idx])
+        updated["status"] = str(status).strip()[:48]
+        updated["updated_by"] = str(actor or "admin")[:64]
+        updated["updated_at"] = datetime.now(timezone.utc).isoformat()
+        if draft_version_id:
+            updated["draft_version_id"] = str(draft_version_id)
+        if shadow_arm_id:
+            updated["shadow_arm_id"] = str(shadow_arm_id)
+        items[match_idx] = updated
+        _atomic_write_json_fsync(path, {"schema_version": 2, "proposals": items[-500:]})
+        return updated
+
+
+def queue_shadow_comparison_proposal(
+    shadow_res: Mapping[str, Any],
+    *,
+    timestamp_str: str,
+    queue_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Queue a versioned v2 proposal from a positive shadow comparison result."""
+    raw_samples = shadow_res.get("r_samples")
+    if not isinstance(raw_samples, list):
+        raw_samples = shadow_res.get("candidate_r_samples")
+    clean_samples = (
+        [float(x) for x in raw_samples if isinstance(x, (int, float)) and not isinstance(x, bool)]
+        if isinstance(raw_samples, list)
+        else None
+    )
+    delta_r = float(shadow_res.get("delta_expectancy_r") or 0.0)
+    return append_versioned_proposal(
+        {
+            "proposal_key": "shadow_comparison",
+            "source": "shadow_comparison",
+            "generated_at": timestamp_str,
+            "summary": f"Shadow ΔR={delta_r:+.4f}",
+            "recommendation": dict(shadow_res),
+            "draft_spec": {
+                "name": f"Evo Shadow {timestamp_str[:10]}",
+                "hypothesis": f"Auto-queued from shadow comparison (ΔR={delta_r:+.4f})",
+            },
+        },
+        r_samples=clean_samples,
+        queue_path=queue_path,
+    )

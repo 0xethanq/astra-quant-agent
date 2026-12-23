@@ -4,7 +4,7 @@
 
 **面向 OKX 永续合约的自托管 AI 量化决策与执行终端**
 
-[![Version](https://img.shields.io/badge/Version-v1.0.4_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v1.0.5_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
@@ -50,7 +50,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
    │  smart 智能混合 (Post-Only 挂单 -> 超时 IOC 补齐) · 限价 · 市价
    │  两段式分批止盈 (TP1 锁利 + 止损移至保本 + TP2 追踪) · OKX 云端 OCO 条件单
    ▼
-闭环运维控制面 (/admin/agent · /admin/strategy · /lab)
+闭环运维控制面 (/admin/agent · /admin/strategy · /review)
       Playbook 记分牌 · 防过拟合回测工作台 · Shadow Runner · Diff 审批与快照回滚
 ```
 
@@ -121,10 +121,10 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 如只想先评估系统交互、风控拦截与策略回放，无需安装 Docker 或配置任何密钥，直接访问只读公开站点 [okx.astraquant.top](https://okx.astraquant.top)（或 [三站导航门户](https://astraquant.top)）：
 
-- **观察风控与实时执行（`/` 或 `/trading`）**：查看账户权益/保证金遥测、持仓 K 线上的 `Entry / SL / TP1 / TP2` 保护标线，以及 AI 决策时序流与思维链（CoT）审计抽屉中的风控校验与拦截记录。
-- **观察因子与信号依据（`/factors`）**：查看 7 梯队量化因子矩阵与当前市场结构评估。
-- **观察策略回放与闭环复盘（`/lab`）**：查看闭环复盘、回测/回放指标与经验规则演进。
-- **核对历史台账与文档（`/history`、`/news`、`/docs`）**：查看全量平仓净盈亏、资金费率明细、宏观快讯与系统手册。
+- **观察风控与实时执行（`/`）**：查看账户权益/保证金遥测、持仓 K 线上的 `Entry / SL / TP1 / TP2` 保护标线，以及 AI 决策时序流与思维链（CoT）审计抽屉中的风控校验与拦截记录。
+- **观察决策与因子依据（`/decisions`）**：查看 7 梯队量化因子矩阵、Trace 2.0 因果归因与当前市场结构评估。
+- **观察策略回放与闭环复盘（`/review`）**：查看闭环复盘、回测/回放指标、What-If 离场实验与经验规则演进。
+- **核对历史台账与文档（`/ledger`、`/news`、`/docs`）**：查看全量平仓净盈亏、资金费率明细、宏观快讯与系统手册。
 
 > 说明：浏览公开看板属于**只读观摩**，不会连接你的交易所账户，也不代表已完成个人实例部署。
 
@@ -138,7 +138,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 | 准备项 | 要求说明（以当前源码与向导为准） |
 |---|---|
-| 代码版本 | 当前 GA 主线 `v1.0.4`；从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 核对锁定 `tag` 与 `commit` |
+| 代码版本 | 当前 GA 主线 `v1.0.5`；从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 核对锁定 `tag` 与 `commit` |
 | 运行环境 | **Docker + Docker Compose**（容器内置 Node 26 + Python 3.14），宿主机需 **Python 3** 以运行初始化向导 |
 | 管理员口令 | 12–128 位且同时包含字母与数字的 `ASTRA_ADMIN_TOKEN`（向导留空时自动生成 24 位随机密码） |
 | 模型凭证 | 任意 OpenAI 兼容 LLM 服务商的 `LLM_API_KEY`（向导预设支持 DeepSeek / OpenRouter / OpenAI / 硅基流动 / 自定义 Base URL，也可先跳过、启动后在 `/admin/llm` 配置） |
@@ -147,7 +147,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 #### 部署与初始化步骤
 
 ```bash
-TAG=v1.0.4
+TAG=v1.0.5
 COMMIT=<替换为稳定版清单中的完整提交SHA>
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
@@ -207,7 +207,7 @@ astra-quant-agent/
 │   ├── docs/images/         # 系统文档与大屏截图资源（挂载至 /images/*）
 │   └── tests/               # 离线单元测试与架构/安全/文档审计门禁
 ├── frontend/
-│   ├── src/views/dashboard/ # 公开终端视图（/、/factors、/news、/lab、/history）
+│   ├── src/views/dashboard/ # 公开终端视图（/、/decisions、/news、/review、/ledger）
 │   ├── src/views/admin/     # 后台工作台（/admin/agent、/admin/strategy、/admin/llm 等）
 │   ├── src/views/docs/      # 应用内交互式系统文档（/docs）
 │   └── tests/               # 前端设计令牌、i18n 与死 UI 检查门禁
@@ -239,8 +239,27 @@ astra-quant-agent/
 ## 公开页面访问统计与隐私边界（自托管默认零跟踪）
 
 - **自托管 / 默认构建**：`ASTRA_OFFICIAL_BUILD=0` 且 `CF_WEB_ANALYTICS_TOKEN` 为空，前端不加载任何第三方统计脚本、无弹窗，后端保持严格的 `script-src 'self'` / `connect-src 'self'` CSP。
-- **官方托管公开页（Cloudflare Web Analytics）**：无 Cookie、无弹窗，仅当同时满足显式官方开关 `ASTRA_OFFICIAL_BUILD=1`、显式配置的官方 HTTPS `ASTRA_SITE_URL`、合法 32 位十六进制 Token（各专版内置官方 Token，亦可通过 `CF_WEB_ANALYTICS_TOKEN` 显式覆盖）、请求域名精确命中官方白名单（`astraquant.top`、`okx.astraquant.top`、`gate.astraquant.top`、`bn.astraquant.top`）及公开展示/文档页（`/`、`/trading`、`/factors`、`/news`、`/lab`、`/history`、`/docs`、`/doc`）时加载 `static.cloudflareinsights.com/beacon.min.js`。
+- **官方托管公开页（Cloudflare Web Analytics）**：无 Cookie、无弹窗，仅当同时满足显式官方开关 `ASTRA_OFFICIAL_BUILD=1`、显式配置的官方 HTTPS `ASTRA_SITE_URL`、合法 32 位十六进制 Token（各专版内置官方 Token，亦可通过 `CF_WEB_ANALYTICS_TOKEN` 显式覆盖）、请求域名精确命中官方白名单（`astraquant.top`、`okx.astraquant.top`、`gate.astraquant.top`、`bn.astraquant.top`）及公开展示/文档页（`/`、`/decisions`、`/news`、`/review`、`/ledger`、`/docs`）时加载 `static.cloudflareinsights.com/beacon.min.js`。
 - **敏感页面隔离**：`/admin`、`/admin/login`、`/login`、`/api/*` 永远不加载统计且强制收紧 CSP；SPA 从公开页切入登录/后台路由时立即移除已注入脚本。
+
+---
+
+## 跨所共享信号总线（零 LLM 从站）
+
+同机部署 OKX / Gate / Binance 三端时，可通过 `docker-compose.override.yml` 挂载共享目录，由主站（`publisher`）统一运行 LLM 推理，从站（`subscriber`）以零 LLM 成本消费脱敏规范信号并独立执行风控与仓位计算：
+
+```yaml
+# docker-compose.override.yml（主站示例）
+services:
+  backend:
+    volumes:
+      - /opt/astra-shared-signals:/shared-signals
+    environment:
+      ASTRA_SHARED_SIGNAL_ROLE: publisher
+      ASTRA_SHARED_SIGNAL_FILE: /shared-signals/latest_signal.json
+```
+
+从站只需设置 `ASTRA_SHARED_SIGNAL_ROLE: subscriber`。从站会在信号文件旁原子写入脱敏心跳（`.subscriber.<venue>.json`），主站控制面 `/admin/strategy` 与 `/admin/llm` 自动聚合三端同步延迟、漂移跳过计数与累计节省 LLM 费用。
 
 ---
 

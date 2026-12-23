@@ -34,6 +34,15 @@ def _edition_display_name() -> str:
         return "OKX"
 
 
+def _minimal_shared_signal_status() -> dict:
+    try:
+        from astra_backend.brain.shared_signal import build_shared_signal_status
+
+        return build_shared_signal_status(include_topology=False)
+    except Exception:
+        return {"active": False, "role": "off", "sync_status": "off"}
+
+
 def build_live_cache_payload(
     _load_cross_venue_data,
     _load_multi_venue_portfolio, _load_portfolio_risk_data, _today_stats_source, _trader_cycle_minutes,
@@ -154,5 +163,6 @@ def build_live_cache_payload(
     "factor_library": factor_lib_snapshot,
     "cross_venue": _load_cross_venue_data(),
     "portfolio_risk": _load_portfolio_risk_data(),
-    "multi_venue_portfolio": _load_multi_venue_portfolio(total_eq, avail_eq, positions, orders_data)
+    "multi_venue_portfolio": _load_multi_venue_portfolio(total_eq, avail_eq, positions, orders_data),
+    "shared_signal": _minimal_shared_signal_status(),
 }

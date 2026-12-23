@@ -67,6 +67,8 @@ WORKBENCH_ROUTES = {
     ("/shadow/arms", "POST"),
     ("/shadow/arms/{arm_id}/stop", "POST"),
     ("/what-if-exits", "GET"),
+    ("/what-if-exits/apply-draft", "POST"),
+    ("/proposals/{proposal_key}/action", "POST"),
     ("/causal-lessons", "GET"),
     ("/trace/cycles", "GET"),
     ("/trace/cycles/{cycle_id}", "GET"),
