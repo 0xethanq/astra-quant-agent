@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { Check, CheckCircle2, FileDiff, Loader2, RotateCcw, ShieldAlert, XCircle } from 'lucide-vue-next';
+import { Check, CheckCircle2, FileDiff, Loader2, Pencil, RotateCcw, ShieldAlert, Sparkles, XCircle } from 'lucide-vue-next';
 import CopyButton from '../../../components/base/CopyButton.vue';
+import { post } from '../../../api/http';
 import { useI18n } from '../../../composables/useI18n';
 import { useAuthStore } from '../../../stores/auth';
 import {
   type AgentProposal,
+  type AgentProposalItem,
   DIFF_LINE_CLASS,
   collectRequiredPhrases,
+  extractEditableFields,
   formatDiffValue,
+  isProposalItemEditable,
   itemIdOf,
   missingConfirmations,
   parseUnifiedDiff,
@@ -24,9 +28,11 @@ const emit = defineEmits<{
     proposalId: string;
     selectedItemIds: string[];
     confirmations: Record<string, string>;
+    itemOverrides?: Record<string, Record<string, any>>;
   }): void;
   (e: 'reject', payload: { proposalId: string }): void;
   (e: 'rollback', payload: { proposalId: string }): void;
+  (e: 'verify', payload: { prompt: string }): void;
 }>();
 
 const { t } = useI18n();
@@ -34,6 +40,12 @@ const auth = useAuthStore();
 
 const selectedIds = ref<string[]>([]);
 const phraseInputs = reactive<Record<string, string>>({});
+const editingMode = reactive<Record<string, boolean>>({});
+const itemOverrides = reactive<Record<string, Record<string, any>>>({});
+const previewItemsMap = reactive<Record<string, AgentProposalItem>>({});
+const precheckErrors = reactive<Record<string, string>>({});
+const prechecking = ref(false);
+let precheckTimer: ReturnType<typeof setTimeout> | null = null;
 
 watch(
   () => props.proposal.items,
@@ -42,6 +54,67 @@ watch(
   },
   { immediate: true },
 );
+
+const effectiveItems = computed<AgentProposalItem[]>(() =>
+  (props.proposal.items || []).map((it) => previewItemsMap[itemIdOf(it)] || it),
+);
+
+const hasOverrides = computed(() =>
+  Object.values(itemOverrides).some((ov) => ov && Object.keys(ov).length > 0),
+);
+
+function toggleEditItem(item: AgentProposalItem) {
+  const iid = itemIdOf(item);
+  editingMode[iid] = !editingMode[iid];
+  if (editingMode[iid] && !itemOverrides[iid]) {
+    const init: Record<string, any> = {};
+    for (const f of extractEditableFields(item)) {
+      init[f.key] = f.value;
+    }
+    itemOverrides[iid] = init;
+  }
+}
+
+function updateOverrideValue(iid: string, key: string, rawVal: any, kind: 'number' | 'boolean' | 'select') {
+  if (!itemOverrides[iid]) itemOverrides[iid] = {};
+  if (kind === 'number') {
+    const num = Number(rawVal);
+    itemOverrides[iid][key] = Number.isFinite(num) ? num : rawVal;
+  } else if (kind === 'boolean') {
+    itemOverrides[iid][key] = Boolean(rawVal);
+  } else {
+    itemOverrides[iid][key] = String(rawVal);
+  }
+  schedulePrecheck();
+}
+
+function schedulePrecheck() {
+  if (precheckTimer) clearTimeout(precheckTimer);
+  precheckTimer = setTimeout(async () => {
+    if (!auth.isSuperadmin || !isPending.value) return;
+    prechecking.value = true;
+    try {
+      const res = await post(`/api/v1/admin/agent/proposals/${encodeURIComponent(props.proposal.id)}/precheck`, {
+        item_overrides: itemOverrides,
+      });
+      for (const key of Object.keys(precheckErrors)) delete precheckErrors[key];
+      if (res?.errors && typeof res.errors === 'object') {
+        for (const [k, v] of Object.entries(res.errors)) {
+          precheckErrors[k] = String(v);
+        }
+      }
+      if (Array.isArray(res?.items)) {
+        for (const it of res.items) {
+          if (it?.id) previewItemsMap[String(it.id)] = it;
+        }
+      }
+    } catch {
+      /* keep previous preview */
+    } finally {
+      prechecking.value = false;
+    }
+  }, 350);
+}
 
 const isPending = computed(() => props.proposal.status === 'pending');
 const isRolledBack = computed(() => !!(props.proposal.rolled_back || props.proposal.applied_result?.rolled_back));
@@ -78,17 +151,23 @@ const statusBadgeClass = computed(() => {
 });
 
 const requiredPhrases = computed(() =>
-  collectRequiredPhrases(props.proposal.items || [], selectedIds.value),
+  collectRequiredPhrases(effectiveItems.value, selectedIds.value),
 );
 
 const missingPhrases = computed(() =>
-  missingConfirmations(props.proposal.items || [], selectedIds.value, phraseInputs),
+  missingConfirmations(effectiveItems.value, selectedIds.value, phraseInputs),
+);
+
+const hasPrecheckError = computed(() =>
+  selectedIds.value.some((id) => Boolean(precheckErrors[id])),
 );
 
 const canApply = computed(() =>
   auth.isSuperadmin
   && isPending.value
   && !props.busy
+  && !prechecking.value
+  && !hasPrecheckError.value
   && selectedIds.value.length > 0
   && missingPhrases.value.length === 0,
 );
@@ -119,10 +198,26 @@ function submitApply() {
   for (const phrase of requiredPhrases.value) {
     confirmations[phrase] = String(phraseInputs[phrase] || '').trim();
   }
+  const activeOverrides: Record<string, Record<string, any>> = {};
+  if (hasOverrides.value) {
+    for (const iid of selectedIds.value) {
+      if (itemOverrides[iid] && Object.keys(itemOverrides[iid]).length > 0 && editingMode[iid]) {
+        activeOverrides[iid] = { ...itemOverrides[iid] };
+      }
+    }
+  }
   emit('apply', {
     proposalId: props.proposal.id,
     selectedItemIds: [...selectedIds.value],
     confirmations,
+    itemOverrides: Object.keys(activeOverrides).length ? activeOverrides : undefined,
+  });
+}
+
+function submitVerify() {
+  const title = props.proposal.title || props.proposal.id;
+  emit('verify', {
+    prompt: t('admin.agent.proposalVerifyPrompt', undefined, { title }),
   });
 }
 
@@ -196,7 +291,7 @@ function precheckStatusLabel(status?: string): string {
         </div>
       </div>
 
-      <div v-for="item in props.proposal.items" :key="itemIdOf(item)" class="ap-item">
+      <div v-for="item in effectiveItems" :key="itemIdOf(item)" class="ap-item">
         <div class="ap-item-head">
           <label class="ap-check-label">
             <input
@@ -213,15 +308,74 @@ function precheckStatusLabel(status?: string): string {
               <span>{{ item.required_phrase }}</span>
             </span>
           </label>
-          <span
-            v-if="resultForItem(itemIdOf(item))"
-            class="badge mono"
-            :class="resultForItem(itemIdOf(item))?.ok ? 'badge-up' : 'badge-down'"
-          >
-            <CheckCircle2 v-if="resultForItem(itemIdOf(item))?.ok" :size="11" />
-            <XCircle v-else :size="11" />
-            <span>{{ resultForItem(itemIdOf(item))?.ok ? t('common.ok') : (resultForItem(itemIdOf(item))?.detail || resultForItem(itemIdOf(item))?.error) }}</span>
-          </span>
+          <div class="ap-item-head-right">
+            <button
+              v-if="isPending && auth.isSuperadmin && isProposalItemEditable(item) && extractEditableFields(item).length"
+              type="button"
+              class="btn btn-quiet btn-sm"
+              @click="toggleEditItem(item)"
+            >
+              <Pencil :size="12" />
+              <span>{{ editingMode[itemIdOf(item)] ? t('admin.agent.proposalDoneEditBtn') : t('admin.agent.proposalEditBtn') }}</span>
+            </button>
+            <span
+              v-if="resultForItem(itemIdOf(item))"
+              class="badge mono"
+              :class="resultForItem(itemIdOf(item))?.ok ? 'badge-up' : 'badge-down'"
+            >
+              <CheckCircle2 v-if="resultForItem(itemIdOf(item))?.ok" :size="11" />
+              <XCircle v-else :size="11" />
+              <span>{{ resultForItem(itemIdOf(item))?.ok ? t('common.ok') : (resultForItem(itemIdOf(item))?.detail || resultForItem(itemIdOf(item))?.error) }}</span>
+            </span>
+          </div>
+        </div>
+
+        <div v-if="isPending && editingMode[itemIdOf(item)]" class="ap-edit-box">
+          <div class="ap-edit-head">
+            <span class="form-label">{{ t('admin.agent.proposalInlineEditLabel') }}</span>
+            <span v-if="prechecking" class="ap-count mono">{{ t('admin.agent.proposalPrechecking') }}</span>
+          </div>
+          <div class="ap-edit-grid">
+            <label
+              v-for="field in extractEditableFields(item)"
+              :key="field.key"
+              class="ap-edit-field"
+            >
+              <span class="ap-edit-lbl mono">{{ field.label }}</span>
+              <input
+                v-if="field.kind === 'number'"
+                type="number"
+                inputmode="decimal"
+                step="any"
+                class="field mono ap-edit-input"
+                :aria-label="field.label"
+                :value="itemOverrides[itemIdOf(item)]?.[field.key] ?? field.value"
+                @input="updateOverrideValue(itemIdOf(item), field.key, ($event.target as HTMLInputElement).value, 'number')"
+              />
+              <select
+                v-else-if="field.kind === 'boolean'"
+                class="field mono ap-edit-input"
+                :aria-label="field.label"
+                :value="String(itemOverrides[itemIdOf(item)]?.[field.key] ?? field.value)"
+                @change="updateOverrideValue(itemIdOf(item), field.key, ($event.target as HTMLSelectElement).value === 'true', 'boolean')"
+              >
+                <option value="true">true</option>
+                <option value="false">false</option>
+              </select>
+              <select
+                v-else
+                class="field mono ap-edit-input"
+                :aria-label="field.label"
+                :value="String(itemOverrides[itemIdOf(item)]?.[field.key] ?? field.value)"
+                @change="updateOverrideValue(itemIdOf(item), field.key, ($event.target as HTMLSelectElement).value, 'select')"
+              >
+                <option v-for="opt in field.options || []" :key="opt" :value="opt">
+                  {{ opt || 'env' }}
+                </option>
+              </select>
+            </label>
+          </div>
+          <p v-if="precheckErrors[itemIdOf(item)]" role="alert" class="ap-edit-error">{{ precheckErrors[itemIdOf(item)] }}</p>
         </div>
 
         <p v-if="item.reason" class="ap-item-reason">{{ item.reason }}</p>
@@ -375,8 +529,9 @@ function precheckStatusLabel(status?: string): string {
       </template>
       <p v-else class="ap-readonly">{{ t('admin.agent.proposalReadonlyHint') }}</p>
     </footer>
-    <footer v-else-if="canRollback" class="ap-foot">
+    <footer v-else-if="canRollback || props.proposal.status === 'applied' || isRolledBack" class="ap-foot">
       <button
+        v-if="canRollback"
         type="button"
         class="btn btn-ghost btn-sm"
         :disabled="props.busy"
@@ -385,6 +540,14 @@ function precheckStatusLabel(status?: string): string {
         <Loader2 v-if="props.busy" :size="13" class="animate-spin shrink-0" />
         <RotateCcw v-else :size="13" />
         <span>{{ props.busy ? t('admin.agent.proposalRollingBack') : t('admin.agent.proposalRollback') }}</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm"
+        @click="submitVerify"
+      >
+        <Sparkles :size="13" />
+        <span>{{ t('admin.agent.proposalVerifyEffectBtn') }}</span>
       </button>
     </footer>
   </article>
@@ -587,6 +750,49 @@ function precheckStatusLabel(status?: string): string {
   margin: 0;
   font-size: var(--text-4xs);
   color: var(--ds-color-text-placeholder);
+}
+.ap-item-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.ap-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--ds-space-3);
+  border-radius: var(--r-ctl);
+  border: 1px dashed var(--accent-line);
+  background-color: var(--ds-color-bg-surface-inset);
+}
+.ap-edit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+.ap-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--sp-3);
+}
+.ap-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.ap-edit-lbl {
+  font-size: var(--text-4xs);
+  color: var(--ds-color-text-description);
+}
+.ap-edit-input {
+  height: 30px;
+  font-size: var(--text-xs);
+}
+.ap-edit-error {
+  margin: 0;
+  font-size: var(--text-4xs);
+  color: var(--down);
 }
 @media (max-width: 720px) {
   .ap-kv-row {

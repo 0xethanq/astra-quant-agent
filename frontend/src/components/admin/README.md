@@ -53,7 +53,7 @@ F7 的另一种解法（推广）对这两个组件目前**不成立**，理由�
 | --- | --- | --- |
 | `base/BaseDrawer` | 7 | `dashboard/` 的 FactorDrawer · LedgerDrawer · PeekDrawer · RadarDrawer 与 `views/admin/` 的 DecisionsPage · WorkbenchDiffDrawer · WorkbenchReplayDrawer |
 | `base/CopyButton` | 8 | `base/BaseCodeBlock` · `dashboard/AboutModal` · `dashboard/FirstRunGuide` · `dashboard/PeekDrawer` · `dashboard/RebateModal` · `views/admin/agent/AgentProposalCard` · `views/admin/AboutPage` · `views/admin/DecisionsPage` |
-| `base/BaseDialog` | 13 | `base/ConfirmHost` · `dashboard/AboutModal` · `dashboard/QuickSetupModal` · `dashboard/RebateModal` · `views/admin/AdminSysPage` · `views/admin/AuditPage` · `views/admin/PolicySnapshotPage` · `views/admin/NotifyPage` · `views/admin/AboutPage` · `views/admin/llm/ModelEditDialog` · `views/admin/llm/RemoteFetchDialog` · `views/admin/SecurityPage` |
+| `base/BaseDialog` | 14 | `base/ConfirmHost` · `dashboard/AboutModal` · `dashboard/QuickSetupModal` · `dashboard/RebateModal` · `views/admin/AdminSysPage` · `views/admin/AuditPage` · `views/admin/PolicySnapshotPage` · `views/admin/NotifyPage` · `views/admin/AboutPage` · `views/admin/llm/ModelEditDialog` · `views/admin/llm/RemoteFetchDialog` · `views/admin/SecurityPage` · `views/admin/agent/AgentPreferencesModal` |
 | `base/BaseSwitch` | 14 | `dashboard/SettingsPopover` · `views/admin/NotifyPage` · `views/admin/BackupPage` · `views/admin/llm/ProviderListView` · `views/admin/llm/ProviderDetailView` · `views/admin/SecurityPage` |
 | `base/BaseTabs` | 5 | `dashboard/RadarDrawer` · `views/admin/DecisionsPage` · `views/admin/BackupPage`（后两个是后台宿主页的页签栏） |
 | `dashboard/DataStatus` | 1 | `dashboard/TopBar` |

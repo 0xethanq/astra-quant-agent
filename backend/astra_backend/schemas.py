@@ -524,6 +524,7 @@ class SystemSetupRequest(StrictRequestModel):
 
 class AgentConfigUpdateRequest(StrictRequestModel):
     model_id: str | None = Field(default=None, max_length=120)
+    fallback_model_id: str | None = Field(default=None, max_length=120)
     reasoning_effort: str | None = Field(default=None, pattern=r"^(none|minimal|low|medium|high)$")
     max_tool_rounds: int | None = Field(default=None, ge=1, le=15)
 
@@ -536,18 +537,41 @@ class AgentSessionCreateRequest(StrictRequestModel):
 class AgentSessionUpdateRequest(StrictRequestModel):
     title: str | None = Field(default=None, min_length=1, max_length=80)
     model_id: str | None = Field(default=None, max_length=120)
+    pinned: bool | None = None
+
+
+class AgentSessionForkRequest(StrictRequestModel):
+    upto_message_id: int | None = Field(default=None, ge=1)
+    title: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class AgentChatRequest(StrictRequestModel):
     message: str = Field(min_length=1, max_length=8000)
     model_id: str | None = Field(default=None, max_length=120)
+    reasoning_effort: str | None = Field(default=None, pattern=r"^(none|minimal|low|medium|high)$")
+
+
+class AgentProposalPrecheckRequest(StrictRequestModel):
+    item_overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class AgentProposalApplyRequest(StrictRequestModel):
     selected_item_ids: list[str] | None = None
     confirmations: dict[str, str] = Field(default_factory=dict)
+    item_overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class AgentProposalRejectRequest(StrictRequestModel):
     reason: str = Field(default="", max_length=200)
+
+
+class AgentPreferenceCreateRequest(StrictRequestModel):
+    content: str = Field(min_length=2, max_length=500)
+    category: str = Field(default="general", pattern=r"^(general|style|risk_focus|reporting)$")
+
+
+class AgentPreferenceUpdateRequest(StrictRequestModel):
+    content: str | None = Field(default=None, min_length=2, max_length=500)
+    category: str | None = Field(default=None, pattern=r"^(general|style|risk_focus|reporting)$")
+    active: bool | None = None
 

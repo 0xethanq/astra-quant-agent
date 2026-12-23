@@ -367,16 +367,28 @@ def _build_streaming_request(
     return endpoint, headers, payload, "openai_chat"
 
 
-async def stream_llm_turn(
+_RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+_MAX_TRANSIENT_RETRIES = 2
+_RETRY_BACKOFFS = (0.6, 1.5)
+
+
+def _is_safe_llm_url(url: str) -> bool:
+    return bool(url) and (url.startswith("https://") or url.startswith("http://"))
+
+
+async def _stream_llm_turn_once(
     runtime: Dict[str, Any],
     messages: List[Dict[str, Any]],
     tools: List[Dict[str, Any]],
     temperature: float = 0.2,
     timeout: Optional[float] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
-    """流式请求一轮大模型推理，产出标准化的 text_delta / reasoning_delta / tool_calls / usage / error 事件。"""
+    """单次流式请求一轮大模型推理，产出标准化事件及可重试标记。"""
     effective_timeout = float(timeout or runtime.get("thinking_timeout") or 120.0)
     endpoint, headers, payload, api_format = _build_streaming_request(runtime, messages, tools, temperature)
+    if not _is_safe_llm_url(endpoint):
+        yield {"type": "error", "error": f"不安全的 LLM URL 协议：{endpoint[:60]}", "retryable": False}
+        return
 
     client_timeout = httpx.Timeout(connect=15.0, read=effective_timeout, write=30.0, pool=15.0)
     openai_tool_buf: Dict[int, Dict[str, str]] = {}
@@ -396,7 +408,11 @@ async def stream_llm_turn(
                         async for ev in _react_fallback_turn(runtime, messages, tools, temperature, effective_timeout):
                             yield ev
                         return
-                    yield {"type": "error", "error": f"LLM 网关返回 HTTP {resp.status_code}: {err_text[:280]}"}
+                    yield {
+                        "type": "error",
+                        "error": f"LLM 网关返回 HTTP {resp.status_code}: {err_text[:280]}",
+                        "retryable": resp.status_code in _RETRYABLE_STATUS,
+                    }
                     return
 
                 content_type = str(resp.headers.get("content-type") or "").lower()
@@ -507,7 +523,7 @@ async def stream_llm_turn(
                                 if fn.get("arguments"):
                                     entry["args"] += str(fn["arguments"])
     except (httpx.TimeoutException, httpx.HTTPError) as exc:
-        yield {"type": "error", "error": f"LLM 请求连接或超时异常: {exc}"}
+        yield {"type": "error", "error": f"LLM 请求连接或超时异常: {exc}", "retryable": True}
         return
 
     # 如果上游忽略了 stream=True 直接返回普通 JSON 响应，尝试解析或走 ReAct 降级
@@ -578,3 +594,79 @@ async def stream_llm_turn(
         yield {"type": "tool_calls", "calls": assembled_calls}
     if usage_data:
         yield {"type": "usage", "usage": usage_data}
+
+
+async def stream_llm_turn(
+    runtime: Dict[str, Any],
+    messages: List[Dict[str, Any]],
+    tools: List[Dict[str, Any]],
+    temperature: float = 0.2,
+    timeout: Optional[float] = None,
+    fallback_runtime: Optional[Dict[str, Any]] = None,
+) -> AsyncIterator[Dict[str, Any]]:
+    """流式请求一轮大模型推理，支持瞬断重试（最多 2 次）与可选备选模型无缝回退。"""
+    candidates = [runtime]
+    if fallback_runtime and fallback_runtime.get("model"):
+        candidates.append(fallback_runtime)
+
+    last_error = ""
+    primary_model = str(runtime.get("model") or "")
+    for cand_idx, cand_rt in enumerate(candidates):
+        max_retries = _MAX_TRANSIENT_RETRIES if cand_idx == 0 else 1
+        for attempt in range(max_retries + 1):
+            emitted_output = False
+            attempt_error = ""
+            attempt_retryable = False
+            async for ev in _stream_llm_turn_once(
+                cand_rt,
+                messages,
+                tools,
+                temperature=temperature,
+                timeout=timeout,
+            ):
+                etype = ev.get("type")
+                if etype == "error":
+                    attempt_error = str(ev.get("error") or "LLM stream error")
+                    attempt_retryable = bool(ev.get("retryable", False))
+                    break
+                if etype in ("text_delta", "reasoning_delta", "tool_calls"):
+                    if not emitted_output and cand_idx > 0:
+                        yield {
+                            "type": "model_fallback",
+                            "from_model": primary_model,
+                            "to_model": str(cand_rt.get("model") or ""),
+                            "reason": last_error[:180],
+                        }
+                    emitted_output = True
+                yield ev
+
+            if not attempt_error:
+                return
+
+            last_error = attempt_error
+            if emitted_output:
+                yield {"type": "error", "error": attempt_error}
+                return
+            if attempt_retryable and attempt < max_retries:
+                backoff = _RETRY_BACKOFFS[min(attempt, len(_RETRY_BACKOFFS) - 1)]
+                _logger.warning(
+                    "Transient LLM stream failure (attempt %d/%d, model=%s): %s; retrying in %.1fs",
+                    attempt + 1,
+                    max_retries + 1,
+                    cand_rt.get("model"),
+                    attempt_error[:160],
+                    backoff,
+                )
+                await asyncio.sleep(backoff)
+                continue
+            break
+
+        if cand_idx + 1 < len(candidates):
+            _logger.warning(
+                "Primary Agent model %s failed (%s); falling back to %s",
+                primary_model,
+                last_error[:160],
+                candidates[cand_idx + 1].get("model"),
+            )
+
+    yield {"type": "error", "error": last_error or "LLM 推理失败"}

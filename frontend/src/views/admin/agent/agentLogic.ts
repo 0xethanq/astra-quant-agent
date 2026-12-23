@@ -181,14 +181,173 @@ export function parseUnifiedDiff(diffText: string): UnifiedDiffLine[] {
   });
 }
 
-export interface AgentMessageItem {
+export interface AgentRichCardPayload {
+  kind: 'account_positions' | 'strategy_health_funnel' | 'backtest_comparison' | 'shared_signal_hub' | string;
+  [key: string]: any;
+}
+
+export interface AgentPreferenceItem {
   id: string;
+  content: string;
+  category: 'general' | 'style' | 'risk_focus' | 'reporting' | string;
+  created_by: string;
+  updated_by: string;
+  created_at: string;
+  updated_at: string;
+  active: boolean;
+}
+
+export interface AgentModelMeta {
+  model?: string;
+  reasoning_effort?: string;
+  duration_ms?: number;
+  fallback_from?: string;
+  fallback_to?: string;
+  stopped?: boolean;
+  kind?: string;
+  receipt_event?: string;
+  proposal_id?: string;
+  actor?: string;
+}
+
+export interface AgentMessageItem {
+  id: string | number;
   role: 'user' | 'assistant';
   content: string;
   reasoning?: string;
   tool_calls?: AgentToolTrace[];
   proposal_ids?: string[];
+  cards?: AgentRichCardPayload[];
+  followups?: string[];
+  usage?: Record<string, any>;
+  model_meta?: AgentModelMeta;
   created_at?: string;
+}
+
+export interface AgentSlashCommand {
+  command: string;
+  labelKey: string;
+  descKey: string;
+  promptKey: string;
+}
+
+export const SLASH_COMMANDS: AgentSlashCommand[] = [
+  { command: '/diagnose', labelKey: 'admin.agent.slashDiagnoseLabel', descKey: 'admin.agent.slashDiagnoseDesc', promptKey: 'admin.agent.slashDiagnosePrompt' },
+  { command: '/funnel', labelKey: 'admin.agent.slashFunnelLabel', descKey: 'admin.agent.slashFunnelDesc', promptKey: 'admin.agent.slashFunnelPrompt' },
+  { command: '/risk', labelKey: 'admin.agent.slashRiskLabel', descKey: 'admin.agent.slashRiskDesc', promptKey: 'admin.agent.slashRiskPrompt' },
+  { command: '/positions', labelKey: 'admin.agent.slashPositionsLabel', descKey: 'admin.agent.slashPositionsDesc', promptKey: 'admin.agent.slashPositionsPrompt' },
+  { command: '/signals', labelKey: 'admin.agent.slashSignalsLabel', descKey: 'admin.agent.slashSignalsDesc', promptKey: 'admin.agent.slashSignalsPrompt' },
+  { command: '/patrol', labelKey: 'admin.agent.slashPatrolLabel', descKey: 'admin.agent.slashPatrolDesc', promptKey: 'admin.agent.slashPatrolPrompt' },
+  { command: '/whatif', labelKey: 'admin.agent.slashWhatifLabel', descKey: 'admin.agent.slashWhatifDesc', promptKey: 'admin.agent.slashWhatifPrompt' },
+];
+
+export interface EditableProposalField {
+  key: string;
+  label: string;
+  kind: 'number' | 'boolean' | 'select';
+  value: any;
+  options?: string[];
+}
+
+const EDITABLE_DOMAINS = new Set([
+  'risk',
+  'order_mode',
+  'council',
+  'trading_session',
+  'llm',
+  'evolution',
+  'shared_signal',
+]);
+
+export function isProposalItemEditable(item: AgentProposalItem): boolean {
+  const domain = String(item?.domain || '');
+  const action = String(item?.action || 'update');
+  if (domain === 'risk' && action !== 'update') return false;
+  return EDITABLE_DOMAINS.has(domain);
+}
+
+export function extractEditableFields(item: AgentProposalItem): EditableProposalField[] {
+  if (!isProposalItemEditable(item)) return [];
+  const p = item.payload || {};
+  const domain = String(item.domain || '');
+  const fields: EditableProposalField[] = [];
+
+  if (domain === 'risk' && p.values && typeof p.values === 'object') {
+    const labelMap: Record<string, string> = {};
+    if (Array.isArray(item.diff)) {
+      for (const row of item.diff) {
+        if (row?.field) labelMap[String(row.field)] = String(row.label || row.field);
+      }
+    }
+    for (const [k, v] of Object.entries(p.values)) {
+      if (typeof v === 'boolean') {
+        fields.push({ key: k, label: labelMap[k] || k, kind: 'boolean', value: v });
+      } else if (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v)))) {
+        fields.push({ key: k, label: labelMap[k] || k, kind: 'number', value: Number(v) });
+      }
+    }
+    return fields;
+  }
+
+  if (domain === 'order_mode') {
+    fields.push({ key: 'order_mode', label: 'ASTRA_ORDER_MODE', kind: 'select', value: p.order_mode || 'smart', options: ['limit', 'market', 'smart'] });
+    return fields;
+  }
+
+  if (domain === 'shared_signal') {
+    if ('paused' in p) fields.push({ key: 'paused', label: 'paused', kind: 'boolean', value: Boolean(p.paused) });
+    if ('fallback_override' in p) {
+      fields.push({ key: 'fallback_override', label: 'fallback_override', kind: 'select', value: String(p.fallback_override ?? ''), options: ['', 'skip', 'local'] });
+    }
+    return fields;
+  }
+
+  if (domain === 'council') {
+    if (p.enabled !== undefined) fields.push({ key: 'enabled', label: 'enabled', kind: 'boolean', value: Boolean(p.enabled) });
+    if (p.consensus_mode) fields.push({ key: 'consensus_mode', label: 'consensus_mode', kind: 'select', value: String(p.consensus_mode), options: ['standard', 'cross_examination', 'debate'] });
+    if (p.timeout_seconds !== undefined) fields.push({ key: 'timeout_seconds', label: 'timeout_seconds', kind: 'number', value: Number(p.timeout_seconds) });
+    return fields;
+  }
+
+  if (domain === 'trading_session') {
+    if (p.enabled !== undefined) fields.push({ key: 'enabled', label: 'enabled', kind: 'boolean', value: Boolean(p.enabled) });
+    if (p.mode_outside) fields.push({ key: 'mode_outside', label: 'mode_outside', kind: 'select', value: String(p.mode_outside), options: ['manage_only', 'off'] });
+    return fields;
+  }
+
+  if (domain === 'llm') {
+    if (p.reasoning_effort) fields.push({ key: 'reasoning_effort', label: 'reasoning_effort', kind: 'select', value: String(p.reasoning_effort), options: ['none', 'minimal', 'low', 'medium', 'high'] });
+    if (p.thinking_timeout !== undefined) fields.push({ key: 'thinking_timeout', label: 'thinking_timeout', kind: 'number', value: Number(p.thinking_timeout) });
+    if (p.request_attempts !== undefined) fields.push({ key: 'request_attempts', label: 'request_attempts', kind: 'number', value: Number(p.request_attempts) });
+    return fields;
+  }
+
+  if (domain === 'evolution') {
+    if (p.reasoning_effort) fields.push({ key: 'reasoning_effort', label: 'reasoning_effort', kind: 'select', value: String(p.reasoning_effort), options: ['low', 'medium', 'high', 'max'] });
+    if (p.thinking_timeout !== undefined) fields.push({ key: 'thinking_timeout', label: 'thinking_timeout', kind: 'number', value: Number(p.thinking_timeout) });
+    if (p.analysis_depth) fields.push({ key: 'analysis_depth', label: 'analysis_depth', kind: 'select', value: String(p.analysis_depth), options: ['standard', 'deep'] });
+    return fields;
+  }
+
+  return fields;
+}
+
+export function formatUsageSummary(usage?: Record<string, any> | null): string {
+  if (!usage || typeof usage !== 'object') return '';
+  const total = usage.total_tokens ?? (
+    (Number(usage.prompt_tokens || usage.input_tokens || 0))
+    + (Number(usage.completion_tokens || usage.output_tokens || 0))
+  );
+  if (!total || !Number.isFinite(Number(total))) return '';
+  return `${Math.round(Number(total))} tok`;
+}
+
+export function matchSlashCommands(draft: string): AgentSlashCommand[] {
+  const trimmed = String(draft || '');
+  if (!trimmed.startsWith('/')) return [];
+  const token = trimmed.split(/\s+/)[0].toLowerCase();
+  if (trimmed.includes(' ')) return [];
+  return SLASH_COMMANDS.filter((c) => c.command.startsWith(token));
 }
 
 export const STARTER_PROMPTS = [

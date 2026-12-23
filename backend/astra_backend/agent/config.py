@@ -85,6 +85,7 @@ def load_agent_config() -> Dict[str, Any]:
             data = {}
 
     model_id = str(data.get("model_id") or "auto").strip() or "auto"
+    fallback_model_id = str(data.get("fallback_model_id") or "").strip()
     effort = str(data.get("reasoning_effort") or DEFAULT_EFFORT).strip().lower()
     if effort not in VALID_EFFORTS:
         effort = DEFAULT_EFFORT
@@ -106,6 +107,7 @@ def load_agent_config() -> Dict[str, Any]:
 
     return {
         "model_id": model_id,
+        "fallback_model_id": fallback_model_id,
         "effective_model_id": effective_model_id,
         "reasoning_effort": effort,
         "max_tool_rounds": max_rounds,
@@ -118,15 +120,21 @@ def save_agent_config(payload: Dict[str, Any]) -> Dict[str, Any]:
     """更新 Agent 配置（原子写入 + 文件锁）。"""
     cfg_path = _config_file()
     prev = load_agent_config()
+    known_ids = {m["id"] for m in _safe_available_models()}
 
     model_id = prev["model_id"]
     if "model_id" in payload:
         raw_mid = str(payload.get("model_id") or "").strip()
         model_id = raw_mid if raw_mid else "auto"
-        if model_id != "auto":
-            known_ids = {m["id"] for m in _safe_available_models()}
-            if known_ids and model_id not in known_ids:
-                raise ValueError(f"模型 {model_id} 未在「模型连接」中登记")
+        if model_id != "auto" and known_ids and model_id not in known_ids:
+            raise ValueError(f"模型 {model_id} 未在「模型连接」中登记")
+
+    fallback_model_id = str(prev.get("fallback_model_id") or "")
+    if "fallback_model_id" in payload:
+        raw_fb = str(payload.get("fallback_model_id") or "").strip()
+        if raw_fb and known_ids and raw_fb not in known_ids:
+            raise ValueError(f"备选回退模型 {raw_fb} 未在「模型连接」中登记")
+        fallback_model_id = raw_fb
 
     effort = prev["reasoning_effort"]
     if "reasoning_effort" in payload and payload.get("reasoning_effort") is not None:
@@ -147,6 +155,7 @@ def save_agent_config(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     doc = {
         "model_id": model_id,
+        "fallback_model_id": fallback_model_id,
         "reasoning_effort": effort,
         "max_tool_rounds": max_rounds,
         "updated_at": _now_text(),
@@ -180,15 +189,15 @@ def save_agent_config(payload: Dict[str, Any]) -> Dict[str, Any]:
 def resolve_agent_llm_runtime(
     agent_cfg: Optional[Dict[str, Any]] = None,
     model_override: Optional[str] = None,
+    effort_override: Optional[str] = None,
 ) -> Dict[str, Any]:
     """解析 Agent 当前使用的完整 LLM 运行时配置（含回退到交易主脑）。"""
     from astra_backend.llm_manager import get_active_llm_runtime, resolve_model_runtime
 
     cfg = agent_cfg if agent_cfg is not None else load_agent_config()
     target_mid = str(model_override or cfg.get("model_id") or "auto").strip() or "auto"
-    effort = str(cfg.get("reasoning_effort") or DEFAULT_EFFORT).strip().lower()
-    if effort not in VALID_EFFORTS:
-        effort = DEFAULT_EFFORT
+    raw_eff = str(effort_override or cfg.get("reasoning_effort") or DEFAULT_EFFORT).strip().lower()
+    effort = raw_eff if raw_eff in VALID_EFFORTS else DEFAULT_EFFORT
 
     runtime: Dict[str, Any] = {}
     if target_mid != "auto":
@@ -205,4 +214,37 @@ def resolve_agent_llm_runtime(
 
     runtime["reasoning_effort"] = effort
     runtime["agent_dedicated"] = target_mid != "auto"
+    runtime["model_id_key"] = target_mid
     return runtime
+
+
+def resolve_fallback_llm_runtime(
+    agent_cfg: Optional[Dict[str, Any]] = None,
+    primary_runtime: Optional[Dict[str, Any]] = None,
+    effort_override: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """解析可选备选回退模型运行时；若未配置或与主模型相同则返回 None。"""
+    from astra_backend.llm_manager import resolve_model_runtime
+
+    cfg = agent_cfg if agent_cfg is not None else load_agent_config()
+    fb_id = str(cfg.get("fallback_model_id") or "").strip()
+    if not fb_id:
+        return None
+    primary_model = str((primary_runtime or {}).get("model") or "")
+    primary_id = str((primary_runtime or {}).get("model_id_key") or "")
+    if fb_id == primary_id:
+        return None
+    try:
+        resolved = resolve_model_runtime(fb_id)
+    except Exception as exc:
+        _logger.debug("Fallback model %s resolution failed: %s", fb_id, exc)
+        return None
+    if not resolved or not resolved.get("model"):
+        return None
+    if str(resolved.get("model") or "") == primary_model and str(resolved.get("base_url") or "") == str((primary_runtime or {}).get("base_url") or ""):
+        return None
+    raw_eff = str(effort_override or cfg.get("reasoning_effort") or DEFAULT_EFFORT).strip().lower()
+    out = dict(resolved)
+    out["reasoning_effort"] = raw_eff if raw_eff in VALID_EFFORTS else DEFAULT_EFFORT
+    out["model_id_key"] = fb_id
+    return out

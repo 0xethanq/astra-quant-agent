@@ -46,6 +46,7 @@ useRouteFocus();
 const collapsed = useLocalStorage('astra_admin_sidebar', false);
 const drawerOpen = ref(false);
 const tradingPaused = ref<boolean | null>(null);
+const pendingProposalsCount = ref(0);
 const stageRef = ref<HTMLElement | null>(null);
 const adminScrolled = ref(false);
 
@@ -102,9 +103,27 @@ function onControlPlaneChanged(ev: Event) {
   }
 }
 
+async function refreshAgentPendingBadge() {
+  if (!auth.isAuthenticated) return;
+  try {
+    const data = await api('/api/v1/admin/agent/pending-count');
+    if (typeof data?.pending_proposals === 'number') {
+      pendingProposalsCount.value = data.pending_proposals;
+    }
+  } catch {
+    // Non-blocking badge
+  }
+}
+
+function onAgentProposalsChanged() {
+  void refreshAgentPendingBadge();
+}
+
 onMounted(() => {
   void refreshEngineBadge();
+  void refreshAgentPendingBadge();
   window.addEventListener('astra:control-plane-changed', onControlPlaneChanged);
+  window.addEventListener('astra:agent-proposals-changed', onAgentProposalsChanged);
   const prefetch = () =>
     adminGroups
       .flatMap((g) => g.items)
@@ -117,6 +136,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('astra:control-plane-changed', onControlPlaneChanged);
+  window.removeEventListener('astra:agent-proposals-changed', onAgentProposalsChanged);
 });
 
 watch(() => route.path, () => {
@@ -173,6 +193,12 @@ watch(() => auth.isAuthenticated, (ok) => {
           >
             <component :is="item.icon" :size="16" class="wb-item-icon" />
             <span v-if="!collapsed" class="wb-item-text">{{ t(item.labelKey) }}</span>
+            <span
+              v-if="!collapsed && item.key === 'admin-agent' && pendingProposalsCount > 0"
+              class="wb-pending-badge mono num"
+            >
+              {{ pendingProposalsCount }}
+            </span>
           </button>
         </div>
       </nav>
@@ -525,6 +551,21 @@ watch(() => auth.isAuthenticated, (ok) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.wb-pending-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  background-color: var(--warn-bg);
+  color: var(--warn);
+  font-size: var(--text-4xs);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 .wb-item-danger:hover {
   background-color: var(--down-bg);
