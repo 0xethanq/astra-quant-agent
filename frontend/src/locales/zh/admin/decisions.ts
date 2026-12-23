@@ -31,8 +31,8 @@ export const zhAdminDecisions = {
   errorTrader: '交易进程 (Trader)',
   errorBackend: '后端服务 (Backend)',
   errorScheduler: '任务调度 (Scheduler)',
-  errorsEmpty: '全系统运行状态健康，暂无未结报错或致命异常',
-  errorsEmptyDesc: 'Trader、Backend 与 Scheduler 服务日志中均未发现未经处理的 ERROR 或 CRITICAL 致命异常。',
+  errorsEmpty: '暂无未处理报错',
+  errorsEmptyDesc: 'Trader / Backend / Scheduler 日志中无 ERROR 或 CRITICAL。',
   errorsCount: '{n} 处报错',
   searchErrorsPlaceholder: '搜索报错信息、异常堆栈或关键字...',
   searchErrorsAria: '搜索系统报错日志',
@@ -91,5 +91,5 @@ export const zhAdminDecisions = {
   funnelGenerated: '生成 {count}',
   funnelSelected: '入选 {count}',
   funnelRejected: '拦截 {count}',
-  funnelEmpty: '当前未检测到 V3/Quant Pure 机会漏斗记录。',
+  funnelEmpty: '暂无机会漏斗记录。',
 };

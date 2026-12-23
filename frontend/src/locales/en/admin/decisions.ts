@@ -30,8 +30,8 @@ export const enAdminDecisions = {
   errorTrader: 'Trader (Trader)',
   errorBackend: 'Backend (Backend)',
   errorScheduler: 'Scheduler (Scheduler)',
-  errorsEmpty: 'All systems healthy. No unhandled errors or critical exceptions.',
-  errorsEmptyDesc: 'No unhandled ERROR or CRITICAL exceptions found across Trader, Backend, and Scheduler service logs.',
+  errorsEmpty: 'No unhandled errors',
+  errorsEmptyDesc: 'No ERROR or CRITICAL entries in Trader / Backend / Scheduler logs.',
   errorsCount: '{n} errors',
   searchErrorsPlaceholder: 'Search error message, traceback or keywords...',
   searchErrorsAria: 'Search error logs',
@@ -90,5 +90,5 @@ export const enAdminDecisions = {
   funnelGenerated: 'Generated {count}',
   funnelSelected: 'Selected {count}',
   funnelRejected: 'Rejected {count}',
-  funnelEmpty: 'No V3 / Quant Pure opportunity funnel snapshot recorded yet.',
+  funnelEmpty: 'No opportunity funnel records yet.',
 };
