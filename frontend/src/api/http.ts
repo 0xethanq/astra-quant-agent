@@ -77,9 +77,34 @@ export const patch = <T = any>(path: string, body?: unknown) =>
   http<T>(path, { method: 'PATCH', body: body === undefined ? undefined : JSON.stringify(body) });
 export const del = <T = any>(path: string) => http<T>(path, { method: 'DELETE' });
 
+export async function streamGet(
+  path: string,
+  onEvent: (event: Record<string, any>) => void,
+  signal?: AbortSignal,
+  idleTimeoutMs = 120_000,
+): Promise<void> {
+  return _streamRequest(path, { method: 'GET' }, onEvent, signal, idleTimeoutMs);
+}
+
 export async function streamPost(
   path: string,
   body: unknown,
+  onEvent: (event: Record<string, any>) => void,
+  signal?: AbortSignal,
+  idleTimeoutMs = 120_000,
+): Promise<void> {
+  return _streamRequest(
+    path,
+    { method: 'POST', body: JSON.stringify(body ?? {}) },
+    onEvent,
+    signal,
+    idleTimeoutMs,
+  );
+}
+
+async function _streamRequest(
+  path: string,
+  init: { method: 'GET' | 'POST'; body?: string },
   onEvent: (event: Record<string, any>) => void,
   signal?: AbortSignal,
   idleTimeoutMs = 120_000,
@@ -88,15 +113,15 @@ export async function streamPost(
   let resp: Response;
   try {
     resp = await fetch(path, {
-      method: 'POST',
+      method: init.method,
       signal,
       headers: {
-        'Content-Type': 'application/json',
+        ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         Accept: 'text/event-stream',
         'Accept-Language': useI18n().currentLocale.value,
         ...(auth.token ? { 'X-Astra-Session': auth.token } : {}),
       },
-      body: JSON.stringify(body ?? {}),
+      ...(init.body !== undefined ? { body: init.body } : {}),
     });
   } catch (e: any) {
     if (e?.name === 'AbortError') throw e;

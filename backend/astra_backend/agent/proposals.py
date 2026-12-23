@@ -341,6 +341,15 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
         audit_record("system.order_mode.update", "success", {"actor": actor, "via": "agent", "order_mode": mode})
         return {"ok": True, "detail": f"已切换委托订单模式为 {mode}（下一决策周期立即生效）"}
 
+    if domain == "shared_signal":
+        from astra_backend.brain.shared_signal_hub import save_shared_signal_control
+
+        paused = payload.get("paused") if "paused" in payload else None
+        fb = payload.get("fallback_override") if "fallback_override" in payload else None
+        saved = save_shared_signal_control(paused=paused, fallback_override=fb, actor=actor)
+        audit_record("control_plane.shared_signal.patch", "success", {"actor": actor, "via": "agent", "paused": saved.get("paused"), "fallback_override": saved.get("fallback_override")})
+        return {"ok": True, "detail": f"已更新共享信号控制（paused={saved.get('paused')}, fallback={saved.get('fallback_override') or 'env'}）"}
+
     if domain == "ops_action":
         act = str(payload.get("action") or action or "").strip().lower()
         if act == "run_dry_run":
@@ -404,15 +413,29 @@ def apply_proposal(
     actor: str,
     selected_item_ids: Optional[List[str]] = None,
     confirmations: Optional[Dict[str, str]] = None,
+    item_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """审批通过提案：校验二次确认短语、前置自动拍策略快照、逐项原子落地并记录审计。"""
+    """审批通过提案：校验微调覆盖与二次确认短语、前置自动拍策略快照、逐项原子落地、写入回执并记录审计。"""
+    from astra_backend.agent.proposal_edit import append_proposal_receipt, recompute_item_with_overrides
+
     proposal = store.get_proposal(proposal_id)
     if not proposal:
         raise KeyError(f"未找到变更提案：{proposal_id}")
     if proposal["status"] != "pending":
         raise ValueError(f"提案当前状态为 {proposal['status']}，不可重复应用")
 
-    all_items = proposal.get("items") or []
+    raw_items = proposal.get("items") or []
+    all_items: List[Dict[str, Any]] = []
+    any_edited = False
+    for it in raw_items:
+        iid = str(it.get("id") or "")
+        ov = (item_overrides or {}).get(iid) if isinstance(item_overrides, dict) else None
+        if ov:
+            all_items.append(recompute_item_with_overrides(it, ov))
+            any_edited = True
+        else:
+            all_items.append(it)
+
     if selected_item_ids is not None:
         selected_set = set(selected_item_ids)
         chosen = [it for it in all_items if it.get("id") in selected_set]
@@ -491,13 +514,20 @@ def apply_proposal(
         final_status,
         snapshot_hash=snapshot_hash,
         pre_state=pre_state,
-        applied_result={"results": results, "applied_count": applied_count, "failed_count": failed_count},
+        applied_result={"results": results, "applied_count": applied_count, "failed_count": failed_count, "edited": any_edited},
+        items=all_items if any_edited else None,
         actor=actor,
     )
+    receipt_lines = [
+        f"{'✓' if r.get('ok') else '✗'} {r.get('title')}: {r.get('detail') or r.get('error') or ''}"
+        for r in results
+    ]
+    receipt_msg = append_proposal_receipt(store, updated or proposal, event=final_status, actor=actor, summary_lines=receipt_lines)
     return {
         "ok": failed_count == 0,
         "status": final_status,
         "proposal": updated,
+        "receipt_message": receipt_msg,
         "snapshot_hash": snapshot_hash,
         "results": results,
         "state_summary": build_state_summary(),
@@ -505,6 +535,8 @@ def apply_proposal(
 
 
 def reject_proposal(store: AgentStore, proposal_id: str, actor: str, reason: str = "") -> Dict[str, Any]:
+    from astra_backend.agent.proposal_edit import append_proposal_receipt
+
     proposal = store.get_proposal(proposal_id)
     if not proposal:
         raise KeyError(f"未找到变更提案：{proposal_id}")
@@ -521,7 +553,14 @@ def reject_proposal(store: AgentStore, proposal_id: str, actor: str, reason: str
         "success",
         {"actor": actor, "via": "agent", "session_id": proposal["session_id"], "proposal_id": proposal_id},
     )
-    return {"ok": True, "proposal": updated}
+    receipt_msg = append_proposal_receipt(
+        store,
+        updated or proposal,
+        event="rejected",
+        actor=actor,
+        summary_lines=[reason.strip()[:160]] if reason.strip() else [],
+    )
+    return {"ok": True, "proposal": updated, "receipt_message": receipt_msg}
 
 
 def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[str, Any]:
@@ -664,9 +703,13 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
             "details": details,
         },
     )
+    from astra_backend.agent.proposal_edit import append_proposal_receipt
+
+    receipt_msg = append_proposal_receipt(store, updated or proposal, event="rolled_back", actor=actor, summary_lines=details)
     return {
         "ok": True,
         "proposal": updated,
+        "receipt_message": receipt_msg,
         "details": details,
         "state_summary": build_state_summary(),
     }

@@ -32,6 +32,7 @@ from astra_backend.agent.write_tools.risk_and_market import (
     _propose_trading_session_update,
 )
 from astra_backend.agent.write_tools.schemas import WRITE_TOOL_SCHEMAS
+from astra_backend.agent.write_tools.shared_signal import SHARED_SIGNAL_TOOL_SCHEMA, _propose_shared_signal_control
 from astra_backend.agent.write_tools.strategy import (
     _combined_prompt_text_for_diff,
     _propose_llm_strategy_version,
@@ -64,8 +65,12 @@ _WRITE_BUILDERS = {
     "propose_memory_mutation": _propose_memory_mutation,
     "propose_policy_restore": _propose_policy_restore,
     "propose_order_mode_update": _propose_order_mode_update,
+    "propose_shared_signal_control": _propose_shared_signal_control,
     "propose_ops_action": _propose_ops_action,
 }
+
+if all(s.get("name") != SHARED_SIGNAL_TOOL_SCHEMA["name"] for s in WRITE_TOOL_SCHEMAS):
+    WRITE_TOOL_SCHEMAS.append(SHARED_SIGNAL_TOOL_SCHEMA)
 
 
 def is_write_proposal_tool(name: str) -> bool:

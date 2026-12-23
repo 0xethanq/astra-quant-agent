@@ -148,3 +148,50 @@ test('AgentStrategySidebar stages into composer instead of auto-sending and has 
   assert.match(page, /@stage="stagePrompt"/, 'AgentConsolePage must wire @stage to stagePrompt');
   assert.match(page, /ag-staged-bar/, 'AgentConsolePage must render staged composer bar');
 });
+
+test('v1.0.6 Agent logic helpers: slash commands, editable proposals, and usage formatting', () => {
+  const hits = logic.matchSlashCommands('/sig');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].command, '/signals');
+  assert.equal(logic.matchSlashCommands('hello /sig').length, 0);
+
+  assert.equal(logic.isProposalItemEditable({ id: '1', domain: 'risk', action: 'update', title: 'R' }), true);
+  assert.equal(logic.isProposalItemEditable({ id: '2', domain: 'risk', action: 'reset', title: 'R' }), false);
+  assert.equal(logic.isProposalItemEditable({ id: '3', domain: 'prompt', action: 'edit_module', title: 'P' }), false);
+
+  const fields = logic.extractEditableFields({
+    id: '1',
+    domain: 'risk',
+    action: 'update',
+    title: 'Cap',
+    payload: { values: { ASTRA_MAX_LEVERAGE: 4 } },
+    diff: [{ field: 'ASTRA_MAX_LEVERAGE', label: 'Max Leverage', before: '5x', after: '4x' }],
+  });
+  assert.equal(fields.length, 1);
+  assert.equal(fields[0].kind, 'number');
+  assert.equal(fields[0].value, 4);
+
+  assert.equal(logic.formatUsageSummary({ prompt_tokens: 120, completion_tokens: 80 }), '200 tok');
+  assert.equal(logic.formatUsageSummary({}), '');
+});
+
+test('v1.0.6 Agent workbench components exist with zero hardcoded CJK', () => {
+  for (const rel of [
+    'views/admin/agent/AgentRichCard.vue',
+    'views/admin/agent/AgentPreferencesModal.vue',
+    'views/admin/agent/AgentSlashMenu.vue',
+    'views/admin/agent/AgentSessionDrawer.vue',
+  ]) {
+    const src = readFileSync(path.join(SRC, rel), 'utf8');
+    assert.doesNotMatch(
+      src.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(?<!:)\/\/[^\n]*/g, ''),
+      /[\u4e00-\u9fff]+/,
+      `No hardcoded CJK allowed in ${rel}`,
+    );
+  }
+  const page = readFileSync(path.join(SRC, 'views', 'admin', 'AgentConsolePage.vue'), 'utf8');
+  assert.match(page, /streamGet\(/, 'AgentConsolePage must reconnect via streamGet');
+  assert.match(page, /AgentRichCard/, 'AgentConsolePage must render AgentRichCard');
+  assert.match(page, /AgentSlashMenu/, 'AgentConsolePage must render AgentSlashMenu');
+  assert.match(page, /AgentPreferencesModal/, 'AgentConsolePage must render AgentPreferencesModal');
+});

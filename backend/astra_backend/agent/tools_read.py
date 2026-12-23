@@ -582,14 +582,16 @@ _READ_HANDLERS = {
 
 
 def _merge_trace_read_tools() -> None:
+    from astra_backend.agent.read_tools.v105 import V105_READ_HANDLERS, V105_READ_TOOL_SCHEMAS
     from astra_backend.agent.tools_trace import TRACE_READ_HANDLERS, TRACE_READ_TOOL_SCHEMAS
 
     existing = {t["name"] for t in READ_TOOL_SCHEMAS}
-    for schema in TRACE_READ_TOOL_SCHEMAS:
+    for schema in [*TRACE_READ_TOOL_SCHEMAS, *V105_READ_TOOL_SCHEMAS]:
         if schema["name"] not in existing:
             READ_TOOL_SCHEMAS.append(schema)
             existing.add(schema["name"])
     _READ_HANDLERS.update(TRACE_READ_HANDLERS)
+    _READ_HANDLERS.update(V105_READ_HANDLERS)
 
 
 _merge_trace_read_tools()
