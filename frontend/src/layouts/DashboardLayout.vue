@@ -29,7 +29,7 @@ useRouteFocus();
 const store = useDashboardStore();
 const { trajectoryOpen } = useUi();
 
-const activeTab = computed(() => (route.meta?.tab as string) || 'trading');
+const activeTab = computed(() => (route.meta?.tab as string) || 'home');
 
 watch(activeTab, (v) => {
   store.activeTab = v as any;
@@ -66,11 +66,11 @@ onUnmounted(() => {
           <!-- 陌生人的第一公里：只在读不到账户数据时出现，就绪即消失 -->
           <FirstRunGuide />
           <KeepAlive :max="5">
-            <MatrixView v-if="activeTab === 'trading'" key="trading" />
-            <RadarView v-else-if="activeTab === 'factors'" key="factors" />
+            <MatrixView v-if="activeTab === 'home'" key="home" />
+            <RadarView v-else-if="activeTab === 'decisions'" key="decisions" />
             <NewsView v-else-if="activeTab === 'news'" key="news" />
-            <EvolutionView v-else-if="activeTab === 'lab'" key="lab" />
-            <LedgerView v-else-if="activeTab === 'history'" key="history" />
+            <EvolutionView v-else-if="activeTab === 'review'" key="review" />
+            <LedgerView v-else-if="activeTab === 'ledger'" key="ledger" />
           </KeepAlive>
         </div>
       </main>

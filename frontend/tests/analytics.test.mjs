@@ -143,7 +143,7 @@ test('Cloudflare Token 与官方域名、公开路径白名单校验严格', () 
     assert.equal(isOfficialAnalyticsHost(host), false, `非官方域名必须拒绝: ${host}`);
   }
 
-  for (const p of ['/', '/trading', '/factors', '/news', '/lab', '/history', '/docs', '/doc']) {
+  for (const p of ['/', '/decisions', '/news', '/review', '/ledger', '/docs', '/trading', '/factors', '/lab', '/history', '/doc']) {
     assert.equal(isPublicAnalyticsPath(p), true, `公开路径应允许: ${p}`);
   }
   for (const p of ['/admin', '/admin/agent', '/admin/login', '/login', '/api/v1/health', '/unknown']) {
@@ -197,9 +197,9 @@ test('官方构建与官方域名公开页无弹窗直接加载 CF Beacon，切�
       assert.equal(scripts.length, 0, `${sensitive} 必须移除 CF Beacon 脚本`);
     }
 
-    // 返回公开页 /lab 后恢复注入
-    win.location.pathname = '/lab';
-    assert.equal(syncAnalyticsForRoute('/lab'), true);
+    // 返回公开页 /review 后恢复注入
+    win.location.pathname = '/review';
+    assert.equal(syncAnalyticsForRoute('/review'), true);
     assert.equal(scripts.length, 1);
   });
 });

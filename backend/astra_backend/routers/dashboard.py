@@ -535,14 +535,13 @@ def docs_images(img_name: str, request: Request = None):
     )
 
 
-@router.api_route("/trading", methods=["GET", "HEAD"], include_in_schema=False)
-@router.api_route("/factors", methods=["GET", "HEAD"], include_in_schema=False)
+@router.api_route("/decisions", methods=["GET", "HEAD"], include_in_schema=False)
 @router.api_route("/news", methods=["GET", "HEAD"], include_in_schema=False)
-@router.api_route("/lab", methods=["GET", "HEAD"], include_in_schema=False)
-@router.api_route("/history", methods=["GET", "HEAD"], include_in_schema=False)
+@router.api_route("/review", methods=["GET", "HEAD"], include_in_schema=False)
+@router.api_route("/ledger", methods=["GET", "HEAD"], include_in_schema=False)
 @router.api_route("/docs", methods=["GET", "HEAD"], include_in_schema=False)
 def serve_vue_spa_subroutes(request: Request = None) -> Response:
-    route_path = request.url.path if request is not None else "/trading"
+    route_path = request.url.path if request is not None else "/decisions"
     accept_lang = request.headers.get("accept-language") if request is not None else None
     lang_param = request.query_params.get("lang") if request is not None else None
     vue_index = VUE_DIST / "index.html"
@@ -618,12 +617,36 @@ async def index(request: Request):
     )
 
 
-@router.api_route("/doc", methods=["GET", "HEAD"], include_in_schema=False)
-async def docs_spa_root(request: Request):
+def _permanent_redirect(target: str, request: Request) -> Response:
     from starlette.responses import RedirectResponse
 
     query = request.url.query
-    return RedirectResponse(url=f"/docs?{query}" if query else "/docs", status_code=308)
+    return RedirectResponse(url=f"{target}?{query}" if query else target, status_code=308)
+
+
+@router.api_route("/trading", methods=["GET", "HEAD"], include_in_schema=False)
+async def trading_redirect(request: Request):
+    return _permanent_redirect("/", request)
+
+
+@router.api_route("/factors", methods=["GET", "HEAD"], include_in_schema=False)
+async def factors_redirect(request: Request):
+    return _permanent_redirect("/decisions", request)
+
+
+@router.api_route("/lab", methods=["GET", "HEAD"], include_in_schema=False)
+async def lab_redirect(request: Request):
+    return _permanent_redirect("/review", request)
+
+
+@router.api_route("/history", methods=["GET", "HEAD"], include_in_schema=False)
+async def history_redirect(request: Request):
+    return _permanent_redirect("/ledger", request)
+
+
+@router.api_route("/doc", methods=["GET", "HEAD"], include_in_schema=False)
+async def docs_spa_root(request: Request):
+    return _permanent_redirect("/docs", request)
 
 
 @router.get("/login", include_in_schema=False)

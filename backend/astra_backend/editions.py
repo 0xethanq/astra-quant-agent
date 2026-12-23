@@ -256,7 +256,19 @@ OFFICIAL_ANALYTICS_HOSTS: frozenset[str] = frozenset(
     }
 )
 PUBLIC_ANALYTICS_PATHS: frozenset[str] = frozenset(
-    {"/", "/trading", "/factors", "/news", "/lab", "/history", "/docs", "/doc"}
+    {
+        "/",
+        "/decisions",
+        "/news",
+        "/review",
+        "/ledger",
+        "/docs",
+        "/trading",
+        "/factors",
+        "/lab",
+        "/history",
+        "/doc",
+    }
 )
 CF_ANALYTICS_TOKEN_RE = re.compile(r"^[a-f0-9]{32}$")
 

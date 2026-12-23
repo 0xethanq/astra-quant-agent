@@ -36,17 +36,41 @@ const TABS = computed<{ key: SecurityTabKey; label: string }[]>(() => [
   { key: 'emergency', label: t('admin.security.tabEmergency') },
 ]);
 
+const ACCOUNT_TAB_PATHS: Record<SecurityTabKey, string> = {
+  venues: '/admin/account',
+  pool: '/admin/account/pool',
+  emergency: '/admin/account/emergency',
+};
+
+function normalizeSecurityTab(raw: unknown): SecurityTabKey | '' {
+  const s = String(Array.isArray(raw) ? raw[0] : raw || '').toLowerCase();
+  if (s === 'venue' || s === 'venues') return 'venues';
+  if (s === 'pool') return 'pool';
+  if (s === 'emergency') return 'emergency';
+  return '';
+}
+
+function stripTabQuery() {
+  const query = { ...route.query };
+  delete query.tab;
+  return query;
+}
+
 function syncFromRoute() {
-  const raw = String(route.query.tab || '').toLowerCase();
-  const normalized: SecurityTabKey | '' = raw === 'venue' ? 'venues' : (raw as SecurityTabKey);
-  if (normalized === 'venues' || normalized === 'pool' || normalized === 'emergency') {
-    activeTab.value = normalized;
-    if (normalized === 'emergency') ensurePositionsLoaded();
+  const fromQuery = normalizeSecurityTab(route.query.tab);
+  if (fromQuery) {
+    activeTab.value = fromQuery;
+    if (fromQuery === 'emergency') ensurePositionsLoaded();
+    void router.replace({ path: ACCOUNT_TAB_PATHS[fromQuery], query: stripTabQuery() });
+    return;
   }
+  const fromMeta = normalizeSecurityTab(route.meta?.tab) || 'venues';
+  activeTab.value = fromMeta;
+  if (fromMeta === 'emergency') ensurePositionsLoaded();
 }
 
 watch(
-  () => route.query.tab,
+  [() => route.meta?.tab, () => route.query.tab],
   () => {
     syncFromRoute();
   },
@@ -55,15 +79,16 @@ watch(
 
 watch(activeTab, (next) => {
   if (next === 'emergency') ensurePositionsLoaded();
-  if (String(route.query.tab || '') !== next) {
-    router.replace({ path: '/admin/security', query: { ...route.query, tab: next } });
+  const targetPath = ACCOUNT_TAB_PATHS[next];
+  if (route.path !== targetPath || route.query.tab !== undefined) {
+    void router.replace({ path: targetPath, query: stripTabQuery() });
   }
 });
 </script>
 
 <template>
   <div class="sc">
-    <PageHeader :title="t('nav.admin.security')">
+    <PageHeader :title="t('nav.admin.account')">
       <template #actions>
         <span class="badge mono" :class="isUnifiedLive ? 'badge-warn' : 'badge-accent'">
           {{ isUnifiedLive ? t('admin.security.envLive') : t('admin.security.optDemo') }}

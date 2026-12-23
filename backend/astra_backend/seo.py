@@ -53,8 +53,8 @@ ROUTE_SPECS_EN: dict[str, RouteSeoSpec] = {
         image_path="/images/dashboard_preview.png",
         details="The dashboard tracks market candlesticks, position PnL, and active orders. AI Decisions logs per-cycle model verdicts, while the Trading Ledger aggregates closed trades and fees.",
     ),
-    "/factors": RouteSeoSpec(
-        path="/factors",
+    "/decisions": RouteSeoSpec(
+        path="/decisions",
         name="AI Decisions",
         title="AI Decisions | AstraQuant",
         description="AstraQuant multi-agent AI Investment Council panel: trend, momentum, and quant models plus a 28+ microstructure factor matrix.",
@@ -67,15 +67,15 @@ ROUTE_SPECS_EN: dict[str, RouteSeoSpec] = {
         description="AstraQuant 24/7 crypto newsflow and macro catalysts: BTC/ETH breaking events, global macro RSS feeds, and exchange sentiment positioning.",
         image_path="/images/v920_news.png",
     ),
-    "/lab": RouteSeoSpec(
-        path="/lab",
+    "/review": RouteSeoSpec(
+        path="/review",
         name="Strategy Lab",
         title="Strategy Lab | AstraQuant",
         description="AstraQuant quantitative strategy review lab: multi-horizon replay, slippage and fee attribution, win-rate analytics, and self-improvement proposals.",
         image_path="/images/v920_review.png",
     ),
-    "/history": RouteSeoSpec(
-        path="/history",
+    "/ledger": RouteSeoSpec(
+        path="/ledger",
         name="Trading Ledger",
         title="Trading Ledger | AstraQuant",
         description="AstraQuant historical trade ledger: trade-by-trade fills, funding and fee breakdowns, daily equity curves, and per-symbol PnL attribution.",
@@ -100,8 +100,8 @@ ROUTE_SPECS_ZH: dict[str, RouteSeoSpec] = {
         image_path="/images/dashboard_preview.png",
         details="交易看板展示行情 K 线、持仓盈亏和委托状态。AI 决策页按周期记录模型信号，交易台账汇总已平仓交易与费用。",
     ),
-    "/factors": RouteSeoSpec(
-        path="/factors",
+    "/decisions": RouteSeoSpec(
+        path="/decisions",
         name="AI 决策",
         title="AI 决策 | AstraQuant",
         description="AstraQuant 多智能体 AI 投委会决策面板：alpha-hunter、quant-analyst 与 risk-officer 协同裁决与 28+ 量化因子雷达。",
@@ -114,15 +114,15 @@ ROUTE_SPECS_ZH: dict[str, RouteSeoSpec] = {
         description="AstraQuant 7x24 加密市场快讯与宏观日历：BTC/ETH 突发催化、ETF 资金流与 AI 情绪影响评级实时聚合。",
         image_path="/images/v920_news.png",
     ),
-    "/lab": RouteSeoSpec(
-        path="/lab",
+    "/review": RouteSeoSpec(
+        path="/review",
         name="策略复盘",
         title="策略复盘 | AstraQuant",
         description="AstraQuant 量化策略复盘实验室：多周期回放、滑点与手续费归因分析、胜率统计与 AI 参数自演化提案。",
         image_path="/images/v920_review.png",
     ),
-    "/history": RouteSeoSpec(
-        path="/history",
+    "/ledger": RouteSeoSpec(
+        path="/ledger",
         name="交易台账",
         title="交易台账 | AstraQuant",
         description="AstraQuant 历史交易台账：逐笔成交明细、资金费率与手续费拆解、日度净值曲线与分币种绩效归因。",
@@ -177,10 +177,10 @@ def active_route_specs(locale: str = "en-US") -> dict[str, RouteSeoSpec]:
                 image_path="/images/dashboard_preview.png",
                 details="交易看板展示行情 K 线、持仓盈亏和委托状态。AI 决策页按周期记录模型信号，交易台账汇总已平仓交易与费用。",
             ),
-            "/factors": base["/factors"],
+            "/decisions": base["/decisions"],
             "/news": base["/news"],
-            "/lab": base["/lab"],
-            "/history": base["/history"],
+            "/review": base["/review"],
+            "/ledger": base["/ledger"],
             "/docs": RouteSeoSpec(
                 path="/docs",
                 name="AstraQuant 部署与使用文档",
@@ -199,10 +199,10 @@ def active_route_specs(locale: str = "en-US") -> dict[str, RouteSeoSpec]:
             image_path="/images/dashboard_preview.png",
             details=base["/"].details,
         ),
-        "/factors": base["/factors"],
+        "/decisions": base["/decisions"],
         "/news": base["/news"],
-        "/lab": base["/lab"],
-        "/history": base["/history"],
+        "/review": base["/review"],
+        "/ledger": base["/ledger"],
         "/docs": RouteSeoSpec(
             path="/docs",
             name="AstraQuant Deployment & User Documentation",
@@ -217,7 +217,13 @@ def active_route_specs(locale: str = "en-US") -> dict[str, RouteSeoSpec]:
 def normalize_public_path(route_path: str) -> str:
     """Normalize public SPA paths so aliases resolve to canonical routes."""
     cleaned = "/" + (route_path or "").strip().split("?", 1)[0].split("#", 1)[0].strip("/")
-    return {"/doc": "/docs", "/trading": "/"}.get(cleaned, cleaned)
+    return {
+        "/doc": "/docs",
+        "/trading": "/",
+        "/factors": "/decisions",
+        "/lab": "/review",
+        "/history": "/ledger",
+    }.get(cleaned, cleaned)
 
 
 def _replace_meta(html: str, pattern: re.Pattern[str], value: str) -> str:

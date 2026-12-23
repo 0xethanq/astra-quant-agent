@@ -76,13 +76,13 @@ export const enDocs = {
     item4Post:
       '), export CSV reports, and monitor {venue} derivatives sentiment alongside real-time crypto/macro newsflow.',
     fig2Alt: 'AI decision timeline interface',
-    fig2Caption: 'Figure 2: AI Decisions (/factors) — per-cycle entries, SL trails, and wait verdicts',
+    fig2Caption: 'Figure 2: AI Decisions (/decisions) — per-cycle entries, SL trails, and wait verdicts',
     fig3Alt: 'Decision detail and Chain-of-Thought drawer',
     fig3Caption: 'Figure 3: Decision Detail Drawer — full context breakdown and model reasoning',
     fig4Alt: 'Strategy review and learned experience rules page',
-    fig4Caption: 'Figure 4: Strategy Lab (/lab) — attribution analytics and learned rules',
+    fig4Caption: 'Figure 4: Strategy Lab (/review) — attribution analytics and learned rules',
     fig5Alt: 'Closed trading ledger page',
-    fig5Caption: 'Figure 5: Trading Ledger (/history) — net PnL, fees, funding ledger, and CSV export',
+    fig5Caption: 'Figure 5: Trading Ledger (/ledger) — net PnL, fees, funding ledger, and CSV export',
   },
   c3: {
     heading: 'Admin Control: AI Assistant & Diff Rollback',

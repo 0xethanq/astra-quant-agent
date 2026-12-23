@@ -564,7 +564,7 @@ const cells = computed(() => [
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.cycleId') }}</span>
             <RouterLink
               v-if="auth.isAuthenticated"
-              :to="{ name: 'admin-decisions', query: { tab: 'decisions', cycle_id: String(attrData.cycleId) } }"
+              :to="{ name: 'admin-logs-decisions', query: { cycle_id: String(attrData.cycleId) } }"
               class="font-mono text-[var(--ink-1)] underline"
               @click="emit('close')"
             >{{ String(attrData.cycleId).slice(0, 14) }}</RouterLink>

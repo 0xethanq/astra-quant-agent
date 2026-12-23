@@ -127,7 +127,7 @@ test('nav.ts 的每个后台项都必须给出真实存在的 component', () => 
   assert.deepEqual(bad, [], `导航项指向不存在的组件：\n  ${bad.join('\n  ')}`);
 });
 
-test('已删除页面不得复活，旧路径必须有重定向', () => {
+test('已删除页面不得复活，近期旧路径保留单层重定向，远古别名已清理', () => {
   // 内置插件清单页：15 天 0 动作、只读静态清单 → 直接删除（不是吸收）
   assert.equal(existsSync(path.join(SRC, 'views/admin/PluginsPage.vue')), false,
     'PluginsPage.vue 已删除，不应复活');
@@ -137,10 +137,15 @@ test('已删除页面不得复活，旧路径必须有重定向', () => {
   assert.equal(existsSync(path.join(SRC, 'views/admin/InterceptorsPage.vue')), false,
     'InterceptorsPage.vue 已随策略插件系统删除，不应复活');
 
-  const routerText = read('router/index.ts');
-  for (const oldPath of ['plugins', 'policy', 'about', 'agents', 'interceptors',
-                         'decision-plugins', 'audit']) {
-    assert.ok(routerText.includes(`path: '${oldPath}', redirect`),
-      `/admin/${oldPath} 缺少重定向（旧书签会 404）`);
+  const redirectsText = read('router/redirects.ts');
+  for (const oldPath of ['overview', 'risk', 'council', 'promptlib', 'evolution', 'gateway',
+                         'decisions', 'audit', 'security', 'backup', 'adminsys', 'accounts',
+                         'policy', 'about']) {
+    assert.ok(redirectsText.includes(`path: '${oldPath}', redirect`),
+      `/admin/${oldPath} 缺少重定向（近期旧书签会 404）`);
+  }
+  for (const retired of ['plugins', 'interceptors', 'decision-plugins', 'agents', 'symbols', 'manual-trade', 'backups']) {
+    assert.ok(!redirectsText.includes(`path: '${retired}'`),
+      `远古别名 /admin/${retired} 应已清理`);
   }
 });

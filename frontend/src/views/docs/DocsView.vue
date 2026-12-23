@@ -333,14 +333,14 @@ const { publicHref, externalClick } = usePublicLinks();
           </div>
 
           <p class="text-sm sm:text-base leading-body text-[var(--ink-2)]">
-            {{ t('docs.c2.introPre') }}<code>/</code>, <code>/factors</code>, <code>/news</code>, <code>/lab</code>, <code>/history</code>, <code>/docs</code>{{ t('docs.c2.introPost') }}
+            {{ t('docs.c2.introPre') }}<code>/</code>, <code>/decisions</code>, <code>/news</code>, <code>/review</code>, <code>/ledger</code>, <code>/docs</code>{{ t('docs.c2.introPost') }}
           </p>
 
           <ul class="space-y-2 text-sm text-[var(--ink-2)] list-disc pl-5 leading-body">
             <li><strong>{{ t('docs.c2.item1Label') }} (<code>/</code>)</strong>: {{ t('docs.c2.item1Pre') }}<code>TP1 / TP2</code>{{ t('docs.c2.item1Post') }}</li>
-            <li><strong>{{ t('docs.c2.item2Label') }} (<code>/factors</code>)</strong>: {{ t('docs.c2.item2Body') }}</li>
-            <li><strong>{{ t('docs.c2.item3Label') }} (<code>/lab</code>)</strong>: {{ t('docs.c2.item3Body') }}</li>
-            <li><strong>{{ t('docs.c2.item4Label') }} (<code>/history</code>) {{ t('docs.c2.item4And') }} {{ t('docs.c2.item4News') }} (<code>/news</code>)</strong>: {{ t('docs.c2.item4Pre') }} <code>AI_CLOSE</code>, <code>TIME_BREAKEVEN</code>, <code>TP1</code>{{ t('docs.c2.item4Post', undefined, { venue: editionState.display_name }) }}</li>
+            <li><strong>{{ t('docs.c2.item2Label') }} (<code>/decisions</code>)</strong>: {{ t('docs.c2.item2Body') }}</li>
+            <li><strong>{{ t('docs.c2.item3Label') }} (<code>/review</code>)</strong>: {{ t('docs.c2.item3Body') }}</li>
+            <li><strong>{{ t('docs.c2.item4Label') }} (<code>/ledger</code>) {{ t('docs.c2.item4And') }} {{ t('docs.c2.item4News') }} (<code>/news</code>)</strong>: {{ t('docs.c2.item4Pre') }} <code>AI_CLOSE</code>, <code>TIME_BREAKEVEN</code>, <code>TP1</code>{{ t('docs.c2.item4Post', undefined, { venue: editionState.display_name }) }}</li>
           </ul>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
@@ -540,7 +540,7 @@ const { publicHref, externalClick } = usePublicLinks();
           <ul class="space-y-2 text-sm text-[var(--ink-2)] list-disc pl-5 leading-body">
             <li><strong>{{ t('docs.c5.item1Label') }}</strong>: {{ t('docs.c5.item1Pre') }}<code>reasoning_effort</code>{{ t('docs.c5.item1Post') }}</li>
             <li><strong>{{ t('docs.c5.item2Label') }}</strong>: {{ t('docs.c5.item2Body') }}</li>
-            <li><strong>{{ t('docs.c5.item3Label') }}</strong>: {{ t('docs.c5.item3Pre') }} <code>/admin/strategy?tab=council</code> {{ t('docs.c5.item3Post') }}</li>
+            <li><strong>{{ t('docs.c5.item3Label') }}</strong>: {{ t('docs.c5.item3Pre') }} <code>/admin/strategy/council</code> {{ t('docs.c5.item3Post') }}</li>
             <li><strong>{{ t('docs.c5.item4Label') }}</strong>: {{ t('docs.c5.item4Body') }}</li>
           </ul>
         </section>
@@ -556,15 +556,15 @@ const { publicHref, externalClick } = usePublicLinks();
             <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c6.stepTitle') }}</div>
             <ol class="text-3xs text-[var(--ink-2)] list-decimal pl-4 space-y-1.5 leading-body">
               <li>{{ t('docs.c6.step1Body', undefined, { venue: editionState.display_name }) }}</li>
-              <li>{{ t('docs.c6.step2Prefix') }} <code>/admin/security</code> (<strong>{{ t('docs.c6.step2Label') }}</strong>), {{ t('docs.c6.step2Select') }} <code>LIVE</code>, {{ t('docs.c6.step2Enter') }} {{ editionState.requires_passphrase ? 'API Key / Secret Key / Passphrase' : 'API Key / Secret Key' }} {{ t('docs.c6.step2Test') }}</li>
-              <li>{{ t('docs.c6.step3Pre') }} <code>/admin/agent</code> {{ t('docs.c6.step3Mid') }} <code>/lab</code> {{ t('docs.c6.step3Post') }}</li>
+              <li>{{ t('docs.c6.step2Prefix') }} <code>/admin/account</code> (<strong>{{ t('docs.c6.step2Label') }}</strong>), {{ t('docs.c6.step2Select') }} <code>LIVE</code>, {{ t('docs.c6.step2Enter') }} {{ editionState.requires_passphrase ? 'API Key / Secret Key / Passphrase' : 'API Key / Secret Key' }} {{ t('docs.c6.step2Test') }}</li>
+              <li>{{ t('docs.c6.step3Pre') }} <code>/admin/agent</code> {{ t('docs.c6.step3Mid') }} <code>/review</code> {{ t('docs.c6.step3Post') }}</li>
             </ol>
           </div>
 
           <div class="dsh-card-sub p-4 space-y-1.5">
             <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c6.secretTitle') }}</div>
             <p class="text-xs text-[var(--ink-2)] leading-body">
-              {{ t('docs.c6.secretPre') }}<code>0600</code>{{ t('docs.c6.secretMid') }} <strong>{{ t('docs.c6.secretLabel') }}</strong> (<code>/admin/decisions</code>){{ t('docs.c6.secretPost') }}
+              {{ t('docs.c6.secretPre') }}<code>0600</code>{{ t('docs.c6.secretMid') }} <strong>{{ t('docs.c6.secretLabel') }}</strong> (<code>/admin/logs</code>){{ t('docs.c6.secretPost') }}
             </p>
           </div>
         </section>
@@ -578,8 +578,8 @@ const { publicHref, externalClick } = usePublicLinks();
 
           <ul class="space-y-2 text-sm text-[var(--ink-2)] list-disc pl-5 leading-body">
             <li><strong>{{ t('docs.c7.item1Label') }} (<code>/admin/notify</code>)</strong>: {{ t('docs.c7.item1Body') }}</li>
-            <li><strong>{{ t('docs.c7.item2Label') }} (<code>/admin/backup</code>)</strong>: {{ t('docs.c7.item2Body') }}</li>
-            <li><strong>{{ t('docs.c7.item3Label') }} (<code>/admin/backup?tab=adminsys</code> / <code>about</code>)</strong>: {{ t('docs.c7.item3Body') }}</li>
+            <li><strong>{{ t('docs.c7.item2Label') }} (<code>/admin/system</code>)</strong>: {{ t('docs.c7.item2Body') }}</li>
+            <li><strong>{{ t('docs.c7.item3Label') }} (<code>/admin/system/accounts</code> / <code>/admin/system/version</code>)</strong>: {{ t('docs.c7.item3Body') }}</li>
           </ul>
         </section>
 

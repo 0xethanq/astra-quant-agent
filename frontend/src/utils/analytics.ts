@@ -13,12 +13,15 @@ export const OFFICIAL_ANALYTICS_HOSTS: ReadonlySet<string> = new Set([
 
 export const PUBLIC_ANALYTICS_PATHS: ReadonlySet<string> = new Set([
   '/',
+  '/decisions',
+  '/news',
+  '/review',
+  '/ledger',
+  '/docs',
   '/trading',
   '/factors',
-  '/news',
   '/lab',
   '/history',
-  '/docs',
   '/doc',
 ]);
 

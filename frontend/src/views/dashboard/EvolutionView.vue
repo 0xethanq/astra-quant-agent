@@ -120,7 +120,7 @@ const rules = computed(() => {
 const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
 const route = useRoute();
 watchPostEffect(() => {
-  if (hasEvidenceChain.value && route.path === '/lab' && route.hash === '#evidence') {
+  if (hasEvidenceChain.value && route.path === '/review' && route.hash === '#evidence') {
     document.getElementById('evidence')?.scrollIntoView({ block: 'center' });
   }
 });

@@ -8,7 +8,7 @@ import { useI18n } from '../../composables/useI18n';
 const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
-const activeKey = computed(() => (route.meta?.tab as string) || 'trading');
+const activeKey = computed(() => (route.meta?.tab as string) || 'home');
 </script>
 
 <template>

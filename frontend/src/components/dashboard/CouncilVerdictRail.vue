@@ -93,7 +93,7 @@ const signals = computed(() => {
           <ChevronRight class="h-3 w-3" />
         </button>
         <RouterLink
-          to="/factors"
+          to="/decisions"
           class="btn btn-quiet btn-sm !px-1.5 text-xs text-[var(--ink-3)] hover:text-[var(--ink-strong)] no-underline"
         >
           {{ t('dash.matrix.councilRail.allCycles') }}

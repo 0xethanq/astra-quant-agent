@@ -281,7 +281,7 @@ function isBusy(target: string, itemId?: string): boolean {
         <section v-if="workbenchInfo" class="ag-sum-block">
           <div class="ag-sum-head">
             <span class="ag-sum-label"><Layers :size="14" />{{ t('admin.agent.summaryWorkbench') }}</span>
-            <RouterLink to="/admin/strategy?tab=workbench" class="ag-link-chip">
+            <RouterLink to="/admin/strategy" class="ag-link-chip">
               <span>{{ t('admin.agent.workbenchOpenTab') }}</span>
               <ArrowUpRight :size="12" />
             </RouterLink>
@@ -387,7 +387,7 @@ function isBusy(target: string, itemId?: string): boolean {
               <span>{{ iss.detail }}</span>
             </li>
           </ul>
-          <RouterLink to="/admin/strategy?tab=risk" class="btn btn-ghost btn-sm ag-ask-btn">
+          <RouterLink to="/admin/strategy/risk" class="btn btn-ghost btn-sm ag-ask-btn">
             <span>{{ t('admin.agent.openStrategyTabRisk') }}</span>
             <ArrowUpRight :size="13" />
           </RouterLink>
@@ -434,7 +434,7 @@ function isBusy(target: string, itemId?: string): boolean {
               <p v-if="m.preview" class="ag-mod-prev">{{ m.preview }}</p>
             </div>
           </div>
-          <RouterLink to="/admin/strategy?tab=prompt" class="btn btn-ghost btn-sm ag-ask-btn">
+          <RouterLink to="/admin/strategy/prompt" class="btn btn-ghost btn-sm ag-ask-btn">
             <span>{{ t('admin.agent.openStrategyTabPrompt') }}</span>
             <ArrowUpRight :size="13" />
           </RouterLink>
@@ -483,7 +483,7 @@ function isBusy(target: string, itemId?: string): boolean {
               </div>
             </div>
           </div>
-          <RouterLink to="/admin/strategy?tab=council" class="btn btn-ghost btn-sm ag-ask-btn">
+          <RouterLink to="/admin/strategy/council" class="btn btn-ghost btn-sm ag-ask-btn">
             <span>{{ t('admin.agent.openStrategyTabCouncil') }}</span>
             <ArrowUpRight :size="13" />
           </RouterLink>
@@ -515,7 +515,7 @@ function isBusy(target: string, itemId?: string): boolean {
           <div v-else class="ag-sum-meta">
             {{ t('admin.agent.summaryNoSnapshot') }}
           </div>
-          <RouterLink to="/admin/strategy?tab=schedule" class="btn btn-ghost btn-sm ag-ask-btn">
+          <RouterLink to="/admin/strategy/schedule" class="btn btn-ghost btn-sm ag-ask-btn">
             <span>{{ t('admin.agent.openStrategyTabSchedule') }}</span>
             <ArrowUpRight :size="13" />
           </RouterLink>

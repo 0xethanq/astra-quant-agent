@@ -34,8 +34,8 @@ function dismiss() {
           <ChevronDown :size="16" class="shrink-0" :class="{ 'rotate-180': expanded }" aria-hidden="true" />
         </button>
         <div id="public-links" class="flex-wrap items-center gap-3 md:flex" :class="expanded ? 'flex' : 'hidden'">
-          <a class="btn btn-primary btn-sm" href="/docs#security_okx">{{ t('dash.firstRun.public.deploy') }}</a>
-          <a class="underline" href="/docs">{{ t('dash.firstRun.public.docs') }}</a>
+          <RouterLink class="btn btn-primary btn-sm" to="/docs#security_okx">{{ t('dash.firstRun.public.deploy') }}</RouterLink>
+          <RouterLink class="underline" to="/docs">{{ t('dash.firstRun.public.docs') }}</RouterLink>
           <a class="underline" :href="OFFICIAL_REPO" target="_blank" rel="noopener noreferrer"
             @click="trackEvent('external_click', { target: 'github', placement: 'intro' })">GitHub<span class="sr-only">{{ t('common.opensInNewTab') }}</span></a>
         </div>

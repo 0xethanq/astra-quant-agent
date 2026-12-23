@@ -109,8 +109,9 @@ test('兄弟品牌图标、双色字标与主题元信息保持一致', () => {
 
   assert.ok(favicon.includes('#0A0A0B') && favicon.includes('#27272A') && favicon.includes('#FF5E2B'));
   assert.ok(!favicon.includes('10b981') && !favicon.includes('34d399'));
+  const settingsPopover = readFileSync(path.join(SRC, 'components', 'dashboard', 'SettingsPopover.vue'), 'utf8');
   assert.ok(topBar.includes('Astra<span class="text-[var(--ds-color-brand)]">Quant</span>'));
-  assert.ok(topBar.includes('OFFICIAL_REPO'), 'TopBar 需保留精简 GitHub 仓库入口');
+  assert.ok(settingsPopover.includes('OFFICIAL_REPO'), 'GitHub 仓库入口统一收口至 SettingsPopover');
   assert.ok(topBar.includes('aq-topbar') && topBar.includes("'is-scrolled': scrolled"), 'TopBar 需启用 ZCode 滚动磨砂玻璃态');
   assert.ok(!topBar.includes('border-b'), 'TopBar 不得再保留静态全宽分割线');
   assert.ok(components.includes('.aq-topbar') && components.includes('border-bottom: 1px solid transparent'), 'components.css 需定义无分割线顶栏基类');
@@ -124,7 +125,7 @@ test('LandingView 与 landing 语言包已彻底移除，根路由 `/` 直达实
   assert.equal(existsSync(path.join(SRC, 'locales', 'zh', 'landing.ts')), false, 'locales/zh/landing.ts 必须删除');
   assert.equal(existsSync(path.join(SRC, 'locales', 'en', 'landing.ts')), false, 'locales/en/landing.ts 必须删除');
 
-  const router = readFileSync(path.join(SRC, 'router', 'index.ts'), 'utf8');
+  const router = readFileSync(path.join(SRC, 'router', 'public.ts'), 'utf8');
   assert.ok(!router.includes('LandingView'), 'router 不得再引用 LandingView');
   assert.match(router, /path:\s*'\/'[\s\S]*?DashboardLayout\.vue/);
 

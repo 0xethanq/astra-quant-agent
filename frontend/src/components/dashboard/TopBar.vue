@@ -1,41 +1,26 @@
 <script setup lang="ts">
-import { usePublicLinks } from '../../composables/usePublicLinks';
 /** 工作台顶部导航栏：品牌标识、主工作台标签切换、运行状态与全局设置入口 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import {
-  Activity,
-  BookOpen,
-  ArrowUpCircle,
-  ExternalLink,
-  Gift,
-  Github,
-} from 'lucide-vue-next';
+import { Activity, ArrowUpCircle } from 'lucide-vue-next';
 import { publicTabs } from '../../config/nav';
-import { editionState } from '../../config/edition';
-import { SKILLHUB_SITE, OFFICIAL_REPO } from '../../config/version';
+import { useAuthStore } from '../../stores/auth';
 import { useI18n } from '../../composables/useI18n';
 import { useUi } from '../../composables/useUi';
 import { useUpdateNotice } from '../../composables/useUpdateNotice';
-import { trackEvent } from '../../utils/analytics';
 import DataStatus from './DataStatus.vue';
 import EditionSwitcher from './EditionSwitcher.vue';
 import SettingsPopover from './SettingsPopover.vue';
 
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
 const { t } = useI18n();
-const { trajectoryOpen, rebateOpen } = useUi();
+const { trajectoryOpen } = useUi();
 const { updateAvailable, latestVersion } = useUpdateNotice();
 
-const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
-const skillsHref = computed(() => editionState.tradeskill_url || SKILLHUB_SITE);
-const strictPromo = computed(() => editionState.strict_promo_mode);
-
-const activeTabKey = computed(() => {
-  const tabKey = (route.meta?.tab as string) || 'trading';
-  return tabKey;
-});
+const activeTabKey = computed(() => (route.meta?.tab as string) || 'home');
+const showAdminUpdatePill = computed(() => auth.isAuthenticated && updateAvailable.value);
 
 const scrolled = ref(false);
 function onScroll() {
@@ -54,7 +39,6 @@ onBeforeUnmount(() => {
 function go(path: string) {
   router.push(path);
 }
-const { publicHref, externalClick } = usePublicLinks();
 </script>
 
 <template>
@@ -66,7 +50,6 @@ const { publicHref, externalClick } = usePublicLinks();
       <!-- 左侧：品牌 Logo 与字标 + 专版切换 + 下划线终端频道导航 -->
       <div class="flex items-center gap-2 sm:gap-4 xl:gap-7 min-w-0 flex-1 h-full">
         <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          <!-- 品牌 Logo 与字标 -->
           <RouterLink
             to="/"
             class="flex items-center gap-2 sm:gap-2.5 cursor-pointer no-underline transition-opacity hover:opacity-85 shrink-0"
@@ -101,65 +84,21 @@ const { publicHref, externalClick } = usePublicLinks();
               aria-hidden="true"
             />
           </button>
-
-          <button
-            type="button"
-            class="relative inline-flex items-center gap-1.5 shrink-0 h-full px-2.5 xl:px-3 text-sm font-medium cursor-pointer transition-colors whitespace-nowrap"
-            :class="route.path === '/docs'
-              ? 'text-[var(--ink-strong)] font-semibold'
-              : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
-            :aria-current="route.path === '/docs' ? 'page' : undefined"
-            @click="go('/docs')"
-          >
-            <BookOpen class="h-3.5 w-3.5 opacity-70" />
-            <span>{{ t('dash.shell.nav.docs') }}</span>
-            <span
-              class="absolute inset-x-2.5 xl:inset-x-3 bottom-3 h-0.5 rounded-full bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
-              :class="route.path === '/docs' ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'"
-              aria-hidden="true"
-            />
-          </button>
-
-          <a
-            v-if="!strictPromo"
-            :href="publicHref(skillsHref, 'dashboard_topbar_skills')"
-            @click.capture="externalClick('dashboard_topbar_skills')"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 shrink-0 h-full px-2.5 xl:px-3 text-sm font-medium transition-colors whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-            @click="trackEvent('crosslink_click', { target: 'skillhub', placement: 'dashboard_topbar' })"
-          >
-            <span>{{ t('dash.shell.nav.skills') }}</span>
-            <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
-            <ExternalLink class="h-3 w-3 opacity-60" aria-hidden="true" />
-          </a>
         </nav>
       </div>
 
-      <!-- 右侧：运行状态 · 主操作 · 工具图标三段分组，无分割线干扰 -->
+      <!-- 右侧：运行状态 · 轨迹 / 管理员更新提醒 · 设置弹层 -->
       <div class="flex items-center gap-1 sm:gap-2.5 shrink-0">
         <DataStatus class="hidden xl:flex rounded-md bg-[var(--surface-2)]/70 px-2.5 h-8 whitespace-nowrap" />
 
         <div class="flex items-center gap-0.5">
+          <!-- 仅对已登录管理员显示更新提醒，避免未登录游客误跳登录页 -->
           <button
-            v-if="!strictPromo"
-            type="button"
-            class="inline-flex h-8 w-8 sm:w-auto items-center justify-center gap-1.5 rounded-lg border-0 px-0 sm:px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
-            :title="t('dash.about.rebateModal.title')"
-            :aria-label="t('dash.about.rebateModal.title')"
-            @click="rebateOpen = true; trackEvent('rebate_modal_open', { placement: 'dashboard_topbar' })"
-          >
-            <Gift class="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
-            <span class="hidden sm:inline">{{ t('dash.shell.rebateBtn') }}</span>
-          </button>
-
-          <!-- 远端新版本更新提醒 -->
-          <button
-            v-if="updateAvailable"
+            v-if="showAdminUpdatePill"
             type="button"
             class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2 sm:px-2.5 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
             :title="t('dash.shell.updateTooltip', undefined, { version: latestVersion })"
-            @click="router.push('/admin/backup?tab=version')"
+            @click="router.push('/admin/system/version')"
           >
             <ArrowUpCircle class="h-3.5 w-3.5" />
             <span class="hidden sm:inline">{{ t('dash.shell.updateAvailable') }}</span>
@@ -179,24 +118,7 @@ const { publicHref, externalClick } = usePublicLinks();
           </button>
         </div>
 
-        <div class="flex items-center gap-0.5">
-          <!-- 源码仓库（窄屏收容至偏好弹层，桌面保留顶栏直达） -->
-          <a
-            :href="repoHref"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors"
-            :title="t('dash.about.repo.visit')"
-            :aria-label="t('dash.about.repo.visit')"
-            @click="trackEvent('external_click', { target: 'github', placement: 'dashboard_topbar' })"
-          >
-            <Github class="h-3.5 w-3.5" aria-hidden="true" />
-            <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
-          </a>
-
-          <!-- 偏好设置 -->
-          <SettingsPopover />
-        </div>
+        <SettingsPopover />
       </div>
     </div>
 

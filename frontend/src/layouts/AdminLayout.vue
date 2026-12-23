@@ -53,7 +53,7 @@ function syncAdminScroll() {
   adminScrolled.value = !isImmersiveAgent.value && (stageRef.value?.scrollTop || 0) > 0;
 }
 
-const currentKey = computed(() => (route.name as string) || 'admin-agent');
+const currentKey = computed(() => (route.meta?.navKey as string) || (route.name as string) || 'admin-agent');
 const isImmersiveAgent = computed(() => route.path === '/admin/agent');
 const currentMeta = computed(() => {
   for (const g of adminGroups) {
@@ -276,7 +276,7 @@ watch(() => auth.isAuthenticated, (ok) => {
             class="badge wb-engine-pill"
             :class="tradingPaused ? 'badge-warn' : 'badge-up'"
             :title="t('admin.shell.engineStatusTip')"
-            @click="router.push('/admin/strategy?tab=schedule')"
+            @click="router.push('/admin/strategy/schedule')"
           >
             <PauseCircle v-if="tradingPaused" :size="13" />
             <Activity v-else :size="13" />
@@ -288,7 +288,7 @@ watch(() => auth.isAuthenticated, (ok) => {
             type="button"
             class="badge badge-warn wb-update-pill"
             :title="t('dash.shell.updateTooltip', undefined, { version: latestVersion })"
-            @click="router.push('/admin/backup?tab=version')"
+            @click="router.push('/admin/system/version')"
           >
             <ArrowUpCircle :size="13" />
             <span class="hidden sm:inline">{{ t('dash.shell.updateAvailable') }}</span>

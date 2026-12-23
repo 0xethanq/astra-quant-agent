@@ -141,5 +141,5 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(ledger, /\/api\/v1\/admin\/strategy-workbench\/trace\/positions\//);
   assert.match(ledger, /\/admin\/agent/);
   assert.match(ledger, /mfe_r/);
-  assert.match(ledger, /name: 'admin-decisions', query: \{ tab: 'decisions', cycle_id:/);
+  assert.match(ledger, /name: 'admin-logs-decisions', query: \{ cycle_id:/);
 });

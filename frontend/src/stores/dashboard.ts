@@ -6,7 +6,7 @@ import type { DashboardResponse, InstrumentFactor, PositionItem, PendingOrderIte
 
 export const useDashboardStore = defineStore('dashboard', () => {
   const { t } = useI18n()
-  const activeTab = ref<'trading' | 'factors' | 'news' | 'lab' | 'history'>('trading')
+  const activeTab = ref<'home' | 'decisions' | 'news' | 'review' | 'ledger'>('home')
   // 性能优化：大型 ~380KB 接口数据整包替换，改用 shallowRef 避免深层递归生成数千个 Proxy 实例，大幅削减 CPU 与 GC 压力
   const data = shallowRef<DashboardResponse | null>(null)
   const loading = ref<boolean>(false)

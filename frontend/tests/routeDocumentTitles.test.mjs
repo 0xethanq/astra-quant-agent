@@ -28,9 +28,11 @@ import path from 'node:path';
 
 const SRC = path.resolve(import.meta.dirname, '..', 'src');
 
-test('router/index.ts 必须声明并执行 updateDocumentTitle', () => {
+test('router/index.ts 与 router/seo.ts 必须声明并执行 updateDocumentTitle', () => {
   const routerText = readFileSync(path.join(SRC, 'router/index.ts'), 'utf8');
+  const seoText = readFileSync(path.join(SRC, 'router/seo.ts'), 'utf8');
   assert.match(routerText, /export function updateDocumentTitle\(/, '缺少 updateDocumentTitle 函数导出');
+  assert.match(seoText, /export function updateDocumentTitle\(/, 'router/seo.ts 缺少 updateDocumentTitle 实现');
   assert.match(routerText, /router\.afterEach\(\s*\(to\)\s*=>\s*\{\s*updateDocumentTitle\(to\)/, 'afterEach 未调用 updateDocumentTitle');
   assert.match(routerText, /astra:locale-changed/, '缺少语言切换全局监听');
 });
@@ -40,63 +42,53 @@ test('useI18n.ts 在语言变更时必须广播 astra:locale-changed 事件', ()
   assert.match(i18nText, /astra:locale-changed/, 'useI18n 未在 applyLocale 中广播语言变更事件');
 });
 
-test('所有后台子路由在 nav.ts 中均有唯一的导航元数据匹配', () => {
-  const routerText = readFileSync(path.join(SRC, 'router/index.ts'), 'utf8');
+test('所有顶级后台子路由在 nav.ts 中均有唯一的导航元数据匹配', () => {
+  const adminRouterText = readFileSync(path.join(SRC, 'router/admin.ts'), 'utf8');
   const navText = readFileSync(path.join(SRC, 'config/nav.ts'), 'utf8');
 
-  const adminBlock = routerText.match(/path:\s*'\/admin'[\s\S]*?children:\s*\[([\s\S]*?)\]/)?.[1] || '';
-  const adminChildMatches = [...adminBlock.matchAll(/path:\s*'([^']+)',\s*name:\s*'admin-([^']+)'/g)];
-  // 2026-09-30 后台精简：18 项 → 11 项（页面级重组，被吸收页保留为宿主页页签）。
-  // ⚠️ 这个下限不是产品承诺，而是"防止空转通过"的下限：它曾钉在 17 是为了
-  //    匹配旧的 18 项侧栏；现在钉在 11 匹配新的信息架构。判据本身仍是**双向相等** ——
-  //    下面既查"每条命名路由都有 nav 元数据"，也查"每个 nav 项都有对应命名路由"。
-  assert.ok(adminChildMatches.length >= 6, `后台子路由数量不足：${adminChildMatches.length}`);
+  const topLevelMatches = [...adminRouterText.matchAll(/path:\s*'([^'/]+)',\s*name:\s*'(admin-[^']+)'/g)]
+    .map((m) => ({ path: m[1], key: m[2] }));
+  assert.ok(topLevelMatches.length >= 6, `顶级后台子路由数量不足：${topLevelMatches.length}`);
 
-  for (const m of adminChildMatches) {
-    const subPath = m[1];
-    const key = `admin-${m[2]}`;
-    const inNav = navText.includes(`key: '${key}'`) && navText.includes(`path: '/admin/${subPath}'`);
-    assert.ok(inNav, `后台子路由 /admin/${subPath} (${key}) 未在 nav.ts 中定义`);
+  for (const r of topLevelMatches) {
+    const inNav = navText.includes(`key: '${r.key}'`) && navText.includes(`path: '/admin/${r.path}'`);
+    assert.ok(inNav, `后台子路由 /admin/${r.path} (${r.key}) 未在 nav.ts 中定义`);
   }
 
-  // 反向：nav.ts 里的每个后台项都必须有一条真实存在的命名路由（防"导航项指向空气"）
+  // 反向：nav.ts 里的每个后台项都必须有一条真实存在的顶级命名路由（防"导航项指向空气"）
   const navPaths = [...navText.matchAll(/key:\s*'(admin-[^']+)',\s*labelKey:[^,]+,\s*path:\s*'(\/admin\/[^']+)'/g)]
     .map((m) => ({ key: m[1], path: m[2] }));
-  assert.equal(navPaths.length, adminChildMatches.length,
-    `nav.ts 后台项数(${navPaths.length}) 与命名路由数(${adminChildMatches.length}) 不等`);
+  assert.equal(navPaths.length, topLevelMatches.length,
+    `nav.ts 后台项数(${navPaths.length}) 与顶级命名路由数(${topLevelMatches.length}) 不等`);
   for (const item of navPaths) {
-    const named = adminChildMatches.some((m) => m[1] === item.path.replace('/admin/', ''));
-    assert.ok(named, `nav.ts 的后台项 ${item.key} (${item.path}) 没有对应的命名路由`);
+    const named = topLevelMatches.some((m) => m.path === item.path.replace('/admin/', ''));
+    assert.ok(named, `nav.ts 的后台项 ${item.key} (${item.path}) 没有对应的顶级命名路由`);
   }
 });
 
-test('被吸收页面及已退场页面的旧路径必须保留重定向（书签不 404）', () => {
-  const routerText = readFileSync(path.join(SRC, 'router/index.ts'), 'utf8');
+test('近期后台旧路径必须保留扁平单层重定向（书签不 404），远古别名已移除', () => {
+  const redirectsText = readFileSync(path.join(SRC, 'router/redirects.ts'), 'utf8');
   const redirects = {
     overview: '/admin/agent',
-    risk: '/admin/strategy',
-    promptlib: '/admin/strategy',
-    council: '/admin/strategy',
-    evolution: '/admin/strategy',
-    gateway: '/admin/strategy',
-    agents: '/admin/agent',
-    interceptors: '/admin/agent',
-    plugins: '/admin/agent',
-    'decision-plugins': '/admin/agent',
-    audit: '/admin/decisions',
-    logs: '/admin/decisions',
-    adminsys: '/admin/backup',
-    accounts: '/admin/backup',
-    policy: '/admin/backup',
-    about: '/admin/backup',
+    risk: '/admin/strategy/risk',
+    promptlib: '/admin/strategy/prompt',
+    council: '/admin/strategy/council',
+    evolution: '/admin/strategy/evolution',
+    gateway: '/admin/strategy/schedule',
+    decisions: 'redirectOldDecisions',
+    audit: '/admin/logs/audit',
+    security: 'redirectOldSecurity',
+    backup: 'redirectOldBackup',
+    adminsys: '/admin/system/accounts',
+    accounts: '/admin/system/accounts',
+    policy: '/admin/system/policy',
+    about: '/admin/system/version',
   };
-  // 逐行判定：同一行内必须同时出现 `path: '<旧路径>'`、`redirect:` 与目标路径。
-  // （用行内查找而不是长正则：路由写法有字符串式与对象式两种，长正则容易漏。）
-  const lines = routerText.split('\n');
+  const lines = redirectsText.split('\n');
   for (const [oldPath, target] of Object.entries(redirects)) {
     const hit = lines.some((line) =>
       line.includes(`path: '${oldPath}'`) && line.includes('redirect:') && line.includes(target));
-    assert.ok(hit, `/admin/${oldPath} 缺少到 ${target} 的重定向（旧书签会 404）`);
+    assert.ok(hit, `/admin/${oldPath} 缺少到 ${target} 的单层重定向`);
   }
 });
 
