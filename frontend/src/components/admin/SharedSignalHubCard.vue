@@ -81,6 +81,7 @@ async function patchControl(body: { paused?: boolean; fallback_override?: '' | '
           <span class="ss-label">{{ t('admin.strategy.sharedBusFallback') }}</span>
           <select
             class="ss-select mono"
+            :aria-label="t('admin.strategy.sharedBusFallback')"
             :value="sharedSignal?.fallback_override || ''"
             :disabled="!isSuperadmin || saving"
             @change="(ev: Event) => patchControl({ fallback_override: (ev.target as HTMLSelectElement).value as '' | 'skip' | 'local' })"
@@ -224,11 +225,15 @@ async function patchControl(body: { paused?: boolean; fallback_override?: '' | '
 .ss-select {
   height: 28px;
   padding: 0 8px;
-  border-radius: var(--ds-radius-sm, 6px);
+  border-radius: var(--r-ctl);
   border: 1px solid var(--ds-color-border-subtle);
   background: var(--surface-2);
   color: var(--ink-1);
   font-size: var(--text-2xs);
+}
+.ss-select:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .ss-metrics {
   display: grid;
