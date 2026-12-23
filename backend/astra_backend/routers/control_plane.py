@@ -4,14 +4,18 @@ from __future__ import annotations
 import copy
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from astra_backend import risk_config
 from astra_backend.audit import record as audit_record
-from astra_backend.config import refresh_settings, resolve_order_mode, settings
+from astra_backend.brain.shared_signal import (
+    build_shared_signal_status,
+    save_shared_signal_control,
+)
+from astra_backend.config import env_bool, env_float, env_int, refresh_settings, resolve_order_mode, settings
 from astra_backend.council.roster import seat_model_health
 from astra_backend.council_manager import get_preset_suites, load_council_config, save_council_config
 from astra_backend.dependencies import require_admin_header, require_superadmin
@@ -96,6 +100,13 @@ class ControlPlaneOrderModeRequest(BaseModel):
     auto_snapshot: bool = True
 
 
+class SharedSignalControlPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    paused: bool | None = None
+    fallback_override: Literal["", "skip", "local"] | None = None
+
+
 def _safe_auto_snapshot(title: str, description: str, actor: str) -> str:
     try:
         from astra_backend.time_utils import get_business_timezone
@@ -141,6 +152,79 @@ def _control_plane_workbench_summary() -> dict[str, Any]:
         }
     except Exception:
         return {}
+
+
+def _execution_guardrails_summary() -> dict[str, Any]:
+    ws_enabled = env_bool("ASTRA_WS_SIDECAR_ENABLED", False)
+    ws_age_s: float | None = None
+    ws_ok: bool | None = None
+    try:
+        from pathlib import Path
+        import time as _time
+        from astra_backend.dependencies import DATA_DIR as _DATA_DIR
+        from astra_backend.metrics_collectors import collect_market_stream_health
+
+        ms = collect_market_stream_health(Path(_DATA_DIR) / "market_stream_health.json")
+        if isinstance(ms, dict) and ms.get("written_at_ms"):
+            ws_age_s = round(max(0.0, _time.time() - float(ms["written_at_ms"]) / 1000.0), 1)
+            ws_ok = ws_age_s <= 120.0
+    except Exception as exc:
+        logger.debug("WS sidecar health read skipped in control_plane: %s", exc)
+    return {
+        "smart_amend": {
+            "enabled": env_bool("ASTRA_SMART_AMEND_ENABLED", False),
+            "max_reprices": env_int("ASTRA_SMART_AMEND_MAX_REPRICES", 2),
+        },
+        "l2_liquidity_gate": {
+            "enabled": env_bool("ASTRA_L2_LIQUIDITY_GATE_ENABLED", False),
+            "max_spread_bps": env_float("ASTRA_L2_MAX_SPREAD_BPS", 12.0),
+            "min_depth_coverage_ratio": env_float("ASTRA_L2_MIN_DEPTH_COVERAGE_RATIO", 2.0),
+        },
+        "ws_sidecar": {
+            "enabled": ws_enabled,
+            "proximity_pct": env_float("ASTRA_WS_WATCHDOG_PROXIMITY_PCT", 0.005),
+            "age_seconds": ws_age_s,
+            "healthy": ws_ok,
+        },
+    }
+
+
+@router.get("/api/v1/admin/control-plane/shared-signal")
+def get_control_plane_shared_signal(
+    x_astra_admin_token: str | None = Header(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    refresh_settings()
+    require_admin_header(x_astra_admin_token, x_astra_session)
+    return build_shared_signal_status(include_topology=True)
+
+
+@router.patch("/api/v1/admin/control-plane/shared-signal")
+def patch_control_plane_shared_signal(
+    payload: SharedSignalControlPatchRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    refresh_settings()
+    actor = require_superadmin(x_astra_session)
+    actor_name = str(actor.get("username") or "admin")
+    if payload.paused is None and payload.fallback_override is None:
+        raise HTTPException(status_code=400, detail="No shared signal control fields supplied")
+    save_shared_signal_control(
+        paused=payload.paused,
+        fallback_override=payload.fallback_override,
+        actor=actor_name,
+    )
+    status = build_shared_signal_status(include_topology=True)
+    audit_record(
+        "control_plane.shared_signal.patch",
+        "success",
+        {
+            "actor": actor_name,
+            "paused": payload.paused,
+            "fallback_override": payload.fallback_override,
+        },
+    )
+    return {"ok": True, "shared_signal": status}
 
 
 @router.get("/api/v1/admin/control-plane/state")
@@ -248,6 +332,8 @@ def get_control_plane_state(
             "recent_runs": list_job_runs(15),
         },
         "strategy_workbench": _control_plane_workbench_summary(),
+        "shared_signal": build_shared_signal_status(include_topology=True),
+        "execution_guardrails": _execution_guardrails_summary(),
     }
 
 

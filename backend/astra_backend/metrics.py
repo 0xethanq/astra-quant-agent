@@ -27,6 +27,7 @@ from astra_backend.metrics_collectors import (  # noqa: F401
     collect_protection_watchdog,
     collect_risk_limits,
     collect_scale_out_events,
+    collect_shared_signal_status,
     collect_venue_health,
     RISK_LIMIT_NAMES,
 )
@@ -84,6 +85,7 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
                    circuit_breaker: Optional[Dict[str, Any]] = None,
                    execution_backlog: Optional[Dict[str, Any]] = None,
                    parity_audit: Optional[Dict[str, Any]] = None,
+                   shared_signal: Optional[Dict[str, Any]] = None,
                    now: Optional[float] = None) -> Dict[str, Any]:
     """取数（可注入）。每个源独立 try，失败只影响该源的 `source_ok`。"""
     sources: Dict[str, bool] = {}
@@ -188,6 +190,10 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
         parity_audit = collect_parity_audit(_opt_base / "parity_audit_latest.json")
     sources["parity_audit"] = parity_audit is not None
 
+    if shared_signal is None:
+        shared_signal = collect_shared_signal_status(now=now)
+    sources["shared_signal"] = shared_signal is not None
+
     return {
         "generated_at": float(now if now is not None else time.time()),
         "sources": sources,
@@ -198,6 +204,7 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
         "market_data_health": market_data_health or {},
         "market_stream_health": market_stream_health or {},
         "cycle_disclosure": cycle_disclosure or {},
+        "shared_signal": shared_signal or {},
         "protection_orphans": protection_orphans or {},
         "protection_watchdog": protection_watchdog or {},
         "circuit_breaker": circuit_breaker or {},

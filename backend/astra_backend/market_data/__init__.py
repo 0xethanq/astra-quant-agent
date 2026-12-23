@@ -1,6 +1,7 @@
 """Unified Market Data Bus: pooled HTTP transport, cross-process Rubik cache/rate-gate, and canonical snapshot schema."""
 from __future__ import annotations
 
+from .gate_ws import build_gate_subscribe_payloads, parse_gate_order_book_frame
 from .http_pool import fetch_json, get_pooled_session, reset_http_pool
 from .rubik_cache import (
     acquire_cross_process_rate_slot,

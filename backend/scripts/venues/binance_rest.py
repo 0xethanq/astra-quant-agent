@@ -580,6 +580,8 @@ def amend_order(
     px = new_px if new_px is not None else existing.get("price")
     if qty in (None, "") or px in (None, ""):
         raise ValueError("Binance PUT /fapi/v1/order requires both price and quantity")
+    if not hasattr(adapter, "amend_order"):
+        raise RuntimeError("Binance adapter does not support amend_order")
     adapter.amend_order(target, ord_id, side=side, quantity=qty, price=px, env=selected)
     return [{"ordId": str(ord_id), "sCode": "0", "sMsg": ""}]
 

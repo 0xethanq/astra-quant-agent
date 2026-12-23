@@ -4,7 +4,7 @@
 
 **Self-hosted OKX USDT-M perpetuals AI quant decision & execution terminal**
 
-[![Version](https://img.shields.io/badge/Version-v1.0.4_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v1.0.5_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![Exchange](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
@@ -50,7 +50,7 @@ Execution & Cloud Protection (backend/scripts/trader/)
    │  smart hybrid (Post-Only maker -> IOC fallback) · limit · market
    │  Two-leg Scale-Out (TP1 partial close + SL to breakeven + TP2 runner) · OKX cloud OCO algo brackets
    ▼
-Closed-Loop Control Plane (/admin/agent · /admin/strategy · /lab)
+Closed-Loop Control Plane (/admin/agent · /admin/strategy · /review)
       Playbook scorecards · anti-overfitting backtest workbench · Shadow Runner · Diff approval & rollback
 ```
 
@@ -121,10 +121,10 @@ Closed-Loop Control Plane (/admin/agent · /admin/strategy · /lab)
 
 If you want to inspect the interface, risk guardrails, and replay/review output before deploying anything, open the read-only public terminal at [okx.astraquant.top](https://okx.astraquant.top) (or the [3-Site Portal](https://astraquant.top/en/))—no Docker setup, login, or exchange credentials required:
 
-- **Risk controls & live telemetry (`/` or `/trading`)**: Inspect equity/margin telemetry, Entry / SL / TP1 / TP2 chart brackets, and the AI Decisions timeline + Chain-of-Thought (CoT) audit drawer showing per-cycle risk checks and rejections.
-- **Factor matrix & signal basis (`/factors`)**: Inspect the 7-tier microstructure factor outputs behind candidate setups.
-- **Strategy replay & closed-loop review (`/lab`)**: Inspect post-trade review, replay/backtest metrics, and experience rules.
-- **Trade ledger, news & manual (`/history`, `/news`, `/docs`)**: Inspect net-PnL closed trades, funding records, macro news, and in-app documentation.
+- **Risk controls & live telemetry (`/`)**: Inspect equity/margin telemetry, Entry / SL / TP1 / TP2 chart brackets, and the AI Decisions timeline + Chain-of-Thought (CoT) audit drawer showing per-cycle risk checks and rejections.
+- **Decisions, factors & signal basis (`/decisions`)**: Inspect the 7-tier microstructure factor outputs and Trace 2.0 causal attribution behind candidate setups.
+- **Strategy replay & closed-loop review (`/review`)**: Inspect post-trade review, replay/backtest metrics, What-If exit lab, and experience rules.
+- **Trade ledger, news & manual (`/ledger`, `/news`, `/docs`)**: Inspect net-PnL closed trades, funding records, macro news, and in-app documentation.
 
 > Note: Browsing the public dashboard is strictly **read-only observation**—it does not connect your exchange account and is separate from running your own deployed instance.
 
@@ -138,7 +138,7 @@ To deploy and run AstraQuant on your own machine or server:
 
 | Requirement | Details (aligned with current codebase & `setup_wizard.py`) |
 |---|---|
-| Release version | GA track `v1.0.4`; fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
+| Release version | GA track `v1.0.5`; fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
 | Runtime | **Docker + Docker Compose** (image bundles Node 26 + Python 3.14), plus host **Python 3** to run the setup wizard |
 | Admin password | `ASTRA_ADMIN_TOKEN` (12–128 chars containing letters and digits; leave blank in the wizard to auto-generate a 24-char password) |
 | LLM credentials | OpenAI-compatible `LLM_API_KEY` (wizard presets: DeepSeek / OpenRouter / OpenAI / SiliconFlow / Custom Base URL; optional during wizard, can be configured later at `/admin/llm`) |
@@ -147,7 +147,7 @@ To deploy and run AstraQuant on your own machine or server:
 #### Setup & Startup
 
 ```bash
-TAG=v1.0.4
+TAG=v1.0.5
 COMMIT=<full_commit_from_manifest>
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
@@ -207,7 +207,7 @@ astra-quant-agent/
 │   ├── docs/images/         # Documentation screenshots served at /images/* and /docs/images/*
 │   └── tests/               # Offline pytest/unittest audit, trading, UI, LLM & ops suites
 ├── frontend/
-│   ├── src/views/dashboard/ # Public terminal views (/, /factors, /news, /lab, /history)
+│   ├── src/views/dashboard/ # Public terminal views (/, /decisions, /news, /review, /ledger)
 │   ├── src/views/admin/     # Admin workbench (/admin/agent, /admin/strategy, /admin/llm, ...)
 │   ├── src/views/docs/      # Interactive in-app user manual (/docs)
 │   └── tests/               # Design parity, i18n copy & dead-UI Node test gates
@@ -239,8 +239,27 @@ Automated doc & test baseline gates:
 ## Public Analytics & Privacy Boundary (Zero Tracking by Default)
 
 - **Self-hosted / default builds**: `ASTRA_OFFICIAL_BUILD=0` and `CF_WEB_ANALYTICS_TOKEN` is empty. Zero third-party analytics scripts are loaded, no consent banner is shown, and strict `script-src 'self'` / `connect-src 'self'` CSP is enforced.
-- **Official hosted public pages (Cloudflare Web Analytics)**: Cookie-less Cloudflare Web Analytics (`static.cloudflareinsights.com/beacon.min.js`) loads only when `ASTRA_OFFICIAL_BUILD=1`, an explicit `https://` official `ASTRA_SITE_URL` is set, the request host matches the exact official whitelist (`astraquant.top`, `okx.astraquant.top`, `gate.astraquant.top`, `bn.astraquant.top`), and the route is an unauthenticated public showcase/docs page (`/`, `/trading`, `/factors`, `/news`, `/lab`, `/history`, `/docs`, `/doc`).
+- **Official hosted public pages (Cloudflare Web Analytics)**: Cookie-less Cloudflare Web Analytics (`static.cloudflareinsights.com/beacon.min.js`) loads only when `ASTRA_OFFICIAL_BUILD=1`, an explicit `https://` official `ASTRA_SITE_URL` is set, the request host matches the exact official whitelist (`astraquant.top`, `okx.astraquant.top`, `gate.astraquant.top`, `bn.astraquant.top`), and the route is an unauthenticated public showcase/docs page (`/`, `/decisions`, `/news`, `/review`, `/ledger`, `/docs`).
 - **Sensitive route isolation**: `/admin`, `/admin/login`, `/login`, and `/api/*` never allow analytics and always enforce strict self-only CSP. Navigating from a public page to a sensitive SPA route immediately removes any injected beacon script.
+
+---
+
+## Cross-Venue Shared Signal Bus (Zero-LLM Followers)
+
+When running multiple editions (OKX / Gate / Binance) on one host, mount a shared read/write directory via `docker-compose.override.yml` so one `publisher` executes LLM reasoning and follower venues consume account-free canonical signals with zero LLM spend:
+
+```yaml
+# docker-compose.override.yml (publisher example)
+services:
+  backend:
+    volumes:
+      - /opt/astra-shared-signals:/shared-signals
+    environment:
+      ASTRA_SHARED_SIGNAL_ROLE: publisher
+      ASTRA_SHARED_SIGNAL_FILE: /shared-signals/latest_signal.json
+```
+
+Set `ASTRA_SHARED_SIGNAL_ROLE: subscriber` on follower editions. Followers write sanitized heartbeats (`.subscriber.<venue>.json`) beside `latest_signal.json`, enabling real-time 3-venue sync lag, drift-skip, and cumulative LLM savings telemetry inside `/admin/strategy` and `/admin/llm`.
 
 ---
 

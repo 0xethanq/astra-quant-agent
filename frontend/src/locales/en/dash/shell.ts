@@ -45,6 +45,8 @@ export const enShell = {
   gateNoSnapshot: 'No snapshot yet',
 
   trajectoryBtn: 'Logs',
+  sharedSignalSync: 'Signal Sync',
+  sharedSignalSyncTip: 'Syncs primary venue signals with zero LLM spend and independent local risk sizing',
   rebateBtn: 'Rebates',
   updateAvailable: 'Stable update',
   updateTooltip: 'Stable version v{version} is available. View release notes.',

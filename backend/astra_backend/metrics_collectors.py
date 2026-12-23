@@ -384,3 +384,14 @@ def collect_execution_backlog(
                 _logger.debug("Gateway delivery metrics collection skipped: %s", exc)
 
     return out or None
+
+
+def collect_shared_signal_status(now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """只读采集跨所共享信号总线状态（fail-soft，不含文件路径）。"""
+    try:
+        from astra_backend.brain.shared_signal import build_shared_signal_status
+
+        return build_shared_signal_status(now_s=now, include_topology=True)
+    except Exception as exc:
+        _logger.debug("Shared signal status collection skipped: %s", exc)
+        return None

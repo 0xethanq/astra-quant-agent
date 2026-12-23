@@ -204,6 +204,7 @@ def run_what_if_exit_lab(
     limit: int = 100,
     policies: Sequence[str] = SUPPORTED_EXIT_POLICIES,
     round_trip_cost_bps: float = 12.0,
+    atr_4h_mult: float = 3.5,
     positions: Optional[Sequence[Mapping[str, Any]]] = None,
     bars_by_uid: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
 ) -> Dict[str, Any]:
@@ -254,7 +255,9 @@ def run_what_if_exit_lab(
             actual_gb.append(_safe_float(pos.get("give_back_r")))
 
         for pol in policies:
-            sim = simulate_exit_policy_on_bars(pos, bars, pol, round_trip_cost_bps=round_trip_cost_bps)
+            sim = simulate_exit_policy_on_bars(
+                pos, bars, pol, round_trip_cost_bps=round_trip_cost_bps, atr_4h_mult=atr_4h_mult,
+            )
             if sim is not None:
                 per_policy[pol].append(sim)
 

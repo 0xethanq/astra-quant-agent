@@ -211,6 +211,52 @@ def evaluate_snapshot_rules(
         "value": {"enabled": ws_enabled, "age_s": ws_age},
     })
 
+    # 9. Cross-venue shared signal bus stale / follower offline
+    ss = snapshot.get("shared_signal") if isinstance(snapshot.get("shared_signal"), dict) else {}
+    ss_role = str(ss.get("role") or "off").strip().lower()
+    ss_active = bool(ss.get("active"))
+    ss_paused = bool(ss.get("paused"))
+    ss_age = _num(ss.get("signal_age_seconds"))
+    ss_max_age = float(_num(ss.get("max_age_seconds")) or 600.0)
+    ss_stale_subs = [
+        str(sub.get("venue") or "unknown")
+        for sub in (ss.get("subscribers") or [])
+        if isinstance(sub, dict) and sub.get("stale")
+    ]
+    ss_firing = False
+    ss_detail = "共享信号总线未启用（跳过）"
+    if ss_active and ss_role == "subscriber":
+        if ss_paused:
+            ss_detail = "共享信号从站已暂停消费"
+        elif not bool(ss.get("signal_fresh")):
+            ss_firing = True
+            if ss_age is None:
+                ss_detail = "共享信号从站尚未收到主站信号文件"
+            else:
+                ss_detail = f"共享信号已过期 {int(ss_age)}s > {int(ss_max_age)}s"
+        else:
+            ss_detail = f"共享信号从站同步正常（延迟 {int(ss_age or 0)}s）"
+    elif ss_active and ss_role == "publisher":
+        if ss_stale_subs:
+            ss_firing = True
+            ss_detail = f"从站心跳失联/滞后：{', '.join(ss_stale_subs)}"
+        else:
+            sub_cnt = int(_num(ss.get("subscriber_count")) or 0)
+            ss_detail = f"共享信号主站运行正常（在线从站 {sub_cnt} 个）"
+    rules.append({
+        "rule_id": "shared_signal_stale_or_offline",
+        "severity": "warning",
+        "firing": ss_firing,
+        "title": "跨所共享信号总线异常",
+        "detail": ss_detail,
+        "value": {
+            "role": ss_role,
+            "active": ss_active,
+            "age_s": ss_age,
+            "stale_subscribers": ss_stale_subs,
+        },
+    })
+
     return rules
 
 

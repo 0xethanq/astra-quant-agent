@@ -16,6 +16,7 @@ import StrategyPromptTab from './strategy/StrategyPromptTab.vue';
 import StrategyEvolutionTab from './strategy/StrategyEvolutionTab.vue';
 import StrategyScheduleTab from './strategy/StrategyScheduleTab.vue';
 import StrategyWorkbenchTab from './strategy/StrategyWorkbenchTab.vue';
+import SharedSignalHubCard from '../../components/admin/SharedSignalHubCard.vue';
 import { buildAskAgentVersionQuery } from './strategy/workbenchLogic';
 
 type StrategyTab = 'workbench' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
@@ -222,6 +223,14 @@ onMounted(loadState);
         </RouterLink>
       </div>
     </section>
+
+    <SharedSignalHubCard
+      v-if="state"
+      :sharedSignal="state.shared_signal"
+      :guardrails="state.execution_guardrails"
+      :isSuperadmin="auth.isSuperadmin"
+      @refresh="loadState"
+    />
 
     <div class="wb-tabs-wrap">
       <BaseTabs v-model="activeTab" baseId="st" :label="t('admin.strategy.title')" :items="tabItems" />

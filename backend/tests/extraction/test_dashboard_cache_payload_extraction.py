@@ -79,6 +79,7 @@ HISTORICAL_TOP = {
 ADDED_AFTER_EXTRACTION = {
     "is_stale": "TS 契约必填 + 前端读根；由 `is_stale_status(data_health.status)` 单一事实源推导",
     "macro_assessment": "TS 契约声明在根；取 `ai_brain_history[0]` 的同源别名（不新算）",
+    "shared_signal": "跨所共享信号总线最小公开状态徽章（仅 active/role/sync_status，不含路径与拓扑）",
 }
 
 #: 当前应有的顶层字段 = 历史冻结 ∪ 契约补发。

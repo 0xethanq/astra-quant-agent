@@ -48,6 +48,26 @@ const saving = ref(false);
 const testing = ref(false);
 const addingLesson = ref(false);
 const togglingId = ref('');
+const proposalActionKey = ref('');
+
+async function runProposalAction(item: ProposalQueueEntry, action: 'draft' | 'shadow' | 'dismiss') {
+  if (!props.isSuperadmin || proposalActionKey.value) return;
+  const key = `${item.proposal_key}-v${item.version}`;
+  proposalActionKey.value = key;
+  try {
+    await api(`/api/v1/admin/strategy-workbench/proposals/${encodeURIComponent(item.proposal_key)}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action, version: item.version }),
+    });
+    toast.ok(t('admin.strategy.evoQueueActionDone'));
+    await loadEvolutionAndMemory();
+    emit('refresh');
+  } catch (e: any) {
+    toast.err(t('admin.strategy.actionFailed', undefined, { msg: e.message || 'error' }));
+  } finally {
+    proposalActionKey.value = '';
+  }
+}
 
 watch(
   () => props.state?.evolution?.enabled,
@@ -424,6 +444,7 @@ onMounted(loadEvolutionAndMemory);
                 <th scope="col">{{ t('admin.strategy.evoQueueColMeanR') }}</th>
                 <th scope="col">{{ t('admin.strategy.evoQueueColCi') }}</th>
                 <th scope="col">{{ t('admin.strategy.evoQueueColDd') }}</th>
+                <th v-if="isSuperadmin" scope="col">{{ t('admin.strategy.evoQueueColActions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -431,7 +452,7 @@ onMounted(loadEvolutionAndMemory);
                 <th scope="row" class="mono">{{ item.proposal_key }}</th>
                 <td class="mono num">v{{ item.version }}</td>
                 <td>
-                  <span class="badge mono" :class="item.status === 'ready_for_promotion' ? 'badge-up' : 'badge-warn'">
+                  <span class="badge mono" :class="item.status === 'ready_for_promotion' || item.status === 'shadow_started' ? 'badge-up' : 'badge-warn'">
                     {{ item.status }}
                   </span>
                 </td>
@@ -444,6 +465,34 @@ onMounted(loadEvolutionAndMemory);
                   }}
                 </td>
                 <td class="mono num">{{ item.gate ? `${item.gate.max_drawdown_r}R` : '--' }}</td>
+                <td v-if="isSuperadmin">
+                  <div class="st-add-row">
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      :disabled="proposalActionKey === `${item.proposal_key}-v${item.version}` || item.status === 'dismissed'"
+                      @click="runProposalAction(item, 'draft')"
+                    >
+                      {{ t('admin.strategy.evoQueueToDraft') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      :disabled="proposalActionKey === `${item.proposal_key}-v${item.version}` || item.status === 'dismissed'"
+                      @click="runProposalAction(item, 'shadow')"
+                    >
+                      {{ t('admin.strategy.evoQueueStartShadow') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      :disabled="proposalActionKey === `${item.proposal_key}-v${item.version}` || item.status === 'dismissed'"
+                      @click="runProposalAction(item, 'dismiss')"
+                    >
+                      {{ t('admin.strategy.evoQueueDismiss') }}
+                    </button>
+                  </div>
+                </td>
               </tr>
             </tbody>
           </table>

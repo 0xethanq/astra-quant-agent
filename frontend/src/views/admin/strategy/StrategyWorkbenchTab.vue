@@ -468,13 +468,39 @@ function stopShadowArmNow(armId: string) {
   });
 }
 
+const whatIfLimit = ref(100);
+const whatIfCostBps = ref(12);
+const applyingWhatIfPolicy = ref('');
+
 function refreshWhatIfExits() {
   return perform(async () => {
     runningWhatIf.value = true;
     try {
-      whatIfReport.value = await api(`${root}/what-if-exits`) as WhatIfExitReport;
+      const qs = new URLSearchParams({
+        limit: String(whatIfLimit.value),
+        cost_bps: String(whatIfCostBps.value),
+      });
+      whatIfReport.value = await api(`${root}/what-if-exits?${qs.toString()}`) as WhatIfExitReport;
     } finally {
       runningWhatIf.value = false;
+    }
+  });
+}
+
+function applyWhatIfToDraft(policy: string) {
+  return perform(async () => {
+    if (!props.isSuperadmin || applyingWhatIfPolicy.value) return;
+    applyingWhatIfPolicy.value = policy;
+    try {
+      await api(`${root}/what-if-exits/apply-draft`, {
+        method: 'POST',
+        body: JSON.stringify({ policy }),
+      });
+      await load();
+      emit('changed');
+      toast.ok(t('admin.strategy.workbenchWhatIfAppliedToast'));
+    } finally {
+      applyingWhatIfPolicy.value = '';
     }
   });
 }
@@ -1183,14 +1209,26 @@ onUnmounted(() => {
           <h2>{{ t('admin.strategy.workbenchWhatIfTitle') }}</h2>
           <p class="workshop-muted">{{ t('admin.strategy.workbenchWhatIfDesc') }}</p>
         </div>
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm"
-          :disabled="busy || runningWhatIf"
-          @click="refreshWhatIfExits"
-        >
-          {{ runningWhatIf ? t('admin.strategy.workbenchWhatIfRunning') : t('admin.strategy.workbenchWhatIfRunBtn') }}
-        </button>
+        <div class="workshop-actions">
+          <select v-model.number="whatIfLimit" class="btn btn-ghost btn-sm mono" aria-label="Sample limit">
+            <option :value="50">50</option>
+            <option :value="100">100</option>
+            <option :value="200">200</option>
+          </select>
+          <select v-model.number="whatIfCostBps" class="btn btn-ghost btn-sm mono" aria-label="Round-trip cost bps">
+            <option :value="8">8bps</option>
+            <option :value="12">12bps</option>
+            <option :value="16">16bps</option>
+          </select>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="busy || runningWhatIf"
+            @click="refreshWhatIfExits"
+          >
+            {{ runningWhatIf ? t('admin.strategy.workbenchWhatIfRunning') : t('admin.strategy.workbenchWhatIfRunBtn') }}
+          </button>
+        </div>
       </div>
       <template v-if="whatIfReport && whatIfReport.evaluated_positions > 0">
         <div class="workshop-shadow-grid mono num">
@@ -1218,6 +1256,7 @@ onUnmounted(() => {
                 <th scope="col">{{ t('admin.strategy.workbenchWhatIfColDeltaR') }}</th>
                 <th scope="col">{{ t('admin.strategy.workbenchWhatIfColGiveBack') }}</th>
                 <th scope="col">{{ t('admin.strategy.workbenchWhatIfColDd') }}</th>
+                <th v-if="isSuperadmin" scope="col">{{ t('admin.strategy.evoQueueColActions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -1229,6 +1268,16 @@ onUnmounted(() => {
                 <td class="mono num">{{ formatSignedR(pol.delta_expectancy_r) }}</td>
                 <td class="mono num">{{ pol.avg_give_back_r }}R</td>
                 <td class="mono num">{{ pol.max_drawdown_r }}R</td>
+                <td v-if="isSuperadmin">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="busy || applyingWhatIfPolicy === pol.policy"
+                    @click="applyWhatIfToDraft(pol.policy)"
+                  >
+                    {{ t('admin.strategy.workbenchWhatIfApplyDraft') }}
+                  </button>
+                </td>
               </tr>
             </tbody>
           </table>

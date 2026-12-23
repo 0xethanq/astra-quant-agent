@@ -410,6 +410,29 @@ def admin_get_llm_cache_status(x_astra_session: str | None = Header(default=None
     # 估算大模型累计总支出（USD）
     estimated_spend_usd = estimate_total_spend_usd(active_model, input_tokens_total, output_tokens_total, cached_tokens_total)
 
+    shared_signal_summary: dict[str, Any] = {
+        "active": False,
+        "role": "off",
+        "total_estimated_saved_usd": 0.0,
+        "subscriber_count": 0,
+        "synced_subscriber_count": 0,
+    }
+    try:
+        from astra_backend.brain.shared_signal import build_shared_signal_status
+
+        ss = build_shared_signal_status(include_topology=True)
+        shared_signal_summary = {
+            "active": bool(ss.get("active")),
+            "role": str(ss.get("role") or "off"),
+            "sync_status": str(ss.get("sync_status") or "off"),
+            "total_estimated_saved_usd": float(ss.get("total_estimated_saved_usd") or 0.0),
+            "subscriber_count": int(ss.get("subscriber_count") or 0),
+            "synced_subscriber_count": int(ss.get("synced_subscriber_count") or 0),
+        }
+    except Exception as exc:
+        import logging as _logging
+        _logging.getLogger(__name__).debug("Shared signal summary skipped in llm cache status: %s", exc)
+
     return {
         "ok": True,
         "model_stats": stats,
@@ -421,6 +444,7 @@ def admin_get_llm_cache_status(x_astra_session: str | None = Header(default=None
         "estimated_saved_usd": estimated_saved_usd,
         "estimated_spend_usd": estimated_spend_usd,
         "cost_breakdown": cost_breakdown,
+        "shared_signal_summary": shared_signal_summary,
     }
 
 

@@ -762,12 +762,11 @@ def run_self_evolution(force: bool = False):
             shadow_res = run_shadow_comparison(wh, start_ts_ms=start_ms, end_ts_ms=end_ms)
             report_payload["shadow_eval"] = shadow_res
             if isinstance(shadow_res, dict) and shadow_res.get("delta_expectancy_r", 0.0) > 0.05:
-                cand_q = os.path.join(DATA_DIR, "evolution_proposals_queue.json")
-                atomic_write_json(cand_q, {
-                    "generated_at": timestamp_str,
-                    "source": "shadow_comparison",
-                    "recommendation": shadow_res,
-                })
+                from astra_backend.evolution.proposal_gate import queue_shadow_comparison_proposal
+                queue_shadow_comparison_proposal(
+                    shadow_res, timestamp_str=timestamp_str,
+                    queue_path=os.path.join(DATA_DIR, "evolution_proposals_queue.json"),
+                )
         except Exception as _sh_exc:
             log_msg(f"影子验证评估跳过（不影响复盘）: {_sh_exc}")
 

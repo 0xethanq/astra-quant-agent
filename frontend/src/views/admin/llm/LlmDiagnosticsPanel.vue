@@ -41,6 +41,10 @@ const reasoningTokenPct = computed(() => {
 
 const costByModel = computed<any[]>(() => cacheStatus.value?.cost_breakdown?.by_model || []);
 const costByCaller = computed<any[]>(() => cacheStatus.value?.cost_breakdown?.by_caller || []);
+const sharedBusSummary = computed<Record<string, any> | null>(() => {
+  const s = cacheStatus.value?.shared_signal_summary;
+  return s && s.active ? s : null;
+});
 </script>
 
 <template>
@@ -135,6 +139,17 @@ const costByCaller = computed<any[]>(() => cacheStatus.value?.cost_breakdown?.by
           <div class="ld-stat-val is-up">{{ fmtTokensCompact(cacheStatus.total_saved_tokens ?? 0) }}</div>
           <div class="ld-stat-sub is-up">
             {{ t('admin.llm.cachedTokensSub', undefined, { rate: `${cacheStatus.model_stats?.token_cache_rate ?? 2.3}%` }) }}
+          </div>
+        </div>
+
+        <div v-if="sharedBusSummary" class="ld-stat-tile">
+          <div class="ld-stat-label">
+            <Sparkles :size="12" class="ld-icon-brand" />
+            <span>{{ t('admin.llm.sharedBusSavedLabel') }}</span>
+          </div>
+          <div class="ld-stat-val is-up">${{ Number(sharedBusSummary.total_estimated_saved_usd || 0).toFixed(4) }}</div>
+          <div class="ld-stat-sub is-up">
+            {{ t('admin.llm.sharedBusSavedSub', undefined, { synced: sharedBusSummary.synced_subscriber_count ?? 0, total: sharedBusSummary.subscriber_count ?? 0 }) }}
           </div>
         </div>
       </div>
