@@ -1,7 +1,7 @@
 /** Policy snapshot page copy */
 export const enAdminPolicySnapshot = {
   title: 'Policy snapshots & rollback',
-  desc: 'Archive and roll back the active strategy pack',
+  desc: 'Archive strategy pack; roll back with per-unit checks (risk/routing)',
   loading: 'Loading policy snapshots...',
   notRecorded: 'Not recorded',
   emptySnapshot: 'No policy snapshot yet',

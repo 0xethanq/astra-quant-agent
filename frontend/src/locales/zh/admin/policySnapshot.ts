@@ -1,7 +1,7 @@
 /** 策略版本快照页文案 */
 export const zhAdminPolicySnapshot = {
   title: '策略快照与回滚',
-  desc: '归档当前策略配置并支持按单元回滚',
+  desc: '归档策略配置，逐单元校验回滚（含风控/路由）',
   loading: '正在加载策略快照...',
   notRecorded: '未记录',
   emptySnapshot: '暂无策略快照',
