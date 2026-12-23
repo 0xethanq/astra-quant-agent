@@ -303,7 +303,7 @@ def test_replay_v2_actions_stage5_cache_and_budget_guardrail(monkeypatch, tmp_pa
         else:
             btc_px = insts["BTC-USDT-SWAP"]["price"]
             if "BTC-USDT-SWAP" in pos_map and btc_px < 180.0:
-                pm.append({"instId": "BTC-USDT-SWAP", "action": "CLOSE_MARKET", "reversal_watch": True, "reason": "flip"})
+                pm.append({"instId": "BTC-USDT-SWAP", "action": "CLOSE_MARKET", "confidence": 94, "reversal_watch": True, "invalidation_triggered": True, "reason": "flip"})
             elif "BTC-USDT-SWAP" not in pos_map and btc_px > 190.0:
                 decs["BTC-USDT-SWAP"] = {
                     "action": "BUY_LONG", "playbook": "trend_continuation",

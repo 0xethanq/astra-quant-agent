@@ -63,9 +63,30 @@ def _row_setups(row: Dict[str, Any]) -> set[str]:
     }
 
 
-def _match_row(row: Dict[str, Any], *, setup_type: Optional[str], symbol: Optional[str], regime: Optional[str]) -> bool:
+def _canonical_side(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if text in {"buy_long", "long", "buy", "多", "做多"}:
+        return "long"
+    if text in {"sell_short", "short", "sell", "空", "做空"}:
+        return "short"
+    return ""
+
+
+def _match_row(
+    row: Dict[str, Any],
+    *,
+    setup_type: Optional[str],
+    symbol: Optional[str],
+    regime: Optional[str],
+    side: Optional[str] = None,
+) -> bool:
     if not isinstance(row, dict) or str(row.get("status") or "").lower() != "closed":
         return False
+    if side:
+        target_side = _canonical_side(side)
+        row_side = _canonical_side(row.get("side_code") or row.get("side") or row.get("pos_side"))
+        if target_side and row_side != target_side:
+            return False
     if setup_type:
         target_setup = str(setup_type).strip().upper()
         if target_setup not in _row_setups(row):
@@ -103,6 +124,7 @@ def calibrate_confidence(
     setup_type: Optional[str] = None,
     symbol: Optional[str] = None,
     regime: Optional[str] = None,
+    side: Optional[str] = None,
     ledger_rows: Optional[Sequence[Dict[str, Any]]] = None,
     ledger_path: Optional[str] = None,
     prior_strength: float = 12.0,
@@ -127,15 +149,27 @@ def calibrate_confidence(
     norm_setup = str(setup_type or "").strip().upper()
     effective_setup = None if norm_setup in {"", "GENERAL", "NONE", "UNKNOWN"} else norm_setup
 
+    norm_side = _canonical_side(side)
     rows = ledger_rows if ledger_rows is not None else _load_ledger_rows(ledger_path)
     match_scope = "exact"
     if effective_setup or symbol:
-        matched = [r for r in rows if _match_row(r, setup_type=effective_setup, symbol=symbol, regime=regime)]
+        matched = [
+            r for r in rows
+            if _match_row(r, setup_type=effective_setup, symbol=symbol, regime=regime, side=norm_side or None)
+        ]
         min_needed = 3
     else:
         matched = []
         min_needed = 3
-    if len(matched) < 3 and regime:
+    if len(matched) < 3 and regime and norm_side:
+        matched = [r for r in rows if _match_row(r, setup_type=None, symbol=None, regime=regime, side=norm_side)]
+        min_needed = 5
+        match_scope = "regime_side"
+    if len(matched) < min_needed and norm_side:
+        matched = [r for r in rows if _match_row(r, setup_type=None, symbol=None, regime=None, side=norm_side)]
+        min_needed = 8
+        match_scope = "side"
+    if len(matched) < min_needed and regime:
         # 放宽至仅按 regime 作为弱参考
         matched = [r for r in rows if _match_row(r, setup_type=None, symbol=None, regime=regime)]
         min_needed = 5
@@ -161,7 +195,7 @@ def calibrate_confidence(
         ts = str(r.get("close_time") or r.get("closed_at") or r.get("evidence_closed_at") or r.get("time") or "").strip()
         samples.append((ts, pnl))
 
-    if match_scope in ("global", "regime") and len(samples) > GLOBAL_FALLBACK_WINDOW:
+    if match_scope in ("global", "regime", "regime_side", "side") and len(samples) > GLOBAL_FALLBACK_WINDOW:
         if any(ts for ts, _ in samples):
             samples.sort(key=lambda item: item[0], reverse=True)
             samples = samples[:GLOBAL_FALLBACK_WINDOW]
@@ -199,10 +233,13 @@ def calibrate_confidence(
     # 弱回退（global / regime）且近期窗口 PF >= 1.0 时禁止向下惩罚健康盈利策略；
     # 弱回退亏损时施加 ±10pp 限幅；精确匹配小样本（<8 笔）施加 ±12pp 限幅，
     # 样本充足（>=8 笔）时允许完整贝叶斯收缩以熔断经统计验证的持续亏损型态。
-    if match_scope in ("global", "regime") and mass_total > 0.0 and win_mass >= loss_mass:
+    if match_scope in ("global", "regime", "regime_side", "side") and mass_total > 0.0 and win_mass >= loss_mass:
         post_pct = max(raw_pct, min(raw_pct + 10.0, post_pct))
-    elif match_scope != "exact":
+    elif match_scope in ("global", "regime"):
         post_pct = max(raw_pct - 10.0, min(raw_pct + 10.0, post_pct))
+    elif match_scope in ("regime_side", "side"):
+        # Direction-specific shrinkage: allow stronger dampening when a direction (e.g. long) is persistently losing.
+        post_pct = max(raw_pct - 12.0, min(raw_pct + 10.0, post_pct))
     elif total < 8.0:
         post_pct = max(raw_pct - 12.0, min(raw_pct + 12.0, post_pct))
     # 防止弱回退或小样本校准将已达入场线的试探信号打穿门槛形成 0 开单死锁（仍允许降档缩仓）。
@@ -210,7 +247,7 @@ def calibrate_confidence(
         min_entry_floor is not None
         and float(min_entry_floor) > 0.0
         and raw_clamped >= float(min_entry_floor)
-        and (match_scope != "exact" or total < 8.0)
+        and (match_scope not in ("exact", "side", "regime_side") or total < 8.0)
     ):
         post_pct = max(post_pct, float(min_entry_floor))
     calibrated = max(35.0, min(95.0, post_pct))

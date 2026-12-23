@@ -72,9 +72,9 @@ def test_sandbox_managed_exit_is_chop_and_immediate_same_bar_floor_exit():
     pos = adapter.positions()[0]
     assert pos["is_chop"] is True
 
-    # In CHOP, Tier-1 breakeven activates at 0.85R = 8.5 (price >= 108.5).
-    # Bar spikes to high=109.0 (activating Tier-1 BE at 100.3) and closes back at 100.1 (<= 100.3) -> SAME-BAR FLOOR_EXIT!
-    adapter.step({"BTC": {"ts": 1_700_000_900_000, "open": 100.0, "high": 109.0, "low": 99.5, "close": 100.1}})
+    # In CHOP, Tier-1 breakeven activates at 1.10R = 11.0 (price >= 111.0).
+    # Bar spikes to high=112.0 (activating Tier-1 BE at 101.5) and closes back at 100.1 (<= 101.5) -> SAME-BAR FLOOR_EXIT!
+    adapter.step({"BTC": {"ts": 1_700_000_900_000, "open": 100.0, "high": 112.0, "low": 99.5, "close": 100.1}})
     assert adapter.positions() == []
     closed = [t for t in adapter._trades if t.get("exit_reason") == "FLOOR_EXIT"]
     assert len(closed) == 1

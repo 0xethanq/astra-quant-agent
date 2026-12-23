@@ -140,13 +140,13 @@ class CooldownAndRoutingGatesTests(unittest.TestCase):
     def test_resolve_effective_order_mode_tighter_thresholds_and_spread_guard(self):
         self.assertEqual(
             brackets.resolve_effective_order_mode(
-                "smart", planned_px=99.70, market_px=100.0, is_long=True, confidence=75.0
+                "smart", planned_px=99.50, market_px=100.0, is_long=True, confidence=68.0
             ),
             "limit",
         )
         self.assertEqual(
             brackets.resolve_effective_order_mode(
-                "smart", planned_px=99.85, market_px=100.0, is_long=True, confidence=75.0
+                "smart", planned_px=99.85, market_px=100.0, is_long=True, confidence=68.0
             ),
             "market",
         )

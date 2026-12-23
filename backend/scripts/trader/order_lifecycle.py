@@ -395,6 +395,24 @@ def cancel_expired_or_drifted_limit_orders(
             age_m = int((now_ms - c_time) / 60_000.0)
             reason = f"限价挂单超时未成交({age_m}m>{ttl_min:g}m)"
 
+        if not reason and plan.get("playbook") != RANGE_PLAYBOOK:
+            try:
+                _ord_px_chk = float(order.get("px") or 0.0)
+                _cur_px_chk = float(f.get("price") or 0.0)
+                _sl_chk = float(plan.get("stop_loss") or 0.0)
+                _tp_chk = float(plan.get("take_profit") or 0.0)
+            except (TypeError, ValueError):
+                _ord_px_chk, _cur_px_chk, _sl_chk, _tp_chk = 0.0, 0.0, 0.0, 0.0
+            if _ord_px_chk > 0 and _cur_px_chk > 0:
+                _is_buy_ord = side == "buy"
+                if _sl_chk > 0 and ((_is_buy_ord and _cur_px_chk <= _sl_chk) or (not _is_buy_ord and _cur_px_chk >= _sl_chk)):
+                    reason = "限价挂单未成交前现价已击穿计划止损位"
+                elif _tp_chk > 0:
+                    _tp_span = (_tp_chk - _ord_px_chk) if _is_buy_ord else (_ord_px_chk - _tp_chk)
+                    _cur_adv = (_cur_px_chk - _ord_px_chk) if _is_buy_ord else (_ord_px_chk - _cur_px_chk)
+                    if _tp_span > 0 and _cur_adv >= 0.75 * _tp_span:
+                        reason = "限价挂单踏空且行情已完成75%目标涨幅"
+
         if not reason and drift_mult > 0:
             try:
                 order_px = float(order.get("px") or 0.0)
@@ -407,7 +425,7 @@ def cancel_expired_or_drifted_limit_orders(
                 _amended_ok = False
                 try:
                     from astra_backend.config import env_bool, env_int
-                    if env_bool("ASTRA_SMART_AMEND_ENABLED", False) and callable(getattr(okx_rest, "amend_order", None)):
+                    if env_bool("ASTRA_SMART_AMEND_ENABLED", True) and callable(getattr(okx_rest, "amend_order", None)):
                         from astra_backend.execution.smart_amend import evaluate_smart_amend_candidate
                         from scripts.trader.brackets import instrument_price_tick
 

@@ -27,12 +27,12 @@ def test_balanced_is_editable_and_audits_clean(balanced, monkeypatch):
 def test_preview_and_candidate_use_same_thresholds_and_caps(balanced):
     rows = confidence_tier_plan(balanced)
     assert [r["leverage_range"] for r in rows] == [[2, 4], [5, 5], [7, 8]]
-    assert [r["max_hold_hours"] for r in rows] == [4.8, 8.0, 12.0]
-    assert not apply_confidence_tier({"confidence": 54.99}, values=balanced)
+    assert [r["max_hold_hours"] for r in rows] == [6.8, 8.0, 12.0]
+    assert not apply_confidence_tier({"confidence": 61.99}, values=balanced)
     for score, tier, lev, weight, style in (
-        (55, "low", 4, 0.45, "post_only_maker"),
-        (65, "mid", 5, 0.725, "pullback_limit"),
-        (75, "high", 7, 1.0, "market_ioc"),
+        (62, "low", 4, 0.45, "pullback_limit"),
+        (70, "mid", 5, 0.725, "pullback_limit"),
+        (78, "high", 7, 1.0, "market_ioc"),
     ):
         result = apply_confidence_tier(
             {"confidence": 95, "calibrated_confidence": score, "leverage": 10, "execution_style": "market_ioc"},
@@ -48,7 +48,7 @@ def test_preview_and_candidate_use_same_thresholds_and_caps(balanced):
 
 def test_portfolio_applies_maker_style_before_cost_checks(balanced):
     decision = {
-        "action": "BUY_LONG", "confidence": 60, "playbook": "trend_continuation",
+        "action": "BUY_LONG", "confidence": 64, "playbook": "trend_continuation",
         "execution_style": "market_ioc", "leverage": 5, "entry_price": 100,
         "stop_loss_price": 99, "take_profit_price": 102,
     }
@@ -58,7 +58,7 @@ def test_portfolio_applies_maker_style_before_cost_checks(balanced):
     assert not errors
     resolved = out["decisions"]["BTC-USDT-SWAP"]
     assert resolved["action"] == "BUY_LONG"
-    assert resolved["execution_style"] == "post_only_maker"
+    assert resolved["execution_style"] == "pullback_limit"
     assert resolved["leverage"] == 4
     assert resolved["risk_weight_r"] == 0.45
 
@@ -68,7 +68,7 @@ def test_agent_proposal_shows_order_mode_and_shared_preview(monkeypatch):
     monkeypatch.setattr("astra_backend.config.settings.order_mode", "limit")
     proposal = _propose_risk_update({"suite_id": "balanced"})
     assert any(row["field"] == "ASTRA_ORDER_MODE" and row["after"] == "smart" for row in proposal["diff"])
-    assert any("0.45R" in warning and "4.8h" in warning for warning in proposal["warnings"])
+    assert any("0.45R" in warning and "6.8h" in warning for warning in proposal["warnings"])
     assert not proposal["high_risk"]
 
 

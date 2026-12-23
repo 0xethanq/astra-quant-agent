@@ -273,6 +273,21 @@ def apply_phase2b_entry_risk_controls_impl(
     if skip_counter_4h:
         counter_4h = False
         macro_counter, macro_reason = False, ""
+        # Even when llm_decides is explicitly opted in, enforce macro guard when BOTH BTC and ETH 4H
+        # are simultaneously opposing an altcoin entry to prevent synchronized altcoin wipeouts.
+        if not is_dual_engine and macro_counter_enabled and all_factors:
+            _cand_base = canonical_base(str((f or {}).get("instId") or ""))
+            if _cand_base not in ("BTC", "ETH"):
+                _leader_biases: Dict[str, str] = {}
+                for _row in all_factors:
+                    if isinstance(_row, dict):
+                        _rb = canonical_base(str(_row.get("instId") or ""))
+                        if _rb in ("BTC", "ETH"):
+                            _leader_biases[_rb] = factor_4h_bias(_row)
+                if is_long and _leader_biases.get("BTC") == "bear" and _leader_biases.get("ETH") == "bear":
+                    macro_counter, macro_reason = True, "大盘BTC与ETH双双处于4H空头压制"
+                elif (not is_long) and _leader_biases.get("BTC") == "bull" and _leader_biases.get("ETH") == "bull":
+                    macro_counter, macro_reason = True, "大盘BTC与ETH双双处于4H多头格局"
     else:
         counter_4h = is_counter_4h(is_long, f)
         macro_counter, macro_reason = is_macro_leader_counter_trend(

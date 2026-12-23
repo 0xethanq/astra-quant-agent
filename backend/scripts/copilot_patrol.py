@@ -71,6 +71,131 @@ def load_latest_patrol(data_dir: Optional[Path] = None) -> Optional[Dict[str, An
         return None
 
 
+def _evaluate_execution_quality(data_dir: Path) -> Dict[str, Any]:
+    """Strictly read-only diagnostic for entry cancel/adverse-selection, sizing skew, and exit bleed."""
+    out: Dict[str, Any] = {
+        "entry_intents_checked": 0,
+        "entry_cancel_rate_pct": None,
+        "loser_to_winner_risk_ratio": None,
+        "ai_close_loss_count": 0,
+        "ai_close_win_rate_pct": None,
+        "counter_trend_loss_usdt": 0.0,
+        "alerts": [],
+    }
+    # 1. Inspect recent entry order_intents cancel rate from astra_trace.db (read-only)
+    trace_db = data_dir / "astra_trace.db"
+    if trace_db.is_file():
+        try:
+            import sqlite3
+            conn = sqlite3.connect(f"file:{trace_db}?mode=ro", uri=True)
+            try:
+                rows = conn.execute(
+                    "SELECT state FROM order_intents WHERE intent_kind = 'entry' "
+                    "AND state IN ('filled', 'canceled') ORDER BY created_ms DESC LIMIT 30"
+                ).fetchall()
+            finally:
+                conn.close()
+            if len(rows) >= 12:
+                canceled = sum(1 for (st,) in rows if st == "canceled")
+                cancel_rate = round(canceled / len(rows) * 100.0, 1)
+                out["entry_intents_checked"] = len(rows)
+                out["entry_cancel_rate_pct"] = cancel_rate
+                if cancel_rate > 45.0:
+                    out["alerts"].append({
+                        "severity": "warning",
+                        "category": "execution_quality",
+                        "title": "被动入场撤单率偏高（存在逆向选择风险）",
+                        "detail": f"近 {len(rows)} 笔入场委托撤单率达 {cancel_rate:.1f}%（阈值 45%），建议检查限价路由与 TTL 配置",
+                        "penalty": 12,
+                    })
+        except Exception as exc:
+            _logger.debug("Skipped trace execution quality check: %s", exc)
+
+    # 2. Inspect recent closed trades from trading_ledger.json for sizing skew & exit bleed
+    ledger_path = data_dir / "trading_ledger.json"
+    if ledger_path.is_file():
+        try:
+            raw = json.loads(ledger_path.read_text(encoding="utf-8"))
+            closed = [r for r in raw if isinstance(r, dict) and str(r.get("status") or "").lower() == "closed"][:30] if isinstance(raw, list) else []
+            if len(closed) >= 10:
+                import statistics
+
+                def _sf(v: Any) -> float:
+                    try:
+                        return float(v or 0.0)
+                    except (TypeError, ValueError):
+                        return 0.0
+
+                win_risks: List[float] = []
+                loss_risks: List[float] = []
+                ai_wins = 0
+                ai_total = 0
+                ct_net = 0.0
+                ct_count = 0
+                for r in closed:
+                    net = _sf(r.get("net_pnl") if r.get("net_pnl") is not None else r.get("pnl"))
+                    op = _sf(r.get("open_px") or r.get("entry_px"))
+                    cp = _sf(r.get("close_px"))
+                    gp = abs(_sf(r.get("gross_pnl")))
+                    sl = _sf(r.get("initial_stop_px"))
+                    notional = gp / (abs(cp - op) / op) if (op > 0 and cp > 0 and abs(cp - op) / op > 0.001 and gp > 0) else 0.0
+                    plan_risk = notional * abs(op - sl) / op if (notional > 0 and op > 0 and sl > 0) else _sf(r.get("margin"))
+                    if plan_risk > 0:
+                        if net > 0:
+                            win_risks.append(plan_risk)
+                        elif net < 0:
+                            loss_risks.append(plan_risk)
+                    if str(r.get("exit_cause") or "").lower() == "ai_close":
+                        ai_total += 1
+                        if net > 0:
+                            ai_wins += 1
+                    reg = str(r.get("market_regime") or "").upper()
+                    side = str(r.get("side_code") or r.get("side") or "").lower()
+                    is_ct = ("BEAR" in reg and side in ("long", "多")) or ("BULL" in reg and side in ("short", "空"))
+                    if is_ct:
+                        ct_count += 1
+                        ct_net += net
+
+                if len(win_risks) >= 5 and len(loss_risks) >= 5:
+                    w_med = statistics.median(win_risks)
+                    l_med = statistics.median(loss_risks)
+                    if w_med > 0:
+                        ratio = round(l_med / w_med, 2)
+                        out["loser_to_winner_risk_ratio"] = ratio
+                        if ratio > 1.35:
+                            out["alerts"].append({
+                                "severity": "warning",
+                                "category": "sizing_skew",
+                                "title": "亏损单风险敞口显著大于盈利单",
+                                "detail": f"近 {len(closed)} 笔闭单中，亏损单风险中位数为盈利单的 {ratio:.2f} 倍（阈值 1.35x）",
+                                "penalty": 10,
+                            })
+                if ai_total >= 5:
+                    ai_wr = round(ai_wins / ai_total * 100.0, 1)
+                    out["ai_close_loss_count"] = ai_total - ai_wins
+                    out["ai_close_win_rate_pct"] = ai_wr
+                    if ai_wr < 25.0:
+                        out["alerts"].append({
+                            "severity": "warning",
+                            "category": "trade_quality",
+                            "title": "AI 主动平仓胜率异常偏低",
+                            "detail": f"近 {len(closed)} 笔闭单中 ai_close 共 {ai_total} 笔，胜率仅 {ai_wr:.1f}%",
+                            "penalty": 10,
+                        })
+                out["counter_trend_loss_usdt"] = round(ct_net, 2)
+                if ct_count >= 5 and ct_net < -50.0:
+                    out["alerts"].append({
+                        "severity": "warning",
+                        "category": "trade_quality",
+                        "title": "逆 4H 趋势交易持续失血",
+                        "detail": f"近 {len(closed)} 笔闭单中逆势单共 {ct_count} 笔，累计净亏 {ct_net:+.2f}U",
+                        "penalty": 10,
+                    })
+        except Exception as exc:
+            _logger.debug("Skipped ledger execution quality check: %s", exc)
+    return out
+
+
 def _safe_call(fn: Callable[[], Any], fallback: Any) -> Any:
     try:
         return fn()
@@ -179,6 +304,10 @@ def run_copilot_patrol(
         c_map.get("graduation") or (lambda: evaluate_feature_graduation(data_dir=out_dir, run_golden=False, now_ts=ts)),
         {"summary": {}, "features": []},
     )
+    execution_quality = _safe_call(
+        c_map.get("execution_quality") or (lambda: _evaluate_execution_quality(out_dir)),
+        {"alerts": []},
+    )
 
     findings: List[Dict[str, str]] = []
     penalty = 0
@@ -213,6 +342,17 @@ def run_copilot_patrol(
             "title": "实盘与回放一致性漂移",
             "detail": f"漂移告警 {parity.get('drift_alerts_count')} 项，一致率 {parity.get('intent_match_rate_pct', '--')}%",
         })
+
+    for eq_alert in execution_quality.get("alerts") or []:
+        if isinstance(eq_alert, dict):
+            sev = str(eq_alert.get("severity") or "warning")
+            penalty += int(eq_alert.get("penalty") or 10)
+            findings.append({
+                "severity": sev,
+                "category": str(eq_alert.get("category") or "execution_quality"),
+                "title": str(eq_alert.get("title") or "交易执行质量预警"),
+                "detail": str(eq_alert.get("detail") or ""),
+            })
 
     ready_features = [f["key"] for f in (graduation.get("features") or []) if isinstance(f, dict) and f.get("status") == "ready"]
     if ready_features:
@@ -291,6 +431,14 @@ def run_copilot_patrol(
                 "drift_alerts_count": parity.get("drift_alerts_count", 0),
             },
             "graduation": graduation.get("summary") or {},
+            "execution_quality": {
+                "entry_intents_checked": execution_quality.get("entry_intents_checked", 0),
+                "entry_cancel_rate_pct": execution_quality.get("entry_cancel_rate_pct"),
+                "loser_to_winner_risk_ratio": execution_quality.get("loser_to_winner_risk_ratio"),
+                "ai_close_win_rate_pct": execution_quality.get("ai_close_win_rate_pct"),
+                "counter_trend_loss_usdt": execution_quality.get("counter_trend_loss_usdt", 0.0),
+                "alerts_count": len(execution_quality.get("alerts") or []),
+            },
         },
     }
 

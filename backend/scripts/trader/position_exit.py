@@ -35,6 +35,7 @@ def _sync_stop_with_tracker(
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.math_utils import safe_float
+from scripts.trader.cloud_protection import sync_verified_protection_trace
 from scripts.trader.managed_exit_kernel import evaluate_managed_exit_step
 from scripts.trader.scenario_exit import fixed_range_exit, scenario_exit_reason
 from scripts.trader.holding_health import holding_health
@@ -530,6 +531,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         return True, "保护失效安全退出"
     t["protectionVerifyFailures"] = 0
     t["cloudProtection"] = {"verifiedAt": timestamp_full, "detail": protection_detail}
+    sync_verified_protection_trace(t, inst_id)
     if _reconcile_stop and "trailing stop read-back pending" in protection_detail:
         executed_actions.append(f"[{name}] 云端移动止损尚未确认，将继续对账: {hard_stop_px:g}")
 

@@ -124,6 +124,8 @@ def resolve_execution_brackets(
         raw_order_mode = configured_mode
 
     smart_conf = float(venue_ctx.get("confidence", 0.0) or 0.0) if isinstance(venue_ctx, dict) else 0.0
+    _smart_atr = float(venue_ctx.get("atr") or 0.0) if isinstance(venue_ctx, dict) else 0.0
+    _smart_atr_pct = (_smart_atr / anchor_last) if (_smart_atr > 0 and anchor_last > 0) else 0.0
     order_mode = _brackets.resolve_effective_order_mode(
         raw_order_mode,
         planned_px=effective_px,
@@ -131,6 +133,7 @@ def resolve_execution_brackets(
         is_long=(pos_side == "long"),
         confidence=smart_conf,
         spread_pct=exec_spread_pct,
+        atr_pct=_smart_atr_pct,
     )
 
     if order_mode == "market":

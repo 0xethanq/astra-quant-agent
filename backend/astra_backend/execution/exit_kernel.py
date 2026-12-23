@@ -245,6 +245,8 @@ def validate_ai_pm_instruction(
             return AiPmGuardResult(False, f"close_confidence_below_{min_close_conf:g}")
         if r_den > 0 and min_profit_r > 0 and 0.0 < cur_r < min_profit_r and conf < emergency_conf and not verified_risk:
             return AiPmGuardResult(False, "below_min_profit_r_for_ai_tp")
+        if r_den > 0 and -0.75 < cur_r < 0.0 and not (invalidation_triggered and verified_risk) and conf < emergency_conf:
+            return AiPmGuardResult(False, "unverified_loss_close_blocked")
         if min_hold_minutes > 0 and held_minutes is not None and 0.0 <= held_minutes < min_hold_minutes and conf < emergency_conf and cur_r > -0.6:
             return AiPmGuardResult(False, "below_min_hold_minutes")
         return AiPmGuardResult(True, "ok")

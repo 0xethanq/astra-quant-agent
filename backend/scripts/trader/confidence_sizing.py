@@ -8,7 +8,7 @@ from typing import Any, Mapping
 from scripts import risk_constants as rc
 from astra_backend.math_utils import safe_float
 
-TIME_MULTIPLIERS = {"low": 0.60, "mid": 1.0, "high": 1.50}
+TIME_MULTIPLIERS = {"low": 0.85, "mid": 1.0, "high": 1.50}
 CHOP_TIME_MULTIPLIER = 0.75
 CHOP_REGIMES = {"CHOP", "CHOP_RANGE", "CHOP_MEAN_REVERSION"}
 
@@ -64,7 +64,7 @@ def confidence_tier_plan(
             "execution_bias": execution,
         }
         for tier, lower, upper, leverage, weight, execution in (
-            ("low", c_min, c_mid, (effective_minimum, level(0.25)), risk, "post_only_maker"),
+            ("low", c_min, c_mid, (effective_minimum, level(0.25)), risk, "pullback_limit"),
             ("mid", c_mid, c_high, (level(0.50), level(0.50)), (risk + 1.0) / 2, "pullback_limit"),
             ("high", c_high, 100.0, (level(0.75), cap), 1.0, "smart"),
         )
@@ -87,9 +87,13 @@ def apply_confidence_tier(
     requested_leverage = safe_float(decision.get("requested_leverage", decision.get("leverage")))
     leverage = min(hi, max(lo, math.floor(requested_leverage or lo)))
     style = str(decision.get("requested_execution_style", decision.get("execution_style")) or "")
-    if decision.get("playbook") == "wide_range_repricing" or selected["tier"] == "low":
+    if decision.get("playbook") == "wide_range_repricing":
         style = "post_only_maker"
-    elif selected["tier"] == "mid" or style not in ("post_only_maker", "market_ioc"):
+    elif selected["tier"] in ("low", "mid"):
+        # Allow smart IOC/pullback hybrid routing instead of locking non-range entries to post_only_maker
+        # (which caused severe adverse selection on filled-vs-canceled trend/breakout intents).
+        style = "pullback_limit"
+    elif style not in ("post_only_maker", "pullback_limit", "market_ioc"):
         style = "pullback_limit"
     return {
         "confidence_tier": selected["tier"],

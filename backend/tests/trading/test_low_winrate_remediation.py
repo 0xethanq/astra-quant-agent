@@ -23,7 +23,7 @@ from scripts.trader.pyramiding import pyramiding_gate  # noqa: E402
 
 class Phase0To3RemediationTests(unittest.TestCase):
     def test_risk_constants_and_budget_text_disclose_correlated_cap(self):
-        self.assertEqual(risk_constants.DEFAULTS["ASTRA_MAX_CORRELATED_RISK_R"], 2.4)
+        self.assertEqual(risk_constants.DEFAULTS["ASTRA_MAX_CORRELATED_RISK_R"], 1.5)
         self.assertEqual(risk_constants.DEFAULTS["ASTRA_MAX_SCALE_IN_COUNT"], 1)
         self.assertEqual(risk_constants.DEFAULTS["ASTRA_TIME_STOP_HOURS"], 0.0)
         self.assertEqual(risk_constants.DEFAULTS["ASTRA_STOP_COOLDOWN_MINUTES"], 60)

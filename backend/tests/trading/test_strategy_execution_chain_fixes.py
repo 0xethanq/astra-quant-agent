@@ -820,9 +820,9 @@ def test_adopt_existing_migrates_legacy_chandelier_tracker_and_classifies_failed
         },
     }
     real_pos = {
-        "XRP-USDT-SWAP": {"posSide": "short", "pos": "34", "avgPx": "0.7949", "markPx": "0.7960", "upl": "-0.37"},
+        "XRP-USDT-SWAP": {"posSide": "short", "pos": "34", "avgPx": "0.7949", "markPx": "0.7850", "upl": "3.40"},
         "BNB-USDT-SWAP": {"posSide": "short", "pos": "10", "avgPx": "450.0", "markPx": "445.0", "upl": "5.0"},
-        "ETH-USDT-SWAP": {"posSide": "short", "pos": "11", "avgPx": "1447.9", "markPx": "1450.0", "upl": "-2.0"},
+        "ETH-USDT-SWAP": {"posSide": "short", "pos": "11", "avgPx": "1447.9", "markPx": "1410.0", "upl": "41.0"},
     }
     closed_symbols: list[str] = []
 

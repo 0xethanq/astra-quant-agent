@@ -560,7 +560,7 @@ def migrate_active_llm_strategy(account: str, *, expected: str, actor: str) -> d
             mode=ONLINE_STRATEGY_MODE,
             schema_version=ONLINE_STRATEGY_MODE,
             parent_version_id=expected,
-            counter_4h_policy=source.get("counter_4h_policy") or "llm_decides",
+            counter_4h_policy=source.get("counter_4h_policy") or "strict_4h",
             position_handoff="isolate_legacy",
         )
         OnlineStrategyDraft.model_validate({k: spec[k] for k in OnlineStrategyDraft.model_fields if k in spec})
