@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict
 
 from astra_backend.config import ROOT, env_float, env_str
+from astra_backend.editions import DEFAULT_COMMUNITY_HUB_URL, get_edition
 from astra_backend.llm.util import _atomic_write_json
 from astra_backend.version import get_version
 
@@ -30,7 +31,7 @@ DEFAULT_PLAZA_SETTINGS: Dict[str, Any] = {
     "show_balance": False,
     "show_model": True,
     "show_strategy_params": True,
-    "plaza_hub_url": "https://hub.astraquant.tech",
+    "plaza_hub_url": DEFAULT_COMMUNITY_HUB_URL,
     "updated_at": "",
 }
 
@@ -149,9 +150,12 @@ def assemble_plaza_public_profile() -> Dict[str, Any]:
             cache_data = {}
 
     # 1. Node Info
+    edition = get_edition()
     node_info = {
         "nickname": settings.get("nickname") or "0xEthan",
         "system_version": get_version(),
+        "edition": edition.venue,
+        "api_label": edition.api_label,
         "is_live": True,
         "environment": "live",
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -193,14 +197,16 @@ def assemble_plaza_public_profile() -> Dict[str, Any]:
                 c_cfg = {}
 
         advisors = []
-        for k, v in (c_cfg.get("advisors") or {}).items():
-            if isinstance(v, dict):
-                advisors.append({
-                    "id": k,
-                    "name": v.get("name", k),
-                    "role": v.get("role", ""),
-                    "model": v.get("model_name", v.get("model", "")),
-                })
+        raw_seats = c_cfg.get("roles") or c_cfg.get("advisors") or {}
+        if isinstance(raw_seats, dict):
+            for k, v in raw_seats.items():
+                if isinstance(v, dict):
+                    advisors.append({
+                        "id": k,
+                        "name": v.get("name", k),
+                        "role": v.get("role_title") or v.get("role", ""),
+                        "model": v.get("model_name") or v.get("model_id") or v.get("model", ""),
+                    })
 
         model_block.update({
             "primary_model": llm_rt.get("model", env_str("LLM_MODEL", "unknown")),
@@ -233,12 +239,29 @@ def assemble_plaza_public_profile() -> Dict[str, Any]:
             "daily_loss_equity_ratio": env_float("ASTRA_DAILY_LOSS_EQUITY_RATIO", 0.10),
         }
 
+        astra_pkg: Dict[str, Any] | None = None
+        try:
+            from astra_backend.strategy_hub.exporter import export_strategy_version
+            from astra_backend.strategy_workbench import account_key, online_strategy
+
+            active_ver = online_strategy(account_key())
+            if active_ver and active_ver.get("id"):
+                astra_pkg = export_strategy_version(
+                    str(active_ver["id"]),
+                    include_prompt=True,
+                    include_advisory_risk=False,
+                    venues=[edition.venue],
+                )
+        except Exception as exc:
+            _logger.debug("Skipped active strategy .astra export in plaza profile: %s", exc)
+
         strategy_block.update({
             "strategy_id": prof_id,
             "strategy_name": (profile_data or {}).get("name", "AstraQuant 实盘方案"),
             "description": (profile_data or {}).get("description", "AstraQuant AI 实盘量化策略"),
             "risk_settings": risk_settings,
             "prompt_profile": profile_data or {},
+            "astra_package": astra_pkg,
         })
 
     result = {

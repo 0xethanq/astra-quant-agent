@@ -29,6 +29,8 @@ export interface EditionState {
   repo_url: string;
   tradeskill_url: string;
   docs_guide_url: string;
+  community_url: string;
+  forum_url: string;
   rebates_url: string;
   strict_promo_mode: boolean;
   broker_code_configured: boolean;
@@ -55,6 +57,8 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     repo_url: 'https://github.com/0xethanq/astra-quant-agent',
     tradeskill_url: 'https://tradeskill.si/exchanges/okx.html',
     docs_guide_url: 'https://tradeskill.si/guides/astraquant-v9-ai-assistant-and-control-plane-guide.html',
+    community_url: 'https://community.astraquant.top',
+    forum_url: 'https://forum.astraquant.top',
     rebates_url: 'https://tradeskill.si/rebates.html?venue=okx',
     strict_promo_mode: false,
     broker_code_configured: true,
@@ -78,6 +82,8 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     repo_url: 'https://github.com/0xethanq/astra-quant-gate',
     tradeskill_url: 'https://tradeskill.si/exchanges/gate.html',
     docs_guide_url: 'https://tradeskill.si/guides/astraquant-247-gate-ai-trading-bot.html',
+    community_url: 'https://community.astraquant.top',
+    forum_url: 'https://forum.astraquant.top',
     rebates_url: 'https://tradeskill.si/rebates.html?venue=gate',
     strict_promo_mode: false,
     broker_code_configured: false,
@@ -101,6 +107,8 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     repo_url: 'https://github.com/0xethanq/astra-quant-binance',
     tradeskill_url: 'https://tradeskill.si/exchanges/binance.html',
     docs_guide_url: 'https://tradeskill.si/guides/astraquant-247-binance-ai-trading-bot.html',
+    community_url: 'https://community.astraquant.top',
+    forum_url: 'https://forum.astraquant.top',
     rebates_url: 'https://tradeskill.si/rebates.html?venue=binance',
     strict_promo_mode: false,
     broker_code_configured: false,
@@ -165,8 +173,16 @@ function applyEditionPayload(payload: Partial<EditionState> | null | undefined) 
   if (typeof payload.repo_url === 'string' && payload.repo_url) editionState.repo_url = payload.repo_url;
   if (typeof payload.tradeskill_url === 'string' && payload.tradeskill_url) editionState.tradeskill_url = payload.tradeskill_url;
   if (typeof payload.docs_guide_url === 'string' && payload.docs_guide_url) editionState.docs_guide_url = payload.docs_guide_url;
+  if (typeof payload.community_url === 'string') editionState.community_url = payload.community_url;
+  if (typeof payload.forum_url === 'string') editionState.forum_url = payload.forum_url;
   if (typeof payload.rebates_url === 'string') editionState.rebates_url = payload.rebates_url;
-  if (typeof payload.strict_promo_mode === 'boolean') editionState.strict_promo_mode = payload.strict_promo_mode;
+  if (typeof payload.strict_promo_mode === 'boolean') {
+    editionState.strict_promo_mode = payload.strict_promo_mode;
+    if (payload.strict_promo_mode) {
+      editionState.community_url = '';
+      editionState.forum_url = '';
+    }
+  }
   if (typeof payload.broker_code_configured === 'boolean') editionState.broker_code_configured = payload.broker_code_configured;
   const analyticsFlag = Boolean(payload.official_analytics_enabled);
   const rawToken = typeof payload.cf_analytics_token === 'string' ? payload.cf_analytics_token.trim().toLowerCase() : '';

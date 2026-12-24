@@ -57,6 +57,7 @@ from astra_backend.routers import (  # noqa: E402
     llm_router,
     memory_router,
     risk_router,
+    strategy_hub_router,
     strategy_router,
     system_router,
 )
@@ -217,6 +218,7 @@ app.include_router(system_router)
 app.include_router(exchanges_router)
 app.include_router(risk_router)
 app.include_router(strategy_router)
+app.include_router(strategy_hub_router)
 app.include_router(llm_router)
 app.include_router(gateway_router)
 app.include_router(agent_router)

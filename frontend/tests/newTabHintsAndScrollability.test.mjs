@@ -81,7 +81,8 @@ test('所有 target="_blank" 外链必须提供「新标签页打开」提示', 
   //   34 → 37：公开引导条的 GitHub，页脚的 GitHub 和 Releases。
   //   37 → 35：移除公开页脚 PublicFooter（-2 处：Releases 与 GitHub ★ 外链）。
   //   35 → 33：精简 TopBar 重复外链（-2 处：TradeSkill 与 GitHub，统一收进 EditionSwitcher / SettingsPopover）。
-  assert.equal(total, 33, `target="_blank" 外链数量变化（期望 33，实得 ${total}），请复核本闸覆盖范围`);
+  //   33 → 35：StrategyCenterPage 与 StrategyPackageExportModal 新增策略广场社区外链（+2 处，均带 aria-hidden 图标与 opensInNewTab 读屏提示）。
+  assert.equal(total, 35, `target="_blank" 外链数量变化（期望 35，实得 ${total}），请复核本闸覆盖范围`);
   assert.deepEqual(bad, [], `以下外链静默开新标签，读屏用户事前无从得知：\n  ${bad.join('\n  ')}`);
 });
 

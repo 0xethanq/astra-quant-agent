@@ -32,6 +32,21 @@ export interface StrategyVersion {
   prompt_profile_id?: string | null;
   model_mode?: 'follow_active' | 'pinned';
   model_binding?: { model?: string; provider_id?: string; api_format?: string };
+  rules?: {
+    long: { feature: string; op: '>' | '>=' | '<' | '<='; value: string | number }[];
+    short: { feature: string; op: '>' | '>=' | '<' | '<='; value: string | number }[];
+    stop_atr: number;
+    trail_atr: number;
+  } | null;
+  source_meta?: {
+    origin?: string;
+    package_id?: string;
+    package_version?: string;
+    author?: string;
+    author_name?: string;
+    canonical_sha256?: string;
+    imported_at?: string;
+  } | null;
   read_only_benchmark?: boolean;
   created_at?: string;
 }

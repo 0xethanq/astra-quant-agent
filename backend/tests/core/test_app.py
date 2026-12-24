@@ -687,7 +687,7 @@ class AppWiringTests(unittest.TestCase):
         `_IncludedRouter` 包装（`path=None`），真正的路由路径要经 `app.openapi()` 才摊开。
         所以这里两件事都验：包装数=11，且每个 router 的代表性路径确实生效。"""
         included = [r for r in A.app.routes if type(r).__name__ == "_IncludedRouter"]
-        self.assertEqual(len(included), 11, "11 个 APIRouter 必须都挂上")
+        self.assertEqual(len(included), 12, "12 个 APIRouter 必须都挂上")
         paths = _openapi_paths()
         for path in ("/api/v1/health",            # system_router
                      "/api/v1/healthz",           # system_router
@@ -697,6 +697,7 @@ class AppWiringTests(unittest.TestCase):
                      "/api/v1/account/positions",  # exchanges_router
                      "/api/v1/admin/risk",        # risk_router
                      "/api/v1/admin/strategy-workbench",  # strategy_router
+                     "/api/v1/admin/strategy-hub/capabilities",  # strategy_hub_router
                      "/api/v1/admin/llm/models",  # llm_router
                      "/api/v1/admin/agent/state-summary",  # agent_router
                      "/api/v1/admin/control-plane/state",  # control_plane_router

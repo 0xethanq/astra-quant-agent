@@ -13,9 +13,13 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
+from astra_backend.config import env_str
+
 ALLOWED_EDITIONS = ("okx", "gate", "binance")
 DEFAULT_EDITION = "okx"
 DEFAULT_BROKER_BENEFICIARY = "AstraQuant (0xethanq)"
+DEFAULT_COMMUNITY_HUB_URL = "https://community.astraquant.top"
+DEFAULT_COMMUNITY_FORUM_URL = "https://forum.astraquant.top"
 
 
 @dataclass(frozen=True)
@@ -189,6 +193,26 @@ def active_repo_url(values: Mapping[str, str] | None = None) -> str:
     override = (values.get("ASTRA_REPO_URL") if values is not None else os.getenv("ASTRA_REPO_URL")) or ""
     cleaned = str(override).strip().rstrip("/")
     return cleaned or edition.default_repo_url
+
+
+def active_community_hub_url(values: Mapping[str, str] | None = None) -> str:
+    override = (
+        values.get("ASTRA_COMMUNITY_HUB_URL")
+        if values is not None
+        else env_str("ASTRA_COMMUNITY_HUB_URL", DEFAULT_COMMUNITY_HUB_URL)
+    )
+    cleaned = str(override if override is not None else DEFAULT_COMMUNITY_HUB_URL).strip().rstrip("/")
+    return cleaned or DEFAULT_COMMUNITY_HUB_URL
+
+
+def active_community_forum_url(values: Mapping[str, str] | None = None) -> str:
+    override = (
+        values.get("ASTRA_COMMUNITY_FORUM_URL")
+        if values is not None
+        else env_str("ASTRA_COMMUNITY_FORUM_URL", DEFAULT_COMMUNITY_FORUM_URL)
+    )
+    cleaned = str(override if override is not None else DEFAULT_COMMUNITY_FORUM_URL).strip().rstrip("/")
+    return cleaned or DEFAULT_COMMUNITY_FORUM_URL
 
 
 def strict_promo_mode(values: Mapping[str, str] | None = None) -> bool:
@@ -399,6 +423,8 @@ def edition_public_payload(values: Mapping[str, str] | None = None) -> dict[str,
         "repo_url": active_repo_url(values),
         "tradeskill_url": edition.tradeskill_url,
         "docs_guide_url": edition.docs_guide_url,
+        "community_url": "" if strict else active_community_hub_url(values),
+        "forum_url": "" if strict else active_community_forum_url(values),
         "rebates_url": "" if strict else f"https://tradeskill.si/rebates.html?venue={edition.referral_key}",
         "strict_promo_mode": strict,
         "official_analytics_enabled": cf_enabled,

@@ -10,6 +10,9 @@ import { useToast } from '../../../composables/useToast';
 import { fmtDate, fmtDateTime } from '../../../utils/format';
 import WorkbenchDiffDrawer from './WorkbenchDiffDrawer.vue';
 import WorkbenchReplayDrawer from './WorkbenchReplayDrawer.vue';
+import FactorComposerPanel from './FactorComposerPanel.vue';
+import StrategyPackageExportModal from './StrategyPackageExportModal.vue';
+import { formatRulesSummary, type PackageKind, type StrategyRules } from './strategyHubLogic';
 import {
   buildAskAgentVersionQuery,
   extractEquitySeries,
@@ -75,6 +78,11 @@ const counter4hPolicy = ref<'llm_decides' | 'strict_4h'>('llm_decides');
 const councilEnabled = ref(false);
 const promptInstruction = ref('');
 const draftRiskOverridesInput = ref('');
+const draftRules = ref<StrategyRules | null>(null);
+const exportModalOpen = ref(false);
+const exportKind = ref<PackageKind>('strategy');
+const exportTargetId = ref('');
+const exportDefaultName = ref('');
 
 const selected = ref('');
 const compare = ref('');
@@ -179,6 +187,7 @@ function saveVersion() {
           include_range_repricing: includeRangeRepricing.value,
           allow_experimental_playbooks: allowExperimentalPlaybooks.value,
           dynamic_weight_enabled: dynamicWeightEnabled.value,
+          ...(draftRules.value ? { rules: draftRules.value } : {}),
         } : {}),
         prompt_instruction: isQp ? null : (promptInstruction.value.trim() || null),
         counter_4h_policy: counter4hPolicy.value,
@@ -195,9 +204,24 @@ function saveVersion() {
     hypothesis.value = '';
     promptInstruction.value = '';
     draftRiskOverridesInput.value = '';
+    draftRules.value = null;
     await load();
     toast.ok(t('admin.strategy.workbenchSaved'));
   });
+}
+
+function openExportModal(kind: PackageKind, id: string, displayName: string) {
+  exportKind.value = kind;
+  exportTargetId.value = id;
+  exportDefaultName.value = displayName;
+  exportModalOpen.value = true;
+}
+
+function handleApplyFactorRules(rules: StrategyRules) {
+  if (draftMode.value === 'llm_portfolio_v2') {
+    draftMode.value = 'candidate_portfolio_v3';
+  }
+  draftRules.value = rules;
 }
 
 async function activate(versionId: string) {
@@ -571,6 +595,17 @@ onUnmounted(() => {
         <button type="button" class="btn btn-ghost btn-sm" :disabled="!selected" @click="diffDrawerOpen = true">
           {{ t('admin.strategy.workbenchInspectDiff') }}
         </button>
+        <button
+          v-if="chosen && !chosen.read_only_benchmark"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          @click="openExportModal('strategy', chosen.id, chosen.name)"
+        >
+          {{ t('admin.strategy.hubExportBtn') }}
+        </button>
+        <span v-if="chosen?.source_meta?.package_id" class="badge mono">
+          {{ t('admin.strategy.hubSourceBadge', undefined, { id: chosen.source_meta.package_id, ver: chosen.source_meta.package_version || '1.0.0' }) }}
+        </span>
         <RouterLink
           v-if="selected"
           :to="{ path: '/admin/agent', query: buildAskAgentVersionQuery({ id: selected }) }"
@@ -708,6 +743,14 @@ onUnmounted(() => {
           <input v-model="councilEnabled" type="checkbox" />
           {{ t('admin.strategy.workbenchCouncilEnable') }}
         </label>
+        <div v-if="draftRules && draftMode !== 'llm_portfolio_v2'" class="workshop-actions workshop-wide">
+          <span class="badge badge-accent mono">
+            {{ t('admin.strategy.factorAttachedBanner', undefined, { summary: formatRulesSummary(draftRules) }) }}
+          </span>
+          <button type="button" class="btn btn-ghost btn-sm" @click="draftRules = null">
+            {{ t('admin.strategy.factorDetachRules') }}
+          </button>
+        </div>
         <div class="workshop-actions workshop-wide">
           <button type="submit" class="btn btn-primary" :disabled="busy || !name.trim()">
             {{ t('admin.strategy.workbenchSave') }}
@@ -715,6 +758,12 @@ onUnmounted(() => {
         </div>
       </form>
     </section>
+
+    <FactorComposerPanel
+      :isSuperadmin="isSuperadmin"
+      @apply-rules="handleApplyFactorRules"
+      @export-item="(item) => openExportModal(item.kind, item.id, item.name)"
+    />
 
     <!-- Account Risk Overrides -->
     <section v-if="accountRiskState" class="card workshop-panel">
@@ -1345,6 +1394,14 @@ onUnmounted(() => {
       :attribution="replayDrawerAttribution"
       :rawArms="replayDrawerRawArms"
       @close="replayDrawerOpen = false"
+    />
+
+    <StrategyPackageExportModal
+      :open="exportModalOpen"
+      :kind="exportKind"
+      :targetId="exportTargetId"
+      :defaultName="exportDefaultName"
+      @close="exportModalOpen = false"
     />
   </div>
 </template>

@@ -1,0 +1,362 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { ShieldCheck, Upload } from 'lucide-vue-next';
+import BaseDialog from '../../../components/base/BaseDialog.vue';
+import { useApi } from '../../../composables/useApi';
+import { useI18n } from '../../../composables/useI18n';
+import { useToast } from '../../../composables/useToast';
+import {
+  parsePackageJsonText,
+  type PackageInspectionReport,
+} from './strategyHubLogic';
+
+const props = defineProps<{
+  open: boolean;
+  isSuperadmin: boolean;
+}>();
+
+const emit = defineEmits<{
+  (e: 'close'): void;
+  (e: 'imported', result: { kind: string; imported_id: string }): void;
+}>();
+
+const { api } = useApi();
+const { t } = useI18n();
+const toast = useToast();
+
+const rawText = ref('');
+const origin = ref<'file' | 'paste'>('paste');
+const nameOverride = ref('');
+const applyAdvisoryRisk = ref(false);
+const localizeSymbols = ref(true);
+const importEmbeddedPrompt = ref(true);
+const importEmbeddedCouncil = ref(false);
+const inspecting = ref(false);
+const importing = ref(false);
+const parseError = ref('');
+const report = ref<PackageInspectionReport | null>(null);
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) {
+      parseError.value = '';
+      report.value = null;
+      nameOverride.value = '';
+      applyAdvisoryRisk.value = false;
+      localizeSymbols.value = true;
+      importEmbeddedPrompt.value = true;
+      importEmbeddedCouncil.value = false;
+    }
+  },
+);
+
+const canImport = computed(
+  () => Boolean(props.isSuperadmin && report.value?.ok && !inspecting.value && !importing.value),
+);
+
+async function onFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement | null;
+  const file = input?.files?.[0];
+  if (!file) return;
+  try {
+    rawText.value = await file.text();
+    origin.value = 'file';
+    report.value = null;
+    parseError.value = '';
+    await inspect();
+  } catch (err) {
+    parseError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    if (input) input.value = '';
+  }
+}
+
+function currentOptions() {
+  return {
+    name_override: nameOverride.value.trim(),
+    apply_advisory_risk: applyAdvisoryRisk.value,
+    localize_symbols: localizeSymbols.value,
+    import_embedded_prompt: importEmbeddedPrompt.value,
+    import_embedded_council: importEmbeddedCouncil.value,
+  };
+}
+
+async function inspect() {
+  parseError.value = '';
+  report.value = null;
+  const parsed = parsePackageJsonText(rawText.value);
+  if (!parsed.ok) {
+    parseError.value = t('admin.strategy.hubImportInvalidJson', undefined, { msg: parsed.error });
+    return;
+  }
+  inspecting.value = true;
+  try {
+    report.value = await api('/api/v1/admin/strategy-hub/inspect', {
+      method: 'POST',
+      body: JSON.stringify({
+        package: parsed.data,
+        options: currentOptions(),
+      }),
+    }) as PackageInspectionReport;
+  } catch (err) {
+    parseError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    inspecting.value = false;
+  }
+}
+
+async function confirmImport() {
+  if (!canImport.value) return;
+  const parsed = parsePackageJsonText(rawText.value);
+  if (!parsed.ok) {
+    parseError.value = t('admin.strategy.hubImportInvalidJson', undefined, { msg: parsed.error });
+    return;
+  }
+  importing.value = true;
+  try {
+    const res = await api('/api/v1/admin/strategy-hub/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        package: parsed.data,
+        options: currentOptions(),
+        origin: origin.value,
+      }),
+    }) as { kind: string; imported_id: string };
+    toast.ok(t('admin.strategy.hubImportSuccessToast'));
+    emit('imported', res);
+    emit('close');
+  } catch (err) {
+    toast.err(t('admin.strategy.actionFailed', undefined, { msg: err instanceof Error ? err.message : String(err) }));
+  } finally {
+    importing.value = false;
+  }
+}
+</script>
+
+<template>
+  <BaseDialog
+    :open="open"
+    :title="t('admin.strategy.hubImportTitle')"
+    :desc="t('admin.strategy.hubImportDesc')"
+    size="lg"
+    @close="emit('close')"
+  >
+    <div class="hub-modal-body">
+      <p v-if="!isSuperadmin" class="hub-alert is-warn">
+        {{ t('admin.strategy.hubImportReadonly') }}
+      </p>
+
+      <div class="hub-upload-row">
+        <label class="btn btn-ghost btn-sm hub-file-btn">
+          <Upload :size="14" />
+          <span>{{ t('admin.strategy.hubImportFileLabel') }}</span>
+          <input type="file" accept=".astra,.json,application/json" class="sr-only" @change="onFileSelected" />
+        </label>
+        <button type="button" class="btn btn-primary btn-sm" :disabled="inspecting || !rawText.trim()" @click="inspect">
+          <ShieldCheck :size="14" />
+          <span>{{ t('admin.strategy.hubImportInspectBtn') }}</span>
+        </button>
+      </div>
+
+      <label class="hub-field">
+        <span class="hub-label">{{ t('admin.strategy.hubImportPasteLabel') }}</span>
+        <textarea
+          v-model="rawText"
+          class="field mono"
+          rows="6"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder='{"format":"astra-package","spec_version":"1.0","kind":"strategy",...}'
+          @input="origin = 'paste'; report = null"
+        />
+      </label>
+
+      <p v-if="parseError" role="alert" class="hub-alert is-error">{{ parseError }}</p>
+
+      <template v-if="report">
+        <div class="hub-meta-grid">
+          <div class="hub-meta-cell">
+            <span class="hub-label">{{ t('admin.strategy.hubImportMetaKind') }}</span>
+            <strong class="mono">
+              {{ report.kind ? t(`admin.strategy.hubKind.${report.kind}`) : report.origin_format }}
+            </strong>
+          </div>
+          <div class="hub-meta-cell">
+            <span class="hub-label">{{ t('admin.strategy.hubImportMetaAuthor') }}</span>
+            <span>{{ report.metadata?.author?.display_name || '—' }} · {{ report.version || '1.0.0' }}</span>
+          </div>
+          <div class="hub-meta-cell">
+            <span class="hub-label">{{ t('admin.strategy.hubImportMetaVenues') }}</span>
+            <span class="mono">{{ (report.compatibility?.venues || []).join(' / ') || '—' }}</span>
+          </div>
+          <div class="hub-meta-cell">
+            <span class="hub-label">{{ t('admin.strategy.hubImportMetaHash') }}</span>
+            <span class="mono">{{ report.canonical_sha256 ? report.canonical_sha256.slice(0, 16) : '—' }}</span>
+          </div>
+        </div>
+
+        <div v-if="report.symbol_localization?.replacements > 0" class="hub-alert is-info">
+          <strong>{{ t('admin.strategy.hubImportMetaLocalized') }}:</strong>
+          {{ t('admin.strategy.hubImportLocalizedCount', undefined, { count: report.symbol_localization.replacements }) }}
+        </div>
+
+        <div v-if="report.errors.length" role="alert" class="hub-alert is-error">
+          <strong>{{ t('admin.strategy.hubImportErrorsTitle') }}</strong>
+          <ul class="hub-list">
+            <li v-for="(err, idx) in report.errors" :key="idx">{{ err }}</li>
+          </ul>
+        </div>
+
+        <div v-if="report.warnings.length" role="status" class="hub-alert is-warn">
+          <strong>{{ t('admin.strategy.hubImportWarningsTitle') }}</strong>
+          <ul class="hub-list">
+            <li v-for="(warn, idx) in report.warnings" :key="idx">{{ warn }}</li>
+          </ul>
+        </div>
+
+        <div v-if="report.risk_diff.length" class="hub-risk-box">
+          <h4 class="hub-subtitle">{{ t('admin.strategy.hubImportRiskDiffTitle') }}</h4>
+          <table class="table" :aria-label="t('admin.strategy.hubImportRiskDiffTitle')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.strategy.hubImportRiskKey') }}</th>
+                <th scope="col">{{ t('admin.strategy.hubImportRiskLocal') }}</th>
+                <th scope="col">{{ t('admin.strategy.hubImportRiskPkg') }}</th>
+                <th scope="col">{{ t('admin.strategy.hubImportRiskClamped') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in report.risk_diff" :key="row.key">
+                <td class="mono">{{ row.key }}</td>
+                <td class="mono num">{{ row.local_current ?? '—' }}</td>
+                <td class="mono num">{{ row.package_advisory }}</td>
+                <td class="mono num">
+                  {{ row.clamped_value }}
+                  <span v-if="row.exceeds_local_cap" class="badge badge-warn">
+                    {{ t('admin.strategy.hubImportRiskCappedBadge') }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="report.ok" class="hub-options">
+          <label class="hub-field">
+            <span class="hub-label">{{ t('admin.strategy.hubImportNameOverride') }}</span>
+            <input v-model="nameOverride" class="field" maxlength="80" :placeholder="report.metadata?.name || ''" />
+          </label>
+          <label class="hub-check">
+            <input v-model="localizeSymbols" type="checkbox" />
+            <span>{{ t('admin.strategy.hubImportOptLocalize') }}</span>
+          </label>
+          <label v-if="report.kind === 'strategy' && report.summary?.has_embedded_prompt" class="hub-check">
+            <input v-model="importEmbeddedPrompt" type="checkbox" />
+            <span>{{ t('admin.strategy.hubImportOptPrompt') }}</span>
+          </label>
+          <label v-if="report.kind === 'strategy' && report.summary?.has_embedded_council" class="hub-check">
+            <input v-model="importEmbeddedCouncil" type="checkbox" />
+            <span>{{ t('admin.strategy.hubImportOptCouncil') }}</span>
+          </label>
+          <label v-if="report.kind === 'strategy' && report.risk_diff.length" class="hub-check">
+            <input v-model="applyAdvisoryRisk" type="checkbox" />
+            <span>{{ t('admin.strategy.hubImportOptApplyRisk') }}</span>
+          </label>
+        </div>
+      </template>
+    </div>
+
+    <template #footer>
+      <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">
+        {{ t('common.close') }}
+      </button>
+      <button type="button" class="btn btn-primary btn-sm" :disabled="!canImport" @click="confirmImport">
+        {{ t('admin.strategy.hubImportConfirmBtn') }}
+      </button>
+    </template>
+  </BaseDialog>
+</template>
+
+<style scoped>
+.hub-modal-body {
+  display: grid;
+  gap: var(--ds-space-3);
+}
+.hub-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  align-items: center;
+}
+.hub-file-btn {
+  cursor: pointer;
+}
+.hub-field {
+  display: grid;
+  gap: var(--sp-1);
+}
+.hub-label {
+  font-size: var(--text-xs);
+  color: var(--ds-color-text-description);
+}
+.hub-subtitle {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.hub-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3);
+  border-radius: var(--r-ctl);
+  border: 1px solid var(--ds-color-border-subtle);
+  background: var(--surface-2);
+}
+.hub-meta-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-xs);
+}
+.hub-alert {
+  padding: var(--sp-3) var(--ds-space-3);
+  border-radius: var(--r-ctl);
+  font-size: var(--text-xs);
+  border: 1px solid var(--line-1);
+}
+.hub-alert.is-error {
+  border-color: var(--down-line);
+  background: var(--down-bg);
+  color: var(--down);
+}
+.hub-alert.is-warn {
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.hub-alert.is-info {
+  border-color: var(--accent-line, var(--line-1));
+  background: var(--surface-2);
+}
+.hub-list {
+  margin: var(--sp-1) 0 0;
+  padding-left: var(--ds-space-4);
+}
+.hub-risk-box {
+  overflow-x: auto;
+}
+.hub-options {
+  display: grid;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line-1);
+}
+.hub-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--text-xs);
+}
+</style>

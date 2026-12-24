@@ -1,0 +1,258 @@
+"""Strategy Hub endpoints: `.astra` v1.0 inspect/import/export and local factor library."""
+from __future__ import annotations
+
+import re
+from typing import Any, Literal
+
+from fastapi import APIRouter, Header, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from astra_backend.audit import record as audit_record
+from astra_backend.config import refresh_settings
+from astra_backend.dependencies import require_admin_header, require_superadmin
+from astra_backend.editions import ALLOWED_EDITIONS, edition_public_payload
+from astra_backend.strategy_hub import (
+    ImportOptions,
+    client_capabilities_payload,
+    delete_factor_item,
+    export_council_package,
+    export_factor_item_package,
+    export_prompt_package,
+    export_strategy_version,
+    get_builtin_features,
+    import_package,
+    inspect_package,
+    list_factor_items,
+    upsert_factor_item,
+)
+
+router = APIRouter(prefix="/api/v1/admin/strategy-hub", tags=["strategy-hub"])
+
+_SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,80}$")
+
+
+class PackageInspectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    package: dict[str, Any]
+    options: ImportOptions | None = None
+
+
+class PackageImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    package: dict[str, Any]
+    options: ImportOptions | None = None
+    origin: Literal["file", "paste", "community"] = "file"
+
+
+class PackageExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["strategy", "prompt", "factor", "factor_set", "council"]
+    target_id: str = Field(default="", max_length=80)
+    include_prompt: bool = True
+    include_council: bool = False
+    include_advisory_risk: bool = False
+    replay_job_id: str | None = Field(default=None, max_length=80)
+    venues: list[str] | None = None
+    version: str = Field(default="1.0.0", max_length=32)
+    metadata: dict[str, Any] | None = None
+
+    @field_validator("venues")
+    @classmethod
+    def _validate_venues(cls, items: list[str] | None) -> list[str] | None:
+        if items is None:
+            return None
+        cleaned: list[str] = []
+        for raw in items:
+            v = str(raw or "").strip().lower()
+            if v not in ALLOWED_EDITIONS:
+                raise ValueError(f"Unsupported venue {raw!r}; expected one of {ALLOWED_EDITIONS}")
+            if v not in cleaned:
+                cleaned.append(v)
+        return cleaned or list(ALLOWED_EDITIONS)
+
+
+class FactorItemUpsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["factor", "factor_set"]
+    item_id: str | None = Field(default=None, max_length=64)
+    payload: dict[str, Any]
+
+
+@router.get("/capabilities")
+def strategy_hub_capabilities(
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    x_astra_admin_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    refresh_settings()
+    require_admin_header(x_astra_admin_token, x_astra_session)
+    ed = edition_public_payload()
+    return {
+        **client_capabilities_payload(),
+        "community_url": ed.get("community_url") or "",
+        "forum_url": ed.get("forum_url") or "",
+        "strict_promo_mode": bool(ed.get("strict_promo_mode")),
+    }
+
+
+@router.post("/inspect")
+def strategy_hub_inspect(
+    payload: PackageInspectRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    x_astra_admin_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    refresh_settings()
+    require_admin_header(x_astra_admin_token, x_astra_session)
+    return inspect_package(payload.package, payload.options)
+
+
+@router.post("/import", status_code=201)
+def strategy_hub_import(
+    payload: PackageImportRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    refresh_settings()
+    actor = require_superadmin(x_astra_session)
+    actor_name = str(actor.get("username") or "admin") if isinstance(actor, dict) else "admin"
+    try:
+        result = import_package(
+            payload.package,
+            payload.options,
+            actor=actor_name,
+            origin=payload.origin,
+        )
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_record(
+        "strategy_hub.package.import",
+        "success",
+        {
+            "actor": actor_name,
+            "kind": result.get("kind"),
+            "imported_id": result.get("imported_id"),
+            "package_id": (result.get("source_meta") or {}).get("package_id"),
+            "origin": payload.origin,
+        },
+    )
+    return result
+
+
+@router.post("/export")
+def strategy_hub_export(
+    payload: PackageExportRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    x_astra_admin_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    refresh_settings()
+    require_admin_header(x_astra_admin_token, x_astra_session)
+    try:
+        if payload.kind == "strategy":
+            if not payload.target_id.strip():
+                raise ValueError("target_id (strategy version_id) is required")
+            pkg = export_strategy_version(
+                payload.target_id.strip(),
+                include_prompt=payload.include_prompt,
+                include_council=payload.include_council,
+                include_advisory_risk=payload.include_advisory_risk,
+                replay_job_id=payload.replay_job_id,
+                metadata_overrides=payload.metadata,
+                venues=payload.venues,
+                version_str=payload.version,
+            )
+        elif payload.kind == "prompt":
+            if not payload.target_id.strip():
+                raise ValueError("target_id (prompt profile_id) is required")
+            pkg = export_prompt_package(
+                payload.target_id.strip(),
+                metadata_overrides=payload.metadata,
+                venues=payload.venues,
+                version_str=payload.version,
+            )
+        elif payload.kind in {"factor", "factor_set"}:
+            if not payload.target_id.strip():
+                raise ValueError("target_id (factor item_id) is required")
+            pkg = export_factor_item_package(
+                payload.target_id.strip(),
+                metadata_overrides=payload.metadata,
+                venues=payload.venues,
+                version_str=payload.version,
+            )
+        else:
+            pkg = export_council_package(
+                metadata_overrides=payload.metadata,
+                venues=payload.venues,
+                version_str=payload.version,
+            )
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = 404 if "not found" in msg.lower() or "不存在" in msg else 400
+        raise HTTPException(status_code=status_code, detail=msg) from exc
+    safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(pkg.get("package_id") or "package")).strip("-")
+    filename = f"{safe_slug}-v{pkg.get('version', '1.0.0')}.astra"
+    return {"ok": True, "filename": filename, "package": pkg}
+
+
+@router.get("/factors")
+def strategy_hub_list_factors(
+    kind: Literal["factor", "factor_set"] | None = Query(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    x_astra_admin_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    refresh_settings()
+    require_admin_header(x_astra_admin_token, x_astra_session)
+    return {
+        "builtin_features": get_builtin_features(),
+        "items": list_factor_items(kind=kind),
+    }
+
+
+@router.post("/factors", status_code=201)
+def strategy_hub_upsert_factor(
+    payload: FactorItemUpsertRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    refresh_settings()
+    actor = require_superadmin(x_astra_session)
+    actor_name = str(actor.get("username") or "admin") if isinstance(actor, dict) else "admin"
+    if payload.item_id is not None and not _SAFE_ID_RE.match(payload.item_id):
+        raise HTTPException(status_code=400, detail="Invalid factor item_id format")
+    try:
+        item = upsert_factor_item(
+            payload.kind,
+            payload.payload,
+            item_id=payload.item_id,
+            actor=actor_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_record(
+        "strategy_hub.factor.upsert",
+        "success",
+        {"actor": actor_name, "id": item["id"], "kind": item["kind"]},
+    )
+    return {"ok": True, "item": item}
+
+
+@router.delete("/factors/{item_id}")
+def strategy_hub_delete_factor(
+    item_id: str,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    refresh_settings()
+    actor = require_superadmin(x_astra_session)
+    actor_name = str(actor.get("username") or "admin") if isinstance(actor, dict) else "admin"
+    if not _SAFE_ID_RE.match(item_id):
+        raise HTTPException(status_code=400, detail="Invalid factor item_id format")
+    try:
+        result = delete_factor_item(item_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    audit_record(
+        "strategy_hub.factor.delete",
+        "success",
+        {"actor": actor_name, "id": item_id, "kind": result.get("kind")},
+    )
+    return {"ok": True, **result}
