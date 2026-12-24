@@ -21,6 +21,7 @@ import StrategyPackageImportModal from './strategy/StrategyPackageImportModal.vu
 import StrategyHubCatalogDrawer from './strategy/StrategyHubCatalogDrawer.vue';
 import SharedSignalHubCard from '../../components/admin/SharedSignalHubCard.vue';
 import { buildAskAgentVersionQuery } from './strategy/workbenchLogic';
+import { extractSafeImportUrl } from './strategy/strategyHubLogic';
 
 type StrategyTab = 'workbench' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
 const VALID_TABS: StrategyTab[] = ['workbench', 'risk', 'council', 'prompt', 'evolution', 'schedule'];
@@ -146,6 +147,20 @@ function openImportWithUrl(url: string) {
   importInitialUrl.value = url;
   importModalOpen.value = true;
 }
+
+watch(
+  () => route.query.import_url,
+  (raw) => {
+    if (editionState.strict_promo_mode) return;
+    const safeUrl = extractSafeImportUrl(raw);
+    if (!safeUrl) return;
+    openImportWithUrl(safeUrl);
+    const nextQuery = { ...route.query };
+    delete nextQuery.import_url;
+    void router.replace({ path: route.path, query: nextQuery });
+  },
+  { immediate: true },
+);
 
 async function onPackageImported() {
   importInitialUrl.value = '';
