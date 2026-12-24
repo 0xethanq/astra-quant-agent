@@ -1,0 +1,385 @@
+"""Comprehensive tests for `.astra` v1.0 Strategy Hub schema, safety, export, import, and factors."""
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from astra_backend.strategy_hub import (
+    AstraPackage,
+    ImportOptions,
+    PACKAGE_FORMAT,
+    compute_canonical_sha256,
+    delete_factor_item,
+    export_council_package,
+    export_factor_item_package,
+    export_prompt_package,
+    export_strategy_version,
+    get_builtin_features,
+    import_package,
+    inspect_package,
+    list_factor_items,
+    normalize_incoming_package,
+    scan_for_secrets,
+    upsert_factor_item,
+)
+from astra_backend.strategy_workbench import (
+    OnlineStrategyDraft,
+    active_strategy,
+    freeze_draft,
+    get_version,
+    save_version,
+)
+from scripts.factors.strategy_rules import evaluate_rule_pool
+
+
+def _sample_strategy_package(
+    *,
+    mode: str = "quant_pure",
+    veto_mode: str = "deterministic",
+    advisory_risk: dict | None = None,
+    embedded_prompt: dict | None = None,
+) -> dict:
+    payload: dict = {
+        "name": "BTC 4H Trend Breakout",
+        "mode": mode,
+        "schema_version": mode,
+        "cadence_minutes": 60,
+        "exit_policy": "managed",
+        "veto_mode": veto_mode,
+        "rules": {
+            "long": [
+                {"feature": "ema21_4h", "op": ">", "value": "ema55_4h"},
+                {"feature": "rsi_4h", "op": "<=", "value": 55.0},
+            ],
+            "short": [
+                {"feature": "ema21_4h", "op": "<", "value": "ema55_4h"},
+                {"feature": "rsi_4h", "op": ">=", "value": 45.0},
+            ],
+            "stop_atr": 2.5,
+            "trail_atr": 3.0,
+        },
+    }
+    if advisory_risk is not None:
+        payload["advisory_risk"] = advisory_risk
+    if embedded_prompt is not None:
+        payload["embedded_prompt"] = embedded_prompt
+
+    raw = {
+        "format": PACKAGE_FORMAT,
+        "spec_version": "1.0",
+        "kind": "strategy",
+        "package_id": "astra-official/btc-4h-trend",
+        "version": "1.0.0",
+        "metadata": {
+            "name": "BTC 4H Trend Breakout",
+            "summary": "Closed-bar 4H trend filter",
+            "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
+            "style": "trend",
+            "timeframe": "4h",
+            "risk_tier": "balanced",
+            "tags": ["btc", "4h"],
+        },
+        "compatibility": {
+            "min_client_version": "1.0.0",
+            "venues": ["okx", "gate", "binance"],
+            "required_features": ["ema21_4h", "ema55_4h", "rsi_4h"],
+            "required_playbooks": ["CUSTOM_4H_RULES"],
+            "requires_llm": mode != "quant_pure" and veto_mode != "deterministic",
+        },
+        "payload": payload,
+    }
+    pkg = AstraPackage.model_validate(raw).model_dump(exclude_none=True)
+    pkg["integrity"] = {"canonical_sha256": compute_canonical_sha256(pkg)}
+    return pkg
+
+
+class StrategyHubCoreTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self._env_patch = mock.patch.dict(os.environ, {"ASTRA_DATA_DIR": self._tmp.name, "ASTRA_EDITION": "okx"})
+        self._env_patch.start()
+        self.addCleanup(self._env_patch.stop)
+
+    def test_builtin_features_catalog_non_empty(self):
+        features = get_builtin_features()
+        ids = {f["id"] for f in features}
+        self.assertIn("ema21_4h", ids)
+        self.assertIn("donchian_high_60_4h", ids)
+        self.assertGreaterEqual(len(features), 10)
+
+    def test_secret_scanner_blocks_keys_and_tokens(self):
+        dirty = _sample_strategy_package()
+        dirty["payload"]["hypothesis"] = "Use key sk-1234567890abcdefghijklmnop for live"
+        findings = scan_for_secrets(dirty)
+        self.assertTrue(findings)
+
+        report = inspect_package(dirty)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("secret" in err.lower() for err in report["errors"]))
+
+        dirty_key = _sample_strategy_package()
+        dirty_key["api_key"] = "plain"
+        self.assertFalse(inspect_package(dirty_key)["ok"])
+
+    def test_integrity_mismatch_rejected(self):
+        pkg = _sample_strategy_package()
+        pkg["integrity"]["canonical_sha256"] = "0" * 64
+        report = inspect_package(pkg)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("canonical_sha256" in e for e in report["errors"]))
+
+    def test_legacy_prompt_and_council_envelopes_normalized(self):
+        legacy_prompt = {
+            "format": "astra-prompt-profile",
+            "version": 4,
+            "profile_id": "legacy_test",
+            "profile": {
+                "name": "Legacy Trend Prompt",
+                "description": "Legacy prompt",
+                "editor_mode": "advanced",
+                "trading_system": "Watch BTC-USDT-SWAP 4H trend.",
+                "trading_user": "",
+                "evolution_system": "",
+                "evolution_user": "",
+            },
+            "allowed_variables": [],
+        }
+        pkg, origin = normalize_incoming_package(legacy_prompt)
+        self.assertEqual(origin, "astra-prompt-profile")
+        self.assertEqual(pkg.kind, "prompt")
+
+        legacy_council = {
+            "format": "astra-council-config",
+            "version": 1,
+            "config": {
+                "enabled": True,
+                "consensus_mode": "cio",
+                "timeout_seconds": 60,
+                "roles": {
+                    "cio": {
+                        "name": "CIO",
+                        "prompt": "Arbitrate conservatively.",
+                        "weight": 0.5,
+                        "model_id": "private-provider/secret-model",
+                    }
+                },
+            },
+        }
+        cpkg, corigin = normalize_incoming_package(legacy_council)
+        self.assertEqual(corigin, "astra-council-config")
+        self.assertEqual(cpkg.kind, "council")
+        self.assertEqual(cpkg.payload["roles"]["cio"]["model_id"], "")
+
+    def test_advisory_risk_clamped_to_local_caps_and_disabled_by_default(self):
+        from astra_backend import risk_config
+
+        baseline = {
+            **risk_config.current_values(),
+            "ASTRA_MAX_LEVERAGE": 5.0,
+            "ASTRA_MIN_RISK_REWARD": 1.8,
+            "ASTRA_RISK_PER_TRADE_RATIO": 0.02,
+        }
+        with mock.patch("astra_backend.risk_config.current_values", return_value=baseline):
+            pkg = _sample_strategy_package(
+                advisory_risk={
+                    "ASTRA_MAX_LEVERAGE": 15.0,  # more aggressive -> must clamp to 5.0
+                    "ASTRA_MIN_RISK_REWARD": 1.2,  # lower floor -> must clamp to 1.8
+                    "ASTRA_RISK_PER_TRADE_RATIO": 0.01,  # safer -> allowed
+                }
+            )
+            report = inspect_package(pkg)
+            self.assertTrue(report["ok"])
+            clamped = report["clamped_risk_overrides"]
+            self.assertEqual(clamped["ASTRA_MAX_LEVERAGE"], 5.0)
+            self.assertEqual(clamped["ASTRA_MIN_RISK_REWARD"], 1.8)
+            self.assertEqual(clamped["ASTRA_RISK_PER_TRADE_RATIO"], 0.01)
+
+            # Default import ignores advisory risk
+            res_default = import_package(pkg, ImportOptions(apply_advisory_risk=False), actor="root")
+            ver_default = get_version(res_default["imported_id"])
+            self.assertNotIn("risk_overrides", ver_default)
+
+            # Opt-in import applies strictly clamped overrides
+            res_apply = import_package(
+                pkg,
+                ImportOptions(name_override="Clamped Risk Copy", apply_advisory_risk=True),
+                actor="root",
+            )
+            ver_apply = get_version(res_apply["imported_id"])
+            self.assertEqual(ver_apply["risk_overrides"]["ASTRA_MAX_LEVERAGE"], 5.0)
+            self.assertEqual(ver_apply["risk_overrides"]["ASTRA_MIN_RISK_REWARD"], 1.8)
+            self.assertEqual(ver_apply["risk_overrides"]["ASTRA_RISK_PER_TRADE_RATIO"], 0.01)
+
+    def test_import_llm_strategy_without_active_llm_remains_inactive_candidate(self):
+        pkg = _sample_strategy_package(mode="candidate_portfolio_v3", veto_mode="llm_veto")
+        with mock.patch("astra_backend.llm_manager.get_active_llm_runtime", side_effect=RuntimeError("no llm")):
+            report = inspect_package(pkg)
+            self.assertTrue(report["ok"])
+            self.assertFalse(report["compatibility"]["llm_ready"])
+            self.assertTrue(any("model" in w.lower() for w in report["warnings"]))
+
+            res = import_package(pkg, actor="root", origin="community")
+            self.assertTrue(res["ok"])
+            self.assertFalse(res["activated"])
+            ver = get_version(res["imported_id"])
+            self.assertEqual(ver["model_mode"], "follow_active")
+            self.assertEqual(ver["source_meta"]["package_id"], "astra-official/btc-4h-trend")
+            self.assertIsNone(active_strategy("okx:demo:default"))
+
+    def test_cross_edition_symbol_localization_for_gate_and_binance(self):
+        prompt_pkg = {
+            "format": PACKAGE_FORMAT,
+            "spec_version": "1.0",
+            "kind": "prompt",
+            "package_id": "astra-official/trend-prompt",
+            "version": "1.0.0",
+            "metadata": {"name": "Trend Prompt", "summary": "OKX example symbols"},
+            "compatibility": {"min_client_version": "1.0.0", "venues": ["okx", "gate", "binance"], "requires_llm": True},
+            "payload": {
+                "name": "Trend Prompt",
+                "description": "Uses BTC-USDT-SWAP and ETH-USDT-SWAP examples",
+                "editor_mode": "advanced",
+                "trading_system": "Analyze BTC-USDT-SWAP and ETH-USDT-SWAP before acting.",
+                "trading_user": "",
+                "evolution_system": "",
+                "evolution_user": "",
+                "allowed_variables": [],
+            },
+        }
+        with mock.patch.dict(os.environ, {"ASTRA_EDITION": "binance"}):
+            report = inspect_package(prompt_pkg)
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["symbol_localization"]["edition"], "binance")
+            self.assertGreaterEqual(report["symbol_localization"]["replacements"], 1)
+
+            imported = import_package(prompt_pkg, ImportOptions(localize_symbols=True), actor="root")
+            self.assertIn("BTCUSDT", imported["profile"]["trading_system"])
+            self.assertIn("ETHUSDT", imported["profile"]["trading_system"])
+            self.assertNotIn("BTC-USDT-SWAP", imported["profile"]["trading_system"])
+
+    def test_factor_store_crud_export_import_and_rule_evaluation(self):
+        created = upsert_factor_item(
+            "factor_set",
+            {
+                "name": "EMA Cross Pullback",
+                "description": "EMA21 > EMA55 with RSI <= 50",
+                "rules": {
+                    "long": [
+                        {"feature": "ema21_4h", "op": ">", "value": "ema55_4h"},
+                        {"feature": "rsi_4h", "op": "<=", "value": 50.0},
+                    ],
+                    "short": [],
+                    "stop_atr": 2.5,
+                    "trail_atr": 3.0,
+                },
+            },
+            actor="root",
+        )
+        self.assertEqual(len(list_factor_items(kind="factor_set")), 1)
+
+        exported = export_factor_item_package(created["id"])
+        self.assertEqual(exported["kind"], "factor_set")
+        self.assertIn("ema21_4h", exported["compatibility"]["required_features"])
+
+        imported = import_package(exported, ImportOptions(name_override="Cloned Factor Set"), actor="root")
+        self.assertEqual(imported["kind"], "factor_set")
+        self.assertEqual(len(list_factor_items(kind="factor_set")), 2)
+
+        # Verify imported factor_set rules execute cleanly through evaluate_rule_pool
+        fake_pkg = {
+            "instId": "BTC-USDT-SWAP",
+            "name": "BTC",
+            "price": 100000.0,
+            "precision": 1,
+            "features_4h": {
+                "bars_4h": 120,
+                "close_4h": 100000.0,
+                "atr_4h": 1200.0,
+                "atr_4h_pct": 1.2,
+                "rsi_4h": 44.0,
+                "ema21_4h": 99500.0,
+                "ema55_4h": 97000.0,
+                "ret_3d_pct": -1.0,
+                "ret_14d_pct": 6.0,
+                "donchian_high_60_4h": 102000.0,
+                "donchian_low_60_4h": 92000.0,
+                "tp_resistance_4h": [{"price": 112000.0, "label": "swing_high"}],
+                "tp_support_4h": [{"price": 90000.0, "label": "swing_low"}],
+            },
+        }
+        signals, triggered, _ = evaluate_rule_pool(
+            [fake_pkg],
+            rules=imported["item"]["payload"]["rules"],
+            min_net_rr=1.5,
+            max_gross_rr=6.0,
+        )
+        self.assertEqual(len(triggered), 1)
+        self.assertEqual(signals["BTC-USDT-SWAP"]["setup_type"], "CUSTOM_4H_RULES")
+
+        deleted = delete_factor_item(created["id"])
+        self.assertTrue(deleted["deleted"])
+
+    def test_strategy_export_strips_local_bindings_and_roundtrips(self):
+        draft = OnlineStrategyDraft(
+            name="Quant Pure Exportable",
+            mode="quant_pure",
+            cadence_minutes=60,
+            rules={
+                "long": [{"feature": "close_4h", "op": ">", "value": "donchian_high_60_4h"}],
+                "short": [],
+                "stop_atr": 3.0,
+                "trail_atr": 3.5,
+            },
+        )
+        saved = save_version(freeze_draft(draft))
+        exported = export_strategy_version(saved["id"], include_advisory_risk=False)
+        self.assertEqual(exported["format"], PACKAGE_FORMAT)
+        self.assertEqual(exported["kind"], "strategy")
+        self.assertNotIn("model_binding", exported["payload"])
+        self.assertNotIn("risk_snapshot", exported["payload"])
+        self.assertEqual(scan_for_secrets(exported), [])
+
+        reimported = import_package(exported, ImportOptions(name_override="Reimported Quant"), actor="root")
+        self.assertTrue(reimported["ok"])
+        self.assertEqual(reimported["version"]["mode"], "quant_pure")
+        self.assertEqual(reimported["version"]["name"], "Reimported Quant")
+
+    def test_export_council_clears_model_ids(self):
+        with mock.patch("astra_backend.strategy_hub.exporter.export_council_config", return_value={
+            "format": "astra-council-config",
+            "version": 1,
+            "config": {
+                "enabled": True,
+                "consensus_mode": "cio",
+                "timeout_seconds": 60,
+                "roles": {
+                    "cio": {
+                        "id": "cio",
+                        "name": "CIO",
+                        "prompt": "Decide safely.",
+                        "weight": 0.5,
+                        "temperature": 0.2,
+                        "reasoning_effort": "medium",
+                        "enabled": True,
+                        "is_arbitrator": True,
+                        "model_id": "openai/gpt-5-private",
+                    }
+                },
+            },
+        }):
+            pkg = export_council_package()
+            self.assertEqual(pkg["kind"], "council")
+            self.assertEqual(pkg["payload"]["roles"]["cio"]["model_id"], "")
+
+    def test_export_prompt_package_wraps_library_profile(self):
+        pkg = export_prompt_package("allpattern_swing")
+        self.assertEqual(pkg["kind"], "prompt")
+        self.assertTrue(pkg["integrity"]["canonical_sha256"])
+
+
+if __name__ == "__main__":
+    unittest.main()

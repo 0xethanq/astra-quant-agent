@@ -38,6 +38,39 @@ class StrategyPlazaApiTest(unittest.TestCase):
         self.assertIn("show_balance", settings)
         self.assertIn("show_model", settings)
         self.assertIn("show_strategy_params", settings)
+        self.assertEqual(settings["plaza_hub_url"], "https://community.astraquant.top")
+
+    def test_public_profile_includes_edition_and_reads_council_roles(self):
+        import astra_backend.plaza_share as ps
+
+        council_file = Path(self._tmp.name) / "council_config.json"
+        council_file.write_text(
+            json.dumps({
+                "enabled": True,
+                "consensus_mode": "cio",
+                "roles": {
+                    "cio": {"name": "CIO", "role_title": "Arbitrator", "model_id": "gpt-5"},
+                },
+            }),
+            encoding="utf-8",
+        )
+        fake_settings = {
+            "enabled": True,
+            "nickname": "0xAligned",
+            "show_performance": True,
+            "show_balance": False,
+            "show_model": True,
+            "show_strategy_params": True,
+        }
+        with mock.patch.object(ps, "COUNCIL_CONFIG_FILE", council_file), \
+             mock.patch("astra_backend.plaza_share.load_plaza_settings", return_value=fake_settings), \
+             mock.patch("astra_backend.plaza_share.is_live_trading_node", return_value=True):
+            res = self.client.get("/api/v1/public/plaza/profile")
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertIn(data["node_info"]["edition"], ("okx", "gate", "binance"))
+            self.assertEqual(len(data["model_specs"]["council_advisors"]), 1)
+            self.assertEqual(data["model_specs"]["council_advisors"][0]["id"], "cio")
 
     def test_public_profile_disabled_by_default(self):
         with mock.patch("astra_backend.plaza_share.load_plaza_settings", return_value={"enabled": False}):

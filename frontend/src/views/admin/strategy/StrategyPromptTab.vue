@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { Check, ChevronDown, ChevronRight, FileText, Loader2, Plus, Save, Trash2 } from 'lucide-vue-next';
+import { Check, ChevronDown, ChevronRight, FileText, Loader2, Plus, Save, Trash2, Upload } from 'lucide-vue-next';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
+import StrategyPackageExportModal from './StrategyPackageExportModal.vue';
 import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
 import { useToast } from '../../../composables/useToast';
@@ -32,6 +33,15 @@ const savingModules = ref(false);
 const savingOverride = ref(false);
 const activatingId = ref('');
 const creating = ref(false);
+const exportOpen = ref(false);
+const exportProfileId = ref('');
+const exportProfileName = ref('');
+
+function openPromptExport(profile: { id: string; name?: string }) {
+  exportProfileId.value = profile.id;
+  exportProfileName.value = profile.name || profile.id;
+  exportOpen.value = true;
+}
 
 const activeProfileObj = computed(() =>
   profiles.value.find((p) => p.id === activeProfileId.value) || null,
@@ -213,6 +223,14 @@ onMounted(loadPromptDetails);
             </div>
             <div class="st-row-actions">
               <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                @click="openPromptExport(p)"
+              >
+                <Upload :size="13" />
+                <span>{{ t('admin.strategy.hubExportBtn') }}</span>
+              </button>
+              <button
                 v-if="p.id !== activeProfileId"
                 type="button"
                 class="btn btn-primary btn-sm"
@@ -366,6 +384,14 @@ onMounted(loadPromptDetails);
         </div>
       </div>
     </section>
+
+    <StrategyPackageExportModal
+      :open="exportOpen"
+      kind="prompt"
+      :targetId="exportProfileId"
+      :defaultName="exportProfileName"
+      @close="exportOpen = false"
+    />
   </div>
 </template>
 

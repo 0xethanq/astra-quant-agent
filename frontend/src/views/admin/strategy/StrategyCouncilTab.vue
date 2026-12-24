@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { Loader2, Play, Save, Sparkles, Users } from 'lucide-vue-next';
+import { Loader2, Play, Save, Sparkles, Upload, Users } from 'lucide-vue-next';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
+import StrategyPackageExportModal from './StrategyPackageExportModal.vue';
 import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
 import { useToast } from '../../../composables/useToast';
@@ -31,6 +32,7 @@ const savingRoleId = ref('');
 const applyingSuiteId = ref('');
 const testing = ref(false);
 const testOutput = ref('');
+const exportOpen = ref(false);
 
 const councilState = computed(() => props.state?.council || {});
 const availableSuites = computed<any[]>(() => councilState.value?.available_suites || []);
@@ -301,6 +303,14 @@ async function runTestDebate() {
             <Play v-else :size="14" />
             <span>{{ testing ? t('admin.strategy.councilTestRunning') : t('admin.strategy.councilTestBtn') }}</span>
           </button>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            @click="exportOpen = true"
+          >
+            <Upload :size="14" />
+            <span>{{ t('admin.strategy.hubExportBtn') }}</span>
+          </button>
         </div>
 
         <div v-if="testOutput" class="st-test-output mono">
@@ -391,6 +401,14 @@ async function runTestDebate() {
         </div>
       </div>
     </section>
+
+    <StrategyPackageExportModal
+      :open="exportOpen"
+      kind="council"
+      targetId="council"
+      defaultName="AstraQuant Council Profile"
+      @close="exportOpen = false"
+    />
   </div>
 </template>
 
