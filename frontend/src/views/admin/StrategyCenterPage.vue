@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ExternalLink, RefreshCw, Upload } from 'lucide-vue-next';
+import { Compass, ExternalLink, RefreshCw, Upload } from 'lucide-vue-next';
 import BaseTabs from '../../components/base/BaseTabs.vue';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 import BaseSwitch from '../../components/base/BaseSwitch.vue';
@@ -18,6 +18,7 @@ import StrategyEvolutionTab from './strategy/StrategyEvolutionTab.vue';
 import StrategyScheduleTab from './strategy/StrategyScheduleTab.vue';
 import StrategyWorkbenchTab from './strategy/StrategyWorkbenchTab.vue';
 import StrategyPackageImportModal from './strategy/StrategyPackageImportModal.vue';
+import StrategyHubCatalogDrawer from './strategy/StrategyHubCatalogDrawer.vue';
 import SharedSignalHubCard from '../../components/admin/SharedSignalHubCard.vue';
 import { buildAskAgentVersionQuery } from './strategy/workbenchLogic';
 
@@ -36,6 +37,8 @@ const state = ref<Record<string, any> | null>(null);
 const loading = ref(true);
 const togglingPause = ref(false);
 const importModalOpen = ref(false);
+const importInitialUrl = ref('');
+const catalogDrawerOpen = ref(false);
 const hubRefreshTick = ref(0);
 const communityHubHref = computed(() =>
   editionState.strict_promo_mode ? '' : String(editionState.community_url || '').trim(),
@@ -139,7 +142,13 @@ async function toggleGlobalPause(paused: boolean) {
   }
 }
 
+function openImportWithUrl(url: string) {
+  importInitialUrl.value = url;
+  importModalOpen.value = true;
+}
+
 async function onPackageImported() {
+  importInitialUrl.value = '';
   hubRefreshTick.value += 1;
   await loadState();
 }
@@ -164,9 +173,18 @@ onMounted(loadState);
               @update:modelValue="(allow: boolean) => toggleGlobalPause(!allow)"
             />
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" @click="importModalOpen = true">
-            <Upload :size="14" />
+          <button type="button" class="btn btn-ghost btn-sm" @click="importInitialUrl = ''; importModalOpen = true">
+            <Upload :size="14" aria-hidden="true" />
             <span>{{ t('admin.strategy.hubImportBtn') }}</span>
+          </button>
+          <button
+            v-if="communityHubHref"
+            type="button"
+            class="btn btn-ghost btn-sm"
+            @click="catalogDrawerOpen = true"
+          >
+            <Compass :size="14" aria-hidden="true" />
+            <span>{{ t('admin.strategy.hubCatalogBtn') }}</span>
           </button>
           <a
             v-if="communityHubHref"
@@ -321,8 +339,16 @@ onMounted(loadState);
     <StrategyPackageImportModal
       :open="importModalOpen"
       :isSuperadmin="auth.isSuperadmin"
+      :initialUrl="importInitialUrl"
       @close="importModalOpen = false"
       @imported="onPackageImported"
+    />
+
+    <StrategyHubCatalogDrawer
+      :open="catalogDrawerOpen"
+      :isSuperadmin="auth.isSuperadmin"
+      @close="catalogDrawerOpen = false"
+      @select-url="openImportWithUrl"
     />
   </div>
 </template>

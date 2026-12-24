@@ -51,7 +51,7 @@ F7 的另一种解法（推广）对这两个组件目前**不成立**，理由�
 
 | 组件 | 消费者数 | 消费者 |
 | --- | --- | --- |
-| `base/BaseDrawer` | 7 | `dashboard/` 的 FactorDrawer · LedgerDrawer · PeekDrawer · RadarDrawer 与 `views/admin/` 的 DecisionsPage · WorkbenchDiffDrawer · WorkbenchReplayDrawer |
+| `base/BaseDrawer` | 8 | `dashboard/` 的 FactorDrawer · LedgerDrawer · PeekDrawer · RadarDrawer 与 `views/admin/` 的 DecisionsPage · WorkbenchDiffDrawer · WorkbenchReplayDrawer · StrategyHubCatalogDrawer |
 | `base/CopyButton` | 8 | `base/BaseCodeBlock` · `dashboard/AboutModal` · `dashboard/FirstRunGuide` · `dashboard/PeekDrawer` · `dashboard/RebateModal` · `views/admin/agent/AgentProposalCard` · `views/admin/AboutPage` · `views/admin/DecisionsPage` |
 | `base/BaseDialog` | 16 | `base/ConfirmHost` · `dashboard/AboutModal` · `dashboard/QuickSetupModal` · `dashboard/RebateModal` · `views/admin/AdminSysPage` · `views/admin/AuditPage` · `views/admin/PolicySnapshotPage` · `views/admin/NotifyPage` · `views/admin/AboutPage` · `views/admin/llm/ModelEditDialog` · `views/admin/llm/RemoteFetchDialog` · `views/admin/SecurityPage` · `views/admin/agent/AgentPreferencesModal` · `views/admin/strategy/StrategyPackageImportModal` · `views/admin/strategy/StrategyPackageExportModal` |
 | `base/BaseSwitch` | 14 | `dashboard/SettingsPopover` · `views/admin/NotifyPage` · `views/admin/BackupPage` · `views/admin/llm/ProviderListView` · `views/admin/llm/ProviderDetailView` · `views/admin/SecurityPage` |
