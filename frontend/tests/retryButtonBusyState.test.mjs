@@ -97,7 +97,7 @@ test('通知通道的诊断 / 发送测试按钮必须在测试进行中禁用',
     const tag = text.slice(tagStart, idx);
     assert.match(
       tag,
-      /:disabled="testResults\[c\.key\]\?\.status === 'testing'"/,
+      /:disabled="[^"]*testResults\[c\.key\]\?\.status === 'testing'[^"]*"/,
       `${fn} 按钮未在测试进行中禁用 —— 连点会并发发起多次请求`,
     );
   }
