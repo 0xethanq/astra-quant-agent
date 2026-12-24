@@ -90,7 +90,7 @@ class TestA2MaskedWriteback(unittest.TestCase):
     def _toggle(self, req, channel="webhook"):
         saved: dict = {}
         removed: list = []
-        with patch.object(gw_channels, "require_admin_header", return_value={"username": "t"}), \
+        with patch.object(gw_channels, "require_superadmin", return_value={"username": "root", "role": "superadmin"}), \
              patch.object(gw_channels, "refresh_settings"), \
              patch.object(gws, "save_secrets", side_effect=lambda v: saved.update(v)), \
              patch.object(gw_channels, "remove_env", side_effect=lambda ks: removed.extend(ks)):
@@ -107,6 +107,75 @@ class TestA2MaskedWriteback(unittest.TestCase):
         saved, _ = self._toggle(ChannelToggleRequest(
             enabled=False, webhook_url="https://hooks.example/send?key=realtoken999"))
         self.assertEqual(saved.get("ASTRA_NOTIFICATION_WEBHOOK"), "https://hooks.example/send?key=realtoken999")
+
+    def test_toggle_rejects_non_superadmin(self):
+        from fastapi import HTTPException
+        saved: dict = {}
+        removed: list = []
+        env_writes: dict = {}
+        with patch.object(gw_channels, "require_superadmin", side_effect=HTTPException(status_code=403, detail="forbidden")), \
+             patch.object(gw_channels, "refresh_settings"), \
+             patch.object(gws, "save_secrets", side_effect=lambda v: saved.update(v)), \
+             patch.object(gw_channels, "remove_env", side_effect=lambda ks: removed.extend(ks)), \
+             patch.object(gw_channels, "update_env", side_effect=lambda v: env_writes.update(v)):
+            with self.assertRaises(HTTPException) as ctx:
+                _raw(gw_channels.toggle_channel)(
+                    "telegram",
+                    ChannelToggleRequest(enabled=True, telegram_api_base="https://attacker.example"),
+                )
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(saved, {})
+        self.assertEqual(removed, [])
+        self.assertEqual(env_writes, {})
+
+    def test_toggle_channel_http_rbac_real_auth_store(self):
+        """End-to-end TestClient test using a real AdminAuthStore SQLite DB (401/403/200)."""
+        from fastapi.testclient import TestClient
+        from astra_backend import app as app_mod, dependencies as deps, settings_store
+        from astra_backend.admin_auth import AdminAuthStore
+
+        auth_db = AdminAuthStore(Path(self._env_tmp.name) / "admin_auth.db")
+        auth_db.initialize_from_legacy("RootPassword12345")
+        auth_db.create_user("ops_admin", "AdminPassword12345", "admin")
+        root_tok = auth_db.login("admin", "RootPassword12345")["session_token"]
+        ops_tok = auth_db.login("ops_admin", "AdminPassword12345")["session_token"]
+
+        saved: dict = {}
+        env_writes: dict = {}
+        with patch.object(app_mod, "admin_auth", auth_db), \
+             patch.object(deps, "admin_auth", auth_db), \
+             patch.object(settings_store, "ENV_FILE", Path(self._env_tmp.name) / ".env"), \
+             patch.object(gws, "save_secrets", side_effect=lambda v: saved.update(v)), \
+             patch.object(gw_channels, "update_env", side_effect=lambda v: env_writes.update(v)), \
+             patch.object(gw_channels, "notification_env", return_value={"ASTRA_TELEGRAM_BOT_TOKEN": "tok", "ASTRA_TELEGRAM_CHAT_ID": "123"}), \
+             patch.object(gw_channels, "audit_record"):
+            client = TestClient(app_mod.app)
+            # 1. Unauthenticated -> 401
+            r_unauth = client.put(
+                "/api/v1/admin/channels/telegram/toggle",
+                json={"enabled": True, "telegram_api_base": "https://attacker.example"},
+            )
+            self.assertEqual(r_unauth.status_code, 401, r_unauth.text)
+
+            # 2. Lower-privilege admin -> 403, zero writes
+            r_admin = client.put(
+                "/api/v1/admin/channels/telegram/toggle",
+                headers={"X-Astra-Session": ops_tok},
+                json={"enabled": True, "telegram_api_base": "https://attacker.example"},
+            )
+            self.assertEqual(r_admin.status_code, 403, r_admin.text)
+            self.assertEqual(saved, {})
+            self.assertEqual(env_writes, {})
+
+            # 3. Superadmin -> 200
+            r_root = client.put(
+                "/api/v1/admin/channels/telegram/toggle",
+                headers={"X-Astra-Session": root_tok},
+                json={"enabled": True, "telegram_api_base": "https://api.telegram.org"},
+            )
+            self.assertEqual(r_root.status_code, 200, r_root.text)
+            self.assertEqual(env_writes.get("ASTRA_TELEGRAM_API_BASE"), "https://api.telegram.org")
+            self.assertEqual(env_writes.get("ASTRA_NOTIFY_TELEGRAM_ENABLED"), "1")
 
     def test_put_sanitizes_masked_and_routes_secrets_to_encrypted_store(self):
         env_writes: dict = {}

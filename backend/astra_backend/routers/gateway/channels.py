@@ -12,7 +12,7 @@ from astra_backend.settings_store import update_env, remove_env, is_masked
 from astra_gateway import secrets as _gateway_secrets
 from astra_backend.audit import record as audit_record
 from astra_backend.notifications import _env as notification_env
-from astra_backend.dependencies import require_admin_header
+from astra_backend.dependencies import require_superadmin
 from astra_backend.schemas import ChannelToggleRequest
 
 from fastapi import APIRouter
@@ -32,10 +32,10 @@ def _persist_secrets(payload: dict[str, str]) -> None:
 
 
 @router.put("/api/v1/admin/channels/{channel}/toggle")
-def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     """通知频道开关（支持在切换启用状态时一并保存凭证）。"""
     refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_superadmin(x_astra_session)
     keys = {
         "qq": "ASTRA_NOTIFY_QQ_ENABLED",
         "telegram": "ASTRA_NOTIFY_TELEGRAM_ENABLED",
@@ -155,5 +155,5 @@ def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session:
             raise HTTPException(status_code=400, detail=f"{name} 凭证或目标未配置完整，请先填写有效配置再开启")
 
     update_env({keys[channel]: "1" if payload.enabled else "0"})
-    audit_record("channel.toggle", "success", {"channel": channel, "enabled": payload.enabled})
+    audit_record("channel.toggle", "success", {"channel": channel, "enabled": payload.enabled, "actor": actor.get("username", "admin") if isinstance(actor, dict) else "admin"})
     return {"channel": channel, "enabled": payload.enabled, "message": f"{name} 通道已成功{'开启' if payload.enabled else '关闭'}"}
