@@ -550,7 +550,7 @@ class BackupMethodsTests(_BackupBase):
                                       local_retention=3, sqlite_enabled=False,
                                       sqlite_retention=3)
         with self.assertRaises(HTTPException) as ctx:
-            BT.update_backup_methods(payload, x_astra_admin_token="tok")
+            BT.update_backup_methods(payload, x_astra_session="sess-superadmin")
         self.assertEqual(ctx.exception.status_code, 400)
 
     def test_saving_methods_audits_the_enabled_flags(self):
@@ -562,7 +562,7 @@ class BackupMethodsTests(_BackupBase):
             BackupMethodsUpdate(baidu_enabled=False, local_enabled=True,
                                 local_retention=5, sqlite_enabled=True,
                                 sqlite_retention=7),
-            x_astra_admin_token="tok")
+            x_astra_session="sess-superadmin")
         self.assertEqual(saved[-1]["sqlite"]["retention"], 7)
         self.assertEqual(saved[-1]["baidu"]["retention"], 0)
         self.assertTrue(out["saved"])

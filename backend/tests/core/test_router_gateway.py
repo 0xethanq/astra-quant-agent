@@ -607,7 +607,7 @@ class NotificationsTests(_GatewayBase):
         self._start(mock.patch.object(NT, "save_schedule", lambda s: saved.append(s)))
         out = NT.update_notification_schedule(
             NotificationScheduleUpdate(briefing_times=["23:59", "7:5", "07:05"]),
-            x_astra_admin_token="tok")
+            x_astra_session="sess-superadmin")
         self.assertEqual(out["briefing_times"], ["07:05", "23:59"])
         self.assertEqual(saved[-1]["briefing_times"], ["07:05", "23:59"])
         self.assertEqual(self.audits[-1][0][0], "notifications.schedule")
@@ -620,7 +620,7 @@ class NotificationsTests(_GatewayBase):
         with self.assertRaises(HTTPException) as ctx:
             NT.update_notification_schedule(
                 NotificationScheduleUpdate(briefing_times=["25:00"]),
-                x_astra_admin_token="tok")
+                x_astra_session="sess-superadmin")
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertIn("HH:MM", ctx.exception.detail)
         save.assert_not_called()

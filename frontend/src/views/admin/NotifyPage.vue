@@ -9,11 +9,13 @@ import BaseSwitch from '../../components/base/BaseSwitch.vue';
 import { useI18n } from '../../composables/useI18n';
 const { t } = useI18n();
 import { useApi } from '../../composables/useApi';
+import { useAuthStore } from '../../stores/auth';
 import { Zap, RefreshCw, Loader2, ScanLine, QrCode, AlertTriangle, Send, Save,
   ArrowUpRight, CheckCircle2, ShieldCheck, Brain, OctagonAlert, Clock, Radio, CalendarClock } from 'lucide-vue-next';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 
 const { api } = useApi();
+const auth = useAuthStore();
 const config = ref<any>(null);
 const loading = ref(true);
 const loadError = ref('');
@@ -479,11 +481,11 @@ onBeforeUnmount(() => {
 
                 <div class="nf-card-actions">
                   <template v-if="c.qqActions">
-                    <button type="button" class="btn btn-primary btn-sm" @click="startQqBind">
+                    <button type="button" class="btn btn-primary btn-sm" :disabled="!auth.isSuperadmin" @click="startQqBind">
                       <QrCode :size="13" />
                       <span>{{ t('admin.notify.scanBind') }}</span>
                     </button>
-                    <button type="button" class="btn btn-ghost btn-sm" @click="startCapture">
+                    <button type="button" class="btn btn-ghost btn-sm" :disabled="!auth.isSuperadmin" @click="startCapture">
                       <Zap :size="13" />
                       <span>{{ t('admin.notify.autoOpenId') }}</span>
                     </button>
@@ -494,6 +496,7 @@ onBeforeUnmount(() => {
                   </span>
                   <BaseSwitch
                     :model-value="channelOn(c.key)"
+                    :disabled="!auth.isSuperadmin"
                     :label="channelOn(c.key) ? c.offTitle : c.onTitle"
                     @update:model-value="() => toggleChannel(c.key, !channelOn(c.key))"
                   />
@@ -512,6 +515,7 @@ onBeforeUnmount(() => {
                     v-model="config[c.key][f.key]"
                     :type="f.type || 'text'"
                     :placeholder="f.placeholder"
+                    :disabled="!auth.isSuperadmin"
                     class="field"
                   />
                 </label>
@@ -528,7 +532,7 @@ onBeforeUnmount(() => {
                 </button>
                 <button type="button"
                   class="btn btn-ghost btn-sm"
-                  :disabled="testResults[c.key]?.status === 'testing'"
+                  :disabled="!auth.isSuperadmin || testResults[c.key]?.status === 'testing'"
                   @click="sendTest(c.key)"
                 >
                   <Send :size="13" aria-hidden="true" />
@@ -588,17 +592,18 @@ onBeforeUnmount(() => {
               <input
                 v-model="config._briefingTimes"
                 placeholder="08:00, 20:00"
+                :disabled="!auth.isSuperadmin"
                 class="field num"
               />
             </label>
           </div>
 
           <footer class="nf-save">
-            <button type="button" class="btn btn-primary btn-sm" @click="saveAll">
+            <button type="button" class="btn btn-primary btn-sm" :disabled="!auth.isSuperadmin" @click="saveAll">
               <Save :size="14" />
               <span>{{ t('admin.notify.saveAll') }}</span>
             </button>
-            <button type="button" class="btn btn-ghost btn-sm" @click="saveSchedule">
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="!auth.isSuperadmin" @click="saveSchedule">
               <CalendarClock :size="14" />
               <span>{{ t('admin.notify.saveSchedule') }}</span>
             </button>

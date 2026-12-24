@@ -642,7 +642,7 @@ class UpdateApplicationTests(_Base):
         self._start(mock.patch.object(A, "git", git))
         for deployment in ("source", "docker"):
             with self.subTest(deployment=deployment), mock.patch.object(A, "_RUNNING_DEPLOYMENT", deployment):
-                result = A.update_application(self.target, x_astra_admin_token="tok")
+                result = A.update_application(self.target, x_astra_session="sess-superadmin")
                 self.assertEqual(result["deployment"], deployment)
                 self.assertEqual(result["commit"], self.target.commit)
                 self.assertIn("/blob/v9.3.2/", result["guide_url"])
@@ -652,7 +652,7 @@ class UpdateApplicationTests(_Base):
     def test_confirmation_and_target_are_mandatory(self):
         for confirmation, code in (("update", 400), ("UPDATE ASTRA", 409)):
             with self.assertRaises(HTTPException) as ctx:
-                A.update_application(UpdateRequest(confirmation=confirmation), x_astra_admin_token="tok")
+                A.update_application(UpdateRequest(confirmation=confirmation), x_astra_session="sess-superadmin")
             self.assertEqual(ctx.exception.status_code, code)
         self.check.assert_not_called()
 
@@ -661,21 +661,21 @@ class UpdateApplicationTests(_Base):
             self.check.return_value = self.status | change
             with self.subTest(change=change):
                 with self.assertRaises(HTTPException) as ctx:
-                    A.update_application(self.target, x_astra_admin_token="tok")
+                    A.update_application(self.target, x_astra_session="sess-superadmin")
                 self.assertEqual(ctx.exception.status_code, 409)
         self.check.assert_called_with(force=True)
 
     def test_check_failure_blocks_confirmation_even_with_cached_release(self):
         self.status["check_ok"] = False
         with self.assertRaises(HTTPException) as ctx:
-            A.update_application(self.target, x_astra_admin_token="tok")
+            A.update_application(self.target, x_astra_session="sess-superadmin")
         self.assertEqual(ctx.exception.status_code, 503)
 
     def test_dirty_checkout_or_changed_head_blocks_confirmation(self):
         for git_output in (["main", " M source.py", "a" * 40], ["main", "", "c" * 40]):
             with self.subTest(git_output=git_output), mock.patch.object(A, "git", side_effect=git_output):
                 with self.assertRaises(HTTPException) as ctx:
-                    A.update_application(self.target, x_astra_admin_token="tok")
+                    A.update_application(self.target, x_astra_session="sess-superadmin")
                 self.assertEqual(ctx.exception.status_code, 409)
 
     def test_manual_check_refreshes_the_stable_manifest(self):
