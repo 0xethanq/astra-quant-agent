@@ -8,8 +8,10 @@ const SRC = path.resolve(import.meta.dirname, '..', 'src');
 test('StrategyCenterPage wires StrategyPackageImportModal and community hub link', () => {
   const src = readFileSync(path.join(SRC, 'views/admin/StrategyCenterPage.vue'), 'utf8');
   assert.match(src, /StrategyPackageImportModal/);
+  assert.match(src, /StrategyHubCatalogDrawer/);
   assert.match(src, /editionState\.strict_promo_mode/);
   assert.match(src, /hubImportBtn/);
+  assert.match(src, /hubCatalogBtn/);
 });
 
 test('StrategyWorkbenchTab integrates FactorComposerPanel and StrategyPackageExportModal', () => {

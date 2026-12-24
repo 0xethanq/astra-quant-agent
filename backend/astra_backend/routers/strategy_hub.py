@@ -19,10 +19,13 @@ from astra_backend.strategy_hub import (
     export_factor_item_package,
     export_prompt_package,
     export_strategy_version,
+    fetch_remote_catalog,
+    fetch_remote_package_json,
     get_builtin_features,
     import_package,
     inspect_package,
     list_factor_items,
+    remote_hub_enabled,
     upsert_factor_item,
 )
 
@@ -82,6 +85,13 @@ class FactorItemUpsertRequest(BaseModel):
     payload: dict[str, Any]
 
 
+class RemotePackageUrlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(min_length=8, max_length=512)
+    options: ImportOptions | None = None
+
+
 @router.get("/capabilities")
 def strategy_hub_capabilities(
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
@@ -95,7 +105,67 @@ def strategy_hub_capabilities(
         "community_url": ed.get("community_url") or "",
         "forum_url": ed.get("forum_url") or "",
         "strict_promo_mode": bool(ed.get("strict_promo_mode")),
+        "remote_enabled": remote_hub_enabled(),
     }
+
+
+@router.get("/catalog")
+def strategy_hub_remote_catalog(
+    kind: Literal["strategy", "prompt", "factor", "factor_set", "council"] | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=100),
+    sort: Literal["popular", "newest", "downloads", "stars"] = Query(default="popular"),
+    limit: int = Query(default=24, ge=1, le=50),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    x_astra_admin_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    refresh_settings()
+    require_admin_header(x_astra_admin_token, x_astra_session)
+    return fetch_remote_catalog(kind=kind, q=q, sort=sort, limit=limit)
+
+
+@router.post("/inspect-url")
+def strategy_hub_inspect_url(
+    payload: RemotePackageUrlRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    x_astra_admin_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    refresh_settings()
+    require_admin_header(x_astra_admin_token, x_astra_session)
+    try:
+        raw_pkg = fetch_remote_package_json(payload.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "package": raw_pkg,
+        "inspection": inspect_package(raw_pkg, payload.options),
+    }
+
+
+@router.post("/import-url", status_code=201)
+def strategy_hub_import_url(
+    payload: RemotePackageUrlRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    refresh_settings()
+    actor = require_superadmin(x_astra_session)
+    actor_name = str(actor.get("username") or "admin") if isinstance(actor, dict) else "admin"
+    try:
+        raw_pkg = fetch_remote_package_json(payload.url)
+        result = import_package(raw_pkg, payload.options, actor=actor_name, origin="community")
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_record(
+        "strategy_hub.package.import_url",
+        "success",
+        {
+            "actor": actor_name,
+            "kind": result.get("kind"),
+            "imported_id": result.get("imported_id"),
+            "package_id": (result.get("source_meta") or {}).get("package_id"),
+            "url": payload.url,
+        },
+    )
+    return result
 
 
 @router.post("/inspect")

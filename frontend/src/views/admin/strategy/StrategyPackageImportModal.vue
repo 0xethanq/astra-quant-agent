@@ -13,6 +13,7 @@ import {
 const props = defineProps<{
   open: boolean;
   isSuperadmin: boolean;
+  initialUrl?: string;
 }>();
 
 const emit = defineEmits<{
@@ -25,7 +26,8 @@ const { t } = useI18n();
 const toast = useToast();
 
 const rawText = ref('');
-const origin = ref<'file' | 'paste'>('paste');
+const remoteUrl = ref('');
+const origin = ref<'file' | 'paste' | 'community'>('paste');
 const nameOverride = ref('');
 const applyAdvisoryRisk = ref(false);
 const localizeSymbols = ref(true);
@@ -47,6 +49,10 @@ watch(
       localizeSymbols.value = true;
       importEmbeddedPrompt.value = true;
       importEmbeddedCouncil.value = false;
+      remoteUrl.value = props.initialUrl || '';
+      if (remoteUrl.value) {
+        void inspectFromUrl();
+      }
     }
   },
 );
@@ -80,6 +86,30 @@ function currentOptions() {
     import_embedded_prompt: importEmbeddedPrompt.value,
     import_embedded_council: importEmbeddedCouncil.value,
   };
+}
+
+async function inspectFromUrl() {
+  const url = remoteUrl.value.trim();
+  if (!url) return;
+  parseError.value = '';
+  report.value = null;
+  inspecting.value = true;
+  try {
+    const res = await api('/api/v1/admin/strategy-hub/inspect-url', {
+      method: 'POST',
+      body: JSON.stringify({
+        url,
+        options: currentOptions(),
+      }),
+    }) as { package: Record<string, unknown>; inspection: PackageInspectionReport };
+    rawText.value = JSON.stringify(res.package, null, 2);
+    origin.value = 'community';
+    report.value = res.inspection;
+  } catch (err) {
+    parseError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    inspecting.value = false;
+  }
 }
 
 async function inspect() {
@@ -156,6 +186,19 @@ async function confirmImport() {
         <button type="button" class="btn btn-primary btn-sm" :disabled="inspecting || !rawText.trim()" @click="inspect">
           <ShieldCheck :size="14" />
           <span>{{ t('admin.strategy.hubImportInspectBtn') }}</span>
+        </button>
+      </div>
+
+      <div class="hub-url-row">
+        <input
+          v-model="remoteUrl"
+          type="url"
+          class="field mono"
+          :aria-label="t('admin.strategy.hubImportUrlLabel')"
+          :placeholder="t('admin.strategy.hubImportUrlPlaceholder')"
+        />
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="inspecting || !remoteUrl.trim()" @click="inspectFromUrl">
+          <span>{{ t('admin.strategy.hubImportUrlFetchBtn') }}</span>
         </button>
       </div>
 
@@ -243,7 +286,20 @@ async function confirmImport() {
         </div>
 
         <div v-if="report.ok" class="hub-options">
-          <label class="hub-field">
+          <div class="hub-url-row">
+        <input
+          v-model="remoteUrl"
+          type="url"
+          class="field mono"
+          :aria-label="t('admin.strategy.hubImportUrlLabel')"
+          :placeholder="t('admin.strategy.hubImportUrlPlaceholder')"
+        />
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="inspecting || !remoteUrl.trim()" @click="inspectFromUrl">
+          <span>{{ t('admin.strategy.hubImportUrlFetchBtn') }}</span>
+        </button>
+      </div>
+
+      <label class="hub-field">
             <span class="hub-label">{{ t('admin.strategy.hubImportNameOverride') }}</span>
             <input v-model="nameOverride" class="field" maxlength="80" :placeholder="report.metadata?.name || ''" />
           </label>
@@ -287,6 +343,12 @@ async function confirmImport() {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ds-space-2);
+  align-items: center;
+}
+.hub-url-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--sp-2);
   align-items: center;
 }
 .hub-file-btn {
