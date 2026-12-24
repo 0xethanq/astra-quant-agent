@@ -175,8 +175,9 @@ onMounted(loadState);
             rel="noopener noreferrer"
             class="btn btn-ghost btn-sm"
           >
-            <ExternalLink :size="14" />
+            <ExternalLink :size="14" aria-hidden="true" />
             <span>{{ t('admin.strategy.hubOpenCommunity') }}</span>
+            <span class="sr-only"> ({{ t('common.opensInNewTab') }})</span>
           </a>
           <button type="button" class="btn btn-ghost btn-sm" @click="loadState">
             <RefreshCw :size="14" :class="{ 'animate-spin shrink-0': loading }" />

@@ -153,7 +153,7 @@ async function copyJson() {
         </label>
         <label class="hub-field">
           <span class="hub-label">{{ t('admin.strategy.hubExportStyle') }}</span>
-          <select v-model="style" class="field">
+          <select v-model="style" class="field" :aria-label="t('admin.strategy.hubExportStyle')">
             <option value="trend">trend</option>
             <option value="breakout">breakout</option>
             <option value="mean_reversion">mean_reversion</option>
@@ -165,7 +165,7 @@ async function copyJson() {
         </label>
         <label class="hub-field">
           <span class="hub-label">{{ t('admin.strategy.hubExportRiskTier') }}</span>
-          <select v-model="riskTier" class="field">
+          <select v-model="riskTier" class="field" :aria-label="t('admin.strategy.hubExportRiskTier')">
             <option value="conservative">conservative</option>
             <option value="balanced">balanced</option>
             <option value="aggressive">aggressive</option>
@@ -222,12 +222,13 @@ async function copyJson() {
               rel="noopener noreferrer"
               class="btn btn-ghost btn-sm"
             >
-              <ExternalLink :size="14" />
+              <ExternalLink :size="14" aria-hidden="true" />
               <span>{{ t('admin.strategy.hubExportSubmitCommunity') }}</span>
+              <span class="sr-only"> ({{ t('common.opensInNewTab') }})</span>
             </a>
           </div>
         </div>
-        <textarea :value="generatedJson" readonly class="field mono" rows="8" />
+        <textarea :value="generatedJson" readonly class="field mono" rows="8" :aria-label="t('admin.strategy.hubExportTitle')" />
       </div>
     </div>
 

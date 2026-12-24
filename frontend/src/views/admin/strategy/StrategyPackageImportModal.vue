@@ -172,7 +172,7 @@ async function confirmImport() {
         />
       </label>
 
-      <p v-if="parseError" class="hub-alert is-error">{{ parseError }}</p>
+      <p v-if="parseError" role="alert" class="hub-alert is-error">{{ parseError }}</p>
 
       <template v-if="report">
         <div class="hub-meta-grid">
@@ -201,14 +201,14 @@ async function confirmImport() {
           {{ t('admin.strategy.hubImportLocalizedCount', undefined, { count: report.symbol_localization.replacements }) }}
         </div>
 
-        <div v-if="report.errors.length" class="hub-alert is-error">
+        <div v-if="report.errors.length" role="alert" class="hub-alert is-error">
           <strong>{{ t('admin.strategy.hubImportErrorsTitle') }}</strong>
           <ul class="hub-list">
             <li v-for="(err, idx) in report.errors" :key="idx">{{ err }}</li>
           </ul>
         </div>
 
-        <div v-if="report.warnings.length" class="hub-alert is-warn">
+        <div v-if="report.warnings.length" role="status" class="hub-alert is-warn">
           <strong>{{ t('admin.strategy.hubImportWarningsTitle') }}</strong>
           <ul class="hub-list">
             <li v-for="(warn, idx) in report.warnings" :key="idx">{{ warn }}</li>
@@ -342,7 +342,7 @@ async function confirmImport() {
 }
 .hub-list {
   margin: var(--sp-1) 0 0;
-  padding-left: 18px;
+  padding-left: var(--ds-space-4);
 }
 .hub-risk-box {
   overflow-x: auto;

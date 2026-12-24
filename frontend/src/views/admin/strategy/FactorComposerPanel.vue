@@ -162,27 +162,27 @@ defineExpose({ reload: loadFactors });
 </script>
 
 <template>
-  <section class="card factor-panel">
+  <section class="card fc-panel">
     <div>
       <h2>{{ t('admin.strategy.factorPanelTitle') }}</h2>
-      <p class="factor-muted">{{ t('admin.strategy.factorPanelDesc') }}</p>
+      <p class="fc-muted">{{ t('admin.strategy.factorPanelDesc') }}</p>
     </div>
 
-    <div class="factor-section">
-      <h3 class="factor-sub">{{ t('admin.strategy.factorSavedListTitle') }}</h3>
-      <div v-if="items.length" class="factor-list">
-        <div v-for="item in items" :key="item.id" class="factor-card">
-          <div class="factor-card-main">
-            <div class="factor-card-title">
+    <div class="fc-section">
+      <h3 class="fc-sub">{{ t('admin.strategy.factorSavedListTitle') }}</h3>
+      <div v-if="items.length" class="fc-list">
+        <div v-for="item in items" :key="item.id" class="fc-card">
+          <div class="fc-card-main">
+            <div class="fc-card-title">
               <strong>{{ item.name }}</strong>
               <span class="badge mono">{{ t(`admin.strategy.hubKind.${item.kind}`) }}</span>
               <span v-if="item.kind === 'factor_set' && item.payload?.rules" class="badge mono">
                 {{ formatRulesSummary(item.payload.rules) }}
               </span>
             </div>
-            <p v-if="item.description" class="factor-muted">{{ item.description }}</p>
+            <p v-if="item.description" class="fc-muted">{{ item.description }}</p>
           </div>
-          <div class="factor-card-actions">
+          <div class="fc-card-actions">
             <button type="button" class="btn btn-primary btn-sm" @click="applyItemToDraft(item)">
               {{ t('admin.strategy.factorApplyToDraft') }}
             </button>
@@ -194,64 +194,72 @@ defineExpose({ reload: loadFactors });
               class="btn btn-ghost btn-sm"
               @click="emit('export-item', { kind: item.kind, id: item.id, name: item.name })"
             >
-              <Upload :size="13" />
+              <Upload :size="13" aria-hidden="true" />
               <span>{{ t('admin.strategy.hubExportBtn') }}</span>
             </button>
             <button v-if="isSuperadmin" type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="removeItem(item.id)">
-              <Trash2 :size="13" />
+              <Trash2 :size="13" aria-hidden="true" />
               <span>{{ t('admin.strategy.factorDeleteBtn') }}</span>
             </button>
           </div>
         </div>
       </div>
-      <p v-else class="factor-muted">{{ t('admin.strategy.factorSavedEmpty') }}</p>
+      <p v-else class="fc-muted">{{ t('admin.strategy.factorSavedEmpty') }}</p>
     </div>
 
-    <div v-if="isSuperadmin" class="factor-section factor-editor">
-      <h3 class="factor-sub">{{ t('admin.strategy.factorEditorTitle') }}</h3>
-      <div class="factor-meta-row">
-        <label class="factor-field">
+    <div v-if="isSuperadmin" class="fc-section fc-editor">
+      <h3 class="fc-sub">{{ t('admin.strategy.factorEditorTitle') }}</h3>
+      <div class="fc-meta-row">
+        <label class="fc-field">
           <span>{{ t('admin.strategy.factorNameLabel') }}</span>
           <input v-model="editorName" class="field" maxlength="80" placeholder="EMA21/55 Trend + RSI Reset" />
         </label>
-        <label class="factor-field">
+        <label class="fc-field">
           <span>{{ t('admin.strategy.factorDescLabel') }}</span>
           <input v-model="editorDesc" class="field" maxlength="240" />
         </label>
-        <label class="factor-field">
+        <label class="fc-field">
           <span>{{ t('admin.strategy.factorStopAtr') }}</span>
-          <input v-model.number="stopAtr" type="number" step="0.1" min="1" max="5" class="field mono" />
+          <input v-model.number="stopAtr" type="number" inputmode="decimal" step="0.1" min="1" max="5" class="field mono" />
         </label>
-        <label class="factor-field">
+        <label class="fc-field">
           <span>{{ t('admin.strategy.factorTrailAtr') }}</span>
-          <input v-model.number="trailAtr" type="number" step="0.1" min="1" max="6" class="field mono" />
+          <input v-model.number="trailAtr" type="number" inputmode="decimal" step="0.1" min="1" max="6" class="field mono" />
         </label>
       </div>
 
-      <div class="factor-side-grid">
-        <div class="factor-side-box">
-          <div class="factor-side-head">
+      <div class="fc-side-grid">
+        <div class="fc-side-box">
+          <div class="fc-side-head">
             <strong>{{ t('admin.strategy.factorLongTitle') }}</strong>
             <button type="button" class="btn btn-ghost btn-sm" @click="addCondition('long')">
-              <Plus :size="13" />
+              <Plus :size="13" aria-hidden="true" />
               <span>{{ t('admin.strategy.factorAddCondition') }}</span>
             </button>
           </div>
-          <div v-for="(row, idx) in longRows" :key="`long-${idx}`" class="factor-cond-row">
-            <select v-model="row.feature" class="field mono">
+          <div v-for="(row, idx) in longRows" :key="`long-${idx}`" class="fc-cond-row">
+            <select v-model="row.feature" class="field mono" :aria-label="`${t('admin.strategy.factorLongTitle')} #${idx + 1} feature`">
               <option v-for="feat in builtinFeatures" :key="feat.id" :value="feat.id">
                 {{ featureLabel(feat) }}
               </option>
             </select>
-            <select v-model="row.op" class="field mono factor-op">
+            <select v-model="row.op" class="field mono fc-op" :aria-label="`${t('admin.strategy.factorLongTitle')} #${idx + 1} operator`">
               <option v-for="op in OPS" :key="op" :value="op">{{ op }}</option>
             </select>
-            <select v-model="row.valueType" class="field factor-type">
+            <select v-model="row.valueType" class="field fc-type" :aria-label="`${t('admin.strategy.factorLongTitle')} #${idx + 1} value type`">
               <option value="number">{{ t('admin.strategy.factorValTypeNum') }}</option>
               <option value="feature">{{ t('admin.strategy.factorValTypeFeat') }}</option>
             </select>
-            <input v-if="row.valueType === 'number'" v-model="row.numericValue" type="number" step="any" class="field mono factor-val" />
-            <select v-else v-model="row.featureValue" class="field mono factor-val">
+            <input
+              v-if="row.valueType === 'number'"
+              v-model="row.numericValue"
+              type="number"
+              inputmode="decimal"
+              step="any"
+              class="field mono fc-val"
+              :aria-label="`${t('admin.strategy.factorLongTitle')} #${idx + 1} threshold`"
+            />
+            <select v-else v-model="row.featureValue" class="field mono fc-val" :aria-label="`${t('admin.strategy.factorLongTitle')} #${idx + 1} compare feature`">
               <option v-for="feat in builtinFeatures" :key="feat.id" :value="feat.id">
                 {{ featureLabel(feat) }}
               </option>
@@ -262,34 +270,42 @@ defineExpose({ reload: loadFactors });
               :aria-label="t('admin.strategy.factorDeleteBtn')"
               @click="removeCondition('long', idx)"
             >
-              <Trash2 :size="13" />
+              <Trash2 :size="13" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        <div class="factor-side-box">
-          <div class="factor-side-head">
+        <div class="fc-side-box">
+          <div class="fc-side-head">
             <strong>{{ t('admin.strategy.factorShortTitle') }}</strong>
             <button type="button" class="btn btn-ghost btn-sm" @click="addCondition('short')">
-              <Plus :size="13" />
+              <Plus :size="13" aria-hidden="true" />
               <span>{{ t('admin.strategy.factorAddCondition') }}</span>
             </button>
           </div>
-          <div v-for="(row, idx) in shortRows" :key="`short-${idx}`" class="factor-cond-row">
-            <select v-model="row.feature" class="field mono">
+          <div v-for="(row, idx) in shortRows" :key="`short-${idx}`" class="fc-cond-row">
+            <select v-model="row.feature" class="field mono" :aria-label="`${t('admin.strategy.factorShortTitle')} #${idx + 1} feature`">
               <option v-for="feat in builtinFeatures" :key="feat.id" :value="feat.id">
                 {{ featureLabel(feat) }}
               </option>
             </select>
-            <select v-model="row.op" class="field mono factor-op">
+            <select v-model="row.op" class="field mono fc-op" :aria-label="`${t('admin.strategy.factorShortTitle')} #${idx + 1} operator`">
               <option v-for="op in OPS" :key="op" :value="op">{{ op }}</option>
             </select>
-            <select v-model="row.valueType" class="field factor-type">
+            <select v-model="row.valueType" class="field fc-type" :aria-label="`${t('admin.strategy.factorShortTitle')} #${idx + 1} value type`">
               <option value="number">{{ t('admin.strategy.factorValTypeNum') }}</option>
               <option value="feature">{{ t('admin.strategy.factorValTypeFeat') }}</option>
             </select>
-            <input v-if="row.valueType === 'number'" v-model="row.numericValue" type="number" step="any" class="field mono factor-val" />
-            <select v-else v-model="row.featureValue" class="field mono factor-val">
+            <input
+              v-if="row.valueType === 'number'"
+              v-model="row.numericValue"
+              type="number"
+              inputmode="decimal"
+              step="any"
+              class="field mono fc-val"
+              :aria-label="`${t('admin.strategy.factorShortTitle')} #${idx + 1} threshold`"
+            />
+            <select v-else v-model="row.featureValue" class="field mono fc-val" :aria-label="`${t('admin.strategy.factorShortTitle')} #${idx + 1} compare feature`">
               <option v-for="feat in builtinFeatures" :key="feat.id" :value="feat.id">
                 {{ featureLabel(feat) }}
               </option>
@@ -300,13 +316,13 @@ defineExpose({ reload: loadFactors });
               :aria-label="t('admin.strategy.factorDeleteBtn')"
               @click="removeCondition('short', idx)"
             >
-              <Trash2 :size="13" />
+              <Trash2 :size="13" aria-hidden="true" />
             </button>
           </div>
         </div>
       </div>
 
-      <div class="factor-card-actions">
+      <div class="fc-card-actions">
         <button
           type="button"
           class="btn btn-primary btn-sm"
@@ -329,27 +345,27 @@ defineExpose({ reload: loadFactors });
 </template>
 
 <style scoped>
-.factor-panel,
-.factor-section,
-.factor-list,
-.factor-editor {
+.fc-panel,
+.fc-section,
+.fc-list,
+.fc-editor {
   display: grid;
   gap: var(--ds-space-3);
 }
-.factor-panel {
+.fc-panel {
   padding: var(--ds-space-4);
 }
-.factor-sub {
+.fc-sub {
   margin: 0;
   font-size: var(--text-sm);
   font-weight: 600;
 }
-.factor-muted {
+.fc-muted {
   margin: 0;
   font-size: var(--text-xs);
   color: var(--ds-color-text-description);
 }
-.factor-card {
+.fc-card {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -360,59 +376,59 @@ defineExpose({ reload: loadFactors });
   border-radius: var(--r-ctl);
   background: var(--surface-2);
 }
-.factor-card-main {
+.fc-card-main {
   display: grid;
   gap: 4px;
 }
-.factor-card-title,
-.factor-card-actions {
+.fc-card-title,
+.fc-card-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
   align-items: center;
 }
-.factor-meta-row {
+.fc-meta-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: var(--ds-space-2);
 }
-.factor-field {
+.fc-field {
   display: grid;
   gap: 4px;
   font-size: var(--text-xs);
 }
-.factor-side-grid {
+.fc-side-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: var(--ds-space-3);
 }
-.factor-side-box {
+.fc-side-box {
   display: grid;
   gap: var(--sp-2);
   padding: var(--ds-space-3);
   border: 1px solid var(--ds-color-border-subtle);
   border-radius: var(--r-ctl);
 }
-.factor-side-head {
+.fc-side-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: var(--sp-2);
   font-size: var(--text-xs);
 }
-.factor-cond-row {
+.fc-cond-row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1);
   align-items: center;
 }
-.factor-op {
+.fc-op {
   width: 72px;
 }
-.factor-type {
+.fc-type {
   width: 96px;
 }
-.factor-val {
+.fc-val {
   min-width: 120px;
   flex: 1;
 }
