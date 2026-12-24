@@ -150,7 +150,8 @@ class StrategyPlazaApiTest(unittest.TestCase):
         self.assertIn(res_post.status_code, (401, 403))
 
     def test_admin_settings_success_with_auth(self):
-        with mock.patch("astra_backend.routers.plaza.require_admin_header", return_value={"username": "admin"}):
+        with mock.patch("astra_backend.routers.plaza.require_admin_header", return_value={"username": "admin"}), \
+             mock.patch("astra_backend.routers.plaza.require_superadmin", return_value={"username": "root", "role": "superadmin"}):
             res = self.client.get("/api/v1/admin/plaza/settings")
             self.assertEqual(res.status_code, 200)
             data = res.json()

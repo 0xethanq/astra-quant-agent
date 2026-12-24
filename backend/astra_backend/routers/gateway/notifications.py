@@ -300,10 +300,10 @@ def notification_schedule(x_astra_admin_token: str | None = Header(default=None)
 
 
 @router.put("/api/v1/admin/notifications/schedule")
-def update_notification_schedule(payload: NotificationScheduleUpdate, x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+def update_notification_schedule(payload: NotificationScheduleUpdate, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
     refresh_settings()
-    require_admin_header(x_astra_admin_token)
+    actor = require_superadmin(x_astra_session)
     normalized: list[str] = []
     for value in payload.briefing_times:
         value = value.strip()
@@ -325,7 +325,7 @@ def update_notification_schedule(payload: NotificationScheduleUpdate, x_astra_ad
     schedule["briefing_times"] = normalized
     save_schedule(schedule)
     tz_label = schedule.get("timezone", "UTC")
-    audit_record("notifications.schedule", "success", {"briefing_times": normalized, "timezone": tz_label})
+    audit_record("notifications.schedule", "success", {"actor": actor.get("username", "admin") if isinstance(actor, dict) else "admin", "briefing_times": normalized, "timezone": tz_label})
     return {**schedule, "saved": True, "restart_note": tr("notify.schedule_restart_note", locale=loc)}
 
 

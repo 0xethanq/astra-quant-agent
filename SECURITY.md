@@ -6,8 +6,8 @@ Security fixes are backported to the latest GA release across all three AstraQua
 
 | Version | Supported |
 | :--- | :--- |
-| `1.0.7+` | Yes |
-| `< 1.0.7` | No (upgrade immediately) |
+| `1.0.8+` | Yes |
+| `< 1.0.8` | No (upgrade immediately) |
 
 ## Reporting a Vulnerability
 

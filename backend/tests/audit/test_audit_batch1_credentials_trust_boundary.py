@@ -177,6 +177,38 @@ class TestA2MaskedWriteback(unittest.TestCase):
             self.assertEqual(env_writes.get("ASTRA_TELEGRAM_API_BASE"), "https://api.telegram.org")
             self.assertEqual(env_writes.get("ASTRA_NOTIFY_TELEGRAM_ENABLED"), "1")
 
+    def test_sibling_mutation_routes_reject_non_superadmin(self):
+        """Ensure all 4 hardened sibling mutation routes enforce superadmin (401/403)."""
+        from fastapi.testclient import TestClient
+        from astra_backend import app as app_mod, dependencies as deps
+        from astra_backend.admin_auth import AdminAuthStore
+        from astra_backend.routers import plaza as plaza_mod
+        from astra_backend.routers.gateway import backups as backups_mod
+
+        auth_db = AdminAuthStore(Path(self._env_tmp.name) / "admin_auth_siblings.db")
+        auth_db.initialize_from_legacy("RootPassword12345")
+        auth_db.create_user("ops_admin", "AdminPassword12345", "admin")
+        ops_tok = auth_db.login("ops_admin", "AdminPassword12345")["session_token"]
+
+        cases = [
+            ("PUT", "/api/v1/admin/notifications/schedule", {"briefing_times": ["08:00"]}),
+            ("PUT", "/api/v1/admin/backups/methods", {"baidu_enabled": False, "local_enabled": True, "local_retention": 5, "sqlite_enabled": True, "sqlite_retention": 5}),
+            ("POST", "/api/v1/admin/plaza/settings", {"enabled": True}),
+            ("POST", "/api/v1/admin/update", {"confirmation": "UPDATE ASTRA", "version": "1.0.9", "commit": "a" * 40}),
+        ]
+        with patch.object(app_mod, "admin_auth", auth_db), \
+             patch.object(deps, "admin_auth", auth_db), \
+             patch.object(gw_notifications, "save_schedule", side_effect=AssertionError("must not write")), \
+             patch.object(backups_mod, "save_backup_methods", side_effect=AssertionError("must not write")), \
+             patch.object(plaza_mod, "save_plaza_settings", side_effect=AssertionError("must not write")):
+            client = TestClient(app_mod.app)
+            for method, path, body in cases:
+                with self.subTest(path=path):
+                    r_unauth = client.request(method, path, json=body)
+                    self.assertEqual(r_unauth.status_code, 401, f"{method} {path}: {r_unauth.text}")
+                    r_admin = client.request(method, path, headers={"X-Astra-Session": ops_tok}, json=body)
+                    self.assertEqual(r_admin.status_code, 403, f"{method} {path}: {r_admin.text}")
+
     def test_put_sanitizes_masked_and_routes_secrets_to_encrypted_store(self):
         env_writes: dict = {}
         sec_writes: dict = {}

@@ -324,10 +324,10 @@ def verify_backup_archive_api(payload: BackupVerifyRequest, x_astra_session: str
 
 
 @router.put("/api/v1/admin/backups/methods")
-def update_backup_methods(payload: BackupMethodsUpdate, x_astra_admin_token: str | None = Header(default=None), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
+def update_backup_methods(payload: BackupMethodsUpdate, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), accept_language: str | None = Header(default=None)) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
     refresh_settings()
-    require_admin_header(x_astra_admin_token)
+    actor = require_superadmin(x_astra_session)
     methods = {
         "baidu": {"enabled": payload.baidu_enabled, "retention": 0},
         "local": {"enabled": payload.local_enabled, "retention": payload.local_retention},
@@ -336,7 +336,7 @@ def update_backup_methods(payload: BackupMethodsUpdate, x_astra_admin_token: str
     if not any(item["enabled"] for item in methods.values()):
         raise http_error(400, "backup.min_one_method", locale=loc)
     save_backup_methods(methods)
-    audit_record("backup.methods.update", "success", {key: value["enabled"] for key, value in methods.items()})
+    audit_record("backup.methods.update", "success", {"actor": actor.get("username", "admin") if isinstance(actor, dict) else "admin", **{key: value["enabled"] for key, value in methods.items()}})
     return {"saved": True, "methods": load_backup_methods()}
 
 

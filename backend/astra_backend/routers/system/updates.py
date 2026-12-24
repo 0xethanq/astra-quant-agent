@@ -7,7 +7,13 @@ from typing import Any
 from fastapi import APIRouter, Header
 
 from astra_backend.config import refresh_settings
-from astra_backend.dependencies import REPO_ROOT, ROOT, app_attr as _default_app_attr, require_admin_header as _default_require_admin_header
+from astra_backend.dependencies import (
+    REPO_ROOT,
+    ROOT,
+    app_attr as _default_app_attr,
+    require_admin_header as _default_require_admin_header,
+    require_superadmin as _default_require_superadmin,
+)
 from astra_backend.deployment_updates import official_repository, stable_update_status, valid_commit
 from astra_backend.editions import get_edition
 from astra_backend.i18n import http_error, request_locale
@@ -108,13 +114,12 @@ def admin_update_status(
 @router.post("/api/v1/admin/update")
 def update_application(
     payload: UpdateRequest,
-    x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
     accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
     sys_attr("refresh_settings", refresh_settings)()
-    sys_attr("require_admin_header", _default_require_admin_header)(x_astra_admin_token, x_astra_session)
+    sys_attr("require_superadmin", _default_require_superadmin)(x_astra_session)
     if payload.confirmation.strip().upper() != "UPDATE ASTRA":
         raise http_error(400, "system.update_confirm_phrase", locale=loc)
     if not payload.version or not payload.commit:
