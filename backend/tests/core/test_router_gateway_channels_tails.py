@@ -34,11 +34,11 @@ class RouterGatewayChannelsTailsTests(unittest.TestCase):
         # 验证未命中已知渠道分支时的通用报错兜底 (line 98)
         ch = DefensiveChannel("qq")
         req = ChannelToggleRequest(enabled=True)
-        with patch("astra_backend.routers.gateway.channels.require_admin_header"), \
+        with patch("astra_backend.routers.gateway.channels.require_superadmin", return_value={"username": "root", "role": "superadmin"}), \
              patch("astra_backend.routers.gateway.channels.refresh_settings"), \
              patch("astra_backend.routers.gateway.channels.notification_env", return_value={}):
             with self.assertRaises(HTTPException) as ctx:
-                toggle_channel(ch, req, x_astra_admin_token="valid_admin_token")
+                toggle_channel(ch, req, x_astra_session="valid_superadmin_session")
 
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertIn("凭证或目标未配置完整", ctx.exception.detail)

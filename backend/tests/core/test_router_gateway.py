@@ -68,9 +68,9 @@ class ChannelToggleTests(_GatewayBase):
         self.secrets = []
         self.env_saved = []
         self.env_removed = []
-        self.admin = mock.Mock()
+        self.admin = mock.Mock(return_value={"username": "root", "role": "superadmin"})
         self._start(mock.patch.object(CH, "refresh_settings"))
-        self._start(mock.patch.object(CH, "require_admin_header", self.admin))
+        self._start(mock.patch.object(CH, "require_superadmin", self.admin))
         self._start(mock.patch.object(CH, "audit_record",
                                       lambda *a, **k: self.audits.append(a)))
         self._start(mock.patch.object(CH, "update_env",
@@ -142,7 +142,7 @@ class ChannelToggleTests(_GatewayBase):
     def test_enabling_a_ready_channel_writes_the_flag_and_audits(self):
         self.notify_env.return_value = {"ASTRA_WECHAT_WEBHOOK": "https://x"}
         out = CH.toggle_channel("wechat", ChannelToggleRequest(enabled=True),
-                                x_astra_admin_token="tok")
+                                x_astra_session="sess-superadmin")
         self.assertEqual(self.env_saved[-1], {"ASTRA_NOTIFY_WECHAT_ENABLED": "1"})
         self.assertEqual(self.audits[-1][0], "channel.toggle")
         self.assertTrue(self.audits[-1][2]["enabled"])
