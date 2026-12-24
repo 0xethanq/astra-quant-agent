@@ -10,6 +10,8 @@ test('StrategyCenterPage wires StrategyPackageImportModal and community hub link
   assert.match(src, /StrategyPackageImportModal/);
   assert.match(src, /StrategyHubCatalogDrawer/);
   assert.match(src, /editionState\.strict_promo_mode/);
+  assert.match(src, /extractSafeImportUrl/);
+  assert.match(src, /route\.query\.import_url/);
   assert.match(src, /hubImportBtn/);
   assert.match(src, /hubCatalogBtn/);
 });

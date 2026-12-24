@@ -184,3 +184,16 @@ export function parsePackageJsonText(rawText: string): { ok: true; data: Record<
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
+
+export function extractSafeImportUrl(raw: unknown): string {
+  const value = Array.isArray(raw) ? String(raw[0] || '') : String(raw || '');
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 1024) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
