@@ -321,7 +321,7 @@ def inspect_package(raw_payload: dict[str, Any], options: ImportOptions | None =
             "symbol_localization": {"edition": get_edition().venue, "replacements": 0},
         }
 
-    return inspect_validated_package(pkg, origin_format=origin_format, options=opts)
+    return inspect_validated_package(pkg, origin_format=origin_format, options=opts, raw_payload=raw_payload)
 
 
 def inspect_validated_package(
@@ -329,6 +329,7 @@ def inspect_validated_package(
     *,
     origin_format: str = PACKAGE_FORMAT,
     options: ImportOptions | None = None,
+    raw_payload: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Inspect a schema-validated ``AstraPackage`` against the current AstraQuant runtime."""
     opts = options or ImportOptions()
@@ -337,8 +338,9 @@ def inspect_validated_package(
 
     pkg_dict = pkg.model_dump(exclude_none=True)
     computed_sha = compute_canonical_sha256(pkg_dict)
+    raw_sha = compute_canonical_sha256(dict(raw_payload)) if isinstance(raw_payload, Mapping) and origin_format == PACKAGE_FORMAT else ""
     declared_sha = str(pkg.integrity.canonical_sha256 or "").strip().lower()
-    integrity_valid = (not declared_sha) or (declared_sha == computed_sha)
+    integrity_valid = (not declared_sha) or (declared_sha == computed_sha) or (bool(raw_sha) and declared_sha == raw_sha)
     if declared_sha and not integrity_valid:
         errors.append("Package integrity check failed: canonical_sha256 mismatch")
 

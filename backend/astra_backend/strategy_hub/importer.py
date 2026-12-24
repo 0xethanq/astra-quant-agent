@@ -182,7 +182,7 @@ def import_package(
         raise ValueError("Import rejected by secret scanner: " + "; ".join(secret_findings))
 
     pkg, origin_format = normalize_incoming_package(raw_payload)
-    inspection = inspect_validated_package(pkg, origin_format=origin_format, options=opts)
+    inspection = inspect_validated_package(pkg, origin_format=origin_format, options=opts, raw_payload=raw_payload)
     if not inspection["ok"]:
         raise ValueError("Import failed compatibility check: " + "; ".join(inspection["errors"]))
 

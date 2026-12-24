@@ -217,7 +217,7 @@ async function confirmImport() {
 
         <div v-if="report.risk_diff.length" class="hub-risk-box">
           <h4 class="hub-subtitle">{{ t('admin.strategy.hubImportRiskDiffTitle') }}</h4>
-          <table class="table">
+          <table class="table" :aria-label="t('admin.strategy.hubImportRiskDiffTitle')">
             <thead>
               <tr>
                 <th scope="col">{{ t('admin.strategy.hubImportRiskKey') }}</th>
