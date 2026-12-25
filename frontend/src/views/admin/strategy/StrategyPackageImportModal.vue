@@ -38,10 +38,16 @@ const importing = ref(false);
 const parseError = ref('');
 const report = ref<PackageInspectionReport | null>(null);
 
+let inspectionId = 0;
+
 watch(
   () => props.open,
   (isOpen) => {
+    inspectionId++;
+    inspecting.value = false;
     if (isOpen) {
+      rawText.value = '';
+      origin.value = 'paste';
       parseError.value = '';
       report.value = null;
       nameOverride.value = '';
@@ -65,15 +71,22 @@ async function onFileSelected(event: Event) {
   const input = event.target as HTMLInputElement | null;
   const file = input?.files?.[0];
   if (!file) return;
+  const id = ++inspectionId;
+  inspecting.value = true;
+  report.value = null;
   try {
-    rawText.value = await file.text();
+    const content = await file.text();
+    if (id !== inspectionId) return;
+    rawText.value = content;
     origin.value = 'file';
     report.value = null;
     parseError.value = '';
     await inspect();
   } catch (err) {
+    if (id !== inspectionId) return;
     parseError.value = err instanceof Error ? err.message : String(err);
   } finally {
+    if (id === inspectionId) inspecting.value = false;
     if (input) input.value = '';
   }
 }
@@ -91,6 +104,7 @@ function currentOptions() {
 async function inspectFromUrl() {
   const url = remoteUrl.value.trim();
   if (!url) return;
+  const id = ++inspectionId;
   parseError.value = '';
   report.value = null;
   inspecting.value = true;
@@ -102,17 +116,20 @@ async function inspectFromUrl() {
         options: currentOptions(),
       }),
     }) as { package: Record<string, unknown>; inspection: PackageInspectionReport };
+    if (id !== inspectionId) return;
     rawText.value = JSON.stringify(res.package, null, 2);
     origin.value = 'community';
     report.value = res.inspection;
   } catch (err) {
+    if (id !== inspectionId) return;
     parseError.value = err instanceof Error ? err.message : String(err);
   } finally {
-    inspecting.value = false;
+    if (id === inspectionId) inspecting.value = false;
   }
 }
 
 async function inspect() {
+  const id = ++inspectionId;
   parseError.value = '';
   report.value = null;
   const parsed = parsePackageJsonText(rawText.value);
@@ -122,17 +139,19 @@ async function inspect() {
   }
   inspecting.value = true;
   try {
-    report.value = await api('/api/v1/admin/strategy-hub/inspect', {
+    const result = await api('/api/v1/admin/strategy-hub/inspect', {
       method: 'POST',
       body: JSON.stringify({
         package: parsed.data,
         options: currentOptions(),
       }),
     }) as PackageInspectionReport;
+    if (id === inspectionId) report.value = result;
   } catch (err) {
+    if (id !== inspectionId) return;
     parseError.value = err instanceof Error ? err.message : String(err);
   } finally {
-    inspecting.value = false;
+    if (id === inspectionId) inspecting.value = false;
   }
 }
 
@@ -181,7 +200,7 @@ async function confirmImport() {
         <label class="btn btn-ghost btn-sm hub-file-btn">
           <Upload :size="14" />
           <span>{{ t('admin.strategy.hubImportFileLabel') }}</span>
-          <input type="file" accept=".astra,.json,application/json" class="sr-only" @change="onFileSelected" />
+          <input type="file" :disabled="inspecting || importing" accept=".astra,.json,application/json" class="sr-only" @change="onFileSelected" />
         </label>
         <button type="button" class="btn btn-primary btn-sm" :disabled="inspecting || !rawText.trim()" @click="inspect">
           <ShieldCheck :size="14" />
@@ -192,6 +211,8 @@ async function confirmImport() {
       <div class="hub-url-row">
         <input
           v-model="remoteUrl"
+          :disabled="inspecting || importing"
+          @input="report = null"
           type="url"
           class="field mono"
           :aria-label="t('admin.strategy.hubImportUrlLabel')"
@@ -206,6 +227,7 @@ async function confirmImport() {
         <span class="hub-label">{{ t('admin.strategy.hubImportPasteLabel') }}</span>
         <textarea
           v-model="rawText"
+          :disabled="inspecting || importing"
           class="field mono"
           rows="6"
           spellcheck="false"
@@ -237,6 +259,23 @@ async function confirmImport() {
             <span class="hub-label">{{ t('admin.strategy.hubImportMetaHash') }}</span>
             <span class="mono">{{ report.canonical_sha256 ? report.canonical_sha256.slice(0, 16) : '—' }}</span>
           </div>
+        </div>
+
+        <div v-if="report.compatibility?.edition" class="hub-alert is-info">
+          <strong>{{ report.metadata?.name }} · {{ report.compatibility.edition.toUpperCase() }}</strong>
+          <div>{{ t(report.compatibility.venue_compatible ? 'admin.strategy.hubVenueListed' : 'admin.strategy.hubVenueReview') }}</div>
+          <div v-if="report.compatibility.requires_llm">
+            {{ t(report.compatibility.llm_ready ? 'admin.strategy.hubModelReady' : 'admin.strategy.hubModelMissing') }}
+          </div>
+          <div v-if="report.compatibility.features?.length" class="mono">
+            {{ t('admin.strategy.hubFeatures') }} · {{ report.compatibility.features.join(', ') }}
+          </div>
+          <div v-if="report.compatibility.playbooks?.length" class="mono">
+            {{ t('admin.strategy.hubPlaybooks') }} · {{ report.compatibility.playbooks.join(', ') }}
+          </div>
+        </div>
+        <div v-if="report.summary?.has_custom_instruction || report.summary?.has_embedded_prompt || report.kind === 'prompt'" class="hub-alert is-warn">
+          {{ t('admin.strategy.hubPromptReview') }}
         </div>
 
         <div v-if="report.symbol_localization?.replacements > 0" class="hub-alert is-info">
@@ -286,25 +325,12 @@ async function confirmImport() {
         </div>
 
         <div v-if="report.ok" class="hub-options">
-          <div class="hub-url-row">
-        <input
-          v-model="remoteUrl"
-          type="url"
-          class="field mono"
-          :aria-label="t('admin.strategy.hubImportUrlLabel')"
-          :placeholder="t('admin.strategy.hubImportUrlPlaceholder')"
-        />
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="inspecting || !remoteUrl.trim()" @click="inspectFromUrl">
-          <span>{{ t('admin.strategy.hubImportUrlFetchBtn') }}</span>
-        </button>
-      </div>
-
-      <label class="hub-field">
+          <label class="hub-field">
             <span class="hub-label">{{ t('admin.strategy.hubImportNameOverride') }}</span>
             <input v-model="nameOverride" class="field" maxlength="80" :placeholder="report.metadata?.name || ''" />
           </label>
           <label class="hub-check">
-            <input v-model="localizeSymbols" type="checkbox" />
+            <input v-model="localizeSymbols" @change="inspect" type="checkbox" />
             <span>{{ t('admin.strategy.hubImportOptLocalize') }}</span>
           </label>
           <label v-if="report.kind === 'strategy' && report.summary?.has_embedded_prompt" class="hub-check">
@@ -335,6 +361,7 @@ async function confirmImport() {
 </template>
 
 <style scoped>
+.hub-file-btn:has(.sr-only:disabled) { opacity: 0.55; cursor: not-allowed; }
 .hub-modal-body {
   display: grid;
   gap: var(--ds-space-3);

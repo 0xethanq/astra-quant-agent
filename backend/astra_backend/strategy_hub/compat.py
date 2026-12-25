@@ -471,6 +471,7 @@ def inspect_validated_package(
             "mode": pkg.payload.get("mode") if pkg.kind == "strategy" else None,
             "veto_mode": pkg.payload.get("veto_mode") if pkg.kind == "strategy" else None,
             "has_rules": bool(pkg.payload.get("rules")) if pkg.kind in {"strategy", "factor_set"} else False,
+            "has_custom_instruction": pkg.kind == "strategy" and bool(str(pkg.payload.get("prompt_instruction") or "").strip()),
             "has_embedded_prompt": bool(pkg.payload.get("embedded_prompt")) if pkg.kind == "strategy" else False,
             "has_embedded_council": bool(pkg.payload.get("embedded_council")) if pkg.kind == "strategy" else False,
             "prompt_texts_count": len(_collect_prompt_texts(pkg.payload)) if pkg.kind == "prompt" else 0,
