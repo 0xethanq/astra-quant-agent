@@ -1036,6 +1036,25 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
+        <details v-for="arm in job.report.arms" :key="replayArmKey(arm)" class="workshop-table">
+          <summary>{{ t('admin.strategy.hubRolling') }} · {{ arm.name }} · {{ t(arm.news_events_enabled ? 'admin.strategy.workbenchNewsOn' : 'admin.strategy.workbenchNewsOff') }}</summary>
+          <p>{{ t('admin.strategy.hubRollingNote') }}</p>
+          <table v-if="arm.rolling_validation?.length" class="table" :aria-label="t('admin.strategy.hubRolling')">
+            <thead><tr>
+              <th scope="col">{{ t('admin.strategy.hubTestStart') }}</th>
+              <th scope="col">{{ t('admin.strategy.hubTrainReturn') }}</th>
+              <th scope="col">{{ t('admin.strategy.hubTestReturn') }}</th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="row in arm.rolling_validation" :key="row.test_start">
+                <th scope="row">{{ row.test_start }}</th>
+                <td class="mono num">{{ row.train_pct }}%</td>
+                <td class="mono num">{{ row.test_pct }}%</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else>{{ t('admin.strategy.hubShortReplay') }}</p>
+        </details>
         <details v-if="job.report.limitations?.length">
           <summary>{{ t('admin.strategy.workbenchDataNotes') }}</summary>
           <ul><li v-for="note in job.report.limitations" :key="note">{{ note }}</li></ul>

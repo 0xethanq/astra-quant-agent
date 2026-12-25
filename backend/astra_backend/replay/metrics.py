@@ -1,8 +1,41 @@
 """Replay metrics aggregation, playbook attribution, arm comparison, and limitations."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
+
+from astra_backend.replay.loader import BAR_MS
+
+
+def rolling_validation(curve: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Compare trailing 28 days with the next non-overlapping week of a fixed 15m strategy."""
+    bars = 7 * 24 * 4
+    # The first entry is starting equity. Each subsequent entry closes one bar.
+    if len(curve) <= 5 * bars:
+        return []
+    rows = []
+    for split in range(4 * bars, len(curve) - bars, bars):
+        start, end = split - 4 * bars, split + bars
+        split_ms = curve[split + 1]["ts_ms"]
+        # Starting equity shares the first bar's timestamp. Later windows
+        # also need the bar immediately before the window for their baseline.
+        if any(
+            curve[i]["ts_ms"] - curve[i - 1]["ts_ms"] != BAR_MS
+            for i in range(max(2, start + 1), end + 1)
+        ):
+            continue
+        initial, boundary, final = (Decimal(str(curve[i]["equity"])) for i in (start, split, end))
+        if not all(value.is_finite() for value in (initial, boundary, final)):
+            continue
+        if initial <= 0 or boundary <= 0:
+            continue
+        rows.append({
+            "test_start": datetime.fromtimestamp(split_ms // 1000, tz=timezone.utc).date().isoformat(),
+            "train_pct": format((boundary / initial - 1) * 100, ".4f"),
+            "test_pct": format((final / boundary - 1) * 100, ".4f"),
+        })
+    return rows
 
 
 def build_playbook_breakdown(full_trades: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:

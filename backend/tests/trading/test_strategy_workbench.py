@@ -17,6 +17,24 @@ from astra_backend.strategy_replay_jobs import ReplayBusy, get_replay_job, start
 from scripts.factors.strategy_rules import evaluate_rule_pool
 
 
+def test_rolling_validation_skips_only_windows_with_internal_gaps_or_invalid_baselines():
+    from astra_backend.replay.metrics import rolling_validation
+
+    week = 7 * 24 * 4
+    curve = [{"ts_ms": 0, "equity": "100"}] + [
+        {"ts_ms": index * BAR_MS, "equity": "100"} for index in range(6 * week)
+    ]
+    first, second = rolling_validation(curve)
+    curve[10]["ts_ms"] += BAR_MS
+    assert rolling_validation(curve) == [second]
+    curve[10]["ts_ms"] -= BAR_MS
+    curve[-2]["ts_ms"] -= BAR_MS
+    assert rolling_validation(curve) == [first]
+    curve[-2]["ts_ms"] += BAR_MS
+    curve[0]["equity"] = "NaN"
+    assert rolling_validation(curve) == [second]
+
+
 def test_replay_payoff_ratio_uses_average_win_and_loss_and_ignores_flat_exits():
     from astra_backend.replay.metrics import payoff_ratio
 
@@ -179,6 +197,23 @@ def test_llm_prompt_version_freezes_model_and_prompt(monkeypatch):
     assert spec["prompt_override"] == "operator instruction\n\nwait if unclear"
     assert workbench.resolve_strategy_model(spec)["model"] == "example-model"
     assert "test-secret" not in json.dumps(spec)
+
+
+def test_rolling_validation_uses_full_curve_and_never_looks_ahead():
+    from astra_backend.replay.metrics import rolling_validation
+
+    week = 7 * 24 * 4
+    curve = [{"ts_ms": 0, "equity": "100"}] + [
+        {"ts_ms": index * BAR_MS, "equity": "110" if index < 4 * week else "99"}
+        for index in range(6 * week)
+    ]
+    assert not rolling_validation(curve[:5 * week])
+    first, second = rolling_validation(curve)
+    assert first == {"test_start": "1970-01-29", "train_pct": "10.0000", "test_pct": "-10.0000"}
+    assert second["test_start"] == "1970-02-05"
+    curve[-1]["equity"] = "120"
+    assert rolling_validation(curve)[0] == first
+    assert rolling_validation(curve)[1]["train_pct"] == second["train_pct"]
 
 
 def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):

@@ -182,6 +182,7 @@ export interface ReplayArm {
   decisions: Record<string, number>;
   action_counts?: Record<string, number>;
   token_usage?: Record<string, number>;
+  rolling_validation?: { test_start: string; train_pct: string; test_pct: string }[];
   breakdown?: { by_regime?: Record<string, ReplayDimensionalBucket> };
 }
 
