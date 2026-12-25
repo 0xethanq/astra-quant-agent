@@ -211,3 +211,26 @@ test('regime comparison aligns disjoint samples without treating missing evidenc
     { regime: 'TREND', buckets: [flat, undefined] },
   ]);
 });
+
+test('package update notice compares stable versions for the exact package only', () => {
+  const match = { source_meta: { package_id: 'lab/one', package_version: '1.0.9' } };
+  assert.deepEqual(wbLogic.packageHistory([{}, match], 'lab/one'), [match]);
+  assert.deepEqual(wbLogic.packageHistory([{}, match], undefined), []);
+  assert.equal(wbLogic.isNewerRelease('1.0.10', ['1.0.9']), true);
+  assert.equal(wbLogic.isNewerRelease('1.0.10', ['1.0.9', '1.0.11']), false);
+  assert.equal(wbLogic.isNewerRelease('1.1.0-beta', ['1.0.9']), false);
+});
+
+test('favorites keep release order within each group without changing the workbench data', () => {
+  const versions = ['a', 'b', 'c', 'd'].map(id => ({ id }));
+  const options = wbLogic.favoritesFirst(versions, ['d', 'missing', 'b']);
+  assert.deepEqual(options.map(v => v.id), ['b', 'd', 'a', 'c']);
+  assert.deepEqual(versions.map(v => v.id), ['a', 'b', 'c', 'd']);
+});
+
+test('strategy history is cleared when the same ID is inspected as a different package kind', () => {
+  const src = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyPackageImportModal.vue'), 'utf8');
+  assert.match(src, /strategyId = computed\(\(\) => report.value\?\.kind === 'strategy' \? report.value.package_id : undefined\)/);
+  assert.match(src, /watch\(strategyId,/);
+  assert.match(src, /packageHistory\(localVersions.value, strategyId.value\)/);
+});

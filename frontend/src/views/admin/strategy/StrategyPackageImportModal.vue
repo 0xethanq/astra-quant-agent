@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { ShieldCheck, Upload } from 'lucide-vue-next';
+import { isNewerRelease, packageHistory, type WorkbenchPayload } from './workbenchLogic';
 import BaseDialog from '../../../components/base/BaseDialog.vue';
 import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
@@ -37,6 +38,25 @@ const inspecting = ref(false);
 const importing = ref(false);
 const parseError = ref('');
 const report = ref<PackageInspectionReport | null>(null);
+
+const localVersions = ref<WorkbenchPayload['versions']>([]);
+const strategyId = computed(() => report.value?.kind === 'strategy' ? report.value.package_id : undefined);
+const history = computed(() => packageHistory(localVersions.value, strategyId.value));
+const updateAvailable = computed(() => isNewerRelease(report.value?.version || '',
+  history.value.map(v => v.source_meta?.package_version || '')));
+
+watch(strategyId, async (id, _, onCleanup) => {
+  localVersions.value = [];
+  if (!id) return;
+  let current = true;
+  onCleanup(() => { current = false; });
+  try {
+    const data = await api<WorkbenchPayload>('/api/v1/admin/strategy-workbench');
+    if (current) localVersions.value = data.versions;
+  } catch (err) {
+    if (current) toast.err(t('admin.strategy.actionFailed', undefined, { msg: String(err) }));
+  }
+});
 
 let inspectionId = 0;
 
@@ -261,6 +281,18 @@ async function confirmImport() {
           </div>
         </div>
 
+        <details v-if="history.length">
+          <summary>
+            {{ t('admin.strategy.hubLocalHistory') }} ({{ history.length }})
+            <span v-if="updateAvailable" class="badge badge-accent">{{ t('admin.strategy.hubNewerVersion') }}</span>
+          </summary>
+          <ul class="hub-list">
+            <li v-for="entry in history" :key="entry.id" class="mono">
+              {{ entry.source_meta?.package_version }} · {{ entry.name }} · {{ entry.id.slice(0, 8) }}
+              <span v-if="entry.source_meta?.canonical_sha256 === report.canonical_sha256">{{ t('admin.strategy.hubSameContent') }}</span>
+            </li>
+          </ul>
+        </details>
         <div v-if="report.signature_status" class="hub-alert" :class="report.signature_status === 'verified' ? 'is-info' : 'is-warn'">
           {{ report.package_id }} · {{ t(`admin.strategy.hubSignature.${report.signature_status}`) }}
         </div>
