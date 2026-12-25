@@ -22,6 +22,7 @@ import {
   parseRiskOverridesInput,
   playbookStateBadgeClass,
   replayArmKey,
+  regimeRows,
   replayWindow,
   utcReplayDay,
   shadowArmStatusClass,
@@ -111,6 +112,7 @@ const runningGoldenId = ref('');
 const active = computed(() => state.value?.versions.find((version) => version.id === state.value?.active_version));
 const chosen = computed(() => state.value?.versions.find((version) => version.id === selected.value));
 const comparisons = computed(() => state.value?.versions.filter((version) => version.id !== selected.value) || []);
+const regimeMatrix = computed(() => regimeRows(job.value?.report?.arms || []));
 const showsGuardCount = computed(() => job.value?.report?.arms.some((arm) => arm.decisions.entry_guard_blocked !== undefined));
 const historyEntries = computed(() => state.value?.activation_history || []);
 const rollbackVersionIds = computed(() => state.value?.rollback_version_ids || []);
@@ -935,6 +937,11 @@ onUnmounted(() => {
                 <th scope="col">{{ t('admin.strategy.workbenchDrawdown') }}</th>
                 <th scope="col">{{ t('admin.strategy.workbenchTrades') }}</th>
                 <th scope="col">{{ t('admin.strategy.workbenchFees') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchSharpe') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchProfitFactor') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchPayoffRatio') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchFunding') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchModelCost') }}</th>
                 <th v-if="showsGuardCount" scope="col">
                   {{ t('admin.strategy.workbenchGuardBlocked') }}
                 </th>
@@ -943,7 +950,7 @@ onUnmounted(() => {
             <tbody>
               <tr v-for="arm in job.report.arms" :key="replayArmKey(arm)">
                 <th scope="row">
-                  {{ arm.name }}<span v-if="arm.model"> · {{ arm.model }}</span>
+                  {{ arm.name }} · {{ arm.version_id.slice(0, 8) }}<span v-if="arm.model"> · {{ arm.model }}</span>
                   <span v-if="job.request.news_events && job.request.news_events !== 'off'">
                     · {{ t(arm.news_events_enabled ? 'admin.strategy.workbenchNewsOn' : 'admin.strategy.workbenchNewsOff') }}
                   </span>
@@ -952,6 +959,16 @@ onUnmounted(() => {
                 <td>{{ arm.metrics.max_drawdown_pct }}%</td>
                 <td>{{ arm.metrics.total_trades }}</td>
                 <td>{{ arm.metrics.fees_usdt }} USDT</td>
+                <td>{{ arm.metrics.sharpe_ratio ?? '—' }}</td>
+                <td>{{ arm.metrics.losing_trades ? arm.metrics.profit_factor ?? '—' : '—' }}</td>
+                <td>{{ arm.metrics.payoff_ratio ?? '—' }}</td>
+                <td>
+                  {{ arm.metrics.funding_symbols_supplied ? arm.metrics.funding_usdt ?? '—' : '—' }}
+                  <small v-if="arm.metrics.funding_symbols_supplied != null">
+                    ({{ arm.metrics.funding_symbols_supplied }}/{{ job.report.symbols.length }})
+                  </small>
+                </td>
+                <td>{{ arm.token_usage?.estimated_cost_usd ?? '—' }}</td>
                 <td v-if="showsGuardCount">
                   {{ arm.decisions.entry_guard_blocked ?? '—' }}
                 </td>
@@ -959,6 +976,33 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
+        <div v-if="regimeMatrix.length" class="workshop-table">
+          <h3 class="workshop-sub">{{ t('admin.strategy.workbenchRegimeMatrix') }}</h3>
+          <table class="table" :aria-label="t('admin.strategy.workbenchRegimeMatrix')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.decisions.traceRegime') }}</th>
+                <th v-for="arm in job.report.arms" :key="replayArmKey(arm)" scope="col">
+                  {{ arm.name }} · {{ arm.version_id.slice(0, 8) }}
+                  {{ t(arm.news_events_enabled ? 'admin.strategy.workbenchNewsOn' : 'admin.strategy.workbenchNewsOff') }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in regimeMatrix" :key="row.regime">
+                <th scope="row">{{ row.regime }}</th>
+                <td v-for="(bucket, index) in row.buckets" :key="index" class="mono num">
+                  <template v-if="bucket">{{ bucket.trades }} · {{ bucket.win_rate_pct }}% · {{ bucket.net_pnl_usdt }}</template>
+                  <template v-else>—</template>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <details v-if="job.report.limitations?.length">
+          <summary>{{ t('admin.strategy.workbenchDataNotes') }}</summary>
+          <ul><li v-for="note in job.report.limitations" :key="note">{{ note }}</li></ul>
+        </details>
         <p v-if="!job.request.news_events || job.request.news_events === 'off'">{{ t('admin.strategy.workbenchLimits') }}</p>
         <p v-else>
           {{ t('admin.strategy.workbenchNewsLimits') }}

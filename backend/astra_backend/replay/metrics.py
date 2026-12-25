@@ -1,6 +1,7 @@
 """Replay metrics aggregation, playbook attribution, arm comparison, and limitations."""
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 
@@ -25,6 +26,23 @@ def build_playbook_breakdown(full_trades: list[dict[str, Any]]) -> dict[str, dic
     for row_pb in playbook_breakdown.values():
         row_pb["win_rate_pct"] = round(row_pb["wins"] / row_pb["trades"] * 100.0, 2) if row_pb["trades"] else 0.0
     return playbook_breakdown
+
+
+def payoff_ratio(trades: list[dict[str, Any]]) -> str | None:
+    """Average net win divided by average absolute net loss, excluding breakeven exits."""
+    wins = losses = 0
+    gain = loss = Decimal(0)
+    for trade in trades:
+        net = Decimal(str(trade["net_pnl"]))
+        if net > 0:
+            gain += net
+            wins += 1
+        elif net < 0:
+            loss -= net
+            losses += 1
+    if not wins or not losses:
+        return None
+    return format((gain * losses) / (loss * wins), ".4f")
 
 
 def _trace_action_map(row: dict[str, Any]) -> dict[str, str]:

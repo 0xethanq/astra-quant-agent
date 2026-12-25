@@ -17,6 +17,16 @@ from astra_backend.strategy_replay_jobs import ReplayBusy, get_replay_job, start
 from scripts.factors.strategy_rules import evaluate_rule_pool
 
 
+def test_replay_payoff_ratio_uses_average_win_and_loss_and_ignores_flat_exits():
+    from astra_backend.replay.metrics import payoff_ratio
+
+    rows = [{"net_pnl": value} for value in ("0.1", "0.3", "0", "-0.05")]
+    assert payoff_ratio(rows) == "4.0000"
+    assert payoff_ratio(rows[:-1]) is None
+    assert payoff_ratio(rows[-1:]) is None
+    assert payoff_ratio([]) is None
+
+
 def test_rules_reject_unknown_indicators_and_both_sides_conflicting():
     with pytest.raises(ValidationError):
         workbench.Rules.model_validate({"long": [{"feature": "model_text", "op": ">", "value": 1}]})
@@ -197,6 +207,7 @@ def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):
             "margin_ratio": 0.2, "leverage": 3, "risk_usdt": 0}
     report = run_strategy_replay(request, venue="okx", risk=risk, progress=lambda _: None)
     arm = report["arms"][0]
+    assert arm["metrics"]["payoff_ratio"] is None
     assert arm["metrics"]["total_trades"] == 1
     trade = arm["metrics"]["trades"][0]
     assert trade["entry_price"] == pytest.approx(111 * 1.0002)
