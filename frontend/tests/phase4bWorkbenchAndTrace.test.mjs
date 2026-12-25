@@ -166,3 +166,21 @@ test('strategy review isolates changed rule values and removed conditions', () =
     { field: 'rules.long[1]', before: before.long[1], after: undefined },
   ]);
 });
+
+test('publish review chooses the latest matching account evaluation regardless of return order', () => {
+  const older = { candidate_version_id: 'new', account_key: 'demo', cycles_evaluated: 3, last_step_at_ms: 100, virtual_return_pct: 8 };
+  const newer = { ...older, last_step_at_ms: 200, virtual_return_pct: -2 };
+  const foreign = { ...older, last_step_at_ms: 300, account_key: 'live' };
+  const report = { ...older, arms: [foreign, older, newer] };
+  assert.equal(wbLogic.shadowEvidence(report, 'new', 'demo'), newer);
+  assert.equal(wbLogic.shadowEvidence(report, 'new', 'unknown'), undefined);
+  assert.equal(wbLogic.shadowEvidence({ ...older, last_step_at_ms: null }, 'new', 'demo'), undefined);
+});
+
+test('publish review never attributes another candidate or empty run to the selected strategy', () => {
+  const arm = { account_key: 'demo', last_step_at_ms: 100, candidate_version_id: 'new', cycles_evaluated: 4, virtual_return_pct: 0 };
+  const report = { candidate_version_id: 'old', cycles_evaluated: 50, arms: [arm] };
+  assert.equal(wbLogic.shadowEvidence(report, 'other', 'demo'), undefined);
+  assert.equal(wbLogic.shadowEvidence(report, 'new', 'demo'), arm);
+  assert.equal(wbLogic.shadowEvidence({ ...arm, cycles_evaluated: 0 }, 'new', 'demo'), undefined);
+});

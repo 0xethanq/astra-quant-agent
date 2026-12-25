@@ -23,6 +23,8 @@ import {
   playbookStateBadgeClass,
   replayArmKey,
   shadowArmStatusClass,
+  shadowEvidence,
+  type VersionDiffPayload,
   type ReplayNewsMode,
   type AccountRiskOverridesPayload,
   type FeatureGraduationReport,
@@ -230,15 +232,36 @@ async function activate(versionId: string) {
   const accountScope = state.value.account_scope;
   const version = state.value.versions.find((entry) => entry.id === versionId);
   if (!version || version.read_only_benchmark) return;
-  if (!await ask({
-    title: t('admin.strategy.workbenchPublish'),
-    desc: t('admin.strategy.workbenchConfirm', undefined, {
-      name: version.name,
-      mode: state.value.account_mode.toUpperCase(),
-    }),
-    okText: t('admin.strategy.workbenchPublish'),
-  })) return;
+  const mode = state.value.account_mode.toUpperCase();
   await perform(async () => {
+    const summary = [t('admin.strategy.workbenchConfirm', undefined, { name: version.name, mode })];
+    if (expected) {
+      const query = new URLSearchParams({ base: expected, target: versionId });
+      const diff = await api<VersionDiffPayload>(`${root}/diff?${query}`);
+      summary.push(t('admin.strategy.workbenchReviewChanges', undefined, {
+        fields: diff.field_diffs.map(row => row.field).join(', ') || '—',
+        risks: diff.risk_diffs.map(row => row.key).join(', ') || '—',
+        lines: diff.prompt_diff.length,
+      }));
+    }
+    const current = await api<Pick<WorkbenchPayload, 'account_scope' | 'shadow'>>(`${root}/shadow`);
+    if (current.account_scope !== accountScope) {
+      await load();
+      throw new Error(t('admin.strategy.workbenchChangedAccount'));
+    }
+    const evidence = shadowEvidence(current.shadow, versionId, accountScope);
+    summary.push(evidence ? t('admin.strategy.workbenchReviewEvidence', undefined, {
+      at: fmtDateTime(evidence.last_step_at_ms, activeTz.value),
+      count: evidence.cycles_evaluated,
+      result: formatSignedPct(evidence.virtual_return_pct),
+      drawdown: formatSignedPct(evidence.max_drawdown_pct),
+      alpha: formatSignedNumber(evidence.alpha_vs_live_pct),
+    }) : t('admin.strategy.workbenchNoEvidence'));
+    if (!await ask({
+      title: t('admin.strategy.workbenchPublish'),
+      desc: summary.join(' '),
+      okText: t('admin.strategy.workbenchPublish'),
+    })) return;
     await api(`${root}/activation`, {
       method: 'POST',
       body: JSON.stringify({ expected_version: expected, version_id: versionId, account_scope: accountScope }),
@@ -983,8 +1006,10 @@ onUnmounted(() => {
           <div><span>{{ t('admin.strategy.workbenchShadowCycles') }}</span><strong>{{ state.shadow.cycles_evaluated }}</strong></div>
           <div><span>{{ t('admin.strategy.workbenchShadowEquity') }}</span><strong>{{ state.shadow.virtual_equity }} U</strong></div>
           <div><span>{{ t('admin.strategy.workbenchShadowReturn') }}</span><strong>{{ formatSignedPct(state.shadow.virtual_return_pct) }}</strong></div>
+          <div><span>{{ t('admin.strategy.workbenchBaselineReturn') }}</span><strong>{{ formatSignedPct(state.shadow.live_return_pct) }}</strong></div>
+          <div><span>{{ t('admin.strategy.workbenchReturnSpread') }}</span><strong>{{ formatSignedNumber(state.shadow.alpha_vs_live_pct) }}</strong></div>
           <div><span>{{ t('admin.strategy.workbenchShadowDrawdown') }}</span><strong>{{ state.shadow.max_drawdown_pct }}%</strong></div>
-          <div><span>{{ t('admin.strategy.workbenchShadowDivergences') }}</span><strong>{{ state.shadow.total_divergences }}</strong></div>
+          <div><span>{{ t('admin.strategy.workbenchShadowDivergences') }}</span><strong>{{ state.shadow.divergence_count }}</strong></div>
         </div>
         <div v-if="(state.shadow.arms || []).length" class="workshop-table">
           <h3 class="workshop-sub">{{ t('admin.strategy.workbenchShadowArmsTitle') }}</h3>
@@ -1031,7 +1056,7 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
-        <div v-if="(state.shadow.divergence_log || []).length" class="workshop-table">
+        <div v-if="(state.shadow.recent_divergences || []).length" class="workshop-table">
           <h3 class="workshop-sub">{{ t('admin.strategy.workbenchShadowLogTitle') }}</h3>
           <table class="table" :aria-label="t('admin.strategy.workbenchShadowLogTitle')">
             <thead>
@@ -1044,7 +1069,7 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(d, idx) in (state.shadow.divergence_log || []).slice(-10).reverse()" :key="idx">
+              <tr v-for="(d, idx) in (state.shadow.recent_divergences || []).slice(-10).reverse()" :key="idx">
                 <th scope="row" class="mono num">#{{ d.cycle }}</th>
                 <td class="mono">{{ d.instId }}</td>
                 <td class="mono">{{ d.shadow_action }}</td>

@@ -264,6 +264,8 @@ export interface GoldenComparePayload {
 }
 
 export interface ShadowArmSummary {
+  account_key: string;
+  last_step_at_ms: number | null;
   arm_id: string;
   session_id?: string;
   status: 'active' | 'stopped' | string;
@@ -279,6 +281,7 @@ export interface ShadowArmSummary {
 }
 
 export interface ShadowReport {
+  last_step_at_ms: number | null;
   session_id: string;
   status: 'active' | 'stopped' | string;
   account_key: string;
@@ -288,12 +291,13 @@ export interface ShadowReport {
   virtual_return_pct: number;
   alpha_vs_live_pct?: number | null;
   max_drawdown_pct: number;
-  total_divergences: number;
+  live_return_pct?: number | null;
+  divergence_count: number;
   total_trades?: number;
   win_rate_pct?: number;
   equity_curve?: { ts_ms?: number; equity?: number }[];
   arms?: ShadowArmSummary[];
-  divergence_log?: {
+  recent_divergences?: {
     cycle?: number;
     ts_ms?: number;
     instId: string;
@@ -564,6 +568,16 @@ export function formatSignedR(v: number | null | undefined, digits = 2): string 
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return '--';
   const n = Number(v);
   return `${n > 0 ? '+' : ''}${n.toFixed(digits)}R`;
+}
+
+export function shadowEvidence(shadow: ShadowReport | null | undefined, candidate: string, account: string) {
+  let latest: ShadowReport | ShadowArmSummary | undefined;
+  for (const run of [shadow, ...(shadow?.arms || [])]) {
+    if (!run || run.account_key !== account || run.candidate_version_id !== candidate) continue;
+    if (!(run.cycles_evaluated > 0) || !run.last_step_at_ms || !Number.isFinite(run.last_step_at_ms)) continue;
+    if (run.last_step_at_ms > (latest?.last_step_at_ms ?? 0)) latest = run;
+  }
+  return latest;
 }
 
 export function shadowArmStatusClass(status: string): string {
