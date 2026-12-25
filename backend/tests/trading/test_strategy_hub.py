@@ -27,7 +27,11 @@ from astra_backend.strategy_hub import (
 )
 from astra_backend.strategy_workbench import (
     OnlineStrategyDraft,
+    activate,
     active_strategy,
+    list_versions,
+    rollback_to_version,
+    StrategyChanged,
     freeze_draft,
     get_version,
     save_version,
@@ -213,6 +217,42 @@ class StrategyHubCoreTest(unittest.TestCase):
             self.assertEqual(ver_apply["risk_overrides"]["ASTRA_MAX_LEVERAGE"], 5.0)
             self.assertEqual(ver_apply["risk_overrides"]["ASTRA_MIN_RISK_REWARD"], 1.8)
             self.assertEqual(ver_apply["risk_overrides"]["ASTRA_RISK_PER_TRADE_RATIO"], 0.01)
+
+    def test_import_shadow_publish_and_rollback_preserve_account_history(self):
+        from astra_backend.shadow_runner import start_shadow_session, stop_shadow_session
+
+        account = "okx:demo:default"
+        original = import_package(_sample_strategy_package(), actor="root", origin="community")["imported_id"]
+        activate(account, original, expected=None)
+        before = list_versions(account)
+        candidate = import_package(
+            _sample_strategy_package(mode="candidate_portfolio_v3"), actor="root", origin="community",
+        )["imported_id"]
+        shadow_dir = Path(self._tmp.name) / "shadow"
+        report = start_shadow_session(account, candidate, state_dir=shadow_dir)
+        self.assertEqual(report["candidate_version_id"], candidate)
+        self.assertEqual(active_strategy(account)["id"], original)
+        self.assertEqual(stop_shadow_session(account, state_dir=shadow_dir)["status"], "stopped")
+        with self.assertRaisesRegex(ValueError, "history"):
+            rollback_to_version(account, candidate, expected=original)
+        self.assertEqual(list_versions(account)["activation_history"], before["activation_history"])
+
+        activate(account, candidate, expected=original)
+        with self.assertRaises(StrategyChanged):
+            rollback_to_version(account, original, expected=original)
+        self.assertEqual(active_strategy(account)["id"], candidate)
+        rollback_to_version(account, original, expected=candidate, actor="root", reason="restore baseline")
+        retry = rollback_to_version(account, original, expected=original)
+        self.assertFalse(retry["changed"])
+        restored = list_versions(account)
+        self.assertEqual(restored["active_version"], original)
+        self.assertEqual(restored["rollback_version_ids"], [candidate])
+        event, publish, initial = restored["activation_history"]
+        self.assertEqual(initial, before["activation_history"][0])
+        self.assertEqual(publish["action"], "activate")
+        self.assertEqual(event["action"], "rollback")
+        self.assertEqual((event["from_version"], event["to_version"]), (candidate, original))
+        self.assertEqual((event["actor"], event["reason"]), ("root", "restore baseline"))
 
     def test_import_llm_strategy_without_active_llm_remains_inactive_candidate(self):
         pkg = _sample_strategy_package(mode="candidate_portfolio_v3", veto_mode="llm_veto")

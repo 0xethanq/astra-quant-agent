@@ -1,9 +1,10 @@
 """Strategy lifecycle, replay isolation and prompt version regressions."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import json
-from threading import Event
+from threading import Barrier, Event
 from time import monotonic, sleep
 
 import pytest
@@ -47,6 +48,37 @@ def test_activation_is_account_scoped_and_compare_and_swap(monkeypatch, tmp_path
     assert workbench.active_strategy("okx:demo:A") == a
 
 
+def test_concurrent_publish_and_rollback_only_commit_once(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    account = "okx:demo:race"
+    previous, current, candidate = [
+        workbench.save_version({"name": name, "mode": "quant_pure"})["id"]
+        for name in ("previous", "current", "candidate")
+    ]
+    workbench.activate(account, previous, expected=None)
+    workbench.activate(account, current, expected=previous)
+    ready = Barrier(2, timeout=5)
+
+    def change(operation, target):
+        ready.wait()
+        try:
+            return operation(account, target, expected=current)["to_version"]
+        except workbench.StrategyChanged:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        publish = pool.submit(change, workbench.activate, candidate)
+        rollback = pool.submit(change, workbench.rollback_to_version, previous)
+        results = [publish.result(), rollback.result()]
+
+    state = workbench.list_versions(account)
+    assert results.count(None) == 1
+    assert state["active_version"] in (previous, candidate)
+    assert state["active_version"] in results
+    assert state["previous_version"] == current
+    assert len(state["activation_history"]) == 3
+
+
 def test_workbench_api_rejects_legacy_and_stale_account_and_preserves_the_draft(monkeypatch, tmp_path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -79,6 +111,13 @@ def test_workbench_api_rejects_legacy_and_stale_account_and_preserves_the_draft(
     assert client.post(f"{path}/rollback", json={
         "target_version_id": legacy["id"], "expected_version": version["id"], "account_scope": "okx:demo:test",
     }).status_code == 400
+    other = workbench.save_version(workbench.OnlineStrategyDraft(name="Other").model_dump(exclude_none=True))
+    workbench.activate("okx:live:test", other["id"], expected=None)
+    workbench.activate("okx:live:test", version["id"], expected=other["id"])
+    rollback = {"target_version_id": other["id"], "account_scope": "okx:demo:test"}
+    assert client.post(f"{path}/rollback", json={**rollback, "expected_version": None}).status_code == 409
+    assert client.post(f"{path}/rollback", json={**rollback, "expected_version": version["id"]}).status_code == 400
+    assert client.get(path).json()["active_version"] == version["id"]
 
 
 def test_migration_preserves_version_data_and_excludes_legacy_rollback(monkeypatch, tmp_path):

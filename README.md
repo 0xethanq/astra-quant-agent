@@ -4,7 +4,7 @@
 
 **Self-hosted OKX USDT-M perpetuals AI quant decision & execution terminal**
 
-[![Version](https://img.shields.io/badge/Version-v1.0.8_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v1.0.9_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![Exchange](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
@@ -138,7 +138,7 @@ To deploy and run AstraQuant on your own machine or server:
 
 | Requirement | Details (aligned with current codebase & `setup_wizard.py`) |
 |---|---|
-| Release version | GA track `v1.0.8`; fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
+| Release version | GA track `v1.0.9`; fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
 | Runtime | **Docker + Docker Compose** (image bundles Node 26 + Python 3.14), plus host **Python 3** to run the setup wizard |
 | Admin password | `ASTRA_ADMIN_TOKEN` (12–128 chars containing letters and digits; leave blank in the wizard to auto-generate a 24-char password) |
 | LLM credentials | OpenAI-compatible `LLM_API_KEY` (wizard presets: DeepSeek / OpenRouter / OpenAI / SiliconFlow / Custom Base URL; optional during wizard, can be configured later at `/admin/llm`) |
@@ -147,7 +147,7 @@ To deploy and run AstraQuant on your own machine or server:
 #### Setup & Startup
 
 ```bash
-TAG=v1.0.8
+TAG=v1.0.9
 COMMIT=<full_commit_from_manifest>
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1

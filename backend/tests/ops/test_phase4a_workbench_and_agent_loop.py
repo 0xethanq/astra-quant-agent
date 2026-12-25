@@ -688,6 +688,9 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
     # LIVE account enforces PUBLISH LIVE STRATEGY / ROLLBACK LIVE STRATEGY confirm phrases
     monkeypatch.setattr(wb, "account_key", lambda: "okx:live:loop")
     monkeypatch.setattr(tools_write, "account_key", lambda: "okx:live:loop")
+    with pytest.raises(ValueError, match="历史"):
+        tools_write.build_proposal_item("propose_strategy_rollback", {"target_version_id": v1["id"]})
+    wb.activate("okx:live:loop", v1["id"], expected=None)
     live_act = tools_write.build_proposal_item("propose_strategy_activation", {"version_id": v3_id, "reason": "Go live"})
     assert live_act["high_risk"] is True
     assert live_act["required_phrase"] == "PUBLISH LIVE STRATEGY"

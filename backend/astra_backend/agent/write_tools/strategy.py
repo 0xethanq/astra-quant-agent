@@ -286,6 +286,9 @@ def _propose_strategy_rollback(args: Dict[str, Any]) -> Dict[str, Any]:
     if resolved == current_version:
         raise ValueError("目标回滚版本与当前激活版本一致")
 
+    if resolved not in listing["rollback_version_ids"]:
+        raise ValueError("只能回滚到当前账户的可用历史版本")
+
     is_live = account_mode == "live"
     return {
         "id": _item_id(),
