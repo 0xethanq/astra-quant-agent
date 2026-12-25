@@ -1055,6 +1055,20 @@ onUnmounted(() => {
           </table>
           <p v-else>{{ t('admin.strategy.hubShortReplay') }}</p>
         </details>
+        <details v-if="job.report.market_study">
+          <summary>{{ t('admin.strategy.hubMarketStudy') }}</summary>
+          <p class="workshop-muted">{{ t('admin.strategy.hubStudyNote') }}</p>
+          <div v-for="(study, symbol) in job.report.market_study" :key="symbol" class="mono">
+            <strong>{{ symbol }} · n = {{ study.samples ?? '—' }}</strong>
+            <p v-if="study.samples == null">{{ t('admin.strategy.hubStudyMissing') }}</p>
+            <div class="workshop-actions">
+              <span v-for="h in ['4', '12', '24']" :key="h">{{ h }}h · {{ study.momentum_rank_ic?.[h] ?? '—' }}</span>
+            </div>
+            <ol>
+              <li v-for="entry in study.transitions" :key="entry.at_ms">{{ fmtDateTime(entry.at_ms, activeTz) }} · {{ entry.state }}</li>
+            </ol>
+          </div>
+        </details>
         <details>
           <summary>{{ t('admin.strategy.workbenchDataNotes') }}</summary>
           <p v-if="job.report.data_from && job.report.data_until_exclusive">

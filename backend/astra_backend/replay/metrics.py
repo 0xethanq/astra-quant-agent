@@ -2,10 +2,50 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from statistics import median
 from typing import Any
 
-from astra_backend.replay.loader import BAR_MS
+from astra_backend.replay.loader import BAR_MS, FOUR_HOURS_MS
+
+
+def market_study(history: list, start_ms: int) -> dict:
+    """Ex-post diagnostics only. Future returns never enter the simulation."""
+    from scripts.backtest.llm_replay import _spearman_rank_ic
+    from scripts.factors.okx_indicators import classify_4h_macro_regime
+
+    if len(history) < 55 or any(len(row) < 5 or type(row[0]) is not int for row in history):
+        return {}
+    if any(b[0] - a[0] != FOUR_HOURS_MS for a, b in zip(history, history[1:])):
+        return {}
+    try:
+        closes = [Decimal(str(row[4])) for row in history]
+    except InvalidOperation:
+        return {}
+    if any(not price.is_finite() or price <= 0 for price in closes):
+        return {}
+    changes = [abs(b / a - 1) for a, b in zip(closes, closes[1:])]
+    states = []
+    samples = []
+    for i in range(54, len(history)):
+        if history[i][0] < start_ms:
+            continue
+        trend = classify_4h_macro_regime(closes[max(0, i - 99):i + 1])
+        recent = sum(changes[i - 6:i]) / 6
+        baseline = median(changes[i - 48:i - 6])
+        volatility = "HIGH" if recent > baseline else "LOW"
+        state = f"{trend or 'UNKNOWN'} · {volatility}"
+        if not states or states[-1]["state"] != state:
+            states.append({"at_ms": history[i][0] + FOUR_HOURS_MS, "state": state})
+        if i + 6 < len(history):
+            samples.append((closes[i] / closes[i - 6] - 1, [closes[i + h] / closes[i] - 1 for h in (1, 3, 6)]))
+    signal = [x for x, _ in samples]
+    scores = {}
+    for j, hours in enumerate((4, 12, 24)):
+        target = [y[j] for _, y in samples]
+        if len(samples) >= 3 and len(set(signal)) > 1 and len(set(target)) > 1:
+            scores[str(hours)] = round(_spearman_rank_ic(signal, target), 4)
+    return {"samples": len(samples), "momentum_rank_ic": scores, "transitions": states[-12:]}
 
 
 def rolling_validation(curve: list[dict[str, Any]]) -> list[dict[str, str]]:

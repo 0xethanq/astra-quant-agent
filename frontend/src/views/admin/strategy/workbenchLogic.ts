@@ -204,6 +204,11 @@ export interface ReplayJob {
     limitations: string[];
     data_from?: string;
     data_until_exclusive?: string;
+    market_study?: Record<string, {
+      samples?: number;
+      momentum_rank_ic?: Record<string, number>;
+      transitions?: { at_ms: number; state: string }[];
+    }>;
     market_manifest?: Record<string, { sha256: string; counts: Record<string, number> }>;
     symbols: string[];
     comparison?: {
