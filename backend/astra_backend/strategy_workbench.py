@@ -620,6 +620,9 @@ def rollback_to_version(
         if target_version_id is not None:
             if target_version_id not in state["versions"]:
                 raise ValueError("Strategy version not found")
+            require_online_strategy(state["versions"][target_version_id])
+            if target_version_id != current and target_version_id not in _rollback_version_ids(state, account):
+                raise ValueError("Rollback target is outside this account's activation history")
             resolved = target_version_id
         else:
             chain = _rollback_version_ids(state, account)
