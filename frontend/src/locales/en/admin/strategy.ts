@@ -480,6 +480,11 @@ export const enAdminStrategy = {
   hubFeatures: 'Required features',
   hubPlaybooks: 'Required playbooks',
   hubPromptReview: 'External instructions may change model decisions. Review the source and instructions above.',
+  hubSignature: {
+    unsigned: 'Unsigned. Origin unverified.',
+    verified: 'Verified with a locally trusted public key.',
+    rejected: 'Verification failed. Import blocked.',
+  },
   hubImportMetaHash: 'Canonical SHA-256',
   hubImportMetaLocalized: 'Symbol Localization',
   hubImportLocalizedCount: 'Adapted {count} venue symbol example(s)',

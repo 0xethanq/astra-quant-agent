@@ -162,7 +162,7 @@ def strategy_hub_import_url(
             "kind": result.get("kind"),
             "imported_id": result.get("imported_id"),
             "package_id": (result.get("source_meta") or {}).get("package_id"),
-            "url": payload.url,
+            "signature_status": (result.get("source_meta") or {}).get("signature_status"),
         },
     )
     return result
@@ -205,6 +205,7 @@ def strategy_hub_import(
             "imported_id": result.get("imported_id"),
             "package_id": (result.get("source_meta") or {}).get("package_id"),
             "origin": payload.origin,
+            "signature_status": (result.get("source_meta") or {}).get("signature_status"),
         },
     )
     return result
