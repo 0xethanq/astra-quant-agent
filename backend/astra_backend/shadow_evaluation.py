@@ -63,7 +63,11 @@ def _evaluate_shadow_decisions(
     if is_v3:
         from astra_backend.playbook_registry import effective_playbook_policy
         from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
-        from astra_backend.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+        from astra_backend.brain.veto import (
+            build_v3_veto_prompts,
+            extract_v3_custom_instruction,
+            parse_v3_veto_response,
+        )
         from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
 
         list_prot = getattr(adapter, "list_protective_orders", None)
@@ -106,7 +110,15 @@ def _evaluate_shadow_decisions(
         if need_llm:
             runtime = {"model": f"shadow-{mode}"} if llm_call_fn is not None else resolve_model_fn(version)
             sides = {str(p.get("instId")): live[p["name"]]["side"] for p in packages if p.get("name") in live}
-            v_sys, v_usr = build_v3_veto_prompts(bundle.candidates, bundle.reevals, packages, sides, btc_ret_14d, str(now_ms))
+            v_sys, v_usr = build_v3_veto_prompts(
+                bundle.candidates,
+                bundle.reevals,
+                packages,
+                sides,
+                btc_ret_14d,
+                str(now_ms),
+                custom_instruction=extract_v3_custom_instruction(version),
+            )
             raw_v = _model_decisions(
                 [{"role": "system", "content": v_sys}, {"role": "user", "content": v_usr}],
                 runtime,
@@ -201,7 +213,15 @@ def _evaluate_shadow_decisions(
             sub_veto: Dict[str, Dict[str, Any]] = {}
             if mode == "candidate_portfolio_v3" and veto_mode != "deterministic" and sub_bundle.candidates:
                 runtime_sub = {"model": f"shadow-{mode}"} if llm_call_fn is not None else resolve_model_fn(version)
-                s_sys, s_usr = build_v3_veto_prompts(sub_bundle.candidates, sub_bundle.reevals, sub_pkgs, {}, 0.0, str(now_ms))
+                s_sys, s_usr = build_v3_veto_prompts(
+                    sub_bundle.candidates,
+                    sub_bundle.reevals,
+                    sub_pkgs,
+                    {},
+                    0.0,
+                    str(now_ms),
+                    custom_instruction=extract_v3_custom_instruction(version),
+                )
                 r2 = _model_decisions(
                     [{"role": "system", "content": s_sys}, {"role": "user", "content": s_usr}],
                     runtime_sub, warehouse, schema_version=mode,

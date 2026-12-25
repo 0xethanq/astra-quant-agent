@@ -604,7 +604,11 @@ def evaluate_post_close_reeval(
     if is_v3:
         from astra_backend.playbook_registry import effective_playbook_policy
         from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
-        from astra_backend.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+        from astra_backend.brain.veto import (
+            build_v3_veto_prompts,
+            extract_v3_custom_instruction,
+            parse_v3_veto_response,
+        )
         from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
 
         pb_pol = effective_playbook_policy(version)
@@ -627,7 +631,13 @@ def evaluate_post_close_reeval(
             and sub_bundle.candidates
         ):
             v_sys, v_usr = build_v3_veto_prompts(
-                sub_bundle.candidates, sub_bundle.reevals, sub_pkgs, {}, 0.0, str(as_of),
+                sub_bundle.candidates,
+                sub_bundle.reevals,
+                sub_pkgs,
+                {},
+                0.0,
+                str(as_of),
+                custom_instruction=extract_v3_custom_instruction(version),
             )
             raw_v = decide(v_sys, v_usr, schema_ver=mode)
             veto_revs = dict(

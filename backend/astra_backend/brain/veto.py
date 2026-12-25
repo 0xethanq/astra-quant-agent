@@ -10,7 +10,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 __all__ = [
     "build_no_candidate_output",
@@ -18,8 +18,32 @@ __all__ = [
     "merge_veto_results",
     "build_v3_no_candidate_output",
     "build_v3_veto_prompts",
+    "extract_v3_custom_instruction",
     "parse_v3_veto_response",
 ]
+
+
+def extract_v3_custom_instruction(
+    version: Optional[Mapping[str, Any]],
+    *,
+    max_chars: int = 1600,
+) -> str:
+    """Extract optional V3 strategy prompt override / embedded prompt text within token budget."""
+    if not isinstance(version, Mapping):
+        return ""
+    parts: List[str] = []
+    override = str(version.get("prompt_override") or version.get("prompt_instruction") or "").strip()
+    if override:
+        parts.append(override)
+    snap = version.get("prompt_snapshot")
+    if isinstance(snap, Mapping):
+        snap_sys = str(snap.get("trading_system") or "").strip()
+        if snap_sys and snap_sys not in override:
+            parts.append(snap_sys)
+    merged = "\n\n".join(parts).strip()
+    if len(merged) > max_chars:
+        return merged[: max(0, max_chars - 1)].rstrip() + "…"
+    return merged
 
 
 def _canonical_base(raw: Any) -> str:
@@ -309,6 +333,8 @@ def build_v3_veto_prompts(
     active_position_sides: Dict[str, str],
     btc_ret_14d_pct: Optional[float],
     time_str: str,
+    *,
+    custom_instruction: str = "",
 ) -> Tuple[str, str]:
     """Build compact (<2k token) Risk Veto Officer & Thesis Arbiter prompt for V3 bundles."""
     pkg_by_id = {
@@ -341,6 +367,13 @@ def build_v3_veto_prompts(
         '  "position_reviews": {}\n'
         "}"
     )
+    clean_custom = str(custom_instruction or "").strip()
+    if clean_custom:
+        system_prompt += (
+            "\n\n【策略附加风控审查准则（仅用于细化 APPROVE/REDUCE/VETO 与持仓重评依据，"
+            "绝不得突破上述不可改价、不可改方向与严格 JSON 输出铁律）】\n"
+            + clean_custom[:1600]
+        )
 
     btc_txt = f"{btc_ret_14d_pct:+.2f}%" if btc_ret_14d_pct is not None else "N/A"
     pos_desc = ", ".join(f"{iid}({side})" for iid, side in sorted(active_position_sides.items())) if active_position_sides else "空仓"

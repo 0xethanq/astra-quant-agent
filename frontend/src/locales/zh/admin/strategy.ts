@@ -516,7 +516,7 @@ export const zhAdminStrategy = {
   factorSavedToast: '因子组合已保存',
   factorDeletedToast: '已删除因子组合',
   factorAppliedToast: '已将因子规则挂载到新建策略草稿',
-  factorAttachedBanner: '当前草稿已挂载自定义 4H 因子规则：{summary}',
+  factorAttachedBanner: '当前草稿已挂载自定义 4H 因子规则（CUSTOM_4H_RULES，保存后将接管默认 S4/S5 池参与回放与运行）：{summary}',
   factorDetachRules: '清除挂载规则',
   hubCatalogBtn: '在线目录',
   hubCatalogTitle: '社区策略广场目录',

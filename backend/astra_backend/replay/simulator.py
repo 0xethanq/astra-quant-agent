@@ -259,7 +259,11 @@ def _run_version(
         if is_v3:
             from astra_backend.playbook_registry import effective_playbook_policy
             from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
-            from astra_backend.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+            from astra_backend.brain.veto import (
+                build_v3_veto_prompts,
+                extract_v3_custom_instruction,
+                parse_v3_veto_response,
+            )
             from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
 
             list_prot = getattr(adapter, "list_protective_orders", None)
@@ -317,7 +321,13 @@ def _run_version(
             if need_llm:
                 sides = {p["instId"]: live[p["name"]]["side"] for p in packages if p["name"] in live}
                 v_sys, v_usr = build_v3_veto_prompts(
-                    bundle.candidates, bundle.reevals, packages, sides, btc_ret_14d, str(as_of),
+                    bundle.candidates,
+                    bundle.reevals,
+                    packages,
+                    sides,
+                    btc_ret_14d,
+                    str(as_of),
+                    custom_instruction=extract_v3_custom_instruction(version),
                 )
                 if events:
                     v_usr = f"{v_usr}\n\n[Breaking News Context]: {json.dumps(events, ensure_ascii=False)[:1200]}"
