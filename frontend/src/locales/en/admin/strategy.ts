@@ -516,7 +516,7 @@ export const enAdminStrategy = {
   factorSavedToast: 'Factor set saved',
   factorDeletedToast: 'Factor item deleted',
   factorAppliedToast: 'Attached factor rules to the new strategy draft',
-  factorAttachedBanner: 'Custom 4H factor rules attached to draft: {summary}',
+  factorAttachedBanner: 'Custom 4H factor rules attached (CUSTOM_4H_RULES — replaces default S4/S5 pool in replay & live): {summary}',
   factorDetachRules: 'Detach Rules',
   hubCatalogBtn: 'Browse Hub',
   hubCatalogTitle: 'Community Strategy Hub Catalog',

@@ -358,7 +358,11 @@ def _run_stage5_v3_reeval(
         from astra_backend import risk_config as _risk_config
         from astra_backend.strategy_workbench_risk import build_portfolio_risk_dict, resolve_version_risk_dict
         from scripts.brain.portfolio_allocator import allocate_portfolio_v3
-        from scripts.brain.veto import build_v3_veto_prompts, parse_v3_veto_response
+        from scripts.brain.veto import (
+            build_v3_veto_prompts,
+            extract_v3_custom_instruction,
+            parse_v3_veto_response,
+        )
         from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
         from scripts.trader.sizing import resolve_account_equity_usdt
 
@@ -390,7 +394,13 @@ def _run_stage5_v3_reeval(
         veto_reviews: Optional[Dict[str, Any]] = None
         if strategy_mode == "candidate_portfolio_v3" and veto_mode != "deterministic" and bundle.candidates:
             v_sys, v_usr = build_v3_veto_prompts(
-                bundle.candidates, bundle.reevals, sub_packages, {}, 0.0, str(now_ts)
+                bundle.candidates,
+                bundle.reevals,
+                sub_packages,
+                {},
+                0.0,
+                str(now_ts),
+                custom_instruction=extract_v3_custom_instruction(strategy),
             )
             caller = llm_request_fn or _default_llm_call
             raw_v = caller([{"role": "system", "content": v_sys}, {"role": "user", "content": v_usr}], strategy)

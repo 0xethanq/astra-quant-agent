@@ -50,7 +50,12 @@ def _dispatch_v3_and_persist_decisions(
     from astra_backend.sandbox.cost_model import calibrate_cost_model_from_trace
     from astra_backend.trace_store import get_trace_store
     from scripts.brain.portfolio_allocator import allocate_portfolio_v3
-    from scripts.brain.veto import build_v3_no_candidate_output, build_v3_veto_prompts, parse_v3_veto_response
+    from scripts.brain.veto import (
+        build_v3_no_candidate_output,
+        build_v3_veto_prompts,
+        extract_v3_custom_instruction,
+        parse_v3_veto_response,
+    )
     from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
 
     ctx = dict(runtime_context) if isinstance(runtime_context, dict) else {}
@@ -161,6 +166,7 @@ def _dispatch_v3_and_persist_decisions(
             dict(active_position_sides or {}),
             btc_ret_14d,
             time_str,
+            custom_instruction=extract_v3_custom_instruction(strategy),
         )
         veto_user_prompt = veto_user
         council_cfg = council_manager.load_council_config()
