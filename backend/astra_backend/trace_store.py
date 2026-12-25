@@ -228,18 +228,21 @@ class TraceStore:
         *,
         include_snapshot: bool = True,
         include_news: bool = False,
+        account: str | None = None,
     ) -> Optional[Dict[str, Any]]:
         return query_repo.trace_by_cycle(
             self,
             cycle_id,
+            account=account,
             include_snapshot=include_snapshot,
             include_news=include_news,
         )
 
-    def trace_by_position(self, position_uid: str, *, include_snapshot: bool = True) -> Optional[Dict[str, Any]]:
+    def trace_by_position(self, position_uid: str, *, include_snapshot: bool = True, account: str | None = None) -> Optional[Dict[str, Any]]:
         return query_repo.trace_by_position(
             self,
             position_uid,
+            account=account,
             include_snapshot=include_snapshot,
         )
 

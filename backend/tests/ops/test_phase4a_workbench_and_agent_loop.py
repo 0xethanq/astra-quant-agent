@@ -419,6 +419,11 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
     tr_pos = client.get(f"{base}/trace/positions/{seeded['position_uid']}")
     assert tr_pos.status_code == 200 and tr_pos.json()["position"]["net_pnl"] == 268.5
     assert client.get(f"{base}/trace/cycles/missing_cyc").status_code == 404
+    monkeypatch.setattr(api, "account_key", lambda: "okx:live:http")
+    assert client.get(f"{base}/trace/cycles").json()["cycles"] == []
+    assert client.get(f"{base}/trace/cycles", params={"account_scope": "okx:demo:http"}).status_code == 403
+    assert client.get(f"{base}/trace/cycles/{seeded['cycle_id']}?include_snapshot=true").status_code == 404
+    assert client.get(f"{base}/trace/positions/{seeded['position_uid']}?include_snapshot=true").status_code == 404
 
 
 def test_all_five_agent_tool_bugs_fixed(monkeypatch, tmp_path):

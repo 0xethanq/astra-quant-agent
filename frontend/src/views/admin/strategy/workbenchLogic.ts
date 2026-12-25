@@ -637,3 +637,16 @@ export function shadowEvidence(shadow: ShadowReport | null | undefined, candidat
 export function shadowArmStatusClass(status: string): string {
   return String(status || '').toLowerCase() === 'active' ? 'badge-up' : 'badge-warn';
 }
+
+// Events are in timeline order. Keep their original numbers even outside the chart.
+export function marketMarkerGroups(events: { ms: number }[], startMs: number) {
+  const groups: { x: number; first: number; last: number }[] = [];
+  events.forEach(({ ms }, i) => {
+    const x = (ms - startMs) / 900000 * 10;
+    if (x < 0 || x >= 480) return;
+    const previous = groups.at(-1);
+    if (previous && x - previous.x < 60) previous.last = i + 1;
+    else groups.push({ x, first: i + 1, last: i + 1 });
+  });
+  return groups;
+}

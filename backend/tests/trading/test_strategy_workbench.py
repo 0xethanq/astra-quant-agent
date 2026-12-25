@@ -413,3 +413,42 @@ def test_persistent_replay_job_does_not_duplicate_a_running_worker(monkeypatch, 
     while monotonic() < deadline and get_replay_job(job["id"])["status"] == "running":
         sleep(0.01)
     assert get_replay_job(job["id"])["report"] == {"arms": []}
+
+
+def test_trace_market_reads_only_recorded_account_symbol(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from astra_backend.routers.strategy import workbench as api
+    from astra_backend.trace_store import TraceStore
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    store = TraceStore(db_path=tmp_path / "trace.db")
+    account = "okx:demo:test"
+    symbol = "BTC-USDT-SWAP"
+    stamp = _ms(date(2026, 5, 4))
+    cycle_id = store.record_cycle(
+        account_key=account, venue="okx", environment="demo", trigger_type="scheduled",
+        as_of_ms=stamp, snapshot={"packages": [{"instId": symbol, "rsi_15m": 51, "private": "omitted"}]},
+    )
+    warehouse = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
+    warehouse.ingest_candles("okx", symbol, "15m", [[stamp, 100, 102, 99, 101, 5]])
+    monkeypatch.setattr(api, "get_trace_store", lambda: store)
+    monkeypatch.setattr(api, "account_key", lambda: account)
+    app = FastAPI()
+    app.include_router(api.router)
+    client = TestClient(app)
+    url = f"/api/v1/admin/strategy-workbench/trace/cycles/{cycle_id}/market"
+    assert client.get(url, params={"symbol": symbol}).status_code in (401, 403)
+    monkeypatch.setattr(api, "require_admin_header", lambda **_: None)
+    assert client.get(url).status_code == 422
+    assert client.get(url, params={"symbol": "OTHER"}).status_code == 404
+    data = client.get(url, params={"symbol": symbol}).json()
+    assert data["factors"] == {"rsi_15m": "51"}
+    assert data["candles"][0][0] == stamp
+    assert data["start_ms"] == stamp - 32 * BAR_MS
+    assert len(data["candles"]) == 1
+    warehouse.db_path.unlink()
+    assert client.get(url, params={"symbol": symbol}).json()["candles"] == []
+    assert not warehouse.db_path.exists()
+    monkeypatch.setattr(api, "account_key", lambda: "okx:live:test")
+    assert client.get(url, params={"symbol": symbol}).status_code == 404

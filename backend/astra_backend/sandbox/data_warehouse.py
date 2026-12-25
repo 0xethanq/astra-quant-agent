@@ -17,14 +17,17 @@ DEFAULT_DB_PATH = DATA_DIR / "candle_warehouse.db"
 class CandleWarehouse:
     """Indexed SQLite storage for multi-venue, multi-resolution point-in-time market & replay data."""
 
-    def __init__(self, db_path: Optional[Path] = None) -> None:
+    def __init__(self, db_path: Optional[Path] = None, *, readonly: bool = False) -> None:
         self.db_path = Path(db_path or DEFAULT_DB_PATH)
+        self._readonly = readonly
+        if readonly:
+            return
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
     @contextmanager
     def _get_conn(self) -> Iterator[sqlite3.Connection]:
-        with open_sqlite(self.db_path, timeout=15.0, wal=False, foreign_keys=False) as conn:
+        with open_sqlite(self.db_path, timeout=15.0, readonly=self._readonly, wal=False, foreign_keys=False) as conn:
             with conn:
                 yield conn
 

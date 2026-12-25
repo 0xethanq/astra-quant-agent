@@ -82,10 +82,11 @@ def trace_by_cycle(
     cycle_id: str,
     *,
     include_snapshot: bool = True,
+    account: str | None = None,
     include_news: bool = False,
 ) -> Optional[Dict[str, Any]]:
     cycle = store.get_cycle(cycle_id, include_snapshot=include_snapshot, include_news=include_news)
-    if cycle is None:
+    if cycle is None or (account is not None and cycle["account_key"] != account):
         return None
     items_sql = f"SELECT {ITEM_COLS} FROM decision_items WHERE cycle_id = ? ORDER BY COALESCE(rank, 9999), created_ms"
     orders_sql = f"SELECT {INTENT_COLS} FROM order_intents WHERE cycle_id = ? ORDER BY created_ms"
@@ -95,6 +96,8 @@ def trace_by_cycle(
             items = [dict(r) for r in conn.execute(items_sql, (cycle_id,)).fetchall()]
             orders = [dict(r) for r in conn.execute(orders_sql, (cycle_id,)).fetchall()]
             positions = [dict(r) for r in conn.execute(pos_sql, (cycle_id, cycle_id)).fetchall()]
+    if account is not None and any(row["account_key"] != account for row in orders + positions):
+        return None
     for it in items:
         it["thesis_card"] = json_loads(it.get("thesis_card_json"))
         it["evidence_refs"] = json_loads(it.get("evidence_refs_json"))
@@ -111,6 +114,7 @@ def trace_by_position(
     position_uid: str,
     *,
     include_snapshot: bool = True,
+    account: str | None = None,
 ) -> Optional[Dict[str, Any]]:
     pos_sql = f"SELECT {POSITION_COLS} FROM position_lifecycle WHERE position_uid = ?"
     orders_both_sql = f"SELECT {INTENT_COLS} FROM order_intents WHERE client_order_id = ? OR intent_id = ?"
@@ -122,6 +126,8 @@ def trace_by_position(
             if pos_row is None:
                 return None
             pos = dict(pos_row)
+            if account is not None and pos["account_key"] != account:
+                return None
             pos["thesis_card"] = json_loads(pos.get("thesis_card_json"))
             orders: List[Dict[str, Any]] = []
             if pos.get("open_client_order_id"):
@@ -149,6 +155,11 @@ def trace_by_position(
         od["protection_algo_ids"] = json_loads(od.get("protection_algo_ids_json"))
     open_cycle = store.get_cycle(pos["open_cycle_id"], include_snapshot=include_snapshot) if pos.get("open_cycle_id") else None
     close_cycle = store.get_cycle(pos["close_cycle_id"], include_snapshot=include_snapshot) if pos.get("close_cycle_id") else None
+    if account is not None:
+        if any(row and row["account_key"] != account for row in [open_cycle, close_cycle, *orders]):
+            return None
+        if item_row and (not open_cycle or item_row["cycle_id"] != open_cycle["cycle_id"]):
+            return None
     return {
         "position": pos,
         "open_item": item_row,
