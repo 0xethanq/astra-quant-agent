@@ -126,6 +126,7 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
     """公开全量台账接口：供台账视图与外部统计读取完整生命周期历史记录（突破常规仪表盘 60 笔切片限制）。"""
     from astra_backend.dashboard_payload.ledger_view import (
         load_ledger_lifecycle_trades,
+        period_reviews,
         load_signal_journal_by_inst,
         load_position_trackers,
         match_trade_snapshot,
@@ -281,6 +282,7 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
 
     return {
         "trades": enriched,
+        "reviews": period_reviews(enriched),
         "total": len(enriched),
         "closed_count": closed_count,
         "holding_count": holding_count,

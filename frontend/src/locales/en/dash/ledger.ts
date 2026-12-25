@@ -1,6 +1,13 @@
 export const enLedger = {
   title: 'Trade Ledger',
   desc: 'Per-trade fills, attribution and replayable history',
+  reviewTitle: 'Daily and weekly closed trades',
+  periods: { today: 'Today', yesterday: 'Yesterday', week: 'This week', last_week: 'Last week' },
+  reviewScope: 'Ledger scope before filters. Invalid records {count}.',
+  reviewGroup: 'Venue · Mode · Symbol · Side',
+  reviewWins: 'Wins / Closed',
+  reviewNet: 'Net P&L (USDT)',
+  reviewEmpty: 'No closed trades for this period',
   summary: {
     total: 'Closed trades',
     winRate: 'Win rate',
