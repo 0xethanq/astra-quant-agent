@@ -256,6 +256,10 @@ class StrategyHubCoreTest(unittest.TestCase):
 
     def test_import_llm_strategy_without_active_llm_remains_inactive_candidate(self):
         pkg = _sample_strategy_package(mode="candidate_portfolio_v3", veto_mode="llm_veto")
+        self.assertFalse(inspect_package(pkg)["summary"]["has_custom_instruction"])
+        pkg["payload"]["prompt_instruction"] = "Review volatility before veto"
+        pkg["integrity"] = {"canonical_sha256": compute_canonical_sha256(pkg)}
+        self.assertTrue(inspect_package(pkg)["summary"]["has_custom_instruction"])
         with mock.patch("astra_backend.llm_manager.get_active_llm_runtime", side_effect=RuntimeError("no llm")):
             report = inspect_package(pkg)
             self.assertTrue(report["ok"])
