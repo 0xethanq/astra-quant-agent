@@ -1014,6 +1014,8 @@ onMounted(() => {
                 <th scope="col">Symbol</th>
                 <th scope="col">Action</th>
                 <th scope="col">Setup</th>
+                <th scope="col">{{ t('admin.decisions.traceRegime') }}</th>
+                <th scope="col">{{ t('admin.decisions.traceConfidencePair') }}</th>
                 <th scope="col">Net R:R</th>
                 <th scope="col">{{ t('admin.decisions.traceRejectReason') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceEvidenceRefs') }}</th>
@@ -1025,8 +1027,10 @@ onMounted(() => {
                 <th scope="row" class="mono">{{ it.inst_id }}</th>
                 <td class="mono">{{ it.action }}</td>
                 <td class="mono">{{ it.setup_type || it.execution_style || '—' }}</td>
+                <td>{{ it.regime_label || '—' }}</td>
+                <td class="mono num">{{ it.confidence ?? '—' }} / {{ it.calibrated_confidence ?? '—' }}</td>
                 <td class="mono num">{{ it.net_rr_after_cost ?? '—' }}</td>
-                <td>{{ it.reject_reason || it.status || '—' }}</td>
+                <td>{{ [it.reject_stage, it.reject_code, it.reject_detail].filter(Boolean).join(' · ') || it.reject_reason || it.status || '—' }}</td>
                 <td class="mono text-3xs">
                   <div v-if="Array.isArray(it.evidence_refs) && it.evidence_refs.length" class="flex flex-wrap gap-1">
                     <span v-for="eref in it.evidence_refs" :key="eref" class="badge">{{ eref }}</span>
@@ -1091,6 +1095,16 @@ onMounted(() => {
       </div>
 
       <template v-if="selectedCycleTrace?.cycle" #footer>
+        <RouterLink
+          v-if="selectedCycleTrace.cycle.strategy_version_id && selectedCycleTrace.cycle.as_of_ms"
+          :to="{ path: '/admin/strategy', query: {
+            cycle_version: selectedCycleTrace.cycle.strategy_version_id,
+            cycle_at: String(selectedCycleTrace.cycle.as_of_ms),
+          } }"
+          class="btn btn-ghost btn-sm"
+        >
+          {{ t('admin.decisions.traceReplay') }}
+        </RouterLink>
         <RouterLink
           :to="{ path: '/admin/agent', query: { cycle_id: selectedCycleTrace.cycle.cycle_id } }"
           class="btn btn-primary btn-sm"

@@ -64,6 +64,8 @@ export const enAdminStrategy = {
   workbenchNoEvidence: 'No evaluated shadow cycles for this version. Consider running a shadow session first.',
   workbenchBaselineReturn: 'Account return over same period',
   workbenchReturnSpread: 'Spread (percentage points)',
+  workbenchMissingCycle: 'Original strategy unavailable or invalid decision time. Select a version manually.',
+  workbenchReplayNotice: 'UTC dates exclude the end day. Model calls may incur charges and differ from recorded decisions.',
   workbenchConfirm: 'Use {name} for new entries on {mode} starting next cycle.',
   workbenchNew: 'New Strategy Draft',
   workbenchName: 'Strategy name',

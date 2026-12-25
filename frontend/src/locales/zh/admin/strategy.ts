@@ -64,6 +64,8 @@ export const zhAdminStrategy = {
   workbenchNoEvidence: '未找到该版本已完成周期的影子记录，建议先运行影子验证。',
   workbenchBaselineReturn: '同期账户收益率',
   workbenchReturnSpread: '收益差（百分点）',
+  workbenchMissingCycle: '无法找到原策略版本或决策时间无效，请手动选择。',
+  workbenchReplayNotice: '按 UTC 日期回放，不含结束日。模型可能重新推理并产生费用，结果可能与历史决策不同。',
   workbenchConfirm: '下一周期起在 {mode} 使用「{name}」开新仓。',
   workbenchNew: '新建策略草案',
   workbenchName: '策略名称',

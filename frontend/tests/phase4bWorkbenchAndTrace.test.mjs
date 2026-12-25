@@ -184,3 +184,21 @@ test('publish review never attributes another candidate or empty run to the sele
   assert.equal(wbLogic.shadowEvidence(report, 'new', 'demo'), arm);
   assert.equal(wbLogic.shadowEvidence({ ...arm, cycles_evaluated: 0 }, 'new', 'demo'), undefined);
 });
+
+test('replay defaults use the last closed UTC day across server midnight', () => {
+  const now = Date.parse('2026-01-01T00:30:00+08:00');
+  assert.deepEqual(wbLogic.utcReplayDay(now - 86_400_000), { start: '2025-12-30', end: '2025-12-31' });
+  const source = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
+  assert.match(source, /utcReplayDay\(Date.now\(\) - 86_400_000\)/);
+  assert.doesNotMatch(source, /watch\(serverBusinessTz/);
+});
+
+test('cycle replay uses exclusive UTC bounds and rejects missing versions', () => {
+  const stamp = String(Date.parse('2024-02-29T23:59:59.999Z'));
+  const versions = [{ id: 'saved' }];
+  assert.deepEqual(wbLogic.replayWindow('saved', stamp, versions), {
+    version: 'saved', start: '2024-02-29', end: '2024-03-01',
+  });
+  assert.equal(wbLogic.replayWindow('gone', stamp, versions), null);
+  assert.equal(wbLogic.replayWindow('saved', 'NaN', versions), null);
+});
