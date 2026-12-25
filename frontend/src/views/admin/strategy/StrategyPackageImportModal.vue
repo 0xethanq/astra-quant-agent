@@ -61,8 +61,8 @@ watch(strategyId, async (id, _, onCleanup) => {
 let inspectionId = 0;
 
 watch(
-  () => props.open,
-  (isOpen) => {
+  [() => props.open, () => props.initialUrl],
+  ([isOpen]) => {
     inspectionId++;
     inspecting.value = false;
     if (isOpen) {
@@ -81,11 +81,33 @@ watch(
       }
     }
   },
+  { immediate: true },
 );
 
 const canImport = computed(
   () => Boolean(props.isSuperadmin && report.value?.ok && !inspecting.value && !importing.value),
 );
+
+async function inspectExample(slug: string) {
+  const id = ++inspectionId;
+  inspecting.value = true;
+  report.value = null;
+  parseError.value = '';
+  try {
+    const data = await api<{ examples: { package_id: string }[] }>('/api/v1/admin/strategy-hub/capabilities');
+    if (id !== inspectionId) return;
+    const sample = data.examples?.find(example => example.package_id === slug);
+    if (!sample) throw new Error(t('admin.strategy.hubExampleMissing'));
+    remoteUrl.value = '';
+    rawText.value = JSON.stringify(sample, null, 2);
+    origin.value = 'paste';
+    await inspect();
+  } catch (err) {
+    if (id === inspectionId) parseError.value = String(err);
+  } finally {
+    if (id === inspectionId) inspecting.value = false;
+  }
+}
 
 async function onFileSelected(event: Event) {
   const input = event.target as HTMLInputElement | null;
@@ -216,6 +238,13 @@ async function confirmImport() {
         {{ t('admin.strategy.hubImportReadonly') }}
       </p>
 
+      <div v-if="!rawText && !remoteUrl" class="hub-upload-row">
+        <span>{{ t('admin.strategy.hubExamples') }}</span>
+        <button v-for="slug in ['ema', 'rsi']" :key="slug" type="button" class="btn btn-ghost btn-sm"
+          :disabled="inspecting || importing" @click="inspectExample('astra-examples/' + slug + '-4h')">
+          {{ slug.toUpperCase() }} 4H
+        </button>
+      </div>
       <div class="hub-upload-row">
         <label class="btn btn-ghost btn-sm hub-file-btn">
           <Upload :size="14" />

@@ -382,6 +382,31 @@ def export_council_package(
     })
 
 
+def _research_examples() -> list[dict[str, Any]]:
+    examples = []
+    for slug, name, long, short in (
+        ("ema", "EMA 4H", {"feature": "ema21_4h", "op": ">", "value": "ema55_4h"},
+         {"feature": "ema21_4h", "op": "<", "value": "ema55_4h"}),
+        ("rsi", "RSI 4H", {"feature": "rsi_4h", "op": "<", "value": 30},
+         {"feature": "rsi_4h", "op": ">", "value": 70}),
+    ):
+        rules = {"long": [long], "short": [short]}
+        examples.append(_finalize_package({
+            "package_id": f"astra-examples/{slug}-4h",
+            "kind": "strategy",
+            "metadata": {
+                "name": name, "summary": "Research example for closed-bar replay",
+                "author": {"handle": "astraquant", "display_name": "AstraQuant"},
+            },
+            "compatibility": {"min_client_version": "1.0.19", "required_features": _extract_rules_features(rules)},
+            "payload": {
+                "name": name, "mode": "quant_pure", "rules": rules,
+                "cadence_minutes": 240, "exit_policy": "managed",
+            },
+        }))
+    return examples
+
+
 def client_capabilities_payload() -> dict[str, Any]:
     """Return runtime capability manifest for Strategy Hub inspection & UI."""
     from astra_backend.playbook_registry import PLAYBOOK_CATALOG
@@ -394,6 +419,7 @@ def client_capabilities_payload() -> dict[str, Any]:
         "spec_version": PACKAGE_SPEC_VERSION,
         "edition": edition.venue,
         "display_name": edition.display_name,
+        "examples": _research_examples(),
         "supported_kinds": list(SUPPORTED_KINDS),
         "supported_features": list(SUPPORTED_FEATURES),
         "supported_playbooks": sorted(PLAYBOOK_CATALOG.keys()),

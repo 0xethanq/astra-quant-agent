@@ -647,6 +647,14 @@ onUnmounted(() => {
         <p v-if="active?.hypothesis" class="workshop-muted">{{ active.hypothesis }}</p>
       </div>
 
+      <div class="workshop-actions">
+        <a href="#strategy-replay" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchBacktest') }}</a>
+        <a href="#strategy-shadow" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchShadowTitle') }}</a>
+        <RouterLink v-if="chosen" class="btn btn-ghost btn-sm"
+          :to="{ path: '/admin/agent', query: { prompt: t('admin.strategy.hubResearchDraft', undefined, { id: chosen.id }) } }">
+          {{ t('admin.strategy.hubResearchReview') }}
+        </RouterLink>
+      </div>
       <label class="workshop-field">
         {{ t('admin.strategy.workbenchVersion') }}
         <select v-model="selected" class="field" :aria-label="t('admin.strategy.workbenchVersion')">
@@ -1064,7 +1072,7 @@ onUnmounted(() => {
     </section>
 
     <!-- Parallel Shadow Runner -->
-    <section v-if="state" class="card workshop-panel">
+    <section id="strategy-shadow" v-if="state" class="card workshop-panel">
       <div class="workshop-actions">
         <div>
           <h2>{{ t('admin.strategy.workbenchShadowTitle') }}</h2>
