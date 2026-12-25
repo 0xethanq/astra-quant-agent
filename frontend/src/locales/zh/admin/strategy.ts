@@ -108,6 +108,8 @@ export const zhAdminStrategy = {
   workbenchFunding: '资金费（USDT，覆盖交易对）',
   workbenchModelCost: '模型估算费用（USD）',
   workbenchRegimeMatrix: '入场市场状态 · 平仓笔数 / 胜率 / 净盈亏（USDT）',
+  workbenchMarketRange: '回放区间（UTC）从 {start} 至 {end}（不含结束日）。4 小时 K 线计数包含预热数据。',
+  workbenchNoManifest: '此报告未记录行情指纹，无法核对输入是否一致。',
   workbenchDataNotes: '数据覆盖与模拟限制',
   workbenchFees: '已平仓手续费',
   workbenchLimits: '基于 15 分钟 K 线模拟成交（不含突发新闻）。',

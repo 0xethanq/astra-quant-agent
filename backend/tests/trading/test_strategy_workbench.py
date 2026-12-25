@@ -199,6 +199,25 @@ def test_llm_prompt_version_freezes_model_and_prompt(monkeypatch):
     assert "test-secret" not in json.dumps(spec)
 
 
+def test_market_manifest_is_stable_and_detects_changes_per_symbol():
+    from astra_backend.replay.report import _market_manifest
+
+    bars = {symbol: [[i * BAR_MS, "100"] for i in range(1025)] for symbol in ("BTC", "ETH")}
+    higher = {symbol: ([0], [[-FOUR_HOURS_MS, "98"]]) for symbol in bars}
+    funding = {"BTC": [{"ts_ms": 0, "funding_rate": "0.001"}]}
+    data = bars, higher, None, funding
+    original = _market_manifest(data, {}, {})
+    funding["BTC"][0] = {"funding_rate": "0.001", "ts_ms": 0}
+    assert _market_manifest(data, {}, {}) == original
+    assert original["ETH"]["counts"]["mark"] == 0
+    bars["BTC"][-1][1] = "101"
+    changed = _market_manifest(data, {}, {})
+    assert changed["BTC"]["sha256"] != original["BTC"]["sha256"]
+    assert changed["ETH"] == original["ETH"]
+    higher["ETH"][1][0][1] = "97"
+    assert _market_manifest(data, {}, {})["ETH"]["sha256"] != original["ETH"]["sha256"]
+
+
 def test_rolling_validation_uses_full_curve_and_never_looks_ahead():
     from astra_backend.replay.metrics import rolling_validation
 
@@ -241,6 +260,10 @@ def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):
     risk = {"min_rr": 1.6, "max_rr": 10, "max_positions": 3, "max_direction": 2,
             "margin_ratio": 0.2, "leverage": 3, "risk_usdt": 0}
     report = run_strategy_replay(request, venue="okx", risk=risk, progress=lambda _: None)
+    manifest = report["market_manifest"][symbol]
+    assert manifest["counts"]["15m"] == 96
+    assert manifest["counts"]["4h"] == 106
+    assert len(manifest["sha256"]) == 64
     arm = report["arms"][0]
     assert arm["metrics"]["payoff_ratio"] is None
     assert arm["metrics"]["total_trades"] == 1

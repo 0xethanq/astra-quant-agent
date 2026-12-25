@@ -202,6 +202,9 @@ export interface ReplayJob {
   request: { version_ids: string[]; start: string; end: string; news_events?: ReplayNewsMode };
   report?: {
     limitations: string[];
+    data_from?: string;
+    data_until_exclusive?: string;
+    market_manifest?: Record<string, { sha256: string; counts: Record<string, number> }>;
     symbols: string[];
     comparison?: {
       return_diff_pct?: number;
