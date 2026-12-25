@@ -132,6 +132,8 @@ export const enAdminStrategy = {
   workbenchDiffFieldChanges: 'Field Changes ({count})',
   workbenchDiffRiskChanges: 'Risk Parameter Diffs ({count})',
   workbenchDiffPromptChanges: 'Prompt Unified Diff ({count} lines)',
+  workbenchBefore: 'Baseline',
+  workbenchAfter: 'Selected version',
   workbenchDiffNoChanges: 'No differences detected between versions.',
   workbenchDiffPromptOverride: 'Frozen Prompt Instruction',
   workbenchAttributionBtn: 'Attribution & Divergences',

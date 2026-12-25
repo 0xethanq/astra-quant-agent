@@ -143,3 +143,26 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(ledger, /mfe_r/);
   assert.match(ledger, /name: 'admin-logs-decisions', query: \{ cycle_id:/);
 });
+
+test('setting review distinguishes removal, null, empty strings and literal path characters', () => {
+  const before = { 'rule.limit': null, rule: { limit: 1 }, list: [] };
+  const after = { rule: { limit: '1' }, list: {}, added: '' };
+  const rows = wbLogic.changedSettings([{ field: 'policy', before, after }]);
+  assert.deepEqual(rows.map(row => [
+    row.field, wbLogic.formatSettingValue(row.before), wbLogic.formatSettingValue(row.after),
+  ]), [
+    ['policy["rule.limit"]', 'null', '—'],
+    ['policy.rule.limit', '1', '"1"'],
+    ['policy.list', '[]', '{}'],
+    ['policy.added', '—', '""'],
+  ]);
+});
+
+test('strategy review isolates changed rule values and removed conditions', () => {
+  const before = { long: [{ op: '>', value: 5 }, { op: '<', value: 8 }], short: [] };
+  const after = { short: [], long: [{ op: '>', value: 0 }] };
+  assert.deepEqual(wbLogic.changedSettings([{ field: 'rules', before, after }]), [
+    { field: 'rules.long[0].value', before: 5, after: 0 },
+    { field: 'rules.long[1]', before: before.long[1], after: undefined },
+  ]);
+});
