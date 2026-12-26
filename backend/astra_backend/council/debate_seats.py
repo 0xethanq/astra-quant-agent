@@ -404,7 +404,7 @@ def _execute_v3_veto_council_debate(
         "【V3 量化候选风险否决官模式 (Risk Veto Officer)】\n"
         "所有交易点位（entry_price / invalidation_price / target_price）已由多周期量化规则池冻结。\n"
         "你禁止新增交易、禁止修改价格参数。仅针对给定候选提交简明风险审查结论：\n"
-        "判断是否存在重大新闻事件逆风、板块高相关性叠加、假突破风险，或持仓核心逻辑已失效。\n"
+        "按 review_key 分别引用输入字段，说明支持或反驳该方向的事实。缺失信息写未知，不推测新闻或相关性。\n"
         "结论档位：APPROVE（放行）/ REDUCE（建议风险权重减半）/ VETO（建议否决）。"
     )
 
@@ -428,7 +428,7 @@ def _execute_v3_veto_council_debate(
 
     advisor_notes = "\n".join(
         f"- [{rid} | {res.get('status', 'ok')}]: {str(res.get('content') or '')[:500]}"
-        for rid, res in advisors_out.items()
+        for rid, res in advisors_out.items() if res.get("status") != "error"
     ) or "(Solo CIO 否决审查：无前置顾问席位意见)"
 
     cio_resolved = resolve_seat(cio_spec) if isinstance(cio_spec, dict) else {}
@@ -436,12 +436,7 @@ def _execute_v3_veto_council_debate(
     cio_sys = (
         f"{original_system_prompt}\n\n"
         "【V3 首席风险否决官 (Chief Risk Veto Officer) 终审判决格式】\n"
-        "1. 严禁虚构新开仓点位或改动量化候选价格；\n"
-        "2. 仅输出严格单个 JSON 对象，包含字段：\n"
-        '   {"macro_assessment": "<120字内宏观综述>", '
-        '"veto_reviews": {"<instId>": {"verdict": "APPROVE|REDUCE|VETO", "reason": "<80字内>"}}, '
-        '"position_reviews": {"<instId>": {"verdict": "HOLD|CLOSE_THESIS_INVALIDATED|REDUCE_PARTIAL", "reduce_pct": 0.5, "reason": "<80字内>"}}, '
-        '"regime_conflicts": [{"note": "<简短冲突提示>"}]}'
+        "按上文 JSON 格式逐个 review_key 终审，持仓按 instId 审查。顾问意见须与原始字段核对，不按票数表决。"
     )
     cio_user = (
         f"{market_prompt}\n\n"

@@ -48,7 +48,10 @@ def build_bar_packages(
         macro_4h, structure_1h, market_regime = _derive_short_term_regime(features, recent_15m, price)
         oi_rows = [r for r in oi_data.get(symbol, ()) if int(r.get("ts_ms") or 0) <= as_of]
         oi_usd = float(oi_rows[-1]["oi_usd"]) if oi_rows else None
-        fr = adapter.fetch_funding_rate(symbol) if symbol in minutes else 0.0
+        if is_v3:
+            fr = adapter.observed_funding_rate(symbol)
+        else:
+            fr = adapter.fetch_funding_rate(symbol) if symbol in minutes else 0.0
         pkgs.append({
             "instId": symbol,
             "price": price,
@@ -65,7 +68,8 @@ def build_bar_packages(
             "structure_1h": structure_1h,
             "market_regime": market_regime,
             "fundingRate": fr,
-            "funding_rate_available": True,
+            "funding_rate_available": fr is not None,
+            **({"funding_rate_unit": "fraction", "oiUsd": oi_usd} if is_v3 else {}),
             "smart_money": {"oi_usd": oi_usd} if oi_usd is not None else None,
             "data_quality": "valid",
         })

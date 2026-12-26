@@ -399,6 +399,8 @@ class SandboxExchangeAdapter(_SandboxMarketMixin, _SandboxExecutionMixin, BaseEx
             if step > 0:
                 close_amt = round(math.floor(close_amt / step + 1e-9) * step, 8)
             rem = amt - close_amt
+            if contracts is None and (close_amt < min_sz or rem < min_sz):
+                return {"venue": "sandbox", "symbol": f"{base}-USDT-SWAP", "reduced": False, "reason": "below_min_size"}
             if rem < min_sz:
                 closed = self.fast_close_position(symbol, pos_side=pos["posSide"], exit_reason=exit_reason)
                 rec = (closed.get("result") or [{}])[0]

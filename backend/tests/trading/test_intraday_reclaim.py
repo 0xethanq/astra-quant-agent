@@ -1,0 +1,135 @@
+"""Synthetic closed candles and offline model verdicts only."""
+
+from decimal import Decimal
+
+import pytest
+
+from astra_backend.brain.intraday import (
+    BAR_MS,
+    PLAYBOOK,
+    reclaim_signal,
+    valid_reclaim_entry,
+)
+from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
+from astra_backend.brain.veto import (
+    build_v3_veto_prompts,
+    extract_v3_custom_instruction,
+)
+from astra_backend.playbook_registry import effective_playbook_policy
+from astra_backend.strategy_hub import (
+    client_capabilities_payload,
+    export_strategy_version,
+    import_package,
+    inspect_package,
+)
+from astra_backend.strategy_workbench import get_version
+from scripts.factors.opportunity_bundle import build_opportunity_bundle
+
+END = 1_800_000_000_000
+IID = "SOL-USDT-SWAP"
+
+
+def market(long=True):
+    rows = [[END - (21 - i) * BAR_MS, 100, 100.5, 99.5, 100, 100] for i in range(20)]
+    rows.append(
+        [END - BAR_MS, 100, 100.8, 99.8, 100.6, 150]
+        if long
+        else [END - BAR_MS, 100, 100.2, 99.2, 99.4, 150]
+    )
+    return dict(
+        instId=IID,
+        name="SOL",
+        precision=2,
+        range_bars_15m=rows,
+        price=rows[-1][4],
+        bidPx=100.59 if long else 99.39,
+        askPx=100.61 if long else 99.41,
+        features_4h=dict(ema21_4h=102 if long else 98, ema55_4h=100, atr_4h=4),
+        atr_1h=1.5,
+        market_data_valid=True,
+    )
+
+
+@pytest.mark.parametrize("long", [True, False])
+def test_closed_signal_and_second_quote_check(long):
+    pkg = market(long)
+    pkg["range_bars_15m"].append([END, 100, 150, 50, 70, 10000])
+    sig = reclaim_signal(pkg, END)
+    assert sig["action"] == ("BUY_LONG" if long else "SELL_SHORT")
+    assert Decimal(sig["stop_loss_price"]) == Decimal("98.60" if long else "101.40")
+    assert Decimal(sig["take_profit_price"]) == (105 if long else 95)
+    guard = sig["evidence"]
+    assert valid_reclaim_entry(guard, pkg, pkg["price"], long, END + 100)
+    assert not valid_reclaim_entry(guard, pkg, pkg["price"], long, END + BAR_MS)
+    assert not valid_reclaim_entry(guard, pkg, 100, long, END)
+    assert not valid_reclaim_entry(guard, dict(pkg, askPx=101), pkg["price"], long, END)
+    assert not valid_reclaim_entry(None, pkg, pkg["price"], long, END)
+
+
+def test_reject_incomplete_or_unconfirmed():
+    for override in [
+        dict(market_data_valid=False),
+        dict(features_4h={}),
+        dict(price=101),
+        dict(atr_1h=None),
+        dict(bidPx=100),
+        dict(askPx="nan"),
+    ]:
+        assert reclaim_signal({**market(), **override}, END) is None
+    for idx, val in [(0, END), (5, 119), (4, 99), (2, 104)]:
+        pkg = market()
+        pkg["range_bars_15m"][-1][idx] = val
+        assert reclaim_signal(pkg, END) is None
+
+
+def test_starter_to_model_and_order(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    starter = client_capabilities_payload()["starter_packages"][0]
+    assert starter["payload"]["advisory_risk"]["ASTRA_MID_CONF_THRESHOLD"] > 70
+    assert starter["payload"]["advisory_risk"]["ASTRA_HIGH_CONF_THRESHOLD"] > 82
+    result = import_package(starter, actor="root")
+    assert not result["activated"]
+    version = get_version(result["imported_id"])
+    exported = export_strategy_version(result["imported_id"])
+    assert inspect_package(exported)["ok"]
+    assert exported["compatibility"]["min_client_version"] == "1.5.0"
+    assert exported["metadata"]["timeframe"] == "15m"
+    assert (
+        exported["payload"]["prompt_instruction"]
+        == starter["payload"]["prompt_instruction"]
+    )
+    pkg = market()
+    legacy = effective_playbook_policy({}, root=tmp_path)
+    assert legacy[PLAYBOOK]["disabled"]
+    policy = effective_playbook_policy(version, root=tmp_path)
+    bundle = build_opportunity_bundle([pkg], as_of_ms=END, playbook_policy=policy)
+    assert [c.playbook for c in bundle.candidates] == [PLAYBOOK]
+    system, user = build_v3_veto_prompts(
+        bundle.candidates,
+        [],
+        [pkg],
+        {},
+        None,
+        str(END),
+        custom_instruction=extract_v3_custom_instruction(version),
+    )
+    assert "仅审查 trend_reclaim_15m" in system
+    assert "volume_ratio_15m" in user and "close_strength" in user
+    for verdict, weight in [("APPROVE", 0.5), ("REDUCE", 0.25), ("VETO", 0)]:
+        out = allocate_portfolio_v3(
+            bundle=bundle,
+            packages=[pkg],
+            equity_usdt=10000,
+            risk={"min_rr": 1.6, "max_rr": 3.5},
+            instrument_specs={"SOL": {"lotSz": 0.01, "ctVal": 1, "minSz": 0.01}},
+            playbook_policy=policy,
+            veto_reviews={IID: {"verdict": verdict}},
+        )
+        if weight:
+            assert out["orders"], out
+            decision = out["decisions"][IID]
+            assert decision["execution_style"] == "market_ioc"
+            assert decision["risk_weight_r"] == weight
+            assert decision["reclaim_guard"]["closed_at_ms"] == END
+        else:
+            assert not out["orders"]

@@ -43,7 +43,9 @@ def select_execution_style(candidate: OpportunityCandidate, package: Mapping[str
     """Choose execution style deterministically from playbook, timeframe, and spread."""
     explicit = str(candidate.recommended_execution_style or "").strip().lower()
     spread_bps = _sf(candidate.spread_bps or package.get("spread_bps"), 0.0)
-    if candidate.playbook == "wide_range_repricing" or candidate.timeframe == "15m":
+    if candidate.playbook == "wide_range_repricing" or (
+        candidate.timeframe == "15m" and candidate.playbook != "trend_reclaim_15m"
+    ):
         return "post_only_maker"
     if candidate.playbook in {"S5_TREND_PULLBACK", "shock_confirm_fade"}:
         return "pullback_limit" if spread_bps <= 12.0 else "post_only_maker"
@@ -190,17 +192,17 @@ def screen_candidates(
         eff_entry = cur_price if exec_style == "market_ioc" and cur_price > 0 else cand.entry_price
         eff_stop = cand.invalidation_price
         eff_target = cand.target_price
-        # Preserve structural invalidation price on market_ioc; reject immediately if live price already breached it.
+        # A resting limit does not restore a thesis already invalidated at the current price.
         stop_breached = (
-            (cand.direction == "BUY_LONG" and eff_entry <= eff_stop)
-            or (cand.direction == "SELL_SHORT" and eff_entry >= eff_stop)
+            (cand.direction == "BUY_LONG" and min(cur_price, eff_entry) <= eff_stop)
+            or (cand.direction == "SELL_SHORT" and max(cur_price, eff_entry) >= eff_stop)
         )
         if stop_breached:
             funnel.append(_funnel_entry(
                 cand,
                 stage="cost_rr_gate",
                 reject_code="invalidation_already_breached",
-                reject_detail=f"实时价 {eff_entry:g} 已击穿结构止损位 {eff_stop:g}，放弃市价追单",
+                reject_detail=f"现价 {cur_price:g} 或入场价 {eff_entry:g} 已越过止损位 {eff_stop:g}，放弃开仓",
                 execution_style=exec_style,
             ))
             continue

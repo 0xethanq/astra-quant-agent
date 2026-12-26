@@ -254,33 +254,43 @@ def _replay_v3_expected_intents(
             _logger.debug("Failed to load strategy version %s in parity_audit: %s", strategy_version_id, exc)
 
     live_positions = snapshot.get("positions")
-    if not isinstance(live_positions, list):
-        live_positions = snapshot.get("active_positions") if isinstance(snapshot.get("active_positions"), list) else []
-    equity = _sf(ctx.get("equity") or ctx.get("equity_usdt") or ctx.get("total_eq") or ctx.get("usdt_available") or snapshot.get("usdt_available"), 10_000.0)
-    if equity <= 0:
-        equity = 10_000.0
+    if not isinstance(live_positions, (list, dict)):
+        live_positions = snapshot.get("active_positions") or []
+    equity = _sf(next(
+        (ctx[k] for k in ("equity", "equity_usdt", "total_eq", "usdt_available") if ctx.get(k) is not None),
+        snapshot.get("usdt_available"),
+    ))
+    risk = plan.get("allocation_risk")
+    if not isinstance(risk, dict):
+        risk = dict(ctx.get("risk") or {})
+        if isinstance(version.get("risk_overrides"), dict):
+            risk.update(version["risk_overrides"])
 
-    risk: Dict[str, Any] = {}
-    if isinstance(ctx.get("risk"), dict):
-        risk.update(ctx["risk"])
-    if isinstance(version.get("risk_overrides"), dict):
-        risk.update(version["risk_overrides"])
-
-    veto_reviews: Dict[str, Dict[str, Any]] = {}
-    position_reviews: Dict[str, Dict[str, Any]] = {}
-    if strategy_schema != "quant_pure":
+    # New traces retain every review, including rejected alternatives for the same instrument.
+    veto_reviews = plan.get("veto_reviews")
+    position_reviews = plan.get("position_reviews")
+    if "veto_reviews" not in plan and strategy_schema != "quant_pure":
+        veto_reviews = {}
+        for row in plan.get("funnel") or []:
+            if not isinstance(row, dict) or not row.get("candidate_id"):
+                continue
+            verdict = row.get("veto_verdict")
+            if verdict in ("APPROVE", "REDUCE", "VETO"):
+                veto_reviews[row["candidate_id"]] = {"verdict": verdict}
         for inst, dec in (plan.get("decisions") or {}).items():
             if not isinstance(dec, dict):
                 continue
             verdict = str(dec.get("veto_verdict") or "").strip().upper()
             if verdict in {"APPROVE", "REDUCE", "VETO"}:
-                key = str(dec.get("candidate_id") or inst)
-                veto_reviews[key] = {"verdict": verdict, "reason": ""}
-                veto_reviews[str(inst)] = {"verdict": verdict, "reason": ""}
+                veto_reviews.setdefault(str(dec.get("candidate_id") or inst), {"verdict": verdict})
+    if "position_reviews" not in plan and strategy_schema != "quant_pure":
+        position_reviews = {}
         for pm in plan.get("position_management") or []:
             if isinstance(pm, dict) and pm.get("instId"):
+                action = pm.get("action")
                 position_reviews[str(pm["instId"])] = {
-                    "verdict": "CLOSE_THESIS_INVALIDATED" if pm.get("action") == "CLOSE_MARKET" else "HOLD",
+                    "verdict": "CLOSE_THESIS_INVALIDATED" if action == "CLOSE_MARKET" else action,
+                    "reduce_pct": pm.get("reduce_pct"),
                     "reason": str(pm.get("reason") or ""),
                 }
 
@@ -292,9 +302,12 @@ def _replay_v3_expected_intents(
         free_margin_usdt=ctx.get("usdt_available"),
         risk=risk,
         version=version,
-        veto_reviews=veto_reviews or None,
-        position_reviews=position_reviews or None,
-        playbook_policy=effective_playbook_policy(version),
+        veto_reviews=veto_reviews,
+        position_reviews=position_reviews,
+        cost_bps_by_symbol=plan.get("cost_bps_by_symbol"),
+        instrument_specs=ctx.get("instrument_specs"),
+        playbook_policy=plan.get("playbook_policy") if isinstance(plan.get("playbook_policy"), dict)
+        else effective_playbook_policy(version, allow_dynamic_scorecards=False),
         as_of_ms=int(ctx.get("as_of_ms") or ctx.get("timestamp_ms") or 0) or None,
     )
     expected: Dict[str, Dict[str, Any]] = {}

@@ -187,6 +187,29 @@ def check_l2_liquidity_impact(
     return L2LiquidityResult(True, "ok", notional, avail_depth, round(coverage, 2), spread_bps)
 
 
+def is_pending_entry(order: Mapping[str, Any]) -> bool:
+    """Exclude protective closes and terminal orders from entry budgets and cancels."""
+    if any(str(order.get(k, "")).strip().lower() in {"true", "1", "yes"}
+           for k in ("reduceOnly", "reduce_only", "closePosition", "close_position")):
+        return False
+    state = str(order.get("state") or order.get("status") or "").strip().lower()
+    if state in {"filled", "closed", "canceled", "cancelled", "expired", "rejected", "finished"}:
+        return False
+    pos = str(order.get("posSide") or order.get("pos_side") or "").strip().lower()
+    side = str(order.get("side") or "").strip().lower()
+    return (pos, side) not in {("long", "sell"), ("short", "buy")}
+
+
+def pending_entry_side(order: Mapping[str, Any]) -> str:
+    pos = str(order.get("posSide") or order.get("pos_side") or "").strip().lower()
+    if pos in {"long", "short"}:
+        return pos
+    side = str(order.get("side") or "").strip().lower()
+    if side in {"buy", "long", "buy_long"}:
+        return "long"
+    return "short" if side in {"sell", "short", "sell_short"} else ""
+
+
 def evaluate_v3_pending_cancels(
     *,
     pending_orders: Any,
@@ -210,17 +233,14 @@ def evaluate_v3_pending_cancels(
     for order in pending_orders or ():
         if not isinstance(order, Mapping):
             continue
-        if str(order.get("reduceOnly", "false")).strip().lower() in {"true", "1", "yes"}:
+        if not is_pending_entry(order):
             continue
         inst_id = str(order.get("instId") or order.get("symbol") or "").strip()
         ord_id = str(order.get("ordId") or order.get("order_id") or "").strip()
         if not inst_id or not ord_id:
             continue
         base = canonical_base(inst_id)
-        raw_side = str(order.get("posSide") or order.get("side") or "").strip().lower()
-        ord_dir = "BUY_LONG" if raw_side in ("buy", "long", "buy_long") else (
-            "SELL_SHORT" if raw_side in ("sell", "short", "sell_short") else ""
-        )
+        ord_dir = {"long": "BUY_LONG", "short": "SELL_SHORT"}.get(pending_entry_side(order), "")
         reason = ""
         if inst_id in closing_insts or (base and base in closing_bases):
             reason = "v3_symbol_closing_thesis_invalidated"

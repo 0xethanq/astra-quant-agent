@@ -7,6 +7,7 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from astra_backend.exchanges.base import canonical_base
+from astra_backend.replay.planner import build_management_signals
 from astra_backend.sandbox.adapter import SandboxExchangeAdapter
 from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse
 from astra_backend.strategy_replay import (
@@ -62,7 +63,7 @@ def _evaluate_shadow_decisions(
 
     if is_v3:
         from astra_backend.playbook_registry import effective_playbook_policy
-        from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
+        from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3, build_reversal_bundle
         from astra_backend.brain.veto import (
             build_v3_veto_prompts,
             extract_v3_custom_instruction,
@@ -77,6 +78,7 @@ def _evaluate_shadow_decisions(
             for leg in prot_legs
             if leg.get("state") == "live" and leg.get("sl_trigger_px")
         }
+        risk = {**risk, "risk_ratio": risk_ratio}
         pkg_by_inst = {str(p.get("instId") or ""): p for p in packages if p.get("instId")}
         enriched = _enrich_positions_for_v2(live, owned, pkg_by_inst, stops)
         pb_policy = effective_playbook_policy(version)
@@ -92,8 +94,6 @@ def _evaluate_shadow_decisions(
             open_positions=enriched,
             playbook_policy=pb_policy,
         )
-        btc_pkg = pkg_by_inst.get(next((k for k in pkg_by_inst if k.startswith("BTC")), ""), {})
-        btc_ret_14d = float((btc_pkg.get("features_4h") or {}).get("ret_14d_pct") or 0.0)
         veto_mode = str(version.get("veto_mode") or "llm_veto").strip().lower()
         has_close = any(
             r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
@@ -115,7 +115,7 @@ def _evaluate_shadow_decisions(
                 bundle.reevals,
                 packages,
                 sides,
-                btc_ret_14d,
+                getattr(bundle, "btc_ret_14d_pct", None),
                 str(now_ms),
                 custom_instruction=extract_v3_custom_instruction(version),
             )
@@ -133,6 +133,7 @@ def _evaluate_shadow_decisions(
             sanitized = parse_v3_veto_response(
                 raw_v if isinstance(raw_v, dict) else {},
                 bundle.candidates,
+                open_positions=bundle.reevals,
                 fail_closed=True,
             )
             veto_reviews = dict(sanitized.get("veto_reviews") or {})
@@ -157,22 +158,13 @@ def _evaluate_shadow_decisions(
             timestamp_ms=now_ms,
             macro_assessment=macro_assessment,
         )
-        signals: List[Dict[str, Any]] = []
-        for pm in allocated.get("position_management") or []:
-            if str(pm.get("action") or "").upper() != "CLOSE_MARKET":
-                continue
-            iid = str(pm.get("instId") or "")
-            base = canonical_base(iid)
-            lp = live.get(base) or {}
-            if lp:
-                shadow_actions[iid] = "CLOSE_MARKET"
-                signals.append({
-                    "symbol": iid,
-                    "action": "CLOSE_MARKET",
-                    "pos_side": lp.get("side"),
-                    "reversal_watch": bool(pm.get("reversal_watch")),
-                    "exit_reason": str(pm.get("reason") or "THESIS_INVALIDATED")[:80],
-                })
+        signals = build_management_signals(
+            plan=allocated, packages=packages, live=live, timestamp_ms=now_ms, stops=stops,
+            prot_legs=prot_legs, counts=Counter(), mgmt_actions={},
+            risk_values={**(version.get("risk_snapshot") or {}), **(version.get("risk_overrides") or {})},
+        )
+        for signal in signals:
+            shadow_actions[signal["symbol"]] = signal["action"]
         for ord_sig in allocated.get("orders") or []:
             iid = str(ord_sig.get("symbol") or "")
             base = canonical_base(iid)
@@ -198,8 +190,8 @@ def _evaluate_shadow_decisions(
             lp_fn = getattr(adapter, "list_protective_orders", None)
             cur_legs = lp_fn() if callable(lp_fn) else []
             cur_stops = {(leg["base"], leg["pos_side"]): leg["sl_trigger_px"] for leg in cur_legs if leg.get("state") == "live" and leg.get("sl_trigger_px")}
-            sub_bundle = evaluate_rule_pool_bundle(
-                sub_pkgs,
+            sub_bundle = build_reversal_bundle(
+                sub_pkgs, packages,
                 rules=version.get("rules"),
                 min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
                 max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
@@ -210,15 +202,15 @@ def _evaluate_shadow_decisions(
                 open_positions=_enrich_positions_for_v2(live_now, owned, pkg_by_inst, cur_stops),
                 playbook_policy=pb_policy,
             )
-            sub_veto: Dict[str, Dict[str, Any]] = {}
+            sub_veto: Optional[Dict[str, Dict[str, Any]]] = None
             if mode == "candidate_portfolio_v3" and veto_mode != "deterministic" and sub_bundle.candidates:
                 runtime_sub = {"model": f"shadow-{mode}"} if llm_call_fn is not None else resolve_model_fn(version)
                 s_sys, s_usr = build_v3_veto_prompts(
                     sub_bundle.candidates,
-                    sub_bundle.reevals,
+                    [],
                     sub_pkgs,
-                    {},
-                    0.0,
+                    {r.inst_id: r.pos_side for r in sub_bundle.reevals},
+                    getattr(sub_bundle, "btc_ret_14d_pct", None),
                     str(now_ms),
                     custom_instruction=extract_v3_custom_instruction(version),
                 )

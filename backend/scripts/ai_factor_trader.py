@@ -741,6 +741,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
     if not cb_active and not session_restricted and not entries_blocked and pool_is_trustworthy():
         brain_cache = _run_stage5_reversal_step(
             data_dir=DATA_DIR, real_pos_dict=real_pos_dict, pending_inst_ids=pending_inst_ids,
+            pending_order_sides=pending_order_sides,
             brain_cache=brain_cache, all_factors=all_factors, all_positions=all_positions,
             usdt_available=usdt_available, strategy=strategy, executed_actions=executed_actions)
 

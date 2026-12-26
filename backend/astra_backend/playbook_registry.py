@@ -69,6 +69,16 @@ PLAYBOOK_CATALOG: Dict[str, Dict[str, Any]] = {
         "min_promotion_trades": 25,
         "description": "1H impulse (>=1.8x ATR) accepted outside prior 24h range.",
     },
+    "trend_reclaim_15m": {
+        "playbook": "trend_reclaim_15m",
+        "label": "15m Trend VWAP Reclaim",
+        "timeframe": "15m",
+        "default_state": "SHADOW_ONLY",
+        "empirical_tier": "experimental",
+        "default_weight": 1.0,
+        "min_promotion_trades": 30,
+        "description": "4H EMA alignment and a closed 15m volume-confirmed VWAP reclaim.",
+    },
     "wide_range_repricing": {
         "playbook": "wide_range_repricing",
         "label": "15m Wide-Range Repricing",
@@ -228,7 +238,10 @@ def effective_playbook_policy(
         if pb == "wide_range_repricing" and inc_range and state == "SHADOW_ONLY":
             state = "CANARY"
         raw_vo = ver_overrides.get(pb)
-        if isinstance(raw_vo, str):
+        # This playbook is opt-in per version. A global suspension always takes priority.
+        if pb == "trend_reclaim_15m" and (raw_vo is None or state in {"DISABLED", "DEMOTED"}):
+            state = "DISABLED"
+        elif isinstance(raw_vo, str):
             mapped = _VERSION_OVERRIDE_TO_STATE.get(raw_vo.strip().lower())
             if mapped:
                 state = mapped

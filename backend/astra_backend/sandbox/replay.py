@@ -170,7 +170,7 @@ def dispatch_sandbox_signals(
         tp_px = sig.get("take_profit_price") or sig.get("tp_px")
         sl_px = sig.get("stop_loss_price") or sig.get("sl_px")
 
-        adapter.place_order(
+        result = adapter.place_order(
             symbol=sym,
             side=side,
             contracts=contracts,
@@ -198,6 +198,9 @@ def dispatch_sandbox_signals(
             exit_policy=sig.get("exit_policy"),
             auto_tp1=bool(sig.get("auto_tp1", False)),
         )
+        if isinstance(result, dict) and result.get("rejected"):
+            action_counts["ENTRY_REJECTED"] = action_counts.get("ENTRY_REJECTED", 0) + 1
+            continue
         action_key = "STAGE5_REEVAL_ENTRY" if entries_only else "ENTRY_ORDER"
         action_counts[action_key] = action_counts.get(action_key, 0) + 1
 

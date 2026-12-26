@@ -407,7 +407,7 @@ def _step_single_session_file(
 
         signals, shadow_actions, stage5_fn = _evaluate_shadow_decisions(
             version=version,
-            packages=[dict(f) for f in factors],
+            packages=[{"funding_rate_unit": "fraction", **f} for f in factors],
             adapter=adapter,
             live=live,
             owned=owned,

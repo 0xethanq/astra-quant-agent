@@ -190,11 +190,15 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 
-**English** · [简体中文](README.md) · [Live Terminal]({site_url}/) · [3-Site Portal](https://astraquant.top/en/) · [20% Fee Rebate](https://www.gate.com/share/MCHDBKYF) · [TradeSkill CLI](https://tradeskill.si/en/exchanges/gate.html)
+[Decisions]({site_url}/decisions) · [Ledger]({site_url}/ledger) · [Docs]({site_url}/docs) · [简体中文](README.md)
 
 </div>
 
 ---
+
+## Follow a trade
+
+Start with a contract in the read-only decisions view, then check fills and fees in the ledger. On your own instance, open Strategy Plaza to inspect [VWAP reclaim](backend/docs/STRATEGY_STARTERS.md). AI reviews the 15m setup. A stale quote can block entry even after approval. Imported presets stay inactive.
 
 ## Overview
 
@@ -231,7 +235,7 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 ## Gate Invitation & Opt-In Attribution
 
-- **Official 20% Fee Rebate**: Register an isolated bot account via [gate.com/share/MCHDBKYF](https://www.gate.com/share/MCHDBKYF) (code `MCHDBKYF`). Existing accounts work unchanged.
+- **Optional referral**: The project owner may receive a share of fees. Check current terms before registering via [gate.com/share/MCHDBKYF](https://www.gate.com/share/MCHDBKYF) (code `MCHDBKYF`). Existing accounts work unchanged.
 - **Opt-In Channel Attribution**: Orders attach `X-Gate-Channel-Id` **only** when explicitly enabled by the operator and `ASTRA_GATE_CHANNEL_ID` is configured.
 
 ---
@@ -252,11 +256,15 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 
-**简体中文** · [English](README.en.md) · [实盘终端]({site_url}/) · [三站门户](https://astraquant.top/) · [20% 官方返佣](https://www.gatewebsite.com/share/MCHDBKYF) · [TradeSkill 技能库](https://tradeskill.si/exchanges/gate.html)
+[AI 决策]({site_url}/decisions) · [交易台账]({site_url}/ledger) · [使用文档]({site_url}/docs) · [English](README.en.md)
 
 </div>
 
 ---
+
+## 从信号到成交
+
+在只读看板选一条 AI 决策，到交易台账核对成交和费用。自托管后，可在策略广场查看[顺势回踩](backend/docs/STRATEGY_STARTERS.md)的因子和提示词。即使 AI 放行，信号过期也会拦截开仓。导入预设不会自动启用。
 
 ## 核心特性
 
@@ -293,7 +301,7 @@ ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 
 ## Gate 官方返佣与自愿渠道归因
 
-- **20% 手续费返佣**：[gatewebsite.com/share/MCHDBKYF](https://www.gatewebsite.com/share/MCHDBKYF) · [国际站](https://www.gate.com/share/MCHDBKYF)（邀请码 `MCHDBKYF`），老账号可直接使用。
+- **可选邀请链接**：项目方可能获得手续费分成，具体规则以交易所页面为准。[gatewebsite.com/share/MCHDBKYF](https://www.gatewebsite.com/share/MCHDBKYF) · [国际站](https://www.gate.com/share/MCHDBKYF)（邀请码 `MCHDBKYF`），老账号可直接使用。
 - **自愿渠道归因**：仅当管理员显式开启且配置 `ASTRA_GATE_CHANNEL_ID` 时，写单请求头才附带 `X-Gate-Channel-Id`。
 
 ---
@@ -440,11 +448,15 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 
-**English** · [简体中文](README.md) · [Live Terminal]({site_url}/) · [3-Site Portal](https://astraquant.top/en/) · [20% Fee Rebate](https://accounts.binance.com/register?ref=1142479220) · [TradeSkill CLI](https://tradeskill.si/en/exchanges/binance.html)
+[Decisions]({site_url}/decisions) · [Ledger]({site_url}/ledger) · [Docs]({site_url}/docs) · [简体中文](README.md)
 
 </div>
 
 ---
+
+## Follow a trade
+
+Start with a contract in the read-only decisions view, then check fills and fees in the ledger. On your own instance, open Strategy Plaza to inspect [VWAP reclaim](backend/docs/STRATEGY_STARTERS.md). AI reviews the 15m setup. A stale quote can block entry even after approval. Imported presets stay inactive.
 
 ## Overview
 
@@ -481,7 +493,7 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 ## Binance Invitation & Opt-In Attribution
 
-- **Official 20% Fee Rebate**: Register an isolated bot account via [accounts.binance.com/register?ref=1142479220](https://accounts.binance.com/register?ref=1142479220) (Referral ID `1142479220`). Existing accounts work unchanged.
+- **Optional referral**: The project owner may receive a share of fees. Check current terms before registering via [accounts.binance.com/register?ref=1142479220](https://accounts.binance.com/register?ref=1142479220) (Referral ID `1142479220`). Existing accounts work unchanged.
 - **Opt-In Broker Prefix**: Client order IDs carry `x-{{code}}-...` (`<= 36` chars) **only** when explicitly enabled by the operator and `ASTRA_BINANCE_BROKER_ID` is configured.
 
 ---
@@ -502,11 +514,15 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 
-**简体中文** · [English](README.en.md) · [实盘终端]({site_url}/) · [三站门户](https://astraquant.top/) · [20% 官方返佣](https://www.bsmkweb.net/register?ref=1142479220) · [TradeSkill 技能库](https://tradeskill.si/exchanges/binance.html)
+[AI 决策]({site_url}/decisions) · [交易台账]({site_url}/ledger) · [使用文档]({site_url}/docs) · [English](README.en.md)
 
 </div>
 
 ---
+
+## 从信号到成交
+
+在只读看板选一条 AI 决策，到交易台账核对成交和费用。自托管后，可在策略广场查看[顺势回踩](backend/docs/STRATEGY_STARTERS.md)的因子和提示词。即使 AI 放行，信号过期也会拦截开仓。导入预设不会自动启用。
 
 ## 核心特性
 
@@ -543,7 +559,7 @@ ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 
 ## 币安官方返佣与自愿经纪商归因
 
-- **20% 手续费返佣**：[bsmkweb.net/register?ref=1142479220](https://www.bsmkweb.net/register?ref=1142479220) · [国际站](https://accounts.binance.com/register?ref=1142479220)（推荐码 `1142479220`），老账号可直接使用。
+- **可选邀请链接**：项目方可能获得手续费分成，具体规则以交易所页面为准。[bsmkweb.net/register?ref=1142479220](https://www.bsmkweb.net/register?ref=1142479220) · [国际站](https://accounts.binance.com/register?ref=1142479220)（推荐码 `1142479220`），老账号可直接使用。
 - **自愿经纪商编码**：仅当管理员显式开启且配置 `ASTRA_BINANCE_BROKER_ID` 时，下单 `clientOrderId` 才生成 `x-{{code}}-...` 前缀。
 
 ---

@@ -2,6 +2,7 @@
 
 | Module | Responsibility |
 |---|---|
+| `intraday.py` | Closed 15-minute VWAP reclaim signals with 4-hour trend confirmation |
 | `portfolio_allocator.py` | Deterministic V3 / QuantPure portfolio allocation & position re-evaluation |
 | `portfolio_v2.py` | Portfolio Plan v2 JSON schema, normalization & cost-adjusted net R:R |
 | `veto.py` | Deterministic & LLM/Council veto prompt construction and merging |
@@ -16,6 +17,7 @@ from __future__ import annotations
 from astra_backend.brain import (
     calibration,
     entry_watches,
+    intraday,
     portfolio_allocator,
     portfolio_v2,
     shared_signal,
@@ -26,6 +28,7 @@ from astra_backend.brain import (
 __all__ = [
     "calibration",
     "entry_watches",
+    "intraday",
     "portfolio_allocator",
     "portfolio_v2",
     "shared_signal",

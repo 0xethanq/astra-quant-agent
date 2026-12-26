@@ -315,6 +315,7 @@ def run_stage5_reversal_step(
     data_dir: str,
     real_pos_dict: Dict[str, Any],
     pending_inst_ids: Any,
+    pending_order_sides: Dict[str, str] | None = None,
     brain_cache: Any,
     all_factors: list[dict[str, Any]],
     all_positions: list[dict[str, Any]],
@@ -352,6 +353,10 @@ def run_stage5_reversal_step(
                 watched_items=fresh_watches,
                 all_factors=all_factors,
                 active_positions=all_positions,
+                pending_orders=[
+                    {"instId": iid, "side": (pending_order_sides or {}).get(iid)}
+                    for iid in (pending_inst_ids or ())
+                ],
                 usdt_available=usdt_available,
                 strategy=strategy,
                 cycle_id=s5_cycle_id,

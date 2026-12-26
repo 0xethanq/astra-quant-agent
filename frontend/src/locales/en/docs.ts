@@ -110,8 +110,11 @@ export const enDocs = {
     heading: 'Strategy settings and partial exits',
     introPre: 'Under',
     introLabel: 'Strategy Config',
-    introPost:
-      '(6 tabs: Workbench, Risk & Orders, Council, Prompts, Memory & Review, Windows & Jobs), manage V3 playbooks, anti-overfitting replays (Deflated Sharpe / CSCV PBO & Shadow Runner), and 62 saved risk parameters. Pausing entries keeps existing SL/TP guards active.',
+    introPost: ', import a preset from Strategy Plaza and inspect the version in Workbench. Use Factor Library to build your own rules.',
+    starterTitle: 'Try VWAP reclaim',
+    starterImport: 'Review the factors, AI instructions and optional risk limits. Importing creates an inactive version and leaves your active strategy in place.',
+    starterSignal: 'The 4h trend sets direction. A 15m close back across VWAP needs at least 1.2 times the average volume of the previous 20 bars to qualify for review.',
+    starterReview: 'AI can approve, halve risk or veto. If there is no fill, check the decision record, signal expiry, spread and position limits. Start in a demo environment.',
     orderTitle: 'Order Routing Modes',
     orderLimitLabel: 'Limit',
     orderLimitBody: 'Places passive limit orders to minimize slippage; expires automatically if unfilled.',

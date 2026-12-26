@@ -55,6 +55,7 @@ def _dispatch_v3_and_persist_decisions(
         build_v3_veto_prompts,
         extract_v3_custom_instruction,
         parse_v3_veto_response,
+        uses_v3_council,
     )
     from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
 
@@ -88,12 +89,15 @@ def _dispatch_v3_and_persist_decisions(
         live_positions = ctx.get("active_positions")
     if live_positions is None:
         live_positions = [
-            p["position"]
+            {**p["position"], "instId": p["position"].get("instId") or p.get("instId")}
             for p in (packages or [])
             if isinstance(p, dict) and isinstance(p.get("position"), dict)
         ]
     pending_orders = ctx.get("pending_orders") or []
-    equity_usdt = safe_float(ctx.get("equity") or ctx.get("equity_usdt") or ctx.get("total_eq") or ctx.get("usdt_available") or 0.0)
+    equity_usdt = safe_float(next(
+        (ctx[k] for k in ("equity", "equity_usdt", "total_eq", "usdt_available") if ctx.get(k) is not None),
+        0,
+    ))
     equity_missing = equity_usdt <= 0
     if equity_missing:
         _logger.warning("[V3 Dispatch] Missing or non-positive equity_usdt (%s); failing closed for new entries", equity_usdt)
@@ -129,10 +133,9 @@ def _dispatch_v3_and_persist_decisions(
         cost_bps_by_symbol=cost_by_symbol or None,
     )
 
-    btc_pkg = next((p for p in (packages or []) if isinstance(p, dict) and str(p.get("instId") or "").startswith("BTC")), {})
-    btc_ret_14d = safe_float((btc_pkg.get("features_4h") or {}).get("ret_14d_pct") or btc_pkg.get("ret_14d_pct") or 0.0)
+    btc_ret_14d = getattr(bundle, "btc_ret_14d_pct", None)
     veto_mode = str(strategy.get("veto_mode") or "llm_veto").strip().lower()
-    is_deterministic = strategy_mode == "quant_pure" or veto_mode == "deterministic" or execute_llm_request is None
+    is_deterministic = strategy_mode == "quant_pure" or veto_mode == "deterministic"
     has_thesis_close = any(
         r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
         for r in (bundle.reevals or ())
@@ -149,9 +152,9 @@ def _dispatch_v3_and_persist_decisions(
     tokens_cached = 0
     usage_dict: Dict[str, Any] = {}
     council_status: Dict[str, Any] = {"ran": False, "reason": "V3 量化候选内核直通"}
-    if equity_missing and bundle.candidates:
+    if equity_missing:
         bundle.candidates = []
-        council_status = {"ran": False, "reason": "V3 Fail-Closed：账户净值缺失或 <= 0，暂停新开仓"}
+    review_failed = False
     tokens_saved = is_deterministic or (len(bundle.candidates) == 0 and not has_thesis_close)
 
     if tokens_saved:
@@ -165,55 +168,59 @@ def _dispatch_v3_and_persist_decisions(
             bundle.reevals,
             list(packages or []),
             dict(active_position_sides or {}),
-            btc_ret_14d,
+            getattr(bundle, "btc_ret_14d_pct", None),
             time_str,
             custom_instruction=extract_v3_custom_instruction(strategy),
         )
         veto_user_prompt = veto_user
-        council_cfg = council_manager.load_council_config()
-        strat_council = strategy.get("council_enabled")
-        if "veto_mode" in strategy and veto_mode == "llm_veto":
-            use_council = bool(strat_council) is True
-        else:
-            use_council = (
-                veto_mode == "council_veto"
-                or (bool(strat_council) if isinstance(strat_council, bool) else bool((council_cfg or {}).get("enabled")))
-            )
-        parsed_veto: Dict[str, Any] = {}
-        if use_council:
-            t_c0 = time.time()
-            parsed_veto, transcript = council_manager.execute_council_debate(
-                veto_user,
-                veto_sys,
-                timeout=max(30.0, float((council_cfg or {}).get("timeout_seconds") or 240.0)),
-                runtime_context=ctx,
-                v3_veto_mode=True,
-            )
-            council_transcript = transcript if isinstance(transcript, dict) else None
-            raw_content = json.dumps(parsed_veto or {}, ensure_ascii=False)
-            usage_dict = ((transcript or {}).get("cio") or {}).get("usage") or {}
-            council_status = {
-                "ran": True,
-                "mode": (transcript or {}).get("consensus_mode", "standard"),
-                "v3_veto_mode": True,
-                "budget_guard": (transcript or {}).get("budget_guard"),
-                "duration_ms": int((time.time() - t_c0) * 1000),
-            }
-        else:
-            raw_out, _reason, u_raw, _lat = execute_llm_request(
-                messages=[{"role": "system", "content": veto_sys}, {"role": "user", "content": veto_user}],
-                model=model_name,
-                base_url=base_url,
-                api_key=api_key,
-                api_format=api_format,
-                reasoning_effort=effort,
-                response_format={"type": "json_object"},
-                timeout=thinking_timeout,
-                allow_fallback=False,
-            )
-            raw_content = str(raw_out or "")
-            usage_dict = u_raw if isinstance(u_raw, dict) else {}
-            parsed_veto, _ = repair_json_object(content=raw_content) if raw_content.strip() else ({}, {})
+        # A failed review must not bypass the veto or suppress deterministic exits.
+        try:
+            council_cfg = council_manager.load_council_config()
+            use_council = uses_v3_council(strategy, council_cfg or {})
+            parsed_veto: Dict[str, Any] = {}
+            if use_council:
+                t_c0 = time.time()
+                parsed_veto, transcript = council_manager.execute_council_debate(
+                    veto_user,
+                    veto_sys,
+                    timeout=min(float(thinking_timeout), float((council_cfg or {}).get("timeout_seconds") or 240.0)),
+                    runtime_context=ctx,
+                    v3_veto_mode=True,
+                )
+                council_transcript = transcript if isinstance(transcript, dict) else None
+                raw_content = json.dumps(parsed_veto or {}, ensure_ascii=False)
+                usage_dict = ((transcript or {}).get("cio") or {}).get("usage") or {}
+                council_status = {
+                    "ran": True,
+                    "mode": (transcript or {}).get("consensus_mode", "standard"),
+                    "v3_veto_mode": True,
+                    "budget_guard": (transcript or {}).get("budget_guard"),
+                    "duration_ms": int((time.time() - t_c0) * 1000),
+                }
+            else:
+                if not callable(execute_llm_request):
+                    raise RuntimeError("V3 model caller unavailable")
+                raw_out, _reason, u_raw, _lat = execute_llm_request(
+                    messages=[{"role": "system", "content": veto_sys}, {"role": "user", "content": veto_user}],
+                    model=model_name,
+                    base_url=base_url,
+                    api_key=api_key,
+                    api_format=api_format,
+                    reasoning_effort=effort,
+                    response_format={"type": "json_object"},
+                    timeout=thinking_timeout,
+                    allow_fallback=False,
+                )
+                raw_content = str(raw_out or "")
+                usage_dict = u_raw if isinstance(u_raw, dict) else {}
+                parsed_veto, _ = repair_json_object(content=raw_content) if raw_content.strip() else ({}, {})
+            if not isinstance(parsed_veto, dict) or not parsed_veto:
+                raise ValueError("Empty V3 review")
+        except Exception as exc:
+            review_failed = True
+            parsed_veto = {}
+            council_status = {"ran": False, "reason": "模型审查失败，暂停本轮开仓"}
+            _logger.warning("V3 review unavailable; entries blocked (%s)", type(exc).__name__)
 
         tokens_in = int(usage_dict.get("prompt_tokens") or usage_dict.get("input_tokens") or 0)
         tokens_out = int(usage_dict.get("completion_tokens") or usage_dict.get("output_tokens") or 0)
@@ -232,7 +239,7 @@ def _dispatch_v3_and_persist_decisions(
         )
         veto_reviews = dict(sanitized.get("veto_reviews") or {})
         position_reviews = dict(sanitized.get("position_reviews") or {})
-        macro_assessment = str(sanitized.get("macro_assessment") or "")
+        macro_assessment = council_status["reason"] if review_failed else str(sanitized.get("macro_assessment") or "")
 
     instrument_specs = ctx.get("instrument_specs")
     if not isinstance(instrument_specs, dict):
@@ -275,7 +282,10 @@ def _dispatch_v3_and_persist_decisions(
         macro_assessment=macro_assessment,
     )
 
-    if tokens_saved and (allocated.get("metrics") or {}).get("zero_token_idle"):
+    if equity_missing:
+        allocated["macro_assessment"] = "账户权益缺失或非正，暂停新开仓，保留持仓保护"
+        council_status["reason"] = allocated["macro_assessment"]
+    elif tokens_saved and (allocated.get("metrics") or {}).get("zero_token_idle"):
         _no_cand = build_v3_no_candidate_output(
             packages=list(packages or []),
             allocated=allocated,
@@ -296,9 +306,16 @@ def _dispatch_v3_and_persist_decisions(
                 snapshot={"packages": packages, "runtime_context": ctx, "positions": live_positions},
                 strategy_version_id=strategy.get("id"),
                 strategy_schema=strategy_mode,
-                plan=allocated,
+                plan={
+                    **allocated,
+                    "veto_reviews": veto_reviews,
+                    "position_reviews": position_reviews,
+                    "allocation_risk": risk,
+                    "playbook_policy": playbook_policy,
+                    "cost_bps_by_symbol": cost_by_symbol,
+                },
                 macro_assessment=str(allocated.get("macro_assessment") or "")[:240],
-                status="completed",
+                status="failed" if review_failed else "completed",
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
                 tokens_cached=tokens_cached,
@@ -308,6 +325,8 @@ def _dispatch_v3_and_persist_decisions(
             for idx, f_item in enumerate(allocated.get("funnel") or []):
                 selected = bool(f_item.get("selected"))
                 cand_dec = (allocated.get("decisions") or {}).get(f_item.get("inst_id"), {})
+                if not selected or cand_dec.get("candidate_id") != f_item.get("candidate_id"):
+                    cand_dec = {}
                 inst_k = str(f_item.get("inst_id") or "")
                 act_k = str(f_item.get("direction") if selected else "WAIT")
                 triple = ("entry", inst_k, act_k)
@@ -354,7 +373,8 @@ def _dispatch_v3_and_persist_decisions(
                 })
             if items_to_save:
                 trace_store.upsert_decision_items(cycle_id, items_to_save)
-        except Exception:
+        except Exception as exc:
+            _logger.warning("V3 decision trace unavailable (%s)", type(exc).__name__)
             cycle_id = ""
 
     funnel_payload = {
@@ -481,6 +501,9 @@ def _dispatch_v3_and_persist_decisions(
         execute_brain_pending_cancels(allocated.get("pending_orders_management") or [])
     except Exception as exc:
         _logger.debug("v3 pending cancels execution skipped: %s", exc)
-    telemetry.finish("success", {"usage": usage_dict} if usage_dict else None, output_chars=len(raw_content))
-    _record_cycle_health("ok")
+    telemetry.finish("failed" if review_failed else "success", {"usage": usage_dict} if usage_dict else None, output_chars=len(raw_content))
+    if review_failed:
+        _record_cycle_health("failed", council_status["reason"])
+    else:
+        _record_cycle_health("ok")
     return standard_cache

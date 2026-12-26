@@ -2,7 +2,11 @@
 
 # AstraQuant
 
-**面向 OKX 永续合约的自托管 AI 量化决策与执行终端**
+**从交易信号到成交记录，每一步都能查。**
+
+自托管的 OKX 永续合约交易终端。你设定交易条件与风险上限，AI 复核候选，执行引擎核对报价和仓位。
+
+[打开只读看板](https://okx.astraquant.top/) · [查看 AI 决策](https://okx.astraquant.top/decisions) · [部署指南](https://okx.astraquant.top/docs) · [English](README.md)
 
 [![Version-v1.5.0](https://img.shields.io/badge/Version-v1.5.0_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
@@ -10,26 +14,21 @@
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
 [![License](https://img.shields.io/badge/License-Source--Available_(AGPL--3.0_%2B_Commons)-blue.svg?style=flat-square)](LICENSE)
 
-[English](README.md) · **简体中文** · [三站导航门户 (astraquant.top)](https://astraquant.top) · [OKX 实盘终端 (okx.astraquant.top)](https://okx.astraquant.top) · [配套技能库 (tradeskill.si)](https://tradeskill.si)
-
-> **版本代际说明**：此前 `v7.x–v9.5.0-beta` 统一归档为 Pre-GA 测试版本；自 **`v1.0.1`** 起进入 GA 正式版架构主线。
-
-<br/>
-
 ![AstraQuant 实盘工作台](backend/docs/images/v920_dashboard.png)
 
 </div>
 
 ---
 
-## 系统定位
+## 先看一笔交易
 
-**AstraQuant** 是专为 **OKX USDT 本位永续合约（OKX V5 API）** 构建的自托管量化决策与自动执行系统。系统将确定性 Python 微结构因子计算、62 项 Fail-Closed 物理风控与 V3 多 Playbook / 可选大模型推理结合，提供只读公开看板与受控后台控制面。
+无需登录或 API 密钥。打开 [AI 决策](https://okx.astraquant.top/decisions)，挑一个合约，记下时间与方向，再到 [交易台账](https://okx.astraquant.top/ledger) 核对成交和费用。决策获批后，风控仍可拦截订单。也可以切换到 [Gate 或 Binance 看板](https://astraquant.top/)。
 
-- **公开工作台 (`/`)**：实时账户权益与保证金遥测、带 Entry / SL / 两段式分批止盈（TP1 / TP2）标线的 K 线工作台、AI 决策时序流与 CoT 审计抽屉、闭环策略复盘、宏观快讯与全量净盈亏平仓台账。
-- **后台控制面 (`/admin/*`)**：内置 **AI 助手**（`/admin/agent`，提供只读诊断、全链路 Trace 归因、结构化 Key-Value Diff 提案审批、前置快照与一键回滚）以及 8 标签 **策略配置中心**（`/admin/strategy`，集中管控策略工作台、因子库、策略广场、62 项风控参数、智能委托路由、模型委员会、提示词工程、复盘记忆与交易时段）。
+## 为什么有信号却没有开仓？
 
----
+以策略广场的 **顺势回踩** 为例。4 小时均线确定方向，15 分钟放量收复成交量加权均价（VWAP）才产生候选。AI 可以放行、减小风险或否决。即使模型放行，报价偏离过远或跨过下一根收盘，系统也会跳过入场。
+
+在自托管后台打开 **策略配置 → 策略广场**，查看并导入预设。导入后默认停用，建议风控参数可单独选择。先在模拟环境核对决策与订单。[查看因子、提示词与拒单条件](backend/docs/STRATEGY_STARTERS.md)
 
 ## 核心架构
 
@@ -40,7 +39,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 7 梯队量化因子矩阵 (backend/scripts/factors/okx_quant_factors.py · backend/scripts/brain/packages.py::QUANT_FACTOR_TIERS)
    │  4H/1H/15M 多周期结构 · VWAP 价值区 · CVD 背离 · 盘口失衡
    ▼
-决策与组合内核 (backend/scripts/ai_brain_trader.py · backend/scripts/brain/portfolio_allocator.py)
+决策与组合内核 (backend/scripts/ai_brain_trader.py · backend/astra_backend/brain/portfolio_allocator.py)
    │  V3 多 Playbook 量化优先 (Zero-Token Idle + AI 风险否决) · quant_pure · V2 双轨 · 可选委员会
    ▼
 62 项 Fail-Closed 物理风控引擎 (backend/scripts/risk_constants.py)
@@ -93,8 +92,8 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>决策详情与思维链 (CoT) 抽屉</b><br/>
-      <img src="backend/docs/images/v920_cot_drawer.png" alt="CoT 决策抽屉" />
+      <b>决策依据与风险审查</b><br/>
+      <img src="backend/docs/images/v920_cot_drawer.png" alt="决策详情" />
     </td>
     <td width="50%" align="center">
       <b>闭环策略复盘与经验规则</b><br/>
@@ -121,7 +120,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 如只想先评估系统交互、风控拦截与策略回放，无需安装 Docker 或配置任何密钥，直接访问只读公开站点 [okx.astraquant.top](https://okx.astraquant.top)（或 [三站导航门户](https://astraquant.top)）：
 
-- **观察风控与实时执行（`/`）**：查看账户权益/保证金遥测、持仓 K 线上的 `Entry / SL / TP1 / TP2` 保护标线，以及 AI 决策时序流与思维链（CoT）审计抽屉中的风控校验与拦截记录。
+- **观察风控与实时执行（`/`）**：查看账户权益/保证金遥测、持仓 K 线上的 `Entry / SL / TP1 / TP2` 保护标线，以及 AI 决策时序流与决策依据审计抽屉中的风控校验与拦截记录。
 - **观察决策与因子依据（`/decisions`）**：查看 7 梯队量化因子矩阵、Trace 2.0 因果归因与当前市场结构评估。
 - **观察策略回放与闭环复盘（`/review`）**：查看闭环复盘、回测/回放指标、What-If 离场实验与经验规则演进。
 - **核对历史台账与文档（`/ledger`、`/news`、`/docs`）**：查看全量平仓净盈亏、资金费率明细、宏观快讯与系统手册。
@@ -191,6 +190,9 @@ Compose 首次启动或升级时会将 `backend/.env` 导入共享路径 `backen
 | **AstraQuant · Binance USDⓈ-M** | [bn.astraquant.top](https://bn.astraquant.top) | [0xethanq/astra-quant-binance](https://github.com/0xethanq/astra-quant-binance) | [Binance 技能专区](https://tradeskill.si/exchanges/binance.html) · [返佣说明](https://tradeskill.si/rebates.html?venue=binance) |
 | **AstraQuant · 三站门户** | [astraquant.top](https://astraquant.top) | [0xethanq/astra-quant-agent](https://github.com/0xethanq/astra-quant-agent) | [统一门户](https://astraquant.top) · [TradeSkill](https://tradeskill.si) |
 | **TradeSkill 技能库** | [tradeskill.si](https://tradeskill.si) | [0xethanq/crypto-trading-skills](https://github.com/0xethanq/crypto-trading-skills) | [164 技能与返佣计算器](https://tradeskill.si/rebates.html) |
+
+部分注册链接含邀请码，项目方可能获得交易手续费分成。是否使用由你决定，具体规则以交易所页面为准。
+
 
 如需在 **Claude Code**、**Cursor**、**Codex** 或 **Windsurf** 内直接交互式查盘或调用交易所工具，可搭配使用 [TradeSkill](https://tradeskill.si)（`npx skills add 0xethanq/crypto-trading-skills`）。
 
