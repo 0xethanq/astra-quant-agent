@@ -118,6 +118,19 @@ export function changedSettings(rows: VersionDiffPayload['field_diffs']): Versio
   return changes;
 }
 
+export function utcReplayDay(ms: number) {
+  return {
+    start: new Date(ms).toISOString().slice(0, 10),
+    end: new Date(ms + 86_400_000).toISOString().slice(0, 10),
+  };
+}
+
+export function replayWindow(version: unknown, timestamp: unknown, versions: StrategyVersion[]) {
+  if (typeof version !== 'string' || !versions.some(v => v.id === version)) return null;
+  if (typeof timestamp !== 'string' || !/^\d{13}$/.test(timestamp)) return null;
+  return { version, ...utcReplayDay(Number(timestamp)) };
+}
+
 export type ReplayNewsMode = 'off' | 'context' | 'compare';
 
 export function replayArmKey(arm: { version_id: string; news_events_enabled?: boolean }): string {

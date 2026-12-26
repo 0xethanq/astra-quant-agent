@@ -9,8 +9,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from scripts import order_risk
 from scripts.factors.opportunity_bundle import OpportunityBundle, OpportunityCandidate, PositionReevalObject
-from scripts.order_risk import validate_quote_geometry_and_rr
 from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
 
 __all__ = [
@@ -382,7 +382,7 @@ def allocate_portfolio_v3(
             ))
             continue
 
-        ok_geo, geo_reason, _ = validate_quote_geometry_and_rr(
+        ok_geo, geo_reason, _ = order_risk.validate_quote_geometry_and_rr(
             cand.direction, eff_entry, eff_target, eff_stop,
             confidence=cand.confidence, calibrated_confidence=cand.confidence, min_rr_floor=min_rr,
         )

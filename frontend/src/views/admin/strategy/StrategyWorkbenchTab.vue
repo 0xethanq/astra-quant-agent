@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import BaseSparkline from '../../../components/base/BaseSparkline.vue';
 import { useApi } from '../../../composables/useApi';
@@ -7,7 +7,7 @@ import { useConfirm } from '../../../composables/useConfirm';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { useToast } from '../../../composables/useToast';
-import { fmtDate, fmtDateTime } from '../../../utils/format';
+import { fmtDateTime } from '../../../utils/format';
 import WorkbenchDiffDrawer from './WorkbenchDiffDrawer.vue';
 import WorkbenchReplayDrawer from './WorkbenchReplayDrawer.vue';
 import FactorComposerPanel from './FactorComposerPanel.vue';
@@ -22,6 +22,8 @@ import {
   parseRiskOverridesInput,
   playbookStateBadgeClass,
   replayArmKey,
+  replayWindow,
+  utcReplayDay,
   shadowArmStatusClass,
   shadowEvidence,
   type VersionDiffPayload,
@@ -94,17 +96,10 @@ const requireMark = ref(false);
 const replayComparison = computed(() => replayNews.value === 'compare' ? '' : compare.value);
 const symbols = ref('');
 const rollbackStepsCount = ref(1);
-const { activeTz, serverBusinessTz } = useTimezone();
-const today = Date.now();
-const start = ref(fmtDate(today - 86_400_000, serverBusinessTz.value));
-const end = ref(fmtDate(today, serverBusinessTz.value));
-const startTouched = ref(false);
-const endTouched = ref(false);
-watch(serverBusinessTz, (tz) => {
-  const now = Date.now();
-  if (!startTouched.value) start.value = fmtDate(now - 86_400_000, tz);
-  if (!endTouched.value) end.value = fmtDate(now, tz);
-});
+const { activeTz } = useTimezone();
+const lastClosedDay = utcReplayDay(Date.now() - 86_400_000);
+const start = ref(lastClosedDay.start);
+const end = ref(lastClosedDay.end);
 
 const diffDrawerOpen = ref(false);
 const replayDrawerOpen = ref(false);
@@ -566,6 +561,19 @@ async function initializeWorkbench() {
     emit('import-reviewed');
     return;
   }
+  if (route.query.cycle_at !== undefined) {
+    const window = replayWindow(route.query.cycle_version, route.query.cycle_at, state.value?.versions || []);
+    if (!window) {
+      selected.value = '';
+      toast.err(t('admin.strategy.workbenchMissingCycle'));
+      return;
+    }
+    selected.value = window.version;
+    start.value = window.start;
+    end.value = window.end;
+    document.getElementById('strategy-replay')?.scrollIntoView();
+    return;
+  }
   const replay = route.query.replay;
   if (typeof replay === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(replay)) {
     await openReplayAttribution(replay);
@@ -850,8 +858,10 @@ onUnmounted(() => {
     </section>
 
     <!-- Backtest & Attribution -->
-    <section class="card workshop-panel">
+    <section id="strategy-replay" class="card workshop-panel">
       <h2>{{ t('admin.strategy.workbenchBacktest') }}</h2>
+      <p v-if="chosen" class="mono">{{ chosen.name }} · {{ chosen.id }}</p>
+      <p>{{ t('admin.strategy.workbenchReplayNotice') }}</p>
       <form v-if="isSuperadmin" class="workshop-fields" @submit.prevent="startReplay">
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchCompare') }}
@@ -876,11 +886,11 @@ onUnmounted(() => {
         </label>
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchStart') }}
-          <input v-model="start" class="field" type="date" required @input="startTouched = true" />
+          <input v-model="start" class="field" type="date" required />
         </label>
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchEnd') }}
-          <input v-model="end" class="field" type="date" required @input="endTouched = true" />
+          <input v-model="end" class="field" type="date" required />
         </label>
         <div class="workshop-actions workshop-wide">
           <label class="workshop-rollback-row">
