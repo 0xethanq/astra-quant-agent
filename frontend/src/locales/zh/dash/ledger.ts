@@ -4,6 +4,7 @@ export const zhLedger = {
   desc: '按笔查看成交、归因与可回放的持仓史',
   reviewTitle: '日 / 周平仓复盘',
   periods: { today: '今日', yesterday: '昨日', week: '本周', last_week: '上周' },
+  reviewContext: '入场市场状态 · 离场原因（机制记录 mechanism / 推断 inferred）',
   reviewScope: '按台账范围汇总，不受下方筛选影响。无效记录 {count} 笔。',
   reviewGroup: '交易所 · 账户模式 · 交易对 · 方向',
   reviewWins: '盈利 / 平仓',

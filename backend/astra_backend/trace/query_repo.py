@@ -167,3 +167,17 @@ def trace_by_position(
         "open_cycle": open_cycle,
         "close_cycle": close_cycle,
     }
+
+
+def blocked_entries(store: Any, account: str, start_ms: int, end_ms: int, version: str | None) -> list[tuple]:
+    sql = """
+        SELECT c.as_of_ms / 86400000 AS utc_day, i.reject_stage, i.reject_code, COUNT(*) AS total
+        FROM decision_cycles c JOIN decision_items i ON i.cycle_id = c.cycle_id
+        WHERE c.account_key = ? AND c.as_of_ms BETWEEN ? AND ?
+          AND (? IS NULL OR c.strategy_version_id = ?)
+          AND i.item_kind = 'entry' AND i.status IN ('blocked', 'rejected')
+        GROUP BY utc_day, i.reject_stage, i.reject_code
+        ORDER BY utc_day DESC, total DESC
+    """
+    with store._lock, store._open(readonly=True) as conn:
+        return [tuple(row) for row in conn.execute(sql, (account, start_ms, end_ms, version, version))]

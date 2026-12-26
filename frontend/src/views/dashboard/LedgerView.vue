@@ -28,7 +28,7 @@ const toast = useToast();
 
 const reviewKeys = ['today', 'yesterday', 'week', 'last_week'] as const;
 type PeriodKey = typeof reviewKeys[number];
-type ReviewRow = { venue: string; mode: string; symbol: string; side: string; net: string; fees: string | null; wins: number; trades: number };
+type ReviewRow = { regime: string; exit: string; source: string; venue: string; mode: string; symbol: string; side: string; net: string; fees: string | null; wins: number; trades: number };
 const reviews = ref<{ excluded: number; periods: Record<PeriodKey, { start: string; rows: ReviewRow[] }> }>();
 const period = ref<PeriodKey>('week');
 const review = computed(() => reviews.value?.periods[period.value]);
@@ -329,13 +329,15 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
         <table v-if="review.rows.length" class="table" :aria-label="t('dash.ledger.reviewTitle')">
           <thead><tr>
             <th scope="col">{{ t('dash.ledger.reviewGroup') }}</th>
+            <th scope="col">{{ t('dash.ledger.reviewContext') }}</th>
             <th scope="col">{{ t('dash.ledger.reviewWins') }}</th>
             <th scope="col">{{ t('dash.ledger.reviewNet') }}</th>
             <th scope="col">{{ t('dash.ledger.summary.fees') }} (USDT)</th>
           </tr></thead>
           <tbody>
-            <tr v-for="row in review.rows" :key="JSON.stringify([row.venue, row.mode, row.symbol, row.side])">
+            <tr v-for="row in review.rows" :key="JSON.stringify([row.venue, row.mode, row.symbol, row.side, row.regime, row.exit, row.source])">
               <th scope="row">{{ venueLabel(row.venue) }} · {{ row.mode }} · {{ row.symbol }} · {{ row.side }}</th>
+              <td>{{ row.regime }} · {{ row.exit }} ({{ row.source }})</td>
               <td class="mono">{{ row.wins }} / {{ row.trades }}</td>
               <td class="mono">{{ row.net }}</td>
               <td class="mono">{{ row.fees ?? '—' }}</td>

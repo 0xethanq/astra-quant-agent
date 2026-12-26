@@ -83,6 +83,7 @@ export const zhAdminDecisions = {
   traceConfidencePair: '置信度 / 校准后',
   traceAskAgent: '发问主脑',
   traceDrawerTitle: '决策周期全链路 Trace',
+  gateReview: '开仓拦截（UTC）· 按决策项计数，不估算假设盈亏',
   traceVotes: '席位票数（多 / 空 / 观望）或否决裁决',
   traceExecution: '关联订单状态',
   traceAbsent: '未记录',

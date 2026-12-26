@@ -36,3 +36,24 @@ def cycle_market_context(store, account: str, cycle_id: str, symbol: str) -> dic
         "symbol": symbol, "start_ms": start, "as_of_ms": cycle["as_of_ms"], "factors": factors,
         "candles": [[row[0], *(str(price) for price in row[1:5])] for row in candles],
     }
+
+
+def gate_review(store, account: str, version: str | None = None, *, now=None) -> list[dict]:
+    """Count recorded entry rejections independently of the trace pagination limit."""
+    from datetime import datetime, timezone
+
+    from astra_backend.trace.query_repo import blocked_entries
+
+    instant = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    end_ms = int(instant.timestamp() * 1000)
+    today = end_ms // 86400000
+    monday = today - instant.weekday()
+    groups = {}
+    for day, stage, code, count in blocked_entries(store, account, (monday - 7) * 86400000, end_ms, version):
+        row = groups.setdefault((stage, code), {
+            "stage": stage, "code": code, "today": 0, "yesterday": 0, "week": 0, "last_week": 0,
+        })
+        row["week" if day >= monday else "last_week"] += count
+        if day >= today - 1:
+            row["today" if day == today else "yesterday"] += count
+    return list(groups.values())

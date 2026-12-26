@@ -216,6 +216,7 @@ interface DecisionItem {
 const decisionsList = ref<DecisionItem[]>([]);
 const decisionsLoading = ref(false);
 const decisionsError = ref('');
+const gateReview = ref<{ stage: string | null; code: string | null; today: number; yesterday: number; week: number; last_week: number }[]>([]);
 const traceCycles = ref<Record<string, any>[]>([]);
 const opportunityFunnel = ref<Record<string, any> | null>(null);
 const traceDrawerOpen = ref(false);
@@ -260,6 +261,7 @@ async function fetchDecisions() {
     } else {
       decisionsError.value = rtRes.reason?.message || 'load error';
     }
+    gateReview.value = trRes.status === 'fulfilled' ? trRes.value?.gate_review ?? [] : [];
     if (trRes.status === 'fulfilled') {
       traceCycles.value = Array.isArray(trRes.value?.cycles) ? trRes.value.cycles : [];
     }
@@ -916,6 +918,19 @@ onMounted(() => {
         <h2 class="card-title">{{ t('admin.decisions.traceCyclesTitle') }}</h2>
         <span class="badge mono num">{{ traceCycles.length }}</span>
       </header>
+      <details v-if="gateReview.length" class="p-4 overflow-x-auto">
+        <summary>{{ t('admin.decisions.gateReview') }}</summary>
+        <table class="table" :aria-label="t('admin.decisions.gateReview')">
+          <thead><tr>
+            <th scope="col">{{ t('admin.decisions.traceRejectReason') }}</th>
+            <th v-for="period in ['today','yesterday','week','last_week']" :key="period" scope="col">{{ t(`dash.ledger.periods.${period}`) }}</th>
+          </tr></thead>
+          <tbody><tr v-for="row in gateReview" :key="JSON.stringify([row.stage, row.code])">
+            <th scope="row">{{ row.stage || '—' }} · {{ row.code || '—' }}</th>
+            <td>{{ row.today }}</td><td>{{ row.yesterday }}</td><td>{{ row.week }}</td><td>{{ row.last_week }}</td>
+          </tr></tbody>
+        </table>
+      </details>
       <div v-if="traceCycles.length" class="p-4 overflow-x-auto">
         <table class="table" :aria-label="t('admin.decisions.traceCyclesTitle')">
           <thead>
