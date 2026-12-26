@@ -564,7 +564,7 @@ def fetch_single_instrument_package(item: Dict[str, Any], *,
         pkg["tier"] = item.get("tier")
     if item.get("sl_atr_mult") is not None:
         pkg["sl_atr_mult"] = item.get("sl_atr_mult")
-    for spec_key in ("ctVal", "minSz", "lotSz", "max_leverage", "trend_guard_4h"):
+    for spec_key in ("ctVal", "minSz", "lotSz", "tickSz", "max_leverage", "trend_guard_4h"):
         if item.get(spec_key) is not None:
             pkg[spec_key] = item.get(spec_key)
     _qf_meta = load_quant_factor_meta(inst_id)

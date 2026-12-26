@@ -55,6 +55,10 @@ class _SandboxMarketMixin:
         asks = [[round(mid + (i + 1) * step, 4), round(10.0 + i * 2, 2)] for i in range(min(depth, 50))]
         return {"venue": "sandbox", "bids": bids, "asks": asks}
 
+    def observed_funding_rate(self, symbol: str) -> Optional[float]:
+        """Last observed fractional rate, without the sandbox ticker fallback."""
+        return self._funding_rates.get(canonical_base(symbol))
+
     def fetch_funding_rate(self, symbol: str) -> Optional[float]:
         return self._funding_rates.get(canonical_base(symbol), 0.0001)
 

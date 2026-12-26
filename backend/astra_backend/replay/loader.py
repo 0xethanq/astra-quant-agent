@@ -366,7 +366,7 @@ def _enrich_positions_for_v2(
             "highWaterMark": plan["hwm"],
             "lowWaterMark": plan["lwm"],
             "entryTs": pos.get("opened_ts_ms"),
-            "entry_regime": plan.get("entry_regime"),
+            "entry_regime": pos.get("entry_regime") or plan.get("entry_regime"),
             "current_regime": pkg.get("market_regime"),
         })
         enriched.append(item)

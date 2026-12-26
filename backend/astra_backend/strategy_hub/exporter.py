@@ -252,6 +252,9 @@ def export_strategy_version(
 
     req_features = _extract_rules_features(payload.get("rules"))
     req_playbooks = list((payload.get("playbook_overrides") or {}).keys())
+    reclaim = "trend_reclaim_15m" in req_playbooks
+    if reclaim:
+        req_features = sorted(set(req_features) | {"ema21_4h", "ema55_4h"})
     if payload.get("rules") and "CUSTOM_4H_RULES" not in req_playbooks:
         req_playbooks.append("CUSTOM_4H_RULES")
 
@@ -260,7 +263,8 @@ def export_strategy_version(
         str(version.get("name") or "Astra Strategy"),
         str(version.get("hypothesis") or f"AstraQuant {mode} strategy"),
         metadata_overrides,
-        default_style="trend",
+        default_style="multi_factor" if reclaim else "trend",
+        default_timeframe="15m" if reclaim else "4h",
     )
     pkg_id = str((metadata_overrides or {}).get("package_id") or slugify_package_name(meta["name"], prefix="strategy"))
     selected_venues = [v for v in (venues or list(SUPPORTED_VENUES)) if v in SUPPORTED_VENUES] or list(SUPPORTED_VENUES)
@@ -273,7 +277,7 @@ def export_strategy_version(
         "version": version_str,
         "metadata": meta,
         "compatibility": {
-            "min_client_version": "1.1.0",
+            "min_client_version": "1.5.0" if reclaim else "1.1.0",
             "venues": selected_venues,
             "required_features": req_features,
             "required_playbooks": req_playbooks,
@@ -453,22 +457,6 @@ def _research_examples() -> list[dict[str, Any]]:
 
 def _starter_packages() -> list[dict[str, Any]]:
     """Curated built-in `.astra` starter presets ready for inspection & inactive import."""
-    squeeze_rules = {
-        "long": [
-            {"feature": "close_4h", "op": ">", "value": "donchian_high_60_4h"},
-            {"feature": "adx_4h", "op": ">=", "value": 20.0},
-            {"feature": "vol_ratio_4h", "op": ">=", "value": 1.2},
-            {"feature": "ret_14d_pct", "op": ">", "value": 3.0},
-        ],
-        "short": [
-            {"feature": "close_4h", "op": "<", "value": "donchian_low_60_4h"},
-            {"feature": "adx_4h", "op": ">=", "value": 20.0},
-            {"feature": "vol_ratio_4h", "op": ">=", "value": 1.2},
-            {"feature": "ret_14d_pct", "op": "<", "value": -3.0},
-        ],
-        "stop_atr": 3.0,
-        "trail_atr": 3.5,
-    }
     pullback_rules = {
         "long": [
             {"feature": "ret_14d_pct", "op": ">", "value": 4.0},
@@ -489,11 +477,58 @@ def _starter_packages() -> list[dict[str, Any]]:
     }
     return [
         _finalize_package({
+            "package_id": "astra-official/trend-reclaim-15m",
+            "kind": "strategy",
+            "metadata": {
+                "name": "顺势回踩 · 15 分钟",
+                "summary": "4 小时均线定方向，15 分钟放量重回均价趋势侧。AI 复核入场，默认半权重。",
+                "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
+                "style": "multi_factor", "timeframe": "15m", "risk_tier": "balanced",
+                "tags": ["VWAP", "EMA", "ATR", "15m"],
+            },
+            "compatibility": {
+                "min_client_version": "1.5.0",
+                "required_features": ["ema21_4h", "ema55_4h"],
+                "required_playbooks": ["trend_reclaim_15m"],
+                "requires_llm": True,
+            },
+            "payload": {
+                "name": "顺势回踩 · 15 分钟",
+                "mode": "candidate_portfolio_v3", "veto_mode": "llm_veto",
+                "cadence_minutes": 15, "exit_policy": "managed", "counter_4h_policy": "strict_4h",
+                "position_handoff": "isolate_legacy",
+                "playbook_overrides": {
+                    "trend_reclaim_15m": "canary", "S4_DONCHIAN_BREAKOUT": "disabled",
+                    "S5_TREND_PULLBACK": "disabled", "CUSTOM_4H_RULES": "disabled",
+                    "shock_confirm_fade": "disabled", "shock_continuation": "disabled",
+                    "wide_range_repricing": "disabled",
+                },
+                "hypothesis": "趋势回调后等待放量收复近 20 根均价。预期持仓约 3 小时，按止损、目标和持仓管理退出。",
+                "prompt_instruction": (
+                    "仅审查 trend_reclaim_15m。4 小时 EMA21 高于 EMA55 只做多，低于只做空。"
+                    "vwap_20 是信号前 20 根的成交量加权典型价。多头须 previous_close 不高于均价、"
+                    "close_15m 与现价均站上均价，空头反向。volume_ratio_15m 至少 1.2，"
+                    "close_strength 是顺交易方向的收盘位置，至少 0.65。方向冲突、收复失败或价格越过止损则 VETO。"
+                    "结合 spread_bps、atr_15m、净盈亏比判断剩余空间，拒绝追价。"
+                    "若结构成立但有明确资金费率逆风或 BTC 同期大幅逆向，考虑 REDUCE；"
+                    "只有 14 日数据时不得推断 BTC 当下走势。无实质反证时 APPROVE。"
+                    "持仓复核以实际失效证据为准，3 小时为观察周期，不是强制平仓时间。"
+                    "理由引用关键数值，说明哪个条件最影响裁决。"
+                ),
+                "advisory_risk": {
+                    "ASTRA_MAX_LEVERAGE": 3, "ASTRA_MIN_RISK_REWARD": 1.6,
+                    "ASTRA_MID_CONF_THRESHOLD": 78, "ASTRA_HIGH_CONF_THRESHOLD": 88,
+                    "ASTRA_RISK_PER_TRADE_RATIO": 0.005, "ASTRA_MAX_CONCURRENT_POSITIONS": 2,
+                    "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 1,
+                },
+            },
+        }),
+        _finalize_package({
             "package_id": "astra-official/v3-core-dual-engine",
             "kind": "strategy",
             "metadata": {
-                "name": "V3 Dual-Engine Core (S4+S5 + AI Veto)",
-                "summary": "Official 4H Donchian Breakout + Trend Pullback with AI risk veto and managed exit.",
+                "name": "趋势双引擎 · 4 小时",
+                "summary": "结合通道突破与趋势回调两种入场方式，由 AI 复核信号并跟踪持仓。",
                 "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
                 "style": "trend",
                 "timeframe": "4h",
@@ -522,34 +557,11 @@ def _starter_packages() -> list[dict[str, Any]]:
             },
         }),
         _finalize_package({
-            "package_id": "astra-official/squeeze-breakout-4h",
-            "kind": "factor_set",
-            "metadata": {
-                "name": "4H Volume-Confirmed Breakout Factor Set",
-                "summary": "60-bar Donchian breakout gated by ADX>=20, volume expansion >=1.2x, and 14D momentum.",
-                "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
-                "style": "breakout",
-                "timeframe": "4h",
-                "risk_tier": "balanced",
-                "tags": ["breakout", "adx", "volume"],
-            },
-            "compatibility": {
-                "min_client_version": "1.5.0",
-                "required_features": _extract_rules_features(squeeze_rules),
-                "required_playbooks": ["CUSTOM_4H_RULES"],
-            },
-            "payload": {
-                "name": "4H Volume-Confirmed Breakout",
-                "description": "Donchian 60 breakout with ADX>=20 & Volume Ratio >=1.2x filter.",
-                "rules": squeeze_rules,
-            },
-        }),
-        _finalize_package({
             "package_id": "astra-official/trend-pullback-adx-4h",
             "kind": "factor_set",
             "metadata": {
-                "name": "4H Conservative Trend Pullback Factor Set",
-                "summary": "14D TSMOM + EMA spread + 3D pullback + RSI reset + BTC macro regime filter.",
+                "name": "趋势回调 · 因子组",
+                "summary": "用均线、动量、RSI 和 BTC 走势筛选趋势中的回调，可在因子库调整阈值。",
                 "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
                 "style": "trend",
                 "timeframe": "4h",

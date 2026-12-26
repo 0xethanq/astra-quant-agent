@@ -235,7 +235,7 @@ def build_package_from_cached_sources_impl(
         "data_quality": "valid",
         "source": "cached_prefetched_and_snapshot",
     }
-    for spec_key in ("ctVal", "minSz", "lotSz", "max_leverage", "trend_guard_4h", "position"):
+    for spec_key in ("ctVal", "minSz", "lotSz", "tickSz", "max_leverage", "trend_guard_4h", "position"):
         val = prefetched_factor.get(spec_key)
         if val is None:
             val = item.get(spec_key)

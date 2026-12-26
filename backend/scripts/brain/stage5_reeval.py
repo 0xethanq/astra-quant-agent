@@ -159,7 +159,7 @@ def _default_llm_call(messages: List[Dict[str, str]], strategy: Optional[Dict[st
         temperature=0.1,
         response_format=resp_fmt,
         timeout=min(45, int(rt.get("thinking_timeout") or 45)),
-        allow_fallback=allow_fallback,
+        allow_fallback=allow_fallback and not is_v3_veto,
     )
     return content
 
@@ -169,6 +169,7 @@ def run_stage5_reversal_reeval(
     watched_items: Sequence[Dict[str, Any]],
     all_factors: Sequence[Dict[str, Any]],
     active_positions: Optional[Sequence[Dict[str, Any]]] = None,
+    pending_orders: Sequence[Dict[str, Any]] = (),
     usdt_available: Optional[float] = None,
     strategy: Optional[Dict[str, Any]] = None,
     cycle_id: str = "",
@@ -193,7 +194,7 @@ def run_stage5_reversal_reeval(
     for f in (all_factors or ()):
         if not isinstance(f, dict) or str(f.get("instId") or "") not in watched_set:
             continue
-        pkg = dict(f)
+        pkg = {"funding_rate_unit": "fraction", **f} if (strategy or {}).get("mode") == "candidate_portfolio_v3" else dict(f)
         if not pkg.get("data_quality"):
             pkg["data_quality"] = "valid" if pkg.get("market_data_valid", True) and float(pkg.get("price") or 0) > 0 else "invalid"
         if not pkg.get("macro_4h"):
@@ -216,6 +217,8 @@ def run_stage5_reversal_reeval(
         return _run_stage5_v3_reeval(
             watched_ids=watched_ids,
             sub_packages=sub_packages,
+            universe=all_factors,
+            pending_orders=pending_orders,
             active_positions=list(active_positions or ()),
             usdt_available=usdt_available,
             strategy=strategy,
@@ -350,6 +353,8 @@ def _run_stage5_v3_reeval(
     *,
     watched_ids: List[str],
     sub_packages: List[Dict[str, Any]],
+    universe: Sequence[Dict[str, Any]],
+    pending_orders: Sequence[Dict[str, Any]],
     active_positions: List[Dict[str, Any]],
     usdt_available: float,
     strategy: Dict[str, Any],
@@ -363,29 +368,29 @@ def _run_stage5_v3_reeval(
         from astra_backend.playbook_registry import effective_playbook_policy
         from astra_backend import risk_config as _risk_config
         from astra_backend.strategy_workbench_risk import build_portfolio_risk_dict, resolve_version_risk_dict
-        from scripts.brain.portfolio_allocator import allocate_portfolio_v3
+        from scripts.brain.portfolio_allocator import allocate_portfolio_v3, build_reversal_bundle
         from scripts.brain.veto import (
             build_v3_veto_prompts,
             extract_v3_custom_instruction,
             parse_v3_veto_response,
+            uses_v3_council,
         )
-        from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
         from scripts.trader.sizing import resolve_account_equity_usdt
 
         now_ms = int(time.time() * 1000)
         now_ts = now_ms // 1000
         base_risk = build_portfolio_risk_dict(
             _risk_config.current_values(),
-            universe_size=max(1, len(sub_packages)),
+            universe_size=max(1, len(universe)),
         )
         risk, _risk_ratio_override = resolve_version_risk_dict(
-            base_risk, strategy, universe_size=max(1, len(sub_packages))
+            base_risk, strategy, universe_size=max(1, len(universe))
         )
         if _risk_ratio_override is not None:
             risk["risk_ratio"] = _risk_ratio_override
         pb_policy = effective_playbook_policy(strategy)
-        bundle = evaluate_rule_pool_bundle(
-            sub_packages,
+        bundle = build_reversal_bundle(
+            sub_packages, universe,
             rules=strategy.get("rules"),
             min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
             max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
@@ -401,26 +406,35 @@ def _run_stage5_v3_reeval(
         if strategy_mode == "candidate_portfolio_v3" and veto_mode != "deterministic" and bundle.candidates:
             v_sys, v_usr = build_v3_veto_prompts(
                 bundle.candidates,
-                bundle.reevals,
+                [],
                 sub_packages,
-                {},
-                0.0,
-                str(now_ts),
+                {r.inst_id: r.pos_side for r in bundle.reevals},
+                getattr(bundle, "btc_ret_14d_pct", None),
+                str(now_ms),
                 custom_instruction=extract_v3_custom_instruction(strategy),
             )
-            caller = llm_request_fn or _default_llm_call
-            raw_v = caller([{"role": "system", "content": v_sys}, {"role": "user", "content": v_usr}], strategy)
-            parsed_raw = json.loads(_strip_json(raw_v)) if isinstance(raw_v, str) else (raw_v if isinstance(raw_v, dict) else {})
+            from astra_backend import council_manager
+
+            cfg = council_manager.load_council_config() or {}
+            if uses_v3_council(strategy, cfg):
+                parsed_raw, _ = council_manager.execute_council_debate(
+                    v_usr, v_sys, timeout=min(45, int(cfg.get("timeout_seconds") or 45)),
+                    v3_veto_mode=True,
+                )
+            else:
+                caller = llm_request_fn or _default_llm_call
+                raw_v = caller([{"role": "system", "content": v_sys}, {"role": "user", "content": v_usr}], strategy)
+                parsed_raw = json.loads(_strip_json(raw_v)) if isinstance(raw_v, str) else raw_v
             parsed_v = parse_v3_veto_response(parsed_raw, bundle.candidates, fail_closed=True)
             veto_reviews = dict(parsed_v.get("veto_reviews") or {})
 
-        eq = resolve_account_equity_usdt(float(usdt_available or 0.0), all_factors=sub_packages)
+        eq = resolve_account_equity_usdt(float(usdt_available or 0.0), all_factors=universe)
         specs = {str(p.get("instId") or ""): p for p in sub_packages if isinstance(p, dict) and p.get("instId")}
         allocated = allocate_portfolio_v3(
             bundle=bundle,
             packages=sub_packages,
             live_positions=list(active_positions or ()),
-            pending_orders=[],
+            pending_orders=pending_orders,
             equity_usdt=eq,
             free_margin_usdt=float(usdt_available or 0.0),
             risk=risk,
@@ -433,7 +447,7 @@ def _run_stage5_v3_reeval(
     except Exception as exc:
         from astra_backend.logging_setup import get_stdout_logger
 
-        get_stdout_logger(__name__).warning("[Stage 5 V3 Re-eval] warn skipped: %s", exc)
+        get_stdout_logger(__name__).warning("Stage 5 V3 re-evaluation skipped (%s)", type(exc).__name__)
         if watch_path:
             mark_reversal_watches_done(watch_path, watched_ids)
         return {}

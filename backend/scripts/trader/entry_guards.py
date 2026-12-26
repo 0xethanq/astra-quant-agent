@@ -266,6 +266,14 @@ def apply_phase2b_entry_risk_controls_impl(
         or ai_decision.get("strategy_mode") in ("candidate_portfolio_v3", "quant_pure")
     )
     is_v2_llm = is_v2_only or is_v3_or_quant
+    if is_v3_or_quant and ai_decision.get("playbook") == "trend_reclaim_15m":
+        import time
+        from astra_backend.brain.intraday import valid_reclaim_entry
+
+        if is_scale_in or not valid_reclaim_entry(
+            ai_decision.get("reclaim_guard"), f, limit_px, is_long, time.time_ns() // 1_000_000,
+        ):
+            return False, 0.0, 0.0, "15 分钟信号已过期或报价不再满足回踩条件"
     is_range = is_v2_llm and ai_decision.get("playbook") == RANGE_PLAYBOOK
     if is_range:
         setup = f.get("range_setup_15m")
@@ -332,11 +340,10 @@ def apply_phase2b_entry_risk_controls_impl(
         if not is_scale_in:
             risk_scale *= max_initial_entry_r
     elif is_v3_or_quant:
-        try:
-            _rw_raw = float((ai_decision or {}).get("risk_weight_r") or 1.0)
-        except (TypeError, ValueError):
-            _rw_raw = 1.0
-        risk_scale = max(0.15, min(1.25, _rw_raw))
+        # Preserve small canary weights and AI reductions through final sizing.
+        risk_scale = min(1.25, safe_float((ai_decision or {}).get("risk_weight_r", 1.0)))
+        if risk_scale <= 0:
+            return False, 0.0, 0.0, "V3 风险权重无效，跳过开仓"
         if is_range:
             risk_scale = min(risk_scale, RANGE_RISK_WEIGHT)
         if counter_4h or macro_counter:

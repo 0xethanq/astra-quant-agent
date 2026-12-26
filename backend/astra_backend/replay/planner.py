@@ -23,6 +23,115 @@ from scripts.order_risk import validate_quote_geometry_and_rr
 from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
 
 
+def build_management_signals(
+    *, plan: dict, packages: list, live: dict, timestamp_ms: int, stops: dict,
+    prot_legs: list, counts: Counter, mgmt_actions: dict, risk_values: Optional[dict] = None,
+) -> list[dict[str, Any]]:
+    """Apply portfolio exit guards before dispatching sandbox management actions."""
+    from scripts.risk_constants import DEFAULTS
+
+    signals: list[dict[str, Any]] = []
+    limits = {**DEFAULTS, **(risk_values or {})}
+    exit_limits = {
+        "min_hold_minutes": _sf(limits["ASTRA_AI_CLOSE_MIN_HOLD_MINUTES"], DEFAULTS["ASTRA_AI_CLOSE_MIN_HOLD_MINUTES"]),
+        "min_profit_r": _sf(limits["ASTRA_AI_CLOSE_MIN_PROFIT_R"], DEFAULTS["ASTRA_AI_CLOSE_MIN_PROFIT_R"]),
+        "emergency_conf": _sf(limits["ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE"], DEFAULTS["ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE"]),
+    } if risk_values is not None else {}
+    for pend_item in plan.get("pending_orders_management") or []:
+        if not isinstance(pend_item, dict):
+            continue
+        if str(pend_item.get("action") or "").upper() != "CANCEL":
+            continue
+        ord_id = str(pend_item.get("ordId") or pend_item.get("order_id") or "")
+        inst_id = str(pend_item.get("instId") or "")
+        if ord_id and inst_id:
+            counts["CANCEL_ORDER"] += 1
+            signals.append({"action": "CANCEL_ORDER", "symbol": inst_id, "order_id": ord_id})
+
+    from astra_backend.execution.exit_kernel import validate_ai_pm_instruction
+
+    tp_map = {
+        (leg["base"], leg["pos_side"]): float(leg["tp_trigger_px"])
+        for leg in prot_legs
+        if leg.get("state") == "live" and leg.get("tp_trigger_px")
+    }
+    pkg_px_map = {
+        str(p.get("instId") or ""): _sf(p.get("price"), 0.0)
+        for p in packages
+        if isinstance(p, dict) and p.get("instId")
+    }
+    for pm_item in plan.get("position_management") or []:
+        if not isinstance(pm_item, dict):
+            continue
+        inst_id = str(pm_item.get("instId") or "")
+        base = canonical_base(inst_id)
+        pos = live.get(base)
+        if not pos:
+            continue
+        pm_act = str(pm_item.get("action") or "HOLD").upper()
+        mgmt_actions[inst_id] = pm_act
+        if pm_act == "HOLD":
+            continue
+        pos_side = str(pos.get("side") or pos.get("posSide") or "long").lower()
+        is_long_pos = pos_side == "long"
+        raw_conf = pm_item.get("confidence")
+        eff_conf = _sf(raw_conf, 90.0 if pm_item.get("invalidation_triggered") else 85.0) if raw_conf is not None else (
+            92.0 if pm_item.get("invalidation_triggered") else 85.0
+        )
+        opened_ms = int(pos.get("opened_ts_ms") or timestamp_ms)
+        held_min = max(0.0, (timestamp_ms - opened_ms) / 60_000.0) if timestamp_ms > 0 else None
+        cur_mark_px = float(pos.get("mark_price") or pkg_px_map.get(inst_id) or pos.get("entry_price") or 0.0)
+        guard = validate_ai_pm_instruction(
+            action=pm_act,
+            confidence=eff_conf,
+            is_long=is_long_pos,
+            entry_px=float(pos.get("entry_price") or 0.0),
+            cur_px=cur_mark_px,
+            initial_stop_px=float(pos.get("initial_sl_px") or 0.0),
+            current_sl_px=float(stops.get((base, pos_side)) or pos.get("initial_sl_px") or 0.0),
+            current_tp_px=float(tp_map.get((base, pos_side)) or 0.0),
+            held_minutes=held_min,
+            reduced_count=int(pos.get("reduced_count") or 0),
+            invalidation_triggered=bool(pm_item.get("invalidation_triggered")),
+            suggested_sl=pm_item.get("suggested_sl_price"),
+            suggested_tp=pm_item.get("suggested_tp2_price"),
+            **exit_limits,
+        )
+        if not guard.allowed:
+            counts["pm_blocked"] = int(counts.get("pm_blocked") or 0) + 1
+            continue
+        counts[pm_act] += 1
+        if pm_act == "CLOSE_MARKET":
+            signals.append({
+                "action": "CLOSE_MARKET",
+                "symbol": inst_id,
+                "pos_side": pos_side,
+                "reversal_watch": bool(pm_item.get("reversal_watch")),
+                "invalidation_triggered": bool(pm_item.get("invalidation_triggered")),
+                "reason": str(pm_item.get("reason") or ""),
+                "exit_reason": "AI_CLOSE_MARKET",
+            })
+        elif pm_act == "REDUCE_PARTIAL":
+            signals.append({
+                "action": "REDUCE_PARTIAL",
+                "symbol": inst_id,
+                "pos_side": pos_side,
+                "reduce_pct": float(pm_item.get("reduce_pct") or 0.50),
+                "exit_reason": "AI_REDUCE_PARTIAL",
+            })
+        elif pm_act in {"UPDATE_SL", "UPDATE_TP", "UPDATE_SL_TP"}:
+            signals.append({
+                "action": pm_act,
+                "symbol": inst_id,
+                "pos_side": pos_side,
+                "stop_loss_price": guard.effective_sl,
+                "take_profit_price": guard.effective_tp,
+                "tp1_px": pm_item.get("suggested_tp1_price"),
+                "tighten_only": pm_act in {"UPDATE_SL", "UPDATE_SL_TP"},
+            })
+    return signals
+
+
 def build_orders_from_v2_plan(
     *,
     plan: dict[str, Any],
@@ -49,106 +158,14 @@ def build_orders_from_v2_plan(
         for leg in prot_legs
         if leg.get("state") == "live" and leg.get("sl_trigger_px")
     }
-    signals: list[dict[str, Any]] = []
     mgmt_actions: dict[str, str] = {}
     entry_actions: dict[str, str] = {}
-    cancelled_order_ids: set[str] = set()
-    closing_bases: set[str] = set()
-
-    if allow_management:
-        for pend_item in plan.get("pending_orders_management") or []:
-            if not isinstance(pend_item, dict):
-                continue
-            if str(pend_item.get("action") or "").upper() != "CANCEL":
-                continue
-            ord_id = str(pend_item.get("ordId") or pend_item.get("order_id") or "")
-            inst_id = str(pend_item.get("instId") or "")
-            if ord_id and inst_id:
-                cancelled_order_ids.add(ord_id)
-                counts["CANCEL_ORDER"] += 1
-                signals.append({"action": "CANCEL_ORDER", "symbol": inst_id, "order_id": ord_id})
-
-        from astra_backend.execution.exit_kernel import validate_ai_pm_instruction
-
-        tp_map = {
-            (leg["base"], leg["pos_side"]): float(leg["tp_trigger_px"])
-            for leg in prot_legs
-            if leg.get("state") == "live" and leg.get("tp_trigger_px")
-        }
-        pkg_px_map = {
-            str(p.get("instId") or ""): _sf(p.get("price"), 0.0)
-            for p in packages
-            if isinstance(p, dict) and p.get("instId")
-        }
-        for pm_item in plan.get("position_management") or []:
-            if not isinstance(pm_item, dict):
-                continue
-            inst_id = str(pm_item.get("instId") or "")
-            base = canonical_base(inst_id)
-            pos = live.get(base)
-            if not pos:
-                continue
-            pm_act = str(pm_item.get("action") or "HOLD").upper()
-            mgmt_actions[inst_id] = pm_act
-            if pm_act == "HOLD":
-                continue
-            pos_side = str(pos.get("side") or pos.get("posSide") or "long").lower()
-            is_long_pos = pos_side == "long"
-            raw_conf = pm_item.get("confidence")
-            eff_conf = _sf(raw_conf, 90.0 if pm_item.get("invalidation_triggered") else 85.0) if raw_conf is not None else (
-                92.0 if pm_item.get("invalidation_triggered") else 85.0
-            )
-            opened_ms = int(pos.get("opened_ts_ms") or timestamp_ms)
-            held_min = max(0.0, (timestamp_ms - opened_ms) / 60_000.0) if timestamp_ms > 0 else None
-            cur_mark_px = float(pos.get("mark_price") or pkg_px_map.get(inst_id) or pos.get("entry_price") or 0.0)
-            guard = validate_ai_pm_instruction(
-                action=pm_act,
-                confidence=eff_conf,
-                is_long=is_long_pos,
-                entry_px=float(pos.get("entry_price") or 0.0),
-                cur_px=cur_mark_px,
-                initial_stop_px=float(pos.get("initial_sl_px") or 0.0),
-                current_sl_px=float(stops.get((base, pos_side)) or pos.get("initial_sl_px") or 0.0),
-                current_tp_px=float(tp_map.get((base, pos_side)) or 0.0),
-                held_minutes=held_min,
-                reduced_count=int(pos.get("reduced_count") or 0),
-                invalidation_triggered=bool(pm_item.get("invalidation_triggered")),
-                suggested_sl=pm_item.get("suggested_sl_price"),
-                suggested_tp=pm_item.get("suggested_tp2_price"),
-            )
-            if not guard.allowed:
-                counts["pm_blocked"] = int(counts.get("pm_blocked") or 0) + 1
-                continue
-            counts[pm_act] += 1
-            if pm_act == "CLOSE_MARKET":
-                closing_bases.add(base)
-                signals.append({
-                    "action": "CLOSE_MARKET",
-                    "symbol": inst_id,
-                    "pos_side": pos_side,
-                    "reversal_watch": bool(pm_item.get("reversal_watch")),
-                    "invalidation_triggered": bool(pm_item.get("invalidation_triggered")),
-                    "reason": str(pm_item.get("reason") or ""),
-                    "exit_reason": "AI_CLOSE_MARKET",
-                })
-            elif pm_act == "REDUCE_PARTIAL":
-                signals.append({
-                    "action": "REDUCE_PARTIAL",
-                    "symbol": inst_id,
-                    "pos_side": pos_side,
-                    "reduce_pct": float(pm_item.get("reduce_pct") or 0.50),
-                    "exit_reason": "AI_REDUCE_PARTIAL",
-                })
-            elif pm_act in {"UPDATE_SL", "UPDATE_TP", "UPDATE_SL_TP"}:
-                signals.append({
-                    "action": pm_act,
-                    "symbol": inst_id,
-                    "pos_side": pos_side,
-                    "stop_loss_price": guard.effective_sl,
-                    "take_profit_price": guard.effective_tp,
-                    "tp1_px": pm_item.get("suggested_tp1_price"),
-                    "tighten_only": pm_act in {"UPDATE_SL", "UPDATE_SL_TP"},
-                })
+    signals = build_management_signals(
+        plan=plan, packages=packages, live=live, timestamp_ms=timestamp_ms, stops=stops,
+        prot_legs=prot_legs, counts=counts, mgmt_actions=mgmt_actions,
+    ) if allow_management else []
+    cancelled_order_ids = {o["order_id"] for o in signals if o["action"] == "CANCEL_ORDER"}
+    closing_bases = {canonical_base(o["symbol"]) for o in signals if o["action"] == "CLOSE_MARKET"}
 
     active_open_orders = [
         o for o in _list_open_orders(adapter)
@@ -371,6 +388,7 @@ def evaluate_post_close_reeval(
     decisions: Counter[str],
     build_packages_fn: Callable[[Any, int, int], list[dict[str, Any]]],
     decide: Callable[..., dict[str, Any]],
+    cost_bps_by_symbol: Optional[dict] = None,
 ) -> list[dict[str, Any]]:
     if (not is_v2 and not is_v3) or not closed_watches:
         return []
@@ -399,17 +417,16 @@ def evaluate_post_close_reeval(
     )
     if is_v3:
         from astra_backend.playbook_registry import effective_playbook_policy
-        from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
+        from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3, build_reversal_bundle
         from astra_backend.brain.veto import (
             build_v3_veto_prompts,
             extract_v3_custom_instruction,
             parse_v3_veto_response,
         )
-        from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
 
-        pb_pol = effective_playbook_policy(version)
-        sub_bundle = evaluate_rule_pool_bundle(
-            sub_pkgs,
+        pb_pol = effective_playbook_policy(version, allow_dynamic_scorecards=False)
+        sub_bundle = build_reversal_bundle(
+            sub_pkgs, all_pkgs,
             rules=version.get("rules"),
             min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
             max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
@@ -419,8 +436,9 @@ def evaluate_post_close_reeval(
             allow_experimental=bool(version.get("allow_experimental_playbooks")),
             open_positions=enriched,
             playbook_policy=pb_pol,
+            cost_bps_by_symbol=cost_bps_by_symbol,
         )
-        veto_revs: dict[str, dict[str, Any]] = {}
+        veto_revs: dict[str, dict[str, Any]] | None = None
         if (
             mode == "candidate_portfolio_v3"
             and str(version.get("veto_mode") or "llm").lower() != "deterministic"
@@ -428,10 +446,10 @@ def evaluate_post_close_reeval(
         ):
             v_sys, v_usr = build_v3_veto_prompts(
                 sub_bundle.candidates,
-                sub_bundle.reevals,
+                [],
                 sub_pkgs,
-                {},
-                0.0,
+                {r.inst_id: r.pos_side for r in sub_bundle.reevals},
+                getattr(sub_bundle, "btc_ret_14d_pct", None),
                 str(as_of),
                 custom_instruction=extract_v3_custom_instruction(version),
             )
@@ -440,7 +458,7 @@ def evaluate_post_close_reeval(
                 parse_v3_veto_response(
                     raw_v if isinstance(raw_v, dict) else {},
                     sub_bundle.candidates,
-                    fail_closed=not bool(raw_v),
+                    fail_closed=True,
                 ).get("veto_reviews") or {}
             )
         sub_alloc = allocate_portfolio_v3(

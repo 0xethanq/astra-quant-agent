@@ -465,6 +465,15 @@ const { publicHref, externalClick } = usePublicLinks();
             {{ t('docs.c4.introPre') }} <strong>{{ t('docs.c4.introLabel') }}</strong> (<code>/admin/strategy</code>) {{ t('docs.c4.introPost') }}
           </p>
 
+          <div class="dsh-card-sub p-4 space-y-2">
+            <h3 class="text-sm font-bold text-[var(--ink-strong)]">{{ t('docs.c4.starterTitle') }}</h3>
+            <ol class="list-decimal pl-4 space-y-2 text-sm leading-body text-[var(--ink-2)]">
+              <li>{{ t('docs.c4.starterImport') }}</li>
+              <li>{{ t('docs.c4.starterSignal') }}</li>
+              <li>{{ t('docs.c4.starterReview') }}</li>
+            </ol>
+          </div>
+
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div class="dsh-card-sub p-4 space-y-2">
               <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c4.orderTitle') }}</div>

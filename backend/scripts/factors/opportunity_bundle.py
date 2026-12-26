@@ -10,6 +10,7 @@ Follows ``plan_local/regime-study-2025-2026/research.md`` empirical guardrails:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from decimal import Decimal, InvalidOperation
 import math
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -237,6 +238,18 @@ def evaluate_1h_shock_candidates(
         path_len = sum(abs(closes[i] - closes[i - 1]) for i in range(len(closes) - offset, len(closes)))
         efficiency = abs(recent_close - shock_open) / max(1e-9, path_len)
 
+        shock_evidence = {
+            "atr_1h": round(atr_1h, 6),
+            "shock_atr": round(abs(shock_move) / atr_1h, 2),
+            "vol_ratio": round(vol_ratio, 2) if avg_vol > 0 else None,
+            "path_efficiency": round(efficiency, 3),
+            "shock_offset": offset,
+            "shock_open": shock_open,
+            "shock_close": shock_close,
+            "prior_high": prior_24_hi,
+            "prior_low": prior_24_lo,
+            "close_1h": recent_close,
+        }
         reclaimed_into_zone = (
             (shock_up and recent_close < shock_close and recent_close <= prior_24_hi and (offset == 2 or prev_close < shock_close))
             or (not shock_up and recent_close > shock_close and recent_close >= prior_24_lo and (offset == 2 or prev_close > shock_close))
@@ -270,13 +283,7 @@ def evaluate_1h_shock_candidates(
                     trail_atr_mult=2.5,
                     atr_4h=round(atr_1h * 2.0, precision),
                     recommended_execution_style="pullback_limit",
-                    evidence={
-                        "atr_1h": round(atr_1h, 6),
-                        "shock_atr": round(abs(shock_move) / atr_1h, 2),
-                        "vol_ratio": round(vol_ratio, 2),
-                        "path_efficiency": round(efficiency, 3),
-                        "shock_offset": offset,
-                    },
+                    evidence=shock_evidence,
                 ))
                 break
         else:
@@ -316,13 +323,7 @@ def evaluate_1h_shock_candidates(
                         trail_atr_mult=3.0,
                         atr_4h=round(atr_1h * 2.0, precision),
                         recommended_execution_style="market_ioc",
-                        evidence={
-                            "atr_1h": round(atr_1h, 6),
-                            "shock_atr": round(abs(shock_move) / atr_1h, 2),
-                            "vol_ratio": round(vol_ratio, 2),
-                            "path_efficiency": round(efficiency, 3),
-                            "shock_offset": offset,
-                        },
+                        evidence=shock_evidence,
                     ))
                     break
     return out
@@ -384,6 +385,24 @@ def evaluate_range_repricing_candidate(
     )
 
 
+def resolve_position_side(position: Dict[str, Any]) -> str:
+    """Net positions use signed quantity. Never guess a side from zero or missing data."""
+    for field in ("posSide", "pos_side", "side"):
+        side = str(position.get(field) or "").strip().lower()
+        if side in {"long", "short"}:
+            return side
+    signed = position.get("size_signed")
+    if signed is None:
+        signed = position.get("pos")
+    try:
+        size = Decimal(str(signed))
+    except InvalidOperation:
+        return ""
+    if not size.is_finite() or not size:
+        return ""
+    return "long" if size > 0 else "short"
+
+
 def evaluate_position_reeval(
     position: Dict[str, Any],
     bundle: OpportunityBundle,
@@ -396,32 +415,32 @@ def evaluate_position_reeval(
     decisions carry independent post-cost expected value.
     """
     inst_id = str(position.get("instId") or "")
-    pos_side = str(position.get("side") or position.get("posSide") or "long").lower()
+    pos_side = resolve_position_side(position)
     is_long = pos_side == "long"
     entry_playbook = str(position.get("entry_playbook") or position.get("dual_engine_setup") or "S4_DONCHIAN_BREAKOUT")
     entry_regime = str(position.get("entry_regime") or position.get("market_regime") or "UNKNOWN")
     current_regime = str(position.get("current_regime") or position.get("market_regime") or entry_regime)
-    mark_px = _sf(position.get("markPx") or position.get("mark_price") or position.get("avgPx"))
+    mark_px = _sf(position.get("markPx") or position.get("mark_price"))
     sl_px = _sf(position.get("trailingStopPx") or position.get("initialStopPx") or position.get("initial_sl_px"))
     tp_px = _sf(position.get("takeProfitPx") or position.get("take_profit_price"))
 
     invalidation_triggered = False
-    if mark_px > 0 and sl_px > 0:
+    if pos_side and mark_px > 0 and sl_px > 0:
         invalidation_triggered = (is_long and mark_px <= sl_px) or (not is_long and mark_px >= sl_px)
 
     opposite_dir = "SELL_SHORT" if is_long else "BUY_LONG"
     same_dir = "BUY_LONG" if is_long else "SELL_SHORT"
     opp_cands = [
         c for c in bundle.candidates
-        if c.inst_id == inst_id and c.direction == opposite_dir and not c.shadow_only
+        if pos_side and c.inst_id == inst_id and c.direction == opposite_dir and not c.shadow_only
     ]
     same_cands = [
         c for c in bundle.candidates
-        if c.inst_id == inst_id and c.direction == same_dir and not c.shadow_only
+        if pos_side and c.inst_id == inst_id and c.direction == same_dir and not c.shadow_only
     ]
 
     hold_value_bps = 0.0
-    if mark_px > 0 and tp_px > 0:
+    if pos_side and mark_px > 0 and tp_px > 0:
         _, hold_value_bps = _edge_bps(mark_px, tp_px, is_long, round_trip_cost_bps * 0.5)
     elif same_cands:
         hold_value_bps = max(c.expected_net_edge_bps for c in same_cands)
@@ -508,6 +527,15 @@ def build_opportunity_bundle(
         cand.btc_beta = _pkg_btc_beta(pkg)
         (shadow_cands if cand.shadow_only else active_cands).append(cand)
 
+    from astra_backend.brain.intraday import PLAYBOOK as reclaim, reclaim_signal
+
+    reclaim_policy = (playbook_policy or {}).get(reclaim)
+    if as_of_ms and reclaim_policy and not reclaim_policy.get("disabled"):
+        triggered = list(triggered)
+        for pkg in pkg_by_id.values():
+            signal = reclaim_signal(pkg, as_of_ms)
+            if signal:
+                triggered.append(signal)
     for sig in triggered:
         inst_id = str(sig.get("instId") or "")
         pkg = pkg_by_id.get(inst_id, {})
@@ -520,18 +548,20 @@ def build_opportunity_bundle(
         pb = str(sig.get("setup_type") or "S4_DONCHIAN_BREAKOUT")
         spread_bps = _pkg_spread_bps(pkg)
         exec_style = "pullback_limit" if pb == "S5_TREND_PULLBACK" else ("post_only_maker" if spread_bps <= 4.0 else "market_ioc")
+        if pb == reclaim:
+            exec_style = "market_ioc"
         _route_candidate(
             OpportunityCandidate(
                 inst_id=inst_id,
                 name=str(sig.get("name") or _canonical_base(inst_id)),
                 playbook=pb,
                 direction=str(sig.get("action") or "WAIT"),
-                timeframe="4h",
-                structure_state="MACRO_TREND_CONFIRMED",
+                timeframe="15m" if pb == reclaim else "4h",
+                structure_state="VWAP_RECLAIM" if pb == reclaim else "MACRO_TREND_CONFIRMED",
                 entry_price=entry,
                 invalidation_price=stop,
                 target_price=target,
-                hold_horizon_hours=48.0,
+                hold_horizon_hours=3 if pb == reclaim else 48.0,
                 expected_gross_edge_bps=gross_bps,
                 expected_net_edge_bps=net_bps,
                 confidence=_sf(sig.get("confidence"), 80.0),
@@ -547,6 +577,7 @@ def build_opportunity_bundle(
                 recommended_execution_style=exec_style,
                 btc_beta=_pkg_btc_beta(pkg),
                 evidence={
+                    **(sig.get("evidence") or {}),
                     "factor_evidence": sig.get("factor_evidence", ""),
                     "atr_4h": sig.get("atr_4h"),
                     "summary_reason": sig.get("summary_reason", ""),

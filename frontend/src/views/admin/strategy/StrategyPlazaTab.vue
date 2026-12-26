@@ -217,6 +217,18 @@ async function loadStarterPackages() {
   }
 }
 
+const starterKeys: Record<string, string> = {
+  'astra-official/trend-reclaim-15m': 'plazaReclaim',
+  'astra-official/v3-core-dual-engine': 'plazaDual',
+  'astra-official/trend-pullback-adx-4h': 'plazaAdx',
+};
+
+function starterText(pkg: Record<string, any>, field: 'Title' | 'Desc') {
+  const key = starterKeys[pkg.package_id];
+  if (key) return t('admin.strategy.' + key + field);
+  return field === 'Title' ? pkg.metadata?.name || pkg.package_id : pkg.metadata?.summary;
+}
+
 function inspectStarterPackage(pkg: Record<string, any>) {
   emit('open-import-json', JSON.stringify(pkg, null, 2));
 }
@@ -231,6 +243,30 @@ onMounted(() => {
 
 <template>
   <div class="sp-stack">
+    <!-- Section 1b: Built-in Offline Starter Packages -->
+    <section v-if="starterPackages.length" class="card sp-panel">
+      <div>
+        <h2>{{ t('admin.strategy.plazaStartersTitle') }}</h2>
+        <p class="sp-muted">{{ t('admin.strategy.plazaStartersDesc') }}</p>
+      </div>
+      <div class="sp-grid">
+        <article v-for="pkg in starterPackages" :key="pkg.package_id" class="sp-card sp-starter">
+          <div class="sp-card-head">
+            <strong>{{ starterText(pkg, 'Title') }}</strong>
+            <span class="badge mono">{{ t(`admin.strategy.hubKind.${pkg.kind}`) }}</span>
+          </div>
+          <p class="sp-muted">{{ starterText(pkg, 'Desc') }}</p>
+          <div class="sp-card-foot">
+            <span class="sp-muted mono">{{ pkg.metadata?.timeframe }}</span>
+            <button type="button" class="btn btn-primary btn-sm" @click="inspectStarterPackage(pkg)">
+              <Upload :size="13" aria-hidden="true" />
+              <span>{{ t('admin.strategy.plazaStarterInspectBtn') }}</span>
+            </button>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <!-- Section 1: Community Catalog & Exchange -->
     <section class="card sp-panel">
       <div class="sp-head">
@@ -312,31 +348,6 @@ onMounted(() => {
       <p v-else-if="!catalogLoading" role="status" class="sp-notice">
         {{ t('admin.strategy.hubCatalogEmpty') }}
       </p>
-    </section>
-
-    <!-- Section 1b: Built-in Offline Starter Packages -->
-    <section v-if="starterPackages.length" class="card sp-panel">
-      <div>
-        <h2>{{ t('admin.strategy.plazaStartersTitle') }}</h2>
-        <p class="sp-muted">{{ t('admin.strategy.plazaStartersDesc') }}</p>
-      </div>
-      <div class="sp-grid">
-        <article v-for="pkg in starterPackages" :key="pkg.package_id" class="sp-card">
-          <div class="sp-card-head">
-            <strong>{{ pkg.metadata?.name || pkg.package_id }}</strong>
-            <span class="badge mono">{{ t(`admin.strategy.hubKind.${pkg.kind}`) }}</span>
-            <span class="badge mono">v{{ pkg.version }}</span>
-          </div>
-          <p v-if="pkg.metadata?.summary" class="sp-muted">{{ pkg.metadata.summary }}</p>
-          <div class="sp-card-foot">
-            <span class="sp-muted mono">{{ pkg.package_id }}</span>
-            <button type="button" class="btn btn-primary btn-sm" @click="inspectStarterPackage(pkg)">
-              <Upload :size="13" aria-hidden="true" />
-              <span>{{ t('admin.strategy.plazaStarterInspectBtn') }}</span>
-            </button>
-          </div>
-        </article>
-      </div>
     </section>
 
     <!-- Section 2: Locally Imported .astra Assets -->
@@ -616,6 +627,14 @@ onMounted(() => {
   border: 1px solid var(--ds-color-border-subtle);
   border-radius: var(--r-ctl);
   background: var(--surface-2);
+}
+.sp-starter {
+  grid-template-rows: auto 1fr auto;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+}
+.sp-starter .sp-muted {
+  line-height: 1.65;
 }
 .sp-muted {
   margin: 0;

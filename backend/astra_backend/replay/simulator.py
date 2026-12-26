@@ -21,6 +21,7 @@ from astra_backend.replay.metrics import build_playbook_breakdown, payoff_ratio,
 from astra_backend.replay.planner import (
     allocate_legacy_bar_orders,
     build_bar_packages,
+    build_management_signals,
     build_orders_from_v2_plan,
     evaluate_post_close_reeval,
 )
@@ -101,6 +102,11 @@ def _run_version(
         "cached_tokens_saved": 0,
         "budget_halted": False,
     }
+    cost_bps_by_symbol = (
+        cost_model.round_trip_cost_bps_by_symbol()
+        if is_v3 and cost_model is not None and hasattr(cost_model, "round_trip_cost_bps_by_symbol")
+        else None
+    ) or None
     step_count = 0
     prompt = ""
     if mode in ("llm", "llm_portfolio_v2") or is_v2:
@@ -277,11 +283,6 @@ def _run_version(
             enriched_positions = replay_attr("_enrich_positions_for_v2", _enrich_positions_for_v2)(
                 live, owned, pkg_by_inst, stops,
             )
-            cost_bps_by_symbol = (
-                cost_model.round_trip_cost_bps_by_symbol()
-                if cost_model is not None and hasattr(cost_model, "round_trip_cost_bps_by_symbol")
-                else None
-            ) or None
             playbook_policy = effective_playbook_policy(version, allow_dynamic_scorecards=False)
             bundle = evaluate_rule_pool_bundle(
                 packages,
@@ -303,8 +304,6 @@ def _run_version(
                 decisions["news_context_windows"] += 1
                 trace_row["news_event_refs"] = [event["evidence_ref"] for event in events]
 
-            btc_pkg = pkg_by_inst.get(next((k for k in pkg_by_inst if k.startswith("BTC")), ""), {})
-            btc_ret_14d = float((btc_pkg.get("features_4h") or {}).get("ret_14d_pct") or 0.0)
             veto_mode = str(version.get("veto_mode") or "llm").strip().lower()
             has_thesis_close = any(
                 r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
@@ -325,7 +324,7 @@ def _run_version(
                     bundle.reevals,
                     packages,
                     sides,
-                    btc_ret_14d,
+                    getattr(bundle, "btc_ret_14d_pct", None),
                     str(as_of),
                     custom_instruction=extract_v3_custom_instruction(version),
                 )
@@ -335,7 +334,8 @@ def _run_version(
                 sanitized = parse_v3_veto_response(
                     raw_v if isinstance(raw_v, dict) else {},
                     bundle.candidates,
-                    fail_closed=not bool(raw_v),
+                    open_positions=bundle.reevals,
+                    fail_closed=True,
                 )
                 veto_reviews = dict(sanitized.get("veto_reviews") or {})
                 position_reviews = dict(sanitized.get("position_reviews") or {})
@@ -374,23 +374,10 @@ def _run_version(
                     playbook_stats[f"rejected:{f_row.get('reject_code') or 'blocked'}"] += 1
             latest_funnel[:] = list((allocated.get("funnel") or [])[:30])
 
-            orders: list[dict[str, Any]] = []
-            for pm in allocated.get("position_management") or []:
-                if str(pm.get("action") or "").upper() != "CLOSE_MARKET":
-                    continue
-                iid = str(pm.get("instId") or "")
-                base = canonical_base(iid)
-                live_pos = live.get(base) or {}
-                if live_pos:
-                    decisions["CLOSE_MARKET"] += 1
-                    trace_row["management_actions"][iid] = "CLOSE_MARKET"
-                    orders.append({
-                        "symbol": iid,
-                        "action": "CLOSE_MARKET",
-                        "pos_side": live_pos.get("side"),
-                        "reversal_watch": bool(pm.get("reversal_watch")),
-                        "exit_reason": str(pm.get("reason") or "THESIS_INVALIDATED")[:80],
-                    })
+            orders = build_management_signals(
+                plan=allocated, packages=packages, live=live, timestamp_ms=as_of, stops=stops,
+                prot_legs=prot_legs, counts=decisions, mgmt_actions=trace_row["management_actions"], risk_values=effective_risk_values,
+            )
             for ord_sig in allocated.get("orders") or []:
                 iid = str(ord_sig.get("symbol") or "")
                 base = canonical_base(iid)
@@ -493,7 +480,7 @@ def _run_version(
             entry_policy=entry_policy, prompt=prompt, risk=risk,
             eff_risk_ratio=eff_risk_ratio, effective_risk_values=effective_risk_values,
             specs=specs, owned=owned, cadence_ms=cadence_ms, decisions=decisions,
-            build_packages_fn=_build_bar_packages, decide=decide,
+            build_packages_fn=_build_bar_packages, decide=decide, cost_bps_by_symbol=cost_bps_by_symbol,
         )
 
     report = engine.run_replay(

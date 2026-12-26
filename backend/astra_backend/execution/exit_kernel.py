@@ -255,6 +255,8 @@ def validate_ai_pm_instruction(
         min_req = min_reduce_conf_inval if invalidation_triggered else min_reduce_conf_normal
         if conf < min_req:
             return AiPmGuardResult(False, f"reduce_confidence_below_{min_req:g}")
+        if r_den > 0 and 0.0 <= cur_r < min_profit_r and conf < emergency_conf and not verified_risk:
+            return AiPmGuardResult(False, "below_min_profit_r_for_ai_reduce")
         if int(reduced_count or 0) >= 1:
             return AiPmGuardResult(False, "already_reduced_once")
         if min_hold_minutes > 0 and held_minutes is not None and 0.0 <= held_minutes < min_hold_minutes and conf < emergency_conf:

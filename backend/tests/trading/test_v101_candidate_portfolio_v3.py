@@ -184,7 +184,7 @@ def test_v3_dispatch_zero_token_idle_and_quant_pure_and_council_veto(monkeypatch
                 execute_brain_pending_cancels=lambda lst: None, execute_llm_request=llm_fn,
                 json=json, model_name="v3-test", os=os, packages=pkgs,
                 policy_hash="h", policy_snapshot={}, policy_summary="s", policy_version="v1",
-                prompt="P", repair_json_object=lambda s: (json.loads(s), {}),
+                prompt="P", repair_json_object=lambda content: (json.loads(content), {}),
                 runtime_context={"account_key": "okx:demo:t1", "venue": "okx", "environment": "demo", "usdt_available": 10_000.0},
                 safe_float=lambda v: float(v or 0.0),
                 telemetry=SimpleNamespace(finish=lambda *a, **k: None),
@@ -214,6 +214,25 @@ def test_v3_dispatch_zero_token_idle_and_quant_pure_and_council_veto(monkeypatch
     )
     assert res_qp["SOL-USDT-SWAP"]["decision"]["action"] == "BUY_LONG"
     assert res_qp["SOL-USDT-SWAP"]["decision"]["playbook"] == "S4_DONCHIAN_BREAKOUT"
+
+    assert res_qp["SOL-USDT-SWAP"]["decision"]["candidate_id"]
+    strategy = {"id": "v3_review", "mode": "candidate_portfolio_v3", "veto_mode": "llm_veto",
+                "cadence_minutes": 60, "exit_policy": "managed"}
+    for unavailable in (None, MagicMock(side_effect=TimeoutError()), lambda **kw: ("{}", "", {}, 0)):
+        pkgs = _sample_v3_packages(open_btc_pos={
+            "posSide": "net", "pos": "1", "markPx": "89000", "trailingStopPx": "89500",
+        })
+        cache, written, health = _run(pkgs, strategy, unavailable)
+        assert cache["SOL-USDT-SWAP"]["decision"]["action"] == "WAIT"
+        assert health[-1][0] == "failed"
+        instructions = written[str(tmp_path / "pos.json")]["instructions"]
+        assert instructions[0]["instId"] == "BTC-USDT-SWAP"
+        assert instructions[0]["action"] == "CLOSE_MARKET"
+
+    verdict = {"veto_reviews": {"SOL-USDT-SWAP": {"verdict": "APPROVE"}}}
+    cache, _, health = _run(_sample_v3_packages(), strategy, lambda **kw: (json.dumps(verdict), "", {}, 0))
+    assert cache["SOL-USDT-SWAP"]["decision"]["action"] == "BUY_LONG"
+    assert health[-1][0] == "ok"
 
     # 3. Council V3 Veto Mode (execute_council_debate with v3_veto_mode=True)
     cio_calls = []
@@ -297,6 +316,13 @@ def test_v3_replay_shadow_parity_and_execution_guards(monkeypatch, tmp_path):
         **common_guard_kw,
     )
     assert ok_guard, reason
+
+    for weight in (0, "NaN", "invalid"):
+        ok, *_ = entry_guards.apply_phase2b_entry_risk_controls_impl(
+            ai_decision={"strategy_mode": "candidate_portfolio_v3", "schema_version": "candidate_portfolio_v3",
+                         "risk_weight_r": weight}, **common_guard_kw,
+        )
+        assert not ok
 
     # Run Strategy Replay for quant_pure & candidate_portfolio_v3
     from datetime import date, datetime, time as dt_time, timezone
@@ -388,3 +414,214 @@ def test_v3_replay_shadow_parity_and_execution_guards(monkeypatch, tmp_path):
     assert audit_rep["checked_cycles"] == 1
     assert audit_rep["intent_match_rate_pct"] == 100.0
     assert audit_rep["geometry_drift_bps_median"] == 0.0
+
+
+def test_v3_reserved_capacity_and_order_limits():
+    pkgs = _sample_v3_packages()
+    bundle = build_opportunity_bundle(pkgs)
+    sol = pkgs[1]["instId"]
+    btc = pkgs[0]["instId"]
+    pos = {"instId": btc, "posSide": "net", "pos": 1, "avgPx": 100, "initialStopPx": 95}
+
+    def allocate(*, risk=None, **kw):
+        return allocate_portfolio_v3(
+            bundle=bundle, packages=pkgs, equity_usdt=10000, risk=risk or {"max_positions": 1},
+            instrument_specs={"SOL": {"max_leverage": 2, "ctVal": 1, "lotSz": 0.01, "minSz": 0.01}},
+            **kw,
+        )
+
+    close = allocate(live_positions=[pos], position_reviews={btc: {"verdict": "CLOSE_THESIS_INVALIDATED"}})
+    assert close["position_management"][0]["action"] == "CLOSE_MARKET"
+    assert not close["position_management"][0]["invalidation_triggered"]
+    assert close["orders"] == []
+    assert close["metrics"]["open_risk_r_after"] > 0
+    pend = {"instId": btc, "posSide": "net", "side": "buy", "ordId": "test"}
+    assert allocate(pending_orders=[pend])["orders"] == []
+    assert allocate(risk={"max_direction": 1}, pending_orders=[pend])["orders"] == []
+    for flags in ({"reduceOnly": "true"}, {"reduce_only": True}, {"state": "filled"}, {"posSide": "short"}):
+        alloc = allocate(pending_orders=[{**pend, **flags}])
+        assert alloc["orders"][0]["leverage"] == alloc["decisions"][sol]["leverage"] == 2
+    alloc = allocate(playbook_policy={"S4_DONCHIAN_BREAKOUT": {"risk_multiplier": 0.2}},
+                     veto_reviews={sol: {"verdict": "REDUCE"}})
+    assert alloc["decisions"][sol]["risk_weight_r"] == 0.1
+    pkgs[1]["price"] = bundle.candidates[0].invalidation_price
+    result = allocate()
+    assert result["orders"] == []
+    assert any(row["reject_code"] == "invalidation_already_breached" for row in result["funnel"])
+
+
+@pytest.mark.parametrize("quantity, mark, stop, hit", [
+    ("1", "98", "95", False), ("1", "94", "95", True),
+    ("-1", "102", "105", False), ("-1", "106", "105", True),
+    ("1", None, "102", False), ("-1", None, "98", False),
+])
+def test_net_positions_use_signed_size_and_live_mark(quantity, mark, stop, hit):
+    pos = {"instId": "BTC-USDT-SWAP", "posSide": "net", "pos": quantity,
+           "avgPx": "100", "markPx": mark, "trailingStopPx": stop}
+    reeval = build_opportunity_bundle([], open_positions=[pos]).reevals[0]
+    assert reeval.pos_side == ("short" if quantity.startswith("-") else "long")
+    assert reeval.invalidation_triggered is hit
+
+
+def test_stage5_preserves_btc_guard_and_limits_tradable_universe():
+    from astra_backend.brain.portfolio_allocator import build_reversal_bundle
+
+    btc, sol = _sample_v3_packages()
+    sol["features_4h"].update(close_4h=145, ret_3d_pct=-3, rsi_4h=39)
+    sol["price"] = 145
+    btc["features_4h"].update(ret_14d_pct=8, close_4h=96000)
+    btc["price"] = 96000
+    def scan():
+        return build_reversal_bundle([sol], [btc, sol], min_net_rr=1.5, max_gross_rr=4)
+    assert [c.inst_id for c in scan().candidates] == [sol["instId"]]
+    btc["features_4h"]["ret_14d_pct"] = -8
+    assert scan().candidates == []
+
+
+def test_sandbox_v3_dispatch_reduces_once_cancels_and_reports_rejection():
+    from collections import Counter
+    from astra_backend.replay.planner import build_management_signals
+    from astra_backend.sandbox.adapter import SandboxExchangeAdapter
+    from astra_backend.sandbox.replay import dispatch_sandbox_signals
+
+    adapter = SandboxExchangeAdapter()
+    iid = "BTC-USDT-SWAP"
+    start = 1_700_000_000_000
+    adapter.step({"BTC": {"ts_ms": start, "open": 100, "high": 100, "low": 100, "close": 100}})
+    adapter.place_order(iid, "buy", 4, order_type="market", initial_sl_px=95)
+    adapter.place_order("SOL", "buy", 1, order_type="limit", price=10)
+    now = start + 3 * 3600000
+    adapter.step({"BTC": {"ts_ms": now, "open": 110, "high": 110, "low": 110, "close": 110}})
+    counts = Counter()
+
+    def manage():
+        live = {p["base"]: p for p in adapter.positions()}
+        plan = allocate_portfolio_v3(
+            bundle=OpportunityBundle(as_of_ms=now), packages=[], equity_usdt=10000, risk={},
+            live_positions=live, pending_orders=adapter.open_orders(), timestamp_ms=now,
+            position_reviews={iid: {"verdict": "REDUCE_PARTIAL", "reduce_pct": 0.15}},
+        )
+        assert plan["position_management"][0]["reduce_pct"] == 0.25
+        signals = build_management_signals(
+            plan=plan, packages=[], live=live, timestamp_ms=now, stops={}, prot_legs=[],
+            counts=Counter(), mgmt_actions={}, risk_values={},
+        )
+        dispatch_sandbox_signals(adapter, signals, counts)
+
+    manage()
+    assert not adapter.open_orders()
+    assert adapter.positions()[0]["amount"] == 3
+    manage()
+    assert adapter.positions()[0]["amount"] == 3
+    dispatch_sandbox_signals(adapter, [{
+        "symbol": iid, "action": "BUY_LONG", "order_type": "post_only", "price": 111, "contracts": 1,
+    }], counts)
+    assert counts == {"REDUCE_PARTIAL": 1, "CANCEL_ORDER": 1, "ENTRY_REJECTED": 1}
+
+
+def test_v3_deterministic_post_close_replay_and_shadow(monkeypatch, tmp_path):
+    from collections import Counter
+    from astra_backend.replay.planner import evaluate_post_close_reeval
+    from astra_backend.sandbox.adapter import SandboxExchangeAdapter
+    from astra_backend.shadow_evaluation import _evaluate_shadow_decisions
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    adapter = SandboxExchangeAdapter()
+    packages = _sample_v3_packages()
+    watch = [{"instId": packages[1]["instId"]}]
+    version = {"mode": "candidate_portfolio_v3", "veto_mode": "deterministic"}
+    no_model = MagicMock(side_effect=AssertionError("deterministic review must not request a model"))
+    common = dict(adapter=adapter, version=version, risk={"risk_ratio": 0.01}, owned={}, specs={}, cadence_ms=3600000)
+    replay = evaluate_post_close_reeval(
+        **common, timestamp=1700000000000, closed_watches=watch, is_v2=False, is_v3=True,
+        mode=version["mode"], entry_policy="original", prompt="", eff_risk_ratio=0.01,
+        effective_risk_values={}, decisions=Counter(), build_packages_fn=lambda *args: packages, decide=no_model,
+    )
+    _, _, reevaluate = _evaluate_shadow_decisions(
+        **common, packages=packages, live={}, risk_ratio=0.01, now_ms=1700000000000, account="test",
+        venue="okx", action_counts={}, usage_tracker={}, max_total_tokens=1000, max_cost_usd=1,
+        llm_call_fn=no_model, warehouse=MarketReplayWarehouse(tmp_path / "sandbox.db"),
+    )
+    shadow = reevaluate(watch)
+    assert len(shadow) == len(replay) == 1
+    assert shadow[0]["contracts"] == replay[0]["contracts"]
+    assert shadow[0]["symbol"] == replay[0]["symbol"] == watch[0]["instId"]
+    no_model.assert_not_called()
+
+
+def test_v3_replay_funding_matches_live_units_without_fallback():
+    from datetime import date
+    from decimal import Decimal
+    from astra_backend.replay.legacy_allocation import build_bar_packages
+    from astra_backend.sandbox.adapter import SandboxExchangeAdapter
+
+    iid = "BTC-USDT-SWAP"
+    adapter = SandboxExchangeAdapter()
+
+    def context():
+        pkg = build_bar_packages(
+            adapter=adapter, timestamp=0, as_of=900000, start_day=date(1970, 1, 1),
+            minutes={iid: [[0, 100, 101, 99, 100, 10]]}, four_hours={iid: ([], [])},
+            oi_data={}, is_v2=False, is_v3=True,
+        )
+        _, user = veto.build_v3_veto_prompts([{"inst_id": iid}], [], pkg, {}, None, "t")
+        return json.loads(user)["market"][iid]
+
+    assert "funding_pct" not in context()
+    adapter.set_funding_rate(iid, 0.0001)
+    assert Decimal(context()["funding_pct"]) == Decimal("0.01")
+    adapter.set_funding_rate(iid, 0)
+    assert Decimal(context()["funding_pct"]) == 0
+
+
+def test_v3_audit_preserves_partial_reduction_and_zero_equity():
+    from astra_backend.parity_audit import _replay_v3_expected_intents
+
+    btc, sol = _sample_v3_packages()
+    snapshot = {
+        "packages": [btc, sol], "equity": 0, "usdt_available": 5000,
+        "risk": {"max_correlated_r": 3},
+        "positions": {"BTC": {"instId": btc["instId"], "pos": 1, "posSide": "net", "avgPx": 90000}},
+    }
+    plan = {
+        "decisions": {sol["instId"]: {"veto_verdict": "APPROVE"}},
+        "position_management": [{"instId": btc["instId"], "action": "REDUCE_PARTIAL", "reduce_pct": 0.25}],
+    }
+    def audit():
+        return _replay_v3_expected_intents(plan, snapshot, "candidate_portfolio_v3")
+    expected = audit()
+    assert set(expected) == {"manage:BTC-USDT-SWAP"}
+    assert expected["manage:BTC-USDT-SWAP"]["action"] == "REDUCE_PARTIAL"
+    snapshot["equity"] = 5000
+    assert "entry:SOL-USDT-SWAP" in audit()
+    plan["veto_reviews"] = {}
+    assert "entry:SOL-USDT-SWAP" not in audit()
+
+
+def test_v3_council_post_close_does_not_switch_to_solo(monkeypatch, tmp_path):
+    from scripts.brain.stage5_reeval import run_stage5_reversal_reeval
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    btc, sol = _sample_v3_packages()
+    solo = MagicMock(side_effect=AssertionError("unexpected single model call"))
+    with patch("astra_backend.council_manager.execute_council_debate", return_value=({}, {})) as council:
+        out = run_stage5_reversal_reeval(
+            watched_items=[{"instId": sol["instId"]}], all_factors=[btc, sol], usdt_available=10000,
+            strategy={"mode": "candidate_portfolio_v3", "veto_mode": "council_veto"}, llm_request_fn=solo,
+        )
+    assert out == {}
+    council.assert_called_once()
+    assert council.call_args.kwargs["v3_veto_mode"] is True
+    assert json.loads(council.call_args.args[0])["btc_14d_pct"] == 3
+    solo.assert_not_called()
+
+
+def test_partial_reduction_cannot_force_full_exit_below_minimum():
+    from astra_backend.sandbox.adapter import SandboxExchangeAdapter
+
+    adapter = SandboxExchangeAdapter(instrument_specs={"SOL": {"lotSz": 1, "minSz": 2}})
+    adapter.step({"SOL": {"ts_ms": 1700000000000, "open": 100, "high": 100, "low": 100, "close": 100}})
+    adapter.place_order("SOL", "buy", 3, order_type="market")
+    result = adapter.reduce_position("SOL", "long", reduce_pct=0.75)
+    assert result["reduced"] is False
+    assert adapter.positions()[0]["amount"] == 3

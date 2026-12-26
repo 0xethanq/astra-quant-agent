@@ -1,5 +1,7 @@
 # 文档索引
 
+[策略广场上手指南](STRATEGY_STARTERS.md) · 了解内置策略、因子、AI 裁决和未成交排查步骤。
+
 > 本目录是**参考资料**，不是入门读物。第一次接触请先读仓库根的 [`README.md`](../../README.md)；
 > 要动手改代码再看 [`STRUCTURE_OVERVIEW.md`](STRUCTURE_OVERVIEW.md)。
 

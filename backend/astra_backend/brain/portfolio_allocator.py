@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from scripts.factors.opportunity_bundle import OpportunityBundle, OpportunityCandidate, PositionReevalObject
+from scripts.factors.opportunity_bundle import OpportunityBundle, OpportunityCandidate, PositionReevalObject, resolve_position_side
+from astra_backend.execution.smart_amend import evaluate_v3_pending_cancels, is_pending_entry, pending_entry_side
 from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
 
 __all__ = [
     "select_execution_style",
     "allocate_portfolio_v3",
+    "build_reversal_bundle",
     "build_v3_candidate_decisions",
 ]
 
@@ -27,6 +29,23 @@ from astra_backend.brain.portfolio_screening import (
     _funnel_entry,
     screen_candidates,
 )
+
+
+def build_reversal_bundle(watched, universe, **kwargs) -> OpportunityBundle:
+    """Keep BTC macro guards in focused post-close scans without adding tradable symbols."""
+    from scripts.factors.strategy_rules import evaluate_rule_pool_bundle
+
+    ids = {p["instId"] for p in watched}
+    context = list(watched)
+    for pkg in universe:
+        if (isinstance(pkg, dict) and pkg.get("instId") and pkg["instId"] not in ids
+                and _canonical_base(pkg["instId"]) == "BTC"):
+            context.append(pkg)
+            break
+    bundle = evaluate_rule_pool_bundle(context, **kwargs)
+    bundle.candidates = [c for c in bundle.candidates if c.inst_id in ids]
+    bundle.shadow_candidates = [c for c in bundle.shadow_candidates if c.inst_id in ids]
+    return bundle
 
 
 def allocate_portfolio_v3(
@@ -68,12 +87,22 @@ def allocate_portfolio_v3(
         if base:
             live_by_base[base] = pos
 
-    pending_insts = {
-        str(o.get("instId") or o.get("symbol") or "")
-        for o in pending_orders
-        if isinstance(o, Mapping) and (o.get("instId") or o.get("symbol"))
-    }
-    pending_bases = {_canonical_base(iid) for iid in pending_insts if iid}
+    pending_insts: set[str] = set()
+    pending_by_side = {"long": set(), "short": set()}
+    for order in pending_orders:
+        if not isinstance(order, Mapping) or not is_pending_entry(order):
+            continue
+        iid = str(order.get("instId") or order.get("symbol") or "").strip()
+        base = _canonical_base(iid)
+        if not base:
+            continue
+        pending_insts.add(iid)
+        if base not in live_by_base:
+            side = pending_entry_side(order)
+            # Unknown direction must not release capacity on either side.
+            for direction in (side,) if side else ("long", "short"):
+                pending_by_side[direction].add(base)
+    pending_bases = {_canonical_base(iid) for iid in pending_insts}
 
     # 1. Position thesis re-evaluation (strictly separates closing from any reverse open)
     pos_mgmt_list: List[Dict[str, Any]] = []
@@ -119,8 +148,9 @@ def allocate_portfolio_v3(
             pos_mgmt_list.append({
                 "instId": iid,
                 "action": "CLOSE_MARKET",
-                "confidence": 88.0,
-                "invalidation_triggered": True,
+                # A model-only close must not automatically get emergency priority.
+                "confidence": 85.0,
+                "invalidation_triggered": bool(reeval and reeval.invalidation_triggered),
                 "reversal_watch": False,
                 "reason": ai_note or "AI风控审查确认持仓假设失效",
             })
@@ -130,7 +160,7 @@ def allocate_portfolio_v3(
                 "action": "REDUCE_PARTIAL",
                 "confidence": 82.0,
                 "invalidation_triggered": bool(reeval and reeval.invalidation_triggered),
-                "reduce_pct": max(0.15, min(0.75, _sf((ai_rev or {}).get("reduce_pct"), 0.5))),
+                "reduce_pct": round(max(0.25, min(0.75, _sf((ai_rev or {}).get("reduce_pct"), 0.5))), 2),
                 "reason": ai_note or "AI风控审查建议部分减仓降险",
             })
         else:
@@ -142,7 +172,7 @@ def allocate_portfolio_v3(
                 "reason": (reeval.reason if reeval else ai_note) or "开仓逻辑仍成立",
             })
 
-    # 2. Compute current open risk & correlated R across remaining live positions
+    # 2. Close instructions do not release exposure until the exchange confirms the fill.
     eq = max(0.0, float(equity_usdt or 0.0))
     eff_free_margin = float(free_margin_usdt) if free_margin_usdt is not None else max(
         0.0, eq - sum(_sf(pos.get("margin_locked") or pos.get("margin")) for pos in live_list),
@@ -166,16 +196,10 @@ def allocate_portfolio_v3(
     correlated_r_by_side = {"long": 0.0, "short": 0.0}
     stops_map = stops_by_key or {}
     for base, pos in live_by_base.items():
-        if base in closing_bases:
-            continue
         iid = str(pos.get("instId") or "")
-        _raw_s = str(pos.get("side") or pos.get("posSide") or "").strip().lower()
-        if _raw_s in ("long", "short"):
-            p_side = _raw_s
-        else:
-            p_side = "short" if _sf(pos.get("pos") or pos.get("amount"), 0.0) < 0 else "long"
+        p_side = resolve_position_side(pos)
         entry_px = _sf(pos.get("entry_price") or pos.get("avgPx"))
-        amt = abs(_sf(pos.get("amount") or pos.get("pos")))
+        amt = abs(_sf(pos.get("amount") or pos.get("pos") or pos.get("size_signed")))
         ct_val = _sf(pos.get("ct_val") or pos.get("ctVal"), _spec_values((instrument_specs or {}).get(base))[0])
         sl_px = _sf(stops_map.get((base, p_side)) or pos.get("trailingStopPx") or pos.get("initialStopPx") or pos.get("initial_sl_px"))
         live_factors_for_r.append({
@@ -214,7 +238,7 @@ def allocate_portfolio_v3(
     # 4. Correlation-aware greedy portfolio optimization within open-R & slot caps
     decisions: Dict[str, Dict[str, Any]] = {}
     selected_orders: List[Dict[str, Any]] = []
-    live_active_count = len([b for b in live_by_base if b not in closing_bases])
+    live_active_count = len(live_by_base.keys() | pending_bases)
     remaining = list(eligible)
     rank_idx = 0
 
@@ -242,20 +266,9 @@ def allocate_portfolio_v3(
             ))
             continue
 
-        def _live_pos_side(pos_row: Dict[str, Any]) -> str:
-            raw_side = str(pos_row.get("side") or pos_row.get("posSide") or "").lower()
-            explicit = {"long": "long", "short": "short"}.get(raw_side)
-            if explicit:
-                return explicit
-            if raw_side == "net":
-                signed = _sf(pos_row.get("size_signed") if pos_row.get("size_signed") is not None else pos_row.get("pos"), 0.0)
-                return "long" if signed > 0 else ("short" if signed < 0 else "")
-            return ""
-
         side = meta["side"]
-        same_side_live = sum(
-            1 for b, pos in live_by_base.items()
-            if b not in closing_bases and _live_pos_side(pos) == side
+        same_side_live = len(pending_by_side[side]) + sum(
+            1 for pos in live_by_base.values() if resolve_position_side(pos) in {side, ""}
         )
         same_side_new = sum(1 for o in selected_orders if o["pos_side"] == side)
         remaining_r = max_open_r - open_risk_r
@@ -282,7 +295,7 @@ def allocate_portfolio_v3(
             ))
             continue
 
-        risk_weight_r = max(0.15, min(1.25, meta["pb_mult"] * meta["veto_scale"]))
+        risk_weight_r = min(1.25, meta["pb_mult"]) * meta["veto_scale"]
         candidate_r = min(risk_weight_r * max_init_r, remaining_r)
         if correlated_r_by_side[side] + candidate_r * cand.btc_beta > corr_cap_r + 1e-6:
             funnel.append(_funnel_entry(
@@ -333,7 +346,7 @@ def allocate_portfolio_v3(
         correlated_r_by_side[side] += delta_r * cand.btc_beta
 
         tag = (
-            "[量化纯内核]" if strategy_mode == "quant_pure"
+            "[量化纯内核]" if strategy_mode == "quant_pure" or veto_reviews is None
             else ("[量化+AI减半]" if meta["veto_verdict"] == "REDUCE" else "[量化+AI放行]")
         )
         summary = f"{tag} {cand.playbook} net={cand.expected_net_edge_bps:+.1f}bps"
@@ -384,6 +397,10 @@ def allocate_portfolio_v3(
             },
             "evidence_refs": [cand.candidate_id],
         }
+        if cand.playbook == "trend_reclaim_15m":
+            decisions[cand.inst_id]["reclaim_guard"] = {
+                k: cand.evidence.get(k) for k in ("closed_at_ms", "vwap_20", "close_15m", "atr_15m")
+            }
         order_sig: Dict[str, Any] = {
             "symbol": cand.inst_id,
             "action": cand.direction,
@@ -392,7 +409,7 @@ def allocate_portfolio_v3(
             "ct_val": ct_val,
             "order_type": order_type,
             "pos_side": side,
-            "leverage": max_lev,
+            "leverage": eff_lev,
             "margin_mode": "cross",
             "atr": cand.atr_4h or _sf(pkg.get("atr_4h") or pkg.get("atr_1h") or pkg.get("atr")),
             "stop_loss_price": meta["stop"],
@@ -445,7 +462,6 @@ def allocate_portfolio_v3(
             "volume_and_oi": f"OI: {pkg.get('oiUsd', '--')}, Taker: {pkg.get('takerNetUsd', '--')}",
         }
 
-    from astra_backend.execution.smart_amend import evaluate_v3_pending_cancels
 
     pending_cancels = evaluate_v3_pending_cancels(
         pending_orders=pending_orders, candidates=bundle.candidates,
