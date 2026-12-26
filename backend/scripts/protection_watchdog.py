@@ -137,8 +137,10 @@ def _filled_entry_plan(
                 or canonical_base(str(intent.get("instId") or "")) != base
                 or str(intent.get("side") or "").lower() != side):
             continue
+        needs_watch = bool(plan.get("needs_fill_protection_watch"))
+        max_age = max(OPEN_INTENT_TTL_S, 86_400) if needs_watch else OPEN_INTENT_TTL_S
         age = now_s - safe_float(intent.get("ts"), 0.0) / 1000
-        if not -30 <= age <= OPEN_INTENT_TTL_S:
+        if not -30 <= age <= max_age:
             continue
         try:
             order = okx_rest_mod.order_details(inst_id, str(plan["order_id"]))
@@ -148,11 +150,15 @@ def _filled_entry_plan(
         if not isinstance(order, dict):
             continue
         fill_time = safe_float(order.get("uTime"), 0.0)
+        time_tol_ms = 600_000 if needs_watch else 120_000
+        px_tol = entry_px * (0.005 if needs_watch else 1e-5)
+        filled_sz = safe_float(order.get("accFillSz"), 0.0)
+        size_ok = (filled_sz > 0 and pos_size > 0) if needs_watch else (filled_sz >= pos_size - 1e-9)
         if (str(order.get("ordId") or "") == str(plan["order_id"])
                 and str(order.get("side") or "").lower() == side
-                and abs(fill_time - opened) <= 120_000
-                and abs(safe_float(order.get("avgPx"), 0.0) - entry_px) <= entry_px * 1e-5
-                and safe_float(order.get("accFillSz"), 0.0) >= pos_size - 1e-9):
+                and abs(fill_time - opened) <= time_tol_ms
+                and abs(safe_float(order.get("avgPx"), 0.0) - entry_px) <= px_tol
+                and size_ok):
             return plan
         continue
     return {}
@@ -467,7 +473,13 @@ def run_protection_watchdog(
     try:
         from scripts.okx_runtime import current_environment
         environment = current_environment()
-        simulated = environment.mode == "demo"
+        simulated = bool(
+            getattr(
+                environment,
+                "simulated",
+                str(getattr(environment, "mode", "demo")).lower() in ("demo", "testnet", "sandbox"),
+            )
+        )
         account = environment.identity
     except Exception:
         simulated = True

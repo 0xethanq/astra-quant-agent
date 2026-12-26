@@ -4,17 +4,19 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowDown,
   Bookmark,
-  Bot,
+  Activity,
+  ShieldCheck,
+  FileText,
+  Users,
+  FlaskConical,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
   GitFork,
   Loader2,
-  PanelLeft,
-  PanelRight,
   Pencil,
-  Plus,
   RefreshCw,
   RotateCcw,
   Send,
@@ -24,7 +26,7 @@ import {
   Wrench,
   X,
 } from 'lucide-vue-next';
-import PageHeader from '../../components/admin/PageHeader.vue';
+import BaseDialog from '../../components/base/BaseDialog.vue';
 import { get, post, put, patch, del, streamGet, streamPost, HttpError } from '../../api/http';
 import { useAuthStore } from '../../stores/auth';
 import { useConfirm } from '../../composables/useConfirm';
@@ -107,6 +109,7 @@ const proposals = ref<AgentProposal[]>([]);
 
 const preferences = ref<AgentPreferenceItem[]>([]);
 const showPrefsModal = ref(false);
+const showModelSettings = ref(false);
 const prefsBusy = ref(false);
 const lastSavedPref = ref<AgentPreferenceItem | null>(null);
 
@@ -131,6 +134,14 @@ const editingMsgId = ref<string | number | null>(null);
 const editingMsgDraft = ref('');
 
 const slashMatches = computed(() => matchSlashCommands(draft.value));
+const taskIcons = {
+  diagnose: Activity,
+  risk_tighten: ShieldCheck,
+  prompt_review: FileText,
+  council_review: Users,
+  dry_run: FlaskConical,
+};
+
 const canSend = computed(() => !streaming.value && (Boolean(draft.value.trim()) || Boolean(stagedContext.value)));
 
 const selectedModelId = computed(() => String(agentConfig.value?.model_id || 'auto'));
@@ -167,6 +178,12 @@ const stageStatusLabel = computed(() => {
 
 watch(showSessionsPanel, (val) => writeStoredBool(LEFT_PANEL_KEY, val));
 watch(showSummaryPanel, (val) => writeStoredBool(RIGHT_PANEL_KEY, val));
+// On small screens the panels sit above and below the conversation.
+watch([showSessionsPanel, showSummaryPanel], ([sessions, summary], [wasSessions, wasSummary]) => {
+  if (!window.matchMedia('(max-width: 1120px)').matches) return;
+  const id = sessions && !wasSessions ? 'ag-sessions-panel' : summary && !wasSummary ? 'ag-summary-panel' : null;
+  if (id) document.getElementById(id)?.scrollIntoView({ block: 'nearest' });
+}, { flush: 'post' });
 watch(slashMatches, () => { slashActiveIdx.value = 0; });
 
 function emitProposalsChanged() {
@@ -990,100 +1007,66 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="ag-page">
-    <header class="ag-topbar" :aria-label="t('admin.agent.runtimeStripAria')">
-      <div class="ag-topbar-left">
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm"
-          :aria-expanded="showSessionsPanel"
-          :aria-controls="showSessionsPanel ? 'ag-sessions-panel' : undefined"
-          @click="showSessionsPanel = !showSessionsPanel"
-        >
-          <PanelLeft :size="14" />
-          <span class="hidden md:inline">{{ t('admin.agent.sidebarSessionsToggle') }}</span>
-        </button>
-
-        <PageHeader compact :title="t('admin.agent.title')" />
-        <div class="ag-strip-metrics">
-          <span class="badge mono" :class="envBadgeClass">
-            {{ String(stateSummary?.environment || 'demo').toUpperCase() }}
-          </span>
-          <span class="badge mono num">
-            {{ t('admin.agent.stripPositions') }} {{ stateSummary?.account?.positions_count ?? 0 }}
-          </span>
-        </div>
+    <Teleport defer to="#agent-toolbar">
+      <div class="ag-topbar" role="group" :aria-label="t('admin.agent.runtimeStripAria')">
+        <h1 class="text-sm truncate">{{ t('admin.agent.title') }}</h1>
+        <span class="badge mono shrink-0" :class="envBadgeClass">
+          {{ String(stateSummary?.environment || '—').toUpperCase() }}
+        </span>
       </div>
+    </Teleport>
 
-      <div class="ag-topbar-right">
-        <select
-          :value="selectedModelId"
-          :disabled="!auth.isSuperadmin || savingModel"
-          :aria-label="t('admin.agent.modelAria')"
-          class="field ag-model-select"
-          @change="updateAgentConfigPatch({ model_id: ($event.target as HTMLSelectElement).value })"
-        >
-          <option value="auto">
-            {{ t('admin.agent.modelAutoShort', undefined, { model: activeBrainLabel }) }}
-          </option>
-          <option v-for="m in availableModels" :key="m.id" :value="m.id">
-            {{ m.name }} ({{ m.provider_name || m.api_format }})
-          </option>
-        </select>
-
-        <select
-          v-if="auth.isSuperadmin"
-          :value="selectedFallbackModelId"
-          :disabled="savingModel"
-          :aria-label="t('admin.agent.fallbackModelAria')"
-          class="field ag-compact-select hidden lg:block"
-          @change="updateAgentConfigPatch({ fallback_model_id: ($event.target as HTMLSelectElement).value })"
-        >
-          <option value="">{{ t('admin.agent.fallbackNone') }}</option>
-          <option v-for="m in availableModels" :key="m.id" :value="m.id">
-            {{ t('admin.agent.fallbackPrefix') }}: {{ m.name }}
-          </option>
-        </select>
-
-        <select
-          :value="selectedEffort"
-          :disabled="!auth.isSuperadmin || savingModel"
-          :aria-label="t('admin.agent.effortAria')"
-          class="field ag-effort-select"
-          @change="updateAgentConfigPatch({ reasoning_effort: ($event.target as HTMLSelectElement).value })"
-        >
-          <option value="none">{{ t('admin.agent.effortNone') }}</option>
-          <option value="low">{{ t('admin.agent.effortLow') }}</option>
-          <option value="medium">{{ t('admin.agent.effortMedium') }}</option>
-          <option value="high">{{ t('admin.agent.effortHigh') }}</option>
-        </select>
-
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm"
-          :aria-label="t('admin.agent.prefsBtn')"
-          @click="showPrefsModal = true"
-        >
-          <Bookmark :size="14" />
-          <span class="hidden xl:inline">{{ t('admin.agent.prefsBtn') }}</span>
-        </button>
-
-        <button type="button" class="btn btn-primary btn-sm" @click="createSession">
-          <Plus :size="14" />
-          <span class="hidden sm:inline">{{ t('admin.agent.newSession') }}</span>
-        </button>
-
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm"
-          :aria-expanded="showSummaryPanel"
-          :aria-controls="showSummaryPanel ? 'ag-summary-panel' : undefined"
-          @click="showSummaryPanel = !showSummaryPanel"
-        >
-          <PanelRight :size="14" />
-          <span class="hidden md:inline">{{ t('admin.agent.sidebarSummaryToggle') }}</span>
-        </button>
+    <BaseDialog :open="showModelSettings" :title="t('admin.agent.modelLabel')" size="sm" @close="showModelSettings = false">
+      <div class="grid gap-4">
+        <label class="grid gap-1 text-xs">
+          <span>{{ t('admin.agent.modelAria') }}</span>
+          <select
+            :value="selectedModelId"
+            :disabled="!auth.isSuperadmin || savingModel"
+            :aria-label="t('admin.agent.modelAria')"
+            class="field w-full"
+            @change="updateAgentConfigPatch({ model_id: ($event.target as HTMLSelectElement).value })"
+          >
+            <option value="auto">
+              {{ t('admin.agent.modelAutoShort', undefined, { model: activeBrainLabel }) }}
+            </option>
+            <option v-for="m in availableModels" :key="m.id" :value="m.id">
+              {{ m.name }} ({{ m.provider_name || m.api_format }})
+            </option>
+          </select>
+        </label>
+        <label v-if="auth.isSuperadmin" class="grid gap-1 text-xs">
+          <span>{{ t('admin.agent.fallbackModelAria') }}</span>
+          <select
+            :value="selectedFallbackModelId"
+            :disabled="savingModel"
+            :aria-label="t('admin.agent.fallbackModelAria')"
+            class="field w-full"
+            @change="updateAgentConfigPatch({ fallback_model_id: ($event.target as HTMLSelectElement).value })"
+          >
+            <option value="">{{ t('admin.agent.fallbackNone') }}</option>
+            <option v-for="m in availableModels" :key="m.id" :value="m.id">
+              {{ t('admin.agent.fallbackPrefix') }}: {{ m.name }}
+            </option>
+          </select>
+        </label>
+        <label class="grid gap-1 text-xs">
+          <span>{{ t('admin.agent.effortAria') }}</span>
+          <select
+            :value="selectedEffort"
+            :disabled="!auth.isSuperadmin || savingModel"
+            :aria-label="t('admin.agent.effortAria')"
+            class="field w-full"
+            @change="updateAgentConfigPatch({ reasoning_effort: ($event.target as HTMLSelectElement).value })"
+          >
+            <option value="none">{{ t('admin.agent.effortNone') }}</option>
+            <option value="low">{{ t('admin.agent.effortLow') }}</option>
+            <option value="medium">{{ t('admin.agent.effortMedium') }}</option>
+            <option value="high">{{ t('admin.agent.effortHigh') }}</option>
+          </select>
+        </label>
       </div>
-    </header>
+    </BaseDialog>
 
     <div class="ag-workspace">
       <div v-if="showSessionsPanel" id="ag-sessions-panel" class="ag-left-slot">
@@ -1130,7 +1113,7 @@ onBeforeUnmount(() => {
         <div ref="chatScrollRef" class="ag-stream scroll-area" @scroll.passive="onStreamScroll">
           <div class="ag-stream-inner">
             <div v-if="!messages.length && !loading" class="ag-empty">
-              <span class="ag-empty-icon"><Bot :size="24" /></span>
+              <img src="/favicon.svg" alt="" class="size-10 mb-2" />
               <h2 class="ag-empty-title">{{ t('admin.agent.emptyWelcomeTitle') }}</h2>
               <p class="ag-empty-desc">{{ t('admin.agent.emptyWelcomeDesc') }}</p>
 
@@ -1157,16 +1140,21 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
+              <p class="ag-empty-desc mt-4">{{ t('nav.workspace.prepare') }}</p>
               <div class="ag-starters" role="group" :aria-label="t('admin.agent.startersLabel')">
                 <button
                   v-for="sp in STARTER_PROMPTS"
                   :key="sp.id"
                   type="button"
-                  class="btn btn-ghost btn-sm ag-starter-btn"
-                  @click="sendMessage(t(sp.key))"
+                  class="ag-starter-btn"
+                  @click="stagePrompt({ label: t(`nav.workspace.${sp.id}`), prompt: t(sp.key) })"
                 >
-                  <Sparkles :size="13" />
+                  <strong class="flex items-center gap-2 text-[var(--ink-strong)]">
+                    <component :is="taskIcons[sp.id]" :size="16" class="text-[var(--ds-color-brand)] shrink-0" aria-hidden="true" />
+                    {{ t(`nav.workspace.${sp.id}`) }}
+                  </strong>
                   <span>{{ t(sp.key) }}</span>
+                  <ArrowUpRight :size="15" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -1424,7 +1412,28 @@ onBeforeUnmount(() => {
               @keydown="onComposerKeydown"
             />
             <div class="ag-composer-actions">
-              <span class="ag-composer-hint">{{ t('admin.agent.composerShortcutSlashHint') }}</span>
+              <button type="button" class="btn btn-quiet btn-sm min-w-0"
+                :title="t('admin.agent.modelLabel')" @click="showModelSettings = true">
+                <span class="truncate">{{ t('admin.agent.modelLabel') }}</span>
+                <ChevronDown :size="14" />
+              </button>
+              <button type="button" class="btn btn-quiet btn-icon shrink-0" :aria-label="t('admin.agent.prefsBtn')"
+                :title="t('admin.agent.prefsBtn')" @click="showPrefsModal = true">
+                <Bookmark :size="15" />
+              </button>
+              <button type="button" class="btn btn-quiet btn-sm"
+                :aria-expanded="showSessionsPanel"
+                :aria-controls="showSessionsPanel ? 'ag-sessions-panel' : undefined"
+                @click="showSessionsPanel = !showSessionsPanel">
+                {{ t('admin.agent.sidebarSessionsToggle') }}
+              </button>
+              <button type="button" class="btn btn-quiet btn-sm"
+                :aria-expanded="showSummaryPanel"
+                :aria-controls="showSummaryPanel ? 'ag-summary-panel' : undefined"
+                @click="showSummaryPanel = !showSummaryPanel">
+                {{ t('admin.agent.sidebarSummaryToggle') }}
+              </button>
+              <span class="flex-1" aria-hidden="true" />
               <button
                 v-if="streaming"
                 type="button"
@@ -1491,43 +1500,10 @@ onBeforeUnmount(() => {
 .ag-topbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--ds-space-2);
-  padding: var(--sp-3) var(--ds-space-4);
-  min-height: 44px;
-  border-bottom: 1px solid var(--ds-color-border-subtle);
-  background-color: var(--ds-color-bg-surface-1);
-  flex-wrap: wrap;
 }
-.ag-topbar-left,
-.ag-strip-metrics,
-.ag-topbar-right {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  flex-wrap: wrap;
-}
-.ag-model-select {
-  min-width: 150px;
-  max-width: 210px;
-  height: var(--h-sm);
-  font-size: var(--text-4xs);
-}
-.ag-compact-select {
-  max-width: 165px;
-  height: var(--h-sm);
-  font-size: var(--text-4xs);
-}
-.ag-effort-select {
-  width: 96px;
-  height: var(--h-sm);
-  font-size: var(--text-4xs);
-}
-.ag-model-select:disabled,
-.ag-compact-select:disabled,
-.ag-effort-select:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+@media (max-width: 639px) {
+  .ag-topbar { gap: var(--sp-1); }
 }
 .ag-workspace {
   flex: 1;
@@ -1576,32 +1552,24 @@ onBeforeUnmount(() => {
   padding: var(--ds-space-4) var(--ds-space-4) var(--ds-space-3);
 }
 .ag-stream-inner {
-  max-width: 860px;
+  max-width: 760px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-4);
 }
 .ag-empty {
-  margin: var(--ds-space-4) auto;
+  width: min(100%, 760px);
+  margin: var(--ds-space-6) auto;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  text-align: center;
+  align-items: flex-start;
   gap: var(--ds-space-2);
-}
-.ag-empty-icon {
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-card);
-  background-color: var(--astra-brand-bg);
-  color: var(--ds-color-brand);
 }
 .ag-empty-title {
   margin: 0;
-  font-size: var(--text-lg);
+  letter-spacing: var(--track-display);
+  font-size: clamp(22px, 2vw, 30px);
   font-weight: 600;
   color: var(--ds-color-text-primary);
 }
@@ -1657,15 +1625,41 @@ onBeforeUnmount(() => {
   line-height: 1.45;
 }
 .ag-starters {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--ds-space-2);
-  margin-top: var(--ds-space-2);
+  width: 100%;
+  display: grid;
+  gap: var(--ds-space-1);
 }
 .ag-starter-btn {
-  max-width: 100%;
+  border-radius: var(--r-card);
+  background: var(--surface-2);
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(132px, 25%) 1fr auto;
+  align-items: center;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+  line-height: var(--leading-dense);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
   text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.ag-starter-btn > svg {
+  transition: transform var(--dur-base) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.ag-starter-btn:hover { background: var(--surface-3); }
+.ag-starter-btn:hover > svg { color: var(--ds-color-brand); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .ag-starter-btn:hover > svg { transform: translate(2px, -2px); }
+}
+@media (max-width: 639px) {
+  .ag-empty { margin-top: 0; }
+  .ag-stream { padding: var(--ds-space-3); }
+  .ag-starter-btn { padding: var(--ds-space-3); grid-template-columns: 1fr auto; gap: var(--ds-space-1); }
+  .ag-starter-btn > span { grid-row: 2; padding-left: var(--ds-space-5); }
+  .ag-starter-btn > svg { grid-area: 1 / 2; }
 }
 .ag-msg {
   display: flex;
@@ -1794,7 +1788,8 @@ onBeforeUnmount(() => {
 }
 .ag-msg-text {
   font-size: var(--text-base);
-  line-height: 1.6;
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
   color: var(--ds-color-text-primary);
   white-space: pre-wrap;
 }
@@ -1940,12 +1935,12 @@ onBeforeUnmount(() => {
   gap: var(--sp-2);
 }
 .ag-slash-wrap {
-  max-width: 860px;
+  max-width: 760px;
   width: 100%;
   margin: 0 auto;
 }
 .ag-composer {
-  max-width: 860px;
+  max-width: 760px;
   width: 100%;
   margin: 0 auto;
   display: flex;
@@ -1960,10 +1955,12 @@ onBeforeUnmount(() => {
 .ag-composer.is-staged {
   border-color: var(--accent-line);
 }
+.ag-composer:focus-within,
 .ag-composer.is-highlighted {
   border-color: var(--ds-color-brand);
 }
 .ag-staged-bar {
+  animation: astra-enter var(--dur-base) var(--ease-out);
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
@@ -2017,14 +2014,13 @@ onBeforeUnmount(() => {
 .ag-composer-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
   padding-top: var(--sp-2);
-  border-top: 1px solid var(--ds-color-border-subtle);
 }
-.ag-composer-hint {
-  font-size: var(--text-4xs);
-  color: var(--ds-color-text-placeholder);
+.ag-composer-actions button[aria-expanded="true"] {
+  color: var(--ink-strong);
+  background: var(--surface-2);
 }
 @media (max-width: 1120px) {
   .ag-workspace {
@@ -2032,10 +2028,15 @@ onBeforeUnmount(() => {
     overflow: auto;
   }
   .ag-main-stage {
-    min-height: 460px;
+    flex: 1 0 100%;
+    min-height: 360px;
   }
   .ag-msg.is-user {
     max-width: 96%;
   }
+}
+@media (max-width: 639px) {
+  .ag-composer-deck { padding: 0 var(--ds-space-3) max(var(--ds-space-3), env(safe-area-inset-bottom)); }
+  .ag-composer-actions .btn { padding-inline: var(--ds-space-1); }
 }
 </style>

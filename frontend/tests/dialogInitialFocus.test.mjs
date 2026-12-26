@@ -100,14 +100,22 @@ test('所有确认短语/凭证类弹窗必须声明 initial-focus', () => {
 });
 
 test('initial-focus 是显式例外，不得大面积铺开', () => {
-  let declared = 0;
+  const declared = [];
   for (const file of vueFiles(SRC)) {
     const text = readFileSync(file, 'utf8');
     for (const m of text.matchAll(/<BaseDialog\b([^>]*?)>/g)) {
-      if (/initial-focus=/.test(m[1])) declared += 1;
+      if (/initial-focus=/.test(m[1])) {
+        const selector = m[1].match(/initial-focus="([^"]+)"/)?.[1];
+        declared.push(path.relative(SRC, file).split(path.sep).join('/') + '#' + selector);
+      }
     }
   }
-  assert.equal(declared, 3, `initial-focus 使用处应为 3（实测 ${declared}）；若确需增减请同步复核本条与上一条`);
+  assert.deepEqual(declared.sort(), [
+    'components/base/ConfirmHost.vue#input',
+    'components/base/WorkspaceSearch.vue#input',
+    'views/admin/AboutPage.vue#.ab-confirm-input',
+    'views/admin/security/SecurityEmergencyTab.vue#input',
+  ]);
 });
 
 test('闸自检：能准确拦截漏声明 initial-focus 的确认弹窗', () => {

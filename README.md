@@ -4,7 +4,7 @@
 
 **Self-hosted OKX USDT-M perpetuals AI quant decision & execution terminal**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.3_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version-v1.5.0](https://img.shields.io/badge/Version-v1.5.0_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![Exchange](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
@@ -27,7 +27,7 @@
 **AstraQuant** is a self-hosted algorithmic trading and operations system built natively for **OKX USDT-Margined Perpetuals (OKX V5 API)**. It pairs deterministic Python microstructure analysis and 62 fail-closed risk guardrails with V3 multi-playbook routing and optional LLM reasoning—backed by a read-only public workstation and a governed admin control plane.
 
 - **Public Workstation (`/`)**: Real-time equity & margin telemetry, interactive candlestick chart with Entry / SL / two-leg TP1 & TP2 overlays, AI decision timeline with Chain-of-Thought inspection, closed-loop strategy review, macro news stream, and full net-PnL trade ledger.
-- **Admin Control Plane (`/admin/*`)**: Unified **AI Assistant** (`/admin/agent`) with read-only diagnostics, end-to-end trace attribution, structured Key-Value Diff proposals, pre-apply policy snapshots, and 1-click rollback, paired with a 6-tab **Strategy Config** (`/admin/strategy`) managing the Strategy Workbench, 62 risk guardrails, order routing, model council, modular prompts, experience rules, and trading windows.
+- **Admin Control Plane (`/admin/*`)**: Unified **AI Assistant** (`/admin/agent`) with read-only diagnostics, end-to-end trace attribution, structured Key-Value Diff proposals, pre-apply policy snapshots, and 1-click rollback, paired with an 8-tab **Strategy Config** (`/admin/strategy`) managing the Strategy Workbench, Factor Library, Strategy Plaza, 62 risk guardrails, order routing, model council, modular prompts, experience rules, and trading windows.
 
 ---
 
@@ -57,7 +57,7 @@ Closed-Loop Control Plane (/admin/agent · /admin/strategy · /review)
 ### Core Capabilities
 
 1. **Conversational AI Assistant (`/admin/agent`)**: Inspects live positions, 48-cycle order-funnel drop-offs, risk conflicts, end-to-end decision traces, and runtime logs via read-only tools. Every configuration change is staged as a **Key-Value Diff Proposal** with an automatic **Pre-Apply Policy Snapshot** and **1-Click Rollback**.
-2. **6-Tab Strategy Config (`/admin/strategy`)**:
+2. **8-Tab Strategy Config (`/admin/strategy`)**:
    - **Strategy Workbench**: New drafts default to `candidate_portfolio_v3`. Upgraded instances retain the `llm_portfolio_v2` dual-track strategy after reconciliation. Deterministic `quant_pure` is optional. The repository ships no seeded `strategy_versions.json`. Includes Playbook lifecycle scorecards and promotion gates, Opportunity Funnel analytics, versioned drafts/releases with Unified Diff, point-in-time portfolio replays (local historical candles/mark/funding/OI with 1m intrabar SL/TP disambiguation and trace-calibrated costs), anti-overfitting evaluation (Deflated Sharpe, CSCV PBO, weekly block bootstrap 95% CI, regime × symbol × session attribution), deterministic golden stress tests, real-time **Shadow Runner**, and daily live-vs-replay parity audits.
    - **Risk & Orders**: Risk presets (`conservative`, `balanced`, `aggressive`), `limit` / `market` / `smart` hybrid routing, **Scale-Out (TP1/TP2 + breakeven SL)** toggle, correlation-adjusted open risk caps, and 62 validated physical risk gates.
    - **Model Council**: Optional multi-seat deliberation (`Macro`, `Tech`, `Risk`, `CIO`) with per-seat model binding, reasoning effort controls, cycle budget guardrails, and automatic fallback to the primary model.
@@ -138,7 +138,7 @@ To deploy and run AstraQuant on your own machine or server:
 
 | Requirement | Details (aligned with current codebase & `setup_wizard.py`) |
 |---|---|
-| Release version | GA track `v1.1.3`; fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
+| Release version | [1.5.0 · Features and upgrade notes](backend/docs/INSIGHTS.md). For stable installs, fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
 | Runtime | **Docker + Docker Compose** (image bundles Node 26 + Python 3.14), plus host **Python 3** to run the setup wizard |
 | Admin password | `ASTRA_ADMIN_TOKEN` (12–128 chars containing letters and digits; leave blank in the wizard to auto-generate a 24-char password) |
 | LLM credentials | OpenAI-compatible `LLM_API_KEY` (wizard presets: DeepSeek / OpenRouter / OpenAI / SiliconFlow / Custom Base URL; optional during wizard, can be configured later at `/admin/llm`) |
@@ -147,8 +147,8 @@ To deploy and run AstraQuant on your own machine or server:
 #### Setup & Startup
 
 ```bash
-TAG=v1.1.3
-COMMIT=<full_commit_from_manifest>
+TAG='tag_from_manifest'
+COMMIT='full_commit_from_manifest'
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 

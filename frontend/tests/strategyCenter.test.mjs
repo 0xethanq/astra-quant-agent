@@ -19,6 +19,8 @@ function walkVue(dir, out = []) {
 
 const STRATEGY_FILES = [
   'views/admin/StrategyCenterPage.vue',
+  'views/admin/strategy/StrategyFactorsTab.vue',
+  'views/admin/strategy/StrategyPlazaTab.vue',
   'views/admin/strategy/StrategyRiskTab.vue',
   'views/admin/strategy/StrategyCouncilTab.vue',
   'views/admin/strategy/StrategyPromptTab.vue',
@@ -33,18 +35,18 @@ function stripComments(text) {
     .replace(/(?<!:)\/\/[^\n]*/g, '');
 }
 
-test('router 与 nav 已注册 /admin/strategy 及 5 个标签页', () => {
+test('router 与 nav 已注册 /admin/strategy 及 7 个标签页', () => {
   const router = readFileSync(path.join(SRC, 'router', 'admin.ts'), 'utf8');
   const nav = readFileSync(path.join(SRC, 'config', 'nav.ts'), 'utf8');
   assert.match(router, /path:\s*['"]strategy['"]/);
   assert.match(router, /name:\s*['"]admin-strategy['"]/);
-  for (const tab of ['risk', 'council', 'prompt', 'evolution', 'schedule']) {
+  for (const tab of ['factors', 'plaza', 'risk', 'council', 'prompt', 'evolution', 'schedule']) {
     assert.match(router, new RegExp(`path:\\s*['"]strategy/${tab}['"]`), `router/admin.ts 缺少 /admin/strategy/${tab}`);
   }
   assert.match(nav, /path:\s*['"]\/admin\/strategy['"]/);
 
   const page = readFileSync(path.join(SRC, 'views/admin/StrategyCenterPage.vue'), 'utf8');
-  for (const tab of ['risk', 'council', 'prompt', 'evolution', 'schedule']) {
+  for (const tab of ['factors', 'plaza', 'risk', 'council', 'prompt', 'evolution', 'schedule']) {
     assert.ok(page.includes(`'${tab}'`), `StrategyCenterPage 缺少 ${tab} tab 定义`);
   }
 });

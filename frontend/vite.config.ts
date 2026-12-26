@@ -78,7 +78,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
-    cssCodeSplit: false,
+    cssCodeSplit: true,
     chunkSizeWarningLimit: 1000,
     // 构建前清空 dist，避免残留历史哈希构建产物
     emptyOutDir: true,

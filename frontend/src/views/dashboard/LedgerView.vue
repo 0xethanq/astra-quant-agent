@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ReportPanel from '../admin/insights/ReportPanel.vue'
+import { useAuthStore } from '../../stores/auth'
+const ledgerAuth = useAuthStore()
 /**
  * LedgerView.vue · AstraQuant 交易台账与订单生命周期中枢
  * 包含：汇总指标 HUD、多维实时筛选工具栏、高密度等宽订单流表格、生命周期穿透抽屉与底层巡检日志
@@ -233,11 +236,12 @@ const snapshotAudit = computed(() => {
 </script>
 
 <template>
-  <div class="w-full">
+  <div class="w-full desk-page">
     <!-- 无边框舒展页头 -->
-    <div class="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <ReportPanel v-if="ledgerAuth.isAuthenticated" mode="orders" />
+    <div class="desk-heading flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="flex items-baseline gap-3 flex-wrap">
-        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
+        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
           {{ t('dash.ledger.title') }}
         </h1>
         <span v-if="snapshot" class="text-3xs font-mono text-[var(--ink-3)]">
@@ -269,7 +273,7 @@ const snapshotAudit = computed(() => {
       </div>
     </div>
 
-    <div class="mb-4 flex flex-wrap items-center gap-3 text-xs" role="status" aria-live="polite">
+    <div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ink-2)]" role="status" aria-live="polite">
       <span v-if="loadingFull">{{ t('dash.shell.gateLoading') }}</span>
       <span v-if="failed" class="text-[var(--warn)]">{{ t(snapshot ? 'dash.ledger.stale' : 'dash.ledger.loadFailed') }}</span>
       <span v-else-if="cached">{{ t('dash.ledger.cached') }}</span>
@@ -278,7 +282,7 @@ const snapshotAudit = computed(() => {
         <span v-if="snapshot.health !== 'ok'" class="text-[var(--warn)]">{{ t('dash.ledger.healthWarning') }} · {{ t(`dash.ledger.health.${snapshot.health}`) }}</span>
         <span v-if="snapshot.unlabeled">{{ t('dash.ledger.unlabeled', undefined, { n: snapshot.unlabeled }) }}</span>
       </template>
-      <button class="btn btn-ghost btn-sm" type="button" :disabled="loadingFull" @click="refresh">{{ t('dash.shell.gateRetry') }}</button>
+      <button class="btn btn-ghost btn-sm" type="button" :disabled="loadingFull" @click="refresh">{{ t(failed ? 'dash.shell.gateRetry' : 'common.refresh') }}</button>
     </div>
     <template v-if="snapshot && summary">
       <details v-if="review" class="card mb-4 p-4 overflow-x-auto">
@@ -341,7 +345,7 @@ const snapshotAudit = computed(() => {
       </div>
 
       <!-- 开放式无边框 6 指标 HUD（保持 BaseStat delta-tone 契约） -->
-      <div class="mb-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-8 gap-y-4">
+      <div class="mb-6 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-x-4 gap-y-4">
         <BaseStat :bare="true" :label="t('dash.ledger.summary.total')" :value="fmtNum(summary.closed_count, 0)" />
         <BaseStat
           :bare="true"
@@ -391,7 +395,7 @@ const snapshotAudit = computed(() => {
       <div class="dsh-card overflow-hidden">
         <!-- 筛选栏 -->
         <header :inert="loadingFull" class="dsh-card-header flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="ledger-filters flex flex-wrap items-center gap-2">
             <BaseSegmented
               v-model="fStatus"
               :label="t('dash.ledger.col.status')"
@@ -422,11 +426,11 @@ const snapshotAudit = computed(() => {
             />
           </div>
 
-          <div class="flex flex-wrap items-center gap-2 ms-auto">
+          <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ms-auto">
             <select
               v-model="fMode"
               :aria-label="t('dash.ledger.filters.mode')" 
-              class="h-8 rounded border border-[var(--line-1)] px-2.5 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
+              class="min-w-0 max-w-full h-9 rounded border border-[var(--line-1)] px-2.5 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
               style="background-color: var(--surface-2); color: var(--ink-1)"
             >
               <option v-for="mo in modeOptions" :key="mo.value" :value="mo.value">{{ mo.label }}</option>
@@ -435,7 +439,7 @@ const snapshotAudit = computed(() => {
             <select
               v-model="fInst"
               :aria-label="t('dash.ledger.filters.symbol')" 
-              class="h-8 rounded border border-[var(--line-1)] px-2.5 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
+              class="min-w-0 max-w-full h-9 rounded border border-[var(--line-1)] px-2.5 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
               style="background-color: var(--surface-2); color: var(--ink-1)"
             >
               <option v-for="o in instOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
@@ -593,3 +597,13 @@ const snapshotAudit = computed(() => {
     </template>
   </div>
 </template>
+
+<style scoped>
+.ledger-filters { max-width: 100%; }
+.ledger-filters :deep(.seg) { max-width: 100%; overflow-x: auto; }
+@media (max-width: 639px) {
+  .ledger-filters { width: 100%; }
+  .ledger-filters :deep(.seg) { width: 100%; }
+  .ledger-filters :deep(.seg-tab) { flex: 1 0 auto; min-height: 34px; }
+}
+</style>

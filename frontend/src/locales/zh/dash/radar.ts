@@ -1,10 +1,10 @@
 /** AI 决策记录文案（中文） */
 export const zhRadar = {
   title: 'AI 决策',
-  desc: '按周期查看市场分析、模型建议与最终决策',
+  desc: '选择决策周期，查看市场分析、模型建议和最终决策。',
   cycles: '近 {n} 个周期',
   cycleCount: '{n} 条',
-  empty: '暂无决策记录，等待下一个周期',
+  empty: '暂无决策记录，请等待下一个决策周期。',
   current: '本周期',
   col: {
     time: '时间',

@@ -4,19 +4,19 @@
  */
 import type { Component } from 'vue';
 import {
-  LayoutDashboard,
-  BrainCircuit,
-  Newspaper,
-  Dna,
-  ReceiptText,
-  Bot,
-  SlidersHorizontal,
-  Terminal,
-  KeyRound,
-  Cpu,
-  BellRing,
-  DatabaseBackup,
-} from 'lucide-vue-next';
+  TradingDesk,
+  SignalDecision,
+  MarketWire,
+  StrategyReplay,
+  TradeLedger,
+  Assistant,
+  Strategy,
+  LogStream,
+  Account,
+  Models,
+  Alerts,
+  System,
+} from '../components/base/navigationIcons';
 
 export interface NavItem {
   /** 内部 tab/路由标识（不随文案变化） */
@@ -31,11 +31,11 @@ export interface NavItem {
 }
 
 export const publicTabs: NavItem[] = [
-  { key: 'home', labelKey: 'nav.tabs.home', path: '/', icon: LayoutDashboard, alias: 'matrix trading home 实盘' },
-  { key: 'decisions', labelKey: 'nav.tabs.decisions', path: '/decisions', icon: BrainCircuit, alias: 'radar factors decisions ai 推演' },
-  { key: 'news', labelKey: 'nav.tabs.news', path: '/news', icon: Newspaper, alias: 'news sentiment 舆情' },
-  { key: 'review', labelKey: 'nav.tabs.review', path: '/review', icon: Dna, alias: 'lab evolution review 进化 复盘' },
-  { key: 'ledger', labelKey: 'nav.tabs.ledger', path: '/ledger', icon: ReceiptText, alias: 'ledger history 台账' },
+  { key: 'home', labelKey: 'nav.tabs.home', path: '/', icon: TradingDesk, alias: 'matrix trading home 实盘' },
+  { key: 'decisions', labelKey: 'nav.tabs.decisions', path: '/decisions', icon: SignalDecision, alias: 'radar factors decisions ai 推演' },
+  { key: 'news', labelKey: 'nav.tabs.news', path: '/news', icon: MarketWire, alias: 'news sentiment 舆情' },
+  { key: 'review', labelKey: 'nav.tabs.review', path: '/review', icon: StrategyReplay, alias: 'lab evolution review 进化 复盘' },
+  { key: 'ledger', labelKey: 'nav.tabs.ledger', path: '/ledger', icon: TradeLedger, alias: 'ledger history 台账' },
 ];
 
 /** 后台侧栏导航分组（项数需与顶级命名路由双向一致） */
@@ -48,7 +48,7 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         key: 'admin-agent',
         labelKey: 'nav.admin.agent',
         path: '/admin/agent',
-        icon: Bot,
+        icon: Assistant,
         alias: 'agent copilot overview risk prompt council evolution gateway 指挥台 总览 风控 提示词 委员会 自进化 网关',
         component: 'AgentConsolePage',
       },
@@ -56,15 +56,15 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         key: 'admin-strategy',
         labelKey: 'nav.admin.strategy',
         path: '/admin/strategy',
-        icon: SlidersHorizontal,
-        alias: 'strategy risk council prompt evolution schedule pause jobs 策略 风控 投委会 提示词 自进化 时段 暂停 定时任务',
+        icon: Strategy,
+        alias: 'strategy factors plaza risk council prompt evolution schedule pause jobs 策略 因子库 策略广场 风控 投委会 提示词 自进化 时段 暂停 定时任务',
         component: 'StrategyCenterPage',
       },
       {
         key: 'admin-logs',
         labelKey: 'nav.admin.logs',
         path: '/admin/logs',
-        icon: Terminal,
+        icon: LogStream,
         alias: 'decisions logs errors audit 系统日志 运行日志 报错 异常 决策 审计 流水',
         component: 'DecisionsPage',
       },
@@ -78,7 +78,7 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         key: 'admin-account',
         labelKey: 'nav.admin.account',
         path: '/admin/account',
-        icon: KeyRound,
+        icon: Account,
         alias: 'account security okx symbols capital emergency 账户 应急 平仓 标的池 接入 本金',
         component: 'SecurityPage',
       },
@@ -86,7 +86,7 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         key: 'admin-llm',
         labelKey: 'nav.admin.llm',
         path: '/admin/llm',
-        icon: Cpu,
+        icon: Models,
         alias: 'llm provider model 模型 供应商',
         component: 'LlmPage',
       },
@@ -94,7 +94,7 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         key: 'admin-notify',
         labelKey: 'nav.admin.notify',
         path: '/admin/notify',
-        icon: BellRing,
+        icon: Alerts,
         alias: 'notify qq telegram 通知 channel plugin 渠道',
         component: 'NotifyPage',
       },
@@ -102,7 +102,7 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         key: 'admin-system',
         labelKey: 'nav.admin.system',
         path: '/admin/system',
-        icon: DatabaseBackup,
+        icon: System,
         alias: 'system backup restore 备份 adminsys accounts 账号 改密 policy snapshot 回滚 version update 版本 更新 关于',
         component: 'BackupPage',
       },

@@ -3,17 +3,17 @@ export const zhEvolution = {
   title: '策略复盘',
   desc: '定期复盘平仓记录并更新经验规则',
   hud: {
-    at: '最近复盘',
-    sample: '复盘样本',
+    at: '上次复盘',
+    sample: '样本笔数',
     winRate: '综合胜率',
     pf: '利润因子',
     status: '复盘状态',
     sampleN: '{n} 笔平仓',
     statuses: {
       CHANGED: '已更新规则',
-      NO_CHANGE: '无变更',
+      NO_CHANGE: '规则未变',
       RUNNING: '复盘中',
-      FAILED: '失败',
+      FAILED: '复盘失败',
     },
     empty: '暂无复盘记录',
   },
@@ -23,7 +23,7 @@ export const zhEvolution = {
   },
   insights: {
     title: '交易归因',
-    desc: '平仓样本复盘分析',
+    desc: '分析已平仓交易的盈亏来源',
     empty: '暂无归因分析',
   },
   actions: {
@@ -32,8 +32,8 @@ export const zhEvolution = {
   },
   memory: {
     title: '经验规则',
-    desc: '按半衰期自动衰减的交易规则',
-    empty: '暂无规则',
+    desc: '规则权重按设定的半衰期逐步降低。',
+    empty: '暂无经验规则',
     halfLife: '半衰期 {n} 天',
     remaining: '剩余 {n}%',
     weight: '权重',

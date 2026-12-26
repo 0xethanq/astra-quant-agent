@@ -5,7 +5,7 @@
  */
 import ShareLink from '../../components/base/ShareLink.vue';
 import { useRoute } from 'vue-router';
-import { nextTick, computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
+import { nextTick, computed, onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue';
 import {
   ExternalLink,
   ShieldAlert,
@@ -211,7 +211,8 @@ const eventSources = ref<NewsSourceHealth[]>([]);
 const eventWakeupEnabled = ref(false);
 const xStreamConfigured = ref(false);
 const expandedEventIds = ref<Record<string, boolean>>({});
-const isActive = ref(true);
+let isActive = false;
+let pendingEvents: AbortController | null = null;
 const eventsDegraded = ref(false);
 const eventsLoadError = ref(false);
 
@@ -227,66 +228,83 @@ function safeHttpUrl(raw?: string): string {
 }
 
 async function loadStructuredEvents() {
-  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ac ? setTimeout(() => ac.abort(), 10000) : null;
+  if (!isActive || pendingEvents) return;
+  const ac = new AbortController();
+  pendingEvents = ac;
+  const timer = setTimeout(() => ac.abort(), 10000);
   try {
     const resp = await fetch(`/api/v1/news/events?window=${eventWindow.value}&limit=12`, {
-      ...(ac ? { signal: ac.signal } : {}),
+      signal: ac.signal,
     });
-    if (!resp.ok) {
-      eventsLoadError.value = true;
-      return;
-    }
+    if (!resp.ok) throw new Error(String(resp.status));
     const body = await resp.json();
+    if (pendingEvents !== ac) return;
     eventClusters.value = Array.isArray(body?.events) ? body.events : [];
-    const shared = eventClusters.value.find(ev => ev.event_id === sharedEvent);
-    if (shared) {
-      sharedEvent = null;
-      expandedEventIds.value[shared.event_id] = true;
-      await nextTick();
-      document.getElementById('event-' + shared.event_id)?.scrollIntoView({ block: 'center' });
-    }
     eventSources.value = Array.isArray(body?.sources) ? body.sources : [];
     eventWakeupEnabled.value = Boolean(body?.wakeup_enabled);
     xStreamConfigured.value = Boolean(body?.x_stream_configured);
     eventsDegraded.value = Boolean(body?.degraded);
     eventsLoadError.value = false;
+    const shared = eventClusters.value.find(ev => ev.event_id === sharedEvent);
+    if (shared) {
+      sharedEvent = null;
+      expandedEventIds.value[shared.event_id] = true;
+      await nextTick();
+      if (pendingEvents === ac) {
+        document.getElementById('event-' + shared.event_id)?.scrollIntoView({ block: 'center' });
+      }
+    }
   } catch {
-    eventsLoadError.value = true;
+    if (pendingEvents === ac) eventsLoadError.value = true;
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
+    if (pendingEvents === ac) pendingEvents = null;
   }
 }
 
-onMounted(() => {
-  isActive.value = true;
+function cancelEvents() {
+  pendingEvents?.abort();
+  pendingEvents = null;
+}
+
+function syncNewsLink() {
+  if (!isActive || route.name !== 'dashboard-news') return;
+  sharedEvent = route.query.event;
+  const window = route.query.window;
+  if (window === '7d' || window === '24h') eventWindow.value = window;
   void loadStructuredEvents();
-});
+}
 
 onActivated(() => {
-  isActive.value = true;
-  void loadStructuredEvents();
+  isActive = true;
+  syncNewsLink();
 });
 
 onDeactivated(() => {
-  isActive.value = false;
+  isActive = false;
+  cancelEvents();
 });
+onBeforeUnmount(cancelEvents);
 
 watch(eventWindow, () => {
+  cancelEvents();
+  eventClusters.value = [];
+  eventSources.value = [];
+  expandedEventIds.value = {};
+  eventsDegraded.value = false;
+  eventsLoadError.value = false;
   void loadStructuredEvents();
-});
+}, { flush: 'sync' });
 
-watch(() => store.lastUpdated, () => {
-  if (!isActive.value) return;
-  void loadStructuredEvents();
-});
+watch(() => route.fullPath, syncNewsLink);
+watch(() => store.lastUpdated, loadStructuredEvents);
 
 const sourceHealthRows = computed<NewsSourceHealth[]>(() => {
   const byName = new Map(eventSources.value.map((row) => [row.source, row]));
   const rows: NewsSourceHealth[] = [
     byName.get('news_feeds') || { source: 'news_feeds', status: 'empty' },
     byName.get('x') || { source: 'x', status: xStreamConfigured.value ? 'disconnected' : 'unconfigured' },
-    byName.get('bitcoin_mainnet') || { source: 'bitcoin_mainnet', status: 'available' },
+    byName.get('bitcoin_mainnet') || { source: 'bitcoin_mainnet', status: 'empty' },
   ];
   return rows;
 });
@@ -323,11 +341,11 @@ function labelOrRaw(prefix: string, key: string): string {
 </script>
 
 <template>
-  <div class="w-full">
+  <div class="w-full desk-page">
     <!-- 无边框舒展页头 -->
-    <div class="mb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+    <div class="desk-heading flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
       <div class="flex items-center gap-3 flex-wrap min-w-0">
-        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ink-strong)] whitespace-nowrap shrink-0">
+        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-strong)] whitespace-nowrap shrink-0">
           {{ t('dash.news.title') }}
         </h1>
         <span class="text-3xs font-mono text-[var(--ink-3)] whitespace-nowrap shrink-0">
@@ -350,7 +368,7 @@ function labelOrRaw(prefix: string, key: string): string {
         </span>
         <span
           v-if="!isSourceActive && sourceReason"
-          class="text-3xs whitespace-nowrap shrink-0"
+          class="text-3xs max-w-full min-w-0 [overflow-wrap:anywhere]"
           style="color: var(--warn)"
           data-test="news-source-reason"
         >
@@ -364,7 +382,7 @@ function labelOrRaw(prefix: string, key: string): string {
     </div>
 
     <DataGate>
-      <div class="space-y-6">
+      <div class="space-y-4">
         <!-- 黑天鹅重大熔断预警带 -->
         <div
           v-if="isCbActive"
@@ -486,7 +504,7 @@ function labelOrRaw(prefix: string, key: string): string {
 
         <!-- 结构化事件与多源证据链 -->
         <div class="dsh-card overflow-hidden">
-          <header class="dsh-card-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <header class="dsh-card-header flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3">
             <div class="space-y-1 min-w-0">
               <div class="flex items-center gap-2 flex-wrap">
                 <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] flex items-center gap-1.5">
@@ -500,7 +518,7 @@ function labelOrRaw(prefix: string, key: string): string {
               <p class="text-3xs text-[var(--ink-3)]">{{ t('dash.news.events.desc') }}</p>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <div class="flex max-w-full flex-wrap items-center gap-2">
               <div class="flex flex-wrap items-center gap-1.5">
                 <span
                   v-for="src in sourceHealthRows"
@@ -541,7 +559,7 @@ function labelOrRaw(prefix: string, key: string): string {
           <p
             v-if="eventsLoadError || eventsDegraded"
             role="status"
-            class="px-5 sm:px-6 py-2 text-3xs font-mono text-[var(--warn)] bg-[var(--warn-bg)]"
+            class="px-4 sm:px-6 py-2 text-3xs font-mono text-[var(--warn)] bg-[var(--warn-bg)]"
           >
             {{ eventsLoadError ? t('dash.news.events.loadFailed') : t('dash.news.events.degradedHint') }}
           </p>
@@ -549,7 +567,7 @@ function labelOrRaw(prefix: string, key: string): string {
           <BaseEmpty v-if="!filteredEvents.length" class="py-8" :text="t('dash.news.events.empty')" />
 
           <div v-else class="divide-y" style="border-color: var(--line-1)">
-            <div v-for="ev in filteredEvents" :key="ev.evidence_ref" :id="'event-' + ev.event_id" class="px-5 sm:px-6 py-4 space-y-2">
+            <div v-for="ev in filteredEvents" :key="ev.evidence_ref" :id="'event-' + ev.event_id" class="px-4 sm:px-6 py-4 space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="font-mono text-xs font-semibold text-[var(--ink-strong)]">
@@ -621,8 +639,8 @@ function labelOrRaw(prefix: string, key: string): string {
         </div>
 
         <!-- 舆情快讯流 -->
-        <div class="dsh-card overflow-hidden min-h-[480px] flex flex-col">
-          <header class="dsh-card-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 min-w-0">
+        <div class="dsh-card overflow-hidden flex flex-col">
+          <header class="dsh-card-header flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
             <div class="w-full sm:w-auto min-w-0 max-w-full overflow-x-auto scrollbar-none -mx-1 px-1 py-0.5" style="-webkit-overflow-scrolling: touch;">
               <div class="seg inline-flex shrink-0 whitespace-nowrap" role="tablist" :aria-label="t('dash.news.feed.source')">
                 <button
@@ -643,7 +661,7 @@ function labelOrRaw(prefix: string, key: string): string {
             </div>
 
             <div class="flex items-center gap-2.5 justify-between sm:justify-end min-w-0 w-full sm:w-auto">
-              <div class="relative flex items-center flex-1 sm:w-60">
+              <div class="relative flex min-w-0 items-center flex-1 sm:w-60">
                 <Search class="absolute left-2.5 h-3.5 w-3.5 text-[var(--ink-3)] pointer-events-none shrink-0" aria-hidden="true" />
                 <input
                   v-model="searchQuery"
@@ -677,7 +695,7 @@ function labelOrRaw(prefix: string, key: string): string {
           <article
             v-for="item in filteredNews"
             :key="item.id || item.title"
-            class="px-5 sm:px-6 py-5 transition-colors hover:bg-[var(--surface-2)]/50 flex flex-col gap-2.5 border-l-2"
+            class="px-4 sm:px-6 py-5 transition-colors hover:bg-[var(--surface-2)]/50 flex flex-col gap-2.5 border-l-2"
             :class="item.importance === 'high' ? 'border-l-[var(--down)] bg-[var(--down-bg)]/10' : 'border-l-transparent hover:border-l-[var(--accent)]'"
           >
             <div class="flex flex-wrap items-center justify-between gap-2">

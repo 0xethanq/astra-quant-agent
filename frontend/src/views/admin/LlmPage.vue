@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DecisionLab from './insights/DecisionLab.vue'
 import { provide } from 'vue';
 import { useLlmConfig } from '../../composables/useLlmConfig';
 import { LLM_KEY } from './llm/injection';
@@ -15,6 +16,7 @@ const { currentView, selectedProvider } = llm;
 
 <template>
   <div class="llm-stage">
+    <DecisionLab v-if="currentView === 'list'" />
     <ProviderListView v-if="currentView === 'list'" />
     <ProviderDetailView v-else-if="currentView === 'detail' && selectedProvider" />
 

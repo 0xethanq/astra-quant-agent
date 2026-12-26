@@ -60,6 +60,7 @@ def get_plaza_admin_settings(
 
 
 @router.post("/api/v1/admin/plaza/settings")
+@router.put("/api/v1/admin/plaza/settings")
 def update_plaza_admin_settings(
     payload: PlazaSettingsUpdate,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),

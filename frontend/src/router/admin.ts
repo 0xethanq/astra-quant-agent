@@ -29,6 +29,18 @@ export const adminRoute: RouteRecordRaw = {
       meta: { navKey: 'admin-strategy', tab: 'workbench' },
     },
     {
+      path: 'strategy/factors',
+      name: 'admin-strategy-factors',
+      component: StrategyCenterPage,
+      meta: { navKey: 'admin-strategy', tab: 'factors' },
+    },
+    {
+      path: 'strategy/plaza',
+      name: 'admin-strategy-plaza',
+      component: StrategyCenterPage,
+      meta: { navKey: 'admin-strategy', tab: 'plaza' },
+    },
+    {
       path: 'strategy/risk',
       name: 'admin-strategy-risk',
       component: StrategyCenterPage,

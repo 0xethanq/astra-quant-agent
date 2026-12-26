@@ -24,8 +24,9 @@ onMounted(() => {
 
 <template>
   <main class="nf-wrap">
-    <div class="dsh-card nf-card">
+    <div class="nf-card">
       <div class="state-block nf-state">
+        <span class="nf-code mono" aria-hidden="true">404</span>
         <span class="state-icon">
           <Compass :size="18" />
         </span>
@@ -48,7 +49,7 @@ onMounted(() => {
 
 <style scoped>
 .nf-wrap {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -61,6 +62,12 @@ onMounted(() => {
   max-width: 460px;
 }
 
+.nf-code {
+  color: var(--ink-3);
+  letter-spacing: .12em;
+}
+.nf-state .state-title { font-size: var(--text-xl); }
+.nf-state .state-desc { overflow-wrap: anywhere; }
 .nf-state {
   gap: var(--ds-space-3);
 }

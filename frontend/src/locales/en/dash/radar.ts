@@ -3,7 +3,7 @@ export const enRadar = {
   desc: 'Per-cycle market read, model proposals, and final decision',
   cycles: 'Last {n} cycles',
   cycleCount: '{n} entries',
-  empty: 'No decisions yet — waiting for the next cycle',
+  empty: 'No decisions yet. Check again after the next cycle.',
   current: 'This cycle',
   col: { time: 'Time', macro: 'Market read', action: 'Action', symbols: 'Symbols' },
   detail: {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportPanel from './insights/ReportPanel.vue'
+import CycleTools from './insights/CycleTools.vue'
 import ShareLink from '../../components/base/ShareLink.vue';
 /** 系统日志控制台（运行日志流、错误汇聚与 AI 决策卷宗；embedded 时作为子页签隐藏说明保留操作按钮） */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
@@ -87,19 +89,25 @@ const entries = ref<LogEntry[]>([]);
 const logLoading = ref(false);
 const logError = ref('');
 
+let logRequest = 0;
 async function fetchLogStream(type: LogSource) {
+  if (logLoading.value && activeLogTab.value === type) return;
+  const request = ++logRequest;
+  if (activeLogTab.value !== type) entries.value = [];
   activeLogTab.value = type;
   logLoading.value = true;
   logError.value = '';
   try {
     const res = await api(`/api/v1/admin/logs?source=${type}&lines=100`);
+    if (request !== logRequest) return;
     const raw: string = res.content || res.lines?.join('\n') || '';
     entries.value = raw ? parseEntries(raw).reverse() : [];
   } catch (e: any) {
+    if (request !== logRequest) return;
     entries.value = [];
     logError.value = t('admin.decisions.fetchLogFailed', undefined, { message: e.message });
   } finally {
-    logLoading.value = false;
+    if (request === logRequest) logLoading.value = false;
   }
 }
 
@@ -154,6 +162,7 @@ const { setRef: setIssueSourceRef, onKeydown: onIssueSourceKey, roving: issueSou
 );
 
 async function fetchAllIssues() {
+  if (issuesLoading.value) return;
   issuesLoading.value = true;
   issuesError.value = '';
   try {
@@ -247,6 +256,7 @@ const { setRef: setActRef, onKeydown: onActKey, roving: actRoving } = useRovingT
 );
 
 async function fetchDecisions() {
+  if (decisionsLoading.value) return;
   decisionsLoading.value = true;
   decisionsError.value = '';
   try {
@@ -343,7 +353,7 @@ function handleRefresh() {
     fetchLogStream(activeLogTab.value);
   } else if (currentHubTab.value === 'errors') {
     fetchAllIssues();
-  } else {
+  } else if (currentHubTab.value === 'decisions') {
     fetchDecisions();
   }
 }
@@ -411,13 +421,10 @@ onMounted(() => {
     <PageHeader :embedded="props.embedded" :title="t('admin.decisions.title')">
       <template #actions>
         <ShareLink :path="HUB_TAB_PATHS[currentHubTab]" />
-        <span class="dsh-pill">
-          <span class="dsh-status-dot active" aria-hidden="true" />
-          {{ t('admin.decisions.normalRun') }}
-        </span>
         <button
           type="button"
           class="btn btn-ghost btn-sm"
+          v-if="currentHubTab !== 'audit'"
           :disabled="logLoading || issuesLoading || decisionsLoading"
           @click="handleRefresh"
         >
@@ -437,6 +444,8 @@ onMounted(() => {
       :label="t('admin.decisions.hubAria')"
       baseId="dc"
     />
+
+    <ReportPanel v-if="currentHubTab === 'decisions'" mode="orders" />
 
     <!-- ══════════════════════════════════════════════════
          视图 1：三路系统运行日志控制台
@@ -1036,6 +1045,7 @@ onMounted(() => {
           </div>
         </div>
 
+        <CycleTools :key="selectedCycleTrace.cycle.cycle_id" :cycle="selectedCycleTrace.cycle.cycle_id" :symbols="traceSymbols" />
         <DecisionMarket v-if="traceSymbols.length" :key="selectedCycleTrace.cycle.cycle_id"
           :cycle-id="selectedCycleTrace.cycle.cycle_id" :symbols="traceSymbols" :positions="selectedCycleTrace.positions || []" />
         <div v-if="(selectedCycleTrace.items || []).length" class="space-y-2 overflow-x-auto">
@@ -1201,8 +1211,11 @@ onMounted(() => {
   gap: var(--ds-space-3);
   flex-wrap: wrap;
   padding: var(--ds-space-3) var(--ds-space-4);
-  border-bottom: 1px solid var(--ds-color-border-default);
   background-color: var(--ds-color-bg-surface-inset);
+}
+.dc-tools .seg, .dc-head .seg {
+  max-width: 100%;
+  overflow-x: auto;
 }
 .dc-search {
   width: 220px;

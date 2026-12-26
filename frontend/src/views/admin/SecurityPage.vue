@@ -22,7 +22,7 @@ const {
   activeTab,
   bandFacts,
   config,
-  ensurePositionsLoaded,
+  loadPositions,
   isUnifiedLive,
   loadAll,
   loadError,
@@ -56,17 +56,24 @@ function stripTabQuery() {
   return query;
 }
 
+watch(activeTab, (tab) => {
+  if (tab === 'emergency') void loadPositions();
+});
+
+function refreshAccount() {
+  void loadAll();
+  if (activeTab.value === 'emergency') void loadPositions();
+}
+
 function syncFromRoute() {
   const fromQuery = normalizeSecurityTab(route.query.tab);
   if (fromQuery) {
     activeTab.value = fromQuery;
-    if (fromQuery === 'emergency') ensurePositionsLoaded();
     void router.replace({ path: ACCOUNT_TAB_PATHS[fromQuery], query: stripTabQuery() });
     return;
   }
   const fromMeta = normalizeSecurityTab(route.meta?.tab) || 'venues';
   activeTab.value = fromMeta;
-  if (fromMeta === 'emergency') ensurePositionsLoaded();
 }
 
 watch(
@@ -78,7 +85,6 @@ watch(
 );
 
 watch(activeTab, (next) => {
-  if (next === 'emergency') ensurePositionsLoaded();
   const targetPath = ACCOUNT_TAB_PATHS[next];
   if (route.path !== targetPath || route.query.tab !== undefined) {
     void router.replace({ path: targetPath, query: stripTabQuery() });
@@ -96,7 +102,7 @@ watch(activeTab, (next) => {
         <span class="badge badge-accent mono">
           {{ orderMode === 'smart' ? t('admin.security.optSmart') : orderMode === 'market' ? t('admin.security.optMarket') : t('admin.security.optLimit') }}
         </span>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="loadAll">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="refreshAccount">
           <Loader2 v-if="loading && config" :size="14" class="animate-spin shrink-0" />
           <RefreshCw v-else :size="14" />
           <span>{{ t('common.refresh') }}</span>
@@ -113,7 +119,7 @@ watch(activeTab, (next) => {
       <span class="state-icon"><AlertTriangle :size="17" /></span>
       <p class="state-title">{{ t('common.loadFailed') }}</p>
       <p class="state-desc">{{ loadError }}</p>
-      <button type="button" class="btn btn-ghost btn-sm mt-1" :disabled="loading" @click="loadAll">
+      <button type="button" class="btn btn-ghost btn-sm mt-1" :disabled="loading" @click="refreshAccount">
         <Loader2 v-if="loading" :size="14" class="animate-spin shrink-0" />
         <RefreshCw v-else :size="14" />
         <span>{{ t('common.retry') }}</span>
@@ -121,6 +127,10 @@ watch(activeTab, (next) => {
     </div>
 
     <template v-else-if="config">
+      <div class="wb-tabs-wrap">
+        <BaseTabs v-model="activeTab" baseId="sc" :label="t('admin.security.tabsLabel')" :items="TABS" />
+      </div>
+
       <section class="card band">
         <div v-for="f in bandFacts" :key="f.label" class="fact">
           <span class="fact-label"><component :is="f.icon" :size="12" />{{ f.label }}</span>
@@ -128,10 +138,6 @@ watch(activeTab, (next) => {
           <span class="fact-foot mono">{{ f.foot }}</span>
         </div>
       </section>
-
-      <div class="wb-tabs-wrap">
-        <BaseTabs v-model="activeTab" baseId="sc" :label="t('admin.security.tabsLabel')" :items="TABS" />
-      </div>
 
       <div
         id="sc-panel-venues"

@@ -9,7 +9,7 @@
 
 | 组件 | 引用者数 | 说明 |
 | --- | --- | --- |
-| `PageHeader.vue` | **11** | 一直是共享的（Agent-First 精简删除 `OverviewPage` / `GatewayPage` / `AgentsPage` / `CouncilPage` / `PromptStudioPage` / `EvolutionPage` / `RiskPage` 后由 16 → 10，并入新增的 `AgentConsolePage`；`DataTable.vue` 因唯一消费者 `GatewayPage` 退役已一并移除）。嵌入宿主页页签时传 `embedded`，只收起标题与说明，动作插槽照渲染 |
+| `PageHeader.vue` | **10** | `views/admin/AboutPage` · `views/admin/AdminSysPage` · `views/admin/AuditPage` · `views/admin/BackupPage` · `views/admin/DecisionsPage` · `views/admin/NotifyPage` · `views/admin/PolicySnapshotPage` · `views/admin/SecurityPage` · `views/admin/StrategyCenterPage` · `views/admin/llm/ProviderListView`。嵌入页签时传 `embedded`，操作按钮保留在页签内。 |
 
 ## `page-parts/` = 单页专用
 
@@ -53,12 +53,12 @@ F7 的另一种解法（推广）对这两个组件目前**不成立**，理由�
 | --- | --- | --- |
 | `base/BaseDrawer` | 8 | `dashboard/` 的 FactorDrawer · LedgerDrawer · PeekDrawer · RadarDrawer 与 `views/admin/` 的 DecisionsPage · WorkbenchDiffDrawer · WorkbenchReplayDrawer · StrategyHubCatalogDrawer |
 | `base/CopyButton` | 8 | `base/BaseCodeBlock` · `dashboard/AboutModal` · `dashboard/FirstRunGuide` · `dashboard/PeekDrawer` · `dashboard/RebateModal` · `views/admin/agent/AgentProposalCard` · `views/admin/AboutPage` · `views/admin/DecisionsPage` |
-| `base/BaseDialog` | 16 | `base/ConfirmHost` · `dashboard/AboutModal` · `dashboard/QuickSetupModal` · `dashboard/RebateModal` · `views/admin/AdminSysPage` · `views/admin/AuditPage` · `views/admin/PolicySnapshotPage` · `views/admin/NotifyPage` · `views/admin/AboutPage` · `views/admin/llm/ModelEditDialog` · `views/admin/llm/RemoteFetchDialog` · `views/admin/SecurityPage` · `views/admin/agent/AgentPreferencesModal` · `views/admin/strategy/StrategyPackageImportModal` · `views/admin/strategy/StrategyPackageExportModal` |
-| `base/BaseSwitch` | 14 | `dashboard/SettingsPopover` · `views/admin/NotifyPage` · `views/admin/BackupPage` · `views/admin/llm/ProviderListView` · `views/admin/llm/ProviderDetailView` · `views/admin/SecurityPage` |
+| `base/BaseDialog` | 19 | `base/ConfirmHost` · `base/WorkspaceSearch` · `dashboard/AboutModal` · `dashboard/QuickSetupModal` · `dashboard/RebateModal` · `layouts/AdminLayout` · `views/admin/AboutPage` · `views/admin/AdminSysPage` · `views/admin/AgentConsolePage` · `views/admin/AuditPage` · `views/admin/NotifyPage` · `views/admin/PolicySnapshotPage` · `views/admin/agent/AgentPreferencesModal` · `views/admin/llm/ModelEditDialog` · `views/admin/llm/RemoteFetchDialog` · `views/admin/security/SecurityEmergencyTab` · `views/admin/security/SecurityVenueTab` · `views/admin/strategy/StrategyPackageExportModal` · `views/admin/strategy/StrategyPackageImportModal` |
+| `base/BaseSwitch` | 15 | `dashboard/SettingsPopover` · `views/admin/NotifyPage` · `views/admin/BackupPage` · `views/admin/llm/ProviderListView` · `views/admin/llm/ProviderDetailView` · `views/admin/SecurityPage` · `views/admin/strategy/StrategyPlazaTab` |
 | `base/BaseTabs` | 5 | `dashboard/RadarDrawer` · `views/admin/DecisionsPage` · `views/admin/BackupPage`（后两个是后台宿主页的页签栏） |
-| `dashboard/DataStatus` | 1 | `dashboard/TopBar` |
+| `dashboard/DataStatus` | 2 | `dashboard/TopBar` · `views/dashboard/MatrixView` |
 | `dashboard/SettingsPopover` | 1 | `dashboard/TopBar` |
-| `dashboard/FactorDrawer` | 1 | `dashboard/FactorMatrix` |
+| `dashboard/FactorDrawer` | 2 | `dashboard/DecisionSnapshot` · `dashboard/FactorMatrix` |
 
 > 注：`dashboard/VenueAccountCard` 与 `dashboard/VenueAccountsPanel` 已随 2026-10
 > 「全站收口 OKX」删除；`base/BaseSparkline` 已随 2026-10 首页 KPI 去除收益曲线退役。

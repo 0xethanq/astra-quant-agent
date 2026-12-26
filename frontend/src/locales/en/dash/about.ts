@@ -16,7 +16,7 @@ export const enAbout = {
   repo: { visit: 'Visit GitHub Repo' },
   skillhubVisit: 'Explore TradeSkill Hub (tradeskill.si)',
   guideVisit: 'Read Illustrated Deployment & Strategy Guide',
-  editionsTitle: 'AstraQuant Single-Venue Terminals',
+  editionsTitle: 'AstraQuant exchange editions',
   rebateModal: {
     title: 'Official Exchange Rebate Channels',
     desc: 'Register or bind via referral code for tiered fee rebates.',

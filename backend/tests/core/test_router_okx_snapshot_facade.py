@@ -66,6 +66,13 @@ class SnapshotTest(unittest.TestCase):
         self.assertGreater(out["captured_at_ms"], 1_600_000_000_000, "毫秒量级")
         self.assertIn("venue_errors", out)
 
+    def test_missing_orders_or_changed_account_is_not_a_complete_snapshot(self):
+        for extra in ({}, {"orders": [], "environment_id": "okx:live:other"}):
+            out, exc = self._run({"positions": [{"instId": "BTC"}], **extra})
+            self.assertIsNone(exc)
+            self.assertTrue(out["venue_errors"])
+            self.assertEqual(out["positions"], [])
+
     def test_margin_prefers_exchange_imr_then_backfills(self):
         out, _ = self._run({"positions": [
             {"instId": "BTC", "notionalUsd": "1000", "lever": "3"},

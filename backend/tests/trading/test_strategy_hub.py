@@ -461,6 +461,114 @@ class StrategyHubCoreTest(unittest.TestCase):
         self.assertEqual(pkg["kind"], "prompt")
         self.assertTrue(pkg["integrity"]["canonical_sha256"])
 
+    def test_council_standard_mode_and_modules_prompt_and_replay_evidence_roundtrip(self):
+        with mock.patch("astra_backend.strategy_hub.exporter.export_council_config", return_value={
+            "format": "astra-council-config",
+            "version": 1,
+            "config": {
+                "enabled": True,
+                "consensus_mode": "standard",
+                "timeout_seconds": 60,
+                "roles": {
+                    "cio": {
+                        "id": "cio", "name": "CIO", "prompt": "Arbitrate.",
+                        "weight": 0.5, "temperature": 0.2, "reasoning_effort": "medium",
+                        "enabled": True, "is_arbitrator": True, "model_id": "secret/m",
+                    }
+                },
+            },
+        }):
+            cpkg = export_council_package()
+            self.assertEqual(cpkg["payload"]["consensus_mode"], "standard")
+            insp = inspect_package(cpkg)
+            self.assertTrue(insp["ok"], insp["errors"])
+
+        # Prompt editor_mode='modules' preserved across legacy normalization & export
+        legacy_mod_prompt = {
+            "format": "astra-prompt-profile",
+            "version": 4,
+            "profile_id": "mod_test",
+            "profile": {
+                "name": "Modules Prompt",
+                "description": "Modular profile",
+                "editor_mode": "modules",
+                "trading_system": "Watch BTC-USDT-SWAP.",
+                "trading_user": "",
+                "evolution_system": "",
+                "evolution_user": "",
+            },
+            "allowed_variables": [],
+        }
+        ppkg, _ = normalize_incoming_package(legacy_mod_prompt)
+        self.assertEqual(ppkg.payload["editor_mode"], "modules")
+
+        # _build_replay_evidence maps list trades -> total_trades & sharpe_ratio cleanly
+        draft = OnlineStrategyDraft(
+            name="Evidence Strategy",
+            mode="quant_pure",
+            cadence_minutes=60,
+            rules={
+                "long": [{"feature": "close_4h", "op": ">", "value": "donchian_high_60_4h"}],
+                "short": [],
+                "stop_atr": 3.0,
+                "trail_atr": 3.5,
+            },
+        )
+        saved = save_version(freeze_draft(draft))
+        fake_job = {
+            "status": "completed",
+            "request": {"start": "2026-01-01", "end": "2026-02-01", "symbols": ["BTC-USDT-SWAP"]},
+            "report": {
+                "arms": [{
+                    "metrics": {
+                        "total_trades": 12,
+                        "trades": [{"id": "t1"}, {"id": "t2"}],
+                        "win_rate_pct": 58.3,
+                        "profit_factor": 1.75,
+                        "max_drawdown_pct": 4.2,
+                        "total_return_pct": 9.1,
+                        "sharpe_ratio": 1.9,
+                        "net_pnl": 910.0,
+                    }
+                }]
+            },
+        }
+        with mock.patch("astra_backend.strategy_replay_jobs.get_replay_job", return_value=fake_job):
+            epkg = export_strategy_version(saved["id"], replay_job_id="job-1")
+            self.assertEqual(epkg["evidence"]["metrics"]["total_trades"], 12)
+            self.assertEqual(epkg["evidence"]["metrics"]["sharpe_ratio"], 1.9)
+            self.assertEqual(epkg["evidence"]["metrics"]["net_pnl_usdt"], 910.0)
+            self.assertTrue(inspect_package(epkg)["ok"])
+
+    def test_factor_reimport_deduplicates_without_name_override(self):
+        factor_pkg = export_factor_item_package(
+            upsert_factor_item("factor_set", {
+                "name": "Dedup Set",
+                "rules": {"long": [{"feature": "rsi_4h", "op": "<", "value": 35}], "short": []},
+            })["id"]
+        )
+        delete_factor_item(factor_pkg["payload"]["id"])
+        r1 = import_package(factor_pkg, actor="root")
+        r2 = import_package(factor_pkg, actor="root")
+        self.assertEqual(r1["imported_id"], r2["imported_id"])
+        self.assertEqual(len(list_factor_items(kind="factor_set")), 1)
+
+    def test_starter_packages_and_expanded_builtin_features_valid(self):
+        from astra_backend.strategy_hub import client_capabilities_payload
+        from astra_backend.council.policy import COUNCIL_PRESET_SUITES
+
+        caps = client_capabilities_payload()
+        for feat in ("adx_4h", "bb_width_4h_pct", "vol_ratio_4h", "ema_spread_4h_pct"):
+            self.assertIn(feat, caps["supported_features"])
+        starters = caps.get("starter_packages") or []
+        self.assertEqual(len(starters), 3)
+        for pkg in starters:
+            report = inspect_package(pkg)
+            self.assertTrue(report["ok"], report["errors"])
+            res = import_package(pkg, actor="root")
+            self.assertFalse(res["activated"])
+        self.assertIn("v3_veto_desk", COUNCIL_PRESET_SUITES)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ import ShareLink from '../../components/base/ShareLink.vue';
  * RadarView.vue · AstraQuant AI 投委会决策推演与审计大盘
  * 呈现：决策周期时序流、AI 决策健康中枢、宏观研判流、多模型多空博弈与白盒穿透抽屉
  */
-import { computed, ref } from 'vue';
+import { computed, onDeactivated, ref } from 'vue';
 import {
   ChevronRight,
 } from 'lucide-vue-next';
@@ -41,6 +41,7 @@ const decisionAgeText = computed(() => {
 const decisionAgeWarn = computed(() => (aiHealth.value?.decision_age_seconds ?? 0) > 900);
 
 const selected = ref<DashboardDecisionCycle | null>(null);
+onDeactivated(() => { selected.value = null; });
 
 function timeOf(c: any): Date {
   return parseTime(c.time);
@@ -101,11 +102,11 @@ function actionsOf(c: DashboardDecisionCycle) {
 </script>
 
 <template>
-  <div class="w-full">
+  <div class="w-full desk-page">
     <!-- 无边框舒展页头 + 留白间距遥测 -->
-    <div class="mb-7 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+    <div class="desk-heading flex flex-col lg:flex-row lg:items-center justify-between gap-3">
       <div class="flex flex-wrap items-baseline gap-3">
-        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
+        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
           {{ t('dash.radar.title') }}
         </h1>
         <ShareLink />
@@ -115,7 +116,7 @@ function actionsOf(c: DashboardDecisionCycle) {
       </div>
 
       <!-- AI 决策健康行内遥测带（纯间距留白，去掉竖线分隔） -->
-      <div v-if="aiHealth" class="flex flex-wrap items-center gap-5 text-3xs font-mono text-[var(--ink-3)]">
+      <div v-if="aiHealth" class="flex flex-wrap items-center gap-x-5 gap-y-2 text-3xs font-mono text-[var(--ink-3)]">
         <span class="inline-flex items-center gap-1.5">
           <span>{{ t('dash.radar.health.decisionAge') }}:</span>
           <b class="num" :class="decisionAgeWarn ? 'text-[var(--down)]' : 'text-[var(--up)]'">{{ decisionAgeText }}</b>
@@ -138,17 +139,17 @@ function actionsOf(c: DashboardDecisionCycle) {
         <BaseEmpty v-if="!history.length" :text="t('dash.radar.empty')" />
         <div v-else>
           <template v-for="grp in grouped" :key="grp.day">
-            <div class="px-6 pt-5 pb-2 text-4xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-3)]">
+            <div class="px-4 sm:px-6 py-2 text-xs font-mono font-medium bg-[var(--surface-2)] text-[var(--ink-2)]">
               {{ grp.day }}
             </div>
             <button type="button"
               v-for="c in grp.items"
               :key="c.time"
-              class="group flex w-full cursor-pointer items-start gap-5 border-b border-[var(--line-3)] px-6 py-5 text-left transition-colors last:border-b-0 hover:bg-[var(--surface-2)]/50"
+              class="group flex w-full cursor-pointer items-start gap-2 sm:gap-5 px-4 sm:px-6 py-4 text-left transition-colors hover:bg-[var(--surface-2)]/50"
               @click="selected = c"
             >
               <!-- 决策时钟 -->
-              <div class="shrink-0 w-16 pt-0.5">
+              <div class="shrink-0 w-12 sm:w-16 pt-0.5">
                 <span class="num font-mono text-sm font-bold text-[var(--ink-strong)] block">{{ hm(c) }}</span>
               </div>
 

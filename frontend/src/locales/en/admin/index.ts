@@ -1,3 +1,4 @@
+import { enAdminInsights } from './insights';
 import { enAdminShell } from './shell';
 import { enAdminLogin } from './login';
 import { enAdminAgent } from './agent';
@@ -14,6 +15,7 @@ import { enAdminNotify } from './notify';
 
 /** Admin console copy bundle after Agent-First consolidation. */
 export const enAdmin = {
+  insights: enAdminInsights,
   shell: enAdminShell,
   login: enAdminLogin,
   agent: enAdminAgent,

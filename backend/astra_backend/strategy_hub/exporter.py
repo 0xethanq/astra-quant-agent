@@ -118,9 +118,25 @@ def _build_replay_evidence(replay_job_id: str | None) -> dict[str, Any] | None:
     arms = report.get("arms") if isinstance(report.get("arms"), list) else []
     primary_metrics = arms[0].get("metrics") if arms and isinstance(arms[0], dict) and isinstance(arms[0].get("metrics"), dict) else {}
     compact_metrics: dict[str, float | int | str | None] = {}
-    for key in ("trades", "win_rate_pct", "profit_factor", "max_drawdown_pct", "total_return_pct", "sharpe", "net_pnl_usdt"):
-        if key in primary_metrics and primary_metrics[key] is not None:
-            compact_metrics[key] = primary_metrics[key]
+    if isinstance(primary_metrics.get("total_trades"), (int, float)) and not isinstance(primary_metrics.get("total_trades"), bool):
+        compact_metrics["total_trades"] = int(primary_metrics["total_trades"])
+    elif isinstance(primary_metrics.get("trades"), (int, float)) and not isinstance(primary_metrics.get("trades"), bool):
+        compact_metrics["total_trades"] = int(primary_metrics["trades"])
+    elif isinstance(primary_metrics.get("trades"), list):
+        compact_metrics["total_trades"] = len(primary_metrics["trades"])
+    for out_key, src_keys in (
+        ("win_rate_pct", ("win_rate_pct",)),
+        ("profit_factor", ("profit_factor",)),
+        ("max_drawdown_pct", ("max_drawdown_pct",)),
+        ("total_return_pct", ("total_return_pct",)),
+        ("sharpe_ratio", ("sharpe_ratio", "sharpe")),
+        ("net_pnl_usdt", ("net_pnl_usdt", "net_pnl")),
+    ):
+        for sk in src_keys:
+            val = primary_metrics.get(sk)
+            if isinstance(val, (int, float, str)) and not isinstance(val, bool):
+                compact_metrics[out_key] = val
+                break
     return {
         "source": "astra_replay_v1",
         "disclaimer": "Generated from local AstraQuant historical replay; past performance does not guarantee future results.",
@@ -157,7 +173,7 @@ def _sanitized_council_payload() -> dict[str, Any]:
         }
     return {
         "enabled": bool(cfg.get("enabled", True)),
-        "consensus_mode": str(cfg.get("consensus_mode") or "cio").lower(),
+        "consensus_mode": str(cfg.get("consensus_mode") or "standard").lower(),
         "timeout_seconds": float(cfg.get("timeout_seconds", 60.0)),
         "max_cycle_budget_usd": float(cfg.get("max_cycle_budget_usd") or 0.0),
         "max_cycle_tokens": int(cfg.get("max_cycle_tokens") or 0),
@@ -181,7 +197,11 @@ def _sanitized_prompt_payload(profile_id: str | None = None, snapshot: Mapping[s
     return {
         "name": str(prof.get("name") or profile_id or "Prompt Profile")[:80],
         "description": str(prof.get("description") or "")[:500],
-        "editor_mode": str(prof.get("editor_mode") or "advanced") if str(prof.get("editor_mode") or "") in {"simple", "advanced"} else "advanced",
+        "editor_mode": (
+            str(prof.get("editor_mode") or "advanced")
+            if str(prof.get("editor_mode") or "") in {"simple", "advanced", "modules"}
+            else "advanced"
+        ),
         "pipelines": prof.get("pipelines") if isinstance(prof.get("pipelines"), dict) else {},
         "simple_policy": prof.get("simple_policy") if isinstance(prof.get("simple_policy"), dict) else None,
         "trading_system": str(prof.get("trading_system") or ""),
@@ -210,6 +230,8 @@ def export_strategy_version(
         for key in _STRATEGY_PUBLIC_FIELDS
         if key in version and version[key] is not None
     }
+    if not str(payload.get("prompt_instruction") or "").strip() and str(version.get("prompt_override") or "").strip():
+        payload["prompt_instruction"] = str(version["prompt_override"]).strip()[:4000]
     mode = str(payload.get("mode") or "candidate_portfolio_v3")
     veto_mode = str(payload.get("veto_mode") or "llm_veto")
 
@@ -384,18 +406,40 @@ def export_council_package(
 
 def _research_examples() -> list[dict[str, Any]]:
     examples = []
-    for slug, name, long, short in (
-        ("ema", "EMA 4H", {"feature": "ema21_4h", "op": ">", "value": "ema55_4h"},
-         {"feature": "ema21_4h", "op": "<", "value": "ema55_4h"}),
-        ("rsi", "RSI 4H", {"feature": "rsi_4h", "op": "<", "value": 30},
-         {"feature": "rsi_4h", "op": ">", "value": 70}),
+    for slug, name, summary, long_conds, short_conds in (
+        (
+            "ema",
+            "EMA 4H",
+            "Research example: EMA21/55 alignment gated by ADX>=20 trend strength",
+            [
+                {"feature": "ema21_4h", "op": ">", "value": "ema55_4h"},
+                {"feature": "adx_4h", "op": ">=", "value": 20.0},
+            ],
+            [
+                {"feature": "ema21_4h", "op": "<", "value": "ema55_4h"},
+                {"feature": "adx_4h", "op": ">=", "value": 20.0},
+            ],
+        ),
+        (
+            "rsi",
+            "RSI 4H",
+            "Research example: trend-aligned RSI pullback (never catches falling knives)",
+            [
+                {"feature": "ema21_4h", "op": ">", "value": "ema55_4h"},
+                {"feature": "rsi_4h", "op": "<=", "value": 42.0},
+            ],
+            [
+                {"feature": "ema21_4h", "op": "<", "value": "ema55_4h"},
+                {"feature": "rsi_4h", "op": ">=", "value": 58.0},
+            ],
+        ),
     ):
-        rules = {"long": [long], "short": [short]}
+        rules = {"long": long_conds, "short": short_conds, "stop_atr": 2.5, "trail_atr": 3.0}
         examples.append(_finalize_package({
             "package_id": f"astra-examples/{slug}-4h",
             "kind": "strategy",
             "metadata": {
-                "name": name, "summary": "Research example for closed-bar replay",
+                "name": name, "summary": summary,
                 "author": {"handle": "astraquant", "display_name": "AstraQuant"},
             },
             "compatibility": {"min_client_version": "1.0.19", "required_features": _extract_rules_features(rules)},
@@ -405,6 +449,125 @@ def _research_examples() -> list[dict[str, Any]]:
             },
         }))
     return examples
+
+
+def _starter_packages() -> list[dict[str, Any]]:
+    """Curated built-in `.astra` starter presets ready for inspection & inactive import."""
+    squeeze_rules = {
+        "long": [
+            {"feature": "close_4h", "op": ">", "value": "donchian_high_60_4h"},
+            {"feature": "adx_4h", "op": ">=", "value": 20.0},
+            {"feature": "vol_ratio_4h", "op": ">=", "value": 1.2},
+            {"feature": "ret_14d_pct", "op": ">", "value": 3.0},
+        ],
+        "short": [
+            {"feature": "close_4h", "op": "<", "value": "donchian_low_60_4h"},
+            {"feature": "adx_4h", "op": ">=", "value": 20.0},
+            {"feature": "vol_ratio_4h", "op": ">=", "value": 1.2},
+            {"feature": "ret_14d_pct", "op": "<", "value": -3.0},
+        ],
+        "stop_atr": 3.0,
+        "trail_atr": 3.5,
+    }
+    pullback_rules = {
+        "long": [
+            {"feature": "ret_14d_pct", "op": ">", "value": 4.0},
+            {"feature": "ema_spread_4h_pct", "op": ">", "value": 0.2},
+            {"feature": "ret_3d_pct", "op": "<", "value": -1.5},
+            {"feature": "rsi_4h", "op": "<=", "value": 42.0},
+            {"feature": "btc_ret_14d_pct", "op": ">", "value": -5.0},
+        ],
+        "short": [
+            {"feature": "ret_14d_pct", "op": "<", "value": -4.0},
+            {"feature": "ema_spread_4h_pct", "op": "<", "value": -0.2},
+            {"feature": "ret_3d_pct", "op": ">", "value": 1.5},
+            {"feature": "rsi_4h", "op": ">=", "value": 58.0},
+            {"feature": "btc_ret_14d_pct", "op": "<", "value": 5.0},
+        ],
+        "stop_atr": 2.5,
+        "trail_atr": 3.0,
+    }
+    return [
+        _finalize_package({
+            "package_id": "astra-official/v3-core-dual-engine",
+            "kind": "strategy",
+            "metadata": {
+                "name": "V3 Dual-Engine Core (S4+S5 + AI Veto)",
+                "summary": "Official 4H Donchian Breakout + Trend Pullback with AI risk veto and managed exit.",
+                "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
+                "style": "trend",
+                "timeframe": "4h",
+                "risk_tier": "balanced",
+                "tags": ["v3", "s4", "s5", "4h"],
+            },
+            "compatibility": {
+                "min_client_version": "1.1.0",
+                "required_playbooks": ["S4_DONCHIAN_BREAKOUT", "S5_TREND_PULLBACK"],
+                "requires_llm": True,
+            },
+            "payload": {
+                "name": "V3 Dual-Engine Core",
+                "mode": "candidate_portfolio_v3",
+                "veto_mode": "llm_veto",
+                "cadence_minutes": 60,
+                "exit_policy": "managed",
+                "entry_policy": "original",
+                "position_handoff": "isolate_legacy",
+                "dynamic_weight_enabled": True,
+                "advisory_risk": {
+                    "ASTRA_MAX_LEVERAGE": 5,
+                    "ASTRA_MIN_RISK_REWARD": 1.6,
+                    "ASTRA_RISK_PER_TRADE_RATIO": 0.015,
+                },
+            },
+        }),
+        _finalize_package({
+            "package_id": "astra-official/squeeze-breakout-4h",
+            "kind": "factor_set",
+            "metadata": {
+                "name": "4H Volume-Confirmed Breakout Factor Set",
+                "summary": "60-bar Donchian breakout gated by ADX>=20, volume expansion >=1.2x, and 14D momentum.",
+                "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
+                "style": "breakout",
+                "timeframe": "4h",
+                "risk_tier": "balanced",
+                "tags": ["breakout", "adx", "volume"],
+            },
+            "compatibility": {
+                "min_client_version": "1.5.0",
+                "required_features": _extract_rules_features(squeeze_rules),
+                "required_playbooks": ["CUSTOM_4H_RULES"],
+            },
+            "payload": {
+                "name": "4H Volume-Confirmed Breakout",
+                "description": "Donchian 60 breakout with ADX>=20 & Volume Ratio >=1.2x filter.",
+                "rules": squeeze_rules,
+            },
+        }),
+        _finalize_package({
+            "package_id": "astra-official/trend-pullback-adx-4h",
+            "kind": "factor_set",
+            "metadata": {
+                "name": "4H Conservative Trend Pullback Factor Set",
+                "summary": "14D TSMOM + EMA spread + 3D pullback + RSI reset + BTC macro regime filter.",
+                "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
+                "style": "trend",
+                "timeframe": "4h",
+                "risk_tier": "conservative",
+                "tags": ["pullback", "macro-filter", "rsi"],
+            },
+            "compatibility": {
+                "min_client_version": "1.5.0",
+                "required_features": _extract_rules_features(pullback_rules),
+                "required_playbooks": ["CUSTOM_4H_RULES"],
+            },
+            "payload": {
+                "name": "4H Conservative Trend Pullback",
+                "description": "Trend-aligned pullback with BTC 14D macro guard.",
+                "rules": pullback_rules,
+            },
+        }),
+    ]
 
 
 def client_capabilities_payload() -> dict[str, Any]:
@@ -420,6 +583,7 @@ def client_capabilities_payload() -> dict[str, Any]:
         "edition": edition.venue,
         "display_name": edition.display_name,
         "examples": _research_examples(),
+        "starter_packages": _starter_packages(),
         "supported_kinds": list(SUPPORTED_KINDS),
         "supported_features": list(SUPPORTED_FEATURES),
         "supported_playbooks": sorted(PLAYBOOK_CATALOG.keys()),

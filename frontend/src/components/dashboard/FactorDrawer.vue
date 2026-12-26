@@ -97,7 +97,7 @@ const smart = computed(() => [
   <BaseDrawer
     :open="!!factor"
     width="620px"
-    :title="t('dash.matrix.matrix.detailTitle', undefined, { sym: pairLabel(factor?.name || '') })"
+    :title="t('dash.matrix.matrix.detailTitle', undefined, { sym: pairLabel(factor?.name || factor?.instId || '') })"
     :subtitle="factor?.desc || ''"
     @close="emit('close')"
   >
@@ -131,7 +131,7 @@ const smart = computed(() => [
           </div>
         </div>
         <p v-else class="t-muted mt-2 text-xs">{{ t('dash.matrix.matrix.noDecision') }}</p>
-        <p v-if="d.summary_reason || f.reason" class="mt-2.5 text-xs leading-body" style="color: var(--ink-2)">
+        <p v-if="d.summary_reason || f.reason || d.gate_blocked || d.decision_source === 'omitted'" class="mt-2.5 text-xs leading-body" style="color: var(--ink-2)">
           <!-- 三态决策徽章：区分模型观望、风控拦截与响应省略 -->
           <span
             v-if="d.decision_source === 'omitted'"
@@ -147,7 +147,7 @@ const smart = computed(() => [
             class="badge mr-1.5 align-middle"
             :title="t('dash.matrix.matrix.sourceModelWait')"
           >{{ t('dash.matrix.matrix.sourceModelWait') }}</span>
-          {{ d.summary_reason || f.reason }}
+          {{ d.gate_blocked ? (d.gate_reason || d.summary_reason || f.reason) : (d.summary_reason || f.reason) }}
         </p>
       </div>
 

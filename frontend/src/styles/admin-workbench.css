@@ -3,7 +3,7 @@
 .wb .card-head {
   background-color: transparent;
   padding: var(--ds-space-3) var(--ds-space-4);
-  border-bottom: 1px solid var(--ds-color-border-subtle);
+  border-bottom: 0;
   min-height: 44px;
 }
 
@@ -16,8 +16,8 @@
 
 .wb .card-sub,
 .wb .panel-desc {
-  font-size: var(--text-4xs);
-  line-height: 1.5;
+  font-size: var(--text-xs);
+  line-height: var(--leading-dense);
   color: var(--ds-color-text-description);
 }
 
@@ -95,7 +95,7 @@
 
 .wb .table td {
   height: var(--row-h);
-  padding: var(--sp-3) var(--ds-space-3);
+  padding: var(--ds-space-2) var(--ds-space-3);
 }
 
 .wb .kv {
@@ -108,6 +108,28 @@
   line-height: 1.55;
 }
 
+.wb .band {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-block: var(--ds-space-1);
+  background: var(--surface-2);
+  border: 0;
+  box-shadow: none;
+}
+@media (min-width: 1100px) {
+  .wb .band { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.wb .band .fact {
+  border: 0;
+  padding: var(--ds-space-3) var(--ds-space-4);
+  overflow-wrap: anywhere;
+}
+.wb .band .fact-label { color: var(--ink-2); }
+@media (max-width: 639px) {
+  .wb .band .fact { padding: var(--ds-space-2) var(--ds-space-3); }
+  .wb .band .fact-value { font-size: var(--text-base); }
+  .wb .card-head .btn, .wb .ph-actions .btn { min-height: 36px; }
+  .wb .card-head { padding: var(--ds-space-3); }
+}
 .wb .fact {
   padding: var(--ds-space-4);
   gap: var(--sp-2);

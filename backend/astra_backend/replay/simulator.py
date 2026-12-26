@@ -282,7 +282,7 @@ def _run_version(
                 if cost_model is not None and hasattr(cost_model, "round_trip_cost_bps_by_symbol")
                 else None
             ) or None
-            playbook_policy = effective_playbook_policy(version)
+            playbook_policy = effective_playbook_policy(version, allow_dynamic_scorecards=False)
             bundle = evaluate_rule_pool_bundle(
                 packages,
                 rules=version.get("rules"),

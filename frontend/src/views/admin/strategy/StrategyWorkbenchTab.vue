@@ -11,7 +11,6 @@ import { fmtDateTime } from '../../../utils/format';
 import StrategyReviewPanel from './StrategyReviewPanel.vue';
 import WorkbenchDiffDrawer from './WorkbenchDiffDrawer.vue';
 import WorkbenchReplayDrawer from './WorkbenchReplayDrawer.vue';
-import FactorComposerPanel from './FactorComposerPanel.vue';
 import StrategyPackageExportModal from './StrategyPackageExportModal.vue';
 import { formatRulesSummary, type PackageKind, type StrategyRules } from './strategyHubLogic';
 import {
@@ -46,8 +45,16 @@ import {
   type WorkbenchPayload,
 } from './workbenchLogic';
 
-const props = defineProps<{ isSuperadmin: boolean; importedVersion?: string }>();
-const emit = defineEmits<{ (e: 'changed'): void; (e: 'import-reviewed'): void }>();
+const props = defineProps<{
+  isSuperadmin: boolean;
+  importedVersion?: string;
+  appliedRules?: StrategyRules | null;
+}>();
+const emit = defineEmits<{
+  (e: 'changed'): void;
+  (e: 'import-reviewed'): void;
+  (e: 'rules-consumed'): void;
+}>();
 
 const { api } = useApi();
 const { ask } = useConfirm();
@@ -273,6 +280,16 @@ function handleApplyFactorRules(rules: StrategyRules) {
   }
   draftRules.value = rules;
 }
+
+watch(
+  () => props.appliedRules,
+  (rules) => {
+    if (!rules) return;
+    handleApplyFactorRules(rules);
+    emit('rules-consumed');
+  },
+  { immediate: true },
+);
 
 async function activate(review: StrategyReview) {
   if (!props.isSuperadmin || !state.value || !chosen.value || chosen.value.read_only_benchmark) return;
@@ -882,15 +899,12 @@ onUnmounted(() => {
           <button type="submit" class="btn btn-primary" :disabled="busy || !name.trim()">
             {{ t('admin.strategy.workbenchSave') }}
           </button>
+          <RouterLink v-if="draftMode !== 'llm_portfolio_v2'" to="/admin/strategy/factors" class="btn btn-ghost btn-sm">
+            {{ t('admin.strategy.factorGoToLibrary') }}
+          </RouterLink>
         </div>
       </form>
     </section>
-
-    <FactorComposerPanel
-      :isSuperadmin="isSuperadmin"
-      @apply-rules="handleApplyFactorRules"
-      @export-item="(item) => openExportModal(item.kind, item.id, item.name)"
-    />
 
     <!-- Account Risk Overrides -->
     <section v-if="accountRiskState" class="card workshop-panel">

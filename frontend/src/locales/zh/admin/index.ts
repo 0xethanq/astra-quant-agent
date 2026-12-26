@@ -1,3 +1,4 @@
+import { zhAdminInsights } from './insights';
 import { zhAdminShell } from './shell';
 import { zhAdminLogin } from './login';
 import { zhAdminAgent } from './agent';
@@ -14,6 +15,7 @@ import { zhAdminNotify } from './notify';
 
 /** 控制台文案聚合：Agent-First 精简后保留 AI 指挥台与 5 个高频系统运维页及嵌入式子页。 */
 export const zhAdmin = {
+  insights: zhAdminInsights,
   shell: zhAdminShell,
   login: zhAdminLogin,
   agent: zhAdminAgent,

@@ -40,11 +40,13 @@ test('DocsView 图片放大模态具备完整的 Dialog 语义、关闭按钮与
   // 关闭按钮
   assert.match(text, /<button[^>]*:aria-label="t\('common\.close'\)"/, 'DocsView 图片模态缺失关闭按钮');
 
-  // Escape 键退出
-  assert.match(text, /e\.key === 'Escape'/, 'DocsView 缺失 Escape 键监听逻辑');
-
-  // 滚动锁定
-  assert.match(text, /document\.body\.style\.overflow = 'hidden'/, 'DocsView 缺失 body 滚动锁定逻辑');
+  const focus = readFileSync(path.join(SRC, 'composables/useModalFocus.ts'), 'utf8');
+  assert.match(text, /useModalFocus\(\s*zoomPanel,\s*\(\) => \{ zoomImage.value = null; \},\s*\)/);
+  assert.match(text, /watch\(\(\) => Boolean\(zoomImage.value\), syncZoomFocus\)/);
+  assert.match(text, /onBeforeUnmount\(releaseZoomFocus\)/);
+  assert.match(focus, /e\.key === 'Escape'[\s\S]*?onClose\(\)/);
+  assert.match(focus, /document\.body\.style\.overflow = 'hidden'/);
+  assert.match(focus, /if \(open\) \{[\s\S]*?applyScrollLock\(\)/);
 });
 
 test('闸自检：能准确拦截缺少 datetime 的 time 标签与无 Escape 的模态', () => {

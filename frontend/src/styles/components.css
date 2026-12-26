@@ -46,7 +46,7 @@
   gap: var(--ds-space-3);
   flex-wrap: wrap;
   min-height: 44px;
-  padding: var(--sp-7) var(--sp-8) var(--sp-5);
+  padding: var(--ds-space-4) var(--ds-space-4) var(--ds-space-3);
   border-bottom: 0;
   background-color: transparent;
 }
@@ -397,8 +397,8 @@ textarea.input {
   color: var(--ds-color-text-placeholder);
   font-size: var(--text-3xs);
   font-weight: 500;
-  letter-spacing: var(--track-label);
-  text-transform: uppercase;
+  letter-spacing: var(--track-body);
+  line-height: var(--leading-dense);
   padding: var(--ds-space-3) var(--ds-space-4);
   border-bottom: 1px solid var(--ds-color-border-secondary);
   white-space: nowrap;
@@ -411,9 +411,10 @@ textarea.input {
   color: var(--ds-color-text-secondary);
   line-height: var(--leading-dense);
 }
-.table tbody tr {
+.table tbody td {
   transition: background-color var(--dur-fast) var(--ease-out);
 }
+.table tbody tr:focus-within td,
 .table tbody tr:hover td {
   background-color: var(--ds-color-bg-hover);
 }

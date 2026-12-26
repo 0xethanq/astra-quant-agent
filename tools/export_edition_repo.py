@@ -183,9 +183,9 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 
 # AstraQuant · Gate Edition
 
-**Self-hosted 24/7 Gate.io V4 USDT-M perpetuals AI quant terminal (`v1.1.3`)**
+**Self-hosted 24/7 Gate.io V4 USDT-M perpetuals AI quant terminal (`v1.5.0`)**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.3_GA-FF5E2B?style=flat-square)]({site_url}/)
+[![Version-v1.5.0](https://img.shields.io/badge/Version-v1.5.0_GA-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Gate_V4_API-2354E6?style=flat-square)](https://www.gate.com/share/MCHDBKYF)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
@@ -201,7 +201,7 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 **AstraQuant Gate Edition** is a single-venue, self-hosted trading and operations terminal engineered natively for **Gate.io V4 USDT-Settled Perpetual Futures** (`BTC_USDT`, `ETH_USDT`, `SOL_USDT`, ...).
 
 - **Native Gate V4 Signed REST & Market Stack**: HMAC-SHA512 request signing (`id_string` precision safe), `contract_stats` derivatives telemetry, and 7-tier microstructure factor scoring.
-- **V3 Multi-Playbook & 62 Fail-Closed Risk Guardrails**: Defaults to quant-first V3 multi-playbook routing (Zero-Token Idle + AI risk veto) and deterministic `quant_pure`, backed by a 6-tab Strategy Config (Workbench, Risk & Orders, Model Council, Prompts, Memory & Review, Windows & Jobs), conversational AI Assistant with Diff rollback, and 62 physical risk checks.
+- **V3 Multi-Playbook & 62 Fail-Closed Risk Guardrails**: Defaults to quant-first V3 multi-playbook routing (Zero-Token Idle + AI risk veto) and deterministic `quant_pure`, backed by an 8-tab Strategy Config (Workbench, Factor Library, Strategy Plaza, Risk & Orders, Model Council, Prompts, Memory & Review, Windows & Jobs), conversational AI Assistant with Diff rollback, and 62 physical risk checks.
 - **Independent Trigger SL/TP Protection**: Synthetic OCO lifecycle over Gate `/api/v4/futures/usdt/price_orders` with native amend, post-fill protection mounting, and automatic orphan-order cleanup on close.
 - **2-Key Single-Venue Isolation**: Uses `API Key + Secret Key` only (no passphrase) targeting `api.gateio.ws` (Live) and `fx-api-testnet.gateio.ws` (Sandbox), plus optional `ASTRA_STRICT_PROMO_MODE=1` clean mode.
 
@@ -212,8 +212,8 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 Fetch the pinned `tag` and `commit` from the [Gate stable manifest](https://astraquant.top/updates/v1/gate/stable.json):
 
 ```bash
-TAG=v1.1.3
-COMMIT=full_commit_from_manifest
+TAG='tag_from_manifest'
+COMMIT='full_commit_from_manifest'
 git clone --branch "$TAG" --single-branch {repo_url}.git &&
   cd {repo_name} && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
@@ -222,6 +222,8 @@ chmod 600 backend/.env
 # Set a unique ASTRA_ADMIN_TOKEN, LLM key, and Gate API Key + Secret (no passphrase) in backend/.env
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
+
+[1.5.0 · Features and upgrade notes](backend/docs/INSIGHTS.md)
 
 For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RELEASES.md).
 
@@ -243,9 +245,9 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 # AstraQuant · Gate 专版
 
-**面向 Gate.io V4 USDT 永续合约的自托管 AI 量化决策与执行终端（`v1.1.3`）**
+**面向 Gate.io V4 USDT 永续合约的自托管 AI 量化决策与执行终端（`v1.5.0`）**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.3_GA-FF5E2B?style=flat-square)]({site_url}/)
+[![Version-v1.5.0](https://img.shields.io/badge/Version-v1.5.0_GA-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Gate_V4_API-2354E6?style=flat-square)](https://www.gatewebsite.com/share/MCHDBKYF)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
@@ -261,7 +263,7 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 **AstraQuant Gate 专版** 为 **Gate.io V4 USDT 本位永续合约**（`BTC_USDT`、`ETH_USDT`、`SOL_USDT` 等）独立打包，单所隔离零状态混淆：
 
 - **Gate V4 原生签名与行情链路**：HMAC-SHA512 请求直签（严格优先解析 `id_string` 防止大整数精度截断），原生集成 `contract_stats` 持仓量/多空比与 7 梯队微结构因子。
-- **V3 多 Playbook 与 62 项 Fail-Closed 物理风控**：默认启用 V3 多 Playbook 量化优先（Zero-Token Idle + AI 风险否决）与确定性 `quant_pure`，配套 6 标签策略中心（策略工作台/回测/影子沙箱、风控与委托、模型委员会、提示词、复盘记忆、时段任务）与 AI 助手 Diff 审批回滚。
+- **V3 多 Playbook 与 62 项 Fail-Closed 物理风控**：默认启用 V3 多 Playbook 量化优先（Zero-Token Idle + AI 风险否决）与确定性 `quant_pure`，配套 8 标签策略中心（策略工作台/回测/影子沙箱、因子库、策略广场、风控与委托、模型委员会、提示词、复盘记忆、时段任务）与 AI 助手 Diff 审批回滚。
 - **独立价格条件触发保护（Synthetic OCO）**：基于 `/api/v4/futures/usdt/price_orders` 管理止盈止损双腿，支持原生 `amend`、成交后瞬时补挂及平仓清理孤儿触发单。
 - **双钥极简接入与合规纯净模式**：仅需 `API Key + Secret Key`（无需 Passphrase）；支持 `ASTRA_STRICT_PROMO_MODE=1` 一键隐藏推广区块。
 
@@ -272,8 +274,8 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 从 [Gate 稳定版清单](https://astraquant.top/updates/v1/gate/stable.json) 获取锁定 `tag` 与 `commit`：
 
 ```bash
-TAG=v1.1.3
-COMMIT=清单中的完整提交SHA
+TAG='清单中的标签'
+COMMIT='清单中的完整提交SHA'
 git clone --branch "$TAG" --single-branch {repo_url}.git &&
   cd {repo_name} && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
@@ -282,6 +284,8 @@ chmod 600 backend/.env
 # 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN、LLM Key 与 Gate 双钥（无需 Passphrase）
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
+
+[1.5.0 正式版功能与升级说明](backend/docs/INSIGHTS.md)
 
 宿主机升级流程见 [稳定版发布与宿主机升级](backend/docs/STABLE_RELEASES.md)。
 
@@ -429,9 +433,9 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 
 # AstraQuant · Binance Edition
 
-**Self-hosted 24/7 Binance USDⓈ-M perpetuals AI quant terminal (`v1.1.3`)**
+**Self-hosted 24/7 Binance USDⓈ-M perpetuals AI quant terminal (`v1.5.0`)**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.3_GA-FF5E2B?style=flat-square)]({site_url}/)
+[![Version-v1.5.0](https://img.shields.io/badge/Version-v1.5.0_GA-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Binance_USDⓈ--M-F0B90B?style=flat-square)](https://accounts.binance.com/register?ref=1142479220)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
@@ -447,7 +451,7 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 **AstraQuant Binance Edition** is a single-venue, self-hosted trading and operations terminal engineered natively for **Binance USDⓈ-M Perpetual Futures** (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, ...).
 
 - **Native Binance Futures REST & `/futures/data/*` Analytics**: HMAC-SHA256 signing with base-asset decimal sizing (`ctVal = 1.0`), Demo (`demo-fapi.binance.com`), Legacy Testnet (`testnet.binancefuture.com`), and Live (`fapi.binance.com`), plus open-interest, top-trader ratio, and taker-flow factors.
-- **V3 Multi-Playbook & 62 Fail-Closed Risk Guardrails**: Defaults to quant-first V3 multi-playbook routing (Zero-Token Idle + AI risk veto) and deterministic `quant_pure`, backed by a 6-tab Strategy Config (Workbench, Risk & Orders, Model Council, Prompts, Memory & Review, Windows & Jobs), conversational AI Assistant with Diff rollback, and 62 physical risk checks.
+- **V3 Multi-Playbook & 62 Fail-Closed Risk Guardrails**: Defaults to quant-first V3 multi-playbook routing (Zero-Token Idle + AI risk veto) and deterministic `quant_pure`, backed by an 8-tab Strategy Config (Workbench, Factor Library, Strategy Plaza, Risk & Orders, Model Council, Prompts, Memory & Review, Windows & Jobs), conversational AI Assistant with Diff rollback, and 62 physical risk checks.
 - **Algo Order Service Protection**: Synthetic OCO SL/TP lifecycle routed over `/fapi/v1/algoOrder` & `/fapi/v1/openAlgoOrders` (`STOP_MARKET` / `TAKE_PROFIT_MARKET` / `closePosition`), fully aligned with Binance's `-4120` conditional-order migration.
 - **2-Key Single-Venue Isolation**: Uses `API Key + Secret Key` only (no passphrase) with optional `ASTRA_STRICT_PROMO_MODE=1` clean mode.
 
@@ -458,8 +462,8 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 Fetch the pinned `tag` and `commit` from the [Binance stable manifest](https://astraquant.top/updates/v1/binance/stable.json):
 
 ```bash
-TAG=v1.1.3
-COMMIT=full_commit_from_manifest
+TAG='tag_from_manifest'
+COMMIT='full_commit_from_manifest'
 git clone --branch "$TAG" --single-branch {repo_url}.git &&
   cd {repo_name} && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
@@ -468,6 +472,8 @@ chmod 600 backend/.env
 # Set a unique ASTRA_ADMIN_TOKEN, LLM key, and Binance Futures API Key + Secret in backend/.env
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
+
+[1.5.0 · Features and upgrade notes](backend/docs/INSIGHTS.md)
 
 For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RELEASES.md).
 
@@ -489,9 +495,9 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 # AstraQuant · 币安专版
 
-**面向 Binance USDⓈ-M 永续合约的自托管 AI 量化决策与执行终端（`v1.1.3`）**
+**面向 Binance USDⓈ-M 永续合约的自托管 AI 量化决策与执行终端（`v1.5.0`）**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.3_GA-FF5E2B?style=flat-square)]({site_url}/)
+[![Version-v1.5.0](https://img.shields.io/badge/Version-v1.5.0_GA-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Binance_USDⓈ--M-F0B90B?style=flat-square)](https://www.bsmkweb.net/register?ref=1142479220)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
@@ -507,7 +513,7 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 **AstraQuant 币安专版** 为 **Binance USDⓈ-M 永续合约**（`BTCUSDT`、`ETHUSDT`、`SOLUSDT` 等）独立打包，单所隔离零状态混淆：
 
 - **币安原生签名与 `/futures/data/*` 分析链路**：HMAC-SHA256 请求直签与基础币数量模型（`ctVal = 1.0`），原生区分模拟盘（`demo-fapi.binance.com`）、旧测试网（`testnet.binancefuture.com`）与实盘（`fapi.binance.com`），接入持仓量、大户多空比与主动吃单因子。
-- **V3 多 Playbook 与 62 项 Fail-Closed 物理风控**：默认启用 V3 多 Playbook 量化优先（Zero-Token Idle + AI 风险否决）与确定性 `quant_pure`，配套 6 标签策略中心（策略工作台/回测/影子沙箱、风控与委托、模型委员会、提示词、复盘记忆、时段任务）与 AI 助手 Diff 审批回滚。
+- **V3 多 Playbook 与 62 项 Fail-Closed 物理风控**：默认启用 V3 多 Playbook 量化优先（Zero-Token Idle + AI 风险否决）与确定性 `quant_pure`，配套 8 标签策略中心（策略工作台/回测/影子沙箱、因子库、策略广场、风控与委托、模型委员会、提示词、复盘记忆、时段任务）与 AI 助手 Diff 审批回滚。
 - **Algo Order Service 条件触发保护（Synthetic OCO）**：基于 `/fapi/v1/algoOrder` 与 `/fapi/v1/openAlgoOrders` 管理 `STOP_MARKET` / `TAKE_PROFIT_MARKET` 止盈止损双腿，适配币安 `-4120` 条件单迁移规范，平仓自动清孤儿算法挂单。
 - **双钥极简接入与合规纯净模式**：仅需 `API Key + Secret Key`（无需 Passphrase）；支持 `ASTRA_STRICT_PROMO_MODE=1` 一键隐藏推广区块。
 
@@ -518,8 +524,8 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 从 [Binance 稳定版清单](https://astraquant.top/updates/v1/binance/stable.json) 获取锁定 `tag` 与 `commit`：
 
 ```bash
-TAG=v1.1.3
-COMMIT=清单中的完整提交SHA
+TAG='清单中的标签'
+COMMIT='清单中的完整提交SHA'
 git clone --branch "$TAG" --single-branch {repo_url}.git &&
   cd {repo_name} && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
@@ -528,6 +534,8 @@ chmod 600 backend/.env
 # 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN、LLM Key 与币安合约双钥（无需 Passphrase）
 ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 ```
+
+[1.5.0 正式版功能与升级说明](backend/docs/INSIGHTS.md)
 
 宿主机升级流程见 [稳定版发布与宿主机升级](backend/docs/STABLE_RELEASES.md)。
 
@@ -699,6 +707,8 @@ _STANDALONE_CI_TEST_TARGETS = (
     "tests/ops/test_backup_methods.py",
     "tests/ops/test_custom_system_api.py",
     "tests/ops/test_control_plane_v2_api.py",
+    "tests/ops/test_gateway_liveness.py",
+    "tests/ops/test_insights.py",
     "tests/llm/test_llm_model_health.py",
     "tests/llm/test_llm_multi_provider.py",
     "tests/llm/test_llm_resilience.py",
@@ -1965,6 +1975,8 @@ def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
             "tests/audit/test_deployment_scripts_are_sound.py",
             "tests/core/test_dependency_manifest_unchanged.py",
             "tests/core/test_strategy_review_lifecycle.py",
+            "tests/ops/test_insights.py",
+            "tests/ops/test_gateway_liveness.py",
             "tests/llm/test_prompt_base_registration.py",
         ]
         t_proc = subprocess.run(

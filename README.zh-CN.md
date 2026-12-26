@@ -4,7 +4,7 @@
 
 **面向 OKX 永续合约的自托管 AI 量化决策与执行终端**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.3_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version-v1.5.0](https://img.shields.io/badge/Version-v1.5.0_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
@@ -27,7 +27,7 @@
 **AstraQuant** 是专为 **OKX USDT 本位永续合约（OKX V5 API）** 构建的自托管量化决策与自动执行系统。系统将确定性 Python 微结构因子计算、62 项 Fail-Closed 物理风控与 V3 多 Playbook / 可选大模型推理结合，提供只读公开看板与受控后台控制面。
 
 - **公开工作台 (`/`)**：实时账户权益与保证金遥测、带 Entry / SL / 两段式分批止盈（TP1 / TP2）标线的 K 线工作台、AI 决策时序流与 CoT 审计抽屉、闭环策略复盘、宏观快讯与全量净盈亏平仓台账。
-- **后台控制面 (`/admin/*`)**：内置 **AI 助手**（`/admin/agent`，提供只读诊断、全链路 Trace 归因、结构化 Key-Value Diff 提案审批、前置快照与一键回滚）以及 6 标签 **策略配置中心**（`/admin/strategy`，集中管控策略工作台、62 项风控参数、智能委托路由、模型委员会、提示词工程、复盘记忆与交易时段）。
+- **后台控制面 (`/admin/*`)**：内置 **AI 助手**（`/admin/agent`，提供只读诊断、全链路 Trace 归因、结构化 Key-Value Diff 提案审批、前置快照与一键回滚）以及 8 标签 **策略配置中心**（`/admin/strategy`，集中管控策略工作台、因子库、策略广场、62 项风控参数、智能委托路由、模型委员会、提示词工程、复盘记忆与交易时段）。
 
 ---
 
@@ -57,7 +57,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 ### 核心特性
 
 1. **对话式 AI 助手 (`/admin/agent`)**：通过只读诊断与链路归因工具直查实时持仓、近 48 周期开单漏斗拦截、风控冲突、全链路 Trace 与系统日志；所有修改以**结构化 Diff 提案卡片**呈现在对话中，确认前自动保存**前置策略快照**并支持**一键回滚**。
-2. **6 标签策略配置中心 (`/admin/strategy`)**：
+2. **8 标签策略配置中心 (`/admin/strategy`)**：
    - **策略工作台（Workbench）**：新建草稿默认使用 `candidate_portfolio_v3`，升级实例经对账后保留 `llm_portfolio_v2` 双轨策略，`quant_pure` 为可选策略。仓库不预置 `strategy_versions.json`。内置 Playbook 生命周期记分牌与经验晋升门禁、机会漏斗（Opportunity Funnel）、版本草稿与 Unified Diff 对比、基于本地历史库的多臂回测（含 1m 子 K 线 SL/TP 消歧与实盘校准成本）、防过拟合评估（Deflated Sharpe / CSCV PBO / 按周 Bootstrap 95% 区间与体制×标的×时段归因）、黄金压力测试、实时并行影子沙箱（Shadow Runner）与每日实盘↔回测一致性审计。
    - **风控与委托**：内置保守 / 平衡 / 激进三套预设，`limit` / `market` / `smart` 智能混合路由、**分批止盈 (Scale-Out TP1/TP2)** 开关、相关性联合在险风险上限与 62 项物理风控实时冲突审计。
    - **模型委员会**：按需启用或旁路多席位评审（`Macro` / `Tech` / `Risk` / `CIO`），支持单席位模型独立绑定、周期预算控制与自动降级至主模型。
@@ -138,7 +138,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 | 准备项 | 要求说明（以当前源码与向导为准） |
 |---|---|
-| 代码版本 | 当前 GA 主线 `v1.1.3`；从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 核对锁定 `tag` 与 `commit` |
+| 代码版本 | [1.5.0 正式版功能与升级说明](backend/docs/INSIGHTS.md)。稳定安装请从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 核对锁定 `tag` 与 `commit` |
 | 运行环境 | **Docker + Docker Compose**（容器内置 Node 26 + Python 3.14），宿主机需 **Python 3** 以运行初始化向导 |
 | 管理员口令 | 12–128 位且同时包含字母与数字的 `ASTRA_ADMIN_TOKEN`（向导留空时自动生成 24 位随机密码） |
 | 模型凭证 | 任意 OpenAI 兼容 LLM 服务商的 `LLM_API_KEY`（向导预设支持 DeepSeek / OpenRouter / OpenAI / 硅基流动 / 自定义 Base URL，也可先跳过、启动后在 `/admin/llm` 配置） |
@@ -147,8 +147,8 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 #### 部署与初始化步骤
 
 ```bash
-TAG=v1.1.3
-COMMIT=<替换为稳定版清单中的完整提交SHA>
+TAG='清单中的标签'
+COMMIT='清单中的完整提交SHA'
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 

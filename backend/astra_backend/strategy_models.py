@@ -8,6 +8,7 @@ from astra_backend.strategy_workbench_risk import _coerce_risk_overrides
 Feature = Literal[
     "close_4h", "atr_4h_pct", "rsi_4h", "ema21_4h", "ema55_4h", "ret_3d_pct", "ret_14d_pct",
     "donchian_high_60_4h", "donchian_low_60_4h", "btc_ret_14d_pct",
+    "adx_4h", "bb_width_4h_pct", "vol_ratio_4h", "ema_spread_4h_pct",
 ]
 ENTRY_STRATEGY_FIELDS = ("strategy_version", "strategy_mode", "strategy_exit_policy")
 ONLINE_STRATEGY_MODE = "llm_portfolio_v2"

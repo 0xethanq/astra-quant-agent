@@ -34,8 +34,10 @@ const contentId = useId();
         style="color: var(--ink-3)"
       />
     </button>
-    <div :id="contentId" v-show="open" class="pt-2 pb-1">
-      <slot />
-    </div>
+    <Transition name="fold">
+      <div :id="contentId" v-show="open" class="grid" :inert="!open">
+        <div class="min-w-0"><div class="pt-2 pb-1"><slot /></div></div>
+      </div>
+    </Transition>
   </div>
 </template>

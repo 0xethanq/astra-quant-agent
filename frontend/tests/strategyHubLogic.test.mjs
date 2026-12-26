@@ -5,10 +5,12 @@ import path from 'node:path';
 
 const SRC = path.resolve(import.meta.dirname, '..', 'src');
 
-test('StrategyCenterPage wires StrategyPackageImportModal and community hub link', () => {
+test('StrategyCenterPage wires StrategyPackageImportModal, StrategyFactorsTab, and StrategyPlazaTab', () => {
   const src = readFileSync(path.join(SRC, 'views/admin/StrategyCenterPage.vue'), 'utf8');
   assert.match(src, /StrategyPackageImportModal/);
   assert.match(src, /StrategyHubCatalogDrawer/);
+  assert.match(src, /StrategyFactorsTab/);
+  assert.match(src, /StrategyPlazaTab/);
   assert.match(src, /editionState\.strict_promo_mode/);
   assert.match(src, /extractSafeImportUrl/);
   assert.match(src, /route\.query\.import_url/);
@@ -16,11 +18,13 @@ test('StrategyCenterPage wires StrategyPackageImportModal and community hub link
   assert.match(src, /hubCatalogBtn/);
 });
 
-test('StrategyWorkbenchTab integrates FactorComposerPanel and StrategyPackageExportModal', () => {
-  const src = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
-  assert.match(src, /FactorComposerPanel/);
-  assert.match(src, /StrategyPackageExportModal/);
-  assert.match(src, /hubExportBtn/);
+test('StrategyFactorsTab and StrategyWorkbenchTab integrate FactorComposerPanel and StrategyPackageExportModal', () => {
+  const factorsSrc = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyFactorsTab.vue'), 'utf8');
+  const wbSrc = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
+  assert.match(factorsSrc, /FactorComposerPanel/);
+  assert.match(factorsSrc, /StrategyPackageExportModal/);
+  assert.match(wbSrc, /StrategyPackageExportModal/);
+  assert.match(wbSrc, /hubExportBtn/);
 });
 
 test('the retry button reopens the imported candidate only after a successful load', () => {

@@ -445,13 +445,14 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 _exec_pos_side = pos_side
             import uuid as _uuid
             reduce_cid = f"RP{_uuid.uuid4().hex[:16]}"
+            _exec_mgn_mode = str(position.get("mgnMode") or "cross")
             try:
                 red_resp = okx_rest.place_order(
                     inst_id,
                     close_side,
                     f"{reduce_sz:g}",
                     pos_side=_exec_pos_side,
-                    td_mode="cross",
+                    td_mode=_exec_mgn_mode,
                     ord_type="market",
                     reduce_only=True,
                     cl_ord_id=reduce_cid,
@@ -462,7 +463,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     close_side,
                     f"{reduce_sz:g}",
                     pos_side=_exec_pos_side,
-                    td_mode="cross",
+                    td_mode=_exec_mgn_mode,
                     ord_type="market",
                     reduce_only=True,
                 )
@@ -508,7 +509,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 if _sl_val > 0:
                     try:
                         # If existing non-closePosition algo legs exceed remaining_sz, replace cleanly before coverage verify.
-                        if hasattr(okx_rest, "pending_algo_orders") and hasattr(okx_rest, "place_algo_oco") and _tp_val > 0:
+                        if hasattr(okx_rest, "pending_algo_orders") and hasattr(okx_rest, "place_algo_oco"):
                             _old_algos = [
                                 o for o in (okx_rest.pending_algo_orders(inst_id) or [])
                                 if isinstance(o, dict)
@@ -522,7 +523,9 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                                     inst_id, _c_side, format_decimal_plain(remaining_sz),
                                     pos_side=("net" if str(position.get("posSide") or "").lower() == "net" else pos_side),
                                     td_mode=str(position.get("mgnMode") or "cross"),
-                                    tp_trigger_px=_tp_val, tp_ord_px="-1", sl_trigger_px=_sl_val, sl_ord_px="-1",
+                                    tp_trigger_px=(_tp_val if _tp_val > 0 else None),
+                                    tp_ord_px=("-1" if _tp_val > 0 else None),
+                                    sl_trigger_px=_sl_val, sl_ord_px="-1",
                                     reduce_only=True, cxl_on_close_pos=True,
                                 )
                                 _rep_ids = {str(r.get("algoId") or "") for r in (_rep or []) if isinstance(r, dict) and r.get("algoId")}

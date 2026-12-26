@@ -28,10 +28,10 @@ const showSharedSyncBadge = computed(
 const engine = computed(() => {
   if (!store.isConnected) return { dot: 'error', cls: 'down', label: t('dash.shell.connLost') };
   const s = String(health.value.status || '').toUpperCase();
+  if (s === 'STALE' || store.isStale) return { dot: 'warn', cls: '', label: t('status.stale') };
   if (s === 'LIVE') return { dot: 'active', cls: '', label: t('status.live') };
   if (s === 'PARTIAL') return { dot: 'warn', cls: '', label: t('status.attention') };
   if (s === 'NOT_READY') return { dot: 'warn', cls: '', label: t('common.notConfigured') };
-  if (s === 'STALE' || store.isStale) return { dot: 'warn', cls: '', label: t('status.stale') };
   return { dot: 'error', cls: '', label: t('status.offline') };
 });
 const updated = computed(() => store.lastUpdated);

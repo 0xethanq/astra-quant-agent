@@ -45,7 +45,7 @@ PRE = "386f24b"                      # 本刀动工前最后提交（第九十�
 BASELINE = "astra_backend/routers/strategy.py"
 PKG = ROOT / "astra_backend" / "routers" / "strategy"
 LEGACY_INCLUDE_ORDER = ("council", "policy", "prompts")
-INCLUDE_ORDER = (*LEGACY_INCLUDE_ORDER, "workbench")
+INCLUDE_ORDER = (*LEGACY_INCLUDE_ORDER, "workbench", "insights")
 WORKBENCH_PREFIX = "/api/v1/admin/strategy-workbench"
 WORKBENCH_ROUTES = {
     ("", "GET"),

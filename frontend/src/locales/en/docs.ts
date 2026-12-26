@@ -1,16 +1,16 @@
 export const enDocs = {
   title: 'Documentation',
-  desc: 'From architecture design to deployment and operations',
-  versionSubtitle: '{version} User Guide & System Docs',
+  desc: 'Explore the architecture, deployment steps and maintenance guide.',
+  versionSubtitle: '{version} user guide',
   toc: 'Contents',
   copyCode: 'Copy code',
   copied: 'Copied',
   zoomHint: 'Click to zoom',
   zoomedAlt: 'Expanded documentation figure',
   editHint: 'Docs ship with each release',
-  backTerminal: 'Back to terminal',
-  backTerminalShort: 'Terminal',
-  tocBtn: 'Contents',
+  backTerminal: 'Back to dashboard',
+  backTerminalShort: 'Dashboard',
+  tocBtn: 'Open contents',
   closeToc: 'Close contents',
   backHome: 'Back to home',
   openConsole: 'Open console',
@@ -18,10 +18,10 @@ export const enDocs = {
   zoomModalAria: 'Documentation illustration zoom preview',
   chapters: {
     overview: '1. Architecture & Core Workflow',
-    dashboard: '2. Public Dashboard: Workstation & Audit',
-    agent_console: '3. Admin Control: AI Assistant & Diff Rollback',
-    strategy_center: '4. Strategy Config: Workbench, 62 Risk Guardrails & Scale-Out',
-    llm_council: '5. LLM Connectivity & Multi-Seat Council',
+    dashboard: '2. Markets, decisions and trade history',
+    agent_console: '3. AI Assistant, approvals and rollback',
+    strategy_center: '4. Strategy settings and partial exits',
+    llm_council: '5. Model connections and council settings',
     security_okx: '6. {api} Integration & Environment Isolation',
     notify_backup: '7. Notification Channels, Encrypted Backups & Recovery',
     deployment: '8. Docker Deployment & Common Pitfalls',
@@ -34,17 +34,17 @@ export const enDocs = {
     introTitle: '{venue} USDT Perpetuals AI Quant Decision & Execution System',
     introMid: '. Orders execute over {api}, ledger metrics roll up in your configured business timezone (',
     introPost: '), and every factor snapshot, model verdict, and risk check is persisted per cycle.',
-    card1Title: '7-Tier Microstructure Factor Pipeline',
+    card1Title: 'Market data and model inputs',
     card1Pre: '',
     card1Post:
-      'aggregates 15m/1H/4H moving-average structure, VWAP value-area deviation, CVD divergence, funding rates, and orderbook imbalance into structured context instead of blind naked-price prompting.',
+      'summarizes moving averages, VWAP deviations, CVD divergence, funding rates and order book imbalances across 15-minute, hourly and 4-hour intervals for the model.',
     card2Title: 'V3 Multi-Playbook / Optional Council',
     card2Body:
       'Defaults to V3 multi-playbook quant-first routing (Zero-Token Idle on idle cycles + AI risk veto) and deterministic quant_pure, with an optional 4-seat Model Council.',
     card3Title: '62 Risk Guardrails & Scale-Out TP',
     card3Body:
       'Per-trade 1R risk budget, min R:R floor, leverage caps, daily loss circuit breakers, and environment isolation are enforced in Python; Scale-Out realizes TP1 automatically and trails SL to breakeven.',
-    card4Title: 'Conversational AI Assistant Console',
+    card4Title: 'Review strategies with the AI Assistant',
     card4Pre: 'At',
     card4Post:
       'inspect open positions, order-funnel blocks, and win-rate diagnostics in natural language. Proposed config edits render as Diff approval cards with automatic pre-apply snapshots for one-click rollback.',
@@ -53,7 +53,7 @@ export const enDocs = {
       'Figure 1: AstraQuant Live Workstation (K-line levels, TP1/TP2 partial take-profit lines, active positions, and latest decisions)',
   },
   c2: {
-    heading: 'Public Dashboard: Workstation & Audit',
+    heading: 'Markets, decisions and trade history',
     introPre: 'Public views (',
     introPost:
       ') expose read-only, redacted market telemetry and performance statistics with zero write endpoints:',
@@ -85,7 +85,7 @@ export const enDocs = {
     fig5Caption: 'Figure 5: Trading Ledger (/ledger) — net PnL, fees, funding ledger, and CSV export',
   },
   c3: {
-    heading: 'Admin Control: AI Assistant & Diff Rollback',
+    heading: 'AI Assistant, approvals and rollback',
     introPre: 'Signing in opens the',
     introLabel: 'AI Assistant',
     introPost:
@@ -99,7 +99,7 @@ export const enDocs = {
     card3Title: '3. Auto-Snapshot & Instant Rollback',
     card3Body:
       'Every applied change archives a hashed policy snapshot first; revert anytime via the card Rollback button or the Snapshots panel.',
-    boundaryTitle: 'Hardcoded Agent Authorization Boundaries',
+    boundaryTitle: 'AI Assistant permissions',
     boundaryBody:
       'The AI Assistant may only tune strategy risk settings, instrument watchlist, session schedule, prompt profiles, and council options. The runtime strictly forbids reading or exporting exchange/LLM secrets, switching trading environments, placing manual trades, or modifying admin credentials.',
     fig6Alt: 'AI Assistant console and atomic Diff proposal card',
@@ -107,7 +107,7 @@ export const enDocs = {
       'Figure 6: AI Assistant (/admin/agent) — diagnostic tools, Diff proposal cards, one-click rollback, and live Strategy sidebar',
   },
   c4: {
-    heading: 'Strategy Config: Workbench, 62 Risk Guardrails & Scale-Out',
+    heading: 'Strategy settings and partial exits',
     introPre: 'Under',
     introLabel: 'Strategy Config',
     introPost:
@@ -142,7 +142,7 @@ export const enDocs = {
       'Figure 7: Strategy Config (/admin/strategy) — Workbench, 62 risk guardrails, smart routing, scale-out controls, and conflict audit',
   },
   c5: {
-    heading: 'LLM Connectivity & Multi-Seat Council',
+    heading: 'Model connections and council settings',
     introPre: 'Manage model providers centrally in',
     introLabel: 'LLM Providers',
     introPost:
@@ -154,7 +154,7 @@ export const enDocs = {
     item2Label: 'Sequential Failover',
     item2Body:
       'Configure 1–3 backup models; timeouts or rate limits fall through seamlessly, failing closed on entries if every provider is unreachable.',
-    item3Label: 'Single Brain vs. Model Council',
+    item3Label: 'Primary model and model council',
     item3Pre:
       'Disable multi-seat council in',
     item3Post:

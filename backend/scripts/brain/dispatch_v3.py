@@ -379,7 +379,7 @@ def _dispatch_v3_and_persist_decisions(
     decisions_dict = dict(allocated.get("decisions") or {})
     _strat_ver = strategy.get("id")
     _strat_exit = strategy.get("exit_policy")
-    _strat_handoff = strategy.get("position_handoff") or "adopt_existing"
+    _strat_handoff = strategy.get("position_handoff") or "isolate_legacy"
     _strat_c4h = strategy.get("counter_4h_policy")
     for d_item in decisions_dict.values():
         if isinstance(d_item, dict):
@@ -439,7 +439,7 @@ def _dispatch_v3_and_persist_decisions(
         "strategy_version": strategy.get("id"),
         "strategy_mode": strategy_mode,
         "strategy_exit_policy": strategy.get("exit_policy"),
-        "position_handoff": strategy.get("position_handoff") or "adopt_existing",
+        "position_handoff": strategy.get("position_handoff") or "isolate_legacy",
         "instructions": pos_mgmt_norm,
     }
     atomic_write_json(AI_POSITION_MANAGEMENT_FILE, pos_payload)

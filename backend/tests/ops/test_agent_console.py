@@ -354,6 +354,8 @@ class AgentWriteProposalsAndApprovalTests(_AgentSandboxCase):
                     },
                 )
 
+    # Approval exercises real pool writes. Do not launch external data collectors in this sandbox.
+    @patch("scripts.instrument_pool.sync_instruments_state", new=lambda: None)
     def test_apply_partial_selection_phrase_check_snapshot_and_reject(self) -> None:
         store = agent_store.AgentStore()
         sess = store.create_session(actor="admin", title="提案应用测试")

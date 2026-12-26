@@ -32,7 +32,7 @@ const toneVar = {
     :class="bare ? 'px-0 py-1 gap-1.5' : 'px-4 py-3 gap-1'"
     :title="hint"
   >
-    <div class="flex min-w-0 items-center justify-between gap-1">
+    <div class="stat-label flex min-w-0 items-center justify-between gap-1">
       <span class="truncate text-3xs font-medium text-[var(--ink-3)]">{{ label }}</span>
       <!-- 目标说明段由 v-if 控制挂载，仅展开时输出 aria-controls 避免悬空引用 -->
       <button
@@ -48,18 +48,20 @@ const toneVar = {
       </button>
     </div>
 
-    <div class="flex min-w-0 flex-wrap items-baseline gap-2" :class="bare ? '' : 'justify-between'">
+    <div class="stat-reading flex min-w-0 flex-wrap items-baseline gap-2" :class="bare ? '' : 'justify-between'">
       <span
         class="num font-mono truncate leading-none tracking-tight text-[var(--ink-strong)]"
         :class="hero ? 'text-3xl sm:text-4xl font-bold' : 'text-lg sm:text-xl font-semibold'"
       >{{ value }}</span>
-      <div class="flex items-center gap-1.5 shrink-0">
+      <div v-if="delta || $slots.extra" class="flex flex-wrap max-w-full min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
         <span v-if="delta" class="num font-mono text-3xs font-semibold" :style="{ color: toneVar[deltaTone] }">{{ delta }}</span>
         <slot name="extra" />
       </div>
     </div>
 
-    <p v-if="hint && showHint" :id="hintId" class="text-4xs leading-snug font-sans text-[var(--ink-2)] mt-0.5">{{ hint }}</p>
+    <Transition name="fade">
+      <p v-if="hint && showHint" :id="hintId" class="text-4xs leading-snug font-sans text-[var(--ink-2)] mt-0.5">{{ hint }}</p>
+    </Transition>
   </div>
 </template>
 
@@ -78,7 +80,7 @@ const toneVar = {
   color: var(--ink-3);
   font-family: var(--font-mono);
   font-size: var(--text-4xs);
-  font-style: italic;
+  font-style: normal;
   font-weight: 700;
   line-height: 1;
   transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);

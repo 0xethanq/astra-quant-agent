@@ -42,9 +42,21 @@ def _evaluate(package: dict, features: dict, rules: dict, *, min_net_rr: float, 
     target, reason = select_initial_take_profit(entry=entry, stop=stop, is_long=long, plan=plan)
     if target is None:
         return {**wait, "summary_reason": reason}
+    adx = features.get("adx_4h")
+    vol_ratio = features.get("vol_ratio_4h")
+    ema_spread = features.get("ema_spread_4h_pct")
+    conf = 78.0
+    if isinstance(adx, (int, float)) and adx >= 22.0:
+        conf += 4.0
+    if isinstance(vol_ratio, (int, float)) and vol_ratio >= 1.2:
+        conf += 3.0
+    if isinstance(ema_spread, (int, float)) and ((long and ema_spread > 0) or ((not long) and ema_spread < 0)):
+        conf += 2.0
+    if not any(isinstance(v, (int, float)) for v in (adx, vol_ratio, ema_spread)):
+        conf = 82.0
     return {
         **wait, "triggered": True, "action": "BUY_LONG" if long else "SELL_SHORT",
-        "setup_type": "CUSTOM_4H_RULES", "confidence": 82.0, "entry_price": entry,
+        "setup_type": "CUSTOM_4H_RULES", "confidence": min(90.0, conf), "entry_price": entry,
         "stop_loss_price": stop, "take_profit_price": target["price"], "initial_tp_plan": plan,
         "initial_tp": target, "sl_atr_mult": stop_atr, "trail_atr_mult": rules["trail_atr"],
         "atr_4h": atr, "summary_reason": "Matched versioned 4H entry rules",

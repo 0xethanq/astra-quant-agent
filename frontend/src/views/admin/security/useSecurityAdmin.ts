@@ -1,4 +1,4 @@
-import { computed, inject, onMounted, ref, type InjectionKey } from 'vue';
+import { computed, inject, onMounted, onUnmounted, ref, type InjectionKey } from 'vue';
 import { Layers, ShieldCheck, Wallet, Zap } from 'lucide-vue-next';
 import { useApi } from '../../../composables/useApi';
 import { useConfirm } from '../../../composables/useConfirm';
@@ -7,6 +7,7 @@ import { useToast } from '../../../composables/useToast';
 import { editionState, loadEdition } from '../../../config/edition';
 import { useAuthStore } from '../../../stores/auth';
 import {
+  isCompleteSnapshot, snapshotLifetime,
   deriveMxHealthChips,
   deriveOkxLinked,
   envBadge,
@@ -45,7 +46,7 @@ export function useSecurityAdmin() {
   const loading = ref(true);
   const loadError = ref('');
   const activeTab = ref<SecurityTabKey>('venues');
-  const positionsLoadedOnce = ref(false);
+  let snapshotRequest = 0;
 
   const keys = ref({
     live_key: '',
@@ -77,6 +78,7 @@ export function useSecurityAdmin() {
   const closePhraseInput = ref('');
   const closing = ref(false);
   const closePhraseOk = computed(() => {
+    if (!snapshotLifetime(snapshot.value)) return expireSnapshot();
     const pos = closeModal.value?.pos;
     if (!pos?.close_confirmation) return false;
     return closePhraseInput.value.trim().toUpperCase() === pos.close_confirmation;
@@ -96,29 +98,6 @@ export function useSecurityAdmin() {
   const isUnifiedLive = computed(
     () => (config.value?.editable?.venue_environment || config.value?.editable?.okx_environment) === 'live',
   );
-
-  const plazaSettings = ref({
-    enabled: false,
-    nickname: '0xEthan',
-    show_performance: true,
-    show_balance: false,
-    show_model: true,
-    show_strategy_params: true,
-    plaza_hub_url: 'https://hub.astraquant.tech',
-  });
-  const plazaIsLive = ref(false);
-  const loadingPlaza = ref(false);
-  const savingPlaza = ref(false);
-  const showPlazaPreview = ref(false);
-  const plazaPreviewData = ref<any>(null);
-  const loadingPlazaPreview = ref(false);
-
-  const plazaPublicUrl = computed(() => {
-    if (typeof window !== 'undefined' && window.location) {
-      return `${window.location.origin}/api/v1/public/plaza/profile`;
-    }
-    return '/api/v1/public/plaza/profile';
-  });
 
   async function loadChannels() {
     try {
@@ -424,7 +403,23 @@ export function useSecurityAdmin() {
     }
   }
 
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  onUnmounted(() => { ++snapshotRequest; clearTimeout(expiry); });
+  function expireSnapshot() {
+    snapshot.value = null;
+    closeModal.value = null;
+    closePassword.value = '';
+    closePhraseInput.value = '';
+    snapshotError.value = true;
+    snapshotState.value = t('admin.security.snapshotIncomplete');
+  }
   async function loadPositions() {
+    clearTimeout(expiry);
+    const request = ++snapshotRequest;
+    snapshot.value = null;
+    closeModal.value = null;
+    closePassword.value = '';
+    closePhraseInput.value = '';
     snapshotState.value = t('admin.security.loadingPositions');
     snapshotError.value = false;
     try {
@@ -433,10 +428,20 @@ export function useSecurityAdmin() {
           ? '/api/v1/admin/okx/account-snapshot'
           : '/api/v1/admin/venue/account-snapshot';
       const d = await api(snapPath);
+      if (request !== snapshotRequest) return;
+      if (!isCompleteSnapshot(d)) {
+        snapshotError.value = true;
+        snapshotState.value = t('admin.security.snapshotIncomplete');
+        return;
+      }
+      const remaining = snapshotLifetime(d);
+      if (!remaining) return expireSnapshot();
+      expiry = setTimeout(expireSnapshot, remaining);
       snapshot.value = d;
       snapshotState.value = '';
     } catch (e: any) {
-      snapshotState.value = e.message;
+      if (request !== snapshotRequest) return;
+      snapshotState.value = e.message || t('admin.security.snapshotIncomplete');
       snapshotError.value = true;
       snapshot.value = null;
     }
@@ -457,6 +462,7 @@ export function useSecurityAdmin() {
   }
 
   function openClose(pos: any) {
+    if (!snapshotLifetime(snapshot.value)) return expireSnapshot();
     if (!manualClose.value) {
       toast.err(t('admin.security.errEnableManualFirst'));
       return;
@@ -467,6 +473,7 @@ export function useSecurityAdmin() {
 
   async function confirmClose() {
     if (closing.value) return;
+    if (!snapshotLifetime(snapshot.value)) return expireSnapshot();
     const pos = closeModal.value?.pos;
     if (!pos) return;
     if (!closePassword.value) {
@@ -515,73 +522,8 @@ export function useSecurityAdmin() {
     }
   }
 
-  async function loadPlazaSettings() {
-    loadingPlaza.value = true;
-    try {
-      const res = await api<any>('/api/v1/admin/plaza/settings');
-      if (res?.settings) {
-        plazaSettings.value = { ...plazaSettings.value, ...res.settings };
-      }
-      plazaIsLive.value = Boolean(res?.is_live);
-    } catch {
-      /* keep defaults */
-    } finally {
-      loadingPlaza.value = false;
-    }
-  }
-
-  async function savePlazaSettings() {
-    if (!isUnifiedLive.value) {
-      toast.warn(t('admin.security.plazaLiveOnlyAlert'));
-      return;
-    }
-    savingPlaza.value = true;
-    try {
-      await api('/api/v1/admin/plaza/settings', {
-        method: 'PUT',
-        body: JSON.stringify(plazaSettings.value),
-      });
-      toast.ok(t('admin.security.toastPlazaSaved'));
-      await loadPlazaSettings();
-    } catch (err: any) {
-      toast.err(t('admin.security.errSaveFailed', undefined, { msg: err.message || 'Error' }));
-    } finally {
-      savingPlaza.value = false;
-    }
-  }
-
-  function copyPlazaUrl() {
-    navigator.clipboard.writeText(plazaPublicUrl.value);
-    toast.ok(t('admin.security.toastPlazaCopied'));
-  }
-
-  async function openPlazaPreview() {
-    showPlazaPreview.value = true;
-    loadingPlazaPreview.value = true;
-    try {
-      plazaPreviewData.value = await api<any>('/api/v1/public/plaza/profile');
-    } catch {
-      plazaPreviewData.value = null;
-    } finally {
-      loadingPlazaPreview.value = false;
-    }
-  }
-
-  function copyStrategyCloneData() {
-    if (!plazaPreviewData.value?.strategy_clone_payload) return;
-    navigator.clipboard.writeText(JSON.stringify(plazaPreviewData.value.strategy_clone_payload, null, 2));
-    toast.ok(t('admin.security.plazaCloneSuccess'));
-  }
-
   function openExternal(url: string) {
     window.open(url, '_blank', 'noopener,noreferrer');
-  }
-
-  function ensurePositionsLoaded() {
-    if (!positionsLoadedOnce.value) {
-      positionsLoadedOnce.value = true;
-      void loadPositions();
-    }
   }
 
   const okxLinked = computed(() => deriveOkxLinked(runtime.value));
@@ -648,7 +590,6 @@ export function useSecurityAdmin() {
     void loadAll();
     void loadMx();
     void loadChannels();
-    void loadPlazaSettings();
   });
 
   return {
@@ -668,9 +609,6 @@ export function useSecurityAdmin() {
     closing,
     config,
     confirmClose,
-    copyPlazaUrl,
-    copyStrategyCloneData,
-    ensurePositionsLoaded,
     healthAllOk,
     healthUnknownTotal,
     instLimits,
@@ -682,8 +620,6 @@ export function useSecurityAdmin() {
     loadMx,
     loadPositions,
     loading,
-    loadingPlaza,
-    loadingPlazaPreview,
     manualClose,
     mxHealthChips,
     newCapital,
@@ -692,12 +628,7 @@ export function useSecurityAdmin() {
     okxLinked,
     openClose,
     openExternal,
-    openPlazaPreview,
     orderMode,
-    plazaIsLive,
-    plazaPreviewData,
-    plazaPublicUrl,
-    plazaSettings,
     probeVenue,
     probingVenue,
     requestUnifiedEnvSwitch,
@@ -707,16 +638,13 @@ export function useSecurityAdmin() {
     saveEnvironment,
     saveManualClose,
     saveOrderMode,
-    savePlazaSettings,
     savingBrokerAttribution,
     savingCapital,
     savingOkx,
     savingOrderMode,
-    savingPlaza,
     savingScaleOut,
     savingUnifiedEnv,
     scaleOutEnabled,
-    showPlazaPreview,
     snapshot,
     snapshotError,
     snapshotState,

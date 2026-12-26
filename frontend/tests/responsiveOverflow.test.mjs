@@ -50,3 +50,11 @@ test('新闻页信源胶囊容器必须限制最大宽度并在内部截断长�
   assert.match(vue, /class="[^"]*dsh-pill[^"]*max-w-full[^"]*min-w-0/, 'NewsView 中的 dsh-pill 缺少 max-w-full min-w-0 防溢出保护');
   assert.match(vue, /class="[^"]*truncate[^"]*min-w-0/, 'NewsView 中信源文本缺少 truncate min-w-0 截断保护');
 });
+
+test('News source warnings wrap on narrow screens without clipping the reason', () => {
+  const vue = readFileSync(path.join(SRC, 'views/dashboard/NewsView.vue'), 'utf8');
+  const warning = vue.match(/<span[^>]*data-test="news-source-reason"[^>]*>/)?.[0];
+  assert.ok(warning);
+  assert.match(warning, /overflow-wrap:anywhere/);
+  assert.doesNotMatch(warning, /whitespace-nowrap|truncate/);
+});
