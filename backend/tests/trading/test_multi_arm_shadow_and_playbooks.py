@@ -75,6 +75,7 @@ def test_playbook_registry_scoped_robustness_gross_sign_and_dynamic_weights(tmp_
     replays_dir = cfg_dir / "strategy_replays"
     replays_dir.mkdir(parents=True)
     replays_dir.joinpath("job1.json").write_text(json.dumps({
+        "account_scope": "acct1",
         "status": "completed",
         "report": {
             "arms": [{
@@ -118,6 +119,8 @@ def test_playbook_registry_scoped_robustness_gross_sign_and_dynamic_weights(tmp_
     assert by_pb["S4_DONCHIAN_BREAKOUT"]["latest_replay_dsr"] == pytest.approx(0.88)
     assert by_pb["S4_DONCHIAN_BREAKOUT"]["latest_replay_pbo"] == pytest.approx(0.12)
     assert by_pb["S5_TREND_PULLBACK"]["latest_replay_dsr"] == pytest.approx(0.30)
+    other = compute_playbook_scorecards(account_key="acct2", root=tmp_path, live_positions=[])
+    assert all(card["latest_replay_dsr"] is None for card in other["playbooks"])
     assert by_pb["S4_DONCHIAN_BREAKOUT"]["shadow_trades"] == 1
     assert by_pb["S4_DONCHIAN_BREAKOUT"]["mean_gross_bps"] > 0
 

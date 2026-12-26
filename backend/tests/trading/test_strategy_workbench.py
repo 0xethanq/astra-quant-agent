@@ -441,6 +441,26 @@ def test_persistent_replay_job_does_not_duplicate_a_running_worker(monkeypatch, 
     while monotonic() < deadline and get_replay_job(job["id"])["status"] == "running":
         sleep(0.01)
     assert get_replay_job(job["id"])["report"] == {"arms": []}
+    assert job["account_scope"] == workbench.account_key()
+    assert strategy_replay_jobs.list_replay_jobs(limit=1)[0]["id"] == job["id"]
+    monkeypatch.setattr(workbench, "account_key", lambda: "other:demo:test")
+    assert strategy_replay_jobs.list_replay_jobs() == []
+    with pytest.raises(ValueError, match="not found"):
+        get_replay_job(job["id"])
+
+
+def test_unscoped_replay_remains_unmodified_and_cannot_be_claimed(monkeypatch, tmp_path):
+    from astra_backend import strategy_replay_jobs as jobs
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    jobs._dir().mkdir(parents=True)
+    path = jobs._dir() / ("a" * 32 + ".json")
+    legacy = json.dumps({"id": path.stem, "status": "running", "venue": "okx"})
+    path.write_text(legacy)
+    assert jobs.list_replay_jobs() == []
+    with pytest.raises(ValueError, match="not found"):
+        jobs.get_replay_job(path.stem)
+    assert path.read_text() == legacy
 
 
 def test_trace_market_reads_only_recorded_account_symbol(monkeypatch, tmp_path):

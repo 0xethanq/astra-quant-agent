@@ -243,3 +243,11 @@ test('decision markers group nearby fills and retain timeline numbers across cha
     { x: 479, first: 5, last: 5 },
   ]);
 });
+
+test('replay attribution requires both the current account and requested job', () => {
+  const job = { id: 'run-a', account_scope: 'demo' };
+  assert.equal(wbLogic.matchesReplay(job, 'run-a', 'demo'), true);
+  assert.equal(wbLogic.matchesReplay(job, 'run-b', 'demo'), false);
+  assert.equal(wbLogic.matchesReplay(job, 'run-a', 'live'), false);
+  assert.equal(wbLogic.matchesReplay({ id: 'run-a' }, 'run-a', undefined), false);
+});

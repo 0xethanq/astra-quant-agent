@@ -17,6 +17,7 @@ import {
   buildAskAgentVersionQuery,
   extractEquitySeries,
   favoritesFirst,
+  matchesReplay,
   formatSignedNumber,
   formatSignedPct,
   formatSignedR,
@@ -160,6 +161,13 @@ async function load() {
       throw new Error(t('admin.strategy.workbenchImportMissing'));
     }
     loadError.value = '';
+    if (state.value?.account_scope !== wb.account_scope) {
+      clearTimeout(poll);
+      job.value = undefined;
+      replayDrawerOpen.value = false;
+      replayDrawerAttribution.value = null;
+      replayDrawerRawArms.value = [];
+    }
     state.value = wb;
     accountRiskState.value = ovr;
     parityAudit.value = parityRes?.audit || null;
@@ -361,7 +369,9 @@ async function pollReplayJob(jobId: string) {
   if (pollingJob.value) return;
   pollingJob.value = true;
   try {
-    job.value = await api(`${root}/replays/${jobId}`) as ReplayJob;
+    const next = await api<ReplayJob>(`${root}/replays/${jobId}`);
+    if (!mounted || !matchesReplay(next, jobId, state.value?.account_scope)) return;
+    job.value = next;
     if (mounted && job.value.status === 'running') {
       poll = setTimeout(() => void pollReplayJob(jobId), 3000);
     }
@@ -455,10 +465,12 @@ function updatePlaybookState(playbook: string, targetState: string) {
 
 function openReplayAttribution(jobId: string) {
   return perform(async () => {
+    const scope = state.value?.account_scope;
     const attr = await api(`${root}/replays/${jobId}/attribution`) as ReplayAttributionPayload;
+    if (!mounted || !scope || scope !== state.value?.account_scope) return;
     replayDrawerTitle.value = t('admin.strategy.workbenchAttributionTitle', undefined, { id: jobId.slice(0, 8) });
     replayDrawerAttribution.value = attr;
-    replayDrawerRawArms.value = job.value?.report?.arms || [];
+    replayDrawerRawArms.value = matchesReplay(job.value, jobId, scope) ? job.value.report?.arms || [] : [];
     replayDrawerOpen.value = true;
   });
 }
@@ -947,6 +959,7 @@ onUnmounted(() => {
           </button>
         </div>
       </form>
+      <p class="workshop-muted">{{ t('admin.strategy.workbenchReplayScope') }}</p>
       <div class="workshop-actions">
         <button v-for="run in state?.replays || []" :key="run.id" type="button" class="btn btn-ghost"
           :disabled="pollingJob" @click="inspect(run.id)">

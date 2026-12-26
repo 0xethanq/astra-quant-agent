@@ -59,6 +59,7 @@ export const zhAdminStrategy = {
   workbenchRollback: '切回上一版本',
   workbenchReviewChanges: '参数变动 {fields}。风控变动 {risks}。提示词差异 {lines} 行。',
   workbenchImportMissing: '未找到刚导入的候选版本，请刷新后重试。',
+  workbenchReplayScope: '仅显示当前账户的回放。未记录账户的旧报告保留在本地，不参与评审。',
   workbenchChangedAccount: '账户已切换，请重新核对策略。',
   workbenchReviewEvidence: '最近评估于 {at}。影子评估 {count} 周期，收益 {result}，最大回撤 {drawdown}，相对账户收益差 {alpha} 个百分点。',
   workbenchNoEvidence: '未找到该版本已完成周期的影子记录，建议先运行影子验证。',

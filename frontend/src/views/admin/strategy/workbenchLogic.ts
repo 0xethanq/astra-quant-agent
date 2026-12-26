@@ -194,7 +194,12 @@ export function regimeRows(arms: ReplayArm[]) {
   }));
 }
 
+export function matchesReplay(job: ReplayJob | undefined, id: string, account?: string): job is ReplayJob {
+  return Boolean(account && job?.id === id && job.account_scope === account);
+}
+
 export interface ReplayJob {
+  account_scope?: string;
   id: string;
   status: 'running' | 'completed' | 'failed' | 'interrupted';
   steps: number;
