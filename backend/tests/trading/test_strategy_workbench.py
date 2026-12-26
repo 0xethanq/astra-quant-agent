@@ -117,6 +117,7 @@ def test_workbench_api_rejects_legacy_and_stale_account_and_preserves_the_draft(
     monkeypatch.setattr(api, "require_superadmin", lambda _: {"username": "test"})
     monkeypatch.setattr(api, "audit_record", lambda *_: None)
     monkeypatch.setattr(api, "account_key", lambda: "okx:demo:test")
+    monkeypatch.setattr(workbench, "account_key", api.account_key)
     monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
     monkeypatch.setattr(api, "freeze_draft", lambda draft: draft.model_dump(exclude_none=True))
     app = FastAPI()
@@ -127,12 +128,15 @@ def test_workbench_api_rejects_legacy_and_stale_account_and_preserves_the_draft(
         assert client.post(f"{path}/versions", json={"name": "Retired", "mode": mode}).status_code == 422
     legacy = workbench.save_version({"name": "Historical", "mode": "llm"})
     denied = {"version_id": legacy["id"], "expected_version": None, "account_scope": "okx:demo:test"}
+    denied["review_id"] = client.get(f"{path}/review", params={"candidate": legacy["id"]}).json()["review_id"]
     assert client.post(f"{path}/activation", json=denied).status_code == 400
     created = client.post(f"{path}/versions", json={"name": "Portfolio"})
     assert created.status_code == 201
     version = created.json()
     assert client.get(path).json()["active_version"] is None
     body = {"version_id": version["id"], "expected_version": None}
+    assert client.post(f"{path}/activation", json={**body, "account_scope": "okx:demo:test"}).status_code == 422
+    body["review_id"] = client.get(f"{path}/review", params={"candidate": version["id"]}).json()["review_id"]
     assert client.post(f"{path}/activation", json={**body, "account_scope": "okx:live:test"}).status_code == 409
     assert client.post(f"{path}/activation", json={**body, "account_scope": "okx:demo:test"}).status_code == 200
     assert client.get(path).json()["active_version"] == version["id"]
@@ -572,3 +576,125 @@ def test_review_uses_owned_evidence_and_does_not_mutate_jobs(monkeypatch, tmp_pa
     assert review["replay"]["arms"][0]["fees_usdt"] is None
     assert "private" not in json.dumps(review)
     assert workbench.list_versions(account)["active_version"] == base
+
+
+def test_reviewed_activation_rejects_changed_evidence_and_replay_of_confirmation(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from astra_backend import strategy_review
+    from astra_backend.routers.strategy import workbench as api
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    account = "okx:demo:review"
+    monkeypatch.setattr(workbench, "account_key", lambda: account)
+    monkeypatch.setattr(api, "account_key", lambda: account)
+    monkeypatch.setattr(api, "require_admin_header", lambda **_: None)
+    monkeypatch.setattr(api, "audit_record", lambda *_: None)
+    base, target = [workbench.save_version({"name": name, "mode": "quant_pure"})["id"]
+                    for name in ("base", "candidate")]
+    workbench.activate(account, base, expected=None)
+    shadow = {"account_key": account, "candidate_version_id": target, "cycles_evaluated": 4, "last_step_at_ms": 500}
+    monkeypatch.setattr(strategy_review, "get_shadow_report", lambda _: shadow)
+    app = FastAPI()
+    app.include_router(api.router)
+    client = TestClient(app)
+    root = "/api/v1/admin/strategy-workbench"
+    url = root + "/activation"
+    body = {"account_scope": account, "expected_version": base, "version_id": target,
+            "review_id": client.get(root + "/review", params={"candidate": target}).json()["review_id"]}
+    assert client.post(url, json=body).status_code in (401, 403)
+    monkeypatch.setattr(api, "require_superadmin", lambda _: {"username": "reviewer"})
+    assert client.post(url, json={**body, "shadow": shadow}).status_code == 422
+    shadow["cycles_evaluated"] = 5
+    assert client.post(url, json=body).status_code == 409
+    assert workbench.list_versions(account)["active_version"] == base
+    body["review_id"] = client.get(root + "/review", params={"candidate": target}).json()["review_id"]
+    response = client.post(url, json=body)
+    assert response.status_code == 200
+    saved = response.json()["activation_history"][0]
+    assert saved["actor"] == "reviewer" and saved["at"].endswith("+00:00")
+    assert saved["review"]["review_id"] == body["review_id"]
+    assert saved["review"]["diff"]["fields"] == ["name"]
+    assert saved["review"]["shadow"]["cycles_evaluated"] == 5
+    assert saved["review"]["gaps"] == ["replay"]
+    assert client.post(url, json=body).status_code == 409
+    assert len(workbench.list_versions(account)["activation_history"]) == 2
+    workbench.rollback_to_version(account, base, expected=target)
+    assert client.post(url, json=body).status_code == 409
+    assert workbench.list_versions(account)["activation_history"][1] == saved
+
+
+def test_reviewed_activation_failed_write_leaves_strategy_and_history_unchanged(monkeypatch, tmp_path):
+    from astra_backend import strategy_review
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    account = "okx:demo:atomic"
+    monkeypatch.setattr(workbench, "account_key", lambda: account)
+    target = workbench.save_version({"name": "test", "mode": "quant_pure"})["id"]
+    review = strategy_review.strategy_review(account, target, None)
+    before = workbench._path().read_bytes()
+
+    def fail_write(path, state):
+        assert state["active"][account] == target
+        assert state["activation_history"][account][0]["review"]["review_id"] == review["review_id"]
+        raise OSError("unavailable storage")
+
+    monkeypatch.setattr(workbench, "_atomic_write_json", fail_write)
+    with pytest.raises(OSError, match="unavailable storage"):
+        strategy_review.activate_reviewed(account, target, expected=None, actor="reviewer",
+                                          reason="", job_id=None, review_id=review["review_id"])
+    assert workbench._path().read_bytes() == before
+
+
+def test_two_reviewers_cannot_commit_against_the_same_baseline(monkeypatch, tmp_path):
+    from astra_backend import strategy_review
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    account = "okx:demo:concurrent"
+    monkeypatch.setattr(workbench, "account_key", lambda: account)
+    ids = [workbench.save_version({"name": name, "mode": "quant_pure"})["id"] for name in ("a", "b")]
+    ready = Barrier(2, timeout=5)
+    original = workbench.activate
+
+    def synchronized(*args, **kwargs):
+        ready.wait()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(strategy_review, "activate", synchronized)
+
+    def confirm(candidate):
+        review = strategy_review.strategy_review(account, candidate, None)
+        try:
+            strategy_review.activate_reviewed(account, candidate, expected=None, actor=candidate,
+                                              reason="", job_id=None, review_id=review["review_id"])
+        except workbench.StrategyChanged:
+            return None
+        return candidate
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(confirm, ids))
+    assert results.count(None) == 1
+    state = workbench.list_versions(account)
+    assert len(state["activation_history"]) == 1
+    entry = state["activation_history"][0]
+    assert entry["review"]["candidate"]["id"] == entry["actor"] == state["active_version"]
+    assert state["active_version"] in results
+
+
+def test_review_lock_rechecks_current_account_and_risk_changes(monkeypatch, tmp_path):
+    from astra_backend import strategy_review
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    account = "okx:demo:old"
+    target = workbench.save_version({"name": "test", "mode": "quant_pure"})["id"]
+    review = strategy_review.strategy_review(account, target, None)
+    monkeypatch.setattr(workbench, "account_key", lambda: "okx:live:new")
+    with pytest.raises(workbench.StrategyChanged):
+        workbench.activate(account, target, expected=None, review=review)
+    monkeypatch.setattr(workbench, "account_key", lambda: account)
+    state = workbench._read(workbench._path())
+    state["account_risk_overrides"][account] = {"ASTRA_MAX_LEVERAGE": 3}
+    workbench._atomic_write_json(workbench._path(), state)
+    with pytest.raises(workbench.StrategyChanged):
+        workbench.activate(account, target, expected=None, review=review)
+    assert workbench.list_versions(account)["activation_history"] == []

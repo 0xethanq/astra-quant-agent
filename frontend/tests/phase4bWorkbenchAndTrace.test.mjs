@@ -290,3 +290,29 @@ test('every review evidence gap and metric has English and Chinese labels', asyn
     assert.ok(locale.hubSignature.verified && locale.hubSignature.unsigned);
   }
 });
+
+test('activation sends the reviewed job and revision only after confirmation', async () => {
+  const { stripTypeScriptTypes } = await import('node:module');
+  const { runInNewContext } = await import('node:vm');
+  const src = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
+  const code = stripTypeScriptTypes(src.slice(src.indexOf('async function activate('), src.indexOf('async function executeRollback')));
+  const calls = [];
+  let confirmed = false;
+  const state = { value: { account_mode: 'demo', active_version: 'a', account_scope: 'test' } };
+  const activate = runInNewContext(code + '\nactivate', {
+    props: { isSuperadmin: true }, state, selected: { value: 'b' }, chosen: { value: { id: 'b' } },
+    mounted: true, perform: fn => fn(), t: key => key, ask: async () => confirmed, root: '/workbench',
+    api: async (url, opts) => calls.push([url, JSON.parse(opts.body)]), load() {}, emit() {}, toast: { ok() {} },
+  });
+  const review = { account_scope: 'test', candidate: { id: 'b' }, baseline: { id: 'a' }, review_id: 'review', job_id: 'job', gaps: ['shadow'] };
+  await activate(review);
+  assert.equal(calls.length, 0);
+  confirmed = true;
+  await activate(review);
+  assert.deepEqual(calls, [['/workbench/activation', {
+    account_scope: 'test', version_id: 'b', expected_version: 'a', review_id: 'review', job_id: 'job',
+  }]]);
+  state.value.account_scope = 'other';
+  await assert.rejects(activate(review), /reviewError/);
+  assert.equal(calls.length, 1);
+});

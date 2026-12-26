@@ -336,9 +336,11 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
     assert diff_resp.json()["summary"]["risk_changes"] >= 1
 
     assert client.post(f"{base}/activation", json={
+        "review_id": client.get(f"{base}/review", params={"candidate": v1_id}).json()["review_id"],
         "account_scope": "okx:demo:http", "version_id": v1_id, "expected_version": None,
     }).status_code == 200
     assert client.post(f"{base}/activation", json={
+        "review_id": client.get(f"{base}/review", params={"candidate": v2_id}).json()["review_id"],
         "account_scope": "okx:demo:http", "version_id": v2_id, "expected_version": v1_id,
     }).status_code == 200
 
