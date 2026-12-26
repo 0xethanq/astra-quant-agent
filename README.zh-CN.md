@@ -4,7 +4,7 @@
 
 **面向 OKX 永续合约的自托管 AI 量化决策与执行终端**
 
-[![Version](https://img.shields.io/badge/Version-v1.0.23_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version](https://img.shields.io/badge/Version-v1.1.0-beta.1_Beta-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)

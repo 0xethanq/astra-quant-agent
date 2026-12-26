@@ -8,6 +8,7 @@ import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { useToast } from '../../../composables/useToast';
 import { fmtDateTime } from '../../../utils/format';
+import StrategyReviewPanel from './StrategyReviewPanel.vue';
 import WorkbenchDiffDrawer from './WorkbenchDiffDrawer.vue';
 import WorkbenchReplayDrawer from './WorkbenchReplayDrawer.vue';
 import FactorComposerPanel from './FactorComposerPanel.vue';
@@ -723,6 +724,12 @@ onUnmounted(() => {
           </div>
         </template>
       </div>
+
+      <StrategyReviewPanel
+        v-if="chosen && !chosen.read_only_benchmark && chosen.id !== state.active_version"
+        :key="state.account_scope + '/' + chosen.id"
+        :state="state" :candidate="chosen.id" @refresh="perform(load)"
+      />
 
       <div v-if="historyEntries.length" class="workshop-history">
         <span class="workshop-muted">{{ t('admin.strategy.workbenchRollbackHistoryTitle') }}</span>
