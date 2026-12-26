@@ -7,6 +7,7 @@
 | `simulator.py` | 单策略版本回放状态机与 `PointInTimeReplayEngine` 执行循环 (`_run_version`) |
 | `metrics.py` | Playbook 归因统计、双臂对比 (`compute_arm_comparison`) 与回放局限声明 |
 | `report.py` | 多臂策略回放总编排 (`run_strategy_replay`) |
+| `legacy_allocation.py` | Legacy replay bar packages and order allocation |
 """
 from __future__ import annotations
 

@@ -9,20 +9,17 @@ from typing import Any, AsyncIterator
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
-from astra_backend.agent.config import load_agent_config, save_agent_config
 from astra_backend.agent.engine import run_agent_chat
 from astra_backend.agent.proposal_edit import precheck_proposal_overrides
 from astra_backend.agent.proposals import apply_proposal, reject_proposal, rollback_proposal
 from astra_backend.agent.run_manager import get_run_manager
 from astra_backend.agent.store import AgentStore, AppliedProposalConflictError
-from astra_backend.agent.tools_read import build_inspector_payload, build_proactive_insights, build_state_summary
 from astra_backend.audit import record as audit_record
 from astra_backend.config import refresh_settings
 from astra_backend.dependencies import require_admin_header, require_superadmin
 from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.schemas import (
     AgentChatRequest,
-    AgentConfigUpdateRequest,
     AgentPreferenceCreateRequest,
     AgentPreferenceUpdateRequest,
     AgentProposalApplyRequest,
@@ -69,38 +66,16 @@ def _assert_session_access(session: dict[str, Any], actor: dict[str, Any]) -> No
         raise HTTPException(status_code=403, detail="无权访问或修改其他管理员的会话")
 
 
-@router.get("/api/v1/admin/agent/config")
-def get_agent_config(
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-    x_astra_admin_token: str | None = Header(default=None),
-) -> dict[str, Any]:
-    refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
-    return load_agent_config()
+from astra_backend.routers.agent_overview import (
+    get_agent_config as get_agent_config,
+    update_agent_config as update_agent_config,
+    get_agent_state_summary as get_agent_state_summary,
+    get_agent_insights as get_agent_insights,
+    get_agent_inspector as get_agent_inspector,
+)
+from astra_backend.routers.agent_overview import router as _agent_overview_router
 
-
-@router.put("/api/v1/admin/agent/config")
-def update_agent_config(
-    payload: AgentConfigUpdateRequest,
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-) -> dict[str, Any]:
-    refresh_settings()
-    actor = require_superadmin(x_astra_session)
-    try:
-        updated = save_agent_config(payload.model_dump(exclude_unset=True))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    audit_record(
-        "agent.config.update",
-        "success",
-        {
-            "actor": actor.get("username", "admin"),
-            "model_id": updated.get("model_id"),
-            "fallback_model_id": updated.get("fallback_model_id"),
-            "reasoning_effort": updated.get("reasoning_effort"),
-        },
-    )
-    return updated
+router.include_router(_agent_overview_router)
 
 
 @router.get("/api/v1/admin/agent/pending-count")
@@ -116,36 +91,6 @@ def get_agent_pending_count(
         "running_sessions": len(active_map),
         "running_session_ids": list(active_map.keys()),
     }
-
-
-@router.get("/api/v1/admin/agent/state-summary")
-def get_agent_state_summary(
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-    x_astra_admin_token: str | None = Header(default=None),
-) -> dict[str, Any]:
-    refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
-    return build_state_summary()
-
-
-@router.get("/api/v1/admin/agent/insights")
-def get_agent_insights(
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-    x_astra_admin_token: str | None = Header(default=None),
-) -> dict[str, Any]:
-    refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
-    return build_proactive_insights()
-
-
-@router.get("/api/v1/admin/agent/inspector")
-def get_agent_inspector(
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-    x_astra_admin_token: str | None = Header(default=None),
-) -> dict[str, Any]:
-    refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
-    return build_inspector_payload()
 
 
 @router.get("/api/v1/admin/agent/sessions")

@@ -456,6 +456,8 @@ def _update_cache_cycle_unlocked():
             except Exception:
                 _kpi_env = ""
             _ts_led = ledger_today_stats(valid_ledger_trades, _kpi_env, today_bj_str)
+            if _ts_led.get("invalid_rows"):
+                raise ValueError("incomplete ledger amounts")
             today_realized_gross = _ts_led["realized_gross"]
             today_fees = _ts_led["fees_paid"]
             today_net_realized_pnl = _ts_led["net_realized"]
@@ -464,6 +466,7 @@ def _update_cache_cycle_unlocked():
             today_win_rate = _ts_led["win_rate"]
             _today_stats_source = "ledger_multi_venue"
         except Exception as _ts_exc:
+            source_errors.append("ledger: 今日统计不完整，已切换至账单")
             _out_log.warning("[KPI] warn 今日统计台账口径失败，回退 OKX bills: %s", _ts_exc)
 
     new_data = _core_build_live_cache_payload(

@@ -1,4 +1,8 @@
-"""Modular API Routers for ASTRA Backend."""
+"""Modular API Routers for ASTRA Backend.
+- `agent_overview.py` — Agent configuration and read-only diagnostics.
+- `control_plane_models.py` — Control plane request contracts and state projections.
+- `pool_health.py` — Project instrument coverage and quote freshness.
+"""
 from .auth import router as auth_router
 from .system import router as system_router
 from .exchanges import router as exchanges_router

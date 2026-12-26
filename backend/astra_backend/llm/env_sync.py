@@ -14,7 +14,8 @@ def resolve_effective_endpoint(*,
             if not base_url:
                 base_url = prov.get("base_url", "")
 
-    base_url = (base_url or os.getenv("LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+    from astra_backend.env_loader import env_value
+    base_url = (base_url or env_value("LLM_BASE_URL", source=os) or env_value("OPENAI_BASE_URL", source=os) or "https://api.openai.com/v1").rstrip("/")
     return (base_url, api_key)
 
 

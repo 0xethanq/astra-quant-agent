@@ -7,7 +7,7 @@ channels remain isolated with zero cross-venue branding leakage.
 """
 from __future__ import annotations
 
-import os
+from astra_backend.env_loader import env_value
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -164,7 +164,7 @@ def localize_prompt_example_symbols(text: str, edition: EditionSpec | None = Non
 
 def get_edition(values: Mapping[str, str] | None = None) -> EditionSpec:
     """Resolve the active edition spec from ``ASTRA_EDITION`` (fail-closed)."""
-    raw = (values.get("ASTRA_EDITION") if values is not None else os.getenv("ASTRA_EDITION"))
+    raw = (values.get("ASTRA_EDITION") if values is not None else env_value("ASTRA_EDITION"))
     key = str(raw or DEFAULT_EDITION).strip().lower()
     if key not in EDITIONS:
         raise ValueError(
@@ -183,14 +183,14 @@ def active_venue(default: str = DEFAULT_EDITION) -> str:
 
 def active_site_url(values: Mapping[str, str] | None = None) -> str:
     edition = get_edition(values)
-    override = (values.get("ASTRA_SITE_URL") if values is not None else os.getenv("ASTRA_SITE_URL")) or ""
+    override = (values.get("ASTRA_SITE_URL") if values is not None else env_value("ASTRA_SITE_URL")) or ""
     cleaned = str(override).strip().rstrip("/")
     return cleaned or edition.default_site_url
 
 
 def active_repo_url(values: Mapping[str, str] | None = None) -> str:
     edition = get_edition(values)
-    override = (values.get("ASTRA_REPO_URL") if values is not None else os.getenv("ASTRA_REPO_URL")) or ""
+    override = (values.get("ASTRA_REPO_URL") if values is not None else env_value("ASTRA_REPO_URL")) or ""
     cleaned = str(override).strip().rstrip("/")
     return cleaned or edition.default_repo_url
 
@@ -216,7 +216,7 @@ def active_community_forum_url(values: Mapping[str, str] | None = None) -> str:
 
 
 def strict_promo_mode(values: Mapping[str, str] | None = None) -> bool:
-    raw = (values.get("ASTRA_STRICT_PROMO_MODE") if values is not None else os.getenv("ASTRA_STRICT_PROMO_MODE"))
+    raw = (values.get("ASTRA_STRICT_PROMO_MODE") if values is not None else env_value("ASTRA_STRICT_PROMO_MODE"))
     return str(raw or "0").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -231,7 +231,7 @@ def showcase_siblings_enabled(values: Mapping[str, str] | None = None) -> bool:
     raw = (
         values.get("ASTRA_SHOWCASE_SIBLINGS")
         if values is not None
-        else os.getenv("ASTRA_SHOWCASE_SIBLINGS")
+        else env_value("ASTRA_SHOWCASE_SIBLINGS")
     )
     cleaned = str(raw or "").strip().lower()
     if cleaned in ("1", "true", "yes", "on"):
@@ -267,7 +267,7 @@ def sibling_editions_payload(values: Mapping[str, str] | None = None) -> list[di
 
 
 def exchange_http_proxy(values: Mapping[str, str] | None = None) -> str:
-    raw = (values.get("ASTRA_EXCHANGE_HTTP_PROXY") if values is not None else os.getenv("ASTRA_EXCHANGE_HTTP_PROXY"))
+    raw = (values.get("ASTRA_EXCHANGE_HTTP_PROXY") if values is not None else env_value("ASTRA_EXCHANGE_HTTP_PROXY"))
     return str(raw or "").strip()
 
 
@@ -320,7 +320,7 @@ _OFFICIAL_PUBLIC_CF_CSP = (
 
 def is_official_build(values: Mapping[str, str] | None = None) -> bool:
     """Return True only when explicit official build flag ``ASTRA_OFFICIAL_BUILD`` is truthy."""
-    raw = values.get("ASTRA_OFFICIAL_BUILD") if values is not None else os.getenv("ASTRA_OFFICIAL_BUILD")
+    raw = values.get("ASTRA_OFFICIAL_BUILD") if values is not None else env_value("ASTRA_OFFICIAL_BUILD")
     return str(raw or "0").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -333,7 +333,7 @@ def valid_cf_analytics_token(
     val = (
         raw
         if raw is not None
-        else (values.get("CF_WEB_ANALYTICS_TOKEN") if values is not None else os.getenv("CF_WEB_ANALYTICS_TOKEN"))
+        else (values.get("CF_WEB_ANALYTICS_TOKEN") if values is not None else env_value("CF_WEB_ANALYTICS_TOKEN"))
     )
     candidate = str(val or "").strip().lower()
     return candidate if CF_ANALYTICS_TOKEN_RE.fullmatch(candidate) else ""
@@ -373,7 +373,7 @@ def official_cf_analytics_configured(values: Mapping[str, str] | None = None) ->
     if not is_official_build(values):
         return (False, "")
     site_target = str(
-        (values.get("ASTRA_SITE_URL") if values is not None else os.getenv("ASTRA_SITE_URL")) or ""
+        (values.get("ASTRA_SITE_URL") if values is not None else env_value("ASTRA_SITE_URL")) or ""
     ).strip()
     if not site_target:
         return (False, "")
@@ -381,7 +381,7 @@ def official_cf_analytics_configured(values: Mapping[str, str] | None = None) ->
     if parsed.scheme != "https" or normalize_request_hostname(parsed.netloc) not in OFFICIAL_ANALYTICS_HOSTS:
         return (False, "")
     raw_override = str(
-        (values.get("CF_WEB_ANALYTICS_TOKEN") if values is not None else os.getenv("CF_WEB_ANALYTICS_TOKEN")) or ""
+        (values.get("CF_WEB_ANALYTICS_TOKEN") if values is not None else env_value("CF_WEB_ANALYTICS_TOKEN")) or ""
     ).strip()
     if raw_override:
         token = valid_cf_analytics_token(raw_override)

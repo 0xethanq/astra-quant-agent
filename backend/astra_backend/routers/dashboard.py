@@ -7,11 +7,12 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
-from astra_backend.config import env_str, load_notify_env, load_trading_env
+from astra_backend.config import env_str, load_notify_env
 from astra_backend.editions import get_edition
 from astra_backend.time_utils import business_day, get_business_timezone
 from astra_backend.version import APP_SITE, active_site_url
@@ -122,176 +123,33 @@ def news_events(
 
 
 @router.get("/api/v1/public/ledger")
-def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
-    """公开全量台账接口：供台账视图与外部统计读取完整生命周期历史记录（突破常规仪表盘 60 笔切片限制）。"""
-    from astra_backend.dashboard_payload.ledger_view import (
-        load_ledger_lifecycle_trades,
-        period_reviews,
-        load_signal_journal_by_inst,
-        load_position_trackers,
-        match_trade_snapshot,
-        _SNAPSHOT_KEYS,
-    )
-    from astra_backend.dashboard_payload.reset_state import read_reset_initial_state
-    from scripts.evolution.observability import classify_snapshot_observability, prune_snapshot
+def public_ledger(
+    request: Request, response: Response,
+    all_time: bool = False, page: int | None = Query(None, ge=1),
+    mode: Literal["current", "all", "live", "demo"] = "all",
+    status: Literal["all", "closed", "holding"] = "all",
+    side: Literal["all", "long", "short"] = "all",
+    result: Literal["all", "win", "loss", "scratch"] = "all",
+    inst: str = Query("all", max_length=128),
+    revision: str = Query("", max_length=128),
+) -> dict[str, Any]:
+    from astra_backend.dashboard_payload.ledger_page import ledger_page
 
-    data_dir = ROOT / "data"
-    ledger_file = data_dir / "trading_ledger.json"
-
-    from astra_backend.time_utils import parse_instant as _parse_instant
-
-    def _resolve_configured_reset_time() -> str:
-        rt = "1970-01-01 00:00:00"
-        try:
-            rt, _ = read_reset_initial_state(str(data_dir))
-            rt_dt = _parse_instant(rt)
-            floor_dt = _parse_instant("2026-01-01 00:00:00")
-            # 防穿透：若未显式设定 reset_time（或为 1970 占位符），回退至自进化起算时间或环境基线
-            rt_before_floor = (
-                (rt_dt <= floor_dt) if (rt_dt is not None and floor_dt is not None)
-                else (not rt or str(rt) <= "2026-01-01 00:00:00")
-            )
-            if not rt or rt_before_floor:
-                from astra_backend.dashboard_payload.readers import read_json as _read_json_file
-                acc_init = _read_json_file(str(data_dir / "account_initial_state.json"), {})
-                evo_fallback = str(acc_init.get("evolution_start_time") or load_trading_env()["evolution_start_time"] or "")
-                evo_dt = _parse_instant(evo_fallback)
-                if evo_fallback and (
-                    (evo_dt > floor_dt) if (evo_dt is not None and floor_dt is not None)
-                    else (evo_fallback > "2026-01-01 00:00:00")
-                ):
-                    rt = evo_fallback
-        except Exception:
-            rt = "1970-01-01 00:00:00"
-        return str(rt or "1970-01-01 00:00:00")
-
-    era_reset_time = _resolve_configured_reset_time()
-    reset_time = "1970-01-01 00:00:00" if all_time else era_reset_time
-
-    valid_trades, _ = load_ledger_lifecycle_trades(
-        str(ledger_file), str(ROOT), False, reset_time
-    )
-
-    # 透明披露全量历史与旧纪元汇总（不删不藏，供前台在“本期新策略”视图下同步展示历史归档摘要）
-    from astra_backend.time_utils import beijing_text as _bj_text
-    all_raw_trades: list[dict[str, Any]] = []
-    if ledger_file.exists():
-        try:
-            loaded_raw = json.loads(ledger_file.read_text(encoding="utf-8"))
-            if isinstance(loaded_raw, list):
-                all_raw_trades = [r for r in loaded_raw if isinstance(r, dict)]
-        except Exception:
-            all_raw_trades = []
-
-    def _summarize_closed(rows: list[dict[str, Any]]) -> dict[str, Any]:
-        c_rows = [r for r in rows if str(r.get("status") or "").lower() == "closed"]
-        wins_n = sum(1 for r in c_rows if float(r.get("net_pnl") or 0.0) > 0)
-        losses_n = len(c_rows) - wins_n
-        return {
-            "closed_count": len(c_rows),
-            "wins": wins_n,
-            "losses": losses_n,
-            "net_pnl": round(sum(float(r.get("net_pnl") or 0.0) for r in c_rows), 2),
-            "fees": round(sum(abs(float(r.get("fee") or 0.0)) for r in c_rows), 2),
-            "funding_fee": round(sum(float(r.get("funding_fee") or 0.0) for r in c_rows), 2),
-        }
-
-    all_time_summary = _summarize_closed(all_raw_trades)
-    era_dt = _parse_instant(era_reset_time)
-    floor_dt = _parse_instant("2026-01-01 00:00:00")
-    era_active = bool(
-        (era_dt > floor_dt) if (era_dt is not None and floor_dt is not None)
-        else (era_reset_time > "2026-01-01 00:00:00")
-    )
-    era_cut = _bj_text(era_reset_time) if era_active else ""
-    prior_rows = []
-    if era_active:
-        for r in all_raw_trades:
-            if str(r.get("status") or "").lower() != "closed":
-                continue
-            ct_dt = _parse_instant(r.get("close_time"))
-            ot_dt = _parse_instant(r.get("open_time"))
-            tt_dt = _parse_instant(r.get("time"))
-            if era_dt is not None and (ct_dt is not None or ot_dt is not None or tt_dt is not None):
-                in_era = (
-                    (ct_dt is not None and ct_dt >= era_dt)
-                    or (ot_dt is not None and ot_dt >= era_dt)
-                    or (tt_dt is not None and tt_dt >= era_dt)
-                )
-            else:
-                ct = _bj_text(r.get("close_time"))
-                ot = _bj_text(r.get("open_time"))
-                tt = _bj_text(r.get("time"))
-                in_era = bool((ct and ct >= era_cut) or (ot and ot >= era_cut) or (tt and tt >= era_cut))
-            if not in_era:
-                prior_rows.append(r)
-    prior_era_summary = _summarize_closed(prior_rows)
-
-    journal_by_inst = load_signal_journal_by_inst(str(data_dir))
-    trackers = load_position_trackers(str(data_dir))
-
-    enriched = []
-    closed_count = 0
-    holding_count = 0
-
-    for t in valid_trades:
-        if isinstance(t, dict):
-            item = dict(t)
-            snap = None
-            for key in _SNAPSHOT_KEYS:
-                if isinstance(item.get(key), dict) and item[key]:
-                    snap = item[key]
-                    break
-            inst = item.get("inst") or item.get("name")
-            open_time = item.get("open_time")
-            raw_side = str(item.get("side") or item.get("direction") or "")
-            status = str(item.get("status") or "").lower()
-            if snap is None and status == "holding" and trackers and inst:
-                from astra_backend.exchanges.base import canonical_base as _cb
-                _base = _cb(str(inst)) or str(inst)
-                _side_str = "long" if raw_side.strip() in ("多", "long") else "short"
-                for _pk in (
-                    f"{inst}_{_side_str}",
-                    f"{_base}_{_side_str}",
-                    f"{_base}-USDT-SWAP_{_side_str}",
-                    f"{_base}_USDT_{_side_str}",
-                    f"{_base}USDT_{_side_str}",
-                ):
-                    _tr = trackers.get(_pk)
-                    if isinstance(_tr, dict) and _tr.get("signal_snapshot"):
-                        snap = _tr["signal_snapshot"]
-                        break
-            if snap is None and journal_by_inst and inst and open_time:
-                snap = match_trade_snapshot(journal_by_inst, inst, open_time, raw_side)
-
-            item["snapshot_observability"] = classify_snapshot_observability(snap)
-            if snap is not None:
-                item["entry_snapshot"] = prune_snapshot(snap)
-
-            if status == "closed":
-                closed_count += 1
-            elif status == "holding":
-                holding_count += 1
-
-            enriched.append(item)
-
-    from astra_backend.dashboard_payload.readers import count_sqlite_trades
-    from scripts.db_manager import DB_PATH
-
-    db_count = count_sqlite_trades(DB_PATH)
-
-    return {
-        "trades": enriched,
-        "reviews": period_reviews(enriched),
-        "total": len(enriched),
-        "closed_count": closed_count,
-        "holding_count": holding_count,
-        "db_total": db_count,
-        "reset_time": reset_time,
-        "era_reset_time": era_reset_time,
-        "all_time_summary": all_time_summary,
-        "prior_era_summary": prior_era_summary,
-    }
+    response.headers["Cache-Control"] = "no-store"
+    if request.query_params.keys() - {"all_time", "page", "mode", "status", "side", "result", "inst", "revision"}:
+        raise HTTPException(422, detail="Unknown ledger filter")
+    try:
+        data = ledger_page(ROOT / "data", all_time=all_time, page=page, mode=mode,
+                           status=status, side=side, result=result, inst=inst, revision=revision)
+        # Preserve numeric JSON values for the original public API at the transport boundary.
+        for field in ("summary", "all_time_summary", "prior_era_summary"):
+            if field in data:
+                data[field] = jsonable_encoder(data[field])
+        return data
+    except (OSError, ValueError, ArithmeticError, TypeError) as exc:
+        _logger.warning("Ledger unavailable: %s", type(exc).__name__)
+        raise HTTPException(503, detail={"code": "ledger_unavailable", "message": "Ledger unavailable",
+                                         "request_id": getattr(request.state, "request_id", "")}) from exc
 
 
 @router.get("/api/v1/market/{inst_id}")
@@ -373,9 +231,11 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
 @router.get("/api/v1/equity_history")
 def equity_history(days: int = 14) -> dict[str, Any]:
     """权益迷你曲线（公开，与 /api/all 同级暴露）：
-    初始资金 + 按北京时区自然日累计的已实现净盈亏（含手续费口径以台账 net_pnl 为准）。
+    初始资金 + 按业务时区自然日累计的已实现净盈亏（含手续费口径以台账 net_pnl 为准）。
     仅用于前端 sparkline 形状，精确数值以账户接口为准。"""
     import datetime as _dt
+    from decimal import Decimal, ROUND_HALF_UP
+    from astra_backend.execution.ledger_amounts import CENT, account_mode, amount, net_pnl
     try:
         days = max(5, min(60, int(days)))
     except Exception:
@@ -393,11 +253,11 @@ def equity_history(days: int = 14) -> dict[str, Any]:
         try:
             p_init = ROOT / "data" / "account_initial_state.json"
             if p_init.exists():
-                init_cap = float(json.loads(p_init.read_text("utf-8")).get("initial_capital") or 0) or None
+                init_cap = amount(json.loads(p_init.read_text("utf-8")).get("initial_capital") or 0) or None
         except Exception:
             init_cap = None
         p_led = ROOT / "data" / "trading_ledger.json"
-        daily: dict[str, float] = {}
+        daily: dict[str, Decimal] = {}
         excluded_env = 0
         legacy_unlabeled = 0
         if p_led.exists():
@@ -410,7 +270,7 @@ def equity_history(days: int = 14) -> dict[str, Any]:
                 if str(r.get("status", "")).strip().lower() not in ("closed", "已平仓", "completed"):
                     continue
                 # 环境隔离：不同环境（demo/live）的数据不混入当前曲线，缺环境标记的旧行仅作计数暴露
-                row_env = str(r.get("environment") or "").strip().lower()
+                row_env = account_mode(r)
                 if _env_mode:
                     if row_env and row_env != _env_mode:
                         excluded_env += 1
@@ -424,12 +284,13 @@ def equity_history(days: int = 14) -> dict[str, Any]:
                 if not day:
                     continue
                 try:
-                    daily[day] = daily.get(day, 0.0) + float(r.get("net_pnl") or r.get("pnl") or 0.0)
+                    daily[day] = daily.get(day, Decimal(0)) + net_pnl(r)
                 except (TypeError, ValueError) as exc:
-                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+                    out["invalid_amounts"] = out.get("invalid_amounts", 0) + 1
+                    _logger.warning("Invalid ledger amount: %s", type(exc).__name__)
         out["excluded_rows"] = {"other_environment": excluded_env, "unlabeled_environment": legacy_unlabeled}
-        base = init_cap if init_cap is not None else 0.0
-        out["initial_capital"] = init_cap
+        base = init_cap or Decimal(0)
+        out["initial_capital"] = jsonable_encoder(init_cap)
         today = _dt.datetime.now(tz_biz).date()
         start = today - _dt.timedelta(days=days - 1)
         if daily:
@@ -444,12 +305,13 @@ def equity_history(days: int = 14) -> dict[str, Any]:
         series = []
         d = start
         while d <= today:
-            cum += daily.get(d.isoformat(), 0.0)
-            series.append({"date": d.isoformat(), "equity": round(cum, 2)})
+            cum += daily.get(d.isoformat(), Decimal(0))
+            series.append({"date": d.isoformat(), "equity": jsonable_encoder(cum.quantize(CENT, rounding=ROUND_HALF_UP))})
             d += _dt.timedelta(days=1)
         out["days"] = series
     except Exception as exc:
-        out["error"] = str(exc)
+        _logger.warning("Equity history unavailable: %s", type(exc).__name__)
+        out["error"] = "ledger_unavailable"
     return out
 
 

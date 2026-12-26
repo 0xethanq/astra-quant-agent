@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-import os
+from astra_backend.env_loader import env_value, pop_env, set_env
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -11,7 +11,7 @@ _PINNED_OVERRIDE_KEYS: set[str] = set()
 
 
 def config_path(root: Path, *, use_data_dir: bool = True) -> Path:
-    data_dir = os.environ.get("ASTRA_DATA_DIR") if use_data_dir else None
+    data_dir = env_value("ASTRA_DATA_DIR") if use_data_dir else None
     return (Path(data_dir) if data_dir else root / "data") / "trading_settings.json"
 
 
@@ -36,9 +36,9 @@ def _apply_values(values: Mapping[str, str | None], keys: Iterable[str]) -> None
             continue
         value = values[key]
         if value is None:
-            os.environ.pop(key, None)
+            pop_env(key)
         else:
-            os.environ[key] = value
+            set_env(key, value)
 
 
 def save(path: Path, changes: Mapping[str, str | None], initial: Mapping[str, str | None] | None = None) -> None:
@@ -78,4 +78,4 @@ def delete_keys(path: Path, keys: Iterable[str]) -> None:
         if changed and path.exists():
             _atomic_write_json(path, existing)
         for key in target_keys:
-            os.environ.pop(key, None)
+            pop_env(key)

@@ -517,8 +517,10 @@ class UIEvidenceHonestyTests(_SandboxBase):
 
     def test_guardrail_badge_is_derived_from_backend_state(self):
         tools_verify_src = (ROOT / "astra_backend" / "agent" / "tools_verify.py").read_text(encoding="utf-8")
-        self.assertIn("meta[\"missing\"].append", tools_verify_src, "缺失实时快照时必须显式登记 missing，不得伪造数据")
+        preview_context_src = (ROOT / "astra_backend" / "agent" / "preview_context.py").read_text(encoding="utf-8")
+        self.assertIn("meta[\"missing\"].append", preview_context_src, "缺失实时快照时必须显式登记 missing，不得伪造数据")
         self.assertNotIn("77200", tools_verify_src)
+        self.assertNotIn("77200", preview_context_src)
 
     def test_policy_snapshot_copy_matches_the_implementation(self):
         zh = self._read("locales", "zh", "admin", "policySnapshot.ts")

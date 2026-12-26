@@ -63,15 +63,8 @@ def read_stop_cooldowns_state(cooldown_file) -> Tuple[Dict[str, Any], bool]:
 
 
 def _resolve_env_axis(env: Optional[str] = None) -> str:
-    if env:
-        return str(env).lower()
-    raw = os.environ.get("ASTRA_OKX_ENV")
-    if raw:
-        return str(raw).lower()
-    sim = os.environ.get("OKX_IS_SIMULATED")
-    if sim is not None:
-        return "demo" if str(sim).strip().lower() in ("1", "true", "yes") else "live"
-    return ""
+    """Callers inject the frozen trading environment. Unknown means check both axes."""
+    return str(env or "").strip().lower()
 
 
 def _cooldown_keys(inst_id: str, side: str, environment: Optional[str]) -> Tuple[str, str]:
@@ -94,7 +87,8 @@ def is_in_stop_cooldown(inst_id: str, side: str, cooldown_file,
         return True  # 不可判定=不放松：损坏按仍在冷却处理
     query_env = _resolve_env_axis(environment)
     scoped_key, legacy_key = _cooldown_keys(inst_id, side, environment)
-    for key in dict.fromkeys((scoped_key, legacy_key)):
+    keys = (scoped_key, legacy_key) if query_env else (legacy_key, f"demo:{legacy_key}", f"live:{legacy_key}")
+    for key in dict.fromkeys(keys):
         if key not in cooldowns:
             continue
         rec = cooldowns[key]

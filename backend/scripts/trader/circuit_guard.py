@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+from astra_backend.execution.ledger_amounts import lifecycle_rows, missing_after_start, validate_daily
 import os
 import time
 from typing import Tuple
@@ -126,7 +127,7 @@ def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_f
             from astra_backend.time_utils import get_business_timezone
 
             with open(ledger_json_file, "r", encoding="utf-8") as f:
-                ledger = json.load(f)
+                ledger = lifecycle_rows(json.load(f))
             tz_biz = get_business_timezone()
             today_str = datetime.datetime.now(tz_biz).strftime("%Y-%m-%d")
             # 按 current_environment.mode 过滤资金环境，避免 demo 与 live 盈亏混算
@@ -134,11 +135,14 @@ def is_circuit_breaker_active(usdt_available: float = None, *, circuit_breaker_f
                 _mode = str(current_environment().mode or "")
             except Exception:
                 _mode = ""  # 环境不可判 → 保守全计（宁停不漏）
+            validate_daily(ledger, _mode, today_str, ledger_json_file)
             today_pnl = ledger_daily_closed_pnl(ledger, _mode, today_str)
             if today_pnl < -_loss_cap:
                 return True, f"今日累计回撤 ({today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜按可用余额自适应)"
         except Exception as e:
             return True, f"日亏损风控数据读取失败，安全暂停开仓: {e}"
+    elif missing_after_start(ledger_json_file, current_environment) or open_positions:
+        return True, "运行中台账缺失，安全暂停开仓"
 
     if open_positions:
         try:

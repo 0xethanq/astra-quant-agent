@@ -8,7 +8,7 @@ drifts. Known UTC fields must explicitly pass ``naive_tz=timezone.utc``.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone, tzinfo
-import os
+from astra_backend.env_loader import env_value
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import logging
@@ -258,7 +258,7 @@ def resolve_timezone(tz_name: str | tzinfo | None = None) -> tzinfo:
 
 def get_business_timezone_name() -> str:
     """Return the configured business timezone name from ``ASTRA_TIMEZONE`` (default ``UTC``)."""
-    raw = os.environ.get("ASTRA_TIMEZONE", "").strip()
+    raw = env_value("ASTRA_TIMEZONE", "").strip()
     if not raw:
         return DEFAULT_BUSINESS_TIMEZONE
     try:

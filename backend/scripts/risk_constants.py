@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import sys
 from pathlib import Path
 from typing import Mapping
@@ -116,6 +115,7 @@ except Exception as exc:
     logging.getLogger(__name__).debug("Standalone risk_constants dotenv load skipped: %s", exc)
 
 
+from astra_backend.env_loader import env_mapping, env_value
 from astra_backend.trading_settings import CONTROL_KEYS, config_path, load_into_environment
 
 load_into_environment(config_path(_PROJECT_ROOT), (*RISK_ENV_KEYS, *CONTROL_KEYS))
@@ -123,7 +123,7 @@ load_into_environment(config_path(_PROJECT_ROOT), (*RISK_ENV_KEYS, *CONTROL_KEYS
 
 def trading_parameter(key: str, values: Mapping[str, str | None] | None = None) -> float | int:
     """Read the native value, including legacy boolean encodings."""
-    env = os.environ if values is None else values
+    env = env_mapping() if values is None else values
     default = DEFAULTS[key]
     raw = env.get(key)
     if key == "ASTRA_SCALE_OUT_LEGS_ENABLED" and key not in env:
@@ -148,7 +148,7 @@ def trading_parameter(key: str, values: Mapping[str, str | None] | None = None) 
 
 def _env_float(key: str, default: float) -> float:
     try:
-        return float(os.getenv(key, "") or default)
+        return float(env_value(key, "") or default)
     except (TypeError, ValueError):
         return default
 
@@ -159,7 +159,7 @@ def max_initial_entry_risk_r() -> float:
 
 def _env_int(key: str, default: int) -> int:
     try:
-        return int(float(os.getenv(key, "") or default))
+        return int(float(env_value(key, "") or default))
     except (TypeError, ValueError):
         return default
 

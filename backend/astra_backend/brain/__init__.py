@@ -9,6 +9,7 @@
 | `calibration.py` | Empirical Beta-Binomial confidence calibration & expected value R |
 | `shared_signal.py` | Cross-venue Shared Signal Bus (publisher/subscriber) & price/sizing adaptation |
 | `shared_signal_hub.py` | Shared Signal Bus runtime control overrides, follower heartbeats & status aggregation |
+- `portfolio_screening.py` — Candidate validation, pricing and portfolio eligibility.
 """
 from __future__ import annotations
 

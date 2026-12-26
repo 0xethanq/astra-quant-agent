@@ -53,9 +53,10 @@ def finalize_config_document(*,
         merged_providers,
         os,
         thinking_timeout):
+    from astra_backend.env_loader import env_value
     raw_attempts = data.get("request_attempts")
     try:
-        env_attempts = int(os.getenv("LLM_REQUEST_ATTEMPTS", "") or 0)
+        env_attempts = int(env_value("LLM_REQUEST_ATTEMPTS", "", source=os) or 0)
     except ValueError:
         env_attempts = 0
     try:

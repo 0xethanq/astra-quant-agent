@@ -1,7 +1,7 @@
 """Circuit breaker engine: Black swan sentinel, daily loss limits, and stop cooldowns."""
 from __future__ import annotations
 import datetime
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import os
 import time
@@ -19,6 +19,7 @@ from astra_backend.execution.cooldowns import (
     read_stop_cooldowns_state as _cooldowns_read_state,
 )
 import logging
+from .ledger_amounts import account_mode, amount, lifecycle_rows, missing_after_start, net_pnl, outcome, validate_daily
 _logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,13 +29,6 @@ CIRCUIT_BREAKER_FILE = DATA_DIR / "circuit_breaker.json"
 LEDGER_JSON_FILE = DATA_DIR / "trading_ledger.json"
 # stop_cooldown.json 与交易主流程共享同一文件约定
 STOP_COOLDOWN_FILE = DATA_DIR / "stop_cooldown.json"
-
-
-def _to_decimal(val: Any) -> Decimal:
-    try:
-        return Decimal(str(float(val or 0)))
-    except (TypeError, ValueError, InvalidOperation):
-        return Decimal("0")
 
 
 def ledger_daily_closed_pnl(ledger, environment_mode: str, today_str: str) -> float:
@@ -47,10 +41,10 @@ def ledger_daily_closed_pnl(ledger, environment_mode: str, today_str: str) -> fl
                 continue
             if business_day(t.get("close_time")) != today_str:
                 continue
-            row_env = str(t.get("environment") or "").strip().lower()
-            if row_env and want and row_env != want:
+            row_env = account_mode(t)
+            if row_env in ("live", "demo") and want and row_env != want:
                 continue
-            total += _to_decimal(t.get("pnl", 0))
+            total += net_pnl(t)
         except (TypeError, ValueError) as exc:
             _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             continue
@@ -66,31 +60,33 @@ def ledger_today_stats(ledger, environment_mode: str, today_str: str) -> Dict[st
     d_net = Decimal("0")
     win_trades = 0
     loss_trades = 0
-    dust = Decimal("0.01")
+    invalid_rows = 0
     for t in ledger:
         try:
             if t.get("status") != "closed":
                 continue
             if business_day(t.get("close_time")) != today_str:
                 continue
-            row_env = str(t.get("environment") or "").strip().lower()
-            if row_env and want and row_env != want:
+            row_env = account_mode(t)
+            if row_env in ("live", "demo") and want and row_env != want:
                 continue
-            net = _to_decimal(t.get("pnl", 0))
-            gross = _to_decimal(t.get("gross_pnl", 0))
-            d_gross += gross
-            d_fees += _to_decimal(t.get("fee", 0))
-            d_funding += _to_decimal(t.get("funding_fee", 0))
+            net = net_pnl(t)
             d_net += net
-            if abs(net) < dust and abs(gross) < dust:
+            gross = amount(t.get("gross_pnl") or 0)
+            fees = amount(t.get("fee") or 0)
+            funding = amount(t.get("funding_fee") or 0)
+            d_gross += gross
+            d_fees += fees
+            d_funding += funding
+            if outcome(t, net) == "scratch":
                 continue
             if net > 0:
                 win_trades += 1
             elif net < 0:
                 loss_trades += 1
         except (TypeError, ValueError) as exc:
-            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
-            continue
+            invalid_rows += 1
+            _logger.warning("Invalid ledger KPI row: %s", type(exc).__name__)
     closed_n = win_trades + loss_trades
 
     def _round2(val: Decimal) -> float:
@@ -105,6 +101,7 @@ def ledger_today_stats(ledger, environment_mode: str, today_str: str) -> Dict[st
         "loss_trades": loss_trades,
         "win_rate": round(win_trades / closed_n * 100, 1) if closed_n else 0.0,
         "source": "ledger",
+        "invalid_rows": invalid_rows,
     }
 
 
@@ -204,6 +201,7 @@ def is_circuit_breaker_active(
     open_positions=None,
 ) -> Tuple[bool, str]:
     """Unified circuit breaker check combining black swan sentinel, state file, and daily loss."""
+    from scripts.okx_runtime import current_environment
     bs_active, bs_reason = check_black_swan_sentinel(fetch_candles_fn=fetch_candles_fn)
     if bs_active:
         return True, bs_reason
@@ -230,22 +228,23 @@ def is_circuit_breaker_active(
     _equity_for_cap = _resolve_circuit_equity_usdt(usdt_available, open_positions=open_positions)
     _loss_cap = effective_daily_loss_limit(_equity_for_cap)
     if LEDGER_JSON_FILE.exists():
-        # 日亏损熔断仅基于台账当日盈亏，不因同步状态失败停用开仓
         try:
             with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
-                ledger = json.load(f)
+                ledger = lifecycle_rows(json.load(f))
             tz_biz = get_business_timezone()
             today_str = datetime.datetime.now(tz_biz).strftime("%Y-%m-%d")
             try:
-                from scripts.okx_runtime import current_environment
                 _mode = str(current_environment().mode or "")
             except Exception:
                 _mode = ""  # 环境不可判 → ledger_daily_closed_pnl 保守全计
+            validate_daily(ledger, _mode, today_str, LEDGER_JSON_FILE)
             today_pnl = ledger_daily_closed_pnl(ledger, _mode, today_str)
             if today_pnl < -_loss_cap:
                 return True, f"今日累计回撤 ({today_pnl:.2f}U) 触及单日最大风控熔断限额 ({_loss_cap}U｜按可用余额自适应)"
         except Exception as e:
             return True, f"日亏损风控数据读取失败，安全暂停开仓: {e}"
+    elif missing_after_start(LEDGER_JSON_FILE, current_environment) or open_positions:
+        return True, "运行中台账缺失，安全暂停开仓"
 
     if open_positions:
         try:
@@ -331,7 +330,7 @@ def is_mtm_circuit_breaker_active(
             today_realized = 0.0
             if LEDGER_JSON_FILE.exists():
                 with open(LEDGER_JSON_FILE, "r", encoding="utf-8") as f:
-                    ledger = json.load(f)
+                    ledger = lifecycle_rows(json.load(f))
                 tz_biz = get_business_timezone()
                 today_str = datetime.datetime.now(tz_biz).strftime("%Y-%m-%d")
                 try:
@@ -339,6 +338,7 @@ def is_mtm_circuit_breaker_active(
                     _mode = str(current_environment().mode or "")
                 except Exception:
                     _mode = ""
+                validate_daily(ledger, _mode, today_str, LEDGER_JSON_FILE)
                 today_realized = ledger_daily_closed_pnl(ledger, _mode, today_str)
             from astra_backend.execution.portfolio_risk import compute_mtm_daily_drawdown_usdt
             today_mtm = compute_mtm_daily_drawdown_usdt(today_realized, open_positions, accrued_funding_usdt=accrued_funding_usdt)

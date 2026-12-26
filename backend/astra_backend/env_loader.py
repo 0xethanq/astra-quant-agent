@@ -1,7 +1,18 @@
 """Single-source-of-truth `.env` file parser shared across backend modules."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+
+def env_value(key: str, default=None, *, source=os):
+    """Read a boot-time setting without importing the application or loading credentials."""
+    return source.getenv(key, default)
+
+
+def env_mapping(source=os):
+    """Runtime view for code resolving multiple keys with an injected environment."""
+    return source.environ
 
 
 def parse_dotenv_file(path: Path, *, include_empty: bool = False) -> dict[str, str]:
@@ -28,3 +39,18 @@ def parse_dotenv_file(path: Path, *, include_empty: bool = False) -> dict[str, s
             continue
         result[key] = cleaned
     return result
+
+
+def env_snapshot() -> dict[str, str]:
+    """Return a shallow copy of current process environment variables."""
+    return dict(os.environ)
+
+
+def set_env(key: str, value: str) -> None:
+    """Set a runtime environment variable override."""
+    os.environ[key] = value
+
+
+def pop_env(key: str) -> str | None:
+    """Remove a runtime environment variable override if present."""
+    return os.environ.pop(key, None)

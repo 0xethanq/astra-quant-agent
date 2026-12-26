@@ -6,6 +6,7 @@
 |---|---|---|
 | `indicators.py` | 纯技术指标计算（EMA / RSI / ATR / MACD / OBV / 布林挤压） | 无（纯函数） |
 | `sizing.py` | 下单张数推导与四道钳制 | 由调用方传入上限常量 |
+| `ledger_amounts.py` | 台账金额、同步对账及风控校验 | 读取同步状态 |
 | `circuit_breaker.py` | 黑天鹅哨兵、熔断态、止损冷却期读写 | 无（读自身状态文件） |
 | `risk_gates.py` | 杠杆区间夹取 / 单笔保证金夹取 / 同向敞口拒开（常量与失败工厂由调用方注入，不 import 上层入口） | 无（纯计算） |
 | `own_records.py` | 交易所实况与台账对账及己仓归属判定（`untracked`/`ledger_unavailable` 视为不可判定而非外部仓） | 无（台账路径可注入） |

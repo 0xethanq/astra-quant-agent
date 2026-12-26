@@ -3,7 +3,7 @@
 
 import argparse
 from http.client import HTTPException
-import os
+import logging
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,9 +11,13 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "astra_backend"))
+from env_loader import env_value
 from deployment_updates import (  # noqa: E402
     EDITIONS, StableRelease, fetch_manifest, official_repository, parse_manifest, valid_commit,
 )
+
+
+_logger = logging.getLogger(__name__)
 
 
 def checked_target(edition: str, version: str, commit: str) -> StableRelease:
@@ -68,10 +72,10 @@ def build_docker(destination: Path, edition: str, target: StableRelease) -> None
         "--build-arg", f"ASTRA_BUILD_REVISION={target.commit}",
     ]
     for key in ("ASTRA_SITE_URL", "ASTRA_REPO_URL", "ASTRA_STRICT_PROMO_MODE"):
-        if key in os.environ:
+        if env_value(key) is not None:
             command.extend(("--build-arg", key))
     subprocess.run([*command, str(destination)], check=True)
-    print(f"Prepared image: {image}")
+    _logger.info("Prepared image: %s", image)
 
 
 def prepare(args: argparse.Namespace, target: StableRelease) -> None:
@@ -104,12 +108,13 @@ def prepare(args: argparse.Namespace, target: StableRelease) -> None:
             build_docker(destination, args.edition, target)
         checked_target(args.edition, target.version, target.commit)
     except Exception:
-        print(f"Preparation stopped. No services were changed. Staging directory: {destination}", file=sys.stderr)
+        _logger.error("Preparation stopped. No services were changed. Staging directory: %s", destination)
         raise
-    print(f"Prepared {target.tag} ({target.commit}) in {destination}")
+    _logger.info("Prepared %s (%s) in %s", target.tag, target.commit, destination)
 
 
 def main() -> int:
+    logging.basicConfig(stream=sys.stdout, format="%(message)s", level=logging.INFO)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for command in ("verify", "prepare"):
@@ -129,7 +134,7 @@ def main() -> int:
         if args.command == "prepare":
             prepare(args, target)
         else:
-            print(f"Confirmed {target.tag} ({target.commit}) is still available for {args.edition}")
+            _logger.info("Confirmed %s (%s) is still available for %s", target.tag, target.commit, args.edition)
     except (OSError, HTTPException, KeyError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Stable release: {exc}\n")
     return 0
