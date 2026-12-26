@@ -183,9 +183,9 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 
 # AstraQuant · Gate Edition
 
-**Self-hosted 24/7 Gate.io V4 USDT-M perpetuals AI quant terminal (`v1.1.0-beta.2`)**
+**Self-hosted 24/7 Gate.io V4 USDT-M perpetuals AI quant terminal (`v1.1.0-rc.1`)**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.0-beta.2_Beta-FF5E2B?style=flat-square)]({site_url}/)
+[![Version](https://img.shields.io/badge/Version-v1.1.0-rc.1_RC-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Gate_V4_API-2354E6?style=flat-square)](https://www.gate.com/share/MCHDBKYF)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
@@ -243,9 +243,9 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 # AstraQuant · Gate 专版
 
-**面向 Gate.io V4 USDT 永续合约的自托管 AI 量化决策与执行终端（`v1.1.0-beta.2`）**
+**面向 Gate.io V4 USDT 永续合约的自托管 AI 量化决策与执行终端（`v1.1.0-rc.1`）**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.0-beta.2_Beta-FF5E2B?style=flat-square)]({site_url}/)
+[![Version](https://img.shields.io/badge/Version-v1.1.0-rc.1_RC-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Gate_V4_API-2354E6?style=flat-square)](https://www.gatewebsite.com/share/MCHDBKYF)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
@@ -429,9 +429,9 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 
 # AstraQuant · Binance Edition
 
-**Self-hosted 24/7 Binance USDⓈ-M perpetuals AI quant terminal (`v1.1.0-beta.2`)**
+**Self-hosted 24/7 Binance USDⓈ-M perpetuals AI quant terminal (`v1.1.0-rc.1`)**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.0-beta.2_Beta-FF5E2B?style=flat-square)]({site_url}/)
+[![Version](https://img.shields.io/badge/Version-v1.1.0-rc.1_RC-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Binance_USDⓈ--M-F0B90B?style=flat-square)](https://accounts.binance.com/register?ref=1142479220)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
@@ -489,9 +489,9 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 # AstraQuant · 币安专版
 
-**面向 Binance USDⓈ-M 永续合约的自托管 AI 量化决策与执行终端（`v1.1.0-beta.2`）**
+**面向 Binance USDⓈ-M 永续合约的自托管 AI 量化决策与执行终端（`v1.1.0-rc.1`）**
 
-[![Version](https://img.shields.io/badge/Version-v1.1.0-beta.2_Beta-FF5E2B?style=flat-square)]({site_url}/)
+[![Version](https://img.shields.io/badge/Version-v1.1.0-rc.1_RC-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Binance_USDⓈ--M-F0B90B?style=flat-square)](https://www.bsmkweb.net/register?ref=1142479220)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
@@ -681,6 +681,7 @@ _STANDALONE_CI_TEST_TARGETS = (
     "tests/core/test_app.py",
     "tests/core/test_control_plane_router.py",
     "tests/core/test_dependency_manifest_unchanged.py",
+    "tests/core/test_strategy_review_lifecycle.py",
     "tests/core/test_docs_images_route.py",
     "tests/core/test_public_ledger_api.py",
     "tests/core/test_router_auth.py",
@@ -1963,6 +1964,7 @@ def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
             "tests/audit/test_edition_isolation.py",
             "tests/audit/test_deployment_scripts_are_sound.py",
             "tests/core/test_dependency_manifest_unchanged.py",
+            "tests/core/test_strategy_review_lifecycle.py",
             "tests/llm/test_prompt_base_registration.py",
         ]
         t_proc = subprocess.run(
