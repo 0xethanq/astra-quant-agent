@@ -362,6 +362,7 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
     replay_dir.mkdir(parents=True, exist_ok=True)
     (replay_dir / f"{job_id}.json").write_text(json.dumps({
         "id": job_id,
+        "account_scope": strategy_replay_jobs.strategy_workbench.account_key(),
         "status": "completed",
         "venue": "okx",
         "request": {"version_ids": [v1_id, v2_id], "symbols": ["BTC-USDT-SWAP"]},
@@ -420,6 +421,10 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
     assert tr_pos.status_code == 200 and tr_pos.json()["position"]["net_pnl"] == 268.5
     assert client.get(f"{base}/trace/cycles/missing_cyc").status_code == 404
     monkeypatch.setattr(api, "account_key", lambda: "okx:live:http")
+    monkeypatch.setattr("astra_backend.strategy_workbench.account_key", lambda: "okx:live:http")
+    assert client.get(f"{base}/replays/{job_id}").status_code == 404
+    assert client.get(f"{base}/replays/{job_id}/attribution").status_code == 404
+    assert client.get(base).json()["replays"] == []
     assert client.get(f"{base}/trace/cycles").json()["cycles"] == []
     assert client.get(f"{base}/trace/cycles", params={"account_scope": "okx:demo:http"}).status_code == 403
     assert client.get(f"{base}/trace/cycles/{seeded['cycle_id']}?include_snapshot=true").status_code == 404
@@ -528,6 +533,7 @@ def test_all_five_agent_tool_bugs_fixed(monkeypatch, tmp_path):
     replay_dir.mkdir(parents=True, exist_ok=True)
     raw_job = {
         "id": job_id,
+        "account_scope": strategy_replay_jobs.strategy_workbench.account_key(),
         "status": "completed",
         "report": {
             "comparison": {"return_diff_pct": 1.8},
@@ -597,6 +603,7 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
     replay_dir.mkdir(parents=True, exist_ok=True)
     (replay_dir / f"{job_id}.json").write_text(json.dumps({
         "id": job_id,
+        "account_scope": strategy_replay_jobs.strategy_workbench.account_key(),
         "status": "completed",
         "request": {"version_ids": [v1["id"], v2["id"]], "symbols": ["BTC-USDT-SWAP"]},
         "report": {"arms": [{"version_id": v2["id"], "metrics": {"trades": [

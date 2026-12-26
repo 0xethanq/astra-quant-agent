@@ -283,9 +283,12 @@ def _load_shadow_trades(account: Optional[str] = None, *, root: Optional[Path] =
 
 
 def _load_latest_replay_robustness(
-    *, root: Optional[Path] = None
+    *, account: Optional[str], root: Optional[Path] = None
 ) -> tuple[Dict[str, tuple[Optional[float], Optional[float]]], Optional[float], Optional[float]]:
     """Return ``(by_playbook_dsr_pbo, fallback_global_dsr, fallback_global_pbo)`` from completed replays."""
+    if account is None:
+        from astra_backend.strategy_workbench import account_key
+        account = account_key()
     replays_dir = config_path(root or ROOT, use_data_dir=(root is None)).parent / "strategy_replays"
     if not replays_dir.is_dir():
         return {}, None, None
@@ -300,7 +303,7 @@ def _load_latest_replay_robustness(
         except Exception as exc:
             _logger.debug("Skipped unreadable replay job %s: %s", p.name, exc)
             continue
-        if not isinstance(job, dict) or job.get("status") != "completed":
+        if not account or not isinstance(job, dict) or job.get("account_scope") != account or job.get("status") != "completed":
             continue
         arms = (job.get("report") or {}).get("arms") or []
         if not arms:
@@ -407,7 +410,7 @@ def compute_playbook_scorecards(
             oos_inputs.append({"playbook": pb, "window": "live", "gross_bps": gross_bps})
 
     oos_report = evaluate_oos_and_cross_venue_costs(oos_inputs) if oos_inputs else {}
-    scoped_rob, global_dsr, global_pbo = _load_latest_replay_robustness(root=root)
+    scoped_rob, global_dsr, global_pbo = _load_latest_replay_robustness(account=account_key, root=root)
 
     cards: List[Dict[str, Any]] = []
     for pb, meta in playbooks.items():

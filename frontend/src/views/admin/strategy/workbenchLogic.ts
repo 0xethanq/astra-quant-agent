@@ -194,7 +194,12 @@ export function regimeRows(arms: ReplayArm[]) {
   }));
 }
 
+export function matchesReplay(job: ReplayJob | undefined, id: string, account?: string): job is ReplayJob {
+  return Boolean(account && job?.id === id && job.account_scope === account);
+}
+
 export interface ReplayJob {
+  account_scope?: string;
   id: string;
   status: 'running' | 'completed' | 'failed' | 'interrupted';
   steps: number;
@@ -654,4 +659,49 @@ export function marketMarkerGroups(events: { ms: number }[], startMs: number) {
     else groups.push({ x, first: i + 1, last: i + 1 });
   });
   return groups;
+}
+
+export function reviewJobs(jobs: ReplayJob[], account: string, candidate: string, base: string | null) {
+  const matching = jobs.filter(run => run.account_scope === account && run.status === 'completed'
+    && run.request?.version_ids?.includes(candidate));
+  if (!base) return matching;
+  return matching.sort((a, b) => Number(b.request.version_ids.includes(base)) - Number(a.request.version_ids.includes(base)));
+}
+
+interface ReviewVersion {
+  id: string;
+  name: string;
+  mode: string;
+  source: { package_id?: string; package_version?: string; signature_status?: string };
+}
+export interface StrategyReview {
+  account_scope: string;
+  baseline: ReviewVersion | null;
+  candidate: ReviewVersion;
+  diff: Pick<VersionDiffPayload, 'field_diffs' | 'risk_diffs' | 'summary'> | null;
+  gaps: string[];
+  shadow: (Pick<ShadowReport, 'cycles_evaluated' | 'last_step_at_ms' | 'virtual_return_pct' |
+    'max_drawdown_pct' | 'recent_divergences' | 'divergence_count'> & { started_at_ms?: number }) | null;
+  replay: {
+    job_id: string;
+    data_from: string;
+    data_until_exclusive: string;
+    costs: Record<string, string | number | null>;
+    fingerprints: Record<string, string | null>;
+    arms: {
+      version_id: string;
+      news_events_enabled: boolean | null;
+      total_return_pct: number | null;
+      max_drawdown_pct: number | null;
+      total_trades: number | null;
+      fees_usdt: number | null;
+      estimated_cost_usd: number | null;
+      windows: { test_start: string; train_pct: string; test_pct: string }[];
+    }[];
+  } | null;
+}
+
+export function reviewMatches(review: StrategyReview, account: string, base: string | null, candidate: string, jobId: string) {
+  return review.account_scope === account && (review.baseline?.id ?? null) === base
+    && review.candidate.id === candidate && (!review.replay || review.replay.job_id === jobId);
 }

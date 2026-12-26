@@ -13,6 +13,7 @@ from threading import Thread
 import time
 from uuid import uuid4
 
+from astra_backend import strategy_workbench
 from astra_backend.config import env_snapshot, env_str
 from astra_backend.editions import get_edition
 from astra_backend.file_locks import NonBlockingFileLock
@@ -41,6 +42,21 @@ def _try_lease(root: Path) -> NonBlockingFileLock | None:
 
 
 def get_replay_job(job_id: str) -> dict:
+    row = _read_account_job(job_id, strategy_workbench.account_key())
+    if row is None:
+        raise ValueError("Replay job not found")
+    return row
+
+
+def read_review_job(job_id: str, account: str) -> dict:
+    """Read a single owned job without changing abandoned worker state."""
+    row = _read_account_job(job_id, account, recover=False)
+    if row is None or row.get("id") != job_id:
+        raise ValueError("Replay job not found")
+    return row
+
+
+def _read_account_job(job_id: str, account: str, *, recover: bool = True) -> dict | None:
     if not re.fullmatch(r"[a-f0-9]{32}", job_id):
         raise ValueError("Replay job not found")
     root = _dir()
@@ -48,9 +64,14 @@ def get_replay_job(job_id: str) -> dict:
     if not path.is_file():
         raise ValueError("Replay job not found")
     row = json.loads(path.read_text(encoding="utf-8"))
-    if row["status"] == "running" and (lease := _try_lease(root)) is not None:
+    # Unscoped legacy jobs stay on disk. Never infer ownership from venue alone.
+    if not account or row.get("account_scope") != account:
+        return None
+    if recover and row["status"] == "running" and (lease := _try_lease(root)) is not None:
         try:
             row = json.loads(path.read_text(encoding="utf-8"))
+            if row.get("account_scope") != account:
+                return None
             if row["status"] == "running":
                 row.update(status="interrupted", error="The replay worker stopped before completing this job")
                 _atomic_write_json(path, row)
@@ -59,9 +80,18 @@ def get_replay_job(job_id: str) -> dict:
     return row
 
 
-def list_replay_jobs() -> list[dict]:
-    paths = sorted(_dir().glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)[:20]
-    return [{key: value for key, value in get_replay_job(path.stem).items() if key != "report"} for path in paths]
+def list_replay_jobs(*, limit: int = 20) -> list[dict]:
+    account = strategy_workbench.account_key()
+    paths = sorted(_dir().glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)[:100]
+    jobs = []
+    for path in paths:
+        row = _read_account_job(path.stem, account)
+        if row is None:
+            continue
+        jobs.append({key: value for key, value in row.items() if key != "report"})
+        if len(jobs) >= max(1, min(limit, 20)):
+            break
+    return jobs
 
 
 def _risk_snapshot() -> dict:
@@ -111,13 +141,17 @@ def _should_run_in_subprocess() -> bool:
 def start_replay_job(request: ReplayRequest) -> dict:
     for version_id in request.version_ids:
         get_version(version_id)
+    account = strategy_workbench.account_key()
     venue = get_edition().venue
+    if not account or account.partition(":")[0] != venue:
+        raise ValueError("Replay account unavailable for this edition")
     risk = _risk_snapshot()
     root = _dir()
     job_id = uuid4().hex
     path = root / f"{job_id}.json"
     row = {
         "id": job_id,
+        "account_scope": account,
         "status": "running",
         "request": request.model_dump(mode="json"),
         "venue": venue,

@@ -23,6 +23,7 @@ from astra_backend.shadow_runner import (
 )
 from astra_backend.strategy_replay import ReplayRequest
 from astra_backend.strategy_replay_jobs import ReplayBusy, get_replay_job, list_replay_jobs, start_replay_job
+from astra_backend.strategy_review import strategy_review
 from astra_backend.strategy_workbench import (
     OnlineStrategyDraft, StrategyChanged, account_key, activate, diff_versions, effective_risk_for_account,
     freeze_draft, get_account_risk_overrides, get_version_detail, list_versions, public_version,
@@ -105,6 +106,19 @@ def diff_strategy_versions(
         return diff_versions(base, target)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/review")
+def review_strategy(
+    candidate: str = Query(min_length=1, max_length=128),
+    job_id: str | None = Query(default=None, pattern="^[a-f0-9]{32}$"),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    try:
+        return strategy_review(account_key(), candidate, job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Review evidence unavailable") from exc
 
 
 @router.get("/versions/{version_id}")

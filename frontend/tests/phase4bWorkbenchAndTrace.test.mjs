@@ -243,3 +243,50 @@ test('decision markers group nearby fills and retain timeline numbers across cha
     { x: 479, first: 5, last: 5 },
   ]);
 });
+
+test('replay attribution requires both the current account and requested job', () => {
+  const job = { id: 'run-a', account_scope: 'demo' };
+  assert.equal(wbLogic.matchesReplay(job, 'run-a', 'demo'), true);
+  assert.equal(wbLogic.matchesReplay(job, 'run-b', 'demo'), false);
+  assert.equal(wbLogic.matchesReplay(job, 'run-a', 'live'), false);
+  assert.equal(wbLogic.matchesReplay({ id: 'run-a' }, 'run-a', undefined), false);
+});
+
+test('activation review prefers matched runs without mixing accounts or changing history', () => {
+  const job = (id, version_ids) => ({ id, account_scope: 'demo', status: 'completed', request: { version_ids } });
+  const jobs = [
+    job('single', ['candidate']), job('other', ['active']),
+    { ...job('live', ['active', 'candidate']), account_scope: 'live' },
+    { ...job('failed', ['active', 'candidate']), status: 'failed' },
+    job('pair', ['candidate', 'active']),
+  ];
+  const ids = base => wbLogic.reviewJobs(jobs, 'demo', 'candidate', base).map(run => run.id);
+  assert.deepEqual(ids('active'), ['pair', 'single']);
+  assert.deepEqual(ids(null), ['single', 'pair']);
+  assert.equal(jobs[0].id, 'single');
+});
+
+test('activation review rejects stale account, baseline, candidate or job responses', () => {
+  const result = { account_scope: 'demo', baseline: { id: 'base' }, candidate: { id: 'next' }, replay: { job_id: 'run' } };
+  const matches = data => wbLogic.reviewMatches(data, 'demo', 'base', 'next', 'run');
+  assert.equal(matches(result), true);
+  assert.equal(matches({ ...result, baseline: null }), false);
+  assert.equal(matches({ ...result, account_scope: 'live' }), false);
+  assert.equal(matches({ ...result, candidate: { id: 'other' } }), false);
+  assert.equal(matches({ ...result, replay: { job_id: 'old' } }), false);
+  assert.equal(wbLogic.reviewMatches({ ...result, baseline: null, replay: null }, 'demo', null, 'next', ''), true);
+});
+
+test('every review evidence gap and metric has English and Chinese labels', async () => {
+  const { enAdminStrategy } = await import('../src/locales/en/admin/strategy.ts');
+  const { zhAdminStrategy } = await import('../src/locales/zh/admin/strategy.ts');
+  for (const locale of [enAdminStrategy, zhAdminStrategy]) {
+    for (const gap of ['replay', 'shadow', 'incomplete', 'venue', 'candidate', 'baseline', 'news', 'market', 'dates', 'costs', 'windows', 'trades']) {
+      assert.ok(locale.reviewGaps[gap]?.trim(), gap);
+    }
+    for (const metric of ['workbenchNet', 'workbenchDrawdown', 'workbenchTrades', 'workbenchFees', 'workbenchModelCost']) {
+      assert.ok(locale[metric]?.trim(), metric);
+    }
+    assert.ok(locale.hubSignature.verified && locale.hubSignature.unsigned);
+  }
+});

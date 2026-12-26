@@ -300,6 +300,24 @@ def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):
     assert trade["exit_reason"] == "TAKE_PROFIT"
     assert arm["metrics"]["fees_usdt"] > 0
 
+    from astra_backend import strategy_replay_jobs as jobs
+    from astra_backend.strategy_review import strategy_review
+
+    account = "okx:demo:review"
+    job_id = "d" * 32
+    jobs._dir().mkdir(parents=True, exist_ok=True)
+    (jobs._dir() / f"{job_id}.json").write_text(json.dumps({
+        "id": job_id, "account_scope": account, "status": "completed",
+        "request": request.model_dump(mode="json"), "report": report,
+    }))
+    review = strategy_review(account, version["id"], job_id)
+    assert review["gaps"] == ["windows", "shadow"]
+    assert review["replay"]["fingerprints"][symbol] == manifest["sha256"]
+    summary = review["replay"]["arms"][0]
+    for key in ("fees_usdt", "total_trades", "total_return_pct", "max_drawdown_pct"):
+        assert summary[key] == arm["metrics"][key]
+    assert summary["estimated_cost_usd"] == arm["token_usage"]["estimated_cost_usd"]
+
 
 def test_trend_guard_replay_rejects_shock_breakouts(monkeypatch, tmp_path):
     from scripts import instrument_pool
@@ -441,6 +459,26 @@ def test_persistent_replay_job_does_not_duplicate_a_running_worker(monkeypatch, 
     while monotonic() < deadline and get_replay_job(job["id"])["status"] == "running":
         sleep(0.01)
     assert get_replay_job(job["id"])["report"] == {"arms": []}
+    assert job["account_scope"] == workbench.account_key()
+    assert strategy_replay_jobs.list_replay_jobs(limit=1)[0]["id"] == job["id"]
+    monkeypatch.setattr(workbench, "account_key", lambda: "other:demo:test")
+    assert strategy_replay_jobs.list_replay_jobs() == []
+    with pytest.raises(ValueError, match="not found"):
+        get_replay_job(job["id"])
+
+
+def test_unscoped_replay_remains_unmodified_and_cannot_be_claimed(monkeypatch, tmp_path):
+    from astra_backend import strategy_replay_jobs as jobs
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    jobs._dir().mkdir(parents=True)
+    path = jobs._dir() / ("a" * 32 + ".json")
+    legacy = json.dumps({"id": path.stem, "status": "running", "venue": "okx"})
+    path.write_text(legacy)
+    assert jobs.list_replay_jobs() == []
+    with pytest.raises(ValueError, match="not found"):
+        jobs.get_replay_job(path.stem)
+    assert path.read_text() == legacy
 
 
 def test_trace_market_reads_only_recorded_account_symbol(monkeypatch, tmp_path):
@@ -480,3 +518,57 @@ def test_trace_market_reads_only_recorded_account_symbol(monkeypatch, tmp_path):
     assert not warehouse.db_path.exists()
     monkeypatch.setattr(api, "account_key", lambda: "okx:live:test")
     assert client.get(url, params={"symbol": symbol}).status_code == 404
+
+
+def test_review_uses_owned_evidence_and_does_not_mutate_jobs(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from astra_backend import strategy_replay_jobs as jobs, strategy_review
+    from astra_backend.routers.strategy import workbench as api
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    account = "okx:demo:test"
+    monkeypatch.setattr(api, "account_key", lambda: account)
+    base, target = [workbench.save_version({"name": name, "mode": "quant_pure", "prompt_override": "private"})["id"]
+                    for name in ("base", "target")]
+    app = FastAPI()
+    app.include_router(api.router)
+    client = TestClient(app)
+    url = "/api/v1/admin/strategy-workbench/review"
+    assert client.get(url, params={"candidate": target}).status_code in (401, 403)
+    monkeypatch.setattr(api, "require_admin_header", lambda **_: None)
+    assert client.get(url, params={"candidate": target, "job_id": "../bad"}).status_code == 422
+    assert client.get(url, params={"candidate": "missing"}).status_code == 404
+    first = client.get(url, params={"candidate": target}).json()
+    assert first["baseline"] is None and first["diff"] is None
+    assert first["gaps"] == ["replay", "shadow"]
+    workbench.activate(account, base, expected=None)
+    job_id = "e" * 32
+    params = {"candidate": target, "job_id": job_id}
+    jobs._dir().mkdir(parents=True)
+    path = jobs._dir() / f"{job_id}.json"
+    job = {"id": job_id, "account_scope": "okx:live:test", "status": "running"}
+    path.write_text(json.dumps(job))
+    assert client.get(url, params=params).status_code == 404
+    job["account_scope"] = account
+    path.write_text(json.dumps(job))
+    assert "incomplete" in client.get(url, params=params).json()["gaps"]
+    assert json.loads(path.read_text()) == job
+    run = {"account_key": account, "candidate_version_id": target, "cycles_evaluated": 1, "last_step_at_ms": 20}
+    monkeypatch.setattr(strategy_review, "get_shadow_report", lambda _: {
+        **run, "last_step_at_ms": 10, "arms": [run, {**run, "account_key": "other", "last_step_at_ms": 30}],
+    })
+    job.update(status="completed", request={"start": "2026-01-01", "end": "2026-02-20"}, report={
+        "venue": "okx", "symbols": ["BTC"], "data_from": "2026-01-01", "data_until_exclusive": "2026-02-20",
+        "arms": [{"version_id": vid, "news_events_enabled": vid == target, "metrics": {"total_trades": 0},
+                  "decision_trace": ["private"]} for vid in (base, target)],
+    })
+    path.write_text(json.dumps(job))
+    review = client.get(url, params=params).json()
+    assert review["shadow"]["last_step_at_ms"] == 20
+    assert review["baseline"]["id"] == base and review["candidate"]["id"] == target
+    assert review["diff"]["field_diffs"][0]["field"] == "name"
+    assert set(review["gaps"]) == {"market", "costs", "news", "windows", "trades"}
+    assert review["replay"]["arms"][0]["fees_usdt"] is None
+    assert "private" not in json.dumps(review)
+    assert workbench.list_versions(account)["active_version"] == base
