@@ -173,11 +173,13 @@ class _GateTradingMixin:
         sl_trigger_price: Optional[str] = None,
         env: Any | None = None,
     ) -> Dict[str, Any]:
+        from astra_backend.execution.sizing import format_decimal_plain
+
         inst = self.native_symbol(symbol)
         long_side = str(side).lower() in ("long", "buy", "b")
         order: Dict[str, Any] = {
             "contract": inst,
-            "price": "0" if price is None else str(price),
+            "price": "0" if price is None else format_decimal_plain(price),
             "tif": "ioc" if price is None else tif,
             "text": format_gate_order_text(text) if text else f"t-astra{int(time.time() * 1000) % 100000000}",
         }
@@ -435,12 +437,14 @@ class _GateTradingMixin:
             initial["size"] = 0
             initial["close"] = True
 
+        from astra_backend.execution.sizing import format_decimal_plain
+
         payload = {
             "initial": initial,
             "trigger": {
                 "strategy_type": 0,
                 "price_type": int(price_type),
-                "price": str(trigger_px),
+                "price": format_decimal_plain(trigger_px),
                 "rule": int(rule),
                 "expiration": int(expiration),
             },
@@ -489,13 +493,15 @@ class _GateTradingMixin:
             raise ExchangeCapabilityError("amend_price_order requires order_id")
         if auto_size is not None and auto_size not in (AUTO_SIZE_CLOSE_LONG, AUTO_SIZE_CLOSE_SHORT):
             raise ExchangeCapabilityError(f"invalid auto_size={auto_size!r}")
+        from astra_backend.execution.sizing import format_decimal_plain
+
         body: Dict[str, Any] = {"order_id": str(order_id)}
         if trigger_price is not None:
-            body["trigger_price"] = str(Decimal(str(trigger_price)))
+            body["trigger_price"] = format_decimal_plain(trigger_price)
         if price_type is not None:
             body["price_type"] = int(price_type)
         if amount is not None and str(amount).strip() != "":
-            body["amount"] = str(Decimal(str(amount)))
+            body["amount"] = format_decimal_plain(amount)
         elif size is not None:
             body["size"] = int(size)
         if auto_size is not None:

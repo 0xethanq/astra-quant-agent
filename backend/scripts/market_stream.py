@@ -1,17 +1,10 @@
-"""公共行情 WebSocket 只读流模块。
-
-提供 OKX / Gate / Binance 公共行情帧解析、每标的有界 Tick 缓冲、链路延迟与陈旧度健康账本
-（`data/market_stream_health.json`）、常驻旁车 `run_stream_sidecar()` 及 `--probe` 只读探测入口。
-严格只读：不参与交易下单定价、仓位核算或云端委托参数计算。
-"""
+"""公共行情 WebSocket 只读流模块：帧解析、有界 Tick 缓冲、健康账本与常驻旁车。"""
 from __future__ import annotations
 
 import argparse
 import json
 import logging
 import os
-
-_logger = logging.getLogger(__name__)
 import sys
 import tempfile
 import threading
@@ -19,9 +12,8 @@ import time
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
-#: 快照格式版本（跨进程契约；加字段就升版本）
+_logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
-#: 每标的保留的最近 tick 数（有界内存；探测进程短命，但常驻模式也一样有界）
 _BUFFER_MAXLEN = 256
 
 VENUE_ENDPOINTS: Dict[str, str] = {
@@ -31,20 +23,9 @@ VENUE_ENDPOINTS: Dict[str, str] = {
 }
 
 __all__ = [
-    "SCHEMA_VERSION",
-    "VENUE_ENDPOINTS",
-    "TickBuffer",
-    "StreamHealth",
-    "parse_frame",
-    "stream_url",
-    "venue_symbol",
-    "subscribe_payload",
-    "write_snapshot",
-    "load_snapshot",
-    "probe",
-    "run_stream_sidecar",
-    "read_fresh_stream_prices",
-    "read_fresh_stream_alerts",
+    "SCHEMA_VERSION", "VENUE_ENDPOINTS", "TickBuffer", "StreamHealth", "parse_frame",
+    "stream_url", "venue_symbol", "subscribe_payload", "write_snapshot", "load_snapshot",
+    "probe", "run_stream_sidecar", "read_fresh_stream_prices", "read_fresh_stream_alerts",
 ]
 
 
@@ -292,13 +273,37 @@ def parse_frame(venue: str, raw: Any, *, now_ms: Optional[int] = None) -> Dict[s
     return out
 
 
+_CT_VAL_CACHE: Dict[str, float] = {}
+
+
+def _ws_ct_val(venue: Any, sym: str) -> float:
+    v = str(venue or "").lower()
+    if v not in ("okx", "gate") or not sym:
+        return 1.0
+    if not _CT_VAL_CACHE:
+        try:
+            from scripts.instrument_pool import load_instruments
+            for it in load_instruments() or ():
+                if isinstance(it, dict) and it.get("instId"):
+                    cv = float(it.get("ctVal") or 1.0)
+                    iid = str(it["instId"]).upper()
+                    _CT_VAL_CACHE[iid] = cv
+                    _CT_VAL_CACHE[venue_symbol("okx", iid).upper()] = cv
+                    _CT_VAL_CACHE[venue_symbol("gate", iid).upper()] = cv
+        except Exception:
+            return 1.0
+    return float(_CT_VAL_CACHE.get(sym.upper()) or 1.0)
+
+
 class TickBuffer:
-    """每标的最近 N 条 tick 的有界环形缓冲（线程安全）。"""
+    """每标的最近 N 条 tick 的有界环形缓冲（线程安全，按通道聚合最新状态并保留秒级价格窗口）。"""
 
     def __init__(self, maxlen: int = _BUFFER_MAXLEN) -> None:
         self._lock = threading.Lock()
         self._maxlen = int(maxlen)
         self._ticks: Dict[str, Deque[Dict[str, Any]]] = {}
+        self._by_kind: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        self._px_window: Dict[str, Deque[Tuple[int, float]]] = {}
 
     @staticmethod
     def key(venue: str, symbol: str) -> str:
@@ -306,11 +311,21 @@ class TickBuffer:
 
     def put(self, tick: Dict[str, Any]) -> None:
         key = self.key(tick.get("venue", ""), tick.get("symbol", ""))
+        kind = str(tick.get("kind") or "ticker")
         with self._lock:
             buf = self._ticks.get(key)
             if buf is None:
                 buf = self._ticks[key] = deque(maxlen=self._maxlen)
             buf.append(tick)
+            self._by_kind.setdefault(key, {})[kind] = tick
+            px = _num(tick.get("price"))
+            if px is not None and px > 0 and kind != "books5":
+                tms = int(tick.get("local_ms") or 0)
+                w = self._px_window.setdefault(key, deque(maxlen=1024))
+                if w and (tms // 1000) == (w[-1][0] // 1000) and tms >= w[-1][0]:
+                    w[-1] = (tms, px)
+                else:
+                    w.append((tms, px))
 
     def latest(self, key: str) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -333,50 +348,45 @@ class TickBuffer:
             return {k: len(v) for k, v in self._ticks.items()}
 
     def latest_prices(self) -> Dict[str, Dict[str, Any]]:
-        """返回按标的聚合的最新报价字典，供哨兵/看护只读消费。"""
+        """返回按标的聚合各通道（ticker/mark/books5）后的最新报价字典。"""
         out: Dict[str, Dict[str, Any]] = {}
         with self._lock:
-            for buf in self._ticks.values():
-                if not buf:
-                    continue
-                last = buf[-1]
-                sym = str(last.get("symbol") or "").strip()
-                if not sym:
-                    continue
-                row = out.setdefault(sym, {"venue": last.get("venue"), "ts_ms": 0})
-                local_ms = int(last.get("local_ms") or 0)
-                if local_ms >= int(row.get("ts_ms") or 0):
-                    row["ts_ms"] = local_ms
-                    row["venue"] = last.get("venue")
-                kind = str(last.get("kind") or "")
-                px = _num(last.get("price"))
+            kind_maps = [dict(m) for m in self._by_kind.values() if m]
+        for kmap in kind_maps:
+            ordered = sorted(kmap.values(), key=lambda t: int(t.get("local_ms") or 0))
+            sym = str(ordered[-1].get("symbol") or "").strip()
+            if not sym:
+                continue
+            venue = ordered[-1].get("venue")
+            ct_mult = _ws_ct_val(venue, sym)
+            row = out.setdefault(sym, {"venue": venue, "ts_ms": 0})
+            for item in ordered:
+                lms = int(item.get("local_ms") or 0)
+                if lms >= int(row.get("ts_ms") or 0):
+                    row["ts_ms"], row["venue"] = lms, item.get("venue")
+                kind = str(item.get("kind") or "")
+                px = _num(item.get("price"))
                 if kind == "mark" and px is not None:
                     row["mark"] = px
-                    if "last" not in row:
-                        row["last"] = px
-                elif px is not None:
+                    row.setdefault("last", px)
+                elif px is not None and (kind != "books5" or "last" not in row):
                     row["last"] = px
-                    if last.get("mark") is not None:
-                        row["mark"] = _num(last.get("mark"))
-                if last.get("bid") is not None:
-                    row["bid"] = _num(last.get("bid"))
-                if last.get("ask") is not None:
-                    row["ask"] = _num(last.get("ask"))
-                if row.get("bid") and row.get("ask") and row["bid"] > 0:
-                    row["spread_bps"] = round(((row["ask"] - row["bid"]) / row["bid"]) * 10_000.0, 3)
-                if isinstance(last.get("bids5"), list) or isinstance(last.get("asks5"), list):
-                    row["bid_depth_usdt"] = round(sum((_num(lv[0]) or 0.0) * (_num(lv[1]) or 0.0) for lv in (last.get("bids5") or ())[:5] if isinstance(lv, (list, tuple)) and len(lv) >= 2), 2)
-                    row["ask_depth_usdt"] = round(sum((_num(lv[0]) or 0.0) * (_num(lv[1]) or 0.0) for lv in (last.get("asks5") or ())[:5] if isinstance(lv, (list, tuple)) and len(lv) >= 2), 2)
+                    if item.get("mark") is not None:
+                        row["mark"] = _num(item.get("mark"))
+                if item.get("bid") is not None:
+                    row["bid"] = _num(item.get("bid"))
+                if item.get("ask") is not None:
+                    row["ask"] = _num(item.get("ask"))
+                if isinstance(item.get("bids5"), list) or isinstance(item.get("asks5"), list):
+                    row["bid_depth_usdt"] = round(sum((_num(lv[0]) or 0.0) * (_num(lv[1]) or 0.0) * ct_mult for lv in (item.get("bids5") or ())[:5] if isinstance(lv, (list, tuple)) and len(lv) >= 2), 2)
+                    row["ask_depth_usdt"] = round(sum((_num(lv[0]) or 0.0) * (_num(lv[1]) or 0.0) * ct_mult for lv in (item.get("asks5") or ())[:5] if isinstance(lv, (list, tuple)) and len(lv) >= 2), 2)
+            if row.get("bid") and row.get("ask") and row["bid"] > 0:
+                row["spread_bps"] = round(((row["ask"] - row["bid"]) / row["bid"]) * 10_000.0, 3)
         return out
 
 
 class StreamHealth:
-    """流健康账本：帧/tick/解析失败/连接错误/最近消息与最近 tick 时刻（按场所）。
-
-    "已连接但没数据"是本模块最要防的形态，
-    故 `last_tick_ms` 与 `last_msg_ms` **分开**记：只连上、只收到订阅应答，
-    在账本里必须表现为 tick 陈旧，而不是"健康"。
-    """
+    """流健康账本：按场所分离记录 last_tick_ms 与 last_msg_ms，识别半开静默断流。"""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -540,6 +550,7 @@ def evaluate_stream_alerts(
     with buffer._lock:
         snapshot_keys = list(buffer._ticks.keys())
         by_key = {k: list(buffer._ticks[k]) for k in snapshot_keys}
+        px_win = {k: list(buffer._px_window.get(k) or ()) for k in snapshot_keys}
 
     try:
         from astra_backend.exchanges.base import canonical_base as _cbase
@@ -566,7 +577,12 @@ def evaluate_stream_alerts(
             })
         if base == "BTC":
             cutoff = ts - max(60_000, int(window_ms))
-            win_pts = [float(x.get("price") or 0.0) for x in series if int(x.get("local_ms") or ts) >= cutoff and float(x.get("price") or 0.0) > 0]
+            pts_src = px_win.get(_k)
+            win_pts = (
+                [px_v for t_v, px_v in pts_src if t_v >= cutoff and px_v > 0]
+                if pts_src
+                else [float(x.get("price") or 0.0) for x in series if int(x.get("local_ms") or ts) >= cutoff and float(x.get("price") or 0.0) > 0]
+            )
             if len(win_pts) >= 2:
                 hi = max(win_pts)
                 drop = (last_px - hi) / hi * 100.0
@@ -710,19 +726,17 @@ def run_stream_sidecar(
     return final_snap
 
 
-def read_fresh_stream_prices(
-    max_age_s: float = 30.0,
-    path: Optional[str] = None,
-    *,
-    now_ms: Optional[int] = None,
-) -> Dict[str, Dict[str, Any]]:
+def _default_stream_health_path() -> str:
+    try:
+        from astra_backend.config import resolve_data_dir
+        return os.path.join(str(resolve_data_dir()), "market_stream_health.json")
+    except Exception:
+        return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "market_stream_health.json")
+
+
+def read_fresh_stream_prices(max_age_s: float = 30.0, path: Optional[str] = None, *, now_ms: Optional[int] = None) -> Dict[str, Dict[str, Any]]:
     """安全只读获取 WS 旁车最新价格表；缺失/陈旧/损坏静默返回空字典以回退 REST。"""
-    target = path or os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "data",
-        "market_stream_health.json",
-    )
-    snap = load_snapshot(target)
+    snap = load_snapshot(path or _default_stream_health_path())
     if not isinstance(snap, dict):
         return {}
     cur_ms = int(now_ms if now_ms is not None else _now_ms())
@@ -732,43 +746,26 @@ def read_fresh_stream_prices(
     raw_prices = snap.get("latest_prices")
     if not isinstance(raw_prices, dict):
         return {}
-    fresh: Dict[str, Dict[str, Any]] = {}
-    for sym, info in raw_prices.items():
-        if not isinstance(info, dict):
-            continue
-        ts_ms = _num(info.get("ts_ms"))
-        px = _num(info.get("last"))
-        if ts_ms is None or px is None or px <= 0:
-            continue
-        if ((cur_ms - ts_ms) / 1000.0) <= max(0.0, float(max_age_s)):
-            fresh[str(sym)] = dict(info)
-    return fresh
+    return {
+        str(sym): dict(info)
+        for sym, info in raw_prices.items()
+        if isinstance(info, dict) and (_num(info.get("last")) or 0.0) > 0
+        and _num(info.get("ts_ms")) is not None
+        and ((cur_ms - float(_num(info.get("ts_ms")) or 0.0)) / 1000.0) <= max(0.0, float(max_age_s))
+    }
 
 
-def read_fresh_stream_alerts(
-    max_age_s: float = 180.0,
-    path: Optional[str] = None,
-    *,
-    now_ms: Optional[int] = None,
-) -> List[Dict[str, Any]]:
+def read_fresh_stream_alerts(max_age_s: float = 180.0, path: Optional[str] = None, *, now_ms: Optional[int] = None) -> List[Dict[str, Any]]:
     """安全只读获取 WS 旁车新鲜黑天鹅告警；缺失/陈旧/损坏静默返回空列表。"""
-    target = path or os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "data",
-        "market_stream_health.json",
-    )
-    snap = load_snapshot(target)
+    snap = load_snapshot(path or _default_stream_health_path())
     if not isinstance(snap, dict):
         return []
     cur_ms = int(now_ms if now_ms is not None else _now_ms())
-    out: List[Dict[str, Any]] = []
-    for al in snap.get("alerts") or []:
-        if not isinstance(al, dict):
-            continue
-        al_ms = _num(al.get("ts_ms"))
-        if al_ms is not None and 0.0 <= ((cur_ms - al_ms) / 1000.0) <= max(0.0, float(max_age_s)):
-            out.append(dict(al))
-    return out
+    return [
+        dict(al) for al in (snap.get("alerts") or [])
+        if isinstance(al, dict) and _num(al.get("ts_ms")) is not None
+        and 0.0 <= ((cur_ms - float(_num(al.get("ts_ms")) or 0.0)) / 1000.0) <= max(0.0, float(max_age_s))
+    ]
 
 
 def _main(argv: Optional[Sequence[str]] = None) -> int:

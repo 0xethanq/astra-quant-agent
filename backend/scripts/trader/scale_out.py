@@ -96,8 +96,13 @@ def execute_scale_out_if_eligible(
         """把原生张数换成**名义额**（U）——各币种面值不同，这里才是可比的量。"""
         return round(_sz * ct_val * cur_px, 2)
 
+    from astra_backend.execution.sizing import format_decimal_plain
+
     is_long = "long" in str(curr_pos.get("side", "")).lower()
     pos_side = "long" if is_long else "short"
+    raw_pos_side = str(curr_pos.get("posSide") or curr_pos.get("raw_pos_side") or "").strip().lower()
+    order_pos_side = "net" if raw_pos_side == "net" else pos_side
+    td_mode = str(curr_pos.get("mgnMode") or "cross")
     entry_px = float(curr_pos.get("avgPx", 0.0) or 0.0)
     if entry_px <= 0:
         return False, "持仓均价无效"
@@ -256,10 +261,20 @@ def execute_scale_out_if_eligible(
         pending = {"client_id": client_id, "before_size": before_sz, "created_ts": int(time.time()), "misses": 0}
         t["scale_out_order"] = pending
         try:
-            response = okx_rest.place_order(
-                inst_id, close_side, f"{close_sz:g}", pos_side=pos_side, td_mode="cross",
-                ord_type="market", reduce_only=True, cl_ord_id=client_id,
-            )
+            try:
+                response = okx_rest.place_order(
+                    inst_id, close_side, format_decimal_plain(close_sz), pos_side=order_pos_side, td_mode=td_mode,
+                    ord_type="market", reduce_only=True, cl_ord_id=client_id,
+                )
+            except Exception as _so_exc:
+                if pos_venue == "okx" and order_pos_side != "net" and "51000" in str(_so_exc) and "posside" in str(_so_exc).lower():
+                    order_pos_side = "net"
+                    response = okx_rest.place_order(
+                        inst_id, close_side, format_decimal_plain(close_sz), pos_side="net", td_mode=td_mode,
+                        ord_type="market", reduce_only=True, cl_ord_id=client_id,
+                    )
+                else:
+                    raise
         except Exception as exc:
             from scripts.trader.order_submit import _is_ambiguous_transport_error
 
@@ -321,21 +336,29 @@ def execute_scale_out_if_eligible(
         except Exception as cxl_exc:
             _out_log.warning("[Scale-Out] 读取 %s 旧OCO异常: %s", inst_id, cxl_exc)
 
-    # 6. 计算保本锁利止损线并为剩余仓位重建云端 OCO（至少覆盖 0.30% 成本并锁定 0.20R 净盈利）
+    # 6. 计算单调保本锁利止损线并为剩余仓位重建云端 OCO（绝不回退已上移的 trailingStopPx，且先核验现价安全侧再发单）
     _init_sl_so = float(t.get("initialStopPx") or 0.0)
+    _cur_trail_so = float(t.get("trailingStopPx") or 0.0)
     _r_dist_so = abs(entry_px - _init_sl_so) if (_init_sl_so > 0 and entry_px > 0) else 0.0
     breakeven_cushion = max(0.0030 * entry_px, 0.20 * _r_dist_so)
-    breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
+    raw_be_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
+    if _cur_trail_so > 0:
+        breakeven_sl = max(raw_be_sl, _cur_trail_so) if is_long else min(raw_be_sl, _cur_trail_so)
+    else:
+        breakeven_sl = raw_be_sl
+    safe_breakeven = (cur_px <= 0) or ((breakeven_sl < cur_px) if is_long else (breakeven_sl > cur_px))
+    _fallback_sl = _cur_trail_so if (_cur_trail_so > 0 and (cur_px <= 0 or ((_cur_trail_so < cur_px) if is_long else (_cur_trail_so > cur_px)))) else _init_sl_so
+    effective_sl_to_place = breakeven_sl if safe_breakeven else _fallback_sl
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
 
     new_protection_placed = False
-    if old_algo_ids:
+    if old_algo_ids and effective_sl_to_place > 0:
         if take_profit_px > 0 and hasattr(okx_rest, "place_algo_oco"):
             try:
                 replacement = okx_rest.place_algo_oco(
-                    inst_id, close_side, f"{remaining_sz:g}", pos_side=pos_side, td_mode="cross",
+                    inst_id, close_side, format_decimal_plain(remaining_sz), pos_side=order_pos_side, td_mode=td_mode,
                     tp_trigger_px=take_profit_px, tp_ord_px="-1",
-                    sl_trigger_px=breakeven_sl, sl_ord_px="-1",
+                    sl_trigger_px=effective_sl_to_place, sl_ord_px="-1",
                     reduce_only=True, cxl_on_close_pos=True,
                 )
                 new_id = _extract_new_algo_id(replacement, "")
@@ -349,13 +372,13 @@ def execute_scale_out_if_eligible(
             except Exception as cxl_exc:
                 _out_log.warning("[Scale-Out] 清理 %s 旧OCO异常: %s", inst_id, cxl_exc)
 
-    if remaining_sz > 0 and (take_profit_px <= 0 or (old_algo_ids and not new_protection_placed)):
+    if remaining_sz > 0 and effective_sl_to_place > 0 and safe_breakeven and (take_profit_px <= 0 or (old_algo_ids and not new_protection_placed)):
         # Existing SL-only orders and venues that reject a duplicate bracket can be
         # tightened in place. Their original protection is retained on failure.
         try:
             stops = okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco")
             sync_cloud_algo_stop(
-                inst_id, pos_side, breakeven_sl, okx_rest=okx_rest,
+                inst_id, pos_side, effective_sl_to_place, okx_rest=okx_rest,
                 orders=stops, tracker=t, tighten_only=True,
             )
         except Exception as exc:
@@ -366,12 +389,11 @@ def execute_scale_out_if_eligible(
     t["scale_out_tp"] = None
     t["currentSz"] = remaining_sz
     # Only promote trailingStopPx to breakeven_sl when on the safe side of cur_px (prevents instant same-cycle hard-stop liquidation).
-    safe_breakeven = (breakeven_sl < cur_px) if is_long else (breakeven_sl > cur_px)
     if safe_breakeven:
         t["trailingStopPx"] = breakeven_sl
     t["scale_count"] = 999  # 永久互斥锁定金字塔加仓
     t["stage_desc"] = (f"已分批止盈{ratio*100:.0f}% (余仓保证金 ~{_margin_of(remaining_sz):.2f}U"
-                       f" · 保本止损 {breakeven_sl})")
+                       f" · 保本止损 {effective_sl_to_place})")
 
     if remaining_sz > 0 and ensure_cloud_position_protection:
         try:
@@ -481,10 +503,14 @@ def _finalize_scale_out_after_leg_fill(
     fee_val = (close_fee(close_sz, _cv, exit_px, TAKER_FEE_RATE) if close_fee
                else close_sz * _cv * exit_px * TAKER_FEE_RATE)
 
+    from astra_backend.execution.sizing import format_decimal_plain
+
     _init_sl_leg = float(t.get("initialStopPx") or 0.0)
+    _cur_trail_leg = float(t.get("trailingStopPx") or 0.0)
     _r_dist_leg = abs(entry_px - _init_sl_leg) if (_init_sl_leg > 0 and entry_px > 0) else 0.0
     breakeven_cushion = max(0.0030 * entry_px, 0.20 * _r_dist_leg)
-    breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
+    raw_be_leg = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
+    breakeven_sl = (max(raw_be_leg, _cur_trail_leg) if is_long else min(raw_be_leg, _cur_trail_leg)) if _cur_trail_leg > 0 else raw_be_leg
     # 严禁将保本止损移到现价错侧（多单 sl >= cur_px 或空单 sl <= cur_px 会立刻市价止损）
     _sl_safe_side = cur_px <= 0 or ((breakeven_sl < cur_px) if is_long else (breakeven_sl > cur_px))
     effective_sl = breakeven_sl if _sl_safe_side else float(t.get("trailingStopPx") or t.get("initialStopPx") or breakeven_sl)
@@ -518,8 +544,9 @@ def _finalize_scale_out_after_leg_fill(
     if okx_rest and take_profit_px > 0 and len(old_leg_algo_ids) > 1 and hasattr(okx_rest, "place_algo_oco"):
         try:
             close_side = "sell" if is_long else "buy"
+            _leg_pos_side = "net" if str(curr_pos.get("posSide") or "").strip().lower() == "net" else pos_side
             replacement = okx_rest.place_algo_oco(
-                inst_id, close_side, f"{pos_sz:g}", pos_side=pos_side, td_mode="cross",
+                inst_id, close_side, format_decimal_plain(pos_sz), pos_side=_leg_pos_side, td_mode=str(curr_pos.get("mgnMode") or "cross"),
                 tp_trigger_px=take_profit_px, tp_ord_px="-1",
                 sl_trigger_px=effective_sl, sl_ord_px="-1",
                 reduce_only=True, cxl_on_close_pos=True,

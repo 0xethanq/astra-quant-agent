@@ -85,7 +85,11 @@ def allocate_portfolio_v3(
     }
     for iid, _pos in live_by_inst.items():
         reeval = reeval_by_inst.get(iid)
-        ai_rev = (position_reviews or {}).get(iid) if isinstance(position_reviews, Mapping) else None
+        ai_rev = (
+            (position_reviews.get(iid) or position_reviews.get(_canonical_base(iid)))
+            if isinstance(position_reviews, Mapping)
+            else None
+        )
         ai_verdict = str((ai_rev or {}).get("verdict") or "").strip().upper()
         ai_note = str((ai_rev or {}).get("reason") or "").strip()[:120]
         if reeval is not None and reeval.recommended_action in {"CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE"}:

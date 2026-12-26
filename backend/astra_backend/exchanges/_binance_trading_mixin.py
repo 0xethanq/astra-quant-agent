@@ -259,10 +259,14 @@ class _BinanceTradingMixin:
         env: Any | None = None,
     ) -> Any:
         inst = self.native_symbol(symbol)
-        if (not order_id or str(order_id).lower() in ("all", "*")) and not client_order_id:
+        ord_str = str(order_id or "").strip()
+        cid_str = str(client_order_id or "").strip()
+        if ord_str.lower() in ("all", "*") and not cid_str:
             return self.signed_request("DELETE", "/fapi/v1/allOpenOrders", params={"symbol": inst}, env=env)
+        if not ord_str and not cid_str:
+            raise ValueError("Binance cancel_order requires order_id or client_order_id")
         params: Dict[str, Any] = {"symbol": inst}
-        if order_id:
+        if ord_str:
             params["orderId"] = str(order_id)
         elif client_order_id:
             params["origClientOrderId"] = str(client_order_id)
@@ -438,31 +442,78 @@ class _BinanceTradingMixin:
         working_type: str = "MARK_PRICE",
         position_mode: Optional[str] = None,
         quantity: Optional[Any] = None,
+        fallback_quantity: Optional[Any] = None,
         env: Any | None = None,
     ) -> Dict[str, str]:
         placed: Dict[str, str] = {}
+        fresh_ids: List[str] = []
         legs = []
-        if tp_px:
-            legs.append(("tp", float(tp_px)))
         if sl_px:
             legs.append(("sl", float(sl_px)))
+        if tp_px:
+            legs.append(("tp", float(tp_px)))
         if not legs:
             raise ExchangeCapabilityError("TP/SL requires at least one leg")
+        is_long = str(pos_side).lower().startswith("l")
+        want_close_side = "SELL" if is_long else "BUY"
         try:
             for kind, px in legs:
-                data = self.place_algo_order(
-                    symbol,
-                    pos_side,
-                    trigger_px=px,
-                    kind=kind,
-                    working_type=working_type,
-                    quantity=quantity,
-                    position_mode=position_mode,
-                    env=env,
-                )
-                placed[kind] = str(data.get("algoId") or data.get("clientAlgoId") or "")
+                try:
+                    data = self.place_algo_order(
+                        symbol,
+                        pos_side,
+                        trigger_px=px,
+                        kind=kind,
+                        working_type=working_type,
+                        quantity=quantity,
+                        position_mode=position_mode,
+                        env=env,
+                    )
+                    aid_new = str(data.get("algoId") or data.get("clientAlgoId") or "")
+                    placed[kind] = aid_new
+                    if aid_new:
+                        fresh_ids.append(aid_new)
+                except BinanceAPIError as b_exc:
+                    if str(b_exc.code) != "-4130" or quantity is not None:
+                        raise
+                    reused_id = ""
+                    try:
+                        open_algos = self.fetch_open_algo_orders(symbol, env=env)
+                    except Exception:
+                        open_algos = []
+                    for row in open_algos:
+                        if str(row.get("closePosition")).lower() not in {"1", "true"}:
+                            continue
+                        if str(row.get("side") or "").upper() != want_close_side:
+                            continue
+                        otype = str(row.get("orderType") or row.get("type") or "").upper()
+                        is_tp_row = "TAKE_PROFIT" in otype
+                        is_sl_row = ("STOP" in otype) and not is_tp_row
+                        if (kind == "tp" and is_tp_row) or (kind == "sl" and is_sl_row):
+                            reused_id = str(row.get("algoId") or row.get("clientAlgoId") or "")
+                            if reused_id:
+                                break
+                    if reused_id:
+                        placed[kind] = reused_id
+                    elif fallback_quantity is not None and float(fallback_quantity) > 0:
+                        data = self.place_algo_order(
+                            symbol,
+                            pos_side,
+                            trigger_px=px,
+                            kind=kind,
+                            working_type=working_type,
+                            quantity=fallback_quantity,
+                            position_mode=position_mode,
+                            env=env,
+                        )
+                        aid_new = str(data.get("algoId") or data.get("clientAlgoId") or "")
+                        placed[kind] = aid_new
+                        if aid_new:
+                            fresh_ids.append(aid_new)
+                    else:
+                        raise
         except Exception:
-            for aid in placed.values():
+            for aid in fresh_ids:
                 if not aid:
                     continue
                 try:

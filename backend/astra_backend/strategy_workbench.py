@@ -247,7 +247,7 @@ def freeze_draft(draft: StrategyDraft) -> dict:
     if is_quant_pure:
         spec["veto_mode"] = "deterministic"
         spec.pop("council_enabled", None)
-    elif not draft.council_enabled:
+    elif not draft.council_enabled and not is_v3:
         spec.pop("council_enabled", None)
     if not draft.playbook_overrides:
         spec.pop("playbook_overrides", None)

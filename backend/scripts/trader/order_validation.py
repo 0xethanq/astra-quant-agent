@@ -487,16 +487,20 @@ def validate_pre_submission_gates(
         okx_m = _okx_num("margin_usdt")
         okx_ct = _okx_num("ct_val")
         okx_min = _okx_num("min_sz")
+        okx_lot = _okx_num("lot_sz")
+        okx_min_notional = _okx_num("min_notional")
         okx_lev = _okx_num("leverage")
         if okx_m > 0 and okx_ct > 0 and okx_lev > 0 and effective_px > 0:
-            okx_step = okx_min or 1.0
+            okx_step = okx_lot or okx_min or 1.0
+            eff_min_sz = okx_min or okx_step
             okx_want = (okx_m * okx_lev) / (okx_ct * effective_px)
             okx_size_from_margin = quantize_size(okx_want + 1e-9, okx_step)
-            if okx_size_from_margin <= 0 and size >= okx_step and okx_want >= okx_step * 0.995:
+            if okx_size_from_margin < eff_min_sz and size >= eff_min_sz and okx_want >= eff_min_sz * 0.995:
                 # Preserve 1-lot orders when 4-decimal margin rounding or a 1-tick quote move shaves <0.5%.
-                okx_size_from_margin = quantize_size(okx_step, okx_step)
-            if okx_size_from_margin <= 0:
-                min_notional = (okx_min or 1.0) * okx_ct * effective_px
+                okx_size_from_margin = quantize_size(eff_min_sz, okx_step)
+            order_notional = okx_size_from_margin * okx_ct * effective_px
+            if okx_size_from_margin < eff_min_sz or (okx_min_notional > 0 and order_notional + 1e-9 < okx_min_notional):
+                min_notional = max(eff_min_sz * okx_ct * effective_px, okx_min_notional)
                 release_signal_reservation(reservation, "保证金换算张数低于最小下单量")
                 return False, (
                     f"{inst_id} 按保证金 {okx_m:.2f}U × {okx_lev:g}x 换算出的张数"

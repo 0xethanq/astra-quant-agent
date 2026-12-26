@@ -241,7 +241,7 @@ def reconcile_orphan_trace_lifecycles(
                         "SELECT position_uid, inst_id, pos_side, open_ts_ms, close_cause, close_reason "
                         "FROM position_lifecycle "
                         "WHERE venue = ? AND environment = ? AND account_key IN (?, 'default') "
-                        "AND state = 'closed' AND net_pnl IS NULL",
+                        "AND state = 'closed' AND (net_pnl IS NULL OR close_fee IS NULL)",
                         (venue, env_mode, account_key),
                     ).fetchall()
                 else:
@@ -254,7 +254,7 @@ def reconcile_orphan_trace_lifecycles(
                     null_pnl_closed_rows = tconn.execute(
                         "SELECT position_uid, inst_id, pos_side, open_ts_ms, close_cause, close_reason "
                         "FROM position_lifecycle "
-                        "WHERE venue = ? AND environment = ? AND state = 'closed' AND net_pnl IS NULL",
+                        "WHERE venue = ? AND environment = ? AND state = 'closed' AND (net_pnl IS NULL OR close_fee IS NULL)",
                         (venue, env_mode),
                     ).fetchall()
             finally:
@@ -301,6 +301,15 @@ def reconcile_orphan_trace_lifecycles(
                         best_match = (ct, c_close_ms)
             return best_match
 
+        def _fee_pair(mt: dict[str, Any]) -> tuple[float | None, float | None]:
+            of = _opt_float(mt.get("open_fee"))
+            cf = _opt_float(mt.get("close_fee"))
+            if of is None and cf is None:
+                tf = _opt_float(mt.get("fee"))
+                if tf is not None:
+                    return 0.0, tf
+            return of, cf
+
         for orow in open_rows:
             ob = canonical_base_fn(orow["inst_id"])
             os_side = str(orow["pos_side"] or "").lower()
@@ -309,6 +318,7 @@ def reconcile_orphan_trace_lifecycles(
             matched_trade = _match_trade_for_row(orow)
             if matched_trade is not None:
                 mt, mc_ms = matched_trade
+                _of, _cf = _fee_pair(mt)
                 ts_store.close_position_lifecycle(
                     str(orow["position_uid"]),
                     close_ts_ms=mc_ms,
@@ -316,8 +326,8 @@ def reconcile_orphan_trace_lifecycles(
                     close_cause=str(mt.get("exit_cause") or "exchange_closed"),
                     close_reason=str(mt.get("exit_reason") or "exchange_closed"),
                     gross_pnl=_opt_float(mt.get("gross_pnl")),
-                    open_fee=_opt_float(mt.get("open_fee")),
-                    close_fee=_opt_float(mt.get("close_fee")),
+                    open_fee=_of,
+                    close_fee=_cf,
                     funding_fee=_opt_float(mt.get("funding_fee")),
                     net_pnl=_opt_float(mt.get("net_pnl") if mt.get("net_pnl") is not None else mt.get("pnl")),
                     mfe_r=_opt_float(mt.get("mfe_r")),
@@ -341,6 +351,7 @@ def reconcile_orphan_trace_lifecycles(
             realized_net = _opt_float(mt.get("net_pnl") if mt.get("net_pnl") is not None else mt.get("pnl"))
             if realized_net is None:
                 continue
+            _of, _cf = _fee_pair(mt)
             ts_store.close_position_lifecycle(
                 str(crow["position_uid"]),
                 close_ts_ms=mc_ms,
@@ -348,8 +359,8 @@ def reconcile_orphan_trace_lifecycles(
                 close_cause=str(crow["close_cause"] or mt.get("exit_cause") or "exchange_closed"),
                 close_reason=str(crow["close_reason"] or mt.get("exit_reason") or "exchange_closed"),
                 gross_pnl=_opt_float(mt.get("gross_pnl")),
-                open_fee=_opt_float(mt.get("open_fee")),
-                close_fee=_opt_float(mt.get("close_fee")),
+                open_fee=_of,
+                close_fee=_cf,
                 funding_fee=_opt_float(mt.get("funding_fee")),
                 net_pnl=realized_net,
                 mfe_r=_opt_float(mt.get("mfe_r")),

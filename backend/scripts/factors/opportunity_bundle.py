@@ -283,9 +283,10 @@ def evaluate_1h_shock_candidates(
             direction = "BUY_LONG" if shock_up else "SELL_SHORT"
             is_long = direction == "BUY_LONG"
             entry = round(price, precision)
-            stop = round((shock_open if is_long else shock_open), precision)
+            stop = round(shock_open, precision)
+            valid_stop_side = (stop < entry) if is_long else (stop > entry)
             risk_px = abs(entry - stop)
-            if risk_px > 0:
+            if valid_stop_side and risk_px > 0:
                 target = round(entry + (1 if is_long else -1) * 2.0 * risk_px, precision)
                 gross_bps, net_bps = _edge_bps(entry, target, is_long, round_trip_cost_bps)
                 out.append(OpportunityCandidate(

@@ -414,6 +414,7 @@ def parse_v3_veto_response(
     candidates: Sequence[Any],
     *,
     fail_closed: bool = True,
+    open_positions: Sequence[Any] = (),
 ) -> Dict[str, Any]:
     """Extract sanitized Veto verdicts & position reviews, stripping any price edits."""
     v_out = raw_output if isinstance(raw_output, dict) else {}
@@ -470,6 +471,23 @@ def parse_v3_veto_response(
                 "summary_reason": "AI 审查漏答，Fail-Closed 保守否决" if fail_closed else "自动放行",
             }
 
+    open_ids: List[str] = []
+    for raw_pos in (open_positions or ()):
+        p = raw_pos if isinstance(raw_pos, dict) else (raw_pos.to_dict() if hasattr(raw_pos, "to_dict") else {})
+        piid = str(p.get("inst_id") or p.get("instId") or getattr(raw_pos, "inst_id", "") or "")
+        if piid and piid not in open_ids:
+            open_ids.append(piid)
+    pos_base_counts: Dict[str, int] = dict(base_counts)
+    pos_base_first: Dict[str, str] = dict(base_first)
+    for piid in open_ids:
+        if piid in cand_ids:
+            continue
+        pb = _canonical_base(piid)
+        if pb:
+            pos_base_counts[pb] = pos_base_counts.get(pb, 0) + 1
+            pos_base_first.setdefault(pb, piid)
+    pos_unique_base = {b: iid for b, iid in pos_base_first.items() if pos_base_counts.get(b, 0) == 1}
+
     raw_pos_rev = v_out.get("position_reviews") if isinstance(v_out.get("position_reviews"), dict) else {}
     pos_reviews: Dict[str, Dict[str, Any]] = {}
     for k, rv in raw_pos_rev.items():
@@ -488,7 +506,7 @@ def parse_v3_veto_response(
         k_base = _canonical_base(k_str)
         if k_base and k_base not in pos_reviews:
             pos_reviews[k_base] = entry
-        canonical_iid = unique_base.get(k_base)
+        canonical_iid = pos_unique_base.get(k_base) or unique_base.get(k_base)
         if canonical_iid and canonical_iid not in pos_reviews:
             pos_reviews[canonical_iid] = entry
 

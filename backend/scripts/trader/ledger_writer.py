@@ -16,34 +16,37 @@ def record_open_intent(inst_id: str, side: str, ts_ms: int = None, *,
                        OPEN_INTENT_FILE: str, OPEN_INTENT_TTL_MS: int,
                        _atomic_write_json, entry_plan=None) -> None:
     """下单成功后记录本地开仓意图，供重启后挂单对账归属使用。"""
+    from astra_backend.file_locks import file_lock
+
     try:
-        intents = []
-        if os.path.exists(OPEN_INTENT_FILE):
-            try:
-                with open(OPEN_INTENT_FILE, "r", encoding="utf-8") as f:
-                    raw = json.load(f)
-                if isinstance(raw, list):
-                    intents = raw
-            except (ValueError, OSError):
-                intents = []  # 空文件/损坏文件：从空重建，不影响本单交易
-        _now_ms = int(time.time() * 1000)
-        intents = [i for i in intents
-                   if isinstance(i, dict) and _now_ms - int(i.get("ts", 0) or 0) <= OPEN_INTENT_TTL_MS]
-        _side_l = str(side).lower()
-        intents = [i for i in intents
-                   if not (str(i.get("instId")) == inst_id and str(i.get("side", "")).lower() == _side_l)]
-        intent = {"instId": inst_id, "side": side, "ts": int(ts_ms or _now_ms)}
-        if entry_plan:
-            intent["entry_plan"] = entry_plan
-            if isinstance(entry_plan, dict):
-                _ep_px = entry_plan.get("px") or entry_plan.get("limit_px") or entry_plan.get("entry_price")
-                if _ep_px is not None:
-                    intent["px"] = _ep_px
-                if entry_plan.get("limit_px") is not None:
-                    intent["limit_px"] = entry_plan.get("limit_px")
-        intents.append(intent)
-        # 原子替换写入，避免半截 JSON 导致重启用途判断失真
-        _atomic_write_json(OPEN_INTENT_FILE, intents[-200:])
+        with file_lock(OPEN_INTENT_FILE):
+            intents = []
+            if os.path.exists(OPEN_INTENT_FILE):
+                try:
+                    with open(OPEN_INTENT_FILE, "r", encoding="utf-8") as f:
+                        raw = json.load(f)
+                    if isinstance(raw, list):
+                        intents = raw
+                except (ValueError, OSError):
+                    intents = []  # 空文件/损坏文件：从空重建，不影响本单交易
+            _now_ms = int(time.time() * 1000)
+            intents = [i for i in intents
+                       if isinstance(i, dict) and _now_ms - int(i.get("ts", 0) or 0) <= OPEN_INTENT_TTL_MS]
+            _side_l = str(side).lower()
+            intents = [i for i in intents
+                       if not (str(i.get("instId")) == inst_id and str(i.get("side", "")).lower() == _side_l)]
+            intent = {"instId": inst_id, "side": side, "ts": int(ts_ms or _now_ms)}
+            if entry_plan:
+                intent["entry_plan"] = entry_plan
+                if isinstance(entry_plan, dict):
+                    _ep_px = entry_plan.get("px") or entry_plan.get("limit_px") or entry_plan.get("entry_price")
+                    if _ep_px is not None:
+                        intent["px"] = _ep_px
+                    if entry_plan.get("limit_px") is not None:
+                        intent["limit_px"] = entry_plan.get("limit_px")
+            intents.append(intent)
+            # 原子替换写入，避免半截 JSON 导致重启用途判断失真
+            _atomic_write_json(OPEN_INTENT_FILE, intents[-200:])
     except Exception as e:
         _out_log.warning("[挂单对账] 记录开仓意图失败（不影响本单交易）: %s", e)
 

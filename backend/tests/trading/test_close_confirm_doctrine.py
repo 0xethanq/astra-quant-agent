@@ -117,10 +117,14 @@ class OkxCloseConfirmTest(unittest.TestCase):
                          "只撤同向或 net 的挂单；空 ordId 跳过")
 
     def test_residual_below_tolerance_counts_as_flat(self):
-        """残余量低于 before_size 的 0.1% ⇒ 视为已平（交易所状态的正常抖动）。"""
-        ok, _, _ = self._call(before_size=1000.0,
-                              query=lambda: (True, [_pos(size=0.5)], ""))
-        self.assertTrue(ok, "0.5 < 1000*0.001 ⇒ 视为归零")
+        """低于最小下单量(minSz)半数的不可交易尘埃视为已平；达到可交易最小张数的残仓绝不误判归零。"""
+        ok_dust, _, _ = self._call(before_size=1000.0,
+                                   query=lambda: (True, [_pos(size=0.004)], ""))
+        self.assertTrue(ok_dust, "0.004 < minSz(0.01)*0.5 ⇒ 不可交易尘埃视为归零")
+        ok_residual, detail, _ = self._call(before_size=1000.0,
+                                            query=lambda: (True, [_pos(size=0.5)], ""))
+        self.assertFalse(ok_residual, "0.5 >= minSz(0.01) ⇒ 属于可交易残仓，绝不能按 0.1% 误判归零")
+        self.assertIn("still reports", detail)
 
 
 if __name__ == "__main__":

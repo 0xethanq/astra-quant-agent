@@ -149,7 +149,7 @@ def confirm_filled_entry_protection(inst_id, pos_side, size, tp_px, sl_px, statu
     has_any_live_leg = bool(
         _live_exit_legs(last_rows, pos_side, "sl") or _live_exit_legs(last_rows, pos_side, "tp")
     )
-    if status in ("failed", "exchange_attached") or (
+    if status in ("failed", "exchange_attached", "pending_fill") or (
         status in ("submitted", "unverified") and not has_any_live_leg
     ):
         protected, repair_detail = ensure_cloud_position_protection(
@@ -292,6 +292,8 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                 return False, f"cloud OCO has an unprotected remainder ({coverage:g}/{size:g})"
         else:
             close_side = "sell" if pos_side == "long" else "buy"
+            sl_cov_now = sum(sz for _, sz, _ in _live_exit_legs(algo_rows, pos_side, "sl").values())
+            sl_already_full = sl_cov_now + max(1e-12, float(size) * 0.001) >= float(size)
             try:
                 okx_rest.place_algo_oco(
                     inst_id, close_side, missing_to_place, pos_side=pos_side, td_mode="cross",
@@ -299,6 +301,8 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
                     reduce_only=True, cxl_on_close_pos=True,
                 )
             except Exception as exc:
+                if sl_already_full and not stop_only:
+                    return True, f"cloud SL coverage verified ({sl_cov_now:g}/{size:g}); TP repair deferred: {exc}"
                 return False, f"cloud OCO repair failed: {exc}"
 
             for _ in range(4):

@@ -608,7 +608,13 @@ class ManualCloseTests(_Base):
 
     def test_unlock_failure_after_a_successful_close_is_swallowed(self):
         """解锁失败不能把已经确认平掉的结果变成异常（否则调用方以为没平）。"""
-        with mock.patch("fcntl.flock", side_effect=[None, OSError("解锁失败")]):
+        import fcntl
+
+        def _fail_on_unlock(_fd, op):
+            if op & fcntl.LOCK_UN:
+                raise OSError("解锁失败")
+
+        with mock.patch("fcntl.flock", side_effect=_fail_on_unlock):
             out = A.manual_close_position(self._payload())
         self.assertEqual(out["instId"], "BTC-USDT-SWAP")
         self.assertEqual(self._rec()[1], "confirmed_closed")

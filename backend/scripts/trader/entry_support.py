@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from astra_backend.config import env_str
@@ -248,6 +249,10 @@ def attach_entry_venue_context(
     venue_ctx["tick_size"] = f.get("tickSz")
     if not is_scale_in and entry_plan:
         venue_ctx["entry_plan"] = dict(entry_plan)
+    if f.get("lotSz") is not None:
+        venue_ctx.setdefault("lot_sz", f["lotSz"])
+    if f.get("minNotional") is not None:
+        venue_ctx.setdefault("min_notional", f["minNotional"])
     try:
         from astra_backend.config import resolve_data_dir
         from scripts.trader.signal_snapshot import build_signal_snapshot as _build_entry_snap
@@ -259,7 +264,10 @@ def attach_entry_venue_context(
         venue_ctx["entry_guard"] = guard
     if range_plan:
         venue_ctx["demo_range_plan"] = range_plan
-    for vk in ("confidence_tier", "execution_style", "cycle_id", "playbook", "schema_version", "entry_watch_guard"):
+    for vk in (
+        "confidence_tier", "execution_style", "cycle_id", "playbook",
+        "schema_version", "entry_watch_guard", "min_rr_floor",
+    ):
         if ai_decision.get(vk):
             venue_ctx[vk] = ai_decision[vk]
 
@@ -530,13 +538,15 @@ def resolve_clamped_leverage_and_size(
             "[杠杆闸门] %s AI 裁决杠杆 %sx 超出配置区间 [%gx, %gx]，已夹至 %gx",
             f["name"], ai_decision.get("leverage"), float(min_leverage or 0), float(max_leverage or 0), ai_lever,
         )
-    step_sz = float(f.get("minSz", 1) or 1)
+    min_sz = float(f.get("minSz", 1) or 1)
+    step_sz = float(f.get("lotSz") or min_sz)
     if ai_margin > 0 and ai_lever >= 1.0 and f.get("price", 0) > 0 and ct_val > 0:
-        min_unit_margin = (float(price) * float(ct_val) * step_sz) / float(ai_lever)
-        if 0 < ai_margin < min_unit_margin and usdt_available >= min_unit_margin and ai_margin >= min_unit_margin * 0.65:
-            ai_margin = round(min_unit_margin, 2)
-    if not curr_pos and ai_margin > 0 and ai_lever >= 1.0 and f.get("price", 0) > 0 and ct_val > 0 and float(f.get("sz") or 0.0) >= step_sz:
-        one_lot_margin = (float(price) * float(ct_val) * step_sz) / float(ai_lever)
+        min_unit_margin = (float(price) * float(ct_val) * min_sz) / float(ai_lever)
+        _ceil_margin = math.ceil(min_unit_margin * 100.0 - 1e-9) / 100.0
+        if 0 < ai_margin < min_unit_margin and usdt_available >= _ceil_margin and ai_margin >= min_unit_margin * 0.65:
+            ai_margin = _ceil_margin
+    if not curr_pos and ai_margin > 0 and ai_lever >= 1.0 and f.get("price", 0) > 0 and ct_val > 0 and float(f.get("sz") or 0.0) >= min_sz:
+        one_lot_margin = (float(price) * float(ct_val) * min_sz) / float(ai_lever)
         if ai_margin < one_lot_margin:
             ai_margin = 0.0
     actual_sz = size_for_decision_fn(
@@ -544,6 +554,8 @@ def resolve_clamped_leverage_and_size(
         step_sz=step_sz, base_sz=base_sz, usdt_available=usdt_available,
         actual_sz=actual_sz, quantize_size=quantize_size_fn, max_size_within_margin=max_size_within_margin_fn,
     )
+    if 0 < actual_sz < min_sz:
+        actual_sz = 0.0
     if actual_sz <= 0:
         entry_outcomes[inst_id] = {"status": "blocked", "reason_code": "size_below_minimum"}
         if f.get("size_below_exchange_min") or ai_margin > 0:
@@ -589,14 +601,17 @@ def apply_min_lot_margin_floor(
     step_sz: float,
     usdt_available: float,
     curr_pos: Any,
+    min_sz: float = 0.0,
 ) -> float:
     """Apply 1-lot nominal floor/reset for margin sizing before ``size_for_decision``."""
+    eff_min = float(min_sz or step_sz)
     if ai_margin > 0 and ai_lever >= 1.0 and f.get("price", 0) > 0 and ct_val > 0:
-        min_unit_margin = (float(f["price"]) * float(ct_val) * step_sz) / float(ai_lever)
-        if 0 < ai_margin < min_unit_margin and usdt_available >= min_unit_margin and ai_margin >= min_unit_margin * 0.65:
-            ai_margin = round(min_unit_margin, 2)
-    if not curr_pos and ai_margin > 0 and ai_lever >= 1.0 and f.get("price", 0) > 0 and ct_val > 0 and float(f.get("sz") or 0.0) >= step_sz:
-        one_lot_margin = (float(f["price"]) * float(ct_val) * step_sz) / float(ai_lever)
+        min_unit_margin = (float(f["price"]) * float(ct_val) * eff_min) / float(ai_lever)
+        _ceil_margin = math.ceil(min_unit_margin * 100.0 - 1e-9) / 100.0
+        if 0 < ai_margin < min_unit_margin and usdt_available >= _ceil_margin and ai_margin >= min_unit_margin * 0.65:
+            ai_margin = _ceil_margin
+    if not curr_pos and ai_margin > 0 and ai_lever >= 1.0 and f.get("price", 0) > 0 and ct_val > 0 and float(f.get("sz") or 0.0) >= eff_min:
+        one_lot_margin = (float(f["price"]) * float(ct_val) * eff_min) / float(ai_lever)
         if ai_margin < one_lot_margin:
             ai_margin = 0.0
     return ai_margin

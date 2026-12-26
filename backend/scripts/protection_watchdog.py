@@ -59,12 +59,25 @@ __all__ = [
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    prev_stat = None
+    try:
+        if path.exists():
+            prev_stat = path.stat()
+    except OSError:
+        prev_stat = None
     fd, tmp = tempfile.mkstemp(prefix="." + path.name + "-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, ensure_ascii=False, indent=2)
             fh.flush()
             os.fsync(fh.fileno())
+        if prev_stat is not None:
+            try:
+                os.chmod(tmp, prev_stat.st_mode & 0o777)
+                if hasattr(os, "chown"):
+                    os.chown(tmp, prev_stat.st_uid, prev_stat.st_gid)
+            except OSError:
+                _logger.debug("Preserve owner/mode skipped for %s", path)
         os.replace(tmp, path)
     except Exception:
         try:
@@ -75,13 +88,19 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
 
 
 def _load_json_dict(path: Path) -> Dict[str, Any]:
+    data, _ = _load_json_dict_checked(path)
+    return data
+
+
+def _load_json_dict_checked(path: Path) -> Tuple[Dict[str, Any], bool]:
     if not path.exists():
-        return {}
+        return {}, True
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {}
-    except Exception:
-        return {}
+        return (raw, True) if isinstance(raw, dict) else ({}, False)
+    except Exception as exc:
+        _logger.warning("Watchdog failed to read %s (write-back disabled to prevent wipe): %s", path, exc)
+        return {}, False
 
 
 def _find_tracker(
@@ -386,11 +405,15 @@ def run_protection_watchdog(
     if okx_rest_mod is None:
         from scripts import okx_rest as okx_rest_mod  # type: ignore[assignment]
 
-    trackers = (
-        dict(load_trackers_fn())
-        if load_trackers_fn is not None
-        else _load_json_dict(tr_path)
-    )
+    if load_trackers_fn is not None:
+        try:
+            trackers = dict(load_trackers_fn())
+            trackers_readable = True
+        except Exception as exc:
+            _logger.warning("Watchdog load_trackers_fn failed (write-back disabled): %s", exc)
+            trackers, trackers_readable = {}, False
+    else:
+        trackers, trackers_readable = _load_json_dict_checked(tr_path)
     try:
         intents = json.loads((tr_path.parent / "open_order_intents.json").read_text(encoding="utf-8"))
     except (ValueError, OSError):
@@ -605,11 +628,13 @@ def run_protection_watchdog(
                 else:
                     errors.append(f"renew_failed:{inst_id}:{pos_side}:{detail}")
 
-    if trackers_dirty:
+    if trackers_dirty and trackers_readable:
         if save_trackers_fn is not None:
             save_trackers_fn(trackers)
         else:
             _atomic_write_json(tr_path, trackers)
+    elif trackers_dirty and not trackers_readable:
+        warnings.append("trackers_unreadable_writeback_skipped")
 
     ws_proximity_hits: List[Dict[str, Any]] = []
     try:

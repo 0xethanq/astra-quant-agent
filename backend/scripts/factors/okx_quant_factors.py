@@ -574,7 +574,7 @@ def apply_volume_profile_tier(factors: Dict[str, Any], *,
     """T3：24H VWAP 统计分布与 VPVR POC 写入 `volume_profile`。"""
     vp = compute_vwap_volume_profile(raw_candles_15m, price)
     factors["volume_profile"].update(vp)
-    if _sf(vp.get("vwap_24h")) > 0:
+    if price > 0 and _sf(vp.get("vwap_24h")) > 0:
         factors["trend_momentum"]["vwap_bias_pct"] = round(
             (price - vp["vwap_24h"]) / vp["vwap_24h"] * 100.0, 2)
 
@@ -588,9 +588,10 @@ def apply_orderflow_tier(factors: Dict[str, Any], *, taker_5m: Optional[List[Any
 
 
 def apply_microstructure_tier(factors: Dict[str, Any], *,
-                              depth: Optional[Dict[str, Any]], price: float) -> None:
+                              depth: Optional[Dict[str, Any]], price: float,
+                              ct_val: float = 1.0) -> None:
     """T1：OBI / 深度比 / 点差写入 `microstructure`。"""
-    factors["microstructure"].update(compute_depth_factors(depth, price))
+    factors["microstructure"].update(compute_depth_factors(depth, price, ct_val=ct_val))
 
 
 def apply_derivatives_tier(factors: Dict[str, Any], *, snapshot: Dict[str, Any],

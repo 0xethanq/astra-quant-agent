@@ -418,6 +418,10 @@ def manual_close_position(payload: ManualCloseRequest, accept_language: str | No
     lock_guard = NonBlockingFileLock(lock_path)
     if not lock_guard.try_acquire():
         raise http_error(409, "risk.cycle_lock_busy", locale=loc)
+    exec_lock_guard = NonBlockingFileLock(DATA_DIR / ".ai_trade_exec.lock")
+    if not exec_lock_guard.try_acquire():
+        lock_guard.release()
+        raise http_error(409, "risk.cycle_lock_busy", locale=loc)
     try:
         result = fast_close_confirmed(payload.close_token, payload.confirmation)
         audit_record("position.close", "confirmed_closed", {"instId": result.get("instId"), "side": result.get("posSide"), "venue": _close_venue, "environment": result.get("environment"), "size": result.get("closed_size"), "actor": actor.get("username", "admin")})
@@ -432,4 +436,5 @@ def manual_close_position(payload: ManualCloseRequest, accept_language: str | No
         audit_record("position.close", "verification_failed", {"venue": _close_venue, "error": str(exc)[:300], "actor": actor.get("username", "admin")})
         raise http_error(502, "risk.close_verify_failed", locale=loc, venue=_close_venue.upper(), error=exc) from exc
     finally:
+        exec_lock_guard.release()
         lock_guard.release()

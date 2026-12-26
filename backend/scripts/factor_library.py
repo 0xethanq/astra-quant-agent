@@ -286,7 +286,9 @@ def compute_instrument_factors(
         _logger.debug("Volume profile tier skipped for %s: %s", inst_id, exc)
 
     # --- T1 盘口微观结构（OBI / Top5/Top20 深度比 / 有效点差 bps）---
-    qf.apply_microstructure_tier(factors, depth=depth_data, price=factors["price"])
+    qf.apply_microstructure_tier(
+        factors, depth=depth_data, price=factors["price"], ct_val=float(item.get("ctVal") or 1.0)
+    )
     # ★ `spread_bps` 现在缺失即 `None`（不许 0.0 冒充"零点差"），比较前必须先取值
     if depth_data and safe_float(factors["microstructure"].get("spread_bps")) > 0:
         factors["microstructure"]["spread_pct"] = round(
