@@ -38,6 +38,17 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
     base_sz = item["base_sz"]
     # 交易所最小下单量与步长（OKX 多数永续为 0.01 张），此前被代码的 int()+max(1,..) 完全忽略
     min_sz = float(item.get("minSz", 1) or 1)
+    lot_sz = float(item.get("lotSz") or min_sz or 1)
+    min_notional = float(item.get("minNotional") or 0.0)
+    _eq_for_risk = float(usdt_available or 0.0)
+    if all_positions:
+        try:
+            from scripts.trader.sizing import resolve_account_equity_usdt
+            _pos_factors = [{"position": p} for p in all_positions if isinstance(p, dict)]
+            _eq_for_risk = max(_eq_for_risk, resolve_account_equity_usdt(_eq_for_risk, all_factors=_pos_factors))
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Failed to resolve account equity for risk sizing: %s", exc)
 
     f = {
         "instId": inst_id,
@@ -48,8 +59,10 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         "precision": item["precision"],
         "tickSz": item.get("tickSz"),
         "ctVal": item["ctVal"],
-        "risk_per_trade_usd": effective_risk_per_trade(item.get("risk_per_trade_usd", 0.0), usdt_available),
+        "risk_per_trade_usd": effective_risk_per_trade(item.get("risk_per_trade_usd", 0.0), _eq_for_risk),
         "minSz": min_sz,
+        "lotSz": lot_sz,
+        "minNotional": min_notional,
         # 标的分级信息随因子包下发，供拦截插件与提示词按「层级」而非写死币种名做通用判断
         "tier": item.get("tier", "tier_2_momentum"),
         "max_leverage": item.get("max_leverage", 3),
@@ -392,10 +405,12 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
     atr_val = max(f["atr"], f["price"] * 0.005)
     if f["ctVal"] > 0 and atr_val > 0:
         raw_dyn_sz = (f["risk_per_trade_usd"] * pos_mult) / (f["ctVal"] * atr_val * sl_mult)
-        f["sz"] = quantize_size(raw_dyn_sz, min_sz) if pos_mult > 0 else 0.0
+        f["sz"] = quantize_size(raw_dyn_sz, lot_sz) if pos_mult > 0 else 0.0
     else:
-        f["sz"] = quantize_size(base_sz * pos_mult, min_sz) if pos_mult > 0 else 0.0
-    # 基准风险额推导出的数量不足交易所最小下单步长 -> 标记为资金规模不匹配，由上层跳过而非放大成 1 张
+        f["sz"] = quantize_size(base_sz * pos_mult, lot_sz) if pos_mult > 0 else 0.0
+    if 0 < f["sz"] < min_sz:
+        f["sz"] = 0.0
+    # 基准风险额推导出的数量不足交易所最小下单量 -> 标记供日志诊断，不直接阻断 AI/V3 结构止损重算
     f["size_below_exchange_min"] = bool(f["sz"] <= 0 and pos_mult > 0)
 
     market_data_valid = (

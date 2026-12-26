@@ -310,7 +310,7 @@ def merge_disk_tracker_protection_state(trackers: Dict[str, Any], load_trackers_
         if isinstance(disk_tr, dict):
             for tk, tv in disk_tr.items():
                 if isinstance(tv, dict) and tk in trackers and isinstance(trackers[tk], dict):
-                    for mk in ("leg_algo_ids", "cloudProtection", "_renew_cancel_pending"):
+                    for mk in ("leg_algo_ids", "leg_stale_ids", "cloudProtection", "_renew_cancel_pending"):
                         if mk in tv:
                             trackers[tk][mk] = tv[mk]
     except Exception as exc:

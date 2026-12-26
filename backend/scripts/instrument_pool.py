@@ -247,6 +247,9 @@ def _build_pool_entry(
     tick_size: str,
     min_sz: str,
     ct_val: float,
+    *,
+    lot_sz: str | None = None,
+    min_notional: float = 0.0,
 ) -> dict[str, Any]:
     tier = evaluate_instrument_tier(inst_id, base)
     profile = TIER_PROFILES[tier]
@@ -263,6 +266,8 @@ def _build_pool_entry(
         "ctVal": float(ct_val or 1.0),
         "tickSz": tick_size,
         "minSz": min_sz,
+        "lotSz": str(lot_sz or min_sz),
+        "minNotional": float(min_notional or 0.0),
         "risk_per_trade_usd": 0.0,
     }
 
@@ -271,11 +276,13 @@ def from_okx_instrument(raw: dict[str, Any]) -> dict[str, Any]:
     inst_id = str(raw.get("instId", "")).upper()
     base = str(raw.get("baseCcy") or inst_id.split("-", 1)[0]).upper()
     tick_size = str(raw.get("tickSz") or "0.0001")
+    min_sz = str(raw.get("minSz") or "1")
     return _build_pool_entry(
         inst_id=inst_id,
         base=base,
         tick_size=tick_size,
-        min_sz=str(raw.get("minSz") or "1"),
+        min_sz=min_sz,
+        lot_sz=str(raw.get("lotSz") or min_sz),
         ct_val=float(raw.get("ctVal") or 1.0),
     )
 
@@ -284,11 +291,13 @@ def from_gate_contract(raw: dict[str, Any]) -> dict[str, Any]:
     inst_id = str(raw.get("name", "")).upper()
     base = inst_id.split("_", 1)[0] if "_" in inst_id else inst_id
     tick_size = str(raw.get("order_price_round") or "0.0001")
+    min_sz = str(raw.get("order_size_min") or "1")
     return _build_pool_entry(
         inst_id=inst_id,
         base=base,
         tick_size=tick_size,
-        min_sz=str(raw.get("order_size_min") or "1"),
+        min_sz=min_sz,
+        lot_sz=str(raw.get("order_size_step") or min_sz),
         ct_val=float(raw.get("quanto_multiplier") or 1.0),
     )
 
@@ -301,19 +310,36 @@ def from_binance_symbol(raw: dict[str, Any]) -> dict[str, Any]:
         base = inst_id[:-4] if inst_id.endswith("USDT") and len(inst_id) > 4 else inst_id
     tick_raw = raw.get("tickSize") or raw.get("tickSz") or "0.0001"
     min_raw = raw.get("minQty") or raw.get("minSz") or "0.001"
+    step_raw = raw.get("stepSize") or raw.get("lotSz") or None
+    min_notional_raw: Any = raw.get("minNotional") or 0.0
     for flt in raw.get("filters") or []:
         if not isinstance(flt, dict):
             continue
         ft = flt.get("filterType")
         if ft == "PRICE_FILTER" and flt.get("tickSize"):
             tick_raw = flt["tickSize"]
-        elif ft == "LOT_SIZE" and flt.get("minQty"):
-            min_raw = flt["minQty"]
+        elif ft == "LOT_SIZE":
+            if flt.get("minQty"):
+                min_raw = flt["minQty"]
+            if flt.get("stepSize"):
+                step_raw = flt["stepSize"]
+        elif ft in ("MIN_NOTIONAL", "NOTIONAL"):
+            if flt.get("notional") is not None:
+                min_notional_raw = flt["notional"]
+            elif flt.get("minNotional") is not None:
+                min_notional_raw = flt["minNotional"]
+    min_fmt = _fmt_decimal_step(min_raw, "0.001")
+    try:
+        min_notional_val = float(min_notional_raw or 0.0)
+    except (TypeError, ValueError):
+        min_notional_val = 0.0
     return _build_pool_entry(
         inst_id=inst_id,
         base=base,
         tick_size=_fmt_decimal_step(tick_raw, "0.0001"),
-        min_sz=_fmt_decimal_step(min_raw, "0.001"),
+        min_sz=min_fmt,
+        lot_sz=_fmt_decimal_step(step_raw, min_fmt) if step_raw is not None else min_fmt,
+        min_notional=min_notional_val,
         ct_val=float(raw.get("ctVal") or 1.0),
     )
 
@@ -330,12 +356,20 @@ def from_exchange_spec(spec: Any) -> dict[str, Any]:
         base = inst_id[:-4]
     tick_size = _fmt_decimal_step(getattr(spec, "tick_size", 0.0001), "0.0001")
     min_sz = _fmt_decimal_step(getattr(spec, "min_size", 1.0), "1")
+    raw_step = getattr(spec, "step_size", None) or getattr(spec, "lot_size", None)
+    lot_sz = _fmt_decimal_step(raw_step, min_sz) if raw_step is not None else min_sz
+    try:
+        min_notional = float(getattr(spec, "min_notional", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        min_notional = 0.0
     ct_val = float(getattr(spec, "ct_val", 1.0) or 1.0)
     return _build_pool_entry(
         inst_id=inst_id,
         base=base or inst_id,
         tick_size=tick_size,
         min_sz=min_sz,
+        lot_sz=lot_sz,
+        min_notional=min_notional,
         ct_val=ct_val,
     )
 

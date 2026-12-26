@@ -422,10 +422,11 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                 "[杠杆闸门] %s AI 裁决杠杆 %sx 超出配置区间 [%gx, %gx]，已夹至 %gx",
                 f["name"], ai_decision.get("leverage"), float(MIN_LEVERAGE or 0), float(MAX_LEVERAGE or 0), ai_lever,
             )
-        step_sz = float(f.get("minSz", 1) or 1)
+        min_sz = float(f.get("minSz", 1) or 1)
+        step_sz = float(f.get("lotSz") or min_sz)
         ai_margin = apply_min_lot_margin_floor(
             ai_margin, ai_lever=ai_lever, f=f, ct_val=ct_val, step_sz=step_sz,
-            usdt_available=usdt_available, curr_pos=curr_pos,
+            usdt_available=usdt_available, curr_pos=curr_pos, min_sz=min_sz,
         )
         # （四道钳制的顺序见 scripts/trader/sizing.py —— 顺序换了会放大仓位）
         actual_sz = size_for_decision(
@@ -433,11 +434,12 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
             ct_val=ct_val, step_sz=step_sz, base_sz=f["sz"],
             usdt_available=usdt_available, actual_sz=actual_sz,
             quantize_size=quantize_size,
-            max_size_within_margin=max_size_within_margin)
+            max_size_within_margin=max_size_within_margin,
+            min_sz=min_sz, allow_zero_base=True)
 
         if actual_sz <= 0:
             log_size_below_minimum(
-                f, inst_id=inst_id, step_sz=step_sz, ct_val=ct_val, ai_margin=ai_margin,
+                f, inst_id=inst_id, step_sz=min_sz, ct_val=ct_val, ai_margin=ai_margin,
                 usdt_available=usdt_available, entry_outcomes=ENTRY_OUTCOMES, out_log=_out_log,
             )
             continue
@@ -502,7 +504,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                 _p2b_ok, actual_sz, _p2b_margin, _p2b_reason = _apply_phase2b_entry_risk_controls(
                     is_long=True, f=f, ai_conf=ai_conf, limit_px=limit_px, sl_px=sl_px,
                     actual_sz=actual_sz, ai_margin=ai_margin, ai_lever=ai_lever,
-                    ct_val=ct_val, step_sz=step_sz, min_sz=step_sz,
+                    ct_val=ct_val, step_sz=step_sz, min_sz=min_sz,
                     usdt_available=usdt_available, asset_margin_cap=ASSET_MARGIN_CAP,
                     all_factors=all_factors, trackers=trackers, is_scale_in=is_scale_in,
                     ai_decision=ai_decision,
@@ -517,7 +519,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                         leverage=ai_lever, usdt_available=usdt_available)
                     _side, _pos_side, _venue_ctx = build_order_intent(
                         is_long=True, inst_id=inst_id, actual_sz=actual_sz, ct_val=ct_val,
-                        min_sz=step_sz,
+                        min_sz=min_sz,
                         limit_px=limit_px, ai_lever=ai_lever,
                         margin_usdt=_order_margin,
                         max_margin_usdt=equity_margin_cap(usdt_available),
@@ -641,7 +643,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                 _p2b_ok, actual_sz, _p2b_margin, _p2b_reason = _apply_phase2b_entry_risk_controls(
                     is_long=False, f=f, ai_conf=ai_conf, limit_px=limit_px, sl_px=sl_px,
                     actual_sz=actual_sz, ai_margin=ai_margin, ai_lever=ai_lever,
-                    ct_val=ct_val, step_sz=step_sz, min_sz=step_sz,
+                    ct_val=ct_val, step_sz=step_sz, min_sz=min_sz,
                     usdt_available=usdt_available, asset_margin_cap=ASSET_MARGIN_CAP,
                     all_factors=all_factors, trackers=trackers, is_scale_in=is_scale_in,
                     ai_decision=ai_decision,
@@ -656,7 +658,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                         leverage=ai_lever, usdt_available=usdt_available)
                     _side, _pos_side, _venue_ctx = build_order_intent(
                         is_long=False, inst_id=inst_id, actual_sz=actual_sz, ct_val=ct_val,
-                        min_sz=step_sz,
+                        min_sz=min_sz,
                         limit_px=limit_px, ai_lever=ai_lever,
                         margin_usdt=_order_margin,
                         max_margin_usdt=equity_margin_cap(usdt_available),

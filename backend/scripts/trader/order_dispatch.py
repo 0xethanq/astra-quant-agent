@@ -159,8 +159,10 @@ def submit_order_with_recovery(
     if cl_ord_id and accepts_kwarg(okx_rest.place_order, "cl_ord_id"):
         place_kwargs["cl_ord_id"] = cl_ord_id
 
+    from astra_backend.execution.sizing import format_decimal_plain
+
     try:
-        rows = okx_rest.place_order(inst_id, side, f"{size:g}", **place_kwargs)
+        rows = okx_rest.place_order(inst_id, side, format_decimal_plain(size), **place_kwargs)
         return True, list(rows or [])
     except Exception as exc:
         if cl_ord_id and is_ambiguous_transport_error(exc):

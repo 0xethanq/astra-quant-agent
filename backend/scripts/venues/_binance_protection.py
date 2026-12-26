@@ -80,6 +80,7 @@ def place_algo_oco(
         working_type=br._working_type(trigger_px_type),
         position_mode=pmode,
         quantity=partial_qty,
+        fallback_quantity=(pos_qty if pos_qty > 0 else req_sz),
         env=selected,
     )
     sl_id = str(placed.get("sl") or "")

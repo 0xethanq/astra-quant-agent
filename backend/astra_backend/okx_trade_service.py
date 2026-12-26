@@ -125,7 +125,21 @@ def fast_close_confirmed(close_token: str, confirmation: str) -> dict[str, Any]:
             except Exception as exc:
                 cancel_failures.append(f"{order_id}: {exc}")
 
-    # Also cancel any attached/standalone algo orders (such as native cloud OCO orders) to avoid conflicts
+    if cancel_failures:
+        raise RuntimeError("平仓前存在无法撤销的同仓位委托：" + "; ".join(cancel_failures))
+    close_side = intent["posSide"] if intent["posSide"] in {"long", "short"} else "net"
+    # Route emergency closures through the same signed venue client as strategy orders.
+    # Protective algo SL/TP orders are swept ONLY after flat confirmation so failed/partial closes never leave naked exposure.
+    close_result=okx_rest.close_position(
+        intent["instId"], close_side,
+        td_mode=str(target.get("mgnMode") or "cross"),
+        auto_cxl=True, cl_ord_id=f"astraclose{int(time.time() * 1000) % 10000000000}", env=env)
+    remaining=actual
+    for _ in range(10):
+        time.sleep(.7); current=_position_match(_fetch_positions(env, intent["instId"]),intent)
+        remaining=abs(float(current.get("pos",0) or 0)) if current else 0.0
+        if remaining<=tolerance: break
+    if remaining>tolerance: raise RuntimeError(f"平仓请求已受理但仓位未确认归零，剩余 {remaining}；请刷新，禁止重复点击")
     try:
         for ao in pending_algo_orders(intent["instId"], env=env):
             ao_side = str(ao.get("posSide") or "net").lower()
@@ -136,24 +150,9 @@ def fast_close_confirmed(close_token: str, confirmation: str) -> dict[str, Any]:
                         cancel_algo_orders([algo_id], inst_id=intent["instId"], env=env)
                         canceled.append(f"algo:{algo_id}")
                     except Exception as exc:
-                        logger.warning("Cancel algo order %s failed during close: %s", algo_id, exc)
+                        logger.warning("Cancel algo order %s failed after flat confirmation: %s", algo_id, exc)
     except Exception as exc:
-        logger.warning("Scanning algo orders failed during close: %s", exc)
-
-    if cancel_failures:
-        raise RuntimeError("平仓前存在无法撤销的同仓位委托：" + "; ".join(cancel_failures))
-    close_side = intent["posSide"] if intent["posSide"] in {"long", "short"} else "net"
-    # Route emergency closures through the same signed venue client as strategy orders.
-    close_result=okx_rest.close_position(
-        intent["instId"], close_side,
-        td_mode=str(target.get("mgnMode") or "cross"),
-        auto_cxl=True, cl_ord_id=f"astraclose{int(time.time())}", env=env)
-    remaining=actual
-    for _ in range(10):
-        time.sleep(.7); current=_position_match(_fetch_positions(env, intent["instId"]),intent)
-        remaining=abs(float(current.get("pos",0) or 0)) if current else 0.0
-        if remaining<=tolerance: break
-    if remaining>tolerance: raise RuntimeError(f"平仓请求已受理但仓位未确认归零，剩余 {remaining}；请刷新，禁止重复点击")
+        logger.warning("Scanning algo orders failed after close: %s", exc)
     return {"status":"confirmed_closed","environment":env.mode,"instId":intent["instId"],"posSide":intent["posSide"],"closed_size":actual,"canceled_entry_orders":canceled,"close_result":close_result}
 
 

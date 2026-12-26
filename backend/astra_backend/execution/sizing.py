@@ -14,9 +14,31 @@ __all__ = [
     "effective_daily_loss_limit",
     "effective_risk_per_trade",
     "effective_single_asset_margin",
+    "format_decimal_plain",
     "max_size_within_margin",
     "quantize_size",
 ]
+
+
+def format_decimal_plain(val) -> str:
+    """将数值转为无科学计数法、无 6 位有效数字截断的定点十进制字符串。"""
+    if val is None or isinstance(val, bool):
+        return "0"
+    if isinstance(val, int):
+        return str(val)
+    s = str(val).strip()
+    if not s:
+        return "0"
+    try:
+        d = Decimal(s)
+    except InvalidOperation:
+        return s
+    if not d.is_finite():
+        return "0"
+    norm = format(d.normalize(), "f")
+    if "." in norm:
+        norm = norm.rstrip("0").rstrip(".")
+    return "0" if norm in ("", "-0") else norm
 
 
 def effective_risk_per_trade(pool_risk_usd: float = 0.0, usdt_available: Optional[float] = None) -> float:

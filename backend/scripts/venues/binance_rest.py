@@ -555,7 +555,14 @@ def cancel_order(
     selected = _resolve_env(env)
     adapter = _adapter_for(selected)
     target = _norm_inst(inst_id)
-    adapter.cancel_order(target, ord_id, client_order_id=cl_ord_id, env=selected)
+    formatted_cid: str | None = None
+    if cl_ord_id:
+        try:
+            from astra_backend import broker_attribution
+            formatted_cid = broker_attribution.format_binance_client_id(str(cl_ord_id), selected)
+        except Exception:
+            formatted_cid = str(cl_ord_id)
+    adapter.cancel_order(target, ord_id, client_order_id=formatted_cid, env=selected)
     return [{"ordId": str(ord_id), "clOrdId": cl_ord_id or "", "sCode": "0", "sMsg": ""}]
 
 
@@ -625,6 +632,7 @@ def close_position(
 
     pmode = adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "one_way"
     results: list[dict[str, Any]] = []
+    multi_leg_close = len(pos_rows) > 1
     for p in pos_rows:
         raw = p.get("_raw") if isinstance(p.get("_raw"), Mapping) else {}
         pside = str(p.get("posSide") or "long").lower()
@@ -634,6 +642,7 @@ def close_position(
         close_side = "sell" if pside == "long" else "buy"
         raw_ps = str(raw.get("positionSide") or "BOTH").upper()
         use_hedge = pmode == "hedge" or raw_ps in ("LONG", "SHORT")
+        leg_cid = (f"{cl_ord_id}_{pside[:1]}" if (cl_ord_id and multi_leg_close) else (cl_ord_id or ""))
         res = adapter.place_order(
             target,
             side=close_side,
@@ -642,7 +651,7 @@ def close_position(
             order_type="MARKET",
             position_side=("LONG" if pside == "long" else "SHORT") if use_hedge else None,
             reduce_only=not use_hedge,
-            client_order_id=cl_ord_id or "",
+            client_order_id=leg_cid,
             result_response=True,
             env=selected,
         )

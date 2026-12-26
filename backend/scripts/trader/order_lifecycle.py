@@ -173,6 +173,13 @@ def clean_stale_open_orders(keep_ord_ids: Optional[set] = None,
         try:
             okx_rest.cancel_order(inst_id, order_id)
         except Exception as exc:
+            _exc_text = str(exc).lower()
+            if any(tok in _exc_text for tok in (
+                "51400", "51401", "-2011", "order_not_found", "order_finished",
+                "not found", "already filled", "already canceled", "already cancelled",
+            )):
+                _out_log.info("[挂单生命周期管理] 超时挂单撤单前已终结（忽略非致命错误）: %s/%s (%s)", inst_id, order_id, exc)
+                continue
             return False, f"failed to cancel stale order {inst_id}/{order_id}: {exc}"
         _out_log.info("[挂单生命周期管理] 自动撤销超时挂单: %s (ordId=%s, state=%s)", inst_id, order_id, state)
 
@@ -343,7 +350,7 @@ def cancel_expired_or_drifted_limit_orders(
         if isinstance(item, dict) and item.get("instId")
     }
     owned_plans = {
-        (intent.get("instId"), str(plan["order_id"]), intent.get("side")): plan
+        (intent.get("instId"), str(plan["order_id"]), intent.get("side")): (plan, intent)
         for intent in (open_intents or ())
         if isinstance(intent, dict)
         and isinstance(plan := intent.get("entry_plan"), dict)
@@ -371,7 +378,7 @@ def cancel_expired_or_drifted_limit_orders(
 
         f = factors_by_id.get(inst_id) or {}
         reason = ""
-        plan = owned_plans.get((inst_id, ord_id, side), {})
+        plan, _owned_intent = owned_plans.get((inst_id, ord_id, side), ({}, None))
         watch = plan.get("entry_watch_guard")
         if isinstance(watch, dict):
             deadline = watch.get("valid_until_ms")
@@ -449,6 +456,16 @@ def cancel_expired_or_drifted_limit_orders(
                         if amend_dec.should_amend and amend_dec.new_price > 0:
                             okx_rest.amend_order(inst_id, ord_id, new_px=amend_dec.new_price)
                             plan["smart_amend_count"] = reprices_so_far + 1
+                            plan["px"] = amend_dec.new_price
+                            if isinstance(_owned_intent, dict):
+                                try:
+                                    from scripts.trader.cycle_orchestrator import resolve_trader_facade
+                                    _aft_rec = resolve_trader_facade()
+                                    _rec_fn = getattr(_aft_rec, "record_open_intent", None) if _aft_rec is not None else None
+                                    if callable(_rec_fn):
+                                        _rec_fn(inst_id, side, ts_ms=int(_owned_intent.get("ts") or now_ms), entry_plan=plan)
+                                except Exception as _pers_exc:
+                                    _logger.debug("Persist smart_amend_count skipped for %s/%s: %s", inst_id, ord_id, _pers_exc)
                             _amended_ok = True
                             msg = f"[{inst_id}] 智能追价改单 ({order_px:g}->{amend_dec.new_price:g}, ordId={ord_id}, #{reprices_so_far + 1})"
                             _out_log.info("[限价单生命周期] %s", msg)
@@ -466,6 +483,19 @@ def cancel_expired_or_drifted_limit_orders(
         except Exception as exc:
             _out_log.warning("[限价单生命周期] 撤单失败 instId=%s ordId=%s: %s", inst_id, ord_id, exc)
             continue
+        _latest_ord = order
+        if callable(getattr(okx_rest, "order_details", None)):
+            try:
+                _queried_ord = okx_rest.order_details(inst_id, ord_id)
+                if isinstance(_queried_ord, dict) and _queried_ord:
+                    _latest_ord = {**order, **_queried_ord}
+            except Exception as _od_exc:
+                _logger.debug("Post-cancel order_details lookup skipped for %s/%s: %s", inst_id, ord_id, _od_exc)
+        _exec_fields = order_execution_fields(_latest_ord, fallback_state="canceled")
+        _had_partial_fill = (
+            state == "partially_filled"
+            or float(_exec_fields.get("filled_sz") or 0.0) > 0.0
+        )
         _cancel_cids = list(dict.fromkeys(
             str(x).strip() for x in (
                 order.get("clOrdId"),
@@ -477,8 +507,8 @@ def cancel_expired_or_drifted_limit_orders(
             try:
                 from astra_backend.trace_store import get_trace_store
                 _trace_store = get_trace_store()
-                _exec_fields = order_execution_fields(order, fallback_state="canceled")
-                _exec_fields["state"] = "canceled"
+                if not _had_partial_fill:
+                    _exec_fields["state"] = "canceled"
                 for _cid in _cancel_cids:
                     if _trace_store.apply_order_execution(
                         _cid, venue_order_id=ord_id, checked_ms=now_ms, **_exec_fields,
@@ -490,8 +520,8 @@ def cancel_expired_or_drifted_limit_orders(
         _out_log.info("[限价单生命周期] %s", msg)
         if isinstance(executed_actions, list):
             executed_actions.append(msg)
-        # 仅在完全未成交挂单（非 partially_filled）被撤单时精确释放该笔预留，严禁误释同币种已确认底仓
-        if state != "partially_filled":
+        # 仅在完全未成交挂单（无任何已成交量）被撤单时精确释放该笔预留，严禁误释部分成交或已确认底仓
+        if not _had_partial_fill:
             try:
                 from scripts.trader.cycle_orchestrator import resolve_trader_facade
                 _aft_mod = resolve_trader_facade()

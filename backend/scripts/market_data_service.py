@@ -210,7 +210,20 @@ def fetch_ticker(inst_id: str, timeout: float = 3.5) -> Optional[Dict[str, Any]]
         symbol = _binance_symbol(inst_id)
         row = _binance_public_get("/fapi/v1/ticker/24hr", params={"symbol": symbol}, timeout=timeout)
         if isinstance(row, dict) and row.get("symbol"):
-            return _norm_binance_ticker(row)
+            merged = dict(row)
+            book = _binance_public_get("/fapi/v1/ticker/bookTicker", params={"symbol": symbol}, timeout=timeout)
+            if isinstance(book, dict):
+                if book.get("bidPrice"):
+                    merged["bidPrice"] = book["bidPrice"]
+                if book.get("askPrice"):
+                    merged["askPrice"] = book["askPrice"]
+            prem = _binance_public_get("/fapi/v1/premiumIndex", params={"symbol": symbol}, timeout=timeout)
+            if isinstance(prem, dict):
+                if prem.get("markPrice"):
+                    merged["markPrice"] = prem["markPrice"]
+                if prem.get("indexPrice"):
+                    merged["indexPrice"] = prem["indexPrice"]
+            return _norm_binance_ticker(merged)
         return None
     if _is_gate_edition():
         contract = _gate_contract(inst_id)
@@ -231,11 +244,36 @@ def fetch_tickers_bulk(inst_type: str = "SWAP", timeout: float = 4.0) -> Dict[st
     if _is_binance_edition():
         rows = _binance_public_get("/fapi/v1/ticker/24hr", timeout=timeout)
         if isinstance(rows, list):
+            books_raw = _binance_public_get("/fapi/v1/ticker/bookTicker", timeout=timeout)
+            books_map = {
+                str(b["symbol"]).upper(): b
+                for b in (books_raw if isinstance(books_raw, list) else ())
+                if isinstance(b, dict) and b.get("symbol")
+            }
+            prem_raw = _binance_public_get("/fapi/v1/premiumIndex", timeout=timeout)
+            prem_map = {
+                str(p["symbol"]).upper(): p
+                for p in (prem_raw if isinstance(prem_raw, list) else ())
+                if isinstance(p, dict) and p.get("symbol")
+            }
             out: Dict[str, Dict[str, Any]] = {}
             for item in rows:
                 if isinstance(item, dict) and item.get("symbol"):
                     sym = str(item["symbol"]).upper()
-                    out[sym] = _norm_binance_ticker(item)
+                    merged = dict(item)
+                    bk = books_map.get(sym)
+                    if bk:
+                        if bk.get("bidPrice"):
+                            merged["bidPrice"] = bk["bidPrice"]
+                        if bk.get("askPrice"):
+                            merged["askPrice"] = bk["askPrice"]
+                    pm = prem_map.get(sym)
+                    if pm:
+                        if pm.get("markPrice"):
+                            merged["markPrice"] = pm["markPrice"]
+                        if pm.get("indexPrice"):
+                            merged["indexPrice"] = pm["indexPrice"]
+                    out[sym] = _norm_binance_ticker(merged)
             return out
         return {}
     if _is_gate_edition():
@@ -455,7 +493,6 @@ def fetch_candles(
     timeout: float = 4.0,
 ) -> List[List[str]]:
     """Fetch candles directly from Official Market REST API with Keep-Alive."""
-    now_ms = int(time.time() * 1000)
     bar_ms = _bar_duration_ms(bar)
     if _is_binance_edition():
         symbol = _binance_symbol(inst_id)
@@ -471,6 +508,7 @@ def fetch_candles(
         )
         if not isinstance(rows, list) or not rows:
             return []
+        now_ms = int(time.time() * 1000)
         normalized: List[List[str]] = []
         for k in rows:
             if not isinstance(k, (list, tuple)) or len(k) < 8:
@@ -511,6 +549,7 @@ def fetch_candles(
         )
         if not isinstance(rows, list) or not rows:
             return []
+        now_ms = int(time.time() * 1000)
         normalized: List[List[str]] = []
         for k in rows:
             if not isinstance(k, dict):

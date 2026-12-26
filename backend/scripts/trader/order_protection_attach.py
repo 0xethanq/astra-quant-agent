@@ -48,7 +48,9 @@ def finalize_accepted_order(
         return False, "exchange accepted response without a verifiable order id"
 
     ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
-    status = first_row.get("protectionStatus") or ("exchange_attached" if target_venue == "okx" else "")
+    status = first_row.get("protectionStatus") or (
+        "exchange_attached" if target_venue == "okx" else ("unverified" if target_venue else "")
+    )
     execution = order_execution_fields(first_row, fallback_state="accepted")
     filled = execution.get("filled_sz", 0.0)
     # P0-6: immediately-canceled unfilled IOC / post_only orders must NOT be treated as live fills/reservations.
@@ -130,7 +132,11 @@ def finalize_accepted_order(
         "take_profit": effective_tp,
         **(
             {"needs_fill_protection_watch": True}
-            if str(status or "") == "pending_fill" and filled <= 0
+            if (
+                str(status or "") == "pending_fill"
+                or (str(status or "") == "unverified" and bool(target_venue) and target_venue != "okx")
+            )
+            and filled <= 0
             else {}
         ),
     }

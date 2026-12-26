@@ -515,22 +515,25 @@ def scan_risk_gates_and_ai_brain(*,
                 from contextlib import nullcontext as _nullcontext
 
                 _lock_ctx = execution_lock_factory if callable(execution_lock_factory) else _nullcontext
-                with _lock_ctx():
-                    refreshed_ok, refreshed_positions, refreshed_error = query_positions()
-                    if not refreshed_ok:
-                        executed_actions.append(f"AI持仓管理跳过：无法刷新真实仓位 ({refreshed_error})")
+                with _lock_ctx() as _p4_lock_ok:
+                    if _p4_lock_ok is False:
+                        executed_actions.append("[风控锁] 执行锁等待超时，按 fail-closed 跳过本轮 AI 持仓管理写操作")
                     else:
-                        from scripts.trader.cycle_helpers import merge_disk_tracker_protection_state
-                        from scripts.trader.cycle_orchestrator import resolve_trader_facade
-                        _aft_tr = resolve_trader_facade()
-                        merge_disk_tracker_protection_state(trackers, getattr(_aft_tr, "load_trackers", None) if _aft_tr is not None else None)
-                        refreshed_pos_dict = _build_refreshed_pos_dict(
-                            refreshed_positions, all_factors, trackers
-                        )
-                        # 刷新的是 OKX 直签链的权威持仓（`query_positions` 只读 OKX）；
-                        # OKX 专用化后它就是全部持仓，无需再并回任何外所记录。
-                        execute_ai_position_management(refreshed_pos_dict, trackers, timestamp_full, executed_actions)
-                        save_trackers(trackers)
+                        refreshed_ok, refreshed_positions, refreshed_error = query_positions()
+                        if not refreshed_ok:
+                            executed_actions.append(f"AI持仓管理跳过：无法刷新真实仓位 ({refreshed_error})")
+                        else:
+                            from scripts.trader.cycle_helpers import merge_disk_tracker_protection_state
+                            from scripts.trader.cycle_orchestrator import resolve_trader_facade
+                            _aft_tr = resolve_trader_facade()
+                            merge_disk_tracker_protection_state(trackers, getattr(_aft_tr, "load_trackers", None) if _aft_tr is not None else None)
+                            refreshed_pos_dict = _build_refreshed_pos_dict(
+                                refreshed_positions, all_factors, trackers
+                            )
+                            # 刷新的是 OKX 直签链的权威持仓（`query_positions` 只读 OKX）；
+                            # OKX 专用化后它就是全部持仓，无需再并回任何外所记录。
+                            execute_ai_position_management(refreshed_pos_dict, trackers, timestamp_full, executed_actions)
+                            save_trackers(trackers)
             else:
                 _hf = read_cycle_health() if read_cycle_health else {}
                 outcome = (

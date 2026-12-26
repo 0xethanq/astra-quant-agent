@@ -116,7 +116,7 @@ class LedgerWriterVerbatimTest(unittest.TestCase):
                 aft.record_open_intent("ETH-USDT-SWAP", "sell")
             after = f.read_text(encoding="utf-8")
             leftovers = sorted(p.name for p in Path(td).iterdir()
-                               if p.name != "intents.json")
+                               if p.name != "intents.json" and not p.name.endswith(".lock"))
         self.assertEqual(after, before,
                          "写崩必须**保全旧文件**（非原子直写会先截断 ⇒ 0 字节/半截 JSON）")
         self.assertEqual(leftovers, [], "失败路径必须清掉临时文件（不残留 .tmp）")

@@ -68,8 +68,15 @@ def validate_and_filter_decision(p: Dict[str, Any], d_item: Dict[str, Any], acti
             return "WAIT", "已有反向或不兼容持仓，禁止借决策通道反向开仓，安全降级为 WAIT。", 0.0
 
     from scripts.order_risk import validate_quote_geometry_and_rr
+    _raw_min_rr = d_item.get("min_rr_floor")
+    if _raw_min_rr is None and d_item.get("schema_version") in {"candidate_portfolio_v3", "quant_pure"}:
+        _raw_min_rr = 1.6
+    _eff_min_rr = safe_float(_raw_min_rr) if _raw_min_rr is not None else 0.0
     is_valid, reason, rr_val = validate_quote_geometry_and_rr(
-        raw_action, entry, take_profit, stop_loss, confidence=confidence)
+        raw_action, entry, take_profit, stop_loss,
+        confidence=confidence,
+        min_rr_floor=(_eff_min_rr if _eff_min_rr > 0 else None),
+    )
     if not is_valid:
         return "WAIT", reason, rr_val
     return raw_action, "", rr_val
@@ -324,7 +331,9 @@ def assemble_decision_cache(
                         "confidence_tier", "requested_leverage", "requested_execution_style",
                         "net_rr_after_cost", "edge_cost_multiple", "evidence_refs",
                         "original_action", "entry_watch_guard", "breakout_level",
-                        "schema_version", "cycle_id",
+                        "schema_version", "cycle_id", "min_rr_floor",
+                        "strategy_version", "strategy_mode", "strategy_exit_policy",
+                        "position_handoff", "counter_4h_policy",
                     )
                     if normalized_d_item.get(_dk) is not None
                 },

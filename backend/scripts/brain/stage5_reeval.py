@@ -136,6 +136,19 @@ def _default_llm_call(messages: List[Dict[str, str]], strategy: Optional[Dict[st
 
         rt = get_active_llm_runtime()
         allow_fallback = True
+    is_v3_veto = bool(strategy and str(strategy.get("mode") or "") == "candidate_portfolio_v3")
+    resp_fmt: Dict[str, Any] = (
+        {"type": "json_object"}
+        if is_v3_veto
+        else {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "portfolio_plan_v2",
+                "strict": False,
+                "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA,
+            },
+        }
+    )
     content, _, _, _ = execute_llm_request(
         messages=messages,
         model=rt["model"],
@@ -144,14 +157,7 @@ def _default_llm_call(messages: List[Dict[str, str]], strategy: Optional[Dict[st
         api_format=rt.get("api_format", "openai_chat"),
         reasoning_effort=rt.get("reasoning_effort", "low"),
         temperature=0.1,
-        response_format={
-            "type": "json_schema",
-            "json_schema": {
-                "name": "portfolio_plan_v2",
-                "strict": False,
-                "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA,
-            },
-        },
+        response_format=resp_fmt,
         timeout=min(45, int(rt.get("thinking_timeout") or 45)),
         allow_fallback=allow_fallback,
     )

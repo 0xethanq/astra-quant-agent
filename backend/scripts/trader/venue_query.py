@@ -145,29 +145,46 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
     except Exception as e:
         _out_log.warning("[Close Pre-Clean] Warning cancelling pending orders for %s: %s", inst_id, e)
 
-    # Determine actual exchange posSide (OKX net-mode accounts require posSide="net" instead of "long"/"short").
+    # Determine actual exchange posSide and mgnMode (OKX net-mode accounts require posSide="net", isolated positions require td_mode="isolated").
     close_pos_side = pos_side
-    if target_venue == "okx" and str(pos_side).lower() in ("long", "short"):
-        try:
-            q_ok, q_pos, _ = query_positions()
-            if q_ok:
-                for p in q_pos:
-                    if p.get("instId") == inst_id and abs(float(p.get("pos", 0) or 0)) > 1e-12:
-                        raw_ps = str(p.get("posSide") or "").lower()
-                        if raw_ps == "net":
+    close_td_mode = "cross"
+    pos_min_sz = 0.0
+    try:
+        q_ok, q_pos, _ = query_positions()
+        if q_ok:
+            for p in q_pos:
+                if p.get("instId") == inst_id and abs(float(p.get("pos", 0) or 0)) > 1e-12:
+                    raw_ps = str(p.get("posSide") or "").lower()
+                    if raw_ps in {str(pos_side).lower(), "net"}:
+                        if target_venue == "okx" and raw_ps == "net":
                             close_pos_side = "net"
-                            break
-        except Exception as exc:
-            _logger.debug("Pre-close posSide detection skipped for %s: %s", inst_id, exc)
+                        if p.get("mgnMode"):
+                            close_td_mode = str(p["mgnMode"]).lower()
+                        try:
+                            pos_min_sz = float(p.get("minSz") or 0.0)
+                        except (TypeError, ValueError):
+                            pos_min_sz = 0.0
+                        break
+    except Exception as exc:
+        _logger.debug("Pre-close position metadata detection skipped for %s: %s", inst_id, exc)
+    if pos_min_sz <= 0:
+        try:
+            from scripts.instrument_pool import load_instruments
+            for _it in load_instruments() or ():
+                if isinstance(_it, dict) and str(_it.get("instId") or "") == inst_id:
+                    pos_min_sz = float(_it.get("minSz") or 0.0)
+                    break
+        except Exception:
+            pos_min_sz = 0.0
 
     close_exc: Optional[Exception] = None
-    bucket = int(time.time() // 60)
-    ord_cl_id = "CL" + hashlib.sha256(f"{target_venue}|{inst_id}|{close_pos_side}|{bucket}".encode("utf-8")).hexdigest()[:14]
+    nonce = f"{time.time_ns()}"
+    ord_cl_id = "CL" + hashlib.sha256(f"{target_venue}|{inst_id}|{close_pos_side}|{nonce}".encode("utf-8")).hexdigest()[:14]
     try:
         try:
-            okx_rest.close_position(inst_id, close_pos_side, td_mode="cross", auto_cxl=True, cl_ord_id=ord_cl_id)
+            okx_rest.close_position(inst_id, close_pos_side, td_mode=close_td_mode, auto_cxl=True, cl_ord_id=ord_cl_id)
         except TypeError:
-            okx_rest.close_position(inst_id, close_pos_side, td_mode="cross", auto_cxl=True)
+            okx_rest.close_position(inst_id, close_pos_side, td_mode=close_td_mode, auto_cxl=True)
     except Exception as exc:
         from scripts.trader.order_dispatch import is_ambiguous_transport_error
 
@@ -175,11 +192,13 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
             return False, f"close command failed: {exc}"
         close_exc = exc
 
+    trace_store_inst = None
     try:
         from astra_backend.trace_store import get_trace_store
 
         env_info = current_environment()
-        get_trace_store().upsert_order_intent(
+        trace_store_inst = get_trace_store()
+        trace_store_inst.upsert_order_intent(
             client_order_id=ord_cl_id,
             intent_id=f"close_{ord_cl_id}",
             cycle_id="",
@@ -198,6 +217,7 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
     except Exception as trace_exc:
         _logger.debug("Close order_intent trace skipped for %s: %s", inst_id, trace_exc)
 
+    flat_tol = (pos_min_sz * 0.5) if pos_min_sz > 0 else 1e-9
     saw_successful_query = False
     last_remaining = abs(float(before_size or 0.0))
     # Progressive polling backoff (0.15s, 0.3s, 0.5s, 0.7s, 0.9s, 1.0s) cuts median close latency while verifying ambiguous errors.
@@ -216,7 +236,14 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
                 remaining = abs(float(position.get("pos", 0) or 0))
                 break
         last_remaining = remaining
-        if remaining < max(1e-12, abs(before_size) * 0.001):
+        if remaining <= flat_tol:
+            if trace_store_inst is not None:
+                try:
+                    trace_store_inst.apply_order_execution(
+                        ord_cl_id, state="filled", filled_sz=abs(float(before_size or 0.0))
+                    )
+                except Exception as _tr_exc:
+                    _logger.debug("Close order_intent fill update skipped for %s: %s", ord_cl_id, _tr_exc)
             return True, "exchange position closed"
     if close_exc is not None:
         return False, f"close command failed: {close_exc}"

@@ -296,7 +296,12 @@ def submit_protected_limit_order(
         return False, "模拟盘与结构位行情偏差超过 5%，初始止盈不可用"
 
     _ai_conf = _ctx_num("confidence")
+    _ctx_min_rr = _ctx_num("min_rr_floor")
+    if _ctx_min_rr <= 0 and ctx.get("schema_version") in {"candidate_portfolio_v3", "quant_pure"}:
+        _ctx_min_rr = 1.6
     _min_rr_runtime = float(trading_parameter("ASTRA_MIN_RISK_REWARD") or 1.4)
+    if _ctx_min_rr > 0:
+        _min_rr_runtime = min(_min_rr_runtime, _ctx_min_rr)
     # P0-8: match order_risk.validate_quote_geometry_and_rr (only >=82% may dip below runtime min R:R, floor 1.35R).
     _min_rr_floor_override = 1.35 if _ai_conf >= 82.0 else max(1.35, _min_rr_runtime)
 
@@ -335,6 +340,8 @@ def submit_protected_limit_order(
             return False, f"入场闸门拒绝: {gate_why}"
         return True, ""
 
+    _default_rr_geom = 1.35 if _ai_conf >= 82.0 else 0.0
+    _eff_rr_geom = 1.35 if _ai_conf >= 82.0 else (_ctx_min_rr if _ctx_min_rr > 0 else _default_rr_geom)
     g_ok, gate_or_err = validate_pre_submission_gates(
         inst_id=inst_id, side=side, pos_side=pos_side, size=size,
         effective_px=effective_px, effective_tp=effective_tp, effective_sl=effective_sl,
@@ -348,7 +355,7 @@ def submit_protected_limit_order(
         max_leverage=float(MAX_LEVERAGE or 20.0), okx_rest=okx_rest,
         quantize_size=quantize_size,
         ai_conf=_ai_conf,
-        min_rr_geom=(1.35 if _ai_conf >= 82.0 else 0.0),
+        min_rr_geom=_eff_rr_geom,
         reservation=reservation,
         release_signal_reservation=release_signal_reservation, gate_checker=_run_entry_gate,
     )

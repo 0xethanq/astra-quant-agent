@@ -572,9 +572,11 @@ def amend_order(
         signed_sz = sz_int
     if not hasattr(adapter, "amend_order"):
         raise RuntimeError("Gate adapter does not support amend_order")
+    from astra_backend.execution.sizing import format_decimal_plain
+
     adapter.amend_order(
         ord_id,
-        price=str(new_px) if new_px is not None else None,
+        price=format_decimal_plain(new_px) if new_px is not None else None,
         size=signed_sz,
         env=selected,
     )
@@ -619,6 +621,7 @@ def close_position(
         return []
 
     results: list[dict[str, Any]] = []
+    multi_leg_close = len(pos_rows) > 1
     for p in pos_rows:
         raw = p.get("_raw") if isinstance(p.get("_raw"), Mapping) else {}
         pside = str(p.get("posSide") or "long").lower()
@@ -626,6 +629,7 @@ def close_position(
             adapter.detect_position_mode(env=selected) if hasattr(adapter, "detect_position_mode") else "single"
         )
         close_side = "sell" if pside == "long" else "buy"
+        leg_cid = (f"{cl_ord_id}_{pside[:1]}" if (cl_ord_id and multi_leg_close) else (cl_ord_id or ""))
         if pmode == "dual":
             res = adapter.place_order(
                 target,
@@ -635,7 +639,7 @@ def close_position(
                 tif="ioc",
                 reduce_only=True,
                 auto_size="close_long" if pside == "long" else "close_short",
-                text=cl_ord_id or "",
+                text=leg_cid,
                 env=selected,
             )
         else:
@@ -650,7 +654,7 @@ def close_position(
                 tif="ioc",
                 reduce_only=True,
                 close=False,
-                text=cl_ord_id or "",
+                text=leg_cid,
                 env=selected,
             )
         results.append({

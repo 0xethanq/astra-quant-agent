@@ -524,6 +524,7 @@ def compute_depth_factors(
     depth: Optional[Dict[str, Any]],
     price: float,
     *,
+    ct_val: float = 1.0,
     top_n: int = 20,
     min_multi_order_levels: int = 3,
 ) -> Dict[str, Any]:
@@ -583,6 +584,8 @@ def compute_depth_factors(
         out["depth_reliable"] = True
         out["depth_note"] = ""
     elif not has_order_counts and px > 0 and len(bids) >= 5 and len(asks) >= 5:
+        ct_mult = _sf(ct_val) if _sf(ct_val) > 0 else 1.0
+
         def _dw_sum(rows: Sequence[Sequence[Any]]) -> Tuple[float, float]:
             w_sum, usd_50bps = 0.0, 0.0
             for r in rows[:top_n]:
@@ -594,7 +597,7 @@ def compute_depth_factors(
                 w = math.exp(-400.0 * dist)
                 w_sum += rsz * w
                 if dist <= 0.005:
-                    usd_50bps += rsz * rpx
+                    usd_50bps += rsz * ct_mult * rpx
             return w_sum, usd_50bps
 
         wb, bid_usd_50 = _dw_sum(bids)

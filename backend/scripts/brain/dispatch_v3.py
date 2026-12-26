@@ -114,10 +114,11 @@ def _dispatch_v3_and_persist_decisions(
         _logger.debug("v3 cost model calibration skipped: %s", exc)
 
     playbook_policy = effective_playbook_policy(strategy)
+    _eff_min_rr = max(0.5, safe_float(risk.get("min_rr")) or 1.6)
     bundle = evaluate_rule_pool_bundle(
         list(packages or []),
         rules=strategy.get("rules"),
-        min_net_rr=max(0.5, safe_float(risk.get("min_rr")) or 1.6),
+        min_net_rr=_eff_min_rr,
         max_gross_rr=max(0.5, safe_float(risk.get("max_rr")) or 2.8) or 2.8,
         entry_policy=str(strategy.get("entry_policy") or "original"),
         as_of_ms=timestamp_ms,
@@ -171,10 +172,13 @@ def _dispatch_v3_and_persist_decisions(
         veto_user_prompt = veto_user
         council_cfg = council_manager.load_council_config()
         strat_council = strategy.get("council_enabled")
-        use_council = (
-            veto_mode == "council_veto"
-            or (bool(strat_council) if isinstance(strat_council, bool) else bool((council_cfg or {}).get("enabled")))
-        )
+        if "veto_mode" in strategy and veto_mode == "llm_veto":
+            use_council = bool(strat_council) is True
+        else:
+            use_council = (
+                veto_mode == "council_veto"
+                or (bool(strat_council) if isinstance(strat_council, bool) else bool((council_cfg or {}).get("enabled")))
+            )
         parsed_veto: Dict[str, Any] = {}
         if use_council:
             t_c0 = time.time()
@@ -220,7 +224,12 @@ def _dispatch_v3_and_persist_decisions(
             or usage_dict.get("cache_read_input_tokens")
             or 0
         )
-        sanitized = parse_v3_veto_response(parsed_veto if isinstance(parsed_veto, dict) else {}, bundle.candidates, fail_closed=True)
+        sanitized = parse_v3_veto_response(
+            parsed_veto if isinstance(parsed_veto, dict) else {},
+            bundle.candidates,
+            fail_closed=True,
+            open_positions=bundle.reevals,
+        )
         veto_reviews = dict(sanitized.get("veto_reviews") or {})
         position_reviews = dict(sanitized.get("position_reviews") or {})
         macro_assessment = str(sanitized.get("macro_assessment") or "")
@@ -368,9 +377,22 @@ def _dispatch_v3_and_persist_decisions(
         _logger.debug("Failed to write opportunity_funnel_latest.json: %s", exc)
 
     decisions_dict = dict(allocated.get("decisions") or {})
-    if cycle_id:
-        for d_item in decisions_dict.values():
-            if isinstance(d_item, dict):
+    _strat_ver = strategy.get("id")
+    _strat_exit = strategy.get("exit_policy")
+    _strat_handoff = strategy.get("position_handoff") or "adopt_existing"
+    _strat_c4h = strategy.get("counter_4h_policy")
+    for d_item in decisions_dict.values():
+        if isinstance(d_item, dict):
+            d_item.setdefault("min_rr_floor", _eff_min_rr)
+            if _strat_ver is not None:
+                d_item.setdefault("strategy_version", _strat_ver)
+            d_item.setdefault("strategy_mode", strategy_mode)
+            if _strat_exit is not None:
+                d_item.setdefault("strategy_exit_policy", _strat_exit)
+            d_item.setdefault("position_handoff", _strat_handoff)
+            if _strat_c4h is not None:
+                d_item.setdefault("counter_4h_policy", _strat_c4h)
+            if cycle_id:
                 d_item["cycle_id"] = cycle_id
 
     macro_summary = str(allocated.get("macro_assessment") or "宏观中性评估")[:120]
@@ -384,16 +406,21 @@ def _dispatch_v3_and_persist_decisions(
         policy_snapshot=policy_snapshot,
         council_status=council_status,
     )
-    if cycle_id and isinstance(standard_cache, dict):
+    if isinstance(standard_cache, dict):
         for iid, row in standard_cache.items():
             if isinstance(row, dict) and isinstance(row.get("decision"), dict):
                 dec = row["decision"]
-                dec["cycle_id"] = cycle_id
-                dec["strategy_version"] = strategy.get("id")
-                dec["strategy_exit_policy"] = strategy.get("exit_policy")
-                if trace_store is not None and not dec.get("decision_intent_id"):
-                    act_k = str(dec.get("action") or "WAIT").upper()
-                    dec["decision_intent_id"] = trace_store.make_intent_id(cycle_id, str(iid), "entry", act_k)
+                dec["strategy_version"] = _strat_ver
+                dec["strategy_mode"] = strategy_mode
+                dec["strategy_exit_policy"] = _strat_exit
+                dec["position_handoff"] = _strat_handoff
+                if _strat_c4h is not None:
+                    dec["counter_4h_policy"] = _strat_c4h
+                if cycle_id:
+                    dec["cycle_id"] = cycle_id
+                    if trace_store is not None and not dec.get("decision_intent_id"):
+                        act_k = str(dec.get("action") or "WAIT").upper()
+                        dec["decision_intent_id"] = trace_store.make_intent_id(cycle_id, str(iid), "entry", act_k)
 
     with file_locks.file_lock(AI_DECISION_CACHE_FILE):
         atomic_write_json(AI_DECISION_CACHE_FILE, standard_cache)

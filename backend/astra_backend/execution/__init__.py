@@ -32,6 +32,7 @@ from .sizing import (
     effective_daily_loss_limit,
     effective_single_asset_margin,
     effective_risk_per_trade,
+    format_decimal_plain,
 )
 from .circuit_breaker import (
     check_black_swan_sentinel,
@@ -94,6 +95,7 @@ __all__ = [
     "effective_daily_loss_limit",
     "effective_single_asset_margin",
     "effective_risk_per_trade",
+    "format_decimal_plain",
     "check_black_swan_sentinel",
     "is_circuit_breaker_active",
     "is_in_stop_cooldown",

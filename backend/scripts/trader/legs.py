@@ -246,10 +246,12 @@ def sync_position_legs(inst_id: str, pos_side: str, size: Any, *,
                     state["leg_stale_ids"] = list(dict.fromkeys([*stale_prev, *placed]))
 
     try:
+        from astra_backend.execution.sizing import format_decimal_plain
+
         for leg in plan:
             payload = leg_payload(leg)
             res = okx_rest.place_algo_oco(
-                inst_id, close_side, f"{payload['sz']:g}", pos_side=pos_side, td_mode="cross",
+                inst_id, close_side, format_decimal_plain(payload["sz"]), pos_side=pos_side, td_mode="cross",
                 tp_trigger_px=payload["tpTriggerPx"], tp_ord_px=payload["tpOrdPx"],
                 sl_trigger_px=payload["slTriggerPx"], sl_ord_px=payload["slOrdPx"],
                 trigger_px_type=TRIGGER_PX_TYPE,

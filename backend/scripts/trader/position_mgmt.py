@@ -470,13 +470,22 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 executed_actions.append(f"[{name}] AI部分减仓失败，仓位保持不变: {red_exc}")
                 return
             _red_rows = [red_resp] if isinstance(red_resp, dict) else (red_resp if isinstance(red_resp, list) else [])
+            _red_ord_id = ""
             for _rr in _red_rows:
                 if isinstance(_rr, dict):
                     _sc = _rr.get("sCode")
                     if _sc not in (None, "", "0", 0):
                         executed_actions.append(f"[{name}] AI部分减仓被拒(sCode={_sc})，仓位保持不变")
                         return
+                    _red_ord_id = str(_rr.get("ordId") or _rr.get("orderId") or "")
                     _af = safe_float(_rr.get("accFillSz") or _rr.get("filledSize"), 0.0)
+                    if _af <= 0 and _red_ord_id and callable(getattr(okx_rest, "order_details", None)):
+                        try:
+                            _od_res = okx_rest.order_details(inst_id, _red_ord_id)
+                            if isinstance(_od_res, dict):
+                                _af = safe_float(_od_res.get("accFillSz") or _od_res.get("filledSize"), 0.0)
+                        except Exception as _od_exc:
+                            _logger.debug("REDUCE_PARTIAL order_details skipped for %s/%s: %s", inst_id, _red_ord_id, _od_exc)
                     if _af > 0:
                         reduce_sz = _af
                         remaining_sz = round(max(0.0, pos_sz - reduce_sz), 8)
@@ -489,14 +498,37 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             tr_cur["reduced_count"] = int(tr_cur.get("reduced_count") or 0) + 1
             tr_cur["last_reduce_at"] = timestamp_full
             tr_cur["entry_sz"] = remaining_sz
+            tr_cur["currentSz"] = remaining_sz
             executed_actions.append(
                 f"[{name}] AI部分减仓 {reduce_pct*100:.0f}% (减 {reduce_sz:g}, 余 {remaining_sz:g}) ({pos_venue.upper()}): {reason}"
             )
-            if callable(ensure_cloud_position_protection):
+            if callable(ensure_cloud_position_protection) and remaining_sz > 0:
                 _tp_val = float(tr_cur.get("takeProfitPx") or 0.0)
                 _sl_val = float(tr_cur.get("trailingStopPx") or tr_cur.get("initialStopPx") or 0.0)
-                if _tp_val > 0 and _sl_val > 0:
+                if _sl_val > 0:
                     try:
+                        # If existing non-closePosition algo legs exceed remaining_sz, replace cleanly before coverage verify.
+                        if hasattr(okx_rest, "pending_algo_orders") and hasattr(okx_rest, "place_algo_oco") and _tp_val > 0:
+                            _old_algos = [
+                                o for o in (okx_rest.pending_algo_orders(inst_id) or [])
+                                if isinstance(o, dict)
+                                and str(o.get("posSide", "net")).lower() in {pos_side, "net"}
+                                and o.get("algoId")
+                            ]
+                            if any(safe_float(o.get("sz"), 0.0) > remaining_sz + 1e-9 for o in _old_algos):
+                                from astra_backend.execution.sizing import format_decimal_plain
+                                _c_side = "sell" if pos_side == "long" else "buy"
+                                _rep = okx_rest.place_algo_oco(
+                                    inst_id, _c_side, format_decimal_plain(remaining_sz),
+                                    pos_side=("net" if str(position.get("posSide") or "").lower() == "net" else pos_side),
+                                    td_mode=str(position.get("mgnMode") or "cross"),
+                                    tp_trigger_px=_tp_val, tp_ord_px="-1", sl_trigger_px=_sl_val, sl_ord_px="-1",
+                                    reduce_only=True, cxl_on_close_pos=True,
+                                )
+                                _rep_ids = {str(r.get("algoId") or "") for r in (_rep or []) if isinstance(r, dict) and r.get("algoId")}
+                                _old_ids = [str(o["algoId"]) for o in _old_algos if str(o["algoId"]) not in _rep_ids]
+                                if _rep_ids and _old_ids and hasattr(okx_rest, "cancel_algo_orders"):
+                                    okx_rest.cancel_algo_orders(_old_ids[:10], inst_id=inst_id)
                         ensure_cloud_position_protection(
                             inst_id,
                             pos_side,
@@ -515,7 +547,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 from scripts.trader.brackets import align_protection_price, instrument_price_tick
                 _sl_tick = float(instrument_price_tick(inst_id) or 0.0)
                 if new_sl > 0 and _sl_tick > 0:
-                    new_sl = float(align_protection_price(new_sl, _sl_tick, is_long=(pos_side == "short")))
+                    new_sl = float(align_protection_price(new_sl, _sl_tick, is_long=(pos_side == "long")))
             except Exception as _tick_exc:
                 _logger.debug("UPDATE_SL tick alignment skipped for %s: %s", inst_id, _tick_exc)
             _sl_tr = trackers.get(f"{inst_id}_{pos_side}") or {}
@@ -542,12 +574,15 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             amend_ok = False
             old_sl = 0.0
             try:
-                algo_orders = okx_rest.pending_algo_orders(inst_id)
+                try:
+                    algo_orders = okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco")
+                except TypeError:
+                    algo_orders = okx_rest.pending_algo_orders(inst_id)
             except Exception as exc:
                 executed_actions.append(f"[{name}] 云端止损收紧失败，原保护单保持不变（查询异常：{exc}）")
                 return
             live_algos = [o for o in algo_orders
-                          if str(o.get("state", "")).lower() == "live"
+                          if str(o.get("state", "")).lower() in {"live", "effective"}
                           and str(o.get("posSide", "net")).lower() in {pos_side, "net"}
                           and o.get("slTriggerPx")]
             if not live_algos:
