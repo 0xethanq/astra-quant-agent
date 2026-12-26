@@ -9,6 +9,7 @@
 | `data_warehouse.py` | 本地 SQLite K 线、资金费率、OI 与 LLM 回放缓存仓库 (`CandleWarehouse`) |
 | `replay.py` | 严格无前视 Point-in-Time 回测回放引擎 (`PointInTimeReplayEngine`) |
 | `golden_scenarios.py` | 内置三大极端体制转换黄金场景与 A/B 对比器 |
+| `_market_mixin.py` | Point-in-time sandbox quotes and instrument specifications |
 """
 from __future__ import annotations
 

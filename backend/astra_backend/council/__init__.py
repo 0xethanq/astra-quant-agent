@@ -11,4 +11,5 @@
 | `role_normalizer.py` | CIO 终审输出的 `adopted_role` 归一化（纯函数，无 I/O） |
 | `consensus.py` | 报价单结构化解析与共识度量化计算（纯函数，无 I/O） |
 | `attribution.py` | 席位历史采纳战绩与胜率归因统计（纯数据计算） |
+| `docket.py` | Compile trading proposals, critiques, consensus and seat scorecards |
 """

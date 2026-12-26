@@ -5,7 +5,7 @@ import re
 import tempfile
 from pathlib import Path
 from typing import Any, Mapping
-from .config import ROOT, refresh_settings
+from .config import ROOT, env_str, pop_env, refresh_settings, set_env
 from .file_locks import file_lock
 from .redact import mask as _redact_mask
 from . import trading_settings
@@ -94,7 +94,7 @@ def _save_trading_settings(updates: Mapping[str, str | None]) -> None:
     dotenv_vals = _read_dotenv_keys(ENV_FILE)
     initial: dict[str, str | None] = {}
     for key in (*_RISK_ENV_KEYS, *trading_settings.CONTROL_KEYS):
-        raw = os.environ.get(key)
+        raw = env_str(key)
         if raw is None or raw == "":
             raw = dotenv_vals.get(key)
         if raw is not None and raw != "":
@@ -190,7 +190,8 @@ def remove_env(keys: set[str] | list[str] | tuple[str, ...]) -> None:
             _safe_commit_file(temp_path, env_file)
         finally:
             if os.path.exists(temp_path): os.unlink(temp_path)
-    for key in targets: os.environ.pop(key, None)
+    for key in targets:
+        pop_env(key)
 
 
 def update_env(values: Mapping[str, str | bool | None]) -> None:
@@ -239,5 +240,6 @@ def update_env(values: Mapping[str, str | bool | None]) -> None:
         finally:
             if os.path.exists(temp_path):
                 os.unlink(temp_path)
-    os.environ.update(updates)
+    for key, value in updates.items():
+        set_env(key, value)
     refresh_settings()

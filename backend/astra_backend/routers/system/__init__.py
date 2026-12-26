@@ -7,6 +7,7 @@
 | `config_routes.py` | 管理员总览 (`/admin/overview`)、运行时检查 (`/admin/runtime`)、配置读写 (`/admin/config`)、关于页 (`/admin/about`) 与开箱向导 (`/system/setup/apply`) |
 | `updates.py` | Git/Docker 运行修订检查与稳定版更新端点 (`/system/update-status`, `/admin/update*`) |
 | `channels.py` | 公开只读注册与返佣通道端点 (`/referral-channels`) |
+| `setup_sync.py` | Synchronize provider and risk configuration after setup |
 """
 from __future__ import annotations
 

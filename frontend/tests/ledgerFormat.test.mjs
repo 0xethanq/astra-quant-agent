@@ -113,32 +113,95 @@ test('formatLedgerDuration resolves top-level timeUnits.* keys rather than commo
   assert.equal(formatLedgerDuration(null, t), '--');
 });
 
-test('ledger scope and review stay together across delayed and failed requests', async () => {
-  const { readFileSync } = await import('node:fs');
-  const { runInNewContext } = await import('node:vm');
-  const source = readFileSync(new URL('../src/views/dashboard/LedgerView.vue', import.meta.url), 'utf8');
-  const loader = source.slice(source.indexOf('async function loadFullLedger'), source.indexOf('function toggleScope'));
+import { useLedgerPage } from '../src/composables/useLedgerPage.ts';
+
+function ledgerData(revision, total = 61) {
+  return {
+    revision, generation: 'ledger-v1', total, page: 1, mode: 'demo', health: 'ok', updated_at: '2026-12-26T00:00:00Z',
+    summary: { net_pnl: 40, closed_count: total }, reviews: { periods: { week: revision } },
+    trades: Array.from({ length: Math.min(total, 20) }, () => ({ net_pnl: -1 })),
+  };
+}
+
+test('ledger scope and review stay together across delayed and failed requests', async t => {
   const pending = Promise.withResolvers();
   let requests = 0;
-  const state = {
-    allTimeScope: { value: false }, loadingFull: {}, fullTrades: {}, fullLoaded: {},
-    reviews: { value: 'cycle' }, priorEra: {}, eraResetTime: {}, allTimeSummary: {},
-    toast: { err() {}, ok() {} }, t: key => key, AbortSignal, parseTime,
-    fetch: () => ++requests === 1 ? pending.promise : Promise.resolve({ ok: false }),
-  };
-  const load = runInNewContext(loader + '\nloadFullLedger', state);
-  const first = load(true);
-  await load(false);
+  t.mock.method(globalThis, 'fetch', () => ++requests === 1 ? pending.promise : Promise.resolve({ ok: false }));
+  const state = useLedgerPage();
+  const first = state.load({ ...state.committed.value, all_time: 1 });
+  await state.load();
   assert.equal(requests, 1);
-  assert.equal(state.allTimeScope.value, false);
-  assert.equal(state.reviews.value, 'cycle');
-  pending.resolve({ ok: true, json: async () => ({ trades: [], reviews: 'all' }) });
+  assert.equal(state.committed.value.all_time, 0);
+  assert.equal(state.snapshot.value, undefined);
+  assert.equal(state.canExport.value, false);
+  pending.resolve({ ok: true, json: async () => ledgerData('all') });
   await first;
-  assert.equal(state.allTimeScope.value, true);
-  assert.equal(state.reviews.value, 'all');
-  await load(false);
+  assert.equal(state.committed.value.all_time, 1);
+  assert.equal(state.snapshot.value.reviews.periods.week, 'all');
+  assert.equal(state.snapshot.value.summary.net_pnl, 40);
+  assert.equal(state.snapshot.value.trades.length, 20);
+  await state.load({ ...state.committed.value, all_time: 0 });
   assert.equal(requests, 2);
-  assert.equal(state.allTimeScope.value, true);
-  assert.equal(state.reviews.value, 'all');
-  assert.equal(state.loadingFull.value, false);
+  assert.equal(state.committed.value.all_time, 1);
+  assert.equal(state.snapshot.value.reviews.periods.week, 'all');
+  assert.equal(state.failed.value, true);
+  assert.equal(state.canExport.value, false);
+  assert.equal(state.loading.value, false);
+});
+
+test('ledger cache requires revalidation and export includes every filtered page', async t => {
+  let data = ledgerData('one');
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(url);
+    return { ok: true, json: async () => data };
+  });
+  const first = useLedgerPage();
+  await first.load();
+  const next = useLedgerPage();
+  assert.equal(next.cached.value, true);
+  assert.equal(next.canExport.value, false);
+  data = { unchanged: true, revision: 'one' };
+  await next.load();
+  assert.match(urls.at(-1), /revision=one/);
+  assert.equal(next.canExport.value, true);
+  data = ledgerData('export');
+  await assert.rejects(next.exportRows(), /ledger changed/);
+  data.trades = Array(61).fill({ net_pnl: 1 });
+  assert.equal((await next.exportRows()).length, 61);
+  assert.doesNotMatch(urls.at(-1), /page=/);
+  data = { ...ledgerData('new', 62), health: 'partial' };
+  await next.load();
+  assert.equal(next.snapshot.value.total, 62);
+  assert.equal(next.canExport.value, false);
+});
+
+test('obsolete pages cannot replace the latest account selection', async t => {
+  const pending = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async url => url.includes('mode=live') ? pending.promise :
+    { ok: true, json: async () => ledgerData('demo') });
+  const state = useLedgerPage();
+  const slow = state.load({ ...state.committed.value, mode: 'live' });
+  await state.load({ ...state.committed.value, mode: 'demo' });
+  pending.resolve({ ok: true, json: async () => ledgerData('live') });
+  await slow;
+  assert.equal(state.snapshot.value.revision, 'demo');
+  assert.equal(state.committed.value.mode, 'demo');
+});
+
+test('reactivating the ledger rechecks the cache even when an earlier request is pending', async t => {
+  const delayed = Promise.withResolvers();
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async () => ++requests === 1 ? delayed.promise :
+    { ok: true, json: async () => ledgerData('reactivated', 63) });
+  const state = useLedgerPage();
+  const old = state.load();
+  state.dispose();
+  assert.equal(state.canExport.value, false);
+  await state.load();
+  delayed.resolve({ ok: true, json: async () => ledgerData('obsolete') });
+  await old;
+  assert.equal(requests, 2);
+  assert.equal(state.snapshot.value.total, 63);
+  assert.equal(state.snapshot.value.revision, 'reactivated');
 });

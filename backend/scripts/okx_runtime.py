@@ -2,7 +2,6 @@
 from __future__ import annotations
 import hashlib
 import logging
-import os
 
 _logger = logging.getLogger(__name__)
 from dataclasses import dataclass
@@ -16,6 +15,7 @@ ALLOWED_ENVIRONMENTS = {"demo", "live"}
 
 def _load_dotenv() -> dict[str, str]:
     from astra_backend.env_loader import parse_dotenv_file
+    from astra_backend.config import env_snapshot
     values = parse_dotenv_file(ROOT / ".env", include_empty=True)
     try:
         from astra_gateway.secrets import load_secrets
@@ -23,7 +23,7 @@ def _load_dotenv() -> dict[str, str]:
     except Exception as exc:
         _logger.debug("Encrypted secrets load skipped in okx_runtime._load_dotenv: %s", exc)
     # Dynamic project configuration and encrypted secrets override stale inherited process values.
-    return {**os.environ, **values}
+    return {**env_snapshot(), **values}
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ import json
 import logging
 
 from astra_backend.config import env_bool
+from astra_backend.execution.ledger_amounts import net_pnl, outcome, account_mode
 from astra_backend.dashboard_payload.readers import load_json_dict_disclosed
 import os
 import time
@@ -157,10 +158,10 @@ def classify_trade_observability(trade: dict, snap: dict | None = None) -> str:
     return "NONE"
 
 
-def period_reviews(trades: list[dict], *, now: datetime | None = None) -> dict:
-    """Summarize closed rows from the response scope for two UTC days and ISO weeks."""
+def period_reviews(trades: list[dict], *, now: datetime | None = None, tz=timezone.utc) -> dict:
+    """Summarize closed rows from the response scope for two business days and ISO weeks."""
     now = now or datetime.now(timezone.utc)
-    today = now.astimezone(timezone.utc).date()
+    today = now.astimezone(tz).date()
     monday = today - timedelta(days=today.weekday())
     periods = {
         "today": today, "yesterday": today - timedelta(days=1),
@@ -175,13 +176,14 @@ def period_reviews(trades: list[dict], *, now: datetime | None = None) -> dict:
         if closed is None or closed > now:
             excluded += 1
             continue
-        day = closed.date()
+        day = closed.astimezone(tz).date()
         if day < periods["last_week"]:
             continue
         try:
-            net = Decimal(str(trade.get("net_pnl")))
+            net = net_pnl(trade)
+            won = outcome(trade, net) == "win"
             fee = Decimal(str(trade["fee"])) if trade.get("fee") is not None else None
-        except InvalidOperation:
+        except (InvalidOperation, ValueError):
             excluded += 1
             continue
         if not net.is_finite() or (fee is not None and not fee.is_finite()):
@@ -190,7 +192,7 @@ def period_reviews(trades: list[dict], *, now: datetime | None = None) -> dict:
         side = infer_side_code(trade)
         symbol = str(trade.get("inst") or trade.get("instId") or trade.get("name") or "—")
         venue = str(trade.get("venue") or "").strip().lower() or "—"
-        mode = str(trade.get("account_mode") or "").strip().lower() or "—"
+        mode = account_mode(trade) or "—"
         snapshot = trade.get("entry_snapshot")
         snapshot = snapshot if isinstance(snapshot, dict) else {}
         regime = str(snapshot.get("market_regime") or snapshot.get("regime") or "—")[:64]
@@ -207,7 +209,7 @@ def period_reviews(trades: list[dict], *, now: datetime | None = None) -> dict:
                 "wins": 0, "net": Decimal(0), "fees": Decimal(0),
             })
             bucket["trades"] += 1
-            bucket["wins"] += int(net > 0)
+            bucket["wins"] += int(won)
             bucket["net"] += net
             if fee is None:
                 bucket["fees"] = None
@@ -305,6 +307,12 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
         elif not data_dir:
             data_dir = workspace_dir
 
+    enrich_trades(trades_table, data_dir)
+    canonicalize_ledger_rows(valid_ledger_trades)
+    return valid_ledger_trades, trades_table
+
+
+def enrich_trades(trades_table, data_dir):
     journal_by_inst = load_signal_journal_by_inst(data_dir)
     trackers = load_position_trackers(data_dir)
 
@@ -352,8 +360,3 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
             if pruned:
                 _t["entry_snapshot"] = pruned
             _t["snapshot_observability"] = classify_trade_observability(_t, pruned)
-
-    # 8-10. 本地读取
-    canonicalize_ledger_rows(valid_ledger_trades)
-    canonicalize_ledger_rows(trades_table)
-    return valid_ledger_trades, trades_table

@@ -96,11 +96,12 @@ def load_existing_ledger_trades(ledger_json_file: str, *, logger: Any) -> tuple[
     if os.path.exists(ledger_json_file):
         try:
             with open(ledger_json_file, "r", encoding="utf-8") as f:
-                old_trades = json.load(f)
-                existing_closed_ids = {t["id"] for t in old_trades if t.get("status") == "closed"}
-        except Exception as exc:
-            logger.warning("Failed to read existing ledger JSON %s: %s", ledger_json_file, exc)
-            old_trades = []
+                from astra_backend.execution.ledger_amounts import lifecycle_rows
+                old_trades = lifecycle_rows(json.load(f))
+                existing_closed_ids = {t["id"] for t in old_trades if t.get("status") == "closed" and t.get("id")}
+        except (OSError, TypeError, ValueError) as exc:
+            logger.error("Unreadable ledger, refusing to overwrite: %s", type(exc).__name__)
+            raise
     return old_trades, existing_closed_ids
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from astra_backend.env_loader import env_value, pop_env, set_env
 import shutil
 import tempfile
 import time
@@ -51,7 +52,7 @@ def _is_allowed_secret_key(key: str) -> bool:
 def _effective_key_file(key_file: Path | None = None) -> Path:
     if key_file is not None:
         return key_file
-    override = os.getenv("ASTRA_SECRET_KEY_FILE", "").strip()
+    override = env_value("ASTRA_SECRET_KEY_FILE", "").strip()
     return Path(override) if override else KEY_FILE
 
 
@@ -200,7 +201,7 @@ def delete_secrets(keys: list[str] | tuple[str, ...] | set[str]) -> None:
         current = _decrypt_store(strict=True)  # 同上：损坏拒做 RMW
         for key in keys:
             current.pop(str(key), None)
-            os.environ.pop(str(key), None)
+            pop_env(str(key))
         fernet = _fernet(True)
         assert fernet is not None
         _backup_store_file()
@@ -212,7 +213,7 @@ def delete_secrets(keys: list[str] | tuple[str, ...] | set[str]) -> None:
 def inject_into_environment() -> int:
     secrets = load_secrets()
     for key, value in secrets.items():
-        os.environ[key] = value
+        set_env(key, value)
     return len(secrets)
 
 

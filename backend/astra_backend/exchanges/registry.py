@@ -1,7 +1,7 @@
 """交易所适配器注册表：负责按 (venue, environment, credential_fingerprint) 缓存实例并校验执行能力门禁。"""
 from __future__ import annotations
 
-import os
+from astra_backend.env_loader import env_value
 from typing import Dict, Optional, Tuple
 
 from astra_backend.editions import get_edition
@@ -42,7 +42,7 @@ _TRUE_VALUES = ("1", "true", "yes", "on")
 
 
 def _env_on(name: str) -> bool:
-    return str(os.environ.get(name, "0")).strip().lower() in _TRUE_VALUES
+    return str(env_value(name, "0")).strip().lower() in _TRUE_VALUES
 
 
 def _unsupported_venue(venue: str) -> ExchangeCapabilityError:
@@ -78,7 +78,7 @@ _INSTANCES: Dict[AccountKey, BaseExchangeAdapter] = {}
 
 def venue_testnet_enabled(venue: str) -> bool:
     key = str(venue or "").strip().lower()
-    return str(os.environ.get(f"ASTRA_{key.upper()}_TESTNET", "0")).strip().lower() in ("1", "true", "yes", "on")
+    return str(env_value(f"ASTRA_{key.upper()}_TESTNET", "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _account_key(venue_key: str, environment: str) -> AccountKey:

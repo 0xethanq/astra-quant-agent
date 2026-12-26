@@ -30,7 +30,8 @@ WORKSPACE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: 设置、由 `run_script` 拉起的子进程继承）：跑测试时把 data/ 写入重定向到沙箱，
 #: **生产从不设置该变量 → 取值与原先逐位相同**。修复"测试经子进程写生产文件"
 #: 的泄漏（§88/§91.6），不改任何业务行为。
-DATA_DIR = os.environ.get("ASTRA_DATA_DIR") or os.path.join(WORKSPACE_DIR, "data")
+from astra_backend.config import resolve_data_dir
+DATA_DIR = str(resolve_data_dir(WORKSPACE_DIR))
 LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")
 LEDGER_SYNC_STATUS_FILE = os.path.join(DATA_DIR, "ledger_sync_status.json")
 
@@ -40,7 +41,7 @@ _UNMANAGED_LIVE: list = []
 # 数据诚实：OKX 单所台账同步状态旁车。fetch 失败只 print-warn 后返回 []，
 # 与「确实没有平仓」在 trading_ledger.json 里不可分辨；旁车记录
 # ok/failed(原因)/truncated，供 data_health 显式 PARTIAL。
-# 17 起该旁车**不再参与开仓熔断**（单所口径）。
+# 实盘开仓前核验当前环境的台账版本、对账结果和同步时效。
 _FETCH_STATUS = {}
 
 
@@ -116,7 +117,7 @@ def unmanaged_positions_payload(unmanaged, *, limit: int = UNMANAGED_LIST_MAX):
 
 
 def _write_sync_status(env):
-    """原子写 OKX 单所同步旁车；读侧一律容错缺文件（旧版本无旁车=按 OK 不误伤）。
+    """原子写台账同步状态。
 
     路径按调用时 DATA_DIR 解析——测试 patch 模块 DATA_DIR 即封闭（律①）。
     `venues` 形状保持不变以兼容 data_health 读取；当前只会出现 `okx`。
@@ -425,7 +426,19 @@ def build_lifecycle_ledger():
         fallback_env_fn=lambda: env_str("ASTRA_EVOLUTION_START_TIME"),
         logger=_logger,
     )
-    old_trades, existing_closed_ids = load_existing_ledger_trades(LEDGER_JSON_FILE, logger=_logger)
+    from astra_backend.file_locks import file_lock
+    from astra_backend.execution.ledger_amounts import account_mode, pending_close, reconcile
+
+    def ledger_version():
+        try:
+            info = os.stat(LEDGER_JSON_FILE)
+            return info.st_ino, info.st_size, info.st_mtime_ns
+        except FileNotFoundError:
+            return None
+
+    with file_lock(LEDGER_JSON_FILE):
+        version = ledger_version()
+        old_trades, existing_closed_ids = load_existing_ledger_trades(LEDGER_JSON_FILE, logger=_logger)
 
     # 重建白名单 = 当前池 ∪ 历史留痕（SQLite/旧台账/持仓追踪），下架币种历史永久保留
     allowed = allowed_inst_ids(old_trades)
@@ -458,6 +471,7 @@ def build_lifecycle_ledger():
     # 「取数失败」，二者对清理幽灵持仓的含义完全相反（成功才允许清理）。
     _okx_positions_ok = False
 
+    _FETCH_STATUS.clear()
     if env.configured:
         try:
             # 分页取尽。原单页 limit=100 即止 —— 平仓越 100 笔后更早记录
@@ -573,6 +587,12 @@ def build_lifecycle_ledger():
                 _logger.debug("Sub-minute duration parse skipped: %s", exc)
         trades_lifecycle.append(_trade)
 
+    # Only reconcile the active account. The same exchange id can exist in both modes.
+    archived = [row for row in old_trades if account_mode(row) in ("live", "demo") and account_mode(row) != env.mode]
+    old_trades = [row for row in old_trades if account_mode(row) not in ("live", "demo") or account_mode(row) == env.mode]
+    if _FETCH_STATUS[venue]["status"] != "ok":
+        archived.extend(row for row in old_trades if pending_close(row))
+    expected = [dict(row) for row in trades_lifecycle if row.get("status") == "closed"]
     # 聚合去重合并（按 id 去重，按 close_time 降序）
     trades_map = merge_lifecycle_trades(
         old_trades=old_trades,
@@ -659,16 +679,27 @@ def build_lifecycle_ledger():
 
     from scripts.ledger.canonical import canonicalize_ledger_rows
     canonicalize_ledger_rows(combined_trades)
+    if archived:
+        combined_trades.extend(archived)
+        combined_trades.sort(key=_trade_sort_key, reverse=True)
 
-    atomic_write_ledger_json(
-        combined_trades,
-        data_dir=DATA_DIR,
-        target_file=LEDGER_JSON_FILE,
-        logger=_logger,
-    )
+    audit = reconcile(expected, combined_trades)
+    _FETCH_STATUS[venue]["reconciliation"] = audit
 
-    # 台账原子写成功后同步写入场所状态旁车（读侧容错缺文件）
-    _write_sync_status(env)
+    # Network calls above run outside the lock. Never clobber a concurrent close.
+    with file_lock(LEDGER_JSON_FILE):
+        if ledger_version() != version:
+            raise RuntimeError("Ledger changed during sync, retry on the next cycle")
+        if any(audit[k] for k in ("missing", "duplicates", "mismatches")):
+            _FETCH_STATUS[venue].update(status="failed", reason="ledger reconciliation mismatch")
+            _write_sync_status(env)
+            _out_log.error("Ledger reconciliation failed: %s", audit)
+            raise ValueError("Ledger reconciliation mismatch, previous ledger preserved")
+        atomic_write_ledger_json(
+            combined_trades, data_dir=DATA_DIR, target_file=LEDGER_JSON_FILE, logger=_logger,
+        )
+        _FETCH_STATUS[venue]["ledger_mtime_ns"] = os.stat(LEDGER_JSON_FILE).st_mtime_ns
+        _write_sync_status(env)
 
     notify_newly_closed_trades(
         existing_closed_ids=existing_closed_ids,

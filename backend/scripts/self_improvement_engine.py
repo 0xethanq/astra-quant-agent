@@ -29,6 +29,7 @@ if PROJECT_ROOT not in sys.path:
 try:
     from astra_backend.config import env_bool, env_float, env_str, settings as standalone_settings
 except ImportError:
+    from astra_backend.env_loader import env_value
     standalone_settings = None
 
     def env_bool(key: str, default: bool = False) -> bool:
@@ -36,11 +37,11 @@ except ImportError:
         return default if not raw else raw in ("1", "true", "yes", "on")
 
     def env_str(key: str, default: str = "") -> str:
-        raw = os.environ.get(key)
+        raw = env_value(key)
         return str(raw) if raw is not None else default
 
     def env_float(key: str, default: float = 0.0) -> float:
-        raw = os.environ.get(key)
+        raw = env_value(key)
         if raw is None or not str(raw).strip():
             return default
         try:

@@ -21,6 +21,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                              max_margin_equity_ratio=None,
                              _build_position_lines=None, _build_pending_order_lines=None) -> str:
     # 支持门面显式传参及 AST 抽取独立执行时的 globals 同名解析（不用默认参数以免固化导入期快照）
+    from astra_backend.config import env_str
     _g = globals()
 
     def _resolve(_name, _fallback=None):
@@ -79,10 +80,10 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         from scripts.prompt_library import active_ai_locale as _active_ai_locale
         _is_en_ai = (_active_ai_locale() == "en-US")
     except Exception:
-        _ai_loc_raw = str(os.environ.get("ASTRA_AI_LOCALE") or "").strip().lower()
+        _ai_loc_raw = str(env_str("ASTRA_AI_LOCALE") or "").strip().lower()
         _is_en_ai = not _ai_loc_raw.startswith("zh")
 
-    _tz_name = str(os.environ.get("ASTRA_TIMEZONE") or "").strip() or "UTC"
+    _tz_name = str(env_str("ASTRA_TIMEZONE") or "").strip() or "UTC"
     _tz_offset_label = None
     try:
         from astra_backend.time_utils import (
@@ -751,7 +752,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         }
     _sys_ver = system_version
     profile = active_profile()
-    policy_ver = (policy_snapshot or {}).get("policy_version") or os.getenv("ASTRA_VERSION", f"v{_sys_ver}")
+    policy_ver = (policy_snapshot or {}).get("policy_version") or env_str("ASTRA_VERSION", f"v{_sys_ver}")
     policy_hash = (policy_snapshot or {}).get("policy_hash") or ""
     runtime_vars.update({
         "timestamp": now_bj_str, "timezone": _tz_name,

@@ -10,11 +10,12 @@ def update_factor_library_snapshot(*,
         WORKSPACE_DIR,
         os,
         sys):
+    from astra_backend.env_loader import env_value
     try:
         import time as _time
         snap_file = os.path.join(WORKSPACE_DIR, "data", "factor_library_snapshot.json")
         try:
-            fresh_ttl = float(os.getenv("ASTRA_FACTOR_SNAPSHOT_FRESH_SECONDS", "180") or 180)
+            fresh_ttl = float(env_value("ASTRA_FACTOR_SNAPSHOT_FRESH_SECONDS", "180", source=os) or 180)
         except (TypeError, ValueError):
             fresh_ttl = 180.0
         if fresh_ttl > 0 and os.path.exists(snap_file):

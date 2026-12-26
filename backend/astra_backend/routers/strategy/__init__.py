@@ -1,4 +1,6 @@
-"""策略域路由聚合入口。"""
+"""策略域路由聚合入口。
+- `strategy_proposals.py` — Strategy draft proposals, causal analysis and opportunity reports.
+"""
 from __future__ import annotations
 
 from fastapi import APIRouter

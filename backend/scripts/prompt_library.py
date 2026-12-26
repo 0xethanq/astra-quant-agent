@@ -396,7 +396,8 @@ def active_ai_locale() -> str:
         from astra_backend.config import env_str
         raw = env_str("ASTRA_AI_LOCALE").strip().lower()
     except ImportError:
-        raw = str(os.environ.get("ASTRA_AI_LOCALE") or "").strip().lower()
+        from astra_backend.env_loader import env_value
+        raw = (env_value("ASTRA_AI_LOCALE") or "").strip().lower()
     if raw.startswith("zh"):
         return "zh-CN"
     return "en-US"

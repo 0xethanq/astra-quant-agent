@@ -458,11 +458,33 @@ class BuildLifecycleReadTests(_Sandbox, unittest.TestCase):
         self._build()
         self.assertTrue(self.ledger.exists())
 
-    def test_a_corrupt_existing_ledger_is_treated_as_empty(self):
+    def test_a_corrupt_existing_ledger_is_never_overwritten(self):
         # ★ 第 712/713 行
         self.ledger.write_text("{ broken", encoding="utf-8")
-        self._build()
-        self.assertEqual(json.loads(self.ledger.read_text(encoding="utf-8")), [])
+        with self.assertRaises(json.JSONDecodeError):
+            self._build()
+        self.assertEqual(self.ledger.read_text(encoding="utf-8"), "{ broken")
+
+    def test_reconciliation_mismatch_preserves_last_ledger(self):
+        from astra_backend.execution import ledger_amounts
+
+        self.ledger.write_text("[]", encoding="utf-8")
+        audit = dict(checked=1, missing=1, duplicates=0, mismatches=0)
+        with self.assertRaisesRegex(ValueError, "reconciliation mismatch"):
+            self._build(extra=[patch.object(ledger_amounts, "reconcile", return_value=audit)])
+        self.assertEqual(self.ledger.read_text(encoding="utf-8"), "[]")
+        self.assertEqual(sfl._FETCH_STATUS["okx"]["status"], "failed")
+
+    def test_concurrent_close_is_not_overwritten(self):
+        close = {"action": "平仓", "is_trade": True, "pnl": "-5"}
+
+        def during_fetch(**kwargs):
+            self.ledger.write_text(json.dumps([close]), encoding="utf-8")
+            return []
+
+        with self.assertRaisesRegex(RuntimeError, "Ledger changed"):
+            self._build(extra=[patch.object(sfl.okx_rest, "positions_history", during_fetch)])
+        self.assertEqual(json.loads(self.ledger.read_text(encoding="utf-8")), [close])
 
     def test_a_historical_foreign_venue_row_is_carried_read_only(self):
         """迁移后 OKX-only：旧台账里残留的 binance/gate 行既不许让重建崩溃，

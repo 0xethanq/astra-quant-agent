@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import threading
 
-from .env_loader import parse_dotenv_file
+from .env_loader import env_snapshot as env_snapshot, parse_dotenv_file, pop_env as pop_env, set_env as set_env
 
 ROOT = Path(__file__).resolve().parents[1]
 _logger = logging.getLogger(__name__)
@@ -90,21 +90,6 @@ def resolve_order_mode(default: str = "limit") -> str:
 def is_testing_env() -> bool:
     """Return True when running under ``ASTRA_TESTING=1``."""
     return (os.environ.get("ASTRA_TESTING") or "").strip() == "1"
-
-
-def env_snapshot() -> dict[str, str]:
-    """Return a shallow copy of current process environment variables."""
-    return dict(os.environ)
-
-
-def set_env(key: str, value: str) -> None:
-    """Set a runtime environment variable override."""
-    os.environ[key] = value
-
-
-def pop_env(key: str) -> str | None:
-    """Remove a runtime environment variable override if present."""
-    return os.environ.pop(key, None)
 
 
 def _cached_encrypted_secrets() -> dict[str, str]:

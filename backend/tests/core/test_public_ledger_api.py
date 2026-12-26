@@ -89,3 +89,114 @@ def test_review_separates_regime_and_inferred_exit():
         ("trend", "mechanism"), ("—", "mechanism"), ("trend", "inferred"),
     }
     assert all(r["net"] == "-1.01" and r["fees"] == "0.01" for r in rows)
+
+
+def test_ledger_page_totals_survive_paging_and_refresh(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from astra_backend.routers import dashboard
+    from scripts import okx_runtime
+
+    monkeypatch.setattr(dashboard, "ROOT", tmp_path)
+    monkeypatch.setattr(okx_runtime, "current_environment", lambda: SimpleNamespace(mode="live"))
+    folder = tmp_path / "data"
+    folder.mkdir()
+    ledger = folder / "trading_ledger.json"
+    (folder / "account_initial_state.json").write_text(json.dumps({"reset_time": "2026-07-01T00:00:00Z"}))
+    (folder / "ledger_sync_status.json").write_text(json.dumps({
+        "environment": "live", "generated_at": datetime.now(timezone.utc).isoformat(),
+        "venues": {"okx": {"status": "ok"}},
+    }))
+    trade = dict(status="closed", close_time="2026-09-09T12:00:00Z", account_mode="LIVE",
+                 inst="BTC", side="long", fee="-0.005", pnl="-1")
+    trades = [dict(trade, id=str(n)) for n in range(60)]
+    trades += [dict(trade, pnl="100"), dict(trade, pnl="0"), dict(trade, pnl="-200", account_mode="demo"),
+               dict(trade, pnl="20", status="holding"), dict(trade, pnl="-5", close_time="2026-05-09T12:00:00Z")]
+    ledger.write_text(json.dumps(trades))
+    client = TestClient(app)
+    url = "/api/v1/public/ledger?mode=current&status=closed&page=1"
+    first = client.get(url).json()
+    assert first["health"] == "ok"
+    assert len(first["trades"]) == 20 and first["total"] == 62
+    assert first["summary"]["net_pnl"] == 40
+    assert first["summary"]["scratch"] == 1 and first["summary"]["losses"] == 60
+    assert first["summary"]["fees"] == 0.31
+    assert first["prior_era_summary"]["net_pnl"] == -5
+    assert first["all_time_summary"]["net_pnl"] == 35
+    assert client.get(url.replace("page=1", "page=4")).json()["summary"] == first["summary"]
+    assert client.get(url + "&result=loss").json()["total"] == 60
+    assert client.get(url + "&result=scratch").json()["total"] == 1
+    assert client.get(url.replace("current", "demo")).json()["summary"]["net_pnl"] == -200
+    both = client.get(url.replace("closed", "all")).json()["summary"]
+    assert both["net_pnl"] == 40 and both["unrealized"] == 20
+    refresh = url + "&revision=" + first["revision"]
+    assert client.get(refresh).json()["unchanged"]
+    ledger.write_text(json.dumps([*trades, dict(trade, pnl="-30")]))
+    assert client.get(refresh).json()["summary"]["net_pnl"] == 10
+    assert client.get(url + "&typo=oops").status_code == 422
+    assert client.get(url + "&result=unknown").status_code == 422
+
+
+def test_ledger_page_distinguishes_absent_corrupt_pending_and_empty(tmp_path, monkeypatch):
+    import json
+    from astra_backend.routers import dashboard
+    monkeypatch.setattr(dashboard, "ROOT", tmp_path)
+    folder = tmp_path / "data"
+    folder.mkdir()
+    path = folder / "trading_ledger.json"
+    client = TestClient(app)
+    url = "/api/v1/public/ledger?page=1"
+    assert client.get(url).status_code == 503
+    trade = {"id": "a", "status": "closed", "close_time": "2026-12-25", "net_pnl": "-2"}
+    for content in ("{", "[null]", json.dumps([trade, trade]), json.dumps([dict(trade, pnl="1")])):
+        path.write_text(content)
+        assert client.get(url).status_code == 503
+    path.write_text("[]")
+    data = client.get(url).json()
+    assert data["total"] == 0 and data["summary"]["net_pnl"] == 0
+    path.write_text(json.dumps([{"is_trade": True, "action": "平仓", "pnl": -3}]))
+    assert client.get(url).status_code == 503
+    path.write_text(json.dumps([trade, {"is_trade": True, "action": "平仓", "pnl": -3}]))
+    assert client.get(url).json()["health"] == "pending"
+
+
+def test_ledger_amounts_and_live_guard(tmp_path):
+    import json
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from astra_backend.execution.ledger_amounts import reconcile
+    from astra_backend.execution.circuit_breaker import ledger_daily_closed_pnl, ledger_today_stats
+    from astra_backend.time_utils import business_day
+    from scripts.trader.circuit_guard import is_circuit_breaker_active
+
+    now = datetime.now(timezone.utc).isoformat()
+    trade = {"id": "a", "status": "closed", "account_mode": "LIVE", "close_time": now, "net_pnl": "-150"}
+    rows = [trade, dict(trade, id="b", account_mode="DEMO", net_pnl="200")]
+    assert ledger_daily_closed_pnl(rows, "live", business_day(now)) == -150
+    assert ledger_today_stats(rows, "live", business_day(now))["net_realized"] == -150
+    assert reconcile(rows, [dict(trade, net_pnl="-1"), trade, trade])["duplicates"] == 2
+    assert reconcile(rows, [dict(trade, net_pnl="-1")]) == {
+        "checked": 2, "missing": 1, "duplicates": 0, "mismatches": 1,
+    }
+    ledger = tmp_path / "trading_ledger.json"
+    status = tmp_path / "ledger_sync_status.json"
+
+    def check():
+        return is_circuit_breaker_active(
+            circuit_breaker_file=str(tmp_path / "cb.json"), ledger_json_file=str(ledger),
+            current_environment=lambda: SimpleNamespace(mode="live"),
+            effective_daily_loss_limit=lambda _: 100, sentinel_check=lambda: (False, ""),
+        )
+
+    assert check()[0]
+    ledger.write_text("[]")
+    assert check()[0]
+    status.write_text(json.dumps({"generated_at": now, "environment": "live", "venues": {"okx": {"status": "ok"}}}))
+    assert not check()[0]
+    ledger.write_text(json.dumps(rows))
+    assert "今日累计回撤" in check()[1]
+    ledger.write_text(json.dumps([dict(trade, net_pnl="2", pnl="3")]))
+    assert check()[0]
+    ledger.unlink()
+    assert check()[0]

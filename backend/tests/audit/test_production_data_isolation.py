@@ -107,7 +107,7 @@ class SubprocessDataWritesRedirectedTest(unittest.TestCase):
 
     修法：`isolate_config` 设 `ASTRA_DATA_DIR` 环境变量（子进程经
     `run_script` 继承），三个脚本的 `DATA_DIR` 改为
-    `os.environ.get("ASTRA_DATA_DIR") or os.path.join(WORKSPACE_DIR, "data")`。
+    `str(resolve_data_dir(WORKSPACE_DIR))`。
     **生产从不设置该变量 ⇒ 行为逐位不变。**
     """
 
@@ -124,7 +124,7 @@ class SubprocessDataWritesRedirectedTest(unittest.TestCase):
             src = (ROOT / rel).read_text(encoding="utf-8")
             with self.subTest(script=rel):
                 self.assertIn(
-                    'DATA_DIR = os.environ.get("ASTRA_DATA_DIR") or', src,
+                    'DATA_DIR = str(resolve_data_dir(WORKSPACE_DIR))', src,
                     f"{rel} 不再尊重 ASTRA_DATA_DIR —— 子进程写生产泄漏会复发")
 
     def test_fresh_interpreter_resolves_data_dir_into_sandbox(self):
@@ -145,14 +145,15 @@ class SubprocessDataWritesRedirectedTest(unittest.TestCase):
 
         probe = (
             "import sys; sys.path.insert(0, 'scripts');"
-            "import factor_library; print(factor_library.DATA_DIR)"
+            "import factor_library, news_sentiment_harvester, sync_full_ledger; "
+            "print(factor_library.DATA_DIR, news_sentiment_harvester.DATA_DIR, sync_full_ledger.DATA_DIR, sep=chr(10))"
         )
         cp = subprocess.run([sys.executable, "-c", probe],
                             capture_output=True, text=True,
                             cwd=str(ROOT), timeout=90)
         self.assertEqual(cp.returncode, 0,
                          f"子进程探针失败：{cp.stderr[-300:]}")
-        self.assertEqual(cp.stdout.strip(), expected,
+        self.assertEqual(cp.stdout.strip().splitlines(), [expected] * len(self.SUBPROCESS_WRITERS),
                          "子进程解析出的 DATA_DIR 未指向沙箱 —— "
                          "env 传递链断了（泄漏仍在）")
 

@@ -3,10 +3,10 @@
  * LedgerView.vue · AstraQuant 交易台账与订单生命周期中枢
  * 包含：汇总指标 HUD、多维实时筛选工具栏、高密度等宽订单流表格、生命周期穿透抽屉与底层巡检日志
  */
-import { computed, ref, watch, onMounted } from 'vue';
+import { computed, ref, watch, onActivated, onDeactivated } from 'vue';
 import { Download, ScrollText, Landmark, Zap, Database } from 'lucide-vue-next';
 import { useDashboardStore } from '../../stores/dashboard';
-import DataGate from '../../components/dashboard/DataGate.vue';
+import { useLedgerPage, type LedgerFilter } from '../../composables/useLedgerPage';
 import { useI18n } from '../../composables/useI18n';
 import { useTimezone } from '../../composables/useTimezone';
 import { fmtNum, fmtSigned, fmtPct, fmtPrice, arrow, dirClass, cleanReason, fmtDate, fmtDateTime, getTzOffsetLabel, parseTime } from '../../utils/format';
@@ -28,130 +28,82 @@ const toast = useToast();
 
 const reviewKeys = ['today', 'yesterday', 'week', 'last_week'] as const;
 type PeriodKey = typeof reviewKeys[number];
-type ReviewRow = { regime: string; exit: string; source: string; venue: string; mode: string; symbol: string; side: string; net: string; fees: string | null; wins: number; trades: number };
-const reviews = ref<{ excluded: number; periods: Record<PeriodKey, { start: string; rows: ReviewRow[] }> }>();
+const { snapshot, committed, loading: loadingFull, failed, cached, canExport, load, exportRows, dispose } = useLedgerPage();
+const reviews = computed(() => snapshot.value?.reviews);
 const period = ref<PeriodKey>('week');
 const review = computed(() => reviews.value?.periods[period.value]);
-const fullTrades = ref<any[]>([]);
-const fullLoaded = ref<boolean>(false);
-const loadingFull = ref<boolean>(false);
-const allTimeScope = ref<boolean>(false);
-const eraResetTime = ref<string>('');
-const priorEra = ref<{ closed_count: number; net_pnl: number; wins: number; losses: number } | null>(null);
-const allTimeSummary = ref<{ closed_count: number; net_pnl: number; wins: number; losses: number } | null>(null);
+const allTimeScope = computed(() => !!committed.value.all_time);
+const eraResetTime = computed(() => {
+  const reset = snapshot.value?.era_reset_time;
+  const time = reset && parseTime(reset);
+  return time && time.getTime() > Date.UTC(2026, 0, 1) ? reset : '';
+});
+const priorEra = computed(() => snapshot.value?.prior_era_summary);
+const allTimeSummary = computed(() => snapshot.value?.all_time_summary);
+const detail = ref<any>(null);
+const rows = computed(() => snapshot.value?.trades ?? []);
+const pageCount = computed(() => Math.max(1, Math.ceil((snapshot.value?.total ?? 0) / 20)));
+const summary = computed(() => snapshot.value?.summary);
+const fundingSum = computed(() => summary.value?.funding_fee ?? 0);
+const fundingIncome = computed(() => summary.value?.income ?? 0);
+const fundingExpense = computed(() => summary.value?.expense ?? 0);
+const decisions = computed(() => summary.value ? summary.value.wins + summary.value.losses : 0);
+const winRate = computed(() => decisions.value ? 100 * summary.value!.wins / decisions.value : null);
 
-async function loadFullLedger(requestAll = false) {
-  if (loadingFull.value) return;
-  loadingFull.value = true;
-  try {
-    const res = await fetch(`/api/v1/public/ledger?all_time=${requestAll ? 1 : 0}`, {
-      signal: AbortSignal.timeout(30_000),
-    });
-    const json = res.ok ? await res.json() : null;
-    if (!Array.isArray(json?.trades)) {
-      toast.err(t('dash.ledger.loadFailed'));
-      return;
-    }
-    const resetAt = typeof json.era_reset_time === 'string' ? parseTime(json.era_reset_time) : null;
-    const changed = allTimeScope.value !== requestAll;
-    allTimeScope.value = requestAll;
-    reviews.value = json.reviews;
-    fullTrades.value = json.trades;
-    fullLoaded.value = true;
-    eraResetTime.value = resetAt && resetAt.getTime() > Date.UTC(2026, 0, 1) ? json.era_reset_time : '';
-    priorEra.value = json.prior_era_summary ?? null;
-    allTimeSummary.value = json.all_time_summary ?? null;
-    if (changed) {
-      const count = json.closed_count ?? fullTrades.value.length;
-      toast.ok(requestAll
-        ? t('dash.ledger.loadedAll', undefined, { n: count })
-        : t('dash.ledger.loadedCycle', undefined, { n: count }));
-    }
-  } catch {
-    toast.err(t('dash.ledger.loadNetworkError'));
-  } finally {
-    loadingFull.value = false;
-  }
+function change(values: Partial<LedgerFilter>) {
+  detail.value = null;
+  void load({ ...committed.value, page: 1, ...values });
 }
-
 function toggleScope() {
-  void loadFullLedger(!allTimeScope.value);
+  change({ all_time: Number(!allTimeScope.value), inst: 'all' });
 }
-
-onMounted(() => { void loadFullLedger(); });
-
-const all = computed<any[]>(() => (fullLoaded.value ? fullTrades.value : ((store.data as any)?.trades || [])));
-const perf = computed<any>(() => (store.data as any)?.performance || {});
-
-/* —— 筛选状态 —— */
-const fMode = ref<'all' | 'live' | 'demo'>('all');
-const fStatus = ref<'all' | 'closed' | 'holding'>('closed');
-const fSide = ref<'all' | 'long' | 'short'>('all');
-const fResult = ref<'all' | 'win' | 'loss'>('all');
-const fInst = ref('all');
-
+function field<K extends keyof LedgerFilter>(key: K) {
+  return computed({
+    get: () => committed.value[key],
+    set: (value: LedgerFilter[K]) => change(key === 'mode' ? { [key]: value, inst: 'all' } : { [key]: value }),
+  });
+}
+const page = field('page');
+const fMode = field('mode');
+const fStatus = field('status');
+const fSide = field('side');
+const fResult = field('result');
+const fInst = field('inst');
 const modeOptions = computed(() => [
-  { value: 'all', label: t('dash.ledger.modeAll') },
+  { value: 'current', label: t('dash.ledger.current') + (fMode.value === 'current' ? ' · ' + (snapshot.value?.mode === 'live' ? t('dash.ledger.modeLive') : t('dash.ledger.modeDemo')) : '') },
   { value: 'live', label: t('dash.ledger.modeLive') },
   { value: 'demo', label: t('dash.ledger.modeDemo') },
+  { value: 'all', label: t('dash.ledger.modeAll') },
 ]);
+const instOptions = computed(() => [{ value: 'all', label: t('common.all') },
+  ...(snapshot.value?.instruments ?? []).map(value => ({ value, label: value }))]);
 
-const instOptions = computed(() => {
-  const set = new Set<string>(all.value.map((x) => x.inst));
-  return [{ value: 'all', label: t('common.all') }, ...Array.from(set).sort().map((s) => ({ value: s, label: s }))];
-});
-
-function sideNorm(row: any): 'long' | 'short' | 'flat' {
+function sideNorm(row: any) {
   return normalizeSideCode(row);
 }
 
-const filtered = computed(() =>
-  all.value.filter((x) => {
-    if (fMode.value !== 'all') {
-      const m = String(x.account_mode || x.environment || 'live').toLowerCase();
-      if (fMode.value === 'live' && !m.includes('live')) return false;
-      if (fMode.value === 'demo' && !m.includes('demo')) return false;
-    }
-    if (fStatus.value === 'closed' && x.status === 'holding') return false;
-    if (fStatus.value === 'holding' && x.status !== 'holding') return false;
-    if (fSide.value !== 'all' && sideNorm(x) !== fSide.value) return false;
-    if (fResult.value === 'win' && !(Number(x.net_pnl) > 0)) return false;
-    if (fResult.value === 'loss' && !(Number(x.net_pnl) <= 0)) return false;
-    if (fInst.value !== 'all' && x.inst !== fInst.value) return false;
-    return true;
-  }),
-);
-
-/* —— 分页与重置 —— */
-const page = ref(1);
-const PAGE = 20;
-const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE)));
-
-watch([fMode, fStatus, fSide, fResult, fInst], () => { page.value = 1; });
-watch(filtered, () => { if (page.value > pageCount.value) page.value = pageCount.value; });
-const rows = computed(() => filtered.value.slice((page.value - 1) * PAGE, page.value * PAGE));
-
-/* —— 统计指标 —— */
-const netSum = computed(() => filtered.value.reduce((s, x) => s + (Number(x.net_pnl) || 0), 0));
-const feeSum = computed(() => filtered.value.reduce((s, x) => s + Math.abs(Number(x.fee) || 0), 0));
-const fundingSum = computed(() => filtered.value.reduce((s, x) => s + (Number(x.funding_fee) || 0), 0));
-const fundingIncome = computed(() => filtered.value.reduce((s, x) => s + Math.max(0, Number(x.funding_fee) || 0), 0));
-const fundingExpense = computed(() => filtered.value.reduce((s, x) => s + Math.abs(Math.min(0, Number(x.funding_fee) || 0)), 0));
-const wins = computed(() => filtered.value.filter((x) => Number(x.net_pnl) > 0).length);
-const winRate = computed(() => (filtered.value.length ? Math.round((wins.value / filtered.value.length) * 1000) / 10 : null));
-const scopeProfitFactor = computed<number | null>(() => {
-  if (!fullLoaded.value) {
-    return perf.value.profit_factor != null ? Number(perf.value.profit_factor) : null;
-  }
-  const closedRows = filtered.value.filter((x) => String(x.status || '').toLowerCase() !== 'holding');
-  if (!closedRows.length) return null;
-  const grossWin = closedRows.reduce((s, x) => s + Math.max(0, Number(x.net_pnl) || 0), 0);
-  const grossLoss = closedRows.reduce((s, x) => s + Math.abs(Math.min(0, Number(x.net_pnl) || 0)), 0);
-  if (grossLoss <= 0) return grossWin > 0 ? 99.99 : null;
-  return Math.round((grossWin / grossLoss) * 100) / 100;
+let timer: ReturnType<typeof setInterval>;
+function refresh() {
+  if (!document.hidden && !loadingFull.value) void load();
+}
+onActivated(() => {
+  refresh();
+  timer = setInterval(refresh, 15_000);
+  document.addEventListener('visibilitychange', refresh);
 });
-
-const detail = ref<any>(null);
+onDeactivated(() => {
+  detail.value = null;
+  clearInterval(timer);
+  document.removeEventListener('visibilitychange', refresh);
+  dispose();
+});
+watch(snapshot, () => {
+  const selected = detail.value;
+  if (!selected) return;
+  detail.value = selected.id ? rows.value.find(row => row.id === selected.id &&
+    row.venue === selected.venue && row.environment === selected.environment &&
+    row.account_mode === selected.account_mode) ?? null : null;
+});
 
 function formatExitReason(row: any): string {
   if (!row) return '--';
@@ -178,10 +130,19 @@ function formatStrategy(row: any): string {
   return resolved.key ? t(resolved.key) : (resolved.raw || '--');
 }
 
-function exportCsv() {
+async function exportCsv() {
+  let trades;
+  try {
+    trades = await exportRows();
+  } catch {
+    toast.err(t('dash.ledger.loadFailed'));
+    refresh();
+    return;
+  }
+  if (!trades) return;
   const head = ['inst', 'venue', 'account_mode', 'side', 'lever', 'open_time', 'open_px', 'close_time', 'close_px', 'margin', 'fee', 'funding_fee', 'net_pnl', 'roi_pct', 'duration', 'exit_reason', 'strategy'];
   const lines = [head.join(',')];
-  for (const x of filtered.value) {
+  for (const x of trades) {
     lines.push(head.map((k) => {
       let val: unknown = x[k] ?? '';
       if (k === 'open_time' || k === 'close_time') {
@@ -265,18 +226,10 @@ function isScaleOutRow(row: any): boolean {
 /** 当前筛选集的确定性可观测性审计（宿主统计，非模型推断）。 */
 const snapshotAudit = computed(() => {
   const counts: Record<ObsTag, number> = { DYNAMICS_OBSERVED: 0, PARTIAL: 0, PRICE_ONLY: 0, NONE: 0 };
-  for (const x of filtered.value) counts[obsTag(x)] += 1;
-  return { ...counts, total: filtered.value.length, unobservable: counts.PRICE_ONLY + counts.NONE };
+  for (const x of rows.value) counts[obsTag(x)] += 1;
+  return { ...counts, total: rows.value.length, unobservable: counts.PRICE_ONLY + counts.NONE };
 });
 
-/** /api/all 台账截断披露（存在省略时显式提示条数，绝不静默截断） */
-const truncation = computed<{ kept: number; total: number } | null>(() => {
-  const o = (store.data as any)?._meta?.omitted?.trades;
-  const kept = Number(o?.kept);
-  const total = Number(o?.total);
-  if (!Number.isFinite(kept) || !Number.isFinite(total) || kept >= total) return null;
-  return { kept, total };
-});
 </script>
 
 <template>
@@ -287,9 +240,9 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
         <h1 class="text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
           {{ t('dash.ledger.title') }}
         </h1>
-        <span class="text-3xs font-mono text-[var(--ink-3)]">
+        <span v-if="snapshot" class="text-3xs font-mono text-[var(--ink-3)]">
           <span :class="allTimeScope ? 'text-[var(--warn)]' : 'text-[var(--ds-color-brand)]'">{{ allTimeScope ? t('dash.ledger.scopeAllBadge') : t('dash.ledger.scopeCycleBadge') }}</span>
-          · {{ t('dash.ledger.countRecords', undefined, { a: filtered.length, b: all.length }) }}
+          · {{ t('dash.ledger.countRecords', undefined, { a: snapshot.total, b: snapshot.scope_total }) }}
         </span>
       </div>
 
@@ -307,7 +260,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
 
         <button type="button"
           class="btn btn-quiet btn-sm text-3xs font-mono cursor-pointer inline-flex items-center gap-1.5 rounded-md transition-colors"
-          :disabled="!filtered.length"
+          :disabled="!canExport"
           @click="exportCsv"
         >
           <Download class="h-3.5 w-3.5 text-[var(--ds-color-brand)]" />
@@ -316,14 +269,25 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
       </div>
     </div>
 
-    <DataGate>
+    <div class="mb-4 flex flex-wrap items-center gap-3 text-xs" role="status" aria-live="polite">
+      <span v-if="loadingFull">{{ t('dash.shell.gateLoading') }}</span>
+      <span v-if="failed" class="text-[var(--warn)]">{{ t(snapshot ? 'dash.ledger.stale' : 'dash.ledger.loadFailed') }}</span>
+      <span v-else-if="cached">{{ t('dash.ledger.cached') }}</span>
+      <template v-if="snapshot">
+        <span>{{ t('dash.ledger.updated') }} {{ fmtDateTime(snapshot.updated_at, activeTz) }}</span>
+        <span v-if="snapshot.health !== 'ok'" class="text-[var(--warn)]">{{ t('dash.ledger.healthWarning') }} · {{ t(`dash.ledger.health.${snapshot.health}`) }}</span>
+        <span v-if="snapshot.unlabeled">{{ t('dash.ledger.unlabeled', undefined, { n: snapshot.unlabeled }) }}</span>
+      </template>
+      <button class="btn btn-ghost btn-sm" type="button" :disabled="loadingFull" @click="refresh">{{ t('dash.shell.gateRetry') }}</button>
+    </div>
+    <template v-if="snapshot && summary">
       <details v-if="review" class="card mb-4 p-4 overflow-x-auto">
         <summary class="cursor-pointer">{{ t('dash.ledger.reviewTitle') }}</summary>
         <div class="flex items-center flex-wrap gap-2 my-3">
           <select v-model="period" class="field" :aria-label="t('dash.ledger.reviewTitle')">
             <option v-for="key in reviewKeys" :key="key" :value="key">{{ t(`dash.ledger.periods.${key}`) }}</option>
           </select>
-          <span class="mono">{{ review.start }} UTC</span>
+          <span class="mono">{{ review.start }} {{ snapshot.timezone }}</span>
           <span>{{ t('dash.ledger.reviewScope', undefined, { count: reviews?.excluded ?? 0 }) }}</span>
         </div>
         <table v-if="review.rows.length" class="table" :aria-label="t('dash.ledger.reviewTitle')">
@@ -356,7 +320,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
             {{ t('dash.ledger.eraCycleNotice', undefined, { since: fmtDateTime(eraResetTime, activeTz) }) }}
           </span>
           <span v-else>
-            {{ t('dash.ledger.eraAllNotice', undefined, { n: allTimeSummary?.closed_count ?? filtered.length, since: fmtDateTime(eraResetTime, activeTz) }) }}
+            {{ t('dash.ledger.eraAllNotice', undefined, { n: allTimeSummary?.closed_count ?? snapshot.total, since: fmtDateTime(eraResetTime, activeTz) }) }}
           </span>
           <span
             v-if="!allTimeScope && priorEra && priorEra.closed_count > 0"
@@ -378,16 +342,16 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
 
       <!-- 开放式无边框 6 指标 HUD（保持 BaseStat delta-tone 契约） -->
       <div class="mb-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-8 gap-y-4">
-        <BaseStat :bare="true" :label="t('dash.ledger.summary.total')" :value="fmtNum(filtered.length, 0)" />
+        <BaseStat :bare="true" :label="t('dash.ledger.summary.total')" :value="fmtNum(summary.closed_count, 0)" />
         <BaseStat
           :bare="true"
           :label="t('dash.ledger.summary.winRate')"
           :value="winRate != null ? fmtNum(winRate, 1) + '%' : '--'"
-          :delta="`${wins} / ${filtered.length}`"
+          :delta="`${summary.wins} / ${decisions}`"
           delta-tone="muted"
         />
-        <BaseStat :bare="true" :label="t('dash.ledger.summary.net')" :value="fmtSigned(netSum)" />
-        <BaseStat :bare="true" :label="t('dash.ledger.summary.fees')" :value="feeSum ? `-${fmtNum(feeSum, 2)}` : fmtNum(0, 2)" />
+        <BaseStat :bare="true" :label="t('dash.ledger.summary.net')" :value="fmtSigned(summary.net_pnl)" />
+        <BaseStat :bare="true" :label="t('dash.ledger.summary.fees')" :value="summary.fees ? `-${fmtNum(summary.fees, 2)}` : fmtNum(0, 2)" />
         <BaseStat
           :bare="true"
           :label="t('dash.ledger.summary.fundingNet')"
@@ -399,26 +363,21 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
         <BaseStat
           :bare="true"
           :label="t('dash.ledger.summary.pf')"
-          :value="scopeProfitFactor != null ? fmtNum(scopeProfitFactor, 2) : '--'"
-          :delta="t('dash.ledger.summary.pfSource', undefined, { n: filtered.length })"
+          :value="summary.profit_factor != null ? fmtNum(summary.profit_factor, 2) : '--'"
+          :delta="t('dash.ledger.summary.pfSource', undefined, { n: summary.closed_count })"
           delta-tone="muted"
           :hint="t('dash.ledger.summary.tipPf')"
         />
       </div>
 
-      <!-- 数理快照异常或截断提示 -->
+      <p class="mb-4 text-xs text-[var(--ink-2)]">
+        {{ t('dash.ledger.breakdown', undefined, { wins: summary.wins, losses: summary.losses, scratch: summary.scratch }) }}
+        <span v-if="snapshot.holding_count"> · {{ t('dash.ledger.unrealized') }} {{ fmtSigned(summary.unrealized) }} USDT</span>
+      </p>
       <div
-        v-if="truncation || snapshotAudit.unobservable > 0"
+        v-if="snapshotAudit.unobservable > 0"
         class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-3xs font-mono"
       >
-        <span
-          v-if="truncation"
-          class="rounded-xs px-2 py-0.5 font-medium"
-          style="color: var(--warn, var(--ink-2)); background-color: var(--surface-2)"
-          :title="t('dash.ledger.truncatedHint', undefined, { kept: truncation.kept })"
-        >
-          {{ t('dash.ledger.truncated', undefined, { kept: truncation.kept, total: truncation.total }) }}
-        </span>
         <span
           v-if="snapshotAudit.unobservable"
           class="rounded-xs px-2 py-0.5 font-medium"
@@ -431,7 +390,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
       <!-- 色调分层台账卡片 -->
       <div class="dsh-card overflow-hidden">
         <!-- 筛选栏 -->
-        <header class="dsh-card-header flex flex-wrap items-center justify-between gap-2">
+        <header :inert="loadingFull" class="dsh-card-header flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
             <BaseSegmented
               v-model="fStatus"
@@ -457,6 +416,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
               :options="[
                 { value: 'all', label: t('common.all') },
                 { value: 'win', label: t('dash.ledger.filters.results.win') },
+                { value: 'scratch', label: t('dash.ledger.filters.results.scratch') },
                 { value: 'loss', label: t('dash.ledger.filters.results.loss') },
               ]"
             />
@@ -468,7 +428,6 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
               :aria-label="t('dash.ledger.filters.mode')" 
               class="h-8 rounded border border-[var(--line-1)] px-2.5 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
               style="background-color: var(--surface-2); color: var(--ink-1)"
-              @change="page = 1"
             >
               <option v-for="mo in modeOptions" :key="mo.value" :value="mo.value">{{ mo.label }}</option>
             </select>
@@ -478,7 +437,6 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
               :aria-label="t('dash.ledger.filters.symbol')" 
               class="h-8 rounded border border-[var(--line-1)] px-2.5 text-3xs transition-colors focus:outline-none focus:border-[var(--ds-color-border-input-focus)] focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
               style="background-color: var(--surface-2); color: var(--ink-1)"
-              @change="page = 1"
             >
               <option v-for="o in instOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
             </select>
@@ -486,7 +444,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
         </header>
 
         <!-- 数据为空 -->
-        <BaseEmpty v-if="!filtered.length" :text="t('dash.ledger.empty')" />
+        <BaseEmpty v-if="!snapshot.total" :text="t('dash.ledger.empty')" />
 
         <!-- 数据表 -->
         <template v-else>
@@ -505,8 +463,8 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
               </thead>
               <tbody>
                 <tr
-                  v-for="x in rows"
-                  :key="x.id"
+                  v-for="(x, index) in rows"
+                  :key="JSON.stringify([x.environment, x.account_mode, x.venue, x.id ?? index])"
                   class="clickable transition-colors hover:bg-[var(--surface-2)]"
                   tabindex="0"
                   @click="detail = x"
@@ -518,6 +476,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
                       <CryptoLogo :symbol="x.inst" :size="16" />
                       <span class="num font-mono font-semibold text-sm text-[var(--ink-strong)]">{{ x.inst }}</span>
                       <DirTag :dir="x.side_code || x.side" />
+                      <span v-if="fMode === 'all'" class="text-3xs text-[var(--ink-2)]">{{ x.environment || x.account_mode || '—' }}</span>
                       <span
                         v-if="x.lever"
                         class="rounded px-1.5 py-0.5 text-3xs font-mono"
@@ -603,7 +562,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
           </div>
 
           <div class="border-t border-[var(--line-3)] p-3.5">
-            <BasePager v-model:page="page" :page-count="pageCount" :total="filtered.length" />
+            <BasePager :inert="loadingFull" v-model:page="page" :page-count="pageCount" :total="snapshot.total" />
           </div>
         </template>
       </div>
@@ -631,6 +590,6 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
 
       <!-- 订单生命周期穿透抽屉 -->
       <LedgerDrawer :trade="detail" @close="detail = null" />
-    </DataGate>
+    </template>
   </div>
 </template>
