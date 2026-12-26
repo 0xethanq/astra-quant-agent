@@ -48,7 +48,15 @@ def get_replay_job(job_id: str) -> dict:
     return row
 
 
-def _read_account_job(job_id: str, account: str) -> dict | None:
+def read_review_job(job_id: str, account: str) -> dict:
+    """Read a single owned job without changing abandoned worker state."""
+    row = _read_account_job(job_id, account, recover=False)
+    if row is None or row.get("id") != job_id:
+        raise ValueError("Replay job not found")
+    return row
+
+
+def _read_account_job(job_id: str, account: str, *, recover: bool = True) -> dict | None:
     if not re.fullmatch(r"[a-f0-9]{32}", job_id):
         raise ValueError("Replay job not found")
     root = _dir()
@@ -59,7 +67,7 @@ def _read_account_job(job_id: str, account: str) -> dict | None:
     # Unscoped legacy jobs stay on disk. Never infer ownership from venue alone.
     if not account or row.get("account_scope") != account:
         return None
-    if row["status"] == "running" and (lease := _try_lease(root)) is not None:
+    if recover and row["status"] == "running" and (lease := _try_lease(root)) is not None:
         try:
             row = json.loads(path.read_text(encoding="utf-8"))
             if row.get("account_scope") != account:

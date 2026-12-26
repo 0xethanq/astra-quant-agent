@@ -50,6 +50,7 @@ WORKBENCH_PREFIX = "/api/v1/admin/strategy-workbench"
 WORKBENCH_ROUTES = {
     ("", "GET"),
     ("/diff", "GET"),
+    ("/review", "GET"),
     ("/versions/{version_id}", "GET"),
     ("/versions", "POST"),
     ("/activation", "POST"),
