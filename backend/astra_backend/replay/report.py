@@ -17,7 +17,7 @@ from astra_backend.replay.loader import (
     _series,
     _spec_values,
 )
-from astra_backend.replay.metrics import build_replay_limitations, compute_arm_comparison
+from astra_backend.replay.metrics import build_replay_limitations, compute_arm_comparison, market_study
 from astra_backend.replay.simulator import _run_version
 from astra_backend.sandbox.cost_model import ExecutionCostModel, calibrate_cost_model_from_trace
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
@@ -182,6 +182,7 @@ def run_strategy_replay(
         "arms": arms,
         "risk": {**risk, "risk_ratio": request.risk_ratio},
         "market_manifest": market_manifest,
+        "market_study": {symbol: market_study(data[1][symbol][1], start) for symbol in symbols_list},
         "data_from": request.start.isoformat(),
         "data_until_exclusive": request.end.isoformat(),
         "limitations": limitations,

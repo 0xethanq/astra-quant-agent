@@ -154,13 +154,13 @@ def test_new_policy_archive_keeps_hash_and_writes_offset():
     assert index_write.call_args.args[0] == [result]
 
 
-def test_factor_snapshot_mocked():
+def test_factor_snapshot_mocked(tmp_path):
     executor = MagicMock()
     executor.return_value.__enter__.return_value.map.return_value = []
     mod = isolated("scripts/factor_library.py", "update_factor_library",
                    subprocess=MagicMock(), ThreadPoolExecutor=executor,
                    TARGET_INSTRUMENTS=[], os=MagicMock(), DATA_DIR="unused",
-                   FACTOR_LIB_CACHE_FILE="unused.json", open=mock_open())
+                   FACTOR_LIB_CACHE_FILE=str(tmp_path / "snapshot.json"), open=mock_open())
     snap = mod.update_factor_library()
     assert snap["timestamp"] == EPOCH
     assert snap["time_str"] == EXPECTED

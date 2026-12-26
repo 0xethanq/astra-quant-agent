@@ -218,6 +218,34 @@ def test_market_manifest_is_stable_and_detects_changes_per_symbol():
     assert _market_manifest(data, {}, {})["ETH"]["sha256"] != original["ETH"]["sha256"]
 
 
+def test_market_study_restricts_forward_labels_to_observed_bars():
+    from astra_backend.replay.metrics import market_study
+
+    history = [[i * FOUR_HOURS_MS, 1, 1, 1, 100 + i % 13] for i in range(118)]
+    result = market_study(history, 100 * FOUR_HOURS_MS)
+    assert result["samples"] == 12
+    assert set(result["momentum_rank_ic"]) == {"4", "12", "24"}
+    assert result["transitions"][0]["at_ms"] == 101 * FOUR_HOURS_MS
+    flat = [[i * FOUR_HOURS_MS, 1, 1, 1, 100] for i in range(118)]
+    assert market_study(flat, 100 * FOUR_HOURS_MS)["momentum_rank_ic"] == {}
+
+
+def test_market_study_keeps_past_states_and_rejects_broken_history():
+    from astra_backend.replay.metrics import market_study
+
+    start = 100 * FOUR_HOURS_MS
+    history = [[i * FOUR_HOURS_MS, 1, 1, 1, 100 + i] for i in range(110)]
+    before = market_study(history[:-1], start)
+    assert before["samples"] == 3
+    assert before["momentum_rank_ic"] == {"4": 1, "12": 1, "24": 1}
+    history[-1][4] = 5
+    after = market_study(history, start)
+    assert [row for row in after["transitions"] if row["at_ms"] <= history[-1][0]] == before["transitions"]
+    assert market_study(history[:101] + history[102:], start) == {}
+    history[-1][4] = "missing"
+    assert market_study(history, start) == {}
+
+
 def test_rolling_validation_uses_full_curve_and_never_looks_ahead():
     from astra_backend.replay.metrics import rolling_validation
 
