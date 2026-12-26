@@ -26,70 +26,59 @@ const { t } = useI18n();
 const { activeTz } = useTimezone();
 const toast = useToast();
 
+const reviewKeys = ['today', 'yesterday', 'week', 'last_week'] as const;
+type PeriodKey = typeof reviewKeys[number];
+type ReviewRow = { venue: string; mode: string; symbol: string; side: string; net: string; fees: string | null; wins: number; trades: number };
+const reviews = ref<{ excluded: number; periods: Record<PeriodKey, { start: string; rows: ReviewRow[] }> }>();
+const period = ref<PeriodKey>('week');
+const review = computed(() => reviews.value?.periods[period.value]);
 const fullTrades = ref<any[]>([]);
 const fullLoaded = ref<boolean>(false);
 const loadingFull = ref<boolean>(false);
 const allTimeScope = ref<boolean>(false);
-const isUserToggle = ref<boolean>(false);
 const eraResetTime = ref<string>('');
 const priorEra = ref<{ closed_count: number; net_pnl: number; wins: number; losses: number } | null>(null);
 const allTimeSummary = ref<{ closed_count: number; net_pnl: number; wins: number; losses: number } | null>(null);
 
-async function loadFullLedger() {
+async function loadFullLedger(requestAll = false) {
+  if (loadingFull.value) return;
   loadingFull.value = true;
   try {
-    const res = await fetch(`/api/v1/public/ledger?all_time=${allTimeScope.value ? 1 : 0}`);
-    if (res.ok) {
-      const json = await res.json();
-      if (Array.isArray(json?.trades)) {
-        fullTrades.value = json.trades;
-        fullLoaded.value = true;
-        if (typeof json.era_reset_time === 'string') {
-          const resetAt = parseTime(json.era_reset_time);
-          if (!Number.isNaN(resetAt.getTime()) && resetAt.getTime() > Date.UTC(2026, 0, 1)) {
-            eraResetTime.value = json.era_reset_time;
-          }
-        }
-        if (json.prior_era_summary && typeof json.prior_era_summary === 'object') {
-          priorEra.value = json.prior_era_summary;
-        }
-        if (json.all_time_summary && typeof json.all_time_summary === 'object') {
-          allTimeSummary.value = json.all_time_summary;
-        }
-        if (isUserToggle.value) {
-          const count = json.closed_count ?? fullTrades.value.length;
-          toast.ok(allTimeScope.value
-            ? t('dash.ledger.loadedAll', undefined, { n: count })
-            : t('dash.ledger.loadedCycle', undefined, { n: count }));
-          isUserToggle.value = false;
-        }
-      }
-    } else if (isUserToggle.value) {
+    const res = await fetch(`/api/v1/public/ledger?all_time=${requestAll ? 1 : 0}`, {
+      signal: AbortSignal.timeout(30_000),
+    });
+    const json = res.ok ? await res.json() : null;
+    if (!Array.isArray(json?.trades)) {
       toast.err(t('dash.ledger.loadFailed'));
-      isUserToggle.value = false;
+      return;
+    }
+    const resetAt = typeof json.era_reset_time === 'string' ? parseTime(json.era_reset_time) : null;
+    const changed = allTimeScope.value !== requestAll;
+    allTimeScope.value = requestAll;
+    reviews.value = json.reviews;
+    fullTrades.value = json.trades;
+    fullLoaded.value = true;
+    eraResetTime.value = resetAt && resetAt.getTime() > Date.UTC(2026, 0, 1) ? json.era_reset_time : '';
+    priorEra.value = json.prior_era_summary ?? null;
+    allTimeSummary.value = json.all_time_summary ?? null;
+    if (changed) {
+      const count = json.closed_count ?? fullTrades.value.length;
+      toast.ok(requestAll
+        ? t('dash.ledger.loadedAll', undefined, { n: count })
+        : t('dash.ledger.loadedCycle', undefined, { n: count }));
     }
   } catch {
-    if (isUserToggle.value) {
-      toast.err(t('dash.ledger.loadNetworkError'));
-      isUserToggle.value = false;
-    }
+    toast.err(t('dash.ledger.loadNetworkError'));
   } finally {
     loadingFull.value = false;
   }
 }
 
 function toggleScope() {
-  isUserToggle.value = true;
-  allTimeScope.value = !allTimeScope.value;
+  void loadFullLedger(!allTimeScope.value);
 }
 
-onMounted(() => {
-  loadFullLedger();
-});
-
-watch(allTimeScope, () => {
-  loadFullLedger();
-});
+onMounted(() => { void loadFullLedger(); });
 
 const all = computed<any[]>(() => (fullLoaded.value ? fullTrades.value : ((store.data as any)?.trades || [])));
 const perf = computed<any>(() => (store.data as any)?.performance || {});
@@ -309,6 +298,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
           type="button"
           class="btn btn-quiet btn-sm text-3xs font-mono cursor-pointer inline-flex items-center gap-1.5 rounded-md transition-colors"
           :title="allTimeScope ? t('dash.ledger.loadCycleHistory') : t('dash.ledger.loadAllHistory')"
+          :disabled="loadingFull"
           @click="toggleScope"
         >
           <Database class="h-3.5 w-3.5 text-[var(--ink-3)]" :class="{ 'animate-spin': loadingFull }" />
@@ -327,6 +317,33 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
     </div>
 
     <DataGate>
+      <details v-if="review" class="card mb-4 p-4 overflow-x-auto">
+        <summary class="cursor-pointer">{{ t('dash.ledger.reviewTitle') }}</summary>
+        <div class="flex items-center flex-wrap gap-2 my-3">
+          <select v-model="period" class="field" :aria-label="t('dash.ledger.reviewTitle')">
+            <option v-for="key in reviewKeys" :key="key" :value="key">{{ t(`dash.ledger.periods.${key}`) }}</option>
+          </select>
+          <span class="mono">{{ review.start }} UTC</span>
+          <span>{{ t('dash.ledger.reviewScope', undefined, { count: reviews?.excluded ?? 0 }) }}</span>
+        </div>
+        <table v-if="review.rows.length" class="table" :aria-label="t('dash.ledger.reviewTitle')">
+          <thead><tr>
+            <th scope="col">{{ t('dash.ledger.reviewGroup') }}</th>
+            <th scope="col">{{ t('dash.ledger.reviewWins') }}</th>
+            <th scope="col">{{ t('dash.ledger.reviewNet') }}</th>
+            <th scope="col">{{ t('dash.ledger.summary.fees') }} (USDT)</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="row in review.rows" :key="JSON.stringify([row.venue, row.mode, row.symbol, row.side])">
+              <th scope="row">{{ venueLabel(row.venue) }} · {{ row.mode }} · {{ row.symbol }} · {{ row.side }}</th>
+              <td class="mono">{{ row.wins }} / {{ row.trades }}</td>
+              <td class="mono">{{ row.net }}</td>
+              <td class="mono">{{ row.fees ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else>{{ t('dash.ledger.reviewEmpty') }}</p>
+      </details>
       <!-- 透明策略纪元披露条：不删除、不隐藏旧版历史，并列说明起算时间与旧版归档摘要 -->
       <div
         v-if="eraResetTime && ((priorEra && priorEra.closed_count > 0) || allTimeScope)"
@@ -350,6 +367,7 @@ const truncation = computed<{ kept: number; total: number } | null>(() => {
         <button
           type="button"
           class="btn btn-quiet btn-sm shrink-0 text-3xs font-mono cursor-pointer"
+          :disabled="loadingFull"
           @click="toggleScope"
         >
           {{ allTimeScope ? t('dash.ledger.eraViewCycleAction') : t('dash.ledger.eraViewAllAction') }}

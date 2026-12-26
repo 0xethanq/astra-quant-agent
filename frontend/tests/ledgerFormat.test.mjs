@@ -112,3 +112,33 @@ test('formatLedgerDuration resolves top-level timeUnits.* keys rather than commo
   assert.equal(formatLedgerDuration({ duration: '45分' }, t), '45分');
   assert.equal(formatLedgerDuration(null, t), '--');
 });
+
+test('ledger scope and review stay together across delayed and failed requests', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const source = readFileSync(new URL('../src/views/dashboard/LedgerView.vue', import.meta.url), 'utf8');
+  const loader = source.slice(source.indexOf('async function loadFullLedger'), source.indexOf('function toggleScope'));
+  const pending = Promise.withResolvers();
+  let requests = 0;
+  const state = {
+    allTimeScope: { value: false }, loadingFull: {}, fullTrades: {}, fullLoaded: {},
+    reviews: { value: 'cycle' }, priorEra: {}, eraResetTime: {}, allTimeSummary: {},
+    toast: { err() {}, ok() {} }, t: key => key, AbortSignal, parseTime,
+    fetch: () => ++requests === 1 ? pending.promise : Promise.resolve({ ok: false }),
+  };
+  const load = runInNewContext(loader + '\nloadFullLedger', state);
+  const first = load(true);
+  await load(false);
+  assert.equal(requests, 1);
+  assert.equal(state.allTimeScope.value, false);
+  assert.equal(state.reviews.value, 'cycle');
+  pending.resolve({ ok: true, json: async () => ({ trades: [], reviews: 'all' }) });
+  await first;
+  assert.equal(state.allTimeScope.value, true);
+  assert.equal(state.reviews.value, 'all');
+  await load(false);
+  assert.equal(requests, 2);
+  assert.equal(state.allTimeScope.value, true);
+  assert.equal(state.reviews.value, 'all');
+  assert.equal(state.loadingFull.value, false);
+});

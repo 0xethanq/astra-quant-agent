@@ -5,6 +5,8 @@ autosync_enabled 以门面模块导入时的快照值注入，绝不在调用时
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 import json
 import logging
 
@@ -16,7 +18,7 @@ import time
 _logger = logging.getLogger(__name__)
 
 from astra_backend.time_utils import business_text, parse_instant
-from scripts.ledger.canonical import canonicalize_ledger_rows
+from scripts.ledger.canonical import canonicalize_ledger_rows, infer_side_code
 from scripts.evolution.observability import (
     classify_snapshot_observability,
     prune_snapshot,
@@ -153,6 +155,67 @@ def classify_trade_observability(trade: dict, snap: dict | None = None) -> str:
         if isinstance(candidate, dict) and candidate:
             return classify_snapshot_observability(candidate)
     return "NONE"
+
+
+def period_reviews(trades: list[dict], *, now: datetime | None = None) -> dict:
+    """Summarize closed rows from the response scope for two UTC days and ISO weeks."""
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(timezone.utc).date()
+    monday = today - timedelta(days=today.weekday())
+    periods = {
+        "today": today, "yesterday": today - timedelta(days=1),
+        "week": monday, "last_week": monday - timedelta(days=7),
+    }
+    results: dict[str, dict] = {key: {} for key in periods}
+    excluded = 0
+    for trade in trades:
+        if str(trade.get("status")).lower() != "closed":
+            continue
+        closed = parse_instant(trade.get("close_time"))
+        if closed is None or closed > now:
+            excluded += 1
+            continue
+        day = closed.date()
+        if day < periods["last_week"]:
+            continue
+        try:
+            net = Decimal(str(trade.get("net_pnl")))
+            fee = Decimal(str(trade["fee"])) if trade.get("fee") is not None else None
+        except InvalidOperation:
+            excluded += 1
+            continue
+        if not net.is_finite() or (fee is not None and not fee.is_finite()):
+            excluded += 1
+            continue
+        side = infer_side_code(trade)
+        symbol = str(trade.get("inst") or trade.get("instId") or trade.get("name") or "—")
+        venue = str(trade.get("venue") or "").strip().lower() or "—"
+        mode = str(trade.get("account_mode") or "").strip().lower() or "—"
+        keys = ["week" if day >= monday else "last_week"]
+        if day >= periods["yesterday"]:
+            keys.append("today" if day == today else "yesterday")
+        for key in keys:
+            bucket = results[key].setdefault((venue, mode, symbol, side), {
+                "venue": venue, "mode": mode, "symbol": symbol, "side": side, "trades": 0,
+                "wins": 0, "net": Decimal(0), "fees": Decimal(0),
+            })
+            bucket["trades"] += 1
+            bucket["wins"] += int(net > 0)
+            bucket["net"] += net
+            if fee is None:
+                bucket["fees"] = None
+            elif bucket["fees"] is not None:
+                bucket["fees"] += abs(fee)
+    return {
+        "excluded": excluded,
+        "periods": {
+            key: {"start": periods[key].isoformat(), "rows": [
+                {**row, "net": str(row["net"]), "fees": str(row["fees"]) if row["fees"] is not None else None}
+                for row in sorted(groups.values(), key=lambda row: row["net"])
+            ]}
+            for key, groups in results.items()
+        },
+    }
 
 
 def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, reset_time_str):
