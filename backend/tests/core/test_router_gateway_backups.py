@@ -53,8 +53,7 @@ from astra_backend.schemas import (
 
 
 def _fake_backup_runtime(**attrs):
-    """`scripts/backup_runtime.py` 顶层 `from backup_upload import ...` 只在 scripts/ 上
-    sys.path 时才能导入 ⇒ 测试里注入同名假模块（路由是函数内 `from scripts.backup_runtime import ...`）。"""
+    """仅替换路由调用的备份操作，真实归档由独立进程集成测试覆盖。"""
     fake = types.ModuleType("scripts.backup_runtime")
     for key, value in attrs.items():
         setattr(fake, key, value)

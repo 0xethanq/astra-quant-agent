@@ -80,11 +80,11 @@ const {
       </p>
 
       <BaseEmpty
-        v-if="!snapshot?.positions?.length"
-        :text="snapshot ? t('admin.security.noPositions') : t('admin.security.clickRefreshHint')"
+        v-if="snapshot && !snapshot.positions.length"
+        :text="t('admin.security.noPositions')"
       />
 
-      <div v-else class="sc-rows">
+      <div v-else-if="snapshot" class="sc-rows">
         <div class="sc-row sc-pos-row sc-row-head">
           <span>{{ t('admin.security.colPosition') }}</span>
           <span>{{ t('admin.security.colContracts') }}</span>

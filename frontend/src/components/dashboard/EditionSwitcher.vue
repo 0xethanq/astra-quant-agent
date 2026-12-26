@@ -110,7 +110,7 @@ const { publicHref, externalClick } = usePublicLinks();
         tabindex="-1"
         role="menu"
         :aria-label="t('dash.shell.nav.editionSwitchAria')"
-        class="float-panel absolute start-0 top-9 z-[70] w-64 max-w-[calc(100vw-24px)] p-2 outline-none"
+        class="float-panel fixed end-3 top-14 sm:absolute sm:start-0 sm:end-auto sm:top-9 z-[70] w-64 max-w-[calc(100vw-24px)] p-2 outline-none"
       >
         <p class="form-label px-2 py-1">{{ t('dash.shell.nav.editionsTitle') }}</p>
         <div class="space-y-0.5">

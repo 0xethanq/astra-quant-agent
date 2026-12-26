@@ -253,10 +253,19 @@ def apply_phase2b_entry_risk_controls_impl(
 ) -> Tuple[bool, float, float, str]:
     """Phase 2B 入场风控前置：逆4H过滤缩放 + 最小SL带宽 + 组合在途风险R + 相关性R + 1R定仓。"""
     is_dual_engine = bool((f or {}).get("_dual_engine_setup"))
-    is_v2_llm = isinstance(ai_decision, dict) and (
-        ai_decision.get("schema_version") in ("llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure")
-        or ai_decision.get("strategy_mode") in ("llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure")
+    _dec_mode = (
+        (ai_decision.get("schema_version") or ai_decision.get("strategy_mode"))
+        if isinstance(ai_decision, dict) else None
     )
+    is_v2_only = isinstance(ai_decision, dict) and (
+        ai_decision.get("schema_version") == "llm_portfolio_v2"
+        or ai_decision.get("strategy_mode") == "llm_portfolio_v2"
+    )
+    is_v3_or_quant = isinstance(ai_decision, dict) and (
+        ai_decision.get("schema_version") in ("candidate_portfolio_v3", "quant_pure")
+        or ai_decision.get("strategy_mode") in ("candidate_portfolio_v3", "quant_pure")
+    )
+    is_v2_llm = is_v2_only or is_v3_or_quant
     is_range = is_v2_llm and ai_decision.get("playbook") == RANGE_PLAYBOOK
     if is_range:
         setup = f.get("range_setup_15m")
@@ -309,7 +318,7 @@ def apply_phase2b_entry_risk_controls_impl(
                 f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {eff_macro_min:g}%)",
             )
     tier = {}
-    if is_v2_llm:
+    if is_v2_only:
         try:
             _rw_raw = float((ai_decision or {}).get("risk_weight_r") or 1.0)
         except (TypeError, ValueError):
@@ -322,13 +331,27 @@ def apply_phase2b_entry_risk_controls_impl(
             risk_scale *= float(counter_4h_risk_scale)
         if not is_scale_in:
             risk_scale *= max_initial_entry_r
+    elif is_v3_or_quant:
+        try:
+            _rw_raw = float((ai_decision or {}).get("risk_weight_r") or 1.0)
+        except (TypeError, ValueError):
+            _rw_raw = 1.0
+        risk_scale = max(0.15, min(1.25, _rw_raw))
+        if is_range:
+            risk_scale = min(risk_scale, RANGE_RISK_WEIGHT)
+        if counter_4h or macro_counter:
+            risk_scale *= float(counter_4h_risk_scale)
+        if not is_scale_in:
+            risk_scale *= max_initial_entry_r
     else:
         risk_scale = float(counter_4h_risk_scale) if (counter_4h or macro_counter) else 1.0
         if not is_scale_in:
             risk_scale *= max_initial_entry_r
-    _veto_scale = float((f or {}).get("_veto_risk_scale") or 1.0)
-    if 0.0 < _veto_scale < 1.0:
-        risk_scale *= max(0.25, min(1.0, _veto_scale))
+    # V3/QuantPure decisions emitted by allocate_portfolio_v3 already include veto_scale inside risk_weight_r.
+    if not (is_v3_or_quant and "risk_weight_r" in (ai_decision or {})):
+        _veto_scale = float((f or {}).get("_veto_risk_scale") or 1.0)
+        if 0.0 < _veto_scale < 1.0:
+            risk_scale *= max(0.25, min(1.0, _veto_scale))
 
     if not is_range and min_sl_mult > 0 and float(limit_px or 0.0) > 0 and float(sl_px or 0.0) > 0:
         _atr_eff = max(

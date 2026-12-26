@@ -36,6 +36,7 @@ h4 {
   color: var(--ds-color-text-primary);
   line-height: var(--leading-tight);
   letter-spacing: var(--track-title);
+  text-wrap: balance;
 }
 
 h1 {
@@ -135,6 +136,8 @@ table {
   *,
   *::before,
   *::after {
+    animation-delay: 0s !important;
+    transition-delay: 0s !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -210,3 +213,24 @@ table {
 .fade-leave-to {
   opacity: 0;
 }
+
+/* Only clip contents while unfolding so resting menus and focus rings remain visible. */
+.fold-enter-active,
+.fold-leave-active {
+  transition: grid-template-rows var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out);
+}
+.fold-enter-active > div,
+.fold-leave-active > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.fold-enter-from,
+.fold-leave-to {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.fold-enter-to,
+.fold-leave-from {
+  grid-template-rows: 1fr;
+}
+.fold-leave-active { pointer-events: none; }

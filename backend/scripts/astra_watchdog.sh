@@ -19,15 +19,18 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="${1:-backend}"
+cd "$ROOT" || exit 1
+DATA_DIR="${ASTRA_DATA_DIR:-$ROOT/data}"
+mkdir -p "$DATA_DIR" "$ROOT/logs"
 # ⚠️ 锁必须**按模式分开**：Docker 部署下 backend 与 gateway 是两个容器，但都挂载同一个
 # `./data` ⇒ 同一个锁文件在容器之间也互斥（同内核、同 inode）。共用一把锁会导致
 # 第二个容器里的看门狗一启动就 "already running" 直接退出 —— 那台就彻底没人看护了。
 case "$MODE" in
-    gateway) LOCK="$ROOT/data/.astra_watchdog.gateway.lock" ;;
-    *)       LOCK="$ROOT/data/.astra_watchdog.lock" ;;
+    gateway) LOCK="$DATA_DIR/.astra_watchdog.gateway.lock" ;;
+    *)       LOCK="$DATA_DIR/.astra_watchdog.lock" ;;
 esac
 LOG="$ROOT/logs/astra_watchdog.log"
-PAUSE="$ROOT/data/.astra_watchdog.pause"
+PAUSE="$DATA_DIR/.astra_watchdog.pause"
 HEALTH_URL="http://127.0.0.1:8080/api/v1/health"
 
 # Python 解释器自适应：专用 venv 优先，回退系统 python3
@@ -47,11 +50,17 @@ log() {
 }
 
 find_backend_pid() {
-    local p cmd
-    for p in $(ls /proc 2>/dev/null | grep -E '^[0-9]+$'); do
-        [ -r "/proc/$p/cmdline" ] || continue
-        cmd=$({ tr '\0' ' ' < "/proc/$p/cmdline"; } 2>/dev/null) || continue
-        case "$cmd" in *"m uvicorn astra_backend.app:app"*) echo "$p"; return;; esac
+    local p i
+    local -a args
+    for p in /proc/[0-9]*; do
+        [[ "$p/cwd" -ef "$ROOT" ]] || continue
+        mapfile -d '' -t args 2>/dev/null < "$p/cmdline" || continue
+        for ((i = 1; i + 2 < ${#args[@]}; i++)); do
+            if [[ "${args[i]}" = "-m" && "${args[i+1]}" = "uvicorn" && "${args[i+2]}" = "astra_backend.app:app" ]]; then
+                echo "${p##*/}"
+                return
+            fi
+        done
     done
 }
 
@@ -59,15 +68,13 @@ kill_stale() {  # 杀掉卡死但不再应答的旧后端与孤儿 worker
     local p pid="$1"
     [ -n "$pid" ] && kill "$pid" 2>/dev/null && log "已终止旧后端 PID=$pid"
     sleep 2
-    kill "$pid" 2>/dev/null
-    for p in $(ls /proc 2>/dev/null | grep -E '^[0-9]+$'); do
-        [ -r "/proc/$p/cmdline" ] || continue
-        cmd=$({ tr '\0' ' ' < "/proc/$p/cmdline"; } 2>/dev/null) || continue
-        case "$cmd" in *"m astra_gateway.worker"*)
-            # 后端已死/未建立父子关系，孤儿 worker 必须让出调度锁
-            kill "$p" 2>/dev/null && log "已清理孤儿 worker PID=$p"
-        ;; esac
-    done
+    if [ -n "$pid" ] && [ "$pid" = "$(find_backend_pid)" ]; then
+        kill "$pid" 2>/dev/null
+    fi
+    if manages_worker; then
+        p="$(find_worker_pid)"
+        [ -n "$p" ] && kill "$p" 2>/dev/null && log "已清理本实例 worker PID=$p"
+    fi
     sleep 1
 }
 
@@ -76,10 +83,14 @@ restart_backend() {
     cd "$ROOT" || return 1
     setsid "$PY" -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080 --no-proxy-headers --timeout-keep-alive 75 --backlog 2048 \
         < /dev/null >> "$ROOT/logs/astra_backend.log" 2>&1 &
-    sleep 5
-    local np; np="$(find_backend_pid)"
+    local np="" _
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.5
+        np="$(find_backend_pid)"
+        [ -n "$np" ] && break
+    done
     if [ -n "$np" ]; then
-        echo "$np" > "$ROOT/data/astra_backend.pid"
+        echo "$np" > "$DATA_DIR/astra_backend.pid"
         log "✅ 后端已拉起 PID=$np"
     else
         log "❌ 拉起失败，30 秒后重试"
@@ -89,18 +100,22 @@ restart_backend() {
 # ---------------------------------------------------------------
 # 网关模式：看护 astra_gateway.worker
 # ---------------------------------------------------------------
-HEARTBEAT="$ROOT/data/.astra_gateway_heartbeat"
+HEARTBEAT="$DATA_DIR/.astra_gateway_heartbeat"
 # 心跳超时阈值。默认 90s：worker 主循环空闲时约 1 秒一轮，`scheduler.tick()` 把作业
 # 提交线程池后立即返回（子进程另有 spec.timeout_seconds 兜底），故 90s 停更即为真卡死。
 LIVENESS_TIMEOUT="${ASTRA_GATEWAY_LIVENESS_TIMEOUT_SECONDS:-90}"
 
+manages_worker() {
+    case "${ASTRA_STANDALONE_GATEWAY:-0}" in
+        1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
 find_worker_pid() {
-    local p cmd
-    for p in $(ls /proc 2>/dev/null | grep -E '^[0-9]+$'); do
-        [ -r "/proc/$p/cmdline" ] || continue
-        cmd=$({ tr '\0' ' ' < "/proc/$p/cmdline"; } 2>/dev/null) || continue
-        case "$cmd" in *"m astra_gateway.worker"*) echo "$p"; return;; esac
-    done
+    local pid
+    pid="$("$PY" "$ROOT/scripts/gateway_liveness.py" --heartbeat "$HEARTBEAT" --pid-only)" || return 1
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && printf '%s\n' "$pid"
 }
 
 # 判据本体在 scripts/gateway_liveness.py（退出码即语义，且可对着四种状态逐一测），
@@ -120,13 +135,17 @@ restart_gateway() {
         # flock 由内核在进程消亡时释放，新 worker 必能接管，不会出现"锁被死人占着"。
         kill "$pid" 2>/dev/null
         sleep 2
-        kill -9 "$pid" 2>/dev/null
+        [ "$pid" = "$(find_worker_pid)" ] && kill -9 "$pid" 2>/dev/null
         log "已终止卡死的网关 worker PID=$pid"
     fi
     cd "$ROOT" || return 1
     setsid "$PY" -m astra_gateway.worker < /dev/null >> "$ROOT/logs/astra_gateway.log" 2>&1 &
-    sleep 5
-    local np; np="$(find_worker_pid)"
+    local np="" _
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.5
+        np="$(find_worker_pid)"
+        [ -n "$np" ] && break
+    done
     if [ -n "$np" ]; then
         log "✅ 网关 worker 已拉起 PID=$np"
     else
@@ -141,17 +160,29 @@ restart_gateway() {
 # 后端与 worker 一起杀。在 Docker 里两种模式各占一个容器、互不可见，看不出问题；
 # 但同一台机器上同时跑着后端与一个网关模式看门狗时，停掉后者会**顺手杀掉共享的后端**
 # —— 这正是我本地验证时造成的真事故（后端被杀、约一分钟才被生产看门狗拉起）。
+wait_stopped() {
+    local target="$1" _
+    [ -n "$target" ] || return 0
+    for _ in $(seq 1 40); do
+        kill -0 "$target" 2>/dev/null || return 0
+        sleep 0.2
+    done
+}
+
 shutdown() {
     log "收到停止信号，正在终止受管进程…"
-    local pid
+    local pid="" wpid=""
     if [ "$MODE" = "gateway" ]; then
         pid="$(find_worker_pid)"; [ -n "$pid" ] && kill "$pid" 2>/dev/null
     else
-        # 后端模式在本机同时看护 worker（看门狗头注释里的职责之一），故两个都收。
+        # 独立网关由自己的看门狗负责。
         pid="$(find_backend_pid)"; [ -n "$pid" ] && kill "$pid" 2>/dev/null
-        pid="$(find_worker_pid)";  [ -n "$pid" ] && kill "$pid" 2>/dev/null
+        if manages_worker; then
+            wpid="$(find_worker_pid)"; [ -n "$wpid" ] && kill "$wpid" 2>/dev/null
+        fi
     fi
-    sleep 1
+    wait_stopped "$pid"
+    wait_stopped "$wpid"
     exit 0
 }
 trap shutdown TERM INT

@@ -4,20 +4,16 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
-  Copy,
-  Eye,
   KeyRound,
   Loader2,
   Radar,
   RefreshCw,
   Save,
-  Share2,
   ShieldCheck,
   TrendingUp,
   Zap,
 } from 'lucide-vue-next';
 import SettingsSection from '../../../components/admin/page-parts/SettingsSection.vue';
-import BaseDialog from '../../../components/base/BaseDialog.vue';
 import BaseEmpty from '../../../components/base/BaseEmpty.vue';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
 import { editionState } from '../../../config/edition';
@@ -29,39 +25,29 @@ const {
   brokerAttribution,
   channelOf,
   config,
-  copyPlazaUrl,
-  copyStrategyCloneData,
   healthAllOk,
   healthUnknownTotal,
   isUnifiedLive,
   keys,
   loadMx,
-  loadingPlazaPreview,
   mxHealthChips,
   okxCredViewLive,
   okxEnvText,
   okxLinked,
   openExternal,
-  openPlazaPreview,
   orderMode,
-  plazaPreviewData,
-  plazaPublicUrl,
-  plazaSettings,
   probeVenue,
   probingVenue,
   requestUnifiedEnvSwitch,
   saveBrokerAttribution,
   saveEnvironment,
   saveOrderMode,
-  savePlazaSettings,
   savingBrokerAttribution,
   savingOkx,
   savingOrderMode,
-  savingPlaza,
   savingScaleOut,
   savingUnifiedEnv,
   scaleOutEnabled,
-  showPlazaPreview,
   toggleScaleOut,
   venueLatencies,
 } = useSecurityCtx();
@@ -387,181 +373,6 @@ const {
       </div>
     </SettingsSection>
 
-    <!-- Strategy Plaza Sharing -->
-    <SettingsSection :title="t('admin.security.plazaShareTitle')" :icon="Share2">
-      <template #actions>
-        <span class="badge mono" :class="!isUnifiedLive ? 'badge-warn' : plazaSettings.enabled ? 'badge-accent' : ''">
-          {{ !isUnifiedLive ? t('admin.security.plazaDemoLocked') : plazaSettings.enabled ? t('admin.security.plazaActive') : t('admin.security.plazaOff') }}
-        </span>
-      </template>
-
-      <div class="sc-group">
-        <p v-if="!isUnifiedLive" class="sv-warn-line">
-          <AlertTriangle :size="14" class="shrink-0" />
-          <span>{{ t('admin.security.plazaLiveOnlyAlert') }}</span>
-        </p>
-
-        <div class="wb-toggle-row">
-          <div class="wb-setting-meta">
-            <span class="wb-setting-title">{{ t('admin.security.plazaEnableLabel') }}</span>
-            <p class="wb-setting-desc">{{ t('admin.security.plazaShareDesc') }}</p>
-          </div>
-          <BaseSwitch
-            v-model="plazaSettings.enabled"
-            :disabled="!isUnifiedLive || savingPlaza"
-            :label="t('admin.security.plazaEnableLabel')"
-          />
-        </div>
-
-        <div class="wb-grid-2">
-          <label class="sv-col">
-            <span class="form-label">{{ t('admin.security.plazaNicknameLabel') }}</span>
-            <input
-              v-model="plazaSettings.nickname"
-              type="text"
-              class="field"
-              maxlength="40"
-              :disabled="!isUnifiedLive || savingPlaza"
-              :placeholder="t('admin.security.plazaNicknamePlaceholder')"
-            />
-          </label>
-
-          <div class="sv-col">
-            <span class="form-label">{{ t('admin.security.plazaApiUrlLabel') }}</span>
-            <div class="sv-url-row">
-              <input
-                type="text"
-                readonly
-                class="field mono"
-                :aria-label="t('admin.security.plazaApiUrlLabel')"
-                :value="plazaPublicUrl"
-              />
-              <button
-                type="button"
-                class="btn btn-quiet btn-sm shrink-0"
-                :disabled="!plazaSettings.enabled || !isUnifiedLive"
-                @click="copyPlazaUrl"
-              >
-                <Copy :size="13" />
-                <span>{{ t('admin.security.plazaCopyUrl') }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="sv-privacy">
-          <span class="form-label">{{ t('admin.security.plazaPrivacyCustom') }}</span>
-          <div class="wb-grid-2">
-            <label class="sv-chk-item">
-              <input type="checkbox" class="sv-chk-box" v-model="plazaSettings.show_performance" :disabled="!isUnifiedLive || savingPlaza" />
-              <span>{{ t('admin.security.plazaShowPerf') }}</span>
-            </label>
-            <label class="sv-chk-item">
-              <input type="checkbox" class="sv-chk-box" v-model="plazaSettings.show_balance" :disabled="!isUnifiedLive || savingPlaza" />
-              <span>{{ t('admin.security.plazaShowBalance') }}</span>
-            </label>
-            <label class="sv-chk-item">
-              <input type="checkbox" class="sv-chk-box" v-model="plazaSettings.show_model" :disabled="!isUnifiedLive || savingPlaza" />
-              <span>{{ t('admin.security.plazaShowModel') }}</span>
-            </label>
-            <label class="sv-chk-item">
-              <input type="checkbox" class="sv-chk-box" v-model="plazaSettings.show_strategy_params" :disabled="!isUnifiedLive || savingPlaza" />
-              <span>{{ t('admin.security.plazaShowParams') }}</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="wb-toolbar">
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm"
-            :disabled="!isUnifiedLive || !plazaSettings.enabled"
-            @click="openPlazaPreview"
-          >
-            <Eye :size="13" />
-            <span>{{ t('admin.security.plazaPreviewCard') }}</span>
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-primary btn-sm"
-            :disabled="!isUnifiedLive || savingPlaza"
-            @click="savePlazaSettings"
-          >
-            <Loader2 v-if="savingPlaza" :size="13" class="animate-spin shrink-0" />
-            <Save v-else :size="13" />
-            <span>{{ savingPlaza ? t('admin.security.saving') : t('admin.security.plazaSaveSettings') }}</span>
-          </button>
-        </div>
-      </div>
-    </SettingsSection>
-
-    <!-- Plaza Card Preview Dialog -->
-    <BaseDialog
-      :open="showPlazaPreview"
-      :title="t('admin.security.plazaPreviewTitle')"
-      size="md"
-      @close="showPlazaPreview = false"
-    >
-      <div v-if="loadingPlazaPreview" class="sv-preview-load">
-        <Loader2 :size="24" class="animate-spin shrink-0" />
-      </div>
-      <div v-else-if="plazaPreviewData" class="sv-preview-box">
-        <div class="wb-toolbar">
-          <div class="sv-title-pack">
-            <strong>{{ plazaPreviewData.node_info?.nickname || plazaSettings.nickname }}</strong>
-            <span class="badge badge-accent">{{ t('admin.security.plazaVerifiedBadge') }}</span>
-          </div>
-          <span class="sv-dim mono">{{ plazaPreviewData.node_info?.system_version }}</span>
-        </div>
-
-        <div v-if="plazaPreviewData.performance?.visible" class="sv-perf-grid">
-          <div class="sv-perf-cell">
-            <span class="form-label">{{ t('admin.security.plazaRoi') }}</span>
-            <strong class="sv-perf-val is-up mono">
-              {{ plazaPreviewData.performance?.total_roi_pct >= 0 ? '+' : '' }}{{ plazaPreviewData.performance?.total_roi_pct }}%
-            </strong>
-          </div>
-          <div class="sv-perf-cell">
-            <span class="form-label">{{ t('admin.security.plazaWinRate') }}</span>
-            <strong class="sv-perf-val mono">{{ plazaPreviewData.performance?.win_rate_pct }}%</strong>
-          </div>
-          <div class="sv-perf-cell">
-            <span class="form-label">{{ t('admin.security.plazaTotalTrades') }}</span>
-            <strong class="sv-perf-val mono">
-              {{ plazaPreviewData.performance?.all_trades }} {{ t('admin.security.plazaTradeUnit') }}
-            </strong>
-          </div>
-        </div>
-
-        <div v-if="plazaPreviewData.model_specs?.visible" class="sv-dim">
-          <span>{{ t('admin.security.plazaDriverModel') }}: </span>
-          <strong class="mono">{{ plazaPreviewData.model_specs?.primary_model }}</strong>
-          <span> ({{ plazaPreviewData.model_specs?.reasoning_effort }})</span>
-        </div>
-
-        <div v-if="plazaPreviewData.risk_settings?.visible" class="sv-dim">
-          <span>{{ t('admin.security.plazaRiskConfig') }}: </span>
-          <span class="mono">
-            {{ t('admin.security.plazaRiskSummary', undefined, {
-              min: plazaPreviewData.risk_settings?.min_leverage,
-              max: plazaPreviewData.risk_settings?.max_leverage,
-              pct: (Number(plazaPreviewData.risk_settings?.max_margin_equity_ratio || 0.35) * 100).toFixed(0),
-            }) }}
-          </span>
-        </div>
-
-        <div class="wb-toolbar">
-          <button type="button" class="btn btn-quiet btn-sm" @click="copyStrategyCloneData">
-            <Copy :size="13" />
-            <span>{{ t('admin.security.plazaTestCopy') }}</span>
-          </button>
-          <button type="button" class="btn btn-primary btn-sm" @click="showPlazaPreview = false">
-            {{ t('admin.security.plazaPreviewClose') }}
-          </button>
-        </div>
-      </div>
-    </BaseDialog>
   </div>
 </template>
 
@@ -769,86 +580,6 @@ const {
   color: var(--ds-color-text-secondary);
 }
 .sc-health-ms {
-  color: var(--ds-color-text-description);
-}
-.sv-warn-line {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  margin: 0;
-  padding: var(--ds-space-3);
-  border-radius: var(--r-ctl);
-  background-color: var(--warn-bg);
-  color: var(--warn);
-  font-size: var(--text-base);
-}
-.sv-col {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
-.sv-url-row {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-}
-.sv-privacy {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-2);
-  padding-top: var(--ds-space-3);
-  border-top: 1px solid var(--ds-color-border-subtle);
-}
-.sv-chk-item {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  cursor: pointer;
-  font-size: var(--text-base);
-  color: var(--ds-color-text-secondary);
-}
-.sv-chk-box:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.sv-preview-load {
-  padding: var(--ds-space-8);
-  display: flex;
-  justify-content: center;
-}
-.sv-preview-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-4);
-}
-.sv-title-pack {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-}
-.sv-perf-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--ds-space-3);
-  padding: var(--ds-space-3) 0;
-  border-top: 1px solid var(--ds-color-border-subtle);
-  border-bottom: 1px solid var(--ds-color-border-subtle);
-  text-align: center;
-}
-.sv-perf-cell {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-}
-.sv-perf-val {
-  font-size: var(--text-lg);
-  color: var(--ds-color-text-primary);
-}
-.sv-perf-val.is-up {
-  color: var(--up);
-}
-.sv-dim {
-  font-size: var(--text-xs);
   color: var(--ds-color-text-description);
 }
 .seg-compact {

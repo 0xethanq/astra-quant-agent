@@ -15,6 +15,7 @@ const props = defineProps<{
   open: boolean;
   isSuperadmin: boolean;
   initialUrl?: string;
+  initialJson?: string;
 }>();
 
 const emit = defineEmits<{
@@ -86,6 +87,18 @@ watch(
 
 const canImport = computed(
   () => Boolean(props.isSuperadmin && report.value?.ok && !inspecting.value && !importing.value),
+);
+
+watch(
+  [() => props.open, () => props.initialJson],
+  ([isOpen, jsonText]) => {
+    if (isOpen && jsonText && !props.initialUrl) {
+      rawText.value = jsonText;
+      origin.value = 'paste';
+      void inspect();
+    }
+  },
+  { immediate: true },
 );
 
 async function inspectExample(slug: string) {
@@ -398,15 +411,15 @@ async function confirmImport() {
             <span>{{ t('admin.strategy.hubImportOptLocalize') }}</span>
           </label>
           <label v-if="report.kind === 'strategy' && report.summary?.has_embedded_prompt" class="hub-check">
-            <input v-model="importEmbeddedPrompt" type="checkbox" />
+            <input v-model="importEmbeddedPrompt" @change="inspect" type="checkbox" />
             <span>{{ t('admin.strategy.hubImportOptPrompt') }}</span>
           </label>
           <label v-if="report.kind === 'strategy' && report.summary?.has_embedded_council" class="hub-check">
-            <input v-model="importEmbeddedCouncil" type="checkbox" />
+            <input v-model="importEmbeddedCouncil" @change="inspect" type="checkbox" />
             <span>{{ t('admin.strategy.hubImportOptCouncil') }}</span>
           </label>
           <label v-if="report.kind === 'strategy' && report.risk_diff.length" class="hub-check">
-            <input v-model="applyAdvisoryRisk" type="checkbox" />
+            <input v-model="applyAdvisoryRisk" @change="inspect" type="checkbox" />
             <span>{{ t('admin.strategy.hubImportOptApplyRisk') }}</span>
           </label>
         </div>

@@ -60,8 +60,8 @@ export function useModalFocus(
   }
 
   function onKeydown(e: KeyboardEvent) {
+    if (stack[stack.length - 1] !== token) return;
     if (e.key === 'Escape') {
-      if (stack[stack.length - 1] !== token) return;
       e.stopPropagation();
       onClose();
       return;
@@ -135,8 +135,9 @@ export function useModalFocus(
     if (open) {
       lastFocused = document.activeElement;
       applyScrollLock();
-      await nextTick();
       attach();
+      await nextTick();
+      if (!token || stack[stack.length - 1] !== token) return;
       (initialFocus?.() || panel.value)?.focus?.();
       return;
     }

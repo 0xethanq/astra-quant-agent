@@ -214,3 +214,150 @@ class TestHeartbeatWriter:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-q"])
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="requires Linux /proc")
+def test_two_workers_cannot_substitute_for_each_other(tmp_path):
+    """A recent heartbeat from a dead instance must not borrow a sibling's PID."""
+    import contextlib
+    import os
+    import selectors
+
+    package = tmp_path / "astra_gateway"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    (package / "worker.py").write_text(
+        "import fcntl,sys\n"
+        "with open('.astra_gateway.lock','w') as lock:\n"
+        " fcntl.flock(lock,fcntl.LOCK_EX)\n"
+        " sys.stdout.write('ready\\n')\n"
+        " sys.stdout.flush()\n"
+        " sys.stdin.read()\n", encoding="utf-8",
+    )
+    with contextlib.ExitStack() as stack:
+        workers = []
+        for name in ("first", "second"):
+            folder = tmp_path / name
+            folder.mkdir()
+            hb = folder / ".astra_gateway_heartbeat"
+            hb.write_text(str(int(time.time())), encoding="utf-8")
+            child = stack.enter_context(subprocess.Popen(
+                [PY, "-m", "astra_gateway.worker"], cwd=folder,
+                env={**os.environ, "PYTHONPATH": str(tmp_path)},
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            ))
+            stack.callback(child.kill)
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout,selectors.EVENT_READ)
+                assert selector.select(timeout=5)
+                assert child.stdout.readline() == b"ready\n"
+            workers.append((hb,child))
+        for hb,child in workers:
+            assert gl.find_worker_pid(heartbeat=hb) == child.pid
+            probe = subprocess.run([PY, SCRIPT, "--heartbeat", str(hb), "--pid-only"],
+                                   capture_output=True, text=True, timeout=10, check=True)
+            assert probe.stdout.strip() == str(child.pid)
+        first, second = workers
+        first[1].terminate()
+        first[1].wait(timeout=5)
+        assert gl.evaluate(heartbeat=first[0])[0] == gl.EXIT_NO_PROCESS
+        assert gl.evaluate(heartbeat=second[0])[0] == gl.EXIT_HEALTHY
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="requires Linux /proc")
+def test_concurrent_gateway_watchdogs_cold_start_and_stop_independently(tmp_path):
+    """Cold start without pre-existing logs/ and isolate stop across 3 co-hosted instances."""
+    import contextlib
+    import os
+    import shutil
+
+    stub_pkg = tmp_path / "stub_pkg" / "astra_gateway"
+    stub_pkg.mkdir(parents=True)
+    (stub_pkg / "__init__.py").touch()
+    (stub_pkg / "worker.py").write_text(
+        "import fcntl, os, pathlib, signal, time\n"
+        "running = True\n"
+        "def _stop(*_):\n"
+        "    global running\n"
+        "    running = False\n"
+        "signal.signal(signal.SIGTERM, _stop)\n"
+        "signal.signal(signal.SIGINT, _stop)\n"
+        "data = pathlib.Path(os.environ.get('ASTRA_DATA_DIR') or 'data')\n"
+        "data.mkdir(parents=True, exist_ok=True)\n"
+        "with (data / '.astra_gateway.lock').open('w') as lock:\n"
+        "    fcntl.flock(lock, fcntl.LOCK_EX)\n"
+        "    hb = data / '.astra_gateway_heartbeat'\n"
+        "    while running:\n"
+        "        hb.write_text(str(int(time.time())), encoding='utf-8')\n"
+        "        time.sleep(0.1)\n",
+        encoding="utf-8",
+    )
+
+    watchdog_src = ROOT / "scripts" / "astra_watchdog.sh"
+    liveness_src = ROOT / "scripts" / "gateway_liveness.py"
+
+    with contextlib.ExitStack() as stack:
+        instances = []
+        for idx in range(3):
+            inst = tmp_path / f"inst-{idx}"
+            scripts_dir = inst / "scripts"
+            scripts_dir.mkdir(parents=True)
+            shutil.copy2(watchdog_src, scripts_dir / "astra_watchdog.sh")
+            shutil.copy2(liveness_src, scripts_dir / "gateway_liveness.py")
+            venv_bin = inst / ".venv" / "bin"
+            venv_bin.mkdir(parents=True)
+            (venv_bin / "python3").symlink_to(PY)
+
+            # Intentionally omit logs/ and data/ to verify cold-start directory creation.
+            env = {
+                **os.environ,
+                "PYTHONPATH": f"{stub_pkg.parent}{os.pathsep}{ROOT}",
+                "ASTRA_DATA_DIR": "",
+            }
+            hb = inst / "data" / ".astra_gateway_heartbeat"
+            dog = subprocess.Popen(
+                ["bash", str(scripts_dir / "astra_watchdog.sh"), "gateway"],
+                cwd=inst,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+
+            def _cleanup(proc=dog):
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, 9)
+
+            stack.callback(_cleanup)
+            instances.append((inst, env, hb, dog))
+
+        def probe_pid(inst_dir: Path, inst_env: dict[str, str]) -> str:
+            res = subprocess.run(
+                [PY, str(inst_dir / "scripts" / "gateway_liveness.py"), "--pid-only"],
+                cwd=inst_dir,
+                env=inst_env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            return res.stdout.strip() if res.returncode == 0 else ""
+
+        deadline = time.monotonic() + 10.0
+        pids = ["", "", ""]
+        while time.monotonic() < deadline:
+            pids = [probe_pid(inst, env) for inst, env, _, _ in instances]
+            if all(p.isdigit() for p in pids):
+                break
+            for _, _, _, dog in instances:
+                assert dog.poll() is None, f"watchdog exited early: {dog.returncode}"
+            time.sleep(0.1)
+
+        assert len(set(pids)) == 3 and all(p.isdigit() for p in pids), f"expected 3 distinct worker PIDs, got {pids}"
+        for inst, _, _, _ in instances:
+            assert (inst / "logs" / "astra_watchdog.log").is_file()
+
+        for idx, (_, _, _, dog) in enumerate(instances):
+            dog.terminate()
+            dog.wait(timeout=10)
+            after = [probe_pid(inst, env) for inst, env, _, _ in instances]
+            assert after == [""] * (idx + 1) + pids[idx + 1 :], f"after stopping {idx}: {after} vs {pids}"

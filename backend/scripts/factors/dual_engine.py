@@ -127,6 +127,85 @@ def _calc_wilder_rsi(closes: Sequence[float], period: int = 14) -> Optional[floa
     return 100.0 - (100.0 / (1.0 + rs))
 
 
+def _calc_wilder_adx(
+    highs: Sequence[float],
+    lows: Sequence[float],
+    closes: Sequence[float],
+    period: int = 14,
+) -> Optional[float]:
+    n = len(closes)
+    if n < period * 2 + 1:
+        return None
+    trs: List[float] = []
+    plus_dm: List[float] = []
+    minus_dm: List[float] = []
+    for i in range(1, n):
+        up = highs[i] - highs[i - 1]
+        down = lows[i - 1] - lows[i]
+        plus_dm.append(up if (up > down and up > 0) else 0.0)
+        minus_dm.append(down if (down > up and down > 0) else 0.0)
+        trs.append(max(
+            highs[i] - lows[i],
+            abs(highs[i] - closes[i - 1]),
+            abs(lows[i] - closes[i - 1]),
+        ))
+    atr = sum(trs[:period])
+    p_dm = sum(plus_dm[:period])
+    m_dm = sum(minus_dm[:period])
+    dx_list: List[float] = []
+    for i in range(period, len(trs)):
+        if i > period:
+            atr = atr - (atr / period) + trs[i]
+            p_dm = p_dm - (p_dm / period) + plus_dm[i]
+            m_dm = m_dm - (m_dm / period) + minus_dm[i]
+        if atr <= 1e-12:
+            continue
+        p_di = 100.0 * (p_dm / atr)
+        m_di = 100.0 * (m_dm / atr)
+        denom = p_di + m_di
+        dx_list.append(100.0 * abs(p_di - m_di) / denom if denom > 1e-12 else 0.0)
+    if len(dx_list) < period:
+        return None
+    adx = sum(dx_list[:period]) / period
+    for dx in dx_list[period:]:
+        adx = (adx * (period - 1) + dx) / period
+    return adx
+
+
+def _calc_bb_width_pct(closes: Sequence[float], period: int = 20) -> Optional[float]:
+    if len(closes) < period:
+        return None
+    win = closes[-period:]
+    mid = sum(win) / period
+    if mid <= 1e-12:
+        return None
+    var = sum((x - mid) ** 2 for x in win) / period
+    std = math.sqrt(max(0.0, var))
+    return (4.0 * std / mid) * 100.0
+
+
+def _parse_volumes_newest_first(
+    raw_candles: Sequence[Sequence[Any]],
+    *,
+    exclude_live_bar: bool = True,
+) -> List[float]:
+    rows = [r for r in (raw_candles or ()) if isinstance(r, (list, tuple)) and len(r) >= 6]
+    if not rows:
+        return []
+    is_newest_first = True
+    if len(rows) >= 2:
+        t0, t1 = _sf(rows[0][0], -1.0), _sf(rows[-1][0], -1.0)
+        if t0 > 0 and t1 > 0 and t0 < t1:
+            is_newest_first = False
+    if not is_newest_first:
+        rows = list(reversed(rows))
+    if exclude_live_bar and len(rows) >= 2:
+        newest = rows[0]
+        if len(newest) <= 8 or str(newest[8]) == "0":
+            rows = rows[1:]
+    return [max(0.0, _sf(r[5])) for r in reversed(rows)]
+
+
 def _canonical_base(raw: Any) -> str:
     try:
         from astra_backend.editions import canonical_usdt_base
@@ -210,6 +289,10 @@ def compute_4h_features(
         "ret_14d_pct": None,
         "donchian_high_60_4h": None,
         "donchian_low_60_4h": None,
+        "adx_4h": None,
+        "bb_width_4h_pct": None,
+        "vol_ratio_4h": None,
+        "ema_spread_4h_pct": None,
         "tp_resistance_4h": [],
         "tp_support_4h": [],
         "trend_guard_4h": None,
@@ -218,6 +301,9 @@ def compute_4h_features(
         return empty
 
     _opens, highs, lows, closes = _parse_ohcl_newest_first(
+        raw_candles_newest_first, exclude_live_bar=exclude_live_bar
+    )
+    vols = _parse_volumes_newest_first(
         raw_candles_newest_first, exclude_live_bar=exclude_live_bar
     )
     n = len(closes)
@@ -229,6 +315,16 @@ def compute_4h_features(
     rsi_4h = _calc_wilder_rsi(closes, period=14)
     ema21_4h = _calc_ema(closes, 21)
     ema55_4h = _calc_ema(closes, 55)
+    adx_4h = _calc_wilder_adx(highs, lows, closes, period=14)
+    bb_width_4h_pct = _calc_bb_width_pct(closes, period=20)
+    vol_ratio_4h: Optional[float] = None
+    if len(vols) >= 21:
+        prior_avg_vol = sum(vols[-21:-1]) / 20.0
+        if prior_avg_vol > 0:
+            vol_ratio_4h = vols[-1] / prior_avg_vol
+    ema_spread_4h_pct: Optional[float] = None
+    if ema21_4h is not None and ema55_4h is not None and ema55_4h > 0:
+        ema_spread_4h_pct = ((ema21_4h - ema55_4h) / ema55_4h) * 100.0
 
     ret_3d_pct: Optional[float] = None
     if n >= S5_PULLBACK_3D_BARS + 1 and closes[-(S5_PULLBACK_3D_BARS + 1)] > 0:
@@ -277,6 +373,10 @@ def compute_4h_features(
         "ret_14d_pct": round(ret_14d_pct, 3) if ret_14d_pct is not None else None,
         "donchian_high_60_4h": round(donchian_high, 8) if donchian_high is not None else None,
         "donchian_low_60_4h": round(donchian_low, 8) if donchian_low is not None else None,
+        "adx_4h": round(adx_4h, 2) if adx_4h is not None else None,
+        "bb_width_4h_pct": round(bb_width_4h_pct, 3) if bb_width_4h_pct is not None else None,
+        "vol_ratio_4h": round(vol_ratio_4h, 3) if vol_ratio_4h is not None else None,
+        "ema_spread_4h_pct": round(ema_spread_4h_pct, 3) if ema_spread_4h_pct is not None else None,
     }
 
 
@@ -311,6 +411,10 @@ def _extract_features_from_package(pkg: Dict[str, Any]) -> Dict[str, Any]:
         "donchian_low_60_4h": _opt_float(
             f4.get("donchian_low_60_4h") or pkg.get("donchian_low_60_4h") or tm.get("donchian_low_60_4h")
         ),
+        "adx_4h": _opt_float(f4.get("adx_4h") or pkg.get("adx_4h") or tm.get("adx_4h")),
+        "bb_width_4h_pct": _opt_float(f4.get("bb_width_4h_pct") or pkg.get("bb_width_4h_pct") or vc.get("bb_width_4h_pct")),
+        "vol_ratio_4h": _opt_float(f4.get("vol_ratio_4h") or pkg.get("vol_ratio_4h")),
+        "ema_spread_4h_pct": _opt_float(f4.get("ema_spread_4h_pct") or pkg.get("ema_spread_4h_pct")),
     }
     for key in ("tp_resistance_4h", "tp_support_4h", "trend_guard_4h"):
         merged[key] = next((source[key] for source in (f4, pkg, tm) if source.get(key) is not None), None)
@@ -345,8 +449,13 @@ def _trend_entry_guard(features, *, price, close, atr, action, setup, breakout):
     is_long = action == "BUY_LONG"
     direction = 1 if is_long else -1
     in_range = efficiency < _GUARD_RANGE_EFFICIENCY
+    vol_ratio = _opt_float(features.get("vol_ratio_4h"))
     if setup == SETUP_S4_BREAKOUT:
-        boundary = breakout + direction * (_GUARD_RANGE_BREAKOUT_ATR * atr if in_range else 0.0)
+        if in_range and vol_ratio is not None and vol_ratio >= 1.35:
+            breakout_pad = 0.1 * atr
+        else:
+            breakout_pad = _GUARD_RANGE_BREAKOUT_ATR * atr if in_range else 0.0
+        boundary = breakout + direction * breakout_pad
         if direction * (close - boundary) <= 0:
             return None, "weak_range_breakout", "行情保护：震荡箱体的突破幅度不足"
         reason = "breakout_failed", "行情保护：现价已失守 4H 突破确认线"
@@ -442,6 +551,10 @@ def evaluate_dual_engine_signal(
     summary = ""
     evidence = ""
 
+    adx_4h = _opt_float(features.get("adx_4h"))
+    vol_ratio_4h = _opt_float(features.get("vol_ratio_4h"))
+    atr_4h_pct = _opt_float(features.get("atr_4h_pct"))
+
     # 引擎 A: S4 Donchian-60 突破 + 14D TSMOM
     if close_4h > dc_hi and ret_14d > S4_MOM_MIN_PCT:
         action = "BUY_LONG"
@@ -449,6 +562,11 @@ def evaluate_dual_engine_signal(
         sl_mult = S4_SL_ATR_MULT
         trail_mult = S4_TRAIL_ATR_MULT
         conf = S4_BASE_CONFIDENCE
+        if adx_4h is not None:
+            if adx_4h >= 22.0 and (vol_ratio_4h is None or vol_ratio_4h >= 1.2):
+                conf = min(90.0, conf + 3.0)
+            elif adx_4h < 15.0:
+                conf = max(72.0, conf - 4.0)
         summary = f"4H收盘突破60柱新高({close_4h:g}>{dc_hi:g})且14D动量{ret_14d:+.1f}%"
         evidence = (
             f"S4突破做多: 4H收盘={close_4h:g}, Donchian60高={dc_hi:g}, "
@@ -460,6 +578,11 @@ def evaluate_dual_engine_signal(
         sl_mult = S4_SL_ATR_MULT
         trail_mult = S4_TRAIL_ATR_MULT
         conf = S4_BASE_CONFIDENCE
+        if adx_4h is not None:
+            if adx_4h >= 22.0 and (vol_ratio_4h is None or vol_ratio_4h >= 1.2):
+                conf = min(90.0, conf + 3.0)
+            elif adx_4h < 15.0:
+                conf = max(72.0, conf - 4.0)
         summary = f"4H收盘跌破60柱新低({close_4h:g}<{dc_lo:g})且14D动量{ret_14d:+.1f}%"
         evidence = (
             f"S4破位做空: 4H收盘={close_4h:g}, Donchian60低={dc_lo:g}, "
@@ -480,6 +603,8 @@ def evaluate_dual_engine_signal(
             and rsi_4h >= S5_RSI_SHORT_MIN
             and ret_3d > S5_PULLBACK_3D_PCT
         )
+        if (s5_long or s5_short) and atr_4h_pct is not None and atr_4h_pct >= 6.0:
+            return _wait(f"S5b 波动率过高暂停回撤承接 (ATR4H%={atr_4h_pct:.2f}% >= 6.0%)")
         if s5_long:
             if btc_14d is not None and btc_14d <= -S5_BTC_MACRO_GUARD_PCT:
                 return _wait(f"S5b 多头回撤受 BTC 14D 宏观滤网拦截 (BTC_14D={btc_14d:+.1f}% <= -5%)")
@@ -487,7 +612,7 @@ def evaluate_dual_engine_signal(
             setup_type = SETUP_S5_PULLBACK
             sl_mult = S5_SL_ATR_MULT
             trail_mult = S5_TRAIL_ATR_MULT
-            conf = S5_BASE_CONFIDENCE
+            conf = S5_BASE_CONFIDENCE + (2.0 if adx_4h is not None and adx_4h >= 22.0 else 0.0)
             summary = f"14D多头趋势({ret_14d:+.1f}%)中3D回踩({ret_3d:+.1f}%)+RSI4H={rsi_4h:.1f}"
             evidence = (
                 f"S5b顺势低吸: 14D={ret_14d:+.2f}%, 3D={ret_3d:+.2f}%, RSI4H={rsi_4h:.1f}, "
@@ -500,7 +625,7 @@ def evaluate_dual_engine_signal(
             setup_type = SETUP_S5_PULLBACK
             sl_mult = S5_SL_ATR_MULT
             trail_mult = S5_TRAIL_ATR_MULT
-            conf = S5_BASE_CONFIDENCE
+            conf = S5_BASE_CONFIDENCE + (2.0 if adx_4h is not None and adx_4h >= 22.0 else 0.0)
             summary = f"14D空头趋势({ret_14d:+.1f}%)中3D反抽({ret_3d:+.1f}%)+RSI4H={rsi_4h:.1f}"
             evidence = (
                 f"S5b顺势高空: 14D={ret_14d:+.2f}%, 3D={ret_3d:+.2f}%, RSI4H={rsi_4h:.1f}, "

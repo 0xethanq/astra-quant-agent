@@ -192,6 +192,7 @@ def effective_playbook_policy(
     *,
     root: Optional[Path] = None,
     dynamic_weights: Optional[Mapping[str, float]] = None,
+    allow_dynamic_scorecards: bool = True,
 ) -> Dict[str, Dict[str, Any]]:
     """Resolve effective per-playbook execution mode and risk multiplier for runtime/replay."""
     reg = load_playbook_registry(root=root)["playbooks"]
@@ -207,7 +208,7 @@ def effective_playbook_policy(
                 dyn_map[str(k)] = max(0.5, min(1.5, float(v)))
             except (TypeError, ValueError) as exc:
                 _logger.debug("Ignored invalid dynamic weight for %s: %s", k, exc)
-    elif dyn_enabled:
+    elif dyn_enabled and allow_dynamic_scorecards:
         try:
             cards = compute_playbook_scorecards(root=root).get("playbooks") or []
             for c in cards:

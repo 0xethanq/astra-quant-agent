@@ -127,20 +127,23 @@ watchPostEffect(() => {
 </script>
 
 <template>
-  <div class="w-full">
+  <div class="w-full desk-page">
     <!-- 无边框舒展页头 -->
-    <div class="mb-6 flex items-center justify-between gap-3">
+    <div class="desk-heading flex items-center justify-between gap-3">
       <div class="flex items-baseline gap-3 flex-wrap">
-        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
+        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
           {{ t('dash.evolution.title') }}
         </h1>
+        <span v-if="statusMeta.label !== '--'" class="text-xs font-medium" :class="statusMeta.textCls">
+          <span class="sr-only">{{ t('dash.evolution.hud.status') }}</span>
+          {{ statusMeta.label }}
+        </span>
         <ShareLink />
       </div>
     </div>
 
     <DataGate>
-      <!-- 开放式无边框 6 指标 HUD（保留 BaseStat delta-tone 契约） -->
-      <div class="mb-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-8 gap-y-4">
+      <div class="mb-6 grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-4">
         <BaseStat
           :bare="true"
           :label="t('dash.evolution.hud.at')"
@@ -164,20 +167,14 @@ watchPostEffect(() => {
           :delta-tone="(review.profit_factor ?? 0) >= 1 ? 'up' : 'down'"
           :hint="t('dash.ledger.summary.tipPf')"
         />
-        <div class="py-1 flex flex-col justify-center">
-          <span class="text-4xs font-mono text-[var(--ink-3)] font-semibold uppercase tracking-wider">{{ t('dash.evolution.hud.status') }}</span>
-          <span class="text-lg font-mono font-semibold mt-1" :class="statusMeta.textCls">
-            {{ statusMeta.label }}
-          </span>
-        </div>
       </div>
 
       <!-- 双列色调卡片排布：左 7 诊断与证据 / 右 5 黄金心法与记忆 -->
-      <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         <!-- 左列 (7) -->
         <div class="xl:col-span-7 space-y-6">
           <!-- 诊断归因流 -->
-          <section class="dsh-card p-6 space-y-3">
+          <section class="dsh-card p-4 sm:p-5 space-y-3">
             <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.insights.title') }}
             </h2>
@@ -199,7 +196,7 @@ watchPostEffect(() => {
           </section>
 
           <!-- 自进化行动项 -->
-          <section v-if="actions.length" class="dsh-card p-6 space-y-3">
+          <section v-if="actions.length" class="dsh-card p-4 sm:p-5 space-y-3">
             <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.actions.title') }}
             </h2>
@@ -217,7 +214,7 @@ watchPostEffect(() => {
           </section>
 
           <!-- 证据链健康度 -->
-          <section v-if="hasEvidenceChain" id="evidence" class="dsh-card p-6 space-y-4">
+          <section v-if="hasEvidenceChain" id="evidence" class="dsh-card p-4 sm:p-5 space-y-4">
             <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.evidenceChainTitle') }}
             </h2>
@@ -245,7 +242,7 @@ watchPostEffect(() => {
           </section>
 
           <!-- 确定性数理快照审计 -->
-          <section v-if="snapAudit" class="dsh-card p-6 space-y-3">
+          <section v-if="snapAudit" class="dsh-card p-4 sm:p-5 space-y-3">
             <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.snapshotAuditTitle') }}
             </h2>
@@ -261,7 +258,7 @@ watchPostEffect(() => {
         <!-- 右列 (5) -->
         <div class="xl:col-span-5 space-y-6">
           <!-- 黄金心法库 -->
-          <section class="dsh-card p-6 space-y-3">
+          <section class="dsh-card p-4 sm:p-5 space-y-3">
             <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
               {{ t('dash.evolution.memory.title') }}
             </h2>

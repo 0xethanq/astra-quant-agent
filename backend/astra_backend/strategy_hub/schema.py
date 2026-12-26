@@ -137,6 +137,46 @@ BUILTIN_FEATURE_CATALOG: tuple[dict[str, Any], ...] = (
         "desc_zh": "大盘基准 BTC 14 日涨跌幅（%），用于山寨币顺势/逆势宏观滤网。",
         "desc_en": "Benchmark BTC 14-day return percentage used as macro market filter.",
     },
+    {
+        "id": "adx_4h",
+        "category": "trend",
+        "timeframe": "4h",
+        "unit": "index_0_100",
+        "label_zh": "4H ADX(14) 趋势强度",
+        "label_en": "4H ADX(14) Trend Strength",
+        "desc_zh": "14 周期 Wilder 平均趋向指数（0-100），用于区分单边趋势（≥20）与震荡箱体。",
+        "desc_en": "14-period Wilder Average Directional Index (0-100) for trend vs. range regime filtering.",
+    },
+    {
+        "id": "bb_width_4h_pct",
+        "category": "volatility",
+        "timeframe": "4h",
+        "unit": "pct",
+        "label_zh": "4H 布林带宽度 (%)",
+        "label_en": "4H Bollinger Band Width (%)",
+        "desc_zh": "20 周期 2σ 布林带上下轨宽度占中轨百分比，用于识别波动率挤压蓄势状态。",
+        "desc_en": "20-period 2-sigma Bollinger bandwidth percentage for volatility squeeze detection.",
+    },
+    {
+        "id": "vol_ratio_4h",
+        "category": "volume",
+        "timeframe": "4h",
+        "unit": "ratio",
+        "label_zh": "4H 成交量比",
+        "label_en": "4H Volume Ratio",
+        "desc_zh": "最近闭合 4H 柱成交量与前 20 根均量比值，用于确认放量突破与拒绝无量假突破。",
+        "desc_en": "Ratio of last closed 4H bar volume to prior 20-bar average volume.",
+    },
+    {
+        "id": "ema_spread_4h_pct",
+        "category": "trend",
+        "timeframe": "4h",
+        "unit": "pct",
+        "label_zh": "4H EMA21/55 乖离度 (%)",
+        "label_en": "4H EMA21/55 Spread (%)",
+        "desc_zh": "4H EMA21 相对 EMA55 的百分比差值，量化多空均线排列的张口强度。",
+        "desc_en": "Percentage spread between closed 4H EMA21 and EMA55.",
+    },
 )
 
 
@@ -268,7 +308,7 @@ class PromptPayload(BaseModel):
 
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=500)
-    editor_mode: Literal["simple", "advanced"] = "advanced"
+    editor_mode: Literal["simple", "advanced", "modules"] = "advanced"
     pipelines: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     simple_policy: dict[str, Any] | None = None
     trading_system: str = Field(default="", max_length=40000)
@@ -298,7 +338,15 @@ class CouncilPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     enabled: bool = True
-    consensus_mode: Literal["cio", "majority", "unanimous", "weighted"] = "cio"
+    consensus_mode: Literal[
+        "standard",
+        "cross_examination",
+        "debate",
+        "cio",
+        "majority",
+        "unanimous",
+        "weighted",
+    ] = "standard"
     timeout_seconds: float = Field(default=60.0, ge=10.0, le=300.0)
     max_cycle_budget_usd: float = Field(default=0.0, ge=0.0, le=100.0)
     max_cycle_tokens: int = Field(default=0, ge=0, le=2_000_000)
@@ -321,7 +369,7 @@ class StrategyPayload(BaseModel):
     prompt_mode: Literal["follow_baseline", "pinned"] | None = None
     prompt_instruction: str | None = Field(default=None, max_length=4000)
     hypothesis: str | None = Field(default=None, max_length=500)
-    playbook_overrides: dict[str, Literal["active", "canary", "shadow_only", "disabled"]] | None = None
+    playbook_overrides: dict[str, Literal["active", "canary", "shadow_only", "demoted", "disabled"]] | None = None
     allow_experimental_playbooks: bool = False
     include_range_repricing: bool = False
     dynamic_weight_enabled: bool = False

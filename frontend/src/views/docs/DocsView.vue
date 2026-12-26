@@ -2,7 +2,7 @@
 import { usePublicLinks } from '../../composables/usePublicLinks';
 import PublicIntro from '../../components/dashboard/PublicIntro.vue';
 /**
- * DocsView.vue · AstraQuant 系统文档与使用教程 (v1.1.3)
+ * DocsView.vue · AstraQuant 系统文档与使用教程
  * 包含：双轨工作台布局、左侧目录索引 (TOC) 与滚动高亮、图集放大预览灯箱，
  * 覆盖公开大屏、AI 助手控制台、6 标签策略配置与工作台、智能路由与分批止盈、安全隔离及部署排障。
  */
@@ -107,38 +107,27 @@ function onScroll() {
   }
 }
 
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    if (zoomImage.value) {
-      zoomImage.value = null;
-    } else if (mobileMenuOpen.value) {
-      mobileMenuOpen.value = false;
-    }
-  }
-}
+const menuPanel = ref<HTMLElement | null>(null);
+const { sync: syncMenuFocus, release: releaseMenuFocus } = useModalFocus(
+  menuPanel,
+  () => { mobileMenuOpen.value = false; },
+);
+watch(mobileMenuOpen, syncMenuFocus);
+onBeforeUnmount(releaseMenuFocus);
 
-watch(mobileMenuOpen, (menu) => {
-  if (typeof document !== 'undefined') {
-    if (menu) {
-      document.body.style.overflow = 'hidden';
-    } else if (!zoomImage.value) {
-      document.body.style.overflow = '';
-    }
-  }
-});
+function closeDesktopMenu() {
+  if (window.innerWidth >= 640) mobileMenuOpen.value = false;
+}
 
 onMounted(() => {
   onScroll();
-  window.addEventListener('keydown', onKeydown);
+  window.addEventListener('resize', closeDesktopMenu);
   window.addEventListener('scroll', onScroll, { passive: true });
 });
 
 onUnmounted(() => {
   window.removeEventListener('scroll', onScroll);
-  window.removeEventListener('keydown', onKeydown);
-  if (typeof document !== 'undefined') {
-    document.body.style.overflow = '';
-  }
+  window.removeEventListener('resize', closeDesktopMenu);
 });
 const { publicHref, externalClick } = usePublicLinks();
 </script>
@@ -217,7 +206,12 @@ const { publicHref, externalClick } = usePublicLinks();
       <!-- Left Sticky Sidebar (TOC) -->
       <aside
         id="docs-mobile-drawer"
-        class="w-64 shrink-0 fixed inset-y-16 left-0 z-50 sm:z-30 sm:bg-transparent p-4 sm:p-0 border-r sm:border-r-0 transition-transform duration-200 sm:translate-x-0 sm:sticky sm:top-20 sm:h-[calc(100vh-6rem)] overflow-y-auto"
+        ref="menuPanel"
+        :role="mobileMenuOpen ? 'dialog' : undefined"
+        :aria-modal="mobileMenuOpen || undefined"
+        :aria-label="t('docs.tocBtn')"
+        tabindex="-1"
+        class="w-64 sm:w-48 lg:w-64 shrink-0 fixed top-16 bottom-0 left-0 z-50 sm:z-30 sm:bg-transparent p-4 sm:p-0 border-r sm:border-r-0 transition-transform duration-200 sm:translate-x-0 sm:sticky sm:top-20 sm:h-[calc(100vh-6rem)] overflow-y-auto"
         :class="mobileMenuOpen ? 'translate-x-0 bg-[var(--surface-1)]' : '-translate-x-full sm:translate-x-0 invisible sm:visible'"
         style="border-color: var(--line-1);"
       >
@@ -240,14 +234,14 @@ const { publicHref, externalClick } = usePublicLinks();
             :key="s.id"
             @click="scrollToSection(s.id)"
             :aria-current="activeSection === s.id ? 'location' : undefined"
-            class="w-full text-left px-3 py-2 rounded-md text-xs font-medium transition-all flex items-center justify-between group cursor-pointer border"
+            class="w-full text-left px-3 py-2 rounded-md text-xs font-medium transition-colors flex items-center justify-between group cursor-pointer border"
             :style="activeSection === s.id
               ? { backgroundColor: 'var(--surface-2)', color: 'var(--ink-strong)', borderColor: 'var(--line-2)', fontWeight: 'bold' }
               : { backgroundColor: 'transparent', borderColor: 'transparent', color: 'var(--ink-2)' }"
           >
             <div class="flex items-center space-x-2.5 truncate" :title="s.title">
               <component :is="s.icon" class="w-3.5 h-3.5 shrink-0 transition-colors" :class="activeSection === s.id ? 'text-[var(--ink-strong)]' : 'opacity-70 group-hover:opacity-100'" />
-              <span class="truncate">{{ s.title }}</span>
+              <span class="leading-relaxed whitespace-normal">{{ s.title }}</span>
             </div>
             <ChevronRight class="w-3 h-3 transition-opacity" :class="activeSection === s.id ? 'opacity-100 text-[var(--ink-strong)]' : 'opacity-0 group-hover:opacity-100'" />
           </button>
@@ -255,10 +249,10 @@ const { publicHref, externalClick } = usePublicLinks();
       </aside>
 
       <!-- Right Content Area -->
-      <main class="min-w-0 flex-1 max-w-4xl space-y-12 pb-24">
+      <main class="min-w-0 flex-1 max-w-4xl space-y-10 pb-24">
         <!-- Chapter 01 -->
-        <section id="overview" class="space-y-4 pt-2 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="overview" class="space-y-4 pt-2 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">01</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c1.heading') }}</h2>
           </div>
@@ -267,7 +261,7 @@ const { publicHref, externalClick } = usePublicLinks();
             <strong>AstraQuant</strong> {{ t('docs.c1.introPre') }} <strong>{{ t('docs.c1.introTitle', undefined, { venue: editionState.display_name }) }}</strong>{{ t('docs.c1.introMid', undefined, { api: editionState.api_label }) }}<code>ASTRA_TIMEZONE</code>{{ t('docs.c1.introPost') }}
           </p>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
             <div class="dsh-card-sub p-4 space-y-2">
               <div class="flex items-center space-x-2 text-xs font-bold text-[var(--up)]">
                 <TrendingUp class="w-4 h-4" />
@@ -326,8 +320,8 @@ const { publicHref, externalClick } = usePublicLinks();
         </section>
 
         <!-- Chapter 02 -->
-        <section id="dashboard" class="space-y-4 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="dashboard" class="space-y-4 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">02</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c2.heading') }}</h2>
           </div>
@@ -404,8 +398,8 @@ const { publicHref, externalClick } = usePublicLinks();
         </section>
 
         <!-- Chapter 03 -->
-        <section id="agent_console" class="space-y-4 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="agent_console" class="space-y-4 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">03</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c3.heading') }}</h2>
           </div>
@@ -461,8 +455,8 @@ const { publicHref, externalClick } = usePublicLinks();
           </div>
         </section>
 
-        <section id="strategy_center" class="space-y-4 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="strategy_center" class="space-y-4 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">04</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c4.heading') }}</h2>
           </div>
@@ -527,8 +521,8 @@ const { publicHref, externalClick } = usePublicLinks();
         </section>
 
         <!-- Chapter 05 -->
-        <section id="llm_council" class="space-y-4 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="llm_council" class="space-y-4 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">05</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c5.heading') }}</h2>
           </div>
@@ -546,8 +540,8 @@ const { publicHref, externalClick } = usePublicLinks();
         </section>
 
         <!-- Chapter 06 -->
-        <section id="security_okx" class="space-y-4 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="security_okx" class="space-y-4 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">06</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c6.heading', undefined, { api: editionState.api_label }) }}</h2>
           </div>
@@ -570,8 +564,8 @@ const { publicHref, externalClick } = usePublicLinks();
         </section>
 
         <!-- Chapter 07 -->
-        <section id="notify_backup" class="space-y-4 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="notify_backup" class="space-y-4 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">07</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c7.heading') }}</h2>
           </div>
@@ -584,8 +578,8 @@ const { publicHref, externalClick } = usePublicLinks();
         </section>
 
         <!-- Chapter 08 -->
-        <section id="deployment" class="space-y-4 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="deployment" class="space-y-4 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">08</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c8.heading') }}</h2>
           </div>
@@ -611,8 +605,8 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
         </section>
 
         <!-- Chapter 09 -->
-        <section id="license_rider" class="space-y-4 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="license_rider" class="space-y-4 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">09</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c9.heading') }}</h2>
           </div>
@@ -625,8 +619,8 @@ curl -sS http://127.0.0.1:8080/api/v1/health</code></pre>
         </section>
 
         <!-- Chapter 10 -->
-        <section id="faq" class="space-y-4 scroll-mt-16">
-          <div class="flex items-center space-x-2 pb-2 border-b border-[var(--line-1)]">
+        <section id="faq" class="space-y-4 scroll-mt-24">
+          <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">10</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c10.heading') }}</h2>
           </div>

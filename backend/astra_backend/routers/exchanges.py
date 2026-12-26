@@ -76,7 +76,7 @@ _VENUE_ACCOUNT_FIELDS = ("equity", "available", "positions_count", "open_orders_
 _LISTING_ENV_MAP: dict[str, dict[str, str]] = {
     "okx": {"demo": "demo", "live": "live"},
     "gate": {"demo": "testnet", "live": "live"},
-    "binance": {"demo": "demo", "live": "live"},
+    "binance": {"demo": "demo", "testnet": "testnet", "live": "live"},
 }
 
 
@@ -503,6 +503,8 @@ def admin_okx_account_snapshot(
     from scripts.okx_runtime import current_environment
     env = current_environment()
 
+    from astra_backend.insights.monitoring import observe_exchange
+    scope = f"{vkey}:{env.mode}:{env.fingerprint}" if getattr(env, "fingerprint", None) else None
     combined_positions: list[dict[str, Any]] = []
     combined_orders: list[dict[str, Any]] = []
     venue_errors: dict[str, str] = {}
@@ -510,6 +512,12 @@ def admin_okx_account_snapshot(
     try:
         fn_snap = app_attr("okx_account_snapshot", okx_account_snapshot)
         okx_snap = fn_snap()
+        if not all(isinstance(okx_snap.get(k), list) for k in ("positions", "orders")):
+            raise ValueError("incomplete_snapshot")
+        if scope and okx_snap.get("environment_id", scope) != scope:
+            raise ValueError("account_changed")
+        if not env.configured or okx_snap.get("venue_errors"):
+            venue_errors[vkey] = "incomplete_snapshot"
         for p in (okx_snap.get("positions") or []):
             p_copy = dict(p)
             p_copy.setdefault("venue", vkey)
@@ -523,10 +531,14 @@ def admin_okx_account_snapshot(
             o_copy.setdefault("venue", vkey)
             combined_orders.append(o_copy)
     except OKXNotConfigured as exc:
+        if scope:
+            observe_exchange(scope, True)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:  # 审计 C6：所失败显式化，不再抹平为"完整"
-        venue_errors[vkey] = f"{type(exc).__name__}: {str(exc)[:180]}"
+        venue_errors[vkey] = type(exc).__name__
 
+    if scope:
+        observe_exchange(scope, bool(venue_errors) or not env.configured)
     if not env.configured and not combined_positions and not combined_orders:
         channel_desc = "V5 直签是唯一私有通道" if vkey == "okx" else f"{edition.api_label} 直签是唯一私有通道"
         raise HTTPException(status_code=503, detail=f"{edition.display_name} {str(env.mode).upper()} API Key 未配置：{channel_desc}（fail-closed，无 CLI 回退）")
@@ -547,10 +559,11 @@ def venue_accounts(environment: str = Query(default="demo"),
                    x_astra_admin_token: str | None = Header(default=None),
                    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     env_key = str(environment or "").strip().lower()
-    if env_key not in ("demo", "live"):
-        raise HTTPException(status_code=400, detail="environment 只允许 demo 或 live")
-    require_admin_header(x_astra_admin_token, x_astra_session)
     vkey = get_edition().venue
+    allowed_envs = tuple(_LISTING_ENV_MAP.get(vkey, {"demo": "demo", "live": "live"}).keys())
+    if env_key not in allowed_envs:
+        raise HTTPException(status_code=400, detail=f"environment 只允许 {' / '.join(allowed_envs)}")
+    require_admin_header(x_astra_admin_token, x_astra_session)
     venues_map = {
         vkey: _venue_accounts_okx(env_key),
     }
@@ -570,11 +583,12 @@ def listing_status(environment: str = Query(default="demo"),
                    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     require_admin_header(x_astra_admin_token, x_astra_session)
     env_key = str(environment or "").strip().lower()
-    if env_key not in ("demo", "live"):
-        raise HTTPException(status_code=400, detail="environment 只允许 demo 或 live")
+    vkey = get_edition().venue
+    allowed_envs = tuple(_LISTING_ENV_MAP.get(vkey, {"demo": "demo", "live": "live"}).keys())
+    if env_key not in allowed_envs:
+        raise HTTPException(status_code=400, detail=f"environment 只允许 {' / '.join(allowed_envs)}")
     from astra_backend.exchanges.listing import listing_snapshot
     venues: dict[str, dict[str, Any]] = {}
-    vkey = get_edition().venue
     for venue in (vkey,):
         snap = listing_snapshot(venue, _LISTING_ENV_MAP[venue][env_key])
         venues[venue] = {

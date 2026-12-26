@@ -195,3 +195,18 @@ test('v1.0.6 Agent workbench components exist with zero hardcoded CJK', () => {
   assert.match(page, /AgentSlashMenu/, 'AgentConsolePage must render AgentSlashMenu');
   assert.match(page, /AgentPreferencesModal/, 'AgentConsolePage must render AgentPreferencesModal');
 });
+
+test('Agent toolbar waits for its layout target when opening the route directly', () => {
+  const source = readFileSync(new URL('../src/views/admin/AgentConsolePage.vue', import.meta.url), 'utf8');
+  const layout = readFileSync(new URL('../src/layouts/AdminLayout.vue', import.meta.url), 'utf8');
+  assert.match(source, /<Teleport\b[^>]*\bdefer\b[^>]*to="#agent-toolbar"/);
+  assert.match(layout, /<div\b[^>]*id="agent-toolbar"/);
+});
+
+test('Agent title has no quick actions and session creation stays in the drawer', () => {
+  const page = readFileSync(path.join(SRC, 'views/admin/AgentConsolePage.vue'), 'utf8');
+  const toolbar = page.match(/<Teleport[^>]*to="#agent-toolbar"[^>]*>([\s\S]*?)<\/Teleport>/);
+  assert.ok(toolbar);
+  assert.doesNotMatch(toolbar[1], /<button|@click/);
+  assert.match(page, /<AgentSessionDrawer[^>]*@create="createSession"/);
+});

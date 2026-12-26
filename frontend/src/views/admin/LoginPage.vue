@@ -162,11 +162,6 @@ async function handleLogin() {
         </div>
       </div>
 
-      <!-- 底部安全状态 -->
-      <div class="auth-meta-bar mono">
-        <span class="auth-meta-dot" aria-hidden="true" />
-        <span>ENCRYPTED ACCESS</span>
-      </div>
     </main>
   </div>
 </template>
@@ -179,7 +174,7 @@ async function handleLogin() {
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  padding: 24px;
+  padding: var(--ds-space-9) var(--ds-space-6) var(--ds-space-8);
   background-color: var(--ds-color-bg-page);
   overflow: hidden;
 }
@@ -292,7 +287,6 @@ async function handleLogin() {
   border-radius: var(--r-card);
   background: var(--ds-color-bg-surface-card);
   border: 1px solid var(--ds-color-border-default);
-  border-top: 2px solid var(--ds-color-brand);
   box-shadow: var(--shadow-card);
 }
 
@@ -311,13 +305,11 @@ async function handleLogin() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--ds-color-bg-surface-2);
-  border: 1px solid var(--ds-color-border-default);
   margin-bottom: 12px;
 }
 .auth-logo {
-  width: 22px;
-  height: 22px;
+  width: 40px;
+  height: 40px;
 }
 .auth-title {
   font-size: var(--text-xl);
@@ -380,7 +372,7 @@ async function handleLogin() {
 
 .auth-input {
   width: 100%;
-  height: 40px;
+  height: 44px;
   padding: 0 12px;
   border-radius: var(--r-ctl);
   background: var(--ds-color-bg-input);
@@ -436,7 +428,7 @@ async function handleLogin() {
   justify-content: center;
   gap: 8px;
   width: 100%;
-  height: 42px;
+  height: 44px;
   margin-top: 8px;
   border-radius: var(--r-ctl);
   background: var(--ds-btn-primary-bg);
@@ -476,26 +468,12 @@ async function handleLogin() {
   flex-shrink: 0;
 }
 
-/* 下方微型状态条 */
-.auth-meta-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: var(--sp-3) var(--sp-7);
-  border-radius: var(--r-pill);
-  background: var(--ds-color-bg-surface-2);
-  border: 1px solid var(--ds-color-border-default);
-  font-size: var(--text-4xs);
-  letter-spacing: 0.05em;
-  color: var(--ds-color-text-description);
+@media (max-width: 480px) {
+  .auth-page { padding-inline: var(--ds-space-4); }
+  .auth-topbar { inset-inline: var(--ds-space-3); }
+  .auth-input { font-size: var(--text-md); }
+  .auth-lang-pill { white-space: nowrap; }
+  .auth-back-btn { padding-inline: var(--ds-space-1); font-size: var(--text-xs); }
+  .auth-back-btn svg { flex-shrink: 0; }
 }
-.auth-meta-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--up);
-  box-shadow: 0 0 6px var(--up);
-}
-
 </style>

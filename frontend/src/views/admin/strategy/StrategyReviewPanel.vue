@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useInsights } from '../insights/useInsights';
 import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
@@ -12,6 +13,17 @@ const { api } = useApi();
 const { t } = useI18n();
 const { activeTz } = useTimezone();
 const jobs = computed(() => reviewJobs(props.state.replays, props.state.account_scope, props.candidate, props.state.active_version));
+const {call, label, error: evidenceError} = useInsights();
+const related = ref<Array<{id:string, models:string[], calls:number}>>([]);
+let request = 0;
+watch([() => props.state.account_scope, () => props.candidate], () => { request++; related.value = []; });
+async function evaluations(event:Event) {
+  if (!(event.target as HTMLDetailsElement).open) return;
+  const current = ++request;
+  const data = await call('lab');
+  if (current === request) related.value = data?.runs.filter((r:{state:string,versions?:string[]}) =>
+    r.state === 'complete' && r.versions?.includes(props.candidate)) ?? [];
+}
 const selected = ref('');
 const jobId = computed(() => jobs.value.find(run => run.id === selected.value)?.id || jobs.value[0]?.id || '');
 const loaded = ref<StrategyReview>();
@@ -71,6 +83,14 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
           <strong v-else>{{ t('admin.strategy.reviewFirst') }}</strong>
         </div>
       </div>
+      <details :key="candidate" @toggle.self="evaluations">
+        <summary>{{ label('reviewRuns') }}</summary>
+        <p v-if="evidenceError" role="alert">{{ evidenceError }}</p>
+        <p v-else-if="!related.length">{{ label('missing') }}</p>
+        <RouterLink v-for="run in related" :key="run.id" class="block py-2" :to="{path:'/admin/llm',query:{lab:'1',run:run.id}}">
+          {{ run.models.join(' / ') }} · {{ run.calls }} ↗
+        </RouterLink>
+      </details>
       <ul v-if="review.gaps.length" class="gaps" role="status">
         <li v-for="gap in review.gaps" :key="gap">{{ t(`admin.strategy.reviewGaps.${gap}`) }}</li>
       </ul>

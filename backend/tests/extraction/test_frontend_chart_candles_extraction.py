@@ -1,6 +1,8 @@
 """`ChartWorkstation.vue` 取蜡烛路径收敛（结构优化阶段 4·B3 第五十五刀）。
 
-## 修了什么
+当前由 loadCandles 统一请求数据，getBars 只返回缓存副本。
+
+## 历史背景
 
 `ChartWorkstation.vue` 原先有**两条逐字重复**的取蜡烛路径：
 
@@ -111,19 +113,24 @@ class ComponentNoLongerDuplicatesTest(unittest.TestCase):
                          "组件里又出现了蜡烛字段映射 —— 应走 chartCandles.toKlineData")
         self.assertNotIn("volume: c.vol", code)
 
-    def test_component_uses_the_shared_helper_twice(self):
-        """两条路径都改用共享实现。"""
+    def test_only_load_candles_fetches_and_loader_uses_cached_bars(self):
         code = _code(COMPONENT)
-        self.assertEqual(code.count("fetchCandles("), 2,
-                         f"应有 2 处调用 fetchCandles，实际 {code.count('fetchCandles(')}")
         self.assertIn("from './chartCandles'", code)
+        self.assertEqual(code.count("fetchCandles("), 1)
+        self.assertIn("getBars: ({ callback }) => callback(bars.slice(), false)", code)
+        self.assertIn("await fetchCandles(", code.split("async function loadCandles(", 1)[1])
+        self.assertIn("loadCandles(true, false)", code)
+        self.assertIn("loadCandles(false, true)", code)
 
-    def test_component_keeps_both_error_handlings(self):
-        """两条路径的**错误处理刻意保留不同**（这是它们唯一的真实差异）。"""
-        code = _code(COMPONENT)
-        self.assertIn("'DataLoader getBars error:'", code)
-        self.assertIn("'Candles fetch fallback:'", code)
-        self.assertIn("callback([], false)", code)
+    def test_only_current_request_reports_failure_and_clears_loading(self):
+        code = _code(COMPONENT).split("async function loadCandles(", 1)[1]
+        self.assertIn("signal: request.signal", code)
+        self.assertIn("if (request.signal.aborted || !klineChart) return", code)
+        self.assertRegex(code, r"catch \(err\) \{\s*if \(pending === request\) \{\s*"
+                               r"chartUnavailable.value = true\s*console.warn\('Candle request failed:', err\)")
+        self.assertRegex(code, r"finally \{\s*window.clearTimeout\(timeout\)\s*"
+                               r"if \(pending === request\) \{\s*pending = null\s*"
+                               r"isLoading.value = false\s*chartLoading.value = false")
 
 
 class SharedModuleShapeTest(unittest.TestCase):

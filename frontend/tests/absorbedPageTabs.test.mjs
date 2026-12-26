@@ -149,3 +149,11 @@ test('已删除页面不得复活，近期旧路径保留单层重定向，远�
       `远古别名 /admin/${retired} 应已清理`);
   }
 });
+
+test('Direct admin routes mount actions after the layout target and keep embedded actions local', () => {
+  const header = read('components/admin/PageHeader.vue');
+  const layout = read('layouts/AdminLayout.vue');
+  assert.match(layout, /id="page-actions"/);
+  assert.match(header, /<Teleport[^>]*\bdefer\b[^>]*to="#page-actions"/);
+  assert.match(header, /<header v-if="embedded[^>]*>[\s\S]*?<slot name="actions"[\s\S]*?<\/header>/);
+});

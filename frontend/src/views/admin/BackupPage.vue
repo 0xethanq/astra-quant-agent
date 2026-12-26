@@ -3,6 +3,14 @@
 import { fmtDateTime } from '../../utils/format';
 import { useToast } from '../../composables/useToast'
 import { useConfirm } from '../../composables/useConfirm'
+import { useInsights } from './insights/useInsights'
+const { call: drillApi, error: drillError, loading: drilling, label } = useInsights()
+const drillResult = ref<any>()
+async function rehearse(name: string) {
+  drillResult.value = null
+  const result = await drillApi('drill', {name})
+  if (result) drillResult.value = {name,...result}
+}
 const toast = useToast()
 const { ask } = useConfirm()
 import { ref, computed, onMounted, watch } from 'vue'
@@ -397,7 +405,7 @@ onMounted(load)
 <template>
   <div class="bk">
     <PageHeader :title="t('nav.admin.system')">
-      <template #actions>
+      <template v-if="activeTab === 'backup'" #actions>
         <span class="badge" :class="simple?.configured ? 'badge-up' : 'badge-warn'">
           {{ simple?.configured ? t('admin.backup.targetConfigured') : t('admin.backup.targetNotConfigured') }}
         </span>
@@ -598,6 +606,14 @@ onMounted(load)
               <span class="badge mono">{{ archives.length }}</span>
             </header>
 
+            <p v-if="drillError" role="alert">{{ drillError }}</p>
+            <p v-if="drilling" role="status">{{ label('drilling') }}</p>
+            <div v-if="drillResult" role="status" class="p-3 text-sm break-all">
+              <b>{{ label(drillResult.status) }} · {{ drillResult.name }}</b>
+              <p>{{ drillResult.venue || '—' }} · {{ drillResult.version || '—' }} · {{ label('files') }} {{ drillResult.files }} · SQLite {{ drillResult.databases.length }}</p>
+              <p v-for="(db,i) in drillResult.databases" :key="i" class="mono">{{ db }}</p>
+              <p>{{ label('drillNote') }}</p>
+            </div>
             <BaseEmpty v-if="!archives.length" :text="t('admin.backup.emptyArchives')" />
 
             <div v-else class="bk-rows">
@@ -610,6 +626,7 @@ onMounted(load)
                 </div>
 
                 <div class="bk-archive-actions">
+                  <button type="button" v-if="auth.isSuperadmin" class="btn btn-ghost btn-sm" :disabled="drilling || !!busy" @click="rehearse(a.name)">{{ label('drill') }}</button>
                   <button type="button"
                     class="btn btn-ghost btn-sm"
                     :disabled="downloadingArchive === (a.name.split('/').pop() || a.name)"

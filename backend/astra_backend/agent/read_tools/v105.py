@@ -94,8 +94,12 @@ def _tool_inspect_patrol_and_alerts(_args: Dict[str, Any]) -> Dict[str, Any]:
     except Exception as exc:
         _logger.debug("Ops alert snapshot evaluation skipped: %s", exc)
 
+    from astra_backend.insights.monitoring import sources
+    from astra_backend.insights.reports import now_ms
+    from astra_backend.strategy_workbench import account_key
     return {
         "ok": True,
+        "source_quality": sources(account_key(), now_ms()),
         "patrol": patrol,
         "alerts": alerts,
         "alerts_count": len(alerts),

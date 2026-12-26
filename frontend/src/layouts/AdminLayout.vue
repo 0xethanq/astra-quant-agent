@@ -1,14 +1,17 @@
 <script setup lang="ts">
 /** 后台控制台主布局外壳（左侧导航栏、顶部状态工具栏与沉浸工作区容器） */
+import { useModalFocus } from '../composables/useModalFocus';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
-  PanelLeftClose,
-  PanelLeftOpen,
+  ChevronsLeft,
+  ChevronsRight,
+  Search,
   Menu,
   X,
   LogOut,
-  MonitorPlay,
+  ArrowLeft,
+  Settings2,
   Sun,
   Moon,
   ArrowUpCircle,
@@ -30,8 +33,10 @@ import { useRouteFocus } from '../composables/useRouteFocus';
 import { adminGroups } from '../config/nav';
 import { editionState } from '../config/edition';
 import { APP_VERSION, OFFICIAL_REPO, SKILLHUB_SITE } from '../config/version';
+import BaseDialog from '../components/base/BaseDialog.vue';
 import BeijingClock from '../components/base/BeijingClock.vue';
 import EditionSwitcher from '../components/dashboard/EditionSwitcher.vue';
+import WorkspaceSearch from '../components/base/WorkspaceSearch.vue';
 import SkipLink from '../components/base/SkipLink.vue';
 
 const route = useRoute();
@@ -45,6 +50,17 @@ useRouteFocus();
 
 const collapsed = useLocalStorage('astra_admin_sidebar', false);
 const drawerOpen = ref(false);
+const drawerPanel = ref<HTMLElement | null>(null);
+const { sync: syncDrawerFocus, release: releaseDrawerFocus } = useModalFocus(
+  drawerPanel,
+  () => { drawerOpen.value = false; },
+);
+watch(drawerOpen, syncDrawerFocus);
+function closeDesktopDrawer() {
+  if (window.innerWidth >= 768) drawerOpen.value = false;
+}
+
+const settingsOpen = ref(false);
 const tradingPaused = ref<boolean | null>(null);
 const pendingProposalsCount = ref(0);
 const stageRef = ref<HTMLElement | null>(null);
@@ -55,11 +71,11 @@ function syncAdminScroll() {
 }
 
 const currentKey = computed(() => (route.meta?.navKey as string) || (route.name as string) || 'admin-agent');
-const isImmersiveAgent = computed(() => route.path === '/admin/agent');
+const isImmersiveAgent = computed(() => route.name === 'admin-agent');
 const currentMeta = computed(() => {
   for (const g of adminGroups) {
     const hit = g.items.find((i) => i.key === currentKey.value);
-    if (hit) return { group: g, item: hit };
+    if (hit) return hit;
   }
   return null;
 });
@@ -73,6 +89,11 @@ function go(path: string) {
   drawerOpen.value = false;
   if (route.path !== path) router.push(path);
 }
+
+const utilityLinks = [
+  { key: 'nav.actions.settings', icon: Settings2, run: () => { settingsOpen.value = true; } },
+  { key: 'nav.actions.backToScreen', icon: ArrowLeft, run: () => go('/') },
+];
 
 function logout() {
   auth.logout();
@@ -120,6 +141,7 @@ function onAgentProposalsChanged() {
 }
 
 onMounted(() => {
+  window.addEventListener('resize', closeDesktopDrawer);
   void refreshEngineBadge();
   void refreshAgentPendingBadge();
   window.addEventListener('astra:control-plane-changed', onControlPlaneChanged);
@@ -135,12 +157,15 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  releaseDrawerFocus();
+  window.removeEventListener('resize', closeDesktopDrawer);
   window.removeEventListener('astra:control-plane-changed', onControlPlaneChanged);
   window.removeEventListener('astra:agent-proposals-changed', onAgentProposalsChanged);
 });
 
 watch(() => route.path, () => {
   drawerOpen.value = false;
+  settingsOpen.value = false;
   stageRef.value?.scrollTo({ top: 0 });
   adminScrolled.value = false;
 });
@@ -164,20 +189,16 @@ watch(() => auth.isAuthenticated, (ok) => {
           <span class="wb-brand-name">Astra<span class="text-[var(--ds-color-brand)]">Quant</span></span>
           <span class="wb-version">{{ APP_VERSION }}</span>
         </div>
-        <button
-          v-if="!collapsed"
-          type="button"
-          class="wb-icon-btn wb-collapse"
-          :title="t('admin.shell.collapse')"
-          :aria-expanded="!collapsed"
-          :aria-controls="'admin-desktop-sidebar'"
-          @click="collapsed = true"
-        >
-          <PanelLeftClose :size="15" />
-        </button>
+        <EditionSwitcher v-if="!collapsed" compact />
       </div>
 
       <nav class="wb-nav scroll-area">
+        <WorkspaceSearch v-slot="{ show }" admin>
+          <button type="button" class="wb-item" :title="t('nav.workspace.search')" @click="show">
+            <Search :size="16" aria-hidden="true" />
+            <span v-if="!collapsed">{{ t('nav.workspace.search') }}</span>
+          </button>
+        </WorkspaceSearch>
         <div v-for="g in adminGroups" :key="g.key" class="wb-group">
           <div v-if="!collapsed" class="wb-group-label">{{ t(g.labelKey) }}</div>
           <div v-else class="wb-group-sep" />
@@ -201,19 +222,24 @@ watch(() => auth.isAuthenticated, (ok) => {
             </span>
           </button>
         </div>
+        <div class="wb-group mt-auto">
+          <button v-for="link in utilityLinks" :key="link.key" type="button" class="wb-item"
+            :title="t(link.key)" @click="link.run">
+            <component :is="link.icon" :size="16" aria-hidden="true" />
+            <span v-if="!collapsed">{{ t(link.key) }}</span>
+            <ArrowUpCircle v-if="link.key === 'nav.actions.settings' && updateAvailable" :size="14"
+              class="text-[var(--warn)]" :aria-label="t('dash.shell.updateAvailable')" />
+          </button>
+        </div>
       </nav>
 
       <div class="wb-rail-foot">
-        <button
-          v-if="collapsed"
-          type="button"
-          class="wb-icon-btn wb-expand"
-          :title="t('admin.shell.expand')"
-          :aria-expanded="!collapsed"
-          :aria-controls="'admin-desktop-sidebar'"
-          @click="collapsed = false"
-        >
-          <PanelLeftOpen :size="16" />
+        <button type="button" class="wb-item"
+          :title="t(collapsed ? 'admin.shell.expand' : 'admin.shell.collapse')"
+          :aria-expanded="!collapsed" :aria-controls="'admin-desktop-sidebar'"
+          @click="collapsed = !collapsed">
+          <component :is="collapsed ? ChevronsRight : ChevronsLeft" :size="16" aria-hidden="true" />
+          <span v-if="!collapsed">{{ t('admin.shell.collapse') }}</span>
         </button>
 
         <div v-if="auth.user && !collapsed" class="wb-user-card">
@@ -280,81 +306,34 @@ watch(() => auth.isAuthenticated, (ok) => {
           <Menu :size="16" />
         </button>
 
-        <nav class="wb-crumbs" aria-label="Breadcrumb">
-          <span class="wb-crumb-root">{{ t('admin.shell.breadcrumbRoot') }}</span>
-          <template v-if="currentMeta">
-            <span class="wb-crumb-sep sm:inline hidden">/</span>
-            <span class="wb-crumb-dim">{{ t(currentMeta.group.labelKey) }}</span>
-            <span class="wb-crumb-sep">/</span>
-            <span class="wb-crumb-cur">
-              <component :is="currentMeta.item.icon" :size="15" />
-              <span>{{ t(currentMeta.item.labelKey) }}</span>
-            </span>
-          </template>
-        </nav>
+        <div v-show="isImmersiveAgent" id="agent-toolbar" class="min-w-0 flex-1" />
+        <h1 v-if="!isImmersiveAgent && currentMeta" class="truncate text-lg font-semibold tracking-tight">{{ t(currentMeta.labelKey) }}</h1>
 
-        <div class="wb-topbar-right">
-          <EditionSwitcher compact />
+        <span v-if="tradingPaused !== null" role="status" class="badge ml-auto shrink-0"
+          :class="tradingPaused ? 'badge-warn' : 'badge-up'">
+          <PauseCircle v-if="tradingPaused" :size="13" />
+          <Activity v-else :size="13" />
+          {{ tradingPaused ? t('admin.shell.enginePaused') : t('admin.shell.engineRunning') }}
+        </span>
+        <div id="page-actions" />
+      </header>
 
-          <button
-            v-if="tradingPaused !== null"
-            type="button"
-            class="badge wb-engine-pill"
-            :class="tradingPaused ? 'badge-warn' : 'badge-up'"
-            :title="t('admin.shell.engineStatusTip')"
-            @click="router.push('/admin/strategy/schedule')"
-          >
-            <PauseCircle v-if="tradingPaused" :size="13" />
-            <Activity v-else :size="13" />
-            <span>{{ tradingPaused ? t('admin.shell.enginePaused') : t('admin.shell.engineRunning') }}</span>
+      <BaseDialog :open="settingsOpen" :title="t('nav.actions.settings')" size="sm" @close="settingsOpen = false">
+        <div class="grid gap-3">
+          <BeijingClock />
+          <button type="button" class="btn btn-ghost" @click="toggleLocale">
+            <Languages :size="16" /> {{ t('admin.shell.switchLanguage') }}
           </button>
-
-          <button
-            v-if="updateAvailable"
-            type="button"
-            class="badge badge-warn wb-update-pill"
-            :title="t('dash.shell.updateTooltip', undefined, { version: latestVersion })"
-            @click="router.push('/admin/system/version')"
-          >
-            <ArrowUpCircle :size="13" />
-            <span class="hidden sm:inline">{{ t('dash.shell.updateAvailable') }}</span>
-            <span class="mono num">v{{ latestVersion }}</span>
+          <button type="button" class="btn btn-ghost" @click="toggleTheme">
+            <Sun v-if="theme === 'dark'" :size="16" /><Moon v-else :size="16" />
+            {{ t('nav.actions.theme') }}
           </button>
-
-          <BeijingClock class="wb-clock" />
-
-          <button
-            type="button"
-            class="wb-icon-btn wb-lang-btn"
-            :title="t('admin.shell.switchLanguage')"
-            :aria-label="t('admin.shell.switchLanguage')"
-            @click="toggleLocale"
-          >
-            <Languages :size="15" />
-          </button>
-
-          <button
-            type="button"
-            class="wb-icon-btn"
-            :title="t('nav.actions.theme')"
-            :aria-label="t('nav.actions.theme')"
-            @click="toggleTheme"
-          >
-            <Sun v-if="theme === 'dark'" :size="15" />
-            <Moon v-else :size="15" />
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm wb-screen-btn"
-            :title="t('nav.actions.backToScreen')"
-            @click="router.push('/')"
-          >
-            <MonitorPlay :size="14" />
-            <span class="hidden md:inline">{{ t('nav.actions.backToScreen') }}</span>
+          <button v-if="updateAvailable" type="button" class="btn btn-ghost"
+            @click="settingsOpen = false; router.push('/admin/system/version')">
+            <ArrowUpCircle :size="16" /> {{ t('dash.shell.updateAvailable') }} v{{ latestVersion }}
           </button>
         </div>
-      </header>
+      </BaseDialog>
 
       <main
         id="main-content"
@@ -371,9 +350,10 @@ watch(() => auth.isAuthenticated, (ok) => {
     <!-- ═══ 移动端抽屉 ═══ -->
     <div v-if="drawerOpen" class="wb-drawer-root">
       <div class="wb-scrim" @click="drawerOpen = false" />
-      <aside id="admin-mobile-drawer" class="wb-drawer" :aria-label="t('admin.shell.brand')">
+      <aside id="admin-mobile-drawer" ref="drawerPanel" tabindex="-1" role="dialog" aria-modal="true" class="wb-drawer" :aria-label="t('admin.shell.brand')">
         <div class="wb-drawer-head">
-          <span class="wb-brand-name">Astra<span class="text-[var(--ds-color-brand)]">Quant</span> {{ t('admin.shell.brand') }}</span>
+          <span class="wb-brand-name">Astra<span class="text-[var(--ds-color-brand)]">Quant</span></span>
+          <EditionSwitcher compact />
           <button
             type="button"
             class="wb-icon-btn"
@@ -385,6 +365,12 @@ watch(() => auth.isAuthenticated, (ok) => {
           </button>
         </div>
         <nav class="wb-nav scroll-area">
+          <WorkspaceSearch v-slot="{ show }" admin>
+            <button type="button" class="wb-item" :title="t('nav.workspace.search')" @click="show">
+              <Search :size="16" aria-hidden="true" />
+              <span>{{ t('nav.workspace.search') }}</span>
+            </button>
+          </WorkspaceSearch>
           <div v-for="g in adminGroups" :key="g.key" class="wb-group">
             <div class="wb-group-label">{{ t(g.labelKey) }}</div>
             <button
@@ -398,6 +384,15 @@ watch(() => auth.isAuthenticated, (ok) => {
             >
               <component :is="item.icon" :size="16" class="wb-item-icon" />
               <span class="wb-item-text">{{ t(item.labelKey) }}</span>
+            </button>
+          </div>
+          <div class="wb-group mt-auto">
+            <button v-for="link in utilityLinks" :key="link.key" type="button" class="wb-item"
+              :title="t(link.key)" @click="link.run">
+              <component :is="link.icon" :size="16" aria-hidden="true" />
+              <span>{{ t(link.key) }}</span>
+              <ArrowUpCircle v-if="link.key === 'nav.actions.settings' && updateAvailable" :size="14"
+                class="text-[var(--warn)]" :aria-label="t('dash.shell.updateAvailable')" />
             </button>
           </div>
         </nav>
@@ -415,6 +410,7 @@ watch(() => auth.isAuthenticated, (ok) => {
 <style scoped>
 .wb {
   display: flex;
+  --h-topbar: 48px;
   height: 100svh;
   width: 100%;
   overflow: hidden;
@@ -427,10 +423,13 @@ watch(() => auth.isAuthenticated, (ok) => {
   display: none;
   flex-direction: column;
   flex-shrink: 0;
-  width: 216px;
-  border-right: 1px solid var(--ds-color-border-default);
-  background-color: var(--ds-color-bg-surface-1);
+  width: 244px;
+  background-color: var(--ds-color-bg-surface-2);
   transition: width var(--dur-base) var(--ease-out);
+}
+.wb-rail.is-collapsed .wb-item {
+  justify-content: center;
+  padding-inline: 0;
 }
 .wb-rail.is-collapsed {
   width: 60px;
@@ -458,8 +457,10 @@ watch(() => auth.isAuthenticated, (ok) => {
 }
 .wb-brand-text {
   display: flex;
-  align-items: center;
-  gap: var(--sp-3);
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: var(--leading-tight);
+  gap: var(--sp-1);
   min-width: 0;
   flex: 1;
 }
@@ -474,17 +475,11 @@ watch(() => auth.isAuthenticated, (ok) => {
   font-family: var(--ds-font-mono);
   font-size: var(--text-4xs);
   color: var(--ds-color-text-placeholder);
-  border: 1px solid var(--ds-color-border-default);
-  border-radius: var(--r-xs);
-  padding: 0 var(--sp-2);
   line-height: 16px;
 }
-.wb-collapse {
-  margin-left: auto;
-}
-
 .wb-nav {
   flex: 1;
+  min-height: 0;
   padding: var(--ds-space-4) var(--ds-space-2);
   display: flex;
   flex-direction: column;
@@ -521,7 +516,7 @@ watch(() => auth.isAuthenticated, (ok) => {
   background-color: transparent;
   color: var(--ds-color-text-description);
   font-family: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -534,7 +529,8 @@ watch(() => auth.isAuthenticated, (ok) => {
   color: var(--ds-color-text-primary);
 }
 .wb-item.is-active {
-  background-color: var(--astra-brand-bg);
+  box-shadow: inset 3px 0 var(--ds-color-brand);
+  background-color: var(--ds-color-bg-surface-1);
   color: var(--ds-color-text-primary);
   font-weight: 600;
   border-color: var(--astra-brand-line);
@@ -573,6 +569,8 @@ watch(() => auth.isAuthenticated, (ok) => {
 }
 
 .wb-rail-foot {
+  max-height: 38%;
+  overflow-y: auto;
   flex-shrink: 0;
   padding: var(--ds-space-3) var(--ds-space-2);
   border-top: 1px solid var(--ds-color-border-subtle);
@@ -580,11 +578,6 @@ watch(() => auth.isAuthenticated, (ok) => {
   flex-direction: column;
   gap: var(--sp-2);
 }
-.wb-expand {
-  align-self: center;
-  margin-bottom: var(--ds-space-1);
-}
-
 .wb-user-card {
   display: flex;
   align-items: center;
@@ -665,14 +658,22 @@ watch(() => auth.isAuthenticated, (ok) => {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
-  height: var(--h-topbar);
-  padding: 0 var(--ds-space-4);
+  min-height: var(--h-topbar);
+  flex-wrap: wrap;
+  padding: var(--ds-space-2) var(--ds-space-5);
   flex-shrink: 0;
 }
-@media (min-width: 768px) {
-  .wb-topbar {
-    padding: 0 var(--ds-space-4);
-  }
+#page-actions:empty { display: none; }
+#page-actions {
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+.wb-topbar [role="status"] + #page-actions { margin-left: 0; }
+@media (max-width: 767px) {
+  .wb-topbar { padding-inline: var(--ds-space-3); }
+  #page-actions { flex-basis: 100%; }
+  .wb-topbar:has(#page-actions:not(:empty)) { position: static; }
 }
 .wb-burger {
   display: inline-flex;
@@ -683,78 +684,19 @@ watch(() => auth.isAuthenticated, (ok) => {
   }
 }
 
-.wb-crumbs {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-width: 0;
-  font-size: var(--text-xs);
-}
-.wb-crumb-root {
-  font-weight: 600;
-  color: var(--ds-color-text-primary);
-  letter-spacing: var(--track-title);
-}
-.wb-crumb-sep {
-  color: var(--ds-color-text-placeholder);
-}
-.wb-crumb-dim {
-  color: var(--ds-color-text-description);
-  display: none;
-}
-@media (min-width: 640px) {
-  .wb-crumb-dim {
-    display: inline;
-  }
-}
-.wb-crumb-cur {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  color: var(--ds-color-text-primary);
-  font-weight: 600;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-topbar-right {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-}
-.wb-engine-pill,
-.wb-update-pill {
-  cursor: pointer;
-}
-.wb-lang-btn {
-  width: var(--h-md);
-  height: var(--h-md);
-}
-.wb-screen-btn {
-  margin-left: var(--ds-space-1);
-}
-.wb-clock {
-  display: none;
-}
-@media (min-width: 1024px) {
-  .wb-clock {
-    display: block;
-    margin: 0 var(--ds-space-1);
-  }
-}
-
 /* 内容区 */
 .wb-main {
   flex: 1 0 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--ds-space-4) var(--ds-space-5);
+  padding: var(--ds-space-3) var(--ds-space-5) var(--ds-space-6);
+}
+@media (max-width: 767px) {
+  .wb-main { padding: var(--ds-space-3); }
 }
 .wb-main.is-immersive {
+  flex: 1 1 0;
   overflow: hidden;
   padding: 0;
 }
@@ -762,6 +704,7 @@ watch(() => auth.isAuthenticated, (ok) => {
   flex: 1;
   min-height: 0;
   max-width: 1440px;
+  min-width: 0;
   width: 100%;
   margin: 0 auto;
   display: flex;
@@ -771,6 +714,16 @@ watch(() => auth.isAuthenticated, (ok) => {
 .wb-main.is-immersive .wb-content {
   max-width: 100%;
   gap: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wb-content > :deep(*) { animation: astra-fade-in var(--dur-base) var(--ease-out); }
+  .wb-scrim { animation: astra-fade-in var(--dur-base) var(--ease-out); }
+  .wb-drawer { animation: rail-in var(--dur-slow) var(--ease-out); }
+}
+@keyframes rail-in {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
 }
 
 /* ══ 移动端抽屉 ══ */

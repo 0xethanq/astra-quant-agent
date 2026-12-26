@@ -14,7 +14,7 @@ from astra_backend.strategy_hub.compat import (
     localize_prompt_payload_symbols,
     scan_for_secrets,
 )
-from astra_backend.strategy_hub.factor_store import upsert_factor_item
+from astra_backend.strategy_hub.factor_store import list_factor_items, upsert_factor_item
 from astra_backend.strategy_hub.schema import (
     AstraPackage,
     ImportOptions,
@@ -62,6 +62,14 @@ def _import_prompt_dict(prompt_payload: dict[str, Any], *, name_override: str, l
     return import_profile(envelope, name_override=name_override.strip())
 
 
+_LEGACY_COUNCIL_MODES = {
+    "cio": "standard",
+    "majority": "standard",
+    "unanimous": "cross_examination",
+    "weighted": "debate",
+}
+
+
 def _import_council_dict(council_payload: dict[str, Any]) -> dict[str, Any]:
     roles_in = council_payload.get("roles") if isinstance(council_payload.get("roles"), dict) else {}
     stripped_roles: dict[str, Any] = {}
@@ -71,9 +79,11 @@ def _import_council_dict(council_payload: dict[str, Any]) -> dict[str, Any]:
         cleaned = dict(role)
         cleaned["model_id"] = ""
         stripped_roles[str(rid)] = cleaned
+    raw_mode = str(council_payload.get("consensus_mode") or "standard").strip().lower()
+    mapped_mode = _LEGACY_COUNCIL_MODES.get(raw_mode, raw_mode)
     return import_council_config({
         "enabled": bool(council_payload.get("enabled", True)),
-        "consensus_mode": council_payload.get("consensus_mode", "cio"),
+        "consensus_mode": mapped_mode,
         "timeout_seconds": float(council_payload.get("timeout_seconds", 60.0)),
         "max_cycle_budget_usd": float(council_payload.get("max_cycle_budget_usd") or 0.0),
         "max_cycle_tokens": int(council_payload.get("max_cycle_tokens") or 0),
@@ -208,12 +218,19 @@ def import_package(
 
     if pkg.kind in {"factor", "factor_set"}:
         payload_copy = dict(pkg.payload)
+        existing_id = ""
         if opts.name_override.strip():
             payload_copy["name"] = opts.name_override.strip()[:80]
-        payload_copy["id"] = ""  # Allocate fresh local ID to avoid colliding with existing items
+        else:
+            for existing in list_factor_items(kind=pkg.kind, root=root):
+                if (existing.get("source_meta") or {}).get("package_id") == pkg.package_id:
+                    existing_id = str(existing.get("id") or "")
+                    break
+        payload_copy["id"] = existing_id
         saved = upsert_factor_item(
             pkg.kind,
             payload_copy,
+            item_id=existing_id or None,
             actor=actor,
             source_meta=source_meta,
             root=root,

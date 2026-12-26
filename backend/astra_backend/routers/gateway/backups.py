@@ -355,7 +355,8 @@ def backup_status(x_astra_admin_token: str | None = Header(default=None), accept
         from scripts.backup_runtime import prune
         all_local = [p for p in (backups_dir / "local").glob("*.tar.gz") if p.is_file()]
         prune(all_local, retention_limit)
-    archive_paths = list(backups_dir.glob("*.tar.gz")) + list((backups_dir / "local").glob("*.tar.gz")) if backups_dir.exists() else []
+    archive_paths = [item for folder in (backups_dir, backups_dir / "local")
+                     for pattern in ("*.tar.gz", "*.tar.gz.aes256") for item in folder.glob(pattern)]
     local_archives = [{"name": item.relative_to(backups_dir).as_posix(), "bytes": item.stat().st_size, "mtime": int(item.stat().st_mtime)} for item in archive_paths if item.is_file()]
     sqlite_files = list((backups_dir / "sqlite").glob("*.db")) + list((backups_dir / "sqlite").glob("*/*.db")) if (backups_dir / "sqlite").exists() else []
     sqlite_snapshots = [{"name": item.relative_to(backups_dir / "sqlite").as_posix(), "bytes": item.stat().st_size, "mtime": int(item.stat().st_mtime)} for item in sqlite_files if item.is_file()]

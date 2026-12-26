@@ -2,12 +2,15 @@
 /** 工作台顶部导航栏：品牌标识、主工作台标签切换、运行状态与全局设置入口 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Activity, ArrowUpCircle } from 'lucide-vue-next';
+import { useLocalStorage } from '../../composables/useLocalStorage';
+import { Activity, ArrowUpCircle, ChevronsLeft, ChevronsRight } from 'lucide-vue-next';
+import { Manual, ConsoleWindow } from '../base/navigationIcons';
 import { publicTabs } from '../../config/nav';
 import { useAuthStore } from '../../stores/auth';
 import { useI18n } from '../../composables/useI18n';
 import { useUi } from '../../composables/useUi';
 import { useUpdateNotice } from '../../composables/useUpdateNotice';
+import WorkspaceSearch from '../base/WorkspaceSearch.vue';
 import DataStatus from './DataStatus.vue';
 import EditionSwitcher from './EditionSwitcher.vue';
 import SettingsPopover from './SettingsPopover.vue';
@@ -22,6 +25,10 @@ const { updateAvailable, latestVersion } = useUpdateNotice();
 const activeTabKey = computed(() => (route.meta?.tab as string) || 'home');
 const showAdminUpdatePill = computed(() => auth.isAuthenticated && updateAvailable.value);
 
+const compact = useLocalStorage('astra.desk.compact', false);
+const pageTitle = computed(() => activeTabKey.value === 'home'
+  ? 'nav.workspace.desk'
+  : publicTabs.find(tab => tab.key === activeTabKey.value)?.labelKey);
 const scrolled = ref(false);
 function onScroll() {
   scrolled.value = typeof window !== 'undefined' && window.scrollY > 0;
@@ -42,54 +49,62 @@ function go(path: string) {
 </script>
 
 <template>
+  <aside id="desk-navigation" class="desk-rail hidden md:flex" :class="{ compact }">
+    <RouterLink to="/" class="rail-brand hover:opacity-85 transition-opacity" :aria-label="t('brand.name')">
+      <img src="/favicon.svg" alt="" class="size-8 shrink-0" />
+      <span class="rail-label">Astra<span class="text-[var(--ds-color-brand)]">Quant</span></span>
+    </RouterLink>
+    <nav class="overflow-x-auto" aria-label="Main Navigation">
+      <button
+        v-for="tab in publicTabs"
+        :key="tab.key"
+        type="button"
+        class="rail-link"
+        :class="activeTabKey === tab.key
+          ? 'text-[var(--ink-strong)] font-semibold'
+          : 'text-[var(--ink-2)] hover:bg-[var(--surface-2)]'"
+        :title="t(tab.labelKey)"
+        :aria-label="t(tab.labelKey)"
+        :aria-current="activeTabKey === tab.key ? 'page' : undefined"
+        @click="go(tab.path)"
+      >
+        <component :is="tab.icon" :size="19" :stroke-width="1.8" aria-hidden="true" />
+        <span class="rail-label">{{ t(tab.labelKey) }}</span>
+      </button>
+    </nav>
+    <div class="mt-auto pt-5">
+      <RouterLink v-for="link in [{ path: '/docs', icon: Manual, key: 'docs' }, { path: '/admin', icon: ConsoleWindow, key: 'console' }]"
+        :key="link.key" :to="link.path" class="rail-link" :title="t(`nav.actions.${link.key}`)" :aria-label="t(`nav.actions.${link.key}`)">
+        <component :is="link.icon" :size="19" :stroke-width="1.8" aria-hidden="true" />
+        <span class="rail-label">{{ t(`nav.actions.${link.key}`) }}</span>
+      </RouterLink>
+      <button type="button" class="rail-link rail-toggle" :aria-expanded="!compact" aria-controls="desk-navigation"
+        :aria-label="t(compact ? 'admin.shell.expand' : 'admin.shell.collapse')"
+        :title="t(compact ? 'admin.shell.expand' : 'admin.shell.collapse')" @click="compact = !compact">
+        <component :is="compact ? ChevronsRight : ChevronsLeft" :size="19" :stroke-width="1.8" aria-hidden="true" />
+        <span class="rail-label">{{ t('admin.shell.collapse') }}</span>
+      </button>
+    </div>
+  </aside>
   <header
-    class="sticky top-0 z-[var(--z-header)] aq-topbar min-h-14 sm:min-h-[72px] w-full shrink-0"
+    class="sticky top-0 z-[var(--z-header)] aq-topbar min-h-14 w-full min-w-0"
     :class="{ 'is-scrolled': scrolled }"
   >
-    <div class="mx-auto flex h-14 sm:h-[72px] w-full max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-8">
-      <!-- 左侧：品牌 Logo 与字标 + 专版切换 + 下划线终端频道导航 -->
-      <div class="flex items-center gap-2 sm:gap-4 xl:gap-7 min-w-0 flex-1 h-full">
-        <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          <RouterLink
-            to="/"
-            class="flex items-center gap-2 sm:gap-2.5 cursor-pointer no-underline transition-opacity hover:opacity-85 shrink-0"
-            style="color: inherit"
-            :aria-label="t('brand.name')"
-          >
-            <img src="/favicon.svg" alt="" class="h-7 w-7 sm:h-9 sm:w-9 rounded-lg shrink-0" />
-            <span class="font-bold tracking-[-0.03em] text-base sm:text-lg text-[var(--ink-strong)]">
-              Astra<span class="text-[var(--ds-color-brand)]">Quant</span>
-            </span>
-          </RouterLink>
-          <EditionSwitcher compact />
-        </div>
-
-        <!-- 桌面端全高下划线导航项（横向溢出安全裁切，避免窄桌面或超长英文标签与右侧控件重叠） -->
-        <nav class="hidden md:flex items-center gap-0.5 xl:gap-1.5 min-w-0 h-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Main Navigation">
-          <button
-            v-for="tab in publicTabs"
-            :key="tab.key"
-            type="button"
-            class="relative inline-flex items-center shrink-0 h-full px-2.5 xl:px-3 text-sm font-medium cursor-pointer transition-colors whitespace-nowrap"
-            :class="activeTabKey === tab.key
-              ? 'text-[var(--ink-strong)] font-semibold'
-              : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
-            :aria-current="activeTabKey === tab.key ? 'page' : undefined"
-            @click="go(tab.path)"
-          >
-            <span>{{ t(tab.labelKey) }}</span>
-            <span
-              class="absolute inset-x-2.5 xl:inset-x-3 bottom-3 h-0.5 rounded-full bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
-              :class="activeTabKey === tab.key ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'"
-              aria-hidden="true"
-            />
-          </button>
-        </nav>
+    <div class="mx-auto flex h-14 md:h-16 w-full max-w-[1600px] items-center justify-between gap-2 px-3 sm:px-6 2xl:px-8">
+      <div class="flex items-center gap-2 md:gap-4 min-w-0">
+        <RouterLink to="/" class="flex items-center gap-2 md:hidden hover:opacity-85 transition-opacity" :aria-label="t('brand.name')">
+          <img src="/favicon.svg" alt="" class="size-7 shrink-0" />
+          <span class="max-[360px]:hidden font-bold tracking-tight text-base">Astra<span class="text-[var(--ds-color-brand)]">Quant</span></span>
+        </RouterLink>
+        <span v-if="pageTitle && (activeTabKey === 'home' || scrolled)" class="hidden md:block text-base font-semibold tracking-tight truncate">
+          {{ t(pageTitle) }}
+        </span>
+        <EditionSwitcher compact />
       </div>
 
       <!-- 右侧：运行状态 · 轨迹 / 管理员更新提醒 · 设置弹层 -->
       <div class="flex items-center gap-1 sm:gap-2.5 shrink-0">
-        <DataStatus class="hidden xl:flex rounded-md bg-[var(--surface-2)]/70 px-2.5 h-8 whitespace-nowrap" />
+        <DataStatus class="hidden lg:flex px-2.5 h-8 whitespace-nowrap" />
 
         <div class="flex items-center gap-0.5">
           <!-- 仅对已登录管理员显示更新提醒，避免未登录游客误跳登录页 -->
@@ -118,6 +133,7 @@ function go(path: string) {
           </button>
         </div>
 
+        <WorkspaceSearch />
         <SettingsPopover />
       </div>
     </div>
@@ -126,3 +142,59 @@ function go(path: string) {
     <DataStatus mode="banner" />
   </header>
 </template>
+
+<style scoped>
+.desk-rail {
+  position: sticky;
+  top: 0;
+  grid-row: 1 / 3;
+  flex-direction: column;
+  width: 184px;
+  transition: width var(--dur-base) var(--ease-out);
+  overflow-x: hidden;
+  height: 100dvh;
+  overflow-y: auto;
+  padding: 0 12px 16px;
+  background: var(--surface-1);
+}
+.rail-brand, .rail-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-inline: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.rail-brand {
+  min-height: 64px;
+  margin-bottom: 20px;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  letter-spacing: -.04em;
+  gap: 8px;
+  color: var(--ink-strong);
+}
+.rail-link {
+  width: 100%;
+  min-height: 42px;
+  margin-block: 4px;
+  border-radius: var(--r-card);
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.rail-link :deep(svg) { flex-shrink: 0; }
+.rail-link:hover { background: var(--surface-2); color: var(--ink-strong); }
+.rail-link[aria-current] { color: var(--ink-strong); background: var(--astra-brand-bg); }
+.rail-link[aria-current] :deep(svg) { color: var(--ds-color-brand); }
+.rail-toggle { margin-top: 16px; }
+.compact { width: 68px; }
+.compact .rail-label { display: none; }
+.compact .rail-brand, .compact .rail-link { justify-content: center; padding: 0; }
+@media (max-width: 1023px) {
+  .desk-rail { width: 68px; }
+  .rail-label, .rail-toggle { display: none; }
+  .rail-brand, .rail-link { justify-content: center; padding: 0; }
+}
+</style>

@@ -404,8 +404,10 @@ function openFetchDialog() {
   executeRemoteFetch()
 }
 
+let remoteRequest = 0
 async function executeRemoteFetch() {
   if (!selectedProvider.value) return
+  const request = ++remoteRequest
   fetchingRemote.value = true
   remoteFetchResult.value = null
   try {
@@ -420,11 +422,11 @@ async function executeRemoteFetch() {
       method: 'POST',
       body: JSON.stringify(payload),
     })
-    remoteFetchResult.value = res
+    if (request === remoteRequest) remoteFetchResult.value = res
   } catch (err: any) {
-    remoteFetchResult.value = { ok: false, error: err.message }
+    if (request === remoteRequest) remoteFetchResult.value = { ok: false, error: err.message }
   } finally {
-    fetchingRemote.value = false
+    if (request === remoteRequest) fetchingRemote.value = false
   }
 }
 

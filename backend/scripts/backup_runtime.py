@@ -20,7 +20,7 @@ from typing import Any, Iterable
 
 from astra_backend.config import env_str
 from astra_backend.okx_broker import CONSENT_FILE
-from backup_upload import (
+from scripts.backup_upload import (
     calculate_sha256 as _up_calculate_sha256,
     upload_baidu as _up_upload_baidu,
     upload_baidu_oauth as _up_upload_baidu_oauth,
@@ -195,7 +195,8 @@ def create_archive(job: dict[str, Any], timestamp: str) -> tuple[Path, list[str]
     except (ValueError, TypeError):
         level = 6
 
-    with tarfile.open(path, "w:gz", compresslevel=level) as archive:
+    from astra_backend.insights.checks import archive_headers
+    with tarfile.open(path, "w:gz", compresslevel=level, pax_headers=archive_headers()) as archive:
         for scope in job.get("scope", []):
             for relative in SCOPE_PATHS.get(scope, ()):
                 source = ROOT / relative

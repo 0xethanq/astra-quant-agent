@@ -2,13 +2,13 @@
 export const zhAdminPolicySnapshot = {
   title: '策略快照与回滚',
   desc: '归档策略配置，逐单元校验回滚（含风控/路由）',
-  loading: '正在加载策略快照...',
+  loading: '正在加载策略快照…',
   notRecorded: '未记录',
   emptySnapshot: '暂无策略快照',
-  emptySnapshotDesc: '可点击「刷新指纹」或「归档为策略版本」。',
+  emptySnapshotDesc: '刷新指纹可检查当前配置，也可以将配置归档为策略版本。',
   btn: {
     archive: '归档为策略版本',
-    refreshing: '抓取中...',
+    refreshing: '抓取中…',
     refresh: '刷新指纹',
   },
   identity: {
@@ -68,12 +68,12 @@ export const zhAdminPolicySnapshot = {
   modal: {
     title: '归档当前策略版本',
     desc: '保存当前生效配置为不可变快照',
-    nameLabel: '版本名称 (必填):',
+    nameLabel: '版本名称（必填）',
     namePlaceholder: '例如: 2026-09 顺势波段配置',
-    descLabel: '备注 (选填):',
-    descPlaceholder: '记录参数调整说明或适用环境...',
+    descLabel: '备注（选填）',
+    descPlaceholder: '记录参数调整说明或适用环境…',
     cancel: '取消',
-    archiving: '正在归档...',
+    archiving: '正在归档…',
     confirm: '确认归档',
   },
   toast: {
@@ -86,7 +86,7 @@ export const zhAdminPolicySnapshot = {
     delete: '确认删除快照「{name}」(#{hash})？',
   },
   err: {
-    fetchFailed: '获取策略版本快照失败',
+    fetchFailed: '无法加载策略快照',
     notSuperadmin: '仅超级管理员可归档策略版本',
     nameRequired: '请输入策略归档名称',
     archiveFailed: '归档失败: {msg}',

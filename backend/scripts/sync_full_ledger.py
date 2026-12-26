@@ -587,9 +587,10 @@ def build_lifecycle_ledger():
                 _logger.debug("Sub-minute duration parse skipped: %s", exc)
         trades_lifecycle.append(_trade)
 
-    # Only reconcile the active account. The same exchange id can exist in both modes.
-    archived = [row for row in old_trades if account_mode(row) in ("live", "demo") and account_mode(row) != env.mode]
-    old_trades = [row for row in old_trades if account_mode(row) not in ("live", "demo") or account_mode(row) == env.mode]
+    # Only reconcile the active account. The same exchange id can exist in demo/testnet/live modes.
+    _known_modes = ("live", "demo", "testnet")
+    archived = [row for row in old_trades if account_mode(row) in _known_modes and account_mode(row) != env.mode]
+    old_trades = [row for row in old_trades if account_mode(row) not in _known_modes or account_mode(row) == env.mode]
     if _FETCH_STATUS[venue]["status"] != "ok":
         archived.extend(row for row in old_trades if pending_close(row))
     expected = [dict(row) for row in trades_lifecycle if row.get("status") == "closed"]

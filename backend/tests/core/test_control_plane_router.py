@@ -19,6 +19,10 @@ from tests.config_sandbox import isolate_config
 
 class ControlPlaneRouterTests(unittest.TestCase):
     def setUp(self):
+        from astra_backend.risk_config import reload_risk_constants
+
+        # Risk saves reload process-wide consumers. Restore after all environment patches.
+        self.addCleanup(reload_risk_constants)
         self.root = Path(isolate_config(self))
 
         self.env_file = self.root / ".env"

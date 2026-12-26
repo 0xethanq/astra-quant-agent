@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ReportPanel from './insights/ReportPanel.vue'
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Compass, ExternalLink, RefreshCw, Upload } from 'lucide-vue-next';
+import { Compass, RefreshCw, Upload } from 'lucide-vue-next';
 import BaseTabs from '../../components/base/BaseTabs.vue';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 import BaseSwitch from '../../components/base/BaseSwitch.vue';
@@ -17,14 +18,16 @@ import StrategyPromptTab from './strategy/StrategyPromptTab.vue';
 import StrategyEvolutionTab from './strategy/StrategyEvolutionTab.vue';
 import StrategyScheduleTab from './strategy/StrategyScheduleTab.vue';
 import StrategyWorkbenchTab from './strategy/StrategyWorkbenchTab.vue';
+import StrategyFactorsTab from './strategy/StrategyFactorsTab.vue';
+import StrategyPlazaTab from './strategy/StrategyPlazaTab.vue';
 import StrategyPackageImportModal from './strategy/StrategyPackageImportModal.vue';
 import StrategyHubCatalogDrawer from './strategy/StrategyHubCatalogDrawer.vue';
 import SharedSignalHubCard from '../../components/admin/SharedSignalHubCard.vue';
 import { buildAskAgentVersionQuery } from './strategy/workbenchLogic';
-import { extractSafeImportUrl } from './strategy/strategyHubLogic';
+import { extractSafeImportUrl, type StrategyRules } from './strategy/strategyHubLogic';
 
-type StrategyTab = 'workbench' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
-const VALID_TABS: StrategyTab[] = ['workbench', 'risk', 'council', 'prompt', 'evolution', 'schedule'];
+type StrategyTab = 'workbench' | 'factors' | 'plaza' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
+const VALID_TABS: StrategyTab[] = ['workbench', 'factors', 'plaza', 'risk', 'council', 'prompt', 'evolution', 'schedule'];
 
 const route = useRoute();
 const router = useRouter();
@@ -39,9 +42,11 @@ const loading = ref(true);
 const togglingPause = ref(false);
 const importModalOpen = ref(false);
 const importInitialUrl = ref('');
+const importInitialJson = ref('');
 const catalogDrawerOpen = ref(false);
 const hubRefreshTick = ref(0);
 const importedVersion = ref('');
+const pendingDraftRules = ref<StrategyRules | null>(null);
 const communityHubHref = computed(() =>
   editionState.strict_promo_mode ? '' : String(editionState.community_url || '').trim(),
 );
@@ -59,6 +64,8 @@ const askActiveAgentTo = computed(() => {
 
 const tabItems = computed<{ key: StrategyTab; label: string }[]>(() => [
   { key: 'workbench', label: t('admin.strategy.workbenchTitle') },
+  { key: 'factors', label: t('admin.strategy.tabFactors') },
+  { key: 'plaza', label: t('admin.strategy.tabPlaza') },
   { key: 'risk', label: t('admin.strategy.tabRisk') },
   { key: 'council', label: t('admin.strategy.tabCouncil') },
   { key: 'prompt', label: t('admin.strategy.tabPrompt') },
@@ -68,6 +75,8 @@ const tabItems = computed<{ key: StrategyTab; label: string }[]>(() => [
 
 const STRATEGY_TAB_PATHS: Record<StrategyTab, string> = {
   workbench: '/admin/strategy',
+  factors: '/admin/strategy/factors',
+  plaza: '/admin/strategy/plaza',
   risk: '/admin/strategy/risk',
   council: '/admin/strategy/council',
   prompt: '/admin/strategy/prompt',
@@ -145,8 +154,20 @@ async function toggleGlobalPause(paused: boolean) {
 }
 
 function openImportWithUrl(url: string) {
+  importInitialJson.value = '';
   importInitialUrl.value = url;
   importModalOpen.value = true;
+}
+
+function openImportWithJson(jsonText: string) {
+  importInitialUrl.value = '';
+  importInitialJson.value = jsonText;
+  importModalOpen.value = true;
+}
+
+function handleApplyFactorRulesToWorkbench(rules: StrategyRules) {
+  pendingDraftRules.value = rules;
+  activeTab.value = 'workbench';
 }
 
 watch(
@@ -166,7 +187,9 @@ watch(
 async function onPackageImported(result: { kind: string; imported_id: string }) {
   importedVersion.value = result.kind === 'strategy' ? result.imported_id : '';
   if (importedVersion.value) activeTab.value = 'workbench';
+  else if (result.kind === 'factor' || result.kind === 'factor_set') activeTab.value = 'factors';
   importInitialUrl.value = '';
+  importInitialJson.value = '';
   hubRefreshTick.value += 1;
   await loadState();
 }
@@ -191,7 +214,7 @@ onMounted(loadState);
               @update:modelValue="(allow: boolean) => toggleGlobalPause(!allow)"
             />
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" @click="importInitialUrl = ''; importModalOpen = true">
+          <button type="button" class="btn btn-ghost btn-sm" @click="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true">
             <Upload :size="14" aria-hidden="true" />
             <span>{{ t('admin.strategy.hubImportBtn') }}</span>
           </button>
@@ -204,17 +227,6 @@ onMounted(loadState);
             <Compass :size="14" aria-hidden="true" />
             <span>{{ t('admin.strategy.hubCatalogBtn') }}</span>
           </button>
-          <a
-            v-if="communityHubHref"
-            :href="communityHubHref"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn btn-ghost btn-sm"
-          >
-            <ExternalLink :size="14" aria-hidden="true" />
-            <span>{{ t('admin.strategy.hubOpenCommunity') }}</span>
-            <span class="sr-only"> ({{ t('common.opensInNewTab') }})</span>
-          </a>
           <button type="button" class="btn btn-ghost btn-sm" @click="loadState">
             <RefreshCw :size="14" :class="{ 'animate-spin shrink-0': loading }" />
             <span>{{ t('admin.strategy.refreshBtn') }}</span>
@@ -229,8 +241,12 @@ onMounted(loadState);
 
     <BaseLoadingAnnounce :loading="loading" />
 
+    <div class="wb-tabs-wrap">
+      <BaseTabs v-model="activeTab" baseId="st" :label="t('admin.strategy.title')" :items="tabItems" />
+    </div>
+
     <!-- KPI Strip -->
-    <section v-if="state" class="card st-kpi-strip">
+    <section v-if="state && activeTab === 'workbench'" class="card st-kpi-strip">
       <div class="st-kpi-cell">
         <span class="st-kpi-label">{{ t('admin.strategy.kpiEngineState') }}</span>
         <strong class="st-kpi-value" :class="isPaused ? 'is-warn' : 'is-up'">
@@ -255,7 +271,7 @@ onMounted(loadState);
       </div>
     </section>
 
-    <section v-if="state" class="card st-active-banner" :aria-label="t('admin.strategy.activeBannerTitle')">
+    <section v-if="state && activeTab === 'workbench'" class="card st-active-banner" :aria-label="t('admin.strategy.activeBannerTitle')">
       <div class="st-banner-info">
         <span class="st-kpi-label">{{ t('admin.strategy.activeBannerTitle') }}</span>
         <div class="st-banner-title-row">
@@ -278,9 +294,6 @@ onMounted(loadState);
         </div>
       </div>
       <div class="st-banner-actions">
-        <button v-if="activeTab !== 'workbench'" type="button" class="btn btn-ghost btn-sm" @click="activeTab = 'workbench'">
-          {{ t('admin.strategy.activeBannerOpenWorkbench') }}
-        </button>
         <RouterLink :to="askActiveAgentTo" class="btn btn-ghost btn-sm">
           {{ t('admin.strategy.activeBannerAskAgent') }}
         </RouterLink>
@@ -295,19 +308,49 @@ onMounted(loadState);
       @refresh="loadState"
     />
 
-    <div class="wb-tabs-wrap">
-      <BaseTabs v-model="activeTab" baseId="st" :label="t('admin.strategy.title')" :items="tabItems" />
-    </div>
-
     <div id="st-panel-workbench" role="tabpanel" aria-labelledby="st-tab-workbench" tabindex="0"
       v-show="activeTab === 'workbench'">
+      <ReportPanel v-if="activeTab === 'workbench'" mode="strategy" />
       <StrategyWorkbenchTab
         v-if="activeTab === 'workbench'"
         :key="hubRefreshTick"
         :imported-version="importedVersion"
+        :applied-rules="pendingDraftRules"
         @import-reviewed="importedVersion = ''"
+        @rules-consumed="pendingDraftRules = null"
         :isSuperadmin="auth.isSuperadmin"
         @changed="loadState"
+      />
+    </div>
+    <div
+      id="st-panel-factors"
+      role="tabpanel"
+      aria-labelledby="st-tab-factors"
+      tabindex="0"
+      v-show="activeTab === 'factors'"
+    >
+      <StrategyFactorsTab
+        v-if="activeTab === 'factors'"
+        :key="hubRefreshTick"
+        :isSuperadmin="auth.isSuperadmin"
+        @apply-rules="handleApplyFactorRulesToWorkbench"
+      />
+    </div>
+    <div
+      id="st-panel-plaza"
+      role="tabpanel"
+      aria-labelledby="st-tab-plaza"
+      tabindex="0"
+      v-show="activeTab === 'plaza'"
+    >
+      <StrategyPlazaTab
+        v-if="activeTab === 'plaza'"
+        :key="hubRefreshTick"
+        :state="state"
+        :isSuperadmin="auth.isSuperadmin"
+        @open-import-url="openImportWithUrl"
+        @open-import-json="openImportWithJson"
+        @open-import-modal="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true"
       />
     </div>
     <div
@@ -360,7 +403,8 @@ onMounted(loadState);
       :open="importModalOpen"
       :isSuperadmin="auth.isSuperadmin"
       :initialUrl="importInitialUrl"
-      @close="importModalOpen = false"
+      :initialJson="importInitialJson"
+      @close="importModalOpen = false; importInitialJson = ''"
       @imported="onPackageImported"
     />
 
@@ -405,17 +449,13 @@ onMounted(loadState);
 }
 .st-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .st-kpi-cell {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  padding: var(--ds-space-4) 20px;
-  border-right: 1px solid var(--ds-color-border-subtle);
-}
-.st-kpi-cell:last-child {
-  border-right: 0;
+  padding: var(--ds-space-3) var(--ds-space-4);
 }
 .st-kpi-label {
   font-size: var(--text-3xs);
@@ -433,6 +473,7 @@ onMounted(loadState);
   color: var(--warn);
 }
 .st-active-banner {
+  flex-direction: row;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -453,13 +494,8 @@ onMounted(loadState);
   gap: var(--ds-space-2);
   flex-wrap: wrap;
 }
-@media (max-width: 720px) {
-  .st-kpi-cell {
-    border-right: 0;
-    border-bottom: 1px solid var(--ds-color-border-subtle);
-  }
-  .st-kpi-cell:last-child {
-    border-bottom: 0;
-  }
+@media (max-width: 960px) {
+  .st-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .st-header-actions { gap: var(--ds-space-2); }
 }
 </style>

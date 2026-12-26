@@ -668,6 +668,31 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
         self.assertEqual(result["change_status"], "NO_CHANGE")
         self.assertTrue(any("样本门槛保护" in s for s in result["diagnosis_insights"]))
 
+    def test_compute_4h_features_includes_adx_bb_width_vol_ratio_and_ema_spread(self):
+        closes = [100.0 + (i * 0.4) + (1.5 if i % 2 == 0 else -0.5) for i in range(95)]
+        raw = _make_4h_candles_chronological(closes, spreads=[1.2] * 95)
+        feats = compute_4h_features(raw, exclude_live_bar=True)
+        self.assertIsNotNone(feats["adx_4h"])
+        self.assertGreater(feats["adx_4h"], 0.0)
+        self.assertIsNotNone(feats["bb_width_4h_pct"])
+        self.assertGreater(feats["bb_width_4h_pct"], 0.0)
+        self.assertAlmostEqual(feats["vol_ratio_4h"], 1.0, places=2)
+        self.assertIsNotNone(feats["ema_spread_4h_pct"])
+        self.assertGreater(feats["ema_spread_4h_pct"], 0.0)
+
+        # High ATR4H% (>= 6%) suppresses S5 falling-knife pullback
+        s5_chaos = evaluate_dual_engine_signal(
+            {
+                "bars_4h": 95, "close_4h": 100.0, "atr_4h": 6.5, "atr_4h_pct": 6.5,
+                "rsi_4h": 35.0, "ema21_4h": 105.0, "ema55_4h": 100.0,
+                "ret_3d_pct": -3.0, "ret_14d_pct": 6.0,
+                "donchian_high_60_4h": 120.0, "donchian_low_60_4h": 80.0,
+            },
+            price=100.0, precision=2,
+        )
+        self.assertFalse(s5_chaos["triggered"])
+        self.assertIn("波动率过高", s5_chaos["summary_reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

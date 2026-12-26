@@ -294,6 +294,8 @@ def allocate_portfolio_v3(
 
         spec = (instrument_specs or {}).get(meta["base"]) or (instrument_specs or {}).get(cand.inst_id)
         ct_val, step_sz, min_sz = _spec_values(spec)
+        spec_max_lev = _sf((spec or {}).get("max_leverage"), 0.0)
+        eff_lev = max(1.0, min(max_lev, spec_max_lev) if spec_max_lev > 0 else max_lev)
         max_margin = min(eq * margin_ratio, eff_free_margin)
         if max_margin <= 0 or eq <= 0 or one_r <= 0:
             funnel.append(_funnel_entry(
@@ -308,7 +310,7 @@ def allocate_portfolio_v3(
             entry_px=meta["entry"],
             stop_px=meta["stop"],
             ct_val=ct_val,
-            leverage=max_lev,
+            leverage=eff_lev,
             step_sz=step_sz,
             min_sz=min_sz,
             max_margin_usdt=max_margin,
@@ -345,7 +347,7 @@ def allocate_portfolio_v3(
             "action": cand.direction,
             "confidence": cand.confidence,
             "calibrated_confidence": cand.confidence,
-            "leverage": int(max(1, round(max_lev))),
+            "leverage": int(max(1, round(eff_lev))),
             "margin_usdt": round(actual_margin, 2),
             "contracts": contracts,
             "entry_price": meta["entry"],

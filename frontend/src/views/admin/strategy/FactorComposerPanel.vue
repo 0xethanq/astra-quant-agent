@@ -33,6 +33,9 @@ const builtinFeatures = ref<BuiltinFeatureMeta[]>([]);
 const items = ref<StoredFactorItem[]>([]);
 const busy = ref(false);
 
+const editingItemId = ref('');
+const editorKind = ref<'factor' | 'factor_set'>('factor_set');
+const factorDirection = ref<'long' | 'short' | 'both'>('both');
 const editorName = ref('');
 const editorDesc = ref('');
 const stopAtr = ref(2.5);
@@ -78,7 +81,23 @@ function removeCondition(side: 'long' | 'short', idx: number) {
   else shortRows.value.splice(idx, 1);
 }
 
+function resetEditor() {
+  editingItemId.value = '';
+  editorKind.value = 'factor_set';
+  factorDirection.value = 'both';
+  editorName.value = '';
+  editorDesc.value = '';
+  stopAtr.value = 2.5;
+  trailAtr.value = 3.0;
+  longRows.value = [
+    { feature: 'ema21_4h', op: '>', valueType: 'feature', numericValue: '0', featureValue: 'ema55_4h' },
+  ];
+  shortRows.value = [];
+}
+
 function loadItemIntoEditor(item: StoredFactorItem) {
+  editingItemId.value = item.id;
+  editorKind.value = item.kind === 'factor' ? 'factor' : 'factor_set';
   editorName.value = item.name;
   editorDesc.value = item.description || '';
   if (item.kind === 'factor_set' && item.payload?.rules) {
@@ -88,11 +107,18 @@ function loadItemIntoEditor(item: StoredFactorItem) {
     stopAtr.value = Number(r.stop_atr ?? 2.5);
     trailAtr.value = Number(r.trail_atr ?? 3.0);
   } else if (item.kind === 'factor' && Array.isArray(item.payload?.conditions)) {
+    const dir = (item.payload.direction as 'long' | 'short' | 'both') || 'long';
+    factorDirection.value = dir;
     const rows = deserializeConditions(item.payload.conditions);
-    if (item.payload.direction === 'short') {
-      shortRows.value = [...shortRows.value, ...rows];
+    if (dir === 'short') {
+      longRows.value = [];
+      shortRows.value = rows;
+    } else if (dir === 'both') {
+      longRows.value = rows.map((r) => ({ ...r }));
+      shortRows.value = rows.map((r) => ({ ...r }));
     } else {
-      longRows.value = [...longRows.value, ...rows];
+      longRows.value = rows;
+      shortRows.value = [];
     }
   }
 }
@@ -120,19 +146,31 @@ async function saveFactorSet() {
   if (!rules) return;
   busy.value = true;
   try {
+    const isFactor = editorKind.value === 'factor';
+    const conds = isFactor
+      ? (factorDirection.value === 'short' ? rules.short : rules.long)
+      : [];
+    if (isFactor && !conds.length) return;
     await api('/api/v1/admin/strategy-hub/factors', {
       method: 'POST',
       body: JSON.stringify({
-        kind: 'factor_set',
-        payload: {
-          name: editorName.value.trim(),
-          description: editorDesc.value.trim(),
-          rules,
-        },
+        kind: editorKind.value,
+        ...(editingItemId.value ? { item_id: editingItemId.value } : {}),
+        payload: isFactor
+          ? {
+              name: editorName.value.trim(),
+              description: editorDesc.value.trim(),
+              direction: factorDirection.value,
+              conditions: conds,
+            }
+          : {
+              name: editorName.value.trim(),
+              description: editorDesc.value.trim(),
+              rules,
+            },
       }),
     });
-    editorName.value = '';
-    editorDesc.value = '';
+    resetEditor();
     await loadFactors();
     toast.ok(t('admin.strategy.factorSavedToast'));
   } catch (err) {
@@ -208,8 +246,31 @@ defineExpose({ reload: loadFactors });
     </div>
 
     <div v-if="isSuperadmin" class="fc-section fc-editor">
-      <h3 class="fc-sub">{{ t('admin.strategy.factorEditorTitle') }}</h3>
+      <div class="fc-side-head">
+        <h3 class="fc-sub">{{ t('admin.strategy.factorEditorTitle') }}</h3>
+        <div v-if="editingItemId" class="fc-card-actions">
+          <span class="badge badge-accent mono">{{ t('admin.strategy.factorEditingBadge', undefined, { name: editorName || editingItemId }) }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" @click="resetEditor">
+            {{ t('admin.strategy.factorCancelEdit') }}
+          </button>
+        </div>
+      </div>
       <div class="fc-meta-row">
+        <label class="fc-field">
+          <span>{{ t('admin.strategy.factorKindLabel') }}</span>
+          <select v-model="editorKind" class="field" :aria-label="t('admin.strategy.factorKindLabel')">
+            <option value="factor_set">{{ t('admin.strategy.hubKind.factor_set') }}</option>
+            <option value="factor">{{ t('admin.strategy.hubKind.factor') }}</option>
+          </select>
+        </label>
+        <label v-if="editorKind === 'factor'" class="fc-field">
+          <span>{{ t('admin.strategy.factorDirLabel') }}</span>
+          <select v-model="factorDirection" class="field" :aria-label="t('admin.strategy.factorDirLabel')">
+            <option value="long">{{ t('admin.strategy.factorDirLong') }}</option>
+            <option value="short">{{ t('admin.strategy.factorDirShort') }}</option>
+            <option value="both">{{ t('admin.strategy.factorDirBoth') }}</option>
+          </select>
+        </label>
         <label class="fc-field">
           <span>{{ t('admin.strategy.factorNameLabel') }}</span>
           <input v-model="editorName" class="field" maxlength="80" placeholder="EMA21/55 Trend + RSI Reset" />
@@ -218,11 +279,11 @@ defineExpose({ reload: loadFactors });
           <span>{{ t('admin.strategy.factorDescLabel') }}</span>
           <input v-model="editorDesc" class="field" maxlength="240" />
         </label>
-        <label class="fc-field">
+        <label v-if="editorKind === 'factor_set'" class="fc-field">
           <span>{{ t('admin.strategy.factorStopAtr') }}</span>
           <input v-model.number="stopAtr" type="number" inputmode="decimal" step="0.1" min="1" max="5" class="field mono" />
         </label>
-        <label class="fc-field">
+        <label v-if="editorKind === 'factor_set'" class="fc-field">
           <span>{{ t('admin.strategy.factorTrailAtr') }}</span>
           <input v-model.number="trailAtr" type="number" inputmode="decimal" step="0.1" min="1" max="6" class="field mono" />
         </label>

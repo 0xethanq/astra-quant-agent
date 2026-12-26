@@ -17,7 +17,7 @@ export const zhAbout = {
   repo: { visit: '访问 GitHub 仓库' },
   skillhubVisit: '访问 TradeSkill 技能中心 (tradeskill.si)',
   guideVisit: '阅读 TradeSkill 图解部署与返佣教程',
-  editionsTitle: 'AstraQuant 三端独立实盘终端',
+  editionsTitle: 'AstraQuant 交易所版本',
   rebateModal: {
     title: '交易所官方返佣与开户通道',
     desc: '通过邀请码开户或绑定，享阶梯手续费返现。',

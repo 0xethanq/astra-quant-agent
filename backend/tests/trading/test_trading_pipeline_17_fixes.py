@@ -573,5 +573,112 @@ class TestProtectionScaleOutWatchdogAndCloseFixes(unittest.TestCase):
         self.assertEqual(len(set(gt_cids)), 2)
 
 
+class TestPhase1PipelineAndParityHardening(unittest.TestCase):
+    """Phase 1 fixes: Binance testnet, V3 risk_weight_r & max_leverage, dispatch_v3 handoff, REDUCE_PARTIAL mgnMode, watchdog watch."""
+
+    def test_binance_testnet_ledger_sync_health_and_daily_isolation(self):
+        from astra_backend.execution.ledger_amounts import sync_health, validate_daily
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "trading_ledger.json"
+            p.write_text("[]", encoding="utf-8")
+            st = Path(td) / "ledger_sync_status.json"
+            now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            st.write_text(json.dumps({
+                "generated_at": now_iso,
+                "environment": "testnet",
+                "venues": {"binance": {"status": "ok", "ledger_mtime_ns": p.stat().st_mtime_ns}},
+            }), encoding="utf-8")
+            self.assertEqual(sync_health(p, "testnet"), "ok")
+            # Cross-environment rows (testnet vs live) must be filtered cleanly without raising
+            rows = [
+                {"id": "1", "venue": "binance", "environment": "testnet", "status": "closed", "close_time": now_iso, "net_pnl": 100.0, "pnl": 100.0},
+                {"id": "2", "venue": "binance", "environment": "live", "status": "closed", "close_time": now_iso, "net_pnl": -50.0, "pnl": -50.0},
+            ]
+            validate_daily(rows, "testnet", now_iso[:10], p)
+
+    def test_v3_risk_weight_not_double_scaled_and_respects_instrument_max_leverage(self):
+        from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3
+        from scripts.factors.opportunity_bundle import OpportunityBundle, OpportunityCandidate
+        from scripts.trader import entry_execution
+
+        cand = OpportunityCandidate(
+            candidate_id="c1", inst_id="ALT-USDT-SWAP", name="ALT", playbook="S4_DONCHIAN_BREAKOUT",
+            direction="BUY_LONG", timeframe="4h", structure_state="breakout",
+            entry_price=100.0, invalidation_price=95.0, target_price=112.0,
+            hold_horizon_hours=24, expected_gross_edge_bps=1200.0, expected_net_edge_bps=1180.0,
+            cost_bps=20.0, net_rr_after_cost=2.3, confidence=82.0, atr_4h=2.0,
+            trail_atr_mult=3.5, btc_beta=1.0,
+        )
+        bundle = OpportunityBundle(as_of_ms=1_000_000, candidates=[cand], reevals=[])
+        alloc = allocate_portfolio_v3(
+            bundle=bundle,
+            packages=[{"instId": "ALT-USDT-SWAP", "name": "ALT"}],
+            equity_usdt=10_000.0,
+            free_margin_usdt=10_000.0,
+            risk={"leverage": 10, "risk_ratio": 0.01, "max_positions": 4, "max_same_dir": 3, "max_open_r": 4.0, "max_init_r": 1.0, "corr_cap_r": 3.0},
+            veto_reviews={"ALT-USDT-SWAP": {"verdict": "REDUCE", "reason": "caution"}},
+            instrument_specs={"ALT": {"ctVal": 1.0, "lotSz": 0.1, "minSz": 0.1, "max_leverage": 3}},
+            strategy_mode="candidate_portfolio_v3",
+        )
+        dec = alloc["decisions"]["ALT-USDT-SWAP"]
+        self.assertEqual(dec["leverage"], 3)
+        self.assertAlmostEqual(dec["risk_weight_r"], 0.5, places=3)
+
+        base_f = {
+            "instId": "ALT-USDT-SWAP", "atr": 2.0, "atr_1h": 1.0, "tier": "tier_2_momentum",
+            "trend_4h_bullish": True, "trend_4h_bearish": False, "ctVal": 1.0,
+            "relative_strength": {"btc_beta": 1.0}, "_veto_risk_scale": 0.5,
+        }
+        dec_full = {**dec, "risk_weight_r": 1.0, "veto_risk_scale": 1.0}
+        dec_half = {**dec, "risk_weight_r": 0.5, "veto_risk_scale": 0.5}
+        with patch.dict("os.environ", {
+            "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": "5.0",
+            "ASTRA_RISK_PER_TRADE_RATIO": "0.01",
+            "ASTRA_MAX_RISK_PER_TRADE_USDT": "0",
+            "ASTRA_MACRO_COUNTER_FILTER": "0",
+        }):
+            ok1, sz1, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True, f={**base_f, "_veto_risk_scale": 1.0}, ai_conf=82.0,
+                limit_px=100.0, sl_px=95.0, actual_sz=1.0, ai_margin=0.0, ai_lever=3.0,
+                ct_val=1.0, step_sz=0.01, min_sz=0.01, usdt_available=10000.0, asset_margin_cap=5000.0,
+                all_factors=[base_f], trackers={}, is_scale_in=False, ai_decision=dec_full,
+            )
+            ok2, sz2, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True, f={**base_f, "_veto_risk_scale": 0.5}, ai_conf=82.0,
+                limit_px=100.0, sl_px=95.0, actual_sz=1.0, ai_margin=0.0, ai_lever=3.0,
+                ct_val=1.0, step_sz=0.01, min_sz=0.01, usdt_available=10000.0, asset_margin_cap=5000.0,
+                all_factors=[base_f], trackers={}, is_scale_in=False, ai_decision=dec_half,
+            )
+        self.assertTrue(ok1 and ok2)
+        self.assertAlmostEqual(sz2 / sz1, 0.5, delta=0.05)
+
+    def test_watchdog_filled_entry_plan_honors_needs_fill_protection_watch(self):
+        from scripts.protection_watchdog import _filled_entry_plan
+
+        now_s = 1_700_100_000.0
+        # 10 hours old (> 6h OPEN_INTENT_TTL_S), flagged with needs_fill_protection_watch
+        intents = [{
+            "instId": "ETH-USDT-SWAP",
+            "side": "buy",
+            "ts": (now_s - 36_000) * 1000,
+            "entry_plan": {
+                "account": "binance:live:abc",
+                "order_id": "ord-watch-1",
+                "stop_loss": 2900.0,
+                "take_profit": 3200.0,
+                "needs_fill_protection_watch": True,
+            },
+        }]
+        pos = {"instId": "ETH-USDT-SWAP", "cTime": str(int((now_s - 200) * 1000)), "avgPx": "3000.0", "pos": "2.0"}
+        fake_rest = MagicMock()
+        fake_rest.order_details.return_value = {
+            "ordId": "ord-watch-1", "side": "buy",
+            "uTime": str(int(now_s * 1000)), "avgPx": "3005.0", "accFillSz": "1.5",
+        }
+        matched = _filled_entry_plan(intents, pos, "long", "binance:live:abc", fake_rest, now_s)
+        self.assertEqual(matched.get("order_id"), "ord-watch-1")
+
+
 if __name__ == "__main__":
     unittest.main()

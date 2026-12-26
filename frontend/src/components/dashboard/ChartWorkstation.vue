@@ -7,7 +7,8 @@ import { countdownLabel } from './chartCountdown'
 import { fetchCandles } from './chartCandles'
 import { mainIndicators, subIndicators, DEFAULT_ACTIVE_INDICATORS } from './chartIndicators'
 import { fmtDate, fmtHM, fmtClock } from '../../utils/format';
-import { ref, computed, watch, onMounted, onUnmounted, nextTick, useId } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated, onBeforeUnmount, nextTick, useId } from 'vue'
+import { lockBodyScroll, unlockBodyScroll } from '../../composables/useModalFocus'
 import { usePopoverFocus } from '../../composables/usePopoverFocus'
 import { useDashboardStore } from '../../stores/dashboard'
 import { symOf, instIdOf } from '../../utils/instId'
@@ -22,6 +23,7 @@ import {
   dispose as disposeKLineChart,
   type Chart as KLineChartType,
   type AxisCreateRangeParams,
+  type KLineData,
 } from 'klinecharts'
 import {
   Sliders,
@@ -56,7 +58,8 @@ const emit = defineEmits<{
 /* 工作站全屏：自管浮层，滚动锁与重排自适应 */
 const isFullscreen = ref(false)
 watch(isFullscreen, (v) => {
-  document.body.style.overflow = v ? 'hidden' : ''
+  if (v) lockBodyScroll()
+  else unlockBodyScroll()
   nextTick(() => {
     if (klineChart) {
       klineChart.resize()
@@ -70,8 +73,7 @@ watch(isFullscreen, (v) => {
       })
     }
   })
-})
-onUnmounted(() => { document.body.style.overflow = '' })
+}, { flush: 'sync' })
 
 const store = useDashboardStore()
 const { theme, cvd } = useTheme()
@@ -143,6 +145,7 @@ const currentSymbol = ref<string>('BTC')
 const currentPeriod = ref<string>('1H')
 const isLoading = ref<boolean>(false)
 const chartLoading = ref<boolean>(true)
+const chartUnavailable = ref(false)
 const chartContainer = ref<HTMLElement | null>(null)
 
 // ==========================================
@@ -173,12 +176,7 @@ const activeIndicators = ref<Record<string, boolean>>({ ...DEFAULT_ACTIVE_INDICA
 const currentInstId = computed(() => instIdOf(currentSymbol.value))
 const factorItem = computed(() => {
   if (!Array.isArray(store.factors)) return undefined
-  return store.factors.find(
-    (f: any) =>
-      f.instId === currentInstId.value ||
-      f.instId === `${currentSymbol.value}-USDT` ||
-      f.instId?.startsWith(currentSymbol.value)
-  )
+  return store.factors.find(f => symOf(f.instId) === currentSymbol.value)
 })
 
 const currentAtr = computed(() => {
@@ -447,36 +445,11 @@ function initChart() {
   const initP = periods.value.find((p) => p.id === currentPeriod.value) || { type: 'hour', span: 1 }
   klineChart.setPeriod({ type: initP.type, span: initP.span })
 
-  // 配置 DataLoader 驱动
+  // setSymbol / setPeriod also reset the loader. Only loadCandles performs I/O.
   klineChart.setDataLoader({
-    getBars: async ({ callback }) => {
-      isLoading.value = true
-      chartLoading.value = candles.value.length === 0
-      try {
-        const { candles: raw, klineList, lastClose } = await fetchCandles(
-          currentInstId.value,
-          currentPeriod.value,
-        )
-        if (klineList.length > 0) {
-          candles.value = raw
-          if (lastClose !== null) {
-            currentPrice.value = lastClose
-          }
-          callback(klineList, false)
-          nextTick(() => {
-            klineChart?.scrollToRealTime()
-            updatePriceLines()
-          })
-          return
-        }
-      } catch (err) {
-        console.warn('DataLoader getBars error:', err)
-      } finally {
-        isLoading.value = false
-        chartLoading.value = false
-      }
-      callback([], false)
-    },
+    getBars: ({ callback }) => callback(bars.slice(), false),
+    subscribeBar: ({ callback }) => { updateBar = callback },
+    unsubscribeBar: () => { updateBar = null },
   })
 
   // 挂载默认指标 (VOL + VWAP)
@@ -543,74 +516,78 @@ function updateCountdown() {
   candleCountdown.value = countdownLabel(currentPeriod.value, { hr, min, sec })
 }
 
-// 拉取行情蜡烛数据 (供定时静默刷新使用)
+let bars: KLineData[] = []
+let updateBar: ((bar: KLineData) => void) | null = null
+let pending: AbortController | null = null
+let active = false
+
+function cancelLoad() {
+  pending?.abort()
+  pending = null
+  isLoading.value = false
+  chartLoading.value = false
+}
+
 async function loadCandles(silent = false, resetTime = false) {
-  if (!klineChart) return
-  if (!silent) {
-    isLoading.value = true
-    if (resetTime || candles.value.length === 0) {
-      chartLoading.value = true
-    }
-  }
-
+  if (!active || !klineChart || (silent && pending)) return
+  cancelLoad()
+  const request = new AbortController()
+  pending = request
+  isLoading.value = !silent
+  chartLoading.value = !silent && bars.length === 0
+  const timeout = window.setTimeout(() => request.abort(), 15000)
   try {
-    const { candles: raw, klineList, lastClose } = await fetchCandles(
-      currentInstId.value,
-      currentPeriod.value,
-    )
-    if (klineList.length > 0) {
-      candles.value = raw
-
-      // 配置标的价格精度
-      const prec = getSymbolPrecision(currentPrice.value)
-      klineChart.setSymbol({
-        ticker: `${currentSymbol.value}/USDT`,
-        pricePrecision: prec,
-        volumePrecision: 2,
-      })
-
-      // 增量精准更新 vs 全量初始化
-      const lastCandle = klineList[klineList.length - 1]
-      if (lastClose !== null) {
-        currentPrice.value = lastClose
-      }
-      if (resetTime || klineChart.getDataList().length === 0) {
-        // 全量加载
-        klineChart.setDataLoader({
-          getBars: ({ callback }) => {
-            callback(klineList, false)
-          },
-        })
-        klineChart.scrollToRealTime()
-      } else {
-        // 定时轮询更新：检查是否有跨周期新蜡烛到达（如手机后台休眠唤醒）
-        const currentDataList = klineChart.getDataList()
-        const lastExistingTs = currentDataList.length > 0 ? currentDataList[currentDataList.length - 1].timestamp : 0
-        const storeImp = (klineChart as any)._chartStore
-        if (storeImp && typeof storeImp._addData === 'function') {
-          // 查找所有时间戳 >= 上一次最后时间戳的蜡烛（若手机熄屏或后台切出一段时间，补全这期间产生的所有新K线）
-          const newOrUpdatedBars = klineList.filter((b) => b.timestamp >= lastExistingTs)
-          if (newOrUpdatedBars.length > 0) {
-            for (const bar of newOrUpdatedBars) {
-              storeImp._addData(bar, 'update')
-            }
-          } else if (lastCandle) {
-            storeImp._addData(lastCandle, 'update')
-          }
-          ;(klineChart as any).updatePane?.(1)
-        }
-      }
-
-      updatePriceLines()
+    const result = await fetchCandles(currentInstId.value, currentPeriod.value,
+      (url, options) => fetch(url, { ...options, signal: request.signal }))
+    if (request.signal.aborted || !klineChart) return
+    const { candles: raw, klineList, lastClose } = result
+    const chart = klineChart
+    const existing = chart.getDataList()
+    const lastTime = existing[existing.length - 1]?.timestamp
+    if (!klineList.length || lastClose === null || !Number.isFinite(lastClose) ||
+        (lastTime != null && klineList[klineList.length - 1].timestamp < lastTime)) {
+      chartUnavailable.value = true
+      return
     }
+    chartUnavailable.value = false
+
+    candles.value = raw
+    currentPrice.value = lastClose
+    bars = klineList
+    const precision = getSymbolPrecision(lastClose)
+    if (chart.getSymbol()?.pricePrecision !== precision) {
+      chart.setSymbol({ ticker: currentSymbol.value + '/USDT', pricePrecision: precision, volumePrecision: 2 })
+    } else if (resetTime || !updateBar || lastTime == null || bars[0].timestamp > lastTime) {
+      chart.resetData()
+    } else {
+      // Update the current candle and any missed intervals without resetting pan or zoom.
+      for (const bar of bars) {
+        if (bar.timestamp >= lastTime) updateBar(bar)
+      }
+    }
+    if (resetTime || lastTime == null) chart.scrollToRealTime()
+    updatePriceLines()
   } catch (err) {
-    console.warn('Candles fetch fallback:', err)
+    if (pending === request) {
+      chartUnavailable.value = true
+      console.warn('Candle request failed:', err)
+    }
   } finally {
-    if (!silent) {
+    window.clearTimeout(timeout)
+    if (pending === request) {
+      pending = null
       isLoading.value = false
       chartLoading.value = false
     }
   }
+}
+
+function clearSeries() {
+  cancelLoad()
+  chartUnavailable.value = false
+  bars = []
+  candles.value = []
+  currentPrice.value = 0
 }
 
 // 切换币种
@@ -627,13 +604,9 @@ function selectSymbol(s: string) {
   entryOverlayId = null
   slOverlayId = null
   tpOverlayIds = []
-  candles.value = []
-  chartLoading.value = true
-
-  // 2. 清空旧数据防止坐标轴跨度被拉扯
-  klineChart?.resetData()
-
-  // 3. 加载新标的蜡烛并滚动到最右侧
+  simMode.value = false
+  clearSeries()
+  klineChart?.setSymbol({ ticker: sym + '/USDT', pricePrecision: 2, volumePrecision: 2 })
   loadCandles(false, true)
 }
 
@@ -641,8 +614,8 @@ function selectSymbol(s: string) {
 function selectPeriod(p: any) {
   if (p.id === currentPeriod.value) return
   currentPeriod.value = p.id
-  candles.value = []
-  chartLoading.value = true
+  clearSeries()
+  updateCountdown()
   klineChart?.setPeriod({ type: p.type, span: p.span })
   loadCandles(false, true)
 }
@@ -705,8 +678,8 @@ defineExpose({
   selectSymbol,
 })
 
-let timer: any = null
-let countdownTimer: any = null
+let timer: ReturnType<typeof setInterval>
+let countdownTimer: ReturnType<typeof setInterval>
 let resizeObserver: ResizeObserver | null = null
 let gestureBoundEl: HTMLElement | null = null
 let touchStartX = 0
@@ -756,20 +729,19 @@ function handleClickOutside(e: MouseEvent) {
   }
 }
 
-// Escape 依次退出全屏或收起气泡下拉（模态框由 useModalFocus stopPropagation 拦截，不会冲突）
+// Escape closes the open menu before leaving fullscreen.
 function handleKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
-  if (isFullscreen.value) {
+  if (!showIndicatorMenu.value && !symbolMenu.value) {
     isFullscreen.value = false
     return
   }
-  if (!showIndicatorMenu.value && !symbolMenu.value) return
   showIndicatorMenu.value = false
   symbolMenu.value = false
 }
 
 function handleChartVisibility() {
-  if (typeof document !== 'undefined' && !document.hidden) {
+  if (active && !document.hidden) {
     loadCandles(true, false)
   }
 }
@@ -777,8 +749,7 @@ function handleChartVisibility() {
 onMounted(() => {
   const initSym = props.initialSymbol || props.symbol
   if (initSym) currentSymbol.value = initSym.toUpperCase()
-  document.addEventListener('click', handleClickOutside)
-  document.addEventListener('keydown', handleKeydown)
+  emit('select-symbol', currentSymbol.value)
   if (chartContainer.value) {
     gestureBoundEl = chartContainer.value
     gestureBoundEl.addEventListener('wheel', handleChartWheel, { capture: true, passive: true })
@@ -787,28 +758,48 @@ onMounted(() => {
     gestureBoundEl.addEventListener('touchend', handleChartTouchEnd, { capture: true, passive: true })
     gestureBoundEl.addEventListener('touchcancel', handleChartTouchEnd, { capture: true, passive: true })
   }
-  nextTick(() => {
-    initChart()
-    // 性能优化：切后台时暂停图表轮询与 Canvas 重绘，回前台立即补一次
-    document.addEventListener('visibilitychange', handleChartVisibility)
-    timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return
-      loadCandles(true, false)
-    }, 3000)
-    countdownTimer = setInterval(updateCountdown, 1000)
-
-    if (chartContainer.value && typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => {
-        if (klineChart) {
-          klineChart.resize()
-        }
-      })
-      resizeObserver.observe(chartContainer.value)
-    }
-  })
+  initChart()
+  resumeChart()
 })
 
-onUnmounted(() => {
+function resumeChart() {
+  if (active || !klineChart) return
+  active = true
+  const sym = props.initialSymbol || props.symbol
+  if (sym && currentSymbol.value !== sym.toUpperCase()) selectSymbol(sym)
+  else void loadCandles(bars.length > 0)
+  updateCountdown()
+  document.addEventListener('click', handleClickOutside)
+  document.addEventListener('keydown', handleKeydown)
+  document.addEventListener('visibilitychange', handleChartVisibility)
+  timer = setInterval(handleChartVisibility, 3000)
+  countdownTimer = setInterval(updateCountdown, 1000)
+  if (chartContainer.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver ??= new ResizeObserver(([entry]) => {
+      if (active && entry.contentRect.width && entry.contentRect.height) klineChart?.resize()
+    })
+    resizeObserver.observe(chartContainer.value)
+  }
+}
+
+function pauseChart() {
+  active = false
+  isFullscreen.value = false
+  symbolMenu.value = false
+  showIndicatorMenu.value = false
+  cancelLoad()
+  resizeObserver?.disconnect()
+  document.removeEventListener('click', handleClickOutside)
+  document.removeEventListener('keydown', handleKeydown)
+  document.removeEventListener('visibilitychange', handleChartVisibility)
+  clearInterval(timer)
+  clearInterval(countdownTimer)
+}
+
+onActivated(resumeChart)
+onDeactivated(pauseChart)
+onBeforeUnmount(() => {
+  pauseChart()
   if (gestureBoundEl) {
     gestureBoundEl.removeEventListener('wheel', handleChartWheel, true)
     gestureBoundEl.removeEventListener('touchstart', handleChartTouchStart, true)
@@ -817,19 +808,9 @@ onUnmounted(() => {
     gestureBoundEl.removeEventListener('touchcancel', handleChartTouchEnd, true)
     gestureBoundEl = null
   }
-  if (resizeObserver) {
-    resizeObserver.disconnect()
-    resizeObserver = null
-  }
-  document.removeEventListener('click', handleClickOutside)
-  document.removeEventListener('keydown', handleKeydown)
-  document.removeEventListener('visibilitychange', handleChartVisibility)
-  if (timer) clearInterval(timer)
-  if (countdownTimer) clearInterval(countdownTimer)
-  if (chartContainer.value) {
-    disposeKLineChart(chartContainer.value)
-    klineChart = null
-  }
+  if (chartContainer.value) disposeKLineChart(chartContainer.value)
+  if ((window as any).__klineChart === klineChart) delete (window as any).__klineChart
+  klineChart = null
 })
 </script>
 
@@ -844,14 +825,14 @@ onUnmounted(() => {
   >
     <!-- 工具条：单行舒展排布，去除多余边框与折行拥挤 -->
     <header
-      class="dsh-card-header flex flex-wrap items-center justify-between gap-x-3 gap-y-2"
+      class="dsh-card-header chart-toolbar flex flex-wrap items-center justify-between gap-x-2 gap-y-2"
     >
-      <div class="flex items-center gap-2.5 flex-wrap">
+      <div class="flex items-center gap-1.5 sm:gap-2.5 flex-wrap">
         <!-- 选币下拉 -->
         <div class="indicator-dropdown-container relative">
           <button type="button"
             ref="symbolTrigger"
-            class="flex h-8 cursor-pointer items-center gap-1.5 rounded border-0 bg-[var(--surface-2)] px-3 transition-colors hover:bg-[var(--surface-3)]"
+            class="flex h-8 cursor-pointer items-center gap-1.5 rounded border-0 bg-[var(--surface-2)] px-1.5 sm:px-3 transition-colors hover:bg-[var(--surface-3)]"
             :aria-expanded="symbolMenu"
             aria-haspopup="listbox"
             :aria-controls="symbolMenu ? symbolMenuId : undefined"
@@ -891,7 +872,7 @@ onUnmounted(() => {
 
         <!-- 现价 / 涨跌 / ATR -->
         <span class="num font-mono text-base sm:text-lg font-bold tracking-tight" style="color: var(--ink-strong)">
-          {{ currentPrice >= 100 ? currentPrice.toFixed(1) : currentPrice.toFixed(4) }}
+          {{ candles.length ? currentPrice.toFixed(getSymbolPrecision(currentPrice)) : '—' }}
         </span>
         <span class="num font-mono text-xs font-semibold"
               :class="liveChangePct === null ? '' : (liveChangePct >= 0 ? 'up' : 'down')">
@@ -938,6 +919,7 @@ onUnmounted(() => {
           <div class="indicator-dropdown-container relative">
             <button type="button"
               ref="indicatorTrigger"
+              :aria-label="t('dash.matrix.chart.indicators')"
               class="btn btn-sm"
               :class="showIndicatorMenu || activeIndicatorCount > 0 ? 'bg-[var(--accent-bg)] text-[var(--accent)] border-0' : 'btn-quiet'"
               :aria-expanded="showIndicatorMenu"
@@ -946,7 +928,7 @@ onUnmounted(() => {
               @click="showIndicatorMenu = !showIndicatorMenu"
             >
               <SlidersHorizontal />
-              {{ t('dash.matrix.chart.indicators') }}
+              <span class="hidden sm:inline">{{ t('dash.matrix.chart.indicators') }}</span>
               <span v-if="activeIndicatorCount > 0" class="num">{{ activeIndicatorCount }}</span>
               <ChevronDown class="h-3 w-3 transition-transform" :class="showIndicatorMenu && 'rotate-180'" />
             </button>
@@ -1000,6 +982,7 @@ onUnmounted(() => {
           <button type="button"
             class="btn btn-sm"
             :class="simMode ? 'btn-primary' : 'btn-quiet'"
+            :disabled="!simMode && (!candles.length || chartUnavailable)"
             :title="simMode ? t('dash.matrix.chart.sim.exit') : t('dash.matrix.chart.sim.enter')"
             @click="simMode = !simMode; if (simMode) initSimulation(); updatePriceLines()"
           >
@@ -1029,8 +1012,10 @@ onUnmounted(() => {
     </header>
 
     <!-- 图表画布：全屏态由 flex-1 撑满，普通态支持 dvh/props.chartHeight -->
+    <!-- Canvas dimensions must follow the flex panel, never set its intrinsic size. -->
     <div
       ref="chartContainer"
+      style="contain: size"
       class="relative w-full overflow-hidden"
       :class="isFullscreen ? 'flex-1 min-h-0' : (props.chartHeight === '100%' || props.fill) ? 'flex-1 min-h-[340px] xl:min-h-0' : 'min-h-0'"
       :aria-busy="chartLoading"
@@ -1049,6 +1034,15 @@ onUnmounted(() => {
           {{ APP_NAME }}
         </span>
       </div>
+
+      <div v-if="!chartLoading && !candles.length" role="status"
+        class="absolute inset-0 z-10 flex items-center justify-center bg-[var(--surface-1)] text-xs text-[var(--ink-2)]">
+        {{ t('dash.matrix.chart.empty') }}
+      </div>
+      <span v-else-if="chartUnavailable && candles.length" role="status"
+        class="badge badge-warn absolute top-2 right-2 z-10 pointer-events-none">
+        {{ t('status.stale') }}
+      </span>
 
       <!-- K 线初始/切币加载骨架动画：避免请求返回前只出现孤立分割线 -->
       <Transition name="fade">
@@ -1307,5 +1301,9 @@ onUnmounted(() => {
   .chart-loader-col {
     animation: none;
   }
+}
+@media (max-width: 639px) {
+  .chart-toolbar :deep(.seg-tab) { padding-inline: var(--ds-space-2); }
+  .chart-toolbar .btn-sm { padding-inline: var(--ds-space-2); }
 }
 </style>

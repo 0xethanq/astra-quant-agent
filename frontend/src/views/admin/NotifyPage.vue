@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportPanel from './insights/ReportPanel.vue'
 /** 通知通道与每日简报配置页（轮询周期：捕获 1.5s / 绑定 2s，终态与卸载时自动停止） */
 import { useToast } from '../../composables/useToast';
 const toast = useToast();
@@ -22,7 +23,11 @@ const loadError = ref('');
 const testResults = ref<Record<string, any>>({});
 const captureModal = ref(false);
 const captureStatus = ref<any>(null);
-let captureTimer: any = null;
+const bindModal = ref(false)
+const bindStatus = ref<any>(null)
+const qqStarting = ref(false)
+let qqSession = 0
+let qqTimer: ReturnType<typeof setTimeout> | undefined
 
 const enabledChannelsCount = computed(() => {
   if (!config.value) return 0
@@ -142,91 +147,79 @@ async function diagnose(channel: string) {
   }
 }
 
-async function startCapture() {
-  try {
-    const res = await api('/api/v1/admin/notifications/qq/capture-openid/start', { method: 'POST', body: JSON.stringify({ timeout: 60 }) })
-    captureModal.value = true
-    captureStatus.value = res
-    pollCapture(res.capture_id)
-  } catch (e: any) {
-    toast.err(e.message)
-  }
-}
-
-function pollCapture(captureId: string) {
-  if (captureTimer) clearInterval(captureTimer)
-  captureTimer = setInterval(async () => {
-    try {
-      const res = await api(`/api/v1/admin/notifications/qq/capture-openid/${captureId}`)
-      captureStatus.value = res
-      if (res.status === 'captured' || res.status === 'expired' || res.status === 'failed') {
-        clearInterval(captureTimer)
-        captureTimer = null
-        if (res.status === 'captured') {
-          await loadConfig()
-          setTimeout(() => { captureModal.value = false }, 1800)
-        }
-      }
-    } catch (e: any) {
-      clearInterval(captureTimer)
-      captureTimer = null
-    }
-  }, 1500)
-}
-
-// ---- QQ scan bind ----
-const bindModal = ref(false)
-const bindStatus = ref<any>(null)
-let bindTimer: any = null
-let bindTaskId = ''
-
-function stopBindPolling() {
-  if (bindTimer) { clearInterval(bindTimer); bindTimer = null }
-}
-
-async function startQqBind() {
-  try {
-    const d = await api('/api/v1/admin/notifications/qq/bind/start', { method: 'POST', body: '{}' })
-    bindTaskId = d.task_id
-    bindStatus.value = { qr: d.qr_data_uri || '', link: d.qr_data_uri ? '' : (d.connect_url || ''), text: t('admin.notify.waitScan', undefined, { n: d.expires_in }), tone: 'blue' }
-    bindModal.value = true
-    stopBindPolling()
-    bindTimer = setInterval(async () => {
-      if (!bindTaskId) return
-      try {
-        const r = await api(`/api/v1/admin/notifications/qq/bind/${bindTaskId}`)
-        if (r.status === 'bound') {
-          bindStatus.value = { ...bindStatus.value, text: t('admin.notify.bindSuccess'), tone: 'green' }
-          stopBindPolling()
-          await loadConfig()
-          setTimeout(() => { bindModal.value = false }, 1800)
-        } else if (r.status === 'awaiting_message') {
-          stopBindPolling()
-          bindModal.value = false
-          toast.ok(t('admin.notify.qqBound'))
-          startCapture()
-        } else if (r.status === 'expired') {
-          bindStatus.value = { ...bindStatus.value, text: t('admin.notify.qrExpired'), tone: 'amber' }
-          stopBindPolling()
-        } else if (r.status === 'failed') {
-          bindStatus.value = { ...bindStatus.value, text: t('admin.notify.bindFailed', undefined, { error: r.error || t('admin.notify.unknownError') }), tone: 'red' }
-          stopBindPolling()
-        } else {
-          bindStatus.value = { ...bindStatus.value, text: t('admin.notify.waitScan', undefined, { n: r.expires_in ?? '--' }), tone: 'blue' }
-        }
-      } catch (e: any) {
-        bindStatus.value = { ...bindStatus.value, text: e.message, tone: 'red' }
-        stopBindPolling()
-      }
-    }, 2000)
-  } catch (e: any) {
-    toast.err(e.message)
-  }
-}
-
-function closeBindModal() {
-  stopBindPolling()
+// 扫码和捕获共用一个会话。关闭后，已发出的请求不能重新打开弹窗或续轮询。
+function closeQqModal() {
+  ++qqSession
+  clearTimeout(qqTimer)
+  qqStarting.value = false
   bindModal.value = false
+  captureModal.value = false
+}
+
+async function startQqTask(kind: 'bind' | 'capture-openid') {
+  if (qqStarting.value) return
+  clearTimeout(qqTimer)
+  const session = ++qqSession
+  const path = `/api/v1/admin/notifications/qq/${kind}`
+  const capture = kind === 'capture-openid'
+  qqStarting.value = true
+  try {
+    const d = await api(`${path}/start`, {
+      method: 'POST',
+      body: JSON.stringify(capture ? { timeout: 60 } : {}),
+    })
+    if (session !== qqSession) return
+    if (capture) {
+      captureStatus.value = d
+      captureModal.value = true
+    } else {
+      bindStatus.value = {
+        qr: d.qr_data_uri || '', link: d.qr_data_uri ? '' : (d.connect_url || ''),
+        text: t('admin.notify.waitScan', undefined, { n: d.expires_in }), tone: 'blue',
+      }
+      bindModal.value = true
+    }
+    const id = capture ? d.capture_id : d.task_id
+    const interval = capture ? 1500 : 2000
+    const poll = async () => {
+      try {
+        const r = await api(`${path}/${encodeURIComponent(id)}`)
+        if (session !== qqSession) return
+        if (capture) captureStatus.value = r
+        if (r.status === (capture ? 'captured' : 'bound')) {
+          if (!capture) bindStatus.value = { ...bindStatus.value, text: t('admin.notify.bindSuccess'), tone: 'green' }
+          await loadConfig()
+          if (session === qqSession) qqTimer = setTimeout(closeQqModal, 1800)
+          return
+        }
+        if (!capture && r.status === 'awaiting_message') {
+          closeQqModal()
+          toast.ok(t('admin.notify.qqBound'))
+          void startQqTask('capture-openid')
+          return
+        }
+        if (r.status === 'expired' || r.status === 'failed') {
+          if (!capture) {
+            bindStatus.value = r.status === 'expired'
+              ? { ...bindStatus.value, text: t('admin.notify.qrExpired'), tone: 'amber' }
+              : { ...bindStatus.value, text: t('admin.notify.bindFailed', undefined, { error: r.error || t('admin.notify.unknownError') }), tone: 'red' }
+          }
+          return
+        }
+        if (!capture) bindStatus.value = { ...bindStatus.value, text: t('admin.notify.waitScan', undefined, { n: r.expires_in ?? '--' }), tone: 'blue' }
+        qqTimer = setTimeout(poll, interval)
+      } catch (e: any) {
+        if (session !== qqSession) return
+        if (capture) captureStatus.value = { status: 'failed' }
+        else bindStatus.value = { ...bindStatus.value, text: e.message, tone: 'red' }
+      }
+    }
+    qqTimer = setTimeout(poll, interval)
+  } catch (e: any) {
+    if (session === qqSession) toast.err(e.message)
+  } finally {
+    if (session === qqSession) qqStarting.value = false
+  }
 }
 
 // ---- protected test send ----
@@ -384,14 +377,12 @@ onMounted(() => {
 })
 
 // 组件卸载即清理捕获/扫码绑定定时器，避免后台继续轮询
-onBeforeUnmount(() => {
-  if (captureTimer) { clearInterval(captureTimer); captureTimer = null }
-  stopBindPolling()
-})
+onBeforeUnmount(closeQqModal)
 </script>
 
 <template>
   <div class="nf">
+    <ReportPanel mode="daily" />
     <PageHeader :title="t('nav.admin.notify')">
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="loadConfig()">
@@ -473,7 +464,6 @@ onBeforeUnmount(() => {
               v-for="c in channelCards"
               :key="c.key"
               class="card nf-card"
-              :class="{ 'is-on': channelOn(c.key) }"
             >
               <header class="nf-card-head">
                 <span class="nf-card-dot" :class="{ 'is-on': channelOn(c.key) }" aria-hidden="true" />
@@ -481,11 +471,11 @@ onBeforeUnmount(() => {
 
                 <div class="nf-card-actions">
                   <template v-if="c.qqActions">
-                    <button type="button" class="btn btn-primary btn-sm" :disabled="!auth.isSuperadmin" @click="startQqBind">
+                    <button type="button" class="btn btn-primary btn-sm" :disabled="!auth.isSuperadmin || qqStarting" @click="startQqTask('bind')">
                       <QrCode :size="13" />
                       <span>{{ t('admin.notify.scanBind') }}</span>
                     </button>
-                    <button type="button" class="btn btn-ghost btn-sm" :disabled="!auth.isSuperadmin" @click="startCapture">
+                    <button type="button" class="btn btn-ghost btn-sm" :disabled="!auth.isSuperadmin || qqStarting" @click="startQqTask('capture-openid')">
                       <Zap :size="13" />
                       <span>{{ t('admin.notify.autoOpenId') }}</span>
                     </button>
@@ -617,10 +607,13 @@ onBeforeUnmount(() => {
       :open="captureModal"
       :title="t('admin.notify.captureTitle')"
       size="md"
-      @close="captureModal = false"
+      @close="closeQqModal"
     >
       <div class="nf-capture">
-        <span
+        <p v-if="captureStatus?.status === 'expired' || captureStatus?.status === 'failed'" role="alert">
+          {{ t(captureStatus.status === 'expired' ? 'admin.notify.captureExpired' : 'admin.notify.captureFailed') }}
+        </p>
+        <span v-else
           class="badge"
           :class="captureStatus?.status === 'captured' ? 'badge-up' : 'badge-accent'"
         >
@@ -628,7 +621,7 @@ onBeforeUnmount(() => {
         </span>
 
         <p class="nf-capture-bot">{{ captureStatus?.bot_name || t('admin.notify.connecting') }}</p>
-        <p class="nf-capture-guide">{{ t('admin.notify.captureGuide') }}</p>
+        <p v-if="captureStatus?.status !== 'expired' && captureStatus?.status !== 'failed' && captureStatus?.status !== 'captured'" class="nf-capture-guide">{{ t('admin.notify.captureGuide') }}</p>
 
         <div class="nf-capture-box">
           <p v-if="captureStatus?.expires_in" class="nf-capture-meta mono">
@@ -641,7 +634,7 @@ onBeforeUnmount(() => {
       </div>
 
       <template #footer>
-        <button type="button" class="btn btn-ghost btn-sm" @click="captureModal = false">
+        <button type="button" class="btn btn-ghost btn-sm" @click="closeQqModal">
           {{ t('admin.notify.close') }}
         </button>
       </template>
@@ -653,7 +646,7 @@ onBeforeUnmount(() => {
       :title="t('admin.notify.bindTitle')"
       :desc="t('admin.notify.bindGuide')"
       size="sm"
-      @close="closeBindModal"
+      @close="closeQqModal"
     >
       <div class="nf-bind">
         <img
@@ -667,11 +660,11 @@ onBeforeUnmount(() => {
       </div>
 
       <template #footer>
-        <button type="button" class="btn btn-ghost btn-sm" @click="startQqBind">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="qqStarting" @click="startQqTask('bind')">
           <RefreshCw :size="14" />
           <span>{{ t('admin.notify.refreshQr') }}</span>
         </button>
-        <button type="button" class="btn btn-primary btn-sm" @click="closeBindModal">
+        <button type="button" class="btn btn-primary btn-sm" @click="closeQqModal">
           {{ t('admin.notify.close') }}
         </button>
       </template>
@@ -718,10 +711,7 @@ onBeforeUnmount(() => {
 .nf-card {
   display: flex;
   flex-direction: column;
-  border-left: 2px solid transparent;
-}
-.nf-card.is-on {
-  border-left-color: var(--up);
+  min-width: 0;
 }
 .nf-card-head {
   display: flex;
@@ -729,7 +719,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   flex-wrap: wrap;
   padding: var(--ds-space-3) var(--ds-space-4);
-  border-bottom: 1px solid var(--ds-color-border-default);
+  background: var(--surface-2);
 }
 .nf-card-dot {
   width: 7px;

@@ -8,7 +8,7 @@
 
 | 行为 | `api/http.ts` | 旧 `useApi` |
 |---|---|---|
-| 网络层失败（DNS/断网/CORS） | `HttpError('网络错误，请稍后重试', 0)` | **原样抛出** `TypeError: Failed to fetch` 等浏览器原文 |
+| 网络层失败（DNS/断网/CORS） | `HttpError('网络连接异常，请稍后重试。', 0)` | **原样抛出** `TypeError: Failed to fetch` 等浏览器原文 |
 | 错误类型 | `HttpError`（带 `status`） | 裸 `Error` |
 
 网络失败那条影响**所有后台页面**的报错文案 —— 用户看到浏览器英文原文。
@@ -162,7 +162,7 @@ class ErrorContractTest(unittest.TestCase):
         「http.ts 经该键取值」+「zh 词条仍是这条文案」。
         """
         self.assertIn("'common.sessionExpired'", _read(HTTP_TS))
-        self.assertIn("sessionExpired: '会话已过期，请重新登录'", _read(ZH_COMMON_TS))
+        self.assertIn("sessionExpired: '登录已过期，请重新登录。'", _read(ZH_COMMON_TS))
 
     def test_network_failure_message_is_the_friendly_one(self):
         """⚠️ 本刀修的漂移：网络层失败必须是中文友好文案，
@@ -171,7 +171,7 @@ class ErrorContractTest(unittest.TestCase):
         批 76 同上：改断言"键 + zh 词条"，文案逐字不变。
         """
         self.assertIn("'common.networkRetry'", _read(HTTP_TS))
-        self.assertIn("networkRetry: '网络错误，请稍后重试'", _read(ZH_COMMON_TS))
+        self.assertIn("networkRetry: '网络连接异常，请稍后重试。'", _read(ZH_COMMON_TS))
 
     def test_normalize_detail_handles_fastapi_422_array(self):
         """422 数组仍要拼成「字段：原因；字段：原因」。

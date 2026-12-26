@@ -27,10 +27,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from astra_backend.config import env_int
+from astra_backend.config import env_int, resolve_data_dir
 
 #: 默认心跳文件（与 `astra_gateway/worker.py::HEARTBEAT_FILE` 同址）。
-DEFAULT_HEARTBEAT = ROOT / "data" / ".astra_gateway_heartbeat"
+DEFAULT_HEARTBEAT = resolve_data_dir(ROOT) / ".astra_gateway_heartbeat"
 
 #: 进程判据：worker 的命令行里必含这段（`python3 -m astra_gateway.worker`）。
 WORKER_CMD_FRAGMENT = "-m astra_gateway.worker"
@@ -45,18 +45,42 @@ EXIT_STALE = 2
 EXIT_NO_HEARTBEAT = 3
 
 
-def find_worker_pid(fragment: str = WORKER_CMD_FRAGMENT) -> int | None:
-    """扫 /proc 找出命令含 `fragment` 的进程（不看 PID 文件 —— 那个只是缓存提示）。"""
-    proc = Path("/proc")
-    for entry in proc.iterdir():
+def _owns_instance(entry: Path, heartbeat: Path) -> bool:
+    """A worker keeps its instance lock open for its entire scheduling loop."""
+    lock = heartbeat.with_name(".astra_gateway.lock")
+    try:
+        for fd in (entry / "fd").iterdir():
+            try:
+                if fd.samefile(lock):
+                    return True
+            except OSError as exc:
+                _logger.debug("Gateway descriptor unavailable: %s", type(exc).__name__)
+    except OSError as exc:
+        _logger.debug("Cannot inspect gateway descriptors: %s", type(exc).__name__)
+    return False
+
+
+def _is_gateway_worker_cmd(args: list[bytes]) -> bool:
+    return any(
+        args[i : i + 2] == [b"-m", b"astra_gateway.worker"]
+        for i in range(1, max(1, len(args) - 1))
+    )
+
+
+def find_worker_pid(fragment: str = WORKER_CMD_FRAGMENT, *, heartbeat: Path = DEFAULT_HEARTBEAT) -> int | None:
+    """Limit production probes to the exact module and this data directory."""
+    for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
         try:
-            cmdline = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            args = (entry / "cmdline").read_bytes().split(b"\0")
         except OSError as exc:
-            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+            _logger.debug("Gateway command unavailable: %s", type(exc).__name__)
             continue
-        if fragment in cmdline:
+        if fragment != WORKER_CMD_FRAGMENT:
+            if fragment in b" ".join(args).decode(errors="replace"):
+                return int(entry.name)
+        elif _is_gateway_worker_cmd(args) and _owns_instance(entry, heartbeat):
             return int(entry.name)
     return None
 
@@ -76,7 +100,7 @@ def heartbeat_age(path: Path) -> int | None:
 def evaluate(*, heartbeat: Path = DEFAULT_HEARTBEAT, timeout: int = DEFAULT_TIMEOUT_SECONDS,
              fragment: str = WORKER_CMD_FRAGMENT) -> tuple[int, str]:
     """返回 (退出码, 人类可读原因)。"""
-    pid = find_worker_pid(fragment)
+    pid = find_worker_pid(fragment, heartbeat=heartbeat)
     if pid is None:
         return EXIT_NO_PROCESS, "进程不存在"
     age = heartbeat_age(heartbeat)
@@ -94,7 +118,14 @@ def main(argv: list[str] | None = None) -> int:
                         default=env_int("ASTRA_GATEWAY_LIVENESS_TIMEOUT_SECONDS",
                                         DEFAULT_TIMEOUT_SECONDS))
     parser.add_argument("--fragment", default=WORKER_CMD_FRAGMENT)
+    parser.add_argument("--pid-only", action="store_true")
     args = parser.parse_args(argv)
+    if args.pid_only:
+        pid = find_worker_pid(heartbeat=Path(args.heartbeat))
+        if pid is None:
+            return EXIT_NO_PROCESS
+        sys.stdout.write(f"{pid}\n")
+        return EXIT_HEALTHY
 
     from astra_backend.logging_setup import get_stdout_logger
 

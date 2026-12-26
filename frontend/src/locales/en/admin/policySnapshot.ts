@@ -2,13 +2,13 @@
 export const enAdminPolicySnapshot = {
   title: 'Policy snapshots & rollback',
   desc: 'Archive strategy pack; roll back with per-unit checks (risk/routing)',
-  loading: 'Loading policy snapshots...',
+  loading: 'Loading policy snapshots…',
   notRecorded: 'Not recorded',
   emptySnapshot: 'No policy snapshot yet',
-  emptySnapshotDesc: 'Click "Refresh fingerprints" or archive a snapshot.',
+  emptySnapshotDesc: 'Refresh fingerprints to check the current settings, or archive them as a strategy version.',
   btn: {
     archive: 'Archive as policy version',
-    refreshing: 'Fetching...',
+    refreshing: 'Fetching…',
     refresh: 'Refresh fingerprints',
   },
   identity: {
@@ -68,12 +68,12 @@ export const enAdminPolicySnapshot = {
   modal: {
     title: 'Archive Current Policy Version',
     desc: 'Save active configuration as an immutable snapshot',
-    nameLabel: 'Name (required):',
+    nameLabel: 'Version name (required)',
     namePlaceholder: 'e.g. 2026-09 Trend Config',
-    descLabel: 'Notes (optional):',
-    descPlaceholder: 'Notes on parameter changes or market conditions...',
+    descLabel: 'Notes (optional)',
+    descPlaceholder: 'Notes on parameter changes or market conditions…',
     cancel: 'Cancel',
-    archiving: 'Archiving...',
+    archiving: 'Archiving…',
     confirm: 'Archive',
   },
   toast: {
@@ -86,7 +86,7 @@ export const enAdminPolicySnapshot = {
     delete: 'Delete snapshot [{name}] (#{hash})?',
   },
   err: {
-    fetchFailed: 'Failed to fetch policy snapshot',
+    fetchFailed: 'Could not load the strategy snapshot.',
     notSuperadmin: 'Only superadmins can archive policy versions',
     nameRequired: 'Enter a policy archive name',
     archiveFailed: 'Archive failed: {msg}',

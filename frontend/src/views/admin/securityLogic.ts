@@ -53,3 +53,27 @@ export function okxEnvText(okxEnvironment: unknown, t: TFn): string {
 export function envBadge(env: string | null | undefined): string {
   return (env || 'demo').toUpperCase()
 }
+
+/** A successful HTTP response can still report an exchange read failure. */
+export function snapshotLifetime(value: { captured_at_ms?: number, positions?: { close_token_expires_in?: number }[] } | null, now = Date.now()): number {
+  const age = now - (value?.captured_at_ms ?? 0)
+  let ttl = 300000
+  for (const position of value?.positions ?? []) {
+    const seconds = position?.close_token_expires_in
+    if (seconds !== undefined) {
+      if (!Number.isSafeInteger(seconds) || seconds <= 0) return 0
+      ttl = Math.min(ttl, seconds * 1000)
+    }
+  }
+  return age >= -30000 && age < ttl ? ttl - Math.max(0, age) : 0
+}
+
+export function isCompleteSnapshot(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const { positions, orders, venue_errors, environment, captured_at_ms } = value as Record<string, unknown>
+  return Array.isArray(positions) && Array.isArray(orders)
+    && typeof environment === 'string' && ['demo', 'testnet', 'live'].includes(environment)
+    && typeof captured_at_ms === 'number' && Number.isSafeInteger(captured_at_ms) && captured_at_ms > 0
+    && !!venue_errors && typeof venue_errors === 'object' && !Array.isArray(venue_errors)
+    && Object.keys(venue_errors).length === 0
+}

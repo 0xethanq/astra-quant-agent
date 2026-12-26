@@ -26,10 +26,13 @@ def net_pnl(row: dict) -> Decimal:
     return values.pop()
 
 
+_KNOWN_MODES = frozenset({"demo", "testnet", "live"})
+
+
 def account_mode(row: dict) -> str:
     env = str(row.get("environment") or "").strip().lower()
     label = str(row.get("account_mode") or "").strip().lower()
-    if env and label in ("live", "demo") and env != label:
+    if env and label in _KNOWN_MODES and env != label:
         raise ValueError("conflicting ledger environment")
     return env or label
 
@@ -101,7 +104,7 @@ def sync_health(path, mode: str) -> str:
             return "unverified"
         data = json.loads(status.read_text(encoding="utf-8"))
         generated = parse_instant(data.get("generated_at"))
-        if not generated or data.get("environment") not in ("demo", "live"):
+        if not generated or data.get("environment") not in _KNOWN_MODES:
             return "unverified"
         if not -60 <= time.time() - generated.timestamp() <= LEDGER_STALE_SECONDS:
             return "stale"
@@ -138,7 +141,7 @@ def validate_daily(ledger, mode, day, path):
         if row.get("status") != "closed":
             raise ValueError("unknown ledger status")
         axis = account_mode(row)
-        if mode and axis in ("live", "demo") and axis != mode:
+        if mode and axis in _KNOWN_MODES and axis != mode:
             continue
         closed = business_day(row.get("close_time"))
         if not closed:

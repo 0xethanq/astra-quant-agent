@@ -1,14 +1,14 @@
 /** About & update page copy */
 export const enAdminAbout = {
   title: 'Version & updates',
-  loading: "Loading component and version data...",
+  loading: "Loading version information…",
   productArchitecture: "Product architecture:",
   systemVersion: "System version:",
-  controlPlane: "Gateway control plane:",
+  controlPlane: "Gateway version",
   runtime: "Runtime:",
-  repoLink: "GitHub official repository",
+  repoLink: "View source on GitHub",
   componentsTitle: "Component versions",
-  componentsSub: "Production stack",
+  componentsSub: "Running components",
   securityUpdate: "Stable releases",
   syncGap: "Update status",
   upToDate: "No update available",
@@ -31,7 +31,7 @@ export const enAdminAbout = {
   pitchTitle: 'System Positioning',
   pitchBody: 'Multi-model AI quant trading system for OKX perpetuals.',
   bandVersion: 'System version',
-  bandControlPlane: 'Gateway control plane',
+  bandControlPlane: 'Gateway version',
   bandRuntime: 'Runtime',
   bandSyncGap: "Update status",
 

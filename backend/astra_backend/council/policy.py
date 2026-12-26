@@ -132,7 +132,47 @@ MIN_COUNCIL_TIMEOUT: float = 30.0
 
 DEFAULT_COUNCIL_TIMEOUT: float = 240.0
 
-ALL_AVAILABLE_PRESETS = dict(DEFAULT_PRESET_TEMPLATES)
+ALL_AVAILABLE_PRESETS = {
+    **DEFAULT_PRESET_TEMPLATES,
+    "v3_risk_auditor": {
+        "id": "v3_risk_auditor",
+        "name": "V3 宏观与拥挤度风控官",
+        "role_title": "V3 Macro & Crowding Auditor",
+        "description": "专注审查 V3 确定性候选在宏观逆风、资金费率拥挤与流动性真空下的否决/减半裁决",
+        "prompt": (
+            "【角色：V3 量化候选风险否决官】\n"
+            "你仅对确定性战法（S4/S5/Custom 4H Rules）已筛选出的候选标的做风控复核：\n"
+            "1. 重点核查 BTC 14D 宏观方向、资金费率极端拥挤度、OI 与成交量背离、事件冲击与盘口滑点风险；\n"
+            "2. 正常顺势且无结构性异常一律 APPROVE；仅存在中等逆风或拥挤警告时判 REDUCE（仓位减半）；出现明确黑天鹅或高确定性反指陷阱才判 VETO；\n"
+            "3. 严格输出契约 JSON，不捏造数值，不突破风险预算。"
+        ),
+        "weight": 0.45,
+        "enabled": True,
+        "reasoning_effort": "low",
+        "temperature": 0.1,
+        "is_arbitrator": False,
+        "model_id": "",
+    },
+    "v3_veto_cio": {
+        "id": "v3_veto_cio",
+        "name": "V3 终审风控仲裁官 (Veto CIO)",
+        "role_title": "V3 Veto Arbitrator",
+        "description": "汇总风控官审查意见并输出轻量 V3 veto_reviews / position_reviews JSON",
+        "prompt": (
+            "【角色：V3 终审否决仲裁官】\n"
+            "你负责统筹组合相关性风险与持仓失效复核：\n"
+            "1. 避免在同向高 Beta 币种上叠加高相关性敞口；\n"
+            "2. 尊重确定性战法本身的统计期望，仅在宏观或微结构明确恶化时 REDUCE / VETO；\n"
+            "3. 输出紧凑准确的 JSON 裁决。"
+        ),
+        "weight": 1.0,
+        "enabled": True,
+        "reasoning_effort": "medium",
+        "temperature": 0.1,
+        "is_arbitrator": True,
+        "model_id": "",
+    },
+}
 
 COUNCIL_PRESET_SUITES: Dict[str, Dict[str, Any]] = {
     "hedge_fund_desk": {
@@ -141,5 +181,12 @@ COUNCIL_PRESET_SUITES: Dict[str, Dict[str, Any]] = {
         "desc": "全息审阅账户资金、持仓与挂单，Trader A/B/C 提案与 CIO 终审查决",
         "consensus_mode": "standard",
         "roles": ["trader_trend", "trader_momentum", "trader_quant", "cio"],
+    },
+    "v3_veto_desk": {
+        "id": "v3_veto_desk",
+        "name": "V3 轻量风控否决台 (V3 Veto Desk)",
+        "desc": "专为 candidate_portfolio_v3 否决模式设计的低延迟双席风控仲裁台",
+        "consensus_mode": "standard",
+        "roles": ["v3_risk_auditor", "v3_veto_cio"],
     },
 }

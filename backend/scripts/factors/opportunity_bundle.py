@@ -216,107 +216,115 @@ def evaluate_1h_shock_candidates(
     if atr_1h <= 0:
         return []
 
-    # Check the impulse bar 1-3h ago and whether current closed 1H bars confirm fade vs continuation
-    prior_24_hi = max(highs[:-3])
-    prior_24_lo = min(lows[:-3])
-    shock_open = opens[-3]
-    shock_close = closes[-3]
-    shock_move = shock_close - shock_open
-    if abs(shock_move) < 1.8 * atr_1h:
-        return []
-
-    shock_up = shock_move > 0
+    # Scan 2-4h impulse bars (prioritizing t-3) and confirm fade vs volume-backed continuation
     recent_close = closes[-1]
     prev_close = closes[-2]
-    avg_vol = sum(vols[:-3]) / max(1, len(vols[:-3]))
-    vol_ratio = (vols[-3] / avg_vol) if avg_vol > 0 else 1.0
-    path_len = sum(abs(closes[i] - closes[i - 1]) for i in range(len(closes) - 3, len(closes)))
-    efficiency = abs(recent_close - shock_open) / max(1e-9, path_len)
-
     out: List[OpportunityCandidate] = []
-    reclaimed_into_zone = (
-        (shock_up and recent_close < shock_close and recent_close <= prior_24_hi and prev_close < shock_close)
-        or (not shock_up and recent_close > shock_close and recent_close >= prior_24_lo and prev_close > shock_close)
-    )
-    if reclaimed_into_zone:
-        direction = "SELL_SHORT" if shock_up else "BUY_LONG"
-        is_long = direction == "BUY_LONG"
-        entry = round(price, precision)
-        stop = round((max(highs[-3:]) + 0.35 * atr_1h) if shock_up else (min(lows[-3:]) - 0.35 * atr_1h), precision)
-        target = round(shock_open, precision)
-        if (is_long and stop < entry < target) or (not is_long and target < entry < stop):
-            gross_bps, net_bps = _edge_bps(entry, target, is_long, round_trip_cost_bps)
-            out.append(OpportunityCandidate(
-                inst_id=inst_id,
-                name=name,
-                playbook="shock_confirm_fade",
-                direction=direction,
-                timeframe="1h",
-                structure_state="POST_SHOCK_RECLAIM",
-                entry_price=entry,
-                invalidation_price=stop,
-                target_price=target,
-                hold_horizon_hours=12.0,
-                expected_gross_edge_bps=gross_bps,
-                expected_net_edge_bps=net_bps,
-                confidence=70.0,
-                shadow_only=not allow_experimental,
-                cost_bps=round_trip_cost_bps,
-                net_rr_after_cost=_net_rr(entry, stop, target, is_long, round_trip_cost_bps),
-                sl_atr_mult=0.35,
-                trail_atr_mult=2.5,
-                atr_4h=round(atr_1h * 2.0, precision),
-                recommended_execution_style="pullback_limit",
-                evidence={
-                    "atr_1h": round(atr_1h, 6),
-                    "shock_atr": round(abs(shock_move) / atr_1h, 2),
-                    "vol_ratio": round(vol_ratio, 2),
-                    "path_efficiency": round(efficiency, 3),
-                },
-            ))
-    else:
-        accepted_new_range = (
-            (shock_up and recent_close >= shock_close and recent_close > prior_24_hi)
-            or (not shock_up and recent_close <= shock_close and recent_close < prior_24_lo)
+    for offset in (3, 2, 4):
+        if len(window) <= offset + 1:
+            continue
+        prior_24_hi = max(highs[:-offset])
+        prior_24_lo = min(lows[:-offset])
+        shock_open = opens[-offset]
+        shock_close = closes[-offset]
+        shock_move = shock_close - shock_open
+        if abs(shock_move) < 1.8 * atr_1h:
+            continue
+
+        shock_up = shock_move > 0
+        avg_vol = sum(vols[:-offset]) / max(1, len(vols[:-offset]))
+        vol_ratio = (vols[-offset] / avg_vol) if avg_vol > 0 else 1.0
+        path_len = sum(abs(closes[i] - closes[i - 1]) for i in range(len(closes) - offset, len(closes)))
+        efficiency = abs(recent_close - shock_open) / max(1e-9, path_len)
+
+        reclaimed_into_zone = (
+            (shock_up and recent_close < shock_close and recent_close <= prior_24_hi and (offset == 2 or prev_close < shock_close))
+            or (not shock_up and recent_close > shock_close and recent_close >= prior_24_lo and (offset == 2 or prev_close > shock_close))
         )
-        if accepted_new_range:
-            direction = "BUY_LONG" if shock_up else "SELL_SHORT"
+        if reclaimed_into_zone:
+            direction = "SELL_SHORT" if shock_up else "BUY_LONG"
             is_long = direction == "BUY_LONG"
             entry = round(price, precision)
-            stop = round(shock_open, precision)
-            valid_stop_side = (stop < entry) if is_long else (stop > entry)
-            risk_px = abs(entry - stop)
-            if valid_stop_side and risk_px > 0:
-                target = round(entry + (1 if is_long else -1) * 2.0 * risk_px, precision)
+            stop = round((max(highs[-offset:]) + 0.75 * atr_1h) if shock_up else (min(lows[-offset:]) - 0.75 * atr_1h), precision)
+            target = round(shock_open, precision)
+            if (is_long and stop < entry < target) or (not is_long and target < entry < stop):
                 gross_bps, net_bps = _edge_bps(entry, target, is_long, round_trip_cost_bps)
                 out.append(OpportunityCandidate(
                     inst_id=inst_id,
                     name=name,
-                    playbook="shock_continuation",
+                    playbook="shock_confirm_fade",
                     direction=direction,
                     timeframe="1h",
-                    structure_state="POST_SHOCK_ACCEPTANCE",
+                    structure_state="POST_SHOCK_RECLAIM",
                     entry_price=entry,
                     invalidation_price=stop,
                     target_price=target,
                     hold_horizon_hours=12.0,
                     expected_gross_edge_bps=gross_bps,
                     expected_net_edge_bps=net_bps,
-                    confidence=68.0,
+                    confidence=70.0,
                     shadow_only=not allow_experimental,
                     cost_bps=round_trip_cost_bps,
                     net_rr_after_cost=_net_rr(entry, stop, target, is_long, round_trip_cost_bps),
-                    sl_atr_mult=1.8,
-                    trail_atr_mult=3.0,
+                    sl_atr_mult=0.75,
+                    trail_atr_mult=2.5,
                     atr_4h=round(atr_1h * 2.0, precision),
-                    recommended_execution_style="market_ioc",
+                    recommended_execution_style="pullback_limit",
                     evidence={
                         "atr_1h": round(atr_1h, 6),
                         "shock_atr": round(abs(shock_move) / atr_1h, 2),
                         "vol_ratio": round(vol_ratio, 2),
                         "path_efficiency": round(efficiency, 3),
+                        "shock_offset": offset,
                     },
                 ))
+                break
+        else:
+            accepted_new_range = (
+                (shock_up and recent_close >= shock_close and recent_close > prior_24_hi)
+                or (not shock_up and recent_close <= shock_close and recent_close < prior_24_lo)
+            )
+            vol_confirmed = (avg_vol <= 0) or (vol_ratio >= 1.1)
+            if accepted_new_range and vol_confirmed:
+                direction = "BUY_LONG" if shock_up else "SELL_SHORT"
+                is_long = direction == "BUY_LONG"
+                entry = round(price, precision)
+                stop = round(shock_open, precision)
+                valid_stop_side = (stop < entry) if is_long else (stop > entry)
+                risk_px = abs(entry - stop)
+                if valid_stop_side and risk_px > 0:
+                    target = round(entry + (1 if is_long else -1) * 2.0 * risk_px, precision)
+                    gross_bps, net_bps = _edge_bps(entry, target, is_long, round_trip_cost_bps)
+                    out.append(OpportunityCandidate(
+                        inst_id=inst_id,
+                        name=name,
+                        playbook="shock_continuation",
+                        direction=direction,
+                        timeframe="1h",
+                        structure_state="POST_SHOCK_ACCEPTANCE",
+                        entry_price=entry,
+                        invalidation_price=stop,
+                        target_price=target,
+                        hold_horizon_hours=12.0,
+                        expected_gross_edge_bps=gross_bps,
+                        expected_net_edge_bps=net_bps,
+                        confidence=68.0,
+                        shadow_only=not allow_experimental,
+                        cost_bps=round_trip_cost_bps,
+                        net_rr_after_cost=_net_rr(entry, stop, target, is_long, round_trip_cost_bps),
+                        sl_atr_mult=1.8,
+                        trail_atr_mult=3.0,
+                        atr_4h=round(atr_1h * 2.0, precision),
+                        recommended_execution_style="market_ioc",
+                        evidence={
+                            "atr_1h": round(atr_1h, 6),
+                            "shock_atr": round(abs(shock_move) / atr_1h, 2),
+                            "vol_ratio": round(vol_ratio, 2),
+                            "path_efficiency": round(efficiency, 3),
+                            "shock_offset": offset,
+                        },
+                    ))
+                    break
     return out
 
 
