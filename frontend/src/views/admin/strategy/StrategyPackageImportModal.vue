@@ -261,6 +261,9 @@ async function confirmImport() {
           </div>
         </div>
 
+        <div v-if="report.signature_status" class="hub-alert" :class="report.signature_status === 'verified' ? 'is-info' : 'is-warn'">
+          {{ report.package_id }} · {{ t(`admin.strategy.hubSignature.${report.signature_status}`) }}
+        </div>
         <div v-if="report.compatibility?.edition" class="hub-alert is-info">
           <strong>{{ report.metadata?.name }} · {{ report.compatibility.edition.toUpperCase() }}</strong>
           <div>{{ t(report.compatibility.venue_compatible ? 'admin.strategy.hubVenueListed' : 'admin.strategy.hubVenueReview') }}</div>

@@ -480,6 +480,11 @@ export const zhAdminStrategy = {
   hubFeatures: '依赖因子',
   hubPlaybooks: '依赖策略模板',
   hubPromptReview: '含外部提示词，可能改变模型决策。请在上方原文核对指令和来源。',
+  hubSignature: {
+    unsigned: '未签名，来源未经验证',
+    verified: '已通过本地可信公钥验证',
+    rejected: '无法验证，禁止导入',
+  },
   hubImportMetaHash: '内容摘要',
   hubImportMetaLocalized: '专版符号本地化',
   hubImportLocalizedCount: '已适配 {count} 处合约符号示例',

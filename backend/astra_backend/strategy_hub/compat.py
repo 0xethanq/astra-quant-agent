@@ -1,11 +1,17 @@
 """Security scanner, edition/version compatibility checks, and conservative risk comparison."""
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 import re
 from typing import Any, Mapping
 
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 from astra_backend import risk_config
+from astra_backend.trading_settings import config_path
 from astra_backend.editions import get_edition, localize_prompt_example_symbols
 from astra_backend.playbook_registry import PLAYBOOK_CATALOG
 from astra_backend.strategy_hub.schema import (
@@ -13,8 +19,10 @@ from astra_backend.strategy_hub.schema import (
     ImportOptions,
     PACKAGE_FORMAT,
     SUPPORTED_FEATURES,
+    _SLUG_RE,
     compute_canonical_sha256,
     normalize_incoming_package,
+    signature_message,
 )
 from astra_backend.version import get_version
 
@@ -324,12 +332,51 @@ def inspect_package(raw_payload: dict[str, Any], options: ImportOptions | None =
     return inspect_validated_package(pkg, origin_format=origin_format, options=opts, raw_payload=raw_payload)
 
 
+def _trusted_keys(pairs: list[tuple[str, Any]]) -> dict[str, str]:
+    keys = {}
+    for key, value in pairs:
+        if key in keys or not _SLUG_RE.fullmatch(key) or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+            raise ValueError("Invalid strategy trust configuration")
+        keys[key] = value
+    return keys
+
+
+def _verify_signature(pkg: AstraPackage, root: Path | None) -> str:
+    path = config_path(root or Path(__file__).resolve().parents[2], use_data_dir=root is None).with_name(
+        "strategy_trusted_keys.json"
+    )
+    try:
+        keys = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_trusted_keys)
+    except FileNotFoundError:
+        keys = {}
+    except (OSError, ValueError) as exc:
+        raise ValueError("Cannot read strategy trust configuration") from exc
+    if not isinstance(keys, dict):
+        raise ValueError("Invalid strategy trust configuration")
+    pinned = keys.get(pkg.package_id)
+    signature = pkg.integrity.ed25519
+    if not pinned and not signature:
+        return "unsigned"
+    if not pinned:
+        raise ValueError("No locally trusted signing key for this package ID")
+    if not signature:
+        raise ValueError("Signature required for this package ID")
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(pinned)).verify(
+            bytes.fromhex(signature), signature_message(pkg),
+        )
+    except InvalidSignature as exc:
+        raise ValueError("Invalid strategy package signature") from exc
+    return "verified"
+
+
 def inspect_validated_package(
     pkg: AstraPackage,
     *,
     origin_format: str = PACKAGE_FORMAT,
     options: ImportOptions | None = None,
     raw_payload: Mapping[str, Any] | None = None,
+    root: Path | None = None,
 ) -> dict[str, Any]:
     """Inspect a schema-validated ``AstraPackage`` against the current AstraQuant runtime."""
     opts = options or ImportOptions()
@@ -343,6 +390,12 @@ def inspect_validated_package(
     integrity_valid = (not declared_sha) or (declared_sha == computed_sha) or (bool(raw_sha) and declared_sha == raw_sha)
     if declared_sha and not integrity_valid:
         errors.append("Package integrity check failed: canonical_sha256 mismatch")
+
+    try:
+        signature_status = _verify_signature(pkg, root)
+    except ValueError as exc:
+        errors.append(str(exc))
+        signature_status = "rejected"
 
     client_version = get_version()
     if _parse_semver_tuple(client_version) < _parse_semver_tuple(pkg.compatibility.min_client_version):
@@ -441,6 +494,7 @@ def inspect_validated_package(
         "metadata": pkg.metadata.model_dump(),
         "canonical_sha256": computed_sha,
         "integrity_valid": integrity_valid,
+        "signature_status": signature_status,
         "errors": errors,
         "warnings": warnings,
         "compatibility": {

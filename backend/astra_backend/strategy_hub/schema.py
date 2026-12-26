@@ -233,6 +233,7 @@ class PackageIntegrity(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     canonical_sha256: str = Field(default="", max_length=64)
+    ed25519: str | None = Field(default=None, pattern=r"^[0-9a-f]{128}$")
 
     @field_validator("canonical_sha256")
     @classmethod
@@ -401,6 +402,13 @@ class ImportOptions(BaseModel):
     localize_symbols: bool = True
     import_embedded_prompt: bool = True
     import_embedded_council: bool = False
+
+
+def signature_message(pkg: AstraPackage) -> bytes:
+    """Sign the full normalized package, including evidence, without the integrity envelope."""
+    body = pkg.model_dump(exclude_none=True, exclude={"integrity"})
+    encoded = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return b"astra-package-ed25519-v1\x00" + encoded.encode("utf-8")
 
 
 def canonical_package_body(pkg_dict: dict[str, Any]) -> dict[str, Any]:

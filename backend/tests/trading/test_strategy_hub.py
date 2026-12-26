@@ -108,6 +108,32 @@ class StrategyHubCoreTest(unittest.TestCase):
         self._env_patch.start()
         self.addCleanup(self._env_patch.stop)
 
+    def test_signature_covers_metadata_and_cannot_be_removed_for_pinned_id(self):
+        import json
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from astra_backend.strategy_hub.schema import signature_message
+
+        pkg = _sample_strategy_package()
+        self.assertEqual(inspect_package(pkg)["signature_status"], "unsigned")
+        signing_key = Ed25519PrivateKey.generate()
+        signature = signing_key.sign(signature_message(AstraPackage.model_validate(pkg)))
+        pkg["integrity"]["ed25519"] = signature.hex()
+        self.assertFalse(inspect_package(pkg)["ok"])
+        trust = Path(self._tmp.name) / "strategy_trusted_keys.json"
+        trust.write_text(json.dumps({pkg["package_id"]: signing_key.public_key().public_bytes_raw().hex()}))
+        self.assertEqual(inspect_package(pkg)["signature_status"], "verified")
+        result = import_package(pkg)
+        self.assertEqual(get_version(result["imported_id"])["source_meta"]["signature_status"], "verified")
+        pkg["metadata"]["name"] = "Replacement"
+        pkg["integrity"]["canonical_sha256"] = compute_canonical_sha256(pkg)
+        with self.assertRaisesRegex(ValueError, "Invalid strategy package signature"):
+            import_package(pkg)
+        del pkg["integrity"]["ed25519"]
+        with self.assertRaisesRegex(ValueError, "Signature required"):
+            import_package(pkg)
+        trust.write_text("{")
+        self.assertFalse(inspect_package(pkg)["ok"])
+
     def test_builtin_features_catalog_non_empty(self):
         features = get_builtin_features()
         ids = {f["id"] for f in features}

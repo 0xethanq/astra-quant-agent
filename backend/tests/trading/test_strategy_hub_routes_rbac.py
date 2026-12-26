@@ -40,6 +40,41 @@ class StrategyHubRoutesRbacTest(unittest.TestCase):
             },
         }
 
+    def test_import_rechecks_signature_after_preflight_and_omits_remote_url_from_audit(self):
+        import json
+        from pathlib import Path
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from astra_backend.strategy_hub.schema import AstraPackage, signature_message
+
+        pkg = self._valid_factor_package()
+        key = Ed25519PrivateKey.generate()
+        pinned = key.public_key().public_bytes_raw().hex()
+        trust = Path(self._tmp.name) / "strategy_trusted_keys.json"
+        trust.write_text(json.dumps({pkg["package_id"]: pinned}))
+        pkg["integrity"] = {"ed25519": key.sign(signature_message(AstraPackage.model_validate(pkg))).hex()}
+        base = "/api/v1/admin/strategy-hub"
+        remote = {"url": "https://community.astraquant.top/api/v1/packages/ema/download?ticket=temporary"}
+        with (
+            mock.patch("astra_backend.routers.strategy_hub.require_admin_header", return_value={"username": "root"}),
+            mock.patch("astra_backend.routers.strategy_hub.require_superadmin", return_value={"username": "root"}),
+            mock.patch("astra_backend.routers.strategy_hub.audit_record") as audit,
+            mock.patch("astra_backend.routers.strategy_hub.fetch_remote_package_json", return_value=pkg),
+        ):
+            report = self.client.post(base + "/inspect-url", json=remote).json()["inspection"]
+            self.assertEqual(report["signature_status"], "verified")
+            pkg["version"] = "1.0.1"
+            self.assertEqual(self.client.post(base + "/import-url", json=remote).status_code, 400)
+            self.assertEqual(self.client.post(base + "/import", json={"package": pkg}).status_code, 400)
+            self.assertEqual(self.client.get(base + "/factors").json()["items"], [])
+            audit.assert_not_called()
+            pkg["version"] = "1.0.0"
+            self.assertEqual(self.client.post(base + "/import-url", json=remote).status_code, 201)
+            self.assertEqual(audit.call_args.args[2]["signature_status"], "verified")
+            self.assertNotIn("temporary", str(audit.call_args))
+            entry = json.dumps(pkg["package_id"]) + ":" + json.dumps(pinned)
+            trust.write_text("{" + entry + "," + entry + "}")
+            self.assertFalse(self.client.post(base + "/inspect", json={"package": pkg}).json()["ok"])
+
     def test_unauthenticated_requests_rejected(self):
         for method, path, body in (
             ("GET", "/api/v1/admin/strategy-hub/capabilities", None),

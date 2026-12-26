@@ -41,6 +41,7 @@ def _build_source_meta(pkg: AstraPackage, inspection: dict[str, Any], *, origin:
         "author_name": pkg.metadata.author.display_name,
         "license": pkg.metadata.license,
         "canonical_sha256": inspection["canonical_sha256"],
+        "signature_status": inspection["signature_status"],
         "imported_at": datetime.now(timezone.utc).isoformat(),
         "imported_by": str(actor or "admin")[:64],
     }
@@ -182,7 +183,7 @@ def import_package(
         raise ValueError("Import rejected by secret scanner: " + "; ".join(secret_findings))
 
     pkg, origin_format = normalize_incoming_package(raw_payload)
-    inspection = inspect_validated_package(pkg, origin_format=origin_format, options=opts, raw_payload=raw_payload)
+    inspection = inspect_validated_package(pkg, origin_format=origin_format, options=opts, raw_payload=raw_payload, root=root)
     if not inspection["ok"]:
         raise ValueError("Import failed compatibility check: " + "; ".join(inspection["errors"]))
 
