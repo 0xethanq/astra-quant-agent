@@ -217,17 +217,30 @@ async function loadStarterPackages() {
   }
 }
 
-const starterKeys: Record<string, string> = {
-  'astra-official/trend-reclaim-15m': 'plazaReclaim',
-  'astra-official/v3-core-dual-engine': 'plazaDual',
-  'astra-official/trend-pullback-adx-4h': 'plazaAdx',
-};
-
-function starterText(pkg: Record<string, any>, field: 'Title' | 'Desc') {
-  const key = starterKeys[pkg.package_id];
-  if (key) return t('admin.strategy.' + key + field);
-  return field === 'Title' ? pkg.metadata?.name || pkg.package_id : pkg.metadata?.summary;
-}
+const starterCards = computed(() => {
+  const labels = new Map([
+    ['astra-official/trend-reclaim-15m', {
+      title: t('admin.strategy.plazaReclaimTitle'),
+      description: t('admin.strategy.plazaReclaimDesc'),
+    }],
+    ['astra-official/v3-core-dual-engine', {
+      title: t('admin.strategy.plazaDualTitle'),
+      description: t('admin.strategy.plazaDualDesc'),
+    }],
+    ['astra-official/trend-pullback-adx-4h', {
+      title: t('admin.strategy.plazaAdxTitle'),
+      description: t('admin.strategy.plazaAdxDesc'),
+    }],
+  ]);
+  return starterPackages.value.map((pkg) => {
+    const label = labels.get(pkg.package_id);
+    return {
+      pkg,
+      title: label?.title ?? (pkg.metadata?.name || pkg.package_id),
+      description: label?.description ?? pkg.metadata?.summary,
+    };
+  });
+});
 
 function inspectStarterPackage(pkg: Record<string, any>) {
   emit('open-import-json', JSON.stringify(pkg, null, 2));
@@ -250,12 +263,12 @@ onMounted(() => {
         <p class="sp-muted">{{ t('admin.strategy.plazaStartersDesc') }}</p>
       </div>
       <div class="sp-grid">
-        <article v-for="pkg in starterPackages" :key="pkg.package_id" class="sp-card sp-starter">
+        <article v-for="{ pkg, title, description } in starterCards" :key="pkg.package_id" class="sp-card sp-starter">
           <div class="sp-card-head">
-            <strong>{{ starterText(pkg, 'Title') }}</strong>
+            <strong>{{ title }}</strong>
             <span class="badge mono">{{ t(`admin.strategy.hubKind.${pkg.kind}`) }}</span>
           </div>
-          <p class="sp-muted">{{ starterText(pkg, 'Desc') }}</p>
+          <p class="sp-muted">{{ description }}</p>
           <div class="sp-card-foot">
             <span class="sp-muted mono">{{ pkg.metadata?.timeframe }}</span>
             <button type="button" class="btn btn-primary btn-sm" @click="inspectStarterPackage(pkg)">
