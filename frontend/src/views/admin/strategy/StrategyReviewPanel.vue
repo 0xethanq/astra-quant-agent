@@ -4,17 +4,18 @@ import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { fmtDateTime } from '../../../utils/format';
-import { changedSettings, formatSettingValue, reviewJobs, reviewMatches, type StrategyReview, type WorkbenchPayload } from './workbenchLogic';
+import { changedSettings, formatSettingValue, reviewJobs, reviewMatches, type StrategyReview, type RecordedReview, type WorkbenchPayload } from './workbenchLogic';
 
-const props = defineProps<{ state: WorkbenchPayload; candidate: string }>();
-const emit = defineEmits<{ refresh: [] }>();
+const props = defineProps<{ state: WorkbenchPayload; candidate: string; recorded?: RecordedReview; canPublish?: boolean; busy?: boolean }>();
+const emit = defineEmits<{ refresh: []; publish: [review: StrategyReview] }>();
 const { api } = useApi();
 const { t } = useI18n();
 const { activeTz } = useTimezone();
 const jobs = computed(() => reviewJobs(props.state.replays, props.state.account_scope, props.candidate, props.state.active_version));
 const selected = ref('');
 const jobId = computed(() => jobs.value.find(run => run.id === selected.value)?.id || jobs.value[0]?.id || '');
-const review = ref<StrategyReview>();
+const loaded = ref<StrategyReview>();
+const review = computed(() => props.recorded || loaded.value);
 const failed = ref(false);
 const metrics = [
   ['total_return_pct', 'workbenchNet', '%'], ['max_drawdown_pct', 'workbenchDrawdown', '%'],
@@ -23,16 +24,17 @@ const metrics = [
 ] as const;
 
 watch([() => props.state, () => props.candidate, jobId], async ([state, candidate, id], _, onCleanup) => {
+  if (props.recorded) return;
   let current = true;
   onCleanup(() => { current = false; });
-  review.value = undefined;
+  loaded.value = undefined;
   failed.value = false;
   const query = new URLSearchParams({ candidate });
   if (id) query.set('job_id', id);
   try {
     const result = await api<StrategyReview>(`/api/v1/admin/strategy-workbench/review?${query}`);
     if (!current) return;
-    if (reviewMatches(result, state.account_scope, state.active_version, candidate, id)) review.value = result;
+    if (reviewMatches(result, state.account_scope, state.active_version, candidate, id)) loaded.value = result;
     else failed.value = true;
   } catch {
     if (current) failed.value = true;
@@ -45,11 +47,11 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
     <div class="flex flex-wrap items-center gap-2">
       <h3>{{ t('admin.strategy.reviewTitle') }}</h3>
       <span class="badge mono">{{ state.account_scope }}</span>
-      <button class="btn btn-ghost btn-sm" type="button" @click="emit('refresh')">{{ t('common.refresh') }}</button>
+      <button v-if="!recorded" :disabled="busy" class="btn btn-ghost btn-sm" type="button" @click="emit('refresh')">{{ t('common.refresh') }}</button>
     </div>
-    <label v-if="jobs.length">
+    <label v-if="!recorded && jobs.length">
       {{ t('admin.strategy.workbenchBacktest') }}
-      <select class="field" :aria-label="t('admin.strategy.workbenchBacktest')" :value="jobId" @change="selected = ($event.target as HTMLSelectElement).value">
+      <select :disabled="busy" class="field" :aria-label="t('admin.strategy.workbenchBacktest')" :value="jobId" @change="selected = ($event.target as HTMLSelectElement).value">
         <option v-for="run in jobs" :key="run.id" :value="run.id">
           {{ run.request.start }} → {{ run.request.end }} · {{ run.id.slice(0, 8) }}
         </option>
@@ -76,10 +78,11 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
         <summary>{{ t('admin.strategy.workbenchDiffFieldChanges', undefined, { count: review.diff.summary.field_changes }) }} ·
           {{ t('admin.strategy.workbenchDiffRiskChanges', undefined, { count: review.diff.summary.risk_changes }) }} ·
           {{ t('admin.strategy.workbenchDiffPromptChanges', undefined, { count: review.diff.summary.prompt_diff_lines }) }}</summary>
-        <div v-for="row in changedSettings(review.diff.field_diffs)" :key="row.field">
+        <p v-if="'fields' in review.diff">{{ [...review.diff.fields, ...review.diff.risks].join(', ') || '—' }}</p>
+        <div v-for="row in changedSettings(loaded?.diff?.field_diffs || [])" :key="row.field">
           <code>{{ row.field }}</code> · {{ formatSettingValue(row.before) }} → {{ formatSettingValue(row.after) }}
         </div>
-        <div v-for="row in review.diff.risk_diffs" :key="row.key">
+        <div v-for="row in loaded?.diff?.risk_diffs || []" :key="row.key">
           <code>{{ row.key }}</code> · {{ formatSettingValue(row.before) }} → {{ formatSettingValue(row.after) }}
         </div>
       </details>
@@ -113,6 +116,9 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
           <div v-for="(d, i) in review.shadow.recent_divergences" :key="i">#{{ d.cycle }} · {{ d.instId }} · Shadow {{ d.shadow_action }} / Live {{ d.live_action }}</div>
         </details>
       </div>
+      <code v-if="recorded">{{ recorded.review_id }} · {{ recorded.job_id || '—' }}</code>
+      <button v-if="canPublish && loaded && !recorded" class="btn btn-primary" type="button" :disabled="busy"
+        @click="emit('publish', loaded)">{{ t('admin.strategy.workbenchPublish') }}</button>
     </template>
     <p v-else role="status">{{ t('common.loading') }}</p>
   </section>

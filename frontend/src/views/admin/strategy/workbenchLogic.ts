@@ -81,6 +81,7 @@ export interface StrategyModelStatus {
 }
 
 export interface ActivationHistoryEntry {
+  review?: RecordedReview;
   from_version: string | null;
   to_version: string | null;
   at: string;
@@ -674,7 +675,13 @@ interface ReviewVersion {
   mode: string;
   source: { package_id?: string; package_version?: string; signature_status?: string };
 }
+export type RecordedReview = Omit<StrategyReview, 'diff'> & {
+  diff: { summary: VersionDiffPayload['summary']; fields: string[]; risks: string[] } | null;
+};
+
 export interface StrategyReview {
+  review_id: string;
+  job_id: string | null;
   account_scope: string;
   baseline: ReviewVersion | null;
   candidate: ReviewVersion;

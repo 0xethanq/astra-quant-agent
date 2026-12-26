@@ -23,9 +23,9 @@ from astra_backend.shadow_runner import (
 )
 from astra_backend.strategy_replay import ReplayRequest
 from astra_backend.strategy_replay_jobs import ReplayBusy, get_replay_job, list_replay_jobs, start_replay_job
-from astra_backend.strategy_review import strategy_review
+from astra_backend.strategy_review import Activation, activate_reviewed, strategy_review
 from astra_backend.strategy_workbench import (
-    OnlineStrategyDraft, StrategyChanged, account_key, activate, diff_versions, effective_risk_for_account,
+    OnlineStrategyDraft, StrategyChanged, account_key, diff_versions, effective_risk_for_account,
     freeze_draft, get_account_risk_overrides, get_version_detail, list_versions, public_version,
     rollback_to_version, save_version, set_account_risk_overrides,
 )
@@ -33,15 +33,6 @@ from astra_backend.trace.market_context import cycle_market_context
 from astra_backend.trace_store import get_trace_store
 
 router = APIRouter(prefix="/api/v1/admin/strategy-workbench", tags=["strategy"])
-
-
-class Activation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    expected_version: str | None
-    version_id: str = Field(min_length=1)
-    account_scope: str
-    reason: str = Field(default="", max_length=300)
 
 
 class RollbackPayload(BaseModel):
@@ -151,14 +142,16 @@ def activate_version(payload: Activation,
     if account != payload.account_scope:
         raise HTTPException(status_code=409, detail="The active account changed. Refresh before publishing.")
     try:
-        activate(account, payload.version_id, expected=payload.expected_version,
-                 actor=actor["username"], reason=payload.reason)
+        activate_reviewed(
+            account, payload.version_id, expected=payload.expected_version,
+            actor=actor["username"], reason=payload.reason, job_id=payload.job_id, review_id=payload.review_id,
+        )
     except StrategyChanged as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     audit_record("strategy.version.activate", "success", {"actor": actor["username"],
-                 "before": payload.expected_version, "after": payload.version_id})
+                 "before": payload.expected_version, "after": payload.version_id, "review_id": payload.review_id})
     return list_versions(account)
 
 

@@ -29,8 +29,7 @@ import {
   replayWindow,
   utcReplayDay,
   shadowArmStatusClass,
-  shadowEvidence,
-  type VersionDiffPayload,
+  type StrategyReview,
   type ReplayNewsMode,
   type AccountRiskOverridesPayload,
   type FeatureGraduationReport,
@@ -258,45 +257,35 @@ function handleApplyFactorRules(rules: StrategyRules) {
   draftRules.value = rules;
 }
 
-async function activate(versionId: string) {
-  if (!props.isSuperadmin || !state.value) return;
-  const expected = state.value.active_version;
-  const accountScope = state.value.account_scope;
-  const version = state.value.versions.find((entry) => entry.id === versionId);
-  if (!version || version.read_only_benchmark) return;
+async function activate(review: StrategyReview) {
+  if (!props.isSuperadmin || !state.value || !chosen.value || chosen.value.read_only_benchmark) return;
+  const expected = review.baseline?.id ?? null;
+  const versionId = review.candidate.id;
+  const accountScope = review.account_scope;
   const mode = state.value.account_mode.toUpperCase();
   await perform(async () => {
-    const summary = [t('admin.strategy.workbenchConfirm', undefined, { name: version.name, mode })];
-    if (expected) {
-      const query = new URLSearchParams({ base: expected, target: versionId });
-      const diff = await api<VersionDiffPayload>(`${root}/diff?${query}`);
+    const summary = [t('admin.strategy.workbenchConfirm', undefined, { name: review.candidate.name, mode }), accountScope];
+    if (review.diff) {
       summary.push(t('admin.strategy.workbenchReviewChanges', undefined, {
-        fields: diff.field_diffs.map(row => row.field).join(', ') || '—',
-        risks: diff.risk_diffs.map(row => row.key).join(', ') || '—',
-        lines: diff.prompt_diff.length,
+        fields: review.diff.field_diffs.map(row => row.field).join(', ') || '—',
+        risks: review.diff.risk_diffs.map(row => row.key).join(', ') || '—',
+        lines: review.diff.summary.prompt_diff_lines,
       }));
     }
-    const current = await api<Pick<WorkbenchPayload, 'account_scope' | 'shadow'>>(`${root}/shadow`);
-    if (current.account_scope !== accountScope) {
-      await load();
-      throw new Error(t('admin.strategy.workbenchChangedAccount'));
-    }
-    const evidence = shadowEvidence(current.shadow, versionId, accountScope);
-    summary.push(evidence ? t('admin.strategy.workbenchReviewEvidence', undefined, {
-      at: fmtDateTime(evidence.last_step_at_ms, activeTz.value),
-      count: evidence.cycles_evaluated,
-      result: formatSignedPct(evidence.virtual_return_pct),
-      drawdown: formatSignedPct(evidence.max_drawdown_pct),
-      alpha: formatSignedNumber(evidence.alpha_vs_live_pct),
-    }) : t('admin.strategy.workbenchNoEvidence'));
+    summary.push(...review.gaps.map(gap => t(`admin.strategy.reviewGaps.${gap}`)));
     if (!await ask({
       title: t('admin.strategy.workbenchPublish'),
       desc: summary.join(' '),
       okText: t('admin.strategy.workbenchPublish'),
     })) return;
+    if (!mounted || selected.value !== versionId || state.value?.account_scope !== accountScope
+        || state.value.active_version !== expected) throw new Error(t('admin.strategy.reviewError'));
     await api(`${root}/activation`, {
       method: 'POST',
-      body: JSON.stringify({ expected_version: expected, version_id: versionId, account_scope: accountScope }),
+      body: JSON.stringify({
+        expected_version: expected, version_id: versionId, account_scope: accountScope,
+        review_id: review.review_id, job_id: review.job_id,
+      }),
     });
     await load();
     emit('changed');
@@ -709,9 +698,6 @@ onUnmounted(() => {
           {{ t('admin.strategy.workbenchAskAgent') }}
         </RouterLink>
         <template v-if="isSuperadmin">
-          <button type="button" class="btn btn-primary btn-sm" :disabled="busy || !chosen || chosen.read_only_benchmark || chosen.id === state.active_version" @click="activate(selected)">
-            {{ t('admin.strategy.workbenchPublish') }}
-          </button>
           <div v-if="rollbackVersionIds.length" class="workshop-rollback-row">
             <select v-model.number="rollbackStepsCount" class="field" :aria-label="t('admin.strategy.workbenchRollbackSteps')">
               <option v-for="idx in rollbackVersionIds.length" :key="idx" :value="idx">
@@ -728,15 +714,20 @@ onUnmounted(() => {
       <StrategyReviewPanel
         v-if="chosen && !chosen.read_only_benchmark && chosen.id !== state.active_version"
         :key="state.account_scope + '/' + chosen.id"
-        :state="state" :candidate="chosen.id" @refresh="perform(load)"
+        :state="state" :candidate="chosen.id" :busy="busy" :can-publish="isSuperadmin" @refresh="perform(load)" @publish="activate"
       />
 
       <div v-if="historyEntries.length" class="workshop-history">
         <span class="workshop-muted">{{ t('admin.strategy.workbenchRollbackHistoryTitle') }}</span>
         <div class="workshop-history-list">
-          <div v-for="(entry, idx) in historyEntries.slice(0, 5)" :key="`${entry.at}-${idx}`" class="workshop-history-row mono">
+          <div v-for="(entry, idx) in historyEntries" :key="`${entry.at}-${idx}`" class="workshop-history-row mono">
             <span>{{ entry.action || 'activate' }} · {{ entry.from_version ? entry.from_version.slice(0, 8) : 'default' }} -> {{ entry.to_version ? entry.to_version.slice(0, 8) : 'default' }}</span>
-            <span class="workshop-muted">{{ fmtDateTime(entry.at, activeTz) }}</span>
+            <span class="workshop-muted">{{ fmtDateTime(entry.at, activeTz) }} · {{ entry.actor || '—' }}</span>
+            <details v-if="entry.review" class="w-full min-w-0">
+              <summary>{{ t('admin.strategy.reviewRecord') }}</summary>
+              <StrategyReviewPanel :state="state" :candidate="entry.review.candidate.id" :recorded="entry.review" />
+            </details>
+            <span v-else class="workshop-muted">{{ t('admin.strategy.reviewNotRecorded') }}</span>
             <button
               v-if="isSuperadmin && entry.from_version && rollbackVersionIds.includes(entry.from_version)"
               type="button"

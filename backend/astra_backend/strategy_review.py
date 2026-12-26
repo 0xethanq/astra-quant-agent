@@ -1,11 +1,26 @@
-"""Read-only evidence for a proposed account strategy change."""
+"""Strategy review evidence and confirmed account activation."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from astra_backend.shadow_runner import get_shadow_report
 from astra_backend.strategy_replay_jobs import read_review_job
-from astra_backend.strategy_workbench import diff_versions, get_version, list_versions
+from astra_backend.strategy_workbench import StrategyChanged, activate, diff_versions, get_version, list_versions
+
+
+class Activation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: str | None
+    review_id: str = Field(pattern="^[a-f0-9]{64}$")
+    job_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
+    version_id: str = Field(min_length=1)
+    account_scope: str
+    reason: str = Field(default="", max_length=300)
 
 
 def _pick(record: dict, *keys: str) -> dict:
@@ -93,7 +108,8 @@ def _replay(account: str, base: str | None, candidate: str, job_id: str, gaps: l
 
 
 def strategy_review(account: str, candidate: str, job_id: str | None) -> dict:
-    base = list_versions(account)["active_version"]
+    state = list_versions(account)
+    base = state["active_version"]
     target = _version(candidate)
     diff = diff_versions(base, candidate) if base else None
     gaps = []
@@ -103,8 +119,30 @@ def strategy_review(account: str, candidate: str, job_id: str | None) -> dict:
     shadow = _shadow(account, candidate)
     if not shadow:
         gaps.append("shadow")
-    return {
+    review = {
+        "revision": state["review_revision"], "job_id": job_id,
         "account_scope": account, "baseline": _version(base) if base else None, "candidate": target,
         "diff": _pick(diff, "field_diffs", "risk_diffs", "summary") if diff else None,
         "replay": replay, "shadow": shadow, "gaps": gaps,
     }
+    encoded = json.dumps(review, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return {**review, "review_id": hashlib.sha256(encoded.encode()).hexdigest()}
+
+
+def activate_reviewed(account: str, candidate: str, *, expected: str | None, actor: str,
+                      reason: str, job_id: str | None, review_id: str) -> dict:
+    """Rebuild evidence outside the write lock. Commit the summary with the account transition."""
+    try:
+        review = strategy_review(account, candidate, job_id)
+    except (OSError, ValueError) as exc:
+        raise StrategyChanged("Review unavailable. Refresh before publishing.") from exc
+    if review["review_id"] != review_id:
+        raise StrategyChanged("Review expired. Refresh before publishing.")
+    diff = review["diff"]
+    if diff:
+        review["diff"] = {
+            "summary": diff["summary"],
+            "fields": [row["field"] for row in diff["field_diffs"]],
+            "risks": [row["key"] for row in diff["risk_diffs"]],
+        }
+    return activate(account, candidate, expected=expected, actor=actor, reason=reason, review=review)

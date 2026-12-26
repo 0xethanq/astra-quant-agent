@@ -223,6 +223,13 @@ def _rollback_version_ids(state: dict, account: str) -> list[str]:
     ))[:50]
 
 
+def _review_revision(state: dict, account: str) -> str:
+    history = state["activation_history"].get(account) or []
+    inputs = [state["active"].get(account), history[-1].get("at") if history else None,
+              state["account_risk_overrides"].get(account) or {}]
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
 def list_versions(account: str) -> dict:
     state = _read(_path())
     history = state["activation_history"].get(account) or []
@@ -230,6 +237,7 @@ def list_versions(account: str) -> dict:
     active_ver = state["versions"].get(active_vid) if active_vid else None
     return {
         "active_version": active_vid,
+        "review_revision": _review_revision(state, account),
         "previous_version": state["previous"].get(account),
         "versions": [public_version(version) for version in reversed(tuple(state["versions"].values()))],
         "activation_history": list(reversed(history[-20:])),
@@ -521,6 +529,7 @@ class StrategyChanged(ValueError):
 
 def _record_activation(
     state: dict, account: str, version_id: str, *, actor: str, reason: str, action: str,
+    review: dict | None = None,
 ) -> None:
     current = state["active"].get(account)
     state["previous"][account] = current
@@ -533,6 +542,7 @@ def _record_activation(
         "actor": actor,
         "reason": reason,
         "action": action,
+        **({"review": review} if review is not None else {}),
     })
     state["activation_history"][account] = history[-50:]
 
@@ -578,11 +588,18 @@ def activate(
     expected: str | None,
     actor: str = "",
     reason: str = "",
+    review: dict | None = None,
 ) -> dict:
     path = _path()
     with file_lock(path):
         state = _read(path)
         current = state["active"].get(account)
+        if review is not None and (
+            account_key() != account or review["revision"] != _review_revision(state, account)
+            or review["account_scope"] != account or review["candidate"]["id"] != version_id
+            or (review["baseline"] or {}).get("id") != current
+        ):
+            raise StrategyChanged("Review expired. Refresh before publishing.")
         if current != expected:
             raise StrategyChanged("The active strategy changed. Refresh before publishing.")
         if version_id is None:
@@ -592,7 +609,7 @@ def activate(
         resolve_strategy_model(require_online_strategy(state["versions"][version_id]))
         changed = current != version_id
         if changed:
-            _record_activation(state, account, version_id, actor=actor, reason=reason, action="activate")
+            _record_activation(state, account, version_id, actor=actor, reason=reason, action="activate", review=review)
             _atomic_write_json(path, state)
     return {"account": account, "from_version": current, "to_version": version_id, "changed": changed}
 
