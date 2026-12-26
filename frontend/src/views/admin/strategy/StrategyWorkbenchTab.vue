@@ -1055,8 +1055,18 @@ onUnmounted(() => {
           </table>
           <p v-else>{{ t('admin.strategy.hubShortReplay') }}</p>
         </details>
-        <details v-if="job.report.limitations?.length">
+        <details>
           <summary>{{ t('admin.strategy.workbenchDataNotes') }}</summary>
+          <p v-if="job.report.data_from && job.report.data_until_exclusive">
+            {{ t('admin.strategy.workbenchMarketRange', undefined, { start: job.report.data_from, end: job.report.data_until_exclusive }) }}
+          </p>
+          <p v-if="!job.report.market_manifest">{{ t('admin.strategy.workbenchNoManifest') }}</p>
+          <div v-for="(source, symbol) in job.report.market_manifest" :key="symbol" class="mono break-all">
+            <strong>{{ symbol }}</strong> · SHA-256 {{ source.sha256 }}
+            <div class="workshop-actions">
+              <span v-for="(count, series) in source.counts" :key="series" :class="{ 'badge badge-warn': !count }">{{ series }} · {{ count }}</span>
+            </div>
+          </div>
           <ul><li v-for="note in job.report.limitations" :key="note">{{ note }}</li></ul>
         </details>
         <p v-if="!job.request.news_events || job.request.news_events === 'off'">{{ t('admin.strategy.workbenchLimits') }}</p>

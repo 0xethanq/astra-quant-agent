@@ -1,6 +1,8 @@
 """Multi-arm strategy replay orchestrator (`run_strategy_replay`)."""
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Callable, Optional
 
 from astra_backend.exchanges.base import canonical_base
@@ -21,6 +23,25 @@ from astra_backend.sandbox.cost_model import ExecutionCostModel, calibrate_cost_
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
 from astra_backend.strategy_workbench import ROOT, get_version, resolve_strategy_model, resolve_version_risk_dict
 from astra_backend.trading_settings import config_path
+
+
+def _market_manifest(data: tuple, oi: dict, sub_bars: dict) -> dict:
+    """Fingerprint replay market inputs in bounded batches, including warm-up candles."""
+    minutes, higher, marks, funding = data
+    result = {}
+    for symbol, bars in minutes.items():
+        sources = {
+            "15m": bars, "4h": higher[symbol][1], "mark": (marks or {}).get(symbol, []),
+            "funding": funding.get(symbol, []), "oi": oi.get(symbol, []), "1m": sub_bars.get(symbol, []),
+        }
+        digest = hashlib.sha256()
+        for name, rows in sources.items():
+            digest.update(name.encode("ascii"))
+            for offset in range(0, len(rows), 1024):
+                batch = json.dumps(rows[offset:offset + 1024], sort_keys=True, separators=(",", ":"))
+                digest.update(batch.encode("utf-8"))
+        result[symbol] = {"sha256": digest.hexdigest(), "counts": {k: len(v) for k, v in sources.items()}}
+    return result
 
 
 def run_strategy_replay(
@@ -76,6 +97,7 @@ def run_strategy_replay(
     instrument_specs = fn_specs(symbols_list)
     oi_history = fn_oi(wh, venue, symbols_list, start, end)
     sub_bars_1m = fn_sub_bars(wh, venue, symbols_list, start, end, prefer_mark=data[2] is not None)
+    market_manifest = _market_manifest(data, oi_history, sub_bars_1m)
     ct_map = {
         canonical_base(sym): fn_spec_vals(instrument_specs.get(canonical_base(sym)))[0]
         for sym in symbols_list
@@ -159,6 +181,7 @@ def run_strategy_replay(
         "symbols": symbols_list,
         "arms": arms,
         "risk": {**risk, "risk_ratio": request.risk_ratio},
+        "market_manifest": market_manifest,
         "data_from": request.start.isoformat(),
         "data_until_exclusive": request.end.isoformat(),
         "limitations": limitations,

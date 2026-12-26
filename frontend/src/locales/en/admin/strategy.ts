@@ -108,6 +108,8 @@ export const enAdminStrategy = {
   workbenchFunding: 'Funding (USDT, pairs covered)',
   workbenchModelCost: 'Est. model cost (USD)',
   workbenchRegimeMatrix: 'Entry regime · trades / win rate / net P&L (USDT)',
+  workbenchMarketRange: 'UTC replay from {start} to {end} (exclusive). The 4h count includes warm-up bars.',
+  workbenchNoManifest: 'No market fingerprint was recorded. Matching inputs cannot be verified.',
   workbenchDataNotes: 'Data coverage and simulation limits',
   workbenchFees: 'Fees on closed trades',
   workbenchLimits: 'Simulated on 15m bars (news excluded).',
