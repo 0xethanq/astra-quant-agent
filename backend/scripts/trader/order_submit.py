@@ -234,16 +234,18 @@ def submit_protected_limit_order(
     exec_spread_pct = 0.0
     exec_bid = 0.0
     exec_ask = 0.0
+    ticker_failed = False
     try:
         tick_obj = fetch_ticker(inst_id) or {}
         tick_last_raw = tick_obj.get("last")
         if tick_last_raw:
             anchor_last = float(tick_last_raw)
     except Exception as exc:
-        _out_log.warning("[价格锚定] warn 现价获取失败，本单跳过锚定/rescale: %s", exc)
+        ticker_failed = True
+        _out_log.warning("[价格锚定] warn 现价获取失败，尝试回退执行盘口 ticker: %s", exc)
 
     exec_tick_used = False
-    if anchor_last > 0 and callable(getattr(okx_rest, "ticker", None)):
+    if (anchor_last > 0 or ticker_failed or env.simulated is False) and callable(getattr(okx_rest, "ticker", None)):
         try:
             exec_tick = okx_rest.ticker(inst_id, env=env)
             if isinstance(exec_tick, dict):
@@ -259,12 +261,13 @@ def submit_protected_limit_order(
                         max_drift = trading_parameter("ASTRA_MAX_VENUE_PRICE_DRIFT_PCT")
                         max_spread = trading_parameter("ASTRA_MAX_VENUE_SPREAD_PCT")
                         venue_label = "模拟盘" if env.simulated is True else "实盘"
-                        drift = abs(exec_last - anchor_last) / anchor_last
-                        if max_drift > 0 and drift > max_drift:
-                            rej = f"{venue_label}现价({exec_last:g})与主网基准({anchor_last:g})偏离{drift*100:.2f}% > {max_drift*100:.2f}%，拒绝在失真盘口下单"
-                            _out_log.warning("[Demo/Venue Drift] 拒单 %s: %s", inst_id, rej)
-                            release_signal_reservation(reservation, f"{venue_label}行情偏离拒绝")
-                            return False, f"{venue_label}行情偏离拒绝: {rej}"
+                        if anchor_last > 0:
+                            drift = abs(exec_last - anchor_last) / anchor_last
+                            if max_drift > 0 and drift > max_drift:
+                                rej = f"{venue_label}现价({exec_last:g})与主网基准({anchor_last:g})偏离{drift*100:.2f}% > {max_drift*100:.2f}%，拒绝在失真盘口下单"
+                                _out_log.warning("[Demo/Venue Drift] 拒单 %s: %s", inst_id, rej)
+                                release_signal_reservation(reservation, f"{venue_label}行情偏离拒绝")
+                                return False, f"{venue_label}行情偏离拒绝: {rej}"
                         if max_spread > 0 and exec_spread_pct > max_spread:
                             rej = f"{venue_label}盘口点差({exec_spread_pct*100:.2f}%) > {max_spread*100:.2f}%，流动性过差拒绝下单"
                             _out_log.warning("[Demo/Venue Drift] 拒单 %s: %s", inst_id, rej)

@@ -60,11 +60,14 @@ if [ ! -f "$APP_DIR/data/instrument_pool.json" ]; then
     PYTHONPATH="$APP_DIR" "$PY" -c "from scripts.instrument_pool import save_instruments, default_instruments_for; save_instruments(default_instruments_for())" 2>/dev/null || true
 fi
 
-# 4. Check Node.js and build frontend if dist doesn't exist or if src was updated
+# 3.2 Reconcile shipped strategy release baseline before starting
+PYTHONPATH="$APP_DIR" "$PY" -c "from astra_backend.strategy_release import reconcile_deployed_strategy_release; reconcile_deployed_strategy_release()" 2>/dev/null || true
+
+# 4. Check Node.js and build frontend if dist doesn't exist or if any file in src was updated
 NEED_BUILD=0
 if [ ! -d "frontend/dist" ] || [ ! -f "frontend/dist/index.html" ]; then
     NEED_BUILD=1
-elif [ -d "frontend/src" ] && [ "frontend/src" -nt "frontend/dist/index.html" ]; then
+elif [ -d "frontend/src" ] && find frontend/src -type f -newer frontend/dist/index.html -print -quit 2>/dev/null | grep -q .; then
     NEED_BUILD=1
 fi
 

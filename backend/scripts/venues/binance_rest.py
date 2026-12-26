@@ -671,7 +671,7 @@ def close_position(
         try:
             def _is_fully_closed(row: dict[str, Any]) -> bool:
                 st = str(row.get("status") or "").upper()
-                if st in ("PARTIALLY_FILLED", "CANCELED", "CANCELLED", "EXPIRED", "REJECTED"):
+                if st in ("NEW", "PARTIALLY_FILLED", "CANCELED", "CANCELLED", "EXPIRED", "REJECTED"):
                     return False
                 if row.get("executedQty") is not None:
                     return safe_float(row.get("executedQty"), 0.0) >= safe_float(row.get("requestedQty"), 0.0) - 1e-9

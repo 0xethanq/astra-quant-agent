@@ -751,7 +751,9 @@ def run_self_evolution(force: bool = False):
         log_msg(f"离场质量汇总跳过（不影响复盘）: {_eq_rep_exc}")
 
     # 5. 闭环回测/影子验证证据注入（仅当 DATA_DIR 下存在真实历史仓时运行，零阻断、离线测试不触发库加载）
-    _wh_db_path = os.path.join(DATA_DIR, "market_replay.db")
+    _wh_db_path = os.path.join(DATA_DIR, "candle_warehouse.db")
+    if not os.path.isfile(_wh_db_path):
+        _wh_db_path = os.path.join(DATA_DIR, "market_replay.db")
     if os.path.isfile(_wh_db_path):
         try:
             from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse

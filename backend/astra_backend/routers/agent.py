@@ -84,8 +84,21 @@ def get_agent_pending_count(
     x_astra_admin_token: str | None = Header(default=None),
 ) -> dict[str, Any]:
     refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_admin_header(x_astra_admin_token, x_astra_session)
     active_map = get_run_manager().active_session_ids()
+    if str(actor.get("role") or "") != "superadmin":
+        caller = str(actor.get("username") or "").strip()
+        owned_ids = {
+            s["id"]
+            for s in _STORE.list_sessions(limit=200)
+            if not s.get("actor") or str(s.get("actor") or "").strip() == caller
+        }
+        visible_running = [sid for sid in active_map if sid in owned_ids]
+        return {
+            "pending_proposals": _STORE.total_pending_proposals(),
+            "running_sessions": len(visible_running),
+            "running_session_ids": visible_running,
+        }
     return {
         "pending_proposals": _STORE.total_pending_proposals(),
         "running_sessions": len(active_map),
@@ -101,9 +114,12 @@ def list_agent_sessions(
     x_astra_admin_token: str | None = Header(default=None),
 ) -> dict[str, Any]:
     refresh_settings()
-    require_admin_header(x_astra_admin_token, x_astra_session)
+    actor = require_admin_header(x_astra_admin_token, x_astra_session)
     active_map = get_run_manager().active_session_ids()
     sessions = _STORE.list_sessions(limit=limit, search=search)
+    if str(actor.get("role") or "") != "superadmin":
+        caller = str(actor.get("username") or "").strip()
+        sessions = [s for s in sessions if not s.get("actor") or str(s.get("actor") or "").strip() == caller]
     for s in sessions:
         sid = s["id"]
         s["is_running"] = sid in active_map

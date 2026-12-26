@@ -142,7 +142,7 @@ def _probe():
 
 
 def _fn_body(src: str, name: str) -> str:
-    """取出 `export function <name>(...) { ... }` 的函数体。
+    r"""取出 `export function <name>(...) { ... }` 的函数体。
 
     ⚠️ 这里必须**带捕获组**（把 `\n\}` 再包一层括号）：
 

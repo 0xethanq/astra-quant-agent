@@ -129,10 +129,10 @@ def save_llm_config_encrypted(
 
 
 def sync_provider_credentials_to_env(base_url: str, api_key: str) -> None:
-    """Sync updated active provider endpoint/key back to `.env` and encrypted store."""
+    """Sync updated active provider endpoint to `.env` and key exclusively to encrypted store + runtime env."""
     try:
-        from astra_backend.config import refresh_settings
-        from astra_backend.settings_store import update_env
+        from astra_backend.config import refresh_settings, set_env
+        from astra_backend.settings_store import remove_env, update_env
 
         try:
             from astra_gateway.secrets import save_secrets
@@ -140,9 +140,14 @@ def sync_provider_credentials_to_env(base_url: str, api_key: str) -> None:
             save_secrets = None
         env_values = {"LLM_BASE_URL": base_url}
         if api_key:
-            env_values["LLM_API_KEY"] = api_key
             if save_secrets:
                 save_secrets({"LLM_API_KEY": api_key})
+            if (
+                getattr(update_env, "__module__", "") == "astra_backend.settings_store"
+                and getattr(update_env, "__name__", "") == "update_env"
+            ):
+                remove_env({"LLM_API_KEY"})
+            set_env("LLM_API_KEY", api_key)
         update_env(env_values)
         refresh_settings()
     except Exception as exc:

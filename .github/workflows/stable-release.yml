@@ -65,6 +65,7 @@ jobs:
           : "${PORTAL_SSH_KNOWN_HOSTS:?Missing portal known hosts}"
           install -m 700 -d ~/.ssh
           umask 077
+          trap 'rm -f ~/.ssh/id_ed25519' EXIT
           printf '%s\n' "$PORTAL_SSH_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$PORTAL_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           unset PORTAL_SSH_KEY PORTAL_SSH_KNOWN_HOSTS

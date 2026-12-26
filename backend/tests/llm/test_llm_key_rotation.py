@@ -146,10 +146,10 @@ class LlmCredentialRotationTests(unittest.TestCase):
         config = self.lm.init_llm_config()
         model = next(m for m in config["models"] if m["id"] == "deepseek-v4-flash")
         self.assertEqual(model["api_key"], "sk-ROTATED")
-        # 激活模型属于该供应商 → 全局 env/进程环境同步
+        # 激活模型属于该供应商 → 进程环境同步，且明文密钥不回写 .env（仅存于加密库）
         self.assertEqual(os.environ.get("LLM_API_KEY"), "sk-ROTATED")
         env_text = self.lm.LLM_CONFIG_FILE.parent.joinpath(".env").read_text(encoding="utf-8")
-        self.assertIn("LLM_API_KEY=sk-ROTATED", env_text)
+        self.assertNotIn("LLM_API_KEY=sk-ROTATED", env_text)
 
     def test_upsert_model_does_not_snapshot_provider_key(self):
         """新增模型不再把供应商密钥复制到模型条目（密钥只存供应商一处）。"""

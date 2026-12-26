@@ -596,7 +596,10 @@ def run_protection_watchdog(
                     trackers_dirty = True
                     # Refresh pos_algos after repair so expiring-leg renewal never renews already-replaced legs.
                     try:
-                        refreshed_algos = okx_rest_mod.pending_algo_orders(inst_id)
+                        try:
+                            refreshed_algos = okx_rest_mod.pending_algo_orders(inst_id, ord_type="conditional,oco")
+                        except TypeError:
+                            refreshed_algos = okx_rest_mod.pending_algo_orders(inst_id)
                         if isinstance(refreshed_algos, list):
                             pos_algos = [
                                 r for r in refreshed_algos
@@ -638,6 +641,9 @@ def run_protection_watchdog(
                     })
                     trackers_dirty = True
                 else:
+                    if str(detail).startswith("cancel_old_error:"):
+                        # 新单已挂出且 _renew_cancel_pending / leg_algo_ids 已在内存更新，必须落盘防下轮重复续期
+                        trackers_dirty = True
                     errors.append(f"renew_failed:{inst_id}:{pos_side}:{detail}")
 
     if trackers_dirty and trackers_readable:

@@ -112,5 +112,8 @@ RUN printf '%s\n' "$ASTRA_BUILD_REVISION" > /app/.astra-revision
 # 暴露 FastAPI 控制面端口
 EXPOSE 8080
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8080/api/v1/health || exit 1
+
 ENTRYPOINT ["/app/backend/deploy/docker-entrypoint.sh"]
 CMD ["backend"]

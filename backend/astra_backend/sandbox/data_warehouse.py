@@ -27,7 +27,7 @@ class CandleWarehouse:
 
     @contextmanager
     def _get_conn(self) -> Iterator[sqlite3.Connection]:
-        with open_sqlite(self.db_path, timeout=15.0, readonly=self._readonly, wal=False, foreign_keys=False) as conn:
+        with open_sqlite(self.db_path, timeout=15.0, readonly=self._readonly, wal=not self._readonly, foreign_keys=False) as conn:
             with conn:
                 yield conn
 

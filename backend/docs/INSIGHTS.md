@@ -1,8 +1,17 @@
-# AstraQuant 1.5.0 运营与复盘功能
+# AstraQuant 1.5.1 运营与复盘功能
 
 [策略广场上手指南](STRATEGY_STARTERS.md) · 了解内置策略、因子、AI 裁决和未成交排查步骤。
 
-这是 AstraQuant 1.5.0 正式版功能与升级说明。稳定安装请按[稳定版升级指南](STABLE_RELEASES.md)核对对应交易所的清单。本版本支持验证此前稳定版和当前版本的备份，拒绝来自更高不兼容版本的归档。
+## 1.5.1 安全与实盘可靠性加固摘要
+
+- **控制面与密钥防线**：收紧 `PUT /api/v1/admin/config` 敏感项超管鉴权并在变更 `llm_base_url` 时隔离既有密钥；Agent 流式客户端与缓存预热器统一接入 SSRF / 禁止重定向校验；停止将 `LLM_API_KEY` 明文回写 `.env`；备份恢复增加数据目录白名单与上传流式限额；`backup_secrets` 写路径改为 fail-closed；通知出站启用 IP Pinning 与严格主机名加签校验；公开看板日志默认脱敏。
+- **实盘保护单与多交易所一致性**：云端保护单查询覆盖 `conditional,oco`（修复纯止损单隐身）；分批止盈余仓保护改用方向校验后的 `effective_sl_to_place`；保护守护续期撤旧失败时强制落盘防重复挂单；`REDUCE_PARTIAL` 补齐幂等挂单与成交确认门禁；修复 Gate 全仓杠杆/缺失 `left`/空单改量方向、Binance 历史按币种静默吞异常及未成交 `NEW` 状态清保护单、行情 WS 侧车半开连接心跳重连。
+- **网关、Agent 与进化闭环**：修复 `.astra` 议会包导入零自动激活与预算保留；Agent 提案应用引入 SQLite `BEGIN IMMEDIATE` CAS 防并发双执行；修复非超管会话枚举、实验性 Playbook 晋升门禁、`supervisor.py` 僵尸回收与退避、`debate_seats.py` `total_timeout` 及进化提案/What-If 晋升参数映射。
+- **前端与工程化**：补齐 SSE/防抖卸载清理、HTTP 取消信号与超时组合、Markdown 链接防强调破坏、CSV 公式注入转义、容器 `HEALTHCHECK`/日志轮转、`start.sh`/`start.ps1`/Systemd/CI 加固与 `setup_wizard.py` 多版本适配。
+
+---
+
+这是 AstraQuant 1.5.1 正式版功能与升级说明（承接 1.5.0 运营与复盘套件）。稳定安装请按[稳定版升级指南](STABLE_RELEASES.md)核对对应交易所的清单。本版本支持验证此前稳定版和当前版本的备份，拒绝来自更高不兼容版本的归档。
 
 所有查询使用后台当前交易所、环境和账户。普通管理员可查看报告、案例和对照结果。加入评测集、生成评测任务、逐次调用、确认事件、修改推送设置及恢复演练需要超级管理员。公开访问者看不到这部分账户记录。
 

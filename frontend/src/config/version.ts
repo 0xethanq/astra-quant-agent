@@ -4,13 +4,13 @@
  * 以后发版只需在此处修改版本号，全站组件与页面自动全局同步！
  */
 
-export const APP_VERSION_RAW = '1.5.0'
+export const APP_VERSION_RAW = '1.5.1'
 export const APP_VERSION = `v${APP_VERSION_RAW}`
 export const APP_RELEASE_STAGE = 'GA'
 export const APP_NAME = 'AstraQuant'
 export const APP_NAME_EN = 'AstraQuant'
 // —— 官方出处与发版标记：每次发版请同步更新 BRAND_REVISION（发版仪式清单之一）——
-export const BRAND_REVISION = '2026.12.26-v150'
+export const BRAND_REVISION = '2026.12.27-v151'
 export const OFFICIAL_REPO = 'https://github.com/0xethanq/astra-quant-agent'
 /** 官网（自有域名，canonical/og:url 同源） */
 export const OFFICIAL_SITE = 'https://okx.astraquant.top'

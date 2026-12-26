@@ -400,7 +400,18 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
                             else:
                                 fresh.append(entry)
                         kept = len(fresh)
-                        intents_file.write_text(json.dumps(fresh, ensure_ascii=False, indent=2), encoding="utf-8")
+                        import os as _os
+                        import tempfile as _tempfile
+                        fd, tmp_name = _tempfile.mkstemp(prefix=".intents-", suffix=".tmp", dir=intents_file.parent)
+                        try:
+                            with _os.fdopen(fd, "w", encoding="utf-8") as handle:
+                                handle.write(json.dumps(fresh, ensure_ascii=False, indent=2))
+                                handle.flush()
+                                _os.fsync(handle.fileno())
+                            _os.replace(tmp_name, intents_file)
+                        except Exception:
+                            Path(tmp_name).unlink(missing_ok=True)
+                            raise
             audit_record("agent.ops.cancel_stale", "success", {"actor": actor, "via": "agent", "removed": removed, "kept": kept})
             return {"ok": True, "detail": f"已清理 {removed} 条超期挂单意图（保留 {kept} 条在途）"}
 
@@ -459,6 +470,13 @@ def apply_proposal(
             missing_phrases.append(req_phrase)
     if missing_phrases:
         raise ValueError(f"高危变更缺少精确确认短语：{', '.join(dict.fromkeys(missing_phrases))}")
+
+    # 原子抢占提案（SQLite BEGIN IMMEDIATE CAS），防止并发双击/重试造成双应用
+    claim_token: Optional[str] = None
+    if hasattr(store, "claim_proposal"):
+        claim_token = store.claim_proposal(proposal_id, actor=actor)
+        if not claim_token:
+            raise ValueError("提案正在应用中或已被处理，请勿重复提交")
 
     # 应用前自动拍一次整包策略快照作为兜底
     snapshot_hash = ""
@@ -567,7 +585,7 @@ from astra_backend.agent.proposal_rollback import rollback_proposal as rollback_
 
 
 def ingest_evolution_proposal(store: AgentStore, queue_path: Optional[Path] = None, *, session_id: str = "evolution-auto") -> Optional[Dict[str, Any]]:
-    """将自进化影子评估筛出的待审批候选参数桥接为 AgentStore 审批提案。"""
+    """将自进化影子评估筛出的待审批候选参数桥接为 AgentStore 审批提案（兼容 v2 队列与 v1 单条格式）。"""
     from astra_backend import dependencies as deps
 
     path = queue_path or (deps.DATA_DIR / "evolution_proposals_queue.json")
@@ -577,12 +595,56 @@ def ingest_evolution_proposal(store: AgentStore, queue_path: Optional[Path] = No
         payload = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return None
-    if not isinstance(payload, dict) or not payload.get("recommendation"):
+    if not isinstance(payload, dict):
         return None
-    rec = payload["recommendation"]
+
+    # 兼容 v2 {"schema_version": 2, "proposals": [...]} 与 v1 {"recommendation": {...}}
+    rec: Optional[Dict[str, Any]] = None
+    generated_at = str(payload.get("generated_at") or "latest")
+    if isinstance(payload.get("proposals"), list) and payload["proposals"]:
+        pending_v2 = [
+            p for p in payload["proposals"]
+            if isinstance(p, dict) and str(p.get("status") or "pending").lower() in {"pending", "approved_for_draft"}
+        ]
+        if pending_v2:
+            top = pending_v2[-1]
+            rec = top
+            generated_at = str(top.get("generated_at") or top.get("created_at") or generated_at)
+    elif isinstance(payload.get("recommendation"), dict):
+        rec = payload["recommendation"]
+    if not rec:
+        return None
+
+    # 确保目标会话存在，避免外键约束失败
+    if store.get_session(session_id) is None:
+        with store.connect() as conn:
+            now_iso = now_business().isoformat()
+            conn.execute(
+                "INSERT OR IGNORE INTO agent_sessions(id, title, actor, model_id, created_at, updated_at) "
+                "VALUES (?, ?, ?, 'auto', ?, ?)",
+                (session_id, "自进化影子验证提案", "evolution-engine", now_iso, now_iso),
+            )
+
+    delta_r = float(rec.get("delta_expectancy_r") or (rec.get("metrics") or {}).get("delta_expectancy_r") or 0.0)
+    risk_changes = rec.get("risk_overrides") or rec.get("changes") or {}
+    items: List[Dict[str, Any]] = []
+    if isinstance(risk_changes, dict) and risk_changes:
+        items.append({
+            "id": f"evo-{int(time.time())}",
+            "domain": "risk",
+            "action": "update_risk_config",
+            "title": str(rec.get("title") or "自进化建议风控参数更新")[:80],
+            "reason": f"Shadow eval 净期望提升 {delta_r:+.3f}R",
+            "payload": {"changes": dict(risk_changes)},
+            "diff_type": "kv",
+            "high_risk": False,
+            "required_phrase": "",
+            "diff": [{"field": k, "label": k, "before": "", "after": str(v)} for k, v in risk_changes.items()],
+        })
+
     return store.create_proposal(
         session_id=session_id,
-        title=f"自进化影子验证提升提案 ({payload.get('generated_at') or 'latest'})",
-        summary=f"Shadow eval 净期望提升 {rec.get('delta_expectancy_r', 0):+.3f}R，建议人工审核采纳",
-        items=[],
+        title=f"自进化影子验证提升提案 ({generated_at})",
+        summary=f"Shadow eval 净期望提升 {delta_r:+.3f}R，建议人工审核采纳",
+        items=items,
     )

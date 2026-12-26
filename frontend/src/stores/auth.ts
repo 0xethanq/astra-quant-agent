@@ -21,13 +21,21 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(username: string, password: string): Promise<boolean> {
     error.value = ''
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timer = ac ? setTimeout(() => ac.abort(), 15000) : null
     try {
       const resp = await fetch('/api/v1/admin/auth/login', {
         method: 'POST',
+        signal: ac?.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       })
-      const data = await resp.json()
+      let data: any = {}
+      try {
+        data = await resp.json()
+      } catch {
+        data = {}
+      }
       if (!resp.ok) {
         error.value = data.detail || `${t('common.loginFailed')} (HTTP ${resp.status})`
         return false
@@ -40,13 +48,18 @@ export const useAuthStore = defineStore('auth', () => {
     } catch (e: any) {
       error.value = e.message || t('common.networkError')
       return false
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
 
   async function validateSession(): Promise<boolean> {
     if (!token.value) return false
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timer = ac ? setTimeout(() => ac.abort(), 15000) : null
     try {
       const resp = await fetch('/api/v1/admin/auth/me', {
+        signal: ac?.signal,
         headers: { 'X-Astra-Session': token.value },
       })
       if (resp.status === 401) {
@@ -57,7 +70,12 @@ export const useAuthStore = defineStore('auth', () => {
         // 服务端升级重启中（502/503/504 等网关瞬态错误），保留本地会话不误踢
         return true
       }
-      const data = await resp.json()
+      let data: any = {}
+      try {
+        data = await resp.json()
+      } catch {
+        return true
+      }
       if (data.user) {
         user.value = { username: data.user.username, role: data.user.role }
         localStorage.setItem(SESSION_USER_KEY, JSON.stringify(user.value))
@@ -66,6 +84,8 @@ export const useAuthStore = defineStore('auth', () => {
     } catch {
       // 网络波动或离线，保留本地会话
       return true
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
 

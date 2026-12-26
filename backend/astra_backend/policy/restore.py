@@ -122,7 +122,7 @@ def restore_archived_policy(resolve_archive_file: Callable[..., Path], root: Pat
                             _validate(parsed["lessons"])
                             memory_review.clear()
                             memory_review.update(_review_restored_lessons(parsed["lessons"]))
-                        STRUCTURED_MEMORY_FILE.write_text(raw, encoding="utf-8")
+                        _atomic_write_json(STRUCTURED_MEMORY_FILE, parsed)
                     elif isinstance(evo_data, list):
                         _validate(evo_data)
                         memory_review.clear()

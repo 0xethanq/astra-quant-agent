@@ -15,6 +15,7 @@ import {
   MessageSquarePlus,
   SlidersHorizontal,
   ArrowUpRight,
+  X,
 } from 'lucide-vue-next';
 import BaseSegmented from '../../../components/base/BaseSegmented.vue';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
@@ -34,6 +35,7 @@ const props = defineProps<{
   tradingPaused?: boolean;
   togglingKey?: string;
   isSuperadmin?: boolean;
+  closable?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -41,6 +43,7 @@ const emit = defineEmits<{
   (e: 'run-patrol'): void;
   (e: 'stage', payload: StagedPromptContext): void;
   (e: 'toggle', payload: { target: string; enabled: boolean; itemId?: string; label: string }): void;
+  (e: 'close'): void;
 }>();
 
 const { t } = useI18n();
@@ -151,15 +154,27 @@ function isBusy(target: string, itemId?: string): boolean {
   <aside class="ag-side" :aria-label="t('admin.agent.summaryTitle')">
     <header class="ag-side-head">
       <h2 class="ag-side-title">{{ t('admin.agent.summaryTitle') }}</h2>
-      <button
-        type="button"
-        class="btn btn-quiet btn-icon btn-sm"
-        :aria-label="t('admin.agent.summaryRefreshAria')"
-        :title="t('admin.agent.summaryRefreshTitle')"
-        @click="emit('refresh')"
-      >
-        <RefreshCw :size="14" class="shrink-0" :class="{ 'animate-spin': props.loading }" />
-      </button>
+      <div class="ag-side-actions">
+        <button
+          type="button"
+          class="btn btn-quiet btn-icon btn-sm"
+          :aria-label="t('admin.agent.summaryRefreshAria')"
+          :title="t('admin.agent.summaryRefreshTitle')"
+          @click="emit('refresh')"
+        >
+          <RefreshCw :size="14" class="shrink-0" :class="{ 'animate-spin': props.loading }" />
+        </button>
+        <button
+          v-if="props.closable"
+          type="button"
+          class="btn btn-quiet btn-icon btn-sm ag-side-close"
+          :aria-label="t('admin.agent.closeSummaryDrawer')"
+          :title="t('admin.agent.closeSummaryDrawer')"
+          @click="emit('close')"
+        >
+          <X :size="15" />
+        </button>
+      </div>
     </header>
 
     <div class="ag-side-tabs">
@@ -545,6 +560,12 @@ function isBusy(target: string, itemId?: string): boolean {
   padding: var(--sp-3) var(--ds-space-3);
   min-height: 44px;
   border-bottom: 1px solid var(--ds-color-border-subtle);
+  flex-shrink: 0;
+}
+.ag-side-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
 }
 .ag-side-title {
   margin: 0;
@@ -556,13 +577,17 @@ function isBusy(target: string, itemId?: string): boolean {
   padding: var(--sp-4) var(--ds-space-3);
   border-bottom: 1px solid var(--ds-color-border-subtle);
   overflow-x: auto;
+  flex-shrink: 0;
 }
 .ag-side-body {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-3);
   padding: var(--ds-space-3);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .ag-sum-block {
   display: flex;
@@ -699,10 +724,20 @@ function isBusy(target: string, itemId?: string): boolean {
 }
 @media (max-width: 1120px) {
   .ag-side {
-    flex: none;
+    flex: 1;
     width: 100%;
-    border-left: 0;
-    border-top: 1px solid var(--ds-color-border-subtle);
+    height: 100%;
+    border-left: 1px solid var(--ds-color-border-default);
+  }
+  .ag-side-head {
+    padding-top: max(var(--sp-3), env(safe-area-inset-top));
+  }
+  .ag-side-body {
+    padding-bottom: max(var(--ds-space-4), env(safe-area-inset-bottom));
+  }
+  .ag-side-close {
+    width: var(--h-lg);
+    height: var(--h-lg);
   }
 }
 </style>

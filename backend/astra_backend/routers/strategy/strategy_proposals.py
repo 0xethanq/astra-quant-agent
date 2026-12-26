@@ -49,9 +49,9 @@ def _create_draft_from_active(
     if isinstance(risk_overrides, dict):
         merged_overrides.update(risk_overrides)
     draft = OnlineStrategyDraft(
-        name=name[:120],
+        name=name[:80],
         mode=draft_mode,
-        schedule_minutes=int(base_detail.get("schedule_minutes") or 15),
+        cadence_minutes=int(base_detail.get("cadence_minutes") or base_detail.get("schedule_minutes") or 15),
         exit_policy=draft_exit,
         parent_version_id=str(active_id) if active_id else None,
         hypothesis=hypothesis[:400],

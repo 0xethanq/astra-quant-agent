@@ -416,8 +416,8 @@ def _propose_playbook_state(args: Dict[str, Any]) -> Dict[str, Any]:
             "force": force,
         },
         "diff_type": "kv",
-        "high_risk": target_state == "ACTIVE" and reg.get("empirical_tier") in {"experimental", "shadow_guarded"},
-        "required_phrase": "PROMOTE EXPERIMENTAL PLAYBOOK" if (target_state == "ACTIVE" and not gate["allowed"]) else "",
+        "high_risk": target_state in {"CANARY", "ACTIVE"} and reg.get("empirical_tier") in {"experimental", "shadow_guarded"},
+        "required_phrase": "PROMOTE EXPERIMENTAL PLAYBOOK" if (target_state in {"CANARY", "ACTIVE"} and not gate["allowed"]) else "",
         "warnings": blockers,
         "diff": diffs,
     }

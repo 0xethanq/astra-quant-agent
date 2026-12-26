@@ -72,49 +72,49 @@ def load_evolution_config() -> dict[str, Any]:
 
 
 def save_evolution_config(payload: dict[str, Any]) -> dict[str, Any]:
-    """更新自进化专属配置（原子写入 + 锁保护）。"""
+    """更新自进化专属配置（原子写入 + 全程 RMW 锁保护）。"""
     from astra_backend.file_locks import file_lock
 
-    previous = load_evolution_config()
-    updated = {**previous}
-
-    if "enabled" in payload and payload["enabled"] is not None:
-        updated["enabled"] = bool(payload["enabled"])
-
-    if "model_id" in payload:
-        raw_mid = str(payload["model_id"] or "").strip()
-        updated["model_id"] = raw_mid if raw_mid else "auto"
-
-    if "reasoning_effort" in payload:
-        effort = str(payload["reasoning_effort"] or "").strip().lower()
-        if effort in VALID_EFFORTS:
-            updated["reasoning_effort"] = effort
-
-    if "thinking_timeout" in payload:
-        try:
-            t = float(payload["thinking_timeout"])
-            updated["thinking_timeout"] = max(MIN_TIMEOUT, min(MAX_TIMEOUT, t))
-        except (TypeError, ValueError) as exc:
-            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
-
-    if "analysis_depth" in payload:
-        depth = str(payload["analysis_depth"] or "").strip().lower()
-        if depth in {"standard", "deep"}:
-            updated["analysis_depth"] = depth
-
-    if "start_time" in payload and payload["start_time"]:
-        st = str(payload["start_time"]).strip()
-        if len(st) == 10:
-            st = f"{st} 00:00:00"
-        updated["start_time"] = st
-        try:
-            update_evolution_start_time(st)
-        except Exception as exc:
-            _logger.warning("Failed to sync evolution_start_time to baseline: %s", exc)
-
-    updated["updated_at"] = datetime.now(get_business_timezone()).isoformat(sep=" ", timespec="seconds")
-
     with file_lock(EVOLUTION_CONFIG_FILE):
+        previous = load_evolution_config()
+        updated = {**previous}
+
+        if "enabled" in payload and payload["enabled"] is not None:
+            updated["enabled"] = bool(payload["enabled"])
+
+        if "model_id" in payload:
+            raw_mid = str(payload["model_id"] or "").strip()
+            updated["model_id"] = raw_mid if raw_mid else "auto"
+
+        if "reasoning_effort" in payload:
+            effort = str(payload["reasoning_effort"] or "").strip().lower()
+            if effort in VALID_EFFORTS:
+                updated["reasoning_effort"] = effort
+
+        if "thinking_timeout" in payload:
+            try:
+                t = float(payload["thinking_timeout"])
+                updated["thinking_timeout"] = max(MIN_TIMEOUT, min(MAX_TIMEOUT, t))
+            except (TypeError, ValueError) as exc:
+                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+
+        if "analysis_depth" in payload:
+            depth = str(payload["analysis_depth"] or "").strip().lower()
+            if depth in {"standard", "deep"}:
+                updated["analysis_depth"] = depth
+
+        if "start_time" in payload and payload["start_time"]:
+            st = str(payload["start_time"]).strip()
+            if len(st) == 10:
+                st = f"{st} 00:00:00"
+            updated["start_time"] = st
+            try:
+                update_evolution_start_time(st)
+            except Exception as exc:
+                _logger.warning("Failed to sync evolution_start_time to baseline: %s", exc)
+
+        updated["updated_at"] = datetime.now(get_business_timezone()).isoformat(sep=" ", timespec="seconds")
+
         EVOLUTION_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_path = tempfile.mkstemp(prefix=".evolution-config-", suffix=".json", dir=EVOLUTION_CONFIG_FILE.parent)
         try:

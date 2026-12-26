@@ -159,6 +159,7 @@ def _call_single_trader(
             reasoning_effort=override_effort,
             temperature=temperature,
             timeout=timeout,
+            total_timeout=timeout,
             allow_fallback=False,
         )
         return {
@@ -193,6 +194,7 @@ def _call_single_trader(
                     reasoning_effort=retry_effort,
                     temperature=temperature,
                     timeout=retry_timeout,
+                    total_timeout=retry_timeout,
                     allow_fallback=False,
                 )
                 return {
@@ -292,6 +294,7 @@ def _call_single_trader_critique(
             reasoning_effort=override_effort,
             temperature=temperature,
             timeout=timeout,
+            total_timeout=timeout,
             allow_fallback=False,
         )
         return {

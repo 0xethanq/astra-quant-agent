@@ -29,19 +29,24 @@ function renderInline(escapedLine: string): string {
     return `\u0000CODE${idx}\u0000`
   })
 
-  // Markdown links [label](url) — allow only safe http(s) or root-relative paths
+  // Markdown links [label](url) — allow only safe http(s) or root-relative paths.
+  // Placeholder-protect rendered <a> tags so emphasis regexes cannot corrupt URLs containing `*`.
+  const links: string[] = []
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, href) => {
     const safeUrl = sanitizeHref(href)
     if (safeUrl === '#') return label
     const externalAttrs = safeUrl.startsWith('http') ? ' target="_blank" rel="noopener noreferrer"' : ''
-    return `<a href="${safeUrl}"${externalAttrs}>${label}</a>`
+    const idx = links.length
+    links.push(`<a href="${safeUrl}"${externalAttrs}>${label}</a>`)
+    return `\u0000LINK${idx}\u0000`
   })
 
   // Bold & italic
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
   s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>')
 
-  // Restore inline code
+  // Restore links and inline code
+  s = s.replace(/\u0000LINK(\d+)\u0000/g, (_m, idx) => links[Number(idx)] ?? '')
   return s.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx) => codes[Number(idx)] ?? '')
 }
 

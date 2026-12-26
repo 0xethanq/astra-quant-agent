@@ -133,7 +133,7 @@ def _normalize_pos_row(raw: Mapping[str, Any]) -> dict[str, Any]:
     entry_px = safe_float(raw.get("entry_price"), 0.0)
     mark_px = safe_float(raw.get("mark_price"), 0.0)
     upl = safe_float(raw.get("unrealised_pnl"), 0.0)
-    lever = safe_float(raw.get("leverage"), 1.0) or 1.0
+    lever = safe_float(raw.get("leverage"), 0.0) or safe_float(raw.get("cross_leverage_limit"), 0.0) or 1.0
     value_usd = abs(safe_float(raw.get("value"), 0.0))
     margin = safe_float(raw.get("margin") or raw.get("initial_margin"), 0.0)
     if margin <= 0 and value_usd > 0 and lever > 0:
@@ -170,10 +170,14 @@ def _normalize_order_row(raw: Mapping[str, Any]) -> dict[str, Any]:
         raw.get("size_signed") if raw.get("size_signed") is not None else raw.get("size"),
         0.0,
     )
-    left_signed = safe_float(raw.get("left"), 0.0)
-    filled = max(0.0, abs(size_signed) - abs(left_signed))
+    raw_left = raw.get("left")
     status = str(raw.get("status") or "").strip().lower()
     finish_as = str(raw.get("finish_as") or "").strip().lower()
+    if raw_left is None:
+        left_signed = 0.0 if finish_as == "filled" else abs(size_signed)
+    else:
+        left_signed = safe_float(raw_left, 0.0)
+    filled = max(0.0, abs(size_signed) - abs(left_signed))
     if status == "open":
         okx_state = "partially_filled" if filled > 0 else "live"
     elif status == "finished":
@@ -565,10 +569,12 @@ def amend_order(
         if sz_int > 0:
             try:
                 existing = adapter.fetch_order(ord_id, env=selected)
-                if isinstance(existing, Mapping) and safe_float(existing.get("size"), 0.0) < 0:
-                    sz_int = -sz_int
             except Exception as exc:
-                logger.debug("Gate fetch_order sign lookup skipped for %s: %s", ord_id, exc)
+                raise RuntimeError(f"Gate amend_order 无法确认原单方向({ord_id})，拒绝盲改数量: {exc}") from exc
+            if not isinstance(existing, Mapping) or safe_float(existing.get("size"), 0.0) == 0.0:
+                raise RuntimeError(f"Gate amend_order 原单方向缺失({ord_id})，拒绝盲改数量")
+            if safe_float(existing.get("size"), 0.0) < 0:
+                sz_int = -sz_int
         signed_sz = sz_int
     if not hasattr(adapter, "amend_order"):
         raise RuntimeError("Gate adapter does not support amend_order")

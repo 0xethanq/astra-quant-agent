@@ -314,6 +314,8 @@ def verify_backup_archive_api(payload: BackupVerifyRequest, x_astra_session: str
     candidate = (_get_root() / payload.archive_path).resolve()
     if not candidate.is_relative_to((_get_root() / "backups").resolve()):
         raise http_error(400, "backup.verify_scope", locale=loc)
+    if payload.key_env and not _is_allowed_backup_key_env(payload.key_env):
+        raise HTTPException(status_code=400, detail="非法的加密密钥环境变量名")
     from scripts.backup_runtime import verify_archive
     try:
         result = verify_archive(candidate, payload.expected_sha256, payload.key_env)
@@ -457,6 +459,41 @@ def delete_backup_archive(
     return {"deleted": True, "filename": clean_name}
 
 
+_MAX_BACKUP_UPLOAD_BYTES = 512 * 1024 * 1024
+_MAX_RESTORE_MEMBERS = 2000
+_MAX_RESTORE_BYTES = 2 * 1024 * 1024 * 1024
+_RESTORE_ALLOWED_TOP_DIRS = frozenset({"data", "config", "backups", "logs"})
+_RESTORE_FORBIDDEN_SUFFIXES = frozenset({".py", ".pyc", ".pyo", ".so", ".sh", ".ps1", ".bat", ".cmd", ".enc"})
+_RESTORE_FORBIDDEN_NAMES = frozenset({".env", ".env.local", "astra_admin.db", "astra_admin.db-wal", "astra_admin.db-shm"})
+
+
+def _is_allowed_backup_key_env(name: str) -> bool:
+    key = str(name or "").strip()
+    if not key:
+        return False
+    if key == "ASTRA_BACKUP_ENCRYPTION_KEY":
+        return True
+    if not key.startswith("ASTRA_") or not key.endswith("_KEY"):
+        return False
+    if key.endswith("_API_KEY") or key.endswith("_SECRET_KEY"):
+        return False
+    return all(ch.isalnum() or ch == "_" for ch in key)
+
+
+def _validate_restore_member_scope(member_name: str) -> None:
+    rel_parts = [p for p in Path(member_name.replace("\\", "/")).parts if p not in ("", ".")]
+    if not rel_parts:
+        raise HTTPException(status_code=400, detail=f"非法归档成员路径: {member_name}")
+    top = rel_parts[0]
+    base_name = rel_parts[-1].lower()
+    if top not in _RESTORE_ALLOWED_TOP_DIRS:
+        raise HTTPException(status_code=400, detail=f"归档成员不在允许恢复的数据目录范围内: {member_name}")
+    if base_name in _RESTORE_FORBIDDEN_NAMES or base_name.startswith(".env") or base_name.endswith("_secret_key"):
+        raise HTTPException(status_code=400, detail=f"归档禁止覆盖敏感凭证或认证数据库: {member_name}")
+    if Path(base_name).suffix in _RESTORE_FORBIDDEN_SUFFIXES:
+        raise HTTPException(status_code=400, detail=f"归档禁止恢复可执行代码或加密密钥文件: {member_name}")
+
+
 @router.post("/api/v1/admin/backups/upload")
 async def upload_backup_archive(file: UploadFile = File(...), x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     refresh_settings()
@@ -471,10 +508,36 @@ async def upload_backup_archive(file: UploadFile = File(...), x_astra_admin_toke
     dest_path = target_dir / clean_name
     if not dest_path.resolve().is_relative_to(target_dir.resolve()):
         raise HTTPException(status_code=400, detail="非法文件上传路径")
-    content = await file.read()
-    dest_path.write_bytes(content)
-    audit_record("backup.upload", "success", {"filename": clean_name, "bytes": len(content)})
-    return {"uploaded": True, "filename": clean_name, "bytes": len(content), "path": str(dest_path.relative_to(_get_root()))}
+    fd, tmp_name = tempfile.mkstemp(prefix=".upload-", suffix=".tmp", dir=target_dir)
+    total_bytes = 0
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            while True:
+                try:
+                    chunk = await file.read(1024 * 1024)
+                except TypeError:
+                    chunk = await file.read()
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > _MAX_BACKUP_UPLOAD_BYTES:
+                        raise HTTPException(status_code=413, detail="备份包体积超过 512 MiB 上限") from None
+                    handle.write(chunk)
+                    break
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > _MAX_BACKUP_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="备份包体积超过 512 MiB 上限")
+                handle.write(chunk)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, dest_path)
+    except Exception:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+    audit_record("backup.upload", "success", {"filename": clean_name, "bytes": total_bytes})
+    return {"uploaded": True, "filename": clean_name, "bytes": total_bytes, "path": str(dest_path.relative_to(_get_root()))}
 
 
 @router.post("/api/v1/admin/backups/restore")
@@ -504,7 +567,9 @@ def restore_backup_archive(payload: BackupRestoreRequest, x_astra_admin_token: s
     actual_tar = candidate
     if is_encrypted:
         key_env = getattr(payload, "key_env", "") or "ASTRA_BACKUP_ENCRYPTION_KEY"
-        if not key_env or not env_str(key_env):
+        if not _is_allowed_backup_key_env(key_env):
+            raise HTTPException(status_code=400, detail=f"非法的加密密钥环境变量名 ({key_env})")
+        if not env_str(key_env):
             raise HTTPException(status_code=400, detail=f"恢复加密归档需要有效的加密密钥环境变量 ({key_env})")
         from scripts.backup_runtime import decrypt_archive
         fd, temp_name = tempfile.mkstemp(prefix="astra-restore-", suffix=".tar.gz", dir=backups_dir)
@@ -526,6 +591,9 @@ def restore_backup_archive(payload: BackupRestoreRequest, x_astra_admin_token: s
 
         with tar:
             members = tar.getmembers()
+            if len(members) > _MAX_RESTORE_MEMBERS:
+                raise HTTPException(status_code=400, detail=f"归档成员数超过安全上限 ({_MAX_RESTORE_MEMBERS})")
+            total_uncompressed = 0
             for member in members:
                 member_path = Path(member.name)
                 if member.name.startswith("/") or member_path.is_absolute() or os.path.isabs(member.name):
@@ -544,6 +612,10 @@ def restore_backup_archive(payload: BackupRestoreRequest, x_astra_admin_token: s
                         raise HTTPException(status_code=400, detail=f"符号链接指向项目外部: {member.name} -> {link_target}")
                 if member.isdev() or member.ischr() or member.isblk() or member.isfifo():
                     raise HTTPException(status_code=400, detail=f"归档包含特殊设备节点: {member.name}")
+                _validate_restore_member_scope(member.name)
+                total_uncompressed += max(0, int(member.size or 0))
+                if total_uncompressed > _MAX_RESTORE_BYTES:
+                    raise HTTPException(status_code=400, detail="归档解压总体积超过 2 GiB 安全上限")
 
             extract_kwargs = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
             for member in members:

@@ -7,7 +7,11 @@ from pathlib import Path
 from typing import Union
 
 ROOT = Path(__file__).resolve().parents[1]
-PID_FILE = ROOT / "data" / "astra_gateway.pid"
+try:
+    from astra_backend.data_paths import resolve_data_dir as _resolve_data_dir
+    PID_FILE = _resolve_data_dir(ROOT) / "astra_gateway.pid"
+except Exception:
+    PID_FILE = ROOT / "data" / "astra_gateway.pid"
 _REAL_OS_KILL = os.kill
 
 if sys.platform == "win32":

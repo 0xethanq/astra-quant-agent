@@ -160,7 +160,7 @@ def _sources() -> "dict[str, str]":
 
 
 def _parse_quiet(src: str):
-    """解析源码，但**抑制**`ast.parse` 顺带抛出的既有转义告警。
+    r"""解析源码，但**抑制**`ast.parse` 顺带抛出的既有转义告警。
 
     仓内有 2 处 docstring 写了 LaTeX（`\int` / `\Pr`，`scripts/calculus/calculate.py`），
     解析时会报 `DeprecationWarning: invalid escape sequence`。那是**既有残留**且属文档字符串，

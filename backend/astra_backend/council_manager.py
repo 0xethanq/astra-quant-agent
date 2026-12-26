@@ -339,10 +339,26 @@ def import_council_config(payload: Dict[str, Any]) -> Dict[str, Any]:
         timeout_seconds = DEFAULT_COUNCIL_TIMEOUT
 
     backup_file = _backup_council_config()
+    existing_cfg = load_council_config()
+    local_budget_usd = float(existing_cfg.get("max_cycle_budget_usd") or 0.0)
+    local_budget_tokens = int(existing_cfg.get("max_cycle_tokens") or 0)
+    incoming_budget_usd = max(0.0, float(src.get("max_cycle_budget_usd") or 0.0))
+    incoming_budget_tokens = max(0, int(src.get("max_cycle_tokens") or 0))
+    # 永不允许外部导入清空或调高本机已设定的正值预算上限
+    effective_budget_usd = (
+        min(local_budget_usd, incoming_budget_usd) if (local_budget_usd > 0 and incoming_budget_usd > 0)
+        else (local_budget_usd if local_budget_usd > 0 else incoming_budget_usd)
+    )
+    effective_budget_tokens = (
+        min(local_budget_tokens, incoming_budget_tokens) if (local_budget_tokens > 0 and incoming_budget_tokens > 0)
+        else (local_budget_tokens if local_budget_tokens > 0 else incoming_budget_tokens)
+    )
     saved = save_council_config({
         "enabled": bool(src.get("enabled", False)),
         "consensus_mode": src.get("consensus_mode", DEFAULT_CONSENSUS_MODE),
         "timeout_seconds": timeout_seconds,
+        "max_cycle_budget_usd": effective_budget_usd,
+        "max_cycle_tokens": effective_budget_tokens,
         "roles": clean_roles,
     }, enforce_models=False)
     return {

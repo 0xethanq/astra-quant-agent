@@ -186,9 +186,11 @@ def send_cache_warmup_ping(timeout: float = 30.0, prefix: Optional[Dict[str, Any
             payload["max_output_tokens"] = 1
 
         import urllib.request
+        from astra_backend.net_security import safe_llm_urlopen
+
         req = urllib.request.Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=headers)
         t0 = time.time()
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with safe_llm_urlopen(req, timeout=timeout) as resp:
             res_json = json.loads(resp.read().decode("utf-8"))
         latency_ms = int((time.time() - t0) * 1000)
         content, _reasoning, usage = _parse_llm_response(rt.get("api_format", "openai_chat"), res_json)

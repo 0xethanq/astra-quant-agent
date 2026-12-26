@@ -227,9 +227,11 @@ def effective_playbook_policy(
         except Exception as exc:
             _logger.debug("Dynamic playbook scorecard lookup skipped: %s", exc)
 
+    _state_rank = {"DISABLED": 0, "DEMOTED": 1, "SHADOW_ONLY": 2, "CANARY": 3, "ACTIVE": 4}
     policy: Dict[str, Dict[str, Any]] = {}
     for pb, info in reg.items():
-        state = str(info["state"]).upper()
+        global_state = str(info["state"]).upper()
+        state = global_state
         weight = float(info["weight"])
         if dyn_enabled and pb in dyn_map:
             weight = round(max(0.5, min(1.5, weight * dyn_map[pb])), 4)
@@ -239,15 +241,23 @@ def effective_playbook_policy(
             state = "CANARY"
         raw_vo = ver_overrides.get(pb)
         # This playbook is opt-in per version. A global suspension always takes priority.
-        if pb == "trend_reclaim_15m" and (raw_vo is None or state in {"DISABLED", "DEMOTED"}):
+        if pb == "trend_reclaim_15m" and (raw_vo is None or global_state in {"DISABLED", "DEMOTED"}):
             state = "DISABLED"
         elif isinstance(raw_vo, str):
             mapped = _VERSION_OVERRIDE_TO_STATE.get(raw_vo.strip().lower())
-            if mapped:
+            blocked_elev = (
+                global_state in {"DISABLED", "DEMOTED"}
+                or (pb != "trend_reclaim_15m" and global_state == "SHADOW_ONLY")
+            )
+            if mapped and not (blocked_elev and _state_rank.get(mapped, 0) > _state_rank.get(state, 0)):
                 state = mapped
         elif isinstance(raw_vo, Mapping):
             mapped = _VERSION_OVERRIDE_TO_STATE.get(str(raw_vo.get("state") or "").strip().lower())
-            if mapped:
+            blocked_elev = (
+                global_state in {"DISABLED", "DEMOTED"}
+                or (pb != "trend_reclaim_15m" and global_state == "SHADOW_ONLY")
+            )
+            if mapped and not (blocked_elev and _state_rank.get(mapped, 0) > _state_rank.get(state, 0)):
                 state = mapped
             if raw_vo.get("weight") is not None:
                 try:

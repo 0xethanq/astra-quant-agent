@@ -301,45 +301,51 @@ def _rekey_targets(targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def create_job(name: str, source_id: str = "nightly-default") -> dict[str, Any]:
-    config = load_backup_config()
-    if len(config["jobs"]) >= MAX_JOBS:
-        raise ValueError(f"灾备任务最多 {MAX_JOBS} 个")
-    try:
-        source = get_job(source_id)
-    except ValueError:
-        source = _default_job()
-    job = _normalize_job({
-        **source,
-        "targets": _rekey_targets(source.get("targets", [])),
-        "id": f"backup-{uuid.uuid4().hex[:10]}",
-        "name": name,
-        "enabled": False,
-        "created_at": _now(),
-        "updated_at": _now(),
-    })
-    config["jobs"].append(job)
-    save_backup_config(config)
-    return job
+    from astra_backend.file_locks import file_lock
+
+    with file_lock(CONFIG_FILE):
+        config = load_backup_config()
+        if len(config["jobs"]) >= MAX_JOBS:
+            raise ValueError(f"灾备任务最多 {MAX_JOBS} 个")
+        source = next((x for x in config["jobs"] if x["id"] == source_id), None) or _default_job()
+        job = _normalize_job({
+            **copy.deepcopy(source),
+            "targets": _rekey_targets(source.get("targets", [])),
+            "id": f"backup-{uuid.uuid4().hex[:10]}",
+            "name": name,
+            "enabled": False,
+            "created_at": _now(),
+            "updated_at": _now(),
+        })
+        config["jobs"].append(job)
+        save_backup_config(config)
+        return job
 
 
 def update_job(job_id: str, changes: dict[str, Any]) -> dict[str, Any]:
-    config = load_backup_config()
-    index = next((i for i, x in enumerate(config["jobs"]) if x["id"] == job_id), None)
-    if index is None:
-        raise ValueError("灾备任务不存在")
-    job = _normalize_job({**config["jobs"][index], **changes, "id": job_id, "updated_at": _now()})
-    validate_backup_job(job, raise_error=True)
-    config["jobs"][index] = job
-    save_backup_config(config)
-    return job
+    from astra_backend.file_locks import file_lock
+
+    with file_lock(CONFIG_FILE):
+        config = load_backup_config()
+        index = next((i for i, x in enumerate(config["jobs"]) if x["id"] == job_id), None)
+        if index is None:
+            raise ValueError("灾备任务不存在")
+        job = _normalize_job({**config["jobs"][index], **changes, "id": job_id, "updated_at": _now()})
+        validate_backup_job(job, raise_error=True)
+        config["jobs"][index] = job
+        save_backup_config(config)
+        return job
 
 
 def delete_job(job_id: str) -> None:
-    config = load_backup_config()
-    if len(config["jobs"]) <= 1:
-        raise ValueError("至少保留一个灾备任务")
-    config["jobs"] = [x for x in config["jobs"] if x["id"] != job_id]
-    save_backup_config(config)
+    from astra_backend.file_locks import file_lock
+
+    with file_lock(CONFIG_FILE):
+        config = load_backup_config()
+        if len(config["jobs"]) <= 1:
+            raise ValueError("至少保留一个灾备任务")
+        config["jobs"] = [x for x in config["jobs"] if x["id"] != job_id]
+        save_backup_config(config)
 
 
 def jobs_due_at(hhmm: str) -> list[dict[str, Any]]:
@@ -358,23 +364,26 @@ def export_job(job_id: str) -> dict[str, Any]:
 
 
 def import_job(payload: dict[str, Any], name_override: str = "") -> dict[str, Any]:
+    from astra_backend.file_locks import file_lock
+
     if payload.get("format") != "astra-backup-job" or not isinstance(payload.get("job"), dict):
         raise ValueError("无效的 ASTRA 灾备任务文件")
-    config = load_backup_config()
-    if len(config["jobs"]) >= MAX_JOBS:
-        raise ValueError(f"灾备任务最多 {MAX_JOBS} 个")
-    raw = copy.deepcopy(payload["job"])
-    raw["id"] = f"backup-{uuid.uuid4().hex[:10]}"
-    raw["targets"] = _rekey_targets(raw.get("targets", []))
-    raw["name"] = name_override or str(raw.get("name") or "导入灾备任务")
-    raw["enabled"] = False
-    raw["created_at"] = _now()
-    raw["updated_at"] = _now()
-    job = _normalize_job(raw)
-    validate_backup_job(job, raise_error=True)
-    config["jobs"].append(job)
-    save_backup_config(config)
-    return job
+    with file_lock(CONFIG_FILE):
+        config = load_backup_config()
+        if len(config["jobs"]) >= MAX_JOBS:
+            raise ValueError(f"灾备任务最多 {MAX_JOBS} 个")
+        raw = copy.deepcopy(payload["job"])
+        raw["id"] = f"backup-{uuid.uuid4().hex[:10]}"
+        raw["targets"] = _rekey_targets(raw.get("targets", []))
+        raw["name"] = name_override or str(raw.get("name") or "导入灾备任务")
+        raw["enabled"] = False
+        raw["created_at"] = _now()
+        raw["updated_at"] = _now()
+        job = _normalize_job(raw)
+        validate_backup_job(job, raise_error=True)
+        config["jobs"].append(job)
+        save_backup_config(config)
+        return job
 
 
 # Backward compatibility for the original three-switch API and runtime.

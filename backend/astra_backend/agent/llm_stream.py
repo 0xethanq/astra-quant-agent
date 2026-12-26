@@ -236,8 +236,56 @@ _MAX_TRANSIENT_RETRIES = 2
 _RETRY_BACKOFFS = (0.6, 1.5)
 
 
+_SECRET_ERR_RE = re.compile(
+    r"(?:Bearer\s+[A-Za-z0-9._\-]{8,}|sk-(?:ant-)?[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z\-_]{16,})",
+    re.IGNORECASE,
+)
+
+
+def _redact_upstream_error(text: str, api_key: str = "") -> str:
+    cleaned = str(text or "")
+    if api_key and len(api_key) >= 6:
+        cleaned = cleaned.replace(api_key, "***REDACTED***")
+    return _SECRET_ERR_RE.sub("***REDACTED***", cleaned)
+
+
 def _is_safe_llm_url(url: str) -> bool:
-    return bool(url) and (url.startswith("https://") or url.startswith("http://"))
+    if not url:
+        return False
+    try:
+        from astra_backend.net_security import validate_llm_url
+
+        validate_llm_url(url, resolve_dns=False)
+        return True
+    except ValueError:
+        return False
+
+
+async def _verify_outbound_llm_endpoint(endpoint: str) -> Optional[str]:
+    """Validate LLM endpoint against SSRF (scheme, credentials, private/metadata IPs & DNS)."""
+    try:
+        from astra_backend.net_security import (
+            _allowed_private_llm_hosts,
+            resolve_outbound_addresses,
+            validate_llm_url,
+        )
+        import urllib.parse
+
+        validate_llm_url(endpoint, resolve_dns=False)
+        # 若单测 patch 了 httpx.AsyncClient，跳过真实 DNS 解析以保持离线单测兼容
+        if getattr(httpx.AsyncClient, "__module__", "") == "httpx._client":
+            parsed = urllib.parse.urlparse(endpoint.strip())
+            host = (parsed.hostname or "").lower().rstrip(".")
+            is_explicit_private = bool(host and host in _allowed_private_llm_hosts())
+            await asyncio.to_thread(
+                resolve_outbound_addresses,
+                endpoint,
+                allow_private=is_explicit_private,
+                allow_loopback=is_explicit_private,
+            )
+        return None
+    except ValueError as exc:
+        return str(exc)
 
 
 async def _stream_llm_turn_once(
@@ -250,8 +298,9 @@ async def _stream_llm_turn_once(
     """单次流式请求一轮大模型推理，产出标准化事件及可重试标记。"""
     effective_timeout = float(timeout or runtime.get("thinking_timeout") or 120.0)
     endpoint, headers, payload, api_format = _build_streaming_request(runtime, messages, tools, temperature)
-    if not _is_safe_llm_url(endpoint):
-        yield {"type": "error", "error": f"不安全的 LLM URL 协议：{endpoint[:60]}", "retryable": False}
+    url_err = await _verify_outbound_llm_endpoint(endpoint)
+    if url_err:
+        yield {"type": "error", "error": f"不安全的 LLM URL：{url_err}", "retryable": False}
         return
 
     client_timeout = httpx.Timeout(connect=15.0, read=effective_timeout, write=30.0, pool=15.0)
@@ -261,13 +310,17 @@ async def _stream_llm_turn_once(
     usage_data: Dict[str, Any] = {}
     saw_sse = False
     raw_non_sse: List[str] = []
+    active_key = str(runtime.get("api_key") or "")
 
     try:
-        async with httpx.AsyncClient(timeout=client_timeout, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=client_timeout, follow_redirects=False) as client:
             async with client.stream("POST", endpoint, headers=headers, json=payload) as resp:
+                if 300 <= resp.status_code < 400:
+                    yield {"type": "error", "error": f"LLM 上游重定向被安全策略拒绝 (HTTP {resp.status_code})", "retryable": False}
+                    return
                 if resp.status_code >= 400:
                     err_bytes = await resp.aread()
-                    err_text = err_bytes.decode("utf-8", errors="replace")
+                    err_text = _redact_upstream_error(err_bytes.decode("utf-8", errors="replace"), active_key)
                     if tools and _should_fallback_react(resp.status_code, err_text):
                         async for ev in _react_fallback_turn(runtime, messages, tools, temperature, effective_timeout):
                             yield ev

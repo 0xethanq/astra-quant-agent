@@ -161,6 +161,7 @@ class AdminAuthStore:
         generic = "账号或密码错误"
         reason = generic
         failure_message = ""
+        # 1. 只读查询账号信息并立即关闭连接，避免在持锁期间跑 60 万次 PBKDF2
         with self.connect() as connection:
             row = connection.execute(
                 "SELECT id, username, password_hash, salt, iterations, role, enabled, "
@@ -168,32 +169,51 @@ class AdminAuthStore:
                 "FROM admin_users WHERE username=? COLLATE NOCASE",
                 (username.strip(),),
             ).fetchone()
-            if row and not row["enabled"]:
-                reason = "管理员账号已停用"
-                failure_message = generic
-            elif row and int(row["locked_until"]) > now_epoch:
-                remaining = max(1, int(row["locked_until"]) - now_epoch)
-                minutes = (remaining + 59) // 60
-                reason = f"账号锁定中，约 {minutes} 分钟后解锁"
-                failure_message = generic
-            valid = False
-            if row and not failure_message:
-                digest, _, _ = _hash_password(password, bytes.fromhex(row["salt"]), int(row["iterations"]))
-                valid = hmac.compare_digest(digest, row["password_hash"])
-            else:
-                # Constant-time dummy computation for missing/disabled/locked accounts to prevent timing side-channel
-                _hash_password(password, b"\x00" * 24, PBKDF2_ITERATIONS)
+            user_row = dict(row) if row else None
+
+        if user_row and not user_row["enabled"]:
+            reason = "管理员账号已停用"
+            failure_message = generic
+        elif user_row and int(user_row["locked_until"]) > now_epoch:
+            remaining = max(1, int(user_row["locked_until"]) - now_epoch)
+            minutes = (remaining + 59) // 60
+            reason = f"账号锁定中，约 {minutes} 分钟后解锁"
+            failure_message = generic
+
+        valid = False
+        if user_row and not failure_message:
+            digest, _, _ = _hash_password(password, bytes.fromhex(user_row["salt"]), int(user_row["iterations"]))
+            valid = hmac.compare_digest(digest, user_row["password_hash"])
+        else:
+            # Constant-time dummy computation for missing/disabled/locked accounts to prevent timing side-channel
+            _hash_password(password, b"\x00" * 24, PBKDF2_ITERATIONS)
+
+        token = ""
+        expires = 0
+        # 2. 在短写事务中原子更新失败计数或签发会话
+        with self.connect() as connection:
             if not valid and not failure_message:
-                if row:
-                    failures = int(row["failed_attempts"]) + 1
+                if user_row:
+                    cur_row = connection.execute(
+                        "SELECT failed_attempts, locked_until FROM admin_users WHERE id=?",
+                        (user_row["id"],),
+                    ).fetchone()
+                    prev_attempts = int(cur_row["failed_attempts"]) if cur_row else int(user_row["failed_attempts"])
+                    prev_locked = int(cur_row["locked_until"]) if cur_row else int(user_row["locked_until"])
+                    # 锁定已过期则重新计次，避免过期后单次输错立即再次锁定 15 分钟
+                    base_attempts = 0 if (0 < prev_locked <= now_epoch) else prev_attempts
+                    failures = base_attempts + 1
                     locked_until = now_epoch + 15 * 60 if failures >= 5 else 0
-                    connection.execute("UPDATE admin_users SET failed_attempts=?,locked_until=?,updated_at=? WHERE id=?", (failures, locked_until, _now_text(), row["id"]))
-                    # max(0,…) 夹紧：计数漂移/锁定过期后残余计数曾可算出「还可尝试 -1 次」
+                    connection.execute(
+                        "UPDATE admin_users SET failed_attempts=?,locked_until=?,updated_at=? WHERE id=?",
+                        (failures, locked_until, _now_text(), user_row["id"]),
+                    )
                     reason = ("触发 15 分钟锁定" if locked_until
                               else f"密码错误，剩余尝试 {max(0, 5 - failures)} 次")
                 else:
                     reason = "账号不存在"
                 failure_message = generic
+
             if failure_message:
                 connection.commit()
                 get_stderr_logger(__name__).warning(
@@ -207,12 +227,15 @@ class AdminAuthStore:
                 connection.execute("DELETE FROM admin_sessions WHERE expires_at<=?", (now_epoch,))
                 connection.execute(
                     "INSERT INTO admin_sessions(token_hash,user_id,created_at,expires_at,last_seen_at) VALUES (?,?,?,?,?)",
-                    (_token_hash(token), row["id"], now_epoch, expires, now_epoch),
+                    (_token_hash(token), user_row["id"], now_epoch, expires, now_epoch),
                 )
-                connection.execute("UPDATE admin_users SET failed_attempts=0,locked_until=0,last_login_at=?,updated_at=? WHERE id=?", (_now_text(), _now_text(), row["id"]))
+                connection.execute(
+                    "UPDATE admin_users SET failed_attempts=0,locked_until=0,last_login_at=?,updated_at=? WHERE id=?",
+                    (_now_text(), _now_text(), user_row["id"]),
+                )
         if failure_message:
             raise PermissionError(failure_message)
-        return {"session_token": token, "expires_at": expires, "user": self.get_user(int(row["id"]))}
+        return {"session_token": token, "expires_at": expires, "user": self.get_user(int(user_row["id"]))}
 
     def validate_session(self, token: str) -> dict[str, Any] | None:
         if not token:

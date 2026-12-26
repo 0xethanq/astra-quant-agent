@@ -81,8 +81,9 @@ def _import_council_dict(council_payload: dict[str, Any]) -> dict[str, Any]:
         stripped_roles[str(rid)] = cleaned
     raw_mode = str(council_payload.get("consensus_mode") or "standard").strip().lower()
     mapped_mode = _LEGACY_COUNCIL_MODES.get(raw_mode, raw_mode)
+    # 严格遵守零自动激活原则：导入的议会包默认 disabled，需操作员手动检查并启用
     return import_council_config({
-        "enabled": bool(council_payload.get("enabled", True)),
+        "enabled": False,
         "consensus_mode": mapped_mode,
         "timeout_seconds": float(council_payload.get("timeout_seconds", 60.0)),
         "max_cycle_budget_usd": float(council_payload.get("max_cycle_budget_usd") or 0.0),

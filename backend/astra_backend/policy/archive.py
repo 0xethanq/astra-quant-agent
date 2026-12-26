@@ -20,8 +20,28 @@ def load_archive_index(rebuild: Callable[..., List[Dict[str, Any]]], archive_dir
     a_dir = archive_dir or ARCHIVE_DIR
     idx_file = a_dir / "index.json"
 
+    needs_rebuild = False
+    missing_file = False
+    data: Any = None
     with _index_lock(a_dir, shared=True):
         if not idx_file.is_file():
+            missing_file = True
+        else:
+            try:
+                with open(idx_file, "r", encoding="utf-8") as f:
+                    content = f.read().strip()
+                    if not content:
+                        needs_rebuild = True
+                    else:
+                        data = json.loads(content)
+                        if not isinstance(data, list):
+                            needs_rebuild = True
+            except Exception as e:
+                logger.warning("Corrupt policy archive index detected: %s", e)
+                needs_rebuild = True
+
+    if missing_file:
+        with _index_lock(a_dir, shared=False):
             reconstructed = rebuild(a_dir)
             if reconstructed:
                 try:
@@ -30,22 +50,8 @@ def load_archive_index(rebuild: Callable[..., List[Dict[str, Any]]], archive_dir
                     logger.warning("Failed to persist reconstructed archive index: %s", exc)
             return reconstructed
 
-        needs_rebuild = False
-        data: Any = None
-        try:
-            with open(idx_file, "r", encoding="utf-8") as f:
-                content = f.read().strip()
-                if not content:
-                    needs_rebuild = True
-                else:
-                    data = json.loads(content)
-                    if not isinstance(data, list):
-                        needs_rebuild = True
-        except Exception as e:
-            logger.warning("Corrupt policy archive index detected: %s", e)
-            needs_rebuild = True
-
-        if needs_rebuild:
+    if needs_rebuild:
+        with _index_lock(a_dir, shared=False):
             try:
                 backup_file = a_dir / f"index.json.corrupt.{int(time.time())}"
                 if idx_file.is_file():
@@ -61,11 +67,11 @@ def load_archive_index(rebuild: Callable[..., List[Dict[str, Any]]], archive_dir
                 logger.warning("Failed to save rebuilt archive index after corruption: %s", exc)
             return reconstructed
 
-        valid_entries = []
-        for item in data:
-            if isinstance(item, dict) and "policy_hash" in item:
-                valid_entries.append(item)
-        return valid_entries
+    valid_entries = []
+    for item in data:
+        if isinstance(item, dict) and "policy_hash" in item:
+            valid_entries.append(item)
+    return valid_entries
 
 
 def save_archive_index(index_data: List[Dict[str, Any]], archive_dir: Optional[Path] = None) -> None:

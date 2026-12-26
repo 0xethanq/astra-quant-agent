@@ -123,7 +123,7 @@ jobs:
       - name: Backend diff smell ratchet (PR only)
         if: github.event_name == 'pull_request'
         run: |
-          git fetch origin "${{ github.base_ref }}" --depth=1 || true
+          git fetch origin "${{ github.base_ref }}" --depth=1
           python tools/ci_diff_ratchet.py --repo . --diff "origin/${{ github.base_ref }}" --strict
 
   docker-build:
@@ -177,5 +177,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+
       - name: Export and verify ${{ matrix.edition }} edition repo
-        run: python tools/export_edition_repo.py --edition ${{ matrix.edition }} --output /tmp/astra-quant-${{ matrix.edition }} --verify
+        run: |
+          python tools/export_edition_repo.py --edition ${{ matrix.edition }} --output /tmp/astra-quant-${{ matrix.edition }} --verify
+          cd /tmp/astra-quant-${{ matrix.edition }}/frontend && npm ci && npm run lint && npm run typecheck && npm run build && npm test

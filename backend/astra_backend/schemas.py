@@ -292,27 +292,6 @@ class PromptRollbackRequest(StrictRequestModel):
     revision_id: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
 
 
-class InterceptorToggleRequest(StrictRequestModel):
-    enabled: bool
-
-
-class InterceptorCodeRequest(StrictRequestModel):
-    code: str
-
-
-class InterceptorCreateRequest(StrictRequestModel):
-    filename: str = Field(min_length=3, max_length=100)
-    code: str
-
-
-class InterceptorReorderRequest(StrictRequestModel):
-    pipeline_order: list[str]
-
-
-class InterceptorTestRequest(StrictRequestModel):
-    scenario: dict[str, Any] | None = None
-
-
 class BackupJobCreateRequest(StrictRequestModel):
     name: str = Field(min_length=1, max_length=80)
     source_id: str = Field(default="nightly-default", max_length=80)
@@ -406,7 +385,7 @@ class NotificationConfigUpdate(StrictRequestModel):
 class QQOpenIDCaptureStartRequest(StrictRequestModel):
     app_id: str | None = None
     client_secret: str | None = None
-    timeout: int = 60
+    timeout: int = Field(default=60, ge=10, le=300)
 
 
 class NotificationTestRequest(StrictRequestModel):

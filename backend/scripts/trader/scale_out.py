@@ -169,9 +169,13 @@ def execute_scale_out_if_eligible(
             elif _in_profit_side and isinstance(t.get("leg_algo_ids"), dict) and t["leg_algo_ids"].get("tp1"):
                 # 若曾登记 TP1 算法单 ID，核验它是否已不在挂单列表（且当前仍处于盈利侧）
                 try:
+                    try:
+                        _tp1_algos = okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco") or []
+                    except TypeError:
+                        _tp1_algos = okx_rest.pending_algo_orders(inst_id) or []
                     _live_ids = {
                         str(o.get("algoId") or "")
-                        for o in (okx_rest.pending_algo_orders(inst_id) or [])
+                        for o in _tp1_algos
                         if isinstance(o, dict) and o.get("algoId")
                     }
                     _tp1_leg_filled = str(t["leg_algo_ids"]["tp1"]) not in _live_ids
@@ -326,7 +330,10 @@ def execute_scale_out_if_eligible(
     old_algo_ids = []
     if remaining_sz > 0:
         try:
-            pending_algos = okx_rest.pending_algo_orders(inst_id)
+            try:
+                pending_algos = okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco")
+            except TypeError:
+                pending_algos = okx_rest.pending_algo_orders(inst_id)
             old_algo_ids = [
                 str(o.get("algoId") or "")
                 for o in pending_algos
@@ -395,10 +402,10 @@ def execute_scale_out_if_eligible(
     t["stage_desc"] = (f"已分批止盈{ratio*100:.0f}% (余仓保证金 ~{_margin_of(remaining_sz):.2f}U"
                        f" · 保本止损 {effective_sl_to_place})")
 
-    if remaining_sz > 0 and ensure_cloud_position_protection:
+    if remaining_sz > 0 and effective_sl_to_place > 0 and ensure_cloud_position_protection:
         try:
             ensure_cloud_position_protection(
-                inst_id, pos_side, remaining_sz, take_profit_px, breakeven_sl, px_prec=px_prec
+                inst_id, pos_side, remaining_sz, take_profit_px, effective_sl_to_place, px_prec=px_prec
             )
         except Exception as oco_exc:
             _out_log.warning("[Scale-Out] 剩余仓位云端保护更新异常: %s", oco_exc)
@@ -529,7 +536,10 @@ def _finalize_scale_out_after_leg_fill(
     old_leg_algo_ids: List[str] = []
     if okx_rest and hasattr(okx_rest, "pending_algo_orders"):
         try:
-            _existing_algos = okx_rest.pending_algo_orders(inst_id) or []
+            try:
+                _existing_algos = okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco") or []
+            except TypeError:
+                _existing_algos = okx_rest.pending_algo_orders(inst_id) or []
             old_leg_algo_ids = [
                 str(o.get("algoId") or "")
                 for o in _existing_algos

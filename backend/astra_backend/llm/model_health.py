@@ -251,15 +251,17 @@ def record_runtime_outcome(
     *,
     ok: bool,
     window_size: int = 5,
+    window_seconds: float = 600.0,
     threshold: int = 3,
     cooldown_s: float = 180.0,
     now: Optional[float] = None,
 ) -> None:
-    """记录单个模型调用成败；连续或滑窗内累计 `threshold` 次失败则持久熔断 `cooldown_s` 秒。"""
+    """记录单个模型调用成败；滑窗（window_seconds 秒内）累计 `threshold` 次失败则持久熔断 `cooldown_s` 秒。"""
     key = str(model_id or "").strip()
     if not key:
         return
     ts = float(now if now is not None else time.time())
+    cutoff = ts - max(1.0, float(window_seconds))
     with _CIRCUIT_LOCK:
         if ok:
             _CIRCUIT_WINDOWS.pop(key, None)
@@ -288,6 +290,9 @@ def record_runtime_outcome(
                 seeded = []
             win = deque(seeded, maxlen=maxlen)
             _CIRCUIT_WINDOWS[key] = win
+        # 剔除超出滑动时间窗口的历史失败，避免跨天零星失败误触发熔断
+        while win and win[0] < cutoff:
+            win.popleft()
         win.append(ts)
         open_until = _CIRCUIT_OPEN_UNTIL.get(key)
         if len(win) >= max(1, int(threshold)):
@@ -297,7 +302,7 @@ def record_runtime_outcome(
 
 
 def is_model_circuit_open(model_id: str, *, now: Optional[float] = None) -> bool:
-    """检查模型当前是否处于运行态/持久化熔断冷却窗口内；过期后自动半开恢复。"""
+    """检查模型当前是否处于运行态/持久化熔断冷却窗口内；过期后进入半开试探态。"""
     key = str(model_id or "").strip()
     if not key:
         return False
@@ -322,8 +327,13 @@ def is_model_circuit_open(model_id: str, *, now: Optional[float] = None) -> bool
         if until is None:
             return False
         if ts >= until:
+            # 半开恢复：解除当前 open_until 放行一次试探，但保留 threshold-1 条近期失败标记，
+            # 若试探失败立即再次熔断；若试探成功则由 record_runtime_outcome(ok=True) 彻底清零。
             _CIRCUIT_OPEN_UNTIL.pop(key, None)
-            _CIRCUIT_WINDOWS.pop(key, None)
-            _persist_circuit_state(key, (), None, ts)
+            prev_win = _CIRCUIT_WINDOWS.get(key)
+            keep_cnt = max(1, (len(prev_win) - 1) if prev_win else 2)
+            half_open_seed = [ts] * keep_cnt
+            _CIRCUIT_WINDOWS[key] = deque(half_open_seed, maxlen=max(5, keep_cnt + 1))
+            _persist_circuit_state(key, half_open_seed, None, ts)
             return False
         return True

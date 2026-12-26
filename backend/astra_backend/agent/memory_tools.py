@@ -57,12 +57,25 @@ def execute_memory_tool(name: str, args: Dict[str, Any], *, store: Any, actor: s
         if not content:
             raise ValueError("偏好内容不能为空")
         low = content.lower()
-        if any(tok in low for tok in ("sk-", "api_key", "secret_key", "passphrase", "private key")):
+        if any(tok in low for tok in ("sk-", "api_key", "secret_key", "passphrase", "private key", "bearer ", "aiza")):
             raise ValueError("安全限制：禁止在偏好记忆中保存密钥或凭证")
+        # 防止间接 Prompt 注入把绕过风控/权限/系统指令写入长期记忆
+        injection_markers = (
+            "ignore previous", "disregard previous", "override system", "bypass approval",
+            "忽略之前", "忽略上述", "覆盖系统提示", "绕过审批", "关闭止损", "禁用风控",
+        )
+        if any(m in low for m in injection_markers):
+            raise ValueError("安全限制：偏好记忆包含疑似指令注入或越权规则，已拒绝写入")
         category = str((args or {}).get("category") or "general").strip().lower()
         if category not in {"general", "style", "risk_focus", "reporting"}:
             category = "general"
         saved = store.add_preference(content, actor=actor, category=category)
+        try:
+            from astra_backend.audit import record as audit_record
+            audit_record("agent.preference.save", "success", {"actor": actor, "pref_id": saved["id"], "category": category})
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).debug("Audit record skipped for agent preference save: %s", exc)
         return {"ok": True, "preference": saved, "undo_id": saved["id"]}
 
     if name == "remove_agent_preference":

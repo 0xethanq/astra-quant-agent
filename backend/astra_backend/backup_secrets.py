@@ -36,20 +36,28 @@ def _fernet(create: bool = False) -> Fernet | None:
     return Fernet(KEY_FILE.read_bytes().strip())
 
 
-def _load_all() -> dict[str, dict[str, str]]:
+def _load_all(*, fail_closed: bool = False) -> dict[str, dict[str, str]]:
     f = _fernet(False)
-    if not f or not STORE_FILE.exists(): return {}
+    if not STORE_FILE.exists():
+        return {}
+    if not f:
+        if fail_closed:
+            raise RuntimeError("备份凭证加密密钥缺失，拒绝覆写已有加密凭证库")
+        return {}
     try:
         raw = json.loads(f.decrypt(STORE_FILE.read_bytes()).decode("utf-8"))
         return {str(ref): {str(k): str(v) for k,v in values.items() if k in ALLOWED_FIELDS and v} for ref,values in raw.items() if isinstance(values,dict)}
-    except (InvalidToken, OSError, json.JSONDecodeError): return {}
+    except (InvalidToken, OSError, json.JSONDecodeError) as exc:
+        if fail_closed:
+            raise RuntimeError(f"备份凭证库解密或读取失败，拒绝覆写以防丢失已有凭证：{type(exc).__name__}") from exc
+        return {}
 
 
 def save_credentials(ref: str, values: Mapping[str, Any]) -> dict[str, Any]:
     ref = str(ref).strip()
     if not ref or len(ref) > 100: raise ValueError("无效凭证引用")
     with file_lock(STORE_FILE):
-        current = _load_all(); existing = current.get(ref, {})
+        current = _load_all(fail_closed=True); existing = current.get(ref, {})
         for key,value in values.items():
             if key not in ALLOWED_FIELDS: continue
             if value is None: continue
@@ -66,7 +74,7 @@ def load_credentials(ref: str) -> dict[str, str]:
 
 def delete_credentials(ref: str) -> None:
     with file_lock(STORE_FILE):
-        current = _load_all(); current.pop(str(ref), None)
+        current = _load_all(fail_closed=True); current.pop(str(ref), None)
         f = _fernet(True); assert f
         _atomic(STORE_FILE, f.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8")))
 

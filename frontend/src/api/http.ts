@@ -32,12 +32,16 @@ export function normalizeDetail(data: any, status: number, t?: (key: string) => 
 export async function http<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const auth = useAuthStore();
   let resp: Response;
-  const ac = !options.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = ac ? setTimeout(() => ac.abort(), 30000) : null;
+  const signal =
+    options.signal && ac && typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).any === 'function'
+      ? (AbortSignal as any).any([options.signal, ac.signal])
+      : (options.signal ?? ac?.signal);
   try {
     resp = await fetch(path, {
       ...options,
-      signal: options.signal ?? ac?.signal,
+      signal,
       headers: {
         'Content-Type': 'application/json',
         'Accept-Language': useI18n().currentLocale.value,
@@ -46,6 +50,7 @@ export async function http<T = any>(path: string, options: RequestInit = {}): Pr
       },
     });
   } catch (e: any) {
+    if (options.signal?.aborted) throw e;
     throw new HttpError(useI18n().t('common.networkRetry'), 0);
   } finally {
     if (timer) clearTimeout(timer);

@@ -146,6 +146,7 @@ export const enAdminAgent = {
   proposalRollbackFailed: 'Failed to rollback proposal: {msg}',
   historyDrawerAria: 'Chat history',
   closeHistoryDrawer: 'Close chat history',
+  closeSummaryDrawer: 'Close strategy summary',
   engineLiveBadge: 'Active',
   enginePausedBadge: 'Paused',
   toolsSummaryLabel: '{count} tool calls',

@@ -116,6 +116,16 @@ def _independent_coverage(rows, pos_side, *, tp_ok, sl_ok):
     )
 
 
+def _fetch_all_protection_algos(okx_rest_obj, inst_id=None):
+    """Query both `conditional` (SL-only) and `oco` protection legs, with fallback for 1-arg test mocks."""
+    try:
+        if inst_id is None:
+            return okx_rest_obj.pending_algo_orders(ord_type="conditional,oco")
+        return okx_rest_obj.pending_algo_orders(inst_id, ord_type="conditional,oco")
+    except TypeError:
+        return okx_rest_obj.pending_algo_orders() if inst_id is None else okx_rest_obj.pending_algo_orders(inst_id)
+
+
 def confirm_filled_entry_protection(inst_id, pos_side, size, tp_px, sl_px, status, detail, *,
                                     okx_rest, close_position_confirmed):
     """Independently verify the protection legs of an acknowledged fill."""
@@ -136,7 +146,7 @@ def confirm_filled_entry_protection(inst_id, pos_side, size, tp_px, sl_px, statu
         if attempt:
             time.sleep(0.4 if status in ("exchange_attached", "submitted") else 0.25)
         try:
-            rows = okx_rest.pending_algo_orders(inst_id)
+            rows = _fetch_all_protection_algos(okx_rest, inst_id)
         except Exception as exc:
             _logger.debug("Retry pending_algo_orders failed for %s: %s", inst_id, exc)
             continue
@@ -197,7 +207,7 @@ def cleanup_flat_protection_orders(positions, pending_inst_ids, *, okx_rest):
     """Clean up only tagged, reducing venue legs after their position is flat."""
     live = {(p.get("instId"), p.get("posSide")) for p in positions if abs(float(p.get("pos") or 0)) > 0}
     try:
-        rows = okx_rest.pending_algo_orders()
+        rows = _fetch_all_protection_algos(okx_rest)
     except Exception as exc:
         _out_log.warning("[Cloud OCO Cleanup Error] unable to read protection orders: %s", exc)
         return
@@ -422,7 +432,7 @@ def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str
         from scripts.trader.brackets import align_protection_price, instrument_price_tick
 
         new_sl = align_protection_price(new_sl, instrument_price_tick(inst_id), is_long=pos_side == "long")
-        algo_orders = okx_rest.pending_algo_orders(inst_id) if orders is None else orders
+        algo_orders = _fetch_all_protection_algos(okx_rest, inst_id) if orders is None else orders
         live_stops = _live_exit_legs(algo_orders or [], pos_side, "sl")
         if not live_stops:
             return False
@@ -443,7 +453,7 @@ def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str
         if failed_count or not verify:
             return failed_count == 0
         target_coverage = sum(size for _, size, _ in live_stops.values())
-        updated = _live_exit_legs(okx_rest.pending_algo_orders(inst_id), pos_side, "sl")
+        updated = _live_exit_legs(_fetch_all_protection_algos(okx_rest, inst_id), pos_side, "sl")
         confirmed = sum(size for price, size, _ in updated.values() if _stop_at_least(price, new_sl, pos_side))
         return target_coverage > 0 and confirmed >= target_coverage - 1e-9
     except Exception as e:

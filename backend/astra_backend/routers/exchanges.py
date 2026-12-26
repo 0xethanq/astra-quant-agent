@@ -232,7 +232,7 @@ def admin_multi_exchange_status(x_astra_admin_token: str | None = Header(default
                 health["updated_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
                 health["venues"] = {vkey: venue_h}
                 try:
-                    (DATA_DIR / "venue_health.json").write_text(json.dumps(health, ensure_ascii=False, indent=2), encoding="utf-8")
+                    _write_venue_health_atomic(DATA_DIR / "venue_health.json", health)
                 except OSError as exc:
                     logging.getLogger(__name__).debug("Failed to persist venue_health latency: %s", exc)
         except Exception as exc:
@@ -370,10 +370,31 @@ def admin_multi_exchange_test_connection(
             h["venues"][active_venue]["testnet"] = (payload.environment != "live")
             from datetime import datetime, timezone
             h["updated_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            health_path.write_text(json.dumps(h, ensure_ascii=False, indent=2), encoding="utf-8")
+            _write_venue_health_atomic(health_path, h)
         except Exception as exc:
             logging.getLogger(__name__).debug("Failed to update venue_health after test connection: %s", exc)
     return result
+
+
+def _write_venue_health_atomic(path: Any, payload: dict[str, Any]) -> None:
+    import os
+    from pathlib import Path
+    import tempfile
+    from astra_backend.file_locks import file_lock
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(target):
+        fd, tmp_name = tempfile.mkstemp(prefix=".venue-health-", suffix=".tmp", dir=target.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(payload, ensure_ascii=False, indent=2))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, target)
+        except Exception:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
 
 
 @router.get("/api/v1/admin/venue/runtime")

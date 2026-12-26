@@ -406,13 +406,22 @@ class OKXAdapter(OKXPublicAdapter):
         inst = self.native_symbol(symbol) if symbol else None
         return okx_rest.pending_algo_orders(inst_id=inst, env=env)
 
-    def fast_close_position(self, symbol: str) -> Dict[str, Any]:
+    def fast_close_position(self, symbol: str, pos_side: Optional[str] = None) -> Dict[str, Any]:
         from scripts import okx_rest
         env = self._get_okx_env()
         inst_id = self.native_symbol(symbol)
         positions = self.positions()
-        target = next((p for p in positions if p["instId"] == inst_id), None)
+        want_side = str(pos_side or "").strip().lower()
+        target = next(
+            (
+                p for p in positions
+                if p["instId"] == inst_id
+                and (not want_side or str(p.get("posSide") or "").lower() in {want_side, "net"})
+            ),
+            None,
+        )
         if not target:
             raise ValueError(f"未找到 {inst_id} 的活动持仓")
-        res = okx_rest.close_position(inst_id=inst_id, pos_side=target["posSide"], env=env)
-        return {"venue": "okx", "symbol": inst_id, "result": res}
+        raw_pos_side = str((target.get("raw") or {}).get("posSide") or target["posSide"]).lower()
+        res = okx_rest.close_position(inst_id=inst_id, pos_side=raw_pos_side, env=env)
+        return {"venue": "okx", "symbol": inst_id, "pos_side": raw_pos_side, "result": res}
