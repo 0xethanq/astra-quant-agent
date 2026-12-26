@@ -36,6 +36,7 @@ import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import BaseTabs from '../../components/base/BaseTabs.vue';
 import BaseDrawer from '../../components/base/BaseDrawer.vue';
+import DecisionMarket from './strategy/DecisionMarket.vue';
 import AuditPage from './AuditPage.vue';
 
 const { t } = useI18n();
@@ -220,6 +221,10 @@ const opportunityFunnel = ref<Record<string, any> | null>(null);
 const traceDrawerOpen = ref(false);
 const traceDetailLoading = ref(false);
 const selectedCycleTrace = ref<Record<string, any> | null>(null);
+const traceSymbols = computed(() => {
+  const items = selectedCycleTrace.value?.items || [];
+  return [...new Set<string>(items.map((item: { inst_id: string }) => item.inst_id).filter(Boolean))];
+});
 let traceRequest = 0;
 const decisionActionFilter = ref<'all' | 'BUY' | 'SELL' | 'WAIT'>('all');
 const decisionSearch = ref('');
@@ -1006,6 +1011,8 @@ onMounted(() => {
           </div>
         </div>
 
+        <DecisionMarket v-if="traceSymbols.length" :key="selectedCycleTrace.cycle.cycle_id"
+          :cycle-id="selectedCycleTrace.cycle.cycle_id" :symbols="traceSymbols" :positions="selectedCycleTrace.positions || []" />
         <div v-if="(selectedCycleTrace.items || []).length" class="space-y-2 overflow-x-auto">
           <h4 class="text-xs font-semibold">{{ t('admin.decisions.traceItemsTitle', undefined, { count: selectedCycleTrace.items.length }) }}</h4>
           <table class="table" :aria-label="t('admin.decisions.traceItemsTitle', undefined, { count: selectedCycleTrace.items.length })">

@@ -28,6 +28,7 @@ from astra_backend.strategy_workbench import (
     freeze_draft, get_account_risk_overrides, get_version_detail, list_versions, public_version,
     rollback_to_version, save_version, set_account_risk_overrides,
 )
+from astra_backend.trace.market_context import cycle_market_context
 from astra_backend.trace_store import get_trace_store
 
 router = APIRouter(prefix="/api/v1/admin/strategy-workbench", tags=["strategy"])
@@ -330,11 +331,14 @@ def trace_cycles(
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict:
     require_admin_header(x_astra_session=x_astra_session)
+    current = account_key()
+    if not current or (account_scope is not None and account_scope != current):
+        raise HTTPException(status_code=403, detail="Account scope mismatch")
     return {
         "cycles": list_recent_trace_cycles(
             limit=limit,
             strategy_version_id=strategy_version_id,
-            account_scope=account_scope,
+            account_scope=current,
         ),
     }
 
@@ -346,10 +350,23 @@ def trace_cycle_detail(
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict:
     require_admin_header(x_astra_session=x_astra_session)
-    res = get_trace_store().trace_by_cycle(cycle_id, include_snapshot=include_snapshot, include_news=True)
+    res = get_trace_store().trace_by_cycle(cycle_id, account=account_key(), include_snapshot=include_snapshot, include_news=True)
     if res is None:
         raise HTTPException(status_code=404, detail=f"Trace cycle not found: {cycle_id}")
     return res
+
+
+@router.get("/trace/cycles/{cycle_id}/market")
+def trace_market(
+    cycle_id: str,
+    symbol: str = Query(min_length=1, max_length=80),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    result = cycle_market_context(get_trace_store(), account_key(), cycle_id, symbol)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Market context unavailable")
+    return result
 
 
 @router.get("/trace/positions/{position_uid}")
@@ -359,7 +376,7 @@ def trace_position_detail(
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict:
     require_admin_header(x_astra_session=x_astra_session)
-    res = get_trace_store().trace_by_position(position_uid, include_snapshot=include_snapshot)
+    res = get_trace_store().trace_by_position(position_uid, account=account_key(), include_snapshot=include_snapshot)
     if res is None:
         raise HTTPException(status_code=404, detail=f"Trace position not found: {position_uid}")
     return res

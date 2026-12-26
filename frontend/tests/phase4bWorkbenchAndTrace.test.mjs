@@ -234,3 +234,12 @@ test('strategy history is cleared when the same ID is inspected as a different p
   assert.match(src, /watch\(strategyId,/);
   assert.match(src, /packageHistory\(localVersions.value, strategyId.value\)/);
 });
+
+test('decision markers group nearby fills and retain timeline numbers across chart edges', () => {
+  const events = [-1, 0, 10, 60, 479, 480].map(x => ({ ms: x * 90000 }));
+  assert.deepEqual(wbLogic.marketMarkerGroups(events, 0), [
+    { x: 0, first: 2, last: 3 },
+    { x: 60, first: 4, last: 4 },
+    { x: 479, first: 5, last: 5 },
+  ]);
+});

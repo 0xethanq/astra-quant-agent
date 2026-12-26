@@ -72,6 +72,7 @@ WORKBENCH_ROUTES = {
     ("/causal-lessons", "GET"),
     ("/trace/cycles", "GET"),
     ("/trace/cycles/{cycle_id}", "GET"),
+    ("/trace/cycles/{cycle_id}/market", "GET"),
     ("/trace/positions/{position_uid}", "GET"),
     ("/parity-audit", "GET"),
     ("/parity-audit/run", "POST"),
