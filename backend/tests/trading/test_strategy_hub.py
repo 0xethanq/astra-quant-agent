@@ -134,6 +134,17 @@ class StrategyHubCoreTest(unittest.TestCase):
         trust.write_text("{")
         self.assertFalse(inspect_package(pkg)["ok"])
 
+    def test_research_examples_are_inspectable_inactive_and_model_free(self):
+        from astra_backend.strategy_hub import client_capabilities_payload
+
+        examples = client_capabilities_payload()["examples"]
+        self.assertEqual(len(examples), 2)
+        for example in examples:
+            inspection = inspect_package(example)
+            self.assertTrue(inspection["ok"], inspection["errors"])
+            self.assertFalse(inspection["compatibility"]["requires_llm"])
+            self.assertFalse(import_package(example)["activated"])
+
     def test_builtin_features_catalog_non_empty(self):
         features = get_builtin_features()
         ids = {f["id"] for f in features}
