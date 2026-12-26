@@ -202,3 +202,12 @@ test('cycle replay uses exclusive UTC bounds and rejects missing versions', () =
   assert.equal(wbLogic.replayWindow('gone', stamp, versions), null);
   assert.equal(wbLogic.replayWindow('saved', 'NaN', versions), null);
 });
+
+test('regime comparison aligns disjoint samples without treating missing evidence as zero', () => {
+  const flat = { trades: 1, win_rate_pct: 0, net_pnl_usdt: 0 };
+  const arms = ['TREND', 'RANGE'].map(key => ({ breakdown: { by_regime: { [key]: flat } } }));
+  assert.deepEqual(wbLogic.regimeRows(arms), [
+    { regime: 'RANGE', buckets: [undefined, flat] },
+    { regime: 'TREND', buckets: [flat, undefined] },
+  ]);
+});

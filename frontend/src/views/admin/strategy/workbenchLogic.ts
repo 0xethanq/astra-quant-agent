@@ -145,6 +145,12 @@ export interface ReplayArm {
   model: string | null;
   news_events_enabled?: boolean;
   metrics: {
+    sharpe_ratio?: number;
+    profit_factor?: number;
+    payoff_ratio?: string | null;
+    funding_symbols_supplied?: number;
+    losing_trades?: number;
+    funding_usdt?: number;
     total_trades: number;
     total_return_pct: number;
     max_drawdown_pct: number;
@@ -154,6 +160,15 @@ export interface ReplayArm {
   decisions: Record<string, number>;
   action_counts?: Record<string, number>;
   token_usage?: Record<string, number>;
+  breakdown?: { by_regime?: Record<string, ReplayDimensionalBucket> };
+}
+
+export function regimeRows(arms: ReplayArm[]) {
+  const regimes = new Set(arms.flatMap(arm => Object.keys(arm.breakdown?.by_regime || {})));
+  return [...regimes].sort().map(regime => ({
+    regime,
+    buckets: arms.map(arm => arm.breakdown?.by_regime?.[regime]),
+  }));
 }
 
 export interface ReplayJob {
