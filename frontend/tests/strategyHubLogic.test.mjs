@@ -55,3 +55,10 @@ test('zh and en strategy locales stay aligned for hub and factor keys', () => {
     assert.ok(en.includes(`${key}:`), `en locale missing ${key}`);
   }
 });
+
+test('favorite action is inside the loaded workbench beside the version review', () => {
+  const src = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
+  const section = src.split('<section v-if="state"')[1].split('</section>')[0];
+  assert.match(section, /toggleFavorite\(chosen.id\)/);
+  assert.match(section, /chosen.source_meta.signature_status/);
+});

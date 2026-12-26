@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import BaseSparkline from '../../../components/base/BaseSparkline.vue';
 import { useApi } from '../../../composables/useApi';
@@ -16,6 +16,7 @@ import { formatRulesSummary, type PackageKind, type StrategyRules } from './stra
 import {
   buildAskAgentVersionQuery,
   extractEquitySeries,
+  favoritesFirst,
   formatSignedNumber,
   formatSignedPct,
   formatSignedR,
@@ -111,6 +112,27 @@ const runningGoldenId = ref('');
 
 const active = computed(() => state.value?.versions.find((version) => version.id === state.value?.active_version));
 const chosen = computed(() => state.value?.versions.find((version) => version.id === selected.value));
+const favoriteIds = ref<string[]>([]);
+const versionOptions = computed(() => favoritesFirst(state.value?.versions || [], favoriteIds.value));
+const favoriteKey = computed(() => `astra.strategy.favorites.${state.value?.account_scope || ''}`);
+watch(favoriteKey, key => {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) || '[]');
+    favoriteIds.value = Array.isArray(stored) ? stored.filter(id => typeof id === 'string') : [];
+  } catch (err) {
+    favoriteIds.value = [];
+    toast.err(t('admin.strategy.actionFailed', undefined, { msg: String(err) }));
+  }
+});
+function toggleFavorite(id: string) {
+  const next = favoriteIds.value.includes(id) ? favoriteIds.value.filter(v => v !== id) : [...favoriteIds.value, id];
+  try {
+    localStorage.setItem(favoriteKey.value, JSON.stringify(next));
+    favoriteIds.value = next;
+  } catch (err) {
+    toast.err(t('admin.strategy.actionFailed', undefined, { msg: String(err) }));
+  }
+}
 const comparisons = computed(() => state.value?.versions.filter((version) => version.id !== selected.value) || []);
 const regimeMatrix = computed(() => regimeRows(job.value?.report?.arms || []));
 const showsGuardCount = computed(() => job.value?.report?.arms.some((arm) => arm.decisions.entry_guard_blocked !== undefined));
@@ -629,14 +651,17 @@ onUnmounted(() => {
         {{ t('admin.strategy.workbenchVersion') }}
         <select v-model="selected" class="field" :aria-label="t('admin.strategy.workbenchVersion')">
           <option value="">{{ t('admin.strategy.workbenchSelect') }}</option>
-          <option v-for="version in state.versions" :key="version.id" :value="version.id">
-            {{ version.name }} · {{ t(`admin.strategy.workbenchMode.${version.mode}`) }} · {{ version.id.slice(0, 8) }}
+          <option v-for="version in versionOptions" :key="version.id" :value="version.id">
+            {{ favoriteIds.includes(version.id) ? '★ ' : '' }}{{ version.name }} · {{ t(`admin.strategy.workbenchMode.${version.mode}`) }} · {{ version.id.slice(0, 8) }}
             {{ version.read_only_benchmark ? ` · ${t('admin.strategy.workbenchBenchmarkBadge')}` : '' }}
           </option>
         </select>
       </label>
 
       <div class="workshop-actions">
+        <button v-if="chosen" type="button" class="btn btn-ghost btn-sm" :aria-pressed="favoriteIds.includes(chosen.id)" @click="toggleFavorite(chosen.id)">
+          {{ t(favoriteIds.includes(chosen.id) ? 'admin.strategy.hubUnfavorite' : 'admin.strategy.hubFavorite') }}
+        </button>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="!selected" @click="diffDrawerOpen = true">
           {{ t('admin.strategy.workbenchInspectDiff') }}
         </button>
@@ -650,6 +675,10 @@ onUnmounted(() => {
         </button>
         <span v-if="chosen?.source_meta?.package_id" class="badge mono">
           {{ t('admin.strategy.hubSourceBadge', undefined, { id: chosen.source_meta.package_id, ver: chosen.source_meta.package_version || '1.0.0' }) }}
+          · {{ chosen.source_meta.author_name }}
+          <span v-if="chosen.source_meta.signature_status">
+            {{ t(`admin.strategy.hubSignature.${chosen.source_meta.signature_status}`) }}
+          </span>
         </span>
         <RouterLink
           v-if="selected"

@@ -46,9 +46,31 @@ export interface StrategyVersion {
     author_name?: string;
     canonical_sha256?: string;
     imported_at?: string;
+    signature_status?: 'unsigned' | 'verified';
   } | null;
   read_only_benchmark?: boolean;
   created_at?: string;
+}
+
+export function favoritesFirst(versions: StrategyVersion[], ids: string[]) {
+  const favorites = new Set(ids);
+  return [...versions].sort((a, b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id)));
+}
+
+export function packageHistory(versions: StrategyVersion[], packageId?: string) {
+  if (!packageId) return [];
+  return versions.filter(v => v.source_meta?.package_id === packageId);
+}
+
+export function isNewerRelease(candidate: string, installed: string[]) {
+  const stable = /^\d+\.\d+\.\d+$/;
+  if (!installed.length || !stable.test(candidate) || !installed.every(v => stable.test(v))) return false;
+  const parts = candidate.split('.').map(BigInt);
+  return installed.every(version => {
+    const base = version.split('.').map(BigInt);
+    const index = parts.findIndex((value, i) => value !== base[i]);
+    return index >= 0 && parts[index] > base[index];
+  });
 }
 
 export interface StrategyModelStatus {
