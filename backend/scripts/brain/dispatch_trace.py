@@ -223,6 +223,7 @@ def _record_dispatch_trace(
                 mctx = row.get("market_context") if isinstance(row.get("market_context"), dict) else {}
                 conflict = dict(conflict_by_inst.get(str(inst_id), {}))
                 conflict.pop("seat_votes", None)
+                conflict.pop("veto", None)
                 votes = trace_votes(council_transcript, str(inst_id))
                 if votes:
                     conflict["seat_votes"] = votes

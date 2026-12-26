@@ -712,3 +712,15 @@ export function reviewMatches(review: StrategyReview, account: string, base: str
   return review.account_scope === account && (review.baseline?.id ?? null) === base
     && review.candidate.id === candidate && (!review.replay || review.replay.job_id === jobId);
 }
+
+export function improvementDraft(review: RecordedReview, state: WorkbenchPayload, objective: string) {
+  const parent = state.versions.find(v => v.id === review.candidate.id);
+  if (!parent || review.account_scope !== state.account_scope || parent.mode !== review.candidate.mode) return null;
+  const mode = parent.mode;
+  if (mode !== 'quant_pure' && mode !== 'candidate_portfolio_v3' && mode !== 'llm_portfolio_v2') return null;
+  const arms = review.replay?.arms.filter(arm => arm.version_id === parent.id) ?? [];
+  const evidence = arms.map(arm =>
+    `news=${arm.news_events_enabled ?? '—'} DD=${arm.max_drawdown_pct == null ? '—' : arm.max_drawdown_pct + '%'} N=${arm.total_trades ?? '—'}`);
+  const hypothesis = [`#${review.review_id}`, objective, ...evidence, ...review.gaps].join(' · ').slice(0, 500);
+  return { parent: parent.id, name: parent.name.slice(0, 69) + ' · ' + review.review_id.slice(0, 8), mode, hypothesis } as const;
+}

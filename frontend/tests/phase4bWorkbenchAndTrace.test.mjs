@@ -316,3 +316,16 @@ test('activation sends the reviewed job and revision only after confirmation', a
   await assert.rejects(activate(review), /reviewError/);
   assert.equal(calls.length, 1);
 });
+
+test('review drafts stay local to a matching parent and only cite its own evidence', () => {
+  const version = { id: 'v', mode: 'quant_pure', name: 'EMA' };
+  const state = { versions: [version], account_scope: 'a' };
+  const review = { candidate: version, account_scope: 'a', gaps: ['shadow'], review_id: 'f'.repeat(64),
+    replay: { arms: [{ version_id: 'base', total_trades: 99 }, { version_id: 'v', total_trades: 0 }] } };
+  const draft = wbLogic.improvementDraft(review, state, 'repeat');
+  assert.equal(draft.parent, 'v');
+  assert.match(draft.hypothesis, /repeat.*DD=— N=0.*shadow/);
+  assert.doesNotMatch(draft.hypothesis, /99/);
+  assert.equal(wbLogic.improvementDraft(review, { ...state, account_scope: 'b' }, ''), null);
+  assert.equal(wbLogic.improvementDraft(review, { ...state, versions: [] }, ''), null);
+});

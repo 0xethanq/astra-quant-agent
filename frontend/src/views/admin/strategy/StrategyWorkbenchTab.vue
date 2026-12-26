@@ -29,6 +29,8 @@ import {
   replayWindow,
   utcReplayDay,
   shadowArmStatusClass,
+  improvementDraft,
+  type RecordedReview,
   type StrategyReview,
   type ReplayNewsMode,
   type AccountRiskOverridesPayload,
@@ -204,6 +206,21 @@ async function perform(action: () => Promise<void>) {
   }
 }
 
+async function draftFromReview(review: RecordedReview) {
+  const snapshot = state.value;
+  if (!props.isSuperadmin || !snapshot || busy.value) return;
+  const objective = review.gaps.length ? 'draftFillGaps' : 'draftTestRisk';
+  const draft = improvementDraft(review, snapshot, t(`admin.strategy.${objective}`));
+  if (!draft) return toast.err(t('admin.strategy.reviewError'));
+  if (!await ask({ title: t('admin.strategy.draftFromReview'), desc: t('admin.strategy.draftScope') })) return;
+  if (!mounted || !props.isSuperadmin || snapshot !== state.value || busy.value) return;
+  name.value = draft.name;
+  parentVersionId.value = draft.parent;
+  draftMode.value = draft.mode;
+  hypothesis.value = draft.hypothesis;
+  document.getElementById('strategy-hypothesis')?.focus();
+}
+
 function saveVersion() {
   return perform(async () => {
     const parsedRisk = parseRiskOverridesInput(draftRiskOverridesInput.value);
@@ -376,12 +393,25 @@ async function inspect(jobId: string) {
   await pollReplayJob(jobId);
 }
 
+async function confirmModelRun(title: string, ids: string[]) {
+  const snapshot = state.value;
+  if (!snapshot || !ids.length) return false;
+  if (ids.every(id => snapshot.versions.some(v => v.id === id && v.mode === 'quant_pure'))) return true;
+  const accepted = await ask({
+    title, desc: [snapshot.account_scope, ...ids, t('admin.strategy.modelCostConfirm')].join(' · '),
+  });
+  return accepted && mounted && state.value === snapshot && selected.value === ids[0];
+}
+
 function startReplay() {
   return perform(async () => {
+    const ids = [selected.value, replayComparison.value].filter(Boolean);
+    if (!await confirmModelRun(t('admin.strategy.workbenchBacktest'), ids)
+        || (ids[1] ?? '') !== replayComparison.value) return;
     const result = await api(`${root}/replays`, {
       method: 'POST',
       body: JSON.stringify({
-        version_ids: [selected.value, replayComparison.value].filter(Boolean),
+        version_ids: ids,
         news_events: replayNews.value,
         symbols: symbols.value.split(/[,\s]+/).filter(Boolean),
         start: start.value,
@@ -485,6 +515,7 @@ function runGoldenCompare(scenarioId: string) {
 function startShadow() {
   return perform(async () => {
     if (!props.isSuperadmin || !selected.value || !state.value) return;
+    if (!await confirmModelRun(t('admin.strategy.workbenchShadowTitle'), [selected.value])) return;
     await api(`${root}/shadow/start`, {
       method: 'POST',
       body: JSON.stringify({
@@ -512,6 +543,7 @@ function stopShadow() {
 function startShadowArmNow() {
   return perform(async () => {
     if (!props.isSuperadmin || !selected.value || !state.value) return;
+    if (!await confirmModelRun(t('admin.strategy.workbenchShadowTitle'), [selected.value])) return;
     await api(`${root}/shadow/arms`, {
       method: 'POST',
       body: JSON.stringify({
@@ -726,6 +758,9 @@ onUnmounted(() => {
             <details v-if="entry.review" class="w-full min-w-0">
               <summary>{{ t('admin.strategy.reviewRecord') }}</summary>
               <StrategyReviewPanel :state="state" :candidate="entry.review.candidate.id" :recorded="entry.review" />
+              <button v-if="isSuperadmin" type="button" class="btn btn-ghost" :disabled="busy" @click="draftFromReview(entry.review)">
+                {{ t('admin.strategy.draftFromReview') }}
+              </button>
             </details>
             <span v-else class="workshop-muted">{{ t('admin.strategy.reviewNotRecorded') }}</span>
             <button
@@ -800,7 +835,7 @@ onUnmounted(() => {
         </label>
         <label class="workshop-field workshop-wide">
           {{ t('admin.strategy.workbenchHypothesis') }}
-          <input v-model="hypothesis" class="field" maxlength="500" :placeholder="t('admin.strategy.workbenchHypothesisPlaceholder')" />
+          <input id="strategy-hypothesis" v-model="hypothesis" class="field" maxlength="500" :placeholder="t('admin.strategy.workbenchHypothesisPlaceholder')" />
         </label>
         <label v-if="draftMode !== 'quant_pure'" class="workshop-field workshop-wide">
           {{ t('admin.strategy.workbenchPrompt') }}
