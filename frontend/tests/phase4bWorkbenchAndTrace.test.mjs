@@ -276,3 +276,17 @@ test('activation review rejects stale account, baseline, candidate or job respon
   assert.equal(matches({ ...result, replay: { job_id: 'old' } }), false);
   assert.equal(wbLogic.reviewMatches({ ...result, baseline: null, replay: null }, 'demo', null, 'next', ''), true);
 });
+
+test('every review evidence gap and metric has English and Chinese labels', async () => {
+  const { enAdminStrategy } = await import('../src/locales/en/admin/strategy.ts');
+  const { zhAdminStrategy } = await import('../src/locales/zh/admin/strategy.ts');
+  for (const locale of [enAdminStrategy, zhAdminStrategy]) {
+    for (const gap of ['replay', 'shadow', 'incomplete', 'venue', 'candidate', 'baseline', 'news', 'market', 'dates', 'costs', 'windows', 'trades']) {
+      assert.ok(locale.reviewGaps[gap]?.trim(), gap);
+    }
+    for (const metric of ['workbenchNet', 'workbenchDrawdown', 'workbenchTrades', 'workbenchFees', 'workbenchModelCost']) {
+      assert.ok(locale[metric]?.trim(), metric);
+    }
+    assert.ok(locale.hubSignature.verified && locale.hubSignature.unsigned);
+  }
+});

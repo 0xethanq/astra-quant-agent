@@ -64,13 +64,13 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
             <strong>{{ version.name }} · {{ version.mode }}</strong>
             <code>{{ version.id }}</code>
             <span v-if="version.source.package_id">{{ version.source.package_id }} · {{ version.source.package_version }}</span>
-            <span v-if="version.source.signature_status">{{ t('admin.strategy.reviewImported') }} · {{ t('admin.strategy.hubSignature.' + version.source.signature_status) }}</span>
+            <span v-if="version.source.signature_status">{{ t('admin.strategy.reviewImported') }} · {{ t(`admin.strategy.hubSignature.${version.source.signature_status}`) }}</span>
           </template>
           <strong v-else>{{ t('admin.strategy.reviewFirst') }}</strong>
         </div>
       </div>
       <ul v-if="review.gaps.length" class="gaps" role="status">
-        <li v-for="gap in review.gaps" :key="gap">{{ t('admin.strategy.reviewGaps.' + gap) }}</li>
+        <li v-for="gap in review.gaps" :key="gap">{{ t(`admin.strategy.reviewGaps.${gap}`) }}</li>
       </ul>
       <details v-if="review.diff" open>
         <summary>{{ t('admin.strategy.workbenchDiffFieldChanges', undefined, { count: review.diff.summary.field_changes }) }} ·
@@ -89,7 +89,7 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
             <strong>{{ arm.version_id === candidate ? review.candidate.name : review.baseline?.name }} · {{ arm.version_id.slice(0, 8) }}</strong>
             <small>{{ arm.news_events_enabled == null ? '—' : t(arm.news_events_enabled ? 'admin.strategy.workbenchNewsOn' : 'admin.strategy.workbenchNewsOff') }}</small>
             <div v-for="[key, label, unit] in metrics" :key="key" class="metric">
-              <span>{{ t('admin.strategy.' + label) }}</span><b>{{ arm[key] == null ? '—' : String(arm[key]) + unit }}</b>
+              <span>{{ t(`admin.strategy.${label}`) }}</span><b>{{ arm[key] == null ? '—' : String(arm[key]) + unit }}</b>
             </div>
             <details v-if="arm.windows.length">
               <summary>{{ t('admin.strategy.hubRolling') }} · {{ arm.windows.length }}</summary>
