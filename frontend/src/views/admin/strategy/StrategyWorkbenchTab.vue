@@ -39,8 +39,8 @@ import {
   type WorkbenchPayload,
 } from './workbenchLogic';
 
-const props = defineProps<{ isSuperadmin: boolean }>();
-const emit = defineEmits<{ (e: 'changed'): void }>();
+const props = defineProps<{ isSuperadmin: boolean; importedVersion?: string }>();
+const emit = defineEmits<{ (e: 'changed'): void; (e: 'import-reviewed'): void }>();
 
 const { api } = useApi();
 const { ask } = useConfirm();
@@ -136,6 +136,10 @@ async function load() {
       api(`${root}/opportunity-funnel`).catch(() => null) as Promise<OpportunityFunnelReport | null>,
       api(`${root}/what-if-exits`).catch(() => null) as Promise<WhatIfExitReport | null>,
     ]);
+    if (!mounted) return;
+    if (props.importedVersion && !wb.versions.some(v => v.id === props.importedVersion)) {
+      throw new Error(t('admin.strategy.workbenchImportMissing'));
+    }
     loadError.value = '';
     state.value = wb;
     accountRiskState.value = ovr;
@@ -553,13 +557,21 @@ function applyWhatIfToDraft(policy: string) {
 }
 
 const route = useRoute();
-onMounted(async () => {
+async function initializeWorkbench() {
   await perform(load);
+  if (!mounted || !state.value) return;
+  if (props.importedVersion) {
+    selected.value = props.importedVersion;
+    diffDrawerOpen.value = true;
+    emit('import-reviewed');
+    return;
+  }
   const replay = route.query.replay;
   if (typeof replay === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(replay)) {
     await openReplayAttribution(replay);
   }
-});
+}
+onMounted(initializeWorkbench);
 onUnmounted(() => {
   mounted = false;
   clearTimeout(poll);
@@ -571,7 +583,7 @@ onUnmounted(() => {
     <section v-if="!state && loadError" class="card workshop-panel" role="alert">
       <p>{{ t('admin.strategy.actionFailed', undefined, { msg: loadError }) }}</p>
       <div class="workshop-actions">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="perform(load)">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="initializeWorkbench">
           {{ t('common.retry') }}
         </button>
       </div>

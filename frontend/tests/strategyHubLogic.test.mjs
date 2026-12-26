@@ -23,6 +23,16 @@ test('StrategyWorkbenchTab integrates FactorComposerPanel and StrategyPackageExp
   assert.match(src, /hubExportBtn/);
 });
 
+test('the retry button reopens the imported candidate only after a successful load', () => {
+  const src = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
+  assert.match(src, /onMounted\(initializeWorkbench\)/);
+  assert.match(src, /@click="initializeWorkbench"/);
+  assert.ok(src.includes('workbenchImportMissing') && src.indexOf('workbenchImportMissing') < src.indexOf('state.value = wb'));
+  const init = src.split('async function initializeWorkbench()')[1].split('onMounted(')[0];
+  assert.match(init, /await perform\(load\);\s+if \(!mounted \|\| !state.value\) return;/);
+  assert.match(init, /selected.value = props.importedVersion;\s+diffDrawerOpen.value = true;/);
+});
+
 test('strategyHubLogic exports pure rule and JSON parsing helpers', () => {
   const src = readFileSync(path.join(SRC, 'views/admin/strategy/strategyHubLogic.ts'), 'utf8');
   assert.match(src, /export function buildRulesFromDraft/);

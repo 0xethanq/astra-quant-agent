@@ -41,6 +41,7 @@ const importModalOpen = ref(false);
 const importInitialUrl = ref('');
 const catalogDrawerOpen = ref(false);
 const hubRefreshTick = ref(0);
+const importedVersion = ref('');
 const communityHubHref = computed(() =>
   editionState.strict_promo_mode ? '' : String(editionState.community_url || '').trim(),
 );
@@ -162,7 +163,9 @@ watch(
   { immediate: true },
 );
 
-async function onPackageImported() {
+async function onPackageImported(result: { kind: string; imported_id: string }) {
+  importedVersion.value = result.kind === 'strategy' ? result.imported_id : '';
+  if (importedVersion.value) activeTab.value = 'workbench';
   importInitialUrl.value = '';
   hubRefreshTick.value += 1;
   await loadState();
@@ -301,6 +304,8 @@ onMounted(loadState);
       <StrategyWorkbenchTab
         v-if="activeTab === 'workbench'"
         :key="hubRefreshTick"
+        :imported-version="importedVersion"
+        @import-reviewed="importedVersion = ''"
         :isSuperadmin="auth.isSuperadmin"
         @changed="loadState"
       />

@@ -58,6 +58,7 @@ export const enAdminStrategy = {
   workbenchPublish: 'Publish strategy',
   workbenchRollback: 'Restore previous version',
   workbenchReviewChanges: 'Settings changed {fields}. Risk changes {risks}. Prompt diff spans {lines} lines.',
+  workbenchImportMissing: 'The imported candidate is unavailable. Refresh and retry.',
   workbenchChangedAccount: 'Account changed. Review the strategy again.',
   workbenchReviewEvidence: 'Last evaluated at {at}. Shadow run over {count} cycles returned {result} with {drawdown} maximum drawdown. Spread vs account in percentage points {alpha}.',
   workbenchNoEvidence: 'No evaluated shadow cycles for this version. Consider running a shadow session first.',
