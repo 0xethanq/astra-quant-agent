@@ -282,6 +282,24 @@ def test_causal_lesson_attribution_and_versioned_proposal_gate(tmp_path):
 # 4. Architecture Decoupling & Unified Adapter Execution Contract
 # ---------------------------------------------------------------------------
 
+def test_order_risk_first_import_keeps_calibration_available():
+    import subprocess
+    import sys
+
+    # A warm module cache hides the order_risk -> calibration -> allocator cycle.
+    subprocess.run(
+        [sys.executable, "-c", """
+import tests
+import scripts.order_risk as risk
+import astra_backend.brain.calibration as calibration
+assert risk._net_expected_value_r is calibration.net_expected_value_r
+"""],
+        cwd=Path(__file__).resolve().parents[2],
+        check=True,
+        timeout=30,
+    )
+
+
 def test_brain_kernels_decoupled_and_zero_reverse_imports():
     import astra_backend.brain.calibration as ab_cal
     import astra_backend.brain.entry_watches as ab_ew
