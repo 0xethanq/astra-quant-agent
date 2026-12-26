@@ -8,6 +8,8 @@ import { useI18n } from '../../../composables/useI18n';
 import { DIFF_LINE_CLASS, formatDiffValue, parseUnifiedDiff } from '../agent/agentLogic';
 import {
   buildAskAgentVersionQuery,
+  changedSettings,
+  formatSettingValue,
   type StrategyVersion,
   type VersionDetail,
   type VersionDiffPayload,
@@ -34,6 +36,7 @@ const detail = ref<VersionDetail | null>(null);
 const selectedBaseId = ref('');
 const diff = ref<VersionDiffPayload | null>(null);
 
+const settings = computed(() => changedSettings(diff.value?.field_diffs || []));
 const compareCandidates = computed(() =>
   props.versions.filter((v) => v.id !== props.versionId),
 );
@@ -141,30 +144,30 @@ watch(
 
         <template v-if="diff">
           <p
-            v-if="!diff.field_diffs.length && !diff.risk_diffs.length && !diff.prompt_diff.length"
+            v-if="!settings.length && !diff.risk_diffs.length && !diff.prompt_diff.length"
             class="wdd-empty"
           >
             {{ t('admin.strategy.workbenchDiffNoChanges') }}
           </p>
 
-          <section v-if="diff.field_diffs.length" class="wdd-sec">
+          <section v-if="settings.length" class="wdd-sec">
             <h4 class="wdd-sub">
-              {{ t('admin.strategy.workbenchDiffFieldChanges', undefined, { count: diff.field_diffs.length }) }}
+              {{ t('admin.strategy.workbenchDiffFieldChanges', undefined, { count: settings.length }) }}
             </h4>
             <div class="wdd-table-wrap">
               <table class="table" :aria-label="t('admin.strategy.workbenchDiffTitle')">
                 <thead>
                   <tr>
                     <th scope="col">Field</th>
-                    <th scope="col">Before</th>
-                    <th scope="col">After</th>
+                    <th scope="col">{{ t('admin.strategy.workbenchBefore') }}</th>
+                    <th scope="col">{{ t('admin.strategy.workbenchAfter') }}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="fd in diff.field_diffs" :key="fd.field">
+                  <tr v-for="fd in settings" :key="fd.field">
                     <th scope="row" class="mono">{{ fd.field }}</th>
-                    <td class="mono">{{ formatDiffValue(fd.before) }}</td>
-                    <td class="mono">{{ formatDiffValue(fd.after) }}</td>
+                    <td class="mono">{{ formatSettingValue(fd.before) }}</td>
+                    <td class="mono">{{ formatSettingValue(fd.after) }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -180,8 +183,8 @@ watch(
                 <thead>
                   <tr>
                     <th scope="col">{{ t('admin.strategy.workbenchAccountRiskKey') }}</th>
-                    <th scope="col">Before</th>
-                    <th scope="col">After</th>
+                    <th scope="col">{{ t('admin.strategy.workbenchBefore') }}</th>
+                    <th scope="col">{{ t('admin.strategy.workbenchAfter') }}</th>
                   </tr>
                 </thead>
                 <tbody>

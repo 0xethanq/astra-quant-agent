@@ -90,6 +90,34 @@ export interface VersionDiffPayload {
   };
 }
 
+export function formatSettingValue(value: unknown): string {
+  return value === undefined ? '—' : JSON.stringify(value);
+}
+
+// Compare JSON objects by key and ordered rules by index. Keep empty containers
+// visible so clearing a rule list cannot disappear from the review.
+export function changedSettings(rows: VersionDiffPayload['field_diffs']): VersionDiffPayload['field_diffs'] {
+  const changes: VersionDiffPayload['field_diffs'] = [];
+  function visit(field: string, before: unknown, after: unknown) {
+    if (before === after) return;
+    if (before && after && typeof before === 'object' && typeof after === 'object'
+        && Array.isArray(before) === Array.isArray(after)) {
+      const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+      for (const key of keys) {
+        const suffix = Array.isArray(before) ? `[${key}]`
+          : /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`;
+        const path = field + suffix;
+        visit(path, Object.hasOwn(before, key) ? Reflect.get(before, key) : undefined,
+          Object.hasOwn(after, key) ? Reflect.get(after, key) : undefined);
+      }
+      return;
+    }
+    changes.push({ field, before, after });
+  }
+  for (const row of rows) visit(row.field, row.before, row.after);
+  return changes;
+}
+
 export type ReplayNewsMode = 'off' | 'context' | 'compare';
 
 export function replayArmKey(arm: { version_id: string; news_events_enabled?: boolean }): string {

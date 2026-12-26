@@ -132,6 +132,8 @@ export const zhAdminStrategy = {
   workbenchDiffFieldChanges: '字段配置变更 ({count})',
   workbenchDiffRiskChanges: '风控参数差异 ({count})',
   workbenchDiffPromptChanges: '提示词 Unified Diff ({count} 行)',
+  workbenchBefore: '对照版本',
+  workbenchAfter: '所选版本',
   workbenchDiffNoChanges: '两版本之间无差异。',
   workbenchDiffPromptOverride: '冻结附加指令',
   workbenchAttributionBtn: '归因与分歧详情',
