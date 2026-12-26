@@ -724,3 +724,26 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
     })
     assert live_rb["high_risk"] is True
     assert live_rb["required_phrase"] == "ROLLBACK LIVE STRATEGY"
+
+
+def test_gate_review_filters_account_version_time_and_outcome(tmp_path):
+    from datetime import datetime, timezone
+    from astra_backend.trace.market_context import gate_review
+    from astra_backend.trace_store import TraceStore
+
+    store = TraceStore(tmp_path / "review.db")
+    now = datetime(2026, 12, 28, 1, tzinfo=timezone.utc)
+    for offset, account, version, status in [
+        (0, "a", "v1", "blocked"), (-86400, "a", "v1", "rejected"),
+        (-1, "a", "v1", "filled"), (-2, "a", "v2", "blocked"),
+        (-3, "b", "v1", "blocked"), (1, "a", "v1", "blocked"),
+    ]:
+        cid = store.record_cycle(account_key=account, venue="okx", environment="demo",
+                                 trigger_type="scheduled", strategy_version_id=version,
+                                 as_of_ms=(int(now.timestamp()) + offset) * 1000)
+        store.upsert_decision_items(cid, [{"item_kind": "entry", "inst_id": "BTC", "action": "WAIT",
+                                           "status": status, "reject_stage": "gate", "reject_code": "risk"}])
+    assert gate_review(store, "a", "v1", now=now) == [
+        {"stage": "gate", "code": "risk", "today": 1, "yesterday": 1, "week": 1, "last_week": 1}
+    ]
+    assert gate_review(store, "a", now=now)[0]["week"] == 2

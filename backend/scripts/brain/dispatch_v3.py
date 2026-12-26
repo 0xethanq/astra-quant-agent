@@ -320,6 +320,11 @@ def _dispatch_v3_and_persist_decisions(
                     "edge_cost_multiple": cand_dec.get("edge_cost_multiple"),
                     "thesis_card": cand_dec.get("thesis_card"),
                     "evidence_refs": [f_item.get("candidate_id")] if f_item.get("candidate_id") else [],
+                    "conflict_analysis": (
+                        {"veto": f_item["veto_verdict"]}
+                        if veto_reviews is not None and f_item.get("veto_verdict") in ("VETO", "APPROVE", "REDUCE")
+                        else None
+                    ),
                     "status": "selected" if selected else "blocked",
                     "reject_stage": f_item.get("funnel_stage"),
                     "reject_code": f_item.get("reject_code"),

@@ -3,6 +3,7 @@ export const enLedger = {
   desc: 'Per-trade fills, attribution and replayable history',
   reviewTitle: 'Daily and weekly closed trades',
   periods: { today: 'Today', yesterday: 'Yesterday', week: 'This week', last_week: 'Last week' },
+  reviewContext: 'Entry regime · exit reason (mechanism / inferred)',
   reviewScope: 'Ledger scope before filters. Invalid records {count}.',
   reviewGroup: 'Venue · Mode · Symbol · Side',
   reviewWins: 'Wins / Closed',

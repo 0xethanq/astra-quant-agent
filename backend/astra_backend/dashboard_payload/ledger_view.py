@@ -191,11 +191,18 @@ def period_reviews(trades: list[dict], *, now: datetime | None = None) -> dict:
         symbol = str(trade.get("inst") or trade.get("instId") or trade.get("name") or "—")
         venue = str(trade.get("venue") or "").strip().lower() or "—"
         mode = str(trade.get("account_mode") or "").strip().lower() or "—"
+        snapshot = trade.get("entry_snapshot")
+        snapshot = snapshot if isinstance(snapshot, dict) else {}
+        regime = str(snapshot.get("market_regime") or snapshot.get("regime") or "—")[:64]
+        reason = str(trade.get("exit_reason") or "—")[:120]
+        source = trade.get("exit_reason_source")
+        source = source if source in ("mechanism", "inferred") else "—"
         keys = ["week" if day >= monday else "last_week"]
         if day >= periods["yesterday"]:
             keys.append("today" if day == today else "yesterday")
         for key in keys:
-            bucket = results[key].setdefault((venue, mode, symbol, side), {
+            bucket = results[key].setdefault((venue, mode, symbol, side, regime, reason, source), {
+                "regime": regime, "exit": reason, "source": source,
                 "venue": venue, "mode": mode, "symbol": symbol, "side": side, "trades": 0,
                 "wins": 0, "net": Decimal(0), "fees": Decimal(0),
             })

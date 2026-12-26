@@ -29,7 +29,7 @@ from astra_backend.strategy_workbench import (
     freeze_draft, get_account_risk_overrides, get_version_detail, list_versions, public_version,
     rollback_to_version, save_version, set_account_risk_overrides,
 )
-from astra_backend.trace.market_context import cycle_market_context
+from astra_backend.trace.market_context import cycle_market_context, gate_review
 from astra_backend.trace_store import get_trace_store
 
 router = APIRouter(prefix="/api/v1/admin/strategy-workbench", tags=["strategy"])
@@ -342,6 +342,7 @@ def trace_cycles(
     if not current or (account_scope is not None and account_scope != current):
         raise HTTPException(status_code=403, detail="Account scope mismatch")
     return {
+        "gate_review": gate_review(get_trace_store(), current, strategy_version_id),
         "cycles": list_recent_trace_cycles(
             limit=limit,
             strategy_version_id=strategy_version_id,

@@ -99,9 +99,11 @@ def _record_dispatch_trace(
     t0: float,
     time_mod: Any,
     os_mod: Any,
+    council_transcript: dict | None = None,
 ) -> str | None:
     """Fail-soft persist CanonicalMarketSnapshot + cycle + decision_items into TraceStore."""
     try:
+        from astra_backend.council.consensus import trace_votes
         from astra_backend.trace_store import get_trace_store
 
         _, _, _, _, build_snapshot_fn = _load_v2_modules()
@@ -219,6 +221,12 @@ def _record_dispatch_trace(
                 else:
                     item_status = "wait"
                 mctx = row.get("market_context") if isinstance(row.get("market_context"), dict) else {}
+                conflict = dict(conflict_by_inst.get(str(inst_id), {}))
+                conflict.pop("seat_votes", None)
+                conflict.pop("veto", None)
+                votes = trace_votes(council_transcript, str(inst_id))
+                if votes:
+                    conflict["seat_votes"] = votes
                 items.append({
                     "item_kind": "entry",
                     "inst_id": str(inst_id),
@@ -242,7 +250,7 @@ def _record_dispatch_trace(
                     "edge_cost_multiple": dec.get("edge_cost_multiple"),
                     "thesis_card": dec.get("thesis_card"),
                     "evidence_refs": dec.get("evidence_refs"),
-                    "conflict_analysis": conflict_by_inst.get(str(inst_id)),
+                    "conflict_analysis": conflict or None,
                     "status": item_status,
                     "reject_stage": "gate" if dec.get("gate_blocked") else None,
                     "reject_code": "gate_blocked" if dec.get("gate_blocked") else None,

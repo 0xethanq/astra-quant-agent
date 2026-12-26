@@ -216,10 +216,21 @@ interface DecisionItem {
 const decisionsList = ref<DecisionItem[]>([]);
 const decisionsLoading = ref(false);
 const decisionsError = ref('');
+const gateReview = ref<{ stage: string | null; code: string | null; today: number; yesterday: number; week: number; last_week: number }[]>([]);
 const traceCycles = ref<Record<string, any>[]>([]);
 const opportunityFunnel = ref<Record<string, any> | null>(null);
 const traceDrawerOpen = ref(false);
 const traceDetailLoading = ref(false);
+const executionByIntent = computed(() => {
+  const states = new Map<string, string[]>();
+  for (const order of selectedCycleTrace.value?.orders || []) {
+    if (!order.intent_id || !order.state) continue;
+    const entries = states.get(order.intent_id) ?? [];
+    entries.push(order.state);
+    states.set(order.intent_id, entries);
+  }
+  return states;
+});
 const selectedCycleTrace = ref<Record<string, any> | null>(null);
 const traceSymbols = computed(() => {
   const items = selectedCycleTrace.value?.items || [];
@@ -250,6 +261,7 @@ async function fetchDecisions() {
     } else {
       decisionsError.value = rtRes.reason?.message || 'load error';
     }
+    gateReview.value = trRes.status === 'fulfilled' ? trRes.value?.gate_review ?? [] : [];
     if (trRes.status === 'fulfilled') {
       traceCycles.value = Array.isArray(trRes.value?.cycles) ? trRes.value.cycles : [];
     }
@@ -906,6 +918,19 @@ onMounted(() => {
         <h2 class="card-title">{{ t('admin.decisions.traceCyclesTitle') }}</h2>
         <span class="badge mono num">{{ traceCycles.length }}</span>
       </header>
+      <details v-if="gateReview.length" class="p-4 overflow-x-auto">
+        <summary>{{ t('admin.decisions.gateReview') }}</summary>
+        <table class="table" :aria-label="t('admin.decisions.gateReview')">
+          <thead><tr>
+            <th scope="col">{{ t('admin.decisions.traceRejectReason') }}</th>
+            <th v-for="period in ['today','yesterday','week','last_week']" :key="period" scope="col">{{ t(`dash.ledger.periods.${period}`) }}</th>
+          </tr></thead>
+          <tbody><tr v-for="row in gateReview" :key="JSON.stringify([row.stage, row.code])">
+            <th scope="row">{{ row.stage || '—' }} · {{ row.code || '—' }}</th>
+            <td>{{ row.today }}</td><td>{{ row.yesterday }}</td><td>{{ row.week }}</td><td>{{ row.last_week }}</td>
+          </tr></tbody>
+        </table>
+      </details>
       <div v-if="traceCycles.length" class="p-4 overflow-x-auto">
         <table class="table" :aria-label="t('admin.decisions.traceCyclesTitle')">
           <thead>
@@ -1024,6 +1049,8 @@ onMounted(() => {
                 <th scope="col">{{ t('admin.decisions.traceRegime') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceConfidencePair') }}</th>
                 <th scope="col">Net R:R</th>
+                <th scope="col">{{ t('admin.decisions.traceVotes') }}</th>
+                <th scope="col">{{ t('admin.decisions.traceExecution') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceRejectReason') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceEvidenceRefs') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceThesis') }}</th>
@@ -1037,6 +1064,13 @@ onMounted(() => {
                 <td>{{ it.regime_label || '—' }}</td>
                 <td class="mono num">{{ it.confidence ?? '—' }} / {{ it.calibrated_confidence ?? '—' }}</td>
                 <td class="mono num">{{ it.net_rr_after_cost ?? '—' }}</td>
+                <td>
+                  <span v-if="it.conflict_analysis?.seat_votes">
+                    {{ it.conflict_analysis.seat_votes.BUY_LONG }} / {{ it.conflict_analysis.seat_votes.SELL_SHORT }} / {{ it.conflict_analysis.seat_votes.WAIT }}
+                  </span>
+                  <span v-else>{{ it.conflict_analysis?.veto || t('admin.decisions.traceAbsent') }}</span>
+                </td>
+                <td>{{ executionByIntent.get(it.intent_id)?.join(' · ') || t('admin.decisions.traceAbsent') }}</td>
                 <td>{{ [it.reject_stage, it.reject_code, it.reject_detail].filter(Boolean).join(' · ') || it.reject_reason || it.status || '—' }}</td>
                 <td class="mono text-3xs">
                   <div v-if="Array.isArray(it.evidence_refs) && it.evidence_refs.length" class="flex flex-wrap gap-1">

@@ -74,3 +74,18 @@ def test_period_reviews_separate_same_symbol_across_historical_venues():
         now=datetime(2026, 12, 28, 1, tzinfo=timezone.utc),
     )["periods"]["today"]["rows"]
     assert {row["venue"]: row["net"] for row in rows} == {"okx": "2", "gate": "1", "—": "1"}
+
+
+def test_review_separates_regime_and_inferred_exit():
+    from datetime import datetime, timezone
+    from astra_backend.dashboard_payload.ledger_view import period_reviews
+
+    trade = {"status": "closed", "inst": "BTC", "entry_snapshot": {"regime": "trend"},
+             "exit_reason": "SL", "exit_reason_source": "mechanism",
+             "close_time": "2026-12-28T00:00:00Z", "net_pnl": "-1.01", "fee": "-0.01"}
+    rows = period_reviews([trade, {**trade, "entry_snapshot": None}, {**trade, "exit_reason_source": "inferred"}],
+                          now=datetime(2026, 12, 28, 1, tzinfo=timezone.utc))["periods"]["week"]["rows"]
+    assert {(r["regime"], r["source"]) for r in rows} == {
+        ("trend", "mechanism"), ("—", "mechanism"), ("trend", "inferred"),
+    }
+    assert all(r["net"] == "-1.01" and r["fees"] == "0.01" for r in rows)
