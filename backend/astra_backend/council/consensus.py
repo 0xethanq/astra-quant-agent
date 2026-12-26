@@ -415,3 +415,23 @@ def format_consensus_docket(consensus_data: Dict[str, Any]) -> str:
         lines.append(f"{sym} | {act} | {tag} | {conf} | {dist} | {guidance}")
 
     return "\n".join(lines)
+
+
+def trace_votes(transcript: Any, instrument: str) -> dict[str, int] | None:
+    """Only retain recorded seat counts, never proposals or inferred votes."""
+    from astra_backend.editions import canonical_usdt_base
+
+    symbols = transcript
+    for key in ("consensus_metrics", "by_symbol"):
+        symbols = symbols.get(key) if isinstance(symbols, dict) else None
+    base = canonical_usdt_base(instrument)
+    if not base or not isinstance(symbols, dict):
+        return None
+    matches = [row for symbol, row in symbols.items() if canonical_usdt_base(symbol) == base]
+    if len(matches) != 1 or not isinstance(matches[0], dict):
+        return None
+    counts = matches[0].get("actions_count")
+    actions = ("BUY_LONG", "SELL_SHORT", "WAIT")
+    if not isinstance(counts, dict) or not all(type(counts.get(k)) is int and counts[k] >= 0 for k in actions):
+        return None
+    return {k: counts[k] for k in actions} if any(counts[k] for k in actions) else None

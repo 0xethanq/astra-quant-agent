@@ -420,6 +420,7 @@ def dispatch_llm_and_persist_decisions(*,
             time_str=time_str, prompt=user_prompt_used)
 
         cycle_id = _record_dispatch_trace(
+            council_transcript=council_transcript if council_status["ran"] else None,
             runtime_context=runtime_context,
             packages=packages,
             strategy=strategy,

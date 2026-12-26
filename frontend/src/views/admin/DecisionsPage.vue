@@ -220,6 +220,16 @@ const traceCycles = ref<Record<string, any>[]>([]);
 const opportunityFunnel = ref<Record<string, any> | null>(null);
 const traceDrawerOpen = ref(false);
 const traceDetailLoading = ref(false);
+const executionByIntent = computed(() => {
+  const states = new Map<string, string[]>();
+  for (const order of selectedCycleTrace.value?.orders || []) {
+    if (!order.intent_id || !order.state) continue;
+    const entries = states.get(order.intent_id) ?? [];
+    entries.push(order.state);
+    states.set(order.intent_id, entries);
+  }
+  return states;
+});
 const selectedCycleTrace = ref<Record<string, any> | null>(null);
 const traceSymbols = computed(() => {
   const items = selectedCycleTrace.value?.items || [];
@@ -1024,6 +1034,8 @@ onMounted(() => {
                 <th scope="col">{{ t('admin.decisions.traceRegime') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceConfidencePair') }}</th>
                 <th scope="col">Net R:R</th>
+                <th scope="col">{{ t('admin.decisions.traceVotes') }}</th>
+                <th scope="col">{{ t('admin.decisions.traceExecution') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceRejectReason') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceEvidenceRefs') }}</th>
                 <th scope="col">{{ t('admin.decisions.traceThesis') }}</th>
@@ -1037,6 +1049,13 @@ onMounted(() => {
                 <td>{{ it.regime_label || '—' }}</td>
                 <td class="mono num">{{ it.confidence ?? '—' }} / {{ it.calibrated_confidence ?? '—' }}</td>
                 <td class="mono num">{{ it.net_rr_after_cost ?? '—' }}</td>
+                <td>
+                  <span v-if="it.conflict_analysis?.seat_votes">
+                    {{ it.conflict_analysis.seat_votes.BUY_LONG }} / {{ it.conflict_analysis.seat_votes.SELL_SHORT }} / {{ it.conflict_analysis.seat_votes.WAIT }}
+                  </span>
+                  <span v-else>{{ it.conflict_analysis?.veto || t('admin.decisions.traceAbsent') }}</span>
+                </td>
+                <td>{{ executionByIntent.get(it.intent_id)?.join(' · ') || t('admin.decisions.traceAbsent') }}</td>
                 <td>{{ [it.reject_stage, it.reject_code, it.reject_detail].filter(Boolean).join(' · ') || it.reject_reason || it.status || '—' }}</td>
                 <td class="mono text-3xs">
                   <div v-if="Array.isArray(it.evidence_refs) && it.evidence_refs.length" class="flex flex-wrap gap-1">
