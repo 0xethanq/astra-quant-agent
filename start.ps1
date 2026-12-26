@@ -27,13 +27,28 @@ foreach ($dir in @("data", "logs", "backups")) {
     }
 }
 
-# 4. Check or create .env
+# 4. Check or create .env (restrict NTFS ACL to current user)
 $EnvFile = Join-Path $AppDir ".env"
 $EnvExample = Join-Path $AppDir "env.example"
 if (-not (Test-Path $EnvFile)) {
     if (Test-Path $EnvExample) {
         Write-Host "📝 Creating backend/.env from backend/env.example..." -ForegroundColor Yellow
         Copy-Item $EnvExample $EnvFile
+        try {
+            & icacls $EnvFile /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null
+        } catch {
+            Write-Host "⚠️ Warning: Unable to restrict .env ACL automatically." -ForegroundColor Yellow
+        }
+    }
+}
+
+# 4.5 Fail-closed check for unmigrated legacy r20_* state
+$MigrateScript = Join-Path $AppDir "scripts\migrate_r20_to_astra.py"
+if (Test-Path $MigrateScript) {
+    & $PythonExe $MigrateScript --check
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "❌ [Entrypoint] Pre-start migration check failed (exit code $LASTEXITCODE)." -ForegroundColor Red
+        exit $LASTEXITCODE
     }
 }
 
@@ -42,7 +57,11 @@ $PoolFile = Join-Path $AppDir "data\instrument_pool.json"
 if (-not (Test-Path $PoolFile)) {
     Write-Host "📋 Initializing default instrument pool..." -ForegroundColor Yellow
     & $PythonExe -c "from scripts.instrument_pool import save_instruments, default_instruments_for; save_instruments(default_instruments_for())"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "⚠️ Warning: Failed to initialize default instrument pool (exit code $LASTEXITCODE)." -ForegroundColor Yellow
+    }
 }
+& $PythonExe -c "from astra_backend.strategy_release import reconcile_deployed_strategy_release; reconcile_deployed_strategy_release()" 2>$null
 
 # 6. Launch Backend Engine (default loopback; set $env:ASTRA_HOST='0.0.0.0' explicitly if needed)
 $BindHost = if ($env:ASTRA_HOST) { $env:ASTRA_HOST } else { "127.0.0.1" }

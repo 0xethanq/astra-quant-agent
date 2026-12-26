@@ -159,6 +159,9 @@ LEGACY_ALLOWED: "dict[str, str]" = {
     "start.sh":
         "与 docker-entrypoint 同一段前置检查：两个启动入口都必须接上，"
         "漏接一个就等于那条 fail-closed 形同虚设（注释里必须点明被检查的是什么）。",
+    "start.ps1":
+        "Windows 启动入口补齐与 start.sh 同等的 migrate_r20_to_astra.py --check 前置检查，"
+        "确保 Windows 宿主机在未迁移历史数据上同样 fail-closed 中止启动。",
     # —— 文档与历史素材 ——
     "README.md":
         "「Brand & codename」一节必须写明**哪些历史形态是有意保留的**（含旧域名与旧魔数），"

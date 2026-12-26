@@ -23,6 +23,11 @@ import CopyButton from '../../components/base/CopyButton.vue';
 
 const { api } = useApi();
 
+function safeHttpUrl(raw: string | null | undefined): string {
+  const trimmed = String(raw || '').trim();
+  return /^https?:\/\/[^\s"'<>]+$/i.test(trimmed) ? trimmed : '';
+}
+
 // 失败提示由模板内联横幅呈现，不重复弹 toast
 const { data: about, loading, error, loaded, reload: load } = useResource<any>('/api/v1/admin/about', {
   immediate: true,
@@ -284,10 +289,10 @@ const bandFacts = computed(() => {
                 <span class="ab-channel-name">{{ ch.name }}</span>
               </div>
 
-              <template v-if="ch.invite_url">
+              <template v-if="safeHttpUrl(ch.invite_url)">
                 <span class="ab-channel-url mono truncate" :title="ch.invite_url">{{ ch.invite_url }}</span>
                 <div class="ab-channel-actions">
-                  <a :href="ch.invite_url" target="_blank" rel="noopener noreferrer"
+                  <a :href="safeHttpUrl(ch.invite_url)" target="_blank" rel="noopener noreferrer"
                      class="btn btn-primary btn-sm">
                     <ExternalLink :size="13" aria-hidden="true" />
                     <span>{{ t('admin.about.channelOpen') }}</span>
@@ -333,7 +338,7 @@ const bandFacts = computed(() => {
               <span>{{ updateChecking ? t('admin.about.connecting') : t('admin.about.checkUpdate') }}</span>
             </button>
 
-            <a v-if="status?.notes_url" :href="status.notes_url" class="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
+            <a v-if="safeHttpUrl(status?.notes_url)" :href="safeHttpUrl(status?.notes_url)" class="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
               <ExternalLink :size="14" aria-hidden="true" />
               <span>{{ t('admin.about.releaseNotes') }}</span>
               <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
@@ -347,7 +352,7 @@ const bandFacts = computed(() => {
 
           <div v-if="updateError || confirmedGuide || status?.current_withdrawn" :role="updateError ? 'alert' : 'status'" aria-live="polite" class="ab-actions">
             <template v-if="updateError"><span class="text-sm text-[var(--warn)]">{{ updateError }}</span></template>
-            <a v-else-if="confirmedGuide || status?.guide_url" :href="confirmedGuide || status?.guide_url" class="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
+            <a v-else-if="safeHttpUrl(confirmedGuide || status?.guide_url)" :href="safeHttpUrl(confirmedGuide || status?.guide_url)" class="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">
               <ExternalLink :size="14" aria-hidden="true" />
               <span>{{ t('admin.about.hostGuide') }}</span>
               <span class="sr-only">{{ t('common.opensInNewTab') }}</span>

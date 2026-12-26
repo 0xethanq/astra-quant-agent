@@ -266,7 +266,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                          or tracker.get("scenario_exit_pending") == "入场结构失效")
         range_exit = fixed_range_exit(tracker)
         if (_ch_4h or range_exit) and not (verified_risk and action in {"CLOSE_MARKET", "REDUCE_PARTIAL", "UPDATE_SL"}):
-            _emg_conf = float(trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE") or 88.0)
+            _emg_conf = float(trading_parameter("ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE") or 92.0)
             if not (action == "CLOSE_MARKET" and confidence >= _emg_conf):
                 if range_exit:
                     executed_actions.append(f"[{name}] 箱体回归按入场目标管理，跳过 AI {action} 持仓指令")
@@ -443,9 +443,35 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             _exec_pos_side = str(position.get("posSide") or pos_side).lower()
             if _exec_pos_side not in ("long", "short", "net"):
                 _exec_pos_side = pos_side
-            import uuid as _uuid
-            reduce_cid = f"RP{_uuid.uuid4().hex[:16]}"
+            tr_key = f"{inst_id}_{pos_side}"
+            tr_cur = trackers.get(tr_key)
+            if not isinstance(tr_cur, dict):
+                tr_cur = tracker
+                trackers[tr_key] = tr_cur
+            _pending_red = tr_cur.get("pending_reduce")
+            if isinstance(_pending_red, dict) and _pending_red.get("cl_ord_id"):
+                _prev_cid = str(_pending_red.get("cl_ord_id") or "")
+                _prev_oid = str(_pending_red.get("ord_id") or "")
+                if callable(getattr(okx_rest, "order_details", None)):
+                    try:
+                        _probe = okx_rest.order_details(inst_id, _prev_oid or None, cl_ord_id=_prev_cid)
+                        if isinstance(_probe, dict) and safe_float(_probe.get("accFillSz") or _probe.get("filledSize"), 0.0) > 0:
+                            tr_cur.pop("pending_reduce", None)
+                            executed_actions.append(f"[{name}] 检测到上轮部分减仓已成交(clOrdId={_prev_cid})，跳过重复减仓")
+                            return
+                    except Exception as _pr_exc:
+                        _logger.debug("REDUCE_PARTIAL pending probe skipped for %s/%s: %s", inst_id, _prev_cid, _pr_exc)
+                if time.time() - float(_pending_red.get("ts") or 0.0) < 120.0:
+                    executed_actions.append(f"[{name}] 上轮部分减仓状态未决(clOrdId={_prev_cid})，暂不重复减仓")
+                    return
+                tr_cur.pop("pending_reduce", None)
+
+            import hashlib as _hashlib
+            _red_seed = f"{inst_id}|{pos_side}|{int(tr_cur.get('reduced_count') or 0)}|{round(pos_sz, 8)}|{round(reduce_sz, 8)}"
+            _red_digest = _hashlib.sha256(_red_seed.encode("utf-8")).hexdigest()[:16]
+            reduce_cid = f"t-rp{_red_digest}" if pos_venue == "gate" else f"RP{_red_digest}"
             _exec_mgn_mode = str(position.get("mgnMode") or "cross")
+            tr_cur["pending_reduce"] = {"cl_ord_id": reduce_cid, "requested_sz": reduce_sz, "ts": time.time()}
             try:
                 red_resp = okx_rest.place_order(
                     inst_id,
@@ -468,17 +494,22 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     reduce_only=True,
                 )
             except Exception as red_exc:
+                # 保留 pending_reduce 以便下轮先探单再决定是否重试，防止超时后重复减仓
                 executed_actions.append(f"[{name}] AI部分减仓失败，仓位保持不变: {red_exc}")
                 return
             _red_rows = [red_resp] if isinstance(red_resp, dict) else (red_resp if isinstance(red_resp, list) else [])
             _red_ord_id = ""
+            _confirmed_fill_sz = 0.0
             for _rr in _red_rows:
                 if isinstance(_rr, dict):
                     _sc = _rr.get("sCode")
                     if _sc not in (None, "", "0", 0):
+                        tr_cur.pop("pending_reduce", None)
                         executed_actions.append(f"[{name}] AI部分减仓被拒(sCode={_sc})，仓位保持不变")
                         return
                     _red_ord_id = str(_rr.get("ordId") or _rr.get("orderId") or "")
+                    if _red_ord_id and isinstance(tr_cur.get("pending_reduce"), dict):
+                        tr_cur["pending_reduce"]["ord_id"] = _red_ord_id
                     _af = safe_float(_rr.get("accFillSz") or _rr.get("filledSize"), 0.0)
                     if _af <= 0 and _red_ord_id and callable(getattr(okx_rest, "order_details", None)):
                         try:
@@ -488,14 +519,11 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                         except Exception as _od_exc:
                             _logger.debug("REDUCE_PARTIAL order_details skipped for %s/%s: %s", inst_id, _red_ord_id, _od_exc)
                     if _af > 0:
+                        _confirmed_fill_sz = _af
                         reduce_sz = _af
                         remaining_sz = round(max(0.0, pos_sz - reduce_sz), 8)
                     break
-            tr_key = f"{inst_id}_{pos_side}"
-            tr_cur = trackers.get(tr_key)
-            if not isinstance(tr_cur, dict):
-                tr_cur = tracker
-                trackers[tr_key] = tr_cur
+            tr_cur.pop("pending_reduce", None)
             tr_cur["reduced_count"] = int(tr_cur.get("reduced_count") or 0) + 1
             tr_cur["last_reduce_at"] = timestamp_full
             tr_cur["entry_sz"] = remaining_sz
@@ -508,10 +536,15 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 _sl_val = float(tr_cur.get("trailingStopPx") or tr_cur.get("initialStopPx") or 0.0)
                 if _sl_val > 0:
                     try:
-                        # If existing non-closePosition algo legs exceed remaining_sz, replace cleanly before coverage verify.
-                        if hasattr(okx_rest, "pending_algo_orders") and hasattr(okx_rest, "place_algo_oco"):
+                        # 仅当实盘已确认成交量（或无 order_details 且为纯 mock 响应）时才缩减并撤掉旧全仓保护单，防止未成交时裸仓
+                        _can_shrink_oco = _confirmed_fill_sz > 0 or not callable(getattr(okx_rest, "order_details", None))
+                        if _can_shrink_oco and hasattr(okx_rest, "pending_algo_orders") and hasattr(okx_rest, "place_algo_oco"):
+                            try:
+                                _raw_algos = okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco") or []
+                            except TypeError:
+                                _raw_algos = okx_rest.pending_algo_orders(inst_id) or []
                             _old_algos = [
-                                o for o in (okx_rest.pending_algo_orders(inst_id) or [])
+                                o for o in _raw_algos
                                 if isinstance(o, dict)
                                 and str(o.get("posSide", "net")).lower() in {pos_side, "net"}
                                 and o.get("algoId")
@@ -535,7 +568,7 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                         ensure_cloud_position_protection(
                             inst_id,
                             pos_side,
-                            remaining_sz,
+                            remaining_sz if _can_shrink_oco else pos_sz,
                             _tp_val,
                             _sl_val,
                             split_enabled=False,

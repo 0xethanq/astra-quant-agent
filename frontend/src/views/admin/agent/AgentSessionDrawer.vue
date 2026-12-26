@@ -234,6 +234,7 @@ function isRunning(sess: any): boolean {
   padding: var(--sp-3) var(--ds-space-3);
   min-height: 44px;
   border-bottom: 1px solid var(--ds-color-border-subtle);
+  flex-shrink: 0;
 }
 .ag-sess-title {
   font-size: var(--text-xs);
@@ -251,6 +252,7 @@ function isRunning(sess: any): boolean {
   align-items: center;
   padding: var(--sp-3) var(--ds-space-3);
   border-bottom: 1px solid var(--ds-color-border-subtle);
+  flex-shrink: 0;
 }
 .ag-sess-search-icon {
   position: absolute;
@@ -276,6 +278,7 @@ function isRunning(sess: any): boolean {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-3);
   display: flex;
   flex-direction: column;
@@ -370,11 +373,15 @@ function isRunning(sess: any): boolean {
 @media (max-width: 1120px) {
   .ag-sess-rail {
     width: 100%;
-    flex: none;
-    height: auto;
-    max-height: 260px;
-    border-right: 0;
-    border-bottom: 1px solid var(--ds-color-border-subtle);
+    flex: 1;
+    height: 100%;
+    border-right: 1px solid var(--ds-color-border-default);
+  }
+  .ag-sess-head {
+    padding-top: max(var(--sp-3), env(safe-area-inset-top));
+  }
+  .ag-sess-list {
+    padding-bottom: max(var(--ds-space-4), env(safe-area-inset-bottom));
   }
 }
 </style>

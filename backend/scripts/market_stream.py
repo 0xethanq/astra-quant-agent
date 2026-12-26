@@ -274,24 +274,27 @@ def parse_frame(venue: str, raw: Any, *, now_ms: Optional[int] = None) -> Dict[s
 
 
 _CT_VAL_CACHE: Dict[str, float] = {}
+_CT_VAL_CACHE_SIG: Optional[float] = None
 
 
 def _ws_ct_val(venue: Any, sym: str) -> float:
-    v = str(venue or "").lower()
-    if v not in ("okx", "gate") or not sym:
+    global _CT_VAL_CACHE_SIG
+    if str(venue or "").lower() not in ("okx", "gate") or not sym:
         return 1.0
-    if not _CT_VAL_CACHE:
-        try:
-            from scripts.instrument_pool import load_instruments
+    try:
+        from scripts.instrument_pool import POOL_FILE, load_instruments
+        sig = POOL_FILE.stat().st_mtime if POOL_FILE.exists() else None
+        if not _CT_VAL_CACHE or sig != _CT_VAL_CACHE_SIG:
+            fresh: Dict[str, float] = {}
             for it in load_instruments() or ():
                 if isinstance(it, dict) and it.get("instId"):
-                    cv = float(it.get("ctVal") or 1.0)
-                    iid = str(it["instId"]).upper()
-                    _CT_VAL_CACHE[iid] = cv
-                    _CT_VAL_CACHE[venue_symbol("okx", iid).upper()] = cv
-                    _CT_VAL_CACHE[venue_symbol("gate", iid).upper()] = cv
-        except Exception:
-            return 1.0
+                    cv, iid = float(it.get("ctVal") or 1.0), str(it["instId"]).upper()
+                    fresh[iid] = fresh[venue_symbol("okx", iid).upper()] = fresh[venue_symbol("gate", iid).upper()] = cv
+            _CT_VAL_CACHE.clear()
+            _CT_VAL_CACHE.update(fresh)
+            _CT_VAL_CACHE_SIG = sig
+    except Exception:
+        return 1.0
     return float(_CT_VAL_CACHE.get(sym.upper()) or 1.0)
 
 
@@ -662,7 +665,6 @@ def run_stream_sidecar(
     buffer = TickBuffer()
     reconnects = 0
     backoff = 1.0
-    last_snap: Dict[str, Any] = {}
 
     while True:
         if stop_event is not None and stop_event.is_set():
@@ -681,46 +683,62 @@ def run_stream_sidecar(
                 for sym in sub_symbols:
                     for pl in subscribe_payloads(v, sym, channels=channels):
                         ws.send(json.dumps(pl))
+                def _flush(cur_ms: int) -> Dict[str, Any]:
+                    snap = {**health.snapshot(now_ms=cur_ms), "buffers": buffer.sizes(),
+                            "alerts": evaluate_stream_alerts(buffer, now_ms=cur_ms), "latest_prices": buffer.latest_prices()}
+                    if snapshot_path:
+                        write_snapshot(snapshot_path, snap)
+                    return snap
                 last_flush = 0.0
+                last_rx_mono = last_ping_mono = time.monotonic()
+                stale_break_s = max(30.0, float(recv_timeout_s) * 3.0)
+                ping_after_s = max(10.0, stale_break_s * 0.5)
                 while stop_event is None or not stop_event.is_set():
                     if symbols is None and _pool_sig() != pool_mtime:
                         break
                     try:
                         raw = ws.recv(timeout=recv_timeout_s)
                     except TimeoutError as exc:
+                        now_mono = time.monotonic()
+                        idle_s = now_mono - last_rx_mono
+                        if idle_s >= stale_break_s:
+                            health.note_error(v, f"ws_idle_timeout:{idle_s:.1f}s", now_ms=now())
+                            break
+                        if idle_s >= ping_after_s and (now_mono - last_ping_mono) >= ping_after_s:
+                            try:
+                                if v == "okx": ws.send("ping")
+                                elif v == "gate": ws.send(json.dumps({"time": int(time.time()), "channel": "futures.ping"}))
+                                last_ping_mono = now_mono
+                            except Exception:
+                                break
+                        if snapshot_path and (now_mono - last_flush) >= flush_interval_s:
+                            _flush(now())
+                            last_flush = now_mono
                         _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
                         continue
                     except Exception:
                         break
+                    last_rx_mono = time.monotonic()
                     cur_ms = now()
                     parsed = parse_frame(v, raw, now_ms=cur_ms)
                     for tick in parsed["ticks"]:
                         buffer.put(tick)
                     health.note_frame(v, ticks=len(parsed["ticks"]), error=parsed["error"], now_ms=cur_ms)
                     if snapshot_path and (time.monotonic() - last_flush) >= flush_interval_s:
-                        last_snap = health.snapshot(now_ms=cur_ms)
-                        last_snap["buffers"] = buffer.sizes()
-                        last_snap["alerts"] = evaluate_stream_alerts(buffer, now_ms=cur_ms)
-                        last_snap["latest_prices"] = buffer.latest_prices()
-                        write_snapshot(snapshot_path, last_snap)
+                        _flush(cur_ms)
                         last_flush = time.monotonic()
         except Exception as exc:
             health.note_error(v, f"{type(exc).__name__}: {exc}", now_ms=now())
         reconnects += 1
         health.note_reconnect(v)
-        if max_reconnects is not None and reconnects > int(max_reconnects):
-            break
-        if stop_event is not None and stop_event.wait(min(30.0, backoff)):
-            break
-        elif stop_event is None:
-            time.sleep(min(30.0, backoff))
+        if max_reconnects is not None and reconnects > int(max_reconnects): break
+        if stop_event is not None and stop_event.wait(min(30.0, backoff)): break
+        if stop_event is None: time.sleep(min(30.0, backoff))
         backoff = min(30.0, backoff * 2.0)
 
     final_ms = now()
-    final_snap = health.snapshot(now_ms=final_ms)
-    final_snap["buffers"] = buffer.sizes()
-    final_snap["alerts"] = evaluate_stream_alerts(buffer, now_ms=final_ms)
-    final_snap["latest_prices"] = buffer.latest_prices()
+    final_snap = {**health.snapshot(now_ms=final_ms), "buffers": buffer.sizes(),
+                  "alerts": evaluate_stream_alerts(buffer, now_ms=final_ms), "latest_prices": buffer.latest_prices()}
     if snapshot_path:
         final_snap["written"] = write_snapshot(snapshot_path, final_snap)
     return final_snap
@@ -737,40 +755,29 @@ def _default_stream_health_path() -> str:
 def read_fresh_stream_prices(max_age_s: float = 30.0, path: Optional[str] = None, *, now_ms: Optional[int] = None) -> Dict[str, Dict[str, Any]]:
     """安全只读获取 WS 旁车最新价格表；缺失/陈旧/损坏静默返回空字典以回退 REST。"""
     snap = load_snapshot(path or _default_stream_health_path())
-    if not isinstance(snap, dict):
-        return {}
     cur_ms = int(now_ms if now_ms is not None else _now_ms())
-    written_ms = _num(snap.get("written_at_ms"))
-    if written_ms is None or ((cur_ms - written_ms) / 1000.0) > max(0.0, float(max_age_s)):
+    written_ms = _num(snap.get("written_at_ms")) if isinstance(snap, dict) else None
+    raw_prices = snap.get("latest_prices") if isinstance(snap, dict) else None
+    if written_ms is None or ((cur_ms - written_ms) / 1000.0) > max(0.0, float(max_age_s)) or not isinstance(raw_prices, dict):
         return {}
-    raw_prices = snap.get("latest_prices")
-    if not isinstance(raw_prices, dict):
-        return {}
-    return {
-        str(sym): dict(info)
-        for sym, info in raw_prices.items()
-        if isinstance(info, dict) and (_num(info.get("last")) or 0.0) > 0
-        and _num(info.get("ts_ms")) is not None
-        and ((cur_ms - float(_num(info.get("ts_ms")) or 0.0)) / 1000.0) <= max(0.0, float(max_age_s))
-    }
+    return {str(sym): dict(info) for sym, info in raw_prices.items()
+            if isinstance(info, dict) and (_num(info.get("last")) or 0.0) > 0
+            and _num(info.get("ts_ms")) is not None
+            and ((cur_ms - float(_num(info.get("ts_ms")) or 0.0)) / 1000.0) <= max(0.0, float(max_age_s))}
 
 
 def read_fresh_stream_alerts(max_age_s: float = 180.0, path: Optional[str] = None, *, now_ms: Optional[int] = None) -> List[Dict[str, Any]]:
     """安全只读获取 WS 旁车新鲜黑天鹅告警；缺失/陈旧/损坏静默返回空列表。"""
     snap = load_snapshot(path or _default_stream_health_path())
-    if not isinstance(snap, dict):
-        return []
+    if not isinstance(snap, dict): return []
     cur_ms = int(now_ms if now_ms is not None else _now_ms())
-    return [
-        dict(al) for al in (snap.get("alerts") or [])
-        if isinstance(al, dict) and _num(al.get("ts_ms")) is not None
-        and 0.0 <= ((cur_ms - float(_num(al.get("ts_ms")) or 0.0)) / 1000.0) <= max(0.0, float(max_age_s))
-    ]
+    return [dict(al) for al in (snap.get("alerts") or [])
+            if isinstance(al, dict) and _num(al.get("ts_ms")) is not None
+            and 0.0 <= ((cur_ms - float(_num(al.get("ts_ms")) or 0.0)) / 1000.0) <= max(0.0, float(max_age_s))]
 
 
 def _main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="ASTRA 公共行情流只读探测（不常驻、不下单）")
+    parser = argparse.ArgumentParser(description="ASTRA 公共行情流只读探测（不常驻、不下单）")
     parser.add_argument("--probe", action="store_true", help="连接 OKX 公共流收若干秒")
     parser.add_argument("--seconds", type=float, default=10.0)
     parser.add_argument("--symbol", default="BTC-USDT-SWAP")
@@ -781,10 +788,8 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         parser.print_help()
         return 0
     from astra_backend.logging_setup import get_stdout_logger
-
     snap = probe(venues=[v.strip() for v in args.venues.split(",") if v.strip()],
-                 symbol=args.symbol, seconds=args.seconds,
-                 snapshot_path=args.snapshot or None)
+                 symbol=args.symbol, seconds=args.seconds, snapshot_path=args.snapshot or None)
     get_stdout_logger(__name__).info("%s", json.dumps(snap, ensure_ascii=False, indent=2))
     return 0
 

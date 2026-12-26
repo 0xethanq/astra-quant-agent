@@ -202,19 +202,33 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
                     runtime_context,
                 )
                 futures[fut] = key
-            for fut in concurrent.futures.as_completed(futures):
-                key = futures[fut]
-                try:
-                    trader_proposals[key] = fut.result()
-                except Exception as exc:
-                    trader_proposals[key] = {
-                        "proposal_id": f"{key}_prop",
-                        "role_id": key,
-                        "role_name": roles[key].get("name", key),
-                        "status": "error",
-                        "content": f"Proposal exception: {exc}",
-                        "weight": 0.0,
-                    }
+            r1_wait = max(1.0, deadline - time.time() - cio_reserve)
+            try:
+                for fut in concurrent.futures.as_completed(futures, timeout=r1_wait):
+                    key = futures[fut]
+                    try:
+                        trader_proposals[key] = fut.result()
+                    except Exception as exc:
+                        trader_proposals[key] = {
+                            "proposal_id": f"{key}_prop",
+                            "role_id": key,
+                            "role_name": roles[key].get("name", key),
+                            "status": "error",
+                            "content": f"Proposal exception: {exc}",
+                            "weight": 0.0,
+                        }
+            except concurrent.futures.TimeoutError:
+                for fut, key in futures.items():
+                    if key not in trader_proposals:
+                        fut.cancel()
+                        trader_proposals[key] = {
+                            "proposal_id": f"{key}_prop",
+                            "role_id": key,
+                            "role_name": roles[key].get("name", key),
+                            "status": "error",
+                            "content": f"Proposal timeout (exceeded stage budget {r1_wait:.1f}s)",
+                            "weight": 0.0,
+                        }
 
         # Stage 2: Round 2 Cross-Examination Critiques
         rem = deadline - time.time()
@@ -255,18 +269,31 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
                         round2_budget,
                         runtime_context,
                     )] = k
-                for fut in concurrent.futures.as_completed(critique_futures):
-                    k = critique_futures[fut]
-                    try:
-                        trader_critiques[k] = fut.result()
-                    except Exception as exc:
-                        trader_critiques[k] = {
-                            "role_id": k,
-                            "role_name": roles[k].get("name", k),
-                            "status": "error",
-                            "content": f"质询异常: {exc}",
-                            "latency_ms": 0,
-                        }
+                r2_wait = max(1.0, round2_budget + 2.0)
+                try:
+                    for fut in concurrent.futures.as_completed(critique_futures, timeout=r2_wait):
+                        k = critique_futures[fut]
+                        try:
+                            trader_critiques[k] = fut.result()
+                        except Exception as exc:
+                            trader_critiques[k] = {
+                                "role_id": k,
+                                "role_name": roles[k].get("name", k),
+                                "status": "error",
+                                "content": f"质询异常: {exc}",
+                                "latency_ms": 0,
+                            }
+                except concurrent.futures.TimeoutError:
+                    for fut, k in critique_futures.items():
+                        if k not in trader_critiques:
+                            fut.cancel()
+                            trader_critiques[k] = {
+                                "role_id": k,
+                                "role_name": roles[k].get("name", k),
+                                "status": "error",
+                                "content": f"质询超时降级 (>{r2_wait:.1f}s)",
+                                "latency_ms": 0,
+                            }
     elif consensus_mode == "debate":
         # === MODE: Adversarial Debate (Round 1 Proposals -> Dispute Detection -> Round 2 Debate) ===
         rem = deadline - time.time()
@@ -293,19 +320,33 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
                     runtime_context,
                 )
                 futures[fut] = key
-            for fut in concurrent.futures.as_completed(futures):
-                key = futures[fut]
-                try:
-                    trader_proposals[key] = fut.result()
-                except Exception as exc:
-                    trader_proposals[key] = {
-                        "proposal_id": f"{key}_prop",
-                        "role_id": key,
-                        "role_name": roles[key].get("name", key),
-                        "status": "error",
-                        "content": f"Proposal exception: {exc}",
-                        "weight": 0.0,
-                    }
+            r1_wait = max(1.0, deadline - time.time() - cio_reserve)
+            try:
+                for fut in concurrent.futures.as_completed(futures, timeout=r1_wait):
+                    key = futures[fut]
+                    try:
+                        trader_proposals[key] = fut.result()
+                    except Exception as exc:
+                        trader_proposals[key] = {
+                            "proposal_id": f"{key}_prop",
+                            "role_id": key,
+                            "role_name": roles[key].get("name", key),
+                            "status": "error",
+                            "content": f"Proposal exception: {exc}",
+                            "weight": 0.0,
+                        }
+            except concurrent.futures.TimeoutError:
+                for fut, key in futures.items():
+                    if key not in trader_proposals:
+                        fut.cancel()
+                        trader_proposals[key] = {
+                            "proposal_id": f"{key}_prop",
+                            "role_id": key,
+                            "role_name": roles[key].get("name", key),
+                            "status": "error",
+                            "content": f"Proposal timeout (exceeded stage budget {r1_wait:.1f}s)",
+                            "weight": 0.0,
+                        }
 
         # Stage 1.5: Detect Disputed Symbols via Consensus Engine
         from astra_backend.council.consensus import (
@@ -414,19 +455,33 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
                     runtime_context,
                 )
                 futures[fut] = key
-            for fut in concurrent.futures.as_completed(futures):
-                key = futures[fut]
-                try:
-                    trader_proposals[key] = fut.result()
-                except Exception as exc:
-                    trader_proposals[key] = {
-                        "proposal_id": f"{key}_prop",
-                        "role_id": key,
-                        "role_name": roles[key].get("name", key),
-                        "status": "error",
-                        "content": f"Proposal exception: {exc}",
-                        "weight": 0.0,
-                    }
+            r1_wait = max(1.0, deadline - time.time() - cio_reserve)
+            try:
+                for fut in concurrent.futures.as_completed(futures, timeout=r1_wait):
+                    key = futures[fut]
+                    try:
+                        trader_proposals[key] = fut.result()
+                    except Exception as exc:
+                        trader_proposals[key] = {
+                            "proposal_id": f"{key}_prop",
+                            "role_id": key,
+                            "role_name": roles[key].get("name", key),
+                            "status": "error",
+                            "content": f"Proposal exception: {exc}",
+                            "weight": 0.0,
+                        }
+            except concurrent.futures.TimeoutError:
+                for fut, key in futures.items():
+                    if key not in trader_proposals:
+                        fut.cancel()
+                        trader_proposals[key] = {
+                            "proposal_id": f"{key}_prop",
+                            "role_id": key,
+                            "role_name": roles[key].get("name", key),
+                            "status": "error",
+                            "content": f"Proposal timeout (exceeded stage budget {r1_wait:.1f}s)",
+                            "weight": 0.0,
+                        }
 
     docket_content, consensus_data = compile_docket(
         trader_keys=trader_keys, trader_proposals=trader_proposals, roles=roles,

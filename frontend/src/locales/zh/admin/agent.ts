@@ -146,6 +146,7 @@ export const zhAdminAgent = {
   proposalRollbackFailed: '回滚提案失败：{msg}',
   historyDrawerAria: '历史对话',
   closeHistoryDrawer: '关闭历史对话',
+  closeSummaryDrawer: '关闭策略摘要',
   engineLiveBadge: '策略运行中',
   enginePausedBadge: '已暂停开仓',
   toolsSummaryLabel: '已调用 {count} 项工具',

@@ -108,6 +108,22 @@ def select_columns(table: str, columns: Sequence[str], allowed_columns: frozense
     return ", ".join(clean_cols)
 
 
+def _split_sql_statements(sql: str) -> list[str]:
+    """Split a migration script into individual SQL statements using sqlite3.complete_statement."""
+    statements: list[str] = []
+    buf: list[str] = []
+    for line in str(sql or "").splitlines(keepends=True):
+        buf.append(line)
+        candidate = "".join(buf).strip()
+        if candidate and sqlite3.complete_statement(candidate):
+            statements.append(candidate)
+            buf.clear()
+    rem = "".join(buf).strip()
+    if rem:
+        statements.append(rem)
+    return statements
+
+
 class SchemaMigrationRunner:
     """Lightweight versioned SQLite migration runner using a `schema_migrations` table."""
 
@@ -141,8 +157,10 @@ class SchemaMigrationRunner:
                             f"expected {existing[version]}, got {checksum}"
                         )
                     continue
+                stmts = _split_sql_statements(sql)
                 with write_transaction(conn):
-                    conn.executescript(sql)
+                    for stmt in stmts:
+                        conn.execute(stmt)
                     conn.execute(
                         "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (?, ?, ?)",
                         (version, checksum, datetime.now(timezone.utc).isoformat()),

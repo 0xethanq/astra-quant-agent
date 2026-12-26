@@ -12,12 +12,17 @@ _logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 from astra_gateway.pidfile import PID_FILE, process_running  # noqa: E402  (唯一定义处：pidfile.py)
-LOCK_FILE = ROOT / "data" / ".astra_gateway.lock"
+try:
+    from astra_backend.data_paths import resolve_data_dir as _resolve_data_dir
+    LOCK_FILE = _resolve_data_dir(ROOT) / ".astra_gateway.lock"
+except Exception:
+    LOCK_FILE = ROOT / "data" / ".astra_gateway.lock"
 LOG_FILE = ROOT / "logs" / "astra_gateway_supervisor.log"
 _REAL_OS_KILL = os.kill
 _stop = threading.Event()
 _thread: threading.Thread | None = None
 _owned_pid = 0
+_owned_proc: subprocess.Popen | None = None
 
 
 def _alive(pid: int) -> bool:
@@ -117,7 +122,10 @@ def _find_live_worker_pid() -> int:
 
 
 def ensure_worker() -> int:
-    global _owned_pid
+    global _owned_pid, _owned_proc
+    if _owned_proc is not None and _owned_proc.poll() is not None:
+        _owned_proc = None
+        _owned_pid = 0
     pid = current_pid()
     if pid: return pid
     if _owned_pid and _is_gateway_worker(_owned_pid):
@@ -137,12 +145,26 @@ def ensure_worker() -> int:
     LOG_FILE.parent.mkdir(parents=True,exist_ok=True)
     with LOG_FILE.open("a",encoding="utf-8") as log:
         process=subprocess.Popen([sys.executable,"-m","astra_gateway.worker"],cwd=ROOT,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT)
+    _owned_proc=process
     _owned_pid=process.pid
     return process.pid
 
 
 def _run() -> None:
-    while not _stop.is_set(): ensure_worker(); _stop.wait(10)
+    backoff = 10.0
+    while not _stop.is_set():
+        try:
+            prev_pid = _owned_pid
+            pid = ensure_worker()
+            # 正常存活（PID 未变）则复位退避；反复崩溃拉起则指数退避防重启风暴
+            if pid and pid == prev_pid:
+                backoff = 10.0
+            elif pid and prev_pid and pid != prev_pid:
+                backoff = min(60.0, backoff * 1.5)
+        except Exception as exc:
+            _logger.warning("Gateway supervisor ensure_worker failed: %s", exc)
+            backoff = min(60.0, backoff * 1.5)
+        _stop.wait(backoff)
 
 
 def start_supervisor() -> None:
@@ -152,17 +174,38 @@ def start_supervisor() -> None:
 
 
 def stop_supervisor() -> None:
-    global _owned_pid
+    global _owned_pid, _owned_proc
     _stop.set()
     pid=_owned_pid
+    proc=_owned_proc
     if pid and _is_gateway_worker(pid):
         try: os.kill(pid,signal.SIGTERM)
         except OSError as exc:
             _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
-        deadline=time.time()+8
-        while _alive(pid) and time.time()<deadline: time.sleep(.1)
+        if proc is not None and proc.pid == pid:
+            try:
+                proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                except OSError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+        else:
+            deadline=time.time()+8
+            while _alive(pid) and time.time()<deadline: time.sleep(.1)
+            if _alive(pid):
+                try: os.kill(pid, signal.SIGKILL)
+                except OSError as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+    elif proc is not None:
+        try:
+            proc.poll()
+        except OSError as exc:
+            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     if pid and not _alive(pid):
         try: PID_FILE.unlink(missing_ok=True)
         except OSError as exc:
             _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
     _owned_pid=0
+    _owned_proc=None

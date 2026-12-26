@@ -16,10 +16,11 @@ Environment=PATH=/opt/astra-quant-trader/backend/.venv/bin:/usr/local/bin:/usr/b
 WorkingDirectory=/opt/astra-quant-trader/backend
 EnvironmentFile=/opt/astra-quant-trader/backend/.env
 Environment=PYTHONPATH=/opt/astra-quant-trader/backend
-ExecStart=/usr/bin/env python3 -m uvicorn astra_backend.app:app --host 0.0.0.0 --port 8080
+ExecStart=/usr/bin/env python3 -m uvicorn astra_backend.app:app --host 127.0.0.1 --port 8080 --no-proxy-headers --timeout-keep-alive 75
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

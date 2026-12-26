@@ -115,9 +115,11 @@ class BinanceEditionAdapterTests(unittest.TestCase):
             if method == "POST" and path == "/fapi/v1/order":
                 tif = (params or {}).get("timeInForce")
                 otype = (params or {}).get("type")
-                if otype == "MARKET" and not (params or {}).get("reduceOnly"):
-                    mode_flag["amount"] = "-0.2" if params["side"] == "SELL" else "0.2"
-                    return {"orderId": "999900001111222233", "status": "FILLED", "executedQty": "0.2"}
+                if otype == "MARKET":
+                    qty_s = str((params or {}).get("quantity") or "0.2")
+                    if not (params or {}).get("reduceOnly"):
+                        mode_flag["amount"] = f"-{qty_s}" if params["side"] == "SELL" else qty_s
+                    return {"orderId": "999900001111222233", "status": "FILLED", "executedQty": qty_s}
                 return {"orderId": "123456", "clientOrderId": (params or {}).get("newClientOrderId", ""), "status": "NEW", "timeInForce": tif}
             if method == "POST" and path == "/fapi/v1/algoOrder":
                 kind = "tp" if (params or {}).get("type") == "TAKE_PROFIT_MARKET" else "sl"

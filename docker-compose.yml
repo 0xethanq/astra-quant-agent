@@ -21,6 +21,13 @@ services:
     image: ${ASTRA_IMAGE:-astraquant:latest}
     container_name: astraquant-backend
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
     command: ["backend"]
     ports:
       - "127.0.0.1:8080:8080"
@@ -83,6 +90,13 @@ services:
     image: ${ASTRA_IMAGE:-astraquant:latest}
     container_name: astraquant-gateway
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
     command: ["gateway"]
     environment:
       # Pass an IANA zone (e.g. Asia/Shanghai or UTC), not a POSIX fixed-offset string like UTC+8 (reversed sign).

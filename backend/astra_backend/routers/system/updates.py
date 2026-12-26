@@ -24,6 +24,16 @@ from astra_backend.version import __version__
 router = APIRouter(tags=["system"])
 
 
+def _scrubbed_git_env() -> dict[str, str]:
+    from astra_backend.config import env_snapshot
+
+    secret_tokens = ("API_KEY", "SECRET", "PASSPHRASE", "PASSWORD", "TOKEN", "WEBHOOK", "PRIVATE_KEY")
+    return {
+        k: v for k, v in env_snapshot().items()
+        if not any(tok in k.upper() for tok in secret_tokens)
+    }
+
+
 def git(command: list[str]) -> str:
     try:
         result = sys_attr("subprocess", subprocess).run(
@@ -32,6 +42,7 @@ def git(command: list[str]) -> str:
             text=True,
             capture_output=True,
             timeout=30,
+            env=_scrubbed_git_env(),
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"git command timed out after {exc.timeout}s") from exc

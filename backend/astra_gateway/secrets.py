@@ -201,12 +201,13 @@ def delete_secrets(keys: list[str] | tuple[str, ...] | set[str]) -> None:
         current = _decrypt_store(strict=True)  # 同上：损坏拒做 RMW
         for key in keys:
             current.pop(str(key), None)
-            pop_env(str(key))
         fernet = _fernet(True)
         assert fernet is not None
         _backup_store_file()
         ciphertext = fernet.encrypt(json.dumps(current, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         _atomic_write(STORE_FILE, ciphertext)
+        for key in keys:
+            pop_env(str(key))
         _cleanup_orphan_temps(STORE_FILE)
 
 
@@ -219,11 +220,12 @@ def inject_into_environment() -> int:
 
 def status() -> dict[str, object]:
     secrets = load_secrets()
+    key_file = _effective_key_file()
     return {
-        "initialized": KEY_FILE.exists() and STORE_FILE.exists(),
+        "initialized": key_file.exists() and STORE_FILE.exists(),
         "count": len(secrets),
         "keys": sorted(secrets),
-        "key_mode": oct(KEY_FILE.stat().st_mode & 0o777) if KEY_FILE.exists() else "",
+        "key_mode": oct(key_file.stat().st_mode & 0o777) if key_file.exists() else "",
         "store_mode": oct(STORE_FILE.stat().st_mode & 0o777) if STORE_FILE.exists() else "",
         "source_priority": "encrypted-store-over-env",
     }

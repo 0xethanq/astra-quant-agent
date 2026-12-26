@@ -96,7 +96,7 @@ def _code(p: Path) -> str:
 
 class ComponentNoLongerDuplicatesTest(unittest.TestCase):
     def test_component_has_no_direct_candle_fetch(self):
-        """⚠️ 本刀的**核心断言**：组件里不得再有内联的蜡烛取数。
+        r"""⚠️ 本刀的**核心断言**：组件里不得再有内联的蜡烛取数。
 
         旧实现两处都是 `await fetch(\`/api/v1/market/...\`)`。
         """

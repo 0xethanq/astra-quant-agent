@@ -19,6 +19,10 @@ def make_client_order_id(
     intent_id: str = "",
 ) -> str:
     """Build deterministic, venue-compliant client order ID for idempotent retries."""
+    if not cycle_id and not intent_id:
+        import time as _time
+        import uuid as _uuid
+        intent_id = f"auto-{int(_time.time() * 1000)}-{_uuid.uuid4().hex[:8]}"
     raw = f"{cycle_id}|{inst_id}|{side}|{intent_id}"
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
     if str(venue or "").strip().lower() == "gate":

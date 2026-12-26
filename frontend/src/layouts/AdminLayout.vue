@@ -91,7 +91,7 @@ function go(path: string) {
 }
 
 const utilityLinks = [
-  { key: 'nav.actions.settings', icon: Settings2, run: () => { settingsOpen.value = true; } },
+  { key: 'nav.actions.settings', icon: Settings2, run: () => { drawerOpen.value = false; settingsOpen.value = true; } },
   { key: 'nav.actions.backToScreen', icon: ArrowLeft, run: () => go('/') },
 ];
 
@@ -287,13 +287,8 @@ watch(() => auth.isAuthenticated, (ok) => {
     </aside>
 
     <!-- ═══ 主工位 ═══ -->
-    <div
-      ref="stageRef"
-      class="wb-stage"
-      :class="{ 'scroll-area is-scrollable': !isImmersiveAgent }"
-      @scroll.passive="syncAdminScroll"
-    >
-      <header class="wb-topbar aq-topbar" :class="{ 'is-scrolled': adminScrolled }">
+    <div class="wb-stage">
+      <header class="wb-topbar aq-topbar" :class="{ 'is-scrolled': adminScrolled || isImmersiveAgent }">
         <button
           type="button"
           class="wb-icon-btn wb-burger"
@@ -307,7 +302,7 @@ watch(() => auth.isAuthenticated, (ok) => {
         </button>
 
         <div v-show="isImmersiveAgent" id="agent-toolbar" class="min-w-0 flex-1" />
-        <h1 v-if="!isImmersiveAgent && currentMeta" class="truncate text-lg font-semibold tracking-tight">{{ t(currentMeta.labelKey) }}</h1>
+        <h1 v-if="!isImmersiveAgent && currentMeta" class="min-w-0 truncate text-lg font-semibold tracking-tight">{{ t(currentMeta.labelKey) }}</h1>
 
         <span v-if="tradingPaused !== null" role="status" class="badge ml-auto shrink-0"
           :class="tradingPaused ? 'badge-warn' : 'badge-up'">
@@ -335,16 +330,23 @@ watch(() => auth.isAuthenticated, (ok) => {
         </div>
       </BaseDialog>
 
-      <main
-        id="main-content"
-        tabindex="-1"
-        class="wb-main outline-none"
-        :class="{ 'is-immersive': isImmersiveAgent }"
+      <div
+        ref="stageRef"
+        class="wb-body"
+        :class="{ 'scroll-area is-scrollable': !isImmersiveAgent }"
+        @scroll.passive="syncAdminScroll"
       >
-        <div class="wb-content">
-          <router-view />
-        </div>
-      </main>
+        <main
+          id="main-content"
+          tabindex="-1"
+          class="wb-main outline-none"
+          :class="{ 'is-immersive': isImmersiveAgent }"
+        >
+          <div class="wb-content">
+            <router-view />
+          </div>
+        </main>
+      </div>
     </div>
 
     <!-- ═══ 移动端抽屉 ═══ -->
@@ -366,7 +368,7 @@ watch(() => auth.isAuthenticated, (ok) => {
         </div>
         <nav class="wb-nav scroll-area">
           <WorkspaceSearch v-slot="{ show }" admin>
-            <button type="button" class="wb-item" :title="t('nav.workspace.search')" @click="show">
+            <button type="button" class="wb-item" :title="t('nav.workspace.search')" @click="drawerOpen = false; show()">
               <Search :size="16" aria-hidden="true" />
               <span>{{ t('nav.workspace.search') }}</span>
             </button>
@@ -384,6 +386,12 @@ watch(() => auth.isAuthenticated, (ok) => {
             >
               <component :is="item.icon" :size="16" class="wb-item-icon" />
               <span class="wb-item-text">{{ t(item.labelKey) }}</span>
+              <span
+                v-if="item.key === 'admin-agent' && pendingProposalsCount > 0"
+                class="wb-pending-badge mono num"
+              >
+                {{ pendingProposalsCount }}
+              </span>
             </button>
           </div>
           <div class="wb-group mt-auto">
@@ -409,9 +417,12 @@ watch(() => auth.isAuthenticated, (ok) => {
 
 <style scoped>
 .wb {
+  position: fixed;
+  inset: 0;
   display: flex;
   --h-topbar: 48px;
   height: 100svh;
+  height: 100dvh;
   width: 100%;
   overflow: hidden;
   background-color: var(--ds-color-bg-page);
@@ -484,6 +495,7 @@ watch(() => auth.isAuthenticated, (ok) => {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-4);
+  overscroll-behavior: contain;
 }
 .wb-group {
   display: flex;
@@ -645,22 +657,31 @@ watch(() => auth.isAuthenticated, (ok) => {
   flex-direction: column;
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
 }
-.wb-stage.is-scrollable {
+.wb-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.wb-body.is-scrollable {
   overflow-y: auto;
 }
 
 .wb-topbar {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: var(--z-header);
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
   min-height: var(--h-topbar);
   flex-wrap: wrap;
-  padding: var(--ds-space-2) var(--ds-space-5);
+  padding: max(var(--ds-space-2), env(safe-area-inset-top)) var(--ds-space-5) var(--ds-space-2);
   flex-shrink: 0;
 }
 #page-actions:empty { display: none; }
@@ -671,9 +692,14 @@ watch(() => auth.isAuthenticated, (ok) => {
 }
 .wb-topbar [role="status"] + #page-actions { margin-left: 0; }
 @media (max-width: 767px) {
-  .wb-topbar { padding-inline: var(--ds-space-3); }
-  #page-actions { flex-basis: 100%; }
-  .wb-topbar:has(#page-actions:not(:empty)) { position: static; }
+  .wb-topbar {
+    flex-wrap: nowrap;
+    padding-inline: var(--ds-space-3);
+  }
+  .wb-burger {
+    width: var(--h-lg);
+    height: var(--h-lg);
+  }
 }
 .wb-burger {
   display: inline-flex;
@@ -753,9 +779,16 @@ watch(() => auth.isAuthenticated, (ok) => {
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-2);
-  height: var(--h-topbar);
-  padding: 0 var(--ds-space-3);
+  min-height: var(--h-topbar);
+  padding: max(var(--ds-space-2), env(safe-area-inset-top)) var(--ds-space-3) var(--ds-space-2);
   border-bottom: 1px solid transparent;
   flex-shrink: 0;
+}
+.wb-drawer .wb-icon-btn {
+  width: var(--h-lg);
+  height: var(--h-lg);
+}
+.wb-drawer .wb-rail-foot {
+  padding-bottom: max(var(--ds-space-3), env(safe-area-inset-bottom));
 }
 </style>

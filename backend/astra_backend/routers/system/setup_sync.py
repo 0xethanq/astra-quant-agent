@@ -20,7 +20,12 @@ def _sync_llm_store_after_config_update(data: dict[str, Any]) -> None:
         dirty = False
         if active_p:
             if "llm_base_url" in data and data["llm_base_url"]:
-                active_p["base_url"] = data["llm_base_url"].rstrip("/")
+                new_base = data["llm_base_url"].rstrip("/")
+                old_base = str(active_p.get("base_url") or "").rstrip("/")
+                active_p["base_url"] = new_base
+                # 安全护栏：更改上游 URL 且未同时提交新密钥时，清空旧密钥防止凭据外泄至新主机
+                if new_base != old_base and not (data.get("llm_api_key")):
+                    active_p["api_key"] = ""
                 dirty = True
             if "llm_api_key" in data and data["llm_api_key"]:
                 active_p["api_key"] = data["llm_api_key"]

@@ -69,7 +69,7 @@ kill_stale() {  # 杀掉卡死但不再应答的旧后端与孤儿 worker
     [ -n "$pid" ] && kill "$pid" 2>/dev/null && log "已终止旧后端 PID=$pid"
     sleep 2
     if [ -n "$pid" ] && [ "$pid" = "$(find_backend_pid)" ]; then
-        kill "$pid" 2>/dev/null
+        kill -9 "$pid" 2>/dev/null && log "已强制 SIGKILL 僵死后端 PID=$pid"
     fi
     if manages_worker; then
         p="$(find_worker_pid)"

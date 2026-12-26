@@ -142,17 +142,28 @@ class UnifiedExecutionClient:
         reduce_only: bool = False,
         client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        import inspect
         fn = _require_callable(self._adapter, "place_order")
-        res = fn(
-            symbol=symbol,
-            side=side,
-            contracts=size,
-            price=price,
-            order_type=order_type,
-            pos_side=pos_side,
-            reduce_only=reduce_only,
-            client_order_id=client_order_id,
-        )
+        params = inspect.signature(fn).parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        kwargs: Dict[str, Any] = {"symbol": symbol, "side": side, "price": price, "reduce_only": reduce_only}
+        if "contracts" in params or has_var_kw:
+            kwargs["contracts"] = size
+        elif "quantity" in params:
+            kwargs["quantity"] = size
+        elif "size" in params:
+            kwargs["size"] = size
+        if "order_type" in params or has_var_kw:
+            kwargs["order_type"] = order_type
+        if "pos_side" in params or has_var_kw:
+            kwargs["pos_side"] = pos_side
+        elif "position_side" in params:
+            kwargs["position_side"] = pos_side
+        if "client_order_id" in params or has_var_kw:
+            kwargs["client_order_id"] = client_order_id
+        elif "text" in params and client_order_id:
+            kwargs["text"] = client_order_id
+        res = fn(**kwargs)
         return res if isinstance(res, dict) else {"result": res}
 
     def amend_order(
@@ -163,8 +174,14 @@ class UnifiedExecutionClient:
         new_price: Optional[float] = None,
         new_size: Optional[float] = None,
     ) -> Dict[str, Any]:
+        import inspect
         fn = _require_callable(self._adapter, "amend_order")
-        res = fn(symbol, order_id, price=new_price, size=new_size)
+        params = inspect.signature(fn).parameters
+        pos_names = [n for n, p in params.items() if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+        if pos_names and pos_names[0] == "order_id":
+            res = fn(order_id, price=new_price, size=new_size)
+        else:
+            res = fn(symbol, order_id, price=new_price, size=new_size)
         return res if isinstance(res, dict) else {"result": res}
 
     def cancel_order(self, symbol: str, order_id: str) -> Dict[str, Any]:
@@ -179,9 +196,14 @@ class UnifiedExecutionClient:
         order_id: Optional[str] = None,
         client_order_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
+        import inspect
         fn = _require_callable(self._adapter, "order_details", "fetch_order")
         if fn.__name__ == "fetch_order":
-            res = fn(order_id or client_order_id)
+            params = inspect.signature(fn).parameters
+            if "symbol" in params:
+                res = fn(symbol, order_id or client_order_id)
+            else:
+                res = fn(order_id or client_order_id)
         else:
             res = fn(symbol, ord_id=order_id, cl_ord_id=client_order_id)
         return res if isinstance(res, dict) else None
@@ -215,14 +237,19 @@ class UnifiedExecutionClient:
         stop_loss_price: Optional[float] = None,
         take_profit_price: Optional[float] = None,
     ) -> Dict[str, Any]:
+        import inspect
         fn = _require_callable(self._adapter, "place_oco", "attach_protective_orders")
-        res = fn(
-            symbol,
-            pos_side,
-            size,
-            stop_loss_price=stop_loss_price,
-            take_profit_price=take_profit_price,
-        )
+        params = inspect.signature(fn).parameters
+        if "sl_px" in params or "tp_px" in params:
+            res = fn(symbol, pos_side, tp_px=take_profit_price, sl_px=stop_loss_price)
+        else:
+            res = fn(
+                symbol,
+                pos_side,
+                size,
+                stop_loss_price=stop_loss_price,
+                take_profit_price=take_profit_price,
+            )
         return res if isinstance(res, dict) else {"result": res}
 
     def amend_sl(
@@ -233,8 +260,13 @@ class UnifiedExecutionClient:
         *,
         pos_side: Optional[str] = None,
     ) -> Dict[str, Any]:
+        import inspect
         fn = _require_callable(self._adapter, "amend_sl", "amend_price_order")
-        res = fn(symbol, algo_id, new_stop_price)
+        params = inspect.signature(fn).parameters
+        if fn.__name__ == "amend_price_order" and "trigger_price" in params:
+            res = fn(algo_id, trigger_price=new_stop_price)
+        else:
+            res = fn(symbol, algo_id, new_stop_price)
         return res if isinstance(res, dict) else {"result": res}
 
     def cancel_algo(self, symbol: str, algo_id: str) -> Dict[str, Any]:

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Loader2, Save, ShieldCheck, Sparkles } from 'lucide-vue-next';
 import ConfidenceTierPreview from './ConfidenceTierPreview.vue';
 import BaseSegmented from '../../../components/base/BaseSegmented.vue';
@@ -127,9 +127,17 @@ function schedulePreview() {
   previewError.value = '';
   previewing.value = true;
   previewTimer = setTimeout(() => {
+    previewTimer = null;
     void runPreview(sequence);
   }, 260);
 }
+
+onBeforeUnmount(() => {
+  if (previewTimer) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+  }
+});
 
 async function runPreview(sequence: number) {
   try {

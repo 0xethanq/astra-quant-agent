@@ -70,9 +70,14 @@ def _record_health(venue: str, endpoint: str, ok: bool, latency_ms: float, error
     try:
         from scripts import market_data_health as mdh
 
-        rec = getattr(mdh, "record_call", None) or getattr(mdh, "record_fetch", None)
-        if callable(rec):
-            rec(venue=venue, endpoint=endpoint, ok=ok, latency_ms=latency_ms, error=error)
+        kind = f"{venue}:{endpoint}" if venue else endpoint
+        note_call = getattr(mdh, "note_call", None)
+        if callable(note_call):
+            note_call(kind, float(latency_ms) / 1000.0, ok=ok)
+        if not ok and error:
+            note_failure = getattr(mdh, "note_failure", None)
+            if callable(note_failure):
+                note_failure(kind, RuntimeError(error))
     except Exception as exc:
         _logger.debug("Health telemetry record skipped: %s", exc)
 

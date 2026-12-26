@@ -149,10 +149,15 @@ def run_wizard(non_interactive: bool = False) -> None:
     ensure_env_exists()
     updates: dict[str, str] = {}
 
+    from astra_backend.editions import get_edition
+    edition = get_edition()
+    venue_label = edition.display_name
+    venue_prefix = edition.venue.upper()
+
     if non_interactive or not sys.stdin.isatty():
         print(f"{YELLOW}" + _t("检测到非交互式环境或 --non-interactive 标志，正在应用安全推荐基线...",
                                "Non-interactive environment or --non-interactive detected; applying safe defaults...") + f"{RESET}")
-        updates["ASTRA_OKX_ENV"] = "demo"
+        updates[edition.env_var_name] = "demo"
         updates["LLM_BASE_URL"] = "https://api.deepseek.com/v1"
         updates["LLM_MODEL"] = "deepseek-chat"
         updates["LLM_REASONING_EFFORT"] = "high"
@@ -179,39 +184,49 @@ def run_wizard(non_interactive: bool = False) -> None:
         return
 
     # -------------------------------------------------------------
-    # 步骤 1: 交易所环境与凭证 (OKX)
+    # 步骤 1: 交易所环境与凭证 (按当前版本自动适配 OKX / Gate / Binance)
     # -------------------------------------------------------------
-    print(f"{BOLD}" + _t("[1/4] 交易所配置 (OKX)", "[1/4] Exchange setup (OKX)") + f"{RESET}")
+    print(f"{BOLD}" + _t(f"[1/4] 交易所配置 ({venue_label})", f"[1/4] Exchange setup ({venue_label})") + f"{RESET}")
     print(_t("选择交易运行模式:", "Select trading environment:"))
     print(f"  {CYAN}1. " + _t("模拟盘 (Demo)", "Demo") + f"{RESET}")
     print(f"  {CYAN}2. " + _t("实盘 (Live Trading)", "Live Trading") + f"{RESET}")
     mode_choice = input(f"{BOLD}" + _t("请选择 [默认 1]: ", "Select [default 1]: ") + f"{RESET}").strip()
     is_live = mode_choice == "2"
     env_name = "live" if is_live else "demo"
-    updates["ASTRA_OKX_ENV"] = env_name
+    updates[edition.env_var_name] = env_name
     print("-> " + _t("已选定运行环境: ", "Selected environment: ") + f"{GREEN}" + (_t("实盘 (Live)", "Live") if is_live else _t("模拟盘 (Demo)", "Demo")) + f"{RESET}\n")
 
-    prefix = "OKX_LIVE_" if is_live else "OKX_DEMO_"
-    print(f"{DIM}" + _t("请输入 OKX V5 API 密钥（可回车跳过，稍后在 Web 界面配置）：",
-                        "Enter OKX V5 API credentials (press Enter to skip and configure later in the web UI):") + f"{RESET}")
+    prefix = f"{venue_prefix}_LIVE_" if is_live else f"{venue_prefix}_DEMO_"
+    print(f"{DIM}" + _t(f"请输入 {venue_label} API 密钥（可回车跳过，稍后在 Web 界面配置）：",
+                        f"Enter {venue_label} API credentials (press Enter to skip and configure later in the web UI):") + f"{RESET}")
     api_key = input("API Key: ").strip()
     secret_key = getpass.getpass("Secret Key: ").strip() if api_key else ""
-    passphrase = getpass.getpass("Passphrase: ").strip() if api_key else ""
+    passphrase = getpass.getpass("Passphrase: ").strip() if (api_key and edition.requires_passphrase) else ""
 
-    if api_key and secret_key and passphrase:
+    creds_complete = bool(api_key and secret_key and (passphrase or not edition.requires_passphrase))
+    if creds_complete:
         updates[f"{prefix}API_KEY"] = api_key
         updates[f"{prefix}SECRET_KEY"] = secret_key
-        updates[f"{prefix}PASSPHRASE"] = passphrase
-        print(f"{GREEN}" + _t("✓ 已暂存 OKX 凭证", "✓ OKX credentials staged") + f"{RESET}")
-        test_okx = input(f"{DIM}" + _t("是否立即验证 OKX 接口连通性？[y/N]: ", "Test OKX API connectivity now? [y/N]: ") + f"{RESET}").strip().lower()
-        if test_okx in ("y", "yes"):
-            print(f"{CYAN}" + _t("正在验证 OKX V5 接口...", "Testing OKX V5 API...") + f"{RESET}")
+        if edition.requires_passphrase:
+            updates[f"{prefix}PASSPHRASE"] = passphrase
+        print(f"{GREEN}" + _t(f"✓ 已暂存 {venue_label} 凭证", f"✓ {venue_label} credentials staged") + f"{RESET}")
+        test_venue = input(f"{DIM}" + _t(f"是否立即验证 {venue_label} 接口连通性？[y/N]: ", f"Test {venue_label} API connectivity now? [y/N]: ") + f"{RESET}").strip().lower()
+        if test_venue in ("y", "yes"):
+            print(f"{CYAN}" + _t(f"正在验证 {venue_label} 接口...", f"Testing {venue_label} API...") + f"{RESET}")
             try:
-                import scripts.okx_rest as okx_probe
-                from scripts.okx_runtime import OKXEnvironment
-                probe_env = OKXEnvironment(mode=env_name, api_key=api_key, secret_key=secret_key, passphrase=passphrase, base_url="https://www.okx.com")
-                rows = okx_probe.positions(env=probe_env)
-                print(f"{GREEN}" + _t(f"✓ OKX 鉴权成功！当前持仓数: {len(rows)}", f"✓ OKX authentication succeeded. Open positions: {len(rows)}") + f"{RESET}\n")
+                from astra_backend.exchanges.diagnostics import diagnose_venue_connection
+                diag = diagnose_venue_connection(
+                    venue=edition.venue,
+                    environment=env_name,
+                    api_key=api_key,
+                    secret_key=secret_key,
+                    passphrase=passphrase,
+                    timeout=8.0,
+                )
+                if diag.get("ok"):
+                    print(f"{GREEN}" + _t(f"✓ {venue_label} 鉴权成功！(延迟 {diag.get('latency_ms', '--')}ms)", f"✓ {venue_label} authentication succeeded ({diag.get('latency_ms', '--')}ms)") + f"{RESET}\n")
+                else:
+                    raise RuntimeError(str(diag.get("error") or diag.get("detail") or "connection failed"))
             except Exception as exc:
                 print(f"{YELLOW}" + _t(f"⚠ 探测提示: {exc}", f"⚠ Probe warning: {exc}") + f"{RESET}")
                 print(f"{DIM}" + _t("  (凭证已保存，您仍可在启动后于控制台进一步配置 IP 白名单或排查网络)",
@@ -219,8 +234,8 @@ def run_wizard(non_interactive: bool = False) -> None:
         else:
             print("")
     else:
-        print(f"{YELLOW}" + _t("⚠ 暂未填写完整 OKX 凭证，部署后可在控制台 /admin/security 填入",
-                               "⚠ OKX credentials incomplete; fill them later at /admin/security") + f"{RESET}\n")
+        print(f"{YELLOW}" + _t(f"⚠ 暂未填写完整 {venue_label} 凭证，部署后可在控制台 /admin/security 填入",
+                               f"⚠ {venue_label} credentials incomplete; fill them later at /admin/security") + f"{RESET}\n")
 
     # -------------------------------------------------------------
     # 步骤 2: AI 推理大脑 (LLM)

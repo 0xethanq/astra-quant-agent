@@ -4,6 +4,7 @@ import { ChevronDown, X } from 'lucide-vue-next';
 import { useI18n } from '../../composables/useI18n';
 import { useAuthStore } from '../../stores/auth';
 import { OFFICIAL_REPO } from '../../config/version';
+import { editionState } from '../../config/edition';
 import { trackEvent } from '../../utils/analytics';
 
 const { t } = useI18n();
@@ -36,7 +37,7 @@ function dismiss() {
         <div id="public-links" class="flex-wrap items-center gap-3 md:flex" :class="expanded ? 'flex' : 'hidden'">
           <RouterLink class="btn btn-primary btn-sm" to="/docs#security_okx">{{ t('dash.firstRun.public.deploy') }}</RouterLink>
           <RouterLink class="underline" to="/docs">{{ t('dash.firstRun.public.docs') }}</RouterLink>
-          <a class="underline" :href="OFFICIAL_REPO" target="_blank" rel="noopener noreferrer"
+          <a class="underline" :href="editionState.repo_url || OFFICIAL_REPO" target="_blank" rel="noopener noreferrer"
             @click="trackEvent('external_click', { target: 'github', placement: 'intro' })">GitHub<span class="sr-only">{{ t('common.opensInNewTab') }}</span></a>
         </div>
       </div>

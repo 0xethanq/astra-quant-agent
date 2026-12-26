@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS operational_records(
 CREATE INDEX IF NOT EXISTS operational_recent ON operational_records(scope,kind,stamp DESC);
 """
 _lock = threading.Lock()
+_MIGRATED_PATHS: set[tuple[str, int]] = set()
 
 
 class Records:
@@ -28,8 +29,22 @@ class Records:
         self.scope = scope
         self.path = path or resolve_data_dir() / "operational.db"
         self.path.parent.mkdir(exist_ok=True, parents=True)
+        resolved = str(self.path.resolve())
         with _lock:
+            cache_key = None
+            try:
+                if self.path.exists():
+                    cache_key = (resolved, self.path.stat().st_ino)
+                    if cache_key in _MIGRATED_PATHS:
+                        return
+            except OSError:
+                cache_key = None
             SchemaMigrationRunner(self.path).apply([("001_operations", _SCHEMA)])
+            try:
+                if self.path.exists():
+                    _MIGRATED_PATHS.add((resolved, self.path.stat().st_ino))
+            except OSError:
+                return
 
     @contextmanager
     def transaction(self):

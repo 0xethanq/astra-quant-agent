@@ -160,7 +160,9 @@ async function exportCsv() {
       } else if (k === 'strategy') {
         val = formatStrategy(x);
       }
-      return `"${String(val).replaceAll('"', '""')}"`;
+      const text = String(val);
+      const safeText = /^[=+@\t\r]/.test(text) ? `'${text}` : text;
+      return `"${safeText.replaceAll('"', '""')}"`;
     }).join(','));
   }
   const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });

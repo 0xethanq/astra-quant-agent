@@ -418,8 +418,9 @@ def _update_cache_cycle_unlocked():
         _core_build_inst_leaderboard=_core_build_inst_leaderboard,
         datetime=datetime    )
 
-    # 5. Load Log Lines
-    log_lines = read_text_lines(LOG_FILE, 60)
+    # 5. Load Log Lines (redact credentials/tokens before exposing to public dashboard)
+    from astra_backend.logging_setup import redact_sensitive_text
+    log_lines = [redact_sensitive_text(line) for line in read_text_lines(LOG_FILE, 60)]
 
     # 6. Read Trading State & AI Brain LLM Decisions
     factors_list, state_data = _core_build_factors_list(

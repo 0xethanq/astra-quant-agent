@@ -214,16 +214,23 @@ async function downloadArchive(archiveName: string) {
   downloadingArchive.value = clean
   toast.ok(t('admin.backup.connecting', undefined, { file: clean }))
 
-  const token = auth.token || localStorage.getItem('astra.admin.session.id') || ''
+  const token = auth.token || ''
   const directUrl = `/api/v1/admin/backups/download/${encodeURIComponent(clean)}`
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timer = ac ? setTimeout(() => ac.abort(), 120000) : null
 
   try {
     const resp = await fetch(directUrl, {
+      signal: ac?.signal,
       headers: {
         ...(token ? { 'X-Astra-Session': token } : {})
       }
     })
 
+    if (resp.status === 401 && auth.token) {
+      auth.logout()
+      throw new Error(t('common.sessionExpired'))
+    }
     if (!resp.ok) {
       let errMsg = `HTTP ${resp.status}`
       try {
@@ -249,6 +256,7 @@ async function downloadArchive(archiveName: string) {
   } catch (e: any) {
     toast.err(t('admin.backup.downloadFailed', undefined, { msg: e.message }))
   } finally {
+    if (timer) clearTimeout(timer)
     downloadingArchive.value = ''
   }
 }
@@ -264,17 +272,29 @@ async function onFileSelected(e: Event) {
   const file = target.files?.[0]
   if (!file) return
   busy.value = 'upload'
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timer = ac ? setTimeout(() => ac.abort(), 180000) : null
   try {
     const formData = new FormData()
     formData.append('file', file)
     const resp = await fetch('/api/v1/admin/backups/upload', {
       method: 'POST',
+      signal: ac?.signal,
       headers: {
         ...(auth.token ? { 'X-Astra-Session': auth.token } : {})
       },
       body: formData
     })
-    const res = await resp.json()
+    if (resp.status === 401 && auth.token) {
+      auth.logout()
+      throw new Error(t('common.sessionExpired'))
+    }
+    let res: any = {}
+    try {
+      res = await resp.json()
+    } catch {
+      res = {}
+    }
     if (!resp.ok) {
       throw new Error(res.detail || t('admin.backup.uploadHttp', undefined, { status: resp.status }))
     }
@@ -283,6 +303,7 @@ async function onFileSelected(e: Event) {
   } catch (err: any) {
     toast.err(t('admin.backup.uploadFailed', undefined, { msg: err.message }))
   } finally {
+    if (timer) clearTimeout(timer)
     busy.value = ''
     if (target) target.value = ''
   }

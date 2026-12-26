@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -90,6 +91,7 @@ class AgentStore:
     def __init__(self, path: Optional[Path] = None):
         self._explicit_path = Path(path) if path is not None else None
         self._initialized_paths: set[str] = set()
+        self._init_lock = threading.Lock()
 
     def resolved_path(self) -> Path:
         return self._explicit_path if self._explicit_path is not None else _db_path()
@@ -100,13 +102,15 @@ class AgentStore:
         key = str(db_file.resolve())
         with open_sqlite(db_file, timeout=10.0) as conn:
             if key not in self._initialized_paths or not db_file.exists():
-                conn.executescript(SCHEMA)
-                _ensure_migrations(conn)
-                self._initialized_paths.add(key)
-                try:
-                    os.chmod(db_file, 0o600)
-                except OSError as exc:
-                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+                with self._init_lock:
+                    if key not in self._initialized_paths or not db_file.exists():
+                        conn.executescript(SCHEMA)
+                        _ensure_migrations(conn)
+                        self._initialized_paths.add(key)
+                        try:
+                            os.chmod(db_file, 0o600)
+                        except OSError as exc:
+                            _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
             with conn:
                 yield conn
 
@@ -443,6 +447,32 @@ class AgentStore:
         with self.connect() as conn:
             row = conn.execute("SELECT COUNT(1) AS cnt FROM agent_proposals WHERE status = 'pending'").fetchone()
         return int(row["cnt"]) if row else 0
+
+    def claim_proposal(self, proposal_id: str, actor: str = "") -> Optional[str]:
+        """Atomically claim a pending proposal via BEGIN IMMEDIATE CAS to prevent concurrent double-apply."""
+        from astra_backend.sqlite_kit import write_transaction
+
+        token = f"applying:{uuid.uuid4().hex[:12]}"
+        with self.connect() as conn:
+            with write_transaction(conn):
+                cur = conn.execute(
+                    "UPDATE agent_proposals SET resolved_at = ?, actor = COALESCE(NULLIF(?, ''), actor) "
+                    "WHERE id = ? AND status = 'pending' AND COALESCE(resolved_at, '') = ''",
+                    (token, actor, proposal_id),
+                )
+                return token if cur.rowcount == 1 else None
+
+    def release_proposal_claim(self, proposal_id: str, token: str) -> None:
+        """Release an in-flight proposal claim if pre-mutation validation fails."""
+        from astra_backend.sqlite_kit import write_transaction
+
+        with self.connect() as conn:
+            with write_transaction(conn):
+                conn.execute(
+                    "UPDATE agent_proposals SET resolved_at = '' "
+                    "WHERE id = ? AND status = 'pending' AND resolved_at = ?",
+                    (proposal_id, token),
+                )
 
     def update_proposal(
         self,

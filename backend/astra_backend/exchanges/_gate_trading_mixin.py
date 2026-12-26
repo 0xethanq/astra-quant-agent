@@ -61,14 +61,17 @@ class _GateTradingMixin:
         data = self.signed_request("GET", "/api/v4/futures/usdt/accounts", env=env)
         if not isinstance(data, dict):
             raise GateAPIError("bad_response", "accounts returned unexpected structure")
+        wallet_total = float(data.get("total") or 0)
+        upl = float(data.get("unrealised_pnl") or 0)
         return {
             "venue": "gate",
             "currency": str(data.get("currency") or "USDT"),
-            "equity_usdt": float(data.get("total") or 0),
+            "wallet_usdt": wallet_total,
+            "equity_usdt": wallet_total + upl,
             "available_usdt": float(data.get("available") or 0),
             "position_margin": float(data.get("position_margin") or 0),
             "order_margin": float(data.get("order_margin") or 0),
-            "unrealized_pnl": float(data.get("unrealised_pnl") or 0),
+            "unrealized_pnl": upl,
             "in_dual_mode": bool(data.get("in_dual_mode")),
             "raw": data,
         }
@@ -99,7 +102,7 @@ class _GateTradingMixin:
                 "size_signed": size,
                 "entry_price": float(p.get("entry_price") or 0),
                 "mark_price": float(p.get("mark_price") or 0),
-                "leverage": float(p.get("leverage") or 0),
+                "leverage": float(p.get("leverage") or 0) or float(p.get("cross_leverage_limit") or 0),
                 "margin": float(p.get("margin") or p.get("initial_margin") or 0),
                 "notional": abs(float(p.get("value") or 0)),
                 "margin_mode": str(p.get("margin_mode") or ""),

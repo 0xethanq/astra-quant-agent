@@ -9,6 +9,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=astra
+Group=astra
+Environment=HOME=/home/astra
 WorkingDirectory=/opt/astra-quant-trader/backend
 EnvironmentFile=/opt/astra-quant-trader/backend/.env
 Environment=PYTHONPATH=/opt/astra-quant-trader/backend
@@ -16,6 +19,7 @@ ExecStart=/usr/bin/env python3 -m astra_backend.scheduler
 Restart=always
 RestartSec=15
 NoNewPrivileges=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

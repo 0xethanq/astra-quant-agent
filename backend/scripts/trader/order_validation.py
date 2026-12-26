@@ -6,7 +6,6 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 from astra_backend.config import load_trading_env
-from astra_backend.editions import EDITIONS as _EDITIONS
 from astra_backend.execution.cooldowns import recent_reentry_stops
 from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.math_utils import safe_float
@@ -182,14 +181,14 @@ def resolve_execution_brackets(
 
     try:
         tick = (venue_ctx or {}).get("tick_size")
-        venue_spec = _EDITIONS.get(target_venue)
-        if not tick and venue_spec is not None and not venue_spec.supports_attached_tp_sl:
+        if not tick:
             tick = _brackets.instrument_price_tick(inst_id)
-        if initial_tp_plan is None:
+        if initial_tp_plan is None and isinstance(effective_tp, (int, float)):
             tp_round_up = pos_side == ("short" if is_v2_range else "long")
             effective_tp = _brackets.align_protection_price(effective_tp, tick, is_long=tp_round_up)
-        effective_sl = _brackets.align_protection_price(effective_sl, tick, is_long=pos_side == "long")
-        if tick and effective_px > 0:
+        if isinstance(effective_sl, (int, float)):
+            effective_sl = _brackets.align_protection_price(effective_sl, tick, is_long=pos_side == "long")
+        if tick and isinstance(effective_px, (int, float)) and effective_px > 0:
             effective_px = _brackets.align_protection_price(effective_px, tick, is_long=(pos_side == "short"))
     except (ArithmeticError, ValueError, TypeError) as exc:
         release_signal_reservation(reservation, "保护价格步长异常")
@@ -489,7 +488,7 @@ def validate_pre_submission_gates(
         okx_min = _okx_num("min_sz")
         okx_lot = _okx_num("lot_sz")
         okx_min_notional = _okx_num("min_notional")
-        okx_lev = _okx_num("leverage")
+        okx_lev = want_lever if want_lever > 0 else _okx_num("leverage")
         if okx_m > 0 and okx_ct > 0 and okx_lev > 0 and effective_px > 0:
             okx_step = okx_lot or okx_min or 1.0
             eff_min_sz = okx_min or okx_step

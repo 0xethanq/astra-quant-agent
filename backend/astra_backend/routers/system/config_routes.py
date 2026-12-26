@@ -37,7 +37,7 @@ from astra_backend.routers.system.health import (
 )
 from astra_backend.routers.system.updates import _deployment_details, update_status as _default_update_status
 from astra_backend.schemas import AdminConfigUpdate, SystemSetupRequest
-from astra_backend.settings_store import update_env as _default_update_env
+from astra_backend.settings_store import is_masked, mask_url, remove_env as _default_remove_env, update_env as _default_update_env
 from astra_backend.version import APP_NAME, APP_REPO, __version__
 from astra_gateway import __version__ as GATEWAY_VERSION
 from astra_gateway.pidfile import process_running, read_pid
@@ -270,7 +270,7 @@ def admin_config(
             "llm_base_url": active_settings.llm_base_url,
             "llm_model": active_settings.llm_model,
             "llm_reasoning_effort": active_settings.llm_reasoning_effort,
-            "notification_webhook": active_settings.notification_webhook,
+            "notification_webhook": mask_url(active_settings.notification_webhook),
             "manual_close_enabled": active_settings.manual_close_enabled,
             "order_mode": active_settings.order_mode,
             "scale_out_enabled": bool(t_env["scale_out_enabled"]),
@@ -294,65 +294,94 @@ def update_admin_config(
     data = payload.model_dump(exclude_none=True)
     edition = sys_attr("get_edition", get_edition)()
     sensitive = any(
-        key.startswith("okx_") or key.startswith("venue_") or key in ("manual_close_enabled",)
+        key.startswith("okx_")
+        or key.startswith("venue_")
+        or key in (
+            "manual_close_enabled",
+            "llm_base_url",
+            "llm_api_key",
+            "notification_webhook",
+            "order_mode",
+            "scale_out_enabled",
+            "scale_out_ratio",
+            "scale_out_trigger_atr",
+        )
         for key in data
     )
     if sensitive:
         sys_attr("require_superadmin", _default_require_superadmin)(x_astra_session)
     else:
         sys_attr("require_admin_header", _default_require_admin_header)(x_astra_admin_token, x_astra_session)
-    if "llm_base_url" in data and data["llm_base_url"] and not data["llm_base_url"].startswith(("https://", "http://")):
-        raise http_error(400, "system.invalid_llm_url", locale=loc)
-    if "notification_webhook" in data and data["notification_webhook"] and not data["notification_webhook"].startswith(("https://", "http://")):
-        raise http_error(400, "system.invalid_webhook_url", locale=loc)
+    if "llm_base_url" in data and data["llm_base_url"]:
+        from astra_backend.net_security import validate_llm_url
+        try:
+            validate_llm_url(str(data["llm_base_url"]), resolve_dns=False)
+        except ValueError as exc:
+            raise http_error(400, "system.invalid_llm_url", locale=loc) from exc
+    raw_webhook = data.get("notification_webhook")
+    if "notification_webhook" in data and raw_webhook:
+        if is_masked(str(raw_webhook)):
+            data.pop("notification_webhook", None)
+        elif not str(raw_webhook).startswith(("https://", "http://")):
+            raise http_error(400, "system.invalid_webhook_url", locale=loc)
     active_settings = sys_attr("settings", settings)
     selected_mode = (
         data.get("venue_environment")
         or data.get("okx_environment")
         or ("demo" if data.get("okx_simulated") else "live" if "okx_simulated" in data else None)
     )
+    lock_guard = None
     if selected_mode and selected_mode != active_settings.okx_environment:
         from astra_backend.file_locks import NonBlockingFileLock
         lock_guard = NonBlockingFileLock(sys_attr("DATA_DIR", DATA_DIR) / ".ai_factor_trader.lock")
         if not lock_guard.try_acquire():
             raise http_error(409, "system.trading_cycle_busy", locale=loc, venue=edition.display_name)
-        lock_guard.release()
-    vprefix = edition.venue.upper()
-    secret_values: dict[str, Any] = {
-        f"{vprefix}_LIVE_API_KEY": data.get("venue_live_api_key") or data.get("okx_live_api_key"),
-        f"{vprefix}_LIVE_SECRET_KEY": data.get("venue_live_secret_key") or data.get("okx_live_secret_key"),
-        f"{vprefix}_DEMO_API_KEY": data.get("venue_demo_api_key") or data.get("okx_demo_api_key"),
-        f"{vprefix}_DEMO_SECRET_KEY": data.get("venue_demo_secret_key") or data.get("okx_demo_secret_key"),
-        f"{vprefix}_API_KEY": data.get("okx_api_key"),
-        f"{vprefix}_SECRET_KEY": data.get("okx_secret_key"),
-        "LLM_API_KEY": data.get("llm_api_key"),
-    }
-    if edition.requires_passphrase:
-        secret_values[f"{vprefix}_LIVE_PASSPHRASE"] = data.get("venue_live_passphrase") or data.get("okx_live_passphrase")
-        secret_values[f"{vprefix}_DEMO_PASSPHRASE"] = data.get("venue_demo_passphrase") or data.get("okx_demo_passphrase")
-        secret_values[f"{vprefix}_PASSPHRASE"] = data.get("okx_passphrase")
-    sys_attr("save_secrets", _default_save_secrets)({key: value for key, value in secret_values.items() if value})
-    env_values: dict[str, Any] = {
-        edition.env_var_name: selected_mode,
-        "LLM_BASE_URL": data.get("llm_base_url"),
-        "LLM_MODEL": data.get("llm_model"),
-        "LLM_REASONING_EFFORT": data.get("llm_reasoning_effort"),
-        "ASTRA_NOTIFICATION_WEBHOOK": data.get("notification_webhook"),
-        "ASTRA_MANUAL_CLOSE_ENABLED": "1" if data.get("manual_close_enabled") else "0" if "manual_close_enabled" in data else None,
-        "ASTRA_ORDER_MODE": data.get("order_mode"),
-        "ASTRA_SCALE_OUT_ENABLED": "1" if data.get("scale_out_enabled") else "0" if "scale_out_enabled" in data else None,
-        "ASTRA_SCALE_OUT_RATIO": str(data["scale_out_ratio"]) if data.get("scale_out_ratio") is not None else None,
-        "ASTRA_SCALE_OUT_TRIGGER_ATR": str(data["scale_out_trigger_atr"]) if data.get("scale_out_trigger_atr") is not None else None,
-    }
-    if edition.venue == "okx":
-        env_values["OKX_IS_SIMULATED"] = "1" if selected_mode == "demo" else "0" if selected_mode else None
-    sys_attr("update_env", _default_update_env)(env_values)
-    if data.get("order_mode"):
-        set_env("ASTRA_ORDER_MODE", data["order_mode"])
-        active_settings.order_mode = data["order_mode"]
-    sys_attr("refresh_settings", refresh_settings)()
-    if any(k.startswith("llm_") for k in data):
-        _sync_llm_store_after_config_update(data)
+    try:
+        vprefix = edition.venue.upper()
+        secret_values: dict[str, Any] = {
+            f"{vprefix}_LIVE_API_KEY": data.get("venue_live_api_key") or data.get("okx_live_api_key"),
+            f"{vprefix}_LIVE_SECRET_KEY": data.get("venue_live_secret_key") or data.get("okx_live_secret_key"),
+            f"{vprefix}_DEMO_API_KEY": data.get("venue_demo_api_key") or data.get("okx_demo_api_key"),
+            f"{vprefix}_DEMO_SECRET_KEY": data.get("venue_demo_secret_key") or data.get("okx_demo_secret_key"),
+            f"{vprefix}_API_KEY": data.get("okx_api_key"),
+            f"{vprefix}_SECRET_KEY": data.get("okx_secret_key"),
+            "LLM_API_KEY": data.get("llm_api_key"),
+        }
+        if edition.requires_passphrase:
+            secret_values[f"{vprefix}_LIVE_PASSPHRASE"] = data.get("venue_live_passphrase") or data.get("okx_live_passphrase")
+            secret_values[f"{vprefix}_DEMO_PASSPHRASE"] = data.get("venue_demo_passphrase") or data.get("okx_demo_passphrase")
+            secret_values[f"{vprefix}_PASSPHRASE"] = data.get("okx_passphrase")
+        filtered_secrets = {key: value for key, value in secret_values.items() if value}
+        sys_attr("save_secrets", _default_save_secrets)(filtered_secrets)
+        update_env_fn = sys_attr("update_env", _default_update_env)
+        if filtered_secrets.get("LLM_API_KEY"):
+            if update_env_fn is _default_update_env:
+                _default_remove_env({"LLM_API_KEY"})
+            set_env("LLM_API_KEY", str(filtered_secrets["LLM_API_KEY"]))
+        env_values: dict[str, Any] = {
+            edition.env_var_name: selected_mode,
+            "LLM_BASE_URL": data.get("llm_base_url"),
+            "LLM_MODEL": data.get("llm_model"),
+            "LLM_REASONING_EFFORT": data.get("llm_reasoning_effort"),
+            "ASTRA_NOTIFICATION_WEBHOOK": data.get("notification_webhook"),
+            "ASTRA_MANUAL_CLOSE_ENABLED": "1" if data.get("manual_close_enabled") else "0" if "manual_close_enabled" in data else None,
+            "ASTRA_ORDER_MODE": data.get("order_mode"),
+            "ASTRA_SCALE_OUT_ENABLED": "1" if data.get("scale_out_enabled") else "0" if "scale_out_enabled" in data else None,
+            "ASTRA_SCALE_OUT_RATIO": str(data["scale_out_ratio"]) if data.get("scale_out_ratio") is not None else None,
+            "ASTRA_SCALE_OUT_TRIGGER_ATR": str(data["scale_out_trigger_atr"]) if data.get("scale_out_trigger_atr") is not None else None,
+        }
+        if edition.venue == "okx":
+            env_values["OKX_IS_SIMULATED"] = "1" if selected_mode == "demo" else "0" if selected_mode else None
+        sys_attr("update_env", _default_update_env)(env_values)
+        if data.get("order_mode"):
+            set_env("ASTRA_ORDER_MODE", data["order_mode"])
+            active_settings.order_mode = data["order_mode"]
+        sys_attr("refresh_settings", refresh_settings)()
+        if any(k.startswith("llm_") for k in data):
+            _sync_llm_store_after_config_update(data)
+    finally:
+        if lock_guard is not None:
+            lock_guard.release()
     return admin_config(x_astra_admin_token, accept_language=accept_language)
 
 

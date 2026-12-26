@@ -31,6 +31,8 @@ import { get, post, put, patch, del, streamGet, streamPost, HttpError } from '..
 import { useAuthStore } from '../../stores/auth';
 import { useConfirm } from '../../composables/useConfirm';
 import { useI18n } from '../../composables/useI18n';
+import { useMediaQuery } from '../../composables/useMediaQuery';
+import { useModalFocus } from '../../composables/useModalFocus';
 import { useTimezone } from '../../composables/useTimezone';
 import { useToast } from '../../composables/useToast';
 import { fmtDateTime } from '../../utils/format';
@@ -91,8 +93,25 @@ const { ask } = useConfirm();
 const loading = ref(true);
 const loadError = ref('');
 const summaryLoading = ref(false);
-const showSessionsPanel = ref(readStoredBool(LEFT_PANEL_KEY, typeof window === 'undefined' || window.innerWidth >= 900));
-const showSummaryPanel = ref(readStoredBool(RIGHT_PANEL_KEY, typeof window !== 'undefined' && window.innerWidth >= 1600));
+const isCompactAgent = useMediaQuery('(max-width: 1120px)');
+const showSessionsPanel = ref(
+  isCompactAgent.value ? false : readStoredBool(LEFT_PANEL_KEY, true),
+);
+const showSummaryPanel = ref(
+  isCompactAgent.value
+    ? false
+    : readStoredBool(RIGHT_PANEL_KEY, typeof window !== 'undefined' && window.innerWidth >= 1600),
+);
+const sessionsPanelRef = ref<HTMLElement | null>(null);
+const summaryPanelRef = ref<HTMLElement | null>(null);
+const { sync: syncSessionsFocus, release: releaseSessionsFocus } = useModalFocus(
+  sessionsPanelRef,
+  () => { showSessionsPanel.value = false; },
+);
+const { sync: syncSummaryFocus, release: releaseSummaryFocus } = useModalFocus(
+  summaryPanelRef,
+  () => { showSummaryPanel.value = false; },
+);
 const togglingKey = ref('');
 
 const agentConfig = ref<any>(null);
@@ -176,14 +195,26 @@ const stageStatusLabel = computed(() => {
   return t('admin.agent.stageThinking');
 });
 
-watch(showSessionsPanel, (val) => writeStoredBool(LEFT_PANEL_KEY, val));
-watch(showSummaryPanel, (val) => writeStoredBool(RIGHT_PANEL_KEY, val));
-// On small screens the panels sit above and below the conversation.
-watch([showSessionsPanel, showSummaryPanel], ([sessions, summary], [wasSessions, wasSummary]) => {
-  if (!window.matchMedia('(max-width: 1120px)').matches) return;
-  const id = sessions && !wasSessions ? 'ag-sessions-panel' : summary && !wasSummary ? 'ag-summary-panel' : null;
-  if (id) document.getElementById(id)?.scrollIntoView({ block: 'nearest' });
-}, { flush: 'post' });
+watch(showSessionsPanel, (val) => {
+  if (!isCompactAgent.value) writeStoredBool(LEFT_PANEL_KEY, val);
+  if (val && isCompactAgent.value) showSummaryPanel.value = false;
+});
+watch(showSummaryPanel, (val) => {
+  if (!isCompactAgent.value) writeStoredBool(RIGHT_PANEL_KEY, val);
+  if (val && isCompactAgent.value) showSessionsPanel.value = false;
+});
+watch([showSessionsPanel, isCompactAgent], ([open, compact]) => {
+  syncSessionsFocus(Boolean(open && compact));
+});
+watch([showSummaryPanel, isCompactAgent], ([open, compact]) => {
+  syncSummaryFocus(Boolean(open && compact));
+});
+watch(isCompactAgent, (compact) => {
+  if (compact) {
+    showSessionsPanel.value = false;
+    showSummaryPanel.value = false;
+  }
+});
 watch(slashMatches, () => { slashActiveIdx.value = 0; });
 
 function emitProposalsChanged() {
@@ -247,7 +278,16 @@ function enhanceCodeBlocks() {
   });
 }
 
-watch(messages, enhanceCodeBlocks, { deep: true });
+let codeEnhanceTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleEnhanceCodeBlocks() {
+  if (codeEnhanceTimer) clearTimeout(codeEnhanceTimer);
+  codeEnhanceTimer = setTimeout(() => {
+    codeEnhanceTimer = null;
+    enhanceCodeBlocks();
+  }, 120);
+}
+
+watch(messages, scheduleEnhanceCodeBlocks, { deep: true });
 
 async function copyMessageContent(msg: AgentMessageItem) {
   try {
@@ -491,7 +531,7 @@ async function openSession(sessionId: string) {
   if (!sessionId) return;
   detachLocalStream();
   activeSessionId.value = sessionId;
-  if (typeof window !== 'undefined' && window.innerWidth < 900) {
+  if (isCompactAgent.value) {
     showSessionsPanel.value = false;
   }
   const detail = await get(`/api/v1/admin/agent/sessions/${encodeURIComponent(sessionId)}`);
@@ -515,6 +555,9 @@ async function createSession() {
     messages.value = [];
     proposals.value = [];
     userScrolledUp.value = false;
+    if (isCompactAgent.value) {
+      showSessionsPanel.value = false;
+    }
   }
 }
 
@@ -688,6 +731,9 @@ function stagePrompt(payload: StagedPromptContext) {
     label: String(payload.label || '').trim(),
     prompt: String(payload.prompt || '').trim(),
   };
+  if (isCompactAgent.value) {
+    showSummaryPanel.value = false;
+  }
   composerHighlighted.value = true;
   if (highlightTimer) clearTimeout(highlightTimer);
   highlightTimer = setTimeout(() => { composerHighlighted.value = false; }, 900);
@@ -1001,7 +1047,11 @@ function onComposerKeydown(ev: KeyboardEvent) {
 
 onMounted(bootstrap);
 onBeforeUnmount(() => {
+  releaseSessionsFocus();
+  releaseSummaryFocus();
+  detachLocalStream();
   if (highlightTimer) clearTimeout(highlightTimer);
+  if (codeEnhanceTimer) clearTimeout(codeEnhanceTimer);
 });
 </script>
 
@@ -1069,19 +1119,38 @@ onBeforeUnmount(() => {
     </BaseDialog>
 
     <div class="ag-workspace">
-      <div v-if="showSessionsPanel" id="ag-sessions-panel" class="ag-left-slot">
-        <AgentSessionDrawer
-          :sessions="sessions"
-          :activeSessionId="activeSessionId"
-          :runningIds="runningSessionIds"
-          @close="showSessionsPanel = false"
-          @select="openSession"
-          @create="createSession"
-          @delete="deleteSession"
-          @rename="renameSession"
-          @toggle-pin="togglePinSession"
-          @export="exportSessionMarkdown"
+      <div
+        v-if="showSessionsPanel"
+        class="ag-left-slot"
+        :class="{ 'is-overlay': isCompactAgent }"
+      >
+        <div
+          v-if="isCompactAgent"
+          class="ag-drawer-scrim"
+          @click="showSessionsPanel = false"
         />
+        <div
+          id="ag-sessions-panel"
+          ref="sessionsPanelRef"
+          tabindex="-1"
+          :role="isCompactAgent ? 'dialog' : undefined"
+          :aria-modal="isCompactAgent ? 'true' : undefined"
+          :aria-label="isCompactAgent ? t('admin.agent.historyDrawerAria') : undefined"
+          class="ag-drawer-surface ag-drawer-surface--left"
+        >
+          <AgentSessionDrawer
+            :sessions="sessions"
+            :activeSessionId="activeSessionId"
+            :runningIds="runningSessionIds"
+            @close="showSessionsPanel = false"
+            @select="openSession"
+            @create="createSession"
+            @delete="deleteSession"
+            @rename="renameSession"
+            @toggle-pin="togglePinSession"
+            @export="exportSessionMarkdown"
+          />
+        </div>
       </div>
 
       <section class="ag-main-stage">
@@ -1459,22 +1528,43 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <AgentStrategySidebar
+      <div
         v-if="showSummaryPanel"
-        id="ag-summary-panel"
-        :summary="stateSummary"
-        :inspector="inspectorPayload"
-        :patrol="patrolReport"
-        :runningPatrol="runningPatrol"
-        :loading="summaryLoading"
-        :tradingPaused="isTradingPaused"
-        :togglingKey="togglingKey"
-        :isSuperadmin="auth.isSuperadmin"
-        @refresh="loadStateSummary"
-        @run-patrol="runPatrolNow"
-        @stage="stagePrompt"
-        @toggle="handleQuickToggle"
-      />
+        class="ag-right-slot"
+        :class="{ 'is-overlay': isCompactAgent }"
+      >
+        <div
+          v-if="isCompactAgent"
+          class="ag-drawer-scrim"
+          @click="showSummaryPanel = false"
+        />
+        <div
+          id="ag-summary-panel"
+          ref="summaryPanelRef"
+          tabindex="-1"
+          :role="isCompactAgent ? 'dialog' : undefined"
+          :aria-modal="isCompactAgent ? 'true' : undefined"
+          :aria-label="isCompactAgent ? t('admin.agent.summaryTitle') : undefined"
+          class="ag-drawer-surface ag-drawer-surface--right"
+        >
+          <AgentStrategySidebar
+            :summary="stateSummary"
+            :inspector="inspectorPayload"
+            :patrol="patrolReport"
+            :runningPatrol="runningPatrol"
+            :loading="summaryLoading"
+            :tradingPaused="isTradingPaused"
+            :togglingKey="togglingKey"
+            :isSuperadmin="auth.isSuperadmin"
+            :closable="isCompactAgent"
+            @refresh="loadStateSummary"
+            @run-patrol="runPatrolNow"
+            @stage="stagePrompt"
+            @toggle="handleQuickToggle"
+            @close="showSummaryPanel = false"
+          />
+        </div>
+      </div>
     </div>
 
     <AgentPreferencesModal
@@ -1512,10 +1602,59 @@ onBeforeUnmount(() => {
   overflow: hidden;
   position: relative;
 }
-.ag-left-slot {
+.ag-left-slot,
+.ag-right-slot {
   display: flex;
   min-height: 0;
   flex-shrink: 0;
+}
+.ag-drawer-surface {
+  display: flex;
+  min-height: 0;
+  height: 100%;
+  outline: none;
+}
+.ag-left-slot.is-overlay,
+.ag-right-slot.is-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer);
+  display: flex;
+}
+.ag-right-slot.is-overlay {
+  justify-content: flex-end;
+}
+.ag-drawer-scrim {
+  position: absolute;
+  inset: 0;
+  background-color: var(--overlay-scrim);
+  backdrop-filter: blur(2px);
+}
+.ag-left-slot.is-overlay .ag-drawer-surface,
+.ag-right-slot.is-overlay .ag-drawer-surface {
+  position: relative;
+  z-index: 1;
+  max-width: 92vw;
+  box-shadow: var(--shadow-dialog);
+}
+.ag-left-slot.is-overlay .ag-drawer-surface {
+  width: min(320px, 86vw);
+}
+.ag-right-slot.is-overlay .ag-drawer-surface {
+  width: min(400px, 92vw);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ag-drawer-scrim { animation: astra-fade-in var(--dur-base) var(--ease-out); }
+  .ag-left-slot.is-overlay .ag-drawer-surface--left { animation: ag-drawer-in-left var(--dur-slow) var(--ease-out); }
+  .ag-right-slot.is-overlay .ag-drawer-surface--right { animation: ag-drawer-in-right var(--dur-slow) var(--ease-out); }
+}
+@keyframes ag-drawer-in-left {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+@keyframes ag-drawer-in-right {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
 }
 .ag-main-stage {
   position: relative;
@@ -1549,6 +1688,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--ds-space-4) var(--ds-space-4) var(--ds-space-3);
 }
 .ag-stream-inner {
@@ -2023,20 +2163,30 @@ onBeforeUnmount(() => {
   background: var(--surface-2);
 }
 @media (max-width: 1120px) {
-  .ag-workspace {
-    flex-direction: column;
-    overflow: auto;
-  }
-  .ag-main-stage {
-    flex: 1 0 100%;
-    min-height: 360px;
-  }
   .ag-msg.is-user {
     max-width: 96%;
   }
 }
+@media (max-width: 767px) {
+  .ag-input {
+    font-size: var(--text-md);
+  }
+}
 @media (max-width: 639px) {
   .ag-composer-deck { padding: 0 var(--ds-space-3) max(var(--ds-space-3), env(safe-area-inset-bottom)); }
-  .ag-composer-actions .btn { padding-inline: var(--ds-space-1); }
+  .ag-composer-actions {
+    gap: var(--sp-2);
+  }
+  .ag-composer-actions .btn {
+    min-height: var(--h-md);
+    padding-inline: var(--sp-4);
+  }
+  .ag-composer-actions .btn-icon {
+    min-width: var(--h-md);
+    padding-inline: 0;
+  }
+  .ag-scroll-bottom-btn {
+    bottom: 148px;
+  }
 }
 </style>

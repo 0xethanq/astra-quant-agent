@@ -432,7 +432,15 @@ def cancel_expired_or_drifted_limit_orders(
                 _amended_ok = False
                 try:
                     from astra_backend.config import env_bool, env_int
-                    if env_bool("ASTRA_SMART_AMEND_ENABLED", True) and callable(getattr(okx_rest, "amend_order", None)):
+                    _plan_sl = float(plan.get("stop_loss") or 0.0)
+                    _plan_tp = float(plan.get("take_profit") or 0.0)
+                    if (
+                        env_bool("ASTRA_SMART_AMEND_ENABLED", True)
+                        and callable(getattr(okx_rest, "amend_order", None))
+                        and isinstance(_owned_intent, dict)
+                        and _plan_sl > 0
+                        and _plan_tp > 0
+                    ):
                         from astra_backend.execution.smart_amend import evaluate_smart_amend_candidate
                         from scripts.trader.brackets import instrument_price_tick
 
@@ -444,8 +452,8 @@ def cancel_expired_or_drifted_limit_orders(
                             cur_px=cur_px,
                             bid_px=float(f.get("bid") or f.get("bidPx") or 0.0) or None,
                             ask_px=float(f.get("ask") or f.get("askPx") or 0.0) or None,
-                            stop_loss_px=float(plan.get("stop_loss") or 0.0),
-                            take_profit_px=float(plan.get("take_profit") or 0.0),
+                            stop_loss_px=_plan_sl,
+                            take_profit_px=_plan_tp,
                             atr_val=atr_val,
                             tick_size=tick_sz,
                             reprice_count=reprices_so_far,

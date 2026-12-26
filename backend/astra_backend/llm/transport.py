@@ -9,8 +9,21 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 
 _logger = logging.getLogger(__name__)
+
+_LLM_SECRET_ERR_RE = re.compile(
+    r"(?:Bearer\s+[A-Za-z0-9._\-]{8,}|sk-(?:ant-)?[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z\-_]{16,})",
+    re.IGNORECASE,
+)
+
+
+def _redact_llm_error(text: str, api_key: str = "") -> str:
+    cleaned = str(text or "")
+    if api_key and len(api_key) >= 6:
+        cleaned = cleaned.replace(api_key, "***REDACTED***")
+    return _LLM_SECRET_ERR_RE.sub("***REDACTED***", cleaned)
 import socket
 import time
 import urllib.error
@@ -469,15 +482,18 @@ def _attempt_llm_call(
                 return content, reasoning, usage, latency_ms
             except (urllib.error.URLError, TimeoutError, socket.timeout, ValueError) as fb_exc:
                 fb_code = getattr(fb_exc, "code", 0) or 0
+                safe_fb = _redact_llm_error(str(fb_exc), str(cand.get("api_key") or ""))
+                safe_err_b = _redact_llm_error(err_b or "", str(cand.get("api_key") or ""))
                 if fb_code and not _is_transient_http(fb_code, str(getattr(fb_exc, "msg", "") or fb_exc)):
-                    raise _LLMHardError(f"LLM 网关返回 HTTP {fb_code}（模型 {cand['model']}）：{str(fb_exc)[:280]}") from fb_exc
-                raise _LLMTransientError(f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{(err_b or '')[:280]}") from fb_exc
+                    raise _LLMHardError(f"LLM 网关返回 HTTP {fb_code}（模型 {cand['model']}）：{safe_fb[:280]}") from fb_exc
+                raise _LLMTransientError(f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{safe_err_b[:280]}") from fb_exc
+        safe_err_b = _redact_llm_error(err_b or "", str(cand.get("api_key") or ""))
         if _is_transient_http(exc.code, err_b):
             raise _LLMTransientError(
-                f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{(err_b or '')[:280]}",
+                f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{safe_err_b[:280]}",
                 fail_over_now=(exc.code == 504),  # 504=上游已超时：链上有下一个模型则立即切换
             ) from exc
-        raise _LLMHardError(f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{(err_b or '')[:280]}") from exc
+        raise _LLMHardError(f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{safe_err_b[:280]}") from exc
     except (TimeoutError, socket.timeout) as exc:
         raise _LLMTransientError(
             f"LLM 推演超时（已达到思考上限时间 {effective_timeout:.0f}s）：模型思考链过长未在时限内完成响应，可前往后台 AI 模型设置中调大思考上限时间",

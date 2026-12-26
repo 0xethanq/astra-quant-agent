@@ -51,8 +51,8 @@ def orders_history(
             batch = adapter.fetch_orders_history(**kwargs)
         except TypeError:
             batch = adapter.fetch_orders_history(symbol=sym, limit=per_sym_limit, env=selected)
-        except Exception:
-            if inst_id:
+        except Exception as exc:
+            if inst_id or "-1121" not in str(exc):
                 raise
             continue
         for r in batch:
@@ -89,8 +89,8 @@ def fills(
             continue
         try:
             batch = adapter.fetch_user_trades(symbol=sym, limit=int(limit or 100), env=selected)
-        except Exception:
-            if inst_id:
+        except Exception as exc:
+            if inst_id or "-1121" not in str(exc):
                 raise
             continue
         for r in batch:
@@ -235,8 +235,8 @@ def positions_history(
                 if len(batch) < page_limit or earliest_ts is None or (cursor_end is not None and earliest_ts >= cursor_end):
                     break
                 cursor_end = earliest_ts - 1
-        except Exception:
-            if inst_id:
+        except Exception as exc:
+            if inst_id or "-1121" not in str(exc):
                 raise
             continue
 

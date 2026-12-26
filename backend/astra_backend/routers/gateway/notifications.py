@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import hmac
-import ipaddress
 import logging
 import time
 from typing import Any
@@ -327,19 +326,6 @@ def update_notification_schedule(payload: NotificationScheduleUpdate, x_astra_se
     tz_label = schedule.get("timezone", "UTC")
     audit_record("notifications.schedule", "success", {"actor": actor.get("username", "admin") if isinstance(actor, dict) else "admin", "briefing_times": normalized, "timezone": tz_label})
     return {**schedule, "saved": True, "restart_note": tr("notify.schedule_restart_note", locale=loc)}
-
-
-def _is_internal_client_ip(host: str | None) -> bool:
-    if not host:
-        return False
-    raw = str(host).strip().lower()
-    if raw in {"localhost", "testclient"}:
-        return True
-    try:
-        addr = ipaddress.ip_address(raw)
-        return bool(addr.is_loopback or addr.is_private)
-    except ValueError:
-        return False
 
 
 @router.get("/api/v1/admin/notifications/ops-alerts")

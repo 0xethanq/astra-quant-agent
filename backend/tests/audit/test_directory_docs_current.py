@@ -292,7 +292,7 @@ class ScriptsRootModulesRegisteredTest(unittest.TestCase):
                         "scripts/ 根层有 33 个模块，必须有导航文档")
 
     def test_every_root_module_is_registered(self):
-        """⚠️ 必须**以表格行形态**登记，不能只是正文里被顺口提一句。
+        r"""⚠️ 必须**以表格行形态**登记，不能只是正文里被顺口提一句。
 
         负向验证当场抓到：把 `| \`ai_factor_trader.py\` | 2801 | …` 这一行
         替换掉之后，用例**仍然是绿的** —— 因为该文件名在文档别处

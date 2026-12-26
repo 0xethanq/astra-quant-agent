@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any
 from astra_backend.config import env_snapshot
 from astra_backend.env_loader import parse_dotenv_file
-from astra_backend.net_security import validate_outbound_url, safe_urlopen
+from astra_backend.net_security import resolve_outbound_addresses, safe_urlopen, validate_outbound_url
+_ORIG_VALIDATE_OUTBOUND_URL = validate_outbound_url
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRET_LOADER = None
@@ -43,15 +44,34 @@ def _scrub_url_secret(text: str) -> str:
     return text
 
 
-def _post_json(url: str, payload: dict[str, Any], headers: dict[str, str] | None = None) -> tuple[bool, str, dict[str, Any]]:
+def _validate_and_pin_url(url: str, *, allow_private: bool = False) -> tuple[str, str | None]:
+    if validate_outbound_url is not _ORIG_VALIDATE_OUTBOUND_URL:
+        return validate_outbound_url(url, allow_private=allow_private), None
+    cleaned, addresses = resolve_outbound_addresses(url, allow_private=allow_private)
+    return cleaned, (addresses[0] if addresses else None)
+
+
+def _host_matches(url: str, *suffixes: str) -> bool:
+    host = (urllib.parse.urlparse(url).hostname or "").lower().rstrip(".")
+    return any(host == s or host.endswith(f".{s}") for s in suffixes)
+
+
+def _post_json(
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str] | None = None,
+    *,
+    pinned_ip: str | None = None,
+) -> tuple[bool, str, dict[str, Any]]:
     request_headers = {"Content-Type": "application/json", "User-Agent": "ASTRA-Standalone/6.6.2"}
     request_headers.update(headers or {})
     try:
         # Request 构造必须在 try 内：非法 scheme 抛 ValueError(f"unknown url type: {url}")，
         # 旧写法让它裸穿到 500 traceback，把含 token 的完整 URL 写进 uvicorn.log。
         request = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=request_headers, method="POST")
-        # 通过禁止重定向的 safe_urlopen 发起请求，防止首跳校验后因 3xx 重定向绕过 SSRF 防线
-        with safe_urlopen(request, timeout=15) as response:
+        # 通过禁止重定向的 safe_urlopen 发起请求，并固定首次解析 IP 防 DNS Rebinding
+        opener = safe_urlopen(request, timeout=15, pinned_ip=pinned_ip) if pinned_ip else safe_urlopen(request, timeout=15)
+        with opener as response:
             raw = response.read().decode("utf-8")
             try:
                 data = json.loads(raw) if raw else {}
@@ -139,13 +159,13 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, "通用 Webhook URL 未配置"
         try:
-            url = validate_outbound_url(url, allow_private=True)
+            url, pinned_ip = _validate_and_pin_url(url, allow_private=True)
         except ValueError as exc:
             return False, f"通用 Webhook URL 无效：{exc}"
 
-        # Smart multi-service webhook adapter
+        # Smart multi-service webhook adapter (strict hostname matching for secret signing)
         u_lower = url.lower()
-        if "dingtalk" in u_lower or "oapi.dingtalk.com" in u_lower:
+        if _host_matches(url, "oapi.dingtalk.com", "dingtalk.com"):
             payload = {"msgtype": "text", "text": {"content": message}}
             # 钉钉加签支持 (HMAC-SHA256)
             ding_secret = env.get("ASTRA_DINGTALK_SECRET", "").strip()
@@ -156,7 +176,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
                 sign = urllib.parse.quote_plus(base64.b64encode(hmac_code).decode("utf-8"))
                 sep = "&" if "?" in url else "?"
                 url = f"{url}{sep}timestamp={ts}&sign={sign}"
-        elif "feishu" in u_lower or "larksuite" in u_lower or "open.feishu.cn" in u_lower:
+        elif _host_matches(url, "open.feishu.cn", "open.larksuite.com", "feishu.cn", "larksuite.com"):
             payload = {"msg_type": "text", "content": {"text": message}}
             # 飞书签名校验支持
             feishu_secret = env.get("ASTRA_FEISHU_SECRET", "").strip()
@@ -185,7 +205,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
                 "content": message,
             }
 
-        ok, detail, response = _post_json(url, payload)
+        ok, detail, response = _post_json(url, payload, pinned_ip=pinned_ip) if pinned_ip else _post_json(url, payload)
         if not ok:
             return False, f"{detail} {response}"
         if isinstance(response, dict):
@@ -200,14 +220,14 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, f"{label} Webhook 未配置"
         try:
-            url = validate_outbound_url(url, allow_private=False)
+            url, pinned_ip = _validate_and_pin_url(url, allow_private=False)
         except ValueError as exc:
             return False, f"{label} Webhook 无效：{exc}"
         # Discord hard-caps content at 2000 chars; Slack recommends < 4000.
         limit = 2000 if channel == "discord" else 3900
         body = message if len(message) <= limit else message[: limit - 3] + "..."
         payload = {"content": body} if channel == "discord" else {"text": body}
-        ok, detail, response = _post_json(url, payload)
+        ok, detail, response = _post_json(url, payload, pinned_ip=pinned_ip) if pinned_ip else _post_json(url, payload)
         if not ok:
             return False, f"{detail} {response}"
         if channel == "slack" and isinstance(response, dict) and response.get("ok") is False:
@@ -219,10 +239,14 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, "企业微信 Webhook 未配置"
         try:
-            url = validate_outbound_url(url, allow_private=False)
+            url, pinned_ip = _validate_and_pin_url(url, allow_private=False)
         except ValueError as exc:
             return False, f"企业微信 Webhook 无效：{exc}"
-        ok, detail, response = _post_json(url, {"msgtype": "text", "text": {"content": message}})
+        ok, detail, response = (
+            _post_json(url, {"msgtype": "text", "text": {"content": message}}, pinned_ip=pinned_ip)
+            if pinned_ip
+            else _post_json(url, {"msgtype": "text", "text": {"content": message}})
+        )
         if not ok:
             return False, f"{detail} {response}"
         if int(response.get("errcode", -1)) != 0:
@@ -238,10 +262,14 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         target_url = f"{tg_base}/bot{token}/sendMessage"
         # 对 Telegram api_base 执行同款出站安全校验
         try:
-            target_url = validate_outbound_url(target_url, allow_private=True)
+            target_url, pinned_ip = _validate_and_pin_url(target_url, allow_private=True)
         except ValueError as exc:
             return False, _scrub_url_secret(f"Telegram API Base URL 无效：{exc}")
-        ok, detail, response = _post_json(target_url, {"chat_id": chat_id, "text": message})
+        ok, detail, response = (
+            _post_json(target_url, {"chat_id": chat_id, "text": message}, pinned_ip=pinned_ip)
+            if pinned_ip
+            else _post_json(target_url, {"chat_id": chat_id, "text": message})
+        )
         if not ok:
             d_lower = detail.lower()
             if any(kw in d_lower for kw in ["timed out", "connection refused", "urlopen error", "temporary failure in name resolution"]):
@@ -256,7 +284,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, "飞书 Webhook 未配置"
         try:
-            url = validate_outbound_url(url, allow_private=False)
+            url, pinned_ip = _validate_and_pin_url(url, allow_private=False)
         except ValueError as exc:
             return False, f"飞书 Webhook 无效：{exc}"
         payload: dict[str, Any] = {"msg_type": "text", "content": {"text": message}}
@@ -268,7 +296,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
             sign = base64.b64encode(hmac_code).decode("utf-8")
             payload["timestamp"] = str(ts)
             payload["sign"] = sign
-        ok, detail, response = _post_json(url, payload)
+        ok, detail, response = _post_json(url, payload, pinned_ip=pinned_ip) if pinned_ip else _post_json(url, payload)
         if not ok:
             return False, f"{detail} {response}"
         code = response.get("code") or response.get("StatusCode")
@@ -281,7 +309,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, "钉钉 Webhook 未配置"
         try:
-            url = validate_outbound_url(url, allow_private=False)
+            url, pinned_ip = _validate_and_pin_url(url, allow_private=False)
         except ValueError as exc:
             return False, f"钉钉 Webhook 无效：{exc}"
         ding_secret = env.get("ASTRA_DINGTALK_SECRET", "").strip()
@@ -293,7 +321,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
             sep = "&" if "?" in url else "?"
             url = f"{url}{sep}timestamp={ts}&sign={sign}"
         payload = {"msgtype": "text", "text": {"content": message}}
-        ok, detail, response = _post_json(url, payload)
+        ok, detail, response = _post_json(url, payload, pinned_ip=pinned_ip) if pinned_ip else _post_json(url, payload)
         if not ok:
             return False, f"{detail} {response}"
         errcode = response.get("errcode")

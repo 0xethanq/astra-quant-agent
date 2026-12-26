@@ -19,7 +19,7 @@ CLI_PARTS = {"scripts", "tools"}
 
 def _changed_lines(repo: Path, base_ref: str) -> dict[Path, set[int]]:
     res = subprocess.run(
-        ["git", "-C", str(repo), "diff", "-U0", "--no-color", base_ref, "--", "backend/*.py", "backend/**/*.py"],
+        ["git", "-C", str(repo), "diff", "-U0", "--no-color", base_ref, "--", "backend/*.py", "backend/**/*.py", "tools/*.py"],
         capture_output=True,
         text=True,
         check=False,
