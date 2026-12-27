@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+from http.client import HTTPException
 import json
 import logging
 import re
@@ -433,15 +434,18 @@ def _attempt_llm_call(
         raise _LLMHardError(f"LLM Endpoint 安全校验失败（模型 {cand['model']}）：{exc}") from exc
 
     t0 = time.perf_counter()
+    retried = False
     req = urllib.request.Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=headers)
     try:
         resp_handle = safe_llm_urlopen(req, timeout=effective_timeout)
     except urllib.error.HTTPError as exc:
         err_b = ""
         try:
-            err_b = exc.read().decode("utf-8", errors="replace")
+            err_b = exc.read(65536).decode("utf-8", errors="replace")
         except Exception as read_exc:
-            _logger.debug("Failed to read HTTP error body in transport: %s", read_exc)
+            _logger.debug("Failed to read HTTP error body: %s", type(read_exc).__name__)
+        finally:
+            exc.close()
         # Adaptive fallback retry on rejected parameter (400: reasoning_effort/temperature/response_format)
         if (
             exc.code == 400
@@ -471,29 +475,28 @@ def _attempt_llm_call(
             fb_req = urllib.request.Request(endpoint, data=json.dumps(fb_payload).encode("utf-8"), headers=headers)
             remaining = effective_timeout - (time.perf_counter() - t0)
             if remaining <= 0:
-                raise _LLMTransientError("LLM 参数兼容重试超时", timed_out=True) from exc
+                raise _LLMTransientError("LLM 参数兼容重试超时", timed_out=True, fail_over_now=True) from exc
+            retried = True
             try:
-                with safe_llm_urlopen(fb_req, timeout=remaining) as fb_resp:
-                    latency_ms = int((time.perf_counter() - t0) * 1000)
-                    fb_json = json.loads(fb_resp.read().decode("utf-8", errors="replace"))
-                content, reasoning, usage = _parse_llm_response(cand.get("api_format", "openai_chat"), fb_json)
-                if not content and not reasoning:
-                    raise _LLMTransientError(f"模型 {cand['model']} 返回空正文（已自适应去参数重试）")
-                return content, reasoning, usage, latency_ms
-            except (urllib.error.URLError, TimeoutError, socket.timeout, ValueError) as fb_exc:
-                fb_code = getattr(fb_exc, "code", 0) or 0
-                safe_fb = _redact_llm_error(str(fb_exc), str(cand.get("api_key") or ""))
-                safe_err_b = _redact_llm_error(err_b or "", str(cand.get("api_key") or ""))
-                if fb_code and not _is_transient_http(fb_code, str(getattr(fb_exc, "msg", "") or fb_exc)):
-                    raise _LLMHardError(f"LLM 网关返回 HTTP {fb_code}（模型 {cand['model']}）：{safe_fb[:280]}") from fb_exc
-                raise _LLMTransientError(f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{safe_err_b[:280]}") from fb_exc
-        safe_err_b = _redact_llm_error(err_b or "", str(cand.get("api_key") or ""))
-        if _is_transient_http(exc.code, err_b):
-            raise _LLMTransientError(
-                f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{safe_err_b[:280]}",
-                fail_over_now=(exc.code == 504),  # 504=上游已超时：链上有下一个模型则立即切换
-            ) from exc
-        raise _LLMHardError(f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{safe_err_b[:280]}") from exc
+                resp_handle = safe_llm_urlopen(fb_req, timeout=remaining)
+            except urllib.error.HTTPError as fb_exc:
+                fb_exc.close()
+                message = f"LLM 参数兼容重试返回 HTTP {fb_exc.code}（模型 {cand['model']}）"
+                if _is_transient_http(fb_exc.code, str(fb_exc.reason)):
+                    raise _LLMTransientError(message, fail_over_now=fb_exc.code == 504) from fb_exc
+                raise _LLMHardError(message) from fb_exc
+            except (OSError, ValueError, HTTPException) as fb_exc:
+                timed_out = isinstance(getattr(fb_exc, "reason", fb_exc), TimeoutError)
+                raise _LLMTransientError(
+                    f"LLM 参数兼容重试失败（模型 {cand['model']}）：{type(fb_exc).__name__}",
+                    timed_out=timed_out, fail_over_now=timed_out,
+                ) from fb_exc
+        else:
+            safe_err_b = _redact_llm_error(err_b, str(cand.get("api_key") or ""))
+            message = f"LLM 网关返回 HTTP {exc.code}（模型 {cand['model']}）：{safe_err_b[:280]}"
+            if _is_transient_http(exc.code, err_b):
+                raise _LLMTransientError(message, fail_over_now=exc.code == 504) from exc
+            raise _LLMHardError(message) from exc
     except (TimeoutError, socket.timeout) as exc:
         raise _LLMTransientError(
             f"LLM 推演超时（已达到思考上限时间 {effective_timeout:.0f}s）：模型思考链过长未在时限内完成响应，可前往后台 AI 模型设置中调大思考上限时间",
@@ -514,15 +517,29 @@ def _attempt_llm_call(
         # 响应体非 JSON（如反代 HTML 错误页）、读取中断等：可重试
         raise _LLMTransientError(f"LLM 响应体解析失败（模型 {cand['model']}）：{str(exc)[:200]}") from exc
 
-    with resp_handle as resp:
-        latency_ms = int((time.perf_counter() - t0) * 1000)
-        body_bytes = resp.read()
-        try:
-            res_json = json.loads(body_bytes.decode("utf-8", errors="replace"))
-        except ValueError as exc:
-            raise _LLMTransientError(f"LLM 响应体非 JSON（模型 {cand['model']}）：{str(body_bytes[:160])!r}") from exc
+    limit = 8 * 1024 * 1024
+    try:
+        with resp_handle as resp:
+            body_bytes = resp.read(limit + 1)
+    except (OSError, HTTPException) as exc:
+        timed_out = isinstance(exc, TimeoutError)
+        raise _LLMTransientError(
+            f"LLM 响应读取失败（模型 {cand['model']}）：{type(exc).__name__}",
+            timed_out=timed_out, fail_over_now=timed_out,
+        ) from exc
+    latency_ms = int((time.perf_counter() - t0) * 1000)
+    if len(body_bytes) > limit:
+        raise _LLMTransientError("LLM 响应体超过 8 MiB")
+    try:
+        res_json = json.loads(body_bytes.decode("utf-8", errors="replace"))
+    except ValueError as exc:
+        raise _LLMTransientError(f"LLM 响应体非 JSON（模型 {cand['model']}）") from exc
+    if not isinstance(res_json, dict):
+        raise _LLMTransientError("LLM 响应体必须为 JSON 对象")
 
     content, reasoning, usage = _parse_llm_response(cand.get("api_format", "openai_chat"), res_json)
     if not content and not reasoning:
+        if retried:
+            raise _LLMTransientError(f"模型 {cand['model']} 返回空正文（已自适应去参数重试）")
         raise _LLMTransientError(f"模型 {cand['model']} 返回空正文（HTTP 200 但无 content/reasoning，疑似上游静默失败）")
     return content, reasoning, usage, latency_ms

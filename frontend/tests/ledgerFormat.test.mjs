@@ -189,6 +189,19 @@ test('obsolete pages cannot replace the latest account selection', async t => {
   assert.equal(state.committed.value.mode, 'demo');
 });
 
+test('returning to the committed filter cancels an in-flight account switch', async t => {
+  const pending = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async url => url.includes('mode=live') ? pending.promise :
+    { ok: true, json: async () => ledgerData('current') });
+  const state = useLedgerPage();
+  const slow = state.load({ ...state.committed.value, mode: 'live' });
+  await state.load({ ...state.committed.value, mode: 'current' });
+  pending.resolve({ ok: true, json: async () => ledgerData('live') });
+  await slow;
+  assert.equal(state.snapshot.value.revision, 'current');
+  assert.equal(state.committed.value.mode, 'current');
+});
+
 test('reactivating the ledger rechecks the cache even when an earlier request is pending', async t => {
   const delayed = Promise.withResolvers();
   let requests = 0;

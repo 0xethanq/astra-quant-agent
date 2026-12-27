@@ -344,7 +344,7 @@ class TransportReviewHealthHardeningTests(unittest.TestCase):
             {},
             None,
         )
-        err_400.read = lambda: b"Unsupported response_format json_schema"
+        err_400.read = lambda size=None: b"Unsupported response_format json_schema"[:size]
         ok_resp = MagicMock()
         ok_resp.getcode.return_value = 200
         ok_resp.read.return_value = json.dumps({

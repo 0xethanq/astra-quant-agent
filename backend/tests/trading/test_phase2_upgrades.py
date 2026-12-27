@@ -267,8 +267,8 @@ class Phase2UpgradesTests(unittest.TestCase):
             def __exit__(self, *a):
                 return False
 
-            def read(self):
-                return self._body
+            def read(self, size=None):
+                return self._body[:size]
 
         def fake_urlopen(req, timeout=10.0):
             body = json.loads(req.data.decode("utf-8"))

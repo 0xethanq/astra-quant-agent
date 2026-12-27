@@ -31,9 +31,15 @@ from scripts.venues import _binance_history, binance_rest, gate_rest
 
 
 class V151VersionAndSchemaTests(unittest.TestCase):
-    def test_version_bumped_to_1_5_1(self) -> None:
-        self.assertEqual(backend_version.__version__, "1.5.1")
-        self.assertEqual(backend_version.get_version(), "1.5.1")
+    def test_release_metadata_matches_runtime_version(self) -> None:
+        version = backend_version.__version__
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(backend_version.get_version(), version)
+        root = Path(__file__).resolve().parents[3]
+        for name in ("README.md", "README.zh-CN.md"):
+            self.assertIn(f"Version-v{version}_GA", (root / name).read_text(encoding="utf-8"))
+        self.assertIn(f"AstraQuant {version} ", (root / "backend/docs/INSIGHTS.md").read_text(encoding="utf-8").splitlines()[0])
+        self.assertIn(f"APP_VERSION_RAW = '{version}'", (root / "frontend/src/config/version.ts").read_text(encoding="utf-8"))
 
     def test_qq_capture_timeout_bounds_enforced(self) -> None:
         with self.assertRaises(ValidationError):

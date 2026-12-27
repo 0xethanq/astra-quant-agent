@@ -5,11 +5,11 @@ import { resolve } from 'node:path'
 import { renderSafeMarkdown } from '../src/utils/markdown.ts'
 import { APP_VERSION_RAW, APP_VERSION } from '../src/config/version.ts'
 
-test('v1.5.1 version constants and index.html softwareVersion stay aligned', () => {
-  assert.equal(APP_VERSION_RAW, '1.5.1')
-  assert.equal(APP_VERSION, 'v1.5.1')
+test('release constants and index.html softwareVersion stay aligned', () => {
+  assert.match(APP_VERSION_RAW, /^\d+\.\d+\.\d+$/)
+  assert.equal(APP_VERSION, 'v' + APP_VERSION_RAW)
   const html = readFileSync(resolve(import.meta.dirname, '../index.html'), 'utf8')
-  assert.match(html, /"softwareVersion":\s*"1\.5\.1"/)
+  assert.equal(html.match(/"softwareVersion":\s*"([^"]+)"/)?.[1], APP_VERSION_RAW)
 })
 
 test('renderSafeMarkdown neutralizes XSS payloads and preserves URLs containing asterisks', () => {
