@@ -171,5 +171,123 @@ class AiCloseHoldCooldownTest(Base):
         self.assertEqual(len(calls), 1, "持仓满 60m 且已达止盈区后正常按 85% 门槛执行")
 
 
+class ReducePartialIdempotencyTest(Base):
+    def _write_reduce(self, pct=0.5, conf=90):
+        self.path.write_text(
+            json.dumps({
+                "timestamp": int(time.time()),
+                "instructions": [{
+                    "instId": INST,
+                    "action": "REDUCE_PARTIAL",
+                    "confidence": conf,
+                    "reduce_pct": pct,
+                    "reason": "锁定利润",
+                }],
+            }),
+            encoding="utf-8",
+        )
+
+    def _run_reduce(self, okx, trackers, *, ensure_prot=None):
+        actions = []
+        execute_ai_position_management(
+            {INST: {"posSide": "long", "venue": "okx", "markPx": 115.0, "pos": 10.0, "avgPx": 100.0, "mgnMode": "cross"}},
+            trackers,
+            "2026-12-27 16:00:00",
+            actions,
+            ai_position_management_file=str(self.path),
+            ai_tightens_stop=lambda *a: True,
+            close_position_confirmed=lambda *a, **k: (True, "ok"),
+            okx_rest=okx,
+            venue_registry=None,
+            current_environment=lambda: type("E", (), {"mode": "demo"})(),
+            ensure_cloud_position_protection=ensure_prot,
+        )
+        return actions
+
+    def test_uncertain_reduce_retains_pending_beyond_120s_without_duplicate_order(self):
+        self._write_reduce()
+        placed = []
+        probed = []
+
+        class _FlakyOkx:
+            def place_order(self, *a, **kw):
+                placed.append(kw.get("cl_ord_id"))
+                raise TimeoutError("read timed out")
+
+            def order_details(self, inst_id, ord_id=None, cl_ord_id=None):
+                probed.append((ord_id, cl_ord_id))
+                return None
+
+        trackers = {f"{INST}_long": {"entryTs": time.time() - 7200, "entryPx": 100.0, "initialStopPx": 95.0, "entry_sz": 10.0}}
+        okx = _FlakyOkx()
+        self._run_reduce(okx, trackers)
+        self.assertEqual(len(placed), 1)
+        self.assertIn("pending_reduce", trackers[f"{INST}_long"])
+        # Simulate >120s elapsed; query returns None -> must NOT drop pending_reduce or place a 2nd order
+        trackers[f"{INST}_long"]["pending_reduce"]["ts"] = time.time() - 600
+        actions = self._run_reduce(okx, trackers)
+        self.assertEqual(len(placed), 1, "查询无记录且超过 120s 不得重发减仓单")
+        self.assertEqual(probed, [(None, placed[0])])
+        self.assertIn("pending_reduce", trackers[f"{INST}_long"])
+        self.assertEqual(trackers[f"{INST}_long"].get("reduced_count", 0), 0)
+        self.assertTrue(any("保留单号不重复下单" in a for a in actions), actions)
+
+    def test_unconfirmed_fill_does_not_shrink_tracker_until_terminal_fill(self):
+        self._write_reduce()
+        placed = []
+        prot_calls = []
+
+        class _DelayedFillOkx:
+            def __init__(self):
+                self.phase = "live"
+
+            def place_order(self, *a, **kw):
+                placed.append(kw.get("cl_ord_id"))
+                return [{"ordId": "ord-rp-1", "sCode": "0"}]
+
+            def order_details(self, inst_id, ord_id=None, cl_ord_id=None):
+                if self.phase == "live":
+                    return {"ordId": "ord-rp-1", "state": "live", "accFillSz": "0"}
+                return {"ordId": "ord-rp-1", "state": "filled", "accFillSz": "5"}
+
+        trackers = {f"{INST}_long": {"entryTs": time.time() - 7200, "entryPx": 100.0, "initialStopPx": 95.0, "entry_sz": 10.0, "currentSz": 10.0}}
+        okx = _DelayedFillOkx()
+        actions1 = self._run_reduce(okx, trackers, ensure_prot=lambda *a, **k: prot_calls.append(a))
+        self.assertEqual(len(placed), 1)
+        self.assertIn("pending_reduce", trackers[f"{INST}_long"])
+        self.assertEqual(trackers[f"{INST}_long"]["entry_sz"], 10.0, "未确认成交前不得提前缩减本地仓位")
+        self.assertEqual(trackers[f"{INST}_long"].get("reduced_count", 0), 0)
+        self.assertEqual(prot_calls, [])
+        self.assertTrue(any("成交尚未确认" in a for a in actions1), actions1)
+
+        # Next cycle confirms terminal fill -> finalizes once without duplicate order
+        okx.phase = "filled"
+        actions2 = self._run_reduce(okx, trackers, ensure_prot=lambda *a, **k: prot_calls.append(a))
+        self.assertEqual(len(placed), 1, "确认终态成交后不得重复下单")
+        self.assertNotIn("pending_reduce", trackers[f"{INST}_long"])
+        self.assertEqual(trackers[f"{INST}_long"]["reduced_count"], 1)
+        self.assertEqual(trackers[f"{INST}_long"]["entry_sz"], 5.0)
+        self.assertEqual(len(prot_calls), 1)
+        self.assertEqual(prot_calls[0][2], 5.0)
+        self.assertTrue(any("已同步持仓并跳过重复减仓" in a for a in actions2), actions2)
+
+    def test_confirmed_zero_fill_canceled_clears_pending_without_mutating_size(self):
+        self._write_reduce()
+
+        class _CanceledOkx:
+            def place_order(self, *a, **kw):
+                return [{"ordId": "ord-rp-2", "sCode": "0"}]
+
+            def order_details(self, inst_id, ord_id=None, cl_ord_id=None):
+                return {"ordId": "ord-rp-2", "state": "canceled", "accFillSz": "0"}
+
+        trackers = {f"{INST}_long": {"entryTs": time.time() - 7200, "entryPx": 100.0, "initialStopPx": 95.0, "entry_sz": 10.0}}
+        actions = self._run_reduce(_CanceledOkx(), trackers)
+        self.assertNotIn("pending_reduce", trackers[f"{INST}_long"])
+        self.assertEqual(trackers[f"{INST}_long"].get("reduced_count", 0), 0)
+        self.assertEqual(trackers[f"{INST}_long"]["entry_sz"], 10.0)
+        self.assertTrue(any("未成交已终结" in a for a in actions), actions)
+
+
 if __name__ == "__main__":
     unittest.main()

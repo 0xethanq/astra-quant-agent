@@ -39,9 +39,9 @@ export const enAbout = {
     venueNotice: 'This edition connects to {venue} USDT perpetuals.',
   },
   community: {
-    title: 'Ecosystem & Community',
-    qqGroup: 'Official Quant Group',
-    qqPersonal: 'Architect Contact',
+    title: 'Community',
+    qqGroup: 'Tech Group',
+    qqPersonal: 'Maintainer Contact',
     linuxdo: 'LINUX DO Community',
     channel: '{channel} Channel',
     open: 'Open sign-up',

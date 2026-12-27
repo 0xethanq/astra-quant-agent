@@ -90,21 +90,21 @@ export const enDocs = {
     introLabel: 'AI Assistant',
     introPost:
       'paired with a live Strategy Status inspector (Overview, Risk, Prompt, Council, Snapshots) so troubleshooting and safe tuning happen in one place:',
-    card1Title: '1. Read-Only Deep Diagnostics',
+    card1Title: '1. Read-Only Diagnostics',
     card1Body:
       'Automatically runs read-only diagnostics across recent cycles to explain WAIT reasons, risk-gate rejections, fee drag, model latency, and rule conflicts.',
     card2Title: '2. Structured Diff Proposals',
     card2Body:
       'Every parameter change is surfaced as a before/after Diff proposal card so administrators can preview exact effective values prior to applying.',
-    card3Title: '3. Auto-Snapshot & Instant Rollback',
+    card3Title: '3. Auto-Snapshot & Rollback',
     card3Body:
       'Every applied change archives a hashed policy snapshot first; revert anytime via the card Rollback button or the Snapshots panel.',
     boundaryTitle: 'AI Assistant permissions',
     boundaryBody:
       'The AI Assistant may only tune strategy risk settings, instrument watchlist, session schedule, prompt profiles, and council options. The runtime strictly forbids reading or exporting exchange/LLM secrets, switching trading environments, placing manual trades, or modifying admin credentials.',
-    fig6Alt: 'AI Assistant console and atomic Diff proposal card',
+    fig6Alt: 'AI Assistant console and Diff proposal card',
     fig6Caption:
-      'Figure 6: AI Assistant (/admin/agent) — diagnostic tools, Diff proposal cards, one-click rollback, and live Strategy sidebar',
+      'Figure 6: AI Assistant (/admin/agent) — diagnostic tools, Diff proposal cards, snapshot rollback, and live Strategy sidebar',
   },
   c4: {
     heading: 'Strategy settings and partial exits',

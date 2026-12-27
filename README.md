@@ -8,13 +8,13 @@ A self-hosted terminal for OKX perpetuals. Define the setup and risk limits, let
 
 [Open the live dashboard](https://okx.astraquant.top/) · [Read AI decisions](https://okx.astraquant.top/decisions) · [Deployment guide](https://okx.astraquant.top/docs) · [简体中文](README.zh-CN.md)
 
-[![Version-v1.5.2](https://img.shields.io/badge/Version-v1.5.2_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version-v1.5.3](https://img.shields.io/badge/Version-v1.5.3_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![Exchange](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
 [![License](https://img.shields.io/badge/License-Source--Available_(AGPL--3.0_%2B_Commons)-blue.svg?style=flat-square)](LICENSE)
 
-![AstraQuant Live Workstation](backend/docs/images/v920_dashboard_en.png)
+![AstraQuant Dashboard](backend/docs/images/v920_dashboard_en.png)
 
 </div>
 
@@ -36,34 +36,34 @@ On your own instance, open **Strategy Config → Strategy Plaza** to inspect the
 OKX V5 (Candles · Orderbook · Funding · OI · Positions)
    │
    ▼
-7-Tier Quantitative Factor Matrix (backend/scripts/factors/okx_quant_factors.py · backend/scripts/brain/packages.py::QUANT_FACTOR_TIERS)
+Market Factors (backend/scripts/factors/okx_quant_factors.py · backend/scripts/brain/packages.py::QUANT_FACTOR_TIERS)
    │  4H/1H/15M trend structure · VWAP value area · CVD divergence · orderbook imbalance
    ▼
 Decision & Portfolio Core (backend/scripts/ai_brain_trader.py · backend/astra_backend/brain/portfolio_allocator.py)
-   │  V3 Multi-Playbook quant-first (Zero-Token Idle + AI risk veto) · quant_pure · V2 dual-track · optional Council
+   │  V3 rule-first candidates (skip LLM when idle + AI risk review) · quant_pure · V2 dual-track · optional Council
    ▼
-62-Param Fail-Closed Risk Engine (backend/scripts/risk_constants.py)
+Risk Checks (62 risk parameters, fail-closed · backend/scripts/risk_constants.py)
    │  1R risk budget · leverage caps · min R:R · daily drawdown breaker · cooldown · environment isolation
    ▼
 Execution & Cloud Protection (backend/scripts/trader/)
-   │  smart hybrid (Post-Only maker -> IOC fallback) · limit · market
-   │  Two-leg Scale-Out (TP1 partial close + SL to breakeven + TP2 runner) · OKX cloud OCO algo brackets
+   │  smart (Post-Only maker -> IOC fallback) · limit · market
+   │  Two-leg Scale-Out (TP1 partial close + SL to breakeven + TP2 runner) · OKX cloud OCO brackets
    ▼
-Closed-Loop Control Plane (/admin/agent · /admin/strategy · /review)
-      Playbook scorecards · anti-overfitting backtest workbench · Shadow Runner · Diff approval & rollback
+Admin Control Plane (/admin/agent · /admin/strategy · /review)
+      Playbook stats · local replay & backtest · Shadow Runner · Diff approval & snapshot rollback
 ```
 
 ### Core Capabilities
 
-1. **Conversational AI Assistant (`/admin/agent`)**: Inspects live positions, 48-cycle order-funnel drop-offs, risk conflicts, end-to-end decision traces, and runtime logs via read-only tools. Every configuration change is staged as a **Key-Value Diff Proposal** with an automatic **Pre-Apply Policy Snapshot** and **1-Click Rollback**.
+1. **AI Assistant (`/admin/agent`)**: Inspects live positions, recent order-funnel rejections, operational insights, risk conflicts, decision traces, and runtime logs via read-only tools. Every configuration change is staged as a **Diff Proposal** with an automatic **Pre-Apply Snapshot** and **Rollback**.
 2. **8-Tab Strategy Config (`/admin/strategy`)**:
-   - **Strategy Workbench**: New drafts default to `candidate_portfolio_v3`. Upgraded instances retain the `llm_portfolio_v2` dual-track strategy after reconciliation. Deterministic `quant_pure` is optional. The repository ships no seeded `strategy_versions.json`. Includes Playbook lifecycle scorecards and promotion gates, Opportunity Funnel analytics, versioned drafts/releases with Unified Diff, point-in-time portfolio replays (local historical candles/mark/funding/OI with 1m intrabar SL/TP disambiguation and trace-calibrated costs), anti-overfitting evaluation (Deflated Sharpe, CSCV PBO, weekly block bootstrap 95% CI, regime × symbol × session attribution), deterministic golden stress tests, real-time **Shadow Runner**, and daily live-vs-replay parity audits.
-   - **Risk & Orders**: Risk presets (`conservative`, `balanced`, `aggressive`), `limit` / `market` / `smart` hybrid routing, **Scale-Out (TP1/TP2 + breakeven SL)** toggle, correlation-adjusted open risk caps, and 62 validated physical risk gates.
-   - **Model Council**: Optional multi-seat deliberation (`Macro`, `Tech`, `Risk`, `CIO`) with per-seat model binding, reasoning effort controls, cycle budget guardrails, and automatic fallback to the primary model.
-   - **Prompts**: Modular system/user prompt pipeline editor with immutable safety cores and versioned profiles.
-   - **Memory & Review**: Automated post-trade attribution (`self_improvement_engine.py`) with an anti-poisoning evolution shield and toggleable experience rules.
-   - **Windows & Jobs**: Business-timezone trading-session gates and on-demand maintenance jobs (review, reconciliation, parity audit, backup).
-3. **Single-Venue Isolation & Pinned Stable Releases**: Independent single-venue editions for OKX V5, Gate V4, and Binance USDⓈ-M; separate encrypted keystores and `.env` execution gates; manifest-verified stable release announcements and host upgrade workflow.
+   - **Strategy Workbench**: New drafts default to `candidate_portfolio_v3`. Upgraded instances retain `llm_portfolio_v2` after reconciliation. Rule-only `quant_pure` is optional. The repository ships no seeded `strategy_versions.json`. Includes Playbook scorecards and promotion gates, Opportunity Funnel stats, versioned drafts/releases with Unified Diff, local historical replays (candles/mark/funding/OI with 1m intrabar SL/TP order checks and trace-calibrated costs), out-of-sample checks (Deflated Sharpe, CSCV PBO, weekly block bootstrap 95% CI, regime × symbol × session breakdown), fixed-scenario regression tests, **Shadow Runner**, and daily live-vs-replay parity audits.
+   - **Risk & Orders**: Risk presets (`conservative`, `balanced`, `aggressive`), `limit` / `market` / `smart` order routing, **Scale-Out (TP1/TP2 + breakeven SL)** toggle, correlation-adjusted open risk caps, and 62 risk parameters with conflict checks.
+   - **Model Council**: Optional multi-seat review (`Macro`, `Tech`, `Risk`, `CIO`) with per-seat model binding, reasoning effort controls, cycle budget limits, and fallback to the primary model.
+   - **Prompts**: Modular system/user prompt editor with locked safety rules and versioned profiles.
+   - **Memory & Review**: Automated post-trade review (`self_improvement_engine.py`) with rule validation filters and toggleable experience notes.
+   - **Windows & Jobs**: Business-timezone trading-session gates and on-demand jobs (review, reconciliation, parity audit, backup).
+3. **Single-Venue Isolation & Pinned Releases**: Independent single-venue editions for OKX V5, Gate V4, and Binance USDⓈ-M; separate encrypted keystores and `.env` execution gates; manifest-verified stable releases and host upgrade scripts.
 
 ---
 
@@ -72,41 +72,41 @@ Closed-Loop Control Plane (/admin/agent · /admin/strategy · /review)
 <table>
   <tr>
     <td width="50%" align="center">
-      <b>Live Trading Workstation</b><br/>
-      <img src="backend/docs/images/v920_dashboard_en.png" alt="Live Workstation" />
+      <b>Live Dashboard</b><br/>
+      <img src="backend/docs/images/v920_dashboard_en.png" alt="Live Dashboard" />
     </td>
     <td width="50%" align="center">
-      <b>AI Assistant & Atomic Diff Proposals</b><br/>
+      <b>AI Assistant & Config Diffs</b><br/>
       <img src="backend/docs/images/v920_admin_agent_en.png" alt="AI Assistant Console" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>Strategy Config & Smart Order Routing</b><br/>
+      <b>Strategy Config & Order Routing</b><br/>
       <img src="backend/docs/images/v920_admin_strategy_en.png" alt="Strategy Config" />
     </td>
     <td width="50%" align="center">
-      <b>AI Decisions Timeline</b><br/>
+      <b>AI Decisions</b><br/>
       <img src="backend/docs/images/v920_decisions_en.png" alt="AI Decisions" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>Decision details</b><br/>
+      <b>Decision Details</b><br/>
       <img src="backend/docs/images/v920_cot_drawer.png" alt="Decision details" />
     </td>
     <td width="50%" align="center">
-      <b>Closed-Loop Strategy Review</b><br/>
+      <b>Strategy Review & Rules</b><br/>
       <img src="backend/docs/images/v920_review.png" alt="Strategy Review" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>Trade Ledger & Lifecycle</b><br/>
+      <b>Trade Ledger & Funding</b><br/>
       <img src="backend/docs/images/v920_ledger.png" alt="Trade Ledger" />
     </td>
     <td width="50%" align="center">
-      <b>Market Intelligence & Long/Short Ratio</b><br/>
+      <b>Market News & Long/Short Ratio</b><br/>
       <img src="backend/docs/images/v920_news.png" alt="Market News" />
     </td>
   </tr>
@@ -114,18 +114,18 @@ Closed-Loop Control Plane (/admin/agent · /admin/strategy · /review)
 
 ---
 
-## Two Ways to Experience AstraQuant
+## Two Ways to Use AstraQuant
 
-### Path 1: Browse the Public Dashboard (Zero Setup, Read-Only)
+### Path 1: Browse the Public Dashboard (Read-Only, No Setup)
 
-If you want to inspect the interface, risk guardrails, and replay/review output before deploying anything, open the read-only public terminal at [okx.astraquant.top](https://okx.astraquant.top) (or the [3-Site Portal](https://astraquant.top/en/))—no Docker setup, login, or exchange credentials required:
+To inspect the UI, risk blocks, and replay/review pages before deploying, open the read-only public site at [okx.astraquant.top](https://okx.astraquant.top) (or the [3-Site Portal](https://astraquant.top/en/))—no Docker setup, login, or exchange keys needed:
 
-- **Risk controls & live telemetry (`/`)**: Inspect equity/margin telemetry, Entry / SL / TP1 / TP2 chart brackets, and the AI Decisions timeline + decision rationale (CoT) audit drawer showing per-cycle risk checks and rejections.
-- **Decisions, factors & signal basis (`/decisions`)**: Inspect the 7-tier microstructure factor outputs and Trace 2.0 causal attribution behind candidate setups.
-- **Strategy replay & closed-loop review (`/review`)**: Inspect post-trade review, replay/backtest metrics, What-If exit lab, and experience rules.
-- **Trade ledger, news & manual (`/ledger`, `/news`, `/docs`)**: Inspect net-PnL closed trades, funding records, macro news, and in-app documentation.
+- **Account & execution (`/`)**: Inspect equity/margin, Entry / SL / TP1 / TP2 chart lines, and AI decision records with risk checks and rejections.
+- **Decisions & factors (`/decisions`)**: Inspect market factor outputs and decision traces behind candidate setups.
+- **Strategy replay & review (`/review`)**: Inspect post-trade reviews, replay/backtest metrics, What-If exit checks, and saved rules.
+- **Trade ledger, news & docs (`/ledger`, `/news`, `/docs`)**: Inspect closed-trade PnL, funding records, news feeds, and documentation.
 
-> Note: Browsing the public dashboard is strictly **read-only observation**—it does not connect your exchange account and is separate from running your own deployed instance.
+> Note: Browsing the public dashboard is strictly **read-only**—it does not connect your exchange account and is separate from running your own instance.
 
 ---
 
@@ -137,7 +137,7 @@ To deploy and run AstraQuant on your own machine or server:
 
 | Requirement | Details (aligned with current codebase & `setup_wizard.py`) |
 |---|---|
-| Release version | [1.5.2 · Features and upgrade notes](backend/docs/INSIGHTS.md). For stable installs, fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
+| Release version | [1.5.3 · Features and upgrade notes](backend/docs/INSIGHTS.md). For stable installs, fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
 | Runtime | **Docker + Docker Compose** (image bundles Node 26 + Python 3.14), plus host **Python 3** to run the setup wizard |
 | Admin password | `ASTRA_ADMIN_TOKEN` (12–128 chars containing letters and digits; leave blank in the wizard to auto-generate a 24-char password) |
 | LLM credentials | OpenAI-compatible `LLM_API_KEY` (wizard presets: DeepSeek / OpenRouter / OpenAI / SiliconFlow / Custom Base URL; optional during wizard, can be configured later at `/admin/llm`) |
@@ -181,7 +181,7 @@ See [Stable release and host upgrade guide](backend/docs/STABLE_RELEASES.md) for
 
 ---
 
-## Ecosystem: Single-Venue Editions & TradeSkill
+## Other Exchange Editions & Tools
 
 | Project | Live Site | Repository | TradeSkill Companion |
 | --- | --- | --- | --- |
@@ -204,15 +204,15 @@ For interactive exchange queries or order execution inside **Claude Code**, **Cu
 astra-quant-agent/
 ├── backend/
 │   ├── astra_backend/       # FastAPI control plane, Agent console, LLM hub, risk & backup APIs
-│   ├── astra_gateway/       # Encrypted secrets vault, notification channels & backup supervisor
-│   ├── scripts/             # Quant loop, 7-tier market radar, execution router & evolution engine
+│   ├── astra_gateway/       # Encrypted secrets store, notification channels & backup supervisor
+│   ├── scripts/             # Trading loop, market factor collectors, execution & review scripts
 │   ├── docs/images/         # Documentation screenshots served at /images/* and /docs/images/*
 │   └── tests/               # Offline pytest/unittest audit, trading, UI, LLM & ops suites
 ├── frontend/
 │   ├── src/views/dashboard/ # Public terminal views (/, /decisions, /news, /review, /ledger)
 │   ├── src/views/admin/     # Admin workbench (/admin/agent, /admin/strategy, /admin/llm, ...)
-│   ├── src/views/docs/      # Interactive in-app user manual (/docs)
-│   └── tests/               # Design parity, i18n copy & dead-UI Node test gates
+│   ├── src/views/docs/      # In-app documentation (/docs)
+│   └── tests/               # Frontend layout, i18n & regression test gates
 ├── Dockerfile               # Multi-stage Node 26 + Python 3.14 production build
 └── docker-compose.yml       # Single-host deployment orchestration
 ```
@@ -238,17 +238,17 @@ Automated doc & test baseline gates:
 
 ---
 
-## Public Analytics & Privacy Boundary (Zero Tracking by Default)
+## Public Analytics & Privacy Boundary (Off by Default)
 
 - **Self-hosted / default builds**: `ASTRA_OFFICIAL_BUILD=0` and `CF_WEB_ANALYTICS_TOKEN` is empty. Zero third-party analytics scripts are loaded, no consent banner is shown, and strict `script-src 'self'` / `connect-src 'self'` CSP is enforced.
-- **Official hosted public pages (Cloudflare Web Analytics)**: Cookie-less Cloudflare Web Analytics (`static.cloudflareinsights.com/beacon.min.js`) loads only when `ASTRA_OFFICIAL_BUILD=1`, an explicit `https://` official `ASTRA_SITE_URL` is set, the request host matches the exact official whitelist (`astraquant.top`, `okx.astraquant.top`, `gate.astraquant.top`, `bn.astraquant.top`), and the route is an unauthenticated public showcase/docs page (`/`, `/decisions`, `/news`, `/review`, `/ledger`, `/docs`).
+- **Official hosted public pages (Cloudflare Web Analytics)**: Cookie-less Cloudflare Web Analytics (`static.cloudflareinsights.com/beacon.min.js`) loads only when `ASTRA_OFFICIAL_BUILD=1`, an explicit `https://` official `ASTRA_SITE_URL` is set, the request host matches the exact official whitelist (`astraquant.top`, `okx.astraquant.top`, `gate.astraquant.top`, `bn.astraquant.top`), and the route is an unauthenticated public page (`/`, `/decisions`, `/news`, `/review`, `/ledger`, `/docs`).
 - **Sensitive route isolation**: `/admin`, `/admin/login`, `/login`, and `/api/*` never allow analytics and always enforce strict self-only CSP. Navigating from a public page to a sensitive SPA route immediately removes any injected beacon script.
 
 ---
 
-## Cross-Venue Shared Signal Bus (Zero-LLM Followers)
+## Cross-Venue Shared Signals (No Duplicate LLM Calls)
 
-When running multiple editions (OKX / Gate / Binance) on one host, mount a shared read/write directory via `docker-compose.override.yml` so one `publisher` executes LLM reasoning and follower venues consume account-free canonical signals with zero LLM spend:
+When running multiple editions (OKX / Gate / Binance) on one host, mount a shared read/write directory via `docker-compose.override.yml` so one `publisher` runs LLM inference and follower venues consume account-free signals without extra model calls:
 
 ```yaml
 # docker-compose.override.yml (publisher example)
@@ -261,7 +261,7 @@ services:
       ASTRA_SHARED_SIGNAL_FILE: /shared-signals/latest_signal.json
 ```
 
-Set `ASTRA_SHARED_SIGNAL_ROLE: subscriber` on follower editions. Followers write sanitized heartbeats (`.subscriber.<venue>.json`) beside `latest_signal.json`, enabling real-time 3-venue sync lag, drift-skip, and cumulative LLM savings telemetry inside `/admin/strategy` and `/admin/llm`.
+Set `ASTRA_SHARED_SIGNAL_ROLE: subscriber` on follower editions. Followers write sanitized heartbeats (`.subscriber.<venue>.json`) beside `latest_signal.json`, showing sync lag, drift-skip counts, and estimated LLM savings inside `/admin/strategy` and `/admin/llm`.
 
 ---
 

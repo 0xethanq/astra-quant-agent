@@ -152,6 +152,17 @@ def evidence(store, scope, start, end, version=None):
         return result
 
 
+def order_by_client_id(store, scope, client_order_id):
+    with store._open(readonly=True) as db:
+        row = db.execute(
+            """SELECT client_order_id,venue_order_id,cycle_id,intent_id,strategy_version_id,inst_id,
+            side,planned_px,fill_px,requested_sz,filled_sz,fee_usdt,state,created_ms,updated_ms,intent_kind
+            FROM order_intents WHERE account_key=? AND client_order_id=? LIMIT 1""",
+            (scope, client_order_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def pending_orders(store, scope, cutoff):
     with store._open(readonly=True) as db:
         return [

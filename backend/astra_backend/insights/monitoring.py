@@ -131,6 +131,7 @@ def scan(scope, root):
             levels.get(key, 0), 2 if row["updated_ms"] < now - 1800000 else 1
         )
     manifests = root / "backups" / "manifests"
+    latest_backup_failed = None
     for path in sorted(
         manifests.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True
     )[:50]:
@@ -146,10 +147,10 @@ def scan(scope, root):
             "partial",
             "success",
         ):
-            levels.setdefault(
-                "backup:" + str(job.get("job_id", ""))[:48],
-                int(job["status"] != "success"),
-            )
+            latest_backup_failed = int(job["status"] != "success")
+            break
+    if latest_backup_failed is not None:
+        levels["backup"] = latest_backup_failed
     schedule = load_schedule()
     local = datetime.fromtimestamp(now // 1000, ZoneInfo(schedule["timezone"]))
     with Records(scope).transaction() as db:
@@ -157,9 +158,15 @@ def scan(scope, root):
         exchange = db.get("source", "exchange")
         if exchange:
             levels["exchange"] = int(exchange["failed"])
+        existing_events = db.listing("incident", 500)
         if len(pending) < 200:
-            for event in db.listing("incident", 500):
+            for event in existing_events:
                 if event["key"].startswith("order:"):
+                    levels.setdefault(event["key"], 0)
+        if latest_backup_failed == 0:
+            # Recover legacy per-job backup:<job_id> incidents once a newer backup succeeds.
+            for event in existing_events:
+                if event["key"].startswith("backup:") and event.get("level"):
                     levels.setdefault(event["key"], 0)
         for key, level in levels.items():
             transition(db, key, level, now, enabled)
@@ -181,9 +188,26 @@ def scan(scope, root):
             enabled=enabled,
             events=events,
             delivery=[
-                {k: r[k] for k in ("state", "at")} for r in db.listing("delivery", 10)
+                {
+                    k: r[k]
+                    for k in ("state", "at", "detail")
+                    if k in r and r[k] is not None
+                }
+                for r in db.listing("delivery", 10)
             ],
         )
+
+
+def _sanitize_delivery_detail(result):
+    if not isinstance(result, dict) or not result:
+        return "no_channels"
+    failed = []
+    for ch, status in sorted(result.items()):
+        text = str(status or "")
+        if not text.startswith("accepted:"):
+            code = text.split(":", 1)[0].strip()[:24] or "error"
+            failed.append(f"{str(ch)[:24]}:{code}")
+    return ", ".join(failed[:6]) if failed else None
 
 
 def deliver(records):
@@ -199,17 +223,25 @@ def deliver(records):
     if not batch:
         return
     prefix = " / ".join(records.scope.split(":")[:2])
+    detail = None
     try:
         result = notify(prefix + "\n" + "\n".join(i["text"] for i in reversed(batch)))
         ok = bool(result) and all(
             str(v).startswith("accepted:") for v in result.values()
         )
+        if not ok:
+            detail = _sanitize_delivery_detail(result)
     except Exception as exc:
         log.warning("operations_delivery_failed", extra={"reason": type(exc).__name__})
         ok = False
+        detail = type(exc).__name__
     with records.transaction() as db:
         for item in batch:
             item["state"] = "sent" if ok else "failed"
+            if detail:
+                item["detail"] = detail
+            else:
+                item.pop("detail", None)
             db.put("delivery", item["id"], item["at"], item)
 
 

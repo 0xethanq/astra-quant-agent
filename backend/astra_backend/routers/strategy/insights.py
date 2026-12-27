@@ -103,7 +103,11 @@ def lab(session: Session = None):
             if job["state"] == "running" and job["started"] < reports.now_ms() - 120000:
                 job["state"] = "interrupted"
 
-        return dict(cases=db.listing("case"), runs=jobs)
+        return dict(
+            cases=db.listing("case"),
+            runs=jobs,
+            available_models=evaluation.available_models(),
+        )
 
 
 @router.post("/cases")
@@ -118,6 +122,32 @@ def save_case(payload: Case, session: Session = None):
         {"actor": actor["username"], "digest": result["digest"]},
     )
     return result
+
+
+@router.delete("/cases/{cycle_id}")
+def remove_case(cycle_id: str, session: Session = None):
+    actor = require_superadmin(session)
+    if not cycle_id or len(cycle_id) > 160:
+        raise HTTPException(400, "invalid_evidence")
+    result = checked(evaluation.delete_case, Records(account_key()), cycle_id)
+    record(
+        "evaluation.delete_case",
+        "success",
+        {"actor": actor["username"], "cycle_id": cycle_id},
+    )
+    return result
+
+
+@router.get("/orders/{client_order_id}/fills")
+def order_fills(client_order_id: str, session: Session = None):
+    require_admin_header(x_astra_session=session)
+    if not client_order_id or len(client_order_id) > 160:
+        raise HTTPException(400, "invalid_evidence")
+    return checked(
+        reports.reconcile_exchange_fills,
+        account_key(),
+        client_order_id,
+    )
 
 
 @router.get("/compare")

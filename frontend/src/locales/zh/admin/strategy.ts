@@ -392,7 +392,7 @@ export const zhAdminStrategy = {
   tierNote: '实际杠杆与风险受标的和组合上限约束。持仓无推进时才检查超时。',
   workbenchGradTitle: '进阶能力循证毕业顾问',
   workbenchGradDesc: '按历史与压力场景评估默认关闭的进阶能力。',
-  workbenchGradRunGoldenBtn: '运行黄金压力校验',
+  workbenchGradRunGoldenBtn: '运行固定场景回归检查',
   workbenchGradRunningGolden: '校验中…',
   workbenchGradColFeature: '能力开关',
   workbenchGradColCurrent: '当前值',

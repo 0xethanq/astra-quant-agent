@@ -57,21 +57,21 @@ ROUTE_SPECS_EN: dict[str, RouteSeoSpec] = {
         path="/decisions",
         name="AI Decisions",
         title="AI Decisions | AstraQuant",
-        description="AstraQuant multi-agent AI Investment Council panel: trend, momentum, and quant models plus a 28+ microstructure factor matrix.",
+        description="AstraQuant AI decision log: per-cycle market factors, candidate reviews, risk blocks, and council votes.",
         image_path="/images/v920_decisions.png",
     ),
     "/news": RouteSeoSpec(
         path="/news",
         name="Market News",
         title="Market News | AstraQuant",
-        description="AstraQuant 24/7 crypto newsflow and macro catalysts: BTC/ETH breaking events, global macro RSS feeds, and exchange sentiment positioning.",
+        description="AstraQuant crypto news and macro calendar: BTC/ETH events, RSS feeds, and exchange positioning sentiment.",
         image_path="/images/v920_news.png",
     ),
     "/review": RouteSeoSpec(
         path="/review",
         name="Strategy Lab",
         title="Strategy Lab | AstraQuant",
-        description="AstraQuant quantitative strategy review lab: multi-horizon replay, slippage and fee attribution, win-rate analytics, and self-improvement proposals.",
+        description="AstraQuant strategy review: replay results, slippage and fee breakdown, win-rate statistics, and parameter change proposals.",
         image_path="/images/v920_review.png",
     ),
     "/ledger": RouteSeoSpec(
@@ -85,9 +85,9 @@ ROUTE_SPECS_EN: dict[str, RouteSeoSpec] = {
         path="/docs",
         name="AstraQuant Deployment & User Documentation",
         title="AstraQuant Deployment & User Documentation | OKX Quant Trading",
-        description="Learn how to deploy AstraQuant, connect OKX accounts, configure risk guardrails, and preview, approve, or roll back strategy updates via the AI Assistant.",
+        description="Learn how to deploy AstraQuant, connect OKX accounts, configure risk limits, and preview, approve, or roll back strategy updates via the AI Assistant.",
         image_path="/images/v920_cot_drawer.png",
-        details="Covers Docker deployment, OKX V5 onboarding, smart order routing, and scale-out TP1/TP2 execution with unified risk settings.",
+        details="Covers Docker deployment, OKX V5 onboarding, order routing, and scale-out TP1/TP2 execution with unified risk settings.",
     ),
 }
 
@@ -104,21 +104,21 @@ ROUTE_SPECS_ZH: dict[str, RouteSeoSpec] = {
         path="/decisions",
         name="AI 决策",
         title="AI 决策 | AstraQuant",
-        description="AstraQuant 多智能体 AI 投委会决策面板：alpha-hunter、quant-analyst 与 risk-officer 协同裁决与 28+ 量化因子雷达。",
+        description="AstraQuant AI 决策记录：按周期展示行情因子、候选复核、风控拦截原因与委员会表决记录。",
         image_path="/images/v920_decisions.png",
     ),
     "/news": RouteSeoSpec(
         path="/news",
         name="市场快讯",
         title="市场快讯 | AstraQuant",
-        description="AstraQuant 7x24 加密市场快讯与宏观日历：BTC/ETH 突发催化、ETF 资金流与 AI 情绪影响评级实时聚合。",
+        description="AstraQuant 加密市场快讯与宏观日历：BTC/ETH 事件、宏观资讯聚合与交易所持仓情绪。",
         image_path="/images/v920_news.png",
     ),
     "/review": RouteSeoSpec(
         path="/review",
         name="策略复盘",
         title="策略复盘 | AstraQuant",
-        description="AstraQuant 量化策略复盘实验室：多周期回放、滑点与手续费归因分析、胜率统计与 AI 参数自演化提案。",
+        description="AstraQuant 策略复盘：历史回放、滑点与手续费统计、胜率拆解与参数调整提案。",
         image_path="/images/v920_review.png",
     ),
     "/ledger": RouteSeoSpec(
@@ -134,7 +134,7 @@ ROUTE_SPECS_ZH: dict[str, RouteSeoSpec] = {
         title="AstraQuant 部署与使用文档 | OKX 量化交易",
         description="了解如何部署 AstraQuant、接入 OKX 账户、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。",
         image_path="/images/v920_cot_drawer.png",
-        details="文档涵盖 Docker 部署、OKX V5 账户接入、智能委托和分批止盈。策略中心集中管理 48 项风控参数。Agent 提案可先预览生效值，再由超级管理员确认应用。",
+        details="文档涵盖 Docker 部署、OKX V5 账户接入、委托路由和分批止盈。策略中心集中管理风控参数。Agent 提案可先预览生效值，再由超级管理员确认应用。",
     ),
 }
 
@@ -187,7 +187,7 @@ def active_route_specs(locale: str = "en-US") -> dict[str, RouteSeoSpec]:
                 title=f"AstraQuant 部署与使用文档 | {venue} 量化交易",
                 description=f"了解如何部署 AstraQuant、接入 {venue} 账户、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。",
                 image_path="/images/v920_cot_drawer.png",
-                details=f"文档涵盖 Docker 部署、{api_label} 账户接入、智能委托和分批止盈。策略中心集中管理物理风控参数。Agent 提案可先预览生效值，再由超级管理员确认应用。",
+                details=f"文档涵盖 Docker 部署、{api_label} 账户接入、委托路由和分批止盈。策略中心集中管理风控参数。Agent 提案可先预览生效值，再由超级管理员确认应用。",
             ),
         }
     return {

@@ -621,7 +621,7 @@ export const enAdminStrategy = {
   factorGoToLibrary: 'Compose in Factor Library',
   factorBuiltinTitle: 'Built-in Closed-Bar Feature Catalog (Lookahead-Free)',
   factorBuiltinDesc: 'Strictly computed from closed bars; available across rule composition, historical replay, and .astra exports.',
-  factorLiveTitle: 'Live 7-Tier Market Factor Snapshot (Read-Only)',
+  factorLiveTitle: 'Live Market Factor Snapshot (Read-Only)',
   factorLiveDesc: 'Latest factor telemetry snapshot for inspecting market regime, trend structure, derivatives crowding, and Alpha score.',
   factorLiveEmpty: 'No live factor snapshot available yet. Snapshot updates once market and factor collectors run.',
   factorLiveRefresh: 'Refresh Snapshot',
