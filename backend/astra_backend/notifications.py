@@ -13,8 +13,23 @@ from pathlib import Path
 from typing import Any
 from astra_backend.config import env_snapshot
 from astra_backend.env_loader import parse_dotenv_file
-from astra_backend.net_security import resolve_outbound_addresses, safe_urlopen, validate_outbound_url
+from astra_backend.logging_setup import redact_sensitive_text
+from astra_backend.net_security import (
+    is_allowed_private_notify_host,
+    resolve_outbound_addresses,
+    safe_urlopen,
+    validate_outbound_url,
+)
 _ORIG_VALIDATE_OUTBOUND_URL = validate_outbound_url
+
+
+def _safe_response_snippet(response: Any, max_len: int = 240) -> str:
+    """Redact credentials and bound echoed upstream response bodies in error diagnostics."""
+    if not response:
+        return ""
+    text = response if isinstance(response, str) else json.dumps(response, ensure_ascii=False, default=str)
+    text = redact_sensitive_text(_scrub_url_secret(text))
+    return text if len(text) <= max_len else text[: max_len - 3] + "..."
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRET_LOADER = None
@@ -159,7 +174,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not url:
             return False, "通用 Webhook URL 未配置"
         try:
-            url, pinned_ip = _validate_and_pin_url(url, allow_private=True)
+            url, pinned_ip = _validate_and_pin_url(url, allow_private=is_allowed_private_notify_host(url))
         except ValueError as exc:
             return False, f"通用 Webhook URL 无效：{exc}"
 
@@ -207,10 +222,10 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
 
         ok, detail, response = _post_json(url, payload, pinned_ip=pinned_ip) if pinned_ip else _post_json(url, payload)
         if not ok:
-            return False, f"{detail} {response}"
+            return False, f"{detail} {_safe_response_snippet(response)}".strip()
         if isinstance(response, dict):
             if response.get("success") is False or response.get("errcode", 0) not in (0, "0", None) or response.get("code", 0) not in (0, "0", None):
-                return False, f"Webhook 业务返回异常：{response}"
+                return False, f"Webhook 业务返回异常：{_safe_response_snippet(response)}"
         return True, f"accepted: {detail}"
 
     if channel in ("discord", "slack"):
@@ -260,9 +275,12 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
         if not token or not chat_id:
             return False, "Telegram Bot Token / Chat ID 未完整配置"
         target_url = f"{tg_base}/bot{token}/sendMessage"
-        # 对 Telegram api_base 执行同款出站安全校验
+        # 对 Telegram api_base 执行同款出站安全校验（默认仅公网 HTTPS，自建内网反代需加入 ASTRA_NOTIFY_ALLOW_PRIVATE_HOSTS）
         try:
-            target_url, pinned_ip = _validate_and_pin_url(target_url, allow_private=True)
+            target_url, pinned_ip = _validate_and_pin_url(
+                target_url,
+                allow_private=is_allowed_private_notify_host(target_url),
+            )
         except ValueError as exc:
             return False, _scrub_url_secret(f"Telegram API Base URL 无效：{exc}")
         ok, detail, response = (
@@ -274,7 +292,7 @@ def send_channel(channel: str, message: str, env: dict[str, str] | None = None) 
             d_lower = detail.lower()
             if any(kw in d_lower for kw in ["timed out", "connection refused", "urlopen error", "temporary failure in name resolution"]):
                 detail += " (排查建议：国内服务器直连 api.telegram.org 会超时，建议在后台配置 Telegram 反代 Base URL)"
-            return False, f"{detail} {response}"
+            return False, f"{detail} {_safe_response_snippet(response)}".strip()
         if response.get("ok") is not True:
             return False, f"Telegram 业务拒绝：{response.get('description') or response}"
         return True, f"accepted: message_id={((response.get('result') or {}).get('message_id',''))}"

@@ -8,9 +8,9 @@ from astra_backend.client_ip import client_ip as resolve_client_ip, user_agent a
 from astra_backend import login_guard
 from astra_backend.i18n import http_error, request_locale
 from astra_backend.dependencies import (
-    app_attr, get_auth_store, current_admin, require_superadmin, verify_bootstrap_access,
+    REQUEST_SESSION, app_attr, get_auth_store, current_admin, require_superadmin, verify_bootstrap_access,
 )
-from astra_backend.admin_auth import SESSION_SECONDS
+from astra_backend.admin_auth import MAX_SESSION_SECONDS, SESSION_SECONDS
 from astra_backend.schemas import (
     AdminLoginRequest,
     AdminCreateRequest,
@@ -49,7 +49,7 @@ def admin_auth_init(
     rec_audit = app_attr("audit_record", audit_record)
     try:
         user = auth_store.create_user(payload.username.strip(), payload.password, role="superadmin")
-        result = auth_store.login(payload.username.strip(), payload.password)
+        result = auth_store.login(payload.username.strip(), payload.password, ip=ip, user_agent=ua)
     except Exception as exc:
         rec_audit("admin.init", "failed", {"username": payload.username, "error": str(exc)}, ip=ip, user_agent=ua)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -79,7 +79,7 @@ def admin_login(request: Request, payload: AdminLoginRequest, accept_language: s
 
     login_guard.note_attempt(ip)
     try:
-        result = get_auth_store().login(payload.username, payload.password)
+        result = get_auth_store().login(payload.username, payload.password, ip=ip, user_agent=ua)
     except PermissionError as exc:
         login_guard.note_failure(ip)
         rec_audit("admin.login", "failed", {"username": payload.username, "ip": ip},
@@ -95,12 +95,50 @@ def admin_login(request: Request, payload: AdminLoginRequest, accept_language: s
 def admin_logout(request: Request, x_astra_session: str | None = Header(default=None)) -> dict[str, Any]:
     auth_store = get_auth_store()
     rec_audit = app_attr("audit_record", audit_record)
-    user = auth_store.validate_session(x_astra_session or "")
-    auth_store.logout(x_astra_session or "")
+    token = x_astra_session or REQUEST_SESSION.get() or ""
+    user = auth_store.validate_session(token)
+    auth_store.logout(token)
     if user:
         rec_audit("admin.logout", "success", {"username": user["username"]},
                   ip=resolve_client_ip(request), user_agent=resolve_user_agent(request))
     return {"logged_out": True}
+
+
+@router.get("/api/v1/admin/auth/sessions")
+def admin_auth_sessions(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+    token = x_astra_session or REQUEST_SESSION.get() or ""
+    user = current_admin(token, None)
+    if user.get("role") == "legacy":
+        raise HTTPException(status_code=401, detail="需要账号密码登录")
+    return {
+        "sessions": get_auth_store().list_user_sessions(int(user["id"]), current_token=token),
+        "session_hours": SESSION_SECONDS // 3600,
+        "max_session_hours": MAX_SESSION_SECONDS // 3600,
+    }
+
+
+@router.post("/api/v1/admin/auth/logout-all")
+def admin_logout_all(
+    request: Request,
+    keep_current: bool = False,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    token = x_astra_session or REQUEST_SESSION.get() or ""
+    user = current_admin(token, None)
+    if user.get("role") == "legacy":
+        raise HTTPException(status_code=401, detail="需要账号密码登录")
+    revoked = get_auth_store().revoke_other_sessions(
+        int(user["id"]),
+        keep_token=token if keep_current else "",
+    )
+    app_attr("audit_record", audit_record)(
+        "admin.logout_all",
+        "success",
+        {"username": user["username"], "keep_current": keep_current, "revoked": revoked},
+        ip=resolve_client_ip(request),
+        user_agent=resolve_user_agent(request),
+    )
+    return {"logged_out": not keep_current, "revoked": revoked}
 
 
 @router.get("/api/v1/admin/auth/me")

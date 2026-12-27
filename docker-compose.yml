@@ -21,6 +21,7 @@ services:
     image: ${ASTRA_IMAGE:-astraquant:okx}
     container_name: astraquant-backend
     restart: unless-stopped
+    pids_limit: 256
     security_opt:
       - no-new-privileges:true
     logging:
@@ -90,6 +91,7 @@ services:
     image: ${ASTRA_IMAGE:-astraquant:okx}
     container_name: astraquant-gateway
     restart: unless-stopped
+    pids_limit: 256
     security_opt:
       - no-new-privileges:true
     logging:

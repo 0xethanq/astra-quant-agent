@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 
 from astra_backend.config import env_str, load_notify_env
 from astra_backend.editions import get_edition
+from astra_backend.market_guard import bucket_candle_limit, enforce_public_market_guard
 from astra_backend.time_utils import business_day, get_business_timezone
 from astra_backend.version import APP_SITE, active_site_url
 from astra_backend.dependencies import (
@@ -31,8 +32,13 @@ router = APIRouter(tags=["dashboard"])
 router.include_router(plaza_router)
 
 _CANDLES_CACHE_MAX = 256
+_CANDLES_CACHE_TTL = 10.0
 _CANDLES_CACHE: OrderedDict[str, tuple[float, list[dict[str, Any]]]] = OrderedDict()
 _CANDLES_CACHE_LOCK = threading.Lock()
+_TICKER_CACHE_MAX = 128
+_TICKER_CACHE_TTL = 5.0
+_TICKER_CACHE: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+_TICKER_CACHE_LOCK = threading.Lock()
 
 
 @router.get("/api/all")
@@ -153,23 +159,41 @@ def public_ledger(
 
 
 @router.get("/api/v1/market/{inst_id}")
-def market(inst_id: str) -> dict[str, Any]:
+def market(inst_id: str, request: Request = None) -> dict[str, Any]:
     edition = get_edition()
     if not edition.is_valid_symbol(inst_id):
         raise HTTPException(status_code=400, detail=f"only {edition.symbol_suffix} instrument ids are accepted")
+    enforce_public_market_guard(request, inst_id, cache_data=getattr(dash_app, "CACHE_DATA", None))
+    cache_key = f"{edition.venue}:{inst_id}"
+    now_ts = time.time()
+    with _TICKER_CACHE_LOCK:
+        cached = _TICKER_CACHE.get(cache_key)
+        if cached is not None:
+            _TICKER_CACHE.move_to_end(cache_key)
+    if cached and (now_ts - cached[0] < _TICKER_CACHE_TTL):
+        return {"instId": inst_id, "ticker": cached[1], "source": "cache"}
     try:
         if edition.venue == "okx":
-            ticker = okx.ticker(inst_id)
-            return {"instId": inst_id, "ticker": ticker[0] if ticker else {}, "source": "OKX REST"}
-        from scripts.market_data_service import fetch_ticker as _fetch_ticker
-        ticker = _fetch_ticker(inst_id) or {}
-        return {"instId": inst_id, "ticker": ticker, "source": f"{edition.display_name} REST"}
+            ticker_rows = okx.ticker(inst_id)
+            ticker = ticker_rows[0] if ticker_rows else {}
+            source = "OKX REST"
+        else:
+            from scripts.market_data_service import fetch_ticker as _fetch_ticker
+            ticker = _fetch_ticker(inst_id) or {}
+            source = f"{edition.display_name} REST"
+        if ticker:
+            with _TICKER_CACHE_LOCK:
+                _TICKER_CACHE[cache_key] = (now_ts, ticker)
+                _TICKER_CACHE.move_to_end(cache_key)
+                while len(_TICKER_CACHE) > _TICKER_CACHE_MAX:
+                    _TICKER_CACHE.popitem(last=False)
+        return {"instId": inst_id, "ticker": ticker, "source": source}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"{edition.display_name} market request failed: {exc}") from exc
 
 
 @router.get("/api/v1/market/{inst_id}/candles")
-def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Response = None) -> dict[str, Any]:
+def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, request: Request = None, response: Response = None) -> dict[str, Any]:
     if response:
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
@@ -177,6 +201,7 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
     edition = get_edition()
     if not edition.is_valid_symbol(inst_id):
         raise HTTPException(status_code=400, detail=f"only {edition.symbol_suffix} instrument ids are accepted")
+    enforce_public_market_guard(request, inst_id, cache_data=getattr(dash_app, "CACHE_DATA", None))
     try:
         from scripts.market_data_service import normalize_bar as _nb
         bar = _nb(bar)
@@ -186,18 +211,19 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
     if bar not in valid_bars:
         bar = "1H"
     limit = max(10, min(limit, 300))
-    cache_key = f"{inst_id}:{bar}:{limit}" if edition.venue == "okx" else f"{edition.venue}:{inst_id}:{bar}:{limit}"
+    fetch_limit = bucket_candle_limit(limit)
+    cache_key = f"{inst_id}:{bar}:{fetch_limit}" if edition.venue == "okx" else f"{edition.venue}:{inst_id}:{bar}:{fetch_limit}"
     now_ts = time.time()
     with _CANDLES_CACHE_LOCK:
         cached = _CANDLES_CACHE.get(cache_key)
         if cached is not None:
             _CANDLES_CACHE.move_to_end(cache_key)
-    if cached and (now_ts - cached[0] < 1.0):
-        return {"instId": inst_id, "bar": bar, "candles": cached[1], "source": "cache"}
+    if cached and (now_ts - cached[0] < _CANDLES_CACHE_TTL):
+        return {"instId": inst_id, "bar": bar, "candles": cached[1][-limit:], "source": "cache"}
     try:
         from scripts.market_data_service import fetch_candles as _fetch_candles
         fetch_bar = "1Dutc" if (bar == "1D" and edition.venue == "okx") else bar
-        raw = _fetch_candles(inst_id, bar=fetch_bar, limit=limit, timeout=5.0)
+        raw = _fetch_candles(inst_id, bar=fetch_bar, limit=fetch_limit, timeout=5.0)
         candles = []
         for item in reversed(raw or []):
             try:
@@ -218,12 +244,12 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
                 _CANDLES_CACHE.move_to_end(cache_key)
                 while len(_CANDLES_CACHE) > _CANDLES_CACHE_MAX:
                     _CANDLES_CACHE.popitem(last=False)
-            return {"instId": inst_id, "bar": bar, "candles": candles, "source": f"{edition.display_name} REST"}
+            return {"instId": inst_id, "bar": bar, "candles": candles[-limit:], "source": f"{edition.display_name} REST"}
         raise RuntimeError("upstream returned no candles (all fallback levels exhausted)")
     except Exception as exc:
         # 行情取数失败时优先使用 <=5 分钟陈旧缓存，否则返回空数据与错误信息
         if cached and (now_ts - cached[0] <= 300.0):
-            return {"instId": inst_id, "bar": bar, "candles": cached[1], "source": "stale_cache",
+            return {"instId": inst_id, "bar": bar, "candles": cached[1][-limit:], "source": "stale_cache",
                     "cache_age_seconds": round(now_ts - cached[0], 1), "warn": str(exc)}
         return {"instId": inst_id, "bar": bar, "candles": [], "source": "error", "detail": str(exc)}
 

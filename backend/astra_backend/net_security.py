@@ -10,7 +10,11 @@ import urllib.request
 
 from astra_backend.config import env_str
 
-_CLOUD_METADATA_IPS = frozenset({ipaddress.ip_address("100.100.100.200")})
+_CLOUD_METADATA_IPS = frozenset({
+    ipaddress.ip_address("100.100.100.200"),
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("fd00:ec2::254"),
+})
 _STDLIB_URLOPEN = urllib.request.urlopen
 
 
@@ -19,6 +23,22 @@ def _allowed_private_llm_hosts() -> set[str]:
     if not raw:
         return set()
     return {h.strip().lower().rstrip(".") for h in raw.split(",") if h.strip()}
+
+
+def _allowed_private_notify_hosts() -> set[str]:
+    raw = env_str("ASTRA_NOTIFY_ALLOW_PRIVATE_HOSTS").strip()
+    if not raw:
+        return set()
+    return {h.strip().lower().rstrip(".") for h in raw.split(",") if h.strip()}
+
+
+def is_allowed_private_notify_host(url: str) -> bool:
+    """Return True only when *url*'s hostname is explicitly opt-in via ASTRA_NOTIFY_ALLOW_PRIVATE_HOSTS."""
+    allow_hosts = _allowed_private_notify_hosts()
+    if not allow_hosts:
+        return False
+    host = (urllib.parse.urlparse(str(url or "").strip()).hostname or "").lower().rstrip(".")
+    return bool(host and host in allow_hosts)
 
 
 def _check_ip_allowed(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_private: bool = False, allow_loopback: bool = False) -> None:

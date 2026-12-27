@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import uuid
 from contextlib import asynccontextmanager
@@ -192,10 +193,14 @@ register_exception_handlers(app)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
 @app.middleware("http")
 async def admin_session_context(request: Request, call_next):
     raw_token = request.headers.get("X-Astra-Session") or request.headers.get("X-R20-Session", "")
-    request_id = (request.headers.get("X-Request-Id") or "").strip()[:64] or f"req_{uuid.uuid4().hex[:12]}"
+    raw_req_id = (request.headers.get("X-Request-Id") or "").strip()
+    request_id = raw_req_id if _REQUEST_ID_RE.fullmatch(raw_req_id) else f"req_{uuid.uuid4().hex[:12]}"
     session_token = REQUEST_SESSION.set(raw_token)
     req_id_token = REQUEST_ID_VAR.set(request_id)
     try:

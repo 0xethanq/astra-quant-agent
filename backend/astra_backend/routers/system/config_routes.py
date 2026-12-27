@@ -469,7 +469,11 @@ def system_setup_apply(
 
     l_env = load_llm_env()
     if payload.llm_base_url:
-        env_updates["LLM_BASE_URL"] = payload.llm_base_url.strip()
+        from astra_backend.net_security import validate_llm_url
+        try:
+            env_updates["LLM_BASE_URL"] = validate_llm_url(payload.llm_base_url.strip(), resolve_dns=False)
+        except ValueError as exc:
+            raise http_error(400, "system.invalid_llm_url", locale=request_locale(accept_language=accept_language)) from exc
     elif l_env.get("base_url") and "LLM_BASE_URL" not in env_updates:
         pass
     if payload.llm_model:
