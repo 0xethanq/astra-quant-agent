@@ -173,7 +173,8 @@ jobs:
           docker compose up -d --no-build --pull never --wait --wait-timeout 180
           docker compose exec -T backend grep -qx 'ASTRA_TRADING_PAUSED=1' /app/backend/config/.env
           docker compose exec -T gateway grep -qx 'ASTRA_TRADING_PAUSED=1' /app/backend/config/.env
-          curl -fsS http://127.0.0.1:8080/api/v1/health | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and not d["credentials"]["llm_configured"]'
+          backend_address=$(docker compose port backend 8080)
+          curl -fsS --connect-timeout 5 --max-time 15 "http://$backend_address/api/v1/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and not d["credentials"]["llm_configured"]'
           docker compose exec -T --user 10001 backend sh -c 'echo "# persistence check" >> /app/backend/config/.env'
           previous=$(git rev-parse HEAD^)
           edition=$(docker image inspect -f '{{index .Config.Labels "org.astraquant.edition"}}' "$ASTRA_IMAGE")
