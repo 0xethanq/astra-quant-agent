@@ -181,11 +181,12 @@ def market(inst_id: str, request: Request = None) -> dict[str, Any]:
             from scripts.market_data_service import fetch_ticker as _fetch_ticker
             ticker = _fetch_ticker(inst_id) or {}
             source = f"{edition.display_name} REST"
-        with _TICKER_CACHE_LOCK:
-            _TICKER_CACHE[cache_key] = (now_ts, ticker)
-            _TICKER_CACHE.move_to_end(cache_key)
-            while len(_TICKER_CACHE) > _TICKER_CACHE_MAX:
-                _TICKER_CACHE.popitem(last=False)
+        if ticker:
+            with _TICKER_CACHE_LOCK:
+                _TICKER_CACHE[cache_key] = (now_ts, ticker)
+                _TICKER_CACHE.move_to_end(cache_key)
+                while len(_TICKER_CACHE) > _TICKER_CACHE_MAX:
+                    _TICKER_CACHE.popitem(last=False)
         return {"instId": inst_id, "ticker": ticker, "source": source}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"{edition.display_name} market request failed: {exc}") from exc

@@ -611,6 +611,12 @@ def restore_backup_archive(payload: BackupRestoreRequest, x_astra_admin_token: s
                 if not dest_path.is_relative_to(_get_root().resolve()):
                     raise HTTPException(status_code=400, detail=f"非法越界归档路径: {member.name}")
                 if member.issym() or member.islnk():
+                    link_target = member.linkname
+                    if os.path.isabs(link_target) or ".." in Path(link_target).parts:
+                        raise HTTPException(status_code=400, detail=f"非法不安全符号链接: {member.name} -> {link_target}")
+                    resolved_link = (_get_root() / Path(member.name).parent / link_target).resolve()
+                    if not resolved_link.is_relative_to(_get_root().resolve()):
+                        raise HTTPException(status_code=400, detail=f"符号链接指向项目外部: {member.name} -> {link_target}")
                     raise HTTPException(
                         status_code=400,
                         detail=f"归档禁止包含符号链接或硬链接: {member.name}",

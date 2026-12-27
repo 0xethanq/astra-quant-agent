@@ -102,6 +102,10 @@ class CacheRouteTests(_Base):
 
 
 class MarketRouteTests(_Base):
+    def setUp(self):
+        super().setUp()
+        with A._TICKER_CACHE_LOCK:
+            A._TICKER_CACHE.clear()
     def test_non_swap_symbol_is_400(self):
         with self.assertRaises(HTTPException) as ctx:
             A.market("BTC-USDT")
@@ -152,7 +156,7 @@ class CandlesRouteTests(_Base):
     def test_illegal_bar_falls_back_to_one_hour_and_limit_is_clamped(self):
         A.market_candles("BTC-USDT-SWAP", bar="7m", limit=1)
         self.assertEqual(self.fetch.call_args.kwargs["bar"], "1H")
-        self.assertEqual(self.fetch.call_args.kwargs["limit"], 10)
+        self.assertEqual(self.fetch.call_args.kwargs["limit"], 60)
         A.market_candles("BTC-USDT-SWAP", bar="1H", limit=9999)
         self.assertEqual(self.fetch.call_args.kwargs["limit"], 300)
 
@@ -171,7 +175,7 @@ class CandlesRouteTests(_Base):
 
     def test_all_bad_rows_use_a_bounded_stale_cache_with_an_explicit_warn(self):
         A.market_candles("BTC-USDT-SWAP", bar="1H", limit=50)   # 先灌一条缓存
-        key = "BTC-USDT-SWAP:1H:50"
+        key = "BTC-USDT-SWAP:1H:60"
         A._CANDLES_CACHE[key] = (time.time() - 120.0, A._CANDLES_CACHE[key][1])
         self.fetch.return_value = []
         out = A.market_candles("BTC-USDT-SWAP", bar="1H", limit=50)
@@ -188,7 +192,7 @@ class CandlesRouteTests(_Base):
 
     def test_expired_cache_is_not_used_as_a_silent_fallback(self):
         A.market_candles("BTC-USDT-SWAP", bar="1H", limit=50)
-        key = "BTC-USDT-SWAP:1H:50"
+        key = "BTC-USDT-SWAP:1H:60"
         A._CANDLES_CACHE[key] = (time.time() - 400.0, A._CANDLES_CACHE[key][1])
         self.fetch.side_effect = RuntimeError("down")
         out = A.market_candles("BTC-USDT-SWAP", bar="1H", limit=50)
