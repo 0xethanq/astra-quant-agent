@@ -332,3 +332,10 @@ esac
         )
         assert result.returncode != 0 and error in result.stderr, result.stderr
         assert not (tmp_path / "unexpected").exists()
+
+
+def test_ci_checks_the_published_backend_address():
+    workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "backend_address=$(docker compose port backend 8080)" in workflow
+    assert '"http://$backend_address/api/v1/health"' in workflow
+    assert "http://127.0.0.1:8080/api/v1/health" not in workflow
