@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import math
 import re
 import time
@@ -9,18 +10,22 @@ import uuid
 from decimal import Decimal
 from urllib import request
 
-from astra_backend.llm.transport import build_request_spec
-from astra_backend.llm_manager import resolve_model_runtime
+from astra_backend.llm.transport import _parse_llm_response, build_request_spec
+from astra_backend.llm_manager import load_llm_config, resolve_model_runtime
 from astra_backend.net_security import safe_llm_urlopen
 from .reports import now_ms
 
+_logger = logging.getLogger(__name__)
+
 FIELDS = ("price", "rsi_15m", "rsi_1h", "adx_1h", "atr_4h", "composite_alpha_score")
+SUPPORTED_FORMATS = ("openai_chat", "openai_responses", "claude_messages")
 RULE = "direction-v1"
 PROMPT = "Classify each symbol using only these historical observations. Return only a JSON object mapping each symbol to LONG, SHORT or WAIT."
 CAUTIOUS = (
     PROMPT + " Prefer WAIT whenever the indicators disagree or evidence is sparse."
 )
 MAX_OUTPUT = 512
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", re.IGNORECASE)
 
 
 def fingerprint(value):
@@ -100,12 +105,54 @@ def compare(a, b):
     )
 
 
+def delete_case(records, cycle_id):
+    with records.transaction() as db:
+        existing = db.get("case", cycle_id)
+        if not existing:
+            raise ValueError("case_missing")
+        db.remove("case", cycle_id)
+    return dict(id=cycle_id, deleted=True)
+
+
+def available_models():
+    """Return configured HTTPS models supported by the lab without secrets or URLs."""
+    try:
+        cfg = load_llm_config() or {}
+    except Exception as exc:
+        _logger.debug("lab available_models skipped: %s", type(exc).__name__)
+        return []
+    out = []
+    seen = set()
+    for item in cfg.get("models") or []:
+        if not isinstance(item, dict):
+            continue
+        mid = str(item.get("id") or "").strip()
+        if not mid or mid in seen:
+            continue
+        spec = resolve_model_runtime(mid)
+        if (
+            not spec
+            or spec.get("api_format") not in SUPPORTED_FORMATS
+            or not str(spec.get("base_url") or "").startswith("https://")
+        ):
+            continue
+        seen.add(mid)
+        out.append(
+            dict(
+                id=mid,
+                name=str(item.get("name") or mid)[:80],
+                api_format=str(spec.get("api_format") or "openai_chat"),
+            )
+        )
+    return out
+
+
 def runtime(model):
     spec = resolve_model_runtime(model)
     if (
         not spec
-        or spec["api_format"] != "openai_chat"
-        or not spec["base_url"].startswith("https://")
+        or spec.get("api_format") not in SUPPORTED_FORMATS
+        or not str(spec.get("base_url") or "").startswith("https://")
     ):
         raise ValueError("unsupported_model")
     return spec
@@ -183,14 +230,54 @@ def prepare(records, case_ids, models, repeats, rate, budget, prompt_test=False)
     return job
 
 
+def _extract_json_dict(raw_text):
+    text = str(raw_text or "").strip()
+    if not text:
+        raise ValueError("invalid_output")
+    candidates = [text]
+    fence = _JSON_FENCE_RE.search(text)
+    if fence:
+        candidates.insert(0, fence.group(1).strip())
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError as exc:
+            _logger.debug("lab json candidate skipped: %s", type(exc).__name__)
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("invalid_output")
+
+
+def _extract_total_tokens(usage):
+    if not isinstance(usage, dict):
+        return None
+    total = usage.get("total_tokens")
+    if type(total) is int and total > 0:
+        return total
+    in_tok = usage.get("input_tokens")
+    out_tok = usage.get("output_tokens")
+    if in_tok is None or out_tok is None:
+        in_tok = usage.get("prompt_tokens")
+        out_tok = usage.get("completion_tokens")
+    if type(in_tok) is int and type(out_tok) is int and in_tok >= 0 and out_tok >= 0:
+        combined = in_tok + out_tok
+        return combined if combined > 0 else None
+    return None
+
+
 def invoke(spec, features, prompt=PROMPT):
+    api_format = spec.get("api_format") or "openai_chat"
+    if api_format not in SUPPORTED_FORMATS:
+        raise ValueError("unsupported_model")
     url, headers, payload = build_request_spec(
         model=spec["model"],
         base_url=spec["base_url"],
         api_key=spec["api_key"],
-        api_format="openai_chat",
+        api_format=api_format,
         api_path=spec.get("api_path", ""),
         temperature=0,
+        reasoning_effort="none",
         max_tokens=MAX_OUTPUT,
         messages=[
             {"role": "system", "content": prompt},
@@ -198,19 +285,27 @@ def invoke(spec, features, prompt=PROMPT):
         ],
     )
     payload.pop("user", None)
-    payload["max_tokens"] = MAX_OUTPUT
+    if api_format == "openai_responses":
+        payload.pop("reasoning", None)
+        payload["max_output_tokens"] = MAX_OUTPUT
+    elif api_format == "claude_messages":
+        payload.pop("thinking", None)
+        payload["max_tokens"] = MAX_OUTPUT
+    else:
+        payload.pop("reasoning_effort", None)
+        payload["max_tokens"] = MAX_OUTPUT
     req = request.Request(url, data=json.dumps(payload).encode(), headers=headers)
     with safe_llm_urlopen(req, timeout=12) as resp:
         data = json.loads(resp.read(65537))
-    result = json.loads(data["choices"][0]["message"]["content"])
+    content, _reasoning, usage = _parse_llm_response(api_format, data)
+    result = _extract_json_dict(content)
     if (
         not isinstance(result, dict)
         or result.keys() != features.keys()
         or any(v not in ("LONG", "SHORT", "WAIT") for v in result.values())
     ):
         raise ValueError("invalid_output")
-    usage = data.get("usage") or {}
-    return result, usage.get("total_tokens")
+    return result, _extract_total_tokens(usage)
 
 
 def step(records, job_id, index, stop=False):

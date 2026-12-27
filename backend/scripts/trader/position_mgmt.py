@@ -448,58 +448,128 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             if not isinstance(tr_cur, dict):
                 tr_cur = tracker
                 trackers[tr_key] = tr_cur
+
+            from scripts.trader.order_execution import TERMINAL_STATES, order_execution_fields
+            from scripts.trader.order_submit import _is_ambiguous_transport_error
+
+            def _probe_reduce(ord_id, cl_ord_id):
+                if not callable(getattr(okx_rest, "order_details", None)):
+                    return None
+                try:
+                    res = okx_rest.order_details(inst_id, ord_id or None, cl_ord_id=cl_ord_id)
+                except TypeError:
+                    res = okx_rest.order_details(inst_id, ord_id) if ord_id else None
+                return res if isinstance(res, dict) else None
+
+            def _parse_reduce(row):
+                if not isinstance(row, dict):
+                    return {}
+                parsed = order_execution_fields(row)
+                if "filled_sz" not in parsed:
+                    raw_af = safe_float(row.get("accFillSz") or row.get("filledSize"), 0.0)
+                    if raw_af > 0:
+                        parsed["filled_sz"] = raw_af
+                return parsed
+
+            def _finalize_reduce(filled_sz: float, *, from_pending: bool = False) -> None:
+                final_red = round(max(0.0, filled_sz), 8)
+                final_rem = round(max(0.0, pos_sz - final_red), 8)
+                tr_cur.pop("pending_reduce", None)
+                tr_cur["reduced_count"] = int(tr_cur.get("reduced_count") or 0) + 1
+                tr_cur["last_reduce_at"] = timestamp_full
+                tr_cur["entry_sz"] = final_rem
+                tr_cur["currentSz"] = final_rem
+                executed_actions.append(
+                    f"[{name}] 检测到上轮部分减仓已成交(减 {final_red:g}, 余 {final_rem:g})，已同步持仓并跳过重复减仓"
+                    if from_pending
+                    else f"[{name}] AI部分减仓 {reduce_pct*100:.0f}% (减 {final_red:g}, 余 {final_rem:g}) ({pos_venue.upper()}): {reason}"
+                )
+                if not (callable(ensure_cloud_position_protection) and final_rem > 0):
+                    return
+                _tp_val = float(tr_cur.get("takeProfitPx") or 0.0)
+                _sl_val = float(tr_cur.get("trailingStopPx") or tr_cur.get("initialStopPx") or 0.0)
+                if _sl_val <= 0:
+                    return
+                try:
+                    if hasattr(okx_rest, "pending_algo_orders") and hasattr(okx_rest, "place_algo_oco"):
+                        try:
+                            _raw_algos = okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco") or []
+                        except TypeError:
+                            _raw_algos = okx_rest.pending_algo_orders(inst_id) or []
+                        _old_algos = [
+                            o for o in _raw_algos
+                            if isinstance(o, dict) and str(o.get("posSide", "net")).lower() in {pos_side, "net"} and o.get("algoId")
+                        ]
+                        if any(safe_float(o.get("sz"), 0.0) > final_rem + 1e-9 for o in _old_algos):
+                            from astra_backend.execution.sizing import format_decimal_plain
+                            _c_side = "sell" if pos_side == "long" else "buy"
+                            _rep = okx_rest.place_algo_oco(
+                                inst_id, _c_side, format_decimal_plain(final_rem),
+                                pos_side=("net" if str(position.get("posSide") or "").lower() == "net" else pos_side),
+                                td_mode=str(position.get("mgnMode") or "cross"),
+                                tp_trigger_px=(_tp_val if _tp_val > 0 else None),
+                                tp_ord_px=("-1" if _tp_val > 0 else None),
+                                sl_trigger_px=_sl_val, sl_ord_px="-1", reduce_only=True, cxl_on_close_pos=True,
+                            )
+                            _rep_ids = {str(r.get("algoId") or "") for r in (_rep or []) if isinstance(r, dict) and r.get("algoId")}
+                            _old_ids = [str(o["algoId"]) for o in _old_algos if str(o["algoId"]) not in _rep_ids]
+                            if _rep_ids and _old_ids and hasattr(okx_rest, "cancel_algo_orders"):
+                                okx_rest.cancel_algo_orders(_old_ids[:10], inst_id=inst_id)
+                    ensure_cloud_position_protection(
+                        inst_id, pos_side, final_rem, _tp_val, _sl_val, split_enabled=False, reconcile_stop=True,
+                    )
+                except Exception as prot_exc:
+                    executed_actions.append(f"[{name}] 部分减仓后云端保护重同步告警: {prot_exc}")
+
             _pending_red = tr_cur.get("pending_reduce")
             if isinstance(_pending_red, dict) and _pending_red.get("cl_ord_id"):
                 _prev_cid = str(_pending_red.get("cl_ord_id") or "")
                 _prev_oid = str(_pending_red.get("ord_id") or "")
-                if callable(getattr(okx_rest, "order_details", None)):
-                    try:
-                        _probe = okx_rest.order_details(inst_id, _prev_oid or None, cl_ord_id=_prev_cid)
-                        if isinstance(_probe, dict) and safe_float(_probe.get("accFillSz") or _probe.get("filledSize"), 0.0) > 0:
-                            tr_cur.pop("pending_reduce", None)
-                            executed_actions.append(f"[{name}] 检测到上轮部分减仓已成交(clOrdId={_prev_cid})，跳过重复减仓")
-                            return
-                    except Exception as _pr_exc:
-                        _logger.debug("REDUCE_PARTIAL pending probe skipped for %s/%s: %s", inst_id, _prev_cid, _pr_exc)
-                if time.time() - float(_pending_red.get("ts") or 0.0) < 120.0:
+                try:
+                    _probe = _probe_reduce(_prev_oid or None, _prev_cid)
+                except Exception as _pr_exc:
+                    _logger.debug("REDUCE_PARTIAL pending probe failed for %s/%s: %s", inst_id, _prev_cid, _pr_exc)
+                    executed_actions.append(f"[{name}] 上轮部分减仓状态核实异常(clOrdId={_prev_cid})，保留单号不重复下单")
+                    return
+                if not isinstance(_probe, dict):
+                    executed_actions.append(f"[{name}] 上轮部分减仓状态未确认(clOrdId={_prev_cid})，保留单号不重复下单")
+                    return
+                if _probe.get("ordId") or _probe.get("orderId"):
+                    _pending_red["ord_id"] = str(_probe.get("ordId") or _probe.get("orderId"))
+                _p_state = _parse_reduce(_probe)
+                _p_filled = float(_p_state.get("filled_sz") or 0.0)
+                if _p_filled > 0 and (_p_state.get("state") in TERMINAL_STATES or not _p_state.get("state")):
+                    _finalize_reduce(_p_filled, from_pending=True)
+                    return
+                if _p_state.get("state") in TERMINAL_STATES and _p_filled <= 0:
+                    tr_cur.pop("pending_reduce", None)
+                    executed_actions.append(f"[{name}] 上轮部分减仓已终结未成交(clOrdId={_prev_cid})，清理未决标记")
+                else:
                     executed_actions.append(f"[{name}] 上轮部分减仓状态未决(clOrdId={_prev_cid})，暂不重复减仓")
                     return
-                tr_cur.pop("pending_reduce", None)
 
-            import hashlib as _hashlib
-            _red_seed = f"{inst_id}|{pos_side}|{int(tr_cur.get('reduced_count') or 0)}|{round(pos_sz, 8)}|{round(reduce_sz, 8)}"
-            _red_digest = _hashlib.sha256(_red_seed.encode("utf-8")).hexdigest()[:16]
-            reduce_cid = f"t-rp{_red_digest}" if pos_venue == "gate" else f"RP{_red_digest}"
+            import uuid as _uuid
+            _red_nonce = _uuid.uuid4().hex[:16]
+            reduce_cid = f"t-rp{_red_nonce}" if pos_venue == "gate" else f"RP{_red_nonce}"
             _exec_mgn_mode = str(position.get("mgnMode") or "cross")
             tr_cur["pending_reduce"] = {"cl_ord_id": reduce_cid, "requested_sz": reduce_sz, "ts": time.time()}
             try:
                 red_resp = okx_rest.place_order(
-                    inst_id,
-                    close_side,
-                    f"{reduce_sz:g}",
-                    pos_side=_exec_pos_side,
-                    td_mode=_exec_mgn_mode,
-                    ord_type="market",
-                    reduce_only=True,
-                    cl_ord_id=reduce_cid,
+                    inst_id, close_side, f"{reduce_sz:g}", pos_side=_exec_pos_side,
+                    td_mode=_exec_mgn_mode, ord_type="market", reduce_only=True, cl_ord_id=reduce_cid,
                 )
             except TypeError:
                 red_resp = okx_rest.place_order(
-                    inst_id,
-                    close_side,
-                    f"{reduce_sz:g}",
-                    pos_side=_exec_pos_side,
-                    td_mode=_exec_mgn_mode,
-                    ord_type="market",
-                    reduce_only=True,
+                    inst_id, close_side, f"{reduce_sz:g}", pos_side=_exec_pos_side,
+                    td_mode=_exec_mgn_mode, ord_type="market", reduce_only=True,
                 )
             except Exception as red_exc:
-                # 保留 pending_reduce 以便下轮先探单再决定是否重试，防止超时后重复减仓
+                if not _is_ambiguous_transport_error(red_exc):
+                    tr_cur.pop("pending_reduce", None)
                 executed_actions.append(f"[{name}] AI部分减仓失败，仓位保持不变: {red_exc}")
                 return
             _red_rows = [red_resp] if isinstance(red_resp, dict) else (red_resp if isinstance(red_resp, list) else [])
-            _red_ord_id = ""
-            _confirmed_fill_sz = 0.0
+            _red_ord_id, _confirmed = "", {}
             for _rr in _red_rows:
                 if isinstance(_rr, dict):
                     _sc = _rr.get("sCode")
@@ -510,72 +580,30 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     _red_ord_id = str(_rr.get("ordId") or _rr.get("orderId") or "")
                     if _red_ord_id and isinstance(tr_cur.get("pending_reduce"), dict):
                         tr_cur["pending_reduce"]["ord_id"] = _red_ord_id
-                    _af = safe_float(_rr.get("accFillSz") or _rr.get("filledSize"), 0.0)
-                    if _af <= 0 and _red_ord_id and callable(getattr(okx_rest, "order_details", None)):
-                        try:
-                            _od_res = okx_rest.order_details(inst_id, _red_ord_id)
-                            if isinstance(_od_res, dict):
-                                _af = safe_float(_od_res.get("accFillSz") or _od_res.get("filledSize"), 0.0)
-                        except Exception as _od_exc:
-                            _logger.debug("REDUCE_PARTIAL order_details skipped for %s/%s: %s", inst_id, _red_ord_id, _od_exc)
-                    if _af > 0:
-                        _confirmed_fill_sz = _af
-                        reduce_sz = _af
-                        remaining_sz = round(max(0.0, pos_sz - reduce_sz), 8)
+                    _confirmed = _parse_reduce(_rr)
                     break
-            tr_cur.pop("pending_reduce", None)
-            tr_cur["reduced_count"] = int(tr_cur.get("reduced_count") or 0) + 1
-            tr_cur["last_reduce_at"] = timestamp_full
-            tr_cur["entry_sz"] = remaining_sz
-            tr_cur["currentSz"] = remaining_sz
-            executed_actions.append(
-                f"[{name}] AI部分减仓 {reduce_pct*100:.0f}% (减 {reduce_sz:g}, 余 {remaining_sz:g}) ({pos_venue.upper()}): {reason}"
-            )
-            if callable(ensure_cloud_position_protection) and remaining_sz > 0:
-                _tp_val = float(tr_cur.get("takeProfitPx") or 0.0)
-                _sl_val = float(tr_cur.get("trailingStopPx") or tr_cur.get("initialStopPx") or 0.0)
-                if _sl_val > 0:
-                    try:
-                        # 仅当实盘已确认成交量（或无 order_details 且为纯 mock 响应）时才缩减并撤掉旧全仓保护单，防止未成交时裸仓
-                        _can_shrink_oco = _confirmed_fill_sz > 0 or not callable(getattr(okx_rest, "order_details", None))
-                        if _can_shrink_oco and hasattr(okx_rest, "pending_algo_orders") and hasattr(okx_rest, "place_algo_oco"):
-                            try:
-                                _raw_algos = okx_rest.pending_algo_orders(inst_id, ord_type="conditional,oco") or []
-                            except TypeError:
-                                _raw_algos = okx_rest.pending_algo_orders(inst_id) or []
-                            _old_algos = [
-                                o for o in _raw_algos
-                                if isinstance(o, dict)
-                                and str(o.get("posSide", "net")).lower() in {pos_side, "net"}
-                                and o.get("algoId")
-                            ]
-                            if any(safe_float(o.get("sz"), 0.0) > remaining_sz + 1e-9 for o in _old_algos):
-                                from astra_backend.execution.sizing import format_decimal_plain
-                                _c_side = "sell" if pos_side == "long" else "buy"
-                                _rep = okx_rest.place_algo_oco(
-                                    inst_id, _c_side, format_decimal_plain(remaining_sz),
-                                    pos_side=("net" if str(position.get("posSide") or "").lower() == "net" else pos_side),
-                                    td_mode=str(position.get("mgnMode") or "cross"),
-                                    tp_trigger_px=(_tp_val if _tp_val > 0 else None),
-                                    tp_ord_px=("-1" if _tp_val > 0 else None),
-                                    sl_trigger_px=_sl_val, sl_ord_px="-1",
-                                    reduce_only=True, cxl_on_close_pos=True,
-                                )
-                                _rep_ids = {str(r.get("algoId") or "") for r in (_rep or []) if isinstance(r, dict) and r.get("algoId")}
-                                _old_ids = [str(o["algoId"]) for o in _old_algos if str(o["algoId"]) not in _rep_ids]
-                                if _rep_ids and _old_ids and hasattr(okx_rest, "cancel_algo_orders"):
-                                    okx_rest.cancel_algo_orders(_old_ids[:10], inst_id=inst_id)
-                        ensure_cloud_position_protection(
-                            inst_id,
-                            pos_side,
-                            remaining_sz if _can_shrink_oco else pos_sz,
-                            _tp_val,
-                            _sl_val,
-                            split_enabled=False,
-                            reconcile_stop=True,
-                        )
-                    except Exception as prot_exc:
-                        executed_actions.append(f"[{name}] 部分减仓后云端保护重同步告警: {prot_exc}")
+
+            _has_od = callable(getattr(okx_rest, "order_details", None))
+            if _has_od and (_confirmed.get("state") not in TERMINAL_STATES or "filled_sz" not in _confirmed):
+                try:
+                    _od_res = _probe_reduce(_red_ord_id or None, reduce_cid)
+                    if isinstance(_od_res, dict):
+                        if _od_res.get("ordId") or _od_res.get("orderId"):
+                            tr_cur["pending_reduce"]["ord_id"] = str(_od_res.get("ordId") or _od_res.get("orderId"))
+                        _confirmed = _parse_reduce(_od_res)
+                except Exception as _od_exc:
+                    _logger.debug("REDUCE_PARTIAL order_details failed for %s/%s: %s", inst_id, _red_ord_id or reduce_cid, _od_exc)
+
+            _c_state, _c_filled = _confirmed.get("state"), float(_confirmed.get("filled_sz") or 0.0)
+            if _c_filled > 0 and (_c_state in TERMINAL_STATES or not _c_state):
+                _finalize_reduce(_c_filled)
+            elif _c_state in TERMINAL_STATES and _c_filled <= 0:
+                tr_cur.pop("pending_reduce", None)
+                executed_actions.append(f"[{name}] AI部分减仓未成交已终结(state={_c_state})，仓位与保护单保持不变")
+            elif not _has_od:
+                _finalize_reduce(_c_filled if _c_filled > 0 else reduce_sz)
+            else:
+                executed_actions.append(f"[{name}] AI部分减仓已提交(clOrdId={reduce_cid})，成交尚未确认，保留单号待下轮核实")
 
         def _apply_sl_update() -> None:
             new_sl = float(instruction.get("suggested_sl_price", 0) or 0)

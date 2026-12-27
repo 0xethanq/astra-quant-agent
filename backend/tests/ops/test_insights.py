@@ -550,3 +550,200 @@ assert runtime.calculate_sha256(target)==before
     )
     assert proc.returncode == 0
     assert len(list((tmp_path / "backups" / "local").glob("*.tar.gz.aes256"))) == 1
+
+
+def test_backup_incident_recovers_and_heals_legacy_per_job_keys(tmp_path, monkeypatch):
+    import json
+    import os
+
+    store = TraceStore(tmp_path / "trace.db")
+    ops_path = tmp_path / "ops.db"
+    manifests = tmp_path / "backups" / "manifests"
+    manifests.mkdir(parents=True)
+
+    # Seed a legacy stuck backup:<job_id> incident
+    with Records(SCOPE, ops_path).transaction() as db:
+        monitoring.transition(db, "backup:legacy-job-1", 1, NOW - 5000, False)
+
+    fail_manifest = manifests / "job1.json"
+    fail_manifest.write_text(json.dumps({"job_id": "job1", "status": "failed"}), encoding="utf-8")
+    os.utime(fail_manifest, (1700000000, 1700000000))
+
+    monkeypatch.setattr(monitoring, "get_trace_store", lambda: store)
+    monkeypatch.setattr(monitoring, "Records", lambda scope: Records(scope, ops_path))
+
+    first = monitoring.scan(SCOPE, tmp_path)
+    events_by_key = {e["key"]: e for e in first["events"]}
+    assert events_by_key["backup"]["level"] == 1
+
+    ok_manifest = manifests / "job2.json"
+    ok_manifest.write_text(json.dumps({"job_id": "job2", "status": "success"}), encoding="utf-8")
+    os.utime(ok_manifest, (1700000100, 1700000100))
+
+    second = monitoring.scan(SCOPE, tmp_path)
+    events_by_key = {e["key"]: e for e in second["events"]}
+    assert events_by_key["backup"]["level"] == 0
+    assert events_by_key["backup:legacy-job-1"]["level"] == 0
+
+
+def test_delivery_records_sanitized_failure_detail(tmp_path, monkeypatch):
+    path = tmp_path / "ops.db"
+    records = Records(SCOPE, path)
+    with records.transaction() as db:
+        db.put("settings", "enabled", NOW, True)
+        monitoring.enqueue(db, "k1", NOW, "hello")
+    monkeypatch.setattr(
+        monitoring,
+        "notify",
+        lambda text: {"telegram": "error: https://secret.token/hook", "qq": "accepted: ok"},
+    )
+    monitoring.deliver(records)
+    with records.transaction() as db:
+        item = db.get("delivery", "k1")
+        assert item["state"] == "failed"
+        assert item["detail"] == "telegram:error"
+        assert "secret.token" not in item["detail"]
+
+
+def test_lab_delete_case_multiformat_and_markdown_json(tmp_path, monkeypatch):
+    import io
+    import json
+
+    store = TraceStore(tmp_path / "trace.db")
+    records = Records(SCOPE, tmp_path / "lab.db")
+    add_cycle(store, name="c1")
+    evaluation.capture(records, store, "c1")
+    assert evaluation.delete_case(records, "c1") == {"id": "c1", "deleted": True}
+    with pytest.raises(ValueError, match="case_missing"):
+        evaluation.delete_case(records, "c1")
+
+    # Test markdown code fence + claude_messages + openai_responses parsing
+    class _FakeResp:
+        def __init__(self, body: dict):
+            self._buf = io.BytesIO(json.dumps(body).encode("utf-8"))
+
+        def read(self, n=-1):
+            return self._buf.read(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    claude_body = {
+        "content": [{"type": "text", "text": '```json\n{"BTC-USDT-SWAP": "LONG"}\n```'}],
+        "usage": {"input_tokens": 12, "output_tokens": 8},
+    }
+    monkeypatch.setattr(evaluation, "safe_llm_urlopen", lambda req, timeout=12: _FakeResp(claude_body))
+    res, tok = evaluation.invoke(
+        {"model": "claude-sonnet", "base_url": "https://api.anthropic.com/v1", "api_key": "k", "api_format": "claude_messages"},
+        {"BTC-USDT-SWAP": {"price": "98"}},
+    )
+    assert res == {"BTC-USDT-SWAP": "LONG"}
+    assert tok == 20
+
+    responses_body = {
+        "output_text": '{"BTC-USDT-SWAP": "WAIT"}',
+        "usage": {"input_tokens": 10, "output_tokens": 5},
+    }
+    monkeypatch.setattr(evaluation, "safe_llm_urlopen", lambda req, timeout=12: _FakeResp(responses_body))
+    res2, tok2 = evaluation.invoke(
+        {"model": "gpt-5", "base_url": "https://api.openai.com/v1", "api_key": "k", "api_format": "openai_responses"},
+        {"BTC-USDT-SWAP": {"price": "98"}},
+    )
+    assert res2 == {"BTC-USDT-SWAP": "WAIT"}
+    assert tok2 == 15
+
+
+def test_exchange_fill_reconciliation_and_agent_insights_tool(tmp_path, monkeypatch):
+    from astra_backend.agent.tools_read import READ_TOOL_SCHEMAS, execute_read_tool
+
+    store = TraceStore(tmp_path / "trace.db")
+    add_cycle(store, name="cy1")
+    store.upsert_order_intent(
+        client_order_id="cl-1",
+        cycle_id="cy1",
+        account_key=SCOPE,
+        venue=VENUE,
+        environment="demo",
+        intent_id="in-1",
+        inst_id="BTC-USDT-SWAP",
+        side="buy",
+        order_type="limit",
+        state="filled",
+        venue_order_id="ex-99",
+        planned_px=100,
+        fill_px=101,
+        requested_sz=0.3,
+        filled_sz=0.3,
+        created_ms=NOW - 50,
+        strategy_version_id="a",
+    )
+    raw_fills = [
+        {"ordId": "ex-99", "instId": "BTC-USDT-SWAP", "tradeId": "t1", "fillPx": "100", "fillSz": "0.1", "fee": "-0.02", "feeCcy": "USDT"},
+        {"ordId": "ex-99", "instId": "BTC-USDT-SWAP", "tradeId": "t2", "fillPx": "103", "fillSz": "0.2", "fee": "-0.04", "feeCcy": "USDT"},
+        {"ordId": "ex-99", "instId": "BTC-USDT-SWAP", "tradeId": "t1", "fillPx": "100", "fillSz": "0.1", "fee": "-0.02", "feeCcy": "USDT"},
+        {"ordId": "other", "instId": "BTC-USDT-SWAP", "tradeId": "t9", "fillPx": "999", "fillSz": "9", "fee": "-1", "feeCcy": "USDT"},
+    ]
+    out = reports.reconcile_exchange_fills(SCOPE, "cl-1", store=store, fetch_fills=lambda sym: raw_fills)
+    assert out["count"] == 2
+    assert out["duplicates"] == 1
+    assert out["average"] == "102"
+    assert out["quantity"] == "0.3"
+    assert out["matches"] is True
+    assert out["fees"] == "-0.06 USDT"
+
+    with pytest.raises(ValueError, match="order_missing"):
+        reports.reconcile_exchange_fills("other-scope", "cl-1", store=store, fetch_fills=lambda sym: raw_fills)
+
+    conflict_fills = [
+        raw_fills[0],
+        {**raw_fills[0], "fillPx": "105"},
+    ]
+    with pytest.raises(ValueError, match="fill_conflict"):
+        reports.reconcile_exchange_fills(SCOPE, "cl-1", store=store, fetch_fills=lambda sym: conflict_fills)
+
+    assert any(s["name"] == "inspect_operational_insights" for s in READ_TOOL_SCHEMAS)
+    ops_path = tmp_path / "agent_ops.db"
+    monkeypatch.setattr("astra_backend.strategy_workbench.account_key", lambda: SCOPE)
+    monkeypatch.setattr(reports, "get_trace_store", lambda: store)
+    monkeypatch.setattr(reports, "list_versions", lambda scope: {"activation_history": []})
+    monkeypatch.setattr(monitoring, "Records", lambda scope: Records(scope, ops_path))
+    monkeypatch.setattr("astra_backend.insights.repository.Records", lambda scope: Records(scope, ops_path))
+    tool_res = execute_read_tool("inspect_operational_insights", {"hours": 24})
+    assert tool_res["ok"] is True
+    assert "metrics" in tool_res and "sources" in tool_res and "decision_lab" in tool_res
+
+
+def test_api_case_delete_and_order_fills_auth(admin, tmp_path):
+    from astra_backend.routers.strategy import insights
+
+    c = admin.client
+    root = admin.login("admin", "InitialAdmin123456")
+    assert (
+        c.post(
+            "/api/v1/admin/users",
+            headers=root,
+            json={"username": "op2", "password": "OperatorPassword123", "role": "admin"},
+        ).status_code
+        == 200
+    )
+    op = admin.login("op2", "OperatorPassword123")
+    assert c.delete(BASE + "/cases/c1", headers=op).status_code == 403
+    assert c.get(BASE + "/orders/cl-1/fills").status_code == 401
+
+    store = TraceStore(tmp_path / "api_case.db")
+    add_cycle(store, name="c-del")
+    with (
+        patch.object(insights, "get_trace_store", return_value=store),
+        patch.object(insights, "account_key", return_value=SCOPE),
+    ):
+        assert c.post(BASE + "/cases", headers=root, json={"cycle": "c-del"}).status_code == 200
+        lab_res = c.get(BASE + "/lab", headers=op)
+        assert lab_res.status_code == 200
+        assert "available_models" in lab_res.json()
+        for m in lab_res.json()["available_models"]:
+            assert "api_key" not in m and "base_url" not in m
+        assert c.delete(BASE + "/cases/c-del", headers=root).status_code == 200
+        assert c.delete(BASE + "/cases/c-del", headers=root).status_code == 409

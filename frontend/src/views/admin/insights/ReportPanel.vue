@@ -9,7 +9,8 @@ const { auth, call, loading, label, error } = useInsights()
 const { activeTz } = useTimezone()
 const stamp = (ms: number) => ms ? fmtDateTime(ms, activeTz.value) : '—'
 const data = ref<any>()
-const fill = ref<{id:string, result?: ReturnType<typeof compareFills>}>()
+const fill = ref<{id:string, result?: ReturnType<typeof compareFills> | {count:number, average:string|null, quantity:string, fees:string, duplicates:number, matches:boolean}}>()
+const fillLoadingId = ref('')
 async function inspect(event:Event, order:any) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -24,19 +25,36 @@ async function inspect(event:Event, order:any) {
     if (current === data.value) fill.value = {id:order.id}
   }
 }
+async function fetchVenueFills(order:any) {
+  const current = data.value
+  fillLoadingId.value = order.id
+  try {
+    const res = await call('orders/' + encodeURIComponent(order.id) + '/fills')
+    if (current === data.value && res) {
+      fill.value = { id: order.id, result: res }
+    }
+  } finally {
+    if (fillLoadingId.value === order.id) fillLoadingId.value = ''
+  }
+}
 const hours = ref(24)
 const activation = ref(0)
 const offset = ref(0)
 const issues = ref(false)
 const link = (id: string) => ({ path: '/admin/logs/decisions', query: { cycle_id: id } })
 async function load(page = 0) {
-  if (loading.value || !Number.isInteger(hours.value) || hours.value < 1 || hours.value > 744) return
+  if (!Number.isInteger(hours.value) || hours.value < 1 || hours.value > 744) return
   offset.value = page
   const q = new URLSearchParams({ hours: String(hours.value), issues_only: String(issues.value), offset: String(page) })
   if (activation.value) q.set('activation', String(activation.value))
   fill.value = undefined
-  data.value = await call(props.mode === 'daily' ? 'daily' : 'report?' + q)
-  if (!data.value) activation.value = 0
+  const res = await call(props.mode === 'daily' ? 'daily' : 'report?' + q)
+  if (res) {
+    data.value = res
+  } else if (error.value) {
+    data.value = null
+    activation.value = 0
+  }
 }
 async function change(path: string, body: object, method: string) {
   if (await call(path, body, method)) await load()
@@ -115,10 +133,14 @@ function opened(event: Event) {
             <span v-for="issue in o.issues" :key="issue" class="badge badge-warn mr-1">{{ label(issue) }}</span>
             <details v-if="o.exchange_id">
               <summary class="cursor-pointer">{{ label('fills') }}</summary>
+              <div class="flex flex-wrap items-center gap-2 my-2">
+                <button type="button" class="btn btn-sm btn-ghost" :disabled="fillLoadingId===o.id" @click="fetchVenueFills(o)">{{ label('fetchFills') }}</button>
+              </div>
               <p class="text-xs my-2">{{ label('fillFormat') }}</p>
               <input type="file" accept=".json" :aria-label="label('fills')" class="max-w-full" @change="inspect($event,o)" />
               <template v-if="fill?.id===o.id">
-                <p v-if="fill?.result">{{ label('average') }} {{ fill.result.average }} · {{ label('size') }} {{ fill.result.quantity }} · {{ label('fee') }} {{ fill.result.fees }} · {{ label('duplicates') }} {{ fill.result.duplicates }} · {{ label(fill.result.matches?'matched':'mismatch') }}</p>
+                <p v-if="fill?.result && fill.result.count === 0">{{ label('noExchangeFills') }}</p>
+                <p v-else-if="fill?.result">{{ label('average') }} {{ fill.result.average ?? '—' }} · {{ label('size') }} {{ fill.result.quantity }} · {{ label('fee') }} {{ fill.result.fees || '—' }} · {{ label('duplicates') }} {{ fill.result.duplicates }} · {{ label(fill.result.matches?'matched':'mismatch') }}</p>
                 <p v-else role="alert">{{ label('badFile') }}</p>
               </template>
             </details>
@@ -132,7 +154,7 @@ function opened(event: Event) {
         <template v-if="mode==='daily'">
           <p>{{ label('monitorNote') }}</p>
           <button type="button" class="btn btn-ghost btn-sm justify-self-start" :disabled="!auth.isSuperadmin || loading" @click="change('monitor',{enabled:!data.enabled},'PUT')">{{ label(data.enabled?'disable':'enable') }}</button>
-          <p v-if="data.delivery.length">{{ label('delivery') }} · {{ stamp(data.delivery[0].at) }} · {{ label(data.delivery[0].state) }}</p>
+          <p v-if="data.delivery.length">{{ label('delivery') }} · {{ stamp(data.delivery[0].at) }} · {{ label(data.delivery[0].state) }}<span v-if="data.delivery[0].detail"> · {{ data.delivery[0].detail }}</span></p>
           <div v-for="item in data.events" :key="item.key" class="flex flex-wrap items-center gap-2">
             <span class="badge" :class="{'badge-warn':item.level}">{{ label(['recovered','warning','critical'][item.level]) }}</span>
             {{ label(item.key.split(':')[0]) }} {{ item.key.split(':')[1] }} · {{ stamp(item.at) }}

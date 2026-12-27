@@ -50,6 +50,14 @@ async function retryPreview() {
   comparison.value = null
   await prepare()
 }
+async function removeCase(cycleId: string) {
+  const res = await call('cases/' + encodeURIComponent(cycleId), undefined, 'DELETE')
+  if (res) {
+    selected.value = selected.value.filter(id => id !== cycleId)
+    comparison.value = null
+    await load()
+  }
+}
 async function step(stop: boolean) {
   const result = await call('runs/'+job.value.id,{index:job.value.results.length,confirm:confirmed.value,stop})
   confirmed.value = false
@@ -69,11 +77,15 @@ function opened(e:Event) {
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="data?.cases.length">
       <div class="max-h-64 overflow-auto">
-        <label v-for="c in data.cases" :key="c.id" class="flex gap-2 p-2 items-center break-all">
-          <input v-model="selected" type="checkbox" class="disabled:opacity-50 disabled:cursor-not-allowed" :value="c.id" :disabled="loading" @change="comparison=null" />
-          {{ new Date(c.at).toISOString() }} · {{ c.version || '—' }} · {{ c.id }} · {{ c.tokens }} tokens · {{ c.latency ?? '—' }} ms
-          <span v-if="!Object.keys(c.features).length">{{ label('readOnly') }}</span>
-        </label>
+        <div v-for="c in data.cases" :key="c.id" class="flex gap-2 p-2 items-center justify-between break-all">
+          <label class="flex gap-2 items-center min-w-0">
+            <input v-model="selected" type="checkbox" class="disabled:opacity-50 disabled:cursor-not-allowed" :value="c.id" :disabled="loading" @change="comparison=null" />
+            <span>{{ new Date(c.at).toISOString() }} · {{ c.version || '—' }} · {{ c.id }} · {{ c.tokens }} tokens · {{ c.latency ?? '—' }} ms
+              <span v-if="!Object.keys(c.features).length">{{ label('readOnly') }}</span>
+            </span>
+          </label>
+          <button v-if="auth.isSuperadmin" type="button" class="btn btn-sm btn-quiet shrink-0" :disabled="loading" @click="removeCase(c.id)">{{ label('deleteCase') }}</button>
+        </div>
       </div>
       <button type="button" class="btn btn-ghost btn-sm" :disabled="loading || selected.length!==2" @click="compare">{{ label('compare') }}</button>
       <div v-if="comparison">
@@ -85,7 +97,13 @@ function opened(e:Event) {
         <p class="my-2">{{ label('policy') }}</p>
         <label><input v-model="promptTest" type="checkbox" class="disabled:opacity-50 disabled:cursor-not-allowed" :disabled="loading" /> {{ label('promptTest') }}</label>
         <div class="grid sm:grid-cols-2 gap-3">
-          <label v-for="(_,i) in models.slice(0,promptTest?1:2)" :key="i" class="field-stack">{{ label(i?'candidate':'baseline') }}<input v-model.trim="models[i]" class="field" /></label>
+          <label v-for="(_,i) in models.slice(0,promptTest?1:2)" :key="i" class="field-stack">{{ label(i?'candidate':'baseline') }}
+            <select v-if="data.available_models?.length" v-model="models[i]" :aria-label="label(i?'candidate':'baseline')" class="field" :disabled="loading">
+              <option value="">{{ label('selectModel') }}</option>
+              <option v-for="m in data.available_models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.api_format }}</option>
+            </select>
+            <input v-else v-model.trim="models[i]" class="field" />
+          </label>
           <label class="field-stack">{{ label('rate') }}<input v-model.trim="rate" inputmode="decimal" class="field" /></label>
           <label class="field-stack">{{ label('budget') }}<input v-model.trim="budget" inputmode="decimal" class="field" /></label>
           <label class="field-stack">{{ label('repeats') }}<input v-model.number="repeats" type="number" inputmode="numeric" min="1" max="3" class="field" /></label>

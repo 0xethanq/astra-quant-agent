@@ -32,6 +32,17 @@ V105_READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "inspect_operational_insights",
+        "description": "只读查询当前账户的策略启用窗口表现、待核对异常订单、未恢复运营告警、数据源新鲜度与决策实验室案例/评测概况。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "hours": {"type": "integer", "description": "查询回看小时数（1–744，默认 24）"},
+                "issues_only": {"type": "boolean", "description": "是否仅返回待核对异常订单（默认 true）"},
+            },
+        },
+    },
 ]
 
 
@@ -156,8 +167,72 @@ def _tool_inspect_evolution_closed_loop(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _tool_inspect_operational_insights(args: Dict[str, Any]) -> Dict[str, Any]:
+    from astra_backend.insights import monitoring, reports
+    from astra_backend.insights.repository import Records
+    from astra_backend.strategy_workbench import account_key
+
+    raw_hours = (args or {}).get("hours", 24)
+    try:
+        hours = max(1, min(int(raw_hours), 744))
+    except (TypeError, ValueError):
+        hours = 24
+    issues_only = bool((args or {}).get("issues_only", True))
+    scope = account_key()
+    now = reports.now_ms()
+
+    try:
+        rep = reports.report(scope, hours, issues_only=issues_only, now=now)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "hours": hours}
+
+    active_incidents: List[Dict[str, Any]] = []
+    lab_summary: Dict[str, Any] = {"cases_count": 0, "runs_count": 0}
+    monitor_enabled = False
+    try:
+        with Records(scope).transaction() as db:
+            monitor_enabled = bool(db.get("settings", "enabled"))
+            events = db.listing("incident", 200)
+            active_incidents = [e for e in events if e.get("level")]
+            cases = db.listing("case", 100)
+            runs = db.listing("run", 50)
+            lab_summary = {
+                "cases_count": len(cases),
+                "runs_count": len(runs),
+                "latest_run": (
+                    {
+                        "id": runs[0].get("id"),
+                        "models": runs[0].get("models"),
+                        "state": runs[0].get("state"),
+                        "completed_calls": len(runs[0].get("results") or []),
+                        "total_calls": runs[0].get("calls"),
+                    }
+                    if runs
+                    else None
+                ),
+            }
+    except Exception as exc:
+        _logger.debug("Operational records read skipped in agent tool: %s", exc)
+
+    return {
+        "ok": True,
+        "environment": rep.get("environment"),
+        "hours": hours,
+        "quality": rep.get("quality"),
+        "sources": monitoring.sources(scope, now),
+        "metrics": rep.get("metrics"),
+        "activation_windows": (rep.get("windows") or [])[:10],
+        "flagged_orders_total": rep.get("flagged"),
+        "sample_orders": (rep.get("orders") or [])[:20],
+        "monitor_enabled": monitor_enabled,
+        "active_incidents": active_incidents[:20],
+        "decision_lab": lab_summary,
+    }
+
+
 V105_READ_HANDLERS = {
     "get_shared_signal_status": _tool_get_shared_signal_status,
     "inspect_patrol_and_alerts": _tool_inspect_patrol_and_alerts,
     "inspect_evolution_closed_loop": _tool_inspect_evolution_closed_loop,
+    "inspect_operational_insights": _tool_inspect_operational_insights,
 }

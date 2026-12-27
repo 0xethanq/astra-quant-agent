@@ -58,7 +58,7 @@ class RootReadmeSyncTest(unittest.TestCase):
         )
 
         zh_text = README_ZH.read_text(encoding="utf-8")
-        zh_matches = {int(m) for m in re.findall(r"(\d+)\s*项(?:物理风控参数| Fail-Closed 物理风控引擎)", zh_text)}
+        zh_matches = {int(m) for m in re.findall(r"(\d+)\s*项(?:物理风控参数|风控参数| Fail-Closed 物理风控引擎)", zh_text)}
         self.assertEqual(
             zh_matches,
             {actual},
