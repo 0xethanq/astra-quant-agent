@@ -74,7 +74,9 @@ test('宿主页必须真的渲染被吸收页（且不是条件永假的死分�
   for (const [child, host] of Object.entries(ABSORBED)) {
     const childName = path.basename(child, '.vue');
     const hostText = read(host);
-    if (!hostText.includes(`import ${childName} from './${childName}.vue'`)) {
+    const hasStaticImport = hostText.includes(`import ${childName} from './${childName}.vue'`);
+    const hasAsyncImport = new RegExp(`const\\s+${childName}\\s*=\\s*defineAsyncComponent\\(\\(\\)\\s*=>\\s*import\\(['"]\\.\\/${childName}\\.vue['"]\\)\\)`).test(hostText);
+    if (!hasStaticImport && !hasAsyncImport) {
       bad.push(`${host} 未 import ${childName}`);
       continue;
     }

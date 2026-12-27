@@ -2,6 +2,7 @@
 Web Dashboard Application Module
 """
 from __future__ import annotations
+import hashlib
 import logging
 from typing import Any
 from astra_backend.logging_setup import get_stdout_logger
@@ -563,7 +564,18 @@ start_dashboard_background_worker()
 
 # 实时公开轮询接口实现（路由注册位于 routers/dashboard.py）
 
-async def get_all_data(full: bool = False):
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match:
+        return False
+    target = etag.removeprefix("W/").strip()
+    for raw_tag in if_none_match.split(","):
+        candidate = raw_tag.strip()
+        if candidate == "*" or candidate.removeprefix("W/").strip() == target:
+            return True
+    return False
+
+
+async def get_all_data(full: bool = False, if_none_match: str | None = None):
     global CACHE_DATA, LAST_CACHE_TIME
     # Return pre-warmed in-memory snapshot immediately (<1ms)
     if not CACHE_DATA or time.time() - LAST_CACHE_TIME > 5.0:
@@ -571,11 +583,19 @@ async def get_all_data(full: bool = False):
     else:
         data = CACHE_DATA
     payload = data if full else slim_payload(data)
-    # Realtime data: strictly never cache in browser (max-age=0), micro-cache at edge for 2s with fast revalidation
-    return JSONResponse(
+    cache_control = "public, max-age=0, s-maxage=2, stale-while-revalidate=5"
+    resp = JSONResponse(
         payload,
-        headers={"Cache-Control": "public, max-age=0, s-maxage=2, stale-while-revalidate=5"},
+        headers={"Cache-Control": cache_control},
     )
+    etag = f'W/"{hashlib.blake2b(resp.body, digest_size=12).hexdigest()}"'
+    resp.headers["ETag"] = etag
+    if _etag_matches(if_none_match, etag):
+        return Response(
+            status_code=304,
+            headers={"Cache-Control": cache_control, "ETag": etag},
+        )
+    return resp
 
 
 async def get_overview():

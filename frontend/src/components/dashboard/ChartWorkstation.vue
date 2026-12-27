@@ -17,13 +17,12 @@ import { useI18n } from '../../composables/useI18n'
 import { useTimezone } from '../../composables/useTimezone'
 import { demotePositiveTabIndex } from '../../utils/tabOrder'
 import { APP_NAME } from '../../config/version'
-import { GHOST_CANDLES, registerChartExtensions } from './chartExtensions'
-import {
-  init as initKLineChart,
-  dispose as disposeKLineChart,
-  type Chart as KLineChartType,
-  type AxisCreateRangeParams,
-  type KLineData,
+import { markBootStage } from '../../utils/perf'
+import { GHOST_CANDLES, loadKLineCharts } from './chartExtensions'
+import type {
+  Chart as KLineChartType,
+  AxisCreateRangeParams,
+  KLineData,
 } from 'klinecharts'
 import {
   Sliders,
@@ -39,9 +38,6 @@ import {
 } from 'lucide-vue-next'
 import BaseSegmented from '../base/BaseSegmented.vue'
 import CryptoLogo from './CryptoLogo.vue'
-
-// 注册原生 VWAP 指标与价格线渲染扩展
-registerChartExtensions()
 
 const props = defineProps<{
   symbol?: string
@@ -307,6 +303,9 @@ function getSymbolPrecision(price: number): number {
 // 4. KLineChart 引擎核心初始化与生命周期
 // ==========================================
 let klineChart: KLineChartType | null = null
+let disposeKLineChart: ((el: HTMLElement) => void) | null = null
+let unmounted = false
+let chartReadyPromise: Promise<void> | null = null
 const candles = ref<Array<any>>([])
 const candleCountdown = ref<string>('00:00')
 
@@ -387,8 +386,11 @@ const activeIndicatorCount = computed(() => {
   return Object.values(activeIndicators.value).filter(Boolean).length
 })
 
-function initChart() {
-  if (!chartContainer.value) return
+async function initChart() {
+  if (!chartContainer.value || unmounted) return
+  const { init: initKLineChart, dispose } = await loadKLineCharts()
+  if (!chartContainer.value || unmounted) return
+  disposeKLineChart = dispose
   disposeKLineChart(chartContainer.value)
 
   klineChart = initKLineChart(chartContainer.value, {
@@ -529,7 +531,7 @@ function cancelLoad() {
 }
 
 async function loadCandles(silent = false, resetTime = false) {
-  if (!active || !klineChart || (silent && pending)) return
+  if (!active || (!klineChart && !chartReadyPromise) || (silent && pending)) return
   cancelLoad()
   const request = new AbortController()
   pending = request
@@ -539,6 +541,7 @@ async function loadCandles(silent = false, resetTime = false) {
   try {
     const result = await fetchCandles(currentInstId.value, currentPeriod.value,
       (url, options) => fetch(url, { ...options, signal: request.signal }))
+    if (!klineChart && chartReadyPromise) await chartReadyPromise
     if (request.signal.aborted || !klineChart) return
     const { candles: raw, klineList, lastClose } = result
     const chart = klineChart
@@ -567,6 +570,7 @@ async function loadCandles(silent = false, resetTime = false) {
     }
     if (resetTime || lastTime == null) chart.scrollToRealTime()
     updatePriceLines()
+    markBootStage('chart-ready')
   } catch (err) {
     if (pending === request) {
       chartUnavailable.value = true
@@ -747,6 +751,7 @@ function handleChartVisibility() {
 }
 
 onMounted(() => {
+  unmounted = false
   const initSym = props.initialSymbol || props.symbol
   if (initSym) currentSymbol.value = initSym.toUpperCase()
   emit('select-symbol', currentSymbol.value)
@@ -758,12 +763,15 @@ onMounted(() => {
     gestureBoundEl.addEventListener('touchend', handleChartTouchEnd, { capture: true, passive: true })
     gestureBoundEl.addEventListener('touchcancel', handleChartTouchEnd, { capture: true, passive: true })
   }
-  initChart()
+  // 并行启动 klinecharts 引擎加载与首屏 K 线请求，幽灵 K 线骨架立即渲染零白屏
+  chartReadyPromise = initChart().finally(() => {
+    chartReadyPromise = null
+  })
   resumeChart()
 })
 
 function resumeChart() {
-  if (active || !klineChart) return
+  if (active || (!klineChart && !chartReadyPromise)) return
   active = true
   const sym = props.initialSymbol || props.symbol
   if (sym && currentSymbol.value !== sym.toUpperCase()) selectSymbol(sym)
@@ -799,6 +807,8 @@ function pauseChart() {
 onActivated(resumeChart)
 onDeactivated(pauseChart)
 onBeforeUnmount(() => {
+  unmounted = true
+  chartReadyPromise = null
   pauseChart()
   if (gestureBoundEl) {
     gestureBoundEl.removeEventListener('wheel', handleChartWheel, true)
@@ -808,7 +818,7 @@ onBeforeUnmount(() => {
     gestureBoundEl.removeEventListener('touchcancel', handleChartTouchEnd, true)
     gestureBoundEl = null
   }
-  if (chartContainer.value) disposeKLineChart(chartContainer.value)
+  if (chartContainer.value && disposeKLineChart) disposeKLineChart(chartContainer.value)
   if ((window as any).__klineChart === klineChart) delete (window as any).__klineChart
   klineChart = null
 })
@@ -838,7 +848,7 @@ onBeforeUnmount(() => {
             :aria-controls="symbolMenu ? symbolMenuId : undefined"
             @click="symbolMenu = !symbolMenu"
           >
-            <CryptoLogo :symbol="currentSymbol" :size="16" />
+            <CryptoLogo :symbol="currentSymbol" :size="16" eager />
             <span class="text-xs font-bold" style="color: var(--ink-strong)">{{ currentSymbol }}</span>
             <span class="text-3xs" style="color: var(--ink-3)">/USDT</span>
             <ChevronDown class="h-3 w-3 transition-transform" :class="symbolMenu && 'rotate-180'" style="color: var(--ink-2)" />

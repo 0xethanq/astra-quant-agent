@@ -13,12 +13,12 @@ async function rehearse(name: string) {
 }
 const toast = useToast()
 const { ask } = useConfirm()
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted, watch } from 'vue'
 import PageHeader from '../../components/admin/PageHeader.vue'
 import BaseTabs from '../../components/base/BaseTabs.vue'
-import PolicySnapshotPage from './PolicySnapshotPage.vue'
-import AboutPage from './AboutPage.vue'
-import AdminSysPage from './AdminSysPage.vue'
+const PolicySnapshotPage = defineAsyncComponent(() => import('./PolicySnapshotPage.vue'))
+const AboutPage = defineAsyncComponent(() => import('./AboutPage.vue'))
+const AdminSysPage = defineAsyncComponent(() => import('./AdminSysPage.vue'))
 
 import BaseSwitch from '../../components/base/BaseSwitch.vue'
 import BaseEmpty from '../../components/base/BaseEmpty.vue'

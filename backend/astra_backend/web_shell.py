@@ -55,9 +55,22 @@ class CachedStaticFiles(StaticFiles):
         return resp
 
 
-def serve_vue_spa(html_path: str, is_public: bool = True) -> HTMLResponse:
+_HTML_CACHE: dict[str, tuple[int, int, str]] = {}
+
+
+def _read_spa_html(html_path: str) -> str:
+    st = os.stat(html_path)
+    cached = _HTML_CACHE.get(html_path)
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
     with open(html_path, "r", encoding="utf-8") as f:
         content = f.read()
+    _HTML_CACHE[html_path] = (st.st_mtime_ns, st.st_size, content)
+    return content
+
+
+def serve_vue_spa(html_path: str, is_public: bool = True) -> HTMLResponse:
+    content = _read_spa_html(html_path)
     # HTML 外壳严格不缓存（浏览器与边缘都不缓存），确保用户立刻拿到最新 Vite 包
     cache_header = "no-cache, no-store, must-revalidate, max-age=0"
     return HTMLResponse(

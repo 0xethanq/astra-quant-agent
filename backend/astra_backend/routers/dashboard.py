@@ -42,11 +42,16 @@ _TICKER_CACHE_LOCK = threading.Lock()
 
 
 @router.get("/api/all")
-async def get_all_data(full: bool = Query(False, description="返回完整载荷（含全部历史明细/台账/日志）")):
+async def get_all_data(
+    full: bool = Query(False, description="返回完整载荷（含全部历史明细/台账/日志）"),
+    if_none_match: str | None = Header(default=None, alias="If-None-Match"),
+):
     """默认瘦身载荷（体积约为完整版的 1/2），省略项见响应里的 `_meta.omitted`。
 
     需要旧版逐字节一致的行为时用 `?full=1`；历史明细走 `/api/v1/cache/brain-history`。
     """
+    if isinstance(if_none_match, str) and if_none_match.strip():
+        return await dash_app.get_all_data(full=full, if_none_match=if_none_match)
     return await dash_app.get_all_data(full=full)
 
 

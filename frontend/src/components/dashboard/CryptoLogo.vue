@@ -8,8 +8,9 @@ const props = withDefaults(
     symbol?: string;
     size?: number;
     alt?: string;
+    eager?: boolean;
   }>(),
-  { size: 20 }
+  { size: 20, eager: false }
 );
 
 const sym = computed(() => cleanSymbol(props.symbol));
@@ -42,7 +43,8 @@ const hue = computed(() => {
     v-if="localUrl && !localFailed"
     :src="localUrl"
     :alt="alt || ''"
-    loading="eager"
+    :loading="eager ? 'eager' : 'lazy'"
+    decoding="async"
     class="crypto-logo inline-flex shrink-0 select-none rounded-full object-cover"
     :style="{
       width: size + 'px',
@@ -72,6 +74,7 @@ const hue = computed(() => {
     :src="cdnUrl"
     :alt="alt || ''"
     loading="lazy"
+    decoding="async"
     class="crypto-logo inline-flex shrink-0 select-none rounded-full object-cover"
     :style="{
       width: size + 'px',

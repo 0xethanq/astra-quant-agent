@@ -3,7 +3,12 @@ import { createPinia } from 'pinia'
 import router from './router'
 import './styles/index.css'
 import App from './App.vue'
-import { useI18n } from './composables/useI18n'
+import {
+  useI18n,
+  ensureLocaleNamespaces,
+  requiredLocaleNamespacesForPath,
+} from './composables/useI18n'
+import { markBootStage } from './utils/perf'
 
 const app = createApp(App)
 
@@ -37,6 +42,17 @@ if (typeof window !== 'undefined') {
 }
 
 app.use(createPinia())
-useI18n().initLocale()
+const activeLocale = useI18n().initLocale()
+const initialPath = typeof window !== 'undefined' ? window.location.pathname : '/'
+const i18nReady = ensureLocaleNamespaces(requiredLocaleNamespacesForPath(initialPath), activeLocale)
+  .then(() => markBootStage('i18n-ready'))
+  .catch((err) => {
+    console.error('[AstraQuant i18n preload error]', err)
+  })
+
 app.use(router)
-app.mount('#app')
+
+void Promise.all([i18nReady, router.isReady()]).then(() => {
+  app.mount('#app')
+  markBootStage('app-mounted')
+})

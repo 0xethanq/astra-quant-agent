@@ -254,7 +254,7 @@ class FrontendGateTest(unittest.TestCase):
         """
         pkg = json.loads(_read(FRONTEND / "package.json"))
         scripts = pkg.get("scripts", {})
-        self.assertEqual(sorted(scripts), ["build", "dev", "lint", "preview", "test", "typecheck"],
+        self.assertEqual(sorted(scripts), ["build", "dev", "lint", "perf:audit", "preview", "test", "typecheck"],
                          f"package.json scripts 变化了: {sorted(scripts)} —— "
                          f"请同步更新 FrontendGateTest 的说明与 .github/workflows/ci.yml")
         self.assertEqual(pkg.get("engines", {}).get("node"), ">=24",

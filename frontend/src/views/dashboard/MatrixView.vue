@@ -1,11 +1,10 @@
 <script setup lang="ts">
 /** 实盘矩阵核心交易工位（资金概览、核心指标、主图表/持仓挂单及因子矩阵） */
 import MarketWatch from '../../components/dashboard/MarketWatch.vue';
-import DecisionSnapshot from '../../components/dashboard/DecisionSnapshot.vue';
 import DataStatus from '../../components/dashboard/DataStatus.vue';
 import BaseCollapse from '../../components/base/BaseCollapse.vue';
 import { useLocalStorage } from '../../composables/useLocalStorage';
-import { computed, nextTick, ref } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
 import { useDashboardStore } from '../../stores/dashboard';
 import DataGate from '../../components/dashboard/DataGate.vue';
 import { symOf } from '../../utils/instId';
@@ -15,8 +14,10 @@ import KpiRibbon from '../../components/dashboard/KpiRibbon.vue';
 import ChartWorkstation from '../../components/dashboard/ChartWorkstation.vue';
 import PositionsOrdersPanel from '../../components/dashboard/PositionsOrdersPanel.vue';
 import CouncilVerdictRail from '../../components/dashboard/CouncilVerdictRail.vue';
-import FactorMatrix from '../../components/dashboard/FactorMatrix.vue';
-import RadarDrawer from '../../components/dashboard/RadarDrawer.vue';
+
+const DecisionSnapshot = defineAsyncComponent(() => import('../../components/dashboard/DecisionSnapshot.vue'));
+const FactorMatrix = defineAsyncComponent(() => import('../../components/dashboard/FactorMatrix.vue'));
+const RadarDrawer = defineAsyncComponent(() => import('../../components/dashboard/RadarDrawer.vue'));
 
 const store = useDashboardStore();
 const { t } = useI18n();
@@ -28,6 +29,10 @@ const stale = computed(() => store.isStale || String(store.data?.data_health?.st
 const chartPanel = ref<HTMLElement | null>(null);
 const chart = ref<InstanceType<typeof ChartWorkstation> | null>(null);
 const selectedCycle = ref<any>(null);
+const radarMounted = ref(false);
+watch(selectedCycle, (val) => {
+  if (val) radarMounted.value = true;
+});
 
 /** 初始选中：优先当前持仓，其次 BTC */
 const pickedSymbol = ref('');
@@ -99,7 +104,7 @@ async function pick(instId: string, focusChart = true) {
     </DataGate>
 
     <!-- 决策白盒审计抽屉（支持从主屏 AI 裁决直达完整多席位辩论） -->
-    <RadarDrawer :cycle="selectedCycle" @close="selectedCycle = null" />
+    <RadarDrawer v-if="radarMounted" :cycle="selectedCycle" @close="selectedCycle = null" />
   </div>
 </template>
 

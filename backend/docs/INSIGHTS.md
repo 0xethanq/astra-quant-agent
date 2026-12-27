@@ -1,6 +1,13 @@
-# AstraQuant 1.6.2 安全加固与运营复盘功能
+# AstraQuant 1.6.3 前端首屏加速、按需懒加载与运营复盘功能
 
 [策略广场上手指南](STRATEGY_STARTERS.md) · 了解内置策略、因子、AI 裁决和未成交排查步骤。
+
+## 1.6.3 前端加载速度优化、精细化懒加载与轮询瘦身
+
+- **国际化词典按语言与命名空间懒加载**：入口仅保留轻量同步 `common` 词典，`public`、`admin`、`docs` 按当前路由与当前语言动态分包并在路由切换与语言切换前预加载完成，消除首屏冗余下载且保持零文案闪烁。
+- **工作台与后台重组件按需拆包**：将 `MatrixView`、`klinecharts` 引擎（与首屏 K 线请求并行加载，保留幽灵 K 线骨架）、全局弹窗/抽屉（`AboutModal`、`RebateModal`、`TrajectoryPanel`、`PeekDrawer`、`RadarDrawer`、`FirstRunGuide`）、折叠因子矩阵以及管理后台多页签容器（`StrategyCenterPage`、`AgentConsolePage`、`DecisionsPage`、`SecurityPage`、`BackupPage`、`LlmPage`）拆分至异步 Chunk，非 K 线路由完全不加载图表引擎，隐藏弹窗不再在首屏发起多余请求。
+- **首屏瀑布并行化与 304 零字节轮询**：`boot.js` 在下载 JS/CSS 同时并行预热 `/api/all` 与 `/api/v1/system/edition`；后端 `/api/all` 支持内容指纹 `ETag` 与 `If-None-Match` → `304 Not Modified`，数据未变化时 3 秒轮询零字节传输并跳过前端 `JSON.parse`；`web_shell.py` 增加 `index.html` 按文件时间戳缓存。
+- **图片懒加载与性能审计工具**：`/docs` 折页下截图全面开启 `loading="lazy" decoding="async"` 并复用缓存地址避免放大预览二次下载；`CryptoLogo` 默认异步懒加载；新增 `npm run perf:audit` 包体预算脚本与浏览器启动打点（`window.__ASTRA_PERF__` / Performance User Timings），便于持续量化追踪前端首屏速度。
 
 ## 1.6.2 全栈安全审查与纵深防御加固
 

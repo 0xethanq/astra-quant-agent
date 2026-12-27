@@ -1,5 +1,9 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import {
+  ensureLocaleNamespaces,
+  requiredLocaleNamespacesForPath,
+} from '../composables/useI18n'
 import { syncAnalyticsForRoute } from '../utils/analytics'
 import { publicRoutes } from './public'
 import { adminRoute, loginRoute } from './admin'
@@ -55,6 +59,7 @@ router.onError((error) => {
 })
 
 router.beforeEach(async (to) => {
+  await ensureLocaleNamespaces(requiredLocaleNamespacesForPath(to.path))
   const auth = useAuthStore()
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
     await auth.restoreSession()
