@@ -273,9 +273,37 @@ export interface EntryExecution {
   average_price?: string | null
 }
 
+export interface DashboardOpportunity {
+  inst: string
+  instId: string
+  price?: number | null
+  action: string
+  confidence?: number | null
+  leverage?: number | null
+  suggested_leverage?: string | null
+  council_adopted?: string | null
+  margin_usdt?: number | null
+  risk_reward_ratio?: string | null
+  data_quality?: string | null
+  policy_version?: string | null
+  decision_source?: 'model' | 'omitted'
+  gate_blocked?: boolean
+  gate_reason?: string | null
+  model_reason?: string | null
+  reason?: string | null
+  reasoning?: string | null
+  entry_price?: number | null
+  target_entry_price?: number | null
+  stop_loss_price?: number | null
+  take_profit_price?: number | null
+  scale_out_tp?: number | null
+  [key: string]: any
+}
+
 export interface DashboardDecisionCycle {
   time: string
   policy_hash?: string
+  top_opportunities?: DashboardOpportunity[]
   entry_execution?: EntryExecution[]
   [key: string]: any
 }

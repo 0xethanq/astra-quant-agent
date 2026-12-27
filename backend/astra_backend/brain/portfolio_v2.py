@@ -1,6 +1,7 @@
 """Multi-regime PortfolioPlanV2 contract, cost/RR validator, and repair prompt helpers."""
 from __future__ import annotations
 
+import copy
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -14,6 +15,7 @@ __all__ = [
     "EXECUTION_STYLES",
     "POSITION_ACTIONS_V2",
     "PORTFOLIO_PLAN_V2_JSON_SCHEMA",
+    "build_portfolio_v2_json_schema",
     "estimate_round_trip_cost_pct",
     "compute_net_rr_and_edge_multiple",
     "derive_compliant_leverage_and_margin",
@@ -46,6 +48,35 @@ POSITION_ACTIONS_V2 = (
     "UPDATE_TP",
     "UPDATE_SL_TP",
 )
+
+_DECISION_ITEM_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    # 约束解码下未列入 required 的字段会被整段省略（实测 deepseek-v4.1 通过 json_schema 时
+    # stop_loss_price / summary_reason 会被直接省略，甚至整个 decisions 输出 {}）。
+    # 价格三件套与 summary_reason 必须由模型显式给出；WAIT 仍按契约填 0.0。
+    "required": ["action", "confidence", "entry_price", "stop_loss_price", "take_profit_price", "summary_reason"],
+    "properties": {
+        "action": {"type": "string", "enum": ["BUY_LONG", "SELL_SHORT", "WAIT"]},
+        "entry_watches": ENTRY_WATCHES_SCHEMA,
+        "playbook": {"type": "string", "enum": list(PLAYBOOKS)},
+        "portfolio_rank": {"type": "integer"},
+        "risk_weight_r": {"type": "number"},
+        "execution_style": {"type": "string", "enum": list(EXECUTION_STYLES)},
+        "adopted_role": {"type": "string"},
+        "confidence": {"type": "number"},
+        "entry_price": {"type": "number"},
+        "breakout_level": {"type": "number"},
+        "stop_loss_price": {"type": "number"},
+        "take_profit_price": {"type": "number"},
+        "thesis_card": {"type": "object"},
+        "evidence_refs": {"type": "array", "items": {"type": "string"}},
+        "summary_reason": {"type": "string"},
+        "reasoning": {"type": "string"},
+        "market_structure": {"type": "string"},
+        "factor_evidence": {"type": "string"},
+        "volume_and_oi": {"type": "string"},
+    },
+}
 
 PORTFOLIO_PLAN_V2_JSON_SCHEMA: Dict[str, Any] = {
     "type": "object",
@@ -107,35 +138,36 @@ PORTFOLIO_PLAN_V2_JSON_SCHEMA: Dict[str, Any] = {
         },
         "decisions": {
             "type": "object",
-            "additionalProperties": {
-                "type": "object",
-                # 约束解码下未列入 required 的字段会被整段省略（实测 deepseek-v4.1 通过 json_schema 时
-                # stop_loss_price 直接不输出 ⇒ 几何校验拿到 sl=0.0 而误杀整份计划）。
-                # 价格三件套必须由模型显式给出；WAIT 仍按契约填 0.0。
-                "required": ["action", "confidence", "entry_price", "stop_loss_price", "take_profit_price"],
-                "properties": {
-                    "action": {"type": "string", "enum": ["BUY_LONG", "SELL_SHORT", "WAIT"]},
-                    "entry_watches": ENTRY_WATCHES_SCHEMA,
-                    "playbook": {"type": "string", "enum": list(PLAYBOOKS)},
-                    "portfolio_rank": {"type": "integer"},
-                    "risk_weight_r": {"type": "number"},
-                    "execution_style": {"type": "string", "enum": list(EXECUTION_STYLES)},
-                    "confidence": {"type": "number"},
-                    "entry_price": {"type": "number"},
-                    "breakout_level": {"type": "number"},
-                    "stop_loss_price": {"type": "number"},
-                    "take_profit_price": {"type": "number"},
-                    "thesis_card": {"type": "object"},
-                    "evidence_refs": {"type": "array", "items": {"type": "string"}},
-                    "summary_reason": {"type": "string"},
-                    "market_structure": {"type": "string"},
-                    "factor_evidence": {"type": "string"},
-                    "volume_and_oi": {"type": "string"},
-                },
-            },
+            "additionalProperties": _DECISION_ITEM_SCHEMA,
         },
     },
 }
+
+
+def build_portfolio_v2_json_schema(inst_ids: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Return a PortfolioPlanV2 JSON schema requiring an explicit entry for each pool instrument.
+
+    Constrained decoders (e.g. DeepSeek V4.1 / XGrammar) treat an object schema with only
+    ``additionalProperties`` as satisfiable by ``{}`` or hallucinated keys such as ``"note"``.
+    Enumerating active pool ``instId`` keys under ``decisions.properties`` + ``decisions.required``
+    with ``additionalProperties: False`` enforces full-pool coverage at decode time.
+    """
+    schema = copy.deepcopy(PORTFOLIO_PLAN_V2_JSON_SCHEMA)
+    ordered_ids: List[str] = []
+    seen: set[str] = set()
+    for raw in inst_ids or ():
+        iid = str(raw or "").strip()
+        if iid and iid not in seen:
+            seen.add(iid)
+            ordered_ids.append(iid)
+    if ordered_ids:
+        schema["properties"]["decisions"] = {
+            "type": "object",
+            "required": ordered_ids,
+            "properties": {iid: copy.deepcopy(_DECISION_ITEM_SCHEMA) for iid in ordered_ids},
+            "additionalProperties": False,
+        }
+    return schema
 
 
 def _sf(val: Any, default: float = 0.0) -> float:
@@ -251,6 +283,7 @@ def validate_and_normalize_portfolio_plan_v2(
     strict_v2: bool = False,
     risk_values: Dict[str, Any] | None = None,
     report_range_mismatch_error: bool = False,
+    report_omitted_decisions_error: bool = False,
 ) -> Tuple[Dict[str, Any], List[str]]:
     """Validate and normalize LLM PortfolioPlanV2 output with edge-vs-cost checks."""
     errors: List[str] = []
@@ -451,6 +484,29 @@ def validate_and_normalize_portfolio_plan_v2(
         if ev_refs is not None and not isinstance(ev_refs, list):
             d["evidence_refs"] = [str(ev_refs)]
         norm_decisions[str(inst_id)] = d
+
+    if report_omitted_decisions_error and pkg_by_inst:
+        missing_insts = [iid for iid in pkg_by_inst if iid not in norm_decisions]
+        if missing_insts:
+            errors.append(
+                f"decisions missing pool instruments ({', '.join(missing_insts)}); "
+                "output an explicit BUY_LONG/SELL_SHORT/WAIT decision with summary_reason for every pool symbol"
+            )
+        missing_reasons = [
+            iid
+            for iid in pkg_by_inst
+            if iid in norm_decisions
+            and not str(
+                norm_decisions[iid].get("summary_reason")
+                or norm_decisions[iid].get("reasoning")
+                or ""
+            ).strip()
+        ]
+        if missing_reasons:
+            errors.append(
+                f"decisions missing summary_reason for ({', '.join(missing_reasons)}); "
+                "provide a concise summary_reason for every symbol"
+            )
 
     out["decisions"] = norm_decisions
     return out, errors

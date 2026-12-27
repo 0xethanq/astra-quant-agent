@@ -175,6 +175,8 @@ def build_history_record(*, time_str, policy_version, policy_hash, policy_snapsh
                 "risk_reward_ratio": standard_cache[p["instId"]]["decision"]["risk_reward_ratio"],
                 "data_quality": standard_cache[p["instId"]]["data_quality"],
                 "policy_version": policy_version,
+                "decision_source": standard_cache[p["instId"]]["decision"].get("decision_source", "model"),
+                "model_reason": standard_cache[p["instId"]]["decision"].get("model_reason", ""),
                 "reason": standard_cache[p["instId"]]["decision"]["summary_reason"],
                 "entry_price": standard_cache[p["instId"]]["decision"].get("entry_price"),
                 "target_entry_price": standard_cache[p["instId"]]["decision"].get("entry_price"),

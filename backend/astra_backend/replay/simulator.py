@@ -51,8 +51,8 @@ def _run_version(
     sub_bars_1m: Optional[dict[str, list[list[Any]]]] = None,
 ) -> dict:
     from astra_backend.brain.portfolio_v2 import (
-        PORTFOLIO_PLAN_V2_JSON_SCHEMA,
         PORTFOLIO_V2_SCHEMA_VERSION,
+        build_portfolio_v2_json_schema,
         build_v2_system_addendum,
         validate_and_normalize_portfolio_plan_v2,
     )
@@ -125,12 +125,16 @@ def _run_version(
             minutes=minutes, four_hours=four_hours, oi_data=oi_data, is_v2=is_v2, is_v3=is_v3,
         )
 
-    def decide(system: str, user: str, *, schema_ver: str = "legacy") -> dict:
+    def decide(system: str, user: str, *, schema_ver: str = "legacy", inst_ids: Optional[list[str]] = None) -> dict:
         decisions["model_batches"] += 1
         resp_fmt = (
             {
                 "type": "json_schema",
-                "json_schema": {"name": "portfolio_plan_v2", "strict": False, "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA},
+                "json_schema": {
+                    "name": "portfolio_plan_v2",
+                    "strict": False,
+                    "schema": build_portfolio_v2_json_schema(inst_ids),
+                },
             }
             if schema_ver == PORTFOLIO_V2_SCHEMA_VERSION
             else {"type": "json_object"}
@@ -430,8 +434,12 @@ def _run_version(
                 trigger_type="replay_cadence",
                 news_events=events,
             )
-            raw_resp = decide(prompt, json.dumps({"canonical_snapshot": snap, "risk_budget": risk}, ensure_ascii=False),
-                              schema_ver=PORTFOLIO_V2_SCHEMA_VERSION)
+            raw_resp = decide(
+                prompt,
+                json.dumps({"canonical_snapshot": snap, "risk_budget": risk}, ensure_ascii=False),
+                schema_ver=PORTFOLIO_V2_SCHEMA_VERSION,
+                inst_ids=[str(p["instId"]) for p in packages if p.get("instId")],
+            )
             if not raw_resp:
                 decision_trace.append(trace_row)
                 return []
