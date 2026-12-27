@@ -305,7 +305,7 @@ function getSymbolPrecision(price: number): number {
 let klineChart: KLineChartType | null = null
 let disposeKLineChart: ((el: HTMLElement) => void) | null = null
 let unmounted = false
-let prefetchedCandles: { key: string; promise: ReturnType<typeof fetchCandles> } | null = null
+let chartReadyPromise: Promise<void> | null = null
 const candles = ref<Array<any>>([])
 const candleCountdown = ref<string>('00:00')
 
@@ -531,7 +531,7 @@ function cancelLoad() {
 }
 
 async function loadCandles(silent = false, resetTime = false) {
-  if (!active || !klineChart || (silent && pending)) return
+  if (!active || (!klineChart && !chartReadyPromise) || (silent && pending)) return
   cancelLoad()
   const request = new AbortController()
   pending = request
@@ -539,13 +539,9 @@ async function loadCandles(silent = false, resetTime = false) {
   chartLoading.value = !silent && bars.length === 0
   const timeout = window.setTimeout(() => request.abort(), 15000)
   try {
-    const reqKey = `${currentInstId.value}:${currentPeriod.value}`
-    const prefetched = prefetchedCandles && prefetchedCandles.key === reqKey ? prefetchedCandles.promise : null
-    prefetchedCandles = null
-    const result = prefetched
-      ? await prefetched
-      : await fetchCandles(currentInstId.value, currentPeriod.value,
-          (url, options) => fetch(url, { ...options, signal: request.signal }))
+    const result = await fetchCandles(currentInstId.value, currentPeriod.value,
+      (url, options) => fetch(url, { ...options, signal: request.signal }))
+    if (!klineChart && chartReadyPromise) await chartReadyPromise
     if (request.signal.aborted || !klineChart) return
     const { candles: raw, klineList, lastClose } = result
     const chart = klineChart
@@ -767,20 +763,15 @@ onMounted(() => {
     gestureBoundEl.addEventListener('touchend', handleChartTouchEnd, { capture: true, passive: true })
     gestureBoundEl.addEventListener('touchcancel', handleChartTouchEnd, { capture: true, passive: true })
   }
-  // 并行预取首屏 K 线数据与 klinecharts 引擎，骨架立即渲染零白屏
-  chartLoading.value = true
-  const reqKey = `${currentInstId.value}:${currentPeriod.value}`
-  prefetchedCandles = {
-    key: reqKey,
-    promise: fetchCandles(currentInstId.value, currentPeriod.value, (url, options) => fetch(url, options)),
-  }
-  void initChart().then(() => {
-    if (!unmounted && klineChart) resumeChart()
+  // 并行启动 klinecharts 引擎加载与首屏 K 线请求，幽灵 K 线骨架立即渲染零白屏
+  chartReadyPromise = initChart().finally(() => {
+    chartReadyPromise = null
   })
+  resumeChart()
 })
 
 function resumeChart() {
-  if (active || !klineChart) return
+  if (active || (!klineChart && !chartReadyPromise)) return
   active = true
   const sym = props.initialSymbol || props.symbol
   if (sym && currentSymbol.value !== sym.toUpperCase()) selectSymbol(sym)
@@ -817,7 +808,7 @@ onActivated(resumeChart)
 onDeactivated(pauseChart)
 onBeforeUnmount(() => {
   unmounted = true
-  prefetchedCandles = null
+  chartReadyPromise = null
   pauseChart()
   if (gestureBoundEl) {
     gestureBoundEl.removeEventListener('wheel', handleChartWheel, true)
