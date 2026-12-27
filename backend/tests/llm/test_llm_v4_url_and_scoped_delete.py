@@ -26,8 +26,8 @@ class FakeResp:
     def __init__(self, payload: dict):
         self._body = json.dumps(payload).encode("utf-8")
 
-    def read(self):
-        return self._body
+    def read(self, size=None):
+        return self._body[:size]
 
     def getcode(self):
         return 200

@@ -40,11 +40,12 @@ export function useLedgerPage() {
   let active: AbortController | undefined;
   let download: AbortController | undefined;
 
-  async function load(filter: LedgerFilter = committed.value) {
+  async function load(selection?: LedgerFilter) {
+    if (active && !selection) return;
+    const filter = selection ?? committed.value;
     const params = query(filter);
     const key = params.toString();
     const same = key === query(committed.value).toString();
-    if (active && same) return;
     active?.abort();
     const controller = new AbortController();
     active = controller;

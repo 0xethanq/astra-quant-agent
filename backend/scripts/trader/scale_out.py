@@ -303,6 +303,8 @@ def execute_scale_out_if_eligible(
         try:
             order = okx_rest.order_details(inst_id, pending.get("order_id"), cl_ord_id=pending["client_id"])
             if isinstance(order, dict):
+                if order.get("ordId"):
+                    pending["order_id"] = str(order["ordId"])
                 confirmed = order_execution_fields(order)
             elif not pending.get("order_id"):
                 pending["misses"] = int(pending.get("misses") or 0) + 1
@@ -311,11 +313,10 @@ def execute_scale_out_if_eligible(
                 pending["misses"] = int(pending.get("misses") or 0) + 1
             executed_actions.append(f"[{name}] 分批止盈成交暂无法核实: {exc}")
     if confirmed.get("state") not in TERMINAL_STATES or "filled_sz" not in confirmed:
-        # Unstick pre-exchange ambiguous failures where no order_id was ever assigned and lookup fails repeatedly.
-        age_s = int(time.time()) - int(pending.get("created_ts") or int(time.time()))
-        if not pending.get("order_id") and (int(pending.get("misses") or 0) >= 3 or age_s >= 180):
-            t.pop("scale_out_order", None)
-            return False, "分批止盈歧义单未落账已清理"
+        # A lookup outage or an empty result cannot prove that a reduce-only order was rejected.
+        if not pending.get("order_id") and int(pending.get("misses") or 0) >= 3 and not pending.get("warned"):
+            pending["warned"] = True
+            executed_actions.append(f"[{name}] 分批止盈订单状态未知，暂停重复提交，请核对交易所成交记录")
         return False, "分批止盈成交待确认"
 
     t.pop("scale_out_order", None)

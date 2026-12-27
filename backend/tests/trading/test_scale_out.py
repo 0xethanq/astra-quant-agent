@@ -59,6 +59,32 @@ class ScaleOutExecutionTests(unittest.TestCase):
             }
         }
 
+    def test_ambiguous_order_survives_lookup_outage_until_terminal_confirmation(self):
+        tracker = self.sample_trackers["BTC-USDT-SWAP_long"]
+        self.mock_okx.place_order.side_effect = TimeoutError("timed out")
+        self.mock_okx.order_details.side_effect = [
+            TimeoutError(), None, ConnectionResetError(), {"state": "live"},
+            {"state": "canceled", "accFillSz": "0"},
+        ]
+        actions = []
+
+        def cycle():
+            return execute_scale_out_if_eligible(
+                self.sample_f_long, self.sample_pos_long, self.sample_trackers,
+                "2026-12-27 00:00:00", actions, okx_rest=self.mock_okx,
+            )
+
+        self.assertFalse(cycle()[0])
+        pending = tracker["scale_out_order"]
+        pending["created_ts"] = 1
+        for _ in range(4):
+            self.assertFalse(cycle()[0])
+            self.assertIs(tracker["scale_out_order"], pending)
+            self.assertEqual(self.mock_okx.order_details.call_args.kwargs["cl_ord_id"], pending["client_id"])
+        self.assertFalse(cycle()[0])
+        self.assertNotIn("scale_out_order", tracker)
+        self.mock_okx.place_order.assert_called_once()
+
     def test_disabled_by_switch(self):
         with patch("scripts.trader.scale_out.SCALE_OUT_ENABLED", False):
             actions = []

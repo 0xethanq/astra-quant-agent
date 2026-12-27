@@ -47,7 +47,7 @@ def _make_http_error(code: int, body: str | bytes = b"", msg: str = "HTTP Error"
         body_bytes = body.encode("utf-8")
     else:
         body_bytes = body
-    err.read = lambda: body_bytes
+    err.read = lambda size=-1: body_bytes[:size] if size >= 0 else body_bytes
     return err
 
 
@@ -479,7 +479,32 @@ class LlmTransportTailsTests(unittest.TestCase):
         cand = {"model": "gpt-4o", "base_url": "https://api.openai.com/v1"}
         with self.assertRaises(_LLMTransientError) as ctx:
             _attempt_llm_call(cand, [], None, None, 5.0)
-        self.assertIn("HTTP 400", str(ctx.exception))
+        self.assertIn("HTTP 503", str(ctx.exception))
+
+    @patch("urllib.request.urlopen")
+    def test_response_read_failures_and_compatibility_retry(self, open_url):
+        cand = {"model": "gpt-4o", "base_url": "https://api.openai.com/v1"}
+        for retry in (False, True):
+            for failure in (TimeoutError(), ConnectionResetError(), b"not json sk-secretvalue", b"[]", b"x" * (8 * 1024 * 1024 + 1)):
+                with self.subTest(retry=retry, failure=type(failure)):
+                    response = _make_mock_response(failure if isinstance(failure, bytes) else b"")
+                    if isinstance(failure, Exception):
+                        response.read.side_effect = failure
+                    open_url.side_effect = ([_make_http_error(400, "temperature")] if retry else []) + [response]
+                    with self.assertRaises(_LLMTransientError) as ctx:
+                        _attempt_llm_call(cand, [], 0.2, None, 5.0)
+                    self.assertNotIn("sk-secretvalue", str(ctx.exception))
+                    self.assertEqual(ctx.exception.fail_over_now, isinstance(failure, TimeoutError))
+                    self.assertEqual(ctx.exception.timed_out, isinstance(failure, TimeoutError))
+                    response.read.assert_called_once_with(8 * 1024 * 1024 + 1)
+
+    @patch("urllib.request.urlopen")
+    def test_compatibility_gateway_timeout_switches_model(self, open_url):
+        open_url.side_effect = [_make_http_error(400, "temperature"), _make_http_error(504)]
+        with self.assertRaises(_LLMTransientError) as ctx:
+            _attempt_llm_call({"model": "gpt-4o", "base_url": "https://api.openai.com/v1"}, [], 0.2, None, 5.0)
+        self.assertIn("HTTP 504", str(ctx.exception))
+        self.assertTrue(ctx.exception.fail_over_now)
 
     @patch("urllib.request.urlopen")
     def test_attempt_llm_call_http_error_body_read_exception_handled(self, mock_urlopen):
