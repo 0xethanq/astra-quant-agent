@@ -227,3 +227,54 @@ class OneClickLauncherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_setup_preserves_settings_and_refuses_compose_reinitialization(tmp_path):
+    import os
+    import shutil
+    import sys
+
+    root = tmp_path / "backend"
+    (root / "scripts").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/setup_wizard.py", root / "scripts")
+    shutil.copy(ROOT / "env.example", root)
+    env = {"PYTHONPATH": str(ROOT), "PATH": os.environ["PATH"]}
+    command = [sys.executable, "-S", "scripts/setup_wizard.py", "--non-interactive"]
+    subprocess.run(command, cwd=root, env=env, check=True, timeout=20)
+    config = root / ".env"
+    values = dict(line.split("=", 1) for line in config.read_text().splitlines() if "=" in line)
+    assert values["ASTRA_TRADING_PAUSED"] == "1"
+    assert not values["LLM_API_KEY"]
+    assert len(values["ASTRA_ADMIN_TOKEN"]) == 24
+    custom = config.read_text().replace("ASTRA_TRADING_PAUSED=1", "ASTRA_TRADING_PAUSED=0")
+    custom = re.sub(r"(?m)^LLM_MODEL=.*", "LLM_MODEL=local-model", custom)
+    config.write_text(custom)
+    config.chmod(0o644)
+    subprocess.run(command, cwd=root, env=env, check=True, timeout=20)
+    assert config.read_text() == custom
+    if os.name == "posix":
+        assert config.stat().st_mode & 0o777 == 0o600
+    (root / "config").mkdir()
+    (root / "config/.env").touch()
+    assert subprocess.run(command, cwd=root, env=env, timeout=20).returncode != 0
+    assert config.read_text() == custom
+
+
+def test_custom_data_dir_preserves_vault_across_checkouts(tmp_path):
+    import os
+    import shutil
+    import sys
+
+    env = {"PATH": os.environ["PATH"], "ASTRA_DATA_DIR": str(tmp_path)}
+    for index, code in enumerate((
+        "s.save_secrets({'LLM_API_KEY': 'integration-test'})",
+        "assert s.load_secrets()['LLM_API_KEY'] == 'integration-test'",
+    )):
+        checkout = tmp_path / str(index)
+        for package in ("astra_backend", "astra_gateway", "scripts"):
+            shutil.copytree(ROOT / package, checkout / package, ignore=shutil.ignore_patterns("__pycache__"))
+        env["PYTHONPATH"] = str(checkout)
+        subprocess.run([sys.executable, "-c", "from astra_gateway import secrets as s; " + code],
+                       cwd=tmp_path, env=env, check=True, timeout=20)
+    assert (tmp_path / ".astra_secret_key").is_file()
+    assert (tmp_path / "astra_secrets.enc").is_file()

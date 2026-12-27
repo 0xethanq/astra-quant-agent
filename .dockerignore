@@ -43,3 +43,7 @@ backend/deploy/observability/*token*
 dist/
 .ruff_cache/
 frontend/.vite/
+
+/.astra-deploy/
+/.astra-release-*.yml
+/.env

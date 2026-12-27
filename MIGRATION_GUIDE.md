@@ -1,4 +1,4 @@
-# AstraQuant 跨机迁移与本地开发接手指南（v1.0.2 GA）
+# AstraQuant 跨机迁移与本地开发接手指南
 
 用于将 `astra-quant-agent` 迁移至新机器（Linux / macOS / Windows WSL2）并快速恢复开发、测试与部署环境。
 
@@ -15,8 +15,13 @@
 ## 2. 获取源码与初始化
 
 ```bash
-git clone https://github.com/0xethanq/astra-quant-agent.git
-cd astra-quant-agent
+# 已按对应专版 README 的稳定标签和完整 SHA 检出，并进入全新目录
+set -eu
+python3 --version
+node --version
+npm --version
+test ! -e backend/.env && test ! -e backend/config/.env || exit 1
+umask 077
 
 # 1. 创建本地配置（backend/env.example 中 ASTRA_OKX_ENV 默认为 demo，可按需修改）
 cp backend/env.example backend/.env
@@ -25,6 +30,7 @@ chmod 600 backend/.env
 # 2. 初始化后端虚拟环境与依赖
 sh backend/deploy/install.sh
 source backend/.venv/bin/activate
+python backend/scripts/setup_wizard.py
 
 # 3. 构建前端静态产物
 cd frontend && npm ci && npm run build && cd ..
@@ -34,9 +40,41 @@ cd frontend && npm ci && npm run build && cd ..
 
 ---
 
+### Windows PowerShell
+
+Use a clean verified checkout. Install Python 3.14 and Node.js 26. Stop on any failure. Restrict the configuration ACL to the current account before adding secrets.
+
+```powershell
+if (Test-Path backend/.env) { throw "Existing instance" }
+py -3.14 -m venv backend/.venv
+backend/.venv/Scripts/python.exe -m pip install -r backend/requirements.txt
+Copy-Item backend/env.example backend/.env
+icacls backend/.env /inheritance:r /grant:r "$($env:USERNAME):(R,W)"
+if ($LASTEXITCODE) { throw "ACL failed" }
+backend/.venv/Scripts/python.exe backend/scripts/setup_wizard.py
+npm --prefix frontend ci
+npm --prefix frontend run build
+./start.ps1
+```
+
+### 生产实例迁移 / Production migration
+
+1. 记录专版、提交 SHA、暂停状态、部署参数与外部密钥路径。停止旧机写入并按[恢复手册](RECOVERY_GUIDE.md)备份。不要将生产状态打入源码归档。
+2. 目标机先使用相同版本，单独安全传输完整 data、配置、密钥、日志及备份。Docker 保留 backend/.env 和 backend/config/.env，重新核对根 .env 与覆盖文件。源码使用 backend/.env。外置 ASTRA_DATA_DIR 的旧版还要检查原 backend/data 的 astra_secrets.enc 和 .astra_secret_key，成对迁入目标数据目录。如两处都有密文，停止并人工核对，禁止相互覆盖。
+3. 源码切换建议将新版本 backend/data 整体挂载到原持久目录，避免遗留脚本读取空目录。先保存新版本随附模板。复制受保护的 .env 并保留外部 ASTRA_SECRET_KEY_FILE 设置。单独运行 systemd 网关时设置 ASTRA_STANDALONE_GATEWAY=true，按实际路径修改两个服务单元。使用 start.sh 内置网关时不要再启动独立网关或旧调度器。
+4. 在目标目录验证凭证库，再核对交易所、数据库与网关心跳。新机运行期间保持旧机停止，避免双重调度。
+
+```bash
+cd backend
+.venv/bin/python -c 'from astra_backend import config; from astra_gateway.secrets import _decrypt_store; _decrypt_store(strict=True)'
+cd ..
+```
+
+For source upgrades, preserve the whole runtime directory, environment and any external key. Stop all writers before copying. Verify the original encrypted store and matching key exist at the destination before running the check. Keep the old host offline until reconciliation is complete.
+
 ## 3. 质量门禁验证
 
-每次跨机接手或提交修改前执行以下验证：
+开发者安装 requirements-dev.txt 后执行以下验证。生产恢复无需运行测试。
 
 ```bash
 # 后端文档与离线单元测试
@@ -57,7 +95,7 @@ cd ..
 
 - **Docker Compose（推荐生产）**：
   ```bash
-  ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
+  ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build --wait
   ```
 - **本地开发脚本**：
   ```bash

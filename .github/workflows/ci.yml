@@ -129,10 +129,17 @@ jobs:
   docker-build:
     name: Docker build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -142,11 +149,49 @@ jobs:
         with:
           context: .
           push: false
-          load: false
+          load: true
           tags: astra-quant:ci
           build-args: ASTRA_BUILD_REVISION=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Build the previous checkout for a local upgrade and rollback
+        run: |
+          previous=$(git rev-parse HEAD^)
+          mkdir "$RUNNER_TEMP/previous"
+          git archive "$previous" | tar -x -C "$RUNNER_TEMP/previous"
+          docker buildx build --load --build-arg ASTRA_BUILD_REVISION="$previous" -t "astraquant:rollback-$previous" "$RUNNER_TEMP/previous"
+
+      - name: Verify initial install, persistent config and pinned recovery
+        env:
+          ASTRA_IMAGE: astra-quant:ci
+        run: |
+          set -euo pipefail
+          trap 'docker compose down' EXIT
+          python3 backend/scripts/setup_wizard.py --non-interactive
+          docker compose config --quiet
+          docker compose up -d --no-build --pull never --wait --wait-timeout 180
+          docker compose exec -T backend grep -qx 'ASTRA_TRADING_PAUSED=1' /app/backend/config/.env
+          docker compose exec -T gateway grep -qx 'ASTRA_TRADING_PAUSED=1' /app/backend/config/.env
+          curl -fsS http://127.0.0.1:8080/api/v1/health | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and not d["credentials"]["llm_configured"]'
+          docker compose exec -T --user 10001 backend sh -c 'echo "# persistence check" >> /app/backend/config/.env'
+          previous=$(git rev-parse HEAD^)
+          edition=$(docker image inspect -f '{{index .Config.Labels "org.astraquant.edition"}}' "$ASTRA_IMAGE")
+          mkdir -m 700 .astra-deploy
+          cp "$RUNNER_TEMP/previous/docker-compose.yml" ".astra-release-$previous.yml"
+          echo "$previous $edition astraquant:rollback-$previous .astra-release-$previous.yml" > .astra-deploy/previous
+          unset ASTRA_IMAGE
+          bash backend/deploy/docker-release.sh rollback --compatible
+          test "$(docker compose exec -T backend cat /app/.astra-revision)" = "$previous"
+          bash backend/deploy/docker-release.sh restart
+          test "$(docker compose exec -T gateway cat /app/.astra-revision)" = "$previous"
+          tar -tf .astra-deploy/*.tar | grep -x 'config/.env'
+          ASTRA_IMAGE=astra-quant:ci docker compose -f docker-compose.yml up -d --no-build --pull never --wait --wait-timeout 180
+          export ASTRA_IMAGE=astra-quant:ci
+          docker compose exec -T gateway grep -qx '# persistence check' /app/backend/config/.env
+          for service in backend gateway; do
+            test "$(docker compose exec -T "$service" cat /app/.astra-revision)" = "$GITHUB_SHA"
+          done
 
   edition-exports:
     name: Edition export & verification (${{ matrix.edition }})
@@ -185,4 +230,7 @@ jobs:
       - name: Export and verify ${{ matrix.edition }} edition repo
         run: |
           python tools/export_edition_repo.py --edition ${{ matrix.edition }} --output /tmp/astra-quant-${{ matrix.edition }} --verify
-          cd /tmp/astra-quant-${{ matrix.edition }}/frontend && npm ci && npm run lint && npm run typecheck && npm run build && npm test
+          cd /tmp/astra-quant-${{ matrix.edition }}
+          python backend/scripts/setup_wizard.py --non-interactive
+          docker compose config --quiet
+          cd frontend && npm ci && npm run lint && npm run typecheck && npm run build && npm test

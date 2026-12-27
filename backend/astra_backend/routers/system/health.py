@@ -100,7 +100,7 @@ def health(accept_language: str | None = Header(default=None)) -> dict[str, Any]
     creds = {
         "venue_configured": venue_ready,
         f"{edition.venue}_configured": venue_ready,
-        "llm_configured": bool(active_settings.llm_api_key),
+        "llm_configured": bool(active_settings.llm_api_key) and active_settings.llm_api_key != "your_llm_api_key_here",
         "simulated_trading": active_settings.okx_simulated,
     }
     return {

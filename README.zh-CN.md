@@ -137,8 +137,8 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 | 准备项 | 要求说明（以当前源码与向导为准） |
 |---|---|
-| 代码版本 | [1.5.3 正式版功能与升级说明](backend/docs/INSIGHTS.md)。稳定安装请从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 核对锁定 `tag` 与 `commit` |
-| 运行环境 | **Docker + Docker Compose**（容器内置 Node 26 + Python 3.14），宿主机需 **Python 3** 以运行初始化向导 |
+| 代码版本 | [1.5.3 源码功能与升级说明](backend/docs/INSIGHTS.md)。稳定安装请从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 核对锁定 `tag` 与 `commit` |
+| 运行环境 | **Docker + Docker Compose**（容器内置 Node 26 + Python 3.14），宿主机需 **Python 3.14** 以运行初始化向导 |
 | 管理员口令 | 12–128 位且同时包含字母与数字的 `ASTRA_ADMIN_TOKEN`（向导留空时自动生成 24 位随机密码） |
 | 模型凭证 | 任意 OpenAI 兼容 LLM 服务商的 `LLM_API_KEY`（向导预设支持 DeepSeek / OpenRouter / OpenAI / 硅基流动 / 自定义 Base URL，也可先跳过、启动后在 `/admin/llm` 配置） |
 | OKX 凭证 | OKX V5 `API Key / Secret Key / Passphrase`（权限仅勾选读取与合约交易，切勿开启提币；也可先跳过、启动后在 `/admin/security` 加密保存） |
@@ -146,38 +146,49 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 #### 部署与初始化步骤
 
 ```bash
+set -eu
+git --version
+python3 --version
+docker info >/dev/null
+docker compose version
 TAG='清单中的标签'
 COMMIT='清单中的完整提交SHA'
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
 # 1. 生成配置模板
+test ! -e backend/.env && test ! -e backend/config/.env || exit 1
+umask 077
 cp backend/env.example backend/.env
-chmod 600 backend/.env
 
 # 2. 运行交互式初始化向导（[1/4] 交易环境与 API 凭据；[2/4] 模型凭证；[3/4] 风控基线；[4/4] 管理员口令）
 #    无交互终端可使用 --non-interactive（写入默认基线并生成 24 位随机管理员口令）
 python3 backend/scripts/setup_wizard.py
 
 # 3. 构建并启动服务（backend 仅绑定 127.0.0.1:8080，连同 gateway 守护进程）
-ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
+ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build --wait --wait-timeout 180
+docker compose ps
 ```
+
+仅在全新目录执行上面的命令。清单版本为空时停止安装。需要 Git、curl、支持 `--wait` 的 Compose v2 和可用的宿主机端口。首次建议跳过密钥，在后台加密录入。宿主机向导的交易所探测需安装后端依赖，可改用后台「检测」。非交互模式仅补充缺失值，管理员初始密码保存在种子文件中。不要重新复制模板覆盖已有实例。
 
 #### 部署后核验方法
 
 1. **核验健康接口**：
    ```bash
-   curl -s http://127.0.0.1:8080/api/v1/health
+   curl -fsS http://127.0.0.1:8080/api/v1/health
    ```
    确认返回 `"status": "ok"`、`"edition": "okx"`（若尚未填入完整 OKX API 三元组，`okx_configured` 为 `false`，系统处于 Fail-Closed 状态，拒绝发单）。
 2. **核验后台登录与连通性**：
    - 打开 `http://127.0.0.1:8080/admin/login`，使用用户名 `admin` 与 `ASTRA_ADMIN_TOKEN` 登录。
    - 在 **模型连接**（`/admin/llm`）核对或补填 LLM API Key；在 **交易所与账户**（`/admin/security`）确认当前账户环境与 API 凭据，并点击「检测」验证连通性。
-   - 如仅需先观察看板与行情雷达、暂不执行开仓，可在 `backend/config/.env` 中保持 `ASTRA_TRADING_PAUSED=1`。
+   - 仅观察时，在后台确认「暂停新开仓」已打开。已保存的 `data/trading_settings.json` 优先于 `.env`。
 
-Compose 首次启动或升级时会将 `backend/.env` 导入共享路径 `backend/config/.env`，后续宿主机手动修改请编辑该共享文件。后端默认绑定回环地址；使用反向代理时请配置 `ASTRA_TRUSTED_PROXIES` 并在反代侧由可信客户端地址设置 `X-Forwarded-For`。
+Compose 仅在共享文件不存在时会将 `backend/.env` 导入共享路径 `backend/config/.env`，后续宿主机手动修改请编辑该共享文件。后端默认绑定回环地址；使用反向代理时请配置 `ASTRA_TRUSTED_PROXIES` 并在反代侧由可信客户端地址设置 `X-Forwarded-For`。
 
 稳定版升级流程见 [稳定版发布与宿主机升级](backend/docs/STABLE_RELEASES.md)，守护进程与数据库故障恢复见 [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md)。
+
+首次默认暂停开仓。确认后台版本、双容器健康、网关心跳、账户模式及持仓挂单，再决定是否解除暂停。健康接口只报告配置存在性。升级时保留原暂停状态记录，按升级手册切换。源码、Windows 与跨机部署见[迁移指南](MIGRATION_GUIDE.md)。
 
 ---
 
@@ -250,18 +261,19 @@ astra-quant-agent/
 
 同机部署 OKX / Gate / Binance 三端时，可通过 `docker-compose.override.yml` 挂载共享目录，由主站（`publisher`）统一运行 LLM 推理，从站（`subscriber`）消费脱敏信号、不再重复调用模型，并独立执行本地风控与仓位计算：
 
+每个专版使用独立目录及项目名，默认宿主端口依次为 8080、8081、8082，可在各仓库根 `.env` 设置 `ASTRA_HOST_PORT`。在每个实例的 `docker-compose.override.yml` 写入以下挂载。共享目录须允许容器 UID 10001 读写，严禁共享账户数据目录。
+
 ```yaml
-# docker-compose.override.yml（主站示例）
 services:
   backend:
     volumes:
       - /opt/astra-shared-signals:/shared-signals
-    environment:
-      ASTRA_SHARED_SIGNAL_ROLE: publisher
-      ASTRA_SHARED_SIGNAL_FILE: /shared-signals/latest_signal.json
+  gateway:
+    volumes:
+      - /opt/astra-shared-signals:/shared-signals
 ```
 
-从站只需设置 `ASTRA_SHARED_SIGNAL_ROLE: subscriber`。从站会在信号文件旁原子写入脱敏心跳（`.subscriber.<venue>.json`），主站后台 `/admin/strategy` 与 `/admin/llm` 会汇总三端同步延迟、漂移跳过计数与估算节省的模型费用。
+在各实例的 `backend/config/.env`（首次启动前用 `backend/.env`）中设置 `ASTRA_SHARED_SIGNAL_FILE=/shared-signals/latest_signal.json`，仅一台设置 `ASTRA_SHARED_SIGNAL_ROLE=publisher`，其余设置 `ASTRA_SHARED_SIGNAL_ROLE=subscriber`。重新创建两个服务，检查信号文件和从站心跳时间是否持续更新。
 
 ---
 
