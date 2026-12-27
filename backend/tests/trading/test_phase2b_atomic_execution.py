@@ -579,6 +579,39 @@ class OrderIdempotencyAndVenueParityTests(unittest.TestCase):
             self.assertEqual(res_gt["ordId"], "33")
             fake_gt.fetch_order.assert_called_once()
 
+    def test_unwritable_entry_trace_blocks_submission_without_releasing_shared_reservation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = TraceStore(Path(tmp) / "trace.db")
+            with store._open() as conn:
+                conn.execute("""CREATE TRIGGER reject_insert BEFORE INSERT ON order_intents
+                                BEGIN SELECT RAISE(ABORT, 'write failure'); END""")
+            rest = mock.Mock()
+            rest.ticker.return_value = {"last": "65000", "bidPx": "64995", "askPx": "65005"}
+            release = mock.Mock()
+            ctx = {"cycle_id": "cyc-1", "intent_id": "int-1", "execution_style": "post_only_maker"}
+            with (
+                mock.patch("astra_backend.trace_store.get_trace_store", return_value=store),
+                mock.patch.object(order_submit, "_active_venue", return_value="okx"),
+                mock.patch.object(order_submit, "_shared_venue_entry_gate", return_value=(True, "")),
+                mock.patch("astra_backend.exchanges.listing.ensure_contract_listed", return_value=types.SimpleNamespace(ok=True, reason="")),
+            ):
+                ok, message = order_submit.submit_protected_limit_order(
+                    "BTC-USDT-SWAP", "buy", "long", 2, 65000, 69000, 63000, ctx,
+                    confirm_signal_reservation=mock.Mock(), record_open_intent=mock.Mock(),
+                    release_signal_reservation=release,
+                    route_and_reserve_signal=lambda *a, **kw: {"ok": True, "reservation": {"reservation_id": "res-1"}},
+                    MAX_LEVERAGE=10, MIN_LEVERAGE=1, canonical_base=lambda x: "BTC",
+                    current_environment=_dummy_env, fetch_ticker=lambda x: {"last": "65000"},
+                    okx_rest=rest, quantize_size=lambda inst, sz: (sz, ""),
+                    venue_registry=types.SimpleNamespace(native_symbol_pure=lambda b, v: "BTC-USDT-SWAP"),
+                )
+            self.assertFalse(ok)
+            self.assertIn("未提交开仓请求", message)
+            self.assertNotIn("observed_order_type", ctx)
+            rest.place_order.assert_not_called()
+            release.assert_not_called()
+            self.assertEqual(store.list_ambiguous_or_live_intents(), [])
+
     def test_ambiguous_timeout_recovery_keeps_reservation_or_recovers_order(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             trace_store = TraceStore(Path(tmp) / "trace.db")
@@ -680,7 +713,7 @@ class OrderIdempotencyAndVenueParityTests(unittest.TestCase):
             with (
                 mock.patch("astra_backend.trace_store.get_trace_store", return_value=trace_store),
                 mock.patch("astra_backend.editions.active_venue", return_value="binance"),
-                mock.patch("scripts.okx_runtime.current_environment", return_value=_dummy_env("demo")),
+                mock.patch("scripts.okx_runtime.current_environment", return_value=types.SimpleNamespace(mode="demo", identity="acc-1")),
             ):
                 ok, kept = order_lifecycle.reconcile_pending_orders(
                     trackers={},

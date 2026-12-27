@@ -222,7 +222,7 @@ ORDER_INTENT_UPDATABLE = frozenset({
 })
 ORDER_TERMINAL_STATES = frozenset({"filled", "canceled", "rejected"})
 ORDER_RECONCILE_STATES = (
-    "reserving", "submitting", "ambiguous", "accepted", "live", "partially_filled", "unresolved",
+    "reserving", "submitting", "submitted", "ambiguous", "accepted", "live", "partially_filled", "unresolved",
 )
 
 POSITION_UPDATABLE = frozenset({

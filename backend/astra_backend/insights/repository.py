@@ -85,6 +85,80 @@ class Session:
             )
         ]
 
+    def active_repairs(self, orders):
+        rows = self.db.execute(
+            """SELECT json_extract(payload, '$.repair_id') FROM operational_records
+               WHERE scope=? AND kind='fill_active' AND name IN (SELECT value FROM json_each(?))""",
+            (self.scope, json.dumps(orders)),
+        )
+        return {row[0] for row in rows if row[0]}
+
+    def repair_reviews(self, keys):
+        rows = self.db.execute(
+            """SELECT name,payload FROM operational_records WHERE scope=? AND kind='repair_review'
+               AND name IN (SELECT value FROM json_each(?))""",
+            (self.scope, json.dumps(keys)),
+        )
+        return {row[0]: json.loads(row[1]) for row in rows}
+
+    def recovery_page(self, resolved, offset, now, cutoff):
+        counts = self.db.execute(
+            """SELECT COUNT(*) AS active, COUNT(CASE WHEN stamp<=? THEN 1 END) AS due, MIN(stamp) AS earliest
+               FROM operational_records WHERE scope=? AND kind='fill_active'""",
+            (now, self.scope),
+        ).fetchone()
+        recovered = self.db.execute(
+            """SELECT COUNT(*) FROM operational_records
+               WHERE scope=? AND kind='fill_resolved' AND stamp>=?""",
+            (self.scope, cutoff),
+        ).fetchone()[0]
+        if resolved:
+            rows = self.db.execute(
+                """SELECT payload FROM operational_records WHERE scope=? AND kind='fill_resolved' AND stamp>=?
+                   ORDER BY stamp DESC, name LIMIT 20 OFFSET ?""",
+                (self.scope, cutoff, offset),
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                """SELECT payload FROM operational_records WHERE scope=? AND kind='fill_active'
+                   ORDER BY stamp, name LIMIT 20 OFFSET ?""",
+                (self.scope, offset),
+            ).fetchall()
+        return dict(active=counts["active"], due=counts["due"], resolved=recovered,
+                    oldest_due=counts["earliest"] if counts["due"] else None,
+                    items=[json.loads(row[0]) for row in rows])
+
+    def due_recovery(self, now):
+        row = self.db.execute(
+            """SELECT name FROM operational_records WHERE scope=? AND kind='fill_active'
+               AND stamp<=? ORDER BY stamp, name LIMIT 1""",
+            (self.scope, now),
+        ).fetchone()
+        return row[0] if row else None
+
+    def prune_recoveries(self, cutoff):
+        self.db.execute(
+            "DELETE FROM operational_records WHERE scope=? AND kind='fill_resolved' AND stamp<?",
+            (self.scope, cutoff),
+        )
+
+
+def next_fill_order(store, scope, start, end, cursor):
+    """Keyset scan. Stable ties, account-bound, and no unfilled canceled orders."""
+    venue, environment, _ = scope.split(":", 2)
+    with store._open(readonly=True) as db:
+        row = db.execute(
+            """SELECT updated_ms, client_order_id FROM order_intents
+               WHERE account_key=? AND venue=? AND environment=?
+               AND updated_ms>=? AND updated_ms<=? AND (updated_ms,client_order_id)>(?,?)
+               AND state IN ('filled','partially_filled','canceled','ambiguous','unresolved',
+                             'submitting','submitted','accepted','live','expired','rejected')
+               AND (filled_sz>0 OR state IN ('filled','partially_filled','ambiguous','unresolved','submitting','submitted'))
+               ORDER BY updated_ms,client_order_id LIMIT 1""",
+            (scope, venue, environment, start, end, *cursor),
+        ).fetchone()
+    return [row["updated_ms"], row["client_order_id"]] if row else None
+
 
 def evidence(store, scope, start, end, version=None):
     """Half-open UTC windows. Signal truncation instead of presenting partial totals."""
@@ -154,13 +228,30 @@ def evidence(store, scope, start, end, version=None):
 
 def order_by_client_id(store, scope, client_order_id):
     with store._open(readonly=True) as db:
-        row = db.execute(
-            """SELECT client_order_id,venue_order_id,cycle_id,intent_id,strategy_version_id,inst_id,
-            side,planned_px,fill_px,requested_sz,filled_sz,fee_usdt,state,created_ms,updated_ms,intent_kind
-            FROM order_intents WHERE account_key=? AND client_order_id=? LIMIT 1""",
-            (scope, client_order_id),
-        ).fetchone()
-        return dict(row) if row else None
+        return read_order(db, scope, client_order_id)
+
+
+def read_order(db, scope, client_order_id):
+    parts = scope.split(":", 2)
+    if len(parts) != 3 or not all(parts):
+        return None
+    row = db.execute(
+        """SELECT venue,client_order_id,venue_order_id,cycle_id,intent_id,strategy_version_id,inst_id,
+        side,slippage_bps,planned_px,fill_px,requested_sz,filled_sz,fee_usdt,state,created_ms,updated_ms,intent_kind
+        FROM order_intents WHERE account_key=? AND client_order_id=? AND venue=? AND environment=? LIMIT 1""",
+        (scope, client_order_id, *parts[:2]),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def open_position_sides(store, env, symbols):
+    with store._open(readonly=True) as db:
+        rows = db.execute(
+            """SELECT DISTINCT pos_side FROM position_lifecycle
+               WHERE account_key=? AND venue=? AND environment=? AND inst_id IN (?, ?) AND state='open'""",
+            (env.identity, env.venue, env.mode, *symbols),
+        ).fetchall()
+    return sorted({str(row[0]).lower() for row in rows})
 
 
 def pending_orders(store, scope, cutoff):

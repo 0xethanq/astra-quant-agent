@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 from typing import Any, Mapping
 
 from astra_backend.exchanges.binance import BinanceAPIError
@@ -77,6 +78,8 @@ def fills(
     begin: Any = None,
     end: Any = None,
     limit: int = 100,
+    order_id: str | None = None,
+    after: str | None = None,
     env: OKXEnvironment | None = None,
 ) -> list[dict[str, Any]]:
     br = _br()
@@ -88,7 +91,8 @@ def fills(
         if not sym:
             continue
         try:
-            batch = adapter.fetch_user_trades(symbol=sym, limit=int(limit or 100), env=selected)
+            batch = adapter.fetch_user_trades(symbol=sym, limit=int(limit or 100), env=selected,
+                                              order_id=order_id, start_time=begin, end_time=end)
         except Exception as exc:
             if inst_id or "-1121" not in str(exc):
                 raise
@@ -97,11 +101,12 @@ def fills(
             out.append({
                 "instId": str(r.get("symbol") or sym),
                 "ordId": str(r.get("orderId") or ""),
-                "tradeId": str(r.get("id") or ""),
+                "tradeId": str(r["id"]) if r.get("id") is not None else "",
                 "side": str(r.get("side") or "").lower(),
                 "fillPx": str(r.get("price") or "0"),
-                "fillSz": br._fmt_num(abs(safe_float(r.get("qty"), 0.0))),
-                "fee": br._fmt_num(-abs(safe_float(r.get("commission"), 0.0))),
+                "fillSz": str(Decimal(str(r["qty"])).copy_abs()),
+                "fee": str(Decimal(str(r["commission"])).copy_negate()) if r.get("commission") is not None else None,
+                "feeCcy": r.get("commissionAsset"),
                 "ts": str(int(safe_float(r.get("time"), 0.0))),
                 "venue": "binance",
             })

@@ -95,7 +95,6 @@ def open_order_intent_trace(
     size: float,
 ) -> tuple[str, Any]:
     """Attach a deterministic client_order_id and write the initial submitting trace."""
-    venue_ctx["observed_order_type"] = ord_type
     cl_ord_id = str(
         venue_ctx.get("client_order_id")
         or make_client_order_id(
@@ -129,7 +128,7 @@ def open_order_intent_trace(
             protection_state="pending_fill",
         )
     except Exception as exc:
-        _logger.debug("Trace store unavailable when recording intent %s: %s", cl_ord_id, exc)
+        _logger.error("Entry blocked before submission: order trace unavailable (%s)", type(exc).__name__)
         trace_store = None
     return cl_ord_id, trace_store
 

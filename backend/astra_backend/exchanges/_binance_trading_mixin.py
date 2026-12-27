@@ -318,6 +318,7 @@ class _BinanceTradingMixin:
         *,
         symbol: str,
         limit: int = 100,
+        order_id: Optional[str] = None,
         start_time: Optional[int] = None,
         end_time: Optional[int] = None,
         env: Any | None = None,
@@ -326,6 +327,8 @@ class _BinanceTradingMixin:
             "symbol": self.native_symbol(symbol),
             "limit": min(max(1, int(limit)), 1000),
         }
+        if order_id:
+            params["orderId"] = order_id
         if start_time is not None:
             params["startTime"] = int(start_time)
         if end_time is not None:

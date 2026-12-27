@@ -747,3 +747,148 @@ def test_api_case_delete_and_order_fills_auth(admin, tmp_path):
             assert "api_key" not in m and "base_url" not in m
         assert c.delete(BASE + "/cases/c-del", headers=root).status_code == 200
         assert c.delete(BASE + "/cases/c-del", headers=root).status_code == 409
+
+
+def _execution_fixture(store, **updates):
+    fields = dict(
+        client_order_id="cl", cycle_id="c1", intent_id="i1", account_key=SCOPE,
+        venue=VENUE, environment="demo", inst_id="BTC-USDT-SWAP", side="buy",
+        order_type="limit", state="canceled", venue_order_id="42", requested_sz=5,
+        filled_sz=2, fill_px=101, fee_usdt="-0.03", created_ms=NOW - 10_000,
+    )
+    store.upsert_order_intent(**{**fields, **updates})
+    return dict(instId="BTC-USDT-SWAP", ordId="42", tradeId="t1", side="buy",
+                fillSz="2", fillPx="101", fee="-0.03", feeCcy="USDT", ts=str(NOW))
+
+
+def test_fill_checks_are_independent_and_preserve_canceled_fills(tmp_path):
+    store = TraceStore(tmp_path / "fills.db")
+    row = _execution_fixture(store)
+
+    def check(*rows):
+        return reports.reconcile_exchange_fills(SCOPE, "cl", store=store, fetch_fills=lambda _: list(rows))
+
+    result = check(row, row)
+    assert result["status"] == "equal"
+    assert result["duplicates"] == 1 and len(result["details"]) == 1
+    assert result["details"][0]["at"] == NOW
+    assert result["checks"]["fee"]["delta"] == "0"
+    assert check()["status"] == "unknown"
+    assert check(dict(row, feeCcy="BTC"))["status"] == "unknown"
+    assert check(dict(row, fee=None))["status"] == "unknown"
+    assert check(dict(row, feeCcy=""))["status"] == "unknown"
+    changed = check(dict(row, fillPx="100.999", fee="-0.031"))
+    assert changed["matches"] and changed["status"] == "different"
+    assert changed["checks"]["average"]["delta"] == "-0.001"
+    assert changed["checks"]["fee"]["delta"] == "-0.001"
+    assert check(dict(row, fillSz="2.000000000000000001"))["checks"]["quantity"]["delta"] == "0.000000000000000001"
+    mixed = check(dict(row, fillSz="1"), dict(row, tradeId="t2", fillSz="1", feeCcy="BTC", fee="0.00001"))
+    assert mixed["fees"] == "0.00001 BTC / -0.03 USDT" and mixed["status"] == "unknown"
+    for invalid in (dict(side="sell"), dict(clOrdId="another"), dict(fillSz="NaN"), dict(fee="1e99999")):
+        with pytest.raises(ValueError, match="fill_conflict|invalid_fill_data"):
+            check(dict(row, **invalid))
+    assert check(dict(row, instId="BTC-USD-SWAP"))["count"] == 0
+
+    def changing(_):
+        store.update_order_intent_state("cl", filled_sz=3)
+        return [row]
+
+    with pytest.raises(ValueError, match="order_changed"):
+        reports.reconcile_exchange_fills(SCOPE, "cl", store=store, fetch_fills=changing)
+
+
+def test_fill_api_replays_pages_without_mutation_and_scopes_positions(admin, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from scripts import okx_rest, okx_runtime
+
+    store = TraceStore(tmp_path / "orders.db")
+    row = _execution_fixture(store)
+    client = admin.client
+    headers = admin.login("admin", "InitialAdmin123456")
+    env = SimpleNamespace(identity=SCOPE, venue=VENUE, mode="demo")
+    monkeypatch.setattr(okx_runtime, "current_environment", lambda: env)
+    monkeypatch.setattr(reports, "get_trace_store", lambda: store)
+    monkeypatch.setattr(reports, "now_ms", lambda: NOW)
+    store.open_or_resolve_position(account_key=SCOPE, venue=VENUE, environment="demo", inst_id=row["instId"],
+                                   pos_side="long", open_ts_ms=NOW, open_px=101, initial_sz=2)
+    store.open_or_resolve_position(account_key="other", venue=VENUE, environment="demo", inst_id=row["instId"],
+                                   pos_side="short", open_ts_ms=NOW, open_px=101, initial_sz=2)
+    url = BASE + "/orders/cl/fills"
+    first = [dict(row, billId=str(i + 1)) for i in range(100)]
+    with patch.object(okx_rest, "fills", side_effect=[first, [row]]) as fills, \
+            patch.object(okx_rest, "positions", return_value=[dict(instId=row["instId"], posSide="net", pos="-1")]):
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["status"] == "equal" and data["count"] == 1
+        assert data["position"] == {"status": "different", "current": {"short": "1"}, "local": ["long"]}
+        assert fills.call_args.kwargs["env"] is env and fills.call_args.kwargs["order_id"] == "42"
+        if VENUE != "binance":
+            assert fills.call_args.kwargs["after"] == "100"
+            assert data["duplicates"] == 100
+        assert SCOPE not in response.text
+    with patch.object(okx_rest, "fills", return_value=[row]), patch.object(okx_rest, "positions", side_effect=TimeoutError):
+        data = client.get(url, headers=headers).json()
+        assert data["position"] is None and data["quantity"] == "2"
+    with patch.object(okx_rest, "fills", side_effect=TimeoutError("sensitive-address")):
+        response = client.get(url, headers=headers)
+        assert response.status_code == 409 and "sensitive-address" not in response.text
+    with patch.object(okx_rest, "fills") as fills:
+        env.identity = f"{VENUE}:demo:another"
+        assert client.get(url, headers=headers).status_code == 409
+        fills.assert_not_called()
+    snapshot = store.find_order_executions(account_key=SCOPE, venue=VENUE, environment="demo", client_order_ids=["cl"])
+    assert len(snapshot) == 1 and snapshot[0]["state"] == "canceled" and snapshot[0]["filled_sz"] == 2
+
+
+def test_bounded_fill_pages_never_report_truncated_data_as_equal(tmp_path):
+    from types import SimpleNamespace
+    from astra_backend.insights.fills import _pages, compare_fills
+    from astra_backend.insights.repository import order_by_client_id
+
+    store = TraceStore(tmp_path / "trace.db")
+    row = _execution_fixture(store)
+    order = order_by_client_id(store, SCOPE, "cl")
+    for venue, page_size in (("binance", 1000), ("gate", 100), ("okx", 100)):
+        calls = []
+
+        def fills(**kwargs):
+            calls.append(kwargs)
+            return [dict(row, billId="42")] * kwargs["limit"]
+
+        rows, complete = _pages(SimpleNamespace(fills=fills), SimpleNamespace(venue=venue), order, NOW)
+        assert not complete and len(calls) <= 6 and len(rows) >= page_size
+        result = compare_fills(order, rows, complete)
+        assert result["status"] == "unknown" and not result["matches"]
+        assert result["count"] == 1 and result["checks"]["quantity"]["delta"] is None
+
+
+def test_timeout_fill_lookup_verifies_client_order_identity_without_writing(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from scripts import okx_rest, okx_runtime
+    from astra_backend.insights.repository import order_by_client_id
+
+    store = TraceStore(tmp_path / "timeout.db")
+    row = _execution_fixture(store, venue_order_id=None, state="ambiguous")
+    env = SimpleNamespace(identity=SCOPE, venue=VENUE, mode="demo")
+    monkeypatch.setattr(okx_runtime, "current_environment", lambda: env)
+    monkeypatch.setattr(reports, "now_ms", lambda: NOW)
+    detail = dict(instId=row["instId"], clOrdId="cl", side="buy", ordId="42")
+    before = order_by_client_id(store, SCOPE, "cl")
+    with patch.object(okx_rest, "order_details", return_value=detail) as lookup, \
+            patch.object(okx_rest, "fills", return_value=[row]) as fills, \
+            patch.object(okx_rest, "positions", return_value=[]):
+        result = reports.reconcile_exchange_fills(SCOPE, "cl", store=store)
+        lookup.assert_called_once_with(row["instId"], cl_ord_id="cl", env=env)
+        assert fills.call_args.kwargs["order_id"] == "42"
+        assert result["exchange_id"] == "42" and result["quantity"] == "2" and result["status"] == "unknown"
+        fills.reset_mock()
+        for bad in (dict(clOrdId="other"), dict(side="sell"), dict(instId="ETH-USDT-SWAP")):
+            lookup.return_value = dict(detail, **bad)
+            with pytest.raises(ValueError, match="fill_conflict"):
+                reports.reconcile_exchange_fills(SCOPE, "cl", store=store)
+        lookup.return_value = None
+        with pytest.raises(ValueError, match="missing_order_id"):
+            reports.reconcile_exchange_fills(SCOPE, "cl", store=store)
+        fills.assert_not_called()
+    assert order_by_client_id(store, SCOPE, "cl") == before

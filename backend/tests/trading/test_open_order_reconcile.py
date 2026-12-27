@@ -214,6 +214,112 @@ class ReconcileOpenOrdersTests(_EnvFreezeMixin, unittest.TestCase):
         self.assertIn("instType=SWAP", router.calls[0][1])
 
 
+    def test_unreadable_trace_or_account_never_cancels(self):
+        order = {"instId": "BTC-USDT-SWAP", "side": "buy", "ordId": "101"}
+        for target in ("astra_backend.trace_store.get_trace_store", "scripts.okx_runtime.current_environment"):
+            with self.subTest(target=target), patch(target, side_effect=OSError("unavailable")), \
+                    patch.object(okx_rest, "cancel_order") as cancel:
+                self.assertEqual(trader.reconcile_pending_orders(trackers={}, pending=[order]), (False, set()))
+                cancel.assert_not_called()
+
+    def test_trace_conflict_or_write_failure_defers_all_cancellations_until_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "trace.db"
+            store = TraceStore(db)
+            scope = dict(account_key=current_environment().identity, venue="okx", environment="demo")
+            store.upsert_order_intent(
+                **scope, client_order_id="cid", intent_id="intent", cycle_id="cycle",
+                inst_id="BTC-USDT-SWAP", side="buy", order_type="limit", state="ambiguous",
+                venue_order_id="101", requested_sz=4,
+            )
+            orphan = {"instId": "ETH-USDT-SWAP", "side": "buy", "ordId": "orphan"}
+            partial = {"instId": "BTC-USDT-SWAP", "side": "buy", "ordId": "101", "clOrdId": "cid",
+                       "state": "partially_filled", "accFillSz": "2", "avgPx": "101"}
+            with patch("astra_backend.trace_store.get_trace_store", return_value=store), \
+                    patch.object(okx_rest, "cancel_order") as cancel:
+                ok, _ = trader.reconcile_pending_orders(trackers={}, pending=[orphan, {**partial, "ordId": "999"}])
+                self.assertFalse(ok)
+                with patch.object(store, "apply_order_execution", side_effect=OSError("disk full")):
+                    ok, _ = trader.reconcile_pending_orders(trackers={}, pending=[orphan, partial])
+                    self.assertFalse(ok)
+                with patch.object(store, "apply_order_execution", return_value=False), \
+                        patch.object(okx_rest, "orders_history", return_value=[]), \
+                        patch.object(okx_rest, "order_details", return_value=None):
+                    ok, _ = trader.reconcile_pending_orders(trackers={}, pending=[orphan])
+                    self.assertFalse(ok)
+                cancel.assert_not_called()
+            restarted = TraceStore(db)
+            with patch("astra_backend.trace_store.get_trace_store", return_value=restarted), \
+                    patch.object(okx_rest, "cancel_order") as cancel:
+                self.assertEqual(trader.reconcile_pending_orders(trackers={}, pending=[orphan, partial]),
+                                 (True, {"101"}))
+                cancel.assert_called_once_with("ETH-USDT-SWAP", "orphan")
+            row, = restarted.find_order_executions(**scope, client_order_ids=["cid"])
+            self.assertEqual((row["state"], row["filled_sz"]), ("partially_filled", 2))
+
+    def test_exact_lookup_rescues_pending_order_without_client_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = TraceStore(Path(tmp) / "trace.db")
+            scope = dict(account_key=current_environment().identity, venue="okx", environment="demo")
+            store.upsert_order_intent(
+                **scope, client_order_id="cid", intent_id="intent", cycle_id="cycle",
+                inst_id="BTC-USDT-SWAP", side="buy", order_type="limit", state="ambiguous",
+            )
+            pending = {"instId": "BTC-USDT-SWAP", "side": "buy", "ordId": "301", "state": "live"}
+            with patch("astra_backend.trace_store.get_trace_store", return_value=store):
+                ok, kept, _, router = self._run({
+                    ("GET", PENDING_PATH): [pending],
+                    ("GET", "/api/v5/trade/orders-history"): [],
+                    ("GET", "/api/v5/trade/order?instId=BTC-USDT-SWAP&clOrdId=cid"): [{**pending, "clOrdId": "cid"}],
+                })
+            self.assertTrue(ok)
+            self.assertEqual(kept, {"301"})
+            self.assertTrue(all(method == "GET" for method, _ in router.calls))
+            row, = store.find_order_executions(**scope, client_order_ids=["cid"])
+            self.assertEqual((row["venue_order_id"], row["state"]), ("301", "live"))
+
+    def test_submitted_close_recovers_once_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "trace.db"
+            scope = dict(account_key=current_environment().identity, venue="okx", environment="demo")
+            TraceStore(db).upsert_order_intent(
+                **scope, client_order_id="close1", intent_id="close", cycle_id="cycle",
+                inst_id="BTC-USDT-SWAP", side="sell", order_type="market_close", intent_kind="close",
+                state="submitted", requested_sz=3,
+            )
+            restarted = TraceStore(db)
+            filled = {"instId": "BTC-USDT-SWAP", "ordId": "501", "clOrdId": "close1",
+                      "side": "sell", "state": "filled", "accFillSz": "3", "avgPx": "101"}
+            with patch("astra_backend.trace_store.get_trace_store", return_value=restarted):
+                ok, _, _, router = self._run({
+                    ("GET", PENDING_PATH): [],
+                    ("GET", "/api/v5/trade/orders-history"): [],
+                    ("GET", "/api/v5/trade/order?instId=BTC-USDT-SWAP&clOrdId=close1"): [filled],
+                })
+                self.assertTrue(ok)
+                self.assertTrue(all(method == "GET" for method, _ in router.calls))
+                ok, _, _, second = self._run({("GET", PENDING_PATH): []})
+                self.assertTrue(ok)
+                self.assertEqual(len(second.calls), 1)
+            row, = restarted.find_order_executions(**scope, client_order_ids=["close1"])
+            self.assertEqual((row["state"], row["venue_order_id"], row["filled_sz"]), ("filled", "501", 3))
+
+    def test_late_cleanup_preserves_pending_slots_when_reconciliation_failed(self):
+        from scripts.trader.cycle_orchestrator import cancel_pending_limits_stage
+
+        cancel = MagicMock()
+        load = MagicMock(side_effect=OSError("unreadable"))
+        for blocked in (True, False):
+            result = cancel_pending_limits_stage(
+                entries_blocked=blocked, pending_inst_ids={"BTC-USDT-SWAP"}, all_factors=[{}],
+                executed_actions=[], reserved_slot_count=2, reserved_long_count=1, reserved_short_count=1,
+                okx_rest=okx_rest, account=current_environment().identity, load_intents_fn=load,
+                cancel_fn=cancel, order_pos_side_fn=MagicMock(),
+            )
+            self.assertEqual(result, ([], {"BTC-USDT-SWAP"}, 2, 1, 1))
+        load.assert_called_once()
+        cancel.assert_not_called()
+
     def test_missing_orders_use_exchange_evidence_and_keep_partial_fill_after_cancel(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             store = TraceStore(Path(tmp) / "trace.db")

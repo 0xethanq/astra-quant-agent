@@ -183,6 +183,18 @@ jobs:
           unset ASTRA_IMAGE
           bash backend/deploy/docker-release.sh rollback --compatible
           test "$(docker compose exec -T backend cat /app/.astra-revision)" = "$previous"
+          # A stale image tag must fail before either service is recreated or stopped.
+          running=$(docker compose ps -q backend gateway | sort)
+          (
+            cp .env .astra-deploy/pinned.env
+            trap 'mv .astra-deploy/pinned.env .env' EXIT
+            sed -i 's/^ASTRA_IMAGE=.*/ASTRA_IMAGE=astra-quant:ci/' .env
+            if bash backend/deploy/docker-release.sh restart 2> .astra-deploy/restart.err; then
+              exit 1
+            fi
+            grep -Fxq 'Image revision mismatch' .astra-deploy/restart.err
+          )
+          test "$(docker compose ps -q backend gateway | sort)" = "$running"
           bash backend/deploy/docker-release.sh restart
           test "$(docker compose exec -T gateway cat /app/.astra-revision)" = "$previous"
           tar -tf .astra-deploy/*.tar | grep -x 'config/.env'

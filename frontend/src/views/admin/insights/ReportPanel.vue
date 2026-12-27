@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { compareFills } from './fills'
+import { compareLocalFills, type FillReport } from './fills'
 import { ref } from 'vue'
+import RecoveryCenter from './RecoveryCenter.vue'
 import { useInsights } from './useInsights'
 import { fmtDateTime } from '../../../utils/format'
 import { useTimezone } from '../../../composables/useTimezone'
@@ -9,28 +10,33 @@ const { auth, call, loading, label, error } = useInsights()
 const { activeTz } = useTimezone()
 const stamp = (ms: number) => ms ? fmtDateTime(ms, activeTz.value) : '—'
 const data = ref<any>()
-const fill = ref<{id:string, result?: ReturnType<typeof compareFills> | {count:number, average:string|null, quantity:string, fees:string, duplicates:number, matches:boolean}}>()
+const center = ref<InstanceType<typeof RecoveryCenter>>()
+const fill = ref<{id:string, result?:FillReport}>()
+const fields = ['quantity','average','fee'] as const
+let request = 0
 const fillLoadingId = ref('')
 async function inspect(event:Event, order:any) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
-  const current = data.value
+  const seq = ++request
+  fill.value = undefined
   try {
     if (file.size > 1048576) throw Error('limit')
-    const result = compareFills(JSON.parse(await file.text()), order)
-    if (current === data.value) fill.value = {id:order.id,result}
+    const result = compareLocalFills(JSON.parse(await file.text()), order)
+    if (seq === request) fill.value = {id:order.id,result}
   } catch {
-    if (current === data.value) fill.value = {id:order.id}
+    if (seq === request) fill.value = {id:order.id}
   }
 }
 async function fetchVenueFills(order:any) {
-  const current = data.value
+  const seq = ++request
+  fill.value = undefined
   fillLoadingId.value = order.id
   try {
-    const res = await call('orders/' + encodeURIComponent(order.id) + '/fills')
-    if (current === data.value && res) {
+    const res = await call<FillReport>('orders/' + encodeURIComponent(order.id) + '/fills')
+    if (seq === request && res) {
       fill.value = { id: order.id, result: res }
     }
   } finally {
@@ -44,6 +50,7 @@ const issues = ref(false)
 const link = (id: string) => ({ path: '/admin/logs/decisions', query: { cycle_id: id } })
 async function load(page = 0) {
   if (!Number.isInteger(hours.value) || hours.value < 1 || hours.value > 744) return
+  request++
   offset.value = page
   const q = new URLSearchParams({ hours: String(hours.value), issues_only: String(issues.value), offset: String(page) })
   if (activation.value) q.set('activation', String(activation.value))
@@ -65,6 +72,7 @@ function opened(event: Event) {
 </script>
 
 <template>
+  <RecoveryCenter v-if="mode==='orders' && auth.isAuthenticated" ref="center" />
   <details class="card p-4 mb-3 text-sm" @toggle.self="opened">
     <summary class="cursor-pointer font-semibold">{{ label(mode) }}</summary>
     <div class="grid gap-3 mt-3 min-w-0">
@@ -83,7 +91,7 @@ function opened(event: Event) {
         <button type="button" class="btn btn-sm btn-ghost" :disabled="loading || hours < 1 || hours > 744" @click="load()">{{ label('refresh') }}</button>
       </div>
       <p v-if="error" role="alert">{{ error }}</p>
-      <p v-if="loading" role="status">{{ label('loading') }}</p>
+      <p v-if="loading && !fillLoadingId" role="status">{{ label('loading') }}</p>
       <template v-else-if="data">
         <p class="text-xs text-[var(--ink-2)]">{{ label('scope') }} {{ data.environment }} · {{ stamp(data.metrics.start) }} — {{ stamp(data.metrics.end) }}</p>
         <div class="flex flex-wrap gap-2">
@@ -131,16 +139,58 @@ function opened(event: Event) {
             <p>{{ label('price') }} {{ o.planned ?? '—' }} → {{ o.filled ?? '—' }} · {{ label('size') }} {{ o.quantity ?? '—' }}/{{ o.requested ?? '—' }} · {{ label('slip') }} {{ o.adverse_bps ?? '—' }} bp</p>
             <p>{{ label('fee') }} {{ o.fee ?? '—' }} · {{ label('funding') }} {{ o.funding ?? '—' }} · {{ label('net') }} {{ o.net ?? '—' }}</p>
             <span v-for="issue in o.issues" :key="issue" class="badge badge-warn mr-1">{{ label(issue) }}</span>
-            <details v-if="o.exchange_id">
+            <details>
               <summary class="cursor-pointer">{{ label('fills') }}</summary>
               <div class="flex flex-wrap items-center gap-2 my-2">
-                <button type="button" class="btn btn-sm btn-ghost" :disabled="fillLoadingId===o.id" @click="fetchVenueFills(o)">{{ label('fetchFills') }}</button>
+                <button type="button" class="btn btn-sm btn-ghost" :disabled="fillLoadingId===o.id" @click="fetchVenueFills(o)">{{ label(fillLoadingId===o.id ? 'loading' : 'fetchFills') }}</button>
+                <button v-if="auth.isSuperadmin" type="button" class="btn btn-sm btn-ghost" :disabled="loading || center?.busy" @click="center?.review(o.id)">{{ label('reviewTrack') }}</button>
               </div>
-              <p class="text-xs my-2">{{ label('fillFormat') }}</p>
-              <input type="file" accept=".json" :aria-label="label('fills')" class="max-w-full" @change="inspect($event,o)" />
-              <template v-if="fill?.id===o.id">
-                <p v-if="fill?.result && fill.result.count === 0">{{ label('noExchangeFills') }}</p>
-                <p v-else-if="fill?.result">{{ label('average') }} {{ fill.result.average ?? '—' }} · {{ label('size') }} {{ fill.result.quantity }} · {{ label('fee') }} {{ fill.result.fees || '—' }} · {{ label('duplicates') }} {{ fill.result.duplicates }} · {{ label(fill.result.matches?'matched':'mismatch') }}</p>
+              <p v-if="o.exchange_id" class="text-xs my-2">{{ label('fillFormat') }}</p>
+              <input v-if="o.exchange_id" type="file" accept=".json" :aria-label="label('fills')" class="max-w-full" @change="inspect($event,o)" />
+              <template v-if="fill && fill.id===o.id">
+                <section v-if="fill.result" class="mt-3 space-y-2" aria-live="polite">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <strong class="badge" :class="{'badge-warn':fill.result.status!=='equal'}">{{ label('fill_'+fill.result.status) }}</strong>
+                    <span>{{ label('fillCount') }} {{ fill.result.count }} · {{ label('duplicates') }} {{ fill.result.duplicates }}</span>
+                    <span class="text-xs">{{ fill.result.checked_ms ? stamp(fill.result.checked_ms) : label('localFile') }}</span>
+                  </div>
+                  <p v-if="!o.exchange_id && fill.result.exchange_id">{{ label('recoveredId') }} {{ fill.result.exchange_id }}</p>
+                  <p v-if="!fill.result.complete" class="badge badge-warn">{{ label('fillLimited') }}</p>
+                  <p v-if="fill.result.pending">{{ label('fillPending') }}</p>
+                  <p v-if="fill.result.inconsistent_size">{{ label('fillSizeConflict') }}</p>
+                  <p v-if="!fill.result.count">{{ label('noExchangeFills') }}</p>
+                  <div class="grid grid-cols-4 gap-2 text-xs">
+                    <span>{{ label('fillCheck') }}</span><span>{{ label('fillLedger') }}</span>
+                    <span>{{ label(fill.result.checked_ms ? 'fillVenue' : 'localFile') }}</span><span>{{ label('fillDelta') }}</span>
+                    <template v-for="key in fields" :key="key">
+                      <span>{{ label(key==='quantity'?'size':key) }}{{ key==='fee'?' (USDT)':'' }}</span>
+                      <span class="mono">{{ fill.result.checks[key].local ?? '—' }}</span>
+                      <span class="mono">{{ fill.result.checks[key].actual ?? '—' }}</span>
+                      <span :class="{'badge-warn':fill.result.checks[key].status!=='equal'}">{{ fill.result.checks[key].delta ?? label('fill_unknown') }}</span>
+                    </template>
+                  </div>
+                  <p>{{ label('fee') }} {{ fill.result.fees || '—' }}</p>
+                  <p v-if="fill.result.checks.fee.status==='unknown'" class="text-xs">{{ label('fillFeeNote') }}</p>
+                  <div v-if="fill.result.position" class="text-xs">
+                    {{ label('positionCheck') }} · {{ label('fill_'+fill.result.position.status) }}
+                    <p>{{ label('fillLedger') }} {{ fill.result.position.local.join(' / ') || label('flatPosition') }}
+                      · {{ label('fillVenue') }}
+                      <span v-for="(qty,side) in fill.result.position.current" :key="side">{{ side }} {{ qty }} </span>
+                      <span v-if="!Object.keys(fill.result.position.current).length">{{ label('flatPosition') }}</span>
+                    </p>
+                  </div>
+                  <p v-else-if="fill.result.checked_ms">{{ label('positionUnavailable') }}</p>
+                  <details v-if="fill.result.count">
+                    <summary class="cursor-pointer">{{ label('fillTrades') }} ({{ fill.result.count }})</summary>
+                    <ul class="max-h-72 overflow-auto divide-y text-xs">
+                      <li v-for="trade in fill.result.details" :key="trade.id" class="py-2">
+                        <p class="mono">{{ trade.id }} <span v-if="trade.at">· {{ stamp(trade.at) }}</span></p>
+                        {{ trade.size }} × {{ trade.price }} · {{ label('fee') }} {{ trade.fee ?? '—' }} {{ trade.currency || '—' }}
+                        <span v-if="trade.points && trade.points!=='0'"> + {{ trade.points }} POINT</span>
+                      </li>
+                    </ul>
+                  </details>
+                </section>
                 <p v-else role="alert">{{ label('badFile') }}</p>
               </template>
             </details>

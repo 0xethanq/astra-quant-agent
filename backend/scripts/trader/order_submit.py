@@ -373,6 +373,10 @@ def submit_protected_limit_order(
             inst_id=inst_id, side=side, pos_side=pos_side, ord_type=ord_type,
             effective_px=effective_px, size=gate_or_err["size"],
         )
+        if trace_store is None:
+            # A retry may share an existing reservation. Leave it for verified reconciliation.
+            return False, "订单意图写入失败，未提交开仓请求"
+        venue_ctx["observed_order_type"] = ord_type
 
     sub_ok, rows_or_err = submit_order_with_recovery(
         inst_id=inst_id, side=side, pos_side=pos_side, size=gate_or_err["size"],

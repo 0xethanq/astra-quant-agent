@@ -32,15 +32,37 @@ if sys.argv[1] != "restart" and not settings.trading_paused:
     done
     trap - ERR
 }
+verify_compose() {
+    compose "$@" config --format json | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+if set(services) != {"backend", "gateway"} or any(s["image"] != sys.argv[1] for s in services.values()):
+    sys.exit("Expected a standard deployment with matching images")
+from pathlib import Path
+for service in services.values():
+    if service["environment"].get("ASTRA_EDITION") != sys.argv[2]:
+        sys.exit("Target edition changed")
+    mounts = {v["target"]: v.get("source") for v in service["volumes"]}
+    if mounts.get("/run/astra/env.seed") != str(Path.cwd() / "backend/.env"):
+        sys.exit("Target configuration seed changed")
+    for part in ("config", "data", "logs", "backups"):
+        if mounts.get("/app/backend/" + part) != str(Path.cwd() / "backend" / part):
+            sys.exit("Target storage mount changed")
+' "$image" "$edition"
+}
 action=${1:-}
 case "$action" in
     restart)
         revision=$(cat "$state/current")
         edition=$(sed -n 's/^ASTRA_EDITION=//p' .env)
         [[ "$revision" =~ ^[a-f0-9]{40}$ ]] || die "Invalid deployment record"
-        grep -Fq "COMPOSE_FILE=.astra-release-$revision.yml" .env || die "Restore the pinned root .env first"
-        start_pair
-        exit ;;
+        image=$(sed -n 's/^ASTRA_IMAGE=//p' .env)
+        file=".astra-release-$revision.yml"
+        [[ -n "$image" && -n "$edition" && -f "$file" && ! -L "$file" ]] || die "Missing pinned release settings"
+        pinned=$(sed -n 's/^COMPOSE_FILE=//p' .env)
+        [[ "$pinned" == "$file" || "$pinned" == "$file:docker-compose.override.yml" ]] || die "Restore the pinned root .env first"
+        export COMPOSE_FILE="$pinned"
+        ;;
     switch)
         target=$(realpath "${2:?release checkout required}")
         edition=${3:?edition required}
@@ -58,8 +80,13 @@ case "$action" in
         read -r revision edition image file < "$state/previous" ;;
     *) die "Use switch TARGET EDITION VERSION SHA, rollback --compatible, or restart" ;;
 esac
-[[ $(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image") == "$revision" ]] || die "Image revision mismatch"
-[[ $(docker image inspect -f '{{index .Config.Labels "org.astraquant.edition"}}' "$image") == "$edition" ]] || die "Image edition mismatch"
+[[ $(timeout 30 docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image") == "$revision" ]] || die "Image revision mismatch"
+[[ $(timeout 30 docker image inspect -f '{{index .Config.Labels "org.astraquant.edition"}}' "$image") == "$edition" ]] || die "Image edition mismatch"
+if [[ "$action" == restart ]]; then
+    verify_compose
+    start_pair
+    exit
+fi
 old=$(compose ps -aq backend)
 worker=$(compose ps -aq gateway)
 docker inspect "$old" "${worker:-$old}" | python3 -c '
@@ -97,18 +124,7 @@ else
     : > "$state/next"
 fi
 printf '\n# AstraQuant release\nCOMPOSE_FILE=%s%s\nASTRA_IMAGE=%s\nASTRA_EDITION=%s\n# End AstraQuant release\n' "$file" "$override" "$image" "$edition" >> "$state/next"
-compose --env-file "$state/next" config --format json | python3 -c '
-import json, sys
-services = json.load(sys.stdin)["services"]
-if set(services) != {"backend", "gateway"} or any(s["image"] != sys.argv[1] for s in services.values()):
-    sys.exit("Expected a standard deployment with matching images")
-from pathlib import Path
-for service in services.values():
-    mounts = {v["target"]: v.get("source") for v in service["volumes"]}
-    for part in ("config", "data", "logs", "backups"):
-        if mounts.get("/app/backend/" + part) != str(Path.cwd() / "backend" / part):
-            sys.exit("Target storage mount changed")
-' "$image"
+verify_compose --env-file "$state/next"
 timeout 60 docker run --rm --network none --volumes-from "$old:ro" --entrypoint python3 "$image" -c '
 from pathlib import Path
 import sys
