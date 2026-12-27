@@ -1,9 +1,11 @@
 /** 陌生人的第一公里（2026-09）：读不到账户数据时才出现的首启引导 */
 export const zhDashFirstRun = {
   public: {
-    intro: 'AstraQuant 自托管量化终端 · OKX / Gate / Binance · 公开只读',
-    deploy: '自行部署指南',
-    docs: '文档',
+    rebateBadge: '20% 返佣',
+    intro: '交易所官方返佣通道 · OKX / Binance / Gate 20% · Bitget 15% 手续费自动返现，支持老用户绑定',
+    introVenue: '{venue} 官方返佣通道 · 注册或绑定享 20% 永久手续费自动返现',
+    rebateCta: '领取返佣',
+    rebateGuide: '返佣攻略',
     share: '复制链接',
     copied: '链接已复制',
     manual: '已选中链接，请手动复制。',

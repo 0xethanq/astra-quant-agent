@@ -1,9 +1,11 @@
 /** First-mile onboarding (2026-09): shown only while account data is unreadable */
 export const enDashFirstRun = {
   public: {
-    intro: 'AstraQuant · Self-hosted trading dashboard · OKX / Gate / Binance · Read-only',
-    deploy: 'Deploy your own',
-    docs: 'Docs',
+    rebateBadge: '20% Rebate',
+    intro: 'Official Exchange Rebates · OKX / Binance / Gate 20% · Bitget 15% lifetime fee cashback',
+    introVenue: 'Official {venue} Rebate Channel · Register or bind for 20% lifetime fee cashback',
+    rebateCta: 'Claim Rebate',
+    rebateGuide: 'Rebate Guide',
     share: 'Copy link',
     copied: 'Link copied',
     manual: 'Link selected. Copy it manually.',
