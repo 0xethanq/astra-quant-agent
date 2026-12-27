@@ -153,6 +153,8 @@ LEGACY_ALLOWED: "dict[str, str]" = {
     "tests/audit/test_directory_docs_current.py":
         "子包判据的注释在记录一个历史洞：旧包名 `r20_backend` 含数字，正则 `[a-z_]+` "
         "匹配不到，所以那个误判直到改名成 `astra_backend` 才暴露。",
+    "deploy/docker-start.sh":
+        "宿主机启动前须调用 migrate_r20_to_astra.py --check，避免在未迁移的旧数据上构建和启动容器。",
     "deploy/docker-entrypoint.sh":
         "启动前置检查的注释必须写明被检查的是什么（改名前的运行态数据），"
         "否则下一个人看到这段 fail-closed 会不知道它在防哪一类事故。",
@@ -309,6 +311,13 @@ class LegacyNamespaceIsContainedTest(unittest.TestCase):
             + "\n  ".join(undeclared)
             + "\n（若确属必须保留的历史兼容，请连同理由加进 LEGACY_ALLOWED；"
             "否则请把它改成 astra。）")
+
+    def test_docker_launcher_only_references_legacy_migration_check(self):
+        launcher = _read("deploy/docker-start.sh")
+        self.assertEqual(
+            [line.strip() for line in launcher.splitlines() if "r20" in line.lower()],
+            ['python3 "$ROOT_DIR/scripts/migrate_r20_to_astra.py" --check'],
+        )
 
     def test_the_rename_actually_happened(self):
         """正向断言：改名的主力成果必须还在（防止有人"回滚"了改名）。"""
