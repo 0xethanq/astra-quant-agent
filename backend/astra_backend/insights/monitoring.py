@@ -264,5 +264,16 @@ def start_worker(root):
                     "operations_tick_failed", extra={"reason": type(exc).__name__}
                 )
 
+    def review_fills():
+        from . import recovery
+
+        while not stop.wait(30):
+            try:
+                recovery.run(Records(account_key()), automatic=True)
+            except Exception as exc:
+                log.warning("fill_review_tick_failed", extra={"reason": type(exc).__name__})
+
+    # Slow venue requests must not delay the incident outbox or the trading loop.
+    threading.Thread(target=review_fills, daemon=True, name="fill-review").start()
     threading.Thread(target=run, daemon=True, name="operations-monitor").start()
     return stop

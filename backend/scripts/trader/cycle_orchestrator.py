@@ -229,6 +229,7 @@ def apply_refreshed_account_state(
 
 def cancel_pending_limits_stage(
     *,
+    entries_blocked: bool,
     pending_inst_ids: Any,
     all_factors: Any,
     executed_actions: List[str],
@@ -243,14 +244,14 @@ def cancel_pending_limits_stage(
 ) -> Tuple[List[Dict[str, Any]], Any, int, int, int]:
     """Cancel expired/drifted pending limit orders and update reserved slot counts."""
     cancelled_limits: List[Dict[str, Any]] = []
-    if not (pending_inst_ids and any(isinstance(x, dict) for x in (all_factors or []))):
+    if entries_blocked or not (pending_inst_ids and any(isinstance(x, dict) for x in (all_factors or []))):
         return cancelled_limits, pending_inst_ids, reserved_slot_count, reserved_long_count, reserved_short_count
 
     try:
         open_intents = load_intents_fn()
     except Exception as exc:
         _out_log.warning("[限价单生命周期] 读取箱体入场意图失败: %s", exc)
-        open_intents = []
+        return cancelled_limits, pending_inst_ids, reserved_slot_count, reserved_long_count, reserved_short_count
 
     cancelled_limits = cancel_fn(
         all_factors=all_factors,

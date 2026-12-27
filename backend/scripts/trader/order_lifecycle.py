@@ -58,7 +58,7 @@ def _same_venue_order(order, intent, client_id, *, direct_lookup=False):
 
 
 def _reconcile_missing_orders(known, matched, trace_store, okx_rest, kept, *, now_ms):
-    """Check a bounded, rotating batch using recent history and exact order queries."""
+    """Return verified (instrument, order ID) pairs, or None if the ledger merge failed."""
     missing = sorted(
         (
             (cid, row)
@@ -81,13 +81,15 @@ def _reconcile_missing_orders(known, matched, trace_store, okx_rest, kept, *, no
     details_fn = getattr(okx_rest, "order_details", None)
     client_lookup = callable(details_fn) and _accepts_kwarg(details_fn, "cl_ord_id")
     histories = {}
+    verified_orders = set()
     unresolved = 0
     for cid, intent in missing[:MAX_MISSING_ORDER_CHECKS_PER_CYCLE]:
         inst_id = intent["inst_id"]
         if inst_id not in histories and callable(history_fn):
             try:
                 histories[inst_id] = history_fn(inst_id=inst_id, limit=100) or []
-            except Exception:
+            except Exception as exc:
+                _logger.warning("Order history unavailable for %s: %s", inst_id, type(exc).__name__)
                 histories[inst_id] = []
         order = {}
         fields = {}
@@ -111,15 +113,22 @@ def _reconcile_missing_orders(known, matched, trace_store, okx_rest, kept, *, no
             if fields:
                 order_id = str(order.get("ordId") or order.get("orderId"))
                 merged = trace_store.apply_order_execution(cid, venue_order_id=order_id, checked_ms=now_ms, **fields)
-                if merged and fields["state"] in OPEN_STATES:
-                    kept.add(order_id)
+                if merged:
+                    verified_orders.add((inst_id, order_id))
+                    if fields["state"] in OPEN_STATES:
+                        kept.add(order_id)
             else:
-                trace_store.apply_order_execution(cid, state="unresolved", checked_ms=now_ms)
+                merged = trace_store.apply_order_execution(cid, state="unresolved", checked_ms=now_ms)
                 unresolved += 1
+            if not merged:
+                _out_log.warning("[挂单对账] %s 回查结果与追踪记录冲突", inst_id)
+                return None
         except Exception as exc:
             _out_log.warning("[挂单对账] warn %s 追踪记录未更新: %s", inst_id, type(exc).__name__)
+            return None
     if unresolved:
         _out_log.info("[挂单对账] %d 条订单未取得可核验状态，下轮继续核对", unresolved)
+    return verified_orders
 
 try:
     from scripts.risk_constants import LIMIT_ORDER_TTL_MINUTES, LIMIT_ORDER_DRIFT_ATR
@@ -226,22 +235,19 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         )
         return False, set()
     kept: set = set()
-    trace_store = None
     known_cids: Dict[str, Dict[str, Any]] = {}
     matched_cids: set = set()
     try:
         from astra_backend.trace_store import ORDER_RECONCILE_STATES, get_trace_store
         from astra_backend.editions import active_venue as _active_venue
+        from scripts.okx_runtime import current_environment
+
         _venue_scope = _active_venue()
-        _env_scope = None
-        account_scope = None
-        try:
-            from scripts.okx_runtime import current_environment as _cur_env
-            env = _cur_env()
-            _env_scope = getattr(env, "mode", None) or None
-            account_scope = getattr(env, "identity", None) or None
-        except Exception:
-            _env_scope = None
+        env = current_environment()
+        _env_scope = env.mode
+        account_scope = env.identity
+        if not (_venue_scope and account_scope and _env_scope):
+            raise ValueError("Missing reconciliation scope")
         trace_store = get_trace_store()
         for _row in trace_store.list_ambiguous_or_live_intents(
             account_key=account_scope, venue=_venue_scope, environment=_env_scope,
@@ -250,23 +256,16 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
             _cid = str(_row.get("client_order_id") or "").strip()
             if _cid:
                 known_cids[_cid] = _row
-    except Exception:
-        trace_store = None
-        known_cids = {}
+    except Exception as exc:
+        _out_log.error("[挂单对账] 账户范围或追踪记录不可读（%s），停止本轮对账", type(exc).__name__)
+        return False, set()
     known_order_ids = {
         (row["inst_id"], str(row["venue_order_id"])): cid
         for cid, row in known_cids.items() if row.get("venue_order_id")
     }
 
-    def _cancel_orphan(reason: str) -> bool:
-        try:
-            okx_rest.cancel_order(inst_id, ord_id)
-        except Exception as exc:
-            _out_log.warning("[挂单对账] warn 撤销失败 instId=%s ordId=%s: %s → fail-closed，本周期禁止新增下单", inst_id, ord_id, exc)
-            return False
-        _out_log.info("[挂单对账] 撤销孤儿单 instId=%s ordId=%s side=%s 原因=%s", inst_id, ord_id, side, reason)
-        return True
-
+    # Validate the whole snapshot before issuing any irreversible cancellation.
+    cancellations = []
     for order in pending:
         if not isinstance(order, dict):
             continue
@@ -281,16 +280,23 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         # Prefer exact trace identity so a matching position tracker cannot hide partial fills.
         order_cid = str(order.get("clOrdId") or order.get("clientOrderId") or "").strip()
         matched_cid = _match_known_cid(order_cid, known_cids) or known_order_ids.get((inst_id, ord_id))
-        if matched_cid and _same_venue_order(order, known_cids[matched_cid], matched_cid):
+        if matched_cid:
+            if not _same_venue_order(order, known_cids[matched_cid], matched_cid):
+                _out_log.warning("[挂单对账] %s 挂单身份与追踪记录冲突", inst_id)
+                return False, kept
             _out_log.info("[挂单对账] 接管挂单 instId=%s ordId=%s clOrdId=%s 原因=Trace意图归属", inst_id, ord_id, matched_cid)
             kept.add(ord_id)
             matched_cids.add(matched_cid)
             try:
-                trace_store.apply_order_execution(
+                merged = trace_store.apply_order_execution(
                     matched_cid, venue_order_id=ord_id, **order_execution_fields(order, fallback_state="live"),
                 )
             except Exception as exc:
                 _out_log.warning("[挂单对账] warn %s 追踪记录未更新: %s", inst_id, type(exc).__name__)
+                return False, kept
+            if not merged:
+                _out_log.warning("[挂单对账] %s 挂单状态与追踪记录冲突", inst_id)
+                return False, kept
             continue
         tracker_key = f"{inst_id}_{_order_pos_side(side)}"
         if tracker_key in (trackers or {}):
@@ -302,22 +308,33 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         intent = max(_same_inst, key=lambda i: int(i.get("ts", 0) or 0), default=None)
         if intent is not None:
             if str(intent.get("side", "")).lower() != side:
-                if not _cancel_orphan(RECONCILE_REASON_SIDE_MISMATCH):
-                    return False, kept
+                cancellations.append((inst_id, ord_id, side, RECONCILE_REASON_SIDE_MISMATCH))
                 continue
             if now_ms - int(intent.get("ts", 0) or 0) > OPEN_INTENT_TTL_MS:
-                if not _cancel_orphan(RECONCILE_REASON_INTENT_STALE):
-                    return False, kept
+                cancellations.append((inst_id, ord_id, side, RECONCILE_REASON_INTENT_STALE))
                 continue
             _out_log.info("[挂单对账] 接管挂单 instId=%s ordId=%s side=%s 原因=意图归属", inst_id, ord_id, side)
             kept.add(ord_id)
             continue
         # 3) 孤儿单：无任何本地意图可归属
-        if not _cancel_orphan(RECONCILE_REASON_ORPHAN):
-            return False, kept
+        cancellations.append((inst_id, ord_id, side, RECONCILE_REASON_ORPHAN))
 
-    if trace_store is not None and known_cids:
-        _reconcile_missing_orders(known_cids, matched_cids, trace_store, okx_rest, kept, now_ms=now_ms)
+    verified_orders = _reconcile_missing_orders(
+        known_cids, matched_cids, trace_store, okx_rest, kept, now_ms=now_ms,
+    )
+    if verified_orders is None:
+        return False, kept
+    for inst_id, ord_id, side, reason in cancellations:
+        # Pending snapshots can omit the client ID that the exact lookup just recovered.
+        if (inst_id, ord_id) in verified_orders:
+            continue
+        try:
+            okx_rest.cancel_order(inst_id, ord_id)
+        except Exception as exc:
+            _out_log.warning("[挂单对账] warn 撤销失败 instId=%s ordId=%s: %s → fail-closed，本周期禁止新增下单", inst_id, ord_id, exc)
+            return False, kept
+        _out_log.info("[挂单对账] 撤销孤儿单 instId=%s ordId=%s side=%s 原因=%s", inst_id, ord_id, side, reason)
+
     return True, kept
 
 

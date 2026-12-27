@@ -546,10 +546,16 @@ def orders_history(*, inst_type: str = "SWAP", inst_id: str | None = None, state
 
 
 def fills(*, inst_type: str = "SWAP", inst_id: str | None = None, begin: Any = None, end: Any = None,
-          limit: int = 100, env: OKXEnvironment | None = None) -> list[dict[str, Any]]:
+          limit: int = 100, env: OKXEnvironment | None = None, order_id: str | None = None,
+          after: str | None = None) -> list[dict[str, Any]]:
     """Recent trade fills (V5 keeps ~3 days here; older history via fills-history)."""
     if (vd := _venue_delegate()) is not None:
-        return vd.fills(inst_type=inst_type, inst_id=inst_id, begin=begin, end=end, limit=limit, env=env)
+        return vd.fills(inst_type=inst_type, inst_id=inst_id, begin=begin, end=end, limit=limit, env=env,
+                        order_id=order_id, after=after)
+    if order_id:
+        return request("GET", "/api/v5/trade/fills-history", {
+            "instType": inst_type, "instId": inst_id, "ordId": order_id, "after": after, "limit": limit,
+        }, env=env)
     return request("GET", "/api/v5/trade/fills", {
         "instType": inst_type, "instId": inst_id, "begin": begin, "end": end, "limit": limit,
     }, env=env)

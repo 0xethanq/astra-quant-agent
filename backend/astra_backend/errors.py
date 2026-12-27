@@ -110,7 +110,11 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     req_id = _current_request_id(request)
-    encoded = jsonable_encoder(exc.errors())
+    errors = exc.errors()
+    # Missing fields may cause Pydantic to echo the entire unparsed approval body.
+    if isinstance(exc.body, dict) and "admin_password" in exc.body:
+        errors = [{key: item[key] for key in ("loc", "msg", "type") if key in item} for item in errors]
+    encoded = jsonable_encoder(errors)
     return JSONResponse(
         status_code=422,
         content=_error_payload(

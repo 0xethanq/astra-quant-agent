@@ -63,6 +63,19 @@ class BinanceEditionAdapterTests(unittest.TestCase):
         self._env_patch.start()
         self.addCleanup(self._env_patch.stop)
 
+    def test_order_fills_preserve_commission_asset_precision_and_rebates(self):
+        ad = BinanceAdapter(environment="live")
+        row = {"symbol": "BTCUSDT", "orderId": 42, "id": 1, "qty": "0.100000000000000001",
+               "price": "100", "commission": "-0.000000000000000001", "commissionAsset": "BNB"}
+        with mock.patch.object(binance_rest, "_adapter_for", return_value=ad), \
+                mock.patch.object(ad, "signed_request", return_value=[row]) as request:
+            trade, = binance_rest.fills(inst_id="BTC-USDT-SWAP", order_id="42", begin=12, end=24, env=_binance_env())
+        params = request.call_args.kwargs["params"]
+        self.assertEqual((params["symbol"], params["orderId"], params["startTime"], params["endTime"]),
+                         ("BTCUSDT", "42", 12, 24))
+        self.assertEqual(trade["fillSz"], row["qty"])
+        self.assertEqual((trade["feeCcy"], trade["fee"]), ("BNB", "1E-18"))
+
     def test_hmac_sha256_signing_int64_normalization_and_position_mode(self):
         ad = BinanceAdapter(environment="live")
         qs, sig = ad.sign_query(

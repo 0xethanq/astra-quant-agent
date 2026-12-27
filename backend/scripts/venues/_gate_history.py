@@ -1,6 +1,7 @@
 """Gate V4 order, fill, account-book, and position-close history helpers (edition-scoped)."""
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from astra_backend.math_utils import safe_float
@@ -72,26 +73,31 @@ def fills(
     begin: Any = None,
     end: Any = None,
     limit: int = 100,
+    order_id: str | None = None,
+    after: str | None = None,
     env: OKXEnvironment | None = None,
 ) -> list[dict[str, Any]]:
     gr = _gr()
     selected = gr._resolve_env(env)
     adapter = gr._adapter_for(selected)
     target = gr._norm_inst(inst_id) if inst_id else None
-    rows = adapter.fetch_my_trades(symbol=target, limit=int(limit or 100), env=selected)
+    rows = adapter.fetch_my_trades(symbol=target, limit=int(limit or 100), env=selected,
+                                   order_id=order_id, offset=int(after or 0))
     out = []
     for r in rows:
         t_sec = safe_float(r.get("create_time_ms") or r.get("create_time"), 0.0)
         ts_ms = int(t_sec if t_sec > 1e12 else t_sec * 1000)
-        sz_signed = safe_float(r.get("size"), 0.0)
+        sz_signed = Decimal(str(r["size"]))
         out.append({
             "instId": str(r.get("contract") or ""),
             "ordId": str(r.get("order_id") or ""),
-            "tradeId": str(r.get("id") or ""),
+            "tradeId": str(r["id"]) if r.get("id") is not None else "",
             "side": "buy" if sz_signed > 0 else "sell",
             "fillPx": str(r.get("price") or "0"),
-            "fillSz": gr._fmt_num(abs(sz_signed)),
-            "fee": str(r.get("fee") or "0"),
+            "fillSz": str(sz_signed.copy_abs()),
+            "fee": str(r["fee"]) if r.get("fee") is not None else None,
+            "feeCcy": r.get("fee_currency") or "USDT",
+            "pointFee": r.get("point_fee"),
             "ts": str(ts_ms),
             "venue": "gate",
         })

@@ -73,6 +73,16 @@ class OKXRestHttpBoundaryTests(unittest.TestCase):
 
     # -- 签名口径 / 头 ------------------------------------------------------
 
+    def test_order_fills_use_history_with_exact_order_and_bill_cursor(self):
+        freeze_environment(DEMO_ENV)
+        self.urlopen.return_value = _response(data=[])
+        okx_rest.fills(inst_id="BTC-USDT-SWAP", order_id="42", after="108")
+        method, url, _, _ = _captured(self.urlopen)
+        self.assertEqual(method, "GET")
+        self.assertIn("/api/v5/trade/fills-history?", url)
+        self.assertIn("ordId=42", url)
+        self.assertIn("after=108", url)
+
     def test_signed_get_recomputable_prehash_and_demo_header(self):
         freeze_environment(DEMO_ENV)
         self.urlopen.return_value = _response(data=[{"ordId": "1", "instId": "BTC-USDT-SWAP"}])

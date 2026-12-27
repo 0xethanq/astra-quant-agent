@@ -704,7 +704,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             reserved_short_count=reserved_short_count, pending_order_sides_out=pending_order_sides)
 
         _cancelled_limits, pending_inst_ids, reserved_slot_count, reserved_long_count, reserved_short_count = _cancel_pending_limits_stage(
-            pending_inst_ids=pending_inst_ids, all_factors=all_factors, executed_actions=executed_actions,
+            entries_blocked=entries_blocked, pending_inst_ids=pending_inst_ids, all_factors=all_factors, executed_actions=executed_actions,
             reserved_slot_count=reserved_slot_count, reserved_long_count=reserved_long_count,
             reserved_short_count=reserved_short_count, okx_rest=okx_rest, account=current_environment().identity,
             load_intents_fn=load_open_intents, cancel_fn=cancel_expired_or_drifted_limit_orders, order_pos_side_fn=_order_pos_side)

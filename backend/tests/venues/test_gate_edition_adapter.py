@@ -58,6 +58,18 @@ class GateEditionAdapterTests(unittest.TestCase):
         self._resolve_patch.start()
         self.addCleanup(self._resolve_patch.stop)
 
+    def test_order_fills_preserve_native_quantity_and_offset(self):
+        ad = GateAdapter(environment="live")
+        row = {"contract": "BTC_USDT", "order_id": 42, "id": 3, "size": "-123456789012345678",
+               "price": "100", "fee": "-0.001", "point_fee": "-1"}
+        with mock.patch.object(gate_rest, "_adapter_for", return_value=ad), \
+                mock.patch.object(ad, "signed_request", return_value=[row]) as request:
+            trade, = gate_rest.fills(inst_id="BTC-USDT-SWAP", order_id="42", after="100", env=_gate_env())
+        params = request.call_args.kwargs["params"]
+        self.assertEqual((params["contract"], params["order"], params["offset"]), ("BTC_USDT", "42", 100))
+        self.assertEqual((trade["side"], trade["fillSz"]), ("sell", "123456789012345678"))
+        self.assertEqual((trade["feeCcy"], trade["pointFee"]), ("USDT", "-1"))
+
     def test_v4_hmac_sha512_signing_and_id_normalization(self):
         ad = GateAdapter(environment="live")
         body = '{"contract":"BTC_USDT","size":1}'

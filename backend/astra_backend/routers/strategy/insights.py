@@ -3,11 +3,11 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 
 from astra_backend.audit import record
-from astra_backend.dependencies import require_admin_header, require_superadmin
-from astra_backend.insights import checks, evaluation, monitoring, reports
+from astra_backend.dependencies import get_auth_store, require_admin_header, require_superadmin
+from astra_backend.insights import checks, evaluation, monitoring, recovery, repair_policy, repairs, reports
 from astra_backend.insights.repository import Records
 from astra_backend.routers.gateway._shared import _get_root
 from astra_backend.strategy_workbench import account_key
@@ -50,6 +50,11 @@ class Ack(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: Key
     at: int
+
+
+class Review(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    order: Key | None = None
 
 
 class Drill(BaseModel):
@@ -148,6 +153,38 @@ def order_fills(client_order_id: str, session: Session = None):
         account_key(),
         client_order_id,
     )
+
+
+@router.get("/recovery")
+def recovery_center(
+    session: Session = None, resolved: bool = False, offset: int = Query(0, ge=0, le=100000),
+):
+    require_admin_header(x_astra_session=session)
+    return recovery.overview(Records(account_key()), resolved, offset)
+
+
+@router.put("/recovery")
+def configure_recovery(payload: Setting, session: Session = None):
+    actor = require_superadmin(session)
+    result = recovery.configure(Records(account_key()), payload.enabled)
+    record("recovery.configure", "success", {"actor": actor["username"], "enabled": payload.enabled})
+    return result
+
+
+@router.post("/recovery/run")
+def run_recovery(payload: Review, session: Session = None):
+    actor = require_superadmin(session)
+    result = checked(recovery.run, Records(account_key()), payload.order)
+    record("recovery.run", "success", {"actor": actor["username"], "status": result["status"]})
+    return result
+
+
+@router.post("/recovery/ack")
+def acknowledge_recovery(payload: Ack, session: Session = None):
+    actor = require_superadmin(session)
+    result = checked(recovery.acknowledge, Records(account_key()), payload.key, payload.at)
+    record("recovery.ack", "success", {"actor": actor["username"], "at": payload.at})
+    return result
 
 
 @router.get("/compare")
@@ -255,3 +292,64 @@ def drill(payload: Drill, session: Session = None):
         {"actor": actor["username"], "files": result["files"]},
     )
     return result
+
+
+class RepairDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approve: StrictBool
+    admin_password: SecretStr | None = Field(default=None, max_length=256)
+
+
+@router.get("/repairs")
+def repair_history(session: Session = None, offset: int = Query(0, ge=0, le=100000)):
+    require_admin_header(x_astra_session=session)
+    return repairs.history(Records(account_key()), get_trace_store(), offset)
+
+
+@router.post("/repairs")
+def propose_repair(payload: Ack, session: Session = None):
+    actor = require_superadmin(session)
+    return checked(repairs.propose, Records(account_key()), get_trace_store(), payload.key, payload.at, actor["id"])
+
+
+@router.post("/repairs/{proposal_id}")
+def decide_repair(proposal_id: str, payload: RepairDecision, session: Session = None):
+    actor = require_superadmin(session)
+    if payload.approve and (not payload.admin_password or not get_auth_store().verify_password(
+        int(actor["id"]), payload.admin_password.get_secret_value()
+    )):
+        record("recovery.repair", "denied", {"actor": actor["id"]})
+        raise HTTPException(403, "repair_password")
+    return checked(repairs.decide, Records(account_key()), get_trace_store(), proposal_id, actor["id"], payload.approve)
+
+
+class RiskLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    quantity_pct: int = Field(ge=1, le=25)
+    price_bps: int = Field(ge=1, le=500)
+    fee_cents: int = Field(ge=1, le=1000)
+    daily_count: int = Field(ge=1, le=20)
+    daily_fee: int = Field(ge=1, le=25)
+    failures: int = Field(ge=1, le=3)
+
+
+class RiskChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(strict=True, ge=1)
+    limits: RiskLimits | None
+    admin_password: SecretStr = Field(min_length=1, max_length=256)
+
+
+@router.get("/repair-risk")
+def risk_dashboard(session: Session = None):
+    require_admin_header(x_astra_session=session)
+    return repairs.dashboard(Records(account_key()), get_trace_store())
+
+
+@router.put("/repair-risk")
+def change_risk(payload: RiskChange, session: Session = None):
+    actor = require_superadmin(session)
+    if not get_auth_store().verify_password(int(actor["id"]), payload.admin_password.get_secret_value()):
+        raise HTTPException(403, "repair_password")
+    limits = payload.limits.model_dump() if payload.limits else None
+    return checked(repair_policy.update, Records(account_key()), payload.revision, limits, actor["id"], reports.now_ms())

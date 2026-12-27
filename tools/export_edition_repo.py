@@ -746,6 +746,7 @@ _STANDALONE_CI_TEST_TARGETS = (
     "tests/ops/test_control_plane_v2_api.py",
     "tests/ops/test_gateway_liveness.py",
     "tests/ops/test_insights.py",
+    "tests/ops/test_fill_recovery.py",
     "tests/llm/test_llm_model_health.py",
     "tests/llm/test_llm_multi_provider.py",
     "tests/llm/test_llm_resilience.py",
@@ -2019,6 +2020,7 @@ def _verify_export(dst: Path, edition: str, repo_url: str) -> None:
             "tests/core/test_dependency_manifest_unchanged.py",
             "tests/core/test_strategy_review_lifecycle.py",
             "tests/ops/test_insights.py",
+            "tests/ops/test_fill_recovery.py",
             "tests/ops/test_gateway_liveness.py",
             "tests/llm/test_prompt_base_registration.py",
         ]

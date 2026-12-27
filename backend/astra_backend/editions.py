@@ -10,7 +10,7 @@ from __future__ import annotations
 from astra_backend.env_loader import env_value
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 from urllib.parse import urlparse
 
 from astra_backend.config import env_str
@@ -28,6 +28,7 @@ class EditionSpec:
     display_name: str
     short_label: str
     api_label: str
+    fill_pagination: Literal["bill_id", "offset", "time_window"]
     symbol_template: str
     symbol_suffix: str
     btc_symbol: str
@@ -65,6 +66,7 @@ class EditionSpec:
 EDITIONS: dict[str, EditionSpec] = {
     "okx": EditionSpec(
         venue="okx",
+        fill_pagination="bill_id",
         display_name="OKX",
         short_label="OKX",
         api_label="OKX V5",
@@ -85,6 +87,7 @@ EDITIONS: dict[str, EditionSpec] = {
     ),
     "gate": EditionSpec(
         venue="gate",
+        fill_pagination="offset",
         display_name="Gate",
         short_label="Gate",
         api_label="Gate V4",
@@ -105,6 +108,7 @@ EDITIONS: dict[str, EditionSpec] = {
     ),
     "binance": EditionSpec(
         venue="binance",
+        fill_pagination="time_window",
         display_name="Binance",
         short_label="Binance",
         api_label="Binance USDⓈ-M",

@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from astra_backend.strategy_workbench import list_versions
 from astra_backend.trace_store import get_trace_store
 from .repository import evidence, order_by_client_id
+from .fills import compare_fills, venue_evidence
 
 DAY = 86_400_000
 
@@ -81,7 +82,9 @@ def reconcile(data, end=None, version=None):
             not fill or fill <= 0 or not size or size <= 0
         ):
             reasons.append("missing_fill")
-        if size and size < (amount(o["requested_sz"]) or size):
+        requested = amount(o["requested_sz"])
+        fee = amount(o["fee_usdt"])
+        if size and size < (requested or size):
             reasons.append("partial_fill")
         if o["intent_kind"] == "entry" and size and not pos:
             reasons.append("unmatched_position")
@@ -99,12 +102,10 @@ def reconcile(data, end=None, version=None):
                 at=o["created_ms"],
                 level="order",
                 planned=str(planned) if planned else None,
-                filled=str(fill) if fill else None,
-                quantity=str(size) if size is not None else None,
-                requested=str(o["requested_sz"])
-                if o["requested_sz"] is not None
-                else None,
-                fee=str(o["fee_usdt"]) if o["fee_usdt"] is not None else None,
+                filled=format(fill, "f") if fill else None,
+                quantity=format(size, "f") if size is not None else None,
+                requested=format(requested, "f") if requested is not None else None,
+                fee=format(fee, "f") if fee else None,
                 funding=str(pos["funding_fee"])
                 if settled and pos["funding_fee"] is not None
                 else None,
@@ -267,89 +268,28 @@ def report(
     )
 
 
-def _fmt_decimal(value: Decimal) -> str:
-    norm = value.normalize()
-    text = format(norm, "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return "0" if text in ("", "-0") else text
-
-
 def reconcile_exchange_fills(scope, client_order_id, *, store=None, fetch_fills=None):
-    """Read-only fill reconciliation against the active venue for one scoped order."""
+    """Rebuild a comparison from one account snapshot without writing to the ledger."""
     store = store or get_trace_store()
     order = order_by_client_id(store, scope, client_order_id)
     if not order:
         raise ValueError("order_missing")
-    exchange_id = str(order.get("venue_order_id") or "").strip()
-    symbol = str(order.get("inst_id") or "").strip()
-    if not exchange_id:
+    exchange_id = order["venue_order_id"]
+    if not order["inst_id"] or (not exchange_id and fetch_fills is not None):
         raise ValueError("missing_order_id")
-
     if fetch_fills is None:
-        from scripts import okx_rest
-
-        def fetch_fills(inst_id: str):
-            return okx_rest.fills(inst_id=inst_id, limit=100)
-
-    try:
-        raw_rows = fetch_fills(symbol) or []
-    except Exception as exc:
-        raise ValueError("exchange_unavailable") from exc
-
-    matched_rows = [
-        r
-        for r in raw_rows
-        if isinstance(r, dict)
-        and str(r.get("ordId") or r.get("orderId") or "").strip() == exchange_id
-        and (
-            not r.get("instId")
-            or str(r.get("instId")).strip() == symbol
-        )
-    ]
-
-    seen: dict[str, tuple[Decimal, Decimal, Decimal, str]] = {}
-    fees: dict[str, Decimal] = {}
-    total_qty = Decimal(0)
-    total_val = Decimal(0)
-    duplicates = 0
-
-    for row in matched_rows:
-        trade_id = str(row.get("tradeId") or row.get("id") or "").strip()
-        ccy = str(row.get("feeCcy") or row.get("currency") or "USDT").strip().upper()
+        rows, complete, position, exchange_id = venue_evidence(store, scope, order, now_ms())
+    else:
         try:
-            px = amount(row.get("fillPx") if row.get("fillPx") is not None else row.get("price"))
-            qty = amount(row.get("fillSz") if row.get("fillSz") is not None else row.get("size"))
-            fee_val = amount(row.get("fee") if row.get("fee") is not None else "0")
-        except InvalidOperation as exc:
-            raise ValueError("invalid_fill_data") from exc
-        if not trade_id or px is None or qty is None or fee_val is None or px <= 0 or qty <= 0:
-            raise ValueError("invalid_fill_data")
-        sig = (px, qty, fee_val, ccy)
-        if trade_id in seen:
-            if seen[trade_id] != sig:
-                raise ValueError("fill_conflict")
-            duplicates += 1
-            continue
-        seen[trade_id] = sig
-        total_qty += qty
-        total_val += px * qty
-        fees[ccy] = fees.get(ccy, Decimal(0)) + fee_val
-
-    order_qty = amount(order.get("filled_sz")) if order.get("filled_sz") is not None else None
-    avg_px = (total_val / total_qty).quantize(Decimal("0.000000000001")) if total_qty > 0 else None
-    fee_str = " / ".join(
-        f"{_fmt_decimal(val)} {ccy}" for ccy, val in sorted(fees.items())
-    )
-    return dict(
-        order_id=client_order_id,
-        exchange_id=exchange_id,
-        symbol=symbol,
-        source="exchange",
-        count=len(seen),
-        duplicates=duplicates,
-        average=_fmt_decimal(avg_px) if avg_px is not None else None,
-        quantity=_fmt_decimal(total_qty),
-        matches=bool(len(seen) > 0 and order_qty is not None and order_qty == total_qty),
-        fees=fee_str,
-    )
+            rows = fetch_fills(order["inst_id"])
+        except Exception as exc:
+            raise ValueError("exchange_unavailable") from exc
+        complete, position = True, None
+    # Do not claim a match against a snapshot superseded during network I/O.
+    if order_by_client_id(store, scope, client_order_id) != order:
+        raise ValueError("order_changed")
+    result = compare_fills(dict(order, venue_order_id=exchange_id), rows, complete)
+    result["position"] = position
+    checked_ms = now_ms()
+    result["checked_ms"] = checked_ms
+    return result
