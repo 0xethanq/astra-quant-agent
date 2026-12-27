@@ -58,7 +58,7 @@
 
 ### L2 HTTP 边界 — `routers/`
 
-`deployment_updates.py` 校验官方稳定版清单，为源码和 Docker 部署共用版本比较与检查缓存。
+`deployment_updates.py` 校验官方稳定版清单，为源码和 Docker 部署共用版本比较与检查缓存。`market_guard.py` 负责未鉴权公网行情接口的标的池白名单与按 IP 滑动窗口限流。
 
 `auth` / `system` / `exchanges` / `risk` / `strategy` / `llm` / `gateway` /
 `agent` / `control_plane` / `memory` / `dashboard`（含 `plaza` 实盘共享子路由）。**路由层只做参数校验与调用编排，不放业务逻辑。**

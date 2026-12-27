@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from astra_backend.config import env_str, load_gateway_env, refresh_settings, settings
 from astra_backend.dependencies import (
     DATA_DIR,
+    REQUEST_SESSION,
     ROOT,
     admin_auth as _default_admin_auth,
     read_json as _default_read_json,
@@ -97,6 +98,14 @@ def health(accept_language: str | None = Header(default=None)) -> dict[str, Any]
         _host = sys_attr("urlparse", urlparse)(_llm_base).hostname or ""
     except ValueError:
         _host = ""
+    _session_tok = REQUEST_SESSION.get()
+    _authed_admin = False
+    if _session_tok:
+        try:
+            _authed_admin = bool(sys_attr("admin_auth", _default_admin_auth).validate_session(_session_tok))
+        except Exception:
+            _authed_admin = False
+    _exposed_host = _host if (_authed_admin and _host) else ("CONFIGURED" if _host else "NOT_CONFIGURED")
     creds = {
         "venue_configured": venue_ready,
         f"{edition.venue}_configured": venue_ready,
@@ -111,7 +120,7 @@ def health(accept_language: str | None = Header(default=None)) -> dict[str, Any]
         "timestamp": int(time.time()),
         "credentials": creds,
         "data_flow": {
-            "llm_endpoint_host": _host or "NOT_CONFIGURED",
+            "llm_endpoint_host": _exposed_host,
             "note": tr("system.data_flow_note", locale=request_locale(accept_language=accept_language)),
         },
     }
@@ -148,17 +157,20 @@ def readyz() -> Any:
 
 @router.get("/api/v1/status")
 def status() -> dict[str, Any]:
-    # 无鉴权公开端点仅返回版本与脚本运行概览，不暴露持仓与决策明细
+    # 无鉴权公开端点仅返回版本与脚本存在性概览，不暴露持仓、决策明细或服务器绝对路径
     fn_state = sys_attr("script_state", _default_script_state)
+    def _public_script(name: str) -> dict[str, Any]:
+        item = fn_state(name)
+        return {k: v for k, v in item.items() if k != "path"} if isinstance(item, dict) else {"name": name}
     return {
         "version": sys_attr("get_version", get_version)(),
         "mode": "read_only_control_plane",
         "scripts": [
-            fn_state("ai_factor_trader.py"),
-            fn_state("ai_brain_trader.py"),
-            fn_state("daemon_web_sync.py"),
-            fn_state("self_improvement_engine.py"),
-            fn_state("nightly_backup_and_clean.py"),
+            _public_script("ai_factor_trader.py"),
+            _public_script("ai_brain_trader.py"),
+            _public_script("daemon_web_sync.py"),
+            _public_script("self_improvement_engine.py"),
+            _public_script("nightly_backup_and_clean.py"),
         ],
     }
 

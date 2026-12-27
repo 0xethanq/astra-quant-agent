@@ -319,19 +319,31 @@ class UpdateStatusTests(_Base):
 
 
 class HealthRouteTests(_Base):
-    def test_llm_host_is_derived_and_credentials_reflect_settings(self):
+    def test_llm_host_is_redacted_for_anonymous_and_shown_for_authenticated_admin(self):
+        from astra_backend.dependencies import REQUEST_SESSION
+
         self.settings.llm_base_url = "https://api.example.com/v1"
         out = A.health()
-        self.assertEqual(out["data_flow"]["llm_endpoint_host"], "api.example.com")
+        self.assertEqual(out["data_flow"]["llm_endpoint_host"], "CONFIGURED")
         self.assertTrue(out["credentials"]["okx_configured"])
         self.assertTrue(out["credentials"]["llm_configured"])
         self.assertEqual(out["status"], "ok")
+
+        fake_auth = mock.Mock()
+        fake_auth.validate_session.return_value = {"id": 1, "username": "root", "role": "superadmin"}
+        self._start(mock.patch.object(A, "admin_auth", fake_auth))
+        tok = REQUEST_SESSION.set("valid-session-token")
+        try:
+            authed_out = A.health()
+        finally:
+            REQUEST_SESSION.reset(tok)
+        self.assertEqual(authed_out["data_flow"]["llm_endpoint_host"], "api.example.com")
 
     def test_env_fallback_and_not_configured(self):
         self.settings.llm_base_url = ""
         with mock.patch.dict(os.environ, {"LLM_BASE_URL": "https://env.example.com"},
                              clear=False):
-            self.assertEqual(A.health()["data_flow"]["llm_endpoint_host"], "env.example.com")
+            self.assertEqual(A.health()["data_flow"]["llm_endpoint_host"], "CONFIGURED")
         with mock.patch.dict(os.environ, {"LLM_BASE_URL": "", "OPENAI_BASE_URL": ""},
                              clear=False):
             self.assertEqual(A.health()["data_flow"]["llm_endpoint_host"], "NOT_CONFIGURED")
@@ -347,13 +359,15 @@ class HealthRouteTests(_Base):
 
 class StatusRouteTests(_Base):
     def test_public_status_is_only_a_harmless_shell(self):
-        self._start(mock.patch.object(A, "script_state", side_effect=lambda n: {"name": n}))
+        self._start(mock.patch.object(A, "script_state", side_effect=lambda n: {"name": n, "exists": True, "path": f"/srv/{n}"}))
         out = A.status()
         self.assertEqual(set(out), {"version", "mode", "scripts"})
         self.assertNotIn("trackers", out)
         self.assertNotIn("last_decisions", out)
         self.assertEqual(out["mode"], "read_only_control_plane")
         self.assertEqual(len(out["scripts"]), 5)
+        for item in out["scripts"]:
+            self.assertNotIn("path", item)
 
 
 class AdminReadRoutesTests(_Base):

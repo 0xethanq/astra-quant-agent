@@ -23,6 +23,7 @@ DB_PATH = env_path("ASTRA_ADMIN_DB", ROOT / "data" / "astra_admin.db")
 BJ_TZ = timezone(timedelta(hours=8))
 PBKDF2_ITERATIONS = 600_000
 SESSION_SECONDS = env_int("ASTRA_SESSION_SECONDS", 7 * 24 * 60 * 60)
+MAX_SESSION_SECONDS = max(SESSION_SECONDS, env_int("ASTRA_SESSION_MAX_SECONDS", 30 * 24 * 60 * 60))
 LAST_SEEN_THROTTLE_SECONDS = 60  # 高频轮询 60s 内免重复 fsync 写库
 USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{2,31}$")
 SCHEMA = """
@@ -48,7 +49,9 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
   user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  last_seen_at INTEGER NOT NULL
+  last_seen_at INTEGER NOT NULL,
+  ip TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_token ON admin_sessions(token_hash);
 """
@@ -85,6 +88,11 @@ class AdminAuthStore:
             try:
                 with self.connect() as connection:
                     connection.executescript(SCHEMA)
+                    cols = {row["name"] for row in connection.execute("PRAGMA table_info(admin_sessions)").fetchall()}
+                    if "ip" not in cols:
+                        connection.execute("ALTER TABLE admin_sessions ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
+                    if "user_agent" not in cols:
+                        connection.execute("ALTER TABLE admin_sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''")
                 break
             except sqlite3.OperationalError as exc:
                 msg = str(exc).lower()
@@ -155,7 +163,7 @@ class AdminAuthStore:
         digest, _, _ = _hash_password(password, bytes.fromhex(row["salt"]), int(row["iterations"]))
         return hmac.compare_digest(digest, row["password_hash"])
 
-    def login(self, username: str, password: str) -> dict[str, Any]:
+    def login(self, username: str, password: str, *, ip: str = "", user_agent: str = "") -> dict[str, Any]:
         now_epoch = int(time.time())
         # 对外统一返回通用错误信息避免账号枚举，真实拒绝原因仅记入 stderr 与审计日志
         generic = "账号或密码错误"
@@ -223,11 +231,11 @@ class AdminAuthStore:
                 )
             else:
                 token = secrets.token_urlsafe(48)
-                expires = now_epoch + SESSION_SECONDS
+                expires = now_epoch + min(SESSION_SECONDS, MAX_SESSION_SECONDS)
                 connection.execute("DELETE FROM admin_sessions WHERE expires_at<=?", (now_epoch,))
                 connection.execute(
-                    "INSERT INTO admin_sessions(token_hash,user_id,created_at,expires_at,last_seen_at) VALUES (?,?,?,?,?)",
-                    (_token_hash(token), user_row["id"], now_epoch, expires, now_epoch),
+                    "INSERT INTO admin_sessions(token_hash,user_id,created_at,expires_at,last_seen_at,ip,user_agent) VALUES (?,?,?,?,?,?,?)",
+                    (_token_hash(token), user_row["id"], now_epoch, expires, now_epoch, str(ip or "")[:64], str(user_agent or "")[:200]),
                 )
                 connection.execute(
                     "UPDATE admin_users SET failed_attempts=0,locked_until=0,last_login_at=?,updated_at=? WHERE id=?",
@@ -243,21 +251,64 @@ class AdminAuthStore:
         now_epoch = int(time.time())
         with self.connect() as connection:
             row = connection.execute(
-                """SELECT u.id,u.username,u.role,u.enabled,u.created_at,u.updated_at,u.last_login_at,s.id session_id,s.expires_at,s.last_seen_at
+                """SELECT u.id,u.username,u.role,u.enabled,u.created_at,u.updated_at,u.last_login_at,s.id session_id,s.created_at session_created_at,s.expires_at,s.last_seen_at
                    FROM admin_sessions s JOIN admin_users u ON u.id=s.user_id
                    WHERE s.token_hash=? AND s.expires_at>? AND u.enabled=1""",
                 (_token_hash(token), now_epoch),
             ).fetchone()
             if not row:
                 return None
-            new_expires = row["expires_at"]
-            # 活跃会话平滑滚动续期：若剩余有效期不足一半，自动顺延 SESSION_SECONDS，避免长周期挂机被突发踢出
-            if row["expires_at"] - now_epoch < SESSION_SECONDS // 2:
-                new_expires = now_epoch + SESSION_SECONDS
+            max_expires = int(row["session_created_at"]) + MAX_SESSION_SECONDS
+            if now_epoch >= max_expires:
+                connection.execute("DELETE FROM admin_sessions WHERE id=?", (row["session_id"],))
+                return None
+            new_expires = min(int(row["expires_at"]), max_expires)
+            # 活跃会话平滑滚动续期，同时受 MAX_SESSION_SECONDS 绝对上限约束
+            if new_expires - now_epoch < SESSION_SECONDS // 2:
+                new_expires = min(now_epoch + SESSION_SECONDS, max_expires)
             last_seen = int(row["last_seen_at"] or 0)
             if new_expires != row["expires_at"] or (now_epoch - last_seen) >= LAST_SEEN_THROTTLE_SECONDS:
                 connection.execute("UPDATE admin_sessions SET last_seen_at=?, expires_at=? WHERE id=?", (now_epoch, new_expires, row["session_id"]))
         return dict(row)
+
+    def list_user_sessions(self, user_id: int, current_token: str = "") -> list[dict[str, Any]]:
+        now_epoch = int(time.time())
+        current_hash = _token_hash(current_token) if current_token else ""
+        with self.connect() as connection:
+            rows = connection.execute(
+                """SELECT id, token_hash, created_at, expires_at, last_seen_at, ip, user_agent
+                   FROM admin_sessions
+                   WHERE user_id=? AND expires_at>?
+                   ORDER BY last_seen_at DESC""",
+                (user_id, now_epoch),
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            max_expires = int(row["created_at"]) + MAX_SESSION_SECONDS
+            if now_epoch >= max_expires:
+                continue
+            result.append({
+                "id": int(row["id"]),
+                "created_at": int(row["created_at"]),
+                "expires_at": min(int(row["expires_at"]), max_expires),
+                "max_expires_at": max_expires,
+                "last_seen_at": int(row["last_seen_at"]),
+                "ip": str(row["ip"] or ""),
+                "user_agent": str(row["user_agent"] or ""),
+                "current": bool(current_hash and hmac.compare_digest(str(row["token_hash"]), current_hash)),
+            })
+        return result
+
+    def revoke_other_sessions(self, user_id: int, keep_token: str = "") -> int:
+        with self.connect() as connection:
+            if keep_token:
+                cursor = connection.execute(
+                    "DELETE FROM admin_sessions WHERE user_id=? AND token_hash<>?",
+                    (user_id, _token_hash(keep_token)),
+                )
+            else:
+                cursor = connection.execute("DELETE FROM admin_sessions WHERE user_id=?", (user_id,))
+            return int(cursor.rowcount or 0)
 
     def logout(self, token: str) -> None:
         with self.connect() as connection:

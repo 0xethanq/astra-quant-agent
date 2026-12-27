@@ -1,6 +1,14 @@
-# AstraQuant 1.6.1 运营与复盘功能
+# AstraQuant 1.6.2 安全加固与运营复盘功能
 
 [策略广场上手指南](STRATEGY_STARTERS.md) · 了解内置策略、因子、AI 裁决和未成交排查步骤。
+
+## 1.6.2 全栈安全审查与纵深防御加固
+
+- **公网行情接口防滥用**：为 `/api/v1/market/{inst_id}` 与 `/api/v1/market/{inst_id}/candles` 增加未鉴权标的池白名单、按 IP 滑动窗口限流（`ASTRA_MARKET_RATE_LIMIT_PER_MIN`）、5s Ticker 缓存与 10s 分桶 K 线缓存，防止匿名流量穿透并耗尽交易所出口 IP 配额。
+- **SSRF 与出站安全收紧**：通用 Webhook 与 Telegram API Base 默认收紧为仅公网 HTTPS（自建内网代理需通过 `ASTRA_NOTIFY_ALLOW_PRIVATE_HOSTS` 显式放行主机名），补齐 AWS IPv6 IMDS (`fd00:ec2::254`) 与 `169.254.169.254` 拦截，对通知错误回显执行脱敏截断，并在部署向导 `/api/v1/system/setup/apply` 写入前校验 `llm_base_url`。
+- **备份恢复防链接绕过**：`POST /api/v1/admin/backups/restore` 全面拒绝归档内的符号链接与硬链接，并将 `strategy_trusted_keys.json` 纳入受保护文件名清单，防止篡改 Ed25519 信任锚点或通过链接触及敏感配置。
+- **管理员会话生命周期与管理**：为滚动续期会话增加绝对存活上限（`ASTRA_SESSION_MAX_SECONDS`，默认 30 天），记录会话登录来源 IP 与 User-Agent，新增 `GET /api/v1/admin/auth/sessions` 与 `POST /api/v1/admin/auth/logout-all`。
+- **公开端点收敛与日志防注入**：`/api/v1/health` 对未鉴权访客隐藏私有 `llm_endpoint_host` 域名（仅返回 `CONFIGURED` / `NOT_CONFIGURED`），`/api/v1/status` 移除服务器绝对路径；`X-Request-Id` 增加严格字符白名单过滤；Compose 容器补充 `pids_limit: 256`。
 
 ## 1.6.1 决策全池约束修复与抽屉三态展示
 

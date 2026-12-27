@@ -464,7 +464,14 @@ _MAX_RESTORE_MEMBERS = 2000
 _MAX_RESTORE_BYTES = 2 * 1024 * 1024 * 1024
 _RESTORE_ALLOWED_TOP_DIRS = frozenset({"data", "config", "backups", "logs"})
 _RESTORE_FORBIDDEN_SUFFIXES = frozenset({".py", ".pyc", ".pyo", ".so", ".sh", ".ps1", ".bat", ".cmd", ".enc"})
-_RESTORE_FORBIDDEN_NAMES = frozenset({".env", ".env.local", "astra_admin.db", "astra_admin.db-wal", "astra_admin.db-shm"})
+_RESTORE_FORBIDDEN_NAMES = frozenset({
+    ".env",
+    ".env.local",
+    "astra_admin.db",
+    "astra_admin.db-wal",
+    "astra_admin.db-shm",
+    "strategy_trusted_keys.json",
+})
 
 
 def _is_allowed_backup_key_env(name: str) -> bool:
@@ -604,12 +611,10 @@ def restore_backup_archive(payload: BackupRestoreRequest, x_astra_admin_token: s
                 if not dest_path.is_relative_to(_get_root().resolve()):
                     raise HTTPException(status_code=400, detail=f"非法越界归档路径: {member.name}")
                 if member.issym() or member.islnk():
-                    link_target = member.linkname
-                    if os.path.isabs(link_target) or ".." in Path(link_target).parts:
-                        raise HTTPException(status_code=400, detail=f"非法不安全符号链接: {member.name} -> {link_target}")
-                    resolved_link = (_get_root() / Path(member.name).parent / link_target).resolve()
-                    if not resolved_link.is_relative_to(_get_root().resolve()):
-                        raise HTTPException(status_code=400, detail=f"符号链接指向项目外部: {member.name} -> {link_target}")
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"归档禁止包含符号链接或硬链接: {member.name}",
+                    )
                 if member.isdev() or member.ischr() or member.isblk() or member.isfifo():
                     raise HTTPException(status_code=400, detail=f"归档包含特殊设备节点: {member.name}")
                 _validate_restore_member_scope(member.name)
