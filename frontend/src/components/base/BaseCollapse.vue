@@ -1,6 +1,6 @@
 <script setup lang="ts">
-/** 折叠区：标题行 + chevron，内容懒渲染（v-show 保留状态） */
-import { ref, useId } from 'vue';
+/** 折叠区：标题行 + chevron，外层保留 v-show 保障 aria-controls 合法，内容首次展开才挂载 */
+import { ref, useId, watch } from 'vue';
 import { ChevronDown } from 'lucide-vue-next';
 
 const props = withDefaults(
@@ -9,7 +9,12 @@ const props = withDefaults(
 );
 
 const open = ref(props.defaultOpen);
+const hasOpened = ref(props.defaultOpen);
 const contentId = useId();
+
+watch(open, (val) => {
+  if (val) hasOpened.value = true;
+});
 </script>
 
 <template>
@@ -36,7 +41,7 @@ const contentId = useId();
     </button>
     <Transition name="fold">
       <div :id="contentId" v-show="open" class="grid" :inert="!open">
-        <div class="min-w-0"><div class="pt-2 pb-1"><slot /></div></div>
+        <div class="min-w-0"><div v-if="hasOpened" class="pt-2 pb-1"><slot /></div></div>
       </div>
     </Transition>
   </div>

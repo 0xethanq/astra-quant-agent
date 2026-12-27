@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import ReportPanel from './insights/ReportPanel.vue'
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Compass, RefreshCw, Upload } from 'lucide-vue-next';
 import BaseTabs from '../../components/base/BaseTabs.vue';
@@ -12,19 +11,21 @@ import { useI18n } from '../../composables/useI18n';
 import { useToast } from '../../composables/useToast';
 import { editionState } from '../../config/edition';
 import { useAuthStore } from '../../stores/auth';
-import StrategyRiskTab from './strategy/StrategyRiskTab.vue';
-import StrategyCouncilTab from './strategy/StrategyCouncilTab.vue';
-import StrategyPromptTab from './strategy/StrategyPromptTab.vue';
-import StrategyEvolutionTab from './strategy/StrategyEvolutionTab.vue';
-import StrategyScheduleTab from './strategy/StrategyScheduleTab.vue';
-import StrategyWorkbenchTab from './strategy/StrategyWorkbenchTab.vue';
-import StrategyFactorsTab from './strategy/StrategyFactorsTab.vue';
-import StrategyPlazaTab from './strategy/StrategyPlazaTab.vue';
-import StrategyPackageImportModal from './strategy/StrategyPackageImportModal.vue';
-import StrategyHubCatalogDrawer from './strategy/StrategyHubCatalogDrawer.vue';
 import SharedSignalHubCard from '../../components/admin/SharedSignalHubCard.vue';
 import { buildAskAgentVersionQuery } from './strategy/workbenchLogic';
 import { extractSafeImportUrl, type StrategyRules } from './strategy/strategyHubLogic';
+
+const ReportPanel = defineAsyncComponent(() => import('./insights/ReportPanel.vue'));
+const StrategyRiskTab = defineAsyncComponent(() => import('./strategy/StrategyRiskTab.vue'));
+const StrategyCouncilTab = defineAsyncComponent(() => import('./strategy/StrategyCouncilTab.vue'));
+const StrategyPromptTab = defineAsyncComponent(() => import('./strategy/StrategyPromptTab.vue'));
+const StrategyEvolutionTab = defineAsyncComponent(() => import('./strategy/StrategyEvolutionTab.vue'));
+const StrategyScheduleTab = defineAsyncComponent(() => import('./strategy/StrategyScheduleTab.vue'));
+const StrategyWorkbenchTab = defineAsyncComponent(() => import('./strategy/StrategyWorkbenchTab.vue'));
+const StrategyFactorsTab = defineAsyncComponent(() => import('./strategy/StrategyFactorsTab.vue'));
+const StrategyPlazaTab = defineAsyncComponent(() => import('./strategy/StrategyPlazaTab.vue'));
+const StrategyPackageImportModal = defineAsyncComponent(() => import('./strategy/StrategyPackageImportModal.vue'));
+const StrategyHubCatalogDrawer = defineAsyncComponent(() => import('./strategy/StrategyHubCatalogDrawer.vue'));
 
 type StrategyTab = 'workbench' | 'factors' | 'plaza' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
 const VALID_TABS: StrategyTab[] = ['workbench', 'factors', 'plaza', 'risk', 'council', 'prompt', 'evolution', 'schedule'];
@@ -41,9 +42,13 @@ const state = ref<Record<string, any> | null>(null);
 const loading = ref(true);
 const togglingPause = ref(false);
 const importModalOpen = ref(false);
+const importModalMounted = ref(false);
 const importInitialUrl = ref('');
 const importInitialJson = ref('');
 const catalogDrawerOpen = ref(false);
+const catalogDrawerMounted = ref(false);
+watch(importModalOpen, (open) => { if (open) importModalMounted.value = true; });
+watch(catalogDrawerOpen, (open) => { if (open) catalogDrawerMounted.value = true; });
 const hubRefreshTick = ref(0);
 const importedVersion = ref('');
 const pendingDraftRules = ref<StrategyRules | null>(null);
@@ -360,7 +365,7 @@ onMounted(loadState);
       tabindex="0"
       v-show="activeTab === 'risk'"
     >
-      <StrategyRiskTab :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
+      <StrategyRiskTab v-if="activeTab === 'risk'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
     </div>
     <div
       id="st-panel-council"
@@ -369,7 +374,7 @@ onMounted(loadState);
       tabindex="0"
       v-show="activeTab === 'council'"
     >
-      <StrategyCouncilTab :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
+      <StrategyCouncilTab v-if="activeTab === 'council'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
     </div>
     <div
       id="st-panel-prompt"
@@ -378,7 +383,7 @@ onMounted(loadState);
       tabindex="0"
       v-show="activeTab === 'prompt'"
     >
-      <StrategyPromptTab :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
+      <StrategyPromptTab v-if="activeTab === 'prompt'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
     </div>
     <div
       id="st-panel-evolution"
@@ -387,7 +392,7 @@ onMounted(loadState);
       tabindex="0"
       v-show="activeTab === 'evolution'"
     >
-      <StrategyEvolutionTab :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
+      <StrategyEvolutionTab v-if="activeTab === 'evolution'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
     </div>
     <div
       id="st-panel-schedule"
@@ -396,10 +401,11 @@ onMounted(loadState);
       tabindex="0"
       v-show="activeTab === 'schedule'"
     >
-      <StrategyScheduleTab :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
+      <StrategyScheduleTab v-if="activeTab === 'schedule'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
     </div>
 
     <StrategyPackageImportModal
+      v-if="importModalMounted"
       :open="importModalOpen"
       :isSuperadmin="auth.isSuperadmin"
       :initialUrl="importInitialUrl"
@@ -409,6 +415,7 @@ onMounted(loadState);
     />
 
     <StrategyHubCatalogDrawer
+      v-if="catalogDrawerMounted"
       :open="catalogDrawerOpen"
       :isSuperadmin="auth.isSuperadmin"
       @close="catalogDrawerOpen = false"

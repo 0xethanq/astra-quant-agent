@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, shallowRef, computed } from 'vue'
 import { useI18n } from '../composables/useI18n'
 import { setServerBusinessTimeZone } from '../utils/format'
+import { markBootStage } from '../utils/perf'
 import type { DashboardResponse, InstrumentFactor, PositionItem, PendingOrderItem } from '../types/dashboard'
 
 export const useDashboardStore = defineStore('dashboard', () => {
@@ -118,10 +119,22 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const logs = computed(() => [...(data.value?.logs || [])].reverse())
   const isStale = computed(() => data.value?.is_stale ?? false)
 
-  // Actions: in-flight 引用计数 + 递增 seq 防慢响应乱序覆盖，页面隐藏时暂停轮询
+  // Actions: in-flight 引用计数 + 递增 seq 防慢响应乱序覆盖 + ETag/304 零字节轮询 + boot.js 预热认领
   let _inflightCount = 0
   let _seq = 0
   let _lastAppliedSeq = 0
+  let _lastEtag: string | null = null
+
+  function consumeBootAllPrefetch(): Promise<Response | null> | null {
+    if (typeof window === 'undefined') return null
+    const bag = (window as any).__ASTRA_PREFETCH__
+    if (!bag || !bag.all) return null
+    const fresh = typeof bag.ts === 'number' && Date.now() - bag.ts < 10_000
+    const promise = fresh ? bag.all : null
+    bag.all = null
+    return promise
+  }
+
   async function fetchDashboard(silent = false) {
     if (_inflightCount > 0 && silent) return
     _inflightCount++
@@ -133,16 +146,40 @@ export const useDashboardStore = defineStore('dashboard', () => {
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null
     const timer = ac ? setTimeout(() => ac.abort(), 15000) : null
     try {
-      const resp = await fetch('/api/all', {
-        cache: 'no-cache',
-        ...(ac ? { signal: ac.signal } : {}),
-      })
+      let resp: Response | null = null
+      if (!data.value) {
+        const prefetched = consumeBootAllPrefetch()
+        if (prefetched) {
+          resp = await prefetched
+        }
+      }
+      if (!resp) {
+        const headers: Record<string, string> = {}
+        if (silent && data.value && _lastEtag) {
+          headers['If-None-Match'] = _lastEtag
+        }
+        resp = await fetch('/api/all', {
+          cache: 'no-cache',
+          headers,
+          ...(ac ? { signal: ac.signal } : {}),
+        })
+      }
+      if (resp.status === 304 && data.value) {
+        if (mySeq < _lastAppliedSeq) return
+        _lastAppliedSeq = mySeq
+        lastUpdated.value = new Date()
+        isConnected.value = true
+        error.value = null
+        return
+      }
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}: ${resp.statusText}`)
       }
+      const etag = resp.headers?.get('etag')
       const json: DashboardResponse = await resp.json()
       if (mySeq < _lastAppliedSeq) return   // 陈旧响应：已被更新的发起覆盖，禁落盘
       _lastAppliedSeq = mySeq
+      if (etag) _lastEtag = etag
       if (json?.data_health?.timezone) {
         setServerBusinessTimeZone(json.data_health.timezone)
       }
@@ -150,6 +187,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
       lastUpdated.value = new Date()
       isConnected.value = true
       error.value = null
+      markBootStage('data-ready')
     } catch (err: any) {
       if (mySeq < _lastAppliedSeq) return
       console.error('[DashboardStore] fetch failed:', err)

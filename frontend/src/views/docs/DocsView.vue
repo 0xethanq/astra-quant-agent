@@ -47,6 +47,11 @@ const mobileMenuOpen = ref(false);
 const scrolled = ref(false);
 const zoomImage = ref<string | null>(null);
 const zoomPanel = ref<HTMLElement | null>(null);
+function openZoom(ev: MouseEvent, fallback: string) {
+  const btn = ev.currentTarget as HTMLElement | null;
+  const img = btn?.querySelector('img') as HTMLImageElement | null;
+  zoomImage.value = img?.currentSrc || img?.src || fallback;
+}
 const { sync: syncZoomFocus, release: releaseZoomFocus } = useModalFocus(
   zoomPanel,
   () => { zoomImage.value = null; },
@@ -302,13 +307,15 @@ const { publicHref, externalClick } = usePublicLinks();
 
           <div class="dsh-card p-3 space-y-2">
             <button type="button"
-              @click="zoomImage = '/images/v920_dashboard.png'"
+              @click="openZoom($event, '/images/v920_dashboard.png')"
               class="block w-full text-left cursor-zoom-in group"
               :title="t('docs.zoomHint')"
             >
               <img
                 src="/images/v920_dashboard.png"
                 :alt="t('docs.c1.fig1Alt')"
+                decoding="async"
+                fetchpriority="high"
                 class="w-full rounded-xs"
               />
             </button>
@@ -340,13 +347,15 @@ const { publicHref, externalClick } = usePublicLinks();
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             <div class="dsh-card p-3 space-y-2">
               <button type="button"
-                @click="zoomImage = '/images/v920_decisions.png'"
+                @click="openZoom($event, '/images/v920_decisions.png')"
                 class="block w-full text-left cursor-zoom-in"
                 :title="t('docs.zoomHint')"
               >
                 <img
                   src="/images/v920_decisions.png"
                   :alt="t('docs.c2.fig2Alt')"
+                  loading="lazy"
+                  decoding="async"
                   class="w-full rounded-xs"
                 />
               </button>
@@ -354,13 +363,15 @@ const { publicHref, externalClick } = usePublicLinks();
             </div>
             <div class="dsh-card p-3 space-y-2">
               <button type="button"
-                @click="zoomImage = '/images/v920_cot_drawer.png'"
+                @click="openZoom($event, '/images/v920_cot_drawer.png')"
                 class="block w-full text-left cursor-zoom-in"
                 :title="t('docs.zoomHint')"
               >
                 <img
                   src="/images/v920_cot_drawer.png"
                   :alt="t('docs.c2.fig3Alt')"
+                  loading="lazy"
+                  decoding="async"
                   class="w-full rounded-xs"
                 />
               </button>
@@ -368,13 +379,15 @@ const { publicHref, externalClick } = usePublicLinks();
             </div>
             <div class="dsh-card p-3 space-y-2">
               <button type="button"
-                @click="zoomImage = '/images/v920_review.png'"
+                @click="openZoom($event, '/images/v920_review.png')"
                 class="block w-full text-left cursor-zoom-in"
                 :title="t('docs.zoomHint')"
               >
                 <img
                   src="/images/v920_review.png"
                   :alt="t('docs.c2.fig4Alt')"
+                  loading="lazy"
+                  decoding="async"
                   class="w-full rounded-xs"
                 />
               </button>
@@ -382,13 +395,15 @@ const { publicHref, externalClick } = usePublicLinks();
             </div>
             <div class="dsh-card p-3 space-y-2">
               <button type="button"
-                @click="zoomImage = '/images/v920_ledger.png'"
+                @click="openZoom($event, '/images/v920_ledger.png')"
                 class="block w-full text-left cursor-zoom-in"
                 :title="t('docs.zoomHint')"
               >
                 <img
                   src="/images/v920_ledger.png"
                   :alt="t('docs.c2.fig5Alt')"
+                  loading="lazy"
+                  decoding="async"
                   class="w-full rounded-xs"
                 />
               </button>
@@ -438,13 +453,15 @@ const { publicHref, externalClick } = usePublicLinks();
 
           <div class="dsh-card p-3 space-y-2">
             <button type="button"
-              @click="zoomImage = '/images/v920_admin_agent.png'"
+              @click="openZoom($event, '/images/v920_admin_agent.png')"
               class="block w-full text-left cursor-zoom-in"
               :title="t('docs.zoomHint')"
             >
               <img
                 src="/images/v920_admin_agent.png"
                 :alt="t('docs.c3.fig6Alt')"
+                loading="lazy"
+                decoding="async"
                 class="w-full rounded-xs"
               />
             </button>
@@ -512,13 +529,15 @@ const { publicHref, externalClick } = usePublicLinks();
 
           <div class="dsh-card p-3 space-y-2">
             <button type="button"
-              @click="zoomImage = '/images/v920_admin_strategy.png'"
+              @click="openZoom($event, '/images/v920_admin_strategy.png')"
               class="block w-full text-left cursor-zoom-in"
               :title="t('docs.zoomHint')"
             >
               <img
                 src="/images/v920_admin_strategy.png"
                 :alt="t('docs.c4.fig7Alt')"
+                loading="lazy"
+                decoding="async"
                 class="w-full rounded-xs"
               />
             </button>

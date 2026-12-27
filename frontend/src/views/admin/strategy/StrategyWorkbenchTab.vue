@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import BaseSparkline from '../../../components/base/BaseSparkline.vue';
 import { useApi } from '../../../composables/useApi';
@@ -9,9 +9,9 @@ import { useTimezone } from '../../../composables/useTimezone';
 import { useToast } from '../../../composables/useToast';
 import { fmtDateTime } from '../../../utils/format';
 import StrategyReviewPanel from './StrategyReviewPanel.vue';
-import WorkbenchDiffDrawer from './WorkbenchDiffDrawer.vue';
-import WorkbenchReplayDrawer from './WorkbenchReplayDrawer.vue';
-import StrategyPackageExportModal from './StrategyPackageExportModal.vue';
+const WorkbenchDiffDrawer = defineAsyncComponent(() => import('./WorkbenchDiffDrawer.vue'));
+const WorkbenchReplayDrawer = defineAsyncComponent(() => import('./WorkbenchReplayDrawer.vue'));
+const StrategyPackageExportModal = defineAsyncComponent(() => import('./StrategyPackageExportModal.vue'));
 import { formatRulesSummary, type PackageKind, type StrategyRules } from './strategyHubLogic';
 import {
   buildAskAgentVersionQuery,
@@ -1612,6 +1612,7 @@ onUnmounted(() => {
     </section>
 
     <WorkbenchDiffDrawer
+      v-if="diffDrawerOpen"
       :open="diffDrawerOpen"
       :versionId="selected"
       :versions="state?.versions || []"
@@ -1620,6 +1621,7 @@ onUnmounted(() => {
     />
 
     <WorkbenchReplayDrawer
+      v-if="replayDrawerOpen"
       :open="replayDrawerOpen"
       :title="replayDrawerTitle"
       :attribution="replayDrawerAttribution"
@@ -1628,6 +1630,7 @@ onUnmounted(() => {
     />
 
     <StrategyPackageExportModal
+      v-if="exportModalOpen"
       :open="exportModalOpen"
       :kind="exportKind"
       :targetId="exportTargetId"

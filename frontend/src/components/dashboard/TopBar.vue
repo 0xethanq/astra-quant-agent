@@ -6,6 +6,7 @@ import { useLocalStorage } from '../../composables/useLocalStorage';
 import { Activity, ArrowUpCircle, ChevronsLeft, ChevronsRight } from 'lucide-vue-next';
 import { Manual, ConsoleWindow } from '../base/navigationIcons';
 import { publicTabs } from '../../config/nav';
+import { prefetchRoute } from '../../router/prefetch';
 import { useAuthStore } from '../../stores/auth';
 import { useI18n } from '../../composables/useI18n';
 import { useUi } from '../../composables/useUi';
@@ -66,6 +67,8 @@ function go(path: string) {
         :title="t(tab.labelKey)"
         :aria-label="t(tab.labelKey)"
         :aria-current="activeTabKey === tab.key ? 'page' : undefined"
+        @pointerenter="prefetchRoute(tab.path)"
+        @focus="prefetchRoute(tab.path)"
         @click="go(tab.path)"
       >
         <component :is="tab.icon" :size="19" :stroke-width="1.8" aria-hidden="true" />
@@ -74,7 +77,8 @@ function go(path: string) {
     </nav>
     <div class="mt-auto pt-5">
       <RouterLink v-for="link in [{ path: '/docs', icon: Manual, key: 'docs' }, { path: '/admin', icon: ConsoleWindow, key: 'console' }]"
-        :key="link.key" :to="link.path" class="rail-link" :title="t(`nav.actions.${link.key}`)" :aria-label="t(`nav.actions.${link.key}`)">
+        :key="link.key" :to="link.path" class="rail-link" :title="t(`nav.actions.${link.key}`)" :aria-label="t(`nav.actions.${link.key}`)"
+        @pointerenter="prefetchRoute(link.path)" @focus="prefetchRoute(link.path)">
         <component :is="link.icon" :size="19" :stroke-width="1.8" aria-hidden="true" />
         <span class="rail-label">{{ t(`nav.actions.${link.key}`) }}</span>
       </RouterLink>

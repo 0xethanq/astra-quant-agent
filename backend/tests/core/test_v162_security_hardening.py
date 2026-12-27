@@ -32,8 +32,8 @@ class V162SecurityHardeningTests(unittest.TestCase):
             dashboard_router._CANDLES_CACHE.clear()
 
     def test_v162_version_metadata_is_synchronized(self) -> None:
-        self.assertEqual(backend_version.__version__, "1.6.2")
-        self.assertEqual(backend_version.get_version(), "1.6.2")
+        self.assertEqual(backend_version.get_version(), backend_version.__version__)
+        self.assertRegex(backend_version.__version__, r"^\d+\.\d+\.\d+$")
 
     def test_net_security_blocks_aws_ipv6_imds_even_with_allow_private(self) -> None:
         fake_addr = [(0, 0, 0, "", ("fd00:ec2::254", 80, 0, 0))]

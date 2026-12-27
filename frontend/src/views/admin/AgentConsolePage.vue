@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowDown,
@@ -37,11 +37,11 @@ import { useTimezone } from '../../composables/useTimezone';
 import { useToast } from '../../composables/useToast';
 import { fmtDateTime } from '../../utils/format';
 import { renderSafeMarkdown } from '../../utils/markdown';
-import AgentPreferencesModal from './agent/AgentPreferencesModal.vue';
+const AgentPreferencesModal = defineAsyncComponent(() => import('./agent/AgentPreferencesModal.vue'));
 import AgentProposalCard from './agent/AgentProposalCard.vue';
 import AgentRichCard from './agent/AgentRichCard.vue';
-import AgentSessionDrawer from './agent/AgentSessionDrawer.vue';
-import AgentSlashMenu from './agent/AgentSlashMenu.vue';
+const AgentSessionDrawer = defineAsyncComponent(() => import('./agent/AgentSessionDrawer.vue'));
+const AgentSlashMenu = defineAsyncComponent(() => import('./agent/AgentSlashMenu.vue'));
 import AgentStrategySidebar from './agent/AgentStrategySidebar.vue';
 import {
   type AgentInsightsPayload,

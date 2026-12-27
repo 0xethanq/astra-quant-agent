@@ -4,7 +4,7 @@ import CycleTools from './insights/CycleTools.vue'
 import ShareLink from '../../components/base/ShareLink.vue';
 /** 系统日志控制台（运行日志流、错误汇聚与 AI 决策卷宗；embedded 时作为子页签隐藏说明保留操作按钮） */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { useI18n } from '../../composables/useI18n';
 import { useTimezone } from '../../composables/useTimezone';
@@ -38,8 +38,8 @@ import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import BaseTabs from '../../components/base/BaseTabs.vue';
 import BaseDrawer from '../../components/base/BaseDrawer.vue';
-import DecisionMarket from './strategy/DecisionMarket.vue';
-import AuditPage from './AuditPage.vue';
+const DecisionMarket = defineAsyncComponent(() => import('./strategy/DecisionMarket.vue'));
+const AuditPage = defineAsyncComponent(() => import('./AuditPage.vue'));
 
 const { t } = useI18n();
 const { activeTz } = useTimezone();

@@ -4,32 +4,44 @@ import PublicIntro from '../components/dashboard/PublicIntro.vue';
  * DashboardLayout.vue · AstraQuant 量化交易工作台骨架布局
  * 桌面端使用可收起的侧栏，移动端使用底部标签栏。
  */
-import { computed, defineAsyncComponent, onMounted, onUnmounted, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useRouteFocus } from '../composables/useRouteFocus';
 import { useDashboardStore } from '../stores/dashboard';
 import { useUi } from '../composables/useUi';
-import FirstRunGuide from '../components/dashboard/FirstRunGuide.vue';
 import TopBar from '../components/dashboard/TopBar.vue';
 import MobileTabBar from '../components/dashboard/MobileTabBar.vue';
-import MatrixView from '../views/dashboard/MatrixView.vue';
+import SkipLink from '../components/base/SkipLink.vue';
 
-// 性能优化：非首屏工作台按需异步加载（代码分割），大幅减小初始首屏 Bundle 体积
+// 性能优化：所有工作台标签与全局浮层按需异步分包，避免非 K 线路由下载图表引擎及隐藏弹窗触发冗余请求
+const MatrixView = defineAsyncComponent(() => import('../views/dashboard/MatrixView.vue'));
 const RadarView = defineAsyncComponent(() => import('../views/dashboard/RadarView.vue'));
 const NewsView = defineAsyncComponent(() => import('../views/dashboard/NewsView.vue'));
 const EvolutionView = defineAsyncComponent(() => import('../views/dashboard/EvolutionView.vue'));
 const LedgerView = defineAsyncComponent(() => import('../views/dashboard/LedgerView.vue'));
-import AboutModal from '../components/dashboard/AboutModal.vue';
-import RebateModal from '../components/dashboard/RebateModal.vue';
-import SkipLink from '../components/base/SkipLink.vue';
-import TrajectoryPanel from '../components/dashboard/TrajectoryPanel.vue';
+const FirstRunGuide = defineAsyncComponent(() => import('../components/dashboard/FirstRunGuide.vue'));
+const TrajectoryPanel = defineAsyncComponent(() => import('../components/dashboard/TrajectoryPanel.vue'));
+const AboutModal = defineAsyncComponent(() => import('../components/dashboard/AboutModal.vue'));
+const RebateModal = defineAsyncComponent(() => import('../components/dashboard/RebateModal.vue'));
 
 const route = useRoute();
 useRouteFocus();
 const store = useDashboardStore();
-const { trajectoryOpen } = useUi();
+const { trajectoryOpen, aboutOpen, rebateOpen } = useUi();
 
 const activeTab = computed(() => (route.meta?.tab as string) || 'home');
+const showFirstRunGuide = computed(() => {
+  const status = String((store.data as any)?.data_health?.status || '').toUpperCase();
+  return status === 'NOT_READY' || status === 'OFFLINE';
+});
+
+// 浮层首次打开后再挂载并锁存，既消除首屏多余挂载与请求，又完整保留关闭过渡动画
+const trajectoryMounted = ref(false);
+const aboutMounted = ref(false);
+const rebateMounted = ref(false);
+watch(trajectoryOpen, (open) => { if (open) trajectoryMounted.value = true; }, { immediate: true });
+watch(aboutOpen, (open) => { if (open) aboutMounted.value = true; }, { immediate: true });
+watch(rebateOpen, (open) => { if (open) rebateMounted.value = true; }, { immediate: true });
 
 watch(activeTab, (v) => {
   store.activeTab = v as any;
@@ -63,8 +75,8 @@ onUnmounted(() => {
           class="flex-1 min-w-0 overflow-x-clip outline-none"
         >
           <div class="mx-auto w-full desk-content max-w-[1600px] px-4 sm:px-6 2xl:px-8 pt-3 sm:pt-5 md:pb-14">
-            <!-- 陌生人的第一公里：只在读不到账户数据时出现，就绪即消失 -->
-            <FirstRunGuide />
+            <!-- 陌生人的第一公里：只在读不到账户数据时按需加载出现，就绪即消失 -->
+            <FirstRunGuide v-if="showFirstRunGuide" />
             <KeepAlive :max="5">
               <MatrixView v-if="activeTab === 'home'" key="home" />
               <RadarView v-else-if="activeTab === 'decisions'" key="decisions" />
@@ -80,10 +92,10 @@ onUnmounted(() => {
       <MobileTabBar class="md:hidden" />
     </div>
 
-    <!-- 全局浮层组件 -->
-    <TrajectoryPanel :open="trajectoryOpen" @close="trajectoryOpen = false" />
-    <AboutModal />
-    <RebateModal />
+    <!-- 全局浮层组件（首次打开后按需挂载） -->
+    <TrajectoryPanel v-if="trajectoryMounted" :open="trajectoryOpen" @close="trajectoryOpen = false" />
+    <AboutModal v-if="aboutMounted" />
+    <RebateModal v-if="rebateMounted" />
   </div>
 </template>
 

@@ -1,5 +1,8 @@
-import { registerIndicator, registerOverlay, type KLineData } from 'klinecharts'
+import type { KLineData } from 'klinecharts'
 import { fmtDate } from '../../utils/format'
+
+type KLineChartsModule = typeof import('klinecharts')
+let klineModulePromise: Promise<KLineChartsModule> | null = null
 
 export const GHOST_CANDLES = [
   { wickTop: 54, wickH: 22, bodyTop: 58, bodyH: 11, up: false },
@@ -22,11 +25,21 @@ export const GHOST_CANDLES = [
 
 let extensionsRegistered = false
 
-export function registerChartExtensions(): void {
+export function loadKLineCharts(): Promise<KLineChartsModule> {
+  if (!klineModulePromise) {
+    klineModulePromise = import('klinecharts').then((mod) => {
+      registerChartExtensions(mod)
+      return mod
+    })
+  }
+  return klineModulePromise
+}
+
+export function registerChartExtensions(mod: Pick<KLineChartsModule, 'registerIndicator' | 'registerOverlay'>): void {
   if (extensionsRegistered) return
   extensionsRegistered = true
 
-  registerOverlay({
+  mod.registerOverlay({
     name: 'priceLine',
     totalStep: 2,
     needDefaultPointFigure: false,
@@ -159,7 +172,7 @@ export function registerChartExtensions(): void {
     },
   })
 
-  registerIndicator({
+  mod.registerIndicator({
     name: 'VWAP',
     shortName: 'VWAP',
     series: 'price',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, provide, watch } from 'vue';
+import { computed, defineAsyncComponent, provide, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-vue-next';
 import PageHeader from '../../components/admin/PageHeader.vue';
@@ -8,8 +8,8 @@ import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 import { useI18n } from '../../composables/useI18n';
 import { SECURITY_KEY, useSecurityAdmin, type SecurityTabKey } from './security/useSecurityAdmin';
 import SecurityVenueTab from './security/SecurityVenueTab.vue';
-import SecurityPortfolioTab from './security/SecurityPortfolioTab.vue';
-import SecurityEmergencyTab from './security/SecurityEmergencyTab.vue';
+const SecurityPortfolioTab = defineAsyncComponent(() => import('./security/SecurityPortfolioTab.vue'));
+const SecurityEmergencyTab = defineAsyncComponent(() => import('./security/SecurityEmergencyTab.vue'));
 
 const route = useRoute();
 const router = useRouter();
@@ -155,7 +155,7 @@ watch(activeTab, (next) => {
         tabindex="0"
         v-show="activeTab === 'pool'"
       >
-        <SecurityPortfolioTab />
+        <SecurityPortfolioTab v-if="activeTab === 'pool'" />
       </div>
       <div
         id="sc-panel-emergency"
@@ -164,7 +164,7 @@ watch(activeTab, (next) => {
         tabindex="0"
         v-show="activeTab === 'emergency'"
       >
-        <SecurityEmergencyTab />
+        <SecurityEmergencyTab v-if="activeTab === 'emergency'" />
       </div>
     </template>
   </div>

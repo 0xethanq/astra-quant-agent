@@ -11,6 +11,19 @@
     if (localStorage.getItem('astra_cvd') === '1') d.setAttribute('data-cvd', 'true');
   } catch (e) {}
 
+  // 首屏并行预热公开看板 API，与 JS/CSS 下载同时进行，消灭首屏串行瀑布
+  try {
+    var p = (window.location && window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    if (typeof window.fetch === 'function') {
+      var prefetch = { ts: Date.now(), edition: null, all: null };
+      prefetch.edition = window.fetch('/api/v1/system/edition').catch(function () { return null; });
+      if (p === '/' || p === '/decisions' || p === '/news' || p === '/review' || p === '/ledger') {
+        prefetch.all = window.fetch('/api/all', { cache: 'no-cache' }).catch(function () { return null; });
+      }
+      window.__ASTRA_PREFETCH__ = prefetch;
+    }
+  } catch (e) {}
+
   var gfonts = document.getElementById('astra-gfonts');
   if (gfonts) {
     if (gfonts.sheet) {

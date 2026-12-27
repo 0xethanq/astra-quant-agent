@@ -217,8 +217,21 @@ export async function loadEdition(force = false): Promise<EditionState> {
     editionState.loaded = true;
     return editionState;
   }
+  const consumePrefetchedEdition = (): Promise<any> | null => {
+    if (force || typeof window === 'undefined') return null;
+    const bag = (window as any).__ASTRA_PREFETCH__;
+    if (!bag || !bag.edition) return null;
+    const fresh = typeof bag.ts === 'number' && Date.now() - bag.ts < 10_000;
+    const promise = fresh ? bag.edition : null;
+    bag.edition = null;
+    return promise;
+  };
   editionInflight = Promise.resolve()
-    .then(() => fetchFn('/api/v1/system/edition'))
+    .then(async () => {
+      const prefetched = consumePrefetchedEdition();
+      const resp = prefetched ? await prefetched : null;
+      return resp || fetchFn('/api/v1/system/edition');
+    })
     .then(async (resp: any) => {
       if (resp && resp.ok) {
         const data = await resp.json();

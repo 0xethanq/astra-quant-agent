@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import DecisionLab from './insights/DecisionLab.vue'
-import { provide } from 'vue';
+import { defineAsyncComponent, provide } from 'vue';
 import { useLlmConfig } from '../../composables/useLlmConfig';
 import { LLM_KEY } from './llm/injection';
 import ProviderListView from './llm/ProviderListView.vue';
-import ProviderDetailView from './llm/ProviderDetailView.vue';
-import RemoteFetchDialog from './llm/RemoteFetchDialog.vue';
-import ModelEditDialog from './llm/ModelEditDialog.vue';
+const ProviderDetailView = defineAsyncComponent(() => import('./llm/ProviderDetailView.vue'));
+const RemoteFetchDialog = defineAsyncComponent(() => import('./llm/RemoteFetchDialog.vue'));
+const ModelEditDialog = defineAsyncComponent(() => import('./llm/ModelEditDialog.vue'));
 
 const llm = useLlmConfig();
 provide(LLM_KEY, llm);
