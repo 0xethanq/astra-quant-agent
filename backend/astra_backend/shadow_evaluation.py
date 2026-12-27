@@ -47,8 +47,8 @@ def _evaluate_shadow_decisions(
     if resolve_model_fn is None:
         from astra_backend.strategy_workbench import resolve_strategy_model as resolve_model_fn
     from astra_backend.brain.portfolio_v2 import (
-        PORTFOLIO_PLAN_V2_JSON_SCHEMA,
         PORTFOLIO_V2_SCHEMA_VERSION,
+        build_portfolio_v2_json_schema,
         build_v2_system_addendum,
         validate_and_normalize_portfolio_plan_v2,
     )
@@ -442,7 +442,13 @@ def _evaluate_shadow_decisions(
             cache_meta={"shadow": True, "version_id": version.get("id")},
             response_format={
                 "type": "json_schema",
-                "json_schema": {"name": "portfolio_plan_v2", "strict": False, "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA},
+                "json_schema": {
+                    "name": "portfolio_plan_v2",
+                    "strict": False,
+                    "schema": build_portfolio_v2_json_schema(
+                        [str(p.get("instId") or "") for p in packages if isinstance(p, dict) and p.get("instId")]
+                    ),
+                },
             },
             llm_call_fn=llm_call_fn,
             usage_tracker=usage_tracker,

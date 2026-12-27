@@ -7,7 +7,7 @@ from __future__ import annotations
 import concurrent.futures
 import logging
 import time
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 from astra_backend.config import env_str
 from astra_backend.council.debate_seats import (  # noqa: F401
@@ -40,6 +40,7 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
     *,
     portfolio_v2: bool = False,
     v3_veto_mode: bool = False,
+    target_inst_ids: Optional[Sequence[str]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Execute Hedge Fund Investment Committee Deliberation:
 
@@ -561,13 +562,23 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
 
     response_format: Dict[str, Any] = {"type": "json_object"}
     if portfolio_v2:
-        from astra_backend.brain.portfolio_v2 import PORTFOLIO_PLAN_V2_JSON_SCHEMA, build_v2_system_addendum
+        from astra_backend.brain.portfolio_v2 import (
+            build_portfolio_v2_json_schema,
+            build_v2_system_addendum,
+        )
 
         if "PortfolioPlanV2 多体制与风险预算契约" not in cio_system_prompt:
             cio_system_prompt += build_v2_system_addendum()
+        effective_inst_ids = list(target_inst_ids or ())
+        if not effective_inst_ids and isinstance(consensus_data, dict) and isinstance(consensus_data.get("by_symbol"), dict):
+            effective_inst_ids = list(consensus_data["by_symbol"].keys())
         response_format = {
             "type": "json_schema",
-            "json_schema": {"name": "portfolio_plan_v2", "strict": False, "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA},
+            "json_schema": {
+                "name": "portfolio_plan_v2",
+                "strict": False,
+                "schema": build_portfolio_v2_json_schema(effective_inst_ids or None),
+            },
         }
 
     cio_user_prompt = (

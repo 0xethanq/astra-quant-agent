@@ -272,6 +272,12 @@ def assemble_decision_cache(
         final_margin = normalized_d_item.get("margin_usdt", ai_margin)
         final_tp = normalized_d_item.get("take_profit_price", take_profit)
         final_sl = normalized_d_item.get("stop_loss_price", stop_loss)
+        is_omitted = inst_id in omitted_inst_ids
+        raw_model_reason = str(
+            d_item.get("summary_reason")
+            or d_item.get("reasoning")
+            or ("" if is_omitted else (d_item.get("market_structure") or d_item.get("factor_evidence") or ""))
+        ).strip()
 
         standard_cache[inst_id] = {
             "instId": inst_id,
@@ -321,7 +327,7 @@ def assemble_decision_cache(
                 "stop_loss_price": final_sl,
                 "risk_reward_ratio": f"{rr:.2f} : 1" if rr > 0 else "--",
                 **({"thesis_card": thesis_card} if thesis_card else {}),
-                "summary_reason": rejection_reason or str(d_item.get("summary_reason") or d_item.get("reasoning") or "全市场矩阵综合评估中")[:120],
+                "summary_reason": (rejection_reason or raw_model_reason or "全市场矩阵综合评估中")[:120],
                 **{
                     _dk: normalized_d_item[_dk]
                     for _dk in (
@@ -338,10 +344,10 @@ def assemble_decision_cache(
                     if normalized_d_item.get(_dk) is not None
                 },
                 # 显式拆分决策来源与风控拦截状态，summary_reason 保留作为兼容展示摘要
-                "decision_source": "omitted" if inst_id in omitted_inst_ids else "model",
+                "decision_source": "omitted" if is_omitted else "model",
                 "gate_blocked": bool(rejection_reason),
                 "gate_reason": rejection_reason,
-                "model_reason": str(d_item.get("summary_reason") or d_item.get("reasoning") or "")[:120],
+                "model_reason": raw_model_reason[:120],
             },
             "data_quality": p.get("data_quality", "invalid"),
             "raw_ticker": {

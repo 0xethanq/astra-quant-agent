@@ -412,7 +412,8 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
             },
         ]
 
-    def _run_dispatch(self, td, packages, llm_fn, telemetry_obj=None, strategy=None):
+    def _run_dispatch(self, td, packages, llm_fn, telemetry_obj=None, strategy=None,
+                      active_inst_ids=None, normalize_pm=None):
         cache_p = str(Path(td) / "ai_brain_decisions.json")
         hist_p = str(Path(td) / "ai_brain_history.json")
         mgmt_p = str(Path(td) / "ai_position_management.json")
@@ -439,9 +440,9 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
             Dict=dict,
             _build_effective_prompt_text=lambda **k: "p",
             _build_history_record=lambda **k: k,
-            _normalize_position_management=lambda l, s, **k: [],
+            _normalize_position_management=normalize_pm or (lambda l, s, **k: []),
             _record_cycle_health=lambda *a, **k: None,
-            active_inst_ids=set(),
+            active_inst_ids=set(active_inst_ids or ()),
             active_position_sides={},
             api_format="openai_chat",
             api_key="k",
@@ -503,7 +504,21 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
     def test_legacy_veto_flag_cannot_change_online_default(self):
         from astra_backend import council_manager
 
-        response = json.dumps({"schema_version": "llm_portfolio_v2", "decisions": {}})
+        response = json.dumps({
+            "schema_version": "llm_portfolio_v2",
+            "decisions": {
+                "BTC-USDT-SWAP": {
+                    "action": "WAIT", "confidence": 50,
+                    "entry_price": 0, "stop_loss_price": 0, "take_profit_price": 0,
+                    "summary_reason": "震荡等待确认",
+                },
+                "SOL-USDT-SWAP": {
+                    "action": "WAIT", "confidence": 50,
+                    "entry_price": 0, "stop_loss_price": 0, "take_profit_price": 0,
+                    "summary_reason": "震荡等待确认",
+                },
+            },
+        })
         model = MagicMock(return_value=(response, None, {}, None))
         with (
             tempfile.TemporaryDirectory() as td,
@@ -512,8 +527,60 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
         ):
             out = self._run_dispatch(td, self._sample_packages(), model)
         model.assert_called_once()
-        self.assertEqual(model.call_args.kwargs["response_format"]["json_schema"]["name"], "portfolio_plan_v2")
+        schema_arg = model.call_args.kwargs["response_format"]["json_schema"]
+        self.assertEqual(schema_arg["name"], "portfolio_plan_v2")
+        self.assertEqual(
+            sorted(schema_arg["schema"]["properties"]["decisions"]["required"]),
+            ["BTC-USDT-SWAP", "SOL-USDT-SWAP"],
+        )
         self.assertEqual(out["SOL-USDT-SWAP"]["decision"]["schema_version"], "llm_portfolio_v2")
+
+    def test_omitted_decisions_trigger_repair_and_fail_soft_preserves_position_management(self):
+        from astra_backend import council_manager
+
+        first_empty = json.dumps({
+            "schema_version": "llm_portfolio_v2",
+            "macro_assessment": "震荡",
+            "position_management": [{"instId": "SOL-USDT-SWAP", "action": "CLOSE_MARKET", "confidence": 90, "reason": "结构失效"}],
+            "decisions": {},
+        })
+        repaired_full = json.dumps({
+            "schema_version": "llm_portfolio_v2",
+            "macro_assessment": "震荡",
+            "position_management": [{"instId": "SOL-USDT-SWAP", "action": "CLOSE_MARKET", "confidence": 90, "reason": "结构失效"}],
+            "decisions": {
+                "BTC-USDT-SWAP": {"action": "WAIT", "confidence": 55, "entry_price": 0, "stop_loss_price": 0, "take_profit_price": 0, "summary_reason": "无明确结构位"},
+                "SOL-USDT-SWAP": {"action": "WAIT", "confidence": 55, "entry_price": 0, "stop_loss_price": 0, "take_profit_price": 0, "summary_reason": "持仓失效离场观察"},
+            },
+        })
+        model = MagicMock(side_effect=[(first_empty, None, {}, None), (repaired_full, None, {}, None)])
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(council_manager, "load_council_config", return_value={"enabled": False}),
+        ):
+            out = self._run_dispatch(td, self._sample_packages(), model)
+        self.assertEqual(model.call_count, 2)
+        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["decision_source"], "model")
+        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["summary_reason"], "无明确结构位")
+
+        # When repair retry raises, fail-soft preserves original position_management rather than aborting cycle
+        from scripts.brain.cycle_parts import normalize_position_management
+
+        model_fail = MagicMock(side_effect=[(first_empty, None, {}, None), TimeoutError("repair timeout")])
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(council_manager, "load_council_config", return_value={"enabled": False}),
+        ):
+            out_fb = self._run_dispatch(
+                td, self._sample_packages(), model_fail,
+                active_inst_ids={"SOL-USDT-SWAP"},
+                normalize_pm=normalize_position_management,
+            )
+            pm_saved = json.loads((Path(td) / "ai_position_management.json").read_text(encoding="utf-8"))
+        self.assertEqual(model_fail.call_count, 2)
+        self.assertIsNotNone(out_fb)
+        self.assertEqual(out_fb["BTC-USDT-SWAP"]["decision"]["decision_source"], "omitted")
+        self.assertEqual(pm_saved["instructions"][0]["action"], "CLOSE_MARKET")
 
     def test_historical_veto_preserves_candidate_and_side_order_semantics(self):
         from scripts.brain.veto import merge_veto_results

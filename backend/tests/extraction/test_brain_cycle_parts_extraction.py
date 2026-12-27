@@ -155,6 +155,39 @@ class BuildHistoryRecordTest(unittest.TestCase):
         self.assertEqual(top["council_adopted"], "trader_momentum")
         self.assertEqual(top["policy_version"], "v1")
         self.assertEqual(top["risk_reward_ratio"], 2.5)
+        self.assertEqual(top["decision_source"], "model")
+
+    def test_omitted_decision_source_and_legacy_inference(self):
+        from scripts.trader.entry_outcomes import with_entry_outcomes
+        import tempfile
+
+        cache = {"B": {"decision": {
+            "action": "WAIT",
+            "confidence": 0.0,
+            "risk_reward_ratio": "--",
+            "summary_reason": "全市场矩阵综合评估中",
+            "decision_source": "omitted",
+            "model_reason": "",
+        }, "data_quality": "valid"}}
+        top = self._build(standard_cache=cache)["top_opportunities"][0]
+        self.assertEqual(top["decision_source"], "omitted")
+        self.assertEqual(top["model_reason"], "")
+
+        legacy_cycle = {
+            "time": "2026-12-28T00:00:05+08:00",
+            "policy_hash": "h",
+            "top_opportunities": [{
+                "inst": "BTC",
+                "instId": "BTC-USDT-SWAP",
+                "action": "WAIT",
+                "confidence": 0.0,
+                "gate_blocked": False,
+                "reason": "全市场矩阵综合评估中",
+            }],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            enriched = with_entry_outcomes([legacy_cycle], td)
+        self.assertEqual(enriched[0]["top_opportunities"][0]["decision_source"], "omitted")
 
     def test_leverage_and_margin_defaults_preserved(self):
         cache = {"B": {"decision": {"action": "WAIT", "confidence": 10.0,

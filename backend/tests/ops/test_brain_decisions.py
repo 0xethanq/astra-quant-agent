@@ -392,6 +392,19 @@ class CacheContractTests(_CacheBase, unittest.TestCase):
         out = self._assemble(decisions={})
         self.assertIn("全市场矩阵综合评估中",
                       out["BTC-USDT-SWAP"]["decision"]["summary_reason"])
+        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["decision_source"], "omitted")
+
+    def test_answered_symbol_without_summary_reason_falls_back_to_factor_evidence(self):
+        out = self._assemble(decisions={"BTC-USDT-SWAP": {
+            "action": "WAIT",
+            "confidence": 55,
+            "factor_evidence": "1H RSI=63.5 顶背离，等待回踩确认",
+        }})
+        dec = out["BTC-USDT-SWAP"]["decision"]
+        self.assertEqual(dec["decision_source"], "model")
+        self.assertIn("1H RSI=63.5", dec["summary_reason"])
+        self.assertIn("1H RSI=63.5", dec["model_reason"])
+        self.assertNotIn("全市场矩阵综合评估中", dec["summary_reason"])
 
     def test_policy_snapshot_is_echoed_into_the_cache(self):
         out = self._assemble(decisions={},

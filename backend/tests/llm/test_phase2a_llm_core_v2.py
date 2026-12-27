@@ -26,6 +26,7 @@ from scripts.brain.portfolio_v2 import (
     PLAYBOOKS,
     PORTFOLIO_PLAN_V2_JSON_SCHEMA,
     PORTFOLIO_V2_SCHEMA_VERSION,
+    build_portfolio_v2_json_schema,
     build_v2_system_addendum,
     build_validation_repair_prompt,
     compute_net_rr_and_edge_multiple,
@@ -276,8 +277,49 @@ class PortfolioPlanV2ContractTests(unittest.TestCase):
         dec_schema = PORTFOLIO_PLAN_V2_JSON_SCHEMA["properties"]["decisions"]["additionalProperties"]
         self.assertEqual(
             dec_schema["required"],
-            ["action", "confidence", "entry_price", "stop_loss_price", "take_profit_price"],
+            ["action", "confidence", "entry_price", "stop_loss_price", "take_profit_price", "summary_reason"],
         )
+
+        # Dynamic per-pool schema enumerates every active instId and forbids hallucinated keys
+        dyn_schema = build_portfolio_v2_json_schema(["BTC-USDT-SWAP", "ETH-USDT-SWAP", "BTC-USDT-SWAP"])
+        dyn_dec = dyn_schema["properties"]["decisions"]
+        self.assertEqual(dyn_dec["required"], ["BTC-USDT-SWAP", "ETH-USDT-SWAP"])
+        self.assertEqual(sorted(dyn_dec["properties"].keys()), ["BTC-USDT-SWAP", "ETH-USDT-SWAP"])
+        self.assertIs(dyn_dec["additionalProperties"], False)
+
+        # Opt-in omission detector catches empty decisions, hallucinated keys, and missing summary_reason
+        _, omit_errs = validate_and_normalize_portfolio_plan_v2(
+            {
+                "schema_version": PORTFOLIO_V2_SCHEMA_VERSION,
+                "macro_assessment": "Range",
+                "regime_conflicts": [],
+                "position_management": [],
+                "pending_orders_management": [],
+                "decisions": {"note": {"action": "WAIT", "confidence": 0}},
+            },
+            packages=pkgs,
+            strict_v2=True,
+            report_omitted_decisions_error=True,
+        )
+        self.assertTrue(any("decisions missing pool instruments" in e for e in omit_errs), omit_errs)
+
+        _, blank_reason_errs = validate_and_normalize_portfolio_plan_v2(
+            {
+                "schema_version": PORTFOLIO_V2_SCHEMA_VERSION,
+                "macro_assessment": "Range",
+                "regime_conflicts": [],
+                "position_management": [],
+                "pending_orders_management": [],
+                "decisions": {
+                    "BTC-USDT-SWAP": {"action": "WAIT", "confidence": 55, "entry_price": 0, "stop_loss_price": 0, "take_profit_price": 0},
+                    "ETH-USDT-SWAP": {"action": "WAIT", "confidence": 55, "entry_price": 0, "stop_loss_price": 0, "take_profit_price": 0, "summary_reason": "震荡观望"},
+                },
+            },
+            packages=pkgs,
+            strict_v2=True,
+            report_omitted_decisions_error=True,
+        )
+        self.assertTrue(any("decisions missing summary_reason" in e and "BTC-USDT-SWAP" in e for e in blank_reason_errs), blank_reason_errs)
 
 
 class TransportReviewHealthHardeningTests(unittest.TestCase):

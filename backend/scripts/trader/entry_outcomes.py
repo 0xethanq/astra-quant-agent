@@ -278,21 +278,51 @@ def resolve_position_entry_plan(inst_id, pos_side, position, *, account, intents
     return {}
 
 
+def _normalize_legacy_top_opportunities(cycle):
+    """Infer decision_source='omitted' on legacy history records lacking the explicit field."""
+    if not isinstance(cycle, dict):
+        return cycle
+    opps = cycle.get("top_opportunities")
+    if not isinstance(opps, list) or not opps:
+        return cycle
+    changed = False
+    normalized = []
+    for item in opps:
+        if (
+            isinstance(item, dict)
+            and not item.get("decision_source")
+            and str(item.get("action") or "").upper() == "WAIT"
+            and not item.get("gate_blocked")
+            and "全市场矩阵综合评估中" in str(item.get("reason") or "")
+        ):
+            try:
+                conf = float(item.get("confidence") or 0.0)
+            except (TypeError, ValueError):
+                conf = 0.0
+            if conf <= 0.0:
+                normalized.append({**item, "decision_source": "omitted"})
+                changed = True
+                continue
+        normalized.append(item)
+    return {**cycle, "top_opportunities": normalized} if changed else cycle
+
+
 def with_entry_outcomes(history, data_dir):
     if not isinstance(history, list) or not history:
         return history
+    base_history = [_normalize_legacy_top_opportunities(cycle) for cycle in history]
     records = _read(Path(data_dir) / FILENAME)
     if not records:
-        return history
+        return base_history
     from scripts.okx_runtime import current_environment
     try:
         account = current_environment().identity
     except ValueError:
-        return history
+        return base_history
     cycles = {(c.get('time'), c.get('policy_hash')): c.get('rows', [])
               for c in records if c.get('account') == account}
     result = []
-    for cycle in history:
+    for cycle in base_history:
         rows = cycles.get((cycle.get('time'), cycle.get('policy_hash'))) if isinstance(cycle, dict) else None
         if rows:
             public_rows = [dict(row) for row in rows]

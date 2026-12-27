@@ -115,6 +115,17 @@ def dispatch_llm_and_persist_decisions(*,
         sys_prompt_used = effective_system_prompt
         user_prompt_used = prompt
         schema_v2, addendum_fn, build_repair_fn, validate_v2_fn, _ = _load_v2_modules()
+        pool_inst_ids = [
+            str(p.get("instId") or "").strip()
+            for p in (packages or ())
+            if isinstance(p, dict) and str(p.get("instId") or "").strip()
+        ]
+        try:
+            from astra_backend.brain.portfolio_v2 import build_portfolio_v2_json_schema
+            req_schema_v2 = build_portfolio_v2_json_schema(pool_inst_ids) if pool_inst_ids else schema_v2
+        except Exception as exc:
+            _logger.debug("Falling back to static PortfolioPlanV2 schema: %s", exc)
+            req_schema_v2 = schema_v2
         _prompt_text = str(sys_prompt_used or "")
         _is_en_prompt = (
             ("Role:" in _prompt_text or "PortfolioPlanV2" in _prompt_text or "You are " in _prompt_text)
@@ -153,7 +164,11 @@ def dispatch_llm_and_persist_decisions(*,
                 )
             user_prompt_used = prompt
 
-        def validate_plan(parsed, report_range_mismatch_error: bool = False):
+        def validate_plan(
+            parsed,
+            report_range_mismatch_error: bool = False,
+            report_omitted_decisions_error: bool = False,
+        ):
             import inspect as _inspect
             import scripts.risk_constants as _rc
             _min_lev = int(_safe_num(ctx.get("min_leverage")) or max(1, int(round(float(_rc.MIN_LEVERAGE or 1)))))
@@ -167,19 +182,34 @@ def dispatch_llm_and_persist_decisions(*,
                 "min_net_rr": _safe_num(ctx.get("min_net_rr")) or 1.2,
                 "strict_v2": True,
             }
-            if report_range_mismatch_error:
+            if report_range_mismatch_error or report_omitted_decisions_error:
                 try:
                     sig = _inspect.signature(validate_v2_fn)
-                    if "report_range_mismatch_error" in sig.parameters or any(
+                    has_var_kw = any(
                         p.kind == _inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                    )
+                    if report_range_mismatch_error and (
+                        "report_range_mismatch_error" in sig.parameters or has_var_kw
                     ):
                         val_kwargs["report_range_mismatch_error"] = True
+                    if report_omitted_decisions_error and (
+                        "report_omitted_decisions_error" in sig.parameters or has_var_kw
+                    ):
+                        val_kwargs["report_omitted_decisions_error"] = True
                 except (TypeError, ValueError) as exc:
                     _logger.debug("Ignored signature inspection error on validate_v2_fn: %s", exc)
             norm, errors = validate_v2_fn(parsed, **val_kwargs)
             if not isinstance(parsed, dict) or parsed.get("schema_version") != ONLINE_STRATEGY_MODE:
                 errors.insert(0, f"schema_version must be {ONLINE_STRATEGY_MODE}")
             return norm, errors
+
+        def _is_soft_repair_error(err: Any) -> bool:
+            msg = str(err)
+            return (
+                "without matching range_setup_15m" in msg
+                or "decisions missing pool instruments" in msg
+                or "decisions missing summary_reason" in msg
+            )
 
         _start_mono = monotonic()
 
@@ -216,14 +246,25 @@ def dispatch_llm_and_persist_decisions(*,
                 # 席位提示词里的 {{account_balance}}/{{market_matrix}}/{{trading_memory}}
                 # 等占位符此前从不渲染（render_variables 在委员会全文 0 次）→ 模型只看得到花括号。
                 # 这里把本轮真实运行上下文交给委员会，让席位提示词与交易提示词同源渲染。
-                brain_output, council_transcript = execute_council_debate(
-                    market_prompt=prompt,
-                    original_system_prompt=sys_prompt_used,
-                    timeout=min(float(c_cfg.get("timeout_seconds", 240.0)),
-                                request_budget("council").get("total_timeout", float("inf"))),
-                    runtime_context=runtime_context,
-                    portfolio_v2=True,
-                )
+                import inspect as _inspect
+                debate_kwargs = {
+                    "market_prompt": prompt,
+                    "original_system_prompt": sys_prompt_used,
+                    "timeout": min(float(c_cfg.get("timeout_seconds", 240.0)),
+                                   request_budget("council").get("total_timeout", float("inf"))),
+                    "runtime_context": runtime_context,
+                    "portfolio_v2": True,
+                }
+                if pool_inst_ids:
+                    try:
+                        _dsig = _inspect.signature(execute_council_debate)
+                        if "target_inst_ids" in _dsig.parameters or any(
+                            p.kind == _inspect.Parameter.VAR_KEYWORD for p in _dsig.parameters.values()
+                        ):
+                            debate_kwargs["target_inst_ids"] = pool_inst_ids
+                    except (TypeError, ValueError) as exc:
+                        _logger.debug("Ignored signature inspection error on execute_council_debate: %s", exc)
+                brain_output, council_transcript = execute_council_debate(**debate_kwargs)
                 if brain_output is not None:
                     content = json.dumps(brain_output, ensure_ascii=False)
                     brain_output, errors = validate_plan(brain_output)
@@ -260,7 +301,7 @@ def dispatch_llm_and_persist_decisions(*,
             )
             req_response_format = {
                 "type": "json_schema",
-                "json_schema": {"name": "portfolio_plan_v2", "strict": False, "schema": schema_v2},
+                "json_schema": {"name": "portfolio_plan_v2", "strict": False, "schema": req_schema_v2},
             }
             if council_failed_fallback:
                 _fb_timeout = max(45.0, float(thinking_timeout or 90.0) * 0.5)
@@ -312,12 +353,17 @@ def dispatch_llm_and_persist_decisions(*,
 
             try:
                 parsed = _parse_brain_json(content, json_mod=json, repair_fn=repair_json_object)
-                brain_output, errors = validate_plan(parsed, report_range_mismatch_error=bool(execute_llm_request))
+                brain_output, errors = validate_plan(
+                    parsed,
+                    report_range_mismatch_error=bool(execute_llm_request),
+                    report_omitted_decisions_error=bool(execute_llm_request),
+                )
             except ValueError as parse_error:
                 errors = [str(parse_error)]
 
             if errors and execute_llm_request:
-                range_only_errors = all("without matching range_setup_15m" in str(e) for e in errors)
+                soft_only_errors = isinstance(brain_output, dict) and all(_is_soft_repair_error(e) for e in errors)
+                initial_brain_output = brain_output if soft_only_errors else None
                 repair_user_prompt = build_repair_fn(errors, content)
                 _out_log.warning("[AI Brain Batch] PortfolioPlanV2 结构修复重推 (errors=%s)", len(errors))
                 retry_messages = (
@@ -349,13 +395,25 @@ def dispatch_llm_and_persist_decisions(*,
                     retry_raw = {"usage": retry_usage} if isinstance(retry_usage, dict) else {}
                     raw_res = _merge_raw_usage(raw_res, retry_raw)
                     parsed = _parse_brain_json(content, json_mod=json, repair_fn=repair_json_object)
-                    brain_output, errors = validate_plan(parsed, report_range_mismatch_error=False)
-                except Exception as repair_exc:
-                    if range_only_errors and isinstance(brain_output, dict):
+                    brain_output, errors = validate_plan(
+                        parsed,
+                        report_range_mismatch_error=False,
+                        report_omitted_decisions_error=False,
+                    )
+                    if errors and initial_brain_output is not None:
                         _out_log.warning(
-                            "[AI Brain Batch] wide_range_repricing 归类修复跳过，按 fail-closed 保留原校验结果: %s",
+                            "[AI Brain Batch] PortfolioPlanV2 软修复重试结果未通过校验，按 fail-soft 保留首轮合法结果: %s",
+                            "; ".join(errors[:2]),
+                        )
+                        brain_output = initial_brain_output
+                        errors = []
+                except Exception as repair_exc:
+                    if soft_only_errors and isinstance(initial_brain_output, dict):
+                        _out_log.warning(
+                            "[AI Brain Batch] PortfolioPlanV2 软修复重推失败，按 fail-soft 保留首轮校验结果: %s",
                             repair_exc,
                         )
+                        brain_output = initial_brain_output
                         errors = []
                     else:
                         raise

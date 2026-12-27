@@ -43,6 +43,42 @@ function promptChars(row: any): number | null {
 const opps = computed<any[]>(() => c.value.top_opportunities || []);
 const execution = computed<EntryExecution[]>(() => c.value.entry_execution || []);
 
+function isOmittedOpp(o: any): boolean {
+  return o?.decision_source === 'omitted';
+}
+
+function isActionableOpp(o: any): boolean {
+  return dirOf(o?.action) !== 'flat';
+}
+
+function hasQuotePrices(o: any): boolean {
+  return isActionableOpp(o)
+    || Number(o?.target_entry_price ?? o?.entry_price ?? 0) > 0
+    || Number(o?.stop_loss_price ?? 0) > 0
+    || Number(o?.take_profit_price ?? 0) > 0;
+}
+
+function oppSortRank(o: any): number {
+  if (isActionableOpp(o)) return 0;
+  if (o?.gate_blocked) return 1;
+  if (!isOmittedOpp(o)) return 2;
+  return 3;
+}
+
+const sortedOpps = computed<any[]>(() => (
+  [...opps.value].sort((a, b) => oppSortRank(a) - oppSortRank(b))
+));
+
+const omittedCount = computed<number>(() => (
+  opps.value.filter(isOmittedOpp).length
+));
+
+function opportunityReason(o: any): string {
+  if (isOmittedOpp(o)) return t('dash.radar.omittedFallbackReason');
+  if (o?.gate_blocked) return o.gate_reason || o.reason || o.reasoning || '--';
+  return o?.model_reason || o?.reason || o?.reasoning || '--';
+}
+
 function executionFor(opportunity: any): EntryExecution | undefined {
   return execution.value.find(row => row.instId === opportunity.instId);
 }
@@ -255,33 +291,54 @@ function posActionBadge(action: string): { label: string; class: string } {
           <Zap class="h-3 w-3 text-[var(--accent)]" />
           {{ t('dash.radar.opportunities') }}
         </h4>
+        <p
+          v-if="omittedCount > 0"
+          class="border-l-2 border-[var(--warn)] bg-[var(--warn-bg)] pl-3 py-2 text-xs leading-body text-[var(--warn)]"
+        >
+          {{ t('dash.radar.omittedSummary', undefined, { n: omittedCount, total: opps.length }) }}
+        </p>
         <div class="divide-y divide-[var(--line-1)]">
           <div
-            v-for="o in opps"
-            :key="o.inst"
+            v-for="o in sortedOpps"
+            :key="o.instId || o.inst"
             class="py-3.5 first:pt-0 last:pb-0 space-y-2"
           >
             <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <CryptoLogo :symbol="o.inst" :size="16" />
                 <span class="font-mono font-bold text-xs text-[var(--ink-strong)]">{{ o.inst }}</span>
-                <DirTag :dir="dirOf(o.action)" />
-                <ConfBadge :value="o.confidence" />
                 <span
-                  v-if="o.scale_out_tp"
+                  v-if="isOmittedOpp(o)"
+                  class="rounded-xs px-1.5 py-0.5 text-3xs font-mono font-medium text-[var(--warn)] bg-[var(--warn-bg)]"
+                >
+                  {{ t('dash.radar.sourceOmitted') }}
+                </span>
+                <DirTag v-else :dir="dirOf(o.action)" />
+                <span
+                  v-if="o.gate_blocked"
+                  class="rounded-xs px-1.5 py-0.5 text-3xs font-mono font-medium text-[var(--down)] bg-[var(--down-bg)]"
+                >
+                  {{ t('dash.radar.sourceGateBlocked') }}
+                </span>
+                <ConfBadge v-if="!isOmittedOpp(o)" :value="o.confidence" />
+                <span
+                  v-if="o.scale_out_tp && isActionableOpp(o)"
                   class="rounded-xs px-1.5 py-0.5 text-4xs font-mono font-medium text-[var(--accent)] bg-[var(--accent-bg)]"
                 >
                   {{ t('dash.radar.scaleOutTag') }}
                 </span>
               </div>
-              <span class="rounded-xs px-1.5 py-0.5 text-3xs font-mono text-[var(--ink-2)]" style="background-color: var(--surface-3)">
-                {{ o.suggested_leverage || (o.leverage ? o.leverage + 'x' : '5x') }}
+              <span
+                v-if="isActionableOpp(o) && (o.suggested_leverage || o.leverage)"
+                class="rounded-xs px-1.5 py-0.5 text-3xs font-mono text-[var(--ink-2)] bg-[var(--surface-3)]"
+              >
+                {{ o.suggested_leverage || (o.leverage + 'x') }}
               </span>
             </div>
 
-          <p class="text-xs text-[var(--ink-2)] leading-body">{{ o.reason || o.reasoning || '--' }}</p>
+          <p class="text-xs text-[var(--ink-2)] leading-body">{{ opportunityReason(o) }}</p>
           <button
-            v-if="executionFor(o) || o.action === 'BUY_LONG' || o.action === 'SELL_SHORT' || o.gate_blocked"
+            v-if="executionFor(o) || isActionableOpp(o) || o.gate_blocked"
             type="button"
             class="inline-flex items-center gap-1.5 text-3xs text-[var(--ink-3)]"
             @click="tab = 'execution'"
@@ -290,9 +347,9 @@ function posActionBadge(action: string): { label: string; class: string } {
             <EntryExecutionBadge :status="executionFor(o)?.status ?? 'unknown'" />
           </button>
 
-          <!-- 挂单点位：包含分批止盈 TP1 则为 4 列阶梯；否则维持经典 3 列 -->
+          <!-- 挂单点位：仅存在开仓建议或有效报价时展示，避免观望/未作答行刷屏空白点位 -->
           <div
-            v-if="o.scale_out_tp"
+            v-if="hasQuotePrices(o) && o.scale_out_tp"
             class="grid grid-cols-4 gap-2 pt-2 text-3xs font-mono"
           >
             <div>
@@ -313,7 +370,7 @@ function posActionBadge(action: string): { label: string; class: string } {
             </div>
           </div>
           <div
-            v-else
+            v-else-if="hasQuotePrices(o)"
             class="grid grid-cols-3 gap-2 pt-2 text-3xs font-mono"
           >
             <div>
