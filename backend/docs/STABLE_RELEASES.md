@@ -16,7 +16,7 @@
 
 ```bash
 TAG=vX.Y.Z
-COMMIT=完整提交SHA
+COMMIT=FULL_COMMIT_SHA
 REPO_URL=对应专版的官方仓库地址
 git clone --branch "$TAG" --single-branch "$REPO_URL" astra-stable &&
   test "$(git -C astra-stable rev-parse HEAD)" = "$COMMIT"
@@ -31,7 +31,7 @@ git clone --branch "$TAG" --single-branch "$REPO_URL" astra-stable &&
 ```bash
 EDITION=okx
 VERSION=X.Y.Z
-COMMIT=完整提交SHA
+COMMIT=FULL_COMMIT_SHA
 CURRENT=/opt/astra-current
 TARGET=/opt/astra-releases/vX.Y.Z
 mkdir -p "$(dirname "$TARGET")"
@@ -49,9 +49,9 @@ python3 "$TARGET/backend/deploy/stable_release.py" verify \
   --edition "$EDITION" --version "$VERSION" --commit "$COMMIT"
 ```
 
-### Docker 切换
+### Docker 手工切换（标准双容器优先使用文末脚本）
 
-保留现有 Compose 项目名和宿主机实例目录，使用准备阶段打印的同一个镜像重建后端和网关。下面使用目标提交的 Compose 文件，并通过 `--project-directory` 保持原来的配置、数据、日志及备份挂载。若生产环境使用 Compose 覆盖文件，也要在本次切换中沿用。切换前记下原容器镜像 ID、Compose 文件位置和上一次部署参数，保留原镜像供回退。
+保留现有 Compose 项目名和宿主机实例目录，使用准备阶段打印的同一个镜像重建后端和网关。下面使用目标提交的 Compose 文件，并通过 `--project-directory` 保持原来的配置、数据、日志及备份挂载。手工切换须将 ASTRA_IMAGE、ASTRA_EDITION 和 COMPOSE_FILE 持久化到实例根 .env，保留原项目名及所有覆盖文件。若生产环境使用 Compose 覆盖文件，也要在本次切换中沿用。切换前记下原容器镜像 ID、Compose 文件位置和上一次部署参数，保留原镜像供回退。
 
 ```bash
 INSTANCE=/opt/astra-current
@@ -63,8 +63,48 @@ ASTRA_EDITION="$EDITION" ASTRA_IMAGE="$IMAGE" \
 
 ### 源码切换
 
-将后台与网关的服务配置一起切到 `$TARGET`，包括工作目录、`PYTHONPATH` 和准备好的虚拟环境。新部署须继续读取原有环境文件和凭证。设置相同的 `ASTRA_DATA_DIR`，并让其余运行态路径继续指向既有日志、备份和配置目录。根据本机部署方式选择服务目录或原子切换已有的 `current` 链接。源码和新建的虚拟环境保留在准备时的目录。
+将后台与网关的服务配置一起切到 `$TARGET`，包括工作目录、`PYTHONPATH` 和准备好的虚拟环境。新部署须继续读取原有环境文件和凭证。先按[迁移指南](../../MIGRATION_GUIDE.md)核对原 backend/data 下的密钥和凭证库，特别是旧版已经设置 ASTRA_DATA_DIR 的实例。设置相同的 `ASTRA_DATA_DIR`，并让其余运行态路径继续指向既有日志、备份和配置目录。根据本机部署方式选择服务目录或原子切换已有的 `current` 链接。源码和新建的虚拟环境保留在准备时的目录。
 
 ### 验证与恢复
 
 检查 `/api/v1/health` 的 `edition` 和 `version`，并在后台检查运行提交、网关在线与心跳更新。Docker 可读取两个容器内的 `/app/.astra-revision`，源码部署可检查两个进程的工作目录，确认它们来自同一发布目标。确认账户、配置和运行数据可读后，再恢复升级前的交易状态。健康检查失败时先保持网关停止。数据兼容时使用保留的目录或镜像切回上一版。若涉及不可逆迁移，先核对停机期间的订单与持仓，再按恢复手册评估备份恢复。 [恢复手册](../../RECOVERY_GUIDE.md)
+
+## Docker 标准双容器升级与回退 / Docker upgrade and rollback
+
+以下脚本面向 Linux、Bash、GNU timeout、flock、Python 3.14 和 Compose v2。使用原实例目录及原项目名，仅支持默认挂载、两个服务和可选的 docker-compose.override.yml。自定义 COMPOSE_FILE、外置密钥或数据路径请执行上面的手工流程，另行保存部署参数。清单为空、SHA 缺失、专版不符或历史分叉时停止。不要覆盖种子文件或重新运行向导。
+
+Run in the original project directory. The admin page checks the release. The host performs the switch. Use the matching edition and verified manifest values. Record the prior pause state, pause entries, reconcile pending orders and arrange protection for existing positions during downtime. Verify free disk space for a complete offline backup. Keep external keys and overrides separately.
+
+```bash
+set -eu
+EDITION=okx
+VERSION=X.Y.Z
+COMMIT=FULL_COMMIT_SHA
+INSTANCE=$PWD
+TARGET="/opt/astra-releases/$EDITION-v$VERSION"
+mkdir -p "$(dirname "$TARGET")"
+OLD=$(docker compose exec -T backend cat /app/.astra-revision)
+test -n "$OLD"
+python3 backend/deploy/stable_release.py prepare --edition "$EDITION" \
+  --version "$VERSION" --commit "$COMMIT" --destination "$TARGET" \
+  --build docker --from-revision "$OLD"
+# 在后台暂停开仓并确认生效，完成在途订单对账。data/trading_settings.json 优先于 .env
+bash "$TARGET/backend/deploy/docker-release.sh" switch "$TARGET" "$EDITION" "$VERSION" "$COMMIT"
+docker compose ps
+docker compose exec -T backend curl -fsS http://127.0.0.1:8080/api/v1/health
+```
+
+脚本会停止网关和后端，将 config、data 和种子文件保存到实例根目录下的 .astra-deploy，保留上一镜像并更新根 .env 的 Compose 文件和镜像选择。备份含密钥，须加密离机保存。保留目标目录和 .astra-release-*.yml。以后打开新终端时，先进入原实例根目录并将 TARGET 设为保留的发布目录。不要再次使用旧源码执行 up --build。第一次从旧版本切入时，使用已核验的新版本脚本。版本、专版、两个 SHA、心跳和持仓均通过后才可恢复原交易状态。
+
+The switch stops both services, archives local state, pins Compose and the image in the root .env, and retains one previous image. Encrypt backups off-host. Keep the target checkout. Verify edition, version, both revisions, heartbeat and positions before restoring the prior pause state. After an interrupted switch inspect both containers and the backup before restarting. Never rebuild from the old checkout.
+
+```bash
+# 日常恢复 / Restart pinned services
+bash "$TARGET/backend/deploy/docker-release.sh" restart
+```
+
+仅在已暂停且确认数据库向后兼容时执行下列回退。若迁移不可逆或期间有成交，先停止服务并按恢复手册在隔离目录核对快照。Rollback requires paused entries and confirmed database compatibility. Reconcile any intervening fills before restoring a snapshot.
+
+```bash
+bash "$TARGET/backend/deploy/docker-release.sh" rollback --compatible
+```

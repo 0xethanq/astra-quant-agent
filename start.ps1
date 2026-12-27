@@ -61,7 +61,8 @@ if (-not (Test-Path $PoolFile)) {
         Write-Host "⚠️ Warning: Failed to initialize default instrument pool (exit code $LASTEXITCODE)." -ForegroundColor Yellow
     }
 }
-& $PythonExe -c "from astra_backend.strategy_release import reconcile_deployed_strategy_release; reconcile_deployed_strategy_release()" 2>$null
+& $PythonExe -c "from astra_backend.strategy_migration import reconcile_deployed_strategy_release; reconcile_deployed_strategy_release()"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # 6. Launch Backend Engine (default loopback; set $env:ASTRA_HOST='0.0.0.0' explicitly if needed)
 $BindHost = if ($env:ASTRA_HOST) { $env:ASTRA_HOST } else { "127.0.0.1" }

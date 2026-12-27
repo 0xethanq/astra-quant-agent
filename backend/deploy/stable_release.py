@@ -31,23 +31,23 @@ def checked_target(edition: str, version: str, commit: str) -> StableRelease:
 
 
 def git(directory: Path, *args: str) -> str:
-    return subprocess.check_output(["git", "-C", str(directory), *args], text=True).strip()
+    return subprocess.check_output(["git", "-C", str(directory), *args], text=True, timeout=600).strip()
 
 
 def build_source(destination: Path) -> None:
     venv = destination / "backend" / ".venv"
-    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, timeout=1800)
     venv_python = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    subprocess.run([str(venv_python), "-m", "pip", "install", "-r", str(destination / "backend/requirements.txt")], check=True)
+    subprocess.run([str(venv_python), "-m", "pip", "install", "-r", str(destination / "backend/requirements.txt")], check=True, timeout=1800)
     frontend = destination / "frontend"
     npm = shutil.which("npm")
     if npm is None:
         raise ValueError("npm is required to build the frontend")
-    subprocess.run([npm, "ci"], cwd=frontend, check=True)
+    subprocess.run([npm, "ci"], cwd=frontend, check=True, timeout=1800)
     build = [npm, "run", "build"]
     images = frontend / "public" / "images"
     if not images.is_file() or images.read_text(encoding="utf-8").strip() != "../../backend/docs/images":
-        subprocess.run(build, cwd=frontend, check=True)
+        subprocess.run(build, cwd=frontend, check=True, timeout=1800)
         return
 
     # Git with core.symlinks=false stores the documentation symlink as a text file.
@@ -57,7 +57,7 @@ def build_source(destination: Path) -> None:
         images.rename(placeholder)
         try:
             shutil.copytree(destination / "backend" / "docs" / "images", images)
-            subprocess.run(build, cwd=frontend, check=True)
+            subprocess.run(build, cwd=frontend, check=True, timeout=1800)
         finally:
             if images.exists():
                 images.rename(Path(temporary) / "copied-images")
@@ -74,7 +74,7 @@ def build_docker(destination: Path, edition: str, target: StableRelease) -> None
     for key in ("ASTRA_SITE_URL", "ASTRA_REPO_URL", "ASTRA_STRICT_PROMO_MODE"):
         if env_value(key) is not None:
             command.extend(("--build-arg", key))
-    subprocess.run([*command, str(destination)], check=True)
+    subprocess.run([*command, str(destination)], check=True, timeout=1800)
     _logger.info("Prepared image: %s", image)
 
 
@@ -84,7 +84,7 @@ def prepare(args: argparse.Namespace, target: StableRelease) -> None:
         if git(args.from_checkout, "status", "--porcelain"):
             raise ValueError("The current source checkout has local changes")
         current = git(args.from_checkout, "rev-parse", "HEAD")
-    if current and not valid_commit(current):
+    if current is not None and not valid_commit(current):
         raise ValueError("Expected a full SHA for the current revision")
 
     destination = args.destination.resolve()
@@ -135,7 +135,7 @@ def main() -> int:
             prepare(args, target)
         else:
             _logger.info("Confirmed %s (%s) is still available for %s", target.tag, target.commit, args.edition)
-    except (OSError, HTTPException, KeyError, ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, HTTPException, KeyError, ValueError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"Stable release: {exc}\n")
     return 0
 

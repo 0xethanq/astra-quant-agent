@@ -10,14 +10,11 @@
 from __future__ import annotations
 
 import getpass
-import logging
 import os
-
-_logger = logging.getLogger(__name__)
 import secrets
-import shutil
 import string
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +24,8 @@ ENV_FILE = ROOT / ".env"
 ENV_EXAMPLE = ROOT / "env.example"
 
 from astra_backend.config import env_str
+from astra_backend.env_loader import parse_dotenv_file
+from astra_backend.file_locks import file_lock
 
 # ANSI Colors
 BOLD = "\033[1m"
@@ -72,16 +71,16 @@ def generate_secure_password(length: int = 16) -> str:
 
 
 def ensure_env_exists() -> None:
+    config = ROOT / "config"
+    if (config.is_dir() and not os.access(config, os.X_OK)) or (config / ".env").exists():
+        raise SystemExit("Compose already initialized. Edit backend/config/.env or use the admin console.")
+    if ENV_FILE.is_symlink():
+        raise SystemExit("Refusing to replace a linked configuration.")
     if not ENV_FILE.exists():
-        if ENV_EXAMPLE.exists():
-            shutil.copy(ENV_EXAMPLE, ENV_FILE)
-            try:
-                os.chmod(ENV_FILE, 0o600)
-            except OSError as exc:
-                _logger.debug("Failed to chmod %s: %s", ENV_FILE, exc)
-            print(f"{GREEN}" + _t("✓ 已从 env.example 自动创建基础 .env 文件", "✓ Created base .env from env.example") + f"{RESET}")
-        else:
-            ENV_FILE.touch(mode=0o600)
+        with ENV_FILE.open("xb") as stream:
+            os.chmod(ENV_FILE, 0o600)
+            stream.write(ENV_EXAMPLE.read_bytes())
+    os.chmod(ENV_FILE, 0o600)
 
 
 def update_env_keys(updates: dict[str, str]) -> None:
@@ -106,7 +105,16 @@ def update_env_keys(updates: dict[str, str]) -> None:
         if k not in seen:
             new_lines.append(f"{k}={v}")
 
-    ENV_FILE.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    stream = tempfile.NamedTemporaryFile(dir=ROOT, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(("\n".join(new_lines) + "\n").encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, ENV_FILE)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def print_help() -> None:
@@ -116,7 +124,7 @@ def print_help() -> None:
 用法:
   ./setup.sh [选项]
   或
-  python3 scripts/setup_wizard.py [选项]
+  python3 backend/scripts/setup_wizard.py [选项]
 
 选项:
   -h, --help           显示此帮助信息并退出
@@ -131,7 +139,7 @@ def print_help() -> None:
 Usage:
   ./setup.sh [options]
   or
-  python3 scripts/setup_wizard.py [options]
+  python3 backend/scripts/setup_wizard.py [options]
 
 Options:
   -h, --help           Show this help and exit
@@ -145,9 +153,16 @@ What it configures:
 
 
 def run_wizard(non_interactive: bool = False) -> None:
+    with file_lock(ENV_FILE):
+        _configure(non_interactive)
+
+
+def _configure(non_interactive: bool) -> None:
     print_banner()
     ensure_env_exists()
-    updates: dict[str, str] = {}
+    if sys.stdin.isatty() and not non_interactive and ENV_FILE.read_bytes() != ENV_EXAMPLE.read_bytes():
+        raise SystemExit("Already initialized. Edit backend/.env or use the admin console.")
+    updates: dict[str, str] = {"ASTRA_TRADING_PAUSED": "1"}
 
     from astra_backend.editions import get_edition
     edition = get_edition()
@@ -157,7 +172,9 @@ def run_wizard(non_interactive: bool = False) -> None:
     if non_interactive or not sys.stdin.isatty():
         print(f"{YELLOW}" + _t("检测到非交互式环境或 --non-interactive 标志，正在应用安全推荐基线...",
                                "Non-interactive environment or --non-interactive detected; applying safe defaults...") + f"{RESET}")
-        updates[edition.env_var_name] = "demo"
+        existing = parse_dotenv_file(ENV_FILE)
+        if not existing.get("ASTRA_TRADING_ENV"):
+            updates[edition.env_var_name] = "demo"
         updates["LLM_BASE_URL"] = "https://api.deepseek.com/v1"
         updates["LLM_MODEL"] = "deepseek-chat"
         updates["LLM_REASONING_EFFORT"] = "high"
@@ -171,14 +188,14 @@ def run_wizard(non_interactive: bool = False) -> None:
         updates["ASTRA_MAX_SCALE_IN_COUNT"] = "2"
         updates["ASTRA_MIN_SCALE_IN_CONFIDENCE"] = "68.0"
         updates["ASTRA_STOP_COOLDOWN_MINUTES"] = "15"
-        configured_token = any(
-            key.strip() == "ASTRA_ADMIN_TOKEN" and value.strip().strip('"').strip("'")
-            for line in ENV_FILE.read_text(encoding="utf-8").splitlines()
-            for key, _, value in [line.partition("=")]
-        )
-        if not configured_token:
+        if ENV_FILE.read_bytes() != ENV_EXAMPLE.read_bytes():
+            updates = {key: value for key, value in updates.items() if key not in existing}
+            if existing.get("LLM_API_KEY") or existing.get("LLM_MODEL") or existing.get("LLM_BASE_URL"):
+                updates = {key: value for key, value in updates.items() if not key.startswith("LLM_")}
+        if not existing.get("ASTRA_ADMIN_TOKEN"):
             updates["ASTRA_ADMIN_TOKEN"] = generate_secure_password(24)
-        update_env_keys(updates)
+        if updates:
+            update_env_keys(updates)
         print(f"{GREEN}" + _t("✓ 已完成非交互式初始化，请在 .env 查看 ASTRA_ADMIN_TOKEN",
                                "✓ Non-interactive initialization complete. Read ASTRA_ADMIN_TOKEN from .env.") + f"{RESET}\n")
         return
@@ -196,7 +213,11 @@ def run_wizard(non_interactive: bool = False) -> None:
     updates[edition.env_var_name] = env_name
     print("-> " + _t("已选定运行环境: ", "Selected environment: ") + f"{GREEN}" + (_t("实盘 (Live)", "Live") if is_live else _t("模拟盘 (Demo)", "Demo")) + f"{RESET}\n")
 
+    if edition.venue != "okx":
+        updates["ASTRA_TRADING_ENV"] = "sandbox" if edition.venue == "gate" and not is_live else env_name
     prefix = f"{venue_prefix}_LIVE_" if is_live else f"{venue_prefix}_DEMO_"
+    if edition.venue == "gate" and not is_live:
+        prefix = "GATE_SANDBOX_"
     print(f"{DIM}" + _t(f"请输入 {venue_label} API 密钥（可回车跳过，稍后在 Web 界面配置）：",
                         f"Enter {venue_label} API credentials (press Enter to skip and configure later in the web UI):") + f"{RESET}")
     api_key = input("API Key: ").strip()
@@ -363,41 +384,6 @@ def run_wizard(non_interactive: bool = False) -> None:
 
     # 写入文件
     update_env_keys(updates)
-    # 同步底层模型配置库 llm_models.json，杜绝环境变量与后台配置错位
-    if "LLM_MODEL" in updates:
-        try:
-            import json
-            cfg_file = ROOT / "data" / "llm_models.json"
-            if cfg_file.exists():
-                cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
-                new_mid = updates["LLM_MODEL"]
-                new_base = updates.get("LLM_BASE_URL", "").rstrip("/")
-                new_key = updates.get("LLM_API_KEY", "")
-                cfg["active_model_id"] = new_mid
-                cfg["active_provider_id"] = "custom"
-                models = cfg.setdefault("models", [])
-                m = next((item for item in models if item.get("id") == new_mid), None)
-                if m:
-                    if new_base:
-                        m["base_url"] = new_base
-                    if new_key:
-                        m["api_key"] = new_key
-                else:
-                    models.append({
-                        "id": new_mid,
-                        "name": new_mid,
-                        "provider_id": "custom",
-                        "provider_name": "自定义",
-                        "base_url": new_base,
-                        "api_key": new_key,
-                        "api_format": "openai_chat",
-                        "reasoning_type": "auto",
-                        "reasoning_effort": updates.get("LLM_REASONING_EFFORT", "high"),
-                    })
-                cfg_file.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
-        except Exception as exc:
-            _logger.warning("Failed to seed llm_models.json during setup_wizard: %s", exc)
-
     print(f"\n{GREEN}{BOLD}" + "=" * 72)
     print("   " + _t("✓ 配置完成！.env 已经成功生成并加固权限 (600)",
                      "✓ Done. .env has been generated and hardened (600)"))
@@ -406,7 +392,7 @@ def run_wizard(non_interactive: bool = False) -> None:
     print(_t(f"{DIM}首次登录口令保存在 .env 的 ASTRA_ADMIN_TOKEN 中。{RESET}\n",
              f"{DIM}The first-login password is stored as ASTRA_ADMIN_TOKEN in .env.{RESET}\n"))
     print(_t("快速启动服务:", "Start the service:"))
-    print(f"  {CYAN}./start.sh{RESET}  " + _t("或", "or") + f"  {CYAN}./deploy/docker-start.sh{RESET}\n")
+    print(f"  {CYAN}./start.sh{RESET}  " + _t("或", "or") + f"  {CYAN}./backend/deploy/docker-start.sh{RESET}\n")
     print(_t("访问链接:", "Open:"))
     print("  • " + _t("实盘交易大屏: ", "Trading dashboard: ") + f"{CYAN}http://localhost:8080/trading{RESET}")
     print("  • " + _t("管理控制中心: ", "Admin console: ") + f"{CYAN}http://localhost:8080/admin{RESET}")
@@ -422,4 +408,4 @@ if __name__ == "__main__":
         run_wizard(non_interactive=non_interactive)
     except (KeyboardInterrupt, EOFError):
         print(f"\n{YELLOW}向导已取消或处于非交互式环境。若需非交互配置请使用 --non-interactive。{RESET}")
-        sys.exit(0)
+        sys.exit(1)

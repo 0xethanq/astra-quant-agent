@@ -17,8 +17,9 @@ from cryptography.fernet import Fernet, InvalidToken
 from astra_backend.file_locks import file_lock
 
 ROOT = Path(__file__).resolve().parents[1]
-KEY_FILE = ROOT / "data" / ".astra_secret_key"
-STORE_FILE = ROOT / "data" / "astra_secrets.enc"
+DATA_DIR = Path(env_value("ASTRA_DATA_DIR", "").strip() or ROOT / "data")
+KEY_FILE = DATA_DIR / ".astra_secret_key"
+STORE_FILE = DATA_DIR / "astra_secrets.enc"
 SECRET_KEYS = {
     "OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE",
     "OKX_LIVE_API_KEY", "OKX_LIVE_SECRET_KEY", "OKX_LIVE_PASSPHRASE",
@@ -123,6 +124,9 @@ def _report_corrupt(reason: str) -> None:
 
 def _decrypt_store_at(store_file: Path, key_file: Path, strict: bool) -> dict[str, str]:
     if not store_file.exists():
+        if (store_file == STORE_FILE and DATA_DIR.resolve() != (ROOT / "data").resolve()
+                and (ROOT / "data" / "astra_secrets.enc").exists()):
+            raise SecretsStoreError("Move the existing encrypted store and key to ASTRA_DATA_DIR before switching.")
         return {}
     if not key_file.exists():
         if strict:

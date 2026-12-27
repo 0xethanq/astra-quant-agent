@@ -193,3 +193,6 @@ backend/deploy/observability/metrics_token
 /.gitattributes
 
 /backend/config/
+
+/.astra-deploy/
+/.astra-release-*.yml

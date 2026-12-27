@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from astra_backend import deployment_updates as updates
+from astra_backend.deployment_updates import fetch_manifest
 
 
 def manifest(edition="okx", version="9.4.0", **changes):
@@ -175,3 +176,15 @@ def test_epoch_reset_upgrades_legacy_test_versions_to_ga_v101(monkeypatch):
     assert parsed.release is not None
     assert parsed.release.version == "1.0.1"
     assert parsed.release.epoch == 1
+
+
+def test_manifest_retry_is_bounded_and_skips_invalid_responses(monkeypatch):
+    request = Mock(side_effect=[TimeoutError(), manifest(), TimeoutError(), TimeoutError(), ValueError("bad response")])
+    monkeypatch.setattr(updates, "_request_manifest", request)
+    monkeypatch.setattr(updates.time, "sleep", Mock())
+    assert fetch_manifest("okx") == manifest()
+    with pytest.raises(TimeoutError):
+        fetch_manifest("okx")
+    with pytest.raises(ValueError):
+        fetch_manifest("okx")
+    assert request.call_count == 5

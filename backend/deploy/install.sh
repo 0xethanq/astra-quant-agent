@@ -6,6 +6,8 @@ PYTHON_BIN=${PYTHON_BIN:-python3}
 VENV_DIR=${VENV_DIR:-$ROOT/.venv}
 
 command -v "$PYTHON_BIN" >/dev/null 2>&1 || { echo "ERROR: Python 3 is required" >&2; exit 1; }
+"$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "Use Python 3.14")'
+umask 077
 
 # OKX connectivity is V5 API Key direct signing only — no Node.js, no npm,
 # no CLI binary. Market data is zero-process REST (www.okx.com -> aws.okx.com).
@@ -16,8 +18,8 @@ if ! "$PYTHON_BIN" -m venv "$VENV_DIR" 2>/dev/null; then
   echo "     sudo apt update && sudo apt install -y python3-venv python3-pip git" >&2
   exit 1
 fi
-"$VENV_DIR/bin/pip" install --upgrade pip --quiet
-"$VENV_DIR/bin/pip" install -r "$ROOT/requirements.txt"
+"$VENV_DIR/bin/pip" install --timeout 30 --retries 3 --upgrade pip --quiet
+"$VENV_DIR/bin/pip" install --timeout 30 --retries 3 -r "$ROOT/requirements.txt"
 
 if [ ! -f "$ROOT/.env" ]; then
   cp "$ROOT/env.example" "$ROOT/.env"

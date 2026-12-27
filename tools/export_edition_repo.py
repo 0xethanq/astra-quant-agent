@@ -27,7 +27,7 @@ DEFAULT_SITES = {
 
 EXCLUDE_DIRS = {
     ".git", ".venv", "venv", "ENV", "__pycache__", "node_modules",
-    "dist", "logs", "backups", "plan_local", "promo_local",
+    ".astra-deploy", "dist", "logs", "backups", "plan_local", "promo_local",
     ".okx", ".claude", ".agents", ".archive", ".pytest_cache", ".ruff_cache",
 }
 
@@ -107,6 +107,8 @@ def _clean_output_preserving_git(out_dir: Path) -> None:
 
 
 def _should_skip_rel(rel_parts: tuple[str, ...]) -> bool:
+    if rel_parts[-1].startswith(".astra-release-"):
+        return True
     if rel_parts == ("frontend", "public", "images"):
         return True
     if any(part in EXCLUDE_DIRS for part in rel_parts):
@@ -226,9 +228,13 @@ git clone --branch "$TAG" --single-branch {repo_url}.git &&
 
 cp backend/env.example backend/.env
 chmod 600 backend/.env
-# Set a unique ASTRA_ADMIN_TOKEN, LLM key, and Gate API Key + Secret (no passphrase) in backend/.env
-ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
+# Set ASTRA_ADMIN_TOKEN (12–128 characters with letters and digits). Keep trading paused.
+${{EDITOR:-vi}} backend/.env
+ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8081/api/v1/health
 ```
+
+Sign in as `admin` at http://127.0.0.1:8081/admin/login. Verify the account, model and gateway before enabling entries. Edit `backend/config/.env` after first boot. See [recovery](RECOVERY_GUIDE.md).
 
 [{VERSION} · Features and upgrade notes](backend/docs/INSIGHTS.md)
 
@@ -292,9 +298,13 @@ git clone --branch "$TAG" --single-branch {repo_url}.git &&
 
 cp backend/env.example backend/.env
 chmod 600 backend/.env
-# 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN、LLM Key 与 Gate 双钥（无需 Passphrase）
-ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
+# 设置 ASTRA_ADMIN_TOKEN（12–128 位，包含字母和数字），保持暂停开仓。
+${{EDITOR:-vi}} backend/.env
+ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8081/api/v1/health
 ```
+
+在 http://127.0.0.1:8081/admin/login 使用 admin 登录，核实账户、模型和网关后再开启交易。首次启动后编辑 `backend/config/.env`，详见[恢复手册](RECOVERY_GUIDE.md)。
 
 [{VERSION} 正式版功能与升级说明](backend/docs/INSIGHTS.md)
 
@@ -318,7 +328,7 @@ ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
 
 _COMMON_ENV_FOOTER = """# LLM Reasoning Gateway Configuration (OpenAI-compatible)
 LLM_BASE_URL=https://api.openai.com/v1
-LLM_API_KEY=your_llm_api_key_here
+LLM_API_KEY=
 LLM_MODEL=gemini-3.8-flash-high
 LLM_REASONING_EFFORT=high
 
@@ -331,7 +341,7 @@ ASTRA_ADMIN_TOKEN=
 ASTRA_METRICS_TOKEN=
 ASTRA_MANUAL_CLOSE_ENABLED=0
 ASTRA_ORDER_MODE=smart
-ASTRA_TRADING_PAUSED=0
+ASTRA_TRADING_PAUSED=1
 ASTRA_TRUSTED_PROXIES=127.0.0.0/8,::1/128
 
 # Risk Guards (aligned with scripts/risk_constants.py and backend/env.example)
@@ -484,9 +494,13 @@ git clone --branch "$TAG" --single-branch {repo_url}.git &&
 
 cp backend/env.example backend/.env
 chmod 600 backend/.env
-# Set a unique ASTRA_ADMIN_TOKEN, LLM key, and Binance Futures API Key + Secret in backend/.env
-ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
+# Set ASTRA_ADMIN_TOKEN (12–128 characters with letters and digits). Keep trading paused.
+${{EDITOR:-vi}} backend/.env
+ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8082/api/v1/health
 ```
+
+Sign in as `admin` at http://127.0.0.1:8082/admin/login. Verify the account, model and gateway before enabling entries. Edit `backend/config/.env` after first boot. See [recovery](RECOVERY_GUIDE.md).
 
 [{VERSION} · Features and upgrade notes](backend/docs/INSIGHTS.md)
 
@@ -550,9 +564,13 @@ git clone --branch "$TAG" --single-branch {repo_url}.git &&
 
 cp backend/env.example backend/.env
 chmod 600 backend/.env
-# 首次启动前设置唯一的 ASTRA_ADMIN_TOKEN、LLM Key 与币安合约双钥（无需 Passphrase）
-ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
+# 设置 ASTRA_ADMIN_TOKEN（12–128 位，包含字母和数字），保持暂停开仓。
+${{EDITOR:-vi}} backend/.env
+ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8082/api/v1/health
 ```
+
+在 http://127.0.0.1:8082/admin/login 使用 admin 登录，核实账户、模型和网关后再开启交易。首次启动后编辑 `backend/config/.env`，详见[恢复手册](RECOVERY_GUIDE.md)。
 
 [{VERSION} 正式版功能与升级说明](backend/docs/INSIGHTS.md)
 
@@ -1151,10 +1169,16 @@ def _apply_common_frontend_and_docker(
              .replace('ARG ASTRA_SITE_URL=""', f'ARG ASTRA_SITE_URL="{site_url}"')
         ),
     )
+    port = "8081" if edition == "gate" else "8082"
+    _replace_text(dst / "backend/docs/STABLE_RELEASES.md", lambda s: s.replace("EDITION=okx", f"EDITION={edition}"))
+    _replace_text(dst / "backend/deploy/docker-start.sh", lambda s: s.replace(":-8080", f":-{port}"))
     _replace_text(
         dst / "docker-compose.yml",
         lambda s: (
-            s.replace("${ASTRA_EDITION:-okx}", f"${{ASTRA_EDITION:-{edition}}}")
+            s.replace("astraquant:okx", f"astraquant:{edition}")
+             .replace("container_name: astraquant-", f"container_name: astraquant-{edition}-")
+             .replace("ASTRA_HOST_PORT:-8080", f"ASTRA_HOST_PORT:-{port}")
+             .replace("${ASTRA_EDITION:-okx}", f"${{ASTRA_EDITION:-{edition}}}")
              .replace("${ASTRA_SITE_URL:-}", f"${{ASTRA_SITE_URL:-{site_url}}}")
         ),
     )

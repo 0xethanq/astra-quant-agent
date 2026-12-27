@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from http.client import HTTPSConnection, HTTPException
 import json
+import random
 import re
 from threading import Lock
 import time
@@ -113,6 +114,14 @@ def parse_manifest(payload: bytes, edition: str) -> StableManifest:
 
 def fetch_manifest(edition: str, *, allow_missing: bool = False) -> bytes | None:
     official_repository(edition)
+    try:
+        return _request_manifest(edition, allow_missing)
+    except (TimeoutError, ConnectionError, HTTPException):
+        time.sleep(random.uniform(0.2, 0.5))
+        return _request_manifest(edition, allow_missing)
+
+
+def _request_manifest(edition: str, allow_missing: bool) -> bytes | None:
     connection = HTTPSConnection(UPDATE_HOST, timeout=5)
     try:
         connection.request("GET", f"/updates/v1/{edition}/stable.json", headers={

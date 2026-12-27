@@ -11,6 +11,7 @@ Wants=network-online.target
 Type=simple
 User=astra
 Group=astra
+Environment=ASTRA_STANDALONE_GATEWAY=true
 Environment=HOME=/home/astra
 Environment=PATH=/opt/astra-quant-trader/backend/.venv/bin:/usr/local/bin:/usr/bin:/bin
 WorkingDirectory=/opt/astra-quant-trader/backend

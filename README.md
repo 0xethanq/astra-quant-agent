@@ -138,7 +138,7 @@ To deploy and run AstraQuant on your own machine or server:
 | Requirement | Details (aligned with current codebase & `setup_wizard.py`) |
 |---|---|
 | Release version | [1.5.3 · Features and upgrade notes](backend/docs/INSIGHTS.md). For stable installs, fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
-| Runtime | **Docker + Docker Compose** (image bundles Node 26 + Python 3.14), plus host **Python 3** to run the setup wizard |
+| Runtime | **Docker + Docker Compose** (image bundles Node 26 + Python 3.14), plus host **Python 3.14** to run the setup wizard |
 | Admin password | `ASTRA_ADMIN_TOKEN` (12–128 chars containing letters and digits; leave blank in the wizard to auto-generate a 24-char password) |
 | LLM credentials | OpenAI-compatible `LLM_API_KEY` (wizard presets: DeepSeek / OpenRouter / OpenAI / SiliconFlow / Custom Base URL; optional during wizard, can be configured later at `/admin/llm`) |
 | OKX credentials | OKX V5 `API Key / Secret Key / Passphrase` (Read + Futures Trade permissions only, never enable withdrawals; optional during wizard, can be saved encrypted later under `/admin/security`) |
@@ -146,38 +146,49 @@ To deploy and run AstraQuant on your own machine or server:
 #### Setup & Startup
 
 ```bash
+set -eu
+git --version
+python3 --version
+docker info >/dev/null
+docker compose version
 TAG='tag_from_manifest'
 COMMIT='full_commit_from_manifest'
 git clone --branch "$TAG" --single-branch https://github.com/0xethanq/astra-quant-agent.git &&
   cd astra-quant-agent && test "$(git rev-parse HEAD)" = "$COMMIT" || exit 1
 
 # 1. Initialize config template
+test ! -e backend/.env && test ! -e backend/config/.env || exit 1
+umask 077
 cp backend/env.example backend/.env
-chmod 600 backend/.env
 
 # 2. Run the interactive setup wizard ([1/4] trading environment & keys; [2/4] LLM key; [3/4] risk baseline; [4/4] admin password)
 #    For headless/CI init, pass --non-interactive (applies default config and generates a 24-char ASTRA_ADMIN_TOKEN)
 python3 backend/scripts/setup_wizard.py
 
 # 3. Build and start backend (loopback 127.0.0.1:8080) + gateway daemon
-ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
+ASTRA_BUILD_REVISION="$(git rev-parse HEAD)" docker compose up -d --build --wait --wait-timeout 180
+docker compose ps
 ```
+
+Use a fresh directory. Stop if the manifest version is null. Install Git, curl and Compose v2 with `--wait` support. Check that the host port is free. Skip credentials during setup and enter them in the admin console for encrypted storage. The optional host exchange probe needs backend dependencies. Headless setup fills missing values only. Keep the seed file private and never copy the template over an existing deployment.
 
 #### Post-Deploy Verification
 
 1. **Check the health endpoint**:
    ```bash
-   curl -s http://127.0.0.1:8080/api/v1/health
+   curl -fsS http://127.0.0.1:8080/api/v1/health
    ```
    Verify `"status": "ok"` and `"edition": "okx"` (until a complete API key trio is configured, `okx_configured` remains `false` and execution stays fail-closed).
 2. **Verify admin console & connectivity**:
    - Sign in at `http://127.0.0.1:8080/admin/login` as `admin` with your configured `ASTRA_ADMIN_TOKEN`.
    - Configure or confirm your LLM provider at `/admin/llm`, then open `/admin/security` to verify the active environment and API credentials, and click **Test** to probe OKX connectivity.
-   - To inspect the UI and market radar without placing trades yet, keep `ASTRA_TRADING_PAUSED=1` in `backend/config/.env`.
+   - For observation, confirm that entries are paused in the admin console. Saved controls in `data/trading_settings.json` take precedence over `.env`.
 
-Compose copies `backend/.env` to `backend/config/.env` on first start or upgrade so both containers share one runtime config file; apply subsequent host edits there. The backend binds to loopback by default—when fronting with a reverse proxy, set `ASTRA_TRUSTED_PROXIES` to the proxy address/CIDR and forward `X-Forwarded-For` from the trusted client address.
+Compose copies `backend/.env` to `backend/config/.env` only if the shared file is missing so both containers share one runtime config file; apply subsequent host edits there. The backend binds to loopback by default—when fronting with a reverse proxy, set `ASTRA_TRUSTED_PROXIES` to the proxy address/CIDR and forward `X-Forwarded-For` from the trusted client address.
 
 See [Stable release and host upgrade guide](backend/docs/STABLE_RELEASES.md) for manifest-verified upgrades, and [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md) for daemon & database recovery.
+
+New installations pause entries. Verify both containers, the gateway heartbeat, account mode, positions and open orders before enabling entries. Health flags indicate configuration presence only. Record the previous pause state before upgrading. See [source setup and migration](MIGRATION_GUIDE.md).
 
 ---
 
@@ -250,18 +261,19 @@ Automated doc & test baseline gates:
 
 When running multiple editions (OKX / Gate / Binance) on one host, mount a shared read/write directory via `docker-compose.override.yml` so one `publisher` runs LLM inference and follower venues consume account-free signals without extra model calls:
 
+Use separate project names and directories. Host ports default to 8080, 8081 and 8082 respectively. Override with `ASTRA_HOST_PORT` in each repository root `.env`. Add this mount to every `docker-compose.override.yml`. Grant UID 10001 read/write access only to the signal directory. Keep account data separate.
+
 ```yaml
-# docker-compose.override.yml (publisher example)
 services:
   backend:
     volumes:
       - /opt/astra-shared-signals:/shared-signals
-    environment:
-      ASTRA_SHARED_SIGNAL_ROLE: publisher
-      ASTRA_SHARED_SIGNAL_FILE: /shared-signals/latest_signal.json
+  gateway:
+    volumes:
+      - /opt/astra-shared-signals:/shared-signals
 ```
 
-Set `ASTRA_SHARED_SIGNAL_ROLE: subscriber` on follower editions. Followers write sanitized heartbeats (`.subscriber.<venue>.json`) beside `latest_signal.json`, showing sync lag, drift-skip counts, and estimated LLM savings inside `/admin/strategy` and `/admin/llm`.
+Set `ASTRA_SHARED_SIGNAL_FILE=/shared-signals/latest_signal.json` in each `backend/config/.env` (use `backend/.env` before first boot). Set `ASTRA_SHARED_SIGNAL_ROLE=publisher` on exactly one instance and `ASTRA_SHARED_SIGNAL_ROLE=subscriber` on the others. Recreate both services and check signal and subscriber heartbeat timestamps.
 
 ---
 

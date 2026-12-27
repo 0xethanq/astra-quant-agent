@@ -61,7 +61,7 @@ if [ ! -f "$APP_DIR/data/instrument_pool.json" ]; then
 fi
 
 # 3.2 Reconcile shipped strategy release baseline before starting
-PYTHONPATH="$APP_DIR" "$PY" -c "from astra_backend.strategy_release import reconcile_deployed_strategy_release; reconcile_deployed_strategy_release()" 2>/dev/null || true
+PYTHONPATH="$APP_DIR" "$PY" -c "from astra_backend.strategy_migration import reconcile_deployed_strategy_release; reconcile_deployed_strategy_release()"
 
 # 4. Check Node.js and build frontend if dist doesn't exist or if any file in src was updated
 NEED_BUILD=0
