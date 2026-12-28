@@ -417,7 +417,7 @@ class BinanceEditionAdapterTests(unittest.TestCase):
 
     def test_instrument_pool_and_binance_history_ledger_schema(self):
         defaults = instrument_pool.default_instruments_for("binance")
-        self.assertGreaterEqual(len(defaults), 10)
+        self.assertEqual([item["name"] for item in defaults], ["BTC", "ETH", "SOL", "BNB"])
         self.assertTrue(all(item["instId"].endswith("USDT") and item["ctVal"] == 1.0 for item in defaults))
 
         parsed = instrument_pool.from_binance_symbol({

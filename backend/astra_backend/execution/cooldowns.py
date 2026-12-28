@@ -114,8 +114,16 @@ def load_stop_cooldowns(cooldown_file) -> Dict[str, Any]:
 
 def add_stop_cooldown(inst_id: str, side: str, cooldown_file, *, reason: str = "止损冷却",
                       atomic_write_json, log=print, environment: Optional[str] = None,
-                      account: Optional[str] = None) -> None:
+                      account: Optional[str] = None, lock=None) -> None:
     """登记止损冷却（状态文件损坏时拒绝合并写回以保全现场，落盘失败仅告警）。"""
+    args = (inst_id, side, cooldown_file, reason, atomic_write_json, log, environment, account)
+    if lock is None:
+        return _record_stop(*args)
+    with lock(cooldown_file):
+        return _record_stop(*args)
+
+
+def _record_stop(inst_id, side, cooldown_file, reason, atomic_write_json, log, environment, account):
     cooldowns, corrupt = read_stop_cooldowns_state(cooldown_file)
     if corrupt:
         log(f"[止损冷却] CRITICAL 状态文件损坏，拒绝合并写回以保全现场"
@@ -133,6 +141,14 @@ def add_stop_cooldown(inst_id: str, side: str, cooldown_file, *, reason: str = "
         rec["environment"] = env_norm
     if account:
         rec["account"] = account
+    previous = cooldowns.get(key) or {}
+    history = []
+    if isinstance(previous, dict) and previous.get("account") == rec.get("account"):
+        history = _stop_times(previous, rec["ts"])
+    if reason in MARKET_STOPS:
+        history.append(rec["ts"])
+    if history:
+        rec["market_stops"] = sorted(set(history))[-64:]
     cooldowns[key] = rec
     try:
         atomic_write_json(cooldown_file, cooldowns)
@@ -212,3 +228,37 @@ def is_direction_in_streak_cooldown(
     if len(waves) >= int(min_stops) and (now - max(waves)) < int(cooldown_seconds):
         return True, len(waves)
     return False, len(waves)
+
+
+MARKET_STOPS = (*_REENTRY_STOP_REASONS, "阶梯减险", "停滞减险")
+
+
+def _stop_times(row: dict, now: int) -> list[int]:
+    history = row.get("market_stops")
+    stamps = list(history) if isinstance(history, list) else []
+    if row.get("reason") in MARKET_STOPS:
+        stamps.append(row.get("ts"))
+    return [ts for ts in stamps if type(ts) is int and 0 <= now - ts < 43200]
+
+
+def portfolio_pause(path, *, environment: str, account: str, side: str, now: int) -> str:
+    """One hour same side, three after two waves, six globally after three."""
+    rows, corrupt = read_stop_cooldowns_state(path)
+    if corrupt:
+        return "stop_history_unreadable"
+    times = {"long": [], "short": []}
+    for row in rows.values():
+        if not isinstance(row, dict) or row.get("side") not in times:
+            continue
+        if row.get("environment") != environment or row.get("account") != account:
+            continue
+        times[row["side"]].extend(_stop_times(row, now))
+    all_waves = _cluster_stop_waves(times["long"] + times["short"], 900)
+    for a, c in zip(all_waves, all_waves[2:]):
+        if c - a <= 21600 and now - c < 21600:
+            return "portfolio_three_stop_waves"
+    waves = _cluster_stop_waves(times[side], 900)
+    for a, b in zip(waves, waves[1:]):
+        if b - a <= 10800 and now - b < 10800:
+            return "direction_two_stop_waves"
+    return "direction_stop_pause" if waves and now - waves[-1] < 3600 else ""

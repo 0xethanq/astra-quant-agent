@@ -75,6 +75,7 @@ const attrData = computed(() => {
     exitPolicy,
     setupType,
     thesisText,
+    guard: x.value.profit_guard,
     mfeR,
     maeR,
     giveBackR,
@@ -85,7 +86,7 @@ const attrData = computed(() => {
     cycleId,
     hasAny: Boolean(
       versionId || strategyMode || exitPolicy || setupType || thesisText
-      || mfeR != null || maeR != null || giveBackR != null || exitEfficiency != null
+      || x.value.profit_guard || mfeR != null || maeR != null || giveBackR != null || exitEfficiency != null
       || entrySlip != null || exitSlip != null || rejectReason || cycleId,
     ),
   };
@@ -541,6 +542,16 @@ const cells = computed(() => [
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.maeR') }}</span>
             <span class="font-mono num text-[var(--down)]">{{ fmtNum(attrData.maeR, 2) }}R</span>
           </div>
+          <template v-if="attrData.guard?.peak_s">
+            <div>
+              <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.markPeak') }}</span>
+              <span class="font-mono num">{{ fmtNum(attrData.guard.peak_r, 2) }}R · {{ fmtDateTime(attrData.guard.peak_s * 1000, activeTz) }}</span>
+            </div>
+            <div>
+              <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.peakIdle') }}</span>
+              <span class="font-mono num">{{ formatLedgerDuration({ duration_seconds: attrData.guard.idle_s }, t) }}</span>
+            </div>
+          </template>
           <div v-if="attrData.giveBackR != null">
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.giveBackR') }}</span>
             <span class="font-mono num text-[var(--ink-1)]">{{ fmtNum(attrData.giveBackR, 2) }}R</span>

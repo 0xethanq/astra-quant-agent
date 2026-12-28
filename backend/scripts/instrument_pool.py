@@ -46,30 +46,16 @@ TIER_PROFILES = {
     }
 }
 
-# 出厂默认 11 标的池（与运行态动态标的池基线保持一致）。
+# 出厂默认四币池。已有自选池由用户维护。
 #
 # 选型判据（按 OKX 24H 名义成交额实测与策略流动性门槛）：
 #   Tier-1 蓝筹：BTC / ETH（兼黑天鹅全局基准，不可删）
-#   Tier-2 高弹性动量：ARB / DOGE / SOL / XRP / SUI / AVAX / LINK / OP / BNB
-#
-# ⚠️ 这份常量是「默认标的」**唯一可持久化**的定义：`data/instrument_pool.json`
-# 被 `.gitignore` 忽略（`data/*.json`），池文件缺失/损坏时 `load_instruments()`
-# 走的就是这份清单。故它必须与运行态池基线保持同步（当前 11 条）。
-# 规格取自 OKX /public/instruments 实时数据；`max_leverage` 为按 `.env`
-# （ASTRA_MIN_LEVERAGE/ASTRA_MAX_LEVERAGE）动态派生后的上限。
-# 扩容说明：MAX_CONCURRENT_POSITIONS = len(池) 自动跟随（当前 11），
-# 同向持仓上限仍由 ASTRA_MAX_SAME_DIRECTION_POSITIONS 钳制（默认 4，防 Beta 踩踏）。
+#   Tier-2 高弹性动量：SOL / BNB。其他合约由用户自行添加。
+# 三个专版出厂和恢复默认时均使用四币池，各自保留交易所的合约规格。
 DEFAULT_INSTRUMENTS = [
-    {"instId": "ARB-USDT-SWAP", "name": "ARB", "type": "crypto", "ccy": "ARB", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 5, "ctVal": 10.0, "tickSz": "0.00001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
     {"instId": "BTC-USDT-SWAP", "name": "BTC", "type": "crypto", "ccy": "BTC", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.4, "base_sz": 1, "precision": 1, "ctVal": 0.01, "tickSz": "0.1", "minSz": "0.01", "risk_per_trade_usd": 0.0},
-    {"instId": "DOGE-USDT-SWAP", "name": "DOGE", "type": "crypto", "ccy": "DOGE", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 5, "ctVal": 1000.0, "tickSz": "0.00001", "minSz": "0.01", "risk_per_trade_usd": 0.0},
     {"instId": "ETH-USDT-SWAP", "name": "ETH", "type": "crypto", "ccy": "ETH", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.4, "base_sz": 1, "precision": 2, "ctVal": 0.1, "tickSz": "0.01", "minSz": "0.01", "risk_per_trade_usd": 0.0},
     {"instId": "SOL-USDT-SWAP", "name": "SOL", "type": "crypto", "ccy": "SOL", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.01", "risk_per_trade_usd": 0.0},
-    {"instId": "XRP-USDT-SWAP", "name": "XRP", "type": "crypto", "ccy": "XRP", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 4, "ctVal": 100.0, "tickSz": "0.0001", "minSz": "0.01", "risk_per_trade_usd": 0.0},
-    {"instId": "SUI-USDT-SWAP", "name": "SUI", "type": "crypto", "ccy": "SUI", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 4, "ctVal": 1.0, "tickSz": "0.0001", "minSz": "1.0", "risk_per_trade_usd": 0.0},
-    {"instId": "AVAX-USDT-SWAP", "name": "AVAX", "type": "crypto", "ccy": "AVAX", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
-    {"instId": "LINK-USDT-SWAP", "name": "LINK", "type": "crypto", "ccy": "LINK", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
-    {"instId": "OP-USDT-SWAP", "name": "OP", "type": "crypto", "ccy": "OP", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 5, "ctVal": 1.0, "tickSz": "0.00001", "minSz": "1.0", "risk_per_trade_usd": 0.0},
     {"instId": "BNB-USDT-SWAP", "name": "BNB", "type": "crypto", "ccy": "BNB", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 1, "ctVal": 0.01, "tickSz": "0.1", "minSz": "1.0", "risk_per_trade_usd": 0.0},
 ]
 
@@ -78,14 +64,7 @@ GATE_DEFAULT_INSTRUMENTS = [
     {"instId": "BTC_USDT", "name": "BTC", "type": "crypto", "ccy": "BTC", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.4, "base_sz": 1, "precision": 1, "ctVal": 0.0001, "tickSz": "0.1", "minSz": "1", "risk_per_trade_usd": 0.0},
     {"instId": "ETH_USDT", "name": "ETH", "type": "crypto", "ccy": "ETH", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.4, "base_sz": 1, "precision": 2, "ctVal": 0.01, "tickSz": "0.05", "minSz": "1", "risk_per_trade_usd": 0.0},
     {"instId": "SOL_USDT", "name": "SOL", "type": "crypto", "ccy": "SOL", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "1", "risk_per_trade_usd": 0.0},
-    {"instId": "DOGE_USDT", "name": "DOGE", "type": "crypto", "ccy": "DOGE", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 5, "ctVal": 10.0, "tickSz": "0.00001", "minSz": "1", "risk_per_trade_usd": 0.0},
-    {"instId": "SUI_USDT", "name": "SUI", "type": "crypto", "ccy": "SUI", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 4, "ctVal": 1.0, "tickSz": "0.0001", "minSz": "1", "risk_per_trade_usd": 0.0},
-    {"instId": "ADA_USDT", "name": "ADA", "type": "crypto", "ccy": "ADA", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 4, "ctVal": 10.0, "tickSz": "0.0001", "minSz": "1", "risk_per_trade_usd": 0.0},
-    {"instId": "XRP_USDT", "name": "XRP", "type": "crypto", "ccy": "XRP", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 4, "ctVal": 10.0, "tickSz": "0.0001", "minSz": "1", "risk_per_trade_usd": 0.0},
     {"instId": "BNB_USDT", "name": "BNB", "type": "crypto", "ccy": "BNB", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 2, "ctVal": 0.001, "tickSz": "0.05", "minSz": "1", "risk_per_trade_usd": 0.0},
-    {"instId": "AVAX_USDT", "name": "AVAX", "type": "crypto", "ccy": "AVAX", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "1", "risk_per_trade_usd": 0.0},
-    {"instId": "LINK_USDT", "name": "LINK", "type": "crypto", "ccy": "LINK", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "1", "risk_per_trade_usd": 0.0},
-    {"instId": "LTC_USDT", "name": "LTC", "type": "crypto", "ccy": "LTC", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 2, "ctVal": 0.1, "tickSz": "0.01", "minSz": "1", "risk_per_trade_usd": 0.0},
 ]
 
 
@@ -93,14 +72,7 @@ BINANCE_DEFAULT_INSTRUMENTS = [
     {"instId": "BTCUSDT", "name": "BTC", "type": "crypto", "ccy": "BTC", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.4, "base_sz": 1, "precision": 1, "ctVal": 1.0, "tickSz": "0.1", "minSz": "0.0001", "risk_per_trade_usd": 0.0},
     {"instId": "ETHUSDT", "name": "ETH", "type": "crypto", "ccy": "ETH", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.4, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.001", "risk_per_trade_usd": 0.0},
     {"instId": "SOLUSDT", "name": "SOL", "type": "crypto", "ccy": "SOL", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.01", "risk_per_trade_usd": 0.0},
-    {"instId": "DOGEUSDT", "name": "DOGE", "type": "crypto", "ccy": "DOGE", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 5, "ctVal": 1.0, "tickSz": "0.00001", "minSz": "1", "risk_per_trade_usd": 0.0},
-    {"instId": "SUIUSDT", "name": "SUI", "type": "crypto", "ccy": "SUI", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 4, "ctVal": 1.0, "tickSz": "0.0001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
-    {"instId": "ADAUSDT", "name": "ADA", "type": "crypto", "ccy": "ADA", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 4, "ctVal": 1.0, "tickSz": "0.0001", "minSz": "1", "risk_per_trade_usd": 0.0},
-    {"instId": "XRPUSDT", "name": "XRP", "type": "crypto", "ccy": "XRP", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 4, "ctVal": 1.0, "tickSz": "0.0001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
     {"instId": "BNBUSDT", "name": "BNB", "type": "crypto", "ccy": "BNB", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.01", "risk_per_trade_usd": 0.0},
-    {"instId": "AVAXUSDT", "name": "AVAX", "type": "crypto", "ccy": "AVAX", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
-    {"instId": "LINKUSDT", "name": "LINK", "type": "crypto", "ccy": "LINK", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 3, "ctVal": 1.0, "tickSz": "0.001", "minSz": "0.1", "risk_per_trade_usd": 0.0},
-    {"instId": "LTCUSDT", "name": "LTC", "type": "crypto", "ccy": "LTC", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.01", "risk_per_trade_usd": 0.0},
 ]
 
 

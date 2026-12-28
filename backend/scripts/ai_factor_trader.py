@@ -195,6 +195,7 @@ TAKER_FEE_RATE = 0.0005
 MAKER_FEE_RATE = 0.0002 # Limit Order Maker Fee (60% Lower Than Market Taker)
 # 单笔风险额、数量量化与可用余额上限复用 astra_backend.execution 单一实现
 from astra_backend.execution import effective_risk_per_trade, max_size_within_margin, quantize_size
+from astra_backend.file_locks import file_lock
 from astra_backend.execution.cooldowns import (
     add_stop_cooldown as _cooldowns_add,
     is_in_stop_cooldown as _cooldowns_is_in,
@@ -266,7 +267,7 @@ def load_stop_cooldowns():
 def add_stop_cooldown(inst_id: str, side: str, reason: str = "止损冷却"):
     env = current_environment()
     return _cooldowns_add(
-        inst_id, side, STOP_COOLDOWN_FILE, reason=reason, atomic_write_json=_atomic_write_json,
+        inst_id, side, STOP_COOLDOWN_FILE, reason=reason, lock=file_lock, atomic_write_json=_atomic_write_json,
         environment=env.mode, account=getattr(env, "identity", None))
 
 

@@ -7,8 +7,11 @@ evaluate identical thresholds and floor progressions.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional
+
+from astra_backend.execution.profit_guard import GuardDecision
+from astra_backend.math_utils import safe_float
 
 try:
     from scripts.trader.protection import ratcheted_trailing_stop as _default_ratchet
@@ -96,6 +99,7 @@ def evaluate_managed_exit_step(
     tier2_lock_atr_mult: float = 1.0,
     be_offset_pct: float = 0.0030,
     ratchet_fn: Optional[Callable[..., Any]] = None,
+    guard: GuardDecision | None = None,
 ) -> ManagedExitDecision:
     """Evaluate monotonic stop progression and floor/momentum exit triggers."""
     thresholds = compute_managed_exit_thresholds(
@@ -176,6 +180,15 @@ def evaluate_managed_exit_step(
             and peak_profit_px >= thresholds.momentum_tp_trigger
             and cur_px >= (float(peak_price) + thresholds.momentum_pullback_buffer)
         )
+
+    if guard is not None:
+        candidate = safe_float(guard.stop)
+        if (candidate > dynamic_floor_sl if is_long else candidate < dynamic_floor_sl):
+            dynamic_floor_sl = candidate
+            stage_desc = guard.reason
+            thresholds = replace(thresholds, floor_exit_label=guard.reason)
+            floor_hit = guard.crossed
+            sl_tightened = not floor_hit
 
     exit_action: Optional[str] = None
     if floor_hit:

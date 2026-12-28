@@ -163,7 +163,7 @@ def merge_lifecycle_trades(*,
             ot if ot is not None else str(t.get("open_time") or ""),
             ct if ct is not None else str(t.get("close_time") or ""),
         )
-    _PRESERVE_KEYS = ("entry_snapshot", "thesis_card", "mfe_pct", "mae_pct", "mfe_r", "mae_r", "playbook", "setup_type", "strategy_version")
+    _PRESERVE_KEYS = ("entry_snapshot", "thesis_card", "profit_guard", "mfe_pct", "mae_pct", "mfe_r", "mae_r", "playbook", "setup_type", "strategy_version")
     _new_by_sig = {_sig(t): t for t in trades_lifecycle}
     for _oid in [k for k, v in trades_map.items()
                  if str(k).startswith("pos_hist_") and isinstance(v, dict) and _sig(v) in _new_by_sig]:

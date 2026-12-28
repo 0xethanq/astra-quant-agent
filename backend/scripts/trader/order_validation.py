@@ -6,7 +6,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 from astra_backend.config import load_trading_env
-from astra_backend.execution.cooldowns import recent_reentry_stops
+from astra_backend.execution.cooldowns import portfolio_pause, recent_reentry_stops
 from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.math_utils import safe_float
 from scripts.brain.entry_watches import watch_price_ok
@@ -415,6 +415,26 @@ def validate_pre_submission_gates(
             release_signal_reservation(reservation, "价格锚定拒绝")
             return False, f"价格锚定拒绝: {rej}"
 
+    watch = ctx.get("entry_watch_guard")
+    now_ms = int(time.time() * 1000)
+    if stop_cooldown_file and ctx.get("schema_version") == "llm_portfolio_v2":
+        stops, corrupt = recent_reentry_stops(
+            stop_cooldown_file, environment=env.mode, account=getattr(env, "identity", ""), now_ms=now_ms,
+        )
+        stop = stops.get(f"{inst_id}_{pos_side}")
+        if corrupt or (stop and not (
+            watch and stop["stopped_ms"] < watch.get("created_ms", 0) < watch.get("confirmed_ms", 0) <= now_ms
+        )):
+            release_signal_reservation(reservation, "entry_watch_reentry_needs_fresh_close")
+            return False, "entry_watch_reentry_needs_fresh_close"
+
+    if stop_cooldown_file:
+        pause = portfolio_pause(stop_cooldown_file, environment=env.mode, account=getattr(env, "identity", ""),
+                                side=pos_side, now=now_ms // 1000)
+        if pause:
+            release_signal_reservation(reservation, pause)
+            return False, pause
+
     gate_ok, gate_why = gate_checker(action_type)
     if not gate_ok:
         return False, gate_why
@@ -526,23 +546,10 @@ def validate_pre_submission_gates(
             return False, "breakout_execution_quote_inside_range_or_missing"
         scenario_exit = {"playbook": "squeeze_breakout", "invalidation_price": boundary}
 
-    watch = ctx.get("entry_watch_guard")
-    now_ms = int(time.time() * 1000)
-    if stop_cooldown_file and ctx.get("schema_version") == "llm_portfolio_v2":
-        stops, corrupt = recent_reentry_stops(
-            stop_cooldown_file, environment=env.mode, account=getattr(env, "identity", ""), now_ms=now_ms,
-        )
-        stop = stops.get(f"{inst_id}_{pos_side}")
-        if corrupt or (stop and not (
-            watch and stop["stopped_ms"] < watch.get("created_ms", 0) < watch.get("confirmed_ms", 0) <= now_ms
-        )):
-            release_signal_reservation(reservation, "entry_watch_reentry_needs_fresh_close")
-            return False, "entry_watch_reentry_needs_fresh_close"
-
     if watch is not None:
         if (
             watch["action"] != action_type
-            or now_ms >= watch["valid_until_ms"]
+            or int(time.time() * 1000) >= watch["valid_until_ms"]
             or ord_type != "post_only"
             or not exec_tick_used
             or not 0 < exec_bid <= exec_ask
