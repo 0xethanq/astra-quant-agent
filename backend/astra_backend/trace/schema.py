@@ -269,6 +269,8 @@ POSITION_COLS = (
 )
 
 _STATIC_MIGRATIONS = (
+    # Trace v3: NULL on all pre-trial and ordinary orders. Preserve exact risk units.
+    ("order_intents", "trial_unit_usdt", "ALTER TABLE order_intents ADD COLUMN trial_unit_usdt TEXT"),
     (
         "decision_cycles",
         "injected_lesson_ids_json",

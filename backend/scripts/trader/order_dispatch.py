@@ -5,6 +5,8 @@ import hashlib
 import inspect
 import logging
 import urllib.error
+
+from astra_backend.trace.order_intent_repo import TrialBlocked
 from typing import Any, Dict, List, Optional, Tuple
 
 _logger = logging.getLogger(__name__)
@@ -126,7 +128,11 @@ def open_order_intent_trace(
             requested_sz=float(size or 0.0) or None,
             state="submitting",
             protection_state="pending_fill",
+            **({"trial_unit_usdt": venue_ctx.get("entry_plan", {})["trial_unit_usdt"]}
+               if venue_ctx.get("trial_account") else {}),
         )
+    except TrialBlocked:
+        raise
     except Exception as exc:
         _logger.error("Entry blocked before submission: order trace unavailable (%s)", type(exc).__name__)
         trace_store = None

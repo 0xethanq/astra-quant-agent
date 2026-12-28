@@ -5,6 +5,7 @@ sensitive functions injected at call time from the facade.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from astra_backend.exchanges.base import canonical_base
@@ -360,6 +361,11 @@ def apply_phase2b_entry_risk_controls_impl(
         if 0.0 < _veto_scale < 1.0:
             risk_scale *= max(0.25, min(1.0, _veto_scale))
 
+    trial = (ai_decision or {}).get("_demo_trial")
+    if trial:
+        if not is_v2_only or not is_long or is_scale_in:
+            return False, 0.0, 0.0, "trial_invalid_entry"
+        risk_scale = min(risk_scale, ai_decision["risk_weight_r"], 0.25)
     if not is_range and min_sl_mult > 0 and float(limit_px or 0.0) > 0 and float(sl_px or 0.0) > 0:
         _atr_eff = max(
             float((f or {}).get("atr") or 0.0),
@@ -445,6 +451,11 @@ def apply_phase2b_entry_risk_controls_impl(
     if _scale_margin_cap > 0:
         m_cap = min(m_cap, _scale_margin_cap) if m_cap > 0 else _scale_margin_cap
 
+    if trial:
+        unit = Decimal(str(eq)) * Decimal(str(risk_per_trade_equity_ratio))
+        if max_risk_per_trade_usdt > 0:
+            unit = min(unit, Decimal(str(max_risk_per_trade_usdt)))
+        ai_decision["_trial_budget"] = {"trial_unit_usdt": str(unit), "trial_scale": str(effective_scale)}
     sized_sz, _risk_usd, sized_margin = size_for_stop_risk_fn(
         equity_usdt=eq,
         entry_px=float(limit_px),

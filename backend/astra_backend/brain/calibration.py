@@ -129,6 +129,7 @@ def calibrate_confidence(
     ledger_path: Optional[str] = None,
     prior_strength: float = 12.0,
     min_entry_floor: Optional[float] = None,
+    evidence: Optional[dict] = None,
 ) -> float:
     """用历史实盘台账的盈亏比感知胜率做 Beta-Binomial 经验贝叶斯收缩校准 AI 置信度。
 
@@ -137,6 +138,8 @@ def calibrate_confidence(
     ``playbook`` / ``setup_type`` 键名。当 ``match_scope == "global"`` 且全局 ``PF >= 1.0`` 时
     禁止向下压低置信度，避免健康高盈亏比策略因原始胜率约 50% 被全局误杀。
     """
+    if evidence is not None:
+        evidence.clear()
     try:
         raw = float(raw_conf or 0.0)
     except (TypeError, ValueError):
@@ -161,6 +164,7 @@ def calibrate_confidence(
     else:
         matched = []
         min_needed = 3
+    exact_count = len(matched)
     if len(matched) < 3 and regime and norm_side:
         matched = [r for r in rows if _match_row(r, setup_type=None, symbol=None, regime=regime, side=norm_side)]
         min_needed = 5
@@ -250,6 +254,8 @@ def calibrate_confidence(
         and (match_scope not in ("exact", "side", "regime_side") or total < 8.0)
     ):
         post_pct = max(post_pct, float(min_entry_floor))
+    if evidence is not None:
+        evidence.update(scope=match_scope, exact=exact_count, samples=len(samples))
     calibrated = max(35.0, min(95.0, post_pct))
     return round(calibrated, 1)
 

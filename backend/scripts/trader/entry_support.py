@@ -160,7 +160,13 @@ def resolve_confidence_tier_and_entry_plan(
         and trading_parameter_fn("ASTRA_CONFIDENCE_TIER_SIZING_ENABLED")
     ):
         inst_cap = safe_float(f.get("max_leverage"))
-        tier = apply_confidence_tier_fn(ai_decision, instrument_cap=inst_cap)
+        tier_input = ai_decision
+        if ai_decision.get("_demo_trial"):
+            # Select only the lowest band. Keep the measured score for every risk check.
+            tier_input = {**ai_decision, "calibrated_confidence": trading_parameter_fn("ASTRA_MIN_ENTRY_CONFIDENCE")}
+        tier = apply_confidence_tier_fn(tier_input, instrument_cap=inst_cap)
+        if tier and ai_decision.get("_demo_trial"):
+            tier["risk_weight_r"] = min(tier["risk_weight_r"], 0.25)
         if not tier:
             from scripts.trader.confidence_sizing import confidence_tier_plan
 
