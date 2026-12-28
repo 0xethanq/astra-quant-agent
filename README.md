@@ -24,6 +24,8 @@ A self-hosted terminal for OKX perpetuals. Define the setup and risk limits, let
 
 Pick a contract in [AI decisions](https://okx.astraquant.top/decisions). Note the time and direction, then check the [trade ledger](https://okx.astraquant.top/ledger) for fills and fees. The public views are read-only. [Explore Gate and Binance](https://astraquant.top/en/) for other venues.
 
+How can a trade gain 3.20 USDT before costs and lose 0.15 after settlement? [Reconcile one trade in two minutes](backend/docs/TRADE_CHECK.md) using a worked example. No account or installation needed.
+
 ## Why did an approved signal never become an order?
 
 Take **VWAP reclaim**. The 4h trend sets the direction. A 15m close back across the volume-weighted average on elevated volume creates a candidate. AI can approve it, reduce risk or veto it. Even after approval, a stale candle or a quote that moved too far cancels the entry.

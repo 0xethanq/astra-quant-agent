@@ -24,6 +24,8 @@
 
 无需登录或 API 密钥。打开 [AI 决策](https://okx.astraquant.top/decisions)，挑一个合约，记下时间与方向，再到 [交易台账](https://okx.astraquant.top/ledger) 核对成交和费用。决策获批后，风控仍可拦截订单。也可以切换到 [Gate 或 Binance 看板](https://astraquant.top/)。
 
+价差赚了 3.20 USDT，为什么结算后反而亏了 0.15？[用两分钟核对一笔交易](backend/docs/TRADE_CHECK.zh-CN.md)，跟着示例算一遍，无需开户或安装。
+
 ## 为什么有信号却没有开仓？
 
 以策略广场的 **顺势回踩** 为例。4 小时均线确定方向，15 分钟放量收复成交量加权均价（VWAP）才产生候选。AI 可以放行、减小风险或否决。即使模型放行，报价偏离过远或跨过下一根收盘，系统也会跳过入场。
