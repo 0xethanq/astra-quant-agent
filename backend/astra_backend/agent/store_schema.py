@@ -75,6 +75,11 @@ CREATE TABLE IF NOT EXISTS agent_preferences (
 );
 """
 
+# Immutable migrations applied after the original bootstrap and legacy columns.
+EXECUTION_MIGRATIONS = (
+    ("agent_002_execution_plan", "ALTER TABLE agent_proposals ADD COLUMN execution_json TEXT NOT NULL DEFAULT '{}';"),
+)
+
 _MIGRATIONS = (
     ("agent_sessions", "pinned", "INTEGER NOT NULL DEFAULT 0"),
     ("agent_sessions", "summary_text", "TEXT NOT NULL DEFAULT ''"),

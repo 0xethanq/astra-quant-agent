@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 from astra_backend.agent.change_control import Conflict
 from astra_backend.agent.engine import run_agent_chat
+from astra_backend.agent.execution import reconcile
 from astra_backend.agent.proposal_edit import precheck_proposal_overrides
 from astra_backend.agent.proposals import apply_proposal, reject_proposal, rollback_proposal
 from astra_backend.agent.run_manager import get_run_manager
@@ -26,6 +27,7 @@ from astra_backend.schemas import (
     AgentProposalApplyRequest,
     AgentProposalPrecheckRequest,
     AgentProposalRejectRequest,
+    AgentProposalReconcileRequest,
     AgentSessionCreateRequest,
     AgentSessionForkRequest,
     AgentSessionUpdateRequest,
@@ -486,6 +488,28 @@ def apply_agent_proposal(
         raise http_error(500, "agent.apply_failed", locale=loc, error=exc) from exc
 
 
+@router.post("/api/v1/admin/agent/proposals/{proposal_id}/reconcile")
+def reconcile_agent_proposal(
+    proposal_id: str,
+    payload: AgentProposalReconcileRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+    accept_language: str | None = Header(default=None),
+) -> dict[str, Any]:
+    loc = request_locale(accept_language=accept_language)
+    refresh_settings()
+    actor = require_superadmin(x_astra_session)
+    _validate_proposal_id(proposal_id, locale=loc)
+    try:
+        return reconcile(
+            _STORE, proposal_id, actor=actor["username"],
+            close_unknown=payload.resolution == "archive_unknown",
+        )
+    except Conflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="未找到变更提案") from exc
+
+
 @router.post("/api/v1/admin/agent/proposals/{proposal_id}/reject")
 def reject_agent_proposal(
     proposal_id: str,
@@ -504,6 +528,8 @@ def reject_agent_proposal(
             actor=str(actor.get("username") or "admin"),
             reason=payload.reason,
         )
+    except Conflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

@@ -40,6 +40,16 @@ def recompute_item_with_overrides(
     domain = str(item.get("domain") or "")
     base_payload = copy.deepcopy(item.get("payload") if isinstance(item.get("payload"), dict) else {})
     reason = str(item.get("reason") or "")
+    from .change_control import Conflict
+    editable = set(base_payload.get("values", {})) if domain == "risk" else set(base_payload)
+    if overrides.keys() - (editable - {"roles", "windows"}):
+        raise Conflict("微调超出原提案范围")
+    for key, value in overrides.items():
+        before = (base_payload["values"] if domain == "risk" else base_payload)[key]
+        if type(before) is bool and type(value) is not bool:
+            raise ValueError("开关字段必须为布尔值")
+        if type(before) in (int, float) and type(value) not in (int, float):
+            raise ValueError("数值字段类型无效")
 
     if domain == "risk":
         merged_vals = dict(base_payload.get("values") or {})
@@ -90,6 +100,8 @@ def recompute_item_with_overrides(
 
     # Preserve original item ID so UI selection & confirmations stay aligned
     rebuilt["id"] = str(item.get("id") or rebuilt["id"])
+    if "approval" in item:
+        rebuilt["approval"] = item["approval"]
     rebuilt["edited"] = True
     return rebuilt
 

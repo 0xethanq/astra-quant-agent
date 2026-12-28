@@ -959,6 +959,35 @@ async function handleProposalApply(payload: {
   }
 }
 
+async function handleProposalReconcile({ proposalId }: { proposalId: string }) {
+  const sid = activeSessionId.value;
+  if (!sid || !auth.isSuperadmin || applyingProposalId.value || streaming.value) return;
+  const url = `/api/v1/admin/agent/proposals/${encodeURIComponent(proposalId)}/reconcile`;
+  applyingProposalId.value = proposalId;
+  try {
+    const result = await post(url, { resolution: 'inspect' });
+    if (activeSessionId.value !== sid) return;
+    if (result?.status === 'review_required') {
+      const archive = await ask({
+        title: t('admin.agent.reviewPending'),
+        desc: t(result.observation === 'matched' ? 'admin.agent.matchedHint' : 'admin.agent.unknownHint'),
+        danger: true,
+        okText: t('admin.agent.archiveUnknown'),
+      });
+      if (!archive || activeSessionId.value !== sid) return;
+      await post(url, { resolution: 'archive_unknown' });
+    }
+    if (activeSessionId.value === sid && !streaming.value) await openSession(sid);
+    emitProposalsChanged();
+    void refreshSessionsList();
+    toast.ok(t('admin.agent.reconciled'));
+  } catch (e: any) {
+    toast.err(e.message || t('admin.agent.reviewPending'));
+  } finally {
+    applyingProposalId.value = '';
+  }
+}
+
 async function handleProposalRollback(payload: { proposalId: string }) {
   const ok = await ask({
     title: t('admin.agent.proposalRollbackConfirmTitle'),
@@ -1378,6 +1407,7 @@ onBeforeUnmount(() => {
                   @apply="handleProposalApply"
                   @reject="handleProposalReject"
                   @rollback="handleProposalRollback"
+                  @reconcile="handleProposalReconcile"
                   @verify="sendMessage($event.prompt)"
                 />
               </div>

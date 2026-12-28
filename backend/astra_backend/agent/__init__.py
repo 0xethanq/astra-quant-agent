@@ -5,6 +5,7 @@
 | 模块 | 职责 |
 |---|---|
 | `capabilities.py` | 任务模式、按需工具与调用预算 |
+| `execution.py` | 审批范围、逐步回执和中断核对 |
 | `change_control.py` | 变更基线、回读和按字段恢复 |
 | `project.py` | 版本化源码索引和补丁草稿 |
 | `diagnostics.py` | 退出证据、运维与备份健康检查 |

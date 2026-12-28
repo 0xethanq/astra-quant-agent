@@ -288,6 +288,49 @@ class AgentToolsReadVerifyTests(_AgentSandboxCase):
 
 
 class AgentWriteProposalsAndApprovalTests(_AgentSandboxCase):
+    def test_recovered_partial_only_undoes_receipted_settings(self) -> None:
+        from astra_backend import settings_store, trading_settings
+        from astra_backend.agent import execution
+
+        store = agent_store.AgentStore()
+        sid = store.create_session("admin")["id"]
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "limit"}):
+            mode = agent_tools_write.build_proposal_item(
+                "propose_order_mode_update", {"order_mode": "smart"}
+            )
+            key = "ASTRA_MAX_LEVERAGE"
+            current = risk_config.current_values()[key]
+            risk = agent_tools_write.build_proposal_item(
+                "propose_risk_update", {"values": {key: 4 if current != 4 else 3}}
+            )
+            pid = store.create_proposal(sid, "partial", [mode, risk])["id"]
+            begin = store.begin_step
+
+            def interrupt(proposal_id, token, index, operation):
+                if index == 1:
+                    raise SystemExit("between steps")
+                begin(proposal_id, token, index, operation)
+
+            with (
+                patch.object(store, "begin_step", side_effect=interrupt),
+                self.assertRaises(SystemExit),
+            ):
+                agent_proposals.apply_proposal(store, pid, "admin")
+            reopened = agent_store.AgentStore(store.resolved_path())
+            result = execution.reconcile(reopened, pid, "admin")
+            self.assertEqual(result["status"], "partially_applied")
+            self.assertEqual(
+                [r["verification"] for r in result["results"]],
+                ["verified", "not_started"],
+            )
+            before = trading_settings.read(settings_store.trading_settings_path())
+            self.assertEqual(before["ASTRA_ORDER_MODE"], "smart")
+            restored = agent_proposals.rollback_proposal(reopened, pid, "admin")
+            self.assertTrue(restored["ok"])
+            after = trading_settings.read(settings_store.trading_settings_path())
+            self.assertEqual(after, {**before, "ASTRA_ORDER_MODE": "limit"})
+            self.assertEqual(risk_config.current_values()[key], current)
+
     def test_readback_pause_rollback_and_baseline_conflicts(self) -> None:
         from astra_backend.agent import change_control
         from astra_backend import settings_store, trading_settings
@@ -582,6 +625,117 @@ class AgentRouterApiTests(_AgentSandboxCase):
         resp = self.client.post("/api/v1/admin/auth/login", json={"username": username, "password": password})
         self.assertEqual(resp.status_code, 200, resp.text)
         return {"X-Astra-Session": resp.json()["session_token"]}
+
+    def test_reconcile_auth_interruption_and_exact_edited_target(self) -> None:
+        from astra_backend import settings_store, trading_settings
+        from astra_backend.agent import execution
+
+        operator = self._login("readonly_op", "OperatorSecret123")
+        root = self._login("admin", "SuperSecret123456")
+        store = agent_router._STORE
+        sid = store.create_session("admin")["id"]
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "limit"}):
+            item = agent_tools_write.build_proposal_item(
+                "propose_order_mode_update", {"order_mode": "market"}
+            )
+            pid = store.create_proposal(sid, "mode", [item])["id"]
+            base = f"/api/v1/admin/agent/proposals/{pid}"
+            url = base + "/reconcile"
+            self.assertEqual(self.client.post(url, json={}).status_code, 401)
+            self.assertEqual(
+                self.client.post(url, headers=operator, json={}).status_code, 403
+            )
+            for invalid in ({"actor": "admin"}, {"resolution": "retry"}):
+                self.assertEqual(
+                    self.client.post(url, headers=root, json=invalid).status_code, 422
+                )
+            self.assertEqual(
+                self.client.post(url, headers=root, json={}).status_code, 409
+            )
+            for payload in (
+                {"selected_item_ids": [item["id"], "another"]},
+                {"item_overrides": {item["id"]: {"role": "admin"}}},
+            ):
+                self.assertEqual(
+                    self.client.post(
+                        base + "/apply", headers=root, json=payload
+                    ).status_code,
+                    409,
+                )
+
+            # Simulate a crash after the actual write but before recording the receipt.
+            checkpoint = store.checkpoint
+
+            def crash(*args, **kwargs):
+                if kwargs.get("step") is not None:
+                    raise SystemExit("lost receipt")
+                return checkpoint(*args, **kwargs)
+
+            with (
+                patch.object(store, "checkpoint", side_effect=crash),
+                self.assertRaises(SystemExit),
+            ):
+                agent_proposals.apply_proposal(
+                    store,
+                    pid,
+                    "admin",
+                    item_overrides={item["id"]: {"order_mode": "smart"}},
+                )
+            self.assertEqual(
+                trading_settings.read(settings_store.trading_settings_path())[
+                    "ASTRA_ORDER_MODE"
+                ],
+                "smart",
+            )
+            reopened = agent_store.AgentStore(store.resolved_path())
+            with patch.object(agent_router, "_STORE", reopened):
+                pending = self.client.get(
+                    f"/api/v1/admin/agent/sessions/{sid}", headers=root
+                ).json()["proposals"][0]
+                self.assertTrue(pending["applied_result"]["needs_reconciliation"])
+                self.assertEqual(pending["items"][0]["payload"]["order_mode"], "smart")
+                self.assertNotIn("applying:", str(pending))
+                with execution.exclusive(reopened):
+                    self.assertEqual(
+                        self.client.post(url, headers=root, json={}).status_code, 409
+                    )
+                with patch.object(
+                    agent_proposals,
+                    "_apply_single_item",
+                    side_effect=AssertionError("no retries"),
+                ):
+                    observed = self.client.post(url, headers=root, json={})
+                    self.assertEqual(observed.status_code, 200, observed.text)
+                    self.assertEqual(observed.json()["observation"], "matched")
+                    self.assertEqual(
+                        self.client.post(
+                            base + "/apply", headers=root, json={}
+                        ).status_code,
+                        409,
+                    )
+                    self.assertEqual(
+                        self.client.post(
+                            base + "/reject", headers=root, json={}
+                        ).status_code,
+                        409,
+                    )
+                    archived = self.client.post(
+                        url, headers=root, json={"resolution": "archive_unknown"}
+                    )
+                    self.assertEqual(archived.status_code, 200, archived.text)
+                    self.assertFalse(archived.json()["ok"])
+                    self.assertEqual(
+                        archived.json()["results"][0]["verification"], "matched"
+                    )
+                    self.assertEqual(
+                        self.client.post(url, headers=root, json={}).status_code, 409
+                    )
+                self.assertEqual(
+                    trading_settings.read(settings_store.trading_settings_path())[
+                        "ASTRA_ORDER_MODE"
+                    ],
+                    "smart",
+                )
 
     def test_rbac_config_sessions_chat_and_proposal_endpoints(self) -> None:
         # Unauthenticated rejected

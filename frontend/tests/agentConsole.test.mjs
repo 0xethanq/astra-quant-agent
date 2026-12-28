@@ -210,3 +210,21 @@ test('Agent title has no quick actions and session creation stays in the drawer'
   assert.doesNotMatch(toolbar[1], /<button|@click/);
   assert.match(page, /<AgentSessionDrawer[^>]*@create="createSession"/);
 });
+
+test('execution cards distinguish receipts, observed values and unselected items', () => {
+  const proposal = {
+    execution: { steps: [{ item_id: 'a' }, { item_id: 'b' }, { item_id: 'c' }] },
+    applied_result: {
+      needs_reconciliation: true,
+      results: [{ item_id: 'a', ok: true, verification: 'verified' }],
+    },
+  };
+  assert.equal(logic.proposalStepLabel(proposal, 'a'), 'stepVerified');
+  assert.equal(logic.proposalStepLabel(proposal, 'b'), 'reviewPending');
+  assert.equal(logic.proposalStepLabel(proposal, 'd'), 'stepNotSelected');
+  proposal.applied_result.needs_reconciliation = false;
+  proposal.applied_result.results.push({ item_id: 'b', ok: false, verification: 'matched' });
+  assert.equal(logic.proposalStepLabel(proposal, 'b'), 'stepMatched');
+  assert.equal(logic.proposalStepLabel(proposal, 'c'), 'stepNotStarted');
+  assert.equal(logic.proposalStepLabel({ applied_result: {} }, 'a'), null);
+});

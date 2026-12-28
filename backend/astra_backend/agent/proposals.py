@@ -11,7 +11,7 @@ from astra_backend.config import env_snapshot, env_str, resolve_order_mode
 
 _logger = logging.getLogger(__name__)
 
-from astra_backend.agent import change_control as control
+from astra_backend.agent import change_control as control, execution
 from astra_backend.agent.store import AgentStore
 from astra_backend.agent.tools_read import build_state_summary
 from astra_backend.audit import record as audit_record
@@ -463,32 +463,50 @@ def apply_proposal(
     confirmations: Optional[Dict[str, str]] = None,
     item_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """审批通过提案：校验微调覆盖与二次确认短语、前置自动拍策略快照、逐项原子落地、写入回执并记录审计。"""
-    from astra_backend.agent.proposal_edit import append_proposal_receipt, recompute_item_with_overrides
+    with execution.exclusive(store):
+        return _apply_locked(
+            store, proposal_id, actor, selected_item_ids, confirmations, item_overrides
+        )
+
+
+def _apply_locked(
+    store, proposal_id, actor, selected_item_ids, confirmations, item_overrides
+):
+    from astra_backend.agent.proposal_edit import recompute_item_with_overrides
 
     proposal = store.get_proposal(proposal_id)
     if not proposal:
         raise KeyError(f"未找到变更提案：{proposal_id}")
-    if proposal["status"] != "pending":
-        raise ValueError(f"提案当前状态为 {proposal['status']}，不可重复应用")
+    if proposal["status"] != "pending" or proposal["applied_result"].get(
+        "needs_reconciliation"
+    ):
+        raise control.Conflict("提案已处理或待核对，不可重复应用")
 
     raw_items = proposal.get("items") or []
+    available = {it["id"] for it in raw_items}
+    selected = set(selected_item_ids) if selected_item_ids is not None else available
+    if (
+        len(available) != len(raw_items)
+        or selected - available
+        or set(item_overrides or {}) - selected
+    ):
+        raise control.Conflict("审批项与当前提案不符")
+    if selected_item_ids is not None and len(selected) != len(selected_item_ids):
+        raise control.Conflict("不能重复选择审批项")
     all_items: List[Dict[str, Any]] = []
-    any_edited = False
     for it in raw_items:
         iid = str(it.get("id") or "")
-        ov = (item_overrides or {}).get(iid) if isinstance(item_overrides, dict) else None
+        ov = (
+            (item_overrides or {}).get(iid)
+            if isinstance(item_overrides, dict)
+            else None
+        )
         if ov:
             all_items.append(recompute_item_with_overrides(it, ov))
-            any_edited = True
         else:
             all_items.append(it)
 
-    if selected_item_ids is not None:
-        selected_set = set(selected_item_ids)
-        chosen = [it for it in all_items if it.get("id") in selected_set]
-    else:
-        chosen = list(all_items)
+    chosen = [item for item in all_items if item["id"] in selected]
 
     if not chosen:
         raise ValueError("请至少勾选一项要应用的变更")
@@ -513,21 +531,37 @@ def apply_proposal(
         raise control.Conflict("独立配置与策略整包请分开审批")
     raw_confs = confirmations or {}
     conf_by_id = {str(k): str(v or "").strip().upper() for k, v in raw_confs.items()}
-    conf_by_phrase = {str(k).strip().upper(): str(v or "").strip().upper() for k, v in raw_confs.items()}
+    conf_by_phrase = {
+        str(k).strip().upper(): str(v or "").strip().upper()
+        for k, v in raw_confs.items()
+    }
     missing_phrases: List[str] = []
     for it in chosen:
         req_phrase = str(it.get("required_phrase") or "").strip().upper()
         if not req_phrase:
             continue
         item_id = str(it.get("id") or "")
-        provided = conf_by_id.get(item_id) or conf_by_phrase.get(req_phrase) or conf_by_id.get("_global") or ""
+        provided = (
+            conf_by_id.get(item_id)
+            or conf_by_phrase.get(req_phrase)
+            or conf_by_id.get("_global")
+            or ""
+        )
         if provided != req_phrase:
             missing_phrases.append(req_phrase)
     if missing_phrases:
-        raise ValueError(f"高危变更缺少精确确认短语：{', '.join(dict.fromkeys(missing_phrases))}")
+        raise ValueError(
+            f"高危变更缺少精确确认短语：{', '.join(dict.fromkeys(missing_phrases))}"
+        )
 
     # 原子抢占提案（SQLite BEGIN IMMEDIATE CAS），防止并发双击/重试造成双应用
-    claim_token = store.claim_proposal(proposal_id, actor=actor)
+    approval = execution.plan(chosen, actor)
+    claim_token = store.claim_proposal(
+        proposal_id,
+        actor=actor,
+        execution=approval,
+        expected_items=raw_items,
+    )
     if not claim_token:
         raise control.Conflict("提案正在应用中或已被处理，请勿重复提交")
 
@@ -548,56 +582,49 @@ def apply_proposal(
         if not snapshot_hash:
             raise control.Conflict("无法确认变更前快照")
         pre_state = _capture_extra_pre_state()
+        for item in chosen:
+            control.validate(item)
         pre_state["scope"] = control.scope()
-        store.checkpoint(proposal_id, claim_token, snapshot_hash, pre_state, [])
+        if pre_state["scope"] != approval["scope"]:
+            raise control.Conflict("账户已切换")
+        store.checkpoint(
+            proposal_id, claim_token, snapshot_hash, pre_state, [], items=all_items
+        )
     except Exception as exc:
         store.release_proposal_claim(proposal_id, claim_token)
+        if isinstance(exc, control.Conflict) and snapshot_hash:
+            raise
         _logger.warning("Agent proposal snapshot failed (%s)", type(exc).__name__)
         raise control.Conflict("无法保存变更前快照，未执行变更") from exc
-    results: List[Dict[str, Any]] = []
-    applied_count = 0
-    failed_count = 0
-
-    for index, it in enumerate(chosen):
-        item_id = str(it.get("id") or "")
-        operation = it["domain"] + "." + it.get("action", "update")
-        store.record_step(
-            proposal["session_id"], proposal_id, index, operation, "running"
+    results = execution.run_steps(
+        store,
+        proposal,
+        chosen,
+        actor,
+        claim_token,
+        snapshot_hash,
+        pre_state,
+        _apply_single_item,
+    )
+    if not results[-1]["ok"]:
+        audit_record(
+            "agent.proposal.review",
+            "pending",
+            {
+                "actor": actor,
+                "via": "agent",
+                "session_id": proposal["session_id"],
+                "proposal_id": proposal_id,
+                "item_id": results[-1]["item_id"],
+            },
         )
-        try:
-            res = control.apply_checked(it, actor, _apply_single_item)
-            applied_count += 1
-            results.append(
-                {
-                    "item_id": item_id,
-                    "title": it.get("title"),
-                    "ok": True,
-                    "detail": res.get("detail", ""),
-                    "settings": res.get("settings"),
-                }
-            )
-        except Exception as exc:
-            failed_count += 1
-            _logger.warning("Agent step %s failed (%s)", operation, type(exc).__name__)
-            results.append(
-                {
-                    "item_id": item_id,
-                    "title": it.get("title"),
-                    "ok": False,
-                    "error": "执行失败，请核对目标状态",
-                }
-            )
-        store.checkpoint(proposal_id, claim_token, snapshot_hash, pre_state, results)
-        store.record_step(
-            proposal["session_id"],
-            proposal_id,
-            index,
-            operation,
-            "ok" if results[-1]["ok"] else "error",
-        )
-        if failed_count:
-            break
-
+        return {
+            "ok": False,
+            "status": "review_required",
+            "proposal": store.get_proposal(proposal_id),
+            "results": results,
+            "snapshot_hash": snapshot_hash,
+        }
     domains = {
         it["domain"]
         for it, row in zip(chosen, results)
@@ -612,50 +639,17 @@ def apply_proposal(
             )
             pre_state["post_version"] = None
 
-    if applied_count > 0 and failed_count == 0:
-        final_status = "applied"
-    elif applied_count > 0 and failed_count > 0:
-        final_status = "partially_applied"
-    else:
-        final_status = "failed"
-
-    audit_record(
-        "agent.proposal.apply",
-        "success" if failed_count == 0 else ("partial" if applied_count > 0 else "failed"),
-        {
-            "actor": actor,
-            "via": "agent",
-            "session_id": proposal["session_id"],
-            "proposal_id": proposal_id,
-            "snapshot_hash": snapshot_hash,
-            "results": results,
-        },
+    response = execution.finish(
+        store,
+        proposal,
+        actor,
+        claim_token,
+        snapshot_hash,
+        pre_state,
+        results,
+        edited=any(it.get("edited") for it in chosen),
     )
-
-    updated = store.update_proposal(
-        proposal_id,
-        final_status,
-        claim_token=claim_token,
-        snapshot_hash=snapshot_hash,
-        pre_state=pre_state,
-        applied_result={"results": results, "applied_count": applied_count, "failed_count": failed_count, "edited": any_edited},
-        items=all_items if any_edited else None,
-        actor=actor,
-    )
-    receipt_lines = [
-        f"{'✓' if r.get('ok') else '✗'} {r.get('title')}: {r.get('detail') or r.get('error') or ''}"
-        for r in results
-    ]
-    receipt_msg = append_proposal_receipt(store, updated or proposal, event=final_status, actor=actor, summary_lines=receipt_lines)
-    return {
-        "ok": failed_count == 0,
-        "status": final_status,
-        "proposal": updated,
-        "receipt_message": receipt_msg,
-        "snapshot_hash": snapshot_hash,
-        "results": results,
-        "state_summary": build_state_summary(),
-    }
+    return {**response, "state_summary":build_state_summary()}
 
 
 def reject_proposal(store: AgentStore, proposal_id: str, actor: str, reason: str = "") -> Dict[str, Any]:
@@ -664,8 +658,8 @@ def reject_proposal(store: AgentStore, proposal_id: str, actor: str, reason: str
     proposal = store.get_proposal(proposal_id)
     if not proposal:
         raise KeyError(f"未找到变更提案：{proposal_id}")
-    if proposal["status"] != "pending":
-        raise ValueError(f"提案当前状态为 {proposal['status']}，不可再拒绝")
+    if proposal["status"] != "pending" or proposal["applied_result"].get("needs_reconciliation"):
+        raise control.Conflict("提案已处理或待核对，不可拒绝")
     updated = store.update_proposal(
         proposal_id,
         "rejected",

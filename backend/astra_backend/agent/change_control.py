@@ -103,6 +103,10 @@ def resource_version(domains):
             if not extra.get(key):
                 raise Conflict("缺少目标状态，无法确认变更")
             state[key] = extra[key]
+    if "shared_signal" in domains:
+        from astra_backend.brain.shared_signal_hub import load_shared_signal_control
+
+        state["shared_signal"] = load_shared_signal_control()
     if domains & {"risk", "prompt", "memory", "council", "policy_restore"}:
         state["policy"] = package_identity(capture_full_strategy_package()["package"])
     return (
@@ -117,7 +121,7 @@ def bind(item):
         "expires": int(time.time()) + 1800,
         "baseline": current(target) if target else {},
     }
-    if not target and item["domain"] != "strategy":
+    if not target and item["action"] != "create_version":
         item["approval"]["resource"] = resource_version({item["domain"]})
     if item["domain"] == "instrument":
         from scripts.instrument_pool import load_instruments
@@ -141,6 +145,11 @@ def validate(item):
         and resource_version({item["domain"]}) != stamp["resource"]
     ):
         raise Conflict("目标状态已变化，请重新生成提案")
+    if stamp.get("pool"):
+        from scripts.instrument_pool import load_instruments
+
+        if pool_version(load_instruments()) != stamp["pool"]:
+            raise Conflict("标的池已变化，请重新生成提案")
     if stamp["baseline"] and current(stamp["baseline"]) != stamp["baseline"]:
         raise Conflict("配置已变化，请重新生成提案")
 
@@ -154,11 +163,74 @@ def verify(values):
             raise Conflict("持久化回读失败，请核对配置")
 
 
+def readback(item):
+    """Check requested state, or return False when only an action receipt exists."""
+    target = settings_target(item)
+    if target:
+        verify(target)
+        return True
+    domain, action, payload = item["domain"], item["action"], item["payload"]
+    if domain == "instrument":
+        from scripts.instrument_pool import load_instruments
+
+        found = any(
+            r["instId"] == payload["inst_id"].upper() for r in load_instruments()
+        )
+        if found != (action == "add"):
+            raise Conflict("标的池回读失败")
+        return True
+    if domain == "strategy" and action in {"activate_version", "rollback_version"}:
+        from astra_backend.strategy_workbench import account_key, list_versions
+
+        active = list_versions(account_key()).get("active_version")
+        expected = payload.get(
+            "version_id" if action == "activate_version" else "target_version_id"
+        )
+        if active != expected:
+            raise Conflict("策略版本回读失败")
+        return True
+    if domain == "trading_session":
+        from astra_backend.trading_session_store import load_trading_session
+        from scripts.trader.session import normalize_session
+
+        saved = load_trading_session()
+        payload, errors = normalize_session(payload)
+        if errors:
+            raise Conflict("交易时段无法核对")
+    elif domain == "shared_signal":
+        from astra_backend.brain.shared_signal_hub import load_shared_signal_control
+
+        saved = load_shared_signal_control()
+    elif domain == "llm":
+        from astra_backend.llm_manager import load_llm_config
+
+        saved = load_llm_config(mask_keys=True)
+        saved = {**saved, "reasoning_effort": saved.get("active_reasoning_effort")}
+    elif domain == "evolution":
+        from astra_backend.evolution_config import load_evolution_config
+
+        saved = load_evolution_config()
+    elif domain == "council":
+        from astra_backend.council_manager import load_council_config
+
+        saved = load_council_config()
+    else:
+        return False
+    if not payload or any(
+        key not in saved or saved[key] != value for key, value in payload.items()
+    ):
+        raise Conflict("设置回读失败")
+    return True
+
+
 def apply_checked(item, actor, apply):
     target = settings_target(item)
     if not target:
         validate(item)
-        return apply(item, actor)
+        result = apply(item, actor)
+        if result.get("ok") is False:
+            raise Conflict("操作未完成")
+        return {**result, "verified": readback(item)}
     with file_lock(trading_settings_path()):
         validate(item)
         before = current(target)

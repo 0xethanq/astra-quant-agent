@@ -542,6 +542,10 @@ class AgentProposalApplyRequest(StrictRequestModel):
     item_overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
+class AgentProposalReconcileRequest(StrictRequestModel):
+    resolution: str = Field(default="inspect", pattern=r"^(inspect|archive_unknown)$")
+
+
 class AgentProposalRejectRequest(StrictRequestModel):
     reason: str = Field(default="", max_length=200)
 

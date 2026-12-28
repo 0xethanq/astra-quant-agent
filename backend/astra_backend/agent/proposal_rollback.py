@@ -12,11 +12,9 @@ _logger = logging.getLogger(__name__)
 
 
 def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[str, Any]:
-    from astra_backend.file_locks import file_lock
+    from .execution import exclusive
 
-    from astra_backend.settings_store import trading_settings_path
-
-    with file_lock(trading_settings_path().with_suffix(".rollback")):
+    with exclusive(store if hasattr(store, "resolved_path") else AgentStore()):
         return _restore(store, proposal_id, actor)
 
 
