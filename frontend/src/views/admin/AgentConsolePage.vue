@@ -1369,7 +1369,7 @@ onBeforeUnmount(() => {
               </div>
 
               <div v-if="(msg.cards || []).length" class="ag-cards-stack">
-                <AgentRichCard v-for="(card, ci) in msg.cards" :key="ci" :card="card" />
+                <AgentRichCard v-for="(card, ci) in msg.cards" :key="ci" :card="card" @stage="stagePrompt" />
               </div>
 
               <template v-if="msg.role === 'user' && editingMsgId === msg.id">

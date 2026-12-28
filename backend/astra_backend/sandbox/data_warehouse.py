@@ -160,6 +160,36 @@ class CandleWarehouse:
             )
         return len(records)
 
+    def query_windows(
+        self, bar: str, windows: dict[str, tuple[str, str, int, int]],
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Read inclusive candle-open windows in one indexed query. Never return partial windows on overflow."""
+        if not windows:
+            return {}
+        if len(windows) > 2000:
+            raise ValueError("Too many candle windows")
+        normalized = {uid: (venue.lower(), symbol.upper(), start, end)
+                      for uid, (venue, symbol, start, end) in windows.items()}
+        result: dict[str, list[dict[str, Any]]] = {}
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT w.key, c.ts_ms, c.open, c.high, c.low, c.close
+                FROM json_each(?) AS w CROSS JOIN candles AS c
+                WHERE c.venue=json_extract(w.value,'$[0]')
+                  AND c.symbol=json_extract(w.value,'$[1]') AND c.bar=?
+                  AND c.ts_ms BETWEEN json_extract(w.value,'$[2]') AND json_extract(w.value,'$[3]')
+                LIMIT 100001
+                """, (json.dumps(normalized), bar.lower()),
+            )
+            for i, (uid, ts, op, high, low, close) in enumerate(rows):
+                if i >= 100000:
+                    raise OverflowError("Candle window budget exceeded")
+                result.setdefault(uid, []).append(dict(ts_ms=ts, open=op, high=high, low=low, close=close))
+        for bars in result.values():
+            bars.sort(key=lambda row: row["ts_ms"])
+        return result
+
     def query_candles(
         self,
         venue: str,

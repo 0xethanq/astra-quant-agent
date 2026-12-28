@@ -228,3 +228,13 @@ test('execution cards distinguish receipts, observed values and unselected items
   assert.equal(logic.proposalStepLabel(proposal, 'c'), 'stepNotStarted');
   assert.equal(logic.proposalStepLabel({ applied_result: {} }, 'a'), null);
 });
+
+test('exit evidence stages only a valid position reference for an explicit follow-up', () => {
+  assert.equal(logic.replayableUid('pos_937c9f0b'), true);
+  for (const uid of [null, '', 'a'.repeat(129), 'pos_1\nrun', '../config', 123]) {
+    assert.equal(logic.replayableUid(uid), false);
+  }
+  const card = readFileSync(path.join(SRC, 'views/admin/agent/AgentRichCard.vue'), 'utf8');
+  assert.match(card, /emit\('stage'/);
+  assert.doesNotMatch(card, /fetch\(|\/api\//);
+});

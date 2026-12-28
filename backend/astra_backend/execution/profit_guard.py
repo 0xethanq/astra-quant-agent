@@ -28,6 +28,14 @@ def _number(raw: Any) -> Decimal:
     return value if value.is_finite() else D(0)
 
 
+def record_stop_observation(tracker: dict, stop: Any, now_s: int, verified: bool | None) -> None:
+    """Last attempt only. Even successful readback says nothing about later fills."""
+    state = tracker.get("profit_guard")
+    if isinstance(state, dict) and now_s >= state.get("stop_checked_s", 0):
+        state.update(requested_stop=str(stop), stop_checked_s=now_s,
+                     stop_status="requested" if verified is None else "verified" if verified else "unverified")
+
+
 def sample_guard(
     state: dict,
     *,

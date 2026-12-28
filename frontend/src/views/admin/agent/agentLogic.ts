@@ -202,6 +202,10 @@ export function parseUnifiedDiff(diffText: string): UnifiedDiffLine[] {
   });
 }
 
+export function replayableUid(uid: unknown): uid is string {
+  return typeof uid === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/.test(uid);
+}
+
 export interface AgentRichCardPayload {
   kind: 'account_positions' | 'strategy_health_funnel' | 'backtest_comparison' | 'shared_signal_hub' | string;
   [key: string]: any;

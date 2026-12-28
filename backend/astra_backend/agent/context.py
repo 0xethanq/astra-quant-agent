@@ -152,6 +152,9 @@ def extract_rich_cards(tool_name: str, result_obj: Dict[str, Any]) -> List[Dict[
     if not isinstance(result_obj, dict) or result_obj.get("error"):
         return []
 
+    if tool_name in ("replay_exit_protection", "inspect_operations", "inspect_model_routing", "check_stable_release"):
+        return [{"kind": tool_name, **result_obj}]
+
     if tool_name == "inspect_exit_losses" and result_obj.get("available"):
         return [{"kind": "exit_losses", **result_obj}]
 

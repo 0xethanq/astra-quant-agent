@@ -241,7 +241,11 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
                 raise control.Conflict("标的池已变化，请重新确认")
 
         if action == "add":
-            new_item = dict(payload["item"])
+            from .write_tools.risk_and_market import pool_candidate
+
+            new_item = pool_candidate(inst_id)
+            if new_item != payload["item"]:
+                raise control.Conflict("合约规格已变化，请重新生成提案")
 
             def _append_pool(pool: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 check_pool(pool)

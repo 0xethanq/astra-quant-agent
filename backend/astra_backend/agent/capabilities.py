@@ -51,6 +51,17 @@ class Load(StrictArgs):
 class Losses(StrictArgs):
     symbol: str = Field(default="", pattern="^[a-zA-Z0-9_-]{0,32}$")
     limit: int = Field(default=30, ge=1, le=100)
+    days: int = Field(default=0, ge=0, le=365)
+
+
+class Replay(Losses):
+    position_uid: str = Field(default="", pattern="^[a-zA-Z0-9_.:-]{0,128}$")
+    trigger_hundredths_r: int = Field(default=85, ge=1, le=500)
+    cost_bps: int = Field(default=12, ge=0, le=100)
+
+
+class Routing(StrictArgs):
+    hours: int = Field(default=24, ge=1, le=744)
 
 
 EXTRA = {
@@ -58,9 +69,21 @@ EXTRA = {
         Load,
         "Load another group of tools for the next round. Only use when the requested capability is missing.",
     ),
+    "replay_exit_protection": (
+        Replay,
+        "Offline paired exit replay. Trigger in hundredths of R, next-bar 30 bps lock, round-trip cost in bps. Days=0 searches recent history.",
+    ),
+    "inspect_model_routing": (
+        Routing,
+        "Inspect trading and agent fallback chains, model usage, failures, cached tokens and cost estimates without probes.",
+    ),
+    "check_stable_release": (
+        StrictArgs,
+        "Only for explicit update checks. Read stable release metadata without deploying.",
+    ),
     "inspect_operations": (
         StrictArgs,
-        "Inspect jobs, backup configuration health, protection watchdog and running version.",
+        "Inspect pool, jobs, backup reports, notification config, patrol, protection, active strategy and version.",
     ),
     "inspect_exit_losses": (
         Losses,
@@ -82,15 +105,15 @@ GROUPS = {
     ),
     "orders": (
         "开仓|订单|下单|成交|委托|order|币池|币种|标的|pool|instrument|挂单",
-        "get_live_account_and_positions get_risk_config inspect_order_execution_and_cancels diagnose_order_funnel propose_instrument_change propose_order_mode_update",
+        "inspect_operations get_live_account_and_positions get_risk_config inspect_order_execution_and_cancels diagnose_order_funnel propose_instrument_change propose_order_mode_update",
     ),
     "losses": (
-        "盈|亏|平仓|出场|回吐|止损|胜率|台账|插针|退出|复盘|loss|profit|exit|trade|ledger",
-        "inspect_exit_losses get_trade_performance_and_ledger trace_trade_attribution trace_cycle_decision get_live_account_and_positions inspect_order_execution_and_cancels",
+        "盈|亏|平仓|离场|锁利|出场|回吐|止损|胜率|台账|插针|退出|复盘|loss|profit|exit|trade|ledger",
+        "inspect_exit_losses replay_exit_protection get_trade_performance_and_ledger trace_trade_attribution trace_cycle_decision get_live_account_and_positions inspect_order_execution_and_cancels",
     ),
     "models": (
-        "模型|提示词|成本|token|model|llm|council|委员会|prompt",
-        "inspect_llm_cost_breakdown get_prompt_library get_council_config inspect_council_debates propose_llm_settings_update propose_prompt_edit propose_council_update",
+        "模型|故障切换|回退|容灾|failover|fallback|提示词|成本|token|model|llm|council|委员会|prompt",
+        "inspect_model_routing inspect_llm_cost_breakdown get_prompt_library get_council_config inspect_council_debates propose_llm_settings_update propose_prompt_edit propose_council_update",
     ),
     "strategy": (
         "策略|版本|回滚|strateg|rollback",
@@ -98,11 +121,11 @@ GROUPS = {
     ),
     "replay": (
         "回测|回放|replay|backtest",
-        "get_strategy_replay get_strategy_replay_attribution list_strategy_versions backtest_risk_comparison walk_forward_backtest",
+        "replay_exit_protection get_strategy_replay get_strategy_replay_attribution list_strategy_versions backtest_risk_comparison walk_forward_backtest",
     ),
     "operations": (
-        "暂停|恢复|备份|任务|巡检|运维|健康|告警|故障|日志|health|backup|pause|resume|logs",
-        "inspect_operations get_logs_and_audit inspect_patrol_and_alerts inspect_operational_insights propose_entry_pause propose_ops_action propose_trading_session_update",
+        "暂停|恢复|通知|升级|更新|新版|稳定版|notification|release|upgrade|update|latest version|备份|任务|巡检|运维|健康|告警|故障|日志|health|backup|pause|resume|logs",
+        "inspect_operations check_stable_release get_logs_and_audit inspect_patrol_and_alerts inspect_operational_insights propose_entry_pause propose_ops_action propose_trading_session_update",
     ),
     "memory": (
         "记住|记忆|偏好|进化|memory|prefer|remember",
@@ -149,11 +172,16 @@ class Toolbox:
                 n: schema(n)
                 for n in (
                     "load_capability",
+                    "replay_exit_protection",
+                    "inspect_model_routing",
+                    "check_stable_release",
                     "inspect_exit_losses",
                     "inspect_operations",
                 )
             }
         )
+        if not re.search(r"升级|更新|新版|稳定版|release|upgrade|update|latest version", message, re.I):
+            self.catalog.pop("check_stable_release")
         if self.mode == "manage":
             self.catalog.update(
                 {t["name"]: t for t in [*WRITE_TOOL_SCHEMAS, *MEMORY_TOOL_SCHEMAS]}
@@ -166,6 +194,9 @@ class Toolbox:
             for name, (pattern, _) in GROUPS.items()
             if re.search(pattern, message, re.I)
         ]
+        # Exit replay is already in losses. Keep full strategy replays on demand.
+        if "losses" in matches and "replay" in matches and "strategy" not in matches:
+            matches.remove("replay")
         for name in matches[:2] or ["risk"]:
             self.load(name)
         if not matches:
@@ -207,7 +238,17 @@ class Toolbox:
             return project.draft_patch(**values)
         if name == "inspect_exit_losses":
             return diagnostics.exit_losses(**values)
-        return diagnostics.operations()
+        if name == "replay_exit_protection":
+            from .exit_replay import replay_exit_protection
+
+            return replay_exit_protection(**values)
+        if name == "inspect_model_routing":
+            return diagnostics.model_routing(**values)
+        if name == "check_stable_release":
+            return diagnostics.stable_release()
+        if name == "inspect_operations":
+            return diagnostics.operations()
+        raise ValueError("Unsupported tool")
 
 
 def count_usage(total: dict, usage: dict):

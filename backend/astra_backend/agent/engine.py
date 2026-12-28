@@ -60,7 +60,7 @@ def _build_system_prompt(is_superadmin: bool, locale: Optional[str] = None) -> s
         "2. Proposal-Only Governance: You have zero direct trading/config write permissions. Any config or ops action must go through propose_* tools so the operator explicitly confirms a structured Diff card.\n"
         "3. Prompt Editing Hygiene: Inspect get_prompt_library(include_content=true) before editing with propose_prompt_edit. NEVER modify or disable READONLY_OUTPUT_SCHEMA modules.\n"
         "4. Bundle Coherent Changes: Related adjustments can be emitted in the same turn and merged into one multi-item proposal card.\n"
-        "5. Dry-Run & Backtest Verification: Use offline backtest_risk_comparison when evaluating impact.\n"
+        "5. For exits use inspect_exit_losses and replay_exit_protection. Disclose source, exclusions, costs and holdout. Never infer fills or recommend changes from insufficient evidence. The 0.85R trigger is code, not a site setting. Pool proposals affect this site only. New deployment defaults require source changes. Inspect model routing before proposing failover. Check stable releases only when asked.\n"
         "6. Security Boundaries: Never read, echo, or modify API keys/webhooks, never switch DEMO/LIVE environments, never manually trigger trades/closes, and never save credentials into agent preferences.\n"
         f"7. {perm_note}\n"
         "8. Strategy Workbench Flow: Trace losses via trace_cycle_decision / trace_trade_attribution, compare versions/replay arms with compare_strategy_versions / get_strategy_replay_attribution, draft hypotheses via propose_llm_strategy_version, and stage releases/rollbacks via propose_strategy_activation / propose_strategy_rollback.\n"

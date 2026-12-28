@@ -145,6 +145,11 @@ def validate(item):
         and resource_version({item["domain"]}) != stamp["resource"]
     ):
         raise Conflict("目标状态已变化，请重新生成提案")
+    if item.get("domain") == "llm":
+        from astra_backend.llm_manager import load_llm_config
+        from .diagnostics import validate_route
+
+        validate_route(load_llm_config(mask_keys=True), item["payload"])
     if stamp.get("pool"):
         from scripts.instrument_pool import load_instruments
 

@@ -326,8 +326,6 @@ def _propose_llm_settings_update(args: Dict[str, Any]) -> Dict[str, Any]:
 
     if args.get("fallback_model_ids") is not None:
         fb = [str(x).strip() for x in args["fallback_model_ids"] if str(x).strip()]
-        target_active = payload.get("active_model_id") or cfg.get("active_model_id")
-        fb = [x for x in fb if x != target_active]
         for x in fb:
             if known and x not in known:
                 raise ValueError(f"回退模型 {x} 未在模型库登记")
@@ -337,6 +335,9 @@ def _propose_llm_settings_update(args: Dict[str, Any]) -> Dict[str, Any]:
             diffs.append({"field": "fallback_model_ids", "label": "容灾回退链", "before": str(cfg.get("fallback_model_ids") or []), "after": str(fb)})
             payload["fallback_model_ids"] = fb
 
+    from ..diagnostics import validate_route
+
+    validate_route(cfg, payload)
     if not diffs:
         raise ValueError("LLM 全局设置与当前完全一致，无变更")
 

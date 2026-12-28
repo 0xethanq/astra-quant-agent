@@ -28,7 +28,7 @@ if str(ROOT / "scripts") not in sys.path:
 from astra_backend.config import resolve_data_dir
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.file_locks import NonBlockingFileLock
-from astra_backend.execution.profit_guard import matches_position, observe_position
+from astra_backend.execution.profit_guard import matches_position, observe_position, record_stop_observation
 from astra_backend.math_utils import safe_float
 from scripts.trader.brackets import instrument_price_tick
 from astra_backend.time_utils import to_seconds
@@ -580,9 +580,9 @@ def run_protection_watchdog(
                 verified = sync_cloud_algo_stop(
                     inst_id, pos_side, proposed.stop, okx_rest=okx_rest_mod, tighten_only=True,
                     orders=pos_algos, verify=True, tracker=tracker)
+                record_stop_observation(tracker, proposed.stop, int(now_ts), verified)
                 if verified:
-                    tracker["trailingStopPx"] = str(proposed.stop)
-                    tracker["stage_desc"] = proposed.reason
+                    tracker.update(trailingStopPx=str(proposed.stop), stage_desc=proposed.reason)
                 else:
                     errors.append(f"profit_guard_unverified:{inst_id}:{pos_side}")
                 # Leg ids can change on amend. Do not renew stale ids this cycle.
