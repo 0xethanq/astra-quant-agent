@@ -214,7 +214,10 @@ class RiskConfigApiTests(unittest.TestCase):
         headers = self.login("admin", "InitialAdmin123456")
         body = self.client.get("/api/v1/admin/risk", headers=headers).json()
         suites = body["suites"]
-        self.assertEqual({s["id"] for s in suites}, {"conservative", "balanced", "aggressive", "diversified"})
+        self.assertEqual(
+            {s["id"] for s in suites},
+            {"conservative", "balanced", "aggressive", "high_risk_momentum", "diversified"},
+        )
         from astra_backend.risk_config import normalize
         preset_keys = set(suites[0]["values"])
         self.assertLess(preset_keys, RISK_KEYS)

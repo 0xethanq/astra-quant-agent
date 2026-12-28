@@ -38,8 +38,13 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
 
     _eq = float(usdt_available)
     _max_ratio = float(rc.MAX_MARGIN_EQUITY_RATIO or 0.20)
-    _m_lo = round(_eq * 0.03, 2)
-    _regular_hi_ratio = min(0.25, round(_max_ratio * 0.70, 3)) if _max_ratio > 0.20 else min(0.12, _max_ratio)
+    if _max_ratio >= 0.40:
+        _lo_ratio = round(_max_ratio * 0.25, 3)
+        _regular_hi_ratio = min(0.42, round(_max_ratio * 0.75, 3))
+    else:
+        _lo_ratio = 0.03
+        _regular_hi_ratio = min(0.25, round(_max_ratio * 0.70, 3)) if _max_ratio > 0.20 else min(0.12, _max_ratio)
+    _m_lo = round(_eq * _lo_ratio, 2)
     _m_hi = round(_eq * _regular_hi_ratio, 2)
     _m_strong = round(_eq * _max_ratio, 2)
     _asset_cap = rc.effective_single_asset_margin(_eq)
@@ -95,7 +100,7 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         _conf_band_en = f"calibration band {_conf_lo:.0f}%~{_conf_hi:.0f}%"
     text = (
         f"【本周期风险预算｜按实际可用余额 {_eq:.2f} USDT 与后台风控配置自适应推导，严禁套用任何固定绝对金额】:\n"
-        f"- 常规单笔保证金: {_m_lo} ~ {_m_hi} USDT (可用余额 3%~{_regular_hi_ratio:.0%})\n"
+        f"- 常规单笔保证金: {_m_lo} ~ {_m_hi} USDT (可用余额 {_lo_ratio:.0%}~{_regular_hi_ratio:.0%})\n"
         f"- 强信号单笔保证金上限: {round(_m_strong_cap, 2)} USDT {_strong_cap_note}\n"
         f"- 单标的累计保证金上限(含金字塔加仓): {_asset_cap} USDT ({_asset_cap_note}，执行层已按同一 min() 硬夹)\n"
         f"- 单笔最大可承受亏损: 基准 1.0R ({_risk_1r_note})。新标的首仓最多 {rc.max_initial_entry_risk_r():g}R，再按风险缩放与组合余量定仓。\n"
@@ -223,7 +228,7 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         )
         _en_text = (
             f"[Current Cycle Risk Budget | Derived dynamically from available equity {_eq:.2f} USDT; never assume fixed dollar limits]:\n"
-            f"- Standard Single-Order Margin: {_m_lo} ~ {_m_hi} USDT (3%~{_regular_hi_ratio:.0%} equity)\n"
+            f"- Standard Single-Order Margin: {_m_lo} ~ {_m_hi} USDT ({_lo_ratio:.0%}~{_regular_hi_ratio:.0%} equity)\n"
             f"- High-Conviction Margin Cap: {round(_m_strong_cap, 2)} USDT\n"
             f"- Single-Asset Cumulative Margin Cap: {_asset_cap} USDT ({_asset_cap_en}, execution-clamped)\n"
             f"- Max Loss per Trade: {_risk_1r_usdt} USDT / 1.0R ({_risk_1r_en}; initial leg <= {rc.max_initial_entry_risk_r():g}R)\n"

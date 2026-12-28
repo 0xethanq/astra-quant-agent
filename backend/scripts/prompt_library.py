@@ -247,60 +247,69 @@ def demote_edited_base_modules(modules: list[dict[str, Any]], base_text: str, pi
                                            max_template_chars=MAX_TEMPLATE_CHARS)
 
 
+def _preset_stub(
+    pid: str,
+    name: str,
+    description: str,
+    *,
+    participation: str = "balanced",
+    evidence: str = "strict",
+    risk_budget: str = "middle",
+) -> dict[str, Any]:
+    return {
+        "id": pid,
+        "name": name,
+        "description": description,
+        "editable": True,
+        "enabled": True,
+        "editor_mode": "modules",
+        "simple_policy": {
+            "strategy": "",
+            "review_focus": "",
+            "participation": participation,
+            "evidence": evidence,
+            "risk_budget": risk_budget,
+        },
+        "trading_system": "",
+        "trading_user": "",
+        "evolution_system": "",
+        "evolution_user": "",
+        "pipelines": {key: [] for key in TEMPLATE_KEYS},
+    }
+
+
 # 代码侧预设仅保留方案 ID 与元数据骨架，提示词正文统一保存在 data/prompt_library.json。
 PRESETS: dict[str, dict[str, Any]] = {
-    'allpattern_swing': {
-        'id': 'allpattern_swing',
-        'name': '全形态波段策略',
-        'description': '面向全形态的波段样板：招式由模型自选，但每单必须自证三件套'
-                       '（形态命名 · 触发条件 · 失效位）。提示词正文见 data/prompt_library.json。',
-        'editable': True,
-        'enabled': True,
-        'editor_mode': 'modules',
-        'simple_policy': {
-            'strategy': '',
-            'review_focus': '',
-            'participation': 'balanced',
-            'evidence': 'strict',
-            'risk_budget': 'middle',
-        },
-        'trading_system': '',
-        'trading_user': '',
-        'evolution_system': '',
-        'evolution_user': '',
-        'pipelines': {
-            'trading_system': [],
-            'trading_user': [],
-            'evolution_system': [],
-            'evolution_user': [],
-        },
-    },
-    'allpattern_swing_en': {
-        'id': 'allpattern_swing_en',
-        'name': 'All-Pattern Swing Strategy (EN)',
-        'description': 'Expectancy-first multi-setup swing baseline aligned with 4H macro trend pullbacks, '
-                       'structure limit ambushes, cloud OCO, and tiered scaling.',
-        'editable': True,
-        'enabled': True,
-        'editor_mode': 'modules',
-        'simple_policy': {
-            'strategy': '',
-            'review_focus': '',
-            'participation': 'balanced',
-            'evidence': 'strict',
-            'risk_budget': 'middle',
-        },
-        'trading_system': '',
-        'trading_user': '',
-        'evolution_system': '',
-        'evolution_user': '',
-        'pipelines': {
-            'trading_system': [],
-            'trading_user': [],
-            'evolution_system': [],
-            'evolution_user': [],
-        },
-    },
+    "allpattern_swing": _preset_stub(
+        "allpattern_swing",
+        "全形态波段策略",
+        "面向全形态的波段样板：招式由模型自选，但每单必须自证三件套（形态命名 · 触发条件 · 失效位）。提示词正文见 data/prompt_library.json。",
+    ),
+    "allpattern_swing_en": _preset_stub(
+        "allpattern_swing_en",
+        "All-Pattern Swing Strategy (EN)",
+        "Expectancy-first multi-setup swing baseline aligned with 4H macro trend pullbacks, "
+        "structure limit ambushes, cloud OCO, and tiered scaling.",
+    ),
+    "high_risk_momentum": _preset_stub(
+        "high_risk_momentum",
+        "高弹性趋势突破与滚仓（高风险·高回报）",
+        "面向高风险高回报趋势进攻的专属策略：放行量价/CVD/OI 共振突破市价或智能入场，"
+        "聚焦龙头标的、放大右尾止盈（3.0R~6.0R）并配合 4H 吊灯追踪与保本后金字塔滚仓。提示词正文见 data/prompt_library.json。",
+        participation="active",
+        evidence="balanced",
+        risk_budget="high",
+    ),
+    "high_risk_momentum_en": _preset_stub(
+        "high_risk_momentum_en",
+        "High-Risk Momentum Breakout & Pyramiding (EN)",
+        "High-risk high-reward trend breakout and breakeven pyramiding strategy: allows CVD/OI-confirmed "
+        "breakout smart/market entries, concentrates risk in leaders, unlocks 3.0R-6.0R right-tail targets "
+        "with 4H chandelier trailing and up to 3x scale-ins.",
+        participation="active",
+        evidence="balanced",
+        risk_budget="high",
+    ),
 }
 EMPTY_CUSTOM = {
     "id": "custom-default", "name": "自定义方案", "description": "用自然语言调整策略，硬风控始终由系统锁定。", "editable": True,
