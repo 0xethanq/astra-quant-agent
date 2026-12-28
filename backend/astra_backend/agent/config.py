@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from astra_backend.config import env_str
 from astra_backend.file_locks import file_lock
 from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, now_business_iso
 import logging
@@ -105,7 +107,9 @@ def load_agent_config() -> Dict[str, Any]:
         except Exception:
             effective_model_id = "auto"
 
+    public_key = env_str("ASTRA_AGENT_EXECUTOR_PUBLIC_KEY").strip()
     return {
+        "executor_public_key": public_key if re.fullmatch(r"[a-fA-F0-9]{64}", public_key) else "",
         "model_id": model_id,
         "fallback_model_id": fallback_model_id,
         "effective_model_id": effective_model_id,

@@ -53,6 +53,16 @@ CREATE TABLE IF NOT EXISTS agent_proposals (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_proposals_session ON agent_proposals(session_id, created_at);
 
+CREATE TABLE IF NOT EXISTS agent_steps (
+  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL,
+  step INTEGER NOT NULL,
+  operation TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('running','ok','error')),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(session_id,task_id,step)
+);
+CREATE INDEX IF NOT EXISTS agent_steps_recent ON agent_steps(session_id,updated_at);
 CREATE TABLE IF NOT EXISTS agent_preferences (
   id TEXT PRIMARY KEY,
   content TEXT NOT NULL,
@@ -64,6 +74,11 @@ CREATE TABLE IF NOT EXISTS agent_preferences (
   active INTEGER NOT NULL DEFAULT 1
 );
 """
+
+# Immutable migrations applied after the original bootstrap and legacy columns.
+EXECUTION_MIGRATIONS = (
+    ("agent_002_execution_plan", "ALTER TABLE agent_proposals ADD COLUMN execution_json TEXT NOT NULL DEFAULT '{}';"),
+)
 
 _MIGRATIONS = (
     ("agent_sessions", "pinned", "INTEGER NOT NULL DEFAULT 0"),

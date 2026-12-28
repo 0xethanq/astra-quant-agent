@@ -408,6 +408,9 @@ class _PortfolioHarness(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.calls: dict = {}
         self.stages: list[str] = []
+        gates = patch.dict(os.environ, {"ASTRA_TRADING_PAUSED": "0", "ASTRA_SESSION_FORCE": "0"})
+        gates.start()
+        self.addCleanup(gates.stop)
 
         def record(name):
             def fn(**kwargs):
@@ -583,6 +586,16 @@ class SessionGateTests(_PortfolioHarness):
                       "全天候时必须把真函数传下去（既有锚点也钉这一条）")
         self.assertIs(scan["session_restricted"], False)
         self.assertIn("entry_scan", self.stages)
+
+    def test_operator_pause_overrides_full_session_and_preserves_position_care(self):
+        self._wire()
+        self._session(self.FULL)
+        with patch.dict(os.environ, {"ASTRA_TRADING_PAUSED": "1"}):
+            self._run()
+        self.assertTrue(self.calls["scan"]["session_restricted"])
+        self.assertNotIn("entry_scan", self.stages)
+        self.assertIn("universe", self.calls)
+        self.assertIn("persist", self.stages)
 
     def test_manage_only_keeps_the_mechanical_carers_running(self):
         self._wire()

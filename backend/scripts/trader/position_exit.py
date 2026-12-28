@@ -38,7 +38,7 @@ from astra_backend.execution.exit_kernel import (
     evaluate_chandelier_4h_step,
     evaluate_time_stop_and_decay,
 )
-from astra_backend.execution.profit_guard import matches_position, observe_position
+from astra_backend.execution.profit_guard import matches_position, observe_position, record_stop_observation
 from astra_backend.math_utils import safe_float
 from scripts.trader.brackets import instrument_price_tick
 from scripts.trader.cloud_protection import sync_verified_protection_trace
@@ -672,12 +672,13 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     if decision.stage_desc:
         t["stage_desc"] = decision.stage_desc
 
-    # If dynamic floor stop tightened, sync to cloud OCO before advancing tracker stop
     if decision.sl_tightened:
-        if _sync_stop_with_tracker(
-            verify_trailing_stop or sync_cloud_algo_stop,
-            inst_id, _pos_side, dynamic_floor_sl, reason=t["stage_desc"], tracker=t,
-        ):
+        synced = _sync_stop_with_tracker(
+            verify_trailing_stop or sync_cloud_algo_stop, inst_id, _pos_side, dynamic_floor_sl,
+            reason=t["stage_desc"], tracker=t,
+        )
+        record_stop_observation(t, dynamic_floor_sl, int(now_ts), synced if verify_trailing_stop or not synced else None)
+        if synced:
             t["trailingStopPx"] = dynamic_floor_sl
 
     # A. Hit Ratchet Floor Stop (Locked Profit / Risk-Cut Trigger)

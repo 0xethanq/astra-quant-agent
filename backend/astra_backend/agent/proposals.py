@@ -11,6 +11,7 @@ from astra_backend.config import env_snapshot, env_str, resolve_order_mode
 
 _logger = logging.getLogger(__name__)
 
+from astra_backend.agent import change_control as control, execution
 from astra_backend.agent.store import AgentStore
 from astra_backend.agent.tools_read import build_state_summary
 from astra_backend.audit import record as audit_record
@@ -233,10 +234,21 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
         from scripts.instrument_pool import load_instruments, mutate_instruments
 
         inst_id = str(payload["inst_id"]).upper()
+
+        def check_pool(pool):
+            expected = item.get("approval", {}).get("pool")
+            if expected and control.pool_version(pool) != expected:
+                raise control.Conflict("标的池已变化，请重新确认")
+
         if action == "add":
-            new_item = dict(payload["item"])
+            from .write_tools.risk_and_market import pool_candidate
+
+            new_item = pool_candidate(inst_id)
+            if new_item != payload["item"]:
+                raise control.Conflict("合约规格已变化，请重新生成提案")
 
             def _append_pool(pool: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+                check_pool(pool)
                 if any(r.get("instId") == inst_id for r in pool):
                     raise ValueError(f"{inst_id} 已在交易池中")
                 if len(pool) >= deps.MAX_POOL_SIZE:
@@ -244,12 +256,17 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
                 return [*pool, new_item]
 
             mutate_instruments(_append_pool)
-            audit_record("instrument.add", "success", {"actor": actor, "via": "agent", "instId": inst_id})
+            audit_record(
+                "instrument.add",
+                "success",
+                {"actor": actor, "via": "agent", "instId": inst_id},
+            )
             return {"ok": True, "detail": f"已新增交易标的 {inst_id}"}
 
         if action == "remove":
             try:
                 from astra_backend.editions import get_edition
+
                 btc_sym = get_edition().btc_symbol
             except Exception:
                 btc_sym = "BTC-USDT-SWAP"
@@ -259,11 +276,35 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
             if len(current) <= deps.MIN_POOL_SIZE:
                 raise ValueError(f"交易池至少保留 {deps.MIN_POOL_SIZE} 个币种")
             trackers = deps.read_json("position_trackers.json", {})
-            report = _holdings_report(inst_id, trackers if isinstance(trackers, dict) else {})
-            if report["tracker_keys"] or report["held_live"] or report["holdings_unknown"]:
+            report = _holdings_report(
+                inst_id, trackers if isinstance(trackers, dict) else {}
+            )
+            if (
+                report["tracker_keys"]
+                or report["held_live"]
+                or report["holdings_unknown"]
+            ):
                 raise ValueError(f"无法移除 {inst_id}：存在持仓或实时持仓未知")
-            mutate_instruments(lambda pool: [r for r in pool if r.get("instId") != inst_id])
-            audit_record("instrument.remove", "success", {"actor": actor, "via": "agent", "instId": inst_id})
+            from scripts import okx_rest
+
+            pending = okx_rest.pending_orders(inst_id=inst_id)
+            if not isinstance(pending, list) or pending:
+                raise ValueError("存在挂单或无法核实挂单状态")
+
+            def remove(pool):
+                check_pool(pool)
+                if len(pool) <= deps.MIN_POOL_SIZE or not any(
+                    r.get("instId") == inst_id for r in pool
+                ):
+                    raise control.Conflict("标的池已变化")
+                return [r for r in pool if r.get("instId") != inst_id]
+
+            mutate_instruments(remove)
+            audit_record(
+                "instrument.remove",
+                "success",
+                {"actor": actor, "via": "agent", "instId": inst_id},
+            )
             return {"ok": True, "detail": f"已移除交易标的 {inst_id}"}
 
     if domain == "trading_session":
@@ -426,130 +467,193 @@ def apply_proposal(
     confirmations: Optional[Dict[str, str]] = None,
     item_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """审批通过提案：校验微调覆盖与二次确认短语、前置自动拍策略快照、逐项原子落地、写入回执并记录审计。"""
-    from astra_backend.agent.proposal_edit import append_proposal_receipt, recompute_item_with_overrides
+    with execution.exclusive(store):
+        return _apply_locked(
+            store, proposal_id, actor, selected_item_ids, confirmations, item_overrides
+        )
+
+
+def _apply_locked(
+    store, proposal_id, actor, selected_item_ids, confirmations, item_overrides
+):
+    from astra_backend.agent.proposal_edit import recompute_item_with_overrides
 
     proposal = store.get_proposal(proposal_id)
     if not proposal:
         raise KeyError(f"未找到变更提案：{proposal_id}")
-    if proposal["status"] != "pending":
-        raise ValueError(f"提案当前状态为 {proposal['status']}，不可重复应用")
+    if proposal["status"] != "pending" or proposal["applied_result"].get(
+        "needs_reconciliation"
+    ):
+        raise control.Conflict("提案已处理或待核对，不可重复应用")
 
     raw_items = proposal.get("items") or []
+    available = {it["id"] for it in raw_items}
+    selected = set(selected_item_ids) if selected_item_ids is not None else available
+    if (
+        len(available) != len(raw_items)
+        or selected - available
+        or set(item_overrides or {}) - selected
+    ):
+        raise control.Conflict("审批项与当前提案不符")
+    if selected_item_ids is not None and len(selected) != len(selected_item_ids):
+        raise control.Conflict("不能重复选择审批项")
     all_items: List[Dict[str, Any]] = []
-    any_edited = False
     for it in raw_items:
         iid = str(it.get("id") or "")
-        ov = (item_overrides or {}).get(iid) if isinstance(item_overrides, dict) else None
+        ov = (
+            (item_overrides or {}).get(iid)
+            if isinstance(item_overrides, dict)
+            else None
+        )
         if ov:
             all_items.append(recompute_item_with_overrides(it, ov))
-            any_edited = True
         else:
             all_items.append(it)
 
-    if selected_item_ids is not None:
-        selected_set = set(selected_item_ids)
-        chosen = [it for it in all_items if it.get("id") in selected_set]
-    else:
-        chosen = list(all_items)
+    chosen = [item for item in all_items if item["id"] in selected]
 
     if not chosen:
         raise ValueError("请至少勾选一项要应用的变更")
 
+    affected = set()
+    for item in chosen:
+        original = next(it for it in raw_items if it["id"] == item["id"])
+        control.validate(original)
+        keys = control.settings_target(item).keys()
+        if original.get("approval"):
+            if set(keys) != set(original["approval"]["baseline"]):
+                raise control.Conflict("编辑超出已审批字段范围")
+            item["approval"] = original["approval"]
+        if affected.intersection(keys):
+            raise control.Conflict("同一设置不能重复审批")
+        affected.update(keys)
+    if len(chosen) > 1 and any(
+        it["domain"] in {"entry_pause", "instrument", "policy_restore"} for it in chosen
+    ):
+        raise control.Conflict("开仓开关、标的池或整包恢复操作请单独审批")
+    if affected and any(not control.settings_target(it) for it in chosen):
+        raise control.Conflict("独立配置与策略整包请分开审批")
     raw_confs = confirmations or {}
     conf_by_id = {str(k): str(v or "").strip().upper() for k, v in raw_confs.items()}
-    conf_by_phrase = {str(k).strip().upper(): str(v or "").strip().upper() for k, v in raw_confs.items()}
+    conf_by_phrase = {
+        str(k).strip().upper(): str(v or "").strip().upper()
+        for k, v in raw_confs.items()
+    }
     missing_phrases: List[str] = []
     for it in chosen:
         req_phrase = str(it.get("required_phrase") or "").strip().upper()
         if not req_phrase:
             continue
         item_id = str(it.get("id") or "")
-        provided = conf_by_id.get(item_id) or conf_by_phrase.get(req_phrase) or conf_by_id.get("_global") or ""
+        provided = (
+            conf_by_id.get(item_id)
+            or conf_by_phrase.get(req_phrase)
+            or conf_by_id.get("_global")
+            or ""
+        )
         if provided != req_phrase:
             missing_phrases.append(req_phrase)
     if missing_phrases:
-        raise ValueError(f"高危变更缺少精确确认短语：{', '.join(dict.fromkeys(missing_phrases))}")
+        raise ValueError(
+            f"高危变更缺少精确确认短语：{', '.join(dict.fromkeys(missing_phrases))}"
+        )
 
     # 原子抢占提案（SQLite BEGIN IMMEDIATE CAS），防止并发双击/重试造成双应用
-    claim_token: Optional[str] = None
-    if hasattr(store, "claim_proposal"):
-        claim_token = store.claim_proposal(proposal_id, actor=actor)
-        if not claim_token:
-            raise ValueError("提案正在应用中或已被处理，请勿重复提交")
+    approval = execution.plan(chosen, actor)
+    claim_token = store.claim_proposal(
+        proposal_id,
+        actor=actor,
+        execution=approval,
+        expected_items=raw_items,
+    )
+    if not claim_token:
+        raise control.Conflict("提案正在应用中或已被处理，请勿重复提交")
 
     # 应用前自动拍一次整包策略快照作为兜底
     snapshot_hash = ""
     try:
         from astra_backend.policy_snapshot import archive_current_policy
+
         ts_label = now_business().strftime("%m%d-%H%M%S")
         arch_entry = archive_current_policy(
             name=f"Agent变更前-{ts_label}",
             description=str(proposal.get("title") or proposal_id)[:180],
             author=f"{actor}(agent)",
         )
-        snapshot_hash = str(arch_entry.get("package_hash") or arch_entry.get("policy_hash") or "")
-    except Exception:
-        snapshot_hash = ""
-
-    pre_state = _capture_extra_pre_state()
-    results: List[Dict[str, Any]] = []
-    applied_count = 0
-    failed_count = 0
-
-    for it in chosen:
-        item_id = str(it.get("id") or "")
-        try:
-            res = _apply_single_item(it, actor)
-            applied_count += 1
-            results.append({"item_id": item_id, "title": it.get("title"), "ok": True, "detail": res.get("detail", "")})
-        except Exception as exc:
-            failed_count += 1
-            results.append({"item_id": item_id, "title": it.get("title"), "ok": False, "error": str(exc)})
-
-    if applied_count > 0 and failed_count == 0:
-        final_status = "applied"
-    elif applied_count > 0 and failed_count > 0:
-        final_status = "partially_applied"
-    else:
-        final_status = "failed"
-
-    audit_record(
-        "agent.proposal.apply",
-        "success" if failed_count == 0 else ("partial" if applied_count > 0 else "failed"),
-        {
-            "actor": actor,
-            "via": "agent",
-            "session_id": proposal["session_id"],
-            "proposal_id": proposal_id,
-            "snapshot_hash": snapshot_hash,
+        snapshot_hash = str(
+            arch_entry.get("package_hash") or arch_entry.get("policy_hash") or ""
+        )
+        if not snapshot_hash:
+            raise control.Conflict("无法确认变更前快照")
+        pre_state = _capture_extra_pre_state()
+        for item in chosen:
+            control.validate(item)
+        pre_state["scope"] = control.scope()
+        if pre_state["scope"] != approval["scope"]:
+            raise control.Conflict("账户已切换")
+        store.checkpoint(
+            proposal_id, claim_token, snapshot_hash, pre_state, [], items=all_items
+        )
+    except Exception as exc:
+        store.release_proposal_claim(proposal_id, claim_token)
+        if isinstance(exc, control.Conflict) and snapshot_hash:
+            raise
+        _logger.warning("Agent proposal snapshot failed (%s)", type(exc).__name__)
+        raise control.Conflict("无法保存变更前快照，未执行变更") from exc
+    results = execution.run_steps(
+        store,
+        proposal,
+        chosen,
+        actor,
+        claim_token,
+        snapshot_hash,
+        pre_state,
+        _apply_single_item,
+    )
+    if not results[-1]["ok"]:
+        audit_record(
+            "agent.proposal.review",
+            "pending",
+            {
+                "actor": actor,
+                "via": "agent",
+                "session_id": proposal["session_id"],
+                "proposal_id": proposal_id,
+                "item_id": results[-1]["item_id"],
+            },
+        )
+        return {
+            "ok": False,
+            "status": "review_required",
+            "proposal": store.get_proposal(proposal_id),
             "results": results,
-        },
-    )
-
-    updated = store.update_proposal(
-        proposal_id,
-        final_status,
-        snapshot_hash=snapshot_hash,
-        pre_state=pre_state,
-        applied_result={"results": results, "applied_count": applied_count, "failed_count": failed_count, "edited": any_edited},
-        items=all_items if any_edited else None,
-        actor=actor,
-    )
-    receipt_lines = [
-        f"{'✓' if r.get('ok') else '✗'} {r.get('title')}: {r.get('detail') or r.get('error') or ''}"
-        for r in results
-    ]
-    receipt_msg = append_proposal_receipt(store, updated or proposal, event=final_status, actor=actor, summary_lines=receipt_lines)
-    return {
-        "ok": failed_count == 0,
-        "status": final_status,
-        "proposal": updated,
-        "receipt_message": receipt_msg,
-        "snapshot_hash": snapshot_hash,
-        "results": results,
-        "state_summary": build_state_summary(),
+            "snapshot_hash": snapshot_hash,
+        }
+    domains = {
+        it["domain"]
+        for it, row in zip(chosen, results)
+        if row["ok"] and not row.get("settings")
     }
+    if domains:
+        try:
+            pre_state["post_version"] = control.resource_version(domains)
+        except Exception as exc:
+            _logger.warning(
+                "Agent post-change state unavailable (%s)", type(exc).__name__
+            )
+            pre_state["post_version"] = None
+
+    response = execution.finish(
+        store,
+        proposal,
+        actor,
+        claim_token,
+        snapshot_hash,
+        pre_state,
+        results,
+        edited=any(it.get("edited") for it in chosen),
+    )
+    return {**response, "state_summary":build_state_summary()}
 
 
 def reject_proposal(store: AgentStore, proposal_id: str, actor: str, reason: str = "") -> Dict[str, Any]:
@@ -558,8 +662,8 @@ def reject_proposal(store: AgentStore, proposal_id: str, actor: str, reason: str
     proposal = store.get_proposal(proposal_id)
     if not proposal:
         raise KeyError(f"未找到变更提案：{proposal_id}")
-    if proposal["status"] != "pending":
-        raise ValueError(f"提案当前状态为 {proposal['status']}，不可再拒绝")
+    if proposal["status"] != "pending" or proposal["applied_result"].get("needs_reconciliation"):
+        raise control.Conflict("提案已处理或待核对，不可拒绝")
     updated = store.update_proposal(
         proposal_id,
         "rejected",
@@ -627,20 +731,13 @@ def ingest_evolution_proposal(store: AgentStore, queue_path: Optional[Path] = No
 
     delta_r = float(rec.get("delta_expectancy_r") or (rec.get("metrics") or {}).get("delta_expectancy_r") or 0.0)
     risk_changes = rec.get("risk_overrides") or rec.get("changes") or {}
-    items: List[Dict[str, Any]] = []
-    if isinstance(risk_changes, dict) and risk_changes:
-        items.append({
-            "id": f"evo-{int(time.time())}",
-            "domain": "risk",
-            "action": "update_risk_config",
-            "title": str(rec.get("title") or "自进化建议风控参数更新")[:80],
-            "reason": f"Shadow eval 净期望提升 {delta_r:+.3f}R",
-            "payload": {"changes": dict(risk_changes)},
-            "diff_type": "kv",
-            "high_risk": False,
-            "required_phrase": "",
-            "diff": [{"field": k, "label": k, "before": "", "after": str(v)} for k, v in risk_changes.items()],
-        })
+    if not isinstance(risk_changes, dict) or not risk_changes:
+        return None
+    from .tools_write import build_proposal_item
+
+    items = [build_proposal_item("propose_risk_update", {
+        "values": risk_changes, "reason": f"历史评估净期望提升 {delta_r:+.3f}R",
+    })]
 
     return store.create_proposal(
         session_id=session_id,

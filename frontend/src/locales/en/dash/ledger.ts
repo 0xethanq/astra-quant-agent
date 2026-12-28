@@ -187,6 +187,7 @@ export const enLedger = {
     thesis: 'Thesis Card',
     markPeak: 'Peak mark return and time',
     peakIdle: 'Peak to last observation',
+    peakToExit: 'Peak to actual close',
     mfeR: 'MFE',
     maeR: 'MAE',
     giveBackR: 'Give-back',

@@ -1,14 +1,13 @@
-"""策略全链路 Trace 查询、归因分析、版本 Diff 与 Shadow 对比 Agent 工具。"""
+"""策略全链路 Trace 查询、归因分析、版本 Diff Agent 工具。"""
 from __future__ import annotations
 
 from collections import defaultdict
 import sqlite3
 from typing import Any, Callable, Dict, List, Optional
 
-from astra_backend.audit import record as audit_record
-from astra_backend.shadow_runner import start_shadow_session
 from astra_backend.strategy_replay_jobs import get_replay_job, list_replay_jobs
-from astra_backend.strategy_workbench import account_key, diff_versions, get_version
+from astra_backend import strategy_workbench
+from astra_backend.strategy_workbench import diff_versions
 from astra_backend.trace_store import get_trace_store
 from scripts.backtest.robustness import compute_arm_robustness
 
@@ -163,7 +162,7 @@ def _tool_trace_cycle_decision(args: Dict[str, Any]) -> Dict[str, Any]:
     include_snapshot = bool(args.get("include_snapshot", False))
     store = get_trace_store()
     if cycle_id:
-        res = store.trace_by_cycle(cycle_id, include_snapshot=include_snapshot)
+        res = store.trace_by_cycle(cycle_id, account=strategy_workbench.account_key(), include_snapshot=include_snapshot)
         if res is None:
             return {"ok": False, "error": f"未找到决策周期：{cycle_id}"}
         return {"ok": True, **res}
@@ -173,7 +172,7 @@ def _tool_trace_cycle_decision(args: Dict[str, Any]) -> Dict[str, Any]:
         limit = max(1, min(50, int(args.get("limit") or 10)))
     except (TypeError, ValueError):
         limit = 10
-    cycles = list_recent_trace_cycles(limit=limit, strategy_version_id=svid)
+    cycles = list_recent_trace_cycles(limit=limit, strategy_version_id=svid, account_scope=strategy_workbench.account_key())
     return {
         "ok": True,
         "count": len(cycles),
@@ -186,7 +185,7 @@ def _tool_trace_trade_attribution(args: Dict[str, Any]) -> Dict[str, Any]:
     position_uid = str(args.get("position_uid") or "").strip()
     store = get_trace_store()
     if position_uid:
-        res = store.trace_by_position(position_uid, include_snapshot=False)
+        res = store.trace_by_position(position_uid, account=strategy_workbench.account_key(), include_snapshot=False)
         if res is None:
             return {"ok": False, "error": f"未找到持仓全链路：{position_uid}"}
         return {"ok": True, **res}
@@ -197,7 +196,7 @@ def _tool_trace_trade_attribution(args: Dict[str, Any]) -> Dict[str, Any]:
         limit = max(1, min(200, int(args.get("limit") or 50)))
     except (TypeError, ValueError):
         limit = 50
-    rows = store.query_closed_positions(inst_id=inst_id, strategy_version_id=svid, limit=limit)
+    rows = store.query_closed_positions(account_key=strategy_workbench.account_key(), inst_id=inst_id, strategy_version_id=svid, limit=limit)
 
     by_symbol: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"count": 0, "wins": 0, "net_pnl": 0.0, "fees": 0.0})
     by_version: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"count": 0, "wins": 0, "net_pnl": 0.0, "fees": 0.0})
@@ -302,34 +301,6 @@ def _tool_get_strategy_replay_attribution(args: Dict[str, Any]) -> Dict[str, Any
     return {"ok": True, **build_replay_attribution(job)}
 
 
-def _tool_start_shadow_comparison(args: Dict[str, Any], *, actor: str = "") -> Dict[str, Any]:
-    vid = str(args.get("candidate_version_id") or "").strip()
-    if not vid:
-        return {"ok": False, "error": "需要提供 candidate_version_id"}
-    try:
-        version = get_version(vid)
-        initial_equity = float(args.get("initial_equity") or 10_000.0)
-        risk_ratio = float(args.get("risk_ratio") or 0.015)
-        replace = bool(args.get("replace", True))
-        account = account_key()
-        report = start_shadow_session(
-            account,
-            vid,
-            initial_equity=initial_equity,
-            risk_ratio=risk_ratio,
-            candidate_version=version,
-            replace=replace,
-        )
-    except ValueError as exc:
-        return {"ok": False, "error": str(exc)}
-    audit_record(
-        "strategy.shadow.start",
-        "success",
-        {"actor": actor, "via": "agent", "candidate_version_id": vid, "session_id": report.get("session_id")},
-    )
-    return {"ok": True, "account_scope": account, "shadow": report}
-
-
 def _tool_get_market_news_events(args: Dict[str, Any]) -> Dict[str, Any]:
     from astra_backend.editions import active_venue
     from scripts.news.events import NewsEventStore, now_ms, CLUSTER_MS
@@ -417,28 +388,3 @@ TRACE_READ_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "compare_strategy_versions": _tool_compare_strategy_versions,
     "get_strategy_replay_attribution": _tool_get_strategy_replay_attribution,
 }
-
-SHADOW_START_SCHEMA: Dict[str, Any] = {
-    "name": "start_shadow_comparison",
-    "description": "（仅超级管理员）为当前账户启动并行 Shadow 前向评估会话，让候选策略在真实行情 Tick 上零资金影子试跑并与实时主策略对比分歧。",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "candidate_version_id": {"type": "string", "description": "候选策略版本 ID"},
-            "initial_equity": {"type": "number", "description": "影子虚拟资金（默认 10000 USDT）"},
-            "risk_ratio": {"type": "number", "description": "单笔风险比例（默认 0.015）"},
-            "replace": {"type": "boolean", "description": "是否覆盖当前已有影子会话（默认 true）"},
-        },
-        "required": ["candidate_version_id"],
-    },
-}
-
-
-def is_shadow_start_tool(name: str) -> bool:
-    return name == "start_shadow_comparison"
-
-
-def execute_shadow_start_tool(name: str, args: Dict[str, Any], *, actor: str = "") -> Dict[str, Any]:
-    if name != "start_shadow_comparison":
-        return {"ok": False, "error": f"未知影子启动工具：{name}"}
-    return _tool_start_shadow_comparison(args, actor=actor)

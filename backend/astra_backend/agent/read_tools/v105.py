@@ -129,11 +129,18 @@ def _tool_inspect_evolution_closed_loop(args: Dict[str, Any]) -> Dict[str, Any]:
         from astra_backend.dependencies import DATA_DIR
         from astra_backend.evolution.what_if_exit import run_what_if_exit_lab
 
-        what_if = run_what_if_exit_lab(
-            Path(DATA_DIR) / "trading_ledger.json",
-            cost_bps=cost_bps,
-            atr_4h_mult=atr_4h_mult,
-        )
+        from astra_backend.editions import active_venue
+        from astra_backend.sandbox.data_warehouse import CandleWarehouse
+        from scripts.okx_runtime import current_environment
+
+        env = current_environment()
+        db = Path(DATA_DIR) / "candle_warehouse.db"
+        if db.is_file():
+            what_if = run_what_if_exit_lab(
+                warehouse=CandleWarehouse(db, readonly=True),
+                account_key=env.identity, venue=active_venue(), environment=env.mode,
+                round_trip_cost_bps=cost_bps, atr_4h_mult=atr_4h_mult,
+            )
     except Exception as exc:
         _logger.debug("What-if exit lab unavailable: %s", exc)
 

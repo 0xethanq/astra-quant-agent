@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import re
 
 _logger = logging.getLogger(__name__)
 import uuid
@@ -193,23 +192,42 @@ def _propose_risk_reset(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 
+def pool_candidate(inst_id: str) -> Dict[str, Any]:
+    """Resolve the current site's native contract before proposing or applying an addition."""
+    from astra_backend.editions import get_edition
+    from astra_backend.exchanges.registry import get_adapter
+    from scripts.instrument_pool import from_exchange_spec, from_okx_instrument
+
+    ed = get_edition()
+    if not ed.is_valid_symbol(inst_id):
+        raise ValueError("合约标识与当前交易所不匹配")
+    try:
+        if ed.venue == "okx":
+            matches = deps.okx.instruments("SWAP", inst_id)
+            raw = matches[0] if matches else {}
+            if raw.get("instId") == inst_id and raw.get("settleCcy") == "USDT" and raw.get("state") == "live":
+                return from_okx_instrument(raw)
+        else:
+            adapter = get_adapter(ed.venue, deps.settings.okx_environment)
+            spec = adapter.fetch_instrument_spec(inst_id, refresh=True)
+            if spec and spec.venue == ed.venue and spec.inst_id == inst_id and spec.status == "trading":
+                return from_exchange_spec(spec)
+    except Exception as exc:
+        raise ValueError("交易所合约校验失败") from exc
+    raise ValueError(f"{inst_id} 不是当前交易所在线可交易的 USDT 永续合约")
+
+
 def _propose_instrument_change(args: Dict[str, Any]) -> Dict[str, Any]:
+    from astra_backend.editions import get_edition
     from astra_backend.routers.risk import _holdings_report
-    from scripts.instrument_pool import from_okx_instrument, load_instruments
+    from scripts.instrument_pool import load_instruments
 
     action = str(args.get("action") or "").strip().lower()
     inst_id = str(args.get("inst_id") or "").strip().upper()
     reason = str(args.get("reason") or "").strip()
-    try:
-        from astra_backend.editions import get_edition
-        ed = get_edition()
-        if not ed.is_valid_symbol(inst_id):
-            raise ValueError(f"仅支持标准 {ed.display_name} USDT 永续合约标识（如 {ed.format_symbol('SOL')}）")
-    except ValueError:
-        raise
-    except Exception as err:
-        if not re.fullmatch(r"[A-Z0-9]{2,15}-USDT-SWAP", inst_id):
-            raise ValueError("仅支持标准 USDT 永续合约标识（如 SOL-USDT-SWAP）") from err
+    ed = get_edition()
+    if not ed.is_valid_symbol(inst_id):
+        raise ValueError(f"仅支持标准 {ed.display_name} USDT 永续合约标识（如 {ed.format_symbol('SOL')}）")
 
     pool = load_instruments()
     if action == "add":
@@ -217,14 +235,7 @@ def _propose_instrument_change(args: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"{inst_id} 已在交易标的池中")
         if len(pool) >= deps.MAX_POOL_SIZE:
             raise ValueError(f"交易池已达上限 {deps.MAX_POOL_SIZE} 个币种")
-        try:
-            matches = deps.okx.instruments("SWAP", inst_id)
-        except Exception as exc:
-            raise ValueError(f"OKX 合约校验失败：{exc}") from exc
-        raw = matches[0] if matches else {}
-        if raw.get("instId") != inst_id or raw.get("settleCcy") != "USDT" or raw.get("state") != "live":
-            raise ValueError(f"{inst_id} 不是 OKX 在线可交易的 USDT 永续合约")
-        item = from_okx_instrument(raw)
+        item = pool_candidate(inst_id)
         return {
             "id": _item_id(),
             "domain": "instrument",
@@ -243,11 +254,7 @@ def _propose_instrument_change(args: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     if action == "remove":
-        try:
-            from astra_backend.editions import get_edition
-            btc_sym = get_edition().btc_symbol
-        except Exception:
-            btc_sym = "BTC-USDT-SWAP"
+        btc_sym = ed.btc_symbol
         if inst_id in {btc_sym, "BTC-USDT-SWAP"}:
             raise ValueError(f"{btc_sym} 是全局黑天鹅基准，禁止删除")
         if len(pool) <= deps.MIN_POOL_SIZE:
@@ -263,6 +270,14 @@ def _propose_instrument_change(args: Dict[str, Any]) -> Dict[str, Any]:
                 f"Fail-Closed 拒绝移除 {inst_id}："
                 f"{report['holdings_unknown'] or '存在持仓或追踪记录，删除后将失去风控接管'}"
             )
+        from scripts import okx_rest
+
+        try:
+            pending = okx_rest.pending_orders(inst_id=inst_id)
+        except Exception as exc:
+            raise ValueError("无法核实挂单状态，禁止移除") from exc
+        if not isinstance(pending, list) or pending:
+            raise ValueError("存在挂单或无法核实挂单状态，禁止移除")
         return {
             "id": _item_id(),
             "domain": "instrument",

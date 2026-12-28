@@ -12,7 +12,13 @@ _logger = logging.getLogger(__name__)
 
 
 def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[str, Any]:
-    """一键回滚已应用的 Agent 提案，尽量恢复到变更前自动捕获的策略快照与运行状态。"""
+    from .execution import exclusive
+
+    with exclusive(store if hasattr(store, "resolved_path") else AgentStore()):
+        return _restore(store, proposal_id, actor)
+
+
+def _restore(store: AgentStore, proposal_id: str, actor: str) -> Dict[str, Any]:
     proposal = store.get_proposal(proposal_id)
     if not proposal:
         raise KeyError(f"未找到变更提案：{proposal_id}")
@@ -22,14 +28,47 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
         raise ValueError("该提案已完成回滚，不可重复回滚")
     applied = (proposal.get("applied_result") or {}).get("results") or []
     applied_ids = {result.get("item_id") for result in applied if result.get("ok")}
-    items = [item for item in (proposal.get("items") or []) if not applied or item.get("id") in applied_ids]
-    if items and all(item.get("domain") == "strategy" and item.get("action") == "create_version" for item in items):
-        raise ValueError("策略草案没有修改运行配置。已发布版本可在策略工作台切回上一版本。")
+    items = [
+        item
+        for item in (proposal.get("items") or [])
+        if not applied or item.get("id") in applied_ids
+    ]
+    if items and all(
+        item.get("domain") == "strategy" and item.get("action") == "create_version"
+        for item in items
+    ):
+        raise ValueError(
+            "策略草案没有修改运行配置。已发布版本可在策略工作台切回上一版本。"
+        )
 
-    pre = proposal.get("pre_state") if isinstance(proposal.get("pre_state"), dict) else {}
-    has_strategy_change = any(it.get("domain") == "strategy" and it.get("action") in {"activate_version", "rollback_version"} for it in items)
+    pre = (
+        proposal.get("pre_state") if isinstance(proposal.get("pre_state"), dict) else {}
+    )
+    from .change_control import Conflict, scope, undo_settings
+
+    if pre.get("scope") and pre["scope"] != scope():
+        raise Conflict("账户已切换，拒绝回滚")
+    domains = {it.get("domain") for it in items}
+    legacy = "scope" not in pre
+    if not legacy and domains & {
+        "ops_action",
+        "shared_signal",
+        "instrument",
+        "entry_pause",
+    }:
+        raise Conflict("请重新核对当前状态并单独提交反向提案")
+    has_strategy_change = any(
+        it.get("domain") == "strategy"
+        and it.get("action") in {"activate_version", "rollback_version"}
+        for it in items
+    )
     if has_strategy_change:
-        from astra_backend.strategy_workbench import account_key, get_version, require_online_strategy, resolve_strategy_model
+        from astra_backend.strategy_workbench import (
+            account_key,
+            get_version,
+            require_online_strategy,
+            resolve_strategy_model,
+        )
 
         sw_pre = pre.get("strategy_workbench") or {}
         if sw_pre.get("account_scope") != account_key():
@@ -39,19 +78,39 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
             raise ValueError("策略提案回滚需要之前生效的 V2 版本")
         resolve_strategy_model(require_online_strategy(get_version(previous)))
 
+    if "post_version" in pre:
+        from .change_control import resource_version
+
+        if (
+            pre["post_version"] is None
+            or resource_version(domains) != pre["post_version"]
+        ):
+            raise Conflict("应用后目标已变化，拒绝覆盖后续修改")
+
     details: List[str] = []
     snap_hash = str(proposal.get("snapshot_hash") or "").strip()
-    if snap_hash:
+    precise = [row for row in applied if row.get("ok") and row.get("settings")]
+    if precise and len(precise) != len(items):
+        raise Conflict("混合提案请按当前配置逐项恢复")
+    details.extend(undo_settings(precise))
+    if (
+        snap_hash
+        and not precise
+        and (
+            legacy
+            or domains & {"risk", "prompt", "memory", "council", "policy_restore"}
+        )
+    ):
         try:
             from astra_backend.policy_snapshot import restore_archived_policy
 
             restore_archived_policy(policy_hash=snap_hash)
             details.append(f"已恢复前置策略快照 {snap_hash}")
         except Exception as exc:
-            details.append(f"前置策略快照恢复警告：{exc}")
+            raise Conflict("快照恢复未完成，请核对当前状态") from exc
 
     prev_order_mode = str(pre.get("order_mode") or "").strip().lower()
-    if prev_order_mode in {"limit", "market", "smart"}:
+    if legacy and prev_order_mode in {"limit", "market", "smart"}:
         from astra_backend.config import refresh_settings
         from astra_backend.settings_store import update_env
 
@@ -59,7 +118,7 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
         refresh_settings()
         details.append(f"已恢复委托订单模式为 {prev_order_mode}")
 
-    if isinstance(pre.get("trading_session"), dict) and pre["trading_session"]:
+    if (legacy or "trading_session" in domains) and isinstance(pre.get("trading_session"), dict) and pre["trading_session"]:
         try:
             from astra_backend.trading_session_store import save_trading_session
             from scripts.trader.session import normalize_session
@@ -69,9 +128,9 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
                 save_trading_session(norm_sess)
                 details.append("已恢复交易时段配置")
         except Exception as exc:
-            _logger.warning("Failed to rollback trading_session: %s", exc)
+            raise Conflict("恢复未完成，请核对当前状态") from exc
 
-    if isinstance(pre.get("llm_settings"), dict) and pre["llm_settings"].get("active_model_id"):
+    if (legacy or "llm" in domains) and isinstance(pre.get("llm_settings"), dict) and pre["llm_settings"].get("active_model_id"):
         try:
             from astra_backend.llm_manager import update_llm_settings
 
@@ -85,25 +144,25 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
             )
             details.append("已恢复 LLM 全局设置")
         except Exception as exc:
-            _logger.warning("Failed to rollback llm_settings: %s", exc)
+            raise Conflict("恢复未完成，请核对当前状态") from exc
 
-    if isinstance(pre.get("instruments_full"), list) and pre["instruments_full"]:
+    if (legacy or "instrument" in domains) and isinstance(pre.get("instruments_full"), list) and pre["instruments_full"]:
         try:
             from scripts.instrument_pool import save_instruments
 
             save_instruments(pre["instruments_full"])
             details.append(f"已恢复标的池配置（{len(pre['instruments_full'])} 项）")
         except Exception as exc:
-            _logger.warning("Failed to rollback instruments_full: %s", exc)
+            raise Conflict("恢复未完成，请核对当前状态") from exc
 
-    if isinstance(pre.get("evolution_config"), dict) and pre["evolution_config"]:
+    if (legacy or "evolution" in domains) and isinstance(pre.get("evolution_config"), dict) and pre["evolution_config"]:
         try:
             from astra_backend.evolution_config import save_evolution_config
 
             save_evolution_config(pre["evolution_config"])
             details.append("已恢复自进化引擎配置")
         except Exception as exc:
-            _logger.warning("Failed to rollback evolution_config: %s", exc)
+            raise Conflict("恢复未完成，请核对当前状态") from exc
 
     if has_strategy_change:
         sw_pre = pre.get("strategy_workbench") if isinstance(pre.get("strategy_workbench"), dict) else {}
@@ -124,8 +183,10 @@ def rollback_proposal(store: AgentStore, proposal_id: str, actor: str) -> Dict[s
                         )
                         details.append(f"已恢复激活策略版本为 {prev_ver or '系统默认策略'}")
             except Exception as exc:
-                details.append(f"策略版本恢复警告：{exc}")
+                raise Conflict("版本恢复未完成") from exc
 
+    if not details:
+        raise Conflict("没有可确认的回滚记录")
     old_res = dict(proposal.get("applied_result") or {})
     old_res.update({
         "rolled_back": True,

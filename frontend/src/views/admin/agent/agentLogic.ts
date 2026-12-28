@@ -50,6 +50,7 @@ export interface AgentPatrolReport {
 }
 
 export interface AgentProposalItem {
+  approval?: { expires: number };
   id: string;
   domain: string;
   action?: string;
@@ -69,6 +70,8 @@ export interface AgentProposalItem {
 }
 
 export interface AgentProposalApplyResultItem {
+  verification?: 'verified' | 'receipt' | 'unknown' | 'matched' | 'not_started';
+  settings?: { before: Record<string, string>; after: Record<string, string> };
   item_id: string;
   title?: string;
   ok: boolean;
@@ -77,6 +80,10 @@ export interface AgentProposalApplyResultItem {
 }
 
 export interface AgentProposal {
+  execution?: {
+    approved_at?: string;
+    steps?: { item_id: string; operation: string; reversible: boolean }[];
+  };
   id: string;
   session_id: string;
   title?: string;
@@ -86,6 +93,8 @@ export interface AgentProposal {
   items: AgentProposalItem[];
   applied_result?: {
     results?: AgentProposalApplyResultItem[];
+    needs_reconciliation?: boolean;
+    reconciled?: boolean;
     applied_count?: number;
     failed_count?: number;
     rejected_reason?: string;
@@ -98,6 +107,18 @@ export interface AgentProposal {
   created_at?: string;
   applied_at?: string | null;
   applied_by?: string | null;
+}
+
+/** Only recorded receipts establish execution. Current values alone do not. */
+export function proposalStepLabel(proposal: AgentProposal, itemId: string) {
+  const row = proposal.applied_result?.results?.find((r) => r.item_id === itemId);
+  if (row?.verification) return ({
+    verified: 'stepVerified', receipt: 'stepReceipt', matched: 'stepMatched',
+    unknown: 'stepUnknown', not_started: 'stepNotStarted',
+  } as const)[row.verification];
+  if (row || !proposal.execution?.steps?.length) return null;
+  if (!proposal.execution.steps.some((step) => step.item_id === itemId)) return 'stepNotSelected';
+  return proposal.applied_result?.needs_reconciliation ? 'reviewPending' : 'stepNotStarted';
 }
 
 export interface AgentToolTrace {
@@ -181,6 +202,10 @@ export function parseUnifiedDiff(diffText: string): UnifiedDiffLine[] {
   });
 }
 
+export function replayableUid(uid: unknown): uid is string {
+  return typeof uid === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/.test(uid);
+}
+
 export interface AgentRichCardPayload {
   kind: 'account_positions' | 'strategy_health_funnel' | 'backtest_comparison' | 'shared_signal_hub' | string;
   [key: string]: any;
@@ -198,6 +223,9 @@ export interface AgentPreferenceItem {
 }
 
 export interface AgentModelMeta {
+  mode?: string;
+  budget_used?: number;
+  token_budget?: number;
   model?: string;
   reasoning_effort?: string;
   duration_ms?: number;

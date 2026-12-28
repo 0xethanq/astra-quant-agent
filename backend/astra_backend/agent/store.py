@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from astra_backend.config import resolve_db_path
-from astra_backend.sqlite_kit import open_sqlite
+from astra_backend.file_locks import file_lock
+from astra_backend.sqlite_kit import SchemaMigrationRunner, open_sqlite
 from astra_backend.time_utils import BJ_TZ as _CORE_BJ_TZ, parse_instant
 
 _logger = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ _LIST_MESSAGES_SQL = (
 
 _PROPOSAL_COLS = (
     "id, session_id, title, summary, status, items_json, snapshot_hash, "
-    "pre_state_json, applied_result_json, actor, created_at, resolved_at"
+    "pre_state_json, applied_result_json, actor, created_at, resolved_at, execution_json"
 )
 _SELECT_PROPOSAL_BY_ID = f"SELECT {_PROPOSAL_COLS} FROM agent_proposals WHERE id = ?"
 _LIST_PROPOSALS_SQL = (
@@ -65,7 +66,7 @@ class AppliedProposalConflictError(Exception):
         self.proposal_ids = proposal_ids
 
 
-from astra_backend.agent.store_schema import SCHEMA, _MIGRATIONS as _MIGRATIONS, _ensure_migrations
+from astra_backend.agent.store_schema import EXECUTION_MIGRATIONS, SCHEMA, _MIGRATIONS as _MIGRATIONS, _ensure_migrations
 
 
 def _db_path() -> Path:
@@ -104,8 +105,11 @@ class AgentStore:
             if key not in self._initialized_paths or not db_file.exists():
                 with self._init_lock:
                     if key not in self._initialized_paths or not db_file.exists():
-                        conn.executescript(SCHEMA)
-                        _ensure_migrations(conn)
+                        with file_lock(db_file.with_suffix(".schema")):
+                            conn.executescript(SCHEMA)
+                            _ensure_migrations(conn)
+                            conn.commit()
+                            SchemaMigrationRunner(db_file).apply(EXECUTION_MIGRATIONS)
                         self._initialized_paths.add(key)
                         try:
                             os.chmod(db_file, 0o600)
@@ -145,6 +149,9 @@ class AgentStore:
 
     def _row_to_proposal(self, row: sqlite3.Row) -> Dict[str, Any]:
         applied_res = _json_loads(row["applied_result_json"], {})
+        active = row["status"] == "pending" and str(row["resolved_at"]).startswith("applying:")
+        if active:
+            applied_res["needs_reconciliation"] = True
         return {
             "id": str(row["id"]),
             "session_id": str(row["session_id"]),
@@ -158,7 +165,8 @@ class AgentStore:
             "rolled_back": bool(isinstance(applied_res, dict) and applied_res.get("rolled_back", False)),
             "actor": str(row["actor"]),
             "created_at": str(row["created_at"]),
-            "resolved_at": str(row["resolved_at"]),
+            "resolved_at": "" if active else str(row["resolved_at"]),
+            "execution": _json_loads(row["execution_json"], {}),
         }
 
     def _row_to_pref(self, row: sqlite3.Row) -> Dict[str, Any]:
@@ -261,8 +269,20 @@ class AgentStore:
         with self.connect() as conn:
             conn.execute("UPDATE agent_sessions SET updated_at = ? WHERE id = ?", (now, session_id))
 
+    @staticmethod
+    def _guard_inflight(conn: sqlite3.Connection, session_id: str) -> None:
+        rows = conn.execute(
+            "SELECT id FROM agent_proposals WHERE session_id = ? AND status = 'pending' "
+            "AND resolved_at LIKE 'applying:%'",
+            (session_id,),
+        ).fetchall()
+        if rows:
+            raise AppliedProposalConflictError("执行中或待核对的提案不能删除", [row["id"] for row in rows])
+
     def delete_session(self, session_id: str) -> bool:
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._guard_inflight(conn, session_id)
             cur = conn.execute("DELETE FROM agent_sessions WHERE id = ?", (session_id,))
         return cur.rowcount > 0
 
@@ -346,6 +366,8 @@ class AgentStore:
     def truncate_messages_from(self, session_id: str, from_message_id: int) -> Dict[str, Any]:
         """Truncate messages with id >= from_message_id unless protected by applied proposals."""
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._guard_inflight(conn, session_id)
             sess = conn.execute(_SELECT_SESSION_BY_ID, (session_id,)).fetchone()
             if not sess:
                 raise KeyError(f"Session not found: {session_id}")
@@ -403,6 +425,34 @@ class AgentStore:
                 conn.execute("UPDATE agent_sessions SET updated_at = ? WHERE id = ?", (_now_text(), session_id))
             return {"deleted_messages": int(cur.rowcount), "deleted_proposals": deleted_props}
 
+    def record_step(self, session_id, task_id, step, operation, state):
+        with self.connect() as conn:
+            if state == "running":
+                conn.execute(
+                    "INSERT INTO agent_steps(session_id,task_id,step,operation,state,updated_at) VALUES(?,?,?,?,?,?)",
+                    (session_id, task_id, step, operation, state, _now_text()),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE agent_steps SET state=?, updated_at=? WHERE session_id=? AND task_id=? "
+                    "AND step=? AND operation=? AND state='running'",
+                    (state, _now_text(), session_id, task_id, step, operation),
+                )
+                if cur.rowcount != 1:
+                    raise ValueError("Task step already completed")
+
+    def recent_steps(self, session_id):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT task_id,step,operation,state,updated_at FROM agent_steps "
+                "WHERE session_id=? ORDER BY updated_at DESC,rowid DESC LIMIT 30",
+                (session_id,),
+            ).fetchall()
+        return [
+            dict(task_id=r[0], step=r[1], operation=r[2], state=r[3], updated_at=r[4])
+            for r in rows
+        ]
+
     # --- Proposals ---
 
     def create_proposal(
@@ -448,19 +498,98 @@ class AgentStore:
             row = conn.execute("SELECT COUNT(1) AS cnt FROM agent_proposals WHERE status = 'pending'").fetchone()
         return int(row["cnt"]) if row else 0
 
-    def claim_proposal(self, proposal_id: str, actor: str = "") -> Optional[str]:
+    def claim_proposal(
+        self, proposal_id: str, actor: str = "", *, execution=None, expected_items=None
+    ) -> Optional[str]:
         """Atomically claim a pending proposal via BEGIN IMMEDIATE CAS to prevent concurrent double-apply."""
         from astra_backend.sqlite_kit import write_transaction
 
+        expected = (
+            json.dumps(expected_items, ensure_ascii=False)
+            if expected_items is not None
+            else None
+        )
         token = f"applying:{uuid.uuid4().hex[:12]}"
         with self.connect() as conn:
             with write_transaction(conn):
                 cur = conn.execute(
-                    "UPDATE agent_proposals SET resolved_at = ?, actor = COALESCE(NULLIF(?, ''), actor) "
-                    "WHERE id = ? AND status = 'pending' AND COALESCE(resolved_at, '') = ''",
-                    (token, actor, proposal_id),
+                    "UPDATE agent_proposals SET resolved_at = ?, execution_json = ? "
+                    "WHERE id = ? AND status = 'pending' AND COALESCE(resolved_at, '') = '' "
+                    "AND (? IS NULL OR items_json = ?)",
+                    (
+                        token,
+                        json.dumps(execution or {}),
+                        proposal_id,
+                        expected,
+                        expected,
+                    ),
                 )
                 return token if cur.rowcount == 1 else None
+
+    def active_execution(self, proposal_id):
+        """Internal claim token never leaves the service layer."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT resolved_at FROM agent_proposals WHERE id=? AND status='pending' "
+                "AND resolved_at LIKE 'applying:%'",
+                (proposal_id,),
+            ).fetchone()
+            if not row:
+                return None, []
+            steps = conn.execute(
+                "SELECT step,operation,state FROM agent_steps WHERE task_id=? "
+                "AND session_id=(SELECT session_id FROM agent_proposals WHERE id=?) ORDER BY step",
+                (proposal_id, proposal_id),
+            ).fetchall()
+        return row[0], [dict(step=s[0], operation=s[1], state=s[2]) for s in steps]
+
+    def begin_step(self, proposal_id, token, index, operation):
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO agent_steps(session_id,task_id,step,operation,state,updated_at) "
+                "SELECT session_id,id,?,?,'running',? FROM agent_proposals "
+                "WHERE id=? AND status='pending' AND resolved_at=? AND snapshot_hash<>''",
+                (index, operation, _now_text(), proposal_id, token),
+            )
+            if cur.rowcount != 1:
+                raise ValueError("Proposal claim lost")
+
+    def checkpoint(
+        self, proposal_id, token, snapshot, pre, results, *, items=None, step=None
+    ):
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE agent_proposals SET snapshot_hash=?, pre_state_json=?, applied_result_json=?, "
+                "items_json=COALESCE(?,items_json) "
+                "WHERE id=? AND status='pending' AND resolved_at=?",
+                (
+                    snapshot,
+                    json.dumps(pre),
+                    json.dumps({"results": results, "needs_reconciliation": True}),
+                    json.dumps(items, ensure_ascii=False)
+                    if items is not None
+                    else None,
+                    proposal_id,
+                    token,
+                ),
+            )
+            if cur.rowcount != 1:
+                raise ValueError("Proposal claim lost")
+
+            if step is not None:
+                updated = conn.execute(
+                    "UPDATE agent_steps SET state=?,updated_at=? WHERE task_id=? AND step=? AND state='running' "
+                    "AND session_id=(SELECT session_id FROM agent_proposals WHERE id=?)",
+                    (
+                        "ok" if results[-1]["ok"] else "error",
+                        _now_text(),
+                        proposal_id,
+                        step,
+                        proposal_id,
+                    ),
+                )
+                if updated.rowcount != 1:
+                    raise ValueError("Task step already completed")
 
     def release_proposal_claim(self, proposal_id: str, token: str) -> None:
         """Release an in-flight proposal claim if pre-mutation validation fails."""
@@ -469,8 +598,10 @@ class AgentStore:
         with self.connect() as conn:
             with write_transaction(conn):
                 conn.execute(
-                    "UPDATE agent_proposals SET resolved_at = '' "
-                    "WHERE id = ? AND status = 'pending' AND resolved_at = ?",
+                    "UPDATE agent_proposals SET resolved_at = '', execution_json = '{}' "
+                    "WHERE id = ? AND status = 'pending' AND resolved_at = ? "
+                    "AND NOT EXISTS (SELECT 1 FROM agent_steps WHERE task_id=agent_proposals.id "
+                    "AND session_id=agent_proposals.session_id)",
                     (proposal_id, token),
                 )
 
@@ -484,12 +615,27 @@ class AgentStore:
         applied_result: Optional[Dict[str, Any]] = None,
         items: Optional[List[Dict[str, Any]]] = None,
         actor: str = "",
+        claim_token: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         now = _now_text()
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(_SELECT_PROPOSAL_BY_ID, (proposal_id,)).fetchone()
             if not existing:
                 return None
+            if claim_token is not None and (existing["status"] != "pending" or existing["resolved_at"] != claim_token):
+                raise ValueError("Proposal claim lost")
+            if claim_token and applied_result and applied_result.get("reconciled"):
+                conn.execute(
+                    "UPDATE agent_steps SET state='error',updated_at=? WHERE session_id=? "
+                    "AND task_id=? AND state='running'", (now, existing["session_id"], proposal_id),
+                )
+            if existing["status"] == "pending" and existing["resolved_at"] and not claim_token:
+                raise ValueError("提案正在执行")
+            if status in ("pending", "rejected") and existing["status"] != "pending":
+                raise ValueError("提案已处理")
+            if status == "pending":
+                now = ""
             pre_json = json.dumps(
                 pre_state if pre_state is not None else _json_loads(existing["pre_state_json"], {}),
                 ensure_ascii=False,

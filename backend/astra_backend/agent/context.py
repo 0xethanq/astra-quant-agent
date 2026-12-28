@@ -152,6 +152,12 @@ def extract_rich_cards(tool_name: str, result_obj: Dict[str, Any]) -> List[Dict[
     if not isinstance(result_obj, dict) or result_obj.get("error"):
         return []
 
+    if tool_name in ("replay_exit_protection", "inspect_operations", "inspect_model_routing", "check_stable_release"):
+        return [{"kind": tool_name, **result_obj}]
+
+    if tool_name == "inspect_exit_losses" and result_obj.get("available"):
+        return [{"kind": "exit_losses", **result_obj}]
+
     if tool_name == "get_live_account_and_positions" and result_obj.get("available"):
         acct = result_obj.get("account") if isinstance(result_obj.get("account"), dict) else {}
         positions = result_obj.get("positions") if isinstance(result_obj.get("positions"), list) else []
@@ -314,7 +320,7 @@ def build_followup_suggestions(
         )
     if "inspect_evolution_closed_loop" in names:
         suggestions.append(
-            "哪些因果教训或 What-If 离场策略最值得先开 Shadow 臂验证？" if zh else "Which causal lessons or What-If exit policies deserve a shadow arm test first?"
+            "哪些离场策略值得用历史数据验证？" if zh else "Which exit policies should we evaluate on historical data?"
         )
     if "get_trade_performance_and_ledger" in names:
         suggestions.append(

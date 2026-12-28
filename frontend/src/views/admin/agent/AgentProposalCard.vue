@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { Check, CheckCircle2, FileDiff, Loader2, Pencil, RotateCcw, ShieldAlert, Sparkles, XCircle } from 'lucide-vue-next';
 import CopyButton from '../../../components/base/CopyButton.vue';
 import { post } from '../../../api/http';
 import { useI18n } from '../../../composables/useI18n';
+import { useTimezone } from '../../../composables/useTimezone';
+import { fmtDateTime } from '../../../utils/format';
 import { useAuthStore } from '../../../stores/auth';
 import {
   type AgentProposal,
@@ -16,6 +18,7 @@ import {
   itemIdOf,
   missingConfirmations,
   parseUnifiedDiff,
+  proposalStepLabel,
 } from './agentLogic';
 
 const props = defineProps<{
@@ -31,12 +34,14 @@ const emit = defineEmits<{
     itemOverrides?: Record<string, Record<string, any>>;
   }): void;
   (e: 'reject', payload: { proposalId: string }): void;
+  (e: 'reconcile', payload: { proposalId: string }): void;
   (e: 'rollback', payload: { proposalId: string }): void;
   (e: 'verify', payload: { prompt: string }): void;
 }>();
 
 const { t } = useI18n();
 const auth = useAuthStore();
+const { activeTz } = useTimezone();
 
 const selectedIds = ref<string[]>([]);
 const phraseInputs = reactive<Record<string, string>>({});
@@ -46,10 +51,21 @@ const previewItemsMap = reactive<Record<string, AgentProposalItem>>({});
 const precheckErrors = reactive<Record<string, string>>({});
 const prechecking = ref(false);
 let precheckTimer: ReturnType<typeof setTimeout> | null = null;
+let precheckRevision = 0;
+function cancelPrecheck() {
+  precheckRevision += 1;
+  if (precheckTimer) clearTimeout(precheckTimer);
+  prechecking.value = false;
+}
+onBeforeUnmount(cancelPrecheck);
 
 watch(
   () => props.proposal.items,
   (items) => {
+    cancelPrecheck();
+    for (const values of [previewItemsMap, itemOverrides, editingMode, precheckErrors, phraseInputs]) {
+      for (const key of Object.keys(values)) delete values[key];
+    }
     selectedIds.value = (items || []).map(itemIdOf).filter(Boolean);
   },
   { immediate: true },
@@ -89,38 +105,46 @@ function updateOverrideValue(iid: string, key: string, rawVal: any, kind: 'numbe
 }
 
 function schedulePrecheck() {
-  if (precheckTimer) clearTimeout(precheckTimer);
+  cancelPrecheck();
+  const revision = precheckRevision;
+  for (const key of Object.keys(phraseInputs)) delete phraseInputs[key];
+  prechecking.value = true;
   precheckTimer = setTimeout(async () => {
     if (!auth.isSuperadmin || !isPending.value) return;
-    prechecking.value = true;
     try {
       const res = await post(`/api/v1/admin/agent/proposals/${encodeURIComponent(props.proposal.id)}/precheck`, {
         item_overrides: itemOverrides,
       });
+      if (revision !== precheckRevision) return;
+      if (!Array.isArray(res?.items)) throw new Error('Invalid precheck response');
       for (const key of Object.keys(precheckErrors)) delete precheckErrors[key];
       if (res?.errors && typeof res.errors === 'object') {
         for (const [k, v] of Object.entries(res.errors)) {
           precheckErrors[k] = String(v);
         }
       }
-      if (Array.isArray(res?.items)) {
-        for (const it of res.items) {
-          if (it?.id) previewItemsMap[String(it.id)] = it;
-        }
+      for (const it of res.items) {
+        if (it?.id) previewItemsMap[String(it.id)] = it;
       }
     } catch {
-      /* keep previous preview */
+      if (revision !== precheckRevision) return;
+      for (const key of Object.keys(itemOverrides)) precheckErrors[key] = t('admin.agent.precheckUnavailable');
     } finally {
-      prechecking.value = false;
+      if (revision === precheckRevision) prechecking.value = false;
     }
   }, 350);
 }
 
-const isPending = computed(() => props.proposal.status === 'pending');
+const needsReview = computed(() => !!props.proposal.applied_result?.needs_reconciliation);
+const isPending = computed(() => props.proposal.status === 'pending' && !needsReview.value);
 const isRolledBack = computed(() => !!(props.proposal.rolled_back || props.proposal.applied_result?.rolled_back));
 const changesRuntime = computed(() => {
   const results = props.proposal.applied_result?.results || [];
+  if (props.proposal.applied_result?.reconciled && results.some((r) => r.ok && !r.settings)) return false;
   const applied = new Set(results.filter((row) => row.ok).map((row) => row.item_id));
+  if (props.proposal.execution?.steps?.some((step) => applied.has(step.item_id) && !step.reversible)) return false;
+  if (props.proposal.items.some((item) => applied.has(item.id)
+    && ['entry_pause', 'instrument', 'shared_signal', 'ops_action'].includes(item.domain))) return false;
   return props.proposal.items.some((item) =>
     (!results.length || applied.has(item.id)) && (item.domain !== 'strategy' || item.action !== 'create_version'));
 });
@@ -133,6 +157,8 @@ const canRollback = computed(() =>
 );
 
 const statusLabel = computed(() => {
+  if (needsReview.value) return t('admin.agent.reviewPending');
+  if (props.proposal.status === 'failed') return t('admin.agent.stepFailed');
   if (isRolledBack.value) return t('admin.agent.proposalRolledBackBadge');
   const s = props.proposal.status;
   if (s === 'applied') return t('admin.agent.proposalStatusApplied');
@@ -201,7 +227,7 @@ function submitApply() {
   const activeOverrides: Record<string, Record<string, any>> = {};
   if (hasOverrides.value) {
     for (const iid of selectedIds.value) {
-      if (itemOverrides[iid] && Object.keys(itemOverrides[iid]).length > 0 && editingMode[iid]) {
+      if (itemOverrides[iid] && Object.keys(itemOverrides[iid]).length > 0) {
         activeOverrides[iid] = { ...itemOverrides[iid] };
       }
     }
@@ -229,6 +255,11 @@ function submitReject() {
 function submitRollback() {
   if (!canRollback.value) return;
   emit('rollback', { proposalId: props.proposal.id });
+}
+
+function stepLabel(itemId: string) {
+  const key = proposalStepLabel(props.proposal, itemId);
+  return key ? t(`admin.agent.${key}`) : '';
 }
 
 function resultForItem(itemId: string) {
@@ -277,6 +308,17 @@ function precheckStatusLabel(status?: string): string {
     </header>
 
     <div class="ap-body">
+      <p v-if="props.proposal.execution?.approved_at" class="ap-item-reason">
+        {{ t('admin.agent.approvedAt') }} {{ fmtDateTime(props.proposal.execution.approved_at, activeTz) }}
+        <span v-if="props.proposal.applied_result?.reconciled"> · {{ t('admin.agent.reconciled') }}</span>
+      </p>
+      <div v-if="needsReview" class="ap-toolbar">
+        <p class="ap-item-reason">{{ t('admin.agent.reviewHint') }}</p>
+        <button v-if="auth.isSuperadmin" type="button" class="btn btn-sm btn-primary"
+          :disabled="props.busy" @click="emit('reconcile', { proposalId: props.proposal.id })">
+          {{ t('admin.agent.checkOutcome') }}
+        </button>
+      </div>
       <div v-if="isPending && (props.proposal.items || []).length > 1" class="ap-toolbar">
         <span class="ap-count mono num">
           {{ t('admin.agent.proposalAppliedItemsCount', undefined, { selected: selectedIds.length, total: props.proposal.items.length }) }}
@@ -319,7 +361,7 @@ function precheckStatusLabel(status?: string): string {
               <span>{{ editingMode[itemIdOf(item)] ? t('admin.agent.proposalDoneEditBtn') : t('admin.agent.proposalEditBtn') }}</span>
             </button>
             <span
-              v-if="resultForItem(itemIdOf(item))"
+              v-if="resultForItem(itemIdOf(item)) && !stepLabel(itemIdOf(item))"
               class="badge mono"
               :class="resultForItem(itemIdOf(item))?.ok ? 'badge-up' : 'badge-down'"
             >
@@ -330,6 +372,20 @@ function precheckStatusLabel(status?: string): string {
           </div>
         </div>
 
+        <p v-if="isPending && item.approval?.expires" class="ap-item-reason">
+          {{ t('admin.agent.expiresAt') }} {{ fmtDateTime(item.approval.expires * 1000, activeTz) }}
+        </p>
+        <div v-if="stepLabel(item.id)" class="ap-item-reason">
+          <span class="badge" :class="resultForItem(item.id)?.ok ? 'badge-up' : 'badge-warn'">
+            {{ stepLabel(item.id) }}
+          </span>
+          <span v-if="props.proposal.execution?.steps?.some((step) => step.item_id === item.id && !step.reversible)">
+            · {{ t('admin.agent.noAutomaticUndo') }}
+          </span>
+          <p v-if="resultForItem(item.id)?.detail">{{ resultForItem(item.id)?.detail }}</p>
+        </div>
+
+        <p v-if="isPending && precheckErrors[item.id]" role="alert" class="ap-edit-error">{{ precheckErrors[item.id] }}</p>
         <div v-if="isPending && editingMode[itemIdOf(item)]" class="ap-edit-box">
           <div class="ap-edit-head">
             <span class="form-label">{{ t('admin.agent.proposalInlineEditLabel') }}</span>
@@ -375,7 +431,6 @@ function precheckStatusLabel(status?: string): string {
               </select>
             </label>
           </div>
-          <p v-if="precheckErrors[itemIdOf(item)]" role="alert" class="ap-edit-error">{{ precheckErrors[itemIdOf(item)] }}</p>
         </div>
 
         <p v-if="item.reason" class="ap-item-reason">{{ item.reason }}</p>

@@ -1,7 +1,6 @@
 """What-If Exit Counterfactual Lab over closed `TraceStore` positions and 1m replay bars."""
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from astra_backend.execution.exit_kernel import (
@@ -10,7 +9,6 @@ from astra_backend.execution.exit_kernel import (
     evaluate_time_stop_and_decay,
 )
 
-_logger = logging.getLogger(__name__)
 
 SUPPORTED_EXIT_POLICIES: tuple[str, ...] = (
     "managed_4tier",
@@ -224,21 +222,30 @@ def run_what_if_exit_lab(
     actual_gb: List[float] = []
     per_policy: Dict[str, List[Dict[str, Any]]] = {p: [] for p in policies}
 
+    history = dict(bars_by_uid or {})
+    if warehouse is not None:
+        from astra_backend.editions import active_venue
+
+        source = venue or active_venue()
+        windows = {}
+        for pos in positions:
+            if not isinstance(pos, Mapping):
+                continue
+            uid = str(pos.get("position_uid") or "")
+            opened = int(_safe_float(pos.get("open_ts_ms")))
+            closed = int(_safe_float(pos.get("close_ts_ms"))) or (opened + 24 * 3_600_000)
+            if uid and uid not in history and pos.get("inst_id") and opened > 0:
+                windows[uid] = (pos.get("venue") or source, pos["inst_id"], opened, closed + 3_600_000)
+        try:
+            history.update(warehouse.query_windows("1m", windows))
+        except OverflowError:
+            return {"available": False, "reason": "candle_budget_exceeded", "evaluated_positions": 0, "policies": []}
+
     for pos in positions:
         if not isinstance(pos, Mapping):
             continue
         uid = str(pos.get("position_uid") or "")
-        bars = (bars_by_uid or {}).get(uid)
-        if bars is None and warehouse is not None:
-            inst_id = str(pos.get("inst_id") or "")
-            open_ms = int(_safe_float(pos.get("open_ts_ms")))
-            close_ms = int(_safe_float(pos.get("close_ts_ms"))) or (open_ms + 24 * 3_600_000)
-            if inst_id and open_ms > 0:
-                try:
-                    bars = warehouse.query_bars(inst_id, "1m", start_ms=open_ms, end_ms=close_ms + 3_600_000)
-                except Exception as exc:
-                    _logger.debug("Warehouse bar lookup skipped for %s: %s", uid, exc)
-                    bars = []
+        bars = history.get(uid)
         if not bars:
             continue
 

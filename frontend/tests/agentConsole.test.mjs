@@ -210,3 +210,64 @@ test('Agent title has no quick actions and session creation stays in the drawer'
   assert.doesNotMatch(toolbar[1], /<button|@click/);
   assert.match(page, /<AgentSessionDrawer[^>]*@create="createSession"/);
 });
+
+test('execution cards distinguish receipts, observed values and unselected items', () => {
+  const proposal = {
+    execution: { steps: [{ item_id: 'a' }, { item_id: 'b' }, { item_id: 'c' }] },
+    applied_result: {
+      needs_reconciliation: true,
+      results: [{ item_id: 'a', ok: true, verification: 'verified' }],
+    },
+  };
+  assert.equal(logic.proposalStepLabel(proposal, 'a'), 'stepVerified');
+  assert.equal(logic.proposalStepLabel(proposal, 'b'), 'reviewPending');
+  assert.equal(logic.proposalStepLabel(proposal, 'd'), 'stepNotSelected');
+  proposal.applied_result.needs_reconciliation = false;
+  proposal.applied_result.results.push({ item_id: 'b', ok: false, verification: 'matched' });
+  assert.equal(logic.proposalStepLabel(proposal, 'b'), 'stepMatched');
+  assert.equal(logic.proposalStepLabel(proposal, 'c'), 'stepNotStarted');
+  assert.equal(logic.proposalStepLabel({ applied_result: {} }, 'a'), null);
+});
+
+test('exit evidence stages only a valid position reference for an explicit follow-up', () => {
+  assert.equal(logic.replayableUid('pos_937c9f0b'), true);
+  for (const uid of [null, '', 'a'.repeat(129), 'pos_1\nrun', '../config', 123]) {
+    assert.equal(logic.replayableUid(uid), false);
+  }
+  const card = readFileSync(path.join(SRC, 'views/admin/agent/AgentRichCard.vue'), 'utf8');
+  assert.match(card, /emit\('stage'/);
+  assert.doesNotMatch(card, /fetch\(|\/api\//);
+});
+
+test('source receipt binds executor, task, exact patch and all check outcomes', async () => {
+  const { verifySourceReceipt } = await import('../src/views/admin/agent/sourceReceipt.ts');
+  const { createHash, generateKeyPairSync, sign } = await import('node:crypto');
+  const pair = generateKeyPairSync('ed25519');
+  const key = Buffer.from(pair.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('hex');
+  const digest = text => createHash('sha256').update(text).digest('hex');
+  const card = { kind: 'source_patch', revision: 'a'.repeat(40), files: { 'frontend/src/demo.ts': 'abc' }, patch: '+demo', status: 'draft' };
+  const report = {
+    format: 'astra-checks-v1', deployed: false, files: Object.keys(card.files), revision: card.revision,
+    task_sha256: digest(JSON.stringify(card, null, 2)), patch_sha256: digest(card.patch),
+    checks: [{ command: ['node', '--test'], folder: 'frontend', elapsed_ms: 23, exit_code: 0 }],
+    status: 'checks_passed',
+  };
+  function signed(data) {
+    const payload = JSON.stringify(data);
+    return JSON.stringify({ payload, signature: sign(null, Buffer.from(payload), pair.privateKey).toString('hex') });
+  }
+  const receipt = signed(report);
+  assert.equal((await verifySourceReceipt(card, key, receipt)).status, 'checks_passed');
+  await assert.rejects(verifySourceReceipt(card, '', receipt));
+  await assert.rejects(verifySourceReceipt(card, '00'.repeat(32), receipt));
+  await assert.rejects(verifySourceReceipt({ ...card, patch: '+changed' }, key, receipt));
+  await assert.rejects(verifySourceReceipt({ ...card, summary: 'different task' }, key, receipt));
+  await assert.rejects(verifySourceReceipt(card, key, receipt.replace('node', 'other')));
+  for (const changed of [{ checks: [] }, { deployed: true }, { patch_sha256: digest('other') }, { revision: 'other' }]) {
+    await assert.rejects(verifySourceReceipt(card, key, signed({ ...report, ...changed })));
+  }
+  report.checks[0].exit_code = 124;
+  await assert.rejects(verifySourceReceipt(card, key, signed(report)));
+  report.status = 'checks_failed';
+  assert.equal((await verifySourceReceipt(card, key, signed(report))).status, 'checks_failed');
+});

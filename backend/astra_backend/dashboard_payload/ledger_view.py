@@ -313,11 +313,17 @@ def load_ledger_lifecycle_trades(ledger_file, workspace_dir, autosync_enabled, r
 
 
 def enrich_trades(trades_table, data_dir):
+    from astra_backend.execution.profit_guard import peak_to_exit_seconds
+
     journal_by_inst = load_signal_journal_by_inst(data_dir)
     trackers = load_position_trackers(data_dir)
 
     for _t in trades_table:
         if isinstance(_t, dict):
+            _t.pop("peak_to_exit_s", None)
+            duration = peak_to_exit_seconds(_t)
+            if duration is not None:
+                _t["peak_to_exit_s"] = duration
             snap = None
             for key in _SNAPSHOT_KEYS:
                 candidate = _t.get(key)
