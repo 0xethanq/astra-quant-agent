@@ -198,6 +198,7 @@ def _dispatch_v3_and_persist_decisions(
                     "duration_ms": int((time.time() - t_c0) * 1000),
                 }
             else:
+                council_status = {"ran": False, "reason": "V3 使用单模型风险审查"}
                 if not callable(execute_llm_request):
                     raise RuntimeError("V3 model caller unavailable")
                 raw_out, _reason, u_raw, _lat = execute_llm_request(

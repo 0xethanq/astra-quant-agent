@@ -471,6 +471,10 @@ class RubikSentimentTests(_Sandbox, unittest.TestCase):
         self.assertIsNone(out)
         self.assertEqual(calls, 2)
 
+    def test_absent_ratio_is_not_a_measured_one(self):
+        for value in (None, "", "NaN", "inf", "-3"):
+            self.assertIsNone(self._run({"data": [[1700000000000, value]]})[0])
+
     def test_a_short_row_is_treated_as_malformed(self):
         out, calls = self._run({"data": [["only-one-field"]]})
         self.assertIsNone(out)
@@ -610,6 +614,17 @@ class FetchAndAnalyzeTests(_Sandbox, unittest.TestCase):
                             if ccy == "BTC" else {"ccy": ccy, "label": "neutral",
                                                   "sentiment_factor_score": 0.0})
         self.assertEqual(payload["coins_sentiment"]["BTC"]["label"], "bullish")
+
+    def test_measured_even_ratio_is_distinct_from_missing_and_cached(self):
+        sample = {"label": "neutral", "sentiment_factor_score": 0, "long_short_ratio": "1.00",
+                  "ratio_sample_ms": 1700000000000}
+        first = self._run(fetch_okx_rubik_sentiment=lambda ccy: sample if ccy == "BTC" else None)
+        self.assertEqual(first["coins_sentiment"]["BTC"]["ratio_status"], "live")
+        self.assertEqual(first["coins_sentiment"]["ETH"]["ratio_status"], "missing")
+        second = self._run(fetch_okx_rubik_sentiment=lambda ccy: None)
+        self.assertEqual(second["coins_sentiment"]["BTC"]["ratio_status"], "cached")
+        self.assertEqual(second["coins_sentiment"]["BTC"]["ratio_sample_ms"], sample["ratio_sample_ms"])
+        self.assertEqual(second["coins_sentiment"]["ETH"]["ratio_status"], "missing")
 
     def test_a_coin_with_no_data_and_no_cache_gets_a_neutral_baseline(self):
         # ★ 第 569–582 行

@@ -78,3 +78,25 @@ test('BaseTabs 无默认插槽，全站 .vue 不得出现 </BaseTabs> 包裹 tab
   }
   assert.deepEqual(offenders, [], `BaseTabs 不支持默认 slot，请改用自闭合标签并将 tabpanel 移到外部: ${offenders.join(', ')}`);
 });
+
+test('委员会整体和单席保存携带版本，演练保留结构化终审与上下文', () => {
+  const council = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyCouncilTab.vue'), 'utf8');
+  assert.equal(council.match(/expected_revision: revision.value/g)?.length, 2);
+  assert.match(council, /councilState.active_strategy_enabled/);
+  assert.match(council, /JSON.stringify\(value, null, 2\)/);
+  assert.match(council, /res.market_context/);
+  assert.doesNotMatch(council, /String\(res\??\.brain_output/);
+  const drawer = readFileSync(path.join(SRC, 'components/dashboard/RadarDrawer.vue'), 'utf8');
+  assert.match(drawer, /arbitrator \?\? transcript.value\?\.cio/);
+  for (const mode of ['debate', 'cross_examination', 'v3_veto_mode']) assert.ok(drawer.includes(mode));
+});
+
+test('分享链接按版本定位，同一事件的后续澄清仍可查看', () => {
+  const news = readFileSync(path.join(SRC, 'views/dashboard/NewsView.vue'), 'utf8');
+  assert.match(news, /revision: String\(ev.revision\)/);
+  assert.match(news, /params.set\('event_id', sharedId.value\)/);
+  assert.match(news, /params.set\('revision', sharedRevision.value\)/);
+  assert.match(news, /row.evidence_ref !== shared.evidence_ref/);
+  assert.match(news, /expandedEventIds\[ev.evidence_ref\]/);
+  assert.match(news, /v-if="c.measured"/);
+});

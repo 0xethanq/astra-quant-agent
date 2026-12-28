@@ -1,8 +1,8 @@
 export const enNews = {
   title: 'Market News',
-  desc: 'Macro news & top-account positioning',
+  desc: 'Market events and macro news',
   band: {
-    title: 'Long / Short Positioning',
+    title: 'Account long/short ratio',
     desc: 'Account long/short ratio breakdown',
     bull: 'Bullish',
     bear: 'Bearish',
@@ -75,14 +75,18 @@ export const enNews = {
   searchPlaceholder: 'Search by asset or keyword',
   clearSearch: 'Clear search',
   selectedFilter: 'Filtered',
+  unavailable: 'No data',
+  cached: 'Cached',
   events: {
+    shared: 'Shared event',
+    missing: 'Shared event version unavailable.',
     title: 'Market events',
     desc: 'Media, official notices & on-chain checks',
     window24h: '24h',
     window7d: '7d',
     wakeupOn: 'Event wakeup on',
     wakeupPassive: 'Updated each cycle',
-    degradedHint: 'Some sources are unavailable. Showing cached data.',
+    degradedHint: 'Event data is incomplete. Try again later.',
     loadFailed: 'Failed to load events',
     empty: 'No events',
     refPrefix: 'Ref',
@@ -96,6 +100,7 @@ export const enNews = {
       bitcoin_mainnet: 'BTC On-chain',
     },
     sourceStatus: {
+      unknown: 'Unknown',
       available: 'OK',
       connected: 'Connected',
       empty: 'Empty',

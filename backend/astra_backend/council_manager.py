@@ -151,13 +151,56 @@ def load_council_config() -> Dict[str, Any]:
     return default_config
 
 
+def strategy_council_enabled(strategy: dict | None, config: dict) -> bool | None:
+    """Resolve the configured route independently of whether the last cycle needed a review."""
+    from astra_backend.brain.veto import uses_v3_council
+
+    if not strategy:
+        return None
+    mode = strategy.get("mode")
+    if mode == "candidate_portfolio_v3":
+        return uses_v3_council(strategy, config)
+    if mode == "llm_portfolio_v2":
+        return bool(strategy.get("council_enabled"))
+    if mode == "quant_pure":
+        return False
+    return None
+
+
+class CouncilConfigChanged(ValueError):
+    """The editor's snapshot is no longer current."""
+
+
 @_locked_council
-def save_council_config(config: Dict[str, Any], *, enforce_models: bool = True) -> Dict[str, Any]:
+def save_council_config(config: Dict[str, Any], *, enforce_models: bool = True,
+                        edit_existing: bool = False, expected_revision: str | None = None) -> Dict[str, Any]:
+    from uuid import uuid4
+
     if not isinstance(config, dict):
         raise ValueError("Council config must be a dict")
     roles = config.get("roles")
     if not isinstance(roles, dict) or not roles:
         raise ValueError("委员会至少需要包含角色配置")
+
+    if edit_existing or expected_revision is not None:
+        current = load_council_config()
+        if expected_revision is not None and (current.get("revision") or current.get("updated_at")) != expected_revision:
+            raise CouncilConfigChanged("Council configuration changed. Reload before saving.")
+        if edit_existing:
+            existing = current["roles"]
+            if not isinstance(existing, dict) or set(roles) != set(existing):
+                raise CouncilConfigChanged("Council seats changed. Reload before saving.")
+            # The editor changes seat settings, never the identity or template metadata.
+            editable = {"name", "enabled", "weight", "model_id", "reasoning_effort", "temperature", "prompt"}
+            merged = {}
+            for key, changes in roles.items():
+                if not isinstance(changes, dict) or not isinstance(existing[key], dict):
+                    raise ValueError("Invalid council seat")
+                seat = {**existing[key], **{k: v for k, v in changes.items() if k in editable}}
+                if key.lower() in {"cio", "arbitrator"}:
+                    seat.setdefault("is_arbitrator", True)
+                merged[key] = seat
+            config["roles"] = roles = merged
 
     # 读写两侧共用同一校验，杜绝"写得进、读不回"的白名单漂移
     problem = validate_council_roles(roles)
@@ -219,6 +262,7 @@ def save_council_config(config: Dict[str, Any], *, enforce_models: bool = True) 
     except (TypeError, ValueError):
         config["max_cycle_tokens"] = 0
 
+    config["revision"] = uuid4().hex
     config["updated_at"] = datetime.now(_BJ).isoformat(sep=" ", timespec="seconds")
     _atomic_write_json(COUNCIL_CONFIG_FILE, config)
     return config

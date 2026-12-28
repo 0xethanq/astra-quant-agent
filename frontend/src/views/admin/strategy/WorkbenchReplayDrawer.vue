@@ -25,9 +25,9 @@ const { t } = useI18n();
 
 const armCurveMap = computed<Record<string, number[]>>(() => {
   const map: Record<string, number[]> = {};
-  for (const arm of props.rawArms || []) {
+  for (const [index, arm] of (props.rawArms || []).entries()) {
     if (arm.version_id) {
-      map[replayArmKey(arm)] = extractEquitySeries(arm.metrics?.equity_curve);
+      map[replayArmKey(arm, index)] = extractEquitySeries(arm.metrics?.equity_curve);
     }
   }
   return map;
@@ -74,7 +74,7 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
         </div>
       </section>
 
-      <section v-for="arm in props.attribution.arms" :key="replayArmKey(arm)" class="card wrd-arm">
+      <section v-for="(arm, index) in props.attribution.arms" :key="replayArmKey(arm, index)" class="card wrd-arm">
         <div class="wrd-arm-head">
           <div>
             <strong>{{ arm.name }}</strong>
@@ -86,8 +86,8 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
           <div class="wrd-spark-wrap">
             <span class="wrd-muted">{{ t('admin.strategy.workbenchEquityCurve') }}</span>
             <BaseSparkline
-              v-if="(armCurveMap[replayArmKey(arm)] || []).length >= 2"
-              :values="armCurveMap[replayArmKey(arm)]"
+              v-if="(armCurveMap[replayArmKey(arm, index)] || []).length >= 2"
+              :values="armCurveMap[replayArmKey(arm, index)]"
               :width="160"
               :height="36"
             />

@@ -242,6 +242,64 @@ class ControlPlaneRouterTests(unittest.TestCase):
             state = client.get("/api/v1/admin/risk", headers=self._auth_headers("admin"))
             self.assertEqual(state.json()["engine_values"]["confidence_tier_plan"], body["confidence_tier_plan"])
 
+    def test_council_state_distinguishes_default_from_strategy_override(self):
+        with (
+            patch.object(app_mod.admin_auth, "validate_session", side_effect=self._validate),
+            patch("astra_backend.routers.control_plane.load_council_config", return_value=self.council_state),
+            patch("astra_backend.routers.control_plane.seat_model_health", return_value=[]),
+            patch("astra_backend.routers.control_plane._control_plane_workbench_summary") as summary,
+        ):
+            for mode, default, enabled, expected in (
+                ("candidate_portfolio_v3", False, True, True),
+                ("candidate_portfolio_v3", True, False, False),
+                ("quant_pure", True, False, False),
+                ("llm_portfolio_v2", False, True, True),
+            ):
+                self.council_state["enabled"] = default
+                summary.return_value = {"active_strategy": {"mode": mode, "council_enabled": enabled}}
+                response = self.client.get("/api/v1/admin/control-plane/state", headers=self._auth_headers("admin"))
+                state = response.json()["council"]
+                self.assertIs(state["enabled"], default)
+                self.assertIs(state["active_strategy_enabled"], expected)
+
+    def test_council_editor_preserves_seat_identity_and_detects_stale_writes(self):
+        from astra_backend import council_manager as cm
+
+        url = "/api/v1/admin/council/config"
+        headers = self._auth_headers()
+        with (
+            patch.object(app_mod.admin_auth, "validate_session", side_effect=self._validate),
+            patch.object(cm, "COUNCIL_CONFIG_FILE", self.root / "council_config.json"),
+            patch("astra_backend.llm_manager.load_llm_config", return_value={"models": [{"id": "reviewer"}]}),
+        ):
+            for suite, chief in [("v3_veto_desk", "v3_veto_cio"), ("hedge_fund_desk", "cio"), (None, "custom")]:
+                if suite:
+                    original = cm.apply_preset_suite(suite)
+                else:
+                    original = {"roles": {chief: {"is_arbitrator": True, "name": "Custom"}}}
+                original["roles"][chief]["model_id"] = "reviewer"
+                config = cm.save_council_config(original)
+                payload = {
+                    "expected_revision": config["revision"], "enabled": True, "timeout_seconds": 90,
+                    "roles": {k: {"name": v["name"]} for k, v in config["roles"].items()},
+                }
+                self.assertEqual(self.client.put(url, json=payload).status_code, 401)
+                self.assertEqual(self.client.put(url, json=payload, headers=self._auth_headers("admin")).status_code, 403)
+                invalid = {**payload, "roles": {chief: {"extra": True}}}
+                self.assertEqual(self.client.put(url, json=invalid, headers=headers).status_code, 422)
+                result = self.client.put(url, json=payload, headers=headers)
+                self.assertEqual(result.status_code, 200, result.text)
+                saved = cm.load_council_config()
+                self.assertEqual(saved["roles"], original["roles"])
+                self.assertEqual(saved["timeout_seconds"], 90)
+                self.assertEqual(self.client.put(url, json=payload, headers=headers).status_code, 409)
+                patch_url = f"/api/v1/admin/control-plane/council/role/{chief}"
+                change = {"expected_revision": saved["revision"], "name": "Renamed", "auto_snapshot": False}
+                self.assertEqual(self.client.patch(patch_url, json=change, headers=headers).status_code, 200)
+                payload["expected_revision"] = saved["revision"]
+                self.assertEqual(self.client.put(url, json=payload, headers=headers).status_code, 409)
+                self.assertEqual(cm.load_council_config()["roles"][chief]["name"], "Renamed")
+
     def test_council_role_partial_patch_preserves_other_fields(self):
         def _save_council(cfg, **_kw):
             self.council_state = cfg

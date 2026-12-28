@@ -113,6 +113,9 @@ const coins = computed(() => {
       const score = typeof v.sentiment_factor_score === 'number' ? v.sentiment_factor_score : 0;
       return {
         sym,
+        measured: v.ratio_status === 'live' || v.ratio_status === 'cached',
+        cached: v.ratio_status === 'cached',
+        sampled: v.ratio_sample_ms,
         label: v.label || 'neutral',
         bull,
         bear,
@@ -205,11 +208,14 @@ interface NewsSourceHealth {
 
 const route = useRoute();
 const eventWindow = ref<'24h' | '7d'>(route.query.window === '7d' ? '7d' : '24h');
-let sharedEvent = route.query.event;
+const sharedId = ref('');
+const sharedRevision = ref('');
+const sharedMissing = ref(false);
+const sharedRef = ref('');
+let scrollToShared = false;
 const eventClusters = ref<NewsEventCluster[]>([]);
 const eventSources = ref<NewsSourceHealth[]>([]);
 const eventWakeupEnabled = ref(false);
-const xStreamConfigured = ref(false);
 const expandedEventIds = ref<Record<string, boolean>>({});
 let isActive = false;
 let pendingEvents: AbortController | null = null;
@@ -233,25 +239,30 @@ async function loadStructuredEvents() {
   pendingEvents = ac;
   const timer = setTimeout(() => ac.abort(), 10000);
   try {
-    const resp = await fetch(`/api/v1/news/events?window=${eventWindow.value}&limit=12`, {
+    const params = new URLSearchParams({ window: eventWindow.value, limit: '12' });
+    if (sharedId.value) params.set('event_id', sharedId.value);
+    if (sharedRevision.value) params.set('revision', sharedRevision.value);
+    const resp = await fetch(`/api/v1/news/events?${params}`, {
       signal: ac.signal,
     });
     if (!resp.ok) throw new Error(String(resp.status));
     const body = await resp.json();
+    const rows: NewsEventCluster[] = Array.isArray(body?.events) ? body.events : [];
+    const shared: NewsEventCluster | undefined = body?.shared_event;
     if (pendingEvents !== ac) return;
-    eventClusters.value = Array.isArray(body?.events) ? body.events : [];
+    eventClusters.value = shared ? [shared, ...rows.filter(row => row.evidence_ref !== shared.evidence_ref)] : rows;
+    sharedRef.value = shared?.evidence_ref || '';
+    sharedMissing.value = Boolean(sharedId.value && !shared && !body?.degraded);
     eventSources.value = Array.isArray(body?.sources) ? body.sources : [];
     eventWakeupEnabled.value = Boolean(body?.wakeup_enabled);
-    xStreamConfigured.value = Boolean(body?.x_stream_configured);
     eventsDegraded.value = Boolean(body?.degraded);
     eventsLoadError.value = false;
-    const shared = eventClusters.value.find(ev => ev.event_id === sharedEvent);
-    if (shared) {
-      sharedEvent = null;
-      expandedEventIds.value[shared.event_id] = true;
+    if (shared && scrollToShared) {
+      scrollToShared = false;
+      expandedEventIds.value[shared.evidence_ref] = true;
       await nextTick();
       if (pendingEvents === ac) {
-        document.getElementById('event-' + shared.event_id)?.scrollIntoView({ block: 'center' });
+        document.getElementById('event-' + shared.evidence_ref)?.scrollIntoView({ block: 'center' });
       }
     }
   } catch {
@@ -269,10 +280,30 @@ function cancelEvents() {
 
 function syncNewsLink() {
   if (!isActive || route.name !== 'dashboard-news') return;
-  sharedEvent = route.query.event;
-  const window = route.query.window;
-  if (window === '7d' || window === '24h') eventWindow.value = window;
-  void loadStructuredEvents();
+  cancelEvents();
+  eventClusters.value = [];
+  sharedRef.value = '';
+  sharedMissing.value = false;
+  const { window, event, revision } = route.query;
+  sharedId.value = typeof event === 'string' ? event : '';
+  sharedRevision.value = sharedId.value && typeof revision === 'string' ? revision : '';
+  scrollToShared = Boolean(sharedId.value);
+  if (scrollToShared) {
+    selectedCoin.value = null;
+    searchQuery.value = '';
+  }
+  if ((window === '7d' || window === '24h') && window !== eventWindow.value) {
+    eventWindow.value = window;
+  } else {
+    void loadStructuredEvents();
+  }
+}
+
+function changeWindow(window: '24h' | '7d') {
+  if (eventWindow.value === window) return;
+  sharedId.value = '';
+  sharedRevision.value = '';
+  eventWindow.value = window;
 }
 
 onActivated(() => {
@@ -289,6 +320,7 @@ onBeforeUnmount(cancelEvents);
 watch(eventWindow, () => {
   cancelEvents();
   eventClusters.value = [];
+  sharedMissing.value = false;
   eventSources.value = [];
   expandedEventIds.value = {};
   eventsDegraded.value = false;
@@ -303,7 +335,7 @@ const sourceHealthRows = computed<NewsSourceHealth[]>(() => {
   const byName = new Map(eventSources.value.map((row) => [row.source, row]));
   const rows: NewsSourceHealth[] = [
     byName.get('news_feeds') || { source: 'news_feeds', status: 'empty' },
-    byName.get('x') || { source: 'x', status: xStreamConfigured.value ? 'disconnected' : 'unconfigured' },
+    byName.get('x') || { source: 'x', status: 'unknown' },
     byName.get('bitcoin_mainnet') || { source: 'bitcoin_mainnet', status: 'empty' },
   ];
   return rows;
@@ -460,7 +492,9 @@ function labelOrRaw(prefix: string, key: string): string {
                   <CryptoLogo :symbol="c.sym" :size="15" class="shrink-0" />
                   <span class="font-mono font-bold text-xs text-[var(--ink-strong)] truncate">{{ c.sym }}</span>
                 </div>
+                <span v-if="!c.measured" class="text-3xs text-[var(--ink-3)]">{{ t('dash.news.unavailable') }}</span>
                 <span
+                  v-else
                   class="rounded-xs px-1 py-0.5 text-4xs font-mono font-semibold uppercase shrink-0 whitespace-nowrap"
                   :class="c.label === 'bullish' ? 'text-[var(--up)] bg-[var(--up-bg)]' : c.label === 'bearish' ? 'text-[var(--down)] bg-[var(--down-bg)]' : 'text-[var(--ink-3)] bg-[var(--surface-1)]'"
                 >
@@ -468,34 +502,40 @@ function labelOrRaw(prefix: string, key: string): string {
                 </span>
               </div>
 
-              <div
-                class="h-1 w-full overflow-hidden rounded-xs bg-[var(--down)] flex mb-1.5"
-                role="progressbar"
-                :aria-valuenow="Math.round(c.bull)"
-                aria-valuemin="0"
-                aria-valuemax="100"
-                :aria-label="`${c.sym} ${t('dash.news.ratioLabel')}`"
-                :aria-valuetext="`${Math.round(c.bull)}% / ${Math.round(100 - c.bull)}%`"
-              >
+              <div v-if="c.measured" class="space-y-1">
                 <div
-                  class="h-full bg-[var(--up)] transition-all"
-                  :style="{ width: `${c.bull}%` }"
-                />
-              </div>
-
-              <div class="space-y-1">
-                <div class="flex items-center justify-between text-4xs font-mono whitespace-nowrap">
-                  <span class="text-[var(--up)] font-medium">{{ t('dash.news.pctBull', undefined, { n: c.bull.toFixed(0) }) }}</span>
-                  <span class="text-[var(--down)] font-medium">{{ t('dash.news.pctBear', undefined, { n: c.bear.toFixed(0) }) }}</span>
+                  class="h-1 w-full overflow-hidden rounded-xs bg-[var(--down)] flex mb-1.5"
+                  role="progressbar"
+                  :aria-valuenow="Math.round(c.bull)"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  :aria-label="`${c.sym} ${t('dash.news.ratioLabel')}`"
+                  :aria-valuetext="`${Math.round(c.bull)}% / ${Math.round(100 - c.bull)}%`"
+                >
+                  <div
+                    class="h-full bg-[var(--up)] transition-all"
+                    :style="{ width: `${c.bull}%` }"
+                  />
                 </div>
-                <div class="flex items-center justify-between text-4xs font-mono text-[var(--ink-3)] whitespace-nowrap">
-                  <span :title="t('dash.news.ratioHint')">
-                    {{ t('dash.news.ratioLabel') }} <strong class="text-[var(--ink-2)] font-semibold">{{ c.ls || '--' }}</strong>
-                  </span>
-                  <span v-if="c.mentions > 0" class="text-4xs text-[var(--accent)] font-medium">
-                    {{ t('dash.news.mentions', undefined, { n: c.mentions }) }}
-                  </span>
-                  <span v-else>--</span>
+
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between text-4xs font-mono whitespace-nowrap">
+                    <span class="text-[var(--up)] font-medium">{{ t('dash.news.pctBull', undefined, { n: c.bull.toFixed(0) }) }}</span>
+                    <span class="text-[var(--down)] font-medium">{{ t('dash.news.pctBear', undefined, { n: c.bear.toFixed(0) }) }}</span>
+                  </div>
+                  <div class="flex items-center justify-between text-4xs font-mono text-[var(--ink-3)] whitespace-nowrap">
+                    <span :title="t('dash.news.ratioHint')">
+                      {{ t('dash.news.ratioLabel') }} <strong class="text-[var(--ink-2)] font-semibold">{{ c.ls || '--' }}</strong>
+                    </span>
+                    <span v-if="c.mentions > 0" class="text-4xs text-[var(--accent)] font-medium">
+                      {{ t('dash.news.mentions', undefined, { n: c.mentions }) }}
+                    </span>
+                    <span v-else>--</span>
+                  </div>
+                  <div class="text-4xs text-[var(--ink-3)]">
+                    <span v-if="c.cached">{{ t('dash.news.cached') }} · </span>
+                    {{ t('dash.news.ratioHint') }} {{ c.sampled ? fmtDateTime(c.sampled, activeTz) : '' }}
+                  </div>
                 </div>
               </div>
             </button>
@@ -540,7 +580,7 @@ function labelOrRaw(prefix: string, key: string): string {
                   type="button"
                   :aria-pressed="eventWindow === '24h'"
                   :class="{ 'seg-on': eventWindow === '24h' }"
-                  @click="eventWindow = '24h'"
+                  @click="changeWindow('24h')"
                 >
                   {{ t('dash.news.events.window24h') }}
                 </button>
@@ -548,7 +588,7 @@ function labelOrRaw(prefix: string, key: string): string {
                   type="button"
                   :aria-pressed="eventWindow === '7d'"
                   :class="{ 'seg-on': eventWindow === '7d' }"
-                  @click="eventWindow = '7d'"
+                  @click="changeWindow('7d')"
                 >
                   {{ t('dash.news.events.window7d') }}
                 </button>
@@ -564,14 +604,15 @@ function labelOrRaw(prefix: string, key: string): string {
             {{ eventsLoadError ? t('dash.news.events.loadFailed') : t('dash.news.events.degradedHint') }}
           </p>
 
-          <BaseEmpty v-if="!filteredEvents.length" class="py-8" :text="t('dash.news.events.empty')" />
+          <p v-if="sharedMissing" role="status" class="px-4 py-2 text-xs text-[var(--warn)]">{{ t('dash.news.events.missing') }}</p>
+          <BaseEmpty v-if="!filteredEvents.length && !eventsDegraded && !eventsLoadError && !sharedMissing" class="py-8" :text="t('dash.news.events.empty')" />
 
           <div v-else class="divide-y" style="border-color: var(--line-1)">
-            <div v-for="ev in filteredEvents" :key="ev.evidence_ref" :id="'event-' + ev.event_id" class="px-4 sm:px-6 py-4 space-y-2">
+            <div v-for="ev in filteredEvents" :key="ev.evidence_ref" :id="'event-' + ev.evidence_ref" class="px-4 sm:px-6 py-4 space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="font-mono text-xs font-semibold text-[var(--ink-strong)]">
-                    {{ fmtHM(ev.updated_at_ms, activeTz) }}
+                    {{ fmtDateTime(ev.updated_at_ms, activeTz) }}
                   </span>
                   <span class="dsh-pill text-4xs font-mono text-[var(--accent)] bg-[var(--accent-bg)]">
                     {{ labelOrRaw('dash.news.events.topics', ev.topic) }}
@@ -598,15 +639,16 @@ function labelOrRaw(prefix: string, key: string): string {
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2 text-4xs font-mono text-[var(--ink-3)]">
-                  <ShareLink :query="{ event: ev.event_id, window: eventWindow }" />
+                  <span v-if="ev.evidence_ref === sharedRef">{{ t('dash.news.events.shared') }}</span>
+                  <ShareLink :query="{ event: ev.event_id, revision: String(ev.revision), window: eventWindow }" />
                   <span>{{ t('dash.news.events.refPrefix') }}: {{ ev.evidence_ref }}</span>
                   <button
                     type="button"
                     v-if="(ev.evidence || []).length > 1"
                     class="btn btn-quiet h-6 px-2 text-4xs cursor-pointer"
-                    @click="toggleEventExpand(ev.event_id)"
+                    @click="toggleEventExpand(ev.evidence_ref)"
                   >
-                    {{ expandedEventIds[ev.event_id] ? t('dash.news.events.collapse') : `${t('dash.news.events.expand')} (${ev.evidence.length})` }}
+                    {{ expandedEventIds[ev.evidence_ref] ? t('dash.news.events.collapse') : `${t('dash.news.events.expand')} (${ev.evidence.length})` }}
                   </button>
                 </div>
               </div>
@@ -615,14 +657,14 @@ function labelOrRaw(prefix: string, key: string): string {
                 {{ ev.evidence[0].text }}
               </p>
 
-              <div v-if="expandedEventIds[ev.event_id] && (ev.evidence || []).length > 1" class="pl-3 border-l-2 space-y-1.5 pt-1" style="border-color: var(--line-1)">
+              <div v-if="ev.evidence?.length === 1 || expandedEventIds[ev.evidence_ref]" class="pl-3 border-l-2 space-y-1.5 pt-1" style="border-color: var(--line-1)">
                 <div v-for="rec in ev.evidence" :key="rec.source_id" class="text-xs text-[var(--ink-2)] flex flex-wrap items-baseline justify-between gap-2">
                   <div class="space-x-2 min-w-0">
                     <span class="font-mono text-4xs px-1 py-0.5 rounded-xs bg-[var(--surface-2)] text-[var(--ink-strong)]">
                       {{ labelOrRaw('dash.news.events.kinds', rec.kind) }}
                     </span>
                     <span class="font-mono text-4xs text-[var(--ink-3)]">{{ rec.origin || rec.source }}</span>
-                    <span>{{ rec.text }}</span>
+                    <span v-if="ev.evidence.length > 1">{{ rec.text }}</span>
                   </div>
                   <div class="flex items-center gap-2 shrink-0 text-4xs font-mono text-[var(--ink-3)]">
                     <span v-if="rec.seen_ms">{{ fmtDateTime(rec.seen_ms, activeTz) }}</span>

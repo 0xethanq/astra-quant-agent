@@ -37,15 +37,16 @@ def admin_get_council_config(x_astra_session: str | None = Header(default=None, 
 @router.put("/api/v1/admin/council/config")
 def admin_update_council_config(payload: CouncilConfigUpdateRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     actor = require_superadmin(x_astra_session)
-    from astra_backend.council_manager import save_council_config
-    saved = save_council_config({
-        "enabled": payload.enabled,
-        "consensus_mode": payload.consensus_mode,
-        "timeout_seconds": payload.timeout_seconds,
-        "max_cycle_budget_usd": payload.max_cycle_budget_usd,
-        "max_cycle_tokens": payload.max_cycle_tokens,
-        "roles": payload.roles,
-    })
+    from astra_backend.council_manager import CouncilConfigChanged, save_council_config
+    try:
+        saved = save_council_config(
+            payload.model_dump(exclude={"expected_revision"}, exclude_none=True),
+            edit_existing=True, expected_revision=payload.expected_revision,
+        )
+    except CouncilConfigChanged as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid council configuration or model binding") from exc
     audit_record("council.config.update", "success", {
         "actor": actor["username"],
         "enabled": payload.enabled,

@@ -170,7 +170,23 @@ class LLMFetchModelsRequest(StrictRequestModel):
     provider_id: str | None = None
 
 
+class CouncilSeatEdit(StrictRequestModel):
+    name: str | None = Field(default=None, max_length=80)
+    enabled: bool | None = None
+    weight: float | None = Field(default=None, ge=0, le=1)
+    model_id: str | None = Field(default=None, max_length=120)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    temperature: float | None = Field(default=None, ge=0, le=1)
+    prompt: str | None = Field(default=None, max_length=20000)
+    # Accept metadata from older clients, but only the persisted roster owns it.
+    id: str | None = None
+    is_arbitrator: bool | None = None
+    role_title: str | None = None
+    description: str | None = None
+
+
 class CouncilConfigUpdateRequest(StrictRequestModel):
+    expected_revision: str | None = Field(default=None, max_length=64)
     enabled: bool
     consensus_mode: str = Field(default="standard")
     # 与 council_manager.MIN/MAX/DEFAULT_COUNCIL_TIMEOUT 同源
@@ -178,7 +194,7 @@ class CouncilConfigUpdateRequest(StrictRequestModel):
     timeout_seconds: float = Field(default=240.0, ge=30.0, le=420.0)
     max_cycle_budget_usd: float = Field(default=0.0, ge=0.0, le=100.0)
     max_cycle_tokens: int = Field(default=0, ge=0, le=2_000_000)
-    roles: dict[str, Any]
+    roles: dict[str, CouncilSeatEdit]
 
 
 class CouncilApplySuiteRequest(StrictRequestModel):

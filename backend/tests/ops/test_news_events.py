@@ -234,3 +234,62 @@ def test_trace_by_cycle_surfaces_lightweight_news_summary(tmp_path):
     assert "snapshot" not in detail["cycle"]
     assert len(detail["cycle"]["news_events"]) == 1
     assert detail["cycle"]["news_events"][0]["evidence_ref"] == current_events[0]["evidence_ref"]
+
+
+def test_pinned_public_event_keeps_revision_after_leaving_first_page(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from astra_backend.app import app
+
+    monkeypatch.setenv("ASTRA_NEWS_EVENT_DIR", str(tmp_path))
+    monkeypatch.setattr("scripts.news.events.now_ms", lambda: T0 + 10_000)
+    monkeypatch.setattr("astra_backend.editions.active_venue", lambda: "okx")
+    store = NewsEventStore()
+    item = report("first", "FOMC interest rate announcement")
+    store.ingest([item])
+    first, = store.current(as_of_ms=T0)
+    correction = replace(item, source_id="update", seen_ms=T0 + 1, kind="correction", parent_id="first")
+    store.ingest([correction])
+    client = TestClient(app)
+    path = "/api/v1/news/events"
+    query = {"event_id": first["event_id"]}
+    before = client.get(path, params={**query, "revision": first["revision"]}).json()
+    assert before["shared_event"]["reason"] == "first_report"
+    assert before["events"][0]["reason"] == "correction"
+    store.ingest([
+        report(f"post{i}", f"FOMC topic{i} update{i}", T0 + 2 + i) for i in range(14)
+    ])
+    with patch("astra_gateway.secrets.load_secrets", side_effect=AssertionError("public read touched secrets")):
+        latest = client.get(path, params=query).json()
+        assert len(latest["events"]) == 12
+        assert first["event_id"] not in {row["event_id"] for row in latest["events"]}
+        assert latest["shared_event"]["reason"] == "correction"
+        pinned = client.get(path, params={**query, "revision": first["revision"]}).json()
+        assert pinned["shared_event"] == first
+        other = latest["events"][0]
+        assert client.get(path, params={**query, "revision": other["revision"]}).json()["shared_event"] is None
+        assert client.get(path, params={"revision": 1}).status_code == 422
+        assert client.get(path, params={"event_id": "invalid"}).status_code == 422
+        store.ingest([replace(item, venue="gate", source_id="foreign", seen_ms=T0 + 50)])
+        foreign = store.current(as_of_ms=T0 + 50, venue="gate")[0]
+        assert foreign["venue"] == "gate"
+        assert client.get(path, params={
+            "event_id": foreign["event_id"], "revision": foreign["revision"],
+        }).json()["shared_event"] is None
+
+
+def test_news_replay_rejects_unsupported_arms_before_job_or_model_calls(monkeypatch):
+    import pytest
+    from astra_backend import strategy_replay, strategy_replay_jobs
+
+    def version(key):
+        return {"mode": key}
+
+    monkeypatch.setattr(strategy_replay_jobs, "get_version", version)
+    monkeypatch.setattr(strategy_replay, "get_version", version)
+    for mode in ("candidate_portfolio_v3", "quant_pure"):
+        for news, ids in (("compare", [mode]), ("context", ["llm_portfolio_v2", mode])):
+            request = ReplayRequest(version_ids=ids, start="2026-05-29", end="2026-05-30", news_events=news)
+            with pytest.raises(ValueError, match="PortfolioPlanV2"):
+                strategy_replay_jobs.start_replay_job(request)
+            with pytest.raises(ValueError, match="PortfolioPlanV2"):
+                strategy_replay.run_strategy_replay(request, venue="okx", risk={}, progress=None)

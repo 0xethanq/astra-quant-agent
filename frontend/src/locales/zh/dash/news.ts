@@ -1,9 +1,9 @@
 /** 市场快讯文案（中文） */
 export const zhNews = {
   title: '市场快讯',
-  desc: '宏观快讯与大户持仓比',
+  desc: '市场事件与宏观快讯',
   band: {
-    title: '多空持仓分布',
+    title: '账户多空比',
     desc: '大户持仓多空比',
     bull: '偏多',
     bear: '偏空',
@@ -76,14 +76,18 @@ export const zhNews = {
   searchPlaceholder: '搜索币种或关键词',
   clearSearch: '清除搜索',
   selectedFilter: '已筛选',
+  unavailable: '暂无数据',
+  cached: '缓存',
   events: {
+    shared: '分享的事件',
+    missing: '未找到分享的事件版本。',
     title: '市场事件',
     desc: '汇总媒体报道、官方声明和链上数据',
     window24h: '近 24 小时',
     window7d: '近 7 天',
     wakeupOn: '事件重评已启用',
     wakeupPassive: '随决策周期更新',
-    degradedHint: '部分来源暂不可用，当前显示缓存数据。',
+    degradedHint: '事件数据暂不完整，请稍后重试。',
     loadFailed: '事件加载失败',
     empty: '暂无事件',
     refPrefix: '证据引用',
@@ -97,6 +101,7 @@ export const zhNews = {
       bitcoin_mainnet: 'BTC 链上核验',
     },
     sourceStatus: {
+      unknown: '状态未知',
       available: '正常',
       connected: '已连接',
       empty: '暂无数据',
