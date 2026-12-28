@@ -109,12 +109,20 @@ def resolve_execution_brackets(
     exec_style = str(venue_ctx.get("execution_style") or "").strip().lower() if isinstance(venue_ctx, dict) else ""
     if is_v2_range:
         exec_style = "post_only_maker"
+    from astra_backend.direction_review.guard import should_forbid_pullback_ioc
+
+    forbid_pullback_ioc = should_forbid_pullback_ioc(exec_style, ctx, venue_ctx)
     configured_mode = str(load_trading_env().get("order_mode") or "limit").strip().lower()
     if range_plan or exec_style == "post_only_maker":
         raw_order_mode = "limit"
     elif exec_style == "pullback_limit":
         # P1-6: in smart mode, allow mid/high pullback_limit orders to execute near/crossing quotes via smart IOC
-        raw_order_mode = "smart" if (configured_mode == "smart" and not is_v2_range) else "limit"
+        # unless opt-in E switch forbids IOC upgrade under breadth conflict.
+        raw_order_mode = (
+            "limit"
+            if forbid_pullback_ioc
+            else ("smart" if (configured_mode == "smart" and not is_v2_range) else "limit")
+        )
     elif exec_style == "market_ioc" and ctx.get("confidence_tier"):
         raw_order_mode = "limit" if configured_mode == "limit" else "smart"
     elif exec_style == "market_ioc":
@@ -201,7 +209,12 @@ def resolve_execution_brackets(
             not range_plan
             and (
                 exec_style == "market_ioc"
-                or (exec_style == "pullback_limit" and configured_mode == "smart" and not is_v2_range)
+                or (
+                    exec_style == "pullback_limit"
+                    and configured_mode == "smart"
+                    and not is_v2_range
+                    and not forbid_pullback_ioc
+                )
             )
         )
         else raw_order_mode
@@ -240,6 +253,18 @@ def resolve_execution_brackets(
             entry_px = None
     else:
         entry_px = None if ord_type == "market" else effective_px
+
+    if forbid_pullback_ioc:
+        crosses_live = (
+            (pos_side == "long" and exec_ask > 0 and effective_px >= exec_ask)
+            or (pos_side == "short" and exec_bid > 0 and effective_px <= exec_bid)
+        )
+        if crosses_live:
+            release_signal_reservation(reservation, "pullback_breadth_no_chase")
+            return False, "pullback_breadth_no_chase"
+        if ord_type in ("ioc", "market"):
+            ord_type = "limit"
+            entry_px = effective_px
 
     # P0-3: prevent non-range post_only orders from crossing the live BBO (avoids -5022 / 51008 / dead Gate POC).
     if ord_type == "post_only" and not range_plan and not is_v2_range and entry_px and exec_bid > 0 and exec_ask > 0:
@@ -434,6 +459,21 @@ def validate_pre_submission_gates(
         if pause:
             release_signal_reservation(reservation, pause)
             return False, pause
+
+    from astra_backend.direction_review.guard import validate_runtime_direction_guard
+
+    dir_ok, dir_why = validate_runtime_direction_guard(
+        inst_id=inst_id,
+        pos_side=pos_side,
+        ctx=ctx,
+        venue=str(getattr(env, "venue", "") or ""),
+        account_key=str(getattr(env, "identity", "") or ""),
+        environment=str(getattr(env, "mode", "") or ""),
+        now_ms=now_ms,
+    )
+    if not dir_ok:
+        release_signal_reservation(reservation, dir_why)
+        return False, dir_why
 
     gate_ok, gate_why = gate_checker(action_type)
     if not gate_ok:

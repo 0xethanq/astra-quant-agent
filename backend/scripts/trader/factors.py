@@ -346,6 +346,9 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
             if _f4h.get(_fk) is not None:
                 f[_fk] = _f4h[_fk]
         _closed_4h, _ = _strip_live_bars(raw_4h, interval_ms=4 * 3600_000)
+        if _closed_4h:
+            trend_bar_open_ms = _closed_4h[-1][0]
+            f["trend_4h_bar_open_ms"] = trend_bar_open_ms
         c_4h = _closed_4h if _closed_4h else list(reversed(raw_4h))
         closes_4h = [float(c[4]) for c in c_4h]
         _close_4h = closes_4h[-1]

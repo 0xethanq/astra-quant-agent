@@ -348,6 +348,8 @@ def cancel_expired_or_drifted_limit_orders(
     executed_actions: Optional[List[str]] = None,
     open_intents: Optional[List[Dict[str, Any]]] = None,
     account: str = "",
+    direction_paused_pairs: Optional[set] = None,
+    direction_pause_only: bool = False,
 ) -> List[Dict[str, Any]]:
     """自动撤销超时未成交或现价偏离过远的入场限价挂单，释放槽位与保证金。"""
     now_ms = int(now_ms or time.time() * 1000)
@@ -396,8 +398,16 @@ def cancel_expired_or_drifted_limit_orders(
         f = factors_by_id.get(inst_id) or {}
         reason = ""
         plan, _owned_intent = owned_plans.get((inst_id, ord_id, side), ({}, None))
+        if direction_paused_pairs and plan:
+            from astra_backend.exchanges.base import canonical_base as _dr_base
+
+            _ord_dir = "long" if side == "buy" else "short"
+            if (_dr_base(inst_id), _ord_dir) in direction_paused_pairs:
+                reason = "direction_pause_invalidated"
+        if direction_pause_only and not reason:
+            continue
         watch = plan.get("entry_watch_guard")
-        if isinstance(watch, dict):
+        if not reason and isinstance(watch, dict):
             deadline = watch.get("valid_until_ms")
             if type(deadline) is not int or now_ms >= deadline:
                 reason = "entry_watch_order_expired"
@@ -449,10 +459,16 @@ def cancel_expired_or_drifted_limit_orders(
                 _amended_ok = False
                 try:
                     from astra_backend.config import env_bool, env_int
+                    from astra_backend.direction_review.guard import should_forbid_pullback_ioc
+
                     _plan_sl = float(plan.get("stop_loss") or 0.0)
                     _plan_tp = float(plan.get("take_profit") or 0.0)
+                    _forbid_amend_e = should_forbid_pullback_ioc(
+                        str(plan.get("execution_style") or "pullback_limit"), plan, None,
+                    )
                     if (
                         env_bool("ASTRA_SMART_AMEND_ENABLED", True)
+                        and not _forbid_amend_e
                         and callable(getattr(okx_rest, "amend_order", None))
                         and isinstance(_owned_intent, dict)
                         and _plan_sl > 0

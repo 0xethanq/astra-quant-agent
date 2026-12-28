@@ -58,6 +58,7 @@ _SIGNAL_DECISION_FIELDS = (
     "schema_version",
     "original_action",
     "entry_watch_guard",
+    "direction_review_evidence",
 )
 _THOUGHT_FIELDS = ("market_structure", "factor_evidence", "volume_and_oi")
 
@@ -270,8 +271,19 @@ def publish_shared_signal(
     cycle_llm_cost_usd: float = 0.0,
     publisher_health: Optional[Dict[str, Any]] = None,
     now_s: Optional[float] = None,
+    experiment_arm: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Extract account-free canonical signals from publisher cache and atomically write to bus."""
+    from astra_backend.direction_review.guard import direction_experiment_arm
+
+    eff_arm = str(experiment_arm if experiment_arm is not None else direction_experiment_arm()).strip()
+    target_path = Path(signal_file)
+    if eff_arm:
+        lower_name = target_path.name.lower()
+        if "experiment" not in lower_name and eff_arm.lower() not in lower_name:
+            raise ValueError(
+                f"Refusing to publish experimental signal (arm={eff_arm!r}) to non-experimental shared bus: {target_path}"
+            )
     now = float(now_s if now_s is not None else time.time())
     now_ms = int(now * 1000)
     slot = current_slot_15m(now)
@@ -340,8 +352,9 @@ def publish_shared_signal(
         "publisher_health": safe_health,
         "decisions_by_base": decisions_by_base,
         "close_signals_by_base": close_signals_by_base,
+        **({"experiment_arm": eff_arm} if eff_arm else {}),
     }
-    _atomic_write_shared_json(Path(signal_file), payload, mode=0o644)
+    _atomic_write_shared_json(target_path, payload, mode=0o644)
     return payload
 
 
@@ -427,8 +440,18 @@ def adapt_shared_signal_for_subscriber(
     sync_closes: bool = True,
     risk_per_trade_ratio: float = 0.02,
     max_margin_equity_ratio: float = 0.20,
+    local_direction_recheck: Optional[bool] = None,
+    now_ms: Optional[int] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], str]:
     """Map canonical publisher decisions to local venue symbols, prices, and independent sizing."""
+    from astra_backend.direction_review.evidence import CORE, SIDES, build_direction_evidence_token
+    from astra_backend.direction_review.guard import (
+        build_pool_from_packages,
+        direction_experiment_arm,
+        direction_pause_enabled,
+        pullback_breadth_no_ioc_enabled,
+    )
+
     decisions_by_base = (
         signal_payload.get("decisions_by_base")
         if isinstance(signal_payload.get("decisions_by_base"), dict)
@@ -442,6 +465,16 @@ def adapt_shared_signal_for_subscriber(
     publisher_venue = str(signal_payload.get("publisher_venue") or "publisher")
     signal_id = str(signal_payload.get("signal_id") or "")
     macro_summary = str(signal_payload.get("macro_assessment") or "宏观中性震荡")[:120]
+    pub_arm = str(signal_payload.get("experiment_arm") or "").strip()
+    local_arm = direction_experiment_arm()
+    arm_mismatch = pub_arm != local_arm
+    do_local_dir = (
+        bool(local_direction_recheck)
+        if local_direction_recheck is not None
+        else (direction_pause_enabled() or pullback_breadth_no_ioc_enabled() or bool(pub_arm) or bool(local_arm))
+    )
+    local_pool = build_pool_from_packages(packages) if do_local_dir else {}
+    recheck_ms = int(now_ms if now_ms is not None else time.time() * 1000)
 
     decisions_dict: Dict[str, Any] = {}
     for pkg in (packages or ()):
@@ -474,6 +507,53 @@ def adapt_shared_signal_for_subscriber(
 
         action = str(adapted.get("action") or "WAIT").upper()
         adapted["action"] = action
+
+        if do_local_dir:
+            # Subscriber never inherits publisher watch confirmation prices or direction evidence blindly.
+            adapted.pop("entry_watch_guard", None)
+            adapted.pop("direction_review_evidence", None)
+
+        if action in ("BUY_LONG", "SELL_SHORT") and arm_mismatch:
+            adapted["action"] = "WAIT"
+            adapted["original_action"] = action
+            adapted["gate_blocked"] = True
+            adapted["gate_reason"] = "shared_signal_experiment_arm_mismatch"
+            adapted["summary_reason"] = "共享信号实验通道不匹配，安全降级 WAIT"
+            adapted["entry_price"] = 0.0
+            adapted["stop_loss_price"] = 0.0
+            adapted["take_profit_price"] = 0.0
+            adapted.pop("breakout_level", None)
+            action = "WAIT"
+
+        if do_local_dir and action in ("BUY_LONG", "SELL_SHORT") and base in CORE:
+            pub_gate = str(src.get("gate_reason") or "")
+            local_side = SIDES.get(action, "")
+            as_of_local = int(_sf(pkg.get("as_of_ms"), float(recheck_ms)))
+            local_token = build_direction_evidence_token(
+                local_pool, base, local_side,
+                as_of_ms=as_of_local, completed_ms=recheck_ms,
+                strategy_version_id=str(signal_payload.get("policy_version") or ""),
+            )
+            adapted["direction_review_evidence"] = local_token
+            block_why = ""
+            if pub_gate.startswith("direction_pause:"):
+                block_why = f"subscriber_publisher_paused:{pub_gate}"
+            elif direction_pause_enabled() or bool(pub_arm) or bool(local_arm):
+                if local_token.get("issue"):
+                    block_why = f"subscriber_local_direction_issue:{local_token['issue']}"
+                elif local_token.get("group") == "both":
+                    block_why = "subscriber_local_direction_both_conflict"
+            if block_why:
+                adapted["action"] = "WAIT"
+                adapted["original_action"] = action
+                adapted["gate_blocked"] = True
+                adapted["gate_reason"] = block_why
+                adapted["summary_reason"] = f"从站本地方向复核阻断({block_why})"
+                adapted["entry_price"] = 0.0
+                adapted["stop_loss_price"] = 0.0
+                adapted["take_profit_price"] = 0.0
+                adapted.pop("breakout_level", None)
+                action = "WAIT"
 
         if action in ("BUY_LONG", "SELL_SHORT"):
             local_px = _sf(pkg.get("price"))

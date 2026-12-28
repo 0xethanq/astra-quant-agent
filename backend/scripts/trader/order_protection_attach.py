@@ -146,6 +146,10 @@ def finalize_accepted_order(
         plan.setdefault("signal_snapshot", ctx["signal_snapshot"])
     if watch is not None:
         plan["entry_watch_guard"] = watch
+    if isinstance(ctx.get("direction_review_evidence"), dict):
+        plan["direction_review_evidence"] = ctx["direction_review_evidence"]
+    if ctx.get("execution_style"):
+        plan.setdefault("execution_style", ctx["execution_style"])
     if ctx.get("entry_plan"):
         ctx["entry_plan"] = plan
     if plan["account"] or (

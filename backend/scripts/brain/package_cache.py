@@ -223,6 +223,7 @@ def build_package_from_cached_sources_impl(
         "range_setup_15m": prefetched_factor.get("range_setup_15m"),
         "range_bars_15m": prefetched_factor.get("range_bars_15m") or [],
         "bars_1h": prefetched_factor.get("bars_1h") or [],
+        "trend_4h_bar_open_ms": prefetched_factor.get("trend_4h_bar_open_ms"),
         "entry_watch_closes": [
             (int(safe_float(bar[0])), safe_float(bar[4]))
             for bar in (prefetched_factor.get("range_bars_15m") or ())[-12:]
