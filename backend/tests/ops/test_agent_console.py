@@ -48,10 +48,25 @@ class _SandboxMixin:
     def _init_sandbox(self) -> None:
         import astra_backend.settings_store as ss
 
-        risk_snapshot = {k: os.environ.get(k) for k in RISK_ENV_KEYS}
-        for k in RISK_ENV_KEYS:
+        from astra_backend.trading_settings import CONTROL_KEYS
+
+        tracked_keys = (*RISK_ENV_KEYS, *CONTROL_KEYS)
+        risk_snapshot = {k: os.environ.get(k) for k in tracked_keys}
+        for k in tracked_keys:
             os.environ.pop(k, None)
 
+        # Cleanups run in reverse. Reload only after isolate_config has restored
+        # ASTRA_DATA_DIR, or the sandbox's saved pause and order mode leak out.
+        def _restore_risk() -> None:
+            for rk, rv in risk_snapshot.items():
+                if rv is None:
+                    os.environ.pop(rk, None)
+                else:
+                    os.environ[rk] = rv
+            refresh_settings()
+            risk_config.reload_risk_constants()
+
+        self.addCleanup(_restore_risk)
         self.root = Path(isolate_config(self))
         self.env_file = self.root / ".env"
         self.env_file.parent.mkdir(parents=True, exist_ok=True)
@@ -66,16 +81,6 @@ class _SandboxMixin:
         self._set_env("ASTRA_AGENT_CONFIG_FILE", str(self.root / "data" / "agent_config.json"))
         self._set_env("ASTRA_AUDIT_FILE", str(self.root / "logs" / "astra_admin_audit.jsonl"))
 
-        def _restore_risk() -> None:
-            for rk, rv in risk_snapshot.items():
-                if rv is None:
-                    os.environ.pop(rk, None)
-                else:
-                    os.environ[rk] = rv
-            refresh_settings()
-            risk_config.reload_risk_constants()
-
-        self.addCleanup(_restore_risk)
         refresh_settings()
         risk_config.reload_risk_constants()
 
@@ -96,6 +101,29 @@ class _AgentSandboxCase(_SandboxMixin, unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
         self._init_sandbox()
+
+
+def test_agent_sandbox_restores_persisted_controls_after_cleanup(tmp_path, monkeypatch):
+    from astra_backend import settings_store
+    from astra_backend.config import settings
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ASTRA_TRADING_PAUSED", "0")
+    monkeypatch.setenv("ASTRA_ORDER_MODE", "limit")
+    monkeypatch.setattr(settings, "trading_paused", False)
+    monkeypatch.setattr(settings, "order_mode", "limit")
+    case = _AgentSandboxCase()
+    try:
+        case.setUp()
+        settings_store.update_env({"ASTRA_TRADING_PAUSED": "1", "ASTRA_ORDER_MODE": "market"})
+        assert refresh_settings().trading_paused
+        assert settings.order_mode == "market"
+    finally:
+        case.doCleanups()
+    assert os.environ["ASTRA_TRADING_PAUSED"] == "0"
+    assert os.environ["ASTRA_ORDER_MODE"] == "limit"
+    assert not settings.trading_paused
+    assert settings.order_mode == "limit"
 
 
 class _AgentAsyncSandboxCase(_SandboxMixin, unittest.IsolatedAsyncioTestCase):
