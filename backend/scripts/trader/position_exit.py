@@ -38,7 +38,9 @@ from astra_backend.execution.exit_kernel import (
     evaluate_chandelier_4h_step,
     evaluate_time_stop_and_decay,
 )
+from astra_backend.execution.profit_guard import matches_position, observe_position
 from astra_backend.math_utils import safe_float
+from scripts.trader.brackets import instrument_price_tick
 from scripts.trader.cloud_protection import sync_verified_protection_trace
 from scripts.trader.managed_exit_kernel import evaluate_managed_exit_step
 from scripts.trader.scenario_exit import fixed_range_exit, scenario_exit_reason
@@ -284,6 +286,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             "entryPx": entry_px,
             "entryTs": entry_ts,
             "entryTime": timestamp_full,
+            **({"profit_guard": {}} if entry_exit == "managed" and not range_exit and not _dual_setup else {}),
             "initialSz": pos_sz,
             "currentSz": pos_sz,
             # 建仓时冻结 entry_sz 与 scale_out_tp，确保 TP1 挂腿与软件判定的价格口径一致（见 scripts/trader/tp1.py）
@@ -345,17 +348,20 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
                 t["initialStopPx"] = initial_stop
     range_exit = fixed_range_exit(t)
     f["_active_tracker_ref"] = (pos_key, t)
+    if not t.get("position_uid") or "profit_guard" in t:
+        _env_mode, _env_identity = "unknown", ""
+        try:
+            from scripts.okx_runtime import current_environment as _pos_cur_env
+            _cur_env_obj = _pos_cur_env()
+            _env_mode = str(getattr(_cur_env_obj, "mode", None) or "unknown")
+            _env_identity = str(getattr(_cur_env_obj, "identity", None) or "")
+        except Exception as exc:
+            _logger.warning("Failed to resolve current_environment for position trace %s: %s", inst_id, exc)
     if not t.get("position_uid"):
         try:
             from astra_backend.trace_store import get_trace_store
-            _env_mode, _env_identity = "unknown", ""
-            try:
-                from scripts.okx_runtime import current_environment as _pos_cur_env
-                _cur_env_obj = _pos_cur_env()
-                _env_mode = str(getattr(_cur_env_obj, "mode", None) or "unknown")
-                _env_identity = str(getattr(_cur_env_obj, "identity", None) or "")
-            except Exception as exc:
-                _logger.warning("Failed to resolve current_environment for position trace %s: %s", inst_id, exc)
+            if "profit_guard" in t and _env_identity:
+                t.setdefault("guard_account", _env_identity)
             _open_ts_raw = float(t.get("entryTs") or now_ts)
             _open_ts_ms = int(_open_ts_raw * 1000) if _open_ts_raw < 1e12 else int(_open_ts_raw)
             _uid = get_trace_store().open_or_resolve_position(
@@ -465,7 +471,6 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     default_tp_dist = max(atr * profile["tp_atr_mult"], entry_px * profile["min_profit_ratio"])
     if not _float_or_zero(t.get("takeProfitPx")):
         t["takeProfitPx"] = round(entry_px + default_tp_dist if is_long else entry_px - default_tp_dist, prec)
-    _pos_side = "long" if is_long else "short"
     # 仅对当前活跃交易所持仓执行云端 OCO 核验与双腿拆单（非当前场所历史持仓已在上方跳过）
     _tp2_px = float(t.get("takeProfitPx") or 0.0)
     _tp1_px = float(t.get("scale_out_tp") or 0.0)
@@ -642,7 +647,12 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     atr = real_atr or safe_float(t.get("real_entry_atr")) or atr
     old_sl = float(t.get("trailingStopPx", 0.0) or 0.0)
     peak_key = "highWaterMark" if is_long else "lowWaterMark"
+    guard = None
+    if "profit_guard" in t and matches_position(t, curr_pos, _env_identity, _pos_side):
+        guard = observe_position(t, mark=curr_pos["markPx"], tick=instrument_price_tick(inst_id),
+                                 now_s=int(now_ts))
     decision = evaluate_managed_exit_step(
+        guard=guard,
         is_long=is_long,
         entry_px=entry_px,
         cur_px=cur_px,

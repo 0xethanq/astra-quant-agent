@@ -185,6 +185,8 @@ export const enLedger = {
     exitPolicy: 'Exit Policy',
     setupType: 'Setup / Playbook',
     thesis: 'Thesis Card',
+    markPeak: 'Peak mark return and time',
+    peakIdle: 'Peak to last observation',
     mfeR: 'MFE',
     maeR: 'MAE',
     giveBackR: 'Give-back',

@@ -31,7 +31,7 @@ ENTRY_EVIDENCE_FIELDS = (
 TERMINAL_EVIDENCE_FIELDS = (
     "mfe_pct", "mae_pct", "mfe_r", "mae_r",
     "high_water_mark", "low_water_mark",
-    "scale_out_phase", "exit_slippage_bps",
+    "scale_out_phase", "exit_slippage_bps", "profit_guard",
     "evidence_closed_at",
 )
 

@@ -93,7 +93,7 @@ TEMPLATE_VARIABLES_METADATA = [
         "label": "监控标的列表",
         "category": "系统环境",
         "description": "注入当前系统跟踪并推演的加密货币标的列表",
-        "sample": "BTC,ETH,SOL,XRP,DOGE,ARB",
+        "sample": "BTC,ETH,SOL,BNB",
     },
     {
         "key": "strategy_version",

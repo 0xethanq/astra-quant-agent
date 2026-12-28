@@ -30,9 +30,9 @@ class V163PerfAndEtagTests(unittest.TestCase):
         dc.CACHE_DATA = self.orig_cache
         dc.LAST_CACHE_TIME = self.orig_time
 
-    def test_v163_version_is_synchronized(self) -> None:
-        self.assertEqual(backend_version.__version__, "1.6.3")
-        self.assertEqual(backend_version.get_version(), "1.6.3")
+    def test_v170_version_is_synchronized(self) -> None:
+        self.assertEqual(backend_version.__version__, "1.7.0")
+        self.assertEqual(backend_version.get_version(), "1.7.0")
 
     def test_get_all_data_emits_etag_and_returns_304_on_match(self) -> None:
         resp_200 = asyncio.run(dc.get_all_data(full=False))

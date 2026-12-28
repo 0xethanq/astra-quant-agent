@@ -186,6 +186,8 @@ export const zhLedger = {
     exitPolicy: '出场机制',
     setupType: '入场剧本 / Setup',
     thesis: '开仓假设卡',
+    markPeak: '标记价峰值与时间',
+    peakIdle: '峰值至末次巡检',
     mfeR: '最大浮盈 (MFE)',
     maeR: '最大浮亏 (MAE)',
     giveBackR: '回撤 (Give-back)',

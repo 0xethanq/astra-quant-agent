@@ -12,6 +12,7 @@ from scripts.risk_constants import STOP_COOLDOWN_MINUTES
 from astra_backend.config import resolve_data_dir
 from astra_backend.time_utils import business_day, get_business_timezone
 from astra_backend.execution.sizing import effective_daily_loss_limit
+from astra_backend.file_locks import file_lock
 from astra_backend.execution.cooldowns import (
     add_stop_cooldown as _cooldowns_add,
     is_in_stop_cooldown as _cooldowns_is_in,
@@ -143,7 +144,7 @@ def _resolve_cooldown_env() -> Optional[str]:
 
 
 def add_stop_cooldown(inst_id: str, side: str, reason: str = "止损冷却") -> None:
-    return _cooldowns_add(inst_id, side, STOP_COOLDOWN_FILE, reason=reason,
+    return _cooldowns_add(inst_id, side, STOP_COOLDOWN_FILE, reason=reason, lock=file_lock,
                           atomic_write_json=_atomic_write_json,
                           environment=_resolve_cooldown_env())
 

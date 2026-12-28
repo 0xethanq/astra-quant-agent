@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 
 from astra_backend.exchanges.base import canonical_base
 from scripts.trader.managed_exit_kernel import evaluate_managed_exit_step
+from astra_backend.execution.profit_guard import sample_guard
 
 _logger = logging.getLogger(__name__)
 
@@ -433,7 +434,17 @@ class _SandboxExecutionMixin:
                     peak_profit_px = entry_px - peak_px
                 pos["peak_favorable_px"] = peak_px
                 r_unit = abs(entry_px - initial_sl) if initial_sl > 0 else 0.0
+                guard = None
+                if pos.get("exit_policy") == "managed":
+                    guard = sample_guard(
+                        pos.setdefault("profit_guard", {}), long=is_long, entry=entry_px,
+                        initial_stop=initial_sl, current_stop=sl_px, mark=cur_px,
+                        tick=tick_sz or "0.00000001", now_s=self.sim_time_ms // 1000,
+                        opened_s=pos["opened_ts_ms"] // 1000, atr=atr_e, chop=is_chop_pos,
+                        cost_fraction=be_off,
+                    )
                 decision = evaluate_managed_exit_step(
+                    guard=guard,
                     is_long=is_long,
                     entry_px=entry_px,
                     cur_px=cur_px,
