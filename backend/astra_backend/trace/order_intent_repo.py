@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from astra_backend.sqlite_kit import sql_placeholders, write_transaction
@@ -14,6 +15,52 @@ from astra_backend.trace.schema import (
     json_dumps,
     json_loads,
 )
+
+
+class TrialBlocked(ValueError):
+    """An existing order or the account's trial limits prevent a new submission."""
+
+
+def _check_trial(conn, account, venue, client_id, cycle, now_ms):
+    # Called under the same BEGIN IMMEDIATE as the submitting intent. A timeout,
+    # partial fill or missing lifecycle cannot free a slot on a subsequent scan.
+    if conn.execute(
+        "SELECT 1 FROM order_intents WHERE client_order_id=? OR "
+        "(account_key=? AND cycle_id=? AND trial_unit_usdt IS NOT NULL) LIMIT 1",
+        (client_id, account, cycle),
+    ).fetchone():
+        raise TrialBlocked("trial_duplicate")
+    history = conn.execute(
+        """SELECT o.client_order_id, o.state, o.protection_state, o.filled_sz, o.trial_unit_usdt,
+                  p.state AS position_state, p.open_ts_ms, p.net_pnl
+             FROM order_intents o LEFT JOIN position_lifecycle p
+               ON p.open_client_order_id=o.client_order_id AND p.account_key=o.account_key
+              AND p.venue=o.venue AND p.environment=o.environment AND p.inst_id=o.inst_id
+            WHERE o.account_key=? AND o.venue=? AND o.environment='demo'
+              AND o.trial_unit_usdt IS NOT NULL""", (account, venue),
+    )
+    today = (now_ms + 28_800_000) // 86_400_000
+    filled_today = 0
+    net_r = Decimal(0)
+    seen = set()
+    for row in history:
+        if row["state"] in ("canceled", "rejected") and not row["filled_sz"] and not row["position_state"]:
+            continue
+        if row["client_order_id"] in seen:
+            raise TrialBlocked("trial_duplicate_lifecycle")
+        seen.add(row["client_order_id"])
+        if (row["state"] not in ORDER_TERMINAL_STATES or row["position_state"] != "closed"
+                or not row["open_ts_ms"] or row["net_pnl"] is None):
+            raise TrialBlocked("trial_pending_or_open")
+        if row["protection_state"] != "verified":
+            raise TrialBlocked("trial_protection_unverified")
+        if (row["open_ts_ms"] + 28_800_000) // 86_400_000 == today:
+            filled_today += 1
+        net_r += Decimal(str(row["net_pnl"])) / Decimal(row["trial_unit_usdt"])
+    if filled_today >= 2:
+        raise TrialBlocked("trial_daily_limit")
+    if net_r <= -1:
+        raise TrialBlocked("trial_loss_limit")
 
 
 def upsert_order_intent(
@@ -42,19 +89,29 @@ def upsert_order_intent(
     fee_usdt: float = 0.0,
     protection_algo_ids: Any = None,
     created_ms: Optional[int] = None,
+    trial_unit_usdt: Optional[str] = None,
 ) -> str:
     now_ms = int(time.time() * 1000)
     algo_json = protection_algo_ids if isinstance(protection_algo_ids, str) else json_dumps(protection_algo_ids)
     with store._lock:
         with store._open() as conn:
             with write_transaction(conn):
+                if trial_unit_usdt is not None:
+                    from astra_backend.editions import canonical_usdt_base
+
+                    if (environment != "demo" or not account_key.startswith(venue + ":demo:")
+                            or side != "buy" or pos_side != "long" or canonical_usdt_base(inst_id) != "BTC"
+                            or intent_kind != "entry" or not cycle_id or not client_order_id
+                            or not Decimal(trial_unit_usdt).is_finite() or Decimal(trial_unit_usdt) <= 0):
+                        raise TrialBlocked("trial_invalid_scope")
+                    _check_trial(conn, account_key, venue, client_order_id, cycle_id, now_ms)
                 conn.execute(
                     """INSERT INTO order_intents (
                         client_order_id, intent_id, cycle_id, account_key, venue, environment,
                         strategy_version_id, inst_id, side, pos_side, order_type, intent_kind, venue_order_id,
                         planned_px, fill_px, slippage_bps, requested_sz, filled_sz, fee_usdt,
-                        state, protection_state, protection_algo_ids_json, created_ms, updated_ms
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        state, protection_state, protection_algo_ids_json, created_ms, updated_ms, trial_unit_usdt
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(client_order_id) DO UPDATE SET
                         intent_id = COALESCE(NULLIF(excluded.intent_id, ''), order_intents.intent_id),
                         cycle_id = COALESCE(NULLIF(excluded.cycle_id, ''), order_intents.cycle_id),
@@ -89,7 +146,7 @@ def upsert_order_intent(
                         planned_px, fill_px, slippage_bps, requested_sz,
                         float(filled_sz or 0.0), float(fee_usdt or 0.0),
                         str(state), str(protection_state), algo_json,
-                        int(created_ms or now_ms), now_ms,
+                        int(created_ms or now_ms), now_ms, trial_unit_usdt,
                     ),
                 )
     return str(client_order_id)

@@ -41,6 +41,7 @@ except Exception:
         def effective_atr_floor_ratio(tier: str = "") -> float:
             return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
 
+from astra_backend.execution import demo_trial
 from astra_backend.math_utils import safe_float
 from scripts.factors.dual_engine import trend_guard_quote_ok
 from scripts.factors.range_repricing import (
@@ -301,6 +302,19 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
     _reset_cycle_budget(pending_inst_ids, pending_order_sides)
     _refresh_actionable_bbo(all_factors, brain_cache)
 
+    trials = {}
+    if not cb_active and not entries_blocked and isinstance(brain_cache, dict):
+        for factor in all_factors or ():
+            iid = factor.get("instId")
+            info = brain_cache.get(iid) or {}
+            if (not factor.get("position") and iid not in pending_inst_ids
+                    and demo_trial.candidate(info, iid, MIN_ENTRY_CONFIDENCE)
+                    and trading_parameter("ASTRA_CONFIDENCE_TIER_SIZING_ENABLED")
+                    and trading_parameter("ASTRA_MIN_ENTRY_CONFIDENCE") == MIN_ENTRY_CONFIDENCE):
+                trial = demo_trial.qualify(info, iid, current_environment(), MIN_ENTRY_CONFIDENCE)
+                if trial:
+                    trials[iid] = trial
+
     def _rank_key(pair):
         idx, item = pair
         iid = item.get("instId") if isinstance(item, dict) else None
@@ -309,7 +323,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
             rk = int(dec.get("portfolio_rank") or 999)
         except (TypeError, ValueError):
             rk = 999
-        return (rk if rk > 0 else 999, idx)
+        return (iid in trials, rk if rk > 0 else 999, idx)
 
     ordered_factors = [item for _, item in sorted(enumerate(all_factors or []), key=_rank_key)]
     for f in ordered_factors:
@@ -350,7 +364,8 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
             _record_entry_diagnostic(f.get("name"), "omitted", 0.0, "本轮无有效新鲜 AI 决策")
             continue
 
-        ai_decision = ai_info["decision"]
+        trial = trials.get(inst_id)
+        ai_decision = {**ai_info["decision"], "_demo_trial": trial}
         _tier_ok, ai_decision, entry_plan = resolve_confidence_tier_and_entry_plan(
             f, ai_decision, inst_id=inst_id, apply_confidence_tier_fn=apply_confidence_tier,
             trading_parameter_fn=trading_parameter, out_log=_out_log,
@@ -358,6 +373,9 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
         )
         if not _tier_ok:
             continue
+        if trial:
+            entry_plan.update(demo_trial=True, admission_score=str(trial.score),
+                              calibration_scope=trial.scope, calibration_samples=trial.samples)
         ai_act = str(ai_decision.get("action", "WAIT")).upper()
         ai_conf = safe_float(ai_decision.get("calibrated_confidence", ai_decision.get("confidence")))
         ai_reason = ai_decision.get("summary_reason", "")
@@ -451,7 +469,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
 
             # Case A: Standard Initial Entry (No existing position & slot available)
             if not curr_pos and inst_id not in pending_inst_ids and reserved_slot_count < MAX_CONCURRENT_POSITIONS and reserved_long_count < MAX_SAME_DIRECTION_POSITIONS:
-                if ai_conf >= MIN_ENTRY_CONFIDENCE:
+                if ai_conf >= MIN_ENTRY_CONFIDENCE or trial:
                     allow_entry = True
                 else:
                     _out_log.info(
@@ -465,6 +483,9 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
             # Case B: Strict Pyramiding Scale-In (Existing long position in profit/breakeven)
             elif curr_pos and str(curr_pos.get("side", "")).lower() == "long" and inst_id not in pending_inst_ids:
                 tracker = trackers.get(f"{inst_id}_long", {})
+                if tracker.get("demo_trial") or trial:
+                    ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": "trial_no_scale_in"}
+                    continue
                 if not tracker:
                     _out_log.warning("[Pyramiding] %s 追踪器缺失 ⇒ 无法核验已加仓次数，按 fail-closed 视同已达上限（宁可不加，不可无限加）", f["name"])
                 scale_count = (int(tracker.get("scale_count", 0)) if tracker else MAX_SCALE_IN_COUNT)
@@ -529,11 +550,16 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                         guard=guard, range_plan=range_plan, ai_decision=ai_decision,
                         inst_id=inst_id, logger=_logger,
                     )
+                    if trial:
+                        _venue_ctx["trial_account"] = trial.account
+                        _venue_ctx["entry_plan"].update(ai_decision["_trial_budget"])
                     accepted, order_ref = submit_protected_limit_order(
                         inst_id, _side, _pos_side, actual_sz, limit_px, tp_px, sl_px,
                         venue_ctx=_venue_ctx)
                     _record_submission(inst_id, accepted, order_ref, _venue_ctx)
                     if accepted:
+                        if trial:
+                            executed_actions.append(f"[BTC 模拟试单] 校准 {ai_conf:g}%，准入 {trial.score}%，风险上限 0.25R")
                         # 通知必须说**实提交值**：市价档下三价已被按现价重锚（见
                         # `submitted_bracket` 的 docstring）；限价档逐位不变。
                         limit_px, tp_px, sl_px = submitted_bracket(
@@ -673,6 +699,8 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                         venue_ctx=_venue_ctx)
                     _record_submission(inst_id, accepted, order_ref, _venue_ctx)
                     if accepted:
+                        if trial:
+                            executed_actions.append(f"[BTC 模拟试单] 校准 {ai_conf:g}%，准入 {trial.score}%，风险上限 0.25R")
                         # 通知必须说**实提交值**：市价档下三价已被按现价重锚（见
                         # `submitted_bracket` 的 docstring）；限价档逐位不变。
                         limit_px, tp_px, sl_px = submitted_bracket(

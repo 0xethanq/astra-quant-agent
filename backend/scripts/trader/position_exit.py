@@ -327,7 +327,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         t["entryTs"] = min(prior_open, opened_at) if 0 < prior_open <= now_ts else opened_at
     for field in (
         "confidence_tier", "time_stop_mult", "real_entry_atr", "playbook",
-        "expected_horizon_hours", "invalidation_rule", "candidate_id",
+        "expected_horizon_hours", "invalidation_rule", "candidate_id", "demo_trial",
     ):
         if _entry_plan.get(field) is not None:
             t.setdefault(field, _entry_plan[field])

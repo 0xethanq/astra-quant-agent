@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.logging_setup import get_stdout_logger
+from astra_backend.trace.order_intent_repo import TrialBlocked
 from scripts.factors.range_repricing import RANGE_PLAYBOOK, range_setup_fresh
 from scripts.risk_constants import trading_parameter
 from scripts.trader.order_dispatch import (
@@ -170,6 +171,12 @@ def submit_protected_limit_order(
         except (TypeError, ValueError):
             return 0.0
 
+    trial_account = ctx.get("trial_account")
+    if trial_account or (ctx.get("entry_plan") or {}).get("demo_trial"):
+        if (not trial_account or trial_account != env.identity or env.mode != "demo" or not env.simulated
+                or not (ctx.get("entry_plan") or {}).get("demo_trial") or side != "buy" or pos_side != "long"
+                or canonical_base(inst_id) != "BTC" or ctx.get("schema_version") != "llm_portfolio_v2"):
+            return False, "trial_invalid_scope"
     reservation = None
     target_venue = _active_venue()
     if isinstance(venue_ctx, dict):
@@ -365,14 +372,29 @@ def submit_protected_limit_order(
     if not g_ok or not isinstance(gate_or_err, dict):
         return False, str(gate_or_err)
 
+    if trial_account:
+        from astra_backend.execution.demo_trial import capped_size
+
+        final_size = capped_size(ctx, min(size, gate_or_err["size"]), entry_px, effective_sl)
+        if (final_size <= 0 or target_venue != env.venue or not exec_tick_used
+                or current_environment().identity != trial_account):
+            release_signal_reservation(reservation, "trial_execution_guard")
+            return False, "trial_execution_guard"
+        gate_or_err["size"] = final_size
+
     cl_ord_id: Optional[str] = None
     trace_store = None
     if isinstance(venue_ctx, dict):
-        cl_ord_id, trace_store = open_order_intent_trace(
-            venue_ctx=venue_ctx, env=env, target_venue=target_venue,
-            inst_id=inst_id, side=side, pos_side=pos_side, ord_type=ord_type,
-            effective_px=effective_px, size=gate_or_err["size"],
-        )
+        try:
+            cl_ord_id, trace_store = open_order_intent_trace(
+                venue_ctx=venue_ctx, env=env, target_venue=target_venue,
+                inst_id=inst_id, side=side, pos_side=pos_side, ord_type=ord_type,
+                effective_px=effective_px, size=gate_or_err["size"],
+            )
+        except TrialBlocked as exc:
+            if str(exc) != "trial_duplicate":
+                release_signal_reservation(reservation, str(exc))
+            return False, str(exc)
         if trace_store is None:
             # A retry may share an existing reservation. Leave it for verified reconciliation.
             return False, "订单意图写入失败，未提交开仓请求"
