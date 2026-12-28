@@ -336,7 +336,7 @@ def assemble_decision_cache(
                         "playbook", "candidate_id", "portfolio_rank", "risk_weight_r", "execution_style",
                         "confidence_tier", "requested_leverage", "requested_execution_style",
                         "net_rr_after_cost", "edge_cost_multiple", "evidence_refs",
-                        "original_action", "entry_watch_guard", "breakout_level",
+                        "original_action", "entry_watch_guard", "direction_review_evidence", "breakout_level",
                         "schema_version", "cycle_id", "min_rr_floor",
                         "strategy_version", "strategy_mode", "strategy_exit_policy",
                         "position_handoff", "counter_4h_policy",

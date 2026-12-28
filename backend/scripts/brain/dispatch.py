@@ -422,11 +422,29 @@ def dispatch_llm_and_persist_decisions(*,
 
         request_budget("post_call")
         watch_states = {}
+        completed_ms = int(time.time() * 1000)
         if watch_enabled:
             watch_states = reconcile_entry_watches(
                 brain_output, prior_watches, packages, active_inst_ids=active_inst_ids,
-                now_ms=watch_as_of_ms, completed_ms=int(time.time() * 1000),
+                now_ms=watch_as_of_ms, completed_ms=completed_ms,
                 reentry_stops=reentry_stops, reentry_corrupt=reentry_corrupt,
+            )
+        from astra_backend.direction_review.guard import (
+            annotate_and_apply_direction_guard,
+            direction_pause_enabled,
+            pullback_breadth_no_ioc_enabled,
+        )
+        if direction_pause_enabled() or pullback_breadth_no_ioc_enabled():
+            _dr_ctx = runtime_context if isinstance(runtime_context, dict) else {}
+            annotate_and_apply_direction_guard(
+                plan=brain_output,
+                packages=packages,
+                venue=str(_dr_ctx.get("venue") or ""),
+                account_key=str(_dr_ctx.get("account_key") or ""),
+                environment=str(_dr_ctx.get("environment") or ""),
+                strategy_version_id=str((strategy or {}).get("id") or ""),
+                as_of_ms=int(watch_as_of_ms or completed_ms),
+                completed_ms=completed_ms,
             )
         decisions_dict = brain_output.get("decisions", {})
         pos_mgmt_list = brain_output.get("position_management", [])

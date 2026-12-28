@@ -127,12 +127,13 @@ def _record_dispatch_trace(
         now_ms = int(_safe_num(ctx.get("as_of_ms"), 0.0) or (time_mod.time() * 1000))
         usdt_avail_raw = ctx.get("usdt_available")
         usdt_avail = _safe_num(usdt_avail_raw) if usdt_avail_raw is not None else None
+        trace_packages = list(packages or [])
         snapshot = build_snapshot_fn(
             account_key=account_key,
             venue=venue,
             environment=environment,
             as_of_ms=now_ms,
-            packages=list(packages or []),
+            packages=trace_packages,
             active_positions=ctx.get("active_positions") if isinstance(ctx.get("active_positions"), list) else None,
             pending_orders=ctx.get("pending_orders") if isinstance(ctx.get("pending_orders"), list) else None,
             usdt_available=usdt_avail,
@@ -143,6 +144,11 @@ def _record_dispatch_trace(
             strategy_version_id=strategy.get("id") if isinstance(strategy, dict) else None,
             trigger_type=trigger_type,
         )
+
+        if environment == "demo":
+            from astra_backend.direction_review.evidence import trace_clock
+
+            snapshot["context"]["direction_clock"] = trace_clock(trace_packages, int(t0 * 1000))
 
         usage = raw_res.get("usage") if isinstance(raw_res, dict) and isinstance(raw_res.get("usage"), dict) else {}
         tokens_in = int(_safe_num(usage.get("prompt_tokens") or usage.get("input_tokens")))

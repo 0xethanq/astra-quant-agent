@@ -16,6 +16,7 @@
 | 「提示词怎么写？插槽有哪些？」 | [**PROMPT_GUIDE.md**](PROMPT_GUIDE.md) | 编写指南 |
 | 「某处读数据失败时该往哪边倒？」 | [FAILURE_SEMANTICS.md](FAILURE_SEMANTICS.md) | 行为契约（参考表） |
 | 「时间戳到底按哪个时区、什么格式？」 | [BEIJING_TIME_CONTRACT.md](BEIJING_TIME_CONTRACT.md) | 契约 |
+| 「如何离线复核模拟盘的方向冲突和成交？」 | [DIRECTION_REVIEW.md](DIRECTION_REVIEW.md) | 复算指南 |
 | 「支持哪些交易所、能力边界在哪？」 | [exchange_support_matrix.md](exchange_support_matrix.md) | 契约 |
 | 「如何发布稳定版、通知用户和回退？」 | [STABLE_UPDATE_DESIGN.md](STABLE_UPDATE_DESIGN.md) | 设计方案 |
 | 「如何操作稳定版发布和宿主机升级？」 | [STABLE_RELEASES.md](STABLE_RELEASES.md) | 运维 |
