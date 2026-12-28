@@ -16,7 +16,9 @@ from astra_backend.brain.shared_signal import (
 )
 from astra_backend.config import refresh_settings, resolve_order_mode, settings
 from astra_backend.council.roster import seat_model_health
-from astra_backend.council_manager import get_preset_suites, load_council_config, save_council_config
+from astra_backend.council_manager import (
+    CouncilConfigChanged, get_preset_suites, load_council_config, save_council_config, strategy_council_enabled,
+)
 from astra_backend.dependencies import require_admin_header, require_superadmin
 from astra_backend.evolution_config import load_evolution_config, save_evolution_config
 from astra_backend.job_runner import (
@@ -127,6 +129,8 @@ def get_control_plane_state(
     council_cfg = load_council_config()
     council_cfg["model_health"] = seat_model_health(council_cfg.get("roles"))
     council_cfg["available_suites"] = get_preset_suites()
+    workbench = _control_plane_workbench_summary()
+    council_cfg["active_strategy_enabled"] = strategy_council_enabled(workbench.get("active_strategy"), council_cfg)
 
     lib = load_library()
     prof = active_profile()
@@ -212,7 +216,7 @@ def get_control_plane_state(
             "catalog": job_catalog(),
             "recent_runs": list_job_runs(15),
         },
-        "strategy_workbench": _control_plane_workbench_summary(),
+        "strategy_workbench": workbench,
         "shared_signal": build_shared_signal_status(include_topology=True),
         "execution_guardrails": _execution_guardrails_summary(),
     }
@@ -262,7 +266,9 @@ def control_plane_quick_toggle(
             snapshot_hash = _safe_auto_snapshot("投委会开关前", f"切换投委会={payload.enabled}", actor_name)
         cfg["enabled"] = bool(payload.enabled)
         try:
-            saved = save_council_config(cfg)
+            saved = save_council_config(cfg, expected_revision=cfg.get("revision") or cfg.get("updated_at"))
+        except CouncilConfigChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         extra["council_enabled"] = bool(saved.get("enabled", False))
@@ -279,7 +285,9 @@ def control_plane_quick_toggle(
             snapshot_hash = _safe_auto_snapshot("席位开关前", f"{role_id}.enabled={payload.enabled}", actor_name)
         roles[role_id]["enabled"] = bool(payload.enabled)
         try:
-            saved = save_council_config(cfg)
+            saved = save_council_config(cfg, expected_revision=cfg.get("revision") or cfg.get("updated_at"))
+        except CouncilConfigChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         extra["role_id"] = role_id
@@ -537,7 +545,7 @@ def control_plane_patch_council_role(
         else ""
     )
 
-    patch_fields = payload.model_dump(exclude={"auto_snapshot"}, exclude_unset=True)
+    patch_fields = payload.model_dump(exclude={"auto_snapshot", "expected_revision"}, exclude_unset=True)
     role_obj = dict(roles[role_id])
     for key, val in patch_fields.items():
         if val is not None:
@@ -546,7 +554,9 @@ def control_plane_patch_council_role(
     cfg["roles"] = roles
 
     try:
-        saved = save_council_config(cfg)
+        saved = save_council_config(cfg, expected_revision=payload.expected_revision or cfg.get("revision") or cfg.get("updated_at"))
+    except CouncilConfigChanged as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

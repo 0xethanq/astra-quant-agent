@@ -49,6 +49,7 @@ class ControlPlaneRiskSaveRequest(BaseModel):
 
 
 class CouncilRolePatchRequest(BaseModel):
+    expected_revision: str | None = Field(default=None, max_length=64)
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool | None = None

@@ -122,13 +122,17 @@ function actionsOf(c: DashboardDecisionCycle) {
           <b class="num" :class="decisionAgeWarn ? 'text-[var(--down)]' : 'text-[var(--up)]'">{{ decisionAgeText }}</b>
         </span>
         <span class="inline-flex items-center gap-1.5">
-          <span>{{ t('dash.radar.council.title') }}:</span>
+          <span>{{ t('dash.radar.council.global') }}</span>
           <b :class="aiHealth.council_enabled ? 'text-[var(--up)]' : 'text-[var(--warn)]'">
-            {{ aiHealth.council_enabled ? t('dash.radar.council.on') : t('dash.radar.council.off') }}
+            {{ aiHealth.council_enabled == null ? '—' : aiHealth.council_enabled ? t('dash.radar.council.on') : t('dash.radar.council.off') }}
           </b>
         </span>
-        <span v-if="aiHealth.council_enabled && aiHealth.last_council_status?.ran" class="text-[var(--ink-2)]">
-          {{ t('dash.radar.council.done') }} {{ (((aiHealth.last_council_status.duration_ms || 0) / 1000)).toFixed(0) }}s
+        <span v-if="aiHealth.last_council_status" class="text-[var(--ink-2)]">
+          {{ t('dash.radar.council.latest') }} ·
+          {{ t(aiHealth.last_council_status.ran ? 'dash.radar.council.done' : 'dash.radar.council.degraded') }}
+          <template v-if="aiHealth.last_council_status.duration_ms != null">
+            · {{ (aiHealth.last_council_status.duration_ms / 1000).toFixed(1) }}s
+          </template>
         </span>
       </div>
     </div>

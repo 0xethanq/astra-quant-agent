@@ -144,6 +144,11 @@ function toggleFavorite(id: string) {
   }
 }
 const comparisons = computed(() => state.value?.versions.filter((version) => version.id !== selected.value) || []);
+const newsSupported = computed(() => chosen.value?.mode === 'llm_portfolio_v2'
+  && (!replayComparison.value || comparisons.value.some(v => v.id === replayComparison.value && v.mode === 'llm_portfolio_v2')));
+watch(newsSupported, supported => {
+  if (!supported) replayNews.value = 'off';
+}, { flush: 'sync' });
 const regimeMatrix = computed(() => regimeRows(job.value?.report?.arms || []));
 const showsGuardCount = computed(() => job.value?.report?.arms.some((arm) => arm.decisions.entry_guard_blocked !== undefined));
 const historyEntries = computed(() => state.value?.activation_history || []);
@@ -422,9 +427,10 @@ async function confirmModelRun(title: string, ids: string[]) {
 
 function startReplay() {
   return perform(async () => {
+    const news = replayNews.value;
     const ids = [selected.value, replayComparison.value].filter(Boolean);
     if (!await confirmModelRun(t('admin.strategy.workbenchBacktest'), ids)
-        || (ids[1] ?? '') !== replayComparison.value) return;
+        || (ids[1] ?? '') !== replayComparison.value || news !== replayNews.value) return;
     const result = await api(`${root}/replays`, {
       method: 'POST',
       body: JSON.stringify({
@@ -972,11 +978,12 @@ onUnmounted(() => {
         </label>
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchNewsReplay') }}
-          <select v-model="replayNews" class="field" :aria-label="t('admin.strategy.workbenchNewsReplay')">
+          <select v-model="replayNews" :disabled="!newsSupported" class="field" :aria-label="t('admin.strategy.workbenchNewsReplay')">
             <option value="off">{{ t('admin.strategy.workbenchNewsOff') }}</option>
             <option value="context">{{ t('admin.strategy.workbenchNewsOn') }}</option>
             <option value="compare">{{ t('admin.strategy.workbenchNewsCompare') }}</option>
           </select>
+          <small v-if="!newsSupported">{{ t('admin.strategy.workbenchNewsV2Only') }}</small>
         </label>
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchSymbols') }}
@@ -1045,7 +1052,7 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="arm in job.report.arms" :key="replayArmKey(arm)">
+              <tr v-for="(arm, index) in job.report.arms" :key="replayArmKey(arm, index)">
                 <th scope="row">
                   {{ arm.name }} · {{ arm.version_id.slice(0, 8) }}<span v-if="arm.model"> · {{ arm.model }}</span>
                   <span v-if="job.request.news_events && job.request.news_events !== 'off'">
@@ -1079,7 +1086,7 @@ onUnmounted(() => {
             <thead>
               <tr>
                 <th scope="col">{{ t('admin.decisions.traceRegime') }}</th>
-                <th v-for="arm in job.report.arms" :key="replayArmKey(arm)" scope="col">
+                <th v-for="(arm, index) in job.report.arms" :key="replayArmKey(arm, index)" scope="col">
                   {{ arm.name }} · {{ arm.version_id.slice(0, 8) }}
                   {{ t(arm.news_events_enabled ? 'admin.strategy.workbenchNewsOn' : 'admin.strategy.workbenchNewsOff') }}
                 </th>
@@ -1096,7 +1103,7 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
-        <details v-for="arm in job.report.arms" :key="replayArmKey(arm)" class="workshop-table">
+        <details v-for="(arm, index) in job.report.arms" :key="replayArmKey(arm, index)" class="workshop-table">
           <summary>{{ t('admin.strategy.hubRolling') }} · {{ arm.name }} · {{ t(arm.news_events_enabled ? 'admin.strategy.workbenchNewsOn' : 'admin.strategy.workbenchNewsOff') }}</summary>
           <p>{{ t('admin.strategy.hubRollingNote') }}</p>
           <table v-if="arm.rolling_validation?.length" class="table" :aria-label="t('admin.strategy.hubRolling')">
@@ -1144,6 +1151,12 @@ onUnmounted(() => {
           <ul><li v-for="note in job.report.limitations" :key="note">{{ note }}</li></ul>
         </details>
         <p v-if="!job.request.news_events || job.request.news_events === 'off'">{{ t('admin.strategy.workbenchLimits') }}</p>
+        <p v-else-if="!job.report.arms.some(arm => arm.news_events_enabled)" role="alert">
+          {{ t('admin.strategy.workbenchNewsInvalid') }}
+        </p>
+        <p v-else-if="job.report.arms.some(arm => arm.news_events_enabled && !arm.decisions.model_batches)">
+          {{ t('admin.strategy.workbenchNewsNoModel') }}
+        </p>
         <p v-else>
           {{ t('admin.strategy.workbenchNewsLimits') }}
           <span v-if="!job.report.arms.some((arm) => arm.decisions.news_context_windows)">

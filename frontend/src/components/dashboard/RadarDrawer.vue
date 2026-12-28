@@ -114,9 +114,15 @@ function seatLabel(id: any): string {
 }
 
 const advisorList = computed<any[]>(() => Object.values(transcript.value?.advisors || {}));
-const arbitrator = computed<any>(() => transcript.value?.arbitrator || null);
-const modeLabel = computed(() => transcript.value?.consensus_mode === 'cross_examination'
-  ? t('dash.radar.council.cross') : t('dash.radar.council.standard'));
+const arbitrator = computed(() => transcript.value?.arbitrator ?? transcript.value?.cio);
+const modeLabel = computed(() => {
+  if (transcript.value?.v3_veto_mode || councilStatus.value?.v3_veto_mode) return t('dash.radar.council.veto');
+  const mode = transcript.value?.consensus_mode ?? councilStatus.value?.consensus_mode;
+  if (mode === 'debate') return t('dash.radar.council.debate');
+  if (mode === 'cross_examination') return t('dash.radar.council.cross');
+  if (mode === 'standard') return t('dash.radar.council.standard');
+  return councilStatus.value?.ran === false ? t('dash.radar.council.degraded') : '—';
+});
 
 const tabs = computed(() => {
   const items = [
@@ -466,6 +472,8 @@ function posActionBadge(action: string): { label: string; class: string } {
         </span>
       </div>
 
+      <p v-if="!councilStatus?.ran && councilStatus?.reason" class="text-xs">{{ councilStatus.reason }}</p>
+      <p v-if="transcript?.budget_guard?.degraded" class="text-xs text-[var(--warn)]">{{ t('dash.radar.council.budget') }}</p>
       <!-- CIO 仲裁决议 -->
       <div v-if="arbitrator" class="pl-3.5 py-1" style="border-style: none none none solid; border-color: var(--accent); border-width: 1px">
         <div class="flex items-center justify-between mb-2">
@@ -479,13 +487,14 @@ function posActionBadge(action: string): { label: string; class: string } {
               {{ t('dash.radar.adopted', undefined, { role: seatLabel(transcript.adopted_role) }) }}
             </span>
           </div>
-          <ConfBadge :value="arbitrator.confidence" />
+          <span v-if="arbitrator.model_used" class="text-3xs font-mono">{{ arbitrator.model_used }}</span>
+          <ConfBadge v-if="arbitrator.confidence != null" :value="arbitrator.confidence" />
         </div>
         <p class="text-xs text-[var(--ink-1)] leading-body whitespace-pre-wrap">{{ arbitrator.reasoning || arbitrator.summary || '--' }}</p>
       </div>
 
       <!-- 各交易员提案列表 -->
-      <div class="pt-3 border-t border-[var(--line-1)] space-y-2">
+      <div v-if="advisorList.length" class="pt-3 border-t border-[var(--line-1)] space-y-2">
         <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)]">{{ t('dash.radar.seatsIndependent') }}</h4>
         <div class="divide-y divide-[var(--line-1)]">
           <div

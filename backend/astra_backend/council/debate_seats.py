@@ -372,16 +372,21 @@ def _execute_v3_veto_council_debate(
     """Quant-first V3 Council deliberation: seats audit & veto pre-built candidates without rewriting prices."""
     budget_usd = float(config.get("max_cycle_budget_usd") or 0.0)
     budget_tokens = int(config.get("max_cycle_tokens") or 0)
+
+    # Legacy editor saves can omit the flag on the built-in CIO.
+    def is_cio(rid: str, spec: dict) -> bool:
+        return bool(spec.get("is_arbitrator", rid.lower() in {"cio", "arbitrator"}))
+
     enabled_advisors = [
         (rid, spec)
         for rid, spec in (roles or {}).items()
-        if isinstance(spec, dict) and spec.get("enabled", True) and not spec.get("is_arbitrator")
+        if isinstance(spec, dict) and spec.get("enabled", True) and not is_cio(rid, spec)
     ]
     cio_pair = next(
         (
             (rid, spec)
             for rid, spec in (roles or {}).items()
-            if isinstance(spec, dict) and spec.get("is_arbitrator") and spec.get("enabled", True)
+            if isinstance(spec, dict) and is_cio(rid, spec) and spec.get("enabled", True)
         ),
         None,
     )

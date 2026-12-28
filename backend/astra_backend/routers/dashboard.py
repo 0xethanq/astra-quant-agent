@@ -12,7 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
-from astra_backend.config import env_str, load_notify_env
+from astra_backend.config import env_str
 from astra_backend.editions import get_edition
 from astra_backend.market_guard import bucket_candle_limit, enforce_public_market_guard
 from astra_backend.time_utils import business_day, get_business_timezone
@@ -85,52 +85,17 @@ def cache(resource: str, x_astra_admin_token: str | None = Header(default=None),
 @router.get("/api/v1/news/events")
 def news_events(
     limit: int = Query(default=12, ge=1, le=30),
-    window: str = Query(default="24h"),
-    topic: str | None = Query(default=None),
-    asset: str | None = Query(default=None),
+    window: Literal["24h", "7d"] = "24h",
+    topic: str = Query("", max_length=64),
+    asset: str = Query("", max_length=32),
+    event_id: str = Query("", pattern=r"^(news_[a-f0-9]{20})?$"),
+    revision: int | None = Query(None, ge=1, le=9223372036854775807),
 ) -> dict[str, Any]:
-    """Read-only endpoint returning structured NewsEventStore clusters and collector health."""
-    import sqlite3
-    from astra_backend.editions import active_venue
-    from astra_gateway.secrets import load_secrets
-    from scripts.news.events import CLUSTER_MS, FRESH_MS, NewsEventStore, now_ms
+    from astra_backend.dashboard_payload.news import public_news_events
 
-    win = "7d" if str(window).strip().lower() == "7d" else "24h"
-    lookback_ms = CLUSTER_MS if win == "7d" else FRESH_MS
-    clean_topic = str(topic or "").strip()
-    clean_asset = str(asset or "").strip().upper()
-    venue = active_venue()
-    _n_env = load_notify_env()
-    x_configured = bool(load_secrets().get("ASTRA_X_BEARER_TOKEN") or _n_env["x_bearer_token"])
-    wakeup_enabled = _n_env["news_event_wakeup"] == "1"
-
-    try:
-        store = NewsEventStore()
-        events = store.current(
-            as_of_ms=now_ms(),
-            assets={clean_asset} if clean_asset else None,
-            venue=venue,
-            lookback_ms=lookback_ms,
-            limit=30 if clean_topic else limit,
-        )
-        if clean_topic:
-            events = [row for row in events if row.get("topic") == clean_topic][:limit]
-        sources = store.source_health()
-        degraded = False
-    except (OSError, ValueError, TypeError, sqlite3.Error):
-        events = []
-        sources = []
-        degraded = True
-
-    return {
-        "events": events,
-        "sources": sources,
-        "window": win,
-        "edition": venue,
-        "wakeup_enabled": wakeup_enabled,
-        "x_stream_configured": x_configured,
-        "degraded": degraded,
-    }
+    if revision is not None and not event_id:
+        raise HTTPException(status_code=422, detail="revision requires event_id")
+    return public_news_events(limit, window, topic.strip(), asset.strip().upper(), event_id, revision)
 
 
 @router.get("/api/v1/public/ledger")

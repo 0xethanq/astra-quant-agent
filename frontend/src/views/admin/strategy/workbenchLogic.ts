@@ -156,8 +156,8 @@ export function replayWindow(version: unknown, timestamp: unknown, versions: Str
 
 export type ReplayNewsMode = 'off' | 'context' | 'compare';
 
-export function replayArmKey(arm: { version_id: string; news_events_enabled?: boolean }): string {
-  return `${arm.version_id}:${arm.news_events_enabled === true}`;
+export function replayArmKey(arm: { version_id: string; news_events_enabled?: boolean }, index = 0): string {
+  return `${arm.version_id}:${arm.news_events_enabled === true}:${index}`;
 }
 
 export interface ReplayArm {

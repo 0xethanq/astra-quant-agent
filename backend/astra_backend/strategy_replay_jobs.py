@@ -139,8 +139,7 @@ def _should_run_in_subprocess() -> bool:
 
 
 def start_replay_job(request: ReplayRequest) -> dict:
-    for version_id in request.version_ids:
-        get_version(version_id)
+    request.validate_news_versions([get_version(vid) for vid in request.version_ids])
     account = strategy_workbench.account_key()
     venue = get_edition().venue
     if not account or account.partition(":")[0] != venue:

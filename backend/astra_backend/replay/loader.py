@@ -40,6 +40,10 @@ class ReplayRequest(BaseModel):
     use_calibrated_costs: bool = True
     require_mark: bool = False
 
+    def validate_news_versions(self, versions: list[dict]) -> None:
+        if self.news_events != "off" and any(v.get("mode") != "llm_portfolio_v2" for v in versions):
+            raise ValueError("Archived news and news comparison require PortfolioPlanV2")
+
     @model_validator(mode="after")
     def validate_window(self):
         if not 1 <= (self.end - self.start).days <= 366:

@@ -31,10 +31,11 @@ const savingGlobals = ref(false);
 const savingRoleId = ref('');
 const applyingSuiteId = ref('');
 const testing = ref(false);
-const testOutput = ref('');
+const testOutput = ref<{ label: string; text: string }[]>([]);
 const exportOpen = ref(false);
 
 const councilState = computed(() => props.state?.council || {});
+const revision = computed(() => councilState.value.revision || councilState.value.updated_at);
 const availableSuites = computed<any[]>(() => councilState.value?.available_suites || []);
 
 const healthByRole = computed<Record<string, any>>(() => {
@@ -118,6 +119,7 @@ async function saveGlobals() {
     await api('/api/v1/admin/council/config', {
       method: 'PUT',
       body: JSON.stringify({
+        expected_revision: revision.value,
         enabled: councilEnabled.value,
         consensus_mode: consensusMode.value,
         timeout_seconds: Number(timeoutSeconds.value),
@@ -144,6 +146,7 @@ async function saveRole(roleId: string) {
     await api(`/api/v1/admin/control-plane/council/role/${encodeURIComponent(roleId)}`, {
       method: 'PATCH',
       body: JSON.stringify({
+        expected_revision: revision.value,
         enabled: Boolean(r.enabled),
         weight: Number(r.weight),
         model_id: String(r.model_id || ''),
@@ -166,14 +169,24 @@ async function saveRole(roleId: string) {
 async function runTestDebate() {
   if (testing.value) return;
   testing.value = true;
-  testOutput.value = '';
+  testOutput.value = [];
   try {
     const res = await api('/api/v1/admin/council/test', {
       method: 'POST',
       body: JSON.stringify({}),
     });
     if (res?.status === 'ok') {
-      testOutput.value = String(res?.brain_output || '');
+      const output = res.brain_output;
+      const transcript = res.transcript || output?.council_transcript;
+      const decision = typeof output === 'object' && output
+        ? { ...output, council_transcript: undefined } : output;
+      testOutput.value = [
+        { label: 'admin.strategy.councilTestOutputLabel', value: decision },
+        { label: 'admin.strategy.councilTestTranscript', value: transcript },
+        { label: 'admin.strategy.councilTestContext', value: res.market_context },
+      ].filter(row => row.value != null).map(({ label, value }) => ({
+        label, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2),
+      }));
       toast.ok(t('admin.strategy.councilTestDone'));
     } else {
       toast.err(t('admin.strategy.actionFailed', undefined, { msg: res?.error || 'error' }));
@@ -208,6 +221,11 @@ async function runTestDebate() {
           />
         </div>
 
+        <p v-if="typeof councilState.active_strategy_enabled === 'boolean'" class="card-sub">
+          {{ t('admin.strategy.councilActive') }} · {{ state?.strategy_workbench?.active_strategy?.name }}
+          · {{ t(councilState.active_strategy_enabled ? 'admin.strategy.enabledBadge' : 'admin.strategy.disabledBadge') }}
+        </p>
+        <p v-if="councilState.config_warning" role="alert">{{ councilState.config_warning }}</p>
         <div class="wb-setting-row">
           <div class="wb-setting-meta">
             <label for="st-consensus" class="wb-setting-title">{{ t('admin.strategy.councilConsensusMode') }}</label>
@@ -223,7 +241,7 @@ async function runTestDebate() {
               type="number"
               inputmode="numeric"
               min="30"
-              max="600"
+              max="420"
               step="10"
               class="field mono num st-num-sm"
               :aria-label="t('admin.strategy.councilTimeout')"
@@ -232,7 +250,7 @@ async function runTestDebate() {
             <button
               type="button"
               class="btn btn-primary btn-sm"
-              :disabled="!isSuperadmin || savingGlobals"
+              :disabled="!isSuperadmin || savingGlobals || !(timeoutSeconds >= 30 && timeoutSeconds <= 420)"
               @click="saveGlobals"
             >
               <Loader2 v-if="savingGlobals" :size="13" class="animate-spin shrink-0" />
@@ -313,10 +331,11 @@ async function runTestDebate() {
           </button>
         </div>
 
-        <div v-if="testOutput" class="st-test-output mono">
-          <div class="form-label">{{ t('admin.strategy.councilTestOutputLabel') }}</div>
-          <pre tabindex="0">{{ testOutput }}</pre>
-        </div>
+        <p class="card-sub">{{ t('admin.strategy.councilTestHint') }}</p>
+        <details v-for="row in testOutput" :key="row.label" class="st-test-output mono" :open="row.label === 'admin.strategy.councilTestOutputLabel'">
+          <summary class="form-label">{{ t(row.label) }}</summary>
+          <pre tabindex="0">{{ row.text }}</pre>
+        </details>
       </div>
     </section>
 
@@ -450,6 +469,7 @@ async function runTestDebate() {
 .st-test-output pre {
   margin: var(--ds-space-2) 0 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: 280px;
   overflow-y: auto;
 }

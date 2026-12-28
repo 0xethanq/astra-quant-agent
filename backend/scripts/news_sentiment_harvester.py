@@ -408,13 +408,16 @@ def fetch_and_analyze_news_sentiment():
     for ccy in target_coins:
         rubik_data = fetch_okx_rubik_sentiment(ccy) if _use_okx_rubik else None
         if rubik_data:
-            coin_sentiments[ccy] = rubik_data
+            coin_sentiments[ccy] = {**rubik_data, "ratio_status": "live"}
         elif ccy in existing_sentiments:
-            coin_sentiments[ccy] = existing_sentiments[ccy]
+            cached = existing_sentiments[ccy]
+            measured = _use_okx_rubik and cached.get("ratio_status") in {"live", "cached"}
+            coin_sentiments[ccy] = {**cached, "ratio_status": "cached" if measured else "missing"}
         else:
             coin_sentiments[ccy] = {
                 "ccy": ccy,
                 "label": "neutral",
+                "ratio_status": "missing",
                 "bullish_ratio": "50.0%",
                 "bearish_ratio": "50.0%",
                 "bullish_pct": "50.0%",
@@ -475,6 +478,9 @@ def fetch_and_analyze_news_sentiment():
             if parsed_news else
             "金十数据/宏观快讯拉取失败，显示缺失而非中性"
         )
+
+    if not _use_okx_rubik:
+        source_reason = source_reason.replace(" + OKX Rubik L/S Ratio", "").replace(" + OKX Rubik 账户多空比", "")
 
     payload = {
         "timestamp": now_str,

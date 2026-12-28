@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import html
 import json
+import math
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -381,7 +382,9 @@ def fetch_okx_rubik_sentiment_impl(ccy: str, *, urllib_request: Any) -> dict[str
                 data = json.loads(resp.read().decode("utf-8"))
             rows = data.get("data") or []
             if rows and len(rows[0]) >= 2:
-                ratio = float(rows[0][1] or 1.0)
+                ratio = float(rows[0][1])
+                if not math.isfinite(ratio) or ratio < 0:
+                    raise ValueError("Invalid account ratio")
                 bull_pct = round((ratio / (ratio + 1.0)) * 100, 1)
                 bear_pct = round((1.0 / (ratio + 1.0)) * 100, 1)
                 label = "bullish" if ratio >= 1.25 else ("bearish" if ratio <= 0.82 else "neutral")
@@ -393,6 +396,7 @@ def fetch_okx_rubik_sentiment_impl(ccy: str, *, urllib_request: Any) -> dict[str
                     "bearish_ratio": f"{bear_pct:.1f}%",
                     "bullish_pct": f"{bull_pct:.1f}%",
                     "bearish_pct": f"{bear_pct:.1f}%",
+                    "ratio_sample_ms": int(rows[0][0]),
                     "long_short_ratio": f"{ratio:.2f}",
                     "bull_cnt": int(bull_pct),
                     "bear_cnt": int(bear_pct),

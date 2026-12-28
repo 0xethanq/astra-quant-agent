@@ -301,13 +301,6 @@ def _run_version(
                 playbook_policy=playbook_policy,
                 cost_bps_by_symbol=cost_bps_by_symbol,
             )
-            events = news_store.current(
-                as_of_ms=as_of, assets=assets_for_instruments(packages), venue=news_event_venue,
-            ) if news_store is not None else []
-            if events:
-                decisions["news_context_windows"] += 1
-                trace_row["news_event_refs"] = [event["evidence_ref"] for event in events]
-
             veto_mode = str(version.get("veto_mode") or "llm").strip().lower()
             has_thesis_close = any(
                 r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
@@ -332,8 +325,6 @@ def _run_version(
                     str(as_of),
                     custom_instruction=extract_v3_custom_instruction(version),
                 )
-                if events:
-                    v_usr = f"{v_usr}\n\n[Breaking News Context]: {json.dumps(events, ensure_ascii=False)[:1200]}"
                 raw_v = decide(v_sys, v_usr, schema_ver=mode)
                 sanitized = parse_v3_veto_response(
                     raw_v if isinstance(raw_v, dict) else {},

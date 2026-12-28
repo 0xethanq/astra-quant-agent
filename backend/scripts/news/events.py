@@ -260,29 +260,41 @@ class NewsEventStore:
 
     def current(self, *, as_of_ms: int, assets: set[str] | None = None, venue: str = "",
                 lookback_ms: int = FRESH_MS, limit: int = 6, account: str = "",
-                event_id: str = "", pinned: tuple[int, ...] = ()) -> list[dict]:
+                event_id: str = "", pinned: tuple[int, ...] = (), revision: int | None = None, topic: str = "") -> list[dict]:
         if not self.path.is_file():
             return []
         with closing(self._connect()) as conn:
             conn.execute("BEGIN")
-            revisions = conn.execute(
-                """
-                SELECT revision.*, evidence.payload
-                FROM news_revisions revision JOIN news_evidence evidence USING(source_id)
-                JOIN (SELECT MAX(id) AS id FROM news_revisions
-                      WHERE seen_ms BETWEEN ? AND ? GROUP BY event_id) latest USING(id)
-                WHERE (?='' OR revision.event_id=?)
-                AND NOT EXISTS (SELECT 1 FROM news_reviewed reviewed
-                                WHERE reviewed.account=? AND reviewed.revision=revision.id)
-                ORDER BY revision.seen_ms DESC, revision.id DESC
-                """,
-                (as_of_ms - lookback_ms, as_of_ms, event_id, event_id, account),
-            ).fetchall()
+            if revision is not None:
+                revisions = conn.execute(
+                    """
+                    SELECT r.id, r.event_id, r.source_id, r.seen_ms, r.reason, e.payload
+                    FROM news_revisions r JOIN news_evidence e USING(source_id)
+                    WHERE r.id=? AND r.event_id=? AND r.seen_ms<=?
+                    """,
+                    (revision, event_id, as_of_ms),
+                ).fetchall()
+            else:
+                revisions = conn.execute(
+                    """
+                    SELECT revision.id, revision.event_id, revision.source_id, revision.seen_ms, revision.reason, evidence.payload
+                    FROM news_revisions revision JOIN news_evidence evidence USING(source_id)
+                    JOIN (SELECT MAX(id) AS id FROM news_revisions
+                          WHERE seen_ms BETWEEN ? AND ? AND (?='' OR event_id=?)
+                          GROUP BY event_id) latest USING(id)
+                    WHERE NOT EXISTS (SELECT 1 FROM news_reviewed reviewed
+                                      WHERE reviewed.account=? AND reviewed.revision=revision.id)
+                    ORDER BY revision.seen_ms DESC, revision.id DESC
+                    """,
+                    (as_of_ms - lookback_ms, as_of_ms, event_id, event_id, account),
+                ).fetchall()
             pins = set(pinned)
             ordered = sorted(revisions, key=lambda row: row["id"] not in pins) if pins else revisions
             events = []
             for rev in ordered:
                 newest = json.loads(rev["payload"])
+                if topic and newest["topic"] != topic:
+                    continue
                 market_wide = newest["topic"] in ("crypto_cryptography", "old_btc_wallet", "stablecoin", "macro")
                 if (venue and newest["venue"] and venue != newest["venue"]) or (
                     not market_wide and assets is not None and newest["assets"] and not (assets & set(newest["assets"]))

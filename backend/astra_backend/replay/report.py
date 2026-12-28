@@ -69,10 +69,7 @@ def run_strategy_replay(
     root_dir = replay_attr("ROOT", ROOT)
 
     versions = [fn_get_version(key) for key in request.version_ids]
-    if request.news_events != "off" and any(
-        v["mode"] not in {"llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure"} for v in versions
-    ):
-        raise ValueError("News replay requires PortfolioPlanV2 or V3")
+    request.validate_news_versions(versions)
     if request.news_events == "compare":
         versions = versions * 2
     start, end = _ms(request.start), _ms(request.end)

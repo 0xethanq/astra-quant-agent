@@ -258,6 +258,19 @@ def test_v3_dispatch_zero_token_idle_and_quant_pure_and_council_veto(monkeypatch
     assert out["veto_reviews"]["SOL-USDT-SWAP"]["verdict"] == "REDUCE"
 
 
+def test_legacy_cio_without_flag_retains_model_and_never_joins_advisors():
+    roles = {"cio": {"model_id": "bound-chief", "enabled": True}}
+    with patch("astra_backend.llm_manager.execute_llm_request", return_value=("{}", "", {}, 10)) as call:
+        _, transcript = execute_council_debate(
+            lambda: {"roles": roles}, lambda seat: {"model": seat.get("model_id")},
+            MagicMock(side_effect=AssertionError("CIO cannot also advise")), MagicMock(),
+            "CANDIDATES", "SYS", timeout=60, v3_veto_mode=True,
+        )
+    assert call.call_count == 1
+    assert call.call_args.kwargs["model"] == "bound-chief"
+    assert transcript["advisors"] == {}
+
+
 def test_v3_replay_shadow_parity_and_execution_guards(monkeypatch, tmp_path):
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     from scripts import instrument_pool, prompt_library
