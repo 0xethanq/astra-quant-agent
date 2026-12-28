@@ -288,6 +288,36 @@ class AgentToolsReadVerifyTests(_AgentSandboxCase):
 
 
 class AgentWriteProposalsAndApprovalTests(_AgentSandboxCase):
+    def test_readback_pause_rollback_and_baseline_conflicts(self) -> None:
+        from astra_backend.agent import change_control
+        from astra_backend import settings_store, trading_settings
+
+        store = agent_store.AgentStore()
+        sid = store.create_session("operator")["id"]
+        with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "limit", "ASTRA_TRADING_PAUSED": "0"}):
+            item = agent_tools_write.build_proposal_item("propose_entry_pause", {"paused": True})
+            pid = store.create_proposal(sid, "pause", [item])["id"]
+            with self.assertRaises(ValueError):
+                agent_proposals.apply_proposal(store, pid, "operator")
+            result = agent_proposals.apply_proposal(store, pid, "operator", confirmations={item["id"]: "PAUSE ENTRIES"})
+            self.assertTrue(result["ok"], result["results"])
+            self.assertEqual(trading_settings.read(settings_store.trading_settings_path())[change_control.PAUSE], "1")
+            self.assertTrue(refresh_settings().trading_paused)
+            with self.assertRaises(change_control.Conflict):
+                agent_proposals.rollback_proposal(store, pid, "operator")
+
+            item = agent_tools_write.build_proposal_item("propose_order_mode_update", {"order_mode": "smart"})
+            pid = store.create_proposal(sid, "mode", [item])["id"]
+            settings_store.update_env({change_control.ORDER: "market"})
+            with self.assertRaises(change_control.Conflict):
+                agent_proposals.apply_proposal(store, pid, "operator")
+            settings_store.update_env({change_control.ORDER: "limit"})
+            self.assertTrue(agent_proposals.apply_proposal(store, pid, "operator")["ok"])
+            settings_store.update_env({change_control.ORDER: "market"})
+            with self.assertRaises(change_control.Conflict):
+                agent_proposals.rollback_proposal(store, pid, "operator")
+            self.assertEqual(trading_settings.read(settings_store.trading_settings_path())[change_control.ORDER], "market")
+
     def test_redlines_and_proposal_item_generation(self) -> None:
         names = {t["name"] for t in agent_tools_write.WRITE_TOOL_SCHEMAS}
         self.assertTrue(all(n.startswith("propose_") for n in names))
@@ -585,6 +615,15 @@ class AgentRouterApiTests(_AgentSandboxCase):
         sess_res = self.client.post("/api/v1/admin/agent/sessions", headers=su_hdrs, json={"title": "API测试"})
         self.assertEqual(sess_res.status_code, 200, sess_res.text)
         sid = sess_res.json()["session"]["id"]
+        chat_path = f"/api/v1/admin/agent/sessions/{sid}/chat"
+        for invalid in ({"mode": "shell"}, {"token_budget": 0}, {"token_budget": "32000"}, {"user_id": "admin"}):
+            self.assertEqual(self.client.post(chat_path, headers=su_hdrs, json={"message": "test", **invalid}).status_code, 422)
+        personal = self.client.post("/api/v1/admin/agent/sessions", headers=op_hdrs, json={"title": "personal"}).json()["session"]
+        for headers in (op_hdrs, su_hdrs):
+            denied = self.client.post(f"/api/v1/admin/agent/sessions/{personal['id']}/chat", headers=headers,
+                                      json={"message": "read source", "mode": "develop"})
+            self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.client.get(f"/api/v1/admin/agent/sessions/{sid}", headers=op_hdrs).status_code, 403)
 
         self.assertEqual(self.client.get("/api/v1/admin/agent/sessions/bad!id", headers=su_hdrs).status_code, 400)
         self.assertEqual(self.client.get("/api/v1/admin/agent/sessions/sess_missing1234", headers=su_hdrs).status_code, 404)
@@ -601,6 +640,15 @@ class AgentRouterApiTests(_AgentSandboxCase):
             )
             self.assertEqual(chat_res.status_code, 200)
             self.assertIn('"type": "done"', chat_res.text)
+
+        # An expired approval returns a conflict before any trading state can change.
+        paused = refresh_settings().trading_paused
+        expired = agent_tools_write.build_proposal_item("propose_entry_pause", {"paused": not paused})
+        expired["approval"]["expires"] = 1
+        stale = agent_router._STORE.create_proposal(sid, title="expired", items=[expired], actor="admin")
+        response = self.client.post(f"/api/v1/admin/agent/proposals/{stale['id']}/apply", headers=su_hdrs, json={})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(refresh_settings().trading_paused, paused)
 
         # Create proposal directly in shared router store and test apply/reject RBAC
         cur_lev = float(risk_config.current_values().get("ASTRA_MAX_LEVERAGE", 5.0))

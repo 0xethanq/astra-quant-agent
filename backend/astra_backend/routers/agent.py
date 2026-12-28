@@ -9,6 +9,7 @@ from typing import Any, AsyncIterator
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
+from astra_backend.agent.change_control import Conflict
 from astra_backend.agent.engine import run_agent_chat
 from astra_backend.agent.proposal_edit import precheck_proposal_overrides
 from astra_backend.agent.proposals import apply_proposal, reject_proposal, rollback_proposal
@@ -164,6 +165,7 @@ def get_agent_session_detail(
     return {
         "session": session,
         "messages": _STORE.list_messages(session_id),
+        "steps": _STORE.recent_steps(session_id),
         "proposals": _STORE.list_proposals(session_id),
         "active_run": active_run.public_meta() if active_run else None,
     }
@@ -207,8 +209,11 @@ async def delete_agent_session(
         raise http_error(404, "agent.session_not_found", locale=loc)
     _assert_session_access(existing, actor)
     await get_run_manager().cancel_run(session_id)
-    if not _STORE.delete_session(session_id):
-        raise http_error(404, "agent.session_not_found", locale=loc)
+    try:
+        if not _STORE.delete_session(session_id):
+            raise http_error(404, "agent.session_not_found", locale=loc)
+    except AppliedProposalConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"deleted": True, "session_id": session_id}
 
 
@@ -275,6 +280,7 @@ def truncate_agent_session_messages(
         "ok": True,
         **res,
         "messages": _STORE.list_messages(session_id),
+        "steps": _STORE.recent_steps(session_id),
         "proposals": _STORE.list_proposals(session_id),
     }
 
@@ -396,6 +402,8 @@ async def stream_agent_chat(
 
     is_superadmin = str(actor.get("role") or "") == "superadmin"
     username = str(actor.get("username") or "admin")
+    if payload.mode == "develop" and (not is_superadmin or _session.get("actor") != username):
+        raise HTTPException(status_code=403, detail="Development requires your own superadmin session")
     manager = get_run_manager()
 
     existing_active = manager.get_active_run(session_id)
@@ -411,6 +419,10 @@ async def stream_agent_chat(
         "is_superadmin": is_superadmin,
         "model_override": payload.model_id,
     }
+    if payload.mode != "manage":
+        chat_kwargs["mode"] = payload.mode
+    if payload.token_budget != 32000:
+        chat_kwargs["token_budget"] = payload.token_budget
     if payload.reasoning_effort is not None:
         chat_kwargs["effort_override"] = payload.reasoning_effort
 
@@ -464,6 +476,8 @@ def apply_agent_proposal(
             confirmations=payload.confirmations,
             item_overrides=payload.item_overrides,
         )
+    except Conflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -512,6 +526,8 @@ def rollback_agent_proposal(
             proposal_id=proposal_id,
             actor=str(actor.get("username") or "admin"),
         )
+    except Conflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

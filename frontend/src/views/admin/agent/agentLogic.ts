@@ -86,6 +86,7 @@ export interface AgentProposal {
   items: AgentProposalItem[];
   applied_result?: {
     results?: AgentProposalApplyResultItem[];
+    needs_reconciliation?: boolean;
     applied_count?: number;
     failed_count?: number;
     rejected_reason?: string;
@@ -198,6 +199,9 @@ export interface AgentPreferenceItem {
 }
 
 export interface AgentModelMeta {
+  mode?: string;
+  budget_used?: number;
+  token_budget?: number;
   model?: string;
   reasoning_effort?: string;
   duration_ms?: number;

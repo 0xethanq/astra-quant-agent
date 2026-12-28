@@ -4,6 +4,10 @@
 
 | 模块 | 职责 |
 |---|---|
+| `capabilities.py` | 任务模式、按需工具与调用预算 |
+| `change_control.py` | 变更基线、回读和按字段恢复 |
+| `project.py` | 版本化源码索引和补丁草稿 |
+| `diagnostics.py` | 退出证据、运维与备份健康检查 |
 | `config.py` | Agent 专属模型、回退模型与推理配置读写（默认 `auto` 跟随交易主脑） |
 | `store.py` | SQLite WAL 多会话（置顶/摘要）、消息（富卡片/追问/元信息）、提案与团队偏好持久化 |
 | `run_manager.py` | 服务端独立后台 Run 管理、多会话并发、事件缓冲与断线重连 |
@@ -11,7 +15,7 @@
 | `memory_tools.py` | 团队共享运维偏好记忆工具（增/查/删，支持一键撤销） |
 | `llm_stream.py` | 三协议 SSE 流式与 Tool Calling（瞬断重试、15s 心跳配合与回退模型切换） |
 | `tools_read.py` | 全只读诊断与策略透视工具 + 指挥台实时状态摘要聚合 |
-| `tools_trace.py` | 决策周期与平仓交易全链路 Trace 归因、版本 Diff、回测归因与 Shadow 前向对比启动工具 |
+| `tools_trace.py` | 决策周期与平仓交易全链路 Trace 归因、版本 Diff、回测归因工具 |
 | `tools_verify.py` | 改动前验证演练工具（实景快照决策预演 + 历史 K 线风控回测对比） |
 | `tools_write.py` | 写操作提案构造与强校验（不直接落盘，统一产出结构化 Diff 提案条目） |
 | `proposal_edit.py` | 提案应用前参数微调校验与后端风控预检重算 |

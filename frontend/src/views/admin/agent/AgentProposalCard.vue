@@ -116,11 +116,14 @@ function schedulePrecheck() {
   }, 350);
 }
 
-const isPending = computed(() => props.proposal.status === 'pending');
+const needsReview = computed(() => !!props.proposal.applied_result?.needs_reconciliation);
+const isPending = computed(() => props.proposal.status === 'pending' && !needsReview.value);
 const isRolledBack = computed(() => !!(props.proposal.rolled_back || props.proposal.applied_result?.rolled_back));
 const changesRuntime = computed(() => {
   const results = props.proposal.applied_result?.results || [];
   const applied = new Set(results.filter((row) => row.ok).map((row) => row.item_id));
+  if (props.proposal.items.some((item) => applied.has(item.id)
+    && ['entry_pause', 'instrument', 'shared_signal', 'ops_action'].includes(item.domain))) return false;
   return props.proposal.items.some((item) =>
     (!results.length || applied.has(item.id)) && (item.domain !== 'strategy' || item.action !== 'create_version'));
 });
@@ -133,6 +136,8 @@ const canRollback = computed(() =>
 );
 
 const statusLabel = computed(() => {
+  if (needsReview.value) return t('admin.agent.reviewPending');
+  if (props.proposal.status === 'failed') return t('admin.agent.stepFailed');
   if (isRolledBack.value) return t('admin.agent.proposalRolledBackBadge');
   const s = props.proposal.status;
   if (s === 'applied') return t('admin.agent.proposalStatusApplied');

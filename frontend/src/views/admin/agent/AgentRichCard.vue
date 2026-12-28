@@ -9,6 +9,15 @@ const props = defineProps<{
 
 const { t } = useI18n();
 
+function downloadTask() {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(props.card, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'astra-source-task.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function fmtNum(v: any, digits = 2): string {
   const n = Number(v);
   if (v === null || v === undefined || !Number.isFinite(n)) return '—';
@@ -17,8 +26,49 @@ function fmtNum(v: any, digits = 2): string {
 </script>
 
 <template>
+  <section v-if="props.card.kind === 'source_patch'" class="rc-card">
+    <header class="rc-head">
+      <strong>{{ t('admin.agent.draftPatch') }}</strong>
+      <code>{{ String(props.card.revision).slice(0, 10) }}</code>
+    </header>
+    <p>{{ props.card.summary }}</p>
+    <div v-for="path in Object.keys(props.card.files || {})" :key="path" class="mono text-xs break-all">{{ path }}</div>
+    <details class="my-2">
+      <summary class="cursor-pointer">{{ t('admin.agent.reviewDiff') }}</summary>
+      <pre tabindex="0" class="max-h-72 overflow-auto text-xs">{{ props.card.patch }}</pre>
+    </details>
+    <button type="button" class="btn btn-sm btn-primary" @click="downloadTask">{{ t('admin.agent.downloadTask') }}</button>
+  </section>
+  <section v-else-if="props.card.kind === 'source_evidence'" class="rc-card">
+    <header class="rc-head">{{ t('admin.agent.references') }} · {{ String(props.card.revision).slice(0, 10) }}</header>
+    <div v-for="ref in props.card.paths" :key="ref" class="mono text-xs break-all">{{ ref }}</div>
+  </section>
+  <section v-else-if="props.card.kind === 'exit_losses'" class="rc-card">
+    <header class="rc-head">
+      <strong>{{ t('admin.agent.exitEvidence') }}</strong>
+      <span class="badge mono">{{ props.card.edition }} · {{ props.card.environment }}</span>
+    </header>
+    <div class="text-xs my-2">
+      {{ t('admin.agent.sampled') }} {{ props.card.sampled }} ·
+      {{ t('admin.agent.reversed') }} {{ props.card.counts?.favorable_then_loss ?? 0 }} ·
+      {{ t('admin.agent.missingPeak') }} {{ props.card.counts?.missing_peak ?? 0 }}
+    </div>
+    <details v-for="entry in props.card.cases" :key="entry.market + entry.position_uid">
+      <summary class="cursor-pointer mono text-xs py-1">
+        {{ entry.market }} · {{ entry.net_pnl }} USDT · {{ t('admin.agent.peak') }} {{ entry.peak_r ?? '—' }} R
+      </summary>
+      <div class="text-xs break-all">
+        {{ entry.position_uid }} · {{ t('admin.agent.idleTime') }} {{ entry.idle_s ?? '—' }} s
+        {{ entry.exit_causes.join(' · ') }}
+      </div>
+    </details>
+    <p class="text-xs mt-2">{{ t('admin.agent.evidenceNote') }}</p>
+    <p v-if="props.card.excluded_unverified_account_rows" class="text-xs">
+      {{ t('admin.agent.untagged') }} {{ props.card.excluded_unverified_account_rows }}
+    </p>
+  </section>
   <!-- 1. Account & Live Positions -->
-  <section v-if="props.card.kind === 'account_positions'" class="rc-card">
+  <section v-else-if="props.card.kind === 'account_positions'" class="rc-card">
     <header class="rc-head">
       <span class="rc-title"><Wallet :size="14" />{{ t('admin.agent.cardAccountTitle') }}</span>
       <span v-if="props.card.environment" class="badge mono">{{ String(props.card.environment).toUpperCase() }}</span>

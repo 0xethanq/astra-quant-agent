@@ -48,7 +48,24 @@ def _item_id() -> str:
     return f"item_{uuid.uuid4().hex[:10]}"
 
 
+from .change_control import bind, pause_proposal
+
+WRITE_TOOL_SCHEMAS = [
+    *WRITE_TOOL_SCHEMAS,
+    {
+        "name": "propose_entry_pause",
+        "description": "暂停或恢复本站新开仓，需单独确认。保持已有仓位保护。",
+        "parameters": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["paused"],
+            "properties": {"paused": {"type": "boolean"}, "reason": {"type": "string"}},
+        },
+    },
+]
+
 _WRITE_BUILDERS = {
+    "propose_entry_pause": pause_proposal,
     "propose_strategy_version": _propose_strategy_version,
     "propose_llm_strategy_version": _propose_llm_strategy_version,
     "propose_strategy_activation": _propose_strategy_activation,
@@ -81,4 +98,4 @@ def build_proposal_item(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     builder = _WRITE_BUILDERS.get(name)
     if not builder:
         raise ValueError(f"未知提案构造工具：{name}")
-    return builder(args or {})
+    return bind(builder(args or {}))

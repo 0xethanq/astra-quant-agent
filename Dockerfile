@@ -69,6 +69,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # 从 Stage 1 复制已编译好的静态资源（FastAPI 会自动在 frontend/dist 挂载）
 COPY --from=frontend-builder /build/dist /app/frontend/dist
+COPY --from=frontend-builder /build/src /app/frontend/src
 
 # 复制应用代码
 COPY backend/astra_backend/ /app/backend/astra_backend/
@@ -77,6 +78,7 @@ COPY backend/scripts/ /app/backend/scripts/
 COPY backend/deploy/docker-entrypoint.sh /app/backend/deploy/
 COPY backend/docs/ /app/backend/docs/
 COPY backend/env.example /app/backend/env.example
+RUN python3 /app/backend/astra_backend/agent/project.py
 COPY backend/data/prompt_library.json /app/backend/data/prompt_library.json
 # Mirror the shipped prompt baseline outside the bind-mounted /app/backend/data
 # volume so deploying a new image is never shadowed by a stale host file.

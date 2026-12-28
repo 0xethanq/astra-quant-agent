@@ -85,6 +85,16 @@ function writeStoredBool(key: string, value: boolean): void {
 const { t } = useI18n();
 const { activeTz } = useTimezone();
 const auth = useAuthStore();
+const agentMode = ref<'analysis' | 'manage' | 'develop'>(auth.isSuperadmin ? 'manage' : 'analysis');
+const tokenBudget = ref(32000);
+const modeOptions = computed(() => [
+  { id: 'analysis' as const, label: t('admin.agent.analyze') },
+  ...(auth.isSuperadmin ? [
+    { id: 'manage' as const, label: t('admin.agent.manage') },
+    { id: 'develop' as const, label: t('admin.agent.develop') },
+  ] : []),
+]);
+const uncertainSteps = ref<string[]>([]);
 const route = useRoute();
 const router = useRouter();
 const toast = useToast();
@@ -535,6 +545,10 @@ async function openSession(sessionId: string) {
     showSessionsPanel.value = false;
   }
   const detail = await get(`/api/v1/admin/agent/sessions/${encodeURIComponent(sessionId)}`);
+  if (activeSessionId.value !== sessionId) return;
+  uncertainSteps.value = detail?.active_run ? [] : (detail?.steps || [])
+    .filter((step: { state: string }) => step.state === 'running')
+    .map((step: { operation: string }) => step.operation);
   messages.value = Array.isArray(detail?.messages) ? detail.messages : [];
   proposals.value = Array.isArray(detail?.proposals) ? detail.proposals : [];
   scrollToBottom(true);
@@ -552,6 +566,7 @@ async function createSession() {
   if (sess?.id) {
     sessions.value = [sess, ...sessions.value.filter((x) => x.id !== sess.id)];
     activeSessionId.value = sess.id;
+    uncertainSteps.value = [];
     messages.value = [];
     proposals.value = [];
     userScrolledUp.value = false;
@@ -821,6 +836,8 @@ async function sendMessage(overrideText?: string) {
       `/api/v1/admin/agent/sessions/${encodeURIComponent(sid)}/chat`,
       {
         message: text,
+        mode: auth.isSuperadmin ? agentMode.value : 'analysis',
+        token_budget: tokenBudget.value,
         model_id: selectedModelId.value,
         reasoning_effort: selectedEffort.value,
       },
@@ -1243,6 +1260,10 @@ onBeforeUnmount(() => {
                   {{ t('admin.agent.stoppedBadge') }}
                 </span>
                 <span v-if="msg.created_at" class="ag-msg-time mono num">{{ fmtDateTime(msg.created_at, activeTz) }}</span>
+                <span v-if="msg.model_meta?.mode" class="badge mono">{{ modeOptions.find(opt => opt.id === msg.model_meta?.mode)?.label }}</span>
+                <span v-if="msg.model_meta?.budget_used" class="ag-msg-time mono num" :title="t('admin.agent.budgetHint')">
+                  ≈ {{ msg.model_meta.budget_used }} / {{ msg.model_meta.token_budget }}
+                </span>
                 <span v-if="msg.model_meta?.duration_ms" class="ag-msg-time mono num">{{ Math.round(msg.model_meta.duration_ms / 100) / 10 }}s</span>
                 <span v-if="formatUsageSummary(msg.usage)" class="ag-msg-time mono num">{{ formatUsageSummary(msg.usage) }}</span>
               </header>
@@ -1468,6 +1489,23 @@ onBeforeUnmount(() => {
               <p class="ag-staged-hint">{{ t('admin.agent.stagedContextHint') }}</p>
             </div>
 
+            <div v-if="uncertainSteps.length" role="alert" class="text-xs text-[var(--warn)]">
+              {{ t('admin.agent.uncertainSteps') }} · {{ uncertainSteps.join(', ') }}
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
+              <div role="group" class="flex gap-1" :aria-label="t('admin.agent.modeLabel')">
+                <button v-for="opt in modeOptions" :key="opt.id" type="button"
+                  class="btn btn-sm" :class="agentMode === opt.id ? 'btn-primary' : 'btn-quiet'"
+                  :aria-pressed="agentMode === opt.id" :disabled="streaming" @click="agentMode = opt.id">
+                  {{ opt.label }}
+                </button>
+              </div>
+              <select v-model.number="tokenBudget" class="field text-xs !w-auto" :disabled="streaming"
+                :title="t('admin.agent.budgetHint')" :aria-label="t('admin.agent.budget')">
+                <option v-for="n in [8000, 16000, 32000, 64000, 120000]" :key="n" :value="n">{{ n/1000 }}k tokens</option>
+              </select>
+            </div>
+            <p v-if="agentMode === 'develop'" class="text-xs pb-2">{{ t('admin.agent.developerHint') }}</p>
             <textarea
               ref="composerInputRef"
               v-model="draft"

@@ -525,6 +525,8 @@ class AgentSessionForkRequest(StrictRequestModel):
 
 
 class AgentChatRequest(StrictRequestModel):
+    mode: str = Field(default="manage", pattern=r"^(analysis|manage|develop)$")
+    token_budget: int = Field(default=32000, ge=2000, le=120000, strict=True)
     message: str = Field(min_length=1, max_length=8000)
     model_id: str | None = Field(default=None, max_length=120)
     reasoning_effort: str | None = Field(default=None, pattern=r"^(none|minimal|low|medium|high)$")

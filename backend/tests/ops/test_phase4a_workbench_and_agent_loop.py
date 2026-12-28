@@ -570,7 +570,6 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
     monkeypatch.setattr(policy_archive, "ARCHIVE_DIR", tmp_path / "policy_archives")
     _mock_llm_env(monkeypatch, profile_override="base")
     monkeypatch.setattr(wb, "account_key", lambda: "okx:demo:loop")
-    monkeypatch.setattr(tools_trace, "account_key", lambda: "okx:demo:loop")
     monkeypatch.setattr(tools_write, "account_key", lambda: "okx:demo:loop")
 
     seeded = _seed_trace_db(tmp_path, account="okx:demo:loop", version_id="ver_v1")
@@ -587,6 +586,13 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
     assert attr_agg["by_symbol"]["BTC-USDT-SWAP"]["wins"] == 1
     attr_pos = tools_read.execute_read_tool("trace_trade_attribution", {"position_uid": seeded["position_uid"]})
     assert attr_pos["ok"] is True and attr_pos["position"]["close_reason"] == "AI_TAKE_PROFIT"
+
+    with monkeypatch.context() as other:
+        other.setattr(wb, "account_key", lambda: "okx:live:other")
+        assert tools_read.execute_read_tool("trace_cycle_decision", {})["count"] == 0
+        assert not tools_read.execute_read_tool("trace_cycle_decision", {"cycle_id": seeded["cycle_id"]})["ok"]
+        assert not tools_read.execute_read_tool("trace_trade_attribution", {"position_uid": seeded["position_uid"]})["ok"]
+        assert tools_read.execute_read_tool("trace_trade_attribution", {})["total_closed"] == 0
 
     # 2. Version comparison & replay attribution tools
     v1 = wb.save_version(wb.freeze_draft(wb.StrategyDraft(
@@ -621,9 +627,8 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
     assert summary["strategy_workbench"]["version_count"] == 2
     assert inspector["workbench"]["version_count"] == 2
 
-    # 4. Superadmin-only shadow start tool + engine RBAC isolation
-    sh_res = tools_trace.execute_shadow_start_tool("start_shadow_comparison", {"candidate_version_id": v2["id"]}, actor="super")
-    assert sh_res["ok"] is True and sh_res["shadow"]["candidate_version_id"] == v2["id"]
+    # The console no longer starts shadow sessions, even for superadmins.
+    assert not hasattr(tools_trace, "execute_shadow_start_tool")
 
     seen_non_admin_tools: List[str] = []
 
@@ -644,7 +649,9 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
 
     events = asyncio.run(_run_non_admin())
     assert events[-1]["type"] == "done"
-    assert len(seen_non_admin_tools) == len(tools_read.READ_TOOL_SCHEMAS) + len(tools_verify.VERIFY_TOOL_SCHEMAS)
+    assert {"get_system_overview", "load_capability"} <= set(seen_non_admin_tools)
+    assert len(seen_non_admin_tools) < len(tools_read.READ_TOOL_SCHEMAS)
+    assert "dry_run_decision_preview" not in seen_non_admin_tools
     assert "start_shadow_comparison" not in seen_non_admin_tools
     assert not any(name.startswith("propose_") for name in seen_non_admin_tools)
 
@@ -655,7 +662,6 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
             "active_version": wb.list_versions(wb.account_key()).get("active_version"),
         },
     })
-    monkeypatch.setattr("astra_backend.policy_snapshot.archive_current_policy", lambda *_a, **_kw: {"policy_hash": ""})
     prop_item_v3 = tools_write.build_proposal_item("propose_llm_strategy_version", {
         "name": "V3 Agent Candidate",
         "mode": "llm_portfolio_v2",
