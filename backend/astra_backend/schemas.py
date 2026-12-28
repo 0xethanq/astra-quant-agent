@@ -253,8 +253,10 @@ class PromptOverrideRequest(StrictRequestModel):
 
 
 class PromptLibraryUpdate(StrictRequestModel):
-    # 出厂预设为 allpattern_swing / allpattern_swing_en；保留 stable/aggressive 以兼容旧客户端请求
-    active_style: str = Field(pattern=r"^(allpattern_swing|allpattern_swing_en|stable|aggressive|custom)$")
+    # 出厂预设为 allpattern_swing / high_risk_momentum（含英文版）；保留 stable/aggressive 以兼容旧客户端请求
+    active_style: str = Field(
+        pattern=r"^(allpattern_swing|allpattern_swing_en|high_risk_momentum|high_risk_momentum_en|stable|aggressive|custom)$"
+    )
     trading_system: str = Field(default="", max_length=12000)
     trading_user: str = Field(default="", max_length=12000)
     evolution_system: str = Field(default="", max_length=12000)

@@ -28,6 +28,13 @@ const previewError = ref('');
 const previewing = ref(false);
 const saving = ref(false);
 const applyingSuiteId = ref('');
+const pendingSuiteConfirm = ref<{
+  id: string;
+  name: string;
+  phrase: string;
+  items: Array<{ key: string; label: string; value: number; threshold: number }>;
+} | null>(null);
+const suiteConfirmPhrase = ref('');
 const switchingOrderMode = ref(false);
 const togglingScaleOut = ref(false);
 const lastSnapshotHash = ref('');
@@ -75,6 +82,33 @@ const isPhraseInvalid = computed(() => {
   if (!v || !requiresHighRiskPhrase.value) return false;
   return v.toUpperCase() !== expectedPhrase.value.toUpperCase();
 });
+
+const isSuitePhraseInvalid = computed(() => {
+  const pending = pendingSuiteConfirm.value;
+  const v = suiteConfirmPhrase.value.trim();
+  if (!pending || !v) return false;
+  return v.toUpperCase() !== pending.phrase.toUpperCase();
+});
+
+const canConfirmSuite = computed(() => {
+  const pending = pendingSuiteConfirm.value;
+  if (!pending || !props.isSuperadmin || Boolean(applyingSuiteId.value)) return false;
+  return suiteConfirmPhrase.value.trim().toUpperCase() === pending.phrase.toUpperCase();
+});
+
+function suiteIsHighRisk(suite: any): boolean {
+  const vals = suite?.values || {};
+  const params = schema.value?.params || [];
+  return params.some((p: any) => {
+    const threshold = p?.high_risk_at;
+    if (threshold == null || vals[p.key] === undefined) return false;
+    return Number(vals[p.key]) >= Number(threshold);
+  });
+}
+
+function formatHighRiskVal(key: string, val: number): string {
+  return key.includes('RATIO') ? `${Number((val * 100).toFixed(2))}%` : `${val}`;
+}
 
 const canSave = computed(() => {
   if (!props.isSuperadmin || saving.value || previewing.value || !Object.keys(changedValues.value).length) return false;
@@ -159,15 +193,23 @@ async function runPreview(sequence: number) {
   }
 }
 
-async function applySuite(suiteId: string) {
+async function commitApplySuite(suiteId: string, confirmation = '') {
   if (!props.isSuperadmin || applyingSuiteId.value) return;
   applyingSuiteId.value = suiteId;
   try {
     const res = await api('/api/v1/admin/control-plane/risk/save', {
       method: 'POST',
-      body: JSON.stringify({ suite_id: suiteId, values: {}, auto_snapshot: true, note: `Apply suite ${suiteId}` }),
+      body: JSON.stringify({
+        suite_id: suiteId,
+        values: {},
+        confirmation,
+        auto_snapshot: true,
+        note: `Apply suite ${suiteId}`,
+      }),
     });
     lastSnapshotHash.value = String(res?.snapshot_hash || '');
+    pendingSuiteConfirm.value = null;
+    suiteConfirmPhrase.value = '';
     toast.ok(t('admin.strategy.riskSuiteApplied'));
     emit('refresh');
   } catch (e: any) {
@@ -175,6 +217,49 @@ async function applySuite(suiteId: string) {
   } finally {
     applyingSuiteId.value = '';
   }
+}
+
+async function applySuite(suiteId: string) {
+  if (!props.isSuperadmin || applyingSuiteId.value) return;
+  applyingSuiteId.value = suiteId;
+  try {
+    const preview = await api('/api/v1/admin/control-plane/risk/preview', {
+      method: 'POST',
+      body: JSON.stringify({ suite_id: suiteId, values: {} }),
+    });
+    const highRiskItems = Array.isArray(preview?.high_risk) ? preview.high_risk : [];
+    if (highRiskItems.length > 0) {
+      const targetSuite = suites.value.find((s: any) => s.id === suiteId);
+      const displayName = isEn.value
+        ? String(targetSuite?.label_en || targetSuite?.name || suiteId)
+        : String(targetSuite?.label || targetSuite?.name || suiteId);
+      pendingSuiteConfirm.value = {
+        id: suiteId,
+        name: displayName,
+        phrase: String(preview?.high_risk_phrase || schema.value?.high_risk_phrase || 'HIGH RISK'),
+        items: highRiskItems,
+      };
+      suiteConfirmPhrase.value = '';
+      return;
+    }
+  } catch (e: any) {
+    toast.err(t('admin.strategy.actionFailed', undefined, { msg: e.message || 'error' }));
+    return;
+  } finally {
+    applyingSuiteId.value = '';
+  }
+  await commitApplySuite(suiteId);
+}
+
+async function confirmPendingSuite() {
+  const pending = pendingSuiteConfirm.value;
+  if (!pending || !canConfirmSuite.value) return;
+  await commitApplySuite(pending.id, suiteConfirmPhrase.value.trim());
+}
+
+function cancelPendingSuite() {
+  pendingSuiteConfirm.value = null;
+  suiteConfirmPhrase.value = '';
 }
 
 async function handleOrderModeChange(mode: string) {
@@ -260,7 +345,10 @@ async function saveRisk() {
           >
             <div class="st-suite-top">
               <strong>{{ isEn ? (s.label_en || s.name || s.id) : (s.label || s.name || s.id) }}</strong>
-              <span class="badge mono">{{ s.id }}</span>
+              <span class="st-suite-badges">
+                <span v-if="suiteIsHighRisk(s)" class="badge badge-down mono">{{ t('admin.strategy.riskSuiteHighRiskBadge') }}</span>
+                <span class="badge mono">{{ s.id }}</span>
+              </span>
             </div>
             <p class="st-muted">{{ isEn ? (s.desc_en || s.description || '') : (s.desc || s.description || '') }}</p>
             <button
@@ -272,6 +360,49 @@ async function saveRisk() {
               <Loader2 v-if="applyingSuiteId === s.id" :size="13" class="animate-spin shrink-0" />
               <Sparkles v-else :size="13" />
               <span>{{ t('admin.strategy.riskApplySuite') }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="pendingSuiteConfirm" class="st-danger-gate st-suite-confirm">
+          <div class="st-audit-head">
+            <AlertTriangle :size="16" />
+            <strong>{{ t('admin.strategy.riskSuiteConfirmTitle', undefined, { name: pendingSuiteConfirm.name }) }}</strong>
+          </div>
+          <p class="st-muted">{{ t('admin.strategy.riskSuiteConfirmDesc') }}</p>
+          <ul class="st-issue-list">
+            <li v-for="item in pendingSuiteConfirm.items" :key="item.key">
+              <strong>{{ item.label }}</strong>:
+              <span class="mono">{{ formatHighRiskVal(item.key, item.value) }}</span>
+              <span class="st-muted"> (≥ {{ formatHighRiskVal(item.key, item.threshold) }})</span>
+            </li>
+          </ul>
+          <label for="rk-suite-confirm-phrase" class="wb-setting-title">
+            {{ t('admin.strategy.riskPhraseLabel') }}: <code class="mono">{{ pendingSuiteConfirm.phrase }}</code>
+          </label>
+          <input
+            id="rk-suite-confirm-phrase"
+            v-model="suiteConfirmPhrase"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            class="field mono"
+            :class="{ 'is-bad': isSuitePhraseInvalid }"
+            :aria-invalid="isSuitePhraseInvalid ? 'true' : undefined"
+            :placeholder="t('admin.strategy.riskPhrasePlaceholder', undefined, { phrase: pendingSuiteConfirm.phrase })"
+          />
+          <div class="wb-toolbar">
+            <button type="button" class="btn btn-ghost btn-sm" @click="cancelPendingSuite">
+              {{ t('admin.strategy.riskSuiteConfirmCancel') }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="!canConfirmSuite"
+              @click="confirmPendingSuite"
+            >
+              <Loader2 v-if="applyingSuiteId === pendingSuiteConfirm.id" :size="13" class="animate-spin shrink-0" />
+              <span>{{ t('admin.strategy.riskSuiteConfirmBtn') }}</span>
             </button>
           </div>
         </div>
@@ -546,6 +677,15 @@ async function saveRisk() {
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-2);
+}
+.st-suite-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  flex-shrink: 0;
+}
+.st-suite-confirm {
+  margin-top: var(--ds-space-3);
 }
 .st-muted {
   margin: 0;
