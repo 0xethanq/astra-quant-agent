@@ -91,6 +91,36 @@ def test_review_separates_regime_and_inferred_exit():
     assert all(r["net"] == "-1.01" and r["fees"] == "0.01" for r in rows)
 
 
+def test_peak_to_exit_uses_exchange_time_and_rejects_inconsistent_evidence(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timezone
+    from astra_backend.routers import dashboard
+    from astra_backend.agent import diagnostics
+
+    monkeypatch.setattr(dashboard, "ROOT", tmp_path)
+    folder = tmp_path / "data"
+    folder.mkdir()
+    peak = int(datetime(2026, 9, 9, 11, 30, tzinfo=timezone.utc).timestamp())
+    trade = dict(status="closed", open_time="2026-09-09T19:00:00+08:00",
+                 close_time="2026-09-09T12:00:00Z", account_mode="LIVE",
+                 inst="BTC", side="long", net_pnl="-1", peak_to_exit_s=123)
+    values = [peak, peak + 1800, peak + 1801, peak - 1801, None, True, "invalid"]
+    rows = [dict(trade, id=str(i), profit_guard=dict(peak_s=t, idle_s=30)) for i, t in enumerate(values)]
+    rows.append(dict(rows[0], id="partial", is_scale_out_leg=True))
+    rows.append(dict(trade, id="missing"))
+    ledger = folder / "trading_ledger.json"
+    ledger.write_text(json.dumps(rows))
+    response = TestClient(app).get("/api/v1/public/ledger?mode=live&all_time=1&page=1")
+    assert response.status_code == 200
+    results = {r["id"]: r.get("peak_to_exit_s") for r in response.json()["trades"]}
+    assert results.pop("0") == 1800
+    assert results.pop("1") == 0
+    assert len(results) == 7 and all(v is None for v in results.values())
+    assert json.loads(ledger.read_text()) == rows
+    case = diagnostics._leg_evidence([rows[0]], rows[0]["profit_guard"], -1)
+    assert case["peak_to_exit_s"] == 1800
+
+
 def test_ledger_page_totals_survive_paging_and_refresh(tmp_path, monkeypatch):
     import json
     from datetime import datetime, timezone

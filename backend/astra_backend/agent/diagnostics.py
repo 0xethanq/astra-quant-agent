@@ -216,6 +216,8 @@ def matches_symbol(inst, symbol):
 
 
 def _leg_evidence(legs, guard, net):
+    from astra_backend.execution.profit_guard import peak_to_exit_seconds
+
     gross = [_number(r.get("gross_pnl")) for r in legs]
     total = sum(gross, Decimal(0)) if None not in gross else None
     last = max(legs, key=lambda x: str(x.get("close_time") or ""))
@@ -236,6 +238,7 @@ def _leg_evidence(legs, guard, net):
         stop_px=guard.get("requested_stop"),
         stop_status=guard.get("stop_status"),
         stop_checked_s=guard.get("stop_checked_s"),
+        peak_to_exit_s=peak_to_exit_seconds(last) if last.get("profit_guard") is guard else None,
     )
 
 

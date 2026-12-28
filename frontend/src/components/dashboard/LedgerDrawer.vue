@@ -551,6 +551,10 @@ const cells = computed(() => [
               <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.peakIdle') }}</span>
               <span class="font-mono num">{{ formatLedgerDuration({ duration_seconds: attrData.guard.idle_s }, t) }}</span>
             </div>
+            <div>
+              <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.peakToExit') }}</span>
+              <span class="font-mono num">{{ formatLedgerDuration({ duration_seconds: x.peak_to_exit_s }, t) }}</span>
+            </div>
           </template>
           <div v-if="attrData.giveBackR != null">
             <span class="text-3xs text-[var(--ink-3)] block">{{ t('dash.ledger.attribution.giveBackR') }}</span>

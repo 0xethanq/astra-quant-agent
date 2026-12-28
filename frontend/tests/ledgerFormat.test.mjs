@@ -111,6 +111,12 @@ test('formatLedgerDuration resolves top-level timeUnits.* keys rather than commo
   assert.deepEqual(seenKeys, ['timeUnits.h', 'timeUnits.m']);
   assert.equal(formatLedgerDuration({ duration: '45分' }, t), '45分');
   assert.equal(formatLedgerDuration(null, t), '--');
+  const guard = { idle_s: 30 };
+  const trade = { profit_guard: guard, peak_to_exit_s: 1800 };
+  assert.equal(formatLedgerDuration({ duration_seconds: trade.peak_to_exit_s }, t), '30m');
+  assert.equal(formatLedgerDuration({ duration_seconds: guard.idle_s }, t), '30s');
+  assert.equal(formatLedgerDuration({ duration_seconds: 0 }, t), '0s');
+  assert.equal(formatLedgerDuration({ duration_seconds: undefined }, t), '--');
 });
 
 import { useLedgerPage } from '../src/composables/useLedgerPage.ts';

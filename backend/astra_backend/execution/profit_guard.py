@@ -28,6 +28,23 @@ def _number(raw: Any) -> Decimal:
     return value if value.is_finite() else D(0)
 
 
+def peak_to_exit_seconds(row: dict) -> int | None:
+    """Elapsed seconds from the observed mark peak to the exchange close."""
+    from astra_backend.time_utils import parse_instant
+
+    guard = row.get("profit_guard")
+    if row.get("status") != "closed" or row.get("is_scale_out_leg") or not isinstance(guard, dict):
+        return None
+    peak = guard.get("peak_s")
+    if type(peak) is not int or peak <= 0:
+        return None
+    opened = parse_instant(row.get("open_time"))
+    closed = parse_instant(row.get("close_time"))
+    if not opened or not closed or not int(opened.timestamp()) <= peak <= int(closed.timestamp()):
+        return None
+    return int(closed.timestamp()) - peak
+
+
 def record_stop_observation(tracker: dict, stop: Any, now_s: int, verified: bool | None) -> None:
     """Last attempt only. Even successful readback says nothing about later fills."""
     state = tracker.get("profit_guard")

@@ -117,6 +117,7 @@ function fmtNum(v: any, digits = 2): string {
       </summary>
       <div class="text-xs break-all">
         {{ entry.position_uid }} · {{ t('admin.agent.idleTime') }} {{ entry.idle_s ?? '—' }} s
+        · {{ t('dash.ledger.attribution.peakToExit') }} {{ entry.peak_to_exit_s ?? '—' }} s
         {{ entry.exit_causes.join(' · ') }}
         <p>{{ entry.open_px ?? '—' }} → {{ entry.close_px ?? '—' }} · {{ t('admin.agent.costDrag') }} {{ entry.cost_drag ?? '—' }} USDT · {{ t('admin.agent.slippage') }} {{ entry.exit_slippage_bps ?? '—' }} bps</p>
         <p>{{ t('admin.agent.lastStop') }} {{ entry.stop_px ?? '—' }} · {{ t(`admin.agent.stop_${entry.stop_status || 'unknown'}`) }}</p>
