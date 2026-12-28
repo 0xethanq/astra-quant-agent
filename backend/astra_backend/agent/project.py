@@ -43,7 +43,7 @@ def _read(path: str) -> str:
         or target.stat().st_size > MAX_FILE
     ):
         raise ValueError("Source path not available")
-    return target.read_bytes().decode("utf-8")
+    return target.read_text(encoding="utf-8")  # Git source paths use LF even on CRLF workstations.
 
 
 def build_index(names) -> dict:
@@ -140,7 +140,9 @@ def inspect_source(query: str = "", path: str = "", start: int = 1) -> dict:
     return dict(revision=rev, files_indexed=len(index), hits=hits)
 
 
-def draft_patch(edits: list[dict], summary: str) -> dict:
+def draft_patch(edits: list[dict], summary: str, reproduction: str = "", acceptance: str = "") -> dict:
+    if SENSITIVE.search(reproduction) or SENSITIVE.search(acceptance):
+        raise ValueError("Sensitive task description")
     rev, index = catalog()
     if not re.fullmatch("[0-9a-f]{40}", rev):
         raise ValueError("A build revision is required to prepare patches")
@@ -148,6 +150,8 @@ def draft_patch(edits: list[dict], summary: str) -> dict:
     return dict(
         kind="source_patch",
         summary=summary,
+        reproduction=reproduction,
+        acceptance=acceptance,
         revision=rev,
         edits=edits,
         files={p: index[p] for p in changes},
@@ -168,6 +172,7 @@ def render(edits, summary, read):
             or before == after
             or SENSITIVE.search(before + after)
             or "\x00" in after
+            or "\r" in after
         ):
             raise ValueError("Use a unique, non-sensitive replacement")
         changes[name] = raw.replace(before, after, 1)

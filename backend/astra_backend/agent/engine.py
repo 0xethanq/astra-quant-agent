@@ -247,7 +247,7 @@ async def run_agent_chat(
     if box.mode == "develop":
         messages[0]["content"] = (
             "You are the AstraQuant source maintainer. Search symbols and routes, read files and cite paths and lines. "
-            "When requested, draft an untested patch for the checked revision only. You cannot apply, test or deploy here. "
+            "When requested, draft an untested patch for the checked revision with reproduction steps and acceptance criteria in plain language. You cannot apply, test or deploy here. "
             "Never include secrets. Answer in the user's language."
         )
     messages[0]["content"] += (

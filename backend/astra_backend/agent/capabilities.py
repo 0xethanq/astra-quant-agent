@@ -29,6 +29,8 @@ class Edit(StrictArgs):
 
 
 class Patch(StrictArgs):
+    reproduction: str = Field(default="", max_length=800)
+    acceptance: str = Field(default="", max_length=800)
     summary: str = Field(min_length=1, max_length=240)
     edits: list[Edit] = Field(min_length=1, max_length=12)
 

@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { ref, watch } from 'vue';
+import { verifySourceReceipt, type SourceReceipt } from './sourceReceipt';
 import { Activity, AlertTriangle, BarChart3, Radio, Wallet } from 'lucide-vue-next';
 import { useI18n } from '../../../composables/useI18n';
 import { replayableUid, type AgentRichCardPayload } from './agentLogic';
 
 const props = defineProps<{
   card: AgentRichCardPayload;
+  executorKey?: string;
 }>();
 
 const { t } = useI18n();
@@ -16,11 +19,40 @@ function stageReplay(uid: string) {
   }
 }
 
-function downloadTask() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(props.card, null, 2)], { type: 'application/json' }));
+const receipt = ref<SourceReceipt | null>(null);
+const invalidReceipt = ref(false);
+let attempt = 0;
+
+function resetReceipt() {
+  attempt++;
+  invalidReceipt.value = false;
+  receipt.value = null;
+}
+watch([() => props.card, () => props.executorKey], resetReceipt, { flush: 'sync' });
+
+async function importReceipt(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !props.executorKey) return;
+  resetReceipt();
+  const current = attempt;
+  try {
+    if (file.size > 65536) throw new Error('Oversized receipt');
+    const verified = await verifySourceReceipt(props.card, props.executorKey, await file.text());
+    if (current === attempt) receipt.value = verified;
+  } catch {
+    if (current === attempt) invalidReceipt.value = true;
+  }
+}
+
+function downloadTask(patch = false) {
+  if (patch && receipt.value?.status !== 'checks_passed') return;
+  const content = patch ? props.card.patch : JSON.stringify(props.card, null, 2);
+  const url = URL.createObjectURL(new Blob([content], { type: patch ? 'text/plain' : 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'astra-source-task.json';
+  link.download = patch ? 'astra-reviewed.patch' : 'astra-source-task.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -35,16 +67,34 @@ function fmtNum(v: any, digits = 2): string {
 <template>
   <section v-if="props.card.kind === 'source_patch'" class="rc-card">
     <header class="rc-head">
-      <strong>{{ t('admin.agent.draftPatch') }}</strong>
+      <strong>{{ t(receipt?.status === 'checks_passed' ? 'admin.agent.sourcePassed' : receipt ? 'admin.agent.sourceFailed' : 'admin.agent.draftPatch') }}</strong>
       <code>{{ String(props.card.revision).slice(0, 10) }}</code>
     </header>
     <p>{{ props.card.summary }}</p>
+    <p v-if="props.card.reproduction" class="text-xs my-2 whitespace-pre-wrap break-words">{{ t('admin.agent.reproduction') }} · {{ props.card.reproduction }}</p>
+    <p v-if="props.card.acceptance" class="text-xs my-2 whitespace-pre-wrap break-words">{{ t('admin.agent.acceptance') }} · {{ props.card.acceptance }}</p>
     <div v-for="path in Object.keys(props.card.files || {})" :key="path" class="mono text-xs break-all">{{ path }}</div>
     <details class="my-2">
       <summary class="cursor-pointer">{{ t('admin.agent.reviewDiff') }}</summary>
       <pre tabindex="0" class="max-h-72 overflow-auto text-xs">{{ props.card.patch }}</pre>
     </details>
-    <button type="button" class="btn btn-sm btn-primary" @click="downloadTask">{{ t('admin.agent.downloadTask') }}</button>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="btn btn-sm" @click="downloadTask()">{{ t('admin.agent.downloadTask') }}</button>
+      <label v-if="executorKey" class="btn btn-sm cursor-pointer focus-within:ring-2">
+        {{ t('admin.agent.importReceipt') }}
+        <input class="sr-only" type="file" accept=".json" @change="importReceipt" />
+      </label>
+      <button v-if="receipt?.status === 'checks_passed'" type="button" class="btn btn-sm btn-primary" @click="downloadTask(true)">{{ t('admin.agent.testedPatch') }}</button>
+    </div>
+    <p v-if="invalidReceipt" role="alert" class="text-xs my-2">{{ t('admin.agent.badReceipt') }}</p>
+    <div v-if="receipt" role="status" class="text-xs my-2">
+      <p>{{ receipt.checked_at }} · {{ t('admin.agent.noRelease') }}</p>
+      <div v-for="(check, index) in receipt.checks" :key="index" class="py-1 break-all">
+        <strong>{{ check.exit_code === 0 ? '✓' : '✗' }} {{ check.exit_code }}</strong>
+        · {{ check.elapsed_ms }} ms · <code>{{ check.folder }} / {{ check.command.join(' ') }}</code>
+      </div>
+    </div>
+    <p v-else class="text-xs mt-2">{{ t(executorKey ? 'admin.agent.receiptHint' : 'admin.agent.unboundExecutor') }}</p>
   </section>
   <section v-else-if="props.card.kind === 'source_evidence'" class="rc-card">
     <header class="rc-head">{{ t('admin.agent.references') }} · {{ String(props.card.revision).slice(0, 10) }}</header>

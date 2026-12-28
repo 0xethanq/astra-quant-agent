@@ -1369,7 +1369,7 @@ onBeforeUnmount(() => {
               </div>
 
               <div v-if="(msg.cards || []).length" class="ag-cards-stack">
-                <AgentRichCard v-for="(card, ci) in msg.cards" :key="ci" :card="card" @stage="stagePrompt" />
+                <AgentRichCard v-for="(card, ci) in msg.cards" :key="ci" :card="card" :executor-key="auth.isSuperadmin ? agentConfig?.executor_public_key : undefined" @stage="stagePrompt" />
               </div>
 
               <template v-if="msg.role === 'user' && editingMsgId === msg.id">

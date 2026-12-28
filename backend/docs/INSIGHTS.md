@@ -29,14 +29,34 @@
 
 ### 在独立开发机验证补丁
 
-使用具有相同 Git 提交的可信 Linux 工作区，准备 Bubblewrap、Node、仓库根目录的 Python 虚拟环境 `.venv` 与 `frontend/node_modules`。审阅草稿后运行以下命令。验证时使用已提交的代码，忽略本地未提交的改动。
+超级管理员在自己的「源码开发」会话审阅变更范围、复现步骤、验收条件和差异，下载原始任务 JSON。在独立 Linux 开发机使用相同 Git 提交的可信工作区，准备支持用户命名空间的 Bubblewrap、Node、仓库根目录的 Python 虚拟环境 `.venv` 与 `frontend/node_modules`。执行器使用 Git 归档创建一次性副本，本地未提交修改不进入归档。
 
 ```bash
-.venv/bin/python tools/verify_agent_task.py task.json --patch reviewed.patch
+.venv/bin/python tools/verify_agent_task.py astra-source-task.json --patch reviewed.patch
 git apply --check reviewed.patch
 ```
 
-执行器检查提交和文件摘要，在断网临时目录运行后端 Agent 测试、前端类型检查。两项通过才会输出新补丁文件。请继续进行对应业务测试、代码审查与常规发布流程。验证不会自动提交或部署。
+需要在卡片核验结果时，为每个受信任的执行器单独配对一次。以下命令在开发机生成私钥并输出公钥。私钥仅保存在开发机仓库外，禁止复制到站点、容器或对话中。
+
+```bash
+umask 077
+mkdir -p "$HOME/.config/astra-verifier"
+key="$HOME/.config/astra-verifier/signing.pem"
+test -e "$key" || openssl genpkey -algorithm ED25519 -out "$key"
+.venv/bin/python -c 'from cryptography.hazmat.primitives.serialization import load_pem_private_key as load; import sys; print(load(open(sys.argv[1], "rb").read(), None).public_key().public_bytes_raw().hex())' "$key"
+```
+
+把输出的 64 位十六进制公钥写入站点环境变量 `ASTRA_AGENT_EXECUTOR_PUBLIC_KEY` 并重新加载后台。配置只接受公钥，模型没有配对权限。每个任务使用新输出路径。
+
+```bash
+.venv/bin/python tools/verify_agent_task.py astra-source-task.json \
+  --patch reviewed.patch --receipt receipt.json --signing-key "$key" > checks.json
+```
+
+- 执行器核对版本、文件摘要与逐行差异，在临时副本应用补丁，并逐文件比对结果。每项检查都在独立断网沙箱运行。任务不能提供命令。默认检查 Agent 后端与前端测试、前端静态检查和类型，按改动增加 Python 静态检查、相关台账测试和修改过的测试文件。
+- 退出码 0 表示所列检查通过，才会写出补丁。退出码 1 表示检查失败，可查看失败回执和开发机日志。退出码 2 表示任务或环境校验未完成。日志可能包含不可信测试输出，仅在开发机查阅。
+- 在原任务卡导入回执。浏览器需支持安全上下文下的 Web Crypto Ed25519。签名覆盖原始任务与补丁摘要、提交、文件、每项命令、耗时及退出码。重新格式化原始 JSON 会使摘要不匹配。验签结果仅在当前页面展示，刷新后可再次导入。
+- 回执只证明独立执行器报告了所列检查结果。仍需审查测试覆盖和代码改动。该流程不会提交、推送、合并或部署。
 
 ## 1.7.0 交易池与退出管理
 
