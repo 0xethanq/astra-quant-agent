@@ -213,8 +213,11 @@ class PromptLibraryTests(unittest.TestCase):
         expected_active = "allpattern_swing_en" if library.active_ai_locale() == "en-US" else "allpattern_swing"
         self.assertEqual(lib["active_profile_id"], expected_active)
 
-        # 1. 代码预设字典只留出厂身份（中英文基线各一条，正文已不在代码里）
-        self.assertEqual(list(library.PRESETS), ["allpattern_swing", "allpattern_swing_en"])
+        # 1. 代码预设字典只留出厂身份（中英文波段基线 + 高弹性趋势进攻各一条，正文已不在代码里）
+        self.assertEqual(
+            list(library.PRESETS),
+            ["allpattern_swing", "allpattern_swing_en", "high_risk_momentum", "high_risk_momentum_en"],
+        )
         self.assertNotIn("stable", library.PRESETS, "旧预设必须彻底淘汰，不得留在兜底里")
         self.assertNotIn("wide_oscillation", library.PRESETS, "旧预设必须彻底淘汰")
 
@@ -236,9 +239,12 @@ class PromptLibraryTests(unittest.TestCase):
         check_en = library.validate_profile(prof_en)
         self.assertTrue(check_en["valid"], f"English preset validation failed: {check_en['errors']}")
 
-        # 3. all_profiles 只返回这两条出厂预设
+        # 3. all_profiles 返回全部出厂预设
         ids = [p["id"] for p in library.all_profiles()]
-        self.assertEqual(ids, ["allpattern_swing", "allpattern_swing_en"])
+        self.assertEqual(
+            ids,
+            ["allpattern_swing", "allpattern_swing_en", "high_risk_momentum", "high_risk_momentum_en"],
+        )
 
         # 4. 样板必须给模型留自由度：不得把招式写死成某一种形态
         blob = json.dumps(prof, ensure_ascii=False)
