@@ -178,19 +178,18 @@ def test_chandelier_4h_step_min_step_and_tick_alignment():
 def test_ai_pm_guardrails_block_unsafe_actions_and_allow_valid_ones():
     from astra_backend.execution.exit_kernel import validate_ai_pm_instruction
 
-    # Low-confidence CLOSE_MARKET blocked
+    # AI-only exit kernel allows AI CLOSE_MARKET and repeated REDUCE_PARTIAL directly.
     r1 = validate_ai_pm_instruction(
         action="CLOSE_MARKET", confidence=70.0, is_long=True, entry_px=100.0, cur_px=99.0,
         initial_stop_px=90.0, current_sl_px=90.0, current_tp_px=120.0,
     )
-    assert r1.allowed is False and "close_confidence" in r1.reason
+    assert r1.allowed is True
 
-    # Second REDUCE_PARTIAL blocked
     r2 = validate_ai_pm_instruction(
         action="REDUCE_PARTIAL", confidence=88.0, is_long=True, entry_px=100.0, cur_px=105.0,
         initial_stop_px=90.0, current_sl_px=90.0, current_tp_px=120.0, reduced_count=1,
     )
-    assert r2.allowed is False and r2.reason == "already_reduced_once"
+    assert r2.allowed is True
 
     # Widening SL blocked; tightening SL allowed
     r3 = validate_ai_pm_instruction(

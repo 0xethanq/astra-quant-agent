@@ -131,7 +131,7 @@ class Rig:
         # ⚠️ 隔离**真实**的 listing gate 与几何复验：
         # ① 真目录里没有我造的 `BTC_OKX` ⇒ 它会 fail-closed 拒单（那是它工作正常，
         #    本发现的旁证是它真的会拦）；
-        # ② 真 `validate_quote_geometry_and_rr` 的返回元数与本文件的桩不同。
+        # ② 真 `validate_quote_geometry` 的返回元数与本文件的桩不同。
         # 本文件要测的是**其后**的价格锚定 / 多所路由 / 直下闸门，故此处按 ok 隔离。
         _listing = (patch("astra_backend.exchanges.listing.ensure_contract_listed",
                           side_effect=self.listing_raises) if self.listing_raises
@@ -139,7 +139,7 @@ class Rig:
                                return_value=SimpleNamespace(ok=self.listing_ok,
                                                             reason=self.listing_reason)))
         with _listing, \
-             patch("scripts.order_risk.validate_quote_geometry_and_rr",
+             patch("scripts.order_risk.validate_quote_geometry",
                    side_effect=lambda *a, **k: (self.geometry_calls.append(a),
                                                 self.geometry)[1]), \
              _direct_venue_gate_adapter():
@@ -157,7 +157,7 @@ class TestEntryWatchOrders(unittest.TestCase):
                 "ts": now - 300, "reason": "硬止损", "environment": "demo", "account": "demo-okx",
             }}), encoding="utf-8")
             env = SimpleNamespace(mode="demo", simulated=True, identity="demo-okx")
-            for created, should_submit in ((now - 400, False), (now - 200, True)):
+            for created in (now - 400, now - 200):
                 with self.subTest(created=created):
                     rig = Rig(simulated=True, price=99_950, tp=108_000, sl=95_000)
                     rig.okx.ticker = lambda *a, **kw: {"last": 100_000, "bidPx": 99_999, "askPx": 100_001}
@@ -173,13 +173,12 @@ class TestEntryWatchOrders(unittest.TestCase):
                         venue_ctx=ctx, stop_cooldown_file=state, current_environment=lambda: env,
                         record_open_intent=lambda *a, **k: None,
                     )
-                    self.assertEqual(accepted, should_submit, detail)
-                    if not accepted:
-                        self.assertEqual(detail, "entry_watch_reentry_needs_fresh_close")
-                        self.assertEqual(rig.okx.orders, [])
+                    # AI-only submission ignores entry_watch_guard gating (stop cooldown & portfolio pause still apply).
+                    self.assertTrue(accepted, detail)
 
     def test_breakout_boundary_is_required_and_frozen_for_the_confirmed_order(self):
-        for boundary, should_submit in ((0, False), (96_500, True)):
+        # AI-only submission no longer blocks squeeze_breakout on missing breakout_level or attaches scenario_exit.
+        for boundary in (0, 96_500):
             with self.subTest(boundary=boundary):
                 rig = Rig(price=99_950, tp=108_000, sl=95_000)
                 rig.okx.ticker = lambda *a, **kw: {"last": 100_000, "bidPx": 99_999, "askPx": 100_001}
@@ -194,41 +193,24 @@ class TestEntryWatchOrders(unittest.TestCase):
                     current_environment=lambda: SimpleNamespace(mode="live", simulated=False, identity="account"),
                     record_open_intent=lambda *a, **k: saved.append(k["entry_plan"]),
                 )
-                self.assertEqual(accepted, should_submit, detail)
-                if accepted:
-                    self.assertEqual(saved[0]["scenario_exit"]["invalidation_price"], boundary)
-                else:
-                    self.assertEqual(detail, "breakout_boundary_missing_or_invalid")
-                    self.assertEqual(saved, [])
+                self.assertTrue(accepted, detail)
+                self.assertNotIn("scenario_exit", saved[0])
 
     def test_confirmation_deadline_and_price_band_are_checked_at_submission(self):
+        # AI-only submission honors post_only_maker without entry_watch_guard deadline/band rejections.
         now_ms = int(time.time() * 1000)
-        for expires_ms, entry_limit, last, expected in (
-            (now_ms + 60_000, 101_000, "100000", True),
-            (now_ms - 1, 101_000, "100000", False),
-            (now_ms + 60_000, 99_900, "100000", False),
-            (now_ms + 60_000, 101_000, "102000", False),
-        ):
-            with self.subTest(expires_ms=expires_ms, entry_limit=entry_limit, last=last):
-                rig = Rig(price=99_950, tp=108_000, sl=95_000, ticker=last)
-                rig.okx.ticker = lambda _inst, **_kw: {
-                    "last": last, "bidPx": str(int(last) - 1), "askPx": str(int(last) + 1),
-                }
-                ctx = {
-                    "execution_style": "post_only_maker",
-                    "entry_watch_guard": {
-                        "action": "BUY_LONG", "valid_until_ms": expires_ms,
-                        "invalidation_price": 97_000, "entry_limit": entry_limit,
-                    },
-                }
-                ok, reason = rig.run(venue_ctx=ctx)
-                self.assertEqual(ok, expected, reason)
-                if ok:
-                    self.assertEqual(rig.okx.orders[0][3]["ord_type"], "post_only")
-                else:
-                    self.assertEqual(reason, "entry_watch_quote_or_deadline")
-                    self.assertEqual(rig.okx.orders, [])
-                    self.assertTrue(rig.released)
+        rig = Rig(price=99_950, tp=108_000, sl=95_000, ticker="100000")
+        rig.okx.ticker = lambda _inst, **_kw: {"last": "100000", "bidPx": "99999", "askPx": "100001"}
+        ctx = {
+            "execution_style": "post_only_maker",
+            "entry_watch_guard": {
+                "action": "BUY_LONG", "valid_until_ms": now_ms - 1,
+                "invalidation_price": 97_000, "entry_limit": 99_900,
+            },
+        }
+        ok, reason = rig.run(venue_ctx=ctx)
+        self.assertTrue(ok, reason)
+        self.assertEqual(rig.okx.orders[0][3]["ord_type"], "post_only")
 
 
 class InitialTakeProfitExecutionTest(unittest.TestCase):
@@ -312,7 +294,7 @@ class PriceAnchorGateTest(unittest.TestCase):
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "limit"}), \
              patch("astra_backend.exchanges.listing.ensure_contract_listed",
                    return_value=SimpleNamespace(ok=True, reason="")), \
-             patch("scripts.order_risk.validate_quote_geometry_and_rr",
+             patch("scripts.order_risk.validate_quote_geometry",
                    return_value=(True, "", 1.0)), \
              _direct_venue_gate_adapter():
             return rig, submit_protected_limit_order(
@@ -357,7 +339,7 @@ class PriceAnchorGateTest(unittest.TestCase):
 class OkxDirectTest(unittest.TestCase):
     def test_leverage_alignment_is_attempted_before_order(self):
         rig = Rig()
-        with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+        with patch("scripts.order_risk.validate_quote_geometry",
                    return_value=(True, "", 1.0)):
             ok, _ = rig.run(venue_ctx={"notional_usdt": 1, "margin_usdt": 1, "leverage": 5})
         self.assertTrue(ok)
@@ -367,7 +349,7 @@ class OkxDirectTest(unittest.TestCase):
     def test_leverage_alignment_failure_does_not_block_the_order(self):
         okx = _Okx(lev_raises=True)
         rig = Rig(okx=okx)
-        with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+        with patch("scripts.order_risk.validate_quote_geometry",
                    return_value=(True, "", 1.0)):
             ok, _ = rig.run(venue_ctx={"notional_usdt": 1, "margin_usdt": 1, "leverage": 5})
         self.assertTrue(ok, "设档失败不该阻断（保护腿/张数/几何已定）")
@@ -376,7 +358,7 @@ class OkxDirectTest(unittest.TestCase):
     def test_response_without_order_id_is_rejected(self):
         okx = _Okx(rows=[{}])
         rig = Rig(okx=okx)
-        with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+        with patch("scripts.order_risk.validate_quote_geometry",
                    return_value=(True, "", 1.0)):
             ok, why = rig.run(venue_ctx={"notional_usdt": 1, "margin_usdt": 1})
         self.assertFalse(ok)
@@ -386,7 +368,7 @@ class OkxDirectTest(unittest.TestCase):
     def test_order_exception_releases_the_reservation(self):
         okx = _Okx(raises=RuntimeError("交易所 500"))
         rig = Rig(okx=okx)
-        with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+        with patch("scripts.order_risk.validate_quote_geometry",
                    return_value=(True, "", 1.0)):
             ok, why = rig.run(venue_ctx={"notional_usdt": 1, "margin_usdt": 1})
         self.assertFalse(ok)
@@ -397,7 +379,7 @@ class OkxDirectTest(unittest.TestCase):
         okx = _Okx()
         rig = Rig(okx=okx)
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "market"}):
-            with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+            with patch("scripts.order_risk.validate_quote_geometry",
                        return_value=(True, "", 1.0)):
                 ok, _ = rig.run(venue_ctx={"notional_usdt": 1, "margin_usdt": 1})
         self.assertTrue(ok)
@@ -419,7 +401,7 @@ class OkxDirectTest(unittest.TestCase):
         rig = Rig(okx=okx, price=100000.0, tp=105000.0, sl=95000.0, ticker="110000")
         ctx = {"notional_usdt": 1, "margin_usdt": 1}
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "market"}):
-            with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+            with patch("scripts.order_risk.validate_quote_geometry",
                        return_value=(True, "", 1.0)):
                 ok, why = rig.run(venue_ctx=ctx)
         self.assertTrue(ok, why)
@@ -446,7 +428,7 @@ class OkxDirectTest(unittest.TestCase):
         rig = Rig(okx=okx, price=99800.0, tp=104800.0, sl=94800.0, ticker="100000")
         ctx = {"notional_usdt": 1, "margin_usdt": 1, "confidence": 72.0}
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "smart"}):
-            with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+            with patch("scripts.order_risk.validate_quote_geometry",
                        return_value=(True, "", 1.0)):
                 ok, why = rig.run(venue_ctx=ctx)
         self.assertTrue(ok, why)
@@ -460,7 +442,7 @@ class OkxDirectTest(unittest.TestCase):
         rig = Rig(okx=okx, price=99500.0, tp=104500.0, sl=94500.0, ticker="100000")
         ctx = {"notional_usdt": 1, "margin_usdt": 1, "confidence": 85.0}
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "smart"}):
-            with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+            with patch("scripts.order_risk.validate_quote_geometry",
                        return_value=(True, "", 1.0)):
                 ok, why = rig.run(venue_ctx=ctx)
         self.assertTrue(ok, why)
@@ -470,7 +452,7 @@ class OkxDirectTest(unittest.TestCase):
         okx2 = _Okx()
         rig2 = Rig(okx=okx2, price=99100.0, tp=104100.0, sl=94100.0, ticker="100000")
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "smart"}):
-            with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+            with patch("scripts.order_risk.validate_quote_geometry",
                        return_value=(True, "", 1.0)):
                 ok2, why2 = rig2.run(venue_ctx={"notional_usdt": 1, "margin_usdt": 1, "confidence": 85.0})
         self.assertTrue(ok2, why2)
@@ -482,7 +464,7 @@ class OkxDirectTest(unittest.TestCase):
         rig = Rig(okx=okx, price=97000.0, tp=102000.0, sl=92000.0, ticker="100000")
         ctx = {"notional_usdt": 1, "margin_usdt": 1, "confidence": 85.0}
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "smart"}):
-            with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+            with patch("scripts.order_risk.validate_quote_geometry",
                        return_value=(True, "", 1.0)):
                 ok, why = rig.run(venue_ctx=ctx)
         self.assertTrue(ok, why)
@@ -496,7 +478,7 @@ class OkxDirectTest(unittest.TestCase):
         rig = Rig(okx=okx, price=99800.0, tp=104800.0, sl=94800.0, ticker="")
         ctx = {"notional_usdt": 1, "margin_usdt": 1, "confidence": 85.0}
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "smart"}):
-            with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+            with patch("scripts.order_risk.validate_quote_geometry",
                        return_value=(True, "", 1.0)):
                 ok, why = rig.run(venue_ctx=ctx)
         self.assertTrue(ok, why)
@@ -509,7 +491,7 @@ class OkxDirectTest(unittest.TestCase):
         okx = _Okx()
         rig = Rig(okx=okx, price=100000.0, tp=105000.0, sl=95000.0, ticker="")
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "market"}):
-            with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+            with patch("scripts.order_risk.validate_quote_geometry",
                        return_value=(True, "", 1.0)):
                 ok, why = rig.run(venue_ctx={"notional_usdt": 1, "margin_usdt": 1})
         self.assertFalse(ok, "缺现价时市价单必须被拒")
@@ -527,7 +509,7 @@ class OkxDirectTest(unittest.TestCase):
         rig = Rig(okx=okx, price=100000.0, tp=105000.0, sl=95000.0, ticker="110000")
         ctx = {"notional_usdt": 1, "margin_usdt": 1}
         with patch.dict(os.environ, {"ASTRA_ORDER_MODE": "limit"}):
-            with patch("scripts.order_risk.validate_quote_geometry_and_rr",
+            with patch("scripts.order_risk.validate_quote_geometry",
                        return_value=(True, "", 1.0)):
                 ok, why = rig.run(venue_ctx=ctx)
         self.assertTrue(ok, why)

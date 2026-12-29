@@ -1,6 +1,4 @@
 """大模型决策物理校验与缓存装配（validate_and_filter_decision / assemble_decision_cache）。"""
-import json
-import os
 import time
 from typing import Any, Dict, List, Optional
 
@@ -44,17 +42,8 @@ def validate_and_filter_decision(p: Dict[str, Any], d_item: Dict[str, Any], acti
     entry = safe_float(d.get("entry_price"))
     take_profit = safe_float(d.get("take_profit_price"))
     stop_loss = safe_float(d.get("stop_loss_price"))
-    confidence = safe_float(d.get("calibrated_confidence") or d.get("confidence"))
-
-    # 遥测用 R:R（与几何判定同一口径；WAIT / 非法报价一律为 0）
-    rr = 0.0
-    if raw_action == "BUY_LONG" and take_profit > entry > 0 and entry > stop_loss:
-        rr = (take_profit - entry) / (entry - stop_loss)
-    elif raw_action == "SELL_SHORT" and entry > take_profit > 0 and stop_loss > entry:
-        rr = (entry - take_profit) / (stop_loss - entry)
-
     if raw_action == "WAIT":
-        return "WAIT", "", rr
+        return "WAIT", "", 0.0
 
     if pkg.get("data_quality") != "valid":
         return "WAIT", "关键原始行情不完整，安全降级为 WAIT。", 0.0
@@ -67,16 +56,8 @@ def validate_and_filter_decision(p: Dict[str, Any], d_item: Dict[str, Any], acti
         if not is_same:
             return "WAIT", "已有反向或不兼容持仓，禁止借决策通道反向开仓，安全降级为 WAIT。", 0.0
 
-    from scripts.order_risk import validate_quote_geometry_and_rr
-    _raw_min_rr = d_item.get("min_rr_floor")
-    if _raw_min_rr is None and d_item.get("schema_version") in {"candidate_portfolio_v3", "quant_pure"}:
-        _raw_min_rr = 1.6
-    _eff_min_rr = safe_float(_raw_min_rr) if _raw_min_rr is not None else 0.0
-    is_valid, reason, rr_val = validate_quote_geometry_and_rr(
-        raw_action, entry, take_profit, stop_loss,
-        confidence=confidence,
-        min_rr_floor=(_eff_min_rr if _eff_min_rr > 0 else None),
-    )
+    from scripts.order_risk import validate_quote_geometry
+    is_valid, reason, rr_val = validate_quote_geometry(raw_action, entry, take_profit, stop_loss)
     if not is_valid:
         return "WAIT", reason, rr_val
     return raw_action, "", rr_val
@@ -140,34 +121,6 @@ def assemble_decision_cache(
     # 区分开 —— 否则看板上两者长得一模一样（都是"观望"），
     # 实测近 50 个周期 300 个槽位里有 85 个（28%）是省略而非裁决。
     omitted_inst_ids = pkg_id_set - set(resolved_decisions)
-    # Load dynamic asset multipliers from self-improvement review if present
-    asset_multipliers = {}
-    try:
-        mult_file = os.path.join(data_dir, "asset_multipliers.json")
-        if os.path.isfile(mult_file):
-            with open(mult_file, "r", encoding="utf-8") as f:
-                mult_data = json.load(f)
-            asset_multipliers = mult_data.get("multipliers") or {}
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
-        import logging
-
-        logging.getLogger(__name__).debug("asset_multipliers.json not applied: %s", exc)
-
-    # Preload trading_ledger.json once per cycle instead of N times inside the per-instrument loop.
-    _preloaded_ledger_rows = None
-    try:
-        try:
-            from scripts.brain.calibration import _load_ledger_rows as _load_cal_ledger
-        except ImportError:
-            from brain.calibration import _load_ledger_rows as _load_cal_ledger
-        _ledger_path = os.path.join(str(data_dir), "trading_ledger.json") if data_dir else None
-        _preloaded_ledger_rows = _load_cal_ledger(_ledger_path)
-    except Exception as _led_exc:
-        import logging
-
-        logging.getLogger(__name__).debug("Preload calibration ledger skipped: %s", _led_exc)
-        _preloaded_ledger_rows = None
-
     for p in packages:
         inst_id = p["instId"]
         d_item = resolved_decisions.get(inst_id, {})
@@ -194,51 +147,8 @@ def assemble_decision_cache(
                 "expected_horizon_hours": max(0.0, safe_float(raw_tc.get("expected_horizon_hours"), 0.0)),
             }
 
-        _is_v3_or_pure = str(
-            d_item.get("strategy_mode") or d_item.get("schema_version") or ""
-        ).strip().lower() in {"candidate_portfolio_v3", "quant_pure"}
-
-        if _is_v3_or_pure or d_item.get("dual_engine_setup"):
-            calibrated_conf = confidence
-            ai_margin = round(raw_margin, 2) if raw_margin > 0 else 0.0
-        else:
-            try:
-                try:
-                    from scripts.brain.calibration import calibrate_confidence as _calibrate_conf
-                except ImportError:
-                    from brain.calibration import calibrate_confidence as _calibrate_conf
-                _ledger_path = os.path.join(str(data_dir), "trading_ledger.json") if data_dir else None
-                _raw_setup = (thesis_card or {}).get("setup_type")
-                _effective_setup = (
-                    d_item.get("playbook")
-                    or (_raw_setup if _raw_setup and _raw_setup != "GENERAL" else None)
-                )
-                _min_entry_floor = None
-                try:
-                    from scripts.risk_constants import trading_parameter as _tp_conf
-                    _min_entry_floor = float(_tp_conf("ASTRA_MIN_ENTRY_CONFIDENCE") or 0.0) or None
-                except Exception as _floor_exc:
-                    logging.getLogger(__name__).debug("Min entry floor lookup skipped for %s: %s", inst_id, _floor_exc)
-                    _min_entry_floor = None
-                calibrated_conf = _calibrate_conf(
-                    confidence,
-                    setup_type=_effective_setup,
-                    symbol=inst_id,
-                    regime=p.get("market_regime"),
-                    side=d_item.get("action"),
-                    ledger_rows=_preloaded_ledger_rows,
-                    ledger_path=_ledger_path if _preloaded_ledger_rows is None else None,
-                    min_entry_floor=_min_entry_floor,
-                )
-            except Exception as _cal_exc:
-                logging.getLogger(__name__).debug("Confidence calibration fallback for %s: %s", inst_id, _cal_exc)
-                calibrated_conf = confidence
-
-            # Dynamically apply self-improvement asset multiplier (e.g. BTC 1.2x, DOGE 0.8x)
-            sym_key = _canonical_usdt_base(inst_id) or (inst_id.split("-")[0] if "-" in inst_id else inst_id)
-            mult = float(asset_multipliers.get(sym_key, asset_multipliers.get(inst_id, 1.0)))
-            mult = max(0.5, min(1.5, mult))
-            ai_margin = round(raw_margin * mult, 2) if raw_margin > 0 else 0.0
+        ai_margin = round(raw_margin, 2) if raw_margin > 0 else 0.0
+        calibrated_conf = confidence
 
         # 归一化字段：物理校验与执行层都按这套键读价（别名兼容在上方已折叠）
         normalized_d_item = dict(d_item)
@@ -255,12 +165,6 @@ def assemble_decision_cache(
         # 调用方（门面）负责把 `safe_float` curry 进去。这样既保持了
         # `validate_and_filter_decision` 的公开签名不变，也让本函数无需知道
         # 校验内部怎么取数。
-        if normalized_d_item.get("schema_version") == "llm_portfolio_v2":
-            from scripts.trader.confidence_sizing import apply_confidence_tier
-
-            normalized_d_item.update(apply_confidence_tier(
-                normalized_d_item, instrument_cap=safe_float(p.get("max_leverage")),
-            ))
         final_action, rejection_reason, rr = validate(
             p, normalized_d_item, active_inst_ids, active_position_sides,
         )
@@ -312,7 +216,7 @@ def assemble_decision_cache(
                     "factor_evidence",
                     "模型未提供具体因子证据（MACD/RSI/CVD/OBI/VWAP）"),
                 "volume_and_oi": d_item.get("volume_and_oi", f"OI: {p.get('oiUsd', '--')}, Taker: {p.get('takerNetUsd', '--')}"),
-                "risk_reward_evaluation": "目标盈亏比与硬底线以【本周期风险预算】为准"
+                "risk_reward_evaluation": "盈亏比仅供模型评估"
             },
             "smart_money": p.get("smart_money", {}),
             "adx_1h": p.get("adx_1h", "--"),

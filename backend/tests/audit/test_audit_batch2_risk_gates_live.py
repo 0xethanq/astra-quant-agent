@@ -240,7 +240,7 @@ class TestPriceSanityAnchor(unittest.TestCase):
         self.assertIsNotNone(val_src, "取不到 validate_pre_submission_gates 原文片段")
         self.assertIn("入场价穿价幻觉", val_src)
         self.assertIn("cross_pct", val_src)
-        i_geo = val_src.find("validate_quote_geometry_and_rr")
+        i_geo = val_src.find("validate_quote_geometry")
         i_anchor = val_src.find("入场价穿价幻觉")
         self.assertGreater(i_geo, -1)
         self.assertLess(i_geo, i_anchor)

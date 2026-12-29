@@ -54,10 +54,10 @@ def test_task02_agent_activation_uses_shared_review_and_rejects_stale_review(tmp
     monkeypatch.setattr(tools_write, "account_key", lambda: account)
 
     v1 = save_version(freeze_draft(StrategyDraft(
-        name="V1 Base", mode="candidate_portfolio_v3", cadence_minutes=60, exit_policy="chandelier", veto_mode="deterministic",
+        name="V1 Base", mode="llm_portfolio_v2", cadence_minutes=60, exit_policy="managed",
     )))
     v2 = save_version(freeze_draft(StrategyDraft(
-        name="V2 Cand", mode="candidate_portfolio_v3", cadence_minutes=240, exit_policy="chandelier", veto_mode="deterministic",
+        name="V2 Cand", mode="llm_portfolio_v2", cadence_minutes=240, exit_policy="managed",
     )))
     wb.activate(account, v1["id"], expected=None, actor="init")
 
@@ -115,7 +115,7 @@ def test_task02_agent_activation_rejects_missing_review_id_and_first_publish_rol
     monkeypatch.setattr(tools_write, "account_key", lambda: account)
 
     v1 = save_version(freeze_draft(StrategyDraft(
-        name="First V3", mode="candidate_portfolio_v3", cadence_minutes=60, exit_policy="chandelier", veto_mode="deterministic",
+        name="First V2", mode="llm_portfolio_v2", cadence_minutes=60, exit_policy="managed",
     )))
     store = AgentStore(tmp_path / "agent_first.db")
     sess = store.create_session("first-pub")

@@ -55,6 +55,13 @@ class Harness:
         self.clamp_calls = []
 
     def run(self):
+        # Supply explicit prices. The executor no longer invents missing brackets.
+        for row in self.brain.values():
+            d = row["decision"]
+            if d.get("action") in {"BUY_LONG", "SELL_SHORT"} and "entry_price" not in d:
+                sign = 1 if d["action"] == "BUY_LONG" else -1
+                d.update(entry_price=100000, take_profit_price=100000 + sign * 5000,
+                         stop_loss_price=100000 - sign * 5000)
         kwargs = dict(
             all_factors=[self.factor, *self.other_factors], brain_cache=self.brain, cb_active=False,
             entries_blocked=self.entries_blocked, executed_actions=self.actions,
@@ -98,12 +105,14 @@ class Harness:
         )
         with redirect_stdout(self.printed), patch(
             "scripts.trader.entry_execution._is_in_whipsaw_reverse_cooldown", return_value=(False, 0),
+        ), patch(
+            "scripts.trader.entry_execution._is_in_same_side_stop_cooldown", return_value=False,
         ):
             return execute_entry_scan(**kwargs)
 
 
 class RefusalGateTest(unittest.TestCase):
-    def test_guard_rechecks_quote_after_model_delay(self):
+    def test_incomplete_bracket_cannot_be_repaired_after_model_delay(self):
         from scripts.trader.entry_execution import ENTRY_OUTCOMES
 
         h = Harness()
@@ -117,7 +126,7 @@ class RefusalGateTest(unittest.TestCase):
         with patch("scripts.trader.entry_execution._refresh_actionable_bbo", side_effect=refresh):
             h.run()
         self.assertEqual(h.submitted, [])
-        self.assertEqual(ENTRY_OUTCOMES[INST]["reason_code"], "trend_guard_quote")
+        self.assertEqual(ENTRY_OUTCOMES[INST]["status"], "blocked")
 
     def test_invalid_market_data_blocks_entry(self):
         h = Harness()
@@ -197,13 +206,13 @@ class RefusalGateTest(unittest.TestCase):
         self.assertIn("低于交易所最小下单名义", h.printed.getvalue(),
                       "跳过要说明是「风险预算推不出合法数量」，不是静默")
 
-    def test_initial_entry_below_confidence_is_blocked(self):
+    def test_initial_entry_below_previous_confidence_floor(self):
         h = Harness()
         h.brain = {INST: {"decision": {"action": "BUY_LONG", "confidence": 50, "leverage": 3,
                                        "margin_usdt": 100.0}}}
         h.run()
-        self.assertEqual(h.submitted, [], "置信度未达门禁 ⇒ 宁缺毋滥，不许开仓")
-        self.assertIn("未达 80% 门禁", h.printed.getvalue())
+        self.assertEqual(len(h.submitted), 1)
+        self.assertEqual(h.intents[0]["ai_conf"], 50)
 
     def test_existing_position_blocks_initial_entry_when_slots_full(self):
         h = Harness()
@@ -259,7 +268,8 @@ class EntryAcceptedTest(unittest.TestCase):
                 self.assertEqual(len(h.submitted), 1)
                 args, _ = h.submitted[0]
                 self.assertEqual(args[0], alt)
-                self.assertAlmostEqual(args[3], 0.15)
+                # AI-only mode applies full risk budget consistently in demo and live without macro counter-trend halving.
+                self.assertAlmostEqual(args[3], 0.3)
 
     def test_notification_carries_the_clamped_leverage_not_a_hardcoded_three(self):
         """审计 D：曾恒写 3 —— 5x 仓实开也只通知「3x 杠杆」（票圈谎报）。"""
@@ -326,11 +336,11 @@ class ShortSideTest(unittest.TestCase):
         self.assertEqual(len(h.notified), 1)
         self.assertEqual(h.notified[0]["leverage"], 5, "空头通知的杠杆也要是夹取后的真实值")
 
-    def test_initial_short_below_confidence_is_blocked(self):
+    def test_initial_short_below_previous_confidence_floor(self):
         h = self._brain(conf=50)
         h.run()
-        self.assertEqual(h.submitted, [], "空头首开同样宁缺毋滥")
-        self.assertIn("首发开空拦截", h.printed.getvalue())
+        self.assertEqual(len(h.submitted), 1)
+        self.assertEqual(h.intents[0]["ai_conf"], 50)
 
     def test_short_entries_blocked_by_reconciliation(self):
         h = self._brain()
@@ -468,7 +478,7 @@ class SubmittedBracketTest(unittest.TestCase):
 
 
 class ConfidenceTierGateOutcomeTest(unittest.TestCase):
-    def test_inverted_tier_thresholds_records_blocked_outcome_with_inst_id(self):
+    def test_inverted_tier_settings_cannot_block_ai(self):
         from scripts.trader.entry_execution import ENTRY_OUTCOMES
 
         ENTRY_OUTCOMES.pop(INST, None)
@@ -492,13 +502,11 @@ class ConfidenceTierGateOutcomeTest(unittest.TestCase):
         }
         with patch.dict(os.environ, env_patch):
             h.run()
-        self.assertEqual(h.submitted, [])
-        self.assertIn(INST, ENTRY_OUTCOMES)
-        self.assertEqual(ENTRY_OUTCOMES[INST]["status"], "blocked")
-        self.assertIn("配置异常", ENTRY_OUTCOMES[INST]["reason"])
-        self.assertIn("[置信度分档拦截]", h.printed.getvalue())
+        self.assertEqual(len(h.submitted), 1)
+        self.assertEqual(h.intents[0]["ai_conf"], 80)
+        self.assertNotIn("confidence_tier", h.submitted[0][1]["venue_ctx"])
 
-    def test_calibrated_confidence_below_tier_floor_records_both_scores(self):
+    def test_calibrated_score_cannot_replace_model_confidence(self):
         from scripts.trader.entry_execution import ENTRY_OUTCOMES
 
         ENTRY_OUTCOMES.pop(INST, None)
@@ -523,10 +531,6 @@ class ConfidenceTierGateOutcomeTest(unittest.TestCase):
         }
         with patch.dict(os.environ, env_patch):
             h.run()
-        self.assertEqual(h.submitted, [])
-        self.assertIn(INST, ENTRY_OUTCOMES)
-        self.assertEqual(ENTRY_OUTCOMES[INST]["status"], "blocked")
-        self.assertIn("50.0%", ENTRY_OUTCOMES[INST]["reason"])
-        self.assertIn("60.0%", ENTRY_OUTCOMES[INST]["reason"])
-        self.assertIn("55%", ENTRY_OUTCOMES[INST]["reason"])
-        self.assertIn("[置信度分档拦截]", h.printed.getvalue())
+        self.assertEqual(len(h.submitted), 1)
+        self.assertEqual(h.intents[0]["ai_conf"], 60)
+        self.assertNotIn("confidence_tier", h.submitted[0][1]["venue_ctx"])

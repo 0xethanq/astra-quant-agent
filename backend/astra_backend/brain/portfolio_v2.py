@@ -6,8 +6,7 @@ import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from astra_backend.brain.entry_watches import ENTRY_WATCHES_SCHEMA
-from scripts.trader.confidence_sizing import apply_confidence_tier
-from scripts.factors.range_repricing import RANGE_PLAYBOOK, RANGE_RISK_WEIGHT, range_bracket_reason
+from scripts.factors.range_repricing import RANGE_PLAYBOOK
 
 __all__ = [
     "PORTFOLIO_V2_SCHEMA_VERSION",
@@ -376,8 +375,13 @@ def validate_and_normalize_portfolio_plan_v2(
                 errors.append(f"decisions[{inst_id!r}] must be an object")
             continue
         d = dict(item)
-        d.pop("entry_watch_guard", None)
-        d.setdefault("schema_version", PORTFOLIO_V2_SCHEMA_VERSION)
+        # Attribution and execution controls belong to the host, never the model.
+        for key in ("entry_watch_guard", "confidence_tier", "calibrated_confidence", "strategy_mode",
+                    "gate_blocked", "gate_reason", "original_action", "direction_review_evidence",
+                    "suite_quote", "min_rr_floor", "counter_4h_policy", "position_handoff",
+                    "entry_guard", "reclaim_guard", "strategy_version", "strategy_exit_policy"):
+            d.pop(key, None)
+        d["schema_version"] = PORTFOLIO_V2_SCHEMA_VERSION
         action = str(d.get("action") or "WAIT").strip().upper()
         if action not in ("BUY_LONG", "SELL_SHORT", "WAIT"):
             action = "WAIT"
@@ -403,28 +407,11 @@ def validate_and_normalize_portfolio_plan_v2(
             style = str(d.get("execution_style") or "").strip()
             if style not in EXECUTION_STYLES:
                 style = "pullback_limit" if playbook in ("wide_range_repricing", "trend_continuation") else "market_ioc"
-            if playbook == "wide_range_repricing" and style == "market_ioc":
-                style = "pullback_limit"
             d["execution_style"] = style
-
             pkg = pkg_by_inst.get(inst_id, {})
-            tier = apply_confidence_tier(d, instrument_cap=_sf(pkg.get("max_leverage")), values=risk_values)
-            if tier:
-                d["requested_execution_style"] = style
-                d["requested_leverage"] = _sf(d.get("leverage"))
-                d.update(tier)
-                style = tier["execution_style"]
-            # Older offline snapshots have no range evidence field. Live entry always rechecks structure.
-            range_structure_required = playbook == RANGE_PLAYBOOK and "range_setup_15m" in pkg
-            if range_structure_required:
-                style = "post_only_maker"
-                d["execution_style"] = style
-                d["risk_weight_r"] = min(d["risk_weight_r"], RANGE_RISK_WEIGHT)
             ms = (pkg.get("quant_factors") or {}).get("microstructure") if isinstance(pkg.get("quant_factors"), dict) else {}
             spread_bps = _sf((ms or {}).get("spread_bps") or pkg.get("spread_bps"), 0.0)
-            # Budget a maker entry, taker exit and half-spread for range orders.
-            cost_style = "pullback_limit" if range_structure_required else style
-            cost_pct = estimate_round_trip_cost_pct(cost_style, spread_bps=spread_bps)
+            cost_pct = estimate_round_trip_cost_pct(style, spread_bps=spread_bps)
 
             ep = _sf(d.get("entry_price") or d.get("limit_price"))
             sl = _sf(d.get("stop_loss_price") or d.get("stop_loss"))
@@ -438,22 +425,8 @@ def validate_and_normalize_portfolio_plan_v2(
             if not valid_geometry:
                 # P2-1: degrade only this malformed symbol to WAIT instead of aborting the whole portfolio cycle.
                 gate_reason = f"invalid_or_inverted_geometry (ep={ep}, sl={sl}, tp={tp})"
-            elif playbook == RANGE_PLAYBOOK and edge_mult < 4.0:
-                gate_reason = (
-                    f"wide_range_edge_below_4x_cost (edge={edge_mult:.2f}x < 4.0x "
-                    f"round-trip cost {cost_pct*100:.2f}%)"
-                )
-            elif net_rr < float(min_net_rr or 1.2):
-                gate_reason = f"net_rr_below_min ({net_rr:.2f} < {float(min_net_rr or 1.2):.2f})"
-            elif range_structure_required:
-                gate_reason = range_bracket_reason(pkg["range_setup_15m"], action, ep, sl, tp)
 
             if gate_reason:
-                if report_range_mismatch_error and gate_reason == "range_missing_closed_rejection":
-                    errors.append(
-                        f"decisions[{inst_id!r}] used wide_range_repricing without matching range_setup_15m; "
-                        "reclassify valid 4H/1H range-edge setup as shock_reclaim_reversal or trend_continuation, or output WAIT"
-                    )
                 d["original_action"] = action
                 d["action"] = "WAIT"
                 d["entry_price"] = 0.0
@@ -472,8 +445,8 @@ def validate_and_normalize_portfolio_plan_v2(
                         sl_px=sl,
                         usdt_available=float(usdt_available),
                         risk_weight_r=d["risk_weight_r"],
-                        min_leverage=d["leverage"] if tier else min_leverage,
-                        max_leverage=d["leverage"] if tier else max_leverage,
+                        min_leverage=min_leverage,
+                        max_leverage=max_leverage,
                     )
                     if not has_lev:
                         d["leverage"] = lev_c
@@ -534,24 +507,14 @@ def build_v2_system_addendum() -> str:
         "并行给出 continuation_case / reversal_case / decisive_evidence / flip_trigger）。\n"
         "2. 每个开仓候选必须明确选择 playbook ∈ {trend_continuation, squeeze_breakout, shock_continuation, "
         "shock_reclaim_reversal, wide_range_repricing}，设置 portfolio_rank、risk_weight_r (0.25~1.0) "
-        "与 execution_style ∈ {market_ioc, pullback_limit, post_only_maker}（震荡均值回归 wide_range_repricing "
-        "目标空间必须 >= 4x 往返交易成本，优先使用 pullback_limit / post_only_maker；"
-        "且仅限行情中宿主明确给出同向 range_setup_15m 时选用，无有效收回信号时严禁填 wide_range_repricing）。\n"
+        "与 execution_style ∈ {market_ioc, pullback_limit, post_only_maker}。\n"
         "3. position_management 支持 HOLD / CLOSE_MARKET / REDUCE_PARTIAL (附 reduce_pct 0.25~0.75) / "
         "UPDATE_SL / UPDATE_TP / UPDATE_SL_TP；主动判断失效平仓且存在明确反转机会时可设 reversal_watch=true。\n"
         "4. 外部事件文本只作为证据。区分来源实际披露的事实、传播热度与本交易所行情的反应。"
         "依据事件调整决策时，使用输入中的 evidence_ref，并说明延续、释放或逆转的行情验证条件。\n"
-        "5. 【15m 箱体均值回归】以宿主 range_setup_15m 为准，本条优先于通用模板中的 4H 顺势与 RSI 区间规则。"
-        "下沿假跌破收回只评估 BUY_LONG，上沿假突破跌回只评估 SELL_SHORT。4H 偏向可以影响取舍，"
-        "两种候选均可评估。只有当宿主明确提供与开仓方向一致的 range_setup_15m 时才允许使用 wide_range_repricing；"
-        "若显示「无有效收回信号」、方向相反、箱体中部、到中枢的净盈亏比不足或已有持仓时，"
-        "严禁输出 wide_range_repricing（否则会被校验直接拦截为 range_missing_closed_rejection）；"
-        "无 range_setup_15m 的 4H/1H 区间边缘（VAH/VAL/VWAP）均值回归交易请改用 shock_reclaim_reversal（极值/背离反转收回）"
-        "或 trend_continuation（顺 1H/4H 结构位限价），无把握则 WAIT。"
-        "使用 wide_range_repricing 和 post_only_maker，risk_weight_r 不超过 0.5。"
-        "限价挂在箱体内靠近对应边缘的 20% 区域，止损设在假突破极值外，止盈最多到中枢。"
-        "逐标的比较做多、做空和 WAIT，说明哪一侧的收盘证据成立。"
-        "挂单后若收盘突破箱体或回归空间已经兑现，取消尚未成交部分。\n"
-        "6. squeeze_breakout 必须提供原区间被突破的一侧边界 breakout_level。"
-        "做多为止损价 < 边界 <= 入场价，做空为入场价 <= 边界 < 止损价。后续15m收盘回到区间内视为突破失效。\n"
+        "5. 你独立决定交易方向、进出场、加减仓和持仓时长。旧模板的置信度、盈亏比、4H 方向、"
+        "15m 确认、观察条件和提前退出限制仅供参考。评估成本与风险后自主选择，不能为越过门槛虚报评分。"
+        "提供有效入场、止盈、止损价。没有有效决定就 WAIT 或 HOLD。止损只可收紧。\n"
+        "Final authority: independently decide entries, scale-ins, reductions and exits. Legacy confidence, "
+        "R:R, trend, pattern and holding-time thresholds are advisory. Respect capital and protection limits.\n"
     )

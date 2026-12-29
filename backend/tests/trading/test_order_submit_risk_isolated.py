@@ -70,18 +70,19 @@ class SubmitProtectedLimitOrderTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("买多几何不合法", reason)
 
-        # 2. Insufficient RR (Long: RR = 1.0 < 1.4)
-        ok, reason = aft.submit_protected_limit_order("BTC-USDT-SWAP", "buy", "long", 1, 100.0, 110.0, 90.0)
-        self.assertFalse(ok)
-        self.assertIn("盈亏比不足 1.4", reason)
-
-        # 3. Non-finite value (NaN / Inf)
+        # 2. Non-finite value (NaN / Inf)
         ok, reason = aft.submit_protected_limit_order("BTC-USDT-SWAP", "buy", "long", 1, float("nan"), 130.0, 90.0)
         self.assertFalse(ok)
         self.assertIn("有限数值", reason)
 
         # Core rejections must never touch the exchange channel.
         mock_rest.place_order.assert_not_called()
+
+        # 3. Low R:R with valid geometry is allowed in AI-only mode (no deterministic R:R floor)
+        mock_rest.place_order.return_value = [{"ordId": "ord_mock_low_rr", "sCode": "0"}]
+        ok_rr, _ = aft.submit_protected_limit_order("BTC-USDT-SWAP", "buy", "long", 1, 100.0, 110.0, 90.0)
+        self.assertTrue(ok_rr)
+        mock_rest.place_order.reset_mock()
 
         # 4. Valid quote proceeds to the REST place with attached TP/SL legs
         mock_rest.place_order.return_value = [{"ordId": "ord_mock_12345", "sCode": "0"}]

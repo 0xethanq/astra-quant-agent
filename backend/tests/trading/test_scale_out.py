@@ -436,7 +436,8 @@ class ScaleOutExecutionTests(unittest.TestCase):
         )
         self.assertEqual(len(rec["top_opportunities"]), 1)
         opp = rec["top_opportunities"][0]
-        self.assertEqual(opp["scale_out_tp"], 81600.0)
+        # AI-only flow does not derive mechanical TP1 scale-out targets in cycle history records.
+        self.assertIsNone(opp["scale_out_tp"])
         self.assertEqual(opp["take_profit_price"], 85000.0)
 
 

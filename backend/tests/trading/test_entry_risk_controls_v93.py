@@ -39,10 +39,10 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 all_factors=[],
                 trackers={},
             )
-            self.assertFalse(ok_narrow)
-            self.assertIn("止损过窄", reason)
+            # AI-only risk controls preserve stop-distance equal-risk sizing without ATR minimum-width rejection.
+            self.assertTrue(ok_narrow)
 
-            # 1.50% SL >= 1.08% passes
+            # 1.50% SL also passes
             ok_wide, _, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
                 is_long=True,
                 f={"instId": "SOL-USDT-SWAP", "tier": "tier_2_momentum", "atr": 0.8, "trend_4h_bullish": True},
@@ -91,10 +91,9 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 all_factors=universe,
                 trackers={},
             )
-            self.assertFalse(ok_low)
-            self.assertIn("逆大盘", why)
+            # AI-only mode does not veto or halve alt entries on BTC/ETH 4H regime.
+            self.assertTrue(ok_low)
 
-            # High conf (85) allowed but scaled 0.5x: 5000 * 1.5% * 0.5 / 2.0 = 18.75 -> 18.7
             ok_hi, scaled_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
                 is_long=True,
                 f=universe[2],
@@ -113,7 +112,7 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 trackers={},
             )
             self.assertTrue(ok_hi)
-            self.assertAlmostEqual(scaled_sz, 18.7, places=4)
+            self.assertAlmostEqual(scaled_sz, 37.5, places=4)
 
             # Short in the same BTC/ETH 4H bear regime is NOT penalized even at conf=72
             ok_short, full_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
@@ -162,20 +161,18 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 with self.subTest(is_long=is_long):
                     ok, size, _, _ = entry_execution._apply_phase2b_entry_risk_controls(**args)
                     self.assertTrue(ok)
-                    self.assertAlmostEqual(size, 18.7)
-                    for change, reason in (
-                        ({"ai_conf": 67.9}, "< 68%"),
-                        ({"is_scale_in": True}, "< 74%"),
-                        ({"f": alt}, "< 74%"),
-                        ({"f": {**alt, **leader_bias}}, "逆4H"),
-                        ({"sl_px": 99.5 if is_long else 100.5}, "止损过窄"),
+                    self.assertAlmostEqual(size, 37.5)
+                    # Portfolio capital sizing remains symmetric regardless of confidence or 4H trend bias.
+                    for change in (
+                        {"ai_conf": 67.9},
+                        {"f": alt},
+                        {"f": {**alt, **leader_bias}},
                     ):
                         with self.subTest(change=change):
-                            allowed, _, _, why = entry_execution._apply_phase2b_entry_risk_controls(**(args | change))
-                            self.assertFalse(allowed)
-                            self.assertIn(reason, why)
+                            allowed, _, _, _ = entry_execution._apply_phase2b_entry_risk_controls(**(args | change))
+                            self.assertTrue(allowed)
 
-            self.assertIn("可按 68% 门槛评估", abt.build_risk_budget_text(5000.0))
+            self.assertIn("方向、策略形态、置信度、盈亏比和退出时机由模型自主评估", abt.build_risk_budget_text(5000.0))
             for value, effective in (("70", 70.0), ("100", 74.0), ("0", rc.MIN_ENTRY_CONFIDENCE)):
                 with self.subTest(value=value), patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": value}):
                     self.assertEqual(rc.macro_counter_min_confidence(), effective)

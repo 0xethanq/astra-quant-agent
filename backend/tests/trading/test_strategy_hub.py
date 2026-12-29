@@ -66,6 +66,8 @@ def _sample_strategy_package(
             "trail_atr": 3.0,
         },
     }
+    if mode == "llm_portfolio_v2":
+        payload.pop("rules", None)
     if advisory_risk is not None:
         payload["advisory_risk"] = advisory_risk
     if embedded_prompt is not None:
@@ -272,27 +274,31 @@ class StrategyHubCoreTest(unittest.TestCase):
         from astra_backend.shadow_runner import start_shadow_session, stop_shadow_session
 
         account = "okx:demo:default"
-        original = import_package(_sample_strategy_package(), actor="root", origin="community")["imported_id"]
-        activate(account, original, expected=None)
-        before = list_versions(account)
-        candidate = import_package(
-            _sample_strategy_package(mode="candidate_portfolio_v3"), actor="root", origin="community",
-        )["imported_id"]
-        shadow_dir = Path(self._tmp.name) / "shadow"
-        report = start_shadow_session(account, candidate, state_dir=shadow_dir)
-        self.assertEqual(report["candidate_version_id"], candidate)
-        self.assertEqual(active_strategy(account)["id"], original)
-        self.assertEqual(stop_shadow_session(account, state_dir=shadow_dir)["status"], "stopped")
-        with self.assertRaisesRegex(ValueError, "history"):
-            rollback_to_version(account, candidate, expected=original)
-        self.assertEqual(list_versions(account)["activation_history"], before["activation_history"])
+        from unittest.mock import patch as _patch
+        with _patch("astra_backend.strategy_workbench.resolve_strategy_model", return_value={}):
+            original = import_package(
+                _sample_strategy_package(mode="llm_portfolio_v2"), actor="root", origin="community",
+            )["imported_id"]
+            activate(account, original, expected=None)
+            before = list_versions(account)
+            candidate = import_package(
+                _sample_strategy_package(mode="llm_portfolio_v2"), actor="root", origin="community",
+            )["imported_id"]
+            shadow_dir = Path(self._tmp.name) / "shadow"
+            report = start_shadow_session(account, candidate, state_dir=shadow_dir)
+            self.assertEqual(report["candidate_version_id"], candidate)
+            self.assertEqual(active_strategy(account)["id"], original)
+            self.assertEqual(stop_shadow_session(account, state_dir=shadow_dir)["status"], "stopped")
+            with self.assertRaisesRegex(ValueError, "history"):
+                rollback_to_version(account, candidate, expected=original)
+            self.assertEqual(list_versions(account)["activation_history"], before["activation_history"])
 
-        activate(account, candidate, expected=original)
-        with self.assertRaises(StrategyChanged):
-            rollback_to_version(account, original, expected=original)
-        self.assertEqual(active_strategy(account)["id"], candidate)
-        rollback_to_version(account, original, expected=candidate, actor="root", reason="restore baseline")
-        retry = rollback_to_version(account, original, expected=original)
+            activate(account, candidate, expected=original)
+            with self.assertRaises(StrategyChanged):
+                rollback_to_version(account, original, expected=original)
+            self.assertEqual(active_strategy(account)["id"], candidate)
+            rollback_to_version(account, original, expected=candidate, actor="root", reason="restore baseline")
+            retry = rollback_to_version(account, original, expected=original)
         self.assertFalse(retry["changed"])
         restored = list_versions(account)
         self.assertEqual(restored["active_version"], original)

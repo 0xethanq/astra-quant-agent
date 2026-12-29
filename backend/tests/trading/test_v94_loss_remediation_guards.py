@@ -163,10 +163,17 @@ class Phase1ExitAndCooldownGuardTests(unittest.TestCase):
                     venue_registry=MagicMock(),
                     current_environment=lambda: SimpleNamespace(mode="demo", simulated=True),
                 )
-            close_fn.assert_not_called()
-            self.assertTrue(any("尚未达到AI主动止盈门槛" in a for a in actions), actions)
+            # AI-only position management executes AI's CLOSE_MARKET directly without min-profit-R blocking.
+            close_fn.assert_called_once()
+            self.assertTrue(any("AI整仓退出" in a for a in actions), actions)
 
-            # 浮盈达到 +1.2R (2620 vs 2500) >= 1.0R 时放行
+            # 浮盈达到 +1.2R (2620 vs 2500) 时同样正常放行
+            close_fn.reset_mock()
+            trackers["ETH-USDT-SWAP_long"] = {
+                "entryTime": now - 200 * 60,
+                "entryPx": 2500.0,
+                "initialStopPx": 2400.0,
+            }
             pos_win = dict(pos, markPx="2620")
             actions_win = []
             with patch.dict(os.environ, {

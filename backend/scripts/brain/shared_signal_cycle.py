@@ -145,6 +145,14 @@ def run_subscriber_shared_signal_cycle(
         record_cycle_health("failed", "等待共享信号超时，跳过本轮新开仓")
         return True, None
 
+    # Only a publisher running the same AI contract may place orders for a subscriber.
+    published = signal_payload.get("decisions_by_base") or {}
+    if not published or any(
+        not isinstance(row, dict) or row.get("schema_version") != ONLINE_STRATEGY_MODE
+        for row in published.values()
+    ):
+        record_cycle_health("failed", "共享信号没有可验证的 AI 决策版本")
+        return True, None
     publisher_venue = str(signal_payload.get("publisher_venue") or "publisher")
     signal_id = str(signal_payload.get("signal_id") or "")
     shared_meta = {
@@ -178,6 +186,7 @@ def run_subscriber_shared_signal_cycle(
         sync_closes=bool(shared_cfg.get("sync_closes", True)),
         risk_per_trade_ratio=risk_per_trade_ratio,
         max_margin_equity_ratio=max_margin_equity_ratio,
+        local_direction_recheck=False,
         venue=_sub_venue,
         account_key=_sub_acct,
         environment=_sub_env,

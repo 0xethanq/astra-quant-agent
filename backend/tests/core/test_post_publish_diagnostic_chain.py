@@ -31,8 +31,7 @@ def test_task06_runtime_confirmation_and_first_divergence_trace_chain(tmp_path, 
     monkeypatch.setattr(wb, "account_key", lambda: acct_a)
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
 
-    pkg = next(p for p in _starter_packages() if p["package_id"].endswith("/v3-core-dual-engine"))
-    ver_id = import_package(pkg)["imported_id"]
+    ver_id = wb.save_version(wb.freeze_draft(wb.OnlineStrategyDraft(name="AI V2", mode="llm_portfolio_v2")))["id"]
     wb.activate(acct_a, ver_id, expected=None, actor="superadmin", reason="publish")
 
     store = TraceStore(tmp_path / "trace.db")

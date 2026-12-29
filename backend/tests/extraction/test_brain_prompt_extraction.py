@@ -145,18 +145,14 @@ class InjectionContractTest(unittest.TestCase):
         self.assertNotIn("6x ~ 12x", text, "渲染出了旧区间，说明常量被 import 期烘焙")
 
     def test_confidence_gate_is_read_at_call_time(self):
-        """加仓置信度门禁必须调用期读（它会直接进提示词，写死就是口径漂移）。"""
+        """加仓参考置信度必须调用期读（它会直接进提示词，写死就是口径漂移）。"""
         text = self._render(MAX_SCALE_IN_COUNT=1, MIN_SCALE_IN_CONFIDENCE=66)
-        self.assertIn("置信度 ≥ 66%", text, "加仓置信度门禁未读到补丁值")
+        self.assertIn("加仓 66%", text, "加仓参考置信度未读到补丁值")
 
     def test_scale_in_disabled_flag_is_read_at_call_time(self):
         text = self._render(MAX_SCALE_IN_COUNT=0)
-        # ⚠️ 2026-09-30 改锚：`MAX_SCALE_IN_COUNT <= 0` 走的从来**不是** "最多 0 次"
-        # 那条分支，而是"已禁用"分支（`build_risk_budget_text` 里的三目）。旧断言
-        # `最多0次` 在旧内联 f-string 里也许凑巧成立过，但按现实现必须是禁用文案 ——
-        # 改锚到这里反而更准：它证明的是"0 这个补丁值被**读到**并改变了分支"。
-        self.assertIn("金字塔加仓: 已禁用", text, "加仓次数上限未读到补丁值（没走禁用分支）")
-        self.assertNotIn("最多 2 次", text, "渲染出了旧上限，说明常量被 import 期烘焙")
+        self.assertIn("加仓最多 0 次", text, "加仓次数上限未读到补丁值")
+        self.assertNotIn("加仓最多 2 次", text, "渲染出了旧上限，说明常量被 import 期烘焙")
 
     def test_safe_float_is_injected_and_used(self):
         """`safe_float` 必须是被注入进来的那个。

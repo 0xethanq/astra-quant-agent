@@ -13,6 +13,7 @@ export const enAdminStrategy = {
   workbenchTitle: 'Strategy Workbench',
   workbenchActive: 'Active Strategy',
   workbenchVersion: 'Strategy version',
+  aiOnlyExecution: 'AI decides entries, scale-ins, reductions and exits online. Quantitative drafts are for research and replay only. Existing account risk limits still apply.',
   workbenchLegacy: 'Default LLM Portfolio V2',
   workbenchMode: {
     candidate_portfolio_v3: 'V3 quant-first playbooks',

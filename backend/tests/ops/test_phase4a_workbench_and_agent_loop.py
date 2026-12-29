@@ -239,7 +239,7 @@ def test_workbench_metadata_diff_multistep_rollback_and_risk_overrides(monkeypat
 
     with pytest.raises(ValueError, match="saved V2"):
         wb.rollback_to_version(acct, to_default=True, expected=v1["id"], actor="ops")
-    with pytest.raises(ValueError, match="Only LLM Portfolio"):
+    with pytest.raises(ValueError, match="Only AI portfolio versions can be published"):
         wb.rollback_to_version(acct, target_version_id=benchmark["id"], expected=v1["id"], actor="ops")
     assert wb.active_strategy(acct)["id"] == v1["id"]
 

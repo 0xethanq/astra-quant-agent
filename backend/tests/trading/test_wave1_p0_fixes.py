@@ -89,24 +89,15 @@ def test_position_exit_holds_trailing_sl_on_sync_failure_and_reconciles_tightene
             "stage_desc": "持有监控中",
         }
     }
+    # AI-only position_exit preserves already-tightened stop reconciliation (reconcile_stop=True)
+    # without running mechanical ratchet syncs behind the AI's back.
     kw_fail, protect_calls_fail, sync_calls_fail = _position_exit_kwargs(sync_returns=False, floor=70100.0)
     exited, detail = manage_position_tp_and_trailing(f, curr_pos, trackers_fail, "2026-10-01 10:05:00", [], **kw_fail)
     assert exited is False
     assert detail == "持仓监控中"
-    assert len(sync_calls_fail) == 1
+    assert len(sync_calls_fail) == 0
     assert trackers_fail["BTC-USDT-SWAP_long"]["trailingStopPx"] == 69200.0
     assert protect_calls_fail[-1][5].get("reconcile_stop") is True
-
-    # Case 2: sync returns True -> trailingStopPx advances to 70100.0.
-    trackers_ok = {
-        "BTC-USDT-SWAP_long": dict(trackers_fail["BTC-USDT-SWAP_long"])
-    }
-    kw_ok, _, sync_calls_ok = _position_exit_kwargs(sync_returns=True, floor=70100.0)
-    exited2, detail2 = manage_position_tp_and_trailing(f, curr_pos, trackers_ok, "2026-10-01 10:05:00", [], **kw_ok)
-    assert exited2 is False
-    assert detail2 == "持仓监控中"
-    assert len(sync_calls_ok) == 1
-    assert trackers_ok["BTC-USDT-SWAP_long"]["trailingStopPx"] == 70100.0
 
 
 # ---------------------------------------------------------------------------

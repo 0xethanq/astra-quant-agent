@@ -15,12 +15,7 @@ from astra_backend.replay.loader import (
     _sf,
     _spec_values,
 )
-from scripts.factors.range_repricing import (
-    CONFIRMATION_WINDOW,
-    RANGE_PLAYBOOK,
-    range_price_valid,
-)
-from scripts.order_risk import validate_quote_geometry_and_rr
+from scripts.order_risk import validate_quote_geometry
 from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
 
 
@@ -260,8 +255,6 @@ def build_orders_from_v2_plan(
             continue
         try:
             entry, stop, target = (float(d[key]) for key in ("entry_price", "stop_loss_price", "take_profit_price"))
-            confidence = float(d.get("confidence", 0))
-            cal_conf = float(d.get("calibrated_confidence", confidence))
         except (KeyError, ValueError, TypeError):
             counts["invalid_outputs"] += 1
             continue
@@ -269,10 +262,6 @@ def build_orders_from_v2_plan(
         style = str(d.get("execution_style") or "market_ioc").strip().lower()
         order_type = "post_only" if style == "post_only_maker" else ("limit" if style == "pullback_limit" else "market")
         price = p["price"]
-        range_setup = p.get("range_setup_15m") if d.get("playbook") == RANGE_PLAYBOOK else None
-        if range_setup and (base in live or not range_price_valid(range_setup, price, target=target)):
-            counts["range_entry_no_longer_valid"] += 1
-            continue
         if order_type == "market":
             exec_px = price
             if entry > 0:
@@ -284,11 +273,8 @@ def build_orders_from_v2_plan(
                 counts["invalid_outputs"] += 1
                 continue
 
-        ok, _, rr = validate_quote_geometry_and_rr(
-            action_norm, exec_px, target, stop,
-            confidence=confidence, calibrated_confidence=cal_conf, min_rr_floor=risk["min_rr"],
-        )
-        if not ok or rr < risk["min_rr"] or (risk["max_rr"] > 0 and rr > risk["max_rr"]):
+        ok, _, _ = validate_quote_geometry(action_norm, exec_px, target, stop)
+        if not ok:
             counts["risk_rejected"] += 1
             continue
 
@@ -338,12 +324,6 @@ def build_orders_from_v2_plan(
         atr = float(d.get("atr_4h") or (p.get("features_4h") or {}).get("atr_4h") or p.get("atr") or p.get("atr_1h") or 0)
         trail_mult = float(d.get("trail_atr_mult") or 3)
         distance = atr * trail_mult
-        scen_exit = None
-        if range_setup:
-            scen_exit = {
-                "playbook": "wide_range_repricing",
-                "invalidation_price": range_setup.get("invalidation_price") or stop,
-            }
         owned[base] = {
             "watermark": exec_px,
             "hwm": exec_px,
@@ -352,16 +332,7 @@ def build_orders_from_v2_plan(
             "atr_4h": atr,
             "trail_mult": trail_mult,
             "entry_regime": p.get("market_regime"),
-            **({"range_setup_15m": range_setup, "range_target": target, "scenario_exit": scen_exit} if range_setup else {}),
         }
-        try:
-            from scripts.risk_constants import trading_parameter as _rp_param
-
-            ts_hours = float(risk.get("time_stop_hours") if risk.get("time_stop_hours") is not None else (_rp_param("ASTRA_TIME_STOP_HOURS") or 0.0))
-            ts_band = float(_rp_param("ASTRA_TIME_STOP_ATR_BAND") or 0.15)
-            ts_decay_r = float(_rp_param("ASTRA_TIME_DECAY_STOP_R") or 0.55)
-        except Exception:
-            ts_hours, ts_band, ts_decay_r = float(risk.get("time_stop_hours") or 0.0), 0.15, 0.55
         order_sig: dict[str, Any] = {
             "symbol": symbol,
             "action": action_norm,
@@ -376,16 +347,13 @@ def build_orders_from_v2_plan(
             "stop_loss_price": stop,
             "take_profit_price": target,
             "tp1_px": float(d.get("tp1_px") or 0.0),
-            "auto_tp1": not bool(range_setup),
-            "time_stop_hours": ts_hours,
-            "time_stop_band": ts_band,
-            "time_decay_stop_r": ts_decay_r,
+            "auto_tp1": False,
+            "time_stop_hours": 0,
+            "time_decay_stop_r": 0,
             "entry_regime": str(p.get("market_regime") or "UNKNOWN"),
         }
         if order_type in ("limit", "post_only"):
             order_sig["expires_at_ms"] = timestamp_ms + cadence_ms * 2
-        if range_setup:
-            order_sig["expires_at_ms"] = range_setup["confirmed_ms"] + CONFIRMATION_WINDOW * BAR_MS
         new_orders.append(order_sig)
 
     if trace_entry is not None:

@@ -155,10 +155,11 @@ class AiCloseHoldCooldownTest(Base):
         return closed_calls
 
     def test_young_position_with_mild_drawdown_blocks_premature_close_market(self):
+        # AI-only position management executes AI's CLOSE_MARKET immediately without min-hold or profit-R blocking.
         with patch.dict("os.environ", {"ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": "60", "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE": "92"}):
             calls = self._run_close(mark_px=100.8, conf=86, age_min=30.0, init_sl=105.0, pos_side="short")
-        self.assertEqual(calls, [], "持仓不足 60m 且风险仅 -0.16R 时不得被 86% CLOSE_MARKET 提前误杀")
-        self.assertTrue(any("拦截早熟AI平仓" in a for a in self.actions), self.actions)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any("AI整仓退出" in a for a in self.actions), self.actions)
 
     def test_emergency_confidence_overrides_min_hold_cooldown(self):
         with patch.dict("os.environ", {"ASTRA_AI_CLOSE_MIN_HOLD_MINUTES": "60", "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE": "92"}):

@@ -89,8 +89,9 @@ def test_activation_idempotency_replays_cleanly_and_rejects_mismatched_intent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     _isolate(monkeypatch, tmp_path, "okx:demo:acct1")
-    v1 = save_version(freeze_draft(OnlineStrategyDraft(name="Candidate One", mode="quant_pure")))
-    v2 = save_version(freeze_draft(OnlineStrategyDraft(name="Candidate Two", mode="quant_pure")))
+    monkeypatch.setattr(strategy_workbench, "resolve_strategy_model", lambda _: {})
+    v1 = save_version({"name": "Candidate One", "mode": "llm_portfolio_v2"})
+    v2 = save_version({"name": "Candidate Two", "mode": "llm_portfolio_v2"})
 
     rev1 = strategy_review("okx:demo:acct1", v1["id"], None)
     first = activate_reviewed(

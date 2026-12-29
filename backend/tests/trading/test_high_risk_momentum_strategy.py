@@ -117,8 +117,7 @@ def test_risk_budget_text_reflects_proportional_margin_band():
         hrm_text = risk_budget.build_risk_budget_text(10_000.0)
     assert "可用余额 12%~36%" in hrm_text
     assert "5x ~ 15x" in hrm_text
-    assert "最多 3 次" in hrm_text
-    assert "纯 4H 吊灯追踪退出: 已开启" in hrm_text
+    assert "加仓最多 3 次" in hrm_text
 
 
 def test_high_risk_momentum_prompt_profiles_exist_and_validate():

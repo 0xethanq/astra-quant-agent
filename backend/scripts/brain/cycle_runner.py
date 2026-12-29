@@ -105,20 +105,14 @@ def resolve_cycle_llm_credentials(
     if strategy is not None:
         from astra_backend.llm_manager import execute_llm_request as _pinned_request
         from astra_backend.strategy_workbench import (
-            QUANT_PURE_STRATEGY_MODE,
-            V3_STRATEGY_MODE,
-            require_online_strategy,
+            trading_strategy,
             resolve_strategy_model,
         )
 
         pinned_request = _pinned_request
         try:
-            resolved_strategy = require_online_strategy(strategy)
+            resolved_strategy = trading_strategy(strategy)
             eff_mode = str(resolved_strategy.get("mode") or "")
-            veto_mode = str(resolved_strategy.get("veto_mode") or "").strip().lower()
-            model_skipped = eff_mode == QUANT_PURE_STRATEGY_MODE or (
-                eff_mode == V3_STRATEGY_MODE and veto_mode == "deterministic"
-            )
             model_runtime = resolve_strategy_model(resolved_strategy)
         except (ValueError, RuntimeError) as exc:
             record_cycle_health_fn("failed", str(exc))

@@ -13,6 +13,7 @@ export const zhAdminStrategy = {
   workbenchTitle: '策略工作台',
   workbenchActive: '当前交易策略',
   workbenchVersion: '策略版本',
+  aiOnlyExecution: '在线交易由 AI 决定开仓、加减仓和退出。量化版本仅供研究和回放，已有版本继续使用原账户风险上限。',
   workbenchLegacy: '系统默认 LLM Portfolio V2',
   workbenchMode: {
     candidate_portfolio_v3: 'V3 多策略量化优先',

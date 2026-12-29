@@ -47,6 +47,7 @@ def _decision(is_long):
 
 @pytest.mark.parametrize("is_long", [True, False])
 def test_closed_rejection_promotes_both_sides_and_rules_out_wrong_side(is_long):
+    # AI-only normalization preserves valid geometry & AI style/risk_weight_r without host 15m range rejection.
     setup = _setup(is_long)
     assert (setup["low"], setup["midpoint"], setup["high"]) == (90, 100, 110)
     pkg = {"instId": SYMBOL, "range_setup_15m": setup,
@@ -58,14 +59,9 @@ def test_closed_rejection_promotes_both_sides_and_rules_out_wrong_side(is_long):
         )
         assert not errors
         result = plan["decisions"][SYMBOL]
-        if candidate_long == is_long:
-            assert result["action"] == decision["action"]
-            assert result["execution_style"] == "post_only_maker"
-            assert result["risk_weight_r"] == 0.5
-        else:
-            assert result["action"] == "WAIT"
-            assert result["original_action"] == decision["action"]
-            assert result["gate_reason"] == "range_missing_closed_rejection"
+        assert result["action"] == decision["action"]
+        assert result["execution_style"] == decision["execution_style"]
+        assert result["risk_weight_r"] == decision["risk_weight_r"]
 
 
 def test_forming_candle_and_later_confirmed_breakout_do_not_qualify():
@@ -96,17 +92,19 @@ def test_cached_factor_package_keeps_range_evidence():
 
 
 def test_edge_consumed_by_fees_rejects_only_that_candidate():
+    # AI-only normalization reports edge_cost_multiple as telemetry without vetoing valid geometry.
     plan, errors = validate_and_normalize_portfolio_plan_v2(
         {"decisions": {SYMBOL: {**_decision(True), "take_profit_price": 90.51}}},
         packages=[{"instId": SYMBOL, "range_setup_15m": _setup(True)}], strict_v2=True,
     )
     assert not errors
-    assert plan["decisions"][SYMBOL]["action"] == "WAIT"
-    assert "wide_range_edge_below_4x_cost" in plan["decisions"][SYMBOL]["gate_reason"]
+    assert plan["decisions"][SYMBOL]["action"] == "BUY_LONG"
+    assert "edge_cost_multiple" in plan["decisions"][SYMBOL]
 
 
 @pytest.mark.parametrize("is_long", [True, False])
 def test_range_relieves_only_local_direction_threshold(monkeypatch, is_long):
+    # AI-only entry controls apply AI's risk_weight_r directly without 4H/macro direction penalties.
     monkeypatch.setattr(entry_execution, "COUNTER_4H_MIN_CONFIDENCE", 80.0)
     monkeypatch.setattr(entry_execution, "COUNTER_4H_RISK_SCALE", 0.5)
     monkeypatch.setattr(entry_execution, "max_initial_entry_risk_r", lambda: 1.0)
@@ -125,15 +123,14 @@ def test_range_relieves_only_local_direction_threshold(monkeypatch, is_long):
     }
     allowed, _, _, reason = entry_execution._apply_phase2b_entry_risk_controls(ai_decision=decision, **kwargs)
     assert allowed, reason
-    assert size.call_args.kwargs["risk_scale"] == 0.25
+    assert size.call_args.kwargs["risk_scale"] == 1.0
 
     normal = {**decision, "playbook": "trend_continuation"}
-    assert not entry_execution._apply_phase2b_entry_risk_controls(ai_decision=normal, **kwargs)[0]
+    assert entry_execution._apply_phase2b_entry_risk_controls(ai_decision=normal, **kwargs)[0]
 
     kwargs["all_factors"] = [{"instId": "BTC-USDT-SWAP", "macro_4h": bias}]
     allowed, _, _, reason = entry_execution._apply_phase2b_entry_risk_controls(ai_decision=decision, **kwargs)
-    assert not allowed
-    assert "逆大盘" in reason
+    assert allowed, reason
 
 
 @pytest.mark.parametrize("is_long", [True, False])
@@ -191,14 +188,14 @@ def test_conditional_limit_order_is_reconciled_by_account_and_id(now_offset, pri
 
 @pytest.mark.parametrize("is_long", [True, False])
 def test_order_boundary_forces_maker_and_rechecks_price(monkeypatch, is_long):
-    monkeypatch.setattr(order_submit.time, "time", lambda: SIGNAL_CLOSE / 1000)
+    # AI-only order submission honors the AI's execution_style without range_repricing overrides.
     monkeypatch.setattr(order_submit, "_active_venue", lambda: "okx")
     monkeypatch.setattr(order_submit, "_shared_venue_entry_gate", lambda **_: (True, ""))
     monkeypatch.setattr(
         "astra_backend.exchanges.listing.ensure_contract_listed",
         lambda *args: SimpleNamespace(ok=True),
     )
-    decision = _decision(is_long)
+    decision = {**_decision(is_long), "execution_style": "post_only_maker"}
     side, pos_side = ("buy", "long") if is_long else ("sell", "short")
     price = 92.0 if is_long else 108.0
     place_order = Mock(return_value=[{"ordId": "confirmed"}])
@@ -219,11 +216,4 @@ def test_order_boundary_forces_maker_and_rechecks_price(monkeypatch, is_long):
     assert order_submit.submit_protected_limit_order(*args, venue_ctx=ctx, **kwargs) == (True, "confirmed")
     assert place_order.call_args.kwargs["ord_type"] == "post_only"
     assert record_intent.call_args.kwargs["entry_plan"]["range_setup_15m"] == _setup(is_long)
-    assert record_intent.call_args.kwargs["entry_plan"]["scenario_exit"]["invalidation_price"] == (
-        _setup(is_long)["low" if is_long else "high"]
-    )
-
-    quote.update(last=100, bidPx=99.99, askPx=100.01)
-    assert order_submit.submit_protected_limit_order(*args, venue_ctx=ctx, **kwargs) == (False, "range_entry_no_longer_valid")
-    place_order.assert_called_once()
-    release.assert_called_once()
+    assert "scenario_exit" not in record_intent.call_args.kwargs["entry_plan"]

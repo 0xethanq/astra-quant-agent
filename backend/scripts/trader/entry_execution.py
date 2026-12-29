@@ -41,12 +41,7 @@ except Exception:
         def effective_atr_floor_ratio(tier: str = "") -> float:
             return {"tier_1_bluechip": 0.005, "tier_2_momentum": 0.008, "tier_3_high_vol": 0.012}.get(str(tier or ""), 0.008)
 
-from astra_backend.execution import demo_trial
 from astra_backend.math_utils import safe_float
-from scripts.factors.dual_engine import trend_guard_quote_ok
-from scripts.factors.range_repricing import (
-    RANGE_PLAYBOOK,
-)
 from scripts.risk_constants import (
     macro_counter_min_confidence,
     macro_counter_filter_enabled,
@@ -54,7 +49,6 @@ from scripts.risk_constants import (
     trading_parameter,
 )
 from scripts.okx_runtime import current_environment
-from scripts.trader.scenario_exit import fixed_range_exit
 from scripts.trader.confidence_sizing import apply_confidence_tier
 from scripts.trader.entry_guards import (
     apply_phase2b_entry_risk_controls_impl,
@@ -79,8 +73,6 @@ from scripts.trader.entry_support import (
     record_submission_impl,
     refresh_actionable_bbo_impl,
     reset_cycle_budget_impl,
-    resolve_confidence_tier_and_entry_plan,
-    resolve_entry_guard_and_range_plan,
     should_skip_demo_range_plan,
 )
 
@@ -173,6 +165,20 @@ def _is_macro_leader_counter_trend(
     )
 
 
+def _is_in_same_side_stop_cooldown(inst_id: str, is_long: bool) -> bool:
+    """判定同标的同方向是否处于止损冷却期（独立于量化打分引擎，异常时 fail-closed）。"""
+    try:
+        from scripts.trader.cycle_orchestrator import resolve_trader_facade
+        _aft_mod = resolve_trader_facade()
+        cd_fn = getattr(_aft_mod, "is_in_stop_cooldown", None) if _aft_mod is not None else None
+        if callable(cd_fn):
+            return bool(cd_fn(inst_id, "long" if is_long else "short"))
+        return False
+    except Exception as exc:
+        _logger.warning("Same-side stop cooldown wrapper failed for %s; fail-closed: %s", inst_id, exc)
+        return True
+
+
 def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, int]:
     """判定同标的反向是否在止损后防打脸冷却期内（防硬止损/云端止损后立刻反手遭双杀）。"""
     rev_min = 0
@@ -243,7 +249,7 @@ def _apply_phase2b_entry_risk_controls(
     all_factors: Optional[List[Dict[str, Any]]], trackers: Optional[Dict[str, Any]],
     is_scale_in: bool = False, ai_decision: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, float, float, str]:
-    """Phase 2B 入场风控前置：自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 相关性R + 1R仓位。"""
+    """Phase 2B 入场风控前置：组合在途总风险R上限 + 相关性R + 1R仓位。"""
     from scripts.risk_constants import minimum_stop_loss_atr_multiplier
 
     corr_cap = corr_risk_cap(
@@ -305,19 +311,6 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
     _reset_cycle_budget(pending_inst_ids, pending_order_sides)
     _refresh_actionable_bbo(all_factors, brain_cache)
 
-    trials = {}
-    if not cb_active and not entries_blocked and isinstance(brain_cache, dict):
-        for factor in all_factors or ():
-            iid = factor.get("instId")
-            info = brain_cache.get(iid) or {}
-            if (not factor.get("position") and iid not in pending_inst_ids
-                    and demo_trial.candidate(info, iid, MIN_ENTRY_CONFIDENCE)
-                    and trading_parameter("ASTRA_CONFIDENCE_TIER_SIZING_ENABLED")
-                    and trading_parameter("ASTRA_MIN_ENTRY_CONFIDENCE") == MIN_ENTRY_CONFIDENCE):
-                trial = demo_trial.qualify(info, iid, current_environment(), MIN_ENTRY_CONFIDENCE)
-                if trial:
-                    trials[iid] = trial
-
     def _rank_key(pair):
         idx, item = pair
         iid = item.get("instId") if isinstance(item, dict) else None
@@ -326,7 +319,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
             rk = int(dec.get("portfolio_rank") or 999)
         except (TypeError, ValueError):
             rk = 999
-        return (iid in trials, rk if rk > 0 else 999, idx)
+        return (rk if rk > 0 else 999, idx)
 
     ordered_factors = [item for _, item in sorted(enumerate(all_factors or []), key=_rank_key)]
     for f in ordered_factors:
@@ -341,23 +334,10 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
             _out_log.warning("[行情闸门] %s 行情数据不完整或指标缺失，禁止开仓", f["name"])
             continue
 
-        score, action, reasons, strat_tag, strat_desc = evaluate_asset_signal(f)
-        inst_id = f["instId"]
         curr_pos = f["position"]
         prec = f["precision"]
         ct_val = f["ctVal"]
-        profile = ASSET_CLASS_PROFILES.get(asset_type, ASSET_CLASS_PROFILES["crypto"])
-
-        adaptive_cfg = load_adaptive_config()
-        # P2-5：池条目 per-instrument 参数优先
-        _inst_profile = instrument_profile(f, asset_type)
-        tp_mult = adaptive_cfg.get("tp_atr_mult", _inst_profile.get("tp_atr_mult", 2.2))
-        sl_mult = adaptive_cfg.get("sl_atr_mult", _inst_profile.get("sl_atr_mult", 1.3))
-
         atr = max(f["atr"], f["price"] * 0.005)
-        min_prof = adaptive_cfg.get("min_profit_ratio", profile.get("min_profit_ratio", 0.008))
-        tp_dist = max(atr * tp_mult, f["price"] * min_prof)
-        sl_dist = atr * sl_mult
 
         # Gate 1: LLM AI Brain Full Execution Authority
         # When AI Brain is active, AI Brain is the SOLE decider for action, leverage, margin, and TP/SL.
@@ -367,25 +347,17 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
             _record_entry_diagnostic(f.get("name"), "omitted", 0.0, "本轮无有效新鲜 AI 决策")
             continue
 
-        trial = trials.get(inst_id)
-        ai_decision = {**ai_info["decision"], "_demo_trial": trial}
-        _tier_ok, ai_decision, entry_plan = resolve_confidence_tier_and_entry_plan(
-            f, ai_decision, inst_id=inst_id, apply_confidence_tier_fn=apply_confidence_tier,
-            trading_parameter_fn=trading_parameter, out_log=_out_log,
-            record_diag_fn=_record_entry_diagnostic,
-        )
-        if not _tier_ok:
+        ai_decision = ai_info["decision"]
+        if not isinstance(ai_decision, dict) or ai_decision.get("schema_version", "llm_portfolio_v2") != "llm_portfolio_v2":
+            _record_entry_diagnostic(f.get("name"), "gate", 0, "非 AI 组合指令", inst_id=inst_id)
             continue
-        if trial:
-            entry_plan.update(demo_trial=True, admission_score=str(trial.score),
-                              calibration_scope=trial.scope, calibration_samples=trial.samples)
+        from astra_backend.strategy_workbench import ENTRY_STRATEGY_FIELDS, ENTRY_V2_PLAN_FIELDS
+        entry_plan = {k: ai_decision[k] for k in (*ENTRY_STRATEGY_FIELDS, *ENTRY_V2_PLAN_FIELDS)
+                      if ai_decision.get(k) is not None}
         ai_act = str(ai_decision.get("action", "WAIT")).upper()
-        ai_conf = safe_float(ai_decision.get("calibrated_confidence", ai_decision.get("confidence")))
+        ai_conf = safe_float(ai_decision.get("confidence"))
         ai_reason = ai_decision.get("summary_reason", "")
         position_owner = (trackers.get(f"{inst_id}_{str(curr_pos.get('side') or '').lower()}") or {}) if curr_pos else {}
-        if ai_act in {"BUY_LONG", "SELL_SHORT"} and fixed_range_exit(position_owner):
-            _record_entry_diagnostic(f.get("name"), "gate", ai_conf, "箱体回归仓位禁止加仓", inst_id=inst_id)
-            continue
         if (
             curr_pos
             and ai_act in {"BUY_LONG", "SELL_SHORT"}
@@ -400,28 +372,25 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
         f["ai_confidence"] = ai_conf
         f["policy_version"] = ai_info.get("policy_version", "")
         f["policy_hash"] = ai_info.get("policy_hash", "")
-        f["_dual_engine_setup"] = str(ai_decision.get("dual_engine_setup") or "") if isinstance(ai_decision, dict) else ""
-        f["_veto_risk_scale"] = ai_decision.get("veto_risk_scale", 1.0) if isinstance(ai_decision, dict) else 1.0
-
         # Direct Action Assignment from LLM
         _cd_ok, action, strat_tag, strat_desc = evaluate_entry_cooldown_and_action(
             f, ai_act=ai_act, ai_conf=ai_conf, ai_reason=ai_reason, ai_decision=ai_decision,
             inst_id=inst_id, curr_pos=curr_pos, rev_cd_fn=_is_in_whipsaw_reverse_cooldown,
             streak_cd_fn=_is_direction_in_streak_cooldown, record_diag_fn=_record_entry_diagnostic,
-            out_log=_out_log,
+            out_log=_out_log, stop_cd_fn=_is_in_same_side_stop_cooldown,
         )
         if not _cd_ok:
             continue
 
-        _guard_ok, guard, range_plan = resolve_entry_guard_and_range_plan(
-            f, ai_decision, ai_info, inst_id=inst_id, ai_act=ai_act, ai_conf=ai_conf,
-            curr_pos=curr_pos, pending_inst_ids=pending_inst_ids, entry_plan=entry_plan,
-            prec=prec, simulated=bool(current_environment().simulated),
-            trend_guard_ok_fn=trend_guard_quote_ok, skip_demo_fn=_should_skip_demo_range_plan,
-            demo_range_fn=_demo_range_plan, range_playbook=RANGE_PLAYBOOK,
-            record_diag_fn=_record_entry_diagnostic, entry_outcomes=ENTRY_OUTCOMES, out_log=_out_log,
+        # An invalid bracket must never be repaired into a different trade.
+        from scripts.order_risk import validate_quote_geometry
+        limit_px, tp_px, sl_px = (
+            round(safe_float(ai_decision.get(key)), prec)
+            for key in ("entry_price", "take_profit_price", "stop_loss_price")
         )
-        if not _guard_ok:
+        ok, reason, _ = validate_quote_geometry(action, limit_px, tp_px, sl_px)
+        if not ok or ai_decision.get("gate_blocked") or ai_decision.get("decision_source") == "omitted":
+            _record_entry_diagnostic(f.get("name"), "gate", ai_conf, reason or "AI 指令无效", inst_id=inst_id)
             continue
 
         # Dynamic Equal-Risk Position Size with AI Custom Margin Allocation
@@ -472,21 +441,12 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
 
             # Case A: Standard Initial Entry (No existing position & slot available)
             if not curr_pos and inst_id not in pending_inst_ids and reserved_slot_count < MAX_CONCURRENT_POSITIONS and reserved_long_count < MAX_SAME_DIRECTION_POSITIONS:
-                if ai_conf >= MIN_ENTRY_CONFIDENCE or trial:
-                    allow_entry = True
-                else:
-                    _out_log.info(
-                        "[首发开多拦截] %s AI置信度 %.1f%% 未达 %g%% 门禁，宁缺毋滥，拦截入场",
-                        f["name"], ai_conf, MIN_ENTRY_CONFIDENCE,
-                    )
-                    _record_entry_diagnostic(
-                        f.get("name"), "gate", ai_conf,
-                        f"置信度 {ai_conf:.1f}% < 门禁 {MIN_ENTRY_CONFIDENCE:g}%", inst_id=inst_id)
+                allow_entry = True
 
             # Case B: Strict Pyramiding Scale-In (Existing long position in profit/breakeven)
             elif curr_pos and str(curr_pos.get("side", "")).lower() == "long" and inst_id not in pending_inst_ids:
                 tracker = trackers.get(f"{inst_id}_long", {})
-                if tracker.get("demo_trial") or trial:
+                if tracker.get("demo_trial"):
                     ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": "trial_no_scale_in"}
                     continue
                 if not tracker:
@@ -514,17 +474,6 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                                "existing_position" if curr_pos else "position_limit")
                 ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": reason_code}
             if allow_entry:
-                limit_px, tp_px, sl_px = resolve_entry_prices(
-                    is_long=True, ai_decision=ai_decision, f=f, prec=prec,
-                    tp_dist=tp_dist, sl_dist=sl_dist)
-
-                # Hard check: 做多须 sl_px < limit_px < tp_px（钳制见 scripts/trader/brackets.py）
-                sl_px, tp_px = normalize_bracket_prices(
-                    is_long=True, limit_px=limit_px, tp_px=tp_px, sl_px=sl_px,
-                    sl_dist=sl_dist, tp_dist=tp_dist, price=f["price"], prec=prec)
-
-                if range_plan:
-                    limit_px, tp_px, sl_px = range_plan["entry"], range_plan["target"], range_plan["stop"]
                 _p2b_ok, actual_sz, _p2b_margin, _p2b_reason = _apply_phase2b_entry_risk_controls(
                     is_long=True, f=f, ai_conf=ai_conf, limit_px=limit_px, sl_px=sl_px,
                     actual_sz=actual_sz, ai_margin=ai_margin, ai_lever=ai_lever,
@@ -550,19 +499,14 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                         inst_lever_cap=_inst_lever_cap, ai_conf=ai_conf, ai_info=ai_info)
                     attach_entry_venue_context(
                         _venue_ctx, atr=atr, f=f, is_scale_in=is_scale_in, entry_plan=entry_plan,
-                        guard=guard, range_plan=range_plan, ai_decision=ai_decision,
+                        guard=None, range_plan=None, ai_decision=ai_decision,
                         inst_id=inst_id, logger=_logger,
                     )
-                    if trial:
-                        _venue_ctx["trial_account"] = trial.account
-                        _venue_ctx["entry_plan"].update(ai_decision["_trial_budget"])
                     accepted, order_ref = submit_protected_limit_order(
                         inst_id, _side, _pos_side, actual_sz, limit_px, tp_px, sl_px,
                         venue_ctx=_venue_ctx)
                     _record_submission(inst_id, accepted, order_ref, _venue_ctx)
                     if accepted:
-                        if trial:
-                            executed_actions.append(f"[BTC 模拟试单] 校准 {ai_conf:g}%，准入 {trial.score}%，风险上限 0.25R")
                         # 通知必须说**实提交值**：市价档下三价已被按现价重锚（见
                         # `submitted_bracket` 的 docstring）；限价档逐位不变。
                         limit_px, tp_px, sl_px = submitted_bracket(
@@ -619,16 +563,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
 
             # Case A: Standard Initial Entry
             if not curr_pos and inst_id not in pending_inst_ids and reserved_slot_count < MAX_CONCURRENT_POSITIONS and reserved_short_count < MAX_SAME_DIRECTION_POSITIONS:
-                if ai_conf >= MIN_ENTRY_CONFIDENCE:
-                    allow_entry = True
-                else:
-                    _out_log.info(
-                        "[首发开空拦截] %s AI置信度 %.1f%% 未达 %g%% 门禁，宁缺毋滥，拦截入场",
-                        f["name"], ai_conf, MIN_ENTRY_CONFIDENCE,
-                    )
-                    _record_entry_diagnostic(
-                        f.get("name"), "gate", ai_conf,
-                        f"置信度 {ai_conf:.1f}% < 门禁 {MIN_ENTRY_CONFIDENCE:g}%", inst_id=inst_id)
+                allow_entry = True
 
             # Case B: Strict Pyramiding Scale-In (Existing short position in profit/breakeven)
             elif curr_pos and str(curr_pos.get("side", "")).lower() == "short" and inst_id not in pending_inst_ids:
@@ -658,17 +593,6 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                                "existing_position" if curr_pos else "position_limit")
                 ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": reason_code}
             if allow_entry:
-                limit_px, tp_px, sl_px = resolve_entry_prices(
-                    is_long=False, ai_decision=ai_decision, f=f, prec=prec,
-                    tp_dist=tp_dist, sl_dist=sl_dist)
-
-                # Hard check: 做空须 tp_px < limit_px < sl_px（钳制见 scripts/trader/brackets.py）
-                sl_px, tp_px = normalize_bracket_prices(
-                    is_long=False, limit_px=limit_px, tp_px=tp_px, sl_px=sl_px,
-                    sl_dist=sl_dist, tp_dist=tp_dist, price=f["price"], prec=prec)
-
-                if range_plan:
-                    limit_px, tp_px, sl_px = range_plan["entry"], range_plan["target"], range_plan["stop"]
                 _p2b_ok, actual_sz, _p2b_margin, _p2b_reason = _apply_phase2b_entry_risk_controls(
                     is_long=False, f=f, ai_conf=ai_conf, limit_px=limit_px, sl_px=sl_px,
                     actual_sz=actual_sz, ai_margin=ai_margin, ai_lever=ai_lever,
@@ -694,7 +618,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                         inst_lever_cap=_inst_lever_cap, ai_conf=ai_conf, ai_info=ai_info)
                     attach_entry_venue_context(
                         _venue_ctx, atr=atr, f=f, is_scale_in=is_scale_in, entry_plan=entry_plan,
-                        guard=guard, range_plan=range_plan, ai_decision=ai_decision,
+                        guard=None, range_plan=None, ai_decision=ai_decision,
                         inst_id=inst_id, logger=_logger,
                     )
                     accepted, order_ref = submit_protected_limit_order(
@@ -702,8 +626,6 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                         venue_ctx=_venue_ctx)
                     _record_submission(inst_id, accepted, order_ref, _venue_ctx)
                     if accepted:
-                        if trial:
-                            executed_actions.append(f"[BTC 模拟试单] 校准 {ai_conf:g}%，准入 {trial.score}%，风险上限 0.25R")
                         # 通知必须说**实提交值**：市价档下三价已被按现价重锚（见
                         # `submitted_bracket` 的 docstring）；限价档逐位不变。
                         limit_px, tp_px, sl_px = submitted_bracket(

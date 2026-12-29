@@ -492,22 +492,20 @@ def test_p1_4_range_playbook_exempts_1h_atr_floor_and_keeps_macro_counter_guard(
         {"instId": "BTC-USDT-SWAP", "trend_4h_bullish": False, "trend_4h_bearish": False},
         {"instId": "ETH-USDT-SWAP", "trend_4h_bullish": False, "trend_4h_bearish": False},
     ]
-    with patch("scripts.trader.entry_guards.range_bracket_reason", return_value=""), \
-         patch("scripts.trader.entry_guards.range_price_valid", return_value=True):
-        ok, sz, _m, reason = apply_phase2b_entry_risk_controls_impl(
-            is_long=True, f=f, ai_conf=65.0, limit_px=98.4, sl_px=97.6,
-            actual_sz=1.0, ai_margin=50.0, ai_lever=3.0, ct_val=1.0, step_sz=1.0, min_sz=1.0,
-            usdt_available=1000.0, asset_margin_cap=500.0, all_factors=all_f, trackers={},
-            ai_decision={"schema_version": "llm_portfolio_v2", "playbook": "wide_range_repricing", "take_profit_price": 101.8},
-            cycle_budget={}, counter_4h_min_confidence=80.0, counter_4h_risk_scale=0.5,
-            max_portfolio_open_risk_r=3.0, risk_per_trade_equity_ratio=0.02, max_risk_per_trade_usdt=0.0,
-            corr_cap=3.0, min_sl_mult=1.15, macro_counter_enabled=True, macro_counter_min_conf=74.0,
-            max_initial_entry_r=1.0, atr_floor_ratio=0.008,
-            apply_confidence_tier_fn=lambda _d: {}, resolve_equity_fn=lambda *_a, **_k: 1000.0,
-            estimate_open_risk_fn=lambda **_k: 0.0,
-            size_for_stop_risk_fn=lambda **_k: (10.0, 8.0, 328.0),
-            collect_legs_fn=lambda **_k: ([], [], []),
-        )
+    ok, sz, _m, reason = apply_phase2b_entry_risk_controls_impl(
+        is_long=True, f=f, ai_conf=65.0, limit_px=98.4, sl_px=97.6,
+        actual_sz=1.0, ai_margin=50.0, ai_lever=3.0, ct_val=1.0, step_sz=1.0, min_sz=1.0,
+        usdt_available=1000.0, asset_margin_cap=500.0, all_factors=all_f, trackers={},
+        ai_decision={"schema_version": "llm_portfolio_v2", "playbook": "wide_range_repricing", "take_profit_price": 101.8},
+        cycle_budget={}, counter_4h_min_confidence=80.0, counter_4h_risk_scale=0.5,
+        max_portfolio_open_risk_r=3.0, risk_per_trade_equity_ratio=0.02, max_risk_per_trade_usdt=0.0,
+        corr_cap=3.0, min_sl_mult=1.15, macro_counter_enabled=True, macro_counter_min_conf=74.0,
+        max_initial_entry_r=1.0, atr_floor_ratio=0.008,
+        apply_confidence_tier_fn=lambda _d: {}, resolve_equity_fn=lambda *_a, **_k: 1000.0,
+        estimate_open_risk_fn=lambda **_k: 0.0,
+        size_for_stop_risk_fn=lambda **_k: (10.0, 8.0, 328.0),
+        collect_legs_fn=lambda **_k: ([], [], []),
+    )
     assert ok is True, reason
     assert sz == 10.0
 
@@ -538,7 +536,8 @@ def test_p1_6_smart_mode_allows_pullback_limit_near_market_ioc():
             release_signal_reservation=lambda *_a: None,
         )
     assert ok is True, res
-    assert res["ord_type"] == "ioc"
+    # AI explicitly chose pullback_limit; host preserves limit instead of overriding to market IOC.
+    assert res["ord_type"] == "limit"
     assert res["entry_px"] is not None
 
 
@@ -652,17 +651,15 @@ def test_range_mismatch_error_flag_enables_repair_without_breaking_default():
     }
     pkgs = [{"instId": "SUI-USDT-SWAP", "range_setup_15m": None}]
 
+    # AI-only mode does not veto valid geometry based on host 15m range_setup_15m presence.
     norm_default, err_default = validate_and_normalize_portfolio_plan_v2(raw, packages=pkgs, strict_v2=True)
     assert err_default == []
-    assert norm_default["decisions"]["SUI-USDT-SWAP"]["action"] == "WAIT"
-    assert norm_default["decisions"]["SUI-USDT-SWAP"]["gate_reason"] == "range_missing_closed_rejection"
+    assert norm_default["decisions"]["SUI-USDT-SWAP"]["action"] == "SELL_SHORT"
 
     norm_repair, err_repair = validate_and_normalize_portfolio_plan_v2(
         raw, packages=pkgs, strict_v2=True, report_range_mismatch_error=True,
     )
-    assert len(err_repair) == 1
-    assert "without matching range_setup_15m" in err_repair[0]
-    assert "shock_reclaim_reversal" in err_repair[0]
-    assert norm_repair["decisions"]["SUI-USDT-SWAP"]["action"] == "WAIT"
+    assert err_repair == []
+    assert norm_repair["decisions"]["SUI-USDT-SWAP"]["action"] == "SELL_SHORT"
 
 

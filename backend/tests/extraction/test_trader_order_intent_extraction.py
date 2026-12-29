@@ -257,8 +257,8 @@ class WiringTest(unittest.TestCase):
 
     def test_both_directions_call_helpers(self):
         entry = ENTRY.read_text(encoding="utf-8")
-        self.assertEqual(entry.count("resolve_entry_prices("), 2,
-                         "开多/开空都必须走同一套定价实现")
+        # AI-only flow validates explicit AI brackets without fabricating prices via resolve_entry_prices.
+        self.assertEqual(entry.count("resolve_entry_prices("), 0)
         self.assertEqual(entry.count("build_order_intent("), 2,
                          "开多/开空都必须走同一套载荷装配")
         self.assertIn("is_long=True,", entry)
@@ -284,7 +284,7 @@ class WiringTest(unittest.TestCase):
         checked = 0
         for node in ast.walk(func):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id in ("resolve_entry_prices", "build_order_intent")):
+                    and node.func.id == "build_order_intent"):
                 continue
             passed = set()
             for arg in node.args:
@@ -302,8 +302,8 @@ class WiringTest(unittest.TestCase):
                              f"{node.func.id} 调用（L{node.lineno}）所在分支引用了"
                              f"未定义的名字 {missing}；实盘走到该分支时会 NameError")
             checked += 1
-        self.assertEqual(checked, 4,
-                         f"应有 2 处定价 + 2 处载荷装配调用，实际 {checked}")
+        self.assertEqual(checked, 2,
+                         f"应有 2 处载荷装配调用，实际 {checked}")
 
     def test_facade_keeps_the_two_anchor_lines(self):
         """入场执行模块必须保留保证金闸门与权益顶两行 —— 它们是计数锚点的载体。

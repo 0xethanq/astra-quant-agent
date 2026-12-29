@@ -47,6 +47,7 @@ def test_preview_and_candidate_use_same_thresholds_and_caps(balanced):
 
 
 def test_portfolio_applies_maker_style_before_cost_checks(balanced):
+    # AI-only portfolio normalization preserves the AI's explicit execution style, leverage, and risk_weight_r.
     decision = {
         "action": "BUY_LONG", "confidence": 64, "playbook": "trend_continuation",
         "execution_style": "market_ioc", "leverage": 5, "entry_price": 100,
@@ -58,9 +59,9 @@ def test_portfolio_applies_maker_style_before_cost_checks(balanced):
     assert not errors
     resolved = out["decisions"]["BTC-USDT-SWAP"]
     assert resolved["action"] == "BUY_LONG"
-    assert resolved["execution_style"] == "pullback_limit"
-    assert resolved["leverage"] == 4
-    assert resolved["risk_weight_r"] == 0.45
+    assert resolved["execution_style"] == "market_ioc"
+    assert resolved["leverage"] == 5
+    assert resolved["risk_weight_r"] == 0.75
 
 
 def test_agent_proposal_shows_order_mode_and_shared_preview(monkeypatch):

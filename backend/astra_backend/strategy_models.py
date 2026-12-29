@@ -137,9 +137,9 @@ class StrategyDraft(BaseModel):
 
 
 class OnlineStrategyDraft(StrategyDraft):
-    """Create candidates for online V3 Candidate Portfolio, Quant Pure, or legacy V2."""
+    """Create candidates for online AI Portfolio V2 (plus research-only V3/Quant Pure drafts)."""
 
-    mode: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] = V3_STRATEGY_MODE
+    mode: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] = ONLINE_STRATEGY_MODE
     schema_version: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] | None = None
     entry_policy: Literal["original", "trend_guard_v1", "dual_enhanced_v1"] = "original"
 

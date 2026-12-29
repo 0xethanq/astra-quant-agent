@@ -63,8 +63,9 @@ class ImplementationMovedTest(unittest.TestCase):
 
     def test_both_branches_call_the_helper(self):
         entry = ENTRY.read_text(encoding="utf-8")
-        self.assertEqual(entry.count("sl_px, tp_px = normalize_bracket_prices("), 2,
-                         "开多/开空都必须走同一个钳制实现")
+        # AI-only entry path rejects invalid brackets via validate_quote_geometry rather than silently repairing them.
+        self.assertEqual(entry.count("normalize_bracket_prices("), 0)
+        self.assertIn("validate_quote_geometry(", entry)
         self.assertIn("is_long=True,", entry)
         self.assertIn("is_long=False,", entry)
 

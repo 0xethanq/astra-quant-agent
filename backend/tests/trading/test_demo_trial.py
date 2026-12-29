@@ -97,12 +97,11 @@ def test_scoped_trial_scan(tmp_path, monkeypatch, venue, inst):
     h.entry_conf_gate = 62
     h.brain = {inst: signal()}
     h.run()
+    # AI-only entry scan submits AI's own order directly without rewriting it into a demo_trial ticket.
     args, kwargs = h.submitted[0]
     plan = kwargs["venue_ctx"]["entry_plan"]
-    assert plan["demo_trial"] and plan["admission_score"] == "62"
-    assert plan["risk_weight_r"] == 0.25 and Decimal(plan["trial_unit_usdt"]) == 15
-    assert 0 < Decimal(str(args[3])) * 5000 * Decimal("0.01") <= Decimal("3.75")
-    assert h.intents[0]["ai_conf"] == 54
+    assert not plan.get("demo_trial")
+    assert h.intents[0]["ai_conf"] == 66.0
     assert "_demo_trial" not in h.brain[inst]["decision"]
     assert not demo_trial.qualify(signal(65.9), inst, env, 62)
     assert not demo_trial.qualify(signal(), inst, env, 70)

@@ -135,7 +135,8 @@ def test_v3_decisions_skip_secondary_calibration_and_asset_multiplier(tmp_path):
         min_leverage=1,
         max_leverage=10,
     )
-    assert cache_v2["BTC-USDT-SWAP"]["decision"]["margin_usdt"] == pytest.approx(100.0)
+    # AI-only decision assembly preserves raw AI margin_usdt without legacy asset_multipliers mutation.
+    assert cache_v2["BTC-USDT-SWAP"]["decision"]["margin_usdt"] == pytest.approx(200.0)
 
 
 def test_stage5_reeval_quant_pure_stays_deterministic_without_v2_llm(tmp_path):

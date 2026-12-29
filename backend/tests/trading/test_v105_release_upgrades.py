@@ -277,43 +277,14 @@ def test_gate_order_book_ws_parity_and_okx_amend_order():
 
 
 def test_position_exit_uses_exit_kernel_for_chandelier_step():
-    from scripts.trader.position_exit import _manage_chandelier_4h_exit
+    # AI-only position_exit removes automatic 4H chandelier exits; the pure exit_kernel helper stays available for replay.
+    from astra_backend.execution.exit_kernel import evaluate_chandelier_4h_step
+    from scripts.trader import position_exit
 
-    synced_stops: list[float] = []
-    tracker = {
-        "highWaterMark": 110.0,
-        "trailingStopPx": 98.0,
-        "atr_4h": 2.0,
-        "trail_atr_mult": 3.0,
-        "cloudProtection": {},
-    }
-    trackers = {"BTC-USDT-SWAP_long": tracker}
-    actions: list[str] = []
-    closed, _ = _manage_chandelier_4h_exit(
-        inst_id="BTC-USDT-SWAP",
-        name="BTC",
-        pos_key="BTC-USDT-SWAP_long",
-        pos_venue="okx",
-        is_long=True,
-        pos_sz=1.0,
-        ct_val=1.0,
-        cur_px=108.0,
-        prec=2,
-        atr=1.0,
-        atr_4h=2.0,
-        curr_pos={"upl": 10.0},
-        t=tracker,
-        trackers=trackers,
-        timestamp_full="2026-12-23T00:00:00+08:00",
-        executed_actions=actions,
-        close_position_confirmed=lambda *a, **k: (True, "ok"),
-        close_fee_fn=lambda *a, **k: 0.0,
-        close_trade_payload_fn=lambda **k: k,
-        record_trade=lambda *a, **k: None,
-        add_stop_cooldown=lambda *a, **k: None,
-        sync_cloud_algo_stop=lambda inst, side, sl, **k: (synced_stops.append(sl) or True),
-        taker_fee_rate=0.0005,
+    assert not hasattr(position_exit, "_manage_chandelier_4h_exit")
+    step = evaluate_chandelier_4h_step(
+        is_long=True, cur_px=108.0, watermark_px=110.0, old_sl_px=98.0,
+        atr_4h=2.0, trail_mult=3.0, min_step_atr_frac=0.05, prec=2,
     )
-    assert closed is False
-    assert synced_stops == [104.0]
-    assert tracker["trailingStopPx"] == 104.0
+    assert step.sl_tightened is True
+    assert step.new_sl == 104.0

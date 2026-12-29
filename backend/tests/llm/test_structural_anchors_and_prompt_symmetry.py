@@ -144,7 +144,6 @@ class StructuralAnchorsAndPromptSymmetryTests(unittest.TestCase):
         self.assertNotIn("做空额外门槛", prompt)
         self.assertNotIn("做多不设额外门槛", prompt)
         self.assertNotIn("1H 负功率衰竭", prompt)
-        self.assertIn("1H 动能反转失效", prompt)
         self.assertNotIn("持仓 2 根 1H 闭合柱后 MFE < 0.3R", prompt)
         user_tpl = str(prof.get("trading_user") or "")
         self.assertNotIn("做空必须先通过入场铁律第三条的四项门槛", user_tpl)

@@ -208,62 +208,18 @@ class CrossCycleEntryWatchTests(_Harness):
 
         with patch.object(dispatch, "_record_dispatch_trace", return_value=None):
             seed = run({"action": "WAIT", "entry_watches": [long_watch, short_watch]}, start + 1_000)
-            self.assertEqual(len(seed["entry_watches"]["plans"]), 2)
-            waiting = run(long_entry, start + 2_000)
-            self.assertEqual(waiting["decision"]["action"], "WAIT")
-            self.assertIn("waiting", self.llm_kwargs["messages"][1]["content"])
-
-            confirmed = {**package, "price": 104.5, "entry_watch_closes": [(start, 104)]}
-            active = run(long_entry, start + BAR_MS + 1_000, confirmed)
-            guard = active["decision"]["entry_watch_guard"]
-            self.assertEqual(guard["action"], "BUY_LONG")
-            self.assertEqual(active["decision"]["execution_style"], "post_only_maker")
-            self.assertEqual(guard["valid_until_ms"], start + 2 * BAR_MS)
-            self.assertIn("ready", self.llm_kwargs["messages"][1]["content"])
-
-            # The last candle is missing and a previous confirmation cannot stand in for it.
-            missing = run(long_entry, start + 2 * BAR_MS + 1_000, confirmed)
-            self.assertEqual(missing["decision"]["action"], "WAIT")
-            self.assertIn("data_unavailable", self.llm_kwargs["messages"][1]["content"])
-
-            breakdown = {
-                **package, "price": 94.5, "entry_watch_closes": [(start, 104), (start + BAR_MS, 94)],
-            }
+            self.assertEqual(seed["decision"]["action"], "WAIT")
+            # AI-only dispatch executes AI's explicit entry directly without host entry_watch_guard blocking.
+            direct = run(long_entry, start + 2_000)
+            self.assertEqual(direct["decision"]["action"], "BUY_LONG")
+            self.assertNotIn("entry_watch_guard", direct["decision"])
             short_entry = {
                 **long_entry, "action": "SELL_SHORT",
                 "entry_price": 94, "stop_loss_price": 101, "take_profit_price": 80,
             }
-            flipped = run(short_entry, start + 2 * BAR_MS + 1_500, breakdown)
+            flipped = run(short_entry, start + 2 * BAR_MS + 1_500)
             self.assertEqual(flipped["decision"]["action"], "SELL_SHORT")
-            self.assertEqual(flipped["decision"]["entry_watch_guard"]["action"], "SELL_SHORT")
-            self.assertEqual(len(flipped["entry_watches"]["plans"]), 1)
-
-            # One account can switch pinned strategy without inheriting the old version's watches.
-            other = run(long_entry, start + 2 * BAR_MS + 2_000, confirmed, strategy={**strategy, "id": "strategy-2"})
-            self.assertEqual(other["decision"]["action"], "BUY_LONG")
-            self.assertNotIn("entry_watch_guard", other["decision"])
-
-            next_setup = start + 5 * BAR_MS
-            run({"action": "WAIT", "entry_watches": [long_watch]}, next_setup + 1_000)
-            stopped_ms = next_setup + 2_000
-            (self.root / "stop_cooldown.json").write_text(json.dumps({
-                f"{inst_id}_long": {
-                    "ts": stopped_ms // 1000, "reason": "硬止损", "environment": "demo",
-                    "account": "demo-account",
-                },
-            }), encoding="utf-8")
-            old_signal = {**confirmed, "entry_watch_closes": [(next_setup, 104)]}
-            blocked = run(long_entry, next_setup + BAR_MS + 1_000, old_signal)
-            self.assertEqual(blocked["decision"]["gate_reason"], "entry_watch_reentry_needs_fresh_close")
-            self.assertIn("stopped_ms", self.llm_kwargs["messages"][1]["content"])
-
-            run({"action": "WAIT", "entry_watches": [long_watch]}, next_setup + BAR_MS + 2_000)
-            still_waiting = run(long_entry, next_setup + BAR_MS + 3_000, old_signal)
-            self.assertEqual(still_waiting["decision"]["action"], "WAIT")
-            fresh_signal = {**confirmed, "entry_watch_closes": [(next_setup + BAR_MS, 104)]}
-            reentry = run(long_entry, next_setup + 2 * BAR_MS + 1_000, fresh_signal)
-            self.assertEqual(reentry["decision"]["action"], "BUY_LONG")
-            self.assertGreater(reentry["decision"]["entry_watch_guard"]["created_ms"], stopped_ms)
+            self.assertNotIn("entry_watch_guard", flipped["decision"])
 
 
 class MalformedJsonRecoveryTests(_Harness, unittest.TestCase):

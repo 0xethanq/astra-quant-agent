@@ -6,10 +6,8 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from time import monotonic
 
-from astra_backend.execution.cooldowns import recent_reentry_stops
 from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.strategy_workbench import ONLINE_STRATEGY_MODE, require_online_strategy
 from scripts.brain.dispatch_trace import (  # noqa: F401
@@ -20,8 +18,6 @@ from scripts.brain.dispatch_trace import (  # noqa: F401
     _safe_num,
     _strip_json_fences,
 )
-from scripts.brain.dispatch_v3 import _dispatch_v3_and_persist_decisions
-from scripts.brain.entry_watches import ENTRY_WATCH_PROMPT, load_entry_watches, reconcile_entry_watches
 
 _logger = logging.getLogger(__name__)
 _out_log = get_stdout_logger(__name__)
@@ -75,43 +71,8 @@ def dispatch_llm_and_persist_decisions(*,
         content = ""
         if strategy is not None:
             require_online_strategy(strategy)
-        _eff_mode = str((strategy or {}).get("mode") or "")
-        if _eff_mode in ("candidate_portfolio_v3", "quant_pure"):
-            return _dispatch_v3_and_persist_decisions(
-                strategy=strategy,
-                strategy_mode=_eff_mode,
-                packages=packages,
-                active_inst_ids=active_inst_ids,
-                active_position_sides=active_position_sides,
-                runtime_context=runtime_context,
-                policy_hash=policy_hash,
-                policy_snapshot=policy_snapshot,
-                policy_summary=policy_summary,
-                policy_version=policy_version,
-                time_str=time_str,
-                execute_llm_request=execute_llm_request,
-                api_format=api_format,
-                api_key=api_key,
-                base_url=base_url,
-                effort=effort,
-                model_name=model_name,
-                thinking_timeout=thinking_timeout,
-                repair_json_object=repair_json_object,
-                safe_float=safe_float,
-                telemetry=telemetry,
-                atomic_write_json=atomic_write_json,
-                assemble_decision_cache=assemble_decision_cache,
-                execute_brain_pending_cancels=execute_brain_pending_cancels,
-                _normalize_position_management=_normalize_position_management,
-                _build_history_record=_build_history_record,
-                _record_cycle_health=_record_cycle_health,
-                AI_DECISION_CACHE_FILE=AI_DECISION_CACHE_FILE,
-                AI_DECISION_HISTORY_FILE=AI_DECISION_HISTORY_FILE,
-                AI_POSITION_MANAGEMENT_FILE=AI_POSITION_MANAGEMENT_FILE,
-                json=json,
-                os=os,
-                time=time,
-            )
+            if strategy.get("mode") != ONLINE_STRATEGY_MODE:
+                raise ValueError("Live dispatch requires an AI portfolio plan")
         sys_prompt_used = effective_system_prompt
         user_prompt_used = prompt
         schema_v2, addendum_fn, build_repair_fn, validate_v2_fn, _ = _load_v2_modules()
@@ -126,43 +87,8 @@ def dispatch_llm_and_persist_decisions(*,
         except Exception as exc:
             _logger.debug("Falling back to static PortfolioPlanV2 schema: %s", exc)
             req_schema_v2 = schema_v2
-        _prompt_text = str(sys_prompt_used or "")
-        _is_en_prompt = (
-            ("Role:" in _prompt_text or "PortfolioPlanV2" in _prompt_text or "You are " in _prompt_text)
-            and "【" not in _prompt_text[:600]
-        )
-        if not _is_en_prompt and "【15m 箱体均值回归】" not in _prompt_text:
-            sys_prompt_used = _prompt_text + addendum_fn()
-
+        sys_prompt_used = str(sys_prompt_used or "") + addendum_fn()
         ctx = runtime_context if isinstance(runtime_context, dict) else {}
-        watch_scope = {key: ctx.get(key) for key in ("account_key", "venue", "environment")}
-        watch_scope["strategy_version"] = (strategy or {}).get("id")
-        watch_enabled = all(watch_scope.values()) and watch_scope["environment"] != "unknown"
-        watch_as_of_ms = int(_safe_num(ctx.get("as_of_ms")) or t0 * 1000)
-        prior_watches = {}
-        reentry_stops = {}
-        reentry_corrupt = False
-        if watch_enabled:
-            reentry_stops, reentry_corrupt = recent_reentry_stops(
-                Path(AI_DECISION_CACHE_FILE).with_name("stop_cooldown.json"),
-                environment=watch_scope["environment"], account=watch_scope["account_key"], now_ms=watch_as_of_ms,
-            )
-            if reentry_corrupt:
-                _out_log.warning("[AI Brain Batch] stop_cooldown.json 不可读/损坏，按 fail-closed 禁止绕过重入观察门禁")
-            prior_watches = load_entry_watches(
-                AI_DECISION_CACHE_FILE, watch_scope, packages, now_ms=watch_as_of_ms, reentry_stops=reentry_stops,
-            )
-            if not _is_en_prompt:
-                sys_prompt_used += ENTRY_WATCH_PROMPT
-            if prior_watches:
-                prompt += "\n\n【已有入场观察与程序判定】\n" + json.dumps(
-                    prior_watches, ensure_ascii=False, separators=(",", ":"),
-                )
-            if reentry_stops:
-                prompt += "\n\n【近期止损与同向重入限制】\n" + json.dumps(
-                    reentry_stops, ensure_ascii=False, separators=(",", ":"),
-                )
-            user_prompt_used = prompt
 
         def validate_plan(
             parsed,
@@ -424,31 +350,6 @@ def dispatch_llm_and_persist_decisions(*,
                 raise ValueError("Invalid PortfolioPlanV2: " + "; ".join(errors[:3]))
 
         request_budget("post_call")
-        watch_states = {}
-        completed_ms = int(time.time() * 1000)
-        if watch_enabled:
-            watch_states = reconcile_entry_watches(
-                brain_output, prior_watches, packages, active_inst_ids=active_inst_ids,
-                now_ms=watch_as_of_ms, completed_ms=completed_ms,
-                reentry_stops=reentry_stops, reentry_corrupt=reentry_corrupt,
-            )
-        from astra_backend.direction_review.guard import (
-            annotate_and_apply_direction_guard,
-            direction_pause_enabled,
-            pullback_breadth_no_ioc_enabled,
-        )
-        if direction_pause_enabled() or pullback_breadth_no_ioc_enabled():
-            _dr_ctx = runtime_context if isinstance(runtime_context, dict) else {}
-            annotate_and_apply_direction_guard(
-                plan=brain_output,
-                packages=packages,
-                venue=str(_dr_ctx.get("venue") or ""),
-                account_key=str(_dr_ctx.get("account_key") or ""),
-                environment=str(_dr_ctx.get("environment") or ""),
-                strategy_version_id=str((strategy or {}).get("id") or ""),
-                as_of_ms=int(watch_as_of_ms or completed_ms),
-                completed_ms=completed_ms,
-            )
         decisions_dict = brain_output.get("decisions", {})
         pos_mgmt_list = brain_output.get("position_management", [])
         macro_summary = str(brain_output.get("macro_assessment", "宏观中性震荡"))[:120]
@@ -490,10 +391,6 @@ def dispatch_llm_and_persist_decisions(*,
         for row in standard_cache.values():
             if isinstance(row, dict) and isinstance(row.get("decision"), dict):
                 row["decision"].update(attribution)
-        for inst_id, plans in watch_states.items():
-            if plans and inst_id in standard_cache:
-                standard_cache[inst_id]["entry_watches"] = {"scope": watch_scope, "plans": plans}
-
         full_prompt_text = _build_effective_prompt_text(
             effective_system_prompt=sys_prompt_used, policy_version=policy_version,
             time_str=time_str, prompt=user_prompt_used)

@@ -92,7 +92,8 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(center, /strategy_workbench/);
 
   const wbTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
-  assert.match(wbTab, /const draftMode = ref<[^>]+>\('candidate_portfolio_v3'\)/);
+  assert.match(wbTab, /const draftMode = ref<[^>]+>\('llm_portfolio_v2'\)/);
+  assert.doesNotMatch(wbTab, /v-model="counter4hPolicy"/);
   assert.match(wbTab, /mode: draftMode\.value,\s*schema_version: draftMode\.value/);
   assert.match(wbTab, /\/playbooks/);
   assert.match(wbTab, /\/opportunity-funnel/);

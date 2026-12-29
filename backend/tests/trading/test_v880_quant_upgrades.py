@@ -525,11 +525,7 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
                     continue  # The diversified preset preserves existing portfolio and exit settings.
                 self.assertIn(k, s["values"])
         self.assertIn("组合在途风险预算上限", budget)
-        self.assertIn(
-            f"逆标的自身 4H 趋势: 置信度 >= {risk_constants.COUNTER_4H_MIN_CONFIDENCE:g}%",
-            budget,
-        )
-        self.assertIn("限价挂单生命周期", budget)
+        self.assertIn("方向、策略形态、置信度、盈亏比和退出时机由模型自主评估", budget)
 
     def test_tiered_atr_floors(self):
         from scripts.trader.factors import fetch_single_instrument_data
@@ -615,8 +611,8 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
         )
         self.assertAlmostEqual(open_r, 1.0, places=3)
 
-        # Counter-4H < min_confidence blocked
-        ok_low, _, _, reason_low = entry_execution._apply_phase2b_entry_risk_controls(
+        # AI-only mode no longer blocks or halves entries on 4H counter-trend; full 1R sizing applies.
+        ok_low, low_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
             is_long=True,
             f={"instId": "SOL-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
             ai_conf=70.0,
@@ -633,10 +629,9 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
             all_factors=[],
             trackers={},
         )
-        self.assertFalse(ok_low)
-        self.assertIn("逆4H", reason_low)
+        self.assertTrue(ok_low)
+        self.assertAlmostEqual(low_sz, 37.5, places=4)
 
-        # Counter-4H >= min_confidence allowed & scaled by COUNTER_4H_RISK_SCALE (5000 * 1.5% * 0.5 / 2.0 = 18.75 -> 18.7)
         ok_hi, scaled_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
             is_long=True,
             f={"instId": "SOL-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
@@ -655,7 +650,7 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
             trackers={},
         )
         self.assertTrue(ok_hi)
-        self.assertAlmostEqual(scaled_sz, 18.7, places=4)
+        self.assertAlmostEqual(scaled_sz, 37.5, places=4)
 
         # Portfolio open risk cap >= MAX_PORTFOLIO_OPEN_RISK_R (4.0R) blocks new entry
         full_factors = [

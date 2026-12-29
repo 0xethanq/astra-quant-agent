@@ -244,30 +244,8 @@ def cancel_pending_limits_stage(
 ) -> Tuple[List[Dict[str, Any]], Any, int, int, int]:
     """Cancel expired/drifted pending limit orders and update reserved slot counts."""
     cancelled_limits: List[Dict[str, Any]] = []
-    from astra_backend.direction_review.guard import direction_pause_enabled, paused_pairs_for_cleanup
-
-    dir_pause_on = direction_pause_enabled()
-    paused_pairs: set = set()
-    if dir_pause_on and pending_inst_ids:
-        _venue_name = ""
-        _env_mode = ""
-        try:
-            from astra_backend.editions import active_venue as _dr_venue
-            from scripts.okx_runtime import current_environment as _dr_env
-
-            _venue_name = str(_dr_venue() or "")
-            _env_mode = str(getattr(_dr_env(), "mode", "") or "")
-        except Exception as _scope_exc:
-            _logger.debug("Direction pause cleanup scope fallback: %s", _scope_exc)
-        paused_pairs, store_ok = paused_pairs_for_cleanup(
-            venue=_venue_name, account_key=account, environment=_env_mode,
-        )
-        if not store_ok:
-            _out_log.warning("[方向复核] 方向暂停状态不可读，跳过方向撤单并保留预留")
-            paused_pairs = set()
-
     has_factors = any(isinstance(x, dict) for x in (all_factors or []))
-    if not pending_inst_ids or (entries_blocked and not paused_pairs) or (not entries_blocked and not has_factors and not paused_pairs):
+    if not pending_inst_ids or entries_blocked or not has_factors:
         return cancelled_limits, pending_inst_ids, reserved_slot_count, reserved_long_count, reserved_short_count
 
     try:
@@ -283,9 +261,6 @@ def cancel_pending_limits_stage(
         "open_intents": open_intents,
         "account": account,
     }
-    if paused_pairs:
-        cancel_kwargs["direction_paused_pairs"] = paused_pairs
-        cancel_kwargs["direction_pause_only"] = bool(entries_blocked)
     cancelled_limits = cancel_fn(**cancel_kwargs)
     if cancelled_limits:
         held_insts = {

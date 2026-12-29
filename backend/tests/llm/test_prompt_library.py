@@ -294,8 +294,8 @@ class PromptLibraryTests(unittest.TestCase):
         self.assertIn("/ 1.0R", text)
         self.assertIn("Portfolio Risk Budget:", text)
         self.assertIn("Same-Direction Exposure Cap:", text)
-        self.assertIn("Macro Counter-Trend Filter:", text)
-        self.assertIn("AI Active Close Gates:", text)
+        self.assertIn("Decide direction, trade quality and exits independently.", text)
+        self.assertIn("Adverse Funding Hard Gate:", text)
 
 
 if __name__ == "__main__":
