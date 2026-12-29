@@ -219,6 +219,10 @@ def compare_advisory_risk(advisory_risk: Mapping[str, Any] | None) -> tuple[list
     try:
         normalized = risk_config.normalize(dict(advisory_risk))
     except ValueError as exc:
+        try:
+            risk_config.normalize({})
+        except ValueError as local_error:
+            return [], {}, [f"Check local risk settings before importing this suite: {local_error}"]
         return [], {}, [f"Invalid advisory_risk parameter: {exc}"]
 
     local_values = risk_config.current_values()
@@ -482,7 +486,7 @@ def inspect_validated_package(
                 "One or more advisory risk parameters exceed your local safety caps and will be clamped if applied."
             )
 
-    if pkg.kind == "council" or (pkg.kind == "strategy" and pkg.payload.get("embedded_council")):
+    if pkg.kind == "council":
         warnings.append("Council seat model bindings are always cleared on import and will follow your active model.")
 
     return {

@@ -7,7 +7,7 @@ import logging
 import socket
 import time
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import httpx
 
@@ -21,7 +21,7 @@ _MAX_CATALOG_BYTES = 524_288  # 512 KiB
 _CATALOG_CACHE_TTL_SECONDS = 300.0
 _OFFICIAL_GITHUB_HOST = "raw.githubusercontent.com"
 _OFFICIAL_GITHUB_PREFIX = "/0xethanq/astra-quant-strategies/"
-_CATALOG_CACHE: dict[tuple[str, str, str, int], tuple[float, dict[str, Any]]] = {}
+_CATALOG_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
 def remote_hub_enabled() -> bool:
@@ -107,6 +107,11 @@ def fetch_remote_catalog(
     q: str | None = None,
     sort: str = "popular",
     limit: int = 24,
+    offset: int = 0,
+    style: str | None = None,
+    timeframe: str | None = None,
+    risk_tier: str | None = None,
+    requires_llm: bool | None = None,
 ) -> dict[str, Any]:
     """Fetch public catalog from the configured Strategy Hub (fail-soft offline fallback)."""
     if not remote_hub_enabled():
@@ -120,7 +125,16 @@ def fetch_remote_catalog(
 
     hub_url = active_community_hub_url()
     endpoint = f"{hub_url}/api/v1/packages"
-    cache_key = (kind or "", (q or "").strip().lower(), sort, int(limit))
+    params: dict[str, Any] = {
+        "venue": get_edition().venue, "sort": sort, "limit": min(max(1, int(limit)), 50), "offset": offset,
+    }
+    for key, value in (("kind", kind), ("q", (q or "").strip()[:100]), ("style", style),
+                       ("timeframe", timeframe), ("risk_tier", risk_tier)):
+        if value:
+            params[key] = value
+    if requires_llm is not None:
+        params["requires_llm"] = str(requires_llm).lower()
+    cache_key = f"{endpoint}?{urlencode(params)}"
     now = time.monotonic()
     cached = _CATALOG_CACHE.get(cache_key)
     if cached and (now - cached[0]) < _CATALOG_CACHE_TTL_SECONDS:
@@ -128,15 +142,6 @@ def fetch_remote_catalog(
 
     try:
         validate_remote_url(endpoint, resolve_dns=True)
-        params: dict[str, Any] = {
-            "venue": get_edition().venue,
-            "sort": sort,
-            "limit": min(max(1, int(limit)), 50),
-        }
-        if kind:
-            params["kind"] = kind
-        if q and q.strip():
-            params["q"] = q.strip()[:100]
         raw = _http_get_bounded(endpoint, max_bytes=_MAX_CATALOG_BYTES, params=params)
         data = json.loads(raw.decode("utf-8"))
         items = data.get("items") if isinstance(data, dict) and isinstance(data.get("items"), list) else []
@@ -147,6 +152,8 @@ def fetch_remote_catalog(
             "total": int(data.get("total") or len(items)) if isinstance(data, dict) else len(items),
             "items": items,
         }
+        if len(_CATALOG_CACHE) >= 64:
+            _CATALOG_CACHE.pop(next(iter(_CATALOG_CACHE), ""), None)
         _CATALOG_CACHE[cache_key] = (now, result)
         return dict(result)
     except (ValueError, httpx.HTTPError, json.JSONDecodeError, OSError) as exc:

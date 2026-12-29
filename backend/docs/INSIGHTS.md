@@ -1,7 +1,7 @@
 # AstraQuant 1.7.1 后台 Agent 与源码任务验证
 
 
-[策略广场上手指南](STRATEGY_STARTERS.md) · 了解内置策略、因子、AI 裁决和未成交排查步骤。
+[套件广场上手指南](STRATEGY_STARTERS.md) · 了解内置策略、因子、AI 裁决和未成交排查步骤。
 
 ## 1.7.1 后台 Agent
 

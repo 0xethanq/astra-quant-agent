@@ -103,7 +103,7 @@ export const zhDocs = {
     heading: '策略配置与分批止盈',
     introPre: '在',
     introLabel: '策略配置',
-    introPost: '中，先从策略广场导入预设，再到策略工作台检查版本。因子库中的组合可用于自建策略。',
+    introPost: '中，先从套件广场导入预设，再到策略工作台检查版本。因子库中的组合可用于自建策略。',
     starterTitle: '试用顺势回踩',
     starterImport: '选择「顺势回踩」，查看因子、AI 提示词和建议风控。导入会创建未启用的版本，不会替换当前策略。',
     starterSignal: '4 小时均线决定方向。15 分钟收盘重新越过 VWAP，成交量达到前 20 根均量的 1.2 倍，才可能进入 AI 审查。',

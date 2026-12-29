@@ -30,7 +30,7 @@ How can a trade gain 3.20 USDT before costs and lose 0.15 after settlement? [Rec
 
 Take **VWAP reclaim**. The 4h trend sets the direction. A 15m close back across the volume-weighted average on elevated volume creates a candidate. AI can approve it, reduce risk or veto it. Even after approval, a stale candle or a quote that moved too far cancels the entry.
 
-On your own instance, open **Strategy Config → Strategy Plaza** to inspect the preset. Imports stay inactive. Review the optional risk settings and check decisions in a demo environment before going live. [Read the signal rules and rejection criteria](backend/docs/STRATEGY_STARTERS.md)
+On your own instance, open **Strategy Config → Suite Hub** to inspect the preset. Imports stay inactive. Review the optional risk settings and check decisions in a demo environment before going live. [Read the signal rules and rejection criteria](backend/docs/STRATEGY_STARTERS.md)
 
 ## Architecture
 

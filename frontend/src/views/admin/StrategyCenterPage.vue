@@ -417,7 +417,6 @@ onMounted(loadState);
     <StrategyHubCatalogDrawer
       v-if="catalogDrawerMounted"
       :open="catalogDrawerOpen"
-      :isSuperadmin="auth.isSuperadmin"
       @close="catalogDrawerOpen = false"
       @select-url="openImportWithUrl"
     />

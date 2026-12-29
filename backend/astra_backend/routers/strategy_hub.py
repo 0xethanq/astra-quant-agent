@@ -28,6 +28,7 @@ from astra_backend.strategy_hub import (
     remote_hub_enabled,
     upsert_factor_item,
 )
+from astra_backend.strategy_hub.schema import RiskTierName, StyleName, TimeframeName
 
 router = APIRouter(prefix="/api/v1/admin/strategy-hub", tags=["strategy-hub"])
 
@@ -113,6 +114,11 @@ def strategy_hub_capabilities(
 def strategy_hub_remote_catalog(
     kind: Literal["strategy", "prompt", "factor", "factor_set", "council"] | None = Query(default=None),
     q: str | None = Query(default=None, max_length=100),
+    style: StyleName | None = Query(default=None),
+    timeframe: TimeframeName | None = Query(default=None),
+    risk_tier: RiskTierName | None = Query(default=None),
+    requires_llm: bool | None = Query(default=None),
+    offset: int = Query(default=0, ge=0),
     sort: Literal["popular", "newest", "downloads", "stars"] = Query(default="popular"),
     limit: int = Query(default=24, ge=1, le=50),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
@@ -120,7 +126,10 @@ def strategy_hub_remote_catalog(
 ) -> dict[str, Any]:
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
-    return fetch_remote_catalog(kind=kind, q=q, sort=sort, limit=limit)
+    return fetch_remote_catalog(
+        kind=kind, q=q, sort=sort, limit=limit, offset=offset, style=style,
+        timeframe=timeframe, risk_tier=risk_tier, requires_llm=requires_llm,
+    )
 
 
 @router.post("/inspect-url")

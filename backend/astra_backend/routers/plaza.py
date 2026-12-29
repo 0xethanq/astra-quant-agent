@@ -1,4 +1,4 @@
-"""Strategy Plaza (策略广场) endpoints: public telemetry & admin configuration."""
+"""Suite Hub (套件广场) endpoints: public telemetry & admin configuration."""
 from __future__ import annotations
 
 from typing import Any, Dict
@@ -32,7 +32,7 @@ class PlazaSettingsUpdate(BaseModel):
 
 @router.get("/api/v1/public/plaza/profile")
 def get_plaza_public_profile() -> Dict[str, Any]:
-    """Public read-only telemetry for Astra Strategy Plaza.
+    """Public read-only telemetry for Astra Suite Hub.
 
     Fail-closed:
     - Disabled by user -> status: 'disabled'
@@ -76,5 +76,5 @@ def update_plaza_admin_settings(
         "ok": True,
         "settings": updated,
         "is_live": is_live,
-        "message": "策略广场分享设置已保存",
+        "message": "套件广场分享设置已保存",
     }

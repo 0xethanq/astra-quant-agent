@@ -59,6 +59,12 @@ watch(strategyId, async (id, _, onCleanup) => {
   }
 });
 
+// Consent belongs to the inspected package, including when switching files in the same dialog.
+watch(rawText, () => {
+  applyAdvisoryRisk.value = false;
+  importEmbeddedCouncil.value = false;
+}, { flush: 'sync' });
+
 let inspectionId = 0;
 
 watch(
@@ -157,6 +163,8 @@ function currentOptions() {
 }
 
 async function inspectFromUrl() {
+  applyAdvisoryRisk.value = false;
+  importEmbeddedCouncil.value = false;
   const url = remoteUrl.value.trim();
   if (!url) return;
   const id = ++inspectionId;
@@ -341,6 +349,11 @@ async function confirmImport() {
         <div v-if="report.compatibility?.edition" class="hub-alert is-info">
           <strong>{{ report.metadata?.name }} · {{ report.compatibility.edition.toUpperCase() }}</strong>
           <div>{{ t(report.compatibility.venue_compatible ? 'admin.strategy.hubVenueListed' : 'admin.strategy.hubVenueReview') }}</div>
+          <div v-if="report.kind === 'strategy'">
+            {{ report.metadata?.summary }}
+            <div>{{ report.metadata?.timeframe }} · {{ t(`admin.strategy.suiteFilter.${report.metadata?.risk_tier}`) }}</div>
+            <div v-if="report.compatibility.requires_council">{{ t('admin.strategy.suiteCouncilReview') }}</div>
+          </div>
           <div v-if="report.compatibility.requires_llm">
             {{ t(report.compatibility.llm_ready ? 'admin.strategy.hubModelReady' : 'admin.strategy.hubModelMissing') }}
           </div>

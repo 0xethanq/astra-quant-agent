@@ -110,7 +110,7 @@ export const enDocs = {
     heading: 'Strategy settings and partial exits',
     introPre: 'Under',
     introLabel: 'Strategy Config',
-    introPost: ', import a preset from Strategy Plaza and inspect the version in Workbench. Use Factor Library to build your own rules.',
+    introPost: ', import a preset from Suite Hub and inspect the version in Workbench. Use Factor Library to build your own rules.',
     starterTitle: 'Try VWAP reclaim',
     starterImport: 'Review the factors, AI instructions and optional risk limits. Importing creates an inactive version and leaves your active strategy in place.',
     starterSignal: 'The 4h trend sets direction. A 15m close back across VWAP needs at least 1.2 times the average volume of the previous 20 bars to qualify for review.',
