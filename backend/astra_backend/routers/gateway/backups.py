@@ -21,6 +21,7 @@ from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.schemas import BackupRequest, BackupRestoreRequest, SimpleBackupUpdateRequest, BackupCredentialUpdateRequest, BackupJobCreateRequest, BackupJobUpdateRequest, BackupJobRunRequest, BackupJobImportRequest, BackupVerifyRequest, BackupMethodsUpdate
 from astra_backend.backup_store import create_job as create_backup_job, delete_job as delete_backup_job, export_job as export_backup_job, get_job as get_backup_job, import_job as import_backup_job, list_jobs as list_backup_jobs, load_backup_methods, save_backup_methods, update_job as update_backup_job, validate_backup_job
 from astra_backend.backup_secrets import credential_status as backup_credential_status, save_credentials as save_backup_credentials
+from astra_backend.okx_broker import CONSENT_FILE
 from astra_backend.routers.gateway._backup_archive import (
     MAX_BACKUP_UPLOAD_BYTES as _MAX_BACKUP_UPLOAD_BYTES,
     extract_backup_archive,
@@ -551,6 +552,7 @@ def restore_backup_archive(payload: BackupRestoreRequest, x_astra_admin_token: s
         root=_get_root(),
         backups_dir=backups_dir,
         key_env=str(getattr(payload, "key_env", "") or ""),
+        skip_names=frozenset({CONSENT_FILE, f".{CONSENT_FILE}.lock"}) if CONSENT_FILE else frozenset(),
     )
 
     audit_record("backup.restore", "success", {"filename": clean_name, "files_count": len(restored_files)})

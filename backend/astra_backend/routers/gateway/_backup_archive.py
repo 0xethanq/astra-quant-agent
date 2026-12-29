@@ -9,7 +9,6 @@ import tempfile
 from fastapi import HTTPException
 
 from astra_backend.config import env_str
-from astra_backend.okx_broker import CONSENT_FILE
 
 MAX_BACKUP_UPLOAD_BYTES = 512 * 1024 * 1024
 MAX_RESTORE_MEMBERS = 2000
@@ -59,6 +58,7 @@ def extract_backup_archive(
     root: Path,
     backups_dir: Path,
     key_env: str = "",
+    skip_names: frozenset[str] = frozenset(),
 ) -> list[str]:
     is_encrypted = candidate.name.endswith(".aes256")
     temp_decrypted: Path | None = None
@@ -118,7 +118,7 @@ def extract_backup_archive(
 
             extract_kwargs = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
             for member in members:
-                if Path(member.name).name in {CONSENT_FILE, f".{CONSENT_FILE}.lock"}:
+                if Path(member.name).name in skip_names:
                     continue
                 tar.extract(member, path=root, **extract_kwargs)
                 restored_files.append(member.name)
