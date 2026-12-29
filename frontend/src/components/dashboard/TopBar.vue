@@ -3,7 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useLocalStorage } from '../../composables/useLocalStorage';
-import { Activity, ArrowUpCircle, ChevronsLeft, ChevronsRight } from 'lucide-vue-next';
+import { Activity, ArrowUpCircle, ChevronsLeft, ChevronsRight, Eye } from 'lucide-vue-next';
 import { Manual, ConsoleWindow } from '../base/navigationIcons';
 import { publicTabs } from '../../config/nav';
 import { prefetchRoute } from '../../router/prefetch';
@@ -20,7 +20,7 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const { t } = useI18n();
-const { trajectoryOpen } = useUi();
+const { peekOpen, trajectoryOpen } = useUi();
 const { updateAvailable, latestVersion } = useUpdateNotice();
 
 const activeTabKey = computed(() => (route.meta?.tab as string) || 'home');
@@ -106,10 +106,8 @@ function go(path: string) {
         <EditionSwitcher compact />
       </div>
 
-      <!-- 右侧：运行状态 · 轨迹 / 管理员更新提醒 · 设置弹层 -->
+      <!-- 右侧：当前提示词 · 轨迹 / 管理员更新提醒 · 设置弹层 -->
       <div class="flex items-center gap-1 sm:gap-2.5 shrink-0">
-        <DataStatus class="hidden lg:flex px-2.5 h-8 whitespace-nowrap" />
-
         <div class="flex items-center gap-0.5">
           <!-- 仅对已登录管理员显示更新提醒，避免未登录游客误跳登录页 -->
           <button
@@ -122,6 +120,18 @@ function go(path: string) {
             <ArrowUpCircle class="h-3.5 w-3.5" />
             <span class="hidden sm:inline">{{ t('dash.shell.updateAvailable') }}</span>
             <span class="num text-4xs font-mono">v{{ latestVersion }}</span>
+          </button>
+
+          <!-- 当前提示词透视入口（替换顶栏内联运行状态） -->
+          <button
+            type="button"
+            class="inline-flex h-8 w-8 sm:w-auto items-center justify-center gap-1.5 rounded-lg border-0 px-0 sm:px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
+            :title="t('nav.actions.promptPeek')"
+            :aria-label="t('nav.actions.promptPeek')"
+            @click="peekOpen = true"
+          >
+            <Eye class="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
+            <span class="hidden sm:inline">{{ t('nav.actions.promptPeek') }}</span>
           </button>
 
           <!-- 运行记录与决策轨迹入口 -->
