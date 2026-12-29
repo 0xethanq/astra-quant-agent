@@ -181,6 +181,18 @@ def _replace_text(path: Path, transform) -> None:
         _write_lf_text(path, updated)
 
 
+def _maintainer_byline(owner: str, lang: str) -> str:
+    if owner != "0xethanq":
+        return ""
+    label = "维护者" if lang == "zh" else "Maintained by"
+    return (
+        '<a href="https://github.com/0xethanq">'
+        '<img src="https://raw.githubusercontent.com/0xethanq/0xethanq/main/assets/fay.png" '
+        'width="36" height="36" align="absmiddle" alt="" /> '
+        f'{label} 小菲鹅 FAY</a>\n\n'
+    )
+
+
 def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str) -> str:
     repo_url = f"https://github.com/{owner}/{repo_name}"
     if lang == "en":
@@ -188,7 +200,7 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 
 # AstraQuant · Gate Edition
 
-**Self-hosted 24/7 Gate.io V4 USDT-M perpetuals AI quant terminal (`v{VERSION}`)**
+{_maintainer_byline(owner, lang)}**Self-hosted 24/7 Gate.io V4 USDT-M perpetuals AI quant terminal (`v{VERSION}`)**
 
 [![Version-v{VERSION}](https://img.shields.io/badge/Version-v{VERSION}_GA-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Gate_V4_API-2354E6?style=flat-square)](https://www.gate.com/share/MCHDBKYF)
@@ -258,7 +270,7 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 # AstraQuant · Gate 专版
 
-**面向 Gate.io V4 USDT 永续合约的自托管 AI 量化决策与执行终端（`v{VERSION}`）**
+{_maintainer_byline(owner, lang)}**面向 Gate.io V4 USDT 永续合约的自托管 AI 量化决策与执行终端（`v{VERSION}`）**
 
 [![Version-v{VERSION}](https://img.shields.io/badge/Version-v{VERSION}_GA-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Gate_V4_API-2354E6?style=flat-square)](https://www.gatewebsite.com/share/MCHDBKYF)
@@ -454,7 +466,7 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 
 # AstraQuant · Binance Edition
 
-**Self-hosted 24/7 Binance USDⓈ-M perpetuals AI quant terminal (`v{VERSION}`)**
+{_maintainer_byline(owner, lang)}**Self-hosted 24/7 Binance USDⓈ-M perpetuals AI quant terminal (`v{VERSION}`)**
 
 [![Version-v{VERSION}](https://img.shields.io/badge/Version-v{VERSION}_GA-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Binance_USDⓈ--M-F0B90B?style=flat-square)](https://accounts.binance.com/register?ref=1142479220)
@@ -524,7 +536,7 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 # AstraQuant · 币安专版
 
-**面向 Binance USDⓈ-M 永续合约的自托管 AI 量化决策与执行终端（`v{VERSION}`）**
+{_maintainer_byline(owner, lang)}**面向 Binance USDⓈ-M 永续合约的自托管 AI 量化决策与执行终端（`v{VERSION}`）**
 
 [![Version-v{VERSION}](https://img.shields.io/badge/Version-v{VERSION}_GA-FF5E2B?style=flat-square)]({site_url}/)
 [![Exchange](https://img.shields.io/badge/Exchange-Binance_USDⓈ--M-F0B90B?style=flat-square)](https://www.bsmkweb.net/register?ref=1142479220)

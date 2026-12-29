@@ -2,6 +2,8 @@
 
 # AstraQuant
 
+<a href="https://github.com/0xethanq"><img src="https://raw.githubusercontent.com/0xethanq/0xethanq/main/assets/fay.png" width="36" height="36" align="absmiddle" alt="" /> Maintained by 小菲鹅 FAY</a>
+
 **Follow a trade from the first signal to the final fill.**
 
 A self-hosted terminal for OKX perpetuals. Define the setup and risk limits, let AI review candidates, and inspect what reached the exchange.

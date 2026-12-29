@@ -2,6 +2,8 @@
 
 # AstraQuant
 
+<a href="https://github.com/0xethanq"><img src="https://raw.githubusercontent.com/0xethanq/0xethanq/main/assets/fay.png" width="36" height="36" align="absmiddle" alt="" /> 维护者 小菲鹅 FAY</a>
+
 **从交易信号到成交记录，每一步都能查。**
 
 自托管的 OKX 永续合约交易终端。你设定交易条件与风险上限，AI 复核候选，执行引擎核对报价和仓位。
