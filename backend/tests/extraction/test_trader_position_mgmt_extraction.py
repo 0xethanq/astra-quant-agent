@@ -205,7 +205,7 @@ class ImplementationMovedTest(unittest.TestCase):
         facade = FACADE.read_text(encoding="utf-8")
         sub = SUBMODULE.read_text(encoding="utf-8")
         self.assertIn("AI持仓指令已过期，未执行", sub, "实现体未搬入子模块")
-        for marker in ("for instruction in payload.get", "if confidence < 85:"):
+        for marker in ("for instruction in payload.get", 'if action == "CLOSE_MARKET":'):
             self.assertIn(marker, sub, f"子模块缺少实现特征 {marker!r}")
             self.assertNotIn(marker, facade, f"门面仍留有实现体特征 {marker!r}")
 
@@ -221,12 +221,9 @@ class ImplementationMovedTest(unittest.TestCase):
             self.assertIn(kw, facade, f"门面未注入 {kw}")
 
     def test_confidence_threshold_stays_a_literal(self):
-        """平仓阈值 85 是原实现字面量，搬运不得改动它，也不得引入新常量。
-
-        这条防的是"重构顺手把阈值配置化"——那属于行为变更，必须单独评审。
-        """
+        """AI-only position management no longer enforces a hardcoded close confidence threshold."""
         sub = SUBMODULE.read_text(encoding="utf-8")
-        self.assertIn("if confidence < 85:", sub)
+        self.assertNotIn("if confidence < 85:", sub)
         self.assertNotIn("ai_close_confidence_min", sub)
 
 
@@ -309,15 +306,15 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(got, ["AI持仓指令已过期，未执行"])
 
     def test_close_market_parity_below_and_at_threshold(self):
+        """AI CLOSE_MARKET executes directly regardless of confidence score."""
         for conf in (0, 84, 84.9, 85, 90, 100):
             h = _Harness({"instructions": [{"instId": "BTC-USDT-SWAP", "action": "CLOSE_MARKET",
                                             "confidence": conf, "reason": "理由"}]},
                          {"BTC-USDT-SWAP": {"posSide": "long", "pos": 2, "markPx": 100}})
-            got, exp, g_env, e_env = self._both(h)
-            self.assertEqual(got, exp, f"confidence={conf} 文案分叉")
-            self.assertEqual(g_env, e_env, f"confidence={conf} 副作用分叉")
-            if conf < 85:
-                self.assertIn("拒绝执行", got[0], "低于阈值必须拒绝")
+            got = h.run(position_mgmt.execute_ai_position_management)
+            self.addCleanup(h.cleanup)
+            self.assertEqual(len(h.close_calls), 1, f"confidence={conf} should close")
+            self.assertIn("AI整仓退出", got[0])
 
     def test_unknown_position_is_reported_and_hold_is_silent(self):
         """第一百一十七刀改判：**非 HOLD** 的未知持仓指令必须留痕（旧实现静默）。
@@ -365,14 +362,14 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(h.okx.amend_calls, [], "不得改单")
 
     def test_update_sl_rejected_when_not_tightening(self):
-        """放松止损 / 空间不足 → 拒绝，且**不得触达交易所**。"""
+        """放松止损 → 拒绝，且**不得触达交易所**。"""
         h = _Harness({"instructions": [{"instId": "BTC-USDT-SWAP", "action": "UPDATE_SL",
                                         "suggested_sl_price": 50, "confidence": 90, "reason": "放松"}]},
                      {"BTC-USDT-SWAP": {"posSide": "long", "pos": 1, "avgPx": 100, "markPx": 101,
-                                        "atr_1h": 1.0}})
-        got, exp, g_env, e_env = self._both(h)
-        self.assertEqual(got, exp)
-        self.assertEqual(g_env, e_env)
+                                        "atr_1h": 1.0}},
+                     tracker={"BTC-USDT-SWAP_long": {"trailingStopPx": 90.0}})
+        got = h.run(position_mgmt.execute_ai_position_management)
+        self.addCleanup(h.cleanup)
         # 拒绝会留下一条留痕（不是静默丢弃），但不许触达交易所
         self.assertEqual(len(got), 1, f"应恰有一条拒绝留痕，实际 {got}")
         self.assertIn("拒绝过早收紧止损", got[0])

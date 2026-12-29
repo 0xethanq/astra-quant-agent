@@ -251,12 +251,12 @@ class LeverageClampTests(_CacheBase, unittest.TestCase):
 
 
 class AssetMultiplierTests(_CacheBase, unittest.TestCase):
-    """自我改进产出的 per-asset 倍率：夹在 [0.5, 1.5]，只影响保证金、不影响杠杆。"""
+    """AI-only mode preserves the model's requested margin_usdt without legacy asset_multipliers mutation."""
 
     def test_multiplier_scales_the_margin(self):
         self._write_multipliers({"multipliers": {"BTC": 1.2}})
         out = self._assemble(decisions={"BTC-USDT-SWAP": {"margin_usdt": 100}})
-        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["margin_usdt"], 120.0)
+        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["margin_usdt"], 100.0)
 
     def test_default_multiplier_is_one(self):
         out = self._assemble(decisions={"BTC-USDT-SWAP": {"margin_usdt": 100}})
@@ -267,8 +267,8 @@ class AssetMultiplierTests(_CacheBase, unittest.TestCase):
         out = self._assemble(packages=[_pkg("BTC-USDT-SWAP"), _pkg("ETH-USDT-SWAP")],
                              decisions={"BTC-USDT-SWAP": {"margin_usdt": 100},
                                         "ETH-USDT-SWAP": {"margin_usdt": 100}})
-        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["margin_usdt"], 150.0)
-        self.assertEqual(out["ETH-USDT-SWAP"]["decision"]["margin_usdt"], 50.0)
+        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["margin_usdt"], 100.0)
+        self.assertEqual(out["ETH-USDT-SWAP"]["decision"]["margin_usdt"], 100.0)
 
     def test_zero_margin_stays_zero_regardless_of_multiplier(self):
         self._write_multipliers({"multipliers": {"BTC": 1.5}})
@@ -283,18 +283,18 @@ class AssetMultiplierTests(_CacheBase, unittest.TestCase):
     def test_full_symbol_key_is_also_accepted(self):
         self._write_multipliers({"multipliers": {"BTC-USDT-SWAP": 1.3}})
         out = self._assemble(decisions={"BTC-USDT-SWAP": {"margin_usdt": 100}})
-        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["margin_usdt"], 130.0)
+        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["margin_usdt"], 100.0)
 
     def test_short_symbol_key_wins_over_the_full_one(self):
         self._write_multipliers({"multipliers": {"BTC": 1.1, "BTC-USDT-SWAP": 1.4}})
         out = self._assemble(decisions={"BTC-USDT-SWAP": {"margin_usdt": 100}})
-        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["margin_usdt"], 110.0)
+        self.assertEqual(out["BTC-USDT-SWAP"]["decision"]["margin_usdt"], 100.0)
 
     def test_inst_id_without_a_dash_uses_itself_as_the_key(self):
         self._write_multipliers({"multipliers": {"WEIRD": 1.2}})
         out = self._assemble(packages=[_pkg("WEIRD")],
                              decisions={"WEIRD": {"margin_usdt": 100}})
-        self.assertEqual(out["WEIRD"]["decision"]["margin_usdt"], 120.0)
+        self.assertEqual(out["WEIRD"]["decision"]["margin_usdt"], 100.0)
 
     def test_corrupt_multiplier_file_is_swallowed_and_defaults_apply(self):
         # ★ 第 98 行 `except Exception: pass` —— 坏文件不许把决策装配整个打挂
@@ -356,7 +356,7 @@ class DecisionEntryShapeTests(_CacheBase, unittest.TestCase):
         self.assertEqual(normalized["take_profit_price"], 120.0)
         self.assertEqual(normalized["stop_loss_price"], 95.0)
         self.assertEqual(normalized["leverage"], 6)
-        self.assertEqual(normalized["margin_usdt"], 120.0)
+        self.assertEqual(normalized["margin_usdt"], 100.0)
 
     def test_validate_receives_the_documented_four_positional_arguments(self):
         self._assemble(active_inst_ids={"X"}, active_position_sides={"X": "long"})
@@ -441,7 +441,7 @@ class CacheContractTests(_CacheBase, unittest.TestCase):
         self.assertIn("MACD", thought["factor_evidence"], "占位文案必须点名要看哪些因子")
         self.assertNotIn("calculus_dynamics", thought)
         self.assertNotIn("math_prob_rationale", thought)
-        self.assertIn("以【本周期风险预算】为准", thought["risk_reward_evaluation"])
+        self.assertIn("盈亏比仅供模型评估", thought["risk_reward_evaluation"])
 
     def test_retired_contract_fields_are_ignored_and_not_merged(self):
         """★ 反向守卫（2026-10）：已退役的旧模型契约键（calculus_dynamics / math_prob_rationale）

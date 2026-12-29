@@ -110,8 +110,9 @@ def test_kernel_exits_on_confirmed_peak_reversal_without_retroactive_fill():
 @pytest.mark.parametrize("verified", [True, False])
 @pytest.mark.parametrize("mark,target", [("110", "102.5"), ("93", "92.5"), ("92", "91.5")])
 def test_watchdog_advances_only_after_full_readback(tmp_path, monkeypatch, verified, mark, target):
+    """AI-only watchdog verifies coverage & repairs gaps, without auto-tightening stops via profit_guard."""
     from scripts import okx_runtime
-    from scripts.trader import brackets, cycle_helpers, data_shape
+    from scripts.trader import brackets, data_shape
 
     monkeypatch.setattr(
         okx_runtime,
@@ -119,7 +120,6 @@ def test_watchdog_advances_only_after_full_readback(tmp_path, monkeypatch, verif
         lambda: SimpleNamespace(identity="acct", mode="demo", simulated=True),
     )
     monkeypatch.setattr(brackets, "instrument_price_tick", lambda _: ".1")
-    monkeypatch.setattr(protection_watchdog, "instrument_price_tick", lambda _: ".1")
     inst = get_edition().btc_symbol
     pos = dict(instId=inst, posSide="long", avgPx="100", markPx=mark, pos="2")
     tr = dict(
@@ -168,32 +168,12 @@ def test_watchdog_advances_only_after_full_readback(tmp_path, monkeypatch, verif
         tracker_path=path,
         state_path=tmp_path / "state.json",
     )
-    if mark != "110":
-        pos["markPx"] = "94"
-        protection_watchdog.run_protection_watchdog(**dict(params, now_s=140))
-        assert not calls
-        pos["markPx"] = mark
     report = protection_watchdog.run_protection_watchdog(**params)
-    assert calls == ["1"]
-    assert bool(report["errors"]) is not verified
+    assert calls == []
+    assert not report["errors"]
     stored = json.loads(path.read_text())[key]
-    assert D(str(stored["trailingStopPx"])) == (D(target) if verified else D(90))
+    assert D(str(stored["trailingStopPx"])) == D(90)
     assert not data_shape.validate_trackers({key: stored})[0]
-    if mark == "110":
-        assert stored["profit_guard"]["peak_s"] == 200
-    elif verified:
-        assert stored["stage_desc"] == "逆势减险"
-        protection_watchdog.run_protection_watchdog(**dict(params, now_s=230))
-        assert calls == ["1"]
-    memory = {key: tr}
-    cycle_helpers.merge_disk_tracker_protection_state(memory, lambda: {key: stored})
-    assert tr["trailingStopPx"] == stored["trailingStopPx"]
-    assert tr["profit_guard"] == stored["profit_guard"]
-    stored["guard_account"] = "other"
-    pos["markPx"] = "120"
-    path.write_text(json.dumps({key: stored}))
-    protection_watchdog.run_protection_watchdog(**params)
-    assert calls == ["1"]
 
 
 def test_pause_clusters_repeated_stops_survives_overwrite_and_expires(
@@ -336,10 +316,9 @@ def test_only_new_managed_trackers_collect_marks(monkeypatch):
 
     manage()
     tracker = next(iter(trackers.values()))
-    assert tracker["guard_account"] == "demo-okx"
-    assert D(tracker.pop("profit_guard")["peak"]) == 10
-    manage()
+    # AI-only trackers no longer initialize mechanical profit_guard automatically.
     assert "profit_guard" not in tracker
+    assert tracker["highWaterMark"] == 70010.0
 
 
 @pytest.mark.parametrize("long", [True, False])
@@ -384,13 +363,12 @@ def test_adverse_sol_mark_tightens_before_original_stop():
 
 @pytest.mark.parametrize("confirmed", [True, False])
 def test_crossed_adverse_stop_requires_confirmed_exit(monkeypatch, confirmed):
+    """AI-only position_exit never triggers mechanical adverse risk-cut above the hard stop."""
     from scripts import okx_runtime
     from scripts.trader import position_exit
-    from scripts.trader.close_evidence import exit_cause_label
     from tests.trading.test_position_exit_failure_branches import _Rig, _f
 
     monkeypatch.setattr(okx_runtime, "current_environment", lambda: SimpleNamespace(identity="acct"))
-    monkeypatch.setattr(position_exit, "instrument_price_tick", lambda _: ".1")
     rig = _Rig(close=(confirmed, "test"), entry_ts=100)
     f = _f(instId=get_edition().btc_symbol)
     key, trackers = rig.trackers(f)
@@ -408,15 +386,10 @@ def test_crossed_adverse_stop_requires_confirmed_exit(monkeypatch, confirmed):
     assert not run(200, "69400")[0]
     assert not rig.close_calls
     closed, detail = run(260, "69200")
-    assert closed == confirmed
-    assert len(rig.close_calls) == 1 and not rig.synced
-    if confirmed:
-        assert exit_cause_label(detail) == "risk_cut"
-        assert rig.cooldowns == [(f["instId"], "long", "逆势减险")]
-        assert rig.trades[0]["action_type"] == "逆势减险"
-        assert key not in trackers
-    else:
-        assert key in trackers and not rig.trades and not rig.cooldowns
+    assert closed is False
+    assert detail == "持仓监控中"
+    assert not rig.close_calls
+    assert key in trackers
 
 
 def test_guard_merge_keeps_stricter_stop_and_isolates_reopened_positions():

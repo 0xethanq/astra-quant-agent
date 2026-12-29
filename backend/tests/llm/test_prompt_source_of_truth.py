@@ -189,7 +189,7 @@ class PromptMatchesExecutorConstantsTests(unittest.TestCase):
         import scripts.ai_brain_trader as abt
         text = abt.build_risk_budget_text(1000.0)
         self.assertNotIn("[MISSING_CONTEXT", text)
-        for anchor in ("单笔杠杆区间", "盈亏比 R:R 硬底线", "新开仓最低置信度门禁"):
+        for anchor in ("单笔杠杆区间", "单笔最大可承受亏损", "当日累计亏损熔断线", "组合在途风险预算上限"):
             self.assertIn(anchor, text, f"风险预算缺少口径项: {anchor}")
 
     def test_the_prompt_points_at_the_runtime_budget_instead_of_hardcoding(self):

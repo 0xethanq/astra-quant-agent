@@ -99,41 +99,33 @@ class CooldownAndRoutingGatesTests(unittest.TestCase):
     def test_llm_action_cannot_bypass_stop_cooldown(self):
         # 本测试只验证同向冷却。独立的反手冷却不读取其他用例留下的时间戳。
         # 多头处于止损冷却中时，即使 LLM 给 BUY_LONG + conf=95，也必须拦住置 HOLD
-        f = _sample_factor()
+        f = _sample_factor(_stop_cooldown={"long": True, "short": False})
         brain_cache = {
             "BTC-USDT-SWAP": {
                 "decision": {
                     "action": "BUY_LONG",
                     "confidence": 95,
                     "entry_price": 90000.0,
-                    "tp_price": 93000.0,
-                    "sl_price": 88500.0,
+                    "take_profit_price": 93000.0,
+                    "stop_loss_price": 88500.0,
                     "leverage": 5,
                     "summary_reason": "test",
                 }
             }
         }
 
-        def eval_long_cooldown(item):
-            item["_stop_cooldown"] = {"long": True, "short": False}
-            return 80, "HOLD", ["cooling"], "冷却", "多头冷却"
-
         submits, _ = _run_entry_scan(
-            all_factors=[f], brain_cache=brain_cache, evaluate_fn=eval_long_cooldown
+            all_factors=[f], brain_cache=brain_cache,
         )
         self.assertEqual(submits, [])
         self.assertTrue(entry_execution.ENTRY_DIAGNOSTICS)
         self.assertIn("风控冷却拦截", entry_execution.ENTRY_DIAGNOSTICS[-1]["reason"])
 
         # 反向控制：只有空头在冷却时，BUY_LONG 正常放行
-        f2 = _sample_factor()
-
-        def eval_short_only_cooldown(item):
-            item["_stop_cooldown"] = {"long": False, "short": True}
-            return 80, "BUY_LONG", [], "顺势", "多头放行"
+        f2 = _sample_factor(_stop_cooldown={"long": False, "short": True})
 
         submits2, _ = _run_entry_scan(
-            all_factors=[f2], brain_cache=brain_cache, evaluate_fn=eval_short_only_cooldown
+            all_factors=[f2], brain_cache=brain_cache,
         )
         self.assertEqual(len(submits2), 1)
 
@@ -170,9 +162,10 @@ class CooldownAndRoutingGatesTests(unittest.TestCase):
         )
 
     def test_order_submit_does_not_clamp_below_80_conf_rr_floor(self):
+        # AI-only order submission no longer enforces a deterministic R:R floor.
         src = Path(order_submit.__file__).read_text(encoding="utf-8")
-        self.assertIn("1.35 if _ai_conf >= 82.0 else max(1.35, _min_rr_runtime)", src)
-        self.assertIn("1.35 if _ai_conf >= 82.0 else 0.0", src)
+        self.assertNotIn("min_rr_floor_override", src)
+        self.assertIn("validate_pre_submission_gates(", src)
 
     def test_entry_execution_reads_normalized_macd_accel_pct_and_flat_quadrant(self):
         f = _sample_factor(
@@ -193,8 +186,8 @@ class CooldownAndRoutingGatesTests(unittest.TestCase):
                     "action": "BUY_LONG",
                     "confidence": 90,
                     "entry_price": 90000.0,
-                    "tp_price": 93000.0,
-                    "sl_price": 88500.0,
+                    "take_profit_price": 93000.0,
+                    "stop_loss_price": 88500.0,
                     "leverage": 5,
                     "summary_reason": "test",
                 }

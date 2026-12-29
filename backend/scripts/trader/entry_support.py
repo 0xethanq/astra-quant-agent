@@ -450,13 +450,19 @@ def evaluate_entry_cooldown_and_action(
     streak_cd_fn: Callable[[bool], Tuple[bool, int]],
     record_diag_fn: Callable[..., None],
     out_log: Any,
+    stop_cd_fn: Optional[Callable[[str, bool], bool]] = None,
 ) -> Tuple[bool, str, str, str]:
     """Evaluate stop-cooldown / streak gates and resolve final action & tags."""
-    cooldown_map = f.get("_stop_cooldown") or {}
-    cd_hit = (
-        (ai_act == "BUY_LONG" and bool(cooldown_map.get("long")))
-        or (ai_act == "SELL_SHORT" and bool(cooldown_map.get("short")))
-    )
+    cooldown_map = f.get("_stop_cooldown")
+    if isinstance(cooldown_map, dict):
+        cd_hit = (
+            (ai_act == "BUY_LONG" and bool(cooldown_map.get("long")))
+            or (ai_act == "SELL_SHORT" and bool(cooldown_map.get("short")))
+        )
+    elif stop_cd_fn is not None and ai_act in ["BUY_LONG", "SELL_SHORT"] and not curr_pos:
+        cd_hit = bool(stop_cd_fn(inst_id, ai_act == "BUY_LONG"))
+    else:
+        cd_hit = False
     rev_cd_hit, rev_cd_min = (
         rev_cd_fn(inst_id, ai_act == "BUY_LONG")
         if ai_act in ["BUY_LONG", "SELL_SHORT"] and not cd_hit and not curr_pos

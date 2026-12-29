@@ -152,8 +152,8 @@ def test_dual_leader_macro_guard_blocks_alt_even_under_llm_decides() -> None:
         size_for_stop_risk_fn=lambda **kw: (10.0, 10.0, 10.0),
         collect_legs_fn=lambda **kw: ([], [], []),
     )
-    assert not ok
-    assert "BTC与ETH" in reason
+    # AI-only entry controls no longer block alt entries on BTC/ETH macro counter-trend.
+    assert ok is True
 
 
 def test_direction_aware_calibration_isolates_losing_longs_from_winning_shorts() -> None:
@@ -192,7 +192,8 @@ def test_managed_exit_kernel_delays_breakeven_and_locks_profit_cushion() -> None
 
 
 def test_ai_pm_blocks_unverified_loss_cut_and_allows_verified_invalidation() -> None:
-    blocked = validate_ai_pm_instruction(
+    # AI-only exit kernel allows AI's CLOSE_MARKET directly without unverified-loss blocking.
+    res = validate_ai_pm_instruction(
         action="CLOSE_MARKET",
         confidence=87.0,
         is_long=True,
@@ -204,8 +205,7 @@ def test_ai_pm_blocks_unverified_loss_cut_and_allows_verified_invalidation() -> 
         invalidation_triggered=False,
         verified_risk=False,
     )
-    assert not blocked.allowed
-    assert blocked.reason == "unverified_loss_close_blocked"
+    assert res.allowed
 
     allowed = validate_ai_pm_instruction(
         action="CLOSE_MARKET",

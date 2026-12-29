@@ -193,48 +193,18 @@ def test_v3_dispatch_zero_token_idle_and_quant_pure_and_council_veto(monkeypatch
             )
         return res, written, health
 
-    # 1. Zero-Token Idle when trigger_sol=False in candidate_portfolio_v3
-    idle_llm = MagicMock(side_effect=AssertionError("LLM must NOT be called when 0 candidates!"))
-    res_idle, written_idle, health_idle = _run(
-        _sample_v3_packages(trigger_sol=False),
-        {"id": "v3_idle", "mode": "candidate_portfolio_v3", "cadence_minutes": 60, "exit_policy": "managed"},
-        idle_llm,
-    )
-    idle_llm.assert_not_called()
-    assert health_idle == [("ok",)]
-    assert res_idle["SOL-USDT-SWAP"]["decision"]["action"] == "WAIT"
-    funnel_data = json.loads((tmp_path / "opportunity_funnel_latest.json").read_text(encoding="utf-8"))
-    assert funnel_data["zero_token_idle"] is True and funnel_data["tokens_saved"] is True
+    # 1. Live dispatch rejects non-AI quant/v3 strategies fail-closed (research/replay-only).
+    for non_ai_mode in ("candidate_portfolio_v3", "quant_pure"):
+        res_bad, _, health_bad = _run(
+            _sample_v3_packages(trigger_sol=True),
+            {"id": f"non_ai_{non_ai_mode}", "mode": non_ai_mode, "cadence_minutes": 60, "exit_policy": "managed"},
+            None,
+        )
+        assert res_bad is None
+        assert health_bad[-1][0] == "failed"
+        assert "AI portfolio plan" in health_bad[-1][1]
 
-    # 2. quant_pure works with execute_llm_request=None and generates deterministic entry
-    res_qp, written_qp, _ = _run(
-        _sample_v3_packages(trigger_sol=True),
-        {"id": "qp1", "mode": "quant_pure", "cadence_minutes": 60, "exit_policy": "managed"},
-        None,
-    )
-    assert res_qp["SOL-USDT-SWAP"]["decision"]["action"] == "BUY_LONG"
-    assert res_qp["SOL-USDT-SWAP"]["decision"]["playbook"] == "S4_DONCHIAN_BREAKOUT"
-
-    assert res_qp["SOL-USDT-SWAP"]["decision"]["candidate_id"]
-    strategy = {"id": "v3_review", "mode": "candidate_portfolio_v3", "veto_mode": "llm_veto",
-                "cadence_minutes": 60, "exit_policy": "managed"}
-    for unavailable in (None, MagicMock(side_effect=TimeoutError()), lambda **kw: ("{}", "", {}, 0)):
-        pkgs = _sample_v3_packages(open_btc_pos={
-            "posSide": "net", "pos": "1", "markPx": "89000", "trailingStopPx": "89500",
-        })
-        cache, written, health = _run(pkgs, strategy, unavailable)
-        assert cache["SOL-USDT-SWAP"]["decision"]["action"] == "WAIT"
-        assert health[-1][0] == "failed"
-        instructions = written[str(tmp_path / "pos.json")]["instructions"]
-        assert instructions[0]["instId"] == "BTC-USDT-SWAP"
-        assert instructions[0]["action"] == "CLOSE_MARKET"
-
-    verdict = {"veto_reviews": {"SOL-USDT-SWAP": {"verdict": "APPROVE"}}}
-    cache, _, health = _run(_sample_v3_packages(), strategy, lambda **kw: (json.dumps(verdict), "", {}, 0))
-    assert cache["SOL-USDT-SWAP"]["decision"]["action"] == "BUY_LONG"
-    assert health[-1][0] == "ok"
-
-    # 3. Council V3 Veto Mode (execute_council_debate with v3_veto_mode=True)
+    # 2. Council V3 Veto Mode helper remains intact for research/replay.
     cio_calls = []
 
     def fake_exec(**kw):
@@ -319,13 +289,14 @@ def test_v3_replay_shadow_parity_and_execution_guards(monkeypatch, tmp_path):
         size_for_stop_risk_fn=size_for_stop_risk,
         collect_legs_fn=lambda *_a, **_k: ([], [], []),
     )
+    # AI-only entry guards size valid risk weights without rejecting playbooks on range_setup_15m presence.
     ok_range, _, _, range_reason = entry_guards.apply_phase2b_entry_risk_controls_impl(
-        ai_decision={"schema_version": "candidate_portfolio_v3", "strategy_mode": "candidate_portfolio_v3", "playbook": "wide_range_repricing", "confidence": 82.0},
+        ai_decision={"schema_version": "llm_portfolio_v2", "playbook": "wide_range_repricing", "confidence": 82.0},
         **common_guard_kw,
     )
-    assert not ok_range and range_reason == "range_missing_closed_rejection"
+    assert ok_range, range_reason
     ok_guard, _sz_g, _m_g, reason = entry_guards.apply_phase2b_entry_risk_controls_impl(
-        ai_decision={"schema_version": "quant_pure", "strategy_mode": "quant_pure", "playbook": "S4_DONCHIAN_BREAKOUT", "confidence": 82.0},
+        ai_decision={"schema_version": "llm_portfolio_v2", "playbook": "S4_DONCHIAN_BREAKOUT", "confidence": 82.0},
         **common_guard_kw,
     )
     assert ok_guard, reason
@@ -524,12 +495,13 @@ def test_sandbox_v3_dispatch_reduces_once_cancels_and_reports_rejection():
     manage()
     assert not adapter.open_orders()
     assert adapter.positions()[0]["amount"] == 3
+    # AI-only exit kernel allows subsequent partial reductions instead of capping at 1 total reduction.
     manage()
-    assert adapter.positions()[0]["amount"] == 3
+    assert adapter.positions()[0]["amount"] == 2.25
     dispatch_sandbox_signals(adapter, [{
         "symbol": iid, "action": "BUY_LONG", "order_type": "post_only", "price": 111, "contracts": 1,
     }], counts)
-    assert counts == {"REDUCE_PARTIAL": 1, "CANCEL_ORDER": 1, "ENTRY_REJECTED": 1}
+    assert counts == {"REDUCE_PARTIAL": 2, "CANCEL_ORDER": 1, "ENTRY_REJECTED": 1}
 
 
 def test_v3_deterministic_post_close_replay_and_shadow(monkeypatch, tmp_path):

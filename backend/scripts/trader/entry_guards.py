@@ -6,7 +6,6 @@ sensitive functions injected at call time from the facade.
 from __future__ import annotations
 
 import logging
-from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 _logger = logging.getLogger(__name__)
@@ -18,12 +17,6 @@ from astra_backend.execution.cooldowns import (
 )
 from astra_backend.execution import portfolio_risk as _portfolio_risk
 from astra_backend.math_utils import safe_float
-from scripts.factors.range_repricing import (
-    RANGE_PLAYBOOK,
-    RANGE_RISK_WEIGHT,
-    range_bracket_reason,
-    range_price_valid,
-)
 
 
 def is_counter_4h(is_long: bool, f: Dict[str, Any]) -> bool:
@@ -259,139 +252,17 @@ def apply_phase2b_entry_risk_controls_impl(
     size_for_stop_risk_fn: Callable[..., Tuple[float, float, float]],
     collect_legs_fn: Callable[..., Tuple[List[float], List[float], List[float]]],
 ) -> Tuple[bool, float, float, str]:
-    """Phase 2B 入场风控前置：逆4H过滤缩放 + 最小SL带宽 + 组合在途风险R + 相关性R + 1R定仓。"""
-    is_dual_engine = bool((f or {}).get("_dual_engine_setup"))
-    _dec_mode = (
-        (ai_decision.get("schema_version") or ai_decision.get("strategy_mode"))
-        if isinstance(ai_decision, dict) else None
-    )
-    is_v2_only = isinstance(ai_decision, dict) and (
-        ai_decision.get("schema_version") == "llm_portfolio_v2"
-        or ai_decision.get("strategy_mode") == "llm_portfolio_v2"
-    )
-    is_v3_or_quant = isinstance(ai_decision, dict) and (
-        ai_decision.get("schema_version") in ("candidate_portfolio_v3", "quant_pure")
-        or ai_decision.get("strategy_mode") in ("candidate_portfolio_v3", "quant_pure")
-    )
-    is_v2_llm = is_v2_only or is_v3_or_quant
-    if is_v3_or_quant and ai_decision.get("playbook") == "trend_reclaim_15m":
-        import time
-        from astra_backend.brain.intraday import valid_reclaim_entry
-
-        if is_scale_in or not valid_reclaim_entry(
-            ai_decision.get("reclaim_guard"), f, limit_px, is_long, time.time_ns() // 1_000_000,
-        ):
-            return False, 0.0, 0.0, "15 分钟信号已过期或报价不再满足回踩条件"
-    is_range = is_v2_llm and ai_decision.get("playbook") == RANGE_PLAYBOOK
-    if is_range:
-        setup = f.get("range_setup_15m")
-        action = "BUY_LONG" if is_long else "SELL_SHORT"
-        target = safe_float(ai_decision.get("take_profit_price"))
-        invalid = range_bracket_reason(setup, action, limit_px, sl_px, target)
-        if invalid:
-            return False, 0.0, 0.0, invalid
-        if is_scale_in or not range_price_valid(setup, safe_float(f.get("price")), target=target):
-            return False, 0.0, 0.0, "range_entry_no_longer_valid"
-    skip_counter_4h = not is_range and (
-        is_dual_engine or (isinstance(ai_decision, dict) and ai_decision.get("counter_4h_policy") == "llm_decides")
-    )
-    if skip_counter_4h:
-        counter_4h = False
-        macro_counter, macro_reason = False, ""
-        # Even when llm_decides is explicitly opted in, enforce macro guard when BOTH BTC and ETH 4H
-        # are simultaneously opposing an altcoin entry to prevent synchronized altcoin wipeouts.
-        if not is_dual_engine and macro_counter_enabled and all_factors:
-            _cand_base = canonical_base(str((f or {}).get("instId") or ""))
-            if _cand_base not in ("BTC", "ETH"):
-                _leader_biases: Dict[str, str] = {}
-                for _row in all_factors:
-                    if isinstance(_row, dict):
-                        _rb = canonical_base(str(_row.get("instId") or ""))
-                        if _rb in ("BTC", "ETH"):
-                            _leader_biases[_rb] = factor_4h_bias(_row)
-                if is_long and _leader_biases.get("BTC") == "bear" and _leader_biases.get("ETH") == "bear":
-                    macro_counter, macro_reason = True, "大盘BTC与ETH双双处于4H空头压制"
-                elif (not is_long) and _leader_biases.get("BTC") == "bull" and _leader_biases.get("ETH") == "bull":
-                    macro_counter, macro_reason = True, "大盘BTC与ETH双双处于4H多头格局"
-    else:
-        counter_4h = is_counter_4h(is_long, f)
-        macro_counter, macro_reason = is_macro_leader_counter_trend(
-            is_long, f, all_factors, macro_counter_enabled=macro_counter_enabled,
-        )
-    if counter_4h and not is_range and float(ai_conf or 0.0) < float(counter_4h_min_confidence):
-        return (
-            False, 0.0, 0.0,
-            f"逆4H大势置信度不足 ({float(ai_conf or 0.0):.1f}% < {counter_4h_min_confidence:g}%)",
-        )
-    if macro_counter:
-        eff_macro_min = float(counter_4h_min_confidence)
-        local_trend = "bull" if is_long else "bear"
-        if not is_scale_in and not counter_4h and factor_4h_bias(f) == local_trend:
-            eff_macro_min = float(macro_counter_min_conf)
-        if float(ai_conf or 0.0) < eff_macro_min:
-            return (
-                False, 0.0, 0.0,
-                f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {eff_macro_min:g}%)",
-            )
-    tier = {}
-    if is_v2_only:
-        try:
-            _rw_raw = float((ai_decision or {}).get("risk_weight_r") or 1.0)
-        except (TypeError, ValueError):
-            _rw_raw = 1.0
-        tier = apply_confidence_tier_fn({**ai_decision, "calibrated_confidence": ai_conf})
-        risk_scale = tier["risk_weight_r"] if tier else max(0.25, min(1.0, _rw_raw))
-        if is_range:
-            risk_scale = min(risk_scale, RANGE_RISK_WEIGHT)
-        if counter_4h or macro_counter:
-            risk_scale *= float(counter_4h_risk_scale)
-        if not is_scale_in:
-            risk_scale *= max_initial_entry_r
-    elif is_v3_or_quant:
-        # Preserve small canary weights and AI reductions through final sizing.
-        risk_scale = min(1.25, safe_float((ai_decision or {}).get("risk_weight_r", 1.0)))
-        if risk_scale <= 0:
-            return False, 0.0, 0.0, "V3 风险权重无效，跳过开仓"
-        if is_range:
-            risk_scale = min(risk_scale, RANGE_RISK_WEIGHT)
-        if counter_4h or macro_counter:
-            risk_scale *= float(counter_4h_risk_scale)
-        if not is_scale_in:
-            risk_scale *= max_initial_entry_r
-    else:
-        risk_scale = float(counter_4h_risk_scale) if (counter_4h or macro_counter) else 1.0
-        if not is_scale_in:
-            risk_scale *= max_initial_entry_r
-    # V3/QuantPure decisions emitted by allocate_portfolio_v3 already include veto_scale inside risk_weight_r.
-    if not (is_v3_or_quant and "risk_weight_r" in (ai_decision or {})):
-        _veto_scale = float((f or {}).get("_veto_risk_scale") or 1.0)
-        if 0.0 < _veto_scale < 1.0:
-            risk_scale *= max(0.25, min(1.0, _veto_scale))
-
-    trial = (ai_decision or {}).get("_demo_trial")
-    if trial:
-        if not is_v2_only or not is_long or is_scale_in:
-            return False, 0.0, 0.0, "trial_invalid_entry"
-        risk_scale = min(risk_scale, ai_decision["risk_weight_r"], 0.25)
-    if not is_range and min_sl_mult > 0 and float(limit_px or 0.0) > 0 and float(sl_px or 0.0) > 0:
-        _atr_eff = max(
-            float((f or {}).get("atr") or 0.0),
-            float((f or {}).get("atr_1h") or 0.0),
-            float(limit_px) * atr_floor_ratio,
-        )
-        if tier:
-            _atr_eff = max(safe_float((f or {}).get("atr_1h")), float(limit_px) * 0.003)
-        _sl_dist = abs(float(limit_px) - float(sl_px))
-        if _atr_eff > 0 and _sl_dist + 1e-9 < _atr_eff * min_sl_mult:
-            return (
-                False, 0.0, 0.0,
-                f"止损过窄({_sl_dist/float(limit_px)*100:.2f}% < {min_sl_mult:g}xATR={_atr_eff*min_sl_mult/float(limit_px)*100:.2f}%)，禁止超紧止损放大仓位",
-            )
+    """Bound the requested risk by available capital and portfolio exposure."""
+    risk_scale = min(1.0, safe_float((ai_decision or {}).get("risk_weight_r", 1.0)))
+    if risk_scale <= 0:
+        return False, 0.0, 0.0, "无效风险权重"
+    if not is_scale_in:
+        risk_scale *= max_initial_entry_r
 
     eq = resolve_equity_fn(float(usdt_available or 0.0), all_factors=all_factors)
     avail_rem = max(0.0, float(usdt_available or 0.0) - float(cycle_budget.get("used_margin") or 0.0))
     if eq <= 0 or float(limit_px or 0.0) <= 0 or float(sl_px or 0.0) <= 0 or float(ct_val or 0.0) <= 0:
-        return False, 0.0, 0.0, "range_risk_budget_unavailable" if is_range else "entry_risk_budget_unavailable"
+        return False, 0.0, 0.0, "entry_risk_budget_unavailable"
 
     open_risk_r = estimate_open_risk_fn(
         all_factors=all_factors,
@@ -458,11 +329,6 @@ def apply_phase2b_entry_risk_controls_impl(
     if _scale_margin_cap > 0:
         m_cap = min(m_cap, _scale_margin_cap) if m_cap > 0 else _scale_margin_cap
 
-    if trial:
-        unit = Decimal(str(eq)) * Decimal(str(risk_per_trade_equity_ratio))
-        if max_risk_per_trade_usdt > 0:
-            unit = min(unit, Decimal(str(max_risk_per_trade_usdt)))
-        ai_decision["_trial_budget"] = {"trial_unit_usdt": str(unit), "trial_scale": str(effective_scale)}
     sized_sz, _risk_usd, sized_margin = size_for_stop_risk_fn(
         equity_usdt=eq,
         entry_px=float(limit_px),

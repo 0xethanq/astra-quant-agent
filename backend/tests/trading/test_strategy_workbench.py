@@ -78,9 +78,10 @@ def test_activation_is_account_scoped_and_compare_and_swap(monkeypatch, tmp_path
 
 def test_concurrent_publish_and_rollback_only_commit_once(monkeypatch, tmp_path):
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
     account = "okx:demo:race"
     previous, current, candidate = [
-        workbench.save_version({"name": name, "mode": "quant_pure"})["id"]
+        workbench.save_version({"name": name, "mode": "llm_portfolio_v2"})["id"]
         for name in ("previous", "current", "candidate")
     ]
     workbench.activate(account, previous, expected=None)
@@ -533,7 +534,8 @@ def test_review_uses_owned_evidence_and_does_not_mutate_jobs(monkeypatch, tmp_pa
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     account = "okx:demo:test"
     monkeypatch.setattr(api, "account_key", lambda: account)
-    base, target = [workbench.save_version({"name": name, "mode": "quant_pure", "prompt_override": "private"})["id"]
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
+    base, target = [workbench.save_version({"name": name, "mode": "llm_portfolio_v2", "prompt_override": "private"})["id"]
                     for name in ("base", "target")]
     app = FastAPI()
     app.include_router(api.router)
@@ -587,10 +589,11 @@ def test_reviewed_activation_rejects_changed_evidence_and_replay_of_confirmation
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     account = "okx:demo:review"
     monkeypatch.setattr(workbench, "account_key", lambda: account)
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
     monkeypatch.setattr(api, "account_key", lambda: account)
     monkeypatch.setattr(api, "require_admin_header", lambda **_: None)
     monkeypatch.setattr(api, "audit_record", lambda *_: None)
-    base, target = [workbench.save_version({"name": name, "mode": "quant_pure"})["id"]
+    base, target = [workbench.save_version({"name": name, "mode": "llm_portfolio_v2"})["id"]
                     for name in ("base", "candidate")]
     workbench.activate(account, base, expected=None)
     shadow = {"account_key": account, "candidate_version_id": target, "cycles_evaluated": 4, "last_step_at_ms": 500}
@@ -630,7 +633,8 @@ def test_reviewed_activation_failed_write_leaves_strategy_and_history_unchanged(
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     account = "okx:demo:atomic"
     monkeypatch.setattr(workbench, "account_key", lambda: account)
-    target = workbench.save_version({"name": "test", "mode": "quant_pure"})["id"]
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
+    target = workbench.save_version({"name": "test", "mode": "llm_portfolio_v2"})["id"]
     review = strategy_review.strategy_review(account, target, None)
     before = workbench._path().read_bytes()
 
@@ -652,7 +656,8 @@ def test_two_reviewers_cannot_commit_against_the_same_baseline(monkeypatch, tmp_
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     account = "okx:demo:concurrent"
     monkeypatch.setattr(workbench, "account_key", lambda: account)
-    ids = [workbench.save_version({"name": name, "mode": "quant_pure"})["id"] for name in ("a", "b")]
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
+    ids = [workbench.save_version({"name": name, "mode": "llm_portfolio_v2"})["id"] for name in ("a", "b")]
     ready = Barrier(2, timeout=5)
     original = workbench.activate
 

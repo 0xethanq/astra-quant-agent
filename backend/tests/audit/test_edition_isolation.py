@@ -320,9 +320,9 @@ class EditionIsolationTests(unittest.TestCase):
                         validate=lambda p, d, a, s: ("WAIT", "", 0.0),
                     )
                     self.assertEqual(cache[btc_sym]["decision"]["decision_source"], "model")
-                    self.assertEqual(cache[btc_sym]["decision"]["margin_usdt"], 120.0)
+                    self.assertEqual(cache[btc_sym]["decision"]["margin_usdt"], 100.0)
                     self.assertEqual(cache[eth_sym]["decision"]["decision_source"], "model")
-                    self.assertEqual(cache[eth_sym]["decision"]["margin_usdt"], 80.0)
+                    self.assertEqual(cache[eth_sym]["decision"]["margin_usdt"], 100.0)
                     self.assertEqual(cache[eth_sym]["decision"]["summary_reason"], "alias")
                     self.assertEqual(cache[sol_sym]["decision"]["decision_source"], "omitted")
 

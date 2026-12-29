@@ -150,6 +150,7 @@ class ExitFailureBranchTest(unittest.TestCase):
         return ok, detail, trackers, key
 
     def test_range_position_keeps_full_target_and_exits_after_no_progress(self):
+        # AI-only position_exit keeps full target (split_enabled=False) without mechanical range time-stop close.
         rig = _Rig(entry_ts=int(time.time()) - 3601, floor=69900)
         f = _f(price=70100)
         key, trackers = rig.trackers(f)
@@ -161,10 +162,10 @@ class ExitFailureBranchTest(unittest.TestCase):
         closed, detail = manage_position_tp_and_trailing(
             f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions, **rig.kwargs(),
         )
-        self.assertEqual((closed, detail), (True, "箱体回归时间止损"))
+        self.assertEqual((closed, detail), (False, "持仓监控中"))
         self.assertFalse(rig.protect_calls[0][1]["split_enabled"])
         self.assertEqual(rig.synced, [])
-        self.assertNotIn(key, trackers)
+        self.assertIn(key, trackers)
 
     def test_late_fill_attribution_restores_range_target_and_keeps_tighter_live_stop(self):
         rig = _Rig(old_sl=69700)
@@ -187,6 +188,7 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertEqual(tracker["trailingStopPx"], 69700)
 
     def test_breakout_invalidation_retries_even_after_the_price_recovers(self):
+        # AI-only position_exit leaves structural invalidation exits to the AI rather than mechanical 15m closes.
         now = int(time.time())
         last_close_ms = (now // 900) * 900_000
         rig = _Rig(entry_ts=last_close_ms // 1000 - 30, close=(False, "timeout"))
@@ -196,18 +198,9 @@ class ExitFailureBranchTest(unittest.TestCase):
         closed, detail = manage_position_tp_and_trailing(
             f, rig._pos, trackers, "2026-09-21 12:00:00", rig.actions, **rig.kwargs(),
         )
-        self.assertEqual((closed, detail), (False, "平仓失败"))
-        self.assertEqual(trackers[key]["scenario_exit_pending"], "入场结构失效")
+        self.assertEqual((closed, detail), (False, "持仓监控中"))
         self.assertEqual(rig.trades, [])
-
-        rig.close = (True, "ok")
-        f["range_bars_15m"] = []
-        closed, detail = manage_position_tp_and_trailing(
-            f, rig._pos, trackers, "2026-09-21 12:00:01", rig.actions, **rig.kwargs(),
-        )
-        self.assertEqual((closed, detail), (True, "入场结构失效"))
-        self.assertEqual(rig.cooldowns[0][-1], "入场结构失效")
-        self.assertNotIn(key, trackers)
+        self.assertIn(key, trackers)
 
     def test_hard_stop_uses_okx_mark_price_in_both_directions(self):
         for side, stop, beyond, inside in (
@@ -303,20 +296,17 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertGreater(trackers[key]["takeProfitPx"], 0,
                            "缺止盈价时必须补一个（不许留空让云端腿没止盈）")
 
-    # ── 177-192：时间止损 ─────────────────────────────────────────────
+    # ── AI-only monitoring: no mechanical time-stop, time-decay, ratchet, or momentum exits ──
     def _time_stop_rig(self, **kw):
-        # 持仓超过 TIME_STOP_HOURS 且价格几乎没动（|cur_profit| < 0.5*atr）
         return _Rig(entry_ts=int(time.time()) - int(25 * HOUR), **kw)
 
     def test_time_stop_closes_records_and_clears_without_publishing_a_card(self):
         rig = self._time_stop_rig()
         ok, detail, trackers, key = self._run(rig)
-        self.assertTrue(ok)
-        self.assertEqual(detail, "时间止损")
-        self.assertNotIn(key, trackers)
-        self.assertEqual(len(rig.trades), 1)
-        self.assertFalse(rig.notifies, "本路径不得再发金额通知（改由台账路径）")
-        self.assertTrue(any("时间止损" in a for a in rig.actions), rig.actions)
+        self.assertFalse(ok)
+        self.assertEqual(detail, "持仓监控中")
+        self.assertIn(key, trackers)
+        self.assertEqual(rig.trades, [])
 
     def test_half_time_decay_uses_exchange_open_time_and_frozen_initial_risk(self):
         now = int(time.time())
@@ -334,21 +324,20 @@ class ExitFailureBranchTest(unittest.TestCase):
                 **{**rig.kwargs(), "sync_cloud_algo_stop": sync_stop},
             )
         self.assertFalse(ok)
+        # Exchange open time is preserved without mechanical stop-tightening.
         self.assertEqual(trackers[key]["entryTs"], now - 13 * HOUR)
-        self.assertEqual(trackers[key]["trailingStopPx"], 69500)
-        self.assertEqual(rig.synced[0][0][2], 69500)
+        self.assertEqual(trackers[key]["trailingStopPx"], 69000)
+        self.assertEqual(rig.synced, [])
 
     def test_time_stop_close_failure_keeps_the_position(self):
         rig = self._time_stop_rig(close=(False, "交易所拒绝"))
         ok, detail, trackers, key = self._run(rig)
         self.assertFalse(ok)
-        self.assertEqual(detail, "平仓失败")
-        self.assertIn(key, trackers, "时间止损平仓失败 ⇒ 仓位还在 ⇒ tracker 必须保留")
+        self.assertEqual(detail, "持仓监控中")
+        self.assertIn(key, trackers)
         self.assertEqual(rig.trades, [])
 
-    # ── 225-248：阶梯锁利 ─────────────────────────────────────────────
     def _ratchet_rig(self, **kw):
-        # 峰值利润 ≥ 1.20R（触发线），当前价已跌回锁利线 ⇒ 触发阶梯锁利
         return _Rig(floor=71000.0, stage_desc="🔒 锁利一档", old_sl=69000.0,
                     high_water=72000.0, **kw)
 
@@ -357,21 +346,19 @@ class ExitFailureBranchTest(unittest.TestCase):
         f = _f(price=71000.0)
         rig._pos = _pos(avgPx=70000.0)
         ok, detail, trackers, key = self._run(rig, f)
-        self.assertTrue(ok)
-        self.assertEqual(detail, "已阶梯锁利")
-        self.assertNotIn(key, trackers)
-        self.assertEqual(len(rig.trades), 1)
-        self.assertFalse(rig.notifies, "本路径不得再发金额通知（改由台账路径）")
-        self.assertFalse(rig.synced, "已触线时直接平仓，不提交触发侧错误的修改")
+        self.assertFalse(ok)
+        self.assertEqual(detail, "持仓监控中")
+        self.assertIn(key, trackers)
+        self.assertEqual(rig.trades, [])
+        self.assertFalse(rig.synced)
 
     def test_ratchet_floor_stop_close_failure_keeps_the_position(self):
         rig = self._ratchet_rig(close=(False, "交易所拒绝"))
         rig._pos = _pos(avgPx=70000.0)
         ok, detail, trackers, key = self._run(rig, _f(price=71000.0))
         self.assertFalse(ok)
-        self.assertEqual(detail, "平仓失败")
+        self.assertEqual(detail, "持仓监控中")
         self.assertIn(key, trackers)
-        self.assertTrue(any("仓位仍保留" in a for a in rig.actions), rig.actions)
 
     # ── 53 / 104-105 / 108：不该动手与历史 tracker 补字段 ────────────────
     def test_invalid_market_data_skips_local_trailing_but_keeps_cloud_protection(self):
@@ -406,58 +393,49 @@ class ExitFailureBranchTest(unittest.TestCase):
 
 
 
-    # ── 244-261 / 263-320：动能回撤止盈（多空对称）与空头整条链 ─────────────
+    # ── AI-only monitoring keeps positions open on pullback/rebound until hard stop or AI exit ──
     def test_long_momentum_pullback_exit(self):
-        """峰值利润达标后从高点回撤 >= 1.4*ATR ⇒ 动能止盈（多）。"""
-        rig = _Rig(floor=69000.0, high_water=72500.0)   # 峰值 2500 >= 3.2*ATR
-        ok, detail, trackers, key = self._run(rig, _f(price=71400.0))   # 回撤 1100 >= 1.4*ATR(980)
-        self.assertTrue(ok)
-        self.assertEqual(detail, "已移动止盈")
-        self.assertNotIn(key, trackers, "平仓确认后要清 tracker")
-        self.assertEqual(len(rig.trades), 1)
-        self.assertFalse(rig.notifies, "本路径不得再发金额通知（改由台账路径）")
+        rig = _Rig(floor=69000.0, high_water=72500.0)
+        ok, detail, trackers, key = self._run(rig, _f(price=71400.0))
+        self.assertFalse(ok)
+        self.assertEqual(detail, "持仓监控中")
+        self.assertIn(key, trackers)
+        self.assertEqual(rig.trades, [])
 
     def test_long_momentum_pullback_close_failure_keeps_the_position(self):
         rig = _Rig(floor=69000.0, high_water=72500.0, close=(False, "交易所拒绝"))
         ok, detail, trackers, key = self._run(rig, _f(price=71400.0))
         self.assertFalse(ok)
-        self.assertEqual(detail, "平仓失败")
-        self.assertIn(key, trackers, "平仓失败 ⇒ 仓位还在 ⇒ tracker 必须保留")
+        self.assertEqual(detail, "持仓监控中")
+        self.assertIn(key, trackers)
         self.assertEqual(rig.trades, [])
 
     def test_short_ratchet_lock_exit(self):
-        """空头整条链：锁利线**向下**收紧并同步云端，触及即锁利平空。"""
         rig = _Rig(floor=68000.0, side="short", low_water=68250.0, old_sl=71000.0)
         rig._pos = _pos(side="short", avgPx=70000.0)
         ok, detail, trackers, key = self._run(rig, _f(price=68000.0))
-        self.assertTrue(ok)
-        self.assertEqual(detail, "已阶梯锁利")
-        self.assertNotIn(key, trackers)
-        self.assertFalse(rig.synced, "已触线时直接平仓，不提交触发侧错误的修改")
-        self.assertEqual(rig.close_calls[0][0][1], "short")
-        self.assertFalse(rig.notifies)
+        self.assertFalse(ok)
+        self.assertEqual(detail, "持仓监控中")
+        self.assertIn(key, trackers)
+        self.assertFalse(rig.synced)
+        self.assertEqual(rig.close_calls, [])
 
     def test_short_momentum_rebound_exit(self):
-        """峰值利润达标后从低点反弹 >= 1.4*ATR ⇒ 动能止盈（空）。"""
         rig = _Rig(floor=76000.0, side="short", low_water=67500.0, old_sl=71000.0)
         rig._pos = _pos(side="short", avgPx=70000.0)
-        ok, detail, trackers, key = self._run(rig, _f(price=68600.0))   # 反弹 1100 >= 1.4*ATR(980)
-        self.assertTrue(ok)
-        self.assertEqual(detail, "已移动止盈")
-        self.assertNotIn(key, trackers)
+        ok, detail, trackers, key = self._run(rig, _f(price=68600.0))
+        self.assertFalse(ok)
+        self.assertEqual(detail, "持仓监控中")
+        self.assertIn(key, trackers)
 
-
-
-    # ── 273 / 286-287 / 306-307 / 70-71：剩余三行与首次建仓 ────────────────
     def test_short_ratchet_lock_close_failure_keeps_the_position(self):
         rig = _Rig(floor=68000.0, side="short", low_water=68250.0, old_sl=71000.0,
                    stage_desc="🔒 锁利一档", close=(False, "交易所拒绝"))
         rig._pos = _pos(side="short", avgPx=70000.0)
         ok, detail, trackers, key = self._run(rig, _f(price=68000.0))
         self.assertFalse(ok)
-        self.assertEqual(detail, "平仓失败")
+        self.assertEqual(detail, "持仓监控中")
         self.assertIn(key, trackers)
-        self.assertTrue(any("仓位仍保留" in a for a in rig.actions), rig.actions)
 
     def test_short_momentum_rebound_close_failure_keeps_the_position(self):
         rig = _Rig(floor=76000.0, side="short", low_water=67500.0, old_sl=71000.0,
@@ -465,9 +443,8 @@ class ExitFailureBranchTest(unittest.TestCase):
         rig._pos = _pos(side="short", avgPx=70000.0)
         ok, detail, trackers, key = self._run(rig, _f(price=68600.0))
         self.assertFalse(ok)
-        self.assertEqual(detail, "平仓失败")
+        self.assertEqual(detail, "持仓监控中")
         self.assertIn(key, trackers)
-        self.assertTrue(any("仓位仍保留" in a for a in rig.actions), rig.actions)
 
     def test_first_time_position_is_registered_in_trackers(self):
         """首次见到的持仓必须建 tracker（含入场价/水位/止盈止损），否则后续全都没得管。"""
@@ -487,14 +464,13 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertIn("market_regime", t, "建 tracker 时必须记录市场体制")
 
     def test_chop_regime_adaptive_time_stop(self):
-        """震荡仓以 0.75×24h 为无进展期限。"""
+        """AI-only monitoring does not run mechanical chop time-stop exits."""
         f_chop = _f(market_regime="CHOP")
         rig = _Rig(entry_ts=int(time.time()) - int(19 * HOUR))
         ok, detail, trackers, key = self._run(rig, f_chop)
-        self.assertTrue(ok)
-        self.assertEqual(detail, "时间止损")
-        self.assertNotIn(key, trackers)
-        self.assertTrue(any("时间止损" in a for a in rig.actions))
+        self.assertFalse(ok)
+        self.assertEqual(detail, "持仓监控中")
+        self.assertIn(key, trackers)
 
     def test_normal_regime_does_not_prematurely_time_stop_at_3_hours(self):
         """正常趋势市不提前时间止损：持仓 16 小时（< 24h）必须继续持有监控。"""
@@ -506,22 +482,14 @@ class ExitFailureBranchTest(unittest.TestCase):
         self.assertIn(key, trackers)
 
     def test_chop_regime_adaptive_breakeven_trigger(self):
-        """震荡市保本门槛（1.40x ATR）：低于 1.0x ATR 噪音不误推保本，达标后回落穿保本线触发锁利退出。"""
-        # 现价 70050，avgPx 70000，ATR 800。浮盈 1.0*ATR (800) < 1.40*ATR(1120) 不应过早推保本
-        f_chop_noise = _f(price=70050.0, atr=800.0, market_regime="CHOP")
-        rig_noise = _Rig(floor=70210.0, stage_desc="🛡️ 保本一档(+0.3%)", old_sl=68000.0,
-                         high_water=70800.0)
-        ok_n, detail_n, _, _ = self._run(rig_noise, f_chop_noise)
-        self.assertFalse(ok_n)
-
-        # high_water 达 71280 (浮盈 1.60*ATR >= 1.40*ATR) 后回落穿保本线 → 触发锁利退出
+        """AI-only monitoring does not run mechanical chop breakeven ratchet exits."""
         f_chop = _f(price=70050.0, atr=800.0, market_regime="CHOP")
         rig = _Rig(floor=70210.0, stage_desc="🛡️ 保本一档(+0.3%)", old_sl=68000.0,
-                    high_water=71280.0)
+                   high_water=71280.0)
         ok, detail, trackers, key = self._run(rig, f_chop)
-        self.assertTrue(ok)
-        self.assertEqual(detail, "已阶梯锁利")
-        self.assertNotIn(key, trackers)
+        self.assertFalse(ok)
+        self.assertEqual(detail, "持仓监控中")
+        self.assertIn(key, trackers)
 
 
 class CrossVenueExitRoutingTest(unittest.TestCase):

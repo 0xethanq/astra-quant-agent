@@ -39,7 +39,7 @@ SUBMODULE = ROOT / "scripts" / "brain" / "decisions.py"
 _IMPL_ONLY_MARKERS = (
     '    lev_hi = max(1, int(round(max_leverage)))',
     '    lev_lo = max(1, min(int(round(min_leverage)), lev_hi))',
-    '        mult_file = os.path.join(data_dir, "asset_multipliers.json")',
+    '    from scripts.order_risk import validate_quote_geometry',
 )
 
 _PKG = {

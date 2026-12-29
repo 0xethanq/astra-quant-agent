@@ -185,12 +185,7 @@ def build_history_record(*, time_str, policy_version, policy_hash, policy_snapsh
                 **{key: standard_cache[p["instId"]]["decision"][key]
                    for key in ("dual_engine_setup", "trail_atr_mult", "atr_4h")
                    if key in standard_cache[p["instId"]]["decision"]},
-                "scale_out_tp": _calculate_scale_out_tp(
-                    standard_cache[p["instId"]]["decision"].get("entry_price"),
-                    standard_cache[p["instId"]]["decision"].get("action"),
-                    p.get("atr") or p.get("atr_1h") or p.get("atr_15m"),
-                    p.get("precision", 2),
-                ),
+                "scale_out_tp": None,
             }
             for p in packages
         ]

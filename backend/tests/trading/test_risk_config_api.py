@@ -379,9 +379,9 @@ class PromptRiskContractTests(unittest.TestCase):
                                              usdt_available=1000.0, runtime_context_out=ctx)
             budget = ctx["risk_budget"]
             self.assertIn("全系统同向持仓上限: 5 笔", budget)
-            self.assertIn("金字塔加仓: 已禁用", budget)   # scale=0 自动切换禁令文案
-            self.assertIn("盈亏比 R:R 硬底线: 1.4", budget)
-            self.assertIn("新开仓最低置信度门禁: 62%", budget)
+            self.assertIn("加仓最多 0 次", budget)
+            self.assertIn("目标盈亏比 R:R 1.4", budget)
+            self.assertIn("置信度标定带 62%", budget)
             self.assertIn("止损后同标的冷静期: 30 分钟", budget)
             # System 宪法保持逐字不变（快照安全）。
             # ★ 2026-09-30 重钉：`_SYSTEM_CORE` / `_PYRAMID` 已删除（那是提示词正文，

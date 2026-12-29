@@ -70,7 +70,7 @@ const { ask } = useConfirm();
 const { t } = useI18n();
 const toast = useToast();
 const root = '/api/v1/admin/strategy-workbench';
-const draftMode = ref<'candidate_portfolio_v3' | 'quant_pure' | 'llm_portfolio_v2'>('candidate_portfolio_v3');
+const draftMode = ref<'candidate_portfolio_v3' | 'quant_pure' | 'llm_portfolio_v2'>('llm_portfolio_v2');
 
 const state = ref<WorkbenchPayload>();
 const accountRiskState = ref<AccountRiskOverridesPayload | null>(null);
@@ -99,8 +99,7 @@ const includeRangeRepricing = ref(false);
 const allowExperimentalPlaybooks = ref(false);
 const dynamicWeightEnabled = ref(false);
 const cadence = ref(0);
-const exitPolicy = ref<'managed' | ''>('');
-const counter4hPolicy = ref<'llm_decides' | 'strict_4h'>('llm_decides');
+
 const councilEnabled = ref(false);
 const promptInstruction = ref('');
 const draftRiskOverridesInput = ref('');
@@ -276,10 +275,10 @@ function saveVersion() {
           ...(draftRules.value ? { rules: draftRules.value } : {}),
         } : {}),
         prompt_instruction: isQp ? null : (promptInstruction.value.trim() || null),
-        counter_4h_policy: counter4hPolicy.value,
+        counter_4h_policy: 'llm_decides',
         council_enabled: isQp ? false : councilEnabled.value,
         cadence_minutes: cadence.value || null,
-        exit_policy: exitPolicy.value || null,
+        exit_policy: 'managed',
         parent_version_id: parentVersionId.value || null,
         hypothesis: hypothesis.value.trim() || null,
         ...(parsedRisk ? { risk_overrides: parsedRisk } : {}),
@@ -762,10 +761,8 @@ onUnmounted(() => {
       <div>
         <h2>{{ t('admin.strategy.workbenchActive') }} · {{ state.account_mode.toUpperCase() }}</h2>
         <p v-if="active">
-          {{ active.name }} · {{ t(`admin.strategy.workbenchMode.${active.mode}`) }} ·
-          {{ t('admin.strategy.workbenchCadence', undefined, { minutes: active.cadence_minutes }) }} ·
-          {{ t(`admin.strategy.workbenchExit.${active.exit_policy}`) }}
-          <span v-if="active.entry_policy === 'trend_guard_v1'"> · {{ t('admin.strategy.workbenchTrendGuard') }}</span>
+          {{ active.name }} · {{ t('admin.strategy.workbenchMode.llm_portfolio_v2') }} ·
+          {{ t('admin.strategy.workbenchCadence', undefined, { minutes: active.cadence_minutes }) }}
           <span v-if="state.active_model_status?.effective_model || active.model_binding?.model">
             · {{ state.active_model_status?.effective_model || active.model_binding?.model }}
           </span>
@@ -943,6 +940,7 @@ onUnmounted(() => {
     <!-- New Strategy Draft -->
     <section v-if="isSuperadmin" class="card workshop-panel">
       <h2>{{ t('admin.strategy.workbenchNew') }} · {{ t(`admin.strategy.workbenchMode.${draftMode}`) }}</h2>
+      <p class="workshop-muted">{{ t('admin.strategy.aiOnlyExecution') }}</p>
       <form class="workshop-fields" @submit.prevent="saveVersion">
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchDraftModeLabel') }}
@@ -974,26 +972,12 @@ onUnmounted(() => {
           </select>
         </label>
         <label class="workshop-field">
-          {{ t('admin.strategy.workbenchExitPolicy') }}
-          <select v-model="exitPolicy" class="field" :aria-label="t('admin.strategy.workbenchExitPolicy')">
-            <option value="">{{ t('admin.strategy.workbenchDefault') }}</option>
-            <option value="managed">{{ t('admin.strategy.workbenchExit.managed') }}</option>
-          </select>
-        </label>
-        <label class="workshop-field">
           {{ t('admin.strategy.workbenchSchedule') }}
           <select v-model.number="cadence" class="field" :aria-label="t('admin.strategy.workbenchSchedule')">
             <option :value="0">{{ t('admin.strategy.workbenchDefault') }}</option>
             <option v-for="minutes in [15, 30, 60, 120, 240]" :key="minutes" :value="minutes">
               {{ t('admin.strategy.workbenchCadence', undefined, { minutes }) }}
             </option>
-          </select>
-        </label>
-        <label class="workshop-field">
-          {{ t('admin.strategy.workbenchCounter4h') }}
-          <select v-model="counter4hPolicy" class="field" :aria-label="t('admin.strategy.workbenchCounter4h')">
-            <option value="llm_decides">{{ t('admin.strategy.workbenchCounter4hLlm') }}</option>
-            <option value="strict_4h">{{ t('admin.strategy.workbenchCounter4hStrict') }}</option>
           </select>
         </label>
         <label class="workshop-field workshop-wide">

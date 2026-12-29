@@ -2,13 +2,11 @@
 from __future__ import annotations
 
 import logging
-import time
 from typing import Any, Dict, Optional, Tuple
 
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.trace.order_intent_repo import TrialBlocked
-from scripts.factors.range_repricing import RANGE_PLAYBOOK, range_setup_fresh
 from scripts.risk_constants import trading_parameter
 from scripts.trader.order_dispatch import (
     accepts_kwarg as _accepts_kwarg,
@@ -156,10 +154,6 @@ def submit_protected_limit_order(
     range_plan = venue_ctx.get("demo_range_plan") if isinstance(venue_ctx, dict) else None
     initial_tp_plan = venue_ctx.get("initial_tp_plan") if isinstance(venue_ctx, dict) else None
     ctx = venue_ctx if isinstance(venue_ctx, dict) else {}
-    is_v2_range = ctx.get("playbook") == RANGE_PLAYBOOK and ctx.get("schema_version") == "llm_portfolio_v2"
-    range_setup = (ctx.get("entry_plan") or {}).get("range_setup_15m") if is_v2_range else None
-    if is_v2_range and not range_setup:
-        return False, "range_missing_closed_rejection"
     if range_plan and (not env.simulated or env.mode != "demo"):
         return False, "震荡区间边缘策略仅允许在模拟盘执行"
 
@@ -293,35 +287,18 @@ def submit_protected_limit_order(
                 or side == "sell" and not (0 < exec_bid <= exec_ask and anchor_last < range_plan["anchor"] and price > exec_bid)):
             release_signal_reservation(reservation, "震荡入场价格边界失效")
             return False, "震荡限价单已穿过失效位置或可能立即吃单"
-    if is_v2_range:
-        if not exec_tick_used or not 0 < exec_bid <= exec_ask:
-            release_signal_reservation(reservation, "震荡入场缺少执行盘口")
-            return False, "range_execution_quote_unavailable"
-        if not range_setup_fresh(range_setup, int(time.time() * 1000)):
-            release_signal_reservation(reservation, "震荡确认已过期")
-            return False, "range_confirmation_expired"
     if (initial_tp_plan is not None and env.simulated and anchor_last > 0 and price > 0
             and abs(anchor_last - price) / price > 0.05):
         release_signal_reservation(reservation, "模拟盘与结构位行情偏差过大")
         return False, "模拟盘与结构位行情偏差超过 5%，初始止盈不可用"
 
     _ai_conf = _ctx_num("confidence")
-    _ctx_min_rr = _ctx_num("min_rr_floor")
-    if _ctx_min_rr <= 0 and ctx.get("schema_version") in {"candidate_portfolio_v3", "quant_pure"}:
-        _ctx_min_rr = 1.6
-    _min_rr_runtime = float(trading_parameter("ASTRA_MIN_RISK_REWARD") or 1.4)
-    if _ctx_min_rr > 0:
-        _min_rr_runtime = min(_min_rr_runtime, _ctx_min_rr)
-    # P0-8: match order_risk.validate_quote_geometry_and_rr (only >=82% may dip below runtime min R:R, floor 1.35R).
-    _min_rr_floor_override = 1.35 if _ai_conf >= 82.0 else max(1.35, _min_rr_runtime)
-
     b_ok, brackets_or_err = resolve_execution_brackets(
         inst_id=inst_id, side=side, pos_side=pos_side, price=price, tp_px=tp_px, sl_px=sl_px,
         anchor_last=anchor_last, tick_last_raw=tick_last_raw, exec_tick_used=exec_tick_used,
         exec_bid=exec_bid, exec_ask=exec_ask, exec_spread_pct=exec_spread_pct,
         target_venue=target_venue, env=env, ctx=ctx, venue_ctx=venue_ctx,
-        range_plan=range_plan, is_v2_range=is_v2_range, initial_tp_plan=initial_tp_plan,
-        min_rr_tp=_min_rr_floor_override,
+        range_plan=range_plan, is_v2_range=False, initial_tp_plan=initial_tp_plan,
         reservation=reservation, release_signal_reservation=release_signal_reservation,
     )
     if not b_ok or not isinstance(brackets_or_err, dict):
@@ -350,8 +327,6 @@ def submit_protected_limit_order(
             return False, f"入场闸门拒绝: {gate_why}"
         return True, ""
 
-    _default_rr_geom = 1.35 if _ai_conf >= 82.0 else 0.0
-    _eff_rr_geom = 1.35 if _ai_conf >= 82.0 else (_ctx_min_rr if _ctx_min_rr > 0 else _default_rr_geom)
     g_ok, gate_or_err = validate_pre_submission_gates(
         inst_id=inst_id, side=side, pos_side=pos_side, size=size,
         effective_px=effective_px, effective_tp=effective_tp, effective_sl=effective_sl,
@@ -360,12 +335,11 @@ def submit_protected_limit_order(
         exec_spread_pct=exec_spread_pct,
         cross_pct=trading_parameter("ASTRA_MAX_PRICE_CROSS_PCT"),
         far_pct=trading_parameter("ASTRA_MAX_PRICE_FAR_PCT"),
-        venue_ctx=venue_ctx, ctx=ctx, env=env, is_v2_range=is_v2_range,
-        range_setup=range_setup, stop_cooldown_file=stop_cooldown_file,
+        venue_ctx=venue_ctx, ctx=ctx, env=env, is_v2_range=False,
+        range_setup=None, stop_cooldown_file=stop_cooldown_file,
         max_leverage=float(MAX_LEVERAGE or 20.0), okx_rest=okx_rest,
         quantize_size=quantize_size,
         ai_conf=_ai_conf,
-        min_rr_geom=_eff_rr_geom,
         reservation=reservation,
         release_signal_reservation=release_signal_reservation, gate_checker=_run_entry_gate,
     )

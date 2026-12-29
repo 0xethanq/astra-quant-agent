@@ -91,6 +91,27 @@ def require_online_strategy(version: dict | None) -> dict:
     return version
 
 
+def trading_strategy(version: dict | None) -> dict | None:
+    """Use one model contract online, including for previously activated research engines.
+
+    Keep the frozen version, account limits and model binding intact. Never use
+    candidate rules or a veto-only request to create executable orders.
+    """
+    if version is None:
+        return None
+    require_online_strategy(version)
+    return {
+        **version, "mode": ONLINE_STRATEGY_MODE, "schema_version": ONLINE_STRATEGY_MODE,
+        "counter_4h_policy": "llm_decides", "exit_policy": "managed",
+    }
+
+
+def _publishable_strategy(version: dict) -> dict:
+    if version.get("mode") != ONLINE_STRATEGY_MODE:
+        raise ValueError("Only AI portfolio versions can be published. Quantitative versions are research-only.")
+    return require_online_strategy(version)
+
+
 def online_strategy(account: str) -> dict | None:
     version = active_strategy(account)
     return require_online_strategy(version) if version is not None else None
@@ -112,7 +133,7 @@ def public_version(version: dict) -> dict:
             "risk_count": len(version.get("risk_snapshot") or {}),
             "prompt_chars": len(_combined_prompt_text(version)),
         }
-    out["read_only_benchmark"] = not _is_online_strategy(version)
+    out["read_only_benchmark"] = version.get("mode") != ONLINE_STRATEGY_MODE or not _is_online_strategy(version)
     return out
 
 
@@ -125,7 +146,7 @@ def _rollback_version_ids(state: dict, account: str) -> list[str]:
     return list(dict.fromkeys(
         vid for vid in previous
         if vid in versions and vid != state["active"].get(account)
-        and _is_online_strategy(versions[vid])
+        and versions[vid].get("mode") == ONLINE_STRATEGY_MODE and _is_online_strategy(versions[vid])
     ))[:50]
 
 
@@ -169,6 +190,8 @@ def list_versions(account: str) -> dict:
     history = state["activation_history"].get(account) or []
     active_vid = state["active"].get(account)
     active_ver = state["versions"].get(active_vid) if active_vid else None
+    if active_ver and _is_online_strategy(active_ver):
+        active_ver = trading_strategy(active_ver)
     return {
         "active_version": active_vid,
         "review_revision": _review_revision(state, account),
@@ -266,7 +289,9 @@ def freeze_draft(draft: StrategyDraft) -> dict:
         spec.pop("entry_policy")
     if draft.position_handoff == "isolate_legacy":
         spec.pop("position_handoff", None)
-    if draft.mode in {ONLINE_STRATEGY_MODE, V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE} and draft.counter_4h_policy is None:
+    if draft.mode == ONLINE_STRATEGY_MODE:
+        spec["counter_4h_policy"] = "llm_decides"
+    elif draft.mode in {V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE} and draft.counter_4h_policy is None:
         spec["counter_4h_policy"] = "strict_4h"
     elif draft.counter_4h_policy is None:
         spec.pop("counter_4h_policy", None)
@@ -567,7 +592,7 @@ def activate(
         if version_id not in state["versions"]:
             raise ValueError("Strategy version not found")
         _verify_publish_prompt(state["versions"][version_id])
-        resolve_strategy_model(require_online_strategy(state["versions"][version_id]))
+        resolve_strategy_model(_publishable_strategy(state["versions"][version_id]))
         changed = current != version_id
         if changed:
             _record_activation(
@@ -601,7 +626,7 @@ def rollback_to_version(
         if target_version_id is not None:
             if target_version_id not in state["versions"]:
                 raise ValueError("Strategy version not found")
-            require_online_strategy(state["versions"][target_version_id])
+            _publishable_strategy(state["versions"][target_version_id])
             if target_version_id != current and target_version_id not in _rollback_version_ids(state, account):
                 raise ValueError("Rollback target is outside this account's activation history")
             resolved = target_version_id
@@ -611,7 +636,7 @@ def rollback_to_version(
                 raise ValueError(f"Only {len(chain)} prior V2 version(s) available for rollback")
             resolved = chain[steps - 1]
         _verify_publish_prompt(state["versions"][resolved])
-        resolve_strategy_model(require_online_strategy(state["versions"][resolved]))
+        resolve_strategy_model(_publishable_strategy(state["versions"][resolved]))
         changed = resolved != current
         if changed:
             _record_activation(state, account, resolved, actor=actor,

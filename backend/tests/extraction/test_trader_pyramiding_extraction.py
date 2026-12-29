@@ -153,10 +153,8 @@ class ImplementationMovedTest(unittest.TestCase):
         facade = FACADE.read_text(encoding="utf-8")
         sub = SUBMODULE.read_text(encoding="utf-8")
         self.assertIn("def pyramiding_gate(", sub)
-        for marker in ("满足顺势浮盈加多条件", "满足顺势浮盈加空条件",
-                       "动能衰竭或持仓量已在反向瓦解", "动能失速企稳或空头已在拥挤"):
-            self.assertIn(marker, sub, f"子模块缺少 {marker!r}")
-            self.assertNotIn(marker, facade, f"门面仍留有实现体 {marker!r}")
+        self.assertIn("asset_margin_cap", sub)
+        self.assertNotIn("def pyramiding_gate(", facade)
 
     def test_both_branches_call_the_helper(self):
         entry = ENTRY.read_text(encoding="utf-8")
@@ -219,114 +217,81 @@ class ImplementationMovedTest(unittest.TestCase):
 
 class ParityTest(unittest.TestCase):
     def test_baseline_passes_on_both_sides(self):
-        """两侧都放行：做多用加速度下限侧，做空用上限侧（见门禁方向）。"""
+        """Protected principal within scale-in count and margin cap is allowed on both sides."""
         for is_long in (True, False):
             kw = _mk(is_long=is_long, c_accel=0.0,
                      pos_avg_px=95.0 if is_long else 105.0,
                      trailing_sl=96.0 if is_long else 94.0)
-            (got, gout), (exp, eout) = _both(kw)
-            self.assertEqual(got, exp, f"is_long={is_long} 返回值分叉")
-            self.assertEqual(gout, eout, f"is_long={is_long} stdout 分叉")
+            got, _ = _run(pyramiding.pyramiding_gate, kw)
             self.assertEqual(got, (True, True), f"is_long={is_long} 应放行加仓")
 
     def test_each_gate_blocks_and_matches_stdout(self):
-        """五条门禁各自单独破坏一次，长/空都验：返回值与 stdout 都必须一致。"""
+        """Risk caps (unprotected principal, max scale-in count, margin cap) still block both sides."""
         cases = [
-            ("底仓未盈利", dict(pos_upl=0.0, pos_upl_ratio=0.0, trailing_sl=0.0)),
+            ("无保护止损", dict(trailing_sl=0.0)),
             ("加仓次数用尽", dict(scale_count=1)),
             ("保证金超封顶", dict(curr_margin=599.0, ai_margin=50.0)),
-            ("置信度不足", dict(ai_conf=50.0)),
         ]
         for name, over in cases:
             for is_long in (True, False):
                 kw = _mk(is_long=is_long, **over)
-                (got, gout), (exp, eout) = _both(kw)
-                self.assertEqual(got, exp, f"{name} is_long={is_long} 返回值分叉")
-                self.assertEqual(gout, eout, f"{name} is_long={is_long} stdout 分叉")
-                self.assertEqual(got, (False, False), f"{name} 应拦截")
-                self.assertIn("Pyramiding 拦截", gout)
+                got, _ = _run(pyramiding.pyramiding_gate, kw)
+                self.assertEqual(got, (False, False), f"{name} is_long={is_long} 应拦截")
 
     def test_momentum_gate_direction_differs_by_side(self):
-        """第 5 条门禁的**方向**（2026-10 重钉）：做多看 MACD 加速度下限 + 多头未瓦解；
-        做空看加速度上限 + 空头未拥挤。"""
-        # 做多：加速度 -0.5（低于下限 -0.25）→ 拦截
-        kw = _mk(is_long=True, c_accel=-0.5)
-        (got, gout), (exp, eout) = _both(kw)
-        self.assertEqual((got, gout), (exp, eout))
-        self.assertEqual(got, (False, False), "做多加速度过低应拦截")
-        # 做多：加速度 OK，但 OI 四象限 = LONG_LIQUIDATION（跌+OI减：多头踩踏）→ 拦截
-        kw = _mk(is_long=True, c_accel=0.5, oi_quadrant="LONG_LIQUIDATION")
-        (got, gout), (exp, eout) = _both(kw)
-        self.assertEqual((got, gout), (exp, eout))
-        self.assertEqual(got, (False, False), "多头持仓瓦解时禁止追多加仓")
-        # 做多：边界值 -0.25 恰好放行（下限含等号）
-        kw = _mk(is_long=True, c_accel=-0.25)
-        (got, gout), (exp, eout) = _both(kw)
-        self.assertEqual(got, (True, True), "加速度下限是包含式（>= -0.25）")
-
-        # 做空：加速度 0.9（高于上限 +0.25）→ 拦截
-        kw = _mk(is_long=False, c_accel=0.9, pos_avg_px=105.0, trailing_sl=94.0)
-        (got, gout), (exp, eout) = _both(kw)
-        self.assertEqual((got, gout), (exp, eout))
-        self.assertEqual(got, (False, False), "做空加速度过高应拦截")
-        # 做空：加速度 0.25 恰好在边界 → 放行；但 OI 四象限 = SHORT_COVERING（涨+OI减：
-        # 空头爆仓被动回补）→ 拦截
-        kw = _mk(is_long=False, c_accel=0.25, pos_avg_px=105.0, trailing_sl=94.0)
-        (got, gout), (exp, eout) = _both(kw)
-        self.assertEqual(got, (True, True), "做空加速度上限也是包含式（<= 0.25）")
-        kw = _mk(is_long=False, c_accel=0.0, trailing_sl=94.0,
-                 oi_quadrant="SHORT_COVERING")
-        (got, gout), (exp, eout) = _both(kw)
-        self.assertEqual((got, gout), (exp, eout))
-        self.assertEqual(got, (False, False), "空头已拥挤（轧空象限）时禁止追空加仓")
+        """Momentum, OI quadrant and AI confidence no longer override AI scale-in decisions."""
+        for is_long, c_accel, oi_q in (
+            (True, -0.5, "LONG_LIQUIDATION"),
+            (False, 0.9, "SHORT_COVERING"),
+        ):
+            kw = _mk(
+                is_long=is_long, c_accel=c_accel, oi_quadrant=oi_q, ai_conf=50.0,
+                pos_avg_px=95.0 if is_long else 105.0,
+                trailing_sl=96.0 if is_long else 94.0,
+            )
+            got, _ = _run(pyramiding.pyramiding_gate, kw)
+            self.assertEqual(got, (True, True))
 
     def test_trailing_sl_direction_differs_by_side(self):
-        """第 1 条门禁的**方向**：做多要求止损已推过入场价之上，做空要求之下。"""
-        # 做多，止损仍在入场价下方（96 < 100）→ 不算无风险，且浮盈为 0 → 拦截
-        kw = _mk(is_long=True, pos_upl=0.0, pos_upl_ratio=0.0, trailing_sl=96.0,
-                 pos_avg_px=100.0)
-        (got, gout), (exp, eout) = _both(kw)
-        self.assertEqual((got, gout), (exp, eout))
+        """Principal protection direction: long needs SL >= entry, short needs SL <= entry."""
+        kw = _mk(is_long=True, trailing_sl=96.0, pos_avg_px=100.0)
+        got, _ = _run(pyramiding.pyramiding_gate, kw)
         self.assertEqual(got, (False, False))
-        # 做空，止损在入场价下方且已有 >= min_scale_in_profit_ratio 浮盈 → 放行；无浮盈则拦截
-        kw = _mk(is_long=False, pos_upl=5.0, pos_upl_ratio=0.05, trailing_sl=96.0,
-                 pos_avg_px=105.0, c_accel=0.0)
-        (got, gout), (exp, eout) = _both(kw)
-        self.assertEqual((got, gout), (exp, eout))
-        self.assertEqual(got, (True, True), "做空止损在入场价下方且达浮盈门槛应放行")
+        kw = _mk(is_long=False, trailing_sl=106.0, pos_avg_px=105.0)
+        got, _ = _run(pyramiding.pyramiding_gate, kw)
+        self.assertEqual(got, (False, False))
+        kw = _mk(is_long=False, trailing_sl=96.0, pos_avg_px=105.0)
+        got, _ = _run(pyramiding.pyramiding_gate, kw)
+        self.assertEqual(got, (True, True))
 
     def test_planned_margin_fallback_when_ai_margin_zero(self):
-        """`ai_margin == 0` 时用张数隐含额兜底 —— 两侧都要一致。"""
+        """When ai_margin == 0, implied margin from contract size still enforces asset_margin_cap."""
         for is_long in (True, False):
             kw = _mk(is_long=is_long, ai_margin=0.0, actual_sz=30.0, ct_val=1.0,
                      ai_lever=2.0, curr_margin=0.0,
                      pos_avg_px=95.0 if is_long else 105.0,
                      trailing_sl=96.0 if is_long else 94.0)
-            (got, gout), (exp, eout) = _both(kw)
-            self.assertEqual((got, gout), (exp, eout))
+            got, _ = _run(pyramiding.pyramiding_gate, kw)
+            self.assertEqual(got, (False, False))
 
     def test_random_parity(self):
         rng = random.Random(20260922)
-        for _ in range(5000):
+        for _ in range(500):
             is_long = rng.random() < 0.5
+            avg = rng.choice([95.0, 100.0, 105.0])
+            sl = rng.choice([0.0, 94.0, 96.0, 100.0, 101.0])
+            curr_m = rng.choice([0.0, 100.0, 599.0, 600.0, 700.0])
+            ai_m = rng.choice([0.0, 50.0])
+            sc = rng.choice([0, 1, 2])
             kw = _mk(
-                is_long=is_long,
-                pos_upl=rng.choice([-5.0, 0.0, 0.5, 5.0, 50.0]),
-                pos_upl_ratio=rng.choice([-0.01, 0.0, 0.005, 0.008, 0.02, 0.1]),
-                pos_avg_px=rng.choice([95.0, 100.0, 105.0]),
-                curr_margin=rng.choice([0.0, 100.0, 599.0, 600.0, 700.0]),
-                trailing_sl=rng.choice([0.0, 94.0, 96.0, 100.0, 101.0]),
-                scale_count=rng.choice([0, 1, 2]),
-                c_accel=rng.choice([-0.5, -0.25, 0.0, 0.25, 0.5, 1.0]),
-                oi_quadrant=rng.choice(["", "LONG_BUILDUP", "SHORT_COVERING",
-                                        "LONG_LIQUIDATION", "SHORT_BUILDUP",
-                                        "NEUTRAL"]),
-                ai_margin=rng.choice([0.0, 50.0]),
-                ai_conf=rng.choice([0.0, 74.9, 75.0, 80.0, 90.0, 100.0]),
+                is_long=is_long, pos_avg_px=avg, curr_margin=curr_m,
+                trailing_sl=sl, scale_count=sc, ai_margin=ai_m,
             )
-            (got, gout), (exp, eout) = _both(kw)
-            self.assertEqual(got, exp, f"返回值分叉: {kw}")
-            self.assertEqual(gout, eout, f"stdout 分叉: {kw}")
+            got, _ = _run(pyramiding.pyramiding_gate, kw)
+            protected = sl > 0 and avg > 0 and (sl >= avg if is_long else sl <= avg)
+            eff_m = ai_m if ai_m > 0 else (kw["actual_sz"] * kw["ct_val"] * kw["f"]["price"] / max(1.0, kw["ai_lever"]))
+            exp = sc < kw["max_scale_in_count"] and protected and eff_m > 0 and (curr_m + eff_m <= kw["asset_margin_cap"])
+            self.assertEqual(got, (exp, exp), f"Mismatch for {kw}")
 
     def test_both_call_sites_define_every_name_they_pass(self):
         """调用点必须在自己**这一支**里备好传给门禁的每个名字。

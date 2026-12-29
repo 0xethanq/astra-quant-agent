@@ -83,7 +83,7 @@ class WorkbenchAndDispatchTests(unittest.TestCase):
         with mock.patch("astra_backend.llm_manager.get_active_llm_runtime", return_value=fake_rt):
             frozen = freeze_draft(draft)
         self.assertEqual(frozen["position_handoff"], "adopt_existing")
-        self.assertEqual(frozen["counter_4h_policy"], "strict_4h")
+        self.assertEqual(frozen["counter_4h_policy"], "llm_decides")
         self.assertEqual(frozen["schema_version"], "llm_portfolio_v2")
         self.assertEqual(frozen["wakeup_policy"]["max_per_hour"], 3)
 
@@ -501,6 +501,7 @@ class EntryExecutionPhase2BTests(unittest.TestCase):
             mock.patch.object(entry_execution, "MAX_PORTFOLIO_OPEN_RISK_R", 5.0),
             mock.patch.dict(os.environ, {"ASTRA_MAX_CORRELATED_RISK_R": "5.0"}),
             mock.patch.object(entry_execution, "_is_in_whipsaw_reverse_cooldown", return_value=(False, 0)),
+            mock.patch.object(entry_execution, "_is_in_same_side_stop_cooldown", return_value=False),
         ):
             entry_execution.execute_entry_scan(
                 all_factors=factors,

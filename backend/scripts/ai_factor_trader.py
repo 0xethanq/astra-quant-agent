@@ -559,12 +559,6 @@ def _load_position_entry_plan(inst_id, pos_side, position):
         intents=intents, data_dir=DATA_DIR, cache_path=AI_DECISION_CACHE_FILE, okx_rest=okx_rest)
 
 def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, executed_actions):
-    from scripts.trader.scale_out import run_scale_out_pre_exit
-    curr_pos = run_scale_out_pre_exit(
-        f, curr_pos, trackers, timestamp_full, executed_actions, okx_rest=okx_rest, venue_registry=venue_registry,
-        record_trade=record_trade, notify_trade_close=notify_trade_close, close_fee=_close_fee,
-        close_trade_payload=_close_trade_payload, taker_fee_rate=TAKER_FEE_RATE,
-        ensure_cloud_position_protection=ensure_cloud_position_protection)
     return _position_exit_manage(
         f, curr_pos, trackers, timestamp_full, executed_actions, _float_or_zero=_float_or_zero,
         add_stop_cooldown=add_stop_cooldown, build_signal_snapshot=build_signal_snapshot,
@@ -738,13 +732,6 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             pending_inst_ids=pending_inst_ids, reserved_slot_count=reserved_slot_count,
             reserved_long_count=reserved_long_count, reserved_short_count=reserved_short_count, pending_order_sides_out=pending_order_sides)
         ASSET_MARGIN_CAP = effective_single_asset_margin(usdt_available)
-
-    if not cb_active and not session_restricted and not entries_blocked and pool_is_trustworthy():
-        brain_cache = _run_stage5_reversal_step(
-            data_dir=DATA_DIR, real_pos_dict=real_pos_dict, pending_inst_ids=pending_inst_ids,
-            pending_order_sides=pending_order_sides,
-            brain_cache=brain_cache, all_factors=all_factors, all_positions=all_positions,
-            usdt_available=usdt_available, strategy=strategy, executed_actions=executed_actions)
 
     entry_scan_ran = False
     if not cb_active and pool_is_trustworthy() and not session_restricted:

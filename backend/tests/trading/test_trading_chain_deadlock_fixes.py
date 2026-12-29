@@ -38,28 +38,17 @@ def test_risk_budget_confidence_band_covers_tiers_zh_and_en(monkeypatch):
          "max_hold_hours": 12.0, "chop_hold_hours": 9.0, "time_stop_mult": 1.5, "execution_bias": "smart"},
     ]
     monkeypatch.setattr(rc, "MIN_ENTRY_CONFIDENCE", 55.0)
-    monkeypatch.setattr("scripts.trader.confidence_sizing.confidence_tier_plan", lambda *a, **k: sample_tiers)
     monkeypatch.setattr("scripts.prompt_library.active_ai_locale", lambda: "zh-CN")
     zh_budget = risk_budget.build_risk_budget_text(1000.0)
     assert "55% ~ 63%" not in zh_budget
-    assert "置信度标定带: 55% ~ 85%" in zh_budget
-    assert "试探 55~65%" in zh_budget
-    assert "常规 65~75%" in zh_budget
-    assert "主攻 ≥75%" in zh_budget
+    assert "置信度标定带 55%" in zh_budget
+    assert "方向、策略形态、置信度、盈亏比和退出时机由模型自主评估" in zh_budget
 
     monkeypatch.setattr("scripts.prompt_library.active_ai_locale", lambda: "en-US")
     en_budget = risk_budget.build_risk_budget_text(1000.0)
     assert "55%~63%" not in en_budget
-    assert "calibration band 55%~85%; probe 55~65% / standard 65~75% / high >=75%" in en_budget
+    assert "Decide direction, trade quality and exits independently." in en_budget
     assert "tier>=0%" not in en_budget
-    assert "low: 55-65%" in en_budget
-    assert "mid: 65-75%" in en_budget
-    assert "high: 75-100%" in en_budget
-
-    # Tier-disabled fallback uses wider +15pp band instead of legacy +8pp cap.
-    monkeypatch.setattr("scripts.trader.confidence_sizing.confidence_tier_plan", lambda *a, **k: [])
-    monkeypatch.setattr("scripts.prompt_library.active_ai_locale", lambda: "zh-CN")
-    assert "置信度标定带: 55% ~ 70%" in risk_budget.build_risk_budget_text(1000.0)
 
 
 def test_calibration_payoff_aware_and_regime_alias():

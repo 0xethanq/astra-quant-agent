@@ -473,7 +473,6 @@ def test_golden_scenarios_catalog_and_all_three_comparisons():
     assert r_chop["v2"]["metrics"]["fees_usdt"] < r_chop["legacy"]["metrics"]["fees_usdt"]
     assert r_chop["v2"]["metrics"]["total_return_pct"] > r_chop["legacy"]["metrics"]["total_return_pct"]
     assert r_chop["v2"]["metrics"]["max_drawdown_pct"] < r_chop["legacy"]["metrics"]["max_drawdown_pct"]
-    assert r_chop["v2"]["decisions"].get("range_pending_cancelled", 0) >= 1
     assert r_chop["v2"]["decisions"].get("BUY_LONG", 0) >= 1
     assert r_chop["v2"]["decisions"].get("SELL_SHORT", 0) >= 1
 

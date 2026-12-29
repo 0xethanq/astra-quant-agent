@@ -6,15 +6,12 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 from astra_backend.config import load_trading_env
-from astra_backend.execution.cooldowns import portfolio_pause, recent_reentry_stops
+from astra_backend.execution.cooldowns import portfolio_pause
 from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.math_utils import safe_float
-from scripts.brain.entry_watches import watch_price_ok
-from scripts.factors.range_repricing import RANGE_PLAYBOOK, range_bracket_reason, range_price_valid
 from scripts import order_risk as _order_risk
 from scripts.risk_constants import trading_parameter
 from scripts.trader import brackets as _brackets
-from scripts.trader.scenario_exit import breakout_boundary_valid
 
 _logger = logging.getLogger(__name__)
 _out_log = get_stdout_logger(__name__)
@@ -114,24 +111,11 @@ def resolve_execution_brackets(
             _out_log.warning("[demo rescale] warn %s 沙盒报价重算失败，按当前值提交: %s", inst_id, exc)
 
     exec_style = str(venue_ctx.get("execution_style") or "").strip().lower() if isinstance(venue_ctx, dict) else ""
-    if is_v2_range:
-        exec_style = "post_only_maker"
-    from astra_backend.direction_review.guard import should_forbid_pullback_ioc
-
-    forbid_pullback_ioc = should_forbid_pullback_ioc(exec_style, ctx, venue_ctx)
     configured_mode = str(load_trading_env().get("order_mode") or "limit").strip().lower()
     if range_plan or exec_style == "post_only_maker":
         raw_order_mode = "limit"
     elif exec_style == "pullback_limit":
-        # P1-6: in smart mode, allow mid/high pullback_limit orders to execute near/crossing quotes via smart IOC
-        # unless opt-in E switch forbids IOC upgrade under breadth conflict.
-        raw_order_mode = (
-            "limit"
-            if forbid_pullback_ioc
-            else ("smart" if (configured_mode == "smart" and not is_v2_range) else "limit")
-        )
-    elif exec_style == "market_ioc" and ctx.get("confidence_tier"):
-        raw_order_mode = "limit" if configured_mode == "limit" else "smart"
+        raw_order_mode = "limit"
     elif exec_style == "market_ioc":
         raw_order_mode = "market"
     else:
@@ -171,29 +155,6 @@ def resolve_execution_brackets(
             inst_id, anchor_last, plan_tp, plan_sl, effective_tp, effective_sl,
         )
 
-    if initial_tp_plan is None and not is_v2_range:
-        try:
-            from decimal import Decimal
-            _px_str = format(Decimal(str(effective_px)).normalize(), "f")
-            tp_prec = len(_px_str.split(".")[1]) if "." in _px_str else 2
-            if effective_px > 0 and effective_px < 0.01:
-                tp_prec = max(tp_prec, 8)
-            tp_atr = 0.0
-            if isinstance(venue_ctx, dict):
-                try:
-                    tp_atr = float(venue_ctx.get("atr") or 0.0)
-                except (TypeError, ValueError):
-                    tp_atr = 0.0
-            exit_policy = ((venue_ctx or {}).get("entry_plan") or {}).get("strategy_exit_policy")
-            effective_tp = _brackets.clamp_take_profit_width(
-                is_long=(pos_side == "long"),
-                limit_px=effective_px, sl_px=effective_sl, tp_px=effective_tp,
-                atr=tp_atr, prec=tp_prec, min_rr=min_rr_tp,
-                **({"chandelier_4h": exit_policy == "chandelier"} if exit_policy else {}),
-            )
-        except Exception as exc:
-            _out_log.warning("[止盈宽度] warn %s 收窄失败，按原 TP 发送: %s", inst_id, exc)
-
     try:
         tick = (venue_ctx or {}).get("tick_size")
         if not tick:
@@ -210,22 +171,7 @@ def resolve_execution_brackets(
         return False, f"保护价格步长异常: {exc}"
 
     smart_ord_prec = _price_precision(venue_ctx, tick_last_raw, default=4)
-    effective_raw_for_smart = (
-        "smart"
-        if (
-            not range_plan
-            and (
-                exec_style == "market_ioc"
-                or (
-                    exec_style == "pullback_limit"
-                    and configured_mode == "smart"
-                    and not is_v2_range
-                    and not forbid_pullback_ioc
-                )
-            )
-        )
-        else raw_order_mode
-    )
+    effective_raw_for_smart = "smart" if exec_style == "market_ioc" else raw_order_mode
     ord_type = _brackets.resolve_smart_order_type(
         effective_raw_for_smart,
         order_mode,
@@ -237,7 +183,7 @@ def resolve_execution_brackets(
     )
     if not range_plan and exec_style == "post_only_maker":
         ord_type = "post_only"
-    if ctx.get("confidence_tier") and order_mode == "market" and ord_type != "ioc":
+    if exec_style == "market_ioc" and order_mode == "market" and ord_type != "ioc":
         release_signal_reservation(reservation, "智能委托缺少 IOC 围栏报价")
         return False, "tier_ioc_quote_unavailable"
     if ord_type == "ioc":
@@ -256,22 +202,10 @@ def resolve_execution_brackets(
                 collar_px = _brackets.align_protection_price(collar_px, tick, is_long=(pos_side == "long"))
             entry_px: Optional[float] = collar_px
         else:
-            ord_type = "market"
-            entry_px = None
+            release_signal_reservation(reservation, "IOC 围栏报价不可用")
+            return False, "ioc_quote_unavailable"
     else:
         entry_px = None if ord_type == "market" else effective_px
-
-    if forbid_pullback_ioc:
-        crosses_live = (
-            (pos_side == "long" and exec_ask > 0 and effective_px >= exec_ask)
-            or (pos_side == "short" and exec_bid > 0 and effective_px <= exec_bid)
-        )
-        if crosses_live:
-            release_signal_reservation(reservation, "pullback_breadth_no_chase")
-            return False, "pullback_breadth_no_chase"
-        if ord_type in ("ioc", "market"):
-            ord_type = "limit"
-            entry_px = effective_px
 
     # P0-3: prevent non-range post_only orders from crossing the live BBO (avoids -5022 / 51008 / dead Gate POC).
     if ord_type == "post_only" and not range_plan and not is_v2_range and entry_px and exec_bid > 0 and exec_ask > 0:
@@ -400,37 +334,8 @@ def validate_pre_submission_gates(
 ) -> Tuple[bool, Dict[str, Any] | str]:
     """Verify net edge, geometry, price cross/far sanity, venue gate, leverage, sizing, and watch guards."""
     action_type = "BUY_LONG" if pos_side == "long" else "SELL_SHORT"
-    net_rr = 0.0
-    edge = 0.0
-    if ctx.get("confidence_tier") or is_v2_range:
-        from scripts.brain.portfolio_v2 import compute_net_rr_and_edge_multiple, estimate_round_trip_cost_pct
-
-        if ord_type == "post_only":
-            final_style = "post_only_maker"
-        elif ord_type == "limit":
-            final_style = "pullback_limit"
-        else:
-            final_style = "market_ioc"
-        cost = estimate_round_trip_cost_pct(final_style, spread_bps=exec_spread_pct * 10_000)
-        net_rr, edge = compute_net_rr_and_edge_multiple(action_type, effective_px, effective_sl, effective_tp, cost)
-        if ctx.get("confidence_tier") and (net_rr < 1.2 or (is_v2_range and edge < 4.0)):
-            release_signal_reservation(reservation, "净盈亏比或成本倍数不足")
-            return False, "tier_net_edge_below_min"
-
-    if is_v2_range:
-        reason = range_bracket_reason(range_setup, action_type, effective_px, effective_sl, effective_tp)
-        crosses_book = effective_px >= exec_ask if side == "buy" else effective_px <= exec_bid
-        if not reason and (crosses_book or not range_price_valid(range_setup, anchor_last, target=effective_tp)):
-            reason = "range_entry_no_longer_valid"
-        if not reason and (net_rr < 1.2 or edge < 4.0):
-            reason = "range_net_edge_below_min"
-        if reason:
-            release_signal_reservation(reservation, reason)
-            return False, reason
-
-    is_valid, reason, _ = _order_risk.validate_quote_geometry_and_rr(
-        action_type, effective_px, effective_tp, effective_sl,
-        confidence=ai_conf, min_rr_floor=min_rr_geom,
+    is_valid, reason, _ = _order_risk.validate_quote_geometry(
+        action_type, entry_px or effective_px, effective_tp, effective_sl,
     )
     if not is_valid:
         _out_log.warning(
@@ -457,40 +362,13 @@ def validate_pre_submission_gates(
             release_signal_reservation(reservation, "价格锚定拒绝")
             return False, f"价格锚定拒绝: {rej}"
 
-    watch = ctx.get("entry_watch_guard")
     now_ms = int(time.time() * 1000)
-    if stop_cooldown_file and ctx.get("schema_version") == "llm_portfolio_v2":
-        stops, corrupt = recent_reentry_stops(
-            stop_cooldown_file, environment=env.mode, account=getattr(env, "identity", ""), now_ms=now_ms,
-        )
-        stop = stops.get(f"{inst_id}_{pos_side}")
-        if corrupt or (stop and not (
-            watch and stop["stopped_ms"] < watch.get("created_ms", 0) < watch.get("confirmed_ms", 0) <= now_ms
-        )):
-            release_signal_reservation(reservation, "entry_watch_reentry_needs_fresh_close")
-            return False, "entry_watch_reentry_needs_fresh_close"
-
     if stop_cooldown_file:
         pause = portfolio_pause(stop_cooldown_file, environment=env.mode, account=getattr(env, "identity", ""),
                                 side=pos_side, now=now_ms // 1000)
         if pause:
             release_signal_reservation(reservation, pause)
             return False, pause
-
-    from astra_backend.direction_review.guard import validate_runtime_direction_guard
-
-    dir_ok, dir_why = validate_runtime_direction_guard(
-        inst_id=inst_id,
-        pos_side=pos_side,
-        ctx=ctx,
-        venue=str(getattr(env, "venue", "") or ""),
-        account_key=str(getattr(env, "identity", "") or ""),
-        environment=str(getattr(env, "mode", "") or ""),
-        now_ms=now_ms,
-    )
-    if not dir_ok:
-        release_signal_reservation(reservation, dir_why)
-        return False, dir_why
 
     gate_ok, gate_why = gate_checker(action_type)
     if not gate_ok:
@@ -537,7 +415,7 @@ def validate_pre_submission_gates(
         want_lever = max(1.0, min(want_lever, float(max_leverage or 20.0)))
         try:
             leverage_rows = okx_rest.set_leverage(inst_id, int(want_lever), mgn_mode="cross", pos_side=(pos_side or None))
-            if ctx.get("confidence_tier"):
+            if ctx.get("schema_version") == "llm_portfolio_v2" or ctx.get("confidence_tier"):
                 confirmed = any(
                     _extract_confirmed_lever(row) == int(want_lever)
                     for row in (leverage_rows or []) if isinstance(row, dict)
@@ -545,7 +423,7 @@ def validate_pre_submission_gates(
                 if not confirmed:
                     raise ValueError("交易所未确认请求的杠杆档位")
         except Exception as lev_exc:
-            if ctx.get("confidence_tier"):
+            if ctx.get("schema_version") == "llm_portfolio_v2" or ctx.get("confidence_tier"):
                 release_signal_reservation(reservation, "杠杆档位未确认")
                 return False, f"tier_leverage_not_confirmed: {lev_exc}"
             _out_log.warning(
@@ -587,39 +465,11 @@ def validate_pre_submission_gates(
 
     scenario_exit = None
     entry_plan = ctx.get("entry_plan") or {}
-    if is_v2_range:
-        scenario_exit = {
-            "playbook": RANGE_PLAYBOOK,
-            "invalidation_price": range_setup["low" if pos_side == "long" else "high"],
-        }
-    elif ctx.get("playbook") == "squeeze_breakout" and entry_plan.get("strategy_version"):
-        boundary = safe_float(entry_plan.get("breakout_level"))
-        is_long = pos_side == "long"
-        if not breakout_boundary_valid(boundary, entry_px or anchor_last, effective_sl, is_long=is_long):
-            release_signal_reservation(reservation, "breakout_boundary_missing_or_invalid")
-            return False, "breakout_boundary_missing_or_invalid"
-        if not exec_tick_used or not breakout_boundary_valid(boundary, anchor_last, effective_sl, is_long=is_long):
-            release_signal_reservation(reservation, "breakout_execution_quote_inside_range_or_missing")
-            return False, "breakout_execution_quote_inside_range_or_missing"
-        scenario_exit = {"playbook": "squeeze_breakout", "invalidation_price": boundary}
-
-    if watch is not None:
-        if (
-            watch["action"] != action_type
-            or int(time.time() * 1000) >= watch["valid_until_ms"]
-            or ord_type != "post_only"
-            or not exec_tick_used
-            or not 0 < exec_bid <= exec_ask
-            or not watch_price_ok(watch, anchor_last)
-            or not watch_price_ok(watch, entry_px)
-        ):
-            release_signal_reservation(reservation, "entry_watch_quote_or_deadline")
-            return False, "entry_watch_quote_or_deadline"
 
     return True, {
         "size": size,
         "want_lever": want_lever,
         "scenario_exit": scenario_exit,
         "entry_plan": entry_plan,
-        "watch": watch,
+        "watch": None,
     }

@@ -236,31 +236,7 @@ def validate_ai_pm_instruction(
     entry = float(entry_px or 0.0)
     cur = float(cur_px or 0.0)
     init_sl = float(initial_stop_px or 0.0)
-    r_den = abs(entry - init_sl) if (entry > 0 and init_sl > 0) else 0.0
-    signed_mv = ((cur - entry) if is_long else (entry - cur)) if (entry > 0 and cur > 0) else 0.0
-    cur_r = (signed_mv / r_den) if r_den > 0 else 0.0
-
-    if act == "CLOSE_MARKET":
-        if conf < min_close_conf:
-            return AiPmGuardResult(False, f"close_confidence_below_{min_close_conf:g}")
-        if r_den > 0 and min_profit_r > 0 and 0.0 < cur_r < min_profit_r and conf < emergency_conf and not verified_risk:
-            return AiPmGuardResult(False, "below_min_profit_r_for_ai_tp")
-        if r_den > 0 and -0.75 < cur_r < 0.0 and not (invalidation_triggered and verified_risk) and conf < emergency_conf:
-            return AiPmGuardResult(False, "unverified_loss_close_blocked")
-        if min_hold_minutes > 0 and held_minutes is not None and 0.0 <= held_minutes < min_hold_minutes and conf < emergency_conf and cur_r > -0.6:
-            return AiPmGuardResult(False, "below_min_hold_minutes")
-        return AiPmGuardResult(True, "ok")
-
-    if act == "REDUCE_PARTIAL":
-        min_req = min_reduce_conf_inval if invalidation_triggered else min_reduce_conf_normal
-        if conf < min_req:
-            return AiPmGuardResult(False, f"reduce_confidence_below_{min_req:g}")
-        if r_den > 0 and 0.0 <= cur_r < min_profit_r and conf < emergency_conf and not verified_risk:
-            return AiPmGuardResult(False, "below_min_profit_r_for_ai_reduce")
-        if int(reduced_count or 0) >= 1:
-            return AiPmGuardResult(False, "already_reduced_once")
-        if min_hold_minutes > 0 and held_minutes is not None and 0.0 <= held_minutes < min_hold_minutes and conf < emergency_conf:
-            return AiPmGuardResult(False, "below_min_hold_minutes")
+    if act in {"CLOSE_MARKET", "REDUCE_PARTIAL"}:
         return AiPmGuardResult(True, "ok")
 
     if act in {"UPDATE_SL", "UPDATE_SL_TP"}:

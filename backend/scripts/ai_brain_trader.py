@@ -552,6 +552,12 @@ def execute_batch_ai_brain_cycle(
     strategy: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Fetch all symbols in the instrument pool, call the LLM once, then persist an auditable result."""
+    from astra_backend.strategy_workbench import trading_strategy
+    try:
+        strategy = trading_strategy(strategy)
+    except ValueError as exc:
+        _record_cycle_health("failed", str(exc))
+        return None
     shared_cfg = _get_shared_signal_config()
     sub_active, pub_active = _is_shared_subscriber(shared_cfg), _is_shared_publisher(shared_cfg)
     resolved = None
@@ -562,7 +568,7 @@ def execute_batch_ai_brain_cycle(
         )
         if resolved is None:
             return None
-        if not resolved[4] and not resolved[1]:
+        if not resolved[4]:
             _out_log.error("[AI Brain Batch] Error: CPA API Key not found")
             _record_cycle_health("failed", "CPA API Key 未配置")
             return None
@@ -634,41 +640,30 @@ def execute_batch_ai_brain_cycle(
         if resolved is None:
             return None
 
-    model_runtime, model_skipped, eff_mode, base_url, api_key, pinned_request = resolved
-    if not api_key and not model_skipped:
+    model_runtime, _, _, base_url, api_key, pinned_request = resolved
+    if not api_key:
         _out_log.error("[AI Brain Batch] Error: CPA API Key not found")
         _record_cycle_health("failed", "CPA API Key 未配置")
         return None
 
     pending_orders_list = fetch_pending_orders_list()
-    _is_v3_or_pure_mode = eff_mode in {"quant_pure", "candidate_portfolio_v3"}
-    if _is_v3_or_pure_mode:
-        if policy_snapshot is not None:
-            runtime_context["policy_snapshot"] = policy_snapshot
-        runtime_context["usdt_available"] = usdt_available
-        runtime_context["active_positions"] = list(active_positions_detail or [])
-        runtime_context["pending_orders"] = list(pending_orders_list or [])
-        runtime_context["as_of_ms"] = int(time.time() * 1000)
-        prompt = ""
-        effective_system_prompt = ""
-    else:
-        from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
-        try:
-            pinned_profile, pinned_override = resolve_strategy_prompt_profile(strategy)
-        except (ValueError, OSError, RuntimeError):
-            _record_cycle_health("failed", "策略提示词加载失败")
-            return None
-        prompt = construct_full_market_prompt(
-            packages,
-            pos_summary,
-            positions_context,
-            pending_orders_detail=pending_orders_list,
-            current_time_str=time_str,
-            usdt_available=usdt_available,
-            runtime_context_out=runtime_context,
-            policy_snapshot=policy_snapshot,
-            **({"strategy": strategy, "profile": pinned_profile} if strategy else {}),
-        )
+    from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
+    try:
+        pinned_profile, pinned_override = resolve_strategy_prompt_profile(strategy)
+    except (ValueError, OSError, RuntimeError):
+        _record_cycle_health("failed", "策略提示词加载失败")
+        return None
+    prompt = construct_full_market_prompt(
+        packages,
+        pos_summary,
+        positions_context,
+        pending_orders_detail=pending_orders_list,
+        current_time_str=time_str,
+        usdt_available=usdt_available,
+        runtime_context_out=runtime_context,
+        policy_snapshot=policy_snapshot,
+        **({"strategy": strategy, "profile": pinned_profile} if strategy else {}),
+    )
     _runner_populate_runtime_context(
         runtime_context,
         min_leverage_default=MIN_LEVERAGE,
@@ -679,34 +674,27 @@ def execute_batch_ai_brain_cycle(
         usdt_available=usdt_available,
         data_dir=DATA_DIR,
     )
-    if not _is_v3_or_pure_mode:
-        effective_system_prompt = get_effective_system_prompt(
-            profile=pinned_profile or active_profile(),
-            context=runtime_context,
-            **({"override_text": pinned_override} if pinned_profile is not None and pinned_override is not None else {}),
-        )
+    effective_system_prompt = get_effective_system_prompt(
+        profile=pinned_profile or active_profile(),
+        context=runtime_context,
+        **({"override_text": pinned_override} if pinned_profile is not None and pinned_override is not None else {}),
+    )
 
-        from astra_backend.direction_review.guard import direction_prompt_feedback
-        from astra_backend.direction_review.prompt_experiment import verify_p_binding
+    from astra_backend.direction_review.prompt_experiment import verify_p_binding
 
-        try:
-            verify_p_binding((strategy or {}).get("prompt_profile_id"), pinned_profile, effective_system_prompt)
-        except ValueError:
-            _record_cycle_health("failed", "方向复核 P 提示词校验失败")
-            return None
-        feedback = direction_prompt_feedback(
-            packages, runtime_context, str((strategy or {}).get("id") or ""), data_dir=DATA_DIR,
-        )
-        if feedback:
-            prompt += "\n\n" + feedback
-        write_prompt_snapshot(
-            AI_LAST_PROMPT_FILE=AI_LAST_PROMPT_FILE,
-            _build_effective_prompt_text=_build_effective_prompt_text,
-            effective_system_prompt=effective_system_prompt,
-            os=os,
-            prompt=prompt,
-            time_str=time_str,
-        )
+    try:
+        verify_p_binding((strategy or {}).get("prompt_profile_id"), pinned_profile, effective_system_prompt)
+    except ValueError:
+        _record_cycle_health("failed", "方向复核 P 提示词校验失败")
+        return None
+    write_prompt_snapshot(
+        AI_LAST_PROMPT_FILE=AI_LAST_PROMPT_FILE,
+        _build_effective_prompt_text=_build_effective_prompt_text,
+        effective_system_prompt=effective_system_prompt,
+        os=os,
+        prompt=prompt,
+        time_str=time_str,
+    )
 
     if model_runtime:
         api_format = model_runtime["api_format"]
@@ -714,12 +702,6 @@ def execute_batch_ai_brain_cycle(
         execute_llm_request = pinned_request
         model_name = model_runtime["model"]
         thinking_timeout = model_runtime["thinking_timeout"]
-    elif model_skipped:
-        api_format = "deterministic"
-        effort = "none"
-        execute_llm_request = None
-        model_name = eff_mode or "quant_pure"
-        thinking_timeout = 0
     else:
         (api_format, api_key, base_url, effort, execute_llm_request, model_name, thinking_timeout) = resolve_llm_runtime(
             api_key=api_key, base_url=base_url, os=os,

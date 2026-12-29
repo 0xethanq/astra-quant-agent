@@ -3,6 +3,8 @@
 from datetime import date
 import json
 
+import pytest
+
 from astra_backend import strategy_replay_jobs as jobs
 from astra_backend import strategy_workbench as wb
 from astra_backend.editions import get_edition
@@ -28,19 +30,27 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
         instrument_pool, "load_instruments", lambda: [{"instId": symbol}]
     )
 
-    # Model the on-disk format from before activation records included review evidence.
+    # Quantitative examples can be inspected, replayed, and shadowed offline, but cannot be published online.
     examples = client_capabilities_payload()["examples"]
-    baseline = import_package(
+    baseline_qp = import_package(
         next(pkg for pkg in examples if pkg["metadata"]["name"] == "RSI 4H")
     )["imported_id"]
-    wb.activate(account, baseline, expected=None)
-    before = wb._path().read_bytes()
-    assert "review" not in wb.list_versions(account)["activation_history"][0]
+    with pytest.raises(ValueError, match="Only AI portfolio versions can be published"):
+        wb.activate(account, baseline_qp, expected=None)
+
     sample = next(pkg for pkg in examples if pkg["metadata"]["name"] == "EMA 4H")
     assert inspect_package(sample)["ok"]
     imported = import_package(sample)
-    candidate = imported["imported_id"]
+    candidate_qp = imported["imported_id"]
     assert not imported["activated"]
+
+    # Online activation + reviewed upgrade + rollback uses AI portfolio V2 versions.
+    monkeypatch.setattr(wb, "resolve_strategy_model", lambda _: {})
+    baseline = wb.save_version({"name": "AI Baseline", "mode": "llm_portfolio_v2"})["id"]
+    candidate = wb.save_version({"name": "AI Candidate", "mode": "llm_portfolio_v2", "cadence_minutes": 60})["id"]
+    wb.activate(account, baseline, expected=None)
+    before = wb._path().read_bytes()
+    assert "review" not in wb.list_versions(account)["activation_history"][0]
     assert wb.list_versions(account)["active_version"] == baseline
 
     start, end = date(2026, 1, 1), date(2026, 2, 5)
@@ -53,7 +63,7 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
         warehouse.ingest_candles(edition.venue, symbol, interval, bars)
 
     request = ReplayRequest(
-        version_ids=[baseline, candidate],
+        version_ids=[baseline_qp, candidate_qp],
         symbols=[symbol],
         start=start,
         end=end,
@@ -77,7 +87,7 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
     job = jobs.get_replay_job(job_id)
     assert job["status"] == "completed", job.get("error")
     assert job["report"]["symbols"] == [symbol]
-    start_shadow_session(account, candidate, venue=edition.venue)
+    start_shadow_session(account, candidate_qp, venue=edition.venue)
     step_shadow_for_account(
         account,
         as_of_ms=_ms(end),
@@ -86,40 +96,33 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
             {"instId": symbol, "price": 105, "ema21_4h": 105, "ema55_4h": 100}
         ],
     )
-    review = strategy_review(account, candidate, job_id)
-    assert review["shadow"]["cycles_evaluated"] == 1
-    assert review["shadow"]["last_step_at_ms"] == _ms(end)
-    assert set(review["gaps"]) <= {"trades"}
-    assert len(review["replay"]["arms"]) == 2
-    for arm, original in zip(
-        review["replay"]["arms"], job["report"]["arms"], strict=True
-    ):
-        assert arm["version_id"] == original["version_id"]
-        assert (
-            arm["windows"] == original["rolling_validation"]
-            and len(arm["windows"]) == 1
-        )
-        for metric in (
-            "total_return_pct",
-            "max_drawdown_pct",
-            "total_trades",
-            "fees_usdt",
-        ):
-            assert arm[metric] == original["metrics"][metric]
-        assert arm["estimated_cost_usd"] == 0
+    qp_review = strategy_review(account, candidate_qp, job_id)
+    assert qp_review["shadow"]["cycles_evaluated"] == 1
+    assert qp_review["shadow"]["last_step_at_ms"] == _ms(end)
+    assert len(job["report"]["arms"]) == 2
+    assert len(qp_review["replay"]["arms"]) == 1
+    arm = qp_review["replay"]["arms"][0]
+    original = next(a for a in job["report"]["arms"] if a["version_id"] == arm["version_id"])
+    assert arm["version_id"] == candidate_qp
+    assert arm["windows"] == original["rolling_validation"] and len(arm["windows"]) == 1
+    for metric in ("total_return_pct", "max_drawdown_pct", "total_trades", "fees_usdt"):
+        assert arm[metric] == original["metrics"][metric]
+    assert arm["estimated_cost_usd"] == 0
+
+    review = strategy_review(account, candidate, None)
     activate_reviewed(
         account,
         candidate,
         expected=baseline,
         actor="test",
         reason="reviewed",
-        job_id=job_id,
+        job_id=None,
         review_id=review["review_id"],
     )
     path.unlink()
     active = wb.list_versions(account)
     assert active["active_version"] == candidate
-    assert active["activation_history"][0]["review"]["replay"] == review["replay"]
+    assert active["activation_history"][0]["review"]["review_id"] == review["review_id"]
     wb.rollback_to_version(account, baseline, expected=candidate)
     assert wb.list_versions(account)["active_version"] == baseline
     assert (

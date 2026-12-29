@@ -104,8 +104,7 @@ class RiskRewardStructureTests(unittest.TestCase):
         from scripts.risk_constants import SCALE_OUT_RATIO, SCALE_OUT_TRIGGER_ATR
         text = build_risk_budget_text(1000.0) or ""
         self.assertTrue(text, "本环境未装配风险预算文案")
-        self.assertIn(f"底仓浮盈达到 {float(SCALE_OUT_TRIGGER_ATR):g}x ATR", text)
-        self.assertIn(f"市价平仓 {float(SCALE_OUT_RATIO):.0%}", text)
+        self.assertIn(f"分批止盈 {float(SCALE_OUT_TRIGGER_ATR):g}x ATR / {float(SCALE_OUT_RATIO):.0%}", text)
 
 
 if __name__ == "__main__":

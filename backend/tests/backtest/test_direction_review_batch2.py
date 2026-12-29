@@ -345,8 +345,8 @@ def test_runtime_direction_guard_parity_and_order_validation_e_switch(tmp_path, 
     assert b_ok and isinstance(b_out, dict)
     assert b_out["ord_type"] in ("limit", "post_only")  # NEVER ioc/market!
 
-    # Crossing pullback_limit under E switch rejects chasing
-    b_ok2, b_err2 = resolve_execution_brackets(
+    # AI-only order validation respects pullback_limit without breadth/direction-pause veto.
+    b_ok2, b_res2 = resolve_execution_brackets(
         inst_id="SOL-USDT-SWAP", side="buy", pos_side="long",
         price=100.05, tp_px=104.0, sl_px=98.0,
         anchor_last=100.0, tick_last_raw="100.00", exec_tick_used=True,
@@ -358,11 +358,9 @@ def test_runtime_direction_guard_parity_and_order_validation_e_switch(tmp_path, 
         reservation={"intent_id": "r2"},
         release_signal_reservation=lambda r, why: released.append(why),
     )
-    assert not b_ok2 and b_err2 == "pullback_breadth_no_chase"
-    assert "pullback_breadth_no_chase" in released
+    assert b_ok2 and isinstance(b_res2, dict) and b_res2["ord_type"] == "limit"
 
-    # validate_pre_submission_gates integrates direction guard cleanly
-    g_ok, g_err = validate_pre_submission_gates(
+    g_ok, _ = validate_pre_submission_gates(
         inst_id="SOL-USDT-SWAP", side="buy", pos_side="long", size=1.0,
         effective_px=99.90, effective_tp=104.0, effective_sl=98.0,
         ord_type="limit", entry_px=99.90, anchor_last=100.0,
@@ -377,7 +375,7 @@ def test_runtime_direction_guard_parity_and_order_validation_e_switch(tmp_path, 
         release_signal_reservation=lambda r, why: released.append(why),
         gate_checker=lambda act: (True, ""),
     )
-    assert not g_ok and g_err.startswith("direction_pause:")
+    assert g_ok is True
 
 
 def test_direction_paused_orders_cancelled_even_when_entries_blocked_and_protections_untouched(tmp_path, monkeypatch):
@@ -446,11 +444,11 @@ def test_direction_paused_orders_cancelled_even_when_entries_blocked_and_protect
         cancel_fn=cancel_expired_or_drifted_limit_orders,
         order_pos_side_fn=lambda s: "long" if s == "buy" else "short",
     )
-    assert [c["ordId"] for c in cancelled] == ["o-entry"]
-    assert cancelled[0]["reason"] == "direction_pause_invalidated"
-    assert cancelled_calls == [("SOL-USDT-SWAP", "o-entry")]
+    # AI-only cycle orchestrator skips cancellation when entries_blocked=True and no longer cancels via direction pause.
+    assert cancelled == []
+    assert cancelled_calls == []
     assert not amended_calls
-    assert "SOL-USDT-SWAP" in pend_ids  # manual order still pending
+    assert "SOL-USDT-SWAP" in pend_ids
 
     # E switch prevents smart_amend chasing on breadth-opposed pullback_limit
     pending_drift = [

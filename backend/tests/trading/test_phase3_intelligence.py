@@ -52,8 +52,8 @@ class Phase3IntelligenceTests(unittest.TestCase):
         self.assertNotIn('"playbook": "wide_range_repricing"', eth_example)
         from scripts.brain import portfolio_v2
         addendum = portfolio_v2.build_v2_system_addendum()
-        self.assertIn("range_missing_closed_rejection", addendum)
-        self.assertIn("严禁输出 wide_range_repricing", addendum)
+        self.assertIn("独立决定交易方向", addendum)
+        self.assertIn("Final authority: independently decide", addendum)
 
         pkg = {
             "instId": "ETH-USDT-SWAP",

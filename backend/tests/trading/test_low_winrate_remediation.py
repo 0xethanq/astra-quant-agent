@@ -34,13 +34,13 @@ class Phase0To3RemediationTests(unittest.TestCase):
     def test_v2_workbench_draft_defaults_to_strict_4h_and_60m(self):
         with patch("astra_backend.llm_manager.get_active_llm_runtime", return_value={"model": "test", "api_format": "openai_chat", "api_key": "k"}):
             spec_v2 = strategy_workbench.freeze_draft(strategy_workbench.StrategyDraft(name="v2", mode="llm_portfolio_v2"))
-            self.assertEqual(spec_v2["counter_4h_policy"], "strict_4h")
+            self.assertEqual(spec_v2["counter_4h_policy"], "llm_decides")
             self.assertEqual(spec_v2["cadence_minutes"], 60)
             spec_legacy = strategy_workbench.freeze_draft(strategy_workbench.StrategyDraft(name="v1", mode="llm"))
             self.assertEqual(spec_legacy["cadence_minutes"], 15)
 
     def test_pyramiding_uses_unleveraged_price_ratio_and_requires_be_stop(self):
-        # 5x leverage gives 5% ROE on a 1% price move, which must NOT satisfy min_scale_in_profit_ratio=0.02.
+        # AI-only pyramiding allows scale-in when principal is protected (trailing_sl >= entry) within count & margin cap.
         allow, _ = pyramiding_gate(
             is_long=True,
             f={"name": "BTC", "price": 101.0},
@@ -62,7 +62,7 @@ class Phase0To3RemediationTests(unittest.TestCase):
             min_scale_in_confidence=85.0,
             asset_margin_cap=500.0,
         )
-        self.assertFalse(allow)
+        self.assertTrue(allow)
 
         # Even +3% unleveraged move without trailing_sl >= entry must be blocked (`and`, not `or`).
         allow_no_be, _ = pyramiding_gate(

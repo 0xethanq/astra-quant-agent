@@ -105,41 +105,30 @@ class ThreeTierRatchetAndCloudSyncTests(unittest.TestCase):
         self.assertEqual(t["trailingStopPx"], 2472.0)
         self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before)
 
-        # 2. Price rises to 2536 (profit = +36.0 >= 1.25R = 35.0) -> Triggers Tier 1 Breakeven (+0.30% cushion)
-        f["price"] = 2536.0
-        curr_pos["upl"] = 7.2
-        before = len(self.http.calls("/api/v5/trade/amend-algos"))
-        closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:15:00", executed_actions)
-        self.assertFalse(closed)
-        self.assertIn("已推保本无风险", t["stage_desc"])
-        # 2500 * 1.003 = 2507.5
-        self.assertGreaterEqual(t["trailingStopPx"], 2507.5)
-        # 双腿方案下 [TP1 腿, 余仓腿] 两条委托的止损均同步上移（2 次 amend-algos）
-        self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
-
-        # 3. Price rises to 2555 (profit = +55.0 >= 1.80R = 50.0 / 2.5*ATR=50.0) -> Triggers Tier 2 Chandelier Wave Profit Lock
-        f["price"] = 2555.0
-        curr_pos["upl"] = 11.0
-        before = len(self.http.calls("/api/v5/trade/amend-algos"))
-        closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:30:00", executed_actions)
-        self.assertFalse(closed)
-        self.assertIn("锁定大波段利润", t["stage_desc"])
-        # Chandelier: max(2500 + 1.0*20 = 2520, 2555 - 1.8*20 = 2519.0) = 2520.0
-        self.assertGreaterEqual(t["trailingStopPx"], 2520.0)
-        self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
-
-        # 4. Price surges to 2580 (profit 80.0 >= 2.40R=64.0), then pulls back to 2550 (pullback 30.0 >= 1.4*ATR=28.0, above floor 2544)
-        # Should trigger Tier 3 Kinetic Momentum Pullback Exit
-        f["price"] = 2580.0
-        aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:45:00", executed_actions)
+        # 2. Price rises and pulls back without hitting hard stop: AI-only monitoring never ratchets or auto-exits.
+        for px, upl, ts in (
+            (2536.0, 7.2, "2026-09-07 10:15:00"),
+            (2555.0, 11.0, "2026-09-07 10:30:00"),
+            (2580.0, 16.0, "2026-09-07 10:45:00"),
+            (2550.0, 10.0, "2026-09-07 11:00:00"),
+        ):
+            f["price"] = px
+            curr_pos["upl"] = upl
+            before = len(self.http.calls("/api/v5/trade/amend-algos"))
+            closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, ts, executed_actions)
+            self.assertFalse(closed)
+            self.assertEqual(reason, "持仓监控中")
+            self.assertEqual(t["trailingStopPx"], 2472.0)
+            self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before)
         self.assertEqual(t["highWaterMark"], 2580.0)
 
-        f["price"] = 2550.0
-        curr_pos["upl"] = 10.0
+        # 3. Hard stop breach still triggers fail-safe close.
+        f["price"] = 2470.0
+        curr_pos["upl"] = -6.0
         with patch("scripts.ai_factor_trader.record_trade"):
-            closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 11:00:00", executed_actions)
+            closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 11:15:00", executed_actions)
             self.assertTrue(closed)
-            self.assertEqual(reason, "已移动止盈")
+            self.assertEqual(reason, "已硬止损")
             self.assertEqual(self.http.calls("/api/v5/trade/close-position")[-1][1]["posSide"], "long")
 
     def test_short_three_tier_ratchet_progression(self):
@@ -172,41 +161,30 @@ class ThreeTierRatchetAndCloudSyncTests(unittest.TestCase):
         self.assertEqual(t["trailingStopPx"], 2528.0)
         self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before)
 
-        # 2. Price drops to 2464 (profit = +36.0 >= 1.25R = 35.0) -> Triggers Tier 1 Breakeven (-0.30% cushion)
-        f["price"] = 2464.0
-        curr_pos["upl"] = 7.2
-        before = len(self.http.calls("/api/v5/trade/amend-algos"))
-        closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:15:00", executed_actions)
-        self.assertFalse(closed)
-        self.assertIn("已推保本无风险", t["stage_desc"])
-        # 2500 * (1 - 0.003) = 2492.5
-        self.assertLessEqual(t["trailingStopPx"], 2492.5)
-        # 双腿方案下 [TP1 腿, 余仓腿] 两条委托的止损均同步下移（2 次 amend-algos）
-        self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
-
-        # 3. Price plunges to 2445 (profit = +55.0 >= 1.80R = 50.0) -> Triggers Tier 2 Chandelier Wave Profit Lock
-        f["price"] = 2445.0
-        curr_pos["upl"] = 11.0
-        before = len(self.http.calls("/api/v5/trade/amend-algos"))
-        closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:30:00", executed_actions)
-        self.assertFalse(closed)
-        self.assertIn("锁定大波段利润", t["stage_desc"])
-        # Chandelier: min(2500 - 1.0*20 = 2480, 2445 + 1.8*20 = 2481.0) = 2480.0
-        self.assertLessEqual(t["trailingStopPx"], 2480.0)
-        self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before + 2)
-
-        # 4. Price plunges to 2420 (profit 80.0 >= 2.40R=64.0), then rebounds to 2450 (rebound 30.0 >= 1.4*ATR=28.0, below floor 2456)
-        # Should trigger Tier 3 Kinetic Momentum Pullback Exit for Short
-        f["price"] = 2420.0
-        aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 10:45:00", executed_actions)
+        # 2. Price drops and rebounds without hitting hard stop: AI-only monitoring never ratchets or auto-exits.
+        for px, upl, ts in (
+            (2464.0, 7.2, "2026-09-07 10:15:00"),
+            (2445.0, 11.0, "2026-09-07 10:30:00"),
+            (2420.0, 16.0, "2026-09-07 10:45:00"),
+            (2450.0, 10.0, "2026-09-07 11:00:00"),
+        ):
+            f["price"] = px
+            curr_pos["upl"] = upl
+            before = len(self.http.calls("/api/v5/trade/amend-algos"))
+            closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, ts, executed_actions)
+            self.assertFalse(closed)
+            self.assertEqual(reason, "持仓监控中")
+            self.assertEqual(t["trailingStopPx"], 2528.0)
+            self.assertEqual(len(self.http.calls("/api/v5/trade/amend-algos")), before)
         self.assertEqual(t["lowWaterMark"], 2420.0)
 
-        f["price"] = 2450.0
-        curr_pos["upl"] = 10.0
+        # 3. Hard stop breach still triggers fail-safe close.
+        f["price"] = 2530.0
+        curr_pos["upl"] = -6.0
         with patch("scripts.ai_factor_trader.record_trade"):
-            closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 11:00:00", executed_actions)
+            closed, reason = aft.manage_position_tp_and_trailing(f, curr_pos, trackers, "2026-09-07 11:15:00", executed_actions)
             self.assertTrue(closed)
-            self.assertEqual(reason, "已移动止盈")
+            self.assertEqual(reason, "已硬止损")
             self.assertEqual(self.http.calls("/api/v5/trade/close-position")[-1][1]["posSide"], "short")
 
 

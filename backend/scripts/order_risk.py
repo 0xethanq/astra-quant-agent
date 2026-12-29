@@ -21,24 +21,8 @@ except ImportError:
         _net_expected_value_r = None
 
 
-def validate_quote_geometry_and_rr(
-    action: str,
-    entry: Any,
-    tp: Any,
-    sl: Any,
-    enforce_max_rr: bool = False,
-    confidence: float = 0.0,
-    min_rr_floor: float = 0.0,
-    fee_slip_pct: float = 0.0020,
-    calibrated_confidence: float | None = None,
-) -> Tuple[bool, str, float]:
-    """Validates that opening quote prices are positive, finite numbers satisfying
-    action-specific geometry, and that the calculated risk-reward ratio meets or exceeds
-    the configurable floor (ASTRA_MIN_RISK_REWARD, default 2.0).
-    Also supports dynamic expected value verification when confidence >= 80% and rr >= 1.2:
-    E = P*RR - (1-P)*1.0 >= +0.30R.
-    Returns (is_valid, failure_reason, rr_ratio).
-    """
+def validate_quote_geometry(action: str, entry: Any, tp: Any, sl: Any) -> Tuple[bool, str, float]:
+    """Validate executable prices and report gross R:R without a trade-quality threshold."""
     raw_act = str(action or "").upper()
     if raw_act not in {"BUY_LONG", "SELL_SHORT"}:
         return False, f"不支持的开仓方向: {action}", 0.0
@@ -74,6 +58,26 @@ def validate_quote_geometry_and_rr(
     if not math.isfinite(rr):
         return False, "核心风控拦截：盈亏比计算异常", 0.0
 
+    return True, "", rr
+
+
+def validate_quote_geometry_and_rr(
+    action: str,
+    entry: Any,
+    tp: Any,
+    sl: Any,
+    enforce_max_rr: bool = False,
+    confidence: float = 0.0,
+    min_rr_floor: float = 0.0,
+    fee_slip_pct: float = 0.0020,
+    calibrated_confidence: float | None = None,
+) -> Tuple[bool, str, float]:
+    """Historical quantitative research policy. Live AI plans use geometry only."""
+    valid, reason, rr = validate_quote_geometry(action, entry, tp, sl)
+    if not valid:
+        return valid, reason, rr
+    e = float(entry)
+    risk = abs(e - float(sl))
     # 绝对系统安全底线：任何情况下盈亏比不得低于 1.35:1（扣减真实双边手续费与滑点后保留正期望安全垫）
     ABS_MIN_RR = 1.35
     effective_floor = max(ABS_MIN_RR, float(min_rr_floor or 0.0))

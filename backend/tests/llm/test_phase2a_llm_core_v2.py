@@ -241,15 +241,15 @@ class PortfolioPlanV2ContractTests(unittest.TestCase):
 
         self.assertEqual(norm["schema_version"], PORTFOLIO_V2_SCHEMA_VERSION)
         self.assertEqual(norm["position_management"][0]["reduce_pct"], 0.5)
-        # Wide-range market_ioc is downgraded to pullback_limit with derived leverage/margin
+        # AI's chosen execution_style is preserved without host downgrade; leverage/margin are derived
         eth = norm["decisions"]["ETH-USDT-SWAP"]
         self.assertEqual(eth["action"], "BUY_LONG")
-        self.assertEqual(eth["execution_style"], "pullback_limit")
+        self.assertEqual(eth["execution_style"], "market_ioc")
         self.assertGreaterEqual(eth["edge_cost_multiple"], 4.0)
         self.assertGreaterEqual(eth["leverage"], 2)
         self.assertGreater(eth["margin_usdt"], 0.0)
 
-        # Wide-range below 4x round-trip cost is forced to WAIT
+        # Low-edge valid geometry is preserved for AI autonomy (costs are still reported as telemetry)
         low_edge_raw = {
             "schema_version": PORTFOLIO_V2_SCHEMA_VERSION,
             "macro_assessment": "Range",
@@ -270,8 +270,8 @@ class PortfolioPlanV2ContractTests(unittest.TestCase):
         }
         norm_low, errs_low = validate_and_normalize_portfolio_plan_v2(low_edge_raw, packages=pkgs, strict_v2=True)
         self.assertEqual(errs_low, [])
-        self.assertEqual(norm_low["decisions"]["ETH-USDT-SWAP"]["action"], "WAIT")
-        self.assertIn("wide_range_edge_below_4x_cost", norm_low["decisions"]["ETH-USDT-SWAP"]["summary_reason"])
+        self.assertEqual(norm_low["decisions"]["ETH-USDT-SWAP"]["action"], "BUY_LONG")
+        self.assertIn("edge_cost_multiple", norm_low["decisions"]["ETH-USDT-SWAP"])
         self.assertIn("PortfolioPlanV2", build_v2_system_addendum())
         self.assertIn("bad-snippet", build_validation_repair_prompt(["err1"], "bad-snippet"))
         dec_schema = PORTFOLIO_PLAN_V2_JSON_SCHEMA["properties"]["decisions"]["additionalProperties"]

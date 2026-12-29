@@ -68,6 +68,7 @@ def _sample_publisher_cache() -> dict:
                 "stop_loss_price": 0.0,
                 "take_profit_price": 0.0,
                 "margin_usdt": 0.0,
+                "schema_version": "llm_portfolio_v2",
                 "summary_reason": "区间震荡等待突破",
             },
         },

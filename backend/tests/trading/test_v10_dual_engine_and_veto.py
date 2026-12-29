@@ -334,16 +334,15 @@ class ChandelierExitAndMgmtTests(unittest.TestCase):
                 ratcheted_trailing_stop=MagicMock(side_effect=AssertionError("4H Chandelier mode must bypass 1H ratchet")),
                 resolve_decision_attribution=lambda _i: ("single_model", None),
             )
+        # AI-only position_exit does not run mechanical 4H chandelier trailing or time-stop exits.
         self.assertFalse(closed)
-        self.assertIn("4H吊灯", status)
-        self.assertFalse(ensure_calls[-1]["split_enabled"], "4H吊灯模式必须禁用45% TP1分批")
-        # peak=116, cand_sl = 116 - 3*10 = 86 > old 75 -> trails monotonically to 86 (NOT breakeven 100.3!)
-        self.assertAlmostEqual(trackers["BTC-USDT-SWAP_long"]["trailingStopPx"], 86.0)
-        self.assertEqual(len(sync_calls), 1)
-        self.assertAlmostEqual(sync_calls[0][0][2], 86.0)
+        self.assertEqual(status, "持仓监控中")
+        self.assertFalse(ensure_calls[-1]["split_enabled"], "4H吊灯模式不启用TP1分批")
+        self.assertAlmostEqual(trackers["BTC-USDT-SWAP_long"]["trailingStopPx"], 75.0)
+        self.assertEqual(sync_calls, [])
         self.assertEqual(close_calls, [])
 
-        # Now peak advances to 135 -> cand_sl = 105; price drops to 104 <= 105 -> triggers Chandelier close (profitable -> NO cooldown)
+        # Even after price rises and pulls back above hard stop, monitoring stays passive until AI or hard stop acts.
         cd_mock = MagicMock()
         trackers["BTC-USDT-SWAP_long"]["highWaterMark"] = 135.0
         pos_pullback = dict(pos, markPx="104.0", upl=8.0)
@@ -372,13 +371,13 @@ class ChandelierExitAndMgmtTests(unittest.TestCase):
                 ratcheted_trailing_stop=MagicMock(side_effect=AssertionError("4H Chandelier mode must bypass 1H ratchet")),
                 resolve_decision_attribution=lambda _i: ("single_model", None),
             )
-        self.assertTrue(closed2)
-        self.assertEqual(status2, "时间止损")
-        self.assertEqual(len(close_calls), 1)
-        self.assertEqual(len(trade_records), 1)
+        self.assertFalse(closed2)
+        self.assertEqual(status2, "持仓监控中")
+        self.assertEqual(close_calls, [])
         cd_mock.assert_not_called()
 
     def test_position_mgmt_blocks_non_emergency_ai_close_under_chandelier_4h(self):
+        # AI-only position_mgmt no longer blocks UPDATE_TP under ASTRA_CHANDELIER_4H_EXIT.
         with tempfile.TemporaryDirectory() as td:
             mgmt_file = Path(td) / "ai_position_management.json"
             now = int(time.time())
@@ -409,7 +408,7 @@ class ChandelierExitAndMgmtTests(unittest.TestCase):
                     current_environment=lambda: types.SimpleNamespace(mode="demo", simulated=True),
                 )
             close_fn.assert_not_called()
-            self.assertTrue(any("4H吊灯追踪模式已启用" in a for a in actions), actions)
+            self.assertFalse(any("4H吊灯追踪模式已启用" in a for a in actions), actions)
 
     def test_brackets_clamp_preserves_wide_tp_under_chandelier_4h(self):
         with patch.dict(os.environ, {"ASTRA_CHANDELIER_4H_EXIT": "1", "ASTRA_MAX_TAKE_PROFIT_ATR": "3.4", "ASTRA_MAX_RISK_REWARD": "2.8"}):
@@ -694,6 +693,7 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
             "relative_strength": {"btc_beta": 1.8}, "ctVal": 1.0,
             "position": {"avgPx": 100.0, "pos": "1.0", "side": "long"},
         }
+        # AI-only entry controls use AI's risk_weight_r rather than legacy _veto_risk_scale.
         with patch.dict(os.environ, {
             "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": "5.0",
             "ASTRA_RISK_PER_TRADE_RATIO": "0.015",
@@ -701,16 +701,18 @@ class QuantVetoDispatchAndGuardsTests(unittest.TestCase):
             "ASTRA_MACRO_COUNTER_FILTER": "0",
         }):
             ok1, sz1, _m1, _ = entry_execution._apply_phase2b_entry_risk_controls(
-                is_long=True, f={**base_f, "_veto_risk_scale": 1.0}, ai_conf=82.0,
+                is_long=True, f=base_f, ai_conf=82.0,
                 limit_px=150.0, sl_px=141.0, actual_sz=1.0, ai_margin=0.0, ai_lever=3.0,
                 ct_val=1.0, step_sz=0.01, min_sz=0.01, usdt_available=10000.0, asset_margin_cap=2000.0,
                 all_factors=[base_f], trackers={"SOL-USDT-SWAP_long": {"trailingStopPx": 90.0}}, is_scale_in=False,
+                ai_decision={"risk_weight_r": 1.0},
             )
             ok2, sz2, _m2, _ = entry_execution._apply_phase2b_entry_risk_controls(
-                is_long=True, f={**base_f, "_veto_risk_scale": 0.5}, ai_conf=82.0,
+                is_long=True, f=base_f, ai_conf=82.0,
                 limit_px=150.0, sl_px=141.0, actual_sz=1.0, ai_margin=0.0, ai_lever=3.0,
                 ct_val=1.0, step_sz=0.01, min_sz=0.01, usdt_available=10000.0, asset_margin_cap=2000.0,
                 all_factors=[base_f], trackers={"SOL-USDT-SWAP_long": {"trailingStopPx": 90.0}}, is_scale_in=False,
+                ai_decision={"risk_weight_r": 0.5},
             )
         self.assertTrue(ok1 and ok2)
         self.assertAlmostEqual(sz2 / sz1, 0.5, delta=0.05)
