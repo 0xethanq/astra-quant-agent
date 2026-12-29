@@ -493,7 +493,9 @@ def test_reconcile_upgrades_tiers3_deployment_while_preserving_custom_operator_o
         assert float(upgraded["ASTRA_TIME_STOP_HOURS"]) == pytest.approx(8.0)
         assert int(float(upgraded["ASTRA_STOP_COOLDOWN_MINUTES"])) == 60
         assert int(float(upgraded["ASTRA_MAX_SCALE_IN_COUNT"])) == 1
-        assert float(upgraded["ASTRA_MAX_TAKE_PROFIT_ATR"]) == pytest.approx(4.20)
+        assert float(upgraded["ASTRA_SCALE_OUT_TRIGGER_ATR"]) == pytest.approx(1.60)
+        assert float(upgraded["ASTRA_SCALE_OUT_RATIO"]) == pytest.approx(0.40)
+        assert float(upgraded["ASTRA_MAX_TAKE_PROFIT_ATR"]) == pytest.approx(3.50)
         assert float(upgraded["ASTRA_MAX_PORTFOLIO_OPEN_RISK_R"]) == pytest.approx(2.5)
         assert float(upgraded["ASTRA_MAX_CORRELATED_RISK_R"]) == pytest.approx(1.5)
         # Legacy non-canonical default key stripped so new DEFAULTS (68.0) takes effect

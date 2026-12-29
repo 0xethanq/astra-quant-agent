@@ -355,7 +355,7 @@ def audit_risk_consistency(values: Mapping[str, Any] | None = None, *, order_mod
                 f"理论最大盈亏比 {theoretical_max_rr:.2f}:1 仅比最低底线 {min_rr:g}:1 高 "
                 f"{round(theoretical_max_rr - min_rr, 2):.2f}，宽止损结构单极易触顶裁减后被拒绝。"
             ),
-            "recommendation": "建议适度放宽 ASTRA_MAX_TAKE_PROFIT_ATR 至 ≥ 4.2x ATR。",
+            "recommendation": f"建议适度放宽 ASTRA_MAX_TAKE_PROFIT_ATR 至 ≥ {max(3.5, round(sl_atr * (min_rr + 0.25), 2)):g}x ATR。",
         })
 
     if min_rr > max_rr:
@@ -368,13 +368,14 @@ def audit_risk_consistency(values: Mapping[str, Any] | None = None, *, order_mod
         })
 
     if scale_out_enabled:
-        if scale_out_trig < sl_atr:
+        min_scale_out_ref = round(max(1.2, sl_atr * 0.80), 4)
+        if scale_out_trig + 1e-9 < min_scale_out_ref:
             issues.append({
                 "code": "SCALE_OUT_BEFORE_SL",
                 "severity": "warning",
                 "title": "分批止盈触发门槛低于止损宽度",
-                "detail": f"分批止盈触发 {scale_out_trig:g}x ATR 小于止损 {sl_atr:g}x ATR，可能形成赢小输大结构。",
-                "recommendation": f"保持 ASTRA_SCALE_OUT_TRIGGER_ATR ≥ {max(1.2, sl_atr):g}。",
+                "detail": f"分批止盈触发 {scale_out_trig:g}x ATR 低于基准止损 {sl_atr:g}x ATR 的安全下限 ({min_scale_out_ref:g}x ATR)，可能形成赢小输大结构。",
+                "recommendation": f"保持 ASTRA_SCALE_OUT_TRIGGER_ATR ≥ {min_scale_out_ref:g}。",
             })
         if scale_out_trig > tp_cap_atr:
             issues.append({
