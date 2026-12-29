@@ -83,10 +83,10 @@ function go(path: string) {
         <span class="rail-label">{{ t(`nav.actions.${link.key}`) }}</span>
       </RouterLink>
       <button type="button" class="rail-link rail-toggle" :aria-expanded="!compact" aria-controls="desk-navigation"
-        :aria-label="t(compact ? 'admin.shell.expand' : 'admin.shell.collapse')"
-        :title="t(compact ? 'admin.shell.expand' : 'admin.shell.collapse')" @click="compact = !compact">
+        :aria-label="t(compact ? 'dash.shell.nav.expand' : 'dash.shell.nav.collapse')"
+        :title="t(compact ? 'dash.shell.nav.expand' : 'dash.shell.nav.collapse')" @click="compact = !compact">
         <component :is="compact ? ChevronsRight : ChevronsLeft" :size="19" :stroke-width="1.8" aria-hidden="true" />
-        <span class="rail-label">{{ t('admin.shell.collapse') }}</span>
+        <span class="rail-label">{{ t(compact ? 'dash.shell.nav.expand' : 'dash.shell.nav.collapse') }}</span>
       </button>
     </div>
   </aside>
