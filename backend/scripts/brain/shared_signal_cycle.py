@@ -156,6 +156,16 @@ def run_subscriber_shared_signal_cycle(
         "published_at": signal_payload.get("published_at"),
     }
 
+    _sub_venue, _sub_acct, _sub_env = "", "", ""
+    try:
+        from scripts.okx_runtime import current_environment
+        _cur_env = current_environment()
+        _sub_venue = str(getattr(_cur_env, "venue", None) or "")
+        _sub_acct = str(getattr(_cur_env, "identity", None) or "")
+        _sub_env = str(getattr(_cur_env, "mode", None) or "")
+    except Exception as exc:
+        _logger.debug("Subscriber env lookup for direction guard skipped: %s", exc)
+
     decisions_dict, raw_pos_mgmt, macro_summary = adapt_shared_signal_for_subscriber(
         signal_payload,
         packages=packages,
@@ -168,6 +178,10 @@ def run_subscriber_shared_signal_cycle(
         sync_closes=bool(shared_cfg.get("sync_closes", True)),
         risk_per_trade_ratio=risk_per_trade_ratio,
         max_margin_equity_ratio=max_margin_equity_ratio,
+        venue=_sub_venue,
+        account_key=_sub_acct,
+        environment=_sub_env,
+        strategy_version_id=str((strategy or {}).get("id") or ""),
     )
     pos_mgmt_list = normalize_position_management(
         raw_pos_mgmt, active_inst_ids, safe_float=safe_float,

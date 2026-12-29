@@ -69,7 +69,7 @@ GATE_DEFAULT_INSTRUMENTS = [
 
 
 BINANCE_DEFAULT_INSTRUMENTS = [
-    {"instId": "BTCUSDT", "name": "BTC", "type": "crypto", "ccy": "BTC", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.4, "base_sz": 1, "precision": 1, "ctVal": 1.0, "tickSz": "0.1", "minSz": "0.0001", "risk_per_trade_usd": 0.0},
+    {"instId": "BTCUSDT", "name": "BTC", "type": "crypto", "ccy": "BTC", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.4, "base_sz": 1, "precision": 1, "ctVal": 1.0, "tickSz": "0.1", "minSz": "0.001", "minNotional": 100.0, "risk_per_trade_usd": 0.0},
     {"instId": "ETHUSDT", "name": "ETH", "type": "crypto", "ccy": "ETH", "tier": "tier_1_bluechip", "max_leverage": 12, "sl_atr_mult": 1.4, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.001", "risk_per_trade_usd": 0.0},
     {"instId": "SOLUSDT", "name": "SOL", "type": "crypto", "ccy": "SOL", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.01", "risk_per_trade_usd": 0.0},
     {"instId": "BNBUSDT", "name": "BNB", "type": "crypto", "ccy": "BNB", "tier": "tier_2_momentum", "max_leverage": 6, "sl_atr_mult": 1.6, "base_sz": 1, "precision": 2, "ctVal": 1.0, "tickSz": "0.01", "minSz": "0.01", "risk_per_trade_usd": 0.0},
@@ -627,6 +627,7 @@ def sync_instruments_state() -> None:
                         cleaned_coins[name] = {
                             "ccy": name,
                             "label": "neutral",
+                            "ratio_status": "missing",
                             "bullish_ratio": "50.0%",
                             "bearish_ratio": "50.0%",
                             "bullish_pct": "50.0%",

@@ -333,6 +333,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             t.setdefault(field, _entry_plan[field])
     if not t.get("strategy_version") and _entry_plan.get("strategy_version"):
         t.update({key: _entry_plan[key] for key in ENTRY_STRATEGY_FIELDS if _entry_plan.get(key) is not None})
+        if t.get("strategy_exit_policy") == "managed" and not fixed_range_exit(t) and not t.get("dual_engine_setup"):
+            t.setdefault("profit_guard", {})
     if not t.get("scenario_exit") and _entry_plan.get("scenario_exit"):
         t["scenario_exit"] = _entry_plan["scenario_exit"]
         opened_at = safe_float(curr_pos.get("cTime")) / 1000
@@ -340,10 +342,9 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             t["entryTs"] = opened_at
         if fixed_range_exit(t):
             t["scale_out_tp"] = None
-            target = safe_float(_entry_plan.get("take_profit"))
+            target, initial_stop = safe_float(_entry_plan.get("take_profit")), safe_float(_entry_plan.get("stop_loss"))
             if target > 0:
                 t["takeProfitPx"] = target
-            initial_stop = safe_float(_entry_plan.get("stop_loss"))
             if initial_stop > 0:
                 t["initialStopPx"] = initial_stop
     range_exit = fixed_range_exit(t)
@@ -357,11 +358,11 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             _env_identity = str(getattr(_cur_env_obj, "identity", None) or "")
         except Exception as exc:
             _logger.warning("Failed to resolve current_environment for position trace %s: %s", inst_id, exc)
+        if "profit_guard" in t and _env_identity:
+            t.setdefault("guard_account", _env_identity)
     if not t.get("position_uid"):
         try:
             from astra_backend.trace_store import get_trace_store
-            if "profit_guard" in t and _env_identity:
-                t.setdefault("guard_account", _env_identity)
             _open_ts_raw = float(t.get("entryTs") or now_ts)
             _open_ts_ms = int(_open_ts_raw * 1000) if _open_ts_raw < 1e12 else int(_open_ts_raw)
             _uid = get_trace_store().open_or_resolve_position(

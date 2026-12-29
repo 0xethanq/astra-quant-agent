@@ -299,6 +299,33 @@ def run_stage5_reversal_reeval(
     if watch_path:
         mark_reversal_watches_done(watch_path, watched_ids)
 
+    from astra_backend.direction_review.guard import (
+        annotate_and_apply_direction_guard,
+        direction_pause_enabled,
+        pullback_breadth_no_ioc_enabled,
+    )
+    if direction_pause_enabled() or pullback_breadth_no_ioc_enabled():
+        _dr_venue, _dr_acct, _dr_env = "", "", ""
+        try:
+            from scripts.okx_runtime import current_environment
+            _cur_env = current_environment()
+            _dr_venue = str(getattr(_cur_env, "venue", None) or "")
+            _dr_acct = str(getattr(_cur_env, "identity", None) or "")
+            _dr_env = str(getattr(_cur_env, "mode", None) or "")
+        except Exception as exc:
+            _logger.debug("Stage 5 direction guard env lookup fallback: %s", exc)
+        _now_ms = int(time.time() * 1000)
+        annotate_and_apply_direction_guard(
+            plan=norm,
+            packages=all_factors or sub_packages,
+            venue=_dr_venue,
+            account_key=_dr_acct,
+            environment=_dr_env,
+            strategy_version_id=str((strategy or {}).get("id") or ""),
+            as_of_ms=_now_ms,
+            completed_ms=_now_ms,
+        )
+
     decisions = norm.get("decisions") if isinstance(norm.get("decisions"), dict) else {}
     pkg_by_iid = {str(p.get("instId") or ""): p for p in sub_packages}
     now_ts = int(time.time())
@@ -454,6 +481,32 @@ def _run_stage5_v3_reeval(
 
     if watch_path:
         mark_reversal_watches_done(watch_path, watched_ids)
+
+    from astra_backend.direction_review.guard import (
+        annotate_and_apply_direction_guard,
+        direction_pause_enabled,
+        pullback_breadth_no_ioc_enabled,
+    )
+    if direction_pause_enabled() or pullback_breadth_no_ioc_enabled():
+        _dr_venue, _dr_acct, _dr_env = "", "", ""
+        try:
+            from scripts.okx_runtime import current_environment
+            _cur_env = current_environment()
+            _dr_venue = str(getattr(_cur_env, "venue", None) or "")
+            _dr_acct = str(getattr(_cur_env, "identity", None) or "")
+            _dr_env = str(getattr(_cur_env, "mode", None) or "")
+        except Exception as exc:
+            _logger.debug("Stage 5 V3 direction guard env lookup fallback: %s", exc)
+        annotate_and_apply_direction_guard(
+            plan=allocated,
+            packages=universe or sub_packages,
+            venue=_dr_venue,
+            account_key=_dr_acct,
+            environment=_dr_env,
+            strategy_version_id=str(strategy.get("id") or ""),
+            as_of_ms=now_ms,
+            completed_ms=int(time.time() * 1000),
+        )
 
     decisions = allocated.get("decisions") if isinstance(allocated.get("decisions"), dict) else {}
     out: Dict[str, Dict[str, Any]] = {}

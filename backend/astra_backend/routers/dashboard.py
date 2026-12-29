@@ -39,6 +39,21 @@ _TICKER_CACHE_MAX = 128
 _TICKER_CACHE_TTL = 5.0
 _TICKER_CACHE: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 _TICKER_CACHE_LOCK = threading.Lock()
+_MARKET_KEY_LOCKS_GUARD = threading.Lock()
+_MARKET_KEY_LOCKS: OrderedDict[str, threading.Lock] = OrderedDict()
+
+
+def _market_key_lock(key: str) -> threading.Lock:
+    with _MARKET_KEY_LOCKS_GUARD:
+        lock = _MARKET_KEY_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _MARKET_KEY_LOCKS[key] = lock
+            if len(_MARKET_KEY_LOCKS) > 512:
+                _MARKET_KEY_LOCKS.popitem(last=False)
+        else:
+            _MARKET_KEY_LOCKS.move_to_end(key)
+        return lock
 
 
 @router.get("/api/all")
@@ -142,24 +157,32 @@ def market(inst_id: str, request: Request = None) -> dict[str, Any]:
             _TICKER_CACHE.move_to_end(cache_key)
     if cached and (now_ts - cached[0] < _TICKER_CACHE_TTL):
         return {"instId": inst_id, "ticker": cached[1], "source": "cache"}
-    try:
-        if edition.venue == "okx":
-            ticker_rows = okx.ticker(inst_id)
-            ticker = ticker_rows[0] if ticker_rows else {}
-            source = "OKX REST"
-        else:
-            from scripts.market_data_service import fetch_ticker as _fetch_ticker
-            ticker = _fetch_ticker(inst_id) or {}
-            source = f"{edition.display_name} REST"
-        if ticker:
-            with _TICKER_CACHE_LOCK:
-                _TICKER_CACHE[cache_key] = (now_ts, ticker)
+    with _market_key_lock(f"ticker:{cache_key}"):
+        now_ts = time.time()
+        with _TICKER_CACHE_LOCK:
+            cached = _TICKER_CACHE.get(cache_key)
+            if cached is not None:
                 _TICKER_CACHE.move_to_end(cache_key)
-                while len(_TICKER_CACHE) > _TICKER_CACHE_MAX:
-                    _TICKER_CACHE.popitem(last=False)
-        return {"instId": inst_id, "ticker": ticker, "source": source}
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"{edition.display_name} market request failed: {exc}") from exc
+        if cached and (now_ts - cached[0] < _TICKER_CACHE_TTL):
+            return {"instId": inst_id, "ticker": cached[1], "source": "cache"}
+        try:
+            if edition.venue == "okx":
+                ticker_rows = okx.ticker(inst_id)
+                ticker = ticker_rows[0] if ticker_rows else {}
+                source = "OKX REST"
+            else:
+                from scripts.market_data_service import fetch_ticker as _fetch_ticker
+                ticker = _fetch_ticker(inst_id) or {}
+                source = f"{edition.display_name} REST"
+            if ticker:
+                with _TICKER_CACHE_LOCK:
+                    _TICKER_CACHE[cache_key] = (now_ts, ticker)
+                    _TICKER_CACHE.move_to_end(cache_key)
+                    while len(_TICKER_CACHE) > _TICKER_CACHE_MAX:
+                        _TICKER_CACHE.popitem(last=False)
+            return {"instId": inst_id, "ticker": ticker, "source": source}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"{edition.display_name} market request failed: {exc}") from exc
 
 
 @router.get("/api/v1/market/{inst_id}/candles")
@@ -190,38 +213,46 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, request: Req
             _CANDLES_CACHE.move_to_end(cache_key)
     if cached and (now_ts - cached[0] < _CANDLES_CACHE_TTL):
         return {"instId": inst_id, "bar": bar, "candles": cached[1][-limit:], "source": "cache"}
-    try:
-        from scripts.market_data_service import fetch_candles as _fetch_candles
-        fetch_bar = "1Dutc" if (bar == "1D" and edition.venue == "okx") else bar
-        raw = _fetch_candles(inst_id, bar=fetch_bar, limit=fetch_limit, timeout=5.0)
-        candles = []
-        for item in reversed(raw or []):
-            try:
-                candles.append({
-                    "ts": int(item[0]),
-                    "open": float(item[1]),
-                    "high": float(item[2]),
-                    "low": float(item[3]),
-                    "close": float(item[4]),
-                    "vol": float(item[5]),
-                })
-            except (ValueError, IndexError) as exc:
-                _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
-                continue
-        if candles:
-            with _CANDLES_CACHE_LOCK:
-                _CANDLES_CACHE[cache_key] = (now_ts, candles)
+    with _market_key_lock(f"candles:{cache_key}"):
+        now_ts = time.time()
+        with _CANDLES_CACHE_LOCK:
+            cached = _CANDLES_CACHE.get(cache_key)
+            if cached is not None:
                 _CANDLES_CACHE.move_to_end(cache_key)
-                while len(_CANDLES_CACHE) > _CANDLES_CACHE_MAX:
-                    _CANDLES_CACHE.popitem(last=False)
-            return {"instId": inst_id, "bar": bar, "candles": candles[-limit:], "source": f"{edition.display_name} REST"}
-        raise RuntimeError("upstream returned no candles (all fallback levels exhausted)")
-    except Exception as exc:
-        # 行情取数失败时优先使用 <=5 分钟陈旧缓存，否则返回空数据与错误信息
-        if cached and (now_ts - cached[0] <= 300.0):
-            return {"instId": inst_id, "bar": bar, "candles": cached[1][-limit:], "source": "stale_cache",
-                    "cache_age_seconds": round(now_ts - cached[0], 1), "warn": str(exc)}
-        return {"instId": inst_id, "bar": bar, "candles": [], "source": "error", "detail": str(exc)}
+        if cached and (now_ts - cached[0] < _CANDLES_CACHE_TTL):
+            return {"instId": inst_id, "bar": bar, "candles": cached[1][-limit:], "source": "cache"}
+        try:
+            from scripts.market_data_service import fetch_candles as _fetch_candles
+            fetch_bar = "1Dutc" if (bar == "1D" and edition.venue == "okx") else bar
+            raw = _fetch_candles(inst_id, bar=fetch_bar, limit=fetch_limit, timeout=5.0)
+            candles = []
+            for item in reversed(raw or []):
+                try:
+                    candles.append({
+                        "ts": int(item[0]),
+                        "open": float(item[1]),
+                        "high": float(item[2]),
+                        "low": float(item[3]),
+                        "close": float(item[4]),
+                        "vol": float(item[5]),
+                    })
+                except (ValueError, IndexError) as exc:
+                    _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+                    continue
+            if candles:
+                with _CANDLES_CACHE_LOCK:
+                    _CANDLES_CACHE[cache_key] = (now_ts, candles)
+                    _CANDLES_CACHE.move_to_end(cache_key)
+                    while len(_CANDLES_CACHE) > _CANDLES_CACHE_MAX:
+                        _CANDLES_CACHE.popitem(last=False)
+                return {"instId": inst_id, "bar": bar, "candles": candles[-limit:], "source": f"{edition.display_name} REST"}
+            raise RuntimeError("upstream returned no candles (all fallback levels exhausted)")
+        except Exception as exc:
+            # 行情取数失败时优先使用 <=5 分钟陈旧缓存，否则返回空数据与错误信息
+            if cached and (now_ts - cached[0] <= 300.0):
+                return {"instId": inst_id, "bar": bar, "candles": cached[1][-limit:], "source": "stale_cache",
+                        "cache_age_seconds": round(now_ts - cached[0], 1), "warn": str(exc)}
+            return {"instId": inst_id, "bar": bar, "candles": [], "source": "error", "detail": str(exc)}
 
 
 @router.get("/api/v1/equity_history")

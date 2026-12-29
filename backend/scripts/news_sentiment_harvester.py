@@ -444,8 +444,16 @@ def fetch_and_analyze_news_sentiment():
                      else "熔断状态不可判（熔断文件损坏/读不到）")
         overall_score = 35.0
     else:
-        bull_count = sum(1 for c, s in coin_sentiments.items() if s["sentiment_factor_score"] > 0.15)
-        bear_count = sum(1 for c, s in coin_sentiments.items() if s["sentiment_factor_score"] < -0.15)
+        measured_sentiments = [
+            s for s in coin_sentiments.values()
+            if isinstance(s, dict)
+            and (
+                str(s.get("ratio_status") or "").strip().lower() != "missing"
+                or (_use_okx_rubik and abs(float(s.get("sentiment_factor_score", 0.0) or 0.0)) >= 1e-9)
+            )
+        ]
+        bull_count = sum(1 for s in measured_sentiments if float(s.get("sentiment_factor_score", 0.0) or 0.0) > 0.15)
+        bear_count = sum(1 for s in measured_sentiments if float(s.get("sentiment_factor_score", 0.0) or 0.0) < -0.15)
         if bull_count > bear_count:
             sentiment_code = "bullish"
             macro_env = "Bullish Lean" if is_en else "偏多震荡"
@@ -455,7 +463,10 @@ def fetch_and_analyze_news_sentiment():
         else:
             sentiment_code = "neutral"
             macro_env = "Neutral / Balanced" if is_en else "中性平衡"
-        avg_rubik = (sum(float(s.get("sentiment_factor_score", 0.0) or 0.0) for s in coin_sentiments.values()) / max(1, len(coin_sentiments)))
+        avg_rubik = (
+            sum(float(s.get("sentiment_factor_score", 0.0) or 0.0) for s in measured_sentiments)
+            / len(measured_sentiments)
+        ) if measured_sentiments else 0.0
         # 结合近期高危突发新闻温和压低宏观温度（避免 3-4 条常规回调新闻即打穿 <=20 黑天鹅熔断线）
         high_neg_hits = sum(
             1 for n in parsed_news[:20]

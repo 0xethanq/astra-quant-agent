@@ -47,11 +47,16 @@ def peak_to_exit_seconds(row: dict) -> int | None:
 
 
 def record_stop_observation(tracker: dict, stop: Any, now_s: int, verified: bool | None) -> None:
-    """Last attempt only. Even successful readback says nothing about later fills."""
+    """Record last stop attempt while preserving the most recent verified stop."""
     state = tracker.get("profit_guard")
     if isinstance(state, dict) and now_s >= state.get("stop_checked_s", 0):
-        state.update(requested_stop=str(stop), stop_checked_s=now_s,
-                     stop_status="requested" if verified is None else "verified" if verified else "unverified")
+        state.update(
+            requested_stop=str(stop),
+            stop_checked_s=now_s,
+            stop_status="requested" if verified is None else "verified" if verified else "unverified",
+        )
+        if verified is True:
+            state.update(verified_stop=str(stop), verified_s=now_s)
 
 
 def _adverse_move_confirmed(state: dict, move: Decimal, risk: Decimal, now_s: int) -> bool:
@@ -157,11 +162,15 @@ def sample_guard(
         floor, reason = -risk * ADVERSE_STOP_R, "逆势减险"
     else:
         return None
+    if amend_only and move < floor + grid:
+        # Watchdog may only amend below/above live mark; clamp a crossed floor
+        # to protect remaining distance instead of leaving the stop untouched.
+        floor = move - max(grid * 2, risk * D(".05"))
     target = entry + side * floor
     stop = (target / grid).to_integral_value(
         rounding=ROUND_CEILING if long else ROUND_FLOOR
     ) * grid
-    if stop <= 0 or side * (stop - old) <= 0 or side * (stop - entry) >= peak:
+    if stop <= 0 or side * (stop - old) <= 0 or (side * (stop - entry) >= peak and not (amend_only and move < 0)):
         return None
     crossed = side * (price - stop) <= 0
     if not crossed and side * (stop - old) < min(
@@ -230,7 +239,10 @@ def merge_watchdog_guard(current: dict, saved: dict) -> None:
         return
     current["profit_guard"] = disk
     old, new = _number(current.get("trailingStopPx")), _number(saved.get("trailingStopPx"))
-    if (disk.get("stop_status") == "verified" and new == _number(disk.get("requested_stop"))
+    verified_stop = _number(disk.get("verified_stop"))
+    if verified_stop <= 0 and disk.get("stop_status") == "verified":
+        verified_stop = _number(disk.get("requested_stop"))
+    if (verified_stop > 0 and new == verified_stop
             and min(old, new) > 0 and (new > old if current["side"] == "long" else new < old)):
         current["trailingStopPx"] = saved["trailingStopPx"]
         current["stage_desc"] = saved.get("stage_desc", current.get("stage_desc"))

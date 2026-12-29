@@ -568,7 +568,7 @@ def run_protection_watchdog(
         )
 
         # Tighten covered positions only. Closing remains the trader's responsibility.
-        if (tracker and sl_cov >= threshold and tp_cov >= threshold and not sl_drifted
+        if (tracker and sl_cov >= threshold and not sl_drifted
                 and matches_position(tracker, pos, account, pos_side)):
             tick = instrument_price_tick(inst_id)
             proposed = observe_position(tracker, mark=pos["markPx"], tick=tick, now_s=int(now_ts), amend_only=True)

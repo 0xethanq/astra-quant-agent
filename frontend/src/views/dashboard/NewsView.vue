@@ -239,7 +239,8 @@ async function loadStructuredEvents() {
   pendingEvents = ac;
   const timer = setTimeout(() => ac.abort(), 10000);
   try {
-    const params = new URLSearchParams({ window: eventWindow.value, limit: '12' });
+    const params = new URLSearchParams({ window: eventWindow.value, limit: '24' });
+    if (selectedCoin.value) params.set('asset', selectedCoin.value);
     if (sharedId.value) params.set('event_id', sharedId.value);
     if (sharedRevision.value) params.set('revision', sharedRevision.value);
     const resp = await fetch(`/api/v1/news/events?${params}`, {
@@ -329,7 +330,12 @@ watch(eventWindow, () => {
 }, { flush: 'sync' });
 
 watch(() => route.fullPath, syncNewsLink);
-watch(() => store.lastUpdated, loadStructuredEvents);
+watch(() => store.dataVersion, loadStructuredEvents);
+watch(selectedCoin, () => {
+  if (!isActive) return;
+  cancelEvents();
+  void loadStructuredEvents();
+});
 
 const sourceHealthRows = computed<NewsSourceHealth[]>(() => {
   const byName = new Map(eventSources.value.map((row) => [row.source, row]));

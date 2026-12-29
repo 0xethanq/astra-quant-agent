@@ -15,6 +15,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const isRefreshing = ref<boolean>(false)
   const error = ref<string | null>(null)
   const lastUpdated = ref<Date | null>(null)
+  const dataVersion = ref<number>(0)
   const isConnected = ref<boolean>(true)
   const pollingTimer = ref<any>(null)
   const showAboutModal = ref<boolean>(false)
@@ -187,6 +188,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
         setServerBusinessTimeZone(json.data_health.timezone)
       }
       data.value = json
+      dataVersion.value += 1
       lastUpdated.value = new Date()
       isConnected.value = true
       error.value = null
@@ -241,6 +243,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     isRefreshing,
     error,
     lastUpdated,
+    dataVersion,
     isConnected,
     account,
     positions,

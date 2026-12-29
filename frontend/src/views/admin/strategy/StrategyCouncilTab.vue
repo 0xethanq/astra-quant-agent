@@ -171,9 +171,11 @@ async function runTestDebate() {
   testing.value = true;
   testOutput.value = [];
   try {
+    const debateTimeoutMs = Math.min(435_000, Math.max(60_000, (Number(timeoutSeconds.value || 240) + 15) * 1000));
     const res = await api('/api/v1/admin/council/test', {
       method: 'POST',
       body: JSON.stringify({}),
+      timeoutMs: debateTimeoutMs,
     });
     if (res?.status === 'ok') {
       const output = res.brain_output;

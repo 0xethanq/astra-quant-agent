@@ -283,6 +283,23 @@ def _dispatch_v3_and_persist_decisions(
         macro_assessment=macro_assessment,
     )
 
+    from astra_backend.direction_review.guard import (
+        annotate_and_apply_direction_guard,
+        direction_pause_enabled,
+        pullback_breadth_no_ioc_enabled,
+    )
+    if direction_pause_enabled() or pullback_breadth_no_ioc_enabled():
+        annotate_and_apply_direction_guard(
+            plan=allocated,
+            packages=packages or (),
+            venue=venue,
+            account_key=account_key,
+            environment=environment,
+            strategy_version_id=str(strategy.get("id") or ""),
+            as_of_ms=int(timestamp_ms),
+            completed_ms=int(time.time() * 1000),
+        )
+
     if equity_missing:
         allocated["macro_assessment"] = "账户权益缺失或非正，暂停新开仓，保留持仓保护"
         council_status["reason"] = allocated["macro_assessment"]

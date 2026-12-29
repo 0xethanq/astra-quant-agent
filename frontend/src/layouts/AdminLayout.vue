@@ -146,14 +146,6 @@ onMounted(() => {
   void refreshAgentPendingBadge();
   window.addEventListener('astra:control-plane-changed', onControlPlaneChanged);
   window.addEventListener('astra:agent-proposals-changed', onAgentProposalsChanged);
-  const prefetch = () =>
-    adminGroups
-      .flatMap((g) => g.items)
-      .forEach((i) => {
-        if (i.component) import(`../views/admin/${i.component}.vue`).catch(() => {});
-      });
-  if ('requestIdleCallback' in window) (window as any).requestIdleCallback(prefetch);
-  else setTimeout(prefetch, 400);
 });
 
 onBeforeUnmount(() => {

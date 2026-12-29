@@ -138,6 +138,7 @@ def _normalize_pos_row(raw: Mapping[str, Any]) -> dict[str, Any]:
     margin = safe_float(raw.get("margin") or raw.get("initial_margin"), 0.0)
     if margin <= 0 and value_usd > 0 and lever > 0:
         margin = value_usd / lever
+    upl_ratio = (upl / margin) if margin > 0 else 0.0
     mgn_mode = "isolated" if "isolat" in str(raw.get("margin_mode") or mode).lower() else "cross"
     open_sec = safe_float(raw.get("open_time"), 0.0)
     update_sec = safe_float(raw.get("update_time"), 0.0)
@@ -151,6 +152,7 @@ def _normalize_pos_row(raw: Mapping[str, Any]) -> dict[str, Any]:
         "avgPx": _fmt_num(entry_px) if entry_px else "0",
         "markPx": _fmt_num(mark_px) if mark_px else "0",
         "upl": _fmt_num(upl),
+        "uplRatio": _fmt_num(round(upl_ratio, 6)),
         "lever": _fmt_num(lever),
         "margin": _fmt_num(round(margin, 4)),
         "imr": _fmt_num(round(margin, 4)),

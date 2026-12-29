@@ -442,10 +442,16 @@ def adapt_shared_signal_for_subscriber(
     max_margin_equity_ratio: float = 0.20,
     local_direction_recheck: Optional[bool] = None,
     now_ms: Optional[int] = None,
+    venue: str = "",
+    account_key: str = "",
+    environment: str = "",
+    strategy_version_id: str = "",
+    data_dir: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], str]:
     """Map canonical publisher decisions to local venue symbols, prices, and independent sizing."""
     from astra_backend.direction_review.evidence import CORE, SIDES, build_direction_evidence_token
     from astra_backend.direction_review.guard import (
+        annotate_and_apply_direction_guard,
         build_pool_from_packages,
         direction_experiment_arm,
         direction_pause_enabled,
@@ -475,6 +481,7 @@ def adapt_shared_signal_for_subscriber(
     )
     local_pool = build_pool_from_packages(packages) if do_local_dir else {}
     recheck_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    persist_dir_pause = bool(do_local_dir and direction_pause_enabled() and (venue or data_dir is not None))
 
     decisions_dict: Dict[str, Any] = {}
     for pkg in (packages or ()):
@@ -529,16 +536,17 @@ def adapt_shared_signal_for_subscriber(
             pub_gate = str(src.get("gate_reason") or "")
             local_side = SIDES.get(action, "")
             as_of_local = int(_sf(pkg.get("as_of_ms"), float(recheck_ms)))
+            eff_strategy_id = str(strategy_version_id or signal_payload.get("policy_version") or "")
             local_token = build_direction_evidence_token(
                 local_pool, base, local_side,
                 as_of_ms=as_of_local, completed_ms=recheck_ms,
-                strategy_version_id=str(signal_payload.get("policy_version") or ""),
+                strategy_version_id=eff_strategy_id,
             )
             adapted["direction_review_evidence"] = local_token
             block_why = ""
             if pub_gate.startswith("direction_pause:"):
                 block_why = f"subscriber_publisher_paused:{pub_gate}"
-            elif direction_pause_enabled() or bool(pub_arm) or bool(local_arm):
+            elif not persist_dir_pause and (direction_pause_enabled() or bool(pub_arm) or bool(local_arm)):
                 if local_token.get("issue"):
                     block_why = f"subscriber_local_direction_issue:{local_token['issue']}"
                 elif local_token.get("group") == "both":
@@ -602,6 +610,32 @@ def adapt_shared_signal_for_subscriber(
                     adapted["margin_usdt"] = margin
 
         decisions_dict[inst_id] = adapted
+
+    if persist_dir_pause:
+        eff_strategy_id = str(strategy_version_id or signal_payload.get("policy_version") or "")
+        as_of_vals = [
+            int(_sf(p.get("as_of_ms"), 0.0))
+            for p in (packages or ())
+            if isinstance(p, dict) and _sf(p.get("as_of_ms"), 0.0) > 0
+        ]
+        guard_as_of_ms = min(as_of_vals) if as_of_vals else recheck_ms
+        annotate_and_apply_direction_guard(
+            plan={"decisions": decisions_dict},
+            packages=packages or (),
+            venue=venue,
+            account_key=account_key,
+            environment=environment,
+            strategy_version_id=eff_strategy_id,
+            as_of_ms=guard_as_of_ms,
+            completed_ms=recheck_ms,
+            data_dir=data_dir,
+        )
+        for dec in decisions_dict.values():
+            if isinstance(dec, dict) and str(dec.get("gate_reason") or "").startswith("direction_pause:"):
+                dec["entry_price"] = 0.0
+                dec["stop_loss_price"] = 0.0
+                dec["take_profit_price"] = 0.0
+                dec.pop("breakout_level", None)
 
     pos_mgmt_list: List[Dict[str, Any]] = []
     for inst_id in sorted(active_inst_ids or set()):

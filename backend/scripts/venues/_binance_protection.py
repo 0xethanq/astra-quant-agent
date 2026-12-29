@@ -147,11 +147,13 @@ def pending_algo_orders(
         return []
 
     pos_by_key: dict[tuple[str, str], float] = {}
+    positions_err: Exception | None = None
     try:
         for p in br.positions(inst_id=target, env=selected):
             pos_by_key[(str(p.get("instId") or ""), str(p.get("posSide") or "net").lower())] = safe_float(p.get("pos"), 0.0)
     except Exception as exc:
-        logging.getLogger(__name__).debug("Binance positions lookup skipped in algo order grouping: %s", exc)
+        positions_err = exc
+        logging.getLogger(__name__).warning("Binance positions lookup failed in algo order grouping: %s", exc)
 
     buckets: dict[tuple[str, str, float], dict[str, list[dict[str, Any]]]] = {}
     for row in raw_rows:
@@ -163,6 +165,11 @@ def pending_algo_orders(
         reducing = reducing or any(str(row.get(k)).lower() in {"1", "true"} for k in ("reduceOnly", "closePosition"))
         if not reducing or order_type not in {"STOP_MARKET", "TAKE_PROFIT_MARKET", "STOP", "TAKE_PROFIT"}:
             continue
+        raw_qty = safe_float(row.get("quantity") or row.get("origQty"), 0.0)
+        if raw_qty <= 0 and positions_err is not None:
+            raise RuntimeError(
+                f"Binance positions lookup failed while resolving full-position algo order coverage: {positions_err}"
+            ) from positions_err
         pos_side, kind, covered = _infer_algo_role_and_side(row, pos_by_key)
         aid = str(row.get("algoId") or row.get("clientAlgoId") or "")
         trig_px = str(row.get("triggerPrice") or "")

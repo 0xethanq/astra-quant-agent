@@ -260,10 +260,18 @@ def stop_dashboard_background_worker():
     global _BG_WORKER_RUNNING
     _BG_WORKER_RUNNING = False
 
+_CACHE_LOCK_LOOP = None
+
+
 def get_cache_lock():
-    global CACHE_LOCK
-    if CACHE_LOCK is None:
+    global CACHE_LOCK, _CACHE_LOCK_LOOP
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if CACHE_LOCK is None or (loop is not None and _CACHE_LOCK_LOOP is not loop):
         CACHE_LOCK = asyncio.Lock()
+        _CACHE_LOCK_LOOP = loop
     return CACHE_LOCK
 
 
@@ -575,6 +583,29 @@ def _etag_matches(if_none_match: str | None, etag: str) -> bool:
     return False
 
 
+_SERIALIZED_CACHE: dict[bool, tuple[Any, Any, int, bytes, str]] = {}
+
+
+class _PreSerializedJSONResponse(JSONResponse):
+    """JSONResponse carrying already-serialized UTF-8 bytes to avoid re-encoding per request."""
+
+    def render(self, content: Any) -> bytes:
+        return content if isinstance(content, (bytes, bytearray)) else super().render(content)
+
+
+def _get_serialized_all_payload(data: dict[str, Any], *, full: bool) -> tuple[bytes, str]:
+    ts = data.get("timestamp") if isinstance(data, dict) else None
+    size = len(data) if isinstance(data, dict) else -1
+    cached = _SERIALIZED_CACHE.get(full)
+    if cached is not None and cached[0] is data and cached[1] == ts and cached[2] == size:
+        return cached[3], cached[4]
+    payload = data if full else slim_payload(data)
+    body = JSONResponse(payload).body
+    etag = f'W/"{hashlib.blake2b(body, digest_size=12).hexdigest()}"'
+    _SERIALIZED_CACHE[full] = (data, ts, size, body, etag)
+    return body, etag
+
+
 async def get_all_data(full: bool = False, if_none_match: str | None = None):
     global CACHE_DATA, LAST_CACHE_TIME
     # Return pre-warmed in-memory snapshot immediately (<1ms)
@@ -582,20 +613,17 @@ async def get_all_data(full: bool = False, if_none_match: str | None = None):
         data = await refresh_cache_if_needed(1.5)
     else:
         data = CACHE_DATA
-    payload = data if full else slim_payload(data)
     cache_control = "public, max-age=0, s-maxage=2, stale-while-revalidate=5"
-    resp = JSONResponse(
-        payload,
-        headers={"Cache-Control": cache_control},
-    )
-    etag = f'W/"{hashlib.blake2b(resp.body, digest_size=12).hexdigest()}"'
-    resp.headers["ETag"] = etag
+    body, etag = _get_serialized_all_payload(data, full=full)
     if _etag_matches(if_none_match, etag):
         return Response(
             status_code=304,
             headers={"Cache-Control": cache_control, "ETag": etag},
         )
-    return resp
+    return _PreSerializedJSONResponse(
+        content=body,
+        headers={"Cache-Control": cache_control, "ETag": etag},
+    )
 
 
 async def get_overview():

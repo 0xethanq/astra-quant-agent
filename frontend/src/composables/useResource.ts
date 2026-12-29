@@ -61,7 +61,11 @@ export function useResource<T = any>(
   if (options.immediate) void reload()
 
   if (options.pollMs && options.pollMs > 0) {
-    const timer = window.setInterval(() => void reload(), options.pollMs)
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      if (loading.value) return
+      void reload()
+    }, options.pollMs)
     // 只在组件/effect 作用域内注册清理；脱离作用域使用时由调用方自行负责
     if (getCurrentScope()) onScopeDispose(() => window.clearInterval(timer))
   }
