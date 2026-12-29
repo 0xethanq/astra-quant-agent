@@ -1,9 +1,13 @@
 """OKX 账单流水聚合（按时间正序生成手续费、资金费明细与分钟级平仓聚合）。"""
 from __future__ import annotations
 
+import logging
+from typing import Any, Callable
+
 from astra_backend.time_utils import business_text, parse_instant
 
-__all__ = ["aggregate_bills"]
+__all__ = ["aggregate_bills", "fetch_paginated_bills"]
+_logger = logging.getLogger(__name__)
 
 
 def aggregate_bills(bills_data, *, reset_time_str, today_bj_str, tz_beijing, datetime):
@@ -99,3 +103,56 @@ def aggregate_bills(bills_data, *, reset_time_str, today_bj_str, tz_beijing, dat
         "today_funding": today_funding,
         "funding_history_list": funding_history_list,
     }
+
+
+def fetch_paginated_bills(
+    *,
+    fetch_json: Callable[..., tuple[bool, Any, str]],
+    bills_fn: Callable[..., Any],
+    reset_time_str: str,
+    tz_beijing: Any,
+    datetime_mod: Any,
+    max_pages: int = 5,
+) -> tuple[bool, list[dict[str, Any]], str]:
+    """分页拉取近期账单（每页最多 100 条），避免成交笔数多时真实手续费被单页截断。"""
+    ok, first_page, err = fetch_json(bills_fn, limit=100)
+    if not ok:
+        return False, [], err
+    all_rows = list(first_page) if isinstance(first_page, list) else []
+    if len(all_rows) < 100:
+        return True, all_rows, ""
+    seen_ids = {str(r.get("billId")) for r in all_rows if isinstance(r, dict) and r.get("billId")}
+    cursor = str((all_rows[-1] or {}).get("billId") or "") if isinstance(all_rows[-1], dict) else ""
+    for _ in range(max(0, int(max_pages) - 1)):
+        if not cursor:
+            break
+        try:
+            last_ts = int((all_rows[-1] or {}).get("ts", 0) or 0) / 1000.0
+            last_dt_obj = datetime_mod.datetime.fromtimestamp(last_ts, tz=tz_beijing)
+            last_dt = last_dt_obj.strftime("%Y-%m-%d %H:%M:%S")
+            reset_dt = parse_instant(reset_time_str)
+            if reset_dt is not None and last_dt_obj < reset_dt:
+                break
+            if reset_dt is None and reset_time_str and last_dt < reset_time_str:
+                break
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Bills cutoff check skipped: %s", exc)
+        p_ok, page, _ = fetch_json(bills_fn, limit=100, after=cursor)
+        if not p_ok or not isinstance(page, list) or not page:
+            break
+        added = 0
+        for row in page:
+            if not isinstance(row, dict):
+                continue
+            bid = str(row.get("billId") or "")
+            if bid and bid in seen_ids:
+                continue
+            if bid:
+                seen_ids.add(bid)
+            all_rows.append(row)
+            added += 1
+        next_cursor = str((page[-1] or {}).get("billId") or "") if isinstance(page[-1], dict) else ""
+        if len(page) < 100 or added == 0 or not next_cursor or next_cursor == cursor:
+            break
+        cursor = next_cursor
+    return True, all_rows, ""

@@ -21,10 +21,12 @@
 | `tools_verify.py` | 改动前验证演练工具（实景快照决策预演 + 历史 K 线风控回测对比） |
 | `tools_write.py` | 写操作提案构造与强校验（不直接落盘，统一产出结构化 Diff 提案条目） |
 | `proposal_edit.py` | 提案应用前参数微调校验与后端风控预检重算 |
+| `proposal_apply.py` | 提案单项域变更分发与执行器 |
 | `proposals.py` | 提案审批落地引擎（前置自动拍策略快照、逐项/整包原子写入、二次确认短语校验、对话回执与审计记账） |
 | `engine.py` | Agent 对话编排主循环（SSE 事件流产出、多轮工具调用、实时推卡、优雅停止落库） |
 | `message_formats.py` | Provider message and tool schema conversion |
 | `proposal_rollback.py` | Restore the prior policy and configuration for a proposal |
+| `store_helpers.py` | Agent store row mappers and Markdown export helpers |
 | `store_schema.py` | Agent database schema and additive migrations |
 | `policy_inspection.py` | Read-only policy history and comparisons |
 | `preview_context.py` | Live market context for decision previews |

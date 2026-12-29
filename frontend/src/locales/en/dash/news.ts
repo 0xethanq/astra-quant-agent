@@ -79,6 +79,8 @@ export const enNews = {
   cached: 'Cached',
   events: {
     shared: 'Shared event',
+    pinnedRevision: 'Pinned r{rev}',
+    jumpLatest: 'Latest r{rev}',
     missing: 'Shared event version unavailable.',
     title: 'Market events',
     desc: 'Media, official notices & on-chain checks',

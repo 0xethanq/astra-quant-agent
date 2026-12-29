@@ -155,4 +155,10 @@ export const enRadar = {
   seatsIndependent: 'Independent model proposals',
   statusDegraded: 'Fallback',
   viewReasoning: 'View reasoning',
+  v3ReviewsTitle: 'V3 Candidate Risk Reviews',
+  v3Verdict: {
+    approve: 'Approve',
+    halve: 'Halve Risk',
+    veto: 'Veto',
+  },
 };

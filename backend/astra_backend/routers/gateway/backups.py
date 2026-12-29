@@ -14,14 +14,18 @@ from pathlib import Path
 from typing import Any
 from fastapi import File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from astra_backend.config import env_str, refresh_settings
+from astra_backend.config import refresh_settings
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import ROOT, SCRIPTS_DIR, BACKUP_LOG_FILE, require_admin_header, require_superadmin
 from astra_backend.i18n import http_error, request_locale, tr
 from astra_backend.schemas import BackupRequest, BackupRestoreRequest, SimpleBackupUpdateRequest, BackupCredentialUpdateRequest, BackupJobCreateRequest, BackupJobUpdateRequest, BackupJobRunRequest, BackupJobImportRequest, BackupVerifyRequest, BackupMethodsUpdate
 from astra_backend.backup_store import create_job as create_backup_job, delete_job as delete_backup_job, export_job as export_backup_job, get_job as get_backup_job, import_job as import_backup_job, list_jobs as list_backup_jobs, load_backup_methods, save_backup_methods, update_job as update_backup_job, validate_backup_job
 from astra_backend.backup_secrets import credential_status as backup_credential_status, save_credentials as save_backup_credentials
-from astra_backend.okx_broker import CONSENT_FILE
+from astra_backend.routers.gateway._backup_archive import (
+    MAX_BACKUP_UPLOAD_BYTES as _MAX_BACKUP_UPLOAD_BYTES,
+    extract_backup_archive,
+    is_allowed_backup_key_env as _is_allowed_backup_key_env,
+)
 from astra_backend.routers.gateway._shared import _get_root
 
 from fastapi import APIRouter
@@ -460,48 +464,6 @@ def delete_backup_archive(
     return {"deleted": True, "filename": clean_name}
 
 
-_MAX_BACKUP_UPLOAD_BYTES = 512 * 1024 * 1024
-_MAX_RESTORE_MEMBERS = 2000
-_MAX_RESTORE_BYTES = 2 * 1024 * 1024 * 1024
-_RESTORE_ALLOWED_TOP_DIRS = frozenset({"data", "config", "backups", "logs"})
-_RESTORE_FORBIDDEN_SUFFIXES = frozenset({".py", ".pyc", ".pyo", ".so", ".sh", ".ps1", ".bat", ".cmd", ".enc"})
-_RESTORE_FORBIDDEN_NAMES = frozenset({
-    ".env",
-    ".env.local",
-    "astra_admin.db",
-    "astra_admin.db-wal",
-    "astra_admin.db-shm",
-    "strategy_trusted_keys.json",
-})
-
-
-def _is_allowed_backup_key_env(name: str) -> bool:
-    key = str(name or "").strip()
-    if not key:
-        return False
-    if key == "ASTRA_BACKUP_ENCRYPTION_KEY":
-        return True
-    if not key.startswith("ASTRA_") or not key.endswith("_KEY"):
-        return False
-    if key.endswith("_API_KEY") or key.endswith("_SECRET_KEY"):
-        return False
-    return all(ch.isalnum() or ch == "_" for ch in key)
-
-
-def _validate_restore_member_scope(member_name: str) -> None:
-    rel_parts = [p for p in Path(member_name.replace("\\", "/")).parts if p not in ("", ".")]
-    if not rel_parts:
-        raise HTTPException(status_code=400, detail=f"非法归档成员路径: {member_name}")
-    top = rel_parts[0]
-    base_name = rel_parts[-1].lower()
-    if top not in _RESTORE_ALLOWED_TOP_DIRS:
-        raise HTTPException(status_code=400, detail=f"归档成员不在允许恢复的数据目录范围内: {member_name}")
-    if base_name in _RESTORE_FORBIDDEN_NAMES or base_name.startswith(".env") or base_name.endswith("_secret_key"):
-        raise HTTPException(status_code=400, detail=f"归档禁止覆盖敏感凭证或认证数据库: {member_name}")
-    if Path(base_name).suffix in _RESTORE_FORBIDDEN_SUFFIXES:
-        raise HTTPException(status_code=400, detail=f"归档禁止恢复可执行代码或加密密钥文件: {member_name}")
-
-
 @router.post("/api/v1/admin/backups/upload")
 async def upload_backup_archive(file: UploadFile = File(...), x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
     def _auth_and_prepare() -> tuple[str, Path, Path, str]:
@@ -584,74 +546,12 @@ def restore_backup_archive(payload: BackupRestoreRequest, x_astra_admin_token: s
     if not candidate.resolve().is_relative_to(backups_dir.resolve()):
         raise HTTPException(status_code=400, detail="指定的备份文件路径不合法")
 
-    is_encrypted = candidate.name.endswith(".aes256")
-    temp_decrypted: Path | None = None
-    actual_tar = candidate
-    if is_encrypted:
-        key_env = getattr(payload, "key_env", "") or "ASTRA_BACKUP_ENCRYPTION_KEY"
-        if not _is_allowed_backup_key_env(key_env):
-            raise HTTPException(status_code=400, detail=f"非法的加密密钥环境变量名 ({key_env})")
-        if not env_str(key_env):
-            raise HTTPException(status_code=400, detail=f"恢复加密归档需要有效的加密密钥环境变量 ({key_env})")
-        from scripts.backup_runtime import decrypt_archive
-        fd, temp_name = tempfile.mkstemp(prefix="astra-restore-", suffix=".tar.gz", dir=backups_dir)
-        os.close(fd)
-        temp_decrypted = Path(temp_name)
-        try:
-            actual_tar = decrypt_archive(candidate, key_env, temp_decrypted)
-        except Exception as exc:
-            temp_decrypted.unlink(missing_ok=True)
-            raise HTTPException(status_code=400, detail=f"解密归档失败：{exc}") from exc
-
-    import tarfile
-    restored_files = []
-    try:
-        try:
-            tar = tarfile.open(actual_tar, "r:gz")
-        except (tarfile.TarError, OSError, EOFError) as exc:
-            raise HTTPException(status_code=400, detail=f"无效或损坏的归档文件：{exc}") from exc
-
-        with tar:
-            members = tar.getmembers()
-            if len(members) > _MAX_RESTORE_MEMBERS:
-                raise HTTPException(status_code=400, detail=f"归档成员数超过安全上限 ({_MAX_RESTORE_MEMBERS})")
-            total_uncompressed = 0
-            for member in members:
-                member_path = Path(member.name)
-                if member.name.startswith("/") or member_path.is_absolute() or os.path.isabs(member.name):
-                    raise HTTPException(status_code=400, detail=f"非法不安全归档路径 (绝对路径): {member.name}")
-                if ".." in member_path.parts or ".." in member.name.replace("\\", "/").split("/"):
-                    raise HTTPException(status_code=400, detail=f"非法不安全归档路径 (路径逃逸): {member.name}")
-                dest_path = (_get_root() / member.name).resolve()
-                if not dest_path.is_relative_to(_get_root().resolve()):
-                    raise HTTPException(status_code=400, detail=f"非法越界归档路径: {member.name}")
-                if member.issym() or member.islnk():
-                    link_target = member.linkname
-                    if os.path.isabs(link_target) or ".." in Path(link_target).parts:
-                        raise HTTPException(status_code=400, detail=f"非法不安全符号链接: {member.name} -> {link_target}")
-                    resolved_link = (_get_root() / Path(member.name).parent / link_target).resolve()
-                    if not resolved_link.is_relative_to(_get_root().resolve()):
-                        raise HTTPException(status_code=400, detail=f"符号链接指向项目外部: {member.name} -> {link_target}")
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"归档禁止包含符号链接或硬链接: {member.name}",
-                    )
-                if member.isdev() or member.ischr() or member.isblk() or member.isfifo():
-                    raise HTTPException(status_code=400, detail=f"归档包含特殊设备节点: {member.name}")
-                _validate_restore_member_scope(member.name)
-                total_uncompressed += max(0, int(member.size or 0))
-                if total_uncompressed > _MAX_RESTORE_BYTES:
-                    raise HTTPException(status_code=400, detail="归档解压总体积超过 2 GiB 安全上限")
-
-            extract_kwargs = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
-            for member in members:
-                if Path(member.name).name in {CONSENT_FILE, f'.{CONSENT_FILE}.lock'}:
-                    continue
-                tar.extract(member, path=_get_root(), **extract_kwargs)
-                restored_files.append(member.name)
-    finally:
-        if temp_decrypted and temp_decrypted.exists():
-            temp_decrypted.unlink(missing_ok=True)
+    restored_files = extract_backup_archive(
+        candidate=candidate,
+        root=_get_root(),
+        backups_dir=backups_dir,
+        key_env=str(getattr(payload, "key_env", "") or ""),
+    )
 
     audit_record("backup.restore", "success", {"filename": clean_name, "files_count": len(restored_files)})
     return {"restored": True, "filename": clean_name, "restored_count": len(restored_files), "sample_files": restored_files[:10]}

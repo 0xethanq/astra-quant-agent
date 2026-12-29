@@ -80,6 +80,8 @@ export const zhNews = {
   cached: '缓存',
   events: {
     shared: '分享的事件',
+    pinnedRevision: '历史固化版本 r{rev}',
+    jumpLatest: '查看最新 r{rev}',
     missing: '未找到分享的事件版本。',
     title: '市场事件',
     desc: '汇总媒体报道、官方声明和链上数据',
