@@ -669,24 +669,23 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     )
     dynamic_floor_sl = decision.dynamic_floor_sl
     floor_exit_label = decision.thresholds.floor_exit_label
-    if decision.stage_desc:
-        t["stage_desc"] = decision.stage_desc
-
     if decision.sl_tightened:
         synced = _sync_stop_with_tracker(
             verify_trailing_stop or sync_cloud_algo_stop, inst_id, _pos_side, dynamic_floor_sl,
-            reason=t["stage_desc"], tracker=t,
+            reason=decision.stage_desc or t.get("stage_desc", ""), tracker=t,
         )
         record_stop_observation(t, dynamic_floor_sl, int(now_ts), synced if verify_trailing_stop or not synced else None)
         if synced:
-            t["trailingStopPx"] = dynamic_floor_sl
+            t.update(trailingStopPx=dynamic_floor_sl, stage_desc=decision.stage_desc or t.get("stage_desc", ""))
+        else:
+            executed_actions.append(f"[{name}] {floor_exit_label}止损调整未确认，保留原保护价 {old_sl:g}")
 
     # A. Hit Ratchet Floor Stop (Locked Profit / Risk-Cut Trigger)
     if decision.exit_action == "FLOOR_EXIT":
         fail_verb = "多" if is_long else "空"
         closed, close_detail = close_position_confirmed(inst_id, _pos_side, pos_sz, venue=pos_venue)
         if not closed:
-            executed_actions.append(f"[{name}] 锁利平{fail_verb}失败，仓位仍保留: {close_detail}")
+            executed_actions.append(f"[{name}] {floor_exit_label}平{fail_verb}失败，仓位仍保留: {close_detail}")
             return False, "平仓失败"
         close_fee = _close_fee(pos_sz, ct_val, cur_px, TAKER_FEE_RATE)
         pnl_val = curr_pos["upl"]
@@ -696,10 +695,10 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             is_long=is_long, timestamp_full=timestamp_full, name=name,
             action_type=floor_exit_label, side_suffix=f"{floor_exit_label}平仓",
             pos_sz=pos_sz, cur_px=cur_px, fee=close_fee, pnl=pnl_val,
-            remark=f"{wm_label} {t[peak_key]} 触发阶梯利润锁定线 {dynamic_floor_sl}",
+            remark=(f"标记价 {cur_px} 触发逆势减险线 {dynamic_floor_sl}" if floor_exit_label == "逆势减险"
+                    else f"{wm_label} {t[peak_key]} 触发阶梯利润锁定线 {dynamic_floor_sl}"),
         ))
-        if pos_key in trackers:
-            del trackers[pos_key]
+        trackers.pop(pos_key, None)
         if not decision.thresholds.lock_active and pnl_val < 0:
             add_stop_cooldown(inst_id, _pos_side, floor_exit_label)
         return True, f"已{floor_exit_label}"

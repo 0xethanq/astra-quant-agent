@@ -30,7 +30,7 @@ from astra_backend.exchanges.base import canonical_base
 from astra_backend.file_locks import NonBlockingFileLock
 from astra_backend.execution.profit_guard import matches_position, observe_position, record_stop_observation
 from astra_backend.math_utils import safe_float
-from scripts.trader.brackets import instrument_price_tick
+from scripts.trader.brackets import align_protection_price, instrument_price_tick
 from astra_backend.time_utils import to_seconds
 from scripts.trader.cloud_protection import (
     _extract_new_algo_id,
@@ -562,17 +562,16 @@ def run_protection_watchdog(
         sl_cov = sum(sz for _, sz, _ in sl_legs.values())
         threshold = pos_sz * 0.999
         trailing_sl = safe_float((tracker or {}).get("trailingStopPx"), 0.0)
-        sl_drifted = False
-        if trailing_sl > 0 and sl_legs:
-            if pos_side == "long":
-                sl_drifted = any(px < trailing_sl * 0.9985 for px, _, _ in sl_legs.values())
-            else:
-                sl_drifted = any(px > trailing_sl * 1.0015 for px, _, _ in sl_legs.values())
+        sl_drifted = trailing_sl > 0 and any(
+            px < trailing_sl * 0.9985 if pos_side == "long" else px > trailing_sl * 1.0015
+            for px, _, _ in sl_legs.values()
+        )
 
         # Tighten covered positions only. Closing remains the trader's responsibility.
         if (tracker and sl_cov >= threshold and tp_cov >= threshold and not sl_drifted
                 and matches_position(tracker, pos, account, pos_side)):
-            proposed = observe_position(tracker, mark=pos["markPx"], tick=instrument_price_tick(inst_id), now_s=int(now_ts))
+            tick = instrument_price_tick(inst_id)
+            proposed = observe_position(tracker, mark=pos["markPx"], tick=tick, now_s=int(now_ts), amend_only=True)
             trackers_dirty = True
             if proposed and proposed.crossed:
                 warnings.append(f"profit_guard_crossed:{inst_id}:{pos_side}")
@@ -582,7 +581,8 @@ def run_protection_watchdog(
                     orders=pos_algos, verify=True, tracker=tracker)
                 record_stop_observation(tracker, proposed.stop, int(now_ts), verified)
                 if verified:
-                    tracker.update(trailingStopPx=str(proposed.stop), stage_desc=proposed.reason)
+                    price = align_protection_price(proposed.stop, tick, is_long=pos_side == "long")
+                    tracker.update(trailingStopPx=price, stage_desc=proposed.reason)
                 else:
                     errors.append(f"profit_guard_unverified:{inst_id}:{pos_side}")
                 # Leg ids can change on amend. Do not renew stale ids this cycle.

@@ -54,6 +54,10 @@ def enrich_position_risk_fields(tracker_file: str | os.PathLike[str], positions,
         tracker_stop = _safe_float(position.get("trailingSl")) or _safe_float(tracker.get("trailingStopPx"))
         exchange_tp = _safe_float(position.get("exchangeTp"))
         tracker_tp = _safe_float(tracker.get("takeProfitPx"))
+        # Net positions acquire a direction after the first tracker lookup.
+        stage = position.get("stageDesc")
+        if not stage or stage == "持有监控中":
+            stage = tracker.get("stage_desc") or "持有监控中"
         position.update({
             "pos_sz": size,
             "notional_usdt": round(notional, 2),
@@ -63,7 +67,7 @@ def enrich_position_risk_fields(tracker_file: str | os.PathLike[str], positions,
             "displayStop": exchange_stop or tracker_stop or None,
             "stopSource": "exchange_cloud" if exchange_stop else ("local_tracker" if tracker_stop else "unavailable"),
             "displayTakeProfit": exchange_tp or tracker_tp or None,
-            "stageDesc": position.get("stageDesc") or tracker.get("stage_desc") or "持有监控中",
+            "stageDesc": stage,
             "strategyTag": position.get("strategyTag") or tracker.get("strategy_tag") or ("顺势做多" if "long" in side else "逢高做空"),
             # 仅当 tracker 真实存在切分止盈字段时透传给前端，缺失时不伪造默认值
             **({"scaleOutPhase": int(float(tracker.get("scale_out_phase")))} if str(tracker.get("scale_out_phase", "")).strip() not in ("", "None") else {}),

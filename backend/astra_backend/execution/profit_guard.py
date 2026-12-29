@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 from typing import Any
 
 D = Decimal
+ADVERSE_STOP_R = D(".75")
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,24 @@ def record_stop_observation(tracker: dict, stop: Any, now_s: int, verified: bool
                      stop_status="requested" if verified is None else "verified" if verified else "unverified")
 
 
+def _adverse_move_confirmed(state: dict, move: Decimal, risk: Decimal, now_s: int) -> bool:
+    """Require a worsening mark sequence in the existing -0.55R warning zone."""
+    if move > -risk * D(".55"):
+        state.pop("adverse", None)
+        return False
+    window = state.get("adverse")
+    if (not isinstance(window, dict) or type(window.get("since_s")) is not int
+            or not 0 < window["since_s"] <= state.get("observed_s", 0)
+            or now_s - state.get("observed_s", 0) > 90
+            or _number(window.get("start_move")) > -risk * D(".55")
+            or move > _number(window.get("last_move"))):
+        state["adverse"] = dict(since_s=now_s, start_move=str(move), last_move=str(move))
+        return False
+    window["last_move"] = str(move)
+    return (now_s - window["since_s"] >= 60
+            and _number(window["start_move"]) - move >= risk * D(".05"))
+
+
 def sample_guard(
     state: dict,
     *,
@@ -67,6 +86,7 @@ def sample_guard(
     atr: Any,
     chop: bool,
     cost_fraction: Any = "0.003",
+    amend_only: bool = False,
 ) -> GuardDecision | None:
     """Observe one comparable mark. Only advance time on new observations."""
     side = 1 if long else -1
@@ -96,11 +116,18 @@ def sample_guard(
     if not fading or now_s - state.get("observed_s", now_s) > 900:
         state.pop("weak_since", None)
     weak = fading and now_s - state.setdefault("weak_since", now_s) >= 60
+    adverse = _adverse_move_confirmed(state, move, risk, now_s)
     state["observed_s"] = now_s
     state["last_r"] = str(round(move / risk, 5))
     state["peak_r"] = str(round(r, 5))
     state["idle_s"] = idle
-    if r >= D(".85"):
+    if adverse and amend_only:
+        # A watchdog may only amend. An earlier profit or stagnation floor
+        # is already behind us, so protect the remaining distance instead.
+        floor, reason = -risk * ADVERSE_STOP_R, "逆势减险"
+        if move < floor + grid:
+            floor = move - max(grid * 2, risk * D(".05"))
+    elif r >= D(".85"):
         cost = entry * max(D(".003"), _number(cost_fraction))
         # A protective order cannot be posted above the observed long peak or
         # below the short trough. Leave two ticks for very tight initial stops.
@@ -126,6 +153,8 @@ def sample_guard(
             return None
     elif age >= 14400 and r < D(".30") and move <= 0 and weak:
         floor, reason = -risk * D(".50"), "停滞减险"
+    elif adverse:
+        floor, reason = -risk * ADVERSE_STOP_R, "逆势减险"
     else:
         return None
     target = entry + side * floor
@@ -143,7 +172,7 @@ def sample_guard(
 
 
 def observe_position(
-    tracker: dict, *, mark: Any, tick: Any, now_s: int
+    tracker: dict, *, mark: Any, tick: Any, now_s: int, amend_only: bool = False
 ) -> GuardDecision | None:
     """Share the same mark history across the execution cycle and the watchdog."""
     from astra_backend.execution.exit_kernel import is_chop_regime
@@ -167,6 +196,7 @@ def observe_position(
         opened_s=int(_number(tracker.get("entryTs"))),
         atr=tracker.get("real_entry_atr") or tracker.get("atr_1h"),
         chop=is_chop_regime(tracker.get("market_regime")),
+        amend_only=amend_only,
     )
 
 
@@ -182,3 +212,25 @@ def matches_position(tracker: dict, position: dict, account: str, side: str) -> 
         and _number(position.get("markPx")) > 0
         and tracker.get("waterMarkSource") == "mark"
     )
+
+
+def merge_watchdog_guard(current: dict, saved: dict) -> None:
+    """Keep samples and verified tightening made while the trader awaited AI."""
+    local, disk = current.get("profit_guard"), saved.get("profit_guard")
+    if not isinstance(local, dict) or not isinstance(disk, dict):
+        return
+    if current.get("side") not in {"long", "short"} or not current.get("instId"):
+        return
+    if not current.get("guard_account") or not current.get("entryTs") or any(
+        current.get(k) != saved.get(k)
+        for k in ("guard_account", "position_uid", "entryTs", "entryPx", "initialStopPx", "instId", "side")
+    ):
+        return
+    if disk.get("observed_s", 0) < local.get("observed_s", 0):
+        return
+    current["profit_guard"] = disk
+    old, new = _number(current.get("trailingStopPx")), _number(saved.get("trailingStopPx"))
+    if (disk.get("stop_status") == "verified" and new == _number(disk.get("requested_stop"))
+            and min(old, new) > 0 and (new > old if current["side"] == "long" else new < old)):
+        current["trailingStopPx"] = saved["trailingStopPx"]
+        current["stage_desc"] = saved.get("stage_desc", current.get("stage_desc"))
