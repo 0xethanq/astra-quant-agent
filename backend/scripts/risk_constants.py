@@ -57,9 +57,9 @@ DEFAULTS = {
     "ASTRA_MIN_SCALE_IN_PROFIT_RATIO": 0.008,
     "ASTRA_MIN_SCALE_IN_CONFIDENCE": 72.0,
     "ASTRA_SCALE_OUT_ENABLED": 1,
-    "ASTRA_SCALE_OUT_RATIO": 0.30,
-    "ASTRA_SCALE_OUT_TRIGGER_ATR": 2.20,
-    "ASTRA_MAX_TAKE_PROFIT_ATR": 4.20,
+    "ASTRA_SCALE_OUT_RATIO": 0.40,
+    "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.60,
+    "ASTRA_MAX_TAKE_PROFIT_ATR": 3.50,
     "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 2.5,
     "ASTRA_MAX_CORRELATED_RISK_R": 1.5,
     "ASTRA_MAX_INITIAL_ENTRY_RISK_R": 1.0,
@@ -94,7 +94,7 @@ DEFAULTS = {
 
 RISK_ENV_KEYS = tuple(DEFAULTS.keys())
 #: Canonical strategy release identifier bumped when a new shipped strategy suite/prompt baseline deploys.
-STRATEGY_RELEASE_ID = "2026.12-balanced-v2-tiers.5"
+STRATEGY_RELEASE_ID = "2026.12-balanced-v2-tiers.6"
 
 # 单一实例
 # 本文件既能被 `import risk_constants`（scripts/ 在 sys.path 上，交易脚本走这条）
@@ -221,11 +221,11 @@ MIN_SCALE_IN_CONFIDENCE = _env_float("ASTRA_MIN_SCALE_IN_CONFIDENCE", DEFAULTS["
 # ── 组5 · 持仓退出与分批止盈 ─────────────────────────────────────
 # 是否启用分批平仓止盈机制（1 = 开启，0 = 关闭）。
 SCALE_OUT_ENABLED = bool(_env_int("ASTRA_SCALE_OUT_ENABLED", DEFAULTS["ASTRA_SCALE_OUT_ENABLED"]) > 0)
-# 分批平仓比例（默认 0.30 即先落袋 30%，保留 70% 主体仓位博大波段）。
+# 分批平仓比例（默认 0.40 即先落袋 40%，保留 60% 主体仓位博波段）。
 SCALE_OUT_RATIO = _env_float("ASTRA_SCALE_OUT_RATIO", DEFAULTS["ASTRA_SCALE_OUT_RATIO"])
-# 分批平仓触发浮盈门槛（×ATR，默认 2.20x ATR）。
+# 分批平仓触发浮盈门槛（×ATR，默认 1.60x ATR）。
 # ⚠️ 必须与止损的 ATR 倍数同量级（池内 `sl_atr_mult`：主流币 1.4、其余 1.6）——
-#    2.20/1.6 = 1.38R >= 0.90R，确保首批止盈不早于止损幅度落袋；
+#    1.60/1.6 = 1.00R >= 0.90R，且 tp1.py 对实际初始止损强制 >=1.0R 兜底，确保首批止盈不早于止损幅度落袋；
 #    `tests/trading/test_risk_reward_structure.py` 是本条的常驻护栏。
 SCALE_OUT_TRIGGER_ATR = _env_float("ASTRA_SCALE_OUT_TRIGGER_ATR", DEFAULTS["ASTRA_SCALE_OUT_TRIGGER_ATR"])
 # 单笔最大止盈 ATR 宽度（× 1H ATR，超出此倍数的止盈单会被执行层平滑收窄钳制，防止止盈过远）。

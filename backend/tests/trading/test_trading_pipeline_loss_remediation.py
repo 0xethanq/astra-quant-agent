@@ -403,7 +403,7 @@ def test_strategy_migration_upgrades_tiers4_and_llm_decides_to_tiers5_strict_4h(
     try:
         res = SM.reconcile_deployed_strategy_release(root=tmp_path, sync_mode="auto", allow_in_tests=True)
         assert res["status"] == "synced"
-        assert res["release_id"] == RC.STRATEGY_RELEASE_ID == "2026.12-balanced-v2-tiers.5"
+        assert res["release_id"] == RC.STRATEGY_RELEASE_ID == "2026.12-balanced-v2-tiers.6"
         upgraded_ts = TS.read(ts_path)
         assert float(upgraded_ts["ASTRA_RISK_PER_TRADE_RATIO"]) == pytest.approx(0.015)
         assert float(upgraded_ts["ASTRA_MAX_PORTFOLIO_OPEN_RISK_R"]) == pytest.approx(2.5)
@@ -411,6 +411,9 @@ def test_strategy_migration_upgrades_tiers4_and_llm_decides_to_tiers5_strict_4h(
         assert int(float(upgraded_ts["ASTRA_MAX_SAME_DIRECTION_POSITIONS"])) == 2
         assert float(upgraded_ts["ASTRA_MIN_ENTRY_CONFIDENCE"]) == pytest.approx(62.0)
         assert float(upgraded_ts["ASTRA_STOP_LOSS_ATR_MULT"]) == pytest.approx(2.0)
+        assert float(upgraded_ts["ASTRA_SCALE_OUT_TRIGGER_ATR"]) == pytest.approx(1.60)
+        assert float(upgraded_ts["ASTRA_SCALE_OUT_RATIO"]) == pytest.approx(0.40)
+        assert float(upgraded_ts["ASTRA_MAX_TAKE_PROFIT_ATR"]) == pytest.approx(3.50)
         assert int(float(upgraded_ts["ASTRA_LIMIT_ORDER_TTL_MINUTES"])) == 15
 
         new_sv = json.loads(sv_path.read_text(encoding="utf-8"))

@@ -14,7 +14,7 @@ _logger = logging.getLogger(__name__)
 
 def _load_council_risk_bounds() -> Dict[str, float]:
     """实时读取后台风控口径，确保顾问提案、交叉质询与 CIO 终审使用同一 ATR/RR/杠杆基线。"""
-    max_lev, min_lev, min_rr, max_rr, sl_atr, max_tp_atr = 5.0, 2.0, 2.0, 3.5, 2.0, 4.2
+    max_lev, min_lev, min_rr, max_rr, sl_atr, max_tp_atr = 5.0, 2.0, 2.0, 3.5, 2.0, 3.5
     try:
         from risk_constants import (
             MAX_LEVERAGE as _rc_max_lev,
@@ -50,7 +50,7 @@ def _load_council_risk_bounds() -> Dict[str, float]:
     eff_min_rr = float(t_env["min_risk_reward"] or min_rr or 2.0)
     eff_max_rr = max(eff_min_rr, float(t_env["max_risk_reward"] or max_rr or 3.5))
     eff_sl_atr = float(t_env["stop_loss_atr_mult"] or sl_atr or 2.0)
-    eff_max_tp_atr = float(t_env["max_take_profit_atr"] or max_tp_atr or 4.2)
+    eff_max_tp_atr = float(t_env["max_take_profit_atr"] or max_tp_atr or 3.5)
     return {
         "max_leverage": eff_max_lev,
         "min_leverage": eff_min_lev,

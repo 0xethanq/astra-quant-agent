@@ -295,6 +295,16 @@ class AuditRiskConsistencyTests(unittest.TestCase):
         codes = {item["code"] for item in report["issues"]}
         self.assertIn("SL_TP_RR_DEADLOCK", codes)
 
+    def test_scale_out_before_sl_warns_below_safety_ratio_and_clears_at_default(self):
+        balanced = dict(RC.suite_values("balanced"))
+        ok_report = RC.audit_risk_consistency(balanced, order_mode="smart")
+        self.assertEqual(ok_report["status"], "healthy")
+
+        too_early = {**balanced, "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.4}
+        warn_report = RC.audit_risk_consistency(too_early, order_mode="smart")
+        codes = {item["code"] for item in warn_report["issues"]}
+        self.assertIn("SCALE_OUT_BEFORE_SL", codes)
+
 
 if __name__ == "__main__":
     unittest.main()
