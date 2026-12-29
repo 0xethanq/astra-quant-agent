@@ -353,3 +353,24 @@ def test_shared_signal_subscriber_persists_direction_pause_state(tmp_path, monke
         side="long",
     )
     assert pause.since_ms is not None
+
+
+def test_extracted_agent_and_backup_helpers_work_directly():
+    from astra_backend.agent import proposal_apply, store_helpers
+    from astra_backend.routers.gateway import _backup_archive
+    from fastapi import HTTPException
+
+    with pytest.raises(ValueError, match="不支持的变更域或动作"):
+        proposal_apply._apply_single_item({"domain": "unknown", "action": "noop"}, "tester")
+
+    md = store_helpers.render_session_markdown(
+        {"id": "s1", "title": "Review", "model_id": "auto", "created_at": "2026-12-29", "updated_at": "2026-12-29"},
+        [{"role": "assistant", "content": "ok", "reasoning": "why", "proposal_ids": ["p1"], "created_at": "t1"}],
+        {"p1": {"id": "p1", "status": "applied", "title": "Update risk"}},
+    )
+    assert "# Review" in md and "Proposal `p1` [applied]" in md
+
+    assert _backup_archive.is_allowed_backup_key_env("ASTRA_BACKUP_ENCRYPTION_KEY") is True
+    assert _backup_archive.is_allowed_backup_key_env("ASTRA_OKX_API_KEY") is False
+    with pytest.raises(HTTPException):
+        _backup_archive.validate_restore_member_scope("data/astra_admin.db")

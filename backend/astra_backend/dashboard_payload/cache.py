@@ -9,14 +9,47 @@ import os
 import tempfile
 from typing import Any, Callable
 
+from fastapi.responses import JSONResponse as _JSONResponse
+
 from scripts.trader.entry_outcomes import with_entry_outcomes
 
 from astra_backend.dashboard_payload.market import _is_meaningful_dashboard_snapshot
 
-__all__ = ["load_persisted_dashboard_cache", "persist_dashboard_cache",
-           "_inject_local_data_into_stale"]
+__all__ = [
+    "load_persisted_dashboard_cache",
+    "persist_dashboard_cache",
+    "_inject_local_data_into_stale",
+    "PreSerializedJSONResponse",
+    "get_serialized_all_payload",
+]
 _logger = logging.getLogger(__name__)
 _LAST_PERSISTED_DIGEST: dict[str, str] = {}
+_SERIALIZED_CACHE: dict[bool, tuple[Any, Any, int, bytes, str]] = {}
+
+
+class PreSerializedJSONResponse(_JSONResponse):
+    """JSONResponse carrying already-serialized UTF-8 bytes to avoid re-encoding per request."""
+
+    def render(self, content: Any) -> bytes:
+        return content if isinstance(content, (bytes, bytearray)) else super().render(content)
+
+
+def get_serialized_all_payload(
+    data: dict[str, Any],
+    *,
+    full: bool,
+    slim_fn: Callable[[dict[str, Any]], dict[str, Any]],
+) -> tuple[bytes, str]:
+    ts = data.get("timestamp") if isinstance(data, dict) else None
+    size = len(data) if isinstance(data, dict) else -1
+    cached = _SERIALIZED_CACHE.get(full)
+    if cached is not None and cached[0] is data and cached[1] == ts and cached[2] == size:
+        return cached[3], cached[4]
+    payload = data if full else slim_fn(data)
+    body = _JSONResponse(payload).body
+    etag = f'W/"{hashlib.blake2b(body, digest_size=12).hexdigest()}"'
+    _SERIALIZED_CACHE[full] = (data, ts, size, body, etag)
+    return body, etag
 
 
 def load_persisted_dashboard_cache(cache_file: str | os.PathLike[str], ):

@@ -337,6 +337,23 @@ watch(selectedCoin, () => {
   void loadStructuredEvents();
 });
 
+const latestForShared = computed<NewsEventCluster | null>(() => {
+  if (!sharedRef.value) return null;
+  const pinned = eventClusters.value.find((ev) => ev.evidence_ref === sharedRef.value);
+  if (!pinned) return null;
+  return (
+    eventClusters.value.find(
+      (ev) => ev.event_id === pinned.event_id && ev.evidence_ref !== pinned.evidence_ref && ev.revision > pinned.revision,
+    ) || null
+  );
+});
+
+async function jumpToEventRef(refId: string) {
+  expandedEventIds.value[refId] = true;
+  await nextTick();
+  document.getElementById('event-' + refId)?.scrollIntoView({ block: 'center' });
+}
+
 const sourceHealthRows = computed<NewsSourceHealth[]>(() => {
   const byName = new Map(eventSources.value.map((row) => [row.source, row]));
   const rows: NewsSourceHealth[] = [
@@ -645,7 +662,17 @@ function labelOrRaw(prefix: string, key: string): string {
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2 text-4xs font-mono text-[var(--ink-3)]">
-                  <span v-if="ev.evidence_ref === sharedRef">{{ t('dash.news.events.shared') }}</span>
+                  <span v-if="ev.evidence_ref === sharedRef" class="rounded-xs px-1.5 py-0.5 text-[var(--accent)] bg-[var(--accent-bg)]">
+                    {{ latestForShared ? t('dash.news.events.pinnedRevision', undefined, { rev: ev.revision }) : t('dash.news.events.shared') }}
+                  </span>
+                  <button
+                    v-if="ev.evidence_ref === sharedRef && latestForShared"
+                    type="button"
+                    class="btn btn-quiet h-6 px-2 text-4xs cursor-pointer"
+                    @click="jumpToEventRef(latestForShared.evidence_ref)"
+                  >
+                    {{ t('dash.news.events.jumpLatest', undefined, { rev: latestForShared.revision }) }}
+                  </button>
                   <ShareLink :query="{ event: ev.event_id, revision: String(ev.revision), window: eventWindow }" />
                   <span>{{ t('dash.news.events.refPrefix') }}: {{ ev.evidence_ref }}</span>
                   <button

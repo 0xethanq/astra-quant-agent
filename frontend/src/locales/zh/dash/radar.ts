@@ -161,4 +161,10 @@ export const zhRadar = {
   seatsIndependent: '各模型独立建议',
   statusDegraded: '已降级',
   viewReasoning: '查看推理过程',
+  v3ReviewsTitle: 'V3 候选风险审查明细',
+  v3Verdict: {
+    approve: '放行',
+    halve: '减半风险',
+    veto: '否决',
+  },
 };
