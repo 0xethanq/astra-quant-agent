@@ -16,7 +16,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from astra_backend.editions import ALLOWED_EDITIONS
+from astra_backend.editions import ALLOWED_EDITIONS, EDITIONS
 from astra_backend.strategy_workbench import Condition, Feature, Rules
 
 PACKAGE_FORMAT = "astra-package"
@@ -30,7 +30,7 @@ RiskTierName = Literal["conservative", "balanced", "aggressive", "custom"]
 
 SUPPORTED_KINDS: tuple[str, ...] = get_args(PackageKind)
 # A shared .astra manifest can name more venues than this distribution can run.
-_PACKAGE_VENUES = ("okx", "gate", "binance")
+_PACKAGE_VENUES = tuple(EDITIONS)
 SUPPORTED_VENUES: tuple[str, ...] = ALLOWED_EDITIONS
 SUPPORTED_FEATURES: tuple[str, ...] = get_args(Feature)
 
