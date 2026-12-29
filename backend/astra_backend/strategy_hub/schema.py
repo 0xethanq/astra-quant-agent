@@ -16,7 +16,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from astra_backend.editions import ALLOWED_EDITIONS
+from astra_backend.editions import ALLOWED_EDITIONS, EDITIONS
 from astra_backend.strategy_workbench import Condition, Feature, Rules
 
 PACKAGE_FORMAT = "astra-package"
@@ -29,6 +29,8 @@ TimeframeName = Literal["15m", "30m", "1h", "2h", "4h", "multi"]
 RiskTierName = Literal["conservative", "balanced", "aggressive", "custom"]
 
 SUPPORTED_KINDS: tuple[str, ...] = get_args(PackageKind)
+# A shared .astra manifest can name more venues than this distribution can run.
+_PACKAGE_VENUES = tuple(EDITIONS)
 SUPPORTED_VENUES: tuple[str, ...] = ALLOWED_EDITIONS
 SUPPORTED_FEATURES: tuple[str, ...] = get_args(Feature)
 
@@ -230,12 +232,12 @@ class PackageCompatibility(BaseModel):
         cleaned: list[str] = []
         for raw in items:
             v = str(raw or "").strip().lower()
-            if v not in SUPPORTED_VENUES:
-                raise ValueError(f"Unsupported venue {raw!r}; expected one of {SUPPORTED_VENUES}")
+            if v not in _PACKAGE_VENUES:
+                raise ValueError(f"Unsupported venue {raw!r}; expected one of {_PACKAGE_VENUES}")
             if v not in cleaned:
                 cleaned.append(v)
-        if not cleaned:
-            raise ValueError("At least one compatible venue is required")
+        if not any(v in SUPPORTED_VENUES for v in cleaned):
+            raise ValueError("Package must support at least one venue available in this distribution")
         return cleaned
 
     @field_validator("min_client_version")
@@ -264,7 +266,7 @@ class PackageEvidence(BaseModel):
         if value is None or not str(value).strip():
             return None
         v = str(value).strip().lower()
-        if v not in SUPPORTED_VENUES:
+        if v not in _PACKAGE_VENUES:
             raise ValueError(f"Unsupported evidence venue {value!r}")
         return v
 
