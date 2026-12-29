@@ -7,9 +7,12 @@ import hashlib
 import logging
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Any, Iterable, Iterator, Sequence
 
 _logger = logging.getLogger(__name__)
+_WAL_INITIALIZED_LOCK = threading.Lock()
+_WAL_INITIALIZED_PATHS: set[str] = set()
 
 
 def connect_sqlite(
@@ -25,11 +28,16 @@ def connect_sqlite(
     """Create a configured SQLite connection with unified PRAGMA settings."""
     path_str = str(db_path)
     is_memory = path_str == ":memory:" or path_str.startswith("file::memory:")
-    if not readonly and not is_memory:
-        Path(path_str).parent.mkdir(parents=True, exist_ok=True)
+    resolved_key = ""
+    if not is_memory:
+        p = Path(path_str)
+        if not readonly:
+            p.parent.mkdir(parents=True, exist_ok=True)
+        resolved_key = str(p.resolve())
 
+    existed_before = (not is_memory) and Path(resolved_key).exists()
     if readonly and not is_memory:
-        uri = f"file:{Path(path_str).resolve()}?mode=ro"
+        uri = f"file:{resolved_key}?mode=ro"
         conn = sqlite3.connect(uri, uri=True, timeout=timeout)
     else:
         conn = sqlite3.connect(path_str, timeout=timeout)
@@ -41,7 +49,11 @@ def connect_sqlite(
     conn.execute(f"PRAGMA busy_timeout={busy_ms};")
     if not readonly:
         if wal and not is_memory:
-            conn.execute("PRAGMA journal_mode=WAL;")
+            need_wal = (not existed_before) or (resolved_key not in _WAL_INITIALIZED_PATHS)
+            if need_wal:
+                conn.execute("PRAGMA journal_mode=WAL;")
+                with _WAL_INITIALIZED_LOCK:
+                    _WAL_INITIALIZED_PATHS.add(resolved_key)
         if synchronous in {"OFF", "NORMAL", "FULL", "EXTRA"}:
             conn.execute(f"PRAGMA synchronous={synchronous};")
         if foreign_keys:

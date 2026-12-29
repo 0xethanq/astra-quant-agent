@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from astra_backend.editions import get_edition
 from astra_backend.execution.cooldowns import add_stop_cooldown, portfolio_pause
 from astra_backend.execution.profit_guard import sample_guard
 from scripts import instrument_pool, protection_watchdog
@@ -107,9 +108,10 @@ def test_kernel_exits_on_confirmed_peak_reversal_without_retroactive_fill():
 
 
 @pytest.mark.parametrize("verified", [True, False])
-def test_watchdog_advances_only_after_full_readback(tmp_path, monkeypatch, verified):
+@pytest.mark.parametrize("mark,target", [("110", "102.5"), ("93", "92.5"), ("92", "91.5")])
+def test_watchdog_advances_only_after_full_readback(tmp_path, monkeypatch, verified, mark, target):
     from scripts import okx_runtime
-    from scripts.trader import brackets
+    from scripts.trader import brackets, cycle_helpers, data_shape
 
     monkeypatch.setattr(
         okx_runtime,
@@ -118,8 +120,8 @@ def test_watchdog_advances_only_after_full_readback(tmp_path, monkeypatch, verif
     )
     monkeypatch.setattr(brackets, "instrument_price_tick", lambda _: ".1")
     monkeypatch.setattr(protection_watchdog, "instrument_price_tick", lambda _: ".1")
-    inst = "BTC-USDT-SWAP"
-    pos = dict(instId=inst, posSide="long", avgPx="100", markPx="110", pos="2")
+    inst = get_edition().btc_symbol
+    pos = dict(instId=inst, posSide="long", avgPx="100", markPx=mark, pos="2")
     tr = dict(
         instId=inst,
         side="long",
@@ -166,12 +168,27 @@ def test_watchdog_advances_only_after_full_readback(tmp_path, monkeypatch, verif
         tracker_path=path,
         state_path=tmp_path / "state.json",
     )
+    if mark != "110":
+        pos["markPx"] = "94"
+        protection_watchdog.run_protection_watchdog(**dict(params, now_s=140))
+        assert not calls
+        pos["markPx"] = mark
     report = protection_watchdog.run_protection_watchdog(**params)
     assert calls == ["1"]
     assert bool(report["errors"]) is not verified
     stored = json.loads(path.read_text())[key]
-    assert D(str(stored["trailingStopPx"])) == (D("102.5") if verified else D(90))
-    assert stored["profit_guard"]["peak_s"] == 200
+    assert D(str(stored["trailingStopPx"])) == (D(target) if verified else D(90))
+    assert not data_shape.validate_trackers({key: stored})[0]
+    if mark == "110":
+        assert stored["profit_guard"]["peak_s"] == 200
+    elif verified:
+        assert stored["stage_desc"] == "逆势减险"
+        protection_watchdog.run_protection_watchdog(**dict(params, now_s=230))
+        assert calls == ["1"]
+    memory = {key: tr}
+    cycle_helpers.merge_disk_tracker_protection_state(memory, lambda: {key: stored})
+    assert tr["trailingStopPx"] == stored["trailingStopPx"]
+    assert tr["profit_guard"] == stored["profit_guard"]
     stored["guard_account"] = "other"
     pos["markPx"] = "120"
     path.write_text(json.dumps({key: stored}))
@@ -222,7 +239,8 @@ def test_pause_clusters_repeated_stops_survives_overwrite_and_expires(
     assert pause(30000) == "stop_history_unreadable"
 
 
-def test_sandbox_managed_stop_is_installed_before_reversal():
+@pytest.mark.parametrize("marks,stop", [([110], "102.5"), ([94, 93], "92.5")])
+def test_sandbox_managed_stop_is_installed_before_reversal(marks, stop):
     from astra_backend.sandbox import SandboxExchangeAdapter
 
     adapter = SandboxExchangeAdapter(initial_balance=10000, slippage=0, taker_fee=0)
@@ -249,12 +267,14 @@ def test_sandbox_managed_stop_is_installed_before_reversal():
         attached_tp_px=150,
         exit_policy="managed",
     )
-    bar(200000, 100, 110)
-    assert next(iter(adapter._algo_orders.values()))["sl_trigger_px"] == D("102.5")
-    bar(300000, 99, 98)
+    for i, px in enumerate(marks):
+        bar(200000 + i * 60000, 100 if not i else marks[i-1], px)
+    assert next(iter(adapter._algo_orders.values()))["sl_trigger_px"] == D(stop)
+    gap_open = 99 if len(marks) == 1 else 91
+    bar(300000, gap_open, gap_open - 1)
     trade = adapter._trades[-1]
-    assert trade["trigger_price"] == D("102.5")
-    assert trade["exit_price"] <= 99
+    assert trade["trigger_price"] == D(stop)
+    assert trade["exit_price"] <= gap_open
 
 
 def test_other_asset_loss_blocks_before_leverage_change(tmp_path):
@@ -298,7 +318,7 @@ def test_only_new_managed_trackers_collect_marks(monkeypatch):
         lambda: SimpleNamespace(identity="demo-okx", mode="demo", simulated=True),
     )
     rig = _Rig()
-    f = _f()
+    f = _f(instId=get_edition().btc_symbol)
     rig._pos.update(instId=f["instId"], markPx="70010")
     plan = {
         "strategy_version": "v2",
@@ -320,3 +340,96 @@ def test_only_new_managed_trackers_collect_marks(monkeypatch):
     assert D(tracker.pop("profit_guard")["peak"]) == 10
     manage()
     assert "profit_guard" not in tracker
+
+
+@pytest.mark.parametrize("long", [True, False])
+def test_adverse_move_requires_persistence_and_worsening(long):
+    def observe(loss, now, old=None):
+        return sample(state, 100 - loss if long else 100 + loss, now, long, old)
+
+    state = {}
+    assert observe(D("5.49"), 120) is None
+    assert observe(D("5.5"), 200) is None
+    assert observe(D("5.99"), 260) is None
+    decision = observe(6, 261)
+    assert decision.stop == (D("92.50") if long else D("107.50"))
+    assert decision.reason == "逆势减险" and not decision.crossed
+    assert observe(7, 291, old=decision.stop) is None
+    assert observe(8, 321).crossed
+
+
+@pytest.mark.parametrize("second,when", [("94.2", 230), ("96", 230), ("93.5", 291)])
+def test_adverse_rebound_or_sampling_gap_restarts_confirmation(second, when):
+    state = {}
+    assert sample(state, "94", 200) is None
+    assert sample(state, second, when) is None
+    assert sample(state, "93", when + 30) is None
+
+
+def test_adverse_sol_mark_tightens_before_original_stop():
+    state = {}
+
+    def mark(px, ts):
+        return sample_guard(
+            state, long=True, entry="59.680", initial_stop="59.260",
+            current_stop="59.260", mark=px, tick=".001", now_s=ts,
+            opened_s=100, atr=".4", chop=False,
+        )
+
+    assert mark("59.440", 200) is None
+    assert mark("59.410", 230) is None
+    decision = mark("59.380", 260)
+    assert decision.stop == D("59.365") and not decision.crossed
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_crossed_adverse_stop_requires_confirmed_exit(monkeypatch, confirmed):
+    from scripts import okx_runtime
+    from scripts.trader import position_exit
+    from scripts.trader.close_evidence import exit_cause_label
+    from tests.trading.test_position_exit_failure_branches import _Rig, _f
+
+    monkeypatch.setattr(okx_runtime, "current_environment", lambda: SimpleNamespace(identity="acct"))
+    monkeypatch.setattr(position_exit, "instrument_price_tick", lambda _: ".1")
+    rig = _Rig(close=(confirmed, "test"), entry_ts=100)
+    f = _f(instId=get_edition().btc_symbol)
+    key, trackers = rig.trackers(f)
+    trackers[key].update(strategy_exit_policy="managed", guard_account="acct", profit_guard={},
+                         position_uid="test", initialStopPx=69000, waterMarkSource="mark")
+    rig._pos.update(instId=f["instId"], upl=-10)
+
+    def run(now, price):
+        monkeypatch.setattr(position_exit, "time", SimpleNamespace(time=lambda: now))
+        rig._pos["markPx"] = price
+        return position_exit.manage_position_tp_and_trailing(
+            f, rig._pos, trackers, "2026-12-29 12:00:00", rig.actions, **rig.kwargs()
+        )
+
+    assert not run(200, "69400")[0]
+    assert not rig.close_calls
+    closed, detail = run(260, "69200")
+    assert closed == confirmed
+    assert len(rig.close_calls) == 1 and not rig.synced
+    if confirmed:
+        assert exit_cause_label(detail) == "risk_cut"
+        assert rig.cooldowns == [(f["instId"], "long", "逆势减险")]
+        assert rig.trades[0]["action_type"] == "逆势减险"
+        assert key not in trackers
+    else:
+        assert key in trackers and not rig.trades and not rig.cooldowns
+
+
+def test_guard_merge_keeps_stricter_stop_and_isolates_reopened_positions():
+    from astra_backend.execution.profit_guard import merge_watchdog_guard
+
+    local = dict(instId="SOL", side="short", entryPx=100, initialStopPx=110,
+                 guard_account="a", entryTs=100, profit_guard={}, trailingStopPx=105)
+    disk = dict(local, trailingStopPx=107, profit_guard=dict(
+        observed_s=200, requested_stop="107", stop_status="verified",
+    ))
+    for other in (dict(guard_account="b"), dict(entryTs=101), dict(entryPx=101)):
+        merge_watchdog_guard(local, dict(disk, **other))
+        assert not local["profit_guard"]
+    merge_watchdog_guard(local, disk)
+    assert local["trailingStopPx"] == 105
+    assert local["profit_guard"]["observed_s"] == 200

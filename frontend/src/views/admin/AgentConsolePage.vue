@@ -288,6 +288,24 @@ function enhanceCodeBlocks() {
   });
 }
 
+const markdownCache = new Map<string, { content: string; html: string }>();
+
+function renderMessageMarkdown(msg: AgentMessageItem): string {
+  const key = String(msg.id ?? '');
+  const content = String(msg.content || '');
+  const hit = key ? markdownCache.get(key) : undefined;
+  if (hit && hit.content === content) return hit.html;
+  const html = renderSafeMarkdown(content);
+  if (key) {
+    markdownCache.set(key, { content, html });
+    if (markdownCache.size > 400) {
+      const oldest = markdownCache.keys().next().value;
+      if (oldest !== undefined) markdownCache.delete(oldest);
+    }
+  }
+  return html;
+}
+
 let codeEnhanceTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleEnhanceCodeBlocks() {
   if (codeEnhanceTimer) clearTimeout(codeEnhanceTimer);
@@ -297,7 +315,9 @@ function scheduleEnhanceCodeBlocks() {
   }, 120);
 }
 
-watch(messages, scheduleEnhanceCodeBlocks, { deep: true });
+watch([() => messages.value.length, streaming], ([_len, isStreaming]) => {
+  if (!isStreaming) scheduleEnhanceCodeBlocks();
+});
 
 async function copyMessageContent(msg: AgentMessageItem) {
   try {
@@ -1394,7 +1414,7 @@ onBeforeUnmount(() => {
                 <div
                   v-if="msg.content && msg.role === 'assistant'"
                   class="ag-md"
-                  v-html="renderSafeMarkdown(msg.content)"
+                  v-html="renderMessageMarkdown(msg)"
                 />
                 <div v-else-if="msg.content" class="ag-msg-text">{{ msg.content }}</div>
               </template>

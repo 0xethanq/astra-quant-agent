@@ -1,6 +1,8 @@
 """仪表盘缓存持久化与 STALE 降级本地数据注入（路径与读取回调由调用方注入）。"""
 from __future__ import annotations
 
+from collections import deque
+import hashlib
 import json
 import logging
 import os
@@ -14,6 +16,7 @@ from astra_backend.dashboard_payload.market import _is_meaningful_dashboard_snap
 __all__ = ["load_persisted_dashboard_cache", "persist_dashboard_cache",
            "_inject_local_data_into_stale"]
 _logger = logging.getLogger(__name__)
+_LAST_PERSISTED_DIGEST: dict[str, str] = {}
 
 
 def load_persisted_dashboard_cache(cache_file: str | os.PathLike[str], ):
@@ -28,18 +31,23 @@ def load_persisted_dashboard_cache(cache_file: str | os.PathLike[str], ):
 def persist_dashboard_cache(cache_file: str | os.PathLike[str], data_dir: str | os.PathLike[str], data):
     if not _is_meaningful_dashboard_snapshot(data):
         return
+    raw_text = json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n"
+    cache_key = str(cache_file)
+    digest = hashlib.blake2b(raw_text.encode("utf-8"), digest_size=12).hexdigest()
+    if _LAST_PERSISTED_DIGEST.get(cache_key) == digest and os.path.exists(cache_file):
+        return
     cache_dir = os.path.dirname(cache_file) or data_dir
     os.makedirs(cache_dir, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(prefix=".dashboard-cache-", suffix=".json", dir=cache_dir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
+            handle.write(raw_text)
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temp_path, 0o600)
         os.replace(temp_path, cache_file)
         os.chmod(cache_file, 0o600)
+        _LAST_PERSISTED_DIGEST[cache_key] = digest
     finally:
         if os.path.exists(temp_path):
             os.unlink(temp_path)
@@ -111,12 +119,17 @@ def _inject_local_data_into_stale(load_factor_lib: Callable[..., Any], load_cros
     except Exception as exc:
         _logger.debug("Failed to load stale memory md: %s", exc)
 
-    # Log lines — local file
+    # Log lines — local file (bounded tail-read & redact just like live mode)
     if os.path.exists(log_file):
         try:
-            with open(log_file, "r", encoding="utf-8") as f:
-                lines = f.readlines()
-                stale["logs"] = [line.strip() for line in lines[-60:] if line.strip()]
+            from astra_backend.logging_setup import redact_sensitive_text
+            tail: deque[str] = deque(maxlen=60)
+            with open(log_file, "r", encoding="utf-8", errors="replace") as f:
+                for raw_line in f:
+                    stripped = raw_line.strip()
+                    if stripped:
+                        tail.append(redact_sensitive_text(stripped))
+            stale["logs"] = list(tail)
         except OSError as exc:
             _logger.debug("Failed to read stale log lines: %s", exc)
 

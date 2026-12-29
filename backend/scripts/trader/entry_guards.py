@@ -5,8 +5,11 @@ sensitive functions injected at call time from the facade.
 """
 from __future__ import annotations
 
+import logging
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+_logger = logging.getLogger(__name__)
 
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.execution.cooldowns import (
@@ -93,14 +96,16 @@ def is_in_whipsaw_reverse_cooldown(
     environment: str = "",
 ) -> Tuple[bool, int]:
     """判定同标的反向是否在止损后防打脸冷却期内。"""
+    if rev_minutes <= 0 or not inst_id or not cooldown_file:
+        return False, 0
     try:
-        if rev_minutes <= 0 or not inst_id or not cooldown_file:
-            return False, 0
         opp_side = "short" if is_long else "long"
         if _cd_check(inst_id, opp_side, cooldown_file, rev_minutes * 60, environment=environment or None):
             return True, rev_minutes
-    except Exception:
-        return False, 0
+    except Exception as exc:
+        _logger.warning("Whipsaw reverse cooldown check failed for %s; fail-closed: %s", inst_id, exc)
+        fallback_mins = int(rev_minutes)
+        return True, fallback_mins if fallback_mins > 0 else 1
     return False, 0
 
 
@@ -115,9 +120,9 @@ def is_direction_stop_streak_active(
     cluster_window_seconds: int = 900,
 ) -> Tuple[bool, int]:
     """Anti-squeeze guard: block opening new entries in a direction after >=3 distinct stop waves."""
+    if not cooldown_file:
+        return False, 0
     try:
-        if not cooldown_file:
-            return False, 0
         side = "long" if is_long else "short"
         return _dir_streak_cd_check(
             side,
@@ -128,8 +133,10 @@ def is_direction_stop_streak_active(
             cluster_window_seconds=cluster_window_seconds,
             environment=environment or None,
         )
-    except Exception:
-        return False, 0
+    except Exception as exc:
+        _logger.warning("Direction stop-streak cooldown check failed (is_long=%s); fail-closed: %s", is_long, exc)
+        fallback_mins = int(cooldown_seconds // 60)
+        return True, fallback_mins if fallback_mins > 0 else 1
 
 
 def extract_btc_beta(f: Optional[Dict[str, Any]]) -> float:

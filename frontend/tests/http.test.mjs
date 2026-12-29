@@ -193,6 +193,22 @@ await http('/api/lang', { headers: { 'Accept-Language': 'en-US' } });
 check('调用方显式 Accept-Language 可覆盖默认语言', langHeaders['Accept-Language'] === 'en-US');
 useI18n().setLocale('en-US');
 
+// ---------------- http() timeoutMs 透传控制与自定义超时 ----------------
+console.log('http() timeoutMs:');
+let capturedInit = null;
+stubFetch(async (_u, o) => {
+  capturedInit = o;
+  return new Response('{"ok":true}', { status: 200 });
+});
+await http('/api/custom-timeout', { method: 'POST', timeoutMs: 120000 });
+check('timeoutMs 不会泄漏进 fetch init', !('timeoutMs' in capturedInit));
+stubFetch((_u, o) => new Promise((_resolve, reject) => {
+  o.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+}));
+let timeoutErr = null;
+try { await http('/api/slow', { timeoutMs: 20 }); } catch (e) { timeoutErr = e; }
+check('自定义 timeoutMs 超时触发 HttpError(0)', timeoutErr instanceof HttpError && timeoutErr.status === 0);
+
 // ---------------- 导入面 ----------------
 console.log('导入面:');
 const mod = await import(pathToFileURL(path.resolve('src/api/http.ts')).href);

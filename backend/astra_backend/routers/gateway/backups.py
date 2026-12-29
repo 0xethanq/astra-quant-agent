@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -503,22 +504,27 @@ def _validate_restore_member_scope(member_name: str) -> None:
 
 @router.post("/api/v1/admin/backups/upload")
 async def upload_backup_archive(file: UploadFile = File(...), x_astra_admin_token: str | None = Header(default=None), x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
-    refresh_settings()
-    require_superadmin(x_astra_session)
-    if not file.filename or not (file.filename.endswith(".tar.gz") or file.filename.endswith(".tgz")):
-        raise HTTPException(status_code=400, detail="仅支持上传 .tar.gz 或 .tgz 格式备份包")
-    clean_name = Path(file.filename).name
-    if not clean_name or clean_name in {".", ".."} or ".." in clean_name:
-        raise HTTPException(status_code=400, detail="非法文件名")
-    target_dir = _get_root() / "backups" / "local"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    dest_path = target_dir / clean_name
-    if not dest_path.resolve().is_relative_to(target_dir.resolve()):
-        raise HTTPException(status_code=400, detail="非法文件上传路径")
-    fd, tmp_name = tempfile.mkstemp(prefix=".upload-", suffix=".tmp", dir=target_dir)
+    def _auth_and_prepare() -> tuple[str, Path, Path, str]:
+        refresh_settings()
+        require_superadmin(x_astra_session)
+        if not file.filename or not (file.filename.endswith(".tar.gz") or file.filename.endswith(".tgz")):
+            raise HTTPException(status_code=400, detail="仅支持上传 .tar.gz 或 .tgz 格式备份包")
+        c_name = Path(file.filename).name
+        if not c_name or c_name in {".", ".."} or ".." in c_name:
+            raise HTTPException(status_code=400, detail="非法文件名")
+        t_dir = _get_root() / "backups" / "local"
+        t_dir.mkdir(parents=True, exist_ok=True)
+        d_path = t_dir / c_name
+        if not d_path.resolve().is_relative_to(t_dir.resolve()):
+            raise HTTPException(status_code=400, detail="非法文件上传路径")
+        fd_local, tmp_local = tempfile.mkstemp(prefix=".upload-", suffix=".tmp", dir=t_dir)
+        os.close(fd_local)
+        return c_name, t_dir, d_path, tmp_local
+
+    clean_name, _target_dir, dest_path, tmp_name = await asyncio.to_thread(_auth_and_prepare)
     total_bytes = 0
     try:
-        with os.fdopen(fd, "wb") as handle:
+        with open(tmp_name, "wb") as handle:
             while True:
                 try:
                     chunk = await file.read(1024 * 1024)
@@ -529,22 +535,31 @@ async def upload_backup_archive(file: UploadFile = File(...), x_astra_admin_toke
                     total_bytes += len(chunk)
                     if total_bytes > _MAX_BACKUP_UPLOAD_BYTES:
                         raise HTTPException(status_code=413, detail="备份包体积超过 512 MiB 上限") from None
-                    handle.write(chunk)
+                    await asyncio.to_thread(handle.write, chunk)
                     break
                 if not chunk:
                     break
                 total_bytes += len(chunk)
                 if total_bytes > _MAX_BACKUP_UPLOAD_BYTES:
                     raise HTTPException(status_code=413, detail="备份包体积超过 512 MiB 上限")
-                handle.write(chunk)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, dest_path)
+                await asyncio.to_thread(handle.write, chunk)
+
+            def _sync_handle() -> None:
+                handle.flush()
+                os.fsync(handle.fileno())
+
+            await asyncio.to_thread(_sync_handle)
+
+        def _finalize() -> str:
+            os.replace(tmp_name, dest_path)
+            audit_record("backup.upload", "success", {"filename": clean_name, "bytes": total_bytes})
+            return str(dest_path.relative_to(_get_root()))
+
+        rel_path = await asyncio.to_thread(_finalize)
     except Exception:
-        Path(tmp_name).unlink(missing_ok=True)
+        await asyncio.to_thread(Path(tmp_name).unlink, True)
         raise
-    audit_record("backup.upload", "success", {"filename": clean_name, "bytes": total_bytes})
-    return {"uploaded": True, "filename": clean_name, "bytes": total_bytes, "path": str(dest_path.relative_to(_get_root()))}
+    return {"uploaded": True, "filename": clean_name, "bytes": total_bytes, "path": rel_path}
 
 
 @router.post("/api/v1/admin/backups/restore")

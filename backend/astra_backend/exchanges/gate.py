@@ -346,14 +346,16 @@ class GateAdapter(_GateTradingMixin, BaseExchangeAdapter):
                 max_lev = float(raw["lever"].get("max", 0) or 0.0)
             except (TypeError, ValueError):
                 max_lev = 0.0
+        min_sz = float(raw.get("order_size_min") or 1)
+        step_sz = float(raw.get("order_size_step") or min_sz or 1)
         return InstrumentSpec(
             venue="gate",
             inst_id=inst_id,
             base=self.canonical(inst_id),
             tick_size=tick,
-            step_size=mult,
+            step_size=step_sz,
             ct_val=mult,
-            min_size=float(raw.get("order_size_min") or 1),
+            min_size=min_sz,
             max_leverage=max_lev,
             status="trading" if raw.get("in_delisting") is not True else "delisting",
             raw=raw,

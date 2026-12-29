@@ -29,6 +29,7 @@ _EXIT_CAUSE_LABELS = (
     ("时间止损", "time_stop"),
     ("锁利", "ratchet_lock"),
     ("停滞减险", "risk_cut"),
+    ("逆势减险", "risk_cut"),
     ("阶梯减险", "risk_cut"),
     ("4H吊灯", "chandelier_trail"),
     ("吊灯追踪", "chandelier_trail"),

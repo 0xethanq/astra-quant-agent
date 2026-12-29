@@ -110,6 +110,17 @@ class StopProvenanceTest(unittest.TestCase):
         self.assertEqual((kept["stageDesc"], kept["strategyTag"]), ("已减半", "自定义"),
                          "已有值不得被默认值覆盖")
 
+    def test_net_position_shows_confirmed_adverse_stop_after_side_resolution(self):
+        from astra_backend.dashboard_payload.position_view import collect_position_rows
+
+        trackers = {"BTC-USDT-SWAP_short": {"stage_desc": "逆势减险", "trailingStopPx": 107}}
+        positions = []
+        collect_position_rows([_pos(posSide="net", pos="-2")], positions, trackers,
+                              load_instruments=lambda: [])
+        factors.enrich_position_risk_fields("unused.json", positions, trackers)
+        self.assertEqual(positions[0]["stageDesc"], "逆势减险")
+        self.assertEqual(positions[0]["displayStop"], 107)
+
     def test_stale_verification_is_relabelled_when_a_timestamp_exists(self):
         """★ 旧的「未知/过期」核验状态 + 有核验时间 ⇒ 改标 `verification_stale`（可解释的旧）。"""
         row = self._run(_pos(protectionStatus="unknown_stale"),

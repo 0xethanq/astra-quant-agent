@@ -98,7 +98,7 @@ def get_agent_pending_count(
         }
         visible_running = [sid for sid in active_map if sid in owned_ids]
         return {
-            "pending_proposals": _STORE.total_pending_proposals(),
+            "pending_proposals": _STORE.total_pending_proposals(actor=caller),
             "running_sessions": len(visible_running),
             "running_session_ids": visible_running,
         }
@@ -203,16 +203,21 @@ async def delete_agent_session(
     accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
-    refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
-    _validate_session_id(session_id, locale=loc)
-    existing = _STORE.get_session(session_id)
-    if not existing:
-        raise http_error(404, "agent.session_not_found", locale=loc)
-    _assert_session_access(existing, actor)
+
+    def _prepare():
+        refresh_settings()
+        actor = require_admin_header(x_astra_admin_token, x_astra_session)
+        _validate_session_id(session_id, locale=loc)
+        existing = _STORE.get_session(session_id)
+        if not existing:
+            raise http_error(404, "agent.session_not_found", locale=loc)
+        _assert_session_access(existing, actor)
+
+    await asyncio.to_thread(_prepare)
     await get_run_manager().cancel_run(session_id)
     try:
-        if not _STORE.delete_session(session_id):
+        deleted = await asyncio.to_thread(_STORE.delete_session, session_id)
+        if not deleted:
             raise http_error(404, "agent.session_not_found", locale=loc)
     except AppliedProposalConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -337,13 +342,17 @@ async def stop_agent_session_run(
     accept_language: str | None = Header(default=None),
 ) -> dict[str, Any]:
     loc = request_locale(accept_language=accept_language)
-    refresh_settings()
-    actor = require_admin_header(x_astra_admin_token, x_astra_session)
-    _validate_session_id(session_id, locale=loc)
-    existing = _STORE.get_session(session_id)
-    if not existing:
-        raise http_error(404, "agent.session_not_found", locale=loc)
-    _assert_session_access(existing, actor)
+
+    def _prepare():
+        refresh_settings()
+        actor = require_admin_header(x_astra_admin_token, x_astra_session)
+        _validate_session_id(session_id, locale=loc)
+        existing = _STORE.get_session(session_id)
+        if not existing:
+            raise http_error(404, "agent.session_not_found", locale=loc)
+        _assert_session_access(existing, actor)
+
+    await asyncio.to_thread(_prepare)
     stopped = await get_run_manager().cancel_run(session_id)
     return {"ok": True, "stopped": bool(stopped), "run": stopped}
 

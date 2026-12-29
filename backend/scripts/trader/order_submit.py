@@ -375,7 +375,8 @@ def submit_protected_limit_order(
     if trial_account:
         from astra_backend.execution.demo_trial import capped_size
 
-        final_size = capped_size(ctx, min(size, gate_or_err["size"]), entry_px, effective_sl)
+        trial_px = entry_px if entry_px is not None else effective_px
+        final_size = capped_size(ctx, min(size, gate_or_err["size"]), trial_px, effective_sl)
         if (final_size <= 0 or target_venue != env.venue or not exec_tick_used
                 or current_environment().identity != trial_account):
             release_signal_reservation(reservation, "trial_execution_guard")

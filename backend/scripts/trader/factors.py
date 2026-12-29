@@ -388,10 +388,17 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
             with open(news_sentiment_file, "r", encoding="utf-8") as f_news:
                 n_data = json.load(f_news)
                 coins_s = n_data.get("coins_sentiment", {})
-                if name in coins_s:
-                    f["sentiment_score"] = float(coins_s[name].get("sentiment_factor_score", 0.0) or 0.0)
-                # 仅在标的命中舆情数据且读取成功时置 sentiment_available=True（区分 0 分中性与缺失）
-                f["sentiment_available"] = bool(name in coins_s)
+                if name in coins_s and isinstance(coins_s[name], dict):
+                    coin_s = coins_s[name]
+                    ratio_status = str(coin_s.get("ratio_status") or "").strip().lower()
+                    if ratio_status == "missing":
+                        f["sentiment_available"] = False
+                    else:
+                        f["sentiment_score"] = float(coin_s.get("sentiment_factor_score", 0.0) or 0.0)
+                        f["sentiment_available"] = True
+                else:
+                    # 仅在标的命中有效舆情数据且非 missing 时置 sentiment_available=True（区分 0 分中性与缺失）
+                    f["sentiment_available"] = False
         except Exception as _sent_err:
             f["sentiment_available"] = False
             warnings.warn(

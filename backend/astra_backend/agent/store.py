@@ -30,8 +30,11 @@ _MESSAGE_COLS = (
     "usage_json, cards_json, followups_json, model_meta_json, created_at"
 )
 _SELECT_MESSAGE_BY_ID = f"SELECT {_MESSAGE_COLS} FROM agent_messages WHERE id = ?"
-_LIST_MESSAGES_SQL = (
+_LIST_MESSAGES_ASC_SQL = (
     f"SELECT {_MESSAGE_COLS} FROM agent_messages WHERE session_id = ? ORDER BY id ASC LIMIT ?"
+)
+_LIST_MESSAGES_DESC_SQL = (
+    f"SELECT {_MESSAGE_COLS} FROM agent_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?"
 )
 
 _PROPOSAL_COLS = (
@@ -305,7 +308,7 @@ class AgentStore:
                 "VALUES (?,?,?,?,0,'',0,?,?)",
                 (new_sid, base_title, actor or str(src["actor"]), str(src["model_id"]), now, now),
             )
-            msg_rows = conn.execute(_LIST_MESSAGES_SQL, (session_id, 500)).fetchall()
+            msg_rows = conn.execute(_LIST_MESSAGES_ASC_SQL, (session_id, 500)).fetchall()
             for r in msg_rows:
                 if upto_message_id is not None and int(r["id"]) >= int(upto_message_id):
                     break
@@ -360,8 +363,8 @@ class AgentStore:
     def list_messages(self, session_id: str, limit: int = 200) -> List[Dict[str, Any]]:
         lim = max(1, min(int(limit), 500))
         with self.connect() as conn:
-            rows = conn.execute(_LIST_MESSAGES_SQL, (session_id, lim)).fetchall()
-        return [self._row_to_message(r) for r in rows]
+            rows = conn.execute(_LIST_MESSAGES_DESC_SQL, (session_id, lim)).fetchall()
+        return [self._row_to_message(r) for r in reversed(rows)]
 
     def truncate_messages_from(self, session_id: str, from_message_id: int) -> Dict[str, Any]:
         """Truncate messages with id >= from_message_id unless protected by applied proposals."""
@@ -481,9 +484,14 @@ class AgentStore:
             row = conn.execute(_SELECT_PROPOSAL_BY_ID, (proposal_id,)).fetchone()
         return self._row_to_proposal(row) if row else None
 
-    def list_proposals(self, session_id: str) -> List[Dict[str, Any]]:
+    def list_proposals(self, session_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+        lim = max(1, min(int(limit), 500))
         with self.connect() as conn:
-            rows = conn.execute(_LIST_PROPOSALS_SQL, (session_id,)).fetchall()
+            rows = conn.execute(
+                f"SELECT {_PROPOSAL_COLS}, rowid AS _rid FROM agent_proposals "
+                "WHERE session_id = ? ORDER BY rowid DESC LIMIT ?",
+                (session_id, lim),
+            ).fetchall()
         rows_sorted = sorted(
             rows,
             key=lambda r: (
@@ -493,9 +501,18 @@ class AgentStore:
         )
         return [self._row_to_proposal(r) for r in rows_sorted]
 
-    def total_pending_proposals(self) -> int:
+    def total_pending_proposals(self, actor: Optional[str] = None) -> int:
         with self.connect() as conn:
-            row = conn.execute("SELECT COUNT(1) AS cnt FROM agent_proposals WHERE status = 'pending'").fetchone()
+            if actor is not None:
+                caller = str(actor or "").strip()
+                row = conn.execute(
+                    "SELECT COUNT(1) AS cnt FROM agent_proposals p "
+                    "JOIN agent_sessions s ON s.id = p.session_id "
+                    "WHERE p.status = 'pending' AND (COALESCE(TRIM(s.actor), '') = '' OR TRIM(s.actor) = ?)",
+                    (caller,),
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT COUNT(1) AS cnt FROM agent_proposals WHERE status = 'pending'").fetchone()
         return int(row["cnt"]) if row else 0
 
     def claim_proposal(

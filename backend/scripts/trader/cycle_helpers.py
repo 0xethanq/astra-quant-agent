@@ -13,6 +13,7 @@ import time
 from typing import Any, Callable, Dict, Optional
 
 from astra_backend.config import env_str
+from astra_backend.execution.profit_guard import merge_watchdog_guard
 from astra_backend.logging_setup import get_stdout_logger
 from scripts.trader.trigger_scanner import scan_factor_triggers
 
@@ -310,6 +311,7 @@ def merge_disk_tracker_protection_state(trackers: Dict[str, Any], load_trackers_
         if isinstance(disk_tr, dict):
             for tk, tv in disk_tr.items():
                 if isinstance(tv, dict) and tk in trackers and isinstance(trackers[tk], dict):
+                    merge_watchdog_guard(trackers[tk], tv)
                     for mk in ("leg_algo_ids", "leg_stale_ids", "cloudProtection", "_renew_cancel_pending"):
                         if mk in tv:
                             trackers[tk][mk] = tv[mk]

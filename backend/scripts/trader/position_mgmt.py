@@ -161,6 +161,9 @@ def _sync_tracker_exit_policy(tracker: dict, payload_exit_policy: str) -> bool:
         if "dual_engine_setup" in tracker:
             tracker.pop("dual_engine_setup", None)
             changed = True
+        if cur_policy != "managed" and "profit_guard" not in tracker and not tracker.get("scenario_exit"):
+            tracker["profit_guard"] = {}
+            changed = True
         if "吊灯" in str(tracker.get("stage_desc") or ""):
             tracker["stage_desc"] = "持有监控中"
             changed = True

@@ -12,7 +12,7 @@ _logger = logging.getLogger(__name__)
 
 
 REENTRY_EVIDENCE_SECONDS = 2 * 60 * 60
-_REENTRY_STOP_REASONS = ("硬止损", "4H吊灯止损", "云端止损冷却", "入场结构失效")
+_REENTRY_STOP_REASONS = ("硬止损", "4H吊灯止损", "云端止损冷却", "入场结构失效", "逆势减险")
 
 
 def recent_reentry_stops(cooldown_file, *, environment, account, now_ms):

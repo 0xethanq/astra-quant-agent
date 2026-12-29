@@ -29,28 +29,35 @@ export function normalizeDetail(data: any, status: number, t?: (key: string) => 
   return `HTTP ${status}`;
 }
 
-export async function http<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+export interface HttpRequestOptions extends RequestInit {
+  /** Override the default 30s abort timeout (ms) for long-running admin operations. */
+  timeoutMs?: number;
+}
+
+export async function http<T = any>(path: string, options: HttpRequestOptions = {}): Promise<T> {
   const auth = useAuthStore();
   let resp: Response;
+  const { timeoutMs, ...fetchOptions } = options;
+  const effectiveTimeout = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 30000;
   const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ac ? setTimeout(() => ac.abort(), 30000) : null;
+  const timer = ac ? setTimeout(() => ac.abort(), effectiveTimeout) : null;
   const signal =
-    options.signal && ac && typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).any === 'function'
-      ? (AbortSignal as any).any([options.signal, ac.signal])
-      : (options.signal ?? ac?.signal);
+    fetchOptions.signal && ac && typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).any === 'function'
+      ? (AbortSignal as any).any([fetchOptions.signal, ac.signal])
+      : (fetchOptions.signal ?? ac?.signal);
   try {
     resp = await fetch(path, {
-      ...options,
+      ...fetchOptions,
       signal,
       headers: {
         'Content-Type': 'application/json',
         'Accept-Language': useI18n().currentLocale.value,
         ...(auth.token ? { 'X-Astra-Session': auth.token } : {}),
-        ...(options.headers || {}),
+        ...(fetchOptions.headers || {}),
       },
     });
   } catch (e: any) {
-    if (options.signal?.aborted) throw e;
+    if (fetchOptions.signal?.aborted) throw e;
     throw new HttpError(useI18n().t('common.networkRetry'), 0);
   } finally {
     if (timer) clearTimeout(timer);

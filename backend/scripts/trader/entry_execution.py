@@ -175,6 +175,7 @@ def _is_macro_leader_counter_trend(
 
 def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, int]:
     """判定同标的反向是否在止损后防打脸冷却期内（防硬止损/云端止损后立刻反手遭双杀）。"""
+    rev_min = 0
     try:
         from scripts.trader.cycle_orchestrator import resolve_trader_facade
         from scripts.risk_constants import trading_parameter
@@ -188,8 +189,9 @@ def _is_in_whipsaw_reverse_cooldown(inst_id: str, is_long: bool) -> Tuple[bool, 
         return is_in_whipsaw_reverse_cooldown(
             inst_id, is_long, rev_minutes=rev_min, cooldown_file=cd_file, environment=env_mode,
         )
-    except Exception:
-        return False, 0
+    except Exception as exc:
+        _logger.warning("Whipsaw reverse cooldown wrapper failed for %s; fail-closed: %s", inst_id, exc)
+        return True, max(1, rev_min or 60)
 
 
 def _is_direction_in_streak_cooldown(is_long: bool) -> Tuple[bool, int]:
@@ -205,8 +207,9 @@ def _is_direction_in_streak_cooldown(is_long: bool) -> Tuple[bool, int]:
         return is_direction_stop_streak_active(
             is_long, cooldown_file=cd_file, environment=env_mode,
         )
-    except Exception:
-        return False, 0
+    except Exception as exc:
+        _logger.warning("Direction stop-streak cooldown wrapper failed (is_long=%s); fail-closed: %s", is_long, exc)
+        return True, 120
 
 
 def _extract_btc_beta(f: Optional[Dict[str, Any]]) -> float:

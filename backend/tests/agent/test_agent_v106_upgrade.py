@@ -266,6 +266,8 @@ class AgentV106AsyncAndApiTests(unittest.IsolatedAsyncioTestCase):
                         await gen.aclose()
 
             # aclose triggers GeneratorExit rather than CancelledError; verify explicit cancel via Task
+            got_delta = asyncio.Event()
+
             async def _consume():
                 async for _ev in agent_engine.run_agent_chat(
                     store=st,
@@ -274,13 +276,14 @@ class AgentV106AsyncAndApiTests(unittest.IsolatedAsyncioTestCase):
                     actor="root",
                     is_superadmin=True,
                 ):
-                    pass
+                    if _ev.get("type") == "text_delta":
+                        got_delta.set()
 
             with patch.object(agent_engine, "resolve_agent_llm_runtime", return_value={"model": "m", "api_format": "openai_chat"}):
                 with patch.object(agent_engine, "resolve_fallback_llm_runtime", return_value=None):
                     with patch.object(agent_engine, "stream_llm_turn", side_effect=_fake_stream):
                         task = asyncio.create_task(_consume())
-                        await asyncio.sleep(0.05)
+                        await asyncio.wait_for(got_delta.wait(), timeout=5.0)
                         task.cancel()
                         with self.assertRaises(asyncio.CancelledError):
                             await task

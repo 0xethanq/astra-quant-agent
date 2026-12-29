@@ -174,11 +174,13 @@ def pending_algo_orders(
         return []
 
     pos_by_key: dict[tuple[str, str], float] = {}
+    positions_err: Exception | None = None
     try:
         for p in gr.positions(inst_id=target, env=selected):
             pos_by_key[(str(p.get("instId") or ""), str(p.get("posSide") or "").lower())] = safe_float(p.get("pos"), 0.0)
     except Exception as exc:
-        gr.logger.debug("Gate positions lookup skipped in pending algo grouping: %s", exc)
+        positions_err = exc
+        gr.logger.warning("Gate positions lookup failed in pending algo grouping: %s", exc)
 
     buckets: dict[tuple[str, str, float, str], dict[str, list[dict[str, Any]]]] = {}
     for row in raw_rows:
@@ -193,6 +195,10 @@ def pending_algo_orders(
         reducing = any(str(initial.get(k)).lower() in {"1", "true"} for k in ("close", "reduce_only"))
         if kind not in {"tp", "sl"} or not (owned or auto_close or native_close or reducing):
             continue
+        if abs(safe_float(initial.get("size"), 0.0)) <= 0 and positions_err is not None:
+            raise RuntimeError(
+                f"Gate positions lookup failed while resolving full-position algo order coverage: {positions_err}"
+            ) from positions_err
         oid = str(row.get("id_string") or row.get("id") or "")
         trig_px = str(trigger.get("price") or "")
         c_sec = safe_float(row.get("create_time"), 0.0)
