@@ -13,6 +13,7 @@ const props = defineProps<{
   kind: PackageKind;
   targetId: string;
   defaultName?: string;
+  replayId?: string;
 }>();
 
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -31,6 +32,7 @@ const venues = ref<VenueName[]>(['okx', 'gate', 'binance']);
 const includePrompt = ref(true);
 const includeCouncil = ref(false);
 const includeRisk = ref(false);
+const includeReplay = ref(false);
 const generating = ref(false);
 const generatedJson = ref('');
 const generatedFilename = ref('strategy.astra');
@@ -54,6 +56,7 @@ watch(
       includePrompt.value = true;
       includeCouncil.value = false;
       includeRisk.value = false;
+      includeReplay.value = false;
       generatedJson.value = '';
     }
   },
@@ -83,6 +86,7 @@ async function generateExport() {
         target_id: props.targetId,
         include_prompt: includePrompt.value,
         include_council: includeCouncil.value,
+        replay_job_id: includeReplay.value ? props.replayId : undefined,
         include_advisory_risk: includeRisk.value,
         venues: venues.value,
         version: version.value.trim() || '1.0.0',
@@ -196,6 +200,10 @@ async function copyJson() {
         <label class="hub-check">
           <input v-model="includeCouncil" type="checkbox" />
           <span>{{ t('admin.strategy.hubExportIncludeCouncil') }}</span>
+        </label>
+        <label v-if="replayId" class="hub-check">
+          <input v-model="includeReplay" type="checkbox" />
+          <span>{{ t('admin.strategy.suiteEvidence') }}</span>
         </label>
         <label class="hub-check">
           <input v-model="includeRisk" type="checkbox" />

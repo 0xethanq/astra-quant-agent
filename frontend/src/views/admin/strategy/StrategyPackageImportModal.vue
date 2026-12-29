@@ -35,6 +35,7 @@ const applyAdvisoryRisk = ref(false);
 const localizeSymbols = ref(true);
 const importEmbeddedPrompt = ref(true);
 const importEmbeddedCouncil = ref(false);
+const reuseExisting = ref(true);
 const inspecting = ref(false);
 const importing = ref(false);
 const parseError = ref('');
@@ -95,6 +96,10 @@ const canImport = computed(
   () => Boolean(props.isSuperadmin && report.value?.ok && !inspecting.value && !importing.value),
 );
 
+watch(() => report.value?.canonical_sha256, () => {
+  reuseExisting.value = true;
+});
+
 watch(
   [() => props.open, () => props.initialJson],
   ([isOpen, jsonText]) => {
@@ -152,13 +157,17 @@ async function onFileSelected(event: Event) {
   }
 }
 
-function currentOptions() {
+function currentOptions(forImport = false) {
   return {
     name_override: nameOverride.value.trim(),
     apply_advisory_risk: applyAdvisoryRisk.value,
     localize_symbols: localizeSymbols.value,
     import_embedded_prompt: importEmbeddedPrompt.value,
     import_embedded_council: importEmbeddedCouncil.value,
+    ...(forImport ? {
+      reuse_existing: Boolean(report.value?.duplicate_match?.version_id && reuseExisting.value),
+      expected_canonical_sha256: report.value?.canonical_sha256 || undefined,
+    } : {}),
   };
 }
 
@@ -231,11 +240,11 @@ async function confirmImport() {
       method: 'POST',
       body: JSON.stringify({
         package: parsed.data,
-        options: currentOptions(),
+        options: currentOptions(true),
         origin: origin.value,
       }),
-    }) as { kind: string; imported_id: string };
-    toast.ok(t('admin.strategy.hubImportSuccessToast'));
+    }) as { kind: string; imported_id: string; reused_existing?: boolean };
+    toast.ok(t(res.reused_existing ? 'admin.strategy.hubImportReusedToast' : 'admin.strategy.hubImportSuccessToast'));
     emit('imported', res);
     emit('close');
   } catch (err) {
@@ -380,6 +389,18 @@ async function confirmImport() {
           </ul>
         </div>
 
+        <div v-if="report.duplicate_match?.version_id" role="status" class="hub-alert is-warn">
+          <strong>{{ t('admin.strategy.hubDuplicateDetectedTitle') }}</strong>
+          <div class="mono">
+            {{ report.duplicate_match.name || report.duplicate_match.version_id }}
+            ({{ String(report.duplicate_match.version_id || '').slice(0, 12) }})
+          </div>
+          <label class="hub-check hub-check-gap">
+            <input v-model="reuseExisting" type="checkbox" />
+            <span>{{ t('admin.strategy.hubDuplicateReuseOpt') }}</span>
+          </label>
+        </div>
+
         <div v-if="report.warnings.length" role="status" class="hub-alert is-warn">
           <strong>{{ t('admin.strategy.hubImportWarningsTitle') }}</strong>
           <ul class="hub-list">
@@ -423,7 +444,7 @@ async function confirmImport() {
             <input v-model="localizeSymbols" @change="inspect" type="checkbox" />
             <span>{{ t('admin.strategy.hubImportOptLocalize') }}</span>
           </label>
-          <label v-if="report.kind === 'strategy' && report.summary?.has_embedded_prompt" class="hub-check">
+          <label v-if="report.kind === 'strategy' && (report.summary?.has_embedded_prompt || report.summary?.has_custom_instruction)" class="hub-check">
             <input v-model="importEmbeddedPrompt" @change="inspect" type="checkbox" />
             <span>{{ t('admin.strategy.hubImportOptPrompt') }}</span>
           </label>
@@ -537,5 +558,8 @@ async function confirmImport() {
   align-items: center;
   gap: var(--sp-2);
   font-size: var(--text-xs);
+}
+.hub-check-gap {
+  margin-top: var(--sp-2);
 }
 </style>

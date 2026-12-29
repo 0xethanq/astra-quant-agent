@@ -227,6 +227,8 @@ WRITE_TOOL_SCHEMAS.extend([
             "required": ["version_id"],
             "properties": {
                 "version_id": {"type": "string", "description": "目标策略版本 ID"},
+                "lab_job_id": {"type": "string", "description": "可选的 AI 归因实验任务 ID（32 位十六进制）"},
+                "job_id": {"type": "string", "description": "可选：关联的回测任务 ID（32 位十六进制），将绑定到统一上线评审证据"},
                 "reason": {"type": "string", "description": "发布说明"},
                 "evidence": {"type": "string", "description": "回测/Shadow 对比依据"},
             },

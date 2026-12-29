@@ -207,6 +207,7 @@ def effective_playbook_policy(
     """Resolve effective per-playbook execution mode and risk multiplier for runtime/replay."""
     reg = load_playbook_registry(root=root)["playbooks"]
     ver = version or {}
+    suite = ver.get("suite") or {}
     ver_overrides = ver.get("playbook_overrides") if isinstance(ver.get("playbook_overrides"), Mapping) else {}
     allow_exp = bool(ver.get("allow_experimental_playbooks"))
     inc_range = bool(ver.get("include_range_repricing"))
@@ -232,9 +233,12 @@ def effective_playbook_policy(
     for pb, info in reg.items():
         global_state = str(info["state"]).upper()
         state = global_state
-        weight = float(info["weight"])
+        weight = float((suite.get("weights") or {}).get(pb, info["weight"]))
+        frozen = (suite.get("states") or {}).get(pb)
+        if frozen and _state_rank[frozen.upper()] < _state_rank[state]:
+            state = frozen.upper()
         if dyn_enabled and pb in dyn_map:
-            weight = round(max(0.5, min(1.5, weight * dyn_map[pb])), 4)
+            weight = round(max(0 if suite else 0.5, min(1.5, weight * dyn_map[pb])), 4)
         if pb in ("shock_confirm_fade", "shock_continuation") and allow_exp and state == "SHADOW_ONLY":
             state = "CANARY"
         if pb == "wide_range_repricing" and inc_range and state == "SHADOW_ONLY":
@@ -264,6 +268,10 @@ def effective_playbook_policy(
                     weight = max(0.0, min(1.5, float(raw_vo["weight"])))
                 except (TypeError, ValueError) as exc:
                     _logger.debug("Ignored %s in %s: %s", type(exc).__name__, __name__, exc)
+        if suite and _state_rank[state] > _state_rank[global_state] and global_state in {"CANARY", "DISABLED", "DEMOTED"}:
+            state = global_state
+        if suite and (not weight or not info["weight"]):
+            state = "DISABLED"
         base_mult = _STATE_RISK_MULT.get(state, 0.0)
         eff_mult = round(base_mult * max(0.0, weight), 4) if base_mult > 0 else 0.0
         policy[pb] = {
@@ -272,6 +280,7 @@ def effective_playbook_policy(
             "shadow_only": state == "SHADOW_ONLY",
             "disabled": state in {"DEMOTED", "DISABLED"},
             "risk_multiplier": eff_mult,
+            **({"suite": suite} if suite else {}),
             "dynamic_weight_applied": bool(dyn_enabled and pb in dyn_map),
             "timeframe": info["timeframe"],
             "label": info["label"],

@@ -25,6 +25,72 @@ _VERSION_RISK_FIELD_MAP: tuple[tuple[str, str, type], ...] = (
 )
 
 
+# Risk keys where a LOWER numeric value is strictly MORE conservative
+_UPPER_BOUND_RISK_KEYS: frozenset[str] = frozenset({
+    "ASTRA_MAX_LEVERAGE",
+    "ASTRA_MAX_SCALE_IN_COUNT",
+    "ASTRA_MIN_LEVERAGE",
+    "ASTRA_RISK_PER_TRADE_RATIO",
+    "ASTRA_MAX_RISK_PER_TRADE_USDT",
+    "ASTRA_MAX_MARGIN_EQUITY_RATIO",
+    "ASTRA_SINGLE_ASSET_EQUITY_RATIO",
+    "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT",
+    "ASTRA_MAX_TOTAL_EXPOSURE_USDT",
+    "ASTRA_DAILY_LOSS_EQUITY_RATIO",
+    "ASTRA_MAX_DAILY_LOSS_USDT",
+    "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R",
+    "ASTRA_MAX_CORRELATED_RISK_R",
+    "ASTRA_MAX_INITIAL_ENTRY_RISK_R",
+    "ASTRA_MAX_CONCURRENT_POSITIONS",
+    "ASTRA_MAX_SAME_DIRECTION_POSITIONS",
+    "ASTRA_PORTFOLIO_RISK_BUDGET_USDT",
+})
+
+# Risk keys where a HIGHER numeric value is strictly MORE conservative
+_LOWER_BOUND_RISK_KEYS: frozenset[str] = frozenset({
+    "ASTRA_MIN_RISK_REWARD",
+    "ASTRA_MIN_ENTRY_CONFIDENCE",
+    "ASTRA_MID_CONF_THRESHOLD",
+    "ASTRA_HIGH_CONF_THRESHOLD",
+    "ASTRA_COUNTER_4H_MIN_CONFIDENCE",
+    "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE",
+    "ASTRA_STOP_COOLDOWN_MINUTES",
+})
+
+
+_ZERO_UNLIMITED = {
+    "ASTRA_MAX_CONCURRENT_POSITIONS", "ASTRA_MAX_RISK_PER_TRADE_USDT",
+    "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT", "ASTRA_MAX_TOTAL_EXPOSURE_USDT",
+    "ASTRA_MAX_DAILY_LOSS_USDT", "ASTRA_PORTFOLIO_RISK_BUDGET_USDT",
+}
+
+
+def capped_value(key, value, limit):
+    if key in _LOWER_BOUND_RISK_KEYS:
+        return max(value, limit)
+    if key in _ZERO_UNLIMITED and (not value or not limit):
+        return value or limit
+    return min(value, limit) if key in _UPPER_BOUND_RISK_KEYS else value
+
+
+def tighten_confidence_tiers(values: dict) -> None:
+    """A stricter entry floor must never promote an entry to a higher sizing tier."""
+    if not values.get("ASTRA_CONFIDENCE_TIER_SIZING_ENABLED"):
+        return
+    previous = "ASTRA_MIN_ENTRY_CONFIDENCE"
+    for key in ("ASTRA_MID_CONF_THRESHOLD", "ASTRA_HIGH_CONF_THRESHOLD"):
+        if key in values and previous in values and values[key] <= values[previous]:
+            values[key] = values[previous] + 1
+        previous = key
+
+
+def resolved_suite_version(version: dict, account: str) -> dict:
+    if not version.get("suite"):
+        return version
+    effective = effective_risk_for_account(account, version)
+    return {**version, "risk_snapshot": effective, "risk_overrides": effective}
+
+
 def _wb():
     import astra_backend.strategy_workbench as wb
     return wb
@@ -87,6 +153,22 @@ def effective_risk_for_account(account: str, version: dict | None = None) -> dic
     baseline = dict(risk_config.current_values())
     ver = version if version is not None else wb.active_strategy(account)
     stored = (ver or {}).get("risk_overrides") or {}
+    if ver and ver.get("suite"):
+        proposed = {**(ver.get("risk_snapshot") or {}), **stored}
+        limits = wb.get_account_risk_overrides(account)
+        effective = {}
+        for key, local in baseline.items():
+            value = capped_value(key, proposed.get(key, local), local)
+            if key in limits:
+                value = (capped_value(key, value, limits[key])
+                         if key in _UPPER_BOUND_RISK_KEYS or key in _LOWER_BOUND_RISK_KEYS else limits[key])
+            effective[key] = value
+        effective["ASTRA_MIN_LEVERAGE"] = min(effective["ASTRA_MIN_LEVERAGE"], effective["ASTRA_MAX_LEVERAGE"])
+        if effective["ASTRA_MAX_CONCURRENT_POSITIONS"]:
+            effective["ASTRA_MAX_SAME_DIRECTION_POSITIONS"] = min(
+                effective["ASTRA_MAX_SAME_DIRECTION_POSITIONS"], effective["ASTRA_MAX_CONCURRENT_POSITIONS"])
+        tighten_confidence_tiers(effective)
+        return _coerce_risk_overrides(effective)
     for overrides in (stored, wb.get_account_risk_overrides(account)):
         if isinstance(overrides, dict):
             baseline.update({key: value for key, value in overrides.items() if key in baseline})
@@ -237,6 +319,10 @@ def resolve_version_risk_dict(
 
     out = dict(base_risk)
     overrides = (version or {}).get("risk_overrides")
+    if version and version.get("suite"):
+        overrides = {**(version.get("risk_snapshot") or {}), **(overrides or {})}
+        if overrides.get("ASTRA_LIMIT_ORDER_TTL_MINUTES"):
+            out["suite_ttl_minutes"] = overrides["ASTRA_LIMIT_ORDER_TTL_MINUTES"]
     if not isinstance(overrides, Mapping) or not overrides:
         return out, None
 
@@ -273,6 +359,16 @@ def resolve_version_risk_dict(
             ratio_override = float(raw_ratio)
         except (TypeError, ValueError):
             ratio_override = None
+    if version and version.get("suite"):
+        # Explicit replay/cycle ceilings may tighten a frozen version, never loosen them.
+        for key, short, _ in _VERSION_RISK_FIELD_MAP:
+            if short in base_risk and base_risk[short] is not None:
+                out[short] = capped_value(key, out[short], base_risk[short])
+        for key in ("max_positions", "max_direction"):
+            if base_risk.get(key) and out.get(key):
+                out[key] = min(out[key], base_risk[key])
+        if ratio_override is not None and base_risk.get("risk_ratio"):
+            ratio_override = min(ratio_override, base_risk["risk_ratio"])
     return out, ratio_override
 
 
@@ -285,7 +381,9 @@ def applied_strategy_risk(account: str, version: dict | None = None):
     wb = _wb()
     ver = version if version is not None else wb.active_strategy(account)
     overrides: dict[str, Any] = {}
-    for src in ((ver or {}).get("risk_overrides"), wb.get_account_risk_overrides(account)):
+    sources = ((effective_risk_for_account(account, ver),) if ver and ver.get("suite")
+               else ((ver or {}).get("risk_overrides"), wb.get_account_risk_overrides(account)))
+    for src in sources:
         if isinstance(src, dict):
             for key, val in src.items():
                 if key in rc.DEFAULTS and val is not None:

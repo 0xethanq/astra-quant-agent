@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timezone
+from decimal import Decimal
 import hashlib
 import json
 import logging
@@ -11,13 +12,14 @@ from typing import Any, Callable, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from astra_backend.exchanges.base import canonical_base
+from astra_backend.llm.capabilities import estimate_spend_usd_decimal
 from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse
 
 _logger = logging.getLogger(__name__)
 
 BAR_MS = 15 * 60_000
 FOUR_HOURS_MS = 16 * BAR_MS
-CACHE_KEY_VERSION = 2
+CACHE_KEY_VERSION = 4
 
 _SPEC_OVERRIDE_KEYS = (
     "ctVal", "ct_val", "lotSz", "stepSz", "step_size",
@@ -36,6 +38,11 @@ class ReplayRequest(BaseModel):
     risk_ratio: float = Field(default=0.015, gt=0, le=0.1)
     max_total_tokens: int = Field(default=500_000, ge=1_000, le=50_000_000)
     max_cost_usd: float = Field(default=5.0, gt=0.0, le=500.0)
+    max_llm_calls: int = Field(default=200, ge=1, le=2_000)
+    cache_policy: Literal["reuse", "bypass_read", "no_write"] = "reuse"
+    anonymization_mode: Literal["off", "masked_price_normalized", "paired_audit"] = "off"
+    repeat_trials: int = Field(default=1, ge=1, le=5)
+    model_cutoff_date: Optional[date] = None
     news_events: Literal["off", "context", "compare"] = "off"
     use_calibrated_costs: bool = True
     require_mark: bool = False
@@ -72,8 +79,44 @@ def _estimate_messages_tokens(messages: list) -> int:
     return max(1, len(raw) // 4)
 
 
-def _estimate_cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
+def _estimate_cost_usd(
+    prompt_tokens: int,
+    completion_tokens: int,
+    *,
+    model: str = "",
+    cached_tokens: int = 0,
+) -> float:
+    if model:
+        cost_dec, _ = estimate_spend_usd_decimal(model, prompt_tokens, completion_tokens, cached_tokens)
+        return float(cost_dec)
     return round((max(0, prompt_tokens) * 1.5 + max(0, completion_tokens) * 6.0) / 1_000_000.0, 6)
+
+
+def _extract_provider_usage(raw_usage: Any) -> dict[str, Any]:
+    if not isinstance(raw_usage, dict):
+        return {}
+    prompt = raw_usage.get("prompt_tokens")
+    if prompt is None:
+        prompt = raw_usage.get("input_tokens")
+    completion = raw_usage.get("completion_tokens")
+    if completion is None:
+        completion = raw_usage.get("output_tokens")
+    cached = raw_usage.get("cached_tokens")
+    total = raw_usage.get("total_tokens")
+    out: dict[str, Any] = {}
+    if isinstance(prompt, (int, float)) and int(prompt) > 0:
+        out["prompt_tokens"] = int(prompt)
+    if isinstance(completion, (int, float)) and int(completion) > 0:
+        out["completion_tokens"] = int(completion)
+    if isinstance(cached, (int, float)) and int(cached) > 0:
+        out["cached_tokens"] = int(cached)
+    if isinstance(total, (int, float)) and int(total) > 0:
+        out["total_tokens"] = int(total)
+    if raw_usage.get("cost_usd") is not None:
+        out["cost_usd"] = raw_usage["cost_usd"]
+    if raw_usage.get("truncated"):
+        out["truncated"] = True
+    return out
 
 
 def _model_decisions(
@@ -88,38 +131,75 @@ def _model_decisions(
     usage_tracker: Optional[dict] = None,
     max_total_tokens: int = 500_000,
     max_cost_usd: float = 5.0,
+    max_llm_calls: Optional[int] = None,
+    cache_policy: Literal["reuse", "bypass_read", "no_write"] = "reuse",
+    anonymization_mode: str = "off",
+    trial_index: int = 0,
 ) -> dict:
     from astra_backend.llm_manager import execute_llm_request
     from scripts.evolution.review_context import repair_json_object
 
     context = json.dumps(messages, ensure_ascii=False, sort_keys=True)
+    clean_meta = {
+        k: v for k, v in (cache_meta or {}).items()
+        if k != "version_id"
+    }
     config_identity = {
         **{key: runtime.get(key) for key in ("model", "base_url", "api_format", "reasoning_effort")},
         "cache_key_version": CACHE_KEY_VERSION,
         "schema_version": schema_version,
-        "strategy_meta": cache_meta or {},
+        "anonymization_mode": str(anonymization_mode or "off"),
+        "trial_index": int(trial_index or 0),
+        "strategy_meta": clean_meta,
     }
     digest = hashlib.sha256((context + json.dumps(config_identity, sort_keys=True)).encode()).hexdigest()
     model = str(runtime.get("model") or "custom-replay-model")
-    cached = warehouse.get_cached_llm_response(digest, model, schema_version=schema_version)
+    cached = (
+        warehouse.get_cached_llm_response(digest, model, schema_version=schema_version)
+        if cache_policy == "reuse"
+        else None
+    )
     if cached:
         if isinstance(usage_tracker, dict):
+            cache_cost = Decimal(str(usage_tracker.get("cached_cost_usd") or 0)) + Decimal(str(cached.get("cost_usd") or 0))
+            usage_tracker["cached_cost_usd"] = format(cache_cost, "f")
             usage_tracker["cache_hits"] = int(usage_tracker.get("cache_hits", 0)) + 1
             usage_tracker["cached_tokens_saved"] = int(usage_tracker.get("cached_tokens_saved", 0)) + int(cached.get("total_tokens", 0))
+            usage_tracker["last_call"] = {
+                "source": "llm_cache",
+                "cache_hit": True,
+                "latency_ms": int(cached.get("latency_ms") or 0),
+                "truncated": False,
+            }
         return cached["response"]
 
-    if isinstance(usage_tracker, dict):
-        used_tok = int(usage_tracker.get("total_tokens", 0))
-        used_cost = float(usage_tracker.get("estimated_cost_usd", 0.0))
-        if used_tok >= int(max_total_tokens) or used_cost >= float(max_cost_usd):
-            usage_tracker["budget_halted"] = True
-            raise RuntimeError(
-                f"Replay LLM budget guardrail exceeded (tokens={used_tok}/{max_total_tokens}, cost=${used_cost:.4f}/${max_cost_usd:.2f})"
-            )
-
     req_fmt = response_format or {"type": "json_object"}
+    # Arms and council seats execute serially. Reserve before dispatch so an
+    # exception, invalid JSON or unknown provider usage cannot release a call.
+    if usage_tracker is None:
+        usage_tracker = {}
+    budget = usage_tracker.get("_job_budget", usage_tracker)
+    used_calls = int(budget.get("attempts", budget.get("cache_misses", 0)))
+    used_tok = int(budget.get("committed_tokens", budget.get("total_tokens", 0)))
+    used_cost = Decimal(str(budget.get("committed_usd", budget.get("estimated_cost_usd_str") or budget.get("estimated_cost_usd") or 0)))
+    cost_limit = Decimal(str(max_cost_usd))
+    # Conservative input allowance includes message framing and schema.
+    prompt_bound = len(context.encode()) + len(json.dumps(req_fmt).encode()) + 128
+    output_limit = min(8192, max_total_tokens - used_tok - prompt_bound)
+    reserved, known = estimate_spend_usd_decimal(model, prompt_bound, max(0, output_limit), 0)
+    if (max_llm_calls is not None and used_calls >= max_llm_calls
+            or output_limit <= 0 or used_cost >= cost_limit or used_cost + reserved > cost_limit
+            or (not known and llm_call_fn is None and "_job_budget" in usage_tracker)):
+        budget["budget_halted"] = usage_tracker["budget_halted"] = True
+        usage_tracker["last_call"] = {"source": "budget_halted", "cache_hit": False, "latency_ms": 0, "truncated": False}
+        raise RuntimeError("Replay LLM budget guardrail exceeded or model price unavailable")
+    budget["attempts"] = used_calls + 1
+    budget["committed_tokens"] = used_tok + prompt_bound + output_limit
+    budget["committed_usd"] = format(used_cost + reserved, "f")
+    if budget is not usage_tracker:
+        usage_tracker["attempts"] = int(usage_tracker.get("attempts", 0)) + 1
     t0 = unix_time()
-    usage_info: dict = {}
+    usage_info: dict[str, Any] = {}
     if callable(llm_call_fn):
         raw = llm_call_fn(
             messages=messages,
@@ -128,7 +208,8 @@ def _model_decisions(
             response_format=req_fmt,
         )
         if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], dict):
-            raw_obj, usage_info = raw
+            raw_obj, raw_u = raw
+            usage_info = _extract_provider_usage(raw_u)
         else:
             raw_obj = raw
         if isinstance(raw_obj, dict):
@@ -142,11 +223,13 @@ def _model_decisions(
                 response, _ = repair_json_object(content=content_str)
         latency = int((unix_time() - t0) * 1000)
     else:
-        content_str, _, _, latency = execute_llm_request(
+        content_str, _, exec_usage, latency = execute_llm_request(
             messages, model=model, base_url=runtime["base_url"], api_key=runtime["api_key"],
             api_format=runtime.get("api_format"), reasoning_effort=runtime.get("reasoning_effort"),
             temperature=0, response_format=req_fmt, timeout=60, allow_fallback=False,
+            replay_output_limit=output_limit,
         )
+        usage_info = _extract_provider_usage(exec_usage)
         try:
             response = json.loads(content_str)
         except ValueError:
@@ -155,31 +238,63 @@ def _model_decisions(
     if not isinstance(response, dict):
         raise ValueError("Model response is not a JSON object")
 
+    usage_reported = bool(usage_info.get("prompt_tokens") and usage_info.get("completion_tokens"))
     p_tok = int(usage_info.get("prompt_tokens") or _estimate_messages_tokens(messages))
     c_tok = int(usage_info.get("completion_tokens") or max(1, len(content_str) // 4))
+    cached_in_tok = int(usage_info.get("cached_tokens") or 0)
     t_tok = int(usage_info.get("total_tokens") or (p_tok + c_tok))
-    cost_usd = float(usage_info.get("cost_usd") if usage_info.get("cost_usd") is not None else _estimate_cost_usd(p_tok, c_tok))
+    truncated = bool(usage_info.get("truncated"))
+    if usage_info.get("cost_usd") is not None:
+        cost_dec = Decimal(str(usage_info["cost_usd"])).quantize(Decimal("0.000001"))
+        pricing_known = True
+    else:
+        cost_dec, pricing_known = estimate_spend_usd_decimal(model, p_tok, c_tok, cached_in_tok)
+    if not cost_dec.is_finite() or cost_dec < 0:
+        raise ValueError("Invalid model cost")
+    budget["committed_tokens"] = used_tok + (max(t_tok, p_tok + c_tok) if usage_reported else prompt_bound + output_limit)
+    budget["committed_usd"] = format(used_cost + (cost_dec if usage_reported or "cost_usd" in usage_info else reserved), "f")
+    if budget["committed_tokens"] > max_total_tokens or Decimal(budget["committed_usd"]) > cost_limit:
+        budget["budget_halted"] = usage_tracker["budget_halted"] = True
+    cost_usd = float(cost_dec)
 
     if isinstance(usage_tracker, dict):
         usage_tracker["cache_misses"] = int(usage_tracker.get("cache_misses", 0)) + 1
         usage_tracker["prompt_tokens"] = int(usage_tracker.get("prompt_tokens", 0)) + p_tok
         usage_tracker["completion_tokens"] = int(usage_tracker.get("completion_tokens", 0)) + c_tok
         usage_tracker["total_tokens"] = int(usage_tracker.get("total_tokens", 0)) + t_tok
-        usage_tracker["estimated_cost_usd"] = round(float(usage_tracker.get("estimated_cost_usd", 0.0)) + cost_usd, 6)
+        usage_tracker["provider_cached_tokens"] = int(usage_tracker.get("provider_cached_tokens", 0)) + cached_in_tok
+        if usage_reported:
+            usage_tracker["usage_reported_calls"] = int(usage_tracker.get("usage_reported_calls", 0)) + 1
+        else:
+            usage_tracker["usage_estimated_calls"] = int(usage_tracker.get("usage_estimated_calls", 0)) + 1
+        if truncated:
+            usage_tracker["truncated_responses"] = int(usage_tracker.get("truncated_responses", 0)) + 1
+        prev_cost = Decimal(str(usage_tracker.get("estimated_cost_usd_str") or usage_tracker.get("estimated_cost_usd") or "0"))
+        new_cost = (prev_cost + cost_dec).quantize(Decimal("0.000001"))
+        usage_tracker["estimated_cost_usd_str"] = format(new_cost, "f")
+        usage_tracker["estimated_cost_usd"] = round(float(new_cost), 6)
+        usage_tracker["pricing_known"] = bool(usage_tracker.get("pricing_known", True)) and pricing_known
+        usage_tracker["last_call"] = {
+            "source": "llm_live",
+            "cache_hit": False,
+            "latency_ms": int(latency or 0),
+            "truncated": truncated,
+        }
 
-    warehouse.put_cached_llm_response(
-        digest,
-        model,
-        response,
-        created_ts_ms=int(unix_time() * 1000),
-        latency_ms=int(latency or 0),
-        schema_version=schema_version,
-        prompt_tokens=p_tok,
-        completion_tokens=c_tok,
-        total_tokens=t_tok,
-        cost_usd=cost_usd,
-        cache_key_version=CACHE_KEY_VERSION,
-    )
+    if cache_policy != "no_write" and not truncated:
+        warehouse.put_cached_llm_response(
+            digest,
+            model,
+            response,
+            created_ts_ms=int(unix_time() * 1000),
+            latency_ms=int(latency or 0),
+            schema_version=schema_version,
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok,
+            total_tokens=t_tok,
+            cost_usd=cost_usd,
+            cache_key_version=CACHE_KEY_VERSION,
+        )
     return response
 
 

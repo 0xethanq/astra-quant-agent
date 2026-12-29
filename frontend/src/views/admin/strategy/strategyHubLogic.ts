@@ -72,6 +72,14 @@ export interface PackageInspectionReport {
   canonical_sha256?: string;
   integrity_valid?: boolean;
   signature_status?: 'unsigned' | 'verified' | 'rejected';
+  duplicate_match?: {
+    version_id: string;
+    name?: string | null;
+    created_at?: string | null;
+    signature_status?: string | null;
+    canonical_sha256?: string | null;
+    effective_import_fingerprint?: string | null;
+  } | null;
   errors: string[];
   warnings: string[];
   compatibility: {

@@ -17,6 +17,7 @@ from typing import Any, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from astra_backend.editions import ALLOWED_EDITIONS, EDITIONS
+from astra_backend.strategy_models import SuitePolicy
 from astra_backend.strategy_workbench import Condition, Feature, Rules
 
 PACKAGE_FORMAT = "astra-package"
@@ -363,7 +364,7 @@ class StrategyPayload(BaseModel):
     schema_version: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] | None = None
     cadence_minutes: Literal[15, 30, 60, 120, 240] | None = None
     exit_policy: Literal["chandelier", "managed"] | None = None
-    entry_policy: Literal["original", "trend_guard_v1"] = "original"
+    entry_policy: Literal["original", "trend_guard_v1", "dual_enhanced_v1"] = "original"
     position_handoff: Literal["isolate_legacy", "adopt_existing"] = "isolate_legacy"
     counter_4h_policy: Literal["llm_decides", "strict_4h"] | None = None
     wakeup_policy: dict[str, Any] | None = None
@@ -377,12 +378,15 @@ class StrategyPayload(BaseModel):
     dynamic_weight_enabled: bool = False
     veto_mode: Literal["llm_veto", "council_veto", "deterministic"] = "llm_veto"
     council_enabled: bool = False
+    suite: SuitePolicy | None = None
     embedded_prompt: PromptPayload | None = None
     embedded_council: CouncilPayload | None = None
     advisory_risk: dict[str, float | int] | None = None
 
     @model_validator(mode="after")
     def _validate_mode_invariants(self) -> "StrategyPayload":
+        if self.suite:
+            self.suite.validate_mode(self.mode)
         if self.schema_version is None:
             self.schema_version = self.mode
         elif self.schema_version != self.mode:
@@ -452,6 +456,8 @@ class ImportOptions(BaseModel):
     localize_symbols: bool = True
     import_embedded_prompt: bool = True
     import_embedded_council: bool = False
+    reuse_existing: bool = False
+    expected_canonical_sha256: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
 
 
 def signature_message(pkg: AstraPackage) -> bytes:

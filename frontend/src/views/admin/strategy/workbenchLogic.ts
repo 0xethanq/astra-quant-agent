@@ -11,7 +11,36 @@ export type StrategyMode =
   | 'hybrid'
   | 'quant';
 
+export interface SuitePolicy {
+  weights: Record<string, number>;
+  states?: Record<string, string>;
+  routing: 'auto' | 'maker_only';
+  max_spread_bps?: number;
+  max_drift_bps?: number;
+  min_score: number;
+  position_instruction: string;
+  long: Array<{feature: string; op: string; value: number | string; weight: number}>;
+  short: SuitePolicy['long'];
+}
+
+export function newSuite(): SuitePolicy {
+  return { weights: {}, routing: 'auto', min_score: 100, position_instruction: '', long: [], short: [] };
+}
+
+export function suitePayload(suite: SuitePolicy, ai: boolean) {
+  return {
+    ...suite,
+    weights: Object.fromEntries(Object.entries(suite.weights).filter(([, v]) => Number.isFinite(v))),
+    max_spread_bps: String(suite.max_spread_bps) === '' ? null : suite.max_spread_bps,
+    max_drift_bps: String(suite.max_drift_bps) === '' ? null : suite.max_drift_bps,
+    position_instruction: ai ? suite.position_instruction.trim() : '',
+  };
+}
+
 export interface StrategyVersion {
+  suite?: SuitePolicy;
+  suite_summary?: { council_roles: string[]; prompt_chars: number; risk_count: number };
+  playbook_overrides?: Record<string, string>;
   id: string;
   name: string;
   mode: StrategyMode;
@@ -23,7 +52,7 @@ export interface StrategyVersion {
   council_enabled?: boolean;
   cadence_minutes: number;
   exit_policy: 'chandelier' | 'managed';
-  entry_policy?: 'original' | 'trend_guard_v1';
+  entry_policy?: 'original' | 'trend_guard_v1' | 'dual_enhanced_v1';
   counter_4h_policy?: 'llm_decides' | 'strict_4h';
   parent_version_id?: string | null;
   hypothesis?: string | null;
@@ -285,6 +314,44 @@ export interface ReplayAttributionArm {
   action_counts: Record<string, number>;
   decisions: Record<string, number>;
   token_usage: Record<string, number>;
+  inference_health?: {
+    regular_windows?: number;
+    eligible_windows?: number;
+    attempted_batches?: number;
+    succeeded_batches?: number;
+    failed_batches?: number;
+    budget_halted?: boolean;
+    inference_coverage_pct?: number;
+    fail_closed_candidates?: number;
+    genuine_approve?: number;
+    genuine_reduce?: number;
+    genuine_veto?: number;
+    anonymization_mode?: string;
+    council_replayed?: boolean;
+    council_windows?: number;
+    council_avg_seat_agreement_pct?: number | null;
+  };
+  cutoff_exposure?: {
+    cutoff_date?: string | null;
+    status?: string;
+    in_cutoff_pct?: number | null;
+  };
+  blind_audit?: {
+    compared_reviews: number;
+    verdict_flip_count: number;
+    verdict_flip_rate_pct: number | null;
+    return_contamination_delta_pct: string;
+    contamination_warning: boolean;
+  } | null;
+  repeat_stability?: {
+    trials: number;
+    verdict_agreement_pct?: number;
+    return_median_pct?: string;
+    return_iqr_pct?: string;
+    return_std_pct?: string;
+  } | null;
+  total_trades_recorded?: number;
+  trades_truncated?: boolean;
   trade_count_sampled: number;
   by_symbol: Record<string, { trades: number; wins: number; win_rate_pct: number; net_pnl_usdt: number; fees_usdt: number }>;
   by_regime?: Record<string, ReplayDimensionalBucket>;
@@ -563,6 +630,7 @@ export interface WorkbenchPayload {
   rollback_version_ids?: string[];
   account_risk_overrides?: Record<string, number>;
   active_model_status?: StrategyModelStatus | null;
+  active_prompt_status?: { status: string; bound?: string; effective?: string; default?: string } | null;
   account_scope: string;
   account_mode: string;
   replays: ReplayJob[];
@@ -679,7 +747,285 @@ export type RecordedReview = Omit<StrategyReview, 'diff'> & {
   diff: { summary: VersionDiffPayload['summary']; fields: string[]; risks: string[] } | null;
 };
 
+export interface ForwardAIAttributionSummary {
+  strategy_version_id?: string;
+  account_key?: string;
+  model_name?: string;
+  evidence_type: string;
+  open_tracks_count: number;
+  settled_tracks_count: number;
+  veto_tp_avoided_loss_count?: number;
+  veto_tp_avoided_loss_usdt?: string;
+  veto_fp_missed_profit_count?: number;
+  veto_fp_missed_profit_usdt?: string;
+  veto_precision_pct: number | null;
+  reduce_count?: number;
+  reduce_net_impact_usdt?: string;
+  early_exit_count?: number;
+  early_exit_net_impact_usdt?: string;
+  gross_ai_impact_usdt: string;
+  actual_llm_cost_usd: string;
+  net_ai_value_usdt: string;
+  fail_closed_error_count: number;
+  budget_halted_count: number;
+  negative_ai_warning: boolean;
+  recommendation?: string;
+}
+
+export interface ReviewVerdict {
+  status: 'reject' | 'needs_evidence' | 'ready_for_confirmation';
+  blocking_gaps: string[];
+  evidence_gaps: string[];
+  checklist: { key: string; status: 'pass' | 'warn' | 'missing' | 'fail' }[];
+  profitability_note?: string;
+}
+
+export interface ReplayPreflightArm {
+  version_id: string;
+  name: string;
+  mode: string;
+  veto_mode?: string | null;
+  uses_llm: boolean;
+  model: string | null;
+  theoretical_windows: number;
+  eligible_windows: number;
+  idle_windows: number;
+  zero_token_idle_pct: number;
+  estimated_calls_upper: number;
+  estimated_tokens_upper: number;
+  estimated_cost_usd: string;
+  council_seats_count?: number;
+  pricing_known: boolean;
+  within_budget: boolean;
+}
+
+export interface ReplayPreflightPayload {
+  budget_confirmation?: string;
+  budget_limits: { max_llm_calls: number; max_total_tokens: number; max_cost_usd: string };
+  account_scope: string;
+  venue: string;
+  symbols: string[];
+  data_from: string;
+  data_until_exclusive: string;
+  arms: ReplayPreflightArm[];
+  total_estimated_calls: number;
+  total_estimated_tokens: number;
+  total_estimated_cost_usd: string;
+  ready: boolean;
+  warnings: string[];
+}
+
+export interface AIAttributionFrontierRow {
+  usable?: boolean;
+  replay_equivalent_cost_usd?: string;
+  arm: string;
+  model: string | null;
+  gross_ai_delta_usdt: string;
+  actual_llm_cost_usd: string;
+  net_ai_value_usdt: string;
+  break_even_equity_usdt: string | null;
+  roi_verdict: string;
+  beats_placebo_p90: boolean;
+  ai_vs_placebo_percentile: number | null;
+  ci95_significant: boolean;
+  inference_coverage_pct: number | null;
+  verdict_flip_rate_pct: number | null;
+}
+
+export interface AIAttributionDetail {
+  usable?: boolean;
+  gross_ai_delta_usdt: string;
+  actual_llm_cost_usd: string;
+  net_ai_value_usdt: string;
+  break_even_equity_usdt: string | null;
+  roi_verdict: string;
+  waterfall: {
+    baseline_net_pnl_usdt: string;
+    veto_direct_usdt: string;
+    reduce_direct_usdt: string;
+    position_mgmt_direct_usdt: string;
+    slot_equity_cascade_usdt: string;
+    fail_closed_usdt?: string;
+    open_and_other_usdt?: string;
+    unmatched_baseline_usdt?: string;
+    replay_equivalent_cost_usd?: string;
+    actual_llm_cost_usd: string;
+    ai_gross_net_pnl_usdt: string;
+    ai_after_llm_cost_usdt: string;
+    conservation_residual_usdt: string;
+  };
+  veto_confusion_matrix: {
+    tp_avoided_loss_count: number;
+    tp_avoided_loss_usdt: string;
+    fp_missed_profit_count: number;
+    fp_missed_profit_usdt: string;
+    veto_precision_pct: number | null;
+    net_veto_direct_usdt: string;
+    fail_closed_dropped_count: number;
+  };
+  placebo?: {
+    trials: number;
+    p_veto: number;
+    p_reduce: number;
+    ai_vs_placebo_percentile: number | null;
+    beats_placebo_p90: boolean;
+  } | null;
+}
+
+export interface AIAttributionLabPayload {
+  account_scope: string;
+  venue: string;
+  version_id: string;
+  version_name?: string;
+  symbols: string[];
+  data_from: string;
+  data_until_exclusive: string;
+  span_days: number;
+  attributions: Record<string, AIAttributionDetail>;
+  blind_audit?: {
+    compared_reviews: number;
+    verdict_flip_count: number;
+    verdict_flip_rate_pct: number | null;
+    return_contamination_delta_pct: string;
+    contamination_warning: boolean;
+  } | null;
+  cost_efficiency_frontier: AIAttributionFrontierRow[];
+}
+
+export interface EffectiveSettingsRow {
+  key: string;
+  local_cap: number;
+  account_override: number | null;
+  suite_proposed: number | null;
+  effective_value: number;
+  source: string;
+  zero_semantics: 'unlimited' | 'disabled' | 'value';
+}
+
+export interface EffectiveSettingsPayload {
+  account_scope: string;
+  version_id: string;
+  name?: string;
+  mode?: string;
+  is_suite: boolean;
+  execution_profile: {
+    cadence_minutes: number;
+    entry_policy: string;
+    exit_policy: string;
+    veto_mode: string;
+    position_handoff: string;
+    routing: string;
+    max_spread_bps: number | null;
+  };
+  risk_rows: EffectiveSettingsRow[];
+}
+
+export interface AIAttributionJobSummary {
+  id: string;
+  account_scope: string;
+  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  progress?: { pct?: number; stage?: string; done?: number; total?: number };
+  progress_pct?: number;
+  stage?: string;
+  created_at?: string;
+  finished_at?: string | null;
+  error?: string | null;
+  request?: {
+    version_id?: string;
+    symbols?: string[];
+    start?: string;
+    end?: string;
+    modes?: string[];
+  };
+}
+
+export interface AIAttributionJobDetail extends AIAttributionJobSummary {
+  report?: AIAttributionLabPayload | null;
+}
+
+export interface VersionLineageNode {
+  version: StrategyVersion;
+  depth: number;
+  parentName: string | null;
+}
+
+export function buildVersionLineageTree(versions: StrategyVersion[]): VersionLineageNode[] {
+  const byId = new Map<string, StrategyVersion>();
+  const children = new Map<string, StrategyVersion[]>();
+  for (const v of versions) byId.set(v.id, v);
+  const roots: StrategyVersion[] = [];
+  for (const v of versions) {
+    const pid = v.parent_version_id;
+    if (pid && pid !== v.id && byId.has(pid)) {
+      const list = children.get(pid) || [];
+      list.push(v);
+      children.set(pid, list);
+    } else {
+      roots.push(v);
+    }
+  }
+  const out: VersionLineageNode[] = [];
+  const visited = new Set<string>();
+  function visit(node: StrategyVersion, depth: number) {
+    if (visited.has(node.id)) return;
+    visited.add(node.id);
+    const parent = node.parent_version_id ? byId.get(node.parent_version_id) : null;
+    out.push({ version: node, depth: Math.min(depth, 5), parentName: parent?.name || null });
+    for (const child of children.get(node.id) || []) {
+      visit(child, depth + 1);
+    }
+  }
+  for (const r of roots) visit(r, 0);
+  for (const v of versions) visit(v, 0);
+  return out;
+}
+
+export interface RuntimeDiagnosticsPayload {
+  account_scope: string;
+  expected_version_id: string | null;
+  observed_version_id: string | null;
+  observed_at_ms: number | null;
+  loaded_version_status: 'confirmed' | 'awaiting_runtime_confirmation' | 'version_mismatch' | 'no_active_version' | 'unknown';
+  ambiguous_orders_count: number;
+  anomalies: string[];
+  recovery_guidance: string;
+  auto_close_disabled: boolean;
+  live_forward_ai_attribution?: ForwardAIAttributionSummary | null;
+  chains: {
+    cycle_id: string;
+    as_of_ms: number | null;
+    strategy_version_id: string;
+    items_count: number;
+    orders_count: number;
+    positions_count: number;
+    items: {
+      intent_id: string;
+      inst_id: string | null;
+      action: string | null;
+      status: string;
+      first_divergence_stage: string;
+      reject_code?: string | null;
+      position_uids: string[];
+    }[];
+  }[];
+}
+
+export function reviewVerdictBadgeClass(status?: string | null): string {
+  if (status === 'ready_for_confirmation') return 'badge-up';
+  if (status === 'reject') return 'badge-down';
+  return 'badge-warn';
+}
+
 export interface StrategyReview {
+  lab_job_id?: string | null;
+  ai_lab?: {
+    usable: boolean;
+    job_id: string;
+    net_ai_value_usdt: string;
+    actual_llm_cost_usd: string;
+    inference_coverage_pct: number | null;
+    paired_weekly_bootstrap_utc_95ci?: { ci95_low_usdt: string; ci95_high_usdt: string; weeks: number };
+  } | null;
   review_id: string;
   job_id: string | null;
   account_scope: string;
@@ -687,8 +1033,12 @@ export interface StrategyReview {
   candidate: ReviewVersion;
   diff: Pick<VersionDiffPayload, 'field_diffs' | 'risk_diffs' | 'summary'> | null;
   gaps: string[];
+  verdict?: ReviewVerdict;
   shadow: (Pick<ShadowReport, 'cycles_evaluated' | 'last_step_at_ms' | 'virtual_return_pct' |
-    'max_drawdown_pct' | 'recent_divergences' | 'divergence_count'> & { started_at_ms?: number }) | null;
+    'max_drawdown_pct' | 'recent_divergences' | 'divergence_count'> & {
+      started_at_ms?: number;
+      forward_ai_attribution?: ForwardAIAttributionSummary | null;
+    }) | null;
   replay: {
     job_id: string;
     data_from: string;

@@ -172,6 +172,10 @@ const starterCards = computed(() => {
       title: t('admin.strategy.plazaReclaimTitle'),
       description: t('admin.strategy.plazaReclaimDesc'),
     }],
+    ['astra-official/v3-dual-enhanced-4h', {
+      title: t('admin.strategy.plazaEnhancedTitle'),
+      description: t('admin.strategy.plazaEnhancedDesc'),
+    }],
     ['astra-official/v3-core-dual-engine', {
       title: t('admin.strategy.plazaDualTitle'),
       description: t('admin.strategy.plazaDualDesc'),

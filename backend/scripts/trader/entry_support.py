@@ -271,7 +271,7 @@ def attach_entry_venue_context(
     if range_plan:
         venue_ctx["demo_range_plan"] = range_plan
     for vk in (
-        "confidence_tier", "execution_style", "cycle_id", "playbook",
+        "confidence_tier", "execution_style", "suite_quote", "cycle_id", "playbook",
         "schema_version", "entry_watch_guard", "direction_review_evidence", "min_rr_floor",
     ):
         if ai_decision.get(vk):

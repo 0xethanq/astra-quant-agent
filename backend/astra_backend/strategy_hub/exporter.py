@@ -30,6 +30,7 @@ _STRATEGY_PUBLIC_FIELDS: tuple[str, ...] = (
     "cadence_minutes",
     "exit_policy",
     "entry_policy",
+    "suite",
     "position_handoff",
     "counter_4h_policy",
     "wakeup_policy",
@@ -105,7 +106,7 @@ def _extract_rules_features(rules: Mapping[str, Any] | None) -> list[str]:
     return feats
 
 
-def _build_replay_evidence(replay_job_id: str | None) -> dict[str, Any] | None:
+def _build_replay_evidence(replay_job_id: str | None, version_id: str) -> dict[str, Any] | None:
     if not replay_job_id:
         return None
     from astra_backend.strategy_replay_jobs import get_replay_job
@@ -116,7 +117,12 @@ def _build_replay_evidence(replay_job_id: str | None) -> dict[str, Any] | None:
     req = job.get("request") if isinstance(job.get("request"), dict) else {}
     report = job.get("report") if isinstance(job.get("report"), dict) else {}
     arms = report.get("arms") if isinstance(report.get("arms"), list) else []
-    primary_metrics = arms[0].get("metrics") if arms and isinstance(arms[0], dict) and isinstance(arms[0].get("metrics"), dict) else {}
+    matching = [a for a in arms if isinstance(a, dict) and a.get("version_id") == version_id]
+    if not matching and len(arms) == 1 and not arms[0].get("version_id") and not req.get("version_ids"):
+        matching = arms
+    if len(matching) != 1 or not isinstance(matching[0].get("metrics"), dict):
+        raise ValueError("Replay must contain exactly one result for the exported version")
+    primary_metrics = matching[0]["metrics"]
     compact_metrics: dict[str, float | int | str | None] = {}
     if isinstance(primary_metrics.get("total_trades"), (int, float)) and not isinstance(primary_metrics.get("total_trades"), bool):
         compact_metrics["total_trades"] = int(primary_metrics["total_trades"])
@@ -230,7 +236,11 @@ def export_strategy_version(
         for key in _STRATEGY_PUBLIC_FIELDS
         if key in version and version[key] is not None
     }
-    if not str(payload.get("prompt_instruction") or "").strip() and str(version.get("prompt_override") or "").strip():
+    if not include_prompt:
+        payload.pop("prompt_instruction", None)
+        if payload.get("suite"):
+            payload["suite"] = {**payload["suite"], "position_instruction": ""}
+    if include_prompt and not str(payload.get("prompt_instruction") or "").strip() and str(version.get("prompt_override") or "").strip():
         payload["prompt_instruction"] = str(version["prompt_override"]).strip()[:4000]
     mode = str(payload.get("mode") or "candidate_portfolio_v3")
     veto_mode = str(payload.get("veto_mode") or "llm_veto")
@@ -239,20 +249,19 @@ def export_strategy_version(
         pid = str(version.get("prompt_profile_id") or "").strip()
         snap = version.get("prompt_snapshot") if isinstance(version.get("prompt_snapshot"), dict) else None
         if pid or snap:
-            try:
-                payload["embedded_prompt"] = _sanitized_prompt_payload(pid or None, snap)
-            except Exception as exc:
-                _logger.warning("Skipping embedded prompt during strategy export: %s", exc)
+            payload["embedded_prompt"] = _sanitized_prompt_payload(None if snap else pid, snap)
 
     if include_council and mode != "quant_pure":
-        payload["embedded_council"] = version.get("council_draft") or _sanitized_council_payload()
+        payload["embedded_council"] = version.get("council_draft") or version.get("council_snapshot") or _sanitized_council_payload()
 
-    if include_advisory_risk and isinstance(version.get("risk_overrides"), dict) and version["risk_overrides"]:
-        payload["advisory_risk"] = dict(version["risk_overrides"])
+    if include_advisory_risk:
+        risk = {**(version.get("risk_snapshot") or {}), **(version.get("risk_overrides") or {})}
+        if risk:
+            payload["advisory_risk"] = risk
 
-    req_features = _extract_rules_features(payload.get("rules"))
+    req_features = sorted(set(_extract_rules_features(payload.get("rules")) + _extract_rules_features(payload.get("suite"))))
     req_playbooks = list((payload.get("playbook_overrides") or {}).keys())
-    reclaim = "trend_reclaim_15m" in req_playbooks
+    reclaim = (payload.get("playbook_overrides") or {}).get("trend_reclaim_15m") in {"active", "canary"}
     if reclaim:
         req_features = sorted(set(req_features) | {"ema21_4h", "ema55_4h"})
     if payload.get("rules") and "CUSTOM_4H_RULES" not in req_playbooks:
@@ -277,16 +286,16 @@ def export_strategy_version(
         "version": version_str,
         "metadata": meta,
         "compatibility": {
-            "min_client_version": "1.5.0" if reclaim else "1.1.0",
+            "min_client_version": "1.7.2" if payload.get("suite") else ("1.5.0" if reclaim else "1.1.0"),
             "venues": selected_venues,
             "required_features": req_features,
             "required_playbooks": req_playbooks,
             "requires_llm": requires_llm,
-            "requires_council": bool(payload.get("council_enabled") or include_council),
+            "requires_council": bool(payload.get("council_enabled") or veto_mode == "council_veto"),
         },
         "payload": payload,
     }
-    evidence = _build_replay_evidence(replay_job_id)
+    evidence = _build_replay_evidence(replay_job_id, version_id)
     if evidence is not None:
         raw_pkg["evidence"] = evidence
     return _finalize_package(raw_pkg)
@@ -455,6 +464,24 @@ def _research_examples() -> list[dict[str, Any]]:
     return examples
 
 
+def _starter(raw: dict[str, Any]) -> dict[str, Any]:
+    """Ship public defaults only, independent of the exporting machine's settings."""
+    from astra_backend.playbook_registry import PLAYBOOK_CATALOG
+    from astra_backend.risk_config import DEFAULTS, suite_values
+
+    payload = raw["payload"]
+    policy = payload["suite"]
+    policy["weights"] = {key: row["default_weight"] for key, row in PLAYBOOK_CATALOG.items()}
+    policy["states"] = {key: row["default_state"].lower() for key, row in PLAYBOOK_CATALOG.items()}
+    payload["advisory_risk"] = {
+        **DEFAULTS,
+        **suite_values(raw["metadata"]["risk_tier"]),
+        **payload.get("advisory_risk", {}),
+        "ASTRA_AI_DECISION_INTERVAL_MINUTES": payload["cadence_minutes"],
+    }
+    return _finalize_package(raw)
+
+
 def _starter_packages() -> list[dict[str, Any]]:
     """Curated built-in `.astra` starter presets ready for inspection & inactive import."""
     pullback_rules = {
@@ -476,7 +503,7 @@ def _starter_packages() -> list[dict[str, Any]]:
         "trail_atr": 3.0,
     }
     return [
-        _finalize_package({
+        _starter({
             "package_id": "astra-official/trend-reclaim-15m",
             "kind": "strategy",
             "metadata": {
@@ -487,13 +514,14 @@ def _starter_packages() -> list[dict[str, Any]]:
                 "tags": ["VWAP", "EMA", "ATR", "15m"],
             },
             "compatibility": {
-                "min_client_version": "1.5.0",
+                "min_client_version": "1.7.2",
                 "required_features": ["ema21_4h", "ema55_4h"],
                 "required_playbooks": ["trend_reclaim_15m"],
                 "requires_llm": True,
             },
             "payload": {
                 "name": "顺势回踩 · 15 分钟",
+                "suite": {"max_spread_bps": 8, "position_instruction": "收复结构失效时复核退出，持有时间不单独构成平仓条件。"},
                 "mode": "candidate_portfolio_v3", "veto_mode": "llm_veto",
                 "cadence_minutes": 15, "exit_policy": "managed", "counter_4h_policy": "strict_4h",
                 "position_handoff": "isolate_legacy",
@@ -523,7 +551,7 @@ def _starter_packages() -> list[dict[str, Any]]:
                 },
             },
         }),
-        _finalize_package({
+        _starter({
             "package_id": "astra-official/v3-core-dual-engine",
             "kind": "strategy",
             "metadata": {
@@ -536,12 +564,14 @@ def _starter_packages() -> list[dict[str, Any]]:
                 "tags": ["v3", "s4", "s5", "4h"],
             },
             "compatibility": {
-                "min_client_version": "1.1.0",
+                "min_client_version": "1.7.2",
                 "required_playbooks": ["S4_DONCHIAN_BREAKOUT", "S5_TREND_PULLBACK"],
                 "requires_llm": True,
             },
             "payload": {
                 "name": "V3 Dual-Engine Core",
+                "prompt_instruction": "逐笔核对 4H 突破或回调条件，结合净盈亏比、成交成本与失效价审核入场。",
+                "suite": {"position_instruction": "按原入场结构、失效价与持仓风险复核，区分趋势回撤与结构破坏。"},
                 "mode": "candidate_portfolio_v3",
                 "veto_mode": "llm_veto",
                 "cadence_minutes": 60,
@@ -556,7 +586,7 @@ def _starter_packages() -> list[dict[str, Any]]:
                 },
             },
         }),
-        _finalize_package({
+        _starter({
             "package_id": "astra-official/quant-trend-pullback-4h",
             "kind": "strategy",
             "metadata": {
@@ -569,16 +599,58 @@ def _starter_packages() -> list[dict[str, Any]]:
                 "tags": ["pullback", "macro-filter", "rsi"],
             },
             "compatibility": {
-                "min_client_version": "1.5.0",
+                "min_client_version": "1.7.2",
                 "required_features": _extract_rules_features(pullback_rules),
                 "required_playbooks": ["CUSTOM_4H_RULES"],
             },
             "payload": {
                 "name": "4H Conservative Trend Pullback",
+                "suite": {"routing": "auto"},
                 "mode": "quant_pure", "veto_mode": "deterministic",
                 "cadence_minutes": 240, "exit_policy": "managed",
                 "hypothesis": "Trend-aligned pullback with BTC 14D macro guard.",
                 "rules": pullback_rules,
+            },
+        }),
+        _starter({
+            "package_id": "astra-official/v3-dual-enhanced-4h",
+            "kind": "strategy",
+            "metadata": {
+                "name": "趋势双引擎增强版 · 4 小时",
+                "summary": "实验版，要求 BTC 数据。放量突破或突破后回踩确认，AI 复核。",
+                "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
+                "style": "trend",
+                "timeframe": "4h",
+                "risk_tier": "balanced",
+                "tags": ["v3", "s4", "s5", "4h"],
+            },
+            "compatibility": {
+                "min_client_version": "1.7.2",
+                "required_features": ["adx_4h", "vol_ratio_4h", "ema21_4h", "ema55_4h"],
+                "required_playbooks": ["S4_DONCHIAN_BREAKOUT", "S5_TREND_PULLBACK"],
+                "requires_llm": True,
+            },
+            "payload": {
+                "name": "V3 Dual-Engine Enhanced 4H",
+                "prompt_instruction": "复核成交量、BTC 方向和通道边界，拒绝已失效或报价明显偏离的入场。",
+                "suite": {"position_instruction": "复核突破边界与回踩支撑，结构失效时优先保护仓位。"},
+                "mode": "candidate_portfolio_v3",
+                "veto_mode": "llm_veto",
+                "cadence_minutes": 240,
+                "exit_policy": "managed",
+                "entry_policy": "dual_enhanced_v1",
+                "position_handoff": "isolate_legacy",
+                "dynamic_weight_enabled": True,
+                "playbook_overrides": {
+                    "shock_confirm_fade": "disabled", "shock_continuation": "disabled",
+                    "wide_range_repricing": "disabled", "trend_reclaim_15m": "disabled",
+                    "CUSTOM_4H_RULES": "disabled",
+                },
+                "advisory_risk": {
+                    "ASTRA_MAX_LEVERAGE": 5,
+                    "ASTRA_MIN_RISK_REWARD": 1.6,
+                    "ASTRA_RISK_PER_TRADE_RATIO": 0.015,
+                },
             },
         }),
     ]

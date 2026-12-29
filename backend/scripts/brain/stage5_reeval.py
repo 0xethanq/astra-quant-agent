@@ -442,11 +442,14 @@ def _run_stage5_v3_reeval(
             )
             from astra_backend import council_manager
 
-            cfg = council_manager.load_council_config() or {}
+            from astra_backend.strategy_suite import council_for_version
+
+            cfg = council_for_version(strategy, council_manager.load_council_config() or {})
             if uses_v3_council(strategy, cfg):
                 parsed_raw, _ = council_manager.execute_council_debate(
                     v_usr, v_sys, timeout=min(45, int(cfg.get("timeout_seconds") or 45)),
                     v3_veto_mode=True,
+                    **({"suite_config": cfg} if strategy.get("suite") else {}),
                 )
             else:
                 caller = llm_request_fn or _default_llm_call

@@ -202,6 +202,7 @@ def execute_llm_request(
     use_cache: bool = False,
     cache_ttl: float = 0.0,
     total_timeout: Optional[float] = None,
+    replay_output_limit: Optional[int] = None,
 ) -> Tuple[str, str, Dict[str, Any], int]:
     from astra_backend.insights.monitoring import model_request
 
@@ -210,6 +211,7 @@ def execute_llm_request(
             get_active_llm_runtime, resolve_model_runtime, record_failover_event, messages, model, base_url, api_key,
             api_format, reasoning_effort, temperature, response_format, timeout, allow_fallback,
             use_cache=use_cache, cache_ttl=cache_ttl, total_timeout=total_timeout,
+            **({"replay_output_limit": replay_output_limit} if replay_output_limit is not None else {}),
         )
 
 

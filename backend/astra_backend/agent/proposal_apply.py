@@ -29,19 +29,38 @@ def _apply_single_item(item: Dict[str, Any], actor: str) -> Dict[str, Any]:
         return {"ok": True, "detail": f"策略草案已保存 · {version['id']}"}
 
     if domain == "strategy" and action == "activate_version":
-        from astra_backend.strategy_workbench import account_key, activate
+        from astra_backend.strategy_review import activate_reviewed
+        from astra_backend.strategy_workbench import StrategyChanged, account_key
 
         acct = account_key()
-        target_acct = str(payload.get("account_scope") or acct)
-        if target_acct != acct:
-            raise ValueError("当前活跃账户已变更，请重新发起激活提案")
-        vid = payload.get("version_id")
-        activate(acct, vid, expected=payload.get("expected_version"), actor=actor, reason=str(payload.get("reason") or ""))
+        target_acct = str(payload.get("account_scope") or "")
+        if not target_acct or target_acct != acct:
+            raise control.Conflict("当前活跃账户已变更，请重新发起激活提案")
+        review_id = str(payload.get("review_id") or "").strip()
+        if not review_id:
+            raise control.Conflict("该策略发布提案缺少统一评审凭证，请重新生成提案")
+        vid = str(payload.get("version_id") or "").strip()
+        if not vid:
+            raise ValueError("请提供要发布的策略版本 ID")
+        try:
+            activate_reviewed(
+                acct,
+                vid,
+                expected=payload.get("expected_version"),
+                actor=actor,
+                reason=str(payload.get("reason") or ""),
+                job_id=payload.get("job_id"),
+                lab_job_id=payload.get("lab_job_id"),
+                review_id=review_id,
+            )
+        except StrategyChanged as exc:
+            raise control.Conflict(str(exc)) from exc
         audit_record("strategy.version.activate", "success", {
             "actor": actor, "via": "agent", "account_scope": acct,
             "before": payload.get("expected_version"), "after": vid,
+            "job_id": payload.get("job_id"), "review_id": review_id,
         })
-        return {"ok": True, "detail": f"已激活策略版本 · {vid or '系统默认策略'}"}
+        return {"ok": True, "detail": f"已激活策略版本 · {vid}"}
 
     if domain == "strategy" and action == "rollback_version":
         from astra_backend.strategy_workbench import account_key, rollback_to_version

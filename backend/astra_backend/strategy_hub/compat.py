@@ -11,6 +11,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from astra_backend import risk_config
+from astra_backend.strategy_workbench_risk import capped_value, tighten_confidence_tiers
 from astra_backend.trading_settings import config_path
 from astra_backend.editions import get_edition, localize_prompt_example_symbols
 from astra_backend.playbook_registry import PLAYBOOK_CATALOG
@@ -48,36 +49,6 @@ _FORBIDDEN_KEY_SUBSTRINGS: tuple[str, ...] = (
     "risk_snapshot",
     "account_scope",
 )
-
-# Risk keys where a LOWER numeric value is strictly MORE conservative
-_UPPER_BOUND_RISK_KEYS: frozenset[str] = frozenset({
-    "ASTRA_MAX_LEVERAGE",
-    "ASTRA_MIN_LEVERAGE",
-    "ASTRA_RISK_PER_TRADE_RATIO",
-    "ASTRA_MAX_RISK_PER_TRADE_USDT",
-    "ASTRA_MAX_MARGIN_EQUITY_RATIO",
-    "ASTRA_SINGLE_ASSET_EQUITY_RATIO",
-    "ASTRA_MAX_SINGLE_ASSET_MARGIN_USDT",
-    "ASTRA_MAX_TOTAL_EXPOSURE_USDT",
-    "ASTRA_DAILY_LOSS_EQUITY_RATIO",
-    "ASTRA_MAX_DAILY_LOSS_USDT",
-    "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R",
-    "ASTRA_MAX_CORRELATED_RISK_R",
-    "ASTRA_MAX_INITIAL_ENTRY_RISK_R",
-    "ASTRA_MAX_CONCURRENT_POSITIONS",
-    "ASTRA_MAX_SAME_DIRECTION_POSITIONS",
-    "ASTRA_PORTFOLIO_RISK_BUDGET_USDT",
-})
-
-# Risk keys where a HIGHER numeric value is strictly MORE conservative
-_LOWER_BOUND_RISK_KEYS: frozenset[str] = frozenset({
-    "ASTRA_MIN_RISK_REWARD",
-    "ASTRA_MIN_ENTRY_CONFIDENCE",
-    "ASTRA_COUNTER_4H_MIN_CONFIDENCE",
-    "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE",
-    "ASTRA_STOP_COOLDOWN_MINUTES",
-})
-
 
 def _parse_semver_tuple(raw: str) -> tuple[int, int, int]:
     cleaned = str(raw or "0.0.0").strip().lstrip("v").split("-", 1)[0]
@@ -244,14 +215,11 @@ def compare_advisory_risk(advisory_risk: Mapping[str, Any] | None) -> tuple[list
         if local_val is not None:
             local_num = float(local_val)
             prop_num = float(proposed)
-            if key in _UPPER_BOUND_RISK_KEYS and prop_num > local_num:
-                clamped_val = caster(local_num)
+            bounded = capped_value(key, prop_num, local_num)
+            if bounded != prop_num:
+                clamped_val = caster(bounded)
                 exceeds_local_cap = True
-                reason = "exceeds_local_upper_cap"
-            elif key in _LOWER_BOUND_RISK_KEYS and prop_num < local_num:
-                clamped_val = caster(local_num)
-                exceeds_local_cap = True
-                reason = "below_local_lower_floor"
+                reason = "exceeds_local_upper_cap" if prop_num > local_num or not prop_num else "below_local_lower_floor"
 
         if key in high_limits and float(clamped_val) >= float(high_limits[key]):
             exceeds_local_cap = True
@@ -269,6 +237,14 @@ def compare_advisory_risk(advisory_risk: Mapping[str, Any] | None) -> tuple[list
             "exceeds_local_cap": exceeds_local_cap,
             "reason": reason,
         })
+    tighten_confidence_tiers(clamped)
+    for row in diff_rows:
+        if row["clamped_value"] != clamped[row["key"]]:
+            row.update(clamped_value=clamped[row["key"]], exceeds_local_cap=True, reason="confidence_tier_floor")
+    try:
+        risk_config.normalize(clamped)
+    except ValueError as exc:
+        errors.append(f"Invalid risk settings after applying local caps: {exc}")
     return diff_rows, clamped, errors
 
 
@@ -417,7 +393,7 @@ def inspect_validated_package(
 
     used_features: list[str] = list(pkg.compatibility.required_features)
     if pkg.kind == "strategy":
-        for feat in _extract_rules_features(pkg.payload.get("rules")):
+        for feat in _extract_rules_features(pkg.payload.get("rules")) + _extract_rules_features(pkg.payload.get("suite")):
             if feat not in used_features:
                 used_features.append(feat)
     elif pkg.kind == "factor":
@@ -441,6 +417,12 @@ def inspect_validated_package(
     unknown_playbooks = [pb for pb in used_playbooks if pb not in PLAYBOOK_CATALOG]
     if unknown_playbooks:
         errors.append(f"Unknown playbook(s): {', '.join(unknown_playbooks)}")
+
+    supported_entry_policies = {"original", "trend_guard_v1", "dual_enhanced_v1"}
+    if pkg.kind == "strategy":
+        declared_entry = str(pkg.payload.get("entry_policy") or "original").strip()
+        if declared_entry and declared_entry not in supported_entry_policies:
+            errors.append(f"Unsupported entry_policy '{declared_entry}' (supported: {', '.join(sorted(supported_entry_policies))})")
 
     symbol_replacements = 0
     if pkg.kind == "prompt":
@@ -489,7 +471,7 @@ def inspect_validated_package(
     if pkg.kind == "council":
         warnings.append("Council seat model bindings are always cleared on import and will follow your active model.")
 
-    return {
+    result = {
         "ok": len(errors) == 0,
         "origin_format": origin_format,
         "kind": pkg.kind,
@@ -514,7 +496,7 @@ def inspect_validated_package(
             "requires_council": bool(
                 pkg.compatibility.requires_council
                 or pkg.kind == "council"
-                or (pkg.kind == "strategy" and pkg.payload.get("council_enabled"))
+                or (pkg.kind == "strategy" and (pkg.payload.get("council_enabled") or pkg.payload.get("veto_mode") == "council_veto"))
             ),
         },
         "symbol_localization": {
@@ -525,13 +507,24 @@ def inspect_validated_package(
         "risk_diff": risk_diff,
         "clamped_risk_overrides": clamped_risk,
         "evidence": pkg.evidence.model_dump() if pkg.evidence else None,
+        "duplicate_match": None,
         "summary": {
             "mode": pkg.payload.get("mode") if pkg.kind == "strategy" else None,
             "veto_mode": pkg.payload.get("veto_mode") if pkg.kind == "strategy" else None,
             "has_rules": bool(pkg.payload.get("rules")) if pkg.kind in {"strategy", "factor_set"} else False,
-            "has_custom_instruction": pkg.kind == "strategy" and bool(str(pkg.payload.get("prompt_instruction") or "").strip()),
+            "has_custom_instruction": pkg.kind == "strategy" and bool(pkg.payload.get("prompt_instruction") or (pkg.payload.get("suite") or {}).get("position_instruction")),
             "has_embedded_prompt": bool(pkg.payload.get("embedded_prompt")) if pkg.kind == "strategy" else False,
             "has_embedded_council": bool(pkg.payload.get("embedded_council")) if pkg.kind == "strategy" else False,
             "prompt_texts_count": len(_collect_prompt_texts(pkg.payload)) if pkg.kind == "prompt" else 0,
         },
     }
+    if result["ok"] and pkg.kind == "strategy":
+        from astra_backend.strategy_hub.importer import find_matching_strategy_version
+
+        dup = find_matching_strategy_version(pkg, result, opts)
+        if dup is not None:
+            result["duplicate_match"] = dup
+            result["warnings"].append(
+                f"An identical strategy configuration already exists locally ({dup['version_id']})."
+            )
+    return result

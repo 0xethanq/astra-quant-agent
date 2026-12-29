@@ -371,6 +371,7 @@ def allocate_portfolio_v3(
             "portfolio_rank": rank_idx,
             "risk_weight_r": round(risk_weight_r, 4),
             "execution_style": meta["exec_style"],
+            **({"suite_quote": meta["suite_quote"]} if meta.get("suite_quote") else {}),
             "net_rr_after_cost": meta["net_rr"],
             "expected_net_edge_bps": cand.expected_net_edge_bps,
             "expected_gross_edge_bps": cand.expected_gross_edge_bps,
@@ -420,7 +421,11 @@ def allocate_portfolio_v3(
             "trail_atr_mult": cand.trail_atr_mult,
         }
         if order_type in {"limit", "post_only"} and timestamp_ms > 0:
-            order_sig["expires_at_ms"] = timestamp_ms + cadence_ms * 2
+            if meta.get("suite_quote", {}).get("maker_only"):
+                order_sig["suite_maker_only"] = True
+            ttl = risk.get("suite_ttl_minutes")
+            ttl_ms = int(ttl) * 60_000 if ttl else cadence_ms * 2
+            order_sig["expires_at_ms"] = timestamp_ms + ttl_ms
         selected_orders.append(order_sig)
 
         funnel.append(_funnel_entry(
@@ -531,6 +536,8 @@ def build_v3_candidate_decisions(
 
             playbook_policy = effective_playbook_policy(ver)
         except Exception:
+            if ver.get("suite"):
+                raise
             playbook_policy = {}
 
     if isinstance(live_positions, Mapping):

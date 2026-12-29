@@ -333,7 +333,7 @@ def assemble_decision_cache(
                     for _dk in (
                         "dual_engine_setup", "trail_atr_mult", "atr_4h", "veto_verdict", "veto_risk_scale",
                         "initial_tp_plan", "initial_tp", "entry_guard", "reclaim_guard",
-                        "playbook", "candidate_id", "portfolio_rank", "risk_weight_r", "execution_style",
+                        "playbook", "candidate_id", "portfolio_rank", "risk_weight_r", "execution_style", "suite_quote",
                         "confidence_tier", "requested_leverage", "requested_execution_style",
                         "net_rr_after_cost", "edge_cost_multiple", "evidence_refs",
                         "original_action", "entry_watch_guard", "direction_review_evidence", "breakout_level",

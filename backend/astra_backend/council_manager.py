@@ -457,6 +457,7 @@ def execute_council_debate(
     portfolio_v2: bool = False,
     v3_veto_mode: bool = False,
     target_inst_ids: Optional[Sequence[str]] = None,
+    suite_config: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     kwargs: Dict[str, Any] = {"portfolio_v2": portfolio_v2}
     if v3_veto_mode:
@@ -464,6 +465,7 @@ def execute_council_debate(
     if target_inst_ids is not None:
         kwargs["target_inst_ids"] = target_inst_ids
     return _core_execute_council_debate(
-        load_council_config, resolve_seat_model, _call_single_trader, _call_single_trader_critique,
+        (lambda: suite_config) if suite_config else load_council_config,
+        resolve_seat_model, _call_single_trader, _call_single_trader_critique,
         market_prompt, original_system_prompt, timeout, runtime_context, **kwargs,
     )

@@ -206,12 +206,16 @@ def admin_runtime(
         full_list = []
         for k, v in raw_decisions.items():
             if isinstance(v, dict):
+                decision = v.get("decision") if isinstance(v.get("decision"), dict) else {}
                 full_list.append({
+                    "original_action": decision.get("original_action"),
+                    "gate_blocked": bool(decision.get("gate_blocked")),
+                    "gate_reason": decision.get("gate_reason"),
                     "instId": v.get("instId", k),
-                    "action": v.get("decision", {}).get("action", v.get("action", "WAIT")),
-                    "confidence": (v.get("decision", {}).get("confidence", v.get("confidence", 0.0)) or 0.0) / (100.0 if (v.get("decision", {}).get("confidence", 0) or 0) > 1 else 1.0),
+                    "action": decision.get("action", v.get("action", "WAIT")),
+                    "confidence": (decision.get("confidence", v.get("confidence", 0.0)) or 0.0) / (100.0 if (decision.get("confidence", 0) or 0) > 1 else 1.0),
                     "timestamp": v.get("time_str", str(v.get("timestamp", ""))),
-                    "reason": v.get("decision", {}).get("summary_reason") or v.get("thought_process", {}).get("market_structure") or v.get("reason", ""),
+                    "reason": decision.get("summary_reason") or v.get("thought_process", {}).get("market_structure") or v.get("reason", ""),
                 })
         payload["full_decisions"] = full_list
     elif isinstance(raw_decisions, list):

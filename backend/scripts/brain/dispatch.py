@@ -228,7 +228,8 @@ def dispatch_llm_and_persist_decisions(*,
         council_enabled = False
         try:
             from astra_backend.council_manager import load_council_config, execute_council_debate
-            c_cfg = load_council_config()
+            from astra_backend.strategy_suite import council_for_version
+            c_cfg = council_for_version(strategy, load_council_config())
             council_enabled = (
                 bool(strategy.get("council_enabled"))
                 if strategy
@@ -255,6 +256,8 @@ def dispatch_llm_and_persist_decisions(*,
                     "runtime_context": runtime_context,
                     "portfolio_v2": True,
                 }
+                if (strategy or {}).get("suite"):
+                    debate_kwargs["suite_config"] = c_cfg
                 if pool_inst_ids:
                     try:
                         _dsig = _inspect.signature(execute_council_debate)

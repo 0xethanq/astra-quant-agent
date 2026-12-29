@@ -51,6 +51,16 @@ _ABSOLUTE_PHRASE_REPLACEMENTS: tuple[tuple[str, str], ...] = (
 )
 
 
+def verify_p_binding(profile_id: str, profile: dict | None, rendered: str | None = None) -> None:
+    """A P version must never silently execute the baseline or an incomplete pipeline."""
+    if profile_id != STRATEGY_P_PROFILE_ID:
+        return
+    text = rendered if rendered is not None else (profile or {}).get("trading_system", "")
+    if (not profile or profile.get("id") != profile_id
+            or PROMPT_P_CORE_DIRECTIVE not in str(text) or "打折买点" in str(text)):
+        raise ValueError("Direction review P prompt is missing or inconsistent")
+
+
 def _sha256_short(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 

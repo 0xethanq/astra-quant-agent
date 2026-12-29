@@ -462,6 +462,20 @@ function precheckStatusLabel(status?: string): string {
               })
             }}
           </p>
+          <div v-if="item.precheck?.review_verdict" class="ap-precheck-metrics mono num">
+            <span
+              class="badge mono"
+              :class="item.precheck.review_verdict === 'ready_for_confirmation' ? 'badge-up' : (item.precheck.review_verdict === 'reject' ? 'badge-down' : 'badge-warn')"
+            >
+              {{ t(`admin.strategy.reviewVerdict.${item.precheck.review_verdict}`) }}
+            </span>
+            <span v-if="Array.isArray(item.precheck.review_gaps) && item.precheck.review_gaps.length">
+              {{ item.precheck.review_gaps.map(gap => t(`admin.strategy.reviewGaps.${gap}`)).join(' · ') }}
+            </span>
+            <span v-if="item.precheck.ai_lab">
+              {{ t('admin.strategy.reviewLab', undefined, { job: item.precheck.ai_lab.job_id.slice(0, 8), net: item.precheck.ai_lab.net_ai_value_usdt, cost: item.precheck.ai_lab.actual_llm_cost_usd }) }}
+            </span>
+          </div>
           <div v-if="item.validation_evidence" class="ap-precheck-metrics mono num">
             <span>{{ t('admin.agent.proposalPrecheckTrades') }}: {{ item.validation_evidence.total_trades ?? 0 }}</span>
             <span>{{ t('admin.agent.proposalPrecheckReturn') }}: {{ item.validation_evidence.total_return_pct ?? 0 }}%</span>

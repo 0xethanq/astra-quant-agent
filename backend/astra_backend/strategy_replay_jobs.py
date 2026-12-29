@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import copy
+import inspect
 import json
 import logging
 import os
@@ -11,6 +13,7 @@ import subprocess
 import sys
 from threading import Thread
 import time
+from typing import Any
 from uuid import uuid4
 
 from astra_backend import strategy_workbench
@@ -18,8 +21,9 @@ from astra_backend.config import env_snapshot, env_str
 from astra_backend.editions import get_edition
 from astra_backend.file_locks import NonBlockingFileLock
 from astra_backend.policy.io import _atomic_write_json
-from astra_backend.strategy_replay import ReplayRequest, run_strategy_replay
-from astra_backend.strategy_workbench import ROOT, get_version
+from astra_backend.strategy_replay import ReplayRequest, run_replay_preflight, run_strategy_replay
+from astra_backend.strategy_workbench import ROOT, get_account_risk_overrides, get_version
+from astra_backend.strategy_workbench_risk import resolved_suite_version
 from astra_backend.trading_settings import config_path
 
 logger = logging.getLogger(__name__)
@@ -45,7 +49,8 @@ def get_replay_job(job_id: str) -> dict:
     row = _read_account_job(job_id, strategy_workbench.account_key())
     if row is None:
         raise ValueError("Replay job not found")
-    return row
+    return {k: v for k, v in row.items()
+            if k not in {"risk_snapshot", "account_risk_overrides_snapshot", "pinned_versions"}}
 
 
 def read_review_job(job_id: str, account: str) -> dict:
@@ -88,7 +93,10 @@ def list_replay_jobs(*, limit: int = 20) -> list[dict]:
         row = _read_account_job(path.stem, account)
         if row is None:
             continue
-        jobs.append({key: value for key, value in row.items() if key != "report"})
+        jobs.append({
+            key: value for key, value in row.items()
+            if key not in {"report", "pinned_versions", "risk_snapshot", "account_risk_overrides_snapshot"}
+        })
         if len(jobs) >= max(1, min(limit, 20)):
             break
     return jobs
@@ -109,19 +117,80 @@ def _risk_snapshot() -> dict:
     }
 
 
+def _sanitize_pinned_version(version: dict[str, Any]) -> dict[str, Any]:
+    """Deep-copy a version snapshot for replay execution, stripping any secret credentials."""
+    snap = copy.deepcopy(version)
+    binding = snap.get("model_binding")
+    if isinstance(binding, dict):
+        for secret_key in ("api_key", "secret", "passphrase", "token"):
+            binding.pop(secret_key, None)
+    return snap
+
+
+def _pin_versions_for_account(version_ids: list[str], account: str) -> dict[str, dict[str, Any]]:
+    pinned: dict[str, dict[str, Any]] = {}
+    for vid in version_ids:
+        if vid in pinned:
+            continue
+        ver = get_version(vid)
+        resolved = resolved_suite_version(ver, account) if ver.get("suite") else ver
+        pinned[vid] = _sanitize_pinned_version(resolved)
+    return pinned
+
+
+def _invoke_replay(
+    request: ReplayRequest,
+    *,
+    venue: str,
+    risk: dict[str, Any],
+    progress: Any,
+    account_scope: str | None = None,
+    pinned_versions: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"venue": venue, "risk": risk, "progress": progress}
+    try:
+        params = inspect.signature(run_strategy_replay).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "account_scope" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        kwargs["account_scope"] = account_scope
+    if "pinned_versions" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        kwargs["pinned_versions"] = pinned_versions
+    return run_strategy_replay(request, **kwargs)
+
+
+def preflight_replay_request(request: ReplayRequest) -> dict[str, Any]:
+    """Run zero-token replay preflight bound to the current active account."""
+    account = strategy_workbench.account_key()
+    venue = get_edition().venue
+    if not account or account.partition(":")[0] != venue:
+        raise ValueError("Replay account unavailable for this edition")
+    risk = _risk_snapshot()
+    return run_replay_preflight(request, venue=venue, risk=risk, account_scope=account)
+
+
 def _execute_job_on_disk(job_path: Path) -> None:
     """Execute one persisted replay job JSON payload inside the current process."""
     row = json.loads(job_path.read_text(encoding="utf-8"))
     request = ReplayRequest.model_validate(row["request"])
     venue = str(row.get("venue") or get_edition().venue)
     risk = row.get("risk_snapshot") or _risk_snapshot()
+    account_scope = row.get("account_scope")
+    pinned_versions = row.get("pinned_versions") if isinstance(row.get("pinned_versions"), dict) else None
 
     def progress(step: int) -> None:
         row["steps"] = step
         _atomic_write_json(job_path, row)
 
     try:
-        report = run_strategy_replay(request, venue=venue, risk=risk, progress=progress)
+        report = _invoke_replay(
+            request,
+            venue=venue,
+            risk=risk,
+            progress=progress,
+            account_scope=account_scope,
+            pinned_versions=pinned_versions,
+        )
         row.update(status="completed", report=report)
     except ValueError as exc:
         row.update(status="failed", error=str(exc))
@@ -138,23 +207,28 @@ def _should_run_in_subprocess() -> bool:
     return run_strategy_replay is _ORIG_RUN_STRATEGY_REPLAY and env_str("ASTRA_REPLAY_INPROCESS") != "1"
 
 
-def start_replay_job(request: ReplayRequest) -> dict:
-    request.validate_news_versions([get_version(vid) for vid in request.version_ids])
+def start_replay_job(request: ReplayRequest, *, actor: str = "") -> dict:
     account = strategy_workbench.account_key()
     venue = get_edition().venue
     if not account or account.partition(":")[0] != venue:
         raise ValueError("Replay account unavailable for this edition")
+    pinned_versions = _pin_versions_for_account(request.version_ids, account)
+    request.validate_news_versions([pinned_versions[vid] for vid in request.version_ids])
     risk = _risk_snapshot()
+    account_overrides = get_account_risk_overrides(account)
     root = _dir()
     job_id = uuid4().hex
     path = root / f"{job_id}.json"
     row = {
         "id": job_id,
         "account_scope": account,
+        "actor": str(actor or ""),
         "status": "running",
         "request": request.model_dump(mode="json"),
         "venue": venue,
         "risk_snapshot": risk,
+        "account_risk_overrides_snapshot": account_overrides,
+        "pinned_versions": pinned_versions,
         "created_at": int(time.time()),
         "steps": 0,
         "worker_mode": "subprocess" if _should_run_in_subprocess() else "inprocess",
@@ -169,7 +243,14 @@ def start_replay_job(request: ReplayRequest) -> dict:
             _atomic_write_json(path, row)
 
         try:
-            report = run_strategy_replay(request, venue=venue, risk=risk, progress=progress)
+            report = _invoke_replay(
+                request,
+                venue=venue,
+                risk=risk,
+                progress=progress,
+                account_scope=account,
+                pinned_versions=pinned_versions,
+            )
             row.update(status="completed", report=report)
         except ValueError as exc:
             row.update(status="failed", error=str(exc))
@@ -203,7 +284,10 @@ def start_replay_job(request: ReplayRequest) -> dict:
 
     try:
         _atomic_write_json(path, row)
-        initial = {k: v for k, v in row.items() if k != "risk_snapshot"}
+        initial = {
+            k: v for k, v in row.items()
+            if k not in {"risk_snapshot", "account_risk_overrides_snapshot", "pinned_versions"}
+        }
         if _should_run_in_subprocess():
             child_env = env_snapshot()
             backend_root = str(ROOT)

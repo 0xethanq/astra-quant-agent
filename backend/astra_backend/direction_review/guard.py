@@ -233,6 +233,44 @@ class DirectionPauseStore:
         return {(str(r["symbol"]), str(r["side"])) for r in rows}
 
 
+def direction_prompt_feedback(
+    packages: list[dict], context: dict, version_id: str, *, data_dir: str | Path | None = None,
+) -> str:
+    """Describe the last committed pause and current conflicts without advancing either."""
+    if not direction_pause_enabled():
+        return ""
+    scope = {key: str(context.get(key) or "") for key in ("venue", "account_key", "environment")}
+    store = DirectionPauseStore(resolve_pause_db_path(data_dir))
+    try:
+        paused = store.list_paused_pairs(**scope, strategy_version_id=version_id)
+    except (sqlite3.Error, OSError):
+        _logger.warning("Direction prompt pause lookup unavailable")
+        return "Direction pause status unavailable. WAIT on new entries. Manage existing positions normally."
+    pool = build_pool_from_packages(packages)
+    conflicts, waiting = [], []
+    for symbol in CORE:
+        for action, side in SIDES.items():
+            ev = classify(pool, symbol, side)
+            if ev.issue:
+                return "Direction evidence incomplete. WAIT on new core entries. Manage existing positions normally."
+            label = f"{symbol} {action}"
+            if ev.group == "both":
+                conflicts.append(f"{label} ({ev.opposed}/4)")
+            if (symbol, side) in paused:
+                waiting.append(label)
+    if not conflicts and not waiting:
+        return ""
+    return (
+        "[Direction guard / entry only] 1H and >=3/4 VWAP opposed: "
+        + (", ".join(conflicts) or "none")
+        + ". Previously paused: " + (", ".join(waiting) or "none")
+        + ". For double opposition use WAIT with verifiable entry_watches. Do not reverse by default. "
+        "Once opposition clears, a valid fresh confirmed 15m watch within its price band allows recheck. "
+        f"Otherwise wait for {direction_pause_release_bars()} consecutive clean new 15m closes "
+        "and reapply on the following decision. Existing position protection remains mandatory."
+    )
+
+
 def _verified_watch_from_decision(decision: dict[str, Any]) -> VerifiedWatch | None:
     guard = decision.get("entry_watch_guard")
     if not isinstance(guard, dict):

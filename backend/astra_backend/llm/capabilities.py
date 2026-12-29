@@ -4,8 +4,9 @@
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import re
-from typing import Any, List
+from typing import Any, List, Tuple
 
 
 def _detect_reasoning_type(model_id: str) -> str:
@@ -162,45 +163,63 @@ def estimate_cache_savings_usd(model_id: str, cached_tokens: int) -> float:
     return round(float(cached_tokens) * (rate_per_m / 1_000_000.0), 4)
 
 
+def model_pricing_per_1m(model_id: str) -> Tuple[Decimal, Decimal, Decimal, bool]:
+    """Return (input_per_1m, output_per_1m, cached_input_per_1m, pricing_known) in USD."""
+    m = (model_id or "").lower()
+    if "claude-3-5" in m or "claude-3.5" in m or "claude-3-7" in m or "claude-3.7" in m:
+        return Decimal("3.00"), Decimal("15.00"), Decimal("0.30"), True
+    if "claude" in m and "haiku" in m:
+        return Decimal("0.80"), Decimal("4.00"), Decimal("0.08"), True
+    if "claude" in m:
+        return Decimal("3.00"), Decimal("15.00"), Decimal("0.30"), True
+    if "deepseek-reasoner" in m or "deepseek-r1" in m:
+        return Decimal("0.55"), Decimal("2.19"), Decimal("0.14"), True
+    if "deepseek" in m:
+        return Decimal("0.14"), Decimal("0.28"), Decimal("0.035"), True
+    if "gemini" in m:
+        if "pro" in m:
+            return Decimal("1.25"), Decimal("5.00"), Decimal("0.3125"), True
+        return Decimal("0.075"), Decimal("0.30"), Decimal("0.01875"), True
+    if "gpt-4o-mini" in m:
+        return Decimal("0.15"), Decimal("0.60"), Decimal("0.075"), True
+    if "gpt-4o" in m:
+        return Decimal("2.50"), Decimal("10.00"), Decimal("1.25"), True
+    if "o1" in m or "o3" in m or "o4" in m:
+        return Decimal("15.00"), Decimal("60.00"), Decimal("7.50"), True
+    if "qwen" in m:
+        return Decimal("0.20"), Decimal("0.60"), Decimal("0.05"), True
+    if "kimi" in m:
+        return Decimal("0.30"), Decimal("0.90"), Decimal("0.10"), True
+    return Decimal("0.50"), Decimal("1.50"), Decimal("0.15"), False
+
+
+def estimate_spend_usd_decimal(
+    model_id: str,
+    input_tokens: int,
+    output_tokens: int,
+    cached_tokens: int = 0,
+) -> Tuple[Decimal, bool]:
+    """Compute USD spend with Decimal precision using canonical per-model rates."""
+    in_tok = max(0, int(input_tokens or 0))
+    out_tok = max(0, int(output_tokens or 0))
+    cache_tok = max(0, min(in_tok, int(cached_tokens or 0)))
+    p_in, p_out, p_cache, known = model_pricing_per_1m(model_id)
+    if (in_tok + out_tok) <= 0:
+        return Decimal("0.000000"), known
+    uncached_in = in_tok - cache_tok
+    million = Decimal("1000000")
+    cost = (
+        (Decimal(uncached_in) / million) * p_in
+        + (Decimal(cache_tok) / million) * p_cache
+        + (Decimal(out_tok) / million) * p_out
+    )
+    return cost.quantize(Decimal("0.000001")), known
+
+
 def estimate_total_spend_usd(model_id: str, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> float:
     """根据大模型厂商官方标准定价动态估算累计 Token 支出（USD）。"""
     if (input_tokens + output_tokens) <= 0:
         return 0.0
-    m = (model_id or "").lower()
-
-    # 官方基准价（每 1M Tokens，USD）：(input_price_per_m, output_price_per_m, cached_input_price_per_m)
-    if "claude-3-5" in m or "claude-3.5" in m or "claude-3-7" in m or "claude-3.7" in m:
-        p_in, p_out, p_cache = 3.00, 15.00, 0.30
-    elif "claude" in m and "haiku" in m:
-        p_in, p_out, p_cache = 0.80, 4.00, 0.08
-    elif "deepseek-reasoner" in m or "deepseek-r1" in m:
-        p_in, p_out, p_cache = 0.55, 2.19, 0.14
-    elif "deepseek" in m:
-        p_in, p_out, p_cache = 0.14, 0.28, 0.035
-    elif "gemini" in m:
-        if "pro" in m:
-            p_in, p_out, p_cache = 1.25, 5.00, 0.3125
-        else:  # flash family (gemini-1.5-flash, gemini-2.0-flash, gemini-2.5-flash, gemini-3.8-flash)
-            p_in, p_out, p_cache = 0.075, 0.30, 0.01875
-    elif "gpt-4o-mini" in m:
-        p_in, p_out, p_cache = 0.15, 0.60, 0.075
-    elif "gpt-4o" in m:
-        p_in, p_out, p_cache = 2.50, 10.00, 1.25
-    elif "o1" in m or "o3" in m or "o4" in m:
-        p_in, p_out, p_cache = 15.00, 60.00, 7.50
-    elif "qwen" in m:
-        p_in, p_out, p_cache = 0.20, 0.60, 0.05
-    elif "kimi" in m:
-        p_in, p_out, p_cache = 0.30, 0.90, 0.10
-    else:
-        p_in, p_out, p_cache = 0.50, 1.50, 0.15
-
-    # 实际未缓存输入 Token = 总输入 - 缓存复用
-    uncached_in = max(0, input_tokens - cached_tokens)
-    cost = (
-        (uncached_in / 1_000_000.0) * p_in
-        + (cached_tokens / 1_000_000.0) * p_cache
-        + (output_tokens / 1_000_000.0) * p_out
-    )
-    return round(cost, 4)
+    cost, _ = estimate_spend_usd_decimal(model_id, input_tokens, output_tokens, cached_tokens)
+    return round(float(cost), 4)
 

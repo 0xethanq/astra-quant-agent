@@ -20,6 +20,9 @@ export interface AgentProposalPrecheck {
   high_risk_count?: number;
   gate_passed?: boolean;
   summary?: string;
+  review_verdict?: string;
+  review_gaps?: string[];
+  ai_lab?: { job_id: string; net_ai_value_usdt: string; actual_llm_cost_usd: string } | null;
 }
 
 export interface AgentProposalValidationEvidence {

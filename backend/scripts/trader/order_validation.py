@@ -81,6 +81,13 @@ def resolve_execution_brackets(
 ) -> Tuple[bool, Dict[str, Any] | str]:
     """Compute final entry price, order type, and SL/TP brackets or fail-closed rejection reason."""
     effective_px, effective_tp, effective_sl = price, tp_px, sl_px
+    quote_policy = (venue_ctx or {}).get("suite_quote")
+    if quote_policy:
+        from astra_backend.strategy_suite import quote_allowed
+
+        if not quote_allowed(quote_policy, price, exec_bid, exec_ask, pos_side == "long"):
+            release_signal_reservation(reservation, "套件报价限制")
+            return False, "套件报价缺失或超出价差、滑点上限"
 
     if env.simulated and not exec_tick_used:
         try:
@@ -289,6 +296,16 @@ def resolve_execution_brackets(
                 effective_px = clamped_px
             elif not ctx.get("entry_watch_guard"):
                 ord_type = "limit"
+
+    if quote_policy and quote_policy.get("maker_only") and ord_type != "post_only":
+        release_signal_reservation(reservation, "套件要求只挂单")
+        return False, "套件要求只挂单"
+    if quote_policy and quote_policy.get("max_drift_bps"):
+        from astra_backend.strategy_suite import within_limit
+
+        if not within_limit(price, entry_px, pos_side == "long", quote_policy["max_drift_bps"]):
+            release_signal_reservation(reservation, "套件成交价格限制")
+            return False, "套件成交价格限制"
 
     guard = venue_ctx.get("entry_guard") if isinstance(venue_ctx, dict) else None
     if guard is not None:

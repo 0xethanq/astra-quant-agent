@@ -2,6 +2,7 @@
 
 | Module | Responsibility |
 |---|---|
+| `trend_enhanced.py` | Closed 4H breakout and channel retest confirmation |
 | `intraday.py` | Closed 15-minute VWAP reclaim signals with 4-hour trend confirmation |
 | `portfolio_allocator.py` | Deterministic V3 / QuantPure portfolio allocation & position re-evaluation |
 | `portfolio_v2.py` | Portfolio Plan v2 JSON schema, normalization & cost-adjusted net R:R |

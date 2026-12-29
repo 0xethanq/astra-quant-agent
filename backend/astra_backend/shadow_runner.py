@@ -12,6 +12,11 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 
+from astra_backend.attribution.forward_shadow import (
+    empty_counterfactual_ledger,
+    record_ai_interventions,
+    step_counterfactual_ledger,
+)
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.file_locks import file_lock
 from astra_backend.policy.io import _atomic_write_json
@@ -144,6 +149,7 @@ def start_shadow_session(
                 "budget_halted": False,
             },
             "adapter_state": adapter.export_state(),
+            "ai_counterfactual_ledger": empty_counterfactual_ledger(),
         }
         _atomic_write_json(path, session)
         return _adapter_report_summary(session)
@@ -251,6 +257,7 @@ def start_shadow_arm(
                 "budget_halted": False,
             },
             "adapter_state": adapter.export_state(),
+            "ai_counterfactual_ledger": empty_counterfactual_ledger(),
         }
         _atomic_write_json(path, session)
         rep = _adapter_report_summary(session)
@@ -339,6 +346,7 @@ def _evaluate_shadow_decisions(
     llm_call_fn: Optional[Callable[..., Any]],
     warehouse: MarketReplayWarehouse,
     cadence_ms: int,
+    intervention_sink: Optional[List[Dict[str, Any]]] = None,
 ) -> tuple[List[Dict[str, Any]], Dict[str, str], Optional[Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]]]:
     """Evaluate one shadow cycle using quant, hybrid, legacy llm, or llm_portfolio_v2."""
     return _eval_shadow_decisions_impl(
@@ -361,6 +369,7 @@ def _evaluate_shadow_decisions(
         warehouse=warehouse,
         cadence_ms=cadence_ms,
         resolve_model_fn=resolve_strategy_model,
+        intervention_sink=intervention_sink,
     )
 
 
@@ -392,8 +401,18 @@ def _step_single_session_file(
         )
         adapter.load_state(session.get("adapter_state") or {})
         adapter.step(candle_snapshot)
+        cf_ledger = step_counterfactual_ledger(
+            session.get("ai_counterfactual_ledger"),
+            candle_snapshot,
+            now_ms=now_ms,
+        )
+        intervention_sink: List[Dict[str, Any]] = []
 
         version = dict(session.get("candidate_version") or {})
+        if version.get("suite"):
+            from astra_backend.strategy_workbench_risk import resolved_suite_version
+
+            version = resolved_suite_version(version, session["account_key"])
         cadence_ms = int(version.get("cadence_minutes") or 15) * 60_000
         live = {p["base"]: p for p in adapter.positions()}
         owned = dict(session.get("owned_positions") or {})
@@ -424,7 +443,16 @@ def _step_single_session_file(
             llm_call_fn=llm_call_fn,
             warehouse=warehouse,
             cadence_ms=cadence_ms,
+            intervention_sink=intervention_sink,
         )
+        if intervention_sink:
+            cf_ledger = record_ai_interventions(
+                cf_ledger,
+                intervention_sink,
+                equity_usdt=adapter.equity,
+                risk_ratio=eff_risk_ratio,
+                now_ms=now_ms,
+            )
         cycle_actions: Dict[str, int] = {}
         closed_for_reeval = dispatch_sandbox_signals(adapter, signals, cycle_actions, entries_only=False)
         if closed_for_reeval and callable(stage5_fn):
@@ -491,6 +519,7 @@ def _step_single_session_file(
             row["net_pnl_usdt"] = round(row["net_pnl_usdt"] + pnl, 4)
         session["playbook_breakdown"] = pb_trades
         session["adapter_state"] = adapter.export_state()
+        session["ai_counterfactual_ledger"] = cf_ledger
         _atomic_write_json(path, session)
 
         report = _adapter_report_summary(session)

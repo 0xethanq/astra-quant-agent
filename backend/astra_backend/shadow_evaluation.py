@@ -42,6 +42,7 @@ def _evaluate_shadow_decisions(
     warehouse: MarketReplayWarehouse,
     cadence_ms: int,
     resolve_model_fn: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+    intervention_sink: Optional[List[Dict[str, Any]]] = None,
 ) -> tuple[List[Dict[str, Any]], Dict[str, str], Optional[Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]]]:
     """Evaluate one shadow cycle using quant, hybrid, legacy llm, or llm_portfolio_v2."""
     if resolve_model_fn is None:
@@ -119,17 +120,30 @@ def _evaluate_shadow_decisions(
                 str(now_ms),
                 custom_instruction=extract_v3_custom_instruction(version),
             )
-            raw_v = _model_decisions(
-                [{"role": "system", "content": v_sys}, {"role": "user", "content": v_usr}],
-                runtime,
-                warehouse,
-                schema_version=mode,
-                cache_meta={"shadow": True, "version_id": version.get("id")},
-                llm_call_fn=llm_call_fn,
-                usage_tracker=usage_tracker,
-                max_total_tokens=max_total_tokens,
-                max_cost_usd=max_cost_usd,
-            )
+            usage_tracker.pop("last_call", None)
+            llm_failed = False
+            try:
+                raw_v = _model_decisions(
+                    [{"role": "system", "content": v_sys}, {"role": "user", "content": v_usr}],
+                    runtime,
+                    warehouse,
+                    schema_version=mode,
+                    cache_meta={"shadow": True},
+                    llm_call_fn=llm_call_fn,
+                    usage_tracker=usage_tracker,
+                    max_total_tokens=max_total_tokens,
+                    max_cost_usd=max_cost_usd,
+                )
+            except Exception as exc:
+                _logger.warning("Shadow V3 LLM review failed (fail-closed): %s", exc)
+                raw_v = {}
+                llm_failed = True
+            last_meta = usage_tracker.pop("last_call", None) or {}
+            win_src = str(last_meta.get("source") or ("budget_halted" if usage_tracker.get("budget_halted") else ("fail_closed_error" if llm_failed else "llm_live")))
+            if last_meta.get("truncated"):
+                raw_v = {}
+            if llm_failed or not isinstance(raw_v, dict) or not raw_v:
+                win_src = "budget_halted" if usage_tracker.get("budget_halted") else "fail_closed_error"
             sanitized = parse_v3_veto_response(
                 raw_v if isinstance(raw_v, dict) else {},
                 bundle.candidates,
@@ -139,6 +153,56 @@ def _evaluate_shadow_decisions(
             veto_reviews = dict(sanitized.get("veto_reviews") or {})
             position_reviews = dict(sanitized.get("position_reviews") or {})
             macro_assessment = str(sanitized.get("macro_assessment") or "")
+            if isinstance(intervention_sink, list):
+                if win_src in {"fail_closed_error", "budget_halted"}:
+                    intervention_sink.append({"kind": win_src})
+                else:
+                    for cand in bundle.candidates or ():
+                        iid = str(getattr(cand, "inst_id", "") or "")
+                        cid = str(getattr(cand, "candidate_id", "") or "")
+                        rev = veto_reviews.get(cid) or veto_reviews.get(iid) or {}
+                        if rev.get("decision_source") == "fail_closed_error":
+                            intervention_sink.append({"kind": "fail_closed_error"})
+                            continue
+                        v_tag = str(rev.get("verdict") or "").upper()
+                        if v_tag in {"VETO", "REDUCE"}:
+                            intervention_sink.append({
+                                "kind": "veto" if v_tag == "VETO" else "reduce_half",
+                                "inst_id": iid,
+                                "side": "long" if str(getattr(cand, "direction", "LONG")).upper() in {"LONG", "BUY_LONG"} else "short",
+                                "playbook": str(getattr(cand, "playbook", "unspecified")),
+                                "entry_price": float(getattr(cand, "entry_price", 0.0) or 0.0),
+                                "sl_price": float(getattr(cand, "invalidation_price", 0.0) or 0.0),
+                                "tp_price": float(getattr(cand, "target_price", 0.0) or 0.0),
+                                "hold_horizon_hours": float(getattr(cand, "hold_horizon_hours", 72.0) or 72.0),
+                                "reason": str(rev.get("summary_reason") or ""),
+                                "decision_source": win_src,
+                            })
+                    for iid, prev in position_reviews.items():
+                        if any(r.inst_id == iid and r.recommended_action in {"CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE"}
+                               for r in bundle.reevals):
+                            continue
+                        p_tag = str(prev.get("verdict") or "").upper()
+                        if p_tag in {"CLOSE_THESIS_INVALIDATED", "REDUCE_PARTIAL"}:
+                            base_p = canonical_base(iid)
+                            pos = live.get(base_p) or {}
+                            if pos:
+                                cur_px = float(pos.get("mark_price") or pos.get("entry_price") or 0.0)
+                                p_side = str(pos.get("side") or "long").lower()
+                                reduce_frac = float(prev.get("reduce_pct") or 0.5) if p_tag == "REDUCE_PARTIAL" else 1.0
+                                qty = abs(float(pos.get("amount") or 0.0)) * float(pos.get("ct_val") or 1.0)
+                                intervention_sink.append({
+                                    "kind": "early_exit",
+                                    "inst_id": iid,
+                                    "side": p_side,
+                                    "playbook": str(pos.get("playbook") or "position_review"),
+                                    "entry_price": cur_px,
+                                    "sl_price": float(stops.get((base_p, p_side)) or pos.get("initial_sl_px") or 0.0),
+                                    "tp_price": float(pos.get("take_profit_price") or 0.0),
+                                    "notional_usdt": qty * cur_px * max(0.1, min(1.0, reduce_frac)),
+                                    "reason": str(prev.get("reason") or ""),
+                                    "decision_source": win_src,
+                                })
 
         allocated = allocate_portfolio_v3(
             bundle=bundle,

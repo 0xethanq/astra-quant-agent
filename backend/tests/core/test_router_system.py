@@ -457,6 +457,18 @@ class AdminRuntimeRouteTests(_Base):
         self.assertEqual(rows["ETH-USDT-SWAP"]["confidence"], 0.5)
         self.assertEqual(rows["ETH-USDT-SWAP"]["timestamp"], "123")
 
+    def test_blocked_decision_retains_original_side_and_reason(self):
+        self._start(mock.patch.object(A, "get_active_llm_runtime", return_value={}))
+        self._start(mock.patch.object(A, "read_json", return_value={
+            "BTC": {"decision": {"action": "WAIT", "original_action": "BUY_LONG",
+                                 "gate_blocked": True, "gate_reason": "direction_pause:wait_conflict"}},
+        }))
+        row, = A.admin_runtime(x_astra_admin_token="tok")["full_decisions"]
+        self.assertTrue(row["gate_blocked"])
+        self.assertEqual(row["original_action"], "BUY_LONG")
+        self.assertEqual(row["action"], "WAIT")
+        self.assertEqual(row["gate_reason"], "direction_pause:wait_conflict")
+
     def test_full_decisions_accepts_list_payload_and_other_types(self):
         self._start(mock.patch.object(A, "get_active_llm_runtime", return_value={}))
         self._start(mock.patch.object(A, "read_json", return_value=[{"instId": "BTC"}]))

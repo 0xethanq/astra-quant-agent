@@ -104,7 +104,14 @@ def get_version(version_id: str) -> dict:
 
 
 def public_version(version: dict) -> dict:
-    out = {key: value for key, value in version.items() if key not in {"prompt_snapshot", "prompt_override", "council_draft"}}
+    out = {key: value for key, value in version.items() if key not in {"prompt_snapshot", "prompt_override", "council_draft", "council_snapshot"}}
+    if version.get("suite"):
+        council = version.get("council_draft") or version.get("council_snapshot") or {}
+        out["suite_summary"] = {
+            "council_roles": sorted(council.get("roles") or {}),
+            "risk_count": len(version.get("risk_snapshot") or {}),
+            "prompt_chars": len(_combined_prompt_text(version)),
+        }
     out["read_only_benchmark"] = not _is_online_strategy(version)
     return out
 
@@ -129,6 +136,34 @@ def _review_revision(state: dict, account: str) -> str:
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
+def _verify_publish_prompt(version: dict) -> None:
+    from astra_backend.direction_review.prompt_experiment import STRATEGY_P_PROFILE_ID, verify_p_binding
+
+    if version.get("prompt_profile_id") == STRATEGY_P_PROFILE_ID:
+        profile, _ = resolve_strategy_prompt_profile(version)
+        verify_p_binding(STRATEGY_P_PROFILE_ID, profile)
+
+
+def _prompt_binding_status(version: dict | None) -> dict | None:
+    if not version or version.get("mode") != ONLINE_STRATEGY_MODE:
+        return None
+    from scripts.prompt_library import active_profile
+    from astra_backend.direction_review.prompt_experiment import verify_p_binding
+
+    bound = version.get("prompt_profile_id")
+    try:
+        default = active_profile()["id"]
+        profile, _ = resolve_strategy_prompt_profile(version)
+        verify_p_binding(bound, profile)
+        effective = (profile or {}).get("id")
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return {"status": "unavailable", "bound": bound}
+    status = "unavailable" if not effective or (bound and effective != bound) else (
+        "different_default" if effective != default else "ok"
+    )
+    return {"status": status, "bound": bound, "effective": effective, "default": default}
+
+
 def list_versions(account: str) -> dict:
     state = _read(_path())
     history = state["activation_history"].get(account) or []
@@ -143,6 +178,7 @@ def list_versions(account: str) -> dict:
         "rollback_version_ids": _rollback_version_ids(state, account),
         "account_risk_overrides": dict(state["account_risk_overrides"].get(account) or {}),
         "active_model_status": describe_strategy_model_status(active_ver) if active_ver else None,
+        "active_prompt_status": _prompt_binding_status(active_ver),
     }
 
 
@@ -153,7 +189,10 @@ def _combined_prompt_text(version: dict) -> str:
         sys_txt = str(snap.get("trading_system") or "").strip()
         if sys_txt:
             parts.append(f"[trading_system]\n{sys_txt}")
-    ovr = str(version.get("prompt_override") or "").strip()
+    position = (version.get("suite") or {}).get("position_instruction")
+    if position:
+        parts.append(f"[position]\n{position}")
+    ovr = str(version.get("prompt_override") or version.get("prompt_instruction") or "").strip()
     if ovr:
         parts.append(f"[prompt_override]\n{ovr}")
     return "\n\n".join(parts)
@@ -183,7 +222,7 @@ def diff_versions(base_version_id: str, target_version_id: str) -> dict:
         "model_binding", "model_mode", "prompt_profile_id", "prompt_mode", "wakeup_policy", "rules",
         "playbook_overrides", "allow_experimental_playbooks", "include_range_repricing",
         "dynamic_weight_enabled", "veto_mode",
-        "hypothesis", "parent_version_id",
+        "hypothesis", "parent_version_id", "suite",
     )
     field_diffs = [
         {"field": field, "before": base.get(field), "after": target.get(field)}
@@ -306,6 +345,11 @@ def freeze_draft(draft: StrategyDraft) -> dict:
         spec["prompt_profile_id"] = profile["id"]
         spec["prompt_snapshot"] = profile
         spec["prompt_override"] = "\n\n".join(filter(None, (read_prompt_override(), draft.prompt_instruction)))
+    if draft.mode in ONLINE_STRATEGY_MODES:
+        from astra_backend.strategy_suite import freeze_suite
+
+        return freeze_suite(spec)
+    spec.pop("suite", None)
     return spec
 
 
@@ -428,7 +472,7 @@ class StrategyChanged(ValueError):
 
 def _record_activation(
     state: dict, account: str, version_id: str, *, actor: str, reason: str, action: str,
-    review: dict | None = None,
+    review: dict | None = None, idempotency_key: str | None = None,
 ) -> None:
     current = state["active"].get(account)
     state["previous"][account] = current
@@ -442,6 +486,7 @@ def _record_activation(
         "reason": reason,
         "action": action,
         **({"review": review} if review is not None else {}),
+        **({"idempotency_key": idempotency_key} if idempotency_key else {}),
     })
     state["activation_history"][account] = history[-50:]
 
@@ -488,11 +533,27 @@ def activate(
     actor: str = "",
     reason: str = "",
     review: dict | None = None,
+    idempotency_key: str | None = None,
 ) -> dict:
     path = _path()
     with file_lock(path):
         state = _read(path)
         current = state["active"].get(account)
+        if idempotency_key:
+            history = state["activation_history"].get(account) or []
+            matched = next((h for h in reversed(history) if h.get("idempotency_key") == idempotency_key), None)
+            if matched is not None:
+                prev_review_id = (matched.get("review") or {}).get("review_id")
+                req_review_id = (review or {}).get("review_id")
+                if matched.get("to_version") == version_id and prev_review_id == req_review_id:
+                    return {
+                        "account": account,
+                        "from_version": matched.get("from_version"),
+                        "to_version": matched.get("to_version"),
+                        "changed": False,
+                        "idempotent_replay": True,
+                    }
+                raise StrategyChanged("Idempotency key already used with different activation intent.")
         if review is not None and (
             account_key() != account or review["revision"] != _review_revision(state, account)
             or review["account_scope"] != account or review["candidate"]["id"] != version_id
@@ -505,10 +566,14 @@ def activate(
             raise ValueError("Select a V2 version to publish")
         if version_id not in state["versions"]:
             raise ValueError("Strategy version not found")
+        _verify_publish_prompt(state["versions"][version_id])
         resolve_strategy_model(require_online_strategy(state["versions"][version_id]))
         changed = current != version_id
         if changed:
-            _record_activation(state, account, version_id, actor=actor, reason=reason, action="activate", review=review)
+            _record_activation(
+                state, account, version_id, actor=actor, reason=reason, action="activate",
+                review=review, idempotency_key=idempotency_key,
+            )
             _atomic_write_json(path, state)
     return {"account": account, "from_version": current, "to_version": version_id, "changed": changed}
 
@@ -545,6 +610,7 @@ def rollback_to_version(
             if steps > len(chain):
                 raise ValueError(f"Only {len(chain)} prior V2 version(s) available for rollback")
             resolved = chain[steps - 1]
+        _verify_publish_prompt(state["versions"][resolved])
         resolve_strategy_model(require_online_strategy(state["versions"][resolved]))
         changed = resolved != current
         if changed:
@@ -572,7 +638,10 @@ def resolve_strategy_prompt_profile(version: dict | None) -> tuple[dict[str, Any
         pid = str(version.get("prompt_profile_id") or "").strip()
         try:
             profile = resolve_profile(get_profile(pid)) if pid else active_profile()
-        except Exception:
+        except ValueError:
+            from astra_backend.direction_review.prompt_experiment import STRATEGY_P_PROFILE_ID
+            if pid == STRATEGY_P_PROFILE_ID:
+                raise
             profile = active_profile()
         extra = str(version.get("prompt_instruction") or "").strip()
         override = "\n\n".join(filter(None, (read_prompt_override(), extra)))

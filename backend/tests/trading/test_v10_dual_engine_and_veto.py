@@ -85,6 +85,42 @@ class DualEngineFeaturesAndSignalsTests(unittest.TestCase):
         self.assertEqual(feats["trend_guard_4h"],
                          {"previous_close": 197.0, "efficiency": 1.0, "true_range_atr": 1.0})
 
+    def test_enhanced_breakout_rejects_missing_btc_and_failed_quotes(self):
+        features = {
+            "close_4h": 112, "atr_4h": 2, "ret_14d_pct": 8,
+            "donchian_high_60_4h": 111, "donchian_low_60_4h": 98,
+            "ema21_4h": 108, "ema55_4h": 105, "adx_4h": 25, "vol_ratio_4h": 1.5,
+            "trend_guard_4h": {"true_range_atr": 1.5},
+        }
+
+        def evaluate(price=112, btc=3):
+            return evaluate_dual_engine_signal(
+                features, price=price, btc_ret_14d_pct=btc, entry_policy="dual_enhanced_v1",
+            )
+
+        self.assertEqual(evaluate()["confidence"], 87)
+        self.assertFalse(evaluate(btc=None)["triggered"])
+        self.assertFalse(evaluate(btc=-5)["triggered"])
+        self.assertFalse(evaluate(price=111)["triggered"])
+        self.assertFalse(evaluate(price=113)["triggered"])
+        features["vol_ratio_4h"] = 1.1
+        self.assertFalse(evaluate()["triggered"])
+        self.assertTrue(evaluate_dual_engine_signal(features, price=112)["triggered"])
+
+    def test_enhanced_retest_uses_prior_breakout_and_closed_bar(self):
+        for sign, key, action in [(1, "retest_long", "BUY_LONG"), (-1, "retest_short", "SELL_SHORT")]:
+            closes = [100.0] * 97 + [100 + sign * 2, 100 + sign * 1.5]
+            raw = _make_4h_candles_chronological(closes, spreads=[1.0] * 99)
+            features = compute_4h_features(raw)
+            self.assertEqual(features["trend_guard_4h"][key], 100 + sign)
+            features.update(ret_14d_pct=sign * 8, adx_4h=23, vol_ratio_4h=1.2)
+            args = {"price": closes[-1], "btc_ret_14d_pct": 0, "entry_policy": "dual_enhanced_v1"}
+            result = evaluate_dual_engine_signal(features, **args)
+            self.assertEqual(result["action"], action)
+            self.assertEqual(result["setup_type"], SETUP_S5_PULLBACK)
+            del features["trend_guard_4h"][key]
+            self.assertFalse(evaluate_dual_engine_signal(features, **args)["triggered"])
+
     def test_guard_requires_breakout_to_hold_on_both_sides(self):
         features = {
             "close_4h": 112, "atr_4h": 2, "ret_14d_pct": 8,

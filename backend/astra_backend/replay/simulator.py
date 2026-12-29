@@ -8,6 +8,8 @@ from typing import Any, Callable, Optional
 
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.replay._shared import replay_attr
+from astra_backend.replay.anonymizer import AnonymizationContext, classify_cutoff_exposure
+from astra_backend.replay.council_replay import resolve_replay_council_config, run_v3_council_replay_decision
 from astra_backend.replay.loader import (
     BAR_MS,
     ReplayRequest,
@@ -17,13 +19,22 @@ from astra_backend.replay.loader import (
     _model_decisions,
     _ms,
 )
-from astra_backend.replay.metrics import build_playbook_breakdown, payoff_ratio, rolling_validation
+from astra_backend.replay.metrics import (
+    build_playbook_breakdown,
+    build_playbook_robustness,
+    build_trade_breakdowns,
+    inference_counts,
+    payoff_ratio,
+    record_verdicts,
+    rolling_validation,
+)
 from astra_backend.replay.planner import (
     allocate_legacy_bar_orders,
     build_bar_packages,
     build_management_signals,
     build_orders_from_v2_plan,
     evaluate_post_close_reeval,
+    price_breakout_maker,
 )
 from astra_backend.sandbox.cost_model import ExecutionCostModel
 from astra_backend.sandbox.replay import PointInTimeReplayEngine
@@ -49,6 +60,13 @@ def _run_version(
     news_event_venue: str = "",
     cost_model: Optional[ExecutionCostModel] = None,
     sub_bars_1m: Optional[dict[str, list[list[Any]]]] = None,
+    dry_run_count_only: bool = False,
+    anonymization_mode: Optional[str] = None,
+    trial_index: int = 0,
+    ai_scope: str = "full",
+    custom_v3_veto_fn: Optional[Callable[..., dict[str, Any]]] = None,
+    keep_full_records: bool = False,
+    job_budget: Optional[dict[str, Any]] = None,
 ) -> dict:
     from astra_backend.brain.portfolio_v2 import (
         PORTFOLIO_V2_SCHEMA_VERSION,
@@ -96,12 +114,41 @@ def _run_version(
         "prompt_tokens": 0,
         "completion_tokens": 0,
         "total_tokens": 0,
+        "provider_cached_tokens": 0,
         "estimated_cost_usd": 0.0,
+        "estimated_cost_usd_str": "0.000000",
         "cache_hits": 0,
         "cache_misses": 0,
         "cached_tokens_saved": 0,
+        "usage_reported_calls": 0,
+        "usage_estimated_calls": 0,
+        "truncated_responses": 0,
+        "pricing_known": True,
         "budget_halted": False,
     }
+    ai_counts: Counter[str] = Counter()
+    eff_anon = str(anonymization_mode or getattr(request, "anonymization_mode", "off") or "off")
+    if eff_anon == "paired_audit":
+        eff_anon = "off"
+    anonymizer = (
+        AnonymizationContext(
+            list(minutes),
+            start_ms=_ms(request.start),
+            initial_prices={sym: float(rows[0][1]) for sym, rows in minutes.items() if rows},
+        )
+        if eff_anon == "masked_price_normalized"
+        else None
+    )
+    council_requested = bool(
+        version.get("council_enabled")
+        or str(version.get("veto_mode") or "").strip().lower() == "council_veto"
+    )
+    council_cfg = (
+        resolve_replay_council_config(version)
+        if (is_v3 and not dry_run_count_only and custom_v3_veto_fn is None and str(version.get("veto_mode") or "").strip().lower() != "deterministic")
+        else None
+    )
+    council_agreements: list[float] = []
     cost_bps_by_symbol = (
         cost_model.round_trip_cost_bps_by_symbol()
         if is_v3 and cost_model is not None and hasattr(cost_model, "round_trip_cost_bps_by_symbol")
@@ -125,6 +172,9 @@ def _run_version(
             minutes=minutes, four_hours=four_hours, oi_data=oi_data, is_v2=is_v2, is_v3=is_v3,
         )
 
+    if job_budget is not None:
+        usage_tracker["_job_budget"] = job_budget
+
     def decide(system: str, user: str, *, schema_ver: str = "legacy", inst_ids: Optional[list[str]] = None) -> dict:
         decisions["model_batches"] += 1
         resp_fmt = (
@@ -144,8 +194,8 @@ def _run_version(
             "entry_policy": entry_policy,
             "exit_policy": version.get("exit_policy"),
             "counter_4h_policy": version.get("counter_4h_policy"),
-            "version_id": version.get("id"),
         }
+        usage_tracker.pop("last_call", None)
         try:
             fn_model = replay_attr("_model_decisions", _model_decisions)
             return fn_model(
@@ -159,11 +209,50 @@ def _run_version(
                 usage_tracker=usage_tracker,
                 max_total_tokens=request.max_total_tokens,
                 max_cost_usd=request.max_cost_usd,
+                max_llm_calls=request.max_llm_calls,
+                cache_policy=request.cache_policy,
+                anonymization_mode=eff_anon,
+                trial_index=trial_index,
             )
         except Exception as exc:
             _logger.warning("Replay decision model call failed (%s): %s", mode, exc)
             decisions["model_failures"] += 1
+            if "last_call" not in usage_tracker:
+                usage_tracker["last_call"] = {
+                    "source": "budget_halted" if usage_tracker.get("budget_halted") else "fail_closed_error",
+                    "cache_hit": False,
+                    "latency_ms": 0,
+                    "truncated": False,
+                }
             return {}
+
+    def _invoke_v3_review(v_sys: str, v_usr: str, candidates: Any, reevals: Any, as_of_ms: int) -> tuple[dict[str, Any], Optional[dict[str, Any]]]:
+        if anonymizer is not None:
+            v_usr = anonymizer.anonymize_v3_user_prompt(v_usr, as_of_ms=as_of_ms)
+        if council_cfg is not None:
+            return run_v3_council_replay_decision(
+                council_cfg=council_cfg,
+                base_system=v_sys,
+                user_payload=v_usr,
+                candidates=candidates,
+                reevals=reevals,
+                fallback_runtime=runtime or {"model": f"replay-{mode}"},
+                warehouse=warehouse,
+                llm_call_fn=llm_call_fn,
+                usage_tracker=usage_tracker,
+                decisions_counter=decisions,
+                max_total_tokens=request.max_total_tokens,
+                max_cost_usd=request.max_cost_usd,
+                max_llm_calls=request.max_llm_calls,
+                cache_policy=request.cache_policy,
+                anonymization_mode=eff_anon,
+                trial_index=trial_index,
+                de_anonymize_fn=anonymizer.de_anonymize_v3_response if anonymizer is not None else None,
+            )
+        raw_resp = decide(v_sys, v_usr, schema_ver=mode)
+        if anonymizer is not None:
+            raw_resp = anonymizer.de_anonymize_v3_response(raw_resp)
+        return raw_resp, None
 
     def step(adapter: Any, timestamp: int) -> list[dict[str, Any]]:
         nonlocal step_count
@@ -306,15 +395,42 @@ def _run_version(
                 r.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE")
                 for r in (bundle.reevals or ())
             )
+            ai_counts["regular_windows"] += 1
+            if ai_scope == "entry_only":
+                window_eligible = len(bundle.candidates) > 0
+            elif ai_scope == "exit_only":
+                window_eligible = has_thesis_close
+            else:
+                window_eligible = len(bundle.candidates) > 0 or has_thesis_close
+            if window_eligible:
+                ai_counts["eligible_windows"] += 1
+                ai_counts["eligible_candidates_total"] += len(bundle.candidates)
             need_llm = (
-                mode == "candidate_portfolio_v3"
-                and veto_mode != "deterministic"
-                and (len(bundle.candidates) > 0 or has_thesis_close)
+                not dry_run_count_only
+                and mode == "candidate_portfolio_v3"
+                and (veto_mode != "deterministic" or callable(custom_v3_veto_fn))
+                and window_eligible
             )
             veto_reviews: dict[str, dict[str, Any]] | None = None
             position_reviews: dict[str, dict[str, Any]] | None = None
             macro_assessment = ""
-            if need_llm:
+            window_source = "deterministic"
+            window_cache_hit = False
+            window_latency_ms = 0
+            window_failed = False
+            if need_llm and callable(custom_v3_veto_fn):
+                raw_v = custom_v3_veto_fn(candidates=bundle.candidates, reevals=bundle.reevals, as_of_ms=as_of)
+                window_source = "placebo_random"
+                sanitized = parse_v3_veto_response(
+                    raw_v if isinstance(raw_v, dict) else {},
+                    bundle.candidates,
+                    open_positions=bundle.reevals,
+                    fail_closed=False,
+                )
+                veto_reviews = dict(sanitized.get("veto_reviews") or {}) if ai_scope != "exit_only" else None
+                position_reviews = dict(sanitized.get("position_reviews") or {}) if ai_scope != "entry_only" else None
+                macro_assessment = str(sanitized.get("macro_assessment") or "placebo")
+            elif need_llm:
                 sides = {p["instId"]: live[p["name"]]["side"] for p in packages if p["name"] in live}
                 v_sys, v_usr = build_v3_veto_prompts(
                     bundle.candidates,
@@ -325,18 +441,72 @@ def _run_version(
                     str(as_of),
                     custom_instruction=extract_v3_custom_instruction(version),
                 )
-                raw_v = decide(v_sys, v_usr, schema_ver=mode)
+                failures_before = decisions["model_failures"]
+                raw_v, c_meta = _invoke_v3_review(v_sys, v_usr, bundle.candidates, bundle.reevals, as_of)
+                if c_meta is not None:
+                    if c_meta.get("seat_agreement_pct") is not None:
+                        council_agreements.append(float(c_meta["seat_agreement_pct"]))
+                    ai_counts["council_windows"] += 1
+                    trace_row["council_seat_verdicts"] = c_meta.get("seat_verdicts") or {}
+                    trace_row["council_seat_agreement_pct"] = c_meta.get("seat_agreement_pct")
+                last_meta = usage_tracker.get("last_call") or {}
+                window_source = str(last_meta.get("source") or ("llm_live" if raw_v else "fail_closed_error"))
+                window_cache_hit = bool(last_meta.get("cache_hit"))
+                window_latency_ms = int(last_meta.get("latency_ms") or 0)
+                window_failed = not bool(raw_v) or window_source in {"fail_closed_error", "budget_halted"}
+                if window_failed or last_meta.get("truncated"):
+                    window_source = "budget_halted" if window_source == "budget_halted" else "fail_closed_error"
+                    window_failed = True
+                    raw_v = {}
                 sanitized = parse_v3_veto_response(
                     raw_v if isinstance(raw_v, dict) else {},
                     bundle.candidates,
                     open_positions=bundle.reevals,
                     fail_closed=True,
                 )
-                veto_reviews = dict(sanitized.get("veto_reviews") or {})
-                position_reviews = dict(sanitized.get("position_reviews") or {})
+                veto_reviews = dict(sanitized.get("veto_reviews") or {}) if ai_scope != "exit_only" else None
+                position_reviews = dict(sanitized.get("position_reviews") or {}) if ai_scope != "entry_only" else None
                 macro_assessment = str(sanitized.get("macro_assessment") or "")
+                if ai_scope != "entry_only":
+                    for pos in bundle.reevals or ():
+                        if pos.recommended_action in ("CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE"):
+                            ai_counts["required_answers"] += 1
+                            reply = (position_reviews or {}).get(pos.inst_id)
+                            if reply and reply.get("decision_source") != "fail_closed_error":
+                                ai_counts["valid_answers"] += 1
+                            else:
+                                window_failed = True
+                if any(v.get("decision_source") == "fail_closed_error" for v in (veto_reviews or {}).values()):
+                    window_failed = True
+                if window_failed:
+                    ai_counts["failed_windows"] += 1
+                    if decisions["model_failures"] == failures_before:
+                        ai_counts["incomplete_batches"] += 1
+                    if window_source == "budget_halted":
+                        ai_counts["budget_halted_windows"] += 1
+                        decisions["llm_budget_halted_windows"] += 1
+                else:
+                    ai_counts["succeeded_windows"] += 1
             elif mode == "candidate_portfolio_v3":
                 decisions["zero_token_idle_windows"] += 1
+            trace_row["decision_source"] = window_source
+            trace_row["cache_hit"] = window_cache_hit
+            trace_row["latency_ms"] = window_latency_ms
+            trace_row["model_failed"] = window_failed
+            if veto_reviews:
+                trace_row["veto_reviews"] = record_verdicts(
+                    bundle.candidates, veto_reviews, window_source, as_of, "regular", ai_counts, decisions,
+                )
+            if position_reviews:
+                trace_row["position_reviews"] = {
+                    k: {
+                        "verdict": v.get("verdict"),
+                        "reason": str(v.get("reason") or "")[:80],
+                        "quant_exit": any(r.inst_id == k and r.recommended_action in
+                                          {"CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE"} for r in bundle.reevals),
+                    }
+                    for k, v in position_reviews.items()
+                }
 
             allocated = allocate_portfolio_v3(
                 bundle=bundle,
@@ -379,6 +549,7 @@ def _run_version(
                 act = str(ord_sig.get("action") or "BUY_LONG")
                 decisions[act] += 1
                 trace_row["actions"][iid] = act
+                ord_sig["decision_id"] = f"{as_of}:regular:{ord_sig.get('candidate_id') or iid}"
                 atr_val = float(ord_sig.get("atr") or 0.0)
                 dist = atr_val * float(ord_sig.get("trail_atr_mult") or 3.0)
                 if dist > 0:
@@ -388,7 +559,7 @@ def _run_version(
                     owned.setdefault(base, {})
                     owned[base]["range_setup_15m"] = pkg_s.get("range_setup_15m")
                     owned[base]["range_target"] = float(ord_sig.get("take_profit_price") or 0.0)
-                orders.append(ord_sig)
+                orders.append(price_breakout_maker(ord_sig, pkg_s, specs))
             for iid, d_row in (allocated.get("decisions") or {}).items():
                 if iid not in trace_row["actions"]:
                     trace_row["actions"][iid] = str((d_row or {}).get("action") or "WAIT")
@@ -425,12 +596,20 @@ def _run_version(
                 trigger_type="replay_cadence",
                 news_events=events,
             )
+            v2_payload_obj = {"canonical_snapshot": snap, "risk_budget": risk}
+            if anonymizer is not None:
+                v2_user_str, v2_inst_ids = anonymizer.anonymize_v2_payload(v2_payload_obj, as_of_ms=as_of)
+            else:
+                v2_user_str = json.dumps(v2_payload_obj, ensure_ascii=False)
+                v2_inst_ids = [str(p["instId"]) for p in packages if p.get("instId")]
             raw_resp = decide(
                 prompt,
-                json.dumps({"canonical_snapshot": snap, "risk_budget": risk}, ensure_ascii=False),
+                v2_user_str,
                 schema_ver=PORTFOLIO_V2_SCHEMA_VERSION,
-                inst_ids=[str(p["instId"]) for p in packages if p.get("instId")],
+                inst_ids=v2_inst_ids,
             )
+            if anonymizer is not None and raw_resp:
+                raw_resp = anonymizer.de_anonymize_v2_response(raw_resp)
             if not raw_resp:
                 decision_trace.append(trace_row)
                 return []
@@ -472,6 +651,28 @@ def _run_version(
             decision_trace=decision_trace,
         )
 
+    def post_close_vote(system, user, candidates, reevals, as_of, equity):
+        from astra_backend.brain.veto import parse_v3_veto_response
+
+        if callable(custom_v3_veto_fn):
+            raw = custom_v3_veto_fn(candidates=candidates, reevals=reevals, as_of_ms=as_of)
+            source = "placebo_random"
+        else:
+            raw, _ = _invoke_v3_review(system, user, candidates, reevals, as_of)
+            meta = usage_tracker.get("last_call") or {}
+            source = meta.get("source", "llm_live")
+            if meta.get("truncated") or not raw:
+                raw = {}
+                if source != "budget_halted":
+                    source = "fail_closed_error"
+        reviews = parse_v3_veto_response(raw, candidates, open_positions=reevals)["veto_reviews"]
+        decision_trace.append({
+            "as_of": as_of, "ts_ms": as_of - BAR_MS, "stage": "post_close",
+            "equity": equity, "actions": {}, "decision_source": source,
+            "veto_reviews": record_verdicts(candidates, reviews, source, as_of, "post_close", ai_counts, decisions),
+        })
+        return raw
+
     def post_close_reeval(adapter: Any, timestamp: int, closed_watches: list[dict]) -> list[dict[str, Any]]:
         return evaluate_post_close_reeval(
             adapter=adapter, timestamp=timestamp, closed_watches=closed_watches,
@@ -480,6 +681,9 @@ def _run_version(
             eff_risk_ratio=eff_risk_ratio, effective_risk_values=effective_risk_values,
             specs=specs, owned=owned, cadence_ms=cadence_ms, decisions=decisions,
             build_packages_fn=_build_bar_packages, decide=decide, cost_bps_by_symbol=cost_bps_by_symbol,
+            v3_review_fn=lambda *args: post_close_vote(*args, adapter.equity),
+            anonymizer=anonymizer,
+            dry_run_count_only=dry_run_count_only or ai_scope == "exit_only",
         )
 
     report = engine.run_replay(
@@ -506,10 +710,32 @@ def _run_version(
     report["equity_curve"] = curve[:-1:max(1, len(curve) // 250)] + curve[-1:]
     report["fees_usdt"] = round(sum(float(row["fee"]) + float(row["entry_fee"]) for row in full_trades), 6)
     playbook_breakdown = build_playbook_breakdown(full_trades)
+    by_symbol_breakdown, by_exit_reason_breakdown = build_trade_breakdowns(full_trades)
 
     report["payoff_ratio"] = payoff_ratio(full_trades)
     report["trades"] = full_trades[-100:]
-    return {
+    usage_tracker.pop("last_call", None)
+    usage_tracker.pop("_job_budget", None)
+
+    arm_rob = robust_pack["robustness"] if isinstance(robust_pack.get("robustness"), dict) else {}
+    by_pb_rob = build_playbook_robustness(full_trades, arm_rob)
+
+    inference_health = {
+        **inference_counts(decisions, ai_counts, usage_tracker, len(decision_trace)),
+        "anonymization_mode": eff_anon,
+        "ai_scope": ai_scope,
+        "trial_index": int(trial_index),
+        "council_replayed": bool(council_cfg is not None),
+        "council_windows": int(ai_counts.get("council_windows") or 0),
+        "council_avg_seat_agreement_pct": (
+            round(sum(council_agreements) / len(council_agreements), 2) if council_agreements else None
+        ),
+        "council_requested_but_single_model": bool(
+            council_requested and mode == "candidate_portfolio_v3" and council_cfg is None and not dry_run_count_only
+        ),
+    }
+
+    arm_out: dict[str, Any] = {
         "version_id": version["id"],
         "name": version["name"],
         "mode": mode,
@@ -524,9 +750,28 @@ def _run_version(
             "latest_funnel": latest_funnel,
         },
         "playbook_breakdown": playbook_breakdown,
+        "by_symbol_breakdown": by_symbol_breakdown,
+        "by_exit_reason_breakdown": by_exit_reason_breakdown,
         "model": (runtime or {}).get("model"),
+        "cutoff_exposure": classify_cutoff_exposure(
+            request.start,
+            request.end,
+            model_name=str((runtime or {}).get("model") or ""),
+            explicit_cutoff=getattr(request, "model_cutoff_date", None),
+        ),
         "decisions": dict(decisions),
         "token_usage": usage_tracker,
+        "inference_health": inference_health,
         "news_events_enabled": news_store is not None,
+        "total_trace_points": len(decision_trace),
+        "trace_truncated": len(decision_trace) > 200,
+        "total_trades_recorded": len(full_trades),
+        "trades_truncated": len(full_trades) > 100,
         "decision_trace": decision_trace[-200:],
+        "_full_decision_trace": decision_trace,
     }
+    if keep_full_records:
+        arm_out["_full_trades"] = full_trades
+    if by_pb_rob:
+        arm_out["by_playbook_robustness"] = by_pb_rob
+    return arm_out

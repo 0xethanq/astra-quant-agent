@@ -417,6 +417,7 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
 
     tr_cycles = client.get(f"{base}/trace/cycles")
     assert tr_cycles.status_code == 200 and len(tr_cycles.json()["cycles"]) == 1
+    assert "entry_funnel" in tr_cycles.json()
     tr_cyc = client.get(f"{base}/trace/cycles/{seeded['cycle_id']}")
     assert tr_cyc.status_code == 200 and tr_cyc.json()["items"][0]["inst_id"] == "BTC-USDT-SWAP"
     tr_pos = client.get(f"{base}/trace/positions/{seeded['position_uid']}")
@@ -428,6 +429,7 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
     assert client.get(f"{base}/replays/{job_id}/attribution").status_code == 404
     assert client.get(base).json()["replays"] == []
     assert client.get(f"{base}/trace/cycles").json()["cycles"] == []
+    assert client.get(f"{base}/trace/cycles").json()["entry_funnel"]["entries"] == 0
     assert client.get(f"{base}/trace/cycles", params={"account_scope": "okx:demo:http"}).status_code == 403
     assert client.get(f"{base}/trace/cycles/{seeded['cycle_id']}?include_snapshot=true").status_code == 404
     assert client.get(f"{base}/trace/positions/{seeded['position_uid']}?include_snapshot=true").status_code == 404

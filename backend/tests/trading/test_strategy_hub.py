@@ -593,15 +593,122 @@ class StrategyHubCoreTest(unittest.TestCase):
         for feat in ("adx_4h", "bb_width_4h_pct", "vol_ratio_4h", "ema_spread_4h_pct"):
             self.assertIn(feat, caps["supported_features"])
         starters = caps.get("starter_packages") or []
-        self.assertEqual(len(starters), 3)
+        self.assertEqual(len(starters), 4)
+        enhanced = next(pkg for pkg in starters if pkg["package_id"] == "astra-official/v3-dual-enhanced-4h")
+        self.assertEqual(enhanced["payload"]["entry_policy"], "dual_enhanced_v1")
         for pkg in starters:
             self.assertEqual(pkg["kind"], "strategy")
             report = inspect_package(pkg)
             self.assertTrue(report["ok"], report["errors"])
             res = import_package(pkg, actor="root")
             self.assertFalse(res["activated"])
+            if pkg is enhanced:
+                exported = export_strategy_version(res["imported_id"])
+                self.assertEqual(exported["payload"]["entry_policy"], "dual_enhanced_v1")
         self.assertIn("v3_veto_desk", COUNCIL_PRESET_SUITES)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_suite_local_caps_and_isolated_roles(monkeypatch, tmp_path):
+    from astra_backend import risk_config
+    from astra_backend.strategy_suite import council_for_version, quote_allowed
+    from astra_backend.strategy_workbench_risk import resolved_suite_version
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    baseline = {**risk_config.current_values(), "ASTRA_MAX_LEVERAGE": 6,
+                "ASTRA_MIN_LEVERAGE": 1, "ASTRA_MAX_CONCURRENT_POSITIONS": 4,
+                "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 2, "ASTRA_MAX_RISK_PER_TRADE_USDT": 50}
+    monkeypatch.setattr(risk_config, "current_values", lambda: baseline.copy())
+    spec = freeze_draft(OnlineStrategyDraft(name="bounded", mode="quant_pure"))
+    spec["risk_snapshot"].update(ASTRA_MAX_LEVERAGE=10, ASTRA_MAX_CONCURRENT_POSITIONS=0,
+                                 ASTRA_MAX_RISK_PER_TRADE_USDT=0, ASTRA_LIMIT_ORDER_TTL_MINUTES=30)
+    with mock.patch("astra_backend.strategy_workbench.get_account_risk_overrides", return_value={"ASTRA_MAX_LEVERAGE": 3}):
+        risk = resolved_suite_version(spec, "test")["risk_snapshot"]
+    assert risk["ASTRA_MAX_LEVERAGE"] == 3
+    assert risk["ASTRA_MAX_CONCURRENT_POSITIONS"] == 4
+    assert risk["ASTRA_MAX_RISK_PER_TRADE_USDT"] == 50
+    assert risk["ASTRA_LIMIT_ORDER_TTL_MINUTES"] == 30
+    assert spec["risk_snapshot"]["ASTRA_MAX_LEVERAGE"] == 10
+    assert not quote_allowed({"max_drift_bps": 3}, "100", "100", "100.04", True)
+    assert not quote_allowed({"max_drift_bps": 3}, "100", "99.96", "100", False)
+    assert not quote_allowed({"max_spread_bps": 2}, "100", None, "100", True)
+    assert quote_allowed({"max_spread_bps": 2}, "100", "99.99", "100.01", True)
+    council = {"roles": {"cio": {"model_id": "remote", "prompt": "suite"}}, "max_cycle_tokens": 0}
+    local = {"roles": {"cio": {"model_id": "local", "prompt": "old"}}, "max_cycle_tokens": 100}
+    bound = council_for_version({"suite": {"revision": 1}, "council_draft": council}, local)
+    assert bound["roles"]["cio"] == {"model_id": "local", "prompt": "suite"}
+    assert bound["max_cycle_tokens"] == 100
+    assert local["roles"]["cio"]["prompt"] == "old"
+
+
+def test_suite_evidence_matches_selected_version_and_prompt_opt_out(monkeypatch, tmp_path):
+    import pytest
+    from astra_backend.strategy_hub import client_capabilities_payload
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    starter = client_capabilities_payload()["starter_packages"][1]
+    version = import_package(starter)["imported_id"]
+    arm = {"version_id": version, "metrics": {"total_trades": 45, "win_rate_pct": 40}}
+    other = {"version_id": "other", "metrics": {"total_trades": 100}}
+    job = {"status": "completed", "report": {"arms": [other, arm]}}
+    with mock.patch("astra_backend.strategy_replay_jobs.get_replay_job", return_value=job):
+        package = export_strategy_version(version, replay_job_id="selected", include_prompt=False)
+        assert package["evidence"]["metrics"]["total_trades"] == 45
+        assert "prompt_instruction" not in package["payload"]
+        assert not package["payload"]["suite"]["position_instruction"]
+        job["report"]["arms"] = [other]
+        with pytest.raises(ValueError, match="exactly one"):
+            export_strategy_version(version, replay_job_id="wrong")
+    result = import_package(starter, ImportOptions(import_embedded_prompt=False))
+    snap = get_version(result["imported_id"])
+    assert not snap.get("prompt_override")
+    assert not snap["suite"]["position_instruction"]
+
+
+def test_suite_rejects_unknown_settings_and_preserves_zero_weight():
+    import pytest
+
+    from astra_backend.playbook_registry import effective_playbook_policy
+    from astra_backend.strategy_models import SuitePolicy
+
+    for policy in ({"weights": {"unknown": 1}}, {"revision": 2}, {"max_drift_bps": 0},
+                   {"max_spread_bps": 10, "unknown": True}, {"routing": "force_market"}):
+        with pytest.raises(ValueError):
+            SuitePolicy.model_validate(policy)
+    pb = "S4_DONCHIAN_BREAKOUT"
+    version = {"suite": {"weights": {pb: 0}}, "dynamic_weight_enabled": True}
+    effective = effective_playbook_policy(version, dynamic_weights={pb: 1.5})
+    assert effective[pb]["disabled"] and effective[pb]["risk_multiplier"] == 0
+
+
+def test_starter_suite_round_trip_with_stricter_entry_floor(monkeypatch, tmp_path):
+    from astra_backend import risk_config
+    from astra_backend.strategy_hub import client_capabilities_payload
+    from astra_backend.strategy_workbench_risk import effective_risk_for_account
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    local = {**risk_config.current_values(), "ASTRA_MIN_ENTRY_CONFIDENCE": 70,
+             "ASTRA_MID_CONF_THRESHOLD": 65, "ASTRA_HIGH_CONF_THRESHOLD": 75}
+    monkeypatch.setattr(risk_config, "current_values", lambda: dict(local))
+    opts = ImportOptions(apply_advisory_risk=True)
+    for package in client_capabilities_payload()["starter_packages"]:
+        inspection = inspect_package(package)
+        assert inspection["ok"], inspection["errors"]
+        default = import_package(package)
+        assert inspect_package(export_strategy_version(default["imported_id"], include_advisory_risk=True))["ok"]
+        imported = import_package(package, opts)
+        assert not imported["activated"]
+        first = get_version(imported["imported_id"])
+        risk = effective_risk_for_account("test", first)
+        assert 70 <= risk["ASTRA_MIN_ENTRY_CONFIDENCE"] < risk["ASTRA_MID_CONF_THRESHOLD"] < risk["ASTRA_HIGH_CONF_THRESHOLD"]
+        assert risk["ASTRA_AI_DECISION_INTERVAL_MINUTES"] == first["cadence_minutes"]
+        exported = export_strategy_version(first["id"], include_advisory_risk=True)
+        restored = import_package(exported, opts)
+        assert not restored["activated"]
+        second = get_version(restored["imported_id"])
+        assert first["suite"] == second["suite"]
+        assert first.get("prompt_override") == second.get("prompt_override")
+        assert risk == effective_risk_for_account("test", second)
