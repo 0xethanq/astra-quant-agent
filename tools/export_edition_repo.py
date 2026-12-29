@@ -810,6 +810,25 @@ class StandaloneEditionIsolationTests(unittest.TestCase):
             ):
                 return sys_router.admin_about(x_astra_admin_token="test", x_astra_session=None)
 
+    def test_shared_suite_preserves_manifest_without_enabling_other_venues(self):
+        from astra_backend.strategy_hub import client_capabilities_payload, compute_canonical_sha256, inspect_package
+        from astra_backend.strategy_hub.schema import PackageCompatibility, PackageEvidence
+
+        venues = ["okx", "gate", "binance"]
+        suite = client_capabilities_payload()["starter_packages"][0]
+        suite["compatibility"]["venues"] = venues
+        suite["evidence"] = PackageEvidence(venue="okx").model_dump(exclude_none=True)
+        suite["integrity"]["canonical_sha256"] = compute_canonical_sha256(suite)
+        report = inspect_package(suite)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertTrue(report["compatibility"]["venue_compatible"])
+        self.assertEqual(report["compatibility"]["venues"], venues)
+        self.assertEqual(registered_venues(), [{edition!r}])
+        self.assertEqual(PackageCompatibility().venues, [{edition!r}])
+        for invalid in (["okx"], [{edition!r}, "unknown"]):
+            with self.assertRaises(ValueError):
+                PackageCompatibility(venues=invalid)
+
     def test_edition_isolation_across_api_and_seo(self):
         env_vars = {{
             "ASTRA_EDITION": {edition!r},
