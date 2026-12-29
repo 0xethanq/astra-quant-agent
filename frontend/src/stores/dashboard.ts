@@ -3,6 +3,7 @@ import { ref, shallowRef, computed } from 'vue'
 import { useI18n } from '../composables/useI18n'
 import { setServerBusinessTimeZone } from '../utils/format'
 import { markBootStage } from '../utils/perf'
+import { dashboardNotice, lastAccountSuccess } from '../utils/dashboardHealth'
 import type { DashboardResponse, InstrumentFactor, PositionItem, PendingOrderItem } from '../types/dashboard'
 
 export const useDashboardStore = defineStore('dashboard', () => {
@@ -117,7 +118,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const llmRuntime = computed(() => data.value?.llm_runtime || {})
   // 巡检日志倒序展示：最新在前（后端按时间正序 tail，此处仅显示层反转）
   const logs = computed(() => [...(data.value?.logs || [])].reverse())
-  const isStale = computed(() => data.value?.is_stale ?? false)
+  const notice = computed(() => dashboardNotice(data.value))
+  const isStale = computed(() => notice.value === 'stale' || notice.value === 'credentials')
+  const lastSuccessAt = computed(() => lastAccountSuccess(data.value))
 
   // Actions: in-flight 引用计数 + 递增 seq 防慢响应乱序覆盖 + ETag/304 零字节轮询 + boot.js 预热认领
   let _inflightCount = 0
@@ -246,6 +249,8 @@ export const useDashboardStore = defineStore('dashboard', () => {
     macroAssessment,
     llmRuntime,
     logs,
+    notice,
+    lastSuccessAt,
     isStale,
     showAboutModal,
     fetchDashboard,

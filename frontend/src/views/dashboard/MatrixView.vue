@@ -25,7 +25,6 @@ const { t } = useI18n();
 const modes = ['overview', 'chart', 'snapshot'] as const;
 const preference = useLocalStorage('astra.desk.view', 'overview');
 const mode = computed(() => modes.find(key => key === preference.value) ?? 'overview');
-const stale = computed(() => store.isStale || String(store.data?.data_health?.status).toUpperCase() === 'STALE');
 const chartPanel = ref<HTMLElement | null>(null);
 const chart = ref<InstanceType<typeof ChartWorkstation> | null>(null);
 const selectedCycle = ref<any>(null);
@@ -61,9 +60,6 @@ async function pick(instId: string, focusChart = true) {
     <h1 class="sr-only">{{ t('nav.workspace.desk') }}</h1>
     <DataStatus class="lg:hidden mb-2" />
     <DataGate>
-      <p v-if="stale" role="status" class="mb-4 p-3 rounded-lg bg-[var(--warn-bg)] text-[var(--warn)]">
-        {{ t('nav.workspace.stale') }}
-      </p>
       <KpiRibbon />
       <div role="group" :aria-label="t('nav.workspace.mode')" class="desk-modes">
         <button v-for="key in modes" :key="key" type="button"

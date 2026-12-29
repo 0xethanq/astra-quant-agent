@@ -25,6 +25,7 @@
    - Note that `backend/tests/__init__.py` sets `ASTRA_DATA_DIR` globally; respect `use_data_dir=(root is None)` when testing custom root paths.
 3. **Secrets & State Safety**:
    - Preserve atomic writes and `file_lock` around `astra_secrets.enc`; never weaken fail-closed decryption on write paths or remove legacy venue key allowlist entries without explicit operator approval.
+   - Run container diagnostics that load application code as the service user (`docker exec --user 10001:10001` in Compose). Loading LLM settings can rewrite both `llm_models.json` and `astra_secrets.enc` with mode 0600.
    - Never commit files under `backend/data/` (except `.gitkeep` and tracked templates).
 4. **Live Trading Safety**: Never swallow exceptions or omit timeouts/idempotency (`client_order_id` / `clOrdId`) on order submission, position management, or ledger reconciliation paths.
 5. **Progressive Disclosure**: Load the global `backend-standards` skill (`~/.agents/skills/backend-standards/SKILL.md`) for backend design, refactoring, or security reviews.

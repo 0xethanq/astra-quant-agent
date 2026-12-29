@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { usePublicLinks } from '../../composables/usePublicLinks';
-/** 首次部署引导条：当 data_health 为 NOT_READY / OFFLINE 时显示接入指引，就绪后自动隐藏 */
 import { computed, onMounted, ref } from 'vue';
 import { KeyRound, BookOpen, Github, ExternalLink, RefreshCw, Sparkles } from 'lucide-vue-next';
 import { useDashboardStore } from '../../stores/dashboard';
@@ -19,11 +18,6 @@ const showWizard = ref(false);
 
 onMounted(loadChannels);
 
-const status = computed(() =>
-  String((store.data as any)?.data_health?.status || '').toUpperCase());
-
-/** 只在"读不到账户数据"时出现；陈旧（STALE）说明早就配好了，不该再教一遍。 */
-const visible = computed(() => status.value === 'NOT_READY' || status.value === 'OFFLINE');
 const isOkxEdition = computed(() => editionState.venue === 'okx');
 const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
 const guideHref = computed(() => editionState.docs_guide_url || editionState.tradeskill_url || '');
@@ -49,7 +43,6 @@ const { publicHref, externalClick } = usePublicLinks();
 
 <template>
   <section
-    v-if="visible"
     class="card-flat mb-3 border p-3.5"
     style="border-color: var(--warn-line); background-color: var(--warn-bg)"
     aria-labelledby="first-run-title"
