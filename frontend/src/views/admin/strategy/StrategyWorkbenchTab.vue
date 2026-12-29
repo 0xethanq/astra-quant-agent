@@ -8,12 +8,19 @@ import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { useToast } from '../../../composables/useToast';
 import { fmtDateTime } from '../../../utils/format';
+import StrategySuiteFields from './StrategySuiteFields.vue';
 import StrategyReviewPanel from './StrategyReviewPanel.vue';
+import WorkbenchCloneModal, { type CloneSubmitPayload } from './WorkbenchCloneModal.vue';
+import WorkbenchEffectiveSettingsCard from './WorkbenchEffectiveSettingsCard.vue';
+import WorkbenchLineageSidebar from './WorkbenchLineageSidebar.vue';
+import WorkbenchRuntimeStrip from './WorkbenchRuntimeStrip.vue';
+const WorkbenchAiLabPanel = defineAsyncComponent(() => import('./WorkbenchAiLabPanel.vue'));
 const WorkbenchDiffDrawer = defineAsyncComponent(() => import('./WorkbenchDiffDrawer.vue'));
 const WorkbenchReplayDrawer = defineAsyncComponent(() => import('./WorkbenchReplayDrawer.vue'));
 const StrategyPackageExportModal = defineAsyncComponent(() => import('./StrategyPackageExportModal.vue'));
 import { formatRulesSummary, type PackageKind, type StrategyRules } from './strategyHubLogic';
 import {
+  newSuite, suitePayload,
   buildAskAgentVersionQuery,
   extractEquitySeries,
   favoritesFirst,
@@ -33,6 +40,7 @@ import {
   type StrategyReview,
   type ReplayNewsMode,
   type AccountRiskOverridesPayload,
+  type EffectiveSettingsPayload,
   type FeatureGraduationReport,
   type GoldenComparePayload,
   type OpportunityFunnelReport,
@@ -41,6 +49,7 @@ import {
   type ReplayArm,
   type ReplayAttributionPayload,
   type ReplayJob,
+  type RuntimeDiagnosticsPayload,
   type WhatIfExitReport,
   type WorkbenchPayload,
 } from './workbenchLogic';
@@ -72,6 +81,7 @@ const runningGraduationGolden = ref(false);
 const playbooksReport = ref<PlaybooksReport | null>(null);
 const funnelReport = ref<OpportunityFunnelReport | null>(null);
 const whatIfReport = ref<WhatIfExitReport | null>(null);
+const runtimeDiag = ref<RuntimeDiagnosticsPayload | null>(null);
 const runningWhatIf = ref(false);
 const updatingPlaybook = ref('');
 const stoppingArmId = ref('');
@@ -94,17 +104,26 @@ const counter4hPolicy = ref<'llm_decides' | 'strict_4h'>('llm_decides');
 const councilEnabled = ref(false);
 const promptInstruction = ref('');
 const draftRiskOverridesInput = ref('');
+const draftSuite = ref(newSuite());
 const draftRules = ref<StrategyRules | null>(null);
 const exportModalOpen = ref(false);
 const exportKind = ref<PackageKind>('strategy');
 const exportTargetId = ref('');
 const exportDefaultName = ref('');
 
+const cloneOpen = ref(false);
+const effectiveSettings = ref<EffectiveSettingsPayload | null>(null);
+const loadingEffective = ref(false);
+
 const selected = ref('');
 const compare = ref('');
 const replayNews = ref<ReplayNewsMode>('off');
 const useCalibratedCosts = ref(true);
 const requireMark = ref(false);
+const replayAnonMode = ref<'raw' | 'blind' | 'both'>('raw');
+const replayRepeatTrials = ref(1);
+const replayCachePolicy = ref<'reuse' | 'bypass' | 'refresh'>('reuse');
+const replayMaxLlmCalls = ref(200);
 const replayComparison = computed(() => replayNews.value === 'compare' ? '' : compare.value);
 const symbols = ref('');
 const rollbackStepsCount = ref(1);
@@ -161,7 +180,7 @@ let mounted = true;
 
 async function load() {
   try {
-    const [wb, ovr, parityRes, gradRes, pbRes, funRes, whatIfRes] = await Promise.all([
+    const [wb, ovr, parityRes, gradRes, pbRes, funRes, whatIfRes, diagRes] = await Promise.all([
       api(root) as Promise<WorkbenchPayload>,
       api(`${root}/risk-overrides`).catch(() => null) as Promise<AccountRiskOverridesPayload | null>,
       api(`${root}/parity-audit`).catch(() => null) as Promise<{ audit?: ParityAuditReport | null } | null>,
@@ -169,6 +188,7 @@ async function load() {
       api(`${root}/playbooks`).catch(() => null) as Promise<PlaybooksReport | null>,
       api(`${root}/opportunity-funnel`).catch(() => null) as Promise<OpportunityFunnelReport | null>,
       api(`${root}/what-if-exits`).catch(() => null) as Promise<WhatIfExitReport | null>,
+      api(`${root}/runtime-diagnostics`).catch(() => null) as Promise<RuntimeDiagnosticsPayload | null>,
     ]);
     if (!mounted) return;
     if (props.importedVersion && !wb.versions.some(v => v.id === props.importedVersion)) {
@@ -181,6 +201,8 @@ async function load() {
       replayDrawerOpen.value = false;
       replayDrawerAttribution.value = null;
       replayDrawerRawArms.value = [];
+      cloneOpen.value = false;
+      effectiveSettings.value = null;
     }
     state.value = wb;
     accountRiskState.value = ovr;
@@ -189,6 +211,7 @@ async function load() {
     playbooksReport.value = pbRes || null;
     funnelReport.value = funRes || null;
     whatIfReport.value = whatIfRes || null;
+    runtimeDiag.value = diagRes && diagRes.account_scope === wb.account_scope ? diagRes : null;
     if (ovr) {
       riskOverridesInput.value = Object.keys(ovr.overrides || {}).length
         ? JSON.stringify(ovr.overrides, null, 2)
@@ -246,6 +269,7 @@ function saveVersion() {
         schema_version: draftMode.value,
         ...(draftMode.value === 'candidate_portfolio_v3' ? { veto_mode: vetoMode.value } : {}),
         ...(isV3 ? {
+          suite: suitePayload(draftSuite.value, !isQp && vetoMode.value !== 'deterministic'),
           include_range_repricing: includeRangeRepricing.value,
           allow_experimental_playbooks: allowExperimentalPlaybooks.value,
           dynamic_weight_enabled: dynamicWeightEnabled.value,
@@ -266,6 +290,7 @@ function saveVersion() {
     hypothesis.value = '';
     promptInstruction.value = '';
     draftRiskOverridesInput.value = '';
+    draftSuite.value = newSuite();
     draftRules.value = null;
     await load();
     toast.ok(t('admin.strategy.workbenchSaved'));
@@ -278,6 +303,47 @@ function openExportModal(kind: PackageKind, id: string, displayName: string) {
   exportDefaultName.value = displayName;
   exportModalOpen.value = true;
 }
+
+function openCloneForm() {
+  if (!chosen.value) return;
+  cloneOpen.value = true;
+}
+
+function submitCloneVersion(payload: CloneSubmitPayload) {
+  return perform(async () => {
+    const cloned = await api(`${root}/versions/clone`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }) as { id: string };
+    cloneOpen.value = false;
+    selected.value = cloned.id;
+    await load();
+    toast.ok(t('admin.strategy.cloneVersionSuccess'));
+  });
+}
+
+function compareWithParent(payload: { childId: string; parentId: string }) {
+  selected.value = payload.childId;
+  compare.value = payload.parentId;
+  diffDrawerOpen.value = true;
+}
+
+async function loadEffectiveSettings() {
+  if (!chosen.value || loadingEffective.value) return;
+  loadingEffective.value = true;
+  try {
+    effectiveSettings.value = await api<EffectiveSettingsPayload>(`${root}/versions/${chosen.value.id}/effective-settings`);
+  } catch (err) {
+    toast.err(t('admin.strategy.actionFailed', undefined, { msg: err instanceof Error ? err.message : String(err) }));
+  } finally {
+    loadingEffective.value = false;
+  }
+}
+
+watch([selected, () => state.value?.account_scope], () => {
+  effectiveSettings.value = null;
+  cloneOpen.value = false;
+});
 
 function handleApplyFactorRules(rules: StrategyRules) {
   if (draftMode.value === 'llm_portfolio_v2') {
@@ -296,7 +362,11 @@ watch(
   { immediate: true },
 );
 
+const reviewLabId = ref('');
+watch([() => state.value?.account_scope, () => chosen.value?.id], () => { reviewLabId.value = ''; });
+
 async function activate(review: StrategyReview) {
+  if (review.verdict?.status === 'reject' || (review.lab_job_id || '') !== reviewLabId.value) return;
   if (!props.isSuperadmin || !state.value || !chosen.value || chosen.value.read_only_benchmark) return;
   const expected = review.baseline?.id ?? null;
   const versionId = review.candidate.id;
@@ -311,6 +381,9 @@ async function activate(review: StrategyReview) {
         lines: review.diff.summary.prompt_diff_lines,
       }));
     }
+    if (review.ai_lab) summary.push(t('admin.strategy.reviewLab', undefined, {
+      job: review.ai_lab.job_id.slice(0, 8), net: review.ai_lab.net_ai_value_usdt, cost: review.ai_lab.actual_llm_cost_usd,
+    }));
     summary.push(...review.gaps.map(gap => t(`admin.strategy.reviewGaps.${gap}`)));
     if (!await ask({
       title: t('admin.strategy.workbenchPublish'),
@@ -318,12 +391,15 @@ async function activate(review: StrategyReview) {
       okText: t('admin.strategy.workbenchPublish'),
     })) return;
     if (!mounted || selected.value !== versionId || state.value?.account_scope !== accountScope
-        || state.value.active_version !== expected) throw new Error(t('admin.strategy.reviewError'));
+        || (review.lab_job_id || '') !== reviewLabId.value || state.value.active_version !== expected) throw new Error(t('admin.strategy.reviewError'));
+    const idemKey = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     await api(`${root}/activation`, {
       method: 'POST',
       body: JSON.stringify({
         expected_version: expected, version_id: versionId, account_scope: accountScope,
-        review_id: review.review_id, job_id: review.job_id,
+        review_id: review.review_id, job_id: review.job_id, lab_job_id: review.lab_job_id, idempotency_key: idemKey,
       }),
     });
     await load();
@@ -441,6 +517,10 @@ function startReplay() {
         end: end.value,
         use_calibrated_costs: useCalibratedCosts.value,
         require_mark: requireMark.value,
+        anonymization_mode: replayAnonMode.value,
+        repeat_trials: replayRepeatTrials.value,
+        cache_policy: replayCachePolicy.value,
+        max_llm_calls: replayMaxLlmCalls.value,
       }),
     }) as ReplayJob;
     await load();
@@ -698,6 +778,16 @@ onUnmounted(() => {
           <span v-else-if="state.active_model_status?.status === 'unavailable'" class="badge badge-down mono">
             {{ t('admin.strategy.workbenchModelUnavailable') }}
           </span>
+          <span v-if="state.active_prompt_status" class="badge mono"
+            :class="state.active_prompt_status.status === 'ok' ? 'badge-up' : 'badge-warn'">
+            {{ t('admin.strategy.boundProfile') }} · {{ state.active_prompt_status.effective || state.active_prompt_status.bound || '—' }}
+            <template v-if="state.active_prompt_status.status === 'different_default'">
+              · {{ t('admin.strategy.libraryDefault') }} {{ state.active_prompt_status.default }}
+            </template>
+            <template v-else-if="state.active_prompt_status.status === 'unavailable'">
+              · {{ t('admin.strategy.invalidProfile') }}
+            </template>
+          </span>
           <span v-if="active.read_only_benchmark" class="badge mono">{{ t('admin.strategy.workbenchBenchmarkBadge') }}</span>
         </p>
         <p v-else>{{ t('admin.strategy.workbenchLegacy') }}</p>
@@ -729,6 +819,15 @@ onUnmounted(() => {
         </button>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="!selected" @click="diffDrawerOpen = true">
           {{ t('admin.strategy.workbenchInspectDiff') }}
+        </button>
+        <button
+          v-if="isSuperadmin && chosen"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="busy"
+          @click="openCloneForm"
+        >
+          {{ t('admin.strategy.cloneVersionBtn') }}
         </button>
         <button
           v-if="chosen && !chosen.read_only_benchmark"
@@ -766,11 +865,52 @@ onUnmounted(() => {
         </template>
       </div>
 
+      <WorkbenchLineageSidebar
+        :versions="versionOptions"
+        :selected-id="selected"
+        :active-id="state.active_version"
+        :favorite-ids="favoriteIds"
+        @select="selected = $event"
+        @compare-parent="compareWithParent"
+      />
+
+      <WorkbenchCloneModal
+        v-if="isSuperadmin && chosen"
+        :open="cloneOpen"
+        :parent="chosen"
+        :busy="busy"
+        @close="cloneOpen = false"
+        @submit="submitCloneVersion"
+      />
+
+      <WorkbenchEffectiveSettingsCard
+        v-if="chosen"
+        :version-id="chosen.id"
+        :effective-settings="effectiveSettings"
+        :loading="loadingEffective"
+        @load="loadEffectiveSettings"
+      />
+
+      <details v-if="chosen?.suite" class="workshop-wide">
+        <summary>{{ t('admin.strategy.suiteSnapshot') }} · {{ chosen.id.slice(0, 8) }}</summary>
+        <p class="workshop-muted">{{ t('admin.strategy.suiteSummary', undefined, {
+          risk: chosen.suite_summary?.risk_count || 0, prompt: chosen.suite_summary?.prompt_chars || 0,
+          council: chosen.suite_summary?.council_roles.join(', ') || '—',
+        }) }}</p>
+        <pre tabindex="0" class="mono" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ JSON.stringify({
+          mode: chosen.mode, entry_policy: chosen.entry_policy || 'original', cadence_minutes: chosen.cadence_minutes,
+          exit_policy: chosen.exit_policy, veto_mode: chosen.veto_mode, rules: chosen.rules,
+          playbook_overrides: chosen.playbook_overrides, ...chosen.suite, risk: chosen.risk_snapshot,
+        }, null, 2) }}</pre>
+      </details>
+
       <StrategyReviewPanel
         v-if="chosen && !chosen.read_only_benchmark && chosen.id !== state.active_version"
         :key="state.account_scope + '/' + chosen.id"
-        :state="state" :candidate="chosen.id" :busy="busy" :can-publish="isSuperadmin" @refresh="perform(load)" @publish="activate"
+        :state="state" :candidate="chosen.id" :lab-job-id="reviewLabId" :busy="busy" :can-publish="isSuperadmin" @refresh="perform(load)" @publish="activate"
       />
+
+      <WorkbenchRuntimeStrip v-if="runtimeDiag" :runtime-diag="runtimeDiag" />
 
       <div v-if="historyEntries.length" class="workshop-history">
         <span class="workshop-muted">{{ t('admin.strategy.workbenchRollbackHistoryTitle') }}</span>
@@ -864,6 +1004,8 @@ onUnmounted(() => {
           {{ t('admin.strategy.workbenchPrompt') }}
           <textarea v-model="promptInstruction" class="field mono" rows="3" maxlength="4000" />
         </label>
+        <StrategySuiteFields v-if="draftMode !== 'llm_portfolio_v2'" v-model="draftSuite"
+          :playbooks="playbooksReport?.playbooks || []" :ai="draftMode === 'candidate_portfolio_v3' && vetoMode !== 'deterministic'" />
         <label class="workshop-field workshop-wide">
           {{ t('admin.strategy.workbenchRiskOverridesJson') }}
           <textarea
@@ -939,6 +1081,8 @@ onUnmounted(() => {
       <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchAccountRiskEmpty') }}</p>
 
       <div v-if="isSuperadmin" class="workshop-fields">
+        <StrategySuiteFields v-if="draftMode !== 'llm_portfolio_v2'" v-model="draftSuite"
+          :playbooks="playbooksReport?.playbooks || []" :ai="draftMode === 'candidate_portfolio_v3' && vetoMode !== 'deterministic'" />
         <label class="workshop-field workshop-wide">
           {{ t('admin.strategy.workbenchRiskOverridesJson') }}
           <textarea
@@ -996,6 +1140,34 @@ onUnmounted(() => {
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchEnd') }}
           <input v-model="end" class="field" type="date" required />
+        </label>
+        <label class="workshop-field">
+          {{ t('admin.strategy.replayAnonModeLabel') }}
+          <select v-model="replayAnonMode" class="field" :aria-label="t('admin.strategy.replayAnonModeLabel')">
+            <option value="raw">{{ t('admin.strategy.replayAnonRaw') }}</option>
+            <option value="blind">{{ t('admin.strategy.replayAnonBlind') }}</option>
+            <option value="both">{{ t('admin.strategy.replayAnonBoth') }}</option>
+          </select>
+        </label>
+        <label class="workshop-field">
+          {{ t('admin.strategy.replayRepeatTrialsLabel') }}
+          <select v-model.number="replayRepeatTrials" class="field" :aria-label="t('admin.strategy.replayRepeatTrialsLabel')">
+            <option :value="1">1</option>
+            <option :value="3">3</option>
+            <option :value="5">5</option>
+          </select>
+        </label>
+        <label class="workshop-field">
+          {{ t('admin.strategy.replayCachePolicyLabel') }}
+          <select v-model="replayCachePolicy" class="field" :aria-label="t('admin.strategy.replayCachePolicyLabel')">
+            <option value="reuse">{{ t('admin.strategy.replayCacheReuse') }}</option>
+            <option value="bypass">{{ t('admin.strategy.replayCacheBypass') }}</option>
+            <option value="refresh">{{ t('admin.strategy.replayCacheRefresh') }}</option>
+          </select>
+        </label>
+        <label class="workshop-field">
+          {{ t('admin.strategy.replayMaxLlmCallsLabel') }}
+          <input v-model.number="replayMaxLlmCalls" class="field mono" type="number" inputmode="numeric" min="10" max="2000" step="10" />
         </label>
         <div class="workshop-actions workshop-wide">
           <label class="workshop-rollback-row">
@@ -1165,6 +1337,22 @@ onUnmounted(() => {
         </p>
       </template>
     </section>
+
+    <!-- AI Inference Preflight, Factorial Attribution & Forward Shadow Panel -->
+    <WorkbenchAiLabPanel
+      v-if="state"
+      :state="state"
+      :chosen="chosen"
+      :compare-id="replayComparison"
+      @evidence="reviewLabId = $event"
+      :symbols-text="symbols"
+      :start="start"
+      :end="end"
+      :use-calibrated-costs="useCalibratedCosts"
+      :require-mark="requireMark"
+      :is-superadmin="isSuperadmin"
+      :live-forward-ai="runtimeDiag?.live_forward_ai_attribution || null"
+    />
 
     <!-- Built-in Golden Scenarios -->
     <section v-if="(state?.golden_scenarios || []).length" class="card workshop-panel">
@@ -1647,6 +1835,7 @@ onUnmounted(() => {
       :open="exportModalOpen"
       :kind="exportKind"
       :targetId="exportTargetId"
+      :replay-id="job?.status === 'completed' && job.account_scope === state?.account_scope && job.request.version_ids.includes(exportTargetId) ? job.id : undefined"
       :defaultName="exportDefaultName"
       @close="exportModalOpen = false"
     />

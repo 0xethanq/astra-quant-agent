@@ -358,6 +358,13 @@ def compute_4h_features(
                 "efficiency": abs(prior_closes[-1] - prior_closes[0]) / path if path else 0.0,
                 "true_range_atr": true_range / previous_atr,
             }
+            if n >= S4_DONCHIAN_LEN + 2:
+                prior_high = max(highs[-S4_DONCHIAN_LEN - 2:-2])
+                prior_low = min(lows[-S4_DONCHIAN_LEN - 2:-2])
+                if previous_close > prior_high and lows[-1] <= prior_high < close_4h:
+                    guard["retest_long"] = prior_high
+                if previous_close < prior_low and highs[-1] >= prior_low > close_4h:
+                    guard["retest_short"] = prior_low
     return {
         "tp_resistance_4h": resistance,
         "tp_support_4h": support,
@@ -589,6 +596,30 @@ def evaluate_dual_engine_signal(
             f"14D={ret_14d:+.2f}%, ATR4H={atr_4h:g}, 止损3.0×ATR4H/吊灯3.5×ATR4H"
         )
 
+    entry_guard = None
+    if entry_policy == "dual_enhanced_v1":
+        from astra_backend.brain.trend_enhanced import confirm_trend
+
+        context = features.get("trend_guard_4h")
+        if not isinstance(context, dict):
+            return _wait("增强双引擎缺少已收盘结构")
+        confirmation = confirm_trend(
+            breakout=action != "WAIT", close=close_4h, price=px, atr=atr_4h,
+            fast=ema21, slow=ema55, retest=context.get("retest_long" if ret_14d > 0 else "retest_short"),
+            adx=adx_4h, volume=vol_ratio_4h, momentum=ret_14d, btc=btc_14d,
+            channel_high=dc_hi, channel_low=dc_lo, shock=context.get("true_range_atr"),
+        )
+        if confirmation is None:
+            return _wait("增强双引擎未通过趋势、量能、BTC 或报价确认")
+        direction, conf, entry_guard = confirmation
+        if action == "WAIT":
+            action = "BUY_LONG" if direction == 1 else "SELL_SHORT"
+            setup_type = SETUP_S5_PULLBACK
+            sl_mult, trail_mult = S5_SL_ATR_MULT, S5_TRAIL_ATR_MULT
+            summary = "4H 突破后回踩通道边界并收稳"
+            evidence = f"S5 {action} retest={entry_guard['low' if direction == 1 else 'high']}, close={close_4h:g}"
+        evidence += f"；ADX={adx_4h:g}, 量比={vol_ratio_4h:g}, BTC14D={btc_14d:g}%"
+
     # 引擎 B: S5b 14D 趋势 + 3D 回撤 + 4H RSI 复位 + BTC 宏观滤网
     if action == "WAIT" and None not in (ema21, ema55, rsi_4h, ret_3d):
         s5_long = (
@@ -650,7 +681,6 @@ def evaluate_dual_engine_signal(
     if target is None:
         return _wait(f"{setup_type} 已触发，初始止盈不可用：{reason}")
 
-    entry_guard = None
     if entry_policy == TREND_GUARD_V1:
         entry_guard, code, reason = _trend_entry_guard(
             features, price=px, close=close_4h, atr=atr_4h, action=action,

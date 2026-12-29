@@ -73,6 +73,8 @@ def _dispatch_v3_and_persist_decisions(
             risk_config.current_values(),
             universe_size=max(1, len(packages or ())),
         )
+        if strategy.get("suite") and isinstance(ctx.get("risk"), dict):
+            base_risk.update(ctx["risk"])
         resolved_risk, ratio_override = resolve_version_risk_dict(
             base_risk, strategy, universe_size=max(1, len(packages or ())),
         )
@@ -80,8 +82,10 @@ def _dispatch_v3_and_persist_decisions(
             resolved_risk["risk_ratio"] = ratio_override
         risk.update(resolved_risk)
     except Exception as exc:
+        if strategy.get("suite"):
+            raise
         _logger.debug("v3 risk_config fallback: %s", exc)
-    if isinstance(ctx.get("risk"), dict):
+    if not strategy.get("suite") and isinstance(ctx.get("risk"), dict):
         risk.update(ctx["risk"])
 
     live_positions = ctx.get("positions")
@@ -175,7 +179,9 @@ def _dispatch_v3_and_persist_decisions(
         veto_user_prompt = veto_user
         # A failed review must not bypass the veto or suppress deterministic exits.
         try:
-            council_cfg = council_manager.load_council_config()
+            from astra_backend.strategy_suite import council_for_version
+
+            council_cfg = council_for_version(strategy, council_manager.load_council_config() or {})
             use_council = uses_v3_council(strategy, council_cfg or {})
             parsed_veto: Dict[str, Any] = {}
             if use_council:
@@ -186,6 +192,7 @@ def _dispatch_v3_and_persist_decisions(
                     timeout=min(float(thinking_timeout), float((council_cfg or {}).get("timeout_seconds") or 240.0)),
                     runtime_context=ctx,
                     v3_veto_mode=True,
+                    **({"suite_config": council_cfg} if strategy.get("suite") else {}),
                 )
                 council_transcript = transcript if isinstance(transcript, dict) else None
                 raw_content = json.dumps(parsed_veto or {}, ensure_ascii=False)
@@ -311,6 +318,30 @@ def _dispatch_v3_and_persist_decisions(
             time_str=time_str,
         )
         allocated["macro_assessment"] = _no_cand.get("macro_assessment") or allocated.get("macro_assessment")
+
+    if not is_deterministic and not tokens_saved and account_key:
+        try:
+            from astra_backend.attribution.live_forward import record_live_v3_interventions
+
+            record_live_v3_interventions(
+                account_key,
+                strategy_version_id=str(strategy.get("id") or "") or None,
+                packages=packages,
+                live_positions=live_positions,
+                bundle=bundle,
+                veto_reviews=veto_reviews,
+                position_reviews=position_reviews,
+                review_failed=review_failed,
+                model_name=str(model_name or ""),
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                tokens_cached=tokens_cached,
+                equity_usdt=equity_usdt,
+                risk_ratio=float(risk.get("risk_ratio") or 0.015),
+                now_ms=int(timestamp_ms),
+            )
+        except Exception as live_attr_exc:
+            _logger.debug("Live V3 forward attribution skipped: %s", live_attr_exc)
 
     cycle_id = ""
     if trace_store is not None:

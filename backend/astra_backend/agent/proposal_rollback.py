@@ -66,16 +66,22 @@ def _restore(store: AgentStore, proposal_id: str, actor: str) -> Dict[str, Any]:
         from astra_backend.strategy_workbench import (
             account_key,
             get_version,
+            list_versions,
             require_online_strategy,
             resolve_strategy_model,
         )
 
         sw_pre = pre.get("strategy_workbench") or {}
         if sw_pre.get("account_scope") != account_key():
-            raise ValueError("当前活跃账户已变更，请在策略工作台操作")
+            raise Conflict("当前活跃账户已变更，请在策略工作台操作")
         previous = sw_pre.get("active_version")
         if not previous:
-            raise ValueError("策略提案回滚需要之前生效的 V2 版本")
+            raise ValueError(
+                "首次发布无先前生效版本，无法自动回滚。如需停用新开仓，请在运行总览暂停新开仓并核对现有持仓保护单。"
+            )
+        listing_now = list_versions(sw_pre["account_scope"])
+        if previous != listing_now.get("active_version") and previous not in listing_now.get("rollback_version_ids", []):
+            raise Conflict("目标历史版本不在当前账户的可回滚历史内，请在策略工作台核对后人工恢复")
         resolve_strategy_model(require_online_strategy(get_version(previous)))
 
     if "post_version" in pre:
@@ -168,20 +174,20 @@ def _restore(store: AgentStore, proposal_id: str, actor: str) -> Dict[str, Any]:
         sw_pre = pre.get("strategy_workbench") if isinstance(pre.get("strategy_workbench"), dict) else {}
         if sw_pre.get("account_scope"):
             try:
-                from astra_backend.strategy_workbench import account_key, activate, list_versions
+                from astra_backend.strategy_workbench import account_key, list_versions, rollback_to_version
 
                 if account_key() == sw_pre["account_scope"]:
                     cur_ver = list_versions(sw_pre["account_scope"]).get("active_version")
                     prev_ver = sw_pre.get("active_version")
                     if cur_ver != prev_ver:
-                        activate(
+                        rollback_to_version(
                             sw_pre["account_scope"],
-                            prev_ver,
+                            target_version_id=prev_ver,
                             expected=cur_ver,
                             actor=actor,
                             reason=f"proposal_rollback:{proposal_id}",
                         )
-                        details.append(f"已恢复激活策略版本为 {prev_ver or '系统默认策略'}")
+                        details.append(f"已恢复激活策略版本为 {prev_ver}")
             except Exception as exc:
                 raise Conflict("版本恢复未完成") from exc
 

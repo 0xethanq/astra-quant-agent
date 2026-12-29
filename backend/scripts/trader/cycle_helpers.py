@@ -133,6 +133,15 @@ def archive_snapshot_and_shadow_eval(
                 summary["shadow_runner"] = shadow_step
         except Exception as shadow_exc:
             _out_log.warning("[ShadowRunner] fail-soft skip: %s", shadow_exc)
+        try:
+            from astra_backend.attribution.live_forward import step_live_forward_ledger
+            from astra_backend.strategy_workbench import account_key as _live_acct_key
+
+            live_fwd = step_live_forward_ledger(_live_acct_key(), all_factors=factors_list, now_ms=ts_ms)
+            if live_fwd is not None:
+                summary["live_forward_ai_attribution"] = live_fwd
+        except Exception as live_fwd_exc:
+            _out_log.warning("[LiveForwardAI] fail-soft skip: %s", live_fwd_exc)
     except Exception as exc:
         _out_log.warning("[SnapshotWarehouse] fail-soft skip: %s", exc)
     return summary

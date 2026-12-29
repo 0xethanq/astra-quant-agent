@@ -357,6 +357,8 @@ def _reconcile_strategy_versions(
             if not isinstance(source, dict):
                 continue
 
+            if source.get("suite") and mode != "force":
+                continue
             is_v2 = wb._is_online_strategy(source)
             prompt_mode = str(source.get("prompt_mode") or "").strip().lower()
             is_pinned_prompt = prompt_mode == "pinned" and mode != "force"
@@ -365,8 +367,17 @@ def _reconcile_strategy_versions(
             profile_id = str(source.get("prompt_profile_id") or "").strip()
             try:
                 fresh_profile = resolve_profile(get_profile(profile_id)) if profile_id else active_profile()
-            except Exception:
-                fresh_profile = active_profile()
+            except ValueError:
+                if profile_id:
+                    _logger.warning("Skipping release migration for unavailable bound prompt")
+                    continue
+                raise
+            from astra_backend.direction_review.prompt_experiment import verify_p_binding
+            try:
+                verify_p_binding(profile_id, fresh_profile)
+            except ValueError:
+                _logger.warning("Skipping release migration for invalid P prompt")
+                continue
 
             old_snap = source.get("prompt_snapshot") if isinstance(source.get("prompt_snapshot"), dict) else {}
             prompt_changed = (

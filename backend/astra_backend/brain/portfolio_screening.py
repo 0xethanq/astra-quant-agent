@@ -188,6 +188,21 @@ def screen_candidates(
             continue
 
         exec_style = select_execution_style(cand, pkg)
+        suite = pb_cfg.get("suite") or {}
+        if suite:
+            from astra_backend.strategy_suite import factor_passes, quote_allowed
+
+            features = {**pkg, **(pkg.get("features_4h") or {}), "btc_ret_14d_pct": bundle.btc_ret_14d_pct}
+            if not factor_passes(suite, features, cand.direction):
+                funnel.append(_funnel_entry(cand, stage="suite", reject_code="factor_score",
+                                            reject_detail="套件因子缺失或加权分数不足"))
+                continue
+            if not quote_allowed(suite, cand.entry_price, pkg.get("bidPx"), pkg.get("askPx"), side == "long"):
+                funnel.append(_funnel_entry(cand, stage="suite", reject_code="quote_limit",
+                                            reject_detail="报价缺失或超出套件价差、滑点上限"))
+                continue
+            if suite.get("routing") == "maker_only":
+                exec_style = "post_only_maker"
         cur_price = _sf(pkg.get("price"), cand.entry_price)
         eff_entry = cur_price if exec_style == "market_ioc" and cur_price > 0 else cand.entry_price
         eff_stop = cand.invalidation_price
@@ -265,6 +280,8 @@ def screen_candidates(
                 "base": base,
                 "side": side,
                 "exec_style": exec_style,
+                "suite_quote": {k: suite[k] for k in ("max_spread_bps", "max_drift_bps") if suite.get(k)}
+                | ({"maker_only": True} if suite.get("routing") == "maker_only" else {}),
                 "entry": eff_entry,
                 "stop": eff_stop,
                 "target": eff_target,

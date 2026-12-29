@@ -104,6 +104,64 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
           <span v-if="arm.token_usage?.total_tokens" class="badge badge-accent">
             Tokens: {{ arm.token_usage.total_tokens }}
           </span>
+          <span v-if="arm.cutoff_exposure?.status" class="badge" :class="arm.cutoff_exposure.status === 'post_cutoff_clean' ? 'badge-up' : 'badge-warn'">
+            Cutoff: {{ arm.cutoff_exposure.status }}<template v-if="arm.cutoff_exposure.cutoff_date"> ({{ arm.cutoff_exposure.cutoff_date }})</template>
+          </span>
+          <span v-if="arm.trades_truncated && arm.total_trades_recorded" class="badge">
+            {{ t('admin.strategy.replayFullTradeBasis', undefined, { total: arm.total_trades_recorded }) }}
+          </span>
+        </div>
+
+        <div v-if="arm.inference_health && (arm.inference_health.attempted_batches || arm.inference_health.eligible_windows)" class="wrd-sec">
+          <div class="wrd-arm-head">
+            <h5 class="wrd-mini-head">{{ t('admin.strategy.replayInferenceHealthTitle') }}</h5>
+            <span
+              class="badge mono"
+              :class="arm.inference_health.budget_halted || (arm.inference_health.inference_coverage_pct ?? 100) < 95 ? 'badge-down' : 'badge-up'"
+            >
+              {{ t('admin.strategy.replayCoverageBadge', undefined, { pct: arm.inference_health.inference_coverage_pct ?? 100 }) }}
+            </span>
+          </div>
+          <div class="wrd-delta-grid mono num">
+            <div>
+              <span>Batches (OK / Fail)</span>
+              <strong>{{ arm.inference_health.succeeded_batches ?? 0 }} / {{ arm.inference_health.failed_batches ?? 0 }}</strong>
+            </div>
+            <div>
+              <span>Genuine (A / R / V)</span>
+              <strong>{{ arm.inference_health.genuine_approve ?? 0 }} / {{ arm.inference_health.genuine_reduce ?? 0 }} / {{ arm.inference_health.genuine_veto ?? 0 }}</strong>
+            </div>
+            <div>
+              <span>Fail-Closed Drops</span>
+              <strong>{{ arm.inference_health.fail_closed_candidates ?? 0 }}</strong>
+            </div>
+            <div>
+              <span>Mode / Council</span>
+              <strong>
+                {{ arm.inference_health.anonymization_mode || 'raw' }}
+                <template v-if="arm.inference_health.council_replayed"> · {{ arm.inference_health.council_avg_seat_agreement_pct ?? '—' }}%</template>
+              </strong>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="arm.blind_audit || arm.repeat_stability" class="wrd-sec">
+          <div class="wrd-delta-grid mono num">
+            <div v-if="arm.blind_audit">
+              <span>{{ t('admin.strategy.aiLabBlindFlip') }}</span>
+              <strong>
+                {{ arm.blind_audit.compared_reviews ? arm.blind_audit.verdict_flip_rate_pct + '%' : t('admin.strategy.aiLabNoPairs') }} ({{ arm.blind_audit.verdict_flip_count }}/{{ arm.blind_audit.compared_reviews }})
+                · Δ {{ arm.blind_audit.return_contamination_delta_pct }}%
+              </strong>
+            </div>
+            <div v-if="arm.repeat_stability">
+              <span>{{ t('admin.strategy.replayRepeatStability') }}</span>
+              <strong>
+                {{ arm.repeat_stability.trials }}x · {{ arm.repeat_stability.verdict_agreement_pct ?? '—' }}% agree
+                · IQR {{ arm.repeat_stability.return_iqr_pct ?? '—' }}%
+              </strong>
+            </div>
+          </div>
         </div>
 
         <div v-if="arm.robustness" class="wrd-sec">

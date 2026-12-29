@@ -220,6 +220,7 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
     use_cache: bool = False,
     cache_ttl: float = 0.0,
     total_timeout: Optional[float] = None,
+    replay_output_limit: Optional[int] = None,
 ) -> Tuple[str, str, Dict[str, Any], int]:
     """Unified resilient executor for LLM calls across all 3 protocols.
 
@@ -269,6 +270,11 @@ def execute_llm_request(get_active_runtime: Callable[[], Dict[str, Any]], resolv
         "reasoning_effort": target_effort,
         "reasoning_type": target_rtype,
     }
+    if replay_output_limit is not None:
+        # The replay budget owns every attempt, including provider retries.
+        attempts = 1
+        allow_fallback = False
+        primary["replay_output_limit"] = replay_output_limit
     candidates: List[Dict[str, Any]] = [primary]
     if allow_fallback:
         for fid in runtime.get("fallback_model_ids", []) or []:

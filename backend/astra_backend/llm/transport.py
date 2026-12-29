@@ -427,6 +427,18 @@ def _attempt_llm_call(
         reasoning_type=cand.get("reasoning_type", "auto"),
         api_path=cand.get("api_path", ""),
     )
+    if cand.get("replay_output_limit") is not None:
+        limit = int(cand["replay_output_limit"])
+        if cand.get("api_format") == "openai_responses":
+            payload["max_output_tokens"] = limit
+        elif cand.get("api_format") == "claude_messages":
+            payload["max_tokens"] = limit
+            if (payload.get("thinking") or {}).get("budget_tokens", 0) >= limit:
+                if limit <= 1024:
+                    raise _LLMHardError("Replay budget too small for extended thinking")
+                payload["thinking"]["budget_tokens"] = limit - 1
+        else:
+            payload["max_completion_tokens" if "reasoning_effort" in payload else "max_tokens"] = limit
 
     try:
         validate_llm_url(endpoint, resolve_dns=False)
@@ -449,6 +461,7 @@ def _attempt_llm_call(
         # Adaptive fallback retry on rejected parameter (400: reasoning_effort/temperature/response_format)
         if (
             exc.code == 400
+            and cand.get("replay_output_limit") is None
             and cand.get("api_format", "openai_chat") == "openai_chat"
             and any(kw in err_b.lower() for kw in ["reasoning_effort", "temperature", "response_format", "json_schema", "invalid parameter"])
         ):

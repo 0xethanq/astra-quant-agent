@@ -92,7 +92,8 @@ def test_starter_to_model_and_order(monkeypatch, tmp_path):
     version = get_version(result["imported_id"])
     exported = export_strategy_version(result["imported_id"])
     assert inspect_package(exported)["ok"]
-    assert exported["compatibility"]["min_client_version"] == "1.5.0"
+    assert exported["compatibility"]["min_client_version"] == "1.7.2"
+    assert exported["payload"]["suite"]["max_spread_bps"] == 8
     assert exported["metadata"]["timeframe"] == "15m"
     assert (
         exported["payload"]["prompt_instruction"]
@@ -133,3 +134,51 @@ def test_starter_to_model_and_order(monkeypatch, tmp_path):
             assert decision["reclaim_guard"]["closed_at_ms"] == END
         else:
             assert not out["orders"]
+
+
+def test_suite_roundtrip_score_spread_and_routing(monkeypatch, tmp_path):
+    from astra_backend.strategy_hub import ImportOptions
+    from astra_backend.strategy_workbench import OnlineStrategyDraft, freeze_draft, save_version
+    from astra_backend.strategy_workbench_risk import resolve_version_risk_dict
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    version = save_version(freeze_draft(OnlineStrategyDraft(
+        name="Suite tests", mode="quant_pure", playbook_overrides={PLAYBOOK: "canary"},
+        risk_overrides={"ASTRA_LIMIT_ORDER_TTL_MINUTES": 20},
+        suite={"routing": "maker_only", "max_spread_bps": 4, "weights": {PLAYBOOK: 0.5},
+               "min_score": 75, "long": [
+                   {"feature": "ema21_4h", "op": ">", "value": "ema55_4h", "weight": 3},
+                   {"feature": "rsi_4h", "op": "<", "value": 40, "weight": 1},
+               ]},
+    )))
+    packet = export_strategy_version(version["id"], include_advisory_risk=True)
+    assert inspect_package(packet)["ok"]
+    imported = import_package(packet, ImportOptions(apply_advisory_risk=True))
+    assert not imported["activated"]
+    frozen = get_version(imported["imported_id"])
+    assert frozen["suite"] == version["suite"]
+    policy = effective_playbook_policy(frozen, root=tmp_path)
+    assert policy[PLAYBOOK]["risk_multiplier"] == 0.25
+    risk, _ = resolve_version_risk_dict({}, frozen)
+    assert risk["suite_ttl_minutes"] == 20
+    pkg = market()
+    bundle = build_opportunity_bundle([pkg], as_of_ms=END, playbook_policy=policy)
+
+    def plan():
+        return allocate_portfolio_v3(
+            bundle=bundle, packages=[pkg], equity_usdt=10000, timestamp_ms=END,
+            risk={**risk, "min_rr": 1.6, "max_rr": 3.5}, playbook_policy=policy,
+            instrument_specs={"SOL": {"lotSz": 0.01, "ctVal": 1, "minSz": 0.01}},
+        )
+
+    assert plan()["funnel"][0]["reject_code"] == "factor_score"
+    pkg["features_4h"]["rsi_4h"] = 52
+    decision = plan()
+    assert decision["orders"][0]["order_type"] == "post_only"
+    assert decision["orders"][0]["expires_at_ms"] == END + 1_200_000
+    assert decision["decisions"][IID]["suite_quote"] == {"max_spread_bps": 4, "maker_only": True}
+    pkg["askPx"] = 101
+    assert plan()["funnel"][0]["reject_code"] == "quote_limit"
+    pkg["askPx"] = 100.61
+    pkg["features_4h"]["ema21_4h"] = 99
+    assert not plan()["orders"]

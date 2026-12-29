@@ -663,3 +663,55 @@ def test_shared_signal_experiment_isolation_and_subscriber_local_recheck(tmp_pat
     assert decs2["SOL-USDT-SWAP"]["gate_reason"] == "subscriber_local_direction_both_conflict"
     assert "entry_watch_guard" not in decs2["SOL-USDT-SWAP"]
     assert pm2[0]["action"] == "CLOSE_MARKET"
+
+
+def test_direction_feedback_is_scoped_and_does_not_advance_pause(tmp_path, monkeypatch):
+    from astra_backend.direction_review.guard import direction_prompt_feedback
+    monkeypatch.setenv("ASTRA_DIRECTION_PAUSE_ENABLED", "1")
+    monkeypatch.setenv("ASTRA_DIRECTION_PAUSE_RELEASE_BARS", "2")
+    packages = list(_pool(n_opposed=4, price=Decimal(100)).values())
+    annotate_and_apply_direction_guard(
+        plan={"decisions": {"SOL-USDT-SWAP": {"action": "BUY_LONG"}}},
+        packages=packages, **SCOPE, strategy_version_id="a", as_of_ms=T, completed_ms=T + 5, data_dir=tmp_path,
+    )
+    store = DirectionPauseStore(resolve_pause_db_path(tmp_path))
+    scope = dict(SCOPE, strategy_version_id="a", symbol="SOL", side="long")
+    before = store.get_pause(**scope)
+    text = direction_prompt_feedback(packages, SCOPE, "a", data_dir=tmp_path)
+    assert "SOL BUY_LONG (4/4)" in text and "Previously paused: SOL BUY_LONG" in text
+    assert "2 consecutive" in text and "entry_watches" in text
+    assert "Previously paused: none" in direction_prompt_feedback(packages, SCOPE, "b", data_dir=tmp_path)
+    assert "Previously paused: none" in direction_prompt_feedback(
+        packages, dict(SCOPE, account_key="other"), "a", data_dir=tmp_path)
+    assert store.get_pause(**scope) == before
+    monkeypatch.setenv("ASTRA_DIRECTION_PAUSE_ENABLED", "0")
+    assert direction_prompt_feedback(packages, SCOPE, "a", data_dir=tmp_path) == ""
+
+
+def test_p_verifies_effective_text_and_preserves_explicit_binding(tmp_path, monkeypatch):
+    from astra_backend.direction_review.prompt_experiment import verify_p_binding
+    from astra_backend import strategy_workbench as wb
+    from scripts import prompt_library as library
+
+    base = {"id": "allpattern_swing", "name": "baseline", "trading_system": "baseline", "trading_user": "user"}
+    profile = build_prompt_p_profile(base)
+    baseline, local = tmp_path / "prompt_library.json", tmp_path / "prompt_library.local.json"
+    baseline.write_text(json.dumps({"version": 2, "profiles": {base["id"]: base}, "active_profile_id": base["id"]}))
+    local.write_text(json.dumps({"version": 2, "profiles": {profile["id"]: profile}, "active_profile_id": profile["id"]}))
+    monkeypatch.setattr(library, "BASELINE_FILE", baseline)
+    monkeypatch.setattr(library, "LOCAL_FILE", local)
+    monkeypatch.setenv("ASTRA_AI_LOCALE", "zh-CN")
+    version = dict(mode="llm_portfolio_v2", prompt_mode="follow_baseline", prompt_profile_id=base["id"])
+    assert wb._prompt_binding_status(version)["status"] == "different_default"
+    version["prompt_profile_id"] = profile["id"]
+    assert wb._prompt_binding_status(version)["status"] == "ok"
+    verify_p_binding(profile["id"], profile, PROMPT_P_CORE_DIRECTIVE)
+    for invalid in ("baseline", PROMPT_P_CORE_DIRECTIVE + "打折买点"):
+        with pytest.raises(ValueError):
+            verify_p_binding(profile["id"], profile, invalid)
+    wb._verify_publish_prompt(version)
+    local.unlink()
+    assert wb._prompt_binding_status(version)["status"] == "unavailable"
+    with pytest.raises(ValueError):
+        wb._verify_publish_prompt(version)
+    wb._verify_publish_prompt(dict(version, prompt_mode="pinned", prompt_snapshot=profile))

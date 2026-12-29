@@ -109,7 +109,12 @@ def build_replay_attribution(job: Dict[str, Any]) -> Dict[str, Any]:
     for arm in arms_raw:
         metrics = arm.get("metrics") if isinstance(arm.get("metrics"), dict) else {}
         trades = [t for t in (metrics.get("trades") or []) if isinstance(t, dict)]
-        by_symbol, by_exit_reason = _aggregate_replay_trades(trades)
+        pre_sym = arm.get("by_symbol_breakdown")
+        pre_exit = arm.get("by_exit_reason_breakdown")
+        if isinstance(pre_sym, dict) and isinstance(pre_exit, dict):
+            by_symbol, by_exit_reason = pre_sym, pre_exit
+        else:
+            by_symbol, by_exit_reason = _aggregate_replay_trades(trades)
         metrics_summary = {k: v for k, v in metrics.items() if k not in {"trades", "equity_curve"}}
         action_counts = dict(arm.get("action_counts") or metrics.get("action_counts") or {})
         robustness = arm.get("robustness")
@@ -136,6 +141,13 @@ def build_replay_attribution(job: Dict[str, Any]) -> Dict[str, Any]:
             "action_counts": action_counts,
             "decisions": arm.get("decisions") or {},
             "token_usage": arm.get("token_usage") or {},
+            "inference_health": arm.get("inference_health") or {},
+            "cutoff_exposure": arm.get("cutoff_exposure") or {},
+            "blind_audit": arm.get("blind_audit"),
+            "repeat_stability": arm.get("repeat_stability"),
+            "playbook_breakdown": arm.get("playbook_breakdown") or {},
+            "total_trades_recorded": int(arm.get("total_trades_recorded") or metrics.get("total_trades") or len(trades)),
+            "trades_truncated": bool(arm.get("trades_truncated")),
             "trade_count_sampled": len(trades),
             "by_symbol": by_symbol,
             "by_regime": breakdown.get("by_regime") or {},

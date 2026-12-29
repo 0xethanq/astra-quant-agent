@@ -169,6 +169,7 @@ class _SandboxExecutionMixin:
                 "max_hold_ms": int(order.get("max_hold_ms") or 0),
                 "entry_regime": entry_reg,
                 "is_chop": is_chop_flag,
+                "decision_id": order.get("decision_id"),
                 "playbook": str(order.get("playbook") or "UNKNOWN"),
                 "exit_policy": exit_pol,
             }
@@ -541,6 +542,7 @@ class _SandboxExecutionMixin:
             "r_multiple": r_mult,
             "exit_reason": exit_reason,
             "entry_regime": str(pos.get("entry_regime") or "UNKNOWN"),
+            "decision_id": pos.get("decision_id"),
             "playbook": str(pos.get("playbook") or "UNKNOWN"),
             "opened_ts_ms": int(pos.get("opened_ts_ms") or self.sim_time_ms),
             "ts_ms": self.sim_time_ms,
@@ -585,6 +587,7 @@ class _SandboxExecutionMixin:
             "r_multiple": r_mult,
             "exit_reason": exit_reason,
             "entry_regime": str(pos.get("entry_regime") or "UNKNOWN"),
+            "decision_id": pos.get("decision_id"),
             "playbook": str(pos.get("playbook") or "UNKNOWN"),
             "opened_ts_ms": int(pos.get("opened_ts_ms") or self.sim_time_ms),
             "ts_ms": self.sim_time_ms,

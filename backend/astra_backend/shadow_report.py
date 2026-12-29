@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from astra_backend.attribution.forward_shadow import summarize_forward_counterfactual_ledger
+
 def _default_shadow_risk(universe_size: int = 1) -> Dict[str, Any]:
     from scripts.risk_constants import effective_max_positions, max_initial_entry_risk_r, trading_parameter as param
 
@@ -88,4 +90,8 @@ def _adapter_report_summary(state: Dict[str, Any]) -> Dict[str, Any]:
         "equity_curve": list((state.get("equity_curve") or [])[-250:]),
         "token_usage": dict(state.get("token_usage") or {}),
         "action_counts": dict(state.get("action_counts") or {}),
+        "forward_ai_attribution": summarize_forward_counterfactual_ledger(
+            state.get("ai_counterfactual_ledger"),
+            state.get("token_usage"),
+        ),
     }

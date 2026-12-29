@@ -8,6 +8,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from astra_backend import risk_config
 from astra_backend.agent.tools_trace import build_replay_attribution, list_recent_trace_cycles
+from astra_backend.attribution import (
+    AIAttributionLabRequest,
+    LabBusy,
+    get_ai_lab_job,
+    list_ai_lab_jobs,
+    run_ai_attribution_lab,
+    start_ai_lab_job,
+)
+from astra_backend.attribution.jobs import confirm_ai_lab, preflight_ai_lab
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import require_admin_header, require_superadmin
 from astra_backend.parity_audit import default_parity_audit_path, load_latest_parity_audit, run_parity_audit
@@ -19,15 +28,24 @@ from astra_backend.shadow_runner import (
     stop_shadow_arm,
     stop_shadow_session,
 )
+from astra_backend.strategy_clone import CloneCandidateRequest, build_effective_settings_view, clone_strategy_version
 from astra_backend.strategy_replay import ReplayRequest
-from astra_backend.strategy_replay_jobs import ReplayBusy, get_replay_job, list_replay_jobs, start_replay_job
+from astra_backend.strategy_replay_jobs import (
+    ReplayBusy,
+    get_replay_job,
+    list_replay_jobs,
+    preflight_replay_request,
+    start_replay_job,
+)
 from astra_backend.strategy_review import Activation, activate_reviewed, strategy_review
 from astra_backend.strategy_workbench import (
     OnlineStrategyDraft, StrategyChanged, account_key, diff_versions, effective_risk_for_account,
     freeze_draft, get_account_risk_overrides, get_version_detail, list_versions, public_version,
     rollback_to_version, save_version, set_account_risk_overrides,
 )
+from astra_backend.trace.entry_funnel import entry_funnel
 from astra_backend.trace.market_context import cycle_market_context, gate_review
+from astra_backend.trace.post_publish_chain import build_runtime_diagnostics
 from astra_backend.trace_store import get_trace_store
 
 router = APIRouter(prefix="/api/v1/admin/strategy-workbench", tags=["strategy"])
@@ -101,11 +119,12 @@ def diff_strategy_versions(
 def review_strategy(
     candidate: str = Query(min_length=1, max_length=128),
     job_id: str | None = Query(default=None, pattern="^[a-f0-9]{32}$"),
+    lab_job_id: str | None = Query(default=None, pattern="^[a-f0-9]{32}$"),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict:
     require_admin_header(x_astra_session=x_astra_session)
     try:
-        return strategy_review(account_key(), candidate, job_id)
+        return strategy_review(account_key(), candidate, job_id, lab_job_id=lab_job_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Review evidence unavailable") from exc
 
@@ -118,6 +137,36 @@ def version_detail(version_id: str,
         return get_version_detail(version_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/versions/{version_id}/effective-settings")
+def version_effective_settings(
+    version_id: str,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    try:
+        return build_effective_settings_view(account_key(), version_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/versions/clone", status_code=201)
+def clone_version(
+    payload: CloneCandidateRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    actor = require_superadmin(x_astra_session)
+    try:
+        cloned = clone_strategy_version(payload)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_record("strategy.version.clone", "success", {
+        "actor": actor["username"],
+        "parent_version_id": payload.parent_version_id,
+        "version_id": cloned["id"],
+    })
+    return cloned
 
 
 @router.post("/versions", status_code=201)
@@ -142,7 +191,9 @@ def activate_version(payload: Activation,
     try:
         activate_reviewed(
             account, payload.version_id, expected=payload.expected_version,
-            actor=actor["username"], reason=payload.reason, job_id=payload.job_id, review_id=payload.review_id,
+            actor=actor["username"], reason=payload.reason, job_id=payload.job_id,
+            review_id=payload.review_id, idempotency_key=payload.idempotency_key,
+            lab_job_id=payload.lab_job_id,
         )
     except StrategyChanged as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -219,12 +270,123 @@ def put_risk_overrides(payload: RiskOverridesPayload,
     }
 
 
+@router.post("/replay/preflight")
+def replay_preflight(
+    payload: ReplayRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    try:
+        return preflight_replay_request(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class ConfirmedLabRequest(AIAttributionLabRequest):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    budget_confirmation: str = Field(pattern="^[a-f0-9]{64}$")
+
+    def lab_request(self) -> AIAttributionLabRequest:
+        return AIAttributionLabRequest.model_validate(self.model_dump(exclude={"budget_confirmation"}))
+
+
+@router.post("/ai-attribution/preflight")
+def ai_attribution_preflight(
+    payload: AIAttributionLabRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_superadmin(x_astra_session)
+    try:
+        return preflight_ai_lab(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/ai-attribution/jobs", status_code=202)
+def create_ai_attribution_job(
+    payload: ConfirmedLabRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    actor = require_superadmin(x_astra_session)
+    try:
+        request = payload.lab_request()
+        account = confirm_ai_lab(request, payload.budget_confirmation)
+        job = start_ai_lab_job(request, actor=actor["username"], expected_account=account)
+    except LabBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_record("strategy.ai_attribution.start", "success", {
+        "actor": actor["username"],
+        "job_id": job["id"],
+        "version_id": payload.version_id,
+        "modes": list(payload.modes),
+    })
+    return job
+
+
+@router.get("/ai-attribution/jobs")
+def list_ai_attribution_jobs_route(
+    limit: int = Query(default=20, ge=1, le=20),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    return {"account_scope": account_key(), "jobs": list_ai_lab_jobs(limit=limit)}
+
+
+@router.get("/ai-attribution/jobs/{job_id}")
+def get_ai_attribution_job_route(
+    job_id: str,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    try:
+        return get_ai_lab_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/ai-attribution/run")
+def run_ai_attribution(
+    payload: ConfirmedLabRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    actor = require_superadmin(x_astra_session)
+    account = account_key()
+    from astra_backend.editions import get_edition
+    from astra_backend.strategy_replay_jobs import _risk_snapshot
+
+    venue = get_edition().venue
+    if not account or account.partition(":")[0] != venue:
+        raise HTTPException(status_code=400, detail="Replay account unavailable for this edition")
+    try:
+        request = payload.lab_request()
+        if account != confirm_ai_lab(request, payload.budget_confirmation):
+            raise ValueError("Active account changed. Run preflight again.")
+        result = run_ai_attribution_lab(
+            request,
+            venue=venue,
+            risk=_risk_snapshot(),
+            account_scope=account,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_record("strategy.ai_attribution.run", "success", {
+        "actor": actor["username"],
+        "account_scope": account,
+        "version_id": payload.version_id,
+        "modes": list(payload.modes),
+    })
+    return result
+
+
 @router.post("/replays", status_code=202)
 def create_replay(payload: ReplayRequest,
                   x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
     actor = require_superadmin(x_astra_session)
     try:
-        job = start_replay_job(payload)
+        job = start_replay_job(payload, actor=actor["username"])
     except ReplayBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
@@ -289,6 +451,28 @@ def shadow_status(x_astra_session: str | None = Header(default=None, alias="X-As
     return {"account_scope": account, "shadow": get_shadow_report(account)}
 
 
+@router.get("/shadow/ai-attribution")
+def shadow_ai_attribution(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    account = account_key()
+    report = get_shadow_report(account)
+    return {
+        "account_scope": account,
+        "session_id": (report or {}).get("session_id"),
+        "candidate_version_id": (report or {}).get("candidate_version_id"),
+        "forward_ai_attribution": (report or {}).get("forward_ai_attribution"),
+        "arms": [
+            {
+                "arm_id": arm.get("arm_id"),
+                "candidate_version_id": arm.get("candidate_version_id"),
+                "forward_ai_attribution": arm.get("forward_ai_attribution"),
+            }
+            for arm in ((report or {}).get("arms") or [])
+            if isinstance(arm, dict)
+        ],
+    }
+
+
 @router.post("/shadow/start")
 def shadow_start(payload: ShadowStartPayload,
                  x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
@@ -328,6 +512,21 @@ def shadow_stop(x_astra_session: str | None = Header(default=None, alias="X-Astr
     return {"account_scope": account, "shadow": report}
 
 
+@router.get("/runtime-diagnostics")
+def runtime_diagnostics(
+    limit: int = Query(default=8, ge=1, le=20),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict:
+    require_admin_header(x_astra_session=x_astra_session)
+    account = account_key()
+    return build_runtime_diagnostics(
+        account,
+        trace_store=get_trace_store(),
+        parity_audit=load_latest_parity_audit(default_parity_audit_path()),
+        limit=limit,
+    )
+
+
 @router.get("/trace/cycles")
 def trace_cycles(
     limit: int = Query(default=30, ge=1, le=200),
@@ -340,6 +539,7 @@ def trace_cycles(
     if not current or (account_scope is not None and account_scope != current):
         raise HTTPException(status_code=403, detail="Account scope mismatch")
     return {
+        "entry_funnel": entry_funnel(get_trace_store(), current, strategy_version_id),
         "gate_review": gate_review(get_trace_store(), current, strategy_version_id),
         "cycles": list_recent_trace_cycles(
             limit=limit,

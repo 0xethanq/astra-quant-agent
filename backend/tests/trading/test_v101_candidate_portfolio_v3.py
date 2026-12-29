@@ -638,3 +638,20 @@ def test_partial_reduction_cannot_force_full_exit_below_minimum():
     result = adapter.reduce_position("SOL", "long", reduce_pct=0.75)
     assert result["reduced"] is False
     assert adapter.positions()[0]["amount"] == 3
+
+
+def test_replay_s4_post_only_uses_passive_tick_without_repricing_existing_limits():
+    from astra_backend.replay.planner import price_breakout_maker
+
+    pkg = {"price": 100, "bidPx": "99.98", "askPx": "100.02"}
+    specs = {"BTC": {"tickSz": "0.1"}}
+    order = {"playbook": "S4_DONCHIAN_BREAKOUT", "symbol": "BTCUSDT", "price": 100,
+             "order_type": "post_only", "action": "BUY_LONG", "stop_loss_price": 95}
+    assert price_breakout_maker(order, pkg, specs)["price"] == "99.9"
+    short = {**order, "action": "SELL_SHORT", "stop_loss_price": 105}
+    assert price_breakout_maker(short, pkg, specs)["price"] == "100.1"
+    assert price_breakout_maker(order, {}, specs) is order
+    for fields in ({"price": 99}, {"order_type": "market"}, {"stop_loss_price": "99.95"},
+                   {"playbook": "S5_TREND_PULLBACK"}):
+        existing = {**order, **fields}
+        assert price_breakout_maker(existing, pkg, specs) is existing

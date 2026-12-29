@@ -37,6 +37,9 @@ def extract_v3_custom_instruction(
     if not isinstance(version, Mapping):
         return ""
     parts: List[str] = []
+    position = (version.get("suite") or {}).get("position_instruction")
+    if position:
+        parts.append("【持仓复核】" + position)
     override = str(version.get("prompt_override") or version.get("prompt_instruction") or "").strip()
     if override:
         parts.append(override)
@@ -596,13 +599,13 @@ def parse_v3_veto_response(
         if not target or target in ambiguous:
             continue
         if target in veto_reviews:
-            veto_reviews[target] = {"verdict": "VETO", "summary_reason": "同一候选收到多份裁决"}
+            veto_reviews[target] = {"verdict": "VETO", "summary_reason": "同一候选收到多份裁决", "decision_source": "fail_closed_error"}
             continue
-        verdict = str(rv.get("verdict") or rv.get("action") or ("VETO" if fail_closed else "APPROVE")).strip().upper()
-        if verdict not in {"APPROVE", "REDUCE", "VETO"}:
-            verdict = "VETO" if fail_closed else "APPROVE"
+        verdict = str(rv.get("verdict") or rv.get("action") or "").strip().upper()
+        valid = verdict in {"APPROVE", "REDUCE", "VETO"}
         veto_reviews[target] = {
-            "verdict": verdict,
+            "verdict": verdict if valid else ("VETO" if fail_closed else "APPROVE"),
+            **({"decision_source": "fail_closed_error"} if fail_closed and not valid else {}),
             "summary_reason": str(rv.get("summary_reason") or rv.get("reason") or "")[:100],
             "conflict_note": str(rv.get("conflict_note") or "")[:100],
         }
@@ -611,6 +614,7 @@ def parse_v3_veto_response(
         if key and key not in veto_reviews:
             veto_reviews[key] = {
                 "verdict": "VETO" if fail_closed else "APPROVE",
+                **({"decision_source": "fail_closed_error"} if fail_closed else {}),
                 "summary_reason": "AI 审查漏答，Fail-Closed 保守否决" if fail_closed else "自动放行",
             }
 
@@ -633,11 +637,11 @@ def parse_v3_veto_response(
     for k, rv in raw_pos_rev.items():
         if not isinstance(rv, dict):
             continue
-        verdict = str(rv.get("verdict") or "HOLD").strip().upper()
-        if verdict not in {"HOLD", "CLOSE_THESIS_INVALIDATED", "REDUCE_PARTIAL"}:
-            verdict = "HOLD"
+        verdict = str(rv.get("verdict") or "").strip().upper()
+        valid = verdict in {"HOLD", "CLOSE_THESIS_INVALIDATED", "REDUCE_PARTIAL"}
         entry = {
-            "verdict": verdict,
+            "verdict": verdict if valid else "HOLD",
+            **({"decision_source": "fail_closed_error"} if not valid else {}),
             "reduce_pct": rv.get("reduce_pct"),
             "reason": str(rv.get("reason") or rv.get("summary_reason") or "")[:120],
         }
@@ -646,7 +650,7 @@ def parse_v3_veto_response(
         if not target:
             continue
         if target in pos_reviews:
-            entry = {"verdict": "HOLD", "reason": "同一持仓收到多份裁决"}
+            entry = {"verdict": "HOLD", "decision_source": "fail_closed_error", "reason": "同一持仓收到多份裁决"}
         pos_reviews[target] = entry
 
     conflicts = v_out.get("regime_conflicts")

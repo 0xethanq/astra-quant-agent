@@ -39,6 +39,7 @@ from astra_backend.replay.planner import (  # noqa: F401
     build_orders_from_v2_plan,
     evaluate_post_close_reeval,
 )
+from astra_backend.replay.preflight import run_replay_preflight  # noqa: F401
 from astra_backend.replay.report import run_strategy_replay  # noqa: F401
 from astra_backend.replay.simulator import _run_version  # noqa: F401
 from astra_backend.sandbox.cost_model import ExecutionCostModel, calibrate_cost_model_from_trace  # noqa: F401
@@ -84,5 +85,6 @@ __all__ = [
     "evaluate_rule_pool",
     "get_version",
     "resolve_strategy_model",
+    "run_replay_preflight",
     "run_strategy_replay",
 ]

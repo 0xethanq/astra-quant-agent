@@ -5,9 +5,9 @@ import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { fmtDateTime } from '../../../utils/format';
-import { changedSettings, formatSettingValue, reviewJobs, reviewMatches, type StrategyReview, type RecordedReview, type WorkbenchPayload } from './workbenchLogic';
+import { changedSettings, formatSettingValue, reviewJobs, reviewMatches, reviewVerdictBadgeClass, type StrategyReview, type RecordedReview, type WorkbenchPayload } from './workbenchLogic';
 
-const props = defineProps<{ state: WorkbenchPayload; candidate: string; recorded?: RecordedReview; canPublish?: boolean; busy?: boolean }>();
+const props = defineProps<{ state: WorkbenchPayload; candidate: string; labJobId?: string; recorded?: RecordedReview; canPublish?: boolean; busy?: boolean }>();
 const emit = defineEmits<{ refresh: []; publish: [review: StrategyReview] }>();
 const { api } = useApi();
 const { t } = useI18n();
@@ -35,7 +35,7 @@ const metrics = [
   ['estimated_cost_usd', 'workbenchModelCost', ''],
 ] as const;
 
-watch([() => props.state, () => props.candidate, jobId], async ([state, candidate, id], _, onCleanup) => {
+watch([() => props.state, () => props.candidate, jobId, () => props.labJobId], async ([state, candidate, id, labId], _, onCleanup) => {
   if (props.recorded) return;
   let current = true;
   onCleanup(() => { current = false; });
@@ -43,10 +43,11 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
   failed.value = false;
   const query = new URLSearchParams({ candidate });
   if (id) query.set('job_id', id);
+  if (labId) query.set('lab_job_id', labId);
   try {
     const result = await api<StrategyReview>(`/api/v1/admin/strategy-workbench/review?${query}`);
     if (!current) return;
-    if (reviewMatches(result, state.account_scope, state.active_version, candidate, id)) loaded.value = result;
+    if ((result.lab_job_id || '') === (labId || '') && reviewMatches(result, state.account_scope, state.active_version, candidate, id)) loaded.value = result;
     else failed.value = true;
   } catch {
     if (current) failed.value = true;
@@ -59,6 +60,9 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
     <div class="flex flex-wrap items-center gap-2">
       <h3>{{ t('admin.strategy.reviewTitle') }}</h3>
       <span class="badge mono">{{ state.account_scope }}</span>
+      <span v-if="review?.verdict" class="badge" :class="reviewVerdictBadgeClass(review.verdict.status)">
+        {{ t(`admin.strategy.reviewVerdict.${review.verdict.status}`) }}
+      </span>
       <button v-if="!recorded" :disabled="busy" class="btn btn-ghost btn-sm" type="button" @click="emit('refresh')">{{ t('common.refresh') }}</button>
     </div>
     <label v-if="!recorded && jobs.length">
@@ -91,6 +95,15 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
           {{ run.models.join(' / ') }} · {{ run.calls }} ↗
         </RouterLink>
       </details>
+      <div v-if="review.ai_lab" class="tile">
+        <strong v-if="!review.ai_lab.usable">{{ t('admin.strategy.aiLabUnusable') }}</strong>
+        <strong v-else>{{ t('admin.strategy.reviewLab', undefined, { job: review.ai_lab.job_id.slice(0, 8), net: review.ai_lab.net_ai_value_usdt, cost: review.ai_lab.actual_llm_cost_usd }) }}</strong>
+        <span>{{ t('admin.strategy.aiLabCoverage') }} {{ review.ai_lab.inference_coverage_pct ?? '—' }}%</span>
+        <span v-if="review.ai_lab.usable && review.ai_lab.paired_weekly_bootstrap_utc_95ci?.weeks">
+          {{ t('admin.strategy.aiLabInterval') }}
+          {{ review.ai_lab.paired_weekly_bootstrap_utc_95ci.ci95_low_usdt }} … {{ review.ai_lab.paired_weekly_bootstrap_utc_95ci.ci95_high_usdt }} USDT
+        </span>
+      </div>
       <ul v-if="review.gaps.length" class="gaps" role="status">
         <li v-for="gap in review.gaps" :key="gap">{{ t(`admin.strategy.reviewGaps.${gap}`) }}</li>
       </ul>
@@ -131,13 +144,16 @@ watch([() => props.state, () => props.candidate, jobId], async ([state, candidat
         <strong>{{ t('admin.strategy.workbenchShadowTitle') }} · {{ review.shadow.cycles_evaluated }} {{ t('admin.strategy.workbenchShadowCycles') }}</strong>
         <span>{{ fmtDateTime(review.shadow.started_at_ms, activeTz) }} → {{ fmtDateTime(review.shadow.last_step_at_ms, activeTz) }}</span>
         <span>{{ t('admin.strategy.workbenchShadowReturn') }} {{ review.shadow.virtual_return_pct }}% · {{ t('admin.strategy.workbenchDrawdown') }} {{ review.shadow.max_drawdown_pct }}%</span>
+        <span v-if="review.shadow.forward_ai_attribution && (review.shadow.forward_ai_attribution.settled_tracks_count > 0 || review.shadow.forward_ai_attribution.fail_closed_error_count > 0)" class="mono">
+          {{ t('admin.strategy.aiLabFwdShadowTitle') }} · Net {{ review.shadow.forward_ai_attribution.net_ai_value_usdt }} U · Precision {{ review.shadow.forward_ai_attribution.veto_precision_pct ?? '—' }}% · Errors {{ review.shadow.forward_ai_attribution.fail_closed_error_count }}
+        </span>
         <details>
           <summary>{{ t('admin.strategy.workbenchShadowDivergences') }} · {{ review.shadow.divergence_count }}</summary>
           <div v-for="(d, i) in review.shadow.recent_divergences" :key="i">#{{ d.cycle }} · {{ d.instId }} · Shadow {{ d.shadow_action }} / Live {{ d.live_action }}</div>
         </details>
       </div>
       <code v-if="recorded">{{ recorded.review_id }} · {{ recorded.job_id || '—' }}</code>
-      <button v-if="canPublish && loaded && !recorded" class="btn btn-primary" type="button" :disabled="busy"
+      <button v-if="canPublish && loaded && !recorded" class="btn btn-primary" type="button" :disabled="busy || loaded.verdict?.status === 'reject'"
         @click="emit('publish', loaded)">{{ t('admin.strategy.workbenchPublish') }}</button>
     </template>
     <p v-else role="status">{{ t('common.loading') }}</p>

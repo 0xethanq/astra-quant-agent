@@ -435,7 +435,7 @@ def construct_full_market_prompt(
     usdt_available: float = None,
     runtime_context_out: Dict[str, Any] = None,
     policy_snapshot: Dict[str, Any] = None,
-    *, strategy: Dict[str, Any] | None = None,
+    *, strategy: Dict[str, Any] | None = None, profile: Dict[str, Any] | None = None,
 ) -> str:
     """把本轮全市场数据渲染成用户提示词。实现见 scripts/brain/prompt.py。
 
@@ -446,13 +446,9 @@ def construct_full_market_prompt(
     注：不要把默认值写成同名形参（`safe_float=None` 之类）—— 那会让函数体里的
     裸名解析到形参、静默关掉这些缝。
     """
-    profile = None
-    if strategy:
-        try:
-            from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
-            profile, _ = resolve_strategy_prompt_profile(strategy)
-        except Exception:
-            profile = strategy.get("prompt_snapshot")
+    if strategy and profile is None:
+        from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
+        profile, _ = resolve_strategy_prompt_profile(strategy)
     return _construct_full_market_prompt_impl(
         packages, pos_summary, active_positions_detail, pending_orders_detail,
         current_time_str, usdt_available, runtime_context_out, policy_snapshot,
@@ -655,27 +651,13 @@ def execute_batch_ai_brain_cycle(
         runtime_context["as_of_ms"] = int(time.time() * 1000)
         prompt = ""
         effective_system_prompt = ""
-        _runner_populate_runtime_context(
-            runtime_context,
-            min_leverage_default=MIN_LEVERAGE,
-            max_leverage_default=MAX_LEVERAGE,
-            min_rr_default=MIN_RISK_REWARD_RATIO,
-            packages=packages,
-            active_positions_detail=active_positions_detail,
-            usdt_available=usdt_available,
-            data_dir=DATA_DIR,
-        )
     else:
-        pinned_profile = None
-        pinned_override = None
-        if strategy:
-            try:
-                from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
-
-                pinned_profile, pinned_override = resolve_strategy_prompt_profile(strategy)
-            except Exception:
-                pinned_profile = (strategy or {}).get("prompt_snapshot")
-                pinned_override = (strategy or {}).get("prompt_override")
+        from astra_backend.strategy_workbench import resolve_strategy_prompt_profile
+        try:
+            pinned_profile, pinned_override = resolve_strategy_prompt_profile(strategy)
+        except (ValueError, OSError, RuntimeError):
+            _record_cycle_health("failed", "策略提示词加载失败")
+            return None
         prompt = construct_full_market_prompt(
             packages,
             pos_summary,
@@ -685,24 +667,38 @@ def execute_batch_ai_brain_cycle(
             usdt_available=usdt_available,
             runtime_context_out=runtime_context,
             policy_snapshot=policy_snapshot,
-            **({"strategy": strategy} if strategy else {}),
+            **({"strategy": strategy, "profile": pinned_profile} if strategy else {}),
         )
-        _runner_populate_runtime_context(
-            runtime_context,
-            min_leverage_default=MIN_LEVERAGE,
-            max_leverage_default=MAX_LEVERAGE,
-            min_rr_default=MIN_RISK_REWARD_RATIO,
-            packages=packages,
-            active_positions_detail=active_positions_detail,
-            usdt_available=usdt_available,
-            data_dir=DATA_DIR,
-        )
+    _runner_populate_runtime_context(
+        runtime_context,
+        min_leverage_default=MIN_LEVERAGE,
+        max_leverage_default=MAX_LEVERAGE,
+        min_rr_default=MIN_RISK_REWARD_RATIO,
+        packages=packages,
+        active_positions_detail=active_positions_detail,
+        usdt_available=usdt_available,
+        data_dir=DATA_DIR,
+    )
+    if not _is_v3_or_pure_mode:
         effective_system_prompt = get_effective_system_prompt(
             profile=pinned_profile or active_profile(),
             context=runtime_context,
             **({"override_text": pinned_override} if pinned_profile is not None and pinned_override is not None else {}),
         )
 
+        from astra_backend.direction_review.guard import direction_prompt_feedback
+        from astra_backend.direction_review.prompt_experiment import verify_p_binding
+
+        try:
+            verify_p_binding((strategy or {}).get("prompt_profile_id"), pinned_profile, effective_system_prompt)
+        except ValueError:
+            _record_cycle_health("failed", "方向复核 P 提示词校验失败")
+            return None
+        feedback = direction_prompt_feedback(
+            packages, runtime_context, str((strategy or {}).get("id") or ""), data_dir=DATA_DIR,
+        )
+        if feedback:
+            prompt += "\n\n" + feedback
         write_prompt_snapshot(
             AI_LAST_PROMPT_FILE=AI_LAST_PROMPT_FILE,
             _build_effective_prompt_text=_build_effective_prompt_text,

@@ -521,7 +521,12 @@ def run_execute_portfolio(
     restriction_label = "非交易时段"
     strategy = None
     try:
-        strategy = online_strategy(current_environment_fn().identity)
+        from astra_backend.strategy_workbench_risk import resolved_suite_version
+
+        identity = current_environment_fn().identity
+        strategy = online_strategy(identity)
+        if strategy and strategy.get("suite"):
+            strategy = resolved_suite_version(strategy, identity)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         session_restricted = True
         restriction_label = "策略配置读取失败"
@@ -534,6 +539,9 @@ def run_execute_portfolio(
             if applied_risk:
                 _out_log.info("[Strategy] 已注入策略/账户级风控覆盖 (%s 项): %s", len(applied_risk), ", ".join(sorted(applied_risk)))
         except Exception as risk_ov_exc:
+            if strategy and strategy.get("suite"):
+                session_restricted = True
+                restriction_label = "套件风控加载失败"
             _out_log.warning("[Strategy] warn 策略风控覆盖加载失败（沿用基础风控）: %s", risk_ov_exc)
         return body_fn(
             _session=session,

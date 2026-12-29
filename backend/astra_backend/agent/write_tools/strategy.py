@@ -179,20 +179,40 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
 
     is_live = account_mode == "live"
     warnings = [f"作用账户：{account}（{'实盘 LIVE' if is_live else '模拟 DEMO'}）"]
+    selected_job_id: Optional[str] = None
+    raw_job_id = str(args.get("job_id") or "").strip()
+    if raw_job_id:
+        if not re.fullmatch(r"[a-f0-9]{32}", raw_job_id):
+            raise ValueError("job_id 格式无效")
+        from astra_backend.strategy_replay_jobs import read_review_job
+
+        read_review_job(raw_job_id, account)
+        selected_job_id = raw_job_id
+
     validation_evidence: Optional[Dict[str, Any]] = None
     try:
-        from astra_backend.strategy_replay_jobs import get_replay_job, list_replay_jobs
+        from astra_backend.strategy_replay_jobs import list_replay_jobs, read_review_job
 
-        for job_meta in list_replay_jobs():
-            if job_meta.get("status") != "completed":
-                continue
-            req = job_meta.get("request") if isinstance(job_meta.get("request"), dict) else {}
-            if version_id not in (req.get("version_ids") or []):
-                continue
-            full_job = get_replay_job(str(job_meta.get("id") or ""))
+        candidate_job_ids: List[str] = [selected_job_id] if selected_job_id else []
+        if not candidate_job_ids:
+            for job_meta in list_replay_jobs():
+                if job_meta.get("status") != "completed":
+                    continue
+                if job_meta.get("account_scope") != account:
+                    continue
+                req = job_meta.get("request") if isinstance(job_meta.get("request"), dict) else {}
+                if version_id in (req.get("version_ids") or []):
+                    jid = str(job_meta.get("id") or "")
+                    if jid:
+                        candidate_job_ids.append(jid)
+                        break
+
+        for jid in candidate_job_ids:
+            full_job = read_review_job(jid, account)
             rep = full_job.get("report") if isinstance(full_job.get("report"), dict) else {}
             arm = next((a for a in (rep.get("arms") or []) if isinstance(a, dict) and a.get("version_id") == version_id), None)
             if isinstance(arm, dict):
+                selected_job_id = jid
                 m = arm.get("metrics") or {}
                 rob = arm.get("robustness") or {}
                 gate = rob.get("activation_gate") if isinstance(rob.get("activation_gate"), dict) else {}
@@ -216,16 +236,38 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         validation_evidence = None
 
+    from astra_backend.strategy_review import strategy_review
+
+    lab_id = str(args.get("lab_job_id") or "").strip() or None
+    if lab_id and not re.fullmatch(r"[a-f0-9]{32}", lab_id):
+        raise ValueError("lab_job_id 格式无效")
+    review = strategy_review(account, version_id, selected_job_id, lab_job_id=lab_id)
+    if review["verdict"]["status"] == "reject":
+        raise ValueError("策略评审拒绝发布：" + ", ".join(review["verdict"]["blocking_gaps"]))
+    review_gaps = list(review.get("gaps") or [])
+    if "llm_budget_halted" in review_gaps:
+        warnings.append("回放触发大模型预算中断，推理证据不完整，建议调整预算后重跑。")
+    if "llm_incomplete" in review_gaps:
+        warnings.append("回放存在较高模型调用失败率（推理覆盖率不足 95%），请勿将失败窗口误判为风控否决。")
     if validation_evidence is None:
         warnings.append("未找到该版本已完成的回放验证报告，建议先在工作台运行回放与防过拟合评估。")
 
-    gate_failed = bool(validation_evidence is None or validation_evidence.get("gate_passed") is False)
+    gate_failed = bool(
+        validation_evidence is None
+        or validation_evidence.get("gate_passed") is False
+        or "llm_budget_halted" in review_gaps
+        or "llm_incomplete" in review_gaps
+    )
     precheck = {
         "kind": "strategy_activation",
         "status": "warn" if gate_failed else "pass",
         "gate_passed": not gate_failed,
+        "review_id": review["review_id"],
+        "review_verdict": review["verdict"]["status"],
+        "review_gaps": review_gaps,
+        "ai_lab": review.get("ai_lab"),
         "summary": (
-            "未检测到通过防过拟合门禁的回放验证报告，建议先在策略工作台完成回放校验。"
+            "未检测到通过防过拟合门禁的完整回放验证报告，建议先在策略工作台完成回放校验。"
             if gate_failed
             else "已通过防过拟合回放验证门禁。"
         ),
@@ -238,12 +280,17 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
         "title": f"发布激活策略 · {target_meta['name']}",
         "reason": reason or evidence,
         "evidence": evidence,
+        "review": review,
         "validation_evidence": validation_evidence,
         "precheck": precheck,
         "payload": {
             "account_scope": account,
             "version_id": version_id,
             "expected_version": expected_version,
+            "job_id": selected_job_id,
+            "lab_job_id": lab_id,
+            "review_id": review["review_id"],
+            "review_revision": review["revision"],
             "reason": reason,
         },
         "diff_type": "kv",

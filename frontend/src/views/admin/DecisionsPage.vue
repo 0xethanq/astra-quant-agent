@@ -220,11 +220,23 @@ interface DecisionItem {
   strategy_version?: string;
   gate_reason?: string;
   gate_blocked?: boolean;
+  original_action?: string;
 }
 
 const decisionsList = ref<DecisionItem[]>([]);
 const decisionsLoading = ref(false);
 const decisionsError = ref('');
+interface EntryFunnel {
+  entries: number; versions: number; shared_entries: number; truncated: boolean;
+  counts: Record<string, number>; gate_reasons: Record<string, number>;
+  shadow: {
+    samples: number; counts: Record<string, number>; mean_bps: Record<string, string>;
+    entry_minutes: number; window_minutes: number; cost_bps: string;
+  };
+}
+const entryFunnel = ref<EntryFunnel | null>(null);
+const entryStages = ['wait', 'gate_blocked', 'execution_failed', 'pending', 'canceled', 'filled', 'unknown'] as const;
+const shadowResults = ['avoided', 'missed', 'flat', 'unfilled', 'pending', 'missing', 'unsupported'] as const;
 const gateReview = ref<{ stage: string | null; code: string | null; today: number; yesterday: number; week: number; last_week: number }[]>([]);
 const traceCycles = ref<Record<string, any>[]>([]);
 const opportunityFunnel = ref<Record<string, any> | null>(null);
@@ -246,10 +258,10 @@ const traceSymbols = computed(() => {
   return [...new Set<string>(items.map((item: { inst_id: string }) => item.inst_id).filter(Boolean))];
 });
 let traceRequest = 0;
-const decisionActionFilter = ref<'all' | 'BUY' | 'SELL' | 'WAIT'>('all');
 const decisionSearch = ref('');
-
-const ACTION_TABS = ['all', 'BUY', 'SELL', 'WAIT'] as const;
+const ACTION_TABS = ['all', 'BUY', 'SELL', 'WAIT', 'blocked'] as const;
+const decisionActionFilter = ref<typeof ACTION_TABS[number]>('all');
+const actionLabels = { all: 'actionAll', BUY: 'actionBuy', SELL: 'actionSell', WAIT: 'actionWait', blocked: 'traceGateBlocked' };
 const { setRef: setActRef, onKeydown: onActKey, roving: actRoving } = useRovingTabs(
   () => ACTION_TABS.length,
   (i) => { decisionActionFilter.value = ACTION_TABS[i]; },
@@ -271,6 +283,7 @@ async function fetchDecisions() {
     } else {
       decisionsError.value = rtRes.reason?.message || 'load error';
     }
+    entryFunnel.value = trRes.status === 'fulfilled' ? trRes.value?.entry_funnel ?? null : null;
     gateReview.value = trRes.status === 'fulfilled' ? trRes.value?.gate_review ?? [] : [];
     if (trRes.status === 'fulfilled') {
       traceCycles.value = Array.isArray(trRes.value?.cycles) ? trRes.value.cycles : [];
@@ -315,21 +328,31 @@ function decisionAskQuery(d: DecisionItem): Record<string, string> {
   };
 }
 
+function decisionTab(d: DecisionItem) {
+  if (d.gate_blocked) return 'blocked';
+  const action = d.action?.toUpperCase();
+  if (action?.includes('BUY')) return 'BUY';
+  if (action?.includes('SELL')) return 'SELL';
+  return 'WAIT';
+}
+
+const tabCounts = computed(() => {
+  const counts = { all: decisionsList.value.length, BUY: 0, SELL: 0, WAIT: 0, blocked: 0 };
+  for (const d of decisionsList.value) counts[decisionTab(d)]++;
+  return counts;
+});
+
 const filteredDecisions = computed(() => {
   const q = decisionSearch.value.trim().toLowerCase();
   const act = decisionActionFilter.value;
   return decisionsList.value.filter((d) => {
-    const actionMatch = act === 'all' || d.action?.toUpperCase().includes(act);
+    const actionMatch = act === 'all' || decisionTab(d) === act;
     if (!actionMatch) return false;
     if (!q) return true;
-    const text = `${d.instId} ${d.action} ${d.reason}`.toLowerCase();
+    const text = `${d.instId} ${d.original_action ?? ""} ${d.action} ${d.reason} ${d.gate_reason ?? ""}`.toLowerCase();
     return text.includes(q);
   });
 });
-
-const buyDecisionsCount = computed(() => decisionsList.value.filter((d) => d.action?.toUpperCase().includes('BUY')).length);
-const sellDecisionsCount = computed(() => decisionsList.value.filter((d) => d.action?.toUpperCase().includes('SELL')).length);
-const waitDecisionsCount = computed(() => decisionsList.value.filter((d) => d.action?.toUpperCase().includes('WAIT') || d.action?.toUpperCase().includes('HOLD')).length);
 
 function decisionActionTone(action: string): string {
   const u = String(action || '').toUpperCase();
@@ -773,12 +796,12 @@ onMounted(() => {
             @click="decisionActionFilter = act"
             @keydown="onActKey($event, i)"
           >
-            {{ act === 'all' ? t('admin.decisions.actionAll') : act === 'BUY' ? t('admin.decisions.actionBuy') : act === 'SELL' ? t('admin.decisions.actionSell') : t('admin.decisions.actionWait') }}
+            {{ t(`admin.decisions.${actionLabels[act]}`) }}
             <span
               class="dc-seg-n num"
               :class="{ 'text-emerald-400': act === 'BUY', 'text-rose-400': act === 'SELL' }"
             >
-              {{ act === 'all' ? decisionsList.length : act === 'BUY' ? buyDecisionsCount : act === 'SELL' ? sellDecisionsCount : waitDecisionsCount }}
+              {{ tabCounts[act] }}
             </span>
           </button>
         </div>
@@ -840,7 +863,7 @@ onMounted(() => {
                   <span class="font-mono font-bold text-base text-[var(--ink-strong)]">{{ d.instId }}</span>
                   <span class="badge" :class="decisionActionTone(d.action)">
                     <component :is="decisionActionIcon(d.action)" :size="11" class="inline -mt-0.5 me-0.5" />
-                    {{ d.action }}
+                    <template v-if="d.gate_blocked && d.original_action && d.original_action !== d.action">{{ d.original_action }} → </template>{{ d.action }}
                   </span>
                   <span v-if="d.strategy_version" class="badge mono">{{ String(d.strategy_version).slice(0, 8) }}</span>
                   <span v-if="d.gate_blocked || d.gate_reason" class="badge badge-warn mono">
@@ -873,6 +896,42 @@ onMounted(() => {
               </RouterLink>
             </div>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="entryFunnel" class="card">
+      <header class="card-head dc-head">
+        <h2 class="card-title">{{ t('admin.decisions.entryTitle') }}</h2>
+        <span class="badge mono">{{ t('admin.decisions.entryScope', undefined, {
+          total: entryFunnel.entries, versions: entryFunnel.versions, shared: entryFunnel.shared_entries,
+        }) }}</span>
+      </header>
+      <div class="p-4 space-y-3">
+        <p v-if="entryFunnel.truncated" class="badge badge-warn">{{ t('admin.decisions.entryLimited') }}</p>
+        <dl class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+          <div v-for="key in entryStages" :key="key">
+            <dt class="text-xs text-[var(--ink-2)]">{{ t(`admin.decisions.entryStage.${key}`) }}</dt>
+            <dd class="text-xl mono num font-semibold">{{ entryFunnel.counts[key] ?? 0 }}</dd>
+          </div>
+        </dl>
+        <p v-if="entryFunnel.counts.gate_blocked" class="text-sm">{{ t('admin.decisions.entryReasons', undefined, {
+          direction: entryFunnel.gate_reasons.direction ?? 0, watch: entryFunnel.gate_reasons.watch ?? 0,
+          other: entryFunnel.gate_reasons.other ?? 0,
+        }) }}</p>
+        <div v-if="entryFunnel.shadow.samples" class="space-y-2 border-t border-[var(--line-1)] pt-3">
+          <h3 class="font-semibold">{{ t('admin.decisions.shadowEntries', undefined, { count: entryFunnel.shadow.samples }) }}</h3>
+          <div class="flex flex-wrap gap-2">
+            <span v-for="key in shadowResults" :key="key" class="badge mono">
+              {{ t(`admin.decisions.shadowOutcome.${key}`) }} {{ entryFunnel.shadow.counts[key] ?? 0 }}
+              <template v-if="entryFunnel.shadow.mean_bps[key]">
+                · {{ t('admin.decisions.shadowMean') }} {{ entryFunnel.shadow.mean_bps[key] }} bp
+              </template>
+            </span>
+          </div>
+          <p class="text-xs text-[var(--ink-2)]">{{ t('admin.decisions.shadowRules', undefined, {
+            entry: entryFunnel.shadow.entry_minutes, window: entryFunnel.shadow.window_minutes, cost: entryFunnel.shadow.cost_bps,
+          }) }}</p>
         </div>
       </div>
     </section>

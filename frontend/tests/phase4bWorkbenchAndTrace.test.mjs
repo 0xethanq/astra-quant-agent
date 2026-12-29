@@ -118,6 +118,46 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
 
   const posPanel = readFileSync(path.join(SRC, 'components/dashboard/PositionsOrdersPanel.vue'), 'utf8');
   assert.match(posPanel, /entry_playbook/);
+
+  // 2.0 Task 04/05/06/07/09/10 & Wave 1-3 workbench contracts
+  assert.match(wbTab, /\/versions\/clone/);
+  assert.match(wbTab, /\/effective-settings/);
+  assert.match(wbTab, /\/runtime-diagnostics/);
+  assert.match(wbTab, /WorkbenchAiLabPanel/);
+  assert.match(wbTab, /WorkbenchLineageSidebar/);
+  assert.match(wbTab, /WorkbenchCloneModal/);
+  assert.match(wbTab, /WorkbenchEffectiveSettingsCard/);
+  assert.match(wbTab, /WorkbenchRuntimeStrip/);
+  assert.match(wbTab, /anonymization_mode/);
+  assert.match(wbTab, /idempotency_key/);
+  const aiLab = readFileSync(path.join(SRC, 'views/admin/strategy/WorkbenchAiLabPanel.vue'), 'utf8');
+  assert.match(aiLab, /\/replay\/preflight/);
+  assert.match(aiLab, /\/ai-attribution\/jobs/);
+  assert.match(aiLab, /forward_ai_attribution/);
+  assert.match(aiLab, /liveForwardAi/);
+  const importModal = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyPackageImportModal.vue'), 'utf8');
+  assert.match(importModal, /duplicate_match/);
+  assert.match(importModal, /reuse_existing/);
+  assert.match(importModal, /expected_canonical_sha256/);
+  const replayDrawer = readFileSync(path.join(SRC, 'views/admin/strategy/WorkbenchReplayDrawer.vue'), 'utf8');
+  assert.match(replayDrawer, /inference_health/);
+  assert.match(replayDrawer, /cutoff_exposure/);
+  assert.match(replayDrawer, /blind_audit/);
+  assert.match(replayDrawer, /repeat_stability/);
+  const revPanel = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyReviewPanel.vue'), 'utf8');
+  assert.match(revPanel, /reviewVerdictBadgeClass/);
+  assert.match(revPanel, /forward_ai_attribution/);
+  assert.equal(wbLogic.reviewVerdictBadgeClass('ready_for_confirmation'), 'badge-up');
+  assert.equal(wbLogic.reviewVerdictBadgeClass('reject'), 'badge-down');
+  assert.equal(wbLogic.reviewVerdictBadgeClass('needs_evidence'), 'badge-warn');
+  const tree = wbLogic.buildVersionLineageTree([
+    { id: 'v1', name: 'Root', mode: 'quant_pure', cadence_minutes: 60, exit_policy: 'chandelier' },
+    { id: 'v2', name: 'Child', mode: 'candidate_portfolio_v3', parent_version_id: 'v1', cadence_minutes: 60, exit_policy: 'chandelier' },
+  ]);
+  assert.deepEqual(tree.map((n) => [n.version.id, n.depth, n.parentName]), [
+    ['v1', 0, null],
+    ['v2', 1, 'Root'],
+  ]);
   assert.match(posPanel, /invalidation_rule/);
 
   const sidebar = readFileSync(path.join(SRC, 'views/admin/agent/AgentStrategySidebar.vue'), 'utf8');
@@ -299,8 +339,9 @@ test('activation sends the reviewed job and revision only after confirmation', a
   const calls = [];
   let confirmed = false;
   const state = { value: { account_mode: 'demo', active_version: 'a', account_scope: 'test' } };
+  const reviewLabId = { value: '' };
   const activate = runInNewContext(code + '\nactivate', {
-    props: { isSuperadmin: true }, state, selected: { value: 'b' }, chosen: { value: { id: 'b' } },
+    reviewLabId, props: { isSuperadmin: true }, state, selected: { value: 'b' }, chosen: { value: { id: 'b' } },
     mounted: true, perform: fn => fn(), t: key => key, ask: async () => confirmed, root: '/workbench',
     api: async (url, opts) => calls.push([url, JSON.parse(opts.body)]), load() {}, emit() {}, toast: { ok() {} },
   });
@@ -308,13 +349,25 @@ test('activation sends the reviewed job and revision only after confirmation', a
   await activate(review);
   assert.equal(calls.length, 0);
   confirmed = true;
+  await activate({ ...review, verdict: { status: 'reject' } });
+  assert.equal(calls.length, 0);
   await activate(review);
-  assert.deepEqual(calls, [['/workbench/activation', {
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], '/workbench/activation');
+  const { idempotency_key: idemKey, ...restPayload } = calls[0][1];
+  assert.ok(typeof idemKey === 'string' && idemKey.length >= 4);
+  assert.deepEqual(restPayload, {
     account_scope: 'test', version_id: 'b', expected_version: 'a', review_id: 'review', job_id: 'job',
-  }]]);
+  });
   state.value.account_scope = 'other';
   await assert.rejects(activate(review), /reviewError/);
   assert.equal(calls.length, 1);
+  state.value.account_scope = 'test';
+  reviewLabId.value = 'lab';
+  await activate(review);
+  assert.equal(calls.length, 1);
+  await activate({ ...review, lab_job_id: 'lab' });
+  assert.equal(calls[1][1].lab_job_id, 'lab');
 });
 
 test('review drafts stay local to a matching parent and only cite its own evidence', () => {
@@ -328,4 +381,19 @@ test('review drafts stay local to a matching parent and only cite its own eviden
   assert.doesNotMatch(draft.hypothesis, /99/);
   assert.equal(wbLogic.improvementDraft(review, { ...state, account_scope: 'b' }, ''), null);
   assert.equal(wbLogic.improvementDraft(review, { ...state, versions: [] }, ''), null);
+});
+
+test('suite drafts keep zero weights, omit blank limits and isolate AI instructions', () => {
+  const draft = wbLogic.newSuite();
+  draft.weights = { S4_DONCHIAN_BREAKOUT: 0, S5_TREND_PULLBACK: '' };
+  draft.position_instruction = '  review position  ';
+  draft.max_spread_bps = '';
+  draft.max_drift_bps = 8;
+  const pure = wbLogic.suitePayload(draft, false);
+  assert.deepEqual(pure.weights, { S4_DONCHIAN_BREAKOUT: 0 });
+  assert.equal(pure.max_spread_bps, null);
+  assert.equal(pure.max_drift_bps, 8);
+  assert.equal(pure.position_instruction, '');
+  assert.equal(wbLogic.suitePayload(draft, true).position_instruction, 'review position');
+  assert.deepEqual(wbLogic.newSuite().weights, {});
 });

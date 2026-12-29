@@ -1,7 +1,7 @@
 """Strategy draft contracts and mode validation."""
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from astra_backend.strategy_workbench_risk import _coerce_risk_overrides
 
@@ -16,7 +16,7 @@ V3_STRATEGY_MODE = "candidate_portfolio_v3"
 QUANT_PURE_STRATEGY_MODE = "quant_pure"
 ONLINE_STRATEGY_MODES = frozenset({V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE, ONLINE_STRATEGY_MODE})
 ENTRY_V2_PLAN_FIELDS = (
-    "playbook", "portfolio_rank", "risk_weight_r", "execution_style",
+    "playbook", "portfolio_rank", "risk_weight_r", "execution_style", "suite_quote",
     "schema_version", "cycle_id", "decision_intent_id", "net_rr_after_cost", "edge_cost_multiple", "breakout_level",
     "confidence_tier", "time_stop_mult", "real_entry_atr", "expected_horizon_hours",
     "candidate_id", "expected_net_edge_bps", "veto_verdict", "invalidation_rule",
@@ -46,6 +46,39 @@ class Rules(BaseModel):
         return self
 
 
+class WeightedFactor(Condition):
+    weight: int = Field(default=1, ge=1, le=100, strict=True)
+
+
+class SuitePolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    revision: Literal[1] = 1
+    weights: dict[str, Annotated[float, Field(ge=0, le=1.5)]] = Field(default_factory=dict)
+    states: dict[str, Literal["active", "canary", "shadow_only", "disabled", "demoted"]] = Field(default_factory=dict)
+    long: list[WeightedFactor] = Field(default_factory=list, max_length=12)
+    short: list[WeightedFactor] = Field(default_factory=list, max_length=12)
+    min_score: int = Field(default=100, ge=1, le=100, strict=True)
+    routing: Literal["auto", "maker_only"] = "auto"
+    max_spread_bps: int | None = Field(default=None, ge=1, le=500, strict=True)
+    max_drift_bps: int | None = Field(default=None, ge=1, le=500, strict=True)
+    position_instruction: str = Field(default="", max_length=600)
+
+    @model_validator(mode="after")
+    def known_playbooks(self):
+        from astra_backend.playbook_registry import PLAYBOOK_CATALOG
+
+        if (self.weights.keys() | self.states.keys()) - PLAYBOOK_CATALOG.keys():
+            raise ValueError("Unknown suite playbook")
+        return self
+
+    def validate_mode(self, mode: str) -> None:
+        if mode == QUANT_PURE_STRATEGY_MODE and self.position_instruction:
+            raise ValueError("Quant Pure cannot use position prompts")
+        if mode == ONLINE_STRATEGY_MODE and self != SuitePolicy():
+            raise ValueError("Factor and execution policies require a candidate strategy")
+
+
 class StrategyDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -55,11 +88,12 @@ class StrategyDraft(BaseModel):
     council_enabled: bool = False
     cadence_minutes: Literal[15, 30, 60, 120, 240] | None = None
     exit_policy: Literal["chandelier", "managed"] | None = None
-    entry_policy: Literal["original", "trend_guard_v1"] = "original"
+    entry_policy: Literal["original", "trend_guard_v1", "dual_enhanced_v1"] = "original"
     position_handoff: Literal["isolate_legacy", "adopt_existing"] = "isolate_legacy"
     counter_4h_policy: Literal["llm_decides", "strict_4h"] | None = None
     wakeup_policy: dict[str, Any] | None = None
     rules: Rules | None = None
+    suite: SuitePolicy | None = None
     prompt_profile_id: str | None = Field(default=None, max_length=100)
     prompt_mode: Literal["follow_baseline", "pinned"] | None = None
     prompt_instruction: str | None = Field(default=None, max_length=4000)
@@ -75,6 +109,8 @@ class StrategyDraft(BaseModel):
 
     @model_validator(mode="after")
     def check_mode(self):
+        if self.suite:
+            self.suite.validate_mode(self.mode)
         if not self.name.strip():
             raise ValueError("A strategy name is required")
         is_discretionary = self.mode in {"llm", "llm_portfolio_v2"}
@@ -85,7 +121,7 @@ class StrategyDraft(BaseModel):
             self.prompt_profile_id is not None or self.prompt_instruction is not None
         ):
             raise ValueError("A discretionary prompt profile applies to LLM strategies")
-        if self.entry_policy == "trend_guard_v1" and (is_discretionary or self.rules is not None):
+        if self.entry_policy != "original" and (is_discretionary or self.rules is not None):
             raise ValueError("The trend entry guard applies to the built-in S4/S5 strategy")
         if self.schema_version == "llm_portfolio_v2" and self.mode != ONLINE_STRATEGY_MODE:
             raise ValueError("PortfolioPlanV2 schema applies to llm_portfolio_v2 strategies")
@@ -105,7 +141,7 @@ class OnlineStrategyDraft(StrategyDraft):
 
     mode: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] = V3_STRATEGY_MODE
     schema_version: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] | None = None
-    entry_policy: Literal["original", "trend_guard_v1"] = "original"
+    entry_policy: Literal["original", "trend_guard_v1", "dual_enhanced_v1"] = "original"
 
     @model_validator(mode="after")
     def _sync_online_fields(self):

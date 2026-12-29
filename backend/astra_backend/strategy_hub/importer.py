@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -9,6 +11,8 @@ from typing import Any
 from astra_backend import risk_config
 from astra_backend.council_manager import import_council_config
 from astra_backend.editions import get_edition, localize_prompt_example_symbols
+from astra_backend.file_locks import file_lock
+from astra_backend.policy.io import _atomic_write_json
 from astra_backend.strategy_hub.compat import (
     inspect_validated_package,
     localize_prompt_payload_symbols,
@@ -184,6 +188,178 @@ def _freeze_imported_strategy_spec(
     return spec
 
 
+def _normalized_spec_for_fingerprint(spec: dict[str, Any]) -> dict[str, Any]:
+    """Extract canonical resolved strategy parameters, excluding volatile provenance & IDs."""
+    excluded = {"id", "created_at", "source_meta", "prompt_profile_id"}
+    out = {k: v for k, v in spec.items() if k not in excluded}
+    snap = out.get("prompt_snapshot")
+    if isinstance(snap, dict):
+        out["prompt_snapshot"] = {
+            k: v for k, v in snap.items()
+            if k not in {"id", "created_at", "updated_at", "revisions"}
+        }
+    return out
+
+
+def compute_strategy_import_fingerprint(
+    frozen_spec: dict[str, Any],
+    inspection: dict[str, Any],
+    opts: ImportOptions,
+) -> str:
+    """Hash canonical package body, trust status, import options, edition, and resolved local spec."""
+    edition = get_edition()
+    basis = {
+        "canonical_sha256": inspection.get("canonical_sha256"),
+        "signature_status": inspection.get("signature_status"),
+        "edition": edition.venue,
+        "options": {
+            "name_override": opts.name_override.strip(),
+            "apply_advisory_risk": bool(opts.apply_advisory_risk),
+            "localize_symbols": bool(opts.localize_symbols),
+            "import_embedded_prompt": bool(opts.import_embedded_prompt),
+            "import_embedded_council": bool(opts.import_embedded_council),
+        },
+        "resolved_spec": _normalized_spec_for_fingerprint(frozen_spec),
+    }
+    encoded = json.dumps(basis, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _prepare_strategy_frozen_spec(
+    pkg: AstraPackage,
+    inspection: dict[str, Any],
+    opts: ImportOptions,
+    *,
+    source_meta: dict[str, Any],
+    persist_prompt: bool,
+) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
+    edition = get_edition()
+    sp = dict(pkg.payload)
+    imported_prompt: dict[str, Any] | None = None
+    if opts.import_embedded_prompt and isinstance(sp.get("embedded_prompt"), dict) and sp.get("mode") != QUANT_PURE_STRATEGY_MODE:
+        if persist_prompt:
+            imported_prompt = _import_prompt_dict(
+                sp["embedded_prompt"],
+                name_override=f"{(opts.name_override or sp.get('name') or pkg.metadata.name)[:48]} Prompt",
+                localize=opts.localize_symbols,
+            )
+        else:
+            p_copy = dict(sp["embedded_prompt"])
+            if opts.localize_symbols:
+                p_copy, _ = localize_prompt_payload_symbols(p_copy)
+            p_copy["id"] = "__preview__"
+            imported_prompt = p_copy
+
+    imported_council: dict[str, Any] | None = None
+    if opts.import_embedded_council and isinstance(sp.get("embedded_council"), dict) and sp.get("mode") != QUANT_PURE_STRATEGY_MODE:
+        imported_council = _council_draft(sp["embedded_council"])
+
+    prompt_instr = sp.get("prompt_instruction") if opts.import_embedded_prompt else None
+    if sp.get("suite"):
+        policy = dict(sp["suite"])
+        if not opts.import_embedded_prompt:
+            policy["position_instruction"] = ""
+        elif opts.localize_symbols and policy.get("position_instruction"):
+            policy["position_instruction"] = localize_prompt_example_symbols(policy["position_instruction"], edition)
+        sp["suite"] = policy
+    if isinstance(prompt_instr, str) and opts.localize_symbols and edition.venue != "okx":
+        prompt_instr = localize_prompt_example_symbols(prompt_instr, edition)
+
+    risk_overrides = dict(inspection["clamped_risk_overrides"]) if (opts.apply_advisory_risk and inspection["clamped_risk_overrides"]) else None
+
+    draft_fields: dict[str, Any] = {
+        "name": (opts.name_override.strip() or str(sp.get("name") or pkg.metadata.name))[:80],
+        "mode": sp["mode"],
+        "schema_version": sp.get("schema_version") or sp["mode"],
+        "cadence_minutes": sp.get("cadence_minutes"),
+        "exit_policy": sp.get("exit_policy"),
+        "entry_policy": sp.get("entry_policy") or "original",
+        "position_handoff": sp.get("position_handoff") or "isolate_legacy",
+        "counter_4h_policy": sp.get("counter_4h_policy"),
+        "wakeup_policy": sp.get("wakeup_policy"),
+        "rules": sp.get("rules"),
+        "suite": sp.get("suite"),
+        "prompt_profile_id": imported_prompt["id"] if imported_prompt else None,
+        "prompt_mode": sp.get("prompt_mode"),
+        "prompt_instruction": prompt_instr,
+        "model_mode": "follow_active" if sp["mode"] != QUANT_PURE_STRATEGY_MODE else None,
+        "hypothesis": sp.get("hypothesis") or pkg.metadata.summary or None,
+        "risk_overrides": risk_overrides,
+        "playbook_overrides": sp.get("playbook_overrides"),
+        "allow_experimental_playbooks": bool(sp.get("allow_experimental_playbooks", False)),
+        "include_range_repricing": bool(sp.get("include_range_repricing", False)),
+        "dynamic_weight_enabled": bool(sp.get("dynamic_weight_enabled", False)),
+        "veto_mode": sp.get("veto_mode") or "llm_veto",
+        "council_enabled": bool(sp.get("council_enabled", False)),
+    }
+    draft = OnlineStrategyDraft.model_validate(draft_fields)
+    frozen = _freeze_imported_strategy_spec(draft, prompt_profile_data=imported_prompt, source_meta=source_meta)
+    if imported_council is not None:
+        frozen["council_draft"] = imported_council
+    from astra_backend.strategy_suite import freeze_suite
+
+    return freeze_suite(frozen), imported_prompt, imported_council
+
+
+def _match_existing_in_versions(
+    versions: dict[str, dict[str, Any]],
+    *,
+    fingerprint: str,
+    candidate_spec: dict[str, Any],
+    canonical_sha256: str,
+    signature_status: str,
+) -> dict[str, Any] | None:
+    cand_norm = _normalized_spec_for_fingerprint(candidate_spec)
+    for existing in reversed(tuple(versions.values())):
+        if not isinstance(existing, dict):
+            continue
+        meta = existing.get("source_meta") if isinstance(existing.get("source_meta"), dict) else {}
+        if meta.get("effective_import_fingerprint") == fingerprint:
+            return existing
+        if (
+            meta.get("canonical_sha256") == canonical_sha256
+            and meta.get("signature_status") == signature_status
+            and _normalized_spec_for_fingerprint(existing) == cand_norm
+        ):
+            return existing
+    return None
+
+
+def find_matching_strategy_version(
+    pkg: AstraPackage,
+    inspection: dict[str, Any],
+    opts: ImportOptions,
+) -> dict[str, Any] | None:
+    """Read-only duplicate check against saved local strategy versions (zero side effects)."""
+    if pkg.kind != "strategy":
+        return None
+    from astra_backend import strategy_workbench as wb
+
+    preview_spec, _, _ = _prepare_strategy_frozen_spec(
+        pkg, inspection, opts, source_meta={}, persist_prompt=False,
+    )
+    fingerprint = compute_strategy_import_fingerprint(preview_spec, inspection, opts)
+    state = wb._read(wb._path())
+    matched = _match_existing_in_versions(
+        state.get("versions") or {},
+        fingerprint=fingerprint,
+        candidate_spec=preview_spec,
+        canonical_sha256=str(inspection.get("canonical_sha256") or ""),
+        signature_status=str(inspection.get("signature_status") or ""),
+    )
+    if matched is None:
+        return None
+    meta = matched.get("source_meta") if isinstance(matched.get("source_meta"), dict) else {}
+    return {
+        "version_id": matched["id"],
+        "name": matched.get("name"),
+        "created_at": matched.get("created_at"),
+        "signature_status": meta.get("signature_status"),
+        "canonical_sha256": meta.get("canonical_sha256"),
+        "effective_import_fingerprint": fingerprint,
+    }
+
+
 def import_package(
     raw_payload: dict[str, Any],
     options: ImportOptions | None = None,
@@ -202,9 +378,10 @@ def import_package(
     inspection = inspect_validated_package(pkg, origin_format=origin_format, options=opts, raw_payload=raw_payload, root=root)
     if not inspection["ok"]:
         raise ValueError("Import failed compatibility check: " + "; ".join(inspection["errors"]))
+    if opts.expected_canonical_sha256 and inspection["canonical_sha256"] != opts.expected_canonical_sha256:
+        raise ValueError("Package content changed since inspection. Re-inspect before importing.")
 
     source_meta = _build_source_meta(pkg, inspection, origin=origin, actor=actor)
-    edition = get_edition()
 
     if pkg.kind == "prompt":
         profile = _import_prompt_dict(
@@ -264,59 +441,71 @@ def import_package(
         }
 
     # pkg.kind == "strategy"
-    sp = dict(pkg.payload)
-    imported_prompt: dict[str, Any] | None = None
-    if opts.import_embedded_prompt and isinstance(sp.get("embedded_prompt"), dict) and sp.get("mode") != QUANT_PURE_STRATEGY_MODE:
-        imported_prompt = _import_prompt_dict(
-            sp["embedded_prompt"],
-            name_override=f"{(opts.name_override or sp.get('name') or pkg.metadata.name)[:48]} Prompt",
-            localize=opts.localize_symbols,
-        )
+    preview_frozen, _, _ = _prepare_strategy_frozen_spec(
+        pkg, inspection, opts, source_meta=dict(source_meta), persist_prompt=False,
+    )
+    fingerprint = compute_strategy_import_fingerprint(preview_frozen, inspection, opts)
+    source_meta["effective_import_fingerprint"] = fingerprint
 
-    imported_council: dict[str, Any] | None = None
-    if opts.import_embedded_council and isinstance(sp.get("embedded_council"), dict) and sp.get("mode") != QUANT_PURE_STRATEGY_MODE:
-        imported_council = _council_draft(sp["embedded_council"])
+    if opts.reuse_existing:
+        from astra_backend import strategy_workbench as wb
 
-    prompt_instr = sp.get("prompt_instruction")
-    if isinstance(prompt_instr, str) and opts.localize_symbols and edition.venue != "okx":
-        prompt_instr = localize_prompt_example_symbols(prompt_instr, edition)
+        wb_path = wb._path()
+        with file_lock(wb_path):
+            state = wb._read(wb_path)
+            matched = _match_existing_in_versions(
+                state.get("versions") or {},
+                fingerprint=fingerprint,
+                candidate_spec=preview_frozen,
+                canonical_sha256=str(inspection.get("canonical_sha256") or ""),
+                signature_status=str(inspection.get("signature_status") or ""),
+            )
+            if matched is not None:
+                meta = dict(matched.get("source_meta") or {})
+                history = list(meta.get("reimport_history") or [])
+                history.append({
+                    "origin": origin,
+                    "package_id": pkg.package_id,
+                    "package_version": pkg.version,
+                    "canonical_sha256": inspection["canonical_sha256"],
+                    "signature_status": inspection["signature_status"],
+                    "imported_at": source_meta["imported_at"],
+                    "imported_by": source_meta["imported_by"],
+                })
+                meta["reimport_history"] = history[-20:]
+                meta["effective_import_fingerprint"] = fingerprint
+                matched["source_meta"] = meta
+                state["versions"][matched["id"]] = matched
+                _atomic_write_json(wb_path, state)
+                return {
+                    "ok": True,
+                    "kind": "strategy",
+                    "imported_id": matched["id"],
+                    "reused_existing": True,
+                    "activated": False,
+                    "version": public_version(matched),
+                    "imported_prompt_id": matched.get("prompt_profile_id"),
+                    "imported_council": (
+                        {"roles": list(matched["council_draft"]["roles"]), "enabled": False}
+                        if isinstance(matched.get("council_draft"), dict) and isinstance(matched["council_draft"].get("roles"), dict)
+                        else None
+                    ),
+                    "inspection": inspection,
+                    "source_meta": meta,
+                }
 
-    risk_overrides = dict(inspection["clamped_risk_overrides"]) if (opts.apply_advisory_risk and inspection["clamped_risk_overrides"]) else None
-
-    draft_fields: dict[str, Any] = {
-        "name": (opts.name_override.strip() or str(sp.get("name") or pkg.metadata.name))[:80],
-        "mode": sp["mode"],
-        "schema_version": sp.get("schema_version") or sp["mode"],
-        "cadence_minutes": sp.get("cadence_minutes"),
-        "exit_policy": sp.get("exit_policy"),
-        "entry_policy": sp.get("entry_policy") or "original",
-        "position_handoff": sp.get("position_handoff") or "isolate_legacy",
-        "counter_4h_policy": sp.get("counter_4h_policy"),
-        "wakeup_policy": sp.get("wakeup_policy"),
-        "rules": sp.get("rules"),
-        "prompt_profile_id": imported_prompt["id"] if imported_prompt else None,
-        "prompt_mode": sp.get("prompt_mode"),
-        "prompt_instruction": prompt_instr,
-        "model_mode": "follow_active" if sp["mode"] != QUANT_PURE_STRATEGY_MODE else None,
-        "hypothesis": sp.get("hypothesis") or pkg.metadata.summary or None,
-        "risk_overrides": risk_overrides,
-        "playbook_overrides": sp.get("playbook_overrides"),
-        "allow_experimental_playbooks": bool(sp.get("allow_experimental_playbooks", False)),
-        "include_range_repricing": bool(sp.get("include_range_repricing", False)),
-        "dynamic_weight_enabled": bool(sp.get("dynamic_weight_enabled", False)),
-        "veto_mode": sp.get("veto_mode") or "llm_veto",
-        "council_enabled": bool(sp.get("council_enabled", False)),
-    }
-    draft = OnlineStrategyDraft.model_validate(draft_fields)
-    frozen = _freeze_imported_strategy_spec(draft, prompt_profile_data=imported_prompt, source_meta=source_meta)
-    if imported_council is not None:
-        # A suite must never replace the live node's global council during import.
-        frozen["council_draft"] = imported_council
+    frozen, imported_prompt, imported_council = _prepare_strategy_frozen_spec(
+        pkg, inspection, opts, source_meta=source_meta, persist_prompt=True,
+    )
+    if pkg.evidence:
+        frozen["source_meta"]["evidence"] = pkg.evidence.model_dump(exclude_none=True)
     saved_version = save_version(frozen)
     return {
         "ok": True,
         "kind": "strategy",
         "imported_id": saved_version["id"],
+        "reused_existing": False,
+        "duplicate_match": inspection.get("duplicate_match"),
         "activated": False,
         "version": public_version(saved_version),
         "imported_prompt_id": imported_prompt["id"] if imported_prompt else None,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 import json
 from typing import Any, Callable, Optional
 
@@ -21,6 +22,38 @@ from scripts.factors.range_repricing import (
 )
 from scripts.order_risk import validate_quote_geometry_and_rr
 from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
+
+
+def price_breakout_maker(order: dict, package: dict, specs: dict) -> dict:
+    """Rest S4 at the simulated same-side quote when its reference is the last trade."""
+    if order.get("order_type") != "post_only":
+        return order
+    if order.get("playbook") != "S4_DONCHIAN_BREAKOUT" and not order.get("suite_maker_only"):
+        return order
+    symbol = order.get("symbol") or ""
+    spec = specs.get(canonical_base(symbol)) or specs.get(symbol) or {}
+    try:
+        last, bid, ask, limit, tick = (
+            Decimal(str(x)) for x in (
+                package.get("price"), package.get("bidPx"), package.get("askPx"),
+                order.get("price"), spec.get("tickSz") or spec.get("tick_size") or "0.00000001",
+            )
+        )
+        if not (0 < bid < last < ask and last == limit and tick > 0):
+            return order
+        buy = order.get("action") == "BUY_LONG"
+        if not buy and order.get("action") != "SELL_SHORT":
+            return order
+        units = ((bid if buy else ask) / tick).to_integral_value(
+            rounding=ROUND_FLOOR if buy else ROUND_CEILING
+        )
+        quote = units * tick
+        stop = Decimal(str(order.get("stop_loss_price")))
+        if quote <= 0 or (quote <= stop if buy else quote >= stop):
+            return order
+        return {**order, "price": str(quote)}
+    except InvalidOperation:
+        return order
 
 
 def build_management_signals(
@@ -389,6 +422,9 @@ def evaluate_post_close_reeval(
     build_packages_fn: Callable[[Any, int, int], list[dict[str, Any]]],
     decide: Callable[..., dict[str, Any]],
     cost_bps_by_symbol: Optional[dict] = None,
+    v3_review_fn: Optional[Callable[..., dict[str, Any]]] = None,
+    anonymizer: Any = None,
+    dry_run_count_only: bool = False,
 ) -> list[dict[str, Any]]:
     if (not is_v2 and not is_v3) or not closed_watches:
         return []
@@ -440,7 +476,8 @@ def evaluate_post_close_reeval(
         )
         veto_revs: dict[str, dict[str, Any]] | None = None
         if (
-            mode == "candidate_portfolio_v3"
+            not dry_run_count_only
+            and mode == "candidate_portfolio_v3"
             and str(version.get("veto_mode") or "llm").lower() != "deterministic"
             and sub_bundle.candidates
         ):
@@ -453,7 +490,14 @@ def evaluate_post_close_reeval(
                 str(as_of),
                 custom_instruction=extract_v3_custom_instruction(version),
             )
-            raw_v = decide(v_sys, v_usr, schema_ver=mode)
+            if v3_review_fn is not None:
+                raw_v = v3_review_fn(v_sys, v_usr, sub_bundle.candidates, [], as_of)
+            else:
+                if anonymizer is not None:
+                    v_usr = anonymizer.anonymize_v3_user_prompt(v_usr, as_of_ms=as_of)
+                raw_v = decide(v_sys, v_usr, schema_ver=mode)
+                if anonymizer is not None:
+                    raw_v = anonymizer.de_anonymize_v3_response(raw_v)
             veto_revs = dict(
                 parse_v3_veto_response(
                     raw_v if isinstance(raw_v, dict) else {},
@@ -478,7 +522,13 @@ def evaluate_post_close_reeval(
             timestamp_ms=timestamp,
         )
         decisions["stage5_reeval_runs"] += 1
-        return list(sub_alloc.get("orders") or [])
+        by_id = {p["instId"]: p for p in sub_pkgs}
+        return [
+            price_breakout_maker({
+                **order, "decision_id": f"{as_of}:post_close:{order.get('candidate_id') or order.get('symbol')}",
+            }, by_id.get(order.get("symbol"), {}), specs)
+            for order in sub_alloc.get("orders") or []
+        ]
 
     snap = build_canonical_market_snapshot(
         venue="sandbox",
@@ -491,13 +541,20 @@ def evaluate_post_close_reeval(
         strategy_version_id=version.get("id"),
         trigger_type="stage5_post_close_reeval",
     )
-    user_payload = json.dumps({
+    payload_obj = {
         "stage": "stage5_post_close_reeval",
         "watched_closes": closed_watches,
         "canonical_snapshot": snap,
         "risk_budget": risk,
-    }, ensure_ascii=False)
-    raw_resp = decide(prompt, user_payload, schema_ver=PORTFOLIO_V2_SCHEMA_VERSION)
+    }
+    if anonymizer is not None:
+        user_payload, inst_ids_for_schema = anonymizer.anonymize_v2_payload(payload_obj, as_of_ms=as_of)
+    else:
+        user_payload = json.dumps(payload_obj, ensure_ascii=False)
+        inst_ids_for_schema = [str(p["instId"]) for p in sub_pkgs if p.get("instId")]
+    raw_resp = decide(prompt, user_payload, schema_ver=PORTFOLIO_V2_SCHEMA_VERSION, inst_ids=inst_ids_for_schema)
+    if anonymizer is not None and raw_resp:
+        raw_resp = anonymizer.de_anonymize_v2_response(raw_resp)
     if not raw_resp:
         return []
     norm_plan, _ = validate_and_normalize_portfolio_plan_v2(
