@@ -92,6 +92,11 @@ def _council_draft(council_payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _import_council_dict(council_payload: dict[str, Any]) -> dict[str, Any]:
+    """Apply only a standalone council import. Embedded councils stay with their suite."""
+    return import_council_config(_council_draft(council_payload))
+
+
 def _freeze_imported_strategy_spec(
     draft: OnlineStrategyDraft,
     *,
@@ -247,7 +252,7 @@ def import_package(
         }
 
     if pkg.kind == "council":
-        result = import_council_config(_council_draft(pkg.payload))
+        result = _import_council_dict(pkg.payload)
         return {
             "ok": True,
             "kind": "council",

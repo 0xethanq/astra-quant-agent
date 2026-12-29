@@ -175,8 +175,16 @@ class V151SecurityFixesTests(unittest.TestCase):
     def test_council_importer_does_not_auto_enable_and_preserves_budget_caps(self) -> None:
         captured = {}
         with mock.patch.object(hub_importer, "import_council_config", side_effect=lambda payload: captured.update(payload) or payload):
-            hub_importer._import_council_dict({"enabled": True, "roles": {"cio": {"prompt": "p"}}})
+            hub_importer._import_council_dict({
+                "enabled": True,
+                "max_cycle_budget_usd": 1,
+                "max_cycle_tokens": 500,
+                "roles": {"cio": {"prompt": "p", "model_id": "private-model"}},
+            })
         self.assertFalse(captured["enabled"])
+        self.assertEqual(captured["max_cycle_budget_usd"], 1)
+        self.assertEqual(captured["max_cycle_tokens"], 500)
+        self.assertEqual(captured["roles"]["cio"]["model_id"], "")
 
     def test_playbook_promotion_gate_requires_phrase_for_canary_and_blocks_override_elevation(self) -> None:
         with mock.patch("astra_backend.playbook_registry.load_playbook_registry", return_value={
