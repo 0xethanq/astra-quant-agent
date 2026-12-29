@@ -97,6 +97,23 @@ class StrategyHubRemoteClientTest(unittest.TestCase):
             )
             self.assertTrue(ok_url.startswith("https://"))
 
+    def test_suite_filters_reach_hub_and_isolate_cached_results(self):
+        path = "/api/v1/admin/strategy-hub/catalog"
+        filters = {"kind": "strategy", "style": "trend", "timeframe": "4h", "risk_tier": "balanced", "offset": 24}
+        with (
+            mock.patch("astra_backend.routers.strategy_hub.require_admin_header", return_value={"username": "viewer"}),
+            mock.patch.object(rc, "validate_remote_url"),
+            mock.patch.object(rc, "_http_get_bounded", return_value=b'{"items": []}') as fetch,
+        ):
+            for flag in ("false", "true", "true"):
+                res = self.client.get(path, params={**filters, "requires_llm": flag})
+                self.assertEqual(res.status_code, 200)
+                params = fetch.call_args.kwargs["params"]
+                self.assertEqual(params["requires_llm"], flag)
+                self.assertEqual({k: params[k] for k in filters}, filters)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(self.client.get(path, params={"timeframe": "unknown"}).status_code, 422)
+
     def test_catalog_degrades_offline_cleanly_on_network_failure(self):
         pub_addr = [(2, 1, 6, "", ("104.21.10.20", 443))]
         with mock.patch("astra_backend.strategy_hub.remote_client.socket.getaddrinfo", return_value=pub_addr), \

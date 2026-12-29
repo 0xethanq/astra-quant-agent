@@ -70,7 +70,7 @@ _LEGACY_COUNCIL_MODES = {
 }
 
 
-def _import_council_dict(council_payload: dict[str, Any]) -> dict[str, Any]:
+def _council_draft(council_payload: dict[str, Any]) -> dict[str, Any]:
     roles_in = council_payload.get("roles") if isinstance(council_payload.get("roles"), dict) else {}
     stripped_roles: dict[str, Any] = {}
     for rid, role in roles_in.items():
@@ -82,14 +82,14 @@ def _import_council_dict(council_payload: dict[str, Any]) -> dict[str, Any]:
     raw_mode = str(council_payload.get("consensus_mode") or "standard").strip().lower()
     mapped_mode = _LEGACY_COUNCIL_MODES.get(raw_mode, raw_mode)
     # 严格遵守零自动激活原则：导入的议会包默认 disabled，需操作员手动检查并启用
-    return import_council_config({
+    return {
         "enabled": False,
         "consensus_mode": mapped_mode,
         "timeout_seconds": float(council_payload.get("timeout_seconds", 60.0)),
         "max_cycle_budget_usd": float(council_payload.get("max_cycle_budget_usd") or 0.0),
         "max_cycle_tokens": int(council_payload.get("max_cycle_tokens") or 0),
         "roles": stripped_roles,
-    })
+    }
 
 
 def _freeze_imported_strategy_spec(
@@ -247,7 +247,7 @@ def import_package(
         }
 
     if pkg.kind == "council":
-        result = _import_council_dict(pkg.payload)
+        result = import_council_config(_council_draft(pkg.payload))
         return {
             "ok": True,
             "kind": "council",
@@ -270,7 +270,7 @@ def import_package(
 
     imported_council: dict[str, Any] | None = None
     if opts.import_embedded_council and isinstance(sp.get("embedded_council"), dict) and sp.get("mode") != QUANT_PURE_STRATEGY_MODE:
-        imported_council = _import_council_dict(sp["embedded_council"])
+        imported_council = _council_draft(sp["embedded_council"])
 
     prompt_instr = sp.get("prompt_instruction")
     if isinstance(prompt_instr, str) and opts.localize_symbols and edition.venue != "okx":
@@ -304,6 +304,9 @@ def import_package(
     }
     draft = OnlineStrategyDraft.model_validate(draft_fields)
     frozen = _freeze_imported_strategy_spec(draft, prompt_profile_data=imported_prompt, source_meta=source_meta)
+    if imported_council is not None:
+        # A suite must never replace the live node's global council during import.
+        frozen["council_draft"] = imported_council
     saved_version = save_version(frozen)
     return {
         "ok": True,
@@ -312,7 +315,7 @@ def import_package(
         "activated": False,
         "version": public_version(saved_version),
         "imported_prompt_id": imported_prompt["id"] if imported_prompt else None,
-        "imported_council": imported_council,
+        "imported_council": {"roles": list(imported_council["roles"]), "enabled": False} if imported_council else None,
         "inspection": inspection,
         "source_meta": source_meta,
     }

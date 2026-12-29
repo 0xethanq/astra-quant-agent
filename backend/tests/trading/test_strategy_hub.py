@@ -215,6 +215,19 @@ class StrategyHubCoreTest(unittest.TestCase):
         self.assertEqual(cpkg.kind, "council")
         self.assertEqual(cpkg.payload["roles"]["cio"]["model_id"], "")
 
+    def test_invalid_local_tiers_are_identified_without_relaxing_risk_checks(self):
+        from astra_backend import risk_config
+
+        baseline = {**risk_config.current_values(), "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 1,
+                    "ASTRA_MIN_ENTRY_CONFIDENCE": 80, "ASTRA_MID_CONF_THRESHOLD": 70}
+        with mock.patch("astra_backend.risk_config.current_values", return_value=baseline):
+            pkg = _sample_strategy_package(advisory_risk={"ASTRA_MAX_LEVERAGE": 4})
+            report = inspect_package(pkg)
+            self.assertFalse(report["ok"])
+            self.assertIn("local risk settings", report["errors"][0])
+            with self.assertRaisesRegex(ValueError, "local risk settings"):
+                import_package(pkg)
+
     def test_advisory_risk_clamped_to_local_caps_and_disabled_by_default(self):
         from astra_backend import risk_config
 
@@ -553,6 +566,25 @@ class StrategyHubCoreTest(unittest.TestCase):
         self.assertEqual(r1["imported_id"], r2["imported_id"])
         self.assertEqual(len(list_factor_items(kind="factor_set")), 1)
 
+    def test_suite_council_is_private_inactive_and_never_replaces_local_settings(self):
+        pkg = _sample_strategy_package(mode="candidate_portfolio_v3", veto_mode="council_veto")
+        pkg["payload"].update(council_enabled=True, embedded_council={
+            "enabled": True, "roles": {"cio": {"prompt": "Check the spread", "model_id": "private"}},
+        })
+        pkg["integrity"]["canonical_sha256"] = compute_canonical_sha256(pkg)
+        with mock.patch("astra_backend.strategy_hub.importer.import_council_config") as write_global:
+            skipped = import_package(pkg)
+            self.assertNotIn("council_draft", get_version(skipped["imported_id"]))
+            result = import_package(pkg, ImportOptions(import_embedded_council=True))
+            write_global.assert_not_called()
+        self.assertFalse(result["activated"])
+        self.assertNotIn("council_draft", result["version"])
+        draft = get_version(result["imported_id"])["council_draft"]
+        self.assertFalse(draft["enabled"])
+        self.assertEqual(draft["roles"]["cio"]["model_id"], "")
+        exported = export_strategy_version(result["imported_id"], include_council=True)
+        self.assertEqual(exported["payload"]["embedded_council"]["roles"]["cio"]["prompt"], "Check the spread")
+
     def test_starter_packages_and_expanded_builtin_features_valid(self):
         from astra_backend.strategy_hub import client_capabilities_payload
         from astra_backend.council.policy import COUNCIL_PRESET_SUITES
@@ -563,6 +595,7 @@ class StrategyHubCoreTest(unittest.TestCase):
         starters = caps.get("starter_packages") or []
         self.assertEqual(len(starters), 3)
         for pkg in starters:
+            self.assertEqual(pkg["kind"], "strategy")
             report = inspect_package(pkg)
             self.assertTrue(report["ok"], report["errors"])
             res = import_package(pkg, actor="root")

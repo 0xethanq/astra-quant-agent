@@ -245,7 +245,7 @@ def export_strategy_version(
                 _logger.warning("Skipping embedded prompt during strategy export: %s", exc)
 
     if include_council and mode != "quant_pure":
-        payload["embedded_council"] = _sanitized_council_payload()
+        payload["embedded_council"] = version.get("council_draft") or _sanitized_council_payload()
 
     if include_advisory_risk and isinstance(version.get("risk_overrides"), dict) and version["risk_overrides"]:
         payload["advisory_risk"] = dict(version["risk_overrides"])
@@ -557,11 +557,11 @@ def _starter_packages() -> list[dict[str, Any]]:
             },
         }),
         _finalize_package({
-            "package_id": "astra-official/trend-pullback-adx-4h",
-            "kind": "factor_set",
+            "package_id": "astra-official/quant-trend-pullback-4h",
+            "kind": "strategy",
             "metadata": {
-                "name": "趋势回调 · 因子组",
-                "summary": "用均线、动量、RSI 和 BTC 走势筛选趋势中的回调，可在因子库调整阈值。",
+                "name": "纯量化趋势回调 · 4 小时",
+                "summary": "用均线、动量、RSI 和 BTC 走势筛选趋势中的回调，无需 AI 模型。",
                 "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
                 "style": "trend",
                 "timeframe": "4h",
@@ -575,7 +575,9 @@ def _starter_packages() -> list[dict[str, Any]]:
             },
             "payload": {
                 "name": "4H Conservative Trend Pullback",
-                "description": "Trend-aligned pullback with BTC 14D macro guard.",
+                "mode": "quant_pure", "veto_mode": "deterministic",
+                "cadence_minutes": 240, "exit_policy": "managed",
+                "hypothesis": "Trend-aligned pullback with BTC 14D macro guard.",
                 "rules": pullback_rules,
             },
         }),

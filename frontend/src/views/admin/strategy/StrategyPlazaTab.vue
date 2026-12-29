@@ -3,13 +3,10 @@ import { computed, onMounted, ref } from 'vue';
 import {
   AlertTriangle,
   Copy,
-  Download,
   ExternalLink,
   Eye,
   Loader2,
-  RefreshCw,
   Save,
-  Search,
   Share2,
   Upload,
 } from 'lucide-vue-next';
@@ -19,7 +16,7 @@ import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
 import { useToast } from '../../../composables/useToast';
 import { editionState } from '../../../config/edition';
-import type { StoredFactorItem } from './strategyHubLogic';
+import SuiteCatalog from './SuiteCatalog.vue';
 
 const props = defineProps<{
   state: Record<string, any> | null;
@@ -36,15 +33,7 @@ const { api } = useApi();
 const { t } = useI18n();
 const toast = useToast();
 
-const kind = ref('');
-const query = ref('');
-const catalogLoading = ref(false);
-const catalogOffline = ref(false);
-const catalogEnabled = ref(false);
-const hubUrl = ref('');
-const catalogItems = ref<any[]>([]);
 const starterPackages = ref<any[]>([]);
-const importedFactors = ref<StoredFactorItem[]>([]);
 
 const plazaSettings = ref({
   enabled: false,
@@ -83,40 +72,6 @@ const importedVersions = computed<any[]>(() => {
 const previewCloneRisk = computed(() => plazaPreviewData.value?.strategy_clone_payload?.risk_settings || null);
 const previewCloneVisible = computed(() => Boolean(plazaPreviewData.value?.strategy_clone_payload?.visible));
 const previewAstraPackage = computed(() => plazaPreviewData.value?.strategy_clone_payload?.astra_package || null);
-
-async function loadCatalog() {
-  catalogLoading.value = true;
-  try {
-    const params = new URLSearchParams();
-    if (kind.value) params.set('kind', kind.value);
-    if (query.value.trim()) params.set('q', query.value.trim());
-    params.set('limit', '24');
-    const res = await api(`/api/v1/admin/strategy-hub/catalog?${params.toString()}`) as {
-      enabled: boolean;
-      offline: boolean;
-      hub_url: string;
-      items: any[];
-    };
-    catalogEnabled.value = Boolean(res.enabled);
-    catalogOffline.value = Boolean(res.offline);
-    hubUrl.value = String(res.hub_url || '');
-    catalogItems.value = Array.isArray(res.items) ? res.items : [];
-  } catch (err) {
-    toast.err(t('admin.strategy.actionFailed', undefined, { msg: err instanceof Error ? err.message : String(err) }));
-  } finally {
-    catalogLoading.value = false;
-  }
-}
-
-async function loadImportedFactors() {
-  try {
-    const res = await api('/api/v1/admin/strategy-hub/factors') as { items?: StoredFactorItem[] };
-    const list = Array.isArray(res?.items) ? res.items : [];
-    importedFactors.value = list.filter((item) => item && item.source_meta);
-  } catch {
-    importedFactors.value = [];
-  }
-}
 
 async function loadPlazaSettings() {
   loadingPlaza.value = true;
@@ -171,12 +126,6 @@ async function savePlazaSettings() {
   }
 }
 
-function selectPackage(item: { slug: string }) {
-  if (!hubUrl.value || !item.slug) return;
-  const url = `${hubUrl.value.replace(/\/$/, '')}/api/v1/packages/${item.slug}/download`;
-  emit('open-import-url', url);
-}
-
 function copyPlazaUrl() {
   if (!navigator.clipboard) return;
   void navigator.clipboard.writeText(plazaPublicUrl.value);
@@ -211,7 +160,7 @@ function importPreviewPackage() {
 async function loadStarterPackages() {
   try {
     const res = await api<{ starter_packages?: any[] }>('/api/v1/admin/strategy-hub/capabilities');
-    starterPackages.value = Array.isArray(res?.starter_packages) ? res.starter_packages : [];
+    starterPackages.value = Array.isArray(res?.starter_packages) ? res.starter_packages.filter(pkg => pkg.kind === 'strategy') : [];
   } catch {
     starterPackages.value = [];
   }
@@ -227,7 +176,7 @@ const starterCards = computed(() => {
       title: t('admin.strategy.plazaDualTitle'),
       description: t('admin.strategy.plazaDualDesc'),
     }],
-    ['astra-official/trend-pullback-adx-4h', {
+    ['astra-official/quant-trend-pullback-4h', {
       title: t('admin.strategy.plazaAdxTitle'),
       description: t('admin.strategy.plazaAdxDesc'),
     }],
@@ -247,9 +196,7 @@ function inspectStarterPackage(pkg: Record<string, any>) {
 }
 
 onMounted(() => {
-  void loadCatalog();
   void loadStarterPackages();
-  void loadImportedFactors();
   void loadPlazaSettings();
 });
 </script>
@@ -306,61 +253,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="sp-filters">
-        <input
-          v-model="query"
-          type="search"
-          class="field"
-          :aria-label="t('admin.strategy.hubCatalogSearch')"
-          :placeholder="t('admin.strategy.hubCatalogSearch')"
-          @keyup.enter="loadCatalog"
-        />
-        <select
-          v-model="kind"
-          class="field"
-          :aria-label="t('admin.strategy.hubImportMetaKind')"
-          @change="loadCatalog"
-        >
-          <option value="">{{ t('admin.strategy.hubCatalogAllKinds') }}</option>
-          <option value="strategy">{{ t('admin.strategy.hubKind.strategy') }}</option>
-          <option value="prompt">{{ t('admin.strategy.hubKind.prompt') }}</option>
-          <option value="factor">{{ t('admin.strategy.hubKind.factor') }}</option>
-          <option value="factor_set">{{ t('admin.strategy.hubKind.factor_set') }}</option>
-          <option value="council">{{ t('admin.strategy.hubKind.council') }}</option>
-        </select>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="catalogLoading" @click="loadCatalog">
-          <RefreshCw v-if="catalogLoading" :size="14" class="animate-spin shrink-0" aria-hidden="true" />
-          <Search v-else :size="14" aria-hidden="true" />
-          <span>{{ t('admin.strategy.hubCatalogSearchBtn') }}</span>
-        </button>
-      </div>
-
-      <p v-if="!catalogLoading && !catalogEnabled" role="status" class="sp-notice">
-        {{ t('admin.strategy.hubCatalogDisabledHint') }}
-      </p>
-      <p v-else-if="!catalogLoading && catalogOffline" role="status" class="sp-notice">
-        {{ t('admin.strategy.hubCatalogOfflineHint') }}
-      </p>
-      <div v-else-if="catalogItems.length" class="sp-grid">
-        <article v-for="item in catalogItems" :key="item.id || item.slug" class="sp-card">
-          <div class="sp-card-head">
-            <strong>{{ item.name }}</strong>
-            <span class="badge mono">{{ item.kind }}</span>
-            <span v-if="item.latest_version" class="badge mono">v{{ item.latest_version }}</span>
-          </div>
-          <p v-if="item.summary" class="sp-muted">{{ item.summary }}</p>
-          <div class="sp-card-foot">
-            <span class="sp-muted mono">{{ item.author_name || item.author_handle || 'community' }}</span>
-            <button type="button" class="btn btn-primary btn-sm" @click="selectPackage(item)">
-              <Download :size="13" aria-hidden="true" />
-              <span>{{ t('admin.strategy.hubCatalogInspectBtn') }}</span>
-            </button>
-          </div>
-        </article>
-      </div>
-      <p v-else-if="!catalogLoading" role="status" class="sp-notice">
-        {{ t('admin.strategy.hubCatalogEmpty') }}
-      </p>
+      <SuiteCatalog @select-url="emit('open-import-url', $event)" />
     </section>
 
     <!-- Section 2: Locally Imported .astra Assets -->
@@ -369,7 +262,7 @@ onMounted(() => {
         <h2>{{ t('admin.strategy.plazaLocalTitle') }}</h2>
         <p class="sp-muted">{{ t('admin.strategy.plazaLocalDesc') }}</p>
       </div>
-      <div v-if="importedVersions.length || importedFactors.length" class="sp-list">
+      <div v-if="importedVersions.length" class="sp-list">
         <article v-for="ver in importedVersions" :key="ver.id" class="sp-card">
           <div class="sp-card-head">
             <strong>{{ ver.name }}</strong>
@@ -381,19 +274,6 @@ onMounted(() => {
             {{ t('admin.strategy.hubSourceBadge', undefined, {
               id: ver.source_meta?.package_id || ver.id,
               ver: ver.source_meta?.package_version || '1.0.0',
-            }) }}
-          </p>
-        </article>
-        <article v-for="fac in importedFactors" :key="fac.id" class="sp-card">
-          <div class="sp-card-head">
-            <strong>{{ fac.name }}</strong>
-            <span class="badge mono">{{ t(`admin.strategy.hubKind.${fac.kind}`) }}</span>
-            <span class="badge mono">{{ fac.source_meta?.signature_status || 'unsigned' }}</span>
-          </div>
-          <p class="sp-muted mono">
-            {{ t('admin.strategy.hubSourceBadge', undefined, {
-              id: fac.source_meta?.package_id || fac.id,
-              ver: fac.source_meta?.package_version || '1.0.0',
             }) }}
           </p>
         </article>
@@ -617,12 +497,6 @@ onMounted(() => {
 .sp-card-foot {
   justify-content: space-between;
 }
-.sp-filters {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  gap: var(--sp-2);
-  align-items: center;
-}
 .sp-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
@@ -658,15 +532,6 @@ onMounted(() => {
   margin: 0;
   font-size: var(--text-xs);
   color: var(--down);
-}
-.sp-notice {
-  margin: 0;
-  padding: var(--ds-space-3);
-  border-radius: var(--r-ctl);
-  border: 1px solid var(--ds-color-border-subtle);
-  background: var(--surface-2);
-  font-size: var(--text-xs);
-  color: var(--ds-color-text-description);
 }
 .sp-warn-line {
   display: flex;
@@ -725,10 +590,5 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   padding: var(--ds-space-6);
-}
-@media (max-width: 640px) {
-  .sp-filters {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

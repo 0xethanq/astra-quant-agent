@@ -1,14 +1,14 @@
-# 从信号到订单 · Strategy Plaza
+# 从信号到订单 · Suite Hub
 
 [English guide](#english-guide)
 
-在自己部署的实例中，打开 **后台 → 策略配置 → 策略广场**。公开看板只能查看结果，无需填写密钥。
+在自己部署的实例中，打开 **后台 → 策略配置 → 套件广场**。公开看板只能查看结果，无需填写密钥。
 
 | 想做什么 | 选择 | 导入后 |
 | --- | --- | --- |
 | 观察短线回调后的重新入场机会 | 顺势回踩 · 15 分钟 | 在工作台检查未启用的策略版本 |
 | 同时观察突破和回调 | 趋势双引擎 · 4 小时 | 在工作台检查未启用的策略版本 |
-| 自己组合入场条件 | 趋势回调因子 · 4 小时 | 在因子库查看均线、RSI 和 BTC 过滤条件 |
+| 不使用 AI 模型 | 纯量化趋势回调 · 4 小时 | 在工作台查看均线、RSI 和 BTC 过滤条件 |
 
 ## 顺势回踩如何决策
 
@@ -24,7 +24,7 @@
 
 ## English guide
 
-Open **Admin → Strategy Config → Strategy Plaza** on your own installation. Choose **VWAP reclaim** for a 15-minute setup, **Dual trend engine** for 4-hour breakouts and pullbacks, or **Trend pullback factors** for reusable rules. Strategy imports stay inactive. Review optional risk settings separately.
+Open **Admin → Strategy Config → Suite Hub** on your own installation. Choose **VWAP reclaim** for a 15-minute setup, **Dual trend engine** for 4-hour breakouts and pullbacks, or **Quant trend pullback** for a rules-only strategy. Strategy imports stay inactive. Review optional risk settings separately.
 
 For VWAP reclaim, the 4h EMA21/55 gap must reach 0.25 ATR. The 15m candle must close back across the prior 20 bars’ volume-weighted typical price in the trend direction, with at least 1.2× average volume and a directional close strength of 65% or more. A stop wider than 3% disqualifies the setup. The initial target is 2.2 times the stop distance before costs.
 

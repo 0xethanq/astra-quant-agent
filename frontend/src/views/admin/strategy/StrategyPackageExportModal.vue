@@ -36,7 +36,7 @@ const generatedJson = ref('');
 const generatedFilename = ref('strategy.astra');
 
 const submitCommunityHref = computed(() => {
-  if (editionState.strict_promo_mode || !editionState.community_url) return '';
+  if (props.kind !== 'strategy' || editionState.strict_promo_mode || !editionState.community_url) return '';
   return `${editionState.community_url.replace(/\/$/, '')}/submit`;
 });
 

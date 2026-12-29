@@ -88,3 +88,19 @@ test('community links preflight on first mount and replacement without importing
   stop();
   assert.deepEqual(inspected, ['https://example.org/one', 'https://example.org/two']);
 });
+
+test('changing a suite clears opt-in risk and council choices before the next inspection', async () => {
+  const { ref, watch } = await import('vue');
+  const { runInNewContext } = await import('node:vm');
+  const src = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyPackageImportModal.vue'), 'utf8');
+  const rawText = ref('first');
+  const applyAdvisoryRisk = ref(true);
+  const importEmbeddedCouncil = ref(true);
+  const stop = runInNewContext(src.slice(src.indexOf('watch(rawText'), src.indexOf('let inspectionId')), {
+    watch, rawText, applyAdvisoryRisk, importEmbeddedCouncil,
+  });
+  rawText.value = 'second';
+  assert.equal(applyAdvisoryRisk.value, false);
+  assert.equal(importEmbeddedCouncil.value, false);
+  stop();
+});

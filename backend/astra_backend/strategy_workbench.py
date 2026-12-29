@@ -104,7 +104,7 @@ def get_version(version_id: str) -> dict:
 
 
 def public_version(version: dict) -> dict:
-    out = {key: value for key, value in version.items() if key not in {"prompt_snapshot", "prompt_override"}}
+    out = {key: value for key, value in version.items() if key not in {"prompt_snapshot", "prompt_override", "council_draft"}}
     out["read_only_benchmark"] = not _is_online_strategy(version)
     return out
 
