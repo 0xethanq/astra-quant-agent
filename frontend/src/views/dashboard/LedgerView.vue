@@ -1,7 +1,4 @@
 <script setup lang="ts">
-import ReportPanel from '../admin/insights/ReportPanel.vue'
-import { useAuthStore } from '../../stores/auth'
-const ledgerAuth = useAuthStore()
 /**
  * LedgerView.vue · AstraQuant 交易台账与订单生命周期中枢
  * 包含：汇总指标 HUD、多维实时筛选工具栏、高密度等宽订单流表格、生命周期穿透抽屉与底层巡检日志
@@ -240,7 +237,6 @@ const snapshotAudit = computed(() => {
 <template>
   <div class="w-full desk-page">
     <!-- 无边框舒展页头 -->
-    <ReportPanel v-if="ledgerAuth.isAuthenticated" mode="orders" />
     <div class="desk-heading flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="flex items-baseline gap-3 flex-wrap">
         <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
