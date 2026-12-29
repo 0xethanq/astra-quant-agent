@@ -34,7 +34,7 @@ const engine = computed(() => {
   if (s === 'NOT_READY') return { dot: 'warn', cls: '', label: t('common.notConfigured') };
   return { dot: 'error', cls: '', label: t('status.offline') };
 });
-const updated = computed(() => store.lastUpdated);
+const updated = computed(() => store.notice ? store.lastSuccessAt : store.lastUpdated);
 const cycleMinutes = computed<number | null>(() => {
   const v = Number((health.value as any)?.cycle_minutes);
   return Number.isFinite(v) && v > 0 ? v : null;

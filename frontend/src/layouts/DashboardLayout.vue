@@ -8,6 +8,9 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import { useRoute } from 'vue-router';
 import { useRouteFocus } from '../composables/useRouteFocus';
 import { useDashboardStore } from '../stores/dashboard';
+import { useI18n } from '../composables/useI18n';
+import { useTimezone } from '../composables/useTimezone';
+import { fmtDateTime } from '../utils/format';
 import { useUi } from '../composables/useUi';
 import TopBar from '../components/dashboard/TopBar.vue';
 import MobileTabBar from '../components/dashboard/MobileTabBar.vue';
@@ -27,13 +30,12 @@ const RebateModal = defineAsyncComponent(() => import('../components/dashboard/R
 const route = useRoute();
 useRouteFocus();
 const store = useDashboardStore();
+const { t } = useI18n();
+const { activeTz } = useTimezone();
 const { trajectoryOpen, aboutOpen, rebateOpen } = useUi();
 
 const activeTab = computed(() => (route.meta?.tab as string) || 'home');
-const showFirstRunGuide = computed(() => {
-  const status = String((store.data as any)?.data_health?.status || '').toUpperCase();
-  return status === 'NOT_READY' || status === 'OFFLINE';
-});
+const notice = computed(() => store.isConnected ? store.notice : null);
 
 // 浮层首次打开后再挂载并锁存，既消除首屏多余挂载与请求，又完整保留关闭过渡动画
 const trajectoryMounted = ref(false);
@@ -75,8 +77,21 @@ onUnmounted(() => {
           class="flex-1 min-w-0 overflow-x-clip outline-none"
         >
           <div class="mx-auto w-full desk-content max-w-[1600px] px-4 sm:px-6 2xl:px-8 pt-3 sm:pt-5 md:pb-14">
-            <!-- 陌生人的第一公里：只在读不到账户数据时按需加载出现，就绪即消失 -->
-            <FirstRunGuide v-if="showFirstRunGuide" />
+            <FirstRunGuide v-if="notice === 'setup'" />
+            <div v-else-if="notice" role="status" class="mb-4 flex flex-wrap items-center gap-2 rounded-lg bg-[var(--warn-bg)] p-3 text-[var(--warn)]">
+              <span v-if="notice === 'credentials'">{{ t('nav.workspace.credentialsUnavailable') }}</span>
+              <span v-else-if="notice === 'offline'">{{ t('nav.workspace.accountOffline') }}</span>
+              <span v-else>{{ t('nav.workspace.stale') }}</span>
+              <span v-if="store.lastSuccessAt">
+                {{ t('nav.workspace.lastSuccess', undefined, { time: fmtDateTime(store.lastSuccessAt, activeTz) }) }}
+              </span>
+              <RouterLink v-if="notice === 'credentials'" to="/admin/account" class="btn btn-quiet btn-sm">
+                {{ t('nav.workspace.checkAccount') }}
+              </RouterLink>
+              <button type="button" class="btn btn-quiet btn-sm" :disabled="store.loading" @click="store.fetchDashboard()">
+                {{ t('dash.firstRun.ctaRefresh') }}
+              </button>
+            </div>
             <KeepAlive :max="5">
               <MatrixView v-if="activeTab === 'home'" key="home" />
               <RadarView v-else-if="activeTab === 'decisions'" key="decisions" />
