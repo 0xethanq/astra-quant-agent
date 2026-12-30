@@ -51,6 +51,24 @@ class RootReadmeSyncTest(unittest.TestCase):
         enforced = [p for p in risk_config.schema()["params"] if p.get("enforcement") == "enforced"]
         self.assertGreater(len(enforced), 0)
 
+    def test_starter_guide_matches_importable_packages(self):
+        from astra_backend.strategy_hub import client_capabilities_payload
+
+        guide = (BACKEND_ROOT / "docs/STRATEGY_STARTERS.md").read_text(encoding="utf-8")
+        zh, en = guide.split("## English guide")
+        packages = client_capabilities_payload()["starter_packages"]
+        self.assertTrue(packages)
+        for package in packages:
+            package_id = package["package_id"]
+            with self.subTest(package=package_id):
+                for section, expected in (
+                    (zh, package["metadata"]["name"]),
+                    (en, f'{package["payload"]["cadence_minutes"]} min'),
+                ):
+                    rows = [row for row in section.splitlines() if f"`{package_id}`" in row]
+                    self.assertEqual(len(rows), 1)
+                    self.assertIn(expected, [cell.strip() for cell in rows[0].split("|")])
+
     def test_strategy_center_tab_count_matches_frontend(self):
         self._require_primary_root_readmes()
         actual_views = _strategy_tab_count()

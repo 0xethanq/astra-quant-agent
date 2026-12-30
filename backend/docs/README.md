@@ -1,11 +1,13 @@
-# 文档索引
+# AstraQuant 文档索引
 
-[套件广场上手指南](STRATEGY_STARTERS.md) · 了解内置策略、因子、AI 裁决和未成交排查步骤。
+第一次使用可先看[部署与初始化](../../README.md)。已经有运行中的实例，可以从一条决策记录开始。
 
-> 本目录是**参考资料**，不是入门读物。第一次接触请先读仓库根的 [`README.md`](../../README.md)；
-> 要动手改代码再看 [`STRUCTURE_OVERVIEW.md`](STRUCTURE_OVERVIEW.md)。
+1. [用后台 Agent 查一笔交易](AGENT_GUIDE.md) — 区分观望、模型失败、风险拦截和订单未成交。
+2. [用内置套件做对照实验](STRATEGY_STARTERS.md) — 从未启用版本开始，比较两种决策间隔，核对费用与影子结果。
+3. [为候选版本编写提示词](PROMPT_GUIDE.md) — 用当轮可见的证据写出可以复核的指令。
+4. [评审、发布与回滚](STRATEGY_REVIEW.md) — 读懂证据缺口、旧仓交接和实际加载状态。
 
----
+[English Agent guide](AGENT_GUIDE.md#english-guide) · [English strategy guide](STRATEGY_STARTERS.md#english-guide) · [版本说明](INSIGHTS.md)
 
 ## 该读哪一份？
 
@@ -33,8 +35,7 @@
 接手开发从这里开始。
 
 ### [PROMPT_GUIDE.md](PROMPT_GUIDE.md) — 提示词编写指南
-提示词体系的事实源（正文只存 `backend/data/prompt_library.json`，代码只留只读 JSON Schema）、
-四条管线与模块来源、实时语义插槽字典、出厂策略口径。
+按作用范围区分版本指令、交易模板、委员会和复盘任务，附常用插槽及验证步骤。
 
 ### [FAILURE_SEMANTICS.md](FAILURE_SEMANTICS.md) — 失败语义手册
 本仓最核心的一条纪律：**分清「没有」与「读不到」**。逐条列出"输入读不到时该往哪边倒"，
@@ -45,8 +46,7 @@
 全链路时间口径与格式化约定，避免"本地时区 vs 交易所时区"这类静默错位。
 
 ### [exchange_support_matrix.md](exchange_support_matrix.md) — 交易所接入
-本系统是 **OKX 专用**：单一场所、单一凭证、单一签名路径。文中列明能力边界，
-并与 `backend/astra_backend/exchanges/okx.py` 的 `ExchangeCapabilities` 保持同步。
+每个专版连接一个交易所。查看对应场所的行情、委托和保护单能力。
 
 ---
 

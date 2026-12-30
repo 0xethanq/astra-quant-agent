@@ -4,7 +4,7 @@ import PublicIntro from '../../components/dashboard/PublicIntro.vue';
 /**
  * DocsView.vue · AstraQuant 系统文档与使用教程
  * 包含：双轨工作台布局、左侧目录索引 (TOC) 与滚动高亮、图集放大预览灯箱，
- * 覆盖公开大屏、AI 助手控制台、6 标签策略配置与工作台、智能路由与分批止盈、安全隔离及部署排障。
+ * 覆盖公开大屏、AI 助手控制台、策略套件与回放、委托和持仓交接、安全隔离及部署排障。
  */
 import { computed, ref, onMounted, onUnmounted, onBeforeUnmount, watch } from 'vue';
 import { editionState } from '../../config/edition';
@@ -338,10 +338,10 @@ const { publicHref, externalClick } = usePublicLinks();
           </p>
 
           <ul class="space-y-2 text-sm text-[var(--ink-2)] list-disc pl-5 leading-body">
-            <li><strong>{{ t('docs.c2.item1Label') }} (<code>/</code>)</strong>: {{ t('docs.c2.item1Pre') }}<code>TP1 / TP2</code>{{ t('docs.c2.item1Post') }}</li>
+            <li><strong>{{ t('docs.c2.item1Label') }} (<code>/</code>)</strong>: {{ t('docs.c2.item1Body') }}</li>
             <li><strong>{{ t('docs.c2.item2Label') }} (<code>/decisions</code>)</strong>: {{ t('docs.c2.item2Body') }}</li>
             <li><strong>{{ t('docs.c2.item3Label') }} (<code>/review</code>)</strong>: {{ t('docs.c2.item3Body') }}</li>
-            <li><strong>{{ t('docs.c2.item4Label') }} (<code>/ledger</code>) {{ t('docs.c2.item4And') }} {{ t('docs.c2.item4News') }} (<code>/news</code>)</strong>: {{ t('docs.c2.item4Pre') }} <code>AI_CLOSE</code>, <code>TIME_BREAKEVEN</code>, <code>TP1</code>{{ t('docs.c2.item4Post', undefined, { venue: editionState.display_name }) }}</li>
+            <li><strong>{{ t('docs.c2.item4Label') }} (<code>/ledger</code>) {{ t('docs.c2.item4And') }} {{ t('docs.c2.item4News') }} (<code>/news</code>)</strong>: {{ t('docs.c2.item4Pre') }} <code>AI_CLOSE</code>{{ t('docs.c2.item4Post', undefined, { venue: editionState.display_name }) }}</li>
           </ul>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
@@ -497,32 +497,32 @@ const { publicHref, externalClick } = usePublicLinks();
               <ul class="text-3xs text-[var(--ink-2)] space-y-1 list-disc pl-4 leading-body">
                 <li><strong>{{ t('docs.c4.orderLimitLabel') }} (<code>limit</code>)</strong>: {{ t('docs.c4.orderLimitBody') }}</li>
                 <li><strong>{{ t('docs.c4.orderMarketLabel') }} (<code>market</code>)</strong>: {{ t('docs.c4.orderMarketBody') }}</li>
-                <li><strong>{{ t('docs.c4.orderSmartLabel') }} (<code>smart</code>)</strong>: {{ t('docs.c4.orderSmartPre') }} <code>0.15</code> {{ t('docs.c4.orderSmartPost') }}</li>
+                <li><strong>{{ t('docs.c4.orderSmartLabel') }} (<code>smart</code>)</strong>: {{ t('docs.c4.orderSmartBody') }}</li>
               </ul>
             </div>
             <div class="dsh-card-sub p-4 space-y-2">
-              <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c4.scaleTitle') }}</div>
+              <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c4.handoffTitle') }}</div>
               <ul class="text-3xs text-[var(--ink-2)] space-y-1 list-disc pl-4 leading-body">
-                <li>{{ t('docs.c4.scaleItem1Pre', undefined, { venue: editionState.display_name }) }} <strong>TP1</strong> {{ t('docs.c4.scaleItem1Post') }}</li>
-                <li>{{ t('docs.c4.scaleItem2Pre') }} <strong>{{ t('docs.c4.scaleItem2Highlight') }}</strong> {{ t('docs.c4.scaleItem2Mid') }} <strong>{{ t('docs.c4.scaleItem2Bold') }}</strong>{{ t('docs.c4.scaleItem2Post') }}</li>
+                <li>{{ t('docs.c4.handoffIsolate') }}</li>
+                <li>{{ t('docs.c4.handoffAdopt') }}</li>
               </ul>
             </div>
           </div>
 
           <div class="dsh-card-sub p-4 space-y-2">
-            <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c4.presetsTitle') }}</div>
+            <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c4.suitesTitle') }}</div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-[var(--line-1)] text-3xs text-[var(--ink-2)]">
               <div class="space-y-1">
-                <div class="font-bold text-[var(--ink-strong)]">{{ t('docs.c4.consTitle') }}</div>
-                <p>{{ t('docs.c4.consBody') }}</p>
+                <div class="font-bold text-[var(--ink-strong)]">{{ t('docs.c4.swingTitle') }}</div>
+                <p>{{ t('docs.c4.swingBody') }}</p>
               </div>
               <div class="border-l-2 border-[var(--ds-color-brand)] pl-3 space-y-1">
-                <div class="font-bold text-[var(--ds-color-brand)]">{{ t('docs.c4.balTitle') }}</div>
-                <p>{{ t('docs.c4.balBody') }}</p>
+                <div class="font-bold text-[var(--ds-color-brand)]">{{ t('docs.c4.coreTitle') }}</div>
+                <p>{{ t('docs.c4.coreBody') }}</p>
               </div>
               <div class="space-y-1">
-                <div class="font-bold text-[var(--ink-strong)]">{{ t('docs.c4.aggTitle') }}</div>
-                <p>{{ t('docs.c4.aggBody') }}</p>
+                <div class="font-bold text-[var(--ink-strong)]">{{ t('docs.c4.momentumTitle') }}</div>
+                <p>{{ t('docs.c4.momentumBody') }}</p>
               </div>
             </div>
           </div>
