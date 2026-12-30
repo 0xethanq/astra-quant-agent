@@ -13,7 +13,6 @@ from astra_backend.config import env_str
 from astra_backend.council.debate_seats import (  # noqa: F401
     _call_single_trader,
     _call_single_trader_critique,
-    _execute_v3_veto_council_debate,
     _load_council_risk_bounds,
     _parse_cio_json_object,
     _render_seat_prompt,
@@ -39,7 +38,6 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
     runtime_context: Optional[Dict[str, Any]] = None,
     *,
     portfolio_v2: bool = False,
-    v3_veto_mode: bool = False,
     target_inst_ids: Optional[Sequence[str]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Execute Hedge Fund Investment Committee Deliberation:
@@ -85,22 +83,6 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
     if rem < MIN_SAFE_REASONING_TIME:
         raise TimeoutError(
             f"Council deliberation timeout: remaining time {rem:.2f}s is below safety threshold {MIN_SAFE_REASONING_TIME}s"
-        )
-
-    if v3_veto_mode:
-        return _execute_v3_veto_council_debate(
-            roles=roles,
-            config=config,
-            consensus_mode=consensus_mode,
-            resolve_seat=resolve_seat,
-            call_trader=call_trader,
-            market_prompt=market_prompt,
-            original_system_prompt=original_system_prompt,
-            runtime_context=runtime_context,
-            t_start=t_start,
-            deadline=deadline,
-            execute_llm_request=execute_llm_request,
-            get_active_llm_runtime=get_active_llm_runtime,
         )
 
     # Identify CIO (Arbitrator) and Active Traders

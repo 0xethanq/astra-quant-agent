@@ -28,7 +28,10 @@ import { setServerBusinessTimeZone } from '../utils/format';
 import { useTheme } from '../composables/useTheme';
 import { useLocalStorage } from '../composables/useLocalStorage';
 import { useUpdateNotice } from '../composables/useUpdateNotice';
+import { useAdminContext } from '../composables/useAdminContext';
 import { useApi } from '../composables/useApi';
+import { useTimezone } from '../composables/useTimezone';
+import { fmtDateTime } from '../utils/format';
 import { useRouteFocus } from '../composables/useRouteFocus';
 import { adminGroups } from '../config/nav';
 import { editionState } from '../config/edition';
@@ -45,6 +48,8 @@ const auth = useAuthStore();
 const { t, toggleLocale } = useI18n();
 const { theme, toggleTheme } = useTheme();
 const { updateAvailable, latestVersion } = useUpdateNotice();
+const { shellContext, syncFromControlPlane } = useAdminContext();
+const { activeTz } = useTimezone();
 const { api } = useApi();
 useRouteFocus();
 
@@ -104,6 +109,7 @@ async function refreshEngineBadge() {
   if (!auth.isAuthenticated) return;
   try {
     const data = await api('/api/v1/admin/control-plane/state');
+    syncFromControlPlane(data);
     if (typeof data?.trading_paused === 'boolean') {
       tradingPaused.value = data.trading_paused;
     }
@@ -296,8 +302,25 @@ watch(() => auth.isAuthenticated, (ok) => {
         <div v-show="isImmersiveAgent" id="agent-toolbar" class="min-w-0 flex-1" />
         <h1 v-if="!isImmersiveAgent && currentMeta" class="min-w-0 truncate text-lg font-semibold tracking-tight">{{ t(currentMeta.labelKey) }}</h1>
 
-        <span v-if="tradingPaused !== null" role="status" class="badge ml-auto shrink-0"
-          :class="tradingPaused ? 'badge-warn' : 'badge-up'">
+        <div v-if="shellContext" class="wb-ctx-strip ml-auto hidden lg:flex items-center gap-1.5 text-xs mono">
+          <span class="badge">{{ shellContext.venue }}</span>
+          <span class="badge" :class="shellContext.environment === 'live' ? 'badge-warn' : 'badge-accent'">
+            {{ shellContext.environment === 'live' ? 'LIVE' : 'DEMO' }}
+          </span>
+          <span class="wb-ctx-text truncate max-w-[140px]" :title="shellContext.account_scope">
+            {{ shellContext.masked_account }}
+          </span>
+          <span class="wb-ctx-sep">·</span>
+          <span class="wb-ctx-text truncate max-w-[150px]" :title="shellContext.active_version_name">
+            {{ shellContext.active_version_name }}
+          </span>
+          <span v-if="shellContext.last_sync_at_ms" class="wb-ctx-sync">
+            {{ fmtDateTime(shellContext.last_sync_at_ms, activeTz).slice(-8) }}
+          </span>
+        </div>
+
+        <span v-if="tradingPaused !== null" role="status" class="badge shrink-0"
+          :class="[tradingPaused ? 'badge-warn' : 'badge-up', !shellContext ? 'ml-auto' : '']">
           <PauseCircle v-if="tradingPaused" :size="13" />
           <Activity v-else :size="13" />
           {{ tradingPaused ? t('admin.shell.enginePaused') : t('admin.shell.engineRunning') }}
@@ -732,6 +755,18 @@ watch(() => auth.isAuthenticated, (ok) => {
 .wb-main.is-immersive .wb-content {
   max-width: 100%;
   gap: 0;
+}
+.wb-ctx-strip {
+  color: var(--ds-color-text-description);
+  padding: 0 var(--ds-space-2);
+}
+.wb-ctx-text {
+  color: var(--ds-color-text-primary);
+}
+.wb-ctx-sep,
+.wb-ctx-sync {
+  color: var(--ds-color-text-description);
+  opacity: 0.8;
 }
 
 @media (prefers-reduced-motion: no-preference) {

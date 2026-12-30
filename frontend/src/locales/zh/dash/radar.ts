@@ -38,7 +38,7 @@ export const zhRadar = {
     global: '委员会全局默认',
     latest: '最近周期',
     debate: '对抗辩论',
-    veto: 'V3 风险审查',
+    veto: '模型审查',
     budget: '预算限制，本轮仅终审',
     title: '模型委员会',
     desc: '多模型联合分析与综合决策配置',
@@ -161,7 +161,7 @@ export const zhRadar = {
   seatsIndependent: '各模型独立建议',
   statusDegraded: '已降级',
   viewReasoning: '查看推理过程',
-  v3ReviewsTitle: 'V3 候选风险审查明细',
+  v3ReviewsTitle: '候选审查明细',
   v3Verdict: {
     approve: '放行',
     halve: '减半风险',

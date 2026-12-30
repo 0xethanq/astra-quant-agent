@@ -74,35 +74,8 @@ def _extract_trade_confidence(row: Dict[str, Any]) -> Optional[float]:
 
 
 def _run_or_cached_golden_stress(*, force: bool = False, now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
-    ts = float(now_ts if now_ts is not None else time.time())
-    cached = _GOLDEN_CACHE.get("stress")
-    if not force and isinstance(cached, dict) and (ts - float(cached.get("ts") or 0.0)) <= _GOLDEN_CACHE_TTL_S:
-        return dict(cached)
-    if not force:
-        return dict(cached) if isinstance(cached, dict) else None
-    try:
-        from astra_backend.sandbox.golden_scenarios import run_golden_scenario_comparison
-
-        res = run_golden_scenario_comparison("btc_crash_correlated_stress")
-        v2 = res.get("v2") if isinstance(res.get("v2"), dict) else {}
-        legacy = res.get("legacy") if isinstance(res.get("legacy"), dict) else {}
-        v2_m = v2.get("metrics") if isinstance(v2.get("metrics"), dict) else v2
-        leg_m = legacy.get("metrics") if isinstance(legacy.get("metrics"), dict) else legacy
-        v2_mdd = abs(_sf(v2_m.get("max_drawdown_pct"), 0.0))
-        leg_mdd = abs(_sf(leg_m.get("max_drawdown_pct"), 0.0))
-        payload = {
-            "ts": ts,
-            "scenario_id": "btc_crash_correlated_stress",
-            "v2_max_drawdown_pct": round(v2_mdd, 3),
-            "legacy_max_drawdown_pct": round(leg_mdd, 3),
-            "mdd_delta_pct": round(v2_mdd - leg_mdd, 3),
-            "v2_return_pct": round(_sf(v2_m.get("total_return_pct"), 0.0), 3),
-            "passed": v2_mdd <= (leg_mdd + 1.5),
-        }
-        _GOLDEN_CACHE["stress"] = payload
-        return dict(payload)
-    except Exception as exc:
-        return {"ts": ts, "scenario_id": "btc_crash_correlated_stress", "passed": False, "error": f"{type(exc).__name__}: {exc}"}
+    _ = (force, now_ts)
+    return None
 
 
 def evaluate_feature_graduation(

@@ -1,13 +1,12 @@
-"""Council seat execution, risk bound loading, CIO JSON parsing, and V3 veto deliberation."""
+"""Council seat execution, risk bound loading, and CIO JSON parsing."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import re
 import sys
 import time
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional
 
 _logger = logging.getLogger(__name__)
 
@@ -352,137 +351,3 @@ def _parse_cio_json_object(raw_content: str) -> Dict[str, Any]:
     if not isinstance(parsed, dict):
         raise ValueError("CIO output root must be a JSON object")
     return parsed
-
-
-def _execute_v3_veto_council_debate(
-    *,
-    roles: Dict[str, Any],
-    config: Dict[str, Any],
-    consensus_mode: str,
-    resolve_seat: Callable[..., Any],
-    call_trader: Callable[..., Any],
-    market_prompt: str,
-    original_system_prompt: str,
-    runtime_context: Optional[Dict[str, Any]],
-    t_start: float,
-    deadline: float,
-    execute_llm_request: Any,
-    get_active_llm_runtime: Any,
-) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Quant-first V3 Council deliberation: seats audit & veto pre-built candidates without rewriting prices."""
-    budget_usd = float(config.get("max_cycle_budget_usd") or 0.0)
-    budget_tokens = int(config.get("max_cycle_tokens") or 0)
-
-    # Legacy editor saves can omit the flag on the built-in CIO.
-    def is_cio(rid: str, spec: dict) -> bool:
-        return bool(spec.get("is_arbitrator", rid.lower() in {"cio", "arbitrator"}))
-
-    enabled_advisors = [
-        (rid, spec)
-        for rid, spec in (roles or {}).items()
-        if isinstance(spec, dict) and spec.get("enabled", True) and not is_cio(rid, spec)
-    ]
-    cio_pair = next(
-        (
-            (rid, spec)
-            for rid, spec in (roles or {}).items()
-            if isinstance(spec, dict) and is_cio(rid, spec) and spec.get("enabled", True)
-        ),
-        None,
-    )
-    cio_id, cio_spec = cio_pair if cio_pair is not None else ("cio", {"name": "Chief Risk Veto Officer", "is_arbitrator": True, "enabled": True})
-
-    prompt_tokens_est = max(400, (len(market_prompt or "") + len(original_system_prompt or "")) // 3)
-    calls_est = 1 + len(enabled_advisors)
-    est_tokens_total = calls_est * (prompt_tokens_est + 900)
-    est_cost_usd = (calls_est * prompt_tokens_est / 1_000_000.0) * 3.0 + (calls_est * 900 / 1_000_000.0) * 15.0
-    degraded = bool(
-        enabled_advisors
-        and ((budget_usd > 0 and est_cost_usd > budget_usd) or (budget_tokens > 0 and est_tokens_total > budget_tokens))
-    )
-    budget_guard = {
-        "degraded": degraded,
-        "max_cycle_budget_usd": budget_usd,
-        "max_cycle_tokens": budget_tokens,
-        "estimated_council_cost_usd": round(est_cost_usd, 6),
-        "estimated_council_tokens": est_tokens_total,
-    }
-
-    veto_advisor_rules = (
-        "【V3 量化候选风险否决官模式 (Risk Veto Officer)】\n"
-        "所有交易点位（entry_price / invalidation_price / target_price）已由多周期量化规则池冻结。\n"
-        "你禁止新增交易、禁止修改价格参数。仅针对给定候选提交简明风险审查结论：\n"
-        "按 review_key 分别引用输入字段，说明支持或反驳该方向的事实。缺失信息写未知，不推测新闻或相关性。\n"
-        "结论档位：APPROVE（放行）/ REDUCE（建议风险权重减半）/ VETO（建议否决）。"
-    )
-
-    advisors_out: Dict[str, Any] = {}
-    if enabled_advisors and not degraded:
-        rem_adv = max(8.0, min(60.0, (deadline - time.time()) * 0.45))
-
-        def _run_adv(pair: Tuple[str, Dict[str, Any]]) -> Tuple[str, Dict[str, Any]]:
-            rid, spec = pair
-            try:
-                res = call_trader(
-                    rid, spec, market_prompt, veto_advisor_rules, rem_adv, runtime_context
-                )
-                return rid, (res if isinstance(res, dict) else {"role_id": rid, "status": "ok", "content": str(res)})
-            except Exception as exc:
-                return rid, {"role_id": rid, "status": "error", "content": str(exc)}
-
-        with ThreadPoolExecutor(max_workers=min(4, len(enabled_advisors))) as pool:
-            for rid, res in pool.map(_run_adv, enabled_advisors):
-                advisors_out[rid] = res
-
-    advisor_notes = "\n".join(
-        f"- [{rid} | {res.get('status', 'ok')}]: {str(res.get('content') or '')[:500]}"
-        for rid, res in advisors_out.items() if res.get("status") != "error"
-    ) or "(Solo CIO 否决审查：无前置顾问席位意见)"
-
-    cio_resolved = resolve_seat(cio_spec) if isinstance(cio_spec, dict) else {}
-    cio_model = (cio_resolved or {}).get("model") or None
-    cio_sys = (
-        f"{original_system_prompt}\n\n"
-        "【V3 首席风险否决官 (Chief Risk Veto Officer) 终审判决格式】\n"
-        "按上文 JSON 格式逐个 review_key 终审，持仓按 instId 审查。顾问意见须与原始字段核对，不按票数表决。"
-    )
-    cio_user = (
-        f"{market_prompt}\n\n"
-        f"====================================================\n"
-        f"【顾问席位风险审阅摘要】\n{advisor_notes}"
-    )
-    rem_cio = deadline - time.time()
-    if rem_cio <= 1.0:
-        raise TimeoutError(f"V3 Council CIO 剩余预算耗尽 (remaining={rem_cio:.1f}s)")
-    content, reasoning, usage, latency = execute_llm_request(
-        messages=[{"role": "system", "content": cio_sys}, {"role": "user", "content": cio_user}],
-        model=cio_model,
-        base_url=(cio_resolved or {}).get("base_url"),
-        api_key=(cio_resolved or {}).get("api_key"),
-        api_format=(cio_resolved or {}).get("api_format"),
-        reasoning_effort=(cio_resolved or {}).get("effort") or (cio_resolved or {}).get("reasoning_effort") or "low",
-        response_format={"type": "json_object"},
-        timeout=rem_cio,
-        total_timeout=rem_cio,
-        allow_fallback=True,
-    )
-    parsed = _parse_cio_json_object(content)
-    parsed.setdefault("veto_reviews", {})
-    parsed.setdefault("position_reviews", {})
-    parsed.setdefault("regime_conflicts", [])
-    transcript = {
-        "consensus_mode": consensus_mode,
-        "v3_veto_mode": True,
-        "advisors": advisors_out,
-        "critiques": {},
-        "cio": {
-            "role_id": cio_id,
-            "model_used": cio_model or (get_active_llm_runtime() or {}).get("model", "default"),
-            "latency_ms": latency,
-            "reasoning": (reasoning or "").strip()[:500] if reasoning else "",
-            "usage": usage or {},
-        },
-        "budget_guard": budget_guard,
-        "total_duration_ms": int((time.time() - t_start) * 1000),
-    }
-    return parsed, transcript

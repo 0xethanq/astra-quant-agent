@@ -115,32 +115,7 @@ function seatLabel(id: any): string {
 
 const advisorList = computed<any[]>(() => Object.values(transcript.value?.advisors || {}));
 const arbitrator = computed(() => transcript.value?.arbitrator ?? transcript.value?.cio);
-const v3VetoReviews = computed<Array<{ id: string; verdict: string; reason: string; scale?: number }>>(() => {
-  const raw = transcript.value?.veto_reviews ?? arbitrator.value?.veto_reviews ?? c.value?.veto_reviews;
-  if (!raw || typeof raw !== 'object') return [];
-  const entries = Array.isArray(raw)
-    ? raw.map((item: any, idx: number) => [String(item?.candidate_id || item?.instId || idx), item] as const)
-    : Object.entries(raw);
-  return entries
-    .filter(([, v]) => v && typeof v === 'object')
-    .map(([id, v]: readonly [string, any]) => ({
-      id,
-      verdict: String(v.verdict || v.action || '').toLowerCase(),
-      reason: String(v.reason || v.summary || ''),
-      scale: typeof v.risk_scale === 'number' ? v.risk_scale : undefined,
-    }));
-});
-function v3VerdictBadge(verdict: string): { label: string; cls: string } {
-  if (verdict === 'approve' || verdict === 'pass') {
-    return { label: t('dash.radar.v3Verdict.approve'), cls: 'text-[var(--up)] bg-[var(--up-bg)]' };
-  }
-  if (verdict === 'halve' || verdict === 'reduce') {
-    return { label: t('dash.radar.v3Verdict.halve'), cls: 'text-[var(--warn)] bg-[var(--warn-bg)]' };
-  }
-  return { label: t('dash.radar.v3Verdict.veto'), cls: 'text-[var(--down)] bg-[var(--down-bg)]' };
-}
 const modeLabel = computed(() => {
-  if (transcript.value?.v3_veto_mode || councilStatus.value?.v3_veto_mode) return t('dash.radar.council.veto');
   const mode = transcript.value?.consensus_mode ?? councilStatus.value?.consensus_mode;
   if (mode === 'debate') return t('dash.radar.council.debate');
   if (mode === 'cross_examination') return t('dash.radar.council.cross');
@@ -515,29 +490,6 @@ function posActionBadge(action: string): { label: string; class: string } {
           <ConfBadge v-if="arbitrator.confidence != null" :value="arbitrator.confidence" />
         </div>
         <p class="text-xs text-[var(--ink-1)] leading-body whitespace-pre-wrap">{{ arbitrator.reasoning || arbitrator.summary || '--' }}</p>
-      </div>
-
-      <!-- V3 候选风控逐条裁决 -->
-      <div v-if="v3VetoReviews.length" class="pt-3 border-t border-[var(--line-1)] space-y-2">
-        <h4 class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)]">{{ t('dash.radar.v3ReviewsTitle') }}</h4>
-        <div class="divide-y divide-[var(--line-1)]">
-          <div
-            v-for="rv in v3VetoReviews"
-            :key="rv.id"
-            class="py-2 first:pt-0 last:pb-0 space-y-1"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-mono text-xs font-semibold text-[var(--ink-strong)]">{{ rv.id }}</span>
-              <span
-                class="rounded-xs px-1.5 py-0.5 text-3xs font-mono"
-                :class="v3VerdictBadge(rv.verdict).cls"
-              >
-                {{ v3VerdictBadge(rv.verdict).label }}
-              </span>
-            </div>
-            <p v-if="rv.reason" class="text-xs text-[var(--ink-2)] leading-body whitespace-pre-wrap">{{ rv.reason }}</p>
-          </div>
-        </div>
       </div>
 
       <!-- 各交易员提案列表 -->

@@ -22,7 +22,6 @@ from astra_backend.metrics_collectors import (  # noqa: F401
     collect_market_data_health,
     collect_market_stream_health,
     collect_model_stats,
-    collect_parity_audit,
     collect_protection_orphans,
     collect_protection_watchdog,
     collect_risk_limits,
@@ -46,7 +45,6 @@ __all__ = [
     "collect_protection_watchdog",
     "collect_circuit_breaker",
     "collect_execution_backlog",
-    "collect_parity_audit",
 ]
 
 #: **必需数据源**：缺失即视为故障（告警据此触发）。
@@ -84,7 +82,6 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
                    protection_watchdog: Optional[Dict[str, Any]] = None,
                    circuit_breaker: Optional[Dict[str, Any]] = None,
                    execution_backlog: Optional[Dict[str, Any]] = None,
-                   parity_audit: Optional[Dict[str, Any]] = None,
                    shared_signal: Optional[Dict[str, Any]] = None,
                    now: Optional[float] = None) -> Dict[str, Any]:
     """取数（可注入）。每个源独立 try，失败只影响该源的 `source_ok`。"""
@@ -186,10 +183,6 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
         execution_backlog = collect_execution_backlog(_opt_base / "astra_trace.db", gw_db)
     sources["execution_backlog"] = execution_backlog is not None
 
-    if parity_audit is None:
-        parity_audit = collect_parity_audit(_opt_base / "parity_audit_latest.json")
-    sources["parity_audit"] = parity_audit is not None
-
     if shared_signal is None:
         shared_signal = collect_shared_signal_status(now=now)
     sources["shared_signal"] = shared_signal is not None
@@ -209,7 +202,6 @@ def build_snapshot(*, data_dir: Optional[Path] = None,
         "protection_watchdog": protection_watchdog or {},
         "circuit_breaker": circuit_breaker or {},
         "execution_backlog": execution_backlog or {},
-        "parity_audit": parity_audit or {},
     }
 
 
@@ -467,24 +459,6 @@ def render_prometheus(snapshot: Dict[str, Any]) -> str:
             for status in sorted(deliveries):
                 emit("astra_gateway_deliveries_backlog", deliveries[status], [("status", status)],
                      help_text="网关事件投递队列积压数（按 status 统计）")
-
-    pa = snapshot.get("parity_audit") or {}
-    if isinstance(pa, dict) and pa:
-        gen_ts = float(snapshot.get("generated_at") or time.time())
-        pa_ts = _number(pa.get("ts"))
-        if pa_ts is not None:
-            emit("astra_parity_audit_age_seconds", round(max(0.0, gen_ts - pa_ts), 3),
-                 help_text="距最近一次实盘与回测一致性审计经过的秒数")
-        emit("astra_parity_checked_cycles", pa.get("checked_cycles"),
-             help_text="最近一次一致性审计核查的实盘决策周期数")
-        emit("astra_parity_intent_match_rate", pa.get("intent_match_rate_pct"),
-             help_text="实盘记录意图与回放引擎复算意图的一致率（%）")
-        emit("astra_parity_geometry_drift_bps", pa.get("geometry_drift_bps_median"),
-             help_text="实盘与回放计划价格几何偏差中位数（bps）")
-        emit("astra_parity_slippage_drift_bps", pa.get("slippage_drift_bps_median"),
-             help_text="实盘成交滑点与成本模型预期偏差中位数（bps）")
-        emit("astra_parity_drift_alerts_count", pa.get("drift_alerts_count"),
-             help_text="最近一次一致性审计触发的漂移告警数量")
 
     out: List[str] = []
     for name, family in families.items():

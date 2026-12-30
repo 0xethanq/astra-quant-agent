@@ -1,7 +1,6 @@
 """Strategy draft proposals, causal analysis and opportunity reports."""
 from __future__ import annotations
 
-import logging
 from typing import Literal
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -227,24 +226,3 @@ def causal_lessons_report(
         "lessons": lessons,
         "proposal_queue": queue.get("proposals") or [],
     }
-
-
-@router.get("/opportunity-funnel")
-def latest_opportunity_funnel(
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-) -> dict:
-    _wb().require_admin_header(x_astra_session=x_astra_session)
-    import json
-    from pathlib import Path
-    from astra_backend import trading_settings
-
-    funnel_path = trading_settings.config_path(Path(__file__).resolve().parents[3]).with_name("opportunity_funnel_latest.json")
-    if not funnel_path.is_file():
-        return {"has_report": False, "funnel": [], "reevals": [], "metrics": {}}
-    try:
-        data = json.loads(funnel_path.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            return {"has_report": True, **data}
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Failed to read opportunity_funnel_latest.json: %s", exc)
-    return {"has_report": False, "funnel": [], "reevals": [], "metrics": {}}

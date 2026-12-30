@@ -19,8 +19,6 @@ from astra_backend.attribution import (
 from astra_backend.attribution.jobs import confirm_ai_lab, preflight_ai_lab
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import require_admin_header, require_superadmin
-from astra_backend.parity_audit import default_parity_audit_path, load_latest_parity_audit, run_parity_audit
-from astra_backend.sandbox import list_golden_scenarios, run_golden_scenario_comparison
 from astra_backend.shadow_runner import (
     get_shadow_report,
     start_shadow_arm,
@@ -80,14 +78,6 @@ class ShadowStartPayload(BaseModel):
     replace: bool = True
 
 
-def _compact_golden_arm(arm: dict) -> dict:
-    metrics = arm.get("metrics") if isinstance(arm.get("metrics"), dict) else {}
-    return {
-        **arm,
-        "metrics": {k: v for k, v in metrics.items() if k not in {"trades", "equity_curve"}},
-    }
-
-
 @router.get("")
 def workbench(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
     require_admin_header(x_astra_session=x_astra_session)
@@ -98,7 +88,6 @@ def workbench(x_astra_session: str | None = Header(default=None, alias="X-Astra-
         "account_mode": account.split(":", 2)[1],
         "replays": list_replay_jobs(),
         "shadow": get_shadow_report(account),
-        "golden_scenarios": list_golden_scenarios(),
     }
 
 
@@ -416,34 +405,6 @@ def replay_attribution(job_id: str,
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.get("/golden-scenarios")
-def golden_scenarios(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
-    require_admin_header(x_astra_session=x_astra_session)
-    return {"scenarios": list_golden_scenarios()}
-
-
-@router.post("/golden-scenarios/{scenario_id}/compare")
-def compare_golden_scenario(scenario_id: str,
-                            x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
-    require_admin_header(x_astra_session=x_astra_session)
-    try:
-        raw = run_golden_scenario_comparison(scenario_id)
-    except (KeyError, ValueError) as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return {
-        "scenario": raw["scenario"],
-        "comparison": raw["comparison"],
-        "legacy": _compact_golden_arm(raw["legacy"]),
-        "v2": _compact_golden_arm(raw["v2"]),
-        "attribution": build_replay_attribution({
-            "id": f"golden:{scenario_id}",
-            "status": "completed",
-            "request": {"symbols": raw["scenario"].get("symbols") or []},
-            "report": {"arms": [raw["legacy"], raw["v2"]], "comparison": raw["comparison"]},
-        }),
-    }
-
-
 @router.get("/shadow")
 def shadow_status(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
     require_admin_header(x_astra_session=x_astra_session)
@@ -522,7 +483,6 @@ def runtime_diagnostics(
     return build_runtime_diagnostics(
         account,
         trace_store=get_trace_store(),
-        parity_audit=load_latest_parity_audit(default_parity_audit_path()),
         limit=limit,
     )
 
@@ -588,30 +548,6 @@ def trace_position_detail(
     return res
 
 
-@router.get("/parity-audit")
-def parity_audit_latest(
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-) -> dict:
-    require_admin_header(x_astra_session=x_astra_session)
-    return {"audit": load_latest_parity_audit()}
-
-
-@router.post("/parity-audit/run")
-def parity_audit_run(
-    hours: float = Query(default=24.0, ge=1.0, le=168.0),
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-) -> dict:
-    actor = require_superadmin(x_astra_session)
-    report = run_parity_audit(lookback_hours=hours, output_path=default_parity_audit_path())
-    audit_record("strategy.parity_audit.run", "success", {
-        "actor": actor["username"],
-        "checked_cycles": report.get("checked_cycles"),
-        "intent_match_rate_pct": report.get("intent_match_rate_pct"),
-        "drift_alerts_count": report.get("drift_alerts_count"),
-    })
-    return {"audit": report}
-
-
 @router.get("/feature-graduation")
 def feature_graduation_report(
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
@@ -620,86 +556,6 @@ def feature_graduation_report(
     from astra_backend.feature_graduation import evaluate_feature_graduation
 
     return {"graduation": evaluate_feature_graduation(run_golden=False)}
-
-
-@router.post("/feature-graduation/golden-check")
-def feature_graduation_golden_check(
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-) -> dict:
-    actor = require_superadmin(x_astra_session)
-    from astra_backend.feature_graduation import evaluate_feature_graduation
-
-    report = evaluate_feature_graduation(run_golden=True)
-    audit_record("strategy.feature_graduation.golden_check", "success", {
-        "actor": actor["username"],
-        "ready_count": (report.get("summary") or {}).get("ready_count", 0),
-        "golden_passed": bool((report.get("golden_stress") or {}).get("passed")),
-    })
-    return {"graduation": report}
-
-
-class PlaybookPromotePayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    target_state: str
-    weight: float | None = None
-    note: str = ""
-    force: bool = False
-
-
-@router.get("/playbooks")
-def list_playbooks_scorecard(
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-) -> dict:
-    require_admin_header(x_astra_session=x_astra_session)
-    from astra_backend.playbook_registry import compute_playbook_scorecards
-
-    acct = account_key()
-    return {"account_scope": acct, **compute_playbook_scorecards(account_key=acct)}
-
-
-@router.post("/playbooks/{playbook}/promote")
-def promote_or_update_playbook(
-    playbook: str,
-    payload: PlaybookPromotePayload,
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
-) -> dict:
-    actor = require_superadmin(x_astra_session)
-    from astra_backend.playbook_registry import (
-        compute_playbook_scorecards,
-        evaluate_playbook_promotion_gate,
-        save_playbook_override,
-    )
-
-    acct = account_key()
-    try:
-        gate = evaluate_playbook_promotion_gate(playbook, payload.target_state, account_key=acct)
-        if not gate["allowed"] and not payload.force:
-            raise HTTPException(
-                status_code=400,
-                detail="; ".join(gate.get("blockers") or ["Promotion empirical gate not satisfied"]),
-            )
-        updated = save_playbook_override(
-            playbook,
-            state=payload.target_state,
-            weight=payload.weight,
-            note=payload.note,
-            actor=actor["username"],
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    audit_record("strategy.playbook.update", "success", {
-        "actor": actor["username"],
-        "playbook": playbook,
-        "target_state": payload.target_state,
-        "weight": payload.weight,
-        "forced": bool(payload.force and not gate["allowed"]),
-    })
-    return {
-        "account_scope": acct,
-        "updated": updated,
-        **compute_playbook_scorecards(account_key=acct),
-    }
 
 
 class ShadowArmStartPayload(BaseModel):
@@ -766,7 +622,6 @@ from astra_backend.routers.strategy.strategy_proposals import (
     what_if_apply_draft as what_if_apply_draft,
     proposal_queue_action as proposal_queue_action,
     causal_lessons_report as causal_lessons_report,
-    latest_opportunity_funnel as latest_opportunity_funnel,
 )
 from astra_backend.routers.strategy.strategy_proposals import router as _strategy_proposals_router
 

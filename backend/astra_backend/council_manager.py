@@ -152,18 +152,12 @@ def load_council_config() -> Dict[str, Any]:
 
 
 def strategy_council_enabled(strategy: dict | None, config: dict) -> bool | None:
-    """Resolve the configured route independently of whether the last cycle needed a review."""
-    from astra_backend.brain.veto import uses_v3_council
-
+    """Resolve whether the active AI strategy enables multi-seat council deliberation."""
+    _ = config
     if not strategy:
         return None
-    mode = strategy.get("mode")
-    if mode == "candidate_portfolio_v3":
-        return uses_v3_council(strategy, config)
-    if mode == "llm_portfolio_v2":
+    if strategy.get("mode") == "llm_portfolio_v2":
         return bool(strategy.get("council_enabled"))
-    if mode == "quant_pure":
-        return False
     return None
 
 
@@ -455,13 +449,10 @@ def execute_council_debate(
     runtime_context: Optional[Dict[str, Any]] = None,
     *,
     portfolio_v2: bool = False,
-    v3_veto_mode: bool = False,
     target_inst_ids: Optional[Sequence[str]] = None,
     suite_config: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     kwargs: Dict[str, Any] = {"portfolio_v2": portfolio_v2}
-    if v3_veto_mode:
-        kwargs["v3_veto_mode"] = True
     if target_inst_ids is not None:
         kwargs["target_inst_ids"] = target_inst_ids
     return _core_execute_council_debate(

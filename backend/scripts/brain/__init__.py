@@ -16,14 +16,11 @@
 | `snapshots.py` | `update_factor_library_snapshot` + `write_prompt_snapshot` 快照写入 | 无（失败仅告警） |
 | `dispatch.py` | `dispatch_llm_and_persist_decisions` LLM 请求派发、解析校验与落盘 | 36 项同名注入 |
 | `dispatch_trace.py` | TraceStore 记录与 JSON 解析修复辅助 | 无（内部辅助） |
-| `dispatch_v3.py` | `_dispatch_v3_and_persist_decisions` V3/QuantPure 组合分配与落盘 | 调用期注入 |
 | `risk_budget.py` | `build_risk_budget_text` 自适应周期风险预算 prompt 小节 | 无（动态读取 `risk_constants` 与池规模） |
 | `cycle_runner.py` | `collect_cycle_packages` / `populate_runtime_context` / 挂单撤单辅助 | 调用期注入 |
 | `output_schema.py` | `READONLY_OUTPUT_SCHEMA` / `READONLY_OUTPUT_SCHEMA_EN` / `SYSTEM_PROMPT` 只读 JSON 契约 | 无（纯静态常量） |
 | `account_text.py` | `build_position_lines` + `build_pending_order_lines` 在途仓单三态文本 | 调用期注入 |
 | `calibration.py` | `calibrate_confidence`（Beta-Binomial 收缩）+ `net_expected_value_r` | 无（纯函数 + 可选台账路径） |
-| `veto.py` | `build_no_candidate_output` / `build_veto_prompts` / `merge_veto_results` / `build_v3_veto_prompts` / `parse_v3_veto_response` | 无（纯计算与提示词装配） |
-| `portfolio_allocator.py` | `allocate_portfolio_v3` / `build_v3_candidate_decisions` / `select_execution_style` | 无（Live/Shadow/Replay 统一组合分配内核） |
 | `stage5_reeval.py` | `run_stage5_reversal_reeval` 盘中平仓后反转重评 | 无（可选注入 `llm_request_fn`） |
 | `shared_signal_cycle.py` | 跨所共享信号总线的从站零 LLM 消费落盘与主站发布编排 | 调用期注入 |
 """

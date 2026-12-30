@@ -1,7 +1,7 @@
 """Unified `.astra` v1.0 declarative package specification and validation models.
 
 Supports 5 shareable resource kinds across OKX, Gate, and Binance editions:
-- ``strategy``: online V3 / quant_pure / V2 strategy configuration
+- ``strategy``: Pure-AI strategy suite configuration
 - ``prompt``: modular or template prompt profile (compatible with ``astra-prompt-profile``)
 - ``factor``: reusable closed-bar condition block
 - ``factor_set``: complete reusable 4H ``Rules`` preset
@@ -360,11 +360,11 @@ class StrategyPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     name: str = Field(min_length=1, max_length=80)
-    mode: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] = "candidate_portfolio_v3"
-    schema_version: Literal["candidate_portfolio_v3", "quant_pure", "llm_portfolio_v2"] | None = None
+    mode: Literal["llm_portfolio_v2"] = "llm_portfolio_v2"
+    schema_version: Literal["llm_portfolio_v2"] | None = None
     cadence_minutes: Literal[15, 30, 60, 120, 240] | None = None
     exit_policy: Literal["chandelier", "managed"] | None = None
-    entry_policy: Literal["original", "trend_guard_v1", "dual_enhanced_v1"] = "original"
+    entry_policy: Literal["original", "trend_guard_v1"] = "original"
     position_handoff: Literal["isolate_legacy", "adopt_existing"] = "isolate_legacy"
     counter_4h_policy: Literal["llm_decides", "strict_4h"] | None = None
     wakeup_policy: dict[str, Any] | None = None
@@ -372,11 +372,6 @@ class StrategyPayload(BaseModel):
     prompt_mode: Literal["follow_baseline", "pinned"] | None = None
     prompt_instruction: str | None = Field(default=None, max_length=4000)
     hypothesis: str | None = Field(default=None, max_length=500)
-    playbook_overrides: dict[str, Literal["active", "canary", "shadow_only", "demoted", "disabled"]] | None = None
-    allow_experimental_playbooks: bool = False
-    include_range_repricing: bool = False
-    dynamic_weight_enabled: bool = False
-    veto_mode: Literal["llm_veto", "council_veto", "deterministic"] = "llm_veto"
     council_enabled: bool = False
     suite: SuitePolicy | None = None
     embedded_prompt: PromptPayload | None = None
@@ -391,13 +386,8 @@ class StrategyPayload(BaseModel):
             self.schema_version = self.mode
         elif self.schema_version != self.mode:
             raise ValueError(f"schema_version ({self.schema_version}) must match mode ({self.mode})")
-        if self.mode == "llm_portfolio_v2" and self.rules is not None:
-            raise ValueError("Rule conditions do not apply to llm_portfolio_v2")
-        if self.mode == "quant_pure":
-            self.veto_mode = "deterministic"
-            self.council_enabled = False
-            if self.prompt_instruction is not None or self.embedded_prompt is not None:
-                raise ValueError("Prompt fields do not apply to quant_pure strategies")
+        if self.rules is not None:
+            raise ValueError("Rule conditions are retired in AstraQuant 2.0 pure-AI strategies")
         return self
 
 

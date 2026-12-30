@@ -303,25 +303,19 @@ assert risk._net_expected_value_r is calibration.net_expected_value_r
 def test_brain_kernels_decoupled_and_zero_reverse_imports():
     import astra_backend.brain.calibration as ab_cal
     import astra_backend.brain.entry_watches as ab_ew
-    import astra_backend.brain.portfolio_allocator as ab_pa
     import astra_backend.brain.portfolio_v2 as ab_p2
-    import astra_backend.brain.veto as ab_veto
     import scripts.brain.calibration as sc_cal
     import scripts.brain.entry_watches as sc_ew
-    import scripts.brain.portfolio_allocator as sc_pa
     import scripts.brain.portfolio_v2 as sc_p2
-    import scripts.brain.veto as sc_veto
 
     # Module-identity shims ensure monkeypatches on either path hit the exact same module
-    assert sc_pa is ab_pa
     assert sc_p2 is ab_p2
-    assert sc_veto is ab_veto
     assert sc_ew is ab_ew
     assert sc_cal is ab_cal
 
     # Verify zero reverse imports of migrated kernels inside backend/astra_backend/
     backend_pkg = Path(__file__).resolve().parents[2] / "astra_backend"
-    pattern = re.compile(r"from\s+scripts\.brain\.(portfolio_allocator|portfolio_v2|veto|entry_watches|calibration)\b")
+    pattern = re.compile(r"from\s+scripts\.brain\.(portfolio_v2|entry_watches|calibration)\b")
     offenders = [
         str(p.relative_to(backend_pkg))
         for p in backend_pkg.rglob("*.py")

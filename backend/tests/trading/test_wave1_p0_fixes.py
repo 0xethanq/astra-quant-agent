@@ -214,51 +214,24 @@ def test_event_sentinel_enqueues_gateway_wakeup_when_spawn_fn_omitted(tmp_path, 
 # (d) shadow_runner: hybrid veto receives all_signals + version risk_overrides
 # ---------------------------------------------------------------------------
 
-def test_shadow_runner_hybrid_arm_uses_all_signals_and_version_risk_overrides(tmp_path, monkeypatch):
+def test_shadow_runner_pure_ai_arm_opens_position_and_records_divergence(tmp_path, monkeypatch):
     from astra_backend.sandbox import MarketReplayWarehouse
     from astra_backend.shadow_runner import get_shadow_report, start_shadow_session, step_shadow_for_account
-    from scripts.factors import strategy_rules
 
-    seen_risks = {}
-    acct = "okx:demo:hybrid_test"
+    acct = "okx:demo:pure_ai_shadow_test"
     state_dir = tmp_path / "shadow_runs"
     wh = MarketReplayWarehouse(tmp_path / "wh.db")
 
     candidate_version = {
-        "id": "ver-hybrid-1",
-        "name": "Hybrid P0",
-        "mode": "hybrid",
+        "id": "ver-ai-1",
+        "name": "Pure AI Shadow P0",
+        "mode": "llm_portfolio_v2",
         "cadence_minutes": 15,
-        "rules": ["S4_DONCHIAN_BREAKOUT"],
         "risk_overrides": {
-            "ASTRA_MIN_RISK_REWARD": 1.4,
             "ASTRA_RISK_PER_TRADE_RATIO": 0.025,
             "ASTRA_MAX_CONCURRENT_POSITIONS": 2,
         },
     }
-
-    def fake_evaluate_rule_pool(packages, rules=None, *, min_net_rr=1.5, max_gross_rr=0.0, entry_policy="original"):
-        seen_risks["min_net_rr"] = min_net_rr
-        pkg = packages[0]
-        iid = pkg["instId"]
-        px = float(pkg["price"])
-        row = {
-            "instId": iid,
-            "triggered": True,
-            "action": "BUY_LONG",
-            "entry_price": px,
-            "stop_loss_price": round(px * 0.96, 2),
-            "take_profit_price": round(px * 1.10, 2),
-            "confidence": 85.0,
-            "setup_type": "S4_DONCHIAN_BREAKOUT",
-            "summary_reason": "4H Donchian breakout",
-            "factor_evidence": "donchian_high_break",
-            "trail_atr_mult": 3.0,
-            "atr_4h": 600.0,
-        }
-        return {iid: row}, [row], 1.2
-
-    monkeypatch.setattr(strategy_rules, "evaluate_rule_pool", fake_evaluate_rule_pool)
 
     start_shadow_session(
         acct,
@@ -273,12 +246,19 @@ def test_shadow_runner_hybrid_arm_uses_all_signals_and_version_risk_overrides(tm
     def fake_llm(*, messages, **_kwargs):
         llm_calls.append(messages)
         return {
-            "veto_reviews": {
+            "macro_assessment": "bullish",
+            "decisions": {
                 "BTC-USDT-SWAP": {
-                    "verdict": "APPROVE",
-                    "summary_reason": "trend intact",
+                    "action": "BUY_LONG",
+                    "execution_style": "market_ioc",
+                    "entry_price": 60_000.0,
+                    "stop_loss_price": 57_600.0,
+                    "take_profit_price": 66_000.0,
+                    "confidence": 85,
+                    "leverage": 3,
+                    "reason": "trend intact",
                 }
-            }
+            },
         }
 
     report = step_shadow_for_account(
@@ -303,7 +283,6 @@ def test_shadow_runner_hybrid_arm_uses_all_signals_and_version_risk_overrides(tm
     )
     assert report is not None
     assert len(llm_calls) == 1
-    assert seen_risks["min_net_rr"] == pytest.approx(1.4)
     assert "BTC-USDT-SWAP" in report["diverged_symbols"]
     full_rep = get_shadow_report(acct, state_dir=state_dir)
     assert len(full_rep["open_positions"]) == 1

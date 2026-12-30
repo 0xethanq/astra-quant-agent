@@ -136,19 +136,14 @@ def _default_llm_call(messages: List[Dict[str, str]], strategy: Optional[Dict[st
 
         rt = get_active_llm_runtime()
         allow_fallback = True
-    is_v3_veto = bool(strategy and str(strategy.get("mode") or "") == "candidate_portfolio_v3")
-    resp_fmt: Dict[str, Any] = (
-        {"type": "json_object"}
-        if is_v3_veto
-        else {
-            "type": "json_schema",
-            "json_schema": {
-                "name": "portfolio_plan_v2",
-                "strict": False,
-                "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA,
-            },
-        }
-    )
+    resp_fmt: Dict[str, Any] = {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "portfolio_plan_v2",
+            "strict": False,
+            "schema": PORTFOLIO_PLAN_V2_JSON_SCHEMA,
+        },
+    }
     content, _, _, _ = execute_llm_request(
         messages=messages,
         model=rt["model"],
@@ -159,7 +154,7 @@ def _default_llm_call(messages: List[Dict[str, str]], strategy: Optional[Dict[st
         temperature=0.1,
         response_format=resp_fmt,
         timeout=min(45, int(rt.get("thinking_timeout") or 45)),
-        allow_fallback=allow_fallback and not is_v3_veto,
+        allow_fallback=allow_fallback,
     )
     return content
 
@@ -194,7 +189,7 @@ def run_stage5_reversal_reeval(
     for f in (all_factors or ()):
         if not isinstance(f, dict) or str(f.get("instId") or "") not in watched_set:
             continue
-        pkg = {"funding_rate_unit": "fraction", **f} if (strategy or {}).get("mode") == "candidate_portfolio_v3" else dict(f)
+        pkg = dict(f)
         if not pkg.get("data_quality"):
             pkg["data_quality"] = "valid" if pkg.get("market_data_valid", True) and float(pkg.get("price") or 0) > 0 else "invalid"
         if not pkg.get("macro_4h"):
@@ -211,22 +206,6 @@ def run_stage5_reversal_reeval(
         if watch_path:
             mark_reversal_watches_done(watch_path, watched_ids)
         return {}
-
-    _strat_mode = str((strategy or {}).get("mode") or "").strip().lower() if isinstance(strategy, dict) else ""
-    if _strat_mode in {"candidate_portfolio_v3", "quant_pure"}:
-        return _run_stage5_v3_reeval(
-            watched_ids=watched_ids,
-            sub_packages=sub_packages,
-            universe=all_factors,
-            pending_orders=pending_orders,
-            active_positions=list(active_positions or ()),
-            usdt_available=usdt_available,
-            strategy=strategy,
-            strategy_mode=_strat_mode,
-            cycle_id=cycle_id,
-            watch_path=watch_path,
-            llm_request_fn=llm_request_fn,
-        )
 
     snap = build_canonical_market_snapshot(
         packages=sub_packages,
@@ -371,168 +350,6 @@ def run_stage5_reversal_reeval(
         out[iid] = {
             "decision": dec_copy,
             "thought_process": {"stage5_reeval": True, "macro": norm.get("macro_assessment", "")},
-            "timestamp": now_ts,
-        }
-    return out
-
-
-def _run_stage5_v3_reeval(
-    *,
-    watched_ids: List[str],
-    sub_packages: List[Dict[str, Any]],
-    universe: Sequence[Dict[str, Any]],
-    pending_orders: Sequence[Dict[str, Any]],
-    active_positions: List[Dict[str, Any]],
-    usdt_available: float,
-    strategy: Dict[str, Any],
-    strategy_mode: str,
-    cycle_id: str,
-    watch_path: Optional[str],
-    llm_request_fn: Optional[Callable[[List[Dict[str, str]], Optional[Dict[str, Any]]], str]] = None,
-) -> Dict[str, Dict[str, Any]]:
-    """Run deterministic V3 / quant_pure Stage-5 post-close re-evaluation without forcing V2 LLM."""
-    try:
-        from astra_backend.playbook_registry import effective_playbook_policy
-        from astra_backend import risk_config as _risk_config
-        from astra_backend.strategy_workbench_risk import build_portfolio_risk_dict, resolve_version_risk_dict
-        from scripts.brain.portfolio_allocator import allocate_portfolio_v3, build_reversal_bundle
-        from scripts.brain.veto import (
-            build_v3_veto_prompts,
-            extract_v3_custom_instruction,
-            parse_v3_veto_response,
-            uses_v3_council,
-        )
-        from scripts.trader.sizing import resolve_account_equity_usdt
-
-        now_ms = int(time.time() * 1000)
-        now_ts = now_ms // 1000
-        base_risk = build_portfolio_risk_dict(
-            _risk_config.current_values(),
-            universe_size=max(1, len(universe)),
-        )
-        risk, _risk_ratio_override = resolve_version_risk_dict(
-            base_risk, strategy, universe_size=max(1, len(universe))
-        )
-        if _risk_ratio_override is not None:
-            risk["risk_ratio"] = _risk_ratio_override
-        pb_policy = effective_playbook_policy(strategy)
-        bundle = build_reversal_bundle(
-            sub_packages, universe,
-            rules=strategy.get("rules"),
-            min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
-            max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
-            entry_policy=str(strategy.get("entry_policy") or "original"),
-            as_of_ms=now_ms,
-            include_range_repricing=bool(strategy.get("include_range_repricing")),
-            allow_experimental=bool(strategy.get("allow_experimental_playbooks")),
-            open_positions=list(active_positions or ()),
-            playbook_policy=pb_policy,
-        )
-        veto_mode = str(strategy.get("veto_mode") or "llm_veto").strip().lower()
-        veto_reviews: Optional[Dict[str, Any]] = None
-        if strategy_mode == "candidate_portfolio_v3" and veto_mode != "deterministic" and bundle.candidates:
-            v_sys, v_usr = build_v3_veto_prompts(
-                bundle.candidates,
-                [],
-                sub_packages,
-                {r.inst_id: r.pos_side for r in bundle.reevals},
-                getattr(bundle, "btc_ret_14d_pct", None),
-                str(now_ms),
-                custom_instruction=extract_v3_custom_instruction(strategy),
-            )
-            from astra_backend import council_manager
-
-            from astra_backend.strategy_suite import council_for_version
-
-            cfg = council_for_version(strategy, council_manager.load_council_config() or {})
-            if uses_v3_council(strategy, cfg):
-                parsed_raw, _ = council_manager.execute_council_debate(
-                    v_usr, v_sys, timeout=min(45, int(cfg.get("timeout_seconds") or 45)),
-                    v3_veto_mode=True,
-                    **({"suite_config": cfg} if strategy.get("suite") else {}),
-                )
-            else:
-                caller = llm_request_fn or _default_llm_call
-                raw_v = caller([{"role": "system", "content": v_sys}, {"role": "user", "content": v_usr}], strategy)
-                parsed_raw = json.loads(_strip_json(raw_v)) if isinstance(raw_v, str) else raw_v
-            parsed_v = parse_v3_veto_response(parsed_raw, bundle.candidates, fail_closed=True)
-            veto_reviews = dict(parsed_v.get("veto_reviews") or {})
-
-        eq = resolve_account_equity_usdt(float(usdt_available or 0.0), all_factors=universe)
-        specs = {str(p.get("instId") or ""): p for p in sub_packages if isinstance(p, dict) and p.get("instId")}
-        allocated = allocate_portfolio_v3(
-            bundle=bundle,
-            packages=sub_packages,
-            live_positions=list(active_positions or ()),
-            pending_orders=pending_orders,
-            equity_usdt=eq,
-            free_margin_usdt=float(usdt_available or 0.0),
-            risk=risk,
-            playbook_policy=pb_policy,
-            veto_reviews=veto_reviews,
-            strategy_mode=strategy_mode,
-            instrument_specs=specs,
-            timestamp_ms=now_ms,
-        )
-    except Exception as exc:
-        from astra_backend.logging_setup import get_stdout_logger
-
-        get_stdout_logger(__name__).warning("Stage 5 V3 re-evaluation skipped (%s)", type(exc).__name__)
-        if watch_path:
-            mark_reversal_watches_done(watch_path, watched_ids)
-        return {}
-
-    if watch_path:
-        mark_reversal_watches_done(watch_path, watched_ids)
-
-    from astra_backend.direction_review.guard import (
-        annotate_and_apply_direction_guard,
-        direction_pause_enabled,
-        pullback_breadth_no_ioc_enabled,
-    )
-    if direction_pause_enabled() or pullback_breadth_no_ioc_enabled():
-        _dr_venue, _dr_acct, _dr_env = "", "", ""
-        try:
-            from scripts.okx_runtime import current_environment
-            _cur_env = current_environment()
-            _dr_venue = str(getattr(_cur_env, "venue", None) or "")
-            _dr_acct = str(getattr(_cur_env, "identity", None) or "")
-            _dr_env = str(getattr(_cur_env, "mode", None) or "")
-        except Exception as exc:
-            _logger.debug("Stage 5 V3 direction guard env lookup fallback: %s", exc)
-        annotate_and_apply_direction_guard(
-            plan=allocated,
-            packages=universe or sub_packages,
-            venue=_dr_venue,
-            account_key=_dr_acct,
-            environment=_dr_env,
-            strategy_version_id=str(strategy.get("id") or ""),
-            as_of_ms=now_ms,
-            completed_ms=int(time.time() * 1000),
-        )
-
-    decisions = allocated.get("decisions") if isinstance(allocated.get("decisions"), dict) else {}
-    out: Dict[str, Dict[str, Any]] = {}
-    for iid in watched_ids:
-        dec = decisions.get(iid)
-        if not isinstance(dec, dict):
-            continue
-        act = str(dec.get("action") or "WAIT").upper()
-        if act not in ("BUY_LONG", "SELL_SHORT"):
-            continue
-        dec_copy = dict(dec)
-        dec_copy["schema_version"] = strategy_mode
-        dec_copy["strategy_mode"] = strategy_mode
-        dec_copy["stage5_reeval"] = True
-        if cycle_id:
-            dec_copy["cycle_id"] = cycle_id
-        dec_copy["strategy_version"] = strategy.get("id")
-        dec_copy["strategy_exit_policy"] = strategy.get("exit_policy")
-        if strategy.get("position_handoff"):
-            dec_copy["position_handoff"] = strategy.get("position_handoff")
-        out[iid] = {
-            "decision": dec_copy,
-            "thought_process": {"stage5_reeval": True, "macro": str(allocated.get("macro_assessment") or "")},
             "timestamp": now_ts,
         }
     return out

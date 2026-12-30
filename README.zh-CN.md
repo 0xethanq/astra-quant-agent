@@ -6,11 +6,11 @@
 
 **从交易信号到成交记录，每一步都能查。**
 
-自托管的 OKX 永续合约交易终端。你设定交易条件与风险上限，AI 复核候选，执行引擎核对报价和仓位。
+自托管的 OKX 永续合约纯 AI 自主交易终端。由大模型基于闭盘多周期因子自主决策开平仓，Python 执行层严守本金、杠杆与云端止损硬护栏。
 
 [打开只读看板](https://okx.astraquant.top/) · [查看 AI 决策](https://okx.astraquant.top/decisions) · [部署指南](https://okx.astraquant.top/docs) · [English](README.md)
 
-[![Version-v1.7.2](https://img.shields.io/badge/Version-v1.7.2_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version-v2.0.0](https://img.shields.io/badge/Version-v2.0.0_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![OKX V5](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
@@ -28,11 +28,11 @@
 
 价差赚了 3.20 USDT，为什么结算后反而亏了 0.15？[用两分钟核对一笔交易](backend/docs/TRADE_CHECK.zh-CN.md)，跟着示例算一遍，无需开户或安装。
 
-## 为什么有信号却没有开仓？
+## 为什么 AI 给出信号却没有成交？
 
-以套件广场的 **顺势回踩** 为例。4 小时均线确定方向，15 分钟放量收复成交量加权均价（VWAP）才产生候选。AI 可以放行、减小风险或否决。即使模型放行，报价偏离过远或跨过下一根收盘，系统也会跳过入场。
+每个决策周期，AI 主脑基于闭盘 4H/1H/15M 趋势结构、VWAP 价值区、CVD 背离、资金费率与持仓量数据，自主输出多空方向、入场价、止损止盈与持仓管理动作。即使模型给出开仓计划，确定性执行护栏（杠杆区间、单笔 1R 风险、组合敞口上限、日亏熔断、报价几何校验或非交易时段）仍可在发单前安全拦截。
 
-在自托管后台打开 **策略配置 → 套件广场**，查看并导入预设。导入后默认停用，建议风控参数可单独选择。先在模拟环境核对决策与订单。[查看因子、提示词与拒单条件](backend/docs/STRATEGY_STARTERS.md)
+在自托管后台打开 **策略配置 → 套件中心**，查看并导入内置纯 AI 套件。导入后默认停用，可先核对实时生效硬护栏并在模拟环境完成回放与影子验证。[查看内置纯 AI 套件与护栏说明](backend/docs/STRATEGY_STARTERS.md)
 
 ## 架构说明
 
@@ -43,30 +43,28 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 多周期行情因子 (backend/scripts/factors/okx_quant_factors.py · backend/scripts/brain/packages.py::QUANT_FACTOR_TIERS)
    │  4H/1H/15M 趋势结构 · VWAP 价值区 · CVD 背离 · 盘口失衡
    ▼
-决策与组合模块 (backend/scripts/ai_brain_trader.py · backend/astra_backend/brain/portfolio_allocator.py)
-   │  V3 规则优先候选（无候选不调模型 + AI 风险复核） · quant_pure · V2 双轨 · 可选委员会
+纯 AI 自主决策引擎 (backend/scripts/ai_brain_trader.py · backend/astra_backend/council/)
+   │  单模型全标的池组合决策 或 可选多席位 AI 模型委员会协同研判
    ▼
-风控检查（62 项风控参数，默认拦截 · backend/scripts/risk_constants.py）
-   │  1R 风险预算 · 杠杆上限 · 最小盈亏比 · 日亏熔断 · 冷静期 · 环境隔离
+资金与执行硬护栏（默认拦截 · backend/scripts/risk_constants.py）
+   │  1R 风险预算 · 杠杆上下限 · 组合/相关性在险 R 上限 · 日亏熔断 · 冷静期 · 环境隔离
    ▼
 执行与交易所保护单 (backend/scripts/trader/)
-   │  smart（Post-Only 挂单 -> 超时 IOC 补齐） · 限价 · 市价
-   │  两段式分批止盈（TP1 锁利 + 止损移至保本 + TP2 追踪） · OKX 云端 OCO 条件单
+   │  smart（Post-Only 挂单 -> 超时 IOC 补齐） · 限价 · 市价 · OKX 云端 OCO 条件单 · 30s 保护看门狗
    ▼
-后台控制面 (/admin/agent · /admin/strategy · /review)
-      Playbook 统计 · 本地历史回放 · Shadow Runner · 配置变更对比与快照回滚
+Admin 2.0 控制面 (/admin/agent · /admin/strategy · /review)
+      5 视图策略中心 · 纯 AI 回放与归因实验室 · 前向反事实账本 · 8 阶段首因诊断
 ```
 
 ### 主要功能
 
-1. **AI 助手 (`/admin/agent`)**：通过只读工具查看实时持仓、近期开单拦截原因、策略启用与成交核对汇总、风控冲突、决策链路与系统日志；所有配置修改先生成 **Diff 提案卡片**，确认前自动保存**策略快照**并支持**回滚**。
-2. **8 标签策略配置中心 (`/admin/strategy`)**：
-   - **策略工作台（Workbench）**：新建草稿默认使用 `candidate_portfolio_v3`，升级实例经对账后保留 `llm_portfolio_v2` 双轨策略，`quant_pure` 为可选纯规则策略。仓库不预置 `strategy_versions.json`。包含 Playbook 统计与晋升门槛、机会漏斗、版本草稿与 Unified Diff 对比、本地历史回放（含 1m 子 K 线 SL/TP 顺序校验与实盘校准成本）、样本外检查（Deflated Sharpe / CSCV PBO / 按周 Bootstrap 95% 区间与市场状态×标的×时段拆解）、固定场景回归测试、并行影子沙箱（Shadow Runner）与每日实盘/回放一致性检查。
-   - **风控与委托**：内置保守 / 平衡 / 激进三套预设，`limit` / `market` / `smart` 委托路由、**分批止盈 (Scale-Out TP1/TP2)** 开关、相关性联合在险风险上限与 62 项风控参数冲突检查。
-   - **模型委员会**：按需启用或旁路多席位评审（`Macro` / `Tech` / `Risk` / `CIO`），支持单席位模型独立绑定、周期预算控制与自动降级至主模型。
-   - **提示词**：模块化 Prompt 组装与编辑，核心风控边界锁定保护，支持多套档案切换。
-   - **复盘与记忆**：平仓后自动归因复盘（`self_improvement_engine.py`），经规则校验过滤后按需注入后续决策。
-   - **时段与任务**：支持业务时区交易时段门禁及手动触发复盘 / 对账 / 一致性检查 / 备份任务。
+1. **AI 助手 (`/admin/agent`)**：通过只读工具查看实时持仓、8 阶段纯 AI 决策漏斗、运维巡检、风控冲突、决策链路与系统日志；所有配置修改先生成 **Diff 提案卡片**（含在途持仓交接预检），确认前自动保存**策略快照**并支持**回滚**。
+2. **5 视图策略中心 (`/admin/strategy`)**：
+   - **总览与状态**：全局交易所 / 环境 / 脱敏账户 / 当前生效策略状态条、开仓总开关、核心指标与共享信号状态。
+   - **套件中心**：内置 3 套纯 AI 策略套件（`AI 组合核心` / `AI 4H 波段趋势` / `AI 多席位动量委员会`）、`.astra` 签名包导入导出与社区共享。
+   - **研究与回放**：纯 AI 策略草稿与单因素服务端克隆、零 Token 预算预检、本地历史回放（含 1m 子 K 线 SL/TP 顺序校验与实盘校准成本）、**纯 AI 归因实验室**（防泄题盲测翻转率、多轮重复稳定性、多席位委员会回放、基线版本 A/B 与按周 Bootstrap 95% 区间、扣除实际模型费用后的净值与盈亏平衡本金、知识截止期切分）以及 What-If 离场评估。
+   - **发布与历史**：上线前评审抽屉与**在途持仓交接预检**（`isolate_legacy` 隔离 / `adopt_existing` 接管）、**实盘与影子零泄题前向反事实归因**、8 阶段首因分流诊断以及多步安全回滚。
+   - **高级设置**：聚合 **风控与委托**（实时生效硬护栏与折叠 AI 偏好参考参数清晰分层）、**提示词**、**模型委员会**、**复盘与记忆**、**时段与任务**、**因子字典**。
 3. **单所专版隔离与版本发布**：提供 OKX V5、Gate V4 与 Binance USDⓈ-M 三个单所独立版本；不同账户环境密钥分别加密存储并受独立门控；后台支持按稳定版清单核验并升级。
 
 ---
@@ -141,7 +139,7 @@ OKX V5 行情与账户源（K 线 · 盘口深度 · 资金费率 · OI · 实�
 
 | 准备项 | 要求说明（以当前源码与向导为准） |
 |---|---|
-| 代码版本 | [1.7.2 源码功能与升级说明](backend/docs/INSIGHTS.md)。稳定安装请从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 核对锁定 `tag` 与 `commit` |
+| 代码版本 | [1.8.0 源码功能与升级说明](backend/docs/INSIGHTS.md)。稳定安装请从 [OKX 稳定版清单](https://astraquant.top/updates/v1/okx/stable.json) 核对锁定 `tag` 与 `commit` |
 | 运行环境 | **Docker + Docker Compose**（容器内置 Node 26 + Python 3.14），宿主机需 **Python 3.14** 以运行初始化向导 |
 | 管理员口令 | 12–128 位且同时包含字母与数字的 `ASTRA_ADMIN_TOKEN`（向导留空时自动生成 24 位随机密码） |
 | 模型凭证 | 任意 OpenAI 兼容 LLM 服务商的 `LLM_API_KEY`（向导预设支持 DeepSeek / OpenRouter / OpenAI / 硅基流动 / 自定义 Base URL，也可先跳过、启动后在 `/admin/llm` 配置） |

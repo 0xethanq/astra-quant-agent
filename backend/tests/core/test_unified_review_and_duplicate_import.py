@@ -148,7 +148,7 @@ def test_task03_duplicate_import_detection_opt_in_reuse_and_toctou_guard(tmp_pat
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
     monkeypatch.setattr(wb, "account_key", lambda: account)
 
-    pkg = next(p for p in _starter_packages() if p["package_id"].endswith("/v3-core-dual-engine"))
+    pkg = next(p for p in _starter_packages() if p["package_id"].endswith("/ai-portfolio-core"))
 
     # First inspect: no duplicate exists yet
     insp1 = inspect_package(pkg)

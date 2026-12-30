@@ -1,4 +1,4 @@
-"""Zero-leakage forward shadow AI counterfactual ledger (read-only, zero live order capability)."""
+"""Zero-leakage forward shadow & live Pure-AI counterfactual ledger (read-only, zero live order capability)."""
 from __future__ import annotations
 
 from decimal import Decimal
@@ -12,6 +12,7 @@ _DEFAULT_FEE_BPS = Decimal("10")  # conservative round-trip taker+slippage bps
 _DEFAULT_MAX_HOLD_MS = 72 * 3_600_000
 _MAX_SETTLED_RETAINED = 200
 _MAX_OPEN_TRACKS = 100
+_TRACKABLE_KINDS = frozenset({"early_exit", "reduce", "reduce_half", "capital_guard_blocked", "veto"})
 
 
 def _dec(val: Any) -> Decimal:
@@ -30,19 +31,17 @@ def _q6(val: Decimal) -> str:
 
 def empty_counterfactual_ledger() -> dict[str, Any]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "open_tracks": [],
         "settled_tracks": [],
         "totals": {
             "settled_count": 0,
-            "veto_tp_count": 0,
-            "veto_tp_usdt": "0.00",
-            "veto_fp_count": 0,
-            "veto_fp_usdt": "0.00",
-            "reduce_count": 0,
-            "reduce_net_impact_usdt": "0.00",
             "early_exit_count": 0,
             "early_exit_net_impact_usdt": "0.00",
+            "reduce_count": 0,
+            "reduce_net_impact_usdt": "0.00",
+            "capital_guard_blocked_count": 0,
+            "capital_guard_net_impact_usdt": "0.00",
             "gross_ai_impact_usdt": "0.00",
             "fail_closed_error_count": 0,
             "budget_halted_count": 0,
@@ -76,7 +75,6 @@ def _estimate_notional_usdt(
     if sl_price > _ZERO and sl_price != entry_price:
         sl_frac = (entry_price - sl_price).copy_abs() / entry_price
         if sl_frac > Decimal("0.0005"):
-            # Cap counterfactual notional at 2x equity to stay conservative
             raw_notional = risk_budget / sl_frac
             return min(raw_notional, equity_usdt * Decimal("2") * scale)
     return equity_usdt * Decimal("0.10") * scale
@@ -90,7 +88,7 @@ def record_ai_interventions(
     risk_ratio: float,
     now_ms: int,
 ) -> dict[str, Any]:
-    """Append newly observed V3 AI interventions to the forward counterfactual ledger."""
+    """Append newly observed Pure-AI intervention events to the forward counterfactual ledger."""
     state = ensure_counterfactual_ledger(ledger)
     totals = state["totals"]
     open_tracks = list(state["open_tracks"])
@@ -109,9 +107,10 @@ def record_ai_interventions(
         if kind == "budget_halted":
             totals["budget_halted_count"] = int(totals.get("budget_halted_count") or 0) + 1
             continue
-        if kind not in {"veto", "reduce_half", "early_exit"}:
+        if kind not in _TRACKABLE_KINDS:
             continue
 
+        norm_kind = "reduce" if kind == "reduce_half" else ("capital_guard_blocked" if kind == "veto" else kind)
         inst_id = str(ev.get("inst_id") or "").strip()
         base = canonical_base(inst_id)
         side = str(ev.get("side") or "long").strip().lower()
@@ -121,7 +120,7 @@ def record_ai_interventions(
         if not inst_id or entry_px <= _ZERO or side not in {"long", "short"}:
             continue
 
-        dedup_key = (kind, inst_id, side, int(now_ms))
+        dedup_key = (norm_kind, inst_id, side, int(now_ms))
         if dedup_key in existing_keys:
             continue
         existing_keys.add(dedup_key)
@@ -130,22 +129,21 @@ def record_ai_interventions(
         if explicit_notional > _ZERO:
             notional = explicit_notional
         else:
-            scale = Decimal("0.5") if kind == "reduce_half" else _dec(ev.get("size_fraction") or 1)
+            scale = Decimal("0.5") if norm_kind == "reduce" else _dec(ev.get("size_fraction") or 1)
             notional = _estimate_notional_usdt(
                 entry_price=entry_px, sl_price=sl_px, equity_usdt=eq_dec, risk_ratio=rr_dec, scale=scale,
             )
         if notional <= _ZERO:
             continue
 
-        hold_hours = float(ev.get("hold_horizon_hours") or 72.0)
+        hold_hours = float(ev.get("hold_horizon_hours") or 24.0)
         expires_at = int(now_ms) + max(3_600_000, int(hold_hours * 3_600_000))
         open_tracks.append({
             "track_id": uuid4().hex[:12],
-            "kind": kind,
+            "kind": norm_kind,
             "inst_id": inst_id,
             "base": base,
             "side": side,
-            "playbook": str(ev.get("playbook") or "unspecified"),
             "opened_ts_ms": int(now_ms),
             "expires_at_ms": expires_at,
             "entry_price": format(entry_px, "f"),
@@ -195,7 +193,7 @@ def step_counterfactual_ledger(
         sl_px = _dec(track.get("sl_price"))
         tp_px = _dec(track.get("tp_price"))
         side = str(track.get("side") or "long")
-        expires_at = int(track.get("expires_at_ms") or (int(track.get("opened_ts_ms") or 0) + _DEFAULT_MAX_HOLD_MS))
+        expires_at = int(track.get("expires_at_ms") or (opened + _DEFAULT_MAX_HOLD_MS))
 
         exit_px: Decimal | None = None
         exit_reason = ""
@@ -206,7 +204,6 @@ def step_counterfactual_ledger(
             hit_sl = sl_px > _ZERO and high >= sl_px
             hit_tp = tp_px > _ZERO and low <= tp_px
 
-        # Conservative SL-first resolution when both hit inside the same tick window
         if hit_sl:
             exit_px = sl_px
             exit_reason = "COUNTERFACTUAL_SL"
@@ -225,24 +222,20 @@ def step_counterfactual_ledger(
         ret_frac = ((exit_px - entry_px) / entry_px) if side == "long" else ((entry_px - exit_px) / entry_px)
         fee_usdt = notional * (fee_bps / Decimal("10000"))
         cf_pnl = notional * ret_frac - fee_usdt
-        # Positive ai_impact means AI saved money (counterfactual lost); negative means AI missed profit
+        # Positive ai_impact means exiting/reducing/blocking avoided a loss; negative means missed profit
         ai_impact = -cf_pnl
 
-        kind = str(track.get("kind") or "veto")
+        kind = str(track.get("kind") or "early_exit")
         totals["settled_count"] = int(totals.get("settled_count") or 0) + 1
         totals["gross_ai_impact_usdt"] = _q2(_dec(totals.get("gross_ai_impact_usdt")) + ai_impact)
 
-        if kind == "veto":
-            if cf_pnl < _ZERO:
-                totals["veto_tp_count"] = int(totals.get("veto_tp_count") or 0) + 1
-                totals["veto_tp_usdt"] = _q2(_dec(totals.get("veto_tp_usdt")) + (-cf_pnl))
-            elif cf_pnl > _ZERO:
-                totals["veto_fp_count"] = int(totals.get("veto_fp_count") or 0) + 1
-                totals["veto_fp_usdt"] = _q2(_dec(totals.get("veto_fp_usdt")) + cf_pnl)
-        elif kind == "reduce_half":
+        if kind in {"reduce", "reduce_half"}:
             totals["reduce_count"] = int(totals.get("reduce_count") or 0) + 1
             totals["reduce_net_impact_usdt"] = _q2(_dec(totals.get("reduce_net_impact_usdt")) + ai_impact)
-        elif kind == "early_exit":
+        elif kind in {"capital_guard_blocked", "veto"}:
+            totals["capital_guard_blocked_count"] = int(totals.get("capital_guard_blocked_count") or 0) + 1
+            totals["capital_guard_net_impact_usdt"] = _q2(_dec(totals.get("capital_guard_net_impact_usdt")) + ai_impact)
+        else:
             totals["early_exit_count"] = int(totals.get("early_exit_count") or 0) + 1
             totals["early_exit_net_impact_usdt"] = _q2(_dec(totals.get("early_exit_net_impact_usdt")) + ai_impact)
 
@@ -264,18 +257,13 @@ def summarize_forward_counterfactual_ledger(
     ledger: Any,
     token_usage: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a zero-leakage forward AI attribution report from the shadow counterfactual ledger."""
+    """Build a zero-leakage forward Pure-AI attribution report from the counterfactual ledger."""
     state = ensure_counterfactual_ledger(ledger)
     totals = state["totals"]
     usage = token_usage if isinstance(token_usage, Mapping) else {}
     llm_cost = _dec(usage.get("estimated_cost_usd_str") or usage.get("estimated_cost_usd") or "0")
     gross_impact = _dec(totals.get("gross_ai_impact_usdt"))
     net_ai_value = gross_impact - llm_cost
-
-    tp_cnt = int(totals.get("veto_tp_count") or 0)
-    fp_cnt = int(totals.get("veto_fp_count") or 0)
-    veto_settled = tp_cnt + fp_cnt
-    veto_precision = round((tp_cnt / veto_settled) * 100.0, 2) if veto_settled > 0 else None
     settled_cnt = int(totals.get("settled_count") or 0)
     negative_warning = bool(settled_cnt >= 5 and net_ai_value < _ZERO)
 
@@ -283,15 +271,12 @@ def summarize_forward_counterfactual_ledger(
         "evidence_type": "forward_shadow_zero_leakage",
         "open_tracks_count": len(state["open_tracks"]),
         "settled_tracks_count": settled_cnt,
-        "veto_tp_avoided_loss_count": tp_cnt,
-        "veto_tp_avoided_loss_usdt": str(totals.get("veto_tp_usdt") or "0.00"),
-        "veto_fp_missed_profit_count": fp_cnt,
-        "veto_fp_missed_profit_usdt": str(totals.get("veto_fp_usdt") or "0.00"),
-        "veto_precision_pct": veto_precision,
-        "reduce_count": int(totals.get("reduce_count") or 0),
-        "reduce_net_impact_usdt": str(totals.get("reduce_net_impact_usdt") or "0.00"),
         "early_exit_count": int(totals.get("early_exit_count") or 0),
         "early_exit_net_impact_usdt": str(totals.get("early_exit_net_impact_usdt") or "0.00"),
+        "reduce_count": int(totals.get("reduce_count") or 0),
+        "reduce_net_impact_usdt": str(totals.get("reduce_net_impact_usdt") or "0.00"),
+        "capital_guard_blocked_count": int(totals.get("capital_guard_blocked_count") or 0),
+        "capital_guard_net_impact_usdt": str(totals.get("capital_guard_net_impact_usdt") or "0.00"),
         "gross_ai_impact_usdt": _q2(gross_impact),
         "actual_llm_cost_usd": _q6(llm_cost),
         "net_ai_value_usdt": _q2(net_ai_value),
@@ -299,9 +284,9 @@ def summarize_forward_counterfactual_ledger(
         "budget_halted_count": int(totals.get("budget_halted_count") or 0),
         "negative_ai_warning": negative_warning,
         "recommendation": (
-            "前向实测 AI 净贡献为负，建议核查归因明细并考虑切换为确定性模式或更换模型"
+            "前向实测 AI 主动平仓/减仓净贡献为负，建议复核提示词、模型选择与入场条件"
             if negative_warning
-            else ("样本仍在积累中（已结算不足 5 笔）" if settled_cnt < 5 else "前向实测 AI 净贡献为正")
+            else ("样本仍在积累中（已结算不足 5 笔）" if settled_cnt < 5 else "前向实测 AI 主动管理净贡献为正")
         ),
         "recent_settled": list(state["settled_tracks"][-20:]),
     }

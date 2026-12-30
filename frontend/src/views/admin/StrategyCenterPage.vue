@@ -6,6 +6,7 @@ import BaseTabs from '../../components/base/BaseTabs.vue';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 import BaseSwitch from '../../components/base/BaseSwitch.vue';
 import PageHeader from '../../components/admin/PageHeader.vue';
+import { useAdminContext } from '../../composables/useAdminContext';
 import { useApi } from '../../composables/useApi';
 import { useI18n } from '../../composables/useI18n';
 import { useToast } from '../../composables/useToast';
@@ -27,17 +28,38 @@ const StrategyPlazaTab = defineAsyncComponent(() => import('./strategy/StrategyP
 const StrategyPackageImportModal = defineAsyncComponent(() => import('./strategy/StrategyPackageImportModal.vue'));
 const StrategyHubCatalogDrawer = defineAsyncComponent(() => import('./strategy/StrategyHubCatalogDrawer.vue'));
 
-type StrategyTab = 'workbench' | 'factors' | 'plaza' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
-const VALID_TABS: StrategyTab[] = ['workbench', 'factors', 'plaza', 'risk', 'council', 'prompt', 'evolution', 'schedule'];
+type PrimaryView = 'overview' | 'suites' | 'research' | 'publish' | 'settings';
+type SettingsSubTab = 'risk' | 'prompt' | 'council' | 'evolution' | 'schedule' | 'factors';
+
+const VALID_VIEWS: PrimaryView[] = ['overview', 'suites', 'research', 'publish', 'settings'];
+const VALID_SUBTABS: SettingsSubTab[] = ['risk', 'prompt', 'council', 'evolution', 'schedule', 'factors'];
+
+const LEGACY_TAB_MAP: Record<string, { view: PrimaryView; sub?: SettingsSubTab }> = {
+  workbench: { view: 'overview' },
+  overview: { view: 'overview' },
+  plaza: { view: 'suites' },
+  suites: { view: 'suites' },
+  research: { view: 'research' },
+  publish: { view: 'publish' },
+  settings: { view: 'settings', sub: 'risk' },
+  risk: { view: 'settings', sub: 'risk' },
+  prompt: { view: 'settings', sub: 'prompt' },
+  council: { view: 'settings', sub: 'council' },
+  evolution: { view: 'settings', sub: 'evolution' },
+  schedule: { view: 'settings', sub: 'schedule' },
+  factors: { view: 'settings', sub: 'factors' },
+};
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const { syncFromControlPlane } = useAdminContext();
 const { api } = useApi();
 const { t } = useI18n();
 const toast = useToast();
 
-const activeTab = ref<StrategyTab>('workbench');
+const activeView = ref<PrimaryView>('overview');
+const activeSettingsSub = ref<SettingsSubTab>('risk');
 const state = ref<Record<string, any> | null>(null);
 const loading = ref(true);
 const togglingPause = ref(false);
@@ -52,6 +74,7 @@ watch(catalogDrawerOpen, (open) => { if (open) catalogDrawerMounted.value = true
 const hubRefreshTick = ref(0);
 const importedVersion = ref('');
 const pendingDraftRules = ref<StrategyRules | null>(null);
+
 const communityHubHref = computed(() =>
   editionState.strict_promo_mode ? '' : String(editionState.community_url || '').trim(),
 );
@@ -67,37 +90,41 @@ const askActiveAgentTo = computed(() => {
   };
 });
 
-const tabItems = computed<{ key: StrategyTab; label: string }[]>(() => [
-  { key: 'workbench', label: t('admin.strategy.workbenchTitle') },
-  { key: 'factors', label: t('admin.strategy.tabFactors') },
-  { key: 'plaza', label: t('admin.strategy.tabPlaza') },
-  { key: 'risk', label: t('admin.strategy.tabRisk') },
-  { key: 'council', label: t('admin.strategy.tabCouncil') },
-  { key: 'prompt', label: t('admin.strategy.tabPrompt') },
-  { key: 'evolution', label: t('admin.strategy.tabEvolution') },
-  { key: 'schedule', label: t('admin.strategy.tabSchedule') },
+const primaryTabs = computed<{ key: PrimaryView; label: string }[]>(() => [
+  { key: 'overview', label: t('admin.strategy.viewOverview') },
+  { key: 'suites', label: t('admin.strategy.viewSuites') },
+  { key: 'research', label: t('admin.strategy.viewResearch') },
+  { key: 'publish', label: t('admin.strategy.viewPublish') },
+  { key: 'settings', label: t('admin.strategy.viewSettings') },
 ]);
 
-const STRATEGY_TAB_PATHS: Record<StrategyTab, string> = {
-  workbench: '/admin/strategy',
-  factors: '/admin/strategy/factors',
-  plaza: '/admin/strategy/plaza',
+const settingsSubTabs = computed<{ key: SettingsSubTab; label: string }[]>(() => [
+  { key: 'risk', label: t('admin.strategy.tabRisk') },
+  { key: 'prompt', label: t('admin.strategy.tabPrompt') },
+  { key: 'council', label: t('admin.strategy.tabCouncil') },
+  { key: 'evolution', label: t('admin.strategy.tabEvolution') },
+  { key: 'schedule', label: t('admin.strategy.tabSchedule') },
+  { key: 'factors', label: t('admin.strategy.tabFactors') },
+]);
+
+const VIEW_PATHS: Record<PrimaryView, string> = {
+  overview: '/admin/strategy',
+  suites: '/admin/strategy/suites',
+  research: '/admin/strategy/research',
+  publish: '/admin/strategy/publish',
+  settings: '/admin/strategy/risk',
+};
+
+const SETTINGS_PATHS: Record<SettingsSubTab, string> = {
   risk: '/admin/strategy/risk',
-  council: '/admin/strategy/council',
   prompt: '/admin/strategy/prompt',
+  council: '/admin/strategy/council',
   evolution: '/admin/strategy/evolution',
   schedule: '/admin/strategy/schedule',
+  factors: '/admin/strategy/factors',
 };
 
 const isPaused = computed(() => Boolean(state.value?.trading_paused));
-
-function resolveStrategyTab(): StrategyTab {
-  const fromMeta = String(route.meta?.tab || '').toLowerCase() as StrategyTab;
-  if (VALID_TABS.includes(fromMeta)) return fromMeta;
-  const fromQuery = String(route.query.tab || '').toLowerCase() as StrategyTab;
-  if (VALID_TABS.includes(fromQuery)) return fromQuery;
-  return 'workbench';
-}
 
 function stripTabQuery() {
   const query = { ...route.query };
@@ -106,24 +133,42 @@ function stripTabQuery() {
 }
 
 watch(
-  [() => route.meta?.tab, () => route.query.tab],
+  [() => route.meta?.tab, () => route.meta?.subTab, () => route.query.tab],
   () => {
-    const q = String(route.query.tab || '').toLowerCase() as StrategyTab;
-    if (q && VALID_TABS.includes(q)) {
-      activeTab.value = q;
-      const targetPath = STRATEGY_TAB_PATHS[q];
-      void router.replace({ path: targetPath, query: stripTabQuery() });
+    const rawQuery = String(route.query.tab || '').toLowerCase();
+    if (rawQuery && LEGACY_TAB_MAP[rawQuery]) {
+      const mapped = LEGACY_TAB_MAP[rawQuery];
+      activeView.value = mapped.view;
+      if (mapped.sub) activeSettingsSub.value = mapped.sub;
+      const target = mapped.view === 'settings' && mapped.sub
+        ? SETTINGS_PATHS[mapped.sub]
+        : VIEW_PATHS[mapped.view];
+      void router.replace({ path: target, query: stripTabQuery() });
       return;
     }
-    activeTab.value = resolveStrategyTab();
+    const metaTab = String(route.meta?.tab || 'overview').toLowerCase();
+    const mapped = LEGACY_TAB_MAP[metaTab] || { view: 'overview' as PrimaryView };
+    activeView.value = VALID_VIEWS.includes(mapped.view) ? mapped.view : 'overview';
+    const metaSub = String(route.meta?.subTab || mapped.sub || '').toLowerCase() as SettingsSubTab;
+    if (VALID_SUBTABS.includes(metaSub)) {
+      activeSettingsSub.value = metaSub;
+    }
   },
   { immediate: true },
 );
 
-watch(activeTab, (next) => {
-  const targetPath = STRATEGY_TAB_PATHS[next];
-  if (route.path !== targetPath || route.query.tab !== undefined) {
-    void router.replace({ path: targetPath, query: stripTabQuery() });
+watch(activeView, (next) => {
+  const target = next === 'settings' ? SETTINGS_PATHS[activeSettingsSub.value] : VIEW_PATHS[next];
+  if (route.path !== target || route.query.tab !== undefined) {
+    void router.replace({ path: target, query: stripTabQuery() });
+  }
+});
+
+watch(activeSettingsSub, (next) => {
+  if (activeView.value !== 'settings') return;
+  const target = SETTINGS_PATHS[next];
+  if (route.path !== target) {
+    void router.replace({ path: target, query: stripTabQuery() });
   }
 });
 
@@ -131,6 +176,7 @@ async function loadState() {
   loading.value = true;
   try {
     state.value = await api('/api/v1/admin/control-plane/state');
+    syncFromControlPlane(state.value);
   } catch (e: any) {
     toast.err(t('admin.strategy.loadFailed', undefined, { msg: e.message || 'error' }));
   } finally {
@@ -148,6 +194,7 @@ async function toggleGlobalPause(paused: boolean) {
     });
     if (state.value) {
       state.value = { ...state.value, trading_paused: paused };
+      syncFromControlPlane(state.value);
     }
     window.dispatchEvent(new CustomEvent('astra:control-plane-changed', { detail: { trading_paused: paused } }));
     toast.ok(t('admin.strategy.savedToast'));
@@ -172,7 +219,7 @@ function openImportWithJson(jsonText: string) {
 
 function handleApplyFactorRulesToWorkbench(rules: StrategyRules) {
   pendingDraftRules.value = rules;
-  activeTab.value = 'workbench';
+  activeView.value = 'research';
 }
 
 watch(
@@ -191,8 +238,11 @@ watch(
 
 async function onPackageImported(result: { kind: string; imported_id: string }) {
   importedVersion.value = result.kind === 'strategy' ? result.imported_id : '';
-  if (importedVersion.value) activeTab.value = 'workbench';
-  else if (result.kind === 'factor' || result.kind === 'factor_set') activeTab.value = 'factors';
+  if (importedVersion.value) activeView.value = 'publish';
+  else if (result.kind === 'factor' || result.kind === 'factor_set') {
+    activeView.value = 'settings';
+    activeSettingsSub.value = 'factors';
+  }
   importInitialUrl.value = '';
   importInitialJson.value = '';
   hubRefreshTick.value += 1;
@@ -247,109 +297,99 @@ onMounted(loadState);
     <BaseLoadingAnnounce :loading="loading" />
 
     <div class="wb-tabs-wrap">
-      <BaseTabs v-model="activeTab" baseId="st" :label="t('admin.strategy.title')" :items="tabItems" />
+      <BaseTabs v-model="activeView" baseId="st" :label="t('admin.strategy.title')" :items="primaryTabs" />
     </div>
 
-    <!-- KPI Strip -->
-    <section v-if="state && activeTab === 'workbench'" class="card st-kpi-strip">
-      <div class="st-kpi-cell">
-        <span class="st-kpi-label">{{ t('admin.strategy.kpiEngineState') }}</span>
-        <strong class="st-kpi-value" :class="isPaused ? 'is-warn' : 'is-up'">
-          {{ isPaused ? t('admin.strategy.kpiEnginePaused') : t('admin.strategy.kpiEngineRunning') }}
-        </strong>
-      </div>
-      <div class="st-kpi-cell">
-        <span class="st-kpi-label">{{ t('admin.strategy.kpiOrderMode') }}</span>
-        <strong class="st-kpi-value mono">{{ state.risk?.order_mode || 'limit' }}</strong>
-      </div>
-      <div class="st-kpi-cell">
-        <span class="st-kpi-label">{{ t('admin.strategy.kpiCouncil') }}</span>
-        <strong class="st-kpi-value">
-          {{ state.council?.enabled !== false ? t('admin.strategy.enabledBadge') : t('admin.strategy.disabledBadge') }}
-        </strong>
-      </div>
-      <div class="st-kpi-cell">
-        <span class="st-kpi-label">{{ t('admin.strategy.kpiEvolution') }}</span>
-        <strong class="st-kpi-value">
-          {{ state.evolution?.enabled !== false ? t('admin.strategy.enabledBadge') : t('admin.strategy.disabledBadge') }}
-        </strong>
-      </div>
-    </section>
-
-    <section v-if="state && activeTab === 'workbench'" class="card st-active-banner" :aria-label="t('admin.strategy.activeBannerTitle')">
-      <div class="st-banner-info">
-        <span class="st-kpi-label">{{ t('admin.strategy.activeBannerTitle') }}</span>
-        <div class="st-banner-title-row">
-          <strong class="st-kpi-value">
-            {{ swActiveStrategy?.name || t('admin.strategy.activeBannerDefault') }}
-          </strong>
-          <span v-if="swState.active_version" class="badge mono">{{ String(swState.active_version).slice(0, 8) }}</span>
-          <span v-if="swActiveStrategy?.mode" class="badge badge-accent mono">
-            {{ t(`admin.strategy.workbenchMode.${swActiveStrategy.mode}`) }}
-          </span>
-          <span v-if="swState.account_scope" class="badge mono">
-            {{ t('admin.strategy.activeBannerAccount', undefined, { scope: swState.account_scope }) }}
-          </span>
-          <span v-if="swState.shadow_status === 'active'" class="badge badge-up mono">
-            {{ t('admin.strategy.activeBannerShadowActive', undefined, { id: String(swState.shadow_candidate_version_id || '').slice(0, 8) }) }}
-          </span>
-          <span v-if="swOverridesCount > 0" class="badge badge-warn mono">
-            {{ t('admin.strategy.activeBannerOverridesCount', undefined, { count: swOverridesCount }) }}
-          </span>
-        </div>
-      </div>
-      <div class="st-banner-actions">
-        <RouterLink :to="askActiveAgentTo" class="btn btn-ghost btn-sm">
-          {{ t('admin.strategy.activeBannerAskAgent') }}
-        </RouterLink>
-      </div>
-    </section>
-
-    <SharedSignalHubCard
-      v-if="state"
-      :sharedSignal="state.shared_signal"
-      :guardrails="state.execution_guardrails"
-      :isSuperadmin="auth.isSuperadmin"
-      @refresh="loadState"
-    />
-
-    <div id="st-panel-workbench" role="tabpanel" aria-labelledby="st-tab-workbench" tabindex="0"
-      v-show="activeTab === 'workbench'">
-      <ReportPanel v-if="activeTab === 'workbench'" mode="strategy" />
-      <StrategyWorkbenchTab
-        v-if="activeTab === 'workbench'"
-        :key="hubRefreshTick"
-        :imported-version="importedVersion"
-        :applied-rules="pendingDraftRules"
-        @import-reviewed="importedVersion = ''"
-        @rules-consumed="pendingDraftRules = null"
-        :isSuperadmin="auth.isSuperadmin"
-        @changed="loadState"
-      />
-    </div>
+    <!-- 1. Overview -->
     <div
-      id="st-panel-factors"
+      id="st-panel-overview"
       role="tabpanel"
-      aria-labelledby="st-tab-factors"
+      aria-labelledby="st-tab-overview"
       tabindex="0"
-      v-show="activeTab === 'factors'"
+      v-show="activeView === 'overview'"
+      class="st-view-stack"
     >
-      <StrategyFactorsTab
-        v-if="activeTab === 'factors'"
-        :key="hubRefreshTick"
+      <section v-if="state" class="card st-kpi-strip">
+        <div class="st-kpi-cell">
+          <span class="st-kpi-label">{{ t('admin.strategy.kpiEngineState') }}</span>
+          <strong class="st-kpi-value" :class="isPaused ? 'is-warn' : 'is-up'">
+            {{ isPaused ? t('admin.strategy.kpiEnginePaused') : t('admin.strategy.kpiEngineRunning') }}
+          </strong>
+        </div>
+        <div class="st-kpi-cell">
+          <span class="st-kpi-label">{{ t('admin.strategy.kpiOrderMode') }}</span>
+          <strong class="st-kpi-value mono">{{ state.risk?.order_mode || 'limit' }}</strong>
+        </div>
+        <div class="st-kpi-cell">
+          <span class="st-kpi-label">{{ t('admin.strategy.kpiCouncil') }}</span>
+          <strong class="st-kpi-value">
+            {{ state.council?.enabled !== false ? t('admin.strategy.enabledBadge') : t('admin.strategy.disabledBadge') }}
+          </strong>
+        </div>
+        <div class="st-kpi-cell">
+          <span class="st-kpi-label">{{ t('admin.strategy.kpiEvolution') }}</span>
+          <strong class="st-kpi-value">
+            {{ state.evolution?.enabled !== false ? t('admin.strategy.enabledBadge') : t('admin.strategy.disabledBadge') }}
+          </strong>
+        </div>
+      </section>
+
+      <section v-if="state" class="card st-active-banner" :aria-label="t('admin.strategy.activeBannerTitle')">
+        <div class="st-banner-info">
+          <span class="st-kpi-label">{{ t('admin.strategy.activeBannerTitle') }}</span>
+          <div class="st-banner-title-row">
+            <strong class="st-kpi-value">
+              {{ swActiveStrategy?.name || t('admin.strategy.activeBannerDefault') }}
+            </strong>
+            <span v-if="swState.active_version" class="badge mono">{{ String(swState.active_version).slice(0, 8) }}</span>
+            <span class="badge badge-accent mono">
+              {{ t('admin.strategy.workbenchMode.llm_portfolio_v2') }}
+            </span>
+            <span v-if="swState.account_scope" class="badge mono">
+              {{ t('admin.strategy.activeBannerAccount', undefined, { scope: swState.account_scope }) }}
+            </span>
+            <span v-if="swState.shadow_status === 'active'" class="badge badge-up mono">
+              {{ t('admin.strategy.activeBannerShadowActive', undefined, { id: String(swState.shadow_candidate_version_id || '').slice(0, 8) }) }}
+            </span>
+            <span v-if="swOverridesCount > 0" class="badge badge-warn mono">
+              {{ t('admin.strategy.activeBannerOverridesCount', undefined, { count: swOverridesCount }) }}
+            </span>
+          </div>
+        </div>
+        <div class="st-banner-actions">
+          <button type="button" class="btn btn-primary btn-sm" @click="activeView = 'research'">
+            {{ t('admin.strategy.viewResearch') }}
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" @click="activeView = 'publish'">
+            {{ t('admin.strategy.viewPublish') }}
+          </button>
+          <RouterLink :to="askActiveAgentTo" class="btn btn-ghost btn-sm">
+            {{ t('admin.strategy.activeBannerAskAgent') }}
+          </RouterLink>
+        </div>
+      </section>
+
+      <SharedSignalHubCard
+        v-if="state"
+        :sharedSignal="state.shared_signal"
+        :guardrails="state.execution_guardrails"
         :isSuperadmin="auth.isSuperadmin"
-        @apply-rules="handleApplyFactorRulesToWorkbench"
+        @refresh="loadState"
       />
+
+      <ReportPanel v-if="activeView === 'overview'" mode="strategy" />
     </div>
+
+    <!-- 2. Suite Hub -->
     <div
-      id="st-panel-plaza"
+      id="st-panel-suites"
       role="tabpanel"
-      aria-labelledby="st-tab-plaza"
+      aria-labelledby="st-tab-suites"
       tabindex="0"
-      v-show="activeTab === 'plaza'"
+      v-show="activeView === 'suites'"
     >
       <StrategyPlazaTab
-        v-if="activeTab === 'plaza'"
+        v-if="activeView === 'suites'"
         :key="hubRefreshTick"
         :state="state"
         :isSuperadmin="auth.isSuperadmin"
@@ -358,50 +398,78 @@ onMounted(loadState);
         @open-import-modal="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true"
       />
     </div>
+
+    <!-- 3. Research & Replay Workbench & 4. Publish & History -->
     <div
-      id="st-panel-risk"
+      v-if="activeView === 'research' || activeView === 'publish'"
+      :id="`st-panel-${activeView}`"
       role="tabpanel"
-      aria-labelledby="st-tab-risk"
+      :aria-labelledby="`st-tab-${activeView}`"
       tabindex="0"
-      v-show="activeTab === 'risk'"
     >
-      <StrategyRiskTab v-if="activeTab === 'risk'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
+      <StrategyWorkbenchTab
+        :key="`${hubRefreshTick}-${activeView}`"
+        :section-mode="activeView"
+        :imported-version="importedVersion"
+        :applied-rules="pendingDraftRules"
+        :isSuperadmin="auth.isSuperadmin"
+        @import-reviewed="importedVersion = ''"
+        @rules-consumed="pendingDraftRules = null"
+        @changed="loadState"
+      />
     </div>
+
+    <!-- 5. Advanced Settings -->
     <div
-      id="st-panel-council"
+      id="st-panel-settings"
       role="tabpanel"
-      aria-labelledby="st-tab-council"
+      aria-labelledby="st-tab-settings"
       tabindex="0"
-      v-show="activeTab === 'council'"
+      v-show="activeView === 'settings'"
+      class="st-view-stack"
     >
-      <StrategyCouncilTab v-if="activeTab === 'council'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
-    </div>
-    <div
-      id="st-panel-prompt"
-      role="tabpanel"
-      aria-labelledby="st-tab-prompt"
-      tabindex="0"
-      v-show="activeTab === 'prompt'"
-    >
-      <StrategyPromptTab v-if="activeTab === 'prompt'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
-    </div>
-    <div
-      id="st-panel-evolution"
-      role="tabpanel"
-      aria-labelledby="st-tab-evolution"
-      tabindex="0"
-      v-show="activeTab === 'evolution'"
-    >
-      <StrategyEvolutionTab v-if="activeTab === 'evolution'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
-    </div>
-    <div
-      id="st-panel-schedule"
-      role="tabpanel"
-      aria-labelledby="st-tab-schedule"
-      tabindex="0"
-      v-show="activeTab === 'schedule'"
-    >
-      <StrategyScheduleTab v-if="activeTab === 'schedule'" :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
+      <BaseTabs
+        v-model="activeSettingsSub"
+        baseId="st-sub"
+        :label="t('admin.strategy.viewSettings')"
+        :items="settingsSubTabs"
+      />
+      <StrategyRiskTab
+        v-if="activeView === 'settings' && activeSettingsSub === 'risk'"
+        :state="state"
+        :isSuperadmin="auth.isSuperadmin"
+        @refresh="loadState"
+      />
+      <StrategyPromptTab
+        v-if="activeView === 'settings' && activeSettingsSub === 'prompt'"
+        :state="state"
+        :isSuperadmin="auth.isSuperadmin"
+        @refresh="loadState"
+      />
+      <StrategyCouncilTab
+        v-if="activeView === 'settings' && activeSettingsSub === 'council'"
+        :state="state"
+        :isSuperadmin="auth.isSuperadmin"
+        @refresh="loadState"
+      />
+      <StrategyEvolutionTab
+        v-if="activeView === 'settings' && activeSettingsSub === 'evolution'"
+        :state="state"
+        :isSuperadmin="auth.isSuperadmin"
+        @refresh="loadState"
+      />
+      <StrategyScheduleTab
+        v-if="activeView === 'settings' && activeSettingsSub === 'schedule'"
+        :state="state"
+        :isSuperadmin="auth.isSuperadmin"
+        @refresh="loadState"
+      />
+      <StrategyFactorsTab
+        v-if="activeView === 'settings' && activeSettingsSub === 'factors'"
+        :key="hubRefreshTick"
+        :isSuperadmin="auth.isSuperadmin"
+        @apply-rules="handleApplyFactorRulesToWorkbench"
+      />
     </div>
 
     <StrategyPackageImportModal
@@ -424,7 +492,8 @@ onMounted(loadState);
 </template>
 
 <style scoped>
-.st-page {
+.st-page,
+.st-view-stack {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-4);

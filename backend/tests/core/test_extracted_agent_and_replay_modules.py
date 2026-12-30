@@ -17,7 +17,7 @@ from astra_backend.agent import (
     store_schema,
 )
 from astra_backend.agent.store import AgentStore
-from astra_backend.replay import legacy_allocation
+from astra_backend.replay import planner as replay_planner
 from astra_backend.replay.loader import BAR_MS
 
 
@@ -280,7 +280,7 @@ def test_proposal_rollback_guards_and_execution(tmp_path):
         proposal_rollback.rollback_proposal(store, applied["id"], actor="admin")
 
 
-def test_legacy_allocation_builds_packages_and_allocates_orders():
+def test_planner_builds_bar_packages():
     start_day = datetime(2026, 3, 1, 0, 0, tzinfo=timezone.utc).date()
     start_ms = int(datetime(2026, 3, 1, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
 
@@ -303,13 +303,10 @@ def test_legacy_allocation_builds_packages_and_allocates_orders():
         def fetch_funding_rate(self, _symbol: str) -> float:
             return 0.0001
 
-        def list_protective_orders(self) -> list[dict]:
-            return []
-
     adapter = _StubAdapter()
     as_of = start_ms + 12 * BAR_MS
-    with patch("astra_backend.replay.legacy_allocation.replay_attr", return_value=lambda *_a, **_kw: {"atr_4h": 2.0, "close_4h": 101.7}):
-        pkgs = legacy_allocation.build_bar_packages(
+    with patch("astra_backend.replay.planner.replay_attr", return_value=lambda *_a, **_kw: {"atr_4h": 2.0, "close_4h": 101.7}):
+        pkgs = replay_planner.build_bar_packages(
             adapter=adapter,
             timestamp=as_of,
             as_of=as_of,
@@ -317,64 +314,8 @@ def test_legacy_allocation_builds_packages_and_allocates_orders():
             minutes=minutes,
             four_hours=four_hours,
             oi_data={"BTC-USDT-SWAP": [{"ts_ms": as_of - BAR_MS, "oi_usd": 5_000_000.0}, {"ts_ms": as_of + BAR_MS, "oi_usd": 9_999_999.0}]},
-            is_v2=False,
-            is_v3=False,
         )
     assert len(pkgs) == 1
     assert pkgs[0]["instId"] == "BTC-USDT-SWAP"
     assert pkgs[0]["smart_money"] == {"oi_usd": 5_000_000.0}
     assert pkgs[0]["fundingRate"] == pytest.approx(0.0001)
-
-    decisions: Counter[str] = Counter()
-    owned: dict[str, dict] = {}
-    decision_trace: list[dict] = []
-    risk = {
-        "min_rr": 2.0,
-        "max_rr": 10.0,
-        "max_positions": 3,
-        "max_direction": 2,
-        "max_portfolio_open_r": 4.0,
-        "max_initial_entry_r": 1.0,
-        "margin_ratio": 0.5,
-        "leverage": 5.0,
-        "risk_usdt": 200.0,
-    }
-    price = pkgs[0]["price"]
-    orders = legacy_allocation.allocate_legacy_bar_orders(
-        mode="llm",
-        version={},
-        packages=pkgs,
-        adapter=adapter,
-        live={},
-        owned=owned,
-        minutes=minutes,
-        row_idx=12,
-        as_of=as_of,
-        entry_policy="original",
-        prompt="sys",
-        risk=risk,
-        eff_risk_ratio=0.01,
-        specs={"BTC": {"ctVal": 1.0, "lotSz": 1.0, "minSz": 1.0}},
-        decisions=decisions,
-        trace_row={"ts": as_of, "actions": {}},
-        decide=lambda _sys, _usr: {
-            "decisions": {
-                "BTC-USDT-SWAP": {
-                    "action": "BUY_LONG",
-                    "entry_price": price,
-                    "stop_loss_price": price - 2.0,
-                    "take_profit_price": price + 6.0,
-                    "confidence": 82,
-                    "trail_atr_mult": 3.0,
-                }
-            }
-        },
-        decision_trace=decision_trace,
-    )
-    assert len(orders) == 1
-    assert orders[0]["symbol"] == "BTC-USDT-SWAP"
-    assert orders[0]["pos_side"] == "long"
-    assert orders[0]["contracts"] > 0
-    assert "BTC" in owned
-    assert decisions["BUY_LONG"] == 1
-    assert len(decision_trace) == 1

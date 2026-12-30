@@ -27,7 +27,11 @@ def _isolate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, acct: str = "okx:d
 
 def test_async_lab_job_lifecycle_account_isolation_and_review_binding(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _isolate(monkeypatch, tmp_path, "okx:demo:acct1")
-    ver = save_version(freeze_draft(OnlineStrategyDraft(name="V3 Async Candidate", mode="candidate_portfolio_v3", veto_mode="deterministic")))
+    from astra_backend import llm_manager
+    monkeypatch.setattr(llm_manager, "get_active_llm_runtime", lambda: {
+        "model": "mock-ai", "api_key": "k", "provider_id": "p", "base_url": "https://x.invalid", "api_format": "openai_chat",
+    })
+    ver = save_version(freeze_draft(OnlineStrategyDraft(name="AI Async Candidate")))
 
     def _fake_lab(request, *, venue, risk, account_scope=None, pinned_version=None, progress_cb=None, **_kw):
         if callable(progress_cb):
@@ -36,7 +40,7 @@ def test_async_lab_job_lifecycle_account_isolation_and_review_binding(monkeypatc
             "account_scope": account_scope,
             "venue": venue,
             "version_id": request.version_id,
-            "attribution_schema": 2,
+            "attribution_schema": 3,
             "attributions": {"ai_full": {
                 "inference_health": {"attempted_batches": 10, "inference_coverage_pct": 100},
                 "net_ai_value_usdt": "142.50",
@@ -52,8 +56,7 @@ def test_async_lab_job_lifecycle_account_isolation_and_review_binding(monkeypatc
         symbols=["BTC-USDT-SWAP"],
         start=date(2025, 1, 1),
         end=date(2025, 1, 2),
-        modes=["quant_baseline", "ai_full"],
-        run_placebo=False,
+        modes=["ai_full"],
     )
     started = lab_jobs.start_ai_lab_job(req, actor="admin")
     assert started["status"] in {"running", "completed"}

@@ -183,14 +183,13 @@ class ControlPlaneRouterTests(unittest.TestCase):
              patch("astra_backend.routers.control_plane.audit_record"), \
              patch("astra_backend.routers.control_plane.sync_pool_leverage_caps"), \
              patch("astra_backend.routers.control_plane._safe_auto_snapshot", return_value="pkg_hash_99") as snap_mock:
-            # Preview deadlock: SL ATR 2.5, TP Cap ATR 3.0 -> max R:R 1.2 < MIN_RISK_REWARD 2.5
+            # Preview AI-only consistency check: correlated risk cap above open risk budget -> warning
             r_prev = self.client.post(
                 "/api/v1/admin/control-plane/risk/preview",
                 json={
                     "values": {
-                        "ASTRA_STOP_LOSS_ATR_MULT": 2.5,
-                        "ASTRA_MAX_TAKE_PROFIT_ATR": 3.0,
-                        "ASTRA_MIN_RISK_REWARD": 2.5,
+                        "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 2.0,
+                        "ASTRA_MAX_CORRELATED_RISK_R": 3.0,
                         "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": 74,
                     }
                 },
@@ -200,8 +199,9 @@ class ControlPlaneRouterTests(unittest.TestCase):
             pdata = r_prev.json()
             self.assertTrue(pdata["valid"])
             self.assertEqual(pdata["macro_counter_entry_confidence"], 74.0)
-            self.assertEqual(pdata["risk_audit"]["status"], "critical")
-            self.assertIn("SL_TP_RR_DEADLOCK", [i["code"] for i in pdata["risk_audit"]["issues"]])
+            self.assertEqual(pdata["risk_audit"]["execution_model"], "ai_only")
+            self.assertEqual(pdata["risk_audit"]["status"], "warning")
+            self.assertIn("CORRELATED_RISK_EXCEEDS_OPEN_RISK", [i["code"] for i in pdata["risk_audit"]["issues"]])
 
             # High-risk save without confirmation -> 400
             r_reject = self.client.post(
@@ -250,10 +250,9 @@ class ControlPlaneRouterTests(unittest.TestCase):
             patch("astra_backend.routers.control_plane._control_plane_workbench_summary") as summary,
         ):
             for mode, default, enabled, expected in (
-                ("candidate_portfolio_v3", False, True, True),
-                ("candidate_portfolio_v3", True, False, False),
-                ("quant_pure", True, False, False),
                 ("llm_portfolio_v2", False, True, True),
+                ("llm_portfolio_v2", True, False, False),
+                ("llm_portfolio_v2", True, True, True),
             ):
                 self.council_state["enabled"] = default
                 summary.return_value = {"active_strategy": {"mode": mode, "council_enabled": enabled}}
@@ -272,7 +271,7 @@ class ControlPlaneRouterTests(unittest.TestCase):
             patch.object(cm, "COUNCIL_CONFIG_FILE", self.root / "council_config.json"),
             patch("astra_backend.llm_manager.load_llm_config", return_value={"models": [{"id": "reviewer"}]}),
         ):
-            for suite, chief in [("v3_veto_desk", "v3_veto_cio"), ("hedge_fund_desk", "cio"), (None, "custom")]:
+            for suite, chief in [("hedge_fund_desk", "cio"), (None, "custom")]:
                 if suite:
                     original = cm.apply_preset_suite(suite)
                 else:

@@ -87,20 +87,20 @@ test('workbenchLogic extracts equity series, parses risk overrides, and formats 
 
 test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-Link contracts', () => {
   const center = readFileSync(path.join(SRC, 'views/admin/StrategyCenterPage.vue'), 'utf8');
-  assert.match(center, /ref<StrategyTab>\('workbench'\)/);
+  assert.match(center, /ref<PrimaryView>\('overview'\)/);
   assert.match(center, /st-active-banner/);
   assert.match(center, /strategy_workbench/);
 
   const wbTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
-  assert.match(wbTab, /const draftMode = ref<[^>]+>\('llm_portfolio_v2'\)/);
   assert.doesNotMatch(wbTab, /v-model="counter4hPolicy"/);
-  assert.match(wbTab, /mode: draftMode\.value,\s*schema_version: draftMode\.value/);
-  assert.match(wbTab, /\/playbooks/);
-  assert.match(wbTab, /\/opportunity-funnel/);
+  assert.match(wbTab, /mode: 'llm_portfolio_v2',\s*schema_version: 'llm_portfolio_v2'/);
+  assert.doesNotMatch(wbTab, /\/playbooks/);
+  assert.doesNotMatch(wbTab, /\/opportunity-funnel/);
+  assert.doesNotMatch(wbTab, /\/golden-scenarios\//);
+  assert.doesNotMatch(wbTab, /\/parity-audit/);
   assert.match(wbTab, /\/rollback/);
   assert.match(wbTab, /\/risk-overrides/);
   assert.match(wbTab, /\/attribution/);
-  assert.match(wbTab, /\/golden-scenarios\//);
   assert.match(wbTab, /\/shadow\/start/);
   assert.match(wbTab, /\/shadow\/arms/);
   assert.match(wbTab, /\/what-if-exits/);
@@ -108,19 +108,23 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(wbTab, /WorkbenchReplayDrawer/);
   const evoTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyEvolutionTab.vue'), 'utf8');
   assert.match(evoTab, /\/api\/v1\/admin\/strategy-workbench\/causal-lessons/);
-  assert.equal(wbLogic.playbookStateBadgeClass('ACTIVE'), 'badge-up');
-  assert.equal(wbLogic.playbookStateBadgeClass('CANARY'), 'badge-accent');
-  assert.equal(wbLogic.playbookStateBadgeClass('SHADOW_ONLY'), 'badge-warn');
-  assert.equal(wbLogic.playbookStateBadgeClass('DEMOTED'), 'badge-down');
 
   const riskTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyRiskTab.vue'), 'utf8');
   assert.match(riskTab, /showAdvancedGroups/);
   assert.match(riskTab, /id="rk-advanced-groups"/);
+  assert.match(riskTab, /showAdvisoryParams/);
+  assert.match(riskTab, /id="rk-advisory-params"/);
+  assert.match(riskTab, /isAiOnlyMode/);
+
+  const cloneModal = readFileSync(path.join(SRC, 'views/admin/strategy/WorkbenchCloneModal.vue'), 'utf8');
+  assert.doesNotMatch(cloneModal, /candidate_portfolio_v3/);
+  assert.match(cloneModal, /cadenceOverride/);
+  assert.match(cloneModal, /handoffOverride/);
 
   const posPanel = readFileSync(path.join(SRC, 'components/dashboard/PositionsOrdersPanel.vue'), 'utf8');
   assert.match(posPanel, /entry_playbook/);
 
-  // 2.0 Task 04/05/06/07/09/10 & Wave 1-3 workbench contracts
+  // 2.0 workbench, attribution, handoff preview, and 8-stage diagnostics contracts
   assert.match(wbTab, /\/versions\/clone/);
   assert.match(wbTab, /\/effective-settings/);
   assert.match(wbTab, /\/runtime-diagnostics/);
@@ -136,6 +140,9 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(aiLab, /\/ai-attribution\/jobs/);
   assert.match(aiLab, /forward_ai_attribution/);
   assert.match(aiLab, /liveForwardAi/);
+  assert.match(aiLab, /includeCouncil/);
+  assert.match(aiLab, /repeatTrials/);
+  assert.doesNotMatch(aiLab, /runPlacebo/);
   const importModal = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyPackageImportModal.vue'), 'utf8');
   assert.match(importModal, /duplicate_match/);
   assert.match(importModal, /reuse_existing/);
@@ -148,6 +155,7 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   const revPanel = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyReviewPanel.vue'), 'utf8');
   assert.match(revPanel, /reviewVerdictBadgeClass/);
   assert.match(revPanel, /forward_ai_attribution/);
+  assert.match(revPanel, /handoff_preview/);
   assert.equal(wbLogic.reviewVerdictBadgeClass('ready_for_confirmation'), 'badge-up');
   assert.equal(wbLogic.reviewVerdictBadgeClass('reject'), 'badge-down');
   assert.equal(wbLogic.reviewVerdictBadgeClass('needs_evidence'), 'badge-warn');

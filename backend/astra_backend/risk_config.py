@@ -29,6 +29,7 @@ _logger = logging.getLogger(__name__)
 _LOADED_AT = time.time()
 
 from astra_backend.risk_config_schema import (  # noqa: E402,F401
+    ADVISORY_RISK_KEYS,
     GROUPS,
     HIGH_RISK_LIMITS,
     HIGH_RISK_PHRASE,
@@ -81,7 +82,13 @@ def schema() -> dict[str, Any]:
     params = [
         {**p, "high_risk_at": HIGH_RISK_LIMITS.get(str(p.get("key")))} for p in _PARAMS
     ]
-    return {"groups": GROUPS, "params": params, "high_risk_phrase": HIGH_RISK_PHRASE, "scope": "demo_and_live"}
+    return {
+        "groups": GROUPS,
+        "params": params,
+        "high_risk_phrase": HIGH_RISK_PHRASE,
+        "scope": "demo_and_live",
+        "execution_model": "ai_only",
+    }
 
 
 def current_values() -> dict[str, float | int]:
@@ -325,66 +332,64 @@ def audit_risk_consistency(values: Mapping[str, Any] | None = None, *, order_mod
     tp_cap_atr = _f("ASTRA_MAX_TAKE_PROFIT_ATR", DEFAULTS["ASTRA_MAX_TAKE_PROFIT_ATR"])
     min_rr = _f("ASTRA_MIN_RISK_REWARD", DEFAULTS["ASTRA_MIN_RISK_REWARD"])
     max_rr = _f("ASTRA_MAX_RISK_REWARD", DEFAULTS["ASTRA_MAX_RISK_REWARD"])
-    min_conf = _f("ASTRA_MIN_ENTRY_CONFIDENCE", DEFAULTS["ASTRA_MIN_ENTRY_CONFIDENCE"])
-    counter_conf = _f("ASTRA_COUNTER_4H_MIN_CONFIDENCE", DEFAULTS["ASTRA_COUNTER_4H_MIN_CONFIDENCE"])
-    scale_out_enabled = _i("ASTRA_SCALE_OUT_ENABLED", int(DEFAULTS["ASTRA_SCALE_OUT_ENABLED"]))
-    scale_out_trig = _f("ASTRA_SCALE_OUT_TRIGGER_ATR", DEFAULTS["ASTRA_SCALE_OUT_TRIGGER_ATR"])
+    min_lev = _f("ASTRA_MIN_LEVERAGE", DEFAULTS["ASTRA_MIN_LEVERAGE"])
+    max_lev = _f("ASTRA_MAX_LEVERAGE", DEFAULTS["ASTRA_MAX_LEVERAGE"])
+    total_pos = _i("ASTRA_MAX_CONCURRENT_POSITIONS", int(DEFAULTS["ASTRA_MAX_CONCURRENT_POSITIONS"]))
+    same_pos = _i("ASTRA_MAX_SAME_DIRECTION_POSITIONS", int(DEFAULTS["ASTRA_MAX_SAME_DIRECTION_POSITIONS"]))
+    open_r = _f("ASTRA_MAX_PORTFOLIO_OPEN_RISK_R", DEFAULTS["ASTRA_MAX_PORTFOLIO_OPEN_RISK_R"])
+    corr_r = _f("ASTRA_MAX_CORRELATED_RISK_R", DEFAULTS["ASTRA_MAX_CORRELATED_RISK_R"])
+    order_margin = _f("ASTRA_MAX_MARGIN_EQUITY_RATIO", DEFAULTS["ASTRA_MAX_MARGIN_EQUITY_RATIO"])
+    asset_margin = _f("ASTRA_SINGLE_ASSET_EQUITY_RATIO", DEFAULTS["ASTRA_SINGLE_ASSET_EQUITY_RATIO"])
     ttl_minutes = _i("ASTRA_LIMIT_ORDER_TTL_MINUTES", int(DEFAULTS["ASTRA_LIMIT_ORDER_TTL_MINUTES"]))
     drift_atr = _f("ASTRA_LIMIT_ORDER_DRIFT_ATR", DEFAULTS["ASTRA_LIMIT_ORDER_DRIFT_ATR"])
 
     theoretical_max_rr = round(tp_cap_atr / sl_atr, 4) if sl_atr > 0 else 0.0
     issues: list[dict[str, Any]] = []
 
-    if sl_atr > 0 and theoretical_max_rr + 1e-4 < min_rr:
+    if min_lev > max_lev:
         issues.append({
-            "code": "SL_TP_RR_DEADLOCK",
+            "code": "LEVERAGE_RANGE_INVERTED",
             "severity": "critical",
-            "title": "止盈 ATR 上限与最低盈亏比构成数学死锁",
-            "detail": (
-                f"当前止盈宽度上限 ({tp_cap_atr:g}x ATR) ÷ 止损距离 ({sl_atr:g}x ATR) = "
-                f"理论最大盈亏比 {theoretical_max_rr:.2f}:1，低于最低盈亏比底线 {min_rr:g}:1，导致所有新单在风控门禁被物理拦截。"
-            ),
-            "recommendation": f"将 ASTRA_MAX_TAKE_PROFIT_ATR 提高至 ≥ {round(sl_atr * max(min_rr + 0.3, min_rr), 2):g} 或下调 ASTRA_MIN_RISK_REWARD / ASTRA_STOP_LOSS_ATR_MULT。",
+            "title": "杠杆上下限倒置",
+            "detail": f"单笔杠杆下限 ({min_lev:g}x) 高于上限 ({max_lev:g}x)。",
+            "recommendation": "保持 ASTRA_MIN_LEVERAGE ≤ ASTRA_MAX_LEVERAGE。",
         })
-    elif sl_atr > 0 and theoretical_max_rr < min_rr + 0.15:
+
+    if total_pos > 0 and same_pos > total_pos:
         issues.append({
-            "code": "SL_TP_RR_TIGHT_MARGIN",
-            "severity": "warning",
-            "title": "理论最大盈亏比余量偏窄",
-            "detail": (
-                f"理论最大盈亏比 {theoretical_max_rr:.2f}:1 仅比最低底线 {min_rr:g}:1 高 "
-                f"{round(theoretical_max_rr - min_rr, 2):.2f}，宽止损结构单极易触顶裁减后被拒绝。"
-            ),
-            "recommendation": f"建议适度放宽 ASTRA_MAX_TAKE_PROFIT_ATR 至 ≥ {max(3.5, round(sl_atr * (min_rr + 0.25), 2)):g}x ATR。",
+            "code": "SAME_SIDE_EXCEEDS_CONCURRENT",
+            "severity": "critical",
+            "title": "同向持仓上限高于总持仓上限",
+            "detail": f"同向持仓上限 ({same_pos}) 高于最高持仓数 ({total_pos})。",
+            "recommendation": "保持 ASTRA_MAX_SAME_DIRECTION_POSITIONS ≤ ASTRA_MAX_CONCURRENT_POSITIONS。",
         })
 
     if min_rr > max_rr:
         issues.append({
             "code": "RR_RANGE_INVERTED",
             "severity": "critical",
-            "title": "盈亏比上下限倒置",
-            "detail": f"最小盈亏比 {min_rr:g} 高于最大盈亏比 {max_rr:g}。",
+            "title": "盈亏比参考上下限倒置",
+            "detail": f"最小盈亏比参考 ({min_rr:g}) 高于最大盈亏比参考 ({max_rr:g})。",
             "recommendation": "保持 ASTRA_MIN_RISK_REWARD ≤ ASTRA_MAX_RISK_REWARD。",
         })
 
-    if scale_out_enabled:
-        min_scale_out_ref = round(max(1.2, sl_atr * 0.80), 4)
-        if scale_out_trig + 1e-9 < min_scale_out_ref:
-            issues.append({
-                "code": "SCALE_OUT_BEFORE_SL",
-                "severity": "warning",
-                "title": "分批止盈触发门槛低于止损宽度",
-                "detail": f"分批止盈触发 {scale_out_trig:g}x ATR 低于基准止损 {sl_atr:g}x ATR 的安全下限 ({min_scale_out_ref:g}x ATR)，可能形成赢小输大结构。",
-                "recommendation": f"保持 ASTRA_SCALE_OUT_TRIGGER_ATR ≥ {min_scale_out_ref:g}。",
-            })
-        if scale_out_trig > tp_cap_atr:
-            issues.append({
-                "code": "SCALE_OUT_ABOVE_TP_CAP",
-                "severity": "warning",
-                "title": "分批止盈门槛高于总止盈宽度上限",
-                "detail": f"分批门槛 {scale_out_trig:g}x ATR 超过最大止盈 {tp_cap_atr:g}x ATR，可能导致分批止盈无法提前触发。",
-                "recommendation": "提高 ASTRA_MAX_TAKE_PROFIT_ATR 或下调分批门槛。",
-            })
+    if corr_r > open_r + 1e-9:
+        issues.append({
+            "code": "CORRELATED_RISK_EXCEEDS_OPEN_RISK",
+            "severity": "warning",
+            "title": "相关性联合风险上限高于总在险风险上限",
+            "detail": f"相关性联合风险上限 ({corr_r:g}R) 高于组合在途净风险上限 ({open_r:g}R)，相关性约束将被总预算遮蔽。",
+            "recommendation": "保持 ASTRA_MAX_CORRELATED_RISK_R ≤ ASTRA_MAX_PORTFOLIO_OPEN_RISK_R。",
+        })
+
+    if order_margin > asset_margin + 1e-9:
+        issues.append({
+            "code": "SINGLE_ORDER_EXCEEDS_SINGLE_ASSET",
+            "severity": "warning",
+            "title": "单笔保证金占比高于单标累计上限",
+            "detail": f"单笔保证金上限 ({order_margin * 100:g}%) 高于单标累计上限 ({asset_margin * 100:g}%)，单笔实操将被单标上限截断。",
+            "recommendation": "保持 ASTRA_MAX_MARGIN_EQUITY_RATIO ≤ ASTRA_SINGLE_ASSET_EQUITY_RATIO。",
+        })
 
     if ttl_minutes < 10 or drift_atr < 0.8:
         issues.append({
@@ -395,15 +400,6 @@ def audit_risk_consistency(values: Mapping[str, Any] | None = None, *, order_mod
             "recommendation": "建议搭配智能订单模式 (smart)，并将 TTL ≥ 15m、漂移阈值 ≥ 1.0~1.2x ATR。",
         })
 
-    if counter_conf < min_conf:
-        issues.append({
-            "code": "COUNTER_CONF_LOWER_THAN_ENTRY",
-            "severity": "warning",
-            "title": "逆 4H 置信度门槛低于顺势开仓门槛",
-            "detail": f"逆势门槛 {counter_conf:g}% < 常规开仓门槛 {min_conf:g}%。",
-            "recommendation": "确保 ASTRA_COUNTER_4H_MIN_CONFIDENCE ≥ ASTRA_MIN_ENTRY_CONFIDENCE。",
-        })
-
     from scripts.trader.confidence_sizing import thresholds_valid
 
     configured = {**DEFAULTS, **vals}
@@ -411,26 +407,8 @@ def audit_risk_consistency(values: Mapping[str, Any] | None = None, *, order_mod
     if tier_enabled and not thresholds_valid(configured):
         issues.append({
             "code": "CONF_TIER_THRESHOLDS_INVERTED", "severity": "critical",
-            "title": "置信度档位门槛倒置", "detail": "入场门槛、常规档和主攻档必须依次递增。",
-            "recommendation": "调整三项门槛，确保每档都有独立区间。",
-        })
-    if tier_enabled and configured["ASTRA_MIN_LEVERAGE"] == configured["ASTRA_MAX_LEVERAGE"]:
-        issues.append({
-            "code": "CONF_TIER_LEVERAGE_FLAT", "severity": "warning",
-            "title": "三档使用相同杠杆", "detail": "全局杠杆上下限相同，档位只改变风险预算与时间。",
-            "recommendation": "如需杠杆梯度，请拉开杠杆区间。",
-        })
-    if _f("ASTRA_TIME_STOP_HOURS", 0) <= 0:
-        issues.append({
-            "code": "TIME_STOP_DISABLED", "severity": "warning",
-            "title": "无进展超时关闭", "detail": "通用超时退出和半程收紧保护均停用。",
-            "recommendation": "按交易剧本配置无进展超时。",
-        })
-    if order_mode == "market" and min_conf < 65 and not tier_enabled:
-        issues.append({
-            "code": "LOW_CONF_MARKET_FEE_DRAG", "severity": "warning",
-            "title": "低置信度候选可能以市价执行", "detail": "低波动时，吃单费用与滑点可能消耗预期收益。",
-            "recommendation": "启用分档的只挂单试探档，或切换智能委托。",
+            "title": "置信度参考档位门槛倒置", "detail": "入场、常规与主攻参考门槛必须依次递增。",
+            "recommendation": "调整三项参考门槛，确保严格递增。",
         })
 
     critical_count = sum(1 for item in issues if item["severity"] == "critical")
@@ -439,6 +417,7 @@ def audit_risk_consistency(values: Mapping[str, Any] | None = None, *, order_mod
     return {
         "ok": critical_count == 0,
         "status": status,
+        "execution_model": "ai_only",
         "critical_count": critical_count,
         "warning_count": warning_count,
         "theoretical_max_rr": theoretical_max_rr,

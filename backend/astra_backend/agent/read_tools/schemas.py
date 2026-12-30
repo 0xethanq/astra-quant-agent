@@ -143,11 +143,6 @@ READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "parameters": {"type": "object", "properties": {}},
     },
     {
-        "name": "inspect_parity_audit",
-        "description": "查看最新一次实盘↔回测一致性审计报告（意图一致率、计划价格几何偏差、滑点偏差、漂移告警与不匹配样本）。",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
         "name": "inspect_llm_cost_breakdown",
         "description": "按模型与席位/调用方维度查看大模型调用量、失败次数、平均耗时、Token 消耗及估算费用（USD）。",
         "parameters": {
@@ -162,19 +157,12 @@ READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "description": "评估 4 项默认关闭的高阶能力（影子评估、置信度分档仓位、无进展时间止损、顺势金字塔加仓）的循证毕业就绪度与阻塞条件。",
         "parameters": {
             "type": "object",
-            "properties": {
-                "run_golden": {"type": "boolean", "description": "是否顺带执行离线 BTC 急跌共振黄金压力场景校验（默认 false）"},
-            },
+            "properties": {},
         },
     },
     {
         "name": "inspect_opportunity_funnel",
-        "description": "查看最新一次多周期候选引擎（V3）的机会漏斗明细、拦截原因统计、持仓逻辑重估及 Zero-Token 节省情况。",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "inspect_playbook_scorecard",
-        "description": "查看全部量化策略战法（Playbook）的生命周期状态（ACTIVE/CANARY/SHADOW_ONLY/DEMOTED）、贝叶斯胜率与实盘/影子盈亏记分牌。",
+        "description": "查看当前账户纯 AI 决策漏斗（8 阶段首因分流：行情不可用 / 模型闭环拒单 / AI 观望 / 几何无效 / 资金硬约束拦截 / 报价执行拦截 / 未成交 / 已成交）。",
         "parameters": {"type": "object", "properties": {}},
     },
 ]

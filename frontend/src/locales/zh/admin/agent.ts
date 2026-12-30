@@ -385,7 +385,7 @@ export const zhAdminAgent = {
   slashPatrolPrompt: '请查看最新巡检报告、实时告警与 Smart Amend / L2 / WS 执行护栏状态。',
   slashWhatifLabel: '进化闭环',
   slashWhatifDesc: 'What-If 离场、因果教训与提案队列',
-  slashWhatifPrompt: '请检查 What-If 离场反事实实验室、因果教训评估与 v2 进化提案队列。',
+  slashWhatifPrompt: '请检查 What-If 离场反事实实验室、因果教训评估与进化提案队列。',
   cardAccountTitle: '账户与实时持仓',
   cardEquity: '总权益',
   cardAvail: '可用保证金',

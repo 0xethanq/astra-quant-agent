@@ -139,7 +139,7 @@ GROUPS = {
     ),
     "research": (
         "行情|机会|新闻|因子|特征|news|factor|market",
-        "get_market_factors_and_decisions get_market_news_events inspect_feature_graduation inspect_opportunity_funnel inspect_playbook_scorecard inspect_parity_audit",
+        "get_market_factors_and_decisions get_market_news_events inspect_feature_graduation inspect_opportunity_funnel",
     ),
 }
 

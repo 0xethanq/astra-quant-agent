@@ -170,7 +170,6 @@ class DebateSeatsExtractionContractTest(unittest.TestCase):
         self.assertIs(D._call_single_trader, DS._call_single_trader)
         self.assertIs(D._call_single_trader_critique, DS._call_single_trader_critique)
         self.assertIs(D._parse_cio_json_object, DS._parse_cio_json_object)
-        self.assertIs(D._execute_v3_veto_council_debate, DS._execute_v3_veto_council_debate)
 
         parsed = DS._parse_cio_json_object("```\n{\"decisions\": {},}\n```")
         self.assertEqual(parsed, {"decisions": {}})

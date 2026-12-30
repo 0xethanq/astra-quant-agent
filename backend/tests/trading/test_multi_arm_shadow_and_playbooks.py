@@ -25,8 +25,8 @@ def test_multi_arm_shadow_runner_steps_concurrent_arms_and_enforces_cap(tmp_path
 
     state_dir = tmp_path / "shadow_runs"
     wh = MarketReplayWarehouse(tmp_path / "wh.db")
-    v_a = {"id": "ver_a", "name": "Arm A Pure", "mode": "quant_pure", "cadence_minutes": 15}
-    v_b = {"id": "ver_b", "name": "Arm B V3 Det", "mode": "candidate_portfolio_v3", "veto_mode": "deterministic", "cadence_minutes": 15}
+    v_a = {"id": "ver_a", "name": "Arm A Pure AI", "mode": "llm_portfolio_v2", "cadence_minutes": 15}
+    v_b = {"id": "ver_b", "name": "Arm B Pure AI", "mode": "llm_portfolio_v2", "cadence_minutes": 15}
 
     rep_a = start_shadow_arm("acct_multi", "ver_a", arm_id="arm_a", candidate_version=v_a, state_dir=state_dir)
     rep_b = start_shadow_arm("acct_multi", "ver_b", arm_id="arm_b", candidate_version=v_b, state_dir=state_dir)
@@ -41,6 +41,7 @@ def test_multi_arm_shadow_runner_steps_concurrent_arms_and_enforces_cap(tmp_path
         as_of_ms=1_700_000_000_000,
         state_dir=state_dir,
         warehouse=wh,
+        llm_call_fn=lambda **_kw: ({"macro_assessment": "ok", "decisions": {"BTC-USDT-SWAP": {"action": "WAIT"}}}, {}),
     )
     assert step_out is not None
     assert len(step_out["arms"]) == 2
@@ -64,76 +65,7 @@ def test_multi_arm_shadow_runner_steps_concurrent_arms_and_enforces_cap(tmp_path
 
 
 # ---------------------------------------------------------------------------
-# 2. Playbook per-playbook DSR/PBO scoping, gross_bps sign & dynamic weights
-# ---------------------------------------------------------------------------
-
-def test_playbook_registry_scoped_robustness_gross_sign_and_dynamic_weights(tmp_path):
-    from astra_backend.playbook_registry import compute_playbook_scorecards, effective_playbook_policy
-
-    # Layout expected by config_path(root, use_data_dir=False).parent -> root / "data"
-    cfg_dir = tmp_path / "data"
-    replays_dir = cfg_dir / "strategy_replays"
-    replays_dir.mkdir(parents=True)
-    replays_dir.joinpath("job1.json").write_text(json.dumps({
-        "account_scope": "acct1",
-        "status": "completed",
-        "report": {
-            "arms": [{
-                "robustness": {"dsr": 0.20, "pbo": 0.70},  # poor global arm
-                "by_playbook_robustness": {
-                    "S4_DONCHIAN_BREAKOUT": {"trades": 20, "dsr": 0.88, "pbo": 0.12},
-                    "S5_TREND_PULLBACK": {"trades": 15, "dsr": 0.30, "pbo": 0.65},
-                },
-            }]
-        },
-    }), encoding="utf-8")
-
-    # Multi-arm shadow trade should also be picked up automatically by _load_shadow_trades
-    arm_dir = cfg_dir / "shadow_runs" / "acct_slug" / "arms"
-    arm_dir.mkdir(parents=True)
-    arm_dir.joinpath("arm1.json").write_text(json.dumps({
-        "account_key": "acct1",
-        "adapter_state": {
-            "trades": [{
-                "playbook": "S4_DONCHIAN_BREAKOUT",
-                "entry_price": 100.0,
-                "contracts": 1.0,
-                "ct_val": 1.0,
-                "gross_pnl": 5.0,
-                "net_pnl": 4.5,
-            }]
-        },
-    }), encoding="utf-8")
-
-    # Live trade with gross_pnl > 0 (+2.0) but net_pnl < 0 (-0.5 after fees) MUST yield positive gross_bps!
-    live_rows = [{
-        "inst_id": "BTC-USDT-SWAP",
-        "entry_setup_type": "S4_DONCHIAN_BREAKOUT",
-        "open_px": 100.0,
-        "close_px": 102.0,
-        "gross_pnl": 2.0,
-        "net_pnl": -0.5,
-    }]
-    res = compute_playbook_scorecards(account_key="acct1", root=tmp_path, live_positions=live_rows)
-    by_pb = {c["playbook"]: c for c in res["playbooks"]}
-    assert by_pb["S4_DONCHIAN_BREAKOUT"]["latest_replay_dsr"] == pytest.approx(0.88)
-    assert by_pb["S4_DONCHIAN_BREAKOUT"]["latest_replay_pbo"] == pytest.approx(0.12)
-    assert by_pb["S5_TREND_PULLBACK"]["latest_replay_dsr"] == pytest.approx(0.30)
-    other = compute_playbook_scorecards(account_key="acct2", root=tmp_path, live_positions=[])
-    assert all(card["latest_replay_dsr"] is None for card in other["playbooks"])
-    assert by_pb["S4_DONCHIAN_BREAKOUT"]["shadow_trades"] == 1
-    assert by_pb["S4_DONCHIAN_BREAKOUT"]["mean_gross_bps"] > 0
-
-    # Opt-in dynamic_weight_enabled scales risk_multiplier bounded in [0.5, 1.5]
-    pol_static = effective_playbook_policy({"dynamic_weight_enabled": False}, root=tmp_path, dynamic_weights={"S4_DONCHIAN_BREAKOUT": 1.3})
-    pol_dyn = effective_playbook_policy({"dynamic_weight_enabled": True}, root=tmp_path, dynamic_weights={"S4_DONCHIAN_BREAKOUT": 1.3})
-    assert pol_static["S4_DONCHIAN_BREAKOUT"]["dynamic_weight_applied"] is False
-    assert pol_dyn["S4_DONCHIAN_BREAKOUT"]["dynamic_weight_applied"] is True
-    assert pol_dyn["S4_DONCHIAN_BREAKOUT"]["risk_multiplier"] > pol_static["S4_DONCHIAN_BREAKOUT"]["risk_multiplier"]
-
-
-# ---------------------------------------------------------------------------
-# 3. Cross-venue funding scheduler & snapshot persistence
+# 2. Cross-venue funding scheduler & snapshot persistence
 # ---------------------------------------------------------------------------
 
 def test_cross_venue_funding_job_registered_and_persists_snapshot(tmp_path):

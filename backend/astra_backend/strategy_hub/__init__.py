@@ -1,4 +1,5 @@
 """Strategy Hub package exchange, compatibility inspection, and local factor library."""
+from astra_backend.strategy_hub import starters as starters  # noqa: F401
 from astra_backend.strategy_hub.compat import compare_advisory_risk, inspect_package, scan_for_secrets
 from astra_backend.strategy_hub.exporter import (
     client_capabilities_payload,

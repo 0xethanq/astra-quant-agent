@@ -163,9 +163,8 @@ def _hourly_candle_dicts(count: int = 100) -> List[Dict[str, Any]]:
 
 def test_circular_import_free_between_strategy_replay_and_sandbox():
     mod_replay = importlib.import_module("astra_backend.strategy_replay")
-    mod_golden = importlib.import_module("astra_backend.sandbox.golden_scenarios")
-    assert mod_replay.BAR_MS == mod_golden.BAR_MS == 15 * 60_000
-    assert mod_replay.FOUR_HOURS_MS == mod_golden.FOUR_HOURS_MS == 4 * 60 * 60_000
+    assert mod_replay.BAR_MS == 15 * 60_000
+    assert mod_replay.FOUR_HOURS_MS == 4 * 60 * 60_000
 
 
 def test_workbench_metadata_diff_multistep_rollback_and_risk_overrides(monkeypatch, tmp_path):
@@ -175,9 +174,8 @@ def test_workbench_metadata_diff_multistep_rollback_and_risk_overrides(monkeypat
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     _mock_llm_env(monkeypatch, profile_override="Always log reason")
 
-    benchmark = wb.save_version(wb.freeze_draft(wb.StrategyDraft(name="S4/S5 Benchmark", mode="quant")))
-    assert wb.public_version(benchmark)["read_only_benchmark"] is True
-    v1 = wb.save_version(wb.freeze_draft(wb.OnlineStrategyDraft(name="V2 baseline", parent_version_id=benchmark["id"])))
+    benchmark = wb.save_version({"name": "Archived Quant", "mode": "quant"})
+    v1 = wb.save_version(wb.freeze_draft(wb.OnlineStrategyDraft(name="AI baseline", parent_version_id=benchmark["id"])))
 
     with pytest.raises(ValidationError):
         wb.StrategyDraft(name="Bad Risk", mode="llm_portfolio_v2", risk_overrides={"UNKNOWN_KEY_XYZ": 1})
@@ -237,9 +235,9 @@ def test_workbench_metadata_diff_multistep_rollback_and_risk_overrides(monkeypat
     assert rb2["to_version"] == v1["id"]
     assert wb.active_strategy(acct)["id"] == v1["id"]
 
-    with pytest.raises(ValueError, match="saved V2"):
+    with pytest.raises(ValueError, match="saved"):
         wb.rollback_to_version(acct, to_default=True, expected=v1["id"], actor="ops")
-    with pytest.raises(ValueError, match="Only AI portfolio versions can be published"):
+    with pytest.raises(ValueError, match="Only AI strategy versions can be published"):
         wb.rollback_to_version(acct, target_version_id=benchmark["id"], expected=v1["id"], actor="ops")
     assert wb.active_strategy(acct)["id"] == v1["id"]
 
@@ -324,7 +322,7 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
 
     wb_home = client.get(base)
     assert wb_home.status_code == 200
-    assert "golden_scenarios" in wb_home.json() and len(wb_home.json()["golden_scenarios"]) == 3
+    assert "golden_scenarios" not in wb_home.json()
     assert wb_home.json()["shadow"] is None
 
     det = client.get(f"{base}/versions/{v2_id}")
@@ -395,12 +393,7 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
     assert arm0["by_exit_reason"]["AI_TAKE_PROFIT"]["net_pnl_usdt"] == 120.0
     assert "equity_curve" not in arm0["metrics_summary"]
 
-    gs_list = client.get(f"{base}/golden-scenarios")
-    assert gs_list.status_code == 200 and len(gs_list.json()["scenarios"]) == 3
-    gs_cmp = client.post(f"{base}/golden-scenarios/trend_breakdown_reversal/compare")
-    assert gs_cmp.status_code == 200
-    assert "comparison" in gs_cmp.json()
-    assert gs_cmp.json()["attribution"]["arms"]
+    assert client.get(f"{base}/golden-scenarios").status_code == 404
 
     sh_start = client.post(f"{base}/shadow/start", json={"candidate_version_id": v2_id})
     assert sh_start.status_code == 200

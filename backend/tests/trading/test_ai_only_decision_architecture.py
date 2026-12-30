@@ -242,7 +242,7 @@ def test_only_ai_portfolio_v2_can_be_published_and_legacy_online_normalizes(tmp_
     """Quantitative drafts are research-only; previously stored online versions normalize to AI V2."""
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     qp = save_version({"name": "Quant Research", "mode": "quant_pure"})
-    with pytest.raises(ValueError, match="Only AI portfolio versions can be published"):
+    with pytest.raises(ValueError, match="Only AI strategy versions can be published"):
         activate("okx:demo:test", qp["id"], expected=None)
 
     normalized = trading_strategy(qp)
@@ -282,3 +282,24 @@ def test_pyramiding_and_order_validation_keep_hard_safety_caps():
     assert ok is False
     assert "穿价幻觉" in str(err)
     assert released == ["价格锚定拒绝"]
+
+
+def test_ai_only_starter_suites_are_publishable_and_shadow_llm_uses_geometry_only(tmp_path, monkeypatch):
+    """Built-in AI-only starter suites import cleanly as publishable llm_portfolio_v2 versions."""
+    from astra_backend.strategy_hub import client_capabilities_payload, import_package, inspect_package
+    from astra_backend.strategy_workbench import _publishable_strategy, get_version
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    starters = client_capabilities_payload()["starter_packages"]
+    ai_starters = [p for p in starters if p["payload"]["mode"] == "llm_portfolio_v2"]
+    assert len(ai_starters) >= 3
+    for pkg in ai_starters:
+        report = inspect_package(pkg)
+        assert report["ok"], report["errors"]
+        imported = import_package(pkg, actor="root")
+        assert imported["activated"] is False
+        ver = get_version(imported["imported_id"])
+        assert _publishable_strategy(ver)["mode"] == ONLINE_STRATEGY_MODE
+        assert ver["counter_4h_policy"] == "llm_decides"
+        assert ver["exit_policy"] == "managed"
+

@@ -1,6 +1,7 @@
 """Replay signal conversion, per-bar package assembly, and post-close re-evaluation."""
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 import json
@@ -10,10 +11,19 @@ from astra_backend.exchanges.base import canonical_base
 from astra_backend.replay._shared import replay_attr
 from astra_backend.replay.loader import (
     BAR_MS,
+    _derive_short_term_regime,
     _enrich_positions_for_v2,
     _list_open_orders,
+    _ms,
     _sf,
     _spec_values,
+)
+from scripts.factors.dual_engine import compute_4h_features
+from scripts.factors.range_repricing import (
+    CONFIRMATION_WINDOW,
+    RANGE_WINDOW,
+    build_range_setup,
+    closed_range_bars,
 )
 from scripts.order_risk import validate_quote_geometry
 from scripts.trader.sizing import estimate_portfolio_open_risk_r, size_for_stop_risk
@@ -363,10 +373,56 @@ def build_orders_from_v2_plan(
     return signals + new_orders
 
 
-from astra_backend.replay.legacy_allocation import (
-    build_bar_packages as build_bar_packages,
-    allocate_legacy_bar_orders as allocate_legacy_bar_orders,
-)
+def build_bar_packages(
+    *,
+    adapter: Any,
+    timestamp: int,
+    as_of: int,
+    start_day: Any,
+    minutes: dict[str, list[Any]],
+    four_hours: dict[str, Any],
+    oi_data: dict[str, list[dict[str, Any]]],
+    is_v2: bool = True,
+    is_v3: bool = False,
+) -> list[dict[str, Any]]:
+    """Assemble closed-bar market packages for Pure-AI replay cycles."""
+    _ = is_v2, is_v3
+    row_idx = (timestamp - _ms(start_day)) // BAR_MS
+    fn_4h = replay_attr("compute_4h_features", compute_4h_features)
+    pkgs: list[dict[str, Any]] = []
+    for symbol, (times, history) in four_hours.items():
+        close_idx = bisect_right(times, as_of)
+        features = fn_4h(history[max(0, close_idx - 100):close_idx], exclude_live_bar=False)
+        price = float(minutes[symbol][row_idx][4])
+        recent_15m = minutes[symbol][max(0, row_idx - 11):row_idx + 1]
+        start_idx = max(0, row_idx + 1 - RANGE_WINDOW - CONFIRMATION_WINDOW)
+        range_bars = closed_range_bars(minutes[symbol][start_idx:row_idx + 1], as_of_ms=as_of)
+        range_setup = build_range_setup(range_bars, as_of_ms=as_of)
+        macro_4h, structure_1h, market_regime = _derive_short_term_regime(features, recent_15m, price)
+        oi_rows = [r for r in oi_data.get(symbol, ()) if int(r.get("ts_ms") or 0) <= as_of]
+        oi_usd = float(oi_rows[-1]["oi_usd"]) if oi_rows else None
+        fr = adapter.fetch_funding_rate(symbol) if symbol in minutes else 0.0
+        pkgs.append({
+            "instId": symbol,
+            "price": price,
+            "bidPx": round(price * 0.9998, 6),
+            "askPx": round(price * 1.0002, 6),
+            "features_4h": features,
+            "recent_15m": recent_15m,
+            "range_setup_15m": range_setup,
+            "precision": 8,
+            "name": canonical_base(symbol),
+            "atr_4h": features.get("atr_4h"),
+            "atr_1h": round(float(features["atr_4h"]) * 0.5, 8) if features.get("atr_4h") is not None else None,
+            "macro_4h": macro_4h,
+            "structure_1h": structure_1h,
+            "market_regime": market_regime,
+            "fundingRate": fr,
+            "funding_rate_available": fr is not None,
+            "smart_money": {"oi_usd": oi_usd} if oi_usd is not None else None,
+            "data_quality": "valid",
+        })
+    return pkgs
 
 
 def evaluate_post_close_reeval(
@@ -374,8 +430,8 @@ def evaluate_post_close_reeval(
     adapter: Any,
     timestamp: int,
     closed_watches: list[dict],
-    is_v2: bool,
-    is_v3: bool,
+    is_v2: bool = True,
+    is_v3: bool = False,
     version: dict[str, Any],
     mode: str,
     entry_policy: str,
@@ -390,11 +446,11 @@ def evaluate_post_close_reeval(
     build_packages_fn: Callable[[Any, int, int], list[dict[str, Any]]],
     decide: Callable[..., dict[str, Any]],
     cost_bps_by_symbol: Optional[dict] = None,
-    v3_review_fn: Optional[Callable[..., dict[str, Any]]] = None,
     anonymizer: Any = None,
     dry_run_count_only: bool = False,
 ) -> list[dict[str, Any]]:
-    if (not is_v2 and not is_v3) or not closed_watches:
+    _ = is_v2, is_v3, mode, entry_policy, cost_bps_by_symbol, dry_run_count_only
+    if not closed_watches:
         return []
     from astra_backend.brain.portfolio_v2 import PORTFOLIO_V2_SCHEMA_VERSION, validate_and_normalize_portfolio_plan_v2
     from scripts.brain.snapshot_builder import build_canonical_market_snapshot
@@ -419,84 +475,6 @@ def evaluate_post_close_reeval(
     enriched = replay_attr("_enrich_positions_for_v2", _enrich_positions_for_v2)(
         live_now, owned, {p["instId"]: p for p in all_pkgs}, stops,
     )
-    if is_v3:
-        from astra_backend.playbook_registry import effective_playbook_policy
-        from astra_backend.brain.portfolio_allocator import allocate_portfolio_v3, build_reversal_bundle
-        from astra_backend.brain.veto import (
-            build_v3_veto_prompts,
-            extract_v3_custom_instruction,
-            parse_v3_veto_response,
-        )
-
-        pb_pol = effective_playbook_policy(version, allow_dynamic_scorecards=False)
-        sub_bundle = build_reversal_bundle(
-            sub_pkgs, all_pkgs,
-            rules=version.get("rules"),
-            min_net_rr=max(0.5, float(risk.get("min_rr") or 1.6)),
-            max_gross_rr=max(0.5, float(risk.get("max_rr") or 2.8)) or 2.8,
-            entry_policy=entry_policy,
-            as_of_ms=as_of,
-            include_range_repricing=bool(version.get("include_range_repricing")),
-            allow_experimental=bool(version.get("allow_experimental_playbooks")),
-            open_positions=enriched,
-            playbook_policy=pb_pol,
-            cost_bps_by_symbol=cost_bps_by_symbol,
-        )
-        veto_revs: dict[str, dict[str, Any]] | None = None
-        if (
-            not dry_run_count_only
-            and mode == "candidate_portfolio_v3"
-            and str(version.get("veto_mode") or "llm").lower() != "deterministic"
-            and sub_bundle.candidates
-        ):
-            v_sys, v_usr = build_v3_veto_prompts(
-                sub_bundle.candidates,
-                [],
-                sub_pkgs,
-                {r.inst_id: r.pos_side for r in sub_bundle.reevals},
-                getattr(sub_bundle, "btc_ret_14d_pct", None),
-                str(as_of),
-                custom_instruction=extract_v3_custom_instruction(version),
-            )
-            if v3_review_fn is not None:
-                raw_v = v3_review_fn(v_sys, v_usr, sub_bundle.candidates, [], as_of)
-            else:
-                if anonymizer is not None:
-                    v_usr = anonymizer.anonymize_v3_user_prompt(v_usr, as_of_ms=as_of)
-                raw_v = decide(v_sys, v_usr, schema_ver=mode)
-                if anonymizer is not None:
-                    raw_v = anonymizer.de_anonymize_v3_response(raw_v)
-            veto_revs = dict(
-                parse_v3_veto_response(
-                    raw_v if isinstance(raw_v, dict) else {},
-                    sub_bundle.candidates,
-                    fail_closed=True,
-                ).get("veto_reviews") or {}
-            )
-        sub_alloc = allocate_portfolio_v3(
-            bundle=sub_bundle,
-            packages=sub_pkgs,
-            live_positions=enriched,
-            pending_orders=_list_open_orders(adapter),
-            equity_usdt=adapter.equity,
-            free_margin_usdt=getattr(adapter, "free_margin", None),
-            risk=risk,
-            playbook_policy=pb_pol,
-            veto_reviews=veto_revs,
-            strategy_mode=mode,
-            instrument_specs=specs,
-            stops_by_key=stops,
-            cadence_ms=cadence_ms,
-            timestamp_ms=timestamp,
-        )
-        decisions["stage5_reeval_runs"] += 1
-        by_id = {p["instId"]: p for p in sub_pkgs}
-        return [
-            price_breakout_maker({
-                **order, "decision_id": f"{as_of}:post_close:{order.get('candidate_id') or order.get('symbol')}",
-            }, by_id.get(order.get("symbol"), {}), specs)
-            for order in sub_alloc.get("orders") or []
-        ]
 
     snap = build_canonical_market_snapshot(
         venue="sandbox",
@@ -525,14 +503,15 @@ def evaluate_post_close_reeval(
         raw_resp = anonymizer.de_anonymize_v2_response(raw_resp)
     if not raw_resp:
         return []
+    min_lev = max(1, int(risk.get("min_leverage") or 1))
+    max_lev = max(min_lev, int(risk["leverage"]))
     norm_plan, _ = validate_and_normalize_portfolio_plan_v2(
         raw_resp,
         packages=sub_pkgs,
         active_inst_ids={str(p.get("instId") or "") for p in live_now.values()},
         usdt_available=adapter.equity,
-        min_leverage=2,
-        max_leverage=max(2, int(risk["leverage"])),
-        min_net_rr=risk["min_rr"],
+        min_leverage=min_lev,
+        max_leverage=max_lev,
         strict_v2=False,
         risk_values=effective_risk_values,
     )

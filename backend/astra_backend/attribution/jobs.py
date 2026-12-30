@@ -23,6 +23,7 @@ from astra_backend.config import env_snapshot, env_str
 from astra_backend.editions import get_edition
 from astra_backend.file_locks import NonBlockingFileLock
 from astra_backend.policy.io import _atomic_write_json
+from astra_backend.strategy_models import ONLINE_STRATEGY_MODE
 from astra_backend.strategy_replay_jobs import _risk_snapshot
 from astra_backend.strategy_workbench import ROOT, get_version
 from astra_backend.strategy_workbench_risk import resolved_suite_version
@@ -181,7 +182,10 @@ def preflight_ai_lab(request: AIAttributionLabRequest) -> dict[str, Any]:
     if not account or account.partition(":")[0] != venue:
         raise ValueError("Replay account unavailable for this edition")
     config = request.model_dump(mode="json")
-    replay = ReplayRequest(version_ids=[request.version_id], **{
+    v_ids = [request.version_id]
+    if request.baseline_version_id:
+        v_ids.append(request.baseline_version_id)
+    replay = ReplayRequest(version_ids=v_ids, **{
         k: v for k, v in config.items() if k in ReplayRequest.model_fields
     })
     risk = _risk_snapshot()
@@ -207,8 +211,12 @@ def start_ai_lab_job(request: AIAttributionLabRequest, *, actor: str = "", expec
     if expected_account is not None and account != expected_account:
         raise ValueError("Active account changed. Run preflight again.")
     ver = get_version(request.version_id)
-    if str(ver.get("mode") or "") != "candidate_portfolio_v3":
-        raise ValueError("AI Attribution Lab currently requires a V3 (candidate_portfolio_v3) strategy version")
+    if str(ver.get("mode") or "") != ONLINE_STRATEGY_MODE:
+        raise ValueError("AI Replay Lab requires a Pure-AI strategy version")
+    if request.baseline_version_id:
+        base_ver = get_version(request.baseline_version_id)
+        if str(base_ver.get("mode") or "") != ONLINE_STRATEGY_MODE:
+            raise ValueError("Baseline strategy version must be a Pure-AI strategy version")
     resolved = resolved_suite_version(ver, account) if ver.get("suite") else ver
     pinned_version = _sanitize_version(resolved)
     risk = _risk_snapshot()
@@ -217,7 +225,7 @@ def start_ai_lab_job(request: AIAttributionLabRequest, *, actor: str = "", expec
     root.mkdir(parents=True, exist_ok=True)
     job_id = uuid4().hex
     path = root / f"{job_id}.json"
-    total_arms = len(["quant_baseline"] + [m for m in request.modes if m != "quant_baseline"])
+    total_arms = len(list(request.modes))
     row: dict[str, Any] = {
         "id": job_id,
         "account_scope": account,

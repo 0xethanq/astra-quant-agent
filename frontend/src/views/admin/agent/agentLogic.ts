@@ -23,6 +23,14 @@ export interface AgentProposalPrecheck {
   review_verdict?: string;
   review_gaps?: string[];
   ai_lab?: { job_id: string; net_ai_value_usdt: string; actual_llm_cost_usd: string } | null;
+  handoff_preview?: {
+    position_handoff: string;
+    open_positions_count: number;
+    unprotected_positions_count: number;
+    behavior_summary: string;
+    rollback_target: string;
+    rollback_guidance: string;
+  } | null;
 }
 
 export interface AgentProposalValidationEvidence {

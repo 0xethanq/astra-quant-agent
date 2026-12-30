@@ -8,7 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from astra_backend.council.debate_seats import _execute_v3_veto_council_debate
 from astra_backend.exchanges._binance_trading_mixin import BinanceAPIError, _BinanceTradingMixin
 from astra_backend.exchanges._gate_trading_mixin import _GateTradingMixin
 from astra_backend.execution.cooldowns import is_direction_in_streak_cooldown
@@ -393,33 +392,7 @@ def test_p0_11_trigger_scanner_and_sentinel_busy_does_not_burn_state(tmp_path):
     assert saved["last_fired"] == {}
 
 
-def test_p0_12_v3_veto_council_call_signature_and_package_cache_specs():
-    seen = []
-
-    def fake_call_trader(rid, spec, prompt, sys_prompt, budget, ctx):
-        seen.append((rid, spec["name"]))
-        return {"role_id": rid, "status": "ok", "content": "APPROVE"}
-
-    def fake_llm(**_kw):
-        return (json.dumps({"macro_assessment": "ok", "veto_reviews": {}, "position_reviews": {}}), "stop", {}, 10)
-
-    out, _ = _execute_v3_veto_council_debate(
-        roles={"adv1": {"name": "Trend", "enabled": True}, "cio": {"name": "CIO", "enabled": True, "is_arbitrator": True}},
-        config={},
-        consensus_mode="standard",
-        resolve_seat=lambda *a, **k: {},
-        call_trader=fake_call_trader,
-        market_prompt="test",
-        original_system_prompt="sys",
-        runtime_context={},
-        t_start=time.time(),
-        deadline=time.time() + 60,
-        execute_llm_request=fake_llm,
-        get_active_llm_runtime=lambda: {"model": "m"},
-    )
-    assert seen == [("adv1", "Trend")]
-    assert out["macro_assessment"] == "ok"
-
+def test_p0_12_package_cache_specs():
     pkg = build_package_from_cached_sources_impl(
         {"instId": "BTC-USDT-SWAP", "ctVal": 0.01, "minSz": 1, "lotSz": 1, "max_leverage": 10},
         prefetched_factor={

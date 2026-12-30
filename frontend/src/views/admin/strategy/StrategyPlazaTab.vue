@@ -168,21 +168,17 @@ async function loadStarterPackages() {
 
 const starterCards = computed(() => {
   const labels = new Map([
-    ['astra-official/trend-reclaim-15m', {
-      title: t('admin.strategy.plazaReclaimTitle'),
-      description: t('admin.strategy.plazaReclaimDesc'),
+    ['astra-official/ai-portfolio-core', {
+      title: t('admin.strategy.plazaCoreTitle'),
+      description: t('admin.strategy.plazaCoreDesc'),
     }],
-    ['astra-official/v3-dual-enhanced-4h', {
-      title: t('admin.strategy.plazaEnhancedTitle'),
-      description: t('admin.strategy.plazaEnhancedDesc'),
+    ['astra-official/ai-portfolio-swing-4h', {
+      title: t('admin.strategy.plazaSwingTitle'),
+      description: t('admin.strategy.plazaSwingDesc'),
     }],
-    ['astra-official/v3-core-dual-engine', {
-      title: t('admin.strategy.plazaDualTitle'),
-      description: t('admin.strategy.plazaDualDesc'),
-    }],
-    ['astra-official/quant-trend-pullback-4h', {
-      title: t('admin.strategy.plazaAdxTitle'),
-      description: t('admin.strategy.plazaAdxDesc'),
+    ['astra-official/ai-portfolio-momentum', {
+      title: t('admin.strategy.plazaMomentumTitle'),
+      description: t('admin.strategy.plazaMomentumDesc'),
     }],
   ]);
   return starterPackages.value.map((pkg) => {

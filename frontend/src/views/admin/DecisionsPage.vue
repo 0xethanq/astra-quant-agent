@@ -229,6 +229,8 @@ const decisionsError = ref('');
 interface EntryFunnel {
   entries: number; versions: number; shared_entries: number; truncated: boolean;
   counts: Record<string, number>; gate_reasons: Record<string, number>;
+  stage_taxonomy?: string[];
+  first_divergence_counts?: Record<string, number>;
   shadow: {
     samples: number; counts: Record<string, number>; mean_bps: Record<string, string>;
     entry_minutes: number; window_minutes: number; cost_bps: string;
@@ -239,7 +241,6 @@ const entryStages = ['wait', 'gate_blocked', 'execution_failed', 'pending', 'can
 const shadowResults = ['avoided', 'missed', 'flat', 'unfilled', 'pending', 'missing', 'unsupported'] as const;
 const gateReview = ref<{ stage: string | null; code: string | null; today: number; yesterday: number; week: number; last_week: number }[]>([]);
 const traceCycles = ref<Record<string, any>[]>([]);
-const opportunityFunnel = ref<Record<string, any> | null>(null);
 const traceDrawerOpen = ref(false);
 const traceDetailLoading = ref(false);
 const executionByIntent = computed(() => {
@@ -272,10 +273,9 @@ async function fetchDecisions() {
   decisionsLoading.value = true;
   decisionsError.value = '';
   try {
-    const [rtRes, trRes, funRes] = await Promise.allSettled([
+    const [rtRes, trRes] = await Promise.allSettled([
       api('/api/v1/admin/runtime'),
       api('/api/v1/admin/strategy-workbench/trace/cycles?limit=20'),
-      api('/api/v1/admin/strategy-workbench/opportunity-funnel'),
     ]);
     if (rtRes.status === 'fulfilled') {
       const rawList = rtRes.value?.full_decisions || rtRes.value?.decisions || [];
@@ -287,9 +287,6 @@ async function fetchDecisions() {
     gateReview.value = trRes.status === 'fulfilled' ? trRes.value?.gate_review ?? [] : [];
     if (trRes.status === 'fulfilled') {
       traceCycles.value = Array.isArray(trRes.value?.cycles) ? trRes.value.cycles : [];
-    }
-    if (funRes.status === 'fulfilled' && funRes.value && typeof funRes.value === 'object') {
-      opportunityFunnel.value = funRes.value;
     }
   } catch (e: any) {
     decisionsError.value = e.message || 'load error';
@@ -933,51 +930,16 @@ onMounted(() => {
             entry: entryFunnel.shadow.entry_minutes, window: entryFunnel.shadow.window_minutes, cost: entryFunnel.shadow.cost_bps,
           }) }}</p>
         </div>
-      </div>
-    </section>
-
-    <section v-if="opportunityFunnel?.has_report" class="card">
-      <header class="card-head dc-head">
-        <div class="dc-head-left">
-          <h2 class="card-title">{{ t('admin.decisions.funnelTitle') }}</h2>
-          <span v-if="opportunityFunnel.tokens_saved" class="badge badge-up mono">
-            {{ t('admin.decisions.funnelTokensSaved') }}
+        <div v-if="entryFunnel.first_divergence_counts" class="flex flex-wrap gap-1.5 mt-2 mono text-xs">
+          <span
+            v-for="st in (entryFunnel.stage_taxonomy || Object.keys(entryFunnel.first_divergence_counts))"
+            :key="st"
+            class="badge"
+            :class="st === 'filled' ? 'badge-up' : ((st === 'ai_fail_closed' || st === 'data_unavailable') && (entryFunnel.first_divergence_counts[st] || 0) > 0 ? 'badge-down' : '')"
+          >
+            {{ t(`admin.strategy.diagStage.${st}`) }}: {{ entryFunnel.first_divergence_counts[st] ?? 0 }}
           </span>
         </div>
-        <div class="flex items-center gap-2 mono text-xs">
-          <span class="badge">{{ t('admin.decisions.funnelGenerated', undefined, { count: opportunityFunnel.metrics?.generated_count ?? (opportunityFunnel.funnel || []).length }) }}</span>
-          <span class="badge badge-up">{{ t('admin.decisions.funnelSelected', undefined, { count: opportunityFunnel.metrics?.selected_count ?? 0 }) }}</span>
-          <span class="badge badge-warn">{{ t('admin.decisions.funnelRejected', undefined, { count: opportunityFunnel.metrics?.rejected_count ?? 0 }) }}</span>
-        </div>
-      </header>
-      <div v-if="(opportunityFunnel.funnel || []).length" class="p-4 overflow-x-auto">
-        <table class="table" :aria-label="t('admin.decisions.funnelTitle')">
-          <thead>
-            <tr>
-              <th scope="col">Symbol</th>
-              <th scope="col">Playbook</th>
-              <th scope="col">Net Edge / R:R</th>
-              <th scope="col">Style / Veto</th>
-              <th scope="col">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="fi in opportunityFunnel.funnel.slice(0, 16)" :key="fi.candidate_id">
-              <th scope="row" class="mono">{{ fi.inst_id }} · {{ fi.direction }}</th>
-              <td class="mono">{{ fi.playbook }}</td>
-              <td class="mono num">{{ Number(fi.expected_net_edge_bps || 0).toFixed(1) }} bps · {{ Number(fi.net_rr || 0).toFixed(2) }}R</td>
-              <td class="mono">{{ fi.execution_style }} / {{ fi.veto_verdict }}</td>
-              <td class="mono">
-                <span class="badge" :class="fi.selected ? 'badge-up' : 'badge-warn'">
-                  {{ fi.selected ? fi.funnel_stage : (fi.reject_code || fi.funnel_stage) }}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-else class="p-4">
-        <BaseEmpty :text="t('admin.decisions.funnelEmpty')" />
       </div>
     </section>
 

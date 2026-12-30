@@ -20,7 +20,7 @@ from astra_backend.replay.loader import (
     _spec_values,
 )
 from astra_backend.replay.metrics import build_replay_limitations, compute_arm_comparison, market_study
-from astra_backend.replay.preflight import count_v3_eligible_windows, needs_replay_llm
+from astra_backend.replay.preflight import needs_replay_llm
 from astra_backend.replay.simulator import _run_version
 from astra_backend.sandbox.cost_model import ExecutionCostModel, calibrate_cost_model_from_trace
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
@@ -99,13 +99,16 @@ def run_strategy_replay(
         prepared_versions.append(version)
 
     max_calls = int(request.max_llm_calls)
-    non_v3_llm_batches = sum(
+    total_llm_batches = sum(
         (end - start) // (v["cadence_minutes"] * 60_000)
         for v in prepared_versions
-        if needs_replay_llm(v) and v.get("mode") != "candidate_portfolio_v3"
+        if needs_replay_llm(v)
     )
-    if non_v3_llm_batches > max_calls:
-        raise ValueError(f"This job allows at most {max_calls} model decision windows. Shorten the date range.")
+    if total_llm_batches > max_calls:
+        raise ValueError(
+            f"This job allows at most {max_calls} model decision windows "
+            f"(estimated {total_llm_batches} windows). Shorten the date range or raise max_llm_calls."
+        )
 
     path = cfg_path_fn(root_dir).with_name(DEFAULT_DB_PATH.name)
     wh = warehouse or wh_cls(path)
@@ -137,30 +140,6 @@ def run_strategy_replay(
         "max_direction": same,
         "risk_ratio": request.risk_ratio,
     }
-
-    # For V3 LLM arms whose theoretical cadence exceeds max_calls, count exact zero-token eligible windows.
-    v3_llm_eligible_total = 0
-    for version in prepared_versions:
-        if needs_replay_llm(version) and version.get("mode") == "candidate_portfolio_v3":
-            theo = (end - start) // (version["cadence_minutes"] * 60_000)
-            if theo > max_calls:
-                arm_risk_check, arm_rr_check = resolve_version_risk_dict(risk, version, universe_size=len(data[0]))
-                if arm_rr_check is not None:
-                    arm_risk_check["risk_ratio"] = arm_rr_check
-                counts = count_v3_eligible_windows(
-                    version, request, data=data, risk=arm_risk_check,
-                    instrument_specs=instrument_specs, oi_history=oi_history,
-                    cost_model=eff_cost_model, sub_bars_1m=sub_bars_1m,
-                )
-                v3_llm_eligible_total += counts["eligible_windows"]
-            else:
-                v3_llm_eligible_total += theo
-    if non_v3_llm_batches + v3_llm_eligible_total > max_calls:
-        raise ValueError(
-            f"This job allows at most {max_calls} model decision windows "
-            f"(estimated {non_v3_llm_batches + v3_llm_eligible_total} eligible windows). "
-            "Shorten the date range or raise max_llm_calls."
-        )
 
     arms = []
     arm_effective_risks: dict[str, dict[str, Any]] = {}

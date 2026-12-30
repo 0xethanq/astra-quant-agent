@@ -476,6 +476,11 @@ function precheckStatusLabel(status?: string): string {
               {{ t('admin.strategy.reviewLab', undefined, { job: item.precheck.ai_lab.job_id.slice(0, 8), net: item.precheck.ai_lab.net_ai_value_usdt, cost: item.precheck.ai_lab.actual_llm_cost_usd }) }}
             </span>
           </div>
+          <div v-if="item.precheck?.handoff_preview" class="ap-precheck-metrics mono num">
+            <span class="badge mono">{{ item.precheck.handoff_preview.position_handoff }}</span>
+            <span>{{ t('admin.strategy.handoffOpenPositions', undefined, { count: item.precheck.handoff_preview.open_positions_count }) }}</span>
+            <span>{{ item.precheck.handoff_preview.behavior_summary }}</span>
+          </div>
           <div v-if="item.validation_evidence" class="ap-precheck-metrics mono num">
             <span>{{ t('admin.agent.proposalPrecheckTrades') }}: {{ item.validation_evidence.total_trades ?? 0 }}</span>
             <span>{{ t('admin.agent.proposalPrecheckReturn') }}: {{ item.validation_evidence.total_return_pct ?? 0 }}%</span>

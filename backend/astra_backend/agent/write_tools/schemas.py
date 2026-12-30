@@ -174,12 +174,12 @@ from astra_backend.strategy_workbench import ONLINE_STRATEGY_MODES as _ONLINE_ST
 WRITE_TOOL_SCHEMAS.extend([
     {
         "name": "propose_strategy_version",
-        "description": "生成策略版本提案（支持 candidate_portfolio_v3 / quant_pure / llm_portfolio_v2）。批准后保存草案，可回测并在策略中心发布。",
+        "description": "生成 AI 策略版本提案。批准后保存草案，可回测并在策略中心发布。",
         "parameters": OnlineStrategyDraft.model_json_schema(),
     },
     {
         "name": "propose_llm_strategy_version",
-        "description": "创建携带改动假设、父版本血缘、风险覆盖参数与 Unified Diff 的策略候选版本提案（支持 V3 / Quant Pure / V2）。",
+        "description": "创建携带改动假设、父版本血缘、风险覆盖参数与 Unified Diff 的 AI 策略候选版本提案。",
         "parameters": {
             "type": "object",
             "required": ["name", "hypothesis"],
@@ -189,14 +189,8 @@ WRITE_TOOL_SCHEMAS.extend([
                 "hypothesis": {"type": "string", "minLength": 1, "maxLength": 500, "description": "本次版本改动假设与预期"},
                 "evidence": {"type": "string", "description": "Trace 归因/回测/Shadow 对比证据摘要"},
                 "parent_version_id": {"type": "string", "description": "可选：父策略版本 ID（将自动生成提示词与参数 Unified Diff）"},
-                "schema_version": {"type": "string", "enum": list(_ONLINE_STRATEGY_MODES)},
-                "veto_mode": {"type": "string", "enum": ["llm", "deterministic"]},
                 "cadence_minutes": {"type": "integer", "enum": [15, 30, 60, 120, 240]},
-                "exit_policy": {"type": "string", "enum": ["chandelier", "managed"]},
-                "counter_4h_policy": {"type": "string", "enum": ["llm_decides", "strict_4h"]},
                 "council_enabled": {"type": "boolean"},
-                "include_range_repricing": {"type": "boolean"},
-                "allow_experimental_playbooks": {"type": "boolean"},
                 "prompt_profile_id": {"type": "string", "maxLength": 100},
                 "prompt_instruction": {"type": "string", "maxLength": 4000},
                 "risk_overrides": {"type": "object", "additionalProperties": True, "description": "版本级风控参数覆盖键值"},

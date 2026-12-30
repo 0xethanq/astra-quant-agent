@@ -57,7 +57,6 @@ JOBS = (
     # OI 数据以 5m 粒度重建，每 6 小时增量回填一次即可保持 30m 鲜度门槛以内
     JobSpec("daily_briefing", "daily_summary_and_backup.py", None, 600, "briefing_times", ("08:00", "20:00")),
     JobSpec("self_improvement", "self_improvement_engine.py", None, 1200, "self_improvement_times", ("02:00", "08:00", "14:00", "20:00")),
-    JobSpec("parity_audit", "audit_live_replay_parity.py", None, 300, "parity_audit_times", ("03:15",)),
     JobSpec("copilot_patrol", "copilot_patrol.py", None, 180, "copilot_patrol_times", ("08:30",)),
     JobSpec("ops_alert_check", "ops_alert_check.py", 120, 30),
 )

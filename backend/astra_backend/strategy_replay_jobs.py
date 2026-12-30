@@ -112,6 +112,7 @@ def _risk_snapshot() -> dict:
         "max_portfolio_open_r": float(param("ASTRA_MAX_PORTFOLIO_OPEN_RISK_R")),
         "max_initial_entry_r": max_initial_entry_risk_r(),
         "margin_ratio": float(param("ASTRA_MAX_MARGIN_EQUITY_RATIO")),
+        "min_leverage": float(param("ASTRA_MIN_LEVERAGE")),
         "leverage": float(param("ASTRA_MAX_LEVERAGE")),
         "risk_usdt": float(param("ASTRA_MAX_RISK_PER_TRADE_USDT")),
     }

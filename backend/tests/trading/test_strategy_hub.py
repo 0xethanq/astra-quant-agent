@@ -41,33 +41,18 @@ from scripts.factors.strategy_rules import evaluate_rule_pool
 
 def _sample_strategy_package(
     *,
-    mode: str = "quant_pure",
-    veto_mode: str = "deterministic",
+    mode: str = "llm_portfolio_v2",
     advisory_risk: dict | None = None,
     embedded_prompt: dict | None = None,
 ) -> dict:
     payload: dict = {
-        "name": "BTC 4H Trend Breakout",
+        "name": "BTC 4H AI Trend",
         "mode": mode,
         "schema_version": mode,
         "cadence_minutes": 60,
         "exit_policy": "managed",
-        "veto_mode": veto_mode,
-        "rules": {
-            "long": [
-                {"feature": "ema21_4h", "op": ">", "value": "ema55_4h"},
-                {"feature": "rsi_4h", "op": "<=", "value": 55.0},
-            ],
-            "short": [
-                {"feature": "ema21_4h", "op": "<", "value": "ema55_4h"},
-                {"feature": "rsi_4h", "op": ">=", "value": 45.0},
-            ],
-            "stop_atr": 2.5,
-            "trail_atr": 3.0,
-        },
+        "counter_4h_policy": "llm_decides",
     }
-    if mode == "llm_portfolio_v2":
-        payload.pop("rules", None)
     if advisory_risk is not None:
         payload["advisory_risk"] = advisory_risk
     if embedded_prompt is not None:
@@ -80,8 +65,8 @@ def _sample_strategy_package(
         "package_id": "astra-official/btc-4h-trend",
         "version": "1.0.0",
         "metadata": {
-            "name": "BTC 4H Trend Breakout",
-            "summary": "Closed-bar 4H trend filter",
+            "name": "BTC 4H AI Trend",
+            "summary": "Pure-AI 4H trend suite",
             "author": {"handle": "astraquant", "display_name": "AstraQuant Team"},
             "style": "trend",
             "timeframe": "4h",
@@ -89,11 +74,11 @@ def _sample_strategy_package(
             "tags": ["btc", "4h"],
         },
         "compatibility": {
-            "min_client_version": "1.0.0",
+            "min_client_version": "2.0.0",
             "venues": ["okx", "gate", "binance"],
-            "required_features": ["ema21_4h", "ema55_4h", "rsi_4h"],
-            "required_playbooks": ["CUSTOM_4H_RULES"],
-            "requires_llm": mode != "quant_pure" and veto_mode != "deterministic",
+            "required_features": [],
+            "required_playbooks": [],
+            "requires_llm": True,
         },
         "payload": payload,
     }
@@ -140,12 +125,7 @@ class StrategyHubCoreTest(unittest.TestCase):
         from astra_backend.strategy_hub import client_capabilities_payload
 
         examples = client_capabilities_payload()["examples"]
-        self.assertEqual(len(examples), 2)
-        for example in examples:
-            inspection = inspect_package(example)
-            self.assertTrue(inspection["ok"], inspection["errors"])
-            self.assertFalse(inspection["compatibility"]["requires_llm"])
-            self.assertFalse(import_package(example)["activated"])
+        self.assertEqual(examples, [])
 
     def test_builtin_features_catalog_non_empty(self):
         features = get_builtin_features()
@@ -220,8 +200,7 @@ class StrategyHubCoreTest(unittest.TestCase):
     def test_invalid_local_tiers_are_identified_without_relaxing_risk_checks(self):
         from astra_backend import risk_config
 
-        baseline = {**risk_config.current_values(), "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 1,
-                    "ASTRA_MIN_ENTRY_CONFIDENCE": 80, "ASTRA_MID_CONF_THRESHOLD": 70}
+        baseline = {**risk_config.current_values(), "ASTRA_MIN_LEVERAGE": 8, "ASTRA_MAX_LEVERAGE": 4}
         with mock.patch("astra_backend.risk_config.current_values", return_value=baseline):
             pkg = _sample_strategy_package(advisory_risk={"ASTRA_MAX_LEVERAGE": 4})
             report = inspect_package(pkg)
@@ -311,9 +290,9 @@ class StrategyHubCoreTest(unittest.TestCase):
         self.assertEqual((event["actor"], event["reason"]), ("root", "restore baseline"))
 
     def test_import_llm_strategy_without_active_llm_remains_inactive_candidate(self):
-        pkg = _sample_strategy_package(mode="candidate_portfolio_v3", veto_mode="llm_veto")
+        pkg = _sample_strategy_package(mode="llm_portfolio_v2")
         self.assertFalse(inspect_package(pkg)["summary"]["has_custom_instruction"])
-        pkg["payload"]["prompt_instruction"] = "Review volatility before veto"
+        pkg["payload"]["prompt_instruction"] = "Review volatility before entry"
         pkg["integrity"] = {"canonical_sha256": compute_canonical_sha256(pkg)}
         self.assertTrue(inspect_package(pkg)["summary"]["has_custom_instruction"])
         with mock.patch("astra_backend.llm_manager.get_active_llm_runtime", side_effect=RuntimeError("no llm")):
@@ -425,17 +404,14 @@ class StrategyHubCoreTest(unittest.TestCase):
 
     def test_strategy_export_strips_local_bindings_and_roundtrips(self):
         draft = OnlineStrategyDraft(
-            name="Quant Pure Exportable",
-            mode="quant_pure",
+            name="AI Exportable",
             cadence_minutes=60,
-            rules={
-                "long": [{"feature": "close_4h", "op": ">", "value": "donchian_high_60_4h"}],
-                "short": [],
-                "stop_atr": 3.0,
-                "trail_atr": 3.5,
-            },
+            hypothesis="Pure-AI trend export",
+            prompt_instruction="Wait for clean structure",
         )
-        saved = save_version(freeze_draft(draft))
+        rt = {"model": "deepseek-chat", "api_key": "sk-secret", "provider_id": "p", "api_format": "openai_chat"}
+        with mock.patch("astra_backend.llm_manager.get_active_llm_runtime", return_value=rt):
+            saved = save_version(freeze_draft(draft))
         exported = export_strategy_version(saved["id"], include_advisory_risk=False)
         self.assertEqual(exported["format"], PACKAGE_FORMAT)
         self.assertEqual(exported["kind"], "strategy")
@@ -443,10 +419,10 @@ class StrategyHubCoreTest(unittest.TestCase):
         self.assertNotIn("risk_snapshot", exported["payload"])
         self.assertEqual(scan_for_secrets(exported), [])
 
-        reimported = import_package(exported, ImportOptions(name_override="Reimported Quant"), actor="root")
+        reimported = import_package(exported, ImportOptions(name_override="Reimported AI"), actor="root")
         self.assertTrue(reimported["ok"])
-        self.assertEqual(reimported["version"]["mode"], "quant_pure")
-        self.assertEqual(reimported["version"]["name"], "Reimported Quant")
+        self.assertEqual(reimported["version"]["mode"], "llm_portfolio_v2")
+        self.assertEqual(reimported["version"]["name"], "Reimported AI")
 
     def test_export_council_clears_model_ids(self):
         with mock.patch("astra_backend.strategy_hub.exporter.export_council_config", return_value={
@@ -524,16 +500,11 @@ class StrategyHubCoreTest(unittest.TestCase):
         # _build_replay_evidence maps list trades -> total_trades & sharpe_ratio cleanly
         draft = OnlineStrategyDraft(
             name="Evidence Strategy",
-            mode="quant_pure",
             cadence_minutes=60,
-            rules={
-                "long": [{"feature": "close_4h", "op": ">", "value": "donchian_high_60_4h"}],
-                "short": [],
-                "stop_atr": 3.0,
-                "trail_atr": 3.5,
-            },
         )
-        saved = save_version(freeze_draft(draft))
+        rt = {"model": "deepseek-chat", "api_key": "sk-secret", "provider_id": "p", "api_format": "openai_chat"}
+        with mock.patch("astra_backend.llm_manager.get_active_llm_runtime", return_value=rt):
+            saved = save_version(freeze_draft(draft))
         fake_job = {
             "status": "completed",
             "request": {"start": "2026-01-01", "end": "2026-02-01", "symbols": ["BTC-USDT-SWAP"]},
@@ -573,7 +544,7 @@ class StrategyHubCoreTest(unittest.TestCase):
         self.assertEqual(len(list_factor_items(kind="factor_set")), 1)
 
     def test_suite_council_is_private_inactive_and_never_replaces_local_settings(self):
-        pkg = _sample_strategy_package(mode="candidate_portfolio_v3", veto_mode="council_veto")
+        pkg = _sample_strategy_package(mode="llm_portfolio_v2")
         pkg["payload"].update(council_enabled=True, embedded_council={
             "enabled": True, "roles": {"cio": {"prompt": "Check the spread", "model_id": "private"}},
         })
@@ -599,19 +570,26 @@ class StrategyHubCoreTest(unittest.TestCase):
         for feat in ("adx_4h", "bb_width_4h_pct", "vol_ratio_4h", "ema_spread_4h_pct"):
             self.assertIn(feat, caps["supported_features"])
         starters = caps.get("starter_packages") or []
-        self.assertEqual(len(starters), 4)
-        enhanced = next(pkg for pkg in starters if pkg["package_id"] == "astra-official/v3-dual-enhanced-4h")
-        self.assertEqual(enhanced["payload"]["entry_policy"], "dual_enhanced_v1")
+        self.assertEqual(len(starters), 3)
+        self.assertEqual(
+            [pkg["package_id"] for pkg in starters],
+            [
+                "astra-official/ai-portfolio-core",
+                "astra-official/ai-portfolio-swing-4h",
+                "astra-official/ai-portfolio-momentum",
+            ],
+        )
         for pkg in starters:
             self.assertEqual(pkg["kind"], "strategy")
+            self.assertEqual(pkg["payload"]["mode"], "llm_portfolio_v2")
             report = inspect_package(pkg)
             self.assertTrue(report["ok"], report["errors"])
             res = import_package(pkg, actor="root")
             self.assertFalse(res["activated"])
-            if pkg is enhanced:
-                exported = export_strategy_version(res["imported_id"])
-                self.assertEqual(exported["payload"]["entry_policy"], "dual_enhanced_v1")
-        self.assertIn("v3_veto_desk", COUNCIL_PRESET_SUITES)
+            exported = export_strategy_version(res["imported_id"])
+            self.assertEqual(exported["payload"]["mode"], "llm_portfolio_v2")
+        self.assertIn("hedge_fund_desk", COUNCIL_PRESET_SUITES)
+        self.assertNotIn("v3_veto_desk", COUNCIL_PRESET_SUITES)
 
 
 if __name__ == "__main__":
@@ -628,7 +606,9 @@ def test_suite_local_caps_and_isolated_roles(monkeypatch, tmp_path):
                 "ASTRA_MIN_LEVERAGE": 1, "ASTRA_MAX_CONCURRENT_POSITIONS": 4,
                 "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 2, "ASTRA_MAX_RISK_PER_TRADE_USDT": 50}
     monkeypatch.setattr(risk_config, "current_values", lambda: baseline.copy())
-    spec = freeze_draft(OnlineStrategyDraft(name="bounded", mode="quant_pure"))
+    rt = {"model": "deepseek-chat", "api_key": "sk-secret", "provider_id": "p", "api_format": "openai_chat"}
+    with mock.patch("astra_backend.llm_manager.get_active_llm_runtime", return_value=rt):
+        spec = freeze_draft(OnlineStrategyDraft(name="bounded"))
     spec["risk_snapshot"].update(ASTRA_MAX_LEVERAGE=10, ASTRA_MAX_CONCURRENT_POSITIONS=0,
                                  ASTRA_MAX_RISK_PER_TRADE_USDT=0, ASTRA_LIMIT_ORDER_TTL_MINUTES=30)
     with mock.patch("astra_backend.strategy_workbench.get_account_risk_overrides", return_value={"ASTRA_MAX_LEVERAGE": 3}):
@@ -655,7 +635,10 @@ def test_suite_evidence_matches_selected_version_and_prompt_opt_out(monkeypatch,
     from astra_backend.strategy_hub import client_capabilities_payload
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
-    starter = client_capabilities_payload()["starter_packages"][1]
+    starter = next(
+        pkg for pkg in client_capabilities_payload()["starter_packages"]
+        if pkg["package_id"] == "astra-official/ai-portfolio-core"
+    )
     version = import_package(starter)["imported_id"]
     arm = {"version_id": version, "metrics": {"total_trades": 45, "win_rate_pct": 40}}
     other = {"version_id": "other", "metrics": {"total_trades": 100}}
@@ -677,17 +660,15 @@ def test_suite_evidence_matches_selected_version_and_prompt_opt_out(monkeypatch,
 def test_suite_rejects_unknown_settings_and_preserves_zero_weight():
     import pytest
 
-    from astra_backend.playbook_registry import effective_playbook_policy
     from astra_backend.strategy_models import SuitePolicy
 
-    for policy in ({"weights": {"unknown": 1}}, {"revision": 2}, {"max_drift_bps": 0},
+    for policy in ({"revision": 2}, {"max_drift_bps": 0},
                    {"max_spread_bps": 10, "unknown": True}, {"routing": "force_market"}):
         with pytest.raises(ValueError):
             SuitePolicy.model_validate(policy)
-    pb = "S4_DONCHIAN_BREAKOUT"
-    version = {"suite": {"weights": {pb: 0}}, "dynamic_weight_enabled": True}
-    effective = effective_playbook_policy(version, dynamic_weights={pb: 1.5})
-    assert effective[pb]["disabled"] and effective[pb]["risk_multiplier"] == 0
+    valid = SuitePolicy.model_validate({"routing": "maker_only", "max_spread_bps": 12, "max_drift_bps": 15})
+    assert valid.routing == "maker_only"
+    assert valid.max_spread_bps == 12
 
 
 def test_starter_suite_round_trip_with_stricter_entry_floor(monkeypatch, tmp_path):

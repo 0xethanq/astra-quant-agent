@@ -60,20 +60,30 @@ const changedValues = computed(() => Object.fromEntries(
 ));
 
 const activeAudit = computed(() => previewResult.value?.risk_audit || riskState.value?.risk_audit || {});
+const isAiOnlyMode = computed(() => (
+  schema.value?.execution_model === 'ai_only' || activeAudit.value?.execution_model === 'ai_only'
+));
 const macroEntryConfidence = computed(() => (
   previewResult.value?.valid ? previewResult.value.macro_counter_entry_confidence
     : riskState.value?.macro_counter_entry_confidence
 ));
 const tierPlan = computed(() => previewResult.value?.confidence_tier_plan ?? riskState.value?.confidence_tier_plan ?? []);
 const showAdvancedGroups = ref(false);
+const showAdvisoryParams = ref(false);
+const enforcedGroups = computed<any[]>(() => (
+  (schema.value?.groups || []).filter((g: any) => groupedParams(g.id).length > 0)
+));
 const primaryGroups = computed<any[]>(() => {
-  const all = schema.value?.groups || [];
+  const all = enforcedGroups.value;
   return all.length > 1 ? all.slice(0, 1) : all;
 });
 const advancedGroups = computed<any[]>(() => {
-  const all = schema.value?.groups || [];
+  const all = enforcedGroups.value;
   return all.length > 1 ? all.slice(1) : [];
 });
+const advisoryParams = computed<any[]>(() => (
+  (schema.value?.params || []).filter((p: any) => p.enforcement === 'advisory' && p.type !== 'bool')
+));
 const requiresHighRiskPhrase = computed(() => Boolean(previewResult.value?.high_risk));
 const expectedPhrase = computed(() => String(previewResult.value?.high_risk_phrase || schema.value?.high_risk_phrase || 'HIGH RISK'));
 
@@ -138,7 +148,9 @@ watch(
 );
 
 function groupedParams(groupId: string): any[] {
-  return (schema.value?.params || []).filter((p: any) => p.group === groupId && p.type !== 'bool');
+  return (schema.value?.params || []).filter(
+    (p: any) => p.group === groupId && p.type !== 'bool' && (!isAiOnlyMode.value || p.enforcement !== 'advisory'),
+  );
 }
 
 function displayValue(param: any): number {
@@ -433,7 +445,7 @@ async function saveRisk() {
           </div>
         </div>
 
-        <div class="wb-toggle-row">
+        <div v-if="!isAiOnlyMode" class="wb-toggle-row">
           <div class="wb-setting-meta">
             <span class="wb-setting-title">{{ t('admin.strategy.riskScaleOutLabel') }}</span>
             <span class="wb-setting-desc">{{ t('admin.strategy.riskScaleOutDesc') }}</span>
@@ -472,15 +484,16 @@ async function saveRisk() {
               <template v-else>{{ t('admin.strategy.riskAuditHealthy') }}</template>
             </strong>
           </div>
-          <span v-if="activeAudit?.theoretical_max_rr" class="badge mono num">
+          <span v-if="!isAiOnlyMode && activeAudit?.theoretical_max_rr" class="badge mono num">
             {{ t('admin.strategy.riskAuditTheoreticalRr') }}: {{ activeAudit.theoretical_max_rr }}
           </span>
         </div>
 
-        <p v-if="macroEntryConfidence != null" class="st-muted">
+        <p v-if="isAiOnlyMode" class="st-muted">{{ t('admin.strategy.riskAiOnlyNotice') }}</p>
+        <p v-if="!isAiOnlyMode && macroEntryConfidence != null" class="st-muted">
           {{ t('admin.strategy.riskMacroEntryEffective', undefined, { value: macroEntryConfidence }) }}
         </p>
-        <ConfidenceTierPreview :tiers="tierPlan" />
+        <ConfidenceTierPreview v-if="!isAiOnlyMode" :tiers="tierPlan" />
         <p v-if="previewError" role="alert" class="st-err-line">{{ previewError }}</p>
         <p v-if="previewResult?.error" role="alert" class="st-err-line">{{ previewResult.error }}</p>
         <ul v-if="(activeAudit?.issues || []).length" class="st-issue-list">
@@ -606,6 +619,74 @@ async function saveRisk() {
           </div>
         </section>
       </div>
+    </div>
+
+    <!-- Advisory / Legacy Parameters (AI-Only Reference Only) -->
+    <div v-if="isAiOnlyMode && advisoryParams.length" class="st-tab-stack">
+      <div>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :aria-expanded="showAdvisoryParams"
+          :aria-controls="showAdvisoryParams ? 'rk-advisory-params' : undefined"
+          @click="showAdvisoryParams = !showAdvisoryParams"
+        >
+          <ChevronUp v-if="showAdvisoryParams" :size="14" />
+          <ChevronDown v-else :size="14" />
+          <span>
+            {{
+              showAdvisoryParams
+                ? t('admin.strategy.riskAdvisoryToggleHide')
+                : t('admin.strategy.riskAdvisoryToggleShow', undefined, { count: advisoryParams.length })
+            }}
+          </span>
+        </button>
+      </div>
+      <section v-if="showAdvisoryParams" id="rk-advisory-params" class="card">
+        <header class="card-head">
+          <div>
+            <h2 class="card-title">{{ t('admin.strategy.riskAdvisoryTitle') }}</h2>
+            <p class="card-sub">{{ t('admin.strategy.riskAdvisoryDesc') }}</p>
+          </div>
+          <span class="badge mono">{{ t('admin.strategy.riskAdvisoryBadge') }}</span>
+        </header>
+        <div class="wb-panel-body">
+          <div v-for="param in advisoryParams" :key="param.key" class="wb-setting-row">
+            <div class="wb-setting-meta">
+              <label :for="`rk-${param.key}`" class="wb-setting-title">
+                {{ isEn ? (param.label_en || param.label) : param.label }}
+              </label>
+              <span class="wb-setting-desc">{{ param.desc }}</span>
+              <code class="mono st-env-key">{{ param.key }}</code>
+            </div>
+            <div class="st-input-wrap">
+              <BaseSwitch
+                v-if="param.control === 'switch'"
+                :id="`rk-${param.key}`"
+                :model-value="Boolean(formValues[param.key])"
+                :label="isEn ? (param.label_en || param.label) : param.label"
+                :disabled="!isSuperadmin"
+                @update:model-value="updateDisplayValue(param, $event ? '1' : '0')"
+              />
+              <input
+                v-else
+                :id="`rk-${param.key}`"
+                type="number"
+                inputmode="decimal"
+                class="field mono num"
+                :aria-label="isEn ? (param.label_en || param.label) : param.label"
+                :value="displayValue(param)"
+                :step="Number(param.step || 1) * Number(param.display_scale || 1)"
+                :min="param.min !== undefined ? Number(param.min) * Number(param.display_scale || 1) : undefined"
+                :max="param.max !== undefined ? Number(param.max) * Number(param.display_scale || 1) : undefined"
+                :disabled="!isSuperadmin"
+                @input="updateDisplayValue(param, ($event.target as HTMLInputElement).value)"
+              />
+              <span v-if="param.unit" class="badge mono">{{ param.unit }}</span>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
 
     <!-- Save Footer with HIGH RISK gate -->

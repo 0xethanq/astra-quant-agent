@@ -51,7 +51,6 @@ def evaluate_snapshot_rules(
     ws_sidecar_enabled: Optional[bool] = None,
     delivery_backlog_limit: int = DEFAULT_DELIVERY_BACKLOG_LIMIT,
     watchdog_stale_s: float = DEFAULT_WATCHDOG_STALE_SECONDS,
-    parity_stale_s: float = DEFAULT_PARITY_STALE_SECONDS,
     ws_stale_s: float = DEFAULT_WS_STALE_SECONDS,
 ) -> List[Dict[str, Any]]:
     """Evaluate all built-in operational SLO rules against a metrics snapshot.
@@ -167,29 +166,7 @@ def evaluate_snapshot_rules(
         "value": {"estimated_cost_usd": round(est_cost, 6), "threshold_usd": daily_usd_cap},
     })
 
-    # 7. Parity audit drift or staleness
-    pa = snapshot.get("parity_audit") if isinstance(snapshot.get("parity_audit"), dict) else {}
-    drift_cnt = int(_num(pa.get("drift_alerts_count")) or 0)
-    checked_cycles = int(_num(pa.get("checked_cycles")) or 0)
-    pa_ts = _num(pa.get("ts"))
-    pa_age = round(max(0.0, gen_ts - pa_ts), 1) if pa_ts is not None else None
-    pa_stale = bool(pa_age is not None and checked_cycles > 0 and pa_age > parity_stale_s)
-    pa_firing = drift_cnt > 0 or pa_stale
-    pa_parts: List[str] = []
-    if drift_cnt > 0:
-        pa_parts.append(f"检测到 {drift_cnt} 项实盘/回放漂移（一致率 {pa.get('intent_match_rate_pct', '--')}%）")
-    if pa_stale and pa_age is not None:
-        pa_parts.append(f"一致性审计已 {round(pa_age / 3600.0, 1)}h 未刷新")
-    rules.append({
-        "rule_id": "parity_drift_or_stale",
-        "severity": "warning",
-        "firing": pa_firing,
-        "title": "实盘与回放一致性异常",
-        "detail": "；".join(pa_parts) if pa_parts else "实盘与回放一致性审计正常",
-        "value": {"drift_alerts_count": drift_cnt, "age_s": pa_age},
-    })
-
-    # 8. WebSocket sidecar staleness (only active when ASTRA_WS_SIDECAR_ENABLED=1)
+    # 7. WebSocket sidecar staleness (only active when ASTRA_WS_SIDECAR_ENABLED=1)
     ws = snapshot.get("market_stream_health") if isinstance(snapshot.get("market_stream_health"), dict) else {}
     ws_written = _num(ws.get("written_at_ms"))
     ws_age = round(max(0.0, gen_ts - ws_written / 1000.0), 1) if ws_written is not None else None

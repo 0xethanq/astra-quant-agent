@@ -128,10 +128,6 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
               <strong>{{ arm.inference_health.succeeded_batches ?? 0 }} / {{ arm.inference_health.failed_batches ?? 0 }}</strong>
             </div>
             <div>
-              <span>Genuine (A / R / V)</span>
-              <strong>{{ arm.inference_health.genuine_approve ?? 0 }} / {{ arm.inference_health.genuine_reduce ?? 0 }} / {{ arm.inference_health.genuine_veto ?? 0 }}</strong>
-            </div>
-            <div>
               <span>Fail-Closed Drops</span>
               <strong>{{ arm.inference_health.fail_closed_candidates ?? 0 }}</strong>
             </div>
@@ -196,28 +192,6 @@ function fmtActionMap(map: Record<string, string> | undefined): string {
               <strong>{{ props.attribution?.cost_model?.source || arm.metrics_summary?.cost_model_source || 'default' }}</strong>
             </div>
           </div>
-        </div>
-
-        <div v-if="Object.keys(arm.playbook_breakdown || {}).length" class="wrd-table-wrap">
-          <h5 class="wrd-mini-head">{{ t('admin.strategy.workbenchPlaybookBreakdown') }}</h5>
-          <table class="table" :aria-label="t('admin.strategy.workbenchPlaybookBreakdown')">
-            <thead>
-              <tr>
-                <th scope="col">{{ t('admin.strategy.workbenchPlaybookCol') }}</th>
-                <th scope="col">Trades</th>
-                <th scope="col">Win Rate</th>
-                <th scope="col">Net PnL</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(row, pb) in arm.playbook_breakdown" :key="pb">
-                <th scope="row" class="mono">{{ pb }}</th>
-                <td class="mono num">{{ row.trades }}</td>
-                <td class="mono num">{{ row.win_rate_pct }}%</td>
-                <td class="mono num">{{ formatSignedNumber(row.net_pnl_usdt, 2) }}</td>
-              </tr>
-            </tbody>
-          </table>
         </div>
 
         <div v-if="Object.keys(arm.by_symbol || {}).length" class="wrd-table-wrap">

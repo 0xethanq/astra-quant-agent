@@ -1,9 +1,8 @@
-"""Exercise the strategy review lifecycle against the installed edition, offline."""
+"""Exercise the Pure-AI strategy review, handoff preview, activation, and rollback lifecycle offline."""
+from __future__ import annotations
 
 from datetime import date
 import json
-
-import pytest
 
 from astra_backend import strategy_replay_jobs as jobs
 from astra_backend import strategy_workbench as wb
@@ -29,31 +28,29 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
     monkeypatch.setattr(
         instrument_pool, "load_instruments", lambda: [{"instId": symbol}]
     )
+    monkeypatch.setattr(wb, "resolve_strategy_model", lambda _: {"model": "mock-ai"})
 
-    # Quantitative examples can be inspected, replayed, and shadowed offline, but cannot be published online.
-    examples = client_capabilities_payload()["examples"]
-    baseline_qp = import_package(
-        next(pkg for pkg in examples if pkg["metadata"]["name"] == "RSI 4H")
-    )["imported_id"]
-    with pytest.raises(ValueError, match="Only AI portfolio versions can be published"):
-        wb.activate(account, baseline_qp, expected=None)
+    # Starter suites are Pure-AI and can be inspected, imported inactive, replayed, and shadowed.
+    starters = client_capabilities_payload()["starter_packages"]
+    assert len(starters) == 3
+    core_pkg = next(pkg for pkg in starters if pkg["package_id"].endswith("/ai-portfolio-core"))
+    swing_pkg = next(pkg for pkg in starters if pkg["package_id"].endswith("/ai-portfolio-swing-4h"))
+    assert inspect_package(core_pkg)["ok"]
+    assert inspect_package(swing_pkg)["ok"]
 
-    sample = next(pkg for pkg in examples if pkg["metadata"]["name"] == "EMA 4H")
-    assert inspect_package(sample)["ok"]
-    imported = import_package(sample)
-    candidate_qp = imported["imported_id"]
-    assert not imported["activated"]
+    imp_base = import_package(core_pkg)
+    imp_cand = import_package(swing_pkg)
+    assert not imp_base["activated"]
+    assert not imp_cand["activated"]
+    baseline = imp_base["imported_id"]
+    candidate = imp_cand["imported_id"]
 
-    # Online activation + reviewed upgrade + rollback uses AI portfolio V2 versions.
-    monkeypatch.setattr(wb, "resolve_strategy_model", lambda _: {})
-    baseline = wb.save_version({"name": "AI Baseline", "mode": "llm_portfolio_v2"})["id"]
-    candidate = wb.save_version({"name": "AI Candidate", "mode": "llm_portfolio_v2", "cadence_minutes": 60})["id"]
     wb.activate(account, baseline, expected=None)
     before = wb._path().read_bytes()
     assert "review" not in wb.list_versions(account)["activation_history"][0]
     assert wb.list_versions(account)["active_version"] == baseline
 
-    start, end = date(2026, 1, 1), date(2026, 2, 5)
+    start, end = date(2026, 1, 1), date(2026, 1, 3)
     warehouse = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
     for interval, step, warmup in (("15m", BAR_MS, 0), ("4h", FOUR_HOURS_MS, 100)):
         bars = []
@@ -62,8 +59,29 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
             bars.append([ts, price, price + 1, price - 1, price, 100])
         warehouse.ingest_candles(edition.venue, symbol, interval, bars)
 
+    def _mock_llm(*_a, **_kw):
+        return (
+            json.dumps({"macro_assessment": "ok", "decisions": {symbol: {"action": "WAIT", "confidence": 50}}}),
+            "stop",
+            {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
+            10,
+        )
+
+    from astra_backend import llm_manager
+    rt = {
+        "model": "deepseek-chat",
+        "api_key": "test-secret",
+        "provider_id": "offline",
+        "base_url": "https://x.invalid",
+        "reasoning_effort": "low",
+        "api_format": "openai_chat",
+    }
+    monkeypatch.setattr(llm_manager, "get_active_llm_runtime", lambda: dict(rt))
+    monkeypatch.setattr(llm_manager, "resolve_model_runtime", lambda _m: dict(rt))
+    monkeypatch.setattr(llm_manager, "execute_llm_request", _mock_llm)
+
     request = ReplayRequest(
-        version_ids=[baseline_qp, candidate_qp],
+        version_ids=[baseline, candidate],
         symbols=[symbol],
         start=start,
         end=end,
@@ -87,36 +105,27 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
     job = jobs.get_replay_job(job_id)
     assert job["status"] == "completed", job.get("error")
     assert job["report"]["symbols"] == [symbol]
-    start_shadow_session(account, candidate_qp, venue=edition.venue)
+
+    start_shadow_session(account, candidate, venue=edition.venue)
     step_shadow_for_account(
         account,
         as_of_ms=_ms(end),
         warehouse=warehouse,
-        all_factors=[
-            {"instId": symbol, "price": 105, "ema21_4h": 105, "ema55_4h": 100}
-        ],
+        all_factors=[{"instId": symbol, "price": 105, "ema21_4h": 105, "ema55_4h": 100}],
+        llm_call_fn=lambda **_kw: ({"macro_assessment": "ok", "decisions": {symbol: {"action": "WAIT"}}}, {}),
     )
-    qp_review = strategy_review(account, candidate_qp, job_id)
-    assert qp_review["shadow"]["cycles_evaluated"] == 1
-    assert qp_review["shadow"]["last_step_at_ms"] == _ms(end)
-    assert len(job["report"]["arms"]) == 2
-    assert len(qp_review["replay"]["arms"]) == 1
-    arm = qp_review["replay"]["arms"][0]
-    original = next(a for a in job["report"]["arms"] if a["version_id"] == arm["version_id"])
-    assert arm["version_id"] == candidate_qp
-    assert arm["windows"] == original["rolling_validation"] and len(arm["windows"]) == 1
-    for metric in ("total_return_pct", "max_drawdown_pct", "total_trades", "fees_usdt"):
-        assert arm[metric] == original["metrics"][metric]
-    assert arm["estimated_cost_usd"] == 0
+    review = strategy_review(account, candidate, job_id)
+    assert review["shadow"]["cycles_evaluated"] == 1
+    assert review["handoff_preview"]["auto_close_disabled"] is True
+    assert review["handoff_preview"]["rollback_target"] == baseline
 
-    review = strategy_review(account, candidate, None)
     activate_reviewed(
         account,
         candidate,
         expected=baseline,
         actor="test",
         reason="reviewed",
-        job_id=None,
+        job_id=job_id,
         review_id=review["review_id"],
     )
     path.unlink()
