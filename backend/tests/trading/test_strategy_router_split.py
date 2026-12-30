@@ -79,6 +79,7 @@ WORKBENCH_ROUTES = {
     ("/proposals/{proposal_key}/action", "POST"),
     ("/causal-lessons", "GET"),
     ("/runtime-diagnostics", "GET"),
+    ("/evolution-scorecard", "GET"),
     ("/trace/cycles", "GET"),
     ("/trace/cycles/{cycle_id}", "GET"),
     ("/trace/cycles/{cycle_id}/market", "GET"),

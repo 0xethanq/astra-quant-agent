@@ -63,6 +63,7 @@ def dispatch_llm_and_persist_decisions(*,
         urllib,
         strategy=None):
     """主脑批次：LLM 请求派发 → 决策解析归一 → 缓存/历史/持仓指令落盘 → 健康记录。"""
+    ctx = runtime_context if isinstance(runtime_context, dict) else {}
     try:
         t0 = time.time()
         deadline = monotonic() + float(thinking_timeout) if strategy is not None else None
@@ -88,7 +89,6 @@ def dispatch_llm_and_persist_decisions(*,
             _logger.debug("Falling back to static PortfolioPlanV2 schema: %s", exc)
             req_schema_v2 = schema_v2
         sys_prompt_used = str(sys_prompt_used or "") + addendum_fn()
-        ctx = runtime_context if isinstance(runtime_context, dict) else {}
 
         def validate_plan(
             parsed,
@@ -491,18 +491,17 @@ def dispatch_llm_and_persist_decisions(*,
                 or usage_obj.get("cache_read_input_tokens")
                 or 0
             )
-            rt_ctx = runtime_context if isinstance(runtime_context, dict) else {}
             record_live_ai_interventions(
-                _fwd_account_key(),
+                ctx.get("account_key") or _fwd_account_key(),
                 strategy_version_id=(strategy.get("id") if isinstance(strategy, dict) else None),
                 position_management=pos_mgmt_list,
                 packages=packages,
-                live_positions=rt_ctx.get("live_positions") or (),
+                live_positions=ctx.get("active_positions") or (),
                 model_name=str(model_name or ""),
                 tokens_in=pt,
                 tokens_out=ct,
                 tokens_cached=cached,
-                equity_usdt=float(rt_ctx.get("equity_usdt") or 0.0),
+                equity_usdt=ctx.get("equity_usdt") or 0,
                 now_ms=int(time.time() * 1000),
             )
         except Exception as fwd_exc:
@@ -523,7 +522,7 @@ def dispatch_llm_and_persist_decisions(*,
             from astra_backend.strategy_workbench import account_key as _fwd_account_key
 
             record_live_ai_interventions(
-                _fwd_account_key(),
+                ctx.get("account_key") or _fwd_account_key(),
                 strategy_version_id=(strategy.get("id") if isinstance(strategy, dict) else None),
                 cycle_failed=True,
                 model_name=str(model_name or ""),

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from astra_backend.config import env_bool, env_float
+from astra_backend.execution.risk_tiers import fresh_policy
 from astra_backend.metrics import build_snapshot
 
 OPS_ALERTS_STATE_KEY = "ops.alerts.state"
@@ -79,22 +80,27 @@ def evaluate_snapshot_rules(
 
     # 1. Protection watchdog errors or staleness
     pw = snapshot.get("protection_watchdog") if isinstance(snapshot.get("protection_watchdog"), dict) else {}
-    pw_errors = int(_num(pw.get("errors_count")) or 0)
+    pw_errors = _num(pw.get("errors_count"))
+    uncovered = _num(pw.get("uncovered_count", 0))
     pw_ts = _num(pw.get("ts"))
-    pw_age = round(max(0.0, gen_ts - pw_ts), 1) if pw_ts is not None else None
-    pw_firing = pw_errors > 0 or (pw_age is not None and pw_age > watchdog_stale_s)
+    pw_age = round(gen_ts - pw_ts, 1) if pw_ts is not None and 0 < pw_ts <= gen_ts else None
     pw_reasons: List[str] = []
-    if pw_errors > 0:
-        pw_reasons.append(f"修复/续期错误={pw_errors}")
+    if (pw_age is None or (snapshot.get("sources") or {}).get("protection_watchdog") is False
+            or any(n is None or n < 0 or not n.is_integer() for n in (pw_errors, uncovered))):
+        pw_reasons.append("巡检数据缺失或无效，保护状态未知")
+    if pw_errors:
+        pw_reasons.append(f"修复/续期错误={pw_errors:g}")
+    if uncovered:
+        pw_reasons.append(f"保护未覆盖且缺少补挂目标={uncovered:g}")
     if pw_age is not None and pw_age > watchdog_stale_s:
         pw_reasons.append(f"看门狗停滞 {int(pw_age)}s > {int(watchdog_stale_s)}s")
     rules.append({
         "rule_id": "watchdog_coverage_gap",
         "severity": "critical",
-        "firing": pw_firing,
+        "firing": bool(pw_reasons),
         "title": "云端保护看门狗异常",
         "detail": "；".join(pw_reasons) if pw_reasons else "云端保护巡检正常",
-        "value": {"errors_count": pw_errors, "age_s": pw_age},
+        "value": {"errors_count": pw_errors, "uncovered_count": uncovered, "age_s": pw_age},
     })
 
     # 2. Circuit breaker active
@@ -103,6 +109,12 @@ def evaluate_snapshot_rules(
     cb_exp = _num(cb.get("expires_at_ts")) or 0.0
     cb_active = bool(cb_raw_active and (cb_exp <= 0 or gen_ts < cb_exp))
     cb_reason = str(cb.get("reason") or "").strip()
+    cycle = snapshot.get("cycle_disclosure")
+    policy = fresh_policy(cycle, int(gen_ts)) if isinstance(cycle, dict) else None
+    if not cb_active and policy and policy["risk_level"] == "emergency":
+        cb_active = True
+        cb_exp = 0
+        cb_reason = "交易周期触发紧急熔断，已拦截开仓、加仓和自动追价，请查看风控日志"
     rules.append({
         "rule_id": "circuit_breaker_tripped",
         "severity": "critical",

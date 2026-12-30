@@ -284,14 +284,19 @@ def collect_protection_watchdog(path: Path) -> Optional[Dict[str, Any]]:
     """读取 `data/protection_watchdog_state.json`（可选源，缺失/损坏返回 None）。"""
     try:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError):
         return None
     if not isinstance(payload, dict):
         return None
-    out: Dict[str, Any] = {}
     ts = _number(payload.get("ts"))
-    if ts is not None:
-        out["ts"] = ts
+    warnings = payload.get("warnings")
+    if (ts is None or ts <= 0 or not isinstance(payload.get("errors"), list)
+            or not isinstance(warnings, list) or not all(isinstance(w, str) for w in warnings)):
+        return None
+    out: Dict[str, Any] = {
+        "ts": ts,
+        "uncovered_count": sum(w.startswith("uncovered_missing_targets:") for w in warnings),
+    }
     if "checked_positions" in payload:
         checked = _number(payload.get("checked_positions"))
         if checked is not None:

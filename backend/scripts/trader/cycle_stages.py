@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 
+from astra_backend.execution.entry_health import available_usdt, position_sizes
 from astra_backend.logging_setup import get_stdout_logger
 from astra_backend.time_utils import EPOCH_MS_THRESHOLD
 from scripts.trader.cycle_helpers import (
@@ -325,7 +326,7 @@ def fetch_positions_and_reconcile(*,
     | OKX 挂单对账（preflight `reconcile_pending_orders`） | `entries_blocked=True`（禁新开仓） | 日志 |
     """
     positions_ok, all_positions, positions_error = query_positions()
-    if not positions_ok:
+    if not positions_ok or position_sizes(all_positions) is None:
         _out_log.error("[Trader] Abort: unable to verify exchange positions: %s", positions_error)
         return None
     real_pos_dict = {}
@@ -360,6 +361,9 @@ def fetch_positions_and_reconcile(*,
 
     try:
         pending_orders = okx_rest.pending_orders()
+        if not isinstance(pending_orders, list) or any(not isinstance(row, dict) for row in pending_orders):
+            _out_log.error("[Trader] Abort: invalid pending orders snapshot")
+            return None
     except Exception as pending_exc:
         _out_log.error("[Trader] Abort: unable to verify pending orders: %s", pending_exc)
         return None
@@ -405,6 +409,9 @@ def fetch_positions_and_reconcile(*,
         bal_res = okx_rest.balances()
     except Exception as bal_exc:
         _out_log.error("[Trader] Abort: unable to verify account balance: %s", bal_exc)
+        return None
+    if available_usdt(bal_res) is None:
+        _out_log.error("[Trader] Abort: invalid USDT balance snapshot")
         return None
     usdt_available = 0.0
     if bal_res:
@@ -752,7 +759,11 @@ def cycle_disclosure_summary(payload: dict) -> str:
     n_ven = int(payload.get("broken_venue_count") or 0)
     if n_ven:
         parts.append(f"凭证坏所={n_ven}({','.join(payload.get('broken_venues') or [])})")
-    if payload.get("entries_blocked"):
+    if payload.get("risk_level") and payload["risk_level"] != "normal":
+        parts.append(f"风控={payload['risk_level']}（{payload['risk_reason']}，新增保证金额度 {payload['entry_budget_pct']}%）")
+    elif payload.get("health_block"):
+        parts.append(f"健康风控={payload['health_block']}（禁本轮开仓及加仓）")
+    elif payload.get("entries_blocked"):
         parts.append("对账失败（禁本轮新开仓）")
     if payload.get("session_restricted"):
         # 在常驻周期披露行输出交易时段降级原因

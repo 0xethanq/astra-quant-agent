@@ -22,7 +22,13 @@ import BaseSwitch from '../../../components/base/BaseSwitch.vue';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { fmtDateTime } from '../../../utils/format';
-import type { AgentInspectorPayload, AgentPatrolReport, StagedPromptContext } from './agentLogic';
+import {
+  safeAdminPath,
+  type AgentInspectorPayload,
+  type AgentPatrolFinding,
+  type AgentPatrolReport,
+  type StagedPromptContext,
+} from './agentLogic';
 
 type InspectorTab = 'overview' | 'risk' | 'prompt' | 'council' | 'snapshots';
 
@@ -138,6 +144,22 @@ const patrolStatusLabel = computed(() => {
 
 function stageQuick(labelKey: string, promptKey: string) {
   emit('stage', { label: t(labelKey), prompt: t(promptKey) });
+}
+
+const topPatrolFindings = computed<AgentPatrolFinding[]>(() =>
+  Array.isArray(props.patrol?.findings) ? props.patrol.findings.slice(0, 4) : [],
+);
+
+function stagePatrolFinding(finding: AgentPatrolFinding) {
+  emit('stage', {
+    label: finding.title,
+    prompt: t('admin.agent.patrolStageFindingPrompt', undefined, {
+      title: finding.title,
+      evidence: finding.evidence || finding.detail || '—',
+      impact: finding.impact || '—',
+      verification: finding.verification || '—',
+    }),
+  });
 }
 
 function handleSwitch(target: string, enabled: boolean, label: string, itemId?: string) {
@@ -345,8 +367,49 @@ function isBusy(target: string, itemId?: string): boolean {
                 <span>{{ t('admin.agent.patrolFindingsLabel') }}</span>
                 <strong>{{ props.patrol.findings_count ?? 0 }}</strong>
               </div>
+              <div v-if="(props.patrol.issue_tracker?.recurring_count ?? 0) > 0">
+                <span>{{ t('admin.agent.patrolRecurringLabel') }}</span>
+                <strong>{{ props.patrol.issue_tracker?.recurring_count }}</strong>
+              </div>
+              <div v-if="(props.patrol.issue_tracker?.resolved_since_last?.length ?? 0) > 0">
+                <span>{{ t('admin.agent.patrolResolvedLabel') }}</span>
+                <strong>{{ props.patrol.issue_tracker?.resolved_since_last?.length }}</strong>
+              </div>
             </div>
             <p v-if="props.patrol.generated_at_bj" class="ag-sum-meta mono">{{ props.patrol.generated_at_bj }}</p>
+            <div v-if="topPatrolFindings.length" class="ag-patrol-findings">
+              <div v-for="(item, idx) in topPatrolFindings" :key="item.issue_key || idx" class="ag-issue-item">
+                <div class="ag-mod-top">
+                  <span class="ag-mod-name">{{ item.title }}</span>
+                  <span
+                    v-if="(item.recurrence?.consecutive_runs ?? 1) >= 2"
+                    class="badge badge-warn mono"
+                  >
+                    {{ t('admin.agent.patrolRecurringTag', undefined, { n: item.recurrence?.consecutive_runs ?? 2 }) }}
+                  </span>
+                </div>
+                <p class="ag-mod-prev">
+                  {{ t('admin.agent.patrolEvidencePrefix') }}: {{ item.evidence || item.detail }}
+                </p>
+                <p v-if="item.recommendation" class="ag-mod-prev">
+                  {{ t('admin.agent.patrolRecommendationPrefix') }}: {{ item.recommendation }}
+                </p>
+                <div class="ag-mod-top">
+                  <RouterLink :to="safeAdminPath(item.action_path)" class="ag-link-chip">
+                    <span>{{ t('admin.agent.patrolInspectLink') }}</span>
+                    <ArrowUpRight :size="12" />
+                  </RouterLink>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    @click="stagePatrolFinding(item)"
+                  >
+                    <MessageSquarePlus :size="12" />
+                    <span>{{ t('admin.agent.patrolStageFindingBtn') }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
             <button
               type="button"
               class="btn btn-ghost btn-sm ag-ask-btn"
@@ -687,6 +750,11 @@ function isBusy(target: string, itemId?: string): boolean {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.ag-patrol-findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
 }
 .ag-issue-item,
 .ag-mod-row {

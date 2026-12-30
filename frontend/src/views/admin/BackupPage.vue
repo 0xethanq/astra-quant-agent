@@ -13,9 +13,12 @@ async function rehearse(name: string) {
 }
 const toast = useToast()
 const { ask } = useConfirm()
-import { ref, computed, defineAsyncComponent, onMounted, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, watch } from 'vue'
 import PageHeader from '../../components/admin/PageHeader.vue'
 import BaseTabs from '../../components/base/BaseTabs.vue'
+const RiskIncidents = defineAsyncComponent(() => import('./RiskIncidents.vue'))
+const HealthCenter = defineAsyncComponent(() => import('./HealthCenter.vue'))
+const FaultDrillPanel = defineAsyncComponent(() => import('./FaultDrillPanel.vue'))
 const PolicySnapshotPage = defineAsyncComponent(() => import('./PolicySnapshotPage.vue'))
 const AboutPage = defineAsyncComponent(() => import('./AboutPage.vue'))
 const AdminSysPage = defineAsyncComponent(() => import('./AdminSysPage.vue'))
@@ -28,9 +31,11 @@ import { useRoute, useRouter } from 'vue-router'
 const { t } = useI18n()
 const { activeTz } = useTimezone()
 
-type BkTab = 'backup' | 'policy' | 'adminsys' | 'version';
+type BkTab = 'incidents' | 'health' | 'backup' | 'policy' | 'adminsys' | 'version';
 const SYSTEM_TAB_PATHS: Record<BkTab, string> = {
   backup: '/admin/system',
+  health: '/admin/system/health',
+  incidents: '/admin/system/incidents',
   policy: '/admin/system/policy',
   adminsys: '/admin/system/accounts',
   version: '/admin/system/version',
@@ -38,6 +43,8 @@ const SYSTEM_TAB_PATHS: Record<BkTab, string> = {
 function resolveBkTab(raw: unknown): BkTab {
   const v = Array.isArray(raw) ? raw[0] : raw;
   const s = String(v || '').toLowerCase();
+  if (s === 'incidents') return 'incidents';
+  if (s === 'health') return 'health';
   if (s === 'policy') return 'policy';
   if (s === 'adminsys' || s === 'accounts') return 'adminsys';
   if (s === 'version' || s === 'about') return 'version';
@@ -72,6 +79,8 @@ watch(activeTab, (next) => {
 });
 const tabs = computed(() => [
   { key: 'backup', label: t('admin.backup.tabBackup') },
+  { key: 'health', label: t('admin.health.title') },
+  { key: 'incidents', label: t('admin.incidents.title') },
   { key: 'policy', label: t('admin.policySnapshot.title') },
   { key: 'adminsys', label: t('admin.adminsys.title') },
   { key: 'version', label: t('admin.about.title') },
@@ -420,7 +429,9 @@ const bandFacts = computed(() => {
   ]
 })
 
-onMounted(load)
+watch(activeTab, tab => {
+  if (tab === 'backup' && !simple.value) void load()
+}, { immediate: true })
 </script>
 
 <template>
@@ -679,9 +690,19 @@ onMounted(load)
 
             <p class="bk-hint">{{ t('admin.backup.archiveHint') }}</p>
           </section>
+
+          <FaultDrillPanel :can-run="auth.isSuperadmin" />
         </div>
       </template>
     </template>
+    </div>
+
+    <div v-else-if="activeTab === 'health'" id="bk-panel-health" role="tabpanel" aria-labelledby="bk-tab-health" tabindex="0" class="bk-panel">
+      <HealthCenter />
+    </div>
+
+    <div v-else-if="activeTab === 'incidents'" id="bk-panel-incidents" role="tabpanel" aria-labelledby="bk-tab-incidents" tabindex="0" class="bk-panel">
+      <RiskIncidents />
     </div>
 
     <div v-else-if="activeTab === 'policy'" id="bk-panel-policy" role="tabpanel" aria-labelledby="bk-tab-policy" tabindex="0" class="bk-panel">

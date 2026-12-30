@@ -226,6 +226,8 @@ def persist_dashboard_cache(data):
 
 _DASHBOARD_LOGGER = logging.getLogger("astra.dashboard_cache")
 CACHE_DATA = load_persisted_dashboard_cache()
+# Keep the account fingerprint out of public and persisted dashboard payloads.
+_POSITION_SOURCE: tuple[dict, str] | None = None
 LAST_CACHE_TIME = 0
 CACHE_LOCK = None
 _CYCLE_LOCK = threading.Lock()
@@ -299,8 +301,43 @@ def update_cache_cycle():
         _update_cache_cycle_unlocked()
 
 
+def account_snapshot(account: str) -> dict | None:
+    """Only the current account's fresh, successful private snapshot can establish zero positions."""
+    cache = CACHE_DATA
+    source = _POSITION_SOURCE
+    if not source or source[0] is not cache or not account or source[1] != account:
+        return None
+    health = cache.get("data_health") or {}
+    if cache.get("is_stale") or health.get("status") not in {"LIVE", "PARTIAL"}:
+        return None
+    stamp = parse_instant(cache.get("timestamp"))
+    if stamp is None or not 0 <= time.time() - stamp.timestamp() <= 60:
+        return None
+    venue, _, rest = account.partition(":")
+    mode = rest.partition(":")[0]
+    rows = cache.get("positions")
+    if cache.get("environment") != mode or not isinstance(rows, list):
+        return None
+    if any(not isinstance(row, dict) or row.get("venue", venue) != venue
+           or row.get("environment", mode) != mode for row in rows):
+        return None
+    return cache
+
+
+def handoff_positions(account: str) -> list[dict] | None:
+    snapshot = account_snapshot(account)
+    return snapshot["positions"] if snapshot is not None else None
+
+
 def _update_cache_cycle_unlocked():
-    global CACHE_DATA, LAST_CACHE_TIME
+    global CACHE_DATA, LAST_CACHE_TIME, _POSITION_SOURCE
+    from scripts.okx_runtime import current_environment
+
+    try:
+        source_account = current_environment().identity
+    except (OSError, ValueError, RuntimeError) as exc:
+        _logger.warning("Position source unavailable: %s", type(exc).__name__)
+        source_account = None
     tz_beijing = get_business_timezone()
     now_bj = datetime.datetime.now(tz_beijing)
     today_bj_str = now_bj.strftime("%Y-%m-%d")
@@ -495,9 +532,12 @@ def _update_cache_cycle_unlocked():
     # 看板与决策侧统一口径，不再输出全市场宏观体制估算字段
     new_data.pop("market_regime", None)
     _active_venue = _active_edition_venue()
+    _POSITION_SOURCE = None
     try:
-        from scripts.okx_runtime import current_environment
-        _okx_mode = str(current_environment().mode or "demo").lower()
+        environment = current_environment()
+        _okx_mode = str(environment.mode or "demo").lower()
+        if source_account and source_account == environment.identity:
+            _POSITION_SOURCE = (new_data, source_account)
         # 保持环境快照契约字段完整（单所专版下 is_mixed_environment 恒为 False）
         new_data["environment"] = _okx_mode
         new_data["venue_environments"] = {_active_venue: _okx_mode}

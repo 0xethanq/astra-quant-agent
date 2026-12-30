@@ -96,12 +96,12 @@ council → policy → prompts；路由表对拍门 `tests/trading/test_strategy
 | 提示词 | `prompt_views.py`、`dashboard_payload/prompts*` |
 | 策略工作台 | `strategy_workbench.py`（套件版本冻结、加权因子和委托限制在 `strategy_suite.py`，策略草案模型与校验契约在 `strategy_models.py`，账户风控覆盖与生命周期上下文在 `strategy_workbench_risk.py`，服务端完整克隆与有效设置视图在 `strategy_clone.py`）保存策略版本及账户生效状态，`strategy_review.py` 汇总版本差异、同账户回放、持仓交接预检与影子运行证据，`strategy_replay.py` 回放历史行情（门面，核心实现在 `replay/`），`strategy_replay_jobs.py` 管理回测任务与结果，`shadow_runner.py`（单轮策略评估拆在 `shadow_evaluation.py`，影子风控与虚拟账本汇总在 `shadow_report.py`）在隔离虚拟沙箱账户上实时并行评估单个候选策略并生成前瞻对比报告，`feature_graduation.py` 基于本机台账/回放/影子评估 4 项默认关闭能力的毕业就绪度 |
 | 通用 | `time_utils.py`、`i18n.py`（语言无关错误码 + `Accept-Language`/`ASTRA_LOCALE` 解析）、`math_utils.py`、`schemas.py`、`schedule_store.py`、`trading_session_store.py`（交易时段配置的读写；判定纯函数在 `scripts/trader/session.py`）、`job_runner.py`（后台控制面受控脚本异步执行器） |
-| 可观测性 | `metrics.py`（Prometheus 文本 exposition 的唯一渲染点；各域采集器拆在 `metrics_collectors.py`；路由薄壳在 `routers/system/` 的 `health.py::admin_metrics`）、`ops_alerts.py`（进程内原生 SLO 告警评估器与 Alertmanager Webhook 桥接）、`trace_store.py`（全链路决策→订单→持仓生命周期归因门面，仓储拆在 `trace/`） |
+| 可观测性 | `health_center.py`（管理员只读健康诊断）、`risk_incidents.py`（按账户记录风控事件和事故复盘）、`trade_archive.py`（按账户汇总交易全生命周期档案与执行质量分析）、`evolution_eval.py`（发布后自动观察、回滚提示与 6 维度独立 AI 评估记分卡）、`fault_drills.py`（隔离离线故障注入与灾备恢复演练套件）、`health_repo.py`（按账户统计订单和按实例统计网关数据）、 `metrics.py`（Prometheus 文本 exposition 的唯一渲染点；各域采集器拆在 `metrics_collectors.py`；路由薄壳在 `routers/system/` 的 `health.py::admin_metrics`）、`ops_alerts.py`（进程内原生 SLO 告警评估器与 Alertmanager Webhook 桥接）、`trace_store.py`（全链路决策→订单→持仓生命周期归因门面，仓储拆在 `trace/`） |
 
 ### L4 纯计算/载荷子包（新代码的默认去处）
 
 `agent/`、`attribution/`、`llm/`、`council/`、`policy/`、`dashboard_payload/`、`execution/`、`exchanges/`、
-`routers/`、`sandbox/`、`trace/`（`schema.py`、`decision_repo.py`、`order_intent_repo.py`、`query_repo.py`）、`replay/`（`loader.py`、`planner.py`、`simulator.py`、`metrics.py`、`report.py`）。
+`routers/`、`sandbox/`、`trace/`（`schema.py`、`decision_repo.py`、`order_intent_repo.py`、`query_repo.py`、`risk_incident_repo.py`、`trade_archive_repo.py`）、`replay/`（`loader.py`、`planner.py`、`simulator.py`、`metrics.py`、`report.py`）。
 
 #### 工作台 AI 归因实验与发布评审
 

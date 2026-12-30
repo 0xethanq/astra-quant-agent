@@ -113,6 +113,12 @@ export const adminRoute: RouteRecordRaw = {
       meta: { navKey: 'admin-logs', tab: 'decisions' },
     },
     {
+      path: 'logs/trades',
+      name: 'admin-logs-trades',
+      component: DecisionsPage,
+      meta: { navKey: 'admin-logs', tab: 'trades' },
+    },
+    {
       path: 'logs/audit',
       name: 'admin-logs-audit',
       component: DecisionsPage,
@@ -153,6 +159,18 @@ export const adminRoute: RouteRecordRaw = {
       name: 'admin-system',
       component: BackupPage,
       meta: { navKey: 'admin-system', tab: 'backup' },
+    },
+    {
+      path: 'system/health',
+      name: 'admin-system-health',
+      component: BackupPage,
+      meta: { navKey: 'admin-system', tab: 'health' },
+    },
+    {
+      path: 'system/incidents',
+      name: 'admin-system-incidents',
+      component: BackupPage,
+      meta: { navKey: 'admin-system', tab: 'incidents' },
     },
     {
       path: 'system/policy',

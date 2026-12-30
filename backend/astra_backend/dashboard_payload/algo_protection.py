@@ -2,10 +2,19 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, InvalidOperation
 
 from scripts import okx_rest
 
 __all__ = ["collect_algo_protection"]
+
+
+def _size(value) -> Decimal:
+    try:
+        amount = Decimal(str(value or 0))
+    except InvalidOperation:
+        return Decimal(0)
+    return amount.copy_abs() if amount.is_finite() else Decimal(0)
 
 
 def _trigger_type_legs(algo):
@@ -45,6 +54,7 @@ def collect_algo_protection(positions, source_errors, fetch_json,
 
         for position in positions:
             algo_ok, algo_orders, algo_error = algo_results.get(position["instId"], (False, [], "timeout"))
+            position["protectionReadable"] = bool(algo_ok)
             if not algo_ok:
                 source_errors.append(f"algo {position['instId']}: {algo_error}")
                 algo_orders = []
@@ -58,10 +68,10 @@ def collect_algo_protection(positions, source_errors, fetch_json,
                 and str(o.get("reduceOnly", "true")).lower() in {"true", "1", "yes"}
             ]
             # 计算保护覆盖度时，带整仓平语义（closePosition=true）的腿视作全仓覆盖
-            _pos_sz = float(position.get("pos_sz") or position.get("pos") or 0)
+            _pos_sz = _size(position.get("pos_sz") or position.get("pos"))
             _sl_legs = [o for o in matching_algos if o.get("slTriggerPx")]
             full_close = any(_is_full_close(o) for o in _sl_legs)
-            protected_size = sum(float(o.get("sz", 0) or 0) for o in _sl_legs)
+            protected_size = sum((_size(o.get("sz")) for o in _sl_legs), Decimal(0))
             if full_close:
                 protected_size = max(protected_size, _pos_sz)
             # 不可判定（**不得给出没有证据的确定结论**，与 `scan_protective_orders`
@@ -70,7 +80,9 @@ def collect_algo_protection(positions, source_errors, fetch_json,
             #   b) 有止损腿但量读不出来、且不是整仓平语义。
             coverage_unknown = _pos_sz <= 0 or (bool(_sl_legs) and protected_size <= 0
                                                 and not full_close)
-            full_coverage = (not coverage_unknown) and protected_size >= _pos_sz * 0.999
+            full_coverage = (not coverage_unknown) and protected_size >= _pos_sz * Decimal("0.999")
+            # Publish the stop verdict before display rounding. A full stop does not require an OCO.
+            position["stopCoverageVerified"] = full_coverage if algo_ok and not coverage_unknown else None
             # 生产侧统一发这个字段 ⇒ 字段齐整（口径见 tests/ui/test_protection_contract.py）
             position["protectionLegs"] = len(matching_algos)
             live_algo = next((o for o in matching_algos if o.get("slTriggerPx") and o.get("tpTriggerPx")), None)
@@ -84,7 +96,7 @@ def collect_algo_protection(positions, source_errors, fetch_json,
                 position.update(protection_trigger_type_fields(
                     _trigger_type_legs(live_algo), readable=True))
             elif coverage_unknown:
-                sl_algo = _sl_legs[0]
+                sl_algo = _sl_legs[0] if _sl_legs else {}
                 position["exchangeSl"] = float(sl_algo.get("slTriggerPx", 0) or 0) or None
                 position["exchangeTp"] = float(sl_algo.get("tpTriggerPx", 0) or 0) or None
                 position["protectionStatus"] = "unknown"
@@ -98,7 +110,7 @@ def collect_algo_protection(positions, source_errors, fetch_json,
                 position["exchangeSl"] = float(sl_algo.get("slTriggerPx", 0) or 0) or None
                 position["exchangeTp"] = float(sl_algo.get("tpTriggerPx", 0) or 0) or None
                 position["protectionStatus"] = "partially_protected"
-                position["protectionCoveragePct"] = round(min(100.0, protected_size / max(_pos_sz, 1e-12) * 100), 1)
+                position["protectionCoveragePct"] = float(round(min(Decimal(100), protected_size / _pos_sz * 100), 1))
                 position["protectionAlgoId"] = sl_algo.get("algoId", "")
                 position["cloud_oco_verified"] = False
                 position.update(protection_trigger_type_fields(

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import time
 import pytest
 from pydantic import ValidationError
 
@@ -157,19 +158,21 @@ def test_eight_stage_pure_ai_first_divergence_taxonomy():
     assert classify_pure_ai_stage({"action": "BUY_LONG"}, [{"state": "filled"}]) == "filled"
 
 
-def test_build_handoff_preview_and_effective_settings_enforcement(monkeypatch):
+def _set_dashboard_snapshot(monkeypatch, account, **payload):
     import astra_backend.dashboard_cache as dash
 
-    monkeypatch.setattr(
-        dash,
-        "CACHE_DATA",
-        {
-            "positions": [
-                {"venue": "okx", "instId": "BTC-USDT-SWAP", "posSide": "long", "notionalUsd": 1500, "slTriggerPx": "95000"},
-                {"venue": "okx", "instId": "SOL-USDT-SWAP", "posSide": "short", "notionalUsd": 800},
-            ]
-        },
-    )
+    cache = {"timestamp": time.time(), "environment": account.split(":")[1],
+             "data_health": {"status": "LIVE"}, **payload}
+    monkeypatch.setattr(dash, "CACHE_DATA", cache)
+    monkeypatch.setattr(dash, "_POSITION_SOURCE", (cache, account))
+    return cache
+
+
+def test_build_handoff_preview_and_effective_settings_enforcement(monkeypatch):
+    _set_dashboard_snapshot(monkeypatch, "okx:live:acct-1", positions=[
+        {"venue": "okx", "instId": "BTC-USDT-SWAP", "posSide": "long", "notionalUsd": 1500, "slTriggerPx": "95000"},
+        {"venue": "okx", "instId": "SOL-USDT-SWAP", "posSide": "short", "notionalUsd": 800},
+    ])
     preview = build_handoff_preview(
         "okx:live:acct-1",
         {"id": "cand-1", "position_handoff": "isolate_legacy"},
@@ -255,3 +258,68 @@ def test_council_replay_multi_seat_agreement_and_cost_aggregation(tmp_path):
     assert len(calls) == 3
     assert raw["decisions"]["BTC-USDT-SWAP"]["action"] == "WAIT"
     assert usage["total_tokens"] == 420
+
+
+def test_handoff_consumes_dashboard_coverage_and_distinguishes_unknown(monkeypatch):
+    from astra_backend import dashboard_cache as dash
+    from astra_backend.dashboard_payload.algo_protection import collect_algo_protection
+
+    account = "okx:demo:a"
+
+    def preview():
+        return build_handoff_preview(account, {})
+
+    row = {"instId": "BTC-USDT-SWAP", "posSide": "long", "pos_sz": 10, "venue": "okx"}
+    leg = {"slTriggerPx": "95", "tpTriggerPx": "110", "sz": "10"}
+    cache = _set_dashboard_snapshot(monkeypatch, account, positions=[row])
+    assert build_handoff_preview("okx:demo:b", {})["open_positions_count"] is None
+    for size, uncovered in (("10", 0), ("2", 1), (None, None)):
+        leg["sz"] = size
+        collect_algo_protection([row], [], lambda *_: (True, [leg], ""), dash.enrich_position_risk_fields, {})
+        result = preview()
+        assert result["open_positions_count"] == 1
+        assert result["unprotected_positions_count"] == uncovered
+        assert result["open_positions"][0]["has_cloud_sl"] is True
+        assert result["open_positions"][0]["has_cloud_tp"] is True
+
+    collect_algo_protection([row], [], lambda *_: (False, [], "timeout"), dash.enrich_position_risk_fields, {})
+    assert preview()["unprotected_positions_count"] is None
+    assert preview()["open_positions"][0]["has_cloud_sl"] is None
+    short = {"venue": "okx", "instId": "ETH-USDT-SWAP", "posSide": "short", "pos": "-10"}
+    leg.update(sz="10", tpTriggerPx=None)
+    collect_algo_protection([short], [], lambda *_: (True, [leg], ""), dash.enrich_position_risk_fields, {})
+    assert short["stopCoverageVerified"] is True
+    cache["positions"].append(short)
+    assert preview()["unknown_protection_count"] == 1
+    leg["sz"] = "9.989"
+    collect_algo_protection([short], [], lambda *_: (True, [leg], ""), dash.enrich_position_risk_fields, {})
+    assert short["stopCoverageVerified"] is False
+    assert preview()["unprotected_positions_count"] == 1
+    assert preview()["unknown_protection_count"] == 1
+    cache["positions"] = []
+    assert preview()["open_positions_count"] == 0
+    for bad in ({}, {"positions": None}, {"positions": [], "is_stale": True},
+                {"positions": [row], "environment": "live"}, {"positions": [row], "timestamp": "2000-01-01T00:00:00Z"}):
+        _set_dashboard_snapshot(monkeypatch, account, **bad)
+        result = preview()
+        assert result["open_positions_count"] is None
+        assert result["unprotected_positions_count"] is None
+        assert not result["open_positions"]
+
+
+def test_forward_does_not_guess_missing_or_ambiguous_position_side():
+    from astra_backend.attribution.live_forward import _extract_ai_events
+
+    sym = "BTC-USDT-SWAP"
+    plan = {"instId": sym, "action": "CLOSE_MARKET"}
+    row = {"instId": sym, "notionalUsd": "250"}
+
+    def events(positions):
+        return _extract_ai_events(
+            position_management=[plan], live_positions=positions, packages=[{"instId": sym, "price": "100"}],
+        )
+
+    assert not events([])
+    assert not events([row])
+    assert not events([{**row, "side": "long"}, {**row, "side": "short"}])
+    assert events([{**row, "posSide": "net", "pos": "-1"}])[0]["side"] == "short"

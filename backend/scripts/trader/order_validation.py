@@ -456,6 +456,8 @@ def validate_pre_submission_gates(
             if okx_size_from_margin < eff_min_sz or (okx_min_notional > 0 and order_notional + 1e-9 < okx_min_notional):
                 min_notional = max(eff_min_sz * okx_ct * effective_px, okx_min_notional)
                 release_signal_reservation(reservation, "保证金换算张数低于最小下单量")
+                if ctx.get("health_reduced"):
+                    return False, "health_budget"
                 return False, (
                     f"{inst_id} 按保证金 {okx_m:.2f}U × {okx_lev:g}x 换算出的张数"
                     f"低于交易所最小下单量（最小下单名义 {min_notional:.2f}U）"

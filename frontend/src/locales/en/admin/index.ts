@@ -1,3 +1,7 @@
+import { enAdminDrills } from './drills';
+import { enAdminTrades } from './trades';
+import { enAdminIncidents } from './incidents';
+import { enAdminHealth } from './health';
 import { enAdminInsights } from './insights';
 import { enAdminShell } from './shell';
 import { enAdminLogin } from './login';
@@ -15,6 +19,10 @@ import { enAdminNotify } from './notify';
 
 /** Admin console copy bundle after Agent-First consolidation. */
 export const enAdmin = {
+  drills: enAdminDrills,
+  trades: enAdminTrades,
+  incidents: enAdminIncidents,
+  health: enAdminHealth,
   insights: enAdminInsights,
   shell: enAdminShell,
   login: enAdminLogin,

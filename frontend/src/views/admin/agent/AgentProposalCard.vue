@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { Check, CheckCircle2, FileDiff, Loader2, Pencil, RotateCcw, ShieldAlert, Sparkles, XCircle } from 'lucide-vue-next';
 import CopyButton from '../../../components/base/CopyButton.vue';
 import { post } from '../../../api/http';
+import HandoffCounts from '../strategy/HandoffCounts.vue';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { fmtDateTime } from '../../../utils/format';
@@ -478,7 +479,7 @@ function precheckStatusLabel(status?: string): string {
           </div>
           <div v-if="item.precheck?.handoff_preview" class="ap-precheck-metrics mono num">
             <span class="badge mono">{{ item.precheck.handoff_preview.position_handoff }}</span>
-            <span>{{ t('admin.strategy.handoffOpenPositions', undefined, { count: item.precheck.handoff_preview.open_positions_count }) }}</span>
+            <HandoffCounts :preview="item.precheck.handoff_preview" />
             <span>{{ item.precheck.handoff_preview.behavior_summary }}</span>
           </div>
           <div v-if="item.validation_evidence" class="ap-precheck-metrics mono num">

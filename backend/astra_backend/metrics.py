@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from astra_backend.execution.risk_tiers import LEVELS, fresh_policy
 from astra_backend.metrics_collectors import (  # noqa: F401
     _BACKLOG_STATES,
     _DELIVERY_BACKLOG_STATES,
@@ -366,7 +367,13 @@ def render_prometheus(snapshot: Dict[str, Any]) -> str:
         emit("astra_cycle_disclosure_shape_violations", cd.get("shape_violation_count"),
              help_text="本轮生产数据形状违规条数（读得到但形状不对）")
         emit("astra_cycle_disclosure_entries_blocked", 1 if cd.get("entries_blocked") else 0,
-             help_text="本轮是否因对账失败禁止新开仓（1=是）")
+             help_text="本轮是否禁止开仓及加仓（1=是）")
+        policy = fresh_policy(cd, int(snapshot.get("generated_at") or time.time()))
+        if policy:
+            emit("astra_cycle_risk_level", LEVELS[policy["risk_reason"]].value,
+                 help_text="最近交易周期的风控等级（0 正常，1 轻度，2 中度，3 严重，4 紧急）")
+            emit("astra_cycle_entry_budget_percent", policy["entry_budget_pct"],
+                 help_text="最近交易周期允许使用的新增保证金额度比例（百分比）")
         # 仅在快照显式包含 session_restricted 时输出该指标，缺键不补 0
         if "session_restricted" in cd:
             emit("astra_cycle_session_restricted", 1 if cd.get("session_restricted") else 0,
@@ -429,6 +436,8 @@ def render_prometheus(snapshot: Dict[str, Any]) -> str:
              help_text="最近一次保护看门狗续期保护腿次数")
         emit("astra_protection_watchdog_warnings_count", pw.get("warnings_count"),
              help_text="最近一次保护看门狗警告计数")
+        emit("astra_protection_watchdog_uncovered_count", pw.get("uncovered_count"),
+             help_text="最近一次保护巡检因缺少目标而无法补全保护的持仓数")
         emit("astra_protection_watchdog_errors_count", pw.get("errors_count"),
              help_text="最近一次保护看门狗错误计数")
 

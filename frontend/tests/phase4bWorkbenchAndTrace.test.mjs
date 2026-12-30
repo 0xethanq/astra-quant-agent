@@ -154,11 +154,19 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(replayDrawer, /repeat_stability/);
   const revPanel = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyReviewPanel.vue'), 'utf8');
   assert.match(revPanel, /reviewVerdictBadgeClass/);
+  assert.match(revPanel, /environment_policy/);
   assert.match(revPanel, /forward_ai_attribution/);
   assert.match(revPanel, /handoff_preview/);
   assert.equal(wbLogic.reviewVerdictBadgeClass('ready_for_confirmation'), 'badge-up');
   assert.equal(wbLogic.reviewVerdictBadgeClass('reject'), 'badge-down');
   assert.equal(wbLogic.reviewVerdictBadgeClass('needs_evidence'), 'badge-warn');
+  assert.equal(wbLogic.postPublishBadgeClass('healthy'), 'badge-up');
+  assert.equal(wbLogic.postPublishBadgeClass('rollback_advised'), 'badge-down');
+  assert.equal(wbLogic.postPublishBadgeClass('observing'), 'badge-warn');
+  const runtimeStrip = readFileSync(path.join(SRC, 'views/admin/strategy/WorkbenchRuntimeStrip.vue'), 'utf8');
+  assert.match(runtimeStrip, /post_publish_observation/);
+  assert.match(runtimeStrip, /postPublishBadgeClass/);
+  assert.match(runtimeStrip, /rollback_advised/);
   const tree = wbLogic.buildVersionLineageTree([
     { id: 'v1', name: 'Root', mode: 'quant_pure', cadence_minutes: 60, exit_policy: 'chandelier' },
     { id: 'v2', name: 'Child', mode: 'candidate_portfolio_v3', parent_version_id: 'v1', cadence_minutes: 60, exit_policy: 'chandelier' },

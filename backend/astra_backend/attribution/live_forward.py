@@ -14,6 +14,7 @@ from astra_backend.attribution.forward_shadow import (
     step_counterfactual_ledger,
     summarize_forward_counterfactual_ledger,
 )
+from astra_backend.editions import canonical_usdt_base
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.file_locks import file_lock
 from astra_backend.llm.capabilities import estimate_spend_usd_decimal
@@ -68,6 +69,14 @@ def _read_store(path: Path, account_key: str) -> dict[str, Any]:
     return raw
 
 
+def _finite_decimal(value: Any) -> Decimal:
+    try:
+        number = Decimal(str(value or 0))
+    except InvalidOperation:
+        return _ZERO
+    return number if number.is_finite() else _ZERO
+
+
 def _extract_ai_events(
     *,
     position_management: Sequence[Mapping[str, Any]] = (),
@@ -84,17 +93,17 @@ def _extract_ai_events(
     if budget_halted:
         events.append({"kind": "budget_halted", "inst_id": "PORTFOLIO"})
 
-    prices = {
-        str(row.get("instId") or row.get("symbol") or ""): row.get("price") or row.get("close")
+    markets = {
+        str(row.get("instId") or row.get("symbol") or ""): row
         for row in packages or ()
         if isinstance(row, Mapping)
     }
     rows = live_positions.items() if isinstance(live_positions, Mapping) else (("", pos) for pos in live_positions or ())
-    positions = {
-        canonical_base(str(pos.get("instId") or pos.get("symbol") or key)): pos
-        for key, pos in rows
-        if isinstance(pos, Mapping)
-    }
+    positions: dict[str, list[Mapping[str, Any]]] = {}
+    for key, pos in rows:
+        if isinstance(pos, Mapping):
+            symbol = str(pos.get("instId") or pos.get("symbol") or key)
+            positions.setdefault(canonical_usdt_base(symbol) or symbol, []).append(pos)
 
     for inst in position_management or ():
         if not isinstance(inst, Mapping):
@@ -105,12 +114,23 @@ def _extract_ai_events(
         iid = str(inst.get("inst_id") or inst.get("instId") or inst.get("symbol") or "").strip()
         if not iid:
             continue
-        pos = positions.get(canonical_base(iid), {})
-        mark_raw = prices.get(iid) or pos.get("mark_price") or pos.get("markPx") or inst.get("price") or 0
-        try:
-            mark_px = Decimal(str(mark_raw))
-        except InvalidOperation:
-            mark_px = _ZERO
+        matches = positions.get(canonical_usdt_base(iid) or iid, [])
+        if len(matches) != 1:
+            _logger.warning("Skipping forward attribution without a unique position for %s", iid)
+            continue
+        pos = matches[0]
+        raw_side = str(pos.get("posSide") or pos.get("side") or "").strip().lower()
+        requested_side = str(inst.get("pos_side") or "").strip().lower()
+        if raw_side == "net":
+            signed = _finite_decimal(pos.get("pos"))
+            side = "short" if signed < 0 else "long" if signed > 0 else ""
+        else:
+            side = raw_side or requested_side
+        if side not in {"long", "short"} or (requested_side and requested_side != side):
+            _logger.warning("Skipping forward attribution with uncertain direction for %s", iid)
+            continue
+        market = markets.get(iid, {})
+        mark_px = _finite_decimal(market.get("price") or market.get("close") or pos.get("mark_price") or pos.get("markPx"))
         if mark_px <= _ZERO:
             continue
         is_reduce = action == "REDUCE_PARTIAL"
@@ -121,20 +141,23 @@ def _extract_ai_events(
                 fraction = max(Decimal("0.1"), min(Decimal("0.9"), ratio)) if ratio.is_finite() else Decimal("0.5")
             except InvalidOperation:
                 fraction = Decimal("0.5")
-        notional = abs(Decimal(str(pos.get("notionalUsd") or pos.get("notional_usdt") or 0)))
+        notional = abs(_finite_decimal(pos.get("notionalUsd") or pos.get("notional_usdt")))
         if not notional:
-            qty = abs(Decimal(str(pos.get("amount") or pos.get("pos") or pos.get("contracts") or 0)))
-            notional = qty * Decimal(str(pos.get("ct_val") or pos.get("ctVal") or 0)) * mark_px
-        side = str(inst.get("pos_side") or pos.get("posSide") or pos.get("side") or "long").strip().lower()
+            qty = abs(_finite_decimal(pos.get("amount") or pos.get("pos") or pos.get("contracts")))
+            notional = qty * _finite_decimal(pos.get("ct_val") or pos.get("ctVal") or market.get("ctVal")) * mark_px
+        if notional <= _ZERO:
+            _logger.warning("Skipping forward attribution without position size for %s", iid)
+            continue
         events.append({
             "kind": "reduce" if is_reduce else "early_exit",
             "inst_id": iid,
-            "side": "short" if "short" in side else "long",
+            "side": side,
             "entry_price": mark_px,
-            "notional_usdt": notional * fraction if notional > _ZERO else _ZERO,
+            "notional_usdt": notional * fraction,
             "size_fraction": fraction,
-            "sl_price": pos.get("stop_loss_price") or pos.get("initial_sl_px") or pos.get("slTriggerPx"),
-            "tp_price": pos.get("take_profit_price") or pos.get("tpTriggerPx"),
+            "sl_price": pos.get("trailingStopPx") or pos.get("stop_loss_price") or pos.get("slTriggerPx")
+            or pos.get("initialStopPx") or pos.get("initial_sl_px"),
+            "tp_price": pos.get("takeProfitPx") or pos.get("take_profit_price") or pos.get("tpTriggerPx"),
             "hold_horizon_hours": 24.0,
             "reason": str(inst.get("reason") or ""),
             "decision_source": "llm_live",
@@ -147,11 +170,9 @@ def _extract_ai_events(
         direction = str(blk.get("action") or blk.get("direction") or "").upper()
         if not iid or direction not in {"BUY_LONG", "SELL_SHORT"}:
             continue
-        entry_raw = blk.get("entry_price") or prices.get(iid) or 0
-        try:
-            entry_px = Decimal(str(entry_raw))
-        except InvalidOperation:
-            entry_px = _ZERO
+        market = markets.get(iid, {})
+        entry_raw = blk.get("entry_price") or market.get("price") or market.get("close") or 0
+        entry_px = _finite_decimal(entry_raw)
         if entry_px <= _ZERO:
             continue
         events.append({

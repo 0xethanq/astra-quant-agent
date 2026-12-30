@@ -127,6 +127,7 @@ def _full_snapshot() -> dict:
             "repaired_count": 0,
             "renewed_count": 0,
             "warnings_count": 0,
+            "uncovered_count": 0,
             "errors_count": 0,
         },
         "circuit_breaker": {

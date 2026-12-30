@@ -12,6 +12,7 @@
 ## Exact Commands
 - **Single Backend Test:** `cd backend && ASTRA_TESTING=1 pytest tests/<path_or_file.py> -k "<case>" -q`
 - **Full Backend Tests:** `cd backend && ASTRA_TESTING=1 pytest tests -n auto -q`
+  - If the checkout contains runtime state, run the full suite with the current changes in an isolated copy under `~/.cache` with Git history, Node 26 and frontend dependencies. Tests can write the gateway PID, an existing encrypted store blocks sandbox writes, and path checks reject checkouts under `/tmp`.
 - **Backend Lint:** `ruff check backend`
 - **Backend Diff Ratchet Audit:** `python3 ~/.agents/skills/backend-standards/scripts/audit_backend_smells.py --repo . --diff HEAD --strict`
 - **Frontend Checks:** `cd frontend && npm run lint && npm run typecheck && npm run build && npm test`

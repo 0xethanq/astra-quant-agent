@@ -6,7 +6,7 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from astra_backend.config import env_str, load_gateway_env, refresh_settings, settings
@@ -173,6 +173,20 @@ def status() -> dict[str, Any]:
             _public_script("nightly_backup_and_clean.py"),
         ],
     }
+
+
+@router.get("/api/v1/admin/health-center")
+def admin_health_center(
+    request: Request,
+    x_astra_admin_token: str | None = Header(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> JSONResponse:
+    sys_attr("require_admin_header", _default_require_admin_header)(x_astra_admin_token, x_astra_session)
+    if request.query_params:
+        raise HTTPException(status_code=422, detail="Unexpected query parameters")
+    from astra_backend.health_center import health_snapshot
+
+    return JSONResponse(health_snapshot(), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/v1/admin/metrics")

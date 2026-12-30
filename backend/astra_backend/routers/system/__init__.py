@@ -2,7 +2,10 @@
 
 | 模块 | 职责 |
 |---|---|
-| `health.py` | 专版元信息、健康探针 (`/health`, `/healthz`, `/readyz`)、公开 `/status`、`/admin/metrics`、`/admin/agents`、`/admin/plugins` 与文件健康摘要 |
+| `health.py` | 专版元信息、健康探针 (`/health`, `/healthz`, `/readyz`)、公开 `/status`、`/admin/metrics`、`/admin/health-center`、`/admin/agents`、`/admin/plugins` 与文件健康摘要 |
+| `incidents.py` | 管理员风控事件与复盘时间线 (`/admin/risk-incidents`) |
+| `trades.py` | 管理员交易全生命周期档案与执行质量分析 (`/admin/trade-archive`) |
+| `drills.py` | 隔离离线故障注入与灾备恢复演练 (`/admin/system/fault-drills`) |
 | `logs_audit.py` | 管理员审计记录 (`/admin/audit`) 与受控日志查看 (`/admin/logs`) |
 | `config_routes.py` | 管理员总览 (`/admin/overview`)、运行时检查 (`/admin/runtime`)、配置读写 (`/admin/config`)、关于页 (`/admin/about`) 与开箱向导 (`/system/setup/apply`) |
 | `updates.py` | Git/Docker 运行修订检查与稳定版更新端点 (`/system/update-status`, `/admin/update*`) |
@@ -36,7 +39,7 @@ from astra_backend.dependencies import (
 from astra_backend.editions import active_repo_url, edition_public_payload, get_edition, strict_promo_mode
 from astra_backend.llm_manager import get_active_llm_runtime, init_llm_providers, save_llm_config
 from astra_backend.notifications import _env as notification_env
-from astra_backend.routers.system import channels, config_routes, health, logs_audit, updates
+from astra_backend.routers.system import channels, config_routes, drills, health, incidents, logs_audit, trades, updates
 from astra_backend.routers.system.channels import (
     CHANNEL_SPECS,
     PARTNER_CHANNEL_SPECS,
@@ -94,7 +97,7 @@ from astra_gateway.secrets import save_secrets, status as secret_store_status
 from astra_gateway.store import GatewayStore
 
 router = APIRouter()
-for _sub in (health, logs_audit, config_routes, updates, channels):
+for _sub in (health, incidents, trades, drills, logs_audit, config_routes, updates, channels):
     router.include_router(_sub.router)
 
 health = health_check

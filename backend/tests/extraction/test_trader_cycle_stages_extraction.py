@@ -326,8 +326,9 @@ class CycleStagesVerbatimTest(unittest.TestCase):
     def test_positions_empty_world_returns_eleven_outputs(self):
         """空世界 smoke：OKX 直签链全活 ⇒ 必须产出 11 项输出（持仓/额度/预留计数）。"""
         from scripts.trader import cycle_stages as cs
-        okx = types.SimpleNamespace(balances=lambda: None, positions=lambda: None,
-                                    pending_orders=lambda *a: [])
+        okx = types.SimpleNamespace(
+            balances=lambda: [{"details": [{"ccy": "USDT", "availBal": "0"}]}],
+            pending_orders=lambda *a: [])
         got = cs.fetch_positions_and_reconcile(
             entries_blocked=False,
             current_environment=lambda: types.SimpleNamespace(mode="demo", simulated=False),
@@ -338,6 +339,7 @@ class CycleStagesVerbatimTest(unittest.TestCase):
         self.assertEqual(len(got), 11, "11 项输出必须齐（调用点按序解包）")
         self.assertEqual(got[1], [], "all_positions 应为空")
         self.assertFalse(got[2], "entries_blocked 应为 False（对账成功）")
+        self.assertEqual(got[-1], 0)
 
     def _scan_kwargs(self, **over):
         """相位 4 前段的替身集合（照实现体调用形状抄，§104.2）。"""

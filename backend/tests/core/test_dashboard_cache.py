@@ -41,7 +41,7 @@ class _Base(unittest.TestCase):
 
     def setUp(self):
         self._saved = {name: getattr(DC, name) for name in
-                       ("CACHE_DATA", "LAST_CACHE_TIME", "CACHE_LOCK",
+                       ("CACHE_DATA", "_POSITION_SOURCE", "LAST_CACHE_TIME", "CACHE_LOCK",
                         "_BG_WORKER_THREAD", "_BG_WORKER_RUNNING")}
         for name, value in self._saved.items():
             self.addCleanup(setattr, DC, name, value)
@@ -438,6 +438,24 @@ class UpdateCycleLiveTests(_Base):
                                                  side_effect=exc))
         return self._start(mock.patch.object(llm_manager, "get_active_llm_runtime",
                                              return_value=runtime or {}))
+
+    def test_handoff_only_uses_the_account_observed_throughout_refresh(self):
+        self._patch_llm({})
+        first = types.SimpleNamespace(mode="demo", identity="okx:demo:first")
+        second = types.SimpleNamespace(mode="demo", identity="okx:demo:second")
+        self.payload.return_value = {
+            "positions": [], "data_health": {"status": "LIVE"}, "timestamp": DC.time.time(),
+        }
+        with mock.patch("scripts.okx_runtime.current_environment", return_value=first):
+            DC.update_cache_cycle()
+        self.assertEqual(DC.handoff_positions(first.identity), [])
+        self.assertIsNone(DC.handoff_positions(second.identity))
+        self.assertNotIn(first.identity, json.dumps(self.persist.call_args.args[0]))
+
+        with mock.patch("scripts.okx_runtime.current_environment", side_effect=[first, second]):
+            DC.update_cache_cycle()
+        self.assertIsNone(DC.handoff_positions(first.identity))
+        self.assertIsNone(DC.handoff_positions(second.identity))
 
     def test_happy_path_builds_and_persists_the_live_payload(self):
         self._patch_llm({"model": "gpt-x", "provider_name": "p", "reasoning_effort": "low",

@@ -102,32 +102,32 @@ EXTRA = {
 }
 GROUPS = {
     "risk": (
-        "风险|风控|杠杆|risk|leverage|限额",
-        "get_risk_config audit_strategy_conflicts propose_risk_update propose_risk_reset propose_order_mode_update",
+        "风险|风控|杠杆|risk|leverage|限额|事故|降级|incident",
+        "get_risk_config audit_strategy_conflicts inspect_risk_incidents inspect_system_health propose_risk_update propose_risk_reset propose_order_mode_update",
     ),
     "orders": (
-        "开仓|订单|下单|成交|委托|order|币池|币种|标的|pool|instrument|挂单",
-        "inspect_operations get_live_account_and_positions get_risk_config inspect_order_execution_and_cancels diagnose_order_funnel propose_instrument_change propose_order_mode_update",
+        "开仓|订单|下单|成交|委托|order|币池|币种|标的|pool|instrument|挂单|滑点|等待|slippage",
+        "inspect_operations get_live_account_and_positions get_risk_config inspect_order_execution_and_cancels diagnose_order_funnel inspect_trade_archive inspect_risk_incidents propose_instrument_change propose_order_mode_update",
     ),
     "losses": (
-        "盈|亏|平仓|离场|锁利|出场|回吐|止损|胜率|台账|插针|退出|复盘|loss|profit|exit|trade|ledger",
-        "inspect_exit_losses replay_exit_protection get_trade_performance_and_ledger trace_trade_attribution trace_cycle_decision get_live_account_and_positions inspect_order_execution_and_cancels",
+        "盈|亏|平仓|离场|锁利|出场|回吐|止损|胜率|台账|插针|退出|复盘|loss|profit|exit|trade|ledger|损耗|手续费|资金费|档案|archive",
+        "inspect_exit_losses replay_exit_protection get_trade_performance_and_ledger inspect_trade_archive trace_trade_attribution trace_cycle_decision get_live_account_and_positions inspect_order_execution_and_cancels",
     ),
     "models": (
-        "模型|故障切换|回退|容灾|failover|fallback|提示词|成本|token|model|llm|council|委员会|prompt",
-        "inspect_model_routing inspect_llm_cost_breakdown get_prompt_library get_council_config inspect_council_debates propose_llm_settings_update propose_prompt_edit propose_council_update",
+        "模型|故障切换|回退|容灾|failover|fallback|提示词|成本|token|model|llm|council|委员会|prompt|评估|scorecard",
+        "inspect_model_routing inspect_llm_cost_breakdown inspect_evolution_scorecard get_prompt_library get_council_config inspect_council_debates propose_llm_settings_update propose_prompt_edit propose_council_update",
     ),
     "strategy": (
-        "策略|版本|回滚|strateg|rollback",
-        "list_strategy_versions compare_strategy_versions get_strategy_extras propose_strategy_version propose_llm_strategy_version propose_strategy_activation propose_strategy_rollback propose_playbook_state",
+        "策略|版本|回滚|发布|验证|进化|strateg|rollback|publish|evolution",
+        "list_strategy_versions compare_strategy_versions get_strategy_extras inspect_evolution_scorecard propose_strategy_version propose_llm_strategy_version propose_strategy_activation propose_strategy_rollback propose_playbook_state",
     ),
     "replay": (
         "回测|回放|replay|backtest",
         "replay_exit_protection get_strategy_replay get_strategy_replay_attribution list_strategy_versions backtest_risk_comparison walk_forward_backtest",
     ),
     "operations": (
-        "暂停|恢复|通知|升级|更新|新版|稳定版|notification|release|upgrade|update|latest version|备份|任务|巡检|运维|健康|告警|故障|日志|health|backup|pause|resume|logs",
-        "inspect_operations check_stable_release get_logs_and_audit inspect_patrol_and_alerts inspect_operational_insights propose_entry_pause propose_ops_action propose_trading_session_update",
+        "暂停|恢复|通知|升级|更新|新版|稳定版|notification|release|upgrade|update|latest version|备份|任务|巡检|运维|健康|告警|故障|日志|复发|health|backup|pause|resume|logs|patrol|incident",
+        "inspect_operations check_stable_release get_logs_and_audit inspect_patrol_and_alerts inspect_operational_insights inspect_system_health inspect_risk_incidents propose_entry_pause propose_ops_action propose_trading_session_update",
     ),
     "memory": (
         "记住|记忆|偏好|进化|memory|prefer|remember",

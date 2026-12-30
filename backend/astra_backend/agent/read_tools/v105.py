@@ -43,6 +43,53 @@ V105_READ_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "inspect_system_health",
+        "description": "读取统一系统健康中心实时诊断快照（8 大维度：行情、账户、AI、订单执行滑点与等待、五级风控、持仓保护、系统资源与模型/交易成本）。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "inspect_risk_incidents",
+        "description": "读取当前账户的风控事件中心与事故复盘记录（未恢复与已恢复事故、最高风控等级、拦截的开仓/加仓意图明细与周期时间线）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "enum": ["all", "open", "recovered"], "description": "事故状态筛选（默认 all）"},
+                "peak": {"type": "string", "enum": ["mild", "moderate", "severe", "emergency"], "description": "可选最高等级筛选"},
+                "limit": {"type": "integer", "description": "返回事件条数（1–30，默认 12）"},
+            },
+        },
+    },
+    {
+        "name": "inspect_trade_archive",
+        "description": "读取当前账户的交易全生命周期档案与执行质量分析（成交率、滑点、成交等待、手续费、资金费、净损耗、未成交/拦截决策）；传入 position_uid 时返回单笔 7 阶段完整档案。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "window": {"type": "string", "enum": ["24h", "7d", "30d", "all"], "description": "统计时间窗口（默认 7d）"},
+                "status": {"type": "string", "enum": ["all", "open", "closed"], "description": "持仓状态筛选（默认 all）"},
+                "symbol": {"type": "string", "description": "可选标的过滤，如 BTC-USDT-SWAP"},
+                "position_uid": {"type": "string", "description": "可选单笔持仓 UID；传入时返回单笔 7 阶段完整档案"},
+                "limit": {"type": "integer", "description": "返回交易条数（1–30，默认 12）"},
+            },
+        },
+    },
+    {
+        "name": "inspect_evolution_scorecard",
+        "description": "读取当前账户的 6 维度独立 AI 评估记分卡（真实盈亏、执行损耗、主动管理反事实、风控拦截贡献、模型可靠性与成本、证据充分度）及发布后自动观察与回滚建议。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "window": {"type": "string", "enum": ["24h", "7d", "30d", "all"], "description": "统计窗口（默认 7d）"},
+                "version": {"type": "string", "description": "可选策略版本过滤"},
+            },
+        },
+    },
+    {
+        "name": "inspect_fault_drills",
+        "description": "只读查看离线故障注入与灾备恢复演练清单及最近一次隔离演练结果（绝不触发演练或修改运行状态）。",
+        "parameters": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -105,13 +152,50 @@ def _tool_inspect_patrol_and_alerts(_args: Dict[str, Any]) -> Dict[str, Any]:
     except Exception as exc:
         _logger.debug("Ops alert snapshot evaluation skipped: %s", exc)
 
+    health_summary: Dict[str, Any] | None = None
+    try:
+        from astra_backend.health_center import health_snapshot
+
+        snap_h = health_snapshot()
+        if isinstance(snap_h, dict):
+            health_summary = {
+                "state": snap_h.get("state"),
+                "venue": snap_h.get("venue"),
+                "environment": snap_h.get("environment"),
+                "non_healthy": [
+                    {"area": c.get("area"), "state": c.get("state"), "reason": c.get("reason")}
+                    for c in (snap_h.get("checks") or [])
+                    if isinstance(c, dict) and c.get("state") != "healthy"
+                ],
+            }
+    except Exception as exc:
+        _logger.debug("Health center summary skipped in agent tool: %s", exc)
+
+    latest_drill: Dict[str, Any] | None = None
+    try:
+        from astra_backend.fault_drills import load_latest_report
+
+        rep_d = load_latest_report()
+        if isinstance(rep_d, dict):
+            latest_drill = {
+                "status": rep_d.get("status"),
+                "passed": rep_d.get("passed"),
+                "total": rep_d.get("total"),
+                "finished_at_ms": rep_d.get("finished_at_ms"),
+            }
+    except Exception as exc:
+        _logger.debug("Fault drill summary skipped in agent tool: %s", exc)
+
     from astra_backend.insights.monitoring import sources
     from astra_backend.insights.reports import now_ms
     from astra_backend.strategy_workbench import account_key
     return {
         "ok": True,
         "source_quality": sources(account_key(), now_ms()),
+        "health_center": health_summary,
+        "latest_fault_drill": latest_drill,
         "patrol": patrol,
+        "issue_tracker": (patrol or {}).get("issue_tracker") if isinstance(patrol, dict) else None,
         "alerts": alerts,
         "alerts_count": len(alerts),
         "execution_guardrails": _execution_guardrails_snapshot(),
@@ -237,9 +321,98 @@ def _tool_inspect_operational_insights(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _tool_inspect_system_health(_args: Dict[str, Any]) -> Dict[str, Any]:
+    from astra_backend.health_center import health_snapshot
+
+    return {"ok": True, **health_snapshot()}
+
+
+def _tool_inspect_risk_incidents(args: Dict[str, Any]) -> Dict[str, Any]:
+    from astra_backend.risk_incidents import HistoryUnavailable, review
+
+    raw = args or {}
+    status = str(raw.get("status") or "all").strip().lower()
+    if status not in {"all", "open", "recovered"}:
+        status = "all"
+    peak = str(raw.get("peak") or "").strip().lower() or None
+    if peak not in {None, "mild", "moderate", "severe", "emergency"}:
+        peak = None
+    try:
+        limit = max(1, min(30, int(raw.get("limit") or 12)))
+    except (TypeError, ValueError):
+        limit = 12
+    try:
+        return {"ok": True, **review(status=status, peak=peak, limit=limit)}
+    except HistoryUnavailable:
+        return {"ok": False, "error": "risk_history_unavailable"}
+
+
+def _tool_inspect_trade_archive(args: Dict[str, Any]) -> Dict[str, Any]:
+    from astra_backend.trade_archive import ArchiveUnavailable, archive_view, dossier_view
+
+    raw = args or {}
+    uid = str(raw.get("position_uid") or "").strip()
+    try:
+        if uid:
+            return {"ok": True, **dossier_view(uid)}
+        window = str(raw.get("window") or "7d").strip().lower()
+        if window not in {"24h", "7d", "30d", "all"}:
+            window = "7d"
+        status = str(raw.get("status") or "all").strip().lower()
+        if status not in {"all", "open", "closed"}:
+            status = "all"
+        symbol = str(raw.get("symbol") or "").strip() or None
+        try:
+            limit = max(1, min(30, int(raw.get("limit") or 12)))
+        except (TypeError, ValueError):
+            limit = 12
+        return {"ok": True, **archive_view(window=window, status=status, symbol=symbol, limit=limit)}
+    except LookupError:
+        return {"ok": False, "error": "position_not_found", "position_uid": uid}
+    except ArchiveUnavailable:
+        return {"ok": False, "error": "trade_archive_unavailable"}
+
+
+def _tool_inspect_evolution_scorecard(args: Dict[str, Any]) -> Dict[str, Any]:
+    from astra_backend.evolution_eval import build_evolution_scorecard
+    from astra_backend.strategy_workbench import account_key
+    from astra_backend.trace.post_publish_chain import build_runtime_diagnostics
+    from astra_backend.trace_store import get_trace_store
+
+    raw = args or {}
+    window = str(raw.get("window") or "7d").strip().lower()
+    if window not in {"24h", "7d", "30d", "all"}:
+        window = "7d"
+    version = str(raw.get("version") or "").strip() or None
+    account = account_key()
+    store = get_trace_store()
+    scorecard = build_evolution_scorecard(account, window=window, version=version, trace_store=store)
+    diag = build_runtime_diagnostics(account, trace_store=store, limit=6)
+    return {
+        "ok": True,
+        "scorecard": scorecard,
+        "post_publish_observation": diag.get("post_publish_observation"),
+    }
+
+
+def _tool_inspect_fault_drills(_args: Dict[str, Any]) -> Dict[str, Any]:
+    from astra_backend.fault_drills import list_scenarios, load_latest_report
+
+    return {
+        "ok": True,
+        "scenarios": list_scenarios(),
+        "latest": load_latest_report(),
+    }
+
+
 V105_READ_HANDLERS = {
     "get_shared_signal_status": _tool_get_shared_signal_status,
     "inspect_patrol_and_alerts": _tool_inspect_patrol_and_alerts,
     "inspect_evolution_closed_loop": _tool_inspect_evolution_closed_loop,
     "inspect_operational_insights": _tool_inspect_operational_insights,
+    "inspect_system_health": _tool_inspect_system_health,
+    "inspect_risk_incidents": _tool_inspect_risk_incidents,
+    "inspect_trade_archive": _tool_inspect_trade_archive,
+    "inspect_evolution_scorecard": _tool_inspect_evolution_scorecard,
+    "inspect_fault_drills": _tool_inspect_fault_drills,
 }

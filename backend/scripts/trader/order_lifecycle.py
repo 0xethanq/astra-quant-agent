@@ -350,6 +350,7 @@ def cancel_expired_or_drifted_limit_orders(
     account: str = "",
     direction_paused_pairs: Optional[set] = None,
     direction_pause_only: bool = False,
+    can_amend=None,
 ) -> List[Dict[str, Any]]:
     """自动撤销超时未成交或现价偏离过远的入场限价挂单，释放槽位与保证金。"""
     now_ms = int(now_ms or time.time() * 1000)
@@ -494,7 +495,7 @@ def cancel_expired_or_drifted_limit_orders(
                             max_chase_atr=max(1.2, float(drift_mult) * 1.35),
                             post_only=(ord_type == "post_only"),
                         )
-                        if amend_dec.should_amend and amend_dec.new_price > 0:
+                        if amend_dec.should_amend and amend_dec.new_price > 0 and (can_amend is None or can_amend()):
                             okx_rest.amend_order(inst_id, ord_id, new_px=amend_dec.new_price)
                             plan["smart_amend_count"] = reprices_so_far + 1
                             plan["px"] = amend_dec.new_price

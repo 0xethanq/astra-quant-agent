@@ -17,6 +17,7 @@ from scripts.trader.order_dispatch import (
     submit_order_with_recovery,
 )
 from scripts.trader.order_protection_attach import finalize_accepted_order
+from astra_backend.execution.risk_tiers import apply_reduced_budget, within_reduced_budget
 from scripts.trader.order_validation import resolve_execution_brackets, validate_pre_submission_gates
 
 _logger = logging.getLogger(__name__)
@@ -147,6 +148,7 @@ def submit_protected_limit_order(
     venue_registry: Any,
     confirm_filled_protection: Any = None,
     stop_cooldown_file: Any = None,
+    entry_health: Any = None,
 ) -> Tuple[bool, str]:
     """Submit a protected limit order; acceptance is not treated as a fill."""
     _ = MIN_LEVERAGE
@@ -171,6 +173,13 @@ def submit_protected_limit_order(
                 or not (ctx.get("entry_plan") or {}).get("demo_trial") or side != "buy" or pos_side != "long"
                 or canonical_base(inst_id) != "BTC" or ctx.get("schema_version") != "llm_portfolio_v2"):
             return False, "trial_invalid_scope"
+    if entry_health is not None:
+        if entry_health.check_breaker():
+            return False, entry_health.reason
+        if entry_health.slow_market and not apply_reduced_budget(ctx):
+            return False, "health_budget"
+        if entry_health.check_account(okx_rest, env, inst_id, ctx.get("margin_usdt")):
+            return False, entry_health.reason
     reservation = None
     target_venue = _active_venue()
     if isinstance(venue_ctx, dict):
@@ -245,8 +254,9 @@ def submit_protected_limit_order(
         ticker_failed = True
         _out_log.warning("[价格锚定] warn 现价获取失败，尝试回退执行盘口 ticker: %s", exc)
 
+    exec_tick = None
     exec_tick_used = False
-    if (anchor_last > 0 or ticker_failed or env.simulated is False) and callable(getattr(okx_rest, "ticker", None)):
+    if (entry_health is not None or anchor_last > 0 or ticker_failed or env.simulated is False) and callable(getattr(okx_rest, "ticker", None)):
         try:
             exec_tick = okx_rest.ticker(inst_id, env=env)
             if isinstance(exec_tick, dict):
@@ -278,6 +288,10 @@ def submit_protected_limit_order(
                         tick_last_raw = exec_last_raw
         except Exception as exc:
             _out_log.warning("[价格锚定] warn 执行盘口 ticker 获取失败，退回主网锚定: %s", exc)
+
+    if entry_health is not None and entry_health.check_quote(exec_tick if exec_tick_used else None, env, target_venue):
+        release_signal_reservation(reservation, entry_health.reason)
+        return False, entry_health.reason
 
     if range_plan:
         if not exec_tick_used:
@@ -356,6 +370,14 @@ def submit_protected_limit_order(
             release_signal_reservation(reservation, "trial_execution_guard")
             return False, "trial_execution_guard"
         gate_or_err["size"] = final_size
+
+    # Venue preflight can consume the remaining lifetime of the quote.
+    if entry_health is not None and entry_health.check_quote(exec_tick, current_environment(), target_venue):
+        release_signal_reservation(reservation, entry_health.reason)
+        return False, entry_health.reason
+    if entry_health is not None and entry_health.slow_market and not within_reduced_budget(ctx, gate_or_err["size"], effective_px):
+        release_signal_reservation(reservation, "health_budget")
+        return False, "health_budget"
 
     cl_ord_id: Optional[str] = None
     trace_store = None

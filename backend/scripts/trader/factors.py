@@ -21,6 +21,7 @@ from astra_backend.execution import (
     quantize_size,
 )
 from astra_backend.config import env_str
+from astra_backend.execution.entry_health import candle_expiry_ms
 from astra_backend.editions import active_venue as _active_venue
 from astra_backend.math_utils import safe_float
 from scripts.factors.range_repricing import build_range_setup, closed_range_bars
@@ -437,6 +438,7 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         and f["ema21"] is not None
         and f["ema55"] is not None
     )
+    f.update(market_expiry_ms=candle_expiry_ms(raw_15m, raw_1h, raw_4h))
     f["market_data_valid"] = market_data_valid
     if not market_data_valid:
         f["sz"] = 0

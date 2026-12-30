@@ -271,3 +271,16 @@ test('source receipt binds executor, task, exact patch and all check outcomes', 
   report.status = 'checks_failed';
   assert.equal((await verifySourceReceipt(card, key, signed(report))).status, 'checks_failed');
 });
+
+test('patrol action links sanitize external paths and sidebar stages findings with recurrence tags', () => {
+  assert.equal(logic.safeAdminPath('/admin/system/incidents'), '/admin/system/incidents');
+  assert.equal(logic.safeAdminPath('/admin/logs/trades'), '/admin/logs/trades');
+  for (const bad of [undefined, '', 'https://evil.example', '//evil.example/admin', 'javascript:alert(1)', '/admin/../secret']) {
+    assert.equal(logic.safeAdminPath(bad), '/admin/system/health');
+  }
+  const sidebar = readFileSync(path.join(SRC, 'views/admin/agent/AgentStrategySidebar.vue'), 'utf8');
+  assert.match(sidebar, /topPatrolFindings/);
+  assert.match(sidebar, /stagePatrolFinding/);
+  assert.match(sidebar, /safeAdminPath\(item\.action_path\)/);
+  assert.match(sidebar, /patrolRecurringTag/);
+});

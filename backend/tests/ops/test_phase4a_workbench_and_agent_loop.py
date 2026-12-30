@@ -706,6 +706,21 @@ def test_trace_tools_proposals_rbac_and_engine_closed_loop(monkeypatch, tmp_path
     with pytest.raises(ValueError, match="历史"):
         tools_write.build_proposal_item("propose_strategy_rollback", {"target_version_id": v1["id"]})
     wb.activate("okx:live:loop", v1["id"], expected=None)
+    # Live publish hard gate blocks activation when neither replay nor shadow evidence exists.
+    with pytest.raises(ValueError, match="live_requires_evidence"):
+        tools_write.build_proposal_item("propose_strategy_activation", {"version_id": v3_id, "reason": "Go live"})
+    from astra_backend import strategy_review as sr_mod
+    monkeypatch.setattr(sr_mod, "get_shadow_report", lambda acc: {
+        "account_key": acc,
+        "candidate_version_id": v3_id,
+        "session_id": "sh-live-loop",
+        "started_at_ms": 1_770_000_000_000,
+        "last_step_at_ms": 1_770_003_600_000,
+        "cycles_evaluated": 8,
+        "virtual_return_pct": 0.5,
+        "max_drawdown_pct": 0.2,
+        "divergence_count": 0,
+    })
     live_act = tools_write.build_proposal_item("propose_strategy_activation", {"version_id": v3_id, "reason": "Go live"})
     assert live_act["high_risk"] is True
     assert live_act["required_phrase"] == "PUBLISH LIVE STRATEGY"

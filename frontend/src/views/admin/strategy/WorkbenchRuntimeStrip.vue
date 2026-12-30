@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from '../../../composables/useI18n';
-import type { RuntimeDiagnosticsPayload } from './workbenchLogic';
+import { postPublishBadgeClass, type RuntimeDiagnosticsPayload } from './workbenchLogic';
 
 const props = defineProps<{
   runtimeDiag: RuntimeDiagnosticsPayload;
@@ -25,6 +25,7 @@ const stageOrder = computed(() =>
 );
 
 const stageCounts = computed(() => props.runtimeDiag.stage_counts || {});
+const observation = computed(() => props.runtimeDiag.post_publish_observation || null);
 
 function anomalyLabel(code: string) {
   const key = `admin.strategy.runtimeAnomaly.${code}`;
@@ -44,6 +45,13 @@ function anomalyLabel(code: string) {
         {{ t(`admin.strategy.runtimeStatus.${runtimeDiag.loaded_version_status}`) }}
       </span>
       <span
+        v-if="observation && observation.status !== 'no_active_version'"
+        class="badge"
+        :class="postPublishBadgeClass(observation.status)"
+      >
+        {{ t(`admin.strategy.postPublishStatus.${observation.status}`) }}
+      </span>
+      <span
         v-if="runtimeDiag.live_forward_ai_attribution && runtimeDiag.live_forward_ai_attribution.settled_tracks_count > 0"
         class="badge mono"
         :class="runtimeDiag.live_forward_ai_attribution.negative_ai_warning ? 'badge-down' : 'badge-accent'"
@@ -61,6 +69,17 @@ function anomalyLabel(code: string) {
     </summary>
 
     <p class="rt-muted">{{ runtimeDiag.recovery_guidance }}</p>
+
+    <div v-if="observation?.post_publish" class="rt-obs mono num">
+      <span>{{ t('admin.strategy.postPublishMetrics.window', undefined, { h: observation.observation_hours ?? 0 }) }}</span>
+      <span>{{ t('admin.strategy.postPublishMetrics.orders', undefined, { filled: observation.post_publish.orders_filled, total: observation.post_publish.orders_total }) }}</span>
+      <span>{{ t('admin.strategy.postPublishMetrics.slippage', undefined, { bps: observation.post_publish.avg_slippage_bps ?? '—' }) }}</span>
+      <span>{{ t('admin.strategy.postPublishMetrics.closed', undefined, { n: observation.post_publish.closed_trades, pnl: observation.post_publish.net_pnl_usd ?? '—' }) }}</span>
+      <span>{{ t('admin.strategy.postPublishMetrics.incidents', undefined, { n: observation.post_publish.risk_incidents_since_publish }) }}</span>
+      <span v-if="observation.status === 'rollback_advised'" class="badge badge-down">
+        {{ t('admin.strategy.postPublishMetrics.rollbackHint', undefined, { target: observation.rollback_target.slice(0, 12) }) }}
+      </span>
+    </div>
 
     <div class="rt-stages mono num" :aria-label="t('admin.strategy.diagStagesTitle')">
       <span
@@ -116,6 +135,7 @@ function anomalyLabel(code: string) {
 .rt-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; cursor: pointer; font-size: .85rem; }
 .rt-title { font-weight: 500; }
 .rt-muted { margin: .5rem 0 .4rem; font-size: var(--text-xs); color: var(--ds-color-text-description); }
+.rt-obs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; font-size: var(--text-xs); color: var(--ds-color-text-secondary); }
 .rt-stages { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .5rem; }
 .rt-table-wrap { overflow-x: auto; }
 </style>

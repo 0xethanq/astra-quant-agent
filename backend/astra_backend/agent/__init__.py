@@ -9,6 +9,7 @@
 | `change_control.py` | 变更基线、回读和按字段恢复 |
 | `project.py` | 版本化源码索引和补丁草稿 |
 | `diagnostics.py` | 退出证据、运维与备份健康检查 |
+| `proactive_diagnostics.py` | 面向巡检与 Agent 的只读主动诊断、结构化证据与重复问题追踪 |
 | `exit_replay.py` | 本地同仓位离场回放、时间留出与数据缺口 |
 | `config.py` | Agent 专属模型、回退模型与推理配置读写（默认 `auto` 跟随交易主脑） |
 | `store.py` | SQLite WAL 多会话（置顶/摘要）、消息（富卡片/追问/元信息）、提案与团队偏好持久化 |

@@ -161,13 +161,16 @@ groups:
           description: "protection_watchdog_state.json 超过 300 秒未刷新，独立平仓补救与到期续期链路可能已停摆。"
 
       - alert: ASTRAProtectionWatchdogErrors
-        expr: astra_protection_watchdog_errors_count > 0
+        expr: |
+          astra_protection_watchdog_errors_count > 0
+          or astra_protection_watchdog_uncovered_count > 0
+          or max without (source, required) (astra_metrics_source_ok{source="protection_watchdog"}) == 0
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: "云端保护看门狗出现修复/续期错误"
-          description: "最近一次看门狗巡检存在失败的止盈止损修复或续期请求，请立即核查裸露仓位。"
+          summary: "云端保护巡检异常或数据缺失"
+          description: "巡检不可用、保护未覆盖或修复与续期失败，请核查交易所持仓及保护单。"
 
       - alert: ASTRACircuitBreakerActive
         expr: astra_circuit_breaker_active == 1
