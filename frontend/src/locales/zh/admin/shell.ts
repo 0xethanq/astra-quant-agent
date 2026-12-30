@@ -25,9 +25,9 @@ export const zhAdminShell = {
     range: '取值范围 {min} ~ {max}',
   },
   danger: {
-    title: '危险操作区',
-    desc: '这些操作会影响正在运行的系统或已有数据，请先核对操作范围。',
-    confirmHint: '输入 {phrase} 解锁此操作',
+    title: '危险操作',
+    desc: '影响运行中的系统或数据，请先核对范围。',
+    confirmHint: '输入 {phrase} 确认',
   },
   table: {
     search: '搜索…',
