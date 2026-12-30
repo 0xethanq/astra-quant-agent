@@ -153,6 +153,52 @@ const regimeMatrix = computed(() => regimeRows(job.value?.report?.arms || []));
 const showsGuardCount = computed(() => job.value?.report?.arms.some((arm) => arm.decisions.entry_guard_blocked !== undefined));
 const historyEntries = computed(() => state.value?.activation_history || []);
 const rollbackVersionIds = computed(() => state.value?.rollback_version_ids || []);
+const hideAutoUpgrades = ref(true);
+const autoUpgradeIds = computed(() => {
+  const ids = new Set<string>();
+  for (const entry of historyEntries.value) {
+    if (entry.to_version && (entry.action === 'release_upgrade' || entry.actor === 'system:release_migration')) {
+      ids.add(entry.to_version);
+    }
+  }
+  return ids;
+});
+const hiddenAutoUpgradeCount = computed(() => {
+  const activeId = state.value?.active_version || '';
+  return versionOptions.value.filter(
+    (v) => autoUpgradeIds.value.has(v.id) && v.id !== activeId && v.id !== selected.value && !favoriteIds.value.includes(v.id),
+  ).length;
+});
+const visibleVersionOptions = computed(() => {
+  if (!hideAutoUpgrades.value) return versionOptions.value;
+  const activeId = state.value?.active_version || '';
+  return versionOptions.value.filter(
+    (v) => !autoUpgradeIds.value.has(v.id) || v.id === activeId || v.id === selected.value || favoriteIds.value.includes(v.id),
+  );
+});
+function formatVersionOption(version: (typeof versionOptions.value)[number]) {
+  const parts: string[] = [];
+  const prefix = `${favoriteIds.value.includes(version.id) ? '★ ' : ''}${version.id === state.value?.active_version ? `[${t('admin.strategy.workbenchActiveBadge')}] ` : ''}`;
+  parts.push(`${prefix}${version.name}`);
+  if (version.cadence_minutes) parts.push(`${version.cadence_minutes}m`);
+  if (version.prompt_profile_id) parts.push(version.prompt_profile_id);
+  if (version.created_at) parts.push(fmtDateTime(version.created_at, activeTz.value).slice(5, 16));
+  parts.push(version.id.slice(0, 8));
+  if (autoUpgradeIds.value.has(version.id)) parts.push(t('admin.strategy.workbenchVersionOptionAuto'));
+  if (version.read_only_benchmark) parts.push(t('admin.strategy.workbenchBenchmarkBadge'));
+  return parts.join(' · ');
+}
+function historyActionLabel(action?: string) {
+  const code = action || 'activate';
+  const key = `admin.strategy.workbenchHistoryAction.${code}`;
+  const label = t(key);
+  return label === key ? code : label;
+}
+function historyActionClass(action?: string) {
+  if (action === 'rollback') return 'badge-warn';
+  if (action === 'release_upgrade' || action === 'migrate') return '';
+  return 'badge-up';
+}
 const shadowEquitySeries = computed(() => extractEquitySeries(state.value?.shadow?.equity_curve));
 const hasAccountRiskRows = computed(() => Object.keys(accountRiskState.value?.overrides || {}).length > 0);
 
@@ -650,99 +696,112 @@ onUnmounted(() => {
     </section>
     <!-- Active Version & Multi-step Rollback -->
     <section v-if="state" class="card workshop-panel">
-      <div>
-        <h2>{{ t('admin.strategy.workbenchActive') }} · {{ state.account_mode.toUpperCase() }}</h2>
-        <p v-if="active">
-          {{ active.name }} · {{ t('admin.strategy.workbenchMode.llm_portfolio_v2') }} ·
-          {{ t('admin.strategy.workbenchCadence', undefined, { minutes: active.cadence_minutes }) }}
-          <span v-if="state.active_model_status?.effective_model || active.model_binding?.model">
-            · {{ state.active_model_status?.effective_model || active.model_binding?.model }}
-          </span>
-          <span v-if="state.active_model_status?.status === 'follow_active'" class="badge mono">
-            {{ t('admin.strategy.workbenchModelFollow') }}
-          </span>
-          <span v-else-if="state.active_model_status?.status === 'fallback_active'" class="badge badge-warn mono">
-            {{ t('admin.strategy.workbenchModelFallback') }}
-          </span>
-          <span v-else-if="state.active_model_status?.status === 'unavailable'" class="badge badge-down mono">
-            {{ t('admin.strategy.workbenchModelUnavailable') }}
-          </span>
-          <span v-if="state.active_prompt_status" class="badge mono"
-            :class="state.active_prompt_status.status === 'ok' ? 'badge-up' : 'badge-warn'">
-            {{ t('admin.strategy.boundProfile') }} · {{ state.active_prompt_status.effective || state.active_prompt_status.bound || '—' }}
-            <template v-if="state.active_prompt_status.status === 'different_default'">
-              · {{ t('admin.strategy.libraryDefault') }} {{ state.active_prompt_status.default }}
-            </template>
-            <template v-else-if="state.active_prompt_status.status === 'unavailable'">
-              · {{ t('admin.strategy.invalidProfile') }}
-            </template>
-          </span>
-          <span v-if="active.read_only_benchmark" class="badge mono">{{ t('admin.strategy.workbenchBenchmarkBadge') }}</span>
-        </p>
-        <p v-else>{{ t('admin.strategy.workbenchLegacy') }}</p>
-        <p v-if="active?.hypothesis" class="workshop-muted">{{ active.hypothesis }}</p>
+      <div class="workshop-hero">
+        <div class="workshop-hero-main">
+          <div class="workshop-eyebrow">
+            <span>{{ t('admin.strategy.workbenchActive') }} · {{ state.account_mode.toUpperCase() }}</span>
+            <span v-if="active" class="badge badge-up">{{ t('admin.strategy.workbenchActiveBadge') }}</span>
+            <span v-if="active?.read_only_benchmark" class="badge mono">{{ t('admin.strategy.workbenchBenchmarkBadge') }}</span>
+          </div>
+          <h2 v-if="active" class="workshop-hero-title">{{ active.name }}</h2>
+          <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchLegacy') }}</p>
+          <p v-if="active?.hypothesis" class="workshop-muted">{{ active.hypothesis }}</p>
+        </div>
+        <div class="workshop-hero-actions">
+          <a href="#strategy-replay" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchBacktest') }}</a>
+          <a href="#strategy-shadow" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchShadowTitle') }}</a>
+          <RouterLink v-if="chosen" class="btn btn-ghost btn-sm"
+            :to="{ path: '/admin/agent', query: { prompt: t('admin.strategy.hubResearchDraft', undefined, { id: chosen.id }) } }">
+            {{ t('admin.strategy.hubResearchReview') }}
+          </RouterLink>
+        </div>
       </div>
 
-      <div class="workshop-actions">
-        <a href="#strategy-replay" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchBacktest') }}</a>
-        <a href="#strategy-shadow" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchShadowTitle') }}</a>
-        <RouterLink v-if="chosen" class="btn btn-ghost btn-sm"
-          :to="{ path: '/admin/agent', query: { prompt: t('admin.strategy.hubResearchDraft', undefined, { id: chosen.id }) } }">
-          {{ t('admin.strategy.hubResearchReview') }}
-        </RouterLink>
+      <div v-if="active" class="workshop-meta-row">
+        <span class="badge">{{ t('admin.strategy.workbenchMode.llm_portfolio_v2') }}</span>
+        <span class="badge">{{ t('admin.strategy.workbenchCadence', undefined, { minutes: active.cadence_minutes }) }}</span>
+        <span v-if="state.active_model_status?.effective_model || active.model_binding?.model" class="badge mono">
+          {{ state.active_model_status?.effective_model || active.model_binding?.model }}
+        </span>
+        <span v-if="state.active_model_status?.status === 'follow_active'" class="badge">
+          {{ t('admin.strategy.workbenchModelFollow') }}
+        </span>
+        <span v-if="state.active_prompt_status" class="badge mono"
+          :class="state.active_prompt_status.status === 'ok' ? 'badge-up' : 'badge-warn'">
+          {{ t('admin.strategy.boundProfile') }} · {{ state.active_prompt_status.effective || state.active_prompt_status.bound || '—' }}
+          <template v-if="state.active_prompt_status.status === 'different_default'">
+            · {{ t('admin.strategy.libraryDefault') }} {{ state.active_prompt_status.default }}
+          </template>
+          <template v-else-if="state.active_prompt_status.status === 'unavailable'">
+            · {{ t('admin.strategy.invalidProfile') }}
+          </template>
+        </span>
       </div>
-      <label class="workshop-field">
-        {{ t('admin.strategy.workbenchVersion') }}
-        <select v-model="selected" class="field" :aria-label="t('admin.strategy.workbenchVersion')">
+
+      <div v-if="active && (state.active_model_status?.status === 'fallback_active' || state.active_model_status?.status === 'unavailable')" class="workshop-alert-row">
+        <span v-if="state.active_model_status?.status === 'fallback_active'" class="badge badge-warn">
+          {{ t('admin.strategy.workbenchModelFallback') }}
+        </span>
+        <span v-else class="badge badge-down">
+          {{ t('admin.strategy.workbenchModelUnavailable') }}
+        </span>
+      </div>
+
+      <div class="workshop-selector-box">
+        <div class="workshop-selector-head">
+          <label for="wb-version-select" class="workshop-selector-label">
+            {{ t('admin.strategy.workbenchVersion') }}
+            <span class="workshop-muted mono">({{ visibleVersionOptions.length }}/{{ versionOptions.length }})</span>
+          </label>
+          <label v-if="hiddenAutoUpgradeCount > 0 || !hideAutoUpgrades" class="workshop-filter-check">
+            <input v-model="hideAutoUpgrades" type="checkbox" />
+            <span>{{ t('admin.strategy.workbenchHideAutoUpgrades', undefined, { count: autoUpgradeIds.size }) }}</span>
+          </label>
+        </div>
+
+        <select id="wb-version-select" v-model="selected" class="field" :aria-label="t('admin.strategy.workbenchVersion')">
           <option value="">{{ t('admin.strategy.workbenchSelect') }}</option>
-          <option v-for="version in versionOptions" :key="version.id" :value="version.id">
-            {{ favoriteIds.includes(version.id) ? '★ ' : '' }}{{ version.name }} · {{ t(`admin.strategy.workbenchMode.${version.mode}`) }} · {{ version.id.slice(0, 8) }}
-            {{ version.read_only_benchmark ? ` · ${t('admin.strategy.workbenchBenchmarkBadge')}` : '' }}
+          <option v-for="version in visibleVersionOptions" :key="version.id" :value="version.id">
+            {{ formatVersionOption(version) }}
           </option>
         </select>
-      </label>
 
-      <div class="workshop-actions">
-        <button v-if="chosen" type="button" class="btn btn-ghost btn-sm" :aria-pressed="favoriteIds.includes(chosen.id)" @click="toggleFavorite(chosen.id)">
-          {{ t(favoriteIds.includes(chosen.id) ? 'admin.strategy.hubUnfavorite' : 'admin.strategy.hubFavorite') }}
-        </button>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="!selected" @click="diffDrawerOpen = true">
-          {{ t('admin.strategy.workbenchInspectDiff') }}
-        </button>
-        <button
-          v-if="isSuperadmin && chosen"
-          type="button"
-          class="btn btn-ghost btn-sm"
-          :disabled="busy"
-          @click="openCloneForm"
-        >
-          {{ t('admin.strategy.cloneVersionBtn') }}
-        </button>
-        <button
-          v-if="chosen && !chosen.read_only_benchmark"
-          type="button"
-          class="btn btn-ghost btn-sm"
-          @click="openExportModal('strategy', chosen.id, chosen.name)"
-        >
-          {{ t('admin.strategy.hubExportBtn') }}
-        </button>
-        <span v-if="chosen?.source_meta?.package_id" class="badge mono">
-          {{ t('admin.strategy.hubSourceBadge', undefined, { id: chosen.source_meta.package_id, ver: chosen.source_meta.package_version || '1.0.0' }) }}
-          · {{ chosen.source_meta.author_name }}
-          <span v-if="chosen.source_meta.signature_status">
-            {{ t(`admin.strategy.hubSignature.${chosen.source_meta.signature_status}`) }}
-          </span>
-        </span>
-        <RouterLink
-          v-if="selected"
-          :to="{ path: '/admin/agent', query: buildAskAgentVersionQuery({ id: selected }) }"
-          class="btn btn-ghost btn-sm"
-        >
-          {{ t('admin.strategy.workbenchAskAgent') }}
-        </RouterLink>
-        <template v-if="isSuperadmin">
-          <div v-if="rollbackVersionIds.length" class="workshop-rollback-row">
-            <select v-model.number="rollbackStepsCount" class="field" :aria-label="t('admin.strategy.workbenchRollbackSteps')">
+        <div class="workshop-toolbar">
+          <div class="workshop-actions">
+            <button v-if="chosen" type="button" class="btn btn-ghost btn-sm" :aria-pressed="favoriteIds.includes(chosen.id)" @click="toggleFavorite(chosen.id)">
+              {{ t(favoriteIds.includes(chosen.id) ? 'admin.strategy.hubUnfavorite' : 'admin.strategy.hubFavorite') }}
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="!selected" @click="diffDrawerOpen = true">
+              {{ t('admin.strategy.workbenchInspectDiff') }}
+            </button>
+            <button
+              v-if="isSuperadmin && chosen"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              :disabled="busy"
+              @click="openCloneForm"
+            >
+              {{ t('admin.strategy.cloneVersionBtn') }}
+            </button>
+            <button
+              v-if="chosen && !chosen.read_only_benchmark"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              @click="openExportModal('strategy', chosen.id, chosen.name)"
+            >
+              {{ t('admin.strategy.hubExportBtn') }}
+            </button>
+            <RouterLink
+              v-if="selected"
+              :to="{ path: '/admin/agent', query: buildAskAgentVersionQuery({ id: selected }) }"
+              class="btn btn-ghost btn-sm"
+            >
+              {{ t('admin.strategy.workbenchAskAgent') }}
+            </RouterLink>
+          </div>
+          <div v-if="isSuperadmin && rollbackVersionIds.length" class="workshop-rollback-row">
+            <span class="workshop-muted">{{ t('admin.strategy.workbenchRollbackStepsLabel') }}</span>
+            <select v-model.number="rollbackStepsCount" class="field workshop-steps-select" :aria-label="t('admin.strategy.workbenchRollbackSteps')">
               <option v-for="idx in rollbackVersionIds.length" :key="idx" :value="idx">
                 {{ idx }}
               </option>
@@ -751,17 +810,52 @@ onUnmounted(() => {
               {{ t('admin.strategy.workbenchRollback') }}
             </button>
           </div>
-        </template>
+        </div>
+
+        <div v-if="chosen?.source_meta?.package_id" class="workshop-source-row">
+          <span class="badge mono">
+            {{ t('admin.strategy.hubSourceBadge', undefined, { id: chosen.source_meta.package_id, ver: chosen.source_meta.package_version || '1.0.0' }) }}
+            · {{ chosen.source_meta.author_name }}
+            <span v-if="chosen.source_meta.signature_status">
+              · {{ t(`admin.strategy.hubSignature.${chosen.source_meta.signature_status}`) }}
+            </span>
+          </span>
+        </div>
       </div>
 
-      <WorkbenchLineageSidebar
-        :versions="versionOptions"
-        :selected-id="selected"
-        :active-id="state.active_version"
-        :favorite-ids="favoriteIds"
-        @select="selected = $event"
-        @compare-parent="compareWithParent"
-      />
+      <div class="workshop-collapsibles">
+        <WorkbenchLineageSidebar
+          :versions="versionOptions"
+          :selected-id="selected"
+          :active-id="state.active_version"
+          :favorite-ids="favoriteIds"
+          @select="selected = $event"
+          @compare-parent="compareWithParent"
+        />
+
+        <WorkbenchEffectiveSettingsCard
+          v-if="chosen"
+          :version-id="chosen.id"
+          :effective-settings="effectiveSettings"
+          :loading="loadingEffective"
+          @load="loadEffectiveSettings"
+        />
+
+        <details v-if="chosen?.suite" class="workshop-collapse-box">
+          <summary>{{ t('admin.strategy.suiteSnapshot') }} · {{ chosen.id.slice(0, 8) }}</summary>
+          <p class="workshop-muted">{{ t('admin.strategy.suiteSummary', undefined, {
+            risk: chosen.suite_summary?.risk_count || 0, prompt: chosen.suite_summary?.prompt_chars || 0,
+            council: chosen.suite_summary?.council_roles.join(', ') || '—',
+          }) }}</p>
+          <pre tabindex="0" class="mono" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ JSON.stringify({
+            mode: chosen.mode, cadence_minutes: chosen.cadence_minutes,
+            exit_policy: chosen.exit_policy, council_enabled: chosen.council_enabled,
+            ...chosen.suite, risk: chosen.risk_snapshot,
+          }, null, 2) }}</pre>
+        </details>
+
+        <WorkbenchRuntimeStrip v-if="runtimeDiag" :runtime-diag="runtimeDiag" />
+      </div>
 
       <WorkbenchCloneModal
         v-if="isSuperadmin && chosen"
@@ -772,59 +866,66 @@ onUnmounted(() => {
         @submit="submitCloneVersion"
       />
 
-      <WorkbenchEffectiveSettingsCard
-        v-if="chosen"
-        :version-id="chosen.id"
-        :effective-settings="effectiveSettings"
-        :loading="loadingEffective"
-        @load="loadEffectiveSettings"
-      />
-
-      <details v-if="chosen?.suite" class="workshop-wide">
-        <summary>{{ t('admin.strategy.suiteSnapshot') }} · {{ chosen.id.slice(0, 8) }}</summary>
-        <p class="workshop-muted">{{ t('admin.strategy.suiteSummary', undefined, {
-          risk: chosen.suite_summary?.risk_count || 0, prompt: chosen.suite_summary?.prompt_chars || 0,
-          council: chosen.suite_summary?.council_roles.join(', ') || '—',
-        }) }}</p>
-        <pre tabindex="0" class="mono" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ JSON.stringify({
-          mode: chosen.mode, cadence_minutes: chosen.cadence_minutes,
-          exit_policy: chosen.exit_policy, council_enabled: chosen.council_enabled,
-          ...chosen.suite, risk: chosen.risk_snapshot,
-        }, null, 2) }}</pre>
-      </details>
-
       <StrategyReviewPanel
         v-if="showPublishSections && chosen && !chosen.read_only_benchmark && chosen.id !== state.active_version"
         :key="state.account_scope + '/' + chosen.id"
         :state="state" :candidate="chosen.id" :lab-job-id="reviewLabId" :busy="busy" :can-publish="isSuperadmin" @refresh="perform(load)" @publish="activate"
       />
 
-      <WorkbenchRuntimeStrip v-if="runtimeDiag" :runtime-diag="runtimeDiag" />
-
       <div v-if="showPublishSections && historyEntries.length" class="workshop-history">
-        <span class="workshop-muted">{{ t('admin.strategy.workbenchRollbackHistoryTitle') }}</span>
-        <div class="workshop-history-list">
-          <div v-for="(entry, idx) in historyEntries" :key="`${entry.at}-${idx}`" class="workshop-history-row mono">
-            <span>{{ entry.action || 'activate' }} · {{ entry.from_version ? entry.from_version.slice(0, 8) : 'default' }} -> {{ entry.to_version ? entry.to_version.slice(0, 8) : 'default' }}</span>
-            <span class="workshop-muted">{{ fmtDateTime(entry.at, activeTz) }} · {{ entry.actor || '—' }}</span>
-            <details v-if="entry.review" class="w-full min-w-0">
-              <summary>{{ t('admin.strategy.reviewRecord') }}</summary>
-              <StrategyReviewPanel :state="state" :candidate="entry.review.candidate.id" :recorded="entry.review" />
-              <button v-if="isSuperadmin" type="button" class="btn btn-ghost" :disabled="busy" @click="draftFromReview(entry.review)">
-                {{ t('admin.strategy.draftFromReview') }}
-              </button>
-            </details>
-            <span v-else class="workshop-muted">{{ t('admin.strategy.reviewNotRecorded') }}</span>
-            <button
-              v-if="isSuperadmin && entry.from_version && rollbackVersionIds.includes(entry.from_version)"
-              type="button"
-              class="btn btn-ghost btn-sm"
-              :disabled="busy"
-              @click="executeRollback({ targetVersionId: entry.from_version })"
-            >
-              {{ t('admin.strategy.workbenchRollbackToThis') }}
-            </button>
-          </div>
+        <div class="workshop-history-head">
+          <span class="workshop-sub">{{ t('admin.strategy.workbenchRollbackHistoryTitle') }}</span>
+          <span class="workshop-muted mono">{{ historyEntries.length }}</span>
+        </div>
+        <div class="workshop-table">
+          <table class="table workshop-history-table" :aria-label="t('admin.strategy.workbenchRollbackHistoryTitle')">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('admin.strategy.workbenchHistoryColAction') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchHistoryColChange') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchHistoryColTime') }}</th>
+                <th scope="col">{{ t('admin.strategy.workbenchHistoryColReview') }}</th>
+                <th scope="col" class="text-right">{{ t('admin.strategy.workbenchHistoryColOps') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(entry, idx) in historyEntries" :key="`${entry.at}-${idx}`">
+                <td>
+                  <span class="badge" :class="historyActionClass(entry.action)" :title="entry.action || 'activate'">
+                    {{ historyActionLabel(entry.action) }}
+                  </span>
+                </td>
+                <td class="mono whitespace-nowrap">
+                  {{ entry.from_version ? entry.from_version.slice(0, 8) : 'default' }} → <strong>{{ entry.to_version ? entry.to_version.slice(0, 8) : 'default' }}</strong>
+                </td>
+                <td class="mono whitespace-nowrap workshop-muted">
+                  {{ fmtDateTime(entry.at, activeTz) }} · {{ entry.actor || '—' }}
+                </td>
+                <td>
+                  <details v-if="entry.review" class="min-w-0">
+                    <summary class="cursor-pointer">{{ t('admin.strategy.reviewRecord') }}</summary>
+                    <StrategyReviewPanel :state="state" :candidate="entry.review.candidate.id" :recorded="entry.review" />
+                    <button v-if="isSuperadmin" type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="draftFromReview(entry.review)">
+                      {{ t('admin.strategy.draftFromReview') }}
+                    </button>
+                  </details>
+                  <span v-else class="workshop-muted">{{ t('admin.strategy.reviewNotRecorded') }}</span>
+                </td>
+                <td class="text-right whitespace-nowrap">
+                  <button
+                    v-if="isSuperadmin && entry.from_version && rollbackVersionIds.includes(entry.from_version)"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="busy"
+                    @click="executeRollback({ targetVersionId: entry.from_version })"
+                  >
+                    {{ t('admin.strategy.workbenchRollbackToThis') }}
+                  </button>
+                  <span v-else class="workshop-muted">—</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -1455,7 +1556,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.workbench, .workshop-panel, .workshop-field, .workshop-history, .workshop-history-list {
+.workbench, .workshop-panel, .workshop-field, .workshop-history {
   display: grid;
   gap: var(--ds-space-3);
 }
@@ -1470,6 +1571,79 @@ onUnmounted(() => {
 .workshop-wide {
   grid-column: 1 / -1;
 }
+.workshop-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+}
+.workshop-hero-main {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+.workshop-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  font-size: var(--text-xs);
+  color: var(--ds-color-text-description);
+}
+.workshop-hero-title {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.35;
+}
+.workshop-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.workshop-meta-row,
+.workshop-alert-row,
+.workshop-source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+}
+.workshop-selector-box {
+  display: grid;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3);
+  border: 1px solid var(--ds-color-border-subtle);
+  border-radius: var(--r-ctl);
+  background: var(--surface-1);
+}
+.workshop-selector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.workshop-selector-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.workshop-filter-check {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-size: var(--text-xs);
+  color: var(--ds-color-text-description);
+  cursor: pointer;
+}
+.workshop-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
 .workshop-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1479,17 +1653,42 @@ onUnmounted(() => {
 .workshop-rollback-row {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: .4rem;
 }
-.workshop-history-row {
+.workshop-steps-select {
+  width: 4.2rem;
+  padding-inline: .45rem;
+}
+.workshop-collapsibles {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+.workshop-collapse-box {
+  border: 1px solid var(--ds-color-border-subtle);
+  border-radius: var(--r-ctl);
+  padding: .55rem .8rem;
+  background: var(--surface-1);
+}
+.workshop-collapse-box > summary {
+  cursor: pointer;
+  font-size: .85rem;
+  font-weight: 500;
+}
+.workshop-history-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
-  padding: var(--sp-2) 0;
-  border-bottom: 1px solid var(--ds-color-border-subtle);
+  gap: .4rem;
+}
+.workshop-history-table th,
+.workshop-history-table td {
   font-size: var(--text-xs);
-  flex-wrap: wrap;
+  vertical-align: middle;
+}
+.whitespace-nowrap {
+  white-space: nowrap;
+}
+.text-right {
+  text-align: right;
 }
 .workshop-shadow-grid {
   display: grid;

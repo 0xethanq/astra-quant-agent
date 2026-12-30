@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from '../../../composables/useI18n';
+import { useTimezone } from '../../../composables/useTimezone';
+import { fmtDateTime } from '../../../utils/format';
 import { buildVersionLineageTree, type StrategyVersion } from './workbenchLogic';
 
 const props = defineProps<{
@@ -16,12 +18,19 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const { activeTz } = useTimezone();
 const nodes = computed(() => buildVersionLineageTree(props.versions));
+
+function modeLabel(mode: string) {
+  const key = `admin.strategy.workbenchMode.${mode}`;
+  const label = t(key);
+  return label === key ? mode : label;
+}
 </script>
 
 <template>
   <details v-if="nodes.length" class="lineage-box">
-    <summary>{{ t('admin.strategy.lineageTitle') }} ({{ nodes.length }})</summary>
+    <summary class="lineage-summary">{{ t('admin.strategy.lineageTitle') }} ({{ nodes.length }})</summary>
     <ul class="lineage-list">
       <li
         v-for="node in nodes"
@@ -39,8 +48,10 @@ const nodes = computed(() => buildVersionLineageTree(props.versions));
           <span v-if="favoriteIds.includes(node.version.id)">★ </span>
           <strong>{{ node.version.name }}</strong>
           <span class="mono lineage-id">{{ node.version.id.slice(0, 8) }}</span>
-          <span class="badge mono">{{ node.version.mode }}</span>
-          <span v-if="node.version.id === activeId" class="badge badge-up mono">ACTIVE</span>
+          <span class="badge">{{ modeLabel(node.version.mode) }}</span>
+          <span v-if="node.version.prompt_profile_id" class="badge mono">{{ node.version.prompt_profile_id }}</span>
+          <span v-if="node.version.created_at" class="lineage-id mono">{{ fmtDateTime(node.version.created_at, activeTz).slice(5, 16) }}</span>
+          <span v-if="node.version.id === activeId" class="badge badge-up">{{ t('admin.strategy.workbenchActiveBadge') }}</span>
         </button>
         <button
           v-if="node.version.parent_version_id && node.parentName"
@@ -56,7 +67,13 @@ const nodes = computed(() => buildVersionLineageTree(props.versions));
 </template>
 
 <style scoped>
-.lineage-box { border: 1px solid var(--ds-color-border-subtle); border-radius: var(--r-ctl); padding: .5rem .75rem; }
+.lineage-box {
+  border: 1px solid var(--ds-color-border-subtle);
+  border-radius: var(--r-ctl);
+  padding: .55rem .8rem;
+  background: var(--surface-1);
+}
+.lineage-summary { cursor: pointer; font-size: .85rem; font-weight: 500; }
 .lineage-list { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .3rem; }
 .lineage-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; padding: .25rem .4rem; border-radius: var(--r-ctl); }
 .lineage-row.is-selected { background: var(--surface-2); }

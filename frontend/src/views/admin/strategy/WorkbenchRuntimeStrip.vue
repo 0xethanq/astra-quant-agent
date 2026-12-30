@@ -25,14 +25,20 @@ const stageOrder = computed(() =>
 );
 
 const stageCounts = computed(() => props.runtimeDiag.stage_counts || {});
+
+function anomalyLabel(code: string) {
+  const key = `admin.strategy.runtimeAnomaly.${code}`;
+  const translated = t(key);
+  return translated === key ? code : translated;
+}
 </script>
 
 <template>
   <details class="rt-box">
     <summary class="rt-summary">
-      <span>{{ t('admin.strategy.runtimeConfirmTitle') }}</span>
+      <span class="rt-title">{{ t('admin.strategy.runtimeConfirmTitle') }}</span>
       <span
-        class="badge mono"
+        class="badge"
         :class="runtimeDiag.loaded_version_status === 'confirmed' ? 'badge-up' : (runtimeDiag.loaded_version_status === 'version_mismatch' ? 'badge-down' : 'badge-warn')"
       >
         {{ t(`admin.strategy.runtimeStatus.${runtimeDiag.loaded_version_status}`) }}
@@ -44,8 +50,13 @@ const stageCounts = computed(() => props.runtimeDiag.stage_counts || {});
       >
         Live AI Net {{ runtimeDiag.live_forward_ai_attribution.net_ai_value_usdt }} U
       </span>
-      <span v-if="runtimeDiag.anomalies?.length" class="badge badge-down mono">
-        {{ runtimeDiag.anomalies.join(' · ') }}
+      <span
+        v-for="code in (runtimeDiag.anomalies || [])"
+        :key="code"
+        class="badge badge-down"
+        :title="code"
+      >
+        {{ anomalyLabel(code) }}
       </span>
     </summary>
 
@@ -95,9 +106,16 @@ const stageCounts = computed(() => props.runtimeDiag.stage_counts || {});
 </template>
 
 <style scoped>
-.rt-box { grid-column: 1 / -1; }
-.rt-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; cursor: pointer; }
-.rt-muted { margin: .4rem 0; font-size: var(--text-xs); color: var(--ds-color-text-description); }
+.rt-box {
+  grid-column: 1 / -1;
+  border: 1px solid var(--ds-color-border-subtle);
+  border-radius: var(--r-ctl);
+  padding: .55rem .8rem;
+  background: var(--surface-1);
+}
+.rt-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; cursor: pointer; font-size: .85rem; }
+.rt-title { font-weight: 500; }
+.rt-muted { margin: .5rem 0 .4rem; font-size: var(--text-xs); color: var(--ds-color-text-description); }
 .rt-stages { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .5rem; }
 .rt-table-wrap { overflow-x: auto; }
 </style>

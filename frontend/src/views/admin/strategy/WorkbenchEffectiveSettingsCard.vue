@@ -121,8 +121,15 @@ const advisoryRows = computed(() =>
 </template>
 
 <style scoped>
-.eff-box { grid-column: 1 / -1; }
-.eff-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .45rem 0; }
+.eff-box {
+  grid-column: 1 / -1;
+  border: 1px solid var(--ds-color-border-subtle);
+  border-radius: var(--r-ctl);
+  padding: .55rem .8rem;
+  background: var(--surface-1);
+}
+.eff-box > summary { cursor: pointer; font-size: .85rem; font-weight: 500; }
+.eff-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0 .45rem; }
 .eff-check { display: inline-flex; align-items: center; gap: .3rem; font-size: var(--text-xs); }
 .eff-table-wrap { overflow-x: auto; display: grid; gap: .55rem; }
 .eff-subhead { margin: 0; font-size: var(--text-xs); font-weight: 600; color: var(--ds-color-text-primary); }
