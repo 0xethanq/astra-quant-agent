@@ -4,9 +4,11 @@
 
 <a href="https://github.com/0xethanq"><img src="https://raw.githubusercontent.com/0xethanq/0xethanq/main/assets/fay.png" width="36" height="36" align="absmiddle" alt="" /> Maintained by 小菲鹅 FAY</a>
 
-**Follow a trade from the first signal to the final fill.**
+**Trace a trade with the Agent. Test your next idea as a separate strategy version.**
 
-A self-hosted Pure-AI perpetuals trading terminal for OKX. Let your LLM decide entries, sizing, and exits autonomously while Python enforces hard capital and cloud-protection guardrails.
+AstraQuant is a self-hosted system for OKX perpetual futures. A trading model evaluates the portfolio on a schedule, the execution layer checks risk and quotes, and the admin Agent helps you reconcile decisions, orders and fills.
+
+[Agent guide](backend/docs/AGENT_GUIDE.md#english-guide) · [Strategy suites and replay](backend/docs/STRATEGY_STARTERS.md#english-guide)
 
 [Open the live dashboard](https://okx.astraquant.top/) · [Read AI decisions](https://okx.astraquant.top/decisions) · [Deployment guide](https://okx.astraquant.top/docs) · [简体中文](README.zh-CN.md)
 
@@ -22,54 +24,42 @@ A self-hosted Pure-AI perpetuals trading terminal for OKX. Let your LLM decide e
 
 ---
 
-## Inspect a trade without an API key
+## Start with a missing fill
 
-Pick a contract in [AI decisions](https://okx.astraquant.top/decisions). Note the time and direction, then check the [trade ledger](https://okx.astraquant.top/ledger) for fills and fees. The public views are read-only. [Explore Gate and Binance](https://astraquant.top/en/) for other venues.
+> Find the latest long plan that did not fill. Show the strategy version, cycle, original action, rejection reason and order status. Mark missing evidence as unknown.
 
-How can a trade gain 3.20 USDT before costs and lose 0.15 after settlement? [Reconcile one trade in two minutes](backend/docs/TRADE_CHECK.md) using a worked example. No account or installation needed.
+Ask this in **Analyze** under `/admin/agent` on your own instance. Check whether the model waited, the execution layer blocked the plan or an order reached the exchange. Verify open orders and partial fills before considering another order.
 
-## Why did an AI proposal never become an order?
+Exploring first? Open the read-only [AI decisions](https://okx.astraquant.top/decisions) and [trade ledger](https://okx.astraquant.top/ledger). [Reconcile a trade in two minutes](backend/docs/TRADE_CHECK.md) to see how fees and funding change the result. No API key is required.
 
-Every cycle, the AI engine evaluates closed-bar 4H/1H/15M trend structure, VWAP value areas, CVD divergence, funding rates, and open interest across the universe to propose entries, reductions, or exits. Even when the model proposes a trade, deterministic execution guardrails — leverage caps, 1R open-risk budget, daily drawdown breaker, quote geometry, or trading session windows — can reject the order before it reaches the exchange.
+## How the Agent, strategy and execution fit together
 
-On your own instance, open **Strategy Config → Suite Hub** to inspect the built-in Pure-AI starter suites. Imports stay inactive until you review effective guardrails and run demo shadow or historical replay checks. [Read the starter suites and guardrail criteria](backend/docs/STRATEGY_STARTERS.md)
+| Component | Responsibility | Where to check |
+| --- | --- | --- |
+| Admin Agent | Investigates positions, model calls, decisions and version differences. Superadmins can review change proposals or export an untested source patch | AI Assistant tool results and proposals |
+| Strategy version | Records cadence, prompt, model or council settings, risk overrides and position handoff | Effective account settings and version comparison |
+| Trading model | Uses closed candles across timeframes, volume, funding and positions to propose waiting, opening, reducing or closing. A multi-seat council is optional | The corresponding cycle in AI Decisions |
+| Execution layer | Checks the order of entry, stop and target prices, leverage, exposure, daily loss and current quotes. Tracks orders and protection | Exchange acknowledgements, positions and ledger |
 
-## Architecture
+Agent chat cannot directly open or close positions. The trading process can submit orders automatically when enabled for the account. **Pausing entries leaves open positions in place.**
 
-```
-OKX V5 (Candles · Orderbook · Funding · OI · Positions)
-   │
-   ▼
-Market Factors (backend/scripts/factors/okx_quant_factors.py · backend/scripts/brain/packages.py::QUANT_FACTOR_TIERS)
-   │  4H/1H/15M trend structure · VWAP value area · CVD divergence · orderbook imbalance
-   ▼
-Pure-AI Decision Engine (backend/scripts/ai_brain_trader.py · backend/astra_backend/council/)
-   │  Single-model autonomous portfolio plan or optional Multi-Seat AI Model Council
-   ▼
-Hard Capital & Execution Guardrails (fail-closed · backend/scripts/risk_constants.py)
-   │  1R risk budget · leverage range · open/correlated R caps · daily loss breaker · cooldown · env isolation
-   ▼
-Execution & Cloud Protection (backend/scripts/trader/)
-   │  smart (Post-Only maker -> IOC fallback) · limit · market · OKX cloud OCO brackets · 30s protection watchdog
-   ▼
-Admin 2.0 Control Plane (/admin/agent · /admin/strategy · /review)
-      5-view Strategy Center · Pure-AI Replay & Attribution Lab · Forward Counterfactual Ledger · 8-stage Diagnostics
-```
+## Test a change in the 5-view Strategy Center
 
-### Core Capabilities
+How would moving from 30-minute to hourly decisions affect orders and model costs? Try one controlled comparison in `/admin/strategy`.
 
-1. **AI Assistant (`/admin/agent`)**: Inspects live positions, 8-stage decision funnels, operational insights, risk conflicts, decision traces, and runtime logs via read-only tools. Every configuration change is staged as a **Diff Proposal** with pre-publish in-flight position handoff preview, automatic **Pre-Apply Snapshot**, and **Rollback**.
-2. **5-View Strategy Center (`/admin/strategy`)**:
-   - **Overview**: Active strategy & global account/environment context strip, engine pause toggle, KPI summary, and shared-signal status.
-   - **Suite Hub**: Built-in Pure-AI starter suites (`AI Portfolio Core`, `AI 4H Trend Swing`, `AI Multi-Seat Momentum Council`), `.astra` signed package import/export, and community sharing.
-   - **Research & Replay**: Single-engine Pure-AI drafts and single-factor server-side cloning, Zero-Token Budget Preflight, historical replay (candles/mark/funding/OI with 1m intrabar SL/TP ordering and trace-calibrated costs), **Pure-AI Attribution Lab** (blind anonymized anti-leakage audit, multi-trial repeat stability, multi-seat Council replay, baseline A/B with paired weekly Bootstrap 95% CI, net PnL after actual LLM cost, break-even equity, and knowledge-cutoff split), plus What-If exit analysis.
-   - **Publish & History**: Pre-publish review drawer with live in-flight position handoff preview (`isolate_legacy` vs `adopt_existing`), **Live & Shadow Zero-Leakage Forward Counterfactual Attribution**, 8-stage first-divergence runtime diagnostics, and multi-step rollback.
-   - **Advanced Settings**: Sub-views for **Risk & Orders** (enforced hard guardrails separated from collapsed AI preference context), **Prompts**, **Model Council**, **Memory & Review**, **Windows & Jobs**, and **Factors**.
-3. **Single-Venue Isolation & Pinned Releases**: Independent single-venue editions for OKX V5, Gate V4, and Binance USDⓈ-M; separate encrypted keystores and `.env` execution gates; manifest-verified stable releases and host upgrade scripts.
+1. **Overview** — Check the environment, account, active version and entry switch. Record the baseline version.
+2. **Suite Hub** — Use AI Portfolio Core (30 min) as the baseline for this exercise. Other starters include AI Trend Swing (1 hour) and AI Momentum (15 min). Imports start inactive.
+3. **Research & Replay** — Clone the baseline and change only the interval. Hold instruments, dates and costs constant. Run the zero-token budget preflight, then compare waits, rejections, fills and model costs.
+4. **Advanced Settings** — Check effective account limits. The execution layer applies `enforced` checks. Fields marked `advisory` describe preferences or compatibility settings.
+5. **Publish & History** — Use shadow evaluation to observe new data without placing orders. Review the diff and decide how to handle existing positions. Verify the version loaded by the next cycle. Rolling back a version cannot reverse fills.
+
+[Import, replay and handoff checklist](backend/docs/STRATEGY_STARTERS.md#english-guide) · [Agent examples and diagnostics](backend/docs/AGENT_GUIDE.md#english-guide) · [Documentation index (中文)](backend/docs/README.md)
 
 ---
 
 ## Interface Tour
+
+These screenshots show an earlier release. Use the five views above for current navigation.
 
 <table>
   <tr>
@@ -120,11 +110,11 @@ Admin 2.0 Control Plane (/admin/agent · /admin/strategy · /review)
 
 ### Path 1: Browse the Public Dashboard (Read-Only, No Setup)
 
-To inspect the UI, risk blocks, and replay/review pages before deploying, open the read-only public site at [okx.astraquant.top](https://okx.astraquant.top) (or the [3-Site Portal](https://astraquant.top/en/))—no Docker setup, login, or exchange keys needed:
+To inspect the UI, risk blocks, and post-trade reviews before deploying, open the read-only public site at [okx.astraquant.top](https://okx.astraquant.top) (or the [3-Site Portal](https://astraquant.top/en/))—no Docker setup, login, or exchange keys needed:
 
-- **Account & execution (`/`)**: Inspect equity/margin, Entry / SL / TP1 / TP2 chart lines, and AI decision records with risk checks and rejections.
+- **Account & execution (`/`)**: Inspect equity/margin, Entry / SL / TP chart lines, and AI decision records with risk checks and rejections.
 - **Decisions & factors (`/decisions`)**: Inspect market factor outputs and decision traces behind candidate setups.
-- **Strategy replay & review (`/review`)**: Inspect post-trade reviews, replay/backtest metrics, What-If exit checks, and saved rules.
+- **Strategy review (`/review`)** shows closed-trade attribution, evidence coverage and lessons. Run historical replay under Research & Replay on your own instance.
 - **Trade ledger, news & docs (`/ledger`, `/news`, `/docs`)**: Inspect closed-trade PnL, funding records, news feeds, and documentation.
 
 > Note: Browsing the public dashboard is strictly **read-only**—it does not connect your exchange account and is separate from running your own instance.
@@ -139,7 +129,7 @@ To deploy and run AstraQuant on your own machine or server:
 
 | Requirement | Details (aligned with current codebase & `setup_wizard.py`) |
 |---|---|
-| Release version | [1.8.0 · Features and upgrade notes](backend/docs/INSIGHTS.md). For stable installs, fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
+| Release version | [2.0.0 · Features and upgrade notes](backend/docs/INSIGHTS.md). For stable installs, fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
 | Runtime | **Docker + Docker Compose** (image bundles Node 26 + Python 3.14), plus host **Python 3.14** to run the setup wizard |
 | Admin password | `ASTRA_ADMIN_TOKEN` (12–128 chars containing letters and digits; leave blank in the wizard to auto-generate a 24-char password) |
 | LLM credentials | OpenAI-compatible `LLM_API_KEY` (wizard presets: DeepSeek / OpenRouter / OpenAI / SiliconFlow / Custom Base URL; optional during wizard, can be configured later at `/admin/llm`) |

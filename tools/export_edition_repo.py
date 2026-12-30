@@ -213,16 +213,18 @@ def _render_gate_readme(owner: str, repo_name: str, site_url: str, *, lang: str)
 
 ---
 
-## Follow a trade
+## Investigate a missing fill
 
-Start with a contract in the read-only decisions view, then check fills and fees in the ledger. On your own instance, open Strategy Plaza to inspect [VWAP reclaim](backend/docs/STRATEGY_STARTERS.md). AI reviews the 15m setup. A stale quote can block entry even after approval. Imported presets stay inactive.
+Open the read-only Decisions and Ledger pages to compare plans with fills and fees. On your own instance, ask the [admin Agent](backend/docs/AGENT_GUIDE.md#english-guide) in Analyze mode to show the original action, rejection code and order status. Chat cannot place trades directly.
+
+In the [Strategy Center](backend/docs/STRATEGY_STARTERS.md#english-guide), import an inactive suite, clone a candidate and compare replay costs and fills. Check shadow results and position handoff before publishing. Verify the version loaded on the next cycle.
 
 ## Overview
 
 **AstraQuant Gate Edition** is a single-venue, self-hosted trading terminal for **Gate.io V4 USDT-Settled Perpetual Futures** (`BTC_USDT`, `ETH_USDT`, `SOL_USDT`, ...).
 
 - **Gate V4 Signed REST & Market Data**: HMAC-SHA512 request signing (`id_string` safe), `contract_stats` open interest / long-short ratio, and multi-timeframe market factors.
-- **V3 Rule-First Routing & 62 Risk Parameters**: Defaults to rule-first V3 routing (skip LLM when idle + AI risk review) and rule-only `quant_pure`, with an 8-tab Strategy Config (Workbench, Factor Library, Strategy Plaza, Risk & Orders, Model Council, Prompts, Memory & Review, Windows & Jobs), AI Assistant with Diff rollback, and 62 fail-closed risk checks.
+- **Portfolio decisions** — A model or optional council proposes entries and exits. Execution checks price ordering, account limits and quotes before submission.
 - **Trigger SL/TP Protection**: Synthetic OCO lifecycle over Gate `/api/v4/futures/usdt/price_orders` with native amend, post-fill protection placement, and orphan-order cleanup on close.
 - **Single-Venue Credentials**: Uses `API Key + Secret Key` only (no passphrase) targeting `api.gateio.ws` (Live) and `fx-api-testnet.gateio.ws` (Sandbox), plus optional `ASTRA_STRICT_PROMO_MODE=1`.
 
@@ -283,16 +285,18 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 ---
 
-## 从信号到成交
+## 用 Agent 排查未成交计划
 
-在只读看板选一条 AI 决策，到交易台账核对成交和费用。自托管后，可在策略广场查看[顺势回踩](backend/docs/STRATEGY_STARTERS.md)的因子和提示词。即使 AI 放行，信号过期也会拦截开仓。导入预设不会自动启用。
+先在只读看板对照决策与台账。自托管后，在[后台 Agent](backend/docs/AGENT_GUIDE.md)的「分析」模式询问原始动作、拒绝原因与订单状态。助手不能直接开平仓。
+
+在[策略中心](backend/docs/STRATEGY_STARTERS.md)导入默认停用的套件，复制候选版本，再对照回放成本和成交。发布前检查影子结果和旧仓交接，发布后核对下一周期实际加载的版本。
 
 ## 主要特性
 
 **AstraQuant Gate 专版** 面向 **Gate.io V4 USDT 本位永续合约**（`BTC_USDT`、`ETH_USDT`、`SOL_USDT` 等）独立打包：
 
 - **Gate V4 签名与行情链路**：HMAC-SHA512 请求直签（优先解析 `id_string` 避免大整数精度丢失），接入 `contract_stats` 持仓量/多空比与多周期行情因子。
-- **V3 规则优先与 62 项风控参数**：默认启用 V3 规则优先（无候选不调模型 + AI 风险复核）与纯规则 `quant_pure`，配套 8 标签策略中心（策略工作台/回测/影子沙箱、因子库、策略广场、风控与委托、模型委员会、提示词、复盘记忆、时段任务）与 AI 助手 Diff 审批回滚。
+- **组合决策**由单模型或可选委员会生成开平仓计划。执行层在发单前核对价格关系、账户限制和实时报价。
 - **独立价格条件触发保护（Synthetic OCO）**：基于 `/api/v4/futures/usdt/price_orders` 管理止盈止损双腿，支持原生 `amend`、成交后补挂及平仓清理残留触发单。
 - **双密钥接入**：仅需 `API Key + Secret Key`（无需 Passphrase）；支持 `ASTRA_STRICT_PROMO_MODE=1` 隐藏推广区块。
 
@@ -479,16 +483,18 @@ def _render_binance_readme(owner: str, repo_name: str, site_url: str, *, lang: s
 
 ---
 
-## Follow a trade
+## Investigate a missing fill
 
-Start with a contract in the read-only decisions view, then check fills and fees in the ledger. On your own instance, open Strategy Plaza to inspect [VWAP reclaim](backend/docs/STRATEGY_STARTERS.md). AI reviews the 15m setup. A stale quote can block entry even after approval. Imported presets stay inactive.
+Open the read-only Decisions and Ledger pages to compare plans with fills and fees. On your own instance, ask the [admin Agent](backend/docs/AGENT_GUIDE.md#english-guide) in Analyze mode to show the original action, rejection code and order status. Chat cannot place trades directly.
+
+In the [Strategy Center](backend/docs/STRATEGY_STARTERS.md#english-guide), import an inactive suite, clone a candidate and compare replay costs and fills. Check shadow results and position handoff before publishing. Verify the version loaded on the next cycle.
 
 ## Overview
 
 **AstraQuant Binance Edition** is a single-venue, self-hosted trading terminal for **Binance USDⓈ-M Perpetual Futures** (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, ...).
 
 - **Binance Futures REST & `/futures/data/*` Data**: HMAC-SHA256 signing with base-asset decimal sizing (`ctVal = 1.0`), Demo (`demo-fapi.binance.com`), Legacy Testnet (`testnet.binancefuture.com`), and Live (`fapi.binance.com`), plus open interest, top-trader ratio, and taker-flow factors.
-- **V3 Rule-First Routing & 62 Risk Parameters**: Defaults to rule-first V3 routing (skip LLM when idle + AI risk review) and rule-only `quant_pure`, with an 8-tab Strategy Config (Workbench, Factor Library, Strategy Plaza, Risk & Orders, Model Council, Prompts, Memory & Review, Windows & Jobs), AI Assistant with Diff rollback, and 62 fail-closed risk checks.
+- **Portfolio decisions** — A model or optional council proposes entries and exits. Execution checks price ordering, account limits and quotes before submission.
 - **Algo Order Service Protection**: Synthetic OCO SL/TP lifecycle routed over `/fapi/v1/algoOrder` & `/fapi/v1/openAlgoOrders` (`STOP_MARKET` / `TAKE_PROFIT_MARKET` / `closePosition`), aligned with Binance's `-4120` conditional-order migration.
 - **Single-Venue Credentials**: Uses `API Key + Secret Key` only (no passphrase) with optional `ASTRA_STRICT_PROMO_MODE=1`.
 
@@ -549,16 +555,18 @@ For host-side pinned upgrades, see [Stable release guide](backend/docs/STABLE_RE
 
 ---
 
-## 从信号到成交
+## 用 Agent 排查未成交计划
 
-在只读看板选一条 AI 决策，到交易台账核对成交和费用。自托管后，可在策略广场查看[顺势回踩](backend/docs/STRATEGY_STARTERS.md)的因子和提示词。即使 AI 放行，信号过期也会拦截开仓。导入预设不会自动启用。
+先在只读看板对照决策与台账。自托管后，在[后台 Agent](backend/docs/AGENT_GUIDE.md)的「分析」模式询问原始动作、拒绝原因与订单状态。助手不能直接开平仓。
+
+在[策略中心](backend/docs/STRATEGY_STARTERS.md)导入默认停用的套件，复制候选版本，再对照回放成本和成交。发布前检查影子结果和旧仓交接，发布后核对下一周期实际加载的版本。
 
 ## 主要特性
 
 **AstraQuant 币安专版** 面向 **Binance USDⓈ-M 永续合约**（`BTCUSDT`、`ETHUSDT`、`SOLUSDT` 等）独立打包：
 
 - **币安签名与 `/futures/data/*` 数据链路**：HMAC-SHA256 请求直签与基础币数量模型（`ctVal = 1.0`），区分模拟盘（`demo-fapi.binance.com`）、旧测试网（`testnet.binancefuture.com`）与实盘（`fapi.binance.com`），接入持仓量、大户多空比与主动吃单因子。
-- **V3 规则优先与 62 项风控参数**：默认启用 V3 规则优先（无候选不调模型 + AI 风险复核）与纯规则 `quant_pure`，配套 8 标签策略中心（策略工作台/回测/影子沙箱、因子库、策略广场、风控与委托、模型委员会、提示词、复盘记忆、时段任务）与 AI 助手 Diff 审批回滚。
+- **组合决策**由单模型或可选委员会生成开平仓计划。执行层在发单前核对价格关系、账户限制和实时报价。
 - **Algo Order Service 条件触发保护（Synthetic OCO）**：基于 `/fapi/v1/algoOrder` 与 `/fapi/v1/openAlgoOrders` 管理 `STOP_MARKET` / `TAKE_PROFIT_MARKET` 止盈止损双腿，适配币安 `-4120` 条件单规范，平仓自动清理残留算法挂单。
 - **双密钥接入**：仅需 `API Key + Secret Key`（无需 Passphrase）；支持 `ASTRA_STRICT_PROMO_MODE=1` 隐藏推广区块。
 
