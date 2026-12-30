@@ -166,30 +166,14 @@ async function loadStarterPackages() {
   }
 }
 
-const starterCards = computed(() => {
-  const labels = new Map([
-    ['astra-official/ai-portfolio-core', {
-      title: t('admin.strategy.plazaCoreTitle'),
-      description: t('admin.strategy.plazaCoreDesc'),
-    }],
-    ['astra-official/ai-portfolio-swing-4h', {
-      title: t('admin.strategy.plazaSwingTitle'),
-      description: t('admin.strategy.plazaSwingDesc'),
-    }],
-    ['astra-official/ai-portfolio-momentum', {
-      title: t('admin.strategy.plazaMomentumTitle'),
-      description: t('admin.strategy.plazaMomentumDesc'),
-    }],
-  ]);
-  return starterPackages.value.map((pkg) => {
-    const label = labels.get(pkg.package_id);
-    return {
-      pkg,
-      title: label?.title ?? (pkg.metadata?.name || pkg.package_id),
-      description: label?.description ?? pkg.metadata?.summary,
-    };
-  });
-});
+const starterCards = computed(() => starterPackages.value.map((pkg) => {
+  const isSqueeze = pkg.package_id === 'astra-official/ai-volatility-squeeze';
+  return {
+    pkg,
+    title: isSqueeze ? t('admin.strategy.plazaSqueezeTitle') : (pkg.metadata?.name || pkg.package_id),
+    description: isSqueeze ? t('admin.strategy.plazaSqueezeDesc') : pkg.metadata?.summary,
+  };
+}));
 
 function inspectStarterPackage(pkg: Record<string, any>) {
   emit('open-import-json', JSON.stringify(pkg, null, 2));

@@ -66,7 +66,7 @@ def test_task01_replay_pins_account_suite_risk_across_account_switch(tmp_path, m
     set_account_risk_overrides(acct_a, {"ASTRA_MAX_LEVERAGE": 2})
     set_account_risk_overrides(acct_b, {"ASTRA_MAX_LEVERAGE": 5})
 
-    pkg = next(p for p in _starter_packages() if p["package_id"].endswith("/ai-portfolio-core"))
+    pkg, = _starter_packages()
     imported = import_package(pkg)
     ver_id = imported["imported_id"]
 

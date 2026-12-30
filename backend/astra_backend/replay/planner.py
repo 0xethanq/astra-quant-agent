@@ -373,6 +373,143 @@ def build_orders_from_v2_plan(
     return signals + new_orders
 
 
+def _bb_width_pct(closes: list[float], period: int = 20) -> Optional[float]:
+    if len(closes) < period:
+        return None
+    win = closes[-period:]
+    mid = sum(win) / period
+    if mid <= 1e-12:
+        return None
+    var = sum((x - mid) ** 2 for x in win) / period
+    return round((4.0 * (var ** 0.5) / mid) * 100.0, 3)
+
+
+def _wilder_atr_1h(bars_1h: list[list[float]], period: int = 14) -> Optional[float]:
+    if len(bars_1h) < period + 1:
+        return None
+    trs: list[float] = []
+    for idx in range(1, len(bars_1h)):
+        _, hi, lo, _, _ = bars_1h[idx][0], bars_1h[idx][2], bars_1h[idx][3], bars_1h[idx][4], bars_1h[idx][5]
+        prev_c = bars_1h[idx - 1][4]
+        trs.append(max(0.0, hi - lo, abs(hi - prev_c), abs(lo - prev_c)))
+    atr = sum(trs[:period]) / period
+    for tr in trs[period:]:
+        atr = (atr * (period - 1) + tr) / period
+    return round(atr, 8) if atr > 0 else None
+
+
+def _build_replay_squeeze_context(
+    *,
+    bars_15m_closed: list[Any],
+    history_4h_closed: list[Any],
+    as_of: int,
+    features_4h: dict[str, Any],
+) -> tuple[Optional[float], dict[str, Any], dict[str, Any]]:
+    """Build strictly causal 1H/4H squeeze & 24H breakout context for replay snapshots."""
+    from scripts.factors.opportunity_bundle import aggregate_15m_to_1h
+
+    bars_1h = aggregate_15m_to_1h(bars_15m_closed, as_of_ms=as_of)
+    atr_1h = _wilder_atr_1h(bars_1h)
+    if atr_1h is None and features_4h.get("atr_4h") is not None:
+        atr_1h = round(float(features_4h["atr_4h"]) * 0.5, 8)
+
+    swing_high_24h: Optional[float] = None
+    swing_low_24h: Optional[float] = None
+    if len(bars_1h) >= 25:
+        prior_24 = bars_1h[-25:-1]
+        swing_high_24h = round(max(b[2] for b in prior_24), 8)
+        swing_low_24h = round(min(b[3] for b in prior_24), 8)
+    elif len(history_4h_closed) >= 7:
+        prior_4h = history_4h_closed[-7:-1]
+        swing_high_24h = round(max(_sf(b[2]) for b in prior_4h), 8)
+        swing_low_24h = round(min(_sf(b[3]) for b in prior_4h), 8)
+
+    bb_width_1h: Optional[float] = None
+    bb_rank_1h: Optional[float] = None
+    if len(bars_1h) >= 21:
+        closes_1h = [b[4] for b in bars_1h]
+        bb_width_1h = _bb_width_pct(closes_1h, 20)
+        bb_hist = [
+            w for idx in range(20, len(closes_1h))
+            if (w := _bb_width_pct(closes_1h[:idx], 20)) is not None
+        ]
+        if len(bb_hist) >= 10:
+            prev_bb = bb_hist[-1]
+            look = bb_hist[max(0, len(bb_hist) - 73):-1]
+            if look:
+                bb_rank_1h = round(sum(1 for w in look if w <= prev_bb) / len(look), 3)
+
+    bb_rank_4h: Optional[float] = None
+    closes_4h = [_sf(b[4]) for b in history_4h_closed if _sf(b[4]) > 0]
+    if len(closes_4h) >= 30:
+        bb4_hist = [
+            w for idx in range(20, len(closes_4h) + 1)
+            if (w := _bb_width_pct(closes_4h[:idx], 20)) is not None
+        ]
+        if len(bb4_hist) >= 10:
+            cur_bb4 = bb4_hist[-1]
+            look4 = bb4_hist[max(0, len(bb4_hist) - 43):-1]
+            if look4:
+                bb_rank_4h = round(sum(1 for w in look4 if w <= cur_bb4) / len(look4), 3)
+
+    vol_ratio_1h: Optional[float] = None
+    if len(bars_1h) >= 21:
+        v_avg = sum(b[5] for b in bars_1h[-21:-1]) / 20.0
+        if v_avg > 0:
+            vol_ratio_1h = round(bars_1h[-1][5] / v_avg, 3)
+    elif bars_1h and len(history_4h_closed) >= 6:
+        v4_vals = [_sf(b[5]) for b in history_4h_closed[-6:] if len(b) > 5 and _sf(b[5]) > 0]
+        if v4_vals:
+            avg_1h_est = (sum(v4_vals) / len(v4_vals)) / 4.0
+            if avg_1h_est > 0:
+                vol_ratio_1h = round(bars_1h[-1][5] / avg_1h_est, 3)
+
+    if bb_rank_1h is not None:
+        bb_squeeze = bb_rank_1h <= 0.35
+    elif bb_rank_4h is not None:
+        bb_squeeze = bb_rank_4h <= 0.35
+    else:
+        bb_squeeze = False
+
+    if bb_squeeze:
+        vol_regime = "LOW_SQUEEZE"
+    elif (vol_ratio_1h is not None and vol_ratio_1h >= 1.5) or _sf(features_4h.get("vol_ratio_4h")) >= 1.5:
+        vol_regime = "EXPANDING"
+    else:
+        vol_regime = "NORMAL"
+
+    bar_summary_1h = [
+        {"o": round(b[1], 8), "h": round(b[2], 8), "l": round(b[3], 8), "c": round(b[4], 8), "v": round(b[5], 2)}
+        for b in bars_1h[-3:]
+    ]
+    anchors: dict[str, Any] = {}
+    if swing_high_24h is not None and swing_low_24h is not None:
+        anchors["swing_high_24h"] = swing_high_24h
+        anchors["swing_low_24h"] = swing_low_24h
+    if bar_summary_1h:
+        anchors["bar_summary_1h"] = bar_summary_1h
+    if features_4h.get("ema21_4h") is not None:
+        anchors["ema21_4h"] = features_4h["ema21_4h"]
+
+    quant_factors = {
+        "volatility_channel": {
+            "bb_squeeze": bb_squeeze,
+            "volatility_regime": vol_regime,
+            "bb_width_1h": bb_width_1h,
+            "bb_width_1h_pct_rank_72h": bb_rank_1h,
+            "bb_width_4h_pct": features_4h.get("bb_width_4h_pct"),
+            "bb_width_4h_pct_rank": bb_rank_4h,
+            "donchian_24h_high": swing_high_24h,
+            "donchian_24h_low": swing_low_24h,
+        },
+        "volume_money_flow": {
+            "vol_ratio_1h": vol_ratio_1h,
+            "vol_ratio_4h": features_4h.get("vol_ratio_4h"),
+        },
+    }
+    return atr_1h, anchors, quant_factors
+
+
 def build_bar_packages(
     *,
     adapter: Any,
@@ -392,12 +529,19 @@ def build_bar_packages(
     pkgs: list[dict[str, Any]] = []
     for symbol, (times, history) in four_hours.items():
         close_idx = bisect_right(times, as_of)
-        features = fn_4h(history[max(0, close_idx - 100):close_idx], exclude_live_bar=False)
+        closed_4h = history[max(0, close_idx - 100):close_idx]
+        features = fn_4h(closed_4h, exclude_live_bar=False)
         price = float(minutes[symbol][row_idx][4])
         recent_15m = minutes[symbol][max(0, row_idx - 11):row_idx + 1]
         start_idx = max(0, row_idx + 1 - RANGE_WINDOW - CONFIRMATION_WINDOW)
         range_bars = closed_range_bars(minutes[symbol][start_idx:row_idx + 1], as_of_ms=as_of)
         range_setup = build_range_setup(range_bars, as_of_ms=as_of)
+        atr_1h, structural_anchors, quant_factors = _build_replay_squeeze_context(
+            bars_15m_closed=minutes[symbol][max(0, row_idx - 399):row_idx + 1],
+            history_4h_closed=closed_4h,
+            as_of=as_of,
+            features_4h=features,
+        )
         macro_4h, structure_1h, market_regime = _derive_short_term_regime(features, recent_15m, price)
         oi_rows = [r for r in oi_data.get(symbol, ()) if int(r.get("ts_ms") or 0) <= as_of]
         oi_usd = float(oi_rows[-1]["oi_usd"]) if oi_rows else None
@@ -410,10 +554,12 @@ def build_bar_packages(
             "features_4h": features,
             "recent_15m": recent_15m,
             "range_setup_15m": range_setup,
+            "structural_anchors": structural_anchors or None,
+            "quant_factors": quant_factors,
             "precision": 8,
             "name": canonical_base(symbol),
             "atr_4h": features.get("atr_4h"),
-            "atr_1h": round(float(features["atr_4h"]) * 0.5, 8) if features.get("atr_4h") is not None else None,
+            "atr_1h": atr_1h,
             "macro_4h": macro_4h,
             "structure_1h": structure_1h,
             "market_regime": market_regime,

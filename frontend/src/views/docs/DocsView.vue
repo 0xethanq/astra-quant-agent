@@ -510,21 +510,8 @@ const { publicHref, externalClick } = usePublicLinks();
           </div>
 
           <div class="dsh-card-sub p-4 space-y-2">
-            <div class="text-xs font-bold text-[var(--ink-strong)]">{{ t('docs.c4.suitesTitle') }}</div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-[var(--line-1)] text-3xs text-[var(--ink-2)]">
-              <div class="space-y-1">
-                <div class="font-bold text-[var(--ink-strong)]">{{ t('docs.c4.swingTitle') }}</div>
-                <p>{{ t('docs.c4.swingBody') }}</p>
-              </div>
-              <div class="border-l-2 border-[var(--ds-color-brand)] pl-3 space-y-1">
-                <div class="font-bold text-[var(--ds-color-brand)]">{{ t('docs.c4.coreTitle') }}</div>
-                <p>{{ t('docs.c4.coreBody') }}</p>
-              </div>
-              <div class="space-y-1">
-                <div class="font-bold text-[var(--ink-strong)]">{{ t('docs.c4.momentumTitle') }}</div>
-                <p>{{ t('docs.c4.momentumBody') }}</p>
-              </div>
-            </div>
+            <h3 class="text-sm font-bold text-[var(--ink-strong)]">{{ t('docs.c4.squeezeTitle') }}</h3>
+            <p class="text-3xs text-[var(--ink-2)] leading-body">{{ t('docs.c4.squeezeBody') }}</p>
           </div>
 
           <div class="dsh-card p-3 space-y-2">

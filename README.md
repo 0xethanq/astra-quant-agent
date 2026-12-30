@@ -45,10 +45,10 @@ Agent chat cannot directly open or close positions. The trading process can subm
 
 ## Test a change in the 5-view Strategy Center
 
-How would moving from 30-minute to hourly decisions affect orders and model costs? Try one controlled comparison in `/admin/strategy`.
+How would moving from hourly to 30-minute decisions affect orders and model costs? Try one controlled comparison in `/admin/strategy`.
 
 1. **Overview** — Check the environment, account, active version and entry switch. Record the baseline version.
-2. **Suite Hub** — Use AI Portfolio Core (30 min) as the baseline for this exercise. Other starters include AI Trend Swing (1 hour) and AI Momentum (15 min). Imports start inactive.
+2. **Suite Hub** — Import AI Volatility Squeeze (1 h) as the baseline. Keep the strategy instructions enabled. Imports start inactive and suggested risk limits are optional.
 3. **Research & Replay** — Clone the baseline and change only the interval. Hold instruments, dates and costs constant. Run the zero-token budget preflight, then compare waits, rejections, fills and model costs.
 4. **Advanced Settings** — Check effective account limits. The execution layer applies `enforced` checks. Fields marked `advisory` describe preferences or compatibility settings.
 5. **Publish & History** — Use shadow evaluation to observe new data without placing orders. Review the diff and decide how to handle existing positions. Verify the version loaded by the next cycle. Rolling back a version cannot reverse fills.

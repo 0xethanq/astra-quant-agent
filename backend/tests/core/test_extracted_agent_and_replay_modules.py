@@ -319,3 +319,37 @@ def test_planner_builds_bar_packages():
     assert pkgs[0]["instId"] == "BTC-USDT-SWAP"
     assert pkgs[0]["smart_money"] == {"oi_usd": 5_000_000.0}
     assert pkgs[0]["fundingRate"] == pytest.approx(0.0001)
+    assert "volatility_channel" in pkgs[0]["quant_factors"]
+    assert "volume_money_flow" in pkgs[0]["quant_factors"]
+    assert isinstance(pkgs[0]["quant_factors"]["volatility_channel"]["bb_squeeze"], bool)
+
+
+def test_build_replay_squeeze_context_causal_24h_range_and_volume():
+    from astra_backend.replay import planner as replay_planner
+
+    base_ts = 1_700_000_000_000
+    base_ts = (base_ts // 3_600_000) * 3_600_000
+    bars_15m = []
+    # Build 30 closed 1H bars (= 120 15m bars): 29 tight bars in [99, 101], 30th bar breaks out to 105 on 2x volume
+    for h in range(30):
+        is_break = h == 29
+        lo = 100.0 if not is_break else 101.0
+        hi = 101.0 if not is_break else 105.5
+        cl = 100.5 if not is_break else 105.0
+        vol = 100.0 if not is_break else 250.0
+        for q in range(4):
+            ts = base_ts + (h * 4 + q) * 900_000
+            bars_15m.append([ts, lo, hi, lo, cl, vol / 4.0])
+    as_of = base_ts + 30 * 3_600_000
+    atr_1h, anchors, qf = replay_planner._build_replay_squeeze_context(
+        bars_15m_closed=bars_15m,
+        history_4h_closed=[],
+        as_of=as_of,
+        features_4h={"atr_4h": 4.0, "ema21_4h": 100.2, "bb_width_4h_pct": 2.1, "vol_ratio_4h": 1.4},
+    )
+    assert atr_1h is not None and atr_1h > 0
+    assert anchors["swing_high_24h"] == pytest.approx(101.0)
+    assert anchors["swing_low_24h"] == pytest.approx(100.0)
+    assert len(anchors["bar_summary_1h"]) == 3
+    assert qf["volume_money_flow"]["vol_ratio_1h"] == pytest.approx(2.5)
+    assert qf["volatility_channel"]["donchian_24h_high"] == pytest.approx(101.0)

@@ -1,6 +1,7 @@
 """Comprehensive tests for `.astra` v1.0 Strategy Hub schema, safety, export, import, and factors."""
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -30,6 +31,7 @@ from astra_backend.strategy_workbench import (
     activate,
     active_strategy,
     list_versions,
+    resolve_strategy_prompt_profile,
     rollback_to_version,
     StrategyChanged,
     freeze_draft,
@@ -562,6 +564,21 @@ class StrategyHubCoreTest(unittest.TestCase):
         exported = export_strategy_version(result["imported_id"], include_council=True)
         self.assertEqual(exported["payload"]["embedded_council"]["roles"]["cio"]["prompt"], "Check the spread")
 
+    def test_starter_integrity_survives_browser_json_round_trip(self):
+        from astra_backend.strategy_hub import client_capabilities_payload
+
+        # The Suite Hub sends JSON.stringify output, which drops trailing .0.
+        def browser_number(raw):
+            return int(raw[:-2]) if raw.endswith(".0") else float(raw)
+
+        starter, = client_capabilities_payload()["starter_packages"]
+        received = json.loads(json.dumps(starter), parse_float=browser_number)
+        report = inspect_package(received)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["canonical_sha256"], starter["integrity"]["canonical_sha256"])
+        received["payload"]["advisory_risk"]["ASTRA_MAX_LEVERAGE"] += 1
+        self.assertFalse(inspect_package(received)["integrity_valid"])
+
     def test_starter_packages_and_expanded_builtin_features_valid(self):
         from astra_backend.strategy_hub import client_capabilities_payload
         from astra_backend.council.policy import COUNCIL_PRESET_SUITES
@@ -570,24 +587,38 @@ class StrategyHubCoreTest(unittest.TestCase):
         for feat in ("adx_4h", "bb_width_4h_pct", "vol_ratio_4h", "ema_spread_4h_pct"):
             self.assertIn(feat, caps["supported_features"])
         starters = caps.get("starter_packages") or []
-        self.assertEqual(len(starters), 3)
-        self.assertEqual(
-            [pkg["package_id"] for pkg in starters],
-            [
-                "astra-official/ai-portfolio-core",
-                "astra-official/ai-portfolio-swing-4h",
-                "astra-official/ai-portfolio-momentum",
-            ],
-        )
-        for pkg in starters:
-            self.assertEqual(pkg["kind"], "strategy")
-            self.assertEqual(pkg["payload"]["mode"], "llm_portfolio_v2")
-            report = inspect_package(pkg)
-            self.assertTrue(report["ok"], report["errors"])
-            res = import_package(pkg, actor="root")
-            self.assertFalse(res["activated"])
-            exported = export_strategy_version(res["imported_id"])
-            self.assertEqual(exported["payload"]["mode"], "llm_portfolio_v2")
+        self.assertEqual(len(starters), 1)
+        pkg = starters[0]
+        self.assertEqual(pkg["package_id"], "astra-official/ai-volatility-squeeze")
+        self.assertEqual(pkg["kind"], "strategy")
+        payload = pkg["payload"]
+        self.assertEqual(payload["mode"], "llm_portfolio_v2")
+        self.assertEqual(pkg["metadata"]["name"], payload["name"])
+        self.assertEqual(pkg["metadata"]["timeframe"], "1h")
+        self.assertEqual(pkg["metadata"]["risk_tier"], "conservative")
+        self.assertEqual(payload["cadence_minutes"], 60)
+        risk = payload["advisory_risk"]
+        self.assertEqual(risk["ASTRA_AI_DECISION_INTERVAL_MINUTES"], 60)
+        self.assertEqual(risk["ASTRA_RISK_PER_TRADE_RATIO"], 0.005)
+        self.assertEqual(risk["ASTRA_MAX_LEVERAGE"], 3)
+        self.assertEqual(risk["ASTRA_MAX_CONCURRENT_POSITIONS"], 2)
+        self.assertEqual(risk["ASTRA_MAX_SAME_DIRECTION_POSITIONS"], 1)
+        self.assertEqual(risk["ASTRA_MAX_SCALE_IN_COUNT"], 0)
+        self.assertEqual(risk["ASTRA_STOP_LOSS_ATR_MULT"], 2)
+        self.assertEqual(risk["ASTRA_TIME_STOP_HOURS"], 24)
+        self.assertEqual(risk["ASTRA_STOP_COOLDOWN_MINUTES"], 120)
+        report = inspect_package(pkg)
+        self.assertTrue(report["ok"], report["errors"])
+        res = import_package(pkg, actor="root")
+        self.assertFalse(res["activated"])
+        version = get_version(res["imported_id"])
+        self.assertFalse(version.get("risk_overrides"))
+        self.assertEqual(payload["position_handoff"], "isolate_legacy")
+        _, instruction = resolve_strategy_prompt_profile(version)
+        self.assertIn("squeeze_breakout", instruction)
+        self.assertEqual(instruction, payload["prompt_instruction"])
+        exported = export_strategy_version(res["imported_id"])
+        self.assertEqual(exported["payload"]["mode"], "llm_portfolio_v2")
         self.assertIn("hedge_fund_desk", COUNCIL_PRESET_SUITES)
         self.assertNotIn("v3_veto_desk", COUNCIL_PRESET_SUITES)
 
@@ -635,10 +666,7 @@ def test_suite_evidence_matches_selected_version_and_prompt_opt_out(monkeypatch,
     from astra_backend.strategy_hub import client_capabilities_payload
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
-    starter = next(
-        pkg for pkg in client_capabilities_payload()["starter_packages"]
-        if pkg["package_id"] == "astra-official/ai-portfolio-core"
-    )
+    starter, = client_capabilities_payload()["starter_packages"]
     version = import_package(starter)["imported_id"]
     arm = {"version_id": version, "metrics": {"total_trades": 45, "win_rate_pct": 40}}
     other = {"version_id": "other", "metrics": {"total_trades": 100}}
