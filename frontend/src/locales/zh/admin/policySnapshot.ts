@@ -1,7 +1,7 @@
 /** 策略版本快照页文案 */
 export const zhAdminPolicySnapshot = {
   title: '策略快照',
-  desc: '归档配置快照并支持回滚。',
+  desc: '归档快照并逐单元校验回滚（含风控/路由）。',
   loading: '加载中…',
   notRecorded: '未记录',
   emptySnapshot: '暂无快照',
